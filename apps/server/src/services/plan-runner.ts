@@ -47,6 +47,8 @@ export interface PlanItemRow {
   platform_id: string | null;
   model_id: string | null;
   instruction: string;
+  tool_ids_json: string | null;
+  tool_exclude_json: string | null;
   depends_on_json: string;
   max_steps: number | null;
   verify_json: string | null;
@@ -60,7 +62,7 @@ export interface PlanItemRow {
 
 /** 依赖注入：执行体与投递通道由 llm-task-manager 提供（避免循环 import） */
 interface PlanDeps {
-  runSubAgent: (task: any, args: { agentId?: string; input?: unknown; platformId?: string; modelId?: string },
+  runSubAgent: (task: any, args: { agentId?: string; input?: unknown; platformId?: string; modelId?: string; tools?: string[]; toolExclude?: string[] },
     parentToolCallId: string, depth: number, uiTools: Set<string>,
     specOverride?: any, runOpts?: { maxSteps?: number }) => Promise<string>;
   /** 计划状态变更通知（供前端"运行指示行"实时显示步骤进度）。可选：无则不发。 */
@@ -147,7 +149,7 @@ export function createPlan(task: { id: string; conversationId: string; userId: s
   if (rawItems.length > MAX_PLAN_ITEMS) return { ok: false, message: `单份计划最多 ${MAX_PLAN_ITEMS} 项，请拆分提交。` };
 
   // 归一化 + 校验必填
-  const items: Array<{ key: string; title: string; agentId: string; instruction: string; deps: string[]; verify: GoalCriterion[]; maxSteps?: number; platformId?: string; modelId?: string }> = [];
+  const items: Array<{ key: string; title: string; agentId: string; instruction: string; deps: string[]; verify: GoalCriterion[]; maxSteps?: number; platformId?: string; modelId?: string; tools?: string[]; toolExclude?: string[] }> = [];
   const seenKeys = new Set<string>();
   for (let i = 0; i < rawItems.length; i++) {
     const it = rawItems[i] || {};
@@ -162,11 +164,15 @@ export function createPlan(task: { id: string; conversationId: string; userId: s
     if (seenKeys.has(key)) return { ok: false, message: `任务 id「${key}」重复，请保证 id 唯一。` };
     seenKeys.add(key);
     const deps = Array.isArray(it.dependsOn) ? it.dependsOn.map((d: any) => String(d).trim()).filter(Boolean) : [];
+    const tools = Array.isArray(it.tools) ? it.tools.map((name: any) => String(name).trim()).filter(Boolean) : undefined;
+    const toolExclude = Array.isArray(it.toolExclude) ? it.toolExclude.map((name: any) => String(name).trim()).filter(Boolean) : undefined;
     items.push({
       key, title, agentId, instruction, deps, verify: normalizeVerify(it.verify),
       maxSteps: Number.isFinite(Number(it.maxSteps)) && Number(it.maxSteps) > 0 ? Math.floor(Number(it.maxSteps)) : undefined,
       platformId: String(it.platformId || '').trim() || undefined,
       modelId: String(it.modelId || '').trim() || undefined,
+      tools,
+      toolExclude,
     });
   }
   // 依赖引用必须存在
@@ -200,7 +206,7 @@ export function createPlan(task: { id: string; conversationId: string; userId: s
   const planId = 'plan_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const now = Date.now();
   const insert = db.prepare(
-    'INSERT INTO task_plan_item (id, plan_id, conversation_id, task_id, item_key, seq, title, agent_id, platform_id, model_id, instruction, depends_on_json, max_steps, verify_json, status, attempts, error_summary, artifact_ids_json, evidence_json, result_brief, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, NULL, ?, ?)',
+    'INSERT INTO task_plan_item (id, plan_id, conversation_id, task_id, item_key, seq, title, agent_id, platform_id, model_id, instruction, tool_ids_json, tool_exclude_json, depends_on_json, max_steps, verify_json, status, attempts, error_summary, artifact_ids_json, evidence_json, result_brief, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, NULL, ?, ?)',
   );
   const tx = db.transaction(() => {
     items.forEach((it, i) => {
@@ -208,6 +214,8 @@ export function createPlan(task: { id: string; conversationId: string; userId: s
         'tpi_' + now.toString(36) + Math.random().toString(36).slice(2, 8),
         planId, task.conversationId, task.id, it.key, i + 1, it.title, it.agentId,
         it.platformId || null, it.modelId || null, it.instruction,
+        it.tools === undefined ? null : JSON.stringify(it.tools),
+        it.toolExclude === undefined ? null : JSON.stringify(it.toolExclude),
         JSON.stringify(it.deps), it.maxSteps ?? null, it.verify.length ? JSON.stringify(it.verify) : null,
         'pending', '[]', '[]', now, now,
       );
@@ -219,7 +227,8 @@ export function createPlan(task: { id: string; conversationId: string; userId: s
     const dep = it.deps.length ? `（依赖 ${it.deps.join('+')}）` : '（无依赖，并行）';
     const model = it.modelId ? `，模型 ${it.modelId}` : '';
     const verify = it.verify.length ? `，验收 ${it.verify.length} 项` : '';
-    return `  ${it.key} 「${it.title}」 → ${it.agentId}${model}${verify} ${dep}`;
+    const tools = it.tools?.length ? `，工具 ${it.tools.join('+')}` : '';
+    return `  ${it.key} 「${it.title}」 → ${it.agentId}${model}${tools}${verify} ${dep}`;
   }).join('\n');
   return {
     ok: true,
@@ -316,7 +325,14 @@ async function runPlanItem(task: any, item: PlanItemRow): Promise<void> {
     const { result, artifacts } = await runWithArtifactCollector(() =>
       planDeps!.runSubAgent(
         task,
-        { agentId: item.agent_id, input: instruction, platformId: item.platform_id || undefined, modelId: item.model_id || undefined },
+        {
+          agentId: item.agent_id,
+          input: instruction,
+          platformId: item.platform_id || undefined,
+          modelId: item.model_id || undefined,
+          ...(item.tool_ids_json !== null ? { tools: JSON.parse(item.tool_ids_json) } : {}),
+          ...(item.tool_exclude_json !== null ? { toolExclude: JSON.parse(item.tool_exclude_json) } : {}),
+        },
         execTag, 0, uiTools, undefined,
         { maxSteps: item.max_steps || undefined },
       ));

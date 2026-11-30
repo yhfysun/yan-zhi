@@ -30,7 +30,7 @@ export const TOOL_CATEGORIES = [
   // 版本控制（git 拆三类：26 个超过上限）
   'git-read', 'git-write', 'git-advanced',
   // 数据与知识
-  'data', 'knowledge', 'memory', 'experience',
+  'data', 'knowledge', 'notes', 'news', 'learning', 'memory', 'experience',
   // 平台与配置
   'platform', 'agent', 'skill', 'plugin', 'mcp', 'task-type', 'space',
   'marketplace', 'tool-mgmt', 'scheduled-task', 'ollama',
@@ -59,6 +59,31 @@ export type ToolSource = 'api' | 'builtin' | 'custom' | 'mcp';
  * ⚠️ 不在表里的工具视为未归类 → 守门测试报错。
  */
 export const TOOL_CATEGORY: Record<string, ToolCategory> = {
+  // ═══ 笔记 / 资讯 / 学习查询 ═══
+  notes_add: 'notes',
+  notes_update: 'notes',
+  notes_search: 'notes',
+  notes_manage_categories: 'notes',
+  notes_analytics: 'notes',
+  notes_get: 'notes',
+  notes_delete: 'notes',
+  notes_toggle: 'notes',
+  notes_manage_templates: 'notes',
+  notes_manage_dictionaries: 'notes',
+  news_get_feed: 'news',
+  news_get_article: 'news',
+  news_search_quotes: 'news',
+  news_get_quote: 'news',
+  news_get_market: 'news',
+  news_get_sector: 'news',
+  news_list_quotes: 'news',
+  learning_get_profile: 'learning',
+  learning_query_words: 'learning',
+  learning_get_history: 'learning',
+  learning_get_catalog: 'learning',
+  learning_get_course_step: 'learning',
+  learning_get_progress: 'learning',
+
   // ═══ 文件 ═══
   file_read: 'file',
   file_write: 'file',
@@ -109,6 +134,7 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   api_video_generate: 'media-video',
   api_video_status: 'media-video',
   clip_project: 'media-video',
+  drama_project: 'media-video',
   clip_jianying: 'media-video',
   media_edit: 'media-video',
   media_compose: 'media-video',
@@ -227,6 +253,10 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   configure_model_platform: 'platform',
   compare_products: 'platform',
   list_models: 'platform',
+
+  // ═══ 网页连接器 ═══
+  api_web_connector_list: 'browser',
+  api_web_connector_chat: 'browser',
 
   // ═══ 智能体 ═══
   api_agent_list: 'agent',
@@ -379,6 +409,7 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
 
   // ═══ 编排 ═══
   call_agent: 'orchestrate',
+  route_agent: 'orchestrate',
   list_sub_agents: 'orchestrate',
   spawn_subagent: 'orchestrate',
   get_sub_task_detail: 'orchestrate',
@@ -415,9 +446,9 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   publish_record_stats: 'content-gen',
 
   // ═══ 工具发现 ═══
-  get_api_tools: 'discovery',
-  api_tool_search: 'discovery',
-  api_tool_detail: 'discovery',
+  tool_list: 'discovery',
+  tool_search: 'discovery',
+  tool_detail: 'discovery',
 
   // ═══ 内置管理工具（management.ts，名字不带 api_ 前缀但由 executeApiTool 执行）═══
   list_platforms: 'platform',

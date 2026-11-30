@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>智能体鼠标样式对比</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f3f6f8;
+      --surface: #ffffff;
+      --surface-muted: #f7f9fb;
+      --ink: #172033;
+      --muted: #617087;
+      --line: #dbe3ea;
+      --line-strong: #b8c5d1;
+      --blue: #1677ff;
+      --focus: #0f5fc9;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      min-width: 320px;
+      background: var(--page);
+      color: var(--ink);
+      font-family: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", sans-serif;
+    }
+
+    button { font: inherit; }
+
+    .page {
+      width: min(1180px, calc(100% - 40px));
+      margin: 0 auto;
+      padding: 34px 0 44px;
+    }
+
+    .page-head {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      padding-bottom: 20px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .eyebrow {
+      margin: 0 0 7px;
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: .08em;
+    }
+
+    h1 {
+      margin: 0;
+      font-size: clamp(24px, 3vw, 34px);
+      line-height: 1.2;
+      letter-spacing: 0;
+    }
+
+    .selection {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 178px;
+      padding: 9px 12px;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    .selection-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--selection-accent, #111827);
+      box-shadow: 0 0 0 3px color-mix(in srgb, var(--selection-accent, #111827) 14%, transparent);
+    }
+
+    .selection strong {
+      margin-left: auto;
+      color: var(--ink);
+      font-size: 14px;
+    }
+
+    .options {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 22px;
+    }
+
+    .option {
+      position: relative;
+      display: grid;
+      grid-template-rows: auto 156px;
+      width: 100%;
+      min-width: 0;
+      padding: 0;
+      overflow: hidden;
+      border: 1px solid var(--line);
+      border-radius: 8px;
+      background: var(--surface);
+      color: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+    }
+
+    .option:hover {
+      border-color: var(--line-strong);
+      transform: translateY(-1px);
+    }
+
+    .option:focus-visible {
+      outline: 3px solid color-mix(in srgb, var(--focus) 28%, transparent);
+      outline-offset: 2px;
+    }
+
+    .option[aria-pressed="true"] {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px var(--accent), 0 8px 22px rgba(18, 35, 56, .08);
+    }
+
+    .option-head {
+      display: grid;
+      grid-template-columns: 42px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 13px;
+      padding: 15px 17px 14px;
+    }
+
+    .number {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: var(--surface-muted);
+      color: var(--muted);
+      font-size: 12px;
+      font-weight: 700;
+    }
+
+    .option[aria-pressed="true"] .number {
+      border-color: color-mix(in srgb, var(--accent) 36%, var(--line));
+      background: color-mix(in srgb, var(--accent) 10%, white);
+      color: var(--accent);
+    }
+
+    .name {
+      display: block;
+      margin-bottom: 3px;
+      font-size: 16px;
+      font-weight: 700;
+      line-height: 1.25;
+    }
+
+    .trait {
+      display: block;
+      overflow: hidden;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.4;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .sample-icon {
+      width: 52px;
+      height: 52px;
+      object-fit: contain;
+      filter: drop-shadow(0 3px 5px rgba(15, 23, 42, .18));
+    }
+
+    .stage {
+      position: relative;
+      overflow: hidden;
+      border-top: 1px solid var(--line);
+      background:
+        linear-gradient(90deg, rgba(255, 255, 255, .84), rgba(255, 255, 255, .96)),
+        repeating-linear-gradient(0deg, #edf2f6 0, #edf2f6 1px, transparent 1px, transparent 28px);
+    }
+
+    .mock-toolbar {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      height: 34px;
+      padding: 0 13px;
+      border-bottom: 1px solid #e6ecf1;
+      background: rgba(248, 250, 252, .94);
+    }
+
+    .mock-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #cbd5e1;
+    }
+
+    .mock-address {
+      width: min(260px, 58%);
+      height: 16px;
+      margin-left: 5px;
+      border: 1px solid #e1e7ed;
+      border-radius: 5px;
+      background: #fff;
+    }
+
+    .mock-copy {
+      position: absolute;
+      left: 17px;
+      top: 54px;
+      width: min(58%, 250px);
+    }
+
+    .mock-line {
+      height: 7px;
+      margin-bottom: 7px;
+      border-radius: 2px;
+      background: #dfe7ee;
+    }
+
+    .mock-line.title {
+      width: 66%;
+      height: 10px;
+      background: #c6d2dd;
+    }
+
+    .mock-line.short { width: 44%; }
+
+    .mock-button {
+      width: 68px;
+      height: 24px;
+      margin-top: 11px;
+      border-radius: 5px;
+      background: #dce9fb;
+    }
+
+    .cursor-demo {
+      position: absolute;
+      left: 66%;
+      top: 64%;
+      width: 0;
+      height: 0;
+      filter: drop-shadow(0 2px 5px rgba(15, 23, 42, .2));
+    }
+
+    .cursor-demo img {
+      position: absolute;
+      left: -4px;
+      top: -3px;
+      display: block;
+      width: 26px;
+      height: 26px;
+    }
+
+    .cursor-label {
+      position: absolute;
+      left: 15px;
+      top: 17px;
+      padding: 3px 8px;
+      border-radius: 10px;
+      background: var(--accent);
+      color: #fff;
+      font-size: 11px;
+      line-height: 1.1;
+      white-space: nowrap;
+      box-shadow:
+        0 2px 6px rgba(15, 23, 42, .25),
+        inset 0 0 0 1px rgba(255, 255, 255, .16);
+    }
+
+    .note {
+      display: flex;
+      justify-content: space-between;
+      gap: 18px;
+      margin-top: 18px;
+      color: var(--muted);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    kbd {
+      padding: 1px 5px;
+      border: 1px solid var(--line);
+      border-bottom-color: var(--line-strong);
+      border-radius: 4px;
+      background: var(--surface);
+      color: var(--ink);
+      font: inherit;
+      font-size: 11px;
+    }
+
+    @media (max-width: 760px) {
+      .page {
+        width: min(100% - 24px, 560px);
+        padding-top: 22px;
+      }
+
+      .page-head {
+        align-items: flex-start;
+        flex-direction: column;
+        gap: 14px;
+      }
+
+      .selection { width: 100%; }
+      .options { grid-template-columns: 1fr; gap: 12px; }
+      .option { grid-template-rows: auto 146px; }
+      .note { display: block; }
+    }
+  </style>
+</head>
+<body>
+  <main class="page">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">BROWSER AGENT CURSOR</p>
+        <h1>智能体鼠标样式</h1>
+      </div>
+      <div class="selection" aria-live="polite">
+        <span class="selection-dot"></span>
+        当前选择
+        <strong id="selection-name">冰蓝</strong>
+      </div>
+    </header>
+
+    <section id="options" class="options" aria-label="鼠标样式候选"></section>
+
+    <div class="note">
+      <span id="source-note">经典双色箭头，白色描边和轻冷光让它在浅色页面上仍有边界。</span>
+      <span><kbd>1</kbd> 到 <kbd>4</kbd> 快速切换</span>
+    </div>
+  </main>
+
+  <script>
+    const options = [
+      {
+        id: 'obsidian',
+        name: '曜石',
+        trait: '经典轮廓 / 高对比 / 轻冷光',
+        note: '经典双色箭头，白色描边和轻冷光让它在浅色页面上仍有边界。',
+        accent: '#111827',
+        src: '../packages/ui/src/assets/agent-cursors/obsidian.svg'
+      },
+      {
+        id: 'ice',
+        name: '冰蓝',
+        trait: '圆角流线 / 品牌蓝 / 清爽',
+        note: '圆角流线造型更轻，冰蓝渐变和按钮、链接能形成同一套智能体操作语义。',
+        accent: '#1677ff',
+        src: '../packages/ui/src/assets/agent-cursors/ice.svg'
+      },
+      {
+        id: 'silver',
+        name: '银羽',
+        trait: '白色主体 / 深色描边 / 精密',
+        note: '白色主体配深色描边，在亮色网页上锐利克制，和浅色工作台最协调。',
+        accent: '#334155',
+        src: '../packages/ui/src/assets/agent-cursors/silver.svg'
+      },
+      {
+        id: 'amber',
+        name: '琥珀',
+        trait: '硬朗几何 / 暖金描边 / 强存在感',
+        note: '硬朗的几何轮廓和暖金描边辨识度最高，适合希望一眼看出 AI 正在接管的场景。',
+        accent: '#8a6100',
+        src: '../packages/ui/src/assets/agent-cursors/amber.svg'
+      }
+    ];
+
+    const root = document.documentElement;
+    const optionsEl = document.querySelector('#options');
+    const selectionName = document.querySelector('#selection-name');
+    const sourceNote = document.querySelector('#source-note');
+    let selected = 'ice';
+
+    function render() {
+      optionsEl.innerHTML = options.map((option, index) => `
+        <button
+          type="button"
+          class="option"
+          data-id="${option.id}"
+          aria-pressed="${String(option.id === selected)}"
+          style="--accent: ${option.accent}"
+        >
+          <span class="option-head">
+            <span class="number">${index + 1}</span>
+            <span>
+              <span class="name">${option.name}</span>
+              <span class="trait">${option.trait}</span>
+            </span>
+            <img class="sample-icon" src="${option.src}" alt="" draggable="false">
+          </span>
+          <span class="stage" aria-hidden="true">
+            <span class="mock-toolbar">
+              <span class="mock-dot"></span>
+              <span class="mock-dot"></span>
+              <span class="mock-dot"></span>
+              <span class="mock-address"></span>
+            </span>
+            <span class="mock-copy">
+              <span class="mock-line title"></span>
+              <span class="mock-line"></span>
+              <span class="mock-line short"></span>
+              <span class="mock-button"></span>
+            </span>
+            <span class="cursor-demo">
+              <img src="${option.src}" alt="" draggable="false">
+              <span class="cursor-label">点击</span>
+            </span>
+          </span>
+        </button>
+      `).join('');
+    }
+
+    function select(id) {
+      const option = options.find(item => item.id === id);
+      if (!option) return;
+      selected = id;
+      root.style.setProperty('--selection-accent', option.accent);
+      selectionName.textContent = option.name;
+      sourceNote.textContent = option.note;
+      render();
+    }
+
+    optionsEl.addEventListener('click', event => {
+      const button = event.target.closest('.option');
+      if (button) select(button.dataset.id);
+    });
+
+    window.addEventListener('keydown', event => {
+      const index = Number(event.key) - 1;
+      if (index >= 0 && index < options.length) select(options[index].id);
+    });
+
+    select('ice');
+  </script>
+</body>
+</html>

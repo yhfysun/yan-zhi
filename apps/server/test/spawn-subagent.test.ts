@@ -126,7 +126,7 @@ describe('④ 权限分级必须穿透到子智能体', () => {
   it('★★ spawn_subagent 本身属委派类：只读会话必须拒绝', () => {
     const body = win(PERM, 'DELEGATION_TOOLS', 200, 'DELEGATION_TOOLS');
     expect(body, '★ 只读会话能生成子智能体 → 绕过权限分级的后门')
-      .toMatch(/'call_agent',\s*'spawn_subagent'/);
+      .toMatch(/'call_agent',\s*'route_agent',\s*'spawn_subagent'/);
   });
 
   it('★★ 父级工具全集必须按会话权限过滤（只读会话里写类工具不进全集）', () => {

@@ -1,5 +1,6 @@
 // @yan-zhi/shared - 全局共享类型与工具
 export * from './types/index';
+export * from './app-guide';
 export * from './utils/index';
 export * from './execution';
 export * from './page-assets/types';
@@ -37,3 +38,6 @@ export * from './notes/index';
 
 // 资讯中心：公开 RSS、应用内正文与证券行情共用同一套接口类型。
 export * from './news/types';
+
+// 短剧制片：作品、剧集、资产、导演站位、提案和分镜提示词拼装。
+export * from './drama/index';

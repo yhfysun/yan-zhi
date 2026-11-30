@@ -45,8 +45,15 @@ describe('英语学习陪练 · id 与 seed 结构', () => {
     expect(builtinLearningAgentDefs[0].force_sync).toBe(true);
   });
 
-  it('P1 挂 3 个只读学习查询工具（白名单与 learning/tools.ts 成对维护）', () => {
-    expect(LEARNING_AGENT_BUILTIN_TOOLS).toEqual(['learning_get_profile', 'learning_query_words', 'learning_get_history']);
+  it('挂载只读学习查询与沉浸步骤工具（白名单与 learning/tools.ts 成对维护）', () => {
+    expect(LEARNING_AGENT_BUILTIN_TOOLS).toEqual([
+      'learning_get_profile',
+      'learning_query_words',
+      'learning_get_history',
+      'learning_get_catalog',
+      'learning_get_course_step',
+      'learning_get_progress',
+    ]);
     expect(JSON.parse(String(builtinLearningAgentDefs[0].builtin_tool_ids))).toEqual(LEARNING_AGENT_BUILTIN_TOOLS);
   });
 

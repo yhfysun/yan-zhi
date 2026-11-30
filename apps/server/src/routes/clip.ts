@@ -47,6 +47,12 @@ import {
   planTalkingCut, splitSegmentByKeeps, sourceCutsToFilm, rippleTimelineLayers, TALKING_CUT_DEFAULTS,
 } from '../services/clip-talking-cut.js';
 import { applyMulticamBoundaries, rebuildMulticamGroup } from '../services/clip-multicam.js';
+import {
+  getDramaProject,
+  listDramaProjects,
+  saveDramaProjects,
+  upsertDramaProject,
+} from '../services/drama-store.js';
 
 /** 跑 ffmpeg（复用既有 exec-cmd 的 runCmd，与其它媒体链路同一实现）。 */
 async function runFfmpeg(bin: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; stderr: string }> {
@@ -127,6 +133,47 @@ async function buildProxyProbeRow(
 
 const router = Router();
 router.use(authMiddleware);
+
+// 短剧剧集项目：服务端持久化，供制片台与 AI 导演共用。
+router.get('/drama-projects', (req: Request, res: Response) => {
+  try {
+    return res.json({ projects: listDramaProjects(req.user?.userId || 'guest') });
+  } catch (e) {
+    return res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.put('/drama-projects', (req: Request, res: Response) => {
+  try {
+    const projects = Array.isArray(req.body?.projects) ? req.body.projects : [];
+    return res.json({ ok: true, projects: saveDramaProjects(req.user?.userId || 'guest', projects) });
+  } catch (e) {
+    return res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/drama-projects/:projectId', (req: Request, res: Response) => {
+  try {
+    const project = getDramaProject(req.user?.userId || 'guest', String(req.params.projectId || ''));
+    if (!project) return res.status(404).json({ error: '剧集项目不存在' });
+    return res.json({ project });
+  } catch (e) {
+    return res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.put('/drama-projects/:projectId', (req: Request, res: Response) => {
+  try {
+    const body = req.body?.project;
+    if (!body || typeof body !== 'object') return res.status(400).json({ error: 'project 必填' });
+    if (String(body.id || '') !== String(req.params.projectId || '')) {
+      return res.status(400).json({ error: 'project.id 与路径 projectId 不一致' });
+    }
+    return res.json({ ok: true, project: upsertDramaProject(req.user?.userId || 'guest', body) });
+  } catch (e) {
+    return res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
 
 /**
  * 探工程里每个素材的真实时长：键**同时挂 clip.id 与 file**。

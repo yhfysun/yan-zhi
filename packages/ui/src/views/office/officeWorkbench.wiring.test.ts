@@ -54,7 +54,7 @@ describe('P2-1 办公工作台骨架', () => {
     expect(WORKBENCH).not.toMatch(/<ChatInputArea \/>/);
   });
 
-  it('办公 AI 侧栏保留完整空间/子目录/任务树，而不是只列最近会话', () => {
+  it('办公 AI 侧栏保留完整空间/子目录/任务树，并支持调整最近任务高度', () => {
     const CHAT = strip(readRepo('packages/ui/src/views/Chat.vue'));
     expect(OFFICE_AI).toMatch(/<ChatSidebar/);
     expect(OFFICE_AI).toMatch(/\.oai-directory/);
@@ -64,14 +64,13 @@ describe('P2-1 办公工作台骨架', () => {
     expect(CHAT).not.toContain("officePanel.value === 'ai'");
     expect(CHAT).not.toContain('class="conv-toggle"');
     expect(CHAT_CSS).not.toMatch(/\.conv-toggle\s*\{/);
-    expect(OFFICE_AI).toContain('定时任务');
-    expect(OFFICE_AI).toContain('发布');
     expect(OFFICE_AI).toContain('<div class="oai-directory">');
-    expect(OFFICE_AI).not.toContain('oai-recent-resize');
+    expect(OFFICE_AI).toContain('oai-recent-resize');
     expect(APP).toContain('officeAiSidebarR');
     expect(APP).toContain('office-ai-sidebar-resize');
     expect(CHAT_CSS).toMatch(/\.conv-main\s*\{[^}]*display:\s*grid/);
     expect(CHAT_CSS).toMatch(/\.conv-meta\s*\{[^}]*max-width:\s*76px/);
+    expect(CHAT_CSS).toMatch(/\.conv-dot\.run\s*\{[\s\S]*?animation:\s*conv-run-spin/);
   });
 
   it('办公人工模式同时提供任务台、工作区概览和文件编辑器', () => {
@@ -86,18 +85,19 @@ describe('P2-1 办公工作台骨架', () => {
     expect(WORKBENCH).toMatch(/<OfficeDocumentView/);
   });
 
-  it('在办公壳内直连定时任务与发布主工作区', () => {
-    expect(OFFICE_AI).toContain("router.push('/scheduled-tasks')");
-    expect(OFFICE_AI).toContain("router.push('/publish-queue')");
-    expect(OFFICE_AI).not.toMatch(/openSidePanel\('task'\)/);
-    expect(OFFICE_AI).not.toMatch(/openSidePanel\('publish'\)/);
+  it('办公壳不再用六个快捷按钮重复承载全局面板入口', () => {
+    expect(ROUTER).toContain("path: '/scheduled-tasks'");
+    expect(ROUTER).toContain("path: '/publish-queue'");
+    expect(OFFICE_AI).not.toContain('class="oai-nav"');
+    expect(OFFICE_AI).not.toContain("router.push('/scheduled-tasks')");
+    expect(OFFICE_AI).not.toContain("router.push('/publish-queue')");
+    expect(OFFICE_AI).not.toContain("router.push('/memory')");
   });
 
-  it('办公侧栏的宠物入口进入独立宠物页，并保留办公壳左侧栏', () => {
+  it('宠物页仍保留办公壳左侧栏，但不再占用侧栏快捷入口', () => {
     expect(ROUTER).toMatch(/path: '\/pet-settings'[\s\S]{0,160}PetSettings\.vue/);
     expect(APP).toMatch(/officeAiShellActive[\s\S]{0,220}\/pet-settings/);
-    expect(OFFICE_AI).toContain("router.push('/pet-settings')");
-    expect(OFFICE_AI).toContain("route.path === '/pet-settings'");
+    expect(OFFICE_AI).not.toContain("router.push('/pet-settings')");
     expect(PET_SETTINGS).toContain('<Settings embedded pane="pet"');
     expect(PET_SETTINGS).not.toContain('宠物伴星');
     expect(PET_SETTINGS).not.toContain('pet-settings-page-head');

@@ -211,6 +211,11 @@ vi.mock('../src/db.js', () => ({
   hasSqliteVec: false,
 }));
 vi.mock('@yan-zhi/core', () => ({
+  canonicalToolName: (name: string) => ({
+    get_api_tools: 'tool_list',
+    api_tool_search: 'tool_search',
+    api_tool_detail: 'tool_detail',
+  } as Record<string, string>)[name] || name,
   // repo-map（经 llm-task-manager import）模块加载期 loadTsCompiler() 预热 + parseWithTs 提符号；白名单 mock 必须同步补
   loadTsCompiler: async () => null,
   parseWithTs: () => null,

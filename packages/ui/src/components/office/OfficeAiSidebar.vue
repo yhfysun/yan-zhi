@@ -1,35 +1,9 @@
 <template>
   <aside class="office-ai-sidebar" aria-label="办公 AI 工作区">
-    <nav class="oai-nav" aria-label="AI 功能">
-      <button type="button" :class="{ active: route.path === '/chat' && chat.sideTab.value === 'chat' }" @click="openSidePanel('chat')">
-        <MessageSquare :size="15" />
-        <span>对话</span>
-      </button>
-      <button type="button" :class="{ active: route.path === '/scheduled-tasks' }" @click="openScheduledTasks">
-        <Clock3 :size="15" />
-        <span>定时任务</span>
-      </button>
-      <button type="button" :class="{ active: route.path === '/publish-queue' }" @click="openPublishQueue">
-        <Send :size="15" />
-        <span>发布</span>
-      </button>
-      <button type="button" @click="openClipboard">
-        <Clipboard :size="15" />
-        <span>剪贴板</span>
-      </button>
-      <button type="button" :class="{ active: route.path === '/pet-settings' }" @click="openPet">
-        <PawPrint :size="15" />
-        <span>宠物</span>
-      </button>
-      <button type="button" :class="{ active: route.path === '/memory' }" @click="router.push('/memory')">
-        <Brain :size="15" />
-        <span>记忆</span>
-      </button>
-    </nav>
-
     <section
       v-if="recentTasks.length"
       class="oai-recent"
+      :style="{ height: `${recentHeight}px` }"
       aria-label="最近任务"
     >
       <header><span>最近任务</span><small>{{ recentTasks.length }}</small></header>
@@ -38,13 +12,22 @@
           v-for="task in visibleRecentTasks"
           :key="task.id"
           class="oai-recent-task"
+          :class="{
+            'is-current': task.id === chat.store.currentConvId,
+            'is-running': isTaskRunning(task.id),
+          }"
           type="button"
           :title="task.title || '未命名任务'"
+          :aria-label="recentTaskAriaLabel(task)"
+          :aria-current="task.id === chat.store.currentConvId ? 'page' : undefined"
           @click="openConversation(task.id)"
         >
           <MessageSquare :size="13" />
-          <span>{{ task.title || '未命名任务' }}</span>
-          <i v-if="chat.store.runningConvIds.has(task.id)"></i>
+          <span class="oai-recent-title">{{ task.title || '未命名任务' }}</span>
+          <span class="oai-recent-status" aria-hidden="true">
+            <span v-if="isTaskRunning(task.id)" class="oai-running-ring"></span>
+            <span v-else-if="task.id === chat.store.currentConvId" class="oai-current-dot"></span>
+          </span>
         </button>
         <button
           v-if="remainingRecentTasks"
@@ -57,6 +40,20 @@
         </button>
       </div>
     </section>
+    <button
+      v-if="recentTasks.length"
+      type="button"
+      class="oai-recent-resize"
+      :class="{ dragging: recentResizing }"
+      role="separator"
+      aria-label="上下拖动调整最近任务高度"
+      aria-orientation="horizontal"
+      :aria-valuenow="recentHeight"
+      :aria-valuemin="RECENT_MIN_HEIGHT"
+      :aria-valuemax="RECENT_MAX_HEIGHT"
+      @pointerdown="startRecentResize"
+      @keydown="resizeRecentWithKeyboard"
+    ></button>
 
     <div class="oai-directory">
       <ChatSidebar
@@ -69,10 +66,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Brain, Clipboard, Clock3, MessageSquare, PawPrint, Send } from 'lucide-vue-next';
-import { ElMessage } from 'element-plus';
+import { MessageSquare } from 'lucide-vue-next';
 import { useChat } from '../../composables/chat/useChat';
 import { setOfficePanel } from '../../stores/officeWorkbench';
 import { setMode } from '../../stores/mode';
@@ -81,12 +77,77 @@ import ChatSidebar from '../chat/ChatSidebar.vue';
 const route = useRoute();
 const router = useRouter();
 const chat = useChat();
+const RECENT_HEIGHT_KEY = 'yz.office.ai.recent-height';
+const RECENT_MIN_HEIGHT = 92;
+const RECENT_MAX_HEIGHT = 320;
 const RECENT_TASK_PAGE_SIZE = 20;
 const recentTaskLimit = ref(RECENT_TASK_PAGE_SIZE);
+const recentHeight = ref(readRecentHeight());
+const recentResizing = ref(false);
+let recentResizeStartY = 0;
+let recentResizeStartHeight = recentHeight.value;
 
 onMounted(() => {
   chat.sideTab.value = 'chat';
 });
+onBeforeUnmount(stopRecentResize);
+
+function readRecentHeight(): number {
+  try {
+    const value = Number(localStorage.getItem(RECENT_HEIGHT_KEY));
+    if (Number.isFinite(value)) {
+      return Math.min(RECENT_MAX_HEIGHT, Math.max(RECENT_MIN_HEIGHT, value));
+    }
+  } catch {
+    // localStorage is optional in privacy-restricted webviews.
+  }
+  return 174;
+}
+
+function persistRecentHeight(): void {
+  try {
+    localStorage.setItem(RECENT_HEIGHT_KEY, String(recentHeight.value));
+  } catch {
+    // localStorage is optional in privacy-restricted webviews.
+  }
+}
+
+function onRecentResize(event: PointerEvent): void {
+  recentHeight.value = Math.min(
+    RECENT_MAX_HEIGHT,
+    Math.max(RECENT_MIN_HEIGHT, recentResizeStartHeight + event.clientY - recentResizeStartY),
+  );
+}
+
+function stopRecentResize(): void {
+  window.removeEventListener('pointermove', onRecentResize);
+  window.removeEventListener('pointerup', stopRecentResize);
+  window.removeEventListener('pointercancel', stopRecentResize);
+  recentResizing.value = false;
+  persistRecentHeight();
+}
+
+function startRecentResize(event: PointerEvent): void {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  recentResizeStartY = event.clientY;
+  recentResizeStartHeight = recentHeight.value;
+  recentResizing.value = true;
+  window.addEventListener('pointermove', onRecentResize);
+  window.addEventListener('pointerup', stopRecentResize, { once: true });
+  window.addEventListener('pointercancel', stopRecentResize, { once: true });
+}
+
+function resizeRecentWithKeyboard(event: KeyboardEvent): void {
+  if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+  event.preventDefault();
+  if (event.key === 'ArrowUp') recentHeight.value -= 16;
+  if (event.key === 'ArrowDown') recentHeight.value += 16;
+  if (event.key === 'Home') recentHeight.value = RECENT_MIN_HEIGHT;
+  if (event.key === 'End') recentHeight.value = RECENT_MAX_HEIGHT;
+  recentHeight.value = Math.min(RECENT_MAX_HEIGHT, Math.max(RECENT_MIN_HEIGHT, recentHeight.value));
+  persistRecentHeight();
+}
 
 const recentTasks = computed(() => [...(chat.store.conversations || [])]
   .filter((task) => !task.archivedAt && !task.deletedAt)
@@ -98,30 +159,15 @@ function loadMoreRecentTasks(): void {
   recentTaskLimit.value += RECENT_TASK_PAGE_SIZE;
 }
 
-function openClipboard(): void {
-  const api = (window as unknown as { electronAPI?: { clipboardPanel?: { toggle?: () => void } } }).electronAPI;
-  if (api?.clipboardPanel?.toggle) {
-    api.clipboardPanel.toggle();
-    return;
-  }
-  ElMessage.info('超级剪贴板仅在桌面端提供独立窗口');
+function isTaskRunning(id: string): boolean {
+  return chat.store.runningConvIds.has(id);
 }
 
-async function openSidePanel(tab: 'chat'): Promise<void> {
-  chat.sideTab.value = tab;
-  setOfficePanel('ai');
-  setMode('office');
-  if (route.path !== '/chat') await router.push('/chat');
-}
-
-async function openScheduledTasks(): Promise<void> {
-  chat.sideTab.value = 'chat';
-  if (route.path !== '/scheduled-tasks') await router.push('/scheduled-tasks');
-}
-
-async function openPublishQueue(): Promise<void> {
-  chat.sideTab.value = 'chat';
-  if (route.path !== '/publish-queue') await router.push('/publish-queue');
+function recentTaskAriaLabel(task: { id: string; title?: string }): string {
+  const title = task.title || '未命名任务';
+  if (isTaskRunning(task.id)) return `${title}，运行中`;
+  if (task.id === chat.store.currentConvId) return `${title}，当前任务`;
+  return title;
 }
 
 async function openConversation(id: string): Promise<void> {
@@ -131,10 +177,6 @@ async function openConversation(id: string): Promise<void> {
   setMode('office');
   if (route.path !== '/chat') await router.push('/chat');
   if (id !== chat.store.currentConvId) await chat.selectConv(id);
-}
-
-function openPet(): void {
-  if (route.path !== '/pet-settings') void router.push('/pet-settings').catch(() => {});
 }
 </script>
 
@@ -149,42 +191,9 @@ function openPet(): void {
   border-right: 1px solid var(--el-border-color-lighter);
   background: var(--el-bg-color);
 }
-.oai-nav {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  padding: 10px 8px;
-}
-.oai-nav button {
-  display: flex;
-  min-width: 0;
-  min-height: 38px;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  padding: 4px 3px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--el-text-color-regular);
-  font: inherit;
-  font-size: 9.5px;
-  text-align: center;
-  cursor: pointer;
-}
-.oai-nav button span {
-  overflow: hidden;
-  max-width: 100%;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.oai-nav button:hover { background: var(--el-fill-color-light); }
-.oai-nav button.active { background: #f1f4f2; color: #23342d; font-weight: 650; }
 .oai-recent {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: min(280px, 42vh);
+  flex: none;
+  min-height: 92px;
   overflow: hidden;
   padding: 7px 8px;
   border-top: 1px solid var(--el-border-color-lighter);
@@ -199,14 +208,14 @@ function openPet(): void {
   font-weight: 650;
 }
 .oai-recent-list {
-  max-height: calc(min(280px, 42vh) - 29px);
+  height: calc(100% - 17px);
   overflow-y: auto;
 }
 .oai-recent-task {
   display: grid;
   width: 100%;
   min-height: 30px;
-  grid-template-columns: 14px minmax(0, 1fr) 6px;
+  grid-template-columns: 14px minmax(0, 1fr) 12px;
   align-items: center;
   gap: 7px;
   padding: 4px 6px;
@@ -218,17 +227,34 @@ function openPet(): void {
   cursor: pointer;
 }
 .oai-recent-task:hover { background: var(--el-fill-color-light); }
-.oai-recent-task span {
+.oai-recent-task.is-current { background: color-mix(in srgb, var(--el-color-primary) 6%, transparent); }
+.oai-recent-title {
   overflow: hidden;
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.oai-recent-task i {
-  width: 6px;
-  height: 6px;
+.oai-recent-status {
+  display: grid;
+  width: 12px;
+  height: 12px;
+  place-items: center;
+}
+.oai-current-dot {
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
-  background: var(--el-color-warning);
+  background: var(--el-color-primary);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--el-color-primary) 35%, transparent);
+  animation: oai-current-pulse 1.8s ease-out infinite;
+}
+.oai-running-ring {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid color-mix(in srgb, var(--el-color-primary) 22%, transparent);
+  border-top-color: var(--el-color-primary);
+  border-radius: 50%;
+  animation: oai-running-spin 0.8s linear infinite;
 }
 .oai-recent-more {
   display: flex;
@@ -254,6 +280,40 @@ function openPet(): void {
 .oai-recent-more span {
   color: var(--el-text-color-placeholder);
   font-size: 9px;
+}
+.oai-recent-resize {
+  position: relative;
+  flex: 0 0 7px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: row-resize;
+  touch-action: none;
+}
+.oai-recent-resize::after {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  width: 34px;
+  height: 2px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--el-border-color) 72%, transparent);
+  content: "";
+  transform: translateX(-50%);
+  transition: background 0.14s ease;
+}
+.oai-recent-resize:hover::after,
+.oai-recent-resize:focus-visible::after,
+.oai-recent-resize.dragging::after {
+  background: var(--el-color-primary);
+}
+@keyframes oai-current-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--el-color-primary) 30%, transparent); }
+  70%, 100% { box-shadow: 0 0 0 5px transparent; }
+}
+@keyframes oai-running-spin {
+  to { transform: rotate(360deg); }
 }
 .oai-directory {
   display: flex;
@@ -282,5 +342,11 @@ function openPet(): void {
 }
 @media (max-width: 1100px) {
   .office-ai-sidebar { width: 204px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .oai-current-dot,
+  .oai-running-ring {
+    animation: none;
+  }
 }
 </style>

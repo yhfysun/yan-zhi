@@ -27,6 +27,16 @@ export class CallAgentTool implements BuiltInTool {
         type: 'string',
         description: '可选：指定子智能体用哪个模型(model id)。需属于给定 platformId 对应平台（不传 platformId 时自动解析平台）。缺省时依次用子智能体自身配置、主智能体当前模型。图片/视频/视觉等任务建议指定对应能力的模型。',
       },
+      tools: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '可选：本次只授予子智能体这些工具（支持 browser_* 前缀通配）。必须是该子智能体自身已声明工具的子集；留空数组 = 本次不给工具。缺省 = 保留子智能体原有工具面。',
+      },
+      toolExclude: {
+        type: 'array',
+        items: { type: 'string' },
+        description: '可选：在本次工具子集中排除某些工具（支持前缀通配）。仅传 toolExclude 时，从该子智能体完整工具面中排除。',
+      },
       async: {
         type: 'boolean',
         description: '可选：true = 后台并行执行，立即返回启动回执，子智能体跑完后结果自动发回本会话（适合互不依赖的重活，如同时让多个子智能体各查一块）；缺省 false = 同步等待结果（适合下一步依赖它的输出）。同一会话后台并发上限 3 个。',

@@ -6,6 +6,21 @@ import {
   getLearningV2Subjects,
 } from './v2.js';
 
+const SKILL_SUBJECTS = new Set([
+  'english',
+  'japanese',
+  'calligraphy',
+  'music',
+  'programming',
+  'algorithms',
+  'memory',
+  'security',
+  'medicine',
+]);
+const ACTION_EVIDENCE = /运行|执行|输入|输出|观察|记录|比较|计算|读取|书写|朗读|听|说|写|画|搭建|安装|配置|修改|提交|打开|测量|实验|验证|测试|调用|实现|判断|分类|推导|证明|显示|提供|返回|拉取|遍历|生成|扩容|回滚/;
+const CAUSAL_EVIDENCE = /因为|由于|导致|使得|推动|影响|结果|机制|条件|转折|前提|后果|因果|反馈|原因|从而|因此|所以|依赖|约束/;
+const OBSERVABLE_CHECK = /至少|条|项|次|分钟|秒|字|词|组|题|表|图|代码|输出|错误|差异|结果|步骤|证据|版本|单位|数值|行/;
+
 function contentSkeleton(value: string): string {
   return value.replace(/[“”‘’"'`、，。；：！？,.!?;:()[\]{}<>《》\s]/g, '');
 }
@@ -22,6 +37,14 @@ const CHINESE_NUMBER: Record<string, number> = {
   九: 9,
   十: 10,
 };
+
+const LENGTH_PADDING_TEMPLATES = [
+  '原步骤重述',
+  '复核重述',
+  '本步复核记录',
+  '本步以“',
+  '学完这一步，必须记录输入、状态变化、失败方式和可验证证据',
+] as const;
 
 function requestedTimelineNodes(task: string | undefined): number {
   if (!task) return 0;
@@ -62,6 +85,10 @@ it('prints runtime content quality by subject', () => {
   const quizPromptOwners = new Map<string, string[]>();
   const guidedPracticeOwners = new Map<string, string[]>();
   const semanticFragmentOwners = new Map<string, Set<string>>();
+  const paddedBodyOwners: Array<{ course: string; step: string; phrase: string }> = [];
+  const repeatedSentenceOwners: Array<{ course: string; step: string; sentence: string }> = [];
+  const courseNamePrefixOwners: Array<{ course: string; count: number }> = [];
+  const punctuationDefectOwners: Array<{ course: string; step: string; body: string }> = [];
   for (const subject of getLearningV2Subjects()) {
     for (const item of subject.courses) {
       const plan = getLearningV2CoursePlan(subject.key, item.name);
@@ -70,6 +97,20 @@ it('prints runtime content quality by subject', () => {
       for (const step of plan.steps) {
         const body = step.body.trim();
         if (body.length < 40) continue;
+        for (const phrase of LENGTH_PADDING_TEMPLATES) {
+          if (body.includes(phrase)) {
+            paddedBodyOwners.push({ course: courseLabel, step: step.title, phrase });
+          }
+        }
+        if (/[。！？；]，/.test(body)) {
+          punctuationDefectOwners.push({ course: courseLabel, step: step.title, body });
+        }
+        const sentences = body.split(/[。！？]/).map((item) => item.trim()).filter(Boolean);
+        for (const sentence of sentences) {
+          if (sentence.length >= 12 && sentences.filter((item) => item === sentence).length > 1) {
+            repeatedSentenceOwners.push({ course: courseLabel, step: step.title, sentence });
+          }
+        }
         bodyOwners.set(body, [...(bodyOwners.get(body) ?? []), `${courseLabel}/${step.title}`]);
         for (const sentence of body.split(/[。！？；]/).map((item) => item.trim())) {
           if (sentence.length < 18) continue;
@@ -85,6 +126,10 @@ it('prints runtime content quality by subject', () => {
           owners.add(courseLabel);
           semanticFragmentOwners.set(fragment, owners);
         }
+      }
+      const prefixedBodies = plan.steps.filter((step) => step.body.trim().startsWith(item.name)).length;
+      if (prefixedBodies >= 2) {
+        courseNamePrefixOwners.push({ course: courseLabel, count: prefixedBodies });
       }
       for (const quiz of plan.quiz) {
         const prompt = quiz.prompt.trim();
@@ -124,6 +169,10 @@ it('prints runtime content quality by subject', () => {
     repeatedSemanticFragments.length,
     repeatedSemanticFragments.slice(0, 10),
   );
+  console.log('length-padding template bodies', paddedBodyOwners.length, paddedBodyOwners.slice(0, 10));
+  console.log('within-step repeated sentences', repeatedSentenceOwners.length, repeatedSentenceOwners.slice(0, 10));
+  console.log('course-name-prefix bodies', courseNamePrefixOwners.length, courseNamePrefixOwners.slice(0, 10));
+  console.log('punctuation defect bodies', punctuationDefectOwners.length, punctuationDefectOwners.slice(0, 10));
   const usability = getLearningV2Subjects().map((subject) => {
     const plans = subject.courses.map((course) => ({
       course,
@@ -134,8 +183,8 @@ it('prints runtime content quality by subject', () => {
       subject: subject.name,
       courses: plans.length,
       fiveSteps: plans.filter(({ plan }) => plan.steps.length === 5).length,
-      shortBodies: plans.reduce((sum, { plan }) =>
-        sum + plan.steps.filter((step) => step.body.trim().length < 60).length, 0),
+      under40Bodies: plans.reduce((sum, { plan }) =>
+        sum + plan.steps.filter((step) => step.body.trim().length < 40).length, 0),
       under100Bodies: plans.reduce((sum, { plan }) =>
         sum + plan.steps.filter((step) => step.body.trim().length < 100).length, 0),
       quizFour: plans.filter(({ plan }) => plan.quiz.length >= 4).length,
@@ -205,7 +254,7 @@ it('prints runtime content quality by subject', () => {
     practiceCourses: usability.reduce((sum, row) => sum + row.practiceReady, 0),
     sourceCourses: usability.reduce((sum, row) => sum + row.sourcesReady, 0),
     errorCourses: usability.reduce((sum, row) => sum + row.errorsReady, 0),
-    shortStepBodies: usability.reduce((sum, row) => sum + row.shortBodies, 0),
+    under40StepBodies: usability.reduce((sum, row) => sum + row.under40Bodies, 0),
     under100StepBodies: usability.reduce((sum, row) => sum + row.under100Bodies, 0),
     templateGuidance: usability.reduce((sum, row) => sum + row.templateGuidance, 0),
     reviewedCourses: usability.reduce((sum, row) => sum + row.reviewed, 0),
@@ -259,6 +308,10 @@ it('prints runtime content quality by subject', () => {
   expect(duplicateQuizPrompts).toHaveLength(0);
   expect(duplicateGuidedPractice).toHaveLength(0);
   expect(repeatedSemanticFragments).toHaveLength(0);
+  expect(paddedBodyOwners).toHaveLength(0);
+  expect(repeatedSentenceOwners).toHaveLength(0);
+  expect(courseNamePrefixOwners).toHaveLength(0);
+  expect(punctuationDefectOwners).toHaveLength(0);
   expect(rows.reduce((sum, row) => sum + row.generated, 0)).toBe(0);
   expect(rows.reduce((sum, row) => sum + row.expanded, 0)).toBe(0);
   for (const row of usability) {
@@ -273,7 +326,7 @@ it('prints runtime content quality by subject', () => {
   expect(usabilityTotals.courses).toBe(1387);
   expect(usabilityTotals.quizCourses).toBe(usabilityTotals.courses);
   expect(usabilityTotals.practiceCourses).toBe(usabilityTotals.courses);
-  expect(usabilityTotals.shortStepBodies).toBe(0);
+  expect(usabilityTotals.under40StepBodies).toBe(0);
   expect(usabilityTotals.templateGuidance).toBe(0);
   expect(usabilityTotals.reviewedCourses + usabilityTotals.structuredCourses)
     .toBe(usabilityTotals.courses);
@@ -313,4 +366,47 @@ it('keeps four quiz questions functionally distinct across every quiz bank', () 
 
   console.log('quiz functional distinctness gaps', gaps.length, gaps.slice(0, 30));
   expect(gaps).toHaveLength(0);
+});
+
+it('accepts every course by skill practice or causal explanation evidence', () => {
+  const failures: Array<{ course: string; reason: string }> = [];
+
+  for (const subject of getLearningV2Subjects()) {
+    const skill = SKILL_SUBJECTS.has(subject.key);
+    for (const course of subject.courses) {
+      const plan = getLearningV2CoursePlan(subject.key, course.name);
+      const body = plan.steps.map((step) => step.body).join('\n');
+      const teachingText = plan.steps.flatMap((step) => [
+        step.body,
+        step.objective ?? '',
+        step.practice ?? '',
+        step.checkpoint ?? '',
+      ]).join('\n');
+      const actionEvidence = [
+        body,
+        plan.guidedPractice,
+        plan.independentPractice,
+        plan.codeLab?.description ?? '',
+      ].join('\n');
+      const tag = `${subject.name}/${course.name}`;
+
+      if (!plan.prerequisite.trim() || !plan.plainLanguageGoal.trim()) {
+        failures.push({ course: tag, reason: 'missing prerequisite or goal' });
+      }
+      if (plan.commonErrors.length < 2 || plan.sourceRefs.length < 2) {
+        failures.push({ course: tag, reason: 'missing errors or sources' });
+      }
+      if (!OBSERVABLE_CHECK.test(teachingText)) {
+        failures.push({ course: tag, reason: 'no observable check' });
+      }
+      if (skill && !ACTION_EVIDENCE.test(actionEvidence)) {
+        failures.push({ course: tag, reason: 'skill course has no actionable evidence' });
+      }
+      if (!skill && !CAUSAL_EVIDENCE.test(teachingText)) {
+        failures.push({ course: tag, reason: 'knowledge course lacks causal explanation' });
+      }
+    }
+  }
+
+  expect(failures).toEqual([]);
 });

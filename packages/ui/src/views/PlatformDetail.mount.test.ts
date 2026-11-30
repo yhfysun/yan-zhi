@@ -125,6 +125,14 @@ describe('PlatformDetail 真挂载 · 搜索条真的画出来了', () => {
     // 全量时 4 张卡（外加 add-card）
     expect(cards(host)).toHaveLength(4);
   });
+
+  it('模型卡片只保留测试与更多操作两枚按钮', async () => {
+    const host = await mount();
+    const actions = host.querySelector('.model-card-actions') as HTMLElement;
+    expect(actions).toBeTruthy();
+    expect(actions.querySelectorAll('button')).toHaveLength(2);
+    expect(actions.querySelector('[aria-label="更多模型操作"]')).toBeTruthy();
+  });
 });
 
 describe('PlatformDetail 真挂载 · 输入关键字 → 卡片真的被筛掉', () => {

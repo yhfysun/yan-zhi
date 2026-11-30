@@ -1,4 +1,4 @@
-// get_api_tools 内置工具 — 工具发现的**总入口**（2026-10-22 重写）
+// tool_list 内置工具 — 工具发现的**总入口**（2026-10-22 重写）
 //
 // ★★★ 重写原因（原有实现的三个硬伤）：
 //   ① **只按代码模块名分组**（agent/git/media…），不是按用户意图。模型搜「语音」时
@@ -93,13 +93,13 @@ export class GetApiToolsTool implements BuiltInTool {
     private readonly getExtra: (userId?: string) => Array<{ name: string; description?: string; source: ToolSource }> = () => [],
   ) {}
 
-  name = 'get_api_tools';
+  name = 'tool_list';
   description =
     '查询工具清单（工具发现的总入口，覆盖系统全量工具：api / 内置 / 自定义 / MCP）。三种用法：' +
     '① module="list"（默认）→ 列出所有分类及各自工具数量，**先看这个**；' +
     '② module="all" → 一次列出全部工具（可按 keyword 过滤，分页）；' +
     '③ module="<分类名>" → 该分类的工具（分页，每页最多 20）。' +
-    '★ 手头没有合适工具时先查这里，再对感兴趣的工具调 api_tool_detail 看参数。' +
+    '★ 手头没有合适工具时先查这里，再对感兴趣的工具调 tool_detail 看参数。' +
     '★ 返回里 executable=false 表示该工具未开放（调用会失败），不要去调它。' +
     '★ 查到的 api/内置工具即使没挂载到当前智能体也能直接调用；custom_/mcp_ 前缀的工具需挂载后调用。';
   inputSchema = {
@@ -141,8 +141,8 @@ export class GetApiToolsTool implements BuiltInTool {
           })),
           totalTools: all.length,
           hint:
-            '调用 get_api_tools({ module: "<分类名>" }) 看该类工具；' +
-            '或 module="all" 看全部；对具体工具用 api_tool_detail 查参数。',
+            '调用 tool_list({ module: "<分类名>" }) 看该类工具；' +
+            '或 module="all" 看全部；对具体工具用 tool_detail 查参数。',
         }),
       );
     }

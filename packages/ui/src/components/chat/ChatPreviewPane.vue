@@ -47,16 +47,17 @@
       <ChatGitPanel ref="gitPanelRef" :repo="gitRepoDir" @viewDiff="onViewDiff" />
     </div>
 
-    <div v-if="browserTab && supportsBrowser" v-show="browserTab.id === store.activeTabId" class="right-panel-body">
+    <div
+      v-if="browserTab && supportsBrowser"
+      v-show="browserTab.id === store.activeTabId"
+      ref="browserRuntimeSlot"
+      class="right-panel-body browser-runtime-slot"
+    >
       <!-- ★★★ 浏览器是「应用级」资源（三级归属模型，2026-10-15 用户澄清）：
            整个应用一份，切工作空间 / 切任务 / 切会话都不得销毁它。
-           ⇒ key 与 scope **固定**，不再随 currentConvId 变化。
-           此前 `:key="store.currentConvId" :scope="preview:${convId}"`：切会话即 unmount →
-           BrowserPanel onUnmounted 调 closeAllTabs 真销毁 BrowserView → 正在跑的
-           pageAgent 失去目标 webContents，任务直接中断（用户实报）。
-           scope 用裸 'preview'：BrowserPanel 的 isPreviewScope / agent 导航 watch /
-           主进程 tabCreated 广播三处均按「preview 与 preview:* 同空间」兼容。 -->
-      <BrowserPanel :key="'app-browser'" :scope="'preview'" />
+           真正的 BrowserPanel 已在 App 根层常驻；这里只保留占位矩形，把可见位置同步给
+           根层宿主。这样切菜单/切会话卸载本组件时，<webview> 不会跟着销毁。 -->
+      <div class="browser-runtime-slot-label">浏览器</div>
     </div>
 
     <div v-if="dataTab" v-show="dataTab.id === store.activeTabId" class="right-panel-body">
@@ -114,7 +115,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, onMounted, onBeforeUnmount, type Component } from 'vue';
+import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch, type Component } from 'vue';
 import { clampMenuPos } from '../../utils/menuPosition';
 import { useRouter } from 'vue-router';
 import { Close, Minus, Document, Link, Folder, Grid, Monitor, DataBoard, Collection, Back, Right, CircleClose } from '@element-plus/icons-vue';
@@ -125,7 +126,7 @@ import { useSpaceStore } from '../../stores/space';
 import { useDashboardStore } from '../../stores/dashboard';
 import type { PreviewTab } from '../../stores/chat';
 import FilePreview from '../FilePreview.vue';
-import BrowserPanel from '../BrowserPanel.vue';
+import { useBrowserRuntimeStore } from '../../stores/browser-runtime';
 import ChatGitPanel from './ChatGitPanel.vue';
 import ChatConsolePanel from './ChatConsolePanel.vue';
 import DataQueryWorkbench from './DataQueryWorkbench.vue';
@@ -139,6 +140,7 @@ const router = useRouter();
 const settingsStore = useSettingsStore();
 const spaceStore = useSpaceStore();
 const dashStore = useDashboardStore();
+const browserRuntimeStore = useBrowserRuntimeStore();
 
 /**
  * 有没有「图」可上板：会话里出现过数据看板（dataView）或智能体出的 .ydash 卡片，
@@ -182,6 +184,37 @@ const browserTab = computed(() => store.previewTabs.find((t) => t.kind === 'brow
 const dataTab = computed(() => store.previewTabs.find((t) => t.kind === 'data') || null);
 const consoleTab = computed(() => store.previewTabs.find((t) => t.kind === 'console') || null);
 const dashboardTab = computed(() => store.previewTabs.find((t) => t.kind === 'dashboard') || null);
+const browserRuntimeSlot = ref<HTMLElement | null>(null);
+const browserRuntimeSlotVisible = computed(() =>
+  !!browserTab.value
+  && supportsBrowser
+  && browserTab.value.id === store.activeTabId
+  && store.rightPanelOpen,
+);
+
+async function syncBrowserRuntimeSlot() {
+  if (!browserRuntimeSlotVisible.value) {
+    browserRuntimeStore.hide();
+    return;
+  }
+  await nextTick();
+  browserRuntimeStore.showFor(browserRuntimeSlot.value);
+}
+
+let browserRuntimeResizeObserver: ResizeObserver | null = null;
+watch(
+  [browserRuntimeSlotVisible, browserRuntimeSlot],
+  ([visible]) => {
+    browserRuntimeResizeObserver?.disconnect();
+    browserRuntimeResizeObserver = null;
+    if (visible && browserRuntimeSlot.value && typeof ResizeObserver !== 'undefined') {
+      browserRuntimeResizeObserver = new ResizeObserver(() => { void syncBrowserRuntimeSlot(); });
+      browserRuntimeResizeObserver.observe(browserRuntimeSlot.value);
+    }
+    void syncBrowserRuntimeSlot();
+  },
+  { flush: 'post' },
+);
 
 /** 仓库名（Git tab 标题）——与 gitRepoDir 同源，避免标题与面板内容两个目录 */
 const repoName = computed(() => {
@@ -281,8 +314,33 @@ function onDocMouseDown(e: MouseEvent) {
 }
 onMounted(() => {
   document.addEventListener('mousedown', onDocMouseDown, true);
+  window.addEventListener('resize', syncBrowserRuntimeSlot);
   // 「看板」入口要按已有看板判断显隐：挂载时拉一次列表（失败也不影响面板其它入口）
   void dashStore.loadList();
+  void syncBrowserRuntimeSlot();
 });
-onBeforeUnmount(() => document.removeEventListener('mousedown', onDocMouseDown, true));
+onBeforeUnmount(() => {
+  document.removeEventListener('mousedown', onDocMouseDown, true);
+  window.removeEventListener('resize', syncBrowserRuntimeSlot);
+  browserRuntimeResizeObserver?.disconnect();
+  browserRuntimeResizeObserver = null;
+  browserRuntimeStore.hide();
+});
 </script>
+
+<style scoped>
+/* 占位本体不绘制网页；根层 BrowserPanel 覆盖在这个矩形上。 */
+.browser-runtime-slot {
+  position: relative;
+}
+.browser-runtime-slot-label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  pointer-events: none;
+}
+</style>

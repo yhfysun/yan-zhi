@@ -11,6 +11,7 @@ const MOBILE_MAIN = readFileSync(resolve(__dirname, '../../../../apps/mobile/src
 const AGENTS = readFileSync(resolve(__dirname, 'Agents.vue'), 'utf8');
 const SKILL_MARKET = readFileSync(resolve(__dirname, 'skill-market/LocalSkillMarket.vue'), 'utf8');
 const PLATFORM_DETAIL = readFileSync(resolve(__dirname, 'PlatformDetail.vue'), 'utf8');
+const MENU_CSS = readFileSync(resolve(__dirname, '../styles/menu.css'), 'utf8');
 
 describe('移动设置 · 模型与智能管理入口', () => {
   it('首层提供模型平台、智能体、Skill 技能入口', () => {
@@ -62,15 +63,19 @@ describe('移动设置 · 模型与智能管理入口', () => {
     expect(MOBILE_MAIN).toContain("cancelButtonText: '继续使用'");
   });
 
-  it('模型卡片操作在移动端收为 3×2 等宽网格，不再退化成零散换行', () => {
+  it('模型卡片操作在移动端收为主操作 + 更多菜单，不再铺满彩色按钮', () => {
     expect(MODELS).toMatch(
-      /@media \(max-width: 767px\)[\s\S]*?\.card-actions\s*\{[\s\S]*?grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/,
+      /@media \(max-width: 767px\)[\s\S]*?\.card-actions\s*\{[\s\S]*?display:\s*flex[\s\S]*?\.platform-manage-btn\s*\{[\s\S]*?flex:\s*1/,
     );
+    expect(MODELS).toContain('aria-label="更多平台操作"');
   });
 
   it('移动端下拉浮层必须高于 Dialog 遮罩', () => {
     expect(APP).toMatch(
       /\.platform-mobile\s+\.el-select__popper\s*\{[\s\S]*?z-index:\s*10050\s*!important/,
+    );
+    expect(MENU_CSS).toMatch(
+      /@media \(max-width: 767px\)[\s\S]*?\.el-dropdown__popper\.el-popper[\s\S]*?z-index:\s*10050\s*!important/,
     );
   });
 

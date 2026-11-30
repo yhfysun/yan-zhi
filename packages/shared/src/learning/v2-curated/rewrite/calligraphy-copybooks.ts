@@ -1,19 +1,6 @@
 import type { LearningV2EventDetail, LearningV2Practice, LearningV2StudyPoint } from '../../v2-types.js';
 import type { CuratedCoursePlanPatchMap } from '../types.js';
 
-const EXPLANATION_CLOSINGS = [
-  '同时记录碑帖版本、工具条件、可观察差异和仍需复查的细节，避免只凭一次结果下结论。',
-  '还要保留原字、临写和失败样本，说明结构判断依据以及下一轮唯一需要调整的动作。',
-  '比较时固定碑帖版本、字号和工具，分别记录角度、长度、重心与起收变化再决定修改。',
-  '把动作、结构和视觉结果分开记录，遇到不一致先复查版本和刻拓边缘，再判断笔法。',
-  '复盘时写明适用字例、失败条件和可验证指标，不能只用更自然或更像作为评价。',
-  '保留过程图和练习量，检查同一动作能否重复出现，并区分偶发成功与稳定控制。',
-  '先定位是比例、位置还是笔画动作问题，再一次只改一个变量，避免修正被其他变化掩盖。',
-  '把单字放进行列和整幅关系中复核，确认重心、字距和可读性没有被局部效果破坏。',
-  '对照时同时看内部空间和外部轮廓，区分墨色厚薄、刻拓痕迹与真实结构误差。',
-  '最后写出一个能推翻当前判断的观察结果，并说明下一次需要补充哪类证据。',
-] as const;
-
 const q = (
   prompt: string,
   correct: string,
@@ -24,8 +11,7 @@ const q = (
 ): LearningV2Practice => {
   const options = [...distractors];
   options.splice(answer, 0, correct);
-  const closing = EXPLANATION_CLOSINGS[prompt.length % EXPLANATION_CLOSINGS.length];
-  return { prompt, options, answer, explanation: `${explanation}${closing}`, focus };
+  return { prompt, options, answer, explanation, focus };
 };
 
 const point = (label: LearningV2StudyPoint['label'], text: string, stepIndex: number): LearningV2StudyPoint =>
@@ -543,7 +529,7 @@ export const CALLIGRAPHY_COPYBOOKS_REWRITE: CuratedCoursePlanPatchMap = {
     quiz: [
       q('颜体宽博最准确来源是什么？', '外轮廓展开、内部空间稳定、横细竖粗与主笔支撑共同形成', ['每一笔都尽量粗', '把所有字写得一样大', '取消转折'], 0, '宽博是结构和视觉空间，不是统一加粗。厚度过度会堵塞内部并破坏重心。', '宽博'),
       q('横细竖粗应怎样判断？', '比较整字中的相对比例和支撑关系，不是固定数值', ['所有横竖粗细相同', '竖画越粗越好', '只看单个笔画'], 1, '粗细差要服务结构和主笔。比例失衡会让字下坠或失去横向展开。', '粗细比例'),
-      q('转折的筋力主要来自什么？', '速度、压力、笔毫支撑和方向过渡', ['突然砸出一个黑点', '完全不停顿地滑过', '把纸压破'], 2, '转折需要支撑和过渡。只压不转会闷，只转不压会软。', '筋力'),
+      q('转折的筋力主要来自什么？', '速度、压力、笔毫支撑和方向过渡', ['突然砸出一个黑点', '完全不停顿地滑过', '把纸压破'], 2, '转折需要笔毫支撑和方向过渡。只压不转会闷，只转不压会软。', '筋力'),
       q('颜体临写最合理的阶段顺序是什么？', '先骨架与外框，再横竖厚度，最后转折和细节', ['先追粗，再补结构', '只写一笔示范', '不看整字直接描边'], 0, '厚度容易掩盖结构错误。先立骨架再增加质感，能保证内部空间和重心。', '临写顺序'),
     ],
   },

@@ -1,7 +1,7 @@
 // 聊天 store
 import { defineStore } from 'pinia';
 import { ref, computed, nextTick, watch } from 'vue';
-import type { Conversation, Message, Platform, Model, DeltaToolCall, InlineDataView, InlineDataViewChart, GoalRun, GoalTemplate } from '@yan-zhi/shared';
+import type { Conversation, Message, Platform, Model, DeltaToolCall, InlineDataView, InlineDataViewChart, GoalRun, GoalTemplate, WebConnectorSelection } from '@yan-zhi/shared';
 import { getPlatformAdapter, LlmClient, ContextWindow, getToolRegistry, resolveToolPath, parseSourceMeta, CONV_SOURCE_BROWSER_PAGE, excludeSourceClause, computePageStateSignature, type ConversationSourceMeta } from '@yan-zhi/core';
 import { uid, PAGE_AGENT_ID, isPhoneUseToolName } from '@yan-zhi/shared';
 import { useMcpStore } from './mcp';
@@ -4279,6 +4279,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
        * 服务端据此判定"这条消息是否已经建过任务/注入过"，避免重发多出一条 user 消息。
        */
       clientMsgId?: string;
+      webConnector?: WebConnectorSelection;
     },
     onChunk?: (chunk: { content?: string; reasoning?: string }) => void,
     convIdOverride?: string,
@@ -4393,6 +4394,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
         platformId: platform.id,
         modelId: model.id,
         userContent: options.userContent,
+        webConnector: options.webConnector,
         // 幂等键（2026-10-26）：断连自动重发沿用同一个 id，服务端据此判定这条消息是否已建过任务
         clientMsgId: options.clientMsgId,
         agentId: conv?.agentId || agent?.id || null,
@@ -4469,7 +4471,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     platform: Platform,
     model: Model,
     onChunk?: (chunk: { content?: string; reasoning?: string }) => void,
-    options?: { temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; clientMsgId?: string },
+    options?: { temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; clientMsgId?: string; webConnector?: WebConnectorSelection },
     convIdOverride?: string,
   ): Promise<void> {
     return callLlm(platform, model, { userContent, ...options }, onChunk, convIdOverride);

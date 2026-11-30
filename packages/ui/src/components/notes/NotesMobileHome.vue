@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, type Component } from 'vue';
 import {
+  BarChart3,
   BookOpenText,
   CheckCircle2,
-  ChevronRight,
   FolderTree,
   ListChecks,
+  Mic,
   NotebookPen,
   PackageCheck,
   PackagePlus,
+  Pencil,
   Search,
   Settings2,
   SunMedium,
@@ -22,7 +24,6 @@ import type {
   NoteTemplateKind,
 } from '@yan-zhi/shared';
 import {
-  computeNoteTotals,
   dateGroupLabel,
   groupNotesByDay,
   noteBusinessTime,
@@ -85,6 +86,7 @@ const emit = defineEmits<{
   'manage-directories': [];
   analytics: [];
   toggleTask: [note: NoteViewItem];
+  record: [];
 }>();
 
 const ICONS: Record<NoteTemplateKind, Component> = {
@@ -110,20 +112,6 @@ const FILTERS: Array<{ key: MobileNoteFilter; label: string }> = [
   { key: 'task', label: '计划' },
   { key: 'starred', label: '收藏' },
 ];
-const quickTemplates = computed(() => {
-  const preferred = [
-    'template.expense',
-    'template.journal',
-    'template.purchase',
-    'template.sale',
-    'template.time',
-    'template.task',
-  ];
-  return preferred
-    .map((id) => props.templates.find((template) => template.id === id))
-    .filter((template): template is NoteTemplateDefinition => !!template);
-});
-const totals = computed(() => props.todayTotals || computeNoteTotals(props.notes, props.templates));
 const filteredNotes = computed(() => {
   const now = new Date();
   const start = new Date(now);
@@ -195,22 +183,45 @@ function chipsOf(note: NoteViewItem): string[] {
 
 <template>
   <div class="nmh-page">
-    <section class="nmh-toolbar" aria-label="搜索与设置">
+    <section class="nmh-toolbar" aria-label="搜索笔记">
       <label class="nmh-search">
-        <Search :size="17" />
+        <Search :size="19" />
         <input
           :value="query"
           type="search"
-          placeholder="搜索标题、正文和记录"
+          aria-label="搜索笔记"
+          placeholder="搜索笔记"
           @input="emit('update:query', ($event.target as HTMLInputElement).value)"
         />
       </label>
       <button type="button" class="nmh-manage" aria-label="管理模板与字典" @click="emit('manage')">
-        <Settings2 :size="19" />
+        <Settings2 :size="20" />
       </button>
     </section>
 
-    <div class="nmh-filter-rail" role="tablist" aria-label="记录类型">
+    <header class="nmh-heading">
+      <div class="nmh-title-block">
+        <h1 class="nmh-title">笔记列表</h1>
+        <span aria-hidden="true"></span>
+      </div>
+      <div class="nmh-head-actions">
+        <button type="button" aria-label="选择目录" @click="emit('manage-directories')">
+          <FolderTree :size="21" />
+        </button>
+        <button type="button" aria-label="新建笔记" @click="emit('create')">
+          <Pencil :size="21" />
+        </button>
+      </div>
+    </header>
+
+    <div class="nmh-context-line">
+      <span>{{ selectedDirectoryLabel }}</span>
+      <button type="button" @click="emit('analytics')">
+        <BarChart3 :size="14" />统计
+      </button>
+    </div>
+
+    <div class="nmh-filter-rail" role="tablist" aria-label="笔记筛选">
       <button
         v-for="item in FILTERS"
         :key="item.key"
@@ -222,44 +233,6 @@ function chipsOf(note: NoteViewItem): string[] {
       >{{ item.label }}</button>
     </div>
 
-    <button type="button" class="nmh-directory" @click="emit('manage-directories')">
-      <FolderTree :size="16" />
-      <span>{{ selectedDirectoryLabel }}</span>
-      <ChevronRight :size="16" />
-    </button>
-
-    <section class="nmh-summary" aria-label="今日记录概览">
-      <div><span>支出</span><strong>¥{{ totals.expense.toFixed(2) }}</strong></div>
-      <div><span>进货</span><strong>¥{{ totals.purchase.toFixed(2) }}</strong></div>
-      <div><span>出货</span><strong>¥{{ totals.sale.toFixed(2) }}</strong></div>
-      <div><span>时间</span><strong>{{ totals.minutes }}<small>分</small></strong></div>
-    </section>
-
-    <div class="nmh-quick-head">
-      <strong>最近模板</strong>
-      <span>
-        <button type="button" @click="emit('analytics')">统计</button>
-        <button type="button" @click="emit('manage')">管理</button>
-      </span>
-    </div>
-    <div class="nmh-quick-rail">
-      <button
-        v-for="template in quickTemplates"
-        :key="template.id"
-        type="button"
-        class="nmh-quick"
-        :data-tone="template.tone"
-        @click="emit('create', template.id)"
-      >
-        <span><component :is="ICONS[template.kind]" :size="18" /></span>
-        <b>{{ template.name }}</b>
-      </button>
-      <button type="button" class="nmh-quick is-more" @click="emit('create')">
-        <span><NotebookPen :size="18" /></span>
-        <b>全部</b>
-      </button>
-    </div>
-
     <section class="nmh-feed" aria-live="polite">
       <div v-if="loading" class="nmh-state" aria-busy="true">
         <span class="nmh-skeleton"></span>
@@ -267,10 +240,11 @@ function chipsOf(note: NoteViewItem): string[] {
         <span class="nmh-skeleton"></span>
       </div>
       <div v-else-if="!filteredNotes.length" class="nmh-empty">
-        <NotebookPen :size="28" />
-        <strong>{{ query ? '没有匹配的记录' : '今天还没有记录' }}</strong>
-        <span>{{ query ? '换个关键词或目录试试' : '从一笔支出、一篇日记或一个计划开始' }}</span>
-        <button type="button" @click="emit('create')">开始记录</button>
+        <span class="nmh-empty-art" aria-hidden="true">
+          <NotebookPen :size="36" />
+        </span>
+        <strong>{{ query ? '暂无相关笔记' : '暂无笔记' }}</strong>
+        <span>{{ query ? '换个关键词试试' : '点击录音，说一句就留下一条笔记' }}</span>
       </div>
       <template v-else>
         <section v-for="group in groups" :key="group.day" class="nmh-day">
@@ -320,9 +294,9 @@ function chipsOf(note: NoteViewItem): string[] {
       </template>
     </section>
 
-    <button type="button" class="nmh-fab" aria-label="新建记录" @click="emit('create')">
-      <NotebookPen :size="20" />
-      <span>记一笔</span>
+    <button type="button" class="nmh-record-cta" aria-label="录音记笔记" @click="emit('record')">
+      <Mic :size="23" />
+      <span>录音</span>
     </button>
   </div>
 </template>
@@ -332,27 +306,29 @@ function chipsOf(note: NoteViewItem): string[] {
   position: relative;
   height: 100%;
   overflow-y: auto;
-  padding: 8px 0 calc(96px + env(safe-area-inset-bottom, 0px));
+  padding: 12px 0 calc(112px + env(safe-area-inset-bottom, 0px));
   background: var(--color-bg);
+  color: var(--color-text);
 }
 
 .nmh-toolbar {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 44px;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 9px;
+  padding: 0 16px;
 }
 
 .nmh-search {
   display: flex;
-  min-height: 44px;
+  min-height: 50px;
   align-items: center;
-  gap: 8px;
-  padding: 0 11px;
-  border: 1px solid var(--color-border);
-  border-radius: 11px;
+  gap: 10px;
+  padding: 0 16px;
+  border: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
+  border-radius: 999px;
   background: var(--color-surface);
-  color: var(--color-text-tertiary);
+  color: color-mix(in srgb, var(--color-primary) 64%, var(--color-text-tertiary));
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--color-text) 5%, transparent);
 }
 
 .nmh-search input {
@@ -363,24 +339,113 @@ function chipsOf(note: NoteViewItem): string[] {
   background: transparent;
   color: var(--color-text);
   font: inherit;
-  font-size: 13px;
+  font-size: 16px;
+}
+
+.nmh-search input::placeholder {
+  color: var(--color-text-tertiary);
 }
 
 .nmh-manage {
   display: grid;
   width: 44px;
-  height: 44px;
+  height: 50px;
   place-items: center;
-  border: 1px solid var(--color-border);
-  border-radius: 11px;
-  background: var(--color-surface);
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   color: var(--color-text-secondary);
+}
+
+.nmh-heading {
+  display: flex;
+  min-height: 58px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px 0;
+}
+
+.nmh-title-block {
+  position: relative;
+  padding-bottom: 8px;
+}
+
+.nmh-title {
+  margin: 0;
+  font-size: 25px;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: -.02em;
+}
+
+.nmh-title-block > span {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 68px;
+  height: 3px;
+  border-radius: 99px;
+  background: currentColor;
+}
+
+.nmh-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.nmh-head-actions button {
+  display: grid;
+  min-height: 44px;
+  width: 44px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--color-text);
+}
+
+.nmh-head-actions button:active,
+.nmh-manage:active {
+  background: var(--color-surface-hover);
+}
+
+.nmh-context-line {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+}
+
+.nmh-context-line > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nmh-context-line button {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font: inherit;
+  font-size: 11px;
 }
 
 .nmh-filter-rail {
   display: flex;
   gap: 5px;
   overflow-x: auto;
+  padding: 2px 16px 12px;
   scrollbar-width: none;
 }
 
@@ -388,196 +453,27 @@ function chipsOf(note: NoteViewItem): string[] {
   display: none;
 }
 
-.nmh-filter-rail {
-  padding: 9px 12px 4px;
-}
-
 .nmh-filter-rail button {
-  min-height: 44px;
+  min-height: 38px;
   flex: none;
-  padding: 0 11px;
+  padding: 0 12px;
   border: 1px solid transparent;
-  border-radius: 999px;
+  border-radius: 10px;
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
 }
 
 .nmh-filter-rail button.active {
-  background: var(--color-text);
-  color: var(--color-surface);
-}
-
-.nmh-directory {
-  display: flex;
-  width: calc(100% - 24px);
-  min-height: 44px;
-  align-items: center;
-  gap: 7px;
-  margin: 0 12px 8px;
-  padding: 0 10px;
-  border: 1px solid var(--color-border);
-  border-radius: 10px;
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  text-align: left;
-}
-
-.nmh-directory span {
-  min-width: 0;
-  flex: 1;
-  overflow: hidden;
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nmh-directory:active {
-  background: var(--color-surface-hover);
-}
-
-.nmh-summary {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  margin: 0 12px 10px;
-  padding: 10px 0;
-  border-top: 1px solid var(--color-border);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.nmh-summary > div {
-  min-width: 0;
-  padding: 0 8px;
-  border-left: 1px solid var(--color-border);
-}
-
-.nmh-summary > div:first-child {
-  border-left: 0;
-  padding-left: 0;
-}
-
-.nmh-summary span,
-.nmh-summary strong {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.nmh-summary span {
-  color: var(--color-text-tertiary);
-  font-size: 9px;
-}
-
-.nmh-summary strong {
-  margin-top: 2px;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-.nmh-summary small {
-  margin-left: 2px;
-  color: var(--color-text-tertiary);
-  font-size: 9px;
-}
-
-.nmh-quick-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 12px 7px;
-}
-
-.nmh-quick-head strong {
-  font-size: 12px;
-}
-
-.nmh-quick-head > span {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.nmh-quick-head button {
-  min-width: 44px;
-  min-height: 44px;
-  padding: 0 8px;
-  border: 0;
-  background: transparent;
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
   color: var(--color-primary);
-  font: inherit;
-  font-size: 10px;
-}
-
-.nmh-quick-rail {
-  display: flex;
-  gap: 6px;
-  overflow-x: auto;
-  padding: 0 12px 11px;
-  scrollbar-width: none;
-}
-
-.nmh-quick-rail::-webkit-scrollbar {
-  display: none;
-}
-
-.nmh-quick {
-  display: inline-flex;
-  min-height: 44px;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px 0 6px;
-  border: 1px solid var(--color-border);
-  border-radius: 11px;
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-
-.nmh-quick > span {
-  display: grid;
-  width: 30px;
-  height: 30px;
-  place-items: center;
-  border-radius: 8px;
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-}
-
-.nmh-quick b {
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.nmh-quick[data-tone='rose'] > span {
-  background: #fdf0ef;
-  color: #b84f43;
-}
-
-.nmh-quick[data-tone='emerald'] > span {
-  background: #edf8f2;
-  color: #2f7a5b;
-}
-
-.nmh-quick[data-tone='orange'] > span {
-  background: #fff4e9;
-  color: #b86a2c;
-}
-
-.nmh-quick[data-tone='blue'] > span {
-  background: #eef5fc;
-  color: #3f6e9c;
-}
-
-.nmh-quick[data-tone='violet'] > span {
-  background: #f3f1fc;
-  color: #6559a7;
 }
 
 .nmh-feed {
-  border-top: 8px solid var(--color-surface-hover);
+  min-height: 320px;
+  border-top: 1px solid var(--color-border);
 }
 
 .nmh-day > header {
@@ -585,7 +481,7 @@ function chipsOf(note: NoteViewItem): string[] {
   min-height: 40px;
   align-items: center;
   justify-content: space-between;
-  padding: 0 14px;
+  padding: 0 16px;
   color: var(--color-text-secondary);
 }
 
@@ -604,7 +500,7 @@ function chipsOf(note: NoteViewItem): string[] {
   min-height: 66px;
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid color-mix(in srgb, var(--color-border) 76%, transparent);
   background: var(--color-surface);
   color: var(--color-text);
 }
@@ -619,7 +515,7 @@ function chipsOf(note: NoteViewItem): string[] {
   grid-template-columns: 38px minmax(0, 1fr);
   align-items: start;
   gap: 9px;
-  padding: 10px 14px;
+  padding: 11px 16px;
   border: 0;
   background: transparent;
   color: inherit;
@@ -760,57 +656,83 @@ function chipsOf(note: NoteViewItem): string[] {
 .nmh-empty {
   display: grid;
   justify-items: center;
-  gap: 5px;
-  padding: 42px 24px;
+  gap: 8px;
+  min-height: 52vh;
+  align-content: center;
+  padding: 28px 24px 110px;
   color: var(--color-text-tertiary);
   text-align: center;
 }
 
+.nmh-empty-art {
+  position: relative;
+  display: grid;
+  width: 88px;
+  height: 88px;
+  margin-bottom: 8px;
+  place-items: center;
+  border: 1.5px solid color-mix(in srgb, var(--color-text) 58%, transparent);
+  border-radius: 28px 20px 24px 20px;
+  color: var(--color-text);
+  transform: rotate(-5deg);
+}
+
+.nmh-empty-art::before,
+.nmh-empty-art::after {
+  content: "";
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  background:
+    linear-gradient(45deg, transparent 43%, var(--color-text) 44%, var(--color-text) 56%, transparent 57%),
+    linear-gradient(-45deg, transparent 43%, var(--color-text) 44%, var(--color-text) 56%, transparent 57%);
+}
+
+.nmh-empty-art::before {
+  top: 1px;
+  right: -17px;
+}
+
+.nmh-empty-art::after {
+  bottom: -12px;
+  left: -14px;
+}
+
 .nmh-empty strong {
   color: var(--color-text);
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .nmh-empty span {
   max-width: 280px;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1.6;
 }
 
-.nmh-empty button {
-  min-height: 44px;
-  margin-top: 7px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--color-primary);
-  color: #fff;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.nmh-fab {
+.nmh-record-cta {
   position: fixed;
-  right: 16px;
+  left: 50%;
   bottom: calc(var(--mobile-tabbar-h, 60px) + 14px + env(safe-area-inset-bottom, 0px));
   z-index: 90;
   display: inline-flex;
-  min-height: 50px;
+  width: min(190px, calc(100vw - 96px));
+  min-height: 58px;
   align-items: center;
+  justify-content: center;
   gap: 6px;
-  padding: 0 16px 0 13px;
-  border: 0;
+  padding: 0 24px;
+  transform: translateX(-50%);
+  border: 1px solid color-mix(in srgb, var(--color-border) 48%, transparent);
   border-radius: 999px;
-  background: var(--color-primary);
-  color: #fff;
+  background: var(--color-surface);
+  color: var(--color-text);
   font: inherit;
-  font-size: 12px;
-  font-weight: 700;
-  box-shadow: 0 10px 26px color-mix(in srgb, var(--color-primary) 35%, transparent);
+  font-size: 17px;
+  font-weight: 650;
+  box-shadow: 0 12px 30px color-mix(in srgb, var(--color-text) 16%, transparent);
 }
 
-.nmh-fab:active {
+.nmh-record-cta:active {
   transform: scale(0.97);
 }
 

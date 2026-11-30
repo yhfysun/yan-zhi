@@ -183,7 +183,8 @@ describe('⑤ 无前缀媒体工具的「可执行判定」（修掉的既有严
   it('★ isApiExecutableTool 存在，且不能只判 api_ 前缀', () => {
     expect(EXECUTOR_CODE).toMatch(/export function isApiExecutableTool\(name: string\): boolean/);
     // 判定必须同时包含「前缀」与「白名单」两个来源
-    expect(EXECUTOR_CODE).toMatch(/startsWith\('api_'\) \|\| SUPPORTED_API_TOOLS\.has\(name\)/);
+    expect(EXECUTOR_CODE).toMatch(/const canonical = canonicalToolName\(name\)/);
+    expect(EXECUTOR_CODE).toMatch(/canonical\.startsWith\('api_'\) \|\| SUPPORTED_API_TOOLS\.has\(canonical\)/);
   });
 
   it('★★ 四处调用点都改用统一判定（任一漏改 → 该通道下工具不可见/不可执行）', () => {
@@ -194,7 +195,7 @@ describe('⑤ 无前缀媒体工具的「可执行判定」（修掉的既有严
     // ① 执行分发（对话链路）
     expect(LLM).toMatch(/const isApi = isApiExecutableTool\(toolName\)/);
     // ② 暴露给模型的挂载过滤（漏了 → 模型看不到 media_compose）
-    expect(LLM).toMatch(/mountedApiTools = \[\.\.\.toolIds, \.\.\.convMounts\.builtinToolIds\]\.filter\(\(n\) => isApiExecutableTool\(n\)\)/);
+    expect(LLM).toMatch(/mountedApiTools = \[\.\.\.toolIds, \.\.\.convMounts\.builtinToolIds\][\s\S]{0,120}\.filter\(\(n\) => isApiExecutableTool\(n\)\)/);
     // ③ 子智能体/工作流的工具暴露
     expect(LLM).toMatch(/if \(isApiExecutableTool\(name\)\) \{/);
     // ④ 试运行通道

@@ -1,0 +1,1198 @@
+export const DRAMA_PROJECT_VERSION = 1 as const;
+
+export type DramaStageKey = 'script' | 'assets' | 'proposal' | 'episodes';
+export type DramaShotStatus = 'draft' | 'ready' | 'queued' | 'generating' | 'review' | 'approved' | 'failed';
+export type DramaEpisodeStatus = 'draft' | 'storyboard' | 'generating' | 'review' | 'ready';
+export type DramaProposalTier = 'fast' | 'balanced' | 'quality';
+export type DramaProposalStatus = 'idle' | 'generating' | 'ready';
+export type DramaFacing = 'left' | 'right' | 'camera';
+
+export interface DramaOutput {
+  id: string;
+  kind: 'image' | 'video' | 'audio' | 'subtitle' | 'final';
+  file: string;
+  url?: string;
+  model?: string;
+  note?: string;
+  createdAt: number;
+}
+
+export interface DramaStageActor {
+  characterId: string;
+  x: number;
+  y: number;
+  facing: DramaFacing;
+  note?: string;
+}
+
+export interface DramaStagePlan {
+  location: string;
+  notes: string;
+  camera: {
+    angle: string;
+    movement: string;
+    axis: string;
+  };
+  actors: DramaStageActor[];
+}
+
+export interface DramaShot {
+  id: string;
+  no: number;
+  title: string;
+  duration: number;
+  shotSize: string;
+  action: string;
+  dialogue: string;
+  characterIds: string[];
+  sceneId: string;
+  status: DramaShotStatus;
+  stage: DramaStagePlan;
+  outputs?: DramaOutput[];
+}
+
+export interface DramaEpisode {
+  id: string;
+  no: number;
+  title: string;
+  synopsis: string;
+  hook: string;
+  /** 本集目标时长（秒）。用于分镜完整度与最低调用生产计划。 */
+  targetDurationSec?: number;
+  status: DramaEpisodeStatus;
+  clipProjectId?: string;
+  shots: DramaShot[];
+  outputs?: DramaOutput[];
+}
+
+export interface DramaCharacterVariant {
+  id: string;
+  name: string;
+  outfit: string;
+  anchor: string;
+  referenceStatus: 'missing' | 'ready';
+}
+
+export interface DramaCharacter {
+  id: string;
+  name: string;
+  role: string;
+  color: string;
+  voiceId: string;
+  voiceName: string;
+  voiceStyle: string;
+  baseAnchor: string;
+  selectedVariantId: string;
+  variants: DramaCharacterVariant[];
+}
+
+export interface DramaScene {
+  id: string;
+  name: string;
+  time: string;
+  light: string;
+  palette: string;
+  anchor: string;
+  referenceStatus: 'missing' | 'ready';
+}
+
+export interface DramaProposalRecipe {
+  imageModel: string;
+  videoModel: string;
+  voiceEngine: string;
+  sampleEpisodes: number;
+  draftFirst: boolean;
+}
+
+export interface DramaProposal {
+  id: string;
+  tier: DramaProposalTier;
+  title: string;
+  description: string;
+  estimatedCost: number;
+  estimatedMinutes: number;
+  recommended: boolean;
+  status: DramaProposalStatus;
+  recipe: DramaProposalRecipe;
+}
+
+export interface DramaProject {
+  version: typeof DRAMA_PROJECT_VERSION;
+  id: string;
+  title: string;
+  logline: string;
+  genre: string;
+  artStyle: string;
+  targetPlatform: string;
+  aspect: '9:16' | '16:9' | '1:1';
+  fps: number;
+  createdAt: number;
+  updatedAt: number;
+  activeStage: DramaStageKey;
+  selectedEpisodeId: string;
+  selectedShotId: string;
+  selectedCharacterId: string;
+  selectedProposalId: string;
+  proposalLocked: boolean;
+  episodes: DramaEpisode[];
+  characters: DramaCharacter[];
+  scenes: DramaScene[];
+  proposals: DramaProposal[];
+}
+
+export interface NewDramaProjectInput {
+  title: string;
+  genre?: string;
+  artStyle?: string;
+  aspect?: DramaProject['aspect'];
+  targetPlatform?: string;
+}
+
+export type DramaShotRenderMode = 'still-motion' | 'image-to-video' | 'text-to-video';
+
+export interface DramaShotProductionDecision {
+  shotId: string;
+  shotNo: number;
+  mode: DramaShotRenderMode;
+  quality: 'draft' | 'standard' | 'hero';
+  reason: string;
+  imageCalls: number;
+  videoCalls: number;
+  ttsCalls: number;
+  localOperations: string[];
+}
+
+export interface DramaEpisodeProductionPlan {
+  episodeId: string;
+  targetDurationSec: number;
+  plannedDurationSec: number;
+  recommendedShotCount: number;
+  actualShotCount: number;
+  llmCalls: number;
+  imageCalls: number;
+  videoCalls: number;
+  ttsCalls: number;
+  totalModelCalls: number;
+  stillMotionShots: number;
+  imageToVideoShots: number;
+  textToVideoShots: number;
+  reuseOrSheetSavings: number;
+  decisions: DramaShotProductionDecision[];
+  durationStrategy: {
+    speedHack: false;
+    maxSingleGenerationSec: number;
+    explanation: string;
+  };
+  qualityGuard: {
+    minShortSide: 1080;
+    allowQualityDowngrade: false;
+    protectedShotIds: string[];
+    budgetFallback: 'reduce-batch-scope';
+    rules: string[];
+  };
+  postProcess: DramaPostProcessPlan;
+}
+
+export interface DramaPostProcessPlan {
+  targetSize: string;
+  sourceGuidance: string;
+  steps: Array<{ id: string; label: string; detail: string }>;
+  recoveryLimit: string;
+}
+
+export interface DramaEpisodeAuditIssue {
+  id: string;
+  severity: 'info' | 'warning' | 'error';
+  message: string;
+  shotId?: string;
+}
+
+export interface DramaEpisodeAudit {
+  score: number;
+  issues: DramaEpisodeAuditIssue[];
+  metrics: {
+    shotCount: number;
+    targetDurationSec: number;
+    plannedDurationSec: number;
+    dialogueShots: number;
+    stagedShots: number;
+    uniqueShotSizes: number;
+    uniqueScenes: number;
+  };
+}
+
+export const DRAMA_SHOT_STATUS_LABEL: Record<DramaShotStatus, string> = {
+  draft: '草稿',
+  ready: '待生成',
+  queued: '排队中',
+  generating: '生成中',
+  review: '待审',
+  approved: '已通过',
+  failed: '失败',
+};
+
+export const DRAMA_EPISODE_STATUS_LABEL: Record<DramaEpisodeStatus, string> = {
+  draft: '未拆分',
+  storyboard: '分镜完成',
+  generating: '生产中',
+  review: '待审片',
+  ready: '已就绪',
+};
+
+export const DRAMA_STAGE_LABEL: Record<DramaStageKey, string> = {
+  script: '剧本',
+  assets: '资产',
+  proposal: '提案',
+  episodes: '分集',
+};
+
+const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
+
+function clone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function normalizeActor(actor: DramaStageActor): DramaStageActor | null {
+  const characterId = String(actor?.characterId || '').trim();
+  if (!characterId) return null;
+  const facing: DramaFacing = actor.facing === 'left' || actor.facing === 'camera' ? actor.facing : 'right';
+  return {
+    characterId,
+    x: Number.isFinite(actor.x) ? clamp01(actor.x) : 0.5,
+    y: Number.isFinite(actor.y) ? clamp01(actor.y) : 0.5,
+    facing,
+    ...(actor.note ? { note: String(actor.note) } : {}),
+  };
+}
+
+function normalizeStage(stage: Partial<DramaStagePlan> | undefined): DramaStagePlan {
+  return {
+    location: String(stage?.location || '待定场景'),
+    notes: String(stage?.notes || ''),
+    camera: {
+      angle: String(stage?.camera?.angle || '平视'),
+      movement: String(stage?.camera?.movement || '定镜'),
+      axis: String(stage?.camera?.axis || '180°轴线待确认'),
+    },
+    actors: Array.isArray(stage?.actors)
+      ? stage.actors.map((actor) => normalizeActor(actor)).filter((actor): actor is DramaStageActor => !!actor)
+      : [],
+  };
+}
+
+export function normalizeDramaProject(input: Partial<DramaProject> | null | undefined): DramaProject | null {
+  if (!input || typeof input !== 'object') return null;
+  const seed = createSeedDramaProjects()[0];
+  const episodes = Array.isArray(input.episodes)
+    ? input.episodes.map((episode, episodeIndex) => ({
+      id: String(episode?.id || `episode-${episodeIndex + 1}`),
+      no: Number(episode?.no) || episodeIndex + 1,
+      title: String(episode?.title || `第${episodeIndex + 1}集`),
+      synopsis: String(episode?.synopsis || ''),
+      hook: String(episode?.hook || ''),
+      targetDurationSec: Math.max(15, Math.min(600, Number(episode?.targetDurationSec) || 150)),
+      status: (episode?.status || 'draft') as DramaEpisodeStatus,
+      ...(episode?.clipProjectId ? { clipProjectId: String(episode.clipProjectId) } : {}),
+      shots: Array.isArray(episode?.shots)
+        ? episode.shots.map((shot, shotIndex) => ({
+          id: String(shot?.id || `shot-${episodeIndex + 1}-${shotIndex + 1}`),
+          no: Number(shot?.no) || shotIndex + 1,
+          title: String(shot?.title || `镜头 ${shotIndex + 1}`),
+          duration: Math.max(1, Math.min(15, Number(shot?.duration) || 3)),
+          shotSize: String(shot?.shotSize || '中景'),
+          action: String(shot?.action || ''),
+          dialogue: String(shot?.dialogue || ''),
+          characterIds: Array.isArray(shot?.characterIds) ? shot.characterIds.map(String) : [],
+          sceneId: String(shot?.sceneId || ''),
+          status: (shot?.status || 'draft') as DramaShotStatus,
+          stage: normalizeStage(shot?.stage),
+          ...(Array.isArray(shot?.outputs) ? { outputs: clone(shot.outputs).filter((item) => item && item.id && item.file) } : {}),
+        }))
+        : [],
+      ...(Array.isArray(episode?.outputs) ? { outputs: clone(episode.outputs).filter((item) => item && item.id && item.file) } : {}),
+    }))
+    : [];
+  const characters = Array.isArray(input.characters)
+    ? clone(input.characters).filter((character) => character && character.id && character.name)
+    : [];
+  const scenes = Array.isArray(input.scenes)
+    ? clone(input.scenes).filter((scene) => scene && scene.id && scene.name)
+    : [];
+  if (!episodes.length || !characters.length) return null;
+
+  const selectedEpisodeId = episodes.some((episode) => episode.id === input.selectedEpisodeId)
+    ? String(input.selectedEpisodeId)
+    : episodes[0].id;
+  const selectedEpisode = episodes.find((episode) => episode.id === selectedEpisodeId) || episodes[0];
+  const selectedShotId = selectedEpisode.shots.some((shot) => shot.id === input.selectedShotId)
+    ? String(input.selectedShotId)
+    : selectedEpisode.shots[0]?.id || '';
+  const publicProposals = Array.isArray(input.proposals) && input.proposals.length
+    ? clone(input.proposals)
+    : seed.proposals;
+
+  return {
+    version: DRAMA_PROJECT_VERSION,
+    id: String(input.id || `drama-${Date.now()}`),
+    title: String(input.title || '未命名短剧'),
+    logline: String(input.logline || ''),
+    genre: String(input.genre || '剧情'),
+    artStyle: String(input.artStyle || '电影感写实'),
+    targetPlatform: String(input.targetPlatform || '抖音 / 快手'),
+    aspect: input.aspect === '16:9' || input.aspect === '1:1' ? input.aspect : '9:16',
+    fps: Number(input.fps) || 30,
+    createdAt: Number(input.createdAt) || Date.now(),
+    updatedAt: Number(input.updatedAt) || Date.now(),
+    activeStage: (input.activeStage || 'script') as DramaStageKey,
+    selectedEpisodeId,
+    selectedShotId,
+    selectedCharacterId: characters.some((character) => character.id === input.selectedCharacterId)
+      ? String(input.selectedCharacterId)
+      : characters[0].id,
+    selectedProposalId: publicProposals.some((proposal) => proposal.id === input.selectedProposalId)
+      ? String(input.selectedProposalId)
+      : publicProposals[0].id,
+    proposalLocked: !!input.proposalLocked,
+    episodes,
+    characters,
+    scenes,
+    proposals: publicProposals,
+  };
+}
+
+export function createBlankDramaProject(input: NewDramaProjectInput): DramaProject {
+  const now = Date.now();
+  const character: DramaCharacter = {
+    id: 'character-lead',
+    name: '主角',
+    role: '主角',
+    color: '#D97706',
+    voiceId: 'local:21',
+    voiceName: '沉稳青年',
+    voiceStyle: '克制、偏低、语速中等',
+    baseAnchor: '二十五岁青年，短黑发，眉骨清晰，穿深色旧夹克',
+    selectedVariantId: 'variant-default',
+    variants: [{
+      id: 'variant-default',
+      name: '默认造型',
+      outfit: '深色旧夹克与灰衬衫',
+      anchor: '黑色旧夹克、灰衬衫、右手戴旧银戒',
+      referenceStatus: 'missing',
+    }],
+  };
+  const scene: DramaScene = {
+    id: 'scene-default',
+    name: '主场景',
+    time: '夜',
+    light: '侧逆光，冷色环境',
+    palette: '墨蓝、灰、暖黄点光',
+    anchor: '旧城区室内，斑驳墙面，窗外霓虹反光',
+    referenceStatus: 'missing',
+  };
+  const shot: DramaShot = {
+    id: 'shot-1-1',
+    no: 1,
+    title: '主角进入场景',
+    duration: 4,
+    shotSize: '中景',
+    action: '主角从画面左侧进入，停顿后看向画面右侧。',
+    dialogue: '',
+    characterIds: [character.id],
+    sceneId: scene.id,
+    status: 'draft',
+    stage: {
+      location: scene.name,
+      notes: '先建立人物与空间关系',
+      camera: { angle: '平视', movement: '缓慢推近', axis: '由左向右' },
+      actors: [{ characterId: character.id, x: 0.42, y: 0.56, facing: 'right' }],
+    },
+  };
+  return {
+    version: DRAMA_PROJECT_VERSION,
+    id: `drama-${now}`,
+    title: input.title.trim() || '未命名短剧',
+    logline: '',
+    genre: input.genre || '都市悬疑',
+    artStyle: input.artStyle || '电影感写实',
+    targetPlatform: input.targetPlatform || '抖音 / 快手',
+    aspect: input.aspect || '9:16',
+    fps: 30,
+    createdAt: now,
+    updatedAt: now,
+    activeStage: 'script',
+    selectedEpisodeId: 'episode-1',
+    selectedShotId: shot.id,
+    selectedCharacterId: character.id,
+    selectedProposalId: 'proposal-balanced',
+    proposalLocked: false,
+    episodes: [{
+      id: 'episode-1',
+      no: 1,
+      title: '第一集',
+      synopsis: '',
+      hook: '',
+      targetDurationSec: 150,
+      status: 'draft',
+      shots: [shot],
+    }],
+    characters: [character],
+    scenes: [scene],
+    proposals: createDefaultProposals(),
+  };
+}
+
+export function createDefaultProposals(): DramaProposal[] {
+  return [
+    {
+      id: 'proposal-fast',
+      tier: 'fast',
+      title: '快速定调',
+      description: '低成本确认人物、构图与节奏，适合剧本早期。',
+      estimatedCost: 3.2,
+      estimatedMinutes: 6,
+      recommended: false,
+      status: 'idle',
+      recipe: { imageModel: '快速图片模型', videoModel: '草稿视频模型', voiceEngine: '本地语音包', sampleEpisodes: 1, draftFirst: true },
+    },
+    {
+      id: 'proposal-balanced',
+      tier: 'balanced',
+      title: '均衡提案',
+      description: '先出代表镜头，再生成一集样片，兼顾稳定性与成本。',
+      estimatedCost: 8.6,
+      estimatedMinutes: 16,
+      recommended: true,
+      status: 'idle',
+      recipe: { imageModel: '主力图片模型', videoModel: '均衡视频模型', voiceEngine: '高自然度 TTS', sampleEpisodes: 1, draftFirst: true },
+    },
+    {
+      id: 'proposal-quality',
+      tier: 'quality',
+      title: '精品提案',
+      description: '高质量模型和完整样片，用于对外评审或正式制作。',
+      estimatedCost: 18.9,
+      estimatedMinutes: 34,
+      recommended: false,
+      status: 'idle',
+      recipe: { imageModel: '高质量图片模型', videoModel: '电影级视频模型', voiceEngine: '精品语音模型', sampleEpisodes: 2, draftFirst: true },
+    },
+  ];
+}
+
+export function createSeedDramaProjects(): DramaProject[] {
+  const now = Date.now();
+  const project: DramaProject = {
+    version: DRAMA_PROJECT_VERSION,
+    id: 'drama-wuyin-town',
+    title: '雾隐镇的来客',
+    logline: '一个失去记忆的旅人来到终年有雾的小镇，发现每个人都认识他。',
+    genre: '悬疑 / 民国奇谈',
+    artStyle: '电影感写实，低饱和青灰与暖黄点光',
+    targetPlatform: '抖音 / 快手',
+    aspect: '9:16',
+    fps: 30,
+    createdAt: now - 86400000 * 3,
+    updatedAt: now - 1000 * 60 * 18,
+    activeStage: 'script',
+    selectedEpisodeId: 'wuyin-ep-1',
+    selectedShotId: 'wuyin-shot-2',
+    selectedCharacterId: 'wuyin-char-shen',
+    selectedProposalId: 'wuyin-proposal-balanced',
+    proposalLocked: true,
+    episodes: [
+      {
+        id: 'wuyin-ep-1',
+        no: 1,
+        title: '雾中的车票',
+        synopsis: '沈砚在末班车上醒来，车票背面写着一个陌生地址。',
+        hook: '司机说，这趟车十年前就停运了。',
+        targetDurationSec: 150,
+        status: 'review',
+        shots: [
+          {
+            id: 'wuyin-shot-1',
+            no: 1,
+            title: '末班车驶入浓雾',
+            duration: 4,
+            shotSize: '远景',
+            action: '老式巴士沿湿滑山路缓慢驶入浓雾，车灯照亮雨丝。',
+            dialogue: '',
+            characterIds: [],
+            sceneId: 'wuyin-scene-road',
+            status: 'approved',
+            stage: {
+              location: '雾中山路',
+              notes: '先建立孤立空间',
+              camera: { angle: '俯拍', movement: '缓慢跟移', axis: '车头由左向右' },
+              actors: [],
+            },
+          },
+          {
+            id: 'wuyin-shot-2',
+            no: 2,
+            title: '沈砚在最后一排醒来',
+            duration: 5,
+            shotSize: '中近景',
+            action: '沈砚从最后一排猛然醒来，车窗上倒映出他身后空无一人的座位。',
+            dialogue: '沈砚：这是哪一站？',
+            characterIds: ['wuyin-char-shen'],
+            sceneId: 'wuyin-scene-bus',
+            status: 'review',
+            stage: {
+              location: '末班车车厢',
+              notes: '人物保持画面左侧，给右侧空座留出悬念',
+              camera: { angle: '平视', movement: '轻微手持', axis: '人物看向画面右侧' },
+              actors: [
+                { characterId: 'wuyin-char-shen', x: 0.4, y: 0.58, facing: 'right', note: '坐在窗口位' },
+              ],
+            },
+          },
+          {
+            id: 'wuyin-shot-3',
+            no: 3,
+            title: '司机从后视镜看向他',
+            duration: 4,
+            shotSize: '特写',
+            action: '司机帽檐压低，只露出半张脸，从后视镜中注视沈砚。',
+            dialogue: '司机：你终于回来了。',
+            characterIds: ['wuyin-char-driver'],
+            sceneId: 'wuyin-scene-bus',
+            status: 'generating',
+            stage: {
+              location: '末班车车厢',
+              notes: '司机方向与沈砚相反，保持对话轴线',
+              camera: { angle: '过肩', movement: '定镜', axis: '由右向左' },
+              actors: [
+                { characterId: 'wuyin-char-driver', x: 0.62, y: 0.46, facing: 'left' },
+              ],
+            },
+          },
+          {
+            id: 'wuyin-shot-4',
+            no: 4,
+            title: '车票背面的地址',
+            duration: 4,
+            shotSize: '大特写',
+            action: '沈砚翻开车票，背面墨迹慢慢洇出一行地址和日期。',
+            dialogue: '',
+            characterIds: ['wuyin-char-shen'],
+            sceneId: 'wuyin-scene-bus',
+            status: 'ready',
+            stage: {
+              location: '末班车车厢',
+              notes: '手部动作要慢，给字幕留时间',
+              camera: { angle: '俯拍', movement: '推近', axis: '无轴线' },
+              actors: [],
+            },
+          },
+        ],
+      },
+      {
+        id: 'wuyin-ep-2',
+        no: 2,
+        title: '不存在的门牌',
+        synopsis: '沈砚按车票地址来到一间早已烧毁的照相馆。',
+        hook: '门牌号却在第二天出现在新的旅店房间门外。',
+        targetDurationSec: 120,
+        status: 'storyboard',
+        shots: [
+          {
+            id: 'wuyin-shot-2-1',
+            no: 1,
+            title: '烧毁的照相馆',
+            duration: 5,
+            shotSize: '全景',
+            action: '沈砚站在焦黑门框前，街对面却映出一间仍在营业的照相馆。',
+            dialogue: '沈砚：地址没错。',
+            characterIds: ['wuyin-char-shen'],
+            sceneId: 'wuyin-scene-studio',
+            status: 'draft',
+            stage: {
+              location: '烧毁照相馆外',
+              notes: '人物居中，不让站位抢过场景信息',
+                camera: { angle: '平视', movement: '缓慢后拉', axis: '正面' },
+              actors: [{ characterId: 'wuyin-char-shen', x: 0.5, y: 0.62, facing: 'camera' }],
+            },
+          },
+        ],
+      },
+      {
+        id: 'wuyin-ep-3',
+        no: 3,
+        title: '照片里的人',
+        synopsis: '照相馆橱窗里挂着一张十年前的全镇合影。',
+        hook: '照片中央的人和他长得一模一样。',
+        targetDurationSec: 150,
+        status: 'draft',
+        shots: [],
+      },
+    ],
+    characters: [
+      {
+        id: 'wuyin-char-shen',
+        name: '沈砚',
+        role: '主角',
+        color: '#D97706',
+        voiceId: 'local:21',
+        voiceName: '沉稳青年',
+        voiceStyle: '克制、偏低、语速中等',
+        baseAnchor: '二十八岁男性，短黑发，眉骨清晰，左眉有浅疤，穿深灰旧夹克',
+        selectedVariantId: 'wuyin-shen-default',
+        variants: [
+          {
+            id: 'wuyin-shen-default',
+            name: '初到雾隐镇',
+            outfit: '深灰旧夹克、白衬衫、黑色长裤',
+            anchor: '深灰旧夹克、白衬衫、左手提旧皮箱',
+            referenceStatus: 'ready',
+          },
+          {
+            id: 'wuyin-shen-rain',
+            name: '雨夜',
+            outfit: '湿透的深灰夹克，衣领竖起',
+            anchor: '深灰夹克被雨淋湿，头发微乱，肩上有水痕',
+            referenceStatus: 'missing',
+          },
+        ],
+      },
+      {
+        id: 'wuyin-char-driver',
+        name: '司机',
+        role: '关键配角',
+        color: '#2563EB',
+        voiceId: 'local:38',
+        voiceName: '低沉中年',
+        voiceStyle: '沙哑、缓慢、尾音压低',
+        baseAnchor: '五十岁男性，瘦长脸，深色司机制服，帽檐压住眼睛',
+        selectedVariantId: 'wuyin-driver-default',
+        variants: [{
+          id: 'wuyin-driver-default',
+          name: '末班车司机',
+          outfit: '深色旧式司机制服',
+          anchor: '深色旧式制服、铜扣、压低帽檐',
+          referenceStatus: 'ready',
+        }],
+      },
+      {
+        id: 'wuyin-char-lantern',
+        name: '提灯女人',
+        role: '神秘人物',
+        color: '#B45309',
+        voiceId: 'local:66',
+        voiceName: '冷静女声',
+        voiceStyle: '轻、慢、没有明显情绪',
+        baseAnchor: '三十岁女性，长发挽起，穿暗红长衣，手提旧式煤油灯',
+        selectedVariantId: 'wuyin-lantern-default',
+        variants: [{
+          id: 'wuyin-lantern-default',
+          name: '雾中提灯',
+          outfit: '暗红长衣、黑色披肩',
+          anchor: '暗红长衣、黑色披肩、左手提煤油灯',
+          referenceStatus: 'missing',
+        }],
+      },
+    ],
+    scenes: [
+      {
+        id: 'wuyin-scene-road',
+        name: '雾中山路',
+        time: '深夜',
+        light: '车灯与冷雾，远处无光源',
+        palette: '青灰、墨蓝、车灯暖黄',
+        anchor: '狭窄盘山路、湿滑石面、两侧枯树、能见度不足二十米',
+        referenceStatus: 'ready',
+      },
+      {
+        id: 'wuyin-scene-bus',
+        name: '末班车车厢',
+        time: '深夜',
+        light: '顶部冷白灯，窗外偶有暖黄灯光掠过',
+        palette: '旧木色、墨绿座椅、冷白灯',
+        anchor: '老式巴士车厢、墨绿皮座椅、木质扶手、雨雾贴窗',
+        referenceStatus: 'ready',
+      },
+      {
+        id: 'wuyin-scene-studio',
+        name: '烧毁的照相馆',
+        time: '清晨',
+        light: '阴天散射光，门内深黑',
+        palette: '焦黑、灰蓝、暗金',
+        anchor: '焦黑木门框、碎玻璃、墙上残留相框痕迹',
+        referenceStatus: 'missing',
+      },
+    ],
+    proposals: [
+      {
+        id: 'wuyin-proposal-fast',
+        tier: 'fast',
+        title: '快速定调',
+        description: '生成第 1 集 3 个代表镜头，验证人物与雾镇氛围。',
+        estimatedCost: 2.8,
+        estimatedMinutes: 5,
+        recommended: false,
+        status: 'ready',
+        recipe: { imageModel: '快速图片模型', videoModel: '草稿视频模型', voiceEngine: '本地语音包', sampleEpisodes: 1, draftFirst: true },
+      },
+      {
+        id: 'wuyin-proposal-balanced',
+        tier: 'balanced',
+        title: '均衡提案',
+        description: '先生成第 1 集完整样片，保留可替换镜头并锁定音色。',
+        estimatedCost: 7.9,
+        estimatedMinutes: 14,
+        recommended: true,
+        status: 'ready',
+        recipe: { imageModel: '主力图片模型', videoModel: '均衡视频模型', voiceEngine: '高自然度 TTS', sampleEpisodes: 1, draftFirst: true },
+      },
+      {
+        id: 'wuyin-proposal-quality',
+        tier: 'quality',
+        title: '精品提案',
+        description: '两集关键镜头高规格试拍，用于对外发布前审片。',
+        estimatedCost: 16.4,
+        estimatedMinutes: 31,
+        recommended: false,
+        status: 'idle',
+        recipe: { imageModel: '高质量图片模型', videoModel: '电影级视频模型', voiceEngine: '精品语音模型', sampleEpisodes: 2, draftFirst: true },
+      },
+    ],
+  };
+  return [project];
+}
+
+export function episodeProgress(episode: DramaEpisode): number {
+  if (!episode.shots.length) return 0;
+  return episode.shots.filter((shot) => shot.status === 'approved').length / episode.shots.length;
+}
+
+export function dramaProjectProgress(project: DramaProject): number {
+  const shots = project.episodes.flatMap((episode) => episode.shots);
+  if (!shots.length) return 0;
+  return shots.filter((shot) => shot.status === 'approved').length / shots.length;
+}
+
+export function findDramaEpisode(project: DramaProject, episodeId: string): DramaEpisode | undefined {
+  return project.episodes.find((episode) => episode.id === episodeId);
+}
+
+export function findDramaShot(project: DramaProject, shotId: string): DramaShot | undefined {
+  for (const episode of project.episodes) {
+    const shot = episode.shots.find((item) => item.id === shotId);
+    if (shot) return shot;
+  }
+  return undefined;
+}
+
+export function findDramaCharacter(project: DramaProject, characterId: string): DramaCharacter | undefined {
+  return project.characters.find((character) => character.id === characterId);
+}
+
+export function selectedCharacterVariant(character: DramaCharacter): DramaCharacterVariant | undefined {
+  return character.variants.find((variant) => variant.id === character.selectedVariantId) || character.variants[0];
+}
+
+export function moveStageActor(
+  stage: DramaStagePlan,
+  characterId: string,
+  x: number,
+  y: number,
+): DramaStagePlan {
+  return {
+    ...stage,
+    actors: stage.actors.map((actor) => actor.characterId === characterId
+      ? { ...actor, x: clamp01(x), y: clamp01(y) }
+      : actor),
+  };
+}
+
+export function buildDramaShotPrompt(
+  project: DramaProject,
+  shot: DramaShot,
+): string {
+  const scene = project.scenes.find((item) => item.id === shot.sceneId);
+  const characterLines = shot.characterIds
+    .map((id) => project.characters.find((character) => character.id === id))
+    .filter((character): character is DramaCharacter => !!character)
+    .map((character) => {
+      const variant = selectedCharacterVariant(character);
+      return `角色 ${character.name}：${character.baseAnchor}；当前造型：${variant?.anchor || character.baseAnchor}`;
+    });
+  const stageLines = shot.stage.actors.map((actor) => {
+    const character = project.characters.find((item) => item.id === actor.characterId);
+    const horizontal = actor.x < 0.34 ? '画面左侧' : actor.x > 0.66 ? '画面右侧' : '画面中部';
+    const vertical = actor.y < 0.34 ? '前景偏上' : actor.y > 0.66 ? '后景偏下' : '中景位置';
+    const facing = actor.facing === 'left' ? '面朝画面左侧' : actor.facing === 'right' ? '面朝画面右侧' : '面向镜头';
+    return `${character?.name || actor.characterId}位于${horizontal}${vertical}，${facing}`;
+  });
+  return [
+    `项目风格：${project.artStyle}，${project.aspect}，${project.fps}fps`,
+    `场景：${scene?.name || shot.stage.location}；${scene?.anchor || shot.stage.location}`,
+    ...characterLines,
+    `导演站位：${stageLines.join('；') || '无人物站位'}`,
+    `机位：${shot.stage.camera.angle}，${shot.stage.camera.movement}，${shot.stage.camera.axis}`,
+    `镜头：${shot.shotSize}，${shot.duration}秒`,
+    `动作：${shot.action}`,
+    ...(shot.dialogue ? [`台词：${shot.dialogue}`] : []),
+  ].join('\n');
+}
+
+const MOTION_ACTION_RE = /(跑|冲过|冲进|冲出|追逐|打斗|摔倒|倒下|倒地|跌倒|跌落|飞过|跳起|驶入|驶过|进入|离开|转身|回头|挥手|抬手|伸手|推门|开门|拥抱|后退|奔跑|爆炸|坠落|穿过|走过|撞开|踢开|砸开)/;
+
+function dialogueSpeaker(line: string): string {
+  const text = String(line || '').trim();
+  if (!text) return '';
+  const match = text.match(/^([^：:]{1,12})[：:]/);
+  return match ? match[1].trim() : '旁白';
+}
+
+function hasStrongMotion(shot: DramaShot): boolean {
+  return MOTION_ACTION_RE.test(shot.action)
+    || (shot.characterIds.length >= 2 && shot.stage.actors.length >= 2);
+}
+
+export function decideDramaShotRenderMode(shot: DramaShot): Pick<DramaShotProductionDecision, 'mode' | 'reason'> {
+  if (shot.characterIds.length === 0) {
+    return {
+      mode: 'text-to-video',
+      reason: '空镜或环境镜头需要真实运动与光线变化，直接文生视频，避免先生图再生成的多一次调用。',
+    };
+  }
+  if (hasStrongMotion(shot)) {
+    return {
+      mode: 'image-to-video',
+      reason: '存在明确动作或多角色互动，先用角色/场景锚点生成关键帧，再由图生视频保持构图。',
+    };
+  }
+  return {
+    mode: 'still-motion',
+    reason: '对白、静态构图或轻微镜头运动，用单张关键帧加程序推拉摇移即可，不调用视频模型。',
+  };
+}
+
+export function recommendedDramaShotCount(targetDurationSec: number): number {
+  const duration = Math.max(15, Number(targetDurationSec) || 150);
+  return Math.max(1, Math.ceil(duration / 4.5));
+}
+
+export function dramaDurationStrategy(targetDurationSec: number): DramaEpisodeProductionPlan['durationStrategy'] {
+  return {
+    speedHack: false,
+    maxSingleGenerationSec: 8,
+    explanation:
+      `目标 ${Math.round(targetDurationSec)} 秒不能靠“2 倍速生成后慢放”得到。`
+      + '那样只会把 1 段视频拉长，并放大抖动、糊帧和动作不自然。'
+      + '应拆成 3~8 秒镜头，通过切镜、静态图运镜、局部慢动作和转场把时长做出来。',
+  };
+}
+
+export function dramaPostProcessPlan(
+  project: Pick<DramaProject, 'aspect' | 'fps'>,
+  tier: DramaProposalTier = 'balanced',
+): DramaPostProcessPlan {
+  const targetSize = project.aspect === '16:9' ? '1920x1080' : project.aspect === '1:1' ? '1080x1080' : '1080x1920';
+  const sharpness = tier === 'quality' ? '0.8' : tier === 'balanced' ? '0.55' : '0.35';
+  return {
+    targetSize,
+    sourceGuidance: '重要人物近景尽量直接生成 1080p；不要先出 480p/540p 再重度放大。',
+    steps: [
+      { id: 'denoise', label: '轻量降噪', detail: 'hqdn3d 只做低强度时域/空域降噪，避免把皮肤和衣料磨成塑料。' },
+      { id: 'scale', label: 'Lanczos 缩放', detail: `统一到 ${targetSize}；源分辨率低于目标 75% 时标记为“增强”而非原生清晰。` },
+      { id: 'sharpen', label: '局部锐化', detail: `unsharp 强度 ${sharpness}，只恢复边缘对比，不制造虚假五官。` },
+      { id: 'interpolate', label: '按需补帧', detail: `源帧率低于 ${project.fps}fps 时优先 blend，动作镜头再试 mci；对白镜头可不补。` },
+      { id: 'grain', label: '极轻颗粒', detail: '少量颗粒可以掩盖压缩块和插值涂抹，但不会真的恢复细节。' },
+    ],
+    recoveryLimit: '程序可以改善边缘、噪声、帧率和压缩观感，但无法从严重模糊的视频里恢复不存在的眼睛、文字和服装纹理。',
+  };
+}
+
+function dramaShotQuality(
+  shot: DramaShot,
+  episode: DramaEpisode,
+  shotIndex: number,
+  tier: DramaProposalTier,
+): DramaShotProductionDecision['quality'] {
+  const text = `${shot.title} ${shot.action} ${shot.dialogue}`;
+  const closeShot = /(特写|近景)/.test(shot.shotSize);
+  const important = /(反转|揭示|高潮|关键|哭|吻|告别|受伤|打斗|真相)/.test(text);
+  if (
+    closeShot
+    || important
+    || shot.no <= 2
+    || shotIndex === episode.shots.length - 1
+    || (tier === 'quality' && !/(大远景|远景|全景)/.test(shot.shotSize))
+  ) {
+    return 'hero';
+  }
+  return tier === 'fast' ? 'draft' : 'standard';
+}
+
+export function buildDramaEpisodeProductionPlan(
+  project: DramaProject,
+  episode: DramaEpisode,
+  tier: DramaProposalTier = 'balanced',
+): DramaEpisodeProductionPlan {
+  const decisions: DramaShotProductionDecision[] = [];
+  const stillByScene = new Map<string, number>();
+  let imageCalls = 0;
+  let videoCalls = 0;
+  let ttsCalls = 0;
+  let individualImageCalls = 0;
+  let sheetImageCalls = 0;
+  const protectedShotIds: string[] = [];
+
+  for (const [shotIndex, shot] of episode.shots.entries()) {
+    const choice = decideDramaShotRenderMode(shot);
+    const quality = dramaShotQuality(shot, episode, shotIndex, tier);
+    if (quality === 'hero') protectedShotIds.push(shot.id);
+    let shotImageCalls = 0;
+    let shotVideoCalls = 0;
+    const localOperations: string[] = [];
+
+    if (choice.mode === 'image-to-video') {
+      shotImageCalls = 1;
+      shotVideoCalls = 1;
+      individualImageCalls += 1;
+    } else if (choice.mode === 'text-to-video') {
+      shotVideoCalls = 1;
+    } else {
+      if (quality === 'hero') {
+        // 关键近景/开场/结尾绝不进 2x2 拼图，必须单独生成高质量关键帧。
+        shotImageCalls = 1;
+        individualImageCalls += 1;
+        localOperations.push('高质量关键帧', 'Ken Burns 推拉摇移', '字幕/音效时间轴对齐');
+      } else {
+        // 非关键同场景静态镜头每 4 个拼一张 2x2，程序裁切后分别运镜。
+        const count = (stillByScene.get(shot.sceneId) || 0) + 1;
+        stillByScene.set(shot.sceneId, count);
+        if (count % 4 === 1) sheetImageCalls += 1;
+        localOperations.push('关键帧拼图裁切', 'Ken Burns 推拉摇移', '字幕/音效时间轴对齐');
+      }
+    }
+
+    if (shot.dialogue.trim()) ttsCalls += 1;
+    imageCalls += shotImageCalls;
+    videoCalls += shotVideoCalls;
+    decisions.push({
+      shotId: shot.id,
+      shotNo: shot.no,
+      mode: choice.mode,
+      quality,
+      reason: choice.reason,
+      imageCalls: shotImageCalls,
+      videoCalls: shotVideoCalls,
+      ttsCalls: shot.dialogue.trim() ? 1 : 0,
+      localOperations,
+    });
+  }
+
+  imageCalls += sheetImageCalls;
+  const rawIndividualImageCalls = individualImageCalls + episode.shots.filter((shot) => decideDramaShotRenderMode(shot).mode === 'still-motion').length;
+  const reuseOrSheetSavings = Math.max(0, rawIndividualImageCalls - imageCalls);
+  const plannedDurationSec = episode.shots.reduce((sum, shot) => sum + shot.duration, 0);
+  const targetDurationSec = Math.max(15, Number(episode.targetDurationSec) || plannedDurationSec || 150);
+  const llmCalls = episode.shots.length ? 1 : 0;
+
+  return {
+    episodeId: episode.id,
+    targetDurationSec,
+    plannedDurationSec,
+    recommendedShotCount: recommendedDramaShotCount(targetDurationSec),
+    actualShotCount: episode.shots.length,
+    llmCalls,
+    imageCalls,
+    videoCalls,
+    ttsCalls,
+    totalModelCalls: llmCalls + imageCalls + videoCalls + ttsCalls,
+    stillMotionShots: decisions.filter((decision) => decision.mode === 'still-motion').length,
+    imageToVideoShots: decisions.filter((decision) => decision.mode === 'image-to-video').length,
+    textToVideoShots: decisions.filter((decision) => decision.mode === 'text-to-video').length,
+    reuseOrSheetSavings,
+    decisions,
+    durationStrategy: dramaDurationStrategy(targetDurationSec),
+    qualityGuard: {
+      minShortSide: 1080,
+      allowQualityDowngrade: false,
+      protectedShotIds,
+      budgetFallback: 'reduce-batch-scope',
+      rules: [
+        '预算不足时减少试片集数或批量镜头范围，不降低关键镜头质量。',
+        '近景、特写、开场、结尾和剧情反转镜头禁止进入低质量拼图批次。',
+        '最终交付短片短边不得低于 1080px，草稿模型只用于非关键静态探索。',
+        '人物脸、手指、文字和标志性道具出现崩坏时必须重做该镜，不靠锐化掩盖。',
+      ],
+    },
+    postProcess: dramaPostProcessPlan(project, tier),
+  };
+}
+
+export function auditDramaEpisode(project: DramaProject, episode: DramaEpisode): DramaEpisodeAudit {
+  const issues: DramaEpisodeAuditIssue[] = [];
+  let score = 100;
+  const plannedDurationSec = episode.shots.reduce((sum, shot) => sum + shot.duration, 0);
+  const targetDurationSec = Math.max(15, Number(episode.targetDurationSec) || plannedDurationSec || 150);
+  const recommended = recommendedDramaShotCount(targetDurationSec);
+
+  if (!episode.shots.length) {
+    issues.push({ id: 'empty', severity: 'error', message: '本集还没有分镜，无法进入生产。' });
+  }
+  if (Math.abs(plannedDurationSec - targetDurationSec) > Math.max(12, targetDurationSec * 0.18)) {
+    issues.push({
+      id: 'duration-gap',
+      severity: 'warning',
+      message: `当前分镜合计 ${plannedDurationSec} 秒，与目标 ${targetDurationSec} 秒差距较大。`,
+    });
+    score -= 12;
+  }
+  if (episode.shots.length < Math.floor(recommended * 0.65)) {
+    issues.push({
+      id: 'shot-density-low',
+      severity: 'warning',
+      message: `目标时长建议约 ${recommended} 镜，当前只有 ${episode.shots.length} 镜，容易变成一张图硬撑时间。`,
+    });
+    score -= 12;
+  }
+  if (!episode.hook.trim()) {
+    issues.push({ id: 'missing-hook', severity: 'warning', message: '本集缺少结尾钩子，连续观看动机不足。' });
+    score -= 8;
+  }
+
+  let sameShotSizeRun = 0;
+  let previousShotSize = '';
+  for (const shot of episode.shots) {
+    if (shot.duration > 8) {
+      issues.push({
+        id: `long-shot-${shot.id}`,
+        severity: 'warning',
+        message: `SC-${String(shot.no).padStart(3, '0')} 超过 8 秒，单个生成镜头更容易漂移，建议拆镜或局部慢动作。`,
+        shotId: shot.id,
+      });
+      score -= 4;
+    }
+    if (shot.dialogue.length > 32) {
+      issues.push({
+        id: `long-dialogue-${shot.id}`,
+        severity: 'warning',
+        message: `SC-${String(shot.no).padStart(3, '0')} 台词过长，建议拆成两句或补反应镜头。`,
+        shotId: shot.id,
+      });
+      score -= 3;
+    }
+    if (shot.characterIds.length > 0 && shot.stage.actors.length === 0) {
+      issues.push({
+        id: `missing-stage-${shot.id}`,
+        severity: 'warning',
+        message: `SC-${String(shot.no).padStart(3, '0')} 有人物但没有导演站位，跨镜容易出现左右关系漂移。`,
+        shotId: shot.id,
+      });
+      score -= 5;
+    }
+    sameShotSizeRun = shot.shotSize === previousShotSize ? sameShotSizeRun + 1 : 1;
+    previousShotSize = shot.shotSize;
+    if (sameShotSizeRun >= 3) {
+      issues.push({
+        id: `same-size-${shot.id}`,
+        severity: 'info',
+        message: `SC-${String(shot.no).padStart(3, '0')} 已连续使用 ${shot.shotSize}，可穿插特写或全景改善节奏。`,
+        shotId: shot.id,
+      });
+      score -= 2;
+      sameShotSizeRun = 0;
+    }
+  }
+
+  for (const character of project.characters) {
+    if (!character.voiceName.trim()) {
+      issues.push({
+        id: `voice-${character.id}`,
+        severity: 'warning',
+        message: `角色 ${character.name} 没有固定音色。`,
+      });
+      score -= 3;
+    }
+  }
+
+  const uniqueShotSizes = new Set(episode.shots.map((shot) => shot.shotSize)).size;
+  const uniqueScenes = new Set(episode.shots.map((shot) => shot.sceneId)).size;
+  if (episode.shots.length >= 8 && uniqueShotSizes < 3) {
+    issues.push({ id: 'shot-size-flat', severity: 'warning', message: '景别过于单一，叙事层次会变平。' });
+    score -= 6;
+  }
+
+  return {
+    score: Math.max(0, score),
+    issues,
+    metrics: {
+      shotCount: episode.shots.length,
+      targetDurationSec,
+      plannedDurationSec,
+      dialogueShots: episode.shots.filter((shot) => !!shot.dialogue.trim()).length,
+      stagedShots: episode.shots.filter((shot) => shot.stage.actors.length > 0).length,
+      uniqueShotSizes,
+      uniqueScenes,
+    },
+  };
+}
+
+export function buildDramaEpisodePromptPack(
+  project: DramaProject,
+  episode: DramaEpisode,
+  tier: DramaProposalTier = 'balanced',
+): string {
+  const plan = buildDramaEpisodeProductionPlan(project, episode, tier);
+  const audit = auditDramaEpisode(project, episode);
+  return JSON.stringify({
+    format: 'yan-zhi-drama-prompt-pack',
+    version: 1,
+    project: {
+      title: project.title,
+      logline: project.logline,
+      artStyle: project.artStyle,
+      aspect: project.aspect,
+      fps: project.fps,
+    },
+    episode: {
+      id: episode.id,
+      title: episode.title,
+      targetDurationSec: episode.targetDurationSec || plan.targetDurationSec,
+      synopsis: episode.synopsis,
+      hook: episode.hook,
+    },
+    assets: {
+      characters: project.characters.map((character) => {
+        const variant = selectedCharacterVariant(character);
+        return {
+          id: character.id,
+          name: character.name,
+          voiceId: character.voiceId,
+          baseAnchor: character.baseAnchor,
+          selectedVariant: variant ? { id: variant.id, anchor: variant.anchor } : null,
+        };
+      }),
+      scenes: project.scenes.map((scene) => ({
+        id: scene.id,
+        name: scene.name,
+        anchor: scene.anchor,
+        light: scene.light,
+        palette: scene.palette,
+      })),
+    },
+    audit,
+    productionPlan: plan,
+    shots: episode.shots.map((shot) => ({
+      id: shot.id,
+      no: shot.no,
+      duration: shot.duration,
+      renderMode: plan.decisions.find((decision) => decision.shotId === shot.id)?.mode,
+      prompt: buildDramaShotPrompt(project, shot),
+    })),
+    generationRules: [
+      '一次模型调用产出整集分镜与逐镜提示词，不为每个镜头单独请求脚本。',
+      '静态镜头每 4 帧使用一张 2x2 关键帧拼图，程序裁切后做运镜。',
+      '只有动作、多人互动或真实环境运动才调用视频模型。',
+      '预算不足时缩小批量和试片范围，不降低关键镜头、人物近景和最终 1080p 清晰度。',
+      '近景、特写、开场、结尾、反转和关键道具镜头必须单独高质量生成，禁止塞进 2x2 拼图。',
+      '所有单镜控制在 3~8 秒，不通过 2 倍速生成再慢放模拟长视频。',
+      '清晰度优先原生 1080p，后期只做轻度降噪、Lanczos、锐化和按需补帧。',
+    ],
+  }, null, 2);
+}

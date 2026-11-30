@@ -1,6 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
-import { MODEL_PROVIDER_PRESETS, findProviderPreset, normalizeProtocol } from '@yan-zhi/shared';
+import {
+  MODEL_PROVIDER_PRESETS,
+  TIANCAI_WEB_SESSION_MODELS,
+  findProviderPreset,
+  normalizeProtocol,
+} from '@yan-zhi/shared';
 import { authMiddleware } from '../auth.js';
 import { db } from '../db.js';
 import { platformReadableCond, SHARED_PLATFORM_IN_SQL, canPublishShared } from '../services/platform-share.js';
@@ -23,7 +28,12 @@ import {
   normalizeWebSessionConfig,
   parseStoredWebSessionConfig,
 } from '../services/web-session-config.js';
-import { deleteWebSessionProfile, resetWebSessionRuntime } from '../services/web-session-chat.js';
+import {
+  deleteWebSessionProfile,
+  getWebSessionQuotaUsage,
+  resetWebSessionRuntime,
+  testWebSessionLogin,
+} from '../services/web-session-chat.js';
 const logger = createLogger('platforms');
 
 
@@ -210,7 +220,7 @@ router.post('/from-preset', (req: Request, res: Response) => {
 router.post('/web-session', (req: Request, res: Response) => {
   const {
     name, preset, siteUrl, loginUrl, chatUrl, selectors,
-    username, password, responseTimeoutMs,
+    username, password, responseTimeoutMs, quota,
   } = req.body || {};
   const displayName = String(name || '').trim().slice(0, 64);
   const account = String(username || '').trim().slice(0, 300);
@@ -227,6 +237,7 @@ router.post('/web-session', (req: Request, res: Response) => {
       chatUrl,
       selectors,
       responseTimeoutMs,
+      quota,
     });
   } catch (error: any) {
     res.status(400).json({ error: error?.message || '网页会话配置无效' });
@@ -238,7 +249,7 @@ router.post('/web-session', (req: Request, res: Response) => {
   const credentialId = `pw_webchat_${id}`;
   const now = Date.now();
   const presetKey = config.preset === 'tiancai' ? 'tiancai-web' : null;
-  const modelId = config.preset === 'tiancai' ? 'tiancai-web' : 'web-session';
+  const modelId = config.preset === 'tiancai' ? 'gpt-6-thinking' : 'web-session';
   const headersJson = JSON.stringify({
     webSession: config,
     webSessionCredentialId: credentialId,
@@ -246,8 +257,18 @@ router.post('/web-session', (req: Request, res: Response) => {
   const host = new URL(config.siteUrl).hostname;
   const tx = db.transaction(() => {
     db.prepare(
-      'INSERT INTO platform (id, user_id, name, protocol, api_url, api_key_enc, headers_json, status, is_builtin, preset_key, pause_min_ms, pause_max_ms, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, 0, ?, 0, 0, ?)',
-    ).run(id, uid, displayName, 'web-session', config.chatUrl, headersJson, presetKey, now);
+      'INSERT INTO platform (id, user_id, name, protocol, api_url, api_key_enc, headers_json, status, is_builtin, preset_key, pause_min_ms, pause_max_ms, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, ?, ?, 0, 0, ?)',
+    ).run(
+      id,
+      uid,
+      displayName,
+      'web-session',
+      config.chatUrl,
+      headersJson,
+      config.preset === 'tiancai' ? 1 : 0,
+      presetKey,
+      now,
+    );
     db.prepare(
       'INSERT INTO saved_password (id, user_id, host, url, name, username, password_enc, form_meta_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(
@@ -262,22 +283,40 @@ router.post('/web-session', (req: Request, res: Response) => {
       now,
       now,
     );
-    db.prepare(
-      'INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, is_default, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, 0, 0, ?)',
-    ).run(
-      uuid(),
-      id,
-      uid,
-      modelId,
-      displayName,
-      'llm',
-      JSON.stringify(['reasoning']),
-      JSON.stringify({}),
-      config.preset === 'tiancai'
-        ? '天材 AI 网页会话模型'
-        : '通用网页会话模型（DOM 提交与回答读回）',
-      now,
+    const insertModel = db.prepare(
+      'INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, is_default, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, ?, 0, ?)',
     );
+    if (config.preset === 'tiancai') {
+      for (const presetModel of TIANCAI_WEB_SESSION_MODELS) {
+        insertModel.run(
+          uuid(),
+          id,
+          uid,
+          presetModel.id,
+          presetModel.label,
+          presetModel.type,
+          JSON.stringify(presetModel.capabilities),
+          JSON.stringify({}),
+          presetModel.description || `天材 AI · ${presetModel.label}`,
+          presetModel.default ? 1 : 0,
+          now,
+        );
+      }
+    } else {
+      insertModel.run(
+        uuid(),
+        id,
+        uid,
+        modelId,
+        displayName,
+        'llm',
+        JSON.stringify(['reasoning']),
+        JSON.stringify({}),
+        '通用网页会话模型（DOM 提交与回答读回）',
+        0,
+        now,
+      );
+    }
   });
   tx();
   res.json({ data: { id, modelId } });
@@ -303,6 +342,7 @@ router.get('/:id/web-session', (req: Request, res: Response) => {
       config,
       username: credential?.username || '',
       hasPassword: !!credential,
+      quotaUsage: config ? getWebSessionQuotaUsage(row.id, config) : null,
     },
   });
 });
@@ -315,7 +355,7 @@ router.patch('/:id/web-session', async (req: Request, res: Response) => {
   }
   const {
     name, preset, siteUrl, loginUrl, chatUrl, selectors,
-    username, password, responseTimeoutMs,
+    username, password, responseTimeoutMs, quota,
   } = req.body || {};
   const displayName = String(name || row.name || '').trim().slice(0, 64);
   const account = String(username || '').trim().slice(0, 300);
@@ -329,6 +369,7 @@ router.patch('/:id/web-session', async (req: Request, res: Response) => {
       chatUrl,
       selectors,
       responseTimeoutMs,
+      quota,
     });
   } catch (error: any) {
     res.status(400).json({ error: error?.message || '网页会话配置无效' });
@@ -407,6 +448,17 @@ router.patch('/:id/web-session', async (req: Request, res: Response) => {
   if (credentialChanged) await deleteWebSessionProfile(row.id);
   else await resetWebSessionRuntime(row.id);
   res.json({ data: { id: row.id } });
+});
+
+router.post('/:id/web-session/login-test', async (req: Request, res: Response) => {
+  const row = db.prepare('SELECT id FROM platform WHERE id = ? AND user_id = ? AND protocol = ?')
+    .get(req.params.id, userId(req), 'web-session') as any;
+  if (!row) {
+    res.status(404).json({ error: '网页会话平台不存在' });
+    return;
+  }
+  const result = await testWebSessionLogin(row.id);
+  res.status(result.ok ? 200 : 409).json({ data: result });
 });
 
 // POST /custom-model —— 「自定义模型」一步式对话框的后端（方案 §2.4）。
@@ -507,7 +559,9 @@ router.get('/all-models', (req: Request, res: Response) => {
   // ★ shared = 可见但非本人拥有（含公开共享与 ACL 授权），是「团队来源」的唯一判定，
   //   前端选择器只读这个字段展示标签，不允许自行比对 user_id。占位符：SELECT 1 + WHERE 4。
   const rows = db.prepare(`SELECT *, (COALESCE(user_id,'') <> ?) AS shared FROM model WHERE (user_id = ? OR platform_id ${SHARED_PLATFORM_IN_SQL} OR is_public = 1 OR ${aclExistsSql('model', 'model.id')})
-    AND id NOT LIKE 'local-model-%' AND platform_id NOT LIKE 'local-model-%' ORDER BY platform_id, is_default DESC`).all(userId(req), userId(req), userId(req), userId(req), userId(req));
+    AND id NOT LIKE 'local-model-%' AND platform_id NOT LIKE 'local-model-%'
+    AND platform_id NOT IN (SELECT id FROM platform WHERE protocol = 'web-session')
+    ORDER BY platform_id, is_default DESC`).all(userId(req), userId(req), userId(req), userId(req), userId(req));
   res.json({ data: rows.map(rowToM) });
 });
 

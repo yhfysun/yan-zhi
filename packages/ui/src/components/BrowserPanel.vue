@@ -464,12 +464,11 @@
         v-if="cursorShown"
         class="agent-cursor"
         :class="{ 'cursor-clicking': cursorShown.kind === 'click', 'cursor-working': cursorShown.x < 0 }"
+        :data-cursor-variant="agentCursor.id"
         :key="cursorShown.at"
-        :style="cursorStyle(cursorShown)"
+        :style="{ ...cursorStyle(cursorShown), '--agent-cursor-accent': agentCursor.accent }"
       >
-        <svg class="cursor-arrow" width="26" height="26" viewBox="0 0 28 28">
-          <path d="M5 3L5 20L10 16L13 22L16 21L13 15L19 15Z" fill="#4a9eff" stroke="white" stroke-width="1.5"/>
-        </svg>
+        <img class="cursor-arrow" :src="agentCursor.src" alt="" width="26" height="26" draggable="false" />
         <span v-if="cursorShown.label" class="cursor-label">{{ cursorShown.label }}</span>
       </div>
 
@@ -674,6 +673,7 @@ import { moveTabOrder } from './browser/tab-order';
 import { buildOmniboxSuggestions } from './browser/omnibox';
 import { useScreenRecorderStore } from '../stores/screen-recorder';
 import { formatTakeoverNote } from '../composables/chat/takeover-note';
+import { getAgentCursorOption } from '../utils/agentCursor';
 import {
   addNode,
   countUrls,
@@ -945,6 +945,7 @@ const agentCursorVisible = computed(() =>
   isPreviewScope && convTaskRunning.value && !browserIdleNow.value && !lockStaleByHardLimit.value
   && (chatStore.browserTaskActive || chatStore.browserSteps.length > 0),
 );
+const agentCursor = getAgentCursorOption();
 const cursorPos = computed(() => {
   const c = chatStore.agentCursor;
   if (!c) return null;
@@ -3720,15 +3721,13 @@ onUnmounted(() => {
     for (const tab of tabs.value) {
       try { (window as any).electronAPI.browserView.hide(tab.id); } catch { /* ignore */ }
     }
-    // 多会话隔离 → 2026-10-15 起浏览器是**应用级单例**（三级归属模型），
-    // scope 固定 'preview'（不再按会话分）。这里只在面板真正卸载
-    //（离开对话页路由 / 移动端不支持）时清理本空间的 tab，避免 tab 长期占主进程
-    // MAX_TABS 窗口。page（/browser 独立浏览器页）不主动清——用户离开再回来还要恢复。
-    if (
-      browserScope === 'preview'
-      || browserScope.startsWith('preview:')
-      || browserScope.startsWith('learning-reader')
-    ) {
+    // ★ 应用级浏览器（preview / preview:*）卸载时**只摘壳，不销毁主进程 tab**。
+    //   面板可能因切会话、收起预览或渲染层热重载而短暂卸载；正在跑的任务仍持有
+    //   tabId/锚点。若这里 closeAllTabs，主进程元数据与锚会一起消失，任务后续动作
+    //   只能报“浏览器未打开”。下次挂载会由 adoptExistingTabsFromMain 原样认领；
+    //   若期间来了动作，主进程也会重播 tabCreated 触发 guest 重建。
+    //   learning-reader 是会话内阅读器，不属于应用级浏览器，仍随组件卸载清理。
+    if (browserScope.startsWith('learning-reader')) {
       try { (window as any).electronAPI?.browserView?.closeAllTabs?.(browserScope, true); } catch { /* ignore */ }
     }
   }
@@ -3824,32 +3823,57 @@ onUnmounted(() => {
   width: 0;
   height: 0;
   animation: agent-cursor-in .18s ease-out;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
 }
 @keyframes agent-cursor-in {
   from { transform: scale(0.4); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
 }
-.agent-cursor .cursor-arrow { position: absolute; left: -4px; top: -2px; }
+.agent-cursor .cursor-arrow {
+  position: absolute;
+  left: -4px;
+  top: -3px;
+  display: block;
+  width: 26px;
+  height: 26px;
+  transform-origin: 4px 4px;
+  user-select: none;
+  will-change: transform;
+}
+.agent-cursor[data-cursor-variant="obsidian"] .cursor-arrow {
+  filter:
+    drop-shadow(0 1px 2px rgba(0, 0, 0, 0.46))
+    drop-shadow(0 0 3px rgba(125, 211, 252, 0.38));
+}
+.agent-cursor[data-cursor-variant="ice"] .cursor-arrow {
+  filter: drop-shadow(0 2px 3px rgba(14, 116, 144, 0.34));
+}
+.agent-cursor[data-cursor-variant="silver"] .cursor-arrow {
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.38));
+}
+.agent-cursor[data-cursor-variant="amber"] .cursor-arrow {
+  filter: drop-shadow(0 2px 3px rgba(120, 83, 0, 0.38));
+}
 /* 无坐标动作（run_script 等）的常驻光标：轻微呼吸，表示 agent 正在这一页工作 */
 .agent-cursor.cursor-working { animation: agent-cursor-breathe 1.8s ease-in-out infinite; }
 @keyframes agent-cursor-breathe {
   0%, 100% { opacity: 0.7; }
   50% { opacity: 1; }
 }
-.agent-cursor.cursor-clicking .cursor-arrow { transform: scale(0.6); transform-origin: 4px 4px; }
+.agent-cursor.cursor-clicking .cursor-arrow { transform: scale(0.64); }
 .agent-cursor .cursor-label {
   position: absolute;
-  left: 14px;
-  top: 16px;
-  background: #4a9eff;
+  left: 15px;
+  top: 17px;
+  background: var(--agent-cursor-accent, #1677ff);
   color: #fff;
   font-size: 12px;
   line-height: 1;
   padding: 3px 8px;
   border-radius: 10px;
   white-space: nowrap;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.28),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.16);
 }
 
 /* ── 工具栏一体化分组：导航组 + 分隔线 ── */

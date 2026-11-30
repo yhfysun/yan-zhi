@@ -98,6 +98,12 @@
 
 /* ===== 移动端：条目加高至触控友好 ===== */
 @media (max-width: 767px) {
+  /* Dialog 的移动端 z-index 是 9999；teleport 到 body 的菜单若仍用 Popper
+     默认层级会藏在弹窗后面，看起来像“点了没反应”。 */
+  .el-dropdown__popper.el-popper,
+  .el-select__popper.el-popper {
+    z-index: 10050 !important;
+  }
   .el-dropdown-menu__item {
     height: var(--menu-item-h-mobile);
     line-height: var(--menu-item-h-mobile);

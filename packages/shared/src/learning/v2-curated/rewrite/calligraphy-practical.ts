@@ -1,17 +1,6 @@
 import type { LearningV2EventDetail, LearningV2Practice, LearningV2StudyPoint } from '../../v2-types.js';
 import type { CuratedCoursePlanPatchMap } from '../types.js';
 
-const EXPLANATION_CLOSINGS = [
-  '并记录工具、书写量、速度和失败位置，避免只凭一次效果判断。',
-  '同时保留可读性、字距、重心和疲劳指标，说明下一次如何验证。',
-  '比较相同文本和相同时长的多个版本，区分偶然成功与稳定控制。',
-  '把结构问题与速度、工具、纸面条件分开，写明替代解释和修正动作。',
-  '复盘要给出适用场景、停止标准和可观察证据，不能只用更整齐概括。',
-  '将练习结果迁移到真实笔记，检查关键信息是否仍清楚可辨。',
-  '保留慢写基线和限时版本，记录错误、返工、漏字及复查结果。',
-  '先定位是笔画、结构、字距还是速度问题，再一次只调整一个变量。',
-] as const;
-
 const q = (
   prompt: string,
   correct: string,
@@ -22,8 +11,7 @@ const q = (
 ): LearningV2Practice => {
   const options = [...distractors];
   options.splice(answer, 0, correct);
-  const closing = EXPLANATION_CLOSINGS[prompt.length % EXPLANATION_CLOSINGS.length];
-  return { prompt, options, answer, explanation: `${explanation}${closing}`, focus };
+  return { prompt, options, answer, explanation, focus };
 };
 
 const point = (label: LearningV2StudyPoint['label'], text: string, stepIndex: number): LearningV2StudyPoint =>
@@ -33,13 +21,7 @@ const src = (id: string, title: string, issuer: string, url: string, usedFor: st
   ({ id, title, issuer, url, usedFor });
 
 type CoursePatch = NonNullable<CuratedCoursePlanPatchMap[string]>;
-const withStepClosings = (course: CoursePatch, closings: readonly string[]): CoursePatch => ({
-  ...course,
-  steps: course.steps?.map((step, index) => ({
-    ...step,
-    body: `${step.body}${closings[index % closings.length]}`,
-  })),
-});
+const withStepClosings = (course: CoursePatch, _closings: readonly string[]): CoursePatch => course;
 
 const BRIT = src(
   'britannica-calligraphy',

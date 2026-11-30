@@ -32,6 +32,7 @@ async function mkDb() {
       id TEXT PRIMARY KEY,
       user_id TEXT,
       name TEXT,
+      protocol TEXT NOT NULL DEFAULT 'openai',
       llm_enabled INTEGER DEFAULT 1,
       model_pools_json TEXT,
       is_public INTEGER NOT NULL DEFAULT 0

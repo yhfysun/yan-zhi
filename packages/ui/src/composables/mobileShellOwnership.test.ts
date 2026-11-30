@@ -29,6 +29,9 @@ const read = (p: string) => readFileSync(resolve(UI_SRC, p), 'utf8');
 const APP = read('App.vue');
 const SIDE_NAV = read('components/SideNav.vue');
 const WEB_TOPBAR = read('components/WebTopBar.vue');
+const CHAT_TOPBAR = read('components/chat/ChatTopbar.vue');
+const CHAT_INPUT = read('components/chat/ChatInputArea.vue');
+const LEARNING_SESSION_SHELL = read('components/learning/v2/LearningSessionShell.vue');
 
 /** 去掉 CSS 注释，避免注释里的示例代码/历史说明干扰断言。 */
 function stripCssComments(css: string): string {
@@ -53,6 +56,36 @@ describe('移动外壳归属：Capacitor 与 Web 手机视口共用', () => {
 
   it('App.vue：isMobile 仍保留并集语义（Capacitor 横屏的 TabBar/触摸形态不能丢）', () => {
     expect(APP).toMatch(/const\s+isMobile\s*=\s*useMobileShell\(\)/);
+  });
+
+  it('ChatTopbar：320px 隐藏重复标题，保留右侧操作不被裁切', () => {
+    expect(CHAT_TOPBAR).toMatch(
+      /@media\s*\(max-width:\s*360px\)\s*\{[\s\S]*?\.mobile-chat-title\s*\{\s*display:\s*none;/,
+    );
+    expect(CHAT_TOPBAR).toMatch(
+      /@media\s*\(max-width:\s*360px\)\s*\{[\s\S]*?\.mobile-chat-topbar\s*\{\s*gap:\s*4px;[\s\S]*?:deep\(\.mode-pill\)\s*\{\s*width:\s*54px;\s*gap:\s*2px;\s*padding:\s*0 3px;[\s\S]*?:deep\(\.mode-pill-text\)\s*\{\s*font-size:\s*12px;/,
+    );
+    expect(CHAT_TOPBAR, '窄屏不能隐藏“更多”入口')
+      .not.toMatch(/@media\s*\(max-width:\s*360px\)\s*\{[\s\S]*?\.mobile-chat-icon:last-child\s*\{\s*display:\s*none;/);
+  });
+
+  it('ChatInputArea：输入框复用统一移动壳判定（含 shell=mobile 横屏预览）', () => {
+    expect(CHAT_INPUT).toContain("import { useMobileShell } from '../../composables/useMobileShell';");
+    expect(CHAT_INPUT).toMatch(/const\s+isMobileShell\s*=\s*useMobileShell\(\)/);
+    expect(CHAT_INPUT, '输入框不能再自行用 Capacitor 全局 + matchMedia 维护第二套判定')
+      .not.toMatch(/window\.Capacitor\?\.isNativePlatform[\s\S]{0,200}?matchMedia\('\(max-width:\s*767px\)'\)/);
+  });
+
+  it('LearningSessionShell：移动沉浸顶栏关键操作不小于 44px', () => {
+    expect(LEARNING_SESSION_SHELL).toMatch(
+      /@media\s*\(max-width:\s*900px\)[\s\S]*?\.session-back\s*\{\s*width:\s*44px;\s*min-height:\s*44px;/,
+    );
+    expect(LEARNING_SESSION_SHELL).toMatch(
+      /@media\s*\(max-width:\s*900px\)[\s\S]*?\.session-action\s*\{\s*width:\s*44px;\s*min-height:\s*44px;/,
+    );
+    expect(LEARNING_SESSION_SHELL).toMatch(
+      /@media\s*\(max-width:\s*900px\)[\s\S]*?\.session-exit\s*\{\s*width:\s*44px;\s*height:\s*44px;/,
+    );
   });
 
   it('SideNav.vue：tab-bar 跟随共享移动壳判定', () => {
@@ -258,8 +291,10 @@ describe('移动端输入框：工具条精简 + 可展开', () => {
     expect(INPUT, '移动端模型钮不得绑桌面端 modelPopOpen')
       .not.toMatch(/v-model:visible="modelPopOpen"[\s\S]{0,400}?mobile-model-btn/);
     // 两个入口必须 v-if 互斥（只靠 CSS 隐藏无效）
-    expect(INPUT, 'toolbar-mobile-selects 应只在移动壳下渲染').toMatch(/v-if="isMobileShell"[\s\S]{0,80}?toolbar-mobile-selects/);
-    expect(INPUT, '桌面端模型胶囊应在非移动壳下渲染').toMatch(/v-if="!isMobileShell"[\s\S]{0,120}?modelPopOpen/);
+    expect(INPUT, 'toolbar-mobile-selects 应只在移动壳下渲染')
+      .toMatch(/v-if="isMobileShell(?:\s*&&[^"]*)?"[\s\S]{0,80}?toolbar-mobile-selects/);
+    expect(INPUT, '桌面端模型胶囊应在非移动壳下渲染')
+      .toMatch(/v-if="!isMobileShell(?:\s*&&[^"]*)?"[\s\S]{0,120}?modelPopOpen/);
   });
 
   it('★ 输入框默认 1 行、聚焦后展开；桌面端恒定 3~6 行', () => {
@@ -272,11 +307,10 @@ describe('移动端输入框：工具条精简 + 可展开', () => {
     // 聚焦/失焦钩子接上了
     expect(INPUT).toMatch(/@focus="onInputFocus"/);
     expect(INPUT).toMatch(/@blur="onInputBlur"/);
-    // 移动判定必须含 Capacitor 平台分支（否则横屏视口 800px+ 判不出移动端）
-    // 注：源码里 isNativePlatform 在前、matchMedia 在后，断言要按实际顺序写
-    expect(INPUT, '移动判定只看视口宽度（Capacitor 横屏会失效）')
-      .toMatch(/isNativePlatform[\s\S]{0,200}?matchMedia\('\(max-width: 767px\)'\)/);
-    expect(INPUT, '移动判定缺 Capacitor 平台分支').toMatch(/=== 'mobile'/);
+    // 输入框与 App.vue / SideNav.vue 必须共用一个移动壳真相源：
+    // 视口窄、Capacitor 原生平台、Web 的 shell=mobile 预览都由 useMobileShell 覆盖。
+    expect(INPUT, '输入框未复用统一移动壳判定')
+      .toMatch(/const\s+isMobileShell\s*=\s*useMobileShell\(\)/);
   });
 
   it('★ 两态高度由 CSS 控制（autosize 会被 placeholder 顶到 2 行）', () => {

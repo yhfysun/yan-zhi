@@ -580,7 +580,7 @@
     <!-- 未配置/未选择模型：不再用老欢迎卡占位（原型里场景轮播与模型选择无关、始终可见），
          只给一条顶部紧凑提示 + 配置入口，场景卡与示例照常可用。 -->
     <div
-      v-if="store.currentMessages.length === 0 && !store.streaming && !selectedModelId && !historyLoading"
+      v-if="store.currentMessages.length === 0 && !store.streaming && !selectedModelId && !hasWebConnectorMain && !historyLoading"
       class="no-model-hint"
     >
       <el-icon :size="14"><WarningFilled /></el-icon>
@@ -864,7 +864,7 @@ const {
   roundMetaOf, roundDetailsLoaded, requestRoundDetails, requestSubAgentDetails, distillAssistantMsg, regenerateMsg,
   isToolItemOpen, collapsedSubAgentResults, toggleSubAgentResult, collapsedMainResults, toggleMainResult,
   copySubAgentResultMd, downloadSubAgentResultMd, copyAssistantMd, downloadAssistantMd,
-  selectedModelId, input, openPlatformConfig, agentStore, skillStore, mountedSkillIds, onAgentSwitch,
+  selectedModelId, webConnectorSelection, input, openPlatformConfig, agentStore, skillStore, mountedSkillIds, onAgentSwitch,
   openPath,
   userRoundIndices, activeNavRound, scrollToRound,
   historyLoading,
@@ -873,6 +873,10 @@ const {
   confirmText, confirmSupplement, confirmSupplementOpen, onConfirmSkip, onConfirmPrev, onConfirmNext,
   costStore, startContinuedConversation,
 } = useChat();
+
+const hasWebConnectorMain = computed(() =>
+  agentStore.selectedId === 'a_builtin_web_connector_agent' && !!webConnectorSelection.value,
+);
 
 // ===== 信息图围栏块（AntV Infographic）=====
 // 正文里的 ```infographic 块抽出来交给 InfographicBlock 渲染，围栏本身不进入 markdown。

@@ -45,7 +45,6 @@ import { FOUNDATION_REVIEW_QUALITY_PATCHES } from './review-quality-foundations.
 import { LANGUAGE_REVIEW_QUALITY_PATCHES } from './review-quality-languages.js';
 import { PROFESSIONAL_REVIEW_QUALITY_PATCHES } from './review-quality-professional.js';
 import { SOCIAL_REVIEW_QUALITY_PATCHES } from './review-quality-social.js';
-import { MEDICINE_SPECIFICITY_PATCHES } from './review-medicine-specificity.js';
 import { LEARNING_V2_REWRITTEN_PLANS } from './rewrite/index.js';
 import { SECURITY_CURATED_PLANS } from './security.js';
 import { SOCIAL_SCIENCE_REMAINING_CURATED_PLANS } from './social-science-remaining.js';
@@ -109,6 +108,5 @@ export const LEARNING_V2_CURATED_PLANS = mergeCuratedCoursePlans(
   LANGUAGE_DEPTH2_PATCHES,
   PROFESSIONAL_DEPTH2_PATCHES,
   SOCIAL_DEPTH2_PATCHES,
-  MEDICINE_SPECIFICITY_PATCHES,
   LEARNING_V2_REWRITTEN_PLANS,
 );

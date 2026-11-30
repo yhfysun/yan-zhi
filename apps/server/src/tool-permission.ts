@@ -116,6 +116,10 @@ const WRITE_TOOLS = new Set([
   //   它们已在 checkToolPermission 的兜底分支正确放行 —— 成对工具要逐个判，别"一对全登记"。
   'api_memory_create', 'api_memory_delete',
 
+  // —— 笔记：写库/删除/模板和字典管理。查询与统计在只读侧放行 ——
+  'notes_add', 'notes_update', 'notes_delete', 'notes_toggle',
+  'notes_manage_categories', 'notes_manage_templates', 'notes_manage_dictionaries',
+
   // —— ★★ 配置类增删改（2026-09-29 自检补登记，共 20 个）——
   //
   // 【为什么这批以前没登记也不会"被用到"】它们**都不在智能体的挂载清单里**，
@@ -243,7 +247,7 @@ const UNCONTROLLABLE_PREFIXES = ['custom_', 'mcp_', 'wf_'];
  *    且是"模型自选能力组合"的入口 —— 只读会话里必须一并拒绝，
  *    否则就成了绕过权限分级的后门（父级只读，却生成一个能写文件的子智能体）。 */
 const DELEGATION_TOOLS = new Set([
-  'call_agent', 'spawn_subagent',
+  'call_agent', 'route_agent', 'spawn_subagent',
   // ★★ 多智能体编排（2026-10-08）：plan_tasks / reassign_task 与 call_agent **同性质** ——
   //   它们不自己写文件，但会派发子智能体执行，子体可调用任意写工具（file_write / cmd_exec…）。
   //   只读会话里放行 = 绕过权限分级（父级只读，却编排出一批能写的子体）。
@@ -476,6 +480,12 @@ const READONLY_SAFE_TOOLS = new Set([
   'list_models', 'image_analyze',
   // 纯交互/展示（无副作用）：任务进度、向用户提问
   'task_plan', 'task_step', 'ask_user', 'confirm_user', 'get_plan_status',
+  // 笔记/资讯/学习查询：纯读，不改变用户数据
+  'notes_get', 'notes_search', 'notes_analytics',
+  'learning_get_profile', 'learning_query_words', 'learning_get_history',
+  'learning_get_catalog', 'learning_get_course_step', 'learning_get_progress',
+  'news_get_feed', 'news_get_article', 'news_search_quotes',
+  'news_get_quote', 'news_get_market', 'news_get_sector', 'news_list_quotes',
   // 查询/读取类 API（按 api-tool-executor 的命名：list / get / search / browse）
   'api_kb_search', 'api_kb_list', 'api_kb_document_list', 'api_kb_chunks', 'api_kb_graph',
   'api_kb_search_all', 'api_kb_multi_hop', 'api_kb_entity_search', 'api_kb_revectorize_status',

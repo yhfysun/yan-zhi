@@ -116,7 +116,7 @@ describe('⑤ 两个模型 popover 必须可区分（popper-class 不同）', ()
   });
 
   it('两者仍保持 v-if 互斥（同一时刻只有一个模型入口在 DOM 里）', () => {
-    expect(CODE).toMatch(/v-if="!isMobileShell"[\s\S]{0,80}?v-model:visible="modelPopOpen"/);
+    expect(CODE).toMatch(/v-if="!isMobileShell(?:\s*&&[^"]*)?"[\s\S]{0,80}?v-model:visible="modelPopOpen"/);
     expect(CODE).toMatch(/v-model:visible="mobileModelPopOpen"/);
   });
 });

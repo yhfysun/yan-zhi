@@ -48,4 +48,6 @@ const mobileShell = useMobileShell();
 /* 学习态整窗化：学习面板打开时由 LearningV2 在 html 上打标，
    全局顶栏让位，整窗只显示学习内容（退出学习自动恢复）。 */
 html.yz-learning-study .title-bar { display: none !important; }
+/* 笔记沉浸态同样整窗化：编辑器自己提供返回与保存，不再叠全局导航。 */
+html.yz-notes-immersive .title-bar { display: none !important; }
 </style>

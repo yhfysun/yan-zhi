@@ -157,6 +157,23 @@
         <div class="yz-boot-title">加载中…</div>
       </div>
     </div>
+
+    <!-- 应用级浏览器运行时：必须挂在路由视图之外。
+         切菜单会卸载 Chat/ChatPreviewPane；若 <webview> 跟着卸载，后台任务虽然还在
+         WebSocket/服务端继续跑，但下一次 browser_* 动作已经没有 guest 可操作。
+         这里保持宿主常驻，右栏只负责把占位矩形同步过来。隐藏态用透明而非
+         display:none，保证 Chromium 仍保留页面执行上下文。 -->
+    <div
+      v-if="isElectron && !isBareRoute"
+      class="app-browser-runtime"
+      :class="{
+        'is-visible': appBrowserRuntimeVisible,
+        'is-expanded': appBrowserRuntimeExpanded,
+      }"
+      :style="appBrowserRuntimeStyle"
+    >
+      <BrowserPanel :scope="'preview'" />
+    </div>
   </div>
 </template>
 
@@ -203,6 +220,8 @@ import { usePetBridge } from './composables/usePetBridge';
 import { useChatStore } from './stores/chat';
 import { useAgentStore } from './stores/agent';
 import { useCodeStore } from './stores/code';
+import { useBrowserRuntimeStore } from './stores/browser-runtime';
+import BrowserPanel from './components/BrowserPanel.vue';
 
 const route = useRoute();
 // router 提到 setup 顶层取一次（useRouter 内部是 inject，onMounted 回调里再调会拿 undefined）
@@ -429,6 +448,23 @@ function scheduleModeViewWarmup() {
 // 都要用（useChat 在 App.vue 挂载一次，避免重复实例化注册两套监听）。
 const chat = useChat();
 const chatStore = useChatStore();
+const browserRuntimeStore = useBrowserRuntimeStore();
+const appBrowserRuntimeVisible = computed(() => isElectron && browserRuntimeStore.visible);
+const appBrowserRuntimeExpanded = computed(() => appBrowserRuntimeVisible.value && chatStore.browserExpanded);
+const appBrowserRuntimeStyle = computed(() => {
+  if (!appBrowserRuntimeVisible.value || appBrowserRuntimeExpanded.value) return undefined;
+  const r = browserRuntimeStore.rect;
+  return {
+    left: `${r.left}px`,
+    top: `${r.top}px`,
+    width: `${r.width}px`,
+    height: `${r.height}px`,
+  };
+});
+watch(appBrowserRuntimeVisible, (visible) => {
+  // 离开聊天页时收起系统全屏，避免浏览器宿主已隐藏但窗口仍被浏览器实况占着。
+  if (!visible && chatStore.browserExpanded) chatStore.browserExpanded = false;
+});
 
 interface BrowserDownloadDirPrompt {
   requestId: string;
@@ -1748,5 +1784,36 @@ html.yz-learning-study .main-content.no-shell-topbar {
 }
 @media (prefers-reduced-motion: reduce) {
   .yz-boot-logo { animation: none; }
+}
+
+/* 应用级浏览器宿主：
+   - 可见：固定到聊天右栏占位矩形，参与真实点击；
+   - 隐藏：仍铺满窗口留在 DOM 中（opacity:0 + 不接收指针），确保切菜单后 guest 不销毁；
+   - 全屏：交给 BrowserPanel 自己的 shell-expanded，宿主同步铺满视口。 */
+.app-browser-runtime {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: -1;
+  opacity: 0;
+  pointer-events: none;
+  overflow: visible;
+  background: var(--el-bg-color, #fff);
+}
+.app-browser-runtime.is-visible {
+  z-index: 12;
+  opacity: 1;
+  pointer-events: auto;
+}
+.app-browser-runtime.is-expanded {
+  left: 0 !important;
+  top: 0 !important;
+  width: 100vw !important;
+  height: 100vh !important;
+  z-index: 2000;
+  opacity: 1;
+  pointer-events: auto;
 }
 </style>

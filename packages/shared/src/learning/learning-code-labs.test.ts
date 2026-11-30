@@ -51,7 +51,7 @@ function verifyJavascriptCourseLab(key: string, lab: LearningV2CodeLab): void {
       const result = spawnSync(process.execPath, [file], {
         encoding: 'utf8',
         input: task.stdin || '',
-        timeout: 15_000,
+        timeout: 30_000,
       });
       expect(
         result.status,

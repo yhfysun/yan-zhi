@@ -1,0 +1,100 @@
+export type ToolCoverageStatus = 'tooled' | 'partial' | 'internal';
+
+export interface ToolCoverageEntry {
+  status: ToolCoverageStatus;
+  /** 代表该路由模块能力的工具前缀/名称。partial 时可为空。 */
+  tools: string[];
+  /** internal / partial 必须说明为什么不是纯工具接口。 */
+  reason?: string;
+}
+
+/**
+ * REST/UI 接口 → 智能体工具覆盖审计清单。
+ *
+ * 注意：不是所有 HTTP 接口都应该成为工具。认证回调、流式通道、静态文件、
+ * 本地控制台和仅供浏览器加载的协议端点必须标 internal；产品能力若没有工具，
+ * 必须标 partial 并写明原因，不能静默漏掉。
+ */
+export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = Object.freeze({
+  admin: { status: 'internal', tools: [], reason: '管理员后台页面与审计，非聊天智能体操作面' },
+  'agent-marketplace-sources': { status: 'tooled', tools: ['api_marketplace_'] },
+  agents: { status: 'tooled', tools: ['api_agent_'] },
+  automation: { status: 'partial', tools: ['app_', 'screen_record', 'demo_compose'], reason: 'RPA 编辑器与录制 UI 内部接口；运行时执行已由 RPA 工具覆盖' },
+  'background-jobs': { status: 'tooled', tools: ['job_status', 'job_control'] },
+  browser: { status: 'tooled', tools: ['browser_'] },
+  clip: { status: 'partial', tools: ['media_', 'api_media_'], reason: '剪辑工作台工程 CRUD 仅 UI 使用；渲染/合成能力已有媒体工具' },
+  conversations: { status: 'tooled', tools: ['api_conversation_'] },
+  'cost-budget': { status: 'internal', tools: [], reason: '费用预算管理 UI；避免模型自行修改预算边界' },
+  dashboards: { status: 'partial', tools: ['build_dashboard_dsl'], reason: '看板读取/展示为 UI；模型可生成看板 DSL 与数据产物' },
+  datasources: { status: 'tooled', tools: ['api_datasource_'] },
+  debug: { status: 'internal', tools: [], reason: '开发者调试通道' },
+  'device-debug': { status: 'tooled', tools: ['device_'] },
+  'document-types': { status: 'tooled', tools: ['api_document_type_'] },
+  enterprise: { status: 'tooled', tools: ['api_enterprise_'] },
+  env: { status: 'internal', tools: [], reason: '运行环境探针，供 UI/启动流程使用' },
+  exec: { status: 'internal', tools: [], reason: '底层执行通道；模型侧统一走 cmd_exec/python_exec 等受控工具' },
+  files: { status: 'tooled', tools: ['file_', 'api_file_'] },
+  'gateway-keys': { status: 'internal', tools: [], reason: '密钥签发管理，禁止暴露给模型' },
+  git: { status: 'tooled', tools: ['api_git_'] },
+  'goal-governance': { status: 'partial', tools: ['api_goal_'], reason: '目标治理 UI 为主；模型侧目标/计划工具已存在' },
+  'goal-schedules': { status: 'partial', tools: ['api_goal_'], reason: '计划编排 UI；执行入口由目标调度器处理' },
+  im: { status: 'tooled', tools: ['api_im_'] },
+  install: { status: 'tooled', tools: ['install_resource'] },
+  kb: { status: 'tooled', tools: ['api_kb_'] },
+  lan: { status: 'partial', tools: ['lan_scan'], reason: '局域网发现 UI/启动流程；扫描工具按权限挂载' },
+  learning: { status: 'partial', tools: ['learning_'], reason: '查询/当前步骤已工具化；判分、TTS、录音上传等前端交互不走工具' },
+  'learning-culture': { status: 'partial', tools: ['learning_get_catalog', 'learning_get_course_step'], reason: '目录与步骤可查；对句/文库 UI 交互保留为应用形态' },
+  'learning-music': { status: 'partial', tools: ['learning_get_catalog', 'learning_get_course_step'], reason: '课程内容可查；音频渲染与作品 CRUD 仍为 UI/媒体工具链路' },
+  'learning-zhouyi': { status: 'partial', tools: ['learning_get_catalog', 'learning_get_course_step'], reason: '课程目录与步骤可查；测算推演为纯前端/共享算法' },
+  'live-mode': { status: 'internal', tools: [], reason: '实时会话模式控制与 SSE 通道' },
+  'llm-logs': { status: 'internal', tools: [], reason: '模型调用日志查看页面' },
+  'llm-proxy': { status: 'internal', tools: [], reason: 'LLM 协议代理，不是业务工具' },
+  'llm-tasks': { status: 'internal', tools: [], reason: '任务流式执行与 SSE 协议入口' },
+  'local-console': { status: 'internal', tools: [], reason: '本机控制台引导页' },
+  'local-gateway': { status: 'internal', tools: [], reason: '本地模型网关协议入口' },
+  'local-model-market': { status: 'partial', tools: ['api_ollama_'], reason: '本地模型市场 UI；部分模型管理已由 Ollama 工具覆盖' },
+  marketplace: { status: 'tooled', tools: ['api_marketplace_'] },
+  'marketplace-sources-factory': { status: 'internal', tools: [], reason: '商城源构造辅助，仅服务端内部使用' },
+  mcp: { status: 'tooled', tools: ['api_mcp_'] },
+  'mcp-access-keys': { status: 'internal', tools: [], reason: '访问密钥管理，禁止模型自动签发/查看' },
+  'mcp-credentials': { status: 'internal', tools: [], reason: '凭证保险库，禁止模型读取明文' },
+  memory: { status: 'tooled', tools: ['api_memory_', 'api_space_memory_'] },
+  messages: { status: 'tooled', tools: ['api_message_'] },
+  'model-pools': { status: 'partial', tools: ['api_model_', 'list_models'], reason: '候选池编辑 UI；模型可见列表与配置工具已存在' },
+  news: { status: 'tooled', tools: ['news_'] },
+  notes: { status: 'tooled', tools: ['notes_'] },
+  office: { status: 'tooled', tools: ['office_'] },
+  oidc: { status: 'internal', tools: [], reason: '认证协议入口' },
+  'ollama-market': { status: 'tooled', tools: ['api_ollama_'] },
+  ontologies: { status: 'tooled', tools: ['api_ontology_'] },
+  'ontology-groups': { status: 'partial', tools: ['api_ontology_'], reason: '分组树编辑 UI；本体查询工具已覆盖读取' },
+  'page-assets': { status: 'tooled', tools: ['api_page_asset_', 'browser_run_page_operation'] },
+  'page-commands': { status: 'partial', tools: ['browser_run_page_operation'], reason: '页面指令管理 UI；实际执行统一走页面资产操作工具' },
+  peers: { status: 'tooled', tools: ['api_peer_', 'api_chat_'] },
+  platforms: { status: 'tooled', tools: ['api_platform_'] },
+  'plugin-drafts': { status: 'internal', tools: [], reason: '插件草稿编辑工作区' },
+  plugins: { status: 'tooled', tools: ['api_plugin_'] },
+  preview: { status: 'internal', tools: [], reason: '文件/页面预览协议入口' },
+  'publish-queue': { status: 'tooled', tools: ['publish_'] },
+  'query-contract': { status: 'partial', tools: ['api_data_', 'data_query_view'], reason: '契约编辑 UI；模型通过数据查询工具和 QueryContract 执行链使用' },
+  'resource-acl': { status: 'internal', tools: [], reason: 'ACL 管理界面，避免模型自行扩大共享权限' },
+  'scene-configs': { status: 'partial', tools: ['api_scene_'], reason: '配置 UI；场景本身通过提示词/路由生效，不鼓励模型直接改全局配置' },
+  'scheduled-tasks': { status: 'tooled', tools: ['api_scheduled_task_'] },
+  search: { status: 'partial', tools: ['browser_get_page_content'], reason: '服务端搜索辅助入口；联网检索统一委派 pageAgent' },
+  'skill-drafts': { status: 'internal', tools: [], reason: '技能草稿编辑工作区' },
+  'skill-marketplace-sources': { status: 'tooled', tools: ['api_marketplace_'] },
+  skills: { status: 'tooled', tools: ['api_skill_'] },
+  spaces: { status: 'tooled', tools: ['api_space_'] },
+  'sql-console': { status: 'internal', tools: [], reason: '人工 SQL 控制台；模型取数必须走受控数据查询工具' },
+  'std-attributes': { status: 'partial', tools: ['api_ontology_'], reason: '标准属性管理 UI；查询通过本体工具完成' },
+  system: { status: 'internal', tools: [], reason: '系统状态与启动管理' },
+  'task-types': { status: 'tooled', tools: ['api_task_type_'] },
+  'tool-marketplace-sources': { status: 'tooled', tools: ['api_marketplace_'] },
+  tools: { status: 'tooled', tools: ['tool_list', 'tool_search', 'tool_detail', 'api_custom_tool_'] },
+  'tts-packs': { status: 'partial', tools: ['api_tts_'], reason: '语音包安装管理 UI；合成能力已有 TTS 工具' },
+  'user-hooks': { status: 'internal', tools: [], reason: '用户钩子规则管理，避免模型自行修改安全边界' },
+  'verification-codes': { status: 'tooled', tools: ['api_verification_code_'] },
+  workflow: { status: 'partial', tools: ['wf_'], reason: '画布编辑 UI；运行通过 wf_* 工具和管理入口' },
+  workspace: { status: 'tooled', tools: ['api_workspace_'] },
+  'workspace-files': { status: 'tooled', tools: ['file_', 'api_workspace_'] },
+});

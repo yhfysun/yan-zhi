@@ -35,7 +35,7 @@ import { gitService } from '../services/git.js';
 import { bumpMemoryCache } from '../services/memory-service.js';
 import { readSpaceMemory, appendSpaceMemory, readTaskProgressForConversation } from '../services/space-memory.js';
 import { setSpaceTaskType, resolveSpaceResourceRoot } from '../services/space-resources.js';
-import { TASK_TYPE_IDS, getTaskType } from '@yan-zhi/shared';
+import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, getTaskType } from '@yan-zhi/shared';
 import { readBrowserMemoryOverview } from '../services/browser-memory.js';
 import {
   resolveExperienceBase, listExperienceSummaries, readExperienceFile,
@@ -54,6 +54,13 @@ import { planClipRender, runRenderPlan, probeArgs, parseProbeJson } from '../ser
 import { materializeProjectMatte } from '../services/clip-matte-render.js';
 import { detectHwEncoder } from '../services/clip-hw-encode.js';
 import { readClipProject, writeClipProject } from '../services/clip-store.js';
+import {
+  getDramaProject,
+  listDramaProjects,
+  patchDramaShot,
+  recordDramaOutput,
+  upsertDramaProject,
+} from '../services/drama-store.js';
 import { applyRecipe } from '../services/clip-recipes.js';
 import { deleteCustomRecipe, findRecipe, listAllRecipes, saveCustomRecipe } from '../services/clip-recipe-store.js';
 import {
@@ -61,9 +68,23 @@ import {
   findRecentJianyingExports,
   type JianyingMediaInfo,
 } from '../services/clip-jianying.js';
-import { COLOR_EFFECTS, TRANSITIONS, AUDIO_EFFECTS, effectCatalogText, effectFilter } from '@yan-zhi/shared';
+import {
+  COLOR_EFFECTS,
+  TIANCAI_WEB_SESSION_MODELS,
+  TRANSITIONS,
+  AUDIO_EFFECTS,
+  effectCatalogText,
+  effectFilter,
+  type Message,
+} from '@yan-zhi/shared';
 import { analyzeBeats } from '../services/clip-beats.js';
 import { syncAudioFiles, formatSyncResult } from '../services/clip-audio-sync.js';
+import {
+  generateWebSessionImage,
+  getWebSessionQuotaUsage,
+  streamWebSessionChat,
+} from '../services/web-session-chat.js';
+import { parseStoredWebSessionConfig } from '../services/web-session-config.js';
 import {
   buildMulticamFromFiles, planMulticamCuts, buildMulticamSegments, insertMulticamSegments,
   makeMulticamGroup, computeBeatBoundaries,
@@ -79,6 +100,12 @@ import { listTeamResourceCatalog } from '../enterprise/resources.js';
 import { callMcpToolDirect, listMcpConnectors, listMcpTools } from '../enterprise/mcp-hub.js';
 import { getEnterpriseRepository } from '../enterprise/repository.js';
 import { listDesignResources } from '../enterprise/design-resources.js';
+import { canonicalToolName } from '@yan-zhi/core';
+import {
+  buildBuiltinGuideDocs,
+  builtinGuideVersion,
+  collectBuiltinGuideTools,
+} from '../services/builtin-guide.js';
 
 /**
  * 找第一个已安装的本地语音包（用于本地合成）。
@@ -394,7 +421,8 @@ function rowToFile(r: any) {
  *   统一走这个判定函数，四处调用点不再各写各的前缀判断（避免再次漏改）。
  */
 export function isApiExecutableTool(name: string): boolean {
-  return String(name || '').startsWith('api_') || SUPPORTED_API_TOOLS.has(name);
+  const canonical = canonicalToolName(name);
+  return canonical.startsWith('api_') || SUPPORTED_API_TOOLS.has(canonical);
 }
 
 /** 服务端实际实现了执行逻辑的 api_* 工具清单，未列出的名称应被配置层过滤。 */
@@ -416,10 +444,10 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_page_asset_probe', 'api_page_asset_rollback',
   'api_custom_tool_list', 'api_custom_tool_get', 'api_custom_tool_create', 'api_custom_tool_update', 'api_custom_tool_delete', 'api_custom_tool_toggle',
   'api_builtin_tool_list',
-  // ★ 工具发现三件套（2026-10-22）：分类浏览在 get_api_tools（内置），
+  // ★ 工具发现三件套：分类浏览在 tool_list（内置），
   //   这里补「查详情」与「关键词搜索」。同样受本白名单管辖 ——
   //   写 case 不写白名单 = 模型列不到（这条坑本文件顶上已记过，别再犯）。
-  'api_tool_detail', 'api_tool_search',
+  'tool_detail', 'tool_search',
   // 统一安装入口（2026-10-22）：ffmpeg/yt-dlp/whisper/DiffSinger/语音包 都走它。
   //   确认不靠白名单，靠 llm-task-manager.confirmResourceInstall（任何权限模式都弹）。
   'install_resource',
@@ -469,10 +497,13 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_document_type_list',
   // AI 媒体生成（文生图/文生视频，agnes 平台）
   'api_image_generate', 'api_video_generate', 'api_video_status',
+  'api_web_connector_list', 'api_web_connector_chat',
   // 文字转语音（模型层 + 系统语音兜底）+ 音色枚举
   'api_tts_speak', 'api_tts_voices',
   // 合成层：字幕生成 + ffmpeg 音视频合成（含按需下载 ffmpeg）
   'api_srt_generate', 'media_compose', 'media_install_ffmpeg', 'media_install_ytdlp',
+  // 短剧制片台：与 clip_project 共用项目状态，但由独立的 drama_* 状态机推进
+  'drama_project',
   // 外部音乐大模型：整首歌（人声+伴奏），走本机 new-api 的 Suno 路由
   'music_generate',
   // ★ 2026-10-22：本地音乐三件套此前**只在注册表、不在本白名单** ——
@@ -1024,6 +1055,86 @@ async function mediaGenerateImage(
   return lastErrResult || fail('生图失败：候选池内无可用模型');
 }
 
+function listWebConnectors(userId?: string | null): MpcToolExecutionResult {
+  const rows = db.prepare(`
+    SELECT id, name, user_id, preset_key, headers_json
+    FROM platform
+    WHERE protocol = 'web-session' AND llm_enabled = 1
+      AND (user_id = ? OR is_public = 1)
+    ORDER BY is_builtin DESC, created_at ASC
+  `).all(userId || 'guest') as any[];
+  const connectors = rows.map((row) => {
+    const config = parseStoredWebSessionConfig(row.headers_json);
+    const quotaUsage = config ? getWebSessionQuotaUsage(row.id, config) : null;
+    const models = row.preset_key === 'tiancai-web'
+      ? TIANCAI_WEB_SESSION_MODELS.map((model) => ({
+          id: model.id,
+          name: model.label,
+          type: model.type,
+          capabilities: model.capabilities,
+        }))
+      : (db.prepare(
+          "SELECT model_id AS id, alias AS name, type, capabilities_json AS capabilities FROM model WHERE platform_id = ? ORDER BY is_default DESC, created_at ASC",
+        ).all(row.id) as any[]).map((model) => ({
+          ...model,
+          capabilities: (() => { try { return JSON.parse(model.capabilities || '[]'); } catch { return []; } })(),
+        }));
+    return {
+      connectorId: row.id,
+      name: row.name,
+      template: row.preset_key || config?.preset || 'generic',
+      models,
+      quotaUsage,
+    };
+  });
+  return ok(JSON.stringify({ connectors }));
+}
+
+async function webConnectorChat(args: Record<string, unknown>, userId?: string | null): Promise<MpcToolExecutionResult> {
+  const prompt = str(args, 'prompt').trim();
+  if (!prompt) return fail('prompt 为必填项');
+  const connectorId = str(args, 'connectorId').trim();
+  const model = str(args, 'model').trim();
+  const row = connectorId
+    ? db.prepare(`
+        SELECT id, name, preset_key
+        FROM platform
+        WHERE id = ? AND protocol = 'web-session' AND llm_enabled = 1
+          AND (user_id = ? OR is_public = 1)
+      `).get(connectorId, userId || 'guest') as any
+    : db.prepare(`
+        SELECT id, name, preset_key
+        FROM platform
+        WHERE protocol = 'web-session' AND llm_enabled = 1
+          AND (user_id = ? OR is_public = 1)
+        ORDER BY is_builtin DESC, created_at ASC LIMIT 1
+      `).get(userId || 'guest') as any;
+  if (!row) return fail('没有可用的网页连接器，请先在模型平台添加并配置账号');
+  const selectedModel = model || 'gpt-6-thinking';
+  try {
+    let content = '';
+    const messages: Message[] = [{
+      id: `web-connector-${Date.now()}`,
+      conversationId: '',
+      role: 'user',
+      content: prompt,
+      createdAt: Date.now(),
+    }];
+    for await (const chunk of streamWebSessionChat(row.id, messages, { modelId: selectedModel })) {
+      content += chunk.delta?.content || '';
+    }
+    return ok(JSON.stringify({
+      connectorId: row.id,
+      connectorName: row.name,
+      model: selectedModel,
+      content: content.trim(),
+      oneShot: true,
+    }));
+  } catch (error: any) {
+    return fail(`网页连接器调用失败：${error?.message || error}`);
+  }
+}
+
 async function mediaGenerateImageOnce(
   args: Record<string, unknown>,
   userId?: string | null,
@@ -1034,16 +1145,60 @@ async function mediaGenerateImageOnce(
   if (!prompt) return fail('prompt 为必填项');
   const model = forcedModel || str(args, 'model') || 'agnes-image-2.5-flash';
   const size = str(args, 'size');
+  const imagesRaw = args.images;
+  const imageList: string[] = Array.isArray(imagesRaw)
+    ? imagesRaw.map((v) => String(v)).filter((v) => v.trim())
+    : (typeof imagesRaw === 'string' && imagesRaw.trim() ? [imagesRaw.trim()] : []);
+
+  const webSessionTarget = (() => {
+    const platformId = str(args, 'platformId').trim();
+    const condUser = userId ? 'AND m.user_id = ?' : '';
+    const params: unknown[] = [];
+    let sql = '';
+    if (platformId) {
+      sql = `SELECT p.id AS platform_id, m.model_id
+        FROM platform p JOIN model m ON m.platform_id = p.id
+        WHERE p.id = ? AND p.protocol = 'web-session'
+          AND m.enabled = 1 AND m.visible = 1 AND m.type = 'image' ${condUser}
+        ORDER BY m.is_default DESC, m.created_at ASC LIMIT 1`;
+      params.push(platformId);
+      if (userId) params.push(userId);
+    } else {
+      sql = `SELECT p.id AS platform_id, m.model_id
+        FROM platform p JOIN model m ON m.platform_id = p.id
+        WHERE p.protocol = 'web-session' AND p.llm_enabled = 1
+          AND m.enabled = 1 AND m.visible = 1 AND m.type = 'image'
+          AND (m.model_id = ? OR m.alias = ?) ${condUser}
+        ORDER BY m.is_default DESC, m.created_at ASC LIMIT 1`;
+      params.push(model, model);
+      if (userId) params.push(userId);
+    }
+    return db.prepare(sql).get(...params) as { platform_id: string; model_id: string } | undefined;
+  })();
+  if (webSessionTarget) {
+    if (imageList.length) return fail('网页会话生图当前支持文生图，暂不支持参考图或图生图');
+    try {
+      const result = await generateWebSessionImage(
+        webSessionTarget.platform_id,
+        webSessionTarget.model_id,
+        prompt,
+      );
+      return await handleImageResult(
+        { data: [{ url: result.url, b64_json: result.b64_json }] },
+        result.model,
+        prompt,
+        conversationId,
+      );
+    } catch (e: any) {
+      return fail(`网页会话生图失败：${e?.message || e}`);
+    }
+  }
+
   const ctx = resolveMediaPlatform(args, userId);
   if (!ctx.ok) return fail(ctx.error);
   const baseUrl = ctx.baseUrl;
   const keys = ctx.keys;
   if (!keys.length) return fail('该平台没有可用的 API Key（Token 均已停用或未配置），无法生成');
-
-  const imagesRaw = args.images;
-  const imageList: string[] = Array.isArray(imagesRaw)
-    ? imagesRaw.map((v) => String(v)).filter((v) => v.trim())
-    : (typeof imagesRaw === 'string' && imagesRaw.trim() ? [imagesRaw.trim()] : []);
 
   // ★ 平台分派：百炼（DashScope）走原生端点；其余平台（agnes / 任意 OpenAI 兼容）走标准端点。
   //   实测：百炼 compatible-mode 下 /v1/images/generations 返回 404，必须走原生通道。
@@ -2190,6 +2345,63 @@ async function probeClipSegments(
     hasAudio[seg.file] = info.hasAudio;
   }
   return { durations, hasAudio, images };
+}
+
+export async function dramaProjectTool(
+  args: Record<string, unknown>,
+  userId?: string | null,
+): Promise<MpcToolExecutionResult> {
+  const op = str(args, 'op').trim().toLowerCase();
+  const projectId = str(args, 'projectId').trim();
+  try {
+    if (op === 'get') {
+      if (!projectId) return ok(JSON.stringify({ ok: true, projects: listDramaProjects(userId) }));
+      const project = getDramaProject(userId, projectId);
+      if (!project) return fail(`剧集项目不存在: ${projectId}`);
+      return ok(JSON.stringify({ ok: true, project }));
+    }
+    if (op === 'save') {
+      const project = args.project;
+      if (!project || typeof project !== 'object' || Array.isArray(project)) return fail('save 需要 project 对象');
+      return ok(JSON.stringify({ ok: true, project: upsertDramaProject(userId, project) }));
+    }
+    if (op === 'patch_shot') {
+      const shotId = str(args, 'shotId').trim();
+      const patch = args.patch;
+      if (!projectId || !shotId) return fail('patch_shot 需要 projectId 与 shotId');
+      if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return fail('patch_shot 需要 patch 对象');
+      const project = patchDramaShot(userId, projectId, shotId, patch as Parameters<typeof patchDramaShot>[3]);
+      return ok(JSON.stringify({ ok: true, project }));
+    }
+    if (op === 'record_output') {
+      const output = args.output;
+      if (!projectId) return fail('record_output 需要 projectId');
+      if (!output || typeof output !== 'object' || Array.isArray(output)) return fail('record_output 需要 output 对象');
+      const o = output as Record<string, unknown>;
+      const kind = String(o.kind || '').trim().toLowerCase();
+      if (!['image', 'video', 'audio', 'subtitle', 'final'].includes(kind)) {
+        return fail('output.kind 必须是 image/video/audio/subtitle/final');
+      }
+      const project = recordDramaOutput(userId, {
+        projectId,
+        shotId: str(args, 'shotId').trim() || undefined,
+        episodeId: str(args, 'episodeId').trim() || undefined,
+        output: {
+          id: String(o.id || `out-${Date.now()}`),
+          kind: kind as 'image' | 'video' | 'audio' | 'subtitle' | 'final',
+          file: String(o.file || ''),
+          ...(o.url ? { url: String(o.url) } : {}),
+          ...(o.model ? { model: String(o.model) } : {}),
+          ...(o.note ? { note: String(o.note) } : {}),
+          createdAt: Number(o.createdAt) || Date.now(),
+        },
+      });
+      return ok(JSON.stringify({ ok: true, project }));
+    }
+    return fail('op 必须是 get / save / patch_shot / record_output 之一');
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : String(e));
+  }
 }
 
 export async function clipProjectTool(
@@ -3350,6 +3562,8 @@ const MEDIA_EDIT_OPS = [
   'trim', 'speed', 'snapshot', 'transform', 'fade',
   'color', 'transition', 'overlay', 'kenburns',
   'bgsound', 'volume', 'loudnorm',
+  // 清晰度后处理：降噪 + Lanczos + 锐化 + 补帧 + 极轻颗粒
+  'enhance',
   // 音频效果（降噪/变声/混响/电话音等，走效果库 AUDIO_EFFECTS）
   'audio_fx',
   // 格式转换（图片/音频/视频互转，含视频抽音频）—— 2026-10-21 用户要求「格式转换也要有」
@@ -3753,6 +3967,54 @@ async function mediaEdit(
       r = await runFfmpeg(ff.ffmpeg, cmd, 900000);
       if (!r.ok) return fail(`响度归一失败：${r.stderr}`);
       note = `响度已归一到 I=${i} LUFS / TP=${tp} dBTP`;
+    } else if (op === 'enhance') {
+      const v = requireLocalFile(args.video, 'video');
+      if (!v.ok) return fail(v.error);
+      const info = await probeMedia(ff.ffprobe, v.file);
+      if (!info.durationSec || !info.width || !info.height) {
+        return fail('enhance 只能处理可探测的视频文件');
+      }
+      const size = str(args, 'size').trim() || '1080x1920';
+      if (!/^\d{2,5}x\d{2,5}$/.test(size)) return fail(`size 形如 1080x1920（宽x高）：${size}`);
+      const [ow, oh] = size.split('x').map((n) => Math.round(Number(n)));
+      const outFps = Math.round(Math.min(Math.max(num(args, 'fps', 30), 12), 60));
+      const interpolate = str(args, 'interpolate').trim().toLowerCase() || 'off';
+      if (!['off', 'blend', 'mci'].includes(interpolate)) {
+        return fail('interpolate 只能是 off / blend / mci');
+      }
+      const denoise = args.denoise !== false;
+      const sharpen = Math.min(Math.max(num(args, 'sharpen', 0.55), 0), 1);
+      const grain = Math.min(Math.max(num(args, 'grain', 0.08), 0), 1);
+      const filters: string[] = [];
+      if (denoise) filters.push('hqdn3d=1.5:1.5:6:6');
+      filters.push(
+        `scale=${ow}:${oh}:force_original_aspect_ratio=increase:flags=lanczos`,
+        `crop=${ow}:${oh}`,
+      );
+      if (interpolate === 'off') {
+        filters.push(`fps=${outFps}`);
+      } else {
+        filters.push(
+          `minterpolate=fps=${outFps}:mi_mode=${interpolate}`
+          + (interpolate === 'mci' ? ':mc_mode=aobmc:vsbmc=1' : ''),
+        );
+      }
+      if (sharpen > 0.001) filters.push(`unsharp=5:5:${(sharpen * 1.2).toFixed(3)}:5:5:0`);
+      if (grain > 0.001) filters.push(`noise=alls=${Math.max(1, Math.round(grain * 8))}:allf=t+u`);
+      filters.push('setsar=1', 'format=yuv420p');
+      out = await mkOut('videos', '.mp4');
+      const cmd = [
+        '-y', '-i', v.file,
+        '-vf', filters.join(','),
+        '-c:v', 'libx264', '-preset', 'veryfast', '-crf', args.quality === 'high' ? '17' : '19',
+      ];
+      if (info.hasAudio) cmd.push('-c:a', 'copy'); else cmd.push('-an');
+      cmd.push('-movflags', '+faststart', out.file);
+      r = await runFfmpeg(ff.ffmpeg, cmd, 1200000);
+      if (!r.ok) return fail(`清晰度增强失败：${r.stderr}`);
+      note = `清晰度增强：${info.width}x${info.height} → ${size}，${outFps}fps`
+        + `${denoise ? '，轻量降噪' : ''}${sharpen > 0 ? `，锐化 ${sharpen}` : ''}`
+        + `${interpolate !== 'off' ? `，${interpolate} 补帧` : ''}`;
     } else if (op === 'convert') {
       // 格式转换：图片/音频/视频互转；视频 → 音频即"抽音轨"
       const srcArg = args.media ?? args.video ?? args.image ?? args.audio;
@@ -4095,6 +4357,7 @@ export async function executeApiTool(
   workspaceDir?: string | null,
 ): Promise<MpcToolExecutionResult> {
   try {
+    name = canonicalToolName(name);
     switch (name) {
       // Agent
       case 'api_agent_list':
@@ -4703,9 +4966,9 @@ export async function executeApiTool(
             num(args, 'pageSize', MAX_TOOLS_PER_CATEGORY),
           ),
         );
-      case 'api_tool_detail':
+      case 'tool_detail':
         return await toolDetail(str(args, 'name'), userId);
-      case 'api_tool_search':
+      case 'tool_search':
         return await toolSearch(args, userId);
 
       // Marketplace
@@ -5218,7 +5481,14 @@ export async function executeApiTool(
       }
       case 'api_kb_builtin_guide_reset': {
         const uid = requireUser(userId);
-        const data = resetBuiltinAppGuide(uid, []);
+        const tools = collectBuiltinGuideTools({
+          builtin: getToolRegistry().list(),
+          api: [...getApiToolRegistry().values()],
+          isExecutable: isApiExecutableTool,
+        });
+        const docs = buildBuiltinGuideDocs({ baseDocs: APP_GUIDE_DOCS, tools });
+        const version = builtinGuideVersion(APP_GUIDE_VERSION, docs);
+        const data = resetBuiltinAppGuide(uid, docs, version);
         // 重置后异步重新抽取实体图谱（本地模型，不阻塞）
         extractEntityGraph('guest', 'builtin-app-guide').catch(() => undefined);
         return ok(data);
@@ -6027,6 +6297,10 @@ export async function executeApiTool(
         return ok(await testImConnector(requireUser(userId), str(args, 'id')));
 
       // AI 媒体生成（文生图/图生图/文生视频/图生视频，默认 agnes，支持任意已配置平台）
+      case 'api_web_connector_list':
+        return listWebConnectors(userId);
+      case 'api_web_connector_chat':
+        return await webConnectorChat(args, userId);
       case 'api_image_generate':
         return await mediaGenerateImage(args, userId, conversationId);
       case 'api_video_generate':
@@ -6059,6 +6333,8 @@ export async function executeApiTool(
         return await mediaAudioSync(args);
       case 'clip_project':
         return await clipProjectTool(args, conversationId, userId);
+      case 'drama_project':
+        return await dramaProjectTool(args, userId);
       case 'clip_jianying':
         return await clipJianyingTool(args, conversationId);
       case 'media_install_ffmpeg':
@@ -6250,7 +6526,7 @@ async function installResource(args: Record<string, unknown>): Promise<MpcToolEx
  *   现在 false 会明说「未开放，别调，换同类」。
  */
 async function toolDetail(name: string, userId?: string): Promise<MpcToolExecutionResult> {
-  const toolName = String(name || '').trim();
+  const toolName = canonicalToolName(String(name || '').trim());
   if (!toolName) return fail('name 必填（工具名，如 music_compose）');
 
   // 1) api 工具：从注册表取（schema 最完整）
@@ -6303,7 +6579,7 @@ async function toolDetail(name: string, userId?: string): Promise<MpcToolExecuti
     return ok({
       name: toolName,
       found: false,
-      hint: '没有这个工具。用 get_api_tools({module:"all", keyword:"<关键词>"}) 或 api_tool_search 找找同类。',
+      hint: '没有这个工具。用 tool_list({module:"all", keyword:"<关键词>"}) 或 tool_search 找找同类。',
       categories: TOOL_CATEGORIES,
     });
   }
@@ -6455,9 +6731,9 @@ async function toolSearch(args: Record<string, unknown>, userId?: string): Promi
     page: pg.page,
     total: pg.total,
     totalPages: pg.totalPages,
-    // 搜索只回精简信息，详情让模型再调 api_tool_detail —— 避免一次塞满上下文
+    // 搜索只回精简信息，详情让模型再调 tool_detail —— 避免一次塞满上下文
     tools: pg.items.map((r) => ({ name: r.name, summary: r.summary, source: r.source, executable: r.executable })),
-    ...(pg.total === 0 ? { hint: '没搜到。换个关键词（如「音频」「图片」「下载」「git」），或用 get_api_tools({module:"list"}) 看全部分类。' } : {}),
+    ...(pg.total === 0 ? { hint: '没搜到。换个关键词（如「音频」「图片」「下载」「git」），或用 tool_list({module:"list"}) 看全部分类。' } : {}),
     ...(pg.totalPages > pg.page ? { hint: `还有第 ${pg.page + 1} 页，传 page=${pg.page + 1}` } : {}),
   });
 }

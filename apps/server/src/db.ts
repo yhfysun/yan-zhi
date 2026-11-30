@@ -12,6 +12,7 @@ import { builtinYanzhiAgentDefs } from './builtin-yanzhi-agent.js';
 import { builtinPublishAgentDefs } from './builtin-publish-agent.js';
 // 英语学习陪练（学习模式：口语对话陪练 + 词书关卡 + SRS）—— 定义见 ./builtin-learning-agents.ts
 import { builtinLearningAgentDefs } from './builtin-learning-agents.js';
+import { builtinWebAgentDefs } from './builtin-web-agents.js';
 import {
   RPA_BUILDER_ID,
   RPA_DELEGATION_PROMPT,
@@ -758,6 +759,8 @@ CREATE INDEX IF NOT EXISTS idx_space_user ON space(user_id);
     platform_id TEXT,
     model_id TEXT,
     instruction TEXT NOT NULL,
+    tool_ids_json TEXT,
+    tool_exclude_json TEXT,
     depends_on_json TEXT NOT NULL DEFAULT '[]',
     max_steps INTEGER,
     verify_json TEXT,
@@ -772,6 +775,25 @@ CREATE INDEX IF NOT EXISTS idx_space_user ON space(user_id);
   );
   CREATE INDEX IF NOT EXISTS idx_task_plan_item_plan ON task_plan_item(plan_id);
   CREATE INDEX IF NOT EXISTS idx_task_plan_item_conv ON task_plan_item(conversation_id);
+
+  -- 智能体自动路由决策留痕：候选、选中、来源与状态。只存摘要，不存思维链。
+  CREATE TABLE IF NOT EXISTS agent_route_decision (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    task_id TEXT,
+    mode TEXT,
+    action TEXT NOT NULL,
+    candidate_agent_ids_json TEXT NOT NULL DEFAULT '[]',
+    selected_agent_ids_json TEXT NOT NULL DEFAULT '[]',
+    confidence REAL,
+    reason_summary TEXT,
+    source TEXT NOT NULL DEFAULT 'auto',
+    status TEXT NOT NULL DEFAULT 'selected',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_agent_route_conv
+    ON agent_route_decision(conversation_id, created_at DESC);
 
   -- 浏览器/桌面/代码工具的统一执行检查点。保存回执与前后 revision，供任务详情和审计读取。
   CREATE TABLE IF NOT EXISTS execution_checkpoint (
@@ -819,6 +841,8 @@ CREATE INDEX IF NOT EXISTS idx_space_user ON space(user_id);
 
 try { db.exec('ALTER TABLE task_plan_item ADD COLUMN verify_json TEXT'); } catch {}
 try { db.exec("ALTER TABLE task_plan_item ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '[]'"); } catch {}
+try { db.exec('ALTER TABLE task_plan_item ADD COLUMN tool_ids_json TEXT'); } catch {}
+try { db.exec('ALTER TABLE task_plan_item ADD COLUMN tool_exclude_json TEXT'); } catch {}
 
 // 迁移 file_change 表（添加 step 列：该文件变更发生在**第几步**）。
 //
@@ -1398,7 +1422,7 @@ const DEFAULT_AGENT_BUILTIN_TOOLS = [
   // 网络安全
   'http_request', 'dns_lookup', 'port_scan', 'tcp_send', 'udp_send',
   // 子智能体（委派 / 列表 / 运行时现场生成）
-  'call_agent', 'list_sub_agents', 'spawn_subagent',
+  'call_agent', 'route_agent', 'list_sub_agents', 'spawn_subagent',
   // 模型查询（列出可用平台/模型/能力/描述，供选型与 call_agent 指定模型）
   'list_models',
   // 用户交互
@@ -1456,9 +1480,9 @@ const DEFAULT_AGENT_BUILTIN_TOOLS = [
   //   自举类 **0 个**。根因是 `buildToolsForBackend` 的 `alwaysApiTools` 兜底**只在
   //   mountedApiTools 为空时才触发**，而默认助手挂了别的 api_* 工具 → 兜底永不生效。
   //
-  // ★ `get_api_tools` 是这套机制的**总入口**：模型按模块名发现 API 工具（返回 name/description/
+  // ★ `tool_list` 是这套机制的**总入口**：模型按模块名发现 API 工具（返回 name/description/
   //   inputSchema），不需要把 136 个工具全塞进上下文。它此前也没挂 → 整套"按需发现"架构空转。
-  'get_api_tools',
+  'tool_list',
   // 看有哪些内置工具 / 自定义工具可挂
   'api_builtin_tool_list',
   'api_custom_tool_list', 'api_custom_tool_get',
@@ -1532,6 +1556,8 @@ const DEFAULT_AGENT_SYSTEM_PROMPT = `你是一个 ReAct（推理-行动）智能
 
 【子智能体与浏览器工具约束】
 - call_agent 返回结果后，基于该结果直接总结/回答用户，禁止用相同或原始任务重复派发子智能体（重复派发 = 白跑一遍且结果相同）。只有任务目标发生变化时才再次委派。
+- 任务明显属于某个专业领域、但你不确定具体 agentId 时，优先调用 route_agent，让系统从当前模式的可路由专家池中选择；已经明确知道 agentId 时再用 call_agent。
+- 复杂任务需要多个专家并行或存在依赖时，用 plan_tasks；单个专家可完成时不要为了“多智能体”强行拆分。
 - 浏览器操作只能委派 pageAgent 完成；你和其他非 pageAgent 智能体都不得直接调用 browser_* 工具。
 - 登录页、非标准表单和复杂网页流程按下方【网页登录与页面操作】执行；不要因为会话默认只读就拒绝可授权的页面操作。
 
@@ -1889,13 +1915,15 @@ const CODE_AGENT_BUILTIN_TOOLS = [
   //   install / api_agent_mount）**全挂上**，37 个内置工具常驻上下文。但编码任务中途
   //   根本不会去"造工具/逛商城/装 skill"——这些 schema 每步都占着 token 认知预算。
   //
-  //   ★ 自举能力没有丢：`get_api_tools` 就是「按需发现」总入口（模型按模块名查到
+  //   ★ 自举能力没有丢：`tool_list` 就是「按需发现」总入口（模型按模块名查到
   //     name/description/inputSchema 再按需调用，见 db.ts:1238），那些工具仍在
   //     api registry 里、可通过它发现。这里只保留：
-  //     - `get_api_tools` —— 需要造/装/挂时现查现用；
+  //     - `tool_list` / `tool_search` / `tool_detail` —— 需要造/装/挂时现查现用；
   //     - 空间记忆读/写 —— 工程记忆（结构/约定/坑）沉淀与回读，编码任务高频使用。
   //   37 → 23，砍掉的都是"偶尔用一次、却每步都付费"的元工具。
-  'get_api_tools',
+  'tool_list',
+  'tool_search',
+  'tool_detail',
   'api_space_memory_read', 'api_space_memory_append',
 ];
 /** 架构师 skill：需求架构 / 横切统一 / 接口契约 / 评审 / Git / 文档 */
@@ -2117,6 +2145,8 @@ const FRONTEND_DEV_SYSTEM_PROMPT = `你是「前端助手」（frontendDev），
 // ===== AI 短剧导演（storyboardAgent）：策划段（小说/方向 → 分镜脚本）+ 生产段（出图/配音/字幕/合成） =====
 // 策划段默认交付；生产段需用户确认（每镜出图与配音都是真实 API 调用，消耗按镜数线性增长）。
 const STORYBOARD_AGENT_BUILTIN_TOOLS = [
+  // 剧集项目：读取制片台作品、回写镜头状态与真实产物，支持中断续跑。
+  'drama_project',
   // 取材：长篇按章节分段读；file_grep 定位章节与关键情节
   'file_list', 'file_read', 'file_grep',
   // 交付：写设定集/大纲/分镜表/提示词清单；python_exec 导出 CSV 与统计
@@ -2212,14 +2242,15 @@ const STORYBOARD_AGENT_SYSTEM_PROMPT = `你是「AI 短剧导演」（storyboard
 
 ## 生产段（可选 —— 分镜是策划交付，出图出片要另行确认）
 **默认只交付策划文件，不自动生产。** 用户要「成片 / 图 / 配音」时才进入生产段。
-⚠️ **开工前必须用 confirm_user 讲清代价**：每镜出图与每镜配音都是真实 API 调用（消耗额度、按镜数线性增长）。
-一集 30 镜 = 30 次生图 + 30 次配音，务必让用户确认范围（整集 / 先做 2-3 镜试片），**不要一口气跑完整集**。
+⚠️ **制片台已锁定配方时按生产包执行**：生产包已给出图片、视频、TTS 调用预算和费用上限。
+只有缺模型、需要付费下载、预算超限或登录验证码时确认；普通风格与镜头选择按生产包自动完成。
+没有生产包时才使用 confirm_user 说明代价；先做 1-2 镜试片，但试片通过后不必反复等确认。
 
 ### 生产顺序（逐镜串行，先小样后放量）
 1. **先做 1 镜试片**：挑最具代表性的一镜，跑完「图 → 配音 → 合成」全链路给用户看。样式不对就调提示词重跑这一镜，
    **不要**先把 30 镜全跑一遍再发现风格不对。
-2. **逐镜出图**：api_image_generate { prompt } —— prompt 用该镜的 EN Prompt（画面描述部分），带上角色/场景锚点保持一致性。
-   一次一镜，不要并发轰炸（额度与限频）。
+2. **优先少调用出图**：同场景低动作静态镜头每 4 个合成一张 2×2 关键帧，再用 python_exec 按网格裁切。
+   只有人物大特写、拼图质量不合格或关键提案图才逐镜单独生成。prompt 必须带角色/场景锚点。
 3. **逐镜配音**：api_tts_speak { text, character } —— **务必传 character（角色名）**，
    同角色会自动锁定同一音色。台词取自分镜表的「台词或旁白」列，旁白用 character: "旁白"。
    - 先调 api_tts_voices 看本机可用音色；若返回 capacityNote 提示音色不足，**转告用户**（多角色会声音重复），
@@ -2235,11 +2266,30 @@ const STORYBOARD_AGENT_SYSTEM_PROMPT = `你是「AI 短剧导演」（storyboard
 6. **汇报**：成片路径 + 每镜产物清单；说明哪些镜是试片、哪些是正式产出。
 
 ### 生产段的硬约束
-- **视频生成先探能力**：api_video_generate 当前上游只开放文生视频（mode:'text'），
-  图生视频/首尾帧参数会被拒。要「分镜图动起来」时**先试一镜**，被拒就明确告知用户上游限制，
-  改为交付「图 + 配音 + 字幕」并说明合成时机 —— 不要反复重试同一个注定失败的调用。
+- **视频生成先探能力**：只调用一次 list_models 盘点视频模型能力，再按镜头自动路由；
+  图生视频不可用时才降级文生视频，并明确标注降级。不要反复重试同一个注定失败的调用。
 - **失败要显式报告**：某镜出图/配音失败时记下来继续下一镜，最后统一汇报「哪几镜失败 + 原因」，
   不要静默跳过，也不要在同一镜上无限重试（同一工具 + 相同参数连续失败 2 次即停）。
+
+### 多模型路由与调用预算
+- 制片台任务先调 drama_project { op: "get" } 读取作品与已有产物；没有项目 id 时从生产包读取。
+- 每完成一镜真实图片/视频/配音/字幕，立即 drama_project { op: "record_output" } 回写路径与模型；
+  中断续跑时只处理尚无对应 outputs 的镜头，禁止重做已完成镜头。
+- 每类能力（LLM / image / video / audio）最多调用一次 list_models，不要逐镜查询。
+- 路由同时考虑速度、价格、稳定性与能力：草稿镜头优先快模型，人物近景/封面优先稳定高质量模型。
+- **质量是硬约束**：预算不足时缩小试片集数或批量范围，不得降低关键镜头、人物近景、开场结尾和最终 1080p 分辨率。
+- 近景、特写、开场、结尾、反转和关键道具镜头必须单独高质量生成，禁止塞进 2×2 拼图。
+- 静态对白、环境建立、轻微推拉一律用关键帧 + 程序运镜，不调用视频模型。
+- 视频模型只用于真实动作、多人互动、车辆/雨雪/火焰等连续运动；空镜优先文生视频，人物动作优先图生视频。
+- 同角色多段台词按角色合并规划，音色固定；不要逐句重新枚举音色。
+
+### 时长与清晰度
+- 3 分钟目标必须拆成约 24~40 个 3~8 秒镜头；禁止用“整段 2 倍速生成再整体慢放”伪造时长。
+- 需要慢动作时只对局部 B-roll 或动作镜头做 0.5x~0.8x，并检查帧间是否抖动。
+- 清晰度优先原生 1080p。后期只做低强度 hqdn3d、Lanczos、unsharp、按需 minterpolate 和极轻颗粒。
+- 统一后处理直接调 media_edit { op: "enhance", video, size, interpolate, sharpen, grain }，
+  不要自己拼第二个 ffmpeg 清晰度链路。
+- 不得宣称后期能恢复不存在的五官、文字或服装纹理；严重糊化镜头应重新生成。
 
 ## 硬约束
 - **一致性优先**：角色与场景描述全片严格一致；换装、受伤、时间流逝等状态变化必须显式改写锚点，并在设定集登记。
@@ -2588,6 +2638,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
   ...builtinYanzhiAgentDefs,
   // 英语学习陪练（学习模式方案 2026-11-08：对话陪练 + 词书关卡 + SRS 复习）—— 定义见 ./builtin-learning-agents.ts
   ...builtinLearningAgentDefs,
+  ...builtinWebAgentDefs,
   // 发布执行员（三层编排的执行层：平台页面专职动手）—— 定义见 ./builtin-publish-agent.ts
   // ★ 被代言官 / 小说推文助手按 sub_agent_ids 委派，发布队列 dispatch 指令也指名它
   ...builtinPublishAgentDefs,
@@ -6094,6 +6145,19 @@ db.exec(`
   );
 `);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_saved_password_user ON saved_password(user_id, host)'); } catch {}
+
+// ===== 网页会话平台发送额度（按平台全局共享，日/小时双窗口）=====
+db.exec(`
+  CREATE TABLE IF NOT EXISTS web_session_quota_usage (
+    platform_id TEXT NOT NULL,
+    window_key TEXT NOT NULL,
+    window_kind TEXT NOT NULL,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, window_key)
+  );
+`);
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_web_session_quota_updated ON web_session_quota_usage(updated_at)'); } catch {}
 
 // ===== LLM 任务（ReAct 循环）持久化 =====
 // 任务原本只存在内存 tasks Map 中，server 重启/崩溃后状态全丢，

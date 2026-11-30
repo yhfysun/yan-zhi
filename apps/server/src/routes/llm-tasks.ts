@@ -71,7 +71,7 @@ function normalizeOpsContext(raw: unknown): OpsContextInput | undefined {
 // POST /api/llm/tasks  创建任务
 router.post('/tasks', (req: Request, res: Response) => {
   const userId = req.user!.userId;
-  const { conversationId, platformId, modelId, userContent, agentId, appGuide, systemPrompt, tools, options, modeFlags, maxSteps, memoryExtractPlatformId, memoryExtractModelId, ontologyIds, workspaceDir, pathGuard, toolEnv: toolEnvRaw, opsContext, modeSwitch } = req.body || {};
+  const { conversationId, platformId, modelId, userContent, agentId, appGuide, systemPrompt, tools, options, modeFlags, maxSteps, memoryExtractPlatformId, memoryExtractModelId, ontologyIds, workspaceDir, pathGuard, toolEnv: toolEnvRaw, opsContext, modeSwitch, webConnector: webConnectorRaw } = req.body || {};
   if (!conversationId || !platformId || !modelId) {
     res.status(400).json({ error: '缺少 conversationId/platformId/modelId' });
     return;
@@ -118,8 +118,19 @@ router.post('/tasks', (req: Request, res: Response) => {
       if (Number.isFinite(n) && n >= 0 && n <= 64) toolEnv[k] = String(Math.round(n));
     }
   }
+  const webConnector = (() => {
+    if (!webConnectorRaw || typeof webConnectorRaw !== 'object') return undefined;
+    const row = webConnectorRaw as Record<string, unknown>;
+    const connectorId = typeof row.connectorId === 'string' ? row.connectorId.slice(0, 128) : '';
+    const connectorName = typeof row.connectorName === 'string' ? row.connectorName.slice(0, 100) : '';
+    const modelRowId = typeof row.modelRowId === 'string' ? row.modelRowId.slice(0, 128) : '';
+    const modelId = typeof row.modelId === 'string' ? row.modelId.slice(0, 200) : '';
+    const modelName = typeof row.modelName === 'string' ? row.modelName.slice(0, 200) : '';
+    const modelType = row.modelType === 'image' ? 'image' : 'llm';
+    return connectorId ? { connectorId, connectorName, modelRowId, modelId, modelName, modelType } : undefined;
+  })();
   try {
-    taskId = createTask({ conversationId, userId, platformId, modelId, userContent, agentId: agentId ?? null, appGuide, systemPrompt, tools, options, modeFlags, maxSteps, memoryExtractPlatformId, memoryExtractModelId, ontologyIds: Array.isArray(ontologyIds) ? ontologyIds.map(String) : undefined, includeUiTools: true, workspaceDir: typeof workspaceDir === 'string' ? workspaceDir : undefined,
+    taskId = createTask({ conversationId, userId, platformId, modelId, userContent, agentId: agentId ?? null, appGuide, systemPrompt, tools, options, modeFlags, maxSteps, memoryExtractPlatformId, memoryExtractModelId, ontologyIds: Array.isArray(ontologyIds) ? ontologyIds.map(String) : undefined, includeUiTools: true, workspaceDir: typeof workspaceDir === 'string' ? workspaceDir : undefined, webConnector,
       // 越界守卫档位（2026-10-01）：与 workspaceDir 同一条下发通道（同一份设置来源）
       pathGuard: (pathGuard === 'strict' || pathGuard === 'off' || pathGuard === 'ask') ? pathGuard : undefined,
       toolEnv: Object.keys(toolEnv).length ? toolEnv : undefined,

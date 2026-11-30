@@ -43,7 +43,9 @@ const MAX_SOURCE_BYTES = 128 * 1024;
 const MAX_INPUT_BYTES = 64 * 1024;
 const MAX_OUTPUT_CHARS = 64 * 1024;
 const COMPILE_TIMEOUT_MS = 12_000;
-const RUN_TIMEOUT_MS = 6_000;
+// 包管理器类实验首次启动 npm（含本地锁文件解析）可能超过 6 秒；
+// 统一保留 15 秒上限，既覆盖冷启动，也继续拦截死循环。
+const RUN_TIMEOUT_MS = 15_000;
 
 function cap(value: string): string {
   if (value.length <= MAX_OUTPUT_CHARS) return value;

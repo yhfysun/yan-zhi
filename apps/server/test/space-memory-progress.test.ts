@@ -78,11 +78,11 @@ describe('① 四个任务出口都必须沉淀空间记忆', () => {
 
   it('★ 达最大步数要复用已有总结（不能为此再花一次 LLM 调用）', () => {
     const code = strip(LTM);
-    const idx = code.indexOf("recordTaskProgress(task, 'max_steps'");
-    expect(idx, '★ 未找到 max_steps 的收尾调用').toBeGreaterThan(-1);
-    // 该调用附近必须引用 tipText（已有总结），而不是重新做一次总结
-    const near = code.slice(idx, idx + 200);
-    expect(near, '★ max_steps 未复用 summarizeOnMaxSteps 的产物（会重复调用模型）').toMatch(/tipText/);
+    // 网页连接器有独立的单次问答分支（singleShotTip）；通用长任务仍必须复用 tipText。
+    expect(
+      code,
+      '★ max_steps 未复用 summarizeOnMaxSteps 的产物（会重复调用模型）',
+    ).toMatch(/recordTaskProgress\(task,\s*'max_steps',\s*tipText/);
   });
 
   it('★★ 终止路径必须留痕 —— 此前 abort 连一条总结消息都没有', () => {

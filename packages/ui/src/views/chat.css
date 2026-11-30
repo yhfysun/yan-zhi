@@ -2717,8 +2717,11 @@
   background: var(--color-border-strong);
 }
 .conv-dot.run {
-  background: var(--color-warning);
-  box-shadow: 0 0 0 3px var(--color-warning-soft);
+  width: 7px; height: 7px;
+  border: 1.5px solid color-mix(in srgb, var(--color-primary) 22%, transparent);
+  border-top-color: var(--color-primary);
+  background: transparent;
+  animation: conv-run-spin .8s linear infinite;
 }
 .conv-meta-flag {
   flex: 0 0 auto; padding: 0 5px; border-radius: 4px; font-size: 10px; line-height: 1.5;
@@ -2727,13 +2730,19 @@
 }
 .conv-item.active .conv-meta { color: color-mix(in srgb, var(--color-primary) 70%, transparent); }
 .conv-item.active .conv-dot { background: var(--color-primary); }
-.conv-item.active .conv-dot.run { background: var(--color-warning); }
+.conv-item.active .conv-dot.run { background: transparent; }
 .conv-item .el-icon { color: var(--color-text-tertiary); }
 .conv-item.active > .el-icon,
 .conv-item:hover > .el-icon { color: var(--color-primary); }
 .tree-node-head { border-radius: 8px; }
 .tree-node-label { font-size: 12.5px; }
 .tree-count { font-size: 10.5px; }
+@keyframes conv-run-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conv-dot.run { animation: none; }
+}
 
 /* ── 卡片头：头像 + 名称 + 模型 + 时间 ──
    回复卡片现在是自解释单元：扫读时先看到"谁·用什么·什么时候"。

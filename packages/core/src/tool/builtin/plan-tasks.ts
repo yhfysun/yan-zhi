@@ -24,6 +24,16 @@ export class PlanTasksTool implements BuiltInTool {
             maxSteps: { type: 'number', description: '该任务步数预算（可选，如抓取类 10）。缺省用执行者自身配置。' },
             platformId: { type: 'string', description: '可选：该任务用的模型平台。简单任务路由到小模型省配额。' },
             modelId: { type: 'string', description: '可选：该任务用的模型。按任务特质选型（写文案用强模型、格式转换用小模型）。' },
+            tools: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '可选：本次只授予该计划项执行者这些工具（支持前缀通配）。必须是执行者自身已声明工具的子集。',
+            },
+            toolExclude: {
+              type: 'array',
+              items: { type: 'string' },
+              description: '可选：从本次工具子集中排除的工具（支持前缀通配）。',
+            },
             verify: {
               description: '可选验收器。对象或数组。kind=file_exists/command/http/browser；字段与目标模式一致（path、command+expect、url+expect、expect.urlIncludes/titleIncludes/textIncludes/selectors）。子智能体返回后自动验证，失败会重试/重派。',
               oneOf: [

@@ -1,8 +1,16 @@
 // 笔记接口（docs/笔记功能方案-2026-11-14.md §2）。业务规则唯一实现在 ../notes/service.ts，
 // 本文件只做参数校验与 HTTP 编排。媒体上传见 ../notes/media.ts（音乐双方向重构方案 §3.5）。
-import { Router } from 'express';
+import { raw, Router, type Request, type Response } from 'express';
+import { rm } from 'node:fs/promises';
 import { authMiddleware } from '../auth.js';
-import { saveNoteMedia } from '../notes/media.js';
+import { resolveNoteAudioFile, saveNoteAudioBuffer, saveNoteMedia } from '../notes/media.js';
+import { transcribeAudioFile } from '../services/audio-transcription.js';
+import { installFfmpeg, resolveFfmpeg } from '../mcp/ffmpeg-runtime.js';
+import {
+  DEFAULT_WHISPER_MODEL,
+  installWhisper,
+  resolveWhisper,
+} from '../mcp/whisper-runtime.js';
 import {
   listCategories, ensureCategory, renameCategory, deleteCategory, moveCategory,
   listNotes, createNote, updateNote, toggleStar, togglePin, deleteNote, getNote,
@@ -290,6 +298,88 @@ router.post('/reminders/ack', (req, res) => {
 
 // ── 媒体上传（笔记插图 / 曲谱图 · docs/音乐双方向重构方案-2026-11-15.md §3.5）──
 // POST /api/notes/media { name, base64 } —— 业务规则唯一实现在 ../notes/media.ts
+
+// POST /api/notes/media/audio —— 会议长录音直接走二进制，避免 base64 膨胀和 JSON 10MB 上限。
+router.post('/media/audio', raw({ type: () => true, limit: '512mb' }), (req: Request, res: Response) => {
+  try {
+    if (!Buffer.isBuffer(req.body) || !req.body.length) {
+      res.status(400).json({ error: '录音请求体为空' });
+      return;
+    }
+    const encodedName = String(req.headers['x-note-filename'] || '');
+    const name = encodedName
+      ? decodeURIComponent(encodedName)
+      : `recording-${Date.now()}.webm`;
+    const mime = String(req.headers['content-type'] || 'audio/webm').split(';')[0];
+    res.json({ data: saveNoteAudioBuffer(name, mime, req.body) });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// POST /api/notes/transcribe { url, model?, language? } —— 录音落盘后走本机 Whisper.cpp。
+router.post('/transcribe', async (req: Request, res: Response) => {
+  try {
+    const url = String(req.body?.url || '');
+    const file = resolveNoteAudioFile(url);
+    const result = await transcribeAudioFile(file, {
+      model: req.body?.model ? String(req.body.model) : undefined,
+      language: req.body?.language ? String(req.body.language) : 'zh',
+      maxSeconds: Number(req.body?.maxSeconds) > 0 ? Number(req.body.maxSeconds) : undefined,
+    });
+    if (!result.ok) {
+      if (req.body?.deleteAfter === true) {
+        try { await rm(file, { force: true }); } catch { /* ignore */ }
+      }
+      res.status(400).json({ error: result.error });
+      return;
+    }
+    if (req.body?.deleteAfter === true) {
+      try { await rm(file, { force: true }); } catch { /* 临时片段清理失败不影响转写结果 */ }
+    }
+    res.json({ data: result });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// POST /api/notes/transcribe/setup —— 用户明确点击后才下载首次所需的本机转写运行环境。
+router.post('/transcribe/setup', async (req: Request, res: Response) => {
+  try {
+    const model = String(req.body?.model || DEFAULT_WHISPER_MODEL);
+    let ffmpeg = await resolveFfmpeg();
+    if (!ffmpeg.ok) {
+      const installed = await installFfmpeg();
+      if (!installed.ok) {
+        res.status(400).json({ error: installed.message });
+        return;
+      }
+      ffmpeg = await resolveFfmpeg();
+    }
+    let whisper = await resolveWhisper(model);
+    if (!whisper.ok) {
+      const installed = await installWhisper('all', model);
+      if (!installed.ok) {
+        res.status(400).json({ error: installed.message });
+        return;
+      }
+      whisper = await resolveWhisper(model);
+    }
+    if (!ffmpeg.ok || !whisper.ok) {
+      res.status(400).json({ error: '语音转写运行环境仍未就绪' });
+      return;
+    }
+    res.json({
+      data: {
+        ready: true,
+        ffmpeg: ffmpeg.source,
+        whisper: whisper.modelName || model,
+      },
+    });
+  } catch (e) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
 
 router.post('/media', (req, res) => {
   try {

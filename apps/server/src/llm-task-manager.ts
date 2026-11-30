@@ -15,13 +15,15 @@ import {
   estimateTokens,
   PAGE_AGENT_ID,
   WEB_PAGE_OPERATION_SKILL_ID,
+  isWebSessionProtocol,
   summarizeExecutionReceipt,
   createExecutionReceipt,
   PHONE_USE_MODEL_TOOL_NAMES,
   type ExecutionReceipt,
 } from '@yan-zhi/shared';
-import { LlmClient, getToolRegistry, getApiToolRegistry, ContextWindow, adviceForTruncatedArgs, runCodeDiagnostics, invalidateDiagnosticsCache, resolveToolPath, setBrowserToolConversationId, setBrowserToolWorkspaceDir, setBrowserToolJobContext, DEFAULT_SKIP_DIRS, BrowserRunRecipeTool, type SummaryCache } from '@yan-zhi/core';
+import { LlmClient, getToolRegistry, getApiToolRegistry, canonicalToolName, ContextWindow, adviceForTruncatedArgs, runCodeDiagnostics, invalidateDiagnosticsCache, resolveToolPath, setBrowserToolConversationId, setBrowserToolWorkspaceDir, setBrowserToolJobContext, DEFAULT_SKIP_DIRS, BrowserRunRecipeTool, type SummaryCache } from '@yan-zhi/core';
 import { db, MESSAGE_LIST_COLS, getLatestMessageSummary, loadEffectiveTaskTypes } from './db.js';
+import { WEB_CONNECTOR_AGENT_ID } from './builtin-web-agents.js';
 import { resolvePool, resolveFailoverChain, resolveFirstModel, selectSubAgentModelIdPriority, SLOTS, type Slot } from './services/model-pools.js';
 import { shouldRetryStatus, TOKEN_DEAD_PLATFORM_IDS_SQL } from './services/token-pool.js';
 import { recordModelFailure, recordModelSuccess, resolveModelPrimaryId } from './services/model-health.js';
@@ -61,7 +63,9 @@ import { getSceneCard, renderScenePrompt } from './learning/curriculum.js';
 // 学习查询工具的用户态注入（§3.6 第 2 层）+ 错误本自动抽取（对话收尾钩子）
 import { setLearningToolUser, setLearningToolSubject } from './learning/tools.js';
 import { setNoteToolUser, NOTE_TOOL_NAMES } from './notes/tools.js';
+import { NEWS_TOOL_NAMES } from './news/tools.js';
 import { extractLearningErrorsFromTask } from './learning/extract.js';
+import { decideAgentRoute, recordAgentRouteDecision } from './services/agent-router.js';
 import { loadBrowserFieldContext } from './services/browser-field.js';
 import { proposeSkillDraft, skillDraftNotifyText } from './services/skill-distill.js';
 import { insertSkillDraft } from './services/skill-draft-store.js';
@@ -527,6 +531,14 @@ interface LlmTask {
   /** 创建任务时的显式参数快照，供重启恢复与审计。 */
   maxSteps?: number;
   modeFlags?: { thinking?: boolean; plan?: boolean; answerOnly?: boolean; goal?: boolean };
+  webConnector?: {
+    connectorId: string;
+    connectorName: string;
+    modelRowId: string;
+    modelId: string;
+    modelName: string;
+    modelType: string;
+  };
   offlinePolicy?: string;
   /**
    * 最近一轮 LLM 调用的 finish_reason。
@@ -722,7 +734,9 @@ function emitNow(task: LlmTask, event: SSEEvent) {
     //   只在 title_source='auto' 的会话生效（判据在 generateTitleFor 内），fire-and-forget
     //   绝不阻塞收尾；防重复/防覆盖/CAS 写库都在 conversation-title.ts 收口。
     if (event.type === 'task:completed') {
-      void generateTitleFor(task.conversationId, task.userId, { platformId: task.platformId, modelId: task.modelId });
+      if (!task.webConnector) {
+        void generateTitleFor(task.conversationId, task.userId, { platformId: task.platformId, modelId: task.modelId });
+      }
     }
   }
 }
@@ -1461,6 +1475,14 @@ export function createTask(params: {
   options?: { temperature?: number; maxTokens?: number; topP?: number; reasoningEffort?: string };
   modeFlags?: { thinking?: boolean; plan?: boolean; answerOnly?: boolean; goal?: boolean };
   maxSteps?: number;
+  webConnector?: {
+    connectorId: string;
+    connectorName: string;
+    modelRowId: string;
+    modelId: string;
+    modelName: string;
+    modelType: string;
+  };
   origin?: string;
   /** 目标模式：本任务属于哪个目标和批次。 */
   goalId?: string;
@@ -1555,6 +1577,7 @@ export function createTask(params: {
     heartbeatAt: Date.now(),
     maxSteps: params.maxSteps,
     modeFlags: params.modeFlags,
+    webConnector: params.webConnector,
     offlinePolicy: params.offlinePolicy,
     agentId: params.agentId ?? null,
     includeUiTools: !!params.includeUiTools,
@@ -3709,6 +3732,14 @@ async function runReActLoop(task: LlmTask, params: {
   tools?: any[];
   options?: { temperature?: number; maxTokens?: number; topP?: number; reasoningEffort?: string };
   modeFlags?: { thinking?: boolean; plan?: boolean; answerOnly?: boolean; goal?: boolean };
+  webConnector?: {
+    connectorId: string;
+    connectorName: string;
+    modelRowId: string;
+    modelId: string;
+    modelName: string;
+    modelType: string;
+  };
   maxSteps?: number;
   includeUiTools?: boolean;
   workspaceDir?: string;
@@ -3839,22 +3870,66 @@ async function runReActLoop(task: LlmTask, params: {
       return;
     }
 
+    // 网页会话只能由专用智能体进入；它没有稳定的通用 API 契约，不能被普通智能体或
+    // 通用 OpenAI 网关误用。所选网页模型就是本任务主模型，元数据以服务端读库结果为准。
+    const isWebMainTask = isWebSessionProtocol(platform.protocol);
+    if (isWebMainTask) {
+      if (params.agentId !== WEB_CONNECTOR_AGENT_ID) {
+        const errMsg = '网页连接器模型只能通过「网页 AI 连接器」智能体使用，不能作为普通对话或通用 API 模型调用。';
+        const aid = insertMessage(convId, userId, 'assistant', errMsg);
+        emit(task, { type: 'message:added', message: { id: aid, role: 'assistant', content: errMsg } });
+        emit(task, { type: 'task:error', error: errMsg });
+        task.status = 'failed';
+        return;
+      }
+      if (model.type !== 'llm' && model.type !== 'image') {
+        const errMsg = `「${model.alias || model.modelId}」是${model.type === 'video' ? '视频' : '媒体'}模型，当前网页连接器入口暂不支持作为任务主模型。`;
+        const aid = insertMessage(convId, userId, 'assistant', errMsg);
+        emit(task, { type: 'message:added', message: { id: aid, role: 'assistant', content: errMsg } });
+        emit(task, { type: 'task:error', error: errMsg });
+        task.status = 'failed';
+        return;
+      }
+      const requested = params.webConnector;
+      if (
+        requested
+        && (requested.connectorId !== platform.id || requested.modelId !== model.modelId)
+      ) {
+        const errMsg = '网页连接器选择已变化，请重新选择连接器和模型后再发送。';
+        const aid = insertMessage(convId, userId, 'assistant', errMsg);
+        emit(task, { type: 'message:added', message: { id: aid, role: 'assistant', content: errMsg } });
+        emit(task, { type: 'task:error', error: errMsg });
+        task.status = 'failed';
+        return;
+      }
+      task.webConnector = {
+        connectorId: platform.id,
+        connectorName: platform.name,
+        modelRowId: model.id,
+        modelId: model.modelId,
+        modelName: model.alias || model.modelId,
+        modelType: model.type,
+      };
+    }
+
     // ★ let：故障转移（model-candidate-pools P3）会换模型，client 与 model 都要能重新指向
     let client = new LlmClient(platform, model);
     ensureToolsInitialized();
     const registry = getToolRegistry();
     const modelCaps = model.capabilities as string[] | undefined;
-    const supportsTools = modelSupportsTools(modelCaps);
+    const supportsTools = modelSupportsTools(modelCaps) && !isWebSessionProtocol(platform.protocol);
 
     // ===== 候选池故障转移链（model-candidate-pools P3）=====
     // 当前模型在首位，其后是池中其余候选：只有当前模型**真的失败**（429/5xx/网络/超时）才换。
     // 链随任务存活（不落库）—— 幂等只需覆盖本次运行期间的重试。
-    const failoverChain = resolveFailoverChain(
-      db,
-      { userId, agentId: params.agentId ?? null },
-      model.id,
-      'llm',
-    );
+    const failoverChain = isWebMainTask
+      ? []
+      : resolveFailoverChain(
+          db,
+          { userId, agentId: params.agentId ?? null },
+          model.id,
+          'llm',
+        );
     let failoverCursor = 0;
     /** 换到链上下一个候选模型并重建 client；无可换返回 null */
     const switchToNextModel = (): string | null => {
@@ -4064,6 +4139,27 @@ async function runReActLoop(task: LlmTask, params: {
         if (browserCtx) systemPromptBuilt += '\n\n' + browserCtx;
       } catch { /* 浏览器现场注入失败不影响任务（模型可用 browser_get_tabs 自查） */ }
     }
+
+    if (isWebMainTask && task.webConnector) {
+      const imageModel = db.prepare(`
+        SELECT model_id, alias FROM model
+         WHERE platform_id = ? AND enabled = 1 AND visible = 1 AND type = 'image'
+         ORDER BY is_default DESC, created_at ASC
+         LIMIT 1
+      `).get(platform.id) as { model_id?: string; alias?: string | null } | undefined;
+      systemPromptBuilt += [
+        '',
+        '## 当前网页 AI 连接器',
+        `- 用户已选择平台「${task.webConnector.connectorName}」和对话模型「${task.webConnector.modelName}」。`,
+        '- 这两项已经是本任务主模型；直接回答，不要再次调用 api_web_connector_chat，也不要换模型重试。',
+        '- 一个用户问题只处理一次，不自动追问、不自动接力、不连续调用工具。',
+        imageModel?.model_id
+          ? `- 用户明确要求生图时，最多调用一次 api_image_generate，platformId 必须是 "${platform.id}"，model 必须是 "${imageModel.model_id}"。`
+          : '- 当前连接器未登记图片生成模型，不要伪造生图结果。',
+        '- 当前连接器未登记视频生成模型时，如实说明暂不支持视频生成。',
+      ].join('\n');
+    }
+
     let toolsBuilt = params.tools !== undefined
       ? params.tools
       : buildToolsForBackend(params.agentId ?? null, userId, {
@@ -4087,6 +4183,52 @@ async function runReActLoop(task: LlmTask, params: {
     const tools = supportsTools ? toolsBuilt : [];
     // 记录会话级 MCP 挂载 serverId：无人值守（前端不在线）时后端直连 MCP 兜底
     task.mountedMcpServerIds = getMergedMcpServerIds(params.agentId ?? null, userId, convId);
+
+    // 网页生图模型不是聊天 LLM：它作为本任务主生成模型，直接执行一次受控生图。
+    // 这样可以避免“先问网页聊天模型是否要调工具，再等它输出 tool_call”的双重交互，
+    // 也避免只返回图片、没有文字时被聊天回答探测器误判超时。
+    if (isWebMainTask && task.webConnector?.modelType === 'image') {
+      emit(task, { type: 'step', step: 0, batch: 0 });
+      const assistantMsgId = insertMessage(convId, userId, 'assistant', '');
+      emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '' } });
+      const prompt = String(params.userContent || '').trim();
+      const toolResult = await runToolCallAndPersist({
+        task,
+        registry,
+        convId,
+        userId,
+        assistantMsgId,
+        toolName: 'api_image_generate',
+        args: {
+          prompt,
+          platformId: task.webConnector.connectorId,
+          model: task.webConnector.modelId,
+        },
+        tcId: `web_image_${task.id}`,
+        depth: 0,
+        toolDefs: toolsBuilt,
+        uiTools: UI_TOOLS,
+      });
+      const failed = toolResult.startsWith('工具执行失败');
+      const content = failed
+        ? `网页生图失败：${toolResult.replace(/^工具执行失败[:：]?\s*/, '').slice(0, 1200)}`
+        : `已由 ${task.webConnector.modelName} 完成本次图片生成。`;
+      updateMessageContent(assistantMsgId, content);
+      emit(task, {
+        type: 'message:updated',
+        messageId: assistantMsgId,
+        content,
+      });
+      if (failed) {
+        emit(task, { type: 'task:error', error: content });
+        task.status = 'failed';
+      } else {
+        emit(task, { type: 'task:completed' });
+        task.status = 'completed';
+        void recordTaskProgress(task, 'completed', content);
+      }
+      return;
+    }
 
     // UI 交互工具 —— 必须委托前端执行（需要用户输入/确认）。
     // 定义在模块顶层（导出的 UI_TOOLS），此处直接复用：PlanRunner 派发计划项时
@@ -4131,7 +4273,7 @@ async function runReActLoop(task: LlmTask, params: {
     // 自动接力总开关与**停滞上限**：达单轮步数上限后自动接着做（用户可在智能体 config_json 里
     // 设 autoContinueMaxRounds=0 关掉；默认 3 = **连续 3 批无进展**就停，不是总共 3 批）。
     // ★ 总批次数另有硬顶 autoContinueHardCap，见常量定义块。
-    const autoContinueMaxRounds = (() => {
+    const autoContinueMaxRounds = isWebSessionProtocol(platform.protocol) ? 0 : (() => {
       if (!params.agentId) return 3;
       try {
         const row = db.prepare('SELECT config_json FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(params.agentId, userId) as any;
@@ -4140,7 +4282,7 @@ async function runReActLoop(task: LlmTask, params: {
       } catch { return 3; }
     })();
     // 本轮步数预算：每轮现读，允许跑中途调大/调小立即生效（见 readLiveParams 注释）
-    let stepBudget = liveMaxSteps();
+    let stepBudget = isWebSessionProtocol(platform.protocol) ? 1 : liveMaxSteps();
     // ★ 费用硬停触达（2026-10-17，D4 唯一例外）：用户自填 hardStopCny > 0 才会出现，
     //   出厂默认 0 ⇒ 本标记永远是 null。★ 2026-10-18：原 P1-9 预算闸（token/墙钟触达自动停）
     //   已按用户决策退役 ——「不要程序自动停」，停语义只剩这一处（自填才启用）。
@@ -4898,6 +5040,16 @@ async function runReActLoop(task: LlmTask, params: {
         ? `已达到费用硬停上限（本会话累计约 ¥${costHardStop.used.toFixed(2)} / 上限 ¥${costHardStop.limit.toFixed(2)}），任务已停止。如需继续：调高「设置 → 费用预算 → 硬停上限」后把任务要求再发一次；设为 0 表示永不停（只提醒）。`
         : `已达到最大循环数（${budgetReached}），请检查任务是否需要拆分或调高工具配置。`;
       let summaryText = '';
+      if (isWebSessionProtocol(platform.protocol)) {
+        const singleShotTip = '网页会话采用单次问答：本轮已结束，不调用工具，也不会自动接力。若还需要处理，请把下一步要求作为新问题发送。';
+        const singleShotId = insertMessage(convId, userId, 'assistant', singleShotTip);
+        emit(task, { type: 'message:added', message: { id: singleShotId, role: 'assistant', content: singleShotTip } });
+        emit(task, { type: 'task:completed' });
+        task.status = 'completed';
+        void recordTaskProgress(task, 'max_steps', singleShotTip, { steps: budgetReached });
+        void consolidateOnTaskEnd(task, singleShotTip);
+        return;
+      }
       try {
         const hist = loadMessages(convId).filter(m => m.content || m.toolCalls || m.role === 'tool');
         const history: Message[] = hist.map(m => ({
@@ -5586,6 +5738,7 @@ async function executeTool(
   /** 子智能体调用本次 tool 所属的 call_agent id；用于隔离 task_plan/task_step。 */
   planScopeId?: string,
 ): Promise<string> {
+  toolName = canonicalToolName(toolName);
   // 会话级权限闸（readonly）：写类/不可控工具**不再硬拒**（2026-10-18 授权制语义升级）——
   // 命中即走 `_tool_authorize` 授权卡请求用户批准，批准后本任务内该工具放行；
   // 拒绝/无人值守/前端不可达才拒绝执行。放在函数最顶端 —— 被拒时提前 return，
@@ -6139,6 +6292,82 @@ async function executeTool(
       return startBackgroundSubAgent(task, args, toolCallId, depth, uiTools);
     }
     return runSubAgent(task, args, toolCallId, depth, uiTools);
+  }
+
+  // route_agent → 自动选一个当前用户可见的主智能体，再复用普通子智能体执行链。
+  if (toolName === 'route_agent') {
+    if (depth >= 1) return '子智能体不能再自动路由其他智能体（深度仅允许 1 层）';
+    const input = String((args as any)?.input || '').trim();
+    if (!input) return 'route_agent 的 input 为必填项';
+    const mode = String((args as any)?.mode || resolveConversationMode(task.conversationId) || 'office');
+    const currentAgentId = executingAgentId || task.agentId || (
+      db.prepare('SELECT agent_id FROM conversation WHERE id = ?').get(task.conversationId) as any
+    )?.agent_id || undefined;
+    const decision = decideAgentRoute({
+      userId: task.userId,
+      query: input,
+      mode,
+      excludeAgentId: currentAgentId,
+    });
+    recordAgentRouteDecision({
+      userId: task.userId,
+      conversationId: task.conversationId,
+      taskId: task.id,
+      decision,
+    });
+    if (!decision.selected) {
+      return '没有找到合适的可路由智能体。请直接完成，或先调用 spawn_subagent 现场生成专项执行者。';
+    }
+    const row = db.prepare(
+      'SELECT * FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)',
+    ).get(decision.selected.id, task.userId) as any;
+    if (!row || isWorkflowAgent(row)) {
+      return `路由候选 ${decision.selected.id} 不可作为对话执行者`;
+    }
+    const declared = (() => {
+      try {
+        const raw = JSON.parse(row.builtin_tool_ids || '[]');
+        return Array.isArray(raw) ? raw.map((name) => canonicalToolName(String(name))) : [];
+      } catch {
+        return [];
+      }
+    })();
+    const requested = Array.isArray((args as any).tools)
+      ? (args as any).tools.map((name: unknown) => String(name).trim()).filter(Boolean)
+      : declared;
+    const excluded = Array.isArray((args as any).toolExclude)
+      ? (args as any).toolExclude.map((name: unknown) => String(name).trim()).filter(Boolean)
+      : [];
+    const resolved = resolveSpecTools({
+      requested,
+      excluded,
+      parentToolIds: declared,
+      isAllowed: (name) => checkToolPermission(task.permissionMode || 'readonly', name),
+    });
+    const specOverride = {
+      agentId: row.id,
+      agentName: row.name || decision.selected.name,
+      systemPrompt: row.system_prompt || '你是一个智能助手。',
+      toolIds: resolved.pinned,
+      platformId: row.platform_id || undefined,
+      modelId: row.model_id || undefined,
+      maxSteps: (() => {
+        try {
+          const cfg = JSON.parse(row.config_json || '{}');
+          return Number(cfg.maxReActSteps) > 0 ? Number(cfg.maxReActSteps) : undefined;
+        } catch {
+          return undefined;
+        }
+      })(),
+    };
+    return runSubAgent(
+      task,
+      { agentId: row.id, input },
+      toolCallId,
+      depth,
+      uiTools,
+      specOverride,
+    );
   }
 
   // spawn_subagent → **运行时现场生成**专项子智能体（对齐 AOrchestra 的四元组 Φ=(I,C,T,M)）
@@ -7360,7 +7589,7 @@ registerPlanRunnerDeps({
  */
 async function runSubAgent(
   task: LlmTask,
-  args: { agentId?: string; input?: unknown; platformId?: string; modelId?: string },
+  args: { agentId?: string; input?: unknown; platformId?: string; modelId?: string; tools?: string[]; toolExclude?: string[] },
   parentToolCallId: string,
   depth: number,
   uiTools: Set<string>,
@@ -7493,7 +7722,7 @@ function buildSubAgentSharedSections(resolvedId: string, conversationId: string)
 
 async function runSubAgentImpl(
   task: LlmTask,
-  args: { agentId?: string; input?: unknown; platformId?: string; modelId?: string },
+  args: { agentId?: string; input?: unknown; platformId?: string; modelId?: string; tools?: string[]; toolExclude?: string[] },
   parentToolCallId: string,
   depth: number,
   uiTools: Set<string>,
@@ -7551,7 +7780,7 @@ async function runSubAgentImpl(
     : null;
 
   // 查 DB agent 配置
-  const agent = specRow
+  let agent = specRow
     || (db.prepare('SELECT * FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(resolvedId, task.userId) as any);
   if (!agent) return `子智能体不存在: ${agentId}（可调用 list_sub_agents 工具查询可用子智能体及其 ID）`;
 
@@ -7560,6 +7789,38 @@ async function runSubAgentImpl(
   // 走 ReAct 会退化成「你是一个智能助手」+ 零工具，返回一段无关空谈且完全不报错。
   if (isWorkflowAgent(agent)) {
     return runWorkflowSubAgent(task, agent, args, parentToolCallId, depth);
+  }
+
+  // 静态子智能体也支持按本次任务收缩工具面。动态 spawn 早已按四元组裁剪；
+  // 这里让 call_agent / plan_tasks 使用同一套“子集 + 权限 + 黑名单”规则。
+  if (!specOverride && (args.tools !== undefined || args.toolExclude !== undefined)) {
+    const declared = (() => {
+      try {
+        const raw = JSON.parse(agent.builtin_tool_ids || '[]');
+        return Array.isArray(raw) ? raw.map((name) => canonicalToolName(String(name))) : [];
+      } catch {
+        return [];
+      }
+    })().filter((name) => resolvedId === PAGE_AGENT_ID || !name.startsWith('browser_'));
+    const requested = args.tools !== undefined ? args.tools.map((name) => String(name).trim()).filter(Boolean) : declared;
+    const excluded = args.toolExclude !== undefined ? args.toolExclude.map((name) => String(name).trim()).filter(Boolean) : [];
+    const resolved = resolveSpecTools({
+      requested,
+      excluded,
+      parentToolIds: declared,
+      isAllowed: (name) => checkToolPermission(task.permissionMode || 'readonly', name),
+    });
+    if (requested.length > 0 && resolved.pinned.length === 0) {
+      const reason = resolved.dropped.map((d) => `${d.name}：${d.reason}`).join('；') || '未提供有效工具';
+      return `子智能体工具子集为空，拒绝启动：${reason}`;
+    }
+    agent = {
+      ...agent,
+      builtin_tool_ids: JSON.stringify(resolved.pinned),
+      ...(resolved.dropped.length
+        ? { system_prompt: `${agent.system_prompt || '你是一个智能助手。'}\n\n[本次工具裁剪]\n${resolved.dropped.map((d) => `- ${d.name}：${d.reason}`).join('\n')}` }
+        : {}),
+    };
   }
 
   // 解析平台/模型（model-candidate-pools，2026-10-15 按用户规则收紧）：
@@ -7638,7 +7899,14 @@ async function runSubAgentImpl(
 
   // 构建子智能体工具列表
   const registry = getToolRegistry();
-  const builtinIds: string[] = (() => { try { return JSON.parse(agent.builtin_tool_ids || '[]'); } catch { return []; } })();
+  const builtinIds: string[] = (() => {
+    try {
+      const raw = JSON.parse(agent.builtin_tool_ids || '[]');
+      return Array.isArray(raw) ? raw.map((name) => canonicalToolName(String(name))) : [];
+    } catch {
+      return [];
+    }
+  })();
   const canUseBrowserTools = resolvedId === PAGE_AGENT_ID;
   const subTools: any[] = [];
   const seen = new Set<string>();
@@ -8572,6 +8840,8 @@ async function maybeDistillStaleMemory(task: LlmTask): Promise<void> {
  *  非阻塞（void 调用），不影响 task:completed 事件时序。 */
 async function extractMemoryFromConversation(task: LlmTask): Promise<void> {
   try {
+    // 网页会话按问题计次：任务结束后的标题、记忆抽取和建议都不得再提交一次网页问题。
+    if (task.webConnector) return;
     const msgs = loadMessages(task.conversationId);
     const recent = msgs.filter(m => m.content || m.toolCalls?.length).slice(-20);
     if (recent.length < 4) return;
@@ -8946,7 +9216,16 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       // 内置工具：agent ∪ 会话挂载（与 buildToolsForBackend 同一套合并规则）
       let toolIds: string[] = [];
       const agentRow = db.prepare('SELECT builtin_tool_ids FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, userId) as any;
-      const agentToolIds: string[] = agentRow?.builtin_tool_ids ? JSON.parse(agentRow.builtin_tool_ids) : [];
+      const agentToolIds: string[] = agentRow?.builtin_tool_ids
+        ? (() => {
+            try {
+              const raw = JSON.parse(agentRow.builtin_tool_ids);
+              return Array.isArray(raw) ? raw.map((name) => canonicalToolName(String(name))) : [];
+            } catch {
+              return [];
+            }
+          })()
+        : [];
       toolIds = [...new Set([...agentToolIds, ...convMounts.builtinToolIds])]
         .filter((name) => agentId === PAGE_AGENT_ID || !name.startsWith('browser_'));
       for (const name of toolIds) {
@@ -8981,7 +9260,7 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       // get_plan_status 是纯读，只读会话仍可用。
       const orchestrationTools = opts?.canDelegate === false
         ? ['get_plan_status']
-        : ['plan_tasks', 'get_plan_status', 'reassign_task'];
+        : ['route_agent', 'plan_tasks', 'get_plan_status', 'reassign_task'];
       for (const name of orchestrationTools) {
         const t = registry.get(name);
         if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
@@ -8992,6 +9271,11 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       // 白跑一轮」的反面：挂了却没进提示词，文本模式模型看不到 = 白挂）。
       if (agentId !== PAGE_AGENT_ID) {
         for (const name of NOTE_TOOL_NAMES) {
+          const t = registry.get(name);
+          if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
+        }
+        for (const name of NEWS_TOOL_NAMES) {
+          if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
           const t = registry.get(name);
           if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
         }
@@ -9753,7 +10037,7 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     const agent = db.prepare('SELECT builtin_tool_ids FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, userId) as any;
     toolIds = agent?.builtin_tool_ids ? JSON.parse(agent.builtin_tool_ids) : [];
   }
-  toolIds = [...new Set([...toolIds, ...convMounts.builtinToolIds])]
+  toolIds = [...new Set([...toolIds, ...convMounts.builtinToolIds].map((name) => canonicalToolName(String(name))))]
     .filter((name) => agentId === PAGE_AGENT_ID || !name.startsWith('browser_'));
   for (const name of toolIds) {
     if (skipUi(name)) continue;
@@ -9865,6 +10149,15 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
         function: { name, description: def.description, parameters: def.inputSchema },
       });
     }
+    for (const name of NEWS_TOOL_NAMES) {
+      if (seen.has(name) || !registry.has(name)) continue;
+      const def = registry.get(name)!;
+      seen.add(name);
+      tools.push({
+        type: 'function',
+        function: { name, description: def.description, parameters: def.inputSchema },
+      });
+    }
   }
 
   // 手机操作仅随移动端运行时暴露；模型只能通过前端原生桥执行。
@@ -9952,7 +10245,9 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     // 默认暴露给所有智能体 —— 自进化要求"任何任务都能记经验、都能查经验"，不随挂载变化。
     'api_experience_read', 'api_experience_write',
   ];
-  const mountedApiTools = [...toolIds, ...convMounts.builtinToolIds].filter((n) => isApiExecutableTool(n));
+  const mountedApiTools = [...toolIds, ...convMounts.builtinToolIds]
+    .map((name) => canonicalToolName(String(name)))
+    .filter((n) => isApiExecutableTool(n));
   // 已挂载专属 api_* 工具链的（数据查询智能体等）只暴露它挂载的工具：记忆/知识库这类通用工具
   // 对它属于干扰源 —— 实测会先去搜知识库扑空、再乱调子智能体工具，最终编造答案。
   const apiToolNames = [
@@ -10004,6 +10299,10 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
   if (!seen.has('call_agent') && registry.has('call_agent')) {
     const def = registry.get('call_agent')!;
     tools.push({ type: 'function', function: { name: 'call_agent', description: def.description, parameters: def.inputSchema } });
+  }
+  if (!seen.has('route_agent') && registry.has('route_agent')) {
+    const def = registry.get('route_agent')!;
+    tools.push({ type: 'function', function: { name: 'route_agent', description: def.description, parameters: def.inputSchema } });
   }
   if (!seen.has('list_sub_agents') && registry.has('list_sub_agents')) {
     const def = registry.get('list_sub_agents')!;

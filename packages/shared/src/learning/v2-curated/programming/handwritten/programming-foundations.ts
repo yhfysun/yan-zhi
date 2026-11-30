@@ -474,7 +474,7 @@ const HANDWRITTEN_PROGRAMMING_FOUNDATION_F3_COURSES_BASE: readonly ProgrammingCo
     name: f3Name('备份、恢复与一致性校验'),
     track,
     minutes: 42,
-    prerequisite: '理解事务与持久化。',
+    prerequisite: '先完成表、键、约束、事务与持久化课程，知道数据库会同时保存数据文件和事务日志。',
     goal: '能解释全量与增量备份、时间点恢复的原理，并说明为何必须定期演练恢复与校验一致性。',
     guidedPractice: '对测试库做一次逻辑备份，删除一张表后用备份恢复，核对行数与关键字段。',
     independentPractice: '写一份恢复演练记录，包含恢复耗时、数据丢失窗口和校验方法，指出备份策略的不足。',
@@ -6722,9 +6722,12 @@ const withFoundationExamples = (
     ...course,
     steps: course.steps.map((step, index) => {
       const completion = BODY_COMPLETIONS[step[0]] ?? '';
+      const body = completion
+        ? step[1].replace(/[。！？；]\s*$/, '')
+        : step[1];
       return [
         step[0],
-        `${step[1]}${completion}`,
+        `${body}${completion}`,
         step[2],
         foundationExample(step[0], language, examples[index]),
       ] as const;

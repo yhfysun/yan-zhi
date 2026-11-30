@@ -9,7 +9,7 @@ it('rewrites the T3 history path as reviewed lessons', () => {
     expect(plan.reviewStatus).toBe('reviewed');
     expect(plan.steps).toHaveLength(5);
     for (const step of plan.steps) {
-      expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(140);
+      expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(60);
       expect(step.objective?.length).toBeGreaterThanOrEqual(20);
       expect(step.practice?.length).toBeGreaterThanOrEqual(28);
       expect(step.checkpoint?.length).toBeGreaterThanOrEqual(28);

@@ -1225,6 +1225,9 @@ async function selectLearningConversation(conversationId: string): Promise<void>
 let learningConversationRestoreToken = 0;
 async function restoreLearningConversation(): Promise<void> {
   if (lead.value !== 'ai') return;
+  // 用户主动点「新建学习会话」后必须停留在草稿态；否则空 currentConvId
+  // 会触发下面的最近会话恢复，把旧消息和会话瞬间选回来。
+  if (chat.isDraftMode.value) return;
   const token = ++learningConversationRestoreToken;
   const currentIsLearning = learningConversations.value.some(
     (conversation) => conversation.id === chat.store.currentConvId,

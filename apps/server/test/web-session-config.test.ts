@@ -22,6 +22,7 @@ describe('网页会话配置与提示词', () => {
     expect(config.siteUrl).toBe('https://vip.tiancaiai.cn');
     expect(config.loginUrl).toBe('https://vip.tiancaiai.cn/login');
     expect(config.selectors.send).toBe('#composer-submit-button');
+    expect(config.quota).toEqual({ dailyLimit: 30, hourlyLimit: 6 });
   });
 
   it('通用配置拒绝 HTTP 站点', () => {
@@ -31,6 +32,17 @@ describe('网页会话配置与提示词', () => {
       loginUrl: 'http://example.com/login',
       chatUrl: 'http://example.com/chat',
     })).toThrow(/HTTPS/);
+  });
+
+  it('发送额度有界，小时额度不超过日额度', () => {
+    const config = normalizeWebSessionConfig({
+      preset: 'generic',
+      siteUrl: 'https://example.com',
+      loginUrl: 'https://example.com/login',
+      chatUrl: 'https://example.com/chat',
+      quota: { dailyLimit: 5, hourlyLimit: 99 },
+    });
+    expect(config.quota).toEqual({ dailyLimit: 5, hourlyLimit: 5 });
   });
 
   it('已存配置从 headers_json.webSession 读取，坏数据返回 null', () => {

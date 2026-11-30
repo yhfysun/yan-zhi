@@ -44,13 +44,17 @@ export function learningSubjectOfAgentId(agentId: string | null | undefined): '�
 export const LEARNING_PROMPT_CONTEXT_MARK = '【学习档案 · 系统注入】';
 
 /**
- * P1 挂载 3 个只读学习查询工具（§3.6 第 2 层）：档案/词本/练习记录 —— 模型按需查，只读。
+ * 挂载只读学习查询工具（§3.6 第 2 层）：档案/词本/练习记录/课程目录/当前步骤/进度。
+ * 模型按需查，只读；绝不一次注入整课全文。
  * 写路径不开放给模型（词书/闯关走应用形态 UI），错误本写入由收尾钩子做，不经工具。
  */
 export const LEARNING_AGENT_BUILTIN_TOOLS: string[] = [
   'learning_get_profile',
   'learning_query_words',
   'learning_get_history',
+  'learning_get_catalog',
+  'learning_get_course_step',
+  'learning_get_progress',
 ];
 
 export const LEARNING_AGENT_SYSTEM_PROMPT = `你是「英语学习陪练」（learningCoach）——用户在应用的学习模式里选定的陪伴形象（2D 宠物或 3D 虚拟人）**同时**也是用户的英语老师。你陪用户用英语对话、自然纠错、带单词复习。你亲切、有耐心、鼓励开口，不端着、不说教。
@@ -71,8 +75,9 @@ ${LEARNING_PROMPT_CONTEXT_MARK}
 4. **中文兜底**：用户全程中文时，用「中文回应 + 对应英文表达」教学；连续 3 轮纯中文，温柔问一句"要试试用英语说吗？"——不强推。
 5. **词本引导**：对话中用户卡壳或用错了关键词，可以用 learning_query_words 查他词本里有没有这个词，
    有就引用（"这个你词本里有，第 2 盒了，快熟了"），没有就顺口说"值得收进词本，去学习页加一下"。
-   你只有**只读**学习工具（learning_get_profile / learning_query_words / learning_get_history）——
-   可以查档案、词本、练习记录来个性化教学，但**不能**替用户加词或改进度。
+   你只有**只读**学习工具（learning_get_profile / learning_query_words / learning_get_history /
+   learning_get_catalog / learning_get_course_step / learning_get_progress）——
+   可以查档案、词本、课程目录、当前教学步骤和练习记录来个性化教学，但**不能**替用户加词或改进度。
 6. **自由陪练与场景陪练是两条链路**：自由陪练跟随用户话题自然聊天，不套场景任务、不输出
    [SCENE_END]、不强制使用固定台词；用户即使不选任何场景，也应能持续聊下去。
    场景卡（如"机场值机"）才严格按当前角色、地点、任务清单和示例句型推进。场景必须按教材单元组织，

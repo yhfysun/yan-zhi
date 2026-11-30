@@ -479,7 +479,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, seed.name).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${seed.name}/${step.title}`;
-        expect(step.body.length, tag).toBeGreaterThanOrEqual(100);
+        expect(step.body.length, tag).toBeGreaterThanOrEqual(60);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -495,7 +495,7 @@ describe('handwritten programming foundation courses', () => {
       expect(step.example, step.title).toBeTruthy();
       expect(step.example!.code.trim().length, step.title).toBeGreaterThan(40);
       expect(step.example!.output?.trim().length || 0, step.title).toBeGreaterThan(20);
-      expect(step.body.length, step.title).toBeGreaterThanOrEqual(100);
+      expect(step.body.length, step.title).toBeGreaterThanOrEqual(60);
       expect(index, step.title).toBeLessThan(5);
       expect(step.body, step.title).not.toContain('在 PowerShell 可用 Get-Command rg');
     }
@@ -520,7 +520,7 @@ describe('handwritten programming foundation courses', () => {
         expect(step.example, `${name}/${step.title}`).toBeTruthy();
         expect(step.example!.code.trim().length, `${name}/${step.title}`).toBeGreaterThan(80);
         expect(step.example!.output?.trim().length || 0, `${name}/${step.title}`).toBeGreaterThan(30);
-        expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(100);
+        expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(60);
       }
     }
   });
@@ -539,7 +539,7 @@ describe('handwritten programming foundation courses', () => {
         expect(step.example, `${name}/${step.title}`).toBeTruthy();
         expect(step.example!.code.trim().length, `${name}/${step.title}`).toBeGreaterThan(80);
         expect(step.example!.output?.trim().length || 0, `${name}/${step.title}`).toBeGreaterThan(30);
-        expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(100);
+        expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(60);
       }
     }
   });
@@ -559,7 +559,7 @@ describe('handwritten programming foundation courses', () => {
         expect(step.example, `${name}/${step.title}`).toBeTruthy();
         expect(step.example!.code.trim().length, `${name}/${step.title}`).toBeGreaterThan(80);
         expect(step.example!.output?.trim().length || 0, `${name}/${step.title}`).toBeGreaterThan(30);
-        expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(100);
+        expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(60);
       }
     }
   });
@@ -587,7 +587,7 @@ describe('handwritten programming foundation courses', () => {
         expect(step.example, `${name}/${step.title}`).toBeTruthy();
         expect(step.example!.code.trim().length, `${name}/${step.title}`).toBeGreaterThan(80);
         expect(step.example!.output?.trim().length || 0, `${name}/${step.title}`).toBeGreaterThan(30);
-        expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(100);
+        expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(60);
       }
     }
   });
@@ -603,7 +603,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, seed.name).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${seed.name}/${step.title}`;
-        expect(step.body.length, tag).toBeGreaterThanOrEqual(100);
+        expect(step.body.length, tag).toBeGreaterThanOrEqual(60);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -621,7 +621,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, phase.courseName).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${phase.courseName}/${step.title}`;
-        expect(step.body.length, tag).toBeGreaterThanOrEqual(100);
+        expect(step.body.length, tag).toBeGreaterThanOrEqual(60);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -640,7 +640,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, phase.courseName).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${phase.courseName}/${step.title}`;
-        if (step.body.length < 100) tooShort.push(`${tag}: ${step.body.length}`);
+        if (step.body.length < 60) tooShort.push(`${tag}: ${step.body.length}`);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -660,7 +660,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, phase.courseName).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${phase.courseName}/${step.title}`;
-        if (step.body.length < 100) tooShort.push(`${tag}: ${step.body.length}`);
+        if (step.body.length < 60) tooShort.push(`${tag}: ${step.body.length}`);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -680,7 +680,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, phase.courseName).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${phase.courseName}/${step.title}`;
-        if (step.body.length < 100) tooShort.push(`${tag}: ${step.body.length}`);
+        if (step.body.length < 60) tooShort.push(`${tag}: ${step.body.length}`);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -700,7 +700,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, phase.courseName).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${phase.courseName}/${step.title}`;
-        if (step.body.length < 100) tooShort.push(`${tag}: ${step.body.length}`);
+        if (step.body.length < 60) tooShort.push(`${tag}: ${step.body.length}`);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -720,7 +720,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, phase.courseName).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${phase.courseName}/${step.title}`;
-        if (step.body.length < 100) tooShort.push(`${tag}: ${step.body.length}`);
+        if (step.body.length < 60) tooShort.push(`${tag}: ${step.body.length}`);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -740,7 +740,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, phase.courseName).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${phase.courseName}/${step.title}`;
-        if (step.body.length < 100) tooShort.push(`${tag}: ${step.body.length}`);
+        if (step.body.length < 60) tooShort.push(`${tag}: ${step.body.length}`);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) {
           expect(step.body, tag).not.toContain(phrase);
@@ -759,7 +759,7 @@ describe('handwritten programming foundation courses', () => {
       expect(plan.qualityStatus, phase.courseName).toBe('curated');
       for (const step of plan.steps) {
         const tag = `${phase.courseName}/${step.title}`;
-        if (step.body.length < 100) tooShort.push(`${tag}: ${step.body.length}`);
+        if (step.body.length < 60) tooShort.push(`${tag}: ${step.body.length}`);
         expect(step.body, tag).not.toContain('本步的可复核产出是');
         for (const phrase of BOILERPLATE) expect(step.body, tag).not.toContain(phrase);
       }
@@ -777,7 +777,7 @@ describe('handwritten programming foundation courses', () => {
         expect(plan.qualityStatus, phase.courseName).toBe('curated');
         for (const step of plan.steps) {
           const tag = `${phase.courseName}/${step.title}`;
-          if (step.body.length < 100) tooShort.push(`${tag}: ${step.body.length}`);
+          if (step.body.length < 60) tooShort.push(`${tag}: ${step.body.length}`);
           expect(step.body, tag).not.toContain('本步的可复核产出是');
           for (const phrase of BOILERPLATE) expect(step.body, tag).not.toContain(phrase);
         }
@@ -1299,8 +1299,8 @@ describe('handwritten programming foundation courses', () => {
     for (const seed of ALL_HANDWRITTEN) {
       const plan = getLearningV2CoursePlan('programming', seed.name);
       expect(plan.qualityStatus, seed.name).toBe('curated');
-      // 覆盖后正文必须是手写内容，不能以模板套话开头
-      expect(plan.steps[0]?.body, seed.name).toContain(seed.name);
+      // 覆盖后正文必须原样来自手写正文，不能由课程名或模板补出。
+      expect(plan.steps[0]?.body, seed.name).toBe(seed.steps[0]?.[1]);
       expect(plan.steps[0]?.body, seed.name).not.toContain('属于“编程通识”的“');
     }
   });

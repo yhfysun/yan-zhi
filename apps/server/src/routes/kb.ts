@@ -1,5 +1,14 @@
 import { Router, Request, Response } from 'express';
+import { getApiToolRegistry, getToolRegistry } from '@yan-zhi/core';
+import { APP_GUIDE_DOCS, APP_GUIDE_VERSION } from '@yan-zhi/shared';
 import { guestOrAuth } from '../auth.js';
+import { ensureToolsInitialized } from '../mcp/index.js';
+import { isApiExecutableTool } from '../mcp/api-tool-executor.js';
+import {
+  buildBuiltinGuideDocs,
+  builtinGuideVersion,
+  collectBuiltinGuideTools,
+} from '../services/builtin-guide.js';
 import {
   listKnowledgeBases,
   createKnowledgeBase,
@@ -39,6 +48,22 @@ function handleError(res: Response, e: unknown) {
   res.status(400).json({ error: message });
 }
 
+function withLiveToolCatalog(bodyDocs: unknown, bodyVersion: unknown): {
+  docs: Array<{ name: string; content: string }>;
+  version: number;
+} {
+  ensureToolsInitialized();
+  const baseDocs = Array.isArray(bodyDocs) && bodyDocs.length ? bodyDocs : APP_GUIDE_DOCS;
+  const tools = collectBuiltinGuideTools({
+    builtin: getToolRegistry().list(),
+    api: [...getApiToolRegistry().values()],
+    isExecutable: isApiExecutableTool,
+  });
+  const docs = buildBuiltinGuideDocs({ baseDocs, tools });
+  const baseVersion = Number(bodyVersion) || APP_GUIDE_VERSION;
+  return { docs, version: builtinGuideVersion(baseVersion, docs) };
+}
+
 // GET /api/kb
 router.get('/', (req: Request, res: Response) => {
   res.json({ data: listKnowledgeBases(req.user!.userId) });
@@ -56,10 +81,11 @@ router.post('/', (req: Request, res: Response) => {
 // POST /api/kb/builtin-guide —— 确保内置「应用使用说明」库存在，并在说明版本变化时按 docs 自动重建
 router.post('/builtin-guide', async (req: Request, res: Response) => {
   try {
+    const guide = withLiveToolCatalog(req.body?.docs, req.body?.guideVersion);
     const data = await ensureBuiltinAppGuide(
       req.user!.userId,
-      req.body?.docs || [],
-      Number(req.body?.guideVersion) || undefined,
+      guide.docs,
+      guide.version,
     );
     // 首次种子化或版本升级重建后，异步重新抽取内置库的实体图谱（本地模型，不阻塞）
     if (data.seeded) extractEntityGraph('guest', 'builtin-app-guide').catch(() => undefined);
@@ -72,10 +98,11 @@ router.post('/builtin-guide', async (req: Request, res: Response) => {
 // POST /api/kb/builtin-guide/reset —— 重置内置「应用使用说明」为默认 docs
 router.post('/builtin-guide/reset', async (req: Request, res: Response) => {
   try {
+    const guide = withLiveToolCatalog(req.body?.docs, req.body?.guideVersion);
     const data = await resetBuiltinAppGuide(
       req.user!.userId,
-      req.body?.docs || [],
-      Number(req.body?.guideVersion) || undefined,
+      guide.docs,
+      guide.version,
     );
     // 重置后异步重新抽取实体图谱（本地模型，不阻塞）
     extractEntityGraph('guest', 'builtin-app-guide').catch(() => undefined);

@@ -1226,6 +1226,15 @@ describe('LearningV2', () => {
     expect(view).toContain('@select="selectLearningConversation"');
   });
 
+  it('keeps a newly-created learning conversation in draft mode instead of restoring history', () => {
+    const view = readFileSync(resolve(__dirname, 'LearningV2.vue'), 'utf8');
+    const restore = view.match(
+      /async function restoreLearningConversation\(\): Promise<void> \{[\s\S]*?\n\}/,
+    )?.[0] || '';
+
+    expect(restore).toMatch(/if \(chat\.isDraftMode\.value\) return;/);
+  });
+
   it('returns from the built-in reader to the open library instead of dropping to the overview', async () => {
     const host = await mountPage();
     (host.querySelector('[aria-label="打开公共图书馆"]') as HTMLButtonElement).click();

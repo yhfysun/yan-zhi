@@ -204,7 +204,7 @@ describe('④ 步数上下限必须放开', () => {
 // ────────────────────────────────────────────────────────────
 describe('⑤ 自举工具集必须挂载 + 写类必须登记权限', () => {
   const BOOTSTRAP_TOOLS = [
-    'get_api_tools',
+    'tool_list',
     'api_builtin_tool_list',
     'api_custom_tool_list', 'api_custom_tool_get',
     'api_custom_tool_create', 'api_custom_tool_update', 'api_custom_tool_execute',
@@ -238,7 +238,7 @@ describe('⑤ 自举工具集必须挂载 + 写类必须登记权限', () => {
     }
   });
 
-  it('★ get_api_tools 必须自我说明"是发现工具的总入口"（否则模型想不到用它）', () => {
+  it('★ tool_list 必须自我说明"是发现工具的总入口"（否则模型想不到用它）', () => {
     expect(GET_API_TOOLS, '★ get_api_tools 描述未说明其"发现工具"的职责')
       .toMatch(/发现工具|总入口/);
     expect(GET_API_TOOLS, '★ get_api_tools 的模块清单未与 API_MODULES 联动（会写漏模块）')

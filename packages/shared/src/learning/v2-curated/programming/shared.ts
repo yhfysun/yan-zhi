@@ -65,17 +65,12 @@ export function programmingPlan(seed: ProgrammingCourseSeed): LearningV2CuratedC
     independentPractice: substantive(seed.independentPractice),
     commonErrors: seed.commonErrors,
     sourceRefs: seed.sourceRefs,
-    steps: seed.steps.map(([title, body, note, example]) => {
-      const namedBody = body.includes(seed.name) ? body : `${seed.name}：${body}`;
-      return {
-        title,
-        body: namedBody.length >= 60
-          ? namedBody
-          : `${namedBody} 学完这一步，必须记录输入、状态变化、失败方式和可验证证据。`,
-        note,
-        ...(example ? { example } : {}),
-      };
-    }),
+    steps: seed.steps.map(([title, body, note, example]) => ({
+      title,
+      body,
+      note,
+      ...(example ? { example } : {}),
+    })),
   };
 }
 
@@ -115,9 +110,7 @@ export function programmingLessonSteps(
   if (!seed) return [];
   return seed.steps.map(([title, body, note, example]) => ({
     title,
-    body: body.includes(seed.name)
-      ? body
-      : `${seed.name}：${body} 学完这一步，必须记录输入、状态变化、失败方式和可验证证据。`,
+    body,
     note,
     ...(example ? { example } : {}),
   }));

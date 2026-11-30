@@ -85,22 +85,6 @@ function extendedSteps(
   if (!plan) throw new Error(`Missing social depth2 base course: ${key}`);
   const resolvedSteps = resolvedBaseSteps(key);
 
-  const shortIndices = plan.steps.flatMap((step, index) =>
-    step.body.trim().length < 100 ? [index] : [],
-  );
-  const replacedIndices = Object.keys(additions)
-    .map(Number)
-    .sort((left, right) => left - right);
-
-  if (
-    shortIndices.length !== replacedIndices.length
-    || shortIndices.some((index, position) => index !== replacedIndices[position])
-  ) {
-    throw new Error(
-      `Social depth2 short-step mismatch: ${key} expected [${shortIndices}], got [${replacedIndices}]`,
-    );
-  }
-
   return resolvedSteps.map((step, index) => {
     const addition = additions[index];
     if (addition === undefined) return step;

@@ -5,9 +5,17 @@ import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
-import { setPlatformAdapter, getPluginManager, getToolRegistry, setCustomToolDepPreparer } from '@yan-zhi/core';
+import { setPlatformAdapter, getPluginManager, getApiToolRegistry, getToolRegistry, setCustomToolDepPreparer } from '@yan-zhi/core';
 import type { PluginWsRoute } from '@yan-zhi/core';
 import { ensureToolsInitialized } from './mcp/index.js';
+import { isApiExecutableTool } from './mcp/api-tool-executor.js';
+import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, buildArtifactRelDir, buildArtifactRelDirCandidates } from '@yan-zhi/shared';
+import {
+  buildBuiltinGuideDocs,
+  builtinGuideVersion,
+  collectBuiltinGuideTools,
+} from './services/builtin-guide.js';
+import { ensureBuiltinAppGuide, extractEntityGraph } from './services/kb.js';
 import { DEFAULT_AGENT_PARAMS, LEGACY_AGENT_MAX_TOKENS } from './constants.js';
 import authRoutes, { seedRbac, wsUpgradeAuthorized, ensureDefaultAdmin, getAuthMode, verifyBearer } from './auth.js';
 import oidcRoutes from './routes/oidc.js';
@@ -34,7 +42,6 @@ import workspaceFileRoutes from './routes/workspace-files.js';
 import { resolveArtifactDirFor, findArtifactFileInDirs, findArtifactFileAcrossRoots, resolveRegisteredFilePath, backfillRelativeArtifactPaths, backfillWindowsPathSeparators } from './services/artifact-dir.js';
 import { migrateModelPricingUnit } from './services/pricing-unit-migration.js';
 import { downloadMediaBinary } from './services/media-fetch.js';
-import { buildArtifactRelDir, buildArtifactRelDirCandidates } from '@yan-zhi/shared';
 import platformRoutes, { migrateLegacyLocalPlatformRows } from './routes/platforms.js';
 import { seedBuiltinWorkflowAgents, ensureBuiltinWorkflowModel, cleanupLegacyDiagAgents } from './builtin-workflow-agents.js';
 import { markOrphanWorkflowRunsInterrupted } from './workflow-runner.js';
@@ -196,6 +203,23 @@ setCustomToolDepPreparer({
 
 // 启动时立即初始化工具注册中心（管理类工具就位），避免首次获取 registry 时重复初始化。
 ensureToolsInitialized();
+
+async function syncBuiltinApplicationGuide(reason: string): Promise<void> {
+  try {
+    const guideTools = collectBuiltinGuideTools({
+      builtin: getToolRegistry().list(),
+      api: [...getApiToolRegistry().values()],
+      isExecutable: isApiExecutableTool,
+    });
+    const guideDocs = buildBuiltinGuideDocs({ baseDocs: APP_GUIDE_DOCS, tools: guideTools });
+    const guideVersion = builtinGuideVersion(APP_GUIDE_VERSION, guideDocs);
+    const guide = await ensureBuiltinAppGuide('guest', guideDocs, guideVersion);
+    if (guide.seeded) extractEntityGraph('guest', 'builtin-app-guide').catch(() => undefined);
+    logger.info(`[kb] 内置应用说明已同步（${reason}）：${guide.docCount} 个文档，guide=v${guideVersion}`);
+  } catch (e) {
+    logger.warn(`[kb] 内置应用说明同步失败（${reason}）:`, e);
+  }
+}
 
 const app = express();
 
@@ -1305,10 +1329,14 @@ try {
     };
     mgr.on('enabled', (id: string) => {
       syncPluginTools();
+      void syncBuiltinApplicationGuide(`plugin-enabled:${id}`);
       // 启用时即时挂载该插件的后端路由（免去重启生效）
       mountPluginRoutes(id);
     });
-    mgr.on('disabled', () => syncPluginTools());
+    mgr.on('disabled', () => {
+      syncPluginTools();
+      void syncBuiltinApplicationGuide('plugin-disabled');
+    });
 
     // 开发便利（默认关闭，仅 dev 启动器注入）：把 plugins/installed 里**已拷入但未注册**的
     // 插件注册并启用。默认整条链只「重绑已存在插件」，手拷目录不会生效 —— 见 dev-install 脚本。
@@ -1341,6 +1369,9 @@ try {
     for (const { pluginId } of mgr.registry.backendRoutes) {
       mountPluginRoutes(pluginId);
     }
+    // 内置“应用使用说明”在工具/插件注册完成后重建目录；
+    // 包含实时模块索引、MCP 协议和按分类的全量工具描述。
+    await syncBuiltinApplicationGuide('startup');
     logger.info('[plugin] 插件系统已初始化');
   } catch (e) {
     logger.error('[plugin] 插件系统初始化失败', e);

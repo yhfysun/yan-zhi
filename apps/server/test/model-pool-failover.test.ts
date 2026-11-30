@@ -14,7 +14,10 @@ import { isPoolFailoverable } from '../src/llm-task-manager.js';
 async function mkDb() {
   const { db } = await openSqlite(':memory:');
   db.exec(`
-    CREATE TABLE platform (id TEXT PRIMARY KEY, user_id TEXT, name TEXT, llm_enabled INTEGER DEFAULT 1, model_pools_json TEXT);
+    CREATE TABLE platform (
+      id TEXT PRIMARY KEY, user_id TEXT, name TEXT, protocol TEXT NOT NULL DEFAULT 'openai',
+      llm_enabled INTEGER DEFAULT 1, model_pools_json TEXT
+    );
     CREATE TABLE model (
       id TEXT PRIMARY KEY, platform_id TEXT NOT NULL, user_id TEXT NOT NULL, model_id TEXT NOT NULL,
       alias TEXT, type TEXT, context_window INTEGER, capabilities_json TEXT, description TEXT,

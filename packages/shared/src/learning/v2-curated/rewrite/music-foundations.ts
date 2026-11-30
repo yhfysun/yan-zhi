@@ -27,9 +27,7 @@ const course = (seed: Seed): LearningV2CuratedCoursePlan => ({
     checkpoint: step.checkpoint && step.checkpoint.trim().length < 30
       ? `${step.checkpoint}，并复述证据。`
       : step.checkpoint,
-    body: step.body.trim().length >= 180
-      ? step.body
-      : `${step.body} 本步以“${step.title}”为检查主题，同时保留谱例来源、听辨或试奏证据，写清调名与节拍，并记录一次可复核的修正。`,
+    body: step.body,
   })),
 });
 const SOURCES = [

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_WEB_SESSION_SELECTORS,
+  TIANCAI_WEB_SESSION_MODELS,
   assertHttpsWebSessionUrl,
+  findTiancaiWebSessionModel,
   normalizeWebSessionSelectors,
 } from './web-session.js';
 
@@ -24,5 +26,13 @@ describe('网页会话配置', () => {
     expect(selectors.input).toBe('#prompt');
     expect(selectors.assistant).toHaveLength(500);
     expect(selectors.send).toBe(DEFAULT_WEB_SESSION_SELECTORS.send);
+  });
+
+  it('天材模型目录有唯一 ID、默认文本模型和两个图片模型', () => {
+    const ids = TIANCAI_WEB_SESSION_MODELS.map((model) => model.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(findTiancaiWebSessionModel('gpt-6-thinking')?.default).toBe(true);
+    expect(TIANCAI_WEB_SESSION_MODELS.filter((model) => model.type === 'image').map((model) => model.id))
+      .toEqual(['nano-banana', 'nano-banana-pro']);
   });
 });

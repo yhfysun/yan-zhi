@@ -20,10 +20,10 @@ import type { ApiModuleName } from './index';
 export function registerDiscoveryTools(m: Map<ApiModuleName, ToolDefinition[]>) {
   m.set('discovery', [
     {
-      name: 'api_tool_detail',
+      name: 'tool_detail',
       description:
         '查询单个工具的完整定义：完整 description、inputSchema（参数名/类型/是否必填/枚举值）、示例调用、所属分类、来源、以及在哪些模式挂载。' +
-        '★ 用法：从 get_api_tools / api_tool_search 看到工具名但不确定怎么传参时，**先调它**再调用目标工具。' +
+        '★ 用法：从 tool_list / tool_search 看到工具名但不确定怎么传参时，**先调它**再调用目标工具。' +
         '★ 即使目标工具没挂载到当前智能体，也能查到 —— 查到后可直接调用（执行侧只看能力白名单，不看模式挂载）。' +
         '★ 返回里 `executable=false` 表示该工具虽有定义但不可执行（未开放），此时不要重试，换同类工具。',
       inputSchema: {
@@ -35,11 +35,11 @@ export function registerDiscoveryTools(m: Map<ApiModuleName, ToolDefinition[]>) 
       },
     },
     {
-      name: 'api_tool_search',
+      name: 'tool_search',
       description:
         '按关键词搜索全部工具（跨 api / 内置 / 自定义 / MCP 四种来源）。' +
         '★ 不确定该用哪个工具时先搜一次（如「音乐」「下载」「音频」「图片」「git」），' +
-        '再对命中项调用 api_tool_detail 查参数。' +
+        '再对命中项调用 tool_detail 查参数。' +
         '★ 匹配工具名 + 分类 + 描述，按相关度排序（精确名 > 名称包含 > 描述包含）。' +
         '★ 工具很多，结果分页返回（默认每页 20）。',
       inputSchema: {

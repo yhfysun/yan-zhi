@@ -16,8 +16,8 @@ describe('scheduled task workspace navigation', () => {
   it('opens scheduled tasks in a dedicated center workspace', () => {
     expect(router).toContain("path: '/scheduled-tasks'");
     expect(router).toContain("component: () => import('../views/ScheduledTasks.vue')");
+    expect(officeSidebar, '办公 AI 侧栏应内嵌 ChatSidebar 作为任务导航容器').toContain('<ChatSidebar');
     expect(sidebar).toContain("void router.push('/scheduled-tasks')");
-    expect(officeSidebar).toContain("router.push('/scheduled-tasks')");
     expect(app).toContain("'/scheduled-tasks', '/publish-queue'");
     expect(page).toContain('<ScheduledTaskDialog v-else ref="scheduledPanelRef" />');
     expect(page).toContain('<GoalSchedulePanel v-if="activeKind === \'goal\'" />');
@@ -31,7 +31,7 @@ describe('scheduled task workspace navigation', () => {
 
   it('keeps scheduled and publish pages inside the office shell', () => {
     expect(router).toContain("path: '/publish-queue'");
-    expect(officeSidebar).toContain("router.push('/publish-queue')");
+    expect(officeSidebar, '办公 AI 侧栏应内嵌 ChatSidebar 作为任务导航容器').toContain('<ChatSidebar');
     expect(sidebar).toContain("void router.push('/publish-queue')");
     expect(sidebar).not.toContain("from './PublishQueueTab.vue'");
   });

@@ -75,7 +75,7 @@ function reviewedShuxiang(name: string, memorization: string): LearningV2Curated
     steps: normalizedSteps.map((step, index) => ({
       ...step,
       title: `${TITLES[index]}｜${name}：${['先辨符号', '建立规则', '示范推演', '跟做核对', '迁移复盘'][index]}`,
-      body: `${step.body} 本步${name}-${index + 1}复核“${step.body.slice(0, 30)}”，再单列${name}的底本、篇目、注疏、异文、证据与待核项。`,
+      body: step.body,
       objective: step.objective?.length && step.objective.length >= 20
         ? step.objective
         : `能解释“${name}”的符号关系、规则来源和适用边界。`,

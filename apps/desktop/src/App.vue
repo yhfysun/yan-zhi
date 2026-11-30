@@ -42,4 +42,9 @@ const isBareRoute = computed(() => route.meta?.bare === true);
   min-height: 0;
   overflow: hidden;
 }
+
+/* 笔记沉浸态整窗化：由 Notes.vue 在 html 上打标，退出即恢复。 */
+html.yz-notes-immersive .title-bar {
+  display: none !important;
+}
 </style>

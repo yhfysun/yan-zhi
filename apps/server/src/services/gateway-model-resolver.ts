@@ -54,6 +54,7 @@ function loadPlatformForModel(db: YzSqliteDb, userId: string, platformId: string
     SELECT p.*
       FROM platform p
      WHERE p.id = ? AND p.llm_enabled = 1
+       AND p.protocol <> 'web-session'
        AND (p.user_id = ? OR p.is_public = 1)
   `).get(platformId, userId) as any;
   return row ? platformFromRow(row) : null;
@@ -92,6 +93,7 @@ export function resolveGatewayModel(
         FROM model m
         JOIN platform p ON p.id = m.platform_id
        WHERE m.type = 'embedding' AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
+         AND p.protocol <> 'web-session'
          AND (m.user_id = ? OR p.is_public = 1 OR m.is_public = 1)
        ORDER BY m.is_default DESC, m.created_at DESC
        LIMIT 1
@@ -109,6 +111,7 @@ export function resolveGatewayModel(
       JOIN platform p ON p.id = m.platform_id
      WHERE (m.id = ? OR m.model_id = ? OR m.alias = ?)
        AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
+       AND p.protocol <> 'web-session'
        AND (m.user_id = ? OR p.is_public = 1 OR m.is_public = 1)
      ORDER BY m.is_default DESC, m.created_at DESC
      LIMIT 1
@@ -143,6 +146,7 @@ export function listGatewayModels(
       FROM model m
       JOIN platform p ON p.id = m.platform_id
      WHERE m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
+       AND p.protocol <> 'web-session'
        AND (m.user_id = ? OR p.is_public = 1 OR m.is_public = 1)
        AND NOT EXISTS (
          SELECT 1 FROM platform_api_key k

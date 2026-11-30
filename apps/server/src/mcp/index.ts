@@ -2,7 +2,7 @@ import { Router, type Request, type Response } from 'express';
 import {
   getApiToolRegistry,
   getToolRegistry,
-  registerManagementTools,
+  registerManagementToolsSync,
 } from '@yan-zhi/core';
 import { resolveJwtUser } from '../auth.js';
 import { executeApiTool, isApiExecutableTool, SUPPORTED_API_TOOLS } from './api-tool-executor.js';
@@ -12,6 +12,7 @@ import { db } from '../db.js';
 import { registerLearningTools } from '../learning/tools.js';
 // 笔记四件套（docs/笔记功能方案-2026-11-14.md §3）：按需读写，仅用户明确要求时使用
 import { registerNotesTools } from '../notes/tools.js';
+import { registerNewsTools } from '../news/tools.js';
 
 const router = Router();
 
@@ -19,7 +20,7 @@ const router = Router();
  * 工具发现的额外来源：自定义工具 + MCP 工具（2026-10-25 全量覆盖）。
  * 用户要求：查询工具列表的工具必须能查到系统里**所有**工具 —— api/内置由 registry 反射，
  * 自定义与 MCP 在 server 侧拼好**可调用暴露名**（custom_<id8>_<name> / mcp_<shortId>__<name>，
- * 与 buildToolsForBackend 的暴露口径逐字一致）注入给 get_api_tools。
+ * 与 buildToolsForBackend 的暴露口径逐字一致）注入给 tool_list。
  */
 function collectExtraDiscoverySources(userId?: string): Array<{ name: string; description?: string; source: 'custom' | 'mcp' }> {
   const rows: Array<{ name: string; description?: string; source: 'custom' | 'mcp' }> = [];
@@ -47,18 +48,20 @@ function collectExtraDiscoverySources(userId?: string): Array<{ name: string; de
   return rows;
 }
 
-/** 确保管理类工具（get_api_tools/list_platforms 等）在首次获取 registry 时已就位 */
+/** 确保管理类工具（tool_list/list_platforms 等）在首次获取 registry 时已就位 */
 let _toolsInitialized = false;
 export function ensureToolsInitialized(): void {
   if (_toolsInitialized) return;
   _toolsInitialized = true;
   const registry = getToolRegistry();
-  registerManagementTools(registry, () => db, collectExtraDiscoverySources);
+  registerManagementToolsSync(registry, () => db, collectExtraDiscoverySources);
   // 学习模式只读查询工具（§3.6 第 2 层）：只挂教学智能体（builtin_tool_ids 白名单），全 SELECT
   registerLearningTools(registry);
   // 笔记四件套（2026-11-14）：registerNotesTools 只负责进 registry；挂到智能体工具面
   // 由 buildToolsForBackend / buildSystemPromptForBackend 的「笔记四件套无条件广播」段统一放行
   registerNotesTools(registry);
+  // 资讯中心只读工具：注册后再由聊天工具面按只读公共能力广播。
+  registerNewsTools(registry);
 }
 
 interface JsonRpcRequest {

@@ -1,9 +1,8 @@
 import type { Message, WebSessionConfig, WebSessionPreset, WebSessionSelectors } from '@yan-zhi/shared';
 import {
   DEFAULT_WEB_SESSION_SELECTORS,
-  TIANCAI_WEB_SESSION_DEFAULTS,
-  TIANCAI_WEB_SESSION_SELECTORS,
   assertHttpsWebSessionUrl,
+  findWebSessionTemplate,
   normalizeWebSessionSelectors,
 } from '@yan-zhi/shared';
 
@@ -14,19 +13,26 @@ export interface WebSessionConfigInput {
   chatUrl?: unknown;
   selectors?: Partial<WebSessionSelectors> | null;
   responseTimeoutMs?: unknown;
+  quota?: {
+    dailyLimit?: unknown;
+    hourlyLimit?: unknown;
+  } | null;
 }
 
 const DEFAULT_GENERIC_SELECTORS: WebSessionSelectors = { ...DEFAULT_WEB_SESSION_SELECTORS };
 
 export function normalizeWebSessionConfig(input: WebSessionConfigInput): WebSessionConfig {
-  const preset: WebSessionPreset = String(input.preset || 'generic') === 'tiancai' ? 'tiancai' : 'generic';
-  const presetDefaults = preset === 'tiancai'
+  const requested = String(input.preset || 'generic') as WebSessionPreset;
+  const template = findWebSessionTemplate(requested);
+  const preset: WebSessionPreset = template?.preset || 'generic';
+  const presetDefaults = template
     ? {
-        siteUrl: TIANCAI_WEB_SESSION_DEFAULTS.siteUrl,
-        loginUrl: TIANCAI_WEB_SESSION_DEFAULTS.loginUrl,
-        chatUrl: TIANCAI_WEB_SESSION_DEFAULTS.chatUrl,
-        selectors: TIANCAI_WEB_SESSION_SELECTORS,
-        responseTimeoutMs: 180_000,
+        siteUrl: template.siteUrl,
+        loginUrl: template.loginUrl,
+        chatUrl: template.chatUrl,
+        selectors: template.selectors,
+        responseTimeoutMs: template.responseTimeoutMs,
+        quota: template.quota,
       }
     : {
         siteUrl: '',
@@ -34,6 +40,7 @@ export function normalizeWebSessionConfig(input: WebSessionConfigInput): WebSess
         chatUrl: '',
         selectors: DEFAULT_GENERIC_SELECTORS,
         responseTimeoutMs: 180_000,
+        quota: { dailyLimit: 20, hourlyLimit: 5 },
       };
   const siteUrl = assertHttpsWebSessionUrl(input.siteUrl || presetDefaults.siteUrl, '站点地址');
   const loginUrl = assertHttpsWebSessionUrl(input.loginUrl || presetDefaults.loginUrl, '登录地址');
@@ -41,6 +48,11 @@ export function normalizeWebSessionConfig(input: WebSessionConfigInput): WebSess
   const responseTimeoutMs = Math.min(
     600_000,
     Math.max(15_000, Number(input.responseTimeoutMs) || presetDefaults.responseTimeoutMs),
+  );
+  const dailyLimit = Math.min(500, Math.max(1, Number(input.quota?.dailyLimit) || presetDefaults.quota.dailyLimit));
+  const hourlyLimit = Math.min(
+    dailyLimit,
+    Math.max(1, Number(input.quota?.hourlyLimit) || presetDefaults.quota.hourlyLimit),
   );
   return {
     version: 1,
@@ -50,6 +62,7 @@ export function normalizeWebSessionConfig(input: WebSessionConfigInput): WebSess
     chatUrl,
     selectors: normalizeWebSessionSelectors(input.selectors, presetDefaults.selectors),
     responseTimeoutMs,
+    quota: { dailyLimit, hourlyLimit },
   };
 }
 

@@ -176,6 +176,10 @@
       <div class="input-agent-bar">
         <!-- 智能体选择器（openspec 8b）：按模式分组 + 搜索 + 折叠记忆 -->
         <AgentPicker />
+        <WebConnectorPicker
+          v-if="agentStore.selectedId === 'a_builtin_web_connector_agent'"
+          @change="setWebConnectorSelection"
+        />
         <el-tooltip content="编辑当前智能体" placement="top">
           <el-button size="small" circle class="agent-edit-btn" @click="openEditAgent(agentStore.selectedAgent)">
             <!-- 用 Tools 而非 Setting：Setting 是 TabBar「我的」的图标（移动端常驻同屏），
@@ -728,7 +732,7 @@
                el-popover 的内容是 Teleport 到 body 的，**父容器 display:none 对它无效**，
                只隐藏不卸载会让弹层"隐身但可弹"，与桌面端胶囊一起造成"点一次两个弹窗"。
                加 v-if 后与桌面胶囊严格互斥（同一时刻只有一个模型入口存在于 DOM）。 -->
-        <div v-if="isMobileShell" class="toolbar-mobile-selects">
+        <div v-if="isMobileShell && !isWebConnectorAgent" class="toolbar-mobile-selects">
           <!-- 切换模型（窄屏入口）。
                ★★ 与桌面端那个模型胶囊是**两个独立的 el-popover**，但**绝不能共用同一个 visible**：
                Element Plus 的 popover 内容是 Teleport 到 body 的，**不受父容器 display:none 影响** ——
@@ -844,7 +848,7 @@
                这个（被隐藏但仍存在于 DOM 的）popover 也会一起弹出来 → 「点一次两个弹窗」。
                加 v-if 后与 .toolbar-mobile-selects 严格互斥（同一时刻只有一个模型入口存在）。 -->
           <el-popover
-            v-if="!isMobileShell"
+            v-if="!isMobileShell && !isWebConnectorAgent"
             v-model:visible="modelPopOpen"
             placement="top-end"
             :width="260"
@@ -1050,6 +1054,7 @@ import { activeMode } from '../../stores/mode';
 import { useChat } from '../../composables/chat/useChat';
 // ★ 移动端长按（触屏专属，内部只认 pointerType==='touch'，桌面端零影响）
 import { bindLongPress } from '../../composables/useLongPress';
+import { useMobileShell } from '../../composables/useMobileShell';
 import AttachmentPreview from './AttachmentPreview.vue';
 import ModelContextPanel from './ModelContextPanel.vue';
 import ContextUsagePill from './ContextUsagePill.vue';
@@ -1063,11 +1068,13 @@ import type { Model, GoalTemplate } from '@yan-zhi/shared';
 import { useRouter } from 'vue-router';
 import AgentAvatar from '../AgentAvatar.vue';
 import AgentPicker from './AgentPicker.vue';
+import WebConnectorPicker from './WebConnectorPicker.vue';
 
 const {
   inputFocused, workspaceDir, hasWorkspaceDir, clearWorkspaceDir, showWorkspaceDir, showMount, store, showSkills, mountedSkillIds,
   skillStore, skillSearch, filteredSkillStore, toggleSkillMount,
   triggerFileUpload, input, inputRef, send, sending, agentStore, onAgentSwitch, openEditAgent, modelGroups,
+  webConnectorSelection, setWebConnectorSelection,
   currentScene, clearScene,
   selectedModelId, onModelChange, openPlatformConfig, startNewChat, uploadedFiles, stopChat,
   queuedList, sendQueuedNow, editQueued, removeQueued, reorderQueued,
@@ -1291,20 +1298,9 @@ const snipping = ref(false);
 // ===== 移动端输入框：默认 1 行，点击（聚焦）后展开 =====
 // 用户拍板：「输入框一开始就很小点击后在变大」「默认 1 行，点击展开」。
 //
-// 判定用平台/视口并集（与 App.vue 的移动外壳口径一致）：
-//   · Capacitor 端：platform==='mobile'，**不受视口宽度影响**（横屏视口 800px+ 也算）
-//   · 桌面/Web 窄窗：用 matchMedia 767px 断点
-// 这样桌面端行为逐字不变（platform 恒非 mobile，且宽视口不命中断点 → minRows 恒 3）。
-const isMobileShell = ref(false);
-try {
-  const adapterPlatform = ((): string => {
-    try { return (window as any).Capacitor?.isNativePlatform ? 'mobile' : ''; } catch { return ''; }
-  })();
-  const mq = window.matchMedia('(max-width: 767px)');
-  const sync = () => { isMobileShell.value = adapterPlatform === 'mobile' || mq.matches; };
-  sync();
-  mq.addEventListener('change', sync);
-} catch { /* 非浏览器环境（SSR/测试）→ 保持 false，桌面行为 */ }
+// 与 App.vue / SideNav.vue 共用唯一判定：视口窄、Capacitor 原生平台、
+// Web 的 shell=mobile 预览都走同一口径，避免横屏预览仍按桌面 3 行高度计算。
+const isMobileShell = useMobileShell();
 
 /** 是否处于「已展开」态。聚焦即展开；失焦后**有内容则保持展开**（避免边打字边收）。 */
 const mobileExpanded = ref(false);
@@ -1406,6 +1402,8 @@ const hasInputText = computed(() => !!String(input.value || ''));
  *   - 任务运行中的追加走 `enqueueMessage`（useChat 2438），本就该允许点击。
  *   - 唯一保留的额外条件是 `selectedModelId`：没选模型时发出去也没有执行面。
  */
+const isWebConnectorAgent = computed(() => agentStore.selectedId === 'a_builtin_web_connector_agent');
+
 // 有内容（文字 / 上传文件 / 文件引用 / 网页引用任一）+ 选了模型即可发送。
 // ★ 引用按「一次性 + 固定」的合并视图算（selectedWorkFiles / allQuotedUrls），
 //   否则"只固定了一个引用、没打字"时发送按钮是灰的。
@@ -1414,7 +1412,10 @@ const canSubmit = computed(() => (
   || uploadedFiles.value.length > 0
   || selectedWorkFiles.value.length > 0
   || allQuotedUrls.value.length > 0
-) && !!selectedModelId.value);
+) && (
+  !!selectedModelId.value
+  || (isWebConnectorAgent.value && !!webConnectorSelection.value)
+));
 
 function openInputMenu(x: number, y: number) {
   // 贴边收口：菜单宽约 132、高约 180（4 项 + 分隔线）
@@ -2318,6 +2319,8 @@ async function prefetchSuggestion() {
   const cid = store.currentConvId;
   // 关闭开关 / 无会话 / 归档 / 正在执行 / 用户已有输入或会话无消息 → 不请求
   if (settingsStore2.settings.nextStepSuggest === false) return;
+  // 网页会话按问题计次，建议预取会额外发一次模型请求；专用连接器任务必须禁用。
+  if (isWebConnectorAgent.value) return;
   if (!cid || currentConvArchived.value || store.streaming) return;
   if (input.value.trim() || !messageRounds.value.length) return;
 

@@ -5,7 +5,34 @@
 // 极简规范：无多余图标与 tip 文案；分类 = 既有项点击过滤 + 直接键入新名字（提交自动创建）。
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowLeft, Pencil, Save, Trash2, X } from 'lucide-vue-next';
+import {
+  ArrowLeft,
+  BarChart3,
+  CalendarDays,
+  Check,
+  Clock3,
+  Columns2,
+  Eye,
+  FileText,
+  FolderTree,
+  ImagePlus,
+  LayoutTemplate,
+  LoaderCircle,
+  Maximize2,
+  Mic,
+  Minimize2,
+  NotebookPen,
+  Pencil,
+  Pin,
+  Plus,
+  RotateCcw,
+  Save,
+  Search,
+  Square,
+  Star,
+  Trash2,
+  X,
+} from 'lucide-vue-next';
 import {
   NOTE_BUILTIN_DICTIONARIES,
   NOTE_BUILTIN_TEMPLATES,
@@ -14,7 +41,7 @@ import {
   type NoteTemplateDefinition,
   type NoteTemplateField,
 } from '@yan-zhi/shared';
-import { api } from '../api/client';
+import { api, apiFetch } from '../api/client';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
 import NoteQuickCreate from '../components/notes/NoteQuickCreate.vue';
 import NoteTemplateStudio from '../components/notes/NoteTemplateStudio.vue';
@@ -32,6 +59,7 @@ import {
   type NoteViewItem,
 } from '../components/notes/notes-view-model';
 import { planChipState, planChipLabel, toLocalInputValue, fromLocalInputValue, noteTimeLabel } from '../utils/notePlan';
+import { formatRecTime, pickRecorderMime, recordingFileName } from '../utils/clip-recording';
 import { useAuthStore } from '../stores/auth';
 import { useMobileShell } from '../composables/useMobileShell';
 
@@ -100,8 +128,22 @@ const creatingCategory = ref(false);
 const immersive = ref(false);
 function toggleImmersive() { immersive.value = !immersive.value; }
 function onGlobalKeydown(e: KeyboardEvent) {
-  if (e.key === 'Escape' && immersive.value) immersive.value = false;
+  if (e.key === 'Escape' && recordingState.value !== 'idle') {
+    cancelNoteRecording();
+    return;
+  }
+  if (e.key === 'Escape' && immersive.value) {
+    immersive.value = false;
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's' && editing.value && draft.value) {
+    e.preventDefault();
+    void saveDraft();
+  }
 }
+watch(immersive, (active) => {
+  document.documentElement.classList.toggle('yz-notes-immersive', active);
+}, { flush: 'sync' });
 
 // ── 双栏分隔拖拽：编辑/预览宽度比例可调（20%-80%）──
 const splitRatio = ref(50); // 编辑区占 body 宽度百分比
@@ -112,6 +154,398 @@ const mainBodyRef = ref<HTMLElement | null>(null);
 const editorRef = ref<HTMLTextAreaElement | null>(null);
 const fileInputRef = ref<HTMLInputElement | null>(null);
 const uploadingImg = ref(false);
+
+// ── 录音笔记：工作区底部非阻塞录音条；停止后可试听，再落为 Markdown 内联音频 ──
+type NoteRecordingState = 'idle' | 'requesting' | 'recording' | 'transcribing' | 'review' | 'saving' | 'error';
+const recordingState = ref<NoteRecordingState>('idle');
+const recordingMs = ref(0);
+const recordingError = ref('');
+const recordingPreviewUrl = ref('');
+const recordingBlob = ref<Blob | null>(null);
+const recordingMime = ref('');
+const liveTranscript = ref('');
+const recordingFinalAudioUrl = ref('');
+const transcriptionSetupRunning = ref(false);
+const needsTranscriptionSetup = computed(() => (
+  /whisper|ffmpeg|语音转写|尚未安装|未就绪/i.test(recordingError.value)
+));
+const NOTE_RECORDING_MAX_MS = 2 * 60 * 60 * 1000;
+const TRANSCRIBE_SEGMENT_MS = 20 * 1000;
+let noteFullRecorder: MediaRecorder | null = null;
+let noteSegmentRecorder: MediaRecorder | null = null;
+let noteRecorderStream: MediaStream | null = null;
+let noteRecorderTimer: ReturnType<typeof setInterval> | null = null;
+let noteSegmentTimer: ReturnType<typeof setInterval> | null = null;
+let noteRecorderStartedAt = 0;
+let noteRecorderRequestId = 0;
+let segmentIndex = 0;
+let pendingSegmentCount = 0;
+let segmentTranscriptionQueue: Promise<void> = Promise.resolve();
+let liveDraftSaveQueue: Promise<void> = Promise.resolve();
+
+function stopNoteRecorderClock(): void {
+  if (noteRecorderTimer) {
+    clearInterval(noteRecorderTimer);
+    noteRecorderTimer = null;
+  }
+  if (noteSegmentTimer) {
+    clearInterval(noteSegmentTimer);
+    noteSegmentTimer = null;
+  }
+}
+
+function stopNoteRecorderStream(): void {
+  noteRecorderStream?.getTracks().forEach((track) => {
+    try { track.stop(); } catch { /* 设备可能已被系统释放 */ }
+  });
+  noteRecorderStream = null;
+}
+
+function revokeRecordingPreview(): void {
+  if (!recordingPreviewUrl.value) return;
+  try { URL.revokeObjectURL(recordingPreviewUrl.value); } catch { /* ignore */ }
+  recordingPreviewUrl.value = '';
+}
+
+function cleanupNoteRecording(): void {
+  noteRecorderRequestId += 1;
+  stopNoteRecorderClock();
+  for (const recorder of [noteFullRecorder, noteSegmentRecorder]) {
+    if (!recorder) continue;
+    recorder.ondataavailable = null;
+    recorder.onstop = null;
+    recorder.onerror = null;
+    try { if (recorder.state !== 'inactive') recorder.stop(); } catch { /* ignore */ }
+  }
+  noteFullRecorder = null;
+  noteSegmentRecorder = null;
+  stopNoteRecorderStream();
+  revokeRecordingPreview();
+  recordingBlob.value = null;
+  recordingMime.value = '';
+  recordingMs.value = 0;
+  recordingError.value = '';
+  liveTranscript.value = '';
+  recordingFinalAudioUrl.value = '';
+  segmentIndex = 0;
+  pendingSegmentCount = 0;
+  segmentTranscriptionQueue = Promise.resolve();
+  liveDraftSaveQueue = Promise.resolve();
+  recordingState.value = 'idle';
+}
+
+function cancelNoteRecording(): void {
+  if (recordingState.value === 'saving' || recordingState.value === 'transcribing') return;
+  cleanupNoteRecording();
+}
+
+function recordingTitle(): string {
+  const now = new Date();
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `录音笔记 ${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+
+function responseError(response: unknown): string {
+  return response && typeof response === 'object' && 'error' in response
+    ? String((response as { error: unknown }).error)
+    : '';
+}
+
+async function ensureRecordingDraft(): Promise<boolean> {
+  if (draft.value) {
+    editing.value = true;
+    viewMode.value = 'split';
+    return true;
+  }
+  const created = unwrap<NoteItem>(await api.post('/notes/notes', {
+    title: recordingTitle(),
+    content: '',
+    kind: 'note',
+    source: 'manual',
+  }));
+  if (!created) return false;
+  await loadNotes();
+  draft.value = { ...created };
+  editing.value = true;
+  viewMode.value = 'split';
+  return true;
+}
+
+function persistRecordingDraft(): void {
+  const id = draft.value?.id;
+  const content = draft.value?.content;
+  const title = draft.value?.title;
+  if (!id || content === undefined || title === undefined) return;
+  liveDraftSaveQueue = liveDraftSaveQueue.then(async () => {
+    const response = await api.patch(`/notes/notes/${id}`, {
+      title,
+      content,
+      categoryName: draft.value?.categoryName || '',
+      planAt: draft.value?.planAt,
+      remindAt: draft.value?.remindAt,
+    });
+    const saved = unwrap<NoteItem>(response);
+    if (saved) {
+      const row = notes.value.find((note) => note.id === saved.id);
+      if (row) Object.assign(row, saved);
+    }
+  }).catch((error) => {
+    recordingError.value = `实时转写暂存失败：${error instanceof Error ? error.message : String(error)}`;
+  });
+}
+
+function appendLiveTranscript(text: string): void {
+  const clean = text.trim();
+  if (!clean) return;
+  liveTranscript.value = [liveTranscript.value.trim(), clean].filter(Boolean).join('\n');
+  if (!draft.value) return;
+  draft.value.content = [draft.value.content.trim(), clean].filter(Boolean).join('\n\n');
+  editing.value = true;
+  viewMode.value = 'split';
+  persistRecordingDraft();
+}
+
+async function uploadAudioChunk(blob: Blob, name: string): Promise<string> {
+  const response = await apiFetch<{ url: string }>('/notes/media/audio', {
+    method: 'POST',
+    headers: {
+      'Content-Type': blob.type || 'audio/webm',
+      'X-Note-Filename': encodeURIComponent(name),
+    },
+    body: blob,
+  });
+  const error = responseError(response);
+  if (error) throw new Error(error);
+  const url = unwrap<{ url: string }>(response)?.url || '';
+  if (!url) throw new Error('录音片段上传失败');
+  return url;
+}
+
+function queueSegmentTranscription(blob: Blob): void {
+  const index = ++segmentIndex;
+  pendingSegmentCount += 1;
+  const run = segmentTranscriptionQueue.then(async () => {
+    const name = recordingFileName(new Date(), blob.type).replace(
+      /(\.[a-z0-9]+)$/i,
+      `-片段${index}$1`,
+    );
+    const audioUrl = await uploadAudioChunk(blob, name);
+    const response = await apiFetch<{
+      text: string;
+      modelFallback?: string;
+    }>('/notes/transcribe', {
+      method: 'POST',
+      body: JSON.stringify({
+        url: audioUrl,
+        language: 'zh',
+        deleteAfter: true,
+      }),
+    });
+    const error = responseError(response);
+    if (error) throw new Error(error);
+    const result = unwrap<{ text: string; modelFallback?: string }>(response);
+    if (result?.modelFallback) recordingError.value = result.modelFallback;
+    appendLiveTranscript(result?.text || '');
+  }).catch((error) => {
+    recordingError.value = `片段 ${index} 转写失败：${error instanceof Error ? error.message : String(error)}`;
+  }).finally(() => {
+    pendingSegmentCount = Math.max(0, pendingSegmentCount - 1);
+  });
+  segmentTranscriptionQueue = run;
+}
+
+function startSegmentRecorder(): void {
+  const stream = noteRecorderStream;
+  if (!stream || recordingState.value !== 'recording') return;
+  const mime = pickRecorderMime((candidate) => MediaRecorder.isTypeSupported(candidate));
+  const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  noteSegmentRecorder = recorder;
+  const chunks: BlobPart[] = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data?.size) chunks.push(event.data);
+  };
+  recorder.onstop = () => {
+    if (noteSegmentTimer) {
+      clearInterval(noteSegmentTimer);
+      noteSegmentTimer = null;
+    }
+    const type = recorder.mimeType || mime || 'audio/webm';
+    const blob = new Blob(chunks, { type });
+    if (blob.size) queueSegmentTranscription(blob);
+    if (noteSegmentRecorder === recorder) noteSegmentRecorder = null;
+    if (recordingState.value === 'recording') startSegmentRecorder();
+  };
+  recorder.onerror = () => {
+    recordingError.value = '实时转写录音中断，原音频仍在保存';
+  };
+  recorder.start();
+  noteSegmentTimer = setInterval(() => {
+    try {
+      if (recorder.state !== 'inactive') recorder.stop();
+    } catch { /* ignore */ }
+  }, TRANSCRIBE_SEGMENT_MS);
+}
+
+function stopCurrentSegment(): Promise<void> {
+  const recorder = noteSegmentRecorder;
+  if (!recorder || recorder.state === 'inactive') return Promise.resolve();
+  return new Promise((resolve) => {
+    const previousStop = recorder.onstop;
+    recorder.onstop = (event) => {
+      previousStop?.call(recorder, event);
+      resolve();
+    };
+    try { recorder.stop(); } catch { resolve(); }
+  });
+}
+
+function stopFullRecorder(): Promise<Blob | null> {
+  const recorder = noteFullRecorder;
+  noteFullRecorder = null;
+  if (!recorder || recorder.state === 'inactive') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    const previousStop = recorder.onstop;
+    recorder.onstop = (event) => {
+      previousStop?.call(recorder, event);
+      resolve(recordingBlob.value);
+    };
+    try { recorder.stop(); } catch { resolve(null); }
+  });
+}
+
+async function startNoteRecording(): Promise<void> {
+  cleanupNoteRecording();
+  recordingState.value = 'requesting';
+  const requestId = noteRecorderRequestId;
+  try {
+    const mediaDevices = navigator.mediaDevices;
+    if (!mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      throw new Error('当前环境不支持录音');
+    }
+    const stream = await mediaDevices.getUserMedia({ audio: true });
+    if (requestId !== noteRecorderRequestId || recordingState.value !== 'requesting') {
+      stream.getTracks().forEach((track) => {
+        try { track.stop(); } catch { /* ignore */ }
+      });
+      return;
+    }
+    noteRecorderStream = stream;
+    if (!(await ensureRecordingDraft())) {
+      stopNoteRecorderStream();
+      throw new Error('无法创建录音笔记');
+    }
+    const mime = pickRecorderMime((candidate) => MediaRecorder.isTypeSupported(candidate));
+    const recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+    noteFullRecorder = recorder;
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data?.size) chunks.push(event.data);
+    };
+    recorder.onstop = () => {
+      const type = recorder.mimeType || mime || 'audio/webm';
+      const blob = new Blob(chunks, { type });
+      if (blob.size) {
+        recordingBlob.value = blob;
+        recordingMime.value = type;
+        recordingPreviewUrl.value = URL.createObjectURL(blob);
+      }
+    };
+    recorder.onerror = () => {
+      recordingError.value = '录音中断，请检查麦克风设备后重试';
+    };
+    recorder.start(250);
+    noteRecorderStartedAt = Date.now();
+    recordingState.value = 'recording';
+    startSegmentRecorder();
+    noteRecorderTimer = setInterval(() => {
+      recordingMs.value = Date.now() - noteRecorderStartedAt;
+      if (recordingMs.value >= NOTE_RECORDING_MAX_MS) {
+        recordingError.value = '已达到 2 小时录音上限';
+        void stopNoteRecording();
+      }
+    }, 200);
+  } catch (error) {
+    stopNoteRecorderStream();
+    noteFullRecorder = null;
+    noteSegmentRecorder = null;
+    recordingState.value = 'error';
+    const err = error instanceof Error ? error : null;
+    recordingError.value = err?.name === 'NotAllowedError' || err?.name === 'SecurityError'
+      ? '麦克风权限被拒绝，请在系统设置中允许后重试'
+      : `无法打开麦克风：${err?.message || String(error)}`;
+  }
+}
+
+async function stopNoteRecording(): Promise<void> {
+  if (recordingState.value !== 'recording') return;
+  stopNoteRecorderClock();
+  recordingState.value = 'transcribing';
+  const segmentSettled = stopCurrentSegment();
+  const fullBlob = await stopFullRecorder();
+  if (fullBlob?.size) {
+    recordingBlob.value = fullBlob;
+    try {
+      const name = recordingFileName(new Date(), recordingMime.value || fullBlob.type);
+      recordingFinalAudioUrl.value = await uploadAudioChunk(fullBlob, name);
+    } catch (error) {
+      recordingError.value = `原音频保存失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  await segmentSettled;
+  await segmentTranscriptionQueue;
+  await liveDraftSaveQueue;
+  stopNoteRecorderStream();
+  recordingState.value = recordingBlob.value?.size ? 'review' : 'error';
+  if (!recordingBlob.value?.size && !recordingError.value) {
+    recordingError.value = '没有录到声音，请检查麦克风输入后重试';
+  }
+}
+
+async function saveRecordingToNote(): Promise<void> {
+  if (recordingState.value === 'saving') return;
+  recordingState.value = 'saving';
+  recordingError.value = '';
+  try {
+    if (!draft.value) throw new Error('录音笔记尚未创建');
+    await segmentTranscriptionQueue;
+    await liveDraftSaveQueue;
+    if (recordingFinalAudioUrl.value) {
+      const duration = formatRecTime(recordingMs.value);
+      const fragment = `{{audio ${recordingFinalAudioUrl.value} 会议录音 ${duration}}}`;
+      draft.value.content = [draft.value.content.trim(), fragment].filter(Boolean).join('\n\n');
+    }
+    await saveDraft();
+    if (isMobileShell.value && draft.value) {
+      mobileFilter.value = 'all';
+      await loadNotes();
+      const savedNote = notes.value.find((note) => note.id === draft.value?.id) || draft.value;
+      openMobileNote(savedNote);
+    }
+    recordingState.value = 'idle';
+    cleanupNoteRecording();
+  } catch (error) {
+    recordingState.value = 'review';
+    recordingError.value = error instanceof Error ? error.message : String(error);
+  }
+}
+
+async function setupTranscriptionEngine(): Promise<void> {
+  if (transcriptionSetupRunning.value) return;
+  transcriptionSetupRunning.value = true;
+  recordingError.value = '';
+  try {
+    const response = await api.post<{ ready: boolean }>('/notes/transcribe/setup', {
+      model: 'small',
+    });
+    const error = responseError(response);
+    if (error) throw new Error(error);
+    recordingError.value = '语音转写引擎已就绪，下次录音会边录边写';
+  } catch (error) {
+    recordingError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    transcriptionSetupRunning.value = false;
+  }
+}
 
 function insertAtCursor(text: string): void {
   const el = editorRef.value;
@@ -591,6 +1025,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (mobileSearchTimer) window.clearTimeout(mobileSearchTimer);
   window.removeEventListener('keydown', onGlobalKeydown);
+  cleanupNoteRecording();
+  document.documentElement.classList.remove('yz-notes-immersive');
   offOpen?.();
   stopColumnResize?.();
   stopSplitResize?.();
@@ -621,50 +1057,122 @@ const isGuest = computed(() => !auth.isLoggedIn);
     @manage-directories="directorySheetOpen = true"
     @analytics="analyticsOpen = true"
     @toggle-task="toggleTaskFromList"
+    @record="startNoteRecording"
   />
 
-  <div v-else class="notes-page" :style="gridStyle">
+  <div v-else class="notes-page" :class="{ 'is-immersive': immersive }" :style="gridStyle">
     <!-- 左：窄导航（搜索 / 视图 / 分类 / 列表一体） -->
     <aside class="np-side np-card">
+      <header class="np-side-head">
+        <span class="np-brand-mark" aria-hidden="true"><NotebookPen :size="18" /></span>
+        <div class="np-brand-copy">
+          <h1>笔记</h1>
+          <p>{{ loading ? '正在同步' : `${notes.length} 条记录` }}</p>
+        </div>
+        <button class="np-primary np-new-note" type="button" @click="createNew('note')">
+          <Plus :size="15" /><span>记录</span>
+        </button>
+      </header>
+
+      <div class="np-search-box">
+        <Search :size="15" aria-hidden="true" />
+        <input
+          v-model="q"
+          class="np-search"
+          aria-label="搜索标题与内容"
+          placeholder="搜索标题与内容"
+          @keyup.enter="loadNotes"
+          @input="loadNotes"
+        />
+        <button v-if="q" type="button" aria-label="清空搜索" @click="q = ''; loadNotes()">
+          <X :size="13" />
+        </button>
+      </div>
+
+      <nav class="np-quick-nav" aria-label="笔记视图">
+        <button type="button" :class="{ active: leftSel === '__all__' }" @click="selectLeft('__all__')">
+          <FileText :size="15" /><span>全部</span>
+        </button>
+        <button type="button" :class="{ active: leftSel === '__starred__' }" @click="selectLeft('__starred__')">
+          <Star :size="15" /><span>收藏</span>
+        </button>
+        <button type="button" :class="{ active: leftSel === '__plan__' }" @click="selectLeft('__plan__')">
+          <CalendarDays :size="15" /><span>计划</span>
+        </button>
+      </nav>
+
+      <div class="np-side-actions" aria-label="笔记工具">
+        <button class="np-side-tool" type="button" title="模板" @click="templateStudioOpen = true">
+          <LayoutTemplate :size="14" /><span>模板</span>
+        </button>
+        <button class="np-side-tool" type="button" title="目录" @click="directorySheetOpen = true">
+          <FolderTree :size="14" /><span>目录</span>
+        </button>
+        <button class="np-side-tool" type="button" title="统计" @click="analyticsOpen = true">
+          <BarChart3 :size="14" /><span>统计</span>
+        </button>
+        <button class="np-side-tool" type="button" title="录音笔记" :disabled="recordingState !== 'idle'" @click="startNoteRecording">
+          <Mic :size="14" /><span>录音</span>
+        </button>
+        <select v-model="sort" class="np-sort" aria-label="笔记排序" @change="loadNotes">
+          <option value="updated">最近更新</option>
+          <option value="created">创建时间</option>
+          <option value="plan">计划时间</option>
+        </select>
+      </div>
+
+      <section class="np-nav-section" aria-labelledby="np-category-label">
+        <header>
+          <span id="np-category-label">分类</span>
+          <button type="button" aria-label="新建分类" title="新建分类" @click="creatingCategory = true">
+            <Plus :size="13" />
+          </button>
+        </header>
+        <div class="np-category-list">
+          <div
+            class="np-cat-item"
+            :class="{ active: leftSel === '__none__' }"
+            role="button"
+            tabindex="0"
+            @click="selectLeft('__none__')"
+            @keydown.enter="selectLeft('__none__')"
+            @keydown.space.prevent="selectLeft('__none__')"
+          >
+            <span class="np-cat-name">未分类</span>
+          </div>
+          <div
+            v-for="c in realCategories"
+            :key="c.id"
+            class="np-cat-item"
+            :class="{ active: leftSel === c.id }"
+            :style="{ paddingLeft: `${10 + c.depth * 14}px` }"
+            role="button"
+            tabindex="0"
+            @click="selectLeft(c.id)"
+            @keydown.enter="selectLeft(c.id)"
+            @keydown.space.prevent="selectLeft(c.id)"
+          >
+            <span class="np-cat-name">{{ c.name }}</span>
+            <span class="np-count">{{ c.count }}</span>
+            <span class="np-cat-ops" @click.stop>
+              <button class="np-ghost-btn" title="重命名" aria-label="重命名分类" @click="renameCategory(c)"><Pencil :size="11" /></button>
+              <button class="np-ghost-btn" title="删除" aria-label="删除分类" @click="removeCategory(c)"><Trash2 :size="11" /></button>
+            </span>
+          </div>
+          <div v-if="creatingCategory" class="np-cat-create">
+            <input v-model="newCategoryName" placeholder="分类名" @keyup.enter="createCategory" @blur="createCategory" />
+          </div>
+          <button v-else class="np-add-cat" type="button" @click="creatingCategory = true">
+            <Plus :size="13" />新分类
+          </button>
+        </div>
+      </section>
+
       <div class="np-side-top">
-        <input v-model="q" class="np-search" placeholder="搜索标题与内容" @keyup.enter="loadNotes" @input="loadNotes" />
-        <div class="np-side-actions">
-          <button class="np-mini" @click="openQuickCreate()">+ 记录</button>
-          <button class="np-mini" @click="templateStudioOpen = true">模板</button>
-          <button class="np-mini" @click="directorySheetOpen = true">目录</button>
-          <button class="np-mini" @click="analyticsOpen = true">统计</button>
-          <select v-model="sort" class="np-sort" @change="loadNotes">
-            <option value="updated">更新</option>
-            <option value="created">创建</option>
-            <option value="plan">计划</option>
-          </select>
+        <div class="np-list-heading">
+          <span>笔记列表</span>
+          <small>{{ notes.length }} 条</small>
         </div>
-        <div class="np-view-item" :class="{ active: leftSel === '__all__' }" @click="selectLeft('__all__')">全部</div>
-        <div class="np-view-item" :class="{ active: leftSel === '__starred__' }" @click="selectLeft('__starred__')">★ 收藏</div>
-        <div class="np-view-item" :class="{ active: leftSel === '__plan__' }" @click="selectLeft('__plan__')">☑ 计划</div>
-        <div class="np-side-label">分类</div>
-        <div class="np-cat-item" :class="{ active: leftSel === '__none__' }" @click="selectLeft('__none__')">
-          <span class="np-cat-name">未分类</span>
-        </div>
-        <div
-          v-for="c in realCategories"
-          :key="c.id"
-          class="np-cat-item"
-          :class="{ active: leftSel === c.id }"
-          :style="{ paddingLeft: `${10 + c.depth * 14}px` }"
-          @click="selectLeft(c.id)"
-        >
-          <span class="np-cat-name">{{ c.name }}</span>
-          <span class="np-count">{{ c.count }}</span>
-          <span class="np-cat-ops" @click.stop>
-            <button class="np-ghost-btn" title="重命名" @click="renameCategory(c)">✎</button>
-            <button class="np-ghost-btn" title="删除" @click="removeCategory(c)">×</button>
-          </span>
-        </div>
-        <div v-if="creatingCategory" class="np-cat-create">
-          <input v-model="newCategoryName" placeholder="分类名" @keyup.enter="createCategory" @blur="createCategory" />
-        </div>
-        <button v-else class="np-mini np-add-cat" @click="creatingCategory = true">+ 新分类</button>
       </div>
       <div v-if="dueItems.length" class="np-due-bar">
         <span class="np-due-dot"></span>{{ dueItems.length }} 条到期提醒
@@ -673,10 +1181,22 @@ const isGuest = computed(() => !auth.isLoggedIn);
       <div class="np-list">
         <div v-if="loading" class="np-empty">加载中…</div>
         <div v-else-if="!notes.length" class="np-empty">暂无笔记</div>
-        <div v-for="n in notes" :key="n.id" class="np-row" :class="rowClass(n)" @click="selectNote(n)">
+        <div
+          v-for="n in notes"
+          :key="n.id"
+          class="np-row"
+          :class="rowClass(n)"
+          role="button"
+          tabindex="0"
+          @click="selectNote(n)"
+          @keydown.enter="selectNote(n)"
+          @keydown.space.prevent="selectNote(n)"
+        >
           <div class="np-row-main">
             <div class="np-row-title">
-              <button class="np-star" :class="{ on: n.starred }" title="收藏" @click.stop="toggleStar(n)">{{ n.starred ? '★' : '☆' }}</button>
+              <button class="np-star" :class="{ on: n.starred }" title="收藏" aria-label="切换收藏" @click.stop="toggleStar(n)">
+                <Star :size="14" :fill="n.starred ? 'currentColor' : 'none'" />
+              </button>
               <span class="np-row-title-text">{{ n.title }}</span>
             </div>
             <div class="np-row-sub">
@@ -696,70 +1216,204 @@ const isGuest = computed(() => !auth.isLoggedIn);
     <div class="np-col-resizer" aria-label="拖动调整导航栏宽度" @pointerdown="startColumnResize($event)"></div>
 
     <!-- 右：当前笔记 · 记录与查看主区（满高；沉浸态整屏只留当前笔记） -->
-    <section class="np-main np-card" :class="{ immersive }">
-      <template v-if="draft">
-        <div class="np-main-head">
-          <input v-if="viewMode !== 'view'" v-model="draft.title" class="np-title-input" placeholder="标题" />
-          <h1 v-else class="np-title-view">{{ draft.title }}</h1>
-          <div class="np-detail-ops">
-            <div class="np-mode-switch">
-              <button class="np-mode-btn" :class="{ on: viewMode === 'edit' }" @click="setViewMode('edit')">编辑</button>
-              <button class="np-mode-btn" :class="{ on: viewMode === 'split' }" @click="setViewMode('split')">双栏</button>
-              <button class="np-mode-btn" :class="{ on: viewMode === 'view' }" @click="setViewMode('view')">查看</button>
-            </div>
-            <template v-if="viewMode !== 'view'">
-              <button class="np-primary" :disabled="saving" @click="saveDraft">{{ saving ? '保存中…' : '保存' }}</button>
-              <button class="np-mini" @click="cancelEdit">取消</button>
-            </template>
-            <template v-else>
-              <button class="np-mini" :class="{ on: draft.pinned }" @click="togglePinDraft">{{ draft.pinned ? '已置顶' : '置顶' }}</button>
-              <button class="np-mini np-danger" @click="removeDraft">删除</button>
-            </template>
-            <button v-if="immersive" class="np-mini" @click="toggleImmersive">退出沉浸</button>
-            <button v-else class="np-mini" @click="toggleImmersive">沉浸</button>
+    <section class="np-main np-card" :class="{ immersive }" aria-label="当前笔记工作区">
+      <header class="np-main-head">
+        <div class="np-workspace-title">
+          <span class="np-workspace-icon" aria-hidden="true"><FileText :size="16" /></span>
+          <div>
+            <span>{{ draft?.kind === 'plan' ? '计划' : '笔记工作区' }}</span>
+            <strong>{{ draft?.categoryName || '未分类' }}</strong>
           </div>
+          <span v-if="draft" class="np-save-state" :class="{ editing }">{{ editing ? '编辑中' : '已保存' }}</span>
         </div>
-        <div class="np-main-meta">
-          <span class="np-meta-label">分类</span>
-          <input
-            v-model="categoryInput"
-            class="np-cat-input"
-            list="np-category-options"
-            placeholder="未分类（输入即建）"
-            :disabled="!editing"
-          />
-          <datalist id="np-category-options">
-            <option v-for="c in realCategories" :key="c.id" :value="c.name"></option>
-          </datalist>
-          <template v-if="draft.kind === 'plan'">
-            <span class="np-meta-label">计划时间</span>
-            <input v-model="planInput" type="datetime-local" class="np-cat-input" :disabled="!editing" />
-            <label class="np-remind"><input v-model="remindOn" type="checkbox" :disabled="!editing" /> 到点提醒</label>
+        <div v-if="draft" class="np-detail-ops">
+          <div class="np-mode-switch" role="group" aria-label="笔记显示模式">
+            <button class="np-mode-btn" :class="{ on: viewMode === 'edit' }" @click="setViewMode('edit')">
+              <Pencil :size="13" /><span>编辑</span>
+            </button>
+            <button class="np-mode-btn" :class="{ on: viewMode === 'split' }" @click="setViewMode('split')">
+              <Columns2 :size="13" /><span>双栏</span>
+            </button>
+            <button class="np-mode-btn" :class="{ on: viewMode === 'view' }" @click="setViewMode('view')">
+              <Eye :size="13" /><span>查看</span>
+            </button>
+          </div>
+          <template v-if="viewMode !== 'view'">
+            <button class="np-primary np-save-button" :disabled="saving" @click="saveDraft">
+              <Check :size="14" />{{ saving ? '保存中…' : '保存' }}
+            </button>
+            <button class="np-mini" @click="cancelEdit"><X :size="14" />取消</button>
           </template>
-          <span v-if="draft.source && draft.source !== 'manual'" class="np-chip np-chip-src">来自 {{ draft.source.startsWith('learning') ? '学习' : draft.source === 'chat' ? '对话' : draft.source }}</span>
-          <button v-if="editing" class="np-mini" :disabled="uploadingImg" @click="fileInputRef?.click()">{{ uploadingImg ? '上传中…' : '插入图片' }}</button>
-          <input ref="fileInputRef" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="np-img-input" @change="onPickImage" />
+          <template v-else>
+            <button class="np-mini" :class="{ on: draft.pinned }" @click="togglePinDraft">
+              <Pin :size="14" />{{ draft.pinned ? '已置顶' : '置顶' }}
+            </button>
+            <button class="np-mini np-danger" @click="removeDraft"><Trash2 :size="14" />删除</button>
+          </template>
+          <button class="np-mini np-record-btn" type="button" :disabled="recordingState !== 'idle'" @click="startNoteRecording">
+            <Mic :size="14" />录音
+          </button>
+          <button class="np-mini np-focus-btn" @click="toggleImmersive">
+            <Minimize2 v-if="immersive" :size="14" />
+            <Maximize2 v-else :size="14" />
+            {{ immersive ? '退出沉浸' : '沉浸' }}
+          </button>
         </div>
-        <div
-          ref="mainBodyRef"
-          class="np-main-body"
-          :class="'mode-' + viewMode"
-          :style="viewMode === 'split' ? { gridTemplateColumns: `minmax(0, ${splitRatio}fr) 8px minmax(0, ${100 - splitRatio}fr)` } : undefined"
-        >
-          <textarea v-if="viewMode !== 'view'" ref="editorRef" v-model="draft.content" class="np-editor" :placeholder="viewMode === 'split' ? 'Markdown…（左侧编辑，右侧实时预览）' : 'Markdown…'" @paste="onEditorPaste" @drop="onEditorDrop" @dragover.prevent></textarea>
-          <div v-if="viewMode === 'split'" class="np-split-resizer" aria-label="拖动调整编辑/预览宽度" @pointerdown="startSplitResize($event)"></div>
-          <MarkdownPreview v-if="viewMode !== 'edit'" :content="draft.content" class="np-editor-preview" />
+      </header>
+
+      <template v-if="draft">
+        <div class="np-doc-stage">
+          <article class="np-doc-paper" :class="`view-mode-${viewMode}`">
+            <header class="np-doc-titlebar">
+              <div class="np-title-row">
+                <input
+                  v-if="viewMode !== 'view'"
+                  v-model="draft.title"
+                  class="np-title-input"
+                  aria-label="笔记标题"
+                  placeholder="无标题笔记"
+                />
+                <h1 v-else class="np-title-view">{{ draft.title || '无标题笔记' }}</h1>
+              </div>
+              <div class="np-doc-byline">
+                <span><Clock3 :size="12" />更新于 {{ noteTimeLabel(draft.updatedAt) }}</span>
+                <span>{{ draft.content.length }} 字</span>
+              </div>
+            </header>
+
+            <div class="np-main-meta">
+              <span class="np-meta-label">分类</span>
+              <input
+                v-model="categoryInput"
+                class="np-cat-input"
+                list="np-category-options"
+                aria-label="笔记分类"
+                placeholder="未分类（输入即建）"
+                :disabled="!editing"
+              />
+              <datalist id="np-category-options">
+                <option v-for="c in realCategories" :key="c.id" :value="c.name"></option>
+              </datalist>
+              <template v-if="draft.kind === 'plan'">
+                <span class="np-meta-label">计划时间</span>
+                <input v-model="planInput" type="datetime-local" class="np-cat-input" aria-label="计划时间" :disabled="!editing" />
+                <label class="np-remind"><input v-model="remindOn" type="checkbox" :disabled="!editing" /> 到点提醒</label>
+              </template>
+              <span v-if="draft.source && draft.source !== 'manual'" class="np-chip np-chip-src">
+                来自 {{ draft.source.startsWith('learning') ? '学习' : draft.source === 'chat' ? '对话' : draft.source }}
+              </span>
+              <button v-if="editing" class="np-mini np-image-btn" :disabled="uploadingImg" @click="fileInputRef?.click()">
+                <ImagePlus :size="14" />{{ uploadingImg ? '上传中…' : '插入图片' }}
+              </button>
+              <input ref="fileInputRef" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="np-img-input" @change="onPickImage" />
+            </div>
+
+            <div
+              ref="mainBodyRef"
+              class="np-main-body"
+              :class="'mode-' + viewMode"
+              :style="viewMode === 'split' ? { gridTemplateColumns: `minmax(0, ${splitRatio}fr) 8px minmax(0, ${100 - splitRatio}fr)` } : undefined"
+            >
+              <div v-if="viewMode !== 'view'" class="np-editor-pane">
+                <div v-if="viewMode === 'split'" class="np-pane-head">
+                  <span>Markdown</span>
+                  <small>支持粘贴图片</small>
+                </div>
+                <textarea
+                  ref="editorRef"
+                  v-model="draft.content"
+                  class="np-editor"
+                  :placeholder="viewMode === 'split' ? '在这里写下想法，右侧会实时预览…' : '开始写笔记…'"
+                  @paste="onEditorPaste"
+                  @drop="onEditorDrop"
+                  @dragover.prevent
+                ></textarea>
+              </div>
+              <div v-if="viewMode === 'split'" class="np-split-resizer" role="separator" aria-label="拖动调整编辑和预览宽度" @pointerdown="startSplitResize($event)"></div>
+              <div v-if="viewMode !== 'edit'" class="np-preview-pane">
+                <div v-if="viewMode === 'split'" class="np-pane-head">
+                  <span>预览</span>
+                  <small>实时渲染</small>
+                </div>
+                <MarkdownPreview :content="draft.content" class="np-editor-preview" />
+              </div>
+            </div>
+          </article>
         </div>
       </template>
       <div v-else class="np-empty-main">
-        <p>选择左侧一条笔记，或</p>
+        <span class="np-empty-icon" aria-hidden="true"><NotebookPen :size="25" /></span>
+        <h2>打开一条笔记</h2>
+        <p>或者从空白笔记开始记录。</p>
         <div class="np-empty-actions">
-          <button class="np-primary" @click="createNew('note')">+ 记笔记</button>
-          <button class="np-mini" @click="createNew('plan')">+ 建计划</button>
+          <button class="np-primary" @click="createNew('note')"><Plus :size="15" />记笔记</button>
+          <button class="np-mini" :disabled="recordingState !== 'idle'" @click="startNoteRecording"><Mic :size="15" />录音速记</button>
+          <button class="np-mini" @click="createNew('plan')"><CalendarDays :size="15" />建计划</button>
         </div>
       </div>
     </section>
   </div>
+
+  <Transition name="nr">
+    <section
+      v-if="recordingState !== 'idle'"
+      class="note-recorder"
+      role="status"
+      aria-live="polite"
+      aria-label="笔记录音"
+    >
+      <span class="nr-signal" :class="{ live: recordingState === 'recording' }">
+        <Mic v-if="recordingState !== 'saving'" :size="18" />
+        <LoaderCircle v-else :size="18" class="nr-spin" />
+      </span>
+      <div class="nr-copy">
+        <strong>
+          {{ recordingState === 'requesting' ? '正在打开麦克风'
+            : recordingState === 'recording' ? '录音中'
+              : recordingState === 'transcribing' ? '正在转写最后片段'
+                : recordingState === 'saving' ? '正在保存录音'
+                  : recordingState === 'error' ? '录音未完成'
+                    : '试听录音' }}
+        </strong>
+        <small>{{ recordingError || (recordingState === 'review' ? '确认后保存到当前笔记'
+          : recordingState === 'transcribing' ? `${pendingSegmentCount} 个片段排队转写`
+            : `${formatRecTime(recordingMs)} · 边录边写` ) }}</small>
+      </div>
+      <p v-if="liveTranscript" class="nr-live">{{ liveTranscript }}</p>
+      <audio v-if="recordingState === 'review'" class="nr-preview" :src="recordingPreviewUrl" controls preload="metadata"></audio>
+      <div class="nr-actions">
+        <template v-if="recordingState === 'recording'">
+          <button type="button" class="nr-stop" @click="stopNoteRecording"><Square :size="13" />停止</button>
+        </template>
+        <template v-else-if="recordingState === 'review'">
+          <button type="button" class="nr-ghost" @click="startNoteRecording"><RotateCcw :size="14" />重录</button>
+          <button v-if="needsTranscriptionSetup" type="button" class="nr-ghost" :disabled="transcriptionSetupRunning" @click="setupTranscriptionEngine">
+            <LoaderCircle v-if="transcriptionSetupRunning" :size="14" class="nr-spin" />
+            <Mic v-else :size="14" />
+            {{ transcriptionSetupRunning ? '正在准备' : '准备转写引擎' }}
+          </button>
+          <button type="button" class="nr-save" @click="saveRecordingToNote"><Check :size="14" />保存到笔记</button>
+        </template>
+        <template v-else-if="recordingState === 'error'">
+          <button v-if="needsTranscriptionSetup" type="button" class="nr-ghost" :disabled="transcriptionSetupRunning" @click="setupTranscriptionEngine">
+            <LoaderCircle v-if="transcriptionSetupRunning" :size="14" class="nr-spin" />
+            <Mic v-else :size="14" />
+            {{ transcriptionSetupRunning ? '正在准备' : '准备转写引擎' }}
+          </button>
+          <button type="button" class="nr-ghost" @click="startNoteRecording"><RotateCcw :size="14" />重试</button>
+        </template>
+        <button
+          v-if="recordingState !== 'saving' && recordingState !== 'transcribing'"
+          type="button"
+          class="nr-close"
+          aria-label="关闭录音"
+          @click="cancelNoteRecording"
+        >
+          <X :size="16" />
+        </button>
+      </div>
+    </section>
+  </Transition>
 
   <Transition name="nmd">
     <div v-if="isMobileShell && mobileDetailOpen && mobileDetailNote" class="nmd-mask" @click.self="closeMobileNote">
@@ -888,220 +1542,1279 @@ const isGuest = computed(() => !auth.isLoggedIn);
 .np-img-input { display: none; }
 
 .notes-page {
+  --np-accent: var(--el-color-primary, #2f7a5c);
+  --np-paper: var(--skin-surface-raised, var(--color-surface, #fff));
+  --np-panel: color-mix(in srgb, var(--skin-surface-raised, var(--color-surface, #fff)) 82%, transparent);
+  --np-panel-strong: color-mix(in srgb, var(--skin-surface-raised, var(--color-surface, #fff)) 94%, transparent);
+  --np-canvas: color-mix(in srgb, var(--skin-surface-sunken, var(--color-bg, #eef1ef)) 92%, var(--np-accent) 2%);
+  --np-ink: var(--color-text, #17211e);
+  --np-muted: var(--color-text-secondary, #69746f);
+  --np-faint: var(--color-text-tertiary, #8b9590);
+  --np-line: color-mix(in srgb, var(--color-border, #d9dfdc) 84%, var(--np-accent) 4%);
+  --np-hover: color-mix(in srgb, var(--np-accent) 8%, var(--np-paper));
+  --np-selected: color-mix(in srgb, var(--np-accent) 11%, var(--np-paper));
   display: grid;
-  /* 左=窄导航（可拖 260-560） / 右=记录与查看主区（minmax(0,1fr) 吃满剩余全部） */
   grid-template-columns: var(--np-side-w, 300px) 8px minmax(0, 1fr);
   gap: 0;
   height: 100%;
   min-height: 0;
-  padding: 10px;
+  padding: 12px;
+  overflow: hidden;
+  background: var(--np-canvas);
+  color: var(--np-ink);
 }
+
+.notes-page button,
+.notes-page input,
+.notes-page select,
+.notes-page textarea {
+  font: inherit;
+}
+
+.notes-page button:focus-visible,
+.notes-page input:focus-visible,
+.notes-page select:focus-visible,
+.notes-page textarea:focus-visible,
+.np-row:focus-visible {
+  outline: 2px solid var(--np-accent);
+  outline-offset: 2px;
+}
+
 .np-card {
-  border: 1px solid var(--color-border, #e5e7eb);
-  border-radius: 10px;
-  background: var(--color-surface, #fff);
-  min-height: 0;
   display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--np-line);
+  border-radius: 8px;
+  background: var(--np-panel);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--np-ink) 8%, transparent);
+  backdrop-filter: blur(18px);
+}
+
+.np-col-resizer {
+  position: relative;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.np-col-resizer::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: transparent;
+  transition: background 150ms ease;
+}
+
+.np-col-resizer:hover::after,
+.np-col-resizer:active::after {
+  background: var(--np-accent);
+}
+
+.np-side {
+  overflow: hidden;
+  background: var(--np-panel-strong);
+}
+
+.np-side-head {
+  display: grid;
+  min-height: 64px;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  border-bottom: 1px solid var(--np-line);
+}
+
+.np-brand-mark {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--np-accent) 24%, var(--np-line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--np-accent) 10%, var(--np-paper));
+  color: var(--np-accent);
+}
+
+.np-brand-copy {
+  min-width: 0;
+}
+
+.np-brand-copy h1 {
+  margin: 0;
+  font-size: 17px;
+  line-height: 1.25;
+}
+
+.np-brand-copy p {
+  margin: 2px 0 0;
+  color: var(--np-faint);
+  font-size: 10px;
+}
+
+.np-primary,
+.np-mini,
+.np-side-tool,
+.np-mode-btn,
+.np-new-note {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.np-primary {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--np-accent);
+  border-radius: 7px;
+  background: var(--np-accent);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.np-primary:hover {
+  filter: brightness(1.04);
+}
+
+.np-primary:disabled {
+  cursor: default;
+  opacity: .6;
+}
+
+.np-mini {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--np-line);
+  border-radius: 7px;
+  background: var(--np-paper);
+  color: var(--np-muted);
+  font-size: 12px;
+}
+
+.np-mini:hover {
+  border-color: color-mix(in srgb, var(--np-accent) 34%, var(--np-line));
+  background: var(--np-hover);
+  color: var(--np-ink);
+}
+
+.np-mini.on {
+  border-color: color-mix(in srgb, var(--np-accent) 44%, var(--np-line));
+  background: var(--np-selected);
+  color: var(--np-accent);
+}
+
+.np-new-note {
+  min-width: 72px;
+  padding-inline: 10px;
+}
+
+.np-search-box {
+  display: grid;
+  min-height: 38px;
+  grid-template-columns: 18px minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 12px 8px;
+  padding: 0 9px;
+  border: 1px solid var(--np-line);
+  border-radius: 7px;
+  background: var(--np-paper);
+  color: var(--np-faint);
+}
+
+.np-search-box:focus-within {
+  border-color: color-mix(in srgb, var(--np-accent) 58%, var(--np-line));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--np-accent) 12%, transparent);
+}
+
+.np-search {
+  min-width: 0;
+  height: 36px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--np-ink);
+  font-size: 12px;
+}
+
+.np-search::placeholder {
+  color: var(--np-faint);
+}
+
+.np-search-box > button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--np-faint);
+  cursor: pointer;
+}
+
+.np-search-box > button:hover {
+  background: var(--np-hover);
+  color: var(--np-ink);
+}
+
+.np-quick-nav {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 0 12px 8px;
+}
+
+.np-quick-nav button {
+  display: flex;
+  min-width: 0;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--np-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.np-quick-nav button:hover {
+  background: var(--np-hover);
+  color: var(--np-ink);
+}
+
+.np-quick-nav button.active {
+  border-color: color-mix(in srgb, var(--np-accent) 20%, var(--np-line));
+  background: var(--np-selected);
+  color: var(--np-accent);
+  font-weight: 650;
+}
+
+.np-side-actions {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding: 0 12px 10px;
+  border-bottom: 1px solid var(--np-line);
+}
+
+.np-side-tool {
+  min-width: 0;
+  min-height: 30px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--np-muted);
+  font-size: 10px;
+}
+
+.np-side-tool:hover {
+  background: var(--np-hover);
+  color: var(--np-ink);
+}
+
+.np-sort {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--np-line);
+  border-radius: 6px;
+  background: var(--np-paper);
+  color: var(--np-muted);
+  font-size: 11px;
+}
+
+.np-nav-section {
+  flex: 0 1 auto;
+  min-height: 0;
+  padding: 9px 12px 8px;
+  border-bottom: 1px solid var(--np-line);
+}
+
+.np-nav-section > header {
+  display: flex;
+  min-height: 24px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 4px 8px;
+  color: var(--np-faint);
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.np-nav-section > header button {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--np-muted);
+  cursor: pointer;
+}
+
+.np-nav-section > header button:hover {
+  background: var(--np-hover);
+  color: var(--np-accent);
+}
+
+.np-category-list {
+  max-height: min(168px, 24vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.np-cat-item {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--np-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.np-cat-item:hover {
+  background: var(--np-hover);
+  color: var(--np-ink);
+}
+
+.np-cat-item.active {
+  background: var(--np-selected);
+  color: var(--np-accent);
+  font-weight: 650;
+}
+
+.np-cat-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-count {
+  color: var(--np-faint);
+  font-size: 9px;
+}
+
+.np-cat-ops {
+  display: none;
+  gap: 1px;
+}
+
+.np-cat-item:hover .np-cat-ops,
+.np-cat-item:focus-within .np-cat-ops {
+  display: inline-flex;
+}
+
+.np-ghost-btn {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--np-faint);
+  cursor: pointer;
+}
+
+.np-ghost-btn:hover {
+  background: var(--np-paper);
+  color: var(--np-accent);
+}
+
+.np-cat-create input {
+  width: 100%;
+  height: 30px;
+  margin-top: 3px;
+  padding: 0 8px;
+  border: 1px solid var(--np-accent);
+  border-radius: 6px;
+  background: var(--np-paper);
+  color: var(--np-ink);
+  outline: none;
+  font-size: 11px;
+}
+
+.np-add-cat {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--np-faint);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.np-add-cat:hover {
+  background: var(--np-hover);
+  color: var(--np-accent);
+}
+
+.np-side-top {
+  flex: none;
+  padding: 0 12px;
+}
+
+.np-list-heading {
+  display: flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--np-ink);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.np-list-heading small {
+  color: var(--np-faint);
+  font-size: 9px;
+  font-weight: 500;
+}
+
+.np-due-bar {
+  display: flex;
+  min-height: 34px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  border-top: 1px solid color-mix(in srgb, #dc2626 24%, var(--np-line));
+  border-bottom: 1px solid color-mix(in srgb, #dc2626 24%, var(--np-line));
+  background: color-mix(in srgb, #fef2f2 80%, var(--np-paper));
+  color: #a61b1b;
+  font-size: 10px;
+}
+
+.np-due-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #dc2626;
+}
+
+.np-due-bar .np-mini {
+  min-height: 24px;
+  margin-left: auto;
+  padding-inline: 7px;
+  border-color: color-mix(in srgb, #dc2626 24%, var(--np-line));
+  background: transparent;
+  color: #a61b1b;
+  font-size: 9px;
+}
+
+.np-list {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.np-empty {
+  padding: 36px 16px;
+  color: var(--np-faint);
+  font-size: 11px;
+  text-align: center;
+}
+
+.np-row {
+  position: relative;
+  padding: 10px 12px 11px;
+  border-top: 1px solid color-mix(in srgb, var(--np-line) 72%, transparent);
+  color: var(--np-ink);
+  cursor: pointer;
+}
+
+.np-row:hover {
+  background: var(--np-hover);
+}
+
+.np-row.is-pinned {
+  background: color-mix(in srgb, var(--np-accent) 3%, transparent);
+}
+
+.np-row.is-active {
+  background: var(--np-selected);
+}
+
+.np-row.is-active::before,
+.np-row.is-due::before {
+  content: "";
+  position: absolute;
+  top: 9px;
+  bottom: 9px;
+  left: 0;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--np-accent);
+}
+
+.np-row.is-due:not(.is-active)::before {
+  background: #dc2626;
+}
+
+.np-row-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.np-row-title-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-row-sub {
+  margin: 4px 1px 0 21px;
+  color: var(--np-faint);
+  font-size: 10px;
+}
+
+.np-row-summary {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-row-chips {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 0 0 21px;
+  flex-wrap: wrap;
+}
+
+.np-row-time {
+  margin-left: auto;
+  color: var(--np-faint);
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+.np-star {
+  display: grid;
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--np-faint);
+  cursor: pointer;
+}
+
+.np-star.on {
+  color: #d9901a;
+}
+
+.np-chip {
+  max-width: 118px;
+  flex-shrink: 0;
+  overflow: hidden;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--np-faint) 10%, transparent);
+  color: var(--np-muted);
+  font-size: 9px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-chip-plan {
+  background: color-mix(in srgb, #2563eb 9%, transparent);
+  color: #2456b8;
+}
+
+.np-chip-src {
+  background: color-mix(in srgb, #15803d 9%, transparent);
+  color: #157243;
+}
+
+.np-chip-overdue {
+  background: color-mix(in srgb, #dc2626 10%, transparent);
+  color: #b42318;
+}
+
+.np-chip-today {
+  background: color-mix(in srgb, #ea580c 10%, transparent);
+  color: #b54708;
+}
+
+.np-chip-future {
+  background: color-mix(in srgb, var(--np-faint) 10%, transparent);
+  color: var(--np-muted);
+}
+
+.np-main {
+  overflow: hidden;
+  background: var(--np-panel-strong);
+}
+
+.np-main-head {
+  display: flex;
+  min-height: 62px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--np-line);
+  background: var(--np-panel-strong);
+}
+
+.np-workspace-title {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 9px;
+}
+
+.np-workspace-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--np-accent) 20%, var(--np-line));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--np-accent) 8%, var(--np-paper));
+  color: var(--np-accent);
+}
+
+.np-workspace-title > div {
+  min-width: 0;
+}
+
+.np-workspace-title > div > span,
+.np-workspace-title > div > strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.np-workspace-title > div > span {
+  color: var(--np-faint);
+  font-size: 9px;
+}
+
+.np-workspace-title > div > strong {
+  margin-top: 1px;
+  font-size: 12px;
+}
+
+.np-save-state {
+  flex: none;
+  padding: 3px 7px;
+  border-radius: 4px;
+  background: color-mix(in srgb, #15803d 9%, transparent);
+  color: #157243;
+  font-size: 9px;
+}
+
+.np-save-state.editing {
+  background: color-mix(in srgb, #d9901a 12%, transparent);
+  color: #9a650c;
+}
+
+.np-detail-ops {
+  display: flex;
+  min-width: 0;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.np-mode-switch {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid var(--np-line);
+  border-radius: 7px;
+  background: var(--np-paper);
+}
+
+.np-mode-btn {
+  min-height: 30px;
+  padding: 0 9px;
+  border: 0;
+  background: transparent;
+  color: var(--np-muted);
+  font-size: 10.5px;
+}
+
+.np-mode-btn + .np-mode-btn {
+  border-left: 1px solid var(--np-line);
+}
+
+.np-mode-btn:hover {
+  background: var(--np-hover);
+  color: var(--np-ink);
+}
+
+.np-mode-btn.on {
+  background: var(--np-selected);
+  color: var(--np-accent);
+  font-weight: 650;
+}
+
+.np-save-button {
+  min-width: 70px;
+}
+
+.np-focus-btn {
+  margin-left: 2px;
+}
+
+.np-danger:hover {
+  border-color: color-mix(in srgb, #b91c1c 40%, var(--np-line));
+  background: color-mix(in srgb, #fef2f2 68%, var(--np-paper));
+  color: #b91c1c;
+}
+
+.np-doc-stage {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 18px 20px 22px;
+  background: var(--np-canvas);
+}
+
+.np-doc-paper {
+  display: flex;
+  width: min(100%, 1280px);
+  height: 100%;
+  min-height: 520px;
+  margin: 0 auto;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--np-line);
+  border-radius: 8px;
+  background: var(--np-paper);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--np-ink) 7%, transparent);
+}
+
+.np-doc-paper.view-mode-view {
+  width: min(100%, 980px);
+}
+
+.np-doc-titlebar {
+  flex: none;
+  padding: 24px 30px 12px;
+}
+
+.np-title-row {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+}
+
+.np-title-input,
+.np-title-view {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 0;
+  outline: none;
+  background: transparent;
+  color: var(--np-ink);
+  font-size: clamp(28px, 2.3vw, 36px);
+  font-weight: 720;
+  line-height: 1.18;
+  letter-spacing: -.015em;
+  overflow-wrap: anywhere;
+}
+
+.np-title-input::placeholder {
+  color: color-mix(in srgb, var(--np-faint) 48%, transparent);
+}
+
+.np-title-input:focus {
+  box-shadow: inset 0 -2px var(--np-accent);
+}
+
+.np-doc-byline {
+  display: flex;
+  min-height: 22px;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+  color: var(--np-faint);
+  font-size: 10px;
+}
+
+.np-doc-byline span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.np-main-meta {
+  display: flex;
+  min-height: 42px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 0 30px 12px;
+  border-bottom: 1px solid var(--np-line);
+  flex-wrap: wrap;
+}
+
+.np-meta-label {
+  color: var(--np-faint);
+  font-size: 10px;
+}
+
+.np-cat-input {
+  min-width: 130px;
+  height: 29px;
+  padding: 0 8px;
+  border: 1px solid var(--np-line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--np-paper) 86%, var(--np-canvas));
+  color: var(--np-ink);
+  outline: none;
+  font-size: 10.5px;
+}
+
+.np-cat-input:disabled {
+  border-color: transparent;
+  background: transparent;
+  color: var(--np-muted);
+}
+
+.np-remind {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--np-muted);
+  font-size: 10px;
+}
+
+.np-image-btn {
+  margin-left: auto;
+}
+
+.np-main-body {
+  display: grid;
+  min-height: 0;
+  flex: 1;
+  grid-template-rows: minmax(0, 1fr);
+  margin: 0 28px 24px;
+  overflow: hidden;
+  border: 1px solid var(--np-line);
+  border-radius: 8px;
+  background: var(--np-paper);
+}
+
+.np-main-body.mode-edit {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.np-main-body.mode-split {
+  grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr);
+}
+
+.np-main-body.mode-view {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 32px 28px;
+  border: 0;
+}
+
+.np-editor-pane,
+.np-preview-pane {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
   flex-direction: column;
 }
-/* 拖拽把手 */
-.np-col-resizer { position: relative; width: 8px; cursor: col-resize; touch-action: none; }
-.np-col-resizer::after {
-  content: ""; position: absolute; top: 8px; bottom: 8px; left: 3px; width: 2px;
-  border-radius: 2px; background: var(--color-border, #e5e7eb); transition: background .15s ease;
-}
-.np-col-resizer:hover::after, .np-col-resizer:active::after { background: var(--el-color-primary, #2563eb); }
 
-/* ── 左栏：导航 ── */
-.np-side { overflow: hidden; }
-.np-side-top {
-  padding: 10px 10px 6px;
-  border-bottom: 1px solid var(--color-border, #e5e7eb);
+.np-pane-head {
+  display: flex;
+  min-height: 34px;
   flex-shrink: 0;
-  display: flex; flex-direction: column; gap: 4px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--np-line);
+  background: color-mix(in srgb, var(--np-paper) 88%, var(--np-canvas));
+  color: var(--np-muted);
+  font-size: 9px;
+  font-weight: 650;
+  letter-spacing: .04em;
+  text-transform: uppercase;
 }
-.np-search {
-  width: 100%; padding: 6px 10px; font-size: 13px;
-  border: 1px solid var(--color-border, #e5e7eb); border-radius: 7px;
-  background: transparent; color: inherit; outline: none;
-}
-.np-search:focus { border-color: var(--el-color-primary, #2563eb); }
-.np-side-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 2px; }
-.np-mini {
-  padding: 5px 10px; font-size: 12px; white-space: nowrap; cursor: pointer;
-  border: 1px solid var(--color-border, #e5e7eb); border-radius: 7px;
-  background: transparent; color: var(--color-text, #1f2937);
-}
-.np-mini:hover { background: var(--color-surface-hover, #f3f4f6); }
-.np-mini.on { border-color: var(--el-color-primary, #2563eb); color: var(--el-color-primary, #2563eb); }
-.np-primary {
-  padding: 6px 14px; font-size: 13px; cursor: pointer;
-  border: none; border-radius: 7px; background: var(--el-color-primary, #2563eb); color: #fff;
-}
-.np-primary:disabled { opacity: .6; cursor: default; }
-.np-sort {
-  margin-left: 0; padding: 5px 6px; font-size: 12px; border: 1px solid var(--color-border, #e5e7eb);
-  border-radius: 7px; background: transparent; color: inherit;
-}
-.np-view-item {
-  padding: 6px 10px; border-radius: 7px; cursor: pointer;
-  font-size: 13px; color: var(--color-text, #1f2937); margin-top: 2px;
-}
-.np-view-item:hover { background: var(--color-surface-hover, #f3f4f6); }
-.np-view-item.active { background: var(--color-surface-hover, #f3f4f6); font-weight: 600; }
-.np-side-label {
-  margin-top: 8px; padding: 0 10px 2px;
-  font-size: 11px; color: var(--color-text-tertiary, #9ca3af);
-}
-.np-cat-item {
-  display: flex; align-items: center; gap: 6px;
-  padding: 5px 10px; border-radius: 7px; cursor: pointer;
-  font-size: 13px; color: var(--color-text, #1f2937);
-}
-.np-cat-item:hover { background: var(--color-surface-hover, #f3f4f6); }
-.np-cat-item.active { background: var(--color-surface-hover, #f3f4f6); font-weight: 600; }
-.np-cat-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.np-count { font-size: 11px; color: var(--color-text-tertiary, #9ca3af); }
-.np-cat-ops { display: none; gap: 2px; }
-.np-cat-item:hover .np-cat-ops { display: inline-flex; }
-.np-ghost-btn {
-  border: none; background: transparent; cursor: pointer;
-  font-size: 12px; color: var(--color-text-tertiary, #9ca3af); padding: 0 3px;
-}
-.np-ghost-btn:hover { color: var(--el-color-primary, #2563eb); }
-.np-cat-create input {
-  width: 100%; padding: 5px 8px; font-size: 12px; margin-top: 2px;
-  border: 1px solid var(--color-border, #e5e7eb); border-radius: 6px;
-  background: transparent; color: inherit; outline: none;
-}
-.np-add-cat { margin: 4px 10px 2px 0; align-self: flex-start; border-style: dashed; }
 
-/* 到期红条（列表上方） */
-.np-due-bar {
-  display: flex; align-items: center; gap: 8px; padding: 6px 12px;
-  font-size: 12px; color: #b91c1c; background: #fef2f2;
-  border-bottom: 1px solid #fecaca; flex-shrink: 0;
+.np-pane-head small {
+  color: var(--np-faint);
+  font-size: 9px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: none;
 }
-.np-due-dot { width: 8px; height: 8px; border-radius: 50%; background: #dc2626; flex-shrink: 0; }
-.np-due-bar .np-mini { margin-left: auto; }
 
-/* 列表独立滚动 */
-.np-list { flex: 1; overflow: auto; min-height: 0; }
-.np-empty { padding: 30px 0; text-align: center; color: var(--color-text-tertiary, #9ca3af); font-size: 13px; }
-.np-row { padding: 10px 12px; border-bottom: 1px solid var(--color-border, #f0f0f0); cursor: pointer; }
-.np-row:hover { background: var(--color-surface-hover, #f9fafb); }
-.np-row.is-pinned { background: var(--color-surface-hover, #f5f6f8); }
-.np-row.is-active { background: var(--color-surface-hover, #eef2ff); box-shadow: inset 3px 0 0 var(--el-color-primary, #2563eb); }
-.np-row.is-due { box-shadow: inset 3px 0 0 #dc2626; }
-.np-row.is-due.is-active { box-shadow: inset 3px 0 0 var(--el-color-primary, #2563eb); }
-.np-row-title { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 600; color: var(--color-text, #1f2937); }
-.np-row-title-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.np-row-sub { margin-top: 3px; font-size: 12px; color: var(--color-text-tertiary, #9ca3af); }
-.np-row-summary { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.np-row-chips { display: flex; align-items: center; gap: 6px; margin-top: 5px; flex-wrap: wrap; }
-.np-row-time { margin-left: auto; font-size: 11px; color: var(--color-text-tertiary, #9ca3af); flex-shrink: 0; }
-.np-star { border: none; background: transparent; cursor: pointer; font-size: 14px; color: var(--color-text-tertiary, #9ca3af); padding: 0; flex-shrink: 0; }
-.np-star.on { color: #f59e0b; }
-.np-chip {
-  flex-shrink: 0; padding: 1px 7px; font-size: 11px; border-radius: 99px;
-  background: var(--color-surface-hover, #f3f4f6); color: var(--color-text-secondary, #6b7280);
+.np-split-resizer {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  background: color-mix(in srgb, var(--np-paper) 88%, var(--np-canvas));
 }
-.np-chip-plan { background: #eff6ff; color: #1d4ed8; }
-.np-chip-src { background: #f0fdf4; color: #15803d; }
-.np-chip-overdue { background: #fef2f2; color: #b91c1c; }
-.np-chip-today { background: #fff7ed; color: #c2410c; }
-.np-chip-future { background: #f3f4f6; color: #6b7280; }
 
-/* ── 右主区：记录与查看 ── */
-.np-main { overflow: hidden; }
-/* 沉浸态（照学习模式沉浸台）：整屏只留当前笔记 */
-.np-main.immersive {
-  position: fixed; inset: 0; z-index: 3000;
-  border-radius: 0; border: none;
-}
-.np-main.immersive .np-main-head { padding: 16px 32px 4px; }
-.np-main.immersive .np-main-meta { padding: 6px 32px; }
-.np-main.immersive .np-main-body { margin: 8px 32px 24px; }
-.np-main.immersive .np-editor { font-size: 15px; }
-.np-main.immersive .np-editor-preview { font-size: 15px; }
-.np-main-head {
-  display: flex; align-items: flex-start; gap: 12px;
-  padding: 16px 20px 4px; flex-shrink: 0;
-}
-.np-title-input {
-  flex: 1; min-width: 0; font-size: 22px; font-weight: 700; padding: 4px 10px;
-  border: 1px solid var(--color-border, #e5e7eb); border-radius: 8px;
-  background: transparent; color: inherit; outline: none;
-}
-.np-title-view {
-  flex: 1; min-width: 0; font-size: 22px; margin: 0; overflow-wrap: anywhere;
-  line-height: 1.3;
-}
-.np-detail-ops { display: flex; gap: 6px; flex-shrink: 0; padding-top: 2px; align-items: center; }
-/* 形态三态切换器（编辑 / 双栏 / 查看） */
-.np-mode-switch {
-  display: inline-flex; align-items: center;
-  border: 1px solid var(--color-border, #e5e7eb); border-radius: 7px; overflow: hidden;
-  margin-right: 4px;
-}
-.np-mode-btn {
-  padding: 5px 12px; font-size: 12px; cursor: pointer;
-  border: none; background: transparent; color: var(--color-text-secondary, #6b7280);
-}
-.np-mode-btn + .np-mode-btn { border-left: 1px solid var(--color-border, #e5e7eb); }
-.np-mode-btn.on { background: var(--el-color-primary, #2563eb); color: #fff; }
-.np-mode-btn:not(.on):hover { background: var(--color-surface-hover, #f3f4f6); }
-.np-danger:hover { color: #b91c1c; border-color: #b91c1c; }
-.np-main-meta {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 6px 20px; flex-shrink: 0;
-}
-.np-meta-label { font-size: 12px; color: var(--color-text-tertiary, #9ca3af); }
-.np-cat-input {
-  padding: 4px 8px; font-size: 12px;
-  border: 1px solid var(--color-border, #e5e7eb); border-radius: 6px;
-  background: transparent; color: inherit; outline: none;
-}
-.np-remind { font-size: 12px; color: var(--color-text-secondary, #6b7280); display: inline-flex; align-items: center; gap: 4px; }
-.np-main-body {
-  flex: 1; min-height: 0; display: grid; gap: 0;
-  /* ★ 行高必须钉 minmax(0,1fr)：默认 auto 行会让子元素 height:100% 失效（编辑区塌成内容高） */
-  grid-template-rows: minmax(0, 1fr);
-  border-top: 1px solid var(--color-border, #e5e7eb); margin: 8px 20px 14px;
-  border-radius: 8px; overflow: hidden;
-  border: 1px solid var(--color-border, #e5e7eb);
-}
-/* 三态：编辑=满宽写 / 双栏=左写右预览（列宽由 :style 比例驱动，中间把手可拖）/ 查看=满宽读 */
-.np-main-body.mode-edit { grid-template-columns: minmax(0, 1fr); }
-.np-main-body.mode-split { grid-template-columns: minmax(0, 1fr) 8px minmax(0, 1fr); }
-.np-main-body.mode-view { grid-template-columns: minmax(0, 1fr); }
-/* 双栏分隔把手 */
-.np-split-resizer { position: relative; cursor: col-resize; touch-action: none; }
 .np-split-resizer::after {
-  content: ""; position: absolute; top: 8px; bottom: 8px; left: 3px; width: 2px;
-  border-radius: 2px; background: var(--color-border, #e5e7eb); transition: background .15s ease;
+  content: "";
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: 3px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--np-line);
+  transition: background 150ms ease;
 }
-.np-split-resizer:hover::after, .np-split-resizer:active::after { background: var(--el-color-primary, #2563eb); }
-.np-editor {
-  display: block; width: 100%; height: 100%;
-  border: none; resize: none; outline: none; padding: 14px 16px;
-  font-size: 14px; line-height: 1.7; font-family: inherit;
-  background: transparent; color: inherit; border-right: 1px solid var(--color-border, #e5e7eb);
-}
-.np-editor-preview { height: 100%; min-height: 0; overflow: auto; }
 
-/* 主区空态 */
-.np-empty-main {
-  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
-  color: var(--color-text-tertiary, #9ca3af); font-size: 14px;
+.np-split-resizer:hover::after,
+.np-split-resizer:active::after {
+  background: var(--np-accent);
 }
-.np-empty-actions { display: flex; gap: 10px; }
+
+.np-editor {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  resize: none;
+  padding: 22px 24px 60px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--np-ink);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: 13px;
+  line-height: 1.78;
+}
+
+.np-editor::placeholder {
+  color: var(--np-faint);
+}
+
+.np-editor-preview {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding: 26px 32px 60px;
+  font-size: 14px;
+  line-height: 1.78;
+}
+
+.np-empty-main {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: var(--np-faint);
+  text-align: center;
+}
+
+.np-empty-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border: 1px solid var(--np-line);
+  border-radius: 8px;
+  background: var(--np-paper);
+  color: var(--np-accent);
+}
+
+.np-empty-main h2 {
+  margin: 4px 0 0;
+  color: var(--np-ink);
+  font-size: 17px;
+}
+
+.np-empty-main p {
+  margin: 0 0 7px;
+  font-size: 11px;
+}
+
+.np-empty-actions {
+  display: flex;
+  gap: 7px;
+}
+
+.np-main.immersive {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  border: 0;
+  border-radius: 0;
+  background: var(--np-canvas);
+  backdrop-filter: none;
+}
+
+.notes-page.is-immersive {
+  display: block;
+  padding: 0;
+}
+
+.notes-page.is-immersive .np-side,
+.notes-page.is-immersive .np-col-resizer {
+  display: none;
+}
+
+.np-main.immersive .np-main-head {
+  min-height: 64px;
+  padding: 10px 24px;
+  background: var(--np-panel-strong);
+}
+
+.np-main.immersive .np-doc-stage {
+  padding: 22px 28px 30px;
+}
+
+.np-main.immersive .np-doc-paper {
+  width: min(100%, 1320px);
+}
+
+.np-main.immersive .np-editor,
+.np-main.immersive .np-editor-preview {
+  font-size: 14px;
+}
+
+.note-recorder {
+  position: fixed;
+  left: 50%;
+  bottom: calc(34px + env(safe-area-inset-bottom, 0px));
+  z-index: 7200;
+  display: flex;
+  width: min(860px, calc(100vw - 32px));
+  min-height: 62px;
+  align-items: center;
+  gap: 11px;
+  padding: 8px 9px 8px 10px;
+  transform: translateX(-50%);
+  border: 1px solid var(--np-line);
+  border-radius: 8px;
+  background: var(--np-paper);
+  color: var(--np-ink);
+  box-shadow: 0 14px 40px color-mix(in srgb, var(--np-ink) 22%, transparent);
+}
+
+.nr-signal {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  place-items: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--np-accent) 10%, var(--np-paper));
+  color: var(--np-accent);
+}
+
+.nr-signal.live {
+  background: color-mix(in srgb, #dc2626 10%, var(--np-paper));
+  color: #c02626;
+}
+
+.nr-copy {
+  min-width: 112px;
+  flex: none;
+}
+
+.nr-copy strong,
+.nr-copy small {
+  display: block;
+}
+
+.nr-copy strong {
+  font-size: 12px;
+}
+
+.nr-copy small {
+  max-width: 220px;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--np-faint);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nr-live {
+  min-width: 120px;
+  max-width: 230px;
+  max-height: 42px;
+  flex: 1;
+  margin: 0;
+  overflow-y: auto;
+  padding-left: 10px;
+  border-left: 1px solid var(--np-line);
+  color: var(--np-muted);
+  font-size: 10px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+}
+
+.nr-preview {
+  min-width: 180px;
+  max-width: 310px;
+  flex: 1;
+  height: 34px;
+}
+
+.nr-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.nr-actions button {
+  display: inline-flex;
+  min-height: 38px;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 11px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.nr-stop {
+  border: 1px solid color-mix(in srgb, #dc2626 40%, var(--np-line));
+  background: color-mix(in srgb, #dc2626 9%, var(--np-paper));
+  color: #b42323;
+}
+
+.nr-ghost {
+  border: 1px solid var(--np-line);
+  background: var(--np-paper);
+  color: var(--np-muted);
+}
+
+.nr-save {
+  border: 1px solid var(--np-accent);
+  background: var(--np-accent);
+  color: #fff;
+}
+
+.nr-actions .nr-close {
+  width: 38px;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--np-muted);
+}
+
+.nr-actions .nr-close:hover {
+  border-color: var(--np-line);
+  background: var(--np-hover);
+}
+
+.nr-spin {
+  animation: nr-spin 900ms linear infinite;
+}
+
+.nr-enter-active,
+.nr-leave-active {
+  transition: opacity 160ms ease, transform 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.nr-enter-from,
+.nr-leave-to {
+  transform: translate(-50%, 16px);
+  opacity: 0;
+}
+
+@keyframes nr-spin {
+  to { transform: rotate(360deg); }
+}
 
 /* 窄屏：两栏改单列堆叠，拖拽把手隐藏 */
 @media (max-width: 900px) {
   .notes-page { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
   .np-col-resizer { display: none; }
   .np-side { max-height: 45vh; }
+
+  .note-recorder {
+    bottom: calc(var(--mobile-tabbar-h, 60px) + 14px + env(safe-area-inset-bottom, 0px));
+    display: grid;
+    grid-template-columns: 38px minmax(0, 1fr) auto;
+    align-items: center;
+  }
+
+  .nr-preview {
+    width: 100%;
+    max-width: none;
+    grid-column: 1 / -1;
+  }
+
+  .nr-live {
+    max-width: none;
+    max-height: 54px;
+    grid-column: 1 / -1;
+    padding: 6px 0 0;
+    border-top: 1px solid var(--np-line);
+    border-left: 0;
+  }
+
+  .nr-actions {
+    margin-left: 0;
+  }
+
+  .nr-copy small {
+    max-width: none;
+  }
 }
 
 /* ── 移动端记录详情 / 编辑 ── */

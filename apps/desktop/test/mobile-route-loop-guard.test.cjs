@@ -18,9 +18,10 @@ const path = require('path');
 const src = fs.readFileSync(path.join(__dirname, '..', '..', '..', 'packages', 'ui', 'src', 'router', 'index.ts'), 'utf8');
 
 test('屏蔽分支回 /chat 前必须先把 activeMode 拨回 office（断环主力）', () => {
+  const branchStart = src.indexOf('if (isCapacitor && isMobileBlockedPath(to.path))');
   const branch = src.slice(
-    src.indexOf('MOBILE_BLOCKED_PATHS.has(to.path)'),
-    src.indexOf('MOBILE_BLOCKED_PATHS.has(to.path)') + 800,
+    branchStart,
+    branchStart + 800,
   );
   assert.ok(branch.includes("setMode('office')"), '屏蔽分支内缺 setMode("office") —— 会 reintroduce /chat↔/code 死循环');
 });
@@ -28,7 +29,7 @@ test('屏蔽分支回 /chat 前必须先把 activeMode 拨回 office（断环主
 test('模式记忆重定向必须带移动端屏蔽路径第二道闸', () => {
   const memory = src.slice(src.indexOf('模式记忆（泛化）'), src.indexOf('冷启动竞态这里'));
   assert.ok(
-    memory.includes('MOBILE_BLOCKED_PATHS.has(modeRoute(activeMode.value))'),
+    memory.includes('isMobileBlockedPath(modeRoute(activeMode.value))'),
     '模式记忆重定向缺屏蔽路径闸 —— dev 恢复时会弹回 /code 形成死循环',
   );
 });

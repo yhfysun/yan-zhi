@@ -57,8 +57,9 @@ describe('goal template policy wiring', () => {
 
   it('send flow forwards the active template policy snapshot', () => {
     const source = readFileSync(join(__dirname, '../composables/chat/useChat.ts'), 'utf8');
-    const start = source.indexOf('if (store.goalMode)');
-    const block = source.slice(start, start + 600);
+    const start = source.search(/if \(store\.goalMode(?:\s*&&[^)]*)?\)/);
+    expect(start, '未找到目标模式发送分支').toBeGreaterThanOrEqual(0);
+    const block = source.slice(start, start + 800);
 
     expect(block).toContain('criteria: store.goalTemplateDraft?.criteria');
     expect(block).toContain('constraints: store.goalTemplateDraft?.constraints');

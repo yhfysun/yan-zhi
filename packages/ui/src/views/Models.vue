@@ -38,17 +38,19 @@
     <div class="models-body">
       <div class="platform-list-pane">
         <div class="platform-grid">
-      <template v-if="store.loading">
-        <div v-for="n in 4" :key="n" class="platform-card skeleton-card">
-          <el-skeleton animated>
-            <template #template>
-              <el-skeleton-item variant="text" style="width:60%" />
-              <el-skeleton-item variant="text" style="width:40%" />
-              <el-skeleton-item variant="rect" style="height:40px;margin-top:8px" />
-            </template>
-          </el-skeleton>
-        </div>
-      </template>
+      <div
+        v-if="store.loading"
+        class="platform-loading"
+        :class="{ compact: store.platforms.length > 0 }"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="platform-loading-spinner" aria-hidden="true"></span>
+        <span>
+          <strong>{{ store.platforms.length > 0 ? '正在刷新平台' : '正在加载模型平台' }}</strong>
+          <small>同步平台状态与模型数量，请稍候</small>
+        </span>
+      </div>
       <el-card v-for="p in filteredPlatforms" :key="p.id" class="platform-card" :class="{ 'platform-card-disabled': p.llmEnabled === false }">
         <div class="card-head">
           <div class="platform-logo">{{ p.name.slice(0, 2) }}</div>
@@ -68,33 +70,47 @@
           <el-tag v-if="p.llmEnabled === false" size="small" type="danger" effect="dark">已禁用</el-tag>
         </div>
         <div class="card-actions">
-          <el-button size="small" :loading="testing === p.id" @click="test(p.id)">测试</el-button>
-          <el-button size="small" @click="openPlatform(p.id)">管理模型</el-button>
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :icon="Setting"
+            class="platform-manage-btn"
+            @click="openPlatform(p.id)"
+          >管理模型</el-button>
+          <el-button
+            size="small"
+            :icon="Connection"
+            :loading="testing === p.id"
+            class="platform-test-btn"
+            @click="test(p.id)"
+          >测试</el-button>
           <template v-if="!p.shared">
-              <el-button v-if="!p.isBuiltin || p.presetKey" size="small" @click="editPlatform(p)">编辑</el-button>
-              <!-- 禁用开关（平台级 llm_enabled）：Token 过期等场景一键停用整平台，
-                   模型行保留；下拉隐藏 + 全部调用通道（代理/定时任务）拒绝 -->
-              <el-button
-                size="small"
-                :type="p.llmEnabled === false ? 'success' : 'warning'"
-                :loading="togglingId === p.id"
-                @click="toggleDisabled(p)"
-              >{{ p.llmEnabled === false ? '启用' : '禁用' }}</el-button>
-              <!-- 共享开关（管理员统一创建语义）：需 share.platform.publish 权限（guest 单机恒有） -->
-              <el-button
-                v-if="canShare"
-                size="small"
-                :type="p.isPublic ? 'info' : 'success'"
-                :loading="sharingId === p.id"
-                @click="toggleShare(p)"
-              >{{ p.isPublic ? '取消共享' : '共享' }}</el-button>
-              <el-button size="small" type="danger" @click="del(p.id)">删除</el-button>
+            <el-dropdown trigger="click" placement="bottom-end" class="platform-action-menu">
+              <el-button size="small" circle :icon="MoreFilled" aria-label="更多平台操作" title="更多平台操作" />
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-if="!p.isBuiltin || p.presetKey" @click="editPlatform(p)">编辑平台</el-dropdown-item>
+                  <!-- 平台级禁用会同时隐藏下拉并拒绝全部调用，放在更多菜单里避免误触。 -->
+                  <el-dropdown-item :disabled="togglingId === p.id" @click="toggleDisabled(p)">
+                    {{ p.llmEnabled === false ? '启用平台' : '禁用平台' }}
+                  </el-dropdown-item>
+                  <!-- 共享需 share.platform.publish 权限；guest 单机恒有。 -->
+                  <el-dropdown-item v-if="canShare" :disabled="sharingId === p.id" @click="toggleShare(p)">
+                    {{ p.isPublic ? '取消共享' : '共享平台' }}
+                  </el-dropdown-item>
+                  <el-dropdown-item divided @click="del(p.id)">
+                    <span class="platform-action-danger">删除平台</span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </template>
         </div>
       </el-card>
-      <el-empty v-if="store.platforms.length === 0" description="还没有平台，点击右下角新增" />
+      <el-empty v-if="!store.loading && store.platforms.length === 0" description="还没有平台，点击右下角新增" />
       <el-empty
-        v-else-if="filteredPlatforms.length === 0"
+        v-else-if="!store.loading && filteredPlatforms.length === 0"
         description="没有匹配的平台，换个关键字或筛选条件试试"
       />
         </div>
@@ -231,7 +247,7 @@
     <el-dialog
       v-if="!wide"
       v-model="showDetail"
-      :title="'管理模型 - ' + detailTitle"
+      :title="detailTitle + ' · 模型管理'"
       width="860px"
       top="6vh"
       class="platform-detail-dialog"
@@ -251,13 +267,13 @@
     >
       <PlatformPresetGrid ref="presetGridRef" :show-head="false" @pick="onPickPreset" @open="onPresetOpen" @custom="onCustomPick" />
       <div class="vendor-manual">
-        <el-button type="primary" plain @click="openGenericWebSession">网页会话 · 通用适配器</el-button>
+        <el-button type="primary" plain @click="openGenericWebSession">网页 AI 连接器（豆包 / 千问 / WorkBuddy / 天材）</el-button>
         <el-button text type="primary" @click="openManualForm">没找到厂商？手动填写完整表单 →</el-button>
       </div>
     </el-dialog>
 
     <!-- Mobile FAB -->
-    <el-button type="primary" :icon="Plus" circle class="mobile-fab" @click="openAdd" />
+    <el-button v-if="!showDetail" type="primary" :icon="Plus" circle class="mobile-fab" @click="openAdd" />
 
     <!-- 「添加 {厂商}」对话框（宫格未添加项点击后弹出） -->
     <AddPresetDialog v-model="showAddPreset" :preset="addPresetTarget" @saved="onPresetSaved" />
@@ -277,7 +293,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { Plus, Connection, Download, Delete, RefreshLeft, Close } from '@element-plus/icons-vue';
+import { Plus, Connection, Download, Delete, RefreshLeft, Close, MoreFilled, Setting } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import type { ModelType, PlatformApiKey } from '@yan-zhi/shared';
 import { usePlatformStore } from '../stores';
@@ -895,24 +911,28 @@ async function toggleShare(p: any) {
 /* 禁用的平台整卡降透明度 + 名称变灰，一眼可辨 */
 .platform-card-disabled { opacity: 0.55; }
 .platform-card-disabled .platform-name { text-decoration: line-through; color: var(--color-text-secondary); }
-.card-head { display: flex; align-items: center; gap: 12px; }
-.card-info { flex: 1; cursor: pointer; }
+.card-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.card-info { flex: 1; min-width: 0; cursor: pointer; }
 .card-info:hover .platform-name { color: var(--color-primary); }
-.platform-logo { width: 48px; height: 48px; border-radius: 12px; background: linear-gradient(135deg, #3B82F6, #2563EB); color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; }
-.platform-name { font-weight: 600; transition: color 0.2s; }
-.platform-url { font-size: 12px; color: var(--color-text-secondary); }
-.status-dot { width: 8px; height: 8px; border-radius: 50%; }
+.platform-logo { width: 48px; height: 48px; flex: 0 0 auto; border-radius: 12px; background: linear-gradient(135deg, #3B82F6, #2563EB); color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.platform-name { overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; transition: color 0.2s; }
+.platform-url { overflow: hidden; font-size: 12px; color: var(--color-text-secondary); text-overflow: ellipsis; white-space: nowrap; }
+.status-dot { width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; }
 .status-dot.healthy { background: #10b981; box-shadow: 0 0 6px #10b981; }
 .status-dot.down { background: #ef4444; }
 .status-dot.unknown { background: #94a3b8; }
-.platform-meta { margin-top: 12px; font-size: 13px; color: var(--color-text-secondary); display: flex; gap: 6px; }
+.platform-meta { margin-top: 12px; font-size: 13px; color: var(--color-text-secondary); display: flex; flex-wrap: wrap; gap: 6px; }
 .meta-sep { opacity: 0.5; }
 /* ★ 卡片操作行最多 6 个按钮（测试/管理模型/编辑/禁用/共享/删除），340px 卡片装不下一行
    → 必须 wrap，否则溢出被 el-card(overflow:hidden) 裁掉「删除」+ 出横向滚动条（2026-11-01 用户实报）。
    EP 自带 .el-button+.el-button{margin-left:12px} 会与 gap 叠加成 20px 且换行后行首仍缩进
    → 统一归零，间距只由 gap 控制（同 shop.css 的 .shop-mcard-actions 写法）。 */
-.card-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px 8px; }
+.card-actions { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .card-actions .el-button + .el-button { margin-left: 0; }
+.card-actions .platform-manage-btn { flex: 1; min-width: 132px; }
+.card-actions .platform-test-btn { flex: 0 0 auto; }
+.platform-action-menu .el-button { width: 32px; padding: 0; }
+.platform-action-danger { color: var(--el-color-danger); }
 .form-tip { font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; line-height: 1.5; }
 .form-tip code { background: rgba(59, 130, 246, 0.1); padding: 1px 4px; border-radius: 3px; font-family: "JetBrains Mono", "Cascadia Code", monospace; }
 .model-autosync-tip { margin: -2px 0 10px 90px; }
@@ -937,24 +957,71 @@ async function toggleShare(p: any) {
   .platform-list-pane { padding: 0 16px 16px; }
   .platform-grid { grid-template-columns: 1fr; gap: 14px; }
   .card-actions {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    display: flex;
     gap: 8px;
   }
   .card-actions .el-button {
-    width: 100%;
+    width: auto;
     min-width: 0;
+    min-height: 36px;
     margin: 0;
-    padding: 7px 8px;
+    padding: 0 11px;
     font-size: 12px;
   }
+  .card-actions .platform-manage-btn { flex: 1; min-width: 0; }
+  .card-actions .platform-test-btn { flex: 0 0 68px; }
+  .platform-action-menu .el-button { width: 36px; padding: 0; }
 }
 
-/* Skeleton card — looks like a real card */
-.skeleton-card {
-  padding: 16px;
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md);
+.platform-loading {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 180px;
+  color: var(--color-text-secondary);
+}
+
+.platform-loading.compact {
+  min-height: 44px;
+  justify-content: flex-start;
+  padding: 0 4px;
+}
+
+.platform-loading-spinner {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  border: 2px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: platform-loading-spin 0.75s linear infinite;
+}
+
+.platform-loading > span:last-child,
+.platform-loading strong,
+.platform-loading small {
+  display: block;
+}
+
+.platform-loading strong {
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.platform-loading small {
+  margin-top: 3px;
+  font-size: 11px;
+}
+
+@keyframes platform-loading-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .platform-loading-spinner { animation-duration: 1.8s; }
 }
 
 /* Dialog action buttons bar / form-status 已抽到 common/StatusActionBar.vue */
@@ -1025,7 +1092,7 @@ async function toggleShare(p: any) {
   padding-top: 8px;
 }
 .platform-detail-dialog .page {
-  padding: 0;
+  padding: 0 !important;
   min-height: 0;
   overflow: visible;
 }
@@ -1037,6 +1104,48 @@ async function toggleShare(p: any) {
 }
 /* 新增平台 · 厂商选择弹窗：窄屏收窄，避免 880px 溢出 */
 @media (max-width: 767px) {
+  .platform-detail-dialog {
+    width: calc(100vw - 16px) !important;
+    max-width: none !important;
+    margin: 8px auto !important;
+  }
+  .platform-detail-dialog .el-dialog__header {
+    margin-right: 0;
+    padding: 12px 14px 10px;
+    border-bottom: 1px solid var(--el-border-color-lighter);
+  }
+  .platform-detail-dialog .el-dialog__title {
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .platform-detail-dialog .el-dialog__body {
+    max-height: calc(100dvh - 96px);
+    overflow-x: hidden;
+    padding: 10px 10px 14px;
+  }
+  .platform-detail-dialog .page-header {
+    display: none !important;
+  }
+  .model-edit-dialog {
+    width: calc(100vw - 16px) !important;
+    max-width: none !important;
+  }
+  .model-edit-dialog .el-dialog__body {
+    max-height: calc(100dvh - 176px);
+  }
+  .model-edit-dialog .el-dialog__footer > .fd-footer {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+    width: 100%;
+  }
+  .model-edit-dialog .el-dialog__footer .fd-spacer {
+    display: none;
+  }
+  .model-edit-dialog .el-dialog__footer .el-button {
+    width: 100%;
+    min-height: 40px;
+    margin: 0;
+  }
   .vendor-picker-dialog { width: 94% !important; }
   /* ★ P1：apikey 备注 120px 不缩、fetched-search 180px flex-shrink:0 挤占、
      平台 URL / 模型 ID 长串无断词（逐字符竖排） */

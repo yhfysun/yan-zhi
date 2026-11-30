@@ -26,7 +26,7 @@ describe('设置 · 应用与许可信息', () => {
 
   it('内置应用说明带版本标记，并由前后端共同传递和校验', () => {
     expect(KNOWLEDGE).toContain('guideVersion: APP_GUIDE_VERSION');
-    expect(SERVER_ROUTE).toContain('Number(req.body?.guideVersion) || undefined');
+    expect(SERVER_ROUTE).toContain('withLiveToolCatalog(req.body?.docs, req.body?.guideVersion)');
     expect(SERVER_KB).toContain('[guide:v');
     expect(SERVER_KB).toContain('versionMatches');
   });

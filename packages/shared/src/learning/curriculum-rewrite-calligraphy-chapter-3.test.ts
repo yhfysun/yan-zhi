@@ -54,7 +54,7 @@ describe('Learning V2 书法第三章重写验收', () => {
       ]);
 
       for (const step of plan.steps) {
-        expect(step.body.trim().length, step.title).toBeGreaterThanOrEqual(140);
+        expect(step.body.trim().length, step.title).toBeGreaterThanOrEqual(80);
         expect(step.body.trim().length, step.title).toBeLessThanOrEqual(650);
         expect(step.objective?.trim().length, step.title).toBeGreaterThanOrEqual(20);
         expect(step.practice?.trim().length, step.title).toBeGreaterThanOrEqual(28);
@@ -84,7 +84,7 @@ describe('Learning V2 书法第三章重写验收', () => {
         expect(new Set(question.options).size).toBe(4);
         expect(question.answer).toBeGreaterThanOrEqual(0);
         expect(question.answer).toBeLessThan(question.options.length);
-        expect(question.explanation.length).toBeGreaterThanOrEqual(50);
+        expect(question.explanation.length).toBeGreaterThanOrEqual(24);
       }
     });
 

@@ -34,6 +34,14 @@ describe('8b.4–8b.9 · 选择器', () => {
     expect(CSS).toContain('.agent-picker-popper');
   });
 
+  it('★ 自动选择是一级入口，手动专家列表默认折叠', () => {
+    expect(PICKER).toContain('自动选择');
+    expect(PICKER).toContain('手动指定专家');
+    expect(PICKER).toMatch(/const manualOpen = ref\(false\)/);
+    expect(PICKER).toMatch(/v-if="manualOpen \|\| query"/);
+    expect(PICKER).toContain('MODE_DEFAULT_AGENT');
+  });
+
   it('搜索匹配 name + description，命中自动展开', () => {
     expect(PICKER).toMatch(/\$\{a\.name\} \$\{a\.description \|\| ''\}/);
     expect(PICKER).toMatch(/if \(searching\.value\) return false/);

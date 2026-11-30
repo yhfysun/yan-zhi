@@ -5,11 +5,12 @@
 //   3) 时间入参解析是纯函数（模型给 'YYYY-MM-DD HH:mm' 而非 epoch，解析错 = 提醒永远不响）。
 import { describe, it, expect, beforeAll } from 'vitest';
 import { getToolRegistry } from '@yan-zhi/core';
-import { setNoteToolUser, NOTE_TOOL_NAMES, parseNoteTimeInput } from '../src/notes/tools';
+import { setNoteToolUser, NOTE_TOOL_NAMES, NOTE_ADVANCED_TOOL_NAMES, parseNoteTimeInput } from '../src/notes/tools';
 import { listNotes, ensureCategory, getNoteAnalytics } from '../src/notes/service';
 import { db } from '../src/db';
 import { buildToolsForBackend } from '../src/llm-task-manager';
 import { ensureToolsInitialized } from '../src/mcp/index';
+import { classifyToolAction } from '../src/tool-permission';
 
 const registry = getToolRegistry();
 const uid = `note-tool-user-${Date.now()}`;
@@ -24,6 +25,23 @@ describe('笔记四件套 · 注册契约', () => {
   it('四个工具都在 registry（拼错名 = 静默丢弃，模型看不到）', () => {
     const names = registry.list().map((t) => t.name);
     for (const n of NOTE_TOOL_NAMES) expect(names, `缺 ${n}`).toContain(n);
+  });
+
+  it('低频高级工具也已注册，但默认不广播', () => {
+    const names = registry.list().map((t) => t.name);
+    for (const n of NOTE_ADVANCED_TOOL_NAMES) {
+      expect(names, `缺 ${n}`).toContain(n);
+      expect(NOTE_TOOL_NAMES as readonly string[]).not.toContain(n);
+    }
+  });
+
+  it('带写副作用的笔记工具必须被权限层识别为 write', () => {
+    for (const n of [
+      'notes_add', 'notes_update', 'notes_delete', 'notes_toggle',
+      'notes_manage_categories', 'notes_manage_templates', 'notes_manage_dictionaries',
+    ]) {
+      expect(classifyToolAction(n), `${n} 被误判为只读`).toBe('write');
+    }
   });
 
   it('工具 description 写明「仅用户明确要求」边界（方案 §3 用户拍板）', () => {

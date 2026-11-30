@@ -20,7 +20,7 @@ import {
 } from '@yan-zhi/shared';
 import { recordStandaloneUsage } from '../services/usage-ledger.js';
 import { recordModelFailure, recordModelSuccess, resolveModelPrimaryId } from '../services/model-health.js';
-import { streamWebSessionChat } from '../services/web-session-chat.js';
+import { generateWebSessionImage, streamWebSessionChat } from '../services/web-session-chat.js';
 import {
   isDashscopePlatform,
   dashscopeNativeRoot,
@@ -341,7 +341,10 @@ router.post('/web-chat', async (req: Request, res: ExpressResponse) => {
     if (!res.writableEnded) abort.abort();
   });
   try {
-    const iterator = streamWebSessionChat(p.id, messages, { signal: abort.signal })[Symbol.asyncIterator]();
+    const iterator = streamWebSessionChat(p.id, messages, {
+      signal: abort.signal,
+      modelId: String(payload.model || ''),
+    })[Symbol.asyncIterator]();
     const first = await iterator.next();
     if (first.done) {
       res.status(502).json({ error: '网页会话没有返回内容' });
@@ -373,7 +376,8 @@ router.post('/web-chat', async (req: Request, res: ExpressResponse) => {
   } catch (e: any) {
     const message = e?.name === 'AbortError' ? '网页会话请求已中止' : String(e?.message || e);
     if (!res.headersSent) {
-      res.status(502).json({ error: message });
+      const status = Number(e?.status) === 429 ? 429 : 502;
+      res.status(status).json({ error: message, code: e?.code || undefined });
       return;
     }
     try {
@@ -488,6 +492,23 @@ router.post('/images/generations', async (req: Request, res: ExpressResponse) =>
   const p = loadPlatform(req);
   if (!p) { platformNotFound(res, req); return; }
   const payload = (req.body as any)?.payload ?? {};
+  if (p.protocol === 'web-session') {
+    if (rejectDisabledPlatform(p, res)) return;
+    const prompt = String(payload.prompt || '').trim();
+    const model = String(payload.model || 'nano-banana').trim();
+    if (!prompt) {
+      res.status(400).json({ error: 'prompt 必填' });
+      return;
+    }
+    try {
+      const result = await generateWebSessionImage(p.id, model, prompt);
+      res.json({ data: [{ url: result.url, b64_json: result.b64_json }] });
+    } catch (e: any) {
+      const status = Number(e?.status) === 429 ? 429 : 502;
+      res.status(status).json({ error: `网页会话生图失败: ${e?.message || e}`, code: e?.code || undefined });
+    }
+    return;
+  }
   // ★ 百炼走原生通道：兼容模式不支持生图，原样转发只会拿到上游的空体 404（见上方注释）
   if (isDashscopePlatform(baseUrl(p))) {
     // 原生通道不经过 proxyWithRetry，禁用闸要单独兜一道

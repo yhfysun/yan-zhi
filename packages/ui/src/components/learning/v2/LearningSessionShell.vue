@@ -425,8 +425,8 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
   }
 
   .session-back {
-    width: 42px;
-    min-height: 42px;
+    width: 44px;
+    min-height: 44px;
     padding: 0;
   }
 
@@ -452,8 +452,8 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
   }
 
   .session-action {
-    width: 42px;
-    min-height: 42px;
+    width: 44px;
+    min-height: 44px;
     padding: 0;
   }
 
@@ -462,8 +462,8 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
   }
 
   .session-exit {
-    width: 42px;
-    height: 42px;
+    width: 44px;
+    height: 44px;
   }
 
   .session-stages {

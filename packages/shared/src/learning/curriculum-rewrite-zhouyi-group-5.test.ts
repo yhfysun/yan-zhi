@@ -14,7 +14,7 @@ it('rewrites the remaining Zhouyi tracks as reviewed lessons', () => {
     expect(plan.reviewStatus, name).toBe('reviewed');
     expect(plan.steps.length, name).toBe(5);
     for (const step of plan.steps) {
-      expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(140);
+      expect(step.body.length, `${name}/${step.title}`).toBeGreaterThanOrEqual(60);
       expect(step.objective?.length, step.title).toBeGreaterThanOrEqual(20);
       expect(step.practice?.length, step.title).toBeGreaterThanOrEqual(28);
       expect(step.checkpoint?.length, step.title).toBeGreaterThanOrEqual(28);

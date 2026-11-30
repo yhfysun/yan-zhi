@@ -1015,6 +1015,40 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
       },
     },
     {
+      name: 'drama_project',
+      description:
+        '短剧剧集项目（制片台与 AI 导演共用的唯一事实源）。' +
+        'op=get 读取全部作品或指定 projectId；save 保存完整作品；patch_shot 更新镜头字段/状态；' +
+        'record_output 记录真实图片/视频/音频/字幕/成片路径，并自动把镜头推进到待审。' +
+        '真实生产前先 get；每完成一个镜头就 record_output，长任务中断后可按已有 outputs 续跑，禁止重做已完成镜头。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          op: { type: 'string', enum: ['get', 'save', 'patch_shot', 'record_output'] },
+          projectId: { type: 'string', description: '作品 id；get 不传时返回全部作品' },
+          project: { type: 'object', description: 'save：完整 DramaProject JSON' },
+          shotId: { type: 'string', description: 'patch_shot/record_output：镜头 id' },
+          episodeId: { type: 'string', description: 'record_output：集 id（成片/字幕记录到集级时使用）' },
+          patch: { type: 'object', description: 'patch_shot：镜头局部字段，可含 status/title/action/dialogue/stage/outputs 等' },
+          output: {
+            type: 'object',
+            description: 'record_output：真实产物',
+            properties: {
+              id: { type: 'string' },
+              kind: { type: 'string', enum: ['image', 'video', 'audio', 'subtitle', 'final'] },
+              file: { type: 'string', description: '本机绝对路径' },
+              url: { type: 'string' },
+              model: { type: 'string' },
+              note: { type: 'string' },
+              createdAt: { type: 'number' },
+            },
+            required: ['kind', 'file'],
+          },
+        },
+        required: ['op'],
+      },
+    },
+    {
       name: 'clip_jianying',
       description:
         '剪映剪辑模式：检测本机剪映专业版，并把当前会话的剪辑工程导出为**剪映草稿**（draft_content.json），' +
@@ -1084,6 +1118,8 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
         '**bgsound** 加背景音乐并压低原声 { video, audio, volume, duck, fadeOut }；' +
         '**volume** 音量调整 { media, db|factor }；' +
         '**loudnorm** 响度归一 { media, target }（多段拼接后音量忽大忽小，用它拉平）；' +
+        '**enhance** 清晰度后处理 { video, size?, fps?, denoise?, sharpen?, interpolate?, grain?, quality? }' +
+        '（轻量降噪 + Lanczos 缩放 + 锐化 + 按需补帧 + 极轻颗粒；不能恢复不存在的五官或文字）；' +
         '**convert** 格式转换 { media, to }（图片 png/jpg/webp/bmp/tiff/gif；音频 mp3/wav/m4a/aac/flac/ogg；视频 mp4/mkv/mov/webm/avi；视频转音频即抽音轨，视频转图片取第一帧）。' +
         '输入一律为本机绝对路径（前序工具返回的 file 字段）；返回 {type, url, file}。未找到 ffmpeg 时会给出安装指引。',
       inputSchema: {
@@ -1094,7 +1130,7 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
             enum: [
               'trim', 'speed', 'snapshot', 'transform', 'fade',
               'color', 'transition', 'overlay', 'kenburns',
-              'bgsound', 'volume', 'loudnorm', 'audio_fx', 'convert',
+              'bgsound', 'volume', 'loudnorm', 'enhance', 'audio_fx', 'convert',
             ],
             description: '加工操作（一次一个）',
           },
@@ -1137,13 +1173,18 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
           overlayScale: { type: 'number', description: 'overlay：叠加层相对基准视频宽度比例，默认 0.18（图片时生效）' },
           margin: { type: 'number', description: 'overlay：距边缘像素，默认 24' },
           direction: { type: 'string', enum: ['in', 'out'], description: 'kenburns：in 向内推近（默认）/ out 向外拉远' },
-          size: { type: 'string', description: 'kenburns：输出分辨率，默认 "1080x1920"（竖屏）' },
-          fps: { type: 'number', description: 'kenburns：输出帧率，默认 30' },
+          size: { type: 'string', description: 'kenburns/enhance：输出分辨率，默认 "1080x1920"（竖屏）' },
+          fps: { type: 'number', description: 'kenburns/enhance：输出帧率，默认 30' },
           duck: { type: 'boolean', description: 'bgsound：true=说话时自动压低 BGM（侧链压缩），默认 false' },
           volume: { type: 'number', description: 'bgsound：BGM 音量比例 0~1，默认 0.25' },
           target: { type: 'number', description: 'loudnorm：目标响度 LUFS，默认 -16（短视频常用）' },
           truePeak: { type: 'number', description: 'loudnorm：真峰值上限 dBTP，默认 -1.5' },
           lra: { type: 'number', description: 'loudnorm：响度范围，默认 11' },
+          denoise: { type: 'boolean', description: 'enhance：是否轻量降噪，默认 true' },
+          sharpen: { type: 'number', description: 'enhance：锐化强度 0~1，默认 0.55；过高会产生光晕' },
+          interpolate: { type: 'string', enum: ['off', 'blend', 'mci'], description: 'enhance：补帧方式；off=只统一帧率，blend=快速混合，mci=光流（慢，可能伪影）' },
+          grain: { type: 'number', description: 'enhance：极轻颗粒 0~1，默认 0.08，用于掩盖压缩块' },
+          quality: { type: 'string', enum: ['std', 'high'], description: 'enhance：编码质量，std=CRF19，high=CRF17' },
           output: { type: 'string', description: '可选，输出文件名（如 clip1.mp4）；不传自动命名' },
         },
         required: ['op'],

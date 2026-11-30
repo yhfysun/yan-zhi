@@ -1157,6 +1157,44 @@ async function ensureGuest(tabId, timeoutMs = 5000) {
   }
   return waitForGuest(tid, timeoutMs);
 }
+
+/**
+ * 已存在的 webview tab 失去 guest 后，请求渲染层重新挂载并等待注册。
+ *
+ * ★ 应用级浏览器不能依赖 BrowserPanel 常驻：用户切会话、收起预览、开发热重载，
+ *   都可能让承载 <webview> 的组件卸载。主进程的 tab 元数据还在，但 guest 已经没了；
+ *   此时若只 waitForGuest，渲染层永远收不到重建信号，后续读取/点击会被误判成
+ *   “浏览器未打开”。这里复用稳定的 tabCreated 通道重播壳信息，让面板按原 tabId
+ *   重建 <webview>，任务可从同一锚点继续。
+ */
+async function reviveWebviewGuest(tabId, timeoutMs = 30000) {
+  const tid = String(tabId || '').trim();
+  if (!tid) return null;
+  const existing = guestWebContents(tid);
+  if (existing) return existing;
+  const meta = webviewTabs.get(tid);
+  if (!meta) return null;
+
+  const scope = meta.scope || 'preview';
+  const url = broadcastTabUrl.get(tid) || meta.url || '';
+  const started = Date.now();
+  let attempt = 0;
+  while (Date.now() - started < timeoutMs) {
+    attempt += 1;
+    try {
+      sendToTabOwner(tid, 'browserView:tabCreated', tid, url || null, scope, false);
+      console.log(`[browser-action] 已请求重建 guest: tab=${tid} scope=${scope} attempt=${attempt}`);
+    } catch { /* ignore */ }
+    const remaining = Math.max(1, timeoutMs - (Date.now() - started));
+    const wc = await waitForGuest(tid, Math.min(5000, remaining));
+    if (wc) {
+      console.log(`[browser-action] guest 重建完成: tab=${tid} 耗时=${Date.now() - started}ms`);
+      return wc;
+    }
+  }
+  console.log(`[browser-action] guest 重建超时: tab=${tid} scope=${scope} 耗时=${Date.now() - started}ms`);
+  return null;
+}
 const sleepMs = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ============================================================
@@ -8541,6 +8579,11 @@ async function runBrowserAction(convId, tabId, action, args, flow) {
   if (isWebviewEngine()) {
     // webview 引擎：guest 由渲染层 <webview> 承载，fromId 拿到后复用下面全部 action 实现
     wc = await ensureGuest(tabId || activeTabId, 3000);
+    // 已有 tab 的 guest 可能因面板卸载/渲染层热重载而消失。非 navigate 动作也必须
+    // 主动请求重建，否则 get_page_content/click 等会静默卡在“<webview> 尚未就绪”。
+    if (!wc && tabId && action !== 'navigate' && webviewTabs.has(String(tabId))) {
+      wc = await reviveWebviewGuest(tabId, 30000);
+    }
     // navigate 是特例：面板停在"浏览器首页/主页"（无任何已导航页）时还没有 <webview>、
     // guest 自然不存在。此时不能直接报"未打开"——应先让渲染层在该 scope 打开目标页并建出
     // <webview>（:src=url → dom-ready → 注册 guest），再等 guest 出现后继续导航。

@@ -2049,6 +2049,9 @@
         <button class="cp-btn ghost" :disabled="loadingList" @click="loadProjects" title="重新读取项目列表">
           <el-icon :size="13"><Refresh /></el-icon>刷新
         </button>
+        <button class="cp-btn ghost" @click="dramaStudioOpen = true" title="管理剧集、角色资产、导演站位、提案与分集生产">
+          <el-icon :size="13"><VideoCamera /></el-icon>剧集制作
+        </button>
         <button class="cp-btn primary" @click="newProjectDialog = true">
           <el-icon :size="13"><Plus /></el-icon>新建项目
         </button>
@@ -2573,6 +2576,15 @@
       </button>
     </div>
 
+    <Teleport to="body">
+      <DramaProductionStudio
+        v-if="dramaStudioOpen"
+        :web-connectors="dramaWebConnectorOptions"
+        @close="dramaStudioOpen = false"
+        @start-production="startDramaProduction"
+      />
+    </Teleport>
+
     <!-- 项目目录选择（复用空间机制：绑定 dirPath 后该项目的素材/成片都归档到该目录） -->
     <WorkspaceDirDialog v-model="spaceDirPicker" :current-path="currentSpaceDir" @selected="onDirSelected" />
 
@@ -2582,6 +2594,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   ArrowLeft, ArrowRight, Back, Check, ChatLineSquare, CopyDocument, Crop, DArrowLeft, DArrowRight, Delete, Files,
   Close, EditPen, FolderOpened, Headset, List, Loading, MagicStick, Microphone, Picture, Plus, Refresh, RefreshLeft, RefreshRight, Scissor, Star, Timer, Tools, VideoCamera, VideoPlay, View, WarningFilled,
@@ -2589,6 +2602,7 @@ import {
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import WorkspaceDirDialog from '../components/WorkspaceDirDialog.vue';
+import DramaProductionStudio from '../components/drama/DramaProductionStudio.vue';
 import EffectCardGrid from '../components/clip/EffectCardGrid.vue';
 import ClipVectorLayer from '../components/clip/ClipVectorLayer.vue';
 import { useSpaceStore } from '../stores/space';
@@ -2635,7 +2649,7 @@ import { clampMenuPos } from '../utils/menuPosition';
 import {
   COLOR_EFFECTS, FX_EFFECTS, TEXT_ANIMATIONS, AUDIO_EFFECTS, MASK_SHAPES, MASK_KEYS, TEXT_STYLES,
   TRANSITIONS, OVERLAY_POSITIONS, BLEND_MODES, EFFECT_LAYERS, FONT_FAMILIES, HSL_BANDS, groupEffects, effectIds, fxParamsOf, matchSfx, type TextStylePreset,
-  packMainTrackRange, unpackCompound,
+  packMainTrackRange, unpackCompound, type WebConnectorSelection,
 } from '@yan-zhi/shared';
 
 /**
@@ -2785,6 +2799,24 @@ const clipChatInputRef = ref<{ fillInput: (text: string) => void } | null>(null)
 const lead = computed<LeadMode>(() => leadOf(activeMode.value));
 // 视图：projects = 项目列表（进模式先看这个）；editor = 时间轴编辑
 const view = ref<'projects' | 'editor'>('projects');
+const dramaStudioOpen = ref(false);
+const dramaDispatchStarting = ref(false);
+const router = useRouter();
+const dramaWebConnectorOptions = computed(() => chat.platformStore.platforms
+  .filter((platform) => platform.protocol === 'web-session')
+  .map((platform) => ({
+    id: platform.id,
+    name: platform.name,
+    models: chat.platformStore.models
+      .filter((model) => model.platformId === platform.id)
+      .map((model) => ({
+        id: model.id,
+        modelId: model.modelId,
+        name: model.alias || model.modelId,
+        type: model.type,
+      })),
+  }))
+  .filter((connector) => connector.models.length > 0));
 const projectList = ref<ProjectListItem[]>([]);
 
 const loadingList = ref(false);
@@ -5515,6 +5547,208 @@ function togglePlay() {
     seek(next);
   }, 250);
   note('播放中（实时模式约 4fps，切「成片」可流畅播放）');
+}
+
+type DramaProductionPayload = {
+  title: string;
+  episodeTitle: string;
+  tier: string;
+  estimatedCost: number;
+  productionPack: string;
+  previewPrompt: string;
+  channel: 'agent' | 'web';
+  webConnectorId?: string;
+  webModelRowId?: string;
+};
+
+function resolveDramaWebConnector(payload: DramaProductionPayload): WebConnectorSelection | null {
+  if (payload.webConnectorId && payload.webModelRowId) {
+    const connector = chat.platformStore.platforms.find((platform) => platform.id === payload.webConnectorId && platform.protocol === 'web-session');
+    const model = chat.platformStore.models.find((item) => item.id === payload.webModelRowId && item.platformId === payload.webConnectorId);
+    if (!connector || !model) return null;
+    return {
+      connectorId: connector.id,
+      connectorName: connector.name,
+      modelRowId: model.id,
+      modelId: model.modelId,
+      modelName: model.alias || model.modelId,
+      modelType: model.type,
+    };
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem('yz:webConnectorSelection') || 'null') as WebConnectorSelection | null;
+    if (saved?.connectorId && saved.modelRowId) {
+      const connector = chat.platformStore.platforms.find((platform) => platform.id === saved.connectorId && platform.protocol === 'web-session');
+      const model = chat.platformStore.models.find((item) => item.id === saved.modelRowId && item.platformId === saved.connectorId);
+      if (connector && model) return { ...saved, connectorName: connector.name || saved.connectorName, modelType: model.type };
+    }
+  } catch { /* 没有保存选择时继续自动挑 */ }
+  const connector = [...chat.platformStore.platforms]
+    .filter((platform) => platform.protocol === 'web-session' && platform.llmEnabled !== false)
+    .sort((a, b) => Number(/豆包/.test(b.name || '')) - Number(/豆包/.test(a.name || '')))[0];
+  if (!connector) return null;
+  const model = chat.platformStore.models.find((item) => item.platformId === connector.id && item.type === 'llm' && item.enabled)
+    || chat.platformStore.models.find((item) => item.platformId === connector.id && item.enabled);
+  if (!model) return null;
+  return {
+    connectorId: connector.id,
+    connectorName: connector.name,
+    modelRowId: model.id,
+    modelId: model.modelId,
+    modelName: model.alias || model.modelId,
+    modelType: model.type,
+  };
+}
+
+function pickDramaChatModel(tier: string): any | null {
+  const models = (chat.chatModels.value || []) as any[];
+  if (!models.length) return null;
+  const scoreOf = (model: any): number => {
+    const haystack = `${model.alias || ''} ${model.modelId || ''} ${model.description || ''}`.toLowerCase();
+    const caps = Array.isArray(model.capabilities)
+      ? model.capabilities.map((item: unknown) => String(item).toLowerCase())
+      : [];
+    let score = 0;
+    if (tier === 'fast') {
+      if (/(flash|turbo|instant|mini|lite|fast|speed)/.test(haystack)) score += 45;
+      if (/(pro|max|opus|reasoning|thinking)/.test(haystack)) score -= 20;
+    } else if (tier === 'quality') {
+      if (/(pro|max|opus|reasoning|thinking|plus)/.test(haystack)) score += 35;
+      if (/(flash|turbo|mini|instant|lite)/.test(haystack)) score -= 8;
+    } else {
+      if (/(flash|turbo|plus)/.test(haystack)) score += 18;
+      if (/(pro|max|reasoning|thinking)/.test(haystack)) score += 8;
+    }
+    if (caps.includes('vision')) score += 12;
+    if (caps.includes('tools') || caps.includes('function_call')) score += 8;
+    if (Number(model.contextWindow) >= 64000) score += 6;
+    const unitPrice = Number(model.pricing?.input || 0) + Number(model.pricing?.output || 0);
+    if (unitPrice > 0) score -= unitPrice * (tier === 'fast' ? 10 : tier === 'balanced' ? 4 : 1.5);
+    if (model.lastChatTestOk === false) score -= 60;
+    else if (model.lastChatTestOk === true) score += 8;
+    return score;
+  };
+  return [...models].sort((a, b) => scoreOf(b) - scoreOf(a) || String(a.id).localeCompare(String(b.id)))[0] || null;
+}
+
+function buildDramaAgentPrompt(payload: DramaProductionPayload, model: any): string {
+  const modelLabel = model?.alias || model?.modelId || model?.id || '当前模型';
+  const budget = Math.max(0.1, Number(payload.estimatedCost) || 0.1);
+  return `【短剧制片台真实生产任务】
+作品：${payload.title}
+本集：${payload.episodeTitle}
+制作档位：${payload.tier}
+本次生产费用上限：约 ¥${budget.toFixed(2)}（超过前必须先停下说明原因，未经确认不得继续批量调用）
+当前规划模型：${modelLabel}
+
+请作为 AI 短剧导演直接执行，不要重写一套脱离生产包的分镜。除模型/ffmpeg 缺失、付费下载、登录验证码或预算超限外，普通创作选择按生产包默认值自动完成，不要逐镜停下来询问。
+
+执行要求：
+1. 先读取并审计生产包，优先修正阻塞项，再开始真实生成。
+2. 每类媒体模型只调用一次 list_models 做能力盘点，然后自动路由，不为每个镜头重复查询。
+3. 模型选择同时权衡速度、成本、稳定性：草稿静态帧走快速图片模型；人物近景和提案封面走更稳的图片模型；只有真实动作镜头才走视频模型；TTS 按角色固定音色。
+   质量是硬约束：预算不足时只缩小试片集数或批量范围，不得降低关键镜头、人物近景、开场结尾和最终 1080p 分辨率。
+4. 同场景静态镜头优先生成 2×2 关键帧拼图，再用 python_exec 按固定网格裁切并做 Ken Burns/推拉摇移。人物近景或拼图质量不合格时，只重做对应单帧。
+5. 视频模型只处理生产包标记为 image-to-video/text-to-video 的镜头。图生视频不可用时才降级文生视频，并明确标注降级。
+6. 不允许用“2 倍速生成整段再慢放”来伪造 3 分钟内容。目标时长必须由多个 3~8 秒镜头、切镜、静态图运镜和必要的局部慢动作组成。
+7. 清晰度优先原生 1080p。后期按生产包顺序做轻量 hqdn3d、Lanczos、unsharp、按需 minterpolate 和极轻颗粒；不要声称能恢复不存在的五官或文字。
+8. 先快速生成一个静态代表镜头和一个真实动作镜头做内部试片。没有明显失败就继续本集，不要等第二次确认；发现失败只重试失败镜头。
+9. 配音、字幕、拼接、混音和最终导出尽量使用现有工具完成。所有产物写入当前会话目录并汇报绝对路径、模型来源、调用次数、失败项和总耗时。
+10. 不得伪造生成成功、文件路径或模型输出。缺能力时给出具体模型能力、配置位置和重试方式。
+
+以下是已锁定的整集生产包：
+
+${payload.productionPack}`;
+}
+
+function buildDramaWebPrompt(payload: DramaProductionPayload, connector: WebConnectorSelection): string {
+  return `【短剧制片台 · 网页模型直接请求】
+请使用当前网页模型完成以下短剧生产包。连接器：${connector.connectorName} / ${connector.modelName}
+作品：${payload.title}
+本集：${payload.episodeTitle}
+档位：${payload.tier}
+
+这是应用发出的一次请求。请直接返回可落地结果，不要声称调用了当前网页不存在的工具，也不要编造图片或视频文件路径。
+
+任务：
+1. 审计并补强整集分镜，检查时长、景别、站位、台词和钩子。
+2. 输出角色、场景、道具和音色的一致性锚点。
+3. 给出逐镜最终生成提示词，优先适配豆包/当前网页模型。
+4. 保持关键镜头质量：近景、特写、开场、结尾、反转和关键道具必须单独高质量生成。
+5. 降本只能减少批量范围，不得降低关键镜头和最终 1080p 质量。
+6. 若当前模型只能生成图片，请只处理最需要的一张关键帧；若只能输出文本，请清楚说明需要用户下一步选择哪个网页图片模型。
+7. 结果尽量使用结构化 JSON 和简短说明，方便制片台继续使用。
+
+生产包：
+${payload.productionPack}`;
+}
+
+function buildDramaWebImagePrompt(payload: DramaProductionPayload, connector: WebConnectorSelection): string {
+  return `【短剧关键帧生成】
+连接器：${connector.connectorName} / ${connector.modelName}
+作品：${payload.title}
+本集：${payload.episodeTitle}
+
+请只生成当前选中镜头的一张高质量关键帧，不生成拼图，不添加任何文字、字幕、水印或边框。
+保持角色、场景、站位和镜头构图一致。如果当前网页图片模型支持尺寸选择，优先 1080×1920；横屏项目优先 1920×1080。
+
+${payload.previewPrompt || payload.productionPack}`;
+}
+
+async function startDramaProduction(payload: DramaProductionPayload): Promise<void> {
+  if (dramaDispatchStarting.value) return;
+  dramaDispatchStarting.value = true;
+  try {
+    const isWeb = payload.channel === 'web';
+    const webConnector = isWeb ? resolveDramaWebConnector(payload) : null;
+    const model = isWeb ? null : pickDramaChatModel(payload.tier);
+    if (isWeb && !webConnector) {
+      note('没有可用的网页连接器。请先到“模型平台”添加豆包等网页 AI 连接器');
+      return;
+    }
+    if (isWeb && webConnector?.modelType !== 'llm' && webConnector?.modelType !== 'image') {
+      note('当前网页模型不是文本或图片模型，无法执行短剧生产；请选择豆包文本模型或图片模型');
+      return;
+    }
+    if (!isWeb && !model) {
+      note('没有可用的对话模型，无法启动 AI 短剧导演');
+      return;
+    }
+    const title = `${isWeb ? '网页制片' : '短剧制片'}｜${payload.title}｜${payload.episodeTitle}`;
+    const convId = await chat.store.createConversation(title, {
+      platformId: isWeb ? webConnector!.connectorId : model.platformId,
+      modelId: isWeb ? webConnector!.modelId : model.modelId,
+      agentId: isWeb ? 'a_builtin_web_connector_agent' : 'a_builtin_storyboard_agent',
+      taskType: 'short_drama',
+      source: 'drama-studio',
+      sourceMeta: {
+        scope: 'drama-production',
+      },
+    });
+    await chat.selectConv(convId);
+    if (isWeb) chat.setWebConnectorSelection(webConnector);
+    else chat.selectedModelId.value = model.id;
+    await nextTick();
+    chat.input.value = isWeb
+      ? (webConnector!.modelType === 'image'
+        ? buildDramaWebImagePrompt(payload, webConnector!)
+        : buildDramaWebPrompt(payload, webConnector!))
+      : buildDramaAgentPrompt(payload, model);
+    await nextTick();
+    const running = chat.send();
+    dramaStudioOpen.value = false;
+    note(isWeb
+      ? `已提交网页模型：${webConnector!.connectorName} / ${webConnector!.modelName}`
+      : `已启动真实制片：${model.alias || model.modelId}`);
+    void running.catch((error) => {
+      note(`制片任务启动后失败：${error instanceof Error ? error.message : String(error)}`);
+    });
+    await router.push({ name: 'chat-detail', params: { convId } });
+  } catch (error) {
+    note(`启动真实制片失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    dramaDispatchStarting.value = false;
+  }
 }
 
 // ===== 项目管理（剪映式草稿箱）=====

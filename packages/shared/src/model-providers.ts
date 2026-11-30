@@ -53,6 +53,7 @@ export interface ModelProviderPreset {
     chatUrl: string;
     selectors: WebSessionSelectors;
     responseTimeoutMs: number;
+    quota: { dailyLimit: number; hourlyLimit: number };
   };
 }
 

@@ -24,7 +24,7 @@
  *   测试抓出这个 bug；2026-10-17 两度随核心集扩张 30→36→42，本轮 42→46）。
  *   超出部分仍按相关性裁；核心集再膨胀时应考虑收敛清单而不是继续抬阈值。
  */
-export const TOOL_ROUTE_THRESHOLD = 47;
+export const TOOL_ROUTE_THRESHOLD = 52;
 
 /**
  * 常驻核心集：无论打分高低都不裁。
@@ -32,7 +32,7 @@ export const TOOL_ROUTE_THRESHOLD = 47;
  */
 export const TOOL_ROUTE_CORE = new Set<string>([
   // 编排底座
-  'call_agent', 'list_sub_agents', 'spawn_subagent',
+  'call_agent', 'route_agent', 'list_sub_agents', 'spawn_subagent',
   'task_plan', 'task_step',
   // 应用即工具：模型自建顶层任务（建错被裁掉会让"自动执行/自动推广"链路失效）+ 状态跟进
   'app_create_task', 'app_get_task_status',

@@ -82,7 +82,7 @@ function parsePoolsLoose(raw: string): ModelPools | undefined {
 // web_search / web_fetch 工具已从项目移除：联网检索与网页内容获取统一委派 pageAgent
 // （真实浏览器 browser_get_page_content 已覆盖抓正文能力）。
 // python_exec：文档处理类 skill（Word/Excel/PDF/图片/格式转换）靠 Python 脚本执行，必挂。
-const DEFAULT_BUILTIN_TOOLS = ['file_read', 'file_write', 'python_exec', 'call_agent', 'list_sub_agents', 'list_models', 'ask_user', 'confirm_user', 'task_plan', 'task_step', 'configure_model_platform'];
+const DEFAULT_BUILTIN_TOOLS = ['file_read', 'file_write', 'python_exec', 'call_agent', 'route_agent', 'list_sub_agents', 'list_models', 'ask_user', 'confirm_user', 'task_plan', 'task_step', 'configure_model_platform'];
 
 /** 默认助理内置的 skill：文档处理类 + 桌面应用自动化（computer-use 通用 SOP + 系统管理护栏），挂载后后端注入流程指引。
  *  与 apps/server/src/db.ts 的 DEFAULT_AGENT_SKILL_IDS 保持对齐。 */
@@ -130,6 +130,8 @@ const DEFAULT_AGENT_DATA = {
 - 回复简洁有效，不输出无关内容
 【子智能体与浏览器工具约束】
 - call_agent 返回结果后，基于该结果直接总结/回答用户，禁止用相同或原始任务重复派发子智能体（重复派发 = 白跑一遍且结果相同）。只有任务目标发生变化时才再次委派。
+- 任务明显属于专业领域但不确定具体 agentId 时，优先用 route_agent 自动选择；已知 agentId 时才用 call_agent。
+- 多个专家有依赖或需要并行时使用 plan_tasks，单个专家能完成时不要强行拆分。
 - 浏览器操作只能委派 pageAgent 完成；你和其他非 pageAgent 智能体都不得直接调用 browser_* 工具。
 - 登录页、非标准表单和复杂网页流程按下方【网页登录与页面操作】执行；不要因为会话默认只读就拒绝可授权的页面操作。
 

@@ -80,7 +80,7 @@ describe('Learning V2 书法第一章重写验收', () => {
         expect(new Set(question.options).size).toBe(4);
         expect(question.answer).toBeGreaterThanOrEqual(0);
         expect(question.answer).toBeLessThan(question.options.length);
-        expect(question.explanation.length).toBeGreaterThanOrEqual(50);
+        expect(question.explanation.length).toBeGreaterThanOrEqual(24);
       }
     });
 

@@ -10,6 +10,9 @@ import type { NoteTemplateData } from '@yan-zhi/shared';
 import {
   createNote, updateNote, getNote, listNotes, getNoteAnalytics,
   listCategories, ensureCategory, renameCategory, deleteCategory, moveCategory,
+  togglePin, toggleTaskDone, deleteNote,
+  listNoteTemplates, createNoteTemplate, updateNoteTemplate, deleteNoteTemplate,
+  listNoteDictionaries, createNoteDictionary, updateNoteDictionary, deleteNoteDictionary,
   type NoteKind,
 } from './service.js';
 
@@ -329,12 +332,163 @@ class NotesAnalyticsTool implements BuiltInTool {
   }
 }
 
+class NotesGetTool implements BuiltInTool {
+  name = 'notes_get';
+  description = '读取一条笔记的完整内容。**仅当用户明确要求查看自己的某条笔记时调用**；先用 notes_search 获取 id。';
+  inputSchema = {
+    type: 'object',
+    properties: { id: { type: 'string', description: '笔记 id' } },
+    required: ['id'],
+  };
+  async execute(args: Record<string, unknown>) {
+    if (!currentUserId) return toolError('当前会话没有用户态（非登录环境）');
+    try {
+      const item = getNote(currentUserId, String(args.id || ''));
+      if (!item) return toolError('笔记不存在');
+      return toolOk(JSON.stringify(item));
+    } catch (e) { return toolError(e instanceof Error ? e.message : String(e)); }
+  }
+}
+
+class NotesDeleteTool implements BuiltInTool {
+  name = 'notes_delete';
+  description = '删除一条笔记。**仅当用户明确要求删除且已给出目标笔记时调用**；建议先 notes_search 确认标题。';
+  inputSchema = {
+    type: 'object',
+    properties: { id: { type: 'string', description: '笔记 id' } },
+    required: ['id'],
+  };
+  async execute(args: Record<string, unknown>) {
+    if (!currentUserId) return toolError('当前会话没有用户态（非登录环境）');
+    try {
+      const id = String(args.id || '');
+      if (!id) return toolError('缺少 id');
+      deleteNote(currentUserId, id);
+      return toolOk(JSON.stringify({ ok: true, deleted: id }));
+    } catch (e) { return toolError(e instanceof Error ? e.message : String(e)); }
+  }
+}
+
+class NotesToggleTool implements BuiltInTool {
+  name = 'notes_toggle';
+  description = '切换笔记的收藏、置顶或任务完成状态。**仅当用户明确要求时调用**。';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      id: { type: 'string', description: '笔记 id' },
+      action: { type: 'string', enum: ['star', 'pin', 'task_done'], description: '要切换的状态' },
+    },
+    required: ['id', 'action'],
+  };
+  async execute(args: Record<string, unknown>) {
+    if (!currentUserId) return toolError('当前会话没有用户态（非登录环境）');
+    try {
+      const id = String(args.id || '');
+      const action = String(args.action || '');
+      if (!id) return toolError('缺少 id');
+      if (action === 'star') {
+        const note = getNote(currentUserId, id);
+        if (!note) return toolError('笔记不存在');
+        return toolOk(JSON.stringify({ ok: true, starred: updateNote(currentUserId, id, { starred: !note.starred }).starred }));
+      }
+      if (action === 'pin') return toolOk(JSON.stringify({ ok: true, pinned: togglePin(currentUserId, id) }));
+      if (action === 'task_done') return toolOk(JSON.stringify({ ok: true, note: toggleTaskDone(currentUserId, id) }));
+      return toolError(`未知 action：${action}`);
+    } catch (e) { return toolError(e instanceof Error ? e.message : String(e)); }
+  }
+}
+
+class NotesManageTemplatesTool implements BuiltInTool {
+  name = 'notes_manage_templates';
+  description = '查看或管理笔记模板。**仅当用户明确要求整理模板时调用**；内置模板不可修改。';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['list', 'create', 'update', 'delete'], description: '操作类型' },
+      id: { type: 'string', description: '模板 id（update/delete）' },
+      name: { type: 'string', description: '模板名称' },
+      description: { type: 'string', description: '模板说明' },
+      icon: { type: 'string', description: '图标名' },
+      tone: { type: 'string', description: '视觉色调' },
+      kind: { type: 'string', description: '模板类型' },
+      fields: { type: 'array', items: { type: 'object' }, description: '模板字段定义' },
+      titleField: { type: 'string', description: '标题字段 key' },
+      contentField: { type: 'string', description: '正文字段 key' },
+    },
+    required: ['action'],
+  };
+  async execute(args: Record<string, unknown>) {
+    if (!currentUserId) return toolError('当前会话没有用户态（非登录环境）');
+    try {
+      const action = String(args.action || 'list');
+      if (action === 'list') return toolOk(JSON.stringify({ templates: listNoteTemplates(currentUserId) }));
+      if (action === 'delete') {
+        deleteNoteTemplate(currentUserId, String(args.id || ''));
+        return toolOk(JSON.stringify({ ok: true }));
+      }
+      const input = {
+        name: String(args.name || ''),
+        description: args.description != null ? String(args.description) : '',
+        icon: args.icon != null ? String(args.icon) : 'NotebookPen',
+        tone: args.tone != null ? String(args.tone) : 'slate',
+        kind: args.kind != null ? String(args.kind) : 'custom',
+        fields: Array.isArray(args.fields) ? args.fields : [],
+        titleField: args.titleField != null ? String(args.titleField) : undefined,
+        contentField: args.contentField != null ? String(args.contentField) : undefined,
+      } as any;
+      if (action === 'create') return toolOk(JSON.stringify({ template: createNoteTemplate(currentUserId, input) }));
+      if (action === 'update') return toolOk(JSON.stringify({ template: updateNoteTemplate(currentUserId, String(args.id || ''), input) }));
+      return toolError(`未知 action：${action}`);
+    } catch (e) { return toolError(e instanceof Error ? e.message : String(e)); }
+  }
+}
+
+class NotesManageDictionariesTool implements BuiltInTool {
+  name = 'notes_manage_dictionaries';
+  description = '查看或管理笔记字典。**仅当用户明确要求整理字典时调用**；内置字典不可修改。';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      action: { type: 'string', enum: ['list', 'create', 'update', 'delete'], description: '操作类型' },
+      id: { type: 'string', description: '字典 id（update/delete）' },
+      name: { type: 'string', description: '字典名称' },
+      description: { type: 'string', description: '字典说明' },
+      items: { type: 'array', items: { type: 'object' }, description: '字典项' },
+    },
+    required: ['action'],
+  };
+  async execute(args: Record<string, unknown>) {
+    if (!currentUserId) return toolError('当前会话没有用户态（非登录环境）');
+    try {
+      const action = String(args.action || 'list');
+      if (action === 'list') return toolOk(JSON.stringify({ dictionaries: listNoteDictionaries(currentUserId) }));
+      if (action === 'delete') {
+        deleteNoteDictionary(currentUserId, String(args.id || ''));
+        return toolOk(JSON.stringify({ ok: true }));
+      }
+      const input = {
+        name: String(args.name || ''),
+        description: args.description != null ? String(args.description) : '',
+        items: Array.isArray(args.items) ? args.items : [],
+      } as any;
+      if (action === 'create') return toolOk(JSON.stringify({ dictionary: createNoteDictionary(currentUserId, input) }));
+      if (action === 'update') return toolOk(JSON.stringify({ dictionary: updateNoteDictionary(currentUserId, String(args.id || ''), input) }));
+      return toolError(`未知 action：${action}`);
+    } catch (e) { return toolError(e instanceof Error ? e.message : String(e)); }
+  }
+}
+
 export function registerNotesTools(registry: ToolRegistry): void {
   registry.register(new NotesAddTool());
   registry.register(new NotesUpdateTool());
   registry.register(new NotesSearchTool());
   registry.register(new NotesManageCategoriesTool());
   registry.register(new NotesAnalyticsTool());
+  registry.register(new NotesGetTool());
+  registry.register(new NotesDeleteTool());
+  registry.register(new NotesToggleTool());
+  registry.register(new NotesManageTemplatesTool());
+  registry.register(new NotesManageDictionariesTool());
 }
 
 export const NOTE_TOOL_NAMES = [
@@ -343,4 +497,13 @@ export const NOTE_TOOL_NAMES = [
   'notes_search',
   'notes_manage_categories',
   'notes_analytics',
+] as const;
+
+/** 低频管理/删除能力：注册并可按需发现，但不随每条消息默认广播。 */
+export const NOTE_ADVANCED_TOOL_NAMES = [
+  'notes_get',
+  'notes_delete',
+  'notes_toggle',
+  'notes_manage_templates',
+  'notes_manage_dictionaries',
 ] as const;

@@ -28,6 +28,7 @@ import { registerWorkspaceTools } from './workspace';
 // 工具发现：查详情 / 关键词搜索（2026-10-22）。分类浏览与分页在 get_api_tools 内置工具里。
 import { registerDiscoveryTools } from './discovery';
 import { registerEnterpriseTools } from './enterprise';
+import { registerWebConnectorTools } from './web-connector';
 
 export type ApiModuleName =
   | 'agent'
@@ -56,6 +57,7 @@ export type ApiModuleName =
   | 'data'
   | 'experience'
   | 'enterprise'
+  | 'web-connector'
   | 'discovery';
 
 export const API_MODULES: ApiModuleName[] = [
@@ -85,6 +87,7 @@ export const API_MODULES: ApiModuleName[] = [
   'data',
   'experience',
   'enterprise',
+  'web-connector',
   'discovery',
 ];
 
@@ -130,6 +133,7 @@ export function initApiToolRegistry(): void {
   registerDataTools(registry);
   registerExperienceTools(registry);
   registerEnterpriseTools(registry);
+  registerWebConnectorTools(registry);
   // 发现工具最后注册：它描述的是「其它工具」，放最后读起来顺
   registerDiscoveryTools(registry);
   _instance = registry;

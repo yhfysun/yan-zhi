@@ -326,6 +326,28 @@ function openConsoleTab() {
   white-space: nowrap;
 }
 
+/* 320px 一代小屏给右侧操作留足空间；当前任务信息在输入区仍可看到。 */
+@media (max-width: 360px) {
+  .mobile-chat-topbar {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+
+  .mobile-chat-title {
+    display: none;
+  }
+
+  :deep(.mode-pill) {
+    width: 54px;
+    gap: 2px;
+    padding: 0 3px;
+  }
+
+  :deep(.mode-pill-text) {
+    font-size: 12px;
+  }
+}
+
 .new-chat-btn {
   flex-shrink: 0;
   margin-left: 6px;

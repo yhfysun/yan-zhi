@@ -829,7 +829,7 @@ const enhancedPatch = (
     sourceRefs: detail.sourceRefs,
     steps: plan.steps.map((step, index) => ({
       ...step,
-      body: `${step.body}${detail.verification[index]}`,
+      practice: [step.practice, detail.verification[index]].filter(Boolean).join(' '),
     })),
   };
 };

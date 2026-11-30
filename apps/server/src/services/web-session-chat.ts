@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { BrowserContext, Locator, Page } from 'playwright';
-import type { ChatChunk, Message, WebSessionConfig } from '@yan-zhi/shared';
+import {
+  findTiancaiWebSessionModel,
+  type ChatChunk,
+  type Message,
+  type WebSessionConfig,
+} from '@yan-zhi/shared';
 import { db, dataDir } from '../db.js';
 import { decrypt } from '../utils/crypto.js';
 import { buildWebSessionPrompt, parseStoredWebSessionConfig } from './web-session-config.js';
@@ -22,13 +27,27 @@ interface WebSessionCredential {
 const runtimes = new Map<string, WebSessionRuntime>();
 const PROFILE_IDLE_MS = 10 * 60_000;
 
+export class WebSessionQuotaError extends Error {
+  readonly status = 429;
+  readonly code = 'WEB_SESSION_QUOTA_EXCEEDED';
+
+  constructor(message: string) {
+    super(message);
+    this.name = 'WebSessionQuotaError';
+  }
+}
+
 function browserExecutable(): string | undefined {
   const explicit = String(process.env.YZ_WEB_SESSION_CHROME || '').trim();
   const candidates = [
     explicit,
     process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : '',
     process.platform === 'win32' ? 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe' : '',
+    process.platform === 'win32' && process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, 'Google', 'Chrome', 'Application', 'chrome.exe')
+      : '',
     process.platform === 'win32' ? 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe' : '',
+    process.platform === 'win32' ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '',
     process.platform === 'linux' ? '/usr/bin/google-chrome' : '',
     process.platform === 'linux' ? '/usr/bin/google-chrome-stable' : '',
     process.platform === 'linux' ? '/usr/bin/chromium' : '',
@@ -84,14 +103,24 @@ async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
     ...(executablePath ? { executablePath } : {}),
   };
   let context: BrowserContext;
-  try {
-    context = await chromium.launchPersistentContext(profileDir, launchOptions);
-  } catch (error) {
-    if (!executablePath) throw error;
-    context = await chromium.launchPersistentContext(profileDir, {
-      ...launchOptions,
-      executablePath: undefined,
-    });
+  if (executablePath) {
+    try {
+      context = await chromium.launchPersistentContext(profileDir, launchOptions);
+    } catch (error: any) {
+      throw new Error(
+        `网页会话浏览器启动失败（${executablePath}）：${error?.message || error}。`
+        + '请关闭占用该浏览器配置的进程，或通过 YZ_WEB_SESSION_CHROME 指定可用的 Chrome/Edge。',
+      );
+    }
+  } else {
+    try {
+      context = await chromium.launchPersistentContext(profileDir, launchOptions);
+    } catch (error: any) {
+      throw new Error(
+        `未检测到系统 Chrome/Edge，且 Playwright Chromium 不可用：${error?.message || error}。`
+        + '请安装 Chrome/Edge，或设置 YZ_WEB_SESSION_CHROME 指向浏览器可执行文件。',
+      );
+    }
   }
   const page = context.pages()[0] || await context.newPage();
   page.setDefaultTimeout(30_000);
@@ -222,6 +251,43 @@ async function preparePage(
   return newChatClicked;
 }
 
+async function selectTiancaiModel(page: Page, config: WebSessionConfig, modelId: string): Promise<void> {
+  if (config.preset !== 'tiancai' || !modelId) return;
+  const preset = findTiancaiWebSessionModel(modelId);
+  if (!preset) return;
+  const trigger = await firstVisible(page, config.selectors.modelTrigger);
+  if (!trigger) throw new Error('网页会话未找到模型切换按钮');
+  await trigger.click({ force: true });
+  await page.waitForTimeout(600);
+
+  if (preset.group) {
+    const group = page.locator(`[data-nextc-group="${preset.group}"]`).last();
+    if (!(await group.isVisible().catch(() => false))) {
+      await page.keyboard.press('Escape').catch(() => {});
+      throw new Error(`网页会话未找到模型分组：${preset.group}`);
+    }
+    await group.focus();
+    await page.keyboard.press('ArrowRight');
+    await page.waitForTimeout(600);
+  }
+
+  const openMenus = page.locator('[role="menu"][data-state="open"]');
+  const scope = preset.group
+    ? page.locator(`[data-nextc-group-content="${preset.group}"]`).last()
+    : openMenus.last();
+  const item = scope
+    .getByText(preset.label, { exact: true })
+    .locator('xpath=ancestor::*[@role="menuitemradio"][1]')
+    .first();
+  if (!(await item.isVisible().catch(() => false))) {
+    await page.keyboard.press('Escape').catch(() => {});
+    throw new Error(`网页会话未找到模型：${preset.label}`);
+  }
+  await item.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(800);
+}
+
 async function fillPrompt(
   page: Page,
   selector: string,
@@ -313,10 +379,77 @@ function loadCredential(platform: any): WebSessionCredential {
   };
 }
 
+function shanghaiWindowKeys(now = new Date()): { day: string; hour: string } {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const value = (type: string) => parts.find((part) => part.type === type)?.value || '00';
+  const day = `${value('year')}-${value('month')}-${value('day')}`;
+  return { day, hour: `${day}T${value('hour')}` };
+}
+
+function consumeWebSessionQuota(platformId: string, config: WebSessionConfig): void {
+  const keys = shanghaiWindowKeys();
+  const checks = [
+    { kind: 'day', key: keys.day, limit: config.quota.dailyLimit, label: '今日' },
+    { kind: 'hour', key: keys.hour, limit: config.quota.hourlyLimit, label: '本小时' },
+  ];
+  const tx = db.transaction(() => {
+    for (const item of checks) {
+      const row = db.prepare(
+        'SELECT used_count FROM web_session_quota_usage WHERE platform_id = ? AND window_key = ?',
+      ).get(platformId, item.key) as { used_count?: number } | undefined;
+      const used = Number(row?.used_count || 0);
+      if (used >= item.limit) {
+        throw new WebSessionQuotaError(
+          `网页会话${item.label}额度已用尽（${used}/${item.limit}）。请在模型平台高级设置调整额度，或等待下一个时间窗口。`,
+        );
+      }
+    }
+    const now = Date.now();
+    for (const item of checks) {
+      db.prepare(`
+        INSERT INTO web_session_quota_usage (platform_id, window_key, window_kind, used_count, updated_at)
+        VALUES (?, ?, ?, 1, ?)
+        ON CONFLICT(platform_id, window_key) DO UPDATE SET
+          used_count = used_count + 1,
+          updated_at = excluded.updated_at
+      `).run(platformId, item.key, item.kind, now);
+    }
+  });
+  tx();
+}
+
+export function getWebSessionQuotaUsage(platformId: string, config: WebSessionConfig): {
+  dailyUsed: number;
+  dailyLimit: number;
+  hourlyUsed: number;
+  hourlyLimit: number;
+} {
+  const keys = shanghaiWindowKeys();
+  const read = (key: string): number => {
+    const row = db.prepare(
+      'SELECT used_count FROM web_session_quota_usage WHERE platform_id = ? AND window_key = ?',
+    ).get(platformId, key) as { used_count?: number } | undefined;
+    return Number(row?.used_count || 0);
+  };
+  return {
+    dailyUsed: read(keys.day),
+    dailyLimit: config.quota.dailyLimit,
+    hourlyUsed: read(keys.hour),
+    hourlyLimit: config.quota.hourlyLimit,
+  };
+}
+
 export async function* streamWebSessionChat(
   platformId: string,
   messages: Message[],
-  options?: { signal?: AbortSignal },
+  options?: { signal?: AbortSignal; modelId?: string },
 ): AsyncIterable<ChatChunk> {
   const platform = currentPlatform(platformId);
   const config = parseStoredWebSessionConfig(platform.headers_json);
@@ -327,10 +460,12 @@ export async function* streamWebSessionChat(
   try {
     const { page } = runtime;
     const newChatClicked = await preparePage(page, config, credential);
+    await selectTiancaiModel(page, config, options?.modelId || '');
     const beforeCount = await page.locator(config.selectors.assistant).count().catch(() => 0);
     const beforeLastText = beforeCount ? await assistantText(page, config.selectors.assistant) : '';
     await fillPrompt(page, config.selectors.input, prompt);
     await dismissConsent(page, config, 1_500);
+    consumeWebSessionQuota(platformId, config);
     await submitPrompt(page, config);
 
     const deadline = Date.now() + 20_000;
@@ -366,6 +501,86 @@ export async function* streamWebSessionChat(
   }
 }
 
+export async function generateWebSessionImage(
+  platformId: string,
+  modelId: string,
+  prompt: string,
+): Promise<{ url?: string; b64_json?: string; model: string }> {
+  const platform = currentPlatform(platformId);
+  const config = parseStoredWebSessionConfig(platform.headers_json);
+  if (!config) throw new Error('网页会话配置缺失或无效，请重新编辑平台');
+  if (!prompt.trim()) throw new Error('图片提示词不能为空');
+  const credential = loadCredential(platform);
+  const { runtime, release } = await acquireRuntime(platformId);
+  try {
+    const { page } = runtime;
+    await preparePage(page, config, credential);
+    await selectTiancaiModel(page, config, modelId);
+    const beforeImages = page.locator('[data-message-author-role="assistant"] img');
+    const beforeCount = await beforeImages.count().catch(() => 0);
+    const beforeSrc = beforeCount
+      ? await beforeImages.last().getAttribute('src', { timeout: 2_000 }).catch(() => '')
+      : '';
+    await fillPrompt(page, config.selectors.input, prompt);
+    await dismissConsent(page, config, 1_500);
+    consumeWebSessionQuota(platformId, config);
+    await submitPrompt(page, config);
+
+    const deadline = Date.now() + config.responseTimeoutMs;
+    while (Date.now() < deadline) {
+      await page.waitForTimeout(1_000);
+      const images = page.locator('[data-message-author-role="assistant"] img');
+      const count = await images.count().catch(() => 0);
+      if (!count) continue;
+      for (let index = count - 1; index >= 0; index--) {
+        const image = images.nth(index);
+        const src = await image.getAttribute('src', { timeout: 2_000 }).catch(() => '');
+        if (
+          src
+          && src !== beforeSrc
+          && (src.startsWith('https://') || src.startsWith('data:image/'))
+        ) {
+          return { url: src, model: modelId };
+        }
+      }
+    }
+    throw new Error('网页会话等待图片生成超时');
+  } finally {
+    release();
+  }
+}
+
+export async function testWebSessionLogin(platformId: string): Promise<{ ok: boolean; durationMs: number; msg: string }> {
+  const startedAt = Date.now();
+  try {
+    const platform = currentPlatform(platformId);
+    const config = parseStoredWebSessionConfig(platform.headers_json);
+    if (!config) throw new Error('网页会话配置缺失或无效，请重新编辑平台');
+    const credential = loadCredential(platform);
+    const { runtime, release } = await acquireRuntime(platformId);
+    try {
+      await preparePage(runtime.page, config, credential);
+      const ready = await visible(runtime.page, config.selectors.input);
+      if (!ready) {
+        throw new Error('未进入聊天页：请检查登录按钮、登录后跳转地址和聊天输入框选择器');
+      }
+      return {
+        ok: true,
+        durationMs: Date.now() - startedAt,
+        msg: '登录成功，网页聊天页已就绪',
+      };
+    } finally {
+      release();
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      durationMs: Date.now() - startedAt,
+      msg: error instanceof Error ? error.message : String(error),
+    };
+  }
+}
+
 export async function testWebSessionPlatform(platformId: string): Promise<{ ok: boolean; durationMs: number; content?: string; msg?: string }> {
   const startedAt = Date.now();
   try {
@@ -377,7 +592,7 @@ export async function testWebSessionPlatform(platformId: string): Promise<{ ok: 
       content: '请只回复：连接成功',
       createdAt: Date.now(),
     }];
-    for await (const chunk of streamWebSessionChat(platformId, messages)) {
+    for await (const chunk of streamWebSessionChat(platformId, messages, { modelId: 'gpt-6-thinking' })) {
       content += chunk.delta?.content || '';
     }
     return {

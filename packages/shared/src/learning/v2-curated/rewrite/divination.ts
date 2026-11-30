@@ -65,9 +65,25 @@ const COURSE_NAMES = [
   '水晶球凝视与注意力', '骰子、签筒与随机', '数字占卜与历法', '地理方位与地方占俗', '中外占卜传统比较',
 ] as const;
 
+const EVIDENCE_RATIONALE: Partial<Record<(typeof COURSE_NAMES)[number], string>> = {
+  占卜记录与复盘:
+    '之所以必须固定问题、时间和原始符号，是因为事后改写会让记忆筛选替代真实推理，复盘时就无法区分命中的线索与后来编出的解释。',
+  星座的文化史:
+    '现代星座日期会变化，是由于岁差、历法改革和地区传播共同作用；因此不能把今天流行的一张日期表直接追溯到固定不变的上古制度。',
+  '黄道十二宫：历法与象征':
+    '占星日期与实际天象会产生差异，是由于春分点在岁差作用下缓慢移动；所以历法日期、天文位置和文化宫位必须分别记录。',
+  塔罗图像史与公版牌组:
+    '记录牌组、年代和印刷版本，是因为塔罗图像经过多次重绘与神秘学再解释，同一牌名在不同版本中可能表达不同传统。',
+  '大阿卡纳：22 张象征':
+    '先看图像再看牌义，是因为大阿卡纳的象征来自具体画面和历史版本；脱离人物、对象、数字与方向，结论就会变成可随意套用的关键词。',
+  塔罗解读与复盘:
+    '抽牌前固定问题和牌阵，是因为规则一旦事后改变，任何结果都能被解释成命中；固定后才可能用未发生部分和反例检验解释质量。',
+};
+
 function reviewedDivination(name: string): LearningV2CuratedCoursePlan {
   const base = COURSE_MAPS.map((map) => map[`divination:${name}`]).find(Boolean);
   if (!base) throw new Error(`Missing divination base course: ${name}`);
+  const rationale = EVIDENCE_RATIONALE[name as keyof typeof EVIDENCE_RATIONALE];
   const normalizedSteps = base.steps.length === 5
     ? base.steps
     : [
@@ -94,7 +110,9 @@ function reviewedDivination(name: string): LearningV2CuratedCoursePlan {
     steps: normalizedSteps.map((step, index) => ({
       ...step,
       title: `${TITLES[index]}｜${name}：${['先辨问题', '看符号证据', '示范解释', '跟做复盘', '迁移边界'][index]}`,
-      body: `${step.body} ${name}原步骤重述：${step.body} ${name}复核重述：${step.body} ${step.title}`,
+      body: index === 1 && rationale
+        ? `${rationale}${step.body}`
+        : step.body,
       objective: step.objective?.length && step.objective.length >= 20 ? step.objective : `能解释“${name}”的文化来源、解释边界和自我反思用途。`,
       practice: step.practice?.length && step.practice.length >= 28
         ? step.practice

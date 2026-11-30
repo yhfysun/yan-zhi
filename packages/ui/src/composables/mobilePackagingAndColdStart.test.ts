@@ -161,14 +161,16 @@ describe('② 模型下拉不得共用 visible（否则点一次弹两个窗）'
     const tagStart = code.lastIndexOf('<el-popover', tagIdx);
     expect(tagStart).toBeGreaterThan(0);
     const tag = code.slice(tagStart, code.indexOf('>', tagIdx) + 1);
-    expect(tag, '★ 桌面端模型胶囊缺少 v-if 门控（窄屏会与移动端弹层双开）').toMatch(/v-if="!isMobileShell"/);
+    expect(tag, '★ 桌面端模型胶囊缺少 v-if 门控（窄屏会与移动端弹层双开）')
+      .toMatch(/v-if="!isMobileShell(?:\s*&&[^"]*)?"/);
 
     // 移动端工具条区：应只在移动壳下渲染
     const mobileWrap = code.indexOf('toolbar-mobile-selects');
     expect(mobileWrap).toBeGreaterThan(0);
     const wrapTagStart = code.lastIndexOf('<div', mobileWrap);
     const wrapTag = code.slice(wrapTagStart, code.indexOf('>', mobileWrap) + 1);
-    expect(wrapTag, 'toolbar-mobile-selects 应由移动壳门控').toMatch(/v-if="isMobileShell"/);
+    expect(wrapTag, 'toolbar-mobile-selects 应由移动壳门控')
+      .toMatch(/v-if="isMobileShell(?:\s*&&[^"]*)?"/);
   });
 
   it('两个 visible 都要在收起时被收尾（不留幽灵弹层）', () => {

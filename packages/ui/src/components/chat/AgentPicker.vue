@@ -7,6 +7,7 @@
 -->
 <template>
   <el-popover
+    v-model:visible="visible"
     trigger="click"
     placement="bottom-start"
     popper-class="agent-picker-popper"
@@ -24,14 +25,27 @@
     </template>
 
     <div class="ap">
+      <button type="button" class="ap-auto" :class="{ active: isModeAuto }" @click="pickAuto">
+        <span class="ap-auto-icon"><el-icon><MagicStick /></el-icon></span>
+        <span class="ap-info">
+          <span class="ap-name">自动选择<em class="ap-rec">推荐</em></span>
+          <span class="ap-desc">{{ autoAgent?.name || '由系统按任务选择合适专家' }}</span>
+        </span>
+        <el-icon v-if="isModeAuto" class="ap-check"><Check /></el-icon>
+      </button>
+      <button type="button" class="ap-manual-toggle" @click="manualOpen = !manualOpen">
+        <span>手动指定专家</span>
+        <span class="ap-caret">{{ manualOpen || query ? '▾' : '▸' }}</span>
+      </button>
       <el-input
         v-model="query"
         size="small"
         placeholder="搜索智能体（名称 / 描述）"
         clearable
         class="ap-search"
+        @focus="manualOpen = true"
       />
-      <div class="ap-list">
+      <div v-if="manualOpen || query" class="ap-list">
         <div v-for="g in groups" :key="g.mode" class="ap-group">
           <div class="ap-group-head" @click="toggle(g.mode)">
             <span class="ap-group-label">{{ g.label }}</span>
@@ -69,13 +83,15 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { ArrowDown, Check, Lock } from '@element-plus/icons-vue';
+import { ArrowDown, Check, Lock, MagicStick } from '@element-plus/icons-vue';
 import { useAgentStore } from '../../stores/agent';
 import { activeMode } from '../../stores/mode';
 import AgentAvatar from '../AgentAvatar.vue';
 
 const agentStore = useAgentStore();
 const query = ref('');
+const visible = ref(false);
+const manualOpen = ref(false);
 const COLLAPSE_KEY = 'yz:agentGroups:collapsed';
 
 function readStored(): Set<string> | null {
@@ -94,6 +110,20 @@ const collapsed = ref<Set<string> | null>(readStored());
 /** AppMode → 智能体分组 mode */
 const activeGroup = computed(() => (activeMode.value === 'wf' ? 'workflow' : activeMode.value));
 const searching = computed(() => !!query.value.trim());
+const MODE_DEFAULT_AGENT: Record<string, string> = {
+  office: 'a_default_assistant',
+  dev: 'a_builtin_code_agent',
+  ops: 'a_builtin_ops_agent',
+  sec: 'a_builtin_sec_agent',
+  shop: 'a_builtin_shop_agent',
+  clip: 'a_builtin_clip_agent',
+  rpa: 'a_builtin_rpa_builder',
+  wf: 'a_builtin_workflow_assistant',
+  learning: 'a_builtin_learning_subject_coach',
+};
+const autoAgentId = computed(() => MODE_DEFAULT_AGENT[activeMode.value] || 'a_default_assistant');
+const autoAgent = computed(() => agentStore.agents.find((agent) => agent.id === autoAgentId.value));
+const isModeAuto = computed(() => agentStore.selectedId === autoAgentId.value);
 
 const groups = computed(() => {
   const q = query.value.trim().toLowerCase();
@@ -122,6 +152,10 @@ function toggle(mode: string): void {
 }
 function pick(id: string): void {
   agentStore.selectAgent(id);
+  visible.value = false;
+}
+function pickAuto(): void {
+  pick(autoAgentId.value);
 }
 function onShow(): void {
   void agentStore.ensureAgents();
@@ -130,6 +164,28 @@ function onShow(): void {
 
 <style scoped>
 .ap { display: flex; flex-direction: column; gap: 8px; max-height: 420px; }
+.ap-auto {
+  display: flex; align-items: center; gap: 8px; width: 100%;
+  padding: 8px; border: 1px solid color-mix(in srgb, var(--color-primary) 24%, transparent);
+  border-radius: 8px; background: color-mix(in srgb, var(--color-primary) 7%, transparent);
+  text-align: left; cursor: pointer;
+}
+.ap-auto:hover { background: color-mix(in srgb, var(--color-primary) 12%, transparent); }
+.ap-auto.active { border-color: color-mix(in srgb, var(--color-primary) 48%, transparent); }
+.ap-auto-icon {
+  flex: none; width: 22px; height: 22px; border-radius: 6px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--color-primary); background: var(--glass-bg-hover);
+}
+.ap-rec {
+  font-style: normal; font-size: 9.5px; color: var(--color-primary);
+  padding: 0 4px; border-radius: 6px; background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+.ap-manual-toggle {
+  display: flex; align-items: center; justify-content: space-between;
+  border: 0; background: transparent; padding: 2px 4px;
+  color: var(--color-text-secondary); font-size: 11.5px; cursor: pointer;
+}
 .ap-search :deep(.el-input__wrapper) { border-radius: 8px; }
 .ap-list { display: flex; flex-direction: column; gap: 6px; overflow: auto; min-height: 0; }
 .ap-group { display: flex; flex-direction: column; gap: 2px; }

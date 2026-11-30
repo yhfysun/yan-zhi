@@ -308,7 +308,10 @@ export const nodeAdapter: PlatformAdapter = {
   webChat: {
     async *chat(input) {
       const { streamWebSessionChat } = await import('./services/web-session-chat.js');
-      yield* streamWebSessionChat(input.platform.id, input.messages, { signal: input.signal });
+      yield* streamWebSessionChat(input.platform.id, input.messages, {
+        signal: input.signal,
+        modelId: input.model.modelId,
+      });
     },
   },
   shell: shellAdapter,

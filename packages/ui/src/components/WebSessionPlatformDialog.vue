@@ -15,10 +15,11 @@
           <el-input v-model="form.name" maxlength="64" show-word-limit placeholder="如：天材 AI 网页版" />
         </el-form-item>
         <el-form-item label="适配类型">
-          <el-select v-model="form.preset" style="width: 100%" :disabled="!!preset || !!platformId">
-            <el-option label="天材 AI 定制适配" value="tiancai" />
+          <el-select v-model="form.preset" style="width: 100%" :disabled="!!preset || !!platformId" @change="onTemplateChange">
+            <el-option v-for="template in WEB_SESSION_PROVIDER_TEMPLATES" :key="template.preset" :label="template.name" :value="template.preset" />
             <el-option label="通用网页会话" value="generic" />
           </el-select>
+          <div v-if="selectedTemplate" class="cm-tip">{{ selectedTemplate.note }}</div>
         </el-form-item>
         <el-form-item label="账号" required>
           <el-input v-model="form.username" autocomplete="username" placeholder="网页登录账号" />
@@ -73,31 +74,51 @@
             <el-form-item label="进入聊天按钮">
               <el-input v-model="form.selectors.enterApp" />
             </el-form-item>
+            <el-form-item label="模型切换按钮">
+              <el-input v-model="form.selectors.modelTrigger" />
+            </el-form-item>
           </div>
           <el-form-item label="回答超时（毫秒）">
             <el-input-number v-model="form.responseTimeoutMs" :min="15000" :max="600000" :step="15000" controls-position="right" />
           </el-form-item>
+          <div class="ws-grid">
+            <el-form-item label="每日发送上限">
+              <el-input-number v-model="form.quota.dailyLimit" :min="1" :max="500" controls-position="right" />
+            </el-form-item>
+            <el-form-item label="每小时发送上限">
+              <el-input-number v-model="form.quota.hourlyLimit" :min="1" :max="100" controls-position="right" />
+            </el-form-item>
+          </div>
+          <div class="cm-tip">额度按平台全局共享，问题真正发送前原子扣减。</div>
         </el-collapse-item>
       </el-collapse>
     </el-form>
 
     <div class="ws-note">
-      登录密码加密保存；浏览器 Cookie 保存在独立的服务端会话目录，不写入模型配置。
+      登录密码加密保存；保存只写入配置，不会立刻登录。点击“检测登录”可立即自动填写并提交账号密码；
+      首次真正请求模型时也会自动尝试登录。扫码、短信、滑块和人机验证仍需用户完成。
+    </div>
+    <div v-if="quotaUsage" class="ws-quota">
+      今日已发送 {{ quotaUsage.dailyUsed }} / {{ quotaUsage.dailyLimit }}，本小时
+      {{ quotaUsage.hourlyUsed }} / {{ quotaUsage.hourlyLimit }}。
     </div>
 
     <template #footer>
       <el-button @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button v-if="platformId" :loading="testingLogin" @click="testLogin">检测登录</el-button>
       <el-button type="primary" :loading="saving" @click="save">保存</el-button>
     </template>
   </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   DEFAULT_WEB_SESSION_SELECTORS,
   TIANCAI_WEB_SESSION_SELECTORS,
+  WEB_SESSION_PROVIDER_TEMPLATES,
+  findWebSessionTemplate,
   type ModelProviderPreset,
   type WebSessionPreset,
   type WebSessionSelectors,
@@ -117,6 +138,14 @@ const emit = defineEmits<{
 
 const advancedOpen = ref<string[]>([]);
 const saving = ref(false);
+const testingLogin = ref(false);
+const quotaUsage = ref<{
+  dailyUsed: number;
+  dailyLimit: number;
+  hourlyUsed: number;
+  hourlyLimit: number;
+} | null>(null);
+const selectedTemplate = computed(() => findWebSessionTemplate(form.preset));
 const form = reactive({
   name: '',
   preset: 'generic' as WebSessionPreset,
@@ -126,10 +155,12 @@ const form = reactive({
   loginUrl: '',
   chatUrl: '',
   responseTimeoutMs: 180000,
+  quota: { dailyLimit: 30, hourlyLimit: 6 },
   selectors: { ...DEFAULT_WEB_SESSION_SELECTORS } as WebSessionSelectors,
 });
 
 function applyPreset(): void {
+  quotaUsage.value = null;
   if (props.preset?.protocol === 'web-session' && props.preset.webSessionDefaults) {
     const defaults = props.preset.webSessionDefaults;
     form.preset = props.preset.key === 'tiancai-web' ? 'tiancai' : 'generic';
@@ -138,6 +169,7 @@ function applyPreset(): void {
     form.loginUrl = defaults.loginUrl;
     form.chatUrl = defaults.chatUrl;
     form.responseTimeoutMs = defaults.responseTimeoutMs;
+    form.quota = { ...defaults.quota };
     form.selectors = { ...defaults.selectors };
     return;
   }
@@ -147,7 +179,20 @@ function applyPreset(): void {
   form.loginUrl = '';
   form.chatUrl = '';
   form.responseTimeoutMs = 180000;
+  form.quota = { dailyLimit: 30, hourlyLimit: 6 };
   form.selectors = { ...DEFAULT_WEB_SESSION_SELECTORS };
+}
+
+function onTemplateChange(value: WebSessionPreset): void {
+  const template = findWebSessionTemplate(value);
+  if (!template) return;
+  form.name = template.name;
+  form.siteUrl = template.siteUrl;
+  form.loginUrl = template.loginUrl;
+  form.chatUrl = template.chatUrl;
+  form.responseTimeoutMs = template.responseTimeoutMs;
+  form.quota = { ...template.quota };
+  form.selectors = { ...template.selectors };
 }
 
 async function loadPlatform(): Promise<void> {
@@ -165,10 +210,15 @@ async function loadPlatform(): Promise<void> {
     form.loginUrl = String(config.loginUrl || '');
     form.chatUrl = String(config.chatUrl || '');
     form.responseTimeoutMs = Number(config.responseTimeoutMs) || 180000;
+    form.quota = {
+      dailyLimit: Number(config.quota?.dailyLimit) || 30,
+      hourlyLimit: Number(config.quota?.hourlyLimit) || 6,
+    };
     form.selectors = {
       ...DEFAULT_WEB_SESSION_SELECTORS,
       ...(config.selectors || {}),
     };
+    quotaUsage.value = data?.quotaUsage || null;
   } catch (error: any) {
     ElMessage.error(error?.message || '读取网页会话配置失败');
   }
@@ -190,6 +240,7 @@ watch(
 function reset(): void {
   form.username = '';
   form.password = '';
+  quotaUsage.value = null;
 }
 
 async function save(): Promise<void> {
@@ -211,6 +262,7 @@ async function save(): Promise<void> {
       username: form.username.trim(),
       password: form.password,
       responseTimeoutMs: form.responseTimeoutMs,
+      quota: form.quota,
       selectors: form.selectors,
     };
     const response = props.platformId
@@ -222,10 +274,35 @@ async function save(): Promise<void> {
     ElMessage.success(props.platformId ? '网页会话配置已更新' : '网页会话平台已创建');
     emit('saved', platformId);
     emit('update:modelValue', false);
+    ElMessage.info('配置已保存，正在检测自动登录…');
+    void runLoginTest(platformId);
   } catch (error: any) {
     ElMessage.error(error?.message || '保存网页会话配置失败');
   } finally {
     saving.value = false;
+  }
+}
+
+async function testLogin(): Promise<void> {
+  if (!props.platformId) return;
+  await runLoginTest(props.platformId);
+}
+
+async function runLoginTest(platformId: string): Promise<void> {
+  testingLogin.value = true;
+  try {
+    const response = await api.post<any>(`/platforms/${platformId}/web-session/login-test`);
+    const data = ('data' in response ? response.data : response) as any;
+    if (data?.ok) {
+      ElMessage.success(`${data.msg || '登录成功'}（${data.durationMs || 0}ms）`);
+    } else {
+      ElMessage.error(data?.msg || '登录检测失败');
+    }
+  } catch (error: any) {
+    const detail = error?.response?.data?.data?.msg || error?.response?.data?.error || error?.message;
+    ElMessage.error(detail || '登录检测失败，请检查账号、密码和页面选择器');
+  } finally {
+    testingLogin.value = false;
   }
 }
 
@@ -251,6 +328,11 @@ if (props.preset?.key === 'tiancai-web') {
   color: var(--el-text-color-secondary);
   font-size: 12px;
   line-height: 1.5;
+}
+.ws-quota {
+  margin-top: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 .web-session-dialog :deep(.el-dialog__body) {
   max-height: 72vh;

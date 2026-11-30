@@ -119,7 +119,7 @@ describe('工具发现体系 · 白名单接线', () => {
   });
 
   it('工具发现三件套在白名单（否则模型查不到详情/搜不到工具）', () => {
-    for (const n of ['api_tool_detail', 'api_tool_search']) {
+    for (const n of ['tool_detail', 'tool_search']) {
       expect(whitelist.has(n), `${n} 不在白名单`).toBe(true);
     }
   });

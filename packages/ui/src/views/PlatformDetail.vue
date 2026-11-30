@@ -15,11 +15,19 @@
       </div>
     </header>
 
+    <div v-if="platformManageable" class="header-actions-mobile">
+      <el-button size="small" @click="fetchRemote" :loading="fetching">同步模型</el-button>
+      <el-button size="small" @click="batchMode = !batchMode" :type="batchMode ? 'warning' : ''">
+        {{ batchMode ? '取消' : '批量' }}
+      </el-button>
+      <el-button size="small" type="primary" :icon="Plus" @click="openAddModel">添加</el-button>
+    </div>
+
     <!-- 平台级总开关：关掉后本平台全部模型不进下拉、不参与智能体选型，且所有调用通道（代理/定时任务）直接拒绝（模型行保留，随时可恢复） -->
     <div class="llm-expose-bar" :class="{ off: platform?.llmEnabled === false }">
       <div class="llm-expose-text">
         <span class="llm-expose-title">可供大模型调用</span>
-        <span class="llm-expose-desc">关闭（禁用）后本平台全部模型从下拉隐藏，且不能再被调用（存量会话/定时任务也会被拒绝）；模型本身不会删除</span>
+        <span class="llm-expose-desc">关闭后，本平台模型会从下拉中隐藏并拒绝调用；模型数据不会删除。</span>
       </div>
       <el-switch :model-value="platform?.llmEnabled !== false" :loading="llmExposeSaving" @change="togglePlatformLlm" />
     </div>
@@ -71,20 +79,22 @@
           <el-switch v-if="!m.isBuiltin" v-model="m.enabled" size="small" @click.stop @change="toggleEnabled(m)" />
         </div>
 
-        <div class="model-card-tags">
-          <el-tag size="small" :type="m.type === 'llm' ? 'primary' : 'info'" effect="light">{{ m.type }}</el-tag>
-          <el-tag v-if="m.isDefault" size="small" type="warning" effect="dark">默认</el-tag>
-          <el-tag v-if="m.visible === false" size="small" type="info" effect="dark">已隐藏</el-tag>
-          <el-tag v-if="m.isBuiltin" size="small" type="warning" effect="dark">内置</el-tag>
-          <el-tag v-for="cap in (m.capabilities || [])" :key="cap" size="small" type="info">
-            {{ capabilityLabel(cap) }}
-          </el-tag>
-        </div>
+        <div class="model-card-meta">
+          <div class="model-card-tags">
+            <el-tag size="small" :type="m.type === 'llm' ? 'primary' : 'info'" effect="light">{{ m.type }}</el-tag>
+            <el-tag v-if="m.isDefault" size="small" type="warning" effect="dark">默认</el-tag>
+            <el-tag v-if="m.visible === false" size="small" type="info" effect="dark">已隐藏</el-tag>
+            <el-tag v-if="m.isBuiltin" size="small" type="warning" effect="dark">内置</el-tag>
+            <el-tag v-for="cap in (m.capabilities || [])" :key="cap" size="small" type="info">
+              {{ capabilityLabel(cap) }}
+            </el-tag>
+          </div>
 
-        <div class="model-card-stats">
-          <div class="stat-item">
-            <el-icon><Expand /></el-icon>
-            <span>{{ formatWindow(m.contextWindow) }} 上下文</span>
+          <div class="model-card-stats">
+            <div class="stat-item">
+              <el-icon><Expand /></el-icon>
+              <span>{{ formatWindow(m.contextWindow) }} 上下文</span>
+            </div>
           </div>
         </div>
 
@@ -107,14 +117,28 @@
                 </el-dropdown-menu>
               </template>
             </el-dropdown>
-            <el-button size="small" text @click="toggleVisible(m)">{{ m.visible === false ? '恢复可见' : '隐藏' }}</el-button>
-            <el-button v-if="!m.isBuiltin" size="small" text @click="editModel(m)">编辑</el-button>
-            <el-button v-if="!m.isBuiltin && !m.isDefault" size="small" text @click="setDefault(m)">设为默认</el-button>
-            <!-- 单模型共享：仅平台归属者 + 有共享权限时显示（别人的共享模型行一律只读） -->
-            <el-button v-if="canShareModels && !platformShared" size="small" :type="m.isPublic ? 'info' : 'success'" text :loading="sharingModelId === m.id" @click="toggleShareModel(m)">{{ m.isPublic ? '取消共享' : '共享' }}</el-button>
-            <el-button v-if="canShareModels" size="small" text type="primary" @click="aclTarget = { id: m.id, name: m.alias || m.modelId }; aclVisible = true">授权</el-button>
             <el-tag v-if="m.isPublic && (platformShared || !canShareModels)" size="small" type="success" effect="plain">共享</el-tag>
-            <el-button size="small" type="danger" text @click="del(m)">删除</el-button>
+            <el-dropdown trigger="click" placement="bottom-end" @command="(action: string) => runModelAction(m, action)">
+              <el-button size="small" circle :icon="MoreFilled" aria-label="更多模型操作" title="更多模型操作" />
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item command="visibility">
+                    {{ m.visible === false ? '恢复可见' : '隐藏模型' }}
+                  </el-dropdown-item>
+                  <el-dropdown-item v-if="!m.isBuiltin" command="edit">编辑模型</el-dropdown-item>
+                  <el-dropdown-item v-if="!m.isBuiltin && !m.isDefault" command="default">设为默认</el-dropdown-item>
+                  <el-dropdown-item
+                    v-if="canShareModels && !platformShared"
+                    command="share"
+                    :disabled="sharingModelId === m.id"
+                  >{{ m.isPublic ? '取消共享' : '共享模型' }}</el-dropdown-item>
+                  <el-dropdown-item v-if="canShareModels" command="authorize">设置授权</el-dropdown-item>
+                  <el-dropdown-item divided command="delete">
+                    <span class="model-action-danger">删除模型</span>
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
           </div>
         </div>
       </div>
@@ -134,10 +158,11 @@
       :title="editingModelId ? '编辑模型' : '添加模型'"
       width="520px"
       :confirm-text="editingModelId ? '保存修改' : '添加'"
+      dialog-class="model-edit-dialog"
       @submit="addOrEditModel"
       @closed="resetModelForm"
     >
-      <el-form label-width="100px">
+      <el-form class="model-edit-form" label-width="100px">
         <el-form-item label="模型 ID"><el-input v-model="form.modelId" placeholder="如：gpt-4o-mini" /></el-form-item>
         <el-form-item label="别名"><el-input v-model="form.alias" placeholder="（可选）" /></el-form-item>
         <el-form-item label="类型">
@@ -273,17 +298,6 @@
       </div>
     </el-dialog>
 
-    <!-- Mobile: header-actions as a collapsible toolbar below header -->
-    <div v-if="platformManageable" class="header-actions-mobile">
-      <el-button size="small" @click="fetchRemote" :loading="fetching">拉取</el-button>
-      <el-button size="small" @click="batchMode = !batchMode" :type="batchMode ? 'warning' : ''">
-        {{ batchMode ? '取消' : '批量' }}
-      </el-button>
-    </div>
-
-    <!-- Mobile FAB -->
-    <el-button v-if="platformManageable" type="primary" :icon="Plus" circle class="mobile-fab" @click="openAddModel" />
-  
     <ResourceAclDialog v-model:visible="aclVisible" type="model" :id="aclTarget?.id || ''" :name="aclTarget?.name || '模型'" />
   </div>
 </template>
@@ -291,7 +305,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Plus, ArrowLeft, Expand, ArrowDown } from '@element-plus/icons-vue';
+import { Plus, ArrowLeft, Expand, ArrowDown, MoreFilled } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { usePlatformStore } from '../stores';
 import { useAuthStore } from '../stores/auth';
@@ -350,6 +364,19 @@ async function toggleShareModel(m: any) {
   }
 }
 
+function runModelAction(m: any, action: string): void {
+  if (action === 'visibility') void toggleVisible(m);
+  else if (action === 'edit') editModel(m);
+  else if (action === 'default') void setDefault(m);
+  else if (action === 'share') void toggleShareModel(m);
+  else if (action === 'authorize') {
+    aclTarget.value = { id: m.id, name: m.alias || m.modelId };
+    aclVisible.value = true;
+  } else if (action === 'delete') {
+    void del(m);
+  }
+}
+
 // ── 模型搜索 / 类型筛选（纯前端过滤，不动数据；空关键字 + 空类型 = 全量） ──
 const modelKeyword = ref('');
 const modelTypeFilter = ref('');
@@ -369,8 +396,8 @@ const supportsEmbeddings = computed(() => platform.value?.protocol !== 'anthropi
 const isMobileShell = useMobileShell();
 const modelTypeChoices = computed(() => [
   { value: 'llm', label: 'LLM' },
-  ...(supportsEmbeddings.value ? [{ value: 'embedding', label: 'Embedding' }] : []),
-  { value: 'rerank', label: 'Rerank' },
+  ...(supportsEmbeddings.value ? [{ value: 'embedding', label: '向量' }] : []),
+  { value: 'rerank', label: '重排' },
   { value: 'image', label: '图片' },
   { value: 'video', label: '视频' },
   { value: 'audio', label: '音频' },
@@ -738,6 +765,7 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 14px;
+  min-width: 0;
 }
 
 /* 平台级开关条：开启=常态，关闭时整条弱化并给出边框提示 */
@@ -751,7 +779,7 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
 .llm-expose-title { font-size: 13px; font-weight: 600; color: var(--color-text); }
 .llm-expose-desc { font-size: 11.5px; color: var(--color-text-secondary); }
 
-.model-card { position: relative;
+.model-card { position: relative; min-width: 0;
   background: var(--glass-bg); backdrop-filter: var(--glass-filter); -webkit-backdrop-filter: var(--glass-filter);
   border: 1px solid var(--glass-border); border-radius: var(--radius-md);
   padding: 16px; display: flex; flex-direction: column; gap: 12px;
@@ -773,7 +801,7 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
 .model-card.disabled { opacity: 0.6; }
 /* 已隐藏的模型：卡面弱化 + 虚线边框，一眼看出它不参与调用（与停用区分：停用是远端不可用） */
 .model-card.llm-hidden { opacity: 0.5; border-style: dashed; }
-.model-card-top { display: flex; align-items: center; gap: 12px; }
+.model-card-top { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .model-card-icon {
   width: 40px; height: 40px; border-radius: 10px;
   display: flex; align-items: center; justify-content: center;
@@ -787,18 +815,21 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
 .model-card-name { font-size: 15px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .model-card-id { font-size: 11px; color: var(--color-text-secondary); font-family: "JetBrains Mono", monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.model-card-tags { display: flex; gap: 4px; flex-wrap: wrap; }
+.model-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.model-card-tags { display: flex; gap: 4px; flex-wrap: wrap; min-width: 0; }
 
-.model-card-stats { display: flex; gap: 14px; }
+.model-card-stats { display: flex; flex-shrink: 0; gap: 14px; }
 .stat-item { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--color-text-secondary); }
 .model-card-desc { font-size: 12px; color: var(--color-text-secondary); line-height: 1.5; }
 
 .model-card-foot {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; justify-content: flex-end; gap: 8px;
   padding-top: 8px; border-top: 1px solid var(--glass-border);
 }
-.model-card-actions { display: flex; flex-wrap: wrap; gap: 4px; margin-left: auto; }
+.model-card-actions { display: flex; flex-wrap: nowrap; gap: 6px; margin-left: auto; min-width: 0; }
 .model-card-actions .el-button + .el-button { margin-left: 0; }
+.model-card-actions .el-button.is-circle { width: 30px; padding: 0; }
+.model-action-danger { color: var(--el-color-danger); }
 
 /* 添加卡片 */
 .add-card {
@@ -851,7 +882,6 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
 /* Desktop: show header actions, hide mobile toolbar/FAB */
 .header-actions-desktop { display: flex; }
 .header-actions-mobile { display: none; }
-.mobile-fab { display: none; }
 
 @media (max-width: 767px) {
   .header-actions-desktop { display: none; }
@@ -861,23 +891,83 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
     margin-bottom: 14px;
     flex-wrap: wrap;
   }
-  .mobile-fab {
-    display: flex;
-    position: fixed;
-    right: 20px;
-    z-index: 99;
-    width: 48px;
-    height: 48px;
-    box-shadow: 0 4px 16px rgba(124, 58, 237, 0.45);
-    border-radius: 50%;
-    /* above mobile TabBar (56px) */
-    bottom: calc(56px + 12px + env(safe-area-inset-bottom, 0px));
+  .header-actions-mobile .el-button:last-child { margin-left: auto; }
+  .model-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+    overflow: hidden;
+    border: 1px solid var(--glass-border);
+    border-radius: 10px;
+    background: var(--glass-bg);
   }
-  .model-grid { grid-template-columns: 1fr; gap: 12px; }
   .model-filter-type { width: 110px; }
   .batch-toolbar { flex-wrap: wrap; gap: 8px; font-size: 12px; padding: 8px 12px; }
-  .model-card-foot { flex-wrap: wrap; gap: 8px; }
-  .model-card-actions { width: 100%; margin-left: 0; flex-wrap: wrap; justify-content: flex-start; }
+  .llm-expose-bar { align-items: flex-start; gap: 10px; padding: 10px 12px; }
+  .llm-expose-desc {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .model-card {
+    gap: 7px;
+    padding: 12px 14px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .model-card + .model-card { border-top: 1px solid var(--glass-border); }
+  .model-card:hover { transform: none; border-color: transparent; box-shadow: none; }
+  .model-card-top { gap: 10px; }
+  .model-card-icon { width: 36px; height: 36px; border-radius: 8px; font-size: 12px; }
+  .model-card-name { font-size: 14px; }
+  .model-card-id { font-size: 10px; }
+  .model-card-meta { gap: 5px 8px; }
+  .model-card-stats { margin-left: auto; }
+  .model-card-desc {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+  .model-card-foot { flex-wrap: nowrap; gap: 6px; padding-top: 6px; }
+  .model-card-actions { width: auto; margin-left: auto; flex-wrap: nowrap; justify-content: flex-end; }
+  .model-card-actions .el-button { min-height: 30px; }
+  .add-card { display: none; }
+
+  .model-edit-form :deep(.el-form-item) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    margin-bottom: 14px;
+  }
+  .model-edit-form :deep(.el-form-item__label) {
+    width: 100% !important;
+    height: auto;
+    justify-content: flex-start;
+    margin-bottom: 5px;
+    padding: 0;
+    font-size: 12px;
+    line-height: 1.4;
+    text-align: left;
+  }
+  .model-edit-form :deep(.el-form-item__content) {
+    width: 100%;
+    margin-left: 0 !important;
+  }
+  .model-edit-form :deep(.el-input__wrapper),
+  .model-edit-form :deep(.el-select__wrapper) {
+    min-height: 40px;
+  }
+  .model-edit-form :deep(.el-textarea__inner) {
+    min-height: 76px;
+  }
+  .model-type-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
 }
 
 /* 价格四栏（2026-10-17 方案 §3.3）：2 列网格，窄屏 1 列（ADAPTATION-NOTES 已知坑） */

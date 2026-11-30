@@ -38,7 +38,7 @@ import { usePlatform } from '../usePlatform';
 import { useRouter } from 'vue-router';
 import { api } from '../../api/client';
 import { waitForBackend } from '../../api/backend-ready';
-import type { Agent, Message, Conversation, Platform, Model, BrowserAnnotation } from '@yan-zhi/shared';
+import type { Agent, Message, Conversation, Platform, Model, BrowserAnnotation, WebConnectorSelection } from '@yan-zhi/shared';
 import { estimateTokens, CHAT_MODEL_TYPES, buildArtifactRelDir, joinArtifactPath, TASK_TYPES, getTaskType, isParentTaskType, getChildTaskTypes, effectiveContextLimit, contextUsagePercent } from '@yan-zhi/shared';
 import { computeCost, normalizePricing, formatCny } from '@yan-zhi/shared';
 import {
@@ -711,6 +711,25 @@ function createChat() {  const router = useRouter();
   }
 
   const selectedModelId = ref('');
+  const webConnectorSelection = ref<WebConnectorSelection | null>(null);
+  function modelFromWebConnector(selection: WebConnectorSelection): Model {
+    const type = selection.modelType || 'llm';
+    return {
+      id: selection.modelRowId,
+      platformId: selection.connectorId,
+      modelId: selection.modelId,
+      alias: selection.modelName,
+      type: type as Model['type'],
+      contextWindow: null,
+      enabled: true,
+      visible: true,
+      isDefault: false,
+      capabilities: type === 'image' ? ['image'] : type === 'video' ? ['video'] : ['reasoning'],
+    };
+  }
+  function setWebConnectorSelection(value: WebConnectorSelection | null): void {
+    webConnectorSelection.value = value;
+  }
   const expandedReasoning = reactive<Record<string, boolean>>({});
   const expandedTools = reactive<Record<string, boolean>>({});
   const expandedToolGroups = reactive<Record<string, boolean>>({});
@@ -1850,7 +1869,10 @@ function createChat() {  const router = useRouter();
     || selectedFilePaths.value.size > 0
     || pinnedFilePaths.value.size > 0
     || quotedMessages.value.length > 0
-  ) && !!selectedModelId.value);
+  ) && (
+    !!selectedModelId.value
+    || (agentStore.selectedId === 'a_builtin_web_connector_agent' && !!webConnectorSelection.value)
+  ));
 
   const userRoundIndices = computed<number[]>(() =>
     messageRounds.value
@@ -3367,7 +3389,11 @@ async function healStalePlatform() {
     const annotationBlock = await takeBrowserAnnotationBlock();
 
     const hasPlatform = platformStore.platforms.length > 0;
-    const hasModel = !!selectedModelId.value && !!platformStore.models.find((m) => m.id === selectedModelId.value);
+    const hasWebConnectorMain = agentStore.selectedId === 'a_builtin_web_connector_agent'
+      && !!webConnectorSelection.value
+      && platformStore.platforms.some((item) => item.id === webConnectorSelection.value?.connectorId);
+    const hasModel = (!!selectedModelId.value && !!platformStore.models.find((m) => m.id === selectedModelId.value))
+      || hasWebConnectorMain;
     if (!hasPlatform || !hasModel) {
       const userContent = [input.value.trim(), annotationBlock].filter(Boolean).join('\n\n');
       if (!userContent && uploadedFiles.value.length === 0 && allQuotedUrls.value.length === 0 && quotedMessages.value.length === 0) return;
@@ -3432,7 +3458,12 @@ async function healStalePlatform() {
     //   提到这里（取内容那一刻）后，重入锁之外再加一道：第二个 send 进来时 input 已空 → 早退。
     const content = input.value;
     input.value = '';
-    let model = platformStore.models.find((m) => m.id === selectedModelId.value);
+    const webMainSelection = agentStore.selectedId === 'a_builtin_web_connector_agent'
+      ? webConnectorSelection.value
+      : null;
+    let model: Model | undefined = webMainSelection
+      ? modelFromWebConnector(webMainSelection)
+      : platformStore.models.find((m) => m.id === selectedModelId.value);
     let platform: Platform | undefined = platformStore.platforms.find((p) => p.id === model?.platformId);
     if (!platform || !model) {
       // 自愈回退：选第一个可用的对话模型，避免 stale 平台导致整条消息发不出去也不显示
@@ -3452,7 +3483,11 @@ async function healStalePlatform() {
       return;
     }
 
-    if (!CHAT_MODEL_TYPES.includes(model.type)) {
+    const isWebImageMain = !!webMainSelection
+      && webMainSelection.connectorId === model.platformId
+      && webMainSelection.modelId === model.modelId
+      && webMainSelection.modelType === 'image';
+    if (!CHAT_MODEL_TYPES.includes(model.type) && !isWebImageMain) {
       ElMessage.warning('「' + (model.alias || model.modelId) + '」不是对话模型（类型：' + model.type + '），不支持聊天功能');
       return;
     }
@@ -3492,6 +3527,7 @@ async function healStalePlatform() {
         const id = await store.createConversation(title, {
           platformId: platform.id,
           modelId: model.modelId,
+          agentId: agent?.id,
           skillIds: [...mountedSkillIds.value],
           spaceId,
           taskType: pendingTaskType.value,
@@ -3522,11 +3558,13 @@ async function healStalePlatform() {
         //   ★ 语义对齐：**会话归属创建时的空间，发消息不改变归属**（与 Claude 的项目归属一致）；
         //     跨空间移动是显式操作（右键"移动到空间"/行内 Rank 按钮），不隐性发生。
         //     新会话（上方 !convId 分支）不受影响——它本来就该归当前选中的空间。
-        const updates: { platformId?: string; modelId?: string; spaceId?: string } = {};
-        if (!currentConv.value?.platformId) {
+        const updates: { platformId?: string; modelId?: string; spaceId?: string; agentId?: string } = {};
+        const bindWebMain = agent?.id === 'a_builtin_web_connector_agent' && !!webMainSelection;
+        if (!currentConv.value?.platformId || bindWebMain) {
           updates.platformId = platform.id;
           updates.modelId = model.modelId;
         }
+        if (bindWebMain) updates.agentId = agent!.id;
         if (Object.keys(updates).length) {
           await store.updateConversation(convId, updates);
         }
@@ -3698,7 +3736,7 @@ ${q.text}
       // ★ 发送幂等键（2026-10-26）：断连自动重发**沿用同一个 id**，服务端据此判定
       //   「这条消息是否已经建过任务」—— 命中就直接还回原 taskId，不会再落一条重复的 user 消息。
       const clientMsgId = newSendClientMsgId();
-      if (store.goalMode) {
+      if (store.goalMode && !webMainSelection) {
         await store.startGoal({
           conversationId: convId,
           objective: userContent,
@@ -3723,6 +3761,9 @@ ${q.text}
         presencePenalty: agent?.presencePenalty,
         reasoningEffort: resolveReasoningEffort(agent),
         clientMsgId,
+        webConnector: agent?.id === 'a_builtin_web_connector_agent'
+          ? webConnectorSelection.value || undefined
+          : undefined,
       }, convId);
 
       try {
@@ -3828,6 +3869,11 @@ ${q.text}
 
   /** 解析某会话应使用的平台/模型：优先会话自身绑定，回落当前选择，再回落第一个可用对话模型 */
   function resolveConvPlatformModel(convId: string): { platform: Platform; model: Model } | null {
+    if (agentStore.selectedId === 'a_builtin_web_connector_agent' && webConnectorSelection.value) {
+      const platform = platformStore.platforms.find((p) => p.id === webConnectorSelection.value?.connectorId);
+      const model = modelFromWebConnector(webConnectorSelection.value);
+      if (platform && (CHAT_MODEL_TYPES.includes(model.type) || model.type === 'image')) return { platform, model };
+    }
     const conv = store.conversations.find((c) => c.id === convId);
     let model = platformStore.models.find((m) => m.id === selectedModelId.value);
     if (conv?.modelId) {
@@ -3893,6 +3939,9 @@ ${q.text}
         frequencyPenalty: agent?.frequencyPenalty,
         presencePenalty: agent?.presencePenalty,
         reasoningEffort: resolveReasoningEffort(agent),
+        webConnector: agent?.id === 'a_builtin_web_connector_agent'
+          ? webConnectorSelection.value || undefined
+          : undefined,
       }, convId);
     } catch (e: any) {
       console.error('[Chat] 追加消息发送失败:', e);
@@ -4963,7 +5012,7 @@ ${q.text}
     browserActive, currentBrowserLabel, closeRightPanel, toggleRightPanel,
     dismissBrowserExpanded,
     expandedFileCategories, fileSearch, workspaceFiles, selectedFilePaths, filePanelUploadRef, search, messagesRef, showMount, showSkills, skillSearch, filteredSkillStore, toggleSkillMount,
-    selectedModelId, expandedReasoning, expandedTools, expandedToolGroups, collapsedToolGroups, collapsedMessages, expandedAgentProcess, expandedStepTools, activeNavRound,
+    selectedModelId, webConnectorSelection, setWebConnectorSelection, expandedReasoning, expandedTools, expandedToolGroups, collapsedToolGroups, collapsedMessages, expandedAgentProcess, expandedStepTools, activeNavRound,
     userRoundIndices, mountedSkillIds, drawerOpen, convCollapsed, sideTab, contextSidebarOpen, toggleContextSidebar, batchMode, selectedConvIds,
     rootConversations, conversationsBySpace, spaceCollapsed, toggleSpaceCollapse, rootCollapsed, toggleRootCollapse,
     // 置顶分组（2026-10-09）：让"被置顶"在长列表里看得出来（issue 缺失项 1）

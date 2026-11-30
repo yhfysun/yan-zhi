@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { APP_GUIDE_DOCS, APP_GUIDE_VERSION } from '@yan-zhi/shared';
 
 const SOURCE = readFileSync(resolve(__dirname, 'settings.ts'), 'utf8');
 
 describe('内置应用使用说明', () => {
   it('覆盖当前产品主线和授权边界', () => {
+    const allContent = APP_GUIDE_DOCS.map((doc) => doc.content).join('\n');
     for (const name of [
       '应用简介',
       '多模式工作台',
@@ -14,16 +16,26 @@ describe('内置应用使用说明', () => {
       '知识库与内置应用说明',
       '五维记忆',
       '智能体、Skill、工具与 MCP',
+      'MCP 工具调用协议',
+      '自动路由与智能体选择',
+      '笔记中心',
+      '资讯中心与行情',
       '学习模式与图书馆',
+      '学习模式工具与沉浸步骤',
       '授权与许可',
       '常见问题与排查',
     ]) {
-      expect(SOURCE).toContain(`name: '${name}'`);
+      expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    expect(SOURCE).toContain('桌面端提供办公、开发、运维、安全、工作流、自动化、剪辑、店铺运营、学习九个内置模式');
-    expect(SOURCE).toContain('移动端收敛为办公、店铺、运维、安全、学习五个模式');
-    expect(SOURCE).toContain('YAN-ZHI 商业授权协议');
-    expect(SOURCE).not.toContain('应用自动沉淀三层记忆');
+    expect(APP_GUIDE_VERSION).toBe(3);
+    expect(allContent).toContain('桌面端提供办公、开发、运维、安全、工作流、自动化、剪辑、店铺运营、学习九个内置模式');
+    expect(allContent).toContain('移动端收敛为办公、店铺、运维、安全、学习五个模式');
+    expect(allContent).toContain('YAN-ZHI 商业授权协议');
+    expect(allContent).toContain('tool_list / tool_search / tool_detail');
+    expect(allContent).toContain('notes_add');
+    expect(allContent).toContain('news_get_feed');
+    expect(allContent).toContain('learning_get_course_step');
+    expect(allContent).not.toContain('应用自动沉淀三层记忆');
   });
 
   it('旧设置会按说明版本迁移，system prompt 不再长期注入旧说明', () => {

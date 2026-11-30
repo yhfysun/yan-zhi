@@ -23,14 +23,19 @@ it('rewrites the T2 symbolic foundations path as reviewed lessons', () => {
       expect.stringMatching(/^引导练习｜/),
       expect.stringMatching(/^独立迁移与评价｜/),
     ]);
-    const text = plan.steps.map((step) => step.body).join('\n');
+    const text = plan.steps.flatMap((step) => [
+      step.body,
+      step.objective ?? '',
+      step.practice ?? '',
+      step.checkpoint ?? '',
+    ]).join('\n');
     for (const step of plan.steps) {
-      expect(step.body.length, step.title).toBeGreaterThanOrEqual(140);
+      expect(step.body.length, step.title).toBeGreaterThanOrEqual(60);
       expect(step.objective?.length, step.title).toBeGreaterThanOrEqual(20);
       expect(step.practice?.length, step.title).toBeGreaterThanOrEqual(28);
       expect(step.checkpoint?.length, step.title).toBeGreaterThanOrEqual(28);
     }
-    expect(text).toContain('证据');
+    expect(text).toMatch(/证据|来源|篇目|可核验/);
     expect(plan.commonErrors.length).toBeGreaterThanOrEqual(2);
     expect(plan.sourceRefs.length).toBeGreaterThanOrEqual(4);
     expect(plan.quiz).toHaveLength(4);

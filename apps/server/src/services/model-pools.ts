@@ -118,6 +118,7 @@ function loadEffectiveModels(db: YzSqliteDb, userId: string): EffectiveModelRow[
               m.capabilities_json, m.description, m.is_default, m.created_at, p.name AS platform_name
          FROM model m JOIN platform p ON p.id = m.platform_id
         WHERE m.user_id = ? AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
+          AND p.protocol <> 'web-session'
           -- Token 池全停用的平台整平台剔除：候选面过滤，选了必失败不如不选
           AND p.id NOT IN (${TOKEN_DEAD_PLATFORM_IDS_SQL})`,
     )
@@ -343,7 +344,7 @@ export function validateModelPools(db: YzSqliteDb, userId: string, raw: unknown)
     pools[slot] = sanitizeIds(arr);
   }
   const modelById = new Map(
-    (db.prepare(`SELECT id, type, capabilities_json, alias, model_id FROM model WHERE user_id = ? OR platform_id IN (SELECT id FROM platform WHERE is_public = 1) OR is_public = 1`).all(userId) as any[])
+    (db.prepare(`SELECT id, type, capabilities_json, alias, model_id FROM model WHERE (user_id = ? OR platform_id IN (SELECT id FROM platform WHERE is_public = 1) OR is_public = 1) AND platform_id NOT IN (SELECT id FROM platform WHERE protocol = 'web-session')`).all(userId) as any[])
       .map((r) => [r.id, r]),
   );
   for (const slot of SLOTS) {

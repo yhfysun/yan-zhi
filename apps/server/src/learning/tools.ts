@@ -5,8 +5,16 @@
 //   每次调用前都设置，避免残留上一个会话的值。
 // ★ 只读边界：三个工具全部 SELECT，不提供任何写入口 —— 学习数据不外泄也不可篡改。
 import type { BuiltInTool, ToolRegistry } from '@yan-zhi/core';
-import { getProfileWithStreak, listWordBooks, countDueWords, listErrors, getLearningContext } from './service.js';
+import {
+  getProfileWithStreak, listWordBooks, countDueWords, listErrors, getLearningContext,
+  listLessonProgress,
+} from './service.js';
 import { db } from '../db.js';
+import {
+  getLearningV2CoursePlan,
+  getLearningV2Subject,
+  getLearningV2Subjects,
+} from '@yan-zhi/shared';
 
 // toolOk/toolError 在 core 的 tool/result.ts，但未随包导出 —— 本地同构实现（形状一致）
 function toolOk(text: string): { content: Array<{ type: 'text'; text: string }>; isError: boolean } {
@@ -115,10 +123,143 @@ class LearningGetHistoryTool implements BuiltInTool {
   }
 }
 
+class LearningGetCatalogTool implements BuiltInTool {
+  name = 'learning_get_catalog';
+  description = '查询学习模式课程目录。适用：用户询问有哪些学科、课程、当前学习进度或某科目的课程清单。只读，不返回整课正文。';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      subject: { type: 'string', description: '科目 key（如 english / programming / math）；不传则返回学科概览' },
+    },
+    required: [],
+  };
+  async execute(args: Record<string, unknown>) {
+    try {
+      const subjectKey = String(args.subject || '').trim();
+      if (!subjectKey) {
+        const subjects = getLearningV2Subjects().map((subject) => ({
+          key: subject.key,
+          name: subject.name,
+          short: subject.short,
+          current: subject.current,
+          courseCount: subject.courses.length,
+        }));
+        return toolOk(JSON.stringify({ subjects }));
+      }
+      const subject = getLearningV2Subject(subjectKey);
+      if (!subject) return toolError(`学习科目不存在：${subjectKey}`);
+      return toolOk(JSON.stringify({
+        key: subject.key,
+        name: subject.name,
+        short: subject.short,
+        current: subject.current,
+        tracks: subject.tracks,
+        courses: subject.courses,
+      }));
+    } catch (e) {
+      return toolError(e instanceof Error ? e.message : String(e));
+    }
+  }
+}
+
+class LearningGetCourseStepTool implements BuiltInTool {
+  name = 'learning_get_course_step';
+  description = '读取学习模式某课程的当前一个教学步骤。严格遵守沉浸学习：只返回指定步骤，不返回整课全文。';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      subject: { type: 'string', description: '科目 key' },
+      course: { type: 'string', description: '课程名称（learning_get_catalog 返回的 course.name）' },
+      stepIndex: { type: 'number', description: '0-based 教学步骤下标，默认 0' },
+    },
+    required: ['subject', 'course'],
+  };
+  async execute(args: Record<string, unknown>) {
+    try {
+      const subject = String(args.subject || '').trim();
+      const course = String(args.course || '').trim();
+      if (!subject || !course) return toolError('subject 与 course 必填');
+      const subjectView = getLearningV2Subject(subject);
+      if (!subjectView) return toolError(`学习科目不存在：${subject}`);
+      if (!subjectView.courses.some((item) => item.name === course)) {
+        return toolError(`课程不存在：${course}`);
+      }
+      const plan = getLearningV2CoursePlan(subject, course);
+      const stepIndex = Math.max(0, Math.min(
+        plan.steps.length - 1,
+        Number.isFinite(Number(args.stepIndex)) ? Math.floor(Number(args.stepIndex)) : 0,
+      ));
+      const step = plan.steps[stepIndex];
+      if (!step) return toolError('该课程没有教学步骤');
+      return toolOk(JSON.stringify({
+        subjectKey: subject,
+        subjectName: subjectView.name,
+        course,
+        title: plan.title,
+        prerequisite: plan.prerequisite,
+        goal: plan.plainLanguageGoal,
+        qualityStatus: plan.qualityStatus,
+        reviewStatus: plan.reviewStatus,
+        stepIndex,
+        stepCount: plan.steps.length,
+        hasPrevious: stepIndex > 0,
+        hasNext: stepIndex + 1 < plan.steps.length,
+        step,
+        studyPoints: (plan.studyPoints || []).filter((point) => point.stepIndex === stepIndex),
+        sourceRefs: plan.sourceRefs,
+      }));
+    } catch (e) {
+      return toolError(e instanceof Error ? e.message : String(e));
+    }
+  }
+}
+
+class LearningGetProgressTool implements BuiltInTool {
+  name = 'learning_get_progress';
+  description = '查询当前用户的学习进度：已完成课时、最近练习与错误本。只读，仅返回当前用户数据。';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      subject: { type: 'string', description: '可选科目；不传则返回最近学习概览' },
+      limit: { type: 'number', description: '最近练习条数，默认 10，上限 30' },
+    },
+    required: [],
+  };
+  async execute(args: Record<string, unknown>) {
+    if (!currentUserId) return toolError('当前会话没有用户态（非登录环境）');
+    try {
+      const subject = String(args.subject || '').trim();
+      const limit = Math.min(30, Math.max(1, Number(args.limit) || 10));
+      const recent = db.prepare(
+        'SELECT mode, scene_id, score, started_at FROM learning_session WHERE user_id = ? ORDER BY started_at DESC LIMIT ?',
+      ).all(currentUserId, limit);
+      return toolOk(JSON.stringify({
+        ...(subject ? { subject, completedLessonIds: listLessonProgress(currentUserId, subject) } : {}),
+        recent,
+        errors: listErrors(currentUserId, 20),
+        dueWords: countDueWords(currentUserId),
+        context: getLearningContext(currentUserId, subject || currentSubject || undefined),
+      }));
+    } catch (e) {
+      return toolError(e instanceof Error ? e.message : String(e));
+    }
+  }
+}
+
 export function registerLearningTools(registry: ToolRegistry): void {
   registry.register(new LearningGetProfileTool());
   registry.register(new LearningQueryWordsTool());
   registry.register(new LearningGetHistoryTool());
+  registry.register(new LearningGetCatalogTool());
+  registry.register(new LearningGetCourseStepTool());
+  registry.register(new LearningGetProgressTool());
 }
 
-export const LEARNING_TOOL_NAMES = ['learning_get_profile', 'learning_query_words', 'learning_get_history'] as const;
+export const LEARNING_TOOL_NAMES = [
+  'learning_get_profile',
+  'learning_query_words',
+  'learning_get_history',
+  'learning_get_catalog',
+  'learning_get_course_step',
+  'learning_get_progress',
+] as const;

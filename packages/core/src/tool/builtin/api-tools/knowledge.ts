@@ -160,7 +160,7 @@ export function registerKnowledgeTools(m: Map<ApiModuleName, ToolDefinition[]>) 
     },
     {
       name: 'api_kb_builtin_guide_reset',
-      description: '把内置的「应用使用说明」知识库重置为当前版本的默认文档并重新切分向量化。当应用功能更新、内置说明已过时，用它让内置知识库同步到最新；重置会丢弃对该库的手工改动',
+      description: '把内置「应用使用说明」知识库重建为当前版本：静态产品说明 + 实时模块功能索引 + MCP 调用协议 + 按分类生成的全量工具目录（含工具名、描述、来源和可执行状态），并重新切分向量化。当功能、工具或工具描述更新后用它同步知识库；重置会丢弃对该库的手工改动',
       inputSchema: { type: 'object', properties: {}, required: [] },
     },
   ]);

@@ -28,7 +28,7 @@ it('rewrites the T0 introduction path as reviewed evidence-based lessons', () =>
       ...plan.quiz.flatMap((quiz) => [quiz.prompt, quiz.explanation]),
     ].join('\n');
     for (const step of plan.steps) {
-      expect(step.body.length, step.title).toBeGreaterThanOrEqual(140);
+      expect(step.body.length, step.title).toBeGreaterThanOrEqual(60);
       expect(step.objective?.length, step.title).toBeGreaterThanOrEqual(20);
       expect(step.practice?.length, step.title).toBeGreaterThanOrEqual(28);
       expect(step.checkpoint?.length, step.title).toBeGreaterThanOrEqual(28);

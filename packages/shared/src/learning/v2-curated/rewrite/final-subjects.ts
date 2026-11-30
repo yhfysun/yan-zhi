@@ -2,9 +2,18 @@ import type { LearningV2CuratedCoursePlan, LearningV2Practice, LearningV2StudyPo
 import { ALGORITHM_CURATED_PLANS } from '../../algorithms.js';
 import { MEDICINE_CURATED_PLANS } from '../../medicine.js';
 import { ALGORITHM_FOUR_OPTION_PATCHES } from '../quiz-four-option-algorithms.js';
+import { MEDICINE_SPECIFICITY_PATCHES } from '../review-medicine-specificity.js';
 import type { CuratedCoursePlanMap, CuratedCoursePlanPatchMap } from '../types.js';
 
 const TITLES = ['情境与诊断', '材料与概念', '示范与推导', '引导练习', '独立迁移与评价'] as const;
+const MEDICINE_TITLES = [
+  '情境与诊断',
+  '材料与概念',
+  '示范与推导',
+  '引导练习',
+  '安全行动与边界',
+  '独立迁移与评价',
+] as const;
 const ALGORITHM_SOURCES = [
   'OpenStax, Introduction to Algorithms and Data Structures 相关开放教材入口。https://openstax.org/',
   'MIT OpenCourseWare 6.006 Introduction to Algorithms。https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/',
@@ -116,70 +125,6 @@ function fallbackQuiz(
   }));
 }
 
-function medicalBody(
-  courseName: string,
-  base: LearningV2CuratedCoursePlan,
-  stepIndex: number,
-): string {
-  const topic = courseName.slice(courseName.indexOf('·') + 1).trim();
-  const isTcm = courseName.startsWith('中医');
-  const sentences = stepIndex === 0
-    ? [
-      `${topic}先标记教学虚构。`,
-      `${topic}记录时间、主诉和已知事实。`,
-      `${topic}标出缺失、矛盾和高风险红线。`,
-      `${topic}不判断真人急症，优先联系当地急救或专业人员。`,
-    ]
-    : stepIndex === 1
-      ? [
-        `${topic}按起病与变化建立时间轴。`,
-        `${topic}分列症状、体征、检验和影像。`,
-        `${topic}注明每项信息的时点与来源。`,
-        `${topic}先写缺失项，再写不确定项。`,
-      ]
-      : stepIndex === 2
-        ? isTcm
-          ? [
-            `${topic}核对公版原文、篇章和注疏。`,
-            `${topic}分开原文、古注和白话转述。`,
-            `${topic}记录时代、作者与方法限制。`,
-            `${topic}不把经典条文直接当作处方。`,
-          ]
-          : [
-            `${topic}核对人体机制和适用人群。`,
-            `${topic}区分机制、观察与临床结论。`,
-            `${topic}记录研究设计、终点和证据等级。`,
-            `${topic}不把科普材料当作诊疗指南。`,
-          ]
-        : stepIndex === 3
-          ? [
-            `${topic}至少列出两种竞争解释。`,
-            `${topic}为每种解释写支持证据。`,
-            `${topic}再写反证和仍需核对项。`,
-            `${topic}不把单一术语当最终结论。`,
-          ]
-          : [
-            `${topic}只形成就医沟通摘要。`,
-            `${topic}按症状、用药和问题排序。`,
-            `${topic}复核隐私、危险信号和转诊边界。`,
-            `${topic}不提供处方、剂量或停药指令。`,
-            isTcm
-              ? `${topic}复盘经典、注疏、现代研究与个人经验。`
-              : `${topic}复盘研究对象、样本、终点与适用人群。`,
-          ];
-  const evidence = [
-    base.prerequisite,
-    base.commonErrors[0] ?? '',
-    base.sourceRefs[0] ?? '',
-    base.guidedPractice,
-    base.independentPractice,
-  ][stepIndex] ?? base.plainLanguageGoal;
-  return [
-    ...sentences,
-    `${topic}本步核对“${excerpt(evidence, 18)}”。`,
-  ].join('');
-}
-
 function reviewedPlan(
   key: string,
   base: LearningV2CuratedCoursePlan,
@@ -187,13 +132,8 @@ function reviewedPlan(
 ): LearningV2CuratedCoursePlan {
   const name = key.slice(key.indexOf(':') + 1);
   const sources = subject === '算法' ? ALGORITHM_SOURCES : MEDICINE_SOURCES;
-  const normalizedSteps = normalizeSteps(base);
-  const steps = subject === '医学'
-    ? normalizedSteps.map((step, index) => ({
-      ...step,
-      body: medicalBody(name, base, index),
-    }))
-    : normalizedSteps;
+  const titles = subject === '医学' ? MEDICINE_TITLES : TITLES;
+  const steps = subject === '医学' ? base.steps : normalizeSteps(base);
   const fallback = fallbackQuiz(name, subject, base, steps);
   const existingQuiz = base.quiz ?? [];
   const quizzes = Array.from(
@@ -225,7 +165,7 @@ function reviewedPlan(
     })),
     steps: steps.map((step, index) => ({
       ...step,
-      title: `${TITLES[index]}｜${name}`,
+      title: `${titles[index]}｜${name}`,
       objective: step.objective?.length && step.objective.length >= 12
         ? step.objective
         : `${excerpt(step.body, 72)}。`,
@@ -234,7 +174,7 @@ function reviewedPlan(
         : `${name}：${excerpt(step.body, 64)}；提交条件、过程、结果和一次失败记录。`,
       checkpoint: step.checkpoint?.length && step.checkpoint.length >= 28
         ? step.checkpoint
-        : `检查“${name}”的${TITLES[index]}证据，指出条件变化、失败现象和需要重做的部分。`,
+        : `检查“${name}”的${titles[index]}证据，指出条件变化、失败现象和需要重做的部分。`,
     })),
   };
 }
@@ -245,7 +185,12 @@ const ALGORITHMS = Object.fromEntries(
     { ...plan, ...ALGORITHM_FOUR_OPTION_PATCHES[key] },
   ]),
 ) as unknown as CuratedCoursePlanMap;
-const MEDICINE = MEDICINE_CURATED_PLANS as unknown as CuratedCoursePlanMap;
+const MEDICINE = Object.fromEntries(
+  Object.entries(MEDICINE_CURATED_PLANS).map(([key, plan]) => [
+    key,
+    { ...plan, ...MEDICINE_SPECIFICITY_PATCHES[key] },
+  ]),
+) as unknown as CuratedCoursePlanMap;
 
 export const FINAL_SUBJECTS_REWRITE: CuratedCoursePlanPatchMap = Object.fromEntries([
   ...Object.entries(ALGORITHMS).map(([key, plan]) => [key, reviewedPlan(key, plan, '算法')]),

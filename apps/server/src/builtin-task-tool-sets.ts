@@ -30,9 +30,9 @@ export const COMMON_FILE_TOOLS_BASE = ['file_list', 'file_read', 'file_write', '
  *        任何权限模式都会先问用户，不会静默下 100MB+。
  */
 export const COMMON_DISCOVERY_TOOLS = [
-  'get_api_tools',      // 分类浏览 / 全量分页
-  'api_tool_search',    // 关键词搜索
-  'api_tool_detail',    // 查参数详情
+  'tool_list',          // 分类浏览 / 全量分页
+  'tool_search',        // 关键词搜索
+  'tool_detail',        // 查参数详情
   'install_resource',   // 统一安装（弹确认）
 ];
 /**
