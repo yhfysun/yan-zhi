@@ -157,6 +157,7 @@ import { registerPythonSelfHeal } from './services/python-self-heal.js';
 import { checkAndQuarantine } from './services/db-integrity.js';
 import { logCredentialAudit } from './services/credential-audit.js';
 import { createLogger, configureLogger } from './services/logger.js';
+import { acquireServerDataLock } from './services/server-instance-lock.js';
 import {
   deliverPendingBackgroundJobEvents,
   setBackgroundJobPublisher,
@@ -170,6 +171,20 @@ import { startBackgroundJobRuntime } from './services/background-job-runtime.js'
 //   ★ 失败不影响业务（configureLogger 内部已 try/catch 并降级为仅控制台）。
 configureLogger(path.join(dataDir, 'logs'));
 const logger = createLogger('index');
+
+const serverInstanceLock = acquireServerDataLock(dataDir);
+if (!serverInstanceLock.acquired) {
+  const holder = serverInstanceLock.holder;
+  logger.error(
+    `[instance] 数据目录已被后端实例占用：pid=${holder?.pid || '?'} `
+    + `port=${holder?.port || '?'} instance=${holder?.instance || '?'} path=${dataDir}`,
+  );
+  console.error(
+    `[instance] 拒绝启动第二个后端，避免把正在运行的任务误标为中断。`
+    + ` 现有实例 pid=${holder?.pid || '?'} port=${holder?.port || '?'}`,
+  );
+  process.exit(1);
+}
 
 // 企业工作台表结构：必须显式初始化，模块导入不得有建表副作用（否则 mock DB 的既有测试会在 import 阶段崩）。
 ensureEnterpriseSchema();
