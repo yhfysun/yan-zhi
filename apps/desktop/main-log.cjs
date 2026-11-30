@@ -25,6 +25,23 @@ let stream = null;
 let streamDate = '';
 let warned = false;
 let installed = false;
+let terminalOutputDisabled = false;
+
+function markTerminalBroken(err) {
+  if (err && err.code === 'EPIPE') {
+    terminalOutputDisabled = true;
+    return;
+  }
+  terminalOutputDisabled = true;
+}
+
+for (const output of [process.stdout, process.stderr]) {
+  try {
+    output?.on?.('error', markTerminalBroken);
+  } catch {
+    // 非标准流环境（测试/子进程）忽略
+  }
+}
 
 function today() {
   const d = new Date();
@@ -131,7 +148,14 @@ function installMainLogger(userDataDir) {
   for (const [level, tag] of [['log', 'INFO'], ['warn', 'WARN'], ['error', 'ERROR']]) {
     const orig = console[level].bind(console);
     console[level] = (...args) => {
-      orig(...args);
+      if (!terminalOutputDisabled) {
+        try {
+          orig(...args);
+        } catch (err) {
+          // 终端/管道断开时 stdout.write 会抛 EPIPE；文件日志仍必须继续落盘。
+          markTerminalBroken(err);
+        }
+      }
       writeLine('main', `[${tag}] ${args.map(stringify).join(' ')}`);
     };
   }
