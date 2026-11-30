@@ -32,6 +32,12 @@ test('打包入口支持显式多用户 Pro 包', () => {
   );
 });
 
+test('桌面正式打包默认固定为多用户', () => {
+  assert.match(PACKAGE, /YZ_DEFAULT_AUTH_MODE \|\| 'multi'/);
+  assert.match(BUILD_ALL, /YZ_DEFAULT_AUTH_MODE \|\| 'multi'/);
+  assert.match(SET_EDITION, /YZ_DEFAULT_AUTH_MODE \|\| 'multi'/);
+});
+
 test('Windows 安装包文件名不追加档位或自定义用途后缀', () => {
   for (const name of DESKTOP_YMLS) {
     const source = fs.readFileSync(path.join(DESKTOP, name), 'utf8');

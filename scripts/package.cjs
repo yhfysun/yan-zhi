@@ -170,7 +170,8 @@ const AUTH_MODE_FLAG = (() => {
   const v = i >= 0 ? argv[i + 1] : null;
   return v && !v.startsWith('-') ? v : null;
 })();
-const DEFAULT_AUTH_MODE = String(AUTH_MODE_FLAG || process.env.YZ_DEFAULT_AUTH_MODE || 'guest').trim().toLowerCase();
+// 桌面正式发行默认多用户；如需本地单机包，显式传 --auth-mode=guest。
+const DEFAULT_AUTH_MODE = String(AUTH_MODE_FLAG || process.env.YZ_DEFAULT_AUTH_MODE || 'multi').trim().toLowerCase();
 if (DEFAULT_AUTH_MODE !== 'guest' && DEFAULT_AUTH_MODE !== 'multi') {
   console.error(`\x1b[31m[ERROR]\x1b[0m --auth-mode 非法: ${DEFAULT_AUTH_MODE}（可选 guest / multi）`);
   process.exit(1);

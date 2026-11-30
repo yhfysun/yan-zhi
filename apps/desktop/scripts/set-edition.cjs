@@ -46,7 +46,7 @@ const LABEL = {
   pro: '高级版',
 };
 
-const AUTH_MODE = String(process.env.YZ_DEFAULT_AUTH_MODE || 'guest').trim().toLowerCase();
+const AUTH_MODE = String(process.env.YZ_DEFAULT_AUTH_MODE || 'multi').trim().toLowerCase();
 if (AUTH_MODE !== 'guest' && AUTH_MODE !== 'multi') {
   console.error(`[set-edition] YZ_DEFAULT_AUTH_MODE 非法: ${AUTH_MODE}（可选 guest / multi）`);
   process.exit(1);

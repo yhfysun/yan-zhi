@@ -487,7 +487,7 @@ for (const edition of editions) {
   run(process.execPath, ['./scripts/set-edition.cjs', edition], {
     YZ_ARTIFACT_SUFFIX: suffix,
     YZ_BUILD_PLUGINS: pluginsCsv,
-    YZ_DEFAULT_AUTH_MODE: process.env.YZ_DEFAULT_AUTH_MODE || 'guest',
+    YZ_DEFAULT_AUTH_MODE: process.env.YZ_DEFAULT_AUTH_MODE || 'multi',
   });
   clearOutputDir(outDir);
 
