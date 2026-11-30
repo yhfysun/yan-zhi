@@ -2049,8 +2049,8 @@
         <button class="cp-btn ghost" :disabled="loadingList" @click="loadProjects" title="重新读取项目列表">
           <el-icon :size="13"><Refresh /></el-icon>刷新
         </button>
-        <button class="cp-btn ghost" @click="dramaStudioOpen = true" title="管理剧集、角色资产、导演站位、提案与分集生产">
-          <el-icon :size="13"><VideoCamera /></el-icon>剧集制作
+        <button class="cp-btn ghost" aria-label="打开 AI 导演作品库" @click="dramaStudioOpen = true" title="打开 AI 导演作品库：管理剧集、角色资产、导演站位、提案与分集生产">
+          <el-icon :size="13"><VideoCamera /></el-icon>AI 导演
         </button>
         <button class="cp-btn primary" @click="newProjectDialog = true">
           <el-icon :size="13"><Plus /></el-icon>新建项目

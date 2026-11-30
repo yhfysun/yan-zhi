@@ -1162,8 +1162,9 @@ describe('ClipWorkbench · 按描述找音效', () => {
 });
 
 describe('ClipWorkbench · 短剧制片入口', () => {
-  it('项目首页提供剧集制作入口并挂载独立制片台', () => {
-    expect(SRC).toContain('剧集制作');
+  it('项目首页提供 AI 导演入口并挂载独立制片台', () => {
+    expect(SRC).toContain('aria-label="打开 AI 导演作品库"');
+    expect(SRC).toContain('AI 导演');
     expect(SRC).toContain('DramaProductionStudio');
     expect(SRC).toContain("const dramaStudioOpen = ref(false)");
   });
