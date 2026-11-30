@@ -1,0 +1,405 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type { BrowserContext, Locator, Page } from 'playwright';
+import type { ChatChunk, Message, WebSessionConfig } from '@yan-zhi/shared';
+import { db, dataDir } from '../db.js';
+import { decrypt } from '../utils/crypto.js';
+import { buildWebSessionPrompt, parseStoredWebSessionConfig } from './web-session-config.js';
+
+interface WebSessionRuntime {
+  context: BrowserContext;
+  page: Page;
+  queue: Promise<void>;
+  lastUsedAt: number;
+  idleTimer?: NodeJS.Timeout;
+}
+
+interface WebSessionCredential {
+  username: string;
+  password: string;
+}
+
+const runtimes = new Map<string, WebSessionRuntime>();
+const PROFILE_IDLE_MS = 10 * 60_000;
+
+function browserExecutable(): string | undefined {
+  const explicit = String(process.env.YZ_WEB_SESSION_CHROME || '').trim();
+  const candidates = [
+    explicit,
+    process.platform === 'win32' ? 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe' : '',
+    process.platform === 'win32' ? 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe' : '',
+    process.platform === 'win32' ? 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe' : '',
+    process.platform === 'linux' ? '/usr/bin/google-chrome' : '',
+    process.platform === 'linux' ? '/usr/bin/google-chrome-stable' : '',
+    process.platform === 'linux' ? '/usr/bin/chromium' : '',
+    process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '',
+  ].filter(Boolean);
+  return candidates.find((candidate) => {
+    try { return fs.existsSync(candidate); } catch { return false; }
+  });
+}
+
+function safeProfileId(id: string): string {
+  return id.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 100);
+}
+
+function profileDirFor(platformId: string): string {
+  return path.join(dataDir, 'web-session-profiles', safeProfileId(platformId));
+}
+
+async function closeRuntime(platformId: string): Promise<void> {
+  const runtime = runtimes.get(platformId);
+  if (!runtime) return;
+  runtimes.delete(platformId);
+  if (runtime.idleTimer) clearTimeout(runtime.idleTimer);
+  await runtime.context.close().catch(() => {});
+}
+
+function scheduleIdleClose(platformId: string, runtime: WebSessionRuntime): void {
+  if (runtime.idleTimer) clearTimeout(runtime.idleTimer);
+  runtime.idleTimer = setTimeout(() => {
+    if (Date.now() - runtime.lastUsedAt >= PROFILE_IDLE_MS) {
+      void closeRuntime(platformId);
+    }
+  }, PROFILE_IDLE_MS + 1_000);
+  runtime.idleTimer.unref?.();
+}
+
+async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
+  const existing = runtimes.get(platformId);
+  if (existing && !existing.page.isClosed()) return existing;
+  if (existing) await closeRuntime(platformId);
+
+  const { chromium } = await import('playwright');
+  const profileDir = profileDirFor(platformId);
+  await fs.promises.mkdir(profileDir, { recursive: true });
+  const executablePath = browserExecutable();
+  const launchOptions: Parameters<typeof chromium.launchPersistentContext>[1] = {
+    headless: true,
+    viewport: { width: 1440, height: 1000 },
+    locale: 'zh-CN',
+    timezoneId: 'Asia/Shanghai',
+    acceptDownloads: false,
+    args: ['--disable-blink-features=AutomationControlled'],
+    ...(executablePath ? { executablePath } : {}),
+  };
+  let context: BrowserContext;
+  try {
+    context = await chromium.launchPersistentContext(profileDir, launchOptions);
+  } catch (error) {
+    if (!executablePath) throw error;
+    context = await chromium.launchPersistentContext(profileDir, {
+      ...launchOptions,
+      executablePath: undefined,
+    });
+  }
+  const page = context.pages()[0] || await context.newPage();
+  page.setDefaultTimeout(30_000);
+  page.setDefaultNavigationTimeout(60_000);
+  const runtime: WebSessionRuntime = {
+    context,
+    page,
+    queue: Promise.resolve(),
+    lastUsedAt: Date.now(),
+  };
+  runtimes.set(platformId, runtime);
+  scheduleIdleClose(platformId, runtime);
+  return runtime;
+}
+
+async function acquireRuntime(platformId: string): Promise<{ runtime: WebSessionRuntime; release: () => void }> {
+  const runtime = await getRuntime(platformId);
+  let release!: () => void;
+  const previous = runtime.queue;
+  runtime.queue = new Promise<void>((resolve) => { release = resolve; });
+  await previous;
+  runtime.lastUsedAt = Date.now();
+  scheduleIdleClose(platformId, runtime);
+  return {
+    runtime,
+    release: () => {
+      runtime.lastUsedAt = Date.now();
+      release();
+    },
+  };
+}
+
+async function firstVisible(page: Page, selector: string): Promise<Locator | null> {
+  if (!selector.trim()) return null;
+  const locators = page.locator(selector);
+  const count = await locators.count().catch(() => 0);
+  for (let index = 0; index < count; index++) {
+    const locator = locators.nth(index);
+    if (await locator.isVisible().catch(() => false)) return locator;
+  }
+  return null;
+}
+
+async function visible(page: Page, selector: string): Promise<boolean> {
+  return !!(await firstVisible(page, selector));
+}
+
+async function clickIfVisible(page: Page, selector: string): Promise<boolean> {
+  const locator = await firstVisible(page, selector);
+  if (!locator) return false;
+  try {
+    await locator.evaluate((element) => (element as HTMLElement).click());
+  } catch {
+    await locator.click({ force: true }).catch(() => {});
+  }
+  return true;
+}
+
+async function clickWhenVisible(page: Page, selector: string, timeoutMs: number): Promise<boolean> {
+  if (!selector.trim()) return false;
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await clickIfVisible(page, selector)) return true;
+    await page.waitForTimeout(300);
+  }
+  return false;
+}
+
+async function dismissConsent(page: Page, config: WebSessionConfig, waitMs = 5_000): Promise<void> {
+  if (!config.selectors.consent) return;
+  const deadline = Date.now() + waitMs;
+  let clickedOnce = false;
+  while (Date.now() < deadline) {
+    const clicked = await clickIfVisible(page, config.selectors.consent);
+    if (clicked) {
+      clickedOnce = true;
+      await page.waitForTimeout(500);
+      continue;
+    }
+    if (clickedOnce) return;
+    await page.waitForTimeout(300);
+  }
+}
+
+async function loginIfNeeded(
+  page: Page,
+  config: WebSessionConfig,
+  credential: WebSessionCredential,
+): Promise<void> {
+  if (!(await visible(page, config.selectors.password))) return;
+  const username = await firstVisible(page, config.selectors.username);
+  const password = await firstVisible(page, config.selectors.password);
+  if (!username || !password) {
+    throw new Error('网页会话需要登录，但未识别到账号或密码输入框');
+  }
+  await username.fill(credential.username);
+  await password.fill(credential.password);
+  const submit = await firstVisible(page, config.selectors.submit);
+  if (submit) {
+    await submit.click();
+  } else {
+    await password.press('Enter');
+  }
+  await page.waitForTimeout(4_000);
+  if (await visible(page, config.selectors.password)) {
+    throw new Error('网页会话登录失败，请检查账号密码或站点验证码');
+  }
+}
+
+async function preparePage(
+  page: Page,
+  config: WebSessionConfig,
+  credential: WebSessionCredential,
+): Promise<boolean> {
+  await page.goto(config.loginUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.waitForTimeout(1_000);
+  await loginIfNeeded(page, config, credential);
+
+  await page.goto(config.chatUrl, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.waitForTimeout(2_000);
+  await loginIfNeeded(page, config, credential);
+  await clickIfVisible(page, config.selectors.enterApp);
+  await page.waitForTimeout(2_000);
+  await dismissConsent(page, config);
+  const newChatClicked = await clickWhenVisible(page, config.selectors.newChat, 2_000);
+  await page.waitForTimeout(800);
+  await dismissConsent(page, config, 1_500);
+  return newChatClicked;
+}
+
+async function fillPrompt(
+  page: Page,
+  selector: string,
+  prompt: string,
+): Promise<void> {
+  const target = await firstVisible(page, selector);
+  if (!target) {
+    throw new Error('网页会话未找到聊天输入框，请检查输入框选择器');
+  }
+  await target.click();
+  await target.fill(prompt);
+}
+
+async function submitPrompt(page: Page, config: WebSessionConfig): Promise<void> {
+  const send = await firstVisible(page, config.selectors.send);
+  if (send) {
+    try {
+      await send.evaluate((element) => (element as HTMLElement).click());
+    } catch {
+      await send.click({ force: true });
+    }
+    return;
+  }
+  await page.keyboard.press('Enter');
+}
+
+function assistantText(page: Page, selector: string): Promise<string> {
+  return page.locator(selector).last().innerText({ timeout: 2_000 })
+    .then((text) => text.replace(/\u200b/g, '').trim())
+    .catch(() => '');
+}
+
+async function* streamAnswer(
+  page: Page,
+  config: WebSessionConfig,
+  signal?: AbortSignal,
+): AsyncIterable<string> {
+  const deadline = Date.now() + config.responseTimeoutMs;
+  let previous = '';
+  let stableSince = Date.now();
+  let sawText = false;
+  while (Date.now() < deadline) {
+    if (signal?.aborted) {
+      if (config.selectors.stop) {
+        await clickIfVisible(page, config.selectors.stop);
+      }
+      const error = new Error('网页会话请求已中止');
+      error.name = 'AbortError';
+      throw error;
+    }
+    await page.waitForTimeout(180);
+    const current = await assistantText(page, config.selectors.assistant);
+    if (current) sawText = true;
+    if (current !== previous) {
+      if (current.startsWith(previous)) {
+        const delta = current.slice(previous.length);
+        if (delta) yield delta;
+      }
+      previous = current;
+      stableSince = Date.now();
+    }
+    const stopVisible = config.selectors.stop ? await visible(page, config.selectors.stop) : false;
+    const stableFor = Date.now() - stableSince;
+    if (sawText && !stopVisible && stableFor >= (config.selectors.stop ? 2_500 : 4_000)) return;
+  }
+  if (sawText) return;
+  throw new Error('网页会话等待回答超时，请检查页面是否出现验证码、登录失效或发送按钮未生效');
+}
+
+function currentPlatform(platformId: string): any {
+  const row = db.prepare('SELECT * FROM platform WHERE id = ?').get(platformId) as any;
+  if (!row) throw new Error('网页会话平台不存在');
+  if (row.protocol !== 'web-session') throw new Error('该平台不是网页会话协议');
+  return row;
+}
+
+function loadCredential(platform: any): WebSessionCredential {
+  let headers: any = {};
+  try { headers = JSON.parse(platform.headers_json || '{}'); } catch {}
+  const credentialId = String(headers?.webSessionCredentialId || '').trim();
+  if (!credentialId) throw new Error('网页会话凭证未配置，请重新编辑平台并填写账号密码');
+  const row = db.prepare(
+    'SELECT username, password_enc FROM saved_password WHERE id = ? AND user_id = ?',
+  ).get(credentialId, platform.user_id) as any;
+  if (!row) throw new Error('网页会话凭证已删除，请重新编辑平台并填写账号密码');
+  return {
+    username: String(row.username || ''),
+    password: decrypt(String(row.password_enc || '')),
+  };
+}
+
+export async function* streamWebSessionChat(
+  platformId: string,
+  messages: Message[],
+  options?: { signal?: AbortSignal },
+): AsyncIterable<ChatChunk> {
+  const platform = currentPlatform(platformId);
+  const config = parseStoredWebSessionConfig(platform.headers_json);
+  if (!config) throw new Error('网页会话配置缺失或无效，请重新编辑平台');
+  const credential = loadCredential(platform);
+  const prompt = buildWebSessionPrompt(messages);
+  const { runtime, release } = await acquireRuntime(platformId);
+  try {
+    const { page } = runtime;
+    const newChatClicked = await preparePage(page, config, credential);
+    const beforeCount = await page.locator(config.selectors.assistant).count().catch(() => 0);
+    const beforeLastText = beforeCount ? await assistantText(page, config.selectors.assistant) : '';
+    await fillPrompt(page, config.selectors.input, prompt);
+    await dismissConsent(page, config, 1_500);
+    await submitPrompt(page, config);
+
+    const deadline = Date.now() + 20_000;
+    let replyAppeared = false;
+    while (Date.now() < deadline) {
+      await page.waitForTimeout(250);
+      const count = await page.locator(config.selectors.assistant).count().catch(() => 0);
+      const lastText = count ? await assistantText(page, config.selectors.assistant) : '';
+      if (
+        count > beforeCount
+        || (!!lastText && lastText !== beforeLastText)
+        || (!newChatClicked && !beforeCount && await visible(page, config.selectors.assistant))
+      ) {
+        replyAppeared = true;
+        break;
+      }
+    }
+    if (!replyAppeared) {
+      throw new Error('网页提交后未出现新的回答，请检查发送按钮与回答消息选择器');
+    }
+
+    let content = '';
+    for await (const delta of streamAnswer(page, config, options?.signal)) {
+      content += delta;
+      yield { delta: { content: delta } };
+    }
+    if (!content.trim()) {
+      throw new Error('网页会话已完成提交，但未读取到回答');
+    }
+    yield { finishReason: 'stop', terminated: true };
+  } finally {
+    release();
+  }
+}
+
+export async function testWebSessionPlatform(platformId: string): Promise<{ ok: boolean; durationMs: number; content?: string; msg?: string }> {
+  const startedAt = Date.now();
+  try {
+    let content = '';
+    const messages: Message[] = [{
+      id: 'web-session-test',
+      conversationId: '',
+      role: 'user',
+      content: '请只回复：连接成功',
+      createdAt: Date.now(),
+    }];
+    for await (const chunk of streamWebSessionChat(platformId, messages)) {
+      content += chunk.delta?.content || '';
+    }
+    return {
+      ok: !!content.trim(),
+      durationMs: Date.now() - startedAt,
+      content: content.trim().slice(0, 200),
+      msg: content.trim() ? '网页会话调用成功' : '网页已提交，但没有读到回答',
+    };
+  } catch (error: any) {
+    return {
+      ok: false,
+      durationMs: Date.now() - startedAt,
+      msg: error?.message || '网页会话调用失败',
+    };
+  }
+}
+
+export async function resetWebSessionRuntime(platformId: string): Promise<void> {
+  await closeRuntime(platformId);
+}
+
+export async function deleteWebSessionProfile(platformId: string): Promise<void> {
+  await closeRuntime(platformId);
+  await fs.promises.rm(profileDirFor(platformId), { recursive: true, force: true }).catch(() => {});
+}

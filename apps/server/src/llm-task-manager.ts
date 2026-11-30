@@ -17,6 +17,7 @@ import {
   WEB_PAGE_OPERATION_SKILL_ID,
   summarizeExecutionReceipt,
   createExecutionReceipt,
+  PHONE_USE_MODEL_TOOL_NAMES,
   type ExecutionReceipt,
 } from '@yan-zhi/shared';
 import { LlmClient, getToolRegistry, getApiToolRegistry, ContextWindow, adviceForTruncatedArgs, runCodeDiagnostics, invalidateDiagnosticsCache, resolveToolPath, setBrowserToolConversationId, setBrowserToolWorkspaceDir, setBrowserToolJobContext, DEFAULT_SKIP_DIRS, BrowserRunRecipeTool, type SummaryCache } from '@yan-zhi/core';
@@ -8770,6 +8771,7 @@ const UI_TOOL_NAMES = new Set([
   'ask_user', 'confirm_user', 'configure_model_platform', 'task_plan', 'task_step',
   'image_analyze', 'data_query_view',
   'browser_navigate', 'browser_open_external',
+  ...PHONE_USE_MODEL_TOOL_NAMES,
 ]);
 
 /**
@@ -8781,6 +8783,7 @@ const UI_TOOL_NAMES = new Set([
 export const UI_TOOLS = new Set([
   'ask_user', 'confirm_user', 'configure_model_platform', 'task_plan', 'task_step',
   'image_analyze', 'data_query_view',
+  ...PHONE_USE_MODEL_TOOL_NAMES,
 ]);
 
 // ============================================================
@@ -9854,6 +9857,19 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
   //       不做 system prompt 摘要注入（token 零开销）。
   if (agentId !== PAGE_AGENT_ID) {
     for (const name of NOTE_TOOL_NAMES) {
+      if (seen.has(name) || !registry.has(name)) continue;
+      const def = registry.get(name)!;
+      seen.add(name);
+      tools.push({
+        type: 'function',
+        function: { name, description: def.description, parameters: def.inputSchema },
+      });
+    }
+  }
+
+  // 手机操作仅随移动端运行时暴露；模型只能通过前端原生桥执行。
+  if (process.env.MOBILE_MODE && includeUiTools && agentId !== PAGE_AGENT_ID) {
+    for (const name of PHONE_USE_MODEL_TOOL_NAMES) {
       if (seen.has(name) || !registry.has(name)) continue;
       const def = registry.get(name)!;
       seen.add(name);

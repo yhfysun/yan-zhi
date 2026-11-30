@@ -18,6 +18,12 @@ import {
 import { DEFAULT_CONTEXT_WINDOW } from '../constants.js';
 import { inferCapabilitiesFromModelId } from '../agens-platform/service.js';
 import { createLogger } from '../services/logger.js';
+import { encrypt } from '../utils/crypto.js';
+import {
+  normalizeWebSessionConfig,
+  parseStoredWebSessionConfig,
+} from '../services/web-session-config.js';
+import { deleteWebSessionProfile, resetWebSessionRuntime } from '../services/web-session-chat.js';
 const logger = createLogger('platforms');
 
 
@@ -174,6 +180,10 @@ router.post('/from-preset', (req: Request, res: Response) => {
   const { presetKey, apiKey, name } = req.body || {};
   const preset = typeof presetKey === 'string' ? findProviderPreset(presetKey) : undefined;
   if (!preset) { res.status(400).json({ error: '未知的厂商目录项' }); return; }
+  if (preset.protocol === 'web-session') {
+    res.status(400).json({ error: '网页会话平台请使用账号配置入口创建' });
+    return;
+  }
   const uid = userId(req);
   const existing = db.prepare('SELECT * FROM platform WHERE user_id = ? AND preset_key = ?').get(uid, preset.key) as any;
   if (existing) {
@@ -191,6 +201,212 @@ router.post('/from-preset', (req: Request, res: Response) => {
   });
   tx();
   res.json({ data: rowToP(db.prepare('SELECT * FROM platform WHERE id = ?').get(id)) });
+});
+
+/**
+ * 网页会话平台：平台配置与模型一次创建，账号密码单独 AES-GCM 加密保存。
+ * 该接口不接受任意页面脚本，只接受 URL、受控选择器和登录凭据。
+ */
+router.post('/web-session', (req: Request, res: Response) => {
+  const {
+    name, preset, siteUrl, loginUrl, chatUrl, selectors,
+    username, password, responseTimeoutMs,
+  } = req.body || {};
+  const displayName = String(name || '').trim().slice(0, 64);
+  const account = String(username || '').trim().slice(0, 300);
+  const secret = String(password || '');
+  if (!displayName) { res.status(400).json({ error: '平台名称不能为空' }); return; }
+  if (!account || !secret) { res.status(400).json({ error: '网页会话需要填写账号和密码' }); return; }
+
+  let config;
+  try {
+    config = normalizeWebSessionConfig({
+      preset,
+      siteUrl,
+      loginUrl,
+      chatUrl,
+      selectors,
+      responseTimeoutMs,
+    });
+  } catch (error: any) {
+    res.status(400).json({ error: error?.message || '网页会话配置无效' });
+    return;
+  }
+
+  const uid = userId(req);
+  const id = uuid();
+  const credentialId = `pw_webchat_${id}`;
+  const now = Date.now();
+  const presetKey = config.preset === 'tiancai' ? 'tiancai-web' : null;
+  const modelId = config.preset === 'tiancai' ? 'tiancai-web' : 'web-session';
+  const headersJson = JSON.stringify({
+    webSession: config,
+    webSessionCredentialId: credentialId,
+  });
+  const host = new URL(config.siteUrl).hostname;
+  const tx = db.transaction(() => {
+    db.prepare(
+      'INSERT INTO platform (id, user_id, name, protocol, api_url, api_key_enc, headers_json, status, is_builtin, preset_key, pause_min_ms, pause_max_ms, created_at) VALUES (?, ?, ?, ?, ?, NULL, ?, 1, 0, ?, 0, 0, ?)',
+    ).run(id, uid, displayName, 'web-session', config.chatUrl, headersJson, presetKey, now);
+    db.prepare(
+      'INSERT INTO saved_password (id, user_id, host, url, name, username, password_enc, form_meta_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(
+      credentialId,
+      uid,
+      host,
+      config.loginUrl,
+      `网页会话 · ${displayName}`,
+      account,
+      encrypt(secret),
+      JSON.stringify({ webSessionPlatformId: id }),
+      now,
+      now,
+    );
+    db.prepare(
+      'INSERT INTO model (id, platform_id, user_id, model_id, alias, type, context_window, capabilities_json, pricing_json, description, enabled, is_default, is_builtin, created_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, 0, 0, ?)',
+    ).run(
+      uuid(),
+      id,
+      uid,
+      modelId,
+      displayName,
+      'llm',
+      JSON.stringify(['reasoning']),
+      JSON.stringify({}),
+      config.preset === 'tiancai'
+        ? '天材 AI 网页会话模型'
+        : '通用网页会话模型（DOM 提交与回答读回）',
+      now,
+    );
+  });
+  tx();
+  res.json({ data: { id, modelId } });
+});
+
+router.get('/:id/web-session', (req: Request, res: Response) => {
+  const row = db.prepare('SELECT * FROM platform WHERE id = ? AND user_id = ?').get(req.params.id, userId(req)) as any;
+  if (!row || row.protocol !== 'web-session') {
+    res.status(404).json({ error: '网页会话平台不存在' });
+    return;
+  }
+  const config = parseStoredWebSessionConfig(row.headers_json);
+  let headers: any = {};
+  try { headers = JSON.parse(row.headers_json || '{}'); } catch {}
+  const credentialId = String(headers?.webSessionCredentialId || '');
+  const credential = credentialId
+    ? db.prepare('SELECT username FROM saved_password WHERE id = ? AND user_id = ?').get(credentialId, userId(req)) as any
+    : null;
+  res.json({
+    data: {
+      id: row.id,
+      name: row.name,
+      config,
+      username: credential?.username || '',
+      hasPassword: !!credential,
+    },
+  });
+});
+
+router.patch('/:id/web-session', async (req: Request, res: Response) => {
+  const row = db.prepare('SELECT * FROM platform WHERE id = ? AND user_id = ?').get(req.params.id, userId(req)) as any;
+  if (!row || row.protocol !== 'web-session') {
+    res.status(404).json({ error: '网页会话平台不存在' });
+    return;
+  }
+  const {
+    name, preset, siteUrl, loginUrl, chatUrl, selectors,
+    username, password, responseTimeoutMs,
+  } = req.body || {};
+  const displayName = String(name || row.name || '').trim().slice(0, 64);
+  const account = String(username || '').trim().slice(0, 300);
+  if (!displayName) { res.status(400).json({ error: '平台名称不能为空' }); return; }
+  let config;
+  try {
+    config = normalizeWebSessionConfig({
+      preset,
+      siteUrl,
+      loginUrl,
+      chatUrl,
+      selectors,
+      responseTimeoutMs,
+    });
+  } catch (error: any) {
+    res.status(400).json({ error: error?.message || '网页会话配置无效' });
+    return;
+  }
+  let headers: any = {};
+  try { headers = JSON.parse(row.headers_json || '{}'); } catch {}
+  const credentialId = String(headers?.webSessionCredentialId || '');
+  if (!credentialId) {
+    res.status(409).json({ error: '网页会话凭证缺失，请重新创建平台' });
+    return;
+  }
+  const currentCredential = db.prepare(
+    'SELECT username FROM saved_password WHERE id = ? AND user_id = ?',
+  ).get(credentialId, userId(req)) as any;
+  const nextHost = new URL(config.siteUrl).hostname;
+  let currentHost = '';
+  try {
+    const currentConfig = parseStoredWebSessionConfig(row.headers_json);
+    currentHost = currentConfig ? new URL(currentConfig.siteUrl).hostname : '';
+  } catch {}
+  const credentialChanged = !!password
+    || (!!account && account !== String(currentCredential?.username || ''))
+    || nextHost !== currentHost;
+  if (password && !account) {
+    res.status(400).json({ error: '修改密码时必须同时填写账号' });
+    return;
+  }
+  const now = Date.now();
+  const tx = db.transaction(() => {
+    db.prepare(
+      'UPDATE platform SET name = ?, api_url = ?, headers_json = ?, preset_key = ? WHERE id = ?',
+    ).run(
+      displayName,
+      config.chatUrl,
+      JSON.stringify({ ...headers, webSession: config, webSessionCredentialId: credentialId }),
+      config.preset === 'tiancai' ? 'tiancai-web' : null,
+      row.id,
+    );
+    if (account && password) {
+      db.prepare(
+        'UPDATE saved_password SET host = ?, url = ?, name = ?, username = ?, password_enc = ?, updated_at = ? WHERE id = ? AND user_id = ?',
+      ).run(
+        nextHost,
+        config.loginUrl,
+        `网页会话 · ${displayName}`,
+        account,
+        encrypt(String(password)),
+        now,
+        credentialId,
+        userId(req),
+      );
+    } else if (account) {
+      db.prepare(
+        'UPDATE saved_password SET host = ?, url = ?, name = ?, username = ?, updated_at = ? WHERE id = ? AND user_id = ?',
+      ).run(
+        nextHost,
+        config.loginUrl,
+        `网页会话 · ${displayName}`,
+        account,
+        now,
+        credentialId,
+        userId(req),
+      );
+    }
+    db.prepare(
+      'UPDATE model SET alias = ?, description = ? WHERE platform_id = ? AND user_id = ?',
+    ).run(
+      displayName,
+      config.preset === 'tiancai' ? '天材 AI 网页会话模型' : '通用网页会话模型（DOM 提交与回答读回）',
+      row.id,
+      userId(req),
+    );
+  });
+  tx();
+  if (credentialChanged) await deleteWebSessionProfile(row.id);
+  else await resetWebSessionRuntime(row.id);
+  res.json({ data: { id: row.id } });
 });
 
 // POST /custom-model —— 「自定义模型」一步式对话框的后端（方案 §2.4）。
@@ -219,11 +435,20 @@ router.post('/custom-model', (req: Request, res: Response) => {
   res.json({ data: { platformId: id, modelId: mid } });
 });
 
-router.delete('/:id', (req: Request, res: Response) => {
+router.delete('/:id', async (req: Request, res: Response) => {
   const pid = req.params.id;
-  const existing = db.prepare('SELECT * FROM platform WHERE id = ? AND user_id = ?').get(pid, userId(req));
+  const existing = db.prepare('SELECT * FROM platform WHERE id = ? AND user_id = ?').get(pid, userId(req)) as any;
   if (!existing) { res.status(404).json({ error: '平台不存在' }); return; }
 
+  if (existing.protocol === 'web-session') {
+    let headers: any = {};
+    try { headers = JSON.parse(existing.headers_json || '{}'); } catch {}
+    const credentialId = String(headers?.webSessionCredentialId || '');
+    if (credentialId) {
+      db.prepare('DELETE FROM saved_password WHERE id = ? AND user_id = ?').run(credentialId, userId(req));
+    }
+    await deleteWebSessionProfile(pid);
+  }
   db.prepare('DELETE FROM model WHERE platform_id = ?').run(pid);
   db.prepare('DELETE FROM platform WHERE id = ?').run(pid);
   res.json({ ok: true });
@@ -244,6 +469,10 @@ router.patch('/:id', (req: Request, res: Response) => {
     if (!configTouched) {
       res.json({ data: rowToP(db.prepare('SELECT * FROM platform WHERE id = ?').get(pid)) }); return;
     }
+  }
+  if ((existing as any).protocol === 'web-session' && configTouched) {
+    res.status(400).json({ error: '网页会话平台请使用专用账号配置入口修改连接信息' });
+    return;
   }
   if ((existing as any).is_builtin) {
     // ★ 目录来源内置厂商平台（有 preset_key）：连接**常量**（协议/API URL/headers，来自厂商文档）仍只读，

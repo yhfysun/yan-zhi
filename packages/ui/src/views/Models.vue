@@ -19,6 +19,7 @@
             <el-option label="OpenAI" value="openai" />
             <el-option label="OpenAI Responses" value="openai-responses" />
             <el-option label="Anthropic" value="anthropic" />
+            <el-option label="网页会话" value="web-session" />
             <el-option label="自定义" value="custom" />
           </el-select>
           <el-select v-model="statusFilter" size="small" placeholder="全部状态" class="filter-select">
@@ -61,7 +62,7 @@
           <span :class="['status-dot', p.status]" :title="p.lastHealthAt ? `最近健康：${p.lastHealthAt}` : ''"></span>
         </div>
         <div class="platform-meta">
-          <span>协议：{{ p.protocol }}</span>
+          <span>协议：{{ protocolLabel(p.protocol) }}</span>
           <span class="meta-sep">·</span>
           <span>{{ modelCount(p.id) }} 个模型</span>
           <el-tag v-if="p.llmEnabled === false" size="small" type="danger" effect="dark">已禁用</el-tag>
@@ -250,6 +251,7 @@
     >
       <PlatformPresetGrid ref="presetGridRef" :show-head="false" @pick="onPickPreset" @open="onPresetOpen" @custom="onCustomPick" />
       <div class="vendor-manual">
+        <el-button type="primary" plain @click="openGenericWebSession">网页会话 · 通用适配器</el-button>
         <el-button text type="primary" @click="openManualForm">没找到厂商？手动填写完整表单 →</el-button>
       </div>
     </el-dialog>
@@ -261,6 +263,12 @@
     <AddPresetDialog v-model="showAddPreset" :preset="addPresetTarget" @saved="onPresetSaved" />
     <!-- 「自定义平台」对话框：建平台 + Key，保存后自动拉取模型 -->
     <CustomModelDialog v-model="showCustom" @created="onCustomCreated" />
+    <WebSessionPlatformDialog
+      v-model="showWebSession"
+      :preset="webSessionPreset"
+      :platform-id="webSessionPlatformId"
+      @saved="onWebSessionSaved"
+    />
 
     <!-- 本地模型商城：国内源下载 / 测试启用 / 删除 / Ollama 接入 -->
     <LocalModelMarket v-model="showLocalMarket" />
@@ -287,6 +295,7 @@ import SearchToolbar from '../components/common/SearchToolbar.vue';
 import PlatformPresetGrid from '../components/PlatformPresetGrid.vue';
 import AddPresetDialog from '../components/AddPresetDialog.vue';
 import CustomModelDialog from '../components/CustomModelDialog.vue';
+import WebSessionPlatformDialog from '../components/WebSessionPlatformDialog.vue';
 import type { ModelProviderPreset } from '@yan-zhi/shared';
 
 const store = usePlatformStore();
@@ -299,6 +308,9 @@ const showVendorPicker = ref(false);
 const showAddPreset = ref(false);
 const addPresetTarget = ref<ModelProviderPreset | null>(null);
 const showCustom = ref(false);
+const showWebSession = ref(false);
+const webSessionPreset = ref<ModelProviderPreset | null>(null);
+const webSessionPlatformId = ref('');
 
 /** 新增平台第一步：弹厂商选择；宫格首次打开时由自身 onMounted 加载，之后每次打开刷新「已添加」态 */
 function openAdd() {
@@ -307,6 +319,13 @@ function openAdd() {
 }
 
 function onPickPreset(preset: ModelProviderPreset) {
+  if (preset.protocol === 'web-session') {
+    showVendorPicker.value = false;
+    webSessionPreset.value = preset;
+    webSessionPlatformId.value = '';
+    showWebSession.value = true;
+    return;
+  }
   addPresetTarget.value = preset;
   showAddPreset.value = true; // 第二步：填信息（叠在厂商选择之上）
 }
@@ -321,6 +340,13 @@ function onPresetOpen(platformId: string) {
 function onCustomPick() {
   showVendorPicker.value = false;
   showCustom.value = true;
+}
+
+function openGenericWebSession() {
+  showVendorPicker.value = false;
+  webSessionPreset.value = null;
+  webSessionPlatformId.value = '';
+  showWebSession.value = true;
 }
 
 /** 第一步兜底：宫格里没有的厂商 → 旧版完整表单（多 Token / 停顿 / 拉取模型） */
@@ -349,6 +375,14 @@ async function onPresetSaved(platformId: string) {
 
 /** 自定义平台创建成功：刷新平台/计数，并直接打开详情查看已拉取模型 */
 async function onCustomCreated(platformId: string) {
+  showVendorPicker.value = false;
+  void presetGridRef.value?.refresh();
+  await store.loadPlatforms();
+  await refreshModelCounts();
+  if (platformId) openPlatform(platformId);
+}
+
+async function onWebSessionSaved(platformId: string) {
   showVendorPicker.value = false;
   void presetGridRef.value?.refresh();
   await store.loadPlatforms();
@@ -479,6 +513,13 @@ function modelCount(platformId: string) {
   return modelCounts.value[platformId] || 0;
 }
 
+function protocolLabel(protocol: string) {
+  if (protocol === 'web-session') return '网页会话';
+  if (protocol === 'openai-responses') return 'OpenAI Responses';
+  if (protocol === 'anthropic') return 'Anthropic';
+  return 'OpenAI';
+}
+
 function setStatus(msg: string, type: 'ok' | 'err' = 'ok') {
   formStatus.value = msg;
   formStatusType.value = type;
@@ -576,6 +617,12 @@ async function syncRemoteModels() {
 }
 
 function editPlatform(p: any) {
+  if (p.protocol === 'web-session') {
+    webSessionPreset.value = null;
+    webSessionPlatformId.value = p.id;
+    showWebSession.value = true;
+    return;
+  }
   // 目录厂商平台（preset）可编辑：名称/Token/停顿开放，协议/API URL 由厂商文档决定（表单内只读）
   if (p.isBuiltin && !p.presetKey) { ElMessage.warning('内置平台不可编辑'); return; }
   editingId.value = p.id;

@@ -20,6 +20,7 @@ import {
 } from '@yan-zhi/shared';
 import { recordStandaloneUsage } from '../services/usage-ledger.js';
 import { recordModelFailure, recordModelSuccess, resolveModelPrimaryId } from '../services/model-health.js';
+import { streamWebSessionChat } from '../services/web-session-chat.js';
 import {
   isDashscopePlatform,
   dashscopeNativeRoot,
@@ -43,6 +44,7 @@ const BILLED_MODEL_PATHS = new Set([
   '/images/generations',
   '/images/edits',
   '/videos',
+  '/web-chat',
 ]);
 router.use((req: Request, res: ExpressResponse, next: () => void) => {
   if (req.method !== 'POST' || !BILLED_MODEL_PATHS.has(req.path)) {
@@ -315,6 +317,73 @@ router.post('/responses', async (req: Request, res: ExpressResponse) => {
   }
 });
 
+/**
+ * 网页会话模型：服务端持有持久浏览器会话，前端只与本代理交互。
+ * 对内部仍返回 OpenAI Chat Completions 形态的 SSE，模型客户端无需区分底层页面。
+ */
+router.post('/web-chat', async (req: Request, res: ExpressResponse) => {
+  const p = loadPlatform(req);
+  if (!p) { platformNotFound(res, req); return; }
+  if (p.protocol !== 'web-session') {
+    res.status(400).json({ error: '该平台不是网页会话协议' });
+    return;
+  }
+  if (rejectDisabledPlatform(p, res)) return;
+  const payload = (req.body as any)?.payload || {};
+  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  if (!messages.length) {
+    res.status(400).json({ error: 'payload.messages 不能为空' });
+    return;
+  }
+
+  const abort = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) abort.abort();
+  });
+  try {
+    const iterator = streamWebSessionChat(p.id, messages, { signal: abort.signal })[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    if (first.done) {
+      res.status(502).json({ error: '网页会话没有返回内容' });
+      return;
+    }
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+    const writeChunk = (chunk: any, finishReason?: string) => {
+      res.write(`data: ${JSON.stringify({
+        model: payload.model || '',
+        choices: [{
+          index: 0,
+          delta: chunk?.delta || {},
+          finish_reason: finishReason || chunk?.finishReason || null,
+        }],
+      })}\n\n`);
+    };
+    writeChunk(first.value);
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done) break;
+      writeChunk(next.value);
+    }
+    res.write('data: [DONE]\n\n');
+    res.end();
+  } catch (e: any) {
+    const message = e?.name === 'AbortError' ? '网页会话请求已中止' : String(e?.message || e);
+    if (!res.headersSent) {
+      res.status(502).json({ error: message });
+      return;
+    }
+    try {
+      res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+    } catch {}
+  }
+});
+
 router.post('/embeddings', async (req: Request, res: ExpressResponse) => {
   const p = loadPlatform(req);
   if (!p) { platformNotFound(res, req); return; }
@@ -455,6 +524,13 @@ router.get('/models', async (req: Request, res: ExpressResponse) => {
   if (!platformId) { res.status(400).json({ error: 'platformId 必填' }); return; }
   const p = db.prepare('SELECT * FROM platform WHERE id = ? AND (user_id = ? OR is_public = 1)').get(platformId, userId) as any;
   if (!p) { res.status(404).json({ error: '平台不存在' }); return; }
+  if (p.protocol === 'web-session') {
+    const rows = db.prepare(
+      'SELECT model_id, type FROM model WHERE platform_id = ? ORDER BY is_default DESC, created_at ASC',
+    ).all(platformId) as Array<{ model_id: string; type?: string }>;
+    res.json({ data: rows.map((row) => ({ id: row.model_id, type: row.type || 'llm' })) });
+    return;
+  }
   try {
     const triedIds: string[] = [];
     const fallbackKey = fallbackKeyOf(p);

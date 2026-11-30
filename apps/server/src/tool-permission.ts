@@ -43,6 +43,10 @@ const WRITE_TOOLS = new Set([
   'computer_activate_window',
   'computer_control_act', 'computer_control_handoff', 'computer_control_end',
   'computer_control_app_approval',
+  // —— Android 手机操作：会改变真实前台 App 状态 ——
+  'phone_tap', 'phone_type', 'phone_scroll', 'phone_back', 'phone_home', 'phone_open_app',
+  'phone_background_tap', 'phone_background_type', 'phone_background_scroll',
+  'phone_background_back', 'phone_background_open_app',
   'plugin_computer-use__computer_click_element',
   'plugin_computer-use__computer_set_value',
   'plugin_computer-use__computer_mouse_click',
@@ -264,6 +268,9 @@ const INTERACTION_TOOLS = new Set([
   'app_open_window',
   // 设计素材站点清单：纯静态信息查询（2026-10-17）
   'design_asset_sites',
+  // 手机操作：状态/观察/应用列表是只读；急停只会收紧权限，任何模式都允许。
+  'phone_status', 'phone_observe', 'phone_list_apps', 'phone_stop',
+  'phone_background_observe', 'phone_background_stop',
 ]);
 
 export interface ToolPermissionVerdict {

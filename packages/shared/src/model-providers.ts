@@ -20,6 +20,10 @@
  */
 
 import type { Protocol } from './types/index.js';
+import {
+  TIANCAI_WEB_SESSION_DEFAULTS,
+  type WebSessionSelectors,
+} from './web-session.js';
 
 export interface ModelProviderPreset {
   /** 稳定键（落 platform.preset_key，便于「重置为默认」与统计） */
@@ -42,6 +46,14 @@ export interface ModelProviderPreset {
   defaultModelIds?: string[];
   /** 备注（宫格卡片 tooltip / 详情页展示） */
   note?: string;
+  /** 网页会话平台的默认页面与选择器（protocol='web-session' 时使用） */
+  webSessionDefaults?: {
+    siteUrl: string;
+    loginUrl: string;
+    chatUrl: string;
+    selectors: WebSessionSelectors;
+    responseTimeoutMs: number;
+  };
 }
 
 export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
@@ -212,6 +224,21 @@ export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
     brandColor: '#C71D23',
     iconText: 'MoArk',
     note: '兼容 OpenAI / Anthropic',
+  },
+  {
+    key: 'tiancai-web',
+    name: '天材 AI 网页版',
+    baseUrl: 'https://vip.tiancaiai.cn',
+    protocol: 'web-session',
+    keyUrl: 'https://vip.tiancaiai.cn/login',
+    brandColor: '#2563EB',
+    iconText: '天材',
+    defaultModelIds: ['tiancai-web'],
+    note: '网页账号登录；服务端持久浏览器会话，按页面回答流式回传',
+    webSessionDefaults: {
+      ...TIANCAI_WEB_SESSION_DEFAULTS,
+      selectors: { ...TIANCAI_WEB_SESSION_DEFAULTS.selectors },
+    },
   },
 ];
 

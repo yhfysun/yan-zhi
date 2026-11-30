@@ -1,5 +1,5 @@
 // 平台抽象层 - 三端差异通过 adapter 注入
-import type { RuntimePlatform } from '@yan-zhi/shared';
+import type { ChatChunk, Message, RuntimePlatform } from '@yan-zhi/shared';
 
 /** 数据库适配器 */
 export interface DatabaseAdapter {
@@ -64,6 +64,27 @@ export interface LlmKeyPoolAdapter {
   reportFailure(id: string): void;
 }
 
+/**
+ * 网页会话模型适配器（仅 server 端注入）。
+ *
+ * 浏览器端不具备 Playwright，因此通过 llmProxyBase 调后端 `/web-chat`；
+ * server 端由 nodeAdapter 直接实现，避免为了内部调用再绕一次回环 HTTP。
+ */
+export interface WebChatAdapter {
+  chat(input: {
+    platform: {
+      id: string;
+      userId?: string;
+      apiUrl?: string;
+      headers?: Record<string, unknown>;
+      presetKey?: string;
+    };
+    model: { modelId: string };
+    messages: Message[];
+    signal?: AbortSignal;
+  }): AsyncIterable<ChatChunk>;
+}
+
 /** MCP 子进程适配器（仅桌面端） */
 export interface McpProcessAdapter {
   start(command: string, args: string[], env: Record<string, string>): Promise<string>; // 返回 childId
@@ -100,6 +121,8 @@ export interface PlatformAdapter {
   llmProxyBase?: string;
   /** LLM Token 池适配（仅 server 端注入）。设置后 LlmClient 直连失败会自动换 Key 重试并回写失败记录。 */
   llmKeyPool?: LlmKeyPoolAdapter;
+  /** 网页会话适配器（仅 server 端注入）。浏览器端通过 llmProxyBase 走后端。 */
+  webChat?: WebChatAdapter;
   /**
    * 授权码读取器（浏览器端注入）。走后端 LLM 代理时，请求必须带 `x-license` 头，
    * 否则开启授权门禁（YZ_LICENSE_GUARD=1）的部署会一律 403。

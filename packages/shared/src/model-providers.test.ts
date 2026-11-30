@@ -50,10 +50,17 @@ describe('目录结构', () => {
     }
   });
 
-  it('协议取值只在三格式内（preset 不提供历史 custom）', () => {
+  it('协议取值在受支持格式内（preset 不提供历史 custom）', () => {
     for (const p of MODEL_PROVIDER_PRESETS) {
-      expect(['openai', 'openai-responses', 'anthropic'], p.name).toContain(p.protocol);
+      expect(['openai', 'openai-responses', 'anthropic', 'web-session'], p.name).toContain(p.protocol);
     }
+  });
+
+  it('网页会话预设必须提供完整的页面适配默认值', () => {
+    const tiancai = findProviderPreset('tiancai-web');
+    expect(tiancai?.protocol).toBe('web-session');
+    expect(tiancai?.webSessionDefaults?.loginUrl).toMatch(/^https:\/\//);
+    expect(tiancai?.webSessionDefaults?.selectors.assistant).toBe('[data-message-author-role="assistant"]');
   });
 
   it('每项都有 iconText / brandColor（宫格卡片渲染的必需面）', () => {

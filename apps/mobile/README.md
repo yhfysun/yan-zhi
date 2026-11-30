@@ -86,6 +86,26 @@ dist-release/android/<版本>/yan-zhi-<版本>-armeabi-v7a.apk
    Capawesome 插件按 `nodeDir: 'nodejs'` 从 `dist/nodejs/index.js` 启动 Node 运行时。
 4. 后端监听 `127.0.0.1:3001`，前端 WebView 通过该地址访问 API。
 
+## 系统分享收件箱（Android）
+
+- 支持 Android `ACTION_SEND` / `ACTION_SEND_MULTIPLE` / `ACTION_PROCESS_TEXT`，其他 App 可把文字、链接、选中文本和图片分享到言智。
+- 内容只进入聊天输入草稿，不自动发送；已有草稿保留，新分享内容排在前面。
+- 原生侧只接受 `text/*` 和常见图片类型；单张图片最多 6MB，一次最多 3 张，超限或不支持的内容丢弃并提示数量。
+- 原生不改写文件、不访问网络、不记录正文；图片只在内存中转为 data URL，交给现有聊天上传链路。
+- `android/` 是生成目录，原生真相源在 `native/android-share/`；`scripts/apply-native-share.cjs` 负责幂等恢复 Manifest、插件源码与 `MainActivity` 注册。
+
+## 手机操作（Android 无障碍）
+
+- 设置页提供“手机操作”独立入口：打开系统无障碍设置、查看连接状态、急停和仅由用户执行的恢复。
+- 模型可用工具：`phone_status / phone_observe / phone_tap / phone_type / phone_scroll / phone_back / phone_home / phone_open_app / phone_list_apps / phone_stop`。
+- 原生只观察当前活动窗口；系统权限页、安装器、设置页、文件选择器、系统 UI 和言智自身页面一律阻断。
+- 密码框以及登录、验证码、支付、转账、下单、授权等敏感目标在 Android 原生层拒绝，不能靠提示词绕过。
+- 急停写入本机偏好，模型只能停止，不能自行恢复；只有用户在设置页确认后才能恢复。
+- 无线调试支持 mDNS 发现、Android 11+ 配对码配对、TLS 1.3 通道绑定、SPAKE2、AES-GCM PeerInfo 交换和 TLS 公钥固定；配对码不落盘。
+- 配对后用固定 `shell:id -u` 验证 UID，确认通过后才允许上传并启动后台屏 Helper。后台虚拟屏由 shell 进程持有，可在独立 Display 启动 App。
+- 后台屏操作使用单独工具名 `phone_background_*`；观察与 ref 动作继续复用无障碍敏感页面拦截，坐标点击通过 `input -d` 固定命令执行。模型拿不到任意 Shell。
+- `android/` 重建后由 `scripts/apply-native-phone-use.cjs` 恢复 Java、XML 资源和 Manifest 接线。
+
 相关配置见 `capacitor.config.ts`：
 
 ```ts

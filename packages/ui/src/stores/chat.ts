@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 import { ref, computed, nextTick, watch } from 'vue';
 import type { Conversation, Message, Platform, Model, DeltaToolCall, InlineDataView, InlineDataViewChart, GoalRun, GoalTemplate } from '@yan-zhi/shared';
 import { getPlatformAdapter, LlmClient, ContextWindow, getToolRegistry, resolveToolPath, parseSourceMeta, CONV_SOURCE_BROWSER_PAGE, excludeSourceClause, computePageStateSignature, type ConversationSourceMeta } from '@yan-zhi/core';
-import { uid, PAGE_AGENT_ID } from '@yan-zhi/shared';
+import { uid, PAGE_AGENT_ID, isPhoneUseToolName } from '@yan-zhi/shared';
 import { useMcpStore } from './mcp';
 import { useAgentStore } from './agent';
 import { useCostStore } from './cost';
@@ -28,6 +28,7 @@ import { trimStartIndex, syncPagingAfterTrim } from './history-window';
 import { describeBrowserAction } from '../composables/chat/browser-step-label';
 import { normalizeBrowserDownloadAction } from './browser-action';
 import { useBackgroundJobsStore } from './background-jobs';
+import { executePhoneUseTool } from '../native/phone-use';
 
 // 从工具调用参数中健壮地提取 URL —— 模型常把 URL 放在非 url 字段（target/address/link/href/page 等），
 // 或直接把 arguments 写成 JSON 字符串。只认 args.url 会导致「缺少 url 参数」误报。
@@ -2732,6 +2733,12 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
       } catch (e: any) {
         return { ok: false, msg: `录屏失败: ${e?.message || e}` };
       }
+    }
+
+    // 1.6) Android 手机操作：只走移动原生桥，模型不能把它当成服务端基础工具执行。
+    if (isPhoneUseToolName(fullName)) {
+      const out = await executePhoneUseTool(fullName, args);
+      return { ok: out.ok, result: out.result, msg: out.msg };
     }
 
     // 2) 内置工具裸名（经 ToolRegistry + 平台适配器执行）

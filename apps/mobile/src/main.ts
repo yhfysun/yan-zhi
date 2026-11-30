@@ -5,21 +5,26 @@ import ElementPlus from 'element-plus';
 import 'element-plus/dist/index.css';
 import * as Icons from '@element-plus/icons-vue';
 import App from '@yan-zhi/ui/App.vue';
-import { initPluginHostBridge, router } from '@yan-zhi/ui';
+import { initPluginHostBridge, router, useShareInboxStore } from '@yan-zhi/ui';
 import { setPlatformAdapter, initSchema, seedBuiltinSkills, seedBuiltinPageCommands } from '@yan-zhi/core';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
-import { ElMessageBox } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { mobileAdapter } from './platform';
 import { resumeSmsForwardIfEnabled } from './sms-forward';
 import { registerAndroidM1NfcDriver } from './m1-nfc';
 import { createHistoryBackGuard } from './back-navigation';
+import { buildSharedDraftText, startShareInbox, type SharedInboxPayload } from './share-inbox';
+import { registerAndroidPhoneUseDriver } from './phone-use';
 
 setPlatformAdapter(mobileAdapter);
 // 插件前端 bundle 依赖宿主桥提供共享依赖；必须在挂载/同步插件路由前就绪。
 initPluginHostBridge();
 // M1 NFC 真机驱动：只有 Android 原生壳会注册，其余平台保持无驱动 → 课程自动走模拟器
 registerAndroidM1NfcDriver();
+registerAndroidPhoneUseDriver();
+
+const pinia = createPinia();
 
 /** 挂载应用。抽成函数是为了让初始化失败时也能走进来 —— 见下方 catch。 */
 function mountApp(): void {
@@ -27,10 +32,24 @@ function mountApp(): void {
   for (const [key, comp] of Object.entries(Icons)) {
     app.component(key, comp as any);
   }
-  app.use(createPinia());
+  app.use(pinia);
   app.use(router);
   app.use(ElementPlus);
   app.mount('#app');
+}
+
+async function openIncomingShare(payload: SharedInboxPayload): Promise<void> {
+  useShareInboxStore(pinia).enqueue({
+    id: payload.id,
+    text: buildSharedDraftText(payload),
+    attachments: payload.attachments.map((item) => ({ ...item })),
+    ignoredCount: payload.ignoredCount,
+    truncatedText: payload.truncatedText,
+  });
+  if (!router.currentRoute.value.path.startsWith('/chat')) {
+    await router.push('/chat');
+  }
+  ElMessage.success(payload.attachments.length > 0 ? '分享内容已加入聊天草稿' : '分享文字已加入聊天草稿');
 }
 
 /**
@@ -116,5 +135,8 @@ initSchema((sql) => mobileAdapter.db.exec(sql))
     // （失败不影响使用，只影响自动转发能力）
     void resumeSmsForwardIfEnabled().catch((err) => {
       console.error('[mobile] 短信转发恢复失败（不影响使用）：', err);
+    });
+    void startShareInbox(openIncomingShare).catch((err) => {
+      console.error('[mobile] 系统分享收件箱启动失败（不影响其他功能）：', err);
     });
   });

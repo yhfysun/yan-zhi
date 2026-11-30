@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="yz_phone_use_description">让言智读取当前页面控件并在你明确发起的任务中点击、输入和滚动。系统敏感页面、密码、验证码、支付和登录操作不会被自动执行。</string>
+</resources>

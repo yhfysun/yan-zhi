@@ -28,3 +28,12 @@ export { useCicdStore } from './cicd';
 export { useSceneConfigStore } from './sceneConfig';
 // 任务类型配置 store（2026-10-14）：运行时以后端 task_type 表为准
 export { useTaskTypeStore } from './taskType';
+export { useShareInboxStore } from './shareInbox';
+export type { SharedDraft, SharedDraftAttachment } from './shareInbox';
+export {
+  registerPhoneUseDriver,
+  getPhoneUseDriver,
+  formatPhoneSnapshot,
+  executePhoneUseTool,
+} from '../native/phone-use';
+export type { PhoneUseDriver, PhoneUseAppInfo, PhoneUseToolResult } from '../native/phone-use';

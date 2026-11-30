@@ -1,0 +1,264 @@
+<template>
+  <el-dialog
+    :model-value="modelValue"
+    :title="platformId ? `编辑网页会话 · ${form.name || '未命名'}` : preset ? `添加 ${preset.name}` : '添加通用网页会话'"
+    width="760px"
+    top="5vh"
+    destroy-on-close
+    class="web-session-dialog"
+    @update:model-value="(value: boolean) => emit('update:modelValue', value)"
+    @closed="reset"
+  >
+    <el-form label-position="top" @submit.prevent>
+      <div class="ws-grid">
+        <el-form-item label="平台名称" required>
+          <el-input v-model="form.name" maxlength="64" show-word-limit placeholder="如：天材 AI 网页版" />
+        </el-form-item>
+        <el-form-item label="适配类型">
+          <el-select v-model="form.preset" style="width: 100%" :disabled="!!preset || !!platformId">
+            <el-option label="天材 AI 定制适配" value="tiancai" />
+            <el-option label="通用网页会话" value="generic" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="账号" required>
+          <el-input v-model="form.username" autocomplete="username" placeholder="网页登录账号" />
+        </el-form-item>
+        <el-form-item :label="platformId ? '密码（留空保持不变）' : '密码'" :required="!platformId">
+          <el-input v-model="form.password" type="password" show-password autocomplete="current-password" placeholder="网页登录密码" />
+        </el-form-item>
+        <el-form-item label="站点地址" required>
+          <el-input v-model="form.siteUrl" placeholder="https://example.com" />
+        </el-form-item>
+        <el-form-item label="登录地址" required>
+          <el-input v-model="form.loginUrl" placeholder="https://example.com/login" />
+        </el-form-item>
+        <el-form-item label="聊天地址" required class="ws-span-2">
+          <el-input v-model="form.chatUrl" placeholder="https://example.com/" />
+        </el-form-item>
+      </div>
+
+      <el-collapse v-model="advancedOpen" class="ws-advanced">
+        <el-collapse-item name="selectors">
+          <template #title>
+            <span>页面选择器与超时</span>
+          </template>
+          <div class="ws-selector-grid">
+            <el-form-item label="账号输入框">
+              <el-input v-model="form.selectors.username" />
+            </el-form-item>
+            <el-form-item label="密码输入框">
+              <el-input v-model="form.selectors.password" />
+            </el-form-item>
+            <el-form-item label="登录按钮">
+              <el-input v-model="form.selectors.submit" />
+            </el-form-item>
+            <el-form-item label="聊天输入框">
+              <el-input v-model="form.selectors.input" />
+            </el-form-item>
+            <el-form-item label="发送按钮">
+              <el-input v-model="form.selectors.send" />
+            </el-form-item>
+            <el-form-item label="助手消息">
+              <el-input v-model="form.selectors.assistant" />
+            </el-form-item>
+            <el-form-item label="停止生成按钮">
+              <el-input v-model="form.selectors.stop" />
+            </el-form-item>
+            <el-form-item label="公告确认按钮">
+              <el-input v-model="form.selectors.consent" />
+            </el-form-item>
+            <el-form-item label="新建对话按钮">
+              <el-input v-model="form.selectors.newChat" />
+            </el-form-item>
+            <el-form-item label="进入聊天按钮">
+              <el-input v-model="form.selectors.enterApp" />
+            </el-form-item>
+          </div>
+          <el-form-item label="回答超时（毫秒）">
+            <el-input-number v-model="form.responseTimeoutMs" :min="15000" :max="600000" :step="15000" controls-position="right" />
+          </el-form-item>
+        </el-collapse-item>
+      </el-collapse>
+    </el-form>
+
+    <div class="ws-note">
+      登录密码加密保存；浏览器 Cookie 保存在独立的服务端会话目录，不写入模型配置。
+    </div>
+
+    <template #footer>
+      <el-button @click="emit('update:modelValue', false)">取消</el-button>
+      <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+    </template>
+  </el-dialog>
+</template>
+
+<script setup lang="ts">
+import { reactive, ref, watch } from 'vue';
+import { ElMessage } from 'element-plus';
+import {
+  DEFAULT_WEB_SESSION_SELECTORS,
+  TIANCAI_WEB_SESSION_SELECTORS,
+  type ModelProviderPreset,
+  type WebSessionPreset,
+  type WebSessionSelectors,
+} from '@yan-zhi/shared';
+import { api } from '../api/client';
+
+const props = defineProps<{
+  modelValue: boolean;
+  preset: ModelProviderPreset | null;
+  platformId?: string;
+}>();
+
+const emit = defineEmits<{
+  'update:modelValue': [value: boolean];
+  saved: [platformId: string];
+}>();
+
+const advancedOpen = ref<string[]>([]);
+const saving = ref(false);
+const form = reactive({
+  name: '',
+  preset: 'generic' as WebSessionPreset,
+  username: '',
+  password: '',
+  siteUrl: '',
+  loginUrl: '',
+  chatUrl: '',
+  responseTimeoutMs: 180000,
+  selectors: { ...DEFAULT_WEB_SESSION_SELECTORS } as WebSessionSelectors,
+});
+
+function applyPreset(): void {
+  if (props.preset?.protocol === 'web-session' && props.preset.webSessionDefaults) {
+    const defaults = props.preset.webSessionDefaults;
+    form.preset = props.preset.key === 'tiancai-web' ? 'tiancai' : 'generic';
+    form.name = props.preset.name;
+    form.siteUrl = defaults.siteUrl;
+    form.loginUrl = defaults.loginUrl;
+    form.chatUrl = defaults.chatUrl;
+    form.responseTimeoutMs = defaults.responseTimeoutMs;
+    form.selectors = { ...defaults.selectors };
+    return;
+  }
+  form.name = '';
+  form.preset = 'generic';
+  form.siteUrl = '';
+  form.loginUrl = '';
+  form.chatUrl = '';
+  form.responseTimeoutMs = 180000;
+  form.selectors = { ...DEFAULT_WEB_SESSION_SELECTORS };
+}
+
+async function loadPlatform(): Promise<void> {
+  if (!props.platformId) return;
+  try {
+    const response = await api.get<any>(`/platforms/${props.platformId}/web-session`);
+    const data = ('data' in response ? response.data : response) as any;
+    const config = data?.config;
+    if (!config) throw new Error('网页会话配置为空');
+    form.name = String(data.name || '');
+    form.preset = config.preset === 'tiancai' ? 'tiancai' : 'generic';
+    form.username = String(data.username || '');
+    form.password = '';
+    form.siteUrl = String(config.siteUrl || '');
+    form.loginUrl = String(config.loginUrl || '');
+    form.chatUrl = String(config.chatUrl || '');
+    form.responseTimeoutMs = Number(config.responseTimeoutMs) || 180000;
+    form.selectors = {
+      ...DEFAULT_WEB_SESSION_SELECTORS,
+      ...(config.selectors || {}),
+    };
+  } catch (error: any) {
+    ElMessage.error(error?.message || '读取网页会话配置失败');
+  }
+}
+
+watch(
+  () => [props.modelValue, props.preset?.key, props.platformId],
+  () => {
+    if (!props.modelValue) return;
+    if (props.platformId) {
+      void loadPlatform();
+    } else {
+      applyPreset();
+    }
+  },
+  { immediate: true },
+);
+
+function reset(): void {
+  form.username = '';
+  form.password = '';
+}
+
+async function save(): Promise<void> {
+  if (!form.name.trim()) { ElMessage.warning('请填写平台名称'); return; }
+  if (!form.username.trim()) { ElMessage.warning('请填写网页账号'); return; }
+  if (!props.platformId && !form.password) { ElMessage.warning('请填写网页密码'); return; }
+  if (!form.siteUrl.trim() || !form.loginUrl.trim() || !form.chatUrl.trim()) {
+    ElMessage.warning('请填写站点、登录和聊天地址');
+    return;
+  }
+  saving.value = true;
+  try {
+    const body = {
+      name: form.name.trim(),
+      preset: form.preset,
+      siteUrl: form.siteUrl.trim(),
+      loginUrl: form.loginUrl.trim(),
+      chatUrl: form.chatUrl.trim(),
+      username: form.username.trim(),
+      password: form.password,
+      responseTimeoutMs: form.responseTimeoutMs,
+      selectors: form.selectors,
+    };
+    const response = props.platformId
+      ? await api.patch<any>(`/platforms/${props.platformId}/web-session`, body)
+      : await api.post<any>('/platforms/web-session', body);
+    const data = ('data' in response ? response.data : response) as any;
+    const platformId = String(data?.id || props.platformId || '');
+    if (!platformId) throw new Error('保存后未返回平台 ID');
+    ElMessage.success(props.platformId ? '网页会话配置已更新' : '网页会话平台已创建');
+    emit('saved', platformId);
+    emit('update:modelValue', false);
+  } catch (error: any) {
+    ElMessage.error(error?.message || '保存网页会话配置失败');
+  } finally {
+    saving.value = false;
+  }
+}
+
+if (props.preset?.key === 'tiancai-web') {
+  form.selectors = { ...TIANCAI_WEB_SESSION_SELECTORS };
+}
+</script>
+
+<style scoped>
+.ws-grid,
+.ws-selector-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 16px;
+}
+.ws-span-2 { grid-column: 1 / -1; }
+.ws-advanced { margin-top: 4px; }
+.ws-note {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-left: 3px solid var(--el-color-primary);
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.web-session-dialog :deep(.el-dialog__body) {
+  max-height: 72vh;
+  overflow-y: auto;
+}
+@media (max-width: 760px) {
+  .ws-grid,
+  .ws-selector-grid { grid-template-columns: minmax(0, 1fr); }
+  .ws-span-2 { grid-column: auto; }
+}
+</style>

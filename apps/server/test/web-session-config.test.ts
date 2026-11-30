@@ -1,0 +1,67 @@
+import { describe, expect, it } from 'vitest';
+import type { Message } from '@yan-zhi/shared';
+import {
+  buildWebSessionPrompt,
+  normalizeWebSessionConfig,
+  parseStoredWebSessionConfig,
+} from '../src/services/web-session-config.js';
+
+function message(role: Message['role'], content: string): Message {
+  return {
+    id: `${role}-${Math.random()}`,
+    conversationId: 'c',
+    role,
+    content,
+    createdAt: 0,
+  };
+}
+
+describe('网页会话配置与提示词', () => {
+  it('天材预设自动补齐 HTTPS 页面与选择器', () => {
+    const config = normalizeWebSessionConfig({ preset: 'tiancai' });
+    expect(config.siteUrl).toBe('https://vip.tiancaiai.cn');
+    expect(config.loginUrl).toBe('https://vip.tiancaiai.cn/login');
+    expect(config.selectors.send).toBe('#composer-submit-button');
+  });
+
+  it('通用配置拒绝 HTTP 站点', () => {
+    expect(() => normalizeWebSessionConfig({
+      preset: 'generic',
+      siteUrl: 'http://example.com',
+      loginUrl: 'http://example.com/login',
+      chatUrl: 'http://example.com/chat',
+    })).toThrow(/HTTPS/);
+  });
+
+  it('已存配置从 headers_json.webSession 读取，坏数据返回 null', () => {
+    const stored = {
+      webSession: normalizeWebSessionConfig({ preset: 'tiancai' }),
+      webSessionCredentialId: 'pw_x',
+    };
+    expect(parseStoredWebSessionConfig(JSON.stringify(stored))?.preset).toBe('tiancai');
+    expect(parseStoredWebSessionConfig('{bad json')).toBeNull();
+  });
+
+  it('历史按角色展开，system 固定在顶部', () => {
+    const prompt = buildWebSessionPrompt([
+      message('system', '遵守输出格式'),
+      message('user', '第一个问题'),
+      message('assistant', '第一个回答'),
+      message('user', '继续'),
+    ]);
+    expect(prompt.indexOf('遵守输出格式')).toBeLessThan(prompt.indexOf('第一个问题'));
+    expect(prompt).toContain('【助手】\n第一个回答');
+    expect(prompt).toContain('【用户】\n继续');
+  });
+
+  it('超长历史保留最近内容', () => {
+    const prompt = buildWebSessionPrompt([
+      message('system', 'S'),
+      message('user', '旧内容'.repeat(20_000)),
+      message('user', '最后问题'),
+    ], 1_000);
+    expect(prompt.length).toBeLessThanOrEqual(1_000);
+    expect(prompt).toContain('较早内容已省略');
+    expect(prompt).toContain('最后问题');
+  });
+});

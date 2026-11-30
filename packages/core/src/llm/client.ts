@@ -2,7 +2,7 @@
 // 浏览器端通过 PlatformAdapter.llmProxyBase 走后端代理（/api/llm 下的接口），避免 CORS 且不暴露 API Key；
 // server 端（无 llmProxyBase）直连上游。
 import type { Platform, Model, Message, ChatChunk, ChatRequest, TokenUsageDetail } from '@yan-zhi/shared';
-import { isResponsesProtocol, normalizeOpenAiUsage } from '@yan-zhi/shared';
+import { isResponsesProtocol, isWebSessionProtocol, normalizeOpenAiUsage } from '@yan-zhi/shared';
 import { getPlatformAdapter } from '../platform/types';
 import { parseSSE } from './stream';
 import { withUsageHook, type UsageCallback } from './usage-hook.js';
@@ -536,8 +536,9 @@ export class LlmClient {
   /** ★ Responses API（2026-10-17 新增）：与 Chat Completions 是**两条不同的请求体/事件结构**，
    *  不能复用 OpenAI 的组装与解析，也不能复用 Anthropic 的。三者在此分派。 */
   private get isResponses() { return isResponsesProtocol(this.platform.protocol); }
+  private get isWebSession() { return isWebSessionProtocol(this.platform.protocol); }
   /** Anthropic 官方协议不提供 embeddings 接口，上层 UI 应据此隐藏相关入口。 */
-  get supportsEmbeddings() { return !this.isAnthropic; }
+  get supportsEmbeddings() { return !this.isAnthropic && !this.isWebSession; }
 
   /** 后端 LLM 代理基址（浏览器端注入）；server 端无此字段则直连上游 */
   private get proxyBase(): string | undefined {
@@ -748,6 +749,10 @@ export class LlmClient {
     messages: Message[],
     options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal },
   ): AsyncIterable<ChatChunk> {
+    if (this.isWebSession) {
+      yield* this.webSessionStream(messages, options);
+      return;
+    }
     if (this.isResponses) {
       yield* this.responsesStream(messages, options);
       return;
@@ -813,6 +818,57 @@ export class LlmClient {
       throw makeUpstreamError(res.status, res.statusText, urlDesc, text, 200);
     }
     yield* parseSSE(res.body);
+  }
+
+  /**
+   * 网页会话调用。
+   *
+   * 浏览器端只能走后端 `/api/llm/web-chat`（Playwright 和加密凭证都在服务端）；
+   * server 端直接使用注入的 webChat 适配器，避免服务端再请求自己。
+   */
+  private async *webSessionStream(
+    messages: Message[],
+    options?: { signal?: AbortSignal },
+  ): AsyncIterable<ChatChunk> {
+    if (this.proxyBase) {
+      const url = `${this.proxyBase}/web-chat`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: this.proxyAuthHeaders(),
+        body: JSON.stringify({
+          platformId: this.platform.id,
+          payload: {
+            model: this.model.modelId,
+            messages: messages.map((message) => this.toApiMessage(message)),
+            stream: true,
+          },
+        }),
+        signal: options?.signal,
+      });
+      if (!res.ok || !res.body) {
+        const text = await res.text().catch(() => '');
+        throw makeUpstreamError(res.status, res.statusText, url, text, 300);
+      }
+      yield* parseSSE(res.body);
+      return;
+    }
+
+    const adapter = getPlatformAdapter().webChat;
+    if (!adapter) {
+      throw new Error('网页会话适配器未初始化（仅服务端支持 web-session 模型）');
+    }
+    yield* adapter.chat({
+      platform: {
+        id: this.platform.id,
+        userId: (this.platform as any).userId,
+        apiUrl: this.platform.apiUrl,
+        headers: this.platform.headers,
+        presetKey: this.platform.presetKey,
+      },
+      model: { modelId: this.model.modelId },
+      messages,
+      signal: options?.signal,
+    });
   }
 
   /** Responses API 流式（2026-10-17）。请求体与事件结构都与 Chat Completions 不同，独立一条。 */
@@ -992,6 +1048,18 @@ export class LlmClient {
     messages: Message[],
     options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal },
   ): Promise<ChatChunk> {
+    if (this.isWebSession) {
+      let content = '';
+      let finishReason = 'stop';
+      for await (const chunk of this.webSessionStream(messages, { signal: options?.signal })) {
+        if (chunk.delta?.content) content += chunk.delta.content;
+        if (chunk.finishReason) finishReason = chunk.finishReason;
+      }
+      return {
+        delta: { content },
+        finishReason,
+      };
+    }
     if (this.isResponses) {
       return this.responsesChat(messages, options);
     }
@@ -1090,6 +1158,7 @@ export class LlmClient {
   }
 
   async listModels(): Promise<{ id: string; type?: string }[]> {
+    if (this.isWebSession) return [];
     if (this.isAnthropic) {
       // 拉取失败（上游不支持 /v1/models 等）时返回空列表，由 UI 引导手动添加模型 ID
       try {
@@ -1120,6 +1189,9 @@ export class LlmClient {
   }
 
   async ping(): Promise<boolean> {
+    if (this.isWebSession) {
+      return (await this.chatTest()).ok;
+    }
     if (this.isAnthropic) {
       // 无模型时仅做连通性探测（不校验鉴权）；有模型时用小请求验证可用性
       try {
@@ -1140,6 +1212,29 @@ export class LlmClient {
 
   /** 按 PRD 规范发 max_tokens=5 的小请求验证模型可用性 */
   async chatTest(): Promise<{ ok: boolean; durationMs: number; finishReason?: string; content?: string; msg?: string }> {
+    if (this.isWebSession) {
+      const start = Date.now();
+      try {
+        const chunk = await this.chat(
+          [{ id: 't', conversationId: '', role: 'user', content: '请只回复：连接成功', createdAt: 0 }],
+          { maxTokens: 64 },
+        );
+        const content = String(chunk.delta?.content || '').trim();
+        return {
+          ok: !!content,
+          durationMs: Date.now() - start,
+          finishReason: chunk.finishReason,
+          content,
+          msg: content ? '网页会话调用成功' : '网页已提交，但没有读到回答',
+        };
+      } catch (e: any) {
+        return {
+          ok: false,
+          durationMs: Date.now() - start,
+          msg: e?.message || '网页会话调用失败',
+        };
+      }
+    }
     if (this.isResponses) return this.responsesChatTest();
     if (this.isAnthropic) return this.anthropicChatTest();
     const start = Date.now();
@@ -1367,6 +1462,9 @@ export class LlmClient {
   }
 
   async embeddings(input: string[]): Promise<number[][]> {
+    if (this.isWebSession) {
+      throw new Error('网页会话协议不支持 embeddings 接口');
+    }
     if (this.isAnthropic) {
       throw new Error('Anthropic 协议不支持 embeddings 接口（请使用支持 embeddings 的平台）');
     }

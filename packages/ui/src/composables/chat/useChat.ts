@@ -22,6 +22,7 @@ import {
   useSettingsStore,
   useLicenseStore,
   useCostStore,
+  useShareInboxStore,
 } from '../../stores';
 import { useGitStore } from '../../stores/git';
 import { SKIP_PAGE_SUPPLEMENT } from '../../stores/chat';
@@ -105,6 +106,7 @@ function createChat() {  const router = useRouter();
   const fileStore = useFileStore();
   const costStore = useCostStore();
   const distillStore = useDistillStore();
+  const shareInbox = useShareInboxStore();
   const isMobile = useIsMobile();
   // E12: 移动端不支持内置浏览器——浏览器 tab/面板相关逻辑统一门控
   const { supportsBrowser } = usePlatform();
@@ -509,6 +511,33 @@ function createChat() {  const router = useRouter();
   const inputRef = ref<any>();
   const fileInputRef = ref<HTMLInputElement>();
   const uploadedFiles = ref<Array<{ name: string; size: number; type: string; dataUrl: string }>>([]);
+  /**
+   * 系统分享进入聊天草稿。
+   *
+   * 只预填、不自动发送：外部 App 传来的内容不可信，用户必须看清正文和图片后再决定发什么。
+   * 新分享排在已有草稿前面，不覆盖用户正在写的内容；附件走现有上传链路。
+   */
+  watch(
+    () => shareInbox.pending,
+    () => {
+      const shared = shareInbox.take();
+      if (!shared) return;
+      if (shared.text) {
+        input.value = input.value.trim() ? `${shared.text}\n\n${input.value.trim()}` : shared.text;
+      }
+      for (const attachment of shared.attachments) {
+        uploadedFiles.value.push({ ...attachment });
+      }
+      if (shared.ignoredCount > 0) {
+        ElMessage.warning(`已忽略 ${shared.ignoredCount} 个不支持或超过限制的分享附件`);
+      }
+      if (shared.truncatedText) {
+        ElMessage.warning('分享文字过长，已截断；请检查内容后再发送');
+      }
+      void nextTick(() => inputRef.value?.focus?.());
+    },
+    { immediate: true },
+  );
 
   const showScrollBottom = ref(false);
   const showScrollTop = ref(false);

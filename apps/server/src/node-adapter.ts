@@ -305,6 +305,12 @@ export const nodeAdapter: PlatformAdapter = {
   fs: fsAdapter,
   keyring: keyringAdapter,
   llmKeyPool: llmKeyPoolAdapter,
+  webChat: {
+    async *chat(input) {
+      const { streamWebSessionChat } = await import('./services/web-session-chat.js');
+      yield* streamWebSessionChat(input.platform.id, input.messages, { signal: input.signal });
+    },
+  },
   shell: shellAdapter,
 };
 

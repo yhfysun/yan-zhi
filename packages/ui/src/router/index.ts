@@ -157,6 +157,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '定时任务' },
   },
   {
+    path: '/phone-use',
+    name: 'phone-use',
+    component: () => import('../views/PhoneUseSettings.vue'),
+    meta: { title: '手机操作', mobileSettingsChild: true },
+  },
+  {
     path: '/pet-settings',
     name: 'pet-settings',
     component: () => import('../views/PetSettings.vue'),

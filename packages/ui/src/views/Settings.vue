@@ -1027,7 +1027,7 @@ async function pickPetVrm() {
   if (r?.ok && r.path) setPet({ vrmMode: 'custom', vrmPath: r.path });
   else if (r && !r.canceled) ElMessage.error(r.msg || '选择失败');
 }
-import { Download, Delete, Upload, Sunny, Moon, ArrowRight, Setting, Brush, DataLine, MagicStick, Link, InfoFilled, Monitor, CreditCard, Cpu, User, Files } from '@element-plus/icons-vue';
+import { Download, Delete, Upload, Sunny, Moon, ArrowRight, Setting, Brush, DataLine, MagicStick, Link, InfoFilled, Monitor, CreditCard, Cpu, User, Files, Iphone } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores/auth';
 import { getEffectiveServerBase, getBakedServerBase, getServerBase, setServerBase, isShellMode } from '../api/client';
@@ -1189,6 +1189,7 @@ interface SettingsGroup {
   icon: Component;
   tabs: SettingsGroupTab[];
   links?: SettingsGroupLink[];
+  path?: string;
 }
 // P5 灰度：shadow/off 模式隐藏扩展管理入口
 const extensionsMode = ref<'on' | 'shadow' | 'off'>('on');
@@ -1209,6 +1210,7 @@ const MOBILE_GROUPS_BASE: SettingsGroup[] = [
   // ★ 直达项（2026-10-25 用户反馈"埋太深没人找得到"）：不进子页，直接开 /remote 控制端。
   //   enterMobileGroup 里对 key==='remote' 特判路由跳转；tabs 空数组仅满足类型（不会进入）。
   { key: 'remote', label: '远程控制', desc: '用手机实时观看并操作你的电脑', icon: Monitor, tabs: [] },
+  { key: 'phoneuse', label: '手机操作', desc: '用无障碍服务观察和操作当前 Android 页面', icon: Iphone, tabs: [], path: '/phone-use' },
   { key: 'skin', label: '外观皮肤', desc: '主题色 · 内置系列皮肤 · 插件皮肤包', icon: Brush, tabs: [{ name: 'skin', label: '皮肤' }] },
   // M1 卡包（2026-11-16）：已复制门禁卡的本地管理 + 一键写白卡；试验台是读卡入口
   { key: 'm1wallet', label: 'M1 卡包', desc: '已复制的门禁卡 · 贴空白卡一键写卡 · 导出', icon: CreditCard, tabs: [{ name: 'm1wallet', label: '卡包' }] },
@@ -1221,7 +1223,7 @@ const mobileGroups = computed<SettingsGroup[]>(() => {
   if (extensionsMode.value === 'on') return MOBILE_GROUPS_BASE;
   return MOBILE_GROUPS_BASE
     .map((g) => (g.links?.length ? g : { ...g, tabs: g.tabs.filter((t) => t.name !== 'extensions') }))
-    .filter((g) => g.key === 'remote' || g.tabs.length > 0 || !!g.links?.length);
+    .filter((g) => g.key === 'remote' || !!g.path || g.tabs.length > 0 || !!g.links?.length);
 });
 const mobileGroup = ref<SettingsGroup | null>(null);
 /** 页面头标题：二级子页显示分组名，首层与桌面显示「设置」 */
@@ -1231,6 +1233,7 @@ const mobileBackHandler = computed(() => (pageShell.value && mobileGroup.value ?
 function enterMobileGroup(g: SettingsGroup) {
   // ★ 直达项：远程控制不进子页，直接开 /remote（移动端 openRemotePage 应用内跳转）
   if (g.key === 'remote') { openRemotePage(); return; }
+  if (g.path) { void router.push(g.path); return; }
   if (!g.tabs.length && !g.links?.length) return;
   mobileGroup.value = g;
   if (g.tabs[0]) tab.value = g.tabs[0].name;
