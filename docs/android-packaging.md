@@ -212,6 +212,12 @@ curl http://127.0.0.1:9222/json/list
 - `package:android --android-full` 仅用于内部全模式/全 ABI 排障，不作为发行包。
 - 全新安装的平台列表本来就是空的（内置的是「厂商目录 preset」，不是已配置平台），
   需要用户自己选一个厂商或填 Key。
+- 正式链默认开启 R8 混淆、代码优化和资源压缩；规则源文件是
+  `apps/mobile/native/android/proguard-rules.pro`，每次构建由
+  `apply-native-release.cjs` 铺进 Capacitor 生成目录。该规则保留 Capacitor
+  反射插件、JavaScriptInterface、JNI 和本地插件入口，避免加固后启动崩溃。
+- R8 属于应用代码基础硬化，不等同于 360/腾讯乐固/梆梆等第三方壳加固。
+  商店或系统扫描若显示“未加固”，需要接入对应厂商的加固工具和账号后再签名分发。
 
 ---
 
