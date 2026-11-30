@@ -1243,21 +1243,28 @@ try {
     const runtimeModes = refreshRuntimeModes(mgr);
     if (runtimeModes.length) logger.info(`[plugin] 运行时插件模式: ${runtimeModes.join(', ')}`);
     // 旧库一次性迁移：本版本起内置高危插件默认开启（新装库在 registerBuiltin 首次注册即启用；
-    // 旧库已存在 disabled 行不会被动到），按标记只执行一次，之后用户停用状态永久尊重
+    // 旧库已存在 disabled 行不会被动到），按标记只执行一次，之后用户停用状态永久尊重。
+    // v2 单独修复 ops-shell：旧版数据库里曾留下 disabled 行，同时 v1 标记已写入，
+    // 导致升级 Pro 后“运维”模式入口仍显示插件未启用。这里只对 ops-shell 再迁移一次，
+    // 此后用户在插件管理页的停用选择继续永久生效。
     if (!process.env.MOBILE_MODE) {
       try {
-        const MARKER_KEY = 'builtin_plugins_default_on_v1';
-        const done = db
-          .prepare("SELECT value FROM plugin_storage WHERE plugin_id='__app__' AND key=?")
-          .get(MARKER_KEY);
-        if (!done) {
-          for (const id of ['computer-use', 'ops-shell']) {
+        const migrations = [
+          { key: 'builtin_plugins_default_on_v1', ids: ['computer-use', 'ops-shell'] },
+          { key: 'builtin_ops_shell_default_on_v2', ids: ['ops-shell'] },
+        ];
+        for (const migration of migrations) {
+          const done = db
+            .prepare("SELECT value FROM plugin_storage WHERE plugin_id='__app__' AND key=?")
+            .get(migration.key);
+          if (done) continue;
+          for (const id of migration.ids) {
             const p = mgr.get(id);
             if (p && p.state === 'disabled') await mgr.enable(id);
           }
           db
             .prepare("INSERT OR REPLACE INTO plugin_storage (plugin_id,key,value) VALUES ('__app__',?,?)")
-            .run(MARKER_KEY, JSON.stringify(Date.now()));
+            .run(migration.key, JSON.stringify(Date.now()));
         }
       } catch (e) {
         logger.warn('[plugin] 内置插件默认开启迁移失败:', e);
