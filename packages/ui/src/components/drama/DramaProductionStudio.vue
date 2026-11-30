@@ -271,6 +271,9 @@ const timers = new Set<ReturnType<typeof setTimeout>>();
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let serverPersistTimer: ReturnType<typeof setTimeout> | null = null;
 let serverProjectsReady = false;
+let isolatedUnderlay: HTMLElement | null = null;
+let underlayPrevAriaHidden: string | null = null;
+let underlayPrevInert: boolean | null = null;
 
 const newProject = reactive({
   title: '',
@@ -307,12 +310,29 @@ watch(webConnectors, () => {
 }, { immediate: true, deep: true });
 
 onMounted(() => {
+  isolatedUnderlay = document.querySelector<HTMLElement>('.clip-page');
+  if (isolatedUnderlay) {
+    underlayPrevAriaHidden = isolatedUnderlay.getAttribute('aria-hidden');
+    underlayPrevInert = isolatedUnderlay.hasAttribute('inert');
+    isolatedUnderlay.setAttribute('aria-hidden', 'true');
+    isolatedUnderlay.setAttribute('inert', '');
+  }
+  document.body.classList.add('yz-drama-studio-open');
   projects.value = loadProjects();
   void syncServerProjects();
   void nextTick(() => rootRef.value?.focus());
 });
 
 onBeforeUnmount(() => {
+  document.body.classList.remove('yz-drama-studio-open');
+  if (isolatedUnderlay) {
+    if (underlayPrevAriaHidden === null) isolatedUnderlay.removeAttribute('aria-hidden');
+    else isolatedUnderlay.setAttribute('aria-hidden', underlayPrevAriaHidden);
+    if (!underlayPrevInert) isolatedUnderlay.removeAttribute('inert');
+  }
+  isolatedUnderlay = null;
+  underlayPrevAriaHidden = null;
+  underlayPrevInert = null;
   for (const timer of timers) clearTimeout(timer);
   if (toastTimer) clearTimeout(toastTimer);
   if (serverPersistTimer) clearTimeout(serverPersistTimer);
@@ -756,15 +776,29 @@ function timeAgo(ts: number): string {
 <style scoped>
 .drama-studio {
   position: fixed;
-  inset: 0;
+  top: var(--titlebar-h, 56px);
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 5000;
   display: flex;
   flex-direction: column;
   min-width: 0;
   overflow: hidden;
-  background: var(--el-bg-color-page);
+  /* 皮肤模式会把 page 背景设成 transparent；制片台是独立工作面，必须使用不透明的
+     overlay 表面，避免底层剪辑项目和壁纸透出形成双层界面。 */
+  background: color-mix(
+    in srgb,
+    var(--el-bg-color-overlay, #f7f8fa) 96%,
+    var(--el-color-primary, #64748b) 4%
+  );
   color: var(--el-text-color-primary);
   padding-bottom: env(safe-area-inset-bottom);
+  isolation: isolate;
+}
+
+:global(body.yz-drama-studio-open .clip-page) {
+  visibility: hidden;
 }
 
 .drama-studio:focus {
@@ -778,7 +812,12 @@ function timeAgo(ts: number): string {
   min-height: 52px;
   padding: 0 14px;
   border-bottom: 1px solid var(--el-border-color);
-  background: var(--el-bg-color);
+  background: color-mix(
+    in srgb,
+    var(--el-bg-color-overlay, #f7f8fa) 97%,
+    var(--el-color-primary, #64748b) 3%
+  );
+  flex-shrink: 0;
 }
 
 .drs-back,

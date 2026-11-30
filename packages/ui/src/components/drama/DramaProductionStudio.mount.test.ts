@@ -1,7 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import DramaProductionStudio from './DramaProductionStudio.vue';
+
+const SOURCE = readFileSync(resolve(__dirname, 'DramaProductionStudio.vue'), 'utf8');
 
 vi.mock('../../api/client', () => ({
   api: {
@@ -50,6 +54,20 @@ async function mountStudio() {
 }
 
 describe('DramaProductionStudio', () => {
+  it('uses an opaque work surface below the app titlebar', () => {
+    const rootRule = SOURCE.slice(
+      SOURCE.indexOf('.drama-studio {'),
+      SOURCE.indexOf('.drama-studio:focus'),
+    );
+    expect(rootRule).toContain('top: var(--titlebar-h, 56px)');
+    expect(rootRule).toContain('var(--el-bg-color-overlay, #f7f8fa) 96%');
+    expect(rootRule).not.toContain('background: var(--el-bg-color-page)');
+
+    const topRule = SOURCE.slice(SOURCE.indexOf('.drs-top {'), SOURCE.indexOf('.drs-back,'));
+    expect(topRule).toContain('var(--el-bg-color-overlay, #f7f8fa) 97%');
+    expect(topRule).not.toContain('background: var(--el-bg-color);');
+  });
+
   it('opens a seeded work and exposes the four production stages', async () => {
     const mounted = await mountStudio();
     expect(mounted.host.textContent).toContain('短剧作品');
@@ -63,6 +81,23 @@ describe('DramaProductionStudio', () => {
     expect(mounted.host.textContent).toContain('提案');
     expect(mounted.host.textContent).toContain('分集');
     expect(mounted.host.querySelector('.dsb-board')).toBeTruthy();
+  });
+
+  it('hides and isolates the underlying clip page while open, then restores it', async () => {
+    const underlay = document.createElement('section');
+    underlay.className = 'clip-page';
+    document.body.appendChild(underlay);
+
+    await mountStudio();
+    expect(document.body.classList.contains('yz-drama-studio-open')).toBe(true);
+    expect(underlay.getAttribute('aria-hidden')).toBe('true');
+    expect(underlay.hasAttribute('inert')).toBe(true);
+
+    app?.unmount();
+    app = null;
+    expect(document.body.classList.contains('yz-drama-studio-open')).toBe(false);
+    expect(underlay.hasAttribute('aria-hidden')).toBe(false);
+    expect(underlay.hasAttribute('inert')).toBe(false);
   });
 
   it('edits assets and persists the active stage and character anchor', async () => {
