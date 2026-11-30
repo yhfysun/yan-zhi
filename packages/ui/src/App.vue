@@ -1796,11 +1796,20 @@ html.yz-learning-study .main-content.no-shell-topbar {
   top: 0;
   width: 100vw;
   height: 100vh;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
   z-index: -1;
   opacity: 0;
   pointer-events: none;
   overflow: visible;
   background: var(--el-bg-color, #fff);
+}
+.app-browser-runtime > .browser-shell {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
 }
 .app-browser-runtime.is-visible {
   z-index: 12;

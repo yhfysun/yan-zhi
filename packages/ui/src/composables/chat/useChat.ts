@@ -33,6 +33,7 @@ import { useBrowserStore } from '../../stores/browser';
 import { formatAnnotationBlock, captureAnnotationScreenshot, hasStashedAnnotations, takeStashedAnnotations } from '../../utils/browser-annotation-message';
 import { annotationsForPage, withAnnotationStatus } from '../../utils/browser-annotation';
 import { activeMode } from '../../stores/mode';
+import { officeAiSidebarCollapsed } from '../../stores/officeWorkbench';
 import { useIsMobile } from '../useIsMobile';
 import { usePlatform } from '../usePlatform';
 import { useRouter } from 'vue-router';
@@ -832,13 +833,14 @@ function createChat() {  const router = useRouter();
       window.localStorage.setItem(CONV_COLLAPSED_KEY, collapsed ? '1' : '0');
     } catch { /* 隐私模式 */ }
   });
-  // 预览窗打开 → 自动收起任务列表：宽屏（>1199px，与 CSS 断点一致）预览是常驻分栏，
-  // 任务列表会被挤得过窄，打开预览时收起列表给预览让位。
-  // 窄屏/移动端预览是覆盖抽屉（带遮罩），不占任务列表空间 → 不动。
+  // 预览窗打开 → 桌面端自动收起任务列表，给预览让出完整工作区。
+  // 不再按 1199px 判断：Windows 缩放后物理窗口可能很宽，但 CSS 视口仍会落到
+  // 抽屉断点，导致右侧打开时左侧任务栏继续占位。移动外壳由 Chat.vue 单独忽略该状态。
   // 只收起不强制展开：关闭预览时尊重用户此前手动选择的状态。
   watch(() => store.rightPanelOpen, (open) => {
-    if (open && typeof window !== 'undefined' && window.innerWidth > 1199) {
+    if (open && !isMobile.value) {
       convCollapsed.value = true;
+      if (activeMode.value === 'office') officeAiSidebarCollapsed.value = true;
     }
   });
   const sideTab = ref<'chat' | 'task' | 'file' | 'publish'>('chat');
