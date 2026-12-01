@@ -52,14 +52,14 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
 };
 
-/** 沙箱 CSP：只允许同源 + 内联样式（脚手架的 <style>）+ data/blob 资源；禁止连接外网 */
+/** 沙箱 CSP：同源 + 内联脚本/样式（Game-as-Code 单文件模板）；禁外网连接。origin 本身已隔离 */
 const CSP = [
   "default-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "media-src 'self' data: blob:",
   "font-src 'self' data:",
-  "script-src 'self'",
+  "script-src 'self' 'unsafe-inline'",
   "connect-src 'self'",
   "worker-src 'self' blob:",
 ].join('; ');

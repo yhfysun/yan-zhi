@@ -403,13 +403,31 @@ function handleClose(): void {
   props.onClose();
 }
 
+let underlayEl: HTMLElement | null = null;
+let underlayPrevInert = false;
+
 onMounted(async () => {
   window.addEventListener('message', onMessage);
+  // 沉浸隔离：底层页面 hidden + inert，防止穿透与焦点泄漏
+  underlayEl = document.querySelector<HTMLElement>('.game-studio-page');
+  if (underlayEl) {
+    underlayPrevInert = underlayEl.hasAttribute('inert');
+    underlayEl.setAttribute('inert', '');
+    underlayEl.setAttribute('aria-hidden', 'true');
+  }
+  document.body.classList.add('yz-game-editor-open');
   await loadFiles();
 });
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage);
+  document.body.classList.remove('yz-game-editor-open');
+  if (underlayEl) {
+    underlayEl.removeAttribute('inert');
+    underlayEl.removeAttribute('aria-hidden');
+    void underlayPrevInert;
+    underlayEl = null;
+  }
 });
 </script>
 
@@ -417,10 +435,17 @@ onBeforeUnmount(() => {
 .gs-editor-overlay {
   position: fixed;
   inset: 0;
-  z-index: 2100;
+  z-index: 5000;
   display: flex;
   flex-direction: column;
-  background: var(--el-bg-color);
+  /* 不透明兜底：即使 CSS 变量缺失也绝不透出底层页面 */
+  background: var(--el-bg-color, #f7f8fa);
+  isolation: isolate;
+}
+
+/* 沉浸隔离：盖住底层游戏工作室页面（与 DramaProductionStudio 同方案） */
+:global(body.yz-game-editor-open .game-studio-page) {
+  visibility: hidden;
 }
 .gs-editor-head {
   display: flex;

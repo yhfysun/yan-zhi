@@ -74,7 +74,8 @@ describe('game-studio 预览运行器', () => {
     const res = await fetch(status.json.url);
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toContain('text/html');
-    expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect(res.headers.get('content-security-policy')).toContain("script-src 'self' 'unsafe-inline'");
+    // 回归：Game-as-Code 单文件模板的内联 <script> 必须能执行（否则预览黑屏）
     const html = await res.text();
     expect(html).toContain('<canvas id="game"');
     expect(html).toContain('/_yz/console-bridge.js');
