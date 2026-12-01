@@ -309,6 +309,9 @@ app.use('/api/preview/xls-styled', express.json({ limit: '160mb' }));
 // 办公工作台「拖入文件上传」收的是 base64 文件字节，10MB 全局上限会把常见的 PDF/图片拦掉
 // （上限在路由里再按 50MB 原始字节细分）。与上面几条同理，必须挂在全局 JSON 之前。
 app.use('/api/workspace/upload', express.json({ limit: '64mb' }));
+// 3D 场景预演导出的是画布 PNG 或 4 秒 WebM，base64 后可能超过全局 10MB。
+// 只放宽演播产物上传，读取接口仍经过鉴权与用户目录隔离。
+app.use('/api/plugin/clip-mode/3d/renders', express.json({ limit: '96mb' }));
 app.use(express.json({ limit: '10mb' }));
 
 app.get('/api/health', (_req, res) => {
@@ -1207,6 +1210,14 @@ try {
     });
     // 学习模式（Pro）：纯视图插件，页面入口随插件选择集裁剪；学习数据与 API 留在基座。
     await registerPkgOrSource('learning-mode', () => mgr.registerBuiltin(learningModeManifest, learningModeModule));
+    // 游戏工作室（Pro / 桌面端）：完整 OpenGame Studio 运行时 + 游戏制作人智能体。
+    // 与顶栏“AI 代玩”浏览器游戏窗完全分离；移动端不注册该模式。
+    if (!process.env.MOBILE_MODE) {
+      await registerPkgOrSource('game-studio', async () => {
+        const { gameStudioManifest, gameStudioModule } = await import('./plugins/game-studio.js');
+        await mgr.registerBuiltin(gameStudioManifest, gameStudioModule);
+      });
+    }
     // 移动端一级模式包含运维 / 安全 / 店铺，因此这三个插件的后端模块必须与前端页面
     // 同时注册；只恢复数据库里的 enabled 状态而不注册模块，会让 UI 调用的
     // /plugin/{ops-shell,sec-lab,shop-ops}/* 全部落 404。

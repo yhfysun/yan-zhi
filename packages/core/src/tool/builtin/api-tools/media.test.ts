@@ -11,8 +11,9 @@ describe('media API tools · drama production', () => {
   it('exposes the shared drama_project state and output recording contract', () => {
     const tool = toolsOf().find((item) => item.name === 'drama_project');
     expect(tool).toBeTruthy();
-    expect(tool.inputSchema.properties.op.enum).toEqual(['get', 'save', 'patch_shot', 'record_output']);
+    expect(tool.inputSchema.properties.op.enum).toEqual(['get', 'save', 'patch_shot', 'record_output', 'link_clip']);
     expect(tool.inputSchema.properties.output.properties.kind.enum).toEqual(['image', 'video', 'audio', 'subtitle', 'final']);
+    expect(tool.inputSchema.properties.clipProjectId).toBeTruthy();
   });
 
   it('exposes executable clarity enhancement inside media_edit', () => {

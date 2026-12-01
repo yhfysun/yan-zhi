@@ -12,12 +12,17 @@ import {
 } from './background-jobs.js';
 import { callBrowserBridgeRaw } from '../browser-bridge.js';
 import { createLogger } from './logger.js';
+import {
+  controlDramaProductionJob,
+  refreshDramaProductionJob,
+} from './drama-production-jobs.js';
 
 const logger = createLogger('background-job-runtime');
 const NATIVE_MONITOR_MS = 2_000;
 const BROWSER_JOB_SWEEP_MS = 30_000;
 const BROWSER_JOB_STALE_MS = 120_000;
 const monitors = new Map<string, ReturnType<typeof setInterval>>();
+const dramaMonitors = new Map<string, ReturnType<typeof setInterval>>();
 let browserSweepTimer: ReturnType<typeof setInterval> | null = null;
 
 function nativeJobId(job: BackgroundJob): string {
@@ -55,6 +60,12 @@ function stopMonitor(jobId: string): void {
   const timer = monitors.get(jobId);
   if (timer) clearInterval(timer);
   monitors.delete(jobId);
+}
+
+function stopDramaMonitor(jobId: string): void {
+  const timer = dramaMonitors.get(jobId);
+  if (timer) clearInterval(timer);
+  dramaMonitors.delete(jobId);
 }
 
 function tickNativeJob(jobId: string): void {
@@ -134,6 +145,27 @@ export function ensureNativeBackgroundJobMonitor(job: BackgroundJob): void {
   timer.unref?.();
   monitors.set(job.id, timer);
   tickNativeJob(job.id);
+}
+
+export function ensureDramaProductionMonitor(job: BackgroundJob): void {
+  if (job.kind !== 'drama_production') return;
+  if (['completed', 'failed', 'cancelled', 'stalled'].includes(job.status)) {
+    stopDramaMonitor(job.id);
+    return;
+  }
+  if (dramaMonitors.has(job.id)) return;
+  const timer = setInterval(() => {
+    const current = refreshDramaProductionJob(job);
+    if (!current || ['completed', 'failed', 'cancelled', 'stalled'].includes(current.status)) {
+      stopDramaMonitor(job.id);
+    }
+  }, NATIVE_MONITOR_MS);
+  timer.unref?.();
+  dramaMonitors.set(job.id, timer);
+  const current = refreshDramaProductionJob(job);
+  if (!current || ['completed', 'failed', 'cancelled', 'stalled'].includes(current.status)) {
+    stopDramaMonitor(job.id);
+  }
 }
 
 function numericDownloadId(job: BackgroundJob): number {
@@ -231,6 +263,9 @@ export async function controlBackgroundJobAdapter(
   if (job.kind === 'python_process' || job.kind === 'command_process' || job.kind === 'package_build') {
     return controlNativeProcess(job, operation);
   }
+  if (job.kind === 'drama_production') {
+    return controlDramaProductionJob(job, operation);
+  }
   return {
     ok: false,
     code: 'JOB_CONTROL_UNSUPPORTED',
@@ -263,6 +298,11 @@ export function startBackgroundJobRuntime(): { resumed: number; stalled: number 
         },
       });
       if (result.created) stalled++;
+      continue;
+    }
+    if (job.kind === 'drama_production') {
+      ensureDramaProductionMonitor(job);
+      resumed++;
       continue;
     }
     ensureNativeBackgroundJobMonitor(job);

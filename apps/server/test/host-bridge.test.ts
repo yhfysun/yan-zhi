@@ -22,7 +22,7 @@ import {
  *  2026-10-25 P3 扩面：db 助手（dataDir/hasSqliteVec/消息摘要/任务类型）+ path-guard 整面 + exec-cmd 的 lookupOnPath
  *  2026-10-26 P4 扩面：authMiddleware / hardDeleteRow / resolveArtifactDirFor / ensureArtifactDirFor（clip-mode 包化） */
 const EXPECTED_EXPORTS = [
-  'applyBuiltinSeed', 'authMiddleware', 'ensureArtifactDirFor', 'hardDeleteRow', 'resolveArtifactDirFor',
+  'applyBuiltinSeed', 'authMiddleware', 'ensureArtifactDirFor', 'hardDeleteRow', 'resolveArtifactRoot', 'resolveArtifactDirFor',
   'COMMAND_TOOLS', 'allowedRootsFor', 'authorizeCommand', 'authorizeDangerTool', 'authorizeDir',
   'checkDangerousCommand', 'checkPathAccess', 'clearAuthorization', 'clearMessageSummaries',
   'collectPathArgs', 'commandExecutionScope', 'createLogger', 'dataDir', 'db', 'decrypt',
@@ -32,6 +32,7 @@ const EXPECTED_EXPORTS = [
   'loadEffectiveTaskTypes', 'lookupOnPath', 'MESSAGE_LIST_COLS', 'normalizeForCompare',
   'pushPluginAudit', 'resetAllAuthorizations', 'runCmd', 'serverState', 'summarizeCommandArgs',
   'tarPathArg', 'buildSpawnEnv', 'loadDevEnv', 'resolveToolExe',
+  'ensureConnected', 'disconnectServer', 'isConnected',
 ].sort();
 
 describe('插件宿主桥', () => {

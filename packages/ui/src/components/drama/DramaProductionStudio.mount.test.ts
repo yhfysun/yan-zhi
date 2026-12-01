@@ -4,12 +4,15 @@ import { createApp, nextTick, type App } from 'vue';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import DramaProductionStudio from './DramaProductionStudio.vue';
+import { api } from '../../api/client';
+import { createSeedDramaProjects } from '@yan-zhi/shared';
 
 const SOURCE = readFileSync(resolve(__dirname, 'DramaProductionStudio.vue'), 'utf8');
 
 vi.mock('../../api/client', () => ({
   api: {
     get: vi.fn(async () => ({ data: { projects: [] } })),
+    post: vi.fn(async () => ({ data: {} })),
     put: vi.fn(async () => ({ data: { projects: [] } })),
   },
 }));
@@ -111,7 +114,15 @@ describe('DramaProductionStudio', () => {
     await nextTick();
 
     expect(mounted.host.textContent).toContain('角色资产');
-    const anchor = mounted.host.querySelector('.das-detail textarea') as HTMLTextAreaElement;
+    expect(mounted.host.textContent).toContain('建模依据');
+    expect(mounted.host.textContent).toContain('角色 3D 模型');
+    expect(mounted.host.textContent).toContain('导入真实模型');
+    expect(mounted.host.textContent).toContain('未接入场景模型');
+    const modelBasis = [...mounted.host.querySelectorAll('.das-model-copy textarea')][0] as HTMLTextAreaElement;
+    modelBasis.value = '二十八岁男性，短黑发，左眉浅疤，深灰旧夹克；身高约 180cm。';
+    modelBasis.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    const anchor = mounted.host.querySelector('.das-detail > .das-field textarea') as HTMLTextAreaElement;
     anchor.value = '二十八岁男性，短黑发，左眉浅疤，深灰旧夹克。';
     anchor.dispatchEvent(new Event('change', { bubbles: true }));
     await nextTick();
@@ -119,6 +130,8 @@ describe('DramaProductionStudio', () => {
     const saved = JSON.parse(localStorage.getItem('yz:drama-projects:v1') || '[]');
     expect(saved[0].activeStage).toBe('assets');
     expect(saved[0].characters[0].baseAnchor).toContain('左眉浅疤');
+    expect(saved[0].characters[0].modelAsset.basis).toContain('身高约 180cm');
+    expect(saved[0].characters[0].modelAsset.assetId).toBe('');
   });
 
   it('closes through the top-level exit control', async () => {
@@ -141,6 +154,9 @@ describe('DramaProductionStudio', () => {
     expect(start.disabled).toBe(false);
     start.click();
     expect(mounted.onStartProduction).toHaveBeenCalledWith(expect.objectContaining({
+      projectId: 'drama-wuyin-town',
+      episodeId: 'wuyin-ep-1',
+      handoffId: expect.stringMatching(/^handoff-/),
       title: '雾隐镇的来客',
       episodeTitle: expect.stringContaining('雾中的车票'),
       tier: 'balanced',
@@ -148,6 +164,65 @@ describe('DramaProductionStudio', () => {
       productionPack: expect.stringContaining('yan-zhi-drama-prompt-pack'),
       channel: 'agent',
     }));
+    const saved = JSON.parse(localStorage.getItem('yz:drama-projects:v1') || '[]');
+    expect(saved[0].productionHandoff).toEqual(expect.objectContaining({
+      episodeId: 'wuyin-ep-1',
+      channel: 'agent',
+      status: 'dispatching',
+    }));
+  });
+
+  it('shows the persisted director queue and wires pause control', async () => {
+    vi.mocked(api.get).mockImplementation(async (url: string) => {
+      if (String(url).includes('/background-jobs/drama-production')) {
+        return {
+          data: {
+            jobs: [{
+              jobId: 'job_bg_drama_1',
+              kind: 'drama_production',
+              status: 'running',
+              title: '短剧制片',
+              conversationId: 'conv-director',
+              progress: 50,
+              result: { costCny: 3.2, completedShots: 2, totalShots: 4, outputCount: 3 },
+              controlCapabilities: { pause: true, resume: false, cancel: true },
+            }],
+          },
+        } as any;
+      }
+      return { data: { projects: [] } } as any;
+    });
+    vi.mocked(api.post).mockResolvedValue({ data: { ok: true } } as any);
+    const seeded = createSeedDramaProjects();
+    seeded[0].productionHandoff = {
+      id: 'handoff-1',
+      episodeId: 'wuyin-ep-1',
+      channel: 'agent',
+      tier: 'balanced',
+      estimatedCost: 8,
+      status: 'producing',
+      jobId: 'job_bg_drama_1',
+      conversationId: 'conv-director',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    localStorage.setItem('yz:drama-projects:v1', JSON.stringify(seeded));
+    const mounted = await mountStudio();
+    (mounted.host.querySelector('.drs-work') as HTMLElement).click();
+    await nextTick();
+    await nextTick();
+    await nextTick();
+    const episodesTab = [...mounted.host.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('生产与审片')) as HTMLButtonElement;
+    episodesTab.click();
+    await nextTick();
+
+    expect(mounted.host.textContent).toContain('导演正在生产');
+    expect(mounted.host.textContent).toContain('已用 ¥3.20');
+    const pause = [...mounted.host.querySelectorAll('button')]
+      .find((button) => button.textContent?.includes('暂停')) as HTMLButtonElement;
+    pause.click();
+    expect(api.post).toHaveBeenCalledWith('/background-jobs/job_bg_drama_1/control', { operation: 'pause' });
   });
 
   it('can dispatch the locked production pack to a configured web model connector', async () => {

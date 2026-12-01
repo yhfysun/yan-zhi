@@ -53,6 +53,17 @@ import {
   saveDramaProjects,
   upsertDramaProject,
 } from '../services/drama-store.js';
+import {
+  cancelDrama3dJob,
+  createDrama3dJob,
+  drama3dArtifact,
+  drama3dRenderArtifact,
+  getDrama3dConfig,
+  getDrama3dJob,
+  resumeDrama3dJob,
+  saveDrama3dRender,
+  saveDrama3dToken,
+} from '../services/drama-3d.js';
 
 /** 跑 ffmpeg（复用既有 exec-cmd 的 runCmd，与其它媒体链路同一实现）。 */
 async function runFfmpeg(bin: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; stderr: string }> {
@@ -173,6 +184,103 @@ router.put('/drama-projects/:projectId', (req: Request, res: Response) => {
   } catch (e) {
     return res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
+});
+
+// ===== AI 3D 建模（Replicate TRELLIS）=====
+// 文本模式先生成角色/场景参考图，再接 TRELLIS 图生 3D；图片模式直接使用压缩后的参考图。
+router.get('/3d/config', (req: Request, res: Response) => {
+  return res.json({ data: getDrama3dConfig(req.user?.userId || 'guest') });
+});
+
+router.put('/3d/config', async (req: Request, res: Response) => {
+  try {
+    const token = req.body?.clear === true ? null : String(req.body?.apiToken || '').trim();
+    const provider = req.body?.provider === 'replicate' ? 'replicate' : 'meshy';
+    await saveDrama3dToken(req.user?.userId || 'guest', provider, token);
+    return res.json({ data: getDrama3dConfig(req.user?.userId || 'guest') });
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.post('/3d/jobs', (req: Request, res: Response) => {
+  try {
+    const userId = req.user?.userId || 'guest';
+    const job = createDrama3dJob(userId, {
+      projectId: String(req.body?.projectId || ''),
+      targetKind: req.body?.targetKind === 'scene' ? 'scene' : 'character',
+      targetId: String(req.body?.targetId || ''),
+      targetName: String(req.body?.targetName || ''),
+      mode: req.body?.mode === 'image' ? 'image' : 'text',
+      quality: req.body?.quality === 'high' ? 'high' : 'standard',
+      prompt: String(req.body?.prompt || ''),
+      sourceImageDataUrl: req.body?.sourceImageDataUrl ? String(req.body.sourceImageDataUrl) : undefined,
+    });
+    resumeDrama3dJob(userId, job.id);
+    return res.status(202).json({ job });
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/3d/jobs/:jobId', (req: Request, res: Response) => {
+  const job = getDrama3dJob(req.user?.userId || 'guest', String(req.params.jobId || ''));
+  if (!job) return res.status(404).json({ error: '3D 任务不存在' });
+  return res.json({ job });
+});
+
+router.post('/3d/jobs/:jobId/cancel', async (req: Request, res: Response) => {
+  const ok = await cancelDrama3dJob(req.user?.userId || 'guest', String(req.params.jobId || ''));
+  if (!ok) return res.status(404).json({ error: '3D 任务不存在' });
+  return res.json({ ok: true });
+});
+
+router.get('/3d/jobs/:jobId/file', (req: Request, res: Response) => {
+  const file = drama3dArtifact(req.user?.userId || 'guest', String(req.params.jobId || ''), 'model');
+  if (!file) return res.status(404).json({ error: '生成模型尚未就绪' });
+  res.setHeader('Content-Type', 'model/gltf-binary');
+  res.setHeader('Content-Disposition', `attachment; filename="${path.basename(file).replace(/"/g, '')}"`);
+  return res.end(fs.readFileSync(file));
+});
+
+router.get('/3d/jobs/:jobId/reference', (req: Request, res: Response) => {
+  const file = drama3dArtifact(req.user?.userId || 'guest', String(req.params.jobId || ''), 'reference');
+  if (!file) return res.status(404).json({ error: '参考图尚未就绪' });
+  const ext = path.extname(file).toLowerCase();
+  res.setHeader('Content-Type', ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg');
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  return res.end(fs.readFileSync(file));
+});
+
+router.post('/3d/renders', (req: Request, res: Response) => {
+  try {
+    const reference = saveDrama3dRender(req.user?.userId || 'guest', {
+      projectId: String(req.body?.projectId || ''),
+      shotId: String(req.body?.shotId || ''),
+      kind: req.body?.kind === 'previs' ? 'previs' : 'still',
+      dataUrl: String(req.body?.dataUrl || ''),
+      width: Number(req.body?.width) || 1,
+      height: Number(req.body?.height) || 1,
+      durationSec: Number(req.body?.durationSec) || undefined,
+      composition: req.body?.composition && typeof req.body.composition === 'object'
+        ? req.body.composition
+        : undefined,
+    });
+    return res.status(201).json({ reference });
+  } catch (error) {
+    return res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/3d/renders/:renderId', (req: Request, res: Response) => {
+  const artifact = drama3dRenderArtifact(
+    req.user?.userId || 'guest',
+    String(req.params.renderId || ''),
+  );
+  if (!artifact) return res.status(404).json({ error: '3D 演播产物不存在' });
+  res.setHeader('Content-Type', artifact.mimeType);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  return res.sendFile(artifact.file);
 });
 
 /**

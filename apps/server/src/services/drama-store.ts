@@ -98,6 +98,7 @@ export function recordDramaOutput(
     projectId: string;
     shotId?: string;
     episodeId?: string;
+    clipProjectId?: string;
     output: DramaOutput;
   },
 ): DramaProject {
@@ -123,8 +124,34 @@ export function recordDramaOutput(
       : project.episodes.find((item) => item.id === project.selectedEpisodeId);
     if (!episode) throw new Error(`剧集不存在: ${input.episodeId || project.selectedEpisodeId}`);
     episode.outputs = [...(episode.outputs || []), output];
-    if (output.kind === 'final') episode.status = 'review';
+    if (output.kind === 'final') {
+      episode.status = 'review';
+      if (input.clipProjectId) episode.clipProjectId = input.clipProjectId;
+    }
   }
+  if (project.productionHandoff) {
+    project.productionHandoff = {
+      ...project.productionHandoff,
+      status: output.kind === 'final' ? 'completed' : 'producing',
+      updatedAt: Date.now(),
+    };
+  }
+  project.updatedAt = Date.now();
+  return upsertDramaProject(userId, project);
+}
+
+export function linkDramaEpisodeClip(
+  userId: string | null | undefined,
+  projectId: string,
+  episodeId: string,
+  clipProjectId: string,
+): DramaProject {
+  const project = getDramaProject(userId, projectId);
+  if (!project) throw new Error(`剧集项目不存在: ${projectId}`);
+  const episode = project.episodes.find((item) => item.id === episodeId);
+  if (!episode) throw new Error(`剧集不存在: ${episodeId}`);
+  if (!clipProjectId.trim()) throw new Error('clipProjectId 必填');
+  episode.clipProjectId = clipProjectId.trim();
   project.updatedAt = Date.now();
   return upsertDramaProject(userId, project);
 }

@@ -11,7 +11,7 @@ export interface BackgroundJobProgressView {
 
 export interface BackgroundJobView {
   jobId: string;
-  kind: 'browser_download' | 'python_process' | 'command_process' | 'package_build';
+  kind: 'browser_download' | 'python_process' | 'command_process' | 'package_build' | 'drama_production';
   status: string;
   wakePolicy: 'resume' | 'notify' | 'silent';
   title: string;

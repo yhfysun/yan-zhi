@@ -1183,6 +1183,14 @@ describe('ClipWorkbench · 短剧制片入口', () => {
     expect(CODE).toContain("router.push({ name: 'chat-detail'");
   });
 
+  it('真实生产先登记持久制片任务，并支持单镜重试', () => {
+    expect(CODE).toContain('/background-jobs/drama-production');
+    expect(CODE).toContain('jobId: queued.data.job.jobId');
+    expect(CODE).toContain('retryShotId');
+    expect(CODE).toContain('逐镜重试任务');
+    expect(CODE).toContain('dramaShotId');
+  });
+
   it('网页模型通道会优先复用已选择的豆包连接器并直接提交生产包', () => {
     expect(CODE).toContain('resolveDramaWebConnector');
     expect(CODE).toContain('yz:webConnectorSelection');

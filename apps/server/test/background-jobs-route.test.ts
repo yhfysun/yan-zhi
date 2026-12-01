@@ -3,6 +3,8 @@ import express from 'express';
 import type { Server } from 'node:http';
 import { db } from '../src/db.js';
 import backgroundJobRoutes from '../src/routes/background-jobs.js';
+import { createSeedDramaProjects } from '@yan-zhi/shared';
+import { saveDramaProjects } from '../src/services/drama-store.js';
 
 let server: Server;
 let baseUrl = '';
@@ -16,6 +18,7 @@ beforeAll(async () => {
   db.prepare(
     'INSERT OR IGNORE INTO conversation (id, user_id, title, permission_mode, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)',
   ).run('conv_background_route', 'guest', '后台任务路由测试', 'default', 0, 0);
+  saveDramaProjects('guest', createSeedDramaProjects());
 
   const app = express();
   app.use(express.json());
@@ -101,5 +104,36 @@ describe('background-jobs route', () => {
       }),
     });
     expect(rejected.status).toBe(404);
+  });
+
+  it('AI 导演制片任务走宿主队列接口并能按作品查询', async () => {
+    const created = await fetch(`${baseUrl}/api/background-jobs/drama-production`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        projectId: 'drama-wuyin-town',
+        conversationId: 'conv_background_route',
+        episodeId: 'wuyin-ep-1',
+        handoffId: 'handoff-route-drama',
+        title: '导演队列路由',
+        budgetCny: 8,
+        channel: 'agent',
+        tier: 'balanced',
+      }),
+    });
+    expect(created.status).toBe(200);
+    const job = (await created.json() as any).job;
+    expect(job).toEqual(expect.objectContaining({
+      kind: 'drama_production',
+      status: 'queued',
+      conversationId: 'conv_background_route',
+    }));
+
+    const listed = await fetch(
+      `${baseUrl}/api/background-jobs/drama-production?projectId=drama-wuyin-town`,
+    );
+    expect(listed.status).toBe(200);
+    const jobs = (await listed.json() as any).jobs;
+    expect(jobs.some((item: any) => item.jobId === job.jobId)).toBe(true);
   });
 });

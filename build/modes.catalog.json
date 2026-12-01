@@ -98,11 +98,22 @@
       "pluginId": "learning-mode",
       "views": ["views/LearningV2.vue"],
       "markers": ["Learning"]
+    },
+    "game-studio": {
+      "label": "游戏工作室",
+      "icon": "VideoPlay",
+      "desc": "模板 Remix · 游戏源码 · 自动测试 · 封面预告片 · 发布",
+      "route": "/game-studio",
+      "desktopOnly": true,
+      "entry": "views/GameStudioWorkbench.vue",
+      "pluginId": "game-studio",
+      "views": ["views/GameStudioWorkbench.vue"],
+      "markers": ["GameStudioWorkbench"]
     }
   },
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "wf", "dev", "rpa", "clip", "ops", "sec", "shop", "learning"]
+    "pro": ["office", "wf", "dev", "rpa", "clip", "ops", "sec", "shop", "learning", "game-studio"]
   }
 }

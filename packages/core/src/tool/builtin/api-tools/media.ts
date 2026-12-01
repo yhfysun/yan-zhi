@@ -1019,16 +1019,18 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
       description:
         '短剧剧集项目（制片台与 AI 导演共用的唯一事实源）。' +
         'op=get 读取全部作品或指定 projectId；save 保存完整作品；patch_shot 更新镜头字段/状态；' +
-        'record_output 记录真实图片/视频/音频/字幕/成片路径，并自动把镜头推进到待审。' +
+        'record_output 记录真实图片/视频/音频/字幕/成片路径，并自动把镜头推进到待审；' +
+        '成片记录会自动把当前剪辑会话写回 episode.clipProjectId；link_clip 可手动修正关联。' +
         '真实生产前先 get；每完成一个镜头就 record_output，长任务中断后可按已有 outputs 续跑，禁止重做已完成镜头。',
       inputSchema: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: ['get', 'save', 'patch_shot', 'record_output'] },
+          op: { type: 'string', enum: ['get', 'save', 'patch_shot', 'record_output', 'link_clip'] },
           projectId: { type: 'string', description: '作品 id；get 不传时返回全部作品' },
           project: { type: 'object', description: 'save：完整 DramaProject JSON' },
           shotId: { type: 'string', description: 'patch_shot/record_output：镜头 id' },
           episodeId: { type: 'string', description: 'record_output：集 id（成片/字幕记录到集级时使用）' },
+          clipProjectId: { type: 'string', description: 'link_clip：要关联的剪辑会话；缺省使用当前会话' },
           patch: { type: 'object', description: 'patch_shot：镜头局部字段，可含 status/title/action/dialogue/stage/outputs 等' },
           output: {
             type: 'object',

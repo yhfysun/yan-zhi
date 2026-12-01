@@ -21,6 +21,8 @@ const { isSafeExternalUrl, isAllowedGuestNavigation, guardNavigation } = require
 const { isProtectedGameUrl, keepAliveOf } = require('./tab-keepalive.cjs');
 // 宠物窗「代玩避让」定位（纯函数模块，有单测）：缩到 0.7 并贴目标屏右下角。
 const { dockRect } = require('./pet-dock.cjs');
+// 游戏工作室 Studio：只允许本机 loopback 地址，避免把外部页面伪装成应用的受控能力。
+const { normalizeGameStudioWindowUrl } = require('./game-studio-window.cjs');
 // 浏览器扩展管理器（P1，免费路径）：只用 Electron 内置 ses.extensions.*，不依赖 GPL 库。
 const { createExtensionManager, readManifest, manifestInfo } = require('./browser-extensions.cjs');
 const { createContextMenuShim, registerExtensionPreload } = require('./extension-context-menus.cjs');
@@ -3371,6 +3373,44 @@ ipcMain.handle('child-window:open', (event, opts = {}) => {
   });
 
   void win.loadURL(url);
+  childWindows.set(key, win);
+  return { ok: true, reused: false };
+});
+
+ipcMain.handle('child-window:open-url', (_event, opts = {}) => {
+  const safeUrl = normalizeGameStudioWindowUrl(opts.url);
+  if (!safeUrl) return { ok: false, error: '只允许打开本机游戏工作室地址' };
+  const key = String(opts.key || 'game-studio');
+  const existing = childWindows.get(key);
+  if (existing && !existing.isDestroyed()) {
+    if (existing.isMinimized()) existing.restore();
+    existing.focus();
+    return { ok: true, reused: true };
+  }
+  const win = new BrowserWindow({
+    icon: getAppIconPath(),
+    width: Number(opts.width) || 1440,
+    height: Number(opts.height) || 920,
+    minWidth: 960,
+    minHeight: 640,
+    title: String(opts.title || '游戏工作室'),
+    backgroundColor: '#111513',
+    show: false,
+    webPreferences: {
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      spellcheck: false,
+      backgroundThrottling: false,
+    },
+  });
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => childWindows.delete(key));
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternalUrl(url)) void shell.openExternal(url);
+    return { action: 'deny' };
+  });
+  void win.loadURL(safeUrl);
   childWindows.set(key, win);
   return { ok: true, reused: false };
 });

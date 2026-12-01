@@ -38,7 +38,7 @@ export const EDITION_MODES: Record<Edition, readonly string[]> = {
   //   两者与 ops / sec 同属"动生产、要在场"的一档，故 basic 只留 office / wf / dev。
   // ★ 2026-11-12 learning 改为 learning-mode 插件，归 Pro；basic 不再包含学习模式。
   basic: ['office', 'wf', 'dev', 'rpa'],
-  pro: ['office', 'wf', 'dev', 'rpa', 'clip', 'ops', 'sec', 'shop', 'learning'],
+  pro: ['office', 'wf', 'dev', 'rpa', 'clip', 'ops', 'sec', 'shop', 'learning', 'game-studio'],
 };
 
 export const EDITIONS: readonly Edition[] = ['lite', 'basic', 'pro'];

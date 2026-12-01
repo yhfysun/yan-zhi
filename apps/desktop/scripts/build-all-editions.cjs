@@ -321,6 +321,8 @@ const EXPLICIT_PLUGINS = selectionFromEnv().plugins;
 const BUILD_PLUGINS_UNION = EXPLICIT_PLUGINS || unionPresets(PLUGIN_CATALOG, editions);
 /** Python 运行时（~400MB）归 computer-use 插件所有：未选它就不生成、不随包。 */
 const KEEP_PYTHON = BUILD_PLUGINS_UNION.includes('computer-use');
+// 游戏工作室（game-studio）插件模式保留在 Pro 选择集，但其第三方 OpenGame 运行时
+// 已停止随包（自研改造，见 tasks/game-studio-self-developed/plan.md）。
 
 function resolveBuildModesCsv() {
   const explicit = parseModesArg(process.env.YZ_BUILD_MODES);

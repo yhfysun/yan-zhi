@@ -4,7 +4,7 @@ import { api } from '../api/client';
 
 export interface BackgroundJobView {
   jobId: string;
-  kind: 'browser_download' | 'python_process' | 'command_process' | 'package_build' | string;
+  kind: 'browser_download' | 'python_process' | 'command_process' | 'package_build' | 'drama_production' | string;
   status: string;
   wakePolicy: 'resume' | 'notify' | 'silent' | string;
   title: string;

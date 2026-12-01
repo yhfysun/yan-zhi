@@ -37,10 +37,11 @@ import { applyBuiltinSeed } from './db.js';
 //   产物目录解析（hereDir 定位宿主资源，**不能**被复制进插件包，否则根目录算错）。
 import { authMiddleware } from './auth.js';
 import { hardDeleteRow } from './services/conversation-lifecycle.js';
-import { resolveArtifactDirFor, ensureArtifactDirFor } from './services/artifact-dir.js';
+import { resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor } from './services/artifact-dir.js';
 import { chatViaRow } from './services/llm-call.js';
 import { listReadContracts, runReadContract } from './services/read-contracts.js';
 import { buildSpawnEnv, loadDevEnv, resolveToolExe } from './services/dev-env.js';
+import { ensureConnected, disconnectServer, isConnected } from './mcp/client-manager.js';
 
 /** 桥面版本：插件包 manifest.engine 与它比对；不兼容字段变更时递增 */
 export const HOST_BRIDGE_VERSION = 1;
@@ -122,9 +123,10 @@ export {
   loadEffectiveTaskTypes, MESSAGE_LIST_COLS,
   createLogger, pushPluginAudit, encrypt, decrypt, gitService,
   runCmd, lookupOnPath, tarPathArg, serverState,
-  authMiddleware, hardDeleteRow, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
+  authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
   listReadContracts, runReadContract,
   buildSpawnEnv, loadDevEnv, resolveToolExe,
+  ensureConnected, disconnectServer, isConnected,
 };
 export const {
   COMMAND_TOOLS, allowedRootsFor, authorizeCommand, authorizeDangerTool, authorizeDir,
@@ -147,10 +149,11 @@ export function injectServerHostBridge(): void {
     loadEffectiveTaskTypes, MESSAGE_LIST_COLS,
     createLogger, pushPluginAudit, encrypt, decrypt, gitService,
     runCmd, lookupOnPath, tarPathArg, serverState,
-    authMiddleware, hardDeleteRow, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
+    authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
     llmJson, extractJson,
     listReadContracts, runReadContract,
     buildSpawnEnv, loadDevEnv, resolveToolExe,
+    ensureConnected, disconnectServer, isConnected,
     ...pathGuard,
   };
 }

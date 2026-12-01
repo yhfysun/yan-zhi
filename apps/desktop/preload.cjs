@@ -169,6 +169,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   childWindow: {
     // 打开（或聚焦已有）子窗口；route 走应用内的 hash 路由
     open: (opts) => ipcRenderer.invoke('child-window:open', opts),
+    // 打开受控本机页面（游戏工作室 Studio）；主进程只接受 loopback http(s)
+    openUrl: (opts) => ipcRenderer.invoke('child-window:open-url', opts),
     isMaximized: () => ipcRenderer.invoke('child-window:is-maximized'),
     focusMain: () => ipcRenderer.invoke('child-window:focus-main'),
     // 置顶开关（P2，2026-10-29）：游戏窗默认**不**置顶 —— 用户实报"点别的应用它一直在前面"。

@@ -192,9 +192,9 @@
                 title="超级剪贴板" @click="onOpenClipboard">
           <el-icon :size="15"><CopyDocument /></el-icon>
         </button>
-        <!-- 游戏窗（P2）：独立置顶窗跑 /browser，用于网页游戏/盯盘这类不该被主窗口遮住的场景 -->
+        <!-- AI 代玩：独立窗跑 /browser，操作现成网页游戏；与“游戏工作室”制作链路分开 -->
         <button v-if="gameWindowSupported" class="title-nav-item title-nav-item--icon" type="button"
-                title="游戏窗" @click="onOpenGameWindow">
+                title="AI 代玩" aria-label="AI 代玩" @click="onOpenGameWindow">
           <Gamepad2 :size="15" />
         </button>
       </div>

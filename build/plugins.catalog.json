@@ -84,6 +84,23 @@
       "notes": "默认只在 Pro 档随包；学习数据、API 与学习陪练智能体留在基座，插件只贡献模式与页面入口",
       "frontendBundle": true
     },
+    "game-studio": {
+      "kind": "mode",
+      "modeKey": "game-studio",
+      "label": "游戏工作室",
+      "desc": "模板 Remix · 游戏源码 · 自动测试 · 封面预告片 · 发布",
+      "icon": "VideoPlay",
+      "route": "/game-studio",
+      "desktopOnly": true,
+      "backendEntry": "apps/server/src/plugins/game-studio.ts",
+      "manifestExport": "gameStudioManifest",
+      "frontendViews": [
+        "views/GameStudioWorkbench.vue"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "自研建设中（tasks/game-studio-self-developed/plan.md）：不嵌套第三方工作台应用，按 Apache-2.0 合规移植；与现有 browser scope=game 的 AI 代玩严格分离。"
+    },
     "clip-mode": {
       "kind": "mode",
       "modeKey": "clip",
@@ -284,6 +301,7 @@
       "wf-mode",
       "rpa-mode",
       "learning-mode",
+      "game-studio",
       "clip-mode",
       "ops-shell",
       "cicd-pipeline",

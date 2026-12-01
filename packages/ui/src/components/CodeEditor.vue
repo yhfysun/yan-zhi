@@ -10,13 +10,15 @@ import { basicSetup } from 'codemirror';
 import { javascript } from '@codemirror/lang-javascript';
 import { json } from '@codemirror/lang-json';
 import { markdown } from '@codemirror/lang-markdown';
+import { html } from '@codemirror/lang-html';
+import { css } from '@codemirror/lang-css';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { useSettingsStore } from '../stores/settings';
 
 const props = withDefaults(defineProps<{
   modelValue?: string;
   readOnly?: boolean;
-  language?: 'javascript' | 'json' | 'markdown' | null;
+  language?: 'javascript' | 'json' | 'markdown' | 'html' | 'css' | null;
   dark?: boolean;
 }>(), {
   modelValue: '',
@@ -40,6 +42,8 @@ function langExtension() {
     case 'javascript': return javascript();
     case 'json': return json();
     case 'markdown': return markdown();
+    case 'html': return html();
+    case 'css': return css();
     default: return [];
   }
 }

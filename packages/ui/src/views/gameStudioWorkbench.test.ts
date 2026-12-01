@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const source = readFileSync(
+  fileURLToPath(new URL('./GameStudioWorkbench.vue', import.meta.url)),
+  'utf8',
+);
+
+describe('GameStudioWorkbench（项目中心）', () => {
+  it('作为游戏工作室入口，并与现有 AI 代玩明确区分', () => {
+    expect(source).toContain('游戏工作室');
+    expect(source).toContain('AI 代玩');
+    expect(source).toContain('制作自己的游戏');
+  });
+
+  it('项目中心来自真实数据：创建、列表、刷新、删除走真实 API', () => {
+    expect(source).toContain("/plugin/game-studio/projects'");
+    expect(source).toContain('/plugin/game-studio/preview/start');
+    expect(source).toContain('api.delete');
+    expect(source).toContain('refresh');
+    // 无模拟数据：不出现写死的假工程名/假列表
+    expect(source).not.toMatch(/const projects = \[\{/);
+  });
+
+  it('空 / 加载 / 错误三态齐备，且错误可重试', () => {
+    expect(source).toContain('gs-empty');
+    expect(source).toContain('正在读取工程');
+    expect(source).toContain('读取工程失败');
+    expect(source).toContain('重试');
+  });
+
+  it('预览走独立预览窗（隔离 origin），不引用第三方 OpenGame 运行时', () => {
+    expect(source).toContain('预览运行');
+    expect(source).not.toContain('openGameStudioWindow');
+    expect(source).not.toContain('OpenGame');
+    expect(source).not.toContain('openmotion');
+    expect(source).not.toContain('打开 Game Studio');
+  });
+
+  it('不放未实现的能力按钮：不出现校验/仿真/发布死按钮', () => {
+    // 这些能力在阶段 6/8 才开放；页面上只能以"按阶段开放"文案出现，不能有按钮
+    expect(source).not.toMatch(/el-button[^>]*>.*(校验|validate|simulate|playtest|发布)/);
+    expect(source).toContain('按阶段开放');
+  });
+
+  it('不把代玩控制条和实时循环混入工作室主流程', () => {
+    expect(source).not.toContain('GameControlBar');
+    expect(source).not.toContain('browser_run_loop');
+  });
+});

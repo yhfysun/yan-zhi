@@ -76,6 +76,7 @@ files:
   - tab-keepalive.cjs
   # ★★★ 宠物代玩避让定位（2026-10-29）：main.cjs 顶层 require('./pet-dock.cjs')。
   - pet-dock.cjs
+  - game-studio-window.cjs
   # ★★★ 游戏弹窗关闭键识别（2026-10-29）：main.cjs 顶层 require('./popup-dismiss.cjs')。
   - popup-dismiss.cjs
   # ★★★ 剪贴板纯逻辑（2026-10-29，P2）：main.cjs require('./clipboard-store.cjs')。

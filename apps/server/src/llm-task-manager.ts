@@ -3635,7 +3635,7 @@ export function markOrphanTasksInterrupted(): number {
           const uid = r.user_id || (db.prepare('SELECT user_id FROM conversation WHERE id = ?').get(r.conversation_id) as any)?.user_id || 'guest';
           const note = hotReload
             ? '⚡ 开发热重载（改代码触发）暂停了正在运行的任务。**任务计划与进度均已保留**，直接发一句「继续」即可接着做（不必重发原要求）。'
-            : '⚠️ 应用重启，正在运行的任务已中断。需要继续的话把要求再发一次即可（已完成的工作产物仍在）。';
+            : '⚠️ 应用重启，正在运行的任务已中断。**任务记录与已完成产物仍在**：直接回复「继续」即可从断点接着做，也可以右键任务选择「新任务继续」。';
           insertMessage(r.conversation_id, uid, 'assistant', note);
         } catch { /* 补提示失败不影响回收 */ }
         n++;
@@ -8754,7 +8754,7 @@ async function recordTaskProgress(
   if (outcome === 'aborted' || outcome === 'failed') {
     try {
       const note = outcome === 'aborted'
-        ? `⚠️ 任务已中断（${task.error || '服务重启或手动终止'}）。需要继续的话把要求再发一次即可。`
+        ? `⚠️ 任务已中断（${task.error || '服务重启或手动终止'}）。已完成产物与任务记录仍在，回复「继续」即可接着做。`
         : `⚠️ 任务失败：${task.error || '未知错误'}`;
       const msgId = insertMessage(task.conversationId, task.userId, 'assistant', note);
       emit(task, { type: 'message:added', message: { id: msgId, role: 'assistant', content: note } });

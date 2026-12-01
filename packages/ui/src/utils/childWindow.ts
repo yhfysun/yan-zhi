@@ -12,6 +12,7 @@ import { isElectron, isCapacitor } from '../api/client';
 
 interface ElectronChildWindowApi {
   open: (opts: { key: string; route: string; width?: number; height?: number }) => Promise<{ ok: boolean; reused?: boolean; error?: string }>;
+  openUrl?: (opts: { key: string; url: string; width?: number; height?: number; title?: string }) => Promise<{ ok: boolean; reused?: boolean; error?: string }>;
   isMaximized: () => Promise<boolean>;
   focusMain: () => Promise<boolean>;
   putPayload: (key: string, payload: unknown) => Promise<boolean>;

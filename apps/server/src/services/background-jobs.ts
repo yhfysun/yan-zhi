@@ -18,7 +18,12 @@ export const BACKGROUND_JOB_STATUSES = [
 ] as const;
 
 export type BackgroundJobStatus = typeof BACKGROUND_JOB_STATUSES[number];
-export type BackgroundJobKind = 'browser_download' | 'python_process' | 'command_process' | 'package_build';
+export type BackgroundJobKind =
+  | 'browser_download'
+  | 'python_process'
+  | 'command_process'
+  | 'package_build'
+  | 'drama_production';
 export type BackgroundJobWakePolicy = 'resume' | 'notify' | 'silent';
 export type BackgroundJobControlOperation = 'pause' | 'resume' | 'cancel';
 
@@ -178,7 +183,7 @@ function normalizeWakePolicy(raw: unknown): BackgroundJobWakePolicy {
 }
 
 function normalizeKind(raw: unknown): BackgroundJobKind {
-  return raw === 'python_process' || raw === 'command_process' || raw === 'package_build'
+  return raw === 'python_process' || raw === 'command_process' || raw === 'package_build' || raw === 'drama_production'
     ? raw
     : 'browser_download';
 }
@@ -640,6 +645,7 @@ export function finishBackgroundJob(
         status = ?, progress = ?, bytes_done = ?, bytes_total = ?,
         artifact_json = ?, result_json = COALESCE(?, result_json),
         error = ?, checkpoint_json = COALESCE(?, checkpoint_json),
+        control_capabilities_json = '{}',
         heartbeat_at = ?, last_progress_at = ?, updated_at = ?,
         terminal_at = ?, terminal_version = ?
       WHERE id = ? AND terminal_version = 0

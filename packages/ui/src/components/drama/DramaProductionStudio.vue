@@ -118,6 +118,7 @@
         @select-character="selectCharacter"
         @patch-shot="patchShot"
         @patch-stage="patchStage"
+        @open-scene-studio="openSceneStudio"
         @notify="notify"
       />
       <DramaAssetsStage
@@ -145,12 +146,15 @@
       <DramaEpisodesStage
         v-else
         :project="activeProject"
+        :production-job="currentProductionJob"
         @select-episode="selectEpisode"
         @generate-episode="generateEpisode"
         @start-production="() => startProduction('agent')"
         @approve-shot="approveShot"
         @retry-shot="retryShot"
         @open-shot="openShot"
+        @open-production="emit('open-production', $event)"
+        @control-production="controlProduction"
       />
     </section>
 
@@ -193,6 +197,19 @@
       </section>
     </div>
 
+    <DramaSceneStudio
+      v-if="sceneStudioShot && activeProject"
+      :open="!!sceneStudioShotId"
+      :project="activeProject"
+      :shot="sceneStudioShot"
+      @close="sceneStudioShotId = ''"
+      @saved="applySceneRender"
+      @composition-change="applySceneComposition"
+      @actor-transform="applyActorTransform"
+      @generate-video="generateShotVideo"
+      @notify="notify"
+    />
+
     <transition name="drs-toast">
       <div v-if="toast" class="drs-toast" role="status">{{ toast }}</div>
     </transition>
@@ -209,6 +226,7 @@ import {
   createBlankDramaProject,
   createSeedDramaProjects,
   buildDramaEpisodePromptPack,
+  buildDramaShotPromptPack,
   buildDramaShotPrompt,
   dramaProjectProgress,
   findDramaEpisode,
@@ -218,15 +236,20 @@ import {
   type DramaEpisodeStatus,
   type DramaProject,
   type DramaProposalStatus,
+  type DramaRenderReference,
+  type DramaScene,
+  type DramaSceneComposition,
   type DramaShot,
   type DramaShotStatus,
   type DramaStageKey,
+  type DramaStageActor,
   type DramaStagePlan,
 } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 import DramaAssetsStage from './DramaAssetsStage.vue';
 import DramaEpisodesStage from './DramaEpisodesStage.vue';
 import DramaProposalStage from './DramaProposalStage.vue';
+import DramaSceneStudio from './DramaSceneStudio.vue';
 import DramaScriptStage from './DramaScriptStage.vue';
 
 const STORAGE_KEY = 'yz:drama-projects:v1';
@@ -235,10 +258,41 @@ interface DramaWebConnectorOption {
   name: string;
   models: Array<{ id: string; modelId: string; name: string; type: string }>;
 }
+interface DramaProductionJobView {
+  jobId: string;
+  kind: string;
+  status: string;
+  title: string;
+  conversationId: string;
+  taskId?: string | null;
+  progress?: number | null;
+  artifactPaths?: string[];
+  result?: {
+    projectId?: string;
+    episodeId?: string;
+    handoffId?: string;
+    completedShots?: number;
+    totalShots?: number;
+    outputCount?: number;
+    costCny?: number;
+    finalFile?: string;
+  } | null;
+  error?: string | null;
+  controlCapabilities?: { pause?: boolean; resume?: boolean; cancel?: boolean } | null;
+  createdAt?: number;
+  startedAt?: number | null;
+  updatedAt?: number;
+  terminalAt?: number | null;
+}
 const props = defineProps<{ webConnectors?: DramaWebConnectorOption[] }>();
 const emit = defineEmits<{
   (event: 'close'): void;
   (event: 'start-production', payload: {
+    projectId: string;
+    episodeId: string;
+    handoffId: string;
+    retryShotId?: string;
+    targetShotId?: string;
     title: string;
     episodeTitle: string;
     tier: string;
@@ -249,6 +303,7 @@ const emit = defineEmits<{
     webConnectorId?: string;
     webModelRowId?: string;
   }): void;
+  (event: 'open-production', conversationId: string): void;
 }>();
 
 const STAGES = [
@@ -266,11 +321,14 @@ const newProjectOpen = ref(false);
 const selectedWebConnectorId = ref('');
 const selectedWebModelRowId = ref('');
 const toast = ref('');
+const productionJobs = ref<DramaProductionJobView[]>([]);
+const sceneStudioShotId = ref('');
 const generationRuns = new Map<string, number>();
 const timers = new Set<ReturnType<typeof setTimeout>>();
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let serverPersistTimer: ReturnType<typeof setTimeout> | null = null;
 let serverProjectsReady = false;
+let productionPollTimer: ReturnType<typeof setInterval> | null = null;
 let isolatedUnderlay: HTMLElement | null = null;
 let underlayPrevAriaHidden: string | null = null;
 let underlayPrevInert: boolean | null = null;
@@ -283,11 +341,20 @@ const newProject = reactive({
 });
 
 const activeProject = computed(() => projects.value.find((project) => project.id === activeProjectId.value));
+const sceneStudioShot = computed(() => {
+  if (!activeProject.value || !sceneStudioShotId.value) return null;
+  return findDramaShot(activeProject.value, sceneStudioShotId.value) || null;
+});
 const projectProgress = computed(() => activeProject.value ? dramaProjectProgress(activeProject.value) : 0);
 const allShotCount = computed(() => activeProject.value?.episodes.flatMap((episode) => episode.shots).length || 0);
 const webConnectors = computed(() => props.webConnectors || []);
 const selectedWebConnector = computed(() => webConnectors.value.find((connector) => connector.id === selectedWebConnectorId.value));
 const selectedWebModels = computed(() => selectedWebConnector.value?.models || []);
+const currentProductionJob = computed(() => {
+  const jobId = activeProject.value?.productionHandoff?.jobId;
+  return jobId ? productionJobs.value.find((job) => job.jobId === jobId) || null : null;
+});
+const productionJobTerminal = computed(() => ['completed', 'failed', 'cancelled', 'stalled'].includes(String(currentProductionJob.value?.status || '')));
 
 watch(webConnectors, () => {
   if (!webConnectors.value.length) {
@@ -320,6 +387,9 @@ onMounted(() => {
   document.body.classList.add('yz-drama-studio-open');
   projects.value = loadProjects();
   void syncServerProjects();
+  productionPollTimer = setInterval(() => {
+    if (studioOpen.value && activeProjectId.value) void refreshProductionJobs();
+  }, 2000);
   void nextTick(() => rootRef.value?.focus());
 });
 
@@ -336,6 +406,8 @@ onBeforeUnmount(() => {
   for (const timer of timers) clearTimeout(timer);
   if (toastTimer) clearTimeout(toastTimer);
   if (serverPersistTimer) clearTimeout(serverPersistTimer);
+  if (productionPollTimer) clearInterval(productionPollTimer);
+  productionPollTimer = null;
   if (serverProjectsReady) void saveServerProjects();
 });
 
@@ -402,11 +474,13 @@ async function saveServerProjects(): Promise<void> {
 function openProject(projectId: string): void {
   activeProjectId.value = projectId;
   studioOpen.value = true;
+  void nextTick(refreshProductionJobs);
 }
 
 function backToLibrary(): void {
   studioOpen.value = false;
   activeProjectId.value = '';
+  productionJobs.value = [];
 }
 
 function closeStudio(): void {
@@ -531,7 +605,7 @@ function addVariant(characterId: string): void {
   notify('已新增造型变体');
 }
 
-function patchScene(payload: { sceneId: string; patch: { referenceStatus: 'missing' | 'ready' } }): void {
+function patchScene(payload: { sceneId: string; patch: Partial<DramaScene> }): void {
   patchProject((project) => {
     const scene = project.scenes.find((item) => item.id === payload.sceneId);
     if (scene) Object.assign(scene, payload.patch);
@@ -576,33 +650,182 @@ function generateProposal(proposalId: string): void {
   timers.add(timer);
 }
 
-function startProduction(channel: 'agent' | 'web'): void {
+function openSceneStudio(shotId: string): void {
+  const shot = activeProject.value ? findDramaShot(activeProject.value, shotId) : undefined;
+  if (!shot) {
+    notify('当前镜头不存在');
+    return;
+  }
+  sceneStudioShotId.value = shotId;
+}
+
+function applySceneRender(reference: DramaRenderReference): void {
+  if (!activeProject.value || !sceneStudioShotId.value) return;
+  const shotId = sceneStudioShotId.value;
+  patchProject((project) => {
+    const shot = project.episodes.flatMap((episode) => episode.shots).find((item) => item.id === shotId);
+    if (!shot) return;
+    shot.renderReferences = [
+      ...(shot.renderReferences || []).filter((item) => item.id !== reference.id),
+      reference,
+    ].slice(-8);
+    if (reference.composition) shot.sceneComposition = reference.composition;
+    if (reference.kind === 'still' && shot.status === 'draft') shot.status = 'ready';
+  });
+}
+
+function applySceneComposition(composition: DramaSceneComposition): void {
+  if (!activeProject.value || !sceneStudioShotId.value) return;
+  const shotId = sceneStudioShotId.value;
+  patchProject((project) => {
+    const shot = project.episodes.flatMap((episode) => episode.shots).find((item) => item.id === shotId);
+    if (shot) shot.sceneComposition = composition;
+  });
+}
+
+function applyActorTransform(payload: {
+  characterId: string;
+  x: number;
+  y: number;
+  rotationY: number;
+}): void {
+  if (!activeProject.value || !sceneStudioShotId.value) return;
+  const shotId = sceneStudioShotId.value;
+  const facing: DramaStageActor['facing'] = Math.sin(payload.rotationY) < -0.55
+    ? 'left'
+    : Math.sin(payload.rotationY) > 0.55
+      ? 'right'
+      : 'camera';
+  patchProject((project) => {
+    const shot = project.episodes.flatMap((episode) => episode.shots).find((item) => item.id === shotId);
+    if (!shot) return;
+    const existing = shot.stage.actors.find((actor) => actor.characterId === payload.characterId);
+    if (existing) {
+      existing.x = Math.max(0, Math.min(1, payload.x));
+      existing.y = Math.max(0, Math.min(1, payload.y));
+      existing.facing = facing;
+    } else {
+      shot.stage.actors.push({
+        characterId: payload.characterId,
+        x: Math.max(0, Math.min(1, payload.x)),
+        y: Math.max(0, Math.min(1, payload.y)),
+        facing,
+      });
+      if (!shot.characterIds.includes(payload.characterId)) shot.characterIds.push(payload.characterId);
+    }
+  });
+}
+
+function generateShotVideo(shotId: string): void {
+  if (!activeProject.value?.proposalLocked) {
+    notify('请先在提案阶段锁定制作配方，再启动镜头视频生成');
+    return;
+  }
+  sceneStudioShotId.value = '';
+  startProduction('agent', { targetShotId: shotId });
+}
+
+function startProduction(
+  channel: 'agent' | 'web',
+  options?: { retryShotId?: string; targetShotId?: string },
+): void {
   const project = activeProject.value;
   if (!project) return;
+  if (currentProductionJob.value && !productionJobTerminal.value) {
+    notify('当前作品已有进行中的导演任务，请完成、继续或终止后再发起新任务');
+    return;
+  }
   if (!project.proposalLocked) {
     notify('请先锁定制作配方，再启动真实生产');
     return;
   }
-  const episode = findDramaEpisode(project, project.selectedEpisodeId) || project.episodes[0];
+  const retryShot = options?.retryShotId ? findDramaShot(project, options.retryShotId) : undefined;
+  const targetShot = options?.targetShotId ? findDramaShot(project, options.targetShotId) : undefined;
+  const focusedShot = retryShot || targetShot;
+  const focusedEpisode = focusedShot
+    ? project.episodes.find((item) => item.shots.some((shot) => shot.id === focusedShot.id))
+    : undefined;
+  const episode = focusedEpisode || findDramaEpisode(project, project.selectedEpisodeId) || project.episodes[0];
   const proposal = project.proposals.find((item) => item.id === project.selectedProposalId) || project.proposals[0];
   if (!episode || !proposal) {
     notify('当前作品缺少可生产的剧集或提案');
     return;
   }
-  const previewShot = findDramaShot(project, project.selectedShotId) || episode.shots[0];
+  const previewShot = focusedShot
+    || findDramaShot(project, project.selectedShotId)
+    || episode.shots[0];
+  const stillReference = previewShot?.renderReferences
+    ? [...previewShot.renderReferences].reverse().find((item) => item.kind === 'still')
+    : undefined;
+  const handoffId = `handoff-${Date.now()}`;
+  const now = Date.now();
+  patchProject((next) => {
+    next.productionHandoff = {
+      id: handoffId,
+      episodeId: episode.id,
+      channel,
+      tier: proposal.tier,
+      estimatedCost: proposal.estimatedCost,
+      status: 'dispatching',
+      createdAt: now,
+      updatedAt: now,
+    };
+  });
   emit('start-production', {
+    projectId: project.id,
+    episodeId: episode.id,
+    handoffId,
+    ...(options?.retryShotId ? { retryShotId: options.retryShotId } : {}),
+    ...(options?.targetShotId ? { targetShotId: options.targetShotId } : {}),
     title: project.title,
     episodeTitle: `第${episode.no}集 ${episode.title}`,
     tier: proposal.tier,
     estimatedCost: proposal.estimatedCost,
-    productionPack: buildDramaEpisodePromptPack(project, episode, proposal.tier),
+    productionPack: targetShot
+      ? buildDramaShotPromptPack(project, targetShot, proposal.tier)
+      : buildDramaEpisodePromptPack(project, episode, proposal.tier),
     previewPrompt: previewShot
-      ? `${buildDramaShotPrompt(project, previewShot)}\n请生成这一镜的高质量关键帧，${project.aspect}，1080p，无文字、无水印。`
+      ? [
+        buildDramaShotPrompt(project, previewShot),
+        stillReference ? `已保存 3D 演播首帧：${stillReference.file}` : '',
+        `请生成这一镜的高质量关键帧，${project.aspect}，1080p，无文字、无水印。`,
+      ].filter(Boolean).join('\n')
       : '',
     channel,
     webConnectorId: selectedWebConnectorId.value || undefined,
     webModelRowId: selectedWebModelRowId.value || undefined,
   });
+}
+
+async function refreshProductionJobs(): Promise<void> {
+  const projectId = activeProjectId.value;
+  if (!projectId) {
+    productionJobs.value = [];
+    return;
+  }
+  const result = await api.get<{ jobs: DramaProductionJobView[] }>(
+    `/background-jobs/drama-production?projectId=${encodeURIComponent(projectId)}`,
+  );
+  if ('error' in result) return;
+  productionJobs.value = Array.isArray(result.data.jobs) ? result.data.jobs : [];
+}
+
+async function controlProduction(operation: 'pause' | 'resume' | 'cancel'): Promise<void> {
+  const job = currentProductionJob.value;
+  if (!job) {
+    notify('当前没有可控制的导演任务');
+    return;
+  }
+  const result = await api.post<any>(
+    `/background-jobs/${encodeURIComponent(job.jobId)}/control`,
+    { operation },
+  );
+  if ('error' in result) {
+    notify(result.error || '导演任务控制失败');
+    return;
+  }
+  await refreshProductionJobs();
+  notify(operation === 'pause' ? '已请求暂停导演任务' : operation === 'resume' ? '已继续导演任务' : '已终止导演任务');
 }
 
 function selectWebConnector(connectorId: string): void {
@@ -720,6 +943,14 @@ function approveShot(shotId: string): void {
 function retryShot(shotId: string): void {
   const projectId = activeProjectId.value;
   if (!projectId) return;
+  if (activeProject.value?.productionHandoff?.conversationId) {
+    if (currentProductionJob.value && !productionJobTerminal.value) {
+      notify('当前导演任务仍在运行，完成后再重试失败镜头');
+      return;
+    }
+    startProduction('agent', { retryShotId: shotId });
+    return;
+  }
   setShotStatus(projectId, shotId, 'queued');
   const timer = setTimeout(() => {
     timers.delete(timer);
@@ -1489,6 +1720,38 @@ function timeAgo(ts: number): string {
   .drs-project-name {
     width: 100%;
     font-size: 18px;
+  }
+
+  .drs-stage-tabs {
+    overflow: visible;
+    gap: 0;
+    padding: 0 4px;
+  }
+
+  .drs-stage-tabs button {
+    min-width: 0;
+    flex: 1 1 0;
+    grid-template-columns: 1fr;
+    justify-items: center;
+    gap: 1px;
+    padding: 6px 2px;
+  }
+
+  .drs-stage-tabs button > svg {
+    grid-row: 1;
+  }
+
+  .drs-stage-tabs span {
+    font-size: 11px;
+  }
+
+  .drs-stage-tabs small {
+    grid-column: 1;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: 7px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .drs-dialog-grid {

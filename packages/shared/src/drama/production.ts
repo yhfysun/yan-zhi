@@ -1,3 +1,11 @@
+import {
+  latestDramaStillReference,
+  normalizeDramaRenderReferences,
+  normalizeDramaSceneComposition,
+  type DramaRenderReference,
+  type DramaSceneComposition,
+} from './scene';
+
 export const DRAMA_PROJECT_VERSION = 1 as const;
 
 export type DramaStageKey = 'script' | 'assets' | 'proposal' | 'episodes';
@@ -48,6 +56,10 @@ export interface DramaShot {
   sceneId: string;
   status: DramaShotStatus;
   stage: DramaStagePlan;
+  /** 3D 场景预演导出的演播帧与转台视频。它们不是最终成片产物。 */
+  renderReferences?: DramaRenderReference[];
+  /** 当前镜头最后一次 3D 场景合成设置，用于重新打开预演台。 */
+  sceneComposition?: DramaSceneComposition;
   outputs?: DramaOutput[];
 }
 
@@ -73,6 +85,31 @@ export interface DramaCharacterVariant {
   referenceStatus: 'missing' | 'ready';
 }
 
+export type DramaCharacterModelKind = 'none' | 'reference' | 'vrm' | 'mesh';
+export type DramaCharacterModelStatus = 'unbound' | 'missing' | 'proxy' | 'ready';
+export type DramaModelAssetSource = 'builtin' | 'local';
+export type DramaModelAssetFormat = 'vrm' | 'glb';
+
+/**
+ * 角色建模依据与可选 3D 替身。
+ *
+ * `proxy` 明确表示只用于导演站位、轴线与构图预演的内置 VRM 替身。
+ * 用户导入的 VRM / GLB 则是真实模型，状态使用 `ready`。
+ */
+export interface DramaCharacterModelAsset {
+  kind: DramaCharacterModelKind;
+  status: DramaCharacterModelStatus;
+  /** 内置 VRM id 或本机 IndexedDB 中的模型资产 id。 */
+  assetId: string;
+  label: string;
+  basis: string;
+  source?: DramaModelAssetSource;
+  format?: DramaModelAssetFormat;
+  fileName?: string;
+  size?: number;
+  updatedAt?: number;
+}
+
 export interface DramaCharacter {
   id: string;
   name: string;
@@ -84,6 +121,7 @@ export interface DramaCharacter {
   baseAnchor: string;
   selectedVariantId: string;
   variants: DramaCharacterVariant[];
+  modelAsset?: DramaCharacterModelAsset;
 }
 
 export interface DramaScene {
@@ -94,6 +132,18 @@ export interface DramaScene {
   palette: string;
   anchor: string;
   referenceStatus: 'missing' | 'ready';
+  modelAsset?: DramaSceneModelAsset;
+}
+
+export interface DramaSceneModelAsset {
+  kind: 'none' | 'mesh';
+  status: 'unbound' | 'missing' | 'ready';
+  assetId: string;
+  label: string;
+  format: 'glb';
+  fileName?: string;
+  size?: number;
+  updatedAt?: number;
 }
 
 export interface DramaProposalRecipe {
@@ -116,6 +166,36 @@ export interface DramaProposal {
   recipe: DramaProposalRecipe;
 }
 
+export type DramaProductionHandoffStatus =
+  | 'dispatching'
+  | 'dispatched'
+  | 'producing'
+  | 'paused'
+  | 'completed'
+  | 'cancelled'
+  | 'failed';
+
+/** 最近一次从制片台交给 AI 导演的真实任务锚点。 */
+export interface DramaProductionHandoff {
+  id: string;
+  episodeId: string;
+  channel: 'agent' | 'web';
+  tier: DramaProposalTier;
+  estimatedCost: number;
+  status: DramaProductionHandoffStatus;
+  conversationId?: string;
+  jobId?: string;
+  taskId?: string;
+  modelLabel?: string;
+  error?: string;
+  costCny?: number;
+  completedShots?: number;
+  totalShots?: number;
+  lastSyncedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface DramaProject {
   version: typeof DRAMA_PROJECT_VERSION;
   id: string;
@@ -134,6 +214,7 @@ export interface DramaProject {
   selectedCharacterId: string;
   selectedProposalId: string;
   proposalLocked: boolean;
+  productionHandoff?: DramaProductionHandoff;
   episodes: DramaEpisode[];
   characters: DramaCharacter[];
   scenes: DramaScene[];
@@ -280,6 +361,109 @@ function normalizeStage(stage: Partial<DramaStagePlan> | undefined): DramaStageP
   };
 }
 
+function normalizeCharacterModelAsset(
+  input: Partial<DramaCharacterModelAsset> | null | undefined,
+  character: Partial<DramaCharacter>,
+): DramaCharacterModelAsset {
+  const declaredKind: DramaCharacterModelKind = input?.kind === 'vrm'
+    || input?.kind === 'mesh'
+    || input?.kind === 'reference'
+    ? input.kind
+    : 'none';
+  // 旧版本把内置 VRM 自动塞进每个角色。没有 source 的 vrm/proxy 是那批
+  // 自动注入的数据，迁移为未绑定；用户后来手动选择的样例都会显式写 source=builtin。
+  const legacyAutoProxy = declaredKind === 'vrm' && !input?.source && input?.status === 'proxy';
+  const kind: DramaCharacterModelKind = legacyAutoProxy ? 'none' : declaredKind;
+  const status: DramaCharacterModelStatus = input?.status === 'ready'
+    || input?.status === 'proxy'
+    || input?.status === 'missing'
+    ? legacyAutoProxy
+      ? 'unbound'
+      : input.status
+    : kind === 'none'
+      ? 'unbound'
+      : 'missing';
+  return {
+    kind,
+    status,
+    assetId: kind === 'vrm' || kind === 'mesh' ? String(input?.assetId || '') : '',
+    label: String(legacyAutoProxy
+      ? '尚未绑定真实 3D 模型'
+      : input?.label || (
+        kind === 'vrm'
+          ? '3D 站位替身'
+          : kind === 'mesh'
+            ? '真实 3D 模型'
+            : '未绑定模型'
+      )),
+    basis: String(input?.basis || character.baseAnchor || ''),
+    ...(kind === 'vrm' || kind === 'mesh'
+      ? {
+        source: input?.source === 'local' || kind === 'mesh' ? 'local' as const : 'builtin' as const,
+        format: kind === 'mesh' ? 'glb' as const : input?.format === 'glb' ? 'glb' as const : 'vrm' as const,
+      }
+      : {}),
+    ...(input?.fileName ? { fileName: String(input?.fileName || '') } : {}),
+    ...(Number(input?.size) > 0 ? { size: Number(input?.size) } : {}),
+    ...(Number(input?.updatedAt) > 0 ? { updatedAt: Number(input?.updatedAt) } : {}),
+  };
+}
+
+function normalizeSceneModelAsset(
+  input: Partial<DramaSceneModelAsset> | null | undefined,
+): DramaSceneModelAsset {
+  const kind: DramaSceneModelAsset['kind'] = input?.kind === 'mesh' ? 'mesh' : 'none';
+  const status: DramaSceneModelAsset['status'] = input?.status === 'ready'
+    || input?.status === 'missing'
+    ? input.status
+    : kind === 'none'
+      ? 'unbound'
+      : 'missing';
+  return {
+    kind,
+    status,
+    assetId: kind === 'mesh' ? String(input?.assetId || '') : '',
+    label: String(input?.label || (kind === 'mesh' ? '真实场景模型' : '尚未绑定场景模型')),
+    format: 'glb',
+    ...(input?.fileName ? { fileName: String(input?.fileName || '') } : {}),
+    ...(Number(input?.size) > 0 ? { size: Number(input?.size) } : {}),
+    ...(Number(input?.updatedAt) > 0 ? { updatedAt: Number(input?.updatedAt) } : {}),
+  };
+}
+
+function normalizeProductionHandoff(
+  input: Partial<DramaProductionHandoff> | null | undefined,
+): DramaProductionHandoff | undefined {
+  if (!input || typeof input !== 'object') return undefined;
+  const status: DramaProductionHandoffStatus = input.status === 'dispatched'
+    || input.status === 'producing'
+    || input.status === 'paused'
+    || input.status === 'completed'
+    || input.status === 'cancelled'
+    || input.status === 'failed'
+    ? input.status
+    : 'dispatching';
+  return {
+    id: String(input.id || `handoff-${Date.now()}`),
+    episodeId: String(input.episodeId || ''),
+    channel: input.channel === 'web' ? 'web' : 'agent',
+    tier: input.tier === 'fast' || input.tier === 'quality' ? input.tier : 'balanced',
+    estimatedCost: Math.max(0, Number(input.estimatedCost) || 0),
+    status,
+    ...(input.conversationId ? { conversationId: String(input.conversationId) } : {}),
+    ...(input.jobId ? { jobId: String(input.jobId) } : {}),
+    ...(input.taskId ? { taskId: String(input.taskId) } : {}),
+    ...(input.modelLabel ? { modelLabel: String(input.modelLabel) } : {}),
+    ...(input.error ? { error: String(input.error) } : {}),
+    ...(Number.isFinite(Number(input.costCny)) ? { costCny: Math.max(0, Number(input.costCny)) } : {}),
+    ...(Number.isFinite(Number(input.completedShots)) ? { completedShots: Math.max(0, Number(input.completedShots)) } : {}),
+    ...(Number.isFinite(Number(input.totalShots)) ? { totalShots: Math.max(0, Number(input.totalShots)) } : {}),
+    ...(Number.isFinite(Number(input.lastSyncedAt)) ? { lastSyncedAt: Number(input.lastSyncedAt) } : {}),
+    createdAt: Number(input.createdAt) || Date.now(),
+    updatedAt: Number(input.updatedAt) || Number(input.createdAt) || Date.now(),
+  };
+}
+
 export function normalizeDramaProject(input: Partial<DramaProject> | null | undefined): DramaProject | null {
   if (!input || typeof input !== 'object') return null;
   const seed = createSeedDramaProjects()[0];
@@ -306,6 +490,12 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
           sceneId: String(shot?.sceneId || ''),
           status: (shot?.status || 'draft') as DramaShotStatus,
           stage: normalizeStage(shot?.stage),
+          ...(Array.isArray(shot?.renderReferences)
+            ? { renderReferences: normalizeDramaRenderReferences(shot.renderReferences) }
+            : {}),
+          ...(shot?.sceneComposition
+            ? { sceneComposition: normalizeDramaSceneComposition(shot.sceneComposition) }
+            : {}),
           ...(Array.isArray(shot?.outputs) ? { outputs: clone(shot.outputs).filter((item) => item && item.id && item.file) } : {}),
         }))
         : [],
@@ -313,10 +503,20 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
     }))
     : [];
   const characters = Array.isArray(input.characters)
-    ? clone(input.characters).filter((character) => character && character.id && character.name)
+    ? clone(input.characters)
+      .filter((character) => character && character.id && character.name)
+      .map((character) => ({
+        ...character,
+        modelAsset: normalizeCharacterModelAsset(character.modelAsset, character),
+      }))
     : [];
   const scenes = Array.isArray(input.scenes)
-    ? clone(input.scenes).filter((scene) => scene && scene.id && scene.name)
+    ? clone(input.scenes)
+      .filter((scene) => scene && scene.id && scene.name)
+      .map((scene) => ({
+        ...scene,
+        modelAsset: normalizeSceneModelAsset(scene.modelAsset),
+      }))
     : [];
   if (!episodes.length || !characters.length) return null;
 
@@ -330,6 +530,7 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
   const publicProposals = Array.isArray(input.proposals) && input.proposals.length
     ? clone(input.proposals)
     : seed.proposals;
+  const productionHandoff = normalizeProductionHandoff(input.productionHandoff);
 
   return {
     version: DRAMA_PROJECT_VERSION,
@@ -353,6 +554,7 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
       ? String(input.selectedProposalId)
       : publicProposals[0].id,
     proposalLocked: !!input.proposalLocked,
+    ...(productionHandoff ? { productionHandoff } : {}),
     episodes,
     characters,
     scenes,
@@ -379,6 +581,13 @@ export function createBlankDramaProject(input: NewDramaProjectInput): DramaProje
       anchor: '黑色旧夹克、灰衬衫、右手戴旧银戒',
       referenceStatus: 'missing',
     }],
+    modelAsset: {
+      kind: 'none',
+      status: 'unbound',
+      assetId: '',
+      label: '尚未绑定 3D 站位替身',
+      basis: '二十五岁青年，短黑发，眉骨清晰，穿深色旧夹克；默认造型为深色旧夹克与灰衬衫。',
+    },
   };
   const scene: DramaScene = {
     id: 'scene-default',
@@ -388,6 +597,13 @@ export function createBlankDramaProject(input: NewDramaProjectInput): DramaProje
     palette: '墨蓝、灰、暖黄点光',
     anchor: '旧城区室内，斑驳墙面，窗外霓虹反光',
     referenceStatus: 'missing',
+    modelAsset: {
+      kind: 'none',
+      status: 'unbound',
+      assetId: '',
+      label: '尚未绑定场景模型',
+      format: 'glb',
+    },
   };
   const shot: DramaShot = {
     id: 'shot-1-1',
@@ -654,6 +870,13 @@ export function createSeedDramaProjects(): DramaProject[] {
             referenceStatus: 'missing',
           },
         ],
+        modelAsset: {
+          kind: 'none',
+          status: 'unbound',
+          assetId: '',
+          label: '尚未绑定真实 3D 模型',
+          basis: '依据二十八岁男性、短黑发、左眉浅疤与深灰旧夹克建立；等待导入真实 VRM / GLB 模型。',
+        },
       },
       {
         id: 'wuyin-char-driver',
@@ -672,6 +895,13 @@ export function createSeedDramaProjects(): DramaProject[] {
           anchor: '深色旧式制服、铜扣、压低帽檐',
           referenceStatus: 'ready',
         }],
+        modelAsset: {
+          kind: 'none',
+          status: 'unbound',
+          assetId: '',
+          label: '尚未绑定真实 3D 模型',
+          basis: '依据五十岁男性、瘦长脸、深色司机制服和压低帽檐建立；等待导入真实 VRM / GLB 模型。',
+        },
       },
       {
         id: 'wuyin-char-lantern',
@@ -690,6 +920,13 @@ export function createSeedDramaProjects(): DramaProject[] {
           anchor: '暗红长衣、黑色披肩、左手提煤油灯',
           referenceStatus: 'missing',
         }],
+        modelAsset: {
+          kind: 'reference',
+          status: 'missing',
+          assetId: '',
+          label: '提灯女人 · 待补建模依据',
+          basis: '依据三十岁女性、长发挽起、暗红长衣和旧式煤油灯建立；参考图尚未补齐。',
+        },
       },
     ],
     scenes: [
@@ -824,16 +1061,109 @@ export function buildDramaShotPrompt(
     const facing = actor.facing === 'left' ? '面朝画面左侧' : actor.facing === 'right' ? '面朝画面右侧' : '面向镜头';
     return `${character?.name || actor.characterId}位于${horizontal}${vertical}，${facing}`;
   });
+  const stillReference = latestDramaStillReference(shot.renderReferences);
   return [
     `项目风格：${project.artStyle}，${project.aspect}，${project.fps}fps`,
     `场景：${scene?.name || shot.stage.location}；${scene?.anchor || shot.stage.location}`,
     ...characterLines,
     `导演站位：${stageLines.join('；') || '无人物站位'}`,
     `机位：${shot.stage.camera.angle}，${shot.stage.camera.movement}，${shot.stage.camera.axis}`,
+    ...(stillReference ? [`3D 场景预演首帧：${stillReference.file}（必须保持人物、场景、道具和灯光构图）`] : []),
     `镜头：${shot.shotSize}，${shot.duration}秒`,
     `动作：${shot.action}`,
     ...(shot.dialogue ? [`台词：${shot.dialogue}`] : []),
   ].join('\n');
+}
+
+/**
+ * 单镜生产包：由 3D 场景预演导出首帧后直接交给现有 AI 导演链路。
+ * 它只描述当前镜头，避免为了验证一个镜头重跑整集。
+ */
+export function buildDramaShotPromptPack(
+  project: DramaProject,
+  shot: DramaShot,
+  tier: DramaProposalTier = 'balanced',
+): string {
+  const episode = project.episodes.find((item) => item.shots.some((candidate) => candidate.id === shot.id));
+  const scene = project.scenes.find((item) => item.id === shot.sceneId);
+  const still = latestDramaStillReference(shot.renderReferences);
+  const previs = [...(shot.renderReferences || [])].reverse().find((item) => item.kind === 'previs');
+  return JSON.stringify({
+    format: 'yan-zhi-drama-shot-prompt-pack',
+    version: 1,
+    targetShotId: shot.id,
+    project: {
+      id: project.id,
+      title: project.title,
+      artStyle: project.artStyle,
+      aspect: project.aspect,
+      fps: project.fps,
+      tier,
+    },
+    episode: episode
+      ? { id: episode.id, no: episode.no, title: episode.title }
+      : null,
+    shot: {
+      id: shot.id,
+      no: shot.no,
+      title: shot.title,
+      duration: shot.duration,
+      shotSize: shot.shotSize,
+      action: shot.action,
+      dialogue: shot.dialogue,
+      stage: shot.stage,
+      prompt: buildDramaShotPrompt(project, shot),
+      sceneComposition: shot.sceneComposition || null,
+      renderReferences: shot.renderReferences || [],
+    },
+    assets: {
+      characters: shot.characterIds.map((id) => {
+        const character = project.characters.find((item) => item.id === id);
+        if (!character) return { id };
+        const variant = selectedCharacterVariant(character);
+        return {
+          id,
+          name: character.name,
+          baseAnchor: character.baseAnchor,
+          variant: variant ? { id: variant.id, anchor: variant.anchor } : null,
+          modelAsset: character.modelAsset || null,
+        };
+      }),
+      scene: scene
+        ? {
+          id: scene.id,
+          name: scene.name,
+          anchor: scene.anchor,
+          light: scene.light,
+          palette: scene.palette,
+          modelAsset: scene.modelAsset || null,
+        }
+        : null,
+    },
+    videoGeneration: {
+      preferredMode: still ? 'image-to-video' : 'text-to-video',
+      firstFrameFile: still?.file || '',
+      previsFile: previs?.file || '',
+      requiredTool: 'api_video_generate',
+      outputTarget: { kind: 'video', shotId: shot.id },
+      rules: [
+        still
+          ? `优先调用 api_video_generate 并把 firstFrame 设为 ${still.file}，保持演播帧的人物、道具、场景和灯光构图。`
+          : '没有 3D 演播帧时才使用文生视频。',
+        '视频时长按镜头 duration 请求，单次不超过 8 秒；更长镜头用切镜，不通过倍速伪造。',
+        '只生产 targetShotId，不得重做本集其他镜头。',
+        '生成完成后用 drama_project.record_output 把真实视频文件写回 targetShotId。',
+        '如果当前视频平台不支持 firstFrame，明确记录降级原因，不得谎称使用了图生视频。',
+      ],
+    },
+    generationRules: [
+      '真实角色 VRM/GLB 与场景 GLB 只作为几何、空间、灯光和构图参考，不把 Three.js 实时预览冒充最终成片。',
+      '3D 转台预演视频只用于检查空间与灯光，不能替代视频模型的表演和镜头运动生成。',
+      'sceneComposition.stylePreset / effectPreset 是导演确认的画面风格与特效；生成提示词必须与之保持一致。',
+      '用户自定义道具的模型和贴图保存在本机 3D 素材库，视频模型只使用导出的演播帧作为视觉参考，不要声称能直接读取浏览器 IndexedDB。',
+      '最终产物必须是视频模型返回的真实视频文件，并回写镜头 outputs。',
+    ],
+  }, null, 2);
 }
 
 const MOTION_ACTION_RE = /(跑|冲过|冲进|冲出|追逐|打斗|摔倒|倒下|倒地|跌倒|跌落|飞过|跳起|驶入|驶过|进入|离开|转身|回头|挥手|抬手|伸手|推门|开门|拥抱|后退|奔跑|爆炸|坠落|穿过|走过|撞开|踢开|砸开)/;
@@ -1144,6 +1474,7 @@ export function buildDramaEpisodePromptPack(
     format: 'yan-zhi-drama-prompt-pack',
     version: 1,
     project: {
+      id: project.id,
       title: project.title,
       logline: project.logline,
       artStyle: project.artStyle,
@@ -1166,6 +1497,7 @@ export function buildDramaEpisodePromptPack(
           voiceId: character.voiceId,
           baseAnchor: character.baseAnchor,
           selectedVariant: variant ? { id: variant.id, anchor: variant.anchor } : null,
+          modelAsset: character.modelAsset || null,
         };
       }),
       scenes: project.scenes.map((scene) => ({
@@ -1174,6 +1506,7 @@ export function buildDramaEpisodePromptPack(
         anchor: scene.anchor,
         light: scene.light,
         palette: scene.palette,
+        modelAsset: scene.modelAsset || null,
       })),
     },
     audit,
@@ -1184,6 +1517,8 @@ export function buildDramaEpisodePromptPack(
       duration: shot.duration,
       renderMode: plan.decisions.find((decision) => decision.shotId === shot.id)?.mode,
       prompt: buildDramaShotPrompt(project, shot),
+      renderReferences: shot.renderReferences || [],
+      sceneComposition: shot.sceneComposition || null,
     })),
     generationRules: [
       '一次模型调用产出整集分镜与逐镜提示词，不为每个镜头单独请求脚本。',
@@ -1193,6 +1528,9 @@ export function buildDramaEpisodePromptPack(
       '近景、特写、开场、结尾、反转和关键道具镜头必须单独高质量生成，禁止塞进 2x2 拼图。',
       '所有单镜控制在 3~8 秒，不通过 2 倍速生成再慢放模拟长视频。',
       '清晰度优先原生 1080p，后期只做轻度降噪、Lanczos、锐化和按需补帧。',
+      '角色 modelAsset.source=local 时可作为真实 VRM/GLB 模型引用；source=builtin 时只能作为站位替身，不得误报成最终角色模型。场景 modelAsset 是真实 GLB 场景参考，不应被描述成生成结果。',
+      '镜头带 renderReferences 时，优先使用 kind="still" 的演播帧作为 api_video_generate.firstFrame；kind="previs" 只用于检查灯光和空间。',
+      'sceneComposition 中的 stylePreset 与 effectPreset 表示写实/动漫/纪实/黑色电影及雨雾尘火星等确认效果；镜头提示词和后期要沿用这些选择。',
     ],
   }, null, 2);
 }

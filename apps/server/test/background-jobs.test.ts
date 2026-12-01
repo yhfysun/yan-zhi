@@ -157,6 +157,7 @@ describe('background-jobs', () => {
 
     expect(first.created).toBe(true);
     expect(first.job.terminalVersion).toBe(1);
+    expect(first.job.controlCapabilities).toEqual({});
     expect(second.created).toBe(false);
     expect(second.job.terminalVersion).toBe(1);
     expect(onTerminal).toHaveBeenCalledTimes(1);

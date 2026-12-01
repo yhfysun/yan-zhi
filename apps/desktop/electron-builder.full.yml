@@ -76,6 +76,8 @@ files:
   - tab-keepalive.cjs
   # ★★★ 宠物代玩避让定位（2026-10-29）：main.cjs 顶层 require('./pet-dock.cjs')。
   - pet-dock.cjs
+  # 游戏工作室 Studio 窗口地址白名单（main.cjs 顶层 require）
+  - game-studio-window.cjs
   # ★★★ 游戏弹窗关闭键识别（2026-10-29）：main.cjs 顶层 require('./popup-dismiss.cjs')。
   - popup-dismiss.cjs
   # ★★★ 剪贴板纯逻辑（2026-10-29，P2）：main.cjs require('./clipboard-store.cjs')。
@@ -170,6 +172,10 @@ extraResources:
   # 预置试用码（构建时现签，scripts/pre-sign-license.cjs 产出；运行时经 YZ_LICENSE_CODES_FILE 读取）
   - from: resources/license
     to: license
+
+  # 注：游戏工作室不再随包携带第三方 OpenGame 运行时（2026-12-01 起自研，见
+  # tasks/game-studio-self-developed/plan.md）。参考源码仅保留在 build/game-studio/git-source，
+  # 属调研资料，不进发行包。
 
   # 内置 Python 运行时（python-build-standalone，离线可用）—— 由 scripts/build-python-runtime.mjs 生成
   - from: resources/python

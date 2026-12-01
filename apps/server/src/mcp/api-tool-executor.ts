@@ -56,6 +56,7 @@ import { detectHwEncoder } from '../services/clip-hw-encode.js';
 import { readClipProject, writeClipProject } from '../services/clip-store.js';
 import {
   getDramaProject,
+  linkDramaEpisodeClip,
   listDramaProjects,
   patchDramaShot,
   recordDramaOutput,
@@ -2350,6 +2351,7 @@ async function probeClipSegments(
 export async function dramaProjectTool(
   args: Record<string, unknown>,
   userId?: string | null,
+  conversationId?: string,
 ): Promise<MpcToolExecutionResult> {
   const op = str(args, 'op').trim().toLowerCase();
   const projectId = str(args, 'projectId').trim();
@@ -2386,6 +2388,7 @@ export async function dramaProjectTool(
         projectId,
         shotId: str(args, 'shotId').trim() || undefined,
         episodeId: str(args, 'episodeId').trim() || undefined,
+        clipProjectId: conversationId,
         output: {
           id: String(o.id || `out-${Date.now()}`),
           kind: kind as 'image' | 'video' | 'audio' | 'subtitle' | 'final',
@@ -2398,7 +2401,14 @@ export async function dramaProjectTool(
       });
       return ok(JSON.stringify({ ok: true, project }));
     }
-    return fail('op 必须是 get / save / patch_shot / record_output 之一');
+    if (op === 'link_clip') {
+      const episodeId = str(args, 'episodeId').trim();
+      const clipProjectId = str(args, 'clipProjectId').trim() || String(conversationId || '').trim();
+      if (!projectId || !episodeId) return fail('link_clip 需要 projectId 与 episodeId');
+      const project = linkDramaEpisodeClip(userId, projectId, episodeId, clipProjectId);
+      return ok(JSON.stringify({ ok: true, project }));
+    }
+    return fail('op 必须是 get / save / patch_shot / record_output / link_clip 之一');
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));
   }
@@ -6334,7 +6344,7 @@ export async function executeApiTool(
       case 'clip_project':
         return await clipProjectTool(args, conversationId, userId);
       case 'drama_project':
-        return await dramaProjectTool(args, userId);
+        return await dramaProjectTool(args, userId, conversationId);
       case 'clip_jianying':
         return await clipJianyingTool(args, conversationId);
       case 'media_install_ffmpeg':

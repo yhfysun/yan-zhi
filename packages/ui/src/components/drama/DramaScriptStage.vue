@@ -47,11 +47,18 @@
           <span>SC-{{ String(selectedShot.no).padStart(3, '0') }}</span>
           <h3>{{ selectedShot.title }}</h3>
         </div>
-        <select :value="selectedShot.status" aria-label="镜头状态" @change="patchStatus">
-          <option v-for="status in SHOT_STATUSES" :key="status" :value="status">
-            {{ DRAMA_SHOT_STATUS_LABEL[status] }}
-          </option>
-        </select>
+        <div class="dss-title-actions">
+          <button type="button" class="dss-scene-button" @click="emit('open-scene-studio', selectedShot.id)">
+            <Boxes :size="14" />
+            3D 场景预演
+            <span v-if="selectedShot.renderReferences?.some((item) => item.kind === 'still')">已存演播帧</span>
+          </button>
+          <select :value="selectedShot.status" aria-label="镜头状态" @change="patchStatus">
+            <option v-for="status in SHOT_STATUSES" :key="status" :value="status">
+              {{ DRAMA_SHOT_STATUS_LABEL[status] }}
+            </option>
+          </select>
+        </div>
       </div>
 
       <div class="dss-form-grid">
@@ -141,6 +148,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { Boxes } from 'lucide-vue-next';
 import {
   DRAMA_EPISODE_STATUS_LABEL,
   DRAMA_SHOT_STATUS_LABEL,
@@ -162,6 +170,7 @@ const emit = defineEmits<{
   (event: 'select-character', characterId: string): void;
   (event: 'patch-shot', payload: { shotId: string; patch: Partial<DramaShot> }): void;
   (event: 'patch-stage', payload: { shotId: string; stage: DramaStagePlan }): void;
+  (event: 'open-scene-studio', shotId: string): void;
   (event: 'notify', message: string): void;
 }>();
 
@@ -455,6 +464,36 @@ async function copyPrompt(): Promise<void> {
   width: 100px;
 }
 
+.dss-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dss-scene-button {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--el-color-primary) 34%, var(--el-border-color));
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--el-color-primary) 7%, var(--el-bg-color));
+  color: var(--el-color-primary);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dss-scene-button span {
+  padding-left: 6px;
+  border-left: 1px solid color-mix(in srgb, var(--el-color-primary) 24%, transparent);
+  color: var(--el-color-success);
+  font-size: 8px;
+  font-weight: 500;
+}
+
 .dss-field input:focus,
 .dss-field select:focus,
 .dss-textarea textarea:focus,
@@ -657,6 +696,19 @@ async function copyPrompt(): Promise<void> {
 
   .dss-field-wide {
     grid-column: 1 / -1;
+  }
+
+  .dss-shot-titlebar {
+    flex-direction: column;
+  }
+
+  .dss-title-actions {
+    width: 100%;
+  }
+
+  .dss-scene-button {
+    flex: 1;
+    justify-content: center;
   }
 }
 </style>

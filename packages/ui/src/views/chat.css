@@ -949,6 +949,19 @@
 /* ===== 输入区 ===== */
 /* 输入区与消息流同宽居中，三者左缘对齐 */
 .input-area { padding: 8px max(20px, calc((100% - 820px) / 2)) 18px; background: transparent; }
+
+/* 办公 AI 是桌面工作区，不是纯阅读器：
+   宽屏下继续锁 820px 会把任务、文件路径和过程卡挤成中间一条，左右留下大片空舞台。
+   这里只在办公壳且内容区足够宽时扩展到 1280px；普通对话和其他模式保持原阅读宽度。 */
+@media (min-width: 1400px) {
+  .chat-page.is-office-shell .chat-topbar,
+  .chat-page.is-office-shell .messages,
+  .chat-page.is-office-shell .input-area {
+    padding-right: max(24px, calc((100% - 1280px) / 2));
+    padding-left: max(24px, calc((100% - 1280px) / 2));
+  }
+}
+
 /* 输入框玻璃底：皮肤模式下吃 --skin-input-bg（小面板级，暗 0.30 / 浅 0.62），
    未开皮肤时回落原有的 rgba(255,255,255,0.6)。
    为什么不能只靠 --glass-bg：那是通用面玻璃（暗 0.50），压在半透的 .chat-column 上

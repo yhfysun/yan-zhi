@@ -2272,9 +2272,12 @@ const STORYBOARD_AGENT_SYSTEM_PROMPT = `你是「AI 短剧导演」（storyboard
   不要静默跳过，也不要在同一镜上无限重试（同一工具 + 相同参数连续失败 2 次即停）。
 
 ### 多模型路由与调用预算
-- 制片台任务先调 drama_project { op: "get" } 读取作品与已有产物；没有项目 id 时从生产包读取。
+- 制片台任务先调 drama_project { op: "get", projectId } 读取作品与已有产物；projectId 同时写在任务头和生产包 project.id，必须使用同一 id。
 - 每完成一镜真实图片/视频/配音/字幕，立即 drama_project { op: "record_output" } 回写路径与模型；
   中断续跑时只处理尚无对应 outputs 的镜头，禁止重做已完成镜头。
+- 成片完成后调用 drama_project { op: "record_output", episodeId, output:{kind:"final",...} }；
+  系统会把当前剪辑会话自动写回该集 clipProjectId。关联错了再用 link_clip 手动修正。
+- 角色 modelAsset 只是建模依据与 3D 站位替身的记录；不得把内置 VRM 替身说成最终角色模型。
 - 每类能力（LLM / image / video / audio）最多调用一次 list_models，不要逐镜查询。
 - 路由同时考虑速度、价格、稳定性与能力：草稿镜头优先快模型，人物近景/封面优先稳定高质量模型。
 - **质量是硬约束**：预算不足时缩小试片集数或批量范围，不得降低关键镜头、人物近景、开场结尾和最终 1080p 分辨率。
@@ -6873,6 +6876,131 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_usage_updated ON conv
 
 db.exec(USAGE_EVENT_SCHEMA);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_usage_event_conv ON usage_event(conversation_id, created_at)'); } catch {}
+
+// ===== 游戏工作室（tasks/game-studio-self-developed/plan.md Task 1.1）=====
+// 领域契约见 packages/shared/src/game/index.ts；这里只落存储：
+//   game_project            工程清单（manifest，单行代表当前状态）
+//   game_project_revision   不可变版本快照（批量写入产生，filesHash 绑定内容）
+//   game_template           模板登记（provenance 三要素必填，模板源只读）
+//   game_evidence           证据链（validate/simulate/playtest/视觉/性能/封面/预告片）
+//   game_asset              素材登记（许可清单，无 provenance 不能进发布构建）
+//   game_build / game_publication  构建产物与发布记录
+// 工程文件树不进 SQLite：元数据在这里，文件放 <dataDir>/game-studio/projects/<id>/（Task 1.2）。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_template (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    runtime TEXT NOT NULL CHECK (runtime IN ('canvas2d','three3d','external-unity','external-unreal')),
+    orientation TEXT NOT NULL DEFAULT 'landscape' CHECK (orientation IN ('landscape','portrait')),
+    entry TEXT NOT NULL DEFAULT 'index.html',
+    source TEXT NOT NULL,
+    license TEXT NOT NULL,
+    author TEXT NOT NULL,
+    modifications TEXT,
+    builtin INTEGER NOT NULL DEFAULT 0,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_project (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'guest',
+    title TEXT NOT NULL,
+    runtime TEXT NOT NULL CHECK (runtime IN ('canvas2d','three3d','external-unity','external-unreal')),
+    orientation TEXT NOT NULL DEFAULT 'landscape' CHECK (orientation IN ('landscape','portrait')),
+    entry TEXT NOT NULL DEFAULT 'index.html',
+    status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','building','verified','published','failed')),
+    template_id TEXT REFERENCES game_template(id) ON DELETE SET NULL,
+    provenance_json TEXT,
+    current_revision INTEGER NOT NULL DEFAULT 0 CHECK (current_revision >= 0),
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_game_project_user ON game_project(user_id, updated_at DESC);
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_project_revision (
+    project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    parent_revision INTEGER,
+    summary TEXT NOT NULL DEFAULT '',
+    files_hash TEXT NOT NULL,
+    request_id TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (project_id, revision)
+  );
+`);
+// 外部引擎工程（Task 9.1）：Unity/Unreal 工程的受控目录路径（阶段 9）
+try { db.exec("ALTER TABLE game_project ADD COLUMN external_path TEXT"); } catch {}
+
+// 同一请求 ID 重试不得产生重复版本（plan.md Task 1.3）：部分唯一索引只约束非 NULL request_id。
+try {
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_game_revision_request ON game_project_revision(project_id, request_id) WHERE request_id IS NOT NULL');
+} catch {}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_evidence (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL CHECK (revision >= 0),
+    kind TEXT NOT NULL CHECK (kind IN ('validate','simulate','playtest','visual','performance','cover','trailer')),
+    status TEXT NOT NULL CHECK (status IN ('queued','running','passed','failed','cancelled')),
+    input_hash TEXT NOT NULL DEFAULT '',
+    artifacts_json TEXT NOT NULL DEFAULT '[]',
+    diagnostics_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_game_evidence_project
+    ON game_evidence(project_id, revision, kind, created_at DESC);
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_asset (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
+    path TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'other' CHECK (kind IN ('image','audio','font','model','video','other')),
+    size INTEGER NOT NULL DEFAULT 0,
+    source TEXT,
+    license TEXT,
+    author TEXT,
+    modifications TEXT,
+    created_at INTEGER NOT NULL,
+    UNIQUE (project_id, path)
+  );
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_build (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued','running','passed','failed','cancelled')),
+    artifacts_json TEXT NOT NULL DEFAULT '[]',
+    manifest_hash TEXT NOT NULL DEFAULT '',
+    error TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_game_build_project ON game_build(project_id, created_at DESC);
+`);
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_publication (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
+    revision INTEGER NOT NULL,
+    build_id TEXT NOT NULL REFERENCES game_build(id) ON DELETE CASCADE,
+    target TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('queued','running','published','failed','rolled-back')),
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_game_publication_project ON game_publication(project_id, created_at DESC);
+`);
 
 // 内置场景种子 upsert（与 seedAgents 同语义）：
 //   - 内置行 id 固定为 scene_<key>，已存在 → 按代码收敛覆盖（force_sync，含用户改过的内容也回代码默认）；

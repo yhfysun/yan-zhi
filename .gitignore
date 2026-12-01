@@ -302,3 +302,9 @@ apps/server/plugins/builtin/
 
 # 运维终端会话录制（运行时产物，含本机操作记录，不入库）
 apps/server/ops-recordings/
+
+# 游戏工作室：OpenGame 参考源码与移植缓存（仅调研，不进仓库，见 ADR-0002）
+build/game-studio/git-source/
+build/game-studio/cache/
+build/game-studio/smoke-data*
+build/game-studio/git-source/

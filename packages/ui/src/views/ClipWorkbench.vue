@@ -2582,6 +2582,7 @@
         :web-connectors="dramaWebConnectorOptions"
         @close="dramaStudioOpen = false"
         @start-production="startDramaProduction"
+        @open-production="openDramaProductionConversation"
       />
     </Teleport>
 
@@ -2648,7 +2649,7 @@ import { formatRecTime, pickRecorderMime, recordingFileName, RECORDING_MAX_MS } 
 import { clampMenuPos } from '../utils/menuPosition';
 import {
   COLOR_EFFECTS, FX_EFFECTS, TEXT_ANIMATIONS, AUDIO_EFFECTS, MASK_SHAPES, MASK_KEYS, TEXT_STYLES,
-  TRANSITIONS, OVERLAY_POSITIONS, BLEND_MODES, EFFECT_LAYERS, FONT_FAMILIES, HSL_BANDS, groupEffects, effectIds, fxParamsOf, matchSfx, type TextStylePreset,
+  TRANSITIONS, OVERLAY_POSITIONS, BLEND_MODES, EFFECT_LAYERS, FONT_FAMILIES, HSL_BANDS, groupEffects, effectIds, fxParamsOf, matchSfx, type DramaProject, type TextStylePreset,
   packMainTrackRange, unpackCompound, type WebConnectorSelection,
 } from '@yan-zhi/shared';
 
@@ -5550,6 +5551,11 @@ function togglePlay() {
 }
 
 type DramaProductionPayload = {
+  projectId: string;
+  episodeId: string;
+  handoffId: string;
+  retryShotId?: string;
+  targetShotId?: string;
   title: string;
   episodeTitle: string;
   tier: string;
@@ -5636,6 +5642,11 @@ function buildDramaAgentPrompt(payload: DramaProductionPayload, model: any): str
   const budget = Math.max(0.1, Number(payload.estimatedCost) || 0.1);
   return `【短剧制片台真实生产任务】
 作品：${payload.title}
+作品项目 id：${payload.projectId}
+剧集 id：${payload.episodeId}
+派发记录 id：${payload.handoffId}
+${payload.retryShotId ? `单镜重试：${payload.retryShotId}（只重做这一镜，禁止重做其他已完成镜头）` : ''}
+${payload.targetShotId ? `单镜视频生成：${payload.targetShotId}（只生产这一镜；优先把镜头 renderReferences 里的 still 作为 api_video_generate.firstFrame）` : ''}
 本集：${payload.episodeTitle}
 制作档位：${payload.tier}
 本次生产费用上限：约 ¥${budget.toFixed(2)}（超过前必须先停下说明原因，未经确认不得继续批量调用）
@@ -5644,7 +5655,7 @@ function buildDramaAgentPrompt(payload: DramaProductionPayload, model: any): str
 请作为 AI 短剧导演直接执行，不要重写一套脱离生产包的分镜。除模型/ffmpeg 缺失、付费下载、登录验证码或预算超限外，普通创作选择按生产包默认值自动完成，不要逐镜停下来询问。
 
 执行要求：
-1. 先读取并审计生产包，优先修正阻塞项，再开始真实生成。
+1. 先调用 drama_project { op: "get", projectId: "${payload.projectId}" } 读取同一份作品，再读取并审计生产包，优先修正阻塞项，再开始真实生成。
 2. 每类媒体模型只调用一次 list_models 做能力盘点，然后自动路由，不为每个镜头重复查询。
 3. 模型选择同时权衡速度、成本、稳定性：草稿静态帧走快速图片模型；人物近景和提案封面走更稳的图片模型；只有真实动作镜头才走视频模型；TTS 按角色固定音色。
    质量是硬约束：预算不足时只缩小试片集数或批量范围，不得降低关键镜头、人物近景、开场结尾和最终 1080p 分辨率。
@@ -5653,10 +5664,14 @@ function buildDramaAgentPrompt(payload: DramaProductionPayload, model: any): str
 6. 不允许用“2 倍速生成整段再慢放”来伪造 3 分钟内容。目标时长必须由多个 3~8 秒镜头、切镜、静态图运镜和必要的局部慢动作组成。
 7. 清晰度优先原生 1080p。后期按生产包顺序做轻量 hqdn3d、Lanczos、unsharp、按需 minterpolate 和极轻颗粒；不要声称能恢复不存在的五官或文字。
 8. 先快速生成一个静态代表镜头和一个真实动作镜头做内部试片。没有明显失败就继续本集，不要等第二次确认；发现失败只重试失败镜头。
-9. 配音、字幕、拼接、混音和最终导出尽量使用现有工具完成。所有产物写入当前会话目录并汇报绝对路径、模型来源、调用次数、失败项和总耗时。
-10. 不得伪造生成成功、文件路径或模型输出。缺能力时给出具体模型能力、配置位置和重试方式。
+9. 每完成一镜，立即调用 drama_project { op: "record_output", projectId: "${payload.projectId}", shotId, output } 回写真实文件、模型和备注。成片完成后用 episodeId 记录 kind="final"，系统会自动把当前剪辑会话写回该集 clipProjectId。
+10. 配音、字幕、拼接、混音和最终导出尽量使用现有工具完成。所有产物写入当前会话目录并汇报绝对路径、模型来源、调用次数、失败项和总耗时。
+11. 不得伪造生成成功、文件路径或模型输出。缺能力时给出具体模型能力、配置位置和重试方式。
 
-以下是已锁定的整集生产包：
+${payload.retryShotId ? `12. 本次是逐镜重试任务。先读取作品已有产物，确认 ${payload.retryShotId} 是目标镜头；只替换该镜的失败版本，其他镜头和已通过版本不得重做。` : ''}
+${payload.targetShotId ? `13. 本次是 3D 演播台触发的单镜视频任务。只处理 ${payload.targetShotId}，读取其 shot.renderReferences；若存在 still，调用 api_video_generate 时传入 firstFrame 绝对路径。如果平台不支持首帧，明确记录降级原因并改用文生视频。不要生产其他镜头。` : ''}
+
+以下是已锁定的${payload.targetShotId ? '单镜视频' : '整集'}生产包：
 
 ${payload.productionPack}`;
 }
@@ -5667,6 +5682,7 @@ function buildDramaWebPrompt(payload: DramaProductionPayload, connector: WebConn
 作品：${payload.title}
 本集：${payload.episodeTitle}
 档位：${payload.tier}
+${payload.retryShotId ? `单镜重试：${payload.retryShotId}` : ''}
 
 这是应用发出的一次请求。请直接返回可落地结果，不要声称调用了当前网页不存在的工具，也不要编造图片或视频文件路径。
 
@@ -5703,14 +5719,17 @@ async function startDramaProduction(payload: DramaProductionPayload): Promise<vo
     const webConnector = isWeb ? resolveDramaWebConnector(payload) : null;
     const model = isWeb ? null : pickDramaChatModel(payload.tier);
     if (isWeb && !webConnector) {
+      await patchDramaProductionHandoff(payload, { status: 'failed', error: '没有可用的网页连接器' });
       note('没有可用的网页连接器。请先到“模型平台”添加豆包等网页 AI 连接器');
       return;
     }
     if (isWeb && webConnector?.modelType !== 'llm' && webConnector?.modelType !== 'image') {
+      await patchDramaProductionHandoff(payload, { status: 'failed', error: '网页模型类型不支持短剧生产' });
       note('当前网页模型不是文本或图片模型，无法执行短剧生产；请选择豆包文本模型或图片模型');
       return;
     }
     if (!isWeb && !model) {
+      await patchDramaProductionHandoff(payload, { status: 'failed', error: '没有可用的对话模型' });
       note('没有可用的对话模型，无法启动 AI 短剧导演');
       return;
     }
@@ -5723,11 +5742,45 @@ async function startDramaProduction(payload: DramaProductionPayload): Promise<vo
       source: 'drama-studio',
       sourceMeta: {
         scope: 'drama-production',
+        dramaProjectId: payload.projectId,
+        dramaEpisodeId: payload.episodeId,
+        ...(payload.retryShotId ? { dramaShotId: payload.retryShotId } : {}),
+        dramaHandoffId: payload.handoffId,
       },
     });
     await chat.selectConv(convId);
     if (isWeb) chat.setWebConnectorSelection(webConnector);
     else chat.selectedModelId.value = model.id;
+    const modelLabel = isWeb
+      ? `${webConnector!.connectorName} / ${webConnector!.modelName}`
+      : (model.alias || model.modelId || model.id);
+    const queued = await api.post<{ job?: { jobId: string } }>(
+      '/background-jobs/drama-production',
+      {
+        projectId: payload.projectId,
+        conversationId: convId,
+        episodeId: payload.episodeId,
+        handoffId: payload.handoffId,
+        title,
+        budgetCny: payload.estimatedCost,
+        modelLabel,
+        channel: payload.channel,
+        tier: payload.tier,
+        ...(payload.retryShotId ? { retryShotId: payload.retryShotId } : {}),
+        ...(payload.targetShotId ? { targetShotId: payload.targetShotId } : {}),
+      },
+    );
+    if ('error' in queued || !queued.data?.job?.jobId) {
+      const error = ('error' in queued && queued.error) || '制片队列创建失败';
+      await patchDramaProductionHandoff(payload, { status: 'failed', error }).catch(() => {});
+      throw new Error(error);
+    }
+    await patchDramaProductionHandoff(payload, {
+      status: 'dispatched',
+      conversationId: convId,
+      modelLabel,
+      jobId: queued.data.job.jobId,
+    });
     await nextTick();
     chat.input.value = isWeb
       ? (webConnector!.modelType === 'image'
@@ -5740,15 +5793,51 @@ async function startDramaProduction(payload: DramaProductionPayload): Promise<vo
     note(isWeb
       ? `已提交网页模型：${webConnector!.connectorName} / ${webConnector!.modelName}`
       : `已启动真实制片：${model.alias || model.modelId}`);
-    void running.catch((error) => {
+    void running.catch(async (error) => {
+      await patchDramaProductionHandoff(payload, {
+        status: 'failed',
+        error: error instanceof Error ? error.message : String(error),
+      }).catch(() => {});
       note(`制片任务启动后失败：${error instanceof Error ? error.message : String(error)}`);
     });
     await router.push({ name: 'chat-detail', params: { convId } });
   } catch (error) {
+    await patchDramaProductionHandoff(payload, {
+      status: 'failed',
+      error: error instanceof Error ? error.message : String(error),
+    }).catch(() => {});
     note(`启动真实制片失败：${error instanceof Error ? error.message : String(error)}`);
   } finally {
     dramaDispatchStarting.value = false;
   }
+}
+
+async function patchDramaProductionHandoff(
+  payload: DramaProductionPayload,
+  patch: Partial<NonNullable<DramaProject['productionHandoff']>>,
+): Promise<void> {
+  if (!payload.projectId || !payload.handoffId) return;
+  const r = await api.get<{ project: DramaProject }>(
+    `/plugin/clip-mode/drama-projects/${encodeURIComponent(payload.projectId)}`,
+  );
+  if ('error' in r || !r.data.project) return;
+  const project = r.data.project;
+  const current = project.productionHandoff;
+  if (!current || current.id !== payload.handoffId) return;
+  project.productionHandoff = {
+    ...current,
+    ...patch,
+    id: payload.handoffId,
+    episodeId: payload.episodeId,
+    updatedAt: Date.now(),
+  };
+  await api.put(`/plugin/clip-mode/drama-projects/${encodeURIComponent(payload.projectId)}`, { project });
+}
+
+async function openDramaProductionConversation(conversationId: string): Promise<void> {
+  if (!conversationId) return;
+  dramaStudioOpen.value = false;
+  await router.push({ name: 'chat-detail', params: { convId: conversationId } });
 }
 
 // ===== 项目管理（剪映式草稿箱）=====

@@ -35,6 +35,7 @@ files:
   - browser-target.cjs
   - tab-keepalive.cjs
   - pet-dock.cjs
+  - game-studio-window.cjs
   - popup-dismiss.cjs
   - clipboard-store.cjs
   - browser-extensions.cjs

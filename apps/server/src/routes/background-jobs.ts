@@ -15,7 +15,16 @@ import {
   type BackgroundJobStatus,
   type BackgroundJobWakePolicy,
 } from '../services/background-jobs.js';
-import { ensureNativeBackgroundJobMonitor } from '../services/background-job-runtime.js';
+import {
+  ensureDramaProductionMonitor,
+  ensureNativeBackgroundJobMonitor,
+} from '../services/background-job-runtime.js';
+import {
+  createDramaProductionJob,
+  listDramaProductionJobs,
+  refreshDramaProductionJob,
+} from '../services/drama-production-jobs.js';
+import { getDramaProject } from '../services/drama-store.js';
 
 const router = Router();
 
@@ -47,7 +56,7 @@ function internalOnly(req: Request, res: Response, next: NextFunction): void {
 }
 
 function asKind(raw: unknown): BackgroundJobKind {
-  return raw === 'python_process' || raw === 'command_process' || raw === 'package_build'
+  return raw === 'python_process' || raw === 'command_process' || raw === 'package_build' || raw === 'drama_production'
     ? raw
     : 'browser_download';
 }
@@ -266,6 +275,56 @@ router.get('/', (req: Request, res: Response) => {
     limit: Number(req.query.limit) || 50,
   });
   res.json({ data: jobs.map(publicJob) });
+});
+
+router.get('/drama-production', (req: Request, res: Response) => {
+  try {
+    const jobs = listDramaProductionJobs(
+      req.user!.userId,
+      typeof req.query.projectId === 'string' ? req.query.projectId : undefined,
+    ).map(publicJob);
+    res.json({ jobs });
+  } catch (error: any) {
+    res.status(500).json({ error: String(error?.message || error) });
+  }
+});
+
+router.post('/drama-production', (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    const projectId = String(req.body?.projectId || '').trim();
+    const conversationId = String(req.body?.conversationId || '').trim();
+    const episodeId = String(req.body?.episodeId || '').trim();
+    const handoffId = String(req.body?.handoffId || '').trim();
+    if (!projectId || !conversationId || !episodeId || !handoffId) {
+      return res.status(400).json({ error: 'projectId / conversationId / episodeId / handoffId 必填' });
+    }
+    const project = getDramaProject(userId, projectId);
+    if (!project) return res.status(404).json({ error: '剧集项目不存在' });
+    if (!project.episodes.some((episode) => episode.id === episodeId)) {
+      return res.status(404).json({ error: '剧集不存在' });
+    }
+    const job = createDramaProductionJob({
+      userId,
+      projectId,
+      episodeId,
+      handoffId,
+      conversationId,
+      title: String(req.body?.title || `${project.title} · 第 ${episodeId} 集`),
+      budgetCny: Number(req.body?.budgetCny) || 0,
+      ...(req.body?.modelLabel ? { modelLabel: String(req.body.modelLabel) } : {}),
+      ...(req.body?.retryShotId ? { retryShotId: String(req.body.retryShotId) } : {}),
+      ...(req.body?.targetShotId ? { targetShotId: String(req.body.targetShotId) } : {}),
+      ...(req.body?.channel === 'web' ? { channel: 'web' as const } : { channel: 'agent' as const }),
+      ...(req.body?.tier === 'fast' || req.body?.tier === 'balanced' || req.body?.tier === 'quality'
+        ? { tier: req.body.tier as 'fast' | 'balanced' | 'quality' }
+        : {}),
+    });
+    ensureDramaProductionMonitor(job);
+    return res.json({ ok: true, job: publicJob(refreshDramaProductionJob(job) || job) });
+  } catch (error: any) {
+    return res.status(400).json({ error: String(error?.message || error) });
+  }
 });
 
 router.get('/:id', (req: Request, res: Response) => {

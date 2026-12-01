@@ -46,6 +46,7 @@ plugins/<builtin|installed>/<id>/
 桥面当前 38 个导出，类别：db（受 ownedTables 约束）、createLogger、crypto、pushPluginAudit、
 路径工具（PLUGINS_DIR / resolveBuiltinAssetsDir / resolveArtifactDirFor / ensureArtifactDirFor）、
 path-guard 整面、exec-cmd（runCmd / lookupOnPath）、git、applyBuiltinSeed（运行时补种）、
+MCP 连接管理（ensureConnected / disconnectServer / isConnected，game-studio 使用）、
 authMiddleware / hardDeleteRow 等。**扩面三同步**：`host-bridge.ts` + `design.md §6` +
 `apps/server/test/host-bridge.test.ts` 快照。
 

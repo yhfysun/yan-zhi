@@ -8,6 +8,66 @@
       <div :class="{ danger: summary.failed > 0 }"><span>失败</span><strong>{{ summary.failed }}</strong></div>
     </div>
 
+    <section v-if="handoff" class="des-handoff" aria-label="最近一次 AI 导演任务">
+      <span class="des-handoff-icon"><Clapperboard :size="16" /></span>
+      <div class="des-handoff-copy">
+        <span>最近一次导演任务</span>
+        <strong>
+          {{ handoff.episodeTitle }} · {{ tierLabel(handoff.tier) }}
+          · 预算 ¥{{ handoff.estimatedCost.toFixed(2) }}
+          <template v-if="jobCost > 0"> · 已用 ¥{{ jobCost.toFixed(2) }}</template>
+        </strong>
+        <small>
+          {{ handoffStatusLabel }}
+          <template v-if="handoff.modelLabel"> · {{ handoff.modelLabel }}</template>
+          · {{ formatTime(handoff.updatedAt) }}
+        </small>
+      </div>
+      <div v-if="productionJob" class="des-handoff-progress" aria-label="制片任务进度">
+        <span><i :style="{ width: `${jobProgress}%` }"></i></span>
+        <small>{{ jobStatsLabel }}</small>
+      </div>
+      <div class="des-handoff-actions">
+        <button
+          v-if="productionJob?.controlCapabilities?.pause && !productionJobTerminal"
+          type="button"
+          class="des-handoff-control"
+          @click="emit('control-production', 'pause')"
+        >
+          <Pause :size="12" />暂停
+        </button>
+        <button
+          v-if="productionJob?.controlCapabilities?.resume && !productionJobTerminal"
+          type="button"
+          class="des-handoff-control"
+          @click="emit('control-production', 'resume')"
+        >
+          <Play :size="12" />继续
+        </button>
+        <button
+          v-if="productionJob?.controlCapabilities?.cancel && !productionJobTerminal"
+          type="button"
+          class="des-handoff-control is-danger"
+          @click="emit('control-production', 'cancel')"
+        >
+          <Square :size="12" />终止
+        </button>
+        <button
+          v-if="handoff.conversationId"
+          type="button"
+          class="des-handoff-open"
+          @click="emit('open-production', handoff.conversationId)"
+        >
+          打开导演会话
+          <ArrowUpRight :size="13" />
+        </button>
+        <span v-else class="des-handoff-muted">{{ handoff.status === 'dispatching' ? '正在建立会话' : '未关联会话' }}</span>
+      </div>
+      <p v-if="productionJob?.error || handoff.error" class="des-handoff-error">
+        {{ productionJob?.error || handoff.error }}
+      </p>
+    </section>
+
     <div class="des-layout">
       <main class="des-episodes">
         <button
@@ -33,6 +93,7 @@
           <div class="des-stats">
             <span>{{ episode.shots.length }} 镜</span>
             <span>{{ approvedCount(episode) }} 镜通过</span>
+            <span v-if="episode.clipProjectId" class="is-linked">已关联剪辑工程</span>
             <span>{{ episode.hook || '未填写结尾钩子' }}</span>
           </div>
         </button>
@@ -87,7 +148,7 @@
 
         <div class="des-gate">
           <strong>制作闸门</strong>
-          <p>只有已锁定提案且存在代表镜头时，才允许进入真实批量生产。当前按钮只演示状态流转。</p>
+          <p>“流程预演”只推进本地状态；“交给 AI 导演”会创建可暂停、继续、终止并可恢复跟踪的持久制片任务。</p>
         </div>
       </aside>
     </div>
@@ -96,6 +157,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
+import { ArrowUpRight, Clapperboard, Pause, Play, Square } from 'lucide-vue-next';
 import {
   DRAMA_EPISODE_STATUS_LABEL,
   DRAMA_SHOT_STATUS_LABEL,
@@ -103,9 +165,28 @@ import {
   findDramaEpisode,
   type DramaEpisode,
   type DramaProject,
+  type DramaProposalTier,
 } from '@yan-zhi/shared';
 
-const props = defineProps<{ project: DramaProject }>();
+export interface DramaProductionJobView {
+  jobId: string;
+  status: string;
+  progress?: number | null;
+  error?: string | null;
+  result?: {
+    costCny?: number;
+    completedShots?: number;
+    totalShots?: number;
+    outputCount?: number;
+    finalFile?: string;
+  } | null;
+  controlCapabilities?: { pause?: boolean; resume?: boolean; cancel?: boolean } | null;
+}
+
+const props = defineProps<{
+  project: DramaProject;
+  productionJob?: DramaProductionJobView | null;
+}>();
 
 const emit = defineEmits<{
   (event: 'select-episode', episodeId: string): void;
@@ -114,9 +195,56 @@ const emit = defineEmits<{
   (event: 'approve-shot', shotId: string): void;
   (event: 'retry-shot', shotId: string): void;
   (event: 'open-shot', payload: { episodeId: string; shotId: string }): void;
+  (event: 'open-production', conversationId: string): void;
+  (event: 'control-production', operation: 'pause' | 'resume' | 'cancel'): void;
 }>();
 
 const selectedEpisode = computed(() => findDramaEpisode(props.project, props.project.selectedEpisodeId));
+const handoff = computed(() => {
+  const current = props.project.productionHandoff;
+  if (!current) return null;
+  const episode = findDramaEpisode(props.project, current.episodeId);
+  return {
+    ...current,
+    episodeTitle: episode ? `第 ${episode.no} 集 · ${episode.title}` : '未命名剧集',
+  };
+});
+const handoffStatusLabel = computed(() => {
+  const jobStatus = props.productionJob?.status;
+  if (jobStatus === 'queued') return '排队中';
+  if (jobStatus === 'starting') return '启动中';
+  if (jobStatus === 'running') return '导演正在生产';
+  if (jobStatus === 'paused') return '已暂停';
+  if (jobStatus === 'completed') return '成片已完成';
+  if (jobStatus === 'cancelled') return '已终止';
+  if (jobStatus === 'failed' || jobStatus === 'stalled') return '任务失败';
+  const status = handoff.value?.status;
+  if (status === 'dispatching') return '建立任务中';
+  if (status === 'dispatched') return '已派发';
+  if (status === 'producing') return '正在回写产物';
+  if (status === 'paused') return '已暂停';
+  if (status === 'completed') return '成片已回写';
+  if (status === 'cancelled') return '已终止';
+  if (status === 'failed') return '派发失败';
+  return '未知状态';
+});
+const jobCost = computed(() => Math.max(0, Number(props.productionJob?.result?.costCny || handoff.value?.costCny) || 0));
+const jobProgress = computed(() => {
+  const raw = Number(props.productionJob?.progress);
+  if (Number.isFinite(raw)) return Math.max(0, Math.min(100, raw));
+  const completed = Number(props.productionJob?.result?.completedShots || handoff.value?.completedShots) || 0;
+  const total = Number(props.productionJob?.result?.totalShots || handoff.value?.totalShots) || 0;
+  return total > 0 ? Math.max(0, Math.min(100, (completed / total) * 100)) : 0;
+});
+const jobStatsLabel = computed(() => {
+  const completed = props.productionJob
+    ? Number(props.productionJob.result?.completedShots) || 0
+    : Number(handoff.value?.completedShots) || 0;
+  const total = Number(props.productionJob?.result?.totalShots || handoff.value?.totalShots) || 0;
+  const outputs = Number(props.productionJob?.result?.outputCount) || 0;
+  return `${completed}/${total} 镜 · ${outputs} 个产物 · ${Math.round(jobProgress.value)}%`;
+});
+const productionJobTerminal = computed(() => ['completed', 'failed', 'cancelled', 'stalled'].includes(String(props.productionJob?.status || '')));
 const summary = computed(() => {
   const shots = props.project.episodes.flatMap((episode) => episode.shots);
   return {
@@ -130,6 +258,17 @@ const summary = computed(() => {
 
 function approvedCount(episode: DramaEpisode): number {
   return episode.shots.filter((shot) => shot.status === 'approved').length;
+}
+
+function tierLabel(tier: DramaProposalTier): string {
+  return tier === 'fast' ? '快速' : tier === 'quality' ? '精品' : '均衡';
+}
+
+function formatTime(ts: number): string {
+  if (!ts) return '';
+  const date = new Date(ts);
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 </script>
 
@@ -178,6 +317,148 @@ function approvedCount(episode: DramaEpisode): number {
 
 .des-summary .danger strong {
   color: var(--el-color-danger);
+}
+
+.des-handoff {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) minmax(180px, 320px) auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 9px 11px;
+  border: 1px solid color-mix(in srgb, var(--el-color-primary) 28%, var(--el-border-color-lighter));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--el-color-primary) 4%, var(--el-bg-color));
+}
+
+.des-handoff-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
+  color: var(--el-color-primary);
+}
+
+.des-handoff-copy {
+  min-width: 0;
+}
+
+.des-handoff-copy span,
+.des-handoff-copy strong,
+.des-handoff-copy small {
+  display: block;
+}
+
+.des-handoff-copy span {
+  color: var(--el-color-primary);
+  font-size: 8px;
+  font-weight: 700;
+}
+
+.des-handoff-copy strong {
+  margin-top: 1px;
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.des-handoff-copy small {
+  margin-top: 2px;
+  color: var(--el-text-color-secondary);
+  font-size: 9px;
+}
+
+.des-handoff-open {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-regular);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.des-handoff-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.des-handoff-control {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--el-bg-color);
+  color: var(--el-text-color-regular);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.des-handoff-control:hover {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
+
+.des-handoff-control.is-danger:hover {
+  border-color: var(--el-color-danger);
+  color: var(--el-color-danger);
+}
+
+.des-handoff-progress {
+  min-width: 0;
+}
+
+.des-handoff-progress > span {
+  display: block;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--el-fill-color-dark);
+}
+
+.des-handoff-progress i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--el-color-primary);
+  transition: width 0.25s ease;
+}
+
+.des-handoff-progress small {
+  display: block;
+  margin-top: 4px;
+  color: var(--el-text-color-secondary);
+  font-size: 8px;
+}
+
+.des-handoff-error {
+  grid-column: 2 / -1;
+  margin: -3px 0 0;
+  color: var(--el-color-danger);
+  font-size: 9px;
+  line-height: 1.45;
+}
+
+.des-handoff-open:hover {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
+
+.des-handoff-muted {
+  color: var(--el-text-color-placeholder);
+  font-size: 9px;
 }
 
 .des-layout {
@@ -291,6 +572,10 @@ function approvedCount(episode: DramaEpisode): number {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.des-stats span.is-linked {
+  color: var(--el-color-success);
 }
 
 .des-production {
@@ -468,6 +753,14 @@ function approvedCount(episode: DramaEpisode): number {
   .des-layout {
     grid-template-columns: 1fr;
   }
+
+  .des-handoff {
+    grid-template-columns: 30px minmax(0, 1fr) auto;
+  }
+
+  .des-handoff-progress {
+    grid-column: 2 / -1;
+  }
 }
 
 @media (max-width: 640px) {
@@ -491,6 +784,26 @@ function approvedCount(episode: DramaEpisode): number {
 
   .des-production-head {
     flex-direction: column;
+  }
+
+  .des-handoff {
+    grid-template-columns: 30px minmax(0, 1fr);
+  }
+
+  .des-handoff-actions,
+  .des-handoff-progress,
+  .des-handoff-muted {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+  }
+
+  .des-handoff-actions {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
+
+  .des-handoff-open {
+    justify-content: center;
   }
 
   .des-shot-row {

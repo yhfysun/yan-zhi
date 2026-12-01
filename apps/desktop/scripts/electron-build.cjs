@@ -249,6 +249,9 @@ if (!PYTHON_STAGE_MANAGED_BY_PARENT) {
   });
 }
 
+// 游戏工作室运行时已停止随包（自研改造，见 tasks/game-studio-self-developed/plan.md），
+// 原第三方 OpenGame runtime 的 stage/restore 逻辑随之移除。
+
 /** 暂存状态：prune 成功后置 true，退出前必须 restore（崩溃/中断也走 process.on('exit')）。 */
 let pluginsStaged = false;
 function restorePlugins() {

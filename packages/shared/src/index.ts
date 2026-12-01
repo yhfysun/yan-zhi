@@ -41,3 +41,6 @@ export * from './news/types';
 
 // 短剧制片：作品、剧集、资产、导演站位、提案和分镜提示词拼装。
 export * from './drama/index';
+
+// 游戏工作室：工程清单、版本、证据链、素材许可与模板登记（plan.md §3.3 契约）。
+export * from './game/index';
