@@ -307,3 +307,4 @@ apps/server/ops-recordings/
 build/game-studio/git-source/
 build/game-studio/cache/
 build/game-studio/smoke-data*
+build/game-studio/cache/
