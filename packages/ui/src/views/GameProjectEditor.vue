@@ -209,13 +209,18 @@ function apiError(result: unknown): string {
 }
 
 async function loadFiles(): Promise<void> {
-  const result = await api.get<{ project: { currentRevision: number }; files: WorkspaceFileInfo[]; recentEvidence: GameEvidenceSummary[] }>(
+  const result = await api.get<{ project: { currentRevision: number; entry?: string }; files: WorkspaceFileInfo[]; recentEvidence: GameEvidenceSummary[] }>(
     `/plugin/game-studio/projects/${props.project.id}`,
   );
   if ('data' in result && result.data) {
     files.value = result.data.files || [];
     revision.value = result.data.project?.currentRevision ?? revision.value;
     evidenceList.value = result.data.recentEvidence || [];
+    // 首屏自动打开入口文件（默认 index.html），避免中栏大空白占位
+    if (!activePath.value) {
+      const entry = result.data.project?.entry || 'index.html';
+      if (files.value.some((f) => f.path === entry)) await openFile(entry);
+    }
   } else {
     ElMessage.error(apiError(result) || '读取工程文件失败');
   }
@@ -368,8 +373,9 @@ async function runQa(kind: string): Promise<void> {
       evidenceList.value = [result.data, ...evidenceList.value];
       if (result.data.status === 'passed') ElMessage.success(`${evidenceKindLabel(kind)}通过`);
       else {
+        // 失败时 toast 带上首个诊断的 code + 原因；完整诊断列表在下方证据面板可查
         const first = result.data.diagnostics?.[0];
-        ElMessage.warning(`${evidenceKindLabel(kind)}未通过${first ? '：' + first.message.slice(0, 120) : ''}`);
+        ElMessage.warning(`${evidenceKindLabel(kind)}未通过${first ? ` [${first.code}] ${first.message.slice(0, 120)}` : ''}`);
       }
     } else {
       ElMessage.error(apiError(result) || `${evidenceKindLabel(kind)}执行失败`);
@@ -441,7 +447,11 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   /* 不透明兜底：即使 CSS 变量缺失也绝不透出底层页面 */
-  background: var(--el-bg-color, #f7f8fa);
+  background: var(--el-fill-color-blank, #f7f8fa);
+  /* 与 DramaProductionStudio 同款不透明配方：壁纸/皮肤主题下 --el-bg-color 是半透明
+     玻璃色，直接用它会把壁纸透进来；--el-bg-color-overlay（→ --skin-dropdown-bg）
+     在皮肤下是不透明表面色，始终实心。 */
+  background: color-mix(in srgb, var(--el-bg-color-overlay, #f7f8fa) 96%, var(--el-color-primary, #64748b) 4%);
   isolation: isolate;
   /* Teleport 到 body 后显式可见：即使 body 隔离 class 误留也保证浮层本身显示 */
   visibility: visible;

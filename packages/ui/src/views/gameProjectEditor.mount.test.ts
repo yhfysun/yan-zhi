@@ -41,6 +41,7 @@ beforeEach(() => {
       const rel = path.split('/files/')[1];
       if (rel === 'src/main.js') return { data: { path: rel, content: 'console.log(1);' } };
       if (rel === 'game.json') return { data: { path: rel, content: '{"title":"x"}' } };
+      if (rel === 'index.html') return { data: { path: rel, content: '<!doctype html><html><body>demo</body></html>' } };
     }
     return {
       data: {
@@ -103,7 +104,7 @@ async function clickFile(el: HTMLElement, name: string): Promise<void> {
 }
 
 describe('GameProjectEditor 挂载', () => {
-  it('加载文件树并按目录分组；二进制文件标记但不进编辑器', async () => {
+  it('加载文件树并按目录分组；进入编辑器自动打开入口文件 index.html', async () => {
     const el = await mountEditor();
     expect(el.textContent).toContain('测试游戏');
     expect(el.textContent).toContain('工程根目录');
@@ -111,7 +112,27 @@ describe('GameProjectEditor 挂载', () => {
     expect(el.textContent).toContain('main.js');
     expect(el.textContent).toContain('logo.png');
     expect(el.textContent).toContain('rev 3');
-    // 未选文件时显示占位
+    // 首屏自动打开入口文件（不再显示"选择左侧文件开始编辑"大空白占位）
+    expect(mockedApi.get).toHaveBeenCalledWith(`/plugin/game-studio/projects/${PROJECT.id}/files/index.html`);
+    expect(el.querySelector('.code-editor')).toBeTruthy();
+  });
+
+  it('入口文件不在文件树时仍显示占位', async () => {
+    mockedApi.get.mockImplementation(async (path: string) => {
+      if (path.includes('/files/')) {
+        const rel = path.split('/files/')[1];
+        if (rel === 'src/main.js') return { data: { path: rel, content: 'console.log(1);' } };
+      }
+      // project.entry 指向 main.js 且文件树里不存在 index.html
+      return {
+        data: {
+          project: { currentRevision: 3, entry: 'index.html' },
+          files: [FILES[0], FILES[2], FILES[3]],
+          recentEvidence: [],
+        },
+      };
+    });
+    const el = await mountEditor();
     expect(el.textContent).toContain('选择左侧文件开始编辑');
   });
 

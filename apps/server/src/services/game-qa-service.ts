@@ -39,11 +39,35 @@ export interface PlaytestLauncher {
   }>;
 }
 
+type PlaytestBrowser = Awaited<ReturnType<PlaytestLauncher['launch']>>;
+
+/**
+ * 无头浏览器启动（与 services/web-session-chat.ts 的系统浏览器回退策略一致）：
+ * 优先 Playwright 自带 Chromium；用户机器常未执行 `playwright install chromium`，
+ * 此时回退系统 Chrome / Edge channel。全部失败抛 BROWSER_MISSING（含安装指引），
+ * 截图 / 预览 / 仿真 / 预告片录制共用。
+ */
+async function launchChromium(): Promise<import('playwright').Browser> {
+  const { chromium } = await import('playwright');
+  try {
+    return await chromium.launch({ headless: true });
+  } catch { /* Playwright Chromium 未安装 → 尝试系统浏览器 */ }
+  for (const channel of ['chrome', 'msedge'] as const) {
+    try {
+      return await chromium.launch({ headless: true, channel });
+    } catch { /* 换下一个 channel */ }
+  }
+  throw new GameStoreError(
+    'BROWSER_MISSING',
+    '无头浏览器不可用：请安装系统 Chrome/Edge，或在 apps/server 执行 `pnpm exec playwright install chromium`',
+    { retryable: true },
+  );
+}
+
 /** 真实 Playwright 启动器（懒加载，仅在运行时使用） */
 export const realPlaywrightLauncher: PlaytestLauncher = {
   async launch() {
-    const { chromium } = await import('playwright');
-    const browser = await chromium.launch({ headless: true });
+    const browser = await launchChromium();
     return {
       async newPage(viewport: { width: number; height: number }): Promise<PlaytestPage> {
         const context = await browser.newContext({ viewport });
@@ -136,12 +160,15 @@ async function runPlaytestLocked(input: RunPlaytestInput): Promise<GameEvidence>
     ? { width: 390, height: 844 }
     : { width: 1280, height: 720 };
 
-  const browser = await (input.launcher ?? realPlaywrightLauncher).launch();
+  // 浏览器启动也纳入 try：启动失败（如无任何可用浏览器）同样落失败证据，
+  // 而不是在 HTTP 层抛 500 导致证据列表看不到原因。
+  let browser: PlaytestBrowser | undefined;
   const diagnostics: Array<{ code: string; message: string }> = [];
   const artifacts: string[] = [];
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 
   try {
+    browser = await (input.launcher ?? realPlaywrightLauncher).launch();
     for (let i = 1; i <= clients; i++) {
       const page = await browser.newPage(viewport);
       try {
@@ -167,7 +194,7 @@ async function runPlaytestLocked(input: RunPlaytestInput): Promise<GameEvidence>
       message: `无头试玩执行失败：${(error as Error)?.message ?? String(error)}`.slice(0, 500),
     });
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 
   return insertGameEvidence({
@@ -204,10 +231,12 @@ async function runSimulationLocked(input: RunSimulationInput): Promise<GameEvide
 
   const preview = await gamePreviewServer.ensureRunning();
   const url = `${preview.origin}/p/${project.id}/?rev=${project.currentRevision}`;
-  const browser = await (input.launcher ?? realPlaywrightLauncher).launch();
   const diagnostics: Array<{ code: string; message: string }> = [];
 
+  // 启动纳入 try：无可用浏览器时同样落 SIMULATE_LAUNCH_FAILED 证据而非 HTTP 500
+  let browser: PlaytestBrowser | undefined;
   try {
+    browser = await (input.launcher ?? realPlaywrightLauncher).launch();
     const page = await browser.newPage(
       project.orientation === 'portrait' ? { width: 390, height: 844 } : { width: 1280, height: 720 },
     );
@@ -258,7 +287,7 @@ async function runSimulationLocked(input: RunSimulationInput): Promise<GameEvide
       message: `仿真执行失败：${(error as Error)?.message ?? String(error)}`.slice(0, 500),
     });
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 
   return insertGameEvidence({
@@ -293,10 +322,12 @@ async function captureCoverLocked(input: CaptureCoverInput): Promise<GameEvidenc
 
   const preview = await gamePreviewServer.ensureRunning();
   const url = `${preview.origin}/p/${project.id}/?rev=${project.currentRevision}`;
-  const browser = await (input.launcher ?? realPlaywrightLauncher).launch();
   const diagnostics: Array<{ code: string; message: string }> = [];
 
+  // 启动纳入 try：无可用浏览器时同样落 COVER_CAPTURE_FAILED 证据而非 HTTP 500
+  let browser: PlaytestBrowser | undefined;
   try {
+    browser = await (input.launcher ?? realPlaywrightLauncher).launch();
     const page = await browser.newPage({ width: 1280, height: 720 });
     try {
       await page.goto(url);
@@ -337,7 +368,7 @@ async function captureCoverLocked(input: CaptureCoverInput): Promise<GameEvidenc
       diagnostics: [{ code: 'COVER_CAPTURE_FAILED', message: `封面捕获失败：${(error as Error)?.message ?? String(error)}`.slice(0, 500) }],
     });
   } finally {
-    await browser.close();
+    await browser?.close();
   }
 }
 
@@ -407,9 +438,8 @@ async function defaultVerify(mp4Path: string): Promise<void> {
 }
 
 async function defaultRecord(projectId: string, viewport: { width: number; height: number }, url: string, seconds: number): Promise<string> {
-  const { chromium } = await import('playwright');
   const videoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-trailer-'));
-  const browser = await chromium.launch({ headless: true });
+  const browser = await launchChromium(); // 与试玩共用系统浏览器回退
   try {
     const context = await browser.newContext({ viewport, recordVideo: { dir: videoDir, size: viewport } });
     const page = await context.newPage();

@@ -14,6 +14,7 @@ describe('内置应用使用说明', () => {
       '会话与聊天',
       '模型平台、本地模型与候选池',
       '知识库与内置应用说明',
+      '游戏工作室',
       '五维记忆',
       '智能体、Skill、工具与 MCP',
       'MCP 工具调用协议',
@@ -27,7 +28,9 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    expect(APP_GUIDE_VERSION).toBe(3);
+    // v4（583159c3）：新增「游戏工作室」文档；版本号随文档内容升级
+    expect(APP_GUIDE_VERSION).toBe(4);
+    expect(allContent).toContain('游戏工作室');
     expect(allContent).toContain('桌面端提供办公、开发、运维、安全、工作流、自动化、剪辑、店铺运营、学习九个内置模式');
     expect(allContent).toContain('移动端收敛为办公、店铺、运维、安全、学习五个模式');
     expect(allContent).toContain('YAN-ZHI 商业授权协议');

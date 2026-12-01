@@ -63,6 +63,9 @@ describe('drama store production handoff', () => {
     project.characters[0].modelAsset = {
       kind: 'vrm',
       status: 'proxy',
+      // 手动选择的内置样例必须带 source：无 source 的 vrm/proxy 会被
+      // normalizeCharacterModelAsset 当作旧版自动注入数据迁移为未绑定（583159c3）
+      source: 'builtin',
       assetId: 'sakurada',
       label: '沈砚 · 备用替身',
       basis: '短黑发、左眉浅疤、深灰旧夹克',

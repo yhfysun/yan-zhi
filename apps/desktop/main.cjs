@@ -17197,7 +17197,11 @@ app.whenReady().then(async () => {
       // ★ HTML 产物预览用 iframe 加载 `/api/workspace/file-stream?path=…`（见下方 artifact CSP）——
       //   `default-src 'self'` 会把它当外部框架直接拦掉（iframe 里只有一片空白，且报 CSP 违规），
       //   所以显式放行本机 API 源。
-      `frame-src 'self' ${API_ORIGIN} http://localhost:${API_PORT};`
+      // ★ 127.0.0.1:* / localhost:* 给游戏工作室预览服务：预览跑在**动态本机端口**（preview.ts
+      //   ensureRunning 按需起独立 origin），写死 API 端口会让预览 iframe 被 frame-src 拦掉
+      //   —— 表现正是"编辑器预览区一片黑，控制台报 Framing … violates frame-src"（2026-12-01 实锤）。
+      //   只放行回环源，不引入外网框架面。
+      `frame-src 'self' ${API_ORIGIN} http://localhost:${API_PORT} http://127.0.0.1:* http://localhost:*;`
     : "default-src 'self'; " +
       `script-src 'self' yz: ${API_ORIGIN} http://localhost:${API_PORT}; ` +
       "style-src 'self' 'unsafe-inline'; " +
@@ -17205,7 +17209,7 @@ app.whenReady().then(async () => {
       "media-src 'self' blob: data: https: http:; " +
       "font-src 'self' data:; " +
       `connect-src 'self' blob: ws: wss: ${wsOrigins} ${API_ORIGIN} http://localhost:${API_PORT} https: http:;` +
-      `frame-src 'self' ${API_ORIGIN} http://localhost:${API_PORT};`;
+      `frame-src 'self' ${API_ORIGIN} http://localhost:${API_PORT} http://127.0.0.1:* http://localhost:*;`;
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     // ★ capture.html 豁免 CSP：其内联自愈脚本（模块加载失败 4s 重载）被 script-src 'self'
     //   拦截（2026-10-28 日志实锤 capture.html:22 CSP ERROR）。采集窗口是纯内部页，
@@ -17219,6 +17223,20 @@ app.whenReady().then(async () => {
     //   围栏页因此只剩静态工具栏、按钮全死、图标也不画）。插件页是随包/已安装的本地页面，
     //   与 capture.html 同一类内部页，不加载第三方内容，豁免不引入安全面。
     if (details.url.startsWith('yz://')) {
+      callback({});
+      return;
+    }
+    // ★★★ 2026-12-01：游戏工作室预览服务豁免应用 CSP 覆盖。
+    //   背景：onHeadersReceived 拦截的是 session 里**所有**响应 —— 包括编辑器 iframe 里
+    //   加载的游戏预览页（http://127.0.0.1:<动态端口>/p/<工程ID>/）。应用 CSP 没有
+    //   'unsafe-inline'，把它覆盖到预览响应上会把游戏自己的内联主脚本拦掉 ——
+    //   表现是预览菜单静止显示"Loading art…"、游戏永不启动（preview.ts 自己下发的
+    //   `script-src 'self' 'unsafe-inline'` 被 session 层覆盖，2026-12-01 实锤）。
+    //   预览页是独立 origin（sandbox iframe 无 allow-same-origin），自带严格 CSP
+    //   （禁外链/只放内联），豁免覆盖不引入安全面；URL 形态 /p/<id>/?rev= 且端口非 API
+    //   端口，误配面极小。
+    if (/^https?:\/\/(127\.0\.0\.1|localhost):\d+\/p\/[^/?]+\/?\?rev=\d+/.test(details.url)
+        && !details.url.startsWith(`${API_ORIGIN}/`) && !details.url.includes(`localhost:${API_PORT}`)) {
       callback({});
       return;
     }
