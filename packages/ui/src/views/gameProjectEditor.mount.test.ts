@@ -89,7 +89,8 @@ async function mountEditor(props: Record<string, unknown> = {}) {
   await nextTick();
   await new Promise((r) => setTimeout(r, 0));
   await nextTick();
-  return host;
+  // Teleport to="body"：编辑器浮层挂在 body 下，返回 body 作为查询根
+  return document.body;
 }
 
 async function clickFile(el: HTMLElement, name: string): Promise<void> {
@@ -165,6 +166,17 @@ describe('GameProjectEditor 挂载', () => {
     backBtn.click();
     await nextTick();
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('浮层 Teleport 到 body 且隔离底层页面', async () => {
+    const el = await mountEditor();
+    // 浮层直接挂在 body 下（脱离 .game-studio-page 的层叠上下文）
+    expect(document.querySelector('body > .gs-editor-overlay')).toBeTruthy();
+    // 沉浸隔离：body 带开关 class
+    expect(document.body.classList.contains('yz-game-editor-open')).toBe(true);
+    app?.unmount();
+    expect(document.body.classList.contains('yz-game-editor-open')).toBe(false);
+    app = null;
   });
 
   it('预览 iframe 使用沙箱（无 allow-same-origin），隔离 origin', () => {

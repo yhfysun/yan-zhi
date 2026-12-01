@@ -13,7 +13,10 @@ export type DramaSurfaceTextureKind =
   | 'tile'
   | 'plaster'
   | 'neon'
-  | 'art';
+  | 'art'
+  | 'leather'
+  | 'brick'
+  | 'leaves';
 
 /** 画布物理分辨率；绘制函数统一在 256 坐标空间内作画，再放大输出以保持清晰度。 */
 const TEXTURE_SIZE = 512;
@@ -441,6 +444,146 @@ function drawArt(
   }
 }
 
+function drawLeather(
+  context: CanvasRenderingContext2D,
+  random: () => number,
+  color: number,
+): void {
+  // 皮革：细腻底色 + 不规则荔枝纹颗粒 + 折痕高光，供行李箱/座椅/沙发面使用。
+  context.fillStyle = colorOf(color);
+  context.fillRect(0, 0, 256, 256);
+  for (let cell = 0; cell < 900; cell += 1) {
+    const x = random() * 256;
+    const y = random() * 256;
+    const radius = 1.6 + random() * 3.4;
+    context.beginPath();
+    context.ellipse(x, y, radius, radius * (0.55 + random() * 0.4), random() * Math.PI, 0, Math.PI * 2);
+    context.strokeStyle = random() > 0.5 ? 'rgb(255 240 224 / 0.05)' : 'rgb(24 12 6 / 0.09)';
+    context.lineWidth = 0.7 + random() * 0.6;
+    context.stroke();
+  }
+  // 天然皮革的褶皱：几条蜿蜒折痕，暗谷 + 亮脊。
+  for (let crease = 0; crease < 7; crease += 1) {
+    let x = random() * 256;
+    let y = random() * 256;
+    let angle = random() * Math.PI * 2;
+    for (let step = 0; step < 8; step += 1) {
+      context.strokeStyle = 'rgb(20 10 5 / 0.08)';
+      context.lineWidth = 1 + random() * 1.4;
+      context.beginPath();
+      context.moveTo(x, y);
+      angle += (random() - 0.5) * 1.1;
+      const nextX = x + Math.cos(angle) * (12 + random() * 16);
+      const nextY = y + Math.sin(angle) * (12 + random() * 16);
+      context.lineTo(nextX, nextY);
+      context.stroke();
+      context.strokeStyle = 'rgb(255 236 210 / 0.05)';
+      context.lineWidth = 0.8;
+      context.beginPath();
+      context.moveTo(x + 1.2, y + 1.2);
+      context.lineTo(nextX + 1.2, nextY + 1.2);
+      context.stroke();
+      x = nextX;
+      y = nextY;
+    }
+  }
+  addNoise(context, random, 500, 0.03, 1.4);
+}
+
+function drawBrick(
+  context: CanvasRenderingContext2D,
+  random: () => number,
+  color: number,
+): void {
+  // 砖墙：错缝砌筑 + 每块砖随机明暗 + 砂浆缝，供民居/建筑立面使用。
+  context.fillStyle = '#6E655C';
+  context.fillRect(0, 0, 256, 256);
+  const brickHeight = 20;
+  const brickWidth = 46;
+  const mortar = 3.4;
+  for (let row = 0; row < Math.ceil(256 / (brickHeight + mortar)) + 1; row += 1) {
+    const y = row * (brickHeight + mortar);
+    // 隔行错缝半块砖。
+    const offset = row % 2 === 0 ? 0 : -brickWidth / 2;
+    for (let column = -1; column < Math.ceil(256 / (brickWidth + mortar)) + 1; column += 1) {
+      const x = column * (brickWidth + mortar) + offset;
+      const shade = 0.72 + random() * 0.5;
+      const base = new THREE.Color(color);
+      base.multiplyScalar(shade);
+      // 随机偏色让砖块之间有窑变差异。
+      base.offsetHSL((random() - 0.5) * 0.02, (random() - 0.5) * 0.1, (random() - 0.5) * 0.05);
+      context.fillStyle = colorOf(base.getHex());
+      context.fillRect(x, y, brickWidth, brickHeight);
+      // 砖面颗粒与轻微磨损。
+      context.fillStyle = 'rgb(0 0 0 / 0.06)';
+      for (let grain = 0; grain < 14; grain += 1) {
+        context.fillRect(x + random() * brickWidth, y + random() * brickHeight, 1.4, 1);
+      }
+      if (random() > 0.82) {
+        // 少量缺角砖。
+        context.fillStyle = colorOf(0x6E655C);
+        const corner = random() * 5;
+        context.fillRect(x, y, corner, corner);
+      }
+    }
+  }
+  // 砂浆缝的脏污渐变。
+  for (let stain = 0; stain < 10; stain += 1) {
+    const gradient = context.createRadialGradient(
+      random() * 256,
+      random() * 256,
+      0,
+      random() * 256,
+      random() * 256,
+      20 + random() * 46,
+    );
+    gradient.addColorStop(0, 'rgb(28 22 18 / 0.12)');
+    gradient.addColorStop(1, 'rgb(0 0 0 / 0)');
+    context.fillStyle = gradient;
+    context.fillRect(0, 0, 256, 256);
+  }
+}
+
+function drawLeaves(
+  context: CanvasRenderingContext2D,
+  random: () => number,
+  color: number,
+): void {
+  // 树叶冠层：叶影斑块 + 叶脉细枝 + 高光斑点，供树冠/灌木/草丛使用。
+  context.fillStyle = colorOf(color);
+  context.fillRect(0, 0, 256, 256);
+  for (let blob = 0; blob < 140; blob += 1) {
+    const x = random() * 256;
+    const y = random() * 256;
+    const radius = 3 + random() * 10;
+    context.beginPath();
+    context.ellipse(x, y, radius, radius * 0.62, random() * Math.PI, 0, Math.PI * 2);
+    context.fillStyle = random() > 0.5
+      ? `rgb(12 32 14 / ${0.08 + random() * 0.14})`
+      : `rgb(140 196 96 / ${0.05 + random() * 0.1})`;
+    context.fill();
+  }
+  // 单片叶子笔触。
+  for (let leaf = 0; leaf < 260; leaf += 1) {
+    const x = random() * 256;
+    const y = random() * 256;
+    const angle = random() * Math.PI * 2;
+    const length = 4 + random() * 7;
+    context.strokeStyle = random() > 0.4
+      ? 'rgb(20 46 20 / 0.16)'
+      : 'rgb(178 216 122 / 0.14)';
+    context.lineWidth = 1.2;
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(x + Math.cos(angle) * length, y + Math.sin(angle) * length);
+    context.stroke();
+  }
+  for (let glint = 0; glint < 60; glint += 1) {
+    context.fillStyle = `rgb(226 244 168 / ${0.05 + random() * 0.08})`;
+    context.fillRect(random() * 256, random() * 256, 1.4, 1.4);
+  }
+}
+
 export function createDramaSurfaceTexture(
   kind: DramaSurfaceTextureKind,
   color: number,
@@ -467,6 +610,9 @@ export function createDramaSurfaceTexture(
   else if (kind === 'plaster') drawPlaster(context, random, color);
   else if (kind === 'neon') drawNeon(context, random, color);
   else if (kind === 'art') drawArt(context, random, color);
+  else if (kind === 'leather') drawLeather(context, random, color);
+  else if (kind === 'brick') drawBrick(context, random, color);
+  else if (kind === 'leaves') drawLeaves(context, random, color);
   else drawTile(context, random, color);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;

@@ -1,4 +1,5 @@
 <template>
+  <Teleport to="body">
   <div class="gs-editor-overlay" role="dialog" aria-label="游戏工程编辑器">
     <header class="gs-editor-head">
       <div class="gs-editor-title">
@@ -109,6 +110,7 @@
       </aside>
     </div>
   </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -441,6 +443,8 @@ onBeforeUnmount(() => {
   /* 不透明兜底：即使 CSS 变量缺失也绝不透出底层页面 */
   background: var(--el-bg-color, #f7f8fa);
   isolation: isolate;
+  /* Teleport 到 body 后显式可见：即使 body 隔离 class 误留也保证浮层本身显示 */
+  visibility: visible;
 }
 
 /* 沉浸隔离：盖住底层游戏工作室页面（与 DramaProductionStudio 同方案） */
