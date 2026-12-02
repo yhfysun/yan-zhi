@@ -1,110 +1,112 @@
 <template>
-  <div ref="rootRef" class="drama-studio" :class="{ 'is-embedded': embedded }" tabindex="-1" :role="embedded ? 'region' : 'dialog'" :aria-modal="embedded ? undefined : 'true'" aria-label="短剧制片台" @keydown.esc="closeStudio">
-    <!-- ★ 头部只在浮层形态（剪辑页）渲染。独立模式（/director）下这条头是冗余的：
-         「返回剪辑台」不属于本模式，标题由应用顶栏的模式下拉表达，
-         关闭按钮在独立页里也没有意义。2026-12-02 用户实拍指出该头部应删除。 -->
-    <header v-if="!embedded" class="drs-top">
-      <button type="button" class="drs-back" :title="studioOpen ? '返回作品库' : '返回剪辑台'" @click="studioOpen ? backToLibrary() : closeStudio()">
-        <ArrowLeft :size="15" />
-        {{ studioOpen ? '作品库' : '剪辑台' }}
-      </button>
-      <span class="drs-brand">
-        <Clapperboard :size="16" />
-        短剧制片台
-      </span>
-      <span v-if="activeProject" class="drs-project-title">{{ activeProject.title }}</span>
-      <span v-if="activeProject" class="drs-progress">{{ Math.round(projectProgress * 100) }}% 已通过</span>
-      <span class="drs-spacer"></span>
-      <button v-if="activeProject" type="button" class="drs-top-btn" @click="exportProject">
-        <Download :size="14" />
-        导出方案
-      </button>
-      <button type="button" class="drs-icon-btn" aria-label="关闭短剧制片台" title="关闭" @click="closeStudio">
-        <X :size="16" />
-      </button>
-    </header>
+  <!-- ★ 2026-12-02 外壳重做（方案 C）：
+       本组件只是 /director 模式里的普通流式工作区，不再是剪辑页全屏浮层。
+       因此没有自带 header（回到剪辑台、关闭这类按钮属于浮层残留），也不遮蔽任何同级路由视图。
+       两级导航：作品库（无面包屑）⇄ 作品内（面包屑 + 阶段导航）。
+       所有色值/字号/圆角/间距引用 tokens.css，禁止硬编码。 -->
+  <div ref="rootRef" class="ds" role="region" aria-label="短剧制片台">
 
-    <main v-if="!studioOpen" class="drs-library">
-      <div class="drs-library-head">
-        <div>
-          <h1>短剧作品</h1>
+    <!-- ===== 一级：作品库 ===== -->
+    <main v-if="!studioOpen" class="ds-library">
+      <header class="ds-library-head">
+        <div class="ds-library-copy">
+          <h1>作品库</h1>
           <p>{{ projects.length }} 部作品。先建立剧集和资产，再进入分集生产与剪辑。</p>
         </div>
-        <button type="button" class="drs-primary" @click="openNewProject">
+        <button type="button" class="ds-btn ds-btn-primary" @click="openNewProject">
           <Plus :size="14" />
           新建作品
         </button>
-      </div>
+      </header>
 
-      <div class="drs-works">
-        <article v-for="project in projects" :key="project.id" class="drs-work" @click="openProject(project.id)">
-          <div class="drs-cover" :style="{ '--work-color': project.characters[0]?.color || '#64748B' }">
-            <span>{{ project.aspect }}</span>
-            <strong>{{ project.episodes.length }}</strong>
-            <small>集</small>
-            <div class="drs-cover-rate">
-              <i :style="{ width: `${dramaProjectProgress(project) * 100}%` }"></i>
-            </div>
+      <div class="ds-works">
+        <article
+          v-for="project in projects"
+          :key="project.id"
+          class="ds-work"
+          @click="openProject(project.id)"
+        >
+          <div class="ds-cover" :style="{ '--work-color': project.characters[0]?.color || 'var(--viz-accent)' }">
+            <span class="ds-cover-aspect">{{ project.aspect }}</span>
+            <strong class="ds-cover-count">{{ project.episodes.length }}</strong>
+            <small class="ds-cover-unit">集</small>
+            <div class="ds-cover-rate"><i :style="{ width: `${dramaProjectProgress(project) * 100}%` }"></i></div>
           </div>
-          <div class="drs-work-copy">
-            <div class="drs-work-title">
+          <div class="ds-work-copy">
+            <div class="ds-work-title">
               <h2>{{ project.title }}</h2>
               <span>{{ DRAMA_STAGE_LABEL[project.activeStage] }}</span>
             </div>
             <p>{{ project.logline || '尚未填写作品简介。' }}</p>
-            <div class="drs-work-meta">
+            <div class="ds-work-meta">
               <span>{{ project.genre }}</span>
               <span>{{ project.episodes.flatMap((episode) => episode.shots).length }} 镜</span>
               <span>{{ timeAgo(project.updatedAt) }}</span>
             </div>
           </div>
-          <ChevronRight :size="16" class="drs-work-arrow" />
-          <button type="button" class="drs-delete" title="删除作品" @click.stop="deleteProject(project.id)">
+          <ChevronRight :size="16" class="ds-work-arrow" />
+          <button type="button" class="ds-work-delete" title="删除作品" @click.stop="deleteProject(project.id)">
             <X :size="13" />
           </button>
         </article>
 
-        <button type="button" class="drs-new-work" @click="openNewProject">
+        <button type="button" class="ds-new-work" @click="openNewProject">
           <Plus :size="22" />
           <strong>新建短剧作品</strong>
           <span>剧本、角色、场景和分集放在同一个项目里</span>
         </button>
       </div>
 
-      <div class="drs-library-note">
+      <p class="ds-library-note">
         <Library :size="15" />
         <span>作品同步到服务端，本机保留离线缓存。AI 导演与制片台共用同一份剧集项目和镜头产物。</span>
-      </div>
+      </p>
     </main>
 
-    <section v-else-if="activeProject" class="drs-project">
-      <div class="drs-project-head">
-        <div class="drs-project-copy">
-          <span>{{ activeProject.genre }} · {{ activeProject.artStyle }}</span>
+    <!-- ===== 二级：作品内 ===== -->
+    <section v-else-if="activeProject" class="ds-project">
+      <nav class="ds-crumb" aria-label="面包屑">
+        <button type="button" class="ds-crumb-back" @click="backToLibrary">
+          <ArrowLeft :size="14" />
+          作品库
+        </button>
+        <span class="ds-crumb-sep" aria-hidden="true">/</span>
+        <span class="ds-crumb-current">{{ activeProject.title }}</span>
+        <span class="ds-crumb-spacer"></span>
+        <span class="ds-progress">{{ Math.round(projectProgress * 100) }}% 已通过</span>
+        <button type="button" class="ds-btn ds-btn-quiet" @click="exportProject">
+          <Download :size="13" />
+          导出方案
+        </button>
+      </nav>
+
+      <header class="ds-project-head">
+        <div class="ds-project-copy">
+          <span class="ds-project-kicker">{{ activeProject.genre }} · {{ activeProject.artStyle }}</span>
           <input
             :value="activeProject.title"
-            class="drs-project-name"
+            class="ds-project-name"
             aria-label="作品名称"
             @change="renameProject"
           />
           <p>{{ activeProject.logline || '尚未填写作品简介。' }}</p>
         </div>
-        <dl class="drs-project-facts">
+        <dl class="ds-project-facts">
           <div><dt>剧集</dt><dd>{{ activeProject.episodes.length }}</dd></div>
           <div><dt>镜头</dt><dd>{{ allShotCount }}</dd></div>
           <div><dt>画幅</dt><dd>{{ activeProject.aspect }}</dd></div>
           <div><dt>制作配方</dt><dd>{{ activeProject.proposalLocked ? '已锁定' : '未锁定' }}</dd></div>
         </dl>
-      </div>
+      </header>
 
-      <nav class="drs-stage-tabs" role="tablist" aria-label="短剧制作阶段">
+      <nav class="ds-stages" role="tablist" aria-label="短剧制作阶段">
         <button
           v-for="item in STAGES"
           :key="item.key"
           type="button"
           role="tab"
           :aria-selected="activeProject.activeStage === item.key"
-          :class="{ active: activeProject.activeStage === item.key }"
+          :class="{ 'is-active': activeProject.activeStage === item.key }"
           @click="setStage(item.key)"
         >
           <component :is="item.icon" :size="14" />
@@ -113,74 +115,78 @@
         </button>
       </nav>
 
-      <DramaScriptStage
-        v-if="activeProject.activeStage === 'script'"
-        :project="activeProject"
-        @select-episode="selectEpisode"
-        @select-shot="selectShot"
-        @select-character="selectCharacter"
-        @patch-shot="patchShot"
-        @patch-stage="patchStage"
-        @open-scene-studio="openSceneStudio"
-        @notify="notify"
-      />
-      <DramaAssetsStage
-        v-else-if="activeProject.activeStage === 'assets'"
-        :project="activeProject"
-        @select-character="selectCharacter"
-        @patch-character="patchCharacter"
-        @select-variant="selectVariant"
-        @add-variant="addVariant"
-        @patch-scene="patchScene"
-        @open-scene-studio="openSceneStudio"
-      />
-      <DramaProposalStage
-        v-else-if="activeProject.activeStage === 'proposal'"
-        :project="activeProject"
-        :web-connectors="webConnectors"
-        :selected-web-connector-id="selectedWebConnectorId"
-        :selected-web-model-row-id="selectedWebModelRowId"
-        @select-proposal="selectProposal"
-        @toggle-lock="toggleProposalLock"
-        @generate-proposal="generateProposal"
-        @update:web-connector="selectWebConnector"
-        @update:web-model="selectWebModel"
-        @start-production="(channel) => startProduction(channel)"
-      />
-      <DramaEpisodesStage
-        v-else
-        :project="activeProject"
-        :production-job="currentProductionJob"
-        @select-episode="selectEpisode"
-        @generate-episode="generateEpisode"
-        @start-production="() => startProduction('agent')"
-        @approve-shot="approveShot"
-        @retry-shot="retryShot"
-        @open-shot="openShot"
-        @open-production="emit('open-production', $event)"
-        @control-production="controlProduction"
-      />
+      <div class="ds-stage-body">
+        <DramaScriptStage
+          v-if="activeProject.activeStage === 'script'"
+          :project="activeProject"
+          @select-episode="selectEpisode"
+          @select-shot="selectShot"
+          @select-character="selectCharacter"
+          @patch-shot="patchShot"
+          @patch-stage="patchStage"
+          @open-scene-studio="openSceneStudio"
+          @notify="notify"
+        />
+        <DramaAssetsStage
+          v-else-if="activeProject.activeStage === 'assets'"
+          :project="activeProject"
+          @select-character="selectCharacter"
+          @patch-character="patchCharacter"
+          @select-variant="selectVariant"
+          @add-variant="addVariant"
+          @patch-scene="patchScene"
+          @open-scene-studio="openSceneStudio"
+        />
+        <DramaProposalStage
+          v-else-if="activeProject.activeStage === 'proposal'"
+          :project="activeProject"
+          :web-connectors="webConnectors"
+          :selected-web-connector-id="selectedWebConnectorId"
+          :selected-web-model-row-id="selectedWebModelRowId"
+          @select-proposal="selectProposal"
+          @toggle-lock="toggleProposalLock"
+          @generate-proposal="generateProposal"
+          @update:web-connector="selectWebConnector"
+          @update:web-model="selectWebModel"
+          @start-production="(channel) => startProduction(channel)"
+        />
+        <DramaEpisodesStage
+          v-else
+          :project="activeProject"
+          :production-job="currentProductionJob"
+          @select-episode="selectEpisode"
+          @generate-episode="generateEpisode"
+          @start-production="() => startProduction('agent')"
+          @approve-shot="approveShot"
+          @retry-shot="retryShot"
+          @open-shot="openShot"
+          @open-production="emit('open-production', $event)"
+          @control-production="controlProduction"
+        />
+      </div>
     </section>
 
-    <div v-if="newProjectOpen" class="drs-dialog-mask" @click.self="newProjectOpen = false">
-      <section class="drs-dialog" role="dialog" aria-modal="true" aria-labelledby="drama-new-title">
-        <div class="drs-dialog-head">
+    <div v-if="newProjectOpen" class="ds-dialog-mask" @click.self="newProjectOpen = false">
+      <section class="ds-dialog" role="dialog" aria-modal="true" aria-labelledby="drama-new-title">
+        <header class="ds-dialog-head">
           <div>
-            <span>新作品</span>
+            <span class="ds-dialog-kicker">新作品</span>
             <h2 id="drama-new-title">建立剧集项目</h2>
           </div>
-          <button type="button" aria-label="关闭" @click="newProjectOpen = false"><X :size="15" /></button>
-        </div>
-        <label class="drs-field">
+          <button type="button" class="ds-icon-btn" aria-label="关闭" @click="newProjectOpen = false">
+            <X :size="15" />
+          </button>
+        </header>
+        <label class="ds-field">
           <span>作品名称</span>
           <input v-model="newProject.title" autofocus placeholder="例如：雾隐镇的来客" @keydown.enter="createProject" />
         </label>
-        <div class="drs-dialog-grid">
-          <label class="drs-field">
+        <div class="ds-dialog-grid">
+          <label class="ds-field">
             <span>题材</span>
             <input v-model="newProject.genre" placeholder="都市悬疑" />
           </label>
-          <label class="drs-field">
+          <label class="ds-field">
             <span>画幅</span>
             <select v-model="newProject.aspect">
               <option value="9:16">竖屏 9:16</option>
@@ -189,14 +195,16 @@
             </select>
           </label>
         </div>
-        <label class="drs-field">
+        <label class="ds-field">
           <span>美术风格</span>
           <input v-model="newProject.artStyle" placeholder="电影感写实，低饱和青灰与暖黄点光" />
         </label>
-        <p>首版会创建一集、一名主角和一个主场景，后续在资产与剧本阶段继续补充。</p>
-        <div class="drs-dialog-actions">
-          <button type="button" class="drs-secondary" @click="newProjectOpen = false">取消</button>
-          <button type="button" class="drs-primary" :disabled="!newProject.title.trim()" @click="createProject">创建作品</button>
+        <p class="ds-dialog-note">首版会创建一集、一名主角和一个主场景，后续在资产与剧本阶段继续补充。</p>
+        <div class="ds-dialog-actions">
+          <button type="button" class="ds-btn" @click="newProjectOpen = false">取消</button>
+          <button type="button" class="ds-btn ds-btn-primary" :disabled="!newProject.title.trim()" @click="createProject">
+            创建作品
+          </button>
         </div>
       </section>
     </div>
@@ -216,8 +224,8 @@
       @notify="notify"
     />
 
-    <transition name="drs-toast">
-      <div v-if="toast" class="drs-toast" role="status">{{ toast }}</div>
+    <transition name="ds-toast">
+      <div v-if="toast" class="ds-toast" role="status">{{ toast }}</div>
     </transition>
   </div>
 </template>
@@ -225,7 +233,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
-  ArrowLeft, BookOpen, ChevronRight, Clapperboard, Download, Library, ListVideo, Plus, Sparkles, Users, X,
+  ArrowLeft, BookOpen, ChevronRight, Download, Library, ListVideo, Plus, Sparkles, Users, X,
 } from 'lucide-vue-next';
 import {
   DRAMA_STAGE_LABEL,
@@ -257,6 +265,10 @@ import DramaEpisodesStage from './DramaEpisodesStage.vue';
 import DramaProposalStage from './DramaProposalStage.vue';
 import DramaSceneStudio from './DramaSceneStudio.vue';
 import DramaScriptStage from './DramaScriptStage.vue';
+import {
+  countPendingShots,
+  type DirectorWorkbenchContext,
+} from './directorMode';
 
 const STORAGE_KEY = 'yz:drama-projects:v1';
 interface DramaWebConnectorOption {
@@ -293,9 +305,8 @@ interface DramaProductionJobView {
 const props = defineProps<{
   webConnectors?: DramaWebConnectorOption[];
   /**
-   * 内嵌模式（AI 导演独立模式 /director 使用）：本组件不再自己铺全屏浮层
-   * （原先 `position: fixed; top: titlebar-h` 是为剪辑页浮层设计的），
-   * 而是作为普通流式块填满父容器 —— 否则会和宿主视图的顶栏、侧栏重叠。
+   * 兼容旧调用方（剪辑页浮层时期）。2026-12-02 外壳重做后本组件恒为流式工作区，
+   * 该 prop 不再影响布局，仅保留以免外部传入时报未声明属性。
    */
   embedded?: boolean;
 }>();
@@ -318,6 +329,7 @@ const emit = defineEmits<{
     webModelRowId?: string;
   }): void;
   (event: 'open-production', conversationId: string): void;
+  (event: 'context-change', context: DirectorWorkbenchContext | null): void;
 }>();
 
 const STAGES = [
@@ -343,9 +355,6 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let serverPersistTimer: ReturnType<typeof setTimeout> | null = null;
 let serverProjectsReady = false;
 let productionPollTimer: ReturnType<typeof setInterval> | null = null;
-let isolatedUnderlay: HTMLElement | null = null;
-let underlayPrevAriaHidden: string | null = null;
-let underlayPrevInert: boolean | null = null;
 
 const newProject = reactive({
   title: '',
@@ -369,6 +378,50 @@ const currentProductionJob = computed(() => {
   return jobId ? productionJobs.value.find((job) => job.jobId === jobId) || null : null;
 });
 const productionJobTerminal = computed(() => ['completed', 'failed', 'cancelled', 'stalled'].includes(String(currentProductionJob.value?.status || '')));
+const directorContext = computed<DirectorWorkbenchContext | null>(() => {
+  const project = activeProject.value;
+  if (!project) return null;
+  const episode = project.episodes.find((item) => item.id === project.selectedEpisodeId) || project.episodes[0];
+  const shot = episode?.shots.find((item) => item.id === project.selectedShotId) || episode?.shots[0];
+  const allShots = project.episodes.flatMap((item) => item.shots);
+  const latestStill = shot?.renderReferences
+    ? [...shot.renderReferences].reverse().find((item) => item.kind === 'still')
+    : undefined;
+  const characterNames = (shot?.characterIds || [])
+    .map((id) => project.characters.find((character) => character.id === id)?.name || '')
+    .filter(Boolean);
+  return {
+    projectId: project.id,
+    projectTitle: project.title,
+    posteredAt: project.updatedAt,
+    stage: project.activeStage,
+    progress: dramaProjectProgress(project),
+    episodeId: episode?.id || '',
+    episodeTitle: episode ? `第${episode.no}集 ${episode.title}` : '未选择剧集',
+    shotId: shot?.id || '',
+    shotTitle: shot?.title || '未选择镜头',
+    shotStatus: shot?.status || 'draft',
+    shotDuration: shot?.duration || 0,
+    characterNames,
+    characterCount: project.characters.length,
+    sceneCount: project.scenes.length,
+    shotCount: allShots.length,
+    pendingShotCount: countPendingShots(allShots),
+    previsCount: allShots.reduce((total, item) => total + (item.renderReferences?.length || 0), 0),
+    approvedShotCount: allShots.filter((item) => item.status === 'approved').length,
+    proposalLocked: project.proposalLocked,
+    productionStatus: currentProductionJob.value?.status || project.productionHandoff?.status || '',
+    shots: (episode?.shots || []).map((item) => ({
+      id: item.id,
+      title: item.title,
+      status: item.status,
+      duration: item.duration,
+      ...(item.renderReferences?.find((reference) => reference.kind === 'still')?.url
+        ? { stillUrl: item.renderReferences.find((reference) => reference.kind === 'still')?.url }
+        : {}),
+    })),
+  };
+});
 
 watch(webConnectors, () => {
   if (!webConnectors.value.length) {
@@ -398,15 +451,11 @@ watch(webConnectors, () => {
     : models[0].id;
 }, { immediate: true, deep: true });
 
+watch(directorContext, (context) => {
+  emit('context-change', context);
+}, { immediate: true, deep: true });
+
 onMounted(() => {
-  isolatedUnderlay = document.querySelector<HTMLElement>('.clip-page');
-  if (isolatedUnderlay) {
-    underlayPrevAriaHidden = isolatedUnderlay.getAttribute('aria-hidden');
-    underlayPrevInert = isolatedUnderlay.hasAttribute('inert');
-    isolatedUnderlay.setAttribute('aria-hidden', 'true');
-    isolatedUnderlay.setAttribute('inert', '');
-  }
-  document.body.classList.add('yz-drama-studio-open');
   projects.value = loadProjects();
   void syncServerProjects();
   productionPollTimer = setInterval(() => {
@@ -416,15 +465,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  document.body.classList.remove('yz-drama-studio-open');
-  if (isolatedUnderlay) {
-    if (underlayPrevAriaHidden === null) isolatedUnderlay.removeAttribute('aria-hidden');
-    else isolatedUnderlay.setAttribute('aria-hidden', underlayPrevAriaHidden);
-    if (!underlayPrevInert) isolatedUnderlay.removeAttribute('inert');
-  }
-  isolatedUnderlay = null;
-  underlayPrevAriaHidden = null;
-  underlayPrevInert = null;
   for (const timer of timers) clearTimeout(timer);
   if (toastTimer) clearTimeout(toastTimer);
   if (serverPersistTimer) clearTimeout(serverPersistTimer);
@@ -506,6 +546,7 @@ function backToLibrary(): void {
 }
 
 function closeStudio(): void {
+  // 仅保留为对外出口：浮层时期的 header「关闭」已删除，宿主如需关页可监听 close。
   emit('close');
 }
 
@@ -1059,6 +1100,15 @@ function notify(message: string): void {
   toastTimer = setTimeout(() => { toast.value = ''; }, 2200);
 }
 
+defineExpose({
+  startProduction,
+  backToLibrary,
+  focusShot(shotId: string): void {
+    selectShot(shotId);
+    setStage('episodes');
+  },
+});
+
 function timeAgo(ts: number): string {
   const diff = Date.now() - ts;
   if (diff < 60000) return '刚刚';
@@ -1069,771 +1119,852 @@ function timeAgo(ts: number): string {
 </script>
 
 <style scoped>
-.drama-studio {
-  position: fixed;
-  top: var(--titlebar-h, 56px);
-  right: 0;
-  bottom: 0;
-  left: 0;
-  z-index: 5000;
+/* ============================================================
+   短剧制片台外壳（2026-12-02 重做）
+   ------------------------------------------------------------
+   规则：
+   ① 普通流式 flex，禁止 position:fixed（本组件是 /director 路由里的工作区）
+   ② 所有颜色/字号/圆角/间距/动效只引用 tokens.css 变量，零 hex / 零 rgb()
+   ③ 类名 .ds-*（Drama Studio 外壳），状态后缀用 .is-*
+   守门：packages/ui/test/dramaTokens.test.ts
+   ============================================================ */
+
+.ds {
   display: flex;
-  flex-direction: column;
-  min-width: 0;
-  overflow: hidden;
-  /* 皮肤模式会把 page 背景设成 transparent；制片台是独立工作面，必须使用不透明的
-     overlay 表面，避免底层剪辑项目和壁纸透出形成双层界面。 */
-  background: color-mix(
-    in srgb,
-    var(--el-bg-color-overlay, #f7f8fa) 96%,
-    var(--el-color-primary, #64748b) 4%
-  );
-  color: var(--el-text-color-primary);
-  padding-bottom: env(safe-area-inset-bottom);
-  isolation: isolate;
-}
-
-/* ★ 内嵌模式（/director 独立视图）：去掉自带的 fixed 全屏定位，改为填满父容器。
-   剪辑页浮层形态（默认）保持不变 —— 那条链路仍是 fixed + titlebar 偏移。 */
-.drama-studio.is-embedded {
-  position: relative;
-  inset: auto;
-  top: auto;
-  right: auto;
-  bottom: auto;
-  left: auto;
-  z-index: auto;
   flex: 1 1 auto;
-  height: 100%;
+  min-width: 0;
   min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-canvas);
+  color: var(--color-text);
+  font-family: var(--font-body);
 }
 
-:global(body.yz-drama-studio-open .clip-page) {
-  visibility: hidden;
-}
-
-.drama-studio:focus {
+.ds:focus {
   outline: none;
 }
 
-.drs-top {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 52px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--el-border-color);
-  background: color-mix(
-    in srgb,
-    var(--el-bg-color-overlay, #f7f8fa) 97%,
-    var(--el-color-primary, #64748b) 3%
-  );
-  flex-shrink: 0;
-}
-
-.drs-back,
-.drs-top-btn,
-.drs-icon-btn,
-.drs-primary,
-.drs-secondary {
+/* ===== 通用按钮：图标 + 文字，控件档圆角 ===== */
+.ds-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  min-height: 32px;
-  border-radius: 4px;
-  font-size: 11px;
+  gap: var(--space-1);
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  white-space: nowrap;
   cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard),
+              background-color var(--motion-fast) var(--ease-standard);
 }
 
-.drs-back,
-.drs-top-btn,
-.drs-icon-btn {
-  border: 1px solid var(--el-border-color-lighter);
-  background: transparent;
-  color: var(--el-text-color-regular);
+.ds-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
-.drs-back {
-  padding: 0 9px;
-}
-
-.drs-top-btn {
-  padding: 0 9px;
-}
-
-.drs-icon-btn {
-  width: 32px;
-}
-
-.drs-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--el-color-primary);
-  font-size: 12px;
-  font-weight: 650;
-  white-space: nowrap;
-}
-
-.drs-project-title {
-  max-width: 280px;
-  overflow: hidden;
-  padding-left: 8px;
-  border-left: 1px solid var(--el-border-color-lighter);
-  font-size: 12px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.drs-progress {
-  color: var(--el-text-color-secondary);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.drs-spacer {
-  flex: 1;
-}
-
-.drs-library {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  padding: 22px clamp(18px, 4vw, 54px) 36px;
-}
-
-.drs-library-head {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
-  max-width: 1120px;
-  margin: 0 auto;
-}
-
-.drs-library-head h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 650;
-}
-
-.drs-library-head p {
-  margin: 5px 0 0;
-  color: var(--el-text-color-secondary);
-  font-size: 11px;
-}
-
-.drs-primary {
-  padding: 0 12px;
-  border: 1px solid var(--el-color-primary);
-  background: var(--el-color-primary);
-  color: #FFF;
-}
-
-.drs-primary:disabled {
+.ds-btn:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
 
-.drs-secondary {
-  padding: 0 12px;
-  border: 1px solid var(--el-border-color);
-  background: var(--el-fill-color-blank);
-  color: var(--el-text-color-regular);
+.ds-btn-primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--viz-on-solid);
 }
 
-.drs-works {
+.ds-btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-dark);
+  border-color: var(--color-primary-dark);
+  color: var(--viz-on-solid);
+}
+
+.ds-btn-quiet {
+  background: transparent;
+}
+
+.ds-icon-btn {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-icon-btn:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+/* ============================================================
+   一级：作品库
+   ============================================================ */
+.ds-library {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-5) clamp(var(--space-4), 4vw, var(--space-6)) var(--space-6);
+}
+
+.ds-library-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
   max-width: 1120px;
-  margin: 18px auto 0;
+  margin: 0 auto;
 }
 
-.drs-work,
-.drs-new-work {
+.ds-library-copy h1 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  line-height: var(--line-height-lg);
+}
+
+.ds-library-copy p {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+}
+
+/* 卡片墙：自适应列，不再写死 3 列 */
+.ds-works {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(288px, 1fr));
+  gap: var(--space-3);
+  max-width: 1120px;
+  margin: var(--space-4) auto 0;
+}
+
+.ds-work,
+.ds-new-work {
   min-width: 0;
-  min-height: 220px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 6px;
-  background: var(--el-bg-color);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              box-shadow var(--motion-fast) var(--ease-standard);
 }
 
-.drs-work {
+.ds-work {
   position: relative;
   display: grid;
-  grid-template-columns: 108px minmax(0, 1fr) 20px;
-  gap: 12px;
-  padding: 12px;
+  grid-template-columns: 96px minmax(0, 1fr) 16px;
+  gap: var(--space-3);
+  padding: var(--space-3);
   cursor: pointer;
 }
 
-.drs-work:hover {
-  border-color: color-mix(in srgb, var(--el-color-primary) 45%, var(--el-border-color));
+.ds-work:hover {
+  border-color: var(--color-primary-ring);
+  box-shadow: var(--shadow-1);
 }
 
-.drs-cover {
+.ds-work:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* 封面：深底 + 作品主色（--work-color 由角色色注入），内部文字走反白。
+   高度锁 128px（3:4 竖幅观感）而不是 aspect-ratio：卡片是 grid，封面一旦按宽比撑高
+   会把右侧文案挤到溢出（实测 104px×3/4 高于卡片内容高度）。 */
+.ds-cover {
   position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 194px;
+  width: 96px;
+  height: 128px;
   overflow: hidden;
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--work-color) 18%, #111827);
-  color: #F8FAFC;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--work-color) 22%, var(--viz-bg-raised));
+  color: var(--viz-text);
 }
 
-.drs-cover::before {
+.ds-cover::before {
   position: absolute;
-  inset: 12px;
-  border: 1px solid rgb(255 255 255 / 18%);
+  inset: var(--space-3);
+  border: 1px solid var(--viz-glass-line);
+  border-radius: var(--radius-xs);
   content: '';
+  pointer-events: none;
 }
 
-.drs-cover > span {
+.ds-cover-aspect {
   position: absolute;
-  top: 8px;
-  left: 8px;
-  color: rgb(255 255 255 / 72%);
-  font-size: 8px;
+  top: var(--space-2);
+  left: var(--space-2);
+  color: var(--viz-text-tertiary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
 }
 
-.drs-cover strong {
-  font-size: 36px;
+.ds-cover-count {
+  color: var(--viz-text-strong);
+  font-size: var(--ds-cover-count-size, 34px);
   font-variant-numeric: tabular-nums;
+  font-weight: 600;
   line-height: 1;
 }
 
-.drs-cover small {
-  margin-top: 3px;
-  color: rgb(255 255 255 / 70%);
-  font-size: 9px;
+.ds-cover-unit {
+  margin-top: 2px;
+  color: var(--viz-text-tertiary);
+  font-size: var(--font-size-xs);
 }
 
-.drs-cover-rate {
+.ds-cover-rate {
   position: absolute;
-  right: 8px;
-  bottom: 10px;
-  left: 8px;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  left: var(--space-2);
   height: 3px;
   overflow: hidden;
-  border-radius: 2px;
-  background: rgb(255 255 255 / 18%);
+  border-radius: 999px;
+  background: var(--viz-glass-line);
 }
 
-.drs-cover-rate i {
+.ds-cover-rate i {
   display: block;
   height: 100%;
-  background: #FBBF24;
+  border-radius: 999px;
+  background: var(--viz-warning);
+  transition: width var(--motion-base) var(--ease-out);
 }
 
-.drs-work-copy {
+.ds-work-copy {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  padding: 6px 0;
+  padding: var(--space-1) 0;
 }
 
-.drs-work-title {
+.ds-work-title {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
-.drs-work-title h2 {
+.ds-work-title h2 {
   margin: 0;
   overflow: hidden;
-  font-size: 15px;
+  color: var(--color-text);
+  font-size: var(--font-size-md);
   font-weight: 600;
+  line-height: var(--line-height-md);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.drs-work-title span {
+.ds-work-title span {
   flex-shrink: 0;
-  color: var(--el-color-primary);
-  font-size: 9px;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
 }
 
-.drs-work-copy > p {
+.ds-work-copy > p {
   display: -webkit-box;
-  margin: 10px 0;
+  margin: var(--space-2) 0 var(--space-3);
   overflow: hidden;
-  color: var(--el-text-color-secondary);
-  font-size: 10px;
-  line-height: 1.55;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
+  line-clamp: 3;
 }
 
-.drs-work-meta {
+.ds-work-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--space-1);
   margin-top: auto;
 }
 
-.drs-work-meta span {
-  padding: 2px 5px;
-  border-radius: 3px;
-  background: var(--el-fill-color-light);
-  color: var(--el-text-color-secondary);
-  font-size: 8px;
+.ds-work-meta span {
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-hover);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
 }
 
-.drs-work-arrow {
+.ds-work-arrow {
   align-self: center;
-  color: var(--el-text-color-placeholder);
+  color: var(--color-text-tertiary);
 }
 
-.drs-delete {
+.ds-work-delete {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: var(--space-2);
+  right: var(--space-2);
   display: none;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 4px;
-  background: var(--el-bg-color);
-  color: var(--el-text-color-secondary);
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface);
+  color: var(--color-text-tertiary);
   cursor: pointer;
 }
 
-.drs-work:hover .drs-delete {
-  display: grid;
-  place-items: center;
+.ds-work-delete:hover {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
 }
 
-.drs-new-work {
+.ds-work:hover .ds-work-delete,
+.ds-work:focus-within .ds-work-delete {
+  display: grid;
+}
+
+.ds-new-work {
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: var(--space-2);
+  min-height: 168px;
   border-style: dashed;
-  color: var(--el-text-color-secondary);
+  color: var(--color-text-tertiary);
   cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard);
 }
 
-.drs-new-work strong {
-  color: var(--el-text-color-primary);
-  font-size: 12px;
+.ds-new-work:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
 }
 
-.drs-new-work span {
+.ds-new-work strong {
+  color: var(--color-text);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.ds-new-work span {
   max-width: 220px;
-  font-size: 9px;
-  line-height: 1.45;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
   text-align: center;
 }
 
-.drs-library-note {
+.ds-library-note {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-2);
   max-width: 1120px;
-  margin: 16px auto 0;
-  color: var(--el-text-color-placeholder);
-  font-size: 9px;
+  margin: var(--space-4) auto 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
 }
 
-.drs-project {
+/* ============================================================
+   二级：作品内 —— 面包屑 / 头信息 / 阶段导航 / 内容
+   ============================================================ */
+.ds-project {
   display: flex;
-  flex: 1;
+  flex: 1 1 auto;
   min-height: 0;
   flex-direction: column;
 }
 
-.drs-project-head {
+/* 面包屑条：与剪辑台 .cp-compound-nav 同构（一条细横条，右侧放进度与导出） */
+.ds-crumb {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-  padding: 14px 18px 12px;
-  background: var(--el-bg-color);
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  min-height: 34px;
+  padding: 0 clamp(var(--space-3), 2vw, var(--space-4));
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 
-.drs-project-copy {
+.ds-crumb-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-crumb-back:hover {
+  color: var(--color-primary);
+}
+
+.ds-crumb-sep {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-sm);
+}
+
+.ds-crumb-current {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-crumb-spacer {
+  flex: 1;
   min-width: 0;
 }
 
-.drs-project-copy > span {
-  color: var(--el-color-primary);
-  font-size: 9px;
+.ds-progress {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ds-project-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-5);
+  padding: var(--space-3) clamp(var(--space-3), 2vw, var(--space-4));
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ds-project-copy {
+  min-width: 0;
+}
+
+.ds-project-kicker {
+  color: var(--color-primary);
+  font-size: var(--font-size-xs);
   font-weight: 600;
 }
 
-.drs-project-name {
+.ds-project-name {
   display: block;
-  width: min(520px, 70vw);
-  margin: 3px 0 0;
-  padding: 0;
-  border: 0;
+  width: min(520px, 70%);
+  margin: 2px 0 0;
+  padding: 1px var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--el-text-color-primary);
-  font: inherit;
-  font-size: 20px;
-  font-weight: 650;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  line-height: var(--line-height-lg);
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              background-color var(--motion-fast) var(--ease-standard);
 }
 
-.drs-project-name:focus {
-  outline: 1px dashed var(--el-color-primary);
-  outline-offset: 3px;
+.ds-project-name:hover {
+  border-color: var(--color-border);
 }
 
-.drs-project-copy p {
+.ds-project-name:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  background: var(--color-surface);
+}
+
+.ds-project-copy p {
   max-width: 680px;
-  margin: 4px 0 0;
-  color: var(--el-text-color-secondary);
-  font-size: 10px;
-  line-height: 1.5;
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
 }
 
-.drs-project-facts {
+.ds-project-facts {
   display: grid;
+  flex-shrink: 0;
   grid-template-columns: repeat(4, minmax(72px, auto));
   margin: 0;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 5px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
-.drs-project-facts div {
-  padding: 7px 10px;
+.ds-project-facts div {
+  padding: var(--space-2) var(--space-3);
 }
 
-.drs-project-facts div + div {
-  border-left: 1px solid var(--el-border-color-lighter);
+.ds-project-facts div + div {
+  border-left: 1px solid var(--color-border);
 }
 
-.drs-project-facts dt {
-  color: var(--el-text-color-placeholder);
-  font-size: 8px;
+.ds-project-facts dt {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
 }
 
-.drs-project-facts dd {
+.ds-project-facts dd {
   margin: 2px 0 0;
-  font-size: 11px;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   white-space: nowrap;
 }
 
-.drs-stage-tabs {
+/* 阶段导航：下划线式页签（选中态用主色指示条，不做色块） */
+.ds-stages {
   display: flex;
+  flex: none;
   gap: 2px;
-  padding: 0 18px;
-  border-bottom: 1px solid var(--el-border-color);
-  background: var(--el-bg-color);
+  padding: 0 clamp(var(--space-3), 2vw, var(--space-4));
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 
-.drs-stage-tabs button {
+.ds-stages button {
   position: relative;
   display: grid;
-  grid-template-columns: 18px auto;
+  grid-template-columns: 16px auto;
   align-items: center;
-  min-width: 128px;
-  min-height: 48px;
-  padding: 5px 12px;
+  column-gap: var(--space-2);
+  min-width: 120px;
+  min-height: 46px;
+  padding: var(--space-1) var(--space-3);
   border: 0;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
   background: transparent;
-  color: var(--el-text-color-secondary);
+  color: var(--color-text-secondary);
+  font-family: inherit;
   text-align: left;
   cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard),
+              background-color var(--motion-fast) var(--ease-standard);
 }
 
-.drs-stage-tabs button::after {
+.ds-stages button::after {
   position: absolute;
-  right: 10px;
+  right: var(--space-2);
   bottom: -1px;
-  left: 10px;
+  left: var(--space-2);
   height: 2px;
+  border-radius: 999px;
   background: transparent;
   content: '';
+  transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-.drs-stage-tabs button.active {
-  color: var(--el-color-primary);
+.ds-stages button:hover {
+  background: var(--color-surface-hover);
 }
 
-.drs-stage-tabs button.active::after {
-  background: var(--el-color-primary);
+.ds-stages button.is-active {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
 }
 
-.drs-stage-tabs span {
-  font-size: 12px;
+.ds-stages button.is-active::after {
+  background: var(--color-primary);
+}
+
+.ds-stages span {
+  font-size: var(--font-size-base);
   font-weight: 600;
 }
 
-.drs-stage-tabs small {
+.ds-stages small {
   grid-column: 2;
-  color: var(--el-text-color-placeholder);
-  font-size: 8px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
 }
 
-.drs-dialog-mask {
+.ds-stages button.is-active small {
+  color: var(--color-primary);
+}
+
+/* 阶段内容：子组件自带布局，这里只负责撑满剩余高度并裁切 */
+.ds-stage-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ds-stage-body > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ============================================================
+   新建作品弹窗
+   ============================================================ */
+.ds-dialog-mask {
   position: absolute;
   inset: 0;
-  z-index: 10;
+  z-index: var(--z-overlay);
   display: grid;
   place-items: center;
-  padding: 20px;
-  background: rgb(15 23 42 / 48%);
+  padding: var(--space-5);
+  background: color-mix(in srgb, var(--color-text) 32%, transparent);
 }
 
-.drs-dialog {
-  width: min(500px, 100%);
-  padding: 18px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 6px;
-  background: var(--el-bg-color);
-  box-shadow: 0 18px 60px rgb(15 23 42 / 28%);
+.ds-dialog {
+  width: min(480px, 100%);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--overlay-radius);
+  background: var(--color-surface);
+  box-shadow: var(--overlay-shadow);
 }
 
-.drs-dialog-head {
+.ds-dialog-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 14px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
-.drs-dialog-head span {
-  color: var(--el-color-primary);
-  font-size: 9px;
+.ds-dialog-kicker {
+  color: var(--color-primary);
+  font-size: var(--font-size-xs);
   font-weight: 600;
 }
 
-.drs-dialog-head h2 {
+.ds-dialog-head h2 {
   margin: 2px 0 0;
-  font-size: 17px;
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
   font-weight: 600;
+  line-height: var(--line-height-lg);
 }
 
-.drs-dialog-head button {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border: 0;
-  background: transparent;
-  color: var(--el-text-color-secondary);
-  cursor: pointer;
-}
-
-.drs-dialog-grid {
+.ds-dialog-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: var(--space-3);
 }
 
-.drs-field {
+.ds-field {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: var(--space-1);
   min-width: 0;
-  margin-bottom: 10px;
+  margin-bottom: var(--space-3);
 }
 
-.drs-field > span {
-  color: var(--el-text-color-secondary);
-  font-size: 9px;
+.ds-field > span {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
   font-weight: 600;
 }
 
-.drs-field input,
-.drs-field select {
+.ds-field input,
+.ds-field select {
   width: 100%;
-  min-height: 34px;
-  padding: 6px 8px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 4px;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
   outline: none;
-  background: var(--el-fill-color-blank);
-  color: var(--el-text-color-primary);
-  font: inherit;
-  font-size: 11px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--font-size-base);
+  transition: border-color var(--motion-fast) var(--ease-standard);
 }
 
-.drs-field input:focus,
-.drs-field select:focus {
-  border-color: var(--el-color-primary);
+.ds-field input:focus,
+.ds-field select:focus {
+  border-color: var(--color-primary);
 }
 
-.drs-dialog > p {
+.ds-dialog-note {
   margin: 0;
-  color: var(--el-text-color-placeholder);
-  font-size: 9px;
-  line-height: 1.5;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
 }
 
-.drs-dialog-actions {
+.ds-dialog-actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
-  margin-top: 16px;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
 }
 
-.drs-toast {
+/* ============================================================
+   提示条
+   ============================================================ */
+.ds-toast {
   position: absolute;
-  right: 16px;
-  bottom: calc(16px + env(safe-area-inset-bottom));
-  z-index: 20;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-message);
   max-width: 360px;
-  padding: 9px 12px;
-  border: 1px solid var(--el-border-color);
-  border-radius: 5px;
-  background: var(--el-bg-color-overlay);
-  box-shadow: 0 10px 30px rgb(15 23 42 / 18%);
-  color: var(--el-text-color-primary);
-  font-size: 11px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-2);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
 }
 
-.drs-toast-enter-active,
-.drs-toast-leave-active {
-  transition: opacity 0.16s ease, transform 0.16s ease;
+.ds-toast-enter-active,
+.ds-toast-leave-active {
+  transition: opacity var(--motion-base) var(--ease-out),
+              transform var(--motion-base) var(--ease-out);
 }
 
-.drs-toast-enter-from,
-.drs-toast-leave-to {
+.ds-toast-enter-from,
+.ds-toast-leave-to {
   opacity: 0;
   transform: translateY(6px);
 }
 
+/* ============================================================
+   响应式
+   ============================================================ */
 @media (max-width: 1080px) {
-  .drs-works {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .ds-project-head {
+    flex-direction: column;
+    gap: var(--space-3);
   }
 
-  .drs-project-head {
-    flex-direction: column;
+  .ds-project-facts {
+    width: 100%;
   }
 }
 
 @media (max-width: 760px) {
-  .drs-brando,
-  .drs-project-title,
-  .drs-progress {
-    display: none;
+  .ds-library {
+    padding: var(--space-4) var(--space-3) var(--space-5);
   }
 
-  .drs-brand {
-    max-width: 150px;
-  }
-
-  .drs-library {
-    padding: 18px 14px 30px;
-  }
-
-  .drs-works {
+  .ds-works {
     grid-template-columns: 1fr;
   }
 
-  .drs-work {
-    grid-template-columns: 94px minmax(0, 1fr) 20px;
-    min-height: 172px;
+  .ds-work {
+    grid-template-columns: 88px minmax(0, 1fr) 16px;
   }
 
-  .drs-cover {
-    min-height: 146px;
-  }
-
-  .drs-project-head {
-    padding: 12px 14px;
-  }
-
-  .drs-project-facts {
-    width: 100%;
+  .ds-project-facts {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .drs-project-facts div:nth-child(3) {
-    border-top: 1px solid var(--el-border-color-lighter);
+  .ds-project-facts div:nth-child(3) {
+    border-top: 1px solid var(--color-border);
     border-left: 0;
   }
 
-  .drs-project-facts div:nth-child(4) {
-    border-top: 1px solid var(--el-border-color-lighter);
+  .ds-project-facts div:nth-child(4) {
+    border-top: 1px solid var(--color-border);
   }
 
-  .drs-stage-tabs {
+  .ds-stages {
     overflow-x: auto;
-    padding: 0 8px;
+    scrollbar-width: none;
   }
 
-  .drs-stage-tabs button {
-    flex: 0 0 116px;
-    min-width: 116px;
-    padding-right: 8px;
-    padding-left: 8px;
+  .ds-stages::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ds-stages button {
+    flex: 0 0 auto;
+    min-width: 104px;
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
   }
 }
 
 @media (max-width: 460px) {
-  .drs-top {
-    padding: 0 8px;
-  }
-
-  .drs-back {
-    padding: 0 7px;
-  }
-
-  .drs-top-btn {
-    display: none;
-  }
-
-  .drs-library-head {
+  .ds-library-head {
     align-items: stretch;
     flex-direction: column;
   }
 
-  .drs-library-head .drs-primary {
+  .ds-library-head .ds-btn-primary {
     align-self: flex-start;
   }
 
-  .drs-project-name {
+  .ds-project-name {
     width: 100%;
-    font-size: 18px;
+    font-size: var(--font-size-md);
   }
 
-  .drs-stage-tabs {
+  .ds-progress {
+    display: none;
+  }
+
+  .ds-stages {
     overflow: visible;
     gap: 0;
-    padding: 0 4px;
+    padding: 0 var(--space-1);
   }
 
-  .drs-stage-tabs button {
-    min-width: 0;
+  .ds-stages button {
     flex: 1 1 0;
+    min-width: 0;
     grid-template-columns: 1fr;
     justify-items: center;
-    gap: 1px;
-    padding: 6px 2px;
+    row-gap: 1px;
+    padding: var(--space-1) 2px;
   }
 
-  .drs-stage-tabs button > svg {
-    grid-row: 1;
+  .ds-stages span {
+    font-size: var(--font-size-sm);
   }
 
-  .drs-stage-tabs span {
-    font-size: 11px;
-  }
-
-  .drs-stage-tabs small {
+  .ds-stages small {
     grid-column: 1;
     max-width: 100%;
     overflow: hidden;
-    font-size: 7px;
+    font-size: var(--font-size-xs);
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .drs-dialog-grid {
+  .ds-dialog-grid {
     grid-template-columns: 1fr;
   }
 }

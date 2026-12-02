@@ -186,7 +186,7 @@ onMounted(async () => {
   position: fixed;
   inset: 0;
   z-index: 1200;
-  background: rgba(6, 10, 16, 0.62);
+  background: var(--viz-scrim);
   display: grid;
   place-items: center;
 }
@@ -195,12 +195,12 @@ onMounted(async () => {
   max-height: min(640px, calc(100vh - 64px));
   display: flex;
   flex-direction: column;
-  background: #101821;
-  border: 1px solid #26333f;
+  background: var(--viz-bg-raised);
+  border: 1px solid var(--viz-line-strong);
   border-radius: 14px;
-  color: #dbe6ee;
+  color: var(--viz-text);
   padding: 16px 18px;
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--viz-shadow);
 }
 .dop-head {
   display: flex;
@@ -211,18 +211,18 @@ onMounted(async () => {
 .dop-head span {
   font-size: 11px;
   letter-spacing: 0.14em;
-  color: #7fa3bd;
+  color: var(--viz-accent);
   text-transform: uppercase;
 }
 .dop-head h2 {
   margin: 2px 0 0;
   font-size: 15px;
-  color: #f2f7fa;
+  color: var(--viz-text-strong);
 }
 .dop-head button {
-  border: 1px solid #2c3a47;
+  border: 1px solid var(--viz-line-strong);
   background: transparent;
-  color: #9fb4c4;
+  color: var(--viz-text-secondary);
   border-radius: 8px;
   width: 28px;
   height: 28px;
@@ -234,16 +234,16 @@ onMounted(async () => {
   margin: 10px 0 8px;
   font-size: 12px;
   line-height: 1.6;
-  color: #8fa6b8;
+  color: var(--viz-text-tertiary);
 }
 .dop-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   font-size: 12px;
-  color: #8fa6b8;
+  color: var(--viz-text-tertiary);
   padding-bottom: 8px;
-  border-bottom: 1px solid #1e2a35;
+  border-bottom: 1px solid var(--viz-line);
 }
 .dop-checkall {
   display: inline-flex;
@@ -266,30 +266,30 @@ onMounted(async () => {
   align-items: center;
   gap: 10px;
   padding: 8px 10px;
-  border: 1px solid #1e2a35;
+  border: 1px solid var(--viz-line);
   border-radius: 10px;
   cursor: pointer;
-  background: rgba(255, 255, 255, 0.015);
+  background: var(--viz-glass-fill);
 }
 .dop-item:hover {
-  border-color: #31465a;
+  border-color: var(--viz-line-accent);
 }
 .dop-tag {
   font-size: 10px;
   padding: 2px 7px;
   border-radius: 999px;
-  background: #223140;
-  color: #a9c6da;
+  background: var(--viz-bg-control);
+  color: var(--viz-text-secondary);
   white-space: nowrap;
 }
 .dop-tag.is-final {
-  background: #1d4a34;
-  color: #8fe0b5;
+  background: var(--viz-success-soft);
+  color: var(--viz-success);
 }
 .dop-tag.is-still,
 .dop-tag.is-previs {
-  background: #243a52;
-  color: #9cc4e8;
+  background: var(--viz-accent-soft);
+  color: var(--viz-accent-strong);
 }
 .dop-main {
   display: flex;
@@ -298,14 +298,14 @@ onMounted(async () => {
 }
 .dop-main strong {
   font-size: 12.5px;
-  color: #e8f1f7;
+  color: var(--viz-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .dop-main small {
   font-size: 11px;
-  color: #7e93a4;
+  color: var(--viz-text-tertiary);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -313,35 +313,35 @@ onMounted(async () => {
 .dop-empty {
   margin: auto;
   text-align: center;
-  color: #8fa6b8;
+  color: var(--viz-text-tertiary);
   font-size: 12.5px;
   display: flex;
   flex-direction: column;
   gap: 4px;
 }
 .dop-empty strong {
-  color: #c9d8e4;
+  color: var(--viz-text-secondary);
 }
 .dop-foot {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid #1e2a35;
+  border-top: 1px solid var(--viz-line);
 }
 .dop-btn {
-  border: 1px solid #2c3a47;
+  border: 1px solid var(--viz-line-strong);
   background: transparent;
-  color: #c9d8e4;
+  color: var(--viz-text-secondary);
   border-radius: 9px;
   padding: 7px 14px;
   font-size: 12.5px;
   cursor: pointer;
 }
 .dop-btn.is-primary {
-  background: #2e78b8;
-  border-color: #2e78b8;
-  color: #fff;
+  background: var(--viz-accent);
+  border-color: var(--viz-accent);
+  color: var(--viz-on-solid);
 }
 .dop-btn.is-primary:disabled {
   opacity: 0.45;

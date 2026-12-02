@@ -10,10 +10,11 @@
     </header>
     <span v-if="source === 'builtin'" class="dcr-proxy-stamp">站位预演 · 非角色定稿</span>
 
-    <div v-if="loading" class="dcr-state" role="status">
+    <!-- ★ 加载态改成左下角小徽标：原先铺满整块画布，缩略图尺寸下会盖住模型本体，
+         而缩略图是「一眼看形象」用的，遮住就失去了意义。错误态仍铺满（需要用户看见）。 -->
+    <div v-if="loading" class="dcr-loading" role="status">
       <span class="dcr-spinner" aria-hidden="true" />
-      <strong>正在装载站位替身</strong>
-      <small>{{ modelLabel }}</small>
+      <span>装载中</span>
     </div>
 
     <div v-else-if="error" class="dcr-state is-error" role="alert">
@@ -191,36 +192,155 @@ function createLights(): void {
   scene.add(rim, rim.target)
 }
 
+/**
+ * 待机姿态（idle pose）
+ *
+ * ★ 2026-12-02 用户反馈「人物还是呆滞死板」。
+ *   原因不是渲染问题：原来的基础姿势是标准 **A-pose** ——
+ *   `leftUpperArm.z = 1.3`（把手横着张开 75°）、小臂几乎伸直、身体完全静止，
+ *   整个渲染循环里唯一的动画是 `sin() * 0.004` 的上下浮动（0.4cm，肉眼不可见）。
+ *   所以看起来就是一具张开手臂的石膏像。
+ *
+ *   现在改成真人待机的三件事：
+ *     ① 手臂自然下垂并略向前（不是横举），肘部微屈
+ *     ② 呼吸：胸廓/肩部随周期轻微起伏
+ *     ③ 重心：骨盆左右微移，头随之微转
+ *   这些都在 render 循环里按时间叠加，幅度刻意做小 —— 是「活着」不是「跳舞」。
+ */
+interface IdleBones {
+  leftUpperArm: THREE.Object3D | null
+  rightUpperArm: THREE.Object3D | null
+  leftLowerArm: THREE.Object3D | null
+  rightLowerArm: THREE.Object3D | null
+  leftShoulder: THREE.Object3D | null
+  rightShoulder: THREE.Object3D | null
+  chest: THREE.Object3D | null
+  upperChest: THREE.Object3D | null
+  neck: THREE.Object3D | null
+  head: THREE.Object3D | null
+  hips: THREE.Object3D | null
+  spine: THREE.Object3D | null
+}
+
+let idleBones: IdleBones | null = null
+let idleTime = 0
+// 记录每根骨骼的基础旋转，动画在基础值上叠加（避免累积漂移）
+const baseRotations = new Map<THREE.Object3D, THREE.Euler>()
+
+function boneOf(vrm: any, name: string): THREE.Object3D | null {
+  try {
+    return (vrm.humanoid?.getNormalizedBoneNode?.(name) as THREE.Object3D | null) ?? null
+  } catch {
+    return null
+  }
+}
+
 function applyRigPose(vrm: Awaited<ReturnType<typeof loadVrmFromBuffer>>['vrm']): void {
   relaxHands(vrm)
   const set = (name: string, x: number, y: number, z: number) => {
     try {
-      const node = vrm.humanoid?.getNormalizedBoneNode(name as never)
+      const node = (vrm as any).humanoid?.getNormalizedBoneNode(name as never)
       node?.rotation.set(x, y, z)
     } catch {
       // 样例模型可能缺某根骨骼，能显示优先。
     }
   }
-  set('leftShoulder', 0, 0, 0.05)
-  set('rightShoulder', 0, 0, -0.05)
-  set('leftUpperArm', 0, -0.04, 1.3)
-  set('rightUpperArm', 0, 0.04, -1.3)
-  set('leftLowerArm', 0, -0.22, 0.06)
-  set('rightLowerArm', 0, 0.22, -0.06)
+  // 手臂垂下：VRM 的 normalized upperArm 沿 Y 轴向下延伸，
+  // 要贴住躯干得把 z 转到接近 ±π/2（≈1.5）。1.05 仍然张着约 30°，像塑料模特。
+  set('leftShoulder', 0, 0, 0.03)
+  set('rightShoulder', 0, 0, -0.03)
+  set('leftUpperArm', 0.05, -0.06, 1.46)
+  set('rightUpperArm', 0.05, 0.06, -1.46)
+  // 肘部微屈 + 小臂向内收，避免"木棍手"
+  set('leftLowerArm', 0, -0.26, 0.14)
+  set('rightLowerArm', 0, 0.26, -0.14)
+  // 手腕放松内扣
+  set('leftHand', 0, -0.08, 0.06)
+  set('rightHand', 0, 0.08, -0.06)
+
+  const anyVrm = vrm as any
+  idleBones = {
+    leftUpperArm: boneOf(anyVrm, 'leftUpperArm'),
+    rightUpperArm: boneOf(anyVrm, 'rightUpperArm'),
+    leftLowerArm: boneOf(anyVrm, 'leftLowerArm'),
+    rightLowerArm: boneOf(anyVrm, 'rightLowerArm'),
+    leftShoulder: boneOf(anyVrm, 'leftShoulder'),
+    rightShoulder: boneOf(anyVrm, 'rightShoulder'),
+    chest: boneOf(anyVrm, 'chest'),
+    upperChest: boneOf(anyVrm, 'upperChest'),
+    neck: boneOf(anyVrm, 'neck'),
+    head: boneOf(anyVrm, 'head'),
+    hips: boneOf(anyVrm, 'hips'),
+    spine: boneOf(anyVrm, 'spine'),
+  }
+  // 换模型时重置计时，避免新模型从旧相位切入导致一帧跳姿
+  idleTime = 0
+  baseRotations.clear()
+  for (const b of Object.values(idleBones)) {
+    if (b) baseRotations.set(b, b.rotation.clone())
+  }
+}
+
+/**
+ * 待机动画：呼吸 + 重心 + 微环视
+ * @param t 秒
+ */
+function applyIdleMotion(t: number): void {
+  const b = idleBones
+  if (!b) return
+  const add = (node: THREE.Object3D | null, dx: number, dy: number, dz: number) => {
+    const base = node ? baseRotations.get(node) : null
+    if (!node || !base) return
+    node.rotation.set(base.x + dx, base.y + dy, base.z + dz)
+  }
+
+  // 呼吸：约 4.5 秒一个周期（正常人静息 13 次/分）
+  const breath = Math.sin(t * (Math.PI * 2) / 4.5)
+  // 重心：约 7.5 秒一个来回，左右各一次
+  const sway = Math.sin(t * (Math.PI * 2) / 7.5)
+  // 环视：更慢、更不规则（两个不同频率叠加，避免机械感）
+  const look = Math.sin(t * 0.37) * 0.6 + Math.sin(t * 0.21) * 0.4
+
+  // 胸廓随呼吸起伏
+  add(b.chest, -breath * 0.012, 0, 0)
+  add(b.upperChest, -breath * 0.008, 0, 0)
+  // 肩膀随呼吸轻微抬落
+  add(b.leftShoulder, 0, 0, breath * 0.018)
+  add(b.rightShoulder, 0, 0, -breath * 0.018)
+  // 手臂摆动：滞后于呼吸，幅度更小
+  add(b.leftUpperArm, breath * 0.02, 0, breath * 0.025)
+  add(b.rightUpperArm, breath * 0.02, 0, -breath * 0.025)
+  add(b.leftLowerArm, 0, breath * 0.03, 0)
+  add(b.rightLowerArm, 0, -breath * 0.03, 0)
+  // 骨盆左右微移（重心转移）
+  add(b.hips, 0, sway * 0.02, sway * 0.012)
+  add(b.spine, 0, -sway * 0.012, -sway * 0.008)
+  // 头颈微转 + 轻微点头
+  add(b.neck, breath * 0.008, look * 0.09, 0)
+  add(b.head, breath * 0.012, look * 0.12, sway * 0.01)
+}
+
+/** 按画布宽高比取景：窄竖条贴脸，宽横幅退远，保证人物始终居中且不被裁切 */
+function applyFraming(aspect: number): void {
+  if (!camera || !controls) return
+  // 4:5 及更窄 → 沿用原始人像机位；越宽则按比例后撤，避免横向留白
+  const portrait = aspect <= 0.85
+  const back = portrait ? 0 : Math.min(2.6, (aspect - 0.85) * 2.1)
+  if (cameraMode.value === 'bust') {
+    camera.fov = portrait ? 25 : 24
+    camera.position.set(1.05, 2.14, 2.65 + back * 0.5)
+    controls.target.set(0, 1.78, 0)
+  } else {
+    camera.fov = portrait ? 27 : 25
+    camera.position.set(0, 1.55, 5.05 + back)
+    controls.target.set(0, 1.05, 0)
+  }
 }
 
 function setCameraMode(mode: CameraMode): void {
   if (!camera || !controls) return
   cameraMode.value = mode
-  if (mode === 'bust') {
-    camera.fov = 25
-    camera.position.set(1.05, 2.14, 2.65)
-    controls.target.set(0, 1.78, 0)
-  } else {
-    camera.fov = 27
-    camera.position.set(2.65, 1.55, 5.05)
-    controls.target.set(0, 1.05, 0)
-  }
+  applyFraming(camera.aspect)
   camera.updateProjectionMatrix()
   controls.update()
 }
@@ -348,6 +468,11 @@ function resize(): void {
   const height = Math.max(1, host.clientHeight)
   renderer.setSize(width, height, false)
   camera.aspect = width / height
+  // ★ 2026-12-02：竖构图和横构图要分别取景。
+  //   原来只有一套相机位置（为 156px 窄竖条调的），换成 16:10 横幅后
+  //   aspect 变大、水平视野变宽 → 人物被推到画面左三分之一，右侧大片空白。
+  //   按宽高比决定站多远：横向越宽，相机越远，保持人物在画面中央且占满高度。
+  applyFraming(camera.aspect)
   camera.updateProjectionMatrix()
 }
 
@@ -356,9 +481,9 @@ function render(): void {
   if (!renderer || !scene || !camera) return
   if (props.active === false) return
   const dt = Math.min(0.05, clock.getDelta())
-  if (modelRoot) {
-    modelRoot.position.y = Math.sin(performance.now() * 0.0013) * 0.004
-  }
+  idleTime += dt
+  // 待机动画必须在 vrm.update 之前施加（update 会把 normalized 骨骼烘焙到 raw）
+  applyIdleMotion(idleTime)
   vrmRuntime?.update(dt)
   controls?.update(dt)
   renderer.render(scene, camera)
@@ -429,6 +554,8 @@ onBeforeUnmount(() => {
   modelRoot = null
   ;(vrmRuntime as any)?.dispose?.()
   vrmRuntime = null
+  idleBones = null
+  baseRotations.clear()
   if (scene) {
     scene.traverse((object) => {
       const mesh = object as THREE.Mesh
@@ -453,9 +580,7 @@ onBeforeUnmount(() => {
   min-height: 360px;
   overflow: hidden;
   border-radius: 5px;
-  background:
-    radial-gradient(circle at 62% 18%, rgb(69 104 142 / 42%), transparent 35%),
-    linear-gradient(165deg, #101b28 0%, #0a111b 58%, #060a10 100%);
+  background: var(--viz-radial), var(--viz-depth);
   isolation: isolate;
 }
 
@@ -465,7 +590,7 @@ onBeforeUnmount(() => {
   z-index: 2;
   width: 22px;
   height: 22px;
-  border-color: rgb(126 174 217 / 42%);
+  border-color: var(--viz-line-accent);
   content: '';
   pointer-events: none;
 }
@@ -503,9 +628,7 @@ onBeforeUnmount(() => {
   position: absolute;
   inset: 0;
   z-index: 2;
-  background:
-    linear-gradient(180deg, rgb(5 9 14 / 28%) 0%, transparent 22%, transparent 70%, rgb(4 7 11 / 66%) 100%),
-    radial-gradient(ellipse at center, transparent 48%, rgb(1 4 8 / 44%) 100%);
+  background: var(--viz-vignette), var(--viz-vignette-ring);
   pointer-events: none;
 }
 
@@ -516,7 +639,7 @@ onBeforeUnmount(() => {
   bottom: 0;
   z-index: 2;
   width: 1px;
-  background: linear-gradient(transparent, rgb(116 161 200 / 18%) 18%, rgb(116 161 200 / 8%) 72%, transparent);
+  background: var(--viz-grid);
   pointer-events: none;
 }
 
@@ -541,7 +664,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  color: #aac7df;
+  color: var(--viz-text-secondary);
   font-size: 8px;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -551,14 +674,14 @@ onBeforeUnmount(() => {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #57d68d;
-  box-shadow: 0 0 8px #57d68d;
+  background: var(--viz-success);
+  box-shadow: 0 0 8px var(--viz-success);
 }
 
 .dcr-name {
   max-width: 58%;
   overflow: hidden;
-  color: rgb(226 236 247 / 72%);
+  color: var(--viz-text-secondary);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -569,7 +692,7 @@ onBeforeUnmount(() => {
   top: 48%;
   right: 14px;
   z-index: 2;
-  color: rgb(176 198 217 / 20%);
+  color: var(--viz-glass-line);
   font-size: 9px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -586,7 +709,7 @@ onBeforeUnmount(() => {
 .dcr-foot > span {
   max-width: calc(100% - 160px);
   overflow: hidden;
-  color: rgb(197 213 228 / 64%);
+  color: var(--viz-text-tertiary);
   font-size: 9px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -596,9 +719,9 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 3px;
   padding: 3px;
-  border: 1px solid rgb(145 180 211 / 18%);
+  border: 1px solid var(--viz-plate-line);
   border-radius: 5px;
-  background: rgb(7 13 21 / 72%);
+  background: var(--viz-plate);
   backdrop-filter: blur(8px);
   pointer-events: auto;
 }
@@ -612,7 +735,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 3px;
   background: transparent;
-  color: #8fa7bc;
+  color: var(--viz-text-tertiary);
   cursor: pointer;
 }
 
@@ -620,8 +743,30 @@ onBeforeUnmount(() => {
 .dcr-tools button:focus-visible,
 .dcr-tools button.active {
   outline: none;
-  background: rgb(81 137 182 / 20%);
-  color: #e4f1ff;
+  background: var(--viz-accent-soft);
+  color: var(--viz-text-strong);
+}
+
+.dcr-loading {
+  position: absolute;
+  bottom: 10px;
+  left: 10px;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--viz-plate-line);
+  border-radius: var(--radius-xs);
+  background: var(--viz-plate);
+  color: var(--viz-text-secondary);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+.dcr-loading .dcr-spinner {
+  width: 12px;
+  height: 12px;
 }
 
 .dcr-state {
@@ -633,8 +778,8 @@ onBeforeUnmount(() => {
   justify-items: center;
   gap: 8px;
   padding: 28px;
-  background: rgb(6 12 19 / 72%);
-  color: #c6d8e8;
+  background: var(--viz-plate);
+  color: var(--viz-text);
   text-align: center;
 }
 
@@ -645,20 +790,20 @@ onBeforeUnmount(() => {
 
 .dcr-state small {
   max-width: 240px;
-  color: #7f98ad;
+  color: var(--viz-text-tertiary);
   font-size: 9px;
   line-height: 1.55;
 }
 
 .dcr-state.is-error {
-  color: #d9e7f4;
+  color: var(--viz-text);
 }
 
 .dcr-spinner {
   width: 22px;
   height: 22px;
-  border: 2px solid rgb(134 176 211 / 22%);
-  border-top-color: #72b5e7;
+  border: 2px solid var(--viz-line);
+  border-top-color: var(--viz-accent-strong);
   border-radius: 50%;
   animation: dcr-spin 0.8s linear infinite;
 }

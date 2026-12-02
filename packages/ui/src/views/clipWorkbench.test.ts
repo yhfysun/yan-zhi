@@ -83,6 +83,13 @@ describe('ClipWorkbench · 布局（撑满 + 剪辑软件比例）', () => {
     expect(block).not.toMatch(/height:\s*100%/);
   });
 
+  it('皮肤背景与导演台一致：根层走画布，面板走统一表面', () => {
+    expect(declBlockOf(CSS, '.clip-page')).toMatch(/background:\s*var\(--surface-canvas\)/);
+    expect(declBlockOf(CSS, '.cp-top')).toMatch(/background:\s*var\(--surface-panel\)/);
+    expect(declBlockOf(CSS, '.cp-left')).toMatch(/background:\s*var\(--surface-panel\)/);
+    expect(declBlockOf(CSS, '.cp-right')).toMatch(/background:\s*var\(--surface-panel\)/);
+  });
+
   it('★ 监视器占剩余高度、时间轴按内容定高（方向不能反）', () => {
     const monitor = declBlockOf(CSS, '.cp-monitor');
     const timeline = declBlockOf(CSS, '.cp-timeline');
@@ -149,7 +156,8 @@ describe('ClipWorkbench · 布局（撑满 + 剪辑软件比例）', () => {
   });
 
   it('AI 剪辑师保留现有聊天链路，并提供项目级快捷指令', () => {
-    expect(CODE).toContain('class="cp-ai-context"');
+    expect(CODE).not.toContain('class="cp-ai-context"');
+    expect(CSS).not.toContain('.cp-ai-context');
     expect(CODE).toContain('class="cp-ai-actions"');
     expect(CODE).toContain('一句话成片');
     expect(CODE).toContain('智能剪口播');

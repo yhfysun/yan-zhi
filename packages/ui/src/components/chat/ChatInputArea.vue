@@ -173,9 +173,9 @@
 
     <div class="input-box" :class="{ focused: inputFocused, 'is-dragover': dragOver }">
 
-      <div class="input-agent-bar">
+      <div v-if="!agentBarHidden" class="input-agent-bar">
         <!-- 智能体选择器（openspec 8b）：按模式分组 + 搜索 + 折叠记忆 -->
-        <AgentPicker />
+        <AgentPicker @select="onAgentSwitch" />
         <WebConnectorPicker
           v-if="agentStore.selectedId === 'a_builtin_web_connector_agent'"
           @change="setWebConnectorSelection"
@@ -1050,7 +1050,7 @@ import {
   Promotion, Close, Lock, Check, Picture, Document, Tickets, Box, VideoCamera, Headset, Memo, ChatDotRound,
   Operation, Search, Link, Delete, Clock, Tools, Coin, DocumentAdd, Aim, FolderAdd, CopyDocument, DocumentCopy, Loading, CaretRight, Odometer, Star, View, Download, Microphone,
 } from '@element-plus/icons-vue';
-import { activeMode } from '../../stores/mode';
+import { activeMode, isFixedAgentMode } from '../../stores/mode';
 import { useChat } from '../../composables/chat/useChat';
 // ★ 移动端长按（触屏专属，内部只认 pointerType==='touch'，桌面端零影响）
 import { bindLongPress } from '../../composables/useLongPress';
@@ -1069,6 +1069,13 @@ import { useRouter } from 'vue-router';
 import AgentAvatar from '../AgentAvatar.vue';
 import AgentPicker from './AgentPicker.vue';
 import WebConnectorPicker from './WebConnectorPicker.vue';
+
+const props = defineProps<{
+  hideAgentBar?: boolean;
+}>();
+const agentSwitchLocked = computed(() => isFixedAgentMode(activeMode.value));
+const agentBarHidden = computed(() => !!props.hideAgentBar || agentSwitchLocked.value);
+const agentSwitchBlocked = computed(() => agentBarHidden.value);
 
 const {
   inputFocused, workspaceDir, hasWorkspaceDir, clearWorkspaceDir, showWorkspaceDir, showMount, store, showSkills, mountedSkillIds,
@@ -2180,7 +2187,16 @@ function runCommandDef(def: CommandDef | undefined | null, parsed?: ParsedComman
   if (def.run === 'help') { showCommandHelp(parsed?.args?.[0] || ''); return; }
   // ★ 工具型命令（kind='tool'，如安全模式的 /portscan）：先确认再执行，结果以"运行卡"呈现
   if (def.kind === 'tool') { void runToolCommand(def, parsed); return; }
-  if (def.run === 'agent') { slashMode.value = 'agent'; slashIndex.value = 0; slashMenuOpen.value = true; return; }
+  if (def.run === 'agent') {
+    if (agentSwitchBlocked.value) {
+      ElMessage.info('当前工作台已绑定固定助手，不能切换智能体');
+      return;
+    }
+    slashMode.value = 'agent';
+    slashIndex.value = 0;
+    slashMenuOpen.value = true;
+    return;
+  }
   if (def.run === 'model') { slashMode.value = 'model'; slashIndex.value = 0; slashMenuOpen.value = true; return; }
   slashMenuOpen.value = false;
   input.value = '';
@@ -2445,6 +2461,11 @@ function runCommandInput(): boolean {
 }
 
 function pickSlashAgent(ag: { id: string }) {
+  if (agentSwitchBlocked.value) {
+    slashMenuOpen.value = false;
+    ElMessage.info('当前工作台已绑定固定助手，不能切换智能体');
+    return;
+  }
   onAgentSwitch(ag.id);
   slashMenuOpen.value = false;
   input.value = '';

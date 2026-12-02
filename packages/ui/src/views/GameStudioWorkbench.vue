@@ -1,235 +1,334 @@
 <template>
   <div class="game-studio-page" :class="`is-lead-${lead}`">
-    <!-- hero 只在人工模式显示：AI 模式要让位给对话，标题不需要占一屏 -->
-    <header v-if="lead === 'human'" class="gs-hero">
-      <div class="gs-heading">
-        <span class="gs-eyebrow"><el-icon :size="14"><VideoPlay /></el-icon>游戏工作室</span>
-        <h2>制作自己的游戏</h2>
-        <p>从空白工程开始：创建可运行的 Canvas 2D 最小工程，编辑源码、真实预览，再逐步开放校验与发布。工程、版本和产物都保存在本机工作区。</p>
-      </div>
-    </header>
-
-    <!-- ===== AI 模式：左「工程清单」+ 右「游戏制作人对话」，对话是主视觉 ===== -->
-    <div v-if="lead === 'ai'" class="gs-ai-layout">
-      <main class="gs-ai-chat">
-        <div class="gs-ai-chat-head">
-          <el-icon :size="14"><Monitor /></el-icon>
-          <span class="gs-ai-chat-title">{{ convTitle }}</span>
-          <span class="gs-ai-chat-hint">描述你想做的游戏，我来建工程、改代码、跑校验</span>
+    <div v-if="lead === 'ai'" class="gs-ai-shell">
+      <header class="gs-ai-top">
+        <div>
+          <span class="gs-eyebrow"><el-icon :size="14"><VideoPlay /></el-icon>游戏制作人</span>
+          <h2>{{ convTitle }}</h2>
         </div>
-        <div class="gs-ai-chat-msgs"><ChatMessageList /></div>
-        <ChatInputArea />
-      </main>
-
-      <aside class="gs-ai-side" aria-label="工程清单">
-        <div class="gs-ai-side-head">
-          <strong>我的工程</strong>
-          <el-button text size="small" :loading="loading" @click="refresh">
+        <div class="gs-ai-top-actions">
+          <span class="gs-live-chip"><i />{{ previewStatus.running ? '预览服务运行中' : '本机预览待命' }}</span>
+          <el-button text :loading="loading" @click="refresh">
             <el-icon><Refresh /></el-icon>
           </el-button>
         </div>
-        <div v-if="!projects.length" class="gs-ai-side-empty">
-          还没有工程，直接在左侧对我说你想要的游戏
-        </div>
-        <button
-          v-for="p in projects"
-          :key="p.id"
-          type="button"
-          class="gs-ai-proj"
-          :title="p.title"
-          @click="openEditor(p)"
-        >
-          <span class="gs-ai-proj-title">{{ p.title }}</span>
-          <span class="gs-ai-proj-meta">{{ p.orientation === 'portrait' ? '9:16' : '16:9' }} · rev {{ p.currentRevision }}</span>
-        </button>
-      </aside>
+      </header>
+
+      <div class="gs-ai-layout">
+        <main class="gs-ai-chat">
+          <div class="gs-ai-commandbar">
+            <span><el-icon :size="14"><Monitor /></el-icon>描述目标，制作人会读取工程、修改并跑校验</span>
+            <span>{{ uniqueProjects.length }} 个作品 · {{ projectCopies }} 个历史副本已收纳</span>
+          </div>
+          <div class="gs-ai-chat-msgs"><ChatMessageList /></div>
+          <ChatInputArea />
+        </main>
+
+        <aside class="gs-ai-side" aria-label="工程清单">
+          <section v-if="featuredProject" class="gs-ai-stage">
+            <GameStagePreview
+              :variant="stageVariant(featuredProject)"
+              :label="featuredProject.title"
+              :caption="`${runtimeLabel(featuredProject.runtime)} · ${orientationLabel(featuredProject.orientation)}`"
+            />
+            <div class="gs-ai-stage-copy">
+              <div>
+                <strong>{{ featuredProject.title }}</strong>
+                <span>{{ statusLabel(featuredProject.status) }} · rev {{ featuredProject.currentRevision }}</span>
+              </div>
+              <el-button type="primary" size="small" @click="openEditor(featuredProject)">继续制作</el-button>
+            </div>
+          </section>
+          <div class="gs-ai-side-head">
+            <div>
+              <strong>我的工程</strong>
+              <span>按最近修改排序</span>
+            </div>
+            <span class="gs-count">{{ uniqueProjects.length }}</span>
+          </div>
+          <div v-if="!uniqueProjects.length" class="gs-ai-side-empty">
+            还没有工程，直接在左侧描述你想做的游戏。
+          </div>
+          <button
+            v-for="p in uniqueProjects.slice(0, 18)"
+            :key="p.id"
+            type="button"
+            class="gs-ai-proj"
+            :title="p.title"
+            @click="openEditor(p)"
+          >
+            <span class="gs-ai-proj-mark" :class="`is-${stageVariant(p)}`"><el-icon><VideoPlay /></el-icon></span>
+            <span class="gs-ai-proj-copy">
+              <strong>{{ p.title }}</strong>
+              <span>{{ statusLabel(p.status) }} · {{ orientationLabel(p.orientation) }} · rev {{ p.currentRevision }}</span>
+            </span>
+          </button>
+        </aside>
+      </div>
     </div>
 
-    <!-- ===== 人工模式：工程库（新建 + 模板 + 我的工程）+ 能力说明 ===== -->
-    <div v-else class="gs-layout">
-      <main class="gs-main">
-        <section class="gs-section">
-          <div class="gs-section-head">
-            <div>
-              <h3>新建工程</h3>
-              <p>创建后即可预览运行的最小 Canvas 2D 工程（占位玩法 + 设计文档脚手架）。</p>
-            </div>
-          </div>
-          <form class="gs-create" @submit.prevent="createProject">
-            <el-input
-              v-model="newTitle"
-              maxlength="60"
-              show-word-limit
-              placeholder="工程名称，例如：灯笼跳跃"
-              :disabled="creating"
+    <div v-else class="gs-human-shell">
+      <header class="gs-studio-head">
+        <div class="gs-studio-title">
+          <span class="gs-eyebrow"><el-icon :size="14"><VideoPlay /></el-icon>GAME WORKBENCH</span>
+          <h2>制作自己的游戏</h2>
+          <p>先看作品，再进舞台。把模板、试玩、3D 预演和发布证据收进同一条创作路径。</p>
+        </div>
+        <div class="gs-studio-summary" aria-label="工作室概况">
+          <div><strong>{{ uniqueProjects.length }}</strong><span>作品</span></div>
+          <div><strong>{{ playableProjects }}</strong><span>已验证</span></div>
+          <div><strong>{{ templates.length }}</strong><span>模板</span></div>
+          <div><strong>{{ publications.length }}</strong><span>发布</span></div>
+        </div>
+      </header>
+
+      <div class="gs-cockpit-grid">
+        <main class="gs-cockpit-main">
+          <section v-if="featuredProject" class="gs-feature-stage" aria-label="当前作品">
+            <GameStagePreview
+              :variant="stageVariant(featuredProject)"
+              :label="featuredProject.title"
+              :caption="`${runtimeLabel(featuredProject.runtime)} · ${orientationLabel(featuredProject.orientation)} · rev ${featuredProject.currentRevision}`"
             />
-            <el-radio-group v-model="newOrientation" :disabled="creating">
-              <el-radio-button value="landscape">横屏 16:9</el-radio-button>
-              <el-radio-button value="portrait">竖屏 9:16</el-radio-button>
-            </el-radio-group>
-            <el-button type="primary" native-type="submit" :loading="creating">创建工程</el-button>
-          </form>
-        </section>
-
-        <section class="gs-section">
-          <div class="gs-section-head">
-            <div>
-              <h3>从模板开始</h3>
-              <p>可玩模板均含完整来源与许可记录（Apache-2.0 合规移植）；Remix 会复制成独立工程，原模板不变。</p>
-            </div>
-            <span v-if="templates.length" class="gs-count">{{ templates.length }} 个模板</span>
-          </div>
-          <div v-if="!templates.length" class="gs-state gs-empty">
-            <el-icon :size="24"><Files /></el-icon>
-            <strong>模板库为空</strong>
-            <span>运行模板移植脚本或通过安装接口导入模板包。</span>
-          </div>
-          <div v-else class="gs-template-grid">
-            <article v-for="tpl in templates" :key="tpl.id" class="gs-template-card">
-              <div class="gs-template-head">
-                <strong>{{ tpl.title }}</strong>
-                <span class="gs-badge" :class="{ 'is-portrait': tpl.orientation === 'portrait' }">
-                  {{ tpl.orientation === 'portrait' ? '9:16' : '16:9' }}
-                </span>
+            <div class="gs-feature-copy">
+              <div class="gs-feature-kicker">
+                <span>继续创作</span>
+                <span>{{ statusLabel(featuredProject.status) }}</span>
+                <span>更新于 {{ formatTime(featuredProject.updatedAt) }}</span>
               </div>
-              <p class="gs-template-desc">{{ tpl.description || '暂无简介' }}</p>
-              <div class="gs-template-foot">
-                <span class="gs-template-meta">{{ tpl.runtime === 'three3d' ? '3D' : 'Canvas 2D' }} · {{ tpl.provenance?.license || '未标注' }}</span>
-                <el-button size="small" type="primary" :loading="remixingId === tpl.id" @click="remixTemplate(tpl)">Remix 创建</el-button>
+              <h3>{{ featuredProject.title }}</h3>
+              <p>{{ featuredProject.runtime === 'three3d' ? '3D 场景作品已接入导演预演引擎，可先看空间、镜头与氛围，再进入试玩台验证玩法。' : '从当前版本继续：进入作品舞台，优先试玩，再按任务展开代码、资产与质量诊断。' }}</p>
+              <div class="gs-feature-actions">
+                <el-button type="primary" @click="openEditor(featuredProject)">
+                  <el-icon><VideoPlay /></el-icon>进入舞台
+                </el-button>
+                <el-button :loading="previewingId === featuredProject.id" @click="openPreview(featuredProject)">
+                  <el-icon><Monitor /></el-icon>预览运行
+                </el-button>
               </div>
-            </article>
-          </div>
-        </section>
-
-        <section class="gs-section">
-          <div class="gs-section-head">
-            <div>
-              <h3>我的工程</h3>
-              <p>数据来自本机游戏工作室工作区，重启后仍在。</p>
             </div>
-            <el-button text :loading="loading" @click="refresh">
-              <el-icon><Refresh /></el-icon>刷新
-            </el-button>
-          </div>
+          </section>
 
-          <div v-if="loadError" class="gs-state gs-state-error" role="alert">
-            <el-icon :size="22"><WarningFilled /></el-icon>
-            <strong>读取工程失败</strong>
-            <span>{{ loadError }}</span>
-            <el-button size="small" @click="refresh">重试</el-button>
-          </div>
-
-          <div v-else-if="loading && !projects.length" class="gs-state" role="status">
-            <el-icon :size="22" class="is-spin"><Loading /></el-icon>
-            <span>正在读取工程…</span>
-          </div>
-
-          <div v-else-if="!projects.length" class="gs-state gs-empty">
-            <el-icon :size="24"><FolderOpened /></el-icon>
+          <section v-else class="gs-empty-stage gs-empty">
+            <div class="gs-empty-grid" aria-hidden="true" />
+            <el-icon :size="28"><FolderOpened /></el-icon>
             <strong>还没有游戏工程</strong>
-            <span>在上方输入名称，创建第一个可运行版本。</span>
-          </div>
+            <span>从右侧命名新作，或从下方挑一个可玩模板。</span>
+          </section>
 
-          <div v-else class="gs-project-list">
-            <article v-for="project in projects" :key="project.id" class="gs-project">
-              <div class="gs-project-cover" aria-hidden="true">
-                <el-icon :size="22"><Film /></el-icon>
+          <section class="gs-projects-section">
+            <div class="gs-section-head">
+              <div>
+                <span class="gs-section-index">01</span>
+                <h3>我的工程</h3>
+                <p>同名历史副本已合并显示，只保留最近可继续的版本入口。</p>
               </div>
-              <div class="gs-project-copy">
-                <strong>{{ project.title }}</strong>
-                <span>{{ statusLabel(project.status) }} · {{ project.runtime === 'canvas2d' ? 'Canvas 2D' : project.runtime }} · {{ project.orientation === 'portrait' ? '竖屏 9:16' : '横屏 16:9' }} · rev {{ project.currentRevision }}</span>
-                <span class="gs-project-time">更新于 {{ formatTime(project.updatedAt) }}</span>
-              </div>
-              <div class="gs-project-actions">
-                <el-button size="small" type="primary" @click="openEditor(project)">继续制作</el-button>
-                <el-button size="small" :loading="previewingId === project.id" @click="openPreview(project)">预览运行</el-button>
-                <el-button size="small" @click="confirmDelete(project)">删除</el-button>
-              </div>
-            </article>
-          </div>
-        </section>
-
-        <section class="gs-section">
-          <div class="gs-section-head">
-            <div>
-              <h3>本地游戏库</h3>
-              <p>通过质量门槛并导出的构建（含工程、来源与许可记录）。</p>
+              <el-button text :loading="loading" @click="refresh">
+                <el-icon><Refresh /></el-icon>刷新
+              </el-button>
             </div>
-            <span v-if="publications.length" class="gs-count">{{ publications.length }} 个发布</span>
-          </div>
-          <div v-if="!publications.length" class="gs-state gs-empty">
-            <el-icon :size="24"><Box /></el-icon>
-            <strong>还没有发布记录</strong>
-            <span>在编辑器的"质量与证据"面板导出 ZIP 后，发布记录会出现在这里。</span>
-          </div>
-          <div v-else class="gs-project-list">
-            <article v-for="pub in publications" :key="pub.id" class="gs-project">
-              <div class="gs-project-cover" aria-hidden="true">
-                <el-icon :size="22"><Box /></el-icon>
+
+            <div v-if="loadError" class="gs-state gs-state-error" role="alert">
+              <el-icon :size="22"><WarningFilled /></el-icon>
+              <strong>读取工程失败</strong>
+              <span>{{ loadError }}</span>
+              <el-button size="small" @click="refresh">重试</el-button>
+            </div>
+            <div v-else-if="loading && !projects.length" class="gs-state" role="status">
+              <el-icon :size="22" class="is-spin"><Loading /></el-icon>
+              <span>正在读取工程…</span>
+            </div>
+            <div v-else-if="!projects.length" class="gs-state gs-empty">
+              <strong>还没有游戏工程</strong>
+              <span>创建后会出现在这里，并保留真实版本记录。</span>
+            </div>
+            <div v-else class="gs-project-grid">
+              <article
+                v-for="project in recentProjects"
+                :key="project.id"
+                class="gs-project"
+                :class="`is-${stageVariant(project)}`"
+              >
+                <button type="button" class="gs-project-open" :title="`打开 ${project.title}`" @click="openEditor(project)" />
+                <div class="gs-project-visual" aria-hidden="true">
+                  <span class="gs-project-scan" />
+                  <span class="gs-project-runtime">{{ project.runtime === 'three3d' ? '3D' : '2D' }}</span>
+                  <el-icon :size="25"><Film /></el-icon>
+                </div>
+                <div class="gs-project-copy">
+                  <strong>{{ project.title }}</strong>
+                  <span>{{ statusLabel(project.status) }} · {{ runtimeLabel(project.runtime) }} · {{ orientationLabel(project.orientation) }} · rev {{ project.currentRevision }}</span>
+                  <span class="gs-project-time">更新于 {{ formatTime(project.updatedAt) }}</span>
+                </div>
+                <div class="gs-project-actions">
+                  <el-button size="small" type="primary" @click.stop="openEditor(project)">继续制作</el-button>
+                  <el-button size="small" :loading="previewingId === project.id" @click.stop="openPreview(project)">试玩</el-button>
+                  <el-button size="small" text @click.stop="confirmDelete(project)">删除</el-button>
+                </div>
+              </article>
+              <button v-if="uniqueProjects.length > recentProjects.length" type="button" class="gs-show-all" @click="showAllProjects = !showAllProjects">
+                {{ showAllProjects ? '收起历史作品' : `查看全部 ${uniqueProjects.length} 个作品` }}
+              </button>
+              <article
+                v-for="project in showAllProjects ? uniqueProjects.slice(recentProjects.length) : []"
+                :key="project.id"
+                class="gs-project is-compact"
+                :class="`is-${stageVariant(project)}`"
+              >
+                <div class="gs-project-visual" aria-hidden="true"><el-icon :size="22"><Film /></el-icon></div>
+                <div class="gs-project-copy">
+                  <strong>{{ project.title }}</strong>
+                  <span>{{ statusLabel(project.status) }} · rev {{ project.currentRevision }}</span>
+                </div>
+                <el-button size="small" @click="openEditor(project)">打开</el-button>
+              </article>
+            </div>
+          </section>
+
+          <section class="gs-template-section">
+            <div class="gs-section-head">
+              <div>
+                <span class="gs-section-index">02</span>
+                <h3>从模板开始</h3>
+                <p>先得到一局可玩内容，再改玩法、主题和镜头。Remix 会创建独立工程。</p>
               </div>
-              <div class="gs-project-copy">
-                <strong>{{ pub.projectTitle }}</strong>
-                <span>{{ pub.status === 'published' ? '已发布' : pub.status }} · {{ pub.target === 'local-zip' ? '独立 ZIP 包' : pub.target }} · rev {{ pub.revision }}</span>
-                <span class="gs-project-time">{{ formatTime(pub.createdAt) }}</span>
+              <span v-if="templates.length" class="gs-count">{{ templates.length }} 个模板</span>
+            </div>
+            <div v-if="!templates.length" class="gs-state gs-empty">
+              <el-icon :size="24"><Files /></el-icon>
+              <strong>模板库为空</strong>
+              <span>安装模板包后，可玩起点会出现在这里。</span>
+            </div>
+            <div v-else class="gs-template-grid">
+              <article
+                v-for="tpl in visibleTemplates"
+                :key="tpl.id"
+                class="gs-template-card"
+                :class="`is-${stageVariant(tpl)}`"
+              >
+                <div class="gs-template-visual" aria-hidden="true">
+                  <span>{{ templateCategory(tpl) }}</span>
+                  <strong>{{ tpl.runtime === 'three3d' ? '3D' : '2D' }}</strong>
+                  <i />
+                </div>
+                <div class="gs-template-body">
+                  <div class="gs-template-head">
+                    <strong>{{ tpl.title }}</strong>
+                    <span class="gs-badge" :class="{ 'is-portrait': tpl.orientation === 'portrait' }">
+                      {{ tpl.orientation === 'portrait' ? '9:16' : '16:9' }}
+                    </span>
+                  </div>
+                  <p class="gs-template-desc">{{ tpl.description || '可玩模板，Remix 后可继续修改。' }}</p>
+                  <div class="gs-template-foot">
+                    <span class="gs-template-meta">{{ tpl.provenance?.license || '授权待补充' }}</span>
+                    <el-button size="small" type="primary" :loading="remixingId === tpl.id" @click="remixTemplate(tpl)">Remix 创建</el-button>
+                  </div>
+                </div>
+              </article>
+            </div>
+            <button v-if="templates.length > 6" type="button" class="gs-show-all" @click="showAllTemplates = !showAllTemplates">
+              {{ showAllTemplates ? '收起模板' : `查看全部 ${templates.length} 个模板` }}
+            </button>
+          </section>
+
+          <section class="gs-publications-section">
+            <div class="gs-section-head">
+              <div>
+                <span class="gs-section-index">03</span>
+                <h3>本地游戏库</h3>
+                <p>通过质量门槛并导出的构建，才会进入这里。</p>
               </div>
-            </article>
-          </div>
-        </section>
+              <span v-if="publications.length" class="gs-count">{{ publications.length }} 个发布</span>
+            </div>
+            <div v-if="!publications.length" class="gs-publish-empty">
+              <el-icon :size="20"><Box /></el-icon>
+              <span>还没有发布记录</span>
+              <small>在创作舞台完成试玩和质量检查后，可导出独立游戏包。</small>
+            </div>
+            <div v-else class="gs-publication-list">
+              <article v-for="pub in publications" :key="pub.id">
+                <span class="gs-publication-mark"><el-icon><Box /></el-icon></span>
+                <div>
+                  <strong>{{ pub.projectTitle }}</strong>
+                  <span>{{ pub.target === 'local-zip' ? '独立 ZIP 包' : pub.target }} · rev {{ pub.revision }}</span>
+                </div>
+                <time>{{ formatTime(pub.createdAt) }}</time>
+              </article>
+            </div>
+          </section>
+        </main>
 
-        <section class="gs-production">
-          <div class="gs-production-head">
-            <h3>生产闭环</h3>
-            <span>每一次结果都来自真实工程和真实产物</span>
-          </div>
-          <ol class="gs-pipeline">
-            <li class="is-active"><b>01</b><span>创建</span></li>
-            <li class="is-active"><b>02</b><span>源码编辑</span></li>
-            <li class="is-active"><b>03</b><span>真实预览</span></li>
-            <li><b>04</b><span>validate</span></li>
-            <li><b>05</b><span>simulate / playtest</span></li>
-            <li><b>06</b><span>封面 / 预告片</span></li>
-            <li><b>07</b><span>本地发布</span></li>
-          </ol>
-        </section>
-      </main>
+        <aside class="gs-studio-rail">
+          <section class="gs-rail-create">
+            <div class="gs-rail-head">
+              <span class="gs-section-index">NEW</span>
+              <h3>新建工程</h3>
+            </div>
+            <form class="gs-create" @submit.prevent="createProject">
+              <el-input
+                v-model="newTitle"
+                maxlength="60"
+                placeholder="作品名，例如：灯笼跳跃"
+                :disabled="creating"
+              />
+              <el-radio-group v-model="newOrientation" :disabled="creating">
+                <el-radio-button value="landscape">横屏 16:9</el-radio-button>
+                <el-radio-button value="portrait">竖屏 9:16</el-radio-button>
+              </el-radio-group>
+              <el-button type="primary" native-type="submit" :loading="creating" :disabled="!canCreate">创建工程</el-button>
+            </form>
+          </section>
 
-      <!-- 右栏：能力与边界说明（人工模式专用；AI 模式的对话在主区） -->
-      <aside class="gs-side">
-        <section class="gs-side-card">
-          <div class="gs-side-title">
-            <el-icon><Monitor /></el-icon>
-            <strong>预览运行器</strong>
-          </div>
-          <div class="gs-capability">
-            <span>本机预览服务</span>
-            <em :class="{ ok: previewStatus.running }">{{ previewStatus.running ? '运行中' : '按需启动' }}</em>
-          </div>
-          <div class="gs-capability">
-            <span>隔离 origin</span>
-            <em class="ok">游戏与宿主互不可见</em>
-          </div>
-          <div class="gs-capability">
-            <span>控制台错误回传</span>
-            <em class="ok">预览窗自动上报</em>
-          </div>
-          <div class="gs-capability">
-            <span>校验 / 仿真 / 发布</span>
-            <em>按阶段开放</em>
-          </div>
-        </section>
+          <section class="gs-rail-block">
+            <div class="gs-rail-head">
+              <el-icon><Monitor /></el-icon>
+              <h3>预览运行器</h3>
+            </div>
+            <div class="gs-capability">
+              <span>本机预览服务</span>
+              <em :class="{ ok: previewStatus.running }">{{ previewStatus.running ? '运行中' : '按需启动' }}</em>
+            </div>
+            <div class="gs-capability">
+              <span>游戏隔离 origin</span>
+              <em class="ok">已启用</em>
+            </div>
+            <div class="gs-capability">
+              <span>3D 场景预演</span>
+              <em class="ok">导演引擎复用</em>
+            </div>
+            <div class="gs-capability">
+              <span>质量与发布</span>
+              <em>按阶段开放</em>
+            </div>
+          </section>
 
-        <section class="gs-side-card gs-boundary">
-          <div class="gs-side-title">
-            <el-icon><InfoFilled /></el-icon>
-            <strong>和 AI 代玩有什么区别？</strong>
-          </div>
-          <p><b>游戏工作室</b>制作、修改和测试自己的游戏工程，产出源码、封面、预告片和发布包。</p>
-          <p><b>AI 代玩</b>在顶栏游戏窗里操作你打开的现成网页游戏，不创建工程，也不修改源码。</p>
-          <el-button size="small" @click="openAiPlay">
-            <el-icon><Gamepad2 /></el-icon>打开 AI 代玩
-          </el-button>
-        </section>
-      </aside>
+          <section class="gs-rail-block">
+            <div class="gs-rail-head">
+              <span class="gs-section-index">FLOW</span>
+              <h3>生产闭环</h3>
+            </div>
+            <ol class="gs-pipeline">
+              <li class="is-active"><b>01</b><span>选作品</span></li>
+              <li class="is-active"><b>02</b><span>试玩</span></li>
+              <li class="is-active"><b>03</b><span>改玩法</span></li>
+              <li><b>04</b><span>质量诊断</span></li>
+              <li><b>05</b><span>预览发布</span></li>
+            </ol>
+          </section>
+
+          <section class="gs-rail-block gs-boundary">
+            <div class="gs-rail-head">
+              <el-icon><InfoFilled /></el-icon>
+              <h3>和 AI 代玩有什么区别？</h3>
+            </div>
+            <p><b>游戏工作室</b>制作和修改你的游戏工程，产出源码、场景、试玩证据和发布包。</p>
+            <p><b>AI 代玩</b>操作现成网页游戏，不创建工程，也不修改源码。</p>
+            <el-button size="small" @click="openAiPlay">
+              <el-icon><Gamepad2 /></el-icon>打开 AI 代玩
+            </el-button>
+          </section>
+        </aside>
+      </div>
     </div>
 
     <GameProjectEditor
@@ -260,6 +359,7 @@ import {
 import { Gamepad2 } from 'lucide-vue-next';
 import { api } from '../api/client';
 import GameProjectEditor from './GameProjectEditor.vue';
+import GameStagePreview from '../components/game/GameStagePreview.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import { activeMode, leadOf } from '../stores/mode';
@@ -343,8 +443,56 @@ const newTitle = ref('');
 const newOrientation = ref<'landscape' | 'portrait'>('landscape');
 const previewingId = ref('');
 const editingProject = ref<GameProjectSummary | null>(null);
+const showAllProjects = ref(false);
+const showAllTemplates = ref(false);
 
 const canCreate = computed(() => newTitle.value.trim().length > 0 && !creating.value);
+const sortedProjects = computed(() => [...projects.value].sort((a, b) => b.updatedAt - a.updatedAt));
+const uniqueProjects = computed(() => {
+  const seen = new Set<string>();
+  return sortedProjects.value.filter((project) => {
+    const key = `${project.title.trim()}|${project.runtime}|${project.orientation}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+});
+const projectCopies = computed(() => Math.max(0, projects.value.length - uniqueProjects.value.length));
+const featuredProject = computed(() => uniqueProjects.value[0] || null);
+const recentProjects = computed(() => uniqueProjects.value.slice(0, 6));
+const visibleTemplates = computed(() => (
+  showAllTemplates.value ? templates.value : templates.value.slice(0, 6)
+));
+const playableProjects = computed(() => uniqueProjects.value.filter((project) => (
+  project.status === 'verified' || project.status === 'published'
+)).length);
+
+type StageVariant = 'chibi' | 'neon' | 'stars' | 'studio';
+
+function stageVariant(item: { title: string; runtime: string }): StageVariant {
+  const text = `${item.title} ${item.runtime}`.toLowerCase();
+  if (/霓虹|赛博|neon|racing|漂移|太空|space/.test(text)) return 'neon';
+  if (/观星|mbti|人格|姓氏|甜咸|星空|stars/.test(text)) return 'stars';
+  if (/赤壁|三国|chibi|three3d|3d/.test(text)) return 'chibi';
+  return 'studio';
+}
+
+function templateCategory(tpl: GameTemplateSummary): string {
+  const text = `${tpl.title} ${tpl.description}`;
+  if (/赤壁|三国|观星|姓氏|甜咸|MBTI/i.test(text)) return '直播互动';
+  if (tpl.runtime === 'three3d') return '3D 玩法';
+  return 'Canvas 玩法';
+}
+
+function runtimeLabel(runtime: string): string {
+  if (runtime === 'three3d') return '3D 场景';
+  if (runtime === 'canvas2d') return 'Canvas 2D';
+  return runtime || '游戏工程';
+}
+
+function orientationLabel(orientation: GameProjectSummary['orientation']): string {
+  return orientation === 'portrait' ? '竖屏 9:16' : '横屏 16:9';
+}
 
 function openEditor(project: GameProjectSummary): void {
   editingProject.value = project;
@@ -551,259 +699,872 @@ onMounted(() => void refresh());
 
 <style scoped>
 .game-studio-page {
+  --gs-bg: var(--glass-bg-panel, var(--glass-bg, var(--color-bg)));
+  --gs-panel: var(--glass-bg-panel-sm, var(--glass-bg, var(--color-surface)));
+  --gs-panel-2: color-mix(in srgb, var(--gs-panel) 86%, var(--color-surface-hover));
+  --gs-line: var(--color-border);
+  --gs-line-strong: var(--color-border-strong);
+  --gs-text: var(--color-text);
+  --gs-text-2: var(--color-text-secondary);
+  --gs-text-3: var(--color-text-tertiary);
+  --gs-accent: var(--color-primary);
+  --gs-accent-2: var(--el-color-warning);
+  --gs-danger: var(--el-color-danger);
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 24px 28px 36px;
-  color: var(--el-text-color-primary);
+  padding: 24px 28px 40px;
+  color: var(--gs-text);
   background:
-    radial-gradient(circle at 8% 0%, color-mix(in srgb, #0f9f8f 10%, transparent), transparent 34%),
-    linear-gradient(180deg, color-mix(in srgb, var(--el-bg-color) 94%, #dff8f1), var(--el-bg-color));
+    radial-gradient(circle at 8% 2%, color-mix(in srgb, var(--color-primary) 12%, transparent), transparent 24%),
+    radial-gradient(circle at 100% 32%, color-mix(in srgb, var(--el-color-warning) 8%, transparent), transparent 24%),
+    color-mix(in srgb, var(--gs-bg) 92%, transparent);
+  font-family: 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
-.gs-hero, .gs-layout { max-width: 1320px; margin: 0 auto; }
-.gs-hero { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; }
-.gs-heading { max-width: 760px; }
+.game-studio-page :deep(.el-button) {
+  border-radius: 5px;
+}
+.game-studio-page :deep(.el-button--primary) {
+  font-weight: 700;
+}
+.gs-human-shell,
+.gs-ai-shell {
+  width: min(1480px, 100%);
+  margin: 0 auto;
+}
 .gs-eyebrow {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: #0f766e;
-  font-size: 12px;
-  font-weight: 700;
-}
-.gs-heading h2 { margin: 8px 0 8px; font-size: 28px; line-height: 1.2; letter-spacing: 0; }
-.gs-heading p { margin: 0; color: var(--el-text-color-secondary); font-size: 13px; line-height: 1.75; }
-.gs-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 18px; margin-top: 18px; align-items: start; }
-.gs-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.gs-section, .gs-production, .gs-side-card {
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--el-bg-color) 88%, transparent);
-}
-.gs-section { padding: 18px; }
-.gs-section-head, .gs-production-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-.gs-section h3, .gs-production h3 { margin: 0; font-size: 15px; }
-.gs-section-head p { margin: 4px 0 0; color: var(--el-text-color-secondary); font-size: 12px; }
-.gs-create {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
-  gap: 10px;
-  align-items: center;
-  margin-top: 14px;
-}
-.gs-state {
-  margin-top: 14px;
-  min-height: 130px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  color: var(--el-text-color-secondary);
-  border: 1px dashed var(--el-border-color);
-  border-radius: 8px;
-  text-align: center;
-}
-.gs-state strong { color: var(--el-text-color-primary); font-size: 13px; }
-.gs-state span { font-size: 12px; }
-.gs-state-error { border-color: color-mix(in srgb, var(--el-color-danger) 40%, var(--el-border-color)); }
-.gs-state .is-spin { animation: gs-spin 1s linear infinite; }
-.gs-project-list { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
-.gs-project {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-}
-.gs-project:hover { border-color: color-mix(in srgb, #0f9f8f 45%, var(--el-border-color)); }
-.gs-project-cover {
-  width: 54px;
-  height: 38px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  color: var(--el-text-color-secondary);
-  background: var(--el-fill-color-light);
-  flex: none;
-}
-.gs-project-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; }
-.gs-project-copy strong { font-size: 13px; }
-.gs-project-copy span { color: var(--el-text-color-secondary); font-size: 11px; }
-.gs-project-time { color: var(--el-text-color-placeholder); }
-.gs-project-actions { display: flex; gap: 6px; flex: none; }
-.gs-template-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 10px;
-  margin-top: 14px;
-}
-.gs-template-card {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 8px;
-  background: var(--el-fill-color-blank);
-}
-.gs-template-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.gs-template-head strong { font-size: 13px; }
-.gs-badge {
-  padding: 1px 8px;
-  border-radius: 10px;
+  color: var(--gs-accent);
+  font-family: 'JetBrains Mono', Consolas, monospace;
   font-size: 10px;
-  color: #0f766e;
-  background: color-mix(in srgb, #0f9f8f 12%, transparent);
-  flex: none;
+  font-weight: 700;
+  letter-spacing: 0.12em;
 }
-.gs-badge.is-portrait { color: #7c3aed; background: color-mix(in srgb, #7c3aed 12%, transparent); }
-.gs-template-desc {
+.gs-studio-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 30px;
+  padding: 0 2px 24px;
+  border-bottom: 1px solid var(--gs-line);
+}
+.gs-studio-title { min-width: 0; max-width: 800px; }
+.gs-studio-title h2 {
+  margin: 9px 0 8px;
+  color: var(--gs-text);
+  font-size: clamp(28px, 3vw, 42px);
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+}
+.gs-studio-title p {
+  max-width: 720px;
   margin: 0;
-  color: var(--el-text-color-secondary);
+  color: var(--gs-text-2);
+  font-size: 13px;
+  line-height: 1.8;
+}
+.gs-studio-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(58px, 1fr));
+  gap: 1px;
+  min-width: 330px;
+  overflow: hidden;
+  border: 1px solid var(--gs-line);
+  border-radius: 7px;
+  background: var(--gs-line);
+}
+.gs-studio-summary div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 12px 14px;
+  background: var(--gs-panel);
+}
+.gs-studio-summary strong {
+  color: var(--gs-text);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 19px;
+  line-height: 1.1;
+}
+.gs-studio-summary span {
+  color: var(--gs-text-3);
+  font-size: 10px;
+}
+.gs-cockpit-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 318px;
+  gap: 22px;
+  padding-top: 22px;
+  align-items: start;
+}
+.gs-cockpit-main {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+  min-width: 0;
+}
+.gs-feature-stage {
+  position: relative;
+  min-height: 510px;
+  overflow: hidden;
+  border: 1px solid var(--gs-line-strong);
+  border-radius: 8px;
+  background: #0a1013;
+}
+.gs-feature-stage :deep(.game-stage-preview) {
+  position: absolute;
+  inset: 0;
+}
+.gs-feature-copy {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  width: min(420px, 44%);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 56px 34px 34px;
+  background:
+    linear-gradient(90deg, transparent 0%, rgba(8, 13, 16, 0.74) 26%, rgba(8, 13, 16, 0.97) 100%);
+  pointer-events: none;
+}
+.gs-feature-copy > * { pointer-events: auto; }
+.gs-feature-kicker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.gs-feature-kicker span {
+  padding: 3px 7px;
+  border: 1px solid rgba(112, 226, 207, 0.24);
+  border-radius: 999px;
+  color: #b8eee5;
+  background: rgba(18, 55, 50, 0.52);
+  font-size: 10px;
+}
+.gs-feature-copy h3 {
+  margin: 0 0 10px;
+  color: var(--gs-text);
+  font-size: 28px;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+.gs-feature-copy p {
+  margin: 0;
+  color: var(--gs-text-2);
+  font-size: 12px;
+  line-height: 1.75;
+}
+.gs-feature-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 22px;
+}
+.gs-empty-stage {
+  position: relative;
+  min-height: 390px;
+  overflow: hidden;
+}
+.gs-empty-grid {
+  position: absolute;
+  inset: 0;
+  opacity: 0.35;
+  background:
+    linear-gradient(90deg, transparent 49.7%, rgba(108, 224, 202, 0.18) 50%, transparent 50.3%),
+    linear-gradient(0deg, transparent 49.7%, rgba(108, 224, 202, 0.12) 50%, transparent 50.3%);
+  background-size: 46px 46px;
+  transform: perspective(420px) rotateX(56deg) scale(1.5);
+  transform-origin: center 80%;
+}
+.gs-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 0 2px 12px;
+}
+.gs-section-head > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 10px;
+  align-items: baseline;
+}
+.gs-section-index {
+  color: var(--gs-accent);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+}
+.gs-section-head h3,
+.gs-rail-head h3 {
+  margin: 0;
+  color: var(--gs-text);
+  font-size: 15px;
+  line-height: 1.3;
+}
+.gs-section-head p {
+  grid-column: 2;
+  margin: 4px 0 0;
+  color: var(--gs-text-3);
   font-size: 11px;
   line-height: 1.6;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  min-height: 2.6em;
 }
-.gs-template-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; }
-.gs-template-meta { color: var(--el-text-color-placeholder); font-size: 11px; }
-.gs-production { padding: 16px 18px 18px; }
-.gs-production-head span { color: var(--el-text-color-secondary); font-size: 11px; }
-.gs-pipeline {
-  list-style: none;
+.gs-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--gs-line);
+  border-radius: 999px;
+  color: var(--gs-text-2);
+  background: var(--gs-panel);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 10px;
+}
+.gs-project-grid {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 1px;
-  margin: 16px 0 0;
-  padding: 0;
-  overflow: hidden;
-  border-radius: 6px;
-  background: var(--el-border-color-lighter);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
 }
-.gs-pipeline li { padding: 10px 8px; background: var(--el-bg-color); }
-.gs-pipeline li.is-active { background: color-mix(in srgb, #0f9f8f 8%, var(--el-bg-color)); }
-.gs-pipeline li.is-active b { color: #0f766e; }
-.gs-pipeline b { display: block; margin-bottom: 8px; color: var(--el-text-color-placeholder); font-size: 10px; }
-.gs-pipeline span { font-size: 11px; }
-/* ===== AI 模式：对话主视觉 + 左侧工程清单 ===== */
-/* 与人工模式的区别必须一眼可见：没有大标题、没有「新建工程」表单、没有模板墙，
-   中间直接是对话。之前只把右栏换掉、主区不动，切过去几乎没有视觉差异。 */
-.gs-ai-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 260px;
-  gap: 16px;
-  height: calc(100vh - 130px);
-  min-height: 480px;
-  max-width: 1320px;
-  margin: 6px auto 0;
-  align-items: stretch;
-}
-.gs-ai-chat {
-  display: flex;
-  flex-direction: column;
+.gs-project {
+  position: relative;
   min-width: 0;
-  min-height: 0;
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-rows: 1fr auto;
+  gap: 0 12px;
+  min-height: 136px;
+  padding: 10px;
   overflow: hidden;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 12px;
-  background: var(--el-bg-color);
+  border: 1px solid var(--gs-line);
+  border-radius: 7px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--gs-panel) 94%, var(--color-surface-hover)),
+    var(--gs-panel)
+  );
+  transition: border-color 0.16s ease, transform 0.16s ease;
 }
-.gs-ai-chat-head {
+.gs-project:hover {
+  border-color: rgba(108, 224, 202, 0.38);
+  transform: translateY(-1px);
+}
+.gs-project.is-compact {
+  grid-column: 1 / -1;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 76px;
+}
+.gs-project-open {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.gs-project-visual {
+  position: relative;
+  grid-row: 1 / span 2;
+  min-height: 112px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: none;
-  height: 40px;
-  padding: 0 14px;
-  border-bottom: 1px solid var(--el-border-color-extra-light);
-}
-.gs-ai-chat-title { font-size: 13px; font-weight: 600; }
-.gs-ai-chat-hint {
-  margin-left: auto;
-  font-size: 11px;
-  color: var(--el-text-color-placeholder);
+  justify-content: center;
   overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 5px;
+  color: rgba(236, 250, 247, 0.5);
+  background:
+    radial-gradient(circle at 30% 20%, rgba(110, 224, 202, 0.22), transparent 32%),
+    #111a1e;
+}
+.gs-project.is-compact .gs-project-visual {
+  grid-row: auto;
+  min-height: 48px;
+}
+.gs-project.is-neon .gs-project-visual {
+  background:
+    linear-gradient(140deg, transparent 45%, rgba(255, 104, 142, 0.2) 45% 55%, transparent 55%),
+    radial-gradient(circle at 80% 0%, rgba(73, 225, 211, 0.34), transparent 34%),
+    #0d161c;
+}
+.gs-project.is-stars .gs-project-visual {
+  background:
+    radial-gradient(circle at 55% 35%, rgba(166, 182, 255, 0.58) 0 1px, transparent 2px),
+    radial-gradient(circle at 28% 72%, rgba(166, 182, 255, 0.45) 0 1px, transparent 2px),
+    radial-gradient(circle at 72% 62%, rgba(255, 197, 122, 0.42) 0 1px, transparent 2px),
+    linear-gradient(160deg, #0c1020, #090c15);
+  background-size: 34px 34px, 47px 47px, 41px 41px, auto;
+}
+.gs-project.is-chibi .gs-project-visual {
+  background:
+    linear-gradient(180deg, rgba(7, 11, 14, 0.08), rgba(7, 11, 14, 0.74)),
+    url('../../assets/danmaku/ground.png') center / cover;
+}
+.gs-project-scan {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, transparent 0%, rgba(108, 224, 202, 0.14) 50%, transparent 100%);
+  transform: translateY(-100%);
+  transition: transform 0.6s ease;
+}
+.gs-project:hover .gs-project-scan { transform: translateY(100%); }
+.gs-project-runtime {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 1px 5px;
+  border-radius: 3px;
+  color: #c9f5ee;
+  background: rgba(5, 16, 15, 0.76);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 8px;
+}
+.gs-project-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+}
+.gs-project-copy strong {
+  overflow: hidden;
+  color: var(--gs-text);
+  font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gs-ai-chat-msgs { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
-
+.gs-project-copy span {
+  overflow: hidden;
+  color: var(--gs-text-3);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-project-time { color: #61716f !important; }
+.gs-project-actions {
+  position: relative;
+  z-index: 2;
+  grid-column: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 8px;
+}
+.gs-project.is-compact .gs-project-actions { grid-column: 3; padding: 0; }
+.gs-show-all {
+  min-height: 34px;
+  border: 1px dashed var(--gs-line-strong);
+  border-radius: 5px;
+  color: var(--gs-text-2);
+  background: color-mix(in srgb, var(--gs-panel) 74%, transparent);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.gs-show-all:hover {
+  color: var(--gs-accent);
+  border-color: rgba(108, 224, 202, 0.42);
+}
+.gs-template-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.gs-template-card {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--gs-line);
+  border-radius: 7px;
+  background: var(--gs-panel);
+}
+.gs-template-visual {
+  position: relative;
+  height: 92px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 11px;
+  overflow: hidden;
+  background:
+    linear-gradient(130deg, rgba(108, 224, 202, 0.16), transparent 58%),
+    #182327;
+}
+.gs-template-visual::before {
+  content: '';
+  position: absolute;
+  inset: 18px -20px -50px;
+  border: 1px solid rgba(108, 224, 202, 0.15);
+  transform: perspective(100px) rotateX(54deg);
+  background:
+    linear-gradient(90deg, transparent 49.5%, rgba(108, 224, 202, 0.08) 50%, transparent 50.5%),
+    linear-gradient(0deg, transparent 49.5%, rgba(108, 224, 202, 0.08) 50%, transparent 50.5%);
+  background-size: 22px 22px;
+}
+.gs-template-card.is-chibi .gs-template-visual {
+  background:
+    linear-gradient(180deg, rgba(8, 12, 14, 0.05), rgba(8, 12, 14, 0.82)),
+    url('../../assets/danmaku/ground.png') center 58% / cover;
+}
+.gs-template-card.is-stars .gs-template-visual {
+  background:
+    radial-gradient(circle at 68% 24%, rgba(179, 193, 255, 0.5) 0 1px, transparent 2px),
+    radial-gradient(circle at 28% 54%, rgba(179, 193, 255, 0.38) 0 1px, transparent 2px),
+    linear-gradient(155deg, #10152a, #090c16);
+  background-size: 31px 31px, 43px 43px, auto;
+}
+.gs-template-card.is-neon .gs-template-visual {
+  background:
+    linear-gradient(145deg, transparent 42%, rgba(255, 109, 141, 0.2) 42% 54%, transparent 54%),
+    radial-gradient(circle at 78% 16%, rgba(71, 232, 214, 0.32), transparent 34%),
+    #0b151a;
+}
+.gs-template-visual span,
+.gs-template-visual strong {
+  position: relative;
+  z-index: 1;
+}
+.gs-template-visual span {
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  color: rgba(236, 248, 245, 0.7);
+  background: rgba(4, 11, 13, 0.52);
+  font-size: 9px;
+}
+.gs-template-visual strong {
+  color: var(--gs-accent);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 18px;
+}
+.gs-template-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px;
+}
+.gs-template-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.gs-template-head strong {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--gs-text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-badge {
+  padding: 1px 7px;
+  border: 1px solid rgba(108, 224, 202, 0.2);
+  border-radius: 999px;
+  color: #a8ede2;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 9px;
+  flex: none;
+}
+.gs-badge.is-portrait {
+  color: #ffd0a0;
+  border-color: rgba(255, 191, 116, 0.24);
+}
+.gs-template-desc {
+  min-height: 2.8em;
+  margin: 0;
+  overflow: hidden;
+  color: var(--gs-text-3);
+  font-size: 10px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.gs-template-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+}
+.gs-template-meta {
+  overflow: hidden;
+  color: #697977;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-publications-section {
+  padding-top: 1px;
+}
+.gs-publish-empty {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 12px 16px;
+  border: 1px dashed var(--gs-line);
+  border-radius: 6px;
+  color: var(--gs-text-2);
+}
+.gs-publish-empty span { font-size: 12px; }
+.gs-publish-empty small {
+  margin-left: auto;
+  color: var(--gs-text-3);
+  font-size: 10px;
+}
+.gs-publication-list { display: flex; flex-direction: column; }
+.gs-publication-list article {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--gs-line);
+}
+.gs-publication-mark {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  color: var(--gs-accent);
+  background: rgba(108, 224, 202, 0.08);
+}
+.gs-publication-list article div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.gs-publication-list strong { font-size: 12px; }
+.gs-publication-list span,
+.gs-publication-list time { color: var(--gs-text-3); font-size: 10px; }
+.gs-studio-rail {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.gs-rail-create,
+.gs-rail-block {
+  padding: 15px;
+  border: 1px solid var(--gs-line);
+  border-radius: 7px;
+  background: var(--gs-panel);
+}
+.gs-rail-create {
+  border-top-color: rgba(108, 224, 202, 0.52);
+}
+.gs-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 12px;
+  color: var(--gs-text-2);
+}
+.gs-rail-head h3 { font-size: 12px; }
+.gs-create {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.gs-create :deep(.el-radio-group) {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 100%;
+}
+.gs-create :deep(.el-radio-button) { width: 100%; }
+.gs-create :deep(.el-radio-button__inner) {
+  width: 100%;
+  padding: 8px 6px;
+  font-size: 11px;
+}
+.gs-capability {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 0;
+  border-top: 1px solid var(--gs-line);
+  font-size: 11px;
+}
+.gs-capability:first-of-type { border-top: 0; }
+.gs-capability span { color: var(--gs-text-3); }
+.gs-capability em {
+  color: var(--gs-text-2);
+  font-style: normal;
+  font-size: 10px;
+}
+.gs-capability em.ok { color: var(--gs-accent); }
+.gs-pipeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.gs-pipeline li {
+  display: grid;
+  grid-template-columns: 30px 1fr;
+  gap: 8px;
+  padding: 7px 0;
+  border-top: 1px solid var(--gs-line);
+  color: var(--gs-text-3);
+  font-size: 11px;
+}
+.gs-pipeline li:first-child { border-top: 0; }
+.gs-pipeline b {
+  color: #5c6c6a;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 9px;
+}
+.gs-pipeline li.is-active { color: var(--gs-text); }
+.gs-pipeline li.is-active b { color: var(--gs-accent); }
+.gs-boundary p {
+  margin: 0 0 8px;
+  color: var(--gs-text-3);
+  font-size: 10px;
+  line-height: 1.65;
+}
+.gs-boundary b { color: var(--gs-text-2); }
+.gs-state {
+  min-height: 128px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 20px;
+  border: 1px dashed var(--gs-line-strong);
+  border-radius: 6px;
+  color: var(--gs-text-3);
+  text-align: center;
+}
+.gs-state strong { color: var(--gs-text-2); font-size: 12px; }
+.gs-state span { max-width: 480px; font-size: 10px; line-height: 1.7; }
+.gs-state-error { border-color: rgba(255, 126, 132, 0.42); }
+.gs-state .is-spin { animation: gs-spin 1s linear infinite; }
+.gs-ai-shell {
+  height: calc(100vh - 112px);
+  min-height: 560px;
+  display: flex;
+  flex-direction: column;
+}
+.gs-ai-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 4px 2px 14px;
+  border-bottom: 1px solid var(--gs-line);
+}
+.gs-ai-top h2 {
+  margin: 5px 0 0;
+  font-size: 20px;
+  line-height: 1.2;
+}
+.gs-ai-top-actions { display: flex; align-items: center; gap: 8px; }
+.gs-live-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--gs-line);
+  border-radius: 999px;
+  color: var(--gs-text-2);
+  font-size: 10px;
+}
+.gs-live-chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gs-accent);
+  box-shadow: 0 0 0 3px rgba(108, 224, 202, 0.12);
+}
+.gs-ai-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 14px;
+  padding-top: 14px;
+}
+.gs-ai-chat,
+.gs-ai-side {
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--gs-line);
+  border-radius: 7px;
+  background: var(--gs-panel);
+}
+.gs-ai-chat { display: flex; flex-direction: column; }
+.gs-ai-commandbar {
+  flex: none;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 13px;
+  border-bottom: 1px solid var(--gs-line);
+  color: var(--gs-text-3);
+  font-size: 10px;
+}
+.gs-ai-commandbar span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.gs-ai-chat-msgs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
 .gs-ai-side {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  min-height: 0;
-  padding: 10px 8px;
+  padding: 9px;
   overflow-y: auto;
-  border: 1px solid var(--el-border-color-lighter);
-  border-radius: 12px;
-  background: var(--el-fill-color-lighter);
 }
+.gs-ai-stage {
+  overflow: hidden;
+  border: 1px solid var(--gs-line);
+  border-radius: 6px;
+  background: #0c1215;
+}
+.gs-ai-stage :deep(.game-stage-preview) { height: 164px; min-height: 164px; }
+.gs-ai-stage-copy {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px;
+}
+.gs-ai-stage-copy div { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.gs-ai-stage-copy strong {
+  overflow: hidden;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-ai-stage-copy span { color: var(--gs-text-3); font-size: 9px; }
 .gs-ai-side-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 4px 6px;
-  font-size: 12px;
-  border-bottom: 1px solid var(--el-border-color-extra-light);
-  margin-bottom: 4px;
+  margin: 12px 3px 6px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--gs-line);
 }
+.gs-ai-side-head > div { display: flex; flex-direction: column; gap: 2px; }
+.gs-ai-side-head strong { font-size: 11px; }
+.gs-ai-side-head span { color: var(--gs-text-3); font-size: 9px; }
 .gs-ai-side-empty {
-  padding: 14px 8px;
-  font-size: 12px;
+  padding: 18px 8px;
+  color: var(--gs-text-3);
+  font-size: 11px;
   line-height: 1.7;
-  color: var(--el-text-color-placeholder);
 }
 .gs-ai-proj {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
   width: 100%;
-  padding: 8px 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 7px;
   border: 0;
-  border-radius: 8px;
+  border-bottom: 1px solid rgba(193, 225, 219, 0.07);
+  border-radius: 4px;
+  color: inherit;
   background: transparent;
   text-align: left;
   cursor: pointer;
 }
-.gs-ai-proj:hover { background: var(--el-fill-color); }
-.gs-ai-proj-title {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--el-text-color-primary);
+.gs-ai-proj:hover { background: rgba(108, 224, 202, 0.055); }
+.gs-ai-proj-mark {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 5px;
+  color: var(--gs-accent);
+  background: rgba(108, 224, 202, 0.1);
+}
+.gs-ai-proj-mark.is-neon { color: #ff9eb2; background: rgba(255, 126, 156, 0.1); }
+.gs-ai-proj-mark.is-stars { color: #bdc8ff; background: rgba(151, 167, 255, 0.1); }
+.gs-ai-proj-copy {
+  min-width: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+.gs-ai-proj-copy strong {
   overflow: hidden;
+  color: var(--gs-text);
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 100%;
 }
-.gs-ai-proj-meta { font-size: 11px; color: var(--el-text-color-placeholder); }
-
-.gs-side { display: flex; flex-direction: column; gap: 14px; }
-.gs-side-card { padding: 16px; }
-.gs-side-title { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; }
-.gs-capability { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 12px; border-top: 1px solid var(--el-border-color-extra-light); }
-.gs-capability:first-of-type { border-top: 0; }
-.gs-capability span { color: var(--el-text-color-secondary); }
-.gs-capability em { font-style: normal; color: var(--el-text-color-placeholder); }
-.gs-capability em.ok { color: #0f766e; }
-.gs-boundary p { margin: 0 0 10px; color: var(--el-text-color-secondary); font-size: 12px; line-height: 1.7; }
-.gs-boundary b { color: var(--el-text-color-primary); }
+.gs-ai-proj-copy span { color: var(--gs-text-3); font-size: 9px; }
 @keyframes gs-spin { to { transform: rotate(360deg); } }
-@media (max-width: 1100px) {
-  .gs-layout { grid-template-columns: 1fr; }
-  .gs-side { display: grid; grid-template-columns: 1fr 1fr; }
+@media (max-width: 1240px) {
+  .gs-cockpit-grid { grid-template-columns: minmax(0, 1fr) 288px; }
+  .gs-project-grid,
+  .gs-template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gs-studio-summary { min-width: 280px; }
+}
+@media (max-width: 1020px) {
+  .game-studio-page { padding: 20px; }
+  .gs-studio-head { align-items: flex-start; flex-direction: column; }
+  .gs-studio-summary { width: 100%; min-width: 0; }
+  .gs-cockpit-grid { grid-template-columns: 1fr; }
+  .gs-studio-rail {
+    position: static;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .gs-rail-create { grid-column: 1 / -1; }
+  .gs-ai-layout { grid-template-columns: minmax(0, 1fr) 288px; }
 }
 @media (max-width: 760px) {
-  .game-studio-page { padding: 18px 16px 28px; }
-  .gs-hero { flex-direction: column; }
-  .gs-create { grid-template-columns: 1fr; }
-  .gs-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .game-studio-page { padding: 15px 13px 28px; }
+  .gs-studio-title h2 { font-size: 27px; }
+  .gs-studio-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .gs-studio-summary div { padding: 9px 7px; }
+  .gs-feature-stage { min-height: 540px; }
+  .gs-feature-copy {
+    top: auto;
+    width: 100%;
+    min-height: 270px;
+    padding: 54px 18px 18px;
+    background: linear-gradient(180deg, transparent 0%, rgba(8, 13, 16, 0.86) 25%, rgba(8, 13, 16, 0.98) 100%);
+  }
+  .gs-feature-copy h3 { font-size: 22px; }
+  .gs-project-grid,
+  .gs-template-grid,
+  .gs-studio-rail { grid-template-columns: 1fr; }
+  .gs-rail-create { grid-column: auto; }
+  .gs-project { grid-template-columns: 82px minmax(0, 1fr); }
+  .gs-project-actions { grid-column: 1 / -1; }
+  .gs-publish-empty { align-items: flex-start; flex-wrap: wrap; }
+  .gs-publish-empty small { width: 100%; margin-left: 32px; }
+  .gs-ai-shell { height: auto; min-height: calc(100vh - 96px); }
+  .gs-ai-layout { grid-template-columns: 1fr; }
+  .gs-ai-chat { min-height: 58vh; }
+  .gs-ai-side { max-height: 52vh; }
+  .gs-ai-commandbar span:last-child { display: none; }
 }
 </style>

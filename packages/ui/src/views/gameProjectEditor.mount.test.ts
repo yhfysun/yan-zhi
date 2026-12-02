@@ -10,7 +10,15 @@ import ElementPlus from 'element-plus';
 import GameProjectEditor from './GameProjectEditor.vue';
 import { api } from '../api/client';
 
+vi.mock('../components/chat/ChatMessageList.vue', () => ({
+  default: { name: 'ChatMessageList', template: '<div data-test="chat-messages"></div>' },
+}));
+vi.mock('../components/chat/ChatInputArea.vue', () => ({
+  default: { name: 'ChatInputArea', template: '<div data-test="chat-input"></div>' },
+}));
+
 vi.mock('../api/client', () => ({
+  isElectron: false,
   api: {
     get: vi.fn(),
     post: vi.fn(),
@@ -225,11 +233,13 @@ describe('GameProjectEditor 挂载', () => {
     app = null;
   });
 
-  it('预览 iframe 使用沙箱（无 allow-same-origin），隔离 origin', () => {
-    // 沙箱约束在模板层静态成立：读源码钉住，防止未来误加 allow-same-origin
+  it('预览 iframe 使用独立 origin + 沙箱加载 ES 模块', () => {
+    // 预览页运行在独立 loopback origin。ES module 需要 allow-same-origin；
+    // 同时继续禁止弹窗、表单等宿主逃逸能力。
     const src = readFileSync(resolve(__dirname, 'GameProjectEditor.vue'), 'utf8');
-    expect(src).toContain('sandbox="allow-scripts allow-pointer-lock"');
-    expect(src).not.toContain('allow-same-origin');
+    expect(src).toContain('sandbox="allow-scripts allow-same-origin allow-pointer-lock"');
+    expect(src).not.toContain('allow-popups');
+    expect(src).not.toContain('allow-forms');
   });
 });
 

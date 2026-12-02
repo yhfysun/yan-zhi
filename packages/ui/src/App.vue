@@ -214,6 +214,7 @@ import { installSelectAllScope } from './utils/selectAllScope';
 import { isModeWindow, isConvWindow, convIdOfWindow, modeKeyOfRoute } from './utils/modeWindow';
 import * as modeModule from './stores/mode';
 import { pluginModeMeta } from './stores/mode';
+import { resolveModeAgentId } from './utils/modeAgent';
 import { recordModeTransition } from './stores/modeTransitions';
 import { useChat } from './composables/chat/useChat';
 import { usePetBridge } from './composables/usePetBridge';
@@ -865,14 +866,14 @@ authStore.loadUser();
     // ★ 模式运行时化（P3）：兜底智能体优先取插件 manifest 的 contributes.mode.fallbackAgent
     //   （ops/sec/shop 已随插件声明）；未声明/未装载的模式回落下方硬编码表（dev/wf/clip
     //   仍是基座一等公民，P4 建插件时一并迁移）。
-    const fallbackAgent =
-      pluginModeMeta(m)?.fallbackAgent
-      ?? (m === 'dev' ? 'a_builtin_code_agent'
-        : m === 'wf' ? 'a_builtin_workflow_assistant'
-          : m === 'clip' ? 'a_builtin_clip_agent'  // 剪辑模式：剪辑师（人格/工具面与剪辑任务对齐）
-            : m === 'shop' ? 'a_builtin_shop_agent'  // 店铺运营模式：口径先行 + compare_products 选品
-              : 'a_default_assistant');
-    const agentId = saved?.agent || fallbackAgent;
+    const runtimeFallback = pluginModeMeta(m)?.fallbackAgent;
+    const availableAgentIds = agentStore.agents.map((a) => a.id);
+    const agentId = resolveModeAgentId({
+      mode: m,
+      savedAgent: saved?.agent,
+      availableAgentIds,
+      runtimeFallback,
+    });
     // syncConv=false：此刻 currentConvId 还停在旧模式会话上，回写会把新模式智能体
     // 绑进旧会话（实测把 a_builtin_code_agent 写进办公会话 → 切回办公助手"串"）。
     // 恢复的会话有自己的 agentId 绑定，第 4 步 selectConv 后由 applyConvAgent 接管。
@@ -906,6 +907,26 @@ authStore.loadUser();
     //    不伪造用户消息。等会话落定后再记，convId 才指向切换后真正停留的会话。
     recordModeTransition({ convId: chatStore.currentConvId || '', at: Date.now(), from: old, to: m });
   });
+
+  // 固定角色工作台可能在切模式时还没拿到 agents 列表。
+  // 列表就绪后再次收敛，避免输入区显示上一模式的智能体，或打开编辑弹窗改错人。
+  watch(
+    () => agentStore.agents.map((a) => a.id).join('\u0000'),
+    () => {
+      const m = activeMode.value;
+      if (!modeModule.isFixedAgentMode(m) || agentStore.agents.length === 0) return;
+      const fallbackId = resolveModeAgentId({
+        mode: m,
+        savedAgent: agentStore.selectedId,
+        availableAgentIds: agentStore.agents.map((a) => a.id),
+        runtimeFallback: pluginModeMeta(m)?.fallbackAgent,
+      });
+      if (fallbackId && agentStore.selectedId !== fallbackId) {
+        chat.onAgentSwitch(fallbackId, false);
+      }
+    },
+    { immediate: true },
+  );
 }
 </script>
 

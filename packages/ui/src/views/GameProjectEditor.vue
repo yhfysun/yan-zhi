@@ -6,24 +6,32 @@
         <el-button text @click="handleClose">
           <el-icon><ArrowLeft /></el-icon>返回
         </el-button>
-        <strong>{{ project.title }}</strong>
+        <span class="gs-editor-project">
+          <strong>{{ project.title }}</strong>
+          <small>{{ runtimeLabel }} · {{ project.orientation === 'portrait' ? '9:16' : '16:9' }}</small>
+        </span>
         <span class="gs-editor-rev">rev {{ revision }}<template v-if="anyDirty"> · 未保存</template></span>
       </div>
-      <div class="gs-editor-pane-toggles" role="group" aria-label="面板显隐">
-        <button type="button" :class="{ active: treeVisible }" @click="treeVisible = !treeVisible">文件</button>
-        <button type="button" :class="{ active: editorVisible }" @click="editorVisible = !editorVisible">代码</button>
-        <button type="button" :class="{ active: previewVisible }" @click="previewVisible = !previewVisible">预览</button>
-        <button type="button" :class="{ active: chatOpen }" @click="chatOpen ? (chatOpen = false) : askAi()">AI</button>
+      <div class="gs-editor-pane-toggles" role="tablist" aria-label="创作模式">
+        <button type="button" role="tab" :aria-selected="editorMode === 'play'" :class="{ active: editorMode === 'play' }" @click="setEditorMode('play')">
+          <el-icon><VideoPlay /></el-icon>试玩
+        </button>
+        <button type="button" role="tab" :aria-selected="editorMode === 'build'" :class="{ active: editorMode === 'build' }" @click="setEditorMode('build')">
+          <el-icon><EditPen /></el-icon>制作
+        </button>
+        <button type="button" role="tab" :aria-selected="editorMode === 'assets'" :class="{ active: editorMode === 'assets' }" @click="setEditorMode('assets')">
+          <el-icon><FolderOpened /></el-icon>素材
+        </button>
+        <button type="button" role="tab" data-test="ai-trigger" :aria-selected="editorMode === 'ai'" :class="{ active: editorMode === 'ai' }" @click="toggleAiMode">
+          <el-icon><ChatDotRound /></el-icon>AI
+        </button>
       </div>
       <div class="gs-editor-actions">
-        <el-button text :class="{ 'is-active': chatOpen }" @click="askAi">
-          <el-icon><ChatDotRound /></el-icon>让 AI 改
-        </el-button>
         <el-button :disabled="!dirty || saving" :loading="saving" type="primary" @click="saveCurrentFile">
           <el-icon><Check /></el-icon>保存
         </el-button>
         <el-button :disabled="anyDirty" :loading="previewLoading" @click="refreshPreview">
-          <el-icon><Refresh /></el-icon>刷新预览
+          <el-icon><Refresh /></el-icon>重置试玩
         </el-button>
       </div>
     </header>
@@ -107,7 +115,10 @@
 
       <aside v-show="previewVisible" class="gs-preview-pane">
         <div class="gs-preview-toolbar">
-          <span>{{ project.orientation === 'portrait' ? '竖屏 9:16' : '横屏 16:9' }}</span>
+          <span class="gs-preview-view-tabs" role="group" aria-label="试玩视图">
+            <button type="button" :class="{ active: stageView === 'game' }" @click="stageView = 'game'">游戏</button>
+            <button type="button" :class="{ active: stageView === 'scene' }" @click="stageView = 'scene'">场景预演</button>
+          </span>
           <span class="gs-preview-actions">
             <button
               type="button"
@@ -125,47 +136,71 @@
           </span>
         </div>
         <div class="gs-preview-frame-wrap" :class="{ 'is-portrait': project.orientation === 'portrait' }">
-          <iframe
-            v-if="previewUrl"
-            ref="previewFrameRef"
-            :key="previewKey"
-            :src="previewUrl"
-            class="gs-preview-frame"
-            sandbox="allow-scripts allow-pointer-lock"
-            title="游戏预览"
+          <template v-if="stageView === 'game'">
+            <iframe
+              v-if="previewUrl"
+              ref="previewFrameRef"
+              :key="previewKey"
+              :src="previewUrl"
+              class="gs-preview-frame"
+              sandbox="allow-scripts allow-same-origin allow-pointer-lock"
+              title="游戏预览"
+            />
+            <GameStagePreview
+              v-else
+              class="gs-editor-stage-previs"
+              :variant="stageVariant"
+              :label="project.title"
+              :caption="previewLoading ? '正在启动试玩服务' : '准备试玩'"
+            />
+          </template>
+          <GameStagePreview
+            v-else
+            class="gs-editor-stage-previs"
+            :variant="stageVariant"
+            :label="project.title"
+            caption="AI 导演场景引擎 · 空间与镜头预演"
           />
-          <div v-else class="gs-preview-placeholder">启动预览后在此运行游戏</div>
         </div>
         <div class="gs-qa">
-          <div class="gs-qa-toolbar">
+          <div class="gs-qa-toolbar gs-qa-summary">
             <strong>质量与证据</strong>
-            <el-button size="small" :loading="qaRunning === 'validate'" :disabled="!!qaRunning" @click="runQa('validate')">静态校验</el-button>
-            <el-button size="small" :loading="qaRunning === 'playtest'" :disabled="!!qaRunning" @click="runQa('playtest')">无头试玩</el-button>
-            <el-button size="small" :loading="qaRunning === 'simulate'" :disabled="!!qaRunning" @click="runQa('simulate')">仿真</el-button>
-            <el-button size="small" :loading="qaRunning === 'cover'" :disabled="!!qaRunning" @click="runQa('cover')">封面</el-button>
-            <el-button size="small" :loading="qaRunning === 'trailer'" :disabled="!!qaRunning" @click="runQa('trailer')">预告片</el-button>
-            <el-button size="small" :loading="exporting" :disabled="!!qaRunning" @click="exportPackage">导出 ZIP</el-button>
-            <el-button v-if="!shareUrl" size="small" :loading="sharing" :disabled="!!qaRunning" @click="toggleShare(true)">开启分享</el-button>
-            <el-button v-else size="small" type="warning" @click="toggleShare(false)">停止分享</el-button>
+            <span>{{ latestEvidenceLabel }}</span>
+            <span class="gs-qa-spacer" />
+            <el-button size="small" text @click="qaExpanded = !qaExpanded">
+              {{ qaExpanded ? '收起' : '展开' }}
+            </el-button>
           </div>
-          <div v-if="exportInfo" class="gs-share-info">已导出：{{ exportInfo }}</div>
-          <div v-if="shareUrl" class="gs-share-info">
-            分享地址（本机 loopback，令牌门禁）：
-            <code class="gs-share-url">{{ shareUrl }}</code>
-            <el-button size="small" text @click="copyShareUrl">复制</el-button>
-          </div>
-          <div class="gs-evidence-list" role="log">
-            <div v-if="!evidenceList.length" class="gs-console-empty">还没有质量证据，点击上方按钮生成</div>
-            <div v-for="ev in evidenceList.slice(0, 8)" :key="ev.id" class="gs-evidence-row" :class="`is-${ev.status}`">
-              <span class="gs-evidence-kind">{{ evidenceKindLabel(ev.kind) }}</span>
-              <span class="gs-evidence-status">{{ ev.status === 'passed' ? '通过' : ev.status === 'failed' ? '未通过' : ev.status }}</span>
-              <span class="gs-evidence-rev">rev {{ ev.revision }}</span>
-              <span v-if="ev.diagnostics.length" class="gs-evidence-diag">{{ ev.diagnostics.length }} 条诊断</span>
-              <span v-if="ev.artifacts.length" class="gs-evidence-artifact">{{ ev.artifacts[0] }}</span>
+          <div v-show="qaExpanded">
+            <div class="gs-qa-toolbar">
+              <el-button size="small" :loading="qaRunning === 'validate'" :disabled="!!qaRunning" @click="runQa('validate')">静态校验</el-button>
+              <el-button size="small" :loading="qaRunning === 'playtest'" :disabled="!!qaRunning" @click="runQa('playtest')">无头试玩</el-button>
+              <el-button size="small" :loading="qaRunning === 'simulate'" :disabled="!!qaRunning" @click="runQa('simulate')">仿真</el-button>
+              <el-button size="small" :loading="qaRunning === 'cover'" :disabled="!!qaRunning" @click="runQa('cover')">封面</el-button>
+              <el-button size="small" :loading="qaRunning === 'trailer'" :disabled="!!qaRunning" @click="runQa('trailer')">预告片</el-button>
+              <el-button size="small" :loading="exporting" :disabled="!!qaRunning" @click="exportPackage">导出 ZIP</el-button>
+              <el-button v-if="!shareUrl" size="small" :loading="sharing" :disabled="!!qaRunning" @click="toggleShare(true)">开启分享</el-button>
+              <el-button v-else size="small" type="warning" @click="toggleShare(false)">停止分享</el-button>
+            </div>
+            <div v-if="exportInfo" class="gs-share-info">已导出：{{ exportInfo }}</div>
+            <div v-if="shareUrl" class="gs-share-info">
+              分享地址（仅本机可访问）：
+              <code class="gs-share-url">{{ shareUrl }}</code>
+              <el-button size="small" text @click="copyShareUrl">复制</el-button>
+            </div>
+            <div class="gs-evidence-list" role="log">
+              <div v-if="!evidenceList.length" class="gs-console-empty">还没有质量证据，点击上方按钮生成</div>
+              <div v-for="ev in evidenceList.slice(0, 8)" :key="ev.id" class="gs-evidence-row" :class="`is-${ev.status}`">
+                <span class="gs-evidence-kind">{{ evidenceKindLabel(ev.kind) }}</span>
+                <span class="gs-evidence-status">{{ ev.status === 'passed' ? '通过' : ev.status === 'failed' ? '未通过' : ev.status }}</span>
+                <span class="gs-evidence-rev">rev {{ ev.revision }}</span>
+                <span v-if="ev.diagnostics.length" class="gs-evidence-diag">{{ ev.diagnostics.length }} 条诊断</span>
+                <span v-if="ev.artifacts.length" class="gs-evidence-artifact">{{ ev.artifacts[0] }}</span>
+              </div>
             </div>
           </div>
         </div>
-        <div class="gs-console">
+        <div v-show="qaExpanded" class="gs-console">
           <div class="gs-console-head">
             <strong>运行诊断</strong>
             <span>{{ fpsDisplay }}</span>
@@ -197,7 +232,7 @@
           <el-icon :size="13" class="gs-ai-icon"><ChatDotRound /></el-icon>
           <span class="gs-ai-title">{{ currentConvTitle }}</span>
           <span class="gs-ai-spacer"></span>
-          <button class="gs-ai-btn" title="收起对话" @click="chatOpen = false">
+          <button class="gs-ai-btn" title="收起对话" @click="toggleAiMode">
             <el-icon :size="12"><ArrowRight /></el-icon>
           </button>
         </div>
@@ -212,10 +247,21 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { ArrowLeft, ArrowRight, ChatDotRound, Check, Picture, Refresh } from '@element-plus/icons-vue';
+import {
+  ArrowLeft,
+  ArrowRight,
+  ChatDotRound,
+  Check,
+  EditPen,
+  FolderOpened,
+  Picture,
+  Refresh,
+  VideoPlay,
+} from '@element-plus/icons-vue';
 import CodeEditorPane from '../components/code/CodeEditorPane.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
+import GameStagePreview from '../components/game/GameStagePreview.vue';
 import { api } from '../api/client';
 import { activeMode, setLead, setMode } from '../stores/mode';
 import { useChatStore } from '../stores/chat';
@@ -269,6 +315,9 @@ const saving = ref(false);
 const previewUrl = ref('');
 const previewFrameRef = ref<HTMLIFrameElement | null>(null);
 const previewKey = ref(0);
+const editorMode = ref<'play' | 'build' | 'assets' | 'ai'>('play');
+const stageView = ref<'game' | 'scene'>('game');
+const qaExpanded = ref(false);
 // 直播互动：把弹幕源投递进预览 iframe（游戏侧接 window.__yzDanmakuHandler）
 const liveDanmakuOn = ref(false);
 const danmakuForward = useGameDanmakuForward({ target: previewFrameRef, enabled: liveDanmakuOn });
@@ -301,6 +350,26 @@ const agentStore = useAgentStore();
 const currentConvTitle = computed(
   () => chatStore.conversations.find((c) => c.id === chatStore.currentConvId)?.title || '任务',
 );
+const runtimeLabel = computed(() => (
+  props.project.runtime === 'three3d'
+    ? '3D 场景'
+    : props.project.runtime === 'canvas2d'
+      ? 'Canvas 2D'
+      : props.project.runtime
+));
+type StageVariant = 'chibi' | 'neon' | 'stars' | 'studio';
+const stageVariant = computed<StageVariant>(() => {
+  const text = `${props.project.title} ${props.project.runtime}`.toLowerCase();
+  if (/霓虹|赛博|neon|racing|漂移|太空|space/.test(text)) return 'neon';
+  if (/观星|mbti|人格|姓氏|甜咸|星空|stars/.test(text)) return 'stars';
+  if (/赤壁|三国|chibi|three3d|3d/.test(text)) return 'chibi';
+  return 'studio';
+});
+const latestEvidenceLabel = computed(() => {
+  const latest = evidenceList.value[0];
+  if (!latest) return '尚未生成证据';
+  return `${evidenceKindLabel(latest.kind)} · ${latest.status === 'passed' ? '通过' : latest.status === 'failed' ? '未通过' : latest.status}`;
+});
 
 // ===== 文件树：折叠目录树（evidence/ 产物不进源码树） =====
 const EVIDENCE_PREFIX = 'evidence/';
@@ -361,10 +430,10 @@ watch(sourceFiles, (list) => {
 
 // ===== 四栏布局：每栏可独立折叠；网格列按可见栏拼装（隐藏元素 display:none 不占列） =====
 const treeWidth = ref(200);
-const previewWidth = ref(380);
+const previewWidth = ref(520);
 const chatWidth = ref(380);
 const treeVisible = ref(true);
-const editorVisible = ref(true);
+const editorVisible = ref(false);
 const previewVisible = ref(true);
 const chatOpen = ref(false);
 const bodyGridStyle = computed(() => {
@@ -372,10 +441,41 @@ const bodyGridStyle = computed(() => {
   const add = (width: string): void => { if (cols.length) cols.push('5px'); cols.push(width); };
   if (treeVisible.value) add(`${treeWidth.value}px`);
   if (editorVisible.value) add('minmax(0, 1fr)');
-  if (previewVisible.value) add(`${previewWidth.value}px`);
+  if (previewVisible.value) add(editorVisible.value ? `${previewWidth.value}px` : 'minmax(0, 1fr)');
   if (chatOpen.value) add(`${chatWidth.value}px`);
   return { gridTemplateColumns: cols.join(' ') || 'minmax(0, 1fr)' };
 });
+
+function setEditorMode(mode: 'play' | 'build' | 'assets' | 'ai'): void {
+  if (mode === 'ai') {
+    askAi();
+    return;
+  }
+  editorMode.value = mode;
+  chatOpen.value = false;
+  previewVisible.value = true;
+  if (mode === 'play') {
+    treeVisible.value = true;
+    editorVisible.value = false;
+    previewWidth.value = Math.max(previewWidth.value, 520);
+  } else if (mode === 'build') {
+    treeVisible.value = true;
+    editorVisible.value = true;
+    previewWidth.value = 440;
+  } else {
+    treeVisible.value = true;
+    editorVisible.value = false;
+    previewWidth.value = Math.max(previewWidth.value, 520);
+  }
+}
+
+function toggleAiMode(): void {
+  if (chatOpen.value) {
+    setEditorMode('play');
+    return;
+  }
+  setEditorMode('ai');
+}
 
 // ===== 多文件标签页：每份文件独立保存脏状态，切换不丢修改 =====
 const openPaths = ref<string[]>([]);
@@ -465,7 +565,8 @@ function askAi(): void {
   if (agentStore.agents.some((a) => a.id === GAME_DESIGNER_AGENT_ID)) {
     agentStore.selectedId = GAME_DESIGNER_AGENT_ID;
   }
-  chatOpen.value = !chatOpen.value;
+  editorMode.value = 'ai';
+  chatOpen.value = true;
 }
 
 function extOf(path: string): string {
@@ -778,6 +879,8 @@ onMounted(async () => {
   }
   document.body.classList.add('yz-game-editor-open');
   await loadFiles();
+  // 试玩优先：真实运行环境进入编辑器即启动本机预览；失败时保留 3D 舞台兜底。
+  if (!/jsdom/i.test(navigator.userAgent)) void openPreview();
   // AI 在对话里写盘后编辑器要跟着变：轮询工程 revision（低频，仅浮层打开期间）
   pollTimer = window.setInterval(() => { void pollRevision(); }, 3000);
 });
@@ -817,20 +920,24 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .gs-editor-overlay {
+  --gs-editor-bg: var(--el-bg-color-overlay, var(--glass-bg, var(--color-bg)));
+  --gs-editor-panel: var(--glass-bg-panel-sm, var(--glass-bg, var(--color-surface)));
+  --gs-editor-line: var(--color-border);
+  --gs-editor-text: var(--color-text);
+  --gs-editor-text-2: var(--color-text-secondary);
+  --gs-editor-accent: var(--color-primary);
   position: fixed;
   inset: 0;
   z-index: 5000;
   display: flex;
   flex-direction: column;
-  /* 不透明兜底：即使 CSS 变量缺失也绝不透出底层页面 */
-  background: var(--el-fill-color-blank, #f7f8fa);
-  /* 与 DramaProductionStudio 同款不透明配方：壁纸/皮肤主题下 --el-bg-color 是半透明
-     玻璃色，直接用它会把壁纸透进来；--el-bg-color-overlay（→ --skin-dropdown-bg）
-     在皮肤下是不透明表面色，始终实心。 */
-  background: color-mix(in srgb, var(--el-bg-color-overlay, #f7f8fa) 96%, var(--el-color-primary, #64748b) 4%);
+  color: var(--gs-editor-text);
+  background:
+    radial-gradient(circle at 88% 8%, color-mix(in srgb, var(--el-color-warning) 7%, transparent), transparent 22%),
+    color-mix(in srgb, var(--gs-editor-bg) 96%, transparent);
   isolation: isolate;
-  /* Teleport 到 body 后显式可见：即使 body 隔离 class 误留也保证浮层本身显示 */
   visibility: visible;
+  font-family: 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
 /* 沉浸隔离：盖住底层游戏工作室页面（与 DramaProductionStudio 同方案） */
@@ -841,37 +948,65 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  gap: 14px;
+  min-height: 54px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--gs-editor-line);
+  background: color-mix(in srgb, var(--gs-editor-panel) 92%, transparent);
 }
-.gs-editor-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.gs-editor-title strong { font-size: 15px; }
-.gs-editor-rev { color: var(--el-text-color-secondary); font-size: 12px; }
+.gs-editor-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.gs-editor-project {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.gs-editor-project strong {
+  overflow: hidden;
+  color: var(--gs-editor-text);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-editor-project small { color: var(--gs-editor-text-2); font-size: 9px; }
+.gs-editor-rev {
+  padding: 2px 6px;
+  border: 1px solid var(--gs-editor-line);
+  border-radius: 999px;
+  color: var(--gs-editor-text-2);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 9px;
+  white-space: nowrap;
+}
 .gs-editor-actions { display: flex; gap: 8px; flex: none; }
 .gs-editor-pane-toggles {
   display: flex;
   align-items: center;
   gap: 2px;
   padding: 2px;
-  border: 1px solid var(--el-border-color-lighter);
+  border: 1px solid var(--gs-editor-line);
   border-radius: 7px;
   flex: none;
+  background: rgba(22, 31, 35, 0.9);
 }
 .gs-editor-pane-toggles button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
   border: 0;
   background: transparent;
-  color: var(--el-text-color-secondary);
+  color: var(--gs-editor-text-2);
   font: inherit;
   font-size: 11px;
-  padding: 3px 7px;
+  padding: 3px 9px;
   border-radius: 5px;
   cursor: pointer;
 }
-.gs-editor-pane-toggles button:hover { background: var(--el-fill-color-light); }
+.gs-editor-pane-toggles button:hover { color: var(--gs-editor-text); background: rgba(108, 224, 202, 0.07); }
 .gs-editor-pane-toggles button.active {
-  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
-  color: var(--el-color-primary);
+  background: rgba(108, 224, 202, 0.13);
+  color: var(--gs-editor-accent);
 }
 .gs-file-tabs {
   display: flex;
@@ -880,7 +1015,8 @@ onBeforeUnmount(() => {
   flex: none;
   overflow-x: auto;
   overflow-y: hidden;
-  border-bottom: 1px solid var(--el-border-color-lighter);
+  border-bottom: 1px solid var(--gs-editor-line);
+  background: var(--gs-editor-panel);
   scrollbar-width: none;
 }
 .gs-file-tabs::-webkit-scrollbar { display: none; }
@@ -892,17 +1028,17 @@ onBeforeUnmount(() => {
   padding: 0 10px;
   flex: none;
   border: 0;
-  border-right: 1px solid var(--el-border-color-lighter);
+  border-right: 1px solid var(--gs-editor-line);
   background: transparent;
-  color: var(--el-text-color-secondary);
+  color: var(--gs-editor-text-2);
   font: inherit;
   font-size: 12px;
   cursor: pointer;
 }
-.gs-file-tab:hover { background: var(--el-fill-color-light); }
+.gs-file-tab:hover { color: var(--gs-editor-text); background: rgba(108, 224, 202, 0.06); }
 .gs-file-tab.is-active {
-  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
-  color: var(--el-color-primary);
+  background: rgba(108, 224, 202, 0.1);
+  color: var(--gs-editor-accent);
 }
 .gs-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .gs-tab-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--el-color-primary); flex: none; }
@@ -929,7 +1065,8 @@ onBeforeUnmount(() => {
 .gs-file-tree {
   overflow: auto;
   padding: 10px 8px;
-  border-right: 1px solid var(--el-border-color-lighter);
+  border-right: 1px solid var(--gs-editor-line);
+  background: var(--gs-editor-panel);
 }
 /* 目录行：折叠 caret + 名称，样式与开发工作台文件面板一致 */
 .gs-tree-dir {
@@ -941,13 +1078,13 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--el-text-color-regular);
+  color: var(--gs-editor-text-2);
   font-size: 12px;
   font-weight: 600;
   text-align: left;
   cursor: pointer;
 }
-.gs-tree-dir:hover { background: var(--el-fill-color-light); }
+.gs-tree-dir:hover { color: var(--gs-editor-text); background: rgba(108, 224, 202, 0.06); }
 .gs-tree-caret { color: var(--el-text-color-placeholder); transition: transform 0.15s; }
 .gs-tree-caret.is-open { transform: rotate(90deg); }
 .gs-tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -959,7 +1096,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 6px;
   background: transparent;
-  color: var(--el-text-color-primary);
+  color: var(--gs-editor-text);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
@@ -967,8 +1104,8 @@ onBeforeUnmount(() => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gs-tree-file:hover { background: var(--el-fill-color-light); }
-.gs-tree-file.is-active { background: color-mix(in srgb, var(--el-color-primary) 12%, transparent); color: var(--el-color-primary); font-weight: 600; }
+.gs-tree-file:hover { background: rgba(108, 224, 202, 0.06); }
+.gs-tree-file.is-active { background: rgba(108, 224, 202, 0.12); color: var(--gs-editor-accent); font-weight: 600; }
 /* 拖拽分隔条：悬停/拖拽高亮 */
 .gs-resizer {
   flex: none;
@@ -1001,16 +1138,42 @@ onBeforeUnmount(() => {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid var(--el-border-color-lighter);
+  border-left: 1px solid var(--gs-editor-line);
+  background: #0b1114;
 }
 .gs-preview-toolbar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 12px;
+  min-height: 38px;
+  padding: 5px 10px;
   font-size: 12px;
-  color: var(--el-text-color-secondary);
-  border-bottom: 1px solid var(--el-border-color-extra-light);
+  color: var(--gs-editor-text-2);
+  border-bottom: 1px solid var(--gs-editor-line);
+  background: var(--gs-editor-panel);
+}
+.gs-preview-view-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--gs-editor-line);
+  border-radius: 6px;
+}
+.gs-preview-view-tabs button {
+  min-height: 24px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  color: var(--gs-editor-text-2);
+  background: transparent;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.gs-preview-view-tabs button.active {
+  color: var(--gs-editor-accent);
+  background: rgba(108, 224, 202, 0.1);
 }
 .gs-preview-actions { display: inline-flex; align-items: center; gap: 6px; }
 .gs-live-toggle {
@@ -1019,10 +1182,10 @@ onBeforeUnmount(() => {
   gap: 5px;
   height: 22px;
   padding: 0 8px;
-  border: 1px solid var(--el-border-color);
+  border: 1px solid var(--gs-editor-line);
   border-radius: 11px;
   background: transparent;
-  color: var(--el-text-color-secondary);
+  color: var(--gs-editor-text-2);
   font: inherit;
   font-size: 11px;
   cursor: pointer;
@@ -1056,12 +1219,20 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #101418;
+  background:
+    radial-gradient(circle at 50% 15%, rgba(108, 224, 202, 0.06), transparent 30%),
+    #090d10;
   overflow: hidden;
 }
 .gs-preview-frame { width: 100%; height: 100%; border: 0; }
 .gs-preview-frame-wrap.is-portrait .gs-preview-frame { width: auto; aspect-ratio: 9 / 16; }
-.gs-preview-placeholder { color: rgba(255, 255, 255, 0.55); font-size: 12px; }
+.gs-editor-stage-previs { width: 100%; height: 100%; }
+.gs-preview-frame-wrap.is-portrait .gs-editor-stage-previs {
+  width: auto;
+  aspect-ratio: 9 / 16;
+  max-width: 100%;
+  max-height: 100%;
+}
 .gs-console { height: 180px; display: flex; flex-direction: column; border-top: 1px solid var(--el-border-color-lighter); }
 .gs-console-head {
   display: flex;
@@ -1078,9 +1249,20 @@ onBeforeUnmount(() => {
 .gs-console-line { padding: 3px 12px; word-break: break-all; }
 .gs-console-line.is-error { color: var(--el-color-danger); }
 .gs-console-line.is-warn, .gs-console-line.is-resource, .gs-console-line.is-csp { color: var(--el-color-warning); }
-.gs-qa { border-top: 1px solid var(--el-border-color-lighter); }
+.gs-qa {
+  border-top: 1px solid var(--gs-editor-line);
+  background: var(--gs-editor-panel);
+}
 .gs-qa-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; flex-wrap: wrap; }
 .gs-qa-toolbar strong { font-size: 12px; margin-right: 4px; }
+.gs-qa-summary {
+  min-height: 34px;
+  flex-wrap: nowrap;
+  color: var(--gs-editor-text-2);
+  font-size: 10px;
+}
+.gs-qa-summary strong { color: var(--gs-editor-text); }
+.gs-qa-spacer { flex: 1; }
 .gs-evidence-list { max-height: 110px; overflow: auto; font-size: 11px; }
 .gs-evidence-row { display: flex; align-items: center; gap: 10px; padding: 3px 12px; }
 .gs-evidence-kind { color: var(--el-text-color-primary); flex: none; }

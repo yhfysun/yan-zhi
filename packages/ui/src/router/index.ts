@@ -10,6 +10,7 @@ import { useAuthStore } from '../stores/auth';
 import { activeMode, modeRoute, visibleModeDefs, isModeAvailable, setMode, type AppMode } from '../stores/mode';
 import { barePathHashTarget } from './barePathHash';
 import { guestAuthEntryRedirect } from './authEntryGuard';
+import { modeKeyOfRoute } from '../utils/modeWindow';
 
 /**
  * 裸路径引导：远控邀请/二维码给的是裸路径（见 barePathHash.ts 的说明），
@@ -428,7 +429,20 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/shop': 'shop',
   '/learning': 'learning',
   '/learning-v2': 'learning',
+  '/director': 'director',
+  '/game-studio': 'game-studio',
 };
+
+/**
+ * 路由 → 模式唯一口径。
+ *
+ * 静态表保留别名（/learning-v2、/office 等）；插件 / 运行时模式必须再走
+ * allModeDefs 反查，否则 /game-studio、/director 会出现“页面是工作台，
+ * activeMode 仍是 office”的串模式问题。
+ */
+function resolveRouteMode(path: string): AppMode | undefined {
+  return MODE_ROUTE_KEYS[path] ?? (modeKeyOfRoute(path) as AppMode | null) ?? undefined;
+}
 
 /** 未授权模式的重定向落点：第一个可见模式的路由（阉割版 = /chat）。 */
 function firstLicensedRoute(): string {
@@ -550,7 +564,7 @@ router.beforeEach(async (to) => {
   }
   // multi 模式：模式路由还要过用户菜单权限（menu.<mode>），角色没给的模式弹回第一个可用模式
   if (authStore.authRequired && authStore.isLoggedIn && Object.keys(MODE_ROUTE_KEYS).includes(to.path)) {
-    const modeKey = MODE_ROUTE_KEYS[to.path];
+    const modeKey = resolveRouteMode(to.path);
     if (authStore.permissions.length && !authStore.hasPermission('menu.' + modeKey)) {
       return { path: '/chat' };
     }
@@ -564,7 +578,7 @@ router.beforeEach(async (to) => {
   // ★ 版本档 + 构建期裁剪：目标路由属于未授权、或未编译进本包的模式 → 挡回首个可用模式。
   //   必须在 licenseStore.init() 之后 —— 授权信息（放行模式清单）是 init 时拿到的，
   //   放在前面会因 modes 未就绪而全部放行（等于没拦）。
-  const targetMode = MODE_ROUTE_KEYS[to.path];
+  const targetMode = resolveRouteMode(to.path);
   if (targetMode && !isModeAvailable(targetMode)) {
     return { path: firstLicensedRoute() };
   }
@@ -715,7 +729,7 @@ function recoverIfCurrentRouteUnmatched(): void {
   //   · START_LOCATION（首次导航还没落定，path='/'）：捞它就等于把用户**想去 /ops** 的
   //     那次导航改写成回首页 —— 而它随后会正常走完，无需插手；
   //   · 真正的野路径：捞它只会原地再失败一次，交给兜底页自己的「重试」按钮。
-  const mode = MODE_ROUTE_KEYS[cur.path];
+  const mode = resolveRouteMode(cur.path);
   if (!mode || !isModeRouteRegistered(mode)) return;
   void router.replace({ path: cur.path, query: cur.query, hash: cur.hash });
 }

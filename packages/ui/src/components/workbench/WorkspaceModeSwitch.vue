@@ -15,6 +15,7 @@
       @click="pick('ai')"
     >
       <Sparkles :size="15" />
+      <span>AI 协作</span>
     </button>
     <button
       type="button"
@@ -26,55 +27,78 @@
       @click="pick('human')"
     >
       <UserRound :size="15" />
+      <span>{{ humanLabel }}</span>
     </button>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import { Sparkles, UserRound } from 'lucide-vue-next';
 import {
   activeMode,
   leadOf,
   setLead,
+  setMode,
   type AppMode,
   type LeadMode,
 } from '../../stores/mode';
 import { officePanel, setOfficePanel } from '../../stores/officeWorkbench';
+import { modeKeyOfRoute } from '../../utils/modeWindow';
 
 const router = useRouter();
+const route = useRoute();
 
 // game-studio 是运行时插件模式（不在 BaseMode 联合里），但它在 mode.ts 的 DEFAULT_LEAD 里
 // 有 'human' 默认值、也有 setLead 语义 —— 漏在这里就等于「工作室只有一个模式」。
 const SUPPORTED = new Set<AppMode>(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'shop', 'learning', 'game-studio']);
-const supported = computed(() => SUPPORTED.has(activeMode.value));
+const currentMode = computed<AppMode>(() => {
+  const routeMode = modeKeyOfRoute(route.path) as AppMode | null;
+  return routeMode && routeMode !== 'office' ? routeMode : activeMode.value;
+});
+const supported = computed(() => SUPPORTED.has(currentMode.value));
 const currentLead = computed<LeadMode>(() => (
-  activeMode.value === 'office'
+  currentMode.value === 'office'
     ? (officePanel.value === 'manual' ? 'human' : 'ai')
-    : leadOf(activeMode.value)
+    : leadOf(currentMode.value)
 ));
+const humanLabel = computed(() => {
+  if (currentMode.value === 'dev') return '编辑';
+  if (currentMode.value === 'wf') return '运行';
+  if (currentMode.value === 'rpa') return '脚本';
+  if (currentMode.value === 'clip') return '时间轴';
+  if (currentMode.value === 'director') return '导演台';
+  if (currentMode.value === 'shop') return '工作台';
+  if (currentMode.value === 'learning') return '学习台';
+  if (currentMode.value === 'game-studio') return '制作';
+  if (currentMode.value === 'ops' || currentMode.value === 'sec') return '控制台';
+  return '人工';
+});
 const humanHint = computed(() => {
-  if (activeMode.value === 'office') return '人工：直接编辑本机文件';
-  if (activeMode.value === 'dev') return '人工：进入编辑器工作台';
-  if (activeMode.value === 'clip') return '人工：进入时间轴工作台';
-  if (activeMode.value === 'director') return '人工：进入作品库 / 分镜 / 3D 演播台';
-  if (activeMode.value === 'shop') return '人工：进入店铺运营工作台';
-  if (activeMode.value === 'wf') return '人工：进入工作流运行台';
-  if (activeMode.value === 'rpa') return '人工：进入自动化脚本工作台';
-  if (activeMode.value === 'learning') return '人工：进入学习台';
-  if (activeMode.value === 'game-studio') return '人工：进入游戏工作室（工程库 / 编辑器）';
+  if (currentMode.value === 'office') return '人工：直接编辑本机文件';
+  if (currentMode.value === 'dev') return '人工：进入编辑器工作台';
+  if (currentMode.value === 'clip') return '人工：进入时间轴工作台';
+  if (currentMode.value === 'director') return '人工：进入作品库 / 分镜 / 3D 演播台';
+  if (currentMode.value === 'shop') return '人工：进入店铺运营工作台';
+  if (currentMode.value === 'wf') return '人工：进入工作流运行台';
+  if (currentMode.value === 'rpa') return '人工：进入自动化脚本工作台';
+  if (currentMode.value === 'learning') return '人工：进入学习台';
+  if (currentMode.value === 'game-studio') return '人工：进入游戏工作室（工程库 / 编辑器）';
   return '人工：进入命令与监控工作台';
 });
 
 async function pick(next: LeadMode): Promise<void> {
   if (next === currentLead.value) return;
-  if (activeMode.value === 'office') {
+  const mode = currentMode.value;
+  if (mode === 'office') {
     setOfficePanel(next === 'human' ? 'manual' : 'ai');
     await router.push(next === 'human' ? '/office' : '/chat');
     return;
   }
-  setLead(activeMode.value, next);
+  // 防止插件路由已进入、activeMode 还停留在 office 时把 lead 写错模式。
+  if (activeMode.value !== mode) setMode(mode);
+  setLead(mode, next);
 }
 </script>
 
@@ -96,14 +120,18 @@ async function pick(next: LeadMode): Promise<void> {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 42px;
+  min-width: 66px;
   height: 24px;
-  padding: 0 9px;
+  gap: 5px;
+  padding: 0 8px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
   transition: color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
 }
 
@@ -131,10 +159,10 @@ async function pick(next: LeadMode): Promise<void> {
   }
 
   .workspace-lead-option {
-    width: 48px;
-    min-width: 48px;
+    width: auto;
+    min-width: 76px;
     height: 48px;
-    padding: 0;
+    padding: 0 12px;
     border-radius: 9px;
   }
 

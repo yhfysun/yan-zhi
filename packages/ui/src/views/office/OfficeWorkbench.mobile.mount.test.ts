@@ -42,6 +42,7 @@ vi.mock('../../stores/officeWorkbench', () => ({
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  useRoute: () => ({ path: '/office', query: {}, hash: '' }),
 }));
 
 vi.mock('../../components/MobileModeSwitch.vue', () => ({

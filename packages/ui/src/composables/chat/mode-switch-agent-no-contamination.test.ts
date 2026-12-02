@@ -45,19 +45,16 @@ describe('模式切换 · 助手不得回写进旧模式会话', () => {
   });
 
   it('App.vue 模式切换的智能体恢复必须传 syncConv=false', () => {
-    // 只钉模式切换块内的那一处调用：fallbackAgent 之后的 onAgentSwitch
-    const m = APP.match(/const fallbackAgent =[\s\S]{0,600}?chat\.onAgentSwitch\(agentId[^)]*\)/);
+    const m = APP.match(/resolveModeAgentId\(\{[\s\S]{0,600}?chat\.onAgentSwitch\(agentId[^)]*\)/);
     expect(m, '找不到模式切换块的 onAgentSwitch 调用').not.toBeNull();
     expect(m![0]).toMatch(/chat\.onAgentSwitch\(agentId, false\)/);
   });
 
   it('默认助手回退路径（无存档时）同样不得回写', () => {
-    // fallbackAgent 定义与 onAgentSwitch(agentId, false) 必须同处一个 watch 回调：
-    // 防止有人把调用搬出条件块、换回单参调用。
     const watchIdx = APP.indexOf('watch(activeMode, async (m, old)');
     expect(watchIdx).toBeGreaterThan(-1);
     const watchBody = APP.slice(watchIdx, APP.indexOf('\n  });', watchIdx));
-    expect(watchBody).toContain('const fallbackAgent =');
+    expect(watchBody).toContain('resolveModeAgentId({');
     expect(watchBody).toMatch(/onAgentSwitch\(agentId, false\)/);
   });
 });

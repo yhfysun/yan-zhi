@@ -54,35 +54,59 @@ export function createMbti(): DanmakuGameMode {
 
   function draw(g: Ctx, t: number, dt: number, s: EngineState): void {
     void t; void dt; void s
-    g.fillStyle = '#0b0c14'
+    const bg = g.createLinearGradient(0, 0, W, H)
+    bg.addColorStop(0, '#101423')
+    bg.addColorStop(0.55, '#0b0d17')
+    bg.addColorStop(1, '#11101a')
+    g.fillStyle = bg
     g.fillRect(0, 0, W, H)
     const total = teamTotal()
+    const ranked = [...teams].sort((a, b) => b.score - a.score)
+    const rankOf = new Map(ranked.map((team, index) => [team.id, index + 1]))
     const cols = 4
     const cw = 76
-    const ch = 80
+    const ch = 82
     const gap = 6
     const x0 = (W - (cols * cw + (cols - 1) * gap)) / 2
-    const y0 = 150
+    const y0 = 156
     const lead = teamLeader()
 
     g.textAlign = 'center'
-    g.fillStyle = '#6f7888'
-    g.font = `10px ${FONT}`
-    g.fillText('人格矩阵 · 谁最亮', W / 2, 132)
+    g.fillStyle = 'rgba(192,200,255,.82)'
+    g.font = `700 11px ${FONT}`
+    g.fillText('人格矩阵 · 十六型抢榜', W / 2, 102)
+    g.fillStyle = 'rgba(228,235,246,.5)'
+    g.font = `9px ${FONT}`
+    g.fillText(`发四字母点亮本型 · 共 ${total} 票`, W / 2, 119)
+
+    // 四组轴标签，让矩阵读起来像人格坐标，而不是纯色块。
+    g.font = `700 8px ${FONT}`
+    g.fillStyle = 'rgba(208,217,246,.38)'
+    g.textAlign = 'left'
+    g.fillText('内倾 I', x0, 141)
+    g.textAlign = 'right'
+    g.fillText('外倾 E', x0 + cols * cw + (cols - 1) * gap, 141)
 
     teams.forEach((team, i) => {
       const cx = x0 + (i % cols) * (cw + gap)
       const cy = y0 + Math.floor(i / cols) * (ch + gap)
       const share = team.score / total
       const fill = Math.min(1, share * 3)
+      const rank = rankOf.get(team.id) || i + 1
+      const isLead = team === lead
+      const isTop3 = rank <= 3
       g.fillStyle = 'rgba(255,255,255,.045)'
       g.fillRect(cx, cy, cw, ch)
       g.fillStyle = team.color
-      g.globalAlpha = 0.1 + share * 2.4
+      g.globalAlpha = 0.16 + share * 2.1
       g.fillRect(cx, cy + ch * (1 - fill), cw, ch * fill)
       g.globalAlpha = 1
-      g.strokeStyle = team === lead ? team.color : 'rgba(255,255,255,.10)'
-      g.lineWidth = team === lead ? 2 : 1
+      if (isLead) {
+        g.fillStyle = 'rgba(255,255,255,.07)'
+        g.fillRect(cx - 3, cy - 3, cw + 6, ch + 6)
+      }
+      g.strokeStyle = isLead ? team.color : isTop3 ? `${team.color}99` : 'rgba(255,255,255,.10)'
+      g.lineWidth = isLead ? 2 : 1
       g.strokeRect(cx + 0.5, cy + 0.5, cw - 1, ch - 1)
       g.fillStyle = '#e8ecf3'
       g.font = `700 13px ${FONT}`
@@ -90,6 +114,14 @@ export function createMbti(): DanmakuGameMode {
       g.fillStyle = 'rgba(255,255,255,.6)'
       g.font = `600 10px ${FONT}`
       g.fillText(`${team.score} 票`, cx + cw / 2, cy + 40)
+      g.fillStyle = isLead ? '#ffe2a7' : 'rgba(255,255,255,.48)'
+      g.font = `800 8px ${FONT}`
+      g.fillText(`#${rank}`, cx + cw / 2, cy + 58)
+      if (isLead) {
+        g.fillStyle = 'rgba(255,223,159,.9)'
+        g.font = `800 8px ${FONT}`
+        g.fillText('TOP', cx + cw / 2, cy + 72)
+      }
     })
 
     for (const p of pops) {

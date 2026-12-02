@@ -1,0 +1,2214 @@
+<div class="viz-carousel" id="director-dual-mode-prototype" aria-label="AI 导演双模式交互原型" data-previous-label="上一版" data-next-label="下一版">
+  <section data-variant="人工主导" aria-label="人工主导的 AI 导演工作台">
+    <style>
+      #dsh {
+        --dsh-bg: light-dark(#f3f7fb, #10151d);
+        --dsh-surface: light-dark(#ffffff, #171e28);
+        --dsh-surface-2: light-dark(#f7f9fc, #1d2632);
+        --dsh-surface-3: light-dark(#edf3f8, #242f3c);
+        --dsh-text: light-dark(#17202b, #edf4fb);
+        --dsh-muted: light-dark(#667788, #9cafc1);
+        --dsh-line: light-dark(#dce5ee, #2f3b49);
+        --dsh-line-strong: light-dark(#c5d2df, #415164);
+        --dsh-blue: light-dark(#2e6f9e, #79b8e4);
+        --dsh-blue-fill: light-dark(#e8f2fa, #1c3850);
+        --dsh-green: light-dark(#2f7a58, #76c99e);
+        --dsh-green-fill: light-dark(#e7f5ee, #193b2d);
+        --dsh-amber: light-dark(#9a651c, #e4b66f);
+        --dsh-amber-fill: light-dark(#fff4df, #44331d);
+        --dsh-red: light-dark(#a14848, #ef9c9c);
+        --dsh-red-fill: light-dark(#fcecec, #452426);
+        --dsh-shadow: light-dark(0 18px 42px rgb(38 58 78 / 12%), 0 18px 42px rgb(0 0 0 / 30%));
+        width: 100%;
+        min-height: 650px;
+        overflow: hidden;
+        border: 1px solid var(--dsh-line-strong);
+        border-radius: 8px;
+        background: var(--dsh-bg);
+        color: var(--dsh-text);
+        box-shadow: var(--dsh-shadow);
+        font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
+      #dsh button,
+      #dsh input,
+      #dsh textarea {
+        font: inherit;
+      }
+
+      #dsh button {
+        color: inherit;
+      }
+
+      #dsh .dsh-appbar {
+        display: grid;
+        grid-template-columns: 190px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 14px;
+        min-height: 48px;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--dsh-line);
+        background: color-mix(in srgb, var(--dsh-surface) 92%, var(--dsh-bg));
+      }
+
+      #dsh .dsh-brand,
+      #dsh .dsh-appnav,
+      #dsh .dsh-apptools,
+      #dsh .dsh-mode,
+      #dsh .dsh-context,
+      #dsh .dsh-stage-tabs,
+      #dsh .dsh-row,
+      #dsh .dsh-chiprow,
+      #dsh .dsh-shotmeta,
+      #dsh .dsh-composer-row,
+      #dsh .dsh-rail-item,
+      #dsh .dsh-run-message-head,
+      #dsh .dsh-inline-actions,
+      #dsh .dsh-workhead,
+      #dsh .dsh-statusbar,
+      #dsh .dsh-statusleft,
+      #dsh .dsh-statusright {
+        display: flex;
+        align-items: center;
+      }
+
+      #dsh .dsh-brand {
+        gap: 8px;
+        color: var(--dsh-text);
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      #dsh .dsh-brand-mark {
+        display: grid;
+        width: 28px;
+        height: 28px;
+        place-items: center;
+        border: 1px solid var(--dsh-line-strong);
+        border-radius: 7px;
+        background: var(--dsh-surface-2);
+        color: var(--dsh-blue);
+      }
+
+      #dsh .dsh-appnav {
+        gap: 4px;
+        min-width: 0;
+      }
+
+      #dsh .dsh-appnav button,
+      #dsh .dsh-apptools > button {
+        min-height: 32px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dsh-muted);
+        cursor: pointer;
+      }
+
+      #dsh .dsh-appnav button.is-active {
+        background: var(--dsh-blue-fill);
+        color: var(--dsh-blue);
+      }
+
+      #dsh .dsh-apptools {
+        justify-content: flex-end;
+        gap: 4px;
+      }
+
+      #dsh .dsh-apptools > button {
+        display: grid;
+        width: 32px;
+        place-items: center;
+        border: 1px solid var(--dsh-line);
+      }
+
+      #dsh .dsh-contextbar {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-items: center;
+        gap: 14px;
+        min-height: 46px;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--dsh-line);
+        background: var(--dsh-surface);
+      }
+
+      #dsh .dsh-context {
+        min-width: 0;
+        gap: 8px;
+      }
+
+      #dsh .dsh-context strong {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #dsh .dsh-context span {
+        color: var(--dsh-muted);
+        white-space: nowrap;
+      }
+
+      #dsh .dsh-context .dsh-sep {
+        color: var(--dsh-line-strong);
+      }
+
+      #dsh .dsh-mode {
+        gap: 4px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+      }
+
+      #dsh .dsh-mode button {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 32px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--dsh-muted);
+        cursor: pointer;
+      }
+
+      #dsh .dsh-mode button.is-active {
+        background: var(--dsh-blue-fill);
+        color: var(--dsh-blue);
+        box-shadow: none;
+      }
+
+      #dsh .dsh-workspace {
+        display: grid;
+        grid-template-columns: 178px minmax(0, 1fr) 320px;
+        min-height: 528px;
+      }
+
+      #dsh .dsh-stage-rail {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+        padding: 10px 8px;
+        border-right: 1px solid var(--dsh-line);
+        background: var(--dsh-surface-2);
+      }
+
+      #dsh .dsh-rail-title {
+        padding: 4px 7px 7px;
+        color: var(--dsh-muted);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: .05em;
+      }
+
+      #dsh .dsh-stage-item {
+        display: grid;
+        grid-template-columns: 24px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 7px;
+        width: 100%;
+        min-height: 42px;
+        padding: 4px 7px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dsh-muted);
+        text-align: left;
+        cursor: pointer;
+      }
+
+      #dsh .dsh-stage-item.is-active {
+        border-color: var(--dsh-line-strong);
+        background: var(--dsh-surface);
+        color: var(--dsh-text);
+      }
+
+      #dsh .dsh-stage-icon {
+        display: grid;
+        width: 24px;
+        height: 24px;
+        place-items: center;
+        border-radius: 6px;
+        background: var(--dsh-surface-3);
+      }
+
+      #dsh .dsh-stage-item.is-done .dsh-stage-icon {
+        background: var(--dsh-green-fill);
+        color: var(--dsh-green);
+      }
+
+      #dsh .dsh-stage-item.is-active .dsh-stage-icon {
+        background: var(--dsh-blue-fill);
+        color: var(--dsh-blue);
+      }
+
+      #dsh .dsh-stage-copy {
+        min-width: 0;
+      }
+
+      #dsh .dsh-stage-copy strong,
+      #dsh .dsh-stage-copy small {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #dsh .dsh-stage-copy strong {
+        font-size: 12px;
+        font-weight: 500;
+      }
+
+      #dsh .dsh-stage-copy small {
+        margin-top: 1px;
+        color: var(--dsh-muted);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-stage-count {
+        min-width: 18px;
+        padding: 1px 5px;
+        border-radius: 999px;
+        background: var(--dsh-amber-fill);
+        color: var(--dsh-amber);
+        font-size: 10px;
+        text-align: center;
+      }
+
+      #dsh .dsh-rail-summary {
+        margin-top: auto;
+        padding: 9px;
+        border-top: 1px solid var(--dsh-line);
+        color: var(--dsh-muted);
+        font-size: 11px;
+      }
+
+      #dsh .dsh-rail-summary strong {
+        display: block;
+        margin-bottom: 3px;
+        color: var(--dsh-text);
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      #dsh .dsh-main {
+        min-width: 0;
+        background: var(--dsh-bg);
+      }
+
+      #dsh .dsh-main-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 14px;
+        padding: 14px 16px 10px;
+      }
+
+      #dsh .dsh-main-head h2 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 600;
+        letter-spacing: 0;
+      }
+
+      #dsh .dsh-main-head p {
+        margin: 3px 0 0;
+        color: var(--dsh-muted);
+        font-size: 12px;
+      }
+
+      #dsh .dsh-primary,
+      #dsh .dsh-secondary,
+      #dsh .dsh-quiet {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 32px;
+        padding: 0 10px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+
+      #dsh .dsh-primary {
+        border: 1px solid var(--dsh-blue);
+        background: var(--dsh-blue);
+        color: light-dark(#ffffff, #07131d) !important;
+        font-weight: 600;
+      }
+
+      #dsh .dsh-secondary {
+        border: 1px solid var(--dsh-line-strong);
+        background: var(--dsh-surface);
+        color: var(--dsh-text);
+      }
+
+      #dsh .dsh-quiet {
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--dsh-muted);
+      }
+
+      #dsh .dsh-stage-tabs {
+        gap: 3px;
+        padding: 0 16px 10px;
+        border-bottom: 1px solid var(--dsh-line);
+      }
+
+      #dsh .dsh-stage-tabs button {
+        min-height: 30px;
+        padding: 0 10px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dsh-muted);
+        cursor: pointer;
+      }
+
+      #dsh .dsh-stage-tabs button.is-active {
+        background: var(--dsh-surface);
+        color: var(--dsh-text);
+        box-shadow: inset 0 -2px 0 var(--dsh-blue);
+      }
+
+      #dsh .dsh-stage-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 244px;
+        gap: 12px;
+        padding: 12px 16px 16px;
+      }
+
+      #dsh .dsh-shot-board {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        align-content: start;
+      }
+
+      #dsh .dsh-shot-card {
+        position: relative;
+        overflow: hidden;
+        border: 1px solid var(--dsh-line);
+        border-radius: 7px;
+        background: var(--dsh-surface);
+      }
+
+      #dsh .dsh-shot-card.is-selected {
+        border-color: var(--dsh-blue);
+        box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsh-blue) 18%, transparent);
+      }
+
+      #dsh .dsh-shot-frame {
+        position: relative;
+        display: block;
+        min-height: 92px;
+        overflow: hidden;
+        background:
+          linear-gradient(165deg, transparent 46%, rgb(13 22 33 / 28%) 47%, rgb(13 22 33 / 44%)),
+          radial-gradient(circle at 67% 34%, #d9c6a9 0 9%, transparent 10%),
+          linear-gradient(180deg, #9bb4c9 0 54%, #475868 55% 65%, #1c2732 66%);
+      }
+
+      #dsh .dsh-shot-frame::before,
+      #dsh .dsh-shot-frame::after {
+        position: absolute;
+        content: "";
+      }
+
+      #dsh .dsh-shot-frame::before {
+        right: 14%;
+        bottom: 24%;
+        width: 31px;
+        height: 72px;
+        border-radius: 42% 42% 12% 12%;
+        background: #202b36;
+        box-shadow: 0 30px 0 -4px #202b36;
+        transform: rotate(-5deg);
+      }
+
+      #dsh .dsh-shot-frame::after {
+        right: 8%;
+        bottom: 21%;
+        width: 115px;
+        height: 2px;
+        background: rgb(255 255 255 / 28%);
+        transform: rotate(-4deg);
+      }
+
+      #dsh .dsh-shot-number {
+        position: absolute;
+        top: 7px;
+        left: 8px;
+        padding: 2px 5px;
+        border-radius: 4px;
+        background: rgb(7 13 20 / 64%);
+        color: #f5f9fc;
+        font-size: 10px;
+      }
+
+      #dsh .dsh-shot-copy {
+        display: block;
+        padding: 8px 9px 9px;
+      }
+
+      #dsh .dsh-shot-copy strong {
+        display: block;
+        overflow: hidden;
+        font-size: 12px;
+        font-weight: 600;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #dsh .dsh-shotmeta {
+        justify-content: space-between;
+        gap: 7px;
+        margin-top: 4px;
+        color: var(--dsh-muted);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-inspector {
+        border: 1px solid var(--dsh-line);
+        border-radius: 7px;
+        background: var(--dsh-surface);
+      }
+
+      #dsh .dsh-inspector-head {
+        padding: 9px 10px;
+        border-bottom: 1px solid var(--dsh-line);
+      }
+
+      #dsh .dsh-inspector-head strong {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      #dsh .dsh-inspector-head span {
+        color: var(--dsh-muted);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-field {
+        display: grid;
+        grid-template-columns: 58px minmax(0, 1fr);
+        gap: 7px;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--dsh-line);
+        font-size: 11px;
+      }
+
+      #dsh .dsh-field span:first-child {
+        color: var(--dsh-muted);
+      }
+
+      #dsh .dsh-field span:last-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #dsh .dsh-chiprow {
+        flex-wrap: wrap;
+        gap: 5px;
+        padding: 9px 10px;
+      }
+
+      #dsh .dsh-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-height: 22px;
+        padding: 0 7px;
+        border: 1px solid var(--dsh-line);
+        border-radius: 999px;
+        background: var(--dsh-surface-2);
+        color: var(--dsh-muted);
+        font-size: 10px;
+        white-space: nowrap;
+      }
+
+      #dsh .dsh-chip.is-locked {
+        border-color: color-mix(in srgb, var(--dsh-green) 48%, var(--dsh-line));
+        background: var(--dsh-green-fill);
+        color: var(--dsh-green);
+      }
+
+      #dsh .dsh-inspector-actions {
+        display: grid;
+        gap: 6px;
+        padding: 10px;
+        border-top: 1px solid var(--dsh-line);
+      }
+
+      #dsh .dsh-handoff-note {
+        display: none;
+        margin: 0 10px 10px;
+        padding: 7px 8px;
+        border: 1px solid color-mix(in srgb, var(--dsh-green) 46%, var(--dsh-line));
+        border-radius: 5px;
+        background: var(--dsh-green-fill);
+        color: var(--dsh-green);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-handoff-note.is-visible {
+        display: block;
+      }
+
+      #dsh .dsh-assistant {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        border-left: 1px solid var(--dsh-line);
+        background: var(--dsh-surface);
+      }
+
+      #dsh .dsh-assistant-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 44px;
+        padding: 0 11px;
+        border-bottom: 1px solid var(--dsh-line);
+      }
+
+      #dsh .dsh-assistant-head strong {
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      #dsh .dsh-assistant-head span {
+        color: var(--dsh-muted);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-context-card {
+        margin: 10px;
+        padding: 9px;
+        border: 1px solid var(--dsh-line);
+        border-radius: 6px;
+        background: var(--dsh-surface-2);
+      }
+
+      #dsh .dsh-context-card small {
+        display: block;
+        margin-bottom: 3px;
+        color: var(--dsh-muted);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-context-card strong {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      #dsh .dsh-suggestions {
+        display: grid;
+        gap: 6px;
+        padding: 0 10px 10px;
+      }
+
+      #dsh .dsh-suggestion {
+        display: grid;
+        grid-template-columns: 20px minmax(0, 1fr);
+        gap: 7px;
+        min-height: 42px;
+        padding: 7px 8px;
+        border: 1px solid var(--dsh-line);
+        border-radius: 6px;
+        background: var(--dsh-surface);
+        color: var(--dsh-text);
+        text-align: left;
+        cursor: pointer;
+      }
+
+      #dsh .dsh-suggestion i {
+        margin-top: 2px;
+        color: var(--dsh-blue);
+      }
+
+      #dsh .dsh-suggestion strong,
+      #dsh .dsh-suggestion small {
+        display: block;
+      }
+
+      #dsh .dsh-suggestion strong {
+        font-size: 11px;
+        font-weight: 500;
+      }
+
+      #dsh .dsh-suggestion small {
+        margin-top: 2px;
+        color: var(--dsh-muted);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-help-note {
+        display: none;
+        margin: 0 10px 8px;
+        padding: 6px 8px;
+        border-radius: 5px;
+        background: var(--dsh-blue-fill);
+        color: var(--dsh-blue);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-help-note.is-visible {
+        display: block;
+      }
+
+      #dsh .dsh-assistant-spacer {
+        flex: 1 1 auto;
+        min-height: 18px;
+      }
+
+      #dsh .dsh-composer {
+        margin: 8px 10px 10px;
+        border: 1px solid var(--dsh-line-strong);
+        border-radius: 8px;
+        background: var(--dsh-surface-2);
+      }
+
+      #dsh .dsh-composer textarea {
+        display: block;
+        width: 100%;
+        min-height: 58px;
+        resize: none;
+        border: 0;
+        outline: none;
+        padding: 9px;
+        background: transparent;
+        color: var(--dsh-text);
+        font-size: 11px;
+      }
+
+      #dsh .dsh-composer-row {
+        justify-content: space-between;
+        gap: 7px;
+        padding: 6px;
+        border-top: 1px solid var(--dsh-line);
+      }
+
+      #dsh .dsh-composer-tools {
+        display: flex;
+        gap: 3px;
+      }
+
+      #dsh .dsh-composer-tools button,
+      #dsh .dsh-send {
+        display: grid;
+        width: 28px;
+        height: 28px;
+        place-items: center;
+        border: 1px solid var(--dsh-line);
+        border-radius: 6px;
+        background: var(--dsh-surface);
+        cursor: pointer;
+      }
+
+      #dsh .dsh-send {
+        border-color: var(--dsh-blue);
+        background: var(--dsh-blue);
+        color: light-dark(#ffffff, #07131d) !important;
+      }
+
+      #dsh .dsh-statusbar {
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 28px;
+        padding: 0 12px;
+        border-top: 1px solid var(--dsh-line);
+        background: color-mix(in srgb, var(--dsh-surface) 84%, var(--dsh-bg));
+        color: var(--dsh-muted);
+        font-size: 10px;
+      }
+
+      #dsh .dsh-statusleft,
+      #dsh .dsh-statusright {
+        gap: 10px;
+        min-width: 0;
+      }
+
+      #dsh .dsh-statusbar strong {
+        color: var(--dsh-text);
+        font-weight: 500;
+      }
+
+      #dsh .dsh-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--dsh-green);
+      }
+
+      @media (max-width: 900px) {
+        #dsh .dsh-workspace {
+          grid-template-columns: 154px minmax(0, 1fr);
+        }
+
+        #dsh .dsh-assistant {
+          grid-column: 1 / -1;
+          min-height: 290px;
+          border-top: 1px solid var(--dsh-line);
+          border-left: 0;
+        }
+
+        #dsh .dsh-assistant-spacer {
+          display: none;
+        }
+      }
+
+      @media (max-width: 620px) {
+        #dsh {
+          min-height: 980px;
+        }
+
+        #dsh .dsh-appbar {
+          grid-template-columns: 1fr auto;
+        }
+
+        #dsh .dsh-appnav {
+          display: none;
+        }
+
+        #dsh .dsh-apptools > button {
+          display: none;
+        }
+
+        #dsh .dsh-mode button {
+          padding: 0 7px;
+          font-size: 11px;
+        }
+
+        #dsh .dsh-context {
+          flex-wrap: wrap;
+          gap: 4px 7px;
+        }
+
+        #dsh .dsh-contextbar {
+          grid-template-columns: 1fr;
+          gap: 7px;
+          padding: 8px 12px;
+        }
+
+        #dsh .dsh-workspace {
+          grid-template-columns: 1fr;
+        }
+
+        #dsh .dsh-stage-rail {
+          display: grid;
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+          border-right: 0;
+          border-bottom: 1px solid var(--dsh-line);
+        }
+
+        #dsh .dsh-rail-title,
+        #dsh .dsh-rail-summary {
+          grid-column: 1 / -1;
+        }
+
+        #dsh .dsh-main-head {
+          align-items: stretch;
+          flex-direction: column;
+          padding: 12px;
+        }
+
+        #dsh .dsh-stage-tabs {
+          overflow-x: auto;
+          padding-right: 12px;
+          padding-left: 12px;
+        }
+
+        #dsh .dsh-stage-body {
+          grid-template-columns: 1fr;
+          padding: 10px 12px 14px;
+        }
+
+        #dsh .dsh-shot-board {
+          grid-template-columns: 1fr;
+        }
+
+        #dsh .dsh-assistant {
+          min-height: 330px;
+        }
+
+        #dsh .dsh-statusright span:not(:last-child) {
+          display: none;
+        }
+      }
+    </style>
+
+    <div id="dsh" aria-label="人工主导导演台原型">
+      <div class="dsh-appbar">
+        <div class="dsh-brand">
+          <span class="dsh-brand-mark"><i data-lucide="clapperboard" aria-hidden="true"></i></span>
+          <span>AI 导演</span>
+        </div>
+        <nav class="dsh-appnav" aria-label="工作区导航">
+          <button type="button" class="is-active">导演台</button>
+          <button type="button">浏览器</button>
+          <button type="button">资料</button>
+        </nav>
+        <div class="dsh-apptools">
+          <div class="dsh-mode" role="group" aria-label="工作方式">
+            <button type="button" class="is-active" aria-pressed="true"><i data-lucide="user-round" aria-hidden="true"></i>人工主导</button>
+            <button type="button" aria-pressed="false"><i data-lucide="sparkles" aria-hidden="true"></i>AI 主导</button>
+          </div>
+          <button type="button" aria-label="搜索"><i data-lucide="search" aria-hidden="true"></i></button>
+          <button type="button" aria-label="通知"><i data-lucide="bell" aria-hidden="true"></i></button>
+          <button type="button" aria-label="帮助"><i data-lucide="circle-help" aria-hidden="true"></i></button>
+        </div>
+      </div>
+
+      <div class="dsh-contextbar">
+        <div class="dsh-context">
+          <button type="button" class="dsh-quiet"><i data-lucide="arrow-left" aria-hidden="true"></i>作品库</button>
+          <span class="dsh-sep">/</span>
+          <strong>雾隐镇的来客</strong>
+          <span>第 1 集</span>
+          <span class="dsh-sep">/</span>
+          <span>S02-07 · 雨中站台</span>
+          <span class="dsh-chip">待确认 2</span>
+        </div>
+      </div>
+
+      <div class="dsh-workspace">
+        <aside class="dsh-stage-rail" aria-label="制作阶段">
+          <div class="dsh-rail-title">制作阶段</div>
+          <button type="button" class="dsh-stage-item is-done" data-stage="剧本">
+            <span class="dsh-stage-icon"><i data-lucide="file-text" aria-hidden="true"></i></span>
+            <span class="dsh-stage-copy"><strong>剧本</strong><small>分镜与结构</small></span>
+            <i data-lucide="check" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="dsh-stage-item is-done" data-stage="资产">
+            <span class="dsh-stage-icon"><i data-lucide="users" aria-hidden="true"></i></span>
+            <span class="dsh-stage-copy"><strong>资产</strong><small>角色与场景</small></span>
+            <i data-lucide="check" aria-hidden="true"></i>
+          </button>
+          <button type="button" class="dsh-stage-item is-active" data-stage="分镜">
+            <span class="dsh-stage-icon"><i data-lucide="layout-grid" aria-hidden="true"></i></span>
+            <span class="dsh-stage-copy"><strong>分镜</strong><small>逐镜编排</small></span>
+            <span class="dsh-stage-count">2</span>
+          </button>
+          <button type="button" class="dsh-stage-item" data-stage="生产">
+            <span class="dsh-stage-icon"><i data-lucide="film" aria-hidden="true"></i></span>
+            <span class="dsh-stage-copy"><strong>生产</strong><small>生成与审片</small></span>
+          </button>
+          <div class="dsh-rail-summary">
+            <strong>5 个镜头 · 2 个待确认</strong>
+            下一步建议先处理雨中站台的衔接。
+          </div>
+        </aside>
+
+        <main class="dsh-main">
+          <div class="dsh-main-head">
+            <div>
+              <h2 id="dsh-stage-title">分镜工作台</h2>
+              <p>直接编辑当前镜头；需要时把这一段交给 AI 导演。</p>
+            </div>
+            <button type="button" class="dsh-secondary" id="dsh-handoff">
+              <i data-lucide="sparkles" aria-hidden="true"></i>交给导演继续
+            </button>
+          </div>
+          <div class="dsh-stage-tabs" role="tablist" aria-label="分镜工具">
+            <button type="button" class="is-active" role="tab" aria-selected="true">故事板</button>
+            <button type="button" role="tab" aria-selected="false">镜头参数</button>
+            <button type="button" role="tab" aria-selected="false">3D 演播台</button>
+          </div>
+          <div class="dsh-stage-body">
+            <div class="dsh-shot-board" aria-label="镜头列表">
+              <button type="button" class="dsh-shot-card is-selected" data-shot="S02-07">
+                <span class="dsh-shot-frame"><span class="dsh-shot-number">S02-07</span></span>
+                <span class="dsh-shot-copy">
+                  <strong>雨中站台 · 中景</strong>
+                  <span class="dsh-shotmeta"><span>3.2 秒</span><span>首帧已生成</span></span>
+                </span>
+              </button>
+              <button type="button" class="dsh-shot-card" data-shot="S02-08">
+                <span class="dsh-shot-frame"><span class="dsh-shot-number">S02-08</span></span>
+                <span class="dsh-shot-copy">
+                  <strong>沈砚回头 · 近景</strong>
+                  <span class="dsh-shotmeta"><span>2.4 秒</span><span>待生成</span></span>
+                </span>
+              </button>
+              <button type="button" class="dsh-shot-card" data-shot="S02-09">
+                <span class="dsh-shot-frame"><span class="dsh-shot-number">S02-09</span></span>
+                <span class="dsh-shot-copy">
+                  <strong>车票特写 · 俯拍</strong>
+                  <span class="dsh-shotmeta"><span>1.8 秒</span><span>待确认</span></span>
+                </span>
+              </button>
+              <button type="button" class="dsh-shot-card" data-shot="S02-10">
+                <span class="dsh-shot-frame"><span class="dsh-shot-number">S02-10</span></span>
+                <span class="dsh-shot-copy">
+                  <strong>列车进站 · 全景</strong>
+                  <span class="dsh-shotmeta"><span>4.0 秒</span><span>首帧已生成</span></span>
+                </span>
+              </button>
+            </div>
+
+            <aside class="dsh-inspector" aria-label="当前镜头检查器">
+              <div class="dsh-inspector-head">
+                <strong id="dsh-shot-title">S02-07 · 雨中站台</strong>
+                <span>当前由你编辑</span>
+              </div>
+              <div class="dsh-field"><span>景别</span><span>中景 · 35mm</span></div>
+              <div class="dsh-field"><span>运镜</span><span>缓慢右移</span></div>
+              <div class="dsh-field"><span>角色</span><span>沈砚 · 司机</span></div>
+              <div class="dsh-chiprow">
+                <span class="dsh-chip is-locked"><i data-lucide="lock" aria-hidden="true"></i>角色一致</span>
+                <span class="dsh-chip is-locked"><i data-lucide="link" aria-hidden="true"></i>站台绑定</span>
+                <span class="dsh-chip">雨夜</span>
+              </div>
+              <div class="dsh-inspector-actions">
+                <button type="button" class="dsh-secondary"><i data-lucide="box" aria-hidden="true"></i>打开 3D 演播台</button>
+                <button type="button" class="dsh-secondary"><i data-lucide="image" aria-hidden="true"></i>查看首帧版本</button>
+              </div>
+              <div class="dsh-handoff-note" id="dsh-handoff-note" role="status">已将 S02-07 交给导演，等待交接摘要。</div>
+            </aside>
+          </div>
+        </main>
+
+        <aside class="dsh-assistant" aria-label="上下文副导演">
+          <div class="dsh-assistant-head">
+            <div>
+              <strong>上下文副导演</strong>
+              <span>正在读取当前镜头</span>
+            </div>
+            <button type="button" class="dsh-quiet" aria-label="收起副导演"><i data-lucide="panel-right-close" aria-hidden="true"></i></button>
+          </div>
+          <div class="dsh-context-card">
+            <small>当前上下文</small>
+            <strong>雾隐镇的来客 · S02-07</strong>
+          </div>
+          <div class="dsh-suggestions" aria-label="上下文建议">
+            <button type="button" class="dsh-suggestion" data-fill="检查 S02-07 与前后镜头的人物、服装和站台是否连续。">
+              <i data-lucide="scan-search" aria-hidden="true"></i>
+              <span><strong>检查镜头连续性</strong><small>人物、服装、站台和光线</small></span>
+            </button>
+            <button type="button" class="dsh-suggestion" data-fill="把 S02-07 改成低机位近景，保持角色和雨夜站台不变。">
+              <i data-lucide="camera" aria-hidden="true"></i>
+              <span><strong>改低机位近景</strong><small>只影响当前镜头构图</small></span>
+            </button>
+            <button type="button" class="dsh-suggestion" data-fill="只重做 S02-07 的首帧候选，保留已批准的角色和场景资产。">
+              <i data-lucide="refresh-cw" aria-hidden="true"></i>
+              <span><strong>只重做首帧</strong><small>保留已锁定的资产</small></span>
+            </button>
+          </div>
+          <div class="dsh-help-note" id="dsh-help-note" role="status">已填入输入框，可继续补充约束。</div>
+          <div class="dsh-assistant-spacer"></div>
+          <div class="dsh-composer">
+            <textarea id="dsh-input" aria-label="给 AI 导演输入指令" placeholder="描述当前镜头的修改，或 @ 引用素材"></textarea>
+            <div class="dsh-composer-row">
+              <div class="dsh-composer-tools">
+                <button type="button" aria-label="添加上下文"><i data-lucide="paperclip" aria-hidden="true"></i></button>
+                <button type="button" aria-label="引用镜头"><i data-lucide="at-sign" aria-hidden="true"></i></button>
+                <button type="button" aria-label="选择模型"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></button>
+              </div>
+              <button type="button" class="dsh-send" aria-label="发送"><i data-lucide="send" aria-hidden="true"></i></button>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="dsh-statusbar">
+        <div class="dsh-statusleft">
+          <span class="dsh-dot"></span>
+          <strong>人工主导</strong>
+          <span>你可以推进下一步 · AI 正在旁路检查</span>
+        </div>
+        <div class="dsh-statusright">
+          <span>联网正常</span>
+          <span>已自动保存</span>
+          <span>deepseek-flash</span>
+        </div>
+      </footer>
+    </div>
+
+    <script>
+      (() => {
+        const root = document.getElementById('dsh');
+        if (!root) return;
+        const stageTitle = root.querySelector('#dsh-stage-title');
+        const modeButtons = root.querySelectorAll('.dsh-mode button');
+        const stageItems = root.querySelectorAll('.dsh-stage-item');
+        const shotCards = root.querySelectorAll('.dsh-shot-card');
+        const shotTitle = root.querySelector('#dsh-shot-title');
+        const input = root.querySelector('#dsh-input');
+        const helpNote = root.querySelector('#dsh-help-note');
+        const handoff = root.querySelector('#dsh-handoff');
+        const handoffNote = root.querySelector('#dsh-handoff-note');
+
+        stageItems.forEach((item) => {
+          item.addEventListener('click', () => {
+            stageItems.forEach((candidate) => candidate.classList.remove('is-active'));
+            item.classList.add('is-active');
+            const stage = item.dataset.stage || '分镜';
+            stageTitle.textContent = `${stage}工作台`;
+            helpNote.classList.remove('is-visible');
+          });
+        });
+
+        shotCards.forEach((card) => {
+          card.addEventListener('click', () => {
+            shotCards.forEach((candidate) => candidate.classList.remove('is-selected'));
+            card.classList.add('is-selected');
+            const id = card.dataset.shot || 'S02-07';
+            const title = card.querySelector('.dsh-shot-copy strong')?.textContent || '当前镜头';
+            shotTitle.textContent = `${id} · ${title.split(' · ')[0]}`;
+            handoffNote.classList.remove('is-visible');
+            handoff.textContent = '';
+            const icon = document.createElement('i');
+            icon.dataset.lucide = 'sparkles';
+            icon.setAttribute('aria-hidden', 'true');
+            handoff.append(icon, document.createTextNode('交给导演继续'));
+            if (globalThis.lucide) globalThis.lucide.createIcons({ attrs: { width: 15, height: 15 } });
+          });
+        });
+
+        root.querySelectorAll('.dsh-suggestion').forEach((button) => {
+          button.addEventListener('click', () => {
+            input.value = button.dataset.fill || '';
+            input.focus();
+            helpNote.classList.add('is-visible');
+          });
+        });
+
+        handoff.addEventListener('click', () => {
+          handoffNote.classList.add('is-visible');
+          handoff.textContent = '';
+          const icon = document.createElement('i');
+          icon.dataset.lucide = 'loader-circle';
+          icon.setAttribute('aria-hidden', 'true');
+          handoff.append(icon, document.createTextNode('已交给导演'));
+          if (globalThis.lucide) globalThis.lucide.createIcons({ attrs: { width: 15, height: 15 } });
+        });
+
+        modeButtons[1]?.addEventListener('click', () => {
+          helpNote.textContent = '顶部切换后会保留当前镜头和未提交输入。';
+          helpNote.classList.add('is-visible');
+        });
+      })();
+    </script>
+  </section>
+
+  <section data-variant="AI 主导" aria-label="AI 主导的导演运行画布" hidden>
+    <style>
+      #dsa {
+        --dsa-bg: light-dark(#f3f7fb, #10151d);
+        --dsa-surface: light-dark(#ffffff, #171e28);
+        --dsa-surface-2: light-dark(#f7f9fc, #1d2632);
+        --dsa-surface-3: light-dark(#eaf1f7, #25313f);
+        --dsa-text: light-dark(#17202b, #edf4fb);
+        --dsa-muted: light-dark(#667788, #9cafc1);
+        --dsa-line: light-dark(#dce5ee, #2f3b49);
+        --dsa-line-strong: light-dark(#c5d2df, #415164);
+        --dsa-blue: light-dark(#2e6f9e, #79b8e4);
+        --dsa-blue-fill: light-dark(#e8f2fa, #1c3850);
+        --dsa-green: light-dark(#2f7a58, #76c99e);
+        --dsa-green-fill: light-dark(#e7f5ee, #193b2d);
+        --dsa-amber: light-dark(#9a651c, #e4b66f);
+        --dsa-amber-fill: light-dark(#fff4df, #44331d);
+        --dsa-red: light-dark(#a14848, #ef9c9c);
+        --dsa-red-fill: light-dark(#fcecec, #452426);
+        --dsa-shadow: light-dark(0 18px 42px rgb(38 58 78 / 12%), 0 18px 42px rgb(0 0 0 / 30%));
+        width: 100%;
+        min-height: 650px;
+        overflow: hidden;
+        border: 1px solid var(--dsa-line-strong);
+        border-radius: 8px;
+        background: var(--dsa-bg);
+        color: var(--dsa-text);
+        box-shadow: var(--dsa-shadow);
+        font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+        font-size: 13px;
+        line-height: 1.45;
+      }
+
+      #dsa button,
+      #dsa textarea {
+        font: inherit;
+        color: inherit;
+      }
+
+      #dsa .dsa-appbar {
+        display: grid;
+        grid-template-columns: 190px minmax(0, 1fr) auto;
+        align-items: center;
+        gap: 14px;
+        min-height: 48px;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--dsa-line);
+        background: color-mix(in srgb, var(--dsa-surface) 92%, var(--dsa-bg));
+      }
+
+      #dsa .dsa-brand,
+      #dsa .dsa-appnav,
+      #dsa .dsa-apptools,
+      #dsa .dsa-mode,
+      #dsa .dsa-context,
+      #dsa .dsa-row,
+      #dsa .dsa-plan-title,
+      #dsa .dsa-run-head,
+      #dsa .dsa-run-meta,
+      #dsa .dsa-message-head,
+      #dsa .dsa-approval-row,
+      #dsa .dsa-workhead,
+      #dsa .dsa-workmeta,
+      #dsa .dsa-actions,
+      #dsa .dsa-composer-row,
+      #dsa .dsa-statusbar,
+      #dsa .dsa-statusleft,
+      #dsa .dsa-statusright {
+        display: flex;
+        align-items: center;
+      }
+
+      #dsa .dsa-brand {
+        gap: 8px;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+
+      #dsa .dsa-brand-mark {
+        display: grid;
+        width: 28px;
+        height: 28px;
+        place-items: center;
+        border: 1px solid var(--dsa-line-strong);
+        border-radius: 7px;
+        background: var(--dsa-surface-2);
+        color: var(--dsa-blue);
+      }
+
+      #dsa .dsa-appnav {
+        gap: 4px;
+      }
+
+      #dsa .dsa-appnav button,
+      #dsa .dsa-apptools > button {
+        min-height: 32px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dsa-muted);
+        cursor: pointer;
+      }
+
+      #dsa .dsa-appnav button.is-active {
+        background: var(--dsa-blue-fill);
+        color: var(--dsa-blue);
+      }
+
+      #dsa .dsa-apptools {
+        justify-content: flex-end;
+        gap: 4px;
+      }
+
+      #dsa .dsa-apptools > button {
+        display: grid;
+        width: 32px;
+        place-items: center;
+        border: 1px solid var(--dsa-line);
+      }
+
+      #dsa .dsa-contextbar {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr);
+        align-items: center;
+        gap: 14px;
+        min-height: 46px;
+        padding: 0 14px;
+        border-bottom: 1px solid var(--dsa-line);
+        background: var(--dsa-surface);
+      }
+
+      #dsa .dsa-context {
+        min-width: 0;
+        gap: 8px;
+      }
+
+      #dsa .dsa-context strong {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #dsa .dsa-context span {
+        color: var(--dsa-muted);
+        white-space: nowrap;
+      }
+
+      #dsa .dsa-context .dsa-sep {
+        color: var(--dsa-line-strong);
+      }
+
+      #dsa .dsa-chip {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        min-height: 22px;
+        padding: 0 7px;
+        border: 1px solid var(--dsa-line);
+        border-radius: 999px;
+        background: var(--dsa-surface-2);
+        color: var(--dsa-muted);
+        font-size: 10px;
+        white-space: nowrap;
+      }
+
+      #dsa .dsa-chip.is-live {
+        border-color: color-mix(in srgb, var(--dsa-blue) 44%, var(--dsa-line));
+        background: var(--dsa-blue-fill);
+        color: var(--dsa-blue);
+      }
+
+      #dsa .dsa-mode {
+        gap: 4px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+      }
+
+      #dsa .dsa-mode button {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        min-height: 32px;
+        padding: 0 9px;
+        border: 0;
+        border-radius: 5px;
+        background: transparent;
+        color: var(--dsa-muted);
+        cursor: pointer;
+      }
+
+      #dsa .dsa-mode button.is-active {
+        background: var(--dsa-blue-fill);
+        color: var(--dsa-blue);
+        box-shadow: none;
+      }
+
+      #dsa .dsa-workspace {
+        display: grid;
+        grid-template-columns: 194px minmax(0, 1fr) 292px;
+        min-height: 528px;
+      }
+
+      #dsa .dsa-plan {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        border-right: 1px solid var(--dsa-line);
+        background: var(--dsa-surface-2);
+      }
+
+      #dsa .dsa-plan-head {
+        padding: 12px 11px 9px;
+        border-bottom: 1px solid var(--dsa-line);
+      }
+
+      #dsa .dsa-plan-head strong {
+        display: block;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      #dsa .dsa-plan-head span {
+        color: var(--dsa-muted);
+        font-size: 10px;
+      }
+
+      #dsa .dsa-plan-list {
+        display: grid;
+        gap: 3px;
+        padding: 8px;
+      }
+
+      #dsa .dsa-plan-step {
+        display: grid;
+        grid-template-columns: 22px minmax(0, 1fr);
+        gap: 7px;
+        min-height: 40px;
+        padding: 6px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        background: transparent;
+        color: var(--dsa-muted);
+        text-align: left;
+        cursor: pointer;
+      }
+
+      #dsa .dsa-plan-step:hover,
+      #dsa .dsa-plan-step.is-active {
+        border-color: var(--dsa-line-strong);
+        background: var(--dsa-surface);
+        color: var(--dsa-text);
+      }
+
+      #dsa .dsa-plan-step.is-active .dsa-step-icon {
+        background: var(--dsa-blue-fill);
+        color: var(--dsa-blue);
+      }
+
+      #dsa .dsa-plan-step.is-done .dsa-step-icon {
+        background: var(--dsa-green-fill);
+        color: var(--dsa-green);
+      }
+
+      #dsa .dsa-step-icon {
+        display: grid;
+        width: 22px;
+        height: 22px;
+        place-items: center;
+        border-radius: 5px;
+        background: var(--dsa-surface-3);
+      }
+
+      #dsa .dsa-plan-step strong,
+      #dsa .dsa-plan-step small {
+        display: block;
+      }
+
+      #dsa .dsa-plan-step strong {
+        color: inherit;
+        font-size: 11px;
+        font-weight: 500;
+      }
+
+      #dsa .dsa-plan-step small {
+        margin-top: 1px;
+        color: var(--dsa-muted);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-plan-note {
+        margin-top: auto;
+        padding: 10px;
+        border-top: 1px solid var(--dsa-line);
+        color: var(--dsa-muted);
+        font-size: 10px;
+      }
+
+      #dsa .dsa-plan-note strong {
+        display: block;
+        margin-bottom: 3px;
+        color: var(--dsa-text);
+        font-size: 11px;
+      }
+
+      #dsa .dsa-run {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        background: var(--dsa-bg);
+      }
+
+      #dsa .dsa-run-head {
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px 10px;
+        border-bottom: 1px solid var(--dsa-line);
+      }
+
+      #dsa .dsa-run-head h2 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+      }
+
+      #dsa .dsa-run-head p {
+        margin: 2px 0 0;
+        color: var(--dsa-muted);
+        font-size: 11px;
+      }
+
+      #dsa .dsa-run-meta {
+        gap: 6px;
+      }
+
+      #dsa .dsa-run-stream {
+        display: flex;
+        min-height: 358px;
+        flex: 1 1 auto;
+        flex-direction: column;
+        gap: 10px;
+        overflow-y: auto;
+        padding: 12px 14px;
+      }
+
+      #dsa .dsa-message {
+        max-width: 680px;
+        padding: 10px 11px;
+        border: 1px solid var(--dsa-line);
+        border-radius: 7px;
+        background: var(--dsa-surface);
+      }
+
+      #dsa .dsa-message.is-agent {
+        border-left: 3px solid var(--dsa-blue);
+      }
+
+      #dsa .dsa-message-head {
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 5px;
+      }
+
+      #dsa .dsa-message-head strong {
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      #dsa .dsa-message-head span {
+        color: var(--dsa-muted);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-message p {
+        margin: 0;
+        color: var(--dsa-text);
+        font-size: 11px;
+      }
+
+      #dsa .dsa-artifact {
+        margin-top: 9px;
+        overflow: hidden;
+        border: 1px solid var(--dsa-line);
+        border-radius: 6px;
+        background: var(--dsa-surface-2);
+      }
+
+      #dsa .dsa-artifact-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 8px 9px;
+        border-bottom: 1px solid var(--dsa-line);
+      }
+
+      #dsa .dsa-artifact-head strong {
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      #dsa .dsa-artifact-head span {
+        color: var(--dsa-muted);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-shot-list {
+        display: grid;
+        gap: 0;
+      }
+
+      #dsa .dsa-shot-row {
+        display: grid;
+        grid-template-columns: 46px minmax(0, 1fr) auto;
+        gap: 8px;
+        align-items: center;
+        min-height: 44px;
+        padding: 7px 9px;
+        border-bottom: 1px solid var(--dsa-line);
+      }
+
+      #dsa .dsa-shot-row:last-child {
+        border-bottom: 0;
+      }
+
+      #dsa .dsa-shot-mini {
+        width: 46px;
+        height: 28px;
+        border-radius: 4px;
+        background:
+          radial-gradient(circle at 66% 38%, #d6c2a7 0 10%, transparent 11%),
+          linear-gradient(180deg, #9eb8cc 0 57%, #314351 58%);
+      }
+
+      #dsa .dsa-shot-row strong,
+      #dsa .dsa-shot-row small {
+        display: block;
+      }
+
+      #dsa .dsa-shot-row strong {
+        font-size: 10px;
+        font-weight: 500;
+      }
+
+      #dsa .dsa-shot-row small {
+        margin-top: 1px;
+        color: var(--dsa-muted);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-approval {
+        padding: 9px;
+      }
+
+      #dsa .dsa-approval-row {
+        justify-content: space-between;
+        gap: 10px;
+      }
+
+      #dsa .dsa-approval-row strong {
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      #dsa .dsa-approval-row span {
+        color: var(--dsa-muted);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-approval-facts {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 6px;
+        margin-top: 8px;
+      }
+
+      #dsa .dsa-fact {
+        padding: 6px 7px;
+        border-radius: 5px;
+        background: var(--dsa-surface);
+      }
+
+      #dsa .dsa-fact span,
+      #dsa .dsa-fact strong {
+        display: block;
+      }
+
+      #dsa .dsa-fact span {
+        color: var(--dsa-muted);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-fact strong {
+        margin-top: 1px;
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      #dsa .dsa-actions {
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-top: 9px;
+      }
+
+      #dsa .dsa-primary,
+      #dsa .dsa-secondary,
+      #dsa .dsa-quiet {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-height: 30px;
+        padding: 0 9px;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+
+      #dsa .dsa-primary {
+        border: 1px solid var(--dsa-blue);
+        background: var(--dsa-blue);
+        color: light-dark(#ffffff, #07131d) !important;
+        font-weight: 600;
+      }
+
+      #dsa .dsa-secondary {
+        border: 1px solid var(--dsa-line-strong);
+        background: var(--dsa-surface);
+        color: var(--dsa-text);
+      }
+
+      #dsa .dsa-quiet {
+        border: 1px solid transparent;
+        background: transparent;
+        color: var(--dsa-muted);
+      }
+
+      #dsa .dsa-approve-note {
+        display: none;
+        margin-top: 7px;
+        padding: 6px 7px;
+        border-radius: 5px;
+        background: var(--dsa-green-fill);
+        color: var(--dsa-green);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-approve-note.is-visible {
+        display: block;
+      }
+
+      #dsa .dsa-composer-wrap {
+        padding: 9px 14px 11px;
+        border-top: 1px solid var(--dsa-line);
+        background: var(--dsa-surface);
+      }
+
+      #dsa .dsa-composer {
+        border: 1px solid var(--dsa-line-strong);
+        border-radius: 8px;
+        background: var(--dsa-surface-2);
+      }
+
+      #dsa .dsa-composer textarea {
+        display: block;
+        width: 100%;
+        min-height: 52px;
+        resize: none;
+        border: 0;
+        outline: none;
+        padding: 9px;
+        background: transparent;
+        font-size: 11px;
+      }
+
+      #dsa .dsa-composer-row {
+        justify-content: space-between;
+        gap: 8px;
+        padding: 6px;
+        border-top: 1px solid var(--dsa-line);
+      }
+
+      #dsa .dsa-composer-tools {
+        display: flex;
+        gap: 3px;
+      }
+
+      #dsa .dsa-composer-tools button,
+      #dsa .dsa-send {
+        display: grid;
+        width: 28px;
+        height: 28px;
+        place-items: center;
+        border: 1px solid var(--dsa-line);
+        border-radius: 6px;
+        background: var(--dsa-surface);
+        cursor: pointer;
+      }
+
+      #dsa .dsa-send {
+        border-color: var(--dsa-blue);
+        background: var(--dsa-blue);
+        color: light-dark(#ffffff, #07131d) !important;
+      }
+
+      #dsa .dsa-current {
+        display: flex;
+        min-width: 0;
+        flex-direction: column;
+        border-left: 1px solid var(--dsa-line);
+        background: var(--dsa-surface);
+      }
+
+      #dsa .dsa-workhead {
+        justify-content: space-between;
+        gap: 8px;
+        min-height: 42px;
+        padding: 0 10px;
+        border-bottom: 1px solid var(--dsa-line);
+      }
+
+      #dsa .dsa-workhead strong {
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      #dsa .dsa-workhead span {
+        color: var(--dsa-muted);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-preview {
+        position: relative;
+        min-height: 170px;
+        margin: 10px;
+        overflow: hidden;
+        border-radius: 7px;
+        background:
+          linear-gradient(165deg, transparent 46%, rgb(13 22 33 / 28%) 47%, rgb(13 22 33 / 44%)),
+          radial-gradient(circle at 67% 34%, #d9c6a9 0 9%, transparent 10%),
+          linear-gradient(180deg, #9bb4c9 0 54%, #475868 55% 65%, #1c2732 66%);
+      }
+
+      #dsa .dsa-preview::before,
+      #dsa .dsa-preview::after {
+        position: absolute;
+        content: "";
+      }
+
+      #dsa .dsa-preview::before {
+        right: 20%;
+        bottom: 16%;
+        width: 38px;
+        height: 94px;
+        border-radius: 42% 42% 12% 12%;
+        background: #202b36;
+        box-shadow: 0 35px 0 -5px #202b36;
+        transform: rotate(-5deg);
+      }
+
+      #dsa .dsa-preview::after {
+        right: 9%;
+        bottom: 13%;
+        width: 135px;
+        height: 2px;
+        background: rgb(255 255 255 / 24%);
+        transform: rotate(-4deg);
+      }
+
+      #dsa .dsa-preview-label {
+        position: absolute;
+        top: 8px;
+        left: 8px;
+        padding: 2px 6px;
+        border-radius: 4px;
+        background: rgb(7 13 20 / 64%);
+        color: #f5f9fc;
+        font-size: 9px;
+      }
+
+      #dsa .dsa-preview-status {
+        position: absolute;
+        right: 8px;
+        bottom: 8px;
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 3px 6px;
+        border-radius: 4px;
+        background: rgb(7 13 20 / 72%);
+        color: #f5f9fc;
+        font-size: 9px;
+      }
+
+      #dsa .dsa-workmeta {
+        flex-wrap: wrap;
+        gap: 5px;
+        padding: 0 10px 10px;
+      }
+
+      #dsa .dsa-workfields {
+        display: grid;
+        margin: 0 10px;
+        border: 1px solid var(--dsa-line);
+        border-radius: 6px;
+      }
+
+      #dsa .dsa-workfield {
+        display: grid;
+        grid-template-columns: 54px minmax(0, 1fr);
+        gap: 7px;
+        padding: 7px 8px;
+        border-bottom: 1px solid var(--dsa-line);
+        font-size: 10px;
+      }
+
+      #dsa .dsa-workfield:last-child {
+        border-bottom: 0;
+      }
+
+      #dsa .dsa-workfield span:first-child {
+        color: var(--dsa-muted);
+      }
+
+      #dsa .dsa-workfield span:last-child {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+
+      #dsa .dsa-takeover-note {
+        display: none;
+        margin: 10px;
+        padding: 7px 8px;
+        border: 1px solid color-mix(in srgb, var(--dsa-amber) 46%, var(--dsa-line));
+        border-radius: 5px;
+        background: var(--dsa-amber-fill);
+        color: var(--dsa-amber);
+        font-size: 9px;
+      }
+
+      #dsa .dsa-takeover-note.is-visible {
+        display: block;
+      }
+
+      #dsa .dsa-current-actions {
+        display: grid;
+        gap: 6px;
+        margin-top: auto;
+        padding: 10px;
+        border-top: 1px solid var(--dsa-line);
+      }
+
+      #dsa .dsa-statusbar {
+        justify-content: space-between;
+        gap: 10px;
+        min-height: 28px;
+        padding: 0 12px;
+        border-top: 1px solid var(--dsa-line);
+        background: color-mix(in srgb, var(--dsa-surface) 84%, var(--dsa-bg));
+        color: var(--dsa-muted);
+        font-size: 10px;
+      }
+
+      #dsa .dsa-statusleft,
+      #dsa .dsa-statusright {
+        gap: 10px;
+        min-width: 0;
+      }
+
+      #dsa .dsa-statusbar strong {
+        color: var(--dsa-text);
+        font-weight: 500;
+      }
+
+      #dsa .dsa-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 999px;
+        background: var(--dsa-green);
+      }
+
+      @media (max-width: 920px) {
+        #dsa .dsa-workspace {
+          grid-template-columns: 176px minmax(0, 1fr);
+        }
+
+        #dsa .dsa-current {
+          grid-column: 1 / -1;
+          min-height: 300px;
+          border-top: 1px solid var(--dsa-line);
+          border-left: 0;
+        }
+
+        #dsa .dsa-current-actions {
+          grid-template-columns: repeat(3, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 620px) {
+        #dsa {
+          min-height: 1060px;
+        }
+
+        #dsa .dsa-appbar {
+          grid-template-columns: 1fr auto;
+        }
+
+        #dsa .dsa-appnav {
+          display: none;
+        }
+
+        #dsa .dsa-apptools > button {
+          display: none;
+        }
+
+        #dsa .dsa-mode button {
+          padding: 0 7px;
+          font-size: 11px;
+        }
+
+        #dsa .dsa-context {
+          flex-wrap: wrap;
+          gap: 4px 7px;
+        }
+
+        #dsa .dsa-contextbar {
+          grid-template-columns: 1fr;
+          gap: 7px;
+          padding: 8px 12px;
+        }
+
+        #dsa .dsa-workspace {
+          grid-template-columns: 1fr;
+        }
+
+        #dsa .dsa-plan {
+          border-right: 0;
+          border-bottom: 1px solid var(--dsa-line);
+        }
+
+        #dsa .dsa-plan-list {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        #dsa .dsa-run-head {
+          align-items: flex-start;
+          flex-direction: column;
+        }
+
+        #dsa .dsa-run-stream {
+          overflow: visible;
+        }
+
+        #dsa .dsa-shot-row {
+          grid-template-columns: 42px minmax(0, 1fr);
+        }
+
+        #dsa .dsa-shot-row .dsa-chip {
+          grid-column: 2;
+          justify-self: start;
+        }
+
+        #dsa .dsa-approval-facts {
+          grid-template-columns: 1fr;
+        }
+
+        #dsa .dsa-current-actions {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+
+    <div id="dsa" aria-label="AI 主导导演台原型">
+      <div class="dsa-appbar">
+        <div class="dsa-brand">
+          <span class="dsa-brand-mark"><i data-lucide="clapperboard" aria-hidden="true"></i></span>
+          <span>AI 导演</span>
+        </div>
+        <nav class="dsa-appnav" aria-label="工作区导航">
+          <button type="button" class="is-active">导演台</button>
+          <button type="button">浏览器</button>
+          <button type="button">资料</button>
+        </nav>
+        <div class="dsa-apptools">
+          <div class="dsa-mode" role="group" aria-label="工作方式">
+            <button type="button" aria-pressed="false"><i data-lucide="user-round" aria-hidden="true"></i>人工主导</button>
+            <button type="button" class="is-active" aria-pressed="true"><i data-lucide="sparkles" aria-hidden="true"></i>AI 主导</button>
+          </div>
+          <button type="button" aria-label="搜索"><i data-lucide="search" aria-hidden="true"></i></button>
+          <button type="button" aria-label="通知"><i data-lucide="bell" aria-hidden="true"></i></button>
+          <button type="button" aria-label="帮助"><i data-lucide="circle-help" aria-hidden="true"></i></button>
+        </div>
+      </div>
+
+      <div class="dsa-contextbar">
+        <div class="dsa-context">
+          <button type="button" class="dsa-quiet"><i data-lucide="arrow-left" aria-hidden="true"></i>作品库</button>
+          <span class="dsa-sep">/</span>
+          <strong>雾隐镇的来客</strong>
+          <span>第 1 集</span>
+          <span class="dsa-sep">/</span>
+          <span>S02-07 · 雨中站台</span>
+          <span class="dsa-chip is-live">运行中 · 3 镜待审</span>
+        </div>
+      </div>
+
+      <div class="dsa-workspace">
+        <aside class="dsa-plan" aria-label="导演计划">
+          <div class="dsa-plan-head">
+            <strong>导演计划</strong>
+            <span>当前目标：补齐雨中站台衔接</span>
+          </div>
+          <div class="dsa-plan-list">
+            <button type="button" class="dsa-plan-step is-done">
+              <span class="dsa-step-icon"><i data-lucide="file-text" aria-hidden="true"></i></span>
+              <span><strong>理解剧本</strong><small>角色动机与节拍已锁定</small></span>
+            </button>
+            <button type="button" class="dsa-plan-step is-done">
+              <span class="dsa-step-icon"><i data-lucide="users" aria-hidden="true"></i></span>
+              <span><strong>锁定资产</strong><small>2 个角色 · 3 个场景</small></span>
+            </button>
+            <button type="button" class="dsa-plan-step is-active" data-plan="镜头拆分">
+              <span class="dsa-step-icon"><i data-lucide="layout-grid" aria-hidden="true"></i></span>
+              <span><strong>拆分镜头</strong><small>5 镜 · 3 个待确认</small></span>
+            </button>
+            <button type="button" class="dsa-plan-step" data-plan="3D 预演">
+              <span class="dsa-step-icon"><i data-lucide="box" aria-hidden="true"></i></span>
+              <span><strong>3D 预演</strong><small>首帧与运镜预演</small></span>
+            </button>
+            <button type="button" class="dsa-plan-step" data-plan="逐镜生成">
+              <span class="dsa-step-icon"><i data-lucide="film" aria-hidden="true"></i></span>
+              <span><strong>逐镜生成</strong><small>图生视频 · 分批执行</small></span>
+            </button>
+            <button type="button" class="dsa-plan-step" data-plan="审片">
+              <span class="dsa-step-icon"><i data-lucide="scan-search" aria-hidden="true"></i></span>
+              <span><strong>审片与交付</strong><small>连续性、表演与声音</small></span>
+            </button>
+          </div>
+          <div class="dsa-plan-note">
+            <strong>当前由 AI 推进</strong>
+            批量生成前会停下来等你批准范围和预算。
+          </div>
+        </aside>
+
+        <main class="dsa-run">
+          <div class="dsa-run-head">
+            <div>
+              <h2 id="dsa-run-title">镜头拆分</h2>
+              <p>先处理雨中站台的三处衔接，再进入逐镜生成。</p>
+            </div>
+            <div class="dsa-run-meta">
+              <span class="dsa-chip"><i data-lucide="clock" aria-hidden="true"></i>约 4 分钟</span>
+              <span class="dsa-chip"><i data-lucide="circle-dollar-sign" aria-hidden="true"></i>预计 ¥3.20</span>
+            </div>
+          </div>
+
+          <div class="dsa-run-stream">
+            <div class="dsa-message is-agent">
+              <div class="dsa-message-head"><strong>导演 Agent</strong><span>刚刚</span></div>
+              <p>我保留了已批准的角色和站台资产，只调整 S02-07 到 S02-09 的衔接。三镜仍然落在同一雨夜时间线。</p>
+              <div class="dsa-artifact">
+                <div class="dsa-artifact-head">
+                  <strong>镜头拆分提案</strong>
+                  <span>3 个镜头 · 影响本集 12 秒</span>
+                </div>
+                <div class="dsa-shot-list">
+                  <div class="dsa-shot-row">
+                    <span class="dsa-shot-mini"></span>
+                    <span><strong>S02-07 · 雨中站台</strong><small>中景右移，保留沈砚回头动作</small></span>
+                    <span class="dsa-chip">沿用首帧</span>
+                  </div>
+                  <div class="dsa-shot-row">
+                    <span class="dsa-shot-mini"></span>
+                    <span><strong>S02-08 · 沈砚回头</strong><small>近景，补 0.4 秒眼神停留</small></span>
+                    <span class="dsa-chip">需重做</span>
+                  </div>
+                  <div class="dsa-shot-row">
+                    <span class="dsa-shot-mini"></span>
+                    <span><strong>S02-09 · 车票特写</strong><small>俯拍角度不变，统一手部光照</small></span>
+                    <span class="dsa-chip">需重做</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dsa-message is-agent">
+              <div class="dsa-message-head"><strong>执行提案</strong><span>等待批准</span></div>
+              <p>先只生成两镜首版，保留原版本；若连续性和角色一致性通过，再进入视频生成。</p>
+              <div class="dsa-artifact">
+                <div class="dsa-approval">
+                  <div class="dsa-approval-row">
+                    <strong>批量生成前确认</strong>
+                    <span id="dsa-approval-count">3 镜待审 · 0 镜已批准</span>
+                  </div>
+                  <div class="dsa-approval-facts">
+                    <div class="dsa-fact"><span>范围</span><strong>2 个首帧</strong></div>
+                    <div class="dsa-fact"><span>预计成本</span><strong>¥3.20</strong></div>
+                    <div class="dsa-fact"><span>保留版本</span><strong>不覆盖</strong></div>
+                  </div>
+                  <div class="dsa-actions">
+                    <button type="button" class="dsa-primary" id="dsa-approve"><i data-lucide="check" aria-hidden="true"></i>批准并生成首版</button>
+                    <button type="button" class="dsa-secondary" id="dsa-adjust"><i data-lucide="sliders-horizontal" aria-hidden="true"></i>调整范围</button>
+                    <button type="button" class="dsa-quiet" id="dsa-takeover"><i data-lucide="mouse-pointer-click" aria-hidden="true"></i>接管此步</button>
+                  </div>
+                  <div class="dsa-approve-note" id="dsa-approve-note" role="status">已批准。任务将在后台执行，当前镜头工作面保持可见。</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="dsa-composer-wrap">
+            <div class="dsa-composer">
+              <textarea id="dsa-input" aria-label="给导演 Agent 输入指令" placeholder="继续调整计划，或 @ 引用镜头、角色与场景"></textarea>
+              <div class="dsa-composer-row">
+                <div class="dsa-composer-tools">
+                  <button type="button" aria-label="添加上下文"><i data-lucide="paperclip" aria-hidden="true"></i></button>
+                  <button type="button" aria-label="引用镜头"><i data-lucide="at-sign" aria-hidden="true"></i></button>
+                  <button type="button" aria-label="选择模型"><i data-lucide="sliders-horizontal" aria-hidden="true"></i></button>
+                </div>
+                <button type="button" class="dsa-send" aria-label="发送"><i data-lucide="send" aria-hidden="true"></i></button>
+              </div>
+            </div>
+          </div>
+        </main>
+
+        <aside class="dsa-current" aria-label="当前工作面">
+          <div class="dsa-workhead">
+            <div><strong>当前工作面</strong><span>随导演步骤实时更新</span></div>
+            <button type="button" class="dsa-quiet" aria-label="展开工作面"><i data-lucide="maximize-2" aria-hidden="true"></i></button>
+          </div>
+          <div class="dsa-preview">
+            <span class="dsa-preview-label">S02-07 · 当前镜头</span>
+            <span class="dsa-preview-status"><span class="dsa-dot"></span>首帧已锁定</span>
+          </div>
+          <div class="dsa-workmeta">
+            <span class="dsa-chip"><i data-lucide="lock" aria-hidden="true"></i>角色一致</span>
+            <span class="dsa-chip"><i data-lucide="link" aria-hidden="true"></i>站台绑定</span>
+            <span class="dsa-chip">35mm</span>
+            <span class="dsa-chip">3.2 秒</span>
+          </div>
+          <div class="dsa-workfields">
+            <div class="dsa-workfield"><span>当前版本</span><span>v3 · 已批准</span></div>
+            <div class="dsa-workfield"><span>候选版本</span><span>v4 · 待生成</span></div>
+            <div class="dsa-workfield"><span>生成来源</span><span>3D 首帧 + 图生视频</span></div>
+            <div class="dsa-workfield"><span>最近修改</span><span>人工调整机位高度</span></div>
+          </div>
+          <div class="dsa-takeover-note" id="dsa-takeover-note" role="status">已切到人工编辑：右侧可修改当前镜头，导演计划会暂停在这一步。</div>
+          <div class="dsa-current-actions">
+            <button type="button" class="dsa-secondary"><i data-lucide="git-compare" aria-hidden="true"></i>对比已批准版本</button>
+            <button type="button" class="dsa-secondary"><i data-lucide="refresh-cw" aria-hidden="true"></i>只重做这一段</button>
+            <button type="button" class="dsa-secondary" id="dsa-work-takeover"><i data-lucide="mouse-pointer-click" aria-hidden="true"></i>接管当前镜头</button>
+          </div>
+        </aside>
+      </div>
+
+      <footer class="dsa-statusbar">
+        <div class="dsa-statusleft">
+          <span class="dsa-dot"></span>
+          <strong>AI 主导</strong>
+          <span>等待你批准执行 · 当前工作面保持可见</span>
+        </div>
+        <div class="dsa-statusright">
+          <span>后台任务 2</span>
+          <span>¥3.20 预算</span>
+          <span>deepseek-flash</span>
+        </div>
+      </footer>
+    </div>
+
+    <script>
+      (() => {
+        const root = document.getElementById('dsa');
+        if (!root) return;
+        const title = root.querySelector('#dsa-run-title');
+        const steps = root.querySelectorAll('.dsa-plan-step');
+        const approve = root.querySelector('#dsa-approve');
+        const approveNote = root.querySelector('#dsa-approve-note');
+        const approvalCount = root.querySelector('#dsa-approval-count');
+        const takeover = root.querySelector('#dsa-takeover');
+        const workTakeover = root.querySelector('#dsa-work-takeover');
+        const takeoverNote = root.querySelector('#dsa-takeover-note');
+
+        steps.forEach((step) => {
+          step.addEventListener('click', () => {
+            steps.forEach((candidate) => candidate.classList.remove('is-active'));
+            step.classList.add('is-active');
+            title.textContent = step.dataset.plan || step.querySelector('strong')?.textContent || '导演计划';
+          });
+        });
+
+        approve.addEventListener('click', () => {
+          approveNote.classList.add('is-visible');
+          approvalCount.textContent = '3 镜待审 · 2 镜已批准';
+          approve.textContent = '';
+          const icon = document.createElement('i');
+          icon.dataset.lucide = 'loader-circle';
+          icon.setAttribute('aria-hidden', 'true');
+          approve.append(icon, document.createTextNode('已进入生成队列'));
+          if (globalThis.lucide) globalThis.lucide.createIcons({ attrs: { width: 15, height: 15 } });
+        });
+
+        [takeover, workTakeover].forEach((button) => {
+          button?.addEventListener('click', () => {
+            takeoverNote.classList.add('is-visible');
+            if (button === workTakeover) button.textContent = '已由你接管';
+          });
+        });
+      })();
+    </script>
+  </section>
+</div>

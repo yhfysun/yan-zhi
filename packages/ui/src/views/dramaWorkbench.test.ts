@@ -17,18 +17,18 @@ describe('DramaWorkbench · AI 导演独立模式', () => {
     expect(SRC).toContain("@close=\"router.push('/clip')\"");
   });
 
-  it('★ 双模式：human 主区是制片台 + 右侧对话；ai 主区是导演会话', () => {
+  it('★ 双模式：human 主区是制片台 + 右侧副导演；ai 主区是导演运行画布', () => {
     expect(SRC).toContain('leadOf(\'director\')');
-    expect(SRC).toContain('WorkspaceModeSwitch');
-    expect(SRC).toContain("v-if=\"lead === 'human'\"");
-    expect(SRC).toContain("v-else class=\"dw-ai-main\"");
-    expect(SRC).toContain('ChatMessageList');
-    expect(SRC).toContain('ChatInputArea');
+    // 模式切换只在应用最顶层栏，工作台内不得再出现第二组特殊开关。
+    expect(SRC).not.toContain('<WorkspaceModeSwitch');
+    expect(SRC).toContain("v-show=\"lead === 'human'\"");
+    expect(SRC).toContain('<DirectorRunCanvas');
+    expect(SRC).toContain('<DirectorAssistantPanel');
     // 切换只换排布，不新建会话 / 不清消息
     expect(SRC).not.toContain('chat.store.conversations = []');
   });
 
-  it('真实派发：创建短剧会话 → 登记制片队列 → 填入生产包 → 跳会话详情', () => {
+  it('真实派发：创建短剧会话 → 登记制片队列 → 填入生产包 → 留在导演台切 AI 主导', () => {
     expect(SRC).toContain('taskType: \'short_drama\'');
     expect(SRC).toContain('source: \'drama-studio\'');
     expect(SRC).toContain('dramaProjectId: payload.projectId');
@@ -36,7 +36,8 @@ describe('DramaWorkbench · AI 导演独立模式', () => {
     expect(SRC).toContain('queued.data?.job?.jobId');
     expect(SRC).toContain('chat.input.value = buildPrompt(payload, model.label)');
     expect(SRC).toContain('chat.send()');
-    expect(SRC).toContain("name: 'chat-detail'");
+    expect(SRC).not.toContain("name: 'chat-detail'");
+    expect(SRC).toContain("setLead('director', 'ai')");
   });
 
   it('单镜视频与逐镜重试都携带镜头 id 与来源元数据', () => {

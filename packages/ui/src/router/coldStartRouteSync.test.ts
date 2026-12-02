@@ -79,7 +79,7 @@ describe('插件路由同步信号', () => {
     const fn = CODE.match(/function recoverIfCurrentRouteUnmatched\(\)[\s\S]*?\n\}/)?.[0] ?? '';
     expect(fn, '找不到自愈函数体').not.toBe('');
     expect(fn, '自愈未认 meta.fallback（只看 matched.length 会被兜底路由喂饱）').toContain('isFallbackRoute(cur)');
-    expect(fn, '自愈未限定模式路由').toContain('MODE_ROUTE_KEYS[cur.path]');
+    expect(fn, '自愈未限定模式路由').toContain('resolveRouteMode(cur.path)');
     expect(fn, '自愈未确认目标路由已注册').toContain('isModeRouteRegistered(');
     // replace 而不是 push：自愈是"修页面"，不该往历史栈里多塞一条同样的地址
     expect(fn, '自愈未用 replace（会在历史里多留一条）').toContain('router.replace({ path: cur.path');
@@ -138,6 +138,13 @@ describe('beforeEach 不得再阻塞等插件路由（黑屏的直接成因）',
     expect(GUARD).toContain('licenseStore.init()');
     // 2026-10-23 随打包裁剪改名：isModeAvailable = 授权门禁 ∩ 构建期模式裁剪
     expect(GUARD).toContain('isModeAvailable(targetMode)');
+  });
+
+  it('插件模式按用户实际路由反查，避免页面与 activeMode 串位', () => {
+    expect(CODE).toContain('modeKeyOfRoute(path)');
+    expect(GUARD).toContain('resolveRouteMode(to.path)');
+    expect(CODE).toContain("'/game-studio': 'game-studio'");
+    expect(CODE).toContain("'/director': 'director'");
   });
 });
 

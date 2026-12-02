@@ -91,7 +91,7 @@ describe('GameStudioWorkbench 挂载', () => {
   });
 
   it('加载失败时显示错误与重试入口', async () => {
-    mockedApi.get.mockImplementation(async (path: string) => {
+    mockedApi.get.mockImplementation(async (path: string): Promise<any> => {
       if (path.includes('/preview/status')) return { data: { running: false } };
       return { error: { message: '服务不可用' } };
     });

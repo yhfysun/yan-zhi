@@ -82,13 +82,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { ArrowDown, Check, Lock, MagicStick } from '@element-plus/icons-vue';
 import { useAgentStore } from '../../stores/agent';
 import { activeMode } from '../../stores/mode';
+import { fallbackAgentForMode } from '../../utils/modeAgent';
 import AgentAvatar from '../AgentAvatar.vue';
 
 const agentStore = useAgentStore();
+const emit = defineEmits<{
+  (e: 'select', id: string): void;
+}>();
 const query = ref('');
 const visible = ref(false);
 const manualOpen = ref(false);
@@ -110,18 +114,7 @@ const collapsed = ref<Set<string> | null>(readStored());
 /** AppMode → 智能体分组 mode */
 const activeGroup = computed(() => (activeMode.value === 'wf' ? 'workflow' : activeMode.value));
 const searching = computed(() => !!query.value.trim());
-const MODE_DEFAULT_AGENT: Record<string, string> = {
-  office: 'a_default_assistant',
-  dev: 'a_builtin_code_agent',
-  ops: 'a_builtin_ops_agent',
-  sec: 'a_builtin_sec_agent',
-  shop: 'a_builtin_shop_agent',
-  clip: 'a_builtin_clip_agent',
-  rpa: 'a_builtin_rpa_builder',
-  wf: 'a_builtin_workflow_assistant',
-  learning: 'a_builtin_learning_subject_coach',
-};
-const autoAgentId = computed(() => MODE_DEFAULT_AGENT[activeMode.value] || 'a_default_assistant');
+const autoAgentId = computed(() => fallbackAgentForMode(activeMode.value));
 const autoAgent = computed(() => agentStore.agents.find((agent) => agent.id === autoAgentId.value));
 const isModeAuto = computed(() => agentStore.selectedId === autoAgentId.value);
 
@@ -151,8 +144,8 @@ function toggle(mode: string): void {
   try { localStorage.setItem(COLLAPSE_KEY, JSON.stringify([...base])); } catch { /* ignore */ }
 }
 function pick(id: string): void {
-  agentStore.selectAgent(id);
   visible.value = false;
+  emit('select', id);
 }
 function pickAuto(): void {
   pick(autoAgentId.value);
@@ -160,6 +153,12 @@ function pickAuto(): void {
 function onShow(): void {
   void agentStore.ensureAgents();
 }
+
+watch(activeMode, () => {
+  visible.value = false;
+  query.value = '';
+  manualOpen.value = false;
+});
 </script>
 
 <style scoped>

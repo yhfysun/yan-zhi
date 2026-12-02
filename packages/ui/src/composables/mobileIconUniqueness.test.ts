@@ -299,10 +299,11 @@ describe('★ 同一动作不得有两个等价入口', () => {
     //   也照样绿，守门就失效了。必须再进组件内断言两件事：
     //     ① 触发器还在（class="agent-trigger"）；
     //     ② 切换动作真的调到 agentStore.selectAgent（不是死入口）。
-    expect(CHAT_INPUT, '输入框上方应渲染 AgentPicker（智能体切换的唯一保留入口）').toMatch(/<AgentPicker\s*\/>/);
+    expect(CHAT_INPUT, '输入框上方应渲染 AgentPicker（智能体切换的唯一保留入口）')
+      .toMatch(/<AgentPicker\s+@select="onAgentSwitch"\s*\/>/);
     expect(AGENT_PICKER, '★ AgentPicker 必须有可点击的触发器（agent-trigger）').toMatch(/class="agent-trigger"/);
-    expect(AGENT_PICKER, '★ AgentPicker 必须调用 agentStore.selectAgent（否则是点不动的死入口）')
-      .toMatch(/agentStore\.selectAgent\(/);
+    expect(AGENT_PICKER, '★ AgentPicker 必须把选择交给统一聊天入口（否则是点不动的死入口）')
+      .toMatch(/emit\('select', id\)/);
   });
 });
 
@@ -326,8 +327,8 @@ describe('★ 同一动作不得有两个等价入口', () => {
  * 背景：远端把输入框上方智能体下拉抽成 AgentPicker.vue，原断言「CHAT_INPUT 含
  *   `agent-trigger`」恒红（该 class 已随组件搬走）。重写为跨组件边界的三层断言后补做变异：
  *  m13 AgentPicker.vue: `class="agent-trigger"` → `agent-trigger-x`           → 变红 ✓
- *  m14 AgentPicker.vue: `agentStore.selectAgent(id)` → `select(id)`（死入口）  → 变红 ✓
- *  m15 ChatInputArea.vue: `<AgentPicker />` → `<div class="agent-stub"/>`      → 变红 ✓
+ *  m14 AgentPicker.vue: `emit('select', id)` → 空函数（死入口）                 → 变红 ✓
+ *  m15 ChatInputArea.vue: `<AgentPicker @select=.../>` → 假组件                → 变红 ✓
  *  ⇒ 三层各自独立变红，缺一不可。只断言"引用了 AgentPicker"（最省事的改法）会被
  *    掏空的组件蒙混过关 —— 那等于把守门降级成装饰。
  */

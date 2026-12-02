@@ -1,4 +1,10 @@
 // @vitest-environment jsdom
+// 短剧制片台外壳（2026-12-02 重做后）
+//
+// 本测试只锁「业务契约 + 外壳结构」，不锁具体样式值：
+//   · 业务：种子作品可打开、资产可编辑并持久化、派发链路、导演队列控制
+//   · 外壳：普通流式（无 fixed / 无浮层 header / 无对话框角色）、两级导航、全 token 化
+// 样式级守门在 packages/ui/test/dramaTokens.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { readFileSync } from 'node:fs';
@@ -36,6 +42,7 @@ afterEach(() => {
 async function mountStudio() {
   const onClose = vi.fn();
   const onStartProduction = vi.fn();
+  const onOpenProduction = vi.fn();
   const webConnectors = [
     {
       id: 'doubao-web',
@@ -50,74 +57,110 @@ async function mountStudio() {
   ];
   host = document.createElement('div');
   document.body.appendChild(host);
-  app = createApp(DramaProductionStudio, { onClose, onStartProduction, webConnectors });
+  app = createApp(DramaProductionStudio, { onClose, onStartProduction, onOpenProduction, webConnectors });
   app.mount(host);
   await nextTick();
-  return { host, onClose, onStartProduction };
+  return { host, onClose, onStartProduction, onOpenProduction };
 }
 
-describe('DramaProductionStudio', () => {
-  it('uses an opaque work surface below the app titlebar', () => {
-    const rootRule = SOURCE.slice(
-      SOURCE.indexOf('.drama-studio {'),
-      SOURCE.indexOf('.drama-studio:focus'),
-    );
-    expect(rootRule).toContain('top: var(--titlebar-h, 56px)');
-    expect(rootRule).toContain('var(--el-bg-color-overlay, #f7f8fa) 96%');
-    expect(rootRule).not.toContain('background: var(--el-bg-color-page)');
+const clickButton = async (scope: HTMLElement, label: string) => {
+  const button = [...scope.querySelectorAll('button')]
+    .find((item) => item.textContent?.includes(label)) as HTMLButtonElement | undefined;
+  expect(button, `未找到按钮：${label}`).toBeTruthy();
+  button!.click();
+  await nextTick();
+};
 
-    const topRule = SOURCE.slice(SOURCE.indexOf('.drs-top {'), SOURCE.indexOf('.drs-back,'));
-    expect(topRule).toContain('var(--el-bg-color-overlay, #f7f8fa) 97%');
-    expect(topRule).not.toContain('background: var(--el-bg-color);');
+describe('DramaProductionStudio · 外壳', () => {
+  it('是普通流式工作区：没有浮层定位、没有固定 header、没有 dialog 角色', () => {
+    const rootRule = SOURCE.slice(SOURCE.indexOf('\n.ds {'), SOURCE.indexOf('.ds:focus'));
+    expect(rootRule).not.toContain('position: fixed');
+    expect(rootRule).not.toContain('top: var(--titlebar-h');
+    expect(rootRule).toContain('background: var(--surface-canvas)');
+
+    // 整个 style 段不许出现 fixed
+    const style = SOURCE.slice(SOURCE.indexOf('<style scoped>'));
+    expect(style).not.toContain('position: fixed');
   });
 
-  it('opens a seeded work and exposes the four production stages', async () => {
+  it('删除剪辑台浮层残留：无「返回剪辑台」「关闭短剧制片台」「yz-drama-studio-open」', () => {
+    // 只看模板与脚本段：注释里可以写「删掉了返回剪辑台」这类说明
+    const code = SOURCE.slice(SOURCE.indexOf('<template>'), SOURCE.indexOf('<style scoped>'));
+    expect(code).not.toContain('返回剪辑台');
+    expect(code).not.toContain('关闭短剧制片台');
+    expect(code).not.toContain('yz-drama-studio-open');
+    expect(code).not.toContain("querySelector<HTMLElement>('.clip-page')");
+    // 根节点不再是 dialog
+    expect(code).not.toContain(":role=\"embedded ? 'region' : 'dialog'\"");
+    expect(code).toContain('role="region"');
+  });
+
+  it('类名迁到 .ds-*，无 .drs-* 残留', () => {
+    expect(SOURCE).not.toMatch(/\.drs-/);
+    expect(SOURCE).not.toMatch(/class="drs-/);
+    expect(SOURCE).toContain('class="ds"');
+  });
+});
+
+describe('DramaProductionStudio · 两级导航', () => {
+  it('作品库层：无面包屑，直接展示作品墙与新建入口', async () => {
     const mounted = await mountStudio();
-    expect(mounted.host.textContent).toContain('短剧作品');
+    expect(mounted.host.textContent).toContain('作品库');
     expect(mounted.host.textContent).toContain('雾隐镇的来客');
-
-    (mounted.host.querySelector('.drs-work') as HTMLElement).click();
-    await nextTick();
-
-    expect(mounted.host.textContent).toContain('剧本');
-    expect(mounted.host.textContent).toContain('资产');
-    expect(mounted.host.textContent).toContain('提案');
-    expect(mounted.host.textContent).toContain('分集');
-    expect(mounted.host.querySelector('.dsb-board')).toBeTruthy();
+    expect(mounted.host.querySelector('.ds-work')).toBeTruthy();
+    // 一级界面不应有返回作品库的面包屑
+    expect(mounted.host.querySelector('.ds-crumb')).toBeNull();
   });
 
-  it('hides and isolates the underlying clip page while open, then restores it', async () => {
-    const underlay = document.createElement('section');
-    underlay.className = 'clip-page';
-    document.body.appendChild(underlay);
-
-    await mountStudio();
-    expect(document.body.classList.contains('yz-drama-studio-open')).toBe(true);
-    expect(underlay.getAttribute('aria-hidden')).toBe('true');
-    expect(underlay.hasAttribute('inert')).toBe(true);
-
-    app?.unmount();
-    app = null;
-    expect(document.body.classList.contains('yz-drama-studio-open')).toBe(false);
-    expect(underlay.hasAttribute('aria-hidden')).toBe(false);
-    expect(underlay.hasAttribute('inert')).toBe(false);
-  });
-
-  it('edits assets and persists the active stage and character anchor', async () => {
+  it('作品内层：面包屑 + 四个阶段页签，面包屑可回到作品库', async () => {
     const mounted = await mountStudio();
-    (mounted.host.querySelector('.drs-work') as HTMLElement).click();
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
     await nextTick();
 
-    const assetsTab = [...mounted.host.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('资产')) as HTMLButtonElement;
-    assetsTab.click();
+    expect(mounted.host.querySelector('.ds-crumb')).toBeTruthy();
+    const back = mounted.host.querySelector('.ds-crumb-back') as HTMLButtonElement;
+    expect(back.textContent).toContain('作品库');
+
+    const stages = [...mounted.host.querySelectorAll('.ds-stages button')].map((item) => item.textContent || '');
+    expect(stages.some((text) => text.includes('剧本'))).toBe(true);
+    expect(stages.some((text) => text.includes('资产'))).toBe(true);
+    expect(stages.some((text) => text.includes('提案'))).toBe(true);
+    expect(stages.some((text) => text.includes('分集'))).toBe(true);
+    expect(mounted.host.querySelector('.dsb-board')).toBeTruthy();
+
+    // 返回作品库：面包屑消失、作品墙重现
+    back.click();
     await nextTick();
+    expect(mounted.host.querySelector('.ds-crumb')).toBeNull();
+    expect(mounted.host.querySelector('.ds-work')).toBeTruthy();
+  });
+
+  it('阶段页签切换写回 activeStage 选中态', async () => {
+    const mounted = await mountStudio();
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
+    await nextTick();
+
+    await clickButton(mounted.host, '资产');
+    const active = mounted.host.querySelectorAll('.ds-stages button.is-active');
+    expect(active.length).toBe(1);
+    expect(active[0].textContent).toContain('资产');
+  });
+});
+
+describe('DramaProductionStudio · 业务链路（不得因外壳重做而破坏）', () => {
+  it('编辑资产并持久化：activeStage 与角色锚点', async () => {
+    const mounted = await mountStudio();
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
+    await nextTick();
+
+    await clickButton(mounted.host, '资产');
 
     expect(mounted.host.textContent).toContain('角色资产');
     expect(mounted.host.textContent).toContain('建模依据');
     expect(mounted.host.textContent).toContain('角色 3D 模型');
     expect(mounted.host.textContent).toContain('导入真实模型');
     expect(mounted.host.textContent).toContain('未接入场景模型');
+
     const modelBasis = [...mounted.host.querySelectorAll('.das-model-copy textarea')][0] as HTMLTextAreaElement;
     modelBasis.value = '二十八岁男性，短黑发，左眉浅疤，深灰旧夹克；身高约 180cm。';
     modelBasis.dispatchEvent(new Event('change', { bubbles: true }));
@@ -134,21 +177,12 @@ describe('DramaProductionStudio', () => {
     expect(saved[0].characters[0].modelAsset.assetId).toBe('');
   });
 
-  it('closes through the top-level exit control', async () => {
+  it('派发锁定生产包到真实导演链路', async () => {
     const mounted = await mountStudio();
-    const close = mounted.host.querySelector('[aria-label="关闭短剧制片台"]') as HTMLButtonElement;
-    close.click();
-    expect(mounted.onClose).toHaveBeenCalledTimes(1);
-  });
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
+    await nextTick();
+    await clickButton(mounted.host, '提案');
 
-  it('dispatches a locked episode production pack to the real director flow', async () => {
-    const mounted = await mountStudio();
-    (mounted.host.querySelector('.drs-work') as HTMLElement).click();
-    await nextTick();
-    const proposalTab = [...mounted.host.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('提案')) as HTMLButtonElement;
-    proposalTab.click();
-    await nextTick();
     const start = [...mounted.host.querySelectorAll('button')]
       .find((button) => button.textContent?.includes('启动真实生产')) as HTMLButtonElement;
     expect(start.disabled).toBe(false);
@@ -172,7 +206,7 @@ describe('DramaProductionStudio', () => {
     }));
   });
 
-  it('shows the persisted director queue and wires pause control', async () => {
+  it('展示持久化的导演队列并接通暂停控制', async () => {
     vi.mocked(api.get).mockImplementation(async (url: string) => {
       if (String(url).includes('/background-jobs/drama-production')) {
         return {
@@ -208,14 +242,12 @@ describe('DramaProductionStudio', () => {
     };
     localStorage.setItem('yz:drama-projects:v1', JSON.stringify(seeded));
     const mounted = await mountStudio();
-    (mounted.host.querySelector('.drs-work') as HTMLElement).click();
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
     await nextTick();
     await nextTick();
     await nextTick();
-    const episodesTab = [...mounted.host.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('生产与审片')) as HTMLButtonElement;
-    episodesTab.click();
-    await nextTick();
+
+    await clickButton(mounted.host, '生产与审片');
 
     expect(mounted.host.textContent).toContain('导演正在生产');
     expect(mounted.host.textContent).toContain('已用 ¥3.20');
@@ -225,14 +257,12 @@ describe('DramaProductionStudio', () => {
     expect(api.post).toHaveBeenCalledWith('/background-jobs/job_bg_drama_1/control', { operation: 'pause' });
   });
 
-  it('can dispatch the locked production pack to a configured web model connector', async () => {
+  it('可把锁定生产包派发给已配置的网页模型连接器', async () => {
     const mounted = await mountStudio();
-    (mounted.host.querySelector('.drs-work') as HTMLElement).click();
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
     await nextTick();
-    const proposalTab = [...mounted.host.querySelectorAll('button')]
-      .find((button) => button.textContent?.includes('提案')) as HTMLButtonElement;
-    proposalTab.click();
-    await nextTick();
+    await clickButton(mounted.host, '提案');
+
     const web = [...mounted.host.querySelectorAll('button')]
       .find((button) => button.textContent?.includes('网页模型')) as HTMLButtonElement;
     web.click();
@@ -243,5 +273,20 @@ describe('DramaProductionStudio', () => {
       webModelRowId: 'dm-1',
       productionPack: expect.stringContaining('yan-zhi-drama-prompt-pack'),
     }));
+  });
+
+  it('导出方案：面包屑条的导出按钮触发 JSON 下载', async () => {
+    const mounted = await mountStudio();
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
+    await nextTick();
+
+    const createObjectURL = vi.fn(() => 'blob:mock');
+    const revokeObjectURL = vi.fn();
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+    const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+    await clickButton(mounted.host, '导出方案');
+    expect(anchorClick).toHaveBeenCalled();
+    expect(createObjectURL).toHaveBeenCalled();
   });
 });

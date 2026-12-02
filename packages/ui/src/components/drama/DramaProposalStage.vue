@@ -451,7 +451,7 @@ function onModelChange(event: Event): void {
 .dps-primary {
   border: 1px solid var(--el-color-primary);
   background: var(--el-color-primary);
-  color: #FFF;
+  color: var(--viz-on-solid);
 }
 
 .dps-primary:disabled {

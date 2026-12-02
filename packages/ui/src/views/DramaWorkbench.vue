@@ -17,8 +17,9 @@ import { api } from '../api/client';
 import { useChat } from '../composables/chat/useChat';
 import { leadOf, setLead, type LeadMode } from '../stores/mode';
 import DramaProductionStudio from '../components/drama/DramaProductionStudio.vue';
-import ChatMessageList from '../components/chat/ChatMessageList.vue';
-import ChatInputArea from '../components/chat/ChatInputArea.vue';
+import DirectorAssistantPanel from '../components/drama/DirectorAssistantPanel.vue';
+import DirectorRunCanvas from '../components/drama/DirectorRunCanvas.vue';
+import type { DirectorWorkbenchContext } from '../components/drama/directorMode';
 
 type StudioPayload = {
   projectId: string;
@@ -41,6 +42,15 @@ const router = useRouter();
 const chat = useChat();
 const dispatching = ref(false);
 const note = ref('');
+const directorContext = ref<DirectorWorkbenchContext | null>(null);
+const studioRef = ref<{
+  startProduction: (
+    channel: 'agent' | 'web',
+    options?: { retryShotId?: string; targetShotId?: string },
+  ) => void;
+  focusShot: (shotId: string) => void;
+  backToLibrary: () => void;
+} | null>(null);
 
 // 导演模式主导方（human 默认）；模式 key 固定 director，不读 activeMode 避免路由切换瞬间抖动
 const lead = computed<LeadMode>(() => leadOf('director'));
@@ -149,7 +159,6 @@ async function startProduction(payload: StudioPayload): Promise<void> {
     note.value = `已启动真实制片：${model.label}`;
     // 派发后切到 AI 主导，让用户直接看到导演在做事
     if (lead.value !== 'ai') setLead('director', 'ai');
-    await router.push({ name: 'chat-detail', params: { convId } });
     void running.catch((error: unknown) => {
       note.value = `制片任务启动后失败：${error instanceof Error ? error.message : String(error)}`;
     });
@@ -162,7 +171,51 @@ async function startProduction(payload: StudioPayload): Promise<void> {
 
 function openProduction(conversationId: string): void {
   if (!conversationId) return;
-  void router.push({ name: 'chat-detail', params: { convId: conversationId } });
+  void chat.selectConv(conversationId);
+  setLead('director', 'ai');
+}
+
+function onDirectorContext(context: DirectorWorkbenchContext | null): void {
+  directorContext.value = context;
+}
+
+function handoffToDirector(): void {
+  if (!directorContext.value) {
+    note.value = '先选择作品和当前镜头，再交给导演';
+    return;
+  }
+  setLead('director', 'ai');
+  note.value = `已交给导演继续：${directorContext.value.shotTitle}`;
+}
+
+function takeOverDirection(): void {
+  setLead('director', 'human');
+  note.value = directorContext.value
+    ? `已接管 ${directorContext.value.shotTitle}，当前上下文保持不变`
+    : '已切到人工主导';
+}
+
+function approveDirectorRun(): void {
+  if (!directorContext.value) {
+    note.value = '先选择作品和当前镜头';
+    return;
+  }
+  if (!directorContext.value.proposalLocked) {
+    note.value = '请先锁定制作配方，再启动逐镜生成';
+    return;
+  }
+  studioRef.value?.startProduction('agent', {
+    targetShotId: directorContext.value.shotId || undefined,
+  });
+}
+
+function selectDirectorShot(shotId: string): void {
+  studioRef.value?.focusShot(shotId);
+}
+
+function openDirectorLibrary(): void {
+  setLead('director', 'human');
+  void nextTick(() => studioRef.value?.backToLibrary());
 }
 
 // ★ 不要在 onMounted 里强制 activeMode = 'director'：路由已由 setMode + 插件路由提供，
@@ -177,25 +230,33 @@ function openProduction(conversationId: string): void {
              页面内不再放任何重复控件 —— 2026-12-02 实测：页内再放一组会和顶栏那组
              同时出现，用户看到「上面切换没用、下面才有用」。 -->
       <section class="dw-main">
-        <DramaProductionStudio
-          v-if="lead === 'human'"
-          embedded
-          :web-connectors="webConnectors"
-          @close="router.push('/clip')"
-          @start-production="startProduction"
-          @open-production="openProduction"
-        />
-        <div v-else class="dw-ai-main">
-          <ChatMessageList />
-          <ChatInputArea />
+        <div v-show="lead === 'human'" class="dw-studio-shell">
+          <DramaProductionStudio
+            ref="studioRef"
+            embedded
+            :web-connectors="webConnectors"
+            @close="router.push('/clip')"
+            @start-production="startProduction"
+            @open-production="openProduction"
+            @context-change="onDirectorContext"
+          />
         </div>
+        <DirectorRunCanvas
+          v-if="lead === 'ai'"
+          :context="directorContext"
+          :dispatching="dispatching"
+          @takeover="takeOverDirection"
+          @approve="approveDirectorRun"
+          @select-shot="selectDirectorShot"
+          @open-library="openDirectorLibrary"
+        />
       </section>
 
-      <!-- 对话栏：human 在右；ai 时不再重复渲染（会话已居中） -->
-      <section v-if="lead === 'human'" class="dw-chat">
-        <ChatMessageList />
-        <ChatInputArea />
-      </section>
+      <DirectorAssistantPanel
+        v-if="lead === 'human'"
+        :context="directorContext"
+        @handoff="handoffToDirector"
+      />
     </div>
 
     <div v-if="note" class="dw-toast" role="status" @click="note = ''">{{ note }}</div>
@@ -204,14 +265,17 @@ function openProduction(conversationId: string): void {
 
 <style scoped>
 /* ★ 不能 position:fixed + inset:0：那会盖住应用标题栏（模式切换/最小化/关闭），
-   实测截图里整条顶栏与侧栏全被压成一片。导演台是普通路由视图，正常流式占满内容区即可。 */
+   实测截图里整条顶栏与侧栏全被压成一片。导演台是普通路由视图，正常流式占满内容区即可。
+   颜色/字号/圆角全部引用 tokens.css，零硬编码。 */
 .dw-page {
   display: flex;
   flex-direction: column;
   height: 100%;
   min-height: 0;
   overflow: hidden;
-  background: var(--el-bg-color, #101014);
+  position: relative;
+  background: var(--surface-canvas);
+  color: var(--color-text);
 }
 
 .dw-body {
@@ -231,53 +295,34 @@ function openProduction(conversationId: string): void {
   min-height: 0;
 }
 
-.dw-chat {
-  flex: 0 0 360px;
-  width: 360px;
+.dw-studio-shell {
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  min-height: 0;
   overflow: hidden;
-  border-left: 1px solid var(--el-border-color-lighter);
-  /* ★ 必须不透明：皮肤/壁纸模式下 page 背景是透明的，对话直接落在壁纸上
-     会变成「欢迎页 + 输入框飘在空中」（2026-12-02 实测）。与制片台同配方。 */
-  background: color-mix(
-    in srgb,
-    var(--el-bg-color-overlay, #f7f8fa) 96%,
-    var(--el-color-primary, #64748b) 4%
-  );
-}
-
-.dw-ai-main {
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  /* 同 dw-chat：AI 主导时会话居中，也不能透出壁纸 */
-  background: color-mix(
-    in srgb,
-    var(--el-bg-color-overlay, #f7f8fa) 96%,
-    var(--el-color-primary, #64748b) 4%
-  );
 }
 
 .dw-toast {
-  position: fixed;
+  position: absolute;
   left: 50%;
-  bottom: 32px;
+  bottom: var(--space-6);
   transform: translateX(-50%);
-  z-index: 30;
-  max-width: 80vw;
-  padding: 9px 16px;
-  border-radius: 8px;
-  color: #fff;
-  background: rgba(20, 20, 24, 0.92);
-  font-size: 13px;
+  z-index: var(--z-message);
+  max-width: 80%;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-2);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
   cursor: pointer;
 }
 
 @media (max-width: 1100px) {
-  .dw-chat { flex: 0 0 300px; width: 300px; }
+  .dw-page { --dw-chat-w: 320px; }
 }
 </style>

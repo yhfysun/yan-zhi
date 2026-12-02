@@ -165,15 +165,15 @@ onMounted(fetchModels);
 }
 .dan-search {
   width: 100%;
-  border: 1px solid #2c3944;
-  background: #131c24;
-  color: #dbe6ee;
+  border: 1px solid var(--viz-line-strong);
+  background: var(--viz-bg-raised);
+  color: var(--viz-text);
   border-radius: 8px;
   padding: 6px 9px;
   font-size: 12px;
 }
 .dan-search::placeholder {
-  color: #6d8296;
+  color: var(--viz-text-muted);
 }
 .dan-cats {
   display: flex;
@@ -181,24 +181,24 @@ onMounted(fetchModels);
   gap: 4px;
 }
 .dan-cats button {
-  border: 1px solid #2c3944;
+  border: 1px solid var(--viz-line-strong);
   background: transparent;
-  color: #9fb4c4;
+  color: var(--viz-text-secondary);
   font-size: 11px;
   padding: 3px 9px;
   border-radius: 999px;
   cursor: pointer;
 }
 .dan-cats button.active {
-  background: #22405c;
-  border-color: #2e6da4;
-  color: #d8ecff;
+  background: var(--viz-accent-soft);
+  border-color: var(--viz-accent);
+  color: var(--viz-text-strong);
 }
 .dan-error {
   font-size: 11.5px;
-  color: #ff9d8f;
-  background: rgba(255, 110, 90, 0.08);
-  border: 1px solid rgba(255, 110, 90, 0.25);
+  color: var(--viz-danger);
+  background: var(--viz-danger-soft);
+  border: 1px solid var(--viz-danger);
   border-radius: 8px;
   padding: 6px 8px;
 }
@@ -210,8 +210,8 @@ onMounted(fetchModels);
   overflow-y: auto;
 }
 .dan-item {
-  border: 1px solid #243039;
-  background: #101820;
+  border: 1px solid var(--viz-line);
+  background: var(--viz-bg-raised);
   border-radius: 10px;
   padding: 6px;
   cursor: pointer;
@@ -226,14 +226,14 @@ onMounted(fetchModels);
   cursor: wait;
 }
 .dan-item:hover {
-  border-color: #3a5670;
+  border-color: var(--viz-line-accent);
 }
 .dan-thumb {
   position: relative;
   aspect-ratio: 4 / 3;
   border-radius: 7px;
   overflow: hidden;
-  background: #0a1016;
+  background: var(--viz-bg-canvas);
   display: grid;
   place-items: center;
 }
@@ -244,7 +244,7 @@ onMounted(fetchModels);
 }
 .dan-spin {
   position: absolute;
-  color: #8fd0ff;
+  color: var(--viz-accent-strong);
   animation: dan-rotate 1.1s linear infinite;
 }
 @keyframes dan-rotate {
@@ -252,26 +252,26 @@ onMounted(fetchModels);
 }
 .dan-name {
   font-size: 11.5px;
-  color: #e2edf4;
+  color: var(--viz-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .dan-item small {
   font-size: 10px;
-  color: #6d8296;
+  color: var(--viz-text-muted);
 }
 .dan-empty {
   grid-column: 1 / -1;
   text-align: center;
   font-size: 12px;
-  color: #7e93a4;
+  color: var(--viz-text-tertiary);
   padding: 18px 8px;
 }
 .dan-note {
   margin: 0;
   font-size: 10.5px;
   line-height: 1.6;
-  color: #6d8296;
+  color: var(--viz-text-muted);
 }
 </style>

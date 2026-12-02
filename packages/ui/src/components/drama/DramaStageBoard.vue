@@ -190,16 +190,16 @@ function nudgeActor(event: KeyboardEvent, actor: DramaStageActor): void {
   width: 100%;
   max-height: 440px;
   overflow: hidden;
-  border: 1px solid #334155;
-  border-radius: 6px;
-  background: #111827;
+  border: 1px solid var(--viz-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--viz-bg-raised);
   cursor: crosshair;
 }
 
 .dsb-board::before {
   position: absolute;
   inset: 8px;
-  border: 1px dashed rgb(148 163 184 / 35%);
+  border: 1px dashed var(--viz-guide);
   content: '';
   pointer-events: none;
 }
@@ -210,8 +210,8 @@ function nudgeActor(event: KeyboardEvent, actor: DramaStageActor): void {
   left: 12%;
   z-index: 1;
   height: 10%;
-  border-top: 1px solid rgb(250 204 21 / 38%);
-  border-bottom: 1px solid rgb(250 204 21 / 38%);
+  border-top: 1px solid var(--viz-safe);
+  border-bottom: 1px solid var(--viz-safe);
   pointer-events: none;
 }
 
@@ -226,7 +226,7 @@ function nudgeActor(event: KeyboardEvent, actor: DramaStageActor): void {
 .dsb-third {
   position: absolute;
   z-index: 1;
-  background: rgb(148 163 184 / 18%);
+  background: var(--viz-guide-soft);
   pointer-events: none;
 }
 
@@ -266,7 +266,7 @@ function nudgeActor(event: KeyboardEvent, actor: DramaStageActor): void {
   left: 8%;
   z-index: 1;
   width: 84%;
-  border-top: 1px dashed rgb(248 113 113 / 45%);
+  border-top: 1px dashed var(--viz-axis);
   pointer-events: none;
 }
 
@@ -280,19 +280,19 @@ function nudgeActor(event: KeyboardEvent, actor: DramaStageActor): void {
   padding: 3px 6px;
   border: 2px solid;
   border-radius: 4px;
-  background: rgb(15 23 42 / 88%);
-  color: #F8FAFC;
+  background: var(--viz-bg-raised);
+  color: var(--viz-text-strong);
   cursor: pointer;
   transform: translate(-50%, -50%);
 }
 
 .dsb-actor:focus-visible {
-  outline: 2px solid #FBBF24;
+  outline: 2px solid var(--viz-warning);
   outline-offset: 2px;
 }
 
 .dsb-actor.active {
-  box-shadow: 0 0 0 2px rgb(251 191 36 / 55%);
+  box-shadow: 0 0 0 2px var(--viz-warning-soft);
 }
 
 .dsb-actor-dot {
@@ -312,7 +312,7 @@ function nudgeActor(event: KeyboardEvent, actor: DramaStageActor): void {
 }
 
 .dsb-facing {
-  color: #FDE68A;
+  color: var(--viz-warning);
   font-size: 11px;
 }
 
@@ -325,7 +325,7 @@ function nudgeActor(event: KeyboardEvent, actor: DramaStageActor): void {
   justify-content: center;
   gap: 4px;
   padding: 24px;
-  color: #CBD5E1;
+  color: var(--viz-text-secondary);
   text-align: center;
 }
 
@@ -335,7 +335,7 @@ function nudgeActor(event: KeyboardEvent, actor: DramaStageActor): void {
 
 .dsb-empty span,
 .dsb-note {
-  color: #94A3B8;
+  color: var(--viz-text-tertiary);
   font-size: 11px;
   line-height: 1.5;
 }

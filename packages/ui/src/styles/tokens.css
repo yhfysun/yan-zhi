@@ -231,6 +231,86 @@
 
   /* ===== 毛玻璃统一开关：默认关闭（实色更快更干净），仅大图/地图背景区块覆盖启用 ===== */
   --surface-blur: none;
+
+  /* ============================================================
+     可视工作台深底族（--viz-*）——3D 演播台 / 资产网络 / 输出选择器共用
+     ------------------------------------------------------------
+     为什么需要它：这些界面是「黑场看画面」的产物（3D 视口、模型网格、镜头预览），
+     底色必须是深色才能看清内容，不能换成纸面 --color-surface（会亮成灰白、对比全丢）。
+     改造前它们各自硬编码了 100+ 个近似深蓝灰（#708899 / #70889A / #70889B 同一种灰
+     写了三遍），既不符合 token 规范，本身也是视觉不统一的根因。
+
+     这里的做法：把散乱色值归并成「7 档深底 + 5 档前景 + 3 档线」的有序阶梯，
+     亮色主题下用固定深底（深底不随纸面主题变），暗色主题下对齐 --color-* 的墨色系。
+     组件只引用 --viz-*，不再出现任何 hex。
+     ============================================================ */
+
+  /* 底色：画布最深 → 底座 → 面板 → 浮起 → 控件 */
+  --viz-bg-canvas: #070C12;   /* 3D 视口 / 画布最深处 */
+  --viz-bg-base: #0B1119;     /* 工作台主体 */
+  --viz-bg-panel: #0D151F;    /* 检查器 / 侧栏面板 */
+  --viz-bg-raised: #101820;   /* 页签条 / 卡片底座 */
+  --viz-bg-control: #17304A;  /* 控件底 / 关键帧 */
+
+  /* 线：常态 / 强调 / 焦点 */
+  --viz-line: #1E2A35;
+  --viz-line-strong: #243039;
+  --viz-line-accent: #4A7699;
+  --viz-line-focus: #6EB7E8;
+
+  /* 前景：正文 → 强化 → 次级 → 弱 → 标题白 */
+  --viz-text: #DCE8F3;
+  --viz-text-strong: #F3FAFF;
+  --viz-text-secondary: #A9BECF;
+  --viz-text-tertiary: #8299AA;
+  --viz-text-muted: #60798B;
+  /* 反白（压在深底按钮/徽标上的文字） */
+  --viz-on-solid: #FFFFFF;
+
+  /* 语义：主色（可操作）/ 成功（就绪）/ 警告（关键帧/时间轴）/ 危险 */
+  --viz-accent: #4A9CCB;
+  --viz-accent-strong: #6EB7E8;
+  --viz-success: #5EDD98;
+  --viz-warning: #E5B75C;
+  --viz-danger: #FFC3C3;
+
+  /* 语义底色（浅底 + 深底两种强度） */
+  --viz-accent-soft: rgb(74 156 203 / 18%);
+  --viz-accent-softer: rgb(74 156 203 / 10%);
+  --viz-success-soft: rgb(94 221 152 / 14%);
+  --viz-warning-soft: rgb(229 183 92 / 16%);
+  --viz-danger-soft: rgb(255 157 143 / 14%);
+
+  /* 演播台辅助线（俯视图的三分线 / 安全区 / 机位轴 / 网格）
+     它们不是装饰色而是取景工具色：黄=安全区、红=机位轴、灰=三分线，语义必须固定。
+     ★ 三分线亮度取 28%：18% 在 #101820 深底上几乎不可见（2026-12-02 实拍确认），
+       构图辅助线看不见就失去了存在意义。 */
+  --viz-guide: rgb(148 163 184 / 38%);        /* 三分线 / 外框网格 */
+  --viz-guide-soft: rgb(148 163 184 / 28%);   /* 三分线填充分割 */
+  --viz-safe: rgb(229 183 92 / 38%);          /* 安全区边线 */
+  --viz-axis: rgb(248 113 113 / 45%);         /* 机位轴虚线 ≈ 危险红 */
+
+  /* 3D 视口专有的「空间感」：径向主光 + 底部渐深 + 网格线 + 暗角
+     这些是渲染背景的组成，不能由单一底色推导，单独给档 */
+  --viz-radial: radial-gradient(circle at 62% 18%, rgb(69 104 142 / 42%), transparent 35%);
+  --viz-depth: linear-gradient(165deg, #101B28 0%, #0A111B 58%, #060A10 100%);
+  --viz-grid: linear-gradient(transparent, rgb(116 161 200 / 18%) 18%, rgb(116 161 200 / 8%) 72%, transparent);
+  --viz-vignette: linear-gradient(180deg, rgb(5 9 14 / 28%) 0%, transparent 22%, transparent 70%, rgb(4 7 11 / 66%) 100%);
+  --viz-vignette-ring: radial-gradient(ellipse at center, transparent 48%, rgb(1 4 8 / 44%) 100%);
+  /* 深底上的浮板（工具条 / 状态条）：半透明黑，压在画面之上仍能读文字 */
+  --viz-plate: rgb(7 13 21 / 72%);
+  --viz-plate-line: rgb(145 180 211 / 18%);
+
+  /* 遮罩与投影：统一两档，不再各写 rgb(0 0 0 / 52%) */
+  --viz-scrim: rgb(4 8 13 / 76%);
+  --viz-shadow: 0 30px 110px rgb(0 0 0 / 52%);
+  --viz-shadow-soft: 0 16px 48px rgb(0 0 0 / 36%);
+  /* 深底上的主色光晕（选中控件外发光 / 播放指示） */
+  --viz-shadow-glow: 0 0 12px rgb(91 165 214 / 28%);
+
+  /* 玻璃板（深底上的半透明白，用于 ::before 描边、进度槽等） */
+  --viz-glass-line: rgb(255 255 255 / 18%);
+  --viz-glass-fill: rgb(255 255 255 / 8%);
 }
 
 /* Toggle --is-mobile on xs/sm breakpoints (max-width 767px) */
@@ -326,4 +406,53 @@
   --btn-bg: rgba(255, 255, 255, 0.06);
   --btn-bg-hover: rgba(255, 255, 255, 0.10);
   --btn-border: rgba(255, 255, 255, 0.10);
+
+  /* ===== 可视工作台深底族（暗色版）：纸面已经够深，深底再压一档并去掉蓝色倾向，
+     让 3D 台与周围纸面在同一色温里（亮色版是偏蓝的"黑场"，暗色版跟随墨色骨架） ===== */
+  --viz-bg-canvas: #0A0B0D;
+  --viz-bg-base: #101114;
+  --viz-bg-panel: #13151A;
+  --viz-bg-raised: #171A20;
+  --viz-bg-control: #1D2733;
+
+  --viz-line: #232733;
+  --viz-line-strong: #2B3040;
+  --viz-line-accent: #414A63;
+  --viz-line-focus: #818CF8;
+
+  --viz-text: #E8EAF0;
+  --viz-text-strong: #F7F8FA;
+  --viz-text-secondary: #A9AEBB;
+  --viz-text-tertiary: #838A99;
+  --viz-text-muted: #626977;
+  --viz-on-solid: #FFFFFF;
+
+  --viz-accent: #5B8FB9;
+  --viz-accent-strong: #818CF8;
+  --viz-success: #4FA97F;
+  --viz-warning: #D9A066;
+  --viz-danger: #C25B4E;
+
+  --viz-accent-soft: rgb(91 143 185 / 20%);
+  --viz-accent-softer: rgb(91 143 185 / 12%);
+  --viz-success-soft: rgb(79 169 127 / 16%);
+  --viz-warning-soft: rgb(217 160 102 / 16%);
+  --viz-danger-soft: rgb(194 91 78 / 16%);
+
+  --viz-scrim: rgb(4 5 7 / 80%);
+  --viz-shadow: 0 30px 110px rgb(0 0 0 / 62%);
+  --viz-shadow-soft: 0 16px 48px rgb(0 0 0 / 46%);
+  --viz-shadow-glow: 0 0 12px rgb(129 140 248 / 26%);
+
+  --viz-glass-line: rgb(255 255 255 / 14%);
+  --viz-glass-fill: rgb(255 255 255 / 6%);
+
+  /* 暗色下 3D 视口的空间感：主光减弱、底更深、网格更淡（亮色版的黑场在暗色主题里会显脏） */
+  --viz-radial: radial-gradient(circle at 62% 18%, rgb(60 90 125 / 30%), transparent 36%);
+  --viz-depth: linear-gradient(165deg, #131519 0%, #0E1013 58%, #0A0B0D 100%);
+  --viz-grid: linear-gradient(transparent, rgb(116 161 200 / 12%) 18%, rgb(116 161 200 / 5%) 72%, transparent);
+  --viz-vignette: linear-gradient(180deg, rgb(0 0 0 / 34%) 0%, transparent 22%, transparent 70%, rgb(0 0 0 / 60%) 100%);
+  --viz-vignette-ring: radial-gradient(ellipse at center, transparent 48%, rgb(0 0 0 / 50%) 100%);
+  --viz-plate: rgb(12 14 17 / 78%);
+  --viz-plate-line: rgb(255 255 255 / 12%);
 }

@@ -32,7 +32,7 @@ import { isCodeModeActive, useCodeStore } from '../../stores/code';
 import { useBrowserStore } from '../../stores/browser';
 import { formatAnnotationBlock, captureAnnotationScreenshot, hasStashedAnnotations, takeStashedAnnotations } from '../../utils/browser-annotation-message';
 import { annotationsForPage, withAnnotationStatus } from '../../utils/browser-annotation';
-import { activeMode } from '../../stores/mode';
+import { activeMode, isFixedAgentMode } from '../../stores/mode';
 import { officeAiSidebarCollapsed } from '../../stores/officeWorkbench';
 import { useIsMobile } from '../useIsMobile';
 import { usePlatform } from '../usePlatform';
@@ -1883,6 +1883,10 @@ function createChat() {  const router = useRouter();
   );
 
   function openEditAgent(agent?: Agent | null) {
+    if (isFixedAgentMode(activeMode.value)) {
+      ElMessage.info('当前工作台已绑定固定助手，不能编辑会话智能体');
+      return;
+    }
     editingAgent.value = agent || null;
     showAgentEdit.value = true;
   }
@@ -2510,6 +2514,10 @@ async function healStalePlatform() {
    *  此刻 currentConvId 还是旧模式的会话，回写会把新模式智能体绑到旧会话上，
    *  造成「助手随模式切换串会话」）。 */
   function onAgentSwitch(id: string, syncConv = true) {
+    if (syncConv && isFixedAgentMode(activeMode.value)) {
+      ElMessage.info('当前工作台已绑定固定助手，不能切换智能体');
+      return;
+    }
     agentStore.selectAgent(id);
     const agent = agentStore.agents.find((a) => a.id === id);
     if (agent?.modelId && chatModels.value.find((m) => m.id === agent.modelId)) {
@@ -4873,6 +4881,10 @@ ${q.text}
    * 显示上一个模式的会话。这里在模式变化时先清空再重拉：宁可空一瞬，也不串台。
    */
   watch(activeMode, () => {
+    if (showAgentEdit.value) {
+      showAgentEdit.value = false;
+      editingAgent.value = null;
+    }
     archivedConversations.value = [];
     trashedConversations.value = [];
     void loadLifecycleLists();

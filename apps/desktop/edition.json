@@ -10,8 +10,10 @@
     "wf",
     "rpa",
     "clip",
+    "director",
     "shop",
-    "learning"
+    "learning",
+    "game-studio"
   ],
   "plugins": [
     "office-core",
@@ -19,7 +21,9 @@
     "wf-mode",
     "rpa-mode",
     "learning-mode",
+    "game-studio",
     "clip-mode",
+    "director-mode",
     "ops-shell",
     "sec-lab",
     "shop-ops",
@@ -48,6 +52,6 @@
     "shino",
     "sakurada"
   ],
-  "artifactSuffix": "-pro-office-dev-ops-sec-wf-rpa-clip-shop-learning",
+  "artifactSuffix": "-pro-office-dev-ops-sec-wf-rpa-clip-director-shop-learning-game-studio",
   "authMode": "multi"
 }

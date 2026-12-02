@@ -1924,20 +1924,6 @@
         </div>
 
         <div v-show="rightTab === 'chat'" class="cp-chat">
-          <section class="cp-ai-context" aria-label="当前剪辑工程">
-            <div class="cp-ai-context-title">
-              <span class="cp-ai-context-icon"><el-icon :size="14"><MagicStick /></el-icon></span>
-              <strong>AI 剪辑师</strong>
-              <span class="cp-ai-context-status">跟随当前工程</span>
-            </div>
-            <div class="cp-ai-project">{{ projectName || '未命名剪辑' }}</div>
-            <div class="cp-ai-facts">
-              <span>{{ filteredFiles.length }} 个素材</span>
-              <span>{{ clipCount }} 段</span>
-              <span>{{ totalDurationLabel }}</span>
-              <span>播放头 {{ fmtTime(playhead) }}</span>
-            </div>
-          </section>
           <div class="cp-ai-actions" aria-label="剪辑快捷指令">
             <button
               type="button"
@@ -2036,7 +2022,7 @@
               </div>
             </template>
           </ChatMessageList>
-          <ChatInputArea ref="clipChatInputRef" />
+          <ChatInputArea ref="clipChatInputRef" hide-agent-bar />
         </div>
         </template>
       </aside>
@@ -8468,10 +8454,10 @@ onMounted(async () => {
 <style scoped>
 /* ★ flex:1 而不是 height:100% —— 上层 .main-content 是 flex 列容器，
    子元素写 height:100% 取不到父高，整页会缩成内容高度（上一版踩到）。 */
-.clip-page { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; background: var(--el-bg-color-page, #f5f7fa); }
+.clip-page { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; background: var(--surface-canvas); }
 
 /* ===== 顶栏 ===== */
-.cp-top { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--el-bg-color); border-bottom: 1px solid var(--el-border-color-lighter); flex: 0 0 auto; min-height: 44px; }
+.cp-top { display: flex; align-items: center; gap: 8px; padding: 6px 12px; background: var(--surface-panel); border-bottom: 1px solid var(--el-border-color-lighter); flex: 0 0 auto; min-height: 44px; }
 .cp-compound-nav { display: flex; align-items: center; gap: 4px; min-height: 34px; padding: 3px 12px; background: color-mix(in srgb, var(--el-color-success-light-9) 65%, var(--el-bg-color)); border-bottom: 1px solid var(--el-border-color-lighter); flex: 0 0 auto; overflow-x: auto; }
 .cp-compound-sep { color: var(--el-text-color-placeholder); font-size: 12px; }
 .cp-compound-crumb { border: 0; background: transparent; color: var(--el-text-color-regular); font-size: 12px; cursor: pointer; padding: 2px 4px; white-space: nowrap; }
@@ -8492,9 +8478,9 @@ onMounted(async () => {
 /* ===== 主体三栏 ===== */
 /* 剪映式骨架：上排素材/预览/属性，下排时间轴横跨整窗。 */
 .cp-body { display: grid; grid-template-columns: var(--cp-left-w, 228px) minmax(0, 1fr) var(--cp-right-w, 360px); grid-template-rows: minmax(200px, 1fr) var(--cp-timeline-h, 300px); flex: 1; min-height: 0; overflow: hidden; }
-.cp-left { position: relative; width: var(--cp-left-w, 228px); min-width: 0; grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; background: var(--el-bg-color); border-right: 1px solid var(--el-border-color-lighter); }
+.cp-left { position: relative; width: var(--cp-left-w, 228px); min-width: 0; grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; background: var(--surface-panel); border-right: 1px solid var(--el-border-color-lighter); }
 .cp-center { display: contents; min-width: 0; min-height: 0; }
-.cp-right { position: relative; width: var(--cp-right-w, 360px); grid-column: 3; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--el-bg-color); border-left: 1px solid var(--el-border-color-lighter); transition: width .18s ease; }
+.cp-right { position: relative; width: var(--cp-right-w, 360px); grid-column: 3; grid-row: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--surface-panel); border-left: 1px solid var(--el-border-color-lighter); transition: width .18s ease; }
 .cp-right.compact { width: 48px; flex: 0 0 48px; }
 .cp-pane-resizer {
   position: absolute;
@@ -8895,55 +8881,6 @@ onMounted(async () => {
 .cp-seg-btns .cp-mini.on { border-color: var(--el-color-primary); background: var(--el-color-primary); color: #fff; }
 .cp-color { width: 34px; height: 24px; padding: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 4px; background: none; cursor: pointer; }
 .cp-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-.cp-ai-context {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 10px 11px 9px;
-  border-bottom: 1px solid var(--el-border-color-lighter);
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--el-color-primary-light-9) 72%, var(--el-bg-color)),
-    var(--el-bg-color)
-  );
-}
-.cp-ai-context-title { display: flex; align-items: center; gap: 6px; font-size: 12px; }
-.cp-ai-context-icon {
-  display: inline-grid;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  background: var(--el-color-primary-light-8);
-  color: var(--el-color-primary);
-}
-.cp-ai-context-title strong { font-size: 12.5px; }
-.cp-ai-context-status {
-  margin-left: auto;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: var(--el-fill-color);
-  color: var(--el-text-color-secondary);
-  font-size: 9.5px;
-  white-space: nowrap;
-}
-.cp-ai-project {
-  overflow: hidden;
-  color: var(--el-text-color-primary);
-  font-size: 13px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.cp-ai-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  color: var(--el-text-color-secondary);
-  font-size: 10px;
-  font-variant-numeric: tabular-nums;
-}
 .cp-ai-actions {
   flex: 0 0 auto;
   display: flex;

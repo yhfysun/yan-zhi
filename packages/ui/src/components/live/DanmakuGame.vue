@@ -1,6 +1,40 @@
 <template>
   <div class="dg">
     <canvas ref="canvasEl" class="danmaku-canvas" />
+    <div
+      class="dg-hud"
+      :class="{ 'is-judged': hud.resolved }"
+      :style="{ '--dg-side-a': hud.colorA, '--dg-side-b': hud.colorB }"
+    >
+      <div class="dg-hud-top">
+        <div class="dg-hud-side is-a">
+          <span>{{ hud.sideA }}</span>
+          <strong>{{ hud.scoreA }}</strong>
+        </div>
+        <div class="dg-hud-round">
+          <span>{{ hud.phase }}</span>
+          <strong>{{ hud.countdown }}</strong>
+          <em>{{ hud.modeName }}</em>
+        </div>
+        <div class="dg-hud-side is-b">
+          <span>{{ hud.sideB }}</span>
+          <strong>{{ hud.scoreB }}</strong>
+        </div>
+      </div>
+      <div class="dg-hud-meter">
+        <i :style="{ width: `${hud.progress}%` }" />
+        <span :style="{ left: `${hud.gate}%` }" />
+      </div>
+      <div class="dg-hud-bottom">
+        <Transition name="dg-feed" mode="out-in">
+          <div :key="hud.feedId" class="dg-hud-feed">
+            <b>{{ hud.feedSide }}</b>
+            <span>{{ hud.feed }}</span>
+          </div>
+        </Transition>
+        <div class="dg-hud-command">发 1 / 2 选边 · 评论触发关键词 · 礼物改写战局</div>
+      </div>
+    </div>
     <Transition name="dg-fade">
       <div v-if="report" class="dg-report">
         <div class="dg-report__k">{{ reportKey }}</div>
@@ -94,6 +128,43 @@ watch(
   (v) => { active.value = v !== false },
 )
 
+interface HudState {
+  sideA: string
+  sideB: string
+  colorA: string
+  colorB: string
+  scoreA: string
+  scoreB: string
+  modeName: string
+  phase: string
+  countdown: string
+  progress: number
+  gate: number
+  resolved: boolean
+  feed: string
+  feedSide: string
+  feedId: number
+}
+
+const hud = ref<HudState>({
+  sideA: '改写方',
+  sideB: '守常方',
+  colorA: '#ff6f76',
+  colorB: '#76b9ff',
+  scoreA: '—',
+  scoreB: '—',
+  modeName: '弹幕互动',
+  phase: '等待开局',
+  countdown: '01:00',
+  progress: 50,
+  gate: 60,
+  resolved: false,
+  feed: '观众评论与礼物会实时改变战局',
+  feedSide: 'LIVE',
+  feedId: 0,
+});
+let hudFeedId = 0;
+
 onMounted(() => {
   const el = canvasEl.value
   if (!el) return
@@ -130,8 +201,10 @@ function createEngine(
   onReport: (r: Report | null, key: string) => void,
 ) {
   /* ---------------- 引擎台账 ---------------- */
-  let mode: DanmakuGameMode
-  let modeKey = ''
+  let modeKey = 'chibi'
+  const initialMode = createModeByKey(modeKey)
+  if (!initialMode) throw new Error('弹幕玩法 chibi 未注册')
+  let mode: DanmakuGameMode = initialMode
   let rewrite = 0
   let resolved = false
   let outcome: 'base' | 'altered' | null = null
@@ -150,12 +223,46 @@ function createEngine(
   let floaters: Floater[] = []
   let pulses: Pulse[] = []
   let banner: Banner | null = null
-  let countdown = 0
   let phaseIdx = -1
   let comebackSide: Side | null = null
   let pendingRevenge: Side | null = null
   let revengeSide: Side | null = null
   let lastSayAt = 0
+  let lastHudAt = 0
+
+  function pushHudFeed(text: string, side = 'LIVE') {
+    if (!text) return
+    hudFeedId += 1
+    hud.value = {
+      ...hud.value,
+      feed: text.slice(0, 54),
+      feedSide: side,
+      feedId: hudFeedId,
+    }
+  }
+
+  function syncHud(t: number, force = false) {
+    if (!force && t - lastHudAt < 120) return
+    lastHudAt = t
+    const remaining = resolved ? Math.max(0, ROUND_MS - t) : Math.max(0, JUDGE_AT - t)
+    const seconds = Math.ceil(remaining / 1000)
+    const percent = mode.team ? Math.round(lastShare) : Math.round(rewrite)
+    hud.value = {
+      ...hud.value,
+      sideA: mode.sides.a,
+      sideB: mode.sides.b,
+      colorA: mode.sides.colorA,
+      colorB: mode.sides.colorB,
+      scoreA: mode.team ? '阵营' : `${percent}%`,
+      scoreB: mode.team ? '阵营' : `${100 - percent}%`,
+      modeName: mode.name,
+      phase: mode.phases[Math.max(0, phaseIdx)]?.label || mode.phases[0]?.label || '进行中',
+      countdown: `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`,
+      progress: percent,
+      gate: mode.gate,
+      resolved,
+    }
+  }
 
   /* ---------------- 玩法切换 ---------------- */
   function setMode(key: string) {
@@ -188,7 +295,6 @@ function createEngine(
     floaters = []
     pulses = []
     banner = null
-    countdown = 0
     phaseIdx = -1
     comebackSide = null
     revengeSide = pendingRevenge
@@ -196,6 +302,8 @@ function createEngine(
     lastShare = 50
     mode.reset()
     onReport(null, modeKey)
+    pushHudFeed(mode.note, mode.name)
+    syncHud(0, true)
     say(mode.note)
   }
 
@@ -219,6 +327,8 @@ function createEngine(
     const lead: Side | null = mode.team ? null : outcome === 'altered' ? 'a' : 'b'
     const ev = mode.onJudge(outcome === 'altered', lead, engineState())
     if (ev) applyEvents(ev)
+    pushHudFeed(outcome === 'altered' ? '改写结果已锁定' : '守常结果已锁定', '判定')
+    syncHud(performance.now() - startedAt, true)
   }
 
   function finish() {
@@ -346,7 +456,9 @@ function createEngine(
       rewrite = clamp(rewrite + gain * dir, 0, 100)
     }
     paidBy.set(user, (paidBy.get(user) || 0) + gf.coins)
-    contribs.push({ name: user, action: mode.giftLabels[id]?.[side === 'a' ? 0 : 1] ?? gf.name, coins: gf.coins })
+    const action = mode.giftLabels[id]?.[side === 'a' ? 0 : 1] ?? gf.name
+    contribs.push({ name: user, action, coins: gf.coins })
+    pushHudFeed(`${user} · ${action}`, side === 'a' ? mode.sides.a : mode.sides.b)
 
     // 连击：8 秒内连刷算同一串，只做展示不给数值加成
     const stamp = performance.now()
@@ -385,10 +497,12 @@ function createEngine(
     // 1/2 选边是引擎级约定
     if (t === '1') {
       sides.set(from, 'a')
+      pushHudFeed(`${from} 加入${mode.sides.a}`, mode.sides.a)
       return
     }
     if (t === '2') {
       sides.set(from, 'b')
+      pushHudFeed(`${from} 加入${mode.sides.b}`, mode.sides.b)
       return
     }
 
@@ -397,6 +511,7 @@ function createEngine(
     if (consumed && typeof consumed === 'object' && 'join' in consumed) {
       // 玩法识别出主题站队词（如「甜」）：记队 + 按方向推拉锯
       sides.set(from, consumed.join)
+      pushHudFeed(`${from} 投给${consumed.join === 'a' ? mode.sides.a : mode.sides.b}`, consumed.join === 'a' ? mode.sides.a : mode.sides.b)
       if (!resolved && !mode.team) {
         const dir = consumed.join === 'a' ? 1.2 : -1.2
         rewrite = clamp(rewrite + dir, 0, 100)
@@ -417,6 +532,7 @@ function createEngine(
     for (let i = 0; i < mode.phases.length; i++) if (t >= mode.phases[i].at * 1000) pi = i
     if (pi !== phaseIdx) {
       phaseIdx = pi
+      pushHudFeed(mode.phases[pi]?.label || `阶段 ${pi + 1}`, '阶段')
       const ev = mode.onPhase?.(pi, mode.phases[pi].label)
       if (ev) applyEvents(ev)
     }
@@ -428,12 +544,9 @@ function createEngine(
       else if (ls === 'b') say(`${mode.sides.b}快顶不住了——现在小额打赏效果加倍。`)
     }
 
-    if (!resolved && t > JUDGE_AT - 5000) countdown = Math.max(0, Math.ceil((JUDGE_AT - t) / 1000))
-    else if (resolved && t > ROUND_MS - 5000) countdown = Math.max(0, Math.ceil((ROUND_MS - t) / 1000))
-    else countdown = 0
-
     if (t >= JUDGE_AT && !resolved) judge()
     if (t >= ROUND_MS && running) finish()
+    syncHud(t)
 
     if (running) {
       const ev = mode.tick(t, dt, engineState())
@@ -495,25 +608,6 @@ function createEngine(
       g.globalAlpha = 1
     }
 
-    // 顶部战况条（白线 = 门槛；团队玩法显示玩法名）
-    const barW = 260
-    const barX = (W - barW) / 2
-    const barY = 26
-    g.fillStyle = 'rgba(4,6,10,.55)'
-    g.fillRect(barX - 3, barY - 3, barW + 6, 14)
-    g.fillStyle = 'rgba(255,255,255,.12)'
-    g.fillRect(barX, barY, barW, 8)
-    if (!mode.team) {
-      g.fillStyle = '#ff5b63'
-      g.fillRect(barX, barY, barW * (rewrite / 100), 8)
-      g.fillStyle = rewrite >= mode.gate ? 'rgba(195,166,255,.95)' : 'rgba(255,255,255,.7)'
-      g.fillRect(barX + barW * (mode.gate / 100) - 1, barY - 4, 2, 16)
-    }
-    g.fillStyle = 'rgba(232,236,246,.9)'
-    g.font = `600 9px ${FONT}`
-    g.textAlign = 'center'
-    g.fillText(mode.team ? mode.name : `改写 ${Math.round(rewrite)}%`, W / 2, barY - 7)
-
     // 复仇/绝地提示（拉锯玩法才有）
     if (!mode.team && revengeSide && performance.now() - startedAt < 15_000) {
       const a = anchorOf(revengeSide)
@@ -528,28 +622,6 @@ function createEngine(
       g.font = `700 10px ${FONT}`
       g.fillStyle = 'rgba(95,224,176,.95)'
       g.fillText('绝地反击 ×2.5', a.x, a.y - 30)
-    }
-
-    // 阶段标签
-    if (phaseIdx >= 0 && mode.phases[phaseIdx]) {
-      const lbl = mode.phases[phaseIdx].label
-      g.font = `600 10px ${FONT}`
-      g.textAlign = 'center'
-      const tw = g.measureText(lbl).width
-      g.fillStyle = 'rgba(8,11,17,.62)'
-      g.fillRect(W / 2 - tw / 2 - 9, 40, tw + 18, 17)
-      g.fillStyle = 'rgba(206,218,238,.92)'
-      g.fillText(lbl, W / 2, 52)
-    }
-
-    // 倒数
-    if (countdown > 0) {
-      g.globalAlpha = 0.9
-      g.fillStyle = '#ffc857'
-      g.font = `800 58px ${FONT}`
-      g.textAlign = 'center'
-      g.fillText(String(countdown), W / 2, H * 0.46)
-      g.globalAlpha = 1
     }
   }
 
@@ -591,10 +663,168 @@ function createEngine(
   height: 100%;
   display: block;
 }
+.dg-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  color: #f3f7fa;
+  font-family: 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.dg-hud-top {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  right: 16px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: start;
+  gap: 10px;
+}
+.dg-hud-side {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 7px;
+  background: rgba(6, 10, 14, 0.7);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+}
+.dg-hud-side span {
+  overflow: hidden;
+  color: rgba(236, 243, 247, 0.72);
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-hud-side strong {
+  color: var(--dg-side-a);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.dg-hud-side.is-b {
+  align-items: flex-end;
+  text-align: right;
+}
+.dg-hud-side.is-b strong { color: var(--dg-side-b); }
+.dg-hud-round {
+  min-width: 94px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 7px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(7, 11, 15, 0.78);
+  backdrop-filter: blur(10px);
+}
+.dg-hud-round span {
+  max-width: 110px;
+  overflow: hidden;
+  color: rgba(224, 238, 241, 0.7);
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-hud-round strong {
+  color: #fff7e9;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 19px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.dg-hud-round em {
+  max-width: 120px;
+  overflow: hidden;
+  color: #7de5d2;
+  font-style: normal;
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-hud-meter {
+  position: absolute;
+  top: 73px;
+  left: 50%;
+  width: min(72%, 420px);
+  height: 4px;
+  overflow: visible;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  transform: translateX(-50%);
+}
+.dg-hud-meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--dg-side-a), #ffd184, var(--dg-side-b));
+  transition: width 0.24s ease;
+}
+.dg-hud-meter span {
+  position: absolute;
+  top: -4px;
+  width: 2px;
+  height: 12px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.82);
+  transform: translateX(-1px);
+}
+.dg-hud-bottom {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dg-hud-feed {
+  align-self: flex-start;
+  max-width: min(90%, 480px);
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border: 1px solid rgba(108, 224, 202, 0.18);
+  border-radius: 6px;
+  color: rgba(239, 248, 246, 0.92);
+  background: rgba(5, 10, 12, 0.72);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  font-size: 10px;
+  line-height: 1.45;
+}
+.dg-hud-feed b {
+  max-width: 72px;
+  overflow: hidden;
+  color: #79e5d2;
+  font-size: 8px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dg-hud-command {
+  color: rgba(230, 240, 241, 0.48);
+  font-size: 8px;
+  letter-spacing: 0.02em;
+}
+.dg-feed-enter-active,
+.dg-feed-leave-active { transition: opacity 0.16s ease, transform 0.16s ease; }
+.dg-feed-enter-from { opacity: 0; transform: translateY(4px); }
+.dg-feed-leave-to { opacity: 0; transform: translateY(-3px); }
+.dg-hud.is-judged .dg-hud-meter i {
+  background: #ffd184;
+}
 .dg-report {
   position: absolute;
   inset: 0;
-  z-index: 2;
+  z-index: 5;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -628,4 +858,20 @@ function createEngine(
 .report-list.ok { color: #8fe0b6; }
 .report-list.no { color: #ff9ea4; }
 .report-list.honor { color: #c9b6ff; }
+@media (max-width: 700px) {
+  .dg-hud-top {
+    top: 12px;
+    left: 12px;
+    right: 12px;
+    gap: 6px;
+  }
+  .dg-hud-side { padding: 7px 8px; }
+  .dg-hud-side span { font-size: 8px; }
+  .dg-hud-side strong { font-size: 14px; }
+  .dg-hud-round { min-width: 82px; padding: 6px 9px; }
+  .dg-hud-round strong { font-size: 17px; }
+  .dg-hud-meter { top: 66px; width: 78%; }
+  .dg-hud-bottom { left: 12px; right: 12px; bottom: 12px; }
+  .dg-hud-command { font-size: 7px; }
+}
 </style>

@@ -35,6 +35,20 @@ export type LeadMode = 'ai' | 'human';
 /** 对话位置排布：center = 居中主视觉；right = 右栏；inline = 与控制台同区（折叠条/步骤卡） */
 export type ChatPlacement = 'center' | 'right' | 'inline';
 
+/** 这些模式由业务工作台绑定固定角色智能体，不允许在会话输入区临时换人。 */
+const FIXED_AGENT_MODE_KEYS = new Set<AppMode>([
+  'dev',
+  'ops',
+  'sec',
+  'wf',
+  'rpa',
+  'clip',
+  'director',
+  'shop',
+  'learning',
+  'game-studio',
+]);
+
 export interface ModeDef {
   key: AppMode;
   label: string;
@@ -251,6 +265,10 @@ function readStoredLeads(): Record<string, LeadMode | null> {
 // 模块级单例（router guard 在 pinia 就绪前也要读，与 code.ts 的 CODE_MODE_KEY 同思路，不依赖 pinia）
 export const activeMode: Ref<AppMode> = ref(readStoredMode());
 const leads: Ref<Record<string, LeadMode | null>> = ref(readStoredLeads());
+
+export function isFixedAgentMode(mode: AppMode = activeMode.value): boolean {
+  return FIXED_AGENT_MODE_KEYS.has(mode);
+}
 
 // 持久化（模块级 watch，导入即生效，无需组件挂载）
 watch(activeMode, (m) => {

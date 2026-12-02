@@ -58,36 +58,81 @@ export function createSurname(): DanmakuGameMode {
 
   function draw(g: Ctx, t: number, dt: number, s: EngineState): void {
     void t; void dt; void s
-    g.fillStyle = '#0f1216'
+    const bg = g.createLinearGradient(0, 0, 0, H)
+    bg.addColorStop(0, '#111822')
+    bg.addColorStop(0.5, '#0d1117')
+    bg.addColorStop(1, '#090b0f')
+    g.fillStyle = bg
     g.fillRect(0, 0, W, H)
     const total = teamTotal()
-    const rowH = 46
-    const y0 = 150
+    const ranked = [...teams].sort((a, b) => b.score - a.score)
+    const rankOf = new Map(ranked.map((team, index) => [team.id, index + 1]))
+    const rowH = 58
+    const y0 = 174
     const lead = teamLeader()
 
+    // 远景城墙：把“抢榜”落到一个具体地点，而不是只画八条进度条。
+    g.fillStyle = 'rgba(255,255,255,.035)'
+    g.fillRect(0, 74, W, 78)
+    g.fillStyle = 'rgba(255,255,255,.06)'
+    g.fillRect(24, 118, W - 48, 34)
+    for (let i = 0; i < 9; i++) g.fillRect(32 + i * 30, 106, 19, 20)
+    g.beginPath()
+    g.moveTo(W / 2 - 46, 152)
+    g.lineTo(W / 2 - 46, 112)
+    g.quadraticCurveTo(W / 2, 82, W / 2 + 46, 112)
+    g.lineTo(W / 2 + 46, 152)
+    g.closePath()
+    g.fillStyle = 'rgba(255,197,107,.12)'
+    g.fill()
+
     g.textAlign = 'center'
-    g.fillStyle = '#6f7888'
-    g.font = `10px ${FONT}`
-    g.fillText('百家姓 · 抢城楼', W / 2, 132)
+    g.fillStyle = 'rgba(255,214,147,.82)'
+    g.font = `700 11px ${FONT}`
+    g.fillText('百家姓 · 八族抢城', W / 2, 104)
+    g.fillStyle = 'rgba(220,232,239,.46)'
+    g.font = `9px ${FONT}`
+    g.fillText(`当前总票 ${total}`, W / 2, 120)
 
     teams.forEach((team, i) => {
       const y = y0 + i * rowH
       const pct = Math.min(1, (team.score / total) * 2.4)
-      g.fillStyle = 'rgba(255,255,255,.035)'
-      g.fillRect(30, y, W - 60, 22)
+      const rank = rankOf.get(team.id) || i + 1
+      const isLead = team === lead
+      const isTop3 = rank <= 3
+      if (isLead) {
+        const halo = g.createLinearGradient(28, y - 4, W - 28, y - 4)
+        halo.addColorStop(0, 'rgba(255,255,255,0)')
+        halo.addColorStop(0.5, 'rgba(255,206,119,.08)')
+        halo.addColorStop(1, 'rgba(255,255,255,0)')
+        g.fillStyle = halo
+        g.fillRect(24, y - 6, W - 48, 38)
+      }
+      g.fillStyle = 'rgba(255,255,255,.045)'
+      g.fillRect(38, y, W - 76, 22)
       g.fillStyle = team.color
-      g.globalAlpha = 0.72
-      g.fillRect(30, y, (W - 60) * pct, 22)
+      g.globalAlpha = isLead ? 0.92 : isTop3 ? 0.68 : 0.42
+      g.fillRect(38, y, (W - 76) * pct, 22)
       g.globalAlpha = 1
+
+      g.textAlign = 'left'
+      g.fillStyle = isLead ? '#fff3d7' : 'rgba(255,255,255,.66)'
+      g.font = `700 9px ${FONT}`
+      g.fillText(`#${rank}`, 18, y + 15)
       g.fillStyle = '#fff'
       g.font = `700 13px ${FONT}`
-      g.textAlign = 'left'
-      g.fillText(team.name, 36, y + 16)
+      g.fillText(team.name, 46, y + 16)
       g.textAlign = 'right'
-      g.font = `600 10px ${FONT}`
-      g.fillStyle = 'rgba(255,255,255,.72)'
-      g.fillText(String(team.score), W - 36, y + 16)
-      if (team === lead) flag(g, 30 + (W - 60) * pct, y + 26, team.color)
+      g.font = `700 11px ${FONT}`
+      g.fillStyle = isLead ? '#ffe2a7' : 'rgba(255,255,255,.66)'
+      g.fillText(`${team.score} 票`, W - 42, y + 16)
+      if (isLead || isTop3) flag(g, 38 + (W - 76) * pct, y + 27, team.color)
+      if (isLead) {
+        g.textAlign = 'center'
+        g.fillStyle = '#ffd479'
+        g.font = `800 9px ${FONT}`
+        g.fillText('守城', 28, y - 6)
+      }
     })
 
     for (const p of pops) {

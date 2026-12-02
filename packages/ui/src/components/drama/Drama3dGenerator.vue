@@ -462,7 +462,7 @@ onBeforeUnmount(clearTimer);
   display: grid;
   place-items: center;
   padding: 24px;
-  background: rgb(5 9 14 / 66%);
+  background: var(--viz-scrim);
   backdrop-filter: blur(8px);
 }
 
@@ -472,11 +472,11 @@ onBeforeUnmount(clearTimer);
   max-height: min(820px, calc(100vh - 48px));
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--el-border-color) 74%, #57738d);
+  border: 1px solid var(--viz-line-accent);
   border-radius: 8px;
   outline: none;
   background: var(--el-bg-color-overlay);
-  box-shadow: 0 28px 100px rgb(0 0 0 / 36%);
+  box-shadow: var(--viz-shadow-soft);
 }
 
 .d3g-head {
@@ -739,7 +739,7 @@ onBeforeUnmount(clearTimer);
   flex: 1;
   border-color: var(--el-color-primary);
   background: var(--el-color-primary);
-  color: #fff;
+  color: var(--viz-on-solid);
   font-weight: 600;
 }
 
@@ -766,9 +766,7 @@ onBeforeUnmount(clearTimer);
   display: flex;
   flex-direction: column;
   gap: 12px;
-  background:
-    radial-gradient(circle at 66% 12%, rgb(69 104 142 / 18%), transparent 34%),
-    var(--el-fill-color-lighter);
+  background: var(--viz-radial), var(--viz-bg-raised);
 }
 
 .d3g-preview {
@@ -777,9 +775,9 @@ onBeforeUnmount(clearTimer);
   min-height: 238px;
   place-items: center;
   overflow: hidden;
-  border: 1px solid #334252;
+  border: 1px solid var(--viz-line-strong);
   border-radius: 6px;
-  background: #0b121c;
+  background: var(--viz-bg-base);
 }
 
 .d3g-preview > img {
@@ -795,13 +793,13 @@ onBeforeUnmount(clearTimer);
   justify-items: center;
   gap: 8px;
   padding: 24px;
-  color: #7e96ab;
+  color: var(--viz-text-tertiary);
   text-align: center;
 }
 
 .d3g-empty strong,
 .d3g-success strong {
-  color: #dce9f4;
+  color: var(--viz-text);
   font-size: 12px;
 }
 
@@ -813,7 +811,7 @@ onBeforeUnmount(clearTimer);
 }
 
 .d3g-success {
-  color: #69d393;
+  color: var(--viz-success);
 }
 
 .d3g-job {

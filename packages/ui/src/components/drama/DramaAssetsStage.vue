@@ -1,5 +1,5 @@
 <template>
-  <section class="das">
+  <section class="das" :style="{ '--das-roster-w': rosterR.width.value + 'px', '--das-scenes-w': scenesR.width.value + 'px' }">
     <aside class="das-roster" aria-label="角色资产">
       <div class="das-head">
         <span>角色资产</span>
@@ -22,6 +22,15 @@
       </button>
     </aside>
 
+    <div
+      class="das-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="拖动调整角色列表宽度"
+      :class="{ dragging: rosterR.dragging.value }"
+      @mousedown="rosterR.startDrag($event, 'left')"
+    ></div>
+
     <main v-if="selectedCharacter" class="das-detail">
       <div class="das-titlebar">
         <div>
@@ -31,14 +40,21 @@
         <button type="button" class="das-secondary" @click="emit('add-variant', selectedCharacter.id)">新增造型</button>
       </div>
 
-      <section
-        class="das-model-card"
-        :class="{ 'is-preview-open': rigPreviewOpen }"
-        aria-label="角色建模依据"
-      >
-        <div class="das-model-preview">
+      <section class="das-model-card" aria-label="角色建模依据">
+        <!-- ★ 2026-12-02 重做：缩略图固定 16:10 横幅，模型绑定后常驻实时渲染。
+             此前是「156×396 的竖条 + 点按撑开成 740px 双栏」，窄条浪费空间、
+             撑开又撑破容器压住场景栏（用户实拍两次）。现在缩略图只负责「看一眼」，
+             真正的 3D 编辑走「进入 3D 预演」→ 该角色所在镜头的演播台。 -->
+        <button
+          type="button"
+          class="das-model-thumb"
+          :class="{ 'is-empty': !hasRigModel }"
+          :disabled="!hasRigModel"
+          :title="hasRigModel ? '进入 3D 预演（角色所在镜头）' : '先绑定 VRM / GLB 模型'"
+          @click="openCharacterScene"
+        >
           <DramaCharacterRig
-            v-if="rigPreviewOpen && (modelAsset.kind === 'vrm' || modelAsset.kind === 'mesh') && modelAsset.assetId"
+            v-if="hasRigModel"
             :asset-id="modelAsset.assetId"
             :source="modelAsset.source || 'builtin'"
             :format="modelAsset.format || 'vrm'"
@@ -47,12 +63,13 @@
             :appearance="rigAppearance"
             :active="true"
           />
-          <div v-else class="das-model-placeholder">
-            <ScanFace :size="34" />
-            <span>{{ modelAsset.kind === 'vrm' || modelAsset.kind === 'mesh' ? '3D 模型已绑定' : '尚未绑定 3D 模型' }}</span>
-          </div>
+          <span v-else class="das-model-thumb-empty">
+            <ScanFace :size="26" />
+            尚未绑定 3D 模型
+          </span>
           <span class="das-model-badge" :class="`is-${modelAsset.status}`">{{ modelStatusLabel }}</span>
-        </div>
+          <span v-if="hasRigModel" class="das-model-thumb-hint">进入 3D 预演</span>
+        </button>
         <div class="das-model-copy">
           <div class="das-model-head">
             <div>
@@ -69,14 +86,15 @@
                 导入真实模型
               </button>
               <button
-                v-if="(modelAsset.kind === 'vrm' || modelAsset.kind === 'mesh') && modelAsset.assetId"
+                v-if="hasRigModel"
                 type="button"
                 class="das-secondary"
-                :aria-pressed="rigPreviewOpen"
-                @click="rigPreviewOpen = !rigPreviewOpen"
+                :disabled="!characterShot"
+                :title="characterShot ? `在 3D 演播台打开（${characterShot.title}）` : '该角色还没有镜头，先在剧本页拆分分镜'"
+                @click="openCharacterScene"
               >
                 <Box :size="13" />
-                {{ rigPreviewOpen ? '收起 3D 预演' : '进入 3D 预演' }}
+                进入 3D 预演
               </button>
             </div>
           </div>
@@ -189,6 +207,15 @@
         </div>
       </div>
     </main>
+
+    <div
+      class="das-resizer is-scenes"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="拖动调整场景列表宽度"
+      :class="{ dragging: scenesR.dragging.value }"
+      @mousedown="scenesR.startDrag($event, 'right')"
+    ></div>
 
     <aside class="das-scenes" aria-label="场景资产">
       <div class="das-head">
@@ -311,12 +338,19 @@ import {
   type DramaSceneModelAsset,
 } from '@yan-zhi/shared';
 import { PET_VRM_MODELS } from '../pet/pet-assets';
+import { useResizable } from '../../composables/useResizable';
 import { importDrama3dFile } from './drama3dAssets';
 import Drama3dGenerator from './Drama3dGenerator.vue';
 
 const DramaCharacterRig = defineAsyncComponent(() => import('./DramaCharacterRig.vue'));
 
 const props = defineProps<{ project: DramaProject }>();
+
+// ★ 三栏可拖拽（与剪辑台 / 工作流台同一套 useResizable）。
+//   此前导演台的三栏是写死像素，用户无法调整 —— 而左右两栏装的是"角色列表"和
+//   "场景列表"，中栏装的是当前角色详情，三者的合理比例因人而异。
+const rosterR = useResizable('drama_assets_roster', 220, 168, 360);
+const scenesR = useResizable('drama_assets_scenes', 300, 240, 460);
 
 const emit = defineEmits<{
   (event: 'select-character', characterId: string): void;
@@ -342,10 +376,34 @@ function openSceneStudioFor(sceneId: string): void {
   if (shot) emit('open-scene-studio', shot.id);
 }
 
+/** 当前角色已绑定可渲染的 3D 模型 */
+const hasRigModel = computed(() => {
+  const m = modelAsset.value;
+  return (m.kind === 'vrm' || m.kind === 'mesh') && !!m.assetId;
+});
+
+/**
+ * 该角色出现的第一个镜头（3D 演播台以**镜头**为单位）。
+ * 角色本身没有独立的 3D 空间：站位、机位、灯光都是镜头的属性。
+ */
+const characterShot = computed(() => {
+  const characterId = props.project.selectedCharacterId;
+  if (!characterId) return null;
+  for (const episode of props.project.episodes) {
+    for (const shot of episode.shots) {
+      if (shot.characterIds.includes(characterId)) return shot;
+    }
+  }
+  return null;
+});
+
+function openCharacterScene(): void {
+  if (characterShot.value) emit('open-scene-studio', characterShot.value.id);
+}
+
 const selectedCharacter = computed(() => findDramaCharacter(props.project, props.project.selectedCharacterId));
 const selectedVariant = computed(() => selectedCharacter.value ? selectedCharacterVariant(selectedCharacter.value) : undefined);
 const availableVrms = PET_VRM_MODELS;
-const rigPreviewOpen = ref(false);
 const characterModelInput = ref<HTMLInputElement | null>(null);
 const sceneModelInput = ref<HTMLInputElement | null>(null);
 const pendingSceneId = ref('');
@@ -382,7 +440,6 @@ const modelStatusLabel = computed(() => {
 const selectedScene = computed(() => props.project.scenes.find((scene) => scene.id === selectedSceneId.value));
 
 watch(selectedCharacter, () => {
-  rigPreviewOpen.value = false;
   modelImportError.value = '';
 });
 
@@ -422,7 +479,6 @@ function selectModelAsset(event: Event): void {
       fileName: undefined,
       size: undefined,
     });
-    rigPreviewOpen.value = false;
     return;
   }
   const vrm = availableVrms.find((item) => item.id === assetId);
@@ -475,7 +531,6 @@ async function importCharacterModel(event: Event): Promise<void> {
       fileName: asset.name,
       size: asset.size,
     });
-    rigPreviewOpen.value = true;
   } catch (cause) {
     modelImportError.value = cause instanceof Error ? cause.message : '角色模型导入失败';
   }
@@ -575,7 +630,6 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
       fileName: asset.name,
       size: asset.size,
     });
-    rigPreviewOpen.value = true;
   } else {
     emit('patch-scene', {
       sceneId: target.id,
@@ -602,11 +656,49 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
 <style scoped>
 .das {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) 300px;
+  /* 五列：左栏 · 分隔条 · 中栏 · 分隔条 · 右栏。宽度走 useResizable 的变量。 */
+  grid-template-columns:
+    var(--das-roster-w, 220px) 6px minmax(0, 1fr) 6px var(--das-scenes-w, 300px);
   flex: 1;
   min-height: 0;
   border-top: 1px solid var(--el-border-color-lighter);
   background: var(--el-bg-color);
+}
+
+/* ===== 栏间拖拽条（与开发模式 / 工作流台 / 剪辑台同一观感）=====
+   :before 是 hover 前就可见的细线，:hover/:dragging 时加粗并染主色。 */
+.das-resizer {
+  position: relative;
+  flex: 0 0 6px;
+  width: 6px;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.das-resizer::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--color-border);
+  content: '';
+  transform: translateX(-50%);
+  transition: background-color var(--motion-fast) var(--ease-standard),
+              width var(--motion-fast) var(--ease-standard);
+}
+
+.das-resizer:hover,
+.das-resizer.dragging {
+  background: var(--color-primary-soft);
+}
+
+.das-resizer:hover::after,
+.das-resizer.dragging::after {
+  width: 3px;
+  background: var(--color-primary);
 }
 
 .das-roster,
@@ -661,7 +753,7 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   width: 32px;
   height: 32px;
   border-radius: 4px;
-  color: #FFF;
+  color: var(--viz-on-solid);
   font-size: 13px;
   font-weight: 700;
 }
@@ -770,10 +862,14 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   border-color: var(--el-color-primary);
 }
 
+/* ★ 2026-12-02 重做：单栏竖排（缩略图在上、建模依据在下）。
+   之前是 156px + 1fr 的双栏，点开预演后切成 minmax(360)+minmax(380)=740px，
+   而卡片实际只有 462px → 子项撑破容器、压住右侧场景栏。
+   现在彻底移除「展开态」，缩略图固定 16:10，表单在下方自然换行。 */
 .das-model-card {
-  display: grid;
-  grid-template-columns: 156px minmax(0, 1fr);
-  gap: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   margin-bottom: 16px;
   padding: 12px;
   border: 1px solid color-mix(in srgb, var(--el-color-primary) 24%, var(--el-border-color-lighter));
@@ -781,24 +877,54 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   background: color-mix(in srgb, var(--el-color-primary) 4%, var(--el-bg-color));
 }
 
-.das-model-card.is-preview-open {
-  grid-template-columns: minmax(360px, 0.92fr) minmax(380px, 1.08fr);
-  min-height: 390px;
-  align-items: stretch;
-}
-
-.das-model-preview {
+/* 缩略图：16:10 横幅，绑定模型后常驻实时渲染（点击进入 3D 演播台） */
+.das-model-thumb {
   position: relative;
-  height: 100%;
-  min-height: 218px;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  padding: 0;
   overflow: hidden;
-  border: 1px solid #334155;
-  border-radius: 5px;
-  background: #0F172A;
+  border: 1px solid var(--viz-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--viz-bg-canvas);
+  cursor: pointer;
 }
 
-.das-model-card.is-preview-open .das-model-preview {
-  min-height: 390px;
+.das-model-thumb:not(.is-empty):hover {
+  border-color: var(--viz-accent);
+}
+
+.das-model-thumb.is-empty {
+  cursor: default;
+}
+
+.das-model-thumb-empty {
+  display: flex;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: var(--viz-text-tertiary);
+  font-size: 12px;
+}
+
+.das-model-thumb-hint {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--viz-plate);
+  color: var(--viz-text);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.das-model-thumb:hover .das-model-thumb-hint {
+  opacity: 1;
 }
 
 .das-model-placeholder {
@@ -812,7 +938,7 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   gap: 8px;
   padding: 18px;
   box-sizing: border-box;
-  color: #94A3B8;
+  color: var(--viz-text-tertiary);
   font-size: 10px;
   line-height: 1.45;
   text-align: center;
@@ -824,21 +950,21 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   left: 8px;
   z-index: 2;
   padding: 2px 6px;
-  border: 1px solid rgb(148 163 184 / 35%);
+  border: 1px solid var(--viz-guide);
   border-radius: 3px;
-  background: rgb(15 23 42 / 88%);
-  color: #CBD5E1;
+  background: var(--viz-bg-raised);
+  color: var(--viz-text-secondary);
   font-size: 9px;
 }
 
 .das-model-badge.is-proxy {
-  border-color: rgb(251 191 36 / 45%);
-  color: #FDE68A;
+  border-color: var(--viz-warning);
+  color: var(--viz-warning);
 }
 
 .das-model-badge.is-ready {
-  border-color: rgb(74 222 128 / 45%);
-  color: #BBF7D0;
+  border-color: var(--viz-success);
+  color: var(--viz-success);
 }
 
 .das-model-copy {
@@ -848,11 +974,21 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   gap: 9px;
 }
 
+/* ★ 标题行改为可换行：右侧按钮组在窄列里最多 312px，而检查器列常只有 ~260px。
+   原先 `flex-shrink:0` + 不换行 → 左侧文案被压成 0 宽，「建模依据」竖排成一列字
+   （2026-12-02 实拍）。允许 wrap 后窄列会自动把按钮组折到第二行，文案保持横排。 */
 .das-model-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 12px;
+}
+
+/* 左侧文案列必须能收缩，否则 flex 的 min-width:auto 仍会把它撑到内容最窄宽 */
+.das-model-head > div:first-child {
+  min-width: 0;
+  flex: 1 1 180px;
 }
 
 .das-model-head strong,
@@ -878,9 +1014,13 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   gap: 4px;
 }
 
+/* 按钮组作为一个整体：容器够宽时与标题同行靠右；容器窄时整组折到第二行并撑满。
+   仍保留 flex-wrap 让 3 个按钮在更窄时自行换行，避免溢出容器。 */
 .das-model-actions {
   display: flex;
-  flex-shrink: 0;
+  flex-wrap: wrap;
+  flex: 0 1 auto;
+  min-width: 0;
   gap: 6px;
 }
 
@@ -901,9 +1041,12 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   line-height: 1.5;
 }
 
+/* ★ 建模依据完整度 chip：原先固定 4 列，窄列（266px）下每列只剩 ~65px，
+   「基础外观锚点」6 个字被折成两行且挤成竖排（2026-12-02 实拍）。
+   改成按可用宽度自适应：够宽 4 列，不够就折成 2 列 / 1 列。 */
 .das-model-checks {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
   gap: 5px;
 }
 
@@ -919,6 +1062,7 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   color: var(--el-color-warning);
   font-size: 9px;
   line-height: 1.3;
+  white-space: nowrap;
 }
 
 .das-model-checks span.ready {
@@ -1176,10 +1320,10 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid rgb(118 153 184 / 28%);
+  border: 1px solid var(--viz-line-accent);
   border-radius: 8px;
-  background: #080e16;
-  box-shadow: 0 24px 80px rgb(0 0 0 / 42%);
+  background: var(--viz-bg-canvas);
+  box-shadow: var(--viz-shadow-soft);
 }
 
 .das-rig-dialog-head {
@@ -1189,8 +1333,8 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   justify-content: space-between;
   gap: 16px;
   padding: 8px 14px;
-  border-bottom: 1px solid rgb(130 163 190 / 18%);
-  background: rgb(12 20 30 / 96%);
+  border-bottom: 1px solid var(--viz-line);
+  background: var(--viz-bg-base);
 }
 
 .das-rig-dialog-head span,
@@ -1199,13 +1343,13 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
 }
 
 .das-rig-dialog-head span {
-  color: #7fa4c2;
+  color: var(--viz-accent);
   font-size: 9px;
 }
 
 .das-rig-dialog-head strong {
   margin-top: 2px;
-  color: #e1edf7;
+  color: var(--viz-text);
   font-size: 13px;
 }
 
@@ -1215,18 +1359,18 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
   height: 32px;
   place-items: center;
   padding: 0;
-  border: 1px solid rgb(130 163 190 / 24%);
+  border: 1px solid var(--viz-line-strong);
   border-radius: 4px;
   background: transparent;
-  color: #9bb4c8;
+  color: var(--viz-text-secondary);
   cursor: pointer;
 }
 
 .das-rig-dialog-head button:hover,
 .das-rig-dialog-head button:focus-visible {
   outline: none;
-  border-color: #4f7da3;
-  color: #e7f4ff;
+  border-color: var(--viz-line-accent);
+  color: var(--viz-text-strong);
 }
 
 .das-rig-dialog-stage {
@@ -1235,8 +1379,13 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
 }
 
 @media (max-width: 1050px) {
+  /* 窄屏：场景栏折到第二行，两条竖向分隔条都失效 —— 隐藏，避免出现无意义的拖拽把手。 */
   .das {
-    grid-template-columns: 200px minmax(0, 1fr);
+    grid-template-columns: var(--das-roster-w, 200px) 6px minmax(0, 1fr);
+  }
+
+  .das-resizer.is-scenes {
+    display: none;
   }
 
   .das-scenes {
@@ -1246,15 +1395,16 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
     border-left: 0;
   }
 
-  .das-model-card.is-preview-open {
-    grid-template-columns: 1fr;
-  }
 }
 
 @media (max-width: 760px) {
   .das {
     display: block;
     overflow: auto;
+  }
+
+  .das-resizer {
+    display: none;
   }
 
   .das-roster,
@@ -1283,14 +1433,6 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
     overflow: visible;
   }
 
-  .das-model-card {
-    grid-template-columns: 118px minmax(0, 1fr);
-  }
-
-  .das-model-card.is-preview-open {
-    grid-template-columns: 1fr;
-  }
-
   .das-model-preview,
   .das-model-placeholder {
     min-height: 190px;
@@ -1310,14 +1452,6 @@ async function applyGenerated3d(asset: { id: string; name: string; format: 'glb'
 }
 
 @media (max-width: 520px) {
-  .das-model-card {
-    grid-template-columns: 1fr;
-  }
-
-  .das-model-card.is-preview-open .das-model-preview {
-    min-height: 330px;
-  }
-
   .das-model-preview,
   .das-model-placeholder {
     min-height: 180px;

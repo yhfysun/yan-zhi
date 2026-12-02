@@ -1731,7 +1731,7 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   padding: 20px;
-  background: rgb(4 8 13 / 76%);
+  background: color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent);
   backdrop-filter: blur(10px);
 }
 
@@ -1742,12 +1742,12 @@ onBeforeUnmount(() => {
   min-width: 0;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid rgb(102 138 168 / 38%);
+  border: 1px solid var(--viz-line-focus);
   border-radius: 8px;
   outline: none;
-  background: #0B1119;
-  box-shadow: 0 30px 110px rgb(0 0 0 / 52%);
-  color: #DCE8F3;
+  background: var(--viz-bg-base);
+  box-shadow: 0 30px 110px var(--viz-shadow);
+  color: var(--viz-text);
 }
 
 .dss3d-head {
@@ -1757,12 +1757,12 @@ onBeforeUnmount(() => {
   gap: 18px;
   min-height: 68px;
   padding: 10px 14px;
-  border-bottom: 1px solid rgb(113 145 172 / 22%);
-  background: linear-gradient(90deg, rgb(15 26 38) 0%, rgb(10 17 26) 100%);
+  border-bottom: 1px solid var(--viz-line-strong);
+  background: linear-gradient(90deg, var(--viz-plate) 0%, color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent) 100%);
 }
 
 .dss3d-head > div:first-child > span {
-  color: #6EA9D6;
+  color: var(--viz-accent);
   font-size: 8px;
   font-weight: 700;
   letter-spacing: 0.12em;
@@ -1776,7 +1776,7 @@ onBeforeUnmount(() => {
 
 .dss3d-head p {
   margin: 3px 0 0;
-  color: #8098AB;
+  color: var(--viz-accent);
   font-size: 9px;
 }
 
@@ -1794,17 +1794,17 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   padding: 0 8px;
-  border: 1px solid rgb(124 153 177 / 18%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
-  background: rgb(4 10 16 / 46%);
-  color: #788FA2;
+  background: color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent);
+  color: var(--viz-accent);
   font-size: 8px;
   white-space: nowrap;
 }
 
 .dss3d-head-status span.ready {
-  border-color: rgb(73 177 126 / 30%);
-  color: #8FD7B1;
+  border-color: var(--viz-success);
+  color: var(--viz-success);
 }
 
 .dss3d-close,
@@ -1813,10 +1813,10 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid rgb(127 158 184 / 24%);
+  border: 1px solid var(--viz-line-strong);
   border-radius: 4px;
-  background: rgb(8 15 23 / 68%);
-  color: #95AABC;
+  background: color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent);
+  color: var(--viz-accent);
   cursor: pointer;
 }
 
@@ -1829,9 +1829,9 @@ onBeforeUnmount(() => {
 .dss3d-view-tools button:hover,
 .dss3d-view-tools button:focus-visible,
 .dss3d-icon-actions button:hover {
-  border-color: #4D7FA8;
+  border-color: var(--viz-line-accent);
   outline: none;
-  color: #E7F4FF;
+  color: var(--viz-text-strong);
 }
 
 .dss3d-body {
@@ -1845,18 +1845,18 @@ onBeforeUnmount(() => {
 .dss3d-inspector {
   min-height: 0;
   overflow: auto;
-  background: #0D151F;
+  background: var(--viz-bg-panel);
 }
 
 .dss3d-library {
   padding: 12px;
-  border-right: 1px solid rgb(112 143 170 / 18%);
+  border-right: 1px solid var(--viz-line);
 }
 
 .dss3d-library section + section {
   margin-top: 16px;
   padding-top: 14px;
-  border-top: 1px solid rgb(112 143 170 / 14%);
+  border-top: 1px solid var(--viz-line);
 }
 
 .dss3d-section-title,
@@ -1870,7 +1870,7 @@ onBeforeUnmount(() => {
 .dss3d-section-title {
   justify-content: flex-start;
   margin-bottom: 8px;
-  color: #7EA6C4;
+  color: var(--viz-accent);
 }
 
 .dss3d-section-title strong,
@@ -1879,14 +1879,14 @@ onBeforeUnmount(() => {
 }
 
 .dss3d-section-title strong {
-  color: #D4E2EE;
+  color: var(--viz-text);
   font-size: 10px;
 }
 
 .dss3d-section-title span,
 .dss3d-inspector-head span {
   margin-top: 2px;
-  color: #708799;
+  color: var(--viz-accent);
   font-size: 8px;
   line-height: 1.4;
 }
@@ -1907,18 +1907,17 @@ onBeforeUnmount(() => {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 2px 8px;
   padding: 7px 8px;
-  border: 1px solid rgb(121 151 177 / 16%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
-  background:
-    linear-gradient(105deg, rgb(47 70 83 / 24%), rgb(15 24 33 / 42%));
-  color: #AFC0CE;
+  background: linear-gradient(105deg, var(--viz-accent-soft), var(--viz-glass-fill));
+  color: var(--viz-text-secondary);
   text-align: left;
   cursor: pointer;
 }
 
 .dss3d-template-grid button:hover,
 .dss3d-template-grid button:focus-visible {
-  border-color: #4A7699;
+  border-color: var(--viz-line-accent);
   outline: none;
 }
 
@@ -1934,7 +1933,7 @@ onBeforeUnmount(() => {
 
 .dss3d-template-grid span {
   grid-column: 1;
-  color: #71899B;
+  color: var(--viz-accent);
   font-size: 7px;
   line-height: 1.35;
 }
@@ -1943,7 +1942,7 @@ onBeforeUnmount(() => {
   grid-row: 1 / 3;
   grid-column: 2;
   align-self: center;
-  color: #70AFD3;
+  color: var(--viz-accent);
   font-size: 8px;
 }
 
@@ -1960,25 +1959,25 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 4px;
   padding: 0 5px;
-  border: 1px solid rgb(121 151 177 / 20%);
+  border: 1px solid var(--viz-line-strong);
   border-radius: 4px;
-  background: rgb(19 31 42 / 66%);
-  color: #A9BECF;
+  background: var(--viz-plate);
+  color: var(--viz-text-secondary);
   font-size: 8px;
   cursor: pointer;
 }
 
 .dss3d-import-actions button:last-child {
   grid-column: 1 / -1;
-  border-color: rgb(83 145 188 / 34%);
-  color: #8AC4E7;
+  border-color: var(--viz-line-focus);
+  color: var(--viz-accent-strong);
 }
 
 .dss3d-import-actions button:hover,
 .dss3d-import-actions button:focus-visible {
-  border-color: #4C7D9F;
+  border-color: var(--viz-line-accent);
   outline: none;
-  color: #E5F4FF;
+  color: var(--viz-text-strong);
 }
 
 .dss3d-import-actions button:disabled {
@@ -2003,17 +2002,17 @@ onBeforeUnmount(() => {
   gap: 5px;
   min-height: 28px;
   padding: 0 6px;
-  border: 1px solid rgb(121 151 177 / 13%);
+  border: 1px solid var(--viz-line);
   border-radius: 3px;
   background: transparent;
-  color: #91A6B6;
+  color: var(--viz-accent);
   text-align: left;
   cursor: pointer;
 }
 
 .dss3d-my-list button:hover {
-  border-color: #456E8C;
-  color: #D9EBF7;
+  border-color: var(--viz-line-accent);
+  color: var(--viz-text-strong);
 }
 
 .dss3d-my-list span {
@@ -2024,7 +2023,7 @@ onBeforeUnmount(() => {
 }
 
 .dss3d-my-list small {
-  color: #60798B;
+  color: var(--viz-accent);
   font-size: 7px;
 }
 
@@ -2039,15 +2038,15 @@ onBeforeUnmount(() => {
   min-width: 0;
   padding: 2px;
   overflow: hidden;
-  border: 1px solid rgb(121 151 177 / 14%);
+  border: 1px solid var(--viz-line);
   border-radius: 3px;
-  background: rgb(10 18 26 / 56%);
+  background: color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent);
   cursor: pointer;
 }
 
 .dss3d-texture-list button.active {
-  border-color: #4C91BB;
-  box-shadow: 0 0 0 1px rgb(76 145 187 / 18%);
+  border-color: var(--viz-accent);
+  box-shadow: 0 0 0 1px var(--viz-shadow-glow);
 }
 
 .dss3d-texture-list img {
@@ -2061,7 +2060,7 @@ onBeforeUnmount(() => {
   display: block;
   overflow: hidden;
   padding: 3px 1px 1px;
-  color: #788FA0;
+  color: var(--viz-accent);
   font-size: 6px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2069,7 +2068,7 @@ onBeforeUnmount(() => {
 
 .dss3d-assets-empty {
   margin: 5px 0 0;
-  color: #637B8D;
+  color: var(--viz-accent);
   font-size: 7px;
   line-height: 1.45;
 }
@@ -2088,18 +2087,18 @@ onBeforeUnmount(() => {
 .dss3d-category-tabs button {
   min-height: 24px;
   padding: 0 6px;
-  border: 1px solid rgb(121 151 177 / 14%);
+  border: 1px solid var(--viz-line);
   border-radius: 3px;
   background: transparent;
-  color: #748A9B;
+  color: var(--viz-accent);
   font-size: 7px;
   cursor: pointer;
 }
 
 .dss3d-category-tabs button.active {
-  border-color: rgb(79 144 186 / 44%);
-  background: rgb(40 84 118 / 20%);
-  color: #BCE0F6;
+  border-color: var(--viz-line-focus);
+  background: var(--viz-accent-soft);
+  color: var(--viz-accent-strong);
 }
 
 .dss3d-prop-grid button {
@@ -2110,10 +2109,10 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 4px;
   padding: 6px;
-  border: 1px solid rgb(121 151 177 / 16%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
-  background: rgb(18 29 41 / 64%);
-  color: #9BB0C1;
+  background: var(--viz-plate);
+  color: var(--viz-accent);
   font-size: 8px;
   text-align: left;
   cursor: pointer;
@@ -2121,9 +2120,9 @@ onBeforeUnmount(() => {
 
 .dss3d-prop-grid button:hover,
 .dss3d-prop-grid button:focus-visible {
-  border-color: #4A7699;
+  border-color: var(--viz-line-accent);
   outline: none;
-  color: #E8F4FF;
+  color: var(--viz-text-strong);
 }
 
 .dss3d-list {
@@ -2139,18 +2138,18 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 8px;
   padding: 6px 7px;
-  border: 1px solid rgb(121 151 177 / 14%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
   background: transparent;
-  color: #8197A9;
+  color: var(--viz-accent);
   text-align: left;
   cursor: pointer;
 }
 
 .dss3d-list button.active {
-  border-color: rgb(76 143 195 / 44%);
-  background: rgb(40 84 118 / 22%);
-  color: #BBDFF8;
+  border-color: var(--viz-line-focus);
+  background: var(--viz-accent-soft);
+  color: var(--viz-accent-strong);
 }
 
 .dss3d-list strong,
@@ -2159,13 +2158,13 @@ onBeforeUnmount(() => {
 }
 
 .dss3d-list strong {
-  color: #C7D8E6;
+  color: var(--viz-text);
   font-size: 9px;
 }
 
 .dss3d-list small {
   margin-top: 2px;
-  color: #71889A;
+  color: var(--viz-accent);
   font-size: 7px;
   line-height: 1.35;
 }
@@ -2179,17 +2178,17 @@ onBeforeUnmount(() => {
 .dss3d-env-grid button {
   min-height: 52px;
   padding: 7px;
-  border: 1px solid rgb(121 151 177 / 14%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
-  background: linear-gradient(160deg, rgb(44 64 78 / 42%), rgb(14 23 32 / 48%));
-  color: #B2C5D3;
+  background: linear-gradient(160deg, var(--viz-glass-fill), var(--viz-glass-fill));
+  color: var(--viz-text-secondary);
   text-align: left;
   cursor: pointer;
 }
 
 .dss3d-env-grid button.active {
-  border-color: rgb(91 165 214 / 54%);
-  box-shadow: inset 0 0 0 1px rgb(91 165 214 / 14%);
+  border-color: var(--viz-line-focus);
+  box-shadow: inset 0 0 0 1px var(--viz-shadow-glow);
 }
 
 .dss3d-style-grid {
@@ -2201,17 +2200,17 @@ onBeforeUnmount(() => {
 .dss3d-style-grid button {
   min-height: 54px;
   padding: 7px;
-  border: 1px solid rgb(121 151 177 / 14%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
-  background: linear-gradient(150deg, rgb(35 51 63 / 52%), rgb(12 20 28 / 48%));
-  color: #AFC1CF;
+  background: linear-gradient(150deg, var(--viz-glass-fill), color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent));
+  color: var(--viz-text-secondary);
   text-align: left;
   cursor: pointer;
 }
 
 .dss3d-style-grid button.active {
-  border-color: rgb(92 157 201 / 52%);
-  background: linear-gradient(150deg, rgb(47 86 111 / 46%), rgb(14 26 36 / 62%));
+  border-color: var(--viz-line-focus);
+  background: linear-gradient(150deg, var(--viz-glass-fill), var(--viz-plate));
 }
 
 .dss3d-style-grid strong,
@@ -2225,7 +2224,7 @@ onBeforeUnmount(() => {
 
 .dss3d-style-grid span {
   margin-top: 3px;
-  color: #728B9D;
+  color: var(--viz-accent);
   font-size: 7px;
   line-height: 1.35;
 }
@@ -2239,17 +2238,17 @@ onBeforeUnmount(() => {
 .dss3d-effect-list button {
   min-height: 42px;
   padding: 6px 7px;
-  border: 1px solid rgb(121 151 177 / 14%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
-  background: rgb(16 26 36 / 54%);
-  color: #9EB3C3;
+  background: var(--viz-glass-fill);
+  color: var(--viz-accent);
   text-align: left;
   cursor: pointer;
 }
 
 .dss3d-effect-list button.active {
-  border-color: rgb(77 157 207 / 46%);
-  color: #D7EBF8;
+  border-color: var(--viz-line-focus);
+  color: var(--viz-text-strong);
 }
 
 .dss3d-effect-list strong,
@@ -2263,7 +2262,7 @@ onBeforeUnmount(() => {
 
 .dss3d-effect-list small {
   margin-top: 2px;
-  color: #6D8495;
+  color: var(--viz-accent);
   font-size: 6px;
   line-height: 1.35;
 }
@@ -2280,7 +2279,7 @@ onBeforeUnmount(() => {
 
 .dss3d-env-grid small {
   margin-top: 3px;
-  color: #7890A2;
+  color: var(--viz-accent);
   font-size: 7px;
   line-height: 1.35;
 }
@@ -2290,7 +2289,7 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 4px;
   margin-top: 7px;
-  color: #6FA9CD;
+  color: var(--viz-accent);
   font-size: 8px;
   text-decoration: none;
 }
@@ -2300,7 +2299,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  background: #070C12;
+  background: var(--viz-bg-canvas);
 }
 
 .dss3d-canvas-wrap {
@@ -2324,7 +2323,7 @@ onBeforeUnmount(() => {
 .dss3d-frame-mask {
   position: absolute;
   inset: 20px;
-  border: 1px solid rgb(238 246 255 / 13%);
+  border: 1px solid var(--viz-line);
   pointer-events: none;
 }
 
@@ -2333,7 +2332,7 @@ onBeforeUnmount(() => {
   position: absolute;
   width: 20px;
   height: 20px;
-  border-color: rgb(210 234 251 / 55%);
+  border-color: var(--viz-line-focus);
   content: '';
 }
 
@@ -2343,8 +2342,8 @@ onBeforeUnmount(() => {
   left: 50%;
   z-index: 2;
   transform: translate(-50%, -50%);
-  border: 1px solid rgb(230 244 255 / 38%);
-  box-shadow: 0 0 0 100vmax rgb(2 6 10 / 48%);
+  border: 1px solid var(--viz-line-accent);
+  box-shadow: 0 0 0 100vmax var(--viz-shadow);
   pointer-events: none;
 }
 
@@ -2367,7 +2366,7 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 5px;
   right: 6px;
-  color: rgb(229 242 252 / 62%);
+  color: var(--viz-text-secondary);
   font-size: 7px;
   letter-spacing: 0.06em;
 }
@@ -2393,7 +2392,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  color: #AEC3D3;
+  color: var(--viz-text-secondary);
   font-size: 8px;
   font-weight: 700;
   letter-spacing: 0.1em;
@@ -2404,14 +2403,14 @@ onBeforeUnmount(() => {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #5EDD98;
-  box-shadow: 0 0 8px #5EDD98;
+  background: var(--viz-success);
+  box-shadow: 0 0 8px var(--viz-success);
 }
 
 .dss3d-live span {
   padding-left: 6px;
-  border-left: 1px solid rgb(182 208 228 / 22%);
-  color: #7894AA;
+  border-left: 1px solid var(--viz-line-strong);
+  color: var(--viz-accent);
 }
 
 .dss3d-state {
@@ -2421,8 +2420,8 @@ onBeforeUnmount(() => {
   align-content: center;
   justify-items: center;
   gap: 8px;
-  background: rgb(5 10 16 / 72%);
-  color: #D3E2EE;
+  background: color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent);
+  color: var(--viz-text);
   text-align: center;
 }
 
@@ -2432,20 +2431,20 @@ onBeforeUnmount(() => {
 
 .dss3d-state small {
   max-width: 290px;
-  color: #7A91A3;
+  color: var(--viz-accent);
   font-size: 8px;
   line-height: 1.5;
 }
 
 .dss3d-state.is-error {
-  color: #F2B6B6;
+  color: var(--viz-danger);
 }
 
 .dss3d-spinner {
   width: 24px;
   height: 24px;
-  border: 2px solid rgb(118 170 211 / 20%);
-  border-top-color: #6EB7E8;
+  border: 2px solid var(--viz-line-strong);
+  border-top-color: var(--viz-line-focus);
   border-radius: 50%;
   animation: dss3d-spin 0.8s linear infinite;
 }
@@ -2462,10 +2461,10 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 5px;
   padding: 5px 7px;
-  border: 1px solid rgb(229 105 105 / 44%);
+  border: 1px solid var(--viz-danger);
   border-radius: 4px;
-  background: rgb(44 10 12 / 72%);
-  color: #FFC3C3;
+  background: var(--viz-plate);
+  color: var(--viz-danger);
   font-size: 8px;
 }
 
@@ -2476,9 +2475,9 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 4px;
   padding: 4px;
-  border: 1px solid rgb(130 163 190 / 18%);
+  border: 1px solid var(--viz-line);
   border-radius: 5px;
-  background: rgb(6 12 19 / 78%);
+  background: color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent);
   backdrop-filter: blur(8px);
 }
 
@@ -2501,15 +2500,15 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   gap: 14px;
   padding: 8px 14px;
-  border-top: 1px solid rgb(112 143 170 / 16%);
-  background: #0B121B;
+  border-top: 1px solid var(--viz-line);
+  background: var(--viz-bg-base);
 }
 
 .dss3d-timeline {
   flex-shrink: 0;
   padding: 7px 10px 8px;
-  border-top: 1px solid rgb(112 143 170 / 20%);
-  background: #091018;
+  border-top: 1px solid var(--viz-line-strong);
+  background: var(--viz-bg-canvas);
 }
 
 .dss3d-timeline-head {
@@ -2528,22 +2527,22 @@ onBeforeUnmount(() => {
   justify-content: center;
   gap: 4px;
   padding: 0 8px;
-  border: 1px solid rgb(121 158 190 / 24%);
+  border: 1px solid var(--viz-line-strong);
   border-radius: 4px;
-  background: rgb(18 31 42 / 72%);
-  color: #B5CADA;
+  background: var(--viz-plate);
+  color: var(--viz-text-secondary);
   font-size: 8px;
   cursor: pointer;
 }
 
 .dss3d-play {
   min-width: 58px;
-  color: #7CC5EB;
+  color: var(--viz-accent-strong);
 }
 
 .dss3d-keyframe-add {
-  border-color: rgb(76 151 199 / 42%);
-  color: #BDE4F8;
+  border-color: var(--viz-line-focus);
+  color: var(--viz-accent-strong);
 }
 
 .dss3d-keyframe-delete {
@@ -2563,7 +2562,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 4px;
-  color: #72899A;
+  color: var(--viz-accent);
   font-size: 7px;
 }
 
@@ -2572,17 +2571,17 @@ onBeforeUnmount(() => {
   width: 48px;
   height: 25px;
   padding: 0 4px;
-  border: 1px solid rgb(121 151 177 / 18%);
+  border: 1px solid var(--viz-line);
   border-radius: 3px;
-  background: rgb(9 16 24 / 70%);
-  color: #BBD1E0;
+  background: color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent);
+  color: var(--viz-text-secondary);
   font: inherit;
   font-size: 8px;
 }
 
 .dss3d-time-field small,
 .dss3d-duration-field small {
-  color: #5F7789;
+  color: var(--viz-accent);
   font-size: 7px;
 }
 
@@ -2590,13 +2589,13 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 3px;
-  color: #7D93A4;
+  color: var(--viz-accent);
   font-size: 7px;
   cursor: pointer;
 }
 
 .dss3d-loop-field input {
-  accent-color: #4E9FCC;
+  accent-color: var(--viz-accent);
 }
 
 .dss3d-timeline-spacer {
@@ -2612,7 +2611,7 @@ onBeforeUnmount(() => {
   height: 17px;
   margin-right: 4px;
   margin-left: 74px;
-  border-bottom: 1px solid rgb(112 143 170 / 16%);
+  border-bottom: 1px solid var(--viz-line);
 }
 
 .dss3d-ruler input {
@@ -2630,7 +2629,7 @@ onBeforeUnmount(() => {
   top: 0;
   bottom: -48px;
   width: 1px;
-  background: #E5B75C;
+  background: var(--viz-warning);
   pointer-events: none;
 }
 
@@ -2641,7 +2640,7 @@ onBeforeUnmount(() => {
   width: 7px;
   height: 7px;
   transform: rotate(45deg);
-  background: #E5B75C;
+  background: var(--viz-warning);
   content: '';
 }
 
@@ -2660,7 +2659,7 @@ onBeforeUnmount(() => {
 .dss3d-track-label {
   overflow: hidden;
   padding-right: 6px;
-  color: #8198AA;
+  color: var(--viz-accent);
   font-size: 7px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2677,7 +2676,7 @@ onBeforeUnmount(() => {
   right: 0;
   left: 0;
   height: 1px;
-  background: rgb(113 145 170 / 18%);
+  background: var(--viz-accent-softer);
 }
 
 .dss3d-keyframe {
@@ -2686,28 +2685,28 @@ onBeforeUnmount(() => {
   width: 8px;
   height: 8px;
   padding: 0;
-  border: 1px solid #74B7DC;
-  background: #173D54;
+  border: 1px solid var(--viz-line-focus);
+  background: var(--viz-bg-control);
   transform: translate(-50%, -50%) rotate(45deg);
   cursor: pointer;
 }
 
 .dss3d-keyframe.action {
-  border-color: #E0B15C;
-  background: #5A421B;
+  border-color: var(--viz-warning);
+  background: var(--viz-warning-soft);
 }
 
 .dss3d-keyframe.active {
-  border-color: #FFFFFF;
-  box-shadow: 0 0 0 2px rgb(117 190 230 / 28%);
+  border-color: var(--viz-on-solid);
+  box-shadow: 0 0 0 2px var(--viz-shadow-glow);
 }
 
 .dss3d-track-empty {
   min-height: 34px;
   margin-left: 70px;
   padding-top: 8px;
-  border-top: 1px dashed rgb(112 143 170 / 15%);
-  color: #60798B;
+  border-top: 1px dashed var(--viz-line);
+  color: var(--viz-accent);
   font-size: 7px;
 }
 
@@ -2717,24 +2716,24 @@ onBeforeUnmount(() => {
 }
 
 .dss3d-stage-foot strong {
-  color: #BFD2E1;
+  color: var(--viz-text);
   font-size: 9px;
 }
 
 .dss3d-physics-chip {
   flex-shrink: 0;
   padding: 3px 6px;
-  border: 1px solid rgb(73 154 117 / 28%);
+  border: 1px solid var(--viz-success);
   border-radius: 3px;
-  background: rgb(29 82 61 / 18%);
-  color: #7FC7A3 !important;
+  background: var(--viz-success);
+  color: var(--viz-success) !important;
   font-size: 7px !important;
   white-space: nowrap;
 }
 
 .dss3d-stage-foot span {
   margin-top: 2px;
-  color: #70889B;
+  color: var(--viz-accent);
   font-size: 8px;
 }
 
@@ -2744,7 +2743,7 @@ onBeforeUnmount(() => {
   max-width: 45%;
   align-items: center;
   gap: 5px;
-  color: #E4B878;
+  color: var(--viz-warning);
 }
 
 .dss3d-warning span {
@@ -2758,19 +2757,19 @@ onBeforeUnmount(() => {
   flex-direction: column;
   gap: 0;
   padding: 12px;
-  border-left: 1px solid rgb(112 143 170 / 18%);
+  border-left: 1px solid var(--viz-line);
 }
 
 .dss3d-inspector > section + section {
   margin-top: 13px;
   padding-top: 13px;
-  border-top: 1px solid rgb(112 143 170 / 14%);
+  border-top: 1px solid var(--viz-line);
 }
 
 .dss3d-inspector-head strong {
   display: block;
   margin-top: 2px;
-  color: #D6E5F1;
+  color: var(--viz-text);
   font-size: 11px;
 }
 
@@ -2785,8 +2784,8 @@ onBeforeUnmount(() => {
 }
 
 .dss3d-icon-actions button.danger:hover {
-  border-color: #A84C50;
-  color: #F3A7AA;
+  border-color: var(--viz-danger);
+  color: var(--viz-danger);
 }
 
 .dss3d-nudge-grid {
@@ -2798,7 +2797,7 @@ onBeforeUnmount(() => {
 
 .dss3d-actor-tip {
   margin: 8px 0;
-  color: #7E96A7;
+  color: var(--viz-accent);
   font-size: 8px;
   line-height: 1.45;
 }
@@ -2813,36 +2812,36 @@ onBeforeUnmount(() => {
 .dss3d-actor-actions button {
   min-height: 29px;
   padding: 0 3px;
-  border: 1px solid rgb(121 151 177 / 16%);
+  border: 1px solid var(--viz-line);
   border-radius: 3px;
-  background: rgb(18 29 40 / 56%);
-  color: #8FA6B7;
+  background: var(--viz-glass-fill);
+  color: var(--viz-accent);
   font-size: 7px;
   cursor: pointer;
 }
 
 .dss3d-actor-actions button.active {
-  border-color: #4D91B9;
-  background: rgb(42 93 122 / 28%);
-  color: #D4ECFA;
+  border-color: var(--viz-accent);
+  background: var(--viz-accent-soft);
+  color: var(--viz-accent-strong);
 }
 
 .dss3d-nudge-grid button,
 .dss3d-text-button {
   min-height: 28px;
   padding: 0 5px;
-  border: 1px solid rgb(121 151 177 / 18%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
-  background: rgb(18 29 41 / 54%);
-  color: #91A6B7;
+  background: var(--viz-glass-fill);
+  color: var(--viz-accent);
   font-size: 8px;
   cursor: pointer;
 }
 
 .dss3d-nudge-grid button:hover,
 .dss3d-text-button:hover {
-  border-color: #4D7898;
-  color: #DCEAF5;
+  border-color: var(--viz-line-accent);
+  color: var(--viz-text-strong);
 }
 
 .dss3d-slider {
@@ -2854,18 +2853,18 @@ onBeforeUnmount(() => {
 .dss3d-slider span {
   display: flex;
   justify-content: space-between;
-  color: #8299AA;
+  color: var(--viz-accent);
   font-size: 8px;
 }
 
 .dss3d-slider b {
-  color: #BFD7E9;
+  color: var(--viz-text);
   font-variant-numeric: tabular-nums;
 }
 
 .dss3d-slider input {
   width: 100%;
-  accent-color: #4B9DCE;
+  accent-color: var(--viz-accent);
 }
 
 .dss3d-text-button {
@@ -2875,7 +2874,7 @@ onBeforeUnmount(() => {
 
 .dss3d-shot-card p {
   margin: 9px 0;
-  color: #A4B7C6;
+  color: var(--viz-text-secondary);
   font-size: 9px;
   line-height: 1.55;
 }
@@ -2891,17 +2890,17 @@ onBeforeUnmount(() => {
   grid-template-columns: 42px minmax(0, 1fr);
   gap: 7px;
   padding: 5px 0;
-  border-top: 1px solid rgb(121 151 177 / 12%);
+  border-top: 1px solid var(--viz-line);
 }
 
 .dss3d-shot-card dt {
-  color: #70889A;
+  color: var(--viz-accent);
   font-size: 8px;
 }
 
 .dss3d-shot-card dd {
   margin: 0;
-  color: #B7CBD9;
+  color: var(--viz-text-secondary);
   font-size: 8px;
   text-align: right;
 }
@@ -2909,8 +2908,8 @@ onBeforeUnmount(() => {
 .dss3d-tag {
   padding: 3px 6px;
   border-radius: 3px;
-  background: rgb(48 102 138 / 24%);
-  color: #87C4E9 !important;
+  background: var(--viz-accent-soft);
+  color: var(--viz-accent-strong) !important;
   white-space: nowrap;
 }
 
@@ -2924,9 +2923,9 @@ onBeforeUnmount(() => {
 .dss3d-renders article {
   min-width: 0;
   overflow: hidden;
-  border: 1px solid rgb(121 151 177 / 16%);
+  border: 1px solid var(--viz-line);
   border-radius: 4px;
-  background: rgb(13 21 30 / 68%);
+  background: var(--viz-plate);
 }
 
 .dss3d-renders img,
@@ -2940,9 +2939,8 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   gap: 3px;
-  background:
-    linear-gradient(135deg, rgb(47 80 100 / 42%), rgb(11 18 25 / 82%));
-  color: #84BCD8;
+  background: linear-gradient(135deg, var(--viz-glass-fill), color-mix(in srgb, var(--viz-bg-canvas) 86%, transparent));
+  color: var(--viz-accent);
   font-size: 8px;
 }
 
@@ -2959,13 +2957,13 @@ onBeforeUnmount(() => {
 }
 
 .dss3d-renders strong {
-  color: #BBD0DF;
+  color: var(--viz-text-secondary);
   font-size: 8px;
 }
 
 .dss3d-renders small {
   margin-top: 2px;
-  color: #647D90;
+  color: var(--viz-accent);
   font-size: 7px;
 }
 
@@ -2976,9 +2974,9 @@ onBeforeUnmount(() => {
   gap: 8px;
   margin-top: 8px;
   padding: 9px;
-  border: 1px dashed rgb(121 151 177 / 17%);
+  border: 1px dashed var(--viz-line);
   border-radius: 4px;
-  color: #70889B;
+  color: var(--viz-accent);
   font-size: 8px;
   line-height: 1.45;
 }
@@ -3002,25 +3000,25 @@ onBeforeUnmount(() => {
 
 .dss3d-secondary {
   margin-bottom: 5px;
-  border: 1px solid rgb(121 151 177 / 24%);
-  background: rgb(17 28 39 / 64%);
-  color: #A8BECF;
+  border: 1px solid var(--viz-line-strong);
+  background: var(--viz-plate);
+  color: var(--viz-text-secondary);
 }
 
 .dss3d-primary {
-  border: 1px solid #4A9CCB;
-  background: #367EA8;
-  color: #F3FAFF;
+  border: 1px solid var(--viz-accent);
+  background: var(--viz-accent);
+  color: var(--viz-text-strong);
   font-weight: 600;
 }
 
 .dss3d-primary:hover {
-  background: #438DB9;
+  background: var(--viz-accent-strong);
 }
 
 .dss3d-secondary:hover {
-  border-color: #4C7B9E;
-  color: #E0EEF8;
+  border-color: var(--viz-line-accent);
+  color: var(--viz-text-strong);
 }
 
 .dss3d-primary:disabled,
@@ -3031,7 +3029,7 @@ onBeforeUnmount(() => {
 
 .dss3d-error {
   margin: 7px 0 0;
-  color: #F0A3A6;
+  color: var(--viz-danger);
   font-size: 8px;
   line-height: 1.45;
 }
@@ -3082,7 +3080,7 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr 1fr;
     gap: 12px;
     border-right: 0;
-    border-bottom: 1px solid rgb(112 143 170 / 18%);
+    border-bottom: 1px solid var(--viz-line);
   }
 
   .dss3d-library section + section {
@@ -3101,7 +3099,7 @@ onBeforeUnmount(() => {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 12px;
-    border-top: 1px solid rgb(112 143 170 / 18%);
+    border-top: 1px solid var(--viz-line);
     border-left: 0;
   }
 
@@ -3134,7 +3132,7 @@ onBeforeUnmount(() => {
   .dss3d-inspector > section + section {
     margin-top: 13px;
     padding-top: 13px;
-    border-top: 1px solid rgb(112 143 170 / 14%);
+    border-top: 1px solid var(--viz-line);
   }
 
   .dss3d-stage {
@@ -3172,29 +3170,29 @@ onBeforeUnmount(() => {
   gap: 4px;
   margin: 8px 0;
   padding: 2px;
-  background: #101820;
-  border: 1px solid #243039;
+  background: var(--viz-bg-raised);
+  border: 1px solid var(--viz-line-strong);
   border-radius: 9px;
 }
 .dss3d-lib-tabs button {
   flex: 1;
   border: none;
   background: transparent;
-  color: #8fa6b8;
+  color: var(--viz-accent);
   font-size: 11.5px;
   padding: 5px 0;
   border-radius: 7px;
   cursor: pointer;
 }
 .dss3d-lib-tabs button.active {
-  background: #22405c;
-  color: #d8ecff;
+  background: var(--viz-accent-soft);
+  color: var(--viz-text-strong);
 }
 .dss3d-network {
-  border: 1px solid #1e2a35;
+  border: 1px solid var(--viz-line);
   border-radius: 10px;
   padding: 8px;
-  background: rgba(255, 255, 255, 0.012);
+  background: var(--viz-glass-fill);
 }
 .dss3d-lib-del {
   margin-left: auto;
@@ -3204,18 +3202,18 @@ onBeforeUnmount(() => {
   width: 20px;
   height: 20px;
   border-radius: 6px;
-  color: #7e93a4;
+  color: var(--viz-accent);
 }
 .dss3d-lib-del:hover {
-  background: rgba(255, 110, 90, 0.12);
-  color: #ff9d8f;
+  background: var(--viz-danger);
+  color: var(--viz-danger);
 }
 
 /* 场景 / 角色 模型绑定行 */
 .dss3d-model-row {
   margin-top: 10px;
   padding-top: 10px;
-  border-top: 1px solid #1e2a35;
+  border-top: 1px solid var(--viz-line);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3231,12 +3229,12 @@ onBeforeUnmount(() => {
   font-size: 11px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: #223140;
-  color: #a9c6da;
+  background: var(--viz-bg-control);
+  color: var(--viz-text-secondary);
 }
 .dss3d-model-state.ready {
-  background: #1d4a34;
-  color: #8fe0b5;
+  background: var(--viz-success-soft);
+  color: var(--viz-success);
 }
 .dss3d-model-actions {
   display: inline-flex;
@@ -3246,21 +3244,21 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  border: 1px solid #2c3a47;
+  border: 1px solid var(--viz-line-strong);
   background: transparent;
-  color: #c9d8e4;
+  color: var(--viz-text);
   font-size: 11px;
   padding: 4px 8px;
   border-radius: 8px;
   cursor: pointer;
 }
 .dss3d-mini-action:hover {
-  border-color: #2e6da4;
-  background: rgba(46, 109, 164, 0.12);
+  border-color: var(--viz-accent);
+  background: var(--viz-accent-softer);
 }
 .dss3d-model-row small {
   font-size: 10.5px;
   line-height: 1.6;
-  color: #6d8296;
+  color: var(--viz-accent);
 }
 </style>

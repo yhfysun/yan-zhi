@@ -39,7 +39,7 @@ describe('8b.4–8b.9 · 选择器', () => {
     expect(PICKER).toContain('手动指定专家');
     expect(PICKER).toMatch(/const manualOpen = ref\(false\)/);
     expect(PICKER).toMatch(/v-if="manualOpen \|\| query"/);
-    expect(PICKER).toContain('MODE_DEFAULT_AGENT');
+    expect(PICKER).toContain('fallbackAgentForMode(activeMode.value)');
   });
 
   it('搜索匹配 name + description，命中自动展开', () => {
@@ -61,7 +61,7 @@ describe('8b.4–8b.9 · 选择器', () => {
 
   it('ChatInputArea 已换用 AgentPicker', () => {
     expect(INPUT).toContain("import AgentPicker from './AgentPicker.vue'");
-    expect(INPUT).toContain('<AgentPicker />');
+    expect(INPUT).toMatch(/<AgentPicker\s+@select="onAgentSwitch"\s*\/>/);
     expect(INPUT).not.toMatch(/<el-dropdown[^>]*agent-switch-popper/);
   });
 });

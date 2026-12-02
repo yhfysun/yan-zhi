@@ -633,7 +633,7 @@ function formatTime(ts: number): string {
   border: 1px solid var(--el-color-primary);
   border-radius: 4px;
   background: var(--el-color-primary);
-  color: #FFF;
+  color: var(--viz-on-solid);
   font-size: 10px;
   cursor: pointer;
 }

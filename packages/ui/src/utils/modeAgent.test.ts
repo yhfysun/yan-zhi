@@ -1,0 +1,44 @@
+import { describe, expect, it } from 'vitest';
+import { fallbackAgentForMode, resolveModeAgentId } from './modeAgent';
+
+describe('modeAgent', () => {
+  it('固定角色工作台忽略串台的历史智能体', () => {
+    expect(resolveModeAgentId({
+      mode: 'game-studio',
+      savedAgent: 'a_default_assistant',
+      availableAgentIds: ['a_default_assistant', 'a_builtin_game_designer'],
+    })).toBe('a_builtin_game_designer');
+
+    expect(resolveModeAgentId({
+      mode: 'dev',
+      savedAgent: 'a_builtin_clip_agent',
+      availableAgentIds: ['a_builtin_clip_agent', 'a_builtin_code_agent'],
+    })).toBe('a_builtin_code_agent');
+  });
+
+  it('普通对话模式可以恢复用户上次选择', () => {
+    expect(resolveModeAgentIdsafe('office', 'custom_agent')).toBe('custom_agent');
+  });
+
+  it('学习模式保留学科级动态助手，不被通用兜底覆盖', () => {
+    expect(resolveModeAgentId({
+      mode: 'learning',
+      savedAgent: 'a_builtin_learning_coach',
+      availableAgentIds: ['a_builtin_learning_coach', 'a_builtin_learning_subject_coach'],
+    })).toBe('a_builtin_learning_coach');
+  });
+
+  it('插件运行时 fallback 优先，且包含游戏制作人和导演映射', () => {
+    expect(fallbackAgentForMode('game-studio')).toBe('a_builtin_game_designer');
+    expect(fallbackAgentForMode('director')).toBe('a_builtin_clip_agent');
+    expect(fallbackAgentForMode('report', 'runtime_agent')).toBe('runtime_agent');
+  });
+});
+
+function resolveModeAgentIdsafe(mode: 'office', savedAgent: string): string {
+  return resolveModeAgentId({
+    mode,
+    savedAgent,
+    availableAgentIds: [savedAgent],
+  });
+}
