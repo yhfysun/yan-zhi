@@ -118,6 +118,24 @@
       "notes": "P4 已包化：routes/clip.ts + services/clip-* + sfx-library + mcp/{ffmpeg,whisper}-runtime、subtitle-style 随插件包；接口在 /api/plugin/clip-mode/*",
       "frontendBundle": true
     },
+    "director-mode": {
+      "kind": "mode",
+      "modeKey": "director",
+      "label": "AI 导演",
+      "desc": "剧本 · 分镜 · 3D 演播 · 逐镜生产",
+      "icon": "Film",
+      "route": "/director",
+      "desktopOnly": true,
+      "backendEntry": "apps/server/src/plugins/director-mode.ts",
+      "manifestExport": "directorModeManifest",
+      "frontendViews": [
+        "views/DramaWorkbench.vue",
+        "components/drama/**"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "2026-12-02 独立模式化：此前只是 ClipWorkbench 的浮层；P1a 声明式插件 + 独立工作台，P1b 再迁 drama 路由与种子"
+    },
     "ops-shell": {
       "kind": "mode",
       "modeKey": "ops",
@@ -303,6 +321,7 @@
       "learning-mode",
       "game-studio",
       "clip-mode",
+      "director-mode",
       "ops-shell",
       "cicd-pipeline",
       "java-suite",

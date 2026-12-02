@@ -1161,44 +1161,17 @@ describe('ClipWorkbench · 按描述找音效', () => {
   });
 });
 
-describe('ClipWorkbench · 短剧制片入口', () => {
-  it('项目首页提供 AI 导演入口并挂载独立制片台', () => {
-    expect(SRC).toContain('aria-label="打开 AI 导演作品库"');
-    expect(SRC).toContain('AI 导演');
-    expect(SRC).toContain('DramaProductionStudio');
-    expect(SRC).toContain("const dramaStudioOpen = ref(false)");
+describe('ClipWorkbench · AI 导演已独立（2026-12-02）', () => {
+  it('剪辑台不再内嵌制片台浮层（导演拆为 /director 独立模式）', () => {
+    expect(SRC).not.toContain('DramaProductionStudio');
+    expect(SRC).not.toContain('dramaStudioOpen');
+    expect(SRC).not.toContain('aria-label="打开 AI 导演作品库"');
+    expect(SRC).not.toContain('<Teleport to="body">');
   });
 
-  it('制片台通过 Teleport 渲染到 body，避免被剪辑页和移动 TabBar 的层叠上下文盖住', () => {
-    expect(SRC).toContain('<Teleport to="body">');
-    expect(SRC).toMatch(/<DramaProductionStudio[\s\S]*?v-if="dramaStudioOpen"/);
-  });
-
-  it('真实生产会创建 AI 短剧导演任务并按档位路由对话模型', () => {
-    expect(CODE).toContain('startDramaProduction');
-    expect(CODE).toContain("'a_builtin_storyboard_agent'");
-    expect(CODE).toContain('pickDramaChatModel');
-    expect(CODE).toContain('list_models');
-    expect(CODE).toContain('2×2 关键帧拼图');
-    expect(CODE).toContain("router.push({ name: 'chat-detail'");
-  });
-
-  it('真实生产先登记持久制片任务，并支持单镜重试', () => {
-    expect(CODE).toContain('/background-jobs/drama-production');
-    expect(CODE).toContain('jobId: queued.data.job.jobId');
-    expect(CODE).toContain('retryShotId');
-    expect(CODE).toContain('逐镜重试任务');
-    expect(CODE).toContain('dramaShotId');
-  });
-
-  it('网页模型通道会优先复用已选择的豆包连接器并直接提交生产包', () => {
-    expect(CODE).toContain('resolveDramaWebConnector');
-    expect(CODE).toContain('yz:webConnectorSelection');
-    expect(CODE).toContain("agentId: isWeb ? 'a_builtin_web_connector_agent'");
-    expect(CODE).toContain('chat.setWebConnectorSelection(webConnector)');
-    expect(CODE).toContain('buildDramaWebPrompt');
-    expect(CODE).toContain('buildDramaWebImagePrompt');
-    expect(CODE).toContain("platform.protocol === 'web-session'");
-    expect(CODE).toContain('请使用当前网页模型完成以下短剧生产包');
+  it('保留导演产物引用式导入入口（产物仍可进剪辑素材库）', () => {
+    expect(SRC).toContain('DramaOutputPickerDialog');
+    expect(SRC).toContain('导演产物');
+    expect(CODE).toContain('confirmDramaImport');
   });
 });

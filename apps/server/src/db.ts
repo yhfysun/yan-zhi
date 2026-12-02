@@ -1059,6 +1059,14 @@ try { db.exec('ALTER TABLE conversation ADD COLUMN source_meta_json TEXT'); } ca
 //   那边是单列 idx_conversation_source（照抄这条会静默建不出索引，见 core/schema.ts 的注释）。
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_source ON conversation(user_id, source)'); } catch {}
 
+// ★ 2026-12-02 AI 导演独立模式：此前短剧制片会话都创建在 clip 模式下（演播台是剪辑浮层），
+//   拆成 /director 后必须把存量会话改判过去，否则前端按 activeMode 过滤时这些会话从所有
+//   模式的列表里消失（与 douyin 下线同类问题）。判据用来源元数据，普通剪辑会话不动。
+//   可重复执行（幂等）；必须放在 source_meta_json 补列之后。
+try {
+  db.exec("UPDATE conversation SET mode = 'director' WHERE mode = 'clip' AND (source_meta_json LIKE '%drama-production%' OR source = 'drama-studio')");
+} catch {}
+
 // 迁移 message 表（添加 system_prompt_snapshot 列 + 子智能体归属列）
 try { db.exec('ALTER TABLE message ADD COLUMN system_prompt_snapshot TEXT'); } catch {}
 

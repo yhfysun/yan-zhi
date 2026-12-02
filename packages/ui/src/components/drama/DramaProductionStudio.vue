@@ -1,6 +1,9 @@
 <template>
-  <div ref="rootRef" class="drama-studio" tabindex="-1" role="dialog" aria-modal="true" aria-label="短剧制片台" @keydown.esc="closeStudio">
-    <header class="drs-top">
+  <div ref="rootRef" class="drama-studio" :class="{ 'is-embedded': embedded }" tabindex="-1" :role="embedded ? 'region' : 'dialog'" :aria-modal="embedded ? undefined : 'true'" aria-label="短剧制片台" @keydown.esc="closeStudio">
+    <!-- ★ 头部只在浮层形态（剪辑页）渲染。独立模式（/director）下这条头是冗余的：
+         「返回剪辑台」不属于本模式，标题由应用顶栏的模式下拉表达，
+         关闭按钮在独立页里也没有意义。2026-12-02 用户实拍指出该头部应删除。 -->
+    <header v-if="!embedded" class="drs-top">
       <button type="button" class="drs-back" :title="studioOpen ? '返回作品库' : '返回剪辑台'" @click="studioOpen ? backToLibrary() : closeStudio()">
         <ArrowLeft :size="15" />
         {{ studioOpen ? '作品库' : '剪辑台' }}
@@ -287,7 +290,15 @@ interface DramaProductionJobView {
   updatedAt?: number;
   terminalAt?: number | null;
 }
-const props = defineProps<{ webConnectors?: DramaWebConnectorOption[] }>();
+const props = defineProps<{
+  webConnectors?: DramaWebConnectorOption[];
+  /**
+   * 内嵌模式（AI 导演独立模式 /director 使用）：本组件不再自己铺全屏浮层
+   * （原先 `position: fixed; top: titlebar-h` 是为剪辑页浮层设计的），
+   * 而是作为普通流式块填满父容器 —— 否则会和宿主视图的顶栏、侧栏重叠。
+   */
+  embedded?: boolean;
+}>();
 const emit = defineEmits<{
   (event: 'close'): void;
   (event: 'start-production', payload: {
@@ -374,9 +385,17 @@ watch(webConnectors, () => {
     || webConnectors.value[0];
   if (!connector) return;
   selectedWebConnectorId.value = connector.id;
-  selectedWebModelRowId.value = connector.models.some((model) => model.id === saved.modelRowId)
+  // ★ connector.models 可能为空（独立导演模式里连接器存在但未启用任何模型）——
+  //   此前直接取 connector.models[0].id，空数组时抛 TypeError 导致整个制片台组件挂载失败
+  //   （表现为 /director 页面全白）。空模型时保持空选择，生成器会走「无可用网页模型」提示。
+  const models = connector.models || [];
+  if (!models.length) {
+    selectedWebModelRowId.value = '';
+    return;
+  }
+  selectedWebModelRowId.value = models.some((model) => model.id === saved.modelRowId)
     ? String(saved.modelRowId)
-    : connector.models[0].id;
+    : models[0].id;
 }, { immediate: true, deep: true });
 
 onMounted(() => {
@@ -1071,6 +1090,21 @@ function timeAgo(ts: number): string {
   color: var(--el-text-color-primary);
   padding-bottom: env(safe-area-inset-bottom);
   isolation: isolate;
+}
+
+/* ★ 内嵌模式（/director 独立视图）：去掉自带的 fixed 全屏定位，改为填满父容器。
+   剪辑页浮层形态（默认）保持不变 —— 那条链路仍是 fixed + titlebar 偏移。 */
+.drama-studio.is-embedded {
+  position: relative;
+  inset: auto;
+  top: auto;
+  right: auto;
+  bottom: auto;
+  left: auto;
+  z-index: auto;
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
 }
 
 :global(body.yz-drama-studio-open .clip-page) {

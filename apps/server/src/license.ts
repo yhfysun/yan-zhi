@@ -37,8 +37,9 @@ export const EDITION_MODES: Record<Edition, readonly string[]> = {
   //   剪辑要接成片与素材（重产出），店铺运营涉及真实店铺账号与（后续的）写操作，
   //   两者与 ops / sec 同属"动生产、要在场"的一档，故 basic 只留 office / wf / dev。
   // ★ 2026-11-12 learning 改为 learning-mode 插件，归 Pro；basic 不再包含学习模式。
+  // ★ 2026-12-02 director（AI 导演）成为独立模式，归 Pro；此前它只是 clip 内的浮层。
   basic: ['office', 'wf', 'dev', 'rpa'],
-  pro: ['office', 'wf', 'dev', 'rpa', 'clip', 'ops', 'sec', 'shop', 'learning', 'game-studio'],
+  pro: ['office', 'wf', 'dev', 'rpa', 'clip', 'director', 'ops', 'sec', 'shop', 'learning', 'game-studio'],
 };
 
 export const EDITIONS: readonly Edition[] = ['lite', 'basic', 'pro'];

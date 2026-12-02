@@ -27,7 +27,7 @@ import mobileProfile from '../../../../build/mobile.catalog.json';
 const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.modes;
 
 /** 构建期内置模式（type 只用于提示与兜底，运行时允许插件带来新 key） */
-export type BaseMode = 'office' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'shop' | 'learning' | 'game-studio';
+export type BaseMode = 'office' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'shop' | 'learning' | 'game-studio';
 /** 模式 key：内置之外，插件可贡献新模式（contributes.mode.key），故不是封闭联合 */
 export type AppMode = BaseMode | (string & {});
 /** 主导方：ai = 对话居中；human = 工作区居中（编辑器/终端/控制台），对话靠边 */
@@ -192,6 +192,10 @@ const LEAD_DEFAULTS: Partial<Record<BaseMode, LeadMode | null>> = {
   wf: 'human', // 默认运行模式（人工填参执行），调试优先
   rpa: 'human', // 默认脚本库/时间线居中，Builder 对话在右
   clip: 'human', // 默认时间轴居中（人工剪），要 AI 主导时切到 ai
+  // ★ 2026-12-02 AI 导演独立模式：默认人工主导（作品库/分镜/演播台居中），
+  //   切到 ai 时导演会话居中，由 agent 推进剧本与派单。与同类产品（即梦短剧工作室的
+  //   「右侧常驻 Agent + 主动画布」）同构，见 tasks/3d-previz/design-director-dual-mode-2026-12-02.md
+  director: 'human',
   'game-studio': 'human', // 默认项目中心与完整 Studio 居中，游戏制作人对话在侧栏
   shop: 'human', // 默认店铺列表/工作台居中（人工主导），要 AI 主导时切到 ai
   learning: 'human', // 默认进入学习台，要 AI 陪学/辅导时切到 ai
@@ -320,6 +324,7 @@ export function chatPlacementOf(m: AppMode, lead: LeadMode): ChatPlacement {
   if (m === 'wf') return lead === 'ai' ? 'center' : 'right'; // 运行模式：运行台居中 + 对话在右
   if (m === 'rpa') return lead === 'ai' ? 'center' : 'right';
   if (m === 'clip') return lead === 'ai' ? 'center' : 'right'; // 剪辑模式：时间轴居中 + 对话在右
+  if (m === 'director') return lead === 'ai' ? 'center' : 'right'; // AI 导演：作品库居中 + 导演对话在右
   if (m === 'game-studio') return lead === 'ai' ? 'center' : 'right';
   const meta = pluginModeMeta(m);
   if (meta?.chatPlacement) return meta.chatPlacement === 'side' ? 'right' : 'center';

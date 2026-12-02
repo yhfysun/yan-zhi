@@ -1194,6 +1194,12 @@ try {
       const { clipModeManifest, clipModeModule } = await import('./plugins/clip-mode.js');
       await mgr.registerBuiltin(clipModeManifest, clipModeModule);
     });
+    // AI 导演模式：独立工作台 /director（2026-12-02）。此前只是 ClipWorkbench 的浮层，
+    // 现与 clip/dev/wf 平级；P1a 为声明式插件（接口与种子仍在 clip-mode，P1b 再迁）。
+    await registerPkgOrSource('director-mode', async () => {
+      const { directorModeManifest, directorModeModule } = await import('./plugins/director-mode.js');
+      await mgr.registerBuiltin(directorModeManifest, directorModeModule);
+    });
     // 开发 / 工作流模式（P4）：纯视图插件，贡献模式元数据与 /code、/workflow 路由。
     // 引擎与工具留基座，停用只让入口消失（会话/工程数据不动）。
     await registerPkgOrSource('dev-mode', async () => {

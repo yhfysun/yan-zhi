@@ -169,9 +169,9 @@ describe('模式定义完整性（路由与插件依赖）', () => {
     (globalThis as Record<string, unknown>).localStorage = new LocalStorageStub() as unknown as Storage;
   });
 
-  it('模式定义与 openspec 表格一致（含 wf / rpa / clip / shop / game-studio；douyin 已于 2026-10-16 下线）', async () => {
+  it('模式定义与 openspec 表格一致（含 wf / rpa / clip / director / shop / game-studio；douyin 已于 2026-10-16 下线）', async () => {
     const m = await freshModule(new LocalStorageStub());
-    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'shop', 'learning', 'game-studio']);
+    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'shop', 'learning', 'game-studio']);
     expect(m.modeRoute('office')).toBe('/chat');
     expect(m.modeRoute('dev')).toBe('/code');
     expect(m.modeRoute('ops')).toBe('/ops');

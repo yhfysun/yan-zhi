@@ -78,6 +78,17 @@
       "views": ["views/ClipWorkbench.vue"],
       "markers": ["ClipWorkbench"]
     },
+    "director": {
+      "label": "AI 导演",
+      "icon": "Film",
+      "desc": "剧本 · 分镜 · 3D 演播 · 逐镜生产",
+      "route": "/director",
+      "desktopOnly": true,
+      "entry": "views/DramaWorkbench.vue",
+      "pluginId": "director-mode",
+      "views": ["views/DramaWorkbench.vue", "components/drama/**"],
+      "markers": ["DramaWorkbench", "DramaProductionStudio"]
+    },
     "shop": {
       "label": "店铺运营模式",
       "icon": "Shop",
@@ -114,6 +125,6 @@
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "wf", "dev", "rpa", "clip", "ops", "sec", "shop", "learning", "game-studio"]
+    "pro": ["office", "wf", "dev", "rpa", "clip", "director", "ops", "sec", "shop", "learning", "game-studio"]
   }
 }

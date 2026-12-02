@@ -45,7 +45,9 @@ import { officePanel, setOfficePanel } from '../../stores/officeWorkbench';
 
 const router = useRouter();
 
-const SUPPORTED = new Set<AppMode>(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'shop', 'learning']);
+// game-studio 是运行时插件模式（不在 BaseMode 联合里），但它在 mode.ts 的 DEFAULT_LEAD 里
+// 有 'human' 默认值、也有 setLead 语义 —— 漏在这里就等于「工作室只有一个模式」。
+const SUPPORTED = new Set<AppMode>(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'shop', 'learning', 'game-studio']);
 const supported = computed(() => SUPPORTED.has(activeMode.value));
 const currentLead = computed<LeadMode>(() => (
   activeMode.value === 'office'
@@ -56,10 +58,12 @@ const humanHint = computed(() => {
   if (activeMode.value === 'office') return '人工：直接编辑本机文件';
   if (activeMode.value === 'dev') return '人工：进入编辑器工作台';
   if (activeMode.value === 'clip') return '人工：进入时间轴工作台';
+  if (activeMode.value === 'director') return '人工：进入作品库 / 分镜 / 3D 演播台';
   if (activeMode.value === 'shop') return '人工：进入店铺运营工作台';
   if (activeMode.value === 'wf') return '人工：进入工作流运行台';
   if (activeMode.value === 'rpa') return '人工：进入自动化脚本工作台';
   if (activeMode.value === 'learning') return '人工：进入学习台';
+  if (activeMode.value === 'game-studio') return '人工：进入游戏工作室（工程库 / 编辑器）';
   return '人工：进入命令与监控工作台';
 });
 
