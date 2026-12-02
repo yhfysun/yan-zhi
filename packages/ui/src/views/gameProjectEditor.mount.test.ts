@@ -104,17 +104,42 @@ async function clickFile(el: HTMLElement, name: string): Promise<void> {
 }
 
 describe('GameProjectEditor 挂载', () => {
-  it('加载文件树并按目录分组；进入编辑器自动打开入口文件 index.html', async () => {
+  it('加载文件树（目录树分组，evidence 产物不进源码树）；自动打开入口文件 index.html', async () => {
     const el = await mountEditor();
     expect(el.textContent).toContain('测试游戏');
-    expect(el.textContent).toContain('工程根目录');
+    // 折叠目录树：目录行 + 文件行（默认全展开），不再有"工程根目录"分组头
+    expect(el.querySelector('.gs-tree-dir')).toBeTruthy();
     expect(el.textContent).toContain('src');
     expect(el.textContent).toContain('main.js');
     expect(el.textContent).toContain('logo.png');
     expect(el.textContent).toContain('rev 3');
     // 首屏自动打开入口文件（不再显示"选择左侧文件开始编辑"大空白占位）
     expect(mockedApi.get).toHaveBeenCalledWith(`/plugin/game-studio/projects/${PROJECT.id}/files/index.html`);
-    expect(el.querySelector('.code-editor')).toBeTruthy();
+    // 加强版编辑器（与开发模式代码工作台同款 CodeEditorPane）
+    expect(el.querySelector('.code-editor-pane')).toBeTruthy();
+  });
+
+  it('evidence/ 产物不进源码文件树', async () => {
+    mockedApi.get.mockImplementation(async (path: string) => {
+      if (path.includes('/files/')) {
+        const rel = path.split('/files/')[1];
+        if (rel === 'index.html') return { data: { path: rel, content: '<html></html>' } };
+      }
+      return {
+        data: {
+          project: { currentRevision: 3, entry: 'index.html' },
+          files: [
+            ...FILES,
+            { path: 'evidence/playtest/2026-12-01-shot.png', size: 2048, updatedAt: 1 },
+          ],
+          recentEvidence: [],
+        },
+      };
+    });
+    const el = await mountEditor();
+    // evidence 目录与其产物都不出现在树里
+    expect(el.textContent).not.toContain('evidence');
+    expect(el.textContent).not.toContain('2026-12-01-shot.png');
   });
 
   it('入口文件不在文件树时仍显示占位', async () => {
@@ -140,7 +165,7 @@ describe('GameProjectEditor 挂载', () => {
     const el = await mountEditor();
     await clickFile(el, 'main.js');
     expect(mockedApi.get).toHaveBeenCalledWith(`/plugin/game-studio/projects/${PROJECT.id}/files/src/main.js`);
-    expect(el.querySelector('.code-editor')).toBeTruthy();
+    expect(el.querySelector('.code-editor-pane')).toBeTruthy();
   });
 
   it('保存调用 PUT 并携带 expectedRevision 与 request id；成功后触发热刷新回调', async () => {

@@ -10,6 +10,9 @@
         <span class="gs-editor-rev">rev {{ revision }}<template v-if="dirty"> · 未保存</template></span>
       </div>
       <div class="gs-editor-actions">
+        <el-button text @click="askAi">
+          <el-icon><ChatDotRound /></el-icon>让 AI 改
+        </el-button>
         <el-button :disabled="!dirty || saving" :loading="saving" type="primary" @click="saveCurrentFile">
           <el-icon><Check /></el-icon>保存
         </el-button>
@@ -19,20 +22,41 @@
       </div>
     </header>
 
-    <div class="gs-editor-body">
+    <div class="gs-editor-body" :style="bodyGridStyle">
       <aside class="gs-file-tree" aria-label="工程文件">
-        <template v-for="group in fileGroups" :key="group.name">
-          <div class="gs-tree-group">{{ group.name }}</div>
+        <template v-for="row in treeRows" :key="row.path">
+          <!-- 目录行：折叠/展开 -->
           <button
-            v-for="file in group.files"
-            :key="file.path"
+            v-if="row.isDir"
+            type="button"
+            class="gs-tree-dir"
+            :style="{ paddingLeft: 8 + row.depth * 14 + 'px' }"
+            @click="toggleDir(row.path)"
+          >
+            <el-icon :size="12" class="gs-tree-caret" :class="{ 'is-open': row.expanded }"><ArrowRight /></el-icon>
+            <span class="gs-tree-name">{{ row.name }}</span>
+          </button>
+          <!-- 文件行 -->
+          <button
+            v-else
             type="button"
             class="gs-tree-file"
-            :class="{ 'is-active': file.path === activePath }"
-            @click="openFile(file.path)"
-          >{{ file.name }}</button>
+            :class="{ 'is-active': row.path === activePath }"
+            :style="{ paddingLeft: 8 + row.depth * 14 + 'px' }"
+            :title="row.path"
+            @click="openFile(row.path)"
+          ><span class="gs-tree-name">{{ row.name }}</span></button>
         </template>
+        <div v-if="!treeRows.length" class="gs-tree-empty">工程还没有文件</div>
       </aside>
+
+      <div
+        class="gs-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调整宽度"
+        @pointerdown="startResize($event, 'tree')"
+      />
 
       <main class="gs-editor-main">
         <div v-if="!activePath" class="gs-editor-placeholder">选择左侧文件开始编辑</div>
@@ -42,9 +66,24 @@
           <span>{{ activePath }}（预览中直接引用）</span>
         </div>
         <template v-else>
-          <CodeEditor v-model="activeContent" :language="activeLanguage" class="gs-code-editor" />
+          <!-- 与开发模式代码工作台同款加强编辑器：活动行高亮 / Ctrl+S 保存 -->
+          <CodeEditorPane
+            :value="activeContent"
+            :file-name="activePath"
+            class="gs-code-editor"
+            @update:value="activeContent = $event"
+            @save="saveCurrentFile"
+          />
         </template>
       </main>
+
+      <div
+        class="gs-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调整宽度"
+        @pointerdown="startResize($event, 'preview')"
+      />
 
       <aside class="gs-preview-pane">
         <div class="gs-preview-toolbar">
@@ -114,11 +153,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
-import { ArrowLeft, Check, Picture, Refresh } from '@element-plus/icons-vue';
-import CodeEditor from '../components/CodeEditor.vue';
+import { ArrowLeft, ArrowRight, ChatDotRound, Check, Picture, Refresh } from '@element-plus/icons-vue';
+import CodeEditorPane from '../components/code/CodeEditorPane.vue';
 import { api } from '../api/client';
+import { setLead } from '../stores/mode';
 
 export interface GameProjectSummary {
   id: string;
@@ -155,13 +195,6 @@ const BINARY_EXTS = new Set([
   '.glb', '.gltf', '.bin', '.wasm', '.woff', '.woff2', '.ttf', '.otf',
 ]);
 
-const LANG_BY_EXT: Record<string, 'javascript' | 'json' | 'markdown' | 'html' | 'css'> = {
-  '.js': 'javascript', '.mjs': 'javascript', '.ts': 'javascript',
-  '.json': 'json', '.md': 'markdown',
-  '.html': 'html', '.htm': 'html',
-  '.css': 'css',
-};
-
 const revision = ref(props.project.currentRevision);
 const files = ref<WorkspaceFileInfo[]>([]);
 const activePath = ref('');
@@ -182,21 +215,111 @@ const exportInfo = ref('');
 
 const dirty = computed(() => activeContent.value !== savedContent.value);
 const activeIsBinary = computed(() => BINARY_EXTS.has(extOf(activePath.value)));
-const activeLanguage = computed(() => LANG_BY_EXT[extOf(activePath.value)] ?? null);
 
-const fileGroups = computed(() => {
-  const groups = new Map<string, Array<{ path: string; name: string }>>();
-  for (const file of files.value) {
-    const idx = file.path.lastIndexOf('/');
-    const dir = idx >= 0 ? file.path.slice(0, idx) : '/';
-    const name = idx >= 0 ? file.path.slice(idx + 1) : file.path;
-    if (!groups.has(dir)) groups.set(dir, []);
-    groups.get(dir)!.push({ path: file.path, name });
+// ===== 文件树：折叠目录树（evidence/ 产物不进源码树） =====
+const EVIDENCE_PREFIX = 'evidence/';
+interface TreeRow { path: string; name: string; depth: number; isDir: boolean; expanded: boolean }
+
+const expandedDirs = ref<Set<string>>(new Set());
+
+const sourceFiles = computed(() => files.value.filter((f) => !f.path.startsWith(EVIDENCE_PREFIX)));
+
+const treeRows = computed<TreeRow[]>(() => {
+  // 由扁平文件列表构建折叠树：目录行 + 展开后可见的子孙行，目录优先、字母序
+  const dirs = new Set<string>();
+  for (const f of sourceFiles.value) {
+    const segs = f.path.split('/');
+    for (let i = 1; i < segs.length; i++) dirs.add(segs.slice(0, i).join('/'));
   }
-  return Array.from(groups.entries())
-    .sort((a, b) => (a[0] === '/' ? -1 : b[0] === '/' ? 1 : a[0] < b[0] ? -1 : 1))
-    .map(([name, list]) => ({ name: name === '/' ? '工程根目录' : name, files: list.sort((x, y) => x.name.localeCompare(y.name)) }));
+  const rows: TreeRow[] = [];
+  const emitDir = (path: string, depth: number): void => {
+    const expanded = expandedDirs.value.has(path);
+    rows.push({ path, name: path.split('/').pop() || path, depth, isDir: true, expanded });
+    if (!expanded) return;
+    const children = [
+      ...[...dirs].filter((d) => d.startsWith(path + '/') && !d.slice(path.length + 1).includes('/'))
+        .map((d) => ({ p: d, dir: true })),
+      ...sourceFiles.value.filter((f) => {
+        const rel = f.path.slice(path.length + 1);
+        return f.path.startsWith(path + '/') && rel && !rel.includes('/');
+      }).map((f) => ({ p: f.path, dir: false })),
+    ].sort((a, b) => (a.dir !== b.dir) ? (a.dir ? -1 : 1) : a.p.localeCompare(b.p));
+    for (const child of children) {
+      if (child.dir) emitDir(child.p, depth + 1);
+      else rows.push({ path: child.p, name: child.p.split('/').pop() || child.p, depth: depth + 1, isDir: false, expanded: false });
+    }
+  };
+  const rootDirs = [...dirs].filter((d) => !d.includes('/')).sort();
+  for (const d of rootDirs) emitDir(d, 0);
+  const rootFiles = sourceFiles.value.filter((f) => !f.path.includes('/')).sort((a, b) => a.path.localeCompare(b.path));
+  for (const f of rootFiles) rows.push({ path: f.path, name: f.path, depth: 0, isDir: false, expanded: false });
+  return rows;
 });
+
+function toggleDir(path: string): void {
+  const next = new Set(expandedDirs.value);
+  if (next.has(path)) next.delete(path);
+  else next.add(path);
+  expandedDirs.value = next;
+}
+
+// 默认展开全部目录：首屏即见完整结构
+watch(sourceFiles, (list) => {
+  const dirs = new Set<string>();
+  for (const f of list) {
+    const segs = f.path.split('/');
+    for (let i = 1; i < segs.length; i++) dirs.add(segs.slice(0, i).join('/'));
+  }
+  expandedDirs.value = dirs;
+}, { immediate: true });
+
+// ===== 三栏拖拽（文件树宽 / 预览宽，编辑器吃剩余空间）；网格 5 列 = 树|分隔条|编辑器|分隔条|预览 =====
+const treeWidth = ref(200);
+const previewWidth = ref(380);
+const bodyGridStyle = computed(() => ({
+  gridTemplateColumns: `${treeWidth}px 5px minmax(0, 1fr) 5px ${previewWidth}px`,
+}));
+let resizing: 'tree' | 'preview' | null = null;
+let resizeStartX = 0;
+let resizeStartW = 0;
+
+function startResize(event: PointerEvent, which: 'tree' | 'preview'): void {
+  resizing = which;
+  resizeStartX = event.clientX;
+  resizeStartW = which === 'tree' ? treeWidth.value : previewWidth.value;
+  (event.currentTarget as HTMLElement).classList.add('is-dragging');
+  window.addEventListener('pointermove', onResizeMove);
+  window.addEventListener('pointerup', onResizeEnd);
+  document.body.classList.add('gs-resizing');
+}
+
+function onResizeMove(event: PointerEvent): void {
+  if (!resizing) return;
+  const delta = event.clientX - resizeStartX;
+  if (resizing === 'tree') {
+    treeWidth.value = Math.min(440, Math.max(150, resizeStartW + delta));
+  } else {
+    previewWidth.value = Math.min(720, Math.max(300, resizeStartW - delta));
+  }
+}
+
+function onResizeEnd(): void {
+  document.querySelectorAll('.gs-resizer.is-dragging').forEach((el) => el.classList.remove('is-dragging'));
+  resizing = null;
+  window.removeEventListener('pointermove', onResizeMove);
+  window.removeEventListener('pointerup', onResizeEnd);
+  document.body.classList.remove('gs-resizing');
+}
+
+// ===== AI 入口：切到游戏工作室的「游戏制作人」对话 =====
+function askAi(): void {
+  if (dirty.value) {
+    ElMessage.warning('有未保存修改，先保存再让 AI 接手');
+    return;
+  }
+  setLead('game-studio', 'ai'); // 切到 AI 主导布局：游戏制作人对话
+  props.onClose();
+}
 
 function extOf(path: string): string {
   const idx = path.lastIndexOf('.');
@@ -430,6 +553,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage);
   document.body.classList.remove('yz-game-editor-open');
+  // 拖拽进行中卸载：清掉窗口级监听，避免泄漏
+  onResizeEnd();
   if (underlayEl) {
     underlayEl.removeAttribute('inert');
     underlayEl.removeAttribute('aria-hidden');
@@ -477,19 +602,35 @@ onBeforeUnmount(() => {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr) minmax(320px, 40%);
+  /* 实际列宽由内联 style 驱动（可拖拽）；这里只是兜底：树|分隔|编辑器|分隔|预览 */
+  grid-template-columns: 200px 5px minmax(0, 1fr) 5px 380px;
 }
 .gs-file-tree {
   overflow: auto;
   padding: 10px 8px;
   border-right: 1px solid var(--el-border-color-lighter);
 }
-.gs-tree-group {
-  padding: 8px 6px 4px;
-  color: var(--el-text-color-placeholder);
-  font-size: 11px;
-  font-weight: 700;
+/* 目录行：折叠 caret + 名称，样式与开发工作台文件面板一致 */
+.gs-tree-dir {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--el-text-color-regular);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
 }
+.gs-tree-dir:hover { background: var(--el-fill-color-light); }
+.gs-tree-caret { color: var(--el-text-color-placeholder); transition: transform 0.15s; }
+.gs-tree-caret.is-open { transform: rotate(90deg); }
+.gs-tree-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-tree-empty { padding: 10px 12px; color: var(--el-text-color-placeholder); font-size: 12px; }
 .gs-tree-file {
   display: block;
   width: 100%;
@@ -506,7 +647,20 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 .gs-tree-file:hover { background: var(--el-fill-color-light); }
-.gs-tree-file.is-active { background: color-mix(in srgb, #0f9f8f 12%, transparent); color: #0f766e; font-weight: 600; }
+.gs-tree-file.is-active { background: color-mix(in srgb, var(--el-color-primary) 12%, transparent); color: var(--el-color-primary); font-weight: 600; }
+/* 拖拽分隔条：悬停/拖拽高亮 */
+.gs-resizer {
+  flex: none;
+  width: 5px;
+  margin: 0 -2px;
+  cursor: col-resize;
+  border-radius: 3px;
+  background: transparent;
+  transition: background 0.15s;
+  z-index: 1;
+}
+.gs-resizer:hover, .gs-resizer.is-dragging { background: var(--el-color-primary-light-5, var(--el-color-primary)); }
+:global(body.gs-resizing) { cursor: col-resize; user-select: none; }
 .gs-editor-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .gs-code-editor { flex: 1; }
 .gs-editor-placeholder {
@@ -582,7 +736,5 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 .gs-share-url { font-size: 10px; }
-@media (max-width: 1100px) {
-  .gs-editor-body { grid-template-columns: 180px minmax(0, 1fr) minmax(280px, 45%); }
-}
+/* 三栏宽度由内联 gridTemplateColumns 驱动（可拖拽），不再用断点写死 */
 </style>

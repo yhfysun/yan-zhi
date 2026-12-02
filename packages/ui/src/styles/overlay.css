@@ -157,6 +157,10 @@
   box-shadow: var(--overlay-shadow);
   border: none;
   background: var(--el-bg-color);
+  /* ★ EP 2.14 起官方 CSS 是 `width: 100%; max-width: var(--el-messagebox-width)` ——
+     确认框在宽屏直接拉满整行，一两行字的确认框看着像横幅（2026-12-01 用户反馈）。
+     收回紧凑宽度：420px 基准 + 视口兜底（移动端照旧不贴边）。 */
+  width: var(--el-messagebox-width, 420px);
   /* ★ 视口兜底（同 el-dialog，2026-11-15 移动端实报同族）：EP 默认 420px + 全仓 77 处
      confirm/alert 调用，手机视口（~429px）必然贴边/溢出。逐处改不现实，统一收口。 */
   max-width: calc(100vw - 32px);

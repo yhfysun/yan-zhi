@@ -419,7 +419,7 @@ async function confirmDelete(project: GameProjectSummary): Promise<void> {
     await ElMessageBox.confirm(
       `删除工程「${project.title}」？源码、版本历史与产物将一并清除，且不可恢复。`,
       '删除工程',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消', confirmButtonClass: 'yz-confirm-danger' },
     );
   } catch {
     return; // 用户取消
