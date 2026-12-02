@@ -115,6 +115,18 @@
               {{ selectedEpisode.status === 'generating' ? '预演中…' : '流程预演' }}
             </button>
             <button
+              v-if="selectedEpisode.clipProjectId"
+              type="button"
+              class="des-secondary"
+              :disabled="importableCount(selectedEpisode) === 0"
+              :title="importableCount(selectedEpisode) === 0
+                ? '本集还没有可导入的产物或演播帧'
+                : '把本集已生成的镜头产物与演播帧登记到关联剪辑工程的素材库'"
+              @click="emit('import-to-clip', selectedEpisode.id)"
+            >
+              加入剪辑素材库
+            </button>
+            <button
               type="button"
               class="des-primary"
               :disabled="!project.proposalLocked"
@@ -197,7 +209,18 @@ const emit = defineEmits<{
   (event: 'open-shot', payload: { episodeId: string; shotId: string }): void;
   (event: 'open-production', conversationId: string): void;
   (event: 'control-production', operation: 'pause' | 'resume' | 'cancel'): void;
+  (event: 'import-to-clip', episodeId: string): void;
 }>();
+
+/** 本集可导入剪辑素材库的产物数（镜头产物 + 演播帧 + 整集产物）。 */
+function importableCount(episode: DramaEpisode): number {
+  let count = episode.outputs?.length ?? 0;
+  for (const shot of episode.shots) {
+    count += shot.outputs?.length ?? 0;
+    count += shot.renderReferences?.length ?? 0;
+  }
+  return count;
+}
 
 const selectedEpisode = computed(() => findDramaEpisode(props.project, props.project.selectedEpisodeId));
 const handoff = computed(() => {

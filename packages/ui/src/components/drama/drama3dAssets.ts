@@ -110,6 +110,36 @@ export async function listDrama3dAssets(): Promise<Drama3dAssetRecord[]> {
   }
 }
 
+export async function deleteDrama3dAsset(id: string): Promise<void> {
+  if (!id) return
+  const db = await openDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, 'readwrite')
+      transaction.objectStore(STORE_NAME).delete(id)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error || new Error('模型删除失败'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
+export async function deleteDramaTextureAsset(id: string): Promise<void> {
+  if (!id) return
+  const db = await openDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(TEXTURE_STORE_NAME, 'readwrite')
+      transaction.objectStore(TEXTURE_STORE_NAME).delete(id)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error || new Error('贴图删除失败'))
+    })
+  } finally {
+    db.close()
+  }
+}
+
 export async function importDramaTextureFile(file: File): Promise<DramaTextureAssetRecord> {
   const mimeType = String(file.type || '').toLowerCase()
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(mimeType)) {

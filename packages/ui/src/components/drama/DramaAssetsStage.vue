@@ -230,6 +230,17 @@
           </button>
           <button
             type="button"
+            :title="firstShotOfScene(scene.id)
+              ? `在 3D 演播台打开（${firstShotOfScene(scene.id)?.title}）`
+              : '还没有镜头使用该场景，先在剧本页拆分分镜'"
+            :aria-label="`在 3D 演播台打开场景 ${scene.name}`"
+            :disabled="!firstShotOfScene(scene.id)"
+            @click="openSceneStudioFor(scene.id)"
+          >
+            <Boxes :size="13" />
+          </button>
+          <button
+            type="button"
             :title="scene.modelAsset?.status === 'ready' ? '替换场景模型' : '导入场景模型'"
             :aria-label="scene.modelAsset?.status === 'ready' ? '替换场景模型' : '导入场景模型'"
             @click="triggerSceneImport(scene.id)"
@@ -289,7 +300,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, ref, watch } from 'vue';
-import { Box, CircleAlert, CircleCheck, Eye, ScanFace, Sparkles, Upload, X } from 'lucide-vue-next';
+import { Box, Boxes, CircleAlert, CircleCheck, Eye, ScanFace, Sparkles, Upload, X } from 'lucide-vue-next';
 import {
   findDramaCharacter,
   selectedCharacterVariant,
@@ -313,7 +324,23 @@ const emit = defineEmits<{
   (event: 'select-variant', payload: { characterId: string; variantId: string }): void;
   (event: 'add-variant', characterId: string): void;
   (event: 'patch-scene', payload: { sceneId: string; patch: Partial<DramaScene> }): void;
+  (event: 'open-scene-studio', shotId: string): void;
 }>();
+
+/** 找到第一个使用该场景的镜头，供「打开 3D 演播台」直达。 */
+function firstShotOfScene(sceneId: string): { id: string; title: string } | null {
+  for (const episode of props.project.episodes || []) {
+    for (const shot of episode.shots || []) {
+      if (shot.sceneId === sceneId) return { id: shot.id, title: `SC-${String(shot.no).padStart(3, '0')}` };
+    }
+  }
+  return null;
+}
+
+function openSceneStudioFor(sceneId: string): void {
+  const shot = firstShotOfScene(sceneId);
+  if (shot) emit('open-scene-studio', shot.id);
+}
 
 const selectedCharacter = computed(() => findDramaCharacter(props.project, props.project.selectedCharacterId));
 const selectedVariant = computed(() => selectedCharacter.value ? selectedCharacterVariant(selectedCharacter.value) : undefined);

@@ -121,6 +121,9 @@
           <button class="cp-mini" title="从本机导入素材（视频/图片/音频，可多选）" @click="importMedia">
             <el-icon :size="12"><FolderOpened /></el-icon>
           </button>
+          <button class="cp-mini" title="从 AI 导演作品库导入成片/镜头视频/演播帧" @click="dramaImportOpen = true">
+            <el-icon :size="12"><Film /></el-icon>
+          </button>
         </div>
         <input v-model="keyword" class="cp-input" placeholder="搜索素材…" />
         <div
@@ -1993,6 +1996,15 @@
               <el-icon :size="13"><FolderOpened /></el-icon>
               导入素材
             </button>
+            <button
+              type="button"
+              class="cp-ai-action quietly"
+              title="从 AI 导演作品库导入成片/镜头视频/演播帧"
+              @click="dramaImportOpen = true"
+            >
+              <el-icon :size="13"><Film /></el-icon>
+              导演产物
+            </button>
           </div>
           <ChatMessageList>
             <template #welcome>
@@ -2586,6 +2598,13 @@
       />
     </Teleport>
 
+    <!-- AI 导演产物导入：勾选成片/镜头视频/演播帧 → registerByPaths 登记进素材库 -->
+    <DramaOutputPickerDialog
+      v-if="dramaImportOpen"
+      @close="dramaImportOpen = false"
+      @confirm="confirmDramaImport"
+    />
+
     <!-- 项目目录选择（复用空间机制：绑定 dirPath 后该项目的素材/成片都归档到该目录） -->
     <WorkspaceDirDialog v-model="spaceDirPicker" :current-path="currentSpaceDir" @selected="onDirSelected" />
 
@@ -2598,12 +2617,13 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { useRouter } from 'vue-router';
 import {
   ArrowLeft, ArrowRight, Back, Check, ChatLineSquare, CopyDocument, Crop, DArrowLeft, DArrowRight, Delete, Files,
-  Close, EditPen, FolderOpened, Headset, List, Loading, MagicStick, Microphone, Picture, Plus, Refresh, RefreshLeft, RefreshRight, Scissor, Star, Timer, Tools, VideoCamera, VideoPlay, View, WarningFilled,
+  Close, EditPen, Film, FolderOpened, Headset, List, Loading, MagicStick, Microphone, Picture, Plus, Refresh, RefreshLeft, RefreshRight, Scissor, Star, Timer, Tools, VideoCamera, VideoPlay, View, WarningFilled,
 } from '@element-plus/icons-vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import WorkspaceDirDialog from '../components/WorkspaceDirDialog.vue';
 import DramaProductionStudio from '../components/drama/DramaProductionStudio.vue';
+import DramaOutputPickerDialog, { type DramaImportCandidate } from '../components/drama/DramaOutputPickerDialog.vue';
 import EffectCardGrid from '../components/clip/EffectCardGrid.vue';
 import ClipVectorLayer from '../components/clip/ClipVectorLayer.vue';
 import { useSpaceStore } from '../stores/space';
@@ -2801,6 +2821,8 @@ const lead = computed<LeadMode>(() => leadOf(activeMode.value));
 // 视图：projects = 项目列表（进模式先看这个）；editor = 时间轴编辑
 const view = ref<'projects' | 'editor'>('projects');
 const dramaStudioOpen = ref(false);
+// 「导演产物」导入弹层：把 AI 导演的成片/镜头产物/演播帧登记进本工程素材库。
+const dramaImportOpen = ref(false);
 const dramaDispatchStarting = ref(false);
 const router = useRouter();
 const dramaWebConnectorOptions = computed(() => chat.platformStore.platforms
@@ -4988,6 +5010,38 @@ async function registerByPaths(cid: string, paths: string[]): Promise<number> {
     if (!('error' in r)) ok++;
   }
   return ok;
+}
+
+/**
+ * 「导演产物」弹层确认：把勾选的 AI 导演产物登记进当前工程素材库。
+ *
+ * ★ 桌面端产物都有本机绝对路径，直接复用 registerByPaths（引用式登记，不复制字节）。
+ *   万一某个产物没有路径但有 url（Web 兜底），fetch 回字节走 uploadFileBytesPath 落盘。
+ */
+async function confirmDramaImport(items: DramaImportCandidate[]) {
+  if (!items?.length) return;
+  const cid = await ensureConversation();
+  if (!cid) { note('无法创建会话，已中止导入'); return; }
+  const paths: string[] = [];
+  const remote: Array<{ name: string; url: string }> = [];
+  for (const item of items) {
+    const p = String(item.path || '').replace(/\\/g, '/');
+    if (p) { paths.push(p); continue; }
+    if (item.url) remote.push({ name: item.url.split('/').pop() || '导演产物', url: item.url });
+  }
+  let ok = await registerByPaths(cid, paths);
+  for (const item of remote) {
+    try {
+      const blob = await (await fetch(item.url)).blob();
+      const saved = await uploadFileBytesPath(cid, new File([blob], item.name));
+      if (saved) ok++;
+    } catch {
+      // 单个产物拉取失败不中断其余导入
+    }
+  }
+  await loadFiles();
+  note(ok ? `已导入 ${ok} 个导演产物` : '导入失败，请重试');
+  if (ok) dramaImportOpen.value = false;
 }
 
 /**

@@ -129,6 +129,7 @@
         @select-variant="selectVariant"
         @add-variant="addVariant"
         @patch-scene="patchScene"
+        @open-scene-studio="openSceneStudio"
       />
       <DramaProposalStage
         v-else-if="activeProject.activeStage === 'proposal'"
@@ -207,6 +208,8 @@
       @composition-change="applySceneComposition"
       @actor-transform="applyActorTransform"
       @generate-video="generateShotVideo"
+      @patch-scene="patchScene"
+      @patch-character="patchCharacter"
       @notify="notify"
     />
 
@@ -938,6 +941,48 @@ function approveShot(shotId: string): void {
     break;
   }
   notify('镜头已通过');
+}
+
+/**
+ * 「加入剪辑素材库」：把本集镜头产物（成片/视频/图片）与演播帧
+ * 登记到关联剪辑工程（episode.clipProjectId 即剪辑会话 id）的素材库。
+ * 产物文件都是本机绝对路径，剪辑端本来就是引用式登记，直接 POST conversation_file 即可。
+ */
+async function importEpisodeToClip(episodeId: string): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  const episode = findDramaEpisode(project, episodeId);
+  const clipId = episode?.clipProjectId;
+  if (!episode || !clipId) {
+    notify('本集尚未关联剪辑工程');
+    return;
+  }
+  const files = new Set<string>();
+  for (const shot of episode.shots) {
+    for (const output of shot.outputs || []) {
+      if (output.file && output.kind !== 'subtitle') files.add(output.file);
+    }
+    for (const reference of shot.renderReferences || []) {
+      if (reference.file) files.add(reference.file);
+    }
+  }
+  for (const output of episode.outputs || []) {
+    if (output.file && output.kind !== 'subtitle') files.add(output.file);
+  }
+  if (!files.size) {
+    notify('还没有可导入的产物或演播帧');
+    return;
+  }
+  let ok = 0;
+  for (const file of files) {
+    const path = file.replace(/\\/g, '/');
+    const name = path.split('/').pop() || path;
+    const r = await api.post(`/conversations/${encodeURIComponent(clipId)}/files`, {
+      name, path, category: 'upload', source: 'user',
+    });
+    if (!('error' in r)) ok += 1;
+  }
+  notify(ok ? `已把 ${ok} 个产物加入剪辑素材库` : '加入剪辑素材库失败，请重试');
 }
 
 function retryShot(shotId: string): void {

@@ -18,6 +18,9 @@
     "postinstall": "node ./scripts/fix-sqlite-electron.cjs || true"
   },
   "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "@larksuiteoapi/node-sdk": "^1.76.0",
     "@yan-zhi/core": "workspace:*",
     "@yan-zhi/shared": "workspace:*",

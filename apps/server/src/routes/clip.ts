@@ -64,6 +64,11 @@ import {
   saveDrama3dRender,
   saveDrama3dToken,
 } from '../services/drama-3d.js';
+import {
+  ensurePolyhavenModelGlb,
+  listPolyhavenModels,
+  readPolyhavenModelGlb,
+} from '../services/drama-asset-library.js';
 
 /** 跑 ffmpeg（复用既有 exec-cmd 的 runCmd，与其它媒体链路同一实现）。 */
 async function runFfmpeg(bin: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; stderr: string }> {
@@ -281,6 +286,42 @@ router.get('/3d/renders/:renderId', (req: Request, res: Response) => {
   res.setHeader('Content-Type', artifact.mimeType);
   res.setHeader('Cache-Control', 'private, max-age=3600');
   return res.sendFile(artifact.file);
+});
+
+// ===== 真实资产网络（Poly Haven · CC0）=====
+router.get('/3d/library/models', async (req: Request, res: Response) => {
+  try {
+    const models = await listPolyhavenModels(
+      String(req.query.query || ''),
+      String(req.query.category || ''),
+    );
+    return res.json({ models });
+  } catch (error) {
+    return res.status(502).json({ error: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+router.get('/3d/library/models/:slug/file', async (req: Request, res: Response) => {
+  try {
+    const slug = String(req.params.slug || '').trim();
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(slug)) return res.status(400).json({ error: '资产 id 无效' });
+    const resolution = String(req.query.res || '1k');
+    const file = await ensurePolyhavenModelGlb(slug, resolution);
+    const stat = fs.statSync(file);
+    res.setHeader('Content-Type', 'model/gltf-binary');
+    res.setHeader('Content-Disposition', `attachment; filename="${slug}-${resolution}.glb"`);
+    res.setHeader('Content-Length', stat.size);
+    return res.end(fs.readFileSync(file));
+  } catch (error) {
+    return res.status(502).json({ error: error instanceof Error ? error.message : String(error) });
+  }
+});
+
+// 轻量探测：前端下载前先看缓存是否就绪 / 打包是否已完成。
+router.get('/3d/library/models/:slug/status', (req: Request, res: Response) => {
+  const slug = String(req.params.slug || '').trim();
+  const artifact = readPolyhavenModelGlb(slug, String(req.query.res || '1k'));
+  return res.json({ ready: !!artifact, size: artifact?.size || 0 });
 });
 
 /**

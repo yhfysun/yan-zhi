@@ -45,7 +45,17 @@
                   <span>模型和贴图保存在本机，可跨镜头复用</span>
                 </div>
               </div>
-              <div class="dss3d-import-actions">
+              <div class="dss3d-lib-tabs">
+                <button type="button" :class="{ active: libraryTab === 'local' }" @click="libraryTab = 'local'">我的素材库</button>
+                <button type="button" :class="{ active: libraryTab === 'network' }" @click="libraryTab = 'network'">资产网络</button>
+              </div>
+              <div v-if="libraryTab === 'network'" class="dss3d-network">
+                <DramaAssetNetworkPanel
+                  @import="onNetworkAssetImported"
+                  @notify="(message: string) => emit('notify', message)"
+                />
+              </div>
+              <div v-if="libraryTab === 'local'" class="dss3d-import-actions">
                 <button type="button" :disabled="!!assetBusy" @click="customModelInput?.click()">
                   <LoaderCircle v-if="assetBusy === 'model'" :size="12" class="dss3d-spin" />
                   <Box v-else :size="12" />
@@ -56,9 +66,9 @@
                   <ImagePlus v-else :size="12" />
                   导入贴图
                 </button>
-                <button type="button" :disabled="!!assetBusy" @click="generatorOpen = true">
+                <button type="button" :disabled="!!assetBusy" @click="openPropGenerator">
                   <Sparkles :size="12" />
-                  语言模型建模
+                  AI 生成道具
                 </button>
               </div>
               <input
@@ -75,9 +85,9 @@
                 accept="image/png,image/jpeg,image/webp"
                 @change="importCustomTexture"
               />
-              <div v-if="customModels.length" class="dss3d-my-list">
+              <div v-if="libraryTab === 'local' && customModels.length" class="dss3d-my-list">
                 <button
-                  v-for="asset in customModels.slice(0, 6)"
+                  v-for="asset in customModels"
                   :key="asset.id"
                   type="button"
                   :title="`添加 ${asset.name}`"
@@ -86,9 +96,18 @@
                   <Box :size="11" />
                   <span>{{ asset.name }}</span>
                   <small>{{ formatAssetSize(asset.size) }}</small>
+                  <span
+                    class="dss3d-lib-del"
+                    role="button"
+                    aria-label="删除素材"
+                    :title="`从素材库删除 ${asset.name}`"
+                    @click.stop="removeCustomModel(asset)"
+                  >
+                    <Trash2 :size="11" />
+                  </span>
                 </button>
               </div>
-              <div v-if="customTextures.length" class="dss3d-texture-list">
+              <div v-if="libraryTab === 'local' && customTextures.length" class="dss3d-texture-list">
                 <button
                   v-for="texture in customTextures.slice(0, 8)"
                   :key="texture.id"
@@ -101,7 +120,7 @@
                   <span>{{ texture.name }}</span>
                 </button>
               </div>
-              <p v-if="!customModels.length && !customTextures.length" class="dss3d-assets-empty">
+              <p v-if="libraryTab === 'local' && !customModels.length && !customTextures.length" class="dss3d-assets-empty">
                 还没有自定义素材。导入 GLB 或贴图后，会一直保存在本机素材库。
               </p>
             </section>
@@ -495,6 +514,28 @@
                 <span class="dss3d-tag">{{ actionLabel(selectedAction) }}</span>
               </div>
               <p class="dss3d-actor-tip">直接在画布拖动可改变站位；动作会实时套到 VRM 骨骼，并在关键帧中保存。</p>
+              <div class="dss3d-model-row">
+                <div class="dss3d-model-row-head">
+                  <span
+                    class="dss3d-model-state"
+                    :class="{ ready: selectedActor.modelAsset?.status === 'ready' && selectedActor.modelAsset?.source === 'local' }"
+                  >
+                    {{ selectedActor.modelAsset?.status === 'ready' && selectedActor.modelAsset?.source === 'local'
+                      ? '真实形象已绑定'
+                      : '内置 VRM 替身' }}
+                  </span>
+                  <span class="dss3d-model-actions">
+                    <button type="button" class="dss3d-mini-action" @click="openCharacterGenerator">
+                      <Sparkles :size="11" /> AI 生成形象
+                    </button>
+                    <button type="button" class="dss3d-mini-action" @click="characterModelInput?.click()">
+                      <Box :size="11" /> 绑定本机模型
+                    </button>
+                  </span>
+                </div>
+                <input ref="characterModelInput" class="dss3d-file-input" type="file" accept=".glb,.vrm" @change="bindCharacterLocalModel" />
+                <small>GLB 形象按站位移动（无骨骼动作动画）；需要骨骼动作请用内置 VRM 替身或导入 VRM。</small>
+              </div>
               <div class="dss3d-actor-actions">
                 <button
                   v-for="action in DRAMA_CHARACTER_ACTIONS"
@@ -532,6 +573,23 @@
                 <div><dt>机位</dt><dd>{{ shot.stage.camera.angle }} · {{ shot.stage.camera.movement }}</dd></div>
                 <div><dt>轴线</dt><dd>{{ shot.stage.camera.axis }}</dd></div>
               </dl>
+              <div class="dss3d-model-row">
+                <div class="dss3d-model-row-head">
+                  <span class="dss3d-model-state" :class="{ ready: boundScene?.modelAsset?.status === 'ready' }">
+                    {{ boundScene?.modelAsset?.status === 'ready' ? '已绑定真实 GLB 场景' : '程序空间预演' }}
+                  </span>
+                  <span class="dss3d-model-actions">
+                    <button type="button" class="dss3d-mini-action" @click="openSceneGenerator">
+                      <Sparkles :size="11" /> AI 生成场景
+                    </button>
+                    <button type="button" class="dss3d-mini-action" @click="sceneModelInput?.click()">
+                      <Box :size="11" /> 绑定本机模型
+                    </button>
+                  </span>
+                </div>
+                <input ref="sceneModelInput" class="dss3d-file-input" type="file" accept=".glb" @change="bindSceneLocalModel" />
+                <small>绑定 GLB 后，真实场景模型会替代程序化空间（仅 3D 预演用途）。</small>
+              </div>
             </section>
 
             <section>
@@ -595,12 +653,12 @@
     v-if="generatorOpen"
     :open="generatorOpen"
     :project-id="project.id"
-    target-kind="prop"
-    :target-id="`scene-prop-${shot.id}`"
-    :target-name="`${shot.title} · 自定义道具`"
-    :default-prompt="generatorPrompt"
+    :target-kind="generatorKind"
+    :target-id="generatorTargetId"
+    :target-name="generatorTargetName"
+    :default-prompt="generatorPromptValue"
     @close="generatorOpen = false"
-    @generated="applyGeneratedCustomProp"
+    @generated="applyGeneratedModel"
   />
 </template>
 
@@ -644,18 +702,23 @@ import {
   DRAMA_SCENE_LIGHT_LABELS,
   DRAMA_SCENE_PROP_LABELS,
   normalizeDramaSceneComposition,
+  type DramaCharacter,
+  type DramaCharacterModelAsset,
   type DramaProject,
   type DramaCharacterAction,
   type DramaRenderReference,
+  type DramaScene,
   type DramaSceneAnimationTrack,
   type DramaSceneComposition,
   type DramaSceneKeyframe,
+  type DramaSceneModelAsset,
   type DramaSceneProp,
   type DramaScenePropKind,
   type DramaShot,
 } from '@yan-zhi/shared';
 import { API_BASE, api, withMediaAuthQuery } from '../../api/client';
 import {
+  deleteDrama3dAsset,
   importDrama3dFile,
   importDramaTextureFile,
   listDrama3dAssets,
@@ -664,6 +727,7 @@ import {
   type DramaTextureAssetRecord,
 } from './drama3dAssets';
 import Drama3dGenerator from './Drama3dGenerator.vue';
+import DramaAssetNetworkPanel from './DramaAssetNetworkPanel.vue';
 import {
   DRAMA_CHARACTER_ACTIONS,
   DRAMA_ENVIRONMENTS,
@@ -694,6 +758,8 @@ const emit = defineEmits<{
   (event: 'composition-change', composition: DramaSceneComposition): void;
   (event: 'actor-transform', payload: { characterId: string; x: number; y: number; rotationY: number }): void;
   (event: 'notify', message: string): void;
+  (event: 'patch-scene', payload: { sceneId: string; patch: Partial<DramaScene> }): void;
+  (event: 'patch-character', payload: { characterId: string; patch: Partial<DramaCharacter> }): void;
 }>();
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
@@ -1157,10 +1223,185 @@ function applyTextureAsset(texture: Pick<DramaTextureAssetRecord, 'id' | 'name'>
   emit('notify', `已将 ${texture.name} 应用到 ${selectedProp.value.label}`);
 }
 
-async function applyGeneratedCustomProp(asset: { id: string; name: string; format: 'glb'; size: number }): Promise<void> {
+// ===== 素材库 Tab / 资产网络 / AI 生成（道具·场景·角色）/ 本机模型绑定 =====
+const libraryTab = ref<'local' | 'network'>('local');
+const sceneModelInput = ref<HTMLInputElement | null>(null);
+const characterModelInput = ref<HTMLInputElement | null>(null);
+const generatorRequest = ref<{ kind: 'prop' | 'scene' | 'character'; id: string; name: string; prompt: string } | null>(null);
+const generatorKind = computed(() => generatorRequest.value?.kind || 'prop');
+const generatorTargetId = computed(() => generatorRequest.value?.id || `scene-prop-${props.shot.id}`);
+const generatorTargetName = computed(() => generatorRequest.value?.name || `${props.shot.title} · 自定义道具`);
+const generatorPromptValue = computed(() => generatorRequest.value?.prompt || generatorPrompt.value);
+
+function openPropGenerator(): void {
+  generatorRequest.value = {
+    kind: 'prop',
+    id: `scene-prop-${props.shot.id}`,
+    name: `${props.shot.title} · 自定义道具`,
+    prompt: generatorPrompt.value,
+  };
+  generatorOpen.value = true;
+}
+
+function openSceneGenerator(): void {
+  const scene = boundScene.value;
+  generatorRequest.value = {
+    kind: 'scene',
+    id: scene?.id || props.shot.sceneId || 'scene',
+    name: scene?.name || '当前场景',
+    prompt: [
+      scene?.anchor,
+      scene?.time,
+      scene?.light,
+      scene?.palette,
+      '完整场景空间模型，比例真实，结构清楚，适合作为影视预演背景。',
+      props.project.artStyle ? `风格：${props.project.artStyle}` : '',
+    ].filter(Boolean).join('；'),
+  };
+  generatorOpen.value = true;
+}
+
+function openCharacterGenerator(): void {
+  const actor = selectedActor.value;
+  if (!actor) {
+    emit('notify', '先在场景中选中一个角色，再生成形象');
+    return;
+  }
+  generatorRequest.value = {
+    kind: 'character',
+    id: actor.id,
+    name: actor.name,
+    prompt: [
+      `single full-body character turnaround, ${actor.baseAnchor || actor.name}`,
+      props.project.artStyle ? `art style: ${props.project.artStyle}` : '',
+      'A-pose, clean topology, no watermark, no text',
+    ].filter(Boolean).join('; '),
+  };
+  generatorOpen.value = true;
+}
+
+function sceneModelPatch(asset: { id: string; name: string; size: number }, sourceLabel: string): Partial<DramaScene> {
+  return {
+    modelAsset: {
+      kind: 'mesh',
+      status: 'ready',
+      assetId: asset.id,
+      label: `${boundScene.value?.name || '场景'} · ${sourceLabel}`,
+      format: 'glb',
+      fileName: asset.name,
+      size: asset.size,
+      updatedAt: Date.now(),
+    } as DramaSceneModelAsset,
+  };
+}
+
+function characterModelPatch(
+  actor: DramaCharacter,
+  asset: { id: string; name: string; size: number },
+  format: 'glb' | 'vrm',
+  sourceLabel: string,
+): Partial<DramaCharacter> {
+  const current = actor.modelAsset;
+  return {
+    modelAsset: {
+      ...current,
+      kind: format === 'vrm' ? 'vrm' : 'mesh',
+      status: 'ready',
+      assetId: asset.id,
+      label: `${actor.name} · ${sourceLabel}`,
+      basis: current?.basis || actor.baseAnchor,
+      source: 'local',
+      format,
+      fileName: asset.name,
+      size: asset.size,
+      updatedAt: Date.now(),
+    } as DramaCharacterModelAsset,
+  };
+}
+
+async function applyGeneratedModel(asset: { id: string; name: string; format: 'glb' | 'vrm'; size: number }): Promise<void> {
+  const kind = generatorRequest.value?.kind || 'prop';
+  if (kind === 'prop') {
+    await loadCustomAssetLibrary();
+    addCustomModelAsset(asset);
+  } else if (kind === 'scene') {
+    const sceneId = boundScene.value?.id || props.shot.sceneId;
+    if (sceneId) emit('patch-scene', { sceneId, patch: sceneModelPatch(asset, 'AI 3D 模型') });
+    emit('notify', 'AI 场景模型已绑定，正在加载');
+  } else {
+    const actor = selectedActor.value;
+    if (actor) {
+      emit('patch-character', { characterId: actor.id, patch: characterModelPatch(actor, asset, 'glb', 'AI 3D 形象') });
+      emit('notify', `${actor.name} 的 AI 形象已绑定`);
+    }
+  }
+  generatorOpen.value = false;
+}
+
+async function onNetworkAssetImported(asset: Pick<Drama3dAssetRecord, 'id' | 'name'>): Promise<void> {
   await loadCustomAssetLibrary();
   addCustomModelAsset(asset);
-  generatorOpen.value = false;
+}
+
+async function removeCustomModel(asset: Pick<Drama3dAssetRecord, 'id' | 'name'>): Promise<void> {
+  try {
+    await deleteDrama3dAsset(asset.id);
+    // 同时移除场景里引用该资产的道具，避免留下无法加载的空壳。
+    composition.value.props = composition.value.props.filter((prop) => prop.assetId !== asset.id);
+    await loadCustomAssetLibrary();
+    emit('notify', `已从素材库删除 ${asset.name}`);
+  } catch (error) {
+    emit('notify', error instanceof Error ? error.message : '素材删除失败');
+  }
+}
+
+async function bindSceneLocalModel(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  assetBusy.value = 'model';
+  actionError.value = '';
+  try {
+    const asset = await importDrama3dFile(file);
+    if (asset.format !== 'glb') throw new Error('场景模型请使用 GLB 文件');
+    const sceneId = boundScene.value?.id || props.shot.sceneId;
+    if (sceneId) emit('patch-scene', { sceneId, patch: sceneModelPatch(asset, '本机模型') });
+    emit('notify', '本机场景模型已绑定，正在加载');
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '场景模型绑定失败';
+  } finally {
+    assetBusy.value = '';
+  }
+}
+
+async function bindCharacterLocalModel(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  const actor = selectedActor.value;
+  if (!actor) {
+    emit('notify', '先在场景中选中一个角色，再绑定模型');
+    return;
+  }
+  assetBusy.value = 'model';
+  actionError.value = '';
+  try {
+    const asset = await importDrama3dFile(file);
+    const format = asset.format === 'vrm' ? 'vrm' : 'glb';
+    emit('patch-character', {
+      characterId: actor.id,
+      patch: characterModelPatch(actor, asset, format, format === 'vrm' ? '本机 VRM' : '本机模型'),
+    });
+    emit('notify', format === 'vrm'
+      ? `${actor.name} 已绑定本机 VRM（支持骨骼动作）`
+      : `${actor.name} 已绑定本机 GLB 模型`);
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '角色模型绑定失败';
+  } finally {
+    assetBusy.value = '';
+  }
 }
 
 function formatAssetSize(size: number): string {
@@ -2923,5 +3164,103 @@ onBeforeUnmount(() => {
   .dss3d-warning {
     max-width: 100%;
   }
+}
+
+/* 素材库 Tab / 资产网络 */
+.dss3d-lib-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 8px 0;
+  padding: 2px;
+  background: #101820;
+  border: 1px solid #243039;
+  border-radius: 9px;
+}
+.dss3d-lib-tabs button {
+  flex: 1;
+  border: none;
+  background: transparent;
+  color: #8fa6b8;
+  font-size: 11.5px;
+  padding: 5px 0;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.dss3d-lib-tabs button.active {
+  background: #22405c;
+  color: #d8ecff;
+}
+.dss3d-network {
+  border: 1px solid #1e2a35;
+  border-radius: 10px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.012);
+}
+.dss3d-lib-del {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  color: #7e93a4;
+}
+.dss3d-lib-del:hover {
+  background: rgba(255, 110, 90, 0.12);
+  color: #ff9d8f;
+}
+
+/* 场景 / 角色 模型绑定行 */
+.dss3d-model-row {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid #1e2a35;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dss3d-model-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.dss3d-model-state {
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #223140;
+  color: #a9c6da;
+}
+.dss3d-model-state.ready {
+  background: #1d4a34;
+  color: #8fe0b5;
+}
+.dss3d-model-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+.dss3d-mini-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #2c3a47;
+  background: transparent;
+  color: #c9d8e4;
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.dss3d-mini-action:hover {
+  border-color: #2e6da4;
+  background: rgba(46, 109, 164, 0.12);
+}
+.dss3d-model-row small {
+  font-size: 10.5px;
+  line-height: 1.6;
+  color: #6d8296;
 }
 </style>
