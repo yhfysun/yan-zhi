@@ -119,6 +119,65 @@ const CONSOLE_BRIDGE_JS = `// 言智游戏预览控制台桥：把运行时报�
 })();
 `;
 
+/**
+ * 弹幕桥（直播互动）：宿主把弹幕事件 postMessage 进来，游戏通过约定钩子接收。
+ *
+ * 契约（游戏侧，写在模板与文档里）：
+ *   window.__yzDanmakuHandler(event)   // event: { kind, user, text, giftId?, value?, at }
+ * 也可用 window.__yzDanmaku.on(fn) 注册多个监听。没有宿主的场景（导出包直接打开）
+ * 静默不报错——离线玩不影响。
+ *
+ * 安全：只接受 source === 'yz-danmaku' 的消息；昵称截断 24 字、文本截断 120 字，
+ * 只是展示用的字符串，不参与 DOM 写入（游戏自己决定怎么画）。
+ */
+const DANMAKU_BRIDGE_JS = `// 言智弹幕桥：接收宿主转发的直播弹幕，交给游戏注册的钩子
+(function () {
+  'use strict';
+  var handlers = [];
+  function clip(v, n) { var s = String(v == null ? '' : v); return s.length > n ? s.slice(0, n) : s; }
+  function sanitize(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var kind = raw.kind === 'gift' || raw.kind === 'follow' ? raw.kind : 'comment';
+    var ev = {
+      kind: kind,
+      user: clip(raw.user, 24),
+      text: clip(raw.text, 120),
+      at: Number(raw.at) || Date.now()
+    };
+    if (kind === 'gift') {
+      ev.giftId = clip(raw.giftId, 32);
+      ev.giftName = clip(raw.giftName, 24);
+      ev.value = Number(raw.value) || 0;
+      ev.count = Number(raw.count) || 1;
+    }
+    return ev;
+  }
+  function dispatch(ev) {
+    var list = handlers.slice();
+    for (var i = 0; i < list.length; i++) {
+      try { list[i](ev); } catch (e) { /* 单个监听异常不影响其他 */ }
+    }
+    if (typeof window.__yzDanmakuHandler === 'function') {
+      try { window.__yzDanmakuHandler(ev); } catch (e) { /* 游戏回调异常不冒泡 */ }
+    }
+  }
+  window.__yzDanmaku = {
+    on: function (fn) { if (typeof fn === 'function') { handlers.push(fn); return function () { handlers = handlers.filter(function (h) { return h !== fn; }); }; } return function () {}; },
+    /** 游戏接管期间的临时屏蔽（如暂停界面） */
+    paused: false
+  };
+  window.addEventListener('message', function (e) {
+    var data = e.data;
+    if (!data || data.source !== 'yz-danmaku') return;
+    if (window.__yzDanmaku.paused) return;
+    var ev = sanitize(data);
+    if (ev) dispatch(ev);
+  });
+  // 告知宿主：本页已加载桥，可以开始投递
+  try { parent.postMessage({ source: 'yz-danmaku-ready', at: Date.now() }, '*'); } catch (e) { /* ignore */ }
+})();
+`;
+
 function probeIdlePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const probe = net.createServer();
@@ -199,6 +258,15 @@ export class GamePreviewServer {
         res.end(CONSOLE_BRIDGE_JS);
         return;
       }
+      // 弹幕桥脚本（直播互动）
+      if (url.pathname === '/_yz/danmaku-bridge.js') {
+        res.writeHead(200, {
+          'content-type': MIME['.js'],
+          'cache-control': 'no-store',
+        });
+        res.end(DANMAKU_BRIDGE_JS);
+        return;
+      }
 
       // 分享路由（Task 8.3）：/share/<token>/<zip内路径>；无令牌或令牌失效一律 404
       const shareMatch = /^\/share\/([0-9a-f]{32})(?:\/(.*))?$/.exec(url.pathname);
@@ -217,12 +285,19 @@ export class GamePreviewServer {
           return;
         }
         const ext = path.extname(entry.entryName).toLowerCase();
-        res.writeHead(200, {
+        let shareBody: Buffer = entry.getData();
+        const shareHeaders: Record<string, string> = {
           'content-type': MIME[ext] || 'application/octet-stream',
           'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
-        });
-        res.end(entry.getData());
+        };
+        if (ext === '.html' || ext === '.htm') {
+          // 分享页同样注入桥：直播互动要能在分享链接里跑
+          shareHeaders['content-security-policy'] = CSP;
+          shareBody = injectConsoleBridge(shareBody);
+        }
+        res.writeHead(200, shareHeaders);
+        res.end(shareBody);
         return;
       }
 
@@ -328,12 +403,19 @@ export function disableGameShare(projectId: string): number {
 /** 预览服务单例：插件 deactivate 时停止，QA 服务（playtest/simulate）复用同一实例 */
 export const gamePreviewServer = new GamePreviewServer();
 
-/** 在 </head> 或文档开头注入控制台桥（同源脚本，配合 CSP script-src 'self'） */
+/**
+ * 在 </head> 或文档开头注入两个桥（同源脚本，配合 CSP script-src 'self'）：
+ *   - console-bridge：运行时报错 / 帧率回传证据面板；
+ *   - danmaku-bridge：直播弹幕投递通道（没有宿主时静默）。
+ */
 function injectConsoleBridge(html: Buffer): Buffer {
   const text = html.toString('utf8');
-  const tag = '<script src="/_yz/console-bridge.js"></script>';
-  if (text.includes('/_yz/console-bridge.js')) return html; // 已注入（游戏自带桥的场景）
-  if (/<\/head>/i.test(text)) return Buffer.from(text.replace(/<\/head>/i, `${tag}\n</head>`), 'utf8');
-  if (/<body[^>]*>/i.test(text)) return Buffer.from(text.replace(/<body[^>]*>/i, (m) => `${m}\n${tag}`), 'utf8');
-  return Buffer.from(`${tag}\n${text}`, 'utf8');
+  const tags: string[] = [];
+  if (!text.includes('/_yz/console-bridge.js')) tags.push('<script src="/_yz/console-bridge.js"></script>');
+  if (!text.includes('/_yz/danmaku-bridge.js')) tags.push('<script src="/_yz/danmaku-bridge.js"></script>');
+  if (!tags.length) return html; // 已注入（游戏自带桥的场景）
+  const inject = tags.join('\n');
+  if (/<\/head>/i.test(text)) return Buffer.from(text.replace(/<\/head>/i, `${inject}\n</head>`), 'utf8');
+  if (/<body[^>]*>/i.test(text)) return Buffer.from(text.replace(/<body[^>]*>/i, (m) => `${m}\n${inject}`), 'utf8');
+  return Buffer.from(`${inject}\n${text}`, 'utf8');
 }

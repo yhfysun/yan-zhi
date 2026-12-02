@@ -155,7 +155,8 @@
         </section>
       </main>
 
-      <aside class="gs-side">
+      <!-- 右栏：human = 能力与边界说明；ai = 游戏制作人对话（一屏内直接提需求） -->
+      <aside v-if="lead === 'human'" class="gs-side">
         <section class="gs-side-card">
           <div class="gs-side-title">
             <el-icon><Monitor /></el-icon>
@@ -191,6 +192,15 @@
           </el-button>
         </section>
       </aside>
+
+      <aside v-else class="gs-side gs-chat-side" aria-label="游戏制作人对话">
+        <div class="gs-chat-head">
+          <el-icon :size="13"><Monitor /></el-icon>
+          <span class="gs-chat-title">{{ convTitle }}</span>
+        </div>
+        <div class="gs-chat-msgs"><ChatMessageList /></div>
+        <ChatInputArea />
+      </aside>
     </div>
 
     <GameProjectEditor
@@ -221,6 +231,19 @@ import {
 import { Gamepad2 } from 'lucide-vue-next';
 import { api } from '../api/client';
 import GameProjectEditor from './GameProjectEditor.vue';
+import ChatMessageList from '../components/chat/ChatMessageList.vue';
+import ChatInputArea from '../components/chat/ChatInputArea.vue';
+import { activeMode, leadOf } from '../stores/mode';
+import { useChatStore } from '../stores/chat';
+
+// 主导方：human = 现在这套「工程库 + 能力说明」布局；ai = 右侧换成游戏制作人对话。
+// 与 dev/ops/clip 一致（顶栏 WorkspaceModeSwitch 切的就是这个状态位），
+// 之前 game-studio 只写不读，切过去画面毫无变化。
+const lead = computed(() => leadOf(activeMode.value));
+const chatStore = useChatStore();
+const convTitle = computed(
+  () => chatStore.conversations.find((c) => c.id === chatStore.currentConvId)?.title || '游戏制作人',
+);
 
 interface GameProjectSummary {
   id: string;
@@ -622,6 +645,29 @@ onMounted(() => void refresh());
 .gs-pipeline b { display: block; margin-bottom: 8px; color: var(--el-text-color-placeholder); font-size: 10px; }
 .gs-pipeline span { font-size: 11px; }
 .gs-side { display: flex; flex-direction: column; gap: 14px; }
+/* AI 模式：右栏变成对话面板，需要撑满高度且内部独立滚动 */
+.gs-chat-side {
+  gap: 0;
+  height: calc(100vh - 180px);
+  min-height: 420px;
+  overflow: hidden;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 12px;
+  background: var(--el-bg-color);
+}
+.gs-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--el-border-color-extra-light);
+}
+.gs-chat-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-chat-msgs { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .gs-side-card { padding: 16px; }
 .gs-side-title { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; }
 .gs-capability { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 12px; border-top: 1px solid var(--el-border-color-extra-light); }

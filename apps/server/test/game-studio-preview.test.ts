@@ -100,6 +100,29 @@ describe('game-studio 预览运行器', () => {
     expect(await bridge.text()).toContain('yz-game-console');
   });
 
+  it('弹幕桥：HTML 注入 + 脚本可取 + 契约完整', async () => {
+    const status = await previewApi('POST', '/api/plugin/game-studio/preview/start', { projectId });
+    const origin = status.json.origin;
+
+    const html = await (await fetch(status.json.url)).text();
+    expect(html).toContain('/_yz/danmaku-bridge.js');
+    // 两个桥互不排斥：控制台桥仍在
+    expect(html).toContain('/_yz/console-bridge.js');
+
+    const bridge = await fetch(`${origin}/_yz/danmaku-bridge.js`);
+    expect(bridge.status).toBe(200);
+    expect(bridge.headers.get('content-type')).toContain('text/javascript');
+    const js = await bridge.text();
+    // 游戏侧契约：handler 钩子、on 注册、source 白名单、暂停开关
+    expect(js).toContain('__yzDanmakuHandler');
+    expect(js).toContain('__yzDanmaku');
+    expect(js).toContain("data.source !== 'yz-danmaku'");
+    expect(js).toContain('paused');
+    // 昵称/文本截断，防超长弹幕拖垮渲染
+    expect(js).toContain('clip(raw.user, 24)');
+    expect(js).toContain('clip(raw.text, 120)');
+  });
+
   it('隔离与安全：穿越路径 404、不存在工程 404、未知路径 404', async () => {
     const status = await previewApi('POST', '/api/plugin/game-studio/preview/start', { projectId });
     const origin = status.json.origin;

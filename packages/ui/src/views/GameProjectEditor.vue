@@ -7,23 +7,29 @@
           <el-icon><ArrowLeft /></el-icon>返回
         </el-button>
         <strong>{{ project.title }}</strong>
-        <span class="gs-editor-rev">rev {{ revision }}<template v-if="dirty"> · 未保存</template></span>
+        <span class="gs-editor-rev">rev {{ revision }}<template v-if="anyDirty"> · 未保存</template></span>
+      </div>
+      <div class="gs-editor-pane-toggles" role="group" aria-label="面板显隐">
+        <button type="button" :class="{ active: treeVisible }" @click="treeVisible = !treeVisible">文件</button>
+        <button type="button" :class="{ active: editorVisible }" @click="editorVisible = !editorVisible">代码</button>
+        <button type="button" :class="{ active: previewVisible }" @click="previewVisible = !previewVisible">预览</button>
+        <button type="button" :class="{ active: chatOpen }" @click="chatOpen ? (chatOpen = false) : askAi()">AI</button>
       </div>
       <div class="gs-editor-actions">
-        <el-button text @click="askAi">
+        <el-button text :class="{ 'is-active': chatOpen }" @click="askAi">
           <el-icon><ChatDotRound /></el-icon>让 AI 改
         </el-button>
         <el-button :disabled="!dirty || saving" :loading="saving" type="primary" @click="saveCurrentFile">
           <el-icon><Check /></el-icon>保存
         </el-button>
-        <el-button :disabled="dirty" :loading="previewLoading" @click="refreshPreview">
+        <el-button :disabled="anyDirty" :loading="previewLoading" @click="refreshPreview">
           <el-icon><Refresh /></el-icon>刷新预览
         </el-button>
       </div>
     </header>
 
     <div class="gs-editor-body" :style="bodyGridStyle">
-      <aside class="gs-file-tree" aria-label="工程文件">
+      <aside v-show="treeVisible" class="gs-file-tree" aria-label="工程文件">
         <template v-for="row in treeRows" :key="row.path">
           <!-- 目录行：折叠/展开 -->
           <button
@@ -51,6 +57,7 @@
       </aside>
 
       <div
+        v-show="treeVisible && (editorVisible || previewVisible || chatOpen)"
         class="gs-resizer"
         role="separator"
         aria-orientation="vertical"
@@ -58,7 +65,19 @@
         @pointerdown="startResize($event, 'tree')"
       />
 
-      <main class="gs-editor-main">
+      <main v-show="editorVisible" class="gs-editor-main">
+        <div v-if="openPaths.length" class="gs-file-tabs">
+          <button
+            v-for="p in openPaths"
+            :key="p"
+            type="button"
+            class="gs-file-tab"
+            :class="{ 'is-active': p === activePath }"
+            :title="p"
+            @click="openFile(p)"
+            @click.middle.prevent="closeTab(p)"
+          ><span class="gs-tab-name">{{ fileNameOf(p) }}</span><span v-if="isTabDirty(p)" class="gs-tab-dot" /><span class="gs-tab-close" @click.stop="closeTab(p)">×</span></button>
+        </div>
         <div v-if="!activePath" class="gs-editor-placeholder">选择左侧文件开始编辑</div>
         <div v-else-if="activeIsBinary" class="gs-editor-placeholder">
           <el-icon :size="22"><Picture /></el-icon>
@@ -78,6 +97,7 @@
       </main>
 
       <div
+        v-show="editorVisible && (previewVisible || chatOpen)"
         class="gs-resizer"
         role="separator"
         aria-orientation="vertical"
@@ -85,14 +105,29 @@
         @pointerdown="startResize($event, 'preview')"
       />
 
-      <aside class="gs-preview-pane">
+      <aside v-show="previewVisible" class="gs-preview-pane">
         <div class="gs-preview-toolbar">
           <span>{{ project.orientation === 'portrait' ? '竖屏 9:16' : '横屏 16:9' }}</span>
-          <el-button size="small" text :loading="previewLoading" @click="openPreview">{{ previewUrl ? '重启预览' : '启动预览' }}</el-button>
+          <span class="gs-preview-actions">
+            <button
+              type="button"
+              class="gs-live-toggle"
+              :class="{ active: liveDanmakuOn }"
+              :title="liveDanmakuOn ? '关闭直播互动' : '把直播弹幕投递进游戏'"
+              :disabled="!previewUrl"
+              @click="toggleLiveDanmaku"
+            >
+              <span class="gs-live-dot" />
+              直播互动
+              <span v-if="liveDanmakuOn && danmakuSent" class="gs-live-count">{{ danmakuSent }}</span>
+            </button>
+            <el-button size="small" text :loading="previewLoading" @click="openPreview">{{ previewUrl ? '重启预览' : '启动预览' }}</el-button>
+          </span>
         </div>
         <div class="gs-preview-frame-wrap" :class="{ 'is-portrait': project.orientation === 'portrait' }">
           <iframe
             v-if="previewUrl"
+            ref="previewFrameRef"
             :key="previewKey"
             :src="previewUrl"
             class="gs-preview-frame"
@@ -147,6 +182,28 @@
           </div>
         </div>
       </aside>
+
+      <div
+        v-show="chatOpen && (treeVisible || editorVisible || previewVisible)"
+        class="gs-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        title="拖动调整宽度"
+        @pointerdown="startResize($event, 'chat')"
+      />
+
+      <aside v-show="chatOpen" class="gs-ai-pane" aria-label="AI 对话">
+        <div class="gs-ai-head">
+          <el-icon :size="13" class="gs-ai-icon"><ChatDotRound /></el-icon>
+          <span class="gs-ai-title">{{ currentConvTitle }}</span>
+          <span class="gs-ai-spacer"></span>
+          <button class="gs-ai-btn" title="收起对话" @click="chatOpen = false">
+            <el-icon :size="12"><ArrowRight /></el-icon>
+          </button>
+        </div>
+        <div class="gs-ai-msgs"><ChatMessageList /></div>
+        <ChatInputArea />
+      </aside>
     </div>
   </div>
   </Teleport>
@@ -154,11 +211,19 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ElMessage } from 'element-plus';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { ArrowLeft, ArrowRight, ChatDotRound, Check, Picture, Refresh } from '@element-plus/icons-vue';
 import CodeEditorPane from '../components/code/CodeEditorPane.vue';
+import ChatMessageList from '../components/chat/ChatMessageList.vue';
+import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import { api } from '../api/client';
-import { setLead } from '../stores/mode';
+import { activeMode, setLead, setMode } from '../stores/mode';
+import { useChatStore } from '../stores/chat';
+import { useAgentStore } from '../stores/agent';
+import { useGameDanmakuForward } from '../composables/useGameDanmakuForward';
+
+// 与 apps/server/src/plugins/game-studio/seed.ts 的 GAME_DESIGNER_AGENT_ID 同源
+const GAME_DESIGNER_AGENT_ID = 'a_builtin_game_designer';
 
 export interface GameProjectSummary {
   id: string;
@@ -202,7 +267,21 @@ const activeContent = ref('');
 const savedContent = ref('');
 const saving = ref(false);
 const previewUrl = ref('');
+const previewFrameRef = ref<HTMLIFrameElement | null>(null);
 const previewKey = ref(0);
+// 直播互动：把弹幕源投递进预览 iframe（游戏侧接 window.__yzDanmakuHandler）
+const liveDanmakuOn = ref(false);
+const danmakuForward = useGameDanmakuForward({ target: previewFrameRef, enabled: liveDanmakuOn });
+const danmakuSent = danmakuForward.sent;
+
+function toggleLiveDanmaku(): void {
+  if (!previewUrl.value) {
+    ElMessage.warning('先启动预览，再开直播互动');
+    return;
+  }
+  liveDanmakuOn.value = !liveDanmakuOn.value;
+  if (liveDanmakuOn.value) ElMessage.success('直播互动已开：弹幕会实时投递给游戏');
+}
 const previewLoading = ref(false);
 const consoleLines = ref<ConsoleLine[]>([]);
 const fpsDisplay = ref('FPS —');
@@ -215,6 +294,13 @@ const exportInfo = ref('');
 
 const dirty = computed(() => activeContent.value !== savedContent.value);
 const activeIsBinary = computed(() => BINARY_EXTS.has(extOf(activePath.value)));
+
+// 对话栏标题与开发工作台同源：取当前 game-studio 会话标题
+const chatStore = useChatStore();
+const agentStore = useAgentStore();
+const currentConvTitle = computed(
+  () => chatStore.conversations.find((c) => c.id === chatStore.currentConvId)?.title || '任务',
+);
 
 // ===== 文件树：折叠目录树（evidence/ 产物不进源码树） =====
 const EVIDENCE_PREFIX = 'evidence/';
@@ -273,20 +359,68 @@ watch(sourceFiles, (list) => {
   expandedDirs.value = dirs;
 }, { immediate: true });
 
-// ===== 三栏拖拽（文件树宽 / 预览宽，编辑器吃剩余空间）；网格 5 列 = 树|分隔条|编辑器|分隔条|预览 =====
+// ===== 四栏布局：每栏可独立折叠；网格列按可见栏拼装（隐藏元素 display:none 不占列） =====
 const treeWidth = ref(200);
 const previewWidth = ref(380);
-const bodyGridStyle = computed(() => ({
-  gridTemplateColumns: `${treeWidth}px 5px minmax(0, 1fr) 5px ${previewWidth}px`,
-}));
-let resizing: 'tree' | 'preview' | null = null;
+const chatWidth = ref(380);
+const treeVisible = ref(true);
+const editorVisible = ref(true);
+const previewVisible = ref(true);
+const chatOpen = ref(false);
+const bodyGridStyle = computed(() => {
+  const cols: string[] = [];
+  const add = (width: string): void => { if (cols.length) cols.push('5px'); cols.push(width); };
+  if (treeVisible.value) add(`${treeWidth.value}px`);
+  if (editorVisible.value) add('minmax(0, 1fr)');
+  if (previewVisible.value) add(`${previewWidth.value}px`);
+  if (chatOpen.value) add(`${chatWidth.value}px`);
+  return { gridTemplateColumns: cols.join(' ') || 'minmax(0, 1fr)' };
+});
+
+// ===== 多文件标签页：每份文件独立保存脏状态，切换不丢修改 =====
+const openPaths = ref<string[]>([]);
+const tabStates = ref<Record<string, { content: string; saved: string }>>({});
+const anyDirty = computed(() => dirty.value
+  || Object.values(tabStates.value).some((s) => s.content !== s.saved));
+
+function fileNameOf(path: string): string {
+  return path.split('/').pop() || path;
+}
+function isTabDirty(path: string): boolean {
+  if (path === activePath.value) return dirty.value;
+  const s = tabStates.value[path];
+  return !!s && s.content !== s.saved;
+}
+function stashCurrent(): void {
+  if (activePath.value) {
+    tabStates.value[activePath.value] = { content: activeContent.value, saved: savedContent.value };
+  }
+}
+function closeTab(path: string): void {
+  const wasActive = path === activePath.value;
+  if (wasActive) stashCurrent();
+  delete tabStates.value[path];
+  openPaths.value = openPaths.value.filter((p) => p !== path);
+  if (!wasActive) return;
+  const next = openPaths.value[openPaths.value.length - 1];
+  if (next) {
+    activePath.value = next;
+    activeContent.value = tabStates.value[next].content;
+    savedContent.value = tabStates.value[next].saved;
+  } else {
+    activePath.value = '';
+    activeContent.value = '';
+    savedContent.value = '';
+  }
+}
+let resizing: 'tree' | 'preview' | 'chat' | null = null;
 let resizeStartX = 0;
 let resizeStartW = 0;
 
-function startResize(event: PointerEvent, which: 'tree' | 'preview'): void {
+function startResize(event: PointerEvent, which: 'tree' | 'preview' | 'chat'): void {
   resizing = which;
   resizeStartX = event.clientX;
-  resizeStartW = which === 'tree' ? treeWidth.value : previewWidth.value;
+  resizeStartW = which === 'tree' ? treeWidth.value : which === 'preview' ? previewWidth.value : chatWidth.value;
   (event.currentTarget as HTMLElement).classList.add('is-dragging');
   window.addEventListener('pointermove', onResizeMove);
   window.addEventListener('pointerup', onResizeEnd);
@@ -298,8 +432,10 @@ function onResizeMove(event: PointerEvent): void {
   const delta = event.clientX - resizeStartX;
   if (resizing === 'tree') {
     treeWidth.value = Math.min(440, Math.max(150, resizeStartW + delta));
-  } else {
+  } else if (resizing === 'preview') {
     previewWidth.value = Math.min(720, Math.max(300, resizeStartW - delta));
+  } else if (resizing === 'chat') {
+    chatWidth.value = Math.min(560, Math.max(300, resizeStartW - delta));
   }
 }
 
@@ -311,14 +447,25 @@ function onResizeEnd(): void {
   document.body.classList.remove('gs-resizing');
 }
 
-// ===== AI 入口：切到游戏工作室的「游戏制作人」对话 =====
+// ===== AI 入口：浮层内嵌对话（不再关浮层切走），保留 dirty 拦截与场景主导标记 =====
 function askAi(): void {
-  if (dirty.value) {
+  if (anyDirty.value) {
     ElMessage.warning('有未保存修改，先保存再让 AI 接手');
     return;
   }
-  setLead('game-studio', 'ai'); // 切到 AI 主导布局：游戏制作人对话
-  props.onClose();
+  // 会话按 mode 隔离：确保对话面板读到的是 game-studio 场景（游戏制作人）
+  // game-studio 是运行时插件模式，静态类型不含它 → 用字符串比较
+  if (String(activeMode.value) !== 'game-studio') setMode('game-studio');
+  setLead('game-studio', 'ai');
+  // 从别的模式进入时 currentConvId 可能仍指旧场景会话：退回草稿态，
+  // 发送时按当前 mode 新建会话 → 自动挂 game-studio 的游戏制作人智能体
+  const picked = chatStore.conversations.find((c) => c.id === chatStore.currentConvId);
+  if (picked && String(picked.mode) !== 'game-studio') chatStore.currentConvId = '';
+  // 草稿态的发送目标跟随所选智能体：预置游戏制作人（不持久化，避免污染其他模式）
+  if (agentStore.agents.some((a) => a.id === GAME_DESIGNER_AGENT_ID)) {
+    agentStore.selectedId = GAME_DESIGNER_AGENT_ID;
+  }
+  chatOpen.value = !chatOpen.value;
 }
 
 function extOf(path: string): string {
@@ -349,19 +496,78 @@ async function loadFiles(): Promise<void> {
   }
 }
 
-async function openFile(path: string): Promise<void> {
-  if (dirty.value) {
-    ElMessage.warning('当前文件有未保存修改，先保存或放弃');
+// ===== 外部改动同步：AI 在对话里写盘（或别处 restore）后服务端 revision 前进 =====
+// 只刷新文件树与「没有本地未保存改动」的已打开文件：
+//   - 有脏改动的 tab 保持用户内容（不吞掉草稿），tab 上的脏点会提醒与磁盘不一致；
+//   - 当前文件若干净 → 直接同步为新内容（含 AI 改完立刻看到效果）。
+let syncing = false;
+async function reloadProject(): Promise<void> {
+  if (syncing) return;
+  syncing = true;
+  try {
+    const result = await api.get<{ project: { currentRevision: number; entry?: string }; files: WorkspaceFileInfo[]; recentEvidence: GameEvidenceSummary[] }>(
+      `/plugin/game-studio/projects/${props.project.id}`,
+    );
+    if (!('data' in result) || !result.data) return;
+    files.value = result.data.files || [];
+    revision.value = result.data.project?.currentRevision ?? revision.value;
+    evidenceList.value = result.data.recentEvidence || [];
+
+    const exists = new Set(files.value.map((f) => f.path));
+    // 已删除的文件：从 tab 里剔除
+    openPaths.value = openPaths.value.filter((p) => exists.has(p));
+    for (const p of Object.keys(tabStates.value)) if (!exists.has(p)) delete tabStates.value[p];
+
+    for (const path of [...openPaths.value]) {
+      if (BINARY_EXTS.has(extOf(path))) continue;
+      const state = tabStates.value[path];
+      const hasLocalEdit = state ? state.content !== state.saved : path === activePath.value && dirty.value;
+      if (hasLocalEdit) continue; // 本地有未保存改动：不覆盖
+      const r = await api.get<{ path: string; content: string }>(
+        `/plugin/game-studio/projects/${props.project.id}/files/${path}`,
+      );
+      if (!('data' in r) || !r.data) continue;
+      tabStates.value[path] = { content: r.data.content, saved: r.data.content };
+      if (path === activePath.value && !dirty.value) {
+        activeContent.value = r.data.content;
+        savedContent.value = r.data.content;
+      }
+    }
+    if (!activePath.value) {
+      const entry = result.data.project?.entry || 'index.html';
+      if (exists.has(entry)) await openFile(entry);
+    }
+    props.onProjectUpdated?.(revision.value);
+  } finally {
+    syncing = false;
+  }
+}
+
+async function openFile(path: string, opts: { force?: boolean } = {}): Promise<void> {
+  // force：外部（AI 写盘）已更新该文件 → 必须重读，不能走 tab 缓存
+  if (path === activePath.value) {
+    if (!opts.force) return;
+    delete tabStates.value[path];
+  } else {
+    stashCurrent();
+    if (!openPaths.value.includes(path)) openPaths.value.push(path);
+    activePath.value = path;
+    if (opts.force) delete tabStates.value[path];
+  }
+  if (BINARY_EXTS.has(extOf(path))) return; // 二进制：不进编辑器
+  const cached = tabStates.value[path];
+  if (cached) {
+    activeContent.value = cached.content;
+    savedContent.value = cached.saved;
     return;
   }
-  activePath.value = path;
-  if (BINARY_EXTS.has(extOf(path))) return; // 二进制：不进编辑器
   const result = await api.get<{ path: string; content: string }>(
     `/plugin/game-studio/projects/${props.project.id}/files/${path}`,
   );
   if ('data' in result && result.data) {
     activeContent.value = result.data.content;
     savedContent.value = result.data.content;
+    tabStates.value[path] = { content: result.data.content, saved: result.data.content };
   } else {
     ElMessage.error(apiError(result) || '读取文件失败');
     activePath.value = '';
@@ -433,7 +639,7 @@ function evidenceKindLabel(kind: string): string {
 }
 
 async function exportPackage(): Promise<void> {
-  if (dirty.value) {
+  if (anyDirty.value) {
     ElMessage.warning('有未保存修改，先保存再导出');
     return;
   }
@@ -484,7 +690,7 @@ function copyShareUrl(): void {
 
 async function runQa(kind: string): Promise<void> {
   if (qaRunning.value) return;
-  if (dirty.value) {
+  if (anyDirty.value) {
     ElMessage.warning('有未保存修改，先保存再生成质量证据');
     return;
   }
@@ -526,12 +732,36 @@ function onMessage(event: MessageEvent): void {
   if (consoleLines.value.length > 300) consoleLines.value.splice(0, consoleLines.value.length - 300);
 }
 
-function handleClose(): void {
-  if (dirty.value) {
-    ElMessage.warning('有未保存修改，请先保存');
+/**
+ * 返回。有未保存改动时不再静默拦住（原来只弹一条会飘走的 toast，
+ * 用户体感就是「返回按钮点不动」）——改为确认框：保存并返回 / 放弃并返回 / 取消。
+ */
+async function handleClose(): Promise<void> {
+  if (!anyDirty.value) {
+    props.onClose();
     return;
   }
-  props.onClose();
+  const dirtyFiles = [
+    ...(dirty.value && activePath.value ? [activePath.value] : []),
+    ...Object.entries(tabStates.value)
+      .filter(([p, s]) => s.content !== s.saved && p !== activePath.value)
+      .map(([p]) => p),
+  ];
+  const hint = dirtyFiles.length === 1
+    ? `「${dirtyFiles[0]}」有未保存修改`
+    : `有 ${dirtyFiles.length} 个文件未保存（${dirtyFiles.join('、')}）`;
+  try {
+    await ElMessageBox.confirm(`${hint}，关闭后将丢失这些改动。`, '还有未保存的修改', {
+      confirmButtonText: '保存并返回',
+      cancelButtonText: '放弃并返回',
+      distinguishCancelAndClose: true,
+      type: 'warning',
+    });
+    // 确认 = 先保存当前文件再返回
+    await saveCurrentFile();
+    if (anyDirty.value) return; // 其他文件仍有未保存改动：留在原地，不丢数据
+    props.onClose();
+  } catch { /* confirm 取消或关闭：保持打开，不做任何事 */ }
 }
 
 let underlayEl: HTMLElement | null = null;
@@ -548,10 +778,31 @@ onMounted(async () => {
   }
   document.body.classList.add('yz-game-editor-open');
   await loadFiles();
+  // AI 在对话里写盘后编辑器要跟着变：轮询工程 revision（低频，仅浮层打开期间）
+  pollTimer = window.setInterval(() => { void pollRevision(); }, 3000);
 });
+
+/** 轮询：服务端 revision 与本地不一致 → 全量同步；一致则不动（无请求浪费可接受，3s 一次） */
+let pollTimer = 0;
+let pollInflight = false;
+async function pollRevision(): Promise<void> {
+  if (pollInflight || syncing) return;
+  pollInflight = true;
+  try {
+    const r = await api.get<{ project: { currentRevision: number } }>(
+      `/plugin/game-studio/projects/${props.project.id}`,
+    );
+    if (!('data' in r) || !r.data?.project) return;
+    const remote = Number(r.data.project.currentRevision || 0);
+    if (remote !== revision.value) await reloadProject();
+  } catch { /* 单次失败忽略：下一轮自然重试 */ } finally {
+    pollInflight = false;
+  }
+}
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage);
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; }
   document.body.classList.remove('yz-game-editor-open');
   // 拖拽进行中卸载：清掉窗口级监听，避免泄漏
   onResizeEnd();
@@ -598,6 +849,76 @@ onBeforeUnmount(() => {
 .gs-editor-title strong { font-size: 15px; }
 .gs-editor-rev { color: var(--el-text-color-secondary); font-size: 12px; }
 .gs-editor-actions { display: flex; gap: 8px; flex: none; }
+.gs-editor-pane-toggles {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 7px;
+  flex: none;
+}
+.gs-editor-pane-toggles button {
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font: inherit;
+  font-size: 11px;
+  padding: 3px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.gs-editor-pane-toggles button:hover { background: var(--el-fill-color-light); }
+.gs-editor-pane-toggles button.active {
+  background: color-mix(in srgb, var(--el-color-primary) 12%, transparent);
+  color: var(--el-color-primary);
+}
+.gs-file-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 32px;
+  flex: none;
+  overflow-x: auto;
+  overflow-y: hidden;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  scrollbar-width: none;
+}
+.gs-file-tabs::-webkit-scrollbar { display: none; }
+.gs-file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+  padding: 0 10px;
+  flex: none;
+  border: 0;
+  border-right: 1px solid var(--el-border-color-lighter);
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.gs-file-tab:hover { background: var(--el-fill-color-light); }
+.gs-file-tab.is-active {
+  background: color-mix(in srgb, var(--el-color-primary) 10%, transparent);
+  color: var(--el-color-primary);
+}
+.gs-tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gs-tab-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--el-color-primary); flex: none; }
+.gs-tab-close {
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 3px;
+  color: var(--el-text-color-placeholder);
+  font-size: 13px;
+  line-height: 1;
+  flex: none;
+}
+.gs-tab-close:hover { background: var(--el-fill-color); color: var(--el-text-color-primary); }
 .gs-editor-body {
   flex: 1;
   min-height: 0;
@@ -691,6 +1012,44 @@ onBeforeUnmount(() => {
   color: var(--el-text-color-secondary);
   border-bottom: 1px solid var(--el-border-color-extra-light);
 }
+.gs-preview-actions { display: inline-flex; align-items: center; gap: 6px; }
+.gs-live-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 11px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.gs-live-toggle:disabled { opacity: 0.45; cursor: not-allowed; }
+.gs-live-toggle:hover:not(:disabled) { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+.gs-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--el-text-color-placeholder);
+}
+.gs-live-toggle.active {
+  border-color: var(--el-color-danger, #f56c6c);
+  color: var(--el-color-danger, #f56c6c);
+  background: color-mix(in srgb, var(--el-color-danger, #f56c6c) 8%, transparent);
+}
+.gs-live-toggle.active .gs-live-dot {
+  background: var(--el-color-danger, #f56c6c);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--el-color-danger, #f56c6c) 25%, transparent);
+  animation: gs-live-pulse 1.6s ease-in-out infinite;
+}
+.gs-live-count { font-variant-numeric: tabular-nums; opacity: 0.85; }
+@keyframes gs-live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
 .gs-preview-frame-wrap {
   flex: 1;
   min-height: 0;
@@ -736,5 +1095,51 @@ onBeforeUnmount(() => {
   word-break: break-all;
 }
 .gs-share-url { font-size: 10px; }
-/* 三栏宽度由内联 gridTemplateColumns 驱动（可拖拽），不再用断点写死 */
+.gs-editor-actions .el-button.is-active {
+  background: var(--el-color-primary-light-9, var(--el-fill-color-light));
+  color: var(--el-color-primary);
+}
+/* ===== 内嵌 AI 对话栏：与 CodeWorkbench 的 .cp-chat 同构，v-show 保活草稿 ===== */
+.gs-ai-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--el-border-color-lighter);
+  background: var(--el-bg-color);
+  overflow: hidden;
+}
+.gs-ai-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  flex: none;
+  border-bottom: 1px solid var(--el-border-color-extra-light);
+}
+.gs-ai-icon { color: var(--el-color-primary); }
+.gs-ai-title {
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-ai-spacer { flex: 1; }
+.gs-ai-btn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+}
+.gs-ai-btn:hover { background: var(--el-fill-color-light); color: var(--el-color-primary); }
+.gs-ai-msgs { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* 四栏宽度由内联 gridTemplateColumns 驱动（可拖拽），不再用断点写死 */
 </style>

@@ -2,9 +2,11 @@
 // 项目中心真实挂载测试（plan.md Task 2.3 验收）：mock API，验证空态/列表/创建/删除交互。
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
+import { createPinia } from 'pinia';
 import GameStudioWorkbench from './GameStudioWorkbench.vue';
 import ElementPlus from 'element-plus';
 import { api } from '../api/client';
+import { activeMode, setLead } from '../stores/mode';
 
 vi.mock('../api/client', () => ({
   api: {
@@ -15,6 +17,14 @@ vi.mock('../api/client', () => ({
   },
 }));
 
+// 对话面板依赖 Electron 子窗口 API，在 jsdom 里会抛；这里只关心「模式切换后渲染了谁」
+vi.mock('../components/chat/ChatMessageList.vue', () => ({
+  default: { name: 'ChatMessageList', template: '<div data-test="chat-msgs"></div>' },
+}));
+vi.mock('../components/chat/ChatInputArea.vue', () => ({
+  default: { name: 'ChatInputArea', template: '<div data-test="chat-input"></div>' },
+}));
+
 const mockedApi = vi.mocked(api);
 
 let app: App | null = null;
@@ -22,6 +32,12 @@ let host: HTMLElement | null = null;
 
 beforeEach(() => {
   localStorage.clear();
+  // 组件用 leadOf(activeMode.value) 决定布局：
+  // ① activeMode 必须是 game-studio —— setMode 会走 isModeBuilt 白名单校验，
+  //    而 game-studio 是运行时插件模式（测试里没有 runtimeDefs），所以直接赋值；
+  // ② lead 默认 human（「工程库 + 能力说明」布局）。
+  activeMode.value = 'game-studio';
+  setLead('game-studio', 'human');
   mockedApi.get.mockReset();
   mockedApi.post.mockReset();
   mockedApi.delete.mockReset();
@@ -55,6 +71,7 @@ async function mountWorkbench() {
   host = document.createElement('div');
   document.body.appendChild(host);
   app = createApp(GameStudioWorkbench, {});
+  app.use(createPinia());
   app.use(ElementPlus);
   app.mount(host);
   await nextTick();
@@ -166,5 +183,27 @@ describe('GameStudioWorkbench 挂载', () => {
     form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 0));
     expect(mockedApi.post).not.toHaveBeenCalled();
+  });
+
+  // 主导方双模式（与 dev / clip / ops 一致）：顶栏切换必须真的换布局，
+  // 不能只是写了个 lead 状态位、画面不动（本轮修复的就是这个）。
+  it('lead=human 显示能力说明栏；lead=ai 换成游戏制作人对话栏', async () => {
+    const el = await mountWorkbench();
+    expect(el.querySelector('.gs-side')).toBeTruthy();
+    expect(el.textContent).toContain('预览运行器');
+    expect(el.querySelector('.gs-chat-side')).toBeNull();
+
+    setLead('game-studio', 'ai');
+    await nextTick();
+    const side = el.querySelector('.gs-chat-side');
+    expect(side).toBeTruthy();
+    expect(side!.querySelector('.gs-chat-title')).toBeTruthy();
+    // 能力说明卡在 AI 模式下让位给对话
+    expect(el.textContent).not.toContain('预览运行器');
+
+    setLead('game-studio', 'human');
+    await nextTick();
+    expect(el.querySelector('.gs-chat-side')).toBeNull();
+    expect(el.textContent).toContain('预览运行器');
   });
 });
