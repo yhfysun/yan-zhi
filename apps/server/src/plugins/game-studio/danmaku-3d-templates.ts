@@ -174,7 +174,9 @@ const state = {
 const canvas = document.getElementById('game');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-renderer.shadowMap.enabled = true;
+// ★ 阴影在软件渲染（无 GPU 的回放环境）下极其昂贵，且夜景里几乎看不出投影层次。
+//   关掉阴影换帧率，视觉损失远小于收益。
+renderer.shadowMap.enabled = false;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 // ★ ACES 会压暗中间调，1.15 的曝光让深色木船亮不起来 → 拍出来是黑剪影。提到 1.9。
@@ -285,6 +287,63 @@ woodTex.repeat.set(3, 2);
 const deckTex = makeWoodTexture('#8a6a48', '#3a2a18', 14);
 deckTex.repeat.set(4, 4);
 
+/**
+ * 岩石/岸滩纹理：底色 + 多尺度噪点 + 裂纹。
+ * 岸滩用它之后才有"土石地"的感觉，纯色打光只会是一片灰。
+ */
+function makeRockTexture(baseColor, darkColor) {
+  const S = 512;
+  const cv = document.createElement('canvas');
+  cv.width = S; cv.height = S;
+  const c = cv.getContext('2d');
+  c.fillStyle = baseColor;
+  c.fillRect(0, 0, S, S);
+
+  // 大块斑驳
+  for (let i = 0; i < 260; i++) {
+    const x = Math.random() * S;
+    const y = Math.random() * S;
+    const r = 6 + Math.random() * 34;
+    c.globalAlpha = 0.03 + Math.random() * 0.09;
+    c.fillStyle = Math.random() > 0.5 ? darkColor : '#ffffff';
+    c.beginPath();
+    c.ellipse(x, y, r, r * (0.5 + Math.random()), Math.random() * 3, 0, 6.28);
+    c.fill();
+  }
+  // 细颗粒
+  for (let i = 0; i < 5000; i++) {
+    c.globalAlpha = 0.04 + Math.random() * 0.10;
+    c.fillStyle = Math.random() > 0.6 ? '#ffffff' : darkColor;
+    c.fillRect(Math.random() * S, Math.random() * S, 1.4, 1.4);
+  }
+  // 裂纹
+  c.globalAlpha = 0.22;
+  c.strokeStyle = darkColor;
+  for (let i = 0; i < 16; i++) {
+    c.lineWidth = 0.6 + Math.random() * 1.6;
+    c.beginPath();
+    let x = Math.random() * S;
+    let y = Math.random() * S;
+    c.moveTo(x, y);
+    for (let k = 0; k < 6; k++) {
+      x += (Math.random() - 0.5) * 90;
+      y += (Math.random() - 0.5) * 90;
+      c.lineTo(x, y);
+    }
+    c.stroke();
+  }
+  c.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.repeat.set(6, 6);
+  return tex;
+}
+
+const rockTex = makeRockTexture('#8a7a68', '#3a2f26');
+
 // ===== 光照 =====
 // ★ 战场是夜景，但相机正面必须有主光：只靠环境光 + 侧逆光，任何材质都会拍成黑块。
 const ambient = new THREE.AmbientLight(0x6a6488, 2.6);
@@ -293,8 +352,7 @@ scene.add(ambient);
 // 正面主光（相机后方打向场景）：这是让船体、楼阁、士兵有明暗层次的关键光
 const key = new THREE.DirectionalLight(0xcfd8f0, 2.4);
 key.position.set(10, 34, 60);
-key.castShadow = true;
-key.shadow.mapSize.set(1024, 1024);
+key.shadow.mapSize.set(512, 512);
 key.shadow.camera.left = -60;
 key.shadow.camera.right = 60;
 key.shadow.camera.top = 60;
@@ -342,26 +400,36 @@ function buildTerrain() {
 // 地形：已用真实三峡背景板做远景，程序化山体反而会挡住背景板（拍出来是一堵黑墙）。
 // 这里只保留贴水面的低矮岸滩，深度交给背景板与雾。
 {
-  // 只造两岸岸滩（宽度有限），中间江道完全空出来给水面 ——
-  // 上一版用 260×260 整块地台，把整片江盖成黑布，水面根本看不到。
-  const BANK_NEAR = 26;  // 江道半宽（放宽到 26，让江面成为主视觉，岸滩不再占掉半个屏幕）
-  const BANK_FAR = 110;  // 岸滩向外延伸
+  // 两岸陆地：用 Box 做有厚度的岸体（Plane 是零厚度平面片，
+  // 从斜侧看就是一块悬空板——上一版的紫红色板子就是它）。
+  const BANK_NEAR = 26;   // 江道半宽
+  const BANK_FAR = 120;   // 岸体向外延伸
+  const BANK_H = 14;      // 岸体厚度（足够深，看不到底边）
   for (const sign of [-1, 1]) {
-    const bankGeo = new THREE.PlaneGeometry(260, BANK_FAR - BANK_NEAR, 32, 8);
-    bankGeo.rotateX(-Math.PI / 2);
-    const pos = bankGeo.attributes.position;
-    for (let i = 0; i < pos.count; i++) {
-      const z = pos.getZ(i); // 局部坐标，靠江侧为负/正取决于翻转
-      const rise = Math.min(2.6, Math.abs(z) * 0.12);
-      pos.setY(i, rise);
+    const depth = BANK_FAR - BANK_NEAR;
+    const bankGeo = new THREE.BoxGeometry(260, BANK_H, depth, 32, 4, 8);
+    const posAttr = bankGeo.attributes.position;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < posAttr.count; i++) {
+      v.fromBufferAttribute(posAttr, i);
+      // 只在顶面做起伏（y 接近 +BANK_H/2 的顶点）
+      if (v.y > BANK_H / 2 - 0.01) {
+        const d = Math.abs(v.z) / depth;          // 0=靠江 1=靠外
+        const h = Math.min(5, d * 8) + Math.sin(v.x * 0.08) * 0.6 + Math.cos(v.z * 0.12) * 0.5;
+        posAttr.setY(i, BANK_H / 2 + h);
+      }
     }
     bankGeo.computeVertexNormals();
     const bank = new THREE.Mesh(bankGeo, new THREE.MeshStandardMaterial({
-      color: 0x2e2620, roughness: 0.96, metalness: 0.02,
+      map: rockTex,
+      color: 0x7a6a58,
+      roughness: 0.95,
+      metalness: 0.02,
     }));
     bank.receiveShadow = true;
-    // 把岸滩推到江道两侧
-    bank.position.set(0, 0, sign * (BANK_NEAR + (BANK_FAR - BANK_NEAR) / 2));
+    bank.castShadow = true;
+    // 顶面对齐到 y=0，岸体向下沉，江面（y=-1）与岸顶形成自然落差
+    bank.position.set(0, -BANK_H / 2, sign * (BANK_NEAR + depth / 2));
     scene.add(bank);
   }
 }
@@ -390,9 +458,10 @@ const waterMat = new THREE.ShaderMaterial({
     void main() {
       vUv = uv;
       vec3 p = position;
-      float w = sin(p.x * 0.16 + uTime * 1.1) * 0.35
-              + sin(p.z * 0.22 - uTime * 0.8) * 0.22
-              + sin((p.x + p.z) * 0.09 + uTime * 0.6) * 0.30;
+      // 加强波浪：原来总幅 ±0.87，远景下几乎看不出起伏
+      float w = sin(p.x * 0.16 + uTime * 1.1) * 0.75
+              + sin(p.z * 0.22 - uTime * 0.8) * 0.42
+              + sin((p.x + p.z) * 0.09 + uTime * 0.6) * 0.55;
       p.y += w;
       vWave = w;
       vPos = p;
@@ -409,18 +478,33 @@ const waterMat = new THREE.ShaderMaterial({
     varying vec3 vPos;
     varying float vWave;
     void main() {
-      float crest = smoothstep(-0.1, 0.55, vWave);
-      vec3 col = mix(uDeep, uCrest, crest * 0.65);
-      // 火光在近岸与中轴的映照
+      // ★ 波浪幅度之前只有 ±0.35，crest 几乎恒为 0 → 整片水面是一片死蓝。
+      //   这里用三组不同频率/方向的波叠加，crest 才有真实的明暗起伏。
+      float c1 = sin(vPos.x * 0.35 + uTime * 1.6) * 0.5 + 0.5;
+      float c2 = sin(vPos.z * 0.55 - uTime * 1.1 + vPos.x * 0.15) * 0.5 + 0.5;
+      float c3 = sin((vPos.x + vPos.z) * 0.22 + uTime * 2.2) * 0.5 + 0.5;
+      float crest = c1 * 0.45 + c2 * 0.35 + c3 * 0.20;
+
+      vec3 col = mix(uDeep, uCrest, smoothstep(0.35, 0.85, crest));
+
+      // 月光/天光的水面反光带：之前系数 0.35 + pow 6 太强，
+      // 在画面里是一道横贯的亮带（像一块霓虹灯牌）。降到 0.12 并提高幂次，只留细碎高光。
+      float sheen = pow(max(0.0, sin(vPos.x * 0.12 + uTime * 0.7)), 10.0) * 0.12;
+      col += vec3(0.55, 0.72, 0.95) * sheen;
+
+      // 火光倒影（近岸更亮）
       float distC = abs(vPos.z) / 30.0;
       float glow = (1.0 - clamp(distC, 0.0, 1.0)) * uFire;
-      col += uFireCol * glow * 0.55;
-      // 波峰高光
-      col += vec3(0.35, 0.55, 0.8) * pow(crest, 3.0) * 0.24;
-      // 远处压暗，增强纵深（原来压到 0.55 太狠，远处整片发黑）
+      col += uFireCol * glow * (0.7 + crest * 0.8);
+
+      // 波峰高光（收敛到细碎亮点，别铺成一整片）
+      col += vec3(0.62, 0.80, 1.0) * pow(max(0.0, crest - 0.72) * 3.5, 2.0) * 0.30;
+
+      // 远处雾化（跟场景雾一致，避免一条硬边）
       float depth = smoothstep(0.0, 1.0, vUv.y);
-      col *= mix(0.78, 1.0, depth);
-      gl_FragColor = vec4(col, 0.96);
+      col = mix(col * 0.55, col, depth);
+
+      gl_FragColor = vec4(col, 0.97);
     }
   \`,
 });
@@ -445,10 +529,10 @@ function buildShip(color, scale, linked) {
   // Extrude 在这种「扁长轮廓 + 大挤出深度」下生成的 UV 与法线都不可控，
   // 反复出现「渲染成圆盘」的问题。这里直接按剖面线扫掠出船体：
   //   沿船长取若干站位，每个站位给出「半宽 + 船底高 + 舷高」，连成侧面 + 甲板面。
-  const LEN = 14;        // 船长
-  const MAX_HALF = 1.85; // 最大半宽（船中）
-  const FREEBOARD = 2.6; // 舷高（水面到甲板）
-  const DRAFT = 1.4;     // 吃水（水面到船底）
+  const LEN = 9.5;       // 船长（收到 9.5：14:2.6 的比例太扁，像一片木板）
+  const MAX_HALF = 1.55; // 最大半宽（船中）
+  const FREEBOARD = 3.6; // 舷高（水面到甲板）—— 抬高才有楼船的体量
+  const DRAFT = 1.5;     // 吃水（水面到船底）
   const STATIONS = 24;   // 沿船长的分段数
 
   // 站位 t∈[-1,1] 上的船形包络：两头收窄、中段最宽
@@ -535,7 +619,9 @@ function buildShip(color, scale, linked) {
 
   const hullGeo = buildHullGeometry();
   const hullMat = new THREE.MeshStandardMaterial({
-    map: woodTex, color: 0xa8845c, roughness: 0.82, metalness: 0.05,
+    // 木纹 + 更强法线质感：粗糙度略降、加一点镜面，船体才有"上了漆的木头"的反光
+    map: woodTex, color: 0xb89060, roughness: 0.72, metalness: 0.12,
+    emissive: new THREE.Color(0x2a1a08), emissiveIntensity: 0.18,
     side: THREE.DoubleSide,
   });
   const hull = new THREE.Mesh(hullGeo, hullMat);
@@ -549,14 +635,14 @@ function buildShip(color, scale, linked) {
   });
   for (const side of [-1, 1]) {
     // ★ 护栏沿 X（船长）方向延伸，细长条的 length 参数是 Z 维，所以用 Box(LEN, h, thin) 再转
-    const railGeo = new THREE.BoxGeometry(LEN - 3.2, 0.14, 0.09);
+    const railGeo = new THREE.BoxGeometry(LEN - 2.2, 0.14, 0.09);
     const rail = new THREE.Mesh(railGeo, railMat);
     rail.position.set(0, FREEBOARD + 0.18, side * (MAX_HALF - 0.12));
     rail.castShadow = true;
     g.add(rail);
     for (let k = -3; k <= 3; k++) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.075, 0.44, 0.075), railMat);
-      post.position.set(k * 1.6, FREEBOARD - 0.02, side * (MAX_HALF - 0.12));
+      post.position.set(k * 1.1, FREEBOARD - 0.22, side * (MAX_HALF - 0.12));
       g.add(post);
     }
   }
@@ -566,7 +652,7 @@ function buildShip(color, scale, linked) {
     emissive: new THREE.Color(color), emissiveIntensity: 0.22,
   });
   const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 1.7), flagMat);
-  flag.position.set(-LEN / 2 + 1.8, 7.8, 0);
+  flag.position.set(-LEN / 2 + 1.4, FREEBOARD + 5.4, 0);
   flag.rotation.y = Math.PI / 2;
   g.add(flag);
 
@@ -600,15 +686,15 @@ function buildShip(color, scale, linked) {
     return mesh;
   }
   // 楼阁：从甲板（y≈FREEBOARD）往上叠两层，长轴沿船身（X）
-  deckHouse(5.6, 1.9, 1.1, FREEBOARD, 1);
-  deckHouse(3.8, 1.3, 0.95, FREEBOARD + 1.1, 1);
+  deckHouse(4.0, 2.2, 1.4, FREEBOARD, 1);
+  deckHouse(2.7, 1.5, 1.1, FREEBOARD + 1.4, 1);
 
   // ── 桅杆 + 帆 ──
   const mast = new THREE.Mesh(
     new THREE.CylinderGeometry(0.09, 0.13, 8.4, 10),
     new THREE.MeshStandardMaterial({ color: 0x6a5238, roughness: 0.9 }),
   );
-  mast.position.set(0.9, 6.0, 0);
+  mast.position.set(0.6, FREEBOARD + 3.6, 0);
   mast.castShadow = true;
   g.add(mast);
 
@@ -628,7 +714,7 @@ function buildShip(color, scale, linked) {
     emissive: new THREE.Color(0x2a1a10), emissiveIntensity: 0.12,
   }));
   // 帆挂在桅杆上：帆面法线朝向船舷方向（沿 X 轴张帆）
-  sail.position.set(0.9, 6.6, 0);
+  sail.position.set(0.6, FREEBOARD + 4.2, 0);
   sail.rotation.y = Math.PI / 2;
   sail.castShadow = true;
   g.add(sail);
@@ -685,17 +771,44 @@ function buildArmy(side, baseX, dir, color) {
   const COUNT = ROWS * COLS;
 
   // 躯干：胶囊。S 是整体人形尺度——之前 3.0 太大人墙挡住了船，降到 1.5
-  const S = 1.5;
-  const bodyGeo = new THREE.CapsuleGeometry(0.34 * S, 0.95 * S, 4, 8);
-  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.78, metalness: 0.18 });
+  const S = 1.8;
+  const bodyGeo = new THREE.CapsuleGeometry(0.34 * S, 0.95 * S, 3, 6);
+  // 甲胄：metalness 提到 0.45 + 弱自发光，夜景里才不会糊成一根暗柱子
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color, roughness: 0.52, metalness: 0.45,
+    emissive: new THREE.Color(color), emissiveIntensity: 0.12,
+  });
   const bodies = new THREE.InstancedMesh(bodyGeo, bodyMat, COUNT);
   bodies.castShadow = true;
 
   // 头
-  const headGeo = new THREE.SphereGeometry(0.26 * S, 10, 8);
+  const headGeo = new THREE.SphereGeometry(0.26 * S, 8, 6);
   const headMat = new THREE.MeshStandardMaterial({ color: 0xb08a6a, roughness: 0.82 });
   const heads = new THREE.InstancedMesh(headGeo, headMat, COUNT);
   heads.castShadow = true;
+
+  // 头盔：圆锥顶（斗笠盔），比光球体更像古代士兵
+  const helmGeo = new THREE.ConeGeometry(0.27 * S, 0.28 * S, 6);
+  const helmMat = new THREE.MeshStandardMaterial({
+    color: 0x8a8078, roughness: 0.62, metalness: 0.55,
+  });
+  const helms = new THREE.InstancedMesh(helmGeo, helmMat, COUNT);
+  helms.castShadow = true;
+  // 盔缨：顶上一小段红缨
+  const plumeGeo = new THREE.ConeGeometry(0.055 * S, 0.16 * S, 6);
+  const plumeMat = new THREE.MeshStandardMaterial({
+    color: 0x9a4a3a, roughness: 0.85,
+    emissive: new THREE.Color(0x2a0a08), emissiveIntensity: 0.15,
+  });
+  const plumes = new THREE.InstancedMesh(plumeGeo, plumeMat, COUNT);
+
+  // 盾牌：前排持的圆盾
+  const shieldGeo = new THREE.CylinderGeometry(0.33 * S, 0.33 * S, 0.07 * S, 8);
+  const shieldMat = new THREE.MeshStandardMaterial({
+    color: 0x8a6a3a, roughness: 0.72, metalness: 0.2,
+  });
+  const shields = new THREE.InstancedMesh(shieldGeo, shieldMat, COLS);
+  shields.castShadow = true;
 
   // 长矛（只有第一排持矛）
   const spearGeo = new THREE.CylinderGeometry(0.035 * S, 0.035 * S, 3.4 * S, 6);
@@ -719,7 +832,7 @@ function buildArmy(side, baseX, dir, color) {
       //   之前固定 y=1.35，兵悬在半空，从侧面看就是一条横带。
       const px = baseX + dir * c * 2.6;
       const pz = -46 + r * 6.5;
-      const groundY = Math.min(2.6, Math.abs(pz) * 0.12);
+      const groundY = 0;
       v.set(px, groundY + 0.9, pz);
       m.compose(v, q, one);
       bodies.setMatrixAt(i, m);
@@ -728,19 +841,40 @@ function buildArmy(side, baseX, dir, color) {
       m.compose(v, q, one);
       heads.setMatrixAt(i, m);
 
+      // 头盔戴在头顶（比头略高）
+      v.set(px, groundY + 2.48, pz);
+      m.compose(v, q, one);
+      helms.setMatrixAt(i, m);
+      // 盔缨再往上
+      v.set(px, groundY + 2.72, pz);
+      m.compose(v, q, one);
+      plumes.setMatrixAt(i, m);
+
       if (r === 0) {
+        // 长矛
         const tq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), dir * 0.1);
         v.set(px + dir * 0.65, groundY + 2.8, pz);
         m.compose(v, tq, one);
-        spears.setMatrixAt(spearIdx++, m);
+        spears.setMatrixAt(spearIdx, m);
+        // 盾牌：挡在身前（圆盾立起来）
+        // ★ 盾牌是圆柱（轴默认沿 Y），要立起来当盾面必须绕 **Z** 轴转 90°。
+        //   绕 X 转 90° 会让它躺平成一块地上的圆饼（上一版画面里那些圆盘就是它）。
+        const sq = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.PI / 2);
+        v.set(px - dir * 0.5, groundY + 1.5, pz + dir * 0.35);
+        m.compose(v, sq, one);
+        shields.setMatrixAt(spearIdx, m);
+        spearIdx++;
       }
       i++;
     }
   }
   bodies.instanceMatrix.needsUpdate = true;
   heads.instanceMatrix.needsUpdate = true;
+  helms.instanceMatrix.needsUpdate = true;
+  plumes.instanceMatrix.needsUpdate = true;
   spears.instanceMatrix.needsUpdate = true;
-  soldiers.add(bodies, heads, spears);
+  shields.instanceMatrix.needsUpdate = true;
+  soldiers.add(bodies, heads, helms, plumes, spears, shields);
 
   // 阵营底光：照亮该军士兵（几何体受光照影响，能被真正打亮）
   const sideLight = new THREE.PointLight(new THREE.Color(color), 9, 26, 2);
@@ -751,6 +885,9 @@ function buildArmy(side, baseX, dir, color) {
   soldiers.userData.bodies = bodies;
   soldiers.userData.heads = heads;
   soldiers.userData.spears = spears;
+  soldiers.userData.helms = helms;
+  soldiers.userData.plumes = plumes;
+  soldiers.userData.shields = shields;
   soldiers.userData.count = COUNT;
   soldiers.userData.rows = ROWS;
   soldiers.userData.cols = COLS;
@@ -948,30 +1085,95 @@ function loop(now) {
     const ss = new THREE.Vector3(1, 1, 1);
     for (let idx = 0; idx < bodies.count; idx++) {
       const row = Math.floor(idx / COLS);
-      const bob = Math.sin(now * 0.003 + idx * 1.7) * 0.05;
+      // ★ 真正的战斗动作，不是一个固定相位的轻微浮动：
+      //   - 每个兵各自相位（idx * 2.1）避免整排同步，看起来才像一群人在动；
+      //   - 前后冲杀（沿 Z 位移）+ 上下起伏 + 身体前倾，三段叠加；
+      //   - 第一排（接敌）动作幅度更大，后排小一些。
+      const phase = idx * 2.1;
+      const front = row === 0 ? 1 : 0.55;      // 前排更激烈
+      const charge = Math.sin(now * 0.0045 + phase) * 1.1 * front;  // 前后冲杀
+      const hop = Math.abs(Math.sin(now * 0.006 + phase)) * 0.28 * front; // 踏步起伏
+      const lean = Math.sin(now * 0.0045 + phase) * 0.22 * front;   // 前倾角
+
       // 弱方：后排逐渐压低（模拟溃退），而不是整块消失
       const rowAlive = row < 1 + Math.round(strength * 2);
-      const squash = rowAlive ? 1 : 0.45;
+      const squash = rowAlive ? 0.75 + 0.25 * Math.abs(Math.sin(now * 0.005 + phase)) : 0.4;
+
       // ★ 用绝对高度重算（不能对当前值累加，否则每帧叠加会一直往上飘）
-      const pz = -46 + row * 6.5;
-      const groundY = Math.min(2.6, Math.abs(pz) * 0.12);
+      const pz0 = -46 + row * 6.5;
+      const groundY = 0; // 岸体顶面已对齐 y=0，士兵直接站在上面
+      const pz = pz0 + charge;
+      const qLean = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), lean);
+
       bodies.getMatrixAt(idx, mm);
       mm.decompose(vv, qq, ss);
-      vv.y = groundY + 0.9 + bob + (rowAlive ? 0 : -0.30);
+      vv.set(vv.x, groundY + 0.9 + hop + (rowAlive ? 0 : -0.30), pz);
       ss.set(1, squash, 1);
-      mm.compose(vv, qq, ss);
+      mm.compose(vv, qLean, ss);
       bodies.setMatrixAt(idx, mm);
       if (heads) {
         heads.getMatrixAt(idx, mm);
         mm.decompose(vv, qq, ss);
-        vv.y = groundY + 2.3 + bob + (rowAlive ? 0 : -0.55);
+        // 头跟着身体一起前后动、一起倾
+        const headBase = (vv.x !== 0 || vv.y !== 0) ? groundY + 2.3 : groundY + 2.3;
+        vv.set(vv.x, headBase + hop + (rowAlive ? 0 : -0.55), pz);
         ss.set(1, 1, 1);
-        mm.compose(vv, qq, ss);
+        mm.compose(vv, qLean, ss);
         heads.setMatrixAt(idx, mm);
+      }
+      // 头盔 / 盔缨跟随头部（同样的位移与倾角）
+      // ★ 注意：这里是生成到工程里的纯 JS，不能出现 TS 语法（as const / 类型标注）
+      for (const entry of [[army.userData.helms, 0.18], [army.userData.plumes, 0.42]]) {
+        const parts = entry[0];
+        const offset = entry[1];
+        if (!parts) continue;
+        parts.getMatrixAt(idx, mm);
+        mm.decompose(vv, qq, ss);
+        vv.set(vv.x, groundY + 2.3 + offset + hop + (rowAlive ? 0 : -0.55), pz);
+        ss.set(1, 1, 1);
+        mm.compose(vv, qLean, ss);
+        parts.setMatrixAt(idx, mm);
       }
     }
     bodies.instanceMatrix.needsUpdate = true;
     if (heads) heads.instanceMatrix.needsUpdate = true;
+    if (army.userData.helms) army.userData.helms.instanceMatrix.needsUpdate = true;
+    if (army.userData.plumes) army.userData.plumes.instanceMatrix.needsUpdate = true;
+
+    // 长矛刺击：前排每根矛按各自相位向前捅出再收回。
+    // 之前长矛是建好就不动的静态柱子，整排兵看起来像站着发呆。
+    const spears = army.userData.spears;
+    const shields = army.userData.shields;
+    if (spears) {
+      const dirSign = isA ? 1 : -1;
+      for (let sidx = 0; sidx < spears.count; sidx++) {
+        spears.getMatrixAt(sidx, mm);
+        mm.decompose(vv, qq, ss);
+        const pPhase = sidx * 2.7;
+        // 刺击：快速捅出（前半程）再收回（后半程）
+        const thrustT = (Math.sin(now * 0.0055 + pPhase) + 1) * 0.5;
+        const thrust = thrustT * thrustT * 2.4 * dirSign;
+        vv.z += thrust;
+        // 矛尖随刺击前倾
+        const qThrust = new THREE.Quaternion().setFromAxisAngle(
+          new THREE.Vector3(0, 0, 1),
+          -thrustT * 0.45 * dirSign,
+        );
+        mm.compose(vv, qThrust, ss);
+        spears.setMatrixAt(sidx, mm);
+
+        // 盾牌跟着前排一起随刺击起伏（盾随人动，不是钉在地上的贴片）
+        if (shields) {
+          shields.getMatrixAt(sidx, mm);
+          mm.decompose(vv, qq, ss);
+          vv.z += thrust * 0.35;
+          mm.compose(vv, qq, ss);
+          shields.setMatrixAt(sidx, mm);
+        }
+      }
+      spears.instanceMatrix.needsUpdate = true;
+      if (shields) shields.instanceMatrix.needsUpdate = true;
+    }
   }
 
   // 粒子
