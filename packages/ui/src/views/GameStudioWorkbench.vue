@@ -1,6 +1,7 @@
 <template>
-  <div class="game-studio-page">
-    <header class="gs-hero">
+  <div class="game-studio-page" :class="`is-lead-${lead}`">
+    <!-- hero 只在人工模式显示：AI 模式要让位给对话，标题不需要占一屏 -->
+    <header v-if="lead === 'human'" class="gs-hero">
       <div class="gs-heading">
         <span class="gs-eyebrow"><el-icon :size="14"><VideoPlay /></el-icon>游戏工作室</span>
         <h2>制作自己的游戏</h2>
@@ -8,7 +9,44 @@
       </div>
     </header>
 
-    <div class="gs-layout">
+    <!-- ===== AI 模式：左「工程清单」+ 右「游戏制作人对话」，对话是主视觉 ===== -->
+    <div v-if="lead === 'ai'" class="gs-ai-layout">
+      <main class="gs-ai-chat">
+        <div class="gs-ai-chat-head">
+          <el-icon :size="14"><Monitor /></el-icon>
+          <span class="gs-ai-chat-title">{{ convTitle }}</span>
+          <span class="gs-ai-chat-hint">描述你想做的游戏，我来建工程、改代码、跑校验</span>
+        </div>
+        <div class="gs-ai-chat-msgs"><ChatMessageList /></div>
+        <ChatInputArea />
+      </main>
+
+      <aside class="gs-ai-side" aria-label="工程清单">
+        <div class="gs-ai-side-head">
+          <strong>我的工程</strong>
+          <el-button text size="small" :loading="loading" @click="refresh">
+            <el-icon><Refresh /></el-icon>
+          </el-button>
+        </div>
+        <div v-if="!projects.length" class="gs-ai-side-empty">
+          还没有工程，直接在左侧对我说你想要的游戏
+        </div>
+        <button
+          v-for="p in projects"
+          :key="p.id"
+          type="button"
+          class="gs-ai-proj"
+          :title="p.title"
+          @click="openEditor(p)"
+        >
+          <span class="gs-ai-proj-title">{{ p.title }}</span>
+          <span class="gs-ai-proj-meta">{{ p.orientation === 'portrait' ? '9:16' : '16:9' }} · rev {{ p.currentRevision }}</span>
+        </button>
+      </aside>
+    </div>
+
+    <!-- ===== 人工模式：工程库（新建 + 模板 + 我的工程）+ 能力说明 ===== -->
+    <div v-else class="gs-layout">
       <main class="gs-main">
         <section class="gs-section">
           <div class="gs-section-head">
@@ -155,8 +193,8 @@
         </section>
       </main>
 
-      <!-- 右栏：human = 能力与边界说明；ai = 游戏制作人对话（一屏内直接提需求） -->
-      <aside v-if="lead === 'human'" class="gs-side">
+      <!-- 右栏：能力与边界说明（人工模式专用；AI 模式的对话在主区） -->
+      <aside class="gs-side">
         <section class="gs-side-card">
           <div class="gs-side-title">
             <el-icon><Monitor /></el-icon>
@@ -192,15 +230,6 @@
           </el-button>
         </section>
       </aside>
-
-      <aside v-else class="gs-side gs-chat-side" aria-label="游戏制作人对话">
-        <div class="gs-chat-head">
-          <el-icon :size="13"><Monitor /></el-icon>
-          <span class="gs-chat-title">{{ convTitle }}</span>
-        </div>
-        <div class="gs-chat-msgs"><ChatMessageList /></div>
-        <ChatInputArea />
-      </aside>
     </div>
 
     <GameProjectEditor
@@ -213,7 +242,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
@@ -235,14 +264,32 @@ import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import { activeMode, leadOf } from '../stores/mode';
 import { useChatStore } from '../stores/chat';
+import { useAgentStore } from '../stores/agent';
 
-// 主导方：human = 现在这套「工程库 + 能力说明」布局；ai = 右侧换成游戏制作人对话。
+// 与 apps/server/src/plugins/game-studio/seed.ts 的 GAME_DESIGNER_AGENT_ID 同源
+const GAME_DESIGNER_AGENT_ID = 'a_builtin_game_designer';
+
+// 主导方：human = 现在这套「工程库 + 能力说明」布局；ai = 「对话主视觉 + 工程清单」。
 // 与 dev/ops/clip 一致（顶栏 WorkspaceModeSwitch 切的就是这个状态位），
 // 之前 game-studio 只写不读，切过去画面毫无变化。
 const lead = computed(() => leadOf(activeMode.value));
 const chatStore = useChatStore();
+const agentStore = useAgentStore();
 const convTitle = computed(
   () => chatStore.conversations.find((c) => c.id === chatStore.currentConvId)?.title || '游戏制作人',
+);
+
+// AI 模式下对话默认用游戏制作人：切进来时如果选中的是别的场景智能体（如短剧导演），改回来。
+// 只在「智能体已加载」时改，不持久化，避免污染其他模式的选择。
+watch(
+  () => lead.value,
+  (v) => {
+    if (v !== 'ai') return;
+    if (agentStore.agents.some((a) => a.id === GAME_DESIGNER_AGENT_ID)) {
+      agentStore.selectedId = GAME_DESIGNER_AGENT_ID;
+    }
+  },
+  { immediate: true },
 );
 
 interface GameProjectSummary {
@@ -644,30 +691,101 @@ onMounted(() => void refresh());
 .gs-pipeline li.is-active b { color: #0f766e; }
 .gs-pipeline b { display: block; margin-bottom: 8px; color: var(--el-text-color-placeholder); font-size: 10px; }
 .gs-pipeline span { font-size: 11px; }
-.gs-side { display: flex; flex-direction: column; gap: 14px; }
-/* AI 模式：右栏变成对话面板，需要撑满高度且内部独立滚动 */
-.gs-chat-side {
-  gap: 0;
-  height: calc(100vh - 180px);
-  min-height: 420px;
+/* ===== AI 模式：对话主视觉 + 左侧工程清单 ===== */
+/* 与人工模式的区别必须一眼可见：没有大标题、没有「新建工程」表单、没有模板墙，
+   中间直接是对话。之前只把右栏换掉、主区不动，切过去几乎没有视觉差异。 */
+.gs-ai-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 260px;
+  gap: 16px;
+  height: calc(100vh - 130px);
+  min-height: 480px;
+  max-width: 1320px;
+  margin: 6px auto 0;
+  align-items: stretch;
+}
+.gs-ai-chat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid var(--el-border-color-lighter);
   border-radius: 12px;
   background: var(--el-bg-color);
 }
-.gs-chat-head {
+.gs-ai-chat-head {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: none;
-  height: 34px;
-  padding: 0 12px;
-  font-size: 12px;
-  font-weight: 600;
+  height: 40px;
+  padding: 0 14px;
   border-bottom: 1px solid var(--el-border-color-extra-light);
 }
-.gs-chat-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gs-chat-msgs { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.gs-ai-chat-title { font-size: 13px; font-weight: 600; }
+.gs-ai-chat-hint {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--el-text-color-placeholder);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-ai-chat-msgs { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+.gs-ai-side {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+  padding: 10px 8px;
+  overflow-y: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 12px;
+  background: var(--el-fill-color-lighter);
+}
+.gs-ai-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 6px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--el-border-color-extra-light);
+  margin-bottom: 4px;
+}
+.gs-ai-side-empty {
+  padding: 14px 8px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--el-text-color-placeholder);
+}
+.gs-ai-proj {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+.gs-ai-proj:hover { background: var(--el-fill-color); }
+.gs-ai-proj-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+.gs-ai-proj-meta { font-size: 11px; color: var(--el-text-color-placeholder); }
+
+.gs-side { display: flex; flex-direction: column; gap: 14px; }
 .gs-side-card { padding: 16px; }
 .gs-side-title { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13px; }
 .gs-capability { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; font-size: 12px; border-top: 1px solid var(--el-border-color-extra-light); }

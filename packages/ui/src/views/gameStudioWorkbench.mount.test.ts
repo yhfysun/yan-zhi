@@ -187,23 +187,28 @@ describe('GameStudioWorkbench 挂载', () => {
 
   // 主导方双模式（与 dev / clip / ops 一致）：顶栏切换必须真的换布局，
   // 不能只是写了个 lead 状态位、画面不动（本轮修复的就是这个）。
-  it('lead=human 显示能力说明栏；lead=ai 换成游戏制作人对话栏', async () => {
+  it('lead=human 是工程库布局；lead=ai 换成「对话主视觉 + 工程清单」', async () => {
     const el = await mountWorkbench();
-    expect(el.querySelector('.gs-side')).toBeTruthy();
+    // 人工：大标题 + 新建工程表单 + 模板墙 + 能力说明栏
+    expect(el.textContent).toContain('制作自己的游戏');
+    expect(el.textContent).toContain('新建工程');
     expect(el.textContent).toContain('预览运行器');
-    expect(el.querySelector('.gs-chat-side')).toBeNull();
+    expect(el.querySelector('.gs-ai-layout')).toBeNull();
 
     setLead('game-studio', 'ai');
     await nextTick();
-    const side = el.querySelector('.gs-chat-side');
-    expect(side).toBeTruthy();
-    expect(side!.querySelector('.gs-chat-title')).toBeTruthy();
-    // 能力说明卡在 AI 模式下让位给对话
+    // AI：对话占主区，工程库退成侧栏；标题/表单/模板墙让位
+    const aiLayout = el.querySelector('.gs-ai-layout');
+    expect(aiLayout).toBeTruthy();
+    expect(aiLayout!.querySelector('.gs-ai-chat')).toBeTruthy();
+    expect(aiLayout!.querySelector('.gs-ai-side')).toBeTruthy();
+    expect(el.textContent).not.toContain('制作自己的游戏');
+    expect(el.textContent).not.toContain('新建工程');
     expect(el.textContent).not.toContain('预览运行器');
 
     setLead('game-studio', 'human');
     await nextTick();
-    expect(el.querySelector('.gs-chat-side')).toBeNull();
-    expect(el.textContent).toContain('预览运行器');
+    expect(el.querySelector('.gs-ai-layout')).toBeNull();
+    expect(el.textContent).toContain('新建工程');
   });
 });
