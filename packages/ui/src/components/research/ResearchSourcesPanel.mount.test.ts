@@ -80,6 +80,12 @@ beforeEach(() => {
         url: 'https://example.com/spec',
         author: 'Example',
         text: '清洗后的公开正文。\n\n[内容已截断：原长度 50000 字符]',
+        images: ['https://example.com/image-1.jpg'],
+        comments: [{
+          author: '评论者',
+          text: '公开评论内容',
+          likes: 7,
+        }],
       }],
     },
   });
@@ -139,6 +145,8 @@ describe('ResearchSourcesPanel', () => {
     }));
     await vi.waitFor(() => expect(host.textContent).toContain('清洗后的公开正文。'));
     expect(host.textContent).toContain('内容已截断');
+    expect(host.querySelector('img[alt*="图片 1"]')).not.toBeNull();
+    expect(host.textContent).toContain('公开评论内容');
   });
 
   it('shows a retryable error when source reading is limited', async () => {

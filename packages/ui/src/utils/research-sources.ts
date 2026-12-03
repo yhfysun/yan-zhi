@@ -21,6 +21,13 @@ export interface ResearchFailure {
   hint: string;
 }
 
+export interface ResearchComment {
+  author: string;
+  text: string;
+  likes?: number;
+  publishedAt?: string;
+}
+
 export interface ResearchSource {
   sourceId: string;
   channel: string;
@@ -34,6 +41,9 @@ export interface ResearchSource {
   truncated: boolean;
   toolCallId: string;
   updatedAt?: number;
+  images?: string[];
+  comments?: ResearchComment[];
+  warnings?: string[];
 }
 
 export interface ResearchStep {
@@ -243,6 +253,28 @@ function sourceFromItem(
     || allocateSourceId(used, preferredSourceId || textOf(item.sourceId, 20));
   if (!existing) used.add(sourceId);
   const body = textOf(item.text, 40_000);
+  const images = Array.isArray((item as Record<string, unknown>).images)
+    ? ((item as Record<string, unknown>).images as unknown[])
+      .map((value) => textOf(value, 2_048))
+      .filter((value) => /^https?:\/\//i.test(value))
+      .slice(0, 12)
+    : [];
+  const comments = Array.isArray((item as Record<string, unknown>).comments)
+    ? ((item as Record<string, unknown>).comments as Record<string, unknown>[])
+      .map((comment) => ({
+        author: textOf(comment.author, 120),
+        text: textOf(comment.text, 1_000),
+        likes: Number(comment.likes) || undefined,
+        publishedAt: textOf(comment.publishedAt, 120),
+      }))
+      .filter((comment) => !!comment.text)
+      .slice(0, 30)
+    : [];
+  const warnings = Array.isArray((item as Record<string, unknown>).warnings)
+    ? ((item as Record<string, unknown>).warnings as unknown[])
+      .map((value) => textOf(value, 500))
+      .filter(Boolean)
+    : [];
   return {
     sourceId,
     channel,
@@ -255,6 +287,9 @@ function sourceFromItem(
     contentLoaded: action === 'search' ? !!existing?.contentLoaded : !!body,
     truncated: action !== 'search' && body.includes('[内容已截断'),
     toolCallId: existing?.toolCallId || toolCallId,
+    images: images.length ? images : existing?.images || [],
+    comments: comments.length ? comments : existing?.comments || [],
+    warnings: warnings.length ? warnings : existing?.warnings || [],
   };
 }
 
@@ -281,6 +316,9 @@ export function mergeResearchSources(
       contentLoaded: addition.contentLoaded || !!previous?.contentLoaded,
       summary: addition.summary || previous?.summary || '',
       toolCallId: previous?.toolCallId || addition.toolCallId,
+      images: addition.images?.length ? addition.images : previous?.images || [],
+      comments: addition.comments?.length ? addition.comments : previous?.comments || [],
+      warnings: addition.warnings?.length ? addition.warnings : previous?.warnings || [],
     });
     byUrl.set(key, sourceId);
   }

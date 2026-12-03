@@ -19,7 +19,7 @@ export const RESEARCH_LIMITS = {
 } as const;
 
 export type ResearchAction = 'search' | 'read' | 'transcript';
-export type ResearchErrorCode = 'BAD_INPUT' | 'UPSTREAM_BROKEN' | 'TIMEOUT' | 'RATE_LIMITED' | 'NOT_FOUND' | 'UNSUPPORTED';
+export type ResearchErrorCode = 'BAD_INPUT' | 'UPSTREAM_BROKEN' | 'TIMEOUT' | 'RATE_LIMITED' | 'NOT_FOUND' | 'UNSUPPORTED' | 'AUTH_REQUIRED';
 
 export interface ResearchChannel {
   key: string;
@@ -62,6 +62,16 @@ export interface ResearchItem {
   author: string;
   publishedAt: string;
   text: string;
+  images?: string[];
+  comments?: ResearchComment[];
+  warnings?: string[];
+}
+
+export interface ResearchComment {
+  author: string;
+  text: string;
+  likes?: number;
+  publishedAt?: string;
 }
 
 export interface ResearchFailure {
@@ -111,6 +121,9 @@ export interface ResearchGuardScope {
 export interface ResearchCallOptions {
   scope?: ResearchGuardScope;
   guard?: ResearchCallGuard;
+  auth?: {
+    xiaohongshuCookie?: string;
+  };
 }
 
 interface ResearchGuardLimits {
@@ -201,7 +214,7 @@ const CHANNELS: ResearchChannel[] = [
   { key: 'github', name: 'GitHub', tier: 'default', description: '仓库搜索、README、Issue 与 PR 正文', actions: ['search', 'read'], status: 'ready', limitation: '匿名 API 有速率限制。' },
   { key: 'v2ex', name: 'V2EX', tier: 'optional', description: '公开索引搜索与网页正文读取', actions: ['search', 'read'], status: 'limited', limitation: '搜索依赖公开搜索索引，不读取登录内容。' },
   { key: 'youtube', name: 'YouTube', tier: 'optional', description: '公开索引搜索、视频详情与已有公开字幕', actions: ['search', 'read', 'transcript'], status: 'limited', limitation: '只读取无需登录即可访问的已有字幕；不自动转写视频音频。' },
-  { key: 'xiaohongshu', name: '小红书', tier: 'optional', description: '公开索引中的笔记标题与链接', actions: ['search'], status: 'limited', limitation: '不读取登录态、图片、评论或反爬内容；需要站内正文时应打开原链接。' },
+  { key: 'xiaohongshu', name: '小红书', tier: 'optional', description: '公开索引搜索，以及用户授权后的笔记正文、图片和公开评论', actions: ['search', 'read'], status: 'limited', limitation: '必须由用户主动保存加密 Cookie；不提供发帖、点赞、私信或绕过风控。' },
   { key: 'xueqiu', name: '雪球', tier: 'optional', description: '公开索引搜索', actions: ['search'], status: 'limited', limitation: '不接入行情或登录接口。' },
 ];
 
@@ -471,9 +484,9 @@ export function getResearchStatus(): ResearchStatus {
   return {
     available: true,
     provider: 'builtin',
-    version: '1.0.0',
+    version: '1.1.0',
     readOnly: true,
-    message: '言智内置联网调研已就绪。无需安装外部 CLI，所有渠道只读访问公开内容。',
+    message: '言智内置联网调研已就绪。无需安装外部 CLI；公开渠道直接只读访问，小红书可经用户授权读取。',
     limits: RESEARCH_LIMITS,
   };
 }
@@ -771,6 +784,136 @@ async function readYoutube(
   );
 }
 
+function xiaohongshuNoteId(rawUrl: string): string {
+  const url = new URL(rawUrl);
+  return url.pathname.match(/\/(?:explore|discovery\/item)\/([^/?#]+)/)?.[1] || '';
+}
+
+function xiaohongshuInitialState(html: string): any | null {
+  const json = extractBalancedObject(html, '__INITIAL_STATE__');
+  if (!json) return null;
+  try {
+    return JSON.parse(json);
+  } catch {
+    try {
+      return JSON.parse(json.replace(/:\s*undefined(?=\s*[,}])/g, ':null'));
+    } catch {
+      return null;
+    }
+  }
+}
+
+function xiaohongshuNoteFromState(state: any, noteId: string): any | null {
+  const map = state?.note?.noteDetailMap || state?.noteDetailMap;
+  if (map && typeof map === 'object') {
+    const direct = map[noteId]?.note || map[noteId];
+    if (direct && typeof direct === 'object') return direct;
+    for (const entry of Object.values(map)) {
+      const candidate = (entry as any)?.note || entry;
+      if (candidate && typeof candidate === 'object') return candidate;
+    }
+  }
+  const stack = [state];
+  while (stack.length) {
+    const current = stack.pop();
+    if (!current || typeof current !== 'object') continue;
+    if (
+      (current.noteId === noteId || current.note_id === noteId || current.id === noteId)
+      && (typeof current.desc === 'string' || typeof current.title === 'string')
+    ) {
+      return current;
+    }
+    for (const value of Object.values(current)) {
+      if (value && typeof value === 'object') stack.push(value);
+    }
+  }
+  return null;
+}
+
+function xiaohongshuImages(note: any): string[] {
+  const list = Array.isArray(note?.imageList) ? note.imageList : [];
+  const urls = list
+    .map((image: any) => image?.urlDefault || image?.urlPre || image?.infoList?.[0]?.url || '')
+    .map((value: unknown) => String(value || '').trim())
+    .filter((value: string) => /^https?:\/\//i.test(value));
+  return [...new Set(urls)].slice(0, 12);
+}
+
+function xiaohongshuComments(note: any): ResearchComment[] {
+  const list = Array.isArray(note?.comments?.list)
+    ? note.comments.list
+    : Array.isArray(note?.commentList)
+      ? note.commentList
+      : [];
+  return list.slice(0, 30).map((comment: any) => ({
+    author: stripMarkup(String(comment?.userInfo?.nickname || comment?.user?.nickname || '')).slice(0, 120),
+    text: stripMarkup(String(comment?.content || comment?.text || '')).slice(0, 1_000),
+    likes: Number(comment?.likeCount || comment?.likes || 0) || undefined,
+    publishedAt: comment?.createTime ? new Date(Number(comment.createTime)).toISOString() : '',
+  })).filter((comment: ResearchComment) => !!comment.text);
+}
+
+async function readXiaohongshu(
+  url: string,
+  maxChars: number,
+  cookie: string,
+  signal?: AbortSignal,
+): Promise<ResearchItem> {
+  const noteId = xiaohongshuNoteId(url);
+  if (!noteId) throw new ResearchError('BAD_INPUT', '无法从链接识别小红书笔记 ID。');
+  const response = await fetchText(url, {
+    trusted: true,
+    signal,
+    headers: {
+      ...(cookie ? { cookie } : {}),
+      referer: 'https://www.xiaohongshu.com/',
+      'accept-language': 'zh-CN,zh;q=0.9',
+    },
+  });
+  const state = xiaohongshuInitialState(response.text);
+  const note = state ? xiaohongshuNoteFromState(state, noteId) : null;
+  if (!note) {
+    const loginWall = /登录后查看|扫码登录|登录\/注册/i.test(response.text.slice(0, 200_000));
+    if (!cookie || loginWall) {
+      throw new ResearchError(
+        'AUTH_REQUIRED',
+        '该小红书内容需要登录，请先在联网调研中连接小红书账号。',
+        '保存小红书 Cookie 后会加密存放，模型无法读取。',
+      );
+    }
+    throw new ResearchError('UPSTREAM_BROKEN', '小红书页面结构发生变化，暂时无法解析笔记。', '可尝试重新连接账号或打开原始链接。');
+  }
+  const images = xiaohongshuImages(note);
+  const comments = xiaohongshuComments(note);
+  const tags = (Array.isArray(note?.tagList) ? note.tagList : [])
+    .map((tag: any) => String(tag?.name || tag || '').replace(/^#/, '').trim())
+    .filter(Boolean);
+  const body = String(note?.desc || note?.description || note?.title || '').trim();
+  const lines = [
+    body,
+    tags.length ? `标签：${tags.map((tag: string) => `#${tag}`).join(' ')}` : '',
+    images.length ? `图片：${images.length} 张` : '',
+    comments.length
+      ? `公开评论：\n${comments.map((comment) => `- ${comment.author || '匿名用户'}：${comment.text}${comment.likes ? `（${comment.likes} 赞）` : ''}`).join('\n')}`
+      : '公开评论：当前页面未返回可读评论。',
+  ].filter(Boolean);
+  const item = webItem(
+    String(note?.title || '小红书笔记'),
+    url,
+    lines.join('\n\n'),
+    'xiaohongshu',
+    String(note?.user?.nickname || note?.user?.name || ''),
+    note?.time ? new Date(Number(note.time)).toISOString() : '',
+    maxChars,
+  );
+  return {
+    ...item,
+    images,
+    comments,
+    warnings: comments.length ? [] : ['公开评论为空；平台可能要求登录后继续加载。'],
+  };
+}
+
 export async function readResearch(
   input: { url: unknown; maxChars?: unknown; transcriptOnly?: unknown; sourceId?: unknown },
   signal?: AbortSignal,
@@ -792,6 +935,9 @@ export async function readResearch(
     item = await readGithub(url, maxChars, signal);
   } else if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
     item = await readYoutube(url, maxChars, transcriptOnly, signal);
+  } else if (host === 'xiaohongshu.com' || host.endsWith('.xiaohongshu.com')) {
+    if (transcriptOnly) throw new ResearchError('UNSUPPORTED', '小红书链接不支持字幕读取。');
+    item = await readXiaohongshu(url, maxChars, String(options.auth?.xiaohongshuCookie || ''), signal);
   } else {
     if (transcriptOnly) throw new ResearchError('UNSUPPORTED', '首版仅支持 B 站与 YouTube 公开字幕读取。');
     const response = await fetchText(url, { signal });

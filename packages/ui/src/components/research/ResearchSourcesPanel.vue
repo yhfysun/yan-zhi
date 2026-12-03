@@ -70,6 +70,33 @@
             </div>
           </div>
 
+          <div v-if="source.images?.length" class="research-source-images" aria-label="来源图片">
+            <a
+              v-for="(image, index) in source.images"
+              :key="image"
+              :href="image"
+              target="_blank"
+              rel="noopener noreferrer"
+              :aria-label="`打开来源图片 ${index + 1}`"
+            >
+              <img :src="image" :alt="`${source.title} 图片 ${index + 1}`" loading="lazy" referrerpolicy="no-referrer" />
+            </a>
+          </div>
+
+          <div v-if="source.comments?.length" class="research-source-comments">
+            <strong>公开评论 {{ source.comments.length }}</strong>
+            <p v-for="(comment, index) in source.comments.slice(0, 5)" :key="comment.author + index">
+              <b>{{ comment.author || '匿名用户' }}</b>
+              <span>{{ comment.text }}</span>
+              <small v-if="comment.likes">{{ comment.likes }} 赞</small>
+            </p>
+          </div>
+
+          <div v-if="source.warnings?.length" class="research-source-warning">
+            <el-icon><Warning /></el-icon>
+            <span>{{ source.warnings.join('；') }}</span>
+          </div>
+
           <div class="research-source-actions">
             <el-button
               size="small"
@@ -390,6 +417,69 @@ function focusSource(sourceId: string): void {
 }
 .research-source-flags .is-warning {
   color: var(--color-warning, #b45309);
+}
+.research-source-images {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 9px;
+}
+.research-source-images a {
+  display: block;
+  min-width: 0;
+  aspect-ratio: 1;
+  overflow: hidden;
+  border: 1px solid var(--color-border, color-mix(in srgb, var(--color-text) 10%, transparent));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+}
+.research-source-images img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.research-source-comments {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 9px;
+  padding: 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-text) 4%, transparent);
+}
+.research-source-comments > strong {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+}
+.research-source-comments p {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 3px 6px;
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.research-source-comments b {
+  color: var(--color-text);
+  font-weight: 600;
+}
+.research-source-comments small {
+  color: var(--color-text-tertiary);
+  font-size: 9.5px;
+}
+.research-source-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  color: var(--color-warning, #b45309);
+  font-size: 10.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 .research-source-actions {
   flex-wrap: wrap;

@@ -26,6 +26,7 @@ export const ENCRYPTED_COLUMNS: ReadonlyArray<{ table: string; column: string; b
   { table: 'saved_password', column: 'password_enc', by: 'routes/browser.ts（浏览器保存的密码）' },
   { table: 'mcp_credential', column: 'secret_enc', by: 'mcp/client-manager.ts（MCP 凭据）' },
   { table: 'data_source', column: 'password_enc', by: 'services/connector.ts（数据源连接）' },
+  { table: 'research_xiaohongshu_auth', column: 'cookies_enc', by: 'research/xiaohongshu-auth.ts（小红书授权 Cookie）' },
 ];
 
 /** 三段式密文（iv:tag:ciphertext，均 base64）。plugin_storage 里的密文没有固定列名，只能按形状认。 */

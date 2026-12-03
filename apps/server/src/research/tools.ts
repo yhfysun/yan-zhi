@@ -6,6 +6,11 @@ import {
   readResearch,
   searchResearch,
 } from './connectors.js';
+import {
+  getXiaohongshuCookie,
+  markXiaohongshuAuthExpired,
+  markXiaohongshuAuthVerified,
+} from './xiaohongshu-auth.js';
 
 function toolOk(value: unknown): { content: Array<{ type: 'text'; text: string }>; isError: boolean } {
   return { content: [{ type: 'text', text: JSON.stringify(value) }], isError: false };
@@ -35,6 +40,17 @@ function failurePayload(error: unknown): Record<string, unknown> {
       hint: '检查网络与公开渠道状态，必要时换用其他公开来源。',
     },
   };
+}
+
+function researchAuth(userId?: string): { xiaohongshuCookie?: string } {
+  if (!userId) return {};
+  return { xiaohongshuCookie: getXiaohongshuCookie(userId) };
+}
+
+function noteResearchAuthFailure(error: unknown, userId?: string): void {
+  if (userId && error instanceof ResearchError && error.code === 'AUTH_REQUIRED') {
+    markXiaohongshuAuthExpired(userId);
+  }
 }
 
 class ResearchSearchTool implements BuiltInTool {
@@ -77,8 +93,10 @@ class ResearchSearchTool implements BuiltInTool {
           conversationId: ctx?.conversationId,
           toolCallId: ctx?.toolCallId,
         },
+        auth: researchAuth(ctx?.userId),
       }));
     } catch (error) {
+      noteResearchAuthFailure(error, ctx?.userId);
       return toolError(failurePayload(error));
     }
   }
@@ -110,7 +128,7 @@ class ResearchReadTool implements BuiltInTool {
 
   async execute(args: Record<string, unknown>, ctx?: ToolContext) {
     try {
-      return toolOk(await readResearch({
+      const result = await readResearch({
         url: args.url,
         maxChars: args.maxChars,
         sourceId: args.sourceId,
@@ -120,8 +138,17 @@ class ResearchReadTool implements BuiltInTool {
           conversationId: ctx?.conversationId,
           toolCallId: ctx?.toolCallId,
         },
-      }));
+        auth: researchAuth(ctx?.userId),
+      });
+      if (
+        ctx?.userId
+        && /^https?:\/\/(?:www\.)?xiaohongshu\.com\//i.test(String(args.url || ''))
+      ) {
+        markXiaohongshuAuthVerified(ctx.userId);
+      }
+      return toolOk(result);
     } catch (error) {
+      noteResearchAuthFailure(error, ctx?.userId);
       return toolError(failurePayload(error));
     }
   }
@@ -154,8 +181,10 @@ class ResearchTranscriptTool implements BuiltInTool {
           conversationId: ctx?.conversationId,
           toolCallId: ctx?.toolCallId,
         },
+        auth: researchAuth(ctx?.userId),
       }));
     } catch (error) {
+      noteResearchAuthFailure(error, ctx?.userId);
       return toolError(failurePayload(error));
     }
   }

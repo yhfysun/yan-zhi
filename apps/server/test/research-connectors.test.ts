@@ -268,6 +268,92 @@ describe('built-in research connectors', () => {
     expect(result.items[0].text).toContain('可公开读取的视频说明');
   });
 
+  it('reads an authenticated Xiaohongshu note with images and public comments', async () => {
+    const fetchMock = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      expect(new Headers(init?.headers).get('cookie')).toContain('web_session=fixture');
+      return new Response(`
+        <html>
+          <head><title>公开笔记 - 小红书</title></head>
+          <body>
+            <script>
+              window.__INITIAL_STATE__ = {
+                "note": {
+                  "noteDetailMap": {
+                    "note-fixture": {
+                      "note": {
+                        "noteId": "note-fixture",
+                        "title": "五四运动史料阅读笔记",
+                        "desc": "整理公开史料、纪录片与引用格式。\\n#历史 #五四运动",
+                        "user": { "nickname": "公开作者" },
+                        "imageList": [
+                          { "urlDefault": "https://sns-img.example.com/1.jpg" },
+                          { "urlPre": "https://sns-img.example.com/2.jpg" }
+                        ],
+                        "comments": {
+                          "list": [
+                            {
+                              "content": "这条公开评论补充了书目。",
+                              "userInfo": { "nickname": "评论者" },
+                              "likeCount": "7"
+                            }
+                          ]
+                        },
+                        "time": 1777777777000
+                      }
+                    }
+                  }
+                }
+              };
+            </script>
+          </body>
+        </html>
+      `, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await readResearch({
+      url: 'https://www.xiaohongshu.com/explore/note-fixture',
+      sourceId: 'S6',
+    }, undefined, {
+      guard: new ResearchCallGuard(),
+      auth: { xiaohongshuCookie: 'web_session=fixture; a1=public' },
+    });
+
+    expect(result.items[0]).toMatchObject({
+      sourceId: 'S6',
+      channel: 'xiaohongshu',
+      title: '五四运动史料阅读笔记',
+      author: '公开作者',
+      images: [
+        'https://sns-img.example.com/1.jpg',
+        'https://sns-img.example.com/2.jpg',
+      ],
+      comments: [{
+        author: '评论者',
+        text: '这条公开评论补充了书目。',
+        likes: 7,
+      }],
+    });
+    expect(result.items[0].text).toContain('整理公开史料');
+    expect(result.items[0].text).toContain('评论者');
+  });
+
+  it('requires an explicit Xiaohongshu account connection when the note needs login', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(`
+      <html><body>
+        <div>登录后查看笔记</div>
+        <script>window.__INITIAL_STATE__ = {};</script>
+      </body></html>
+    `, { status: 200, headers: { 'content-type': 'text/html' } })));
+
+    await expect(readResearch({
+      url: 'https://www.xiaohongshu.com/explore/private-note',
+    }, undefined, { guard: new ResearchCallGuard() })).rejects.toMatchObject({
+      code: 'AUTH_REQUIRED',
+      message: '该小红书内容需要登录，请先在联网调研中连接小红书账号。',
+    });
+  });
+
   it('falls back to the public index when the Bilibili search API is blocked', async () => {
     const fetchMock = vi.fn(async (url: string | URL | Request) => {
       const target = String(url);

@@ -171,6 +171,12 @@ describe('research source reads and citations', () => {
         author: 'Example',
         publishedAt: '2026-12-03',
         text: '清洗后的正文\n\n[内容已截断：原长度 50000 字符]',
+        images: ['https://example.com/image-1.jpg'],
+        comments: [{
+          author: '评论者',
+          text: '公开评论',
+          likes: 3,
+        }],
       }],
       budget: {
         action: 'read',
@@ -189,6 +195,8 @@ describe('research source reads and citations', () => {
       sourceId: 'S1',
       contentLoaded: true,
       truncated: true,
+      images: ['https://example.com/image-1.jpg'],
+      comments: [expect.objectContaining({ author: '评论者', text: '公开评论', likes: 3 })],
     });
     expect(merged[0].content).toContain('清洗后的正文');
   });
