@@ -185,9 +185,8 @@ router.get('/:id/memory', async (req: Request, res: Response) => {
     const data = await readSpaceMemory(userId, req.params.id);
     res.json({ data });
   } catch (e: unknown) {
-    res.status(e instanceof Error && e.message.includes('不存在') ? 404 : 500).json({
-      error: e instanceof Error ? e.message : String(e),
-    });
+    const message = e instanceof Error ? e.message : String(e);
+    res.status(message.includes('不存在') ? 404 : message.includes('敏感内容') ? 400 : 500).json({ error: message });
   }
 });
 
@@ -204,8 +203,9 @@ router.put('/:id/memory', async (req: Request, res: Response) => {
     });
     res.json({ data: r });
   } catch (e: unknown) {
-    res.status(e instanceof Error && e.message.includes('不存在') ? 404 : 500).json({
-      error: e instanceof Error ? e.message : String(e),
+    const message = e instanceof Error ? e.message : String(e);
+    res.status(message.includes('不存在') ? 404 : message.includes('敏感内容') ? 400 : 500).json({
+      error: message,
     });
   }
 });

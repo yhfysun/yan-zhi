@@ -5,6 +5,7 @@ import { db } from '../db.js';
 import { embedText } from './ollama-embed.js';
 import { createLogger } from './logger.js';
 import { verifyMemoryEvidence, type MemoryEvidenceMessage } from './memory-evidence.js';
+import { classifySensitiveMemoryContent, redactSensitiveMemoryData } from './memory-sensitive.js';
 import type { MemoryWriteItem } from './memory-service.js';
 
 const logger = createLogger('memory-candidates');
@@ -142,10 +143,6 @@ function normalizeRisk(value: unknown): MemoryCandidateRisk {
   return value === 'high' || value === 'medium' || value === 'low' ? value : 'medium';
 }
 
-function hasSensitiveContent(content: string): boolean {
-  return /(密码|口令|密钥|api[_ -]?key|token|secret|身份证|护照号|银行卡|信用卡|cvv|验证码)/i.test(content);
-}
-
 export function shouldAutoApproveMemoryCandidate(
   mode: MemoryGovernanceMode,
   input: Pick<MemoryCandidateInput, 'action' | 'risk' | 'confidence' | 'sourceType' | 'evidenceValidated'>,
@@ -254,8 +251,10 @@ export async function submitMemoryCandidates(
   for (const raw of inputs) {
     const content = String(raw.content || '').trim();
     if (!content) continue;
-    if (hasSensitiveContent(content)) {
+    const sensitive = classifySensitiveMemoryContent(content);
+    if (sensitive.sensitive) {
       result.skippedSensitive++;
+      logger.warn(`[memory-candidate] 已拒绝敏感候选：${sensitive.category} / ${sensitive.reason}`);
       continue;
     }
 
@@ -270,14 +269,16 @@ export async function submitMemoryCandidates(
       sourceType: evidence.evidenceValidated === false && raw.sourceType === 'user_statement'
         ? 'assistant_inference'
         : (raw.sourceType || 'assistant_inference'),
-      source: evidence.source,
+      source: redactSensitiveMemoryData(evidence.source),
       evidenceValidated: evidence.evidenceValidated,
       confidence: evidence.evidenceValidated === false
         ? Math.min(Math.max(0, Math.min(1, Number(raw.confidence ?? 0.7))), 0.6)
         : Math.max(0, Math.min(1, Number(raw.confidence ?? 0.7))),
-      reasons: evidence.error
-        ? [...(raw.reasons || []), `证据校验未通过：${evidence.error}。为保证可追溯性，只能进入待确认。`]
-        : (raw.reasons || []),
+      reasons: redactSensitiveMemoryData(
+        evidence.error
+          ? [...(raw.reasons || []), `证据校验未通过：${evidence.error}。为保证可追溯性，只能进入待确认。`]
+          : (raw.reasons || []),
+      ),
     };
     const key = idempotencyKey(userId, input);
     const id = `memcand_${randomUUID()}`;
@@ -406,7 +407,10 @@ export async function decideMemoryCandidate(
   ).get(candidateId, userId) as MemoryCandidateRow | undefined;
   if (!candidate) throw new Error('记忆建议不存在');
   if (candidate.status !== 'pending') throw new Error('这条建议已经处理过了');
-  if (hasSensitiveContent(editedContent || candidate.content)) throw new Error('敏感内容不能写入记忆');
+  const sensitive = classifySensitiveMemoryContent(editedContent || candidate.content);
+  if (sensitive.sensitive) {
+    throw new Error(`敏感内容不能写入记忆：${sensitive.reason}`);
+  }
   if (editedContent?.trim()) {
     candidate.content = editedContent.trim();
     db.prepare('UPDATE memory_candidate SET content = ? WHERE id = ? AND user_id = ?')
@@ -662,12 +666,80 @@ export function recordManualMemoryDecision(
   return recordMemoryDecision(userId, action, 'human', actorId, memoryIds, before);
 }
 
-export function listMemoryDecisions(userId: string, limit = 50, offset = 0): { rows: MemoryDecisionRow[]; total: number } {
-  const total = (db.prepare('SELECT COUNT(*) AS c FROM memory_decision WHERE user_id = ?').get(userId) as any)?.c || 0;
+export type MemoryDecisionCategory =
+  | 'all'
+  | 'human'
+  | 'automated'
+  | 'manual'
+  | 'rejected'
+  | 'undo'
+  | 'tool'
+  | 'system';
+
+export interface MemoryDecisionListOptions {
+  limit?: number;
+  offset?: number;
+  category?: MemoryDecisionCategory | string;
+  keyword?: string;
+  from?: number;
+  to?: number;
+}
+
+export function listMemoryDecisions(
+  userId: string,
+  options: MemoryDecisionListOptions = {},
+): { rows: MemoryDecisionRow[]; total: number } {
+  const limit = Math.min(Math.max(Number(options.limit) || 50, 1), 100);
+  const offset = Math.max(Number(options.offset) || 0, 0);
+  let where = 'user_id = ?';
+  const args: unknown[] = [userId];
+
+  switch (String(options.category || 'all')) {
+    case 'human':
+      where += " AND actor_type = 'human'";
+      break;
+    case 'automated':
+      where += " AND actor_type = 'policy'";
+      break;
+    case 'manual':
+      where += " AND action LIKE 'manual:%'";
+      break;
+    case 'rejected':
+      where += " AND action = 'reject'";
+      break;
+    case 'undo':
+      where += " AND action LIKE 'undo:%'";
+      break;
+    case 'tool':
+      where += " AND actor_type = 'tool'";
+      break;
+    case 'system':
+      where += " AND actor_type IN ('tool','system','workflow')";
+      break;
+    default:
+      break;
+  }
+
+  const keyword = String(options.keyword || '').trim();
+  if (keyword) {
+    const like = `%${keyword}%`;
+    where += ' AND (action LIKE ? OR actor_id LIKE ? OR before_json LIKE ? OR after_json LIKE ?)';
+    args.push(like, like, like, like);
+  }
+  if (Number.isFinite(Number(options.from))) {
+    where += ' AND created_at >= ?';
+    args.push(Number(options.from));
+  }
+  if (Number.isFinite(Number(options.to))) {
+    where += ' AND created_at <= ?';
+    args.push(Number(options.to));
+  }
+
+  const total = (db.prepare(`SELECT COUNT(*) AS c FROM memory_decision WHERE ${where}`).get(...args) as any)?.c || 0;
   const rows = db.prepare(
-    `SELECT * FROM memory_decision WHERE user_id = ?
+    `SELECT * FROM memory_decision WHERE ${where}
      ORDER BY created_at DESC LIMIT ? OFFSET ?`,
-  ).all(userId, Math.min(Math.max(limit, 1), 100), Math.max(offset, 0)) as MemoryDecisionRow[];
+  ).all(...args, limit, offset) as MemoryDecisionRow[];
   return { rows, total };
 }
 

@@ -140,6 +140,14 @@ describe('② appendTaskProgress：真实文件系统落盘（不是"源码里�
     expect(readFileSync(progressBackup, 'utf8')).toContain('第一批做到第二章');
   });
 
+  it('★ 空间记忆和任务进展都会拒绝真实凭证值', async () => {
+    const { appendSpaceMemory, appendTaskProgress } = await import('../src/services/space-memory');
+    await expect(appendSpaceMemory('u1', 'sp_test', '数据库密码是 P@ssw0rd-2026')).rejects.toThrow(/敏感内容/);
+    const progress = await appendTaskProgress('conv_1', 'completed', 'API key: sk-live-51H8mQ2bT9xW');
+    expect(progress.ok, '含凭证的任务进展不得落盘').toBe(false);
+    expect(existsSync(join(spaceDir, 'MEMORY.md'))).toBe(false);
+  });
+
   it('★ 多次追加必须都是独立一行（不能把上次的覆盖掉）', async () => {
     const { appendTaskProgress } = await import('../src/services/space-memory');
     await appendTaskProgress('conv_1', 'max_steps', '第一批完成');

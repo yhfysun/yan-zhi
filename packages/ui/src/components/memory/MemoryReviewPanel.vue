@@ -53,6 +53,7 @@
             :key="candidate.id"
             class="review-card"
             :class="{ selected: selected?.id === candidate.id }"
+            :data-candidate-id="candidate.id"
             role="listitem"
             tabindex="0"
             @click="selectCandidate(candidate)"
@@ -104,10 +105,16 @@
 
       <Teleport to="body" :disabled="!isMobile">
         <section
+          ref="detailRef"
           class="review-detail"
           :class="{ 'mobile-open': mobileDetailOpen }"
+          :role="isMobile ? 'dialog' : undefined"
+          :aria-modal="isMobile ? 'true' : undefined"
+          aria-labelledby="memory-review-detail-title"
           aria-live="polite"
           aria-label="记忆建议详情"
+          :tabindex="isMobile ? -1 : undefined"
+          @keydown="handleDetailKeydown"
         >
         <template v-if="selected">
           <header class="detail-head">
@@ -119,7 +126,7 @@
                 </span>
                 <span class="risk-pill" :class="selected.risk">{{ candidateRiskLabel(selected.risk) }}</span>
               </div>
-              <h3>{{ selected.title }}</h3>
+              <h3 id="memory-review-detail-title">{{ selected.title }}</h3>
               <p>
                 置信度 {{ Math.round(Number(selected.confidence) * 100) }}% ·
                 {{ memoryScopeLabel(selected.scope_type) }} ·
@@ -128,11 +135,12 @@
             </div>
             <el-button
               v-if="isMobile"
+              ref="closeButtonRef"
               class="mobile-close"
               :icon="X"
               circle
               aria-label="返回列表"
-              @click="mobileDetailOpen = false"
+              @click="closeMobileDetail()"
             />
           </header>
 
@@ -211,7 +219,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
   ArchiveRestore, Brain, Check, CircleAlert, GitCompareArrows, GitMerge, MessageSquareQuote,
@@ -234,6 +242,10 @@ const selectedIds = ref<string[]>([]);
 const editing = ref(false);
 const editedContent = ref('');
 const mobileDetailOpen = ref(false);
+const detailRef = ref<HTMLElement | null>(null);
+const closeButtonRef = ref<any>(null);
+let previousBodyOverflow = '';
+let detailHistoryPushed = false;
 
 const filters = computed(() => [
   { value: 'all', label: '全部', count: store.candidates.length },
@@ -297,7 +309,78 @@ function selectCandidate(candidate: MemoryCandidateRow) {
   selectedId.value = candidate.id;
   editing.value = false;
   editedContent.value = candidate.content;
-  if (isMobile.value) mobileDetailOpen.value = true;
+  if (isMobile.value) {
+    if (!mobileDetailOpen.value) {
+      history.pushState(
+        { ...(history.state || {}), yzMemoryDetail: candidate.id },
+        '',
+        location.href,
+      );
+      detailHistoryPushed = true;
+    }
+    mobileDetailOpen.value = true;
+  }
+}
+
+function closeMobileDetail(fromPopState = false) {
+  if (!mobileDetailOpen.value) return;
+  mobileDetailOpen.value = false;
+  editing.value = false;
+  if (detailHistoryPushed && !fromPopState) history.back();
+  detailHistoryPushed = false;
+  nextTick(() => {
+    const targetId = selectedId.value;
+    const target = [...document.querySelectorAll<HTMLElement>('[data-candidate-id]')]
+      .find((element) => element.dataset.candidateId === targetId);
+    target?.focus();
+  });
+}
+
+function detailFocusables(): HTMLElement[] {
+  const root = detailRef.value;
+  if (!root) return [];
+  return [...root.querySelectorAll<HTMLElement>(
+    'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+  )].filter((element) => element.getClientRects().length > 0 || element === document.activeElement);
+}
+
+function handleDetailKeydown(event: KeyboardEvent) {
+  if (!isMobile.value || !mobileDetailOpen.value) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeMobileDetail();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const focusables = detailFocusables();
+  if (!focusables.length) {
+    event.preventDefault();
+    detailRef.value?.focus();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function handleWindowKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && mobileDetailOpen.value) {
+    event.preventDefault();
+    closeMobileDetail();
+  }
+}
+
+function handlePopState() {
+  if (!mobileDetailOpen.value) return;
+  detailHistoryPushed = false;
+  closeMobileDetail(true);
 }
 
 function toggleSelected(id: string, checked: boolean) {
@@ -335,7 +418,7 @@ async function decide(decision: 'approve' | 'reject') {
       content: contentToSubmit,
     });
     selectedIds.value = selectedIds.value.filter((id) => id !== candidateId);
-    mobileDetailOpen.value = false;
+    closeMobileDetail();
     ElMessage.success(decision === 'approve' ? '记忆变更已生效' : '已忽略这条建议');
     emit('changed');
   } catch (error) {
@@ -366,9 +449,29 @@ async function refresh() {
 }
 
 onMounted(() => {
+  window.addEventListener('popstate', handlePopState);
+  window.addEventListener('keydown', handleWindowKeydown);
   if (!store.candidates.length) {
     store.loadCandidates().catch(() => {});
   }
+});
+
+watch(mobileDetailOpen, async (open) => {
+  if (open) {
+    previousBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    await nextTick();
+    const closeButton = detailRef.value?.querySelector<HTMLElement>('.mobile-close');
+    (closeButton || closeButtonRef.value)?.focus?.();
+  } else {
+    document.body.style.overflow = previousBodyOverflow;
+  }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('popstate', handlePopState);
+  window.removeEventListener('keydown', handleWindowKeydown);
+  document.body.style.overflow = previousBodyOverflow;
 });
 </script>
 

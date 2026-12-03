@@ -12,6 +12,7 @@ import { db } from '../db.js';
 import { serverState } from '../state.js';
 import { estimateTokens, runSerial, pruneSerialChains, type SerialChains } from '@yan-zhi/shared';
 import { createLogger } from './logger.js';
+import { classifySensitiveMemoryContent } from './memory-sensitive.js';
 
 const logger = createLogger('space-memory');
 
@@ -285,6 +286,8 @@ export async function writeSpaceMemory(
   const filePath = getSpaceMemoryPath(space);
   const backupPath = spaceMemoryBackupPath(space);
   const text = String(content || '').replace(/\r\n/g, '\n');
+  const sensitive = classifySensitiveMemoryContent(text);
+  if (sensitive.sensitive) throw new Error(`敏感内容不能写入空间记忆：${sensitive.reason}`);
   let before = '';
   // ★ A2：与 `appendLineWithHeader` **共用同一条链表**（同一文件的两个写入口必须互斥，
   //   否则"整文件覆盖"会与并发的"追加"互相踩踏 —— 覆盖掉的条目静默消失）。
@@ -323,6 +326,8 @@ export async function appendSpaceMemory(
   if (!space) throw new Error('空间不存在或不属于当前用户');
   const line = String(entry || '').trim().replace(/\s*\n+\s*/g, ' '); // 追加语义=一行一条，压平换行
   if (!line) throw new Error('content 为必填项');
+  const sensitive = classifySensitiveMemoryContent(line);
+  if (sensitive.sensitive) throw new Error(`敏感内容不能写入空间记忆：${sensitive.reason}`);
   const filePath = getSpaceMemoryPath(space);
   const backupPath = spaceMemoryBackupPath(space);
   // ★ 顺手做一次任务进展行的滚动淘汰（2026-10-09）：人工/模型追加也是写入路径，
@@ -754,6 +759,10 @@ export async function distillStaleProgress(
 
     const digest = (await distill(toDistill)).trim();
     if (!digest) return false; // 模型放弃 → 保留原样（不删）
+    if (classifySensitiveMemoryContent(digest).sensitive) {
+      logger.warn('[space-memory] 蒸馏结果包含敏感信息，放弃写入并保留原始进度');
+      return false;
+    }
 
     // ① 蒸馏稿写进 MEMORY.md（同样走滚动淘汰，避免蒸馏稿本身堆积）
     await appendLineWithHeader(
@@ -898,6 +907,10 @@ export async function appendTaskProgress(
     const spaceId = resolveConversationSpaceId(conversationId);
     const fullLine = flattenForProgress(summary, PROGRESS_FULL_MAX);
     if (!fullLine) return { ok: false };
+    if (classifySensitiveMemoryContent(fullLine).sensitive) {
+      logger.warn('[space-memory] 任务进展包含敏感信息，跳过落盘');
+      return { ok: false };
+    }
 
     const stamp = nowStamp();
     const bits = [`【${OUTCOME_LABEL[outcome] ?? outcome}】`];

@@ -9,6 +9,32 @@
         <el-button :icon="RefreshCw" @click="loadAll">刷新</el-button>
       </header>
 
+      <div class="history-filters">
+        <el-select v-model="actorFilter" aria-label="按操作来源筛选" @change="applyFilters">
+          <el-option label="全部来源" value="all" />
+          <el-option label="人工操作" value="human" />
+          <el-option label="自动处理" value="automated" />
+          <el-option label="工具/系统" value="system" />
+          <el-option label="拒绝建议" value="rejected" />
+          <el-option label="撤销记录" value="undo" />
+        </el-select>
+        <el-select v-model="timeFilter" aria-label="按时间筛选" @change="applyFilters">
+          <el-option label="全部时间" :value="0" />
+          <el-option label="最近 7 天" :value="7" />
+          <el-option label="最近 30 天" :value="30" />
+          <el-option label="最近 90 天" :value="90" />
+        </el-select>
+        <el-input
+          v-model="keyword"
+          clearable
+          placeholder="搜索动作、执行者或记录内容"
+          aria-label="搜索记忆变更"
+          @keyup.enter="applyFilters"
+          @clear="applyFilters"
+        />
+        <el-button :icon="Search" aria-label="应用记忆变更筛选" @click="applyFilters" />
+      </div>
+
       <div class="timeline">
         <div v-if="store.governanceLoading" class="timeline-loading" aria-busy="true">
           <el-skeleton v-for="n in 5" :key="n" :rows="2" animated />
@@ -25,7 +51,7 @@
             </div>
             <p>{{ decisionSummary(decision) }}</p>
             <div class="timeline-actions">
-              <span class="actor-pill">{{ decision.actor_type === 'policy' ? '省心/平衡规则' : '人工操作' }}</span>
+              <span class="actor-pill">{{ actorLabel(decision.actor_type) }}</span>
               <el-button
                 v-if="decision.undoable"
                 text
@@ -36,6 +62,18 @@
             </div>
           </div>
         </article>
+      </div>
+      <div v-if="store.decisionTotal > decisionPageSize" class="history-pagination">
+        <span>共 {{ store.decisionTotal }} 条</span>
+        <el-pagination
+          v-model:current-page="decisionPage"
+          :page-size="decisionPageSize"
+          :total="store.decisionTotal"
+          layout="prev, pager, next"
+          background
+          small
+          @current-change="loadDecisions"
+        />
       </div>
     </div>
 
@@ -63,10 +101,10 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
-  ArchiveRestore, Bot, CheckCheck, GitMerge, RefreshCw, RotateCcw, ShieldCheck, Trash2, UserRoundCheck,
+  ArchiveRestore, Bot, CheckCheck, GitMerge, RefreshCw, RotateCcw, Search, ShieldCheck, Trash2, UserRoundCheck,
 } from 'lucide-vue-next';
 import {
   useMemoryStore,
@@ -77,17 +115,57 @@ import { formatMemoryTime, parseMemoryJson } from './memory-utils';
 
 const emit = defineEmits<{ changed: [] }>();
 const store = useMemoryStore();
+const actorFilter = ref<'all' | 'human' | 'automated' | 'system' | 'rejected' | 'undo'>('all');
+const timeFilter = ref<0 | 7 | 30 | 90>(0);
+const keyword = ref('');
+const decisionPage = ref(1);
+const decisionPageSize = 20;
+
+async function loadDecisions() {
+  await store.loadDecisions({
+    page: decisionPage.value,
+    pageSize: decisionPageSize,
+    category: actorFilter.value,
+    keyword: keyword.value,
+    days: timeFilter.value,
+  });
+  if (!store.decisions.length && decisionPage.value > 1) {
+    decisionPage.value = 1;
+    await store.loadDecisions({
+      page: 1,
+      pageSize: decisionPageSize,
+      category: actorFilter.value,
+      keyword: keyword.value,
+      days: timeFilter.value,
+    });
+  }
+}
+
+async function applyFilters() {
+  decisionPage.value = 1;
+  await loadDecisions().catch((error) => {
+    ElMessage.error(error instanceof Error ? error.message : '筛选失败');
+  });
+}
 
 async function loadAll() {
   try {
     await Promise.all([
-      store.loadDecisions(),
+      loadDecisions(),
       store.loadTombstones(),
       store.loadGovernanceStats(),
     ]);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '加载变更记录失败');
   }
+}
+
+function actorLabel(actorType: string): string {
+  if (actorType === 'policy') return '省心/平衡规则';
+  if (actorType === 'tool') return '工具写入';
+  if (actorType === 'workflow') return '工作流';
+  if (actorType === 'system') return '系统操作';
+  return '人工操作';
 }
 
 function decisionLabel(action: string): string {
@@ -107,6 +185,8 @@ function decisionLabel(action: string): string {
   if (action === 'manual:update') return '手动编辑记忆';
   if (action === 'manual:delete') return '手动删除记忆';
   if (action === 'manual:restore') return '恢复已删除记忆';
+  if (action === 'tool:create') return '工具新增记忆';
+  if (action.startsWith('space-memory:')) return '空间记忆写入';
   if (action.startsWith('undo:')) return '撤销记忆操作';
   return '记忆变更';
 }
@@ -200,6 +280,18 @@ onMounted(loadAll);
   font-size: var(--font-size-xs);
 }
 
+.history-filters {
+  display: grid;
+  grid-template-columns: 132px 120px minmax(180px, 1fr) 34px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.history-filters :deep(.el-button) {
+  width: 34px;
+  padding: 0;
+}
+
 .timeline {
   overflow: hidden;
   border: 1px solid var(--color-border);
@@ -224,6 +316,19 @@ onMounted(loadAll);
 
 .timeline-item:last-child {
   border-bottom: 0;
+}
+
+.history-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+
+.history-pagination > span {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
 }
 
 .timeline-icon {
@@ -380,6 +485,19 @@ onMounted(loadAll);
   }
 
   .timeline-title {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .history-filters {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .history-filters > :nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  .history-pagination {
     align-items: flex-start;
     flex-direction: column;
   }

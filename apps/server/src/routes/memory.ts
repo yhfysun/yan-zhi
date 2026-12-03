@@ -21,6 +21,7 @@ import {
   setMemoryGovernanceConfig,
   undoMemoryDecision,
 } from '../services/memory-candidates.js';
+import { classifySensitiveMemoryContent } from '../services/memory-sensitive.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -48,7 +49,8 @@ router.get('/search', async (_req, res) => {
     const rows = filtered.map((m) => db.prepare('SELECT * FROM memory WHERE id = ?').get(m.id));
     res.json({ data: rows.filter(Boolean) });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    const message = e instanceof Error ? e.message : String(e);
+    res.status(message.includes('敏感内容') ? 400 : 500).json({ error: message });
   }
 });
 
@@ -68,7 +70,8 @@ router.get('/inject', async (_req, res) => {
       count: items.length,
     });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    const message = e instanceof Error ? e.message : String(e);
+    res.status(message.includes('敏感内容') ? 400 : 500).json({ error: message });
   }
 });
 
@@ -98,7 +101,8 @@ router.get('/recent', (_req, res) => {
     ).all(...args, limit);
     res.json({ data: rows });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    const message = e instanceof Error ? e.message : String(e);
+    res.status(message.includes('敏感内容') ? 400 : 500).json({ error: message });
   }
 });
 
@@ -135,7 +139,8 @@ router.post('/create', async (_req, res) => {
       ).get(userId, content);
     res.json({ data: row, ...r });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    const message = e instanceof Error ? e.message : String(e);
+    res.status(message.includes('敏感内容') ? 400 : 500).json({ error: message });
   }
 });
 
@@ -158,7 +163,8 @@ router.post('/upsert-daily', async (_req, res) => {
     ).get(userId, `%"date":"${date}"%`);
     res.json({ data: row, merged: r.merged > 0 });
   } catch (e: unknown) {
-    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+    const message = e instanceof Error ? e.message : String(e);
+    res.status(message.includes('敏感内容') ? 400 : 500).json({ error: message });
   }
 });
 
@@ -254,7 +260,14 @@ router.get('/decisions', (_req, res) => {
     if (!userId) { res.status(401).json({ error: '未登录' }); return; }
     const page = Math.max(Number(_req.query.page) || 1, 1);
     const pageSize = Math.min(Math.max(Number(_req.query.pageSize) || 20, 1), 100);
-    const result = listMemoryDecisions(userId, pageSize, (page - 1) * pageSize);
+    const days = Math.min(Math.max(Number(_req.query.days) || 0, 0), 3650);
+    const result = listMemoryDecisions(userId, {
+      limit: pageSize,
+      offset: (page - 1) * pageSize,
+      category: String(_req.query.category || 'all'),
+      keyword: String(_req.query.keyword || ''),
+      from: days ? Date.now() - days * 86_400_000 : undefined,
+    });
     res.json({ data: result.rows, total: result.total, page, pageSize });
   } catch (e: unknown) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
@@ -388,6 +401,11 @@ router.patch('/:id', async (_req, res) => {
     if (_req.body?.content !== undefined) {
       const content = String(_req.body.content).trim();
       if (!content) { res.status(400).json({ error: 'content 不能为空' }); return; }
+      const sensitive = classifySensitiveMemoryContent(content);
+      if (sensitive.sensitive) {
+        res.status(400).json({ error: `敏感内容不能写入记忆：${sensitive.reason}` });
+        return;
+      }
       sets.push('content = ?');
       args.push(content);
     }

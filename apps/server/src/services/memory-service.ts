@@ -11,6 +11,7 @@ import { embedText } from './ollama-embed.js';
 import { createLogger } from './logger.js';
 import { submitMemoryCandidates, type MemoryCandidateInput } from './memory-candidates.js';
 import { verifyMemoryEvidence } from './memory-evidence.js';
+import { classifySensitiveMemoryContent, redactSensitiveMemoryData } from './memory-sensitive.js';
 // 压缩前抢救的 todo 分流目标：待办必须进 task_plan（提示词「接力棒」会回注），
 // 不能塞 memory 表 —— 见 flushMemoriesBeforeCompression 注释。
 import { loadPlanJson, savePlanJson, writeTaskPlanFile, type TaskPlan } from './task-plan-file.js';
@@ -735,6 +736,13 @@ export async function writeMemoryItems(
   const date = new Date().toISOString().slice(0, 10);
 
   for (const item of items) {
+    const sensitive = classifySensitiveMemoryContent(item.content);
+    if (sensitive.sensitive) {
+      throw new Error(`敏感内容不能写入记忆：${sensitive.reason}`);
+    }
+  }
+
+  for (const item of items) {
     const content = String(item.content || '').trim();
     if (!content) continue;
     const type = (['profile', 'agent', 'session', 'daily'] as const).includes(item.type) ? item.type : 'agent';
@@ -748,7 +756,7 @@ export async function writeMemoryItems(
          AND (? IS NULL OR agent_id IS NULL OR agent_id = ?) AND metadata_json LIKE ?
          ORDER BY last_used_at DESC LIMIT 1`,
       ).all(userId, agentId, agentId, `%"date":"${day}"%`)[0] as any;
-      const meta = { ...(item.metadata || {}), date: day };
+      const meta = redactSensitiveMemoryData({ ...(item.metadata || {}), date: day });
       if (existing) {
         const mergedContent = existing.content.endsWith('\n')
           ? existing.content + content : existing.content + '\n' + content;
@@ -855,8 +863,8 @@ function insertMemory(
   // 存储归一化：profile 落库为 type='agent' 且 agent_id 为空
   const storeType = type === 'profile' ? 'agent' : type;
   const storeAgentId = type === 'profile' ? null : agentId;
-  const meta = { ...(metadata || {}) };
-  const tagsJson = JSON.stringify(Array.isArray(tags) ? tags : []);
+  const meta = redactSensitiveMemoryData({ ...(metadata || {}) });
+  const tagsJson = JSON.stringify(redactSensitiveMemoryData(Array.isArray(tags) ? tags : []));
   if (type === 'daily' && !meta.date) meta.date = new Date().toISOString().slice(0, 10);
   db.prepare(
     `INSERT INTO memory
@@ -876,7 +884,7 @@ function insertMemory(
     storeType,
     options?.kind || 'fact',
     Math.max(0, Math.min(1, Number(options?.confidence ?? 1))),
-    options?.sourceJson ? JSON.stringify(options.sourceJson) : null,
+    options?.sourceJson ? JSON.stringify(redactSensitiveMemoryData(options.sourceJson)) : null,
   );
   syncMemoryVectorByMemoryId(id);
   return id;

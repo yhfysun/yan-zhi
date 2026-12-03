@@ -85,6 +85,14 @@ export interface MemoryDecisionRow {
   created_at: number;
 }
 
+export interface MemoryDecisionOptions {
+  page?: number;
+  pageSize?: number;
+  category?: 'all' | 'human' | 'automated' | 'manual' | 'rejected' | 'undo' | 'tool' | 'system';
+  keyword?: string;
+  days?: 0 | 7 | 30 | 90;
+}
+
 export interface MemoryTombstoneRow {
   id: string;
   user_id: string;
@@ -155,6 +163,11 @@ export const useMemoryStore = defineStore('memory', () => {
   const candidatesLoading = ref(false);
   const decisions = ref<MemoryDecisionRow[]>([]);
   const decisionTotal = ref(0);
+  const decisionPage = ref(1);
+  const decisionPageSize = ref(20);
+  const decisionCategory = ref<MemoryDecisionOptions['category']>('all');
+  const decisionKeyword = ref('');
+  const decisionDays = ref<MemoryDecisionOptions['days']>(0);
   const tombstones = ref<MemoryTombstoneRow[]>([]);
   const governanceLoading = ref(false);
 
@@ -272,10 +285,21 @@ export const useMemoryStore = defineStore('memory', () => {
     return r.data;
   }
 
-  async function loadDecisions(page = 1, pageSize = 20): Promise<void> {
+  async function loadDecisions(opts: MemoryDecisionOptions = {}): Promise<void> {
+    if (opts.page !== undefined) decisionPage.value = Math.max(opts.page, 1);
+    if (opts.pageSize !== undefined) decisionPageSize.value = Math.min(Math.max(opts.pageSize, 1), 100);
+    if (opts.category !== undefined) decisionCategory.value = opts.category;
+    if (opts.keyword !== undefined) decisionKeyword.value = opts.keyword;
+    if (opts.days !== undefined) decisionDays.value = opts.days;
     governanceLoading.value = true;
     try {
-      const json = await fetchJsonRaw(`/memory/decisions?page=${page}&pageSize=${pageSize}`);
+      const params = new URLSearchParams();
+      params.set('page', String(decisionPage.value));
+      params.set('pageSize', String(decisionPageSize.value));
+      params.set('category', decisionCategory.value || 'all');
+      if (decisionKeyword.value.trim()) params.set('keyword', decisionKeyword.value.trim());
+      params.set('days', String(decisionDays.value || 0));
+      const json = await fetchJsonRaw(`/memory/decisions?${params.toString()}`);
       if (json?.error) throw new Error(json.error);
       decisions.value = Array.isArray(json?.data) ? json.data : [];
       decisionTotal.value = Number(json?.total || 0);
@@ -354,6 +378,11 @@ export const useMemoryStore = defineStore('memory', () => {
     candidatesLoading,
     decisions,
     decisionTotal,
+    decisionPage,
+    decisionPageSize,
+    decisionCategory,
+    decisionKeyword,
+    decisionDays,
     tombstones,
     governanceLoading,
     loadMemories,
