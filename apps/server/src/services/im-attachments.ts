@@ -3,6 +3,10 @@ import { basename, extname, join } from 'node:path';
 import { db, dataDir } from '../db.js';
 import { readImConnectorConfig } from './im-credentials.js';
 import { getTenantToken } from './im/providers/feishu-client.js';
+import { getWecomToken } from './im/providers/wecom.js';
+import { getDingtalkToken } from './im/providers/dingtalk.js';
+import { assertImStorageQuota } from './im-storage.js';
+import { assertImFileSignature } from './im/shared.js';
 
 export const IM_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
 export const IM_ATTACHMENT_MAX_FILES = 8;
@@ -86,6 +90,7 @@ export async function storeImAttachment(input: {
   if (input.bytes.length > IM_ATTACHMENT_MAX_BYTES) {
     throw new Error('附件超过 20MB 限制');
   }
+  assertImFileSignature(input.bytes, input.descriptor.kind);
   const mimeType = String(input.mimeType || input.descriptor.mimeType || 'application/octet-stream')
     .split(';')[0].trim().toLowerCase();
   const fallbackExtension = input.descriptor.kind === 'image'
@@ -102,6 +107,17 @@ export async function storeImAttachment(input: {
   );
   await mkdir(directory, { recursive: true });
   const path = join(directory, `${String(input.index + 1).padStart(2, '0')}-${name}`);
+  const existing = await stat(path).catch(() => null);
+  if (existing) {
+    return {
+      kind: input.descriptor.kind,
+      name,
+      mimeType,
+      size: existing.size,
+      path,
+    };
+  }
+  await assertImStorageQuota(input.userId, input.bytes.length);
   let size = input.bytes.length;
   try {
     await writeFile(path, input.bytes, { flag: 'wx' });
@@ -156,4 +172,98 @@ export async function downloadFeishuImAttachments(input: {
     }));
   }
   return stored;
+}
+
+function requireConnector(userId: string, connectorId: string): any {
+  const connector = db.prepare(
+    'SELECT * FROM im_connector WHERE id = ? AND user_id = ? AND enabled = 1',
+  ).get(connectorId, userId) as any;
+  if (!connector) throw new Error('连接器不存在或已禁用');
+  return connector;
+}
+
+export async function downloadWecomImAttachment(input: {
+  userId: string;
+  connectorId: string;
+  messageId: string;
+  mediaId: string;
+  kind: 'image' | 'file';
+  name?: string;
+}): Promise<StoredImAttachment> {
+  const connector = requireConnector(input.userId, input.connectorId);
+  const config = readImConnectorConfig(connector);
+  if (!config.corpId || !config.secret) throw new Error('企业微信连接器缺少 corpId/secret');
+  const token = await getWecomToken(String(config.corpId), String(config.secret));
+  const res = await fetch(
+    `https://qyapi.weixin.qq.com/cgi-bin/media/get?access_token=${encodeURIComponent(token)}&media_id=${encodeURIComponent(input.mediaId)}`,
+    { signal: AbortSignal.timeout(30_000) },
+  );
+  const contentType = String(res.headers.get('content-type') || '');
+  if (!res.ok || contentType.includes('application/json')) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const data = await res.json() as any;
+      detail = data?.errmsg || detail;
+    } catch { /* ignore */ }
+    throw new Error(`企业微信附件下载失败: ${detail}`);
+  }
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > IM_ATTACHMENT_MAX_BYTES) throw new Error('附件超过 20MB 限制');
+  return storeImAttachment({
+    userId: input.userId,
+    connectorId: input.connectorId,
+    messageId: input.messageId,
+    index: 0,
+    descriptor: { kind: input.kind, key: input.mediaId, name: input.name || '' },
+    bytes,
+    mimeType: contentType || undefined,
+    fileName: fileNameFromDisposition(res.headers.get('content-disposition')) || input.name,
+  });
+}
+
+export async function downloadDingtalkImAttachment(input: {
+  userId: string;
+  connectorId: string;
+  messageId: string;
+  downloadCode: string;
+  kind: 'image' | 'file';
+  name?: string;
+}): Promise<StoredImAttachment> {
+  const connector = requireConnector(input.userId, input.connectorId);
+  const config = readImConnectorConfig(connector);
+  if (!config.clientId || !config.clientSecret) {
+    throw new Error('钉钉连接器缺少 clientId/clientSecret');
+  }
+  const token = await getDingtalkToken(String(config.clientId), String(config.clientSecret));
+  const robotCode = String(config.robotCode || config.clientId);
+  const metaRes = await fetch('https://api.dingtalk.com/v1.0/robot/messageFiles/download', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-acs-dingtalk-access-token': token,
+    },
+    body: JSON.stringify({ downloadCode: input.downloadCode, robotCode }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const meta = await metaRes.json() as any;
+  const downloadUrl = String(meta?.downloadUrl || '');
+  if (!metaRes.ok || !downloadUrl) {
+    throw new Error(`钉钉附件下载失败: ${meta?.message || metaRes.status}`);
+  }
+  const url = new URL(downloadUrl);
+  if (url.protocol !== 'https:') throw new Error('钉钉附件下载地址不安全');
+  const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  if (!res.ok) throw new Error(`钉钉附件下载失败: HTTP ${res.status}`);
+  const bytes = Buffer.from(await res.arrayBuffer());
+  if (bytes.length > IM_ATTACHMENT_MAX_BYTES) throw new Error('附件超过 20MB 限制');
+  return storeImAttachment({
+    userId: input.userId,
+    connectorId: input.connectorId,
+    messageId: input.messageId,
+    index: 0,
+    descriptor: { kind: input.kind, key: input.downloadCode, name: input.name || '' },
+    bytes,
+    mimeType: res.headers.get('content-type') || undefined,
+    fileName: fileNameFromDisposition(res.headers.get('content-disposition')) || input.name,
+  });
 }

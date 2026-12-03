@@ -5,7 +5,6 @@ import { db } from '../db.js';
 import {
   createTask,
   findRunningTaskId,
-  getTask,
   injectUserMessage,
   resolveToolResult,
   subscribe,
@@ -24,7 +23,8 @@ import {
   type ImFilePayload,
   type ImSearchStrategy,
 } from './im/types.js';
-import { IM_OUTBOUND_FILE_MAX_BYTES, inferImFileKind } from './im/shared.js';
+import { IM_OUTBOUND_FILE_MAX_BYTES, inferImFileKind, resolveFile } from './im/shared.js';
+import { stageImOutboundFile } from './im-storage.js';
 import {
   FEISHU_USER_SCOPES,
   FEISHU_USER_TOKEN_KEY,
@@ -88,6 +88,9 @@ import { consumeImPairingCode } from './im-pairing.js';
 import {
   appendImAttachmentsToText,
   downloadFeishuImAttachments,
+  downloadWecomImAttachment,
+  downloadDingtalkImAttachment,
+  storeImAttachment,
   type ImAttachmentDescriptor,
   type StoredImAttachment,
 } from './im-attachments.js';
@@ -346,6 +349,37 @@ export async function sendImMessage(
     });
     throw error;
   }
+}
+
+export async function queueImFileMessage(
+  userId: string,
+  connectorId: string,
+  input: ImSendInput,
+) {
+  const connector = db.prepare(
+    'SELECT * FROM im_connector WHERE id = ? AND user_id = ?',
+  ).get(connectorId, userId) as any;
+  if (!connector) throw new Error('连接器不存在');
+  if (!connector.enabled) throw new Error('连接器已禁用');
+  if (!input.to || !input.file) throw new Error('附件发送需要 to 与 file');
+  const provider = imProviders.require(connector.provider);
+  if (!provider.capabilities.supportsFile) {
+    throw new ImMessagingError('unsupported_content', `${connector.provider} 暂不支持附件发送`);
+  }
+  const file = await stageImOutboundFile({ userId, connectorId, file: input.file });
+  const ids = enqueueImOutboxDelivery({
+    userId,
+    connectorId,
+    recipient: input.to,
+    receiveIdType: input.receiveIdType,
+    text: input.content,
+    files: [file],
+  });
+  return {
+    queued: true,
+    ids,
+    file: { name: file.name, kind: file.kind },
+  };
 }
 
 export async function testImConnector(userId: string, connectorId: string) {
@@ -1028,17 +1062,18 @@ export async function queueImTaskCompletionDelivery(input: {
   recipient: string;
   receiveIdType?: string | null;
   conversationId: string;
-  taskStartedAt: number;
+  taskId: string;
   text?: string;
 }): Promise<{ textRows: number; fileRows: number; skippedFiles: number }> {
   const rows = db.prepare(
-    `SELECT name, path, mime_type, size, created_at
-     FROM conversation_file
-     WHERE conversation_id = ? AND user_id = ? AND category = 'deliverable'
-       AND created_at >= ?
-     ORDER BY created_at ASC, rowid ASC
+    `SELECT f.name, f.path, f.mime_type, f.size, f.created_at
+     FROM conversation_file f
+     JOIN conversation_file_task t ON t.file_id = f.id
+     WHERE f.conversation_id = ? AND f.user_id = ? AND f.category = 'deliverable'
+       AND t.task_id = ?
+     ORDER BY f.created_at ASC, f.rowid ASC
      LIMIT 50`,
-  ).all(input.conversationId, input.userId, Math.max(0, input.taskStartedAt)) as any[];
+  ).all(input.conversationId, input.userId, input.taskId) as any[];
 
   const files: ImFilePayload[] = [];
   const seenPaths = new Set<string>();
@@ -1291,7 +1326,7 @@ async function sendImTaskTerminalResult(
   p: ImClosedLoopPayload,
   conversationId: string,
   event: Record<string, unknown>,
-  taskStartedAt: number,
+  taskId: string,
 ): Promise<void> {
   if (event.type === 'task:completed') {
     const reply = readLastAssistantReply(conversationId) || '（助手未返回有效内容）';
@@ -1302,7 +1337,7 @@ async function sendImTaskTerminalResult(
       recipient: p.replyTo,
       receiveIdType: p.receiveIdType,
       conversationId,
-      taskStartedAt,
+      taskId,
       text: reply,
     });
   } else if (event.type === 'task:error') {
@@ -1311,14 +1346,13 @@ async function sendImTaskTerminalResult(
 }
 
 function deliverImTaskResult(p: ImClosedLoopPayload, conversationId: string, taskId: string): void {
-  const taskStartedAt = getTask(taskId)?.createdAt || now();
   subscribe(taskId, 0, (event) => {
     if (event.type === 'task:completed' || event.type === 'task:error' || event.type === 'task:aborted') {
       const delivery = sendImTaskTerminalResult(
         p,
         conversationId,
         event as unknown as Record<string, unknown>,
-        taskStartedAt,
+        taskId,
       );
       activeResultDeliveries.set(conversationId, delivery);
       void delivery.finally(() => {
@@ -1356,7 +1390,6 @@ function drainImQueue(conversationId: string): void {
       profile,
     );
     const taskId = createImTaskForResolved(payload, resolved, false);
-    const taskStartedAt = getTask(taskId)?.createdAt || now();
     finishPendingMessage(row.id, 'running', taskId);
     subscribe(taskId, 0, (event) => {
       if (event.type === 'task:completed' || event.type === 'task:error' || event.type === 'task:aborted') {
@@ -1364,7 +1397,7 @@ function drainImQueue(conversationId: string): void {
           payload,
           resolved.conversationId,
           event as unknown as Record<string, unknown>,
-          taskStartedAt,
+          taskId,
         )
           .finally(() => {
             finishPendingMessage(row.id, event.type === 'task:completed' ? 'done' : 'failed', taskId);
@@ -1780,24 +1813,15 @@ export async function runWechatPersonalBridge(
   userId: string,
   body: unknown,
 ): Promise<{ ok: true; reply: string } | { ok: false; error: string; reason?: string }> {
-  const parsed = parseWechatPersonalInbound(body);
-  if (!parsed.messageId || !parsed.text || !parsed.fromUser) {
-    return { ok: false, error: 'empty_or_non_text', reason: 'empty_or_non_text' };
+  const prepared = await prepareWechatPersonalInbound(connectorId, userId, body);
+  if (!prepared.payload) {
+    return {
+      ok: false,
+      error: prepared.reason || 'empty_or_non_text',
+      reason: prepared.reason || 'empty_or_non_text',
+    };
   }
-  const payload: ImClosedLoopPayload = {
-    connectorId,
-    userId,
-    provider: 'wechat-personal',
-    externalId: parsed.messageId,
-    text: parsed.text,
-    senderId: parsed.fromUser,
-    fromUser: parsed.fromUser,
-    toUser: parsed.fromUser,
-    isGroup: false,
-    mentioned: false,
-    replyTo: parsed.fromUser,
-    rawJson: JSON.stringify(body || {}),
-  };
+  const payload = prepared.payload;
   const started = startImTask(payload);
   if (!started.ok) {
     return { ok: false, error: started.reason, reason: started.reason };
@@ -1969,6 +1993,8 @@ export interface ParsedWechatInbound {
   fromUser: string;
   toUser: string;
   agentId: string;
+  mediaId: string;
+  fileName: string;
 }
 
 /** 解析企业微信解密后的消息 XML，提取文本 / 发送者 / 消息 ID */
@@ -1982,24 +2008,67 @@ export function parseWechatInbound(xml: string): ParsedWechatInbound {
     fromUser: xmlTag(xml, 'FromUserName'),
     toUser: xmlTag(xml, 'ToUserName'),
     agentId: xmlTag(xml, 'AgentID'),
+    mediaId: xmlTag(xml, 'MediaId'),
+    fileName: xmlTag(xml, 'FileName'),
   };
 }
 
-/** 处理企业微信入站（解密 + 解析后调用），仅文本消息进入 AI 闭环 */
-export function handleWechatInbound(
+/** 处理企业微信入站（解密 + 解析后调用） */
+export async function handleWechatInbound(
   connectorId: string | undefined,
   userId: string,
   parsed: ParsedWechatInbound,
-): { handled: boolean; reason?: string } {
-  if (parsed.msgType !== 'text' || !parsed.text || !parsed.fromUser) {
+): Promise<{ handled: boolean; reason?: string }> {
+  const kind = parsed.msgType === 'image' ? 'image' : parsed.msgType === 'file' ? 'file' : null;
+  if ((!parsed.text && !(kind && parsed.mediaId)) || !parsed.fromUser) {
     return { handled: false, reason: 'non_text_or_empty' };
+  }
+  let attachments: StoredImAttachment[] = [];
+  if (kind && parsed.mediaId) {
+    if (!connectorId || !parsed.messageId) return { handled: false, reason: 'connector_or_message_missing' };
+    const accessPolicy = ensureImAccessPolicy(userId, connectorId);
+    const access = evaluateImAccess(accessPolicy, {
+      senderId: parsed.fromUser,
+      chatId: parsed.fromUser,
+      isGroup: false,
+      mentioned: false,
+    });
+    if (!access.allowed) {
+      recordImAccessDenied({
+        userId,
+        connectorId,
+        senderId: parsed.fromUser,
+        chatId: parsed.fromUser,
+        reason: access.reason,
+      });
+      return { handled: false, reason: 'access_denied' };
+    }
+    try {
+      attachments = [await downloadWecomImAttachment({
+        userId,
+        connectorId,
+        messageId: parsed.messageId,
+        mediaId: parsed.mediaId,
+        kind,
+        name: parsed.fileName,
+      })];
+    } catch (error) {
+      logger.error('[im] 企业微信附件下载失败:', error);
+      enqueueImOutboxText({
+        userId,
+        connectorId,
+        recipient: parsed.fromUser,
+        text: '附件下载失败，请稍后重试或重新发送。',
+      });
+      return { handled: true, reason: 'attachment_download_failed' };
+    }
   }
   return runImClosedLoop({
     connectorId,
     userId,
     provider: 'wechat',
     externalId: parsed.messageId,
-    text: parsed.text,
+    text: appendImAttachmentsToText(parsed.text, attachments),
     senderId: parsed.fromUser,
     fromUser: parsed.fromUser,
     toUser: parsed.toUser,
@@ -2007,6 +2076,7 @@ export function handleWechatInbound(
     mentioned: false,
     replyTo: parsed.fromUser,
     rawJson: JSON.stringify(parsed),
+    attachments,
   });
 }
 
@@ -2025,44 +2095,130 @@ function xmlTag(xml: string, tag: string): string {
  * 解析个人微信 ClawBot webhook（JSON）。
  * 契约（适配层需按此字段推送）：{ messageId, text, fromUser }，兼容常见别名。
  */
-export function parseWechatPersonalInbound(body: any): { messageId: string; text: string; fromUser: string } {
+export function parseWechatPersonalInbound(body: any): {
+  messageId: string;
+  text: string;
+  fromUser: string;
+  mediaPath: string;
+  mediaData: string;
+  fileName: string;
+  mimeType: string;
+  kind: 'image' | 'file';
+} {
   const text =
     typeof body?.text === 'string'
       ? body.text
       : typeof body?.content === 'string'
         ? body.content
         : '';
+  const mediaPath = String(body?.mediaPath || body?.filePath || body?.media?.path || '');
+  const mediaData = String(body?.mediaData || body?.media?.data || body?.fileData || '');
+  const fileName = String(body?.fileName || body?.media?.name || body?.file?.name || '');
+  const mimeType = String(body?.mimeType || body?.media?.mimeType || body?.file?.mimeType || '');
+  const kind = body?.kind === 'image'
+    || String(body?.msgType || body?.type || '').toLowerCase() === 'image'
+    || mimeType.startsWith('image/')
+    ? 'image'
+    : 'file';
   return {
     messageId: String(body?.messageId || body?.msgId || body?.id || ''),
     text: text.trim(),
     fromUser: String(body?.fromUser || body?.from || body?.sender || body?.openId || ''),
+    mediaPath,
+    mediaData,
+    fileName,
+    mimeType,
+    kind,
   };
 }
 
-/** 处理个人微信 ClawBot 入站，仅文本消息进入 AI 闭环 */
-export function handleWechatPersonalInbound(
+async function prepareWechatPersonalInbound(
+  connectorId: string,
+  userId: string,
+  body: unknown,
+): Promise<{ payload?: ImClosedLoopPayload; reason?: string }> {
+  const parsed = parseWechatPersonalInbound(body);
+  const hasAttachment = !!(parsed.mediaPath || parsed.mediaData);
+  if (!parsed.messageId || (!parsed.text && !hasAttachment) || !parsed.fromUser) {
+    return { reason: 'empty_or_non_text' };
+  }
+  let attachments: StoredImAttachment[] = [];
+  if (hasAttachment) {
+    const accessPolicy = ensureImAccessPolicy(userId, connectorId);
+    const access = evaluateImAccess(accessPolicy, {
+      senderId: parsed.fromUser,
+      chatId: parsed.fromUser,
+      isGroup: false,
+      mentioned: false,
+    });
+    if (!access.allowed) {
+      recordImAccessDenied({
+        userId,
+        connectorId,
+        senderId: parsed.fromUser,
+        chatId: parsed.fromUser,
+        reason: access.reason,
+      });
+      return { reason: 'access_denied' };
+    }
+    try {
+      const file = await resolveFile({
+        name: parsed.fileName,
+        path: parsed.mediaPath || undefined,
+        data: parsed.mediaData || undefined,
+        mimeType: parsed.mimeType || undefined,
+        kind: parsed.kind,
+      });
+      attachments = [await storeImAttachment({
+        userId,
+        connectorId,
+        messageId: parsed.messageId,
+        index: 0,
+        descriptor: { kind: file.kind, key: parsed.messageId, name: file.name },
+        bytes: file.buffer,
+        mimeType: parsed.mimeType,
+        fileName: file.name,
+      })];
+    } catch (error) {
+      logger.error('[im] 个人微信附件失败:', error);
+      enqueueImOutboxText({
+        userId,
+        connectorId,
+        recipient: parsed.fromUser,
+        text: '附件处理失败，请稍后重试或重新发送。',
+      });
+      return { reason: 'attachment_failed' };
+    }
+  }
+  return {
+    payload: {
+      connectorId,
+      userId,
+      provider: 'wechat-personal',
+      externalId: parsed.messageId,
+      text: appendImAttachmentsToText(parsed.text, attachments),
+      senderId: parsed.fromUser,
+      fromUser: parsed.fromUser,
+      toUser: parsed.fromUser,
+      isGroup: false,
+      mentioned: false,
+      replyTo: parsed.fromUser,
+      rawJson: JSON.stringify(body || {}),
+      attachments,
+    },
+  };
+}
+
+/** 处理个人微信 ClawBot 入站 */
+export async function handleWechatPersonalInbound(
   connectorId: string | undefined,
   userId: string,
   body: unknown,
-): { handled: boolean; reason?: string } {
-  const parsed = parseWechatPersonalInbound(body);
-  if (!parsed.messageId || !parsed.text || !parsed.fromUser) {
-    return { handled: false, reason: 'empty_or_non_text' };
-  }
-  return runImClosedLoop({
-    connectorId,
-    userId,
-    provider: 'wechat-personal',
-    externalId: parsed.messageId,
-    text: parsed.text,
-    senderId: parsed.fromUser,
-    fromUser: parsed.fromUser,
-    toUser: parsed.fromUser,
-    isGroup: false,
-    mentioned: false,
-    replyTo: parsed.fromUser,
-    rawJson: JSON.stringify(body || {}),
-  });
+): Promise<{ handled: boolean; reason?: string }> {
+  if (!connectorId) return { handled: false, reason: 'connector_missing' };
+  const prepared = await prepareWechatPersonalInbound(connectorId, userId, body);
+  if (!prepared.payload) return { handled: false, reason: prepared.reason };
+  return runImClosedLoop(prepared.payload);
 }
 
 // ============================================================
@@ -2081,12 +2237,16 @@ export interface ParsedDingtalkInbound {
   openConversationId: string;
   conversationId: string;
   conversationTitle: string;
+  downloadCode: string;
+  fileName: string;
+  mimeType: string;
 }
 
 /** 解析钉钉机器人消息，提取消息 ID / 文本 / 会话信息 */
 export function parseDingtalkInbound(data: any): ParsedDingtalkInbound {
   const text =
     typeof data?.text?.content === 'string' ? data.text.content : '';
+  const content = data?.content && typeof data.content === 'object' ? data.content : {};
   return {
     messageId: String(data?.msgId || ''),
     msgtype: String(data?.msgtype || 'text'),
@@ -2098,20 +2258,26 @@ export function parseDingtalkInbound(data: any): ParsedDingtalkInbound {
     openConversationId: String(data?.openConversationId || ''),
     conversationId: String(data?.conversationId || ''),
     conversationTitle: String(data?.conversationTitle || ''),
+    downloadCode: String(content.downloadCode || data?.downloadCode || ''),
+    fileName: String(content.fileName || content.name || data?.fileName || ''),
+    mimeType: String(content.mimeType || content.fileType || ''),
   };
 }
 
 /**
- * 处理钉钉入站（Stream 模式推送），仅文本消息进入 AI 闭环。
+ * 处理钉钉入站（Stream 模式推送）。
  * 单聊按发送人建会话（fromUser=userid），群聊按群建会话（fromUser=openConversationId）。
  */
-export function handleDingtalkInbound(
+export async function handleDingtalkInbound(
   connectorId: string | undefined,
   userId: string,
   data: unknown,
-): { handled: boolean; reason?: string } {
+): Promise<{ handled: boolean; reason?: string }> {
   const parsed = parseDingtalkInbound(data);
-  if (parsed.msgtype !== 'text' || !parsed.messageId || !parsed.text.trim()) {
+  const attachmentKind = parsed.msgtype === 'picture'
+    ? 'image'
+    : parsed.msgtype === 'file' ? 'file' : null;
+  if (!parsed.messageId || (!parsed.text.trim() && !(attachmentKind && parsed.downloadCode))) {
     return { handled: false, reason: 'non_text_or_empty' };
   }
   const isGroup = parsed.conversationType === '2';
@@ -2128,12 +2294,53 @@ export function handleDingtalkInbound(
     : sender;
   if (!fromUser) return { handled: false, reason: 'empty_or_non_text' };
 
+  let attachments: StoredImAttachment[] = [];
+  if (attachmentKind && parsed.downloadCode) {
+    if (!connectorId) return { handled: false, reason: 'connector_missing' };
+    const accessPolicy = ensureImAccessPolicy(userId, connectorId);
+    const access = evaluateImAccess(accessPolicy, {
+      senderId: sender,
+      chatId: fromUser,
+      isGroup,
+      mentioned: isGroup && (parsed.isInAtList || /^@\S+/.test(parsed.text.trim())),
+    });
+    if (!access.allowed) {
+      recordImAccessDenied({
+        userId,
+        connectorId,
+        senderId: sender,
+        chatId: fromUser,
+        reason: access.reason,
+      });
+      return { handled: false, reason: 'access_denied' };
+    }
+    try {
+      attachments = [await downloadDingtalkImAttachment({
+        userId,
+        connectorId,
+        messageId: parsed.messageId,
+        downloadCode: parsed.downloadCode,
+        kind: attachmentKind,
+        name: parsed.fileName,
+      })];
+    } catch (error) {
+      logger.error('[im] 钉钉附件下载失败:', error);
+      enqueueImOutboxText({
+        userId,
+        connectorId,
+        recipient: fromUser,
+        text: '附件下载失败，请稍后重试或重新发送。',
+      });
+      return { handled: true, reason: 'attachment_download_failed' };
+    }
+  }
+
   return runImClosedLoop({
     connectorId,
     userId,
     provider: 'dingtalk',
     externalId: parsed.messageId,
-    text,
+    text: appendImAttachmentsToText(text, attachments),
     senderId: sender,
     fromUser,
     toUser: isGroup ? fromUser : sender,
@@ -2141,5 +2348,6 @@ export function handleDingtalkInbound(
     mentioned: isGroup && (parsed.isInAtList || /^@\S+/.test(parsed.text.trim())),
     replyTo: fromUser,
     rawJson: JSON.stringify(data || {}),
+    attachments,
   });
 }

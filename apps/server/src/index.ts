@@ -329,6 +329,9 @@ app.use('/api/workspace/upload', express.json({ limit: '64mb' }));
 app.use('/api/plugin/clip-mode/3d/renders', express.json({ limit: '96mb' }));
 // IM 附件允许浏览器以 base64 发送；20MB 原文件编码后约 27MB，仍由 IM 服务层复核真实字节数。
 app.use(/^\/api\/im\/connectors\/[^/]+\/send$/, express.json({ limit: '32mb' }));
+// 抖音直播回调签名覆盖“原始 body”；必须先于全局 JSON 解析保留字节，
+// 否则 JSON.parse/JSON.stringify 会改变空白与键序，合法回调会被判成验签失败。
+app.use('/api/live/webhooks/douyin', express.raw({ type: 'application/json', limit: '1mb' }));
 app.use(express.json({ limit: '10mb' }));
 
 app.get('/api/health', (_req, res) => {

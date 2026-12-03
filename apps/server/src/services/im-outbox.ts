@@ -389,6 +389,7 @@ let outboxTimer: NodeJS.Timeout | null = null;
 export function startImOutboxWorker(intervalMs = 1000): void {
   if (outboxTimer) return;
   resetImOutboxSending();
+  void import('./im-storage.js').then((storage) => storage.startImStorageMaintenance());
   outboxTimer = setInterval(() => {
     void flushImOutboxOnce().catch(() => {});
   }, Math.max(intervalMs, 1000));
@@ -398,4 +399,5 @@ export function startImOutboxWorker(intervalMs = 1000): void {
 export function stopImOutboxWorker(): void {
   if (outboxTimer) clearInterval(outboxTimer);
   outboxTimer = null;
+  void import('./im-storage.js').then((storage) => storage.stopImStorageMaintenance());
 }

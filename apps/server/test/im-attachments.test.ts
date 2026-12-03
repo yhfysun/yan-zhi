@@ -114,7 +114,7 @@ describe('IM 入站附件', () => {
         }), { status: 200, headers: { 'content-type': 'application/json' } });
       }
       if (String(url).includes('/resources/img_v3_download')) {
-        return new Response(new Uint8Array([137, 80, 78, 71]), {
+        return new Response(new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), {
           status: 200,
           headers: {
             'content-type': 'image/png',
@@ -137,7 +137,7 @@ describe('IM 入站附件', () => {
     const storedPath = String(inbound.content).match(/已存档:\s*([^\n]+)/)?.[1]?.trim() || '';
     expect(storedPath).toContain(join('im-attachments', userId, connectorId, 'om_image_download'));
     expect(existsSync(storedPath)).toBe(true);
-    expect(readFileSync(storedPath)).toEqual(Buffer.from([137, 80, 78, 71]));
+    expect(readFileSync(storedPath)).toEqual(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
     expect(JSON.parse(inbound.file_json)).toMatchObject([{
       kind: 'image',
       name: 'photo.png',

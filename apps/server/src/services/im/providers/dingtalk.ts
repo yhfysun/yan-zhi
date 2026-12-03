@@ -11,7 +11,7 @@ const capabilities: ImCapabilities = {
   supportsChatList: false,
 };
 
-async function getToken(clientId: string, clientSecret: string): Promise<string> {
+export async function getDingtalkToken(clientId: string, clientSecret: string): Promise<string> {
   const res = await fetch('https://api.dingtalk.com/v1.0/oauth2/accessToken', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -35,7 +35,7 @@ async function send(config: any, input: ImSendInput) {
   if (input.file) {
     throw new Error('钉钉发送暂仅支持文本消息');
   }
-  const token = await getToken(config.clientId, config.clientSecret);
+  const token = await getDingtalkToken(config.clientId, config.clientSecret);
   const robotCode = config.robotCode || config.clientId;
   const to = input.to;
   // openConversationId 以 cid 开头（钉钉约定），据此区分群聊 / 单聊目标
@@ -75,7 +75,7 @@ async function test(config: any): Promise<ImTestResult> {
   if (!config.clientId || !config.clientSecret) {
     throw new Error('钉钉连接器缺少 clientId/clientSecret');
   }
-  await getToken(config.clientId, config.clientSecret);
+  await getDingtalkToken(config.clientId, config.clientSecret);
   return { provider: 'dingtalk', ok: true };
 }
 

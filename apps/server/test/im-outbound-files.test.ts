@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { db, dataDir } from '../src/db';
 import { feishuProvider } from '../src/services/im/providers/feishu';
@@ -8,7 +8,7 @@ import {
   enqueueImOutboxDelivery,
   listImOutbox,
 } from '../src/services/im-outbox';
-import { queueImTaskCompletionDelivery } from '../src/services/im';
+import { queueImFileMessage, queueImTaskCompletionDelivery } from '../src/services/im';
 
 const ORIGINAL_FETCH = globalThis.fetch;
 
@@ -67,6 +67,7 @@ describe('IM 出站附件', () => {
     db.prepare('DELETE FROM im_connector WHERE user_id = ?').run(userId);
     db.prepare('DELETE FROM user WHERE id = ?').run(userId);
     await rm(attachmentDir, { recursive: true, force: true });
+    await rm(join(dataDir, 'im-outbound', userId), { recursive: true, force: true });
   });
 
   it('飞书图片附件使用原生图片上传与图片消息', async () => {
@@ -105,7 +106,7 @@ describe('IM 出站附件', () => {
           name: 'preview.png',
           mimeType: 'image/png',
           kind: 'image',
-          data: Buffer.from([137, 80, 78, 71]).toString('base64'),
+          data: Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64'),
         },
       },
     );
@@ -159,8 +160,21 @@ describe('IM 出站附件', () => {
        VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?, 'agent', NULL, ?)`,
     );
     insertFile.run(randomUUID(), conversationId, userId, 'report.txt', validPath, 'deliverable', 'text/plain', 5, startedAt + 1);
+    const validFileId = (db.prepare(
+      'SELECT id FROM conversation_file WHERE conversation_id = ? AND name = ?',
+    ).get(conversationId, 'report.txt') as { id: string }).id;
+    db.prepare(
+      'INSERT INTO conversation_file_task (file_id, task_id, created_at) VALUES (?, ?, ?)',
+    ).run(validFileId, 'task_explicit', startedAt + 1);
     insertFile.run(randomUUID(), conversationId, userId, 'old.txt', oldPath, 'deliverable', 'text/plain', 3, startedAt - 1);
+    insertFile.run(randomUUID(), conversationId, userId, 'unowned.txt', oldPath, 'deliverable', 'text/plain', 3, startedAt + 4);
     insertFile.run(randomUUID(), conversationId, userId, 'huge.bin', join(attachmentDir, 'huge.bin'), 'deliverable', 'application/octet-stream', 21 * 1024 * 1024, startedAt + 2);
+    const hugeFileId = (db.prepare(
+      'SELECT id FROM conversation_file WHERE conversation_id = ? AND name = ?',
+    ).get(conversationId, 'huge.bin') as { id: string }).id;
+    db.prepare(
+      'INSERT INTO conversation_file_task (file_id, task_id, created_at) VALUES (?, ?, ?)',
+    ).run(hugeFileId, 'task_explicit', startedAt + 2);
     insertFile.run(randomUUID(), conversationId, userId, 'debug.log', join(attachmentDir, 'debug.log'), 'intermediate', 'text/plain', 2, startedAt + 3);
 
     const queued = await queueImTaskCompletionDelivery({
@@ -169,7 +183,7 @@ describe('IM 出站附件', () => {
       recipient: 'ou_result',
       receiveIdType: 'open_id',
       conversationId,
-      taskStartedAt: startedAt,
+      taskId: 'task_explicit',
       text: '任务完成。',
     });
 
@@ -183,5 +197,26 @@ describe('IM 出站附件', () => {
       path: validPath,
       kind: 'file',
     });
+  });
+
+  it('手动附件落盘后进入持久化 outbox，而不是把 base64 塞进队列', async () => {
+    const queued = await queueImFileMessage(userId, connectorId, {
+      to: 'ou_manual_file',
+      receiveIdType: 'open_id',
+      file: {
+        name: 'manual.txt',
+        mimeType: 'text/plain',
+        kind: 'file',
+        data: Buffer.from('manual').toString('base64'),
+      },
+    });
+    expect(queued).toMatchObject({
+      queued: true,
+      file: { name: 'manual.txt', kind: 'file' },
+    });
+    const row = listImOutbox(userId, connectorId)[0];
+    expect(row.file?.path).toContain(join('im-outbound', userId, connectorId));
+    expect(JSON.stringify(row.file)).not.toContain('bWFudWFs');
+    await expect(readFile(String(row.file?.path), 'utf8')).resolves.toBe('manual');
   });
 });

@@ -12,6 +12,21 @@ import { guessMime } from '../utils/mime.js';
 import { registerAfterToolHook, type ToolHookContext } from './tool-hooks.js';
 import { collectArtifact } from './artifacts.js';
 
+db.exec(`
+  CREATE TABLE IF NOT EXISTS conversation_file_task (
+    file_id TEXT PRIMARY KEY,
+    task_id TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_conversation_file_task_task
+    ON conversation_file_task(task_id, created_at);
+  CREATE TRIGGER IF NOT EXISTS trg_conversation_file_task_delete
+    AFTER DELETE ON conversation_file
+    BEGIN
+      DELETE FROM conversation_file_task WHERE file_id = OLD.id;
+    END;
+`);
+
 /** 媒体生成/加工类工具（产物落会话交付目录，需登记）。与 llm-task-manager 的 MEDIA_TOOLS 同集。 */
 const MEDIA_TOOLS = new Set([
   'api_image_generate', 'api_video_generate', 'api_video_status',
@@ -46,6 +61,9 @@ function registerFile(ctx: ToolHookContext, opt: {
     opt.fileName, opt.filePath, opt.category,
     guessMime(opt.fileName), opt.size, 'agent', ctx.assistantMsgId || null, Date.now(),
   );
+  db.prepare(
+    'INSERT OR REPLACE INTO conversation_file_task (file_id, task_id, created_at) VALUES (?, ?, ?)',
+  ).run(cfId, ctx.taskId, Date.now());
   opt.emit({ type: 'file:registered', conversationId: ctx.conversationId });
   // ★ 工件协议（2026-10-08）：凡走本单点登记的产物，顺手采进当前子智能体运行的
   //   采集器作用域（runSubAgent 收尾据此把返回值改写为「短结论+工件清单」）。

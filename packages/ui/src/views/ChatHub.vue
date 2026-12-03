@@ -124,27 +124,27 @@
         <el-empty v-if="conversations.length === 0" description="暂无消息" :image-size="48" />
         <button
           v-for="c in conversations"
-          :key="c.fromUser"
+          :key="c.key"
           type="button"
           class="conv-item"
-          :class="{ active: activeFromUser === c.fromUser }"
-          @click="selectConversation(c.fromUser)"
+          :class="{ active: activeConversationKey === c.key }"
+          @click="selectConversation(c.key)"
         >
           <span class="conv-avatar">{{ (c.fromUser || '?').slice(0, 1).toUpperCase() }}</span>
           <span class="conv-info">
-            <span class="conv-name">{{ c.fromUser }}</span>
+            <span class="conv-name">{{ c.label }}</span>
             <span class="conv-preview">{{ c.lastContent }}</span>
           </span>
         </button>
       </aside>
 
       <section class="im-chat glass-card">
-        <div v-if="!activeFromUser" class="chat-empty">
+        <div v-if="!activeConversation" class="chat-empty">
           <el-empty description="选择左侧会话开始聊天" />
         </div>
         <template v-else>
           <div class="chat-head">
-            <span class="chat-title">{{ activeFromUser }}</span>
+            <span class="chat-title">{{ activeConversation.label }}</span>
             <span class="chat-sub">{{ activeConnector?.provider === 'feishu' ? '飞书' : '企业微信' }}</span>
           </div>
 
@@ -159,13 +159,32 @@
               <div class="message-bubble">
                 <span v-if="m.text">{{ m.text }}</span>
                 <div v-if="m.file" class="message-file">
+                  <img
+                    v-if="m.file.previewUrl"
+                    :src="m.file.previewUrl"
+                    :alt="m.file.name"
+                    class="message-file-thumb"
+                  />
                   <el-icon><Document /></el-icon>
                   {{ m.file.name }}
+                  <small v-if="m.file.size">{{ formatFileSize(m.file.size) }}</small>
                 </div>
               </div>
             </div>
           </div>
 
+          <div v-if="sendingFile || attachmentError" class="attachment-status">
+            <span v-if="sendingFile">附件处理中 {{ uploadProgress }}%</span>
+            <span v-else>{{ attachmentError }}</span>
+            <el-button
+              v-if="!sendingFile && failedAttachment"
+              size="small"
+              text
+              type="primary"
+              :icon="Refresh"
+              @click="retryFailedAttachment"
+            >重试</el-button>
+          </div>
           <form class="message-composer" @submit.prevent="sendImMsg">
             <el-input v-model="draft" placeholder="输入消息..." :disabled="sendingFile" />
             <input
@@ -240,16 +259,24 @@ const channel = ref<string>(initialChannel());
 const connectors = ref<any[]>([]);
 const activeConnectorId = ref('');
 const events = ref<ImEvent[]>([]);
-const activeFromUser = ref('');
+const activeConversationKey = ref('');
 const draft = ref('');
 const sending = ref(false);
 const sendingFile = ref(false);
+const uploadProgress = ref(0);
+const attachmentError = ref('');
+const failedAttachment = ref<File | null>(null);
 const lastSince = ref(0);
 const outgoing = ref<{
   id: string;
-  to: string;
+  conversationKey: string;
   content: string;
-  file?: { name: string; kind: 'image' | 'file' };
+  file?: {
+    name: string;
+    kind: 'image' | 'file';
+    size?: number;
+    previewUrl?: string;
+  };
   createdAt: number;
 }[]>([]);
 const imMessageList = ref<HTMLElement | null>(null);
@@ -334,6 +361,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   if (stopPolling) { stopPolling(); stopPolling = null; }
   if (stopHeartbeat) { stopHeartbeat(); stopHeartbeat = null; }
+  revokeOutgoingPreviews();
 });
 
 async function sendHeartbeat() {
@@ -523,15 +551,62 @@ function formatContent(raw: string): string {
   }
 }
 
+function conversationForEvent(event: ImEvent): {
+  key: string;
+  label: string;
+  fromUser: string;
+  replyTo: string;
+  receiveIdType?: string;
+  provider: string;
+  isGroup: boolean;
+} {
+  const toUser = String(event.toUser || '').trim();
+  const groupTarget = event.provider === 'feishu'
+    ? (toUser.startsWith('oc_') ? toUser : '')
+    : event.provider === 'dingtalk'
+      ? (toUser.startsWith('cid') ? toUser : (event.fromUser.startsWith('cid') ? event.fromUser : ''))
+      : '';
+  if (groupTarget) {
+    return {
+      key: `group:${event.provider}:${groupTarget}`,
+      label: `群聊 · ${groupTarget}`,
+      fromUser: event.fromUser,
+      replyTo: groupTarget,
+      receiveIdType: event.provider === 'feishu' ? 'chat_id' : undefined,
+      provider: event.provider,
+      isGroup: true,
+    };
+  }
+  return {
+    key: `direct:${event.provider}:${event.fromUser}`,
+    label: event.fromUser,
+    fromUser: event.fromUser,
+    replyTo: event.fromUser,
+    receiveIdType: event.provider === 'feishu' ? 'open_id' : undefined,
+    provider: event.provider,
+    isGroup: false,
+  };
+}
+
 const conversations = computed(() => {
-  const map = new Map<string, { fromUser: string; provider: string; lastContent: string; lastCreatedAt: number }>();
+  const map = new Map<string, {
+    key: string;
+    label: string;
+    fromUser: string;
+    replyTo: string;
+    receiveIdType?: string;
+    provider: string;
+    isGroup: boolean;
+    lastContent: string;
+    lastCreatedAt: number;
+  }>();
   for (const e of events.value) {
     if (!e.fromUser) continue;
-    const exist = map.get(e.fromUser);
+    const target = conversationForEvent(e);
+    const exist = map.get(target.key);
     if (!exist) {
-      map.set(e.fromUser, {
-        fromUser: e.fromUser,
-        provider: e.provider,
+      map.set(target.key, {
+        ...target,
         lastContent: formatContent(e.content),
         lastCreatedAt: e.createdAt,
       });
@@ -543,10 +618,14 @@ const conversations = computed(() => {
   return Array.from(map.values()).sort((a, b) => b.lastCreatedAt - a.lastCreatedAt);
 });
 
+const activeConversation = computed(() => (
+  conversations.value.find((item) => item.key === activeConversationKey.value) || null
+));
+
 const activeMessages = computed(() => {
-  if (!activeFromUser.value) return [];
+  if (!activeConversationKey.value) return [];
   const incoming = events.value
-    .filter((e) => e.fromUser === activeFromUser.value)
+    .filter((e) => conversationForEvent(e).key === activeConversationKey.value)
     .map((e) => ({
       id: e.id,
       mine: false,
@@ -555,7 +634,7 @@ const activeMessages = computed(() => {
       createdAt: e.createdAt,
     }));
   const out = outgoing.value
-    .filter((m) => m.to === activeFromUser.value)
+    .filter((m) => m.conversationKey === activeConversationKey.value)
     .map((m) => ({
       id: m.id,
       mine: true,
@@ -579,15 +658,22 @@ async function loadConnectors() {
 
 function selectConnector(c: any) {
   activeConnectorId.value = c.id;
-  activeFromUser.value = '';
+  activeConversationKey.value = '';
   events.value = [];
+  revokeOutgoingPreviews();
   outgoing.value = [];
   lastSince.value = 0;
   pollEvents();
 }
 
-function selectConversation(fromUser: string) {
-  activeFromUser.value = fromUser;
+function revokeOutgoingPreviews() {
+  for (const item of outgoing.value) {
+    if (item.file?.previewUrl) URL.revokeObjectURL(item.file.previewUrl);
+  }
+}
+
+function selectConversation(key: string) {
+  activeConversationKey.value = key;
   scrollImToBottom();
 }
 
@@ -602,15 +688,18 @@ async function pollEvents() {
     const existing = new Set(events.value.map((e) => e.id));
     for (const e of next) if (!existing.has(e.id)) events.value.push(e);
     lastSince.value = Math.max(...next.map((e) => Number(e.createdAt) || 0), lastSince.value);
-    if (activeFromUser.value) scrollImToBottom();
+    if (activeConversationKey.value) scrollImToBottom();
   }
 }
 
 async function sendImMsg() {
-  if (!activeConnector.value || !activeFromUser.value || !draft.value.trim()) return;
+  if (!activeConnector.value || !activeConversation.value || !draft.value.trim()) return;
   sending.value = true;
-  const body: Record<string, unknown> = { to: activeFromUser.value, content: draft.value.trim() };
-  if (activeConnector.value.provider === 'feishu') body.receiveIdType = 'open_id';
+  const body: Record<string, unknown> = {
+    to: activeConversation.value.replyTo,
+    content: draft.value.trim(),
+  };
+  if (activeConversation.value.receiveIdType) body.receiveIdType = activeConversation.value.receiveIdType;
   const res = await api.post<any>(`/im/connectors/${activeConnector.value.id}/send`, body);
   sending.value = false;
   if ('error' in res) {
@@ -619,7 +708,7 @@ async function sendImMsg() {
   }
   outgoing.value.push({
     id: `out-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-    to: activeFromUser.value,
+    conversationKey: activeConversation.value.key,
     content: draft.value.trim(),
     createdAt: Date.now(),
   });
@@ -630,6 +719,11 @@ async function sendImMsg() {
 function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
+    reader.onprogress = (event) => {
+      if (event.lengthComputable) {
+        uploadProgress.value = Math.min(99, Math.round((event.loaded / event.total) * 100));
+      }
+    };
     reader.onload = () => resolve(String(reader.result || ''));
     reader.onerror = () => reject(reader.error || new Error('读取附件失败'));
     reader.readAsDataURL(file);
@@ -637,7 +731,7 @@ function fileToDataUrl(file: File): Promise<string> {
 }
 
 async function sendImAttachment(file: File) {
-  if (!activeConnector.value || !activeFromUser.value) return;
+  if (!activeConnector.value || !activeConversation.value) return;
   if (!imFileSupported.value) {
     ElMessage.warning('当前渠道暂不支持附件发送');
     return;
@@ -646,12 +740,16 @@ async function sendImAttachment(file: File) {
     ElMessage.warning('附件不能超过 20MB');
     return;
   }
+  failedAttachment.value = null;
+  attachmentError.value = '';
+  uploadProgress.value = 0;
   sendingFile.value = true;
   try {
     const data = await fileToDataUrl(file);
     const kind: 'image' | 'file' = file.type.startsWith('image/') ? 'image' : 'file';
     const body: Record<string, unknown> = {
-      to: activeFromUser.value,
+      to: activeConversation.value.replyTo,
+      queue: true,
       file: {
         name: file.name,
         data,
@@ -659,26 +757,46 @@ async function sendImAttachment(file: File) {
         kind,
       },
     };
-    if (activeConnector.value.provider === 'feishu') body.receiveIdType = 'open_id';
+    if (activeConversation.value.receiveIdType) body.receiveIdType = activeConversation.value.receiveIdType;
     const res = await api.post<any>(`/im/connectors/${activeConnector.value.id}/send`, body);
     if ('error' in res) {
+      attachmentError.value = res.error;
+      failedAttachment.value = file;
       ElMessage.error(res.error);
       return;
     }
+    uploadProgress.value = 100;
     outgoing.value.push({
       id: `out-file-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      to: activeFromUser.value,
+      conversationKey: activeConversation.value.key,
       content: '',
-      file: { name: file.name, kind },
+      file: {
+        name: file.name,
+        kind,
+        size: file.size,
+        previewUrl: kind === 'image' ? URL.createObjectURL(file) : undefined,
+      },
       createdAt: Date.now(),
     });
     scrollImToBottom();
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : String(error));
+    attachmentError.value = error instanceof Error ? error.message : String(error);
+    failedAttachment.value = file;
+    ElMessage.error(attachmentError.value);
   } finally {
     sendingFile.value = false;
     if (imFileInput.value) imFileInput.value.value = '';
   }
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function retryFailedAttachment() {
+  if (failedAttachment.value) void sendImAttachment(failedAttachment.value);
 }
 
 function onImFileSelected(event: Event) {
@@ -962,9 +1080,30 @@ function scrollImToBottom() {
   font-size: 12px;
 }
 
+  .message-file small {
+    opacity: 0.72;
+  }
+
+  .message-file-thumb {
+    width: 48px;
+    height: 48px;
+    flex: none;
+    border-radius: 8px;
+    object-fit: cover;
+  }
+
 .im-file-input {
   display: none;
 }
+
+  .attachment-status {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 8px;
+    color: var(--color-text-secondary);
+    font-size: 12px;
+  }
 
 .message-composer {
   display: flex;

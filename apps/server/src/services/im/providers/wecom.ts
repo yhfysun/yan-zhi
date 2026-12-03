@@ -13,7 +13,7 @@ const capabilities: ImCapabilities = {
   supportsChatList: false,
 };
 
-async function getToken(corpId: string, secret: string): Promise<string> {
+export async function getWecomToken(corpId: string, secret: string): Promise<string> {
   const res = await fetch(
     `https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=${encodeURIComponent(corpId)}&corpsecret=${encodeURIComponent(secret)}`,
   );
@@ -45,7 +45,7 @@ async function send(config: any, input: ImSendInput) {
   if (!config.corpId || !config.secret || !config.agentId) {
     throw new Error('企业微信连接器缺少 corpId/secret/agentId');
   }
-  const token = await getToken(config.corpId, config.secret);
+  const token = await getWecomToken(config.corpId, config.secret);
   let mediaId: string | null = null;
   let isImage = false;
   if (input.file) {
@@ -83,7 +83,7 @@ async function test(config: any): Promise<ImTestResult> {
   if (!config.corpId || !config.secret) {
     throw new Error('企业微信连接器缺少 corpId/secret');
   }
-  await getToken(config.corpId, config.secret);
+  await getWecomToken(config.corpId, config.secret);
   return { provider: 'wechat', ok: true };
 }
 

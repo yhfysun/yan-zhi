@@ -81,7 +81,7 @@ class DingtalkStreamClient {
         this.retries = 0;
         logger.info(`[im-dingtalk] Stream 已连接 (connector=${this.connectorId})`);
       });
-      ws.on('message', (buf: unknown) => this.onFrame(String(buf)));
+      ws.on('message', (buf: unknown) => { void this.onFrame(String(buf)); });
       ws.on('close', () => this.scheduleReconnect());
       ws.on('error', () => {
         /* error 后必然触发 close，由 close 统一重连 */
@@ -111,7 +111,7 @@ class DingtalkStreamClient {
     }, delay);
   }
 
-  private onFrame(raw: string) {
+  private async onFrame(raw: string) {
     let frame: StreamFrame;
     try {
       frame = JSON.parse(raw);
@@ -126,7 +126,7 @@ class DingtalkStreamClient {
     if (frame?.type === 'CALLBACK' && topic === ROBOT_TOPIC) {
       try {
         const msg = JSON.parse(String(frame.data || '{}'));
-        const r = handleDingtalkInbound(this.connectorId, this.userId, msg);
+        const r = await handleDingtalkInbound(this.connectorId, this.userId, msg);
         if (!r.handled && r.reason === 'no_default_model') {
           ackMessage = 'NO_MODEL';
         }

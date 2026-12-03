@@ -9,6 +9,7 @@ import {
   updateImConnector,
   deleteImConnector,
   sendImMessage,
+  queueImFileMessage,
   testImConnector,
   listImEvents,
   handleImInbound,
@@ -108,7 +109,9 @@ router.delete('/connectors/:id', authMiddleware, (req: Request, res: Response) =
 // POST /api/im/connectors/:id/send
 router.post('/connectors/:id/send', authMiddleware, async (req: Request, res: Response) => {
   try {
-    const result = await sendImMessage(req.user!.userId, req.params.id, req.body || {});
+    const result = req.body?.queue === true && req.body?.file
+      ? await queueImFileMessage(req.user!.userId, req.params.id, req.body || {})
+      : await sendImMessage(req.user!.userId, req.params.id, req.body || {});
     res.json({ data: result });
   } catch (e: unknown) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
@@ -506,7 +509,9 @@ router.post(
         const xml = wechatDecrypt(aesKey, encrypt);
         const parsed = parseWechatInbound(xml);
         if (connector?.id) {
-          void handleWechatInbound(connector.id, connector.user_id, parsed);
+          void handleWechatInbound(connector.id, connector.user_id, parsed).catch((error) => {
+            logger.error('[im] 企业微信入站处理异常:', error);
+          });
         }
       } catch {
         // 解密失败不阻塞返回（企业微信会重试）
@@ -519,7 +524,9 @@ router.post(
     if (raw && raw.includes('<xml>')) {
       const parsed = parseWechatInbound(raw);
       if (connector?.id) {
-        void handleWechatInbound(connector.id, connector.user_id, parsed);
+        void handleWechatInbound(connector.id, connector.user_id, parsed).catch((error) => {
+          logger.error('[im] 企业微信入站处理异常:', error);
+        });
       }
     }
     saveInboundEvent(connector?.id, 'wechat', raw ? parseWechatInbound(raw) : {});
@@ -545,7 +552,9 @@ router.post('/inbound/wechat-personal', (req: Request, res: Response) => {
     "SELECT * FROM im_connector WHERE provider = 'wechat-personal' AND enabled = 1 ORDER BY created_at ASC LIMIT 1",
   ).get() as any;
   if (row) {
-    void handleWechatPersonalInbound(row.id, row.user_id, req.body || {});
+    void handleWechatPersonalInbound(row.id, row.user_id, req.body || {}).catch((error) => {
+      logger.error('[im] 个人微信入站处理异常:', error);
+    });
   }
   res.json({ code: 0, msg: 'success' });
 });
