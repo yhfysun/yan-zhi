@@ -5845,6 +5845,10 @@ try {
     `CREATE INDEX IF NOT EXISTS idx_memory_recall_metric_user
      ON memory_recall_metric(user_id, created_at DESC)`,
   );
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_memory_recall_metric_created
+     ON memory_recall_metric(created_at)`,
+  );
 } catch {}
 
 // ===== 记忆整理（Dreaming）日志：每次整理的统计与审计 =====

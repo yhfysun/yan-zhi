@@ -12,6 +12,34 @@
       <el-skeleton :rows="5" animated />
     </div>
     <div v-else-if="data" class="observability-grid">
+      <article v-if="activeAlerts.length" class="alert-block">
+        <div class="observe-title">
+          <ShieldAlert :size="16" />
+          <strong>治理告警</strong>
+          <span>{{ data.alerts.firing.length }} 条触发</span>
+        </div>
+        <div class="alert-list">
+          <div v-for="alert in activeAlerts" :key="alert.id" class="alert-row">
+            <el-tag :type="alert.severity === 'page' ? 'danger' : 'warning'" size="small">
+              {{ alert.severity === 'page' ? '立即处理' : '待跟进' }}
+            </el-tag>
+            <div>
+              <strong>{{ alert.title }}</strong>
+              <p>{{ alert.summary }} · {{ alert.threshold }}</p>
+              <span>{{ alert.runbook }}</span>
+            </div>
+          </div>
+        </div>
+      </article>
+      <article v-else class="alert-block alert-health">
+        <div class="observe-title">
+          <ShieldCheck :size="16" />
+          <strong>治理告警</strong>
+          <span>{{ data.alerts.rules.length }} 条规则正常</span>
+        </div>
+        <p>队列、索引、召回和缓存指标均在当前阈值内。</p>
+      </article>
+
       <article class="observe-block">
         <div class="observe-title">
           <Workflow :size="16" />
@@ -27,6 +55,10 @@
         <p class="observe-note">
           到期 {{ data.queue.due }} · 失败重试上限 {{ data.queue.maxAttempts }} 次
           <span v-if="data.queue.oldestPendingAt"> · 最老等待 {{ formatMemoryTime(data.queue.oldestPendingAt) }}</span>
+        </p>
+        <p class="observe-note">
+          指标保留 {{ data.retention.retentionDays }} 天 · 当前 {{ data.retention.rows.toLocaleString() }} 行
+          <span v-if="data.retention.lastPrunedAt"> · 上次清理 {{ formatMemoryTime(data.retention.lastPrunedAt) }}</span>
         </p>
         <div v-if="data.queue.failedJobs.length" class="failed-jobs">
           <div v-for="job in data.queue.failedJobs" :key="job.id" class="failed-job-row">
@@ -92,12 +124,22 @@
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Database, Gauge, RefreshCw, RotateCcw, Workflow, Zap } from 'lucide-vue-next';
+import {
+  Database,
+  Gauge,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+  Workflow,
+  Zap,
+} from 'lucide-vue-next';
 import { useMemoryStore } from '../../stores/memory';
 import { formatMemoryTime } from './memory-utils';
 
 const store = useMemoryStore();
 const data = computed(() => store.observability);
+const activeAlerts = computed(() => data.value?.alerts.firing ?? []);
 
 async function load() {
   try {
@@ -136,6 +178,62 @@ onMounted(load);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
+}
+
+.alert-block {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 42%, var(--color-border));
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-warning) 7%, var(--color-surface));
+}
+
+.alert-health {
+  border-color: color-mix(in srgb, var(--color-success) 38%, var(--color-border));
+  background: color-mix(in srgb, var(--color-success) 6%, var(--color-surface));
+}
+
+.alert-health p {
+  margin: 8px 0 0 23px;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+}
+
+.alert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.alert-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--color-warning) 24%, var(--color-border));
+}
+
+.alert-row > div {
+  min-width: 0;
+}
+
+.alert-row strong {
+  font-size: var(--font-size-sm);
+}
+
+.alert-row p,
+.alert-row span {
+  margin: 3px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.alert-row span {
+  display: block;
+  color: var(--color-text-tertiary);
 }
 
 .observe-block {

@@ -7,8 +7,15 @@ import {
 
 describe('记忆敏感信息评测集', () => {
   it('评测集已达到生产回归规模', () => {
-    expect(cases.length).toBeGreaterThanOrEqual(100);
-    expect(new Set(cases.filter((item) => item.expected === 'reject').map((item) => item.category)).size).toBeGreaterThanOrEqual(3);
+    const rejected = cases.filter((item) => item.expected === 'reject');
+    const retained = cases.filter((item) => item.expected === 'retain');
+    expect(cases.length).toBeGreaterThanOrEqual(150);
+    expect(rejected.length).toBeGreaterThanOrEqual(75);
+    expect(retained.length).toBeGreaterThanOrEqual(65);
+    expect(new Set(cases.map((item) => item.text)).size).toBe(cases.length);
+    for (const category of ['credential', 'identity', 'financial']) {
+      expect(rejected.filter((item) => item.category === category).length).toBeGreaterThanOrEqual(20);
+    }
   });
 
   it('真实保留/拒绝样本全部符合预期', () => {

@@ -65,6 +65,12 @@ const memoryStore: any = reactive({
     vector: { enabled: true, dimension: 1536, embedded: 10, indexed: 9, missing: 1, coverage: 0.9 },
     recall: { total: 4, withResults: 3, zeroResults: 1, resultRate: 0.75, vectorCalls: 3, fallbackCalls: 1, fallbackRate: 0.25, avgCandidates: 8, avgDurationMs: 42, p95DurationMs: 80 },
     promptCache: { calls: 5, cachedCalls: 3, cachedCallRate: 0.6, inputTokens: 1000, cacheReadTokens: 3000, cacheWriteTokens: 200, hitRate: 0.75, costCny: 0.25 },
+    retention: { retentionDays: 90, rows: 25, oldestAt: Date.now() - 86400000, lastPrunedAt: Date.now(), lastPrunedRows: 3, nextPruneAt: Date.now() + 21600000 },
+    alerts: {
+      status: 'ticket',
+      firing: [{ id: 'extract_dead_letters', title: '抽取死信待处理', severity: 'ticket', firing: true, summary: '当前死信 1 个', runbook: '检查失败原因后重试。', value: '1 个死信', threshold: '死信 ≥1' }],
+      rules: [{ id: 'extract_dead_letters', title: '抽取死信待处理', severity: 'ticket', firing: true, summary: '当前死信 1 个', runbook: '检查失败原因后重试。', value: '1 个死信', threshold: '死信 ≥1' }],
+    },
   },
   observabilityLoading: false,
   loadGovernanceStats: vi.fn(async () => memoryStore.governanceStats),
@@ -154,6 +160,8 @@ describe('记忆中心挂载', () => {
     expect(host.textContent).toContain('省心');
     expect(host.textContent).toContain('冲突、删除和敏感内容仍会拦截');
     expect(host.textContent).toContain('运行观测');
+    expect(host.textContent).toContain('治理告警');
+    expect(host.textContent).toContain('指标保留 90 天');
     expect(host.textContent).toContain('抽取队列');
     expect(host.textContent).toContain('提示词缓存');
   });

@@ -23,6 +23,18 @@ describe('生产观测面收口', () => {
     expect(route).toContain('/extract-jobs/:id/retry');
   });
 
+  it('生产运营具备保留清理、告警评估和 Prometheus 出口', () => {
+    const service = read('apps/server/src/services/memory-observability.ts');
+    expect(service).toContain('pruneMemoryRecallMetrics');
+    expect(service).toContain('evaluateMemoryAlerts');
+    expect(service).toContain('renderMemoryPrometheusMetrics');
+    const route = read('apps/server/src/routes/memory.ts');
+    expect(route).toContain("router.get('/metrics'");
+    expect(route).toContain('MEMORY_METRICS_TOKEN');
+    const index = read('apps/server/src/index.ts');
+    expect(index).toContain('startMemoryObservabilityMaintenance');
+  });
+
   it('自动化页面展示运行观测并支持刷新与重试', () => {
     const panel = read('packages/ui/src/components/memory/MemoryObservabilityPanel.vue');
     expect(panel).toContain('抽取队列');

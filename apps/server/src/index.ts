@@ -150,6 +150,7 @@ import stdAttributeRoutes from './routes/std-attributes.js';
 import ontologyGroupRoutes from './routes/ontology-groups.js';
 import { startScheduledTaskScheduler } from './services/scheduled-tasks.js';
 import { startMemoryDreamingScheduler } from './services/memory-dreaming.js';
+import { startMemoryObservabilityMaintenance } from './services/memory-observability.js';
 import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
 import { syncFeishuStreamClients } from './services/feishu-stream.js';
 import { nodeAdapter } from './node-adapter.js';
@@ -1068,6 +1069,7 @@ startScheduledTaskScheduler();
 
 // 启动记忆整理（Dreaming）调度器：每日按配置时刻后台整理记忆
 startMemoryDreamingScheduler();
+startMemoryObservabilityMaintenance();
 
 // 企业工作节点巡检：离线状态回收 + 过期工作区停止
 try {

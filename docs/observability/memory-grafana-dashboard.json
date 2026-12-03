@@ -1,0 +1,128 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 6, "x": 0, "y": 0 },
+      "id": 1,
+      "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [
+        { "expr": "sum(yanzhi_memory_extract_jobs{status=~\"pending|running\"})", "legendFormat": "active jobs", "refId": "A" }
+      ],
+      "title": "抽取队列活跃",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 6, "x": 6, "y": 0 },
+      "id": 2,
+      "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [
+        { "expr": "yanzhi_memory_extract_oldest_pending_seconds", "legendFormat": "oldest pending", "refId": "A" }
+      ],
+      "title": "最老等待",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 6, "x": 12, "y": 0 },
+      "id": 3,
+      "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [
+        { "expr": "yanzhi_memory_extract_jobs{status=\"failed\"}", "legendFormat": "dead letters", "refId": "A" }
+      ],
+      "title": "抽取死信",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "gridPos": { "h": 5, "w": 6, "x": 18, "y": 0 },
+      "id": 4,
+      "options": { "colorMode": "value", "graphMode": "area", "justifyMode": "auto", "textMode": "auto" },
+      "targets": [
+        { "expr": "yanzhi_memory_vector_index_coverage_ratio", "legendFormat": "coverage", "refId": "A" }
+      ],
+      "title": "向量索引覆盖",
+      "type": "stat"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 5 },
+      "id": 5,
+      "targets": [
+        { "expr": "yanzhi_memory_recall_result_ratio", "legendFormat": "result rate", "refId": "A" },
+        { "expr": "yanzhi_memory_recall_fallback_ratio", "legendFormat": "fallback rate", "refId": "B" }
+      ],
+      "title": "召回质量",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 5 },
+      "id": 6,
+      "targets": [
+        { "expr": "yanzhi_memory_recall_p95_duration_seconds", "legendFormat": "recall p95", "refId": "A" }
+      ],
+      "title": "召回 P95",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1 }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 13 },
+      "id": 7,
+      "targets": [
+        { "expr": "yanzhi_memory_prompt_cache_hit_ratio", "legendFormat": "token hit rate", "refId": "A" },
+        { "expr": "yanzhi_memory_prompt_cache_cached_call_ratio", "legendFormat": "call hit rate", "refId": "B" }
+      ],
+      "title": "提示词缓存收益",
+      "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "${DS_PROMETHEUS}" },
+      "fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] },
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 13 },
+      "id": 8,
+      "targets": [
+        { "expr": "sum by (severity) (yanzhi_memory_alert_firing)", "legendFormat": "{{severity}}", "refId": "A" },
+        { "expr": "sum(yanzhi_memory_recall_metric_rows)", "legendFormat": "retained metric rows", "refId": "B" }
+      ],
+      "title": "告警与留存",
+      "type": "timeseries"
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": ["yanzhi", "memory", "governance"],
+  "templating": {
+    "list": [
+      {
+        "current": {},
+        "hide": 0,
+        "includeAll": false,
+        "label": "Prometheus",
+        "multi": false,
+        "name": "DS_PROMETHEUS",
+        "options": [],
+        "query": "prometheus",
+        "refresh": 1,
+        "regex": "",
+        "skipUrlSync": false,
+        "type": "datasource"
+      }
+    ]
+  },
+  "time": { "from": "now-24h", "to": "now" },
+  "timezone": "browser",
+  "title": "言智记忆治理",
+  "uid": "yanzhi-memory-governance",
+  "version": 1
+}

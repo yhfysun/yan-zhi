@@ -22,9 +22,43 @@ import {
   undoMemoryDecision,
 } from '../services/memory-candidates.js';
 import { classifySensitiveMemoryContent } from '../services/memory-sensitive.js';
-import { getMemoryObservability, retryMemoryExtractJob } from '../services/memory-observability.js';
+import {
+  getMemoryObservability,
+  getMemoryProductionObservability,
+  memoryMetricsServiceTokenConfigured,
+  renderMemoryPrometheusMetrics,
+  retryMemoryExtractJob,
+  verifyMemoryMetricsAuthorization,
+} from '../services/memory-observability.js';
 
 const router = Router();
+
+// Prometheus/BI 拉取入口。配置 MEMORY_METRICS_TOKEN 后使用服务令牌；
+// 未配置时降级为当前登录用户的可观测快照，避免默认暴露全系统数据。
+router.get('/metrics', (_req, res, next) => {
+  const days = Math.max(1, Math.min(Number(_req.query.days) || 7, 365));
+  if (memoryMetricsServiceTokenConfigured()) {
+    if (!verifyMemoryMetricsAuthorization(_req.headers.authorization)) {
+      res.status(401).type('text/plain').send('unauthorized\n');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.send(renderMemoryPrometheusMetrics(getMemoryProductionObservability(days)));
+    return;
+  }
+  authMiddleware(_req, res, () => {
+    const userId = _req.user?.userId;
+    if (!userId) {
+      res.status(401).type('text/plain').send('unauthorized\n');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+    res.send(renderMemoryPrometheusMetrics(getMemoryObservability(userId, days)));
+  });
+});
+
 router.use(authMiddleware);
 
 const VALID_TYPES = new Set(['daily', 'session', 'agent', 'pet']);

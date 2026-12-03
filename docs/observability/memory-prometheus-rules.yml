@@ -1,0 +1,66 @@
+groups:
+  - name: yanzhi-memory-governance
+    rules:
+      - alert: YanzhiMemoryExtractQueueBacklog
+        expr: yanzhi_memory_extract_jobs{status="due"} >= 10 or yanzhi_memory_extract_oldest_pending_seconds >= 1800
+        for: 10m
+        labels:
+          severity: ticket
+          service: yanzhi-memory
+        annotations:
+          summary: Memory extraction queue is backing up
+          runbook: docs/observability/memory-observability.md#处置顺序
+      - alert: YanzhiMemoryExtractQueueStalled
+        expr: yanzhi_memory_extract_jobs{status="due"} >= 50 or yanzhi_memory_extract_oldest_pending_seconds >= 7200
+        for: 5m
+        labels:
+          severity: page
+          service: yanzhi-memory
+        annotations:
+          summary: Memory extraction queue is stalled
+          runbook: docs/observability/memory-observability.md#处置顺序
+      - alert: YanzhiMemoryExtractDeadLetters
+        expr: yanzhi_memory_extract_jobs{status="failed"} >= 1
+        for: 5m
+        labels:
+          severity: ticket
+          service: yanzhi-memory
+        annotations:
+          summary: Memory extraction has dead-letter jobs
+          runbook: docs/observability/memory-observability.md#处置顺序
+      - alert: YanzhiMemoryVectorCoverageLow
+        expr: yanzhi_memory_vector_embedded_total >= 10 and yanzhi_memory_vector_index_coverage_ratio < 0.9
+        for: 15m
+        labels:
+          severity: ticket
+          service: yanzhi-memory
+        annotations:
+          summary: memory_vec coverage is below target
+          runbook: docs/observability/memory-observability.md#处置顺序
+      - alert: YanzhiMemoryRecallFallbackHigh
+        expr: yanzhi_memory_recall_window_requests >= 20 and yanzhi_memory_recall_fallback_ratio >= 0.25
+        for: 15m
+        labels:
+          severity: ticket
+          service: yanzhi-memory
+        annotations:
+          summary: Memory recall fallback rate is elevated
+          runbook: docs/observability/memory-observability.md#处置顺序
+      - alert: YanzhiMemoryRecallLatencyHigh
+        expr: yanzhi_memory_recall_window_requests >= 20 and yanzhi_memory_recall_p95_duration_seconds >= 1.5
+        for: 10m
+        labels:
+          severity: ticket
+          service: yanzhi-memory
+        annotations:
+          summary: Memory recall P95 latency is elevated
+          runbook: docs/observability/memory-observability.md#处置顺序
+      - alert: YanzhiMemoryPromptCacheHitLow
+        expr: yanzhi_memory_prompt_cache_calls >= 20 and yanzhi_memory_prompt_cache_hit_ratio < 0.4
+        for: 30m
+        labels:
+          severity: ticket
+          service: yanzhi-memory
+        annotations:
+          summary: Prompt cache benefit is below target
+          runbook: docs/observability/memory-observability.md#处置顺序

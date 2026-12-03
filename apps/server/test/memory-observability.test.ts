@@ -2,8 +2,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { db, hasMemoryVec } from '../src/db.js';
 import { getMemoryRecallMetrics, normalizeMemoryVector } from '../src/services/memory-service.js';
 import {
+  evaluateMemoryAlerts,
+  getMemoryProductionObservability,
   getMemoryObservability,
+  pruneMemoryRecallMetrics,
+  renderMemoryPrometheusMetrics,
   retryMemoryExtractJob,
+  verifyMemoryMetricsAuthorization,
 } from '../src/services/memory-observability.js';
 
 const USER_ID = 'u_memory_observability';
@@ -125,5 +130,79 @@ describe('记忆生产观测', () => {
     expect(metrics.total).toBe(3);
     expect(metrics.vectorCalls).toBe(2);
     expect(metrics.fallbackCalls).toBe(2);
+  });
+
+  it('召回指标按保留期清理旧数据', () => {
+    db.prepare(
+      `INSERT INTO memory_recall_metric
+       (id, user_id, conversation_id, agent_id, query_hash, vector_available, vector_hits,
+        keyword_hits, candidate_count, result_count, duration_ms, fallback_reason, created_at)
+       VALUES (?, ?, 'conv_retention', NULL, ?, 1, 1, 0, 1, 1, 10, 'none', ?)`,
+    ).run('metric_expired', USER_ID, 'metric_expired', NOW - 91 * 86_400_000);
+    db.prepare(
+      `INSERT INTO memory_recall_metric
+       (id, user_id, conversation_id, agent_id, query_hash, vector_available, vector_hits,
+        keyword_hits, candidate_count, result_count, duration_ms, fallback_reason, created_at)
+       VALUES (?, ?, 'conv_retention', NULL, ?, 1, 1, 0, 1, 1, 10, 'none', ?)`,
+    ).run('metric_fresh', USER_ID, 'metric_fresh', NOW - 86_400_000);
+
+    expect(pruneMemoryRecallMetrics(NOW, 90)).toBeGreaterThanOrEqual(1);
+    expect(
+      db.prepare('SELECT COUNT(*) AS c FROM memory_recall_metric WHERE id = ?').get('metric_expired'),
+    ).toEqual({ c: 0 });
+    expect(
+      db.prepare('SELECT COUNT(*) AS c FROM memory_recall_metric WHERE id = ?').get('metric_fresh'),
+    ).toEqual({ c: 1 });
+  });
+
+  it('告警规则覆盖队列、死信、索引、召回与缓存', () => {
+    const alerts = evaluateMemoryAlerts({
+      queue: {
+        pending: 12,
+        due: 11,
+        failed: 2,
+        failed24h: 2,
+        oldestPendingAt: NOW - 45 * 60_000,
+      },
+      vector: { enabled: true, embedded: 100, coverage: 0.72 },
+      recall: { total: 30, fallbackRate: 0.55, p95DurationMs: 3_200 },
+      promptCache: { calls: 30, hitRate: 0.25 },
+    }, NOW);
+
+    expect(alerts.status).toBe('page');
+    expect(alerts.firing.map((rule) => rule.id)).toEqual(expect.arrayContaining([
+      'extract_queue_stalled',
+      'extract_dead_letters',
+      'vector_index_gap',
+      'recall_fallback_high',
+      'recall_latency_p95',
+      'prompt_cache_hit_low',
+    ]));
+  });
+
+  it('Prometheus 出口输出稳定指标且不夹带用户标识', () => {
+    const snapshot = getMemoryProductionObservability(7, NOW);
+    const text = renderMemoryPrometheusMetrics(snapshot);
+    expect(text).toContain('yanzhi_memory_extract_jobs{status="pending"}');
+    expect(text).toContain('yanzhi_memory_vector_index_coverage_ratio');
+    expect(text).toContain('yanzhi_memory_recall_fallback_ratio');
+    expect(text).toContain('yanzhi_memory_prompt_cache_hit_ratio');
+    expect(text).toContain('yanzhi_memory_alert_rule{rule="extract_queue_stalled"');
+    expect(text).not.toContain(USER_ID);
+    expect(text).not.toContain('conv_metric');
+  });
+
+  it('BI 拉取令牌按常量时间比较且不接受空值', () => {
+    const previous = process.env.MEMORY_METRICS_TOKEN;
+    process.env.MEMORY_METRICS_TOKEN = 'memory-metrics-test-token';
+    try {
+      expect(verifyMemoryMetricsAuthorization('Bearer memory-metrics-test-token')).toBe(true);
+      expect(verifyMemoryMetricsAuthorization('memory-metrics-test-token')).toBe(true);
+      expect(verifyMemoryMetricsAuthorization('Bearer wrong-token')).toBe(false);
+      expect(verifyMemoryMetricsAuthorization(undefined)).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.MEMORY_METRICS_TOKEN;
+      else process.env.MEMORY_METRICS_TOKEN = previous;
+    }
   });
 });

@@ -171,6 +171,37 @@ export interface MemoryObservabilitySnapshot {
     hitRate: number;
     costCny: number;
   };
+  retention: {
+    retentionDays: number;
+    rows: number;
+    oldestAt: number | null;
+    lastPrunedAt: number | null;
+    lastPrunedRows: number;
+    nextPruneAt: number;
+  };
+  alerts: {
+    status: 'ok' | 'ticket' | 'page';
+    firing: Array<{
+      id: string;
+      title: string;
+      severity: 'ticket' | 'page';
+      firing: boolean;
+      summary: string;
+      runbook: string;
+      value: string;
+      threshold: string;
+    }>;
+    rules: Array<{
+      id: string;
+      title: string;
+      severity: 'ticket' | 'page';
+      firing: boolean;
+      summary: string;
+      runbook: string;
+      value: string;
+      threshold: string;
+    }>;
+  };
 }
 
 function readToken(): string | null {
