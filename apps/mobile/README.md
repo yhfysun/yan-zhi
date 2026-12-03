@@ -67,8 +67,8 @@ dist-release/android/<版本>/yan-zhi-<版本>-armeabi-v7a.apk
 签名、家庭电脑迁移、APP备案和 AI 备案的完整步骤见仓库根目录
 `docs/安卓正式签名与上架备案操作手册.md`。
 
-唯一发行配置是仓库根目录的 `build/mobile.catalog.json`。手机端固定五个模式
-（办公、店铺、运维、安全、学习），保留离线 TTS、皮肤库和远程控制控制端；
+唯一发行配置是仓库根目录的 `build/mobile.catalog.json`。手机端固定六个模式
+（办公、小说、店铺、运维、安全、学习），保留离线 TTS、皮肤库和远程控制控制端；
 不包含桌宠、Git、CICD、Java 套件和第三方插件安装。
 
 2026-11-26 本机实测：arm64 `202.0 MB`，armeabi-v7a `190.3 MB`。

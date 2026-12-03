@@ -215,12 +215,13 @@ describe('Android 打包链接线', () => {
     expect(fetchIndex).toBeLessThan(applyIndex);
   });
 
-  it('★ 移动发行配置是唯一真相源：五模式、保留 TTS/皮肤/远控控制端，排除 Git/CICD/Java', () => {
+  it('★ 移动发行配置是唯一真相源：六模式、保留 TTS/皮肤/远控控制端，排除 Git/CICD/Java', () => {
     const profile = JSON.parse(readFileSync(resolve(REPO_ROOT, 'build/mobile.catalog.json'), 'utf8'));
 
-    expect(profile.modes).toEqual(['office', 'shop', 'ops', 'sec', 'learning']);
+    expect(profile.modes).toEqual(['office', 'novel', 'shop', 'ops', 'sec', 'learning']);
     expect(profile.plugins).toEqual(expect.arrayContaining([
       'office-core',
+      'novel-studio',
       'shop-ops',
       'ops-shell',
       'sec-lab',
@@ -319,7 +320,7 @@ describe('Android 打包链接线', () => {
     expect(workflow).toContain("'scripts/lib/mobile-build-profile.cjs'");
     expect(workflow).toContain('yan-zhi-${VERSION}-arm64-v8a.apk');
     expect(workflow).toContain('yan-zhi-${VERSION}-armeabi-v7a.apk');
-    expect(workflow).toContain('Android-Release-APK-5Mode-Split-ABI');
+    expect(workflow).toContain('Android-Release-APK-6Mode-Split-ABI');
     expect(workflow).toContain("'apps/mobile/scripts/assemble-release.cjs'");
     expect(workflow).toContain("'apps/mobile/scripts/apply-native-release.cjs'");
     expect(workflow).toContain('正式发行目录出现了调试包 app-debug.apk');

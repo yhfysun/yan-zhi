@@ -90,13 +90,13 @@ yan-zhi/
 | AI 导演 | ✅ 已完成 | 独立 Pro 模式；作品库、六步导演计划、人工/AI 双主导、3D 演播、逐镜审批与导演产物进剪辑 |
 | 游戏工作室 | ✅ 已完成 | 独立 Pro 插件模式；作品驾驶舱、试玩优先编辑器、内嵌游戏制作人、3D 舞台预演、质量证据、封面预告片与发布 |
 | 学习 V2 | ✅ 已完成 | 22 科课程、编程 17 个课程包、算法独立学科、全屏单步沉浸学习、代码运行、原理动画与公共图书馆 |
-| 移动端应用 | ✅ 已完成 | Capacitor 8 + 原生 SQLite/文件/偏好适配 + 内嵌 Node 后端（五模式双 ABI 正式包与完整调试包两套构建链） |
+| 移动端应用 | ✅ 已完成 | Capacitor 8 + 原生 SQLite/文件/偏好适配 + 内嵌 Node 后端（六模式双 ABI 正式包与完整调试包两套构建链） |
 | 系统分享收件箱 | ✅ 已完成 | 任意 App 可把文字、选中文本和图片分享到言智，进入当前对话草稿；只预填、不自动发送，附件经过类型与大小白名单 |
 | Android 手机操作 | ✅ 已完成 | 无障碍观察当前页面并点击、输入、滚动、返回、回桌面和启动 App；敏感页面与支付/登录/验证码目标在原生层拒绝，支持持久化急停与用户恢复 |
 | Android 无线调试与后台屏 | ✅ 已完成 | 自行实现 ADB 配对协议（TLS + SPAKE2 + AES-GCM）、mDNS 发现、TLS 公钥固定和 shell UID 验证；通过后由 shell Helper 持有后台虚拟屏，可启动 App 并使用独立无障碍 ref 观察与操作 |
 | 多用户与共享服务 | ✅ 已完成 | 组织/角色/权限、共享模型平台、完整桌面版导出轻量壳、局域网共享主机与账号隔离 |
 
-> 仍存边界：桌面浏览器自动化和电脑操作依赖本机图形环境；部分 Anthropic 兼容网关不支持 `/v1/models`；移动端只开放五个模式，开发/工作流/自动化/剪辑等重工作台不在一级模式露出；iOS 构建仍需 macOS/Xcode。
+> 仍存边界：桌面浏览器自动化和电脑操作依赖本机图形环境；部分 Anthropic 兼容网关不支持 `/v1/models`；移动端只开放六个模式，开发/工作流/自动化/剪辑等重工作台不在一级模式露出；iOS 构建仍需 macOS/Xcode。
 
 ## 核心功能
 
@@ -272,7 +272,7 @@ pnpm --filter @yan-zhi/desktop electron:build:mac
 # 构建步骤（桌面端共用）：先 server build → vite build → prepare-server-runtime（打平后端依赖）
 #                       → set-edition（写版本档）→ electron-builder
 
-# 移动端 Android 正式发行（五模式、逐 ABI 分包，配置见 build/mobile.catalog.json）
+# 移动端 Android 正式发行（六模式、逐 ABI 分包，配置见 build/mobile.catalog.json）
 pnpm package:android
 #   产物：dist-release/android/<version>/yan-zhi-<version>-arm64-v8a.apk
 #         dist-release/android/<version>/yan-zhi-<version>-armeabi-v7a.apk

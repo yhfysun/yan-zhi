@@ -156,7 +156,7 @@ jobs:
       - name: 打包 Android APK
         run: node scripts/package-android.cjs --yes
 
-      - name: 校验五模式双 ABI 正式包
+      - name: 校验六模式双 ABI 正式包
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./apps/mobile/package.json').version")"
@@ -179,14 +179,14 @@ jobs:
 
           node - <<'NODE'
           const profile = require('./build/mobile.catalog.json');
-          const expected = ['office', 'shop', 'ops', 'sec', 'learning'];
+          const expected = ['office', 'novel', 'shop', 'ops', 'sec', 'learning'];
           if (JSON.stringify(profile.modes) !== JSON.stringify(expected)) {
             throw new Error(`移动模式必须固定为 ${expected.join(',')}，实际 ${profile.modes.join(',')}`);
           }
           for (const id of ['git-explorer', 'cicd-pipeline', 'java-suite']) {
             if (profile.plugins.includes(id)) throw new Error(`手机发行插件不能包含 ${id}`);
           }
-          for (const id of ['learning-mode', 'remote-control', 'skins']) {
+          for (const id of ['novel-studio', 'learning-mode', 'remote-control', 'skins']) {
             if (!profile.plugins.includes(id)) throw new Error(`手机发行插件必须包含 ${id}`);
           }
           if (profile.keepOfflineTts !== true || profile.keepSkins !== true) {
@@ -223,7 +223,7 @@ jobs:
       - name: 上传 APK
         uses: actions/upload-artifact@v7
         with:
-          name: Android-Release-APK-5Mode-Split-ABI
+          name: Android-Release-APK-6Mode-Split-ABI
           path: dist-release/android/*/*.apk
           if-no-files-found: error
 

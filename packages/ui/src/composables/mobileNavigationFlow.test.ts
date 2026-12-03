@@ -29,9 +29,10 @@ describe('移动端统一导航与返回路径', () => {
     expect(APP).toContain('mobileNavDrawerOpen');
   });
 
-  it('模式选择抽屉停在 TabBar 上方，第五个模式也完整可点', () => {
+  it('模式选择抽屉停在 TabBar 上方，最后一个模式也完整可点', () => {
     expect(MODE_SWITCH).not.toContain('mode-pill-caret');
     expect(MODE_SWITCH).not.toContain('<ArrowDown');
+    expect(MODE_SWITCH).toContain('EditPen');
     expect(MODE_SWITCH).toMatch(
       /\.mode-sheet-mask\s*\{[^}]*padding-bottom:\s*calc\(56px \+ env\(safe-area-inset-bottom/,
     );
