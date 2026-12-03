@@ -240,6 +240,27 @@
   gap: 10px;
 }
 
+.career-profile-edit {
+  display: inline-flex;
+  min-height: 30px;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 0 7px;
+  border: 1px solid var(--career-line);
+  border-radius: 6px;
+  background: var(--career-surface);
+  color: var(--career-text-soft);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.career-profile-edit:hover {
+  border-color: color-mix(in srgb, var(--career-primary) 35%, var(--career-line));
+  color: var(--career-primary);
+}
+
 .career-ai-mark {
   display: grid;
   width: 38px;
@@ -1259,6 +1280,7 @@
 
 .career-detail-secondary {
   justify-content: space-between;
+  flex-wrap: wrap;
   margin-top: 7px;
   color: var(--career-muted);
   font-size: 9px;
@@ -2201,6 +2223,15 @@
   margin: 10px 0 0;
   color: var(--career-danger);
   font-size: 10px;
+}
+
+.career-profile-form {
+  display: grid;
+  gap: 1px;
+}
+
+.career-profile-sheet {
+  width: min(680px, 100%);
 }
 
 .career-sheet-enter-active,

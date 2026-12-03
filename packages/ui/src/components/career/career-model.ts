@@ -61,7 +61,6 @@ export function createResumeVersion(
   draft: CareerResumeDraft,
   now = new Date(),
 ): CareerResumeVersion {
-  const stamp = now.toISOString();
   return {
     id: `resume-${draft.jobId}-${now.getTime()}`,
     jobId: draft.jobId,
@@ -72,6 +71,6 @@ export function createResumeVersion(
     bullets: draft.bullets
       .map((item) => ({ ...item, text: item.text.trim() }))
       .filter((item) => item.text.length > 0),
-    createdAt: stamp,
+    createdAt: now.getTime(),
   };
 }

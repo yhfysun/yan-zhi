@@ -26,4 +26,23 @@ describe('career-mode plugin', () => {
     expect(careerModeModule.activate).toBeTypeOf('function');
     expect(careerModeManifest.description).toContain('不自动投递');
   });
+
+  it('registers the career API when the mode activates', async () => {
+    const setups: Array<(app: unknown) => void> = [];
+    const ctx = {
+      id: CAREER_MODE_ID,
+      log: () => {},
+      adapter: {},
+      config: {},
+      storage: { get: async () => undefined, set: async () => {}, delete: async () => {} },
+      registerTool: () => ({ dispose: () => {} }),
+      registerBackendRoute: (setup: (app: unknown) => void) => {
+        setups.push(setup);
+        return { dispose: () => {} };
+      },
+      registerWebSocket: () => ({ dispose: () => {} }),
+    };
+    await careerModeModule.activate(ctx as never);
+    expect(setups).toHaveLength(1);
+  });
 });

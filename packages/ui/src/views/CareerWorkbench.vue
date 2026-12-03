@@ -47,6 +47,10 @@
             <h2>当前岗位上下文</h2>
             <p>AI 只基于当前岗位、主简历和已核验证据工作。</p>
           </div>
+          <button class="career-profile-edit" type="button" aria-label="编辑求职偏好" @click="profileOpen = true">
+            <Settings2 :size="15" />
+            偏好
+          </button>
         </div>
         <label class="career-ai-job-select">
           <span>协作岗位</span>
@@ -156,6 +160,7 @@
             @close="showDetail = false"
             @tailor="openResumeStudio(selectedJob)"
             @skip="skipJob(selectedJob.id)"
+            @evaluate="evaluateJob(selectedJob.id)"
             @mark-applied="markJobApplied(selectedJob.id)"
           />
         </div>
@@ -192,6 +197,12 @@
       @close="importOpen = false"
       @submit="addImportedJob"
     />
+    <CareerProfileDialog
+      :open="profileOpen"
+      :profile="careerProfile"
+      @close="profileOpen = false"
+      @save="saveProfile"
+    />
     <ChatDialogs v-if="careerLead === 'ai'" />
 
     <Transition name="career-toast">
@@ -214,6 +225,7 @@ import {
   Link2,
   MessagesSquare,
   Plus,
+  Settings2,
   ShieldCheck,
   Sparkles,
 } from 'lucide-vue-next';
@@ -222,16 +234,19 @@ import CareerJobList from '../components/career/CareerJobList.vue';
 import CareerJobDetail from '../components/career/CareerJobDetail.vue';
 import CareerResumeStudio from '../components/career/CareerResumeStudio.vue';
 import CareerImportDialog from '../components/career/CareerImportDialog.vue';
+import CareerProfileDialog from '../components/career/CareerProfileDialog.vue';
 import CareerResumeVault from '../components/career/CareerResumeVault.vue';
 import CareerStoryBank from '../components/career/CareerStoryBank.vue';
 import CareerAnalytics from '../components/career/CareerAnalytics.vue';
 import { CAREER_JOBS, CAREER_STORIES, INITIAL_RESUME_VERSIONS } from '../components/career/career-data';
+import { api } from '../api/client';
 import {
   careerBand,
   createResumeVersion,
   filterCareerJobs,
   type CareerFilter,
 } from '../components/career/career-model';
+import type { CareerBootstrap, CareerProfile } from '@yan-zhi/shared';
 import type { CareerJob, CareerResumeDraft, CareerResumeVersion, CareerStory } from '../components/career/career-types';
 import { leadOf, setLead } from '../stores/mode';
 import '../components/career/career-workbench.css';
@@ -253,12 +268,14 @@ const query = ref('');
 const jobs = ref<CareerJob[]>(structuredClone(CAREER_JOBS));
 const stories = ref<CareerStory[]>(structuredClone(CAREER_STORIES));
 const resumeVersions = ref<CareerResumeVersion[]>(structuredClone(INITIAL_RESUME_VERSIONS));
+const careerProfile = ref<CareerProfile | null>(null);
 const selectedJobId = ref(jobs.value[0]?.id || '');
 const showDetail = ref(false);
 const resumeStudioOpen = ref(false);
 const studioJob = ref<CareerJob | null>(null);
 const studioInitialVersion = ref<CareerResumeVersion | null>(null);
 const importOpen = ref(false);
+const profileOpen = ref(false);
 const toastMessage = ref('');
 const careerAiInput = ref<{
   fillInput: (text: string) => void;
@@ -276,9 +293,13 @@ const appliedCount = computed(() => jobs.value.filter((job) => job.applied).leng
 const interviewCount = computed(() => jobs.value.filter((job) => job.status === 'interview').length);
 const careerAiPrompts = computed(() => {
   const job = selectedJob.value;
+  const profile = careerProfile.value;
+  const profileContext = profile
+    ? `目标岗位：${profile.targetRoles.join('、') || '未设置'}；目标地点：${profile.locations.join('、') || '未设置'}；薪资底线：${profile.salaryFloor ?? '未设置'}${profile.currency === 'CNY_K' ? 'K' : ''}。`
+    : '';
   const context = job
-    ? `岗位：${job.company} · ${job.title}；地点：${job.location} ${job.workMode}；薪资：${job.salary}；来源：${job.source}。`
-    : '当前还没有选中岗位。';
+    ? `${profileContext} 岗位：${job.company} · ${job.title}；地点：${job.location} ${job.workMode}；薪资：${job.salary}；来源：${job.source}。`
+    : `${profileContext} 当前还没有选中岗位。`;
   return [
     {
       label: '判断是否值得投',
@@ -303,23 +324,81 @@ const careerAiPrompts = computed(() => {
   ];
 });
 
-function loadState(): void {
+function loadLocalState(): void {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
+    if (!raw) throw new Error('no local career cache');
     const saved = JSON.parse(raw) as {
       jobs?: CareerJob[];
       resumeVersions?: CareerResumeVersion[];
+      stories?: CareerStory[];
+      profile?: CareerProfile | null;
       selectedJobId?: string;
     };
     if (Array.isArray(saved.jobs) && saved.jobs.length) jobs.value = saved.jobs;
     if (Array.isArray(saved.resumeVersions)) resumeVersions.value = saved.resumeVersions;
+    if (Array.isArray(saved.stories) && saved.stories.length) stories.value = saved.stories;
+    if (saved.profile) careerProfile.value = saved.profile;
     if (saved.selectedJobId && jobs.value.some((job) => job.id === saved.selectedJobId)) {
       selectedJobId.value = saved.selectedJobId;
     }
   } catch {
     // Broken local state should not block the workbench; defaults remain usable.
   }
+  careerProfile.value ||= {
+    headline: '后端与 AI 应用平台工程师',
+    targetRoles: ['高级后端工程师', 'AI 应用平台工程师'],
+    locations: ['上海'],
+    workModes: ['混合办公', '现场办公', '远程'],
+    salaryFloor: 30,
+    currency: 'CNY_K',
+    skills: ['Java', 'Agent', '模型路由', '分布式系统'],
+    exclusions: [],
+    updatedAt: Date.now(),
+  };
+}
+
+function applyBootstrap(data: CareerBootstrap): void {
+  careerProfile.value = data.profile;
+  jobs.value = Array.isArray(data.jobs) ? data.jobs : [];
+  resumeVersions.value = Array.isArray(data.resumeVersions) ? data.resumeVersions : [];
+  stories.value = Array.isArray(data.stories) ? data.stories : [];
+  if (!jobs.value.some((job) => job.id === selectedJobId.value)) {
+    selectedJobId.value = jobs.value[0]?.id || '';
+  }
+  persist();
+}
+
+async function loadState(): Promise<void> {
+  try {
+    const result = await api.get<CareerBootstrap>('/plugin/career-mode/bootstrap');
+    if (!('error' in result) && result.data) {
+      applyBootstrap(result.data);
+      return;
+    }
+  } catch {
+    // Offline/local mode is expected for the desktop bundle and mobile preview.
+  }
+  loadLocalState();
+}
+
+function syncJob(job: CareerJob): void {
+  void api.post<CareerJob>('/plugin/career-mode/jobs', job).then((result) => {
+    if ('error' in result) return;
+    const index = jobs.value.findIndex((item) => item.id === result.data.id);
+    if (index >= 0) jobs.value[index] = result.data;
+  }).catch(() => {});
+}
+
+function syncJobPatch(job: CareerJob): void {
+  void api.patch<CareerJob>(`/plugin/career-mode/jobs/${encodeURIComponent(job.id)}`, {
+    status: job.status,
+    applied: job.applied,
+  }).then((result) => {
+    if ('error' in result) return;
+    const index = jobs.value.findIndex((item) => item.id === result.data.id);
+    if (index >= 0) jobs.value[index] = result.data;
+  }).catch(() => {});
 }
 
 function persist(): void {
@@ -327,6 +406,8 @@ function persist(): void {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({
       jobs: jobs.value,
       resumeVersions: resumeVersions.value,
+      stories: stories.value,
+      profile: careerProfile.value,
       selectedJobId: selectedJobId.value,
     }));
   } catch {
@@ -360,6 +441,11 @@ function saveResumeVersion(draft: CareerResumeDraft): void {
   showDetail.value = false;
   activeTab.value = 'resume';
   persist();
+  void api.post<CareerResumeVersion>('/plugin/career-mode/resumes', version).then((result) => {
+    if ('error' in result) return;
+    const index = resumeVersions.value.findIndex((item) => item.id === result.data.id);
+    if (index >= 0) resumeVersions.value[index] = result.data;
+  }).catch(() => {});
   notify('定制简历已保存，可在简历资产中继续查看。');
 }
 
@@ -380,6 +466,7 @@ function skipJob(id: string): void {
   job.status = 'skip';
   showDetail.value = false;
   persist();
+  syncJobPatch(job);
   notify(`已记录“${job.company} · ${job.title}”为不适合。`);
 }
 
@@ -389,7 +476,50 @@ function markJobApplied(id: string): void {
   job.status = 'applied';
   job.applied = true;
   persist();
+  syncJobPatch(job);
   notify(`已记录“${job.company} · ${job.title}”为已投递。`);
+}
+
+function evaluateJob(id: string): void {
+  const job = jobs.value.find((item) => item.id === id);
+  if (!job) return;
+  void api.post<CareerJob>(`/plugin/career-mode/jobs/${encodeURIComponent(id)}/evaluate`).then((result) => {
+    if ('error' in result) {
+      notify(`评估失败：${result.error}`);
+      return;
+    }
+    const index = jobs.value.findIndex((item) => item.id === id);
+    if (index >= 0) jobs.value[index] = result.data;
+    persist();
+    notify('岗位已按当前求职偏好重新评估。');
+  }).catch(() => notify('服务端暂不可用，保留当前本地评估。'));
+}
+
+function saveProfile(input: Partial<CareerProfile>): void {
+  const previous = careerProfile.value;
+  const fallback: CareerProfile = {
+    headline: '',
+    targetRoles: [],
+    locations: [],
+    workModes: [],
+    salaryFloor: null,
+    currency: 'CNY_K',
+    skills: [],
+    exclusions: [],
+    updatedAt: Date.now(),
+  };
+  careerProfile.value = { ...(previous || fallback), ...input, updatedAt: Date.now() };
+  persist();
+  profileOpen.value = false;
+  void api.put<CareerProfile>('/plugin/career-mode/profile', input).then((result) => {
+    if ('error' in result) {
+      notify(`偏好保存失败：${result.error}`);
+      return;
+    }
+    careerProfile.value = result.data;
+    persist();
+    notify('求职偏好已保存。');
+  }).catch(() => notify('服务端暂不可用，偏好仅保存在当前会话。'));
 }
 
 async function addImportedJob(payload: { url: string; text: string; source: string }): Promise<void> {
@@ -443,6 +573,7 @@ async function addImportedJob(payload: { url: string; text: string; source: stri
   query.value = '';
   importOpen.value = false;
   persist();
+  syncJob(job);
   notify('岗位已加入待评估队列，不会自动投递。');
   setLead('career', 'ai');
   await nextTick();
@@ -454,6 +585,7 @@ async function addImportedJob(payload: { url: string; text: string; source: stri
 
 function reuseStory(story: CareerStory): void {
   story.useCount += 1;
+  void api.post<CareerStory>('/plugin/career-mode/stories', story).catch(() => {});
   notify(`“${story.title}”已关联到当前岗位的面试准备。`);
 }
 
@@ -476,7 +608,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 watch([jobs, resumeVersions, selectedJobId], persist, { deep: true });
 onMounted(() => {
-  loadState();
+  void loadState();
   document.addEventListener('keydown', onKeydown);
 });
 onBeforeUnmount(() => {

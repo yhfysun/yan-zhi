@@ -45,5 +45,8 @@ export * from './drama/index';
 // 小说工作室：长篇/短篇项目、章节、来源与图书馆发布链接。
 export * from './story/index';
 
+// 求职工作台：职业档案、岗位、评估、定制简历与面试故事。
+export * from './career';
+
 // 游戏工作室：工程清单、版本、证据链、素材许可与模板登记（plan.md §3.3 契约）。
 export * from './game/index';

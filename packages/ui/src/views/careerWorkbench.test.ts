@@ -77,6 +77,25 @@ describe('CareerWorkbench 双端模式', () => {
     expect(CSS).toContain('.career-resume-editor');
   });
 
+  it('hydrates from the career API and syncs user decisions and resume versions', () => {
+    expect(WORKBENCH).toContain("api.get<CareerBootstrap>('/plugin/career-mode/bootstrap')");
+    expect(WORKBENCH).toContain("api.post<CareerJob>('/plugin/career-mode/jobs'");
+    expect(WORKBENCH).toContain("api.patch<CareerJob>");
+    expect(WORKBENCH).toContain('/evaluate');
+    expect(WORKBENCH).toContain("api.put<CareerProfile>('/plugin/career-mode/profile'");
+    expect(WORKBENCH).toContain("api.post<CareerResumeVersion>('/plugin/career-mode/resumes'");
+    expect(WORKBENCH).toContain("api.post<CareerStory>('/plugin/career-mode/stories'");
+    expect(WORKBENCH).toContain('loadLocalState()');
+  });
+
+  it('lets the learner edit career preferences and rerun rule evaluation', () => {
+    const profileDialog = readFileSync(resolve(__dirname, '../components/career/CareerProfileDialog.vue'), 'utf8');
+    expect(profileDialog).toContain('求职偏好');
+    expect(profileDialog).toContain('保存偏好');
+    expect(profileDialog).toContain('薪资底线');
+    expect(JOB_DETAIL).toContain('重新评估');
+  });
+
   it('never offers automatic submission or sending', () => {
     const all = [WORKBENCH, JOB_LIST, JOB_DETAIL].join('\n');
     expect(all).not.toMatch(/>\s*(一键投递|自动投递|自动发送)\s*</);

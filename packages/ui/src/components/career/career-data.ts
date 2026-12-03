@@ -330,6 +330,6 @@ export const INITIAL_RESUME_VERSIONS: CareerResumeVersion[] = [
         claimIds: ['CLM-008'],
       },
     ],
-    createdAt: '2026-12-02 18:40',
+    createdAt: new Date('2026-12-02T18:40:00+08:00').getTime(),
   },
 ];

@@ -27,9 +27,14 @@
             <b>复用 {{ story.useCount }} 次</b>
           </div>
         </button>
+        <div v-if="!stories.length" class="career-empty compact">
+          <MessagesSquare :size="22" />
+          <strong>还没有面试故事</strong>
+          <span>完成岗位评估后，把真实经历整理成可复用故事。</span>
+        </div>
       </div>
     </section>
-    <aside class="career-panel career-story-detail">
+    <aside v-if="activeStory" class="career-panel career-story-detail">
       <header class="career-panel-head">
         <div>
           <h2>{{ activeStory.title }}</h2>
@@ -59,7 +64,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Link2 } from 'lucide-vue-next';
+import { Link2, MessagesSquare } from 'lucide-vue-next';
 import type { CareerStory } from './career-types';
 
 const props = defineProps<{ stories: readonly CareerStory[] }>();

@@ -109,6 +109,10 @@
       </button>
       <div class="career-detail-secondary">
         <span>提交与发送由你确认</span>
+        <button type="button" @click="$emit('evaluate')">
+          <RefreshCw :size="14" />
+          重新评估
+        </button>
         <button type="button" @click="$emit('skip')"><ArchiveX :size="14" />不适合</button>
         <button type="button" @click="$emit('mark-applied')">
           <CheckCheck :size="14" />
@@ -131,13 +135,14 @@ import {
   FilePenLine,
   Link2,
   MapPin,
+  RefreshCw,
   X,
 } from 'lucide-vue-next';
 import type { CareerJob } from './career-types';
 import { careerBand, careerRecommendationLabel } from './career-model';
 
 defineProps<{ job: CareerJob }>();
-defineEmits<{ close: []; tailor: []; skip: []; 'mark-applied': [] }>();
+defineEmits<{ close: []; tailor: []; skip: []; evaluate: []; 'mark-applied': [] }>();
 
 function strengthLabel(value: CareerJob['requirements'][number]['strength']): string {
   if (value === 'strong') return '覆盖';

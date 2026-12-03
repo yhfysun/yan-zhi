@@ -7,6 +7,7 @@
 import type { PluginManifest, PluginModule } from '@yan-zhi/core';
 import { applyBuiltinSeed } from '../host-bridge.js';
 import { careerModeScene } from './career-mode/seed.js';
+import { createCareerRouter } from '../career/routes.js';
 
 export const CAREER_MODE_ID = 'career-mode';
 
@@ -33,8 +34,12 @@ export const careerModeManifest: PluginManifest = {
 };
 
 const careerModeModule: PluginModule = {
-  activate() {
+  activate(ctx) {
     applyBuiltinSeed({ scenes: [careerModeScene] });
+    ctx.registerBackendRoute((app: unknown) => {
+      const target = app as { use: (router: unknown) => void };
+      target.use(createCareerRouter());
+    });
   },
 };
 
