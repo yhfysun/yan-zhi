@@ -12,7 +12,9 @@ import {
   enqueueImOutboxText,
   flushImOutboxOnce,
   listImOutbox,
+  markImOutboxUncertainSent,
   resetImOutboxSending,
+  retryUncertainImOutbox,
   retryFailedImOutbox,
 } from '../src/services/im-outbox';
 import { updateImAccessPolicy } from '../src/services/im-access';
@@ -162,6 +164,54 @@ describe('IM outbox 分片可靠投递', () => {
     const sender = vi.fn(async () => ({ message_id: 'should-not-send' }));
     await expect(flushImOutboxOnce(10, userId, sender)).resolves.toBe(0);
     expect(sender).not.toHaveBeenCalled();
+  });
+
+  it('待确认消息可人工标记已送达，释放后续分片继续发送', async () => {
+    db.prepare("UPDATE im_connector SET provider = 'dingtalk' WHERE id = ?").run(connectorId);
+    const ids = enqueueImOutboxText({
+      userId,
+      connectorId,
+      recipient: 'ou_manual_sent',
+      receiveIdType: 'open_id',
+      text: '己'.repeat(2500),
+    });
+    db.prepare(
+      "UPDATE im_outbox SET status = 'uncertain', attempts = 1, last_error = '发送结果未知' WHERE id = ?",
+    ).run(ids[0]);
+
+    expect(markImOutboxUncertainSent(userId, ids[0], 'om_manual_confirmed')).toMatchObject({
+      status: 'sent',
+      externalMessageId: 'om_manual_confirmed',
+    });
+    const sender = vi.fn(async () => ({ message_id: 'om_next' }));
+    await expect(flushImOutboxOnce(10, userId, sender)).resolves.toBe(1);
+    expect(sender).toHaveBeenCalledTimes(1);
+  });
+
+  it('待确认消息只有明确确认重发才会重新排队，未确认时拒绝', async () => {
+    db.prepare("UPDATE im_connector SET provider = 'dingtalk' WHERE id = ?").run(connectorId);
+    const ids = enqueueImOutboxText({
+      userId,
+      connectorId,
+      recipient: 'ou_manual_retry',
+      receiveIdType: 'open_id',
+      text: '庚'.repeat(2500),
+    });
+    db.prepare(
+      "UPDATE im_outbox SET status = 'uncertain', attempts = 1, last_error = '发送结果未知' WHERE id = ?",
+    ).run(ids[0]);
+
+    expect(() => retryUncertainImOutbox(userId, ids[0], { confirmDuplicate: false }))
+      .toThrow('确认重复投递风险');
+    expect(rowsByChunk(userId, connectorId)[0].status).toBe('uncertain');
+
+    expect(retryUncertainImOutbox(userId, ids[0], { confirmDuplicate: true })).toMatchObject({
+      status: 'pending',
+      attempts: 0,
+    });
+    const sender = vi.fn(async () => ({ message_id: 'om_retry' }));
+    await expect(flushImOutboxOnce(10, userId, sender)).resolves.toBe(2);
+    expect(sender).toHaveBeenCalledTimes(2);
   });
 
   it('失败批次手动重试不会让后续分片越过队首', () => {

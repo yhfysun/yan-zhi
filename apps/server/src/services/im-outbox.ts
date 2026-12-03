@@ -183,6 +183,49 @@ export function retryFailedImOutbox(userId: string, connectorId: string): number
   return Number(result.changes || 0);
 }
 
+export function markImOutboxUncertainSent(
+  userId: string,
+  id: string,
+  externalMessageId?: string | null,
+): ImOutboxRow | null {
+  const changed = db.prepare(
+    `UPDATE im_outbox
+     SET status = 'sent', external_message_id = ?, last_error = NULL, updated_at = ?
+     WHERE id = ? AND user_id = ? AND status = 'uncertain'`,
+  ).run(
+    String(externalMessageId || '').trim().slice(0, 200) || null,
+    Date.now(),
+    id,
+    userId,
+  ).changes;
+  if (!changed) return null;
+  const row = db.prepare(
+    'SELECT * FROM im_outbox WHERE id = ? AND user_id = ?',
+  ).get(id, userId);
+  return row ? rowToOutbox(row) : null;
+}
+
+export function retryUncertainImOutbox(
+  userId: string,
+  id: string,
+  input: { confirmDuplicate: boolean },
+): ImOutboxRow | null {
+  if (!input.confirmDuplicate) {
+    throw new Error('必须确认重复投递风险后才能重发');
+  }
+  const changed = db.prepare(
+    `UPDATE im_outbox
+     SET status = 'pending', attempts = 0, next_retry_at = NULL,
+         last_error = '人工确认重发：可能重复投递', updated_at = ?
+     WHERE id = ? AND user_id = ? AND status = 'uncertain'`,
+  ).run(Date.now(), id, userId).changes;
+  if (!changed) return null;
+  const row = db.prepare(
+    'SELECT * FROM im_outbox WHERE id = ? AND user_id = ?',
+  ).get(id, userId);
+  return row ? rowToOutbox(row) : null;
+}
+
 type ImOutboxSender = (
   userId: string,
   connectorId: string,

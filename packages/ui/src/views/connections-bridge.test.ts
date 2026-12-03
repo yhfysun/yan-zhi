@@ -141,4 +141,13 @@ describe('⑦ 凭据加密与入站 ACL', () => {
     expect(SRC).toContain('@keydown.esc.stop.prevent="showRunState = false"');
     expect(SRC).toContain("window.addEventListener('keydown', onGlobalKeydown, true)");
   });
+
+  it('★ 待确认投递提供送达确认与二次确认重发，不静默重试', () => {
+    expect(SRC).toContain("item.status === 'uncertain'");
+    expect(SRC).toContain('确认已送达');
+    expect(SRC).toContain('确认重发');
+    expect(SRC).toContain('/im/outbox/${encodeURIComponent(item.id)}/resolve');
+    expect(SRC).toContain("action: 'mark_sent'");
+    expect(SRC).toContain('confirmDuplicate: true');
+  });
 });

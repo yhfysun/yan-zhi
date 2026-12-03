@@ -426,6 +426,14 @@
               分片 {{ item.chunkIndex }}/{{ item.chunkTotal }} · 尝试 {{ item.attempts }} 次
               <template v-if="item.lastError"> · {{ item.lastError }}</template>
             </small>
+            <div v-if="item.status === 'uncertain'" class="run-state-row-actions">
+              <el-button size="small" :icon="CircleCheck" @click="confirmUncertainDelivered(item)">
+                确认已送达
+              </el-button>
+              <el-button size="small" type="warning" plain :icon="Refresh" @click="confirmUncertainRetry(item)">
+                确认重发
+              </el-button>
+            </div>
           </article>
         </section>
       </div>
@@ -435,7 +443,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Plus, Promotion, Edit, Delete, Upload, EditPen, ArrowLeft, ArrowRight, CircleCheckFilled, Download, Connection, WarningFilled, Bell, Refresh, Close } from '@element-plus/icons-vue';
+import { Plus, Promotion, Edit, Delete, Upload, EditPen, ArrowLeft, ArrowRight, CircleCheck, CircleCheckFilled, Download, Connection, WarningFilled, Bell, Refresh, Close } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
@@ -1120,6 +1128,64 @@ async function processRunOutbox() {
   await refreshRunState();
 }
 
+async function resolveUncertainOutbox(item: any, payload: Record<string, any>): Promise<void> {
+  runStateLoading.value = true;
+  const res = await api.post<any>(`/im/outbox/${encodeURIComponent(item.id)}/resolve`, payload);
+  runStateLoading.value = false;
+  if ('error' in res) {
+    ElMessage.error(res.error);
+    return;
+  }
+  ElMessage.success(payload.action === 'mark_sent' ? '已确认送达' : '已重新排队发送');
+  await load();
+  const connector = runStateConnector.value;
+  if (connector) {
+    runStateConnector.value = connectors.value.find((entry) => entry.id === connector.id) || connector;
+  }
+  await refreshRunState();
+}
+
+async function confirmUncertainDelivered(item: any): Promise<void> {
+  try {
+    const result = await ElMessageBox.prompt(
+      '请先到 IM 平台确认该分片已经送达。可填写平台消息 ID，留空也可以。',
+      '确认已送达',
+      {
+        inputPlaceholder: '平台消息 ID（可选）',
+        confirmButtonText: '确认已送达',
+        cancelButtonText: '取消',
+      },
+    );
+    await resolveUncertainOutbox(item, {
+      action: 'mark_sent',
+      externalMessageId: result.value || '',
+    });
+  } catch {
+    // 用户取消。
+  }
+}
+
+async function confirmUncertainRetry(item: any): Promise<void> {
+  try {
+    await ElMessageBox.confirm(
+      '平台可能已经收到这条消息，重发可能造成重复。只有确认平台未送达时才应继续。',
+      '确认重发',
+      {
+        type: 'warning',
+        confirmButtonText: '确认重发',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'yz-confirm-danger',
+      },
+    );
+    await resolveUncertainOutbox(item, {
+      action: 'retry',
+      confirmDuplicate: true,
+    });
+  } catch {
+    // 用户取消。
+  }
+}
+
 function approvalKindLabel(kind: string): string {
   return {
     tool_auth: '工具授权',
@@ -1730,6 +1796,13 @@ async function decodeQrImage(file: File): Promise<string | null> {
   color: var(--color-text-secondary);
   font-size: 10px;
   line-height: 16px;
+}
+
+.run-state-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
 }
 
 .outbox-status {

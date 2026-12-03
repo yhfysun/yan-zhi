@@ -37,7 +37,9 @@ import {
 import {
   flushImOutboxOnce,
   listImOutbox,
+  markImOutboxUncertainSent,
   retryFailedImOutbox,
+  retryUncertainImOutbox,
 } from '../services/im-outbox.js';
 import { listImApprovals } from '../services/im-approval.js';
 import {
@@ -204,6 +206,34 @@ router.get('/connectors/:id/outbox', authMiddleware, (req: Request, res: Respons
       Number(req.query.limit) || 100,
     ),
   });
+});
+
+router.post('/outbox/:id/resolve', authMiddleware, (req: Request, res: Response) => {
+  const action = String(req.body?.action || '');
+  try {
+    if (action !== 'mark_sent' && action !== 'retry') {
+      res.status(400).json({ error: '操作无效，只支持 mark_sent 或 retry' });
+      return;
+    }
+    const row = action === 'mark_sent'
+      ? markImOutboxUncertainSent(
+        req.user!.userId,
+        req.params.id,
+        req.body?.externalMessageId ? String(req.body.externalMessageId) : null,
+      )
+      : action === 'retry'
+        ? retryUncertainImOutbox(req.user!.userId, req.params.id, {
+          confirmDuplicate: req.body?.confirmDuplicate === true,
+        })
+        : null;
+    if (!row) {
+      res.status(404).json({ error: '待确认消息不存在或已处理' });
+      return;
+    }
+    res.json({ data: row });
+  } catch (e: unknown) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
 });
 
 router.post('/outbox/flush', authMiddleware, async (req: Request, res: Response) => {
