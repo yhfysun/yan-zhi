@@ -1304,6 +1304,16 @@ db.exec(`
     PRIMARY KEY (connector_id, external_user)
   );
 
+  -- 同一外部身份可切换多个会话；im_conversation_map 只保留当前活动会话。
+  CREATE TABLE IF NOT EXISTS im_identity_session (
+    connector_id TEXT NOT NULL,
+    external_user TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    last_used_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (connector_id, external_user, conversation_id)
+  );
+
   CREATE TABLE IF NOT EXISTS im_pending_message (
     id TEXT PRIMARY KEY,
     conversation_id TEXT NOT NULL,
@@ -1320,6 +1330,7 @@ db.exec(`
     user_id TEXT NOT NULL,
     allowed_users_json TEXT NOT NULL DEFAULT '[]',
     allowed_groups_json TEXT NOT NULL DEFAULT '[]',
+    allowed_commands_json TEXT NOT NULL DEFAULT '["*"]',
     group_require_mention INTEGER NOT NULL DEFAULT 1,
     updated_at INTEGER NOT NULL
   );
@@ -1354,6 +1365,7 @@ db.exec(`
 
   CREATE TABLE IF NOT EXISTS im_outbox (
     id TEXT PRIMARY KEY,
+    batch_id TEXT,
     user_id TEXT NOT NULL,
     connector_id TEXT NOT NULL,
     recipient TEXT NOT NULL,
@@ -1366,6 +1378,27 @@ db.exec(`
     next_retry_at INTEGER,
     last_error TEXT,
     external_message_id TEXT,
+    card_json TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  -- 一次性配对码：明文只在创建响应中出现一次，库内仅存哈希与展示前缀。
+  CREATE TABLE IF NOT EXISTS im_pairing_code (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    code_prefix TEXT NOT NULL,
+    target_kind TEXT NOT NULL,
+    target_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'active',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    expires_at INTEGER NOT NULL,
+    consumed_at INTEGER,
+    revoked_at INTEGER,
+    last_error TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
@@ -1391,16 +1424,34 @@ try { db.exec('ALTER TABLE im_approval ADD COLUMN sender_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE im_approval ADD COLUMN reply_to TEXT'); } catch {}
 try { db.exec('ALTER TABLE im_approval ADD COLUMN receive_id_type TEXT'); } catch {}
 try { db.exec('ALTER TABLE im_connector ADD COLUMN config_enc TEXT'); } catch {}
+try { db.exec("ALTER TABLE im_access_policy ADD COLUMN allowed_commands_json TEXT NOT NULL DEFAULT '[\"*\"]'"); } catch {}
+try { db.exec('ALTER TABLE im_outbox ADD COLUMN batch_id TEXT'); } catch {}
+try { db.exec('ALTER TABLE im_outbox ADD COLUMN card_json TEXT'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_connector_user ON im_connector(user_id, provider)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_bot_profile_user ON im_bot_profile(user_id, connector_id)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_inbound_provider ON im_inbound_event(provider, created_at)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_conv_map_conv ON im_conversation_map(conversation_id)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_identity_session_conv ON im_identity_session(conversation_id)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_identity_session_user ON im_identity_session(connector_id, external_user, last_used_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_pending_conversation ON im_pending_message(conversation_id, status, created_at)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_access_audit_connector ON im_access_audit(connector_id, created_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_approval_pending ON im_approval(connector_id, status, created_at DESC)'); } catch {}
 try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_im_approval_call ON im_approval(task_id, call_id)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_outbox_due ON im_outbox(status, next_retry_at, created_at)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_outbox_batch ON im_outbox(batch_id, chunk_index)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_outbound_audit_user ON im_outbound_audit(user_id, created_at)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_pairing_connector ON im_pairing_code(connector_id, user_id, status, expires_at)'); } catch {}
+try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_im_pairing_hash ON im_pairing_code(connector_id, code_hash)'); } catch {}
+// 旧映射补进可切换会话索引；重复执行不会改变当前活动会话。
+try {
+  db.exec(`
+    INSERT OR IGNORE INTO im_identity_session (
+      connector_id, external_user, conversation_id, last_used_at, created_at
+    )
+    SELECT connector_id, external_user, conversation_id, created_at, created_at
+    FROM im_conversation_map
+  `);
+} catch {}
 // 进程重启后，未完成的排队消息回到 pending；对应运行任务会由孤儿任务回收标记为可续/中断。
 try { db.exec("UPDATE im_pending_message SET status = 'pending', task_id = NULL WHERE status = 'running'"); } catch {}
 
@@ -1522,8 +1573,8 @@ const DEFAULT_AGENT_BUILTIN_TOOLS = [
   // 命令执行
   'cmd_exec',
   // 联网搜索
-  // web_search / web_fetch 工具已从项目移除：联网检索与网页内容获取统一委派 pageAgent
-  // （真实浏览器 browser_get_page_content 已覆盖抓正文能力）
+  // web_search / web_fetch 工具已从项目移除；公开网页、视频与社区检索走 research_* 只读适配器。
+  'research_search', 'research_read', 'research_transcript', 'research_channel_status',
   // 网络安全
   'http_request', 'dns_lookup', 'port_scan', 'tcp_send', 'udp_send',
   // 子智能体（委派 / 列表 / 运行时现场生成）

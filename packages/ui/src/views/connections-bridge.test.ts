@@ -113,9 +113,11 @@ describe('⑦ 凭据加密与入站 ACL', () => {
 
   it('★ 向导接入白名单策略并显示最近拦截身份', () => {
     expect(SRC).toContain('<ImAccessPolicyFields');
+    expect(SRC).toContain('<ImPairingPanel');
     expect(SRC).toContain('/im/connectors/${connectorId}/access');
     expect(SRC).toContain('accessSummary(c.accessPolicy)');
     expect(SRC).toContain('c.pendingApprovals');
+    expect(SRC).toContain('allowedCommands');
   });
 
   it('★ 完整配置二维码走显式导出端点，不再从脱敏列表拼配置', () => {
@@ -130,5 +132,13 @@ describe('⑦ 凭据加密与入站 ACL', () => {
     expect(SRC).toContain("'/im/outbox/retry'");
     expect(SRC).toContain("'/im/outbox/flush'");
     expect(SRC).toContain('重试失败并处理');
+  });
+
+  it('★ 运行状态抽屉避开顶栏，并支持 Esc 与初始焦点', () => {
+    expect(SRC).toContain(':global(.el-drawer.run-state-drawer)');
+    expect(SRC).toContain('top: 56px !important');
+    expect(SRC).toContain('ref="runStateCloseButton"');
+    expect(SRC).toContain('@keydown.esc.stop.prevent="showRunState = false"');
+    expect(SRC).toContain("window.addEventListener('keydown', onGlobalKeydown, true)");
   });
 });

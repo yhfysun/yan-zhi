@@ -29,7 +29,7 @@
           <span><b>{{ spaceLabel(c.botProfile?.spaceId) }}</b><em>工作区</em></span>
           <span><b>{{ accessSummary(c.accessPolicy) }}</b><em>访问</em></span>
           <span><b>{{ c.pendingApprovals || 0 }} 条</b><em>待审批</em></span>
-          <span><b>{{ c.outbox?.failed ? `${c.outbox.failed} 条失败` : `${c.outbox?.pending || 0} 条投递中` }}</b><em>消息</em></span>
+          <span><b>{{ outboxSummary(c.outbox) }}</b><em>消息</em></span>
         </div>
         <div v-if="c.provider === 'feishu'" class="feishu-auth">
           <span class="feishu-auth-state" :class="{ linked: c.feishuUserAuth?.linked }">
@@ -158,6 +158,10 @@
               :platforms="executionPlatforms"
             />
             <ImAccessPolicyFields v-model="accessPolicy" :attempts="accessAttempts" />
+            <ImPairingPanel
+              v-if="editingId"
+              :connector-id="editingId"
+            />
             <el-form-item label="目标模板">
               <el-select v-model="form.goalTemplateId" clearable filterable placeholder="不绑定">
                 <el-option
@@ -334,13 +338,22 @@
       size="min(480px, 94vw)"
       class="run-state-drawer"
     >
-      <div v-if="runStateConnector" class="run-state">
+      <div
+        v-if="runStateConnector"
+        class="run-state"
+        @keydown.esc.stop.prevent="showRunState = false"
+      >
         <header class="run-state-head">
           <div>
             <span>运行状态</span>
             <h2>{{ runStateConnector.name }}</h2>
           </div>
-          <button type="button" aria-label="关闭运行状态" @click="showRunState = false">
+          <button
+            ref="runStateCloseButton"
+            type="button"
+            aria-label="关闭运行状态"
+            @click="showRunState = false"
+          >
             <el-icon><Close /></el-icon>
           </button>
         </header>
@@ -351,6 +364,9 @@
           <div :class="{ danger: runStateConnector.outbox?.failed }">
             <span>失败</span><b>{{ runStateConnector.outbox?.failed || 0 }}</b>
           </div>
+          <div :class="{ warning: runStateConnector.outbox?.uncertain }">
+            <span>待确认</span><b>{{ runStateConnector.outbox?.uncertain || 0 }}</b>
+          </div>
         </div>
 
         <div class="run-state-actions">
@@ -359,9 +375,14 @@
             type="primary"
             :icon="Promotion"
             :loading="runStateLoading"
+            :disabled="runStateConnector.outbox?.uncertain && !runStateConnector.outbox?.failed"
             @click="processRunOutbox"
           >
-            {{ runStateConnector.outbox?.failed ? '重试失败并处理' : '处理队列' }}
+            {{ runStateConnector.outbox?.uncertain && !runStateConnector.outbox?.failed
+              ? '待人工确认'
+              : runStateConnector.outbox?.failed
+                ? '重试失败并处理'
+                : '处理队列' }}
           </el-button>
         </div>
 
@@ -380,7 +401,11 @@
               <span>{{ formatRunTime(approval.createdAt) }}</span>
             </div>
             <p>{{ approvalSummary(approval) }}</p>
-            <small>请在对应 IM 会话中回复，任务会继续沿用原执行上下文。</small>
+            <small>
+              请在对应 IM 会话中回复
+              <template v-if="approval.expiresAt"> · {{ formatRunTime(approval.expiresAt) }} 前有效</template>
+              · 任务会继续沿用原执行上下文。
+            </small>
           </article>
         </section>
 
@@ -409,7 +434,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Plus, Promotion, Edit, Delete, Upload, EditPen, ArrowLeft, ArrowRight, CircleCheckFilled, Download, Connection, WarningFilled, Bell, Refresh, Close } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import QRCode from 'qrcode';
@@ -417,6 +442,7 @@ import jsQR from 'jsqr';
 import { api, LOCAL_API_BASE } from '../api/client';
 import ImExecutionProfileFields from '../components/im/ImExecutionProfileFields.vue';
 import ImAccessPolicyFields from '../components/im/ImAccessPolicyFields.vue';
+import ImPairingPanel from '../components/im/ImPairingPanel.vue';
 import {
   defaultImAccessPolicy,
   defaultImExecutionProfile,
@@ -436,6 +462,7 @@ const showQr = ref(false);
 const qrDataUrl = ref('');
 const showRunState = ref(false);
 const runStateConnector = ref<any>(null);
+const runStateCloseButton = ref<HTMLButtonElement | null>(null);
 const runStateLoading = ref(false);
 const runApprovals = ref<any[]>([]);
 const runOutbox = ref<any[]>([]);
@@ -486,6 +513,21 @@ onMounted(() => {
   void load();
   void loadGoalTemplates();
   void loadExecutionOptions();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onGlobalKeydown);
+});
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && showRunState.value) {
+    showRunState.value = false;
+  }
+}
+
+watch(showRunState, (open) => {
+  if (open) window.addEventListener('keydown', onGlobalKeydown, true);
+  else window.removeEventListener('keydown', onGlobalKeydown, true);
 });
 
 async function loadGoalTemplates() {
@@ -786,6 +828,9 @@ function openEdit(c: any) {
   accessPolicy.value = {
     allowedUsers: Array.isArray(c.accessPolicy?.allowedUsers) ? [...c.accessPolicy.allowedUsers] : [],
     allowedGroups: Array.isArray(c.accessPolicy?.allowedGroups) ? [...c.accessPolicy.allowedGroups] : [],
+    allowedCommands: Array.isArray(c.accessPolicy?.allowedCommands) && c.accessPolicy.allowedCommands.length
+      ? [...c.accessPolicy.allowedCommands]
+      : ['*'],
     groupRequireMention: c.accessPolicy?.groupRequireMention !== false,
   };
   accessAttempts.value = [];
@@ -992,6 +1037,12 @@ function accessSummary(policy?: ImAccessPolicyForm) {
   return `${users} 人 / ${groups} 群`;
 }
 
+function outboxSummary(outbox?: { pending?: number; failed?: number; uncertain?: number }) {
+  if (outbox?.uncertain) return `${outbox.uncertain} 条待确认`;
+  if (outbox?.failed) return `${outbox.failed} 条失败`;
+  return `${outbox?.pending || 0} 条投递中`;
+}
+
 function secretPlaceholder(key: string): string {
   return secretConfigured.value[key] ? '已加密保存，留空保持不变' : '';
 }
@@ -1009,6 +1060,9 @@ async function loadAccessPolicy(connectorId: string) {
   accessPolicy.value = {
     allowedUsers: Array.isArray(policy.allowedUsers) ? [...policy.allowedUsers] : [],
     allowedGroups: Array.isArray(policy.allowedGroups) ? [...policy.allowedGroups] : [],
+    allowedCommands: Array.isArray(policy.allowedCommands) && policy.allowedCommands.length
+      ? [...policy.allowedCommands]
+      : ['*'],
     groupRequireMention: policy.groupRequireMention !== false,
   };
   accessAttempts.value = Array.isArray(res.data.attempts) ? res.data.attempts : [];
@@ -1018,6 +1072,8 @@ async function openRunState(connector: any) {
   runStateConnector.value = connector;
   showRunState.value = true;
   await refreshRunState();
+  await nextTick();
+  if (showRunState.value) runStateCloseButton.value?.focus();
 }
 
 async function refreshRunState() {
@@ -1044,6 +1100,10 @@ async function refreshRunState() {
 async function processRunOutbox() {
   const connector = runStateConnector.value;
   if (!connector) return;
+  if (Number(connector.outbox?.uncertain || 0) && !Number(connector.outbox?.failed || 0)) {
+    ElMessage.warning('存在发送结果未知的消息，为避免重复投递不会自动重发');
+    return;
+  }
   runStateLoading.value = true;
   const hasFailed = Number(connector.outbox?.failed || 0) > 0;
   const res = hasFailed
@@ -1083,6 +1143,7 @@ function outboxStatusLabel(status: string): string {
     sending: '发送中',
     retry: '等待重试',
     failed: '发送失败',
+    uncertain: '待人工确认',
     sent: '已发送',
   }[status] || status;
 }
@@ -1515,6 +1576,17 @@ async function decodeQrImage(file: File): Promise<string | null> {
   gap: 18px;
 }
 
+:global(.el-drawer.run-state-drawer) {
+  top: 56px !important;
+  height: calc(100% - 56px) !important;
+}
+
+:global(.run-state-drawer .el-drawer__body) {
+  min-height: 0;
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
 .run-state-head {
   display: flex;
   align-items: flex-start;
@@ -1561,7 +1633,7 @@ async function decodeQrImage(file: File): Promise<string | null> {
 
 .run-state-overview {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 8px;
 }
 
@@ -1588,6 +1660,10 @@ async function decodeQrImage(file: File): Promise<string | null> {
 
 .run-state-overview .danger b {
   color: var(--color-danger);
+}
+
+.run-state-overview .warning b {
+  color: var(--color-warning);
 }
 
 .run-state-actions {
@@ -1667,6 +1743,10 @@ async function decodeQrImage(file: File): Promise<string | null> {
 
 .outbox-status.failed {
   color: var(--color-danger);
+}
+
+.outbox-status.uncertain {
+  color: var(--color-warning);
 }
 
 .outbox-status.sent {

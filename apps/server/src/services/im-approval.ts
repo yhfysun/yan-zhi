@@ -3,6 +3,9 @@ import { db } from '../db.js';
 
 export type ImApprovalDecision = 'approve' | 'reject' | 'answer' | null;
 export type ImApprovalKind = 'tool_auth' | 'path_auth' | 'ask_user' | 'confirm_user';
+export const IM_APPROVAL_TTL_MS = 15 * 60_000;
+
+const ACTIVE_TASK_STATUSES = new Set(['running', 'waiting_tool', 'paused']);
 
 export interface ImConfirmState {
   title: string;
@@ -122,6 +125,9 @@ export interface ImApprovalRecord {
   receiveIdType?: string | null;
   payload: Record<string, any>;
   status: string;
+  expiresAt?: number | null;
+  createdAt?: number;
+  updatedAt?: number;
 }
 
 function rowToApproval(row: any): ImApprovalRecord {
@@ -140,6 +146,9 @@ function rowToApproval(row: any): ImApprovalRecord {
     receiveIdType: row.receive_id_type || null,
     payload,
     status: row.status,
+    expiresAt: row.expires_at ? Number(row.expires_at) : null,
+    createdAt: Number(row.created_at || 0),
+    updatedAt: Number(row.updated_at || 0),
   };
 }
 
@@ -154,14 +163,18 @@ export function createImApproval(input: {
   replyTo: string;
   receiveIdType?: string | null;
   payload: Record<string, any>;
+  expiresAt?: number | null;
 }): ImApprovalRecord {
   const id = uuid();
   const now = Date.now();
+  const expiresAt = input.expiresAt === undefined
+    ? now + IM_APPROVAL_TTL_MS
+    : input.expiresAt;
   db.prepare(
     `INSERT OR IGNORE INTO im_approval (
        id, user_id, connector_id, conversation_id, task_id, call_id, kind,
        sender_id, reply_to, receive_id_type, payload_json, status, created_at, updated_at, expires_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, NULL)`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
   ).run(
     id,
     input.userId,
@@ -176,6 +189,7 @@ export function createImApproval(input: {
     JSON.stringify(input.payload),
     now,
     now,
+    expiresAt,
   );
   return rowToApproval(db.prepare(
     'SELECT * FROM im_approval WHERE task_id = ? AND call_id = ? ORDER BY created_at DESC LIMIT 1',
@@ -229,6 +243,106 @@ export function countPendingImApprovals(userId: string, connectorId: string): nu
   return Number(row?.n || 0);
 }
 
+export function cancelImApprovalsForConnector(
+  userId: string,
+  connectorId: string,
+  status = 'cancelled',
+): ImApprovalRecord[] {
+  const rows = db.prepare(
+    `SELECT * FROM im_approval
+     WHERE user_id = ? AND connector_id = ? AND status = 'pending'`,
+  ).all(userId, connectorId) as any[];
+  if (!rows.length) return [];
+  const now = Date.now();
+  db.prepare(
+    `UPDATE im_approval
+     SET status = ?, updated_at = ?
+     WHERE user_id = ? AND connector_id = ? AND status = 'pending'`,
+  ).run(status, now, userId, connectorId);
+  return rows.map(rowToApproval);
+}
+
+export interface ImApprovalCleanupResult {
+  expired: number;
+  cancelled: number;
+  orphaned: number;
+  total: number;
+}
+
+export function cleanupImApprovals(options: {
+  now?: number;
+  resolve?: (approval: ImApprovalRecord, result: string) => void;
+  connectorId?: string;
+  userId?: string;
+} = {}): ImApprovalCleanupResult {
+  const now = options.now ?? Date.now();
+  const where = ["a.status = 'pending'"];
+  const params: any[] = [];
+  if (options.connectorId) {
+    where.push('a.connector_id = ?');
+    params.push(options.connectorId);
+  }
+  if (options.userId) {
+    where.push('a.user_id = ?');
+    params.push(options.userId);
+  }
+  const rows = db.prepare(
+    `SELECT a.*, t.status AS task_status, c.enabled AS connector_enabled
+     FROM im_approval a
+     LEFT JOIN llm_task t ON t.id = a.task_id
+     LEFT JOIN im_connector c ON c.id = a.connector_id AND c.user_id = a.user_id
+     WHERE ${where.join(' AND ')}`,
+  ).all(...params) as any[];
+  const result: ImApprovalCleanupResult = {
+    expired: 0,
+    cancelled: 0,
+    orphaned: 0,
+    total: 0,
+  };
+  const update = db.prepare(
+    "UPDATE im_approval SET status = ?, updated_at = ? WHERE id = ? AND status = 'pending'",
+  );
+  for (const row of rows) {
+    let status = '';
+    let bucket: keyof Pick<ImApprovalCleanupResult, 'expired' | 'cancelled' | 'orphaned'> | null = null;
+    if (row.expires_at && Number(row.expires_at) <= now) {
+      status = 'expired';
+      bucket = 'expired';
+    } else if (row.connector_enabled !== 1) {
+      status = 'cancelled';
+      bucket = 'cancelled';
+    } else if (!row.task_status || !ACTIVE_TASK_STATUSES.has(String(row.task_status))) {
+      status = 'cancelled';
+      bucket = row.task_status ? 'cancelled' : 'orphaned';
+    }
+    if (!status || !bucket) continue;
+    if (!Number(update.run(status, now, row.id).changes || 0)) continue;
+    result[bucket] += 1;
+    result.total += 1;
+    options.resolve?.(rowToApproval(row), approvalTerminalResult(rowToApproval(row), status));
+  }
+  return result;
+}
+
+export function approvalTerminalResult(approval: ImApprovalRecord, status: string): string {
+  const denied = status === 'expired' || status === 'cancelled' || status === 'rejected';
+  if (approval.kind === 'tool_auth') {
+    return JSON.stringify({ decision: denied ? 'deny' : 'allow' });
+  }
+  if (approval.kind === 'path_auth') {
+    return JSON.stringify({ decision: denied ? 'deny' : 'once' });
+  }
+  if (approval.kind === 'ask_user') {
+    return denied ? '审批已过期或任务已终止，未提交回答。' : '';
+  }
+  return JSON.stringify({
+    cancelled: denied,
+    title: String(approval.payload?.title || '用户确认'),
+    answers: [],
+    summary: denied ? `审批状态：${status}` : '',
+  });
+}
+
 export function listImApprovals(
   userId: string,
   opts: { connectorId?: string; status?: string; limit?: number } = {},
@@ -253,5 +367,6 @@ export function listImApprovals(
     ...rowToApproval(row),
     createdAt: Number(row.created_at || 0),
     updatedAt: Number(row.updated_at || 0),
+    expiresAt: row.expires_at ? Number(row.expires_at) : null,
   }));
 }

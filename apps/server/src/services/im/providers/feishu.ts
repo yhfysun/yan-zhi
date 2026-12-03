@@ -44,11 +44,14 @@ async function send(config: any, input: ImSendInput) {
 
   const payload: Record<string, unknown> = {
     receive_id: input.to,
-    msg_type: fileKey ? 'file' : 'text',
+    msg_type: fileKey ? 'file' : input.card ? 'interactive' : 'text',
     content: fileKey
       ? JSON.stringify({ file_key: fileKey })
+      : input.card
+        ? JSON.stringify(input.card)
       : JSON.stringify({ text: input.content || '' }),
   };
+  if (input.idempotencyKey) payload.uuid = input.idempotencyKey;
   const res = await fetch(
     `https://open.feishu.cn/open-apis/im/v1/messages?receive_id_type=${encodeURIComponent(receiveIdType)}`,
     {

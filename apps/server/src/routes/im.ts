@@ -40,6 +40,11 @@ import {
   retryFailedImOutbox,
 } from '../services/im-outbox.js';
 import { listImApprovals } from '../services/im-approval.js';
+import {
+  createImPairingCode,
+  listImPairingCodes,
+  revokeImPairingCode,
+} from '../services/im-pairing.js';
 import { syncDingtalkStreamClients } from '../services/dingtalk-stream.js';
 import { syncFeishuStreamClients } from '../services/feishu-stream.js';
 import {
@@ -146,6 +151,47 @@ router.patch('/connectors/:id/access', authMiddleware, (req: Request, res: Respo
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
   }
 });
+
+router.get('/connectors/:id/pairing-codes', authMiddleware, (req: Request, res: Response) => {
+  try {
+    res.json({ data: listImPairingCodes(req.user!.userId, req.params.id) });
+  } catch (e: unknown) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post('/connectors/:id/pairing-codes', authMiddleware, (req: Request, res: Response) => {
+  try {
+    const ttlMinutes = Number(req.body?.ttlMinutes) || 10;
+    res.json({
+      data: createImPairingCode(req.user!.userId, req.params.id, {
+        targetKind: req.body?.targetKind === 'group' ? 'group' : 'user',
+        targetId: String(req.body?.targetId || ''),
+        ttlMs: Math.min(Math.max(ttlMinutes, 1), 60) * 60_000,
+        maxAttempts: Number(req.body?.maxAttempts) || 5,
+      }),
+    });
+  } catch (e: unknown) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post(
+  '/connectors/:id/pairing-codes/:pairId/revoke',
+  authMiddleware,
+  (req: Request, res: Response) => {
+    try {
+      const revoked = revokeImPairingCode(req.user!.userId, req.params.id, req.params.pairId);
+      if (!revoked) {
+        res.status(404).json({ error: '配对码不存在或已失效' });
+        return;
+      }
+      res.json({ ok: true });
+    } catch (e: unknown) {
+      res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+    }
+  },
+);
 
 router.get('/connectors/:id/outbox', authMiddleware, (req: Request, res: Response) => {
   const connector = db.prepare('SELECT id FROM im_connector WHERE id = ? AND user_id = ?')

@@ -18,8 +18,11 @@ export interface ImFilePayload {
 export interface ImSendInput {
   to: string;
   content?: string;
+  card?: Record<string, any>;
   file?: ImFilePayload;
   receiveIdType?: string;
+  /** 平台支持时用于跨重试/重启去重。 */
+  idempotencyKey?: string;
 }
 
 /**

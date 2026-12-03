@@ -4,6 +4,7 @@ import { createGoal, getGoal } from './goal-store.js';
 import { findGoalTrigger, saveGoalTrigger } from './goal-trigger.js';
 import { getGoalTemplate } from './goal-template.js';
 import { runGoalOnce } from './goal-runner.js';
+import { bindImSession } from './im-session.js';
 
 export type ImGoalResult =
   | { ok: true; goalId: string; conversationId: string; objective: string }
@@ -116,12 +117,7 @@ export function createImGoalFromMessage(
       now,
     );
     if (input.connectorId) {
-      db.prepare(`
-        INSERT INTO im_conversation_map (connector_id, external_user, conversation_id, created_at)
-        VALUES (?, ?, ?, ?)
-        ON CONFLICT(connector_id, external_user)
-        DO UPDATE SET conversation_id = excluded.conversation_id, created_at = excluded.created_at
-      `).run(input.connectorId, input.fromUser, conversationId, now);
+      bindImSession(input.connectorId, input.fromUser, conversationId, input.userId);
     }
 
     const goal = createGoal({

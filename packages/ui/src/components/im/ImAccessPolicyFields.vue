@@ -32,6 +32,28 @@
           placeholder="输入 chat_id / cid，回车添加"
         />
       </label>
+      <label class="access-field access-command-field">
+        <span>允许的命令</span>
+        <el-select
+          v-model="policy.allowedCommands"
+          multiple
+          collapse-tags
+          collapse-tags-tooltip
+          placeholder="选择可用命令"
+        >
+          <el-option label="全部命令" value="*" />
+          <el-option label="新建会话 /new" value="new" />
+          <el-option label="会话切换 /session" value="session" />
+          <el-option label="工作区 /workspace" value="workspace" />
+          <el-option label="模型列表 /models" value="models" />
+          <el-option label="模型切换 /model" value="model" />
+          <el-option label="停止任务 /stop" value="stop" />
+          <el-option label="追加指令 /steer" value="steer" />
+          <el-option label="菜单 /menu" value="menu" />
+          <el-option label="帮助 /help" value="help" />
+        </el-select>
+        <small>命令仍会再次校验资源归属；群聊只展示当前会话信息。</small>
+      </label>
       <div class="access-switch-row">
         <div>
           <strong>群聊必须 @ 机器人</strong>
@@ -81,6 +103,12 @@ const props = withDefaults(defineProps<{
 function reasonLabel(reason: string): string {
   if (reason === 'mention_required') return '未 @ 机器人';
   if (reason === 'group_not_allowed') return '群未授权';
+  if (reason === 'pair_target_mismatch') return '配对目标不符';
+  if (reason === 'pair_confirm_required') return '待确认目标群';
+  if (reason === 'pair_expired') return '配对码已过期';
+  if (reason === 'pair_rate_limited') return '配对尝试过多';
+  if (reason.startsWith('pair_')) return '配对未通过';
+  if (reason.startsWith('command_denied:')) return '命令未授权';
   return '身份未授权';
 }
 
@@ -158,6 +186,16 @@ function allowAttempt(item: ImAccessAttempt): void {
 .access-field > span {
   color: var(--color-text-secondary);
   font-size: 12px;
+}
+
+.access-command-field {
+  grid-column: 1 / -1;
+}
+
+.access-command-field small {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
 }
 
 .access-switch-row {

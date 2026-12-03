@@ -167,6 +167,7 @@ import { wakeConversationForBackgroundJob } from './services/background-job-wake
 import { startBackgroundJobRuntime } from './services/background-job-runtime.js';
 import { migrateImConnectorSecrets } from './services/im-credentials.js';
 import { startImOutboxWorker } from './services/im-outbox.js';
+import { startImApprovalMaintenance } from './services/im-approval-maintenance.js';
 // ★★★ 日志落盘（2026-10-10）：必须在**其它模块打日志之前**配置好，
 //   否则启动早期的日志（db/插件/迁移）拿不到文件流，只进控制台 → 重启后现场丢失。
 //   ★ 为什么落 DATA_DIR/logs：与 data.db 同根，卸载/清理数据时一并带走，不散落。
@@ -198,6 +199,7 @@ try {
   logger.warn('[im] 连接器凭据加密迁移失败:', e);
 }
 startImOutboxWorker();
+startImApprovalMaintenance();
 
 setPlatformAdapter(nodeAdapter);
 

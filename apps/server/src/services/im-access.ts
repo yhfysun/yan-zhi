@@ -5,6 +5,7 @@ export interface ImAccessPolicy {
   connectorId: string;
   allowedUsers: string[];
   allowedGroups: string[];
+  allowedCommands: string[];
   groupRequireMention: boolean;
   updatedAt: number;
 }
@@ -32,12 +33,15 @@ function normalizeIds(value: unknown): string[] {
 function rowToPolicy(row: any): ImAccessPolicy {
   let users: unknown = [];
   let groups: unknown = [];
+  let commands: unknown = ['*'];
   try { users = JSON.parse(row.allowed_users_json || '[]'); } catch { users = []; }
   try { groups = JSON.parse(row.allowed_groups_json || '[]'); } catch { groups = []; }
+  try { commands = JSON.parse(row.allowed_commands_json || '["*"]'); } catch { commands = ['*']; }
   return {
     connectorId: row.connector_id,
     allowedUsers: normalizeIds(users),
     allowedGroups: normalizeIds(groups),
+    allowedCommands: normalizeIds(commands),
     groupRequireMention: row.group_require_mention !== 0,
     updatedAt: Number(row.updated_at || 0),
   };
@@ -71,8 +75,9 @@ export function ensureImAccessPolicy(userId: string, connectorId: string): ImAcc
   const now = Date.now();
   db.prepare(
     `INSERT INTO im_access_policy (
-       connector_id, user_id, allowed_users_json, allowed_groups_json, group_require_mention, updated_at
-     ) VALUES (?, ?, ?, ?, 1, ?)`,
+       connector_id, user_id, allowed_users_json, allowed_groups_json, allowed_commands_json,
+       group_require_mention, updated_at
+     ) VALUES (?, ?, ?, ?, '["*"]', 1, ?)`,
   ).run(
     connectorId,
     userId,
@@ -84,6 +89,7 @@ export function ensureImAccessPolicy(userId: string, connectorId: string): ImAcc
     connectorId,
     allowedUsers,
     allowedGroups,
+    allowedCommands: ['*'],
     groupRequireMention: true,
     updatedAt: now,
   };
@@ -92,23 +98,33 @@ export function ensureImAccessPolicy(userId: string, connectorId: string): ImAcc
 export function updateImAccessPolicy(
   userId: string,
   connectorId: string,
-  input: { allowedUsers?: unknown; allowedGroups?: unknown; groupRequireMention?: unknown },
+  input: {
+    allowedUsers?: unknown;
+    allowedGroups?: unknown;
+    allowedCommands?: unknown;
+    groupRequireMention?: unknown;
+  },
 ): ImAccessPolicy {
   const existing = ensureImAccessPolicy(userId, connectorId);
   const next = {
     allowedUsers: input.allowedUsers === undefined ? existing.allowedUsers : normalizeIds(input.allowedUsers),
     allowedGroups: input.allowedGroups === undefined ? existing.allowedGroups : normalizeIds(input.allowedGroups),
+    allowedCommands: input.allowedCommands === undefined
+      ? existing.allowedCommands
+      : normalizeIds(input.allowedCommands),
     groupRequireMention: input.groupRequireMention === undefined
       ? existing.groupRequireMention
       : !!input.groupRequireMention,
   };
   db.prepare(
     `UPDATE im_access_policy
-     SET allowed_users_json = ?, allowed_groups_json = ?, group_require_mention = ?, updated_at = ?
+     SET allowed_users_json = ?, allowed_groups_json = ?, allowed_commands_json = ?,
+         group_require_mention = ?, updated_at = ?
      WHERE connector_id = ? AND user_id = ?`,
   ).run(
     JSON.stringify(next.allowedUsers),
     JSON.stringify(next.allowedGroups),
+    JSON.stringify(next.allowedCommands),
     next.groupRequireMention ? 1 : 0,
     Date.now(),
     connectorId,
@@ -130,6 +146,13 @@ export function evaluateImAccess(policy: ImAccessPolicy, identity: ImAccessIdent
   return userOk
     ? { allowed: true, reason: 'allowed_user' }
     : { allowed: false, reason: 'user_not_allowed' };
+}
+
+export function evaluateImCommandAccess(
+  policy: ImAccessPolicy,
+  command: string,
+): boolean {
+  return policy.allowedCommands.includes('*') || policy.allowedCommands.includes(command);
 }
 
 export function recordImAccessDenied(input: {

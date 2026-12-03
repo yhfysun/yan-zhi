@@ -42,10 +42,12 @@ describe('ImAccessPolicyFields', () => {
     expect(host.textContent).toContain('访问控制');
     expect(host.textContent).toContain('白名单模式');
     expect(host.textContent).toContain('群聊必须 @ 机器人');
+    expect(host.textContent).toContain('允许的命令');
     const section = host.querySelector('.access-policy') as HTMLElement;
     const heading = host.querySelector('.access-head h3') as HTMLElement;
     expect(section.getAttribute('aria-labelledby')).toBe(heading.id);
     expect(policy.value.groupRequireMention).toBe(true);
+    expect(policy.value.allowedCommands).toEqual(['*']);
     app.unmount();
   });
 
@@ -69,5 +71,6 @@ describe('ImAccessPolicyFields', () => {
     expect(source).toContain('var(--skin-panel-bg');
     expect(source).toContain('var(--skin-input-bg');
     expect(source).toContain('var(--color-warning)');
+    expect(source).toContain('v-model="policy.allowedCommands"');
   });
 });

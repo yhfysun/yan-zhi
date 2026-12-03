@@ -47,6 +47,7 @@ export interface ImExecutionPlatformOption {
 export interface ImAccessPolicyForm {
   allowedUsers: string[];
   allowedGroups: string[];
+  allowedCommands: string[];
   groupRequireMention: boolean;
 }
 
@@ -77,6 +78,7 @@ export function defaultImAccessPolicy(): ImAccessPolicyForm {
   return {
     allowedUsers: [],
     allowedGroups: [],
+    allowedCommands: ['*'],
     groupRequireMention: true,
   };
 }
