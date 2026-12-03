@@ -70,6 +70,7 @@ describe('CareerWorkbench 双端模式', () => {
     expect(JOB_DETAIL).toContain('要求 → 证据');
     expect(JOB_DETAIL).toContain('定制简历');
     expect(JOB_DETAIL).toContain('标记已投递');
+    expect(JOB_DETAIL).toContain('复查状态');
   });
 
   it('provides an editable tailored-resume flow with saved versions', () => {
@@ -146,6 +147,9 @@ describe('CareerWorkbench 双端模式', () => {
     expect(APPLICATION).toContain('/applications/template');
     expect(APPLICATION).toContain('复制草稿');
     expect(APPLICATION).toContain('不自动发送');
+    expect(APPLICATION).toContain('/applications/export/pdf');
+    expect(APPLICATION).toContain('Packer.toBlob');
+    expect(APPLICATION).toContain('FileDown');
     expect(WORKBENCH).toContain('CareerVersionCompareDialog');
     expect(COMPARE).toContain('恢复会创建新版本');
     expect(COMPARE).toContain('restore');
@@ -158,7 +162,9 @@ describe('CareerWorkbench 双端模式', () => {
     expect(WORKBENCH).toContain('pollReminders');
     expect(REMINDER).toContain('求职到期提醒');
     expect(REMINDER).toContain('全部知道了');
+    expect(REMINDER).toContain('开启系统提醒');
     expect(CSS).toContain('.career-reminder-bar');
+    expect(WORKBENCH).toContain('scheduleCareerNotifications');
   });
 
   it('supports master-resume import and full career archive tools', () => {
@@ -185,12 +191,13 @@ describe('CareerWorkbench 双端模式', () => {
     expect(IMPORT).toContain('读取当前浏览器页');
     expect(IMPORT).toContain('应用浏览器登录并打开');
     expect(IMPORT).toContain('Cookie 只保存在隔离的应用浏览器分区');
-    expect(IMPORT).toContain('/sources/ncss/jobs');
+    expect(IMPORT).toContain('/sources/${feedSourceId.value}/jobs');
+    expect(SOURCES).toContain('mohrss-public');
     expect(IMPORT).toContain('公开岗位库');
     expect(IMPORT).toContain('加入已选岗位');
     expect(WORKBENCH).toContain("path: '/browser'");
-    expect(WORKBENCH).toContain('/sources/ncss/import');
-    expect(WORKBENCH).toContain('/sources/ncss/jobs');
+    expect(WORKBENCH).toContain('/plugin/career-mode/sources/${encodeURIComponent(payload.sourceId)}/import');
+    expect(WORKBENCH).toContain('/sources/mohrss-public/jobs');
     expect(WORKBENCH).toContain('根据简历画像推荐');
   });
 

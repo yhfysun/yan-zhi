@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CareerProfile } from '@yan-zhi/shared';
-import { normalizeNcssRows } from '../src/career/public-job-feeds.js';
+import { normalizeMohrssRows, normalizeNcssRows } from '../src/career/public-job-feeds.js';
 
 const profile: CareerProfile = {
   headline: '后端工程师',
@@ -58,5 +58,28 @@ describe('public career job feed', () => {
       { jobId: 'y', jobName: '平台工程师', recName: '' },
     ], profile, 1);
     expect(jobs).toEqual([]);
+  });
+
+  it('normalizes embedded China public recruitment JSON with full JD and salary', () => {
+    const jobs = normalizeMohrssRows([{
+      aab004: '江苏天鼎证券投资咨询有限公司',
+      aab302: '秦淮区',
+      area_: '江苏省',
+      aca111_: '商务专业人员',
+      aca112: 'Java 工程师',
+      acb200: 81780505,
+      acb22a: '岗位职责：负责 Java 和 Agent 平台。任职要求：本科，熟悉分布式系统。',
+      acb241: 16667,
+      acb242: 20833,
+      ace760: 'https://example.com/job?id=1&amp;source=public',
+      org_: '江苏省人力资源市场',
+      s_aae397: '2026-12-01',
+    }], profile, 1);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0].sourceId).toBe('mohrss-public');
+    expect(jobs[0].salary).toBe('16.7-20.8K');
+    expect(jobs[0].description).toContain('岗位职责');
+    expect(jobs[0].detailUrl).toBe('https://example.com/job?id=1&source=public');
+    expect(jobs[0].matchScore).toBeGreaterThan(45);
   });
 });

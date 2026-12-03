@@ -40,6 +40,16 @@ export function startCareerEvaluationBatchJob(
   return job;
 }
 
+export function resumeCareerEvaluationBatchJob(job: BackgroundJob): boolean {
+  if (job.kind !== 'career_evaluation') return false;
+  const ids = Array.isArray(job.spec.ids) ? job.spec.ids.map(String).filter(Boolean) : [];
+  if (!ids.length) return false;
+  setImmediate(() => {
+    void runCareerEvaluationBatchJob(job.id, job.userId, ids);
+  });
+  return true;
+}
+
 async function runCareerEvaluationBatchJob(
   jobId: string,
   userId: string,

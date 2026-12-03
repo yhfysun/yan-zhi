@@ -1,16 +1,20 @@
 import { createRequire } from 'node:module';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const requireFromServer = createRequire(new URL('../apps/server/package.json', import.meta.url));
 const { chromium } = requireFromServer('playwright');
+const requireFromUi = createRequire(new URL('../packages/ui/package.json', import.meta.url));
+const { Document, HeadingLevel, Packer, Paragraph, TextRun } = requireFromUi('docx');
 const REPO_ROOT = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
 const BASE = process.env.YZ_TEST_BASE || 'http://127.0.0.1:1420';
 const USER = process.env.YZ_TEST_USER || '';
 const PASSWORD = process.env.YZ_TEST_PASSWORD || '';
 const CHROME = process.env.YZ_CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const OUT = path.join(REPO_ROOT, 'docs/prototypes');
+const FIXTURE_DIR = await mkdtemp(path.join(os.tmpdir(), 'career-ui-'));
 const consoleIssues = [];
 const pageErrors = [];
 const failedRequests = [];
@@ -32,8 +36,12 @@ function watch(page, label) {
 async function loginIfNeeded(page) {
   await page.goto(`${BASE}/#/login`, { waitUntil: 'commit', timeout: 45_000 });
   await page.waitForSelector('body', { timeout: 45_000 });
-  await page.waitForTimeout(1200);
   const userInput = page.getByPlaceholder('请输入用户名').or(page.getByPlaceholder('用户名'));
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if (!page.url().includes('/login')) return;
+    if (await userInput.count()) break;
+    await page.waitForTimeout(250);
+  }
   if (!(await userInput.count())) return;
   if (!USER || !PASSWORD) throw new Error('测试账号凭据未注入');
   await userInput.first().fill(USER);
@@ -66,6 +74,99 @@ async function openImport(page) {
   await page.waitForTimeout(300);
 }
 
+async function createResumeFixtures(page) {
+  const lines = [
+    '目标岗位：AI 应用平台工程师、高级后端工程师',
+    '工作年限：6 年',
+    '学历：本科',
+    '期望城市：上海、杭州',
+    '期望薪资：30K-40K',
+    '技能：Java、Python、Agent、模型路由、Kubernetes',
+    '- 统一 4 家模型供应商接口，推理成本下降 18%。',
+    '- 负责 Agent 平台工具调用与审核链路。',
+  ];
+  const doc = new Document({
+    sections: [{
+      properties: {},
+      children: [
+        new Paragraph({ text: '职业简历', heading: HeadingLevel.TITLE }),
+        ...lines.map((line) => new Paragraph({ children: [new TextRun(line)] })),
+      ],
+    }],
+  });
+  const docxPath = path.join(FIXTURE_DIR, 'career-resume.docx');
+  await writeFile(docxPath, await Packer.toBuffer(doc));
+
+  const pdfPage = await page.context().newPage();
+  await pdfPage.setContent(`<!doctype html><html><body>
+    <h1>职业简历 PDF</h1>
+    <p>目标岗位：AI 应用平台工程师</p>
+    <p>期望城市：上海</p>
+    <p>期望薪资：35K</p>
+    <p>技能：Java、Agent、模型路由</p>
+    <p>统一 5 家模型供应商接口，推理成本下降 20%。</p>
+  </body></html>`, { waitUntil: 'load' });
+  const pdfPath = path.join(FIXTURE_DIR, 'career-resume.pdf');
+  await writeFile(pdfPath, await pdfPage.pdf({ format: 'A4' }));
+  await pdfPage.close();
+  return { docxPath, pdfPath };
+}
+
+async function importResumeFixtures(page) {
+  const { docxPath, pdfPath } = await createResumeFixtures(page);
+  await page.locator('.career-tabs button').filter({ hasText: '简历资产' }).click();
+  await page.waitForSelector('.career-vault-layout', { timeout: 10_000 });
+  const input = page.locator('.career-panel input[type="file"][accept*=".docx"]').first();
+  await input.setInputFiles(docxPath);
+  await page.waitForFunction(() => document.body.innerText.includes('主简历已导入'), null, { timeout: 20_000 });
+  await page.waitForTimeout(500);
+  const afterDocx = await page.locator('.career-vault-table .row').count();
+  await page.waitForTimeout(3_200);
+  await page.locator('.career-panel input[type="file"][accept*=".docx"]').first().setInputFiles(pdfPath);
+  await page.waitForSelector('.career-toast', { timeout: 20_000 });
+  const pdfToast = await page.locator('.career-toast').innerText();
+  if (pdfToast.includes('失败')) throw new Error(`PDF 主简历导入失败: ${pdfToast}`);
+  await page.waitForTimeout(5_000);
+  const afterPdf = await page.locator('.career-vault-table .row').count();
+  if (afterDocx <= 0 || afterPdf <= 0 || !pdfToast.includes('生成 1 条候选证据')) {
+    throw new Error(`DOCX/PDF 主简历导入证据数量异常: ${afterDocx} -> ${afterPdf}; toast=${pdfToast}`);
+  }
+}
+
+async function saveDownload(page, trigger, filename) {
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 45_000 }),
+    trigger(),
+  ]);
+  const target = path.join(FIXTURE_DIR, filename);
+  await download.saveAs(target);
+  return target;
+}
+
+async function verifyResumeExports(page) {
+  await page.locator('.career-tabs button').filter({ hasText: '职位漏斗' }).click();
+  await page.locator('.career-job-row').first().click();
+  await page.getByRole('button', { name: '定制简历' }).click();
+  await page.waitForSelector('.career-resume-sheet', { timeout: 10_000 });
+  await page.getByRole('button', { name: '生成定制简历' }).click();
+  await page.getByRole('button', { name: '核验简历' }).click();
+  await page.waitForFunction(() => document.body.innerText.includes('事实核验'), null, { timeout: 20_000 });
+  const docx = await saveDownload(page, () => page.getByRole('button', { name: 'DOCX' }).click(), 'resume-export.docx');
+  const pdf = await saveDownload(page, () => page.getByRole('button', { name: 'ATS PDF' }).click(), 'resume-export.pdf');
+  await page.getByRole('button', { name: '保存简历版本' }).click();
+  await page.waitForTimeout(500);
+  return { docx, pdf };
+}
+
+async function verifyApplicationExports(page) {
+  await page.getByRole('button', { name: '申请材料' }).first().click();
+  await page.waitForSelector('.career-application-sheet', { timeout: 10_000 });
+  const docx = await saveDownload(page, () => page.getByRole('button', { name: 'DOCX' }).click(), 'application-export.docx');
+  const pdf = await saveDownload(page, () => page.getByRole('button', { name: 'PDF' }).click(), 'application-export.pdf');
+  await page.getByRole('button', { name: '关闭申请材料' }).click();
+  return { docx, pdf };
+}
+
 function overflow(page) {
   return page.evaluate(() => ({
     viewport: window.innerWidth,
@@ -96,6 +197,7 @@ try {
     throw new Error(`统一切换器文案异常: ${switchLabels.join(' / ')}`);
   }
 
+  await importResumeFixtures(page);
   await openImport(page);
   const desktopImportOverflow = await overflow(page);
   const sourceCount = await page.locator('.career-source-item').count();
@@ -116,6 +218,18 @@ try {
     throw new Error(`公开岗位库未返回岗位: ${feedError}`);
   }
   await page.screenshot({ path: path.join(OUT, 'career-source-live-feed-1440.png'), fullPage: false });
+  await page.getByRole('button', { name: /中国公共招聘网/ }).click();
+  await page.waitForTimeout(8_000);
+  const mohrssFeedCount = await page.locator('.career-feed-job').count();
+  if (!mohrssFeedCount) throw new Error('中国公共招聘网岗位库未返回岗位');
+  await page.screenshot({ path: path.join(OUT, 'career-source-live-feed-mohrss-1440.png'), fullPage: false });
+  await page.locator('.career-feed-job input').first().check();
+  await page.locator('.career-feed-panel footer .career-button.primary').click();
+  await page.waitForFunction(() => document.querySelectorAll('.career-job-row').length > 0, null, { timeout: 45_000 });
+  const resumeExports = await verifyResumeExports(page);
+  const applicationExports = await verifyApplicationExports(page);
+
+  await openImport(page);
   await page.getByRole('button', { name: /BOSS 直聘/ }).click();
   await page.waitForTimeout(250);
   await page.screenshot({ path: path.join(OUT, 'career-source-live-import-1440.png'), fullPage: false });
@@ -181,6 +295,9 @@ try {
   console.log(JSON.stringify({
     sourceCount,
     feedCount,
+    mohrssFeedCount,
+    resumeExports,
+    applicationExports,
     switchLabels,
     desktopImportOverflow,
     mobileOverflow,

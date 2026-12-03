@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { CAREER_JOBS } from './career-data';
-import { buildTailoredResume, careerBand, createResumeVersion, filterCareerJobs } from './career-model';
+import {
+  buildTailoredResume,
+  careerBand,
+  createResumeVersion,
+  filterCareerJobs,
+  mergeCareerFeedJobs,
+} from './career-model';
 
 describe('career-model', () => {
   it('maps scores to stable recommendation bands', () => {
@@ -16,6 +22,30 @@ describe('career-model', () => {
     expect(filterCareerJobs(CAREER_JOBS, 'evidence', '').every((job) => job.needsEvidence)).toBe(true);
     expect(filterCareerJobs(CAREER_JOBS, 'applied', '').every((job) => job.applied)).toBe(true);
     expect(filterCareerJobs(CAREER_JOBS, 'all', '墨丘')).toHaveLength(1);
+  });
+
+  it('merges public job feeds and keeps the higher-scored duplicate', () => {
+    const base = {
+      externalId: 'job-1',
+      company: '知行智能',
+      title: '平台工程师',
+      location: '上海',
+      salary: '35-50K',
+      education: '本科',
+      industry: '人工智能',
+      tags: [],
+      publishedAt: 1,
+      detailUrl: '',
+      fetchedAt: 1,
+      matchReasons: [],
+    };
+    const merged = mergeCareerFeedJobs([
+      [{ ...base, sourceId: 'ncss', sourceName: '国家平台', matchScore: 61 }],
+      [{ ...base, externalId: 'job-2', sourceId: 'mohrss-public', sourceName: '公共招聘网', matchScore: 78 }],
+    ]);
+    expect(merged).toHaveLength(1);
+    expect(merged[0].sourceId).toBe('mohrss-public');
+    expect(merged[0].matchScore).toBe(78);
   });
 
   it('builds a tailored resume only from selected verified evidence', () => {

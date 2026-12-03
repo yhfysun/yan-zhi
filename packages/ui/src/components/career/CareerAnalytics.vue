@@ -48,6 +48,10 @@
           <RefreshCw :size="15" />
           {{ evaluating ? '正在评估…' : '批量重新评估' }}
         </button>
+        <button class="career-button career-full-button" type="button" :disabled="revalidating" @click="$emit('revalidate-all')">
+          <RefreshCw :size="15" />
+          {{ revalidating ? '正在复查岗位…' : '复查全部岗位状态' }}
+        </button>
         <div class="career-data-actions">
           <button class="career-button small" type="button" @click="$emit('export-data')">
             <Download :size="14" />
@@ -79,10 +83,15 @@ import { Download, RefreshCw, Route, Trash2, Upload } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import type { CareerJob } from './career-types';
 
-const props = defineProps<{ jobs: readonly CareerJob[]; evaluating?: boolean }>();
+const props = defineProps<{
+  jobs: readonly CareerJob[];
+  evaluating?: boolean;
+  revalidating?: boolean;
+}>();
 const emit = defineEmits<{
   plan: [];
   'evaluate-all': [];
+  'revalidate-all': [];
   'export-data': [];
   'import-data': [file: File];
   'clear-data': [];

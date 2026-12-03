@@ -43,6 +43,18 @@
                 <Sparkles :size="14" />
                 AI 起草
               </button>
+              <button class="career-button small ghost" type="button" :disabled="!content.trim()" @click="exportMarkdown">
+                <FileText :size="14" />
+                MD
+              </button>
+              <button class="career-button small ghost" type="button" :disabled="!content.trim()" @click="exportDocx">
+                <FileType2 :size="14" />
+                DOCX
+              </button>
+              <button class="career-button small ghost" type="button" :disabled="!content.trim()" @click="exportPdf">
+                <FileDown :size="14" />
+                PDF
+              </button>
             </div>
           </div>
 
@@ -129,6 +141,9 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import {
   AlertTriangle,
   Copy,
+  FileDown,
+  FileText,
+  FileType2,
   Mail,
   Save,
   ShieldCheck,
@@ -143,7 +158,8 @@ import type {
   CareerJob,
 } from '@yan-zhi/shared';
 import { verifyCareerFacts } from '@yan-zhi/shared';
-import { api } from '../../api/client';
+import { api, API_BASE, buildRequestHeaders } from '../../api/client';
+import { AlignmentType, Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
 
 const props = defineProps<{
   open: boolean;
@@ -282,6 +298,91 @@ async function copyDraft(): Promise<void> {
     ? `主题：${subject.value}\n\n${content.value}`
     : content.value;
   await navigator.clipboard?.writeText(body);
+}
+
+function exportBasename(): string {
+  const label = kind.value === 'email' ? '申请邮件' : '求职信';
+  return `${props.job?.company || '求职'}-${label}`.replace(/[\\/:*?"<>|]/g, '-');
+}
+
+function exportMarkdown(): void {
+  if (!content.value.trim()) return;
+  const lines = [
+    `# ${kind.value === 'email' ? '申请邮件' : '求职信'}`,
+    '',
+    `> ${props.job?.company || ''} · ${props.job?.title || ''}`,
+    '',
+    ...(kind.value === 'email' && subject.value ? [`**主题：** ${subject.value}`, ''] : []),
+    content.value,
+    '',
+    '---',
+    '由言智求职工作台生成，发送前请核验事实。',
+  ];
+  downloadBlob(new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' }), `${exportBasename()}.md`);
+}
+
+async function exportDocx(): Promise<void> {
+  if (!content.value.trim()) return;
+  const children: Paragraph[] = [
+    new Paragraph({
+      text: kind.value === 'email' ? '申请邮件' : '求职信',
+      heading: HeadingLevel.TITLE,
+      alignment: AlignmentType.LEFT,
+    }),
+    new Paragraph({
+      children: [new TextRun({
+        text: `${props.job?.company || ''} · ${props.job?.title || ''}`,
+        color: '475569',
+      })],
+      spacing: { after: 180 },
+    }),
+    ...(kind.value === 'email' && subject.value
+      ? [new Paragraph({ children: [new TextRun({ text: `主题：${subject.value}`, bold: true })] })]
+      : []),
+    ...content.value.split(/\n/).map((line) => new Paragraph({
+      text: line,
+      spacing: { after: line.trim() ? 80 : 0 },
+    })),
+    new Paragraph({
+      children: [new TextRun({ text: '由言智求职工作台生成，发送前请核验事实。', color: '64748B', size: 18 })],
+      spacing: { before: 260 },
+    }),
+  ];
+  const doc = new Document({ sections: [{ properties: {}, children }] });
+  downloadBlob(await Packer.toBlob(doc), `${exportBasename()}.docx`);
+}
+
+async function exportPdf(): Promise<void> {
+  if (!content.value.trim()) return;
+  try {
+    const response = await fetch(`${API_BASE}/plugin/career-mode/applications/export/pdf`, {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({
+        company: props.job?.company || '',
+        jobTitle: props.job?.title || '',
+        kind: kind.value,
+        subject: subject.value,
+        content: content.value,
+      }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    downloadBlob(await response.blob(), `${exportBasename()}.pdf`);
+  } catch (error) {
+    window.alert(`PDF 导出失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function onKeydown(event: KeyboardEvent): void {

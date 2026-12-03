@@ -1176,6 +1176,23 @@
   gap: 5px;
 }
 
+.career-detail-meta .career-availability {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #eef2f6;
+  color: #526173;
+}
+
+.career-detail-meta .career-availability.open {
+  background: var(--career-good-soft);
+  color: var(--career-good);
+}
+
+.career-detail-meta .career-availability.closed {
+  background: var(--career-danger-soft);
+  color: var(--career-danger);
+}
+
 .career-score-hero {
   display: flex;
   align-items: center;

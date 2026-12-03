@@ -128,6 +128,9 @@ export interface CareerJob {
   evaluationVersion?: string;
   evaluationSource?: CareerEvaluationSource;
   evaluationModel?: string;
+  sourceUrl?: string;
+  availability?: 'open' | 'closed' | 'unknown';
+  lastCheckedAt?: number;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -175,7 +178,10 @@ export interface CareerFactIssue {
     | 'unsupported_metric'
     | 'inflated_ownership'
     | 'inflated_expertise'
-    | 'unsupported_skill';
+    | 'unsupported_skill'
+    | 'unsupported_company'
+    | 'unsupported_date'
+    | 'inflated_title';
   severity: 'high' | 'medium';
   message: string;
   field: 'summary' | `bullet:${string}`;
@@ -231,6 +237,7 @@ export interface CareerFeedJob {
   education: string;
   industry: string;
   tags: string[];
+  description?: string;
   publishedAt: number;
   detailUrl: string;
   fetchedAt: number;
@@ -314,6 +321,25 @@ function containsEquivalentMetric(haystack: string, token: string): boolean {
   return new RegExp(`(?:^|[^\\d])${escaped}(?:$|[^\\d])`).test(haystack);
 }
 
+const DATE_EXPRESSION_SOURCE =
+  String.raw`(?:19|20)\d{2}\s*(?:[-/.]\s*(?:0?[1-9]|1[0-2])(?:\s*[-/.]\s*(?:0?[1-9]|[12]\d|3[01]))?|年\s*(?:0?[1-9]|1[0-2])\s*月(?:\s*(?:0?[1-9]|[12]\d|3[01])\s*[日号]?)?)`;
+
+function withoutDateExpressions(value: string): string {
+  return value.replace(new RegExp(DATE_EXPRESSION_SOURCE, 'g'), ' ');
+}
+
+function dateTokens(value: string): string[] {
+  const matches = value.match(new RegExp(DATE_EXPRESSION_SOURCE, 'g')) || [];
+  return [...new Set(matches.map((item) => {
+    const parts = item.match(/\d+/g) || [];
+    return [
+      parts[0],
+      parts[1]?.padStart(2, '0'),
+      parts[2]?.padStart(2, '0'),
+    ].filter(Boolean).join('-');
+  }))];
+}
+
 /**
  * Deterministic export guard shared by the editor and API.
  *
@@ -360,7 +386,7 @@ export function verifyCareerFacts(
     }
 
     const evidenceText = normalizeFactText(linked.map((item) => `${item.title} ${item.detail}`).join(' '));
-    for (const token of metricTokens(bullet.text)) {
+    for (const token of metricTokens(withoutDateExpressions(bullet.text))) {
       checkedFacts.add(token);
       if (!containsEquivalentMetric(evidenceText, token)) {
         issues.push({
@@ -406,6 +432,48 @@ export function verifyCareerFacts(
         });
       }
     }
+
+    const companiesOf = (value: string) => [
+      ...new Set(
+        (value.match(/[\u4e00-\u9fa5A-Za-z0-9（）()]{2,40}(?:股份有限公司|有限公司|集团|银行|研究院|大学)/g) || [])
+          .map((item) => item.trim()),
+      ),
+    ];
+    for (const company of companiesOf(bullet.text)) {
+      checkedFacts.add(company);
+      if (!evidenceText.includes(company)) {
+        issues.push({
+          code: 'unsupported_company',
+          severity: 'high',
+          message: `公司名“${company}”在引用证据中找不到。`,
+          field,
+          claimIds: bullet.claimIds,
+        });
+      }
+    }
+    const evidenceDates = new Set(dateTokens(evidenceText));
+    for (const date of dateTokens(bullet.text)) {
+      checkedFacts.add(date);
+      if (!evidenceDates.has(date)) {
+        issues.push({
+          code: 'unsupported_date',
+          severity: 'high',
+          message: `日期“${date}”在引用证据中找不到对应时间。`,
+          field,
+          claimIds: bullet.claimIds,
+        });
+      }
+    }
+    const seniorityPattern = /高级|资深|负责人|主管|经理|总监/;
+    if (seniorityPattern.test(bullet.text) && !seniorityPattern.test(evidenceText)) {
+      issues.push({
+        code: 'inflated_title',
+        severity: 'high',
+        message: '当前表述包含更高职级或职责头衔，但引用证据没有相同结论。',
+        field,
+        claimIds: bullet.claimIds,
+      });
+    }
   }
 
   const summaryEvidence = normalizeFactText(
@@ -415,7 +483,7 @@ export function verifyCareerFacts(
       .map((item) => `${item.title} ${item.detail}`)
       .join(' '),
   );
-  for (const token of metricTokens(draft.summary)) {
+  for (const token of metricTokens(withoutDateExpressions(draft.summary))) {
     checkedFacts.add(token);
     if (!containsEquivalentMetric(summaryEvidence, token)) {
       issues.push({

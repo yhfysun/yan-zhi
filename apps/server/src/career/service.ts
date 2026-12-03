@@ -328,6 +328,11 @@ function normalizeJob(userId: string, input: Partial<CareerJob>, existing?: Care
       ? input.evaluationSource
       : existing?.evaluationSource,
     evaluationModel: text(input.evaluationModel, 160, existing?.evaluationModel || '') || undefined,
+    sourceUrl: text(input.sourceUrl, 2000, existing?.sourceUrl || '') || undefined,
+    availability: input.availability === 'open' || input.availability === 'closed' || input.availability === 'unknown'
+      ? input.availability
+      : existing?.availability || 'unknown',
+    lastCheckedAt: Number(input.lastCheckedAt) || existing?.lastCheckedAt || undefined,
     createdAt: existing?.createdAt || now,
     updatedAt: now,
   };

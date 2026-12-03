@@ -108,7 +108,7 @@
                 </div>
               </section>
 
-              <section v-if="selectedSource?.id === 'ncss'" class="career-feed-panel">
+              <section v-if="feedSourceId" class="career-feed-panel">
                 <header>
                   <div>
                     <h3>公开岗位库</h3>
@@ -249,7 +249,7 @@ const emit = defineEmits<{
   close: [];
   submit: [payload: { url: string; text: string; source: string }];
   'open-source': [source: CareerJobSource];
-  'import-feed': [externalIds: string[]];
+  'import-feed': [payload: { sourceId: string; externalIds: string[] }];
 }>();
 
 const sheetRef = ref<HTMLElement | null>(null);
@@ -291,6 +291,11 @@ const filteredSources = computed(() => {
     return `${item.name} ${item.description} ${item.tags.join(' ')}`.toLowerCase().includes(keyword);
   });
 });
+const feedSourceId = computed(() => (
+  selectedSource.value?.id === 'ncss' || selectedSource.value?.id === 'mohrss-public'
+    ? selectedSource.value.id
+    : ''
+));
 const sourceHint = computed(() => selectedSource.value
   ? `${selectedSource.value.name}：${selectedSource.value.access === 'login' ? '先登录，再读取当前打开的岗位页。' : '可打开来源后读取当前岗位页，也可以直接粘贴。'}`
   : '支持任何公开岗位 URL 或手动粘贴的 JD。');
@@ -310,6 +315,12 @@ function accessLabel(access: CareerSourceAccess): string {
 }
 
 function selectSource(item: CareerJobSource): void {
+  if (selectedSource.value?.id !== item.id) {
+    feed.value = null;
+    feedJobs.value = [];
+    selectedFeedIds.value = [];
+    feedFilter.value = 'all';
+  }
   selectedSource.value = item;
   source.value = item.name;
   if (item.url && !url.value) url.value = item.url;
@@ -317,11 +328,11 @@ function selectSource(item: CareerJobSource): void {
   try {
     localStorage.setItem(PENDING_SOURCE_KEY, JSON.stringify({ id: item.id, url: item.url }));
   } catch { /* local cache is optional */ }
-  if (item.id === 'ncss' && !feed.value) void loadFeed();
+  if ((item.id === 'ncss' || item.id === 'mohrss-public') && !feed.value) void loadFeed();
 }
 
 async function loadFeed(refresh = false): Promise<void> {
-  if (feedLoading.value) return;
+  if (feedLoading.value || !feedSourceId.value) return;
   feedLoading.value = true;
   error.value = '';
   try {
@@ -329,7 +340,7 @@ async function loadFeed(refresh = false): Promise<void> {
     if (feedQuery.value.trim()) params.set('query', feedQuery.value.trim());
     if (refresh) params.set('refresh', '1');
     const result = await api.get<CareerFeedResult>(
-      `/plugin/career-mode/sources/ncss/jobs${params.toString() ? `?${params.toString()}` : ''}`,
+      `/plugin/career-mode/sources/${feedSourceId.value}/jobs${params.toString() ? `?${params.toString()}` : ''}`,
     );
     if ('error' in result) {
       error.value = `公开岗位库读取失败：${result.error}`;
@@ -348,7 +359,10 @@ async function loadFeed(refresh = false): Promise<void> {
 function importFeed(): void {
   if (!selectedFeedIds.value.length || importingFeed.value) return;
   importingFeed.value = true;
-  emit('import-feed', [...selectedFeedIds.value]);
+  emit('import-feed', {
+    sourceId: feedSourceId.value,
+    externalIds: [...selectedFeedIds.value],
+  });
 }
 
 async function readCurrentPage(): Promise<void> {

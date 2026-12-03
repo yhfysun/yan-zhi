@@ -16,6 +16,7 @@ import {
   controlDramaProductionJob,
   refreshDramaProductionJob,
 } from './drama-production-jobs.js';
+import { resumeCareerEvaluationBatchJob } from '../career/evaluation-jobs.js';
 
 const logger = createLogger('background-job-runtime');
 const NATIVE_MONITOR_MS = 2_000;
@@ -306,11 +307,8 @@ export function startBackgroundJobRuntime(): { resumed: number; stalled: number 
       continue;
     }
     if (job.kind === 'career_evaluation') {
-      finishBackgroundJob(job.id, {
-        status: 'stalled',
-        error: '服务或应用重启，求职批量评估已中断，请重新发起',
-      });
-      stalled++;
+      if (resumeCareerEvaluationBatchJob(job)) resumed++;
+      else stalled++;
       continue;
     }
     ensureNativeBackgroundJobMonitor(job);

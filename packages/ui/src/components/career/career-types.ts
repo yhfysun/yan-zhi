@@ -9,6 +9,7 @@ export type {
   CareerEvaluation,
   CareerFactIssue,
   CareerFactVerification,
+  CareerFeedJob,
   CareerGate,
   CareerJob,
   CareerReminder,

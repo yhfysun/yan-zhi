@@ -43,6 +43,44 @@ export function resumeToHtml(resume: Partial<CareerResumeVersion>): string {
 </html>`;
 }
 
+export function applicationToHtml(input: {
+  company?: string;
+  jobTitle?: string;
+  kind?: 'cover' | 'email';
+  subject?: string;
+  content?: string;
+}): string {
+  const kind = input.kind === 'email' ? '申请邮件' : '求职信';
+  const subject = input.subject
+    ? `<div class="subject">主题：${escapeHtml(String(input.subject))}</div>`
+    : '';
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <style>
+    @page { size: A4; margin: 18mm 17mm; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #172033; font-family: "Microsoft YaHei", "PingFang SC", "Noto Sans CJK SC", Arial, sans-serif; font-size: 11pt; line-height: 1.7; }
+    h1 { margin: 0 0 5px; font-size: 20pt; line-height: 1.25; }
+    .target, .subject { color: #475569; font-size: 10pt; }
+    .subject { margin-top: 5px; }
+    h2 { margin: 20px 0 8px; padding-bottom: 4px; border-bottom: 1px solid #cbd5e1; font-size: 12pt; }
+    .content { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .footer { margin-top: 24px; color: #64748b; font-size: 8pt; }
+  </style>
+</head>
+<body>
+  <h1>${escapeHtml(kind)}</h1>
+  <div class="target">${escapeHtml(String(input.company || ''))} · ${escapeHtml(String(input.jobTitle || ''))}</div>
+  ${subject}
+  <h2>正文</h2>
+  <div class="content">${escapeHtml(String(input.content || ''))}</div>
+  <div class="footer">由言智求职工作台生成 · 发送与提交由用户本人确认</div>
+</body>
+</html>`;
+}
+
 async function launchPdfBrowser(): Promise<Browser> {
   const executablePath = process.env.CAREER_PDF_BROWSER || (
     process.platform === 'win32'
@@ -70,6 +108,27 @@ export async function renderResumePdf(resume: Partial<CareerResumeVersion>): Pro
       format: 'A4',
       printBackground: true,
       margin: { top: '16mm', right: '15mm', bottom: '16mm', left: '15mm' },
+    });
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+export async function renderApplicationPdf(input: {
+  company?: string;
+  jobTitle?: string;
+  kind?: 'cover' | 'email';
+  subject?: string;
+  content?: string;
+}): Promise<Buffer> {
+  const browser = await launchPdfBrowser();
+  try {
+    const page = await browser.newPage({ viewport: { width: 794, height: 1123 } });
+    await page.setContent(applicationToHtml(input), { waitUntil: 'load' });
+    return await page.pdf({
+      format: 'A4',
+      printBackground: true,
+      margin: { top: '18mm', right: '17mm', bottom: '18mm', left: '17mm' },
     });
   } finally {
     await browser.close().catch(() => {});

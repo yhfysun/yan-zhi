@@ -71,4 +71,46 @@ describe('career fact verification', () => {
     expect(result.issues.some((item) => item.code === 'inflated_ownership')).toBe(true);
     expect(result.issues.some((item) => item.code === 'inflated_expertise')).toBe(true);
   });
+
+  it('rejects unsupported company names and higher job titles', () => {
+    const result = verifyCareerFacts(draft({
+      bullets: [{
+        id: 'bullet-1',
+        text: '2023 年在星河科技有限公司担任高级平台负责人，主导模型网关建设。',
+        claimIds: ['claim-1'],
+      }],
+    }), [claim({
+      detail: '2023 年在知行智能担任平台工程师，参与模型网关建设。',
+    })]);
+
+    expect(result.passed).toBe(false);
+    expect(result.issues.some((item) => item.code === 'unsupported_company')).toBe(true);
+    expect(result.issues.some((item) => item.code === 'inflated_title')).toBe(true);
+  });
+
+  it('normalizes equivalent dates and rejects changed date claims', () => {
+    const equivalent = verifyCareerFacts(draft({
+      bullets: [{
+        id: 'bullet-1',
+        text: '2023-05 在知行智能参与模型网关建设。',
+        claimIds: ['claim-1'],
+      }],
+    }), [claim({
+      detail: '2023年5月在知行智能参与模型网关建设。',
+    })]);
+    expect(equivalent.passed).toBe(true);
+    expect(equivalent.checkedFacts).toContain('2023-05');
+
+    const changed = verifyCareerFacts(draft({
+      bullets: [{
+        id: 'bullet-1',
+        text: '2023-06 在知行智能参与模型网关建设。',
+        claimIds: ['claim-1'],
+      }],
+    }), [claim({
+      detail: '2023年5月在知行智能参与模型网关建设。',
+    })]);
+    expect(changed.passed).toBe(false);
+    expect(changed.issues.some((item) => item.code === 'unsupported_date')).toBe(true);
+  });
 });

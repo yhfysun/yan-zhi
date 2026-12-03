@@ -26,7 +26,7 @@ import {
   upsertCareerJob,
   verifyCareerResume,
 } from './service.js';
-import { renderResumePdf } from './resume-export.js';
+import { renderApplicationPdf, renderResumePdf } from './resume-export.js';
 import { readPublicJobPage } from './url-import.js';
 import {
   evaluateCareerJobWithAi,
@@ -39,7 +39,8 @@ import {
 } from './applications.js';
 import { startCareerEvaluationBatchJob } from './evaluation-jobs.js';
 import { getBackgroundJob, type BackgroundJob } from '../services/background-jobs.js';
-import { getPublicCareerFeed, importPublicFeedJobs } from './public-job-feeds.js';
+import { getMohrssCareerFeed, getPublicCareerFeed, importPublicFeedJobs } from './public-job-feeds.js';
+import { revalidateCareerJob } from './job-revalidation.js';
 
 function sendError(res: Response, status: number, code: string, message: string, details?: unknown): void {
   res.status(status).json({ error: { code, message, ...(details === undefined ? {} : { details }) } });
@@ -140,16 +141,43 @@ export function createCareerRouter(
     }
   });
 
+  router.get('/sources/mohrss-public/jobs', async (req, res) => {
+    try {
+      const data = await getMohrssCareerFeed(userIdOf(req), {
+        query: typeof req.query.query === 'string' ? req.query.query : undefined,
+        refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+      });
+      res.json({ data });
+    } catch (error) {
+      sendError(res, 502, 'JOB_FEED_UNAVAILABLE', error instanceof Error ? error.message : String(error));
+    }
+  });
+
   router.post('/sources/ncss/import', async (req, res) => {
     try {
       const ids = Array.isArray(req.body?.externalIds)
-        ? req.body.externalIds.map((id: unknown) => String(id)).filter(Boolean)
+        ? req.body.externalIds.map((id: unknown) => String(id)).filter(Boolean).slice(0, 50)
         : [];
       if (!ids.length) {
         sendError(res, 422, 'VALIDATION_ERROR', '请选择要导入的岗位');
         return;
       }
-      res.json({ data: await importPublicFeedJobs(userIdOf(req), ids) });
+      res.json({ data: await importPublicFeedJobs(userIdOf(req), 'ncss', ids) });
+    } catch (error) {
+      sendError(res, 502, 'JOB_FEED_IMPORT_FAILED', error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  router.post('/sources/mohrss-public/import', async (req, res) => {
+    try {
+      const ids = Array.isArray(req.body?.externalIds)
+        ? req.body.externalIds.map((id: unknown) => String(id)).filter(Boolean).slice(0, 50)
+        : [];
+      if (!ids.length) {
+        sendError(res, 422, 'VALIDATION_ERROR', '请选择要导入的岗位');
+        return;
+      }
+      res.json({ data: await importPublicFeedJobs(userIdOf(req), 'mohrss-public', ids) });
     } catch (error) {
       sendError(res, 502, 'JOB_FEED_IMPORT_FAILED', error instanceof Error ? error.message : String(error));
     }
@@ -202,6 +230,14 @@ export function createCareerRouter(
     handle(res, () => res.json({ data: evaluateCareerJob(userIdOf(req), req.params.id) }));
   });
 
+  router.post('/jobs/:id/revalidate', async (req, res) => {
+    try {
+      res.json({ data: await revalidateCareerJob(userIdOf(req), req.params.id) });
+    } catch (error) {
+      sendError(res, 422, 'JOB_REVALIDATION_FAILED', error instanceof Error ? error.message : String(error));
+    }
+  });
+
   router.post('/jobs/:id/evaluate-ai', async (req, res) => {
     try {
       if (req.body?.consent !== true) {
@@ -227,6 +263,30 @@ export function createCareerRouter(
       const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((id: unknown) => String(id)).filter(Boolean) : [];
       res.json({ data: evaluateCareerJobsBatch(userIdOf(req), ids) });
     });
+  });
+
+  router.post('/jobs/revalidate-batch', async (req, res) => {
+    try {
+      const userId = userIdOf(req);
+      const ids: string[] = Array.isArray(req.body?.ids)
+        ? req.body.ids
+          .map((id: unknown) => String(id))
+          .filter((id: string): id is string => Boolean(id))
+          .slice(0, 30)
+        : listCareerJobs(userId, { page: 1, pageSize: 30 }).data.map((job) => job.id);
+      const jobs = [];
+      const errors: Array<{ id: string; error: string }> = [];
+      for (const id of [...new Set(ids)]) {
+        try {
+          jobs.push(await revalidateCareerJob(userId, id));
+        } catch (error) {
+          errors.push({ id, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      res.json({ data: { revalidated: jobs.length, failed: errors.length, jobs, errors } });
+    } catch (error) {
+      sendError(res, 422, 'JOB_REVALIDATION_FAILED', error instanceof Error ? error.message : String(error));
+    }
   });
 
   router.post('/jobs/evaluate-batch-async', (req, res) => {
@@ -367,6 +427,22 @@ export function createCareerRouter(
 
   router.post('/applications', (req, res) => {
     handle(res, () => res.status(201).json({ data: saveCareerApplicationDraft(userIdOf(req), req.body || {}) }));
+  });
+
+  router.post('/applications/export/pdf', async (req, res) => {
+    try {
+      userIdOf(req);
+      const pdf = await renderApplicationPdf(req.body || {});
+      const name = encodeURIComponent(
+        `${String(req.body?.company || '求职')}-${req.body?.kind === 'email' ? '申请邮件' : '求职信'}.pdf`,
+      );
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${name}`);
+      res.send(pdf);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendError(res, 500, 'APPLICATION_PDF_EXPORT_FAILED', `申请材料 PDF 导出失败：${message}`);
+    }
   });
 
   router.get('/reminders/due', (req, res) => {

@@ -1,5 +1,6 @@
 import type {
   CareerEvidence,
+  CareerFeedJob,
   CareerJob,
   CareerResumeDraft,
   CareerResumeVersion,
@@ -32,6 +33,24 @@ export function filterCareerJobs(jobs: readonly CareerJob[], filter: CareerFilte
     if (filter === 'applied') return job.applied;
     return true;
   });
+}
+
+export function mergeCareerFeedJobs(feeds: readonly (readonly CareerFeedJob[])[]): CareerFeedJob[] {
+  const seen = new Set<string>();
+  return feeds
+    .flat()
+    .sort((a, b) => b.matchScore - a.matchScore || b.publishedAt - a.publishedAt)
+    .filter((job) => {
+      const fields = [job.company, job.title, job.location].map((value) => (
+        value.toLowerCase().replace(/\s+/g, '')
+      ));
+      const key = fields.every(Boolean)
+        ? fields.join('|')
+        : `${job.sourceId}|${job.externalId}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 }
 
 export function buildTailoredResume(

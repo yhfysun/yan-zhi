@@ -9,6 +9,7 @@ import { initPluginHostBridge, router, useShareInboxStore } from '@yan-zhi/ui';
 import { setPlatformAdapter, initSchema, seedBuiltinSkills, seedBuiltinPageCommands } from '@yan-zhi/core';
 import { App as CapApp } from '@capacitor/app';
 import { Capacitor } from '@capacitor/core';
+import '@capacitor/local-notifications';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { mobileAdapter } from './platform';
 import { resumeSmsForwardIfEnabled } from './sms-forward';

@@ -14,6 +14,12 @@
       <span><MapPin :size="14" />{{ job.location }} · {{ job.workMode }}</span>
       <span><BadgeDollarSign :size="14" />{{ job.salary }}</span>
       <span><Clock3 :size="14" />{{ job.verifiedAt }}核验</span>
+      <span
+        class="career-availability"
+        :class="job.availability || 'unknown'"
+      >
+        {{ availabilityLabel(job) }}
+      </span>
     </div>
 
     <section class="career-score-hero">
@@ -137,6 +143,10 @@
           <RefreshCw :size="14" />
           规则重评
         </button>
+        <button type="button" @click="$emit('revalidate')">
+          <RefreshCw :size="14" />
+          复查状态
+        </button>
         <button type="button" @click="$emit('evaluate-ai')">
           <Sparkles :size="14" />
           AI 深评
@@ -186,6 +196,7 @@ defineEmits<{
   tailor: [];
   skip: [];
   evaluate: [];
+  revalidate: [];
   'evaluate-ai': [];
   materials: [];
   'follow-up': [];
@@ -203,5 +214,11 @@ function timelineLabel(type: NonNullable<CareerJob['timeline']>[number]['type'])
   if (type === 'offer') return 'Offer';
   if (type === 'note') return '记录';
   return '跟进';
+}
+
+function availabilityLabel(job: CareerJob): string {
+  if (job.availability === 'closed') return '页面已关闭';
+  if (job.availability === 'open') return '页面可访问';
+  return '状态待核验';
 }
 </script>
