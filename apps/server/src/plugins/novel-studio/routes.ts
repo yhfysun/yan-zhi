@@ -12,6 +12,7 @@ import type {
 import { authMiddleware } from '../../auth.js';
 import {
   StoryChapterNotFoundError,
+  StoryLibraryImportNotAllowedError,
   StoryProjectConflictError,
   StoryProjectNotFoundError,
   addStoryChapter,
@@ -25,7 +26,9 @@ import {
   getPublishedStoryBook,
   listStoryProjects,
   listStoryLibraryBooks,
+  listPublicStoryLibraryBooks,
   publishStoryProject,
+  registerOwnedStoryLibrarySource,
   saveStoryChapter,
 } from '../../services/story-store.js';
 
@@ -42,6 +45,15 @@ function sendStoreError(res: Response, error: unknown): Response {
   }
   if (error instanceof StoryChapterNotFoundError) {
     return res.status(404).json({ error: error.message, code: error.code });
+  }
+  if (error instanceof StoryLibraryImportNotAllowedError) {
+    return res.status(403).json({
+      error: error.message,
+      code: error.code,
+      ...(error.sourceUrl ? {
+        action: { type: 'open_official_source', url: error.sourceUrl },
+      } : {}),
+    });
   }
   return res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
 }
@@ -285,6 +297,36 @@ export function createNovelStudioRouter(): Router {
           req.params.chapterId,
           expectedRevision,
         ),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/library/local-sources', (req, res) => {
+    try {
+      const record = registerOwnedStoryLibrarySource(userIdOf(req), {
+        libraryBookId: String(req.body?.libraryBookId || ''),
+        title: String(req.body?.title || ''),
+        author: String(req.body?.author || ''),
+        contentHash: String(req.body?.contentHash || ''),
+      });
+      return res.status(201).json({ source: record });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/library/public', (req, res) => {
+    try {
+      const query = req.query as Record<string, unknown>;
+      return res.json({
+        books: listPublicStoryLibraryBooks({
+          keyword: typeof query.q === 'string' ? query.q : undefined,
+          tag: typeof query.tag === 'string' ? query.tag : undefined,
+          limit: query.limit === undefined ? undefined : Number(query.limit),
+          before: query.before === undefined ? undefined : Number(query.before),
+        }),
       });
     } catch (error) {
       return sendStoreError(res, error);

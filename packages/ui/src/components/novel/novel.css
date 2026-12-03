@@ -1979,6 +1979,203 @@ body.novel-writing-active .platform-mobile .novel-root {
   }
 }
 
+/* 小说工作室视觉收口（2026-12-03）：全部使用应用 token，不另建主题 */
+.novel-library {
+  background: var(--color-bg);
+}
+
+.novel-library-head {
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.novel-library-head h1 {
+  font-size: clamp(30px, 3.2vw, 40px);
+}
+
+.novel-library-head p {
+  max-width: 68ch;
+  line-height: var(--line-height-reading);
+}
+
+.novel-summary {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+  border: 0;
+}
+
+.novel-summary > div,
+.novel-summary > div:first-child {
+  min-height: 84px;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-left: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-1);
+}
+
+.novel-public {
+  margin-top: var(--space-6);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.novel-public .novel-section-heading {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-bottom: var(--space-3);
+  background: var(--color-surface);
+}
+
+.novel-public-search {
+  width: min(320px, 40%);
+  min-height: 40px;
+}
+
+.novel-public-grid {
+  display: grid;
+  max-height: 420px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  overflow: auto;
+  margin-top: var(--space-3);
+  padding-right: 2px;
+}
+
+.novel-public-card {
+  display: grid;
+  min-height: 104px;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.novel-public-card:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-2);
+  transform: translateY(-1px);
+}
+
+.novel-public-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.novel-public-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.novel-public-copy strong {
+  overflow: hidden;
+  font-size: var(--font-size-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.novel-public-copy small,
+.novel-public-copy span,
+.novel-public-copy em {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.novel-public-copy span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.novel-public-action {
+  color: var(--color-primary);
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+}
+
+.novel-public-empty {
+  display: grid;
+  min-height: 180px;
+  place-items: center;
+  gap: 6px;
+  color: var(--color-text-tertiary);
+}
+
+.novel-public-empty strong {
+  color: var(--color-text-secondary);
+}
+
+.novel-mobile-dock button.is-primary {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+@media (max-width: 1100px) {
+  .novel-public-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 820px) {
+  .novel-library-head {
+    padding: var(--space-4);
+  }
+
+  .novel-public .novel-section-heading {
+    position: static;
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .novel-public-search {
+    width: 100%;
+    min-height: 48px;
+  }
+}
+
+@media (max-width: 640px) {
+  .novel-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .novel-summary > div,
+  .novel-summary > div:first-child {
+    padding: var(--space-2);
+    border-left: 0;
+  }
+
+  .novel-public {
+    padding: var(--space-3);
+  }
+
+  .novel-public-grid {
+    max-height: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .novel-root *,
   .novel-root *::before,

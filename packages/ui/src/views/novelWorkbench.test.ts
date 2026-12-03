@@ -17,6 +17,8 @@ describe('NovelWorkbench', () => {
     expect(WORKBENCH).toContain('/plugin/novel-studio/projects/from-library');
     expect(WORKBENCH).toContain('/plugin/novel-studio/projects/from-example');
     expect(WORKBENCH).toContain('/publications');
+    expect(WORKBENCH).toContain('/plugin/novel-studio/library/public');
+    expect(WORKBENCH).toContain('LearningBookReader');
     expect(WORKBENCH).toContain('expectedRevision: project.revision');
     expect(WORKBENCH).toContain('版本冲突');
     expect(LIBRARY).toContain("emit('import')");
@@ -29,6 +31,9 @@ describe('NovelWorkbench', () => {
 
   it('uses the app design token layer and has a mobile writing dock', () => {
     expect(PROJECT).toContain('novel-mobile-dock');
+    expect(PROJECT).toContain("emit('generate')");
+    expect(LIBRARY).toContain("emit('open-public'");
+    expect(CSS).toContain('novel-public-card');
     expect(CSS).toContain('var(--color-primary)');
     expect(CSS).toContain('var(--radius-card)');
     expect(CSS).toContain('env(safe-area-inset-bottom)');

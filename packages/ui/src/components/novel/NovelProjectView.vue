@@ -37,6 +37,7 @@ const emit = defineEmits<{
   (event: 'publish'): void;
   (event: 'select-chapter', chapterId: string): void;
   (event: 'add-chapter'): void;
+  (event: 'generate'): void;
   (event: 'update:title', value: string): void;
   (event: 'update:content', value: string): void;
 }>();
@@ -209,6 +210,28 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="novel-assistant-card">
+          <h3>本章审稿</h3>
+          <dl>
+            <div><dt>章节状态</dt><dd>{{ statusLabel(selectedChapter.status) }}</dd></div>
+            <div><dt>本章字数</dt><dd>{{ wordCount.toLocaleString() }} 字</dd></div>
+            <div><dt>来源引用</dt><dd>{{ selectedChapter.libraryChapterRef ? '已保留' : '无' }}</dd></div>
+          </dl>
+          <p>连续性与伏笔检查将在 AI 协作流水线接入后显示具体问题和定位。</p>
+        </section>
+
+        <section class="novel-assistant-card">
+          <h3>版本</h3>
+          <div v-if="project.publication" class="novel-publication-state">
+            <Send :size="15" />
+            <span>
+              <strong>已发布第 {{ project.publication.revision }} 版</strong>
+              <small>项目修订 {{ project.publication.sourceRevision }} · 不可变快照</small>
+            </span>
+          </div>
+          <p v-else>正文改动按项目修订保存，发布后生成不可变版本。</p>
+        </section>
+
+        <section class="novel-assistant-card">
           <h3>图书馆发布</h3>
           <div v-if="project.publication" class="novel-publication-state">
             <Send :size="15" />
@@ -248,9 +271,9 @@ onBeforeUnmount(() => {
         <Save :size="18" />
         <span>保存</span>
       </button>
-      <button type="button" @click="emit('publish')">
-        <Send :size="18" />
-        <span>发布</span>
+      <button type="button" class="is-primary" @click="emit('generate')">
+        <Sparkles :size="18" />
+        <span>生成</span>
       </button>
     </nav>
   </section>

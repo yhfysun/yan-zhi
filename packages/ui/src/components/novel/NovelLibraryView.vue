@@ -4,6 +4,7 @@ import {
   BookOpen,
   ChevronRight,
   FilePlus2,
+  Globe2,
   Library,
   Plus,
   Search,
@@ -12,25 +13,33 @@ import {
 import type {
   NewStoryProjectInput,
   StoryExampleDefinition,
+  StoryLibraryBookSummary,
   StoryProject,
   StoryProjectKind,
 } from '@yan-zhi/shared';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   projects: StoryProject[];
   examples: readonly StoryExampleDefinition[];
   loading: boolean;
   error: string;
-}>();
+  publicBooks?: StoryLibraryBookSummary[];
+  loadingPublic?: boolean;
+}>(), {
+  publicBooks: () => [],
+  loadingPublic: false,
+});
 
 const emit = defineEmits<{
   (event: 'create', input: NewStoryProjectInput): void;
   (event: 'import'): void;
   (event: 'open', projectId: string): void;
+  (event: 'open-public', publicationId: string): void;
   (event: 'use-example', exampleId: string): void;
 }>();
 
 const query = ref('');
+const publicQuery = ref('');
 const createOpen = ref(false);
 const form = reactive({
   title: '',
@@ -47,6 +56,13 @@ const filteredProjects = computed(() => {
     project.brief.genre,
     project.brief.logline,
   ].join(' ').toLocaleLowerCase().includes(keyword));
+});
+
+const filteredPublicBooks = computed(() => {
+  const keyword = publicQuery.value.trim().toLocaleLowerCase();
+  if (!keyword) return props.publicBooks;
+  return props.publicBooks.filter((book) => [book.title, book.author, book.synopsis, ...book.tags]
+    .join(' ').toLocaleLowerCase().includes(keyword));
 });
 
 function openCreate(): void {
@@ -128,6 +144,45 @@ function updatedLabel(timestamp: number): string {
     </section>
 
     <div v-if="error" class="novel-inline-error" role="alert">{{ error }}</div>
+
+    <section class="novel-public" aria-labelledby="novel-public-title">
+      <div class="novel-section-heading">
+        <div>
+          <h2 id="novel-public-title">公共图书馆</h2>
+          <p>所有账号发布为公开的作品都在这里，可只读阅读。</p>
+        </div>
+        <label class="novel-search novel-public-search">
+          <Search :size="15" />
+          <input v-model="publicQuery" type="search" placeholder="搜索公共作品、作者或标签">
+        </label>
+      </div>
+      <div v-if="loadingPublic" class="novel-public-grid novel-loading" aria-busy="true">
+        <span v-for="index in 3" :key="index"></span>
+      </div>
+      <div v-else-if="filteredPublicBooks.length" class="novel-public-grid">
+        <button
+          v-for="book in filteredPublicBooks"
+          :key="book.publicationId"
+          type="button"
+          class="novel-public-card"
+          @click="emit('open-public', book.publicationId)"
+        >
+          <span class="novel-public-icon"><Globe2 :size="18" /></span>
+          <span class="novel-public-copy">
+            <strong>{{ book.title }}</strong>
+            <small>{{ book.author }} · 第 {{ book.revision }} 版 · {{ book.chapterCount }} 章</small>
+            <span>{{ book.synopsis }}</span>
+            <em v-if="book.tags.length">{{ book.tags.join(' · ') }}</em>
+          </span>
+          <span class="novel-public-action">阅读</span>
+        </button>
+      </div>
+      <div v-else class="novel-public-empty">
+        <Globe2 :size="26" />
+        <strong>{{ publicQuery ? '没有匹配的公开作品' : '公共目录还是空的' }}</strong>
+        <span>{{ publicQuery ? '换个关键词试试。' : '作品发布为「公开」后，所有账号都能在这里读到。' }}</span>
+      </div>
+    </section>
 
     <section class="novel-recent" aria-labelledby="novel-recent-title">
       <div class="novel-section-heading">

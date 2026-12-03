@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import WorkspaceModeSwitch from './WorkspaceModeSwitch.vue';
@@ -51,5 +51,46 @@ describe('WorkspaceModeSwitch', () => {
     await nextTick();
     expect(leadOf('game-studio')).toBe('human');
     expect(router.currentRoute.value.path).toBe('/game-studio');
+  });
+
+  it('exposes the work-mode switch in novel studio and routes AI lead to the chat', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/novel', component: { template: '<div />' } },
+        { path: '/chat', component: { template: '<div />' } },
+      ],
+    });
+    const pushSpy = vi.spyOn(router, 'push');
+    await router.push('/novel');
+    await router.isReady();
+    pushSpy.mockClear();
+    activeMode.value = 'office';
+    setLead('novel', 'human');
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(WorkspaceModeSwitch);
+    app.use(router);
+    app.mount(host);
+    await nextTick();
+
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.workspace-lead-option'));
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['AI 协作', '写作台']);
+
+    buttons[0].click();
+    await nextTick();
+    await router.isReady();
+    await nextTick();
+    expect(leadOf('novel')).toBe('ai');
+    expect(activeMode.value).toBe('novel');
+    expect(pushSpy).toHaveBeenCalledWith('/chat');
+
+    buttons[1].click();
+    await nextTick();
+    await router.isReady();
+    await nextTick();
+    expect(leadOf('novel')).toBe('human');
+    expect(pushSpy).toHaveBeenCalledWith('/novel');
   });
 });

@@ -11,10 +11,13 @@ import {
   X,
 } from 'lucide-vue-next';
 import {
+  fingerprintStoryImportChapters,
   getLearningV2ReadingCatalog,
+  resolveCatalogStoryLibraryCapability,
   type CreateStoryProjectFromLibraryInput,
   type LearningV2ReadingCategoryKey,
 } from '@yan-zhi/shared';
+import { api } from '../../api/client';
 import { BUILTIN_BOOK_LOADERS } from '../../assets/learning-library/book-assets.generated';
 import {
   getImportedBook,
@@ -55,7 +58,15 @@ let importedLoaded = false;
 const catalogCandidates = computed<PickerCandidate[]>(() => (
   getLearningV2ReadingCatalog()
     .filter((entry) => entry.category !== 'comics')
-    .map((entry) => readingEntryToNovelSourceCandidate(entry))
+    .map((entry) => {
+      const capability = resolveCatalogStoryLibraryCapability(entry.id);
+      return {
+        ...readingEntryToNovelSourceCandidate(entry),
+        access: capability.access,
+        usageMode: capability.canImport ? 'fulltext-import' : 'reference-only',
+        canImport: capability.canImport,
+      };
+    })
 ));
 
 const importedCandidates = computed<PickerCandidate[]>(() => importedBooks.value.map((book) => ({
@@ -142,6 +153,18 @@ async function confirmImport(): Promise<void> {
       chapters = builtinBookToStoryChapters(asset);
     } else if (candidate.usageMode !== 'reference-only') {
       throw new Error('当前来源没有可导入的正文');
+    }
+    if (candidate.importedBookId && chapters.length) {
+      const registered = await api.post<{ source: { libraryBookId: string } }>(
+        '/plugin/novel-studio/library/local-sources',
+        {
+          libraryBookId: candidate.id,
+          title: candidate.title,
+          author: candidate.author,
+          contentHash: fingerprintStoryImportChapters(chapters),
+        },
+      );
+      if ('error' in registered) throw new Error(registered.error);
     }
     emit('import', {
       title,

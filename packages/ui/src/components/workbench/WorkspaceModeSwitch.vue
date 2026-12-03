@@ -52,7 +52,7 @@ const route = useRoute();
 
 // game-studio 是运行时插件模式（不在 BaseMode 联合里），但它在 mode.ts 的 DEFAULT_LEAD 里
 // 有 'human' 默认值、也有 setLead 语义 —— 漏在这里就等于「工作室只有一个模式」。
-const SUPPORTED = new Set<AppMode>(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'shop', 'learning', 'game-studio']);
+const SUPPORTED = new Set<AppMode>(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'novel', 'shop', 'learning', 'career', 'game-studio']);
 const currentMode = computed<AppMode>(() => {
   const routeMode = modeKeyOfRoute(route.path) as AppMode | null;
   return routeMode && routeMode !== 'office' ? routeMode : activeMode.value;
@@ -69,8 +69,10 @@ const humanLabel = computed(() => {
   if (currentMode.value === 'rpa') return '脚本';
   if (currentMode.value === 'clip') return '时间轴';
   if (currentMode.value === 'director') return '导演台';
+  if (currentMode.value === 'novel') return '写作台';
   if (currentMode.value === 'shop') return '工作台';
   if (currentMode.value === 'learning') return '学习台';
+  if (currentMode.value === 'career') return '求职台';
   if (currentMode.value === 'game-studio') return '制作';
   if (currentMode.value === 'ops' || currentMode.value === 'sec') return '控制台';
   return '人工';
@@ -80,10 +82,12 @@ const humanHint = computed(() => {
   if (currentMode.value === 'dev') return '人工：进入编辑器工作台';
   if (currentMode.value === 'clip') return '人工：进入时间轴工作台';
   if (currentMode.value === 'director') return '人工：进入作品库 / 分镜 / 3D 演播台';
+  if (currentMode.value === 'novel') return '人工：进入小说作品库与章节写作台';
   if (currentMode.value === 'shop') return '人工：进入店铺运营工作台';
   if (currentMode.value === 'wf') return '人工：进入工作流运行台';
   if (currentMode.value === 'rpa') return '人工：进入自动化脚本工作台';
   if (currentMode.value === 'learning') return '人工：进入学习台';
+  if (currentMode.value === 'career') return '人工：进入岗位漏斗与定制简历工作台';
   if (currentMode.value === 'game-studio') return '人工：进入游戏工作室（工程库 / 编辑器）';
   return '人工：进入命令与监控工作台';
 });
@@ -99,6 +103,8 @@ async function pick(next: LeadMode): Promise<void> {
   // 防止插件路由已进入、activeMode 还停留在 office 时把 lead 写错模式。
   if (activeMode.value !== mode) setMode(mode);
   setLead(mode, next);
+  // 小说工作室的 AI 协作落在同模式会话里，人工写作留在作品库；不写两次 lead。
+  if (mode === 'novel') await router.push(next === 'ai' ? '/chat' : '/novel');
 }
 </script>
 

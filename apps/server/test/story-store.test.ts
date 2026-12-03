@@ -91,7 +91,7 @@ describe('story store', () => {
     const project = store.createStoryProjectFromLibrary('guest', {
       title: '聊斋新编',
       source: {
-        libraryBookId: 'classics-liaozhai',
+        libraryBookId: 'zhiguai-liaozhai',
         usageMode: 'fulltext-import',
         title: '聊斋志异',
         author: '蒲松龄',
@@ -118,7 +118,7 @@ describe('story store', () => {
     expect(project.kind).toBe('library-adaptation');
     expect(project.chapters).toHaveLength(2);
     expect(project.sources[0]).toEqual(expect.objectContaining({
-      libraryBookId: 'classics-liaozhai',
+      libraryBookId: 'zhiguai-liaozhai',
       usageMode: 'fulltext-import',
       access: 'public-domain',
       contentVersion: 'test-edition-v1',
@@ -135,7 +135,7 @@ describe('story store', () => {
     expect(() => store.createStoryProjectFromLibrary('guest', {
       title: '平台书改编',
       source: {
-        libraryBookId: 'fanqie-platform-book',
+        libraryBookId: 'web-fanqie',
         usageMode: 'fulltext-import',
         title: '平台作品',
         author: '平台作者',

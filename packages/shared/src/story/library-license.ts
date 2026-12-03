@@ -1,0 +1,88 @@
+import { getLearningV2BookSources, getLearningV2ReadingCatalog } from '../learning/v2-library.js';
+import type { StoryLibraryAccess, StoryLibraryUsageMode } from './index.js';
+
+/**
+ * 小说项目从图书馆取材时的服务端许可判定。
+ *
+ * 客户端只能提交书目 id 与请求的使用模式；是否允许复制正文一律由服务端
+ * 根据内置书目目录和书源许可重新推导，避免伪造 access / usageMode。
+ */
+export interface StoryLibraryCapability {
+  recognized: boolean;
+  access: StoryLibraryAccess;
+  usageModes: readonly StoryLibraryUsageMode[];
+  canImport: boolean;
+  title?: string;
+  author?: string;
+  sourceId?: string;
+  sourceName: string;
+  sourceUrl?: string;
+  licenseSummary: string;
+  reason?: string;
+}
+
+const REFERENCE_ONLY: readonly StoryLibraryUsageMode[] = ['reference-only'];
+const IMPORT_MODES: readonly StoryLibraryUsageMode[] = [
+  'fulltext-import',
+  'excerpt-import',
+  'reference-only',
+];
+
+/** 只有服务端目录里「内置全文 + 公版书源」的书目允许复制正文。 */
+export function resolveCatalogStoryLibraryCapability(libraryBookId: string): StoryLibraryCapability {
+  const id = String(libraryBookId || '').trim();
+  const entry = getLearningV2ReadingCatalog().find((item) => item.id === id);
+  if (!entry) {
+    return {
+      recognized: false,
+      access: 'platform',
+      usageModes: REFERENCE_ONLY,
+      canImport: false,
+      sourceName: '图书馆',
+      licenseSummary: '未识别的书目，服务端无法核验正文授权',
+      reason: 'UNRECOGNIZED_BOOK',
+    };
+  }
+  const source = getLearningV2BookSources().find((item) => item.id === entry.sourceId);
+  const allowed = entry.readingMode === 'builtin'
+    && !!entry.assetKey
+    && source?.access === 'public-domain'
+    && !/-official$/u.test(entry.sourceId);
+  return {
+    recognized: true,
+    access: allowed ? 'public-domain' : 'platform',
+    usageModes: allowed ? IMPORT_MODES : REFERENCE_ONLY,
+    canImport: allowed,
+    title: entry.title,
+    author: entry.author,
+    sourceId: entry.sourceId,
+    sourceName: entry.sourceName || source?.name || '图书馆',
+    ...(entry.url ? { sourceUrl: entry.url } : {}),
+    licenseSummary: entry.license,
+    reason: allowed ? undefined : 'REFERENCE_ONLY_SOURCE',
+  };
+}
+
+/** 本地导入书稿的 id 形状；目录内书目不能用这个入口伪装成自有书稿。 */
+export function isOwnedLocalLibraryBookId(libraryBookId: string): boolean {
+  const id = String(libraryBookId || '').trim();
+  return /^import-[A-Za-z0-9][A-Za-z0-9._-]{3,120}$/u.test(id)
+    && !getLearningV2ReadingCatalog().some((entry) => entry.id === id);
+}
+
+/** 客户端与服务端共用的导入正文指纹，用于核验本地自有书稿未被替换。 */
+export function fingerprintStoryImportChapters(
+  chapters: readonly { title?: unknown; content?: unknown }[],
+): string {
+  const payload = chapters
+    .map((chapter, index) => `${index}\u0000${String(chapter?.title || '')}\u0000${String(chapter?.content || '')}`)
+    .join('\u0001');
+  let first = 0x811c9dc5;
+  let second = 0x01000193;
+  for (let index = 0; index < payload.length; index += 1) {
+    const code = payload.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ (code + 0x9e3779b9), 0x85ebca6b) >>> 0;
+  }
+  return `${first.toString(16).padStart(8, '0')}${second.toString(16).padStart(8, '0')}`;
+}

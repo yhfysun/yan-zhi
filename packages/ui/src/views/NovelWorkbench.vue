@@ -1,22 +1,32 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { STORY_EXAMPLE_DEFINITIONS } from '@yan-zhi/shared';
 import type {
   CreateStoryProjectFromLibraryInput,
+  LearningV2ReaderBook,
   NewStoryProjectInput,
   PublishStoryProjectInput,
   StoryChapter,
   StoryLibraryBookSnapshot,
+  StoryLibraryBookSummary,
   StoryProject,
 } from '@yan-zhi/shared';
 import { api } from '../api/client';
+import { setLead } from '../stores/mode';
+import LearningBookReader from '../components/learning/v2/LearningBookReader.vue';
+import '../components/learning/v2/learning-book-reader.css';
 import NovelLibraryView from '../components/novel/NovelLibraryView.vue';
 import NovelLibraryPicker from '../components/novel/NovelLibraryPicker.vue';
 import NovelProjectView from '../components/novel/NovelProjectView.vue';
 import NovelPublishDialog from '../components/novel/NovelPublishDialog.vue';
 import '../components/novel/novel.css';
 
+const router = useRouter();
 const projects = ref<StoryProject[]>([]);
+const publicBooks = ref<StoryLibraryBookSummary[]>([]);
+const loadingPublic = ref(true);
+const readerBook = ref<LearningV2ReaderBook | null>(null);
 const examples = STORY_EXAMPLE_DEFINITIONS;
 const activeProject = ref<StoryProject | null>(null);
 const activeChapter = ref<StoryChapter | null>(null);
@@ -46,6 +56,37 @@ async function loadProjects(): Promise<void> {
     projects.value = result.data.projects || [];
   }
   loading.value = false;
+}
+
+async function loadPublicBooks(): Promise<void> {
+  loadingPublic.value = true;
+  const result = await api.get<{ books: StoryLibraryBookSummary[] }>(
+    '/plugin/novel-studio/library/public',
+  );
+  publicBooks.value = 'error' in result ? [] : result.data.books || [];
+  loadingPublic.value = false;
+}
+
+function openPublicBook(publicationId: string): void {
+  const book = publicBooks.value.find((item) => item.publicationId === publicationId);
+  if (!book) return;
+  readerBook.value = {
+    id: `publication:${book.publicationId}`,
+    title: book.title,
+    author: book.author,
+    language: 'zh-Hans',
+    readingMode: 'publication',
+    publicationId: book.publicationId,
+    sourceName: '公共图书馆',
+    license: '作者通过小说工作室发布；授权声明随发布修订保存',
+    annotations: [],
+    collectionLabels: ['公共目录', `第 ${book.revision} 版`],
+  };
+}
+
+function generateWithAi(): void {
+  setLead('novel', 'ai');
+  void router.push('/chat');
 }
 
 async function openProject(projectId: string): Promise<void> {
@@ -245,13 +286,15 @@ async function backToLibrary(): Promise<void> {
   activeChapter.value = null;
   chapterTitle.value = '';
   chapterContent.value = '';
-  await loadProjects();
+  await Promise.all([loadProjects(), loadPublicBooks()]);
 }
 
 watch(chapterTitle, () => scheduleSave());
 watch(chapterContent, () => scheduleSave());
 
-onMounted(loadProjects);
+onMounted(() => {
+  void Promise.all([loadProjects(), loadPublicBooks()]);
+});
 onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer);
   if (dirty.value) void saveCurrent();
@@ -266,9 +309,12 @@ onBeforeUnmount(() => {
       :examples="examples"
       :loading="loading"
       :error="error"
+      :public-books="publicBooks"
+      :loading-public="loadingPublic"
       @create="createProject"
       @import="libraryPickerOpen = true; libraryImportError = ''"
       @open="openProject"
+      @open-public="openPublicBook"
       @use-example="createFromExample"
     />
     <NovelProjectView
@@ -285,6 +331,7 @@ onBeforeUnmount(() => {
       @save="saveCurrent"
       @select-chapter="selectChapter"
       @add-chapter="addChapter"
+      @generate="generateWithAi"
     />
     <div v-else class="novel-loading-page" aria-busy="true">
       <span></span>
@@ -297,6 +344,11 @@ onBeforeUnmount(() => {
       :error="libraryImportError"
       @close="libraryPickerOpen = false"
       @import="importFromLibrary"
+    />
+    <LearningBookReader
+      v-if="readerBook"
+      :book="readerBook"
+      @close="readerBook = null"
     />
     <NovelPublishDialog
       v-if="activeProject"

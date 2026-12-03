@@ -546,3 +546,4 @@ export function createBlankStoryProject(input: NewStoryProjectInput): StoryProje
 }
 
 export * from './examples.js';
+export * from './library-license.js';
