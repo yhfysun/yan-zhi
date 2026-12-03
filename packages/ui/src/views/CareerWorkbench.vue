@@ -382,12 +382,21 @@ async function loadState(): Promise<void> {
   loadLocalState();
 }
 
-function syncJob(job: CareerJob): void {
-  void api.post<CareerJob>('/plugin/career-mode/jobs', job).then((result) => {
-    if ('error' in result) return;
-    const index = jobs.value.findIndex((item) => item.id === result.data.id);
-    if (index >= 0) jobs.value[index] = result.data;
-  }).catch(() => {});
+async function syncAndEvaluateJob(job: CareerJob): Promise<void> {
+  try {
+    const created = await api.post<CareerJob>('/plugin/career-mode/jobs', job);
+    if ('error' in created) return;
+    const evaluated = await api.post<CareerJob>(
+      `/plugin/career-mode/jobs/${encodeURIComponent(created.data.id)}/evaluate`,
+    );
+    const next = 'error' in evaluated ? created.data : evaluated.data;
+    const index = jobs.value.findIndex((item) => item.id === job.id);
+    if (index >= 0) jobs.value[index] = next;
+    if (selectedJobId.value === job.id) selectedJobId.value = next.id;
+    persist();
+  } catch {
+    // Keep the local pending job when the backend or plugin is unavailable.
+  }
 }
 
 function syncJobPatch(job: CareerJob): void {
@@ -573,7 +582,7 @@ async function addImportedJob(payload: { url: string; text: string; source: stri
   query.value = '';
   importOpen.value = false;
   persist();
-  syncJob(job);
+  await syncAndEvaluateJob(job);
   notify('岗位已加入待评估队列，不会自动投递。');
   setLead('career', 'ai');
   await nextTick();
