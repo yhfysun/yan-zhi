@@ -3,6 +3,14 @@ import { isChatSelectableAgent } from '../../utils/agentSelectable';
 import { DEFAULT_CONTEXT_WINDOW } from '../../utils/context-window';
 import { hasLocalPath, isLocalPath, normalizePath, resolveOpenTarget, splitLocalPaths, toWindowsPath } from '../../utils/file-open';
 import { buildToolResultIndex } from '../../utils/tool-result';
+import {
+  buildResearchConversationState,
+  extractResearchCitationIds,
+  groupResearchSources,
+  researchActionOf,
+  researchToolName,
+  type ResearchSource,
+} from '../../utils/research-sources';
 import { waitForChatWsOpen } from '../../utils/chat-ws';
 import { downloadStamp } from '../../utils/download-name';
 import { splitUserContent } from '../../utils/user-attachments';
@@ -24,6 +32,7 @@ import {
   useCostStore,
   useShareInboxStore,
 } from '../../stores';
+import { useResearchStore } from '../../stores/research';
 import { useGitStore } from '../../stores/git';
 import { SKIP_PAGE_SUPPLEMENT } from '../../stores/chat';
 import { useSceneConfigStore } from '../../stores/sceneConfig';
@@ -108,6 +117,7 @@ function createChat() {  const router = useRouter();
   const costStore = useCostStore();
   const distillStore = useDistillStore();
   const shareInbox = useShareInboxStore();
+  const researchStore = useResearchStore();
   const isMobile = useIsMobile();
   // E12: 移动端不支持内置浏览器——浏览器 tab/面板相关逻辑统一门控
   const { supportsBrowser } = usePlatform();
@@ -1339,17 +1349,21 @@ function createChat() {  const router = useRouter();
    */
   const MD_CACHE_MAX = 300;
   const mdCache = new Map<string, string>();
-  function renderMarkdown(c: string) {
+  function renderMarkdown(c: string, env?: { researchSourceIds?: Set<string> }) {
     const src = c || '';
-    const hit = mdCache.get(src);
+    const researchKey = env?.researchSourceIds?.size
+      ? `research:${[...env.researchSourceIds].sort().join(',')}|`
+      : '';
+    const cacheKey = researchKey + src;
+    const hit = mdCache.get(cacheKey);
     if (hit !== undefined) return hit;
-    const html = md.render(src);
+    const html = md.render(src, env);
     // LRU：Map 保插入序，超限就丢最旧的一条（而不是 clear，避免抖动时反复全丢）
     if (mdCache.size >= MD_CACHE_MAX) {
       const oldest = mdCache.keys().next().value;
       if (oldest !== undefined) mdCache.delete(oldest);
     }
-    mdCache.set(src, html);
+    mdCache.set(cacheKey, html);
     return html;
   }
 
@@ -1369,7 +1383,9 @@ function createChat() {  const router = useRouter();
   const assistantMdCache = new Map<string, string>();
   function renderAssistantMarkdown(content?: string) {
     const raw = content || '';
-    const hit = assistantMdCache.get(raw);
+    const sourceIds = new Set(researchSourcesById.value.keys());
+    const cacheKey = `${[...sourceIds].sort().join(',')}|${raw}`;
+    const hit = assistantMdCache.get(cacheKey);
     if (hit !== undefined) return hit;
 
     // 模型原始输出原样入库；渲染时隐藏文本模式工具调用块（工具调用已由结构化 chip/步骤区展示），
@@ -1385,14 +1401,14 @@ function createChat() {  const router = useRouter();
       if (part === '[tool_call]') {
         return '<span class="inline-tool-chip"><span class="inline-tool-spinner"></span>正在调用工具</span>';
       }
-      return renderMarkdown(part);
+      return renderMarkdown(part, { researchSourceIds: sourceIds });
     }).join('');
 
     if (assistantMdCache.size >= ASSISTANT_MD_CACHE_MAX) {
       const oldest = assistantMdCache.keys().next().value;
       if (oldest !== undefined) assistantMdCache.delete(oldest);
     }
-    assistantMdCache.set(raw, html);
+    assistantMdCache.set(cacheKey, html);
     return html;
   }
 
@@ -1428,12 +1444,32 @@ function createChat() {  const router = useRouter();
   // 正文裸路径（默认 text 规则即 escapeHtml，这里分段转义并在路径处插入链接）
   md.renderer.rules.text = (tokens: any[], idx: number, _options: any, env: any) => {
     const content: string = tokens[idx].content || '';
-    if ((env && env.inLink) || !hasLocalPath(content)) {
-      return md.utils.escapeHtml(content);
+    const availableSources: Set<string> | undefined = env?.researchSourceIds;
+    const citationPattern = /(?:\[|【)\s*S\d+(?:\s*[,，、]\s*S\d+)*\s*(?:\]|】)/g;
+    const renderPlainText = (text: string) => {
+      if ((env && env.inLink) || !hasLocalPath(text)) return md.utils.escapeHtml(text);
+      return splitLocalPaths(text)
+        .map((seg) => (seg.type === 'path' ? pathLinkHtml(seg.value) : md.utils.escapeHtml(seg.value)))
+        .join('');
+    };
+    if (!availableSources?.size || (env && env.inLink)) return renderPlainText(content);
+    let cursor = 0;
+    let html = '';
+    for (const match of content.matchAll(citationPattern)) {
+      html += renderPlainText(content.slice(cursor, match.index || 0));
+      const citation = match[0];
+      const ids = extractResearchCitationIds(citation);
+      if (!ids.length || ids.some((id) => !availableSources.has(id))) {
+        html += md.utils.escapeHtml(citation);
+      } else {
+        html += `<span class="research-citation-group">${ids.map((id) =>
+          `<button type="button" class="research-citation" data-research-source="${md.utils.escapeHtml(id)}" title="查看来源 ${md.utils.escapeHtml(id)}">${md.utils.escapeHtml(id)}</button>`,
+        ).join('')}</span>`;
+      }
+      cursor = (match.index || 0) + citation.length;
     }
-    return splitLocalPaths(content)
-      .map((seg) => (seg.type === 'path' ? pathLinkHtml(seg.value) : md.utils.escapeHtml(seg.value)))
-      .join('');
+    html += renderPlainText(content.slice(cursor));
+    return html;
   };
 
   // 链接文本内打标记：`[C:\a\b.md](主要链接)` 不再嵌一层 a（HTML 不允许 a 套 a）
@@ -1477,6 +1513,12 @@ function createChat() {  const router = useRouter();
     }
     // 点到别处即取消选中，避免 Ctrl+C 误复制上一次点过的图片
     selectMedia(null);
+    const citation = t.closest('[data-research-source]') as HTMLElement | null;
+    if (citation) {
+      e.preventDefault();
+      openResearchSource(citation.getAttribute('data-research-source') || '');
+      return;
+    }
     // 正文里的本机路径链接：文件直接进预览、目录进目录树，不必自己找目录
     const pathEl = t.closest('[data-file-path]') as HTMLElement | null;
     if (pathEl) {
@@ -1766,6 +1808,45 @@ function createChat() {  const router = useRouter();
    */
   const toolResultIndex = computed<Map<string, { content: string | null; isError: boolean }>>(() =>
     buildToolResultIndex(store.currentMessages),
+  );
+
+  const researchBaseState = computed(() =>
+    buildResearchConversationState(store.currentMessages),
+  );
+  const researchSources = computed<ResearchSource[]>(() =>
+    researchStore.mergeConversationSources(store.currentConvId, researchBaseState.value.sources),
+  );
+  const researchGroups = computed(() => groupResearchSources(researchSources.value));
+  const researchSteps = computed(() => researchBaseState.value.steps);
+  const researchFailures = computed(() => researchBaseState.value.failures);
+  const researchBudget = computed(() => researchBaseState.value.latestBudget);
+  const researchSourcesById = computed(() => new Map(
+    researchSources.value.map((source) => [source.sourceId, source]),
+  ));
+
+  function openResearchTab(): void {
+    if (isMobile.value || (typeof window !== 'undefined' && window.innerWidth < 1200)) {
+      contextSidebarOpen.value = false;
+    }
+    store.openTab({ kind: 'research', name: '本次调研来源' });
+  }
+
+  function openResearchSource(sourceId: string): void {
+    openResearchTab();
+    void nextTick(() => {
+      const target = document.querySelector(`[data-research-source-id="${sourceId}"]`);
+      target?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  }
+
+  const researchAutoOpened = new Set<string>();
+  watch(
+    () => [store.currentConvId, researchSources.value.length] as const,
+    ([conversationId, count]) => {
+      if (!conversationId || count === 0 || researchAutoOpened.has(conversationId)) return;
+      researchAutoOpened.add(conversationId);
+      openResearchTab();
+    },
   );
 
   function isToolErrorContent(content: string): boolean {
@@ -4533,6 +4614,51 @@ ${q.text}
     if (!userMessageId) return Promise.resolve();
     return store.loadRoundDetails(store.currentConvId, userMessageId);
   }
+
+  const researchRoundHydrating = new Set<string>();
+  watch(
+    () => [store.currentConvId, messageRounds.value] as const,
+    ([conversationId, rounds]) => {
+      if (!conversationId) return;
+      for (const round of rounds.slice(-8)) {
+        const userMessageId = round.user?.id;
+        if (!userMessageId || roundDetailsLoaded(userMessageId)) continue;
+        if (!extractResearchCitationIds(round.finalAssistant?.content || '').length) continue;
+        if (Number(roundMetaOf(userMessageId)?.tools || 0) <= 0) continue;
+        const key = `${conversationId}:${userMessageId}`;
+        if (researchRoundHydrating.has(key)) continue;
+        researchRoundHydrating.add(key);
+        void requestRoundDetails(userMessageId).finally(() => {
+          researchRoundHydrating.delete(key);
+        });
+      }
+    },
+    { immediate: true },
+  );
+
+  const researchResultHydrating = new Set<string>();
+  watch(
+    () => [store.currentConvId, messageRounds.value, toolResultIndex.value] as const,
+    ([conversationId, rounds]) => {
+      if (!conversationId) return;
+      const toolCalls = rounds.slice(-8).flatMap((round) => [
+        ...round.allToolCalls,
+        ...round.steps.flatMap((step) => step.toolCalls),
+      ]);
+      for (const toolCall of toolCalls) {
+        if (!researchActionOf(researchToolName(toolCall)) || !toolCall?.id) continue;
+        const result = toolResultIndex.value.get(toolCall.id);
+        if (!result || result.content !== null) continue;
+        const key = `${conversationId}:${toolCall.id}`;
+        if (researchResultHydrating.has(key)) continue;
+        researchResultHydrating.add(key);
+        void store.fetchToolResult(conversationId, toolCall.id).finally(() => {
+          researchResultHydrating.delete(key);
+        });
+      }
+    },
+    { immediate: true },
+  );
   /** 展开某个 call_agent 卡片 → 拉该子智能体的内部步骤 */
   function requestSubAgentDetails(toolCallId: string): void {
     if (!toolCallId) return;
@@ -5024,6 +5150,7 @@ ${q.text}
     input, inputFocused, inputRef, fileInputRef, uploadedFiles,
 
     browserActive, currentBrowserLabel, closeRightPanel, toggleRightPanel,
+    researchSources, researchGroups, researchSteps, researchFailures, researchBudget, openResearchTab, openResearchSource,
     dismissBrowserExpanded,
     expandedFileCategories, fileSearch, workspaceFiles, selectedFilePaths, filePanelUploadRef, search, messagesRef, showMount, showSkills, skillSearch, filteredSkillStore, toggleSkillMount,
     selectedModelId, webConnectorSelection, setWebConnectorSelection, expandedReasoning, expandedTools, expandedToolGroups, collapsedToolGroups, collapsedMessages, expandedAgentProcess, expandedStepTools, activeNavRound,

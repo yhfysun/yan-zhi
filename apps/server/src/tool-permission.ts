@@ -486,6 +486,8 @@ const READONLY_SAFE_TOOLS = new Set([
   'learning_get_catalog', 'learning_get_course_step', 'learning_get_progress',
   'news_get_feed', 'news_get_article', 'news_search_quotes',
   'news_get_quote', 'news_get_market', 'news_get_sector', 'news_list_quotes',
+  // 联网调研：只读 CLI，不提供发帖/评论/登录操作
+  'research_search', 'research_read', 'research_transcript', 'research_channel_status',
   // 查询/读取类 API（按 api-tool-executor 的命名：list / get / search / browse）
   'api_kb_search', 'api_kb_list', 'api_kb_document_list', 'api_kb_chunks', 'api_kb_graph',
   'api_kb_search_all', 'api_kb_multi_hop', 'api_kb_entity_search', 'api_kb_revectorize_status',

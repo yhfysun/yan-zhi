@@ -129,6 +129,17 @@
                 <span v-if="isProcessOpen(vr.round, vr.ri)" class="agent-process-summary-collapse">收起</span>
                 <el-icon v-if="canExpandProcess(vr.round)" :size="12" class="agent-process-summary-chevron"><ArrowRight /></el-icon>
               </div>
+              <button
+                v-if="roundHasResearch(vr.round) && researchSources.length"
+                type="button"
+                class="research-round-sources"
+                @click.stop="openResearchTab"
+              >
+                <el-icon :size="12"><Link /></el-icon>
+                <span>本次调研来源</span>
+                <strong>{{ researchSources.length }}</strong>
+                <el-icon :size="11"><ArrowRight /></el-icon>
+              </button>
               <!-- 最耗时的 3 个**计划步骤**（2026-10-23 用户要求：按规划步骤而非工具统计）：
                    只在本轮已结束且为最后一轮时显示（计划是会话级的，避免多轮重复）；
                    无计划 / 存量计划无时间戳 → 不渲染，只留上面的总耗时。
@@ -226,6 +237,13 @@
                             <ArrowRight v-else />
                           </el-icon>
                         </div>
+                        <ResearchToolStep
+                          v-if="isResearchTool(tc)"
+                          :tool-call="tc"
+                          :result="getStepToolResult(step, tc.id)"
+                          @open-source="openResearchSource"
+                          @open-sources="openResearchTab"
+                        />
                         <!-- 截图类工具（computer_screenshot 等）：流式期间在工具卡片下内嵌展示画面，任务结束自动移除 -->
                         <div v-if="isRoundLive(vr.round, vr.ri) && resolveScreenshotUrl(getStepToolResult(step, tc.id))" class="tool-item-shot">
                           <img :src="resolveScreenshotUrl(getStepToolResult(step, tc.id)) || ''" alt="屏幕截图" />
@@ -239,11 +257,11 @@
                           :findings="secFindingsOf(getStepToolResult(step, tc.id))"
                         />
                         <div v-if="isToolItemOpen(tc.id, 'agent-step-' + vr.ri + '-' + si + '-' + idx)" class="tool-item-body">
-                          <div class="tool-item-section">
+                          <div v-if="!isResearchTool(tc)" class="tool-item-section">
                             <div class="tool-item-label">参数</div>
                             <pre class="tool-item-json">{{ resolveToolArgs(tc) }}</pre>
                           </div>
-                          <div class="tool-item-section">
+                          <div v-if="!isResearchTool(tc)" class="tool-item-section">
                             <div class="tool-item-label">结果</div>
                             <template v-if="getStepToolResult(step, tc.id)">
                               <pre
@@ -310,6 +328,13 @@
                             <ArrowRight v-else />
                           </el-icon>
                         </div>
+                        <ResearchToolStep
+                          v-if="isResearchTool(tc)"
+                          :tool-call="tc"
+                          :result="getToolResult(tc.id)"
+                          @open-source="openResearchSource"
+                          @open-sources="openResearchTab"
+                        />
                         <!-- 本条调用产出的图片 / 视频：贴在工具卡片上（折叠体之外）—— 展开状态无关，收起也能看到 -->
                           <ToolMediaPreview v-if="toolMedia(getToolResult(tc.id))" :media="toolMedia(getToolResult(tc.id))!" class="tool-item-media-inline" />
                           <SecFindingsCard
@@ -317,11 +342,11 @@
                             :findings="secFindingsOf(getToolResult(tc.id))"
                           />
                           <div v-if="expandedTools['round-' + vr.ri + '-' + idx]" class="tool-item-body">
-                          <div class="tool-item-section">
+                          <div v-if="!isResearchTool(tc)" class="tool-item-section">
                             <div class="tool-item-label">参数</div>
                             <pre class="tool-item-json">{{ resolveToolArgs(tc) }}</pre>
                           </div>
-                          <div class="tool-item-section">
+                          <div v-if="!isResearchTool(tc)" class="tool-item-section">
                             <div class="tool-item-label">结果</div>
                             <template v-if="getToolResult(tc.id)">
                               <pre
@@ -845,7 +870,9 @@ import DeepThinkBadge from './DeepThinkBadge.vue';
 import { roundReasoningChars, roundReasoningText } from '../../composables/chat/reasoning-summary';
 import ChatTaskChangeSummary from './ChatTaskChangeSummary.vue';
 import UserAttachmentList from './UserAttachmentList.vue';
+import ResearchToolStep from './ResearchToolStep.vue';
 import { splitUserContent, type UserAttachment, type UserQuotedLink } from '../../utils/user-attachments';
+import { researchActionOf, researchToolName } from '../../utils/research-sources';
 import { exportMarkdownDocx, absoluteMediaSrc, mediaOfTool, type MediaTarget } from '../../composables/useMediaPreview';
 import { resolveModelDisplayName } from '../../utils/model-display';
 import { sanitizeUserFacingError } from '../../utils/user-facing-errors';
@@ -871,8 +898,17 @@ const {
   askMultiSelect, askChecked, askSingle, askShowText, askText, askSupplement, onAskSubmit, onAskSkip,
   confirmCurrentPage, confirmMultiSelect, confirmChecked, confirmSingle, confirmShowText,
   confirmText, confirmSupplement, confirmSupplementOpen, onConfirmSkip, onConfirmPrev, onConfirmNext,
-  costStore, startContinuedConversation,
+  costStore, startContinuedConversation, researchSources, openResearchTab, openResearchSource,
 } = useChat();
+
+function isResearchTool(toolCall: any): boolean {
+  return !!researchActionOf(researchToolName(toolCall));
+}
+
+function roundHasResearch(round: MessageRound): boolean {
+  return round.allToolCalls.some(isResearchTool)
+    || round.steps.some((step) => step.toolCalls.some(isResearchTool));
+}
 
 const hasWebConnectorMain = computed(() =>
   agentStore.selectedId === 'a_builtin_web_connector_agent' && !!webConnectorSelection.value,
@@ -2129,6 +2165,33 @@ watch(activeNavRound, () => {
 .agent-process-summary.is-clickable:hover {
   background: var(--el-fill-color, #ebeef5);
   color: var(--el-text-color-regular, #606266);
+}
+.research-round-sources {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  margin: -2px 0 8px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 20%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-primary) 7%, transparent);
+  color: var(--color-primary);
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+.research-round-sources:hover {
+  background: color-mix(in srgb, var(--color-primary) 13%, transparent);
+}
+.research-round-sources strong {
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--color-primary);
+  color: #fff;
+  font-size: 10px;
+  text-align: center;
 }
 
 /* 最耗时的 3 个计划步骤（2026-10-23；2026-10-26 改为 hover 下拉）：

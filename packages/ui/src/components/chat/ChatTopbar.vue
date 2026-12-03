@@ -123,6 +123,9 @@
             <el-dropdown-item v-if="supportsBrowser" @click="store.openTab({ kind: 'browser', name: '浏览器', url: '' })">
               <el-icon><Monitor /></el-icon><span>浏览器预览</span>
             </el-dropdown-item>
+            <el-dropdown-item v-if="researchSources.length" @click="openResearchTab">
+              <el-icon><Search /></el-icon><span>本次调研来源（{{ researchSources.length }}）</span>
+            </el-dropdown-item>
             <!-- ★ 移动端隐藏（2026-11-15 用户实报）：Git 文件/控制台依赖桌面工作区与右侧栏
                  面板形态，手机上没有这些能力 —— 入口存在但点了没用（或点出空壳），直接不渲染。 -->
             <el-dropdown-item v-if="!isMobile" @click="openGitTab" :disabled="!hasWorkspaceDir">
@@ -167,7 +170,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
-import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled } from '@element-plus/icons-vue';
+import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search } from '@element-plus/icons-vue';
 import { useChat } from '../../composables/chat/useChat';
 import { openMobileNavDrawer } from '../../composables/useMobileNavDrawer';
 import { usePlatform } from '../../composables/usePlatform';
@@ -182,7 +185,7 @@ const {
   drawerOpen, currentConv, store, isMobile, authStore,
   contextSidebarOpen, toggleContextSidebar,
   startNewChat, costStore,
-  workspaceDir, hasWorkspaceDir, showWorkspaceDir,
+  workspaceDir, hasWorkspaceDir, showWorkspaceDir, researchSources, openResearchTab,
 } = useChat();
 
 const settingsStore = useSettingsStore();

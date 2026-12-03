@@ -77,6 +77,7 @@ export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = 
   preview: { status: 'internal', tools: [], reason: '文件/页面预览协议入口' },
   'publish-queue': { status: 'tooled', tools: ['publish_'] },
   'query-contract': { status: 'partial', tools: ['api_data_', 'data_query_view'], reason: '契约编辑 UI；模型通过数据查询工具和 QueryContract 执行链使用' },
+  research: { status: 'tooled', tools: ['research_'] },
   'resource-acl': { status: 'internal', tools: [], reason: 'ACL 管理界面，避免模型自行扩大共享权限' },
   'scene-configs': { status: 'partial', tools: ['api_scene_'], reason: '配置 UI；场景本身通过提示词/路由生效，不鼓励模型直接改全局配置' },
   'scheduled-tasks': { status: 'tooled', tools: ['api_scheduled_task_'] },

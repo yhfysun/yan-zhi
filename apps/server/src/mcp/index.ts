@@ -13,6 +13,7 @@ import { registerLearningTools } from '../learning/tools.js';
 // 笔记四件套（docs/笔记功能方案-2026-11-14.md §3）：按需读写，仅用户明确要求时使用
 import { registerNotesTools } from '../notes/tools.js';
 import { registerNewsTools } from '../news/tools.js';
+import { registerResearchTools } from '../research/tools.js';
 
 const router = Router();
 
@@ -62,6 +63,8 @@ export function ensureToolsInitialized(): void {
   registerNotesTools(registry);
   // 资讯中心只读工具：注册后再由聊天工具面按只读公共能力广播。
   registerNewsTools(registry);
+  // 联网调研：言智内置只读连接器，模型只能调用 research_* 工具。
+  registerResearchTools(registry);
 }
 
 interface JsonRpcRequest {

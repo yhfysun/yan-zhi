@@ -90,6 +90,7 @@ import learningZhouyiRoutes from './routes/learning-zhouyi.js';
 // 笔记（docs/笔记功能方案-2026-11-14.md）：笔记/计划/收藏/到期提醒
 import noteRoutes from './routes/notes.js';
 import newsRoutes from './routes/news.js';
+import researchRoutes from './routes/research.js';
 import scheduledTaskRoutes from './routes/scheduled-tasks.js';
 import goalScheduleRoutes from './routes/goal-schedules.js';
 import goalGovernanceRoutes from './routes/goal-governance.js';
@@ -455,6 +456,7 @@ app.use('/api/learning/music', learningMusicRoutes);
 app.use('/api/learning/zhouyi', learningZhouyiRoutes);
 app.use('/api/notes', noteRoutes);
 app.use('/api/news', newsRoutes);
+app.use('/api/research', researchRoutes);
 app.use('/api/scheduled-tasks', scheduledTaskRoutes);
 app.use('/api/llm/goal-schedules', goalScheduleRoutes);
 app.use('/api/llm/goal-governance', goalGovernanceRoutes);

@@ -1,8 +1,8 @@
 <template>
-  <PageFrame title="工具与连接" subtitle="内置工具、自定义工具、MCP 服务与远程工具商城" :scroll="false" :pad="false">
+  <PageFrame title="工具与连接" subtitle="内置工具、联网调研、自定义工具、MCP 服务与远程工具商城" :scroll="false" :pad="false">
     <div class="tools-body">
       <div class="tools-main">
-    <!-- 四 tab：内置工具 / 自定义工具 / MCP 服务 / 远程工具商城 -->
+    <!-- 五 tab：内置工具 / 联网调研 / 自定义工具 / MCP 服务 / 远程工具商城 -->
     <el-tabs v-model="activeTab" class="tl-tabs">
       <!-- ===== Tab 1：内置工具 ===== -->
       <el-tab-pane label="内置工具" name="builtin">
@@ -55,7 +55,12 @@
         </CollapsibleCategory>
       </el-tab-pane>
 
-      <!-- ===== Tab 2：自定义工具 ===== -->
+      <!-- ===== Tab 2：联网调研 ===== -->
+      <el-tab-pane label="联网调研" name="research" lazy>
+        <ResearchConnectorPanel />
+      </el-tab-pane>
+
+      <!-- ===== Tab 3：自定义工具 ===== -->
       <el-tab-pane label="自定义工具" name="custom">
         <div class="tab-toolbar">
           <SearchToolbar v-model:query="searchCustom" placeholder="搜索名称或描述…">
@@ -123,12 +128,12 @@
         </CollapsibleCategory>
       </el-tab-pane>
 
-      <!-- ===== Tab 3：MCP 服务 ===== -->
+      <!-- ===== Tab 4：MCP 服务 ===== -->
       <el-tab-pane label="MCP 服务" name="mcp" lazy>
         <McpPanel :key="focusServerId || 'mcp'" :focus-server-id="focusServerId" />
       </el-tab-pane>
 
-      <!-- ===== Tab 4：远程工具商城 ===== -->
+      <!-- ===== Tab 5：远程工具商城 ===== -->
       <el-tab-pane label="远程工具商城" name="remote" lazy>
         <!-- 顶层：远程源列表 -->
         <div v-if="activeSourceId === null">
@@ -398,6 +403,7 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores';
 import { useToolsStore, type CustomToolItem, type BuiltinToolItem } from '../stores/tools';
 import McpPanel from '../components/McpPanel.vue';
+import ResearchConnectorPanel from '../components/research/ResearchConnectorPanel.vue';
 import SearchToolbar from '../components/common/SearchToolbar.vue';
 import GlassCard from '../components/common/GlassCard.vue';
 import CardGrid from '../components/common/CardGrid.vue';
@@ -416,7 +422,7 @@ const canShareTools = computed(() => {
 });
 const route = useRoute();
 
-const activeTab = ref<'builtin' | 'custom' | 'mcp' | 'remote'>('builtin');
+const activeTab = ref<'builtin' | 'research' | 'custom' | 'mcp' | 'remote'>('builtin');
 const focusServerId = ref<string | undefined>(undefined);
 
 // ---- 分类折叠 ----
@@ -430,6 +436,7 @@ onMounted(() => {
   if (tab === 'mcp') activeTab.value = 'mcp';
   else if (tab === 'remote') activeTab.value = 'remote';
   else if (tab === 'custom') activeTab.value = 'custom';
+  else if (tab === 'research') activeTab.value = 'research';
   const focus = route.query.focus;
   if (typeof focus === 'string' && focus) focusServerId.value = focus;
 

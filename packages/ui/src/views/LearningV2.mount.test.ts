@@ -62,6 +62,25 @@ beforeEach(() => {
   apiState.get.mockClear();
   apiState.post.mockClear();
   apiState.get.mockImplementation(async (url: string) => {
+    if (url === '/research/status') {
+      return {
+        data: {
+          available: true,
+          provider: 'builtin',
+          version: '1.0.0',
+          readOnly: true,
+          message: '言智内置联网调研已就绪。',
+        },
+      };
+    }
+    if (url === '/research/channels') {
+      return {
+        data: [
+          { key: 'web', name: '网页', tier: 'default', actions: ['search', 'read'], status: 'ready', limitation: '' },
+          { key: 'bilibili', name: 'B 站', tier: 'default', actions: ['search', 'read'], status: 'ready', limitation: '' },
+        ],
+      };
+    }
     if (url === '/env/code-runtimes') {
       return {
         data: [
@@ -1646,9 +1665,26 @@ describe('LearningV2', () => {
     expect(host.querySelector('.lv2-quiz')).toBeTruthy();
     expect(host.querySelector('.lv2-subview-bar')).toBeNull();
 
-    (host.querySelector('[data-learning-session] .session-action') as HTMLButtonElement).click();
+    (host.querySelector('[data-learning-session] [aria-label="打开本课陪练"]') as HTMLButtonElement).click();
     await nextTick();
     expect(host.querySelector('.lv2-session-coach-surface')).toBeTruthy();
+  });
+
+  it('opens read-only research from the current lesson without leaving the learning surface', async () => {
+    const host = await mountPage();
+    (host.querySelector('.lv2-upnext button') as HTMLButtonElement).click();
+    await nextTick();
+    expect(host.querySelector('[data-learning-session]')).toBeTruthy();
+
+    (host.querySelector('[aria-label="联网查证当前步骤"]') as HTMLButtonElement).click();
+    await nextTick();
+    await vi.waitFor(() => expect(host.querySelector('.learning-research-drawer')).toBeTruthy());
+    expect(host.querySelector('[data-learning-session]')).toBeTruthy();
+    await vi.waitFor(() => expect(host.textContent).toContain('言智内置只读连接器'));
+
+    (host.querySelector('[aria-label="关闭联网查证"]') as HTMLButtonElement).click();
+    await nextTick();
+    expect(host.querySelector('.learning-research-drawer')).toBeNull();
   });
 
   it('keeps the mobile learning topbar compact and moves secondary actions into a 44px menu', async () => {
@@ -1750,7 +1786,7 @@ describe('LearningV2', () => {
 
     (host.querySelector('[data-page="lesson"]') as HTMLButtonElement).click();
     await nextTick();
-    (host.querySelector('[data-learning-session] .session-action') as HTMLButtonElement).click();
+    (host.querySelector('[data-learning-session] [aria-label="打开本课陪练"]') as HTMLButtonElement).click();
     await nextTick();
     expect(host.querySelector('.lv2-session-coach-surface')).toBeTruthy();
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));

@@ -72,6 +72,16 @@
       <DashboardPanel />
     </div>
 
+    <div v-if="researchTab" v-show="researchTab.id === store.activeTabId" class="right-panel-body">
+      <ResearchSourcesPanel
+        :conversation-id="store.currentConvId"
+        :sources="researchSources"
+        :groups="researchGroups"
+        :failures="researchFailures"
+        :budget="researchBudget"
+      />
+    </div>
+
     <!-- 空态：无 tab 时各入口 -->
     <div v-if="store.previewTabs.length === 0" class="right-panel-empty">
       <button class="right-panel-empty-entry" @click="openFileEntry">
@@ -91,6 +101,9 @@
       </button>
       <button v-if="hasCharts" class="right-panel-empty-entry" @click="openDashboardEntry">
         <el-icon><DataBoard /></el-icon><span>看板</span>
+      </button>
+      <button v-if="researchSources.length" class="right-panel-empty-entry" @click="openResearchTab">
+        <el-icon><Search /></el-icon><span>本次调研来源</span>
       </button>
     </div>
   </aside>
@@ -118,7 +131,7 @@
 import { computed, ref, nextTick, onMounted, onBeforeUnmount, watch, type Component } from 'vue';
 import { clampMenuPos } from '../../utils/menuPosition';
 import { useRouter } from 'vue-router';
-import { Close, Minus, Document, Link, Folder, Grid, Monitor, DataBoard, Collection, Back, Right, CircleClose } from '@element-plus/icons-vue';
+import { Close, Minus, Document, Link, Folder, Grid, Monitor, DataBoard, Collection, Back, Right, CircleClose, Search } from '@element-plus/icons-vue';
 import { useChat } from '../../composables/chat/useChat';
 import { usePlatform } from '../../composables/usePlatform';
 import { useSettingsStore } from '../../stores/settings';
@@ -131,8 +144,11 @@ import ChatGitPanel from './ChatGitPanel.vue';
 import ChatConsolePanel from './ChatConsolePanel.vue';
 import DataQueryWorkbench from './DataQueryWorkbench.vue';
 import DashboardPanel from '../dashboard/DashboardPanel.vue';
+import ResearchSourcesPanel from '../research/ResearchSourcesPanel.vue';
 
-const { store, closeRightPanel } = useChat();
+const {
+  store, closeRightPanel, researchSources, researchGroups, researchFailures, researchBudget, openResearchTab,
+} = useChat();
 // E12: 移动端不支持内置浏览器——隐藏「浏览器预览」入口
 const { supportsBrowser } = usePlatform();
 
@@ -184,6 +200,7 @@ const browserTab = computed(() => store.previewTabs.find((t) => t.kind === 'brow
 const dataTab = computed(() => store.previewTabs.find((t) => t.kind === 'data') || null);
 const consoleTab = computed(() => store.previewTabs.find((t) => t.kind === 'console') || null);
 const dashboardTab = computed(() => store.previewTabs.find((t) => t.kind === 'dashboard') || null);
+const researchTab = computed(() => store.previewTabs.find((t) => t.kind === 'research') || null);
 const browserRuntimeSlot = ref<HTMLElement | null>(null);
 const browserRuntimeSlotVisible = computed(() =>
   !!browserTab.value
@@ -228,6 +245,7 @@ function tabIconComp(tab: PreviewTab): Component {
   if (tab.kind === 'data') return Grid;
   if (tab.kind === 'console') return Monitor;
   if (tab.kind === 'dashboard') return DataBoard;
+  if (tab.kind === 'research') return Search;
   return Link;
 }
 

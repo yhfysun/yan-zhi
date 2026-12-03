@@ -30,7 +30,7 @@ export const TOOL_CATEGORIES = [
   // 版本控制（git 拆三类：26 个超过上限）
   'git-read', 'git-write', 'git-advanced',
   // 数据与知识
-  'data', 'knowledge', 'notes', 'news', 'learning', 'memory', 'experience',
+  'data', 'knowledge', 'notes', 'news', 'research', 'learning', 'memory', 'experience',
   // 平台与配置
   'platform', 'agent', 'skill', 'plugin', 'mcp', 'task-type', 'space',
   'marketplace', 'tool-mgmt', 'scheduled-task', 'ollama',
@@ -77,6 +77,10 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   news_get_market: 'news',
   news_get_sector: 'news',
   news_list_quotes: 'news',
+  research_search: 'research',
+  research_read: 'research',
+  research_transcript: 'research',
+  research_channel_status: 'research',
   learning_get_profile: 'learning',
   learning_query_words: 'learning',
   learning_get_history: 'learning',

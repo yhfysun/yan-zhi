@@ -7,6 +7,7 @@ import {
   ChevronRight,
   ClipboardCheck,
   NotebookPen,
+  Search,
   Wrench,
   X,
 } from 'lucide-vue-next';
@@ -34,6 +35,7 @@ const emit = defineEmits<{
   exit: [];
   'stage-change': [stage: 'learn' | 'practice' | 'apply'];
   coach: [];
+  research: [];
   'next-lesson': [];
 }>();
 
@@ -97,6 +99,17 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
         <button
           class="session-action"
           type="button"
+          data-learning-research-trigger
+          aria-label="联网查证当前步骤"
+          @click="emit('research')"
+        >
+          <Search :size="16" />
+          <span>查证</span>
+        </button>
+        <button
+          class="session-action"
+          type="button"
+          aria-label="打开本课陪练"
           :class="{ active: stage === 'coach' }"
           :aria-pressed="stage === 'coach'"
           @click="emit('coach')"
@@ -537,6 +550,13 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
 
   .session-action {
     display: none;
+  }
+
+  .session-action[data-learning-research-trigger] {
+    display: inline-flex;
+    width: 38px;
+    min-height: 38px;
+    padding: 0;
   }
 
   .session-stage {

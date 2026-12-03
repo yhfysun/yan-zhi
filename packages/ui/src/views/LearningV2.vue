@@ -9,7 +9,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   BookOpen, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck,
-  Ellipsis, Library, ListChecks, NotebookPen, PackageOpen, Play, Sparkles, Wrench, X,
+  Ellipsis, Library, ListChecks, NotebookPen, PackageOpen, Play, Search, Sparkles, Wrench, X,
 } from 'lucide-vue-next';
 import {
   LEARNING_V2_PAGES,
@@ -44,6 +44,7 @@ import LearningLibrary from '../components/learning/v2/LearningLibrary.vue';
 import LearningBookReader from '../components/learning/v2/LearningBookReader.vue';
 import LearningPracticeStudio from '../components/learning/v2/LearningPracticeStudio.vue';
 import LearningSessionShell from '../components/learning/v2/LearningSessionShell.vue';
+import LearningResearchDrawer from '../components/learning/v2/LearningResearchDrawer.vue';
 import LearningContentManager from '../components/learning/v2/LearningContentManager.vue';
 import LearningEventDetailDialog from '../components/learning/v2/LearningEventDetailDialog.vue';
 import ResizablePane from '../components/learning/v2/ResizablePane.vue';
@@ -69,6 +70,7 @@ import {
 const SESSION_KEY = 'yz.learning.v2.session.v1';
 const PROGRESS_KEY = 'yz.learning.v2.progress.v1';
 const CODE_EVIDENCE_KEY = 'yz.learning.v2.code-evidence.v1';
+const RESEARCH_EVIDENCE_KEY = 'yz.learning.v2.research-evidence.v1';
 const STUDY_RAIL_PREF_KEY = 'yz.learning.v2.study-rail.v1';
 const SUBJECTS_COLLAPSED_KEY = 'yz.learning.v2.subjects-collapsed.v1';
 const STUDY_RAIL_DEFAULT_WIDTH = 216;
@@ -81,6 +83,30 @@ const subjects = ref(getLearningV2Subjects());
 const contentManagerOpen = ref(false);
 const registeredContentPacks = ref<LearningSubjectContentPack[]>([]);
 const learningReady = ref(false);
+
+interface LearningResearchEvidence {
+  id: string;
+  channel: string;
+  title: string;
+  url: string;
+  author: string;
+  publishedAt: string;
+  text: string;
+  citedAt: number;
+}
+
+function readResearchEvidence(): Record<string, LearningResearchEvidence[]> {
+  try {
+    const raw = localStorage.getItem(RESEARCH_EVIDENCE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' ? parsed as Record<string, LearningResearchEvidence[]> : {};
+  } catch {
+    return {};
+  }
+}
+
+const researchEvidence = ref<Record<string, LearningResearchEvidence[]>>(readResearchEvidence());
+const researchDrawerOpen = ref(false);
 
 function refreshLearningSubjects(): void {
   subjects.value = getLearningV2Subjects();
@@ -486,12 +512,51 @@ const coursePlan = computed(() =>
 const courseCodeLab = computed(() => coursePlan.value.codeLab || null);
 const lessonSteps = computed(() => coursePlan.value.steps || []);
 const currentLessonStep = computed(() => lessonSteps.value[lessonStep.value] || lessonSteps.value[0]);
+const researchEvidenceKey = computed(() =>
+  `${selectedSubjectKey.value}:${selectedCourse.value?.id || selectedCourseName.value}:${lessonStep.value}`,
+);
+const currentResearchEvidence = computed(() =>
+  researchEvidence.value[researchEvidenceKey.value] || [],
+);
+const currentResearchUrls = computed(() =>
+  currentResearchEvidence.value.map((item) => item.url).filter(Boolean),
+);
 const currentStudyPoints = computed(() =>
   (coursePlan.value.studyPoints ?? []).filter((point) => point.stepIndex === lessonStep.value),
 );
 const subjectExpertNotes = computed(() => SUBJECT_EXPERT_NOTES[selectedSubjectKey.value] ?? []);
 const lessonExpertNotes = computed(() => coursePlan.value.expertNotes ?? []);
 const courseEventDetails = computed(() => coursePlan.value.eventDetails ?? []);
+
+function openResearchDrawer(): void {
+  researchDrawerOpen.value = true;
+}
+
+function closeResearchDrawer(): void {
+  researchDrawerOpen.value = false;
+  void nextTick(() => {
+    document.querySelector<HTMLElement>('[data-learning-research-trigger]')?.focus({ preventScroll: true });
+  });
+}
+
+function citeResearch(items: Array<Omit<LearningResearchEvidence, 'citedAt'>>): void {
+  const key = researchEvidenceKey.value;
+  const current = researchEvidence.value[key] || [];
+  const existing = new Set(current.map((item) => item.url || item.id));
+  const next = [...current];
+  for (const item of items) {
+    const identity = item.url || item.id;
+    if (!identity || existing.has(identity)) continue;
+    existing.add(identity);
+    next.push({ ...item, citedAt: Date.now() });
+  }
+  researchEvidence.value = { ...researchEvidence.value, [key]: next.slice(-30) };
+  try {
+    localStorage.setItem(RESEARCH_EVIDENCE_KEY, JSON.stringify(researchEvidence.value));
+  } catch {
+    // 存储配额不可用时仍保留当前会话内引用。
+  }
+}
 
 function openEventDetail(event: LearningV2EventDetail): void {
   activeEventDetail.value = event;
@@ -1094,12 +1159,14 @@ function selectPage(page: LearningV2PageKey) {
 }
 
 function handleSessionStageChange(stage: 'learn' | 'practice' | 'apply'): void {
+  researchDrawerOpen.value = false;
   if (stage === 'learn') selectPage('lesson');
   if (stage === 'practice') selectPage('practice');
   if (stage === 'apply') selectPage('studio');
 }
 
 function handleSessionExit(): void {
+  researchDrawerOpen.value = false;
   const destination = isStudyPage(sessionReturnPage.value)
     ? 'overview'
     : sessionReturnPage.value;
@@ -1141,6 +1208,11 @@ function onStudyPopState(): void {
 
 /** Android 原生返回与预测返回共用入口；先关最上层页内界面。 */
 function onMobileBack(event: Event): void {
+  if (researchDrawerOpen.value) {
+    event.preventDefault();
+    closeResearchDrawer();
+    return;
+  }
   if (contentManagerOpen.value) {
     event.preventDefault();
     contentManagerOpen.value = false;
@@ -1435,6 +1507,11 @@ function stopMobileMoreOutsideListener(): void {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  if (researchDrawerOpen.value && event.key === 'Escape') {
+    event.preventDefault();
+    closeResearchDrawer();
+    return;
+  }
   if (mobileMoreOpen.value && event.key === 'Escape') {
     event.preventDefault();
     closeMobileMore(true);
@@ -1740,6 +1817,9 @@ onBeforeUnmount(() => {
           </button>
           <button type="button" @click="openLearningPage('review')">
             <Brain :size="15" /><span><b>复习</b><small>{{ subject.review.due }} 个薄弱点到期</small></span><ChevronRight :size="14" />
+          </button>
+          <button type="button" @click="openResearchDrawer">
+            <Search :size="15" /><span><b>联网查证</b><small>为当前课程找一手资料</small></span><ChevronRight :size="14" />
           </button>
           <button type="button" @click="openLearningPage('studio')">
             <Wrench :size="15" /><span><b>实践</b><small>{{ studios.studio.type }}</small></span><ChevronRight :size="14" />
@@ -2356,6 +2436,7 @@ onBeforeUnmount(() => {
             @exit="handleSessionExit"
             @stage-change="handleSessionStageChange"
             @coach="handleSessionCoach"
+            @research="openResearchDrawer"
             @next-lesson="goNextLessonCourse"
           >
         <template v-if="activePage === 'lesson'">
@@ -2602,6 +2683,13 @@ onBeforeUnmount(() => {
                   <blockquote v-for="note in lessonExpertNotes.slice(0, 2)" :key="note.quote.slice(0, 12)">
                     {{ note.quote }}<small>出处：{{ note.source }}</small>
                   </blockquote>
+                </section>
+                <section v-if="currentResearchEvidence.length" class="ln-block ln-research-sources">
+                  <h4>联网来源</h4>
+                  <a v-for="source in currentResearchEvidence" :key="source.id" :href="source.url || undefined" target="_blank" rel="noopener noreferrer">
+                    <span>{{ source.title }}</span>
+                    <small>{{ source.author || source.channel }}<template v-if="source.publishedAt"> · {{ source.publishedAt }}</template></small>
+                  </a>
                 </section>
                 <section class="ln-block">
                   <h4>我的笔记</h4>
@@ -3066,6 +3154,16 @@ onBeforeUnmount(() => {
       @close="contentManagerOpen = false"
       @imported="handleContentPackImported"
       @removed="handleContentPackRemoved"
+    />
+    <LearningResearchDrawer
+      :open="researchDrawerOpen"
+      :subject-name="subject.name"
+      :course-name="selectedCourseName"
+      :step-title="currentLessonStep?.title || coursePlan.title"
+      :objective="currentLessonStep?.objective || coursePlan.plainLanguageGoal"
+      :cited-urls="currentResearchUrls"
+      @close="closeResearchDrawer"
+      @cite="citeResearch"
     />
   </div>
 </template>

@@ -1313,6 +1313,37 @@
   background: color-mix(in srgb, var(--color-primary) 8%, transparent);
 }
 
+/* 调研引用：正文中的 [S1] 映射到右侧会话来源卡 */
+.research-citation-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-inline: 2px;
+  vertical-align: baseline;
+}
+.research-citation {
+  display: inline-flex;
+  min-width: 24px;
+  height: 18px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, transparent);
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  color: var(--color-primary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  vertical-align: middle;
+  cursor: pointer;
+}
+.research-citation:hover {
+  border-color: color-mix(in srgb, var(--color-primary) 46%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 15%, transparent);
+}
+
 .minimal-select {
   display: flex; align-items: center; gap: 2px;
   padding: 2px 8px; border-radius: 8px; transition: background 0.15s;
@@ -1834,6 +1865,7 @@
 .right-panel-tab-icon.kind-browser { color: #0ea5e9; }
 .right-panel-tab-icon.kind-git { color: #f59e0b; }
 .right-panel-tab-icon.kind-console { color: #34d399; }
+.right-panel-tab-icon.kind-research { color: var(--color-primary); }
 .right-panel-tab-title {
   max-width: 160px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;

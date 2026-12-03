@@ -58,12 +58,19 @@
                 </div>
                 <el-icon :size="12" class="tool-item-chevron"><ArrowDown v-if="toolOpen[idPrefix + '-' + si + '-' + idx]" /><ArrowRight v-else /></el-icon>
               </div>
+              <ResearchToolStep
+                v-if="isResearchTool(tc)"
+                :tool-call="tc"
+                :result="getStepResult(step, tc.id)"
+                @open-source="openResearchSource"
+                @open-sources="openResearchTab"
+              />
               <div v-if="toolOpen[idPrefix + '-' + si + '-' + idx]" class="tool-item-body">
-                <div class="tool-item-section">
+                <div v-if="!isResearchTool(tc)" class="tool-item-section">
                   <div class="tool-item-label">参数</div>
                   <pre class="tool-item-json">{{ resolveToolArgs(tc) }}</pre>
                 </div>
-                <div v-if="getStepResult(step, tc.id)" class="tool-item-section">
+                <div v-if="!isResearchTool(tc) && getStepResult(step, tc.id)" class="tool-item-section">
                   <div class="tool-item-label">结果</div>
                   <pre class="tool-item-json" :class="{ 'tool-item-json-error': isStepResultError(step, tc.id) }">{{ getStepResult(step, tc.id) }}</pre>
                 </div>
@@ -91,13 +98,21 @@ import { useChatStore } from '../../stores';
 import type { SubAgentRound, AgentStep } from '../../composables/chat/useChat';
 import { stepRenderRange, ROUND_STEP_RENDER_LIMIT } from '../../composables/chat/message-rounds';
 import DeepThinkBadge from './DeepThinkBadge.vue';
+import ResearchToolStep from './ResearchToolStep.vue';
+import { researchActionOf, researchToolName } from '../../utils/research-sources';
 
 const props = defineProps<{ round: SubAgentRound; idPrefix: string }>();
 
-const { renderMarkdown, resolveToolDisplay, resolveToolArgs, toolTargetHint } = useChat();
+const {
+  renderMarkdown, resolveToolDisplay, resolveToolArgs, toolTargetHint, openResearchTab, openResearchSource,
+} = useChat();
 const chatStore = useChatStore();
 
 const isRunning = computed(() => chatStore.isToolCallRunning(props.round.toolCallId));
+
+function isResearchTool(toolCall: any): boolean {
+  return !!researchActionOf(researchToolName(toolCall));
+}
 
 /**
  * 默认**收起**，只留一行概览（名字 · 层数 · 执行中 · N 次推理 / M 个工具调用），
