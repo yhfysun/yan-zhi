@@ -222,13 +222,13 @@ describe('IM 统一命令网关', () => {
       .toMatchObject({ model_id: modelId });
   });
 
-  it('入站命令先过 ACL 与命令权限，飞书帮助回复写入原生卡片', () => {
+  it('入站命令先过 ACL 与命令权限，飞书帮助回复写入原生卡片', async () => {
     db.prepare(
       `UPDATE im_access_policy
        SET allowed_commands_json = '["help"]'
        WHERE connector_id = ? AND user_id = ?`,
     ).run(connectorId, userId);
-    expect(handleImInbound(connectorId, userId, 'feishu', {
+    await expect(handleImInbound(connectorId, userId, 'feishu', {
       header: { event_id: 'event-command-denied' },
       event: {
         sender: { sender_id: { open_id: 'ou_owner' } },
@@ -239,11 +239,11 @@ describe('IM 统一命令网关', () => {
           content: JSON.stringify({ text: '/stop' }),
         },
       },
-    })).toMatchObject({ handled: true });
+    })).resolves.toMatchObject({ handled: true });
     expect(listImOutbox(userId, connectorId)[0]?.content).toContain('没有执行该命令的权限');
     expect(listImAccessAttempts(userId, connectorId)[0]?.reason).toBe('command_denied:stop');
 
-    expect(handleImInbound(connectorId, userId, 'feishu', {
+    await expect(handleImInbound(connectorId, userId, 'feishu', {
       header: { event_id: 'event-command-help' },
       event: {
         sender: { sender_id: { open_id: 'ou_owner' } },
@@ -254,7 +254,7 @@ describe('IM 统一命令网关', () => {
           content: JSON.stringify({ text: '/help' }),
         },
       },
-    })).toMatchObject({ handled: true });
+    })).resolves.toMatchObject({ handled: true });
     const row = db.prepare(
       'SELECT card_json FROM im_outbox WHERE user_id = ? AND connector_id = ? ORDER BY created_at DESC LIMIT 1',
     ).get(userId, connectorId) as { card_json?: string | null } | undefined;
@@ -295,8 +295,8 @@ describe('IM 一次性配对', () => {
     expect(JSON.stringify(listImPairingCodes(userId, connectorId))).not.toContain(created.code);
   });
 
-  it('未知身份普通消息仍被拒绝，只有发送有效 /pair 后才加入白名单', () => {
-    expect(handleImInbound(connectorId, userId, 'feishu', {
+  it('未知身份普通消息仍被拒绝，只有发送有效 /pair 后才加入白名单', async () => {
+    await expect(handleImInbound(connectorId, userId, 'feishu', {
       header: { event_id: 'event-before-pair' },
       event: {
         sender: { sender_id: { open_id: 'ou_new_pair' } },
@@ -307,7 +307,7 @@ describe('IM 一次性配对', () => {
           content: JSON.stringify({ text: '你好' }),
         },
       },
-    })).toMatchObject({ handled: false, reason: 'access_denied' });
+    })).resolves.toMatchObject({ handled: false, reason: 'access_denied' });
 
     const created = createImPairingCode(userId, connectorId, {
       targetKind: 'user',
@@ -315,7 +315,7 @@ describe('IM 一次性配对', () => {
       ttlMs: 60_000,
       maxAttempts: 3,
     });
-    expect(handleImInbound(connectorId, userId, 'feishu', {
+    await expect(handleImInbound(connectorId, userId, 'feishu', {
       header: { event_id: 'event-pair-ok' },
       event: {
         sender: { sender_id: { open_id: 'ou_new_pair' } },
@@ -326,7 +326,7 @@ describe('IM 一次性配对', () => {
           content: JSON.stringify({ text: `/pair ${created.code}` }),
         },
       },
-    })).toMatchObject({ handled: true });
+    })).resolves.toMatchObject({ handled: true });
     expect(ensureImAccessPolicy(userId, connectorId).allowedUsers).toContain('ou_new_pair');
   });
 

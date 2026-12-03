@@ -189,7 +189,7 @@ describe('④ 源码锚点：桥接路由 / 飞书长连接 / 生命周期装配
   it('★★ 飞书长连接：WSClient + im.message.receive_v1 喂现有 handleImInbound（同一闭环）', () => {
     expect(feishu).toContain('new Lark.WSClient(');
     expect(feishu).toContain("'im.message.receive_v1'");
-    expect(feishu).toContain('handleImInbound(this.connectorId, this.userId');
+    expect(feishu).toContain('await handleImInbound(this.connectorId, this.userId');
     expect(feishu).toContain('close({ force: true })');
     expect(feishu).toContain('export function syncFeishuStreamClients(');
   });

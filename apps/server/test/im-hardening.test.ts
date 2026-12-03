@@ -227,24 +227,24 @@ describe('IM 入站访问控制', () => {
         },
       },
     };
-    expect(handleImInbound(connectorId, userId, 'feishu', body)).toMatchObject({
+    await expect(handleImInbound(connectorId, userId, 'feishu', body)).resolves.toMatchObject({
       handled: false,
       reason: 'access_denied',
     });
     expect(listImAccessAttempts(userId, connectorId)[0]?.senderId).toBe('ou_new');
 
     updateImAccessPolicy(userId, connectorId, { allowedUsers: ['ou_new'] });
-    expect(handleImInbound(connectorId, userId, 'feishu', {
+    await expect(handleImInbound(connectorId, userId, 'feishu', {
       ...body,
       header: { event_id: 'event-allowed' },
       event: { ...body.event, message: { ...body.event.message, message_id: 'om_allowed' } },
-    })).toMatchObject({
+    })).resolves.toMatchObject({
       handled: true,
       reason: 'model_not_found',
     });
   });
 
-  it('目标审批命令同样先过 ACL，撤权身份不能进入审批分支', () => {
+  it('目标审批命令同样先过 ACL，撤权身份不能进入审批分支', async () => {
     const connectorId = seedConnector(userId, { appId: 'cli_acl_goal' });
     ensureImAccessPolicy(userId, connectorId);
     const body = {
@@ -260,7 +260,7 @@ describe('IM 入站访问控制', () => {
       },
     };
 
-    expect(handleImInbound(connectorId, userId, 'feishu', body)).toMatchObject({
+    await expect(handleImInbound(connectorId, userId, 'feishu', body)).resolves.toMatchObject({
       handled: false,
       reason: 'access_denied',
     });

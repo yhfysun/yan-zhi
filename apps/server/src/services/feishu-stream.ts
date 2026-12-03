@@ -77,7 +77,7 @@ class FeishuStreamClient {
       const dispatcher = new Lark.EventDispatcher({}).register({
         'im.message.receive_v1': async (data: any) => {
           try {
-            const r = handleImInbound(this.connectorId, this.userId, 'feishu', data);
+            const r = await handleImInbound(this.connectorId, this.userId, 'feishu', data);
             if (!r.handled && r.reason && r.reason !== 'duplicate') {
               logger.warn(`[im-feishu] 入站跳过 (connector=${this.connectorId}): ${r.reason}`);
             }

@@ -61,7 +61,9 @@ import {
   startGateway,
   resolveOpenclawCmd,
 } from '../services/openclaw-manager.js';
+import { createLogger } from '../services/logger.js';
 
+const logger = createLogger('im');
 const router = Router();
 
 // GET /api/im/connectors
@@ -409,7 +411,9 @@ router.post('/inbound/feishu', async (req: Request, res: Response) => {
       const expected = feishuSignature(token, timestamp, nonce, encrypt, JSON.stringify(body));
       if (safeEqual(expected, signature)) {
         verified = true;
-        void handleImInbound(connector.id, connector.user_id, 'feishu', body);
+        void handleImInbound(connector.id, connector.user_id, 'feishu', body).catch((error) => {
+          logger.error('[im] 飞书入站处理异常:', error);
+        });
         break;
       }
     }
@@ -422,7 +426,9 @@ router.post('/inbound/feishu', async (req: Request, res: Response) => {
     const first = db.prepare(
       "SELECT id, user_id FROM im_connector WHERE provider = 'feishu' AND enabled = 1 ORDER BY created_at ASC LIMIT 1",
     ).get() as any;
-    void handleImInbound(first?.id, first?.user_id, 'feishu', body);
+    void handleImInbound(first?.id, first?.user_id, 'feishu', body).catch((error) => {
+      logger.error('[im] 飞书入站处理异常:', error);
+    });
   }
   res.json({ code: 0, msg: 'success' });
 });

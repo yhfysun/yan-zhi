@@ -81,6 +81,12 @@ import {
 } from './im-commands.js';
 import { bindImSession } from './im-session.js';
 import { consumeImPairingCode } from './im-pairing.js';
+import {
+  appendImAttachmentsToText,
+  downloadFeishuImAttachments,
+  type ImAttachmentDescriptor,
+  type StoredImAttachment,
+} from './im-attachments.js';
 
 // 各平台出站实现已拆到 ./im/providers/，这里保留原导出名供现有调用方与测试使用
 export { sendWechatPersonal } from './im/providers/wechat-personal.js';
@@ -694,11 +700,14 @@ export function listImEvents(
 
 interface ParsedFeishuInbound {
   messageId: string;
+  platformMessageId: string;
+  messageType: string;
   text: string;
   openId: string;
   chatId: string;
   chatType: string;
   mentioned: boolean;
+  attachments: ImAttachmentDescriptor[];
 }
 
 /** 解析飞书 v2 事件体，提取消息 ID / 文本 / 发送者 open_id / 会话 chat_id */
@@ -707,6 +716,7 @@ export function parseFeishuInbound(body: any): ParsedFeishuInbound {
   const sender = ev?.sender?.sender_id || {};
   const message = ev?.message || {};
   const content = message?.content;
+  let parsedContent: any = null;
 
   let text = '';
   if (content !== undefined && content !== null) {
@@ -714,6 +724,7 @@ export function parseFeishuInbound(body: any): ParsedFeishuInbound {
       try {
         const parsed = JSON.parse(content);
         if (parsed && typeof parsed === 'object') {
+          parsedContent = parsed;
           if (typeof parsed.text === 'string') text = parsed.text;
           else if (Array.isArray(parsed.content)) text = parsed.content.map((c: any) => c?.text || '').join('\n');
           else if (typeof parsed.title === 'string') text = parsed.title;
@@ -724,18 +735,44 @@ export function parseFeishuInbound(body: any): ParsedFeishuInbound {
         text = content;
       }
     } else if (typeof content === 'object') {
+      parsedContent = content;
       if (typeof content.text === 'string') text = content.text;
     }
   }
 
+  const messageType = String(message?.message_type || '').trim().toLowerCase();
+  const attachments: ImAttachmentDescriptor[] = [];
+  if (messageType === 'image' && typeof parsedContent?.image_key === 'string' && parsedContent.image_key) {
+    attachments.push({
+      kind: 'image',
+      key: parsedContent.image_key,
+      name: String(parsedContent.file_name || ''),
+      mimeType: String(parsedContent.mime_type || 'image/*'),
+    });
+  } else if (
+    (messageType === 'file' || messageType === 'media' || messageType === 'audio')
+    && typeof parsedContent?.file_key === 'string'
+    && parsedContent.file_key
+  ) {
+    attachments.push({
+      kind: 'file',
+      key: parsedContent.file_key,
+      name: String(parsedContent.file_name || parsedContent.name || ''),
+      mimeType: String(parsedContent.mime_type || ''),
+    });
+  }
+
   return {
     messageId: String(body?.header?.event_id || message?.message_id || body?.event_id || ''),
+    platformMessageId: String(message?.message_id || ''),
+    messageType,
     text: text.trim(),
     openId: String(sender?.open_id || body?.sender?.sender_id?.open_id || ''),
     chatId: String(message?.chat_id || ''),
     chatType: String(message?.chat_type || 'p2p'),
     mentioned: (Array.isArray(message?.mentions) && message.mentions.length > 0)
       || /@\S+/.test(text),
+    attachments,
   };
 }
 
@@ -854,6 +891,7 @@ interface ImClosedLoopPayload {
   replyTo: string;
   receiveIdType?: string;
   rawJson: string;
+  attachments?: StoredImAttachment[];
 }
 
 export type ImInboundAction = 'create' | 'queue' | 'steer';
@@ -1296,7 +1334,7 @@ function startImTask(
       p.fromUser,
       p.toUser,
       p.text,
-      null,
+      p.attachments?.length ? JSON.stringify(p.attachments) : null,
       p.rawJson,
       now(),
     );
@@ -1735,29 +1773,80 @@ function runImClosedLoop(p: ImClosedLoopPayload): { handled: boolean; reason?: s
  * 处理飞书入站消息，驱动「收消息 → 跑任务 → 回结果」闭环。
  * 返回 handled 标记；重复事件 / 空文本 / 无默认模型时跳过。
  */
-export function handleImInbound(
+export async function handleImInbound(
   connectorId: string | undefined,
   userId: string,
   provider: string,
   body: unknown,
-): { handled: boolean; reason?: string } {
+): Promise<{ handled: boolean; reason?: string }> {
   if (provider !== 'feishu') return { handled: false, reason: 'unsupported_provider' };
 
   const parsed = parseFeishuInbound(body);
-  if (!parsed.messageId || !parsed.text || !parsed.openId) {
+  if (!parsed.messageId || (!parsed.text && !parsed.attachments.length) || !parsed.openId) {
     return { handled: false, reason: 'empty_or_non_text' };
+  }
+  if (connectorId && db.prepare(
+    'SELECT id FROM im_inbound_event WHERE connector_id = ? AND provider = ? AND external_id = ?',
+  ).get(connectorId, 'feishu', parsed.messageId)) {
+    return { handled: false, reason: 'duplicate' };
   }
 
   // 回发目标：单聊回 open_id，群聊回 chat_id
   const replyTo = parsed.chatType === 'group' && parsed.chatId ? parsed.chatId : parsed.openId;
   const receiveIdType = parsed.chatType === 'group' && parsed.chatId ? 'chat_id' : 'open_id';
+  let attachments: StoredImAttachment[] = [];
+  if (parsed.attachments.length) {
+    if (!connectorId || !parsed.platformMessageId) {
+      return { handled: false, reason: 'connector_or_message_missing' };
+    }
+    const connector = db.prepare(
+      'SELECT enabled FROM im_connector WHERE id = ? AND user_id = ?',
+    ).get(connectorId, userId) as { enabled?: number } | undefined;
+    if (!connector?.enabled) return { handled: false, reason: 'connector_disabled' };
+    const accessPolicy = ensureImAccessPolicy(userId, connectorId);
+    const access = evaluateImAccess(accessPolicy, {
+      senderId: parsed.openId,
+      chatId: parsed.chatId,
+      isGroup: parsed.chatType === 'group',
+      mentioned: parsed.mentioned,
+    });
+    if (!access.allowed) {
+      recordImAccessDenied({
+        userId,
+        connectorId,
+        senderId: parsed.openId,
+        chatId: parsed.chatId,
+        reason: access.reason,
+      });
+      return { handled: false, reason: 'access_denied' };
+    }
+    try {
+      attachments = await downloadFeishuImAttachments({
+        userId,
+        connectorId,
+        platformMessageId: parsed.platformMessageId,
+        attachments: parsed.attachments,
+      });
+    } catch (error) {
+      logger.error('[im] 飞书附件下载失败:', error);
+      enqueueImOutboxText({
+        userId,
+        connectorId,
+        recipient: replyTo,
+        receiveIdType,
+        text: '附件下载失败，请稍后重试或重新发送。',
+      });
+      return { handled: true, reason: 'attachment_download_failed' };
+    }
+  }
+  const text = appendImAttachmentsToText(parsed.text, attachments);
 
   return runImClosedLoop({
     connectorId,
     userId,
     provider: 'feishu',
     externalId: parsed.messageId,
-    text: parsed.text,
+    text,
     senderId: parsed.openId,
     fromUser: parsed.openId,
     toUser: parsed.chatId,
@@ -1766,6 +1855,7 @@ export function handleImInbound(
     replyTo,
     receiveIdType,
     rawJson: JSON.stringify(body || {}),
+    attachments,
   });
 }
 

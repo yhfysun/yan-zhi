@@ -340,43 +340,43 @@ describe('IM 审批生命周期清理', () => {
     expect(findImApproval(userId, connectorId, 'conv_p0', 'ou_owner', 'ou_owner')).toBeNull();
   });
 
-  it('过期回复、重复回复和误身份回复都不会继续任务审批', () => {
+  it('过期回复、重复回复和误身份回复都不会继续任务审批', async () => {
     bindApprovalIdentity();
     const expired = createApproval(Date.now() - 1);
-    expect(handleImInbound(
+    await expect(handleImInbound(
       connectorId,
       userId,
       'feishu',
       feishuReply('event-expired', 'ou_owner', '同意'),
-    )).toMatchObject({ handled: true });
+    )).resolves.toMatchObject({ handled: true });
     expect(listImApprovals(userId, { connectorId, limit: 10 }).find((item) => item.id === expired.id)?.status)
       .toBe('expired');
 
     db.prepare('DELETE FROM im_approval WHERE user_id = ?').run(userId);
     const pending = createApproval(Date.now() + 60_000);
-    expect(handleImInbound(
+    await expect(handleImInbound(
       connectorId,
       userId,
       'feishu',
       feishuReply('event-wrong', 'ou_other', '同意'),
-    )).toMatchObject({ handled: true });
+    )).resolves.toMatchObject({ handled: true });
     expect(listImApprovals(userId, { connectorId, limit: 10 }).find((item) => item.id === pending.id)?.status)
       .toBe('pending');
 
-    expect(handleImInbound(
+    await expect(handleImInbound(
       connectorId,
       userId,
       'feishu',
       feishuReply('event-once', 'ou_owner', '同意'),
-    )).toMatchObject({ handled: true });
+    )).resolves.toMatchObject({ handled: true });
     expect(listImApprovals(userId, { connectorId, limit: 10 }).find((item) => item.id === pending.id)?.status)
       .toBe('approved');
-    expect(handleImInbound(
+    await expect(handleImInbound(
       connectorId,
       userId,
       'feishu',
       feishuReply('event-twice', 'ou_owner', '同意'),
-    )).toMatchObject({ handled: true });
+    )).resolves.toMatchObject({ handled: true });
     expect(listImApprovals(userId, { connectorId, limit: 10 }).find((item) => item.id === pending.id)?.status)
       .toBe('approved');
   });
