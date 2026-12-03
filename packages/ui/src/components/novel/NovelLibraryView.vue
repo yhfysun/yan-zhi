@@ -35,11 +35,13 @@ const emit = defineEmits<{
   (event: 'import'): void;
   (event: 'open', projectId: string): void;
   (event: 'open-public', publicationId: string): void;
+  (event: 'delete', projectId: string): void;
   (event: 'use-example', exampleId: string): void;
 }>();
 
 const query = ref('');
 const publicQuery = ref('');
+const deleteTarget = ref<StoryProject | null>(null);
 const createOpen = ref(false);
 const form = reactive({
   title: '',
@@ -221,7 +223,17 @@ function updatedLabel(timestamp: number): string {
               <small>{{ wordCount(project).toLocaleString() }} 字</small>
             </span>
           </span>
-          <ChevronRight :size="16" class="novel-project-arrow" />
+          <span class="novel-project-actions">
+            <button
+              type="button"
+              class="novel-icon-button"
+              aria-label="删除作品"
+              @click.stop="deleteTarget = project"
+            >
+              ×
+            </button>
+            <ChevronRight :size="16" class="novel-project-arrow" />
+          </span>
         </button>
 
         <button type="button" class="novel-project-card novel-project-card-new" @click="openCreate">
@@ -316,6 +328,28 @@ function updatedLabel(timestamp: number): string {
             <button type="button" class="novel-button novel-button-primary" :disabled="!form.title.trim()" @click="submitCreate">
               创建并开始写作
             </button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
+
+    <Teleport to="body">
+      <div v-if="deleteTarget" class="novel-dialog-mask" @click.self="deleteTarget = null">
+        <section class="novel-dialog" role="alertdialog" aria-modal="true" aria-labelledby="novel-delete-title">
+          <header class="novel-dialog-head">
+            <h2 id="novel-delete-title">删除小说项目</h2>
+            <button type="button" class="novel-icon-button" aria-label="关闭" @click="deleteTarget = null">×</button>
+          </header>
+          <div class="novel-dialog-body">
+            <p>「{{ deleteTarget.title }}」的全部章节、记忆和发布快照都会被删除，无法恢复。</p>
+          </div>
+          <footer class="novel-dialog-foot">
+            <button type="button" class="novel-button" @click="deleteTarget = null">取消</button>
+            <button
+              type="button"
+              class="novel-button novel-button-primary"
+              @click="emit('delete', deleteTarget.id); deleteTarget = null"
+            >确认删除</button>
           </footer>
         </section>
       </div>

@@ -2176,6 +2176,323 @@ body.novel-writing-active .platform-mobile .novel-root {
   }
 }
 
+.novel-project-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.novel-chapter-actions {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.novel-chapter-actions button,
+.novel-project-actions .novel-icon-button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font-size: var(--font-size-md);
+}
+
+.novel-chapter-actions button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.novel-publication-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* AI 生成流水线 */
+.novel-generate-stages {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.novel-generate-stages li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: center;
+  min-height: 56px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.novel-generate-stages li.is-running {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.novel-generate-stages li.is-done {
+  color: var(--color-success);
+}
+
+.novel-generate-stages li.is-failed {
+  color: var(--color-danger);
+}
+
+.novel-generate-icon {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.novel-generate-stages span:last-child {
+  display: grid;
+  gap: 2px;
+}
+
+.novel-generate-stages small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+/* 故事记忆 / 审稿 / 版本历史 Sheet */
+.novel-sheet-mask {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-overlay) + 40);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: var(--el-mask-color);
+}
+
+.novel-work-sheet {
+  display: flex;
+  width: min(760px, 100%);
+  max-height: min(84dvh, 760px);
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--overlay-shadow);
+}
+
+.novel-sheet-body {
+  display: grid;
+  gap: var(--space-3);
+  overflow: auto;
+  padding: var(--space-4) var(--space-5);
+}
+
+.novel-review-source {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.novel-review-issues {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.novel-review-issue {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+}
+
+.novel-review-issue.is-resolved {
+  opacity: 0.55;
+}
+
+.novel-review-issue p {
+  margin: 4px 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.novel-history-grid {
+  display: grid;
+  min-height: 320px;
+  grid-template-columns: 220px minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.novel-history-list {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  max-height: 420px;
+  overflow: auto;
+}
+
+.novel-history-list button {
+  display: grid;
+  gap: 2px;
+  min-height: 48px;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: inherit;
+  text-align: left;
+}
+
+.novel-history-list button.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.novel-history-diff {
+  display: grid;
+  align-content: start;
+  gap: var(--space-3);
+}
+
+.novel-history-diff dl {
+  display: grid;
+  gap: var(--space-1);
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-bg);
+  font-size: var(--font-size-sm);
+}
+
+.novel-history-diff dl > div {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+.novel-history-diff dl > div.is-added {
+  color: var(--color-success);
+}
+
+.novel-history-diff dl > div.is-removed {
+  color: var(--color-danger);
+}
+
+.novel-history-diff dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 760px) {
+  .novel-work-sheet {
+    width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top));
+    margin-bottom: calc(-1 * env(safe-area-inset-bottom));
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+
+  .novel-history-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .novel-history-list {
+    max-height: 160px;
+  }
+}
+
+/* 章节冲突合并 */
+.novel-conflict-dialog {
+  width: min(680px, 100%);
+  max-height: min(760px, calc(100dvh - var(--space-6)));
+  overflow: auto;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-3);
+}
+
+.novel-conflict-body {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.novel-conflict-body > p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-reading);
+}
+
+.novel-conflict-diff {
+  display: grid;
+  max-height: 320px;
+  gap: var(--space-2);
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-bg);
+}
+
+.novel-conflict-diff > div {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-sm);
+}
+
+.novel-conflict-diff > div.is-added {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.novel-conflict-diff > div.is-removed {
+  background: var(--color-danger-soft);
+  color: var(--color-danger);
+}
+
+.novel-conflict-diff dt {
+  font-weight: 600;
+}
+
+.novel-conflict-diff dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+@media (max-width: 640px) {
+  .novel-conflict-dialog {
+    width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top));
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+
+  .novel-conflict-diff > div {
+    grid-template-columns: 1fr;
+  }
+
+  .novel-conflict-foot {
+    flex-wrap: wrap;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .novel-root *,
   .novel-root *::before,

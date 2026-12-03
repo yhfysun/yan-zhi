@@ -18,8 +18,16 @@ import {
   countStoryTextLength,
   type StoryChapter,
   type StoryChapterMeta,
+  type StoryChapterVersion,
+  type StoryLibraryBookSnapshot,
   type StoryProject,
+  type StoryReview,
 } from '@yan-zhi/shared';
+import NovelGenerateSheet from './NovelGenerateSheet.vue';
+import NovelHistorySheet from './NovelHistorySheet.vue';
+import NovelMemorySheet from './NovelMemorySheet.vue';
+import NovelPublicationSheet from './NovelPublicationSheet.vue';
+import NovelReviewSheet from './NovelReviewSheet.vue';
 
 const props = defineProps<{
   project: StoryProject;
@@ -29,21 +37,40 @@ const props = defineProps<{
   saving: boolean;
   saveMessage: string;
   error: string;
+  versions: StoryChapterVersion[];
+  review: StoryReview | null;
+  publications: StoryLibraryBookSnapshot[];
 }>();
 
 const emit = defineEmits<{
   (event: 'back'): void;
+  (event: 'save-project', patch: Partial<StoryProject>): void;
+  (event: 'save-review', review: StoryReview): void;
+  (event: 'restore-version', version: number): void;
+  (event: 'move-chapter', payload: { chapterId: string; direction: 'up' | 'down' }): void;
+  (event: 'delete-chapter', chapterId: string): void;
+  (event: 'unpublish', publicationId: string): void;
+  (event: 'retry-publication', publicationId: string): void;
+  (event: 'generated', result: {
+    project: StoryProject;
+    chapter: StoryChapter;
+    review: StoryReview;
+  }): void;
   (event: 'save'): void;
   (event: 'publish'): void;
   (event: 'select-chapter', chapterId: string): void;
   (event: 'add-chapter'): void;
-  (event: 'generate'): void;
   (event: 'update:title', value: string): void;
   (event: 'update:content', value: string): void;
 }>();
 
 const directoryOpen = ref(false);
 const assistantOpen = ref(false);
+const memoryOpen = ref(false);
+const reviewOpen = ref(false);
+const historyOpen = ref(false);
+const generateOpen = ref(false);
+const publicationOpen = ref(false);
 const wordCount = computed(() => countStoryTextLength(props.content));
 const totalWords = computed(() => props.project.chapters.reduce((total, chapter) => total + chapter.wordCount, 0));
 const selectedChapter = computed<StoryChapterMeta>(() => (
@@ -137,18 +164,40 @@ onBeforeUnmount(() => {
           </div>
         </header>
         <div class="novel-chapter-list">
-          <button
-            v-for="chapter in project.chapters"
+          <div
+            v-for="(chapter, index) in project.chapters"
             :key="chapter.id"
-            type="button"
             class="novel-chapter-item"
             :class="{ 'is-active': chapter.id === selectedChapter.id }"
+            role="button"
+            tabindex="0"
             @click="selectChapter(chapter.id)"
+            @keydown.enter="selectChapter(chapter.id)"
           >
             <span>{{ String(chapter.no).padStart(2, '0') }}</span>
             <strong>{{ chapter.title }}</strong>
             <small>{{ chapter.wordCount.toLocaleString() }} 字</small>
-          </button>
+            <span class="novel-chapter-actions">
+              <button
+                type="button"
+                aria-label="上移章节"
+                :disabled="index === 0"
+                @click.stop="emit('move-chapter', { chapterId: chapter.id, direction: 'up' })"
+              >↑</button>
+              <button
+                type="button"
+                aria-label="下移章节"
+                :disabled="index === project.chapters.length - 1"
+                @click.stop="emit('move-chapter', { chapterId: chapter.id, direction: 'down' })"
+              >↓</button>
+              <button
+                type="button"
+                aria-label="删除章节"
+                :disabled="project.chapters.length <= 1"
+                @click.stop="emit('delete-chapter', chapter.id)"
+              >×</button>
+            </span>
+          </div>
         </div>
       </aside>
 
@@ -216,7 +265,18 @@ onBeforeUnmount(() => {
             <div><dt>本章字数</dt><dd>{{ wordCount.toLocaleString() }} 字</dd></div>
             <div><dt>来源引用</dt><dd>{{ selectedChapter.libraryChapterRef ? '已保留' : '无' }}</dd></div>
           </dl>
-          <p>连续性与伏笔检查将在 AI 协作流水线接入后显示具体问题和定位。</p>
+          <p>{{ props.review?.summary || '尚未留下审稿记录。可手动添加问题，AI 审稿结果也会写在这里。' }}</p>
+          <button type="button" class="novel-button" @click="reviewOpen = true">查看审稿</button>
+        </section>
+
+        <section class="novel-assistant-card">
+          <h3>故事记忆</h3>
+          <dl>
+            <div><dt>事实</dt><dd>{{ project.memory?.facts.length || 0 }} 条</dd></div>
+            <div><dt>伏笔</dt><dd>{{ project.memory?.hooks.length || 0 }} 条</dd></div>
+            <div><dt>人物</dt><dd>{{ project.bible.characters.length }} 位</dd></div>
+          </dl>
+          <button type="button" class="novel-button" @click="memoryOpen = true">编辑故事圣经</button>
         </section>
 
         <section class="novel-assistant-card">
@@ -229,6 +289,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <p v-else>正文改动按项目修订保存，发布后生成不可变版本。</p>
+          <button type="button" class="novel-button" @click="historyOpen = true">版本历史</button>
         </section>
 
         <section class="novel-assistant-card">
@@ -241,6 +302,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <p v-else>完稿后可发布为不可变修订，并选择私有、仅链接或公开可见。</p>
+          <button type="button" class="novel-button" @click="publicationOpen = true">发布管理</button>
         </section>
 
         <section class="novel-assistant-card">
@@ -271,10 +333,44 @@ onBeforeUnmount(() => {
         <Save :size="18" />
         <span>保存</span>
       </button>
-      <button type="button" class="is-primary" @click="emit('generate')">
+      <button type="button" class="is-primary" @click="generateOpen = true">
         <Sparkles :size="18" />
         <span>生成</span>
       </button>
     </nav>
+
+    <NovelGenerateSheet
+      :open="generateOpen"
+      :project-id="project.id"
+      :chapter-id="chapter.id"
+      @close="generateOpen = false"
+      @done="(result) => { generateOpen = false; emit('generated', result); }"
+    />
+    <NovelMemorySheet
+      :open="memoryOpen"
+      :project="project"
+      @close="memoryOpen = false"
+      @save="(patch) => { memoryOpen = false; emit('save-project', patch); }"
+    />
+    <NovelPublicationSheet
+      :open="publicationOpen"
+      :publications="props.publications"
+      @close="publicationOpen = false"
+      @unpublish="(id) => emit('unpublish', id)"
+      @retry="(id) => emit('retry-publication', id)"
+    />
+    <NovelReviewSheet
+      :open="reviewOpen"
+      :review="props.review"
+      @close="reviewOpen = false"
+      @save="(review) => { reviewOpen = false; emit('save-review', review); }"
+    />
+    <NovelHistorySheet
+      :open="historyOpen"
+      :versions="props.versions"
+      :current-content="content"
+      @close="historyOpen = false"
+      @restore="(version) => { historyOpen = false; emit('restore-version', version); }"
+    />
   </section>
 </template>

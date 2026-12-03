@@ -53,10 +53,66 @@ export interface StoryControls {
   currentFocus: string;
 }
 
+export interface StoryCharacter {
+  id: string;
+  name: string;
+  role: string;
+  traits: string[];
+}
+
 export interface StoryBible {
   premise: string;
   themes: string[];
   rules: string[];
+  characters: StoryCharacter[];
+  locations: string[];
+}
+
+export interface StoryFact {
+  id: string;
+  subject: string;
+  predicate: string;
+  object: string;
+  sourceChapter: number;
+  status: 'observed' | 'confirmed' | 'rejected';
+}
+
+export interface StoryHook {
+  id: string;
+  description: string;
+  status: 'open' | 'progressing' | 'deferred' | 'resolved';
+  startChapter: number;
+  expectedPayoff: string;
+}
+
+export interface StoryMemory {
+  facts: StoryFact[];
+  hooks: StoryHook[];
+}
+
+export interface StoryReviewIssue {
+  id: string;
+  kind: 'continuity' | 'wordcount' | 'style' | 'other';
+  excerpt: string;
+  note: string;
+  resolved: boolean;
+}
+
+export interface StoryChapterVersion {
+  version: number;
+  title: string;
+  content: string;
+  wordCount: number;
+  updatedAt: number;
+}
+
+export interface StoryReview {
+  chapterId: string;
+  source: 'ai' | 'manual';
+  score: number;
+  summary: string;
+  issues: StoryReviewIssue[];
+  updatedAt: number;
 }
 
 export interface StoryOutlineNode {
@@ -155,6 +211,8 @@ export interface StoryProject {
   selectedChapterId: string;
   sources: StoryLibrarySourceLink[];
   publication?: StoryLibraryPublication;
+  memory?: StoryMemory;
+  reviews?: StoryReview[];
   createdAt: number;
   updatedAt: number;
 }
@@ -224,7 +282,7 @@ export interface StoryChapterSaveResult {
 
 type StoryProjectNormalizationInput = Partial<Omit<
   StoryProject,
-  'brief' | 'controls' | 'bible' | 'outline' | 'chapters' | 'sources' | 'publication'
+  'brief' | 'controls' | 'bible' | 'outline' | 'chapters' | 'sources' | 'publication' | 'memory' | 'reviews'
 >> & {
   brief?: Partial<StoryBrief>;
   controls?: Partial<StoryControls>;
@@ -233,6 +291,8 @@ type StoryProjectNormalizationInput = Partial<Omit<
   chapters?: Array<Partial<StoryChapterMeta>>;
   sources?: Array<Partial<StoryLibrarySourceLink>>;
   publication?: Partial<StoryLibraryPublication>;
+  memory?: Partial<StoryMemory>;
+  reviews?: Array<Partial<StoryReview>>;
 };
 
 const KIND_VALUES = new Set<StoryProjectKind>([
@@ -381,6 +441,73 @@ function normalizeSource(input: Partial<StoryLibrarySourceLink>, now: number): S
   };
 }
 
+function normalizeMemory(input: Partial<StoryMemory> | null | undefined): StoryMemory | undefined {
+  if (!input) return undefined;
+  const facts = Array.isArray(input.facts)
+    ? input.facts.flatMap((fact) => {
+      const subject = text(fact?.subject, '', 160);
+      const object = text(fact?.object, '', 500);
+      if (!subject || !object) return [];
+      return [{
+        id: text(fact?.id, makeId('fact'), 120),
+        subject,
+        predicate: text(fact?.predicate, '关联', 160),
+        object,
+        sourceChapter: integer(fact?.sourceChapter, 1, 1),
+        status: (['observed', 'confirmed', 'rejected'] as const).includes(fact?.status as StoryFact['status'])
+          ? fact!.status as StoryFact['status']
+          : 'observed',
+      }];
+    }).slice(0, 2_000)
+    : [];
+  const hooks = Array.isArray(input.hooks)
+    ? input.hooks.flatMap((hook) => {
+      const description = text(hook?.description, '', 2_000);
+      if (!description) return [];
+      return [{
+        id: text(hook?.id, makeId('hook'), 120),
+        description,
+        status: (['open', 'progressing', 'deferred', 'resolved'] as const).includes(hook?.status as StoryHook['status'])
+          ? hook!.status as StoryHook['status']
+          : 'open',
+        startChapter: integer(hook?.startChapter, 1, 1),
+        expectedPayoff: text(hook?.expectedPayoff, '', 2_000),
+      }];
+    }).slice(0, 2_000)
+    : [];
+  return { facts, hooks };
+}
+
+function normalizeReviews(input: Array<Partial<StoryReview>> | null | undefined): StoryReview[] | undefined {
+  if (!input) return undefined;
+  return input.flatMap((review) => {
+    const chapterId = text(review?.chapterId, '', 120);
+    if (!chapterId) return [];
+    return [{
+      chapterId,
+      source: review?.source === 'ai' ? 'ai' as const : 'manual' as const,
+      score: integer(review?.score, 0, 0, 100),
+      summary: text(review?.summary, '', 4_000),
+      issues: Array.isArray(review?.issues)
+        ? review!.issues.flatMap((issue) => {
+          const note = text(issue?.note, '', 2_000);
+          if (!note) return [];
+          return [{
+            id: text(issue?.id, makeId('issue'), 120),
+            kind: (['continuity', 'wordcount', 'style', 'other'] as const).includes(issue?.kind as StoryReviewIssue['kind'])
+              ? issue!.kind as StoryReviewIssue['kind']
+              : 'other',
+            excerpt: text(issue?.excerpt, '', 2_000),
+            note,
+            resolved: issue?.resolved === true,
+          }];
+        }).slice(0, 200)
+        : [],
+      updatedAt: timestamp(review?.updatedAt, Date.now()),
+    }];
+  }).slice(0, 10_000);
+}
+
 export function normalizeStoryProject(input: StoryProjectNormalizationInput | null | undefined): StoryProject | null {
   if (!input || typeof input !== 'object') return null;
   const title = text(input.title, '', 240);
@@ -444,6 +571,8 @@ export function normalizeStoryProject(input: StoryProjectNormalizationInput | nu
     } satisfies StoryLibraryPublication
     : undefined;
 
+  const normalizedMemory = normalizeMemory(input.memory);
+  const normalizedReviews = normalizeReviews(input.reviews);
   const selectedChapterId = chapters.some((chapter) => chapter.id === input.selectedChapterId)
     ? String(input.selectedChapterId)
     : chapters[0].id;
@@ -477,6 +606,19 @@ export function normalizeStoryProject(input: StoryProjectNormalizationInput | nu
       premise: text(bible.premise, brief.logline || '', 20_000),
       themes: stringList(bible.themes, 50, 200),
       rules: stringList(bible.rules, 100, 1_000),
+      characters: Array.isArray(bible.characters)
+        ? bible.characters.flatMap((character) => {
+          const name = text(character?.name, '', 160);
+          if (!name) return [];
+          return [{
+            id: text(character?.id, makeId('character'), 120),
+            name,
+            role: text(character?.role, '人物', 160),
+            traits: stringList(character?.traits, 40, 200),
+          }];
+        }).slice(0, 500)
+        : [],
+      locations: stringList(bible.locations, 200, 240),
     },
     outline: Array.isArray(input.outline)
       ? input.outline
@@ -493,6 +635,8 @@ export function normalizeStoryProject(input: StoryProjectNormalizationInput | nu
     selectedChapterId,
     sources,
     ...(publication ? { publication } : {}),
+    ...(normalizedMemory ? { memory: normalizedMemory } : {}),
+    ...(normalizedReviews ? { reviews: normalizedReviews } : {}),
     createdAt: timestamp(input.createdAt, now),
     updatedAt: timestamp(input.updatedAt, now),
   };
@@ -535,6 +679,8 @@ export function createBlankStoryProject(input: NewStoryProjectInput): StoryProje
       premise: input.logline || '',
       themes: [],
       rules: [],
+      characters: [],
+      locations: [],
     },
     outline: [],
     chapters: [chapter],
@@ -547,3 +693,4 @@ export function createBlankStoryProject(input: NewStoryProjectInput): StoryProje
 
 export * from './examples.js';
 export * from './library-license.js';
+export * from './chapter-diff.js';

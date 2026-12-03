@@ -22,15 +22,27 @@ import {
   deleteStoryChapter,
   deleteStoryProject,
   getStoryChapter,
+  getStoryChapterVersion,
   getStoryProject,
   getPublishedStoryBook,
+  listStoryChapterVersions,
   listStoryProjects,
   listStoryLibraryBooks,
   listPublicStoryLibraryBooks,
+  listStoryPublications,
+  moveStoryChapter,
   publishStoryProject,
   registerOwnedStoryLibrarySource,
+  restoreStoryChapterVersion,
+  retryStoryPublication,
+  unpublishStoryPublication,
   saveStoryChapter,
+  saveStoryProject,
 } from '../../services/story-store.js';
+import {
+  getStoryPipelineJob,
+  startStoryPipelineJob,
+} from '../../services/story-pipeline-jobs.js';
 
 function userIdOf(req: Request): string {
   return req.user?.userId || 'guest';
@@ -38,7 +50,11 @@ function userIdOf(req: Request): string {
 
 function sendStoreError(res: Response, error: unknown): Response {
   if (error instanceof StoryProjectConflictError) {
-    return res.status(409).json({ error: error.message, code: error.code });
+    return res.status(409).json({
+      error: error.message,
+      code: error.code,
+      ...(error.serverState ? { serverState: error.serverState } : {}),
+    });
   }
   if (error instanceof StoryProjectNotFoundError) {
     return res.status(404).json({ error: error.message, code: error.code });
@@ -194,6 +210,25 @@ export function createNovelStudioRouter(): Router {
     }
   });
 
+  router.put('/projects/:projectId', (req, res) => {
+    try {
+      const expectedRevision = Number(req.body?.expectedRevision);
+      if (!Number.isInteger(expectedRevision)) {
+        return res.status(400).json({ error: 'expectedRevision 必须是整数' });
+      }
+      const body = req.body as Record<string, unknown>;
+      const input: Record<string, unknown> = {};
+      for (const key of ['title', 'brief', 'bible', 'controls', 'memory', 'reviews']) {
+        if (body[key] !== undefined) input[key] = body[key];
+      }
+      return res.json({
+        project: saveStoryProject(userIdOf(req), { ...input, id: req.params.projectId }, expectedRevision),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
   router.delete('/projects/:projectId', (req, res) => {
     try {
       deleteStoryProject(userIdOf(req), req.params.projectId);
@@ -230,6 +265,54 @@ export function createNovelStudioRouter(): Router {
       };
       return res.status(201).json({
         snapshot: publishStoryProject(userIdOf(req), req.params.projectId, input),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/projects/:projectId/publications', (req, res) => {
+    try {
+      return res.json({ publications: listStoryPublications(userIdOf(req), req.params.projectId) });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:projectId/publications/:publicationId/unpublish', (req, res) => {
+    try {
+      return res.json({
+        snapshot: unpublishStoryPublication(userIdOf(req), req.params.projectId, req.params.publicationId),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:projectId/publications/:publicationId/retry', (req, res) => {
+    try {
+      return res.status(201).json({
+        snapshot: retryStoryPublication(userIdOf(req), req.params.projectId, req.params.publicationId),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:projectId/chapters/:chapterId/move', (req, res) => {
+    try {
+      const expectedRevision = Number(req.body?.expectedRevision);
+      if (!Number.isInteger(expectedRevision)) {
+        return res.status(400).json({ error: 'expectedRevision 必须是整数' });
+      }
+      return res.json({
+        project: moveStoryChapter(
+          userIdOf(req),
+          req.params.projectId,
+          req.params.chapterId,
+          req.body?.direction === 'down' ? 'down' : 'up',
+          expectedRevision,
+        ),
       });
     } catch (error) {
       return sendStoreError(res, error);
@@ -278,6 +361,72 @@ export function createNovelStudioRouter(): Router {
           status: req.body?.status,
           expectedRevision,
         },
+      ));
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:projectId/chapters/:chapterId/generate', (req, res) => {
+    try {
+      const job = startStoryPipelineJob(
+        userIdOf(req),
+        req.params.projectId,
+        req.params.chapterId,
+      );
+      return res.status(202).json({ job });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/generation-jobs/:jobId', (req, res) => {
+    const job = getStoryPipelineJob(userIdOf(req), req.params.jobId);
+    if (!job) return res.status(404).json({ error: '生成任务不存在', code: 'STORY_JOB_NOT_FOUND' });
+    return res.json({ job });
+  });
+
+  router.get('/projects/:projectId/chapters/:chapterId/versions', (req, res) => {
+    try {
+      return res.json({
+        versions: listStoryChapterVersions(
+          userIdOf(req),
+          req.params.projectId,
+          req.params.chapterId,
+        ),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/projects/:projectId/chapters/:chapterId/versions/:version', (req, res) => {
+    try {
+      return res.json({
+        version: getStoryChapterVersion(
+          userIdOf(req),
+          req.params.projectId,
+          req.params.chapterId,
+          Number(req.params.version),
+        ),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:projectId/chapters/:chapterId/restore', (req, res) => {
+    try {
+      const expectedRevision = Number(req.body?.expectedRevision);
+      if (!Number.isInteger(expectedRevision)) {
+        return res.status(400).json({ error: 'expectedRevision 必须是整数' });
+      }
+      return res.json(restoreStoryChapterVersion(
+        userIdOf(req),
+        req.params.projectId,
+        req.params.chapterId,
+        Number(req.body?.version),
+        expectedRevision,
       ));
     } catch (error) {
       return sendStoreError(res, error);

@@ -32,6 +32,7 @@ const form = reactive({
   note: '',
   confirmed: false,
   allowDerivativeAdaptation: false,
+  coverAssetId: '',
 });
 const titleInput = ref<HTMLInputElement | null>(null);
 
@@ -56,6 +57,7 @@ function resetForm(): void {
   form.note = publication?.rightsDeclaration.note || '';
   form.confirmed = false;
   form.allowDerivativeAdaptation = publication?.allowDerivativeAdaptation || false;
+  form.coverAssetId = publication?.coverAssetId || '';
 }
 
 function close(): void {
@@ -77,6 +79,7 @@ function submit(): void {
       ...(form.note.trim() ? { note: form.note.trim() } : {}),
     },
     allowDerivativeAdaptation: form.allowDerivativeAdaptation,
+    ...(form.coverAssetId.trim() ? { coverAssetId: form.coverAssetId.trim() } : {}),
   });
 }
 
@@ -132,6 +135,10 @@ watch(() => props.open, async (open) => {
               <input v-model="form.tags" maxlength="240" placeholder="悬疑 都市 成长">
             </label>
           </div>
+          <label class="novel-field">
+            <span>封面资源 ID（选填，来自应用素材库）</span>
+            <input v-model="form.coverAssetId" maxlength="160" placeholder="cover-asset-id">
+          </label>
 
           <fieldset class="novel-publish-fieldset">
             <legend>可见范围</legend>

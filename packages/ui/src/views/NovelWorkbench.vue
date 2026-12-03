@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
 import { STORY_EXAMPLE_DEFINITIONS } from '@yan-zhi/shared';
 import type {
   CreateStoryProjectFromLibraryInput,
@@ -8,21 +7,31 @@ import type {
   NewStoryProjectInput,
   PublishStoryProjectInput,
   StoryChapter,
+  StoryChapterVersion,
   StoryLibraryBookSnapshot,
   StoryLibraryBookSummary,
   StoryProject,
+  StoryReview,
 } from '@yan-zhi/shared';
 import { api } from '../api/client';
-import { setLead } from '../stores/mode';
 import LearningBookReader from '../components/learning/v2/LearningBookReader.vue';
 import '../components/learning/v2/learning-book-reader.css';
+import NovelConflictDialog from '../components/novel/NovelConflictDialog.vue';
 import NovelLibraryView from '../components/novel/NovelLibraryView.vue';
 import NovelLibraryPicker from '../components/novel/NovelLibraryPicker.vue';
 import NovelProjectView from '../components/novel/NovelProjectView.vue';
 import NovelPublishDialog from '../components/novel/NovelPublishDialog.vue';
+import {
+  clearNovelDraftConflict,
+  markNovelDraftConflict,
+  readNovelDraft,
+  removeNovelDraft,
+  saveNovelDraft,
+  type NovelDraftServerState,
+  type NovelLocalDraft,
+} from '../components/novel/novel-draft-queue';
 import '../components/novel/novel.css';
 
-const router = useRouter();
 const projects = ref<StoryProject[]>([]);
 const publicBooks = ref<StoryLibraryBookSummary[]>([]);
 const loadingPublic = ref(true);
@@ -44,6 +53,12 @@ const libraryImportError = ref('');
 const publishOpen = ref(false);
 const publishing = ref(false);
 const publishError = ref('');
+const chapterVersions = ref<StoryChapterVersion[]>([]);
+const chapterReview = ref<StoryReview | null>(null);
+const publications = ref<StoryLibraryBookSnapshot[]>([]);
+const conflictDraft = ref<NovelLocalDraft | null>(null);
+const conflictBaseContent = ref('');
+const online = ref(typeof navigator === 'undefined' ? true : navigator.onLine);
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
 async function loadProjects(): Promise<void> {
@@ -84,9 +99,21 @@ function openPublicBook(publicationId: string): void {
   };
 }
 
-function generateWithAi(): void {
-  setLead('novel', 'ai');
-  void router.push('/chat');
+async function onGenerated(result: {
+  project: StoryProject;
+  chapter: StoryChapter;
+  review: StoryReview;
+}): Promise<void> {
+  activeProject.value = result.project;
+  activeChapter.value = result.chapter;
+  chapterTitle.value = result.chapter.title;
+  chapterContent.value = result.chapter.content;
+  chapterReview.value = result.review;
+  dirty.value = false;
+  projects.value = projects.value.map((item) => (
+    item.id === result.project.id ? result.project : item
+  ));
+  await loadChapterAux(result.project.id, result.chapter.id);
 }
 
 async function openProject(projectId: string): Promise<void> {
@@ -99,6 +126,22 @@ async function openProject(projectId: string): Promise<void> {
   }
   activeProject.value = project;
   await loadChapter(project.selectedChapterId || project.chapters[0]?.id || '');
+}
+
+async function loadChapterAux(projectId: string, chapterId: string): Promise<void> {
+  const base = `/plugin/novel-studio/projects/${encodeURIComponent(projectId)}/chapters/${encodeURIComponent(chapterId)}`;
+  const [versions, review, history] = await Promise.all([
+    api.get<{ versions: StoryChapterVersion[] }>(`${base}/versions`),
+    api.get<{ project: StoryProject }>(`/plugin/novel-studio/projects/${encodeURIComponent(projectId)}`),
+    api.get<{ publications: StoryLibraryBookSnapshot[] }>(
+      `/plugin/novel-studio/projects/${encodeURIComponent(projectId)}/publications`,
+    ),
+  ]);
+  chapterVersions.value = 'error' in versions ? [] : versions.data.versions || [];
+  publications.value = 'error' in history ? [] : history.data.publications || [];
+  chapterReview.value = 'error' in review
+    ? null
+    : review.data.project.reviews?.find((item) => item.chapterId === chapterId) || null;
 }
 
 async function loadChapter(chapterId: string): Promise<void> {
@@ -117,15 +160,25 @@ async function loadChapter(chapterId: string): Promise<void> {
   activeChapter.value = result.data.chapter;
   chapterTitle.value = result.data.chapter.title;
   chapterContent.value = result.data.chapter.content;
-  dirty.value = false;
-  saveMessage.value = '已保存';
+  conflictBaseContent.value = result.data.chapter.content;
   activeProject.value = {
     ...project,
     selectedChapterId: result.data.chapter.id,
   };
+  const draft = readNovelDraft(project.id, result.data.chapter.id);
+  if (draft?.baseRevision === project.revision) {
+    chapterTitle.value = draft.title;
+    chapterContent.value = draft.content;
+    dirty.value = true;
+    saveMessage.value = '已恢复本地草稿';
+  } else {
+    dirty.value = false;
+    saveMessage.value = '已保存';
+  }
   loadingChapter.value = false;
+  void loadChapterAux(project.id, result.data.chapter.id);
   await nextTick();
-  dirty.value = false;
+  if (draft?.baseRevision === project.revision) dirty.value = true;
 }
 
 async function selectChapter(chapterId: string): Promise<void> {
@@ -138,7 +191,14 @@ async function selectChapter(chapterId: string): Promise<void> {
 function scheduleSave(): void {
   if (loadingChapter.value || !activeProject.value || !activeChapter.value) return;
   dirty.value = true;
-  saveMessage.value = '未保存';
+  saveMessage.value = online.value ? '待保存' : '离线草稿';
+  saveNovelDraft({
+    projectId: activeProject.value.id,
+    chapterId: activeChapter.value.id,
+    title: chapterTitle.value,
+    content: chapterContent.value,
+    baseRevision: activeProject.value.revision,
+  });
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
@@ -154,6 +214,17 @@ async function saveCurrent(): Promise<void> {
     clearTimeout(saveTimer);
     saveTimer = null;
   }
+  saveNovelDraft({
+    projectId: project.id,
+    chapterId: chapter.id,
+    title: chapterTitle.value,
+    content: chapterContent.value,
+    baseRevision: project.revision,
+  });
+  if (!online.value) {
+    saveMessage.value = '离线草稿已保留';
+    return;
+  }
   saving.value = true;
   saveMessage.value = '保存中';
   error.value = '';
@@ -167,17 +238,197 @@ async function saveCurrent(): Promise<void> {
   );
   saving.value = false;
   if ('error' in result) {
-    error.value = result.status === 409 ? '版本冲突：项目已在其他位置更新，请重新打开作品。' : result.error;
-    saveMessage.value = '保存失败';
+    const serverState = (result as unknown as { serverState?: NovelDraftServerState }).serverState;
+    if (result.status === 409 && serverState) {
+      markNovelDraftConflict(project.id, chapter.id, serverState);
+      conflictDraft.value = readNovelDraft(project.id, chapter.id);
+      error.value = '版本冲突：已保留本地草稿，请选择合并方式。';
+      saveMessage.value = '等待合并';
+    } else {
+      error.value = result.error;
+      saveMessage.value = '离线草稿已保留';
+    }
     return;
   }
   activeProject.value = result.data.project;
   activeChapter.value = result.data.chapter;
   chapterTitle.value = result.data.chapter.title;
   chapterContent.value = result.data.chapter.content;
+  conflictBaseContent.value = result.data.chapter.content;
+  removeNovelDraft(project.id, chapter.id);
   projects.value = projects.value.map((item) => item.id === result.data.project.id ? result.data.project : item);
   dirty.value = false;
   saveMessage.value = '已保存';
+}
+
+async function saveProjectPatch(patch: Partial<StoryProject>): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  const result = await api.put<{ project: StoryProject }>(
+    `/plugin/novel-studio/projects/${encodeURIComponent(project.id)}`,
+    { ...patch, expectedRevision: project.revision },
+  );
+  if ('error' in result) {
+    error.value = result.error;
+    return;
+  }
+  activeProject.value = result.data.project;
+  projects.value = projects.value.map((item) => (
+    item.id === result.data.project.id ? result.data.project : item
+  ));
+  chapterReview.value = result.data.project.reviews?.find(
+    (item) => item.chapterId === activeChapter.value?.id,
+  ) || chapterReview.value;
+  error.value = '';
+}
+
+function saveReview(review: StoryReview): void {
+  const project = activeProject.value;
+  if (!project) return;
+  const reviews = [...(project.reviews || []).filter((item) => item.chapterId !== review.chapterId), review];
+  chapterReview.value = review;
+  void saveProjectPatch({ reviews });
+}
+
+async function restoreVersion(version: number): Promise<void> {
+  const project = activeProject.value;
+  const chapter = activeChapter.value;
+  if (!project || !chapter) return;
+  const result = await api.post<{ project: StoryProject; chapter: StoryChapter }>(
+    `/plugin/novel-studio/projects/${encodeURIComponent(project.id)}/chapters/${encodeURIComponent(chapter.id)}/restore`,
+    { version, expectedRevision: project.revision },
+  );
+  if ('error' in result) {
+    error.value = result.error;
+    return;
+  }
+  activeProject.value = result.data.project;
+  activeChapter.value = result.data.chapter;
+  chapterContent.value = result.data.chapter.content;
+  chapterTitle.value = result.data.chapter.title;
+  dirty.value = false;
+  await loadChapterAux(project.id, chapter.id);
+}
+
+async function unpublishPublication(publicationId: string): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  const result = await api.post<{ snapshot: StoryLibraryBookSnapshot }>(
+    `/plugin/novel-studio/projects/${encodeURIComponent(project.id)}/publications/${encodeURIComponent(publicationId)}/unpublish`,
+    {},
+  );
+  if ('error' in result) {
+    error.value = result.error;
+    return;
+  }
+  await Promise.all([loadProjects(), loadPublicBooks(), loadChapterAux(project.id, project.chapters[0].id)]);
+  if (project.publication?.id === publicationId && activeProject.value) {
+    activeProject.value = { ...activeProject.value, publication: result.data.snapshot.publication };
+  }
+}
+
+async function retryPublication(publicationId: string): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  const result = await api.post<{ snapshot: StoryLibraryBookSnapshot }>(
+    `/plugin/novel-studio/projects/${encodeURIComponent(project.id)}/publications/${encodeURIComponent(publicationId)}/retry`,
+    {},
+  );
+  if ('error' in result) {
+    error.value = result.error;
+    return;
+  }
+  await Promise.all([loadProjects(), loadPublicBooks()]);
+  const refreshed = await api.get<{ project: StoryProject }>(
+    `/plugin/novel-studio/projects/${encodeURIComponent(project.id)}`,
+  );
+  if (!('error' in refreshed)) activeProject.value = refreshed.data.project;
+  await loadChapterAux(project.id, project.chapters[0].id);
+}
+
+async function moveChapter(payload: { chapterId: string; direction: 'up' | 'down' }): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  if (dirty.value) await saveCurrent();
+  const target = activeProject.value;
+  if (!target || error.value) return;
+  const result = await api.post<{ project: StoryProject }>(
+    `/plugin/novel-studio/projects/${encodeURIComponent(target.id)}/chapters/${encodeURIComponent(payload.chapterId)}/move`,
+    { ...payload, expectedRevision: target.revision },
+  );
+  if ('error' in result) {
+    error.value = result.error;
+    return;
+  }
+  activeProject.value = result.data.project;
+  projects.value = projects.value.map((item) => (
+    item.id === result.data.project.id ? result.data.project : item
+  ));
+}
+
+async function deleteProject(projectId: string): Promise<void> {
+  const result = await api.delete(`/plugin/novel-studio/projects/${encodeURIComponent(projectId)}`);
+  if ('error' in result) {
+    error.value = result.error;
+    return;
+  }
+  projects.value = projects.value.filter((item) => item.id !== projectId);
+  await Promise.all([loadProjects(), loadPublicBooks()]);
+}
+
+async function deleteChapter(chapterId: string): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  if (!window.confirm('删除这一章？该操作不可撤销。')) return;
+  const result = await api.delete<{ project: StoryProject }>(
+    `/plugin/novel-studio/projects/${encodeURIComponent(project.id)}/chapters/${encodeURIComponent(chapterId)}?expectedRevision=${project.revision}`,
+  );
+  if ('error' in result) {
+    error.value = result.error;
+    return;
+  }
+  activeProject.value = result.data.project;
+  projects.value = projects.value.map((item) => (
+    item.id === result.data.project.id ? result.data.project : item
+  ));
+  await loadChapter(result.data.project.selectedChapterId || result.data.project.chapters[0].id);
+}
+
+async function resolveConflict(
+  choice: 'local' | 'server' | 'merge',
+  content: string,
+): Promise<void> {
+  const draft = conflictDraft.value;
+  const project = activeProject.value;
+  const chapter = activeChapter.value;
+  if (!draft || !project || !chapter || !draft.conflict) return;
+  const serverState = draft.conflict;
+  if (choice === 'server') {
+    chapterContent.value = serverState.content;
+    chapterTitle.value = serverState.title;
+    activeProject.value = { ...project, revision: serverState.revision };
+    activeChapter.value = { ...chapter, content: serverState.content, title: serverState.title };
+    removeNovelDraft(project.id, chapter.id);
+    conflictDraft.value = null;
+    conflictBaseContent.value = serverState.content;
+    dirty.value = false;
+    error.value = '';
+    saveMessage.value = '已使用服务端正文';
+    return;
+  }
+  chapterContent.value = content;
+  dirty.value = true;
+  activeProject.value = { ...project, revision: serverState.revision };
+  clearNovelDraftConflict(project.id, chapter.id);
+  conflictDraft.value = null;
+  error.value = '';
+  await saveCurrent();
+}
+
+function flushDrafts(): void {
+  online.value = typeof navigator === 'undefined' ? true : navigator.onLine;
+  if (!online.value || conflictDraft.value || !dirty.value) return;
+  void saveCurrent();
 }
 
 async function createProject(input: NewStoryProjectInput): Promise<void> {
@@ -294,9 +545,13 @@ watch(chapterContent, () => scheduleSave());
 
 onMounted(() => {
   void Promise.all([loadProjects(), loadPublicBooks()]);
+  window.addEventListener('online', flushDrafts);
+  window.addEventListener('offline', flushDrafts);
 });
 onBeforeUnmount(() => {
   if (saveTimer) clearTimeout(saveTimer);
+  window.removeEventListener('online', flushDrafts);
+  window.removeEventListener('offline', flushDrafts);
   if (dirty.value) void saveCurrent();
 });
 </script>
@@ -315,6 +570,7 @@ onBeforeUnmount(() => {
       @import="libraryPickerOpen = true; libraryImportError = ''"
       @open="openProject"
       @open-public="openPublicBook"
+      @delete="deleteProject"
       @use-example="createFromExample"
     />
     <NovelProjectView
@@ -326,18 +582,36 @@ onBeforeUnmount(() => {
       :saving="saving"
       :save-message="saveMessage"
       :error="error"
+      :versions="chapterVersions"
+      :review="chapterReview"
+      :publications="publications"
       @back="backToLibrary"
       @publish="publishOpen = true; publishError = ''"
       @save="saveCurrent"
       @select-chapter="selectChapter"
       @add-chapter="addChapter"
-      @generate="generateWithAi"
+      @generated="onGenerated"
+      @save-project="saveProjectPatch"
+      @save-review="saveReview"
+      @restore-version="restoreVersion"
+      @move-chapter="moveChapter"
+      @delete-chapter="deleteChapter"
+      @unpublish="unpublishPublication"
+      @retry-publication="retryPublication"
     />
     <div v-else class="novel-loading-page" aria-busy="true">
       <span></span>
       <p>正在载入章节…</p>
     </div>
 
+    <NovelConflictDialog
+      :open="!!conflictDraft"
+      :local-content="chapterContent"
+      :base-content="conflictBaseContent"
+      :server-state="conflictDraft?.conflict || null"
+      @close="conflictDraft = null"
+      @resolve="resolveConflict"
+    />
     <NovelLibraryPicker
       :open="libraryPickerOpen"
       :importing="importingFromLibrary"

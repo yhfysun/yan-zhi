@@ -21,6 +21,18 @@ describe('NovelWorkbench', () => {
     expect(WORKBENCH).toContain('LearningBookReader');
     expect(WORKBENCH).toContain('expectedRevision: project.revision');
     expect(WORKBENCH).toContain('版本冲突');
+    expect(WORKBENCH).toContain('saveNovelDraft');
+    expect(WORKBENCH).toContain('serverState');
+    expect(WORKBENCH).toContain('NovelConflictDialog');
+    expect(WORKBENCH).toContain('/versions');
+    expect(WORKBENCH).toContain('saveProjectPatch');
+    expect(PROJECT).toContain('NovelMemorySheet');
+    expect(PROJECT).toContain('NovelReviewSheet');
+    expect(PROJECT).toContain('NovelHistorySheet');
+    expect(PROJECT).toContain('NovelPublicationSheet');
+    expect(PROJECT).toContain('move-chapter');
+    expect(LIBRARY).toContain("emit('delete'");
+    expect(PUBLISH).toContain('coverAssetId');
     expect(LIBRARY).toContain("emit('import')");
     expect(LIBRARY).toContain('默认案例');
     expect(PICKER).toContain('BUILTIN_BOOK_LOADERS');
@@ -31,7 +43,9 @@ describe('NovelWorkbench', () => {
 
   it('uses the app design token layer and has a mobile writing dock', () => {
     expect(PROJECT).toContain('novel-mobile-dock');
-    expect(PROJECT).toContain("emit('generate')");
+    expect(PROJECT).toContain('NovelGenerateSheet');
+    expect(PROJECT).toContain("emit('generated'");
+    expect(WORKBENCH).toContain('@generated');
     expect(LIBRARY).toContain("emit('open-public'");
     expect(CSS).toContain('novel-public-card');
     expect(CSS).toContain('var(--color-primary)');

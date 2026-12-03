@@ -13,6 +13,7 @@ import {
   type NewStoryProjectInput,
   type PublishStoryProjectInput,
   type SaveStoryChapterInput,
+  type StoryChapterVersion,
   type StoryChapter,
   type StoryChapterMeta,
   type StoryChapterSaveResult,
@@ -37,10 +38,20 @@ export class StoryChapterNotFoundError extends Error {
   readonly code = 'STORY_CHAPTER_NOT_FOUND';
 }
 
+export interface StoryChapterServerState {
+  revision: number;
+  title: string;
+  content: string;
+}
+
 export class StoryProjectConflictError extends Error {
   readonly code = 'STORY_PROJECT_CONFLICT';
 
-  constructor(expected: number, actual: number) {
+  constructor(
+    expected: number,
+    actual: number,
+    readonly serverState?: StoryChapterServerState,
+  ) {
     super(`STORY_PROJECT_CONFLICT: 期望 revision ${expected}，当前 revision ${actual}`);
   }
 }
@@ -114,6 +125,25 @@ function allStoryUserIds(): string[] {
     .map((entry) => entry.name);
 }
 
+export type { StoryChapterVersion } from '@yan-zhi/shared';
+
+function chapterVersionDir(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+): string {
+  return path.join(projectDir(userId, projectId), 'history', safeSegment(chapterId, 'chapterId'));
+}
+
+function chapterVersionFile(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+  version: number,
+): string {
+  return path.join(chapterVersionDir(userId, projectId, chapterId), `${Math.floor(version)}.json`);
+}
+
 function atomicWrite(file: string, content: string): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -163,6 +193,16 @@ function readPublicationFile(file: string): StoryLibraryBookSnapshot | null {
         wordCount: Number(chapter.wordCount) || normalized.chapters[index]?.wordCount || 0,
       })),
     };
+  } catch {
+    return null;
+  }
+}
+
+function readJsonFile<T>(file: string): T | null {
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > PUBLICATION_FILE_MAX_BYTES) return null;
+    return JSON.parse(fs.readFileSync(file, 'utf8')) as T;
   } catch {
     return null;
   }
@@ -551,7 +591,22 @@ export function saveStoryChapter(
   input: SaveStoryChapterInput,
 ): StoryChapterSaveResult {
   const project = getProjectOrThrow(userId, projectId);
-  assertRevision(project, input.expectedRevision);
+  if (project.revision !== input.expectedRevision) {
+    const meta = project.chapters.find((item) => item.id === chapterId);
+    let content = '';
+    if (meta) {
+      try {
+        content = fs.readFileSync(chapterFile(userId, projectId, chapterId), 'utf8');
+      } catch {
+        content = '';
+      }
+    }
+    throw new StoryProjectConflictError(input.expectedRevision, project.revision, {
+      revision: project.revision,
+      title: meta?.title || '',
+      content,
+    });
+  }
   const current = chapterMeta(project, chapterId);
   const content = String(input.content ?? '');
   if (Buffer.byteLength(content, 'utf8') > CHAPTER_FILE_MAX_BYTES) {
@@ -585,11 +640,74 @@ export function saveStoryChapter(
   });
   if (!nextProject) throw new Error('小说项目结构非法');
 
+  const versionFile = chapterVersionFile(userId, projectId, chapterId, nextProject.revision);
+  if (!fs.existsSync(versionFile)) {
+    atomicWrite(versionFile, `${JSON.stringify({
+      version: nextProject.revision,
+      title: chapter.title,
+      content: chapter.content,
+      wordCount: chapter.wordCount,
+      updatedAt: chapter.updatedAt,
+    } satisfies StoryChapterVersion, null, 2)}\n`);
+  }
   atomicWrite(chapterFile(userId, projectId, chapterId), content);
   return {
     project: writeProject(userId, nextProject),
     chapter,
   };
+}
+
+export function listStoryChapterVersions(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+): StoryChapterVersion[] {
+  const dir = chapterVersionDir(userId, projectId, chapterId);
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((name) => /^\d+\.json$/u.test(name))
+    .flatMap((name) => {
+      try {
+        const raw = JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')) as Partial<StoryChapterVersion>;
+        if (typeof raw.version !== 'number') return [];
+        return [{
+          version: raw.version,
+          title: String(raw.title || ''),
+          content: String(raw.content || ''),
+          wordCount: Number(raw.wordCount) || 0,
+          updatedAt: nowFallback(raw.updatedAt),
+        } satisfies StoryChapterVersion];
+      } catch {
+        return [];
+      }
+    })
+    .sort((left, right) => left.version - right.version);
+}
+
+export function getStoryChapterVersion(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+  version: number,
+): StoryChapterVersion {
+  const raw = readJsonFile<StoryChapterVersion>(chapterVersionFile(userId, projectId, chapterId, version));
+  if (!raw || raw.version !== version) throw new StoryChapterNotFoundError(`章节版本不存在: ${version}`);
+  return raw;
+}
+
+export function restoreStoryChapterVersion(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+  version: number,
+  expectedRevision: number,
+): StoryChapterSaveResult {
+  const snapshot = getStoryChapterVersion(userId, projectId, chapterId, version);
+  return saveStoryChapter(userId, projectId, chapterId, {
+    title: snapshot.title,
+    content: snapshot.content,
+    expectedRevision,
+  });
 }
 
 export function publishStoryProject(
@@ -773,6 +891,96 @@ export function getPublishedStoryBook(
     }
   }
   throw new StoryProjectNotFoundError(`图书馆发布记录不存在: ${publicationId}`);
+}
+
+export function listStoryPublications(
+  userId: string | null | undefined,
+  projectId: string,
+): StoryLibraryBookSnapshot[] {
+  const dir = path.join(projectDir(userId, projectId), 'publications');
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir)
+    .filter((name) => name.endsWith('.json'))
+    .flatMap((name) => {
+      const snapshot = readPublicationFile(path.join(dir, name));
+      return snapshot ? [snapshot] : [];
+    })
+    .sort((left, right) => right.publication.revision - left.publication.revision);
+}
+
+export function unpublishStoryPublication(
+  userId: string | null | undefined,
+  projectId: string,
+  publicationId: string,
+): StoryLibraryBookSnapshot {
+  const file = publicationFile(userId, projectId, publicationId);
+  const snapshot = readPublicationFile(file);
+  if (!snapshot) throw new StoryProjectNotFoundError(`图书馆发布记录不存在: ${publicationId}`);
+  const updated: StoryLibraryBookSnapshot = {
+    ...snapshot,
+    publication: {
+      ...snapshot.publication,
+      status: 'unpublished',
+      updatedAt: Date.now(),
+    },
+  };
+  atomicWrite(file, `${JSON.stringify(updated, null, 2)}\n`);
+  const project = getProjectOrThrow(userId, projectId);
+  if (project.publication?.id === publicationId) {
+    writeProject(userId, {
+      ...project,
+      publication: updated.publication,
+      revision: project.revision + 1,
+      updatedAt: Date.now(),
+    });
+  }
+  return updated;
+}
+
+export function retryStoryPublication(
+  userId: string | null | undefined,
+  projectId: string,
+  publicationId: string,
+): StoryLibraryBookSnapshot {
+  const snapshot = readPublicationFile(publicationFile(userId, projectId, publicationId));
+  if (!snapshot) throw new StoryProjectNotFoundError(`图书馆发布记录不存在: ${publicationId}`);
+  const project = getProjectOrThrow(userId, projectId);
+  return publishStoryProject(userId, projectId, {
+    expectedRevision: project.revision,
+    title: snapshot.publication.title,
+    synopsis: snapshot.publication.synopsis,
+    tags: snapshot.publication.tags,
+    visibility: snapshot.publication.visibility,
+    rightsDeclaration: snapshot.publication.rightsDeclaration,
+    allowDerivativeAdaptation: snapshot.publication.allowDerivativeAdaptation,
+    ...(snapshot.publication.coverAssetId ? { coverAssetId: snapshot.publication.coverAssetId } : {}),
+  });
+}
+
+export function moveStoryChapter(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+  direction: 'up' | 'down',
+  expectedRevision: number,
+): StoryProject {
+  const project = getProjectOrThrow(userId, projectId);
+  assertRevision(project, expectedRevision);
+  chapterMeta(project, chapterId);
+  const index = project.chapters.findIndex((chapter) => chapter.id === chapterId);
+  const target = direction === 'up' ? index - 1 : index + 1;
+  if (target < 0 || target >= project.chapters.length) throw new Error('章节已在边界');
+  const chapters = [...project.chapters];
+  [chapters[index], chapters[target]] = [chapters[target], chapters[index]];
+  const normalized = chapters.map((chapter, position) => ({ ...chapter, no: position + 1 }));
+  const next = normalizeStoryProject({
+    ...project,
+    revision: project.revision + 1,
+    updatedAt: Date.now(),
+    chapters: normalized,
+  });
+  if (!next) throw new Error('小说项目结构非法');
+  return writeProject(userId, next);
 }
 
 export function addStoryChapter(
