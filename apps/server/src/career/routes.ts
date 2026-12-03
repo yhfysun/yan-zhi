@@ -6,9 +6,11 @@ import {
   getCareerJob,
   getCareerProfile,
   listCareerJobs,
+  listCareerClaims,
   listCareerResumeVersions,
   listCareerStories,
   saveCareerProfile,
+  saveCareerClaim,
   saveCareerResumeVersion,
   saveCareerStory,
   updateCareerJob,
@@ -92,6 +94,14 @@ export function createCareerRouter(auth: CareerAuthMiddleware = authMiddleware):
         typeof req.query.jobId === 'string' && req.query.jobId ? req.query.jobId : undefined,
       ),
     }));
+  });
+
+  router.get('/claims', (req, res) => {
+    handle(res, () => res.json({ data: listCareerClaims(userIdOf(req)) }));
+  });
+
+  router.post('/claims', (req, res) => {
+    handle(res, () => res.status(201).json({ data: saveCareerClaim(userIdOf(req), req.body || {}) }));
   });
 
   router.post('/resumes', (req, res) => {

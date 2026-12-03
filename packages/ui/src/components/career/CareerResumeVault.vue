@@ -6,7 +6,13 @@
           <h2>主简历与证据账本</h2>
           <p>所有定制版本都必须回到主简历和可核验证据。</p>
         </div>
-        <span class="career-good-chip">{{ verifiedCount }} / {{ totalEvidence }} 已核验</span>
+        <div class="career-panel-actions">
+          <span class="career-good-chip">{{ verifiedCount }} / {{ totalEvidence }} 已核验</span>
+          <button class="career-button small" type="button" @click="$emit('add-claim')">
+            <Plus :size="14" />
+            新增证据
+          </button>
+        </div>
       </header>
       <div class="career-panel-body">
         <div class="career-master-resume">
@@ -27,11 +33,24 @@
             <span role="columnheader">核验</span>
             <span role="columnheader">最近使用</span>
           </div>
-          <div v-for="item in evidenceRows" :key="item.title" class="row" role="row">
+          <button
+            v-for="item in evidenceRows"
+            :key="item.id"
+            type="button"
+            class="row"
+            role="row"
+            :aria-label="`编辑证据 ${item.title}`"
+            @click="$emit('edit-claim', item.claim)"
+          >
             <span><strong>{{ item.title }}</strong><small>{{ item.period }}</small></span>
             <span>{{ item.detail }}</span>
             <span><em :class="item.state">{{ item.state === 'complete' ? '证据完整' : '待补 1 项' }}</em></span>
             <span>{{ item.used }}</span>
+          </button>
+          <div v-if="!evidenceRows.length" class="career-empty compact">
+            <FilePenLine :size="22" />
+            <strong>还没有履历证据</strong>
+            <span>先添加真实经历，再为岗位生成定制简历。</span>
           </div>
         </div>
       </div>
@@ -92,20 +111,38 @@ import {
   FileCheck2,
   FilePenLine,
   FileText,
+  Plus,
 } from 'lucide-vue-next';
-import type { CareerResumeVersion } from './career-types';
+import { computed } from 'vue';
+import type { CareerClaim, CareerResumeVersion } from '@yan-zhi/shared';
 
-defineProps<{ versions: readonly CareerResumeVersion[] }>();
-defineEmits<{ 'edit-master': []; 'open-version': [version: CareerResumeVersion] }>();
+const props = defineProps<{
+  versions: readonly CareerResumeVersion[];
+  claims: readonly CareerClaim[];
+}>();
+defineEmits<{
+  'edit-master': [];
+  'open-version': [version: CareerResumeVersion];
+  'add-claim': [];
+  'edit-claim': [claim: CareerClaim];
+}>();
 
-const evidenceRows = [
-  { title: '知行智能 · 高级后端工程师', period: '2022-06 至今', detail: '7 条 · Agent 平台、推理网关、稳定性', state: 'complete', used: 'AI 应用平台' },
-  { title: '远川科技 · 后端工程师', period: '2019-04 - 2022-05', detail: '6 条 · 高并发交易、缓存、故障演练', state: 'complete', used: '大模型基础设施' },
-  { title: '独立项目 · 文档智能体', period: '2025-02 - 2025-09', detail: '3 条 · 检索评测、工具调用、成本控制', state: 'pending', used: 'Agent 平台后端' },
-  { title: '团队协作与带教', period: '跨两段经历', detail: '2 条 · 4 人协作、代码评审、故障复盘', state: 'pending', used: '负责人岗位' },
-];
-const totalEvidence = 20;
-const verifiedCount = 18;
+const evidenceRows = computed(() => props.claims.map((claim) => ({
+  id: claim.id,
+  claim,
+  title: claim.title,
+  period: claim.source,
+  detail: claim.detail,
+  state: claim.strength === 'strong' ? 'complete' : 'pending',
+  used: claim.allowedIn.map((item) => ({
+    resume: '简历',
+    cover: '求职信',
+    email: '邮件',
+    interview: '面试',
+  })[item]).join(' · '),
+})));
+const totalEvidence = computed(() => props.claims.length);
+const verifiedCount = computed(() => props.claims.filter((claim) => claim.strength === 'strong').length);
 
 function formatDate(value: string | number): string {
   const date = new Date(value);

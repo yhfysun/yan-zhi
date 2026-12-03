@@ -98,11 +98,24 @@ describe('求职工作台 API', () => {
     });
     expect(story.status).toBe(201);
 
+    const claim = await api('/claims', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: '模型路由',
+        detail: '统一 4 家模型供应商接口，降低 18% 推理成本。',
+        source: '主简历 · 项目经历',
+        strength: 'strong',
+        allowedIn: ['resume', 'interview'],
+      }),
+    });
+    expect(claim.status).toBe(201);
+
     const bootstrap = await api('/bootstrap');
     expect(bootstrap.status).toBe(200);
     expect(bootstrap.body.data.jobs).toHaveLength(1);
     expect(bootstrap.body.data.resumeVersions).toHaveLength(1);
     expect(bootstrap.body.data.stories).toHaveLength(1);
+    expect(bootstrap.body.data.claims).toHaveLength(1);
   });
 
   it('keeps records isolated between users and validates oversized input', async () => {

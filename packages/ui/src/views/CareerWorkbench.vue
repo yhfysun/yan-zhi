@@ -170,8 +170,11 @@
     <CareerResumeVault
       v-else-if="activeTab === 'resume'"
       :versions="resumeVersions"
+      :claims="claims"
       @edit-master="toastMessage = '主简历来源与证据核对会在正式文件工作台打开。'"
       @open-version="previewResumeVersion"
+      @add-claim="openClaimDialog()"
+      @edit-claim="openClaimDialog"
     />
     <CareerStoryBank
       v-else-if="activeTab === 'stories'"
@@ -202,6 +205,12 @@
       :profile="careerProfile"
       @close="profileOpen = false"
       @save="saveProfile"
+    />
+    <CareerClaimDialog
+      :open="claimOpen"
+      :claim="editingClaim"
+      @close="claimOpen = false"
+      @save="saveClaim"
     />
     <ChatDialogs v-if="careerLead === 'ai'" />
 
@@ -235,6 +244,7 @@ import CareerJobDetail from '../components/career/CareerJobDetail.vue';
 import CareerResumeStudio from '../components/career/CareerResumeStudio.vue';
 import CareerImportDialog from '../components/career/CareerImportDialog.vue';
 import CareerProfileDialog from '../components/career/CareerProfileDialog.vue';
+import CareerClaimDialog from '../components/career/CareerClaimDialog.vue';
 import CareerResumeVault from '../components/career/CareerResumeVault.vue';
 import CareerStoryBank from '../components/career/CareerStoryBank.vue';
 import CareerAnalytics from '../components/career/CareerAnalytics.vue';
@@ -246,7 +256,7 @@ import {
   filterCareerJobs,
   type CareerFilter,
 } from '../components/career/career-model';
-import type { CareerBootstrap, CareerProfile } from '@yan-zhi/shared';
+import type { CareerBootstrap, CareerClaim, CareerProfile } from '@yan-zhi/shared';
 import type { CareerJob, CareerResumeDraft, CareerResumeVersion, CareerStory } from '../components/career/career-types';
 import { leadOf, setLead } from '../stores/mode';
 import '../components/career/career-workbench.css';
@@ -268,6 +278,7 @@ const query = ref('');
 const jobs = ref<CareerJob[]>(structuredClone(CAREER_JOBS));
 const stories = ref<CareerStory[]>(structuredClone(CAREER_STORIES));
 const resumeVersions = ref<CareerResumeVersion[]>(structuredClone(INITIAL_RESUME_VERSIONS));
+const claims = ref<CareerClaim[]>([]);
 const careerProfile = ref<CareerProfile | null>(null);
 const selectedJobId = ref(jobs.value[0]?.id || '');
 const showDetail = ref(false);
@@ -276,6 +287,8 @@ const studioJob = ref<CareerJob | null>(null);
 const studioInitialVersion = ref<CareerResumeVersion | null>(null);
 const importOpen = ref(false);
 const profileOpen = ref(false);
+const claimOpen = ref(false);
+const editingClaim = ref<CareerClaim | null>(null);
 const toastMessage = ref('');
 const careerAiInput = ref<{
   fillInput: (text: string) => void;
@@ -333,12 +346,14 @@ function loadLocalState(): void {
       resumeVersions?: CareerResumeVersion[];
       stories?: CareerStory[];
       profile?: CareerProfile | null;
+      claims?: CareerClaim[];
       selectedJobId?: string;
     };
     if (Array.isArray(saved.jobs) && saved.jobs.length) jobs.value = saved.jobs;
     if (Array.isArray(saved.resumeVersions)) resumeVersions.value = saved.resumeVersions;
     if (Array.isArray(saved.stories) && saved.stories.length) stories.value = saved.stories;
     if (saved.profile) careerProfile.value = saved.profile;
+    if (Array.isArray(saved.claims)) claims.value = saved.claims;
     if (saved.selectedJobId && jobs.value.some((job) => job.id === saved.selectedJobId)) {
       selectedJobId.value = saved.selectedJobId;
     }
@@ -363,6 +378,7 @@ function applyBootstrap(data: CareerBootstrap): void {
   jobs.value = Array.isArray(data.jobs) ? data.jobs : [];
   resumeVersions.value = Array.isArray(data.resumeVersions) ? data.resumeVersions : [];
   stories.value = Array.isArray(data.stories) ? data.stories : [];
+  claims.value = Array.isArray(data.claims) ? data.claims : [];
   if (!jobs.value.some((job) => job.id === selectedJobId.value)) {
     selectedJobId.value = jobs.value[0]?.id || '';
   }
@@ -417,6 +433,7 @@ function persist(): void {
       resumeVersions: resumeVersions.value,
       stories: stories.value,
       profile: careerProfile.value,
+      claims: claims.value,
       selectedJobId: selectedJobId.value,
     }));
   } catch {
@@ -436,7 +453,22 @@ function selectJob(id: string): void {
 }
 
 function openResumeStudio(job: CareerJob): void {
-  studioJob.value = job;
+  const claimEvidence = claims.value
+    .filter((claim) => claim.allowedIn.includes('resume'))
+    .map((claim) => ({
+    id: claim.id,
+    title: claim.title,
+    detail: claim.detail,
+    strength: claim.strength,
+    source: claim.source,
+    }));
+  studioJob.value = {
+    ...job,
+    evidence: [
+      ...claimEvidence,
+      ...job.evidence.filter((item) => !claimEvidence.some((claim) => claim.id === item.id)),
+    ],
+  };
   studioInitialVersion.value = null;
   resumeStudioOpen.value = true;
 }
@@ -529,6 +561,39 @@ function saveProfile(input: Partial<CareerProfile>): void {
     persist();
     notify('求职偏好已保存。');
   }).catch(() => notify('服务端暂不可用，偏好仅保存在当前会话。'));
+}
+
+function openClaimDialog(claim?: CareerClaim): void {
+  editingClaim.value = claim || null;
+  claimOpen.value = true;
+}
+
+function saveClaim(input: Partial<CareerClaim>): void {
+  const now = Date.now();
+  const next: CareerClaim = {
+    id: input.id || `claim-${now}`,
+    title: String(input.title || '').trim(),
+    detail: String(input.detail || '').trim(),
+    source: String(input.source || '').trim(),
+    strength: input.strength || 'strong',
+    allowedIn: input.allowedIn?.length ? input.allowedIn : ['resume', 'cover', 'email', 'interview'],
+    verifiedAt: input.verifiedAt || now,
+    createdAt: input.createdAt || now,
+    updatedAt: now,
+  };
+  const index = claims.value.findIndex((item) => item.id === next.id);
+  if (index >= 0) claims.value[index] = next;
+  else claims.value = [next, ...claims.value];
+  claimOpen.value = false;
+  editingClaim.value = null;
+  persist();
+  void api.post<CareerClaim>('/plugin/career-mode/claims', next).then((result) => {
+    if ('error' in result) return;
+    const serverIndex = claims.value.findIndex((item) => item.id === result.data.id);
+    if (serverIndex >= 0) claims.value[serverIndex] = result.data;
+    persist();
+    notify('履历证据已保存。');
+  }).catch(() => notify('服务端暂不可用，证据仅保存在本地。'));
 }
 
 async function addImportedJob(payload: { url: string; text: string; source: string }): Promise<void> {

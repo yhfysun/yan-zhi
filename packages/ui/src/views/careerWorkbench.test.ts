@@ -96,6 +96,17 @@ describe('CareerWorkbench 双端模式', () => {
     expect(JOB_DETAIL).toContain('重新评估');
   });
 
+  it('persists a reusable evidence ledger and feeds it into tailored resumes', () => {
+    const claimDialog = readFileSync(resolve(__dirname, '../components/career/CareerClaimDialog.vue'), 'utf8');
+    const vault = readFileSync(resolve(__dirname, '../components/career/CareerResumeVault.vue'), 'utf8');
+    expect(claimDialog).toContain('新增履历证据');
+    expect(claimDialog).toContain('允许用于');
+    expect(vault).toContain('claims');
+    expect(vault).toContain("$emit('add-claim')");
+    expect(WORKBENCH).toContain("api.post<CareerClaim>('/plugin/career-mode/claims'");
+    expect(WORKBENCH).toContain("claim.allowedIn.includes('resume')");
+  });
+
   it('never offers automatic submission or sending', () => {
     const all = [WORKBENCH, JOB_LIST, JOB_DETAIL].join('\n');
     expect(all).not.toMatch(/>\s*(一键投递|自动投递|自动发送)\s*</);

@@ -3,6 +3,7 @@ import { db } from '../db.js';
 import type {
   CareerBootstrap,
   CareerEvaluation,
+  CareerClaim,
   CareerJob,
   CareerListResponse,
   CareerProfile,
@@ -22,6 +23,12 @@ interface CareerResumeRow {
 
 interface CareerStoryRow {
   story_json: string;
+  created_at: number;
+  updated_at: number;
+}
+
+interface CareerClaimRow {
+  claim_json: string;
   created_at: number;
   updated_at: number;
 }
@@ -100,6 +107,15 @@ export function ensureCareerSchema(): void {
       PRIMARY KEY (user_id, id)
     );
     CREATE INDEX IF NOT EXISTS idx_career_story_user_updated ON career_story(user_id, updated_at DESC);
+    CREATE TABLE IF NOT EXISTS career_claim (
+      user_id TEXT NOT NULL,
+      id TEXT NOT NULL,
+      claim_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_career_claim_user_updated ON career_claim(user_id, updated_at DESC);
   `);
   schemaReady = true;
 }
@@ -411,10 +427,49 @@ export function listCareerStories(userId: string): CareerStory[] {
     .filter((item): item is CareerStory => Boolean(item));
 }
 
+export function saveCareerClaim(userId: string, input: Partial<CareerClaim>): CareerClaim {
+  ensureCareerSchema();
+  const now = Date.now();
+  const allowed = new Set(['resume', 'cover', 'email', 'interview']);
+  const claim: CareerClaim = {
+    id: text(input.id, 120) || `claim-${randomUUID()}`,
+    userId,
+    title: text(input.title, 180),
+    detail: text(input.detail, 6000),
+    source: text(input.source, 300),
+    strength: input.strength === 'partial' || input.strength === 'missing' ? input.strength : 'strong',
+    verifiedAt: Number(input.verifiedAt) || now,
+    allowedIn: Array.isArray(input.allowedIn)
+      ? input.allowedIn.filter((item): item is CareerClaim['allowedIn'][number] => allowed.has(String(item)))
+      : ['resume', 'cover', 'email', 'interview'],
+    createdAt: Number(input.createdAt) || now,
+    updatedAt: now,
+  };
+  if (!claim.title) throw new Error('证据标题不能为空');
+  if (!claim.detail) throw new Error('证据内容不能为空');
+  if (!claim.source) throw new Error('证据来源不能为空');
+  assertSize(claim, MAX_STORY_JSON, '履历证据');
+  db.prepare(`
+    INSERT INTO career_claim (user_id, id, claim_json, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?)
+    ON CONFLICT(user_id, id) DO UPDATE SET claim_json = excluded.claim_json, updated_at = excluded.updated_at
+  `).run(userId, claim.id, json(claim), claim.createdAt, claim.updatedAt);
+  return claim;
+}
+
+export function listCareerClaims(userId: string): CareerClaim[] {
+  ensureCareerSchema();
+  const rows = db.prepare('SELECT claim_json FROM career_claim WHERE user_id = ? ORDER BY updated_at DESC').all(userId);
+  return (rows as CareerClaimRow[])
+    .map((row) => parseJson<CareerClaim | null>(row.claim_json, null))
+    .filter((item): item is CareerClaim => Boolean(item));
+}
+
 export function getCareerBootstrap(userId: string): CareerBootstrap {
   return {
     profile: getCareerProfile(userId),
     jobs: listCareerJobs(userId, { page: 1, pageSize: 100 }).data,
+    claims: listCareerClaims(userId).slice(0, 200),
     resumeVersions: listCareerResumeVersions(userId).slice(0, 100),
     stories: listCareerStories(userId).slice(0, 100),
     loadedAt: Date.now(),

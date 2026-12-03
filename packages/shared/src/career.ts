@@ -47,6 +47,19 @@ export interface CareerEvidence {
   source: string;
 }
 
+export interface CareerClaim {
+  id: string;
+  userId?: string;
+  title: string;
+  detail: string;
+  source: string;
+  strength: CareerEvidenceStrength;
+  verifiedAt: number;
+  allowedIn: Array<'resume' | 'cover' | 'email' | 'interview'>;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
 export interface CareerEvaluation {
   overall: number;
   band: CareerBand;
@@ -125,6 +138,7 @@ export interface CareerStory {
 export interface CareerBootstrap {
   profile: CareerProfile;
   jobs: CareerJob[];
+  claims: CareerClaim[];
   resumeVersions: CareerResumeVersion[];
   stories: CareerStory[];
   loadedAt: number;

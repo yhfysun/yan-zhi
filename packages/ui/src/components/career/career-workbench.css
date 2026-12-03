@@ -1332,6 +1332,14 @@
   font-size: 11px;
 }
 
+.career-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
 .career-panel-body {
   padding: 16px;
 }
@@ -1404,6 +1412,16 @@
   padding: 9px 10px;
   border-bottom: 1px solid var(--career-line);
   font-size: 10px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.career-vault-table .row:hover {
+  background: var(--career-surface-soft);
 }
 
 .career-vault-table .head {
