@@ -14,22 +14,19 @@ const PLATFORM_DETAIL = readFileSync(resolve(__dirname, 'PlatformDetail.vue'), '
 const MENU_CSS = readFileSync(resolve(__dirname, '../styles/menu.css'), 'utf8');
 
 describe('移动设置 · 模型与智能管理入口', () => {
-  it('首层提供模型平台、智能体、Skill 技能入口', () => {
+  it('首层提供模型服务、智能体、Skill 技能子分页', () => {
     expect(SOURCE).toContain("key: 'intelligence'");
     expect(SOURCE).toContain("label: '模型与智能'");
-    expect(SOURCE).toContain("label: '模型平台'");
-    expect(SOURCE).toContain("label: '智能体'");
-    expect(SOURCE).toContain("label: 'Skill 技能'");
-    expect(SOURCE).toContain("path: '/models'");
-    expect(SOURCE).toContain("path: '/agents'");
-    expect(SOURCE).toContain("path: '/skills/local'");
+    expect(SOURCE).toContain("{ name: 'models', label: '模型服务' }");
+    expect(SOURCE).toContain("{ name: 'agents', label: '智能体' }");
+    expect(SOURCE).toContain("{ name: 'skills', label: '技能' }");
   });
 
-  it('入口点击使用路由跳转，不落入设置 tab 的空页', () => {
-    expect(SOURCE).toMatch(
-      /function\s+openMobileSettingLink\([^)]*\)\s*\{[\s\S]*?router\.push\(\{[\s\S]*?path:\s*link\.path/,
-    );
-    expect(SOURCE).toContain('v-if="!pageShell || !mobileGroup?.links?.length"');
+  it('入口在设置壳内切换子分页，不离开设置路由', () => {
+    expect(SOURCE).toContain('class="mobile-sub-tabs"');
+    expect(SOURCE).toContain('@click="tab = t.name"');
+    expect(SOURCE).not.toContain('openMobileSettingLink');
+    expect(SOURCE).not.toContain('mobileGroup?.links');
   });
 
   it('三个管理页面未被 Capacitor 重功能路由名单拦截', () => {
@@ -53,7 +50,9 @@ describe('移动设置 · 模型与智能管理入口', () => {
   });
 
   it('设置子页返回恢复“模型与智能”，并接入 Android 系统返回', () => {
-    expect(SOURCE).toMatch(/query:\s*\{\s*from:\s*'settings',\s*group:\s*'intelligence'\s*\}/);
+    expect(SOURCE).toContain('const mobileBackHandler = computed');
+    expect(SOURCE).toContain('function exitMobileGroup()');
+    expect(SOURCE).toContain('mobileGroup.value = null');
     expect(SOURCE).toContain("document.addEventListener('yz:mobile-back'");
     expect(APP).toMatch(/appRouter\.replace\(\{[\s\S]{0,160}query:\s*group\s*\?/);
     expect(MOBILE_MAIN).toContain('current.meta?.mobileSettingsChild');

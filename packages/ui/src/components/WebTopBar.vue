@@ -26,7 +26,7 @@
       <!-- 当前模式下拉 + 顶部工作方式切换 + 工具“更多”。 -->
       <nav v-if="!modeLocked" class="title-nav">
         <ModeSwitcher class="titlebar-mode-switcher" />
-        <WorkspaceModeSwitch v-if="route.name !== 'career'" class="titlebar-lead-switch" />
+        <WorkspaceModeSwitch class="titlebar-lead-switch" />
         <button
           class="title-nav-item"
           :class="{ active: isActive('/browser') }"
@@ -313,7 +313,6 @@ import { resolvePluginIcon } from '@yan-zhi/ui/plugin-icons';
 import HoverMenu from './HoverMenu.vue';
 import type { HoverMenuItem } from './HoverMenu.vue';
 import { titleBarOverlayOpen } from '../composables/useTitleBarOverlay';
-import { openSettingsDialog } from '../composables/useSettingsDialog';
 import CommandPalette from './common/CommandPalette.vue';
 import ModeSwitcher from './workbench/ModeSwitcher.vue';
 import WorkspaceModeSwitch from './workbench/WorkspaceModeSwitch.vue';
@@ -508,7 +507,7 @@ async function openPluginWindowEntry(composite: string): Promise<void> {
   }
 }
 
-// 「更多」下拉：按「能力 / 数据 / 连接」三组 hover 二级展开 + 底部独立项（记忆/插件/设置/插件注入）
+// 「更多」下拉：按「能力 / 数据 / 连接」三组 hover 二级展开 + 底部独立项（记忆/插件/插件注入）
 // MCP 不再单列：已并入 /tools 工具页「MCP 服务」tab
 const moreItems = computed<HoverMenuItem[]>(() => [
   mergeIntoGroup({
@@ -574,8 +573,6 @@ const moreItems = computed<HoverMenuItem[]>(() => [
         },
       ]
     : []),
-  { key: 'divider-settings', label: '', divider: true },
-  { key: 'settings', label: '设置', icon: Setting, path: '/settings' },
   ...(pluginMenus.value.length
     ? [
         { key: 'divider-plugins', label: '', divider: true },
@@ -707,11 +704,6 @@ function suppressMore() {
 
 function onMoreSelect(item: HoverMenuItem) {
   suppressMore();
-  // 桌面端设置入口改开侧导航弹窗（Task 10.3）；Web 端保留 /settings 页内形式
-  if (item.key === 'settings' && isElectron) {
-    openSettingsDialog();
-    return;
-  }
   if (item.key === 'remote-control') {
     // /remote 是全屏裸路由：主窗口内跳转会整个盖住应用且没有返回钮；主进程
     // window.open 同源地址又被 setWindowOpenHandler 拦 —— 桌面端走独立子窗口
@@ -750,11 +742,6 @@ function exitViewAs() {
 }
 
 function onAvatarCommand(cmd: string) {
-  // 桌面端设置入口改开侧导航弹窗（Task 10.3）；Web 端保留 /settings 页内形式
-  if (cmd === '/settings' && isElectron) {
-    openSettingsDialog();
-    return;
-  }
   // 账号切换（2026-11-01 RBAC）：退出清 token 回登录页；未登录直接去登录页
   if (cmd === '__logout__') {
     authStore.logout();

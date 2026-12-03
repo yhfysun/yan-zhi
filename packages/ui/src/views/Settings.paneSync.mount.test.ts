@@ -1,14 +1,14 @@
 // @vitest-environment jsdom
 // 设置弹窗「数据菜单串到通用里面」回归守门（2026-10-17 用户实报，附设置弹窗截图）
 //
-// 现象：设置弹窗左侧导航点「数据」（高亮正确），右侧内容却是**通用**分区
+// 现象：pane 导航点「数据」（高亮正确），右侧内容却是**通用**分区
 //   （深色模式 / 低内存模式 / 主题色 / 默认模型 / 全局候选池…）。
 //
 // 根因：Settings.vue 的 pane→tab 同步 watch **没有 immediate**：
 //   `watch(() => props.pane, p => { if (p) tab.value = p })` 只在 prop **变化**时触发，
-//   而 `tab` 初值写死 'general'。SettingsDialog 里 <Settings> 是 **v-if 挂载**的：
-//   从 comp 类分区（模型服务 / 技能 / 工具与连接）切到 pane 类分区（数据等）时组件
-//   **全新挂载**，props.pane 从「不存在」一步变成 'data' —— watch 不触发
+//   而 `tab` 初值写死 'general'。独立子页里 <Settings> 是 **v-if 挂载**的：
+//   从其他子页切到 pane 类分区（数据等）时组件**全新挂载**，
+//   props.pane 从「不存在」一步变成 'data' —— watch 不触发
 //   ⇒ tab 停留 'general' ⇒ 左导航高亮「数据」、内容串到通用。
 //   （同文件 verification 轮询 watch 本就带 immediate，是这条漏了。）
 //
@@ -175,7 +175,7 @@ function paneOf(host: HTMLElement, mark: string): HTMLElement | undefined {
 const isVisible = (el: HTMLElement | undefined) =>
   !!el && !el.style.display.includes('none') && el.getAttribute('aria-hidden') !== 'true';
 
-describe('设置弹窗 pane 直取 · 挂载即同步（修「数据菜单串到通用」）', () => {
+describe('设置 pane 直取 · 挂载即同步（修「数据菜单串到通用」）', () => {
   it('★★★ 全新挂载 pane=data：数据分区可见，通用分区不可见', async () => {
     const host = await mount('data');
     const dataPane = paneOf(host, DATA_MARK);

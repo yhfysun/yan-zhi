@@ -55,7 +55,6 @@ import { resolve } from 'node:path';
 // 本文件在 packages/ui/src/utils/ → 上溯 4 层到仓库根（packages/ui/src/utils → src → ui → packages → root）
 const ROOT = resolve(__dirname, '../../../..');
 const SETTINGS = readFileSync(resolve(ROOT, 'packages/ui/src/views/Settings.vue'), 'utf8');
-const DIALOG = readFileSync(resolve(ROOT, 'packages/ui/src/components/SettingsDialog.vue'), 'utf8');
 
 /**
  * 只取 <script setup> 块并剥掉注释。
@@ -275,9 +274,9 @@ describe('Settings.vue 接线契约（源码锚点）', () => {
     }
   });
 
-  it('★ SettingsDialog 左导航有独立「快捷键」与「本机 IP」菜单项', () => {
-    expect(DIALOG).toMatch(/\{ key: 'shortcuts', label: '快捷键', icon: Key, pane: 'shortcuts' \}/);
-    expect(DIALOG).toMatch(/\{ key: 'localip', label: '本机 IP', icon: Connection, pane: 'localip' \}/);
+  it('★ 桌面设置页有独立「快捷键」与「本机 IP」分页', () => {
+    expect(SETTINGS).toContain('label="快捷键" name="shortcuts"');
+    expect(SETTINGS).toContain('label="本机 IP" name="localip"');
   });
 });
 

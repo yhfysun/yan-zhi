@@ -27,7 +27,6 @@ const indexSrc = readFileSync(path.join(S, 'index.ts'), 'utf-8');
 const regSrc = readFileSync(path.join(S, 'services/installer-registry.ts'), 'utf-8');
 const panelPath = path.join(UI, 'components/LocalModelPanel.vue');
 const settingsSrc = readFileSync(path.join(UI, 'views/Settings.vue'), 'utf-8');
-const dialogSrc = readFileSync(path.join(UI, 'components/SettingsDialog.vue'), 'utf-8');
 
 describe('本地模型面板 · 文件与接线', () => {
   it('面板组件存在', () => {
@@ -42,12 +41,10 @@ describe('本地模型面板 · 文件与接线', () => {
   it('设置页有对应 tab，且菜单能点到', () => {
     expect(settingsSrc).toContain('name="localmodel"');
     expect(settingsSrc).toContain('LocalModelPanel');
-    // 桌面弹窗左导航
-    expect(dialogSrc).toContain("pane: 'localmodel'");
   });
 
   it('移动端分组菜单也收录（否则手机上找不到）', () => {
-    expect(settingsSrc).toMatch(/\{ key: 'service'[\s\S]*?name: 'localmodel'/);
+    expect(settingsSrc).toMatch(/key:\s*'service'[\s\S]*?name:\s*'localmodel'/);
   });
 });
 

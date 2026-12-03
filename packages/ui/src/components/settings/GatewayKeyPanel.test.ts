@@ -6,7 +6,6 @@ import path from 'node:path';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.join(here, 'GatewayKeyPanel.vue'), 'utf8');
 const settings = readFileSync(path.resolve(here, '../../views/Settings.vue'), 'utf8');
-const settingsDialog = readFileSync(path.resolve(here, '../SettingsDialog.vue'), 'utf8');
 const settingsDrawer = readFileSync(path.resolve(here, '../SettingsDrawer.vue'), 'utf8');
 
 describe('GatewayKeyPanel', () => {
@@ -36,9 +35,8 @@ describe('GatewayKeyPanel', () => {
     expect(settings).toContain("name: 'gateway', label: '本地网关'");
   });
 
-  it('桌面设置弹窗与移动设置抽屉都提供本地网关入口', () => {
-    expect(settingsDialog).toContain("key: 'gateway'");
-    expect(settingsDialog).toContain("pane: 'gateway'");
+  it('桌面设置页与移动设置抽屉都提供本地网关入口', () => {
+    expect(settings).toContain('label="本地网关" name="gateway"');
     expect(settingsDrawer).toContain("section: 'gateway'");
     expect(settingsDrawer).toMatch(/gateway:\s*defineAsyncComponent/);
   });

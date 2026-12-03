@@ -217,7 +217,7 @@
   --z-message: 4000;     /* 全局消息 / 通知 */
 
   /* ===== 浮层皮肤：实色纸面 + 阴影（声明 elevation 一次：浮层用阴影不用边框） =====
-     弹窗统一走覆盖层档圆角(--radius-lg) + --shadow-3（模态档阴影），自绘弹层（SettingsDialog/ActionSheet）同引用 */
+     弹窗统一走覆盖层档圆角(--radius-lg) + --shadow-3（模态档阴影），自绘弹层（SettingsDrawer/ActionSheet）同引用 */
   --overlay-radius: var(--radius-lg);
   --overlay-shadow: var(--shadow-3);
   --menu-pad: 6px;

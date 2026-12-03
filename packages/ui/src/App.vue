@@ -52,7 +52,7 @@
           <MobileModeSwitch v-if="!hidesMobileWorkspaceControls" />
           <span class="mobile-topbar-title">{{ pageTitle }}</span>
           <div class="mobile-topbar-actions">
-            <WorkspaceModeSwitch v-if="!hidesMobileWorkspaceControls && route.name !== 'career'" />
+            <WorkspaceModeSwitch v-if="!hidesMobileWorkspaceControls" />
             <span v-if="authStore.isLoggedIn" class="mobile-user-avatar">
               {{ authStore.user?.username?.slice(0, 1) || 'U' }}
             </span>
@@ -109,11 +109,10 @@
     <!-- 独立子窗口：无应用抽屉（设置浮层属于主窗口的导航体验） -->
     <SettingsDrawer v-if="!isBareRoute" />
 
+    <!-- 桌面设置统一使用 /settings 独立页。旧 SettingsDialog 已移除，禁止恢复第二套设置布局。 -->
+
     <!-- 移动端更多抽屉：由移动顶栏右侧按钮打开，桌面端永不展开 -->
     <MobileNavDrawer v-model="mobileNavDrawerOpen" />
-
-    <!-- 桌面端设置弹窗（Task 10.3）：WebTopBar 头像菜单 /「更多」入口打开 -->
-    <SettingsDialog v-if="!isBareRoute" />
 
     <!-- 远程控制被控端伴生（remote-control 插件）：配对确认弹窗 + WebRTC 采集应答。
          bare 路由（控制端页 /remote 本身、独立子窗口）不挂载。 -->
@@ -191,7 +190,6 @@ import { useSettingsStore } from './stores/settings';
 import { usePluginStore } from './stores/plugin';
 import SideNav from './components/SideNav.vue';
 import SettingsDrawer from './components/SettingsDrawer.vue';
-import SettingsDialog from './components/SettingsDialog.vue';
 import MobileNavDrawer from './components/MobileNavDrawer.vue';
 import MobileModeSwitch from './components/MobileModeSwitch.vue';
 import { SHELL_VIEW_LOADERS } from './generated/build-modes';

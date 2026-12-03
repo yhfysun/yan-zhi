@@ -462,30 +462,7 @@ html[data-skin="on"] .title-bar {
   -webkit-backdrop-filter: var(--glass-filter);
 }
 
-/* ★ 2026-10-17：SettingsDialog（桌面端「侧导航居中大弹窗」）同套处理 ——
-   scoped 里是 `background: var(--glass-bg, #fff)` 简写（97% 近白玻璃），没铺过
-   弹窗底图。补 --skin-surface 实底 + --skin-dialog-pattern（壁纸 3D 场景/真图）。
-   ⚠️ scoped 简写 + 后注入 → 必须 !important（同上方 .csb-bar 坑）。 */
-[data-skin="on"] .settings-dialog {
-  background-color: var(--skin-surface, var(--el-bg-color, #fff)) !important;
-  background-image: var(--skin-dialog-pattern, none) !important;
-  background-size: cover !important;
-  background-repeat: no-repeat !important;
-  background-position: center !important;
-}
-/* 遮罩与 el-overlay 对齐：皮肤遮罩色 + 14px 模糊（弹窗打开时背景退到景深外） */
-[data-skin="on"] .settings-dialog-mask {
-  background: var(--skin-overlay-color, var(--el-mask-color));
-  backdrop-filter: blur(var(--skin-overlay-blur, 14px));
-  -webkit-backdrop-filter: blur(var(--skin-overlay-blur, 14px));
-}
-/* ★ 2026-10-17：弹窗内层的两块面板（左导航 .sd-nav / 内容卡 .glass-tabs）
-   各自的玻璃实底会把弹窗底图盖成两块白板（用户实报「这两块呢？」）。
-   全部透明 → 透出弹窗自身铺的整张 3D 底图，左右连续成一面。
-   ⚠️ scoped 简写 + 后注入 → 必须 !important；.glass-tabs 在皮肤模式另有
-   玻璃规则（本文件 .glass-tabs 段），这里选择器多一档能压过它。 */
-[data-skin="on"] .settings-dialog .sd-nav,
-[data-skin="on"] .settings-dialog .glass-tabs,
+/* 设置抽屉内层的玻璃实底会盖住抽屉底图，全部透明让底图保持连续。 */
 [data-skin="on"] .settings-drawer .glass-tabs {
   background-color: transparent !important;
   background-image: none !important;
@@ -2241,7 +2218,6 @@ html[data-theme="dark"][data-skin="on"] .mps-body.page > .glass-tabs {
   border-color: color-mix(in srgb, var(--color-primary) 20%, var(--glass-border));
 }
 
-html[data-theme="light"][data-skin="on"] .settings-dialog,
 html[data-theme="light"][data-skin="on"] .settings-drawer {
   background-image:
     linear-gradient(
@@ -2251,7 +2227,6 @@ html[data-theme="light"][data-skin="on"] .settings-drawer {
     var(--skin-dialog-pattern, none) !important;
 }
 
-html[data-theme="dark"][data-skin="on"] .settings-dialog,
 html[data-theme="dark"][data-skin="on"] .settings-drawer {
   background-image:
     linear-gradient(

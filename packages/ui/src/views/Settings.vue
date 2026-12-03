@@ -31,28 +31,7 @@
     </template>
     <template v-else>
       <h2 v-if="tab !== 'pet' && !(pageShell && mobileGroup)" class="page-title">设置</h2>
-      <!-- 「模型与智能」是设置首层里的管理入口组：二级页只展示可进入的独立管理页，
-           不把模型、智能体、Skill 的业务表单硬塞回通用设置 tab。 -->
-      <div
-        v-if="pageShell && mobileGroup?.links?.length"
-        class="settings-group-list settings-link-list"
-      >
-        <button
-          v-for="link in mobileGroup.links"
-          :key="link.key"
-          type="button"
-          class="settings-group-row"
-          @click="openMobileSettingLink(link)"
-        >
-          <span class="settings-group-icon"><el-icon :size="17"><component :is="link.icon" /></el-icon></span>
-          <span class="settings-group-main">
-            <span class="settings-group-name">{{ link.label }}</span>
-            <span class="settings-group-desc">{{ link.desc }}</span>
-          </span>
-          <el-icon class="settings-group-arrow" :size="14"><ArrowRight /></el-icon>
-        </button>
-      </div>
-      <!-- 二级子页内的页内子分段（仅多 tab 分组显示）：pane 直取机制与 SettingsDialog 同一通道 -->
+      <!-- 二级子页内的页内子分段（仅多 tab 分组显示） -->
       <div v-if="pageShell && mobileGroup && mobileGroup.tabs.length > 1" class="mobile-sub-tabs">
         <button
           v-for="t in mobileGroup.tabs"
@@ -64,7 +43,6 @@
         >{{ t.label }}</button>
       </div>
       <el-tabs
-        v-if="!pageShell || !mobileGroup?.links?.length"
         v-model="tab"
         class="glass-tabs"
         :class="{ 'is-pane': isPaneMode || (pageShell && !!mobileGroup) }"
@@ -406,6 +384,26 @@
           </template>
         </div>
       </el-tab-pane>
+      <el-tab-pane v-if="!embedded || isPaneMode" label="模型服务" name="models" lazy>
+        <div class="settings-feature-pane">
+          <ModelsPanel />
+        </div>
+      </el-tab-pane>
+      <el-tab-pane v-if="!embedded || isPaneMode" label="智能体" name="agents" lazy>
+        <div class="settings-feature-pane">
+          <AgentsPanel />
+        </div>
+      </el-tab-pane>
+      <el-tab-pane v-if="!embedded || isPaneMode" label="技能" name="skills" lazy>
+        <div class="settings-feature-pane">
+          <LocalSkillMarketPanel />
+        </div>
+      </el-tab-pane>
+      <el-tab-pane v-if="!embedded || isPaneMode" label="工具与连接" name="tools" lazy>
+        <div class="settings-feature-pane">
+          <ToolMarketPanel />
+        </div>
+      </el-tab-pane>
       <el-tab-pane label="皮肤" name="skin" lazy>
         <div class="skin-page">
           <div class="skin-page-tip">主题色与皮肤独立选择 —— 主题色决定按钮/链接/强调色，皮肤决定壁纸/玻璃/边框风格。可只选主题色（纯调色板），也可主题色 + 皮肤任意组合。</div>
@@ -499,8 +497,7 @@
       <el-tab-pane label="工具钩子" name="userhooks" lazy>
         <UserHooksPanel />
       </el-tab-pane>
-      <!-- pane 模式（SettingsDialog 左导航直取分区）下，embedded 不再隐藏这三页：
-           弹窗分类「记忆管理 / 商城服务端 / 局域网」要靠它们渲染（Task 10.3） -->
+      <!-- pane 模式（独立设置子页直取分区）下，embedded 不再隐藏这三页。 -->
       <el-tab-pane v-if="!embedded || isPaneMode" label="记忆管理" name="memory" lazy>
         <MemoryManage />
       </el-tab-pane>
@@ -946,7 +943,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount, watch, type Component } from 'vue';
+import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import QRCode from 'qrcode';
 import appPackage from '../../../../package.json';
@@ -954,7 +951,7 @@ const props = withDefaults(defineProps<{ embedded?: boolean; pane?: string }>(),
 const embedded = computed(() => props.embedded);
 const appVersion = String(appPackage.version || '未知');
 /**
- * pane 模式（Task 10.3）：SettingsDialog 左侧分类导航直取单个分区时传入，
+ * pane 模式：独立设置子页直取单个分区时传入，
  * 本组件隐藏自身 el-tabs 头、只渲染对应 pane（el-tab-pane lazy 保证未访问分区不挂载）。
  * /settings 路由页与 SettingsDrawer 的 embedded 用法不受影响（pane 为空）。
  */
@@ -1027,11 +1024,10 @@ async function pickPetVrm() {
   if (r?.ok && r.path) setPet({ vrmMode: 'custom', vrmPath: r.path });
   else if (r && !r.canceled) ElMessage.error(r.msg || '选择失败');
 }
-import { Download, Delete, Upload, Sunny, Moon, ArrowRight, Setting, Brush, DataLine, MagicStick, Link, InfoFilled, Monitor, CreditCard, Cpu, User, Files, Iphone } from '@element-plus/icons-vue';
+import { Download, Delete, Upload, Sunny, Moon, ArrowRight, Setting, Brush, DataLine, MagicStick, Link, InfoFilled, Monitor, Cpu, Iphone } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores/auth';
 import { getEffectiveServerBase, getBakedServerBase, getServerBase, setServerBase, isShellMode } from '../api/client';
-import { closeSettingsDialog } from '../composables/useSettingsDialog';
 import {
   POOL_SLOTS, POOL_LABELS, MODEL_ROUTING_OPTIONS, groupModelsForSlot, poolModelsOf, poolOptionLabel,
 } from '../utils/model-pools';
@@ -1052,7 +1048,7 @@ import { useMobileShell } from '../composables/useMobileShell';
 import { pluginWindowHotkeyRows, syncPluginWindowHotkeys, type PluginWindowHotkeyRow } from '../composables/pluginWindowHotkeys';
 
 /** 四段式骨架头仅在「移动外壳 + /settings 独立路由页」渲染：
- *  抽屉内嵌（embedded）与设置弹窗 pane 用法保持原布局，桌面端完全不变 */
+ *  抽屉内嵌（embedded）与独立子页 pane 用法保持原布局，桌面端完全不变 */
 const isMobileShellSettings = useMobileShell();
 const pageShell = computed(() => isMobileShellSettings.value && !props.embedded && !props.pane);
 /** 骨架头上的主题快捷切换（顶栏被骨架页替代后的补位入口），并同步本地开关 ref 防 UI 漂移 */
@@ -1072,6 +1068,11 @@ import UserHooksPanel from '../components/settings/UserHooksPanel.vue';
 import M1CardWallet from '../components/learning/M1CardWallet.vue';
 import BrowserExtensionsPanel from '../components/settings/BrowserExtensionsPanel.vue';
 
+const ModelsPanel = defineAsyncComponent(() => import('./Models.vue'));
+const AgentsPanel = defineAsyncComponent(() => import('./Agents.vue'));
+const LocalSkillMarketPanel = defineAsyncComponent(() => import('./skill-market/LocalSkillMarket.vue'));
+const ToolMarketPanel = defineAsyncComponent(() => import('./ToolMarket.vue'));
+
 const settingsStore = useSettingsStore();
 const isElectronDesktop = isElectron;
 const browserDownloadDir = ref('');
@@ -1085,7 +1086,7 @@ const vcode = useVerificationStore();
 const tab = ref('general');
 // 深链：/settings?pane=lan 直达某分区（插件管理「授权码」等外部入口跳转用）。
 // 仅 /settings 独立路由页生效 —— embedded / pane 模式由宿主显式传 prop，不吃 query。
-// ★ route 可能不存在（Settings 弹窗/抽屉内嵌挂载在无 router 上下文，如测试）：全防御
+// ★ route 可能不存在（设置抽屉内嵌挂载在无 router 上下文，如测试）：全防御
 const route = useRoute();
 const router = useRouter();
 function applyQueryPane() {
@@ -1095,6 +1096,7 @@ function applyQueryPane() {
   // 只接受真实存在的分区名（内置组 + 插件贡献的设置页签），防 ?pane=xxx 打开空白
   const valid = new Set<string>([
     ...MOBILE_GROUPS_BASE.flatMap((g) => g.tabs.map((t) => t.name)),
+    'models', 'agents', 'skills', 'tools',
     ...(HAS_PET_ASSETS ? ['pet'] : []),
     ...pluginStore.settingsTabs.map((t) => String((t as { name?: string }).name || '')),
   ]);
@@ -1158,10 +1160,9 @@ onBeforeUnmount(() => {
   offBrowserDownloadDirChanged = null;
 });
 
-// pane 模式：外部（SettingsDialog 左导航）切换分类 → 同步内部 el-tabs（isPaneMode 声明在上方）
+// pane 模式：独立设置子页切换分类 → 同步内部 el-tabs（isPaneMode 声明在上方）
 // ★ immediate 必须有（2026-10-17 用户实报「数据菜单串到通用里面」）：Settings 实例由
-//   SettingsDialog 的 v-if 挂载 —— 从 comp 类分区（模型服务/技能/工具与连接）切到 pane 类
-//   分区时组件**全新挂载**，props.pane 从「不存在」一步变成 'data'，非 immediate 的 watch
+//   子页 v-if 挂载时组件**全新挂载**，props.pane 从「不存在」一步变成 'data'，非 immediate 的 watch
 //   不触发 ⇒ tab 停留初值 'general' ⇒ 左导航高亮「数据」、内容却是通用分区。
 //   （同文件 verification 轮询 watch 亦为 immediate，口径一致。）
 watch(
@@ -1171,59 +1172,92 @@ watch(
 );
 
 // ===== 移动端两段式层级导航（spec「设置页双端布局」）：首层分组入口 → 二级全屏子页 =====
-// 仅移动外壳 + /settings 独立路由页（pageShell）生效；桌面 / Web / 抽屉·弹窗内嵌不走该分支。
+// 仅移动外壳 + /settings 独立路由页（pageShell）生效；桌面 / Web / 抽屉内嵌不走该分支。
 // 分组把现有 10 个 tab 聚合为 6 个入口行；二级子页复用 pane 直取机制（v-model=tab + lazy pane），
 // 多 tab 分组在子页顶部给一排页内子分段。返回键经 MobilePageShell.backHandler 先退回首层而非离开路由。
 interface SettingsGroupTab { name: string; label: string }
-interface SettingsGroupLink {
-  key: string;
-  label: string;
-  desc: string;
-  icon: Component;
-  path: string;
-}
 interface SettingsGroup {
   key: string;
   label: string;
   desc: string;
   icon: Component;
   tabs: SettingsGroupTab[];
-  links?: SettingsGroupLink[];
   path?: string;
 }
 // P5 灰度：shadow/off 模式隐藏扩展管理入口
 const extensionsMode = ref<'on' | 'shadow' | 'off'>('on');
 const MOBILE_GROUPS_BASE: SettingsGroup[] = [
-  { key: 'general', label: '通用设置', desc: '主题与布局 · 默认模型 · 模型候选池 · 上下文与费用 · 快捷键', icon: Setting, tabs: [{ name: 'general', label: '通用' }, { name: 'shortcuts', label: '快捷键' }] },
+  { key: 'general', label: '通用与快捷键', desc: '默认模型 · 候选池 · 费用 · 输入与快捷键', icon: Setting, tabs: [{ name: 'general', label: '通用' }, { name: 'shortcuts', label: '快捷键' }] },
   {
     key: 'intelligence',
     label: '模型与智能',
-    desc: '模型平台 · 智能体 · Skill/技能',
+    desc: '模型平台 · 智能体 · Skill 技能',
     icon: Cpu,
-    tabs: [],
-    links: [
-      { key: 'models', label: '模型平台', desc: '平台、模型、Token 与调用配额', icon: Cpu, path: '/models' },
-      { key: 'agents', label: '智能体', desc: '创建、编辑智能体与候选池', icon: User, path: '/agents' },
-      { key: 'skills', label: 'Skill 技能', desc: '导入、安装与管理本地 Skill', icon: Files, path: '/skills/local' },
+    tabs: [
+      { name: 'models', label: '模型服务' },
+      { name: 'agents', label: '智能体' },
+      { name: 'skills', label: '技能' },
+    ],
+  },
+  {
+    key: 'tools',
+    label: '工具与连接',
+    desc: '内置工具 · MCP · 钩子规则 · 浏览器扩展',
+    icon: MagicStick,
+    tabs: [
+      { name: 'tools', label: '工具' },
+      { name: 'userhooks', label: '钩子' },
+      { name: 'extensions', label: '扩展' },
+    ],
+  },
+  {
+    key: 'data',
+    label: '数据、记忆与卡包',
+    desc: '备份恢复 · 调用日志 · 五维记忆 · M1 卡包',
+    icon: DataLine,
+    tabs: [
+      { name: 'data', label: '数据' },
+      { name: 'logs', label: '日志' },
+      { name: 'memory', label: '记忆' },
+      { name: 'm1wallet', label: '卡包' },
+    ],
+  },
+  {
+    key: 'service',
+    label: '服务与本地能力',
+    desc: '本机 IP · 局域网 · 商城 · 验证码 · 语音与本地模型',
+    icon: Link,
+    tabs: [
+      { name: 'localip', label: '本机 IP' },
+      { name: 'marketplace', label: '商城' },
+      { name: 'lan', label: '局域网' },
+      { name: 'verification', label: '验证码' },
+      { name: 'voicepack', label: '语音包' },
+      { name: 'localmodel', label: '本地模型' },
+      { name: 'gateway', label: '本地网关' },
+    ],
+  },
+  {
+    key: 'appearance',
+    label: '外观与宠物',
+    desc: '主题色 · 皮肤包 · 桌面宠物',
+    icon: Brush,
+    tabs: [
+      { name: 'skin', label: '皮肤' },
+      ...(HAS_PET_ASSETS ? [{ name: 'pet', label: '宠物' }] : []),
     ],
   },
   // ★ 直达项（2026-10-25 用户反馈"埋太深没人找得到"）：不进子页，直接开 /remote 控制端。
   //   enterMobileGroup 里对 key==='remote' 特判路由跳转；tabs 空数组仅满足类型（不会进入）。
   { key: 'remote', label: '远程控制', desc: '用手机实时观看并操作你的电脑', icon: Monitor, tabs: [] },
   { key: 'phoneuse', label: '手机操作', desc: '用无障碍服务观察和操作当前 Android 页面', icon: Iphone, tabs: [], path: '/phone-use' },
-  { key: 'skin', label: '外观皮肤', desc: '主题色 · 内置系列皮肤 · 插件皮肤包', icon: Brush, tabs: [{ name: 'skin', label: '皮肤' }] },
-  // M1 卡包（2026-11-16）：已复制门禁卡的本地管理 + 一键写白卡；试验台是读卡入口
-  { key: 'm1wallet', label: 'M1 卡包', desc: '已复制的门禁卡 · 贴空白卡一键写卡 · 导出', icon: CreditCard, tabs: [{ name: 'm1wallet', label: '卡包' }] },
-  { key: 'data', label: '数据与日志', desc: '导出 / 导入数据备份 · 清空缓存 · 模型调用日志', icon: DataLine, tabs: [{ name: 'data', label: '数据' }, { name: 'logs', label: '日志' }] },
-  { key: 'hooks', label: '工具与钩子', desc: '工具确认规则 · 五维记忆管理 · 浏览器扩展', icon: MagicStick, tabs: [{ name: 'userhooks', label: '钩子' }, { name: 'memory', label: '记忆' }, { name: 'extensions', label: '扩展' }] },
-  { key: 'service', label: '服务与连接', desc: '本机 IP · 商城服务端 · 局域网与共享服务 · 本地能力', icon: Link, tabs: [{ name: 'localip', label: '本机 IP' }, { name: 'marketplace', label: '商城' }, { name: 'lan', label: '局域网' }, { name: 'verification', label: '验证码' }, { name: 'voicepack', label: '语音包' }, { name: 'localmodel', label: '本地模型' }, { name: 'gateway', label: '本地网关' }] },
   { key: 'about', label: '关于', desc: '版本 · 开发者 · 授权与许可', icon: InfoFilled, tabs: [{ name: 'about', label: '关于' }] },
 ];
 const mobileGroups = computed<SettingsGroup[]>(() => {
   if (extensionsMode.value === 'on') return MOBILE_GROUPS_BASE;
   return MOBILE_GROUPS_BASE
-    .map((g) => (g.links?.length ? g : { ...g, tabs: g.tabs.filter((t) => t.name !== 'extensions') }))
-    .filter((g) => g.key === 'remote' || !!g.path || g.tabs.length > 0 || !!g.links?.length);
+    .map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.name !== 'extensions') }))
+    .filter((g) => g.key === 'remote' || !!g.path || g.tabs.length > 0);
 });
 const mobileGroup = ref<SettingsGroup | null>(null);
 /** 页面头标题：二级子页显示分组名，首层与桌面显示「设置」 */
@@ -1234,15 +1268,9 @@ function enterMobileGroup(g: SettingsGroup) {
   // ★ 直达项：远程控制不进子页，直接开 /remote（移动端 openRemotePage 应用内跳转）
   if (g.key === 'remote') { openRemotePage(); return; }
   if (g.path) { void router.push(g.path); return; }
-  if (!g.tabs.length && !g.links?.length) return;
+  if (!g.tabs.length) return;
   mobileGroup.value = g;
   if (g.tabs[0]) tab.value = g.tabs[0].name;
-}
-function openMobileSettingLink(link: SettingsGroupLink) {
-  void router.push({
-    path: link.path,
-    query: { from: 'settings', group: 'intelligence' },
-  }).catch(() => {});
 }
 function exitMobileGroup() {
   mobileGroup.value = null;
@@ -1256,7 +1284,7 @@ function applyMobileGroupQuery() {
   if (!pageShell.value) return;
   const key = route?.query?.group;
   if (typeof key !== 'string') return;
-  const group = MOBILE_GROUPS_BASE.find((g) => g.key === key && !!g.links?.length);
+  const group = MOBILE_GROUPS_BASE.find((g) => g.key === key && g.tabs.length > 1);
   if (group) mobileGroup.value = group;
 }
 watch(() => route?.query?.group, applyMobileGroupQuery);
@@ -2044,8 +2072,7 @@ function toggleSharedMode(v: boolean | string | number) {
     .catch(() => {});
 }
 function goAdminUsers() {
-  closeSettingsDialog();
-  router.push('/admin/users');
+  void router.push('/admin/users');
 }
 async function startExport() {
   if (!electronShared?.exportShell) return;
@@ -2078,7 +2105,7 @@ async function openExported() {
   if (lastExportPath.value) await electronShared?.openExported?.(lastExportPath.value);
 }
 // 首次切到本分区时再拉信息（electronAPI 不存在的 Web/移动端天然跳过）。
-// ★ immediate 必须有：SettingsDialog pane 模式下 props.pane 的 watch（上方，immediate）
+// ★ immediate 必须有：pane 模式下 props.pane 的 watch（上方，immediate）
 //   在本 watch 注册**之前**就把 tab 置成 'shared'，非 immediate 会错过这次赋值 ⇒ 永远拉不到 info。
 watch(tab, (t) => {
   if (t === 'shared') {
@@ -2444,8 +2471,18 @@ onMounted(async () => {
 /* .page / .page-title come from App.vue global */
 .page-title { margin-bottom: 24px; }
 .glass-tabs { background: var(--glass-bg); backdrop-filter: var(--glass-filter); border-radius: var(--radius-md); padding: 16px; }
-/* pane 模式（SettingsDialog 内嵌，Task 10.3）：tab 头由弹窗左侧分类导航承担，隐藏自身 tab 条 */
+/* pane 模式（独立设置子页内嵌）：tab 头由子页导航承担，隐藏自身 tab 条 */
 .glass-tabs.is-pane :deep(.el-tabs__header) { display: none; }
+/* 设置页内嵌的管理视图：PageFrame 自己滚动，避免整页被卡片撑高后丢失工具栏。 */
+.settings-feature-pane {
+  height: calc(100vh - 280px);
+  min-height: 520px;
+  max-height: 760px;
+  overflow: hidden;
+}
+.settings-feature-pane :deep(.page-frame) { height: 100%; }
+.settings-feature-pane :deep(.pf-header) { padding: 0 0 12px; }
+.settings-feature-pane :deep(.pf-toolbar) { padding: 0 0 10px; }
 
 /* ===== 移动端首层分组入口列表 + 二级子页（spec「设置页双端布局」） =====
    仅移动外壳分支渲染这些类；行高 ≥44px 触控标准，样式全部走 token。 */
@@ -2547,6 +2584,13 @@ onMounted(async () => {
   }
   .settings-form { max-width: 100% !important; }
   .settings-form :deep(.setting-row) { margin-bottom: 14px; }
+  .settings-feature-pane {
+    height: calc(100dvh - 250px);
+    min-height: 480px;
+    max-height: none;
+  }
+  .settings-feature-pane :deep(.pf-header) { padding: 0 0 10px; }
+  .settings-feature-pane :deep(.pf-toolbar) { padding: 0 0 8px; }
   .data-section { flex-wrap: wrap; gap: 8px; }
   .data-section .el-button:nth-child(1),
   .data-section .el-button:nth-child(2) { flex: 1 1 calc(50% - 4px); min-width: 0; white-space: nowrap; }

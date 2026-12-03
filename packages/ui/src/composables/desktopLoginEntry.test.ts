@@ -120,4 +120,14 @@ describe('桌面端身份区：必须有头像，且不得是登录入口', () =
     expect(menu, '★★ 桌面端头像下拉仍提供"登录 / 切换账号"')
       .not.toMatch(/登录 \/ 切换账号/);
   });
+
+  it('★★ 桌面设置入口统一打开 /settings 页面，不再挂载设置弹窗', () => {
+    expect(TOPBAR_CODE, '★ 头像菜单仍会打开旧设置弹窗').not.toContain('openSettingsDialog');
+    expect(TOPBAR_CODE, '★ “更多”菜单仍保留重复设置项').not.toMatch(/key: 'settings', label: '设置'/);
+    expect(TOPBAR_CODE, '★ 头像菜单设置命令未落到路由跳转').toMatch(
+      /function onAvatarCommand\(cmd: string\)[\s\S]*?if \(cmd\) router\.push\(cmd\)/,
+    );
+    expect(APP, '★ App 壳仍挂载设置弹窗组件').not.toMatch(/<SettingsDialog[\s>]/);
+    expect(APP, '★ App 壳仍导入设置弹窗组件').not.toMatch(/import SettingsDialog from/);
+  });
 });
