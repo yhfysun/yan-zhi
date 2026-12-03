@@ -60,6 +60,7 @@ import {
   Platform,
   Reading,
   Shop,
+  Suitcase,
 } from '@element-plus/icons-vue';
 import { visibleModeDefs, activeMode, setMode, modeRoute } from '../stores/mode';
 
@@ -76,6 +77,7 @@ const ICONS: Record<string, Component> = {
   Lock,
   Shop,
   Reading,
+  Suitcase,
 };
 
 function iconOf(name: string): Component {

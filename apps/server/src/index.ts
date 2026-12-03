@@ -141,6 +141,7 @@ import { opsShellManifest, opsShellModule } from './plugins/ops-shell.js';
 import { shopOpsManifest, shopOpsModule } from './plugins/shop-ops.js';
 import { secLabManifest, secLabModule } from './plugins/sec-lab.js';
 import { learningModeManifest, learningModeModule } from './plugins/learning-mode.js';
+import { careerModeManifest, careerModeModule } from './plugins/career-mode.js';
 import { syncAgensPlatformForAllUsers, bumpModelContextWindowToDefault } from './agens-platform/service.js';
 import { ensureProjectDataSource } from './services/datasource.js';
 import { ensureBuiltinOntologies } from './services/ontology.js';
@@ -1233,6 +1234,8 @@ try {
     });
     // 学习模式（Pro）：纯视图插件，页面入口随插件选择集裁剪；学习数据与 API 留在基座。
     await registerPkgOrSource('learning-mode', () => mgr.registerBuiltin(learningModeManifest, learningModeModule));
+    // 求职工作台（Pro / 桌面与移动）：数据首版留前端本地，插件负责路由与求职场景提示词。
+    await registerPkgOrSource('career-mode', () => mgr.registerBuiltin(careerModeManifest, careerModeModule));
     // 游戏工作室（Pro / 桌面端）：完整 OpenGame Studio 运行时 + 游戏制作人智能体。
     // 与顶栏“AI 代玩”浏览器游戏窗完全分离；移动端不注册该模式。
     if (!process.env.MOBILE_MODE) {

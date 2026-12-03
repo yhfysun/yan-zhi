@@ -120,6 +120,16 @@
       "views": ["views/LearningV2.vue"],
       "markers": ["Learning"]
     },
+    "career": {
+      "label": "求职工作台",
+      "icon": "Suitcase",
+      "desc": "岗位筛选 · 证据匹配 · 定制简历 · 面试复盘",
+      "route": "/career",
+      "entry": "views/CareerWorkbench.vue",
+      "pluginId": "career-mode",
+      "views": ["views/CareerWorkbench.vue", "components/career/**"],
+      "markers": ["CareerWorkbench"]
+    },
     "game-studio": {
       "label": "游戏工作室",
       "icon": "VideoPlay",
@@ -135,6 +145,6 @@
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "wf", "dev", "rpa", "clip", "director", "novel", "ops", "sec", "shop", "learning", "game-studio"]
+    "pro": ["office", "wf", "dev", "rpa", "clip", "director", "novel", "ops", "sec", "shop", "learning", "career", "game-studio"]
   }
 }

@@ -17,6 +17,7 @@ export const MODE_FALLBACK_AGENT_IDS: Readonly<Record<string, string>> = {
   director: 'a_builtin_clip_agent',
   shop: 'a_builtin_shop_agent',
   learning: 'a_builtin_learning_subject_coach',
+  career: 'a_default_assistant',
   'game-studio': 'a_builtin_game_designer',
 };
 

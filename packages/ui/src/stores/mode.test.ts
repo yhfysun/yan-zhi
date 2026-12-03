@@ -169,9 +169,9 @@ describe('模式定义完整性（路由与插件依赖）', () => {
     (globalThis as Record<string, unknown>).localStorage = new LocalStorageStub() as unknown as Storage;
   });
 
-  it('模式定义与 openspec 表格一致（含 wf / rpa / clip / director / shop / game-studio；douyin 已于 2026-10-16 下线）', async () => {
+  it('模式定义与 openspec 表格一致（含 wf / rpa / clip / director / novel / shop / learning / career / game-studio；douyin 已于 2026-10-16 下线）', async () => {
     const m = await freshModule(new LocalStorageStub());
-    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'shop', 'learning', 'game-studio']);
+    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'novel', 'shop', 'learning', 'career', 'game-studio']);
     expect(m.modeRoute('office')).toBe('/chat');
     expect(m.modeRoute('dev')).toBe('/code');
     expect(m.modeRoute('ops')).toBe('/ops');
@@ -197,6 +197,10 @@ describe('模式定义完整性（路由与插件依赖）', () => {
     expect(shop?.pluginId).toBe('shop-ops');
     expect(shop?.desktopOnly).toBe(true);
     expect(m.modeRoute('shop')).toBe('/shop');
+    const career = m.MODE_DEFS.find((d) => d.key === 'career');
+    expect(career?.pluginId).toBe('career-mode');
+    expect(career?.route).toBe('/career');
+    expect(career?.desktopOnly).toBeUndefined();
     const gameStudio = m.MODE_DEFS.find((d) => d.key === 'game-studio');
     expect(gameStudio?.pluginId).toBe('game-studio');
     expect(gameStudio?.desktopOnly).toBe(true);

@@ -32,8 +32,8 @@ const KNOWN_AGENT_IDS = new Set([
 ]);
 
 describe('场景目录完整性', () => {
-  it('SCENES 共 18 项：13 办公岗位 + code/ops/sec/wf/shop 五个模式场景', () => {
-    expect(SCENES).toHaveLength(18);
+  it('SCENES 共 19 项：13 办公岗位 + code/ops/sec/wf/shop/career 六个模式场景', () => {
+    expect(SCENES).toHaveLength(19);
   });
 
   it('WELCOME_SCENES 恰好 13 张，排除 code/ops/sec/wf', () => {
@@ -74,6 +74,15 @@ describe('场景目录完整性', () => {
     expect(wf?.prompt).toContain('## 当前场景：工作流');
     expect(wf?.prompt).toContain('入参'); // 参数补全
     expect(wf?.prompt).toContain('节点'); // 节点级排障视角
+  });
+
+  it('career 模式场景只生成草稿，保留人工确认边界', () => {
+    const career = sceneByKey('career');
+    expect(career).not.toBeNull();
+    expect(career?.agentId).toBe('a_default_assistant');
+    expect(career?.prompt).toContain('不自动投递');
+    expect(career?.prompt).toContain('真实履历证据');
+    expect(career?.skillKeywords).toContain('求职');
   });
 
   it('★ translate 岗位挂专属内置智能体（不是 a_default_assistant）', () => {

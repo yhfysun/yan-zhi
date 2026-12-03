@@ -93,4 +93,31 @@ describe('WorkspaceModeSwitch', () => {
     expect(leadOf('novel')).toBe('human');
     expect(pushSpy).toHaveBeenCalledWith('/novel');
   });
+
+  it('supports career mode without leaving the workbench', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/career', component: { template: '<div />' } }],
+    });
+    await router.push('/career');
+    await router.isReady();
+    activeMode.value = 'office';
+    setLead('career', 'human');
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(WorkspaceModeSwitch);
+    app.use(router);
+    app.mount(host);
+    await nextTick();
+
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.workspace-lead-option'));
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['AI 协作', '求职台']);
+
+    buttons[0].click();
+    await nextTick();
+    expect(leadOf('career')).toBe('ai');
+    expect(activeMode.value).toBe('career');
+    expect(router.currentRoute.value.path).toBe('/career');
+  });
 });

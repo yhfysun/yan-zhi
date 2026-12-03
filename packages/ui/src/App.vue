@@ -52,7 +52,7 @@
           <MobileModeSwitch v-if="!hidesMobileWorkspaceControls" />
           <span class="mobile-topbar-title">{{ pageTitle }}</span>
           <div class="mobile-topbar-actions">
-            <WorkspaceModeSwitch v-if="!hidesMobileWorkspaceControls" />
+            <WorkspaceModeSwitch v-if="!hidesMobileWorkspaceControls && route.name !== 'career'" />
             <span v-if="authStore.isLoggedIn" class="mobile-user-avatar">
               {{ authStore.user?.username?.slice(0, 1) || 'U' }}
             </span>
@@ -815,6 +815,7 @@ const ROUTE_TITLES: Record<string, string> = {
   shop: '店铺运营',
   'learning-v2': '学习',
   learning: '学习',
+  career: '求职',
   workflow: '工作流',
   automation: '自动化',
   clip: '剪辑',
@@ -834,6 +835,7 @@ const pageTitle = computed(() => {
   if (route.path.startsWith('/sec')) return '安全';
   if (route.path.startsWith('/shop')) return '店铺运营';
   if (route.path.startsWith('/learning')) return '学习';
+  if (route.path.startsWith('/career')) return '求职';
   return '言智';
 });
 

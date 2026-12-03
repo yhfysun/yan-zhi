@@ -1,6 +1,6 @@
 // 移动端模式白名单（stores/mode.ts 的 isModeAvailable 平台维度）—— 回归测试。
 //
-// 背景（2026-12-03 调整）：手机开放「办公、小说、店铺、运维、安全、学习」六个模式；
+// 背景（2026-12-03 调整）：手机开放「办公、小说、店铺、运维、安全、学习、求职」七个模式；
 // 开发/工作流/自动化/剪辑仍保留桌面入口，不进入移动一级模式。
 //
 // 钉住的契约：
@@ -26,7 +26,7 @@ type ModeModule = typeof import('./mode');
 
 const ALL = MODE_DEFS.map((d) => d.key);
 // 白名单模式必须真的存在于构建期清单里：清单改名/删模式时这里第一时间变红
-const MOBILE_ALLOWED = ALL.filter((k) => ['office', 'novel', 'shop', 'ops', 'sec', 'learning'].includes(k));
+const MOBILE_ALLOWED = ALL.filter((k) => ['office', 'novel', 'shop', 'ops', 'sec', 'learning', 'career'].includes(k));
 
 const REAL_WINDOW = globalThis.window; // 原始 window 引用（测试间恢复，避免污染泄漏）
 
@@ -43,11 +43,11 @@ async function freshModule(
 }
 
 describe('移动端模式白名单（isCapacitor）', () => {
-  it('★ 白名单模式存在性卫兵：六个移动模式必须在构建期清单里（清单漂移即红）', () => {
-    expect(MOBILE_ALLOWED).toEqual(['office', 'ops', 'sec', 'novel', 'shop', 'learning']);
+  it('★ 白名单模式存在性卫兵：七个移动模式必须在构建期清单里（清单漂移即红）', () => {
+    expect(MOBILE_ALLOWED).toEqual(['office', 'ops', 'sec', 'novel', 'shop', 'learning', 'career']);
   });
 
-  it('原生壳下只显示六个移动模式，桌面重工作台不可见', async () => {
+  it('原生壳下只显示七个移动模式，桌面重工作台不可见', async () => {
     const m = await freshModule(true);
     m.setLicensedModes(null); // 未拿到授权：桌面全可见，移动端仍收敛
     const keys = m.visibleModeDefs.value.map((d) => d.key);
@@ -59,6 +59,7 @@ describe('移动端模式白名单（isCapacitor）', () => {
     expect(m.isModeAvailable('novel')).toBe(true);
     expect(m.isModeAvailable('shop')).toBe(true);
     expect(m.isModeAvailable('learning')).toBe(true);
+    expect(m.isModeAvailable('career')).toBe(true);
     expect(m.isModeAvailable('wf')).toBe(false);
     expect(m.isModeAvailable('rpa')).toBe(false);
     expect(m.isModeAvailable('clip')).toBe(false);

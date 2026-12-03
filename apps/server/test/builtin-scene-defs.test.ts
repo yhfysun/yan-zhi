@@ -21,10 +21,11 @@ import { devModeScene } from '../src/plugins/dev-mode/seed';
 import { opsModeScene } from '../src/plugins/ops-shell/seed';
 import { secModeScene } from '../src/plugins/sec-lab/seed';
 import { wfModeScene } from '../src/plugins/wf-mode/seed';
+import { careerModeScene } from '../src/plugins/career-mode/seed';
 import { DOUYIN_AGENT_ID } from '../src/builtin-douyin-agents';
 
 /** 场景卡允许绑定的内置智能体 id（与前端 scenes.test.ts 的 KNOWN_AGENT_IDS 同集合） */
-const ALL: BuiltinSceneDef[] = [...builtinSceneDefs, shopModeScene, devModeScene, opsModeScene, secModeScene, wfModeScene];
+const ALL: BuiltinSceneDef[] = [...builtinSceneDefs, shopModeScene, careerModeScene, devModeScene, opsModeScene, secModeScene, wfModeScene];
 
 const KNOWN_AGENT_IDS = new Set([
   'a_default_assistant',
@@ -42,14 +43,14 @@ const KNOWN_AGENT_IDS = new Set([
 const EXPECTED_KEYS = [
   'office', 'design', 'admin', 'finance', 'operation', 'hr', 'sales', 'legal',
   'data', 'service', 'translate', 'business', 'douyin',
-  'shop',
+  'shop', 'career',
   'code', 'ops', 'sec', 'wf',
 ];
 
 describe('场景配置种子 · 目录结构', () => {
-  it('共 18 条：13 办公岗位 + code/ops/sec/wf/shop 五个模式场景', () => {
+  it('共 19 条：13 办公岗位 + code/ops/sec/wf/shop/career 六个模式场景', () => {
     expect(builtinSceneDefs).toHaveLength(13); // 办公岗位卡（模式场景在插件里）
-    expect(ALL).toHaveLength(18);
+    expect(ALL).toHaveLength(19);
   });
 
   it('键集合与前端 scenes.ts 完全一致（双源不漂移）', () => {
@@ -61,9 +62,9 @@ describe('场景配置种子 · 目录结构', () => {
     expect(new Set(keys).size).toBe(keys.length);
   });
 
-  it('恰好 5 个模式场景（is_mode=true）：code/ops/sec/wf/shop', () => {
+  it('恰好 6 个模式场景（is_mode=true）：code/ops/sec/wf/shop/career', () => {
     const modeKeys = ALL.filter((s) => s.isMode).map((s) => s.key);
-    expect(modeKeys).toEqual(['shop', 'code', 'ops', 'sec', 'wf']);
+    expect(modeKeys).toEqual(['shop', 'career', 'code', 'ops', 'sec', 'wf']);
   });
 
   it('douyin 是办公岗位场景（进欢迎卡轮播，不是模式场景）', () => {

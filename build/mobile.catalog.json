@@ -7,7 +7,8 @@
     "shop",
     "ops",
     "sec",
-    "learning"
+    "learning",
+    "career"
   ],
   "plugins": [
     "office-core",
@@ -16,6 +17,7 @@
     "ops-shell",
     "sec-lab",
     "learning-mode",
+    "career-mode",
     "remote-control",
     "skins"
   ],

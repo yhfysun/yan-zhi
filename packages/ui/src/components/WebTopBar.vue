@@ -26,7 +26,7 @@
       <!-- 当前模式下拉 + 顶部工作方式切换 + 工具“更多”。 -->
       <nav v-if="!modeLocked" class="title-nav">
         <ModeSwitcher class="titlebar-mode-switcher" />
-        <WorkspaceModeSwitch class="titlebar-lead-switch" />
+        <WorkspaceModeSwitch v-if="route.name !== 'career'" class="titlebar-lead-switch" />
         <button
           class="title-nav-item"
           :class="{ active: isActive('/browser') }"

@@ -29,12 +29,12 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    // v5（2026-12-02）：同步 AI 导演、固定助手边界与游戏工作室新交互；版本号随文档内容升级
-    expect(APP_GUIDE_VERSION).toBe(5);
+    // v6（2026-12-03）：同步求职工作台、定制简历和移动端模式边界；版本号随文档内容升级
+    expect(APP_GUIDE_VERSION).toBe(6);
     expect(allContent).toContain('游戏工作室');
     expect(allContent).toContain('AI 导演');
-    expect(allContent).toContain('十一项产品模式');
-    expect(allContent).toContain('移动端收敛为办公、店铺、运维、安全、学习五个模式');
+    expect(allContent).toContain('定制简历');
+    expect(allContent).toContain('移动端收敛为办公、小说、店铺、运维、安全、学习、求职七个模式');
     expect(allContent).toContain('22 个学科');
     expect(allContent).toContain('固定角色助手');
     expect(allContent).toContain('试玩 / 制作 / 素材 / AI');

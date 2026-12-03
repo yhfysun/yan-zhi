@@ -28,6 +28,7 @@ export type SceneKey =
   | 'office' | 'code' | 'design'
   | 'admin' | 'finance' | 'operation' | 'hr' | 'sales' | 'legal' | 'data' | 'service'
   | 'translate' | 'business' | 'douyin'
+  | 'career'
   | 'ops' | 'sec'
   | 'wf'
   | '';
@@ -332,6 +333,30 @@ export const SCENES: SceneDef[] = [
       '- 浏览器导航同一 URL 只做一次；页面未就绪时改用 browser_get_tabs / browser_get_page_content 等待，不得连续重复 browser_navigate。',
     ].join('\n'),
     skillKeywords: ['选品', '店铺', '亚马逊', 'amazon', '淘宝', '1688', '跨境', 'listing', '利润', 'shop'],
+    isMode: true,
+  },
+  {
+    key: 'career',
+    label: '求职工作台',
+    icon: Suitcase,
+    color: '#2457d6',
+    desc: '岗位筛选 · 证据匹配 · 定制简历 · 面试复盘',
+    examples: [
+      '评估这个岗位是否值得投递',
+      '对照我的真实经历找出匹配证据和缺口',
+      '为这个岗位生成一份不改事实的简历草稿',
+    ],
+    agentId: 'a_default_assistant',
+    prompt: [
+      '## 当前场景：求职工作台',
+      '用户处于候选人视角的求职工作台。你负责判断岗位、核对证据和起草材料，最终决定与提交始终由用户完成。',
+      '- 先核验岗位来源、更新时间、地点、薪资、工作方式和硬性门槛，再讨论匹配度。',
+      '- 每条匹配结论必须对应真实履历证据；缺少证据时明确写“待补”，不得虚构数字、职级、公司、职责或成果。',
+      '- 定制简历和求职信只改写表达与顺序，不新增事实；导出前逐项核验数字、时间线与职责范围。',
+      '- 不自动投递、不自动发送邮件、不绕过登录或验证码，也不替用户承诺薪资或入职时间。',
+      '- 用户要求放弃某岗位时记录原因，用于后续复盘，不反复劝投。',
+    ].join('\n'),
+    skillKeywords: ['求职', '招聘', '简历', '岗位', '面试', 'jd', '定制简历', 'career'],
     isMode: true,
   },
   // ===== 以下为模式场景：不出现在欢迎卡，由模式挂载时自动激活 =====

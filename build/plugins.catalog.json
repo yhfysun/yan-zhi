@@ -84,6 +84,23 @@
       "notes": "默认只在 Pro 档随包；学习数据、API 与学习陪练智能体留在基座，插件只贡献模式与页面入口",
       "frontendBundle": true
     },
+    "career-mode": {
+      "kind": "mode",
+      "modeKey": "career",
+      "label": "求职工作台",
+      "desc": "岗位筛选 · 证据匹配 · 定制简历 · 面试复盘",
+      "icon": "Suitcase",
+      "route": "/career",
+      "backendEntry": "apps/server/src/plugins/career-mode.ts",
+      "manifestExport": "careerModeManifest",
+      "frontendViews": [
+        "views/CareerWorkbench.vue",
+        "components/career/**"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "候选人视角的求职漏斗；首版数据留本地，只生成草稿，不自动投递或发信。"
+    },
     "game-studio": {
       "kind": "mode",
       "modeKey": "game-studio",
@@ -340,6 +357,7 @@
       "clip-mode",
       "director-mode",
       "novel-studio",
+      "career-mode",
       "ops-shell",
       "cicd-pipeline",
       "java-suite",
