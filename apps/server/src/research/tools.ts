@@ -129,7 +129,7 @@ class ResearchReadTool implements BuiltInTool {
 
 class ResearchTranscriptTool implements BuiltInTool {
   name = 'research_transcript';
-  description = '只读提取 B 站、YouTube 或小宇宙链接的公开字幕/转写内容。可传入检索结果中的 sourceId，返回会保留该编号供最终回答引用。未配置转写能力或需要登录时返回明确错误，不伪装成正文。';
+  description = '只读提取 B 站或 YouTube 链接已有的公开字幕。可传入检索结果中的 sourceId，返回会保留该编号供最终回答引用。不自动转写视频音频，需要登录或没有字幕时返回明确错误。';
   readsExternalState = true;
   inputSchema = {
     type: 'object',

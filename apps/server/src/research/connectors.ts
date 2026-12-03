@@ -200,7 +200,7 @@ const CHANNELS: ResearchChannel[] = [
   { key: 'bilibili', name: 'B 站', tier: 'default', description: '公开视频搜索、详情与已有字幕', actions: ['search', 'read', 'transcript'], status: 'ready', limitation: '未登录时只能读取公开字幕；风控时会明确失败。' },
   { key: 'github', name: 'GitHub', tier: 'default', description: '仓库搜索、README、Issue 与 PR 正文', actions: ['search', 'read'], status: 'ready', limitation: '匿名 API 有速率限制。' },
   { key: 'v2ex', name: 'V2EX', tier: 'optional', description: '公开索引搜索与网页正文读取', actions: ['search', 'read'], status: 'limited', limitation: '搜索依赖公开搜索索引，不读取登录内容。' },
-  { key: 'youtube', name: 'YouTube', tier: 'optional', description: '公开索引搜索与页面可读信息', actions: ['search', 'read'], status: 'limited', limitation: '首版不保存视频字幕，也不绕过地区或登录限制。' },
+  { key: 'youtube', name: 'YouTube', tier: 'optional', description: '公开索引搜索、视频详情与已有公开字幕', actions: ['search', 'read', 'transcript'], status: 'limited', limitation: '只读取无需登录即可访问的已有字幕；不自动转写视频音频。' },
   { key: 'xiaohongshu', name: '小红书', tier: 'optional', description: '公开索引中的笔记标题与链接', actions: ['search'], status: 'limited', limitation: '不读取登录态、图片、评论或反爬内容；需要站内正文时应打开原链接。' },
   { key: 'xueqiu', name: '雪球', tier: 'optional', description: '公开索引搜索', actions: ['search'], status: 'limited', limitation: '不接入行情或登录接口。' },
 ];
@@ -645,6 +645,132 @@ async function readBilibili(url: string, maxChars: number, transcriptOnly: boole
   return webItem(data.title, url, text, 'bilibili', data.owner?.name || '', '', maxChars);
 }
 
+function extractBalancedObject(source: string, marker: string): string {
+  const markerIndex = source.indexOf(marker);
+  if (markerIndex < 0) return '';
+  const start = source.indexOf('{', markerIndex + marker.length);
+  if (start < 0) return '';
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = start; index < source.length; index += 1) {
+    const char = source[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+    if (char === '{') depth += 1;
+    else if (char === '}') {
+      depth -= 1;
+      if (depth === 0) return source.slice(start, index + 1);
+    }
+  }
+  return '';
+}
+
+function youtubeVideoId(rawUrl: string): string {
+  const url = new URL(rawUrl);
+  const host = url.hostname.toLowerCase();
+  if (host === 'youtu.be') return url.pathname.split('/').filter(Boolean)[0] || '';
+  if (!host.endsWith('youtube.com')) return '';
+  const fromQuery = url.searchParams.get('v') || '';
+  if (fromQuery) return fromQuery;
+  return url.pathname.match(/\/(?:shorts|embed|live)\/([^/?#]+)/)?.[1] || '';
+}
+
+function youtubePlayerResponse(html: string): any | null {
+  const json = extractBalancedObject(html, 'ytInitialPlayerResponse');
+  if (!json) return null;
+  try {
+    return JSON.parse(json);
+  } catch {
+    return null;
+  }
+}
+
+async function readYoutube(
+  url: string,
+  maxChars: number,
+  transcriptOnly: boolean,
+  signal?: AbortSignal,
+): Promise<ResearchItem> {
+  if (!youtubeVideoId(url)) throw new ResearchError('BAD_INPUT', '无法从 YouTube 链接识别视频 ID。');
+  const response = await fetchText(url, {
+    signal,
+    headers: {
+      accept: 'text/html,application/xhtml+xml',
+      'accept-language': 'zh-CN,zh;q=0.9,en;q=0.7',
+    },
+  });
+  const player = youtubePlayerResponse(response.text);
+  const details = player?.videoDetails || {};
+  const title = String(details.title || '').trim();
+  const author = String(details.author || '').trim();
+  const publishedAt = String(
+    player?.microformat?.playerMicroformatRenderer?.publishDate
+    || player?.microformat?.playerMicroformatRenderer?.uploadDate
+    || '',
+  );
+  if (!transcriptOnly) {
+    const fallback = title ? null : extractReadableHtml(response.text, response.url, maxChars, 'youtube');
+    if (fallback) return fallback;
+    return webItem(
+      title || 'YouTube 视频',
+      url,
+      [
+        details.shortDescription || '',
+        `频道：${author}`,
+        details.lengthSeconds ? `时长：${details.lengthSeconds} 秒` : '',
+      ].filter(Boolean).join('\n'),
+      'youtube',
+      author,
+      publishedAt,
+      maxChars,
+    );
+  }
+
+  const tracks = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+  if (!Array.isArray(tracks) || !tracks.length) {
+    throw new ResearchError('NOT_FOUND', '该 YouTube 视频没有公开字幕轨道。', '可打开原视频查看站点自动字幕或稍后重试。');
+  }
+  const track = tracks.find((item: any) => String(item?.languageCode || '').toLowerCase().startsWith('zh'))
+    || tracks.find((item: any) => String(item?.languageCode || '').toLowerCase().startsWith('en'))
+    || tracks[0];
+  const baseUrl = String(track?.baseUrl || '').trim();
+  if (!baseUrl) throw new ResearchError('NOT_FOUND', 'YouTube 字幕地址为空。');
+  const captionUrl = new URL(baseUrl);
+  captionUrl.searchParams.set('fmt', 'json3');
+  const caption = await fetchJson(captionUrl.toString(), {
+    signal,
+    trusted: true,
+    headers: {
+      referer: 'https://www.youtube.com/',
+      origin: 'https://www.youtube.com',
+      accept: 'application/json',
+    },
+  });
+  const text = (caption?.events || [])
+    .map((event: any) => (event?.segs || []).map((seg: any) => String(seg?.utf8 || '')).join(''))
+    .filter(Boolean)
+    .join('\n');
+  if (!text.trim()) throw new ResearchError('NOT_FOUND', 'YouTube 公开字幕没有可读取文本。');
+  return webItem(
+    title || 'YouTube 视频字幕',
+    url,
+    text,
+    'youtube',
+    author,
+    publishedAt,
+    maxChars,
+  );
+}
+
 export async function readResearch(
   input: { url: unknown; maxChars?: unknown; transcriptOnly?: unknown; sourceId?: unknown },
   signal?: AbortSignal,
@@ -664,8 +790,10 @@ export async function readResearch(
   } else if (host === 'github.com' || host === 'www.github.com') {
     if (transcriptOnly) throw new ResearchError('UNSUPPORTED', 'GitHub 链接不支持字幕转写。');
     item = await readGithub(url, maxChars, signal);
+  } else if (host === 'youtube.com' || host.endsWith('.youtube.com') || host === 'youtu.be') {
+    item = await readYoutube(url, maxChars, transcriptOnly, signal);
   } else {
-    if (transcriptOnly) throw new ResearchError('UNSUPPORTED', '首版仅支持 B 站公开字幕转写。');
+    if (transcriptOnly) throw new ResearchError('UNSUPPORTED', '首版仅支持 B 站与 YouTube 公开字幕读取。');
     const response = await fetchText(url, { signal });
     if (response.contentType.includes('application/json')) {
       item = webItem(url, response.url, JSON.stringify(JSON.parse(response.text), null, 2), 'web', '', '', maxChars);

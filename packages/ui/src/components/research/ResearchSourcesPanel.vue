@@ -156,13 +156,14 @@ function formatDate(value: string): string {
 
 function readLabel(source: ResearchSource): string {
   if (source.contentLoaded) return '重新读取';
-  return source.channel === 'bilibili' ? '读取字幕' : '继续读取';
+  return source.channel === 'bilibili' || source.channel === 'youtube' ? '读取字幕' : '继续读取';
 }
 
 function readSource(source: ResearchSource): void {
+  const transcriptOnly = source.channel === 'bilibili' || source.channel === 'youtube';
   void researchStore.readSource(props.conversationId, source, {
-    transcriptOnly: source.channel === 'bilibili',
-    maxChars: source.channel === 'bilibili' ? 20_000 : 12_000,
+    transcriptOnly,
+    maxChars: transcriptOnly ? 20_000 : 12_000,
   });
 }
 

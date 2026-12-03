@@ -14,6 +14,10 @@ import {
 import { registerResearchTools, RESEARCH_TOOL_NAMES } from '../src/research/tools.js';
 import { classifyToolAction } from '../src/tool-permission.js';
 
+vi.mock('node:dns/promises', () => ({
+  lookup: vi.fn(async () => [{ address: '8.8.8.8', family: 4 }]),
+}));
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -150,6 +154,118 @@ describe('built-in research connectors', () => {
     expect(result.sourceId).toBe('S2');
     expect(result.items[0].sourceId).toBe('S2');
     expect(result.budget.action).toBe('read');
+  });
+
+  it('reads public YouTube captions and keeps the requested source id', async () => {
+    const fetchMock = vi.fn(async (url: string | URL | Request) => {
+      const target = String(url);
+      if (target.includes('/watch')) {
+        return new Response(`
+          <html>
+            <head><title>公开历史课 - YouTube</title></head>
+            <body>
+              <script>
+                var ytInitialPlayerResponse = {
+                  "videoDetails": {
+                    "title": "公开历史课",
+                    "author": "公开历史频道",
+                    "shortDescription": "介绍五四运动的公开课程。",
+                    "lengthSeconds": "120"
+                  },
+                  "captions": {
+                    "playerCaptionsTracklistRenderer": {
+                      "captionTracks": [{
+                        "baseUrl": "https://www.youtube.com/api/timedtext?v=fixture&lang=zh-Hans",
+                        "languageCode": "zh-Hans",
+                        "name": { "simpleText": "中文（自动）" }
+                      }]
+                    }
+                  },
+                  "microformat": {
+                    "playerMicroformatRenderer": {
+                      "publishDate": "2026-05-01"
+                    }
+                  }
+                };
+              </script>
+            </body>
+          </html>
+        `, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+      }
+      return Response.json({
+        events: [
+          { segs: [{ utf8: '第一句公开字幕' }] },
+          { segs: [{ utf8: '第二句公开字幕' }] },
+        ],
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await readResearch({
+      url: 'https://www.youtube.com/watch?v=fixture',
+      transcriptOnly: true,
+      sourceId: 'S5',
+    }, undefined, { guard: new ResearchCallGuard() });
+
+    expect(result.items[0]).toMatchObject({
+      sourceId: 'S5',
+      channel: 'youtube',
+      title: '公开历史课',
+      author: '公开历史频道',
+    });
+    expect(result.items[0].text).toContain('第一句公开字幕');
+    expect(result.items[0].text).toContain('第二句公开字幕');
+    expect(result.budget.action).toBe('transcript');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('returns a clear not-found error when YouTube has no public captions', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(`
+      <html><body><script>
+        var ytInitialPlayerResponse = {
+          "videoDetails": { "title": "无字幕视频", "author": "频道" }
+        };
+      </script></body></html>
+    `, { status: 200, headers: { 'content-type': 'text/html' } })));
+
+    await expect(readResearch({
+      url: 'https://youtu.be/noCaptions',
+      transcriptOnly: true,
+    }, undefined, { guard: new ResearchCallGuard() })).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+      message: '该 YouTube 视频没有公开字幕轨道。',
+    });
+  });
+
+  it('reads public YouTube video metadata without a transcript', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(`
+      <html><body><script>
+        var ytInitialPlayerResponse = {
+          "videoDetails": {
+            "title": "公开视频详情",
+            "author": "公开频道",
+            "shortDescription": "这是一个可公开读取的视频说明。",
+            "lengthSeconds": "90"
+          },
+          "microformat": {
+            "playerMicroformatRenderer": {
+              "publishDate": "2026-04-20"
+            }
+          }
+        };
+      </script></body></html>
+    `, { status: 200, headers: { 'content-type': 'text/html' } })));
+
+    const result = await readResearch({
+      url: 'https://www.youtube.com/watch?v=metadataOnly',
+    }, undefined, { guard: new ResearchCallGuard() });
+
+    expect(result.items[0]).toMatchObject({
+      channel: 'youtube',
+      title: '公开视频详情',
+      author: '公开频道',
+    });
+    expect(result.items[0].text).toContain('可公开读取的视频说明');
   });
 
   it('falls back to the public index when the Bilibili search API is blocked', async () => {

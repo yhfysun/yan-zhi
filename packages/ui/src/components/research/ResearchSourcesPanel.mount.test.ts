@@ -16,23 +16,42 @@ vi.mock('../../api/client', () => ({ api: apiMock }));
 
 let app: App | null = null;
 
-const groups: ResearchSourceGroup[] = [{
-  channel: 'web',
-  label: '网页',
-  sources: [{
-    sourceId: 'S1',
+const groups: ResearchSourceGroup[] = [
+  {
     channel: 'web',
-    title: '官方规范',
-    url: 'https://example.com/spec',
-    author: 'Example',
-    publishedAt: '2026-12-03',
-    summary: '检索摘要',
-    content: '',
-    contentLoaded: false,
-    truncated: false,
-    toolCallId: 'call-search',
-  }],
-}];
+    label: '网页',
+    sources: [{
+      sourceId: 'S1',
+      channel: 'web',
+      title: '官方规范',
+      url: 'https://example.com/spec',
+      author: 'Example',
+      publishedAt: '2026-12-03',
+      summary: '检索摘要',
+      content: '',
+      contentLoaded: false,
+      truncated: false,
+      toolCallId: 'call-search',
+    }],
+  },
+  {
+    channel: 'youtube',
+    label: 'YouTube',
+    sources: [{
+      sourceId: 'S2',
+      channel: 'youtube',
+      title: '公开讲座',
+      url: 'https://www.youtube.com/watch?v=fixture',
+      author: '公开频道',
+      publishedAt: '2026-12-02',
+      summary: '公开视频摘要',
+      content: '',
+      contentLoaded: false,
+      truncated: false,
+      toolCallId: 'call-search',
+    }],
+  },
+];
 
 const budget: ResearchBudget = {
   action: 'search',
@@ -106,6 +125,7 @@ describe('ResearchSourcesPanel', () => {
     expect(host.textContent).toContain('网页');
     expect(host.textContent).toContain('官方规范');
     expect(host.textContent).toContain('当前窗口剩余 18/20 次');
+    expect(host.textContent).toContain('读取字幕');
 
     const readButton = [...host.querySelectorAll('button')]
       .find((button) => button.textContent?.includes('继续读取')) as HTMLButtonElement;
