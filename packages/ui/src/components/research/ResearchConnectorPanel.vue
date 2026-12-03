@@ -180,7 +180,7 @@ onMounted(() => { void loadStatus(); });
       <div><ShieldCheck :size="18" /><span><b>严格只读</b><small>无发帖、点赞、私信；评论只读</small></span></div>
       <div><PlugZap :size="18" /><span><b>自研连接器</b><small>固定公开接口，不让模型执行 Shell</small></span></div>
       <div><ShieldCheck :size="18" /><span><b>凭据不进入模型</b><small>授权 Cookie 加密保存，仅服务端读取</small></span></div>
-      <div><Search :size="18" /><span><b>{{ channels.length }} 个渠道</b><small>公开接口与公开索引分层</small></span></div>
+      <div><Search :size="18" /><span><b>{{ loading ? '…' : channels.length }} 个渠道</b><small>公开接口与公开索引分层</small></span></div>
     </div>
 
     <section class="research-section research-auth-panel" aria-labelledby="research-xhs-auth-title">
