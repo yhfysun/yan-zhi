@@ -58,6 +58,15 @@ const memoryStore: any = reactive({
   dreamTotal: 0,
   dreamRunning: false,
   dreamConfig: { enabled: true, hour: 2.5 },
+  observability: {
+    generatedAt: Date.now(),
+    windowDays: 7,
+    queue: { pending: 1, running: 0, completed: 3, failed: 1, due: 0, oldestPendingAt: null, completed24h: 2, failed24h: 1, maxAttempts: 5, failedJobs: [] },
+    vector: { enabled: true, dimension: 1536, embedded: 10, indexed: 9, missing: 1, coverage: 0.9 },
+    recall: { total: 4, withResults: 3, zeroResults: 1, resultRate: 0.75, vectorCalls: 3, fallbackCalls: 1, fallbackRate: 0.25, avgCandidates: 8, avgDurationMs: 42, p95DurationMs: 80 },
+    promptCache: { calls: 5, cachedCalls: 3, cachedCallRate: 0.6, inputTokens: 1000, cacheReadTokens: 3000, cacheWriteTokens: 200, hitRate: 0.75, costCny: 0.25 },
+  },
+  observabilityLoading: false,
   loadGovernanceStats: vi.fn(async () => memoryStore.governanceStats),
   loadGovernanceConfig: vi.fn(async () => memoryStore.governanceConfig),
   loadCandidates: vi.fn(async () => ({ rows: memoryStore.candidates, total: 1 })),
@@ -66,6 +75,8 @@ const memoryStore: any = reactive({
   loadTombstones: vi.fn(async () => {}),
   loadDreamConfig: vi.fn(async () => {}),
   loadDreamLog: vi.fn(async () => {}),
+  loadObservability: vi.fn(async () => memoryStore.observability),
+  retryExtractJob: vi.fn(async () => {}),
   createMemory: vi.fn(async () => ({})),
   updateMemory: vi.fn(async () => ({})),
   deleteMemory: vi.fn(async () => ({ id: 'm1', deleted: true })),
@@ -142,5 +153,8 @@ describe('记忆中心挂载', () => {
     expect(host.textContent).toContain('平衡');
     expect(host.textContent).toContain('省心');
     expect(host.textContent).toContain('冲突、删除和敏感内容仍会拦截');
+    expect(host.textContent).toContain('运行观测');
+    expect(host.textContent).toContain('抽取队列');
+    expect(host.textContent).toContain('提示词缓存');
   });
 });

@@ -76,6 +76,7 @@ describe('memory_vec 万级召回', () => {
   beforeAll(() => {
     db.prepare('DELETE FROM memory_vec WHERE user_id = ?').run(USER_ID);
     db.prepare('DELETE FROM memory WHERE user_id = ?').run(USER_ID);
+    db.prepare('DELETE FROM memory_recall_metric WHERE user_id = ?').run(USER_ID);
     bumpMemoryCache(USER_ID);
 
     const fill = db.prepare(
@@ -143,6 +144,7 @@ describe('memory_vec 万级召回', () => {
   afterAll(() => {
     db.prepare('DELETE FROM memory_vec WHERE user_id = ?').run(USER_ID);
     db.prepare('DELETE FROM memory WHERE user_id = ?').run(USER_ID);
+    db.prepare('DELETE FROM memory_recall_metric WHERE user_id = ?').run(USER_ID);
     bumpMemoryCache(USER_ID);
   });
 
@@ -161,5 +163,9 @@ describe('memory_vec 万级召回', () => {
     expect(items.map((x) => x.id)).not.toContain('mem_vec_other_agent');
     expect(items.map((x) => x.id)).not.toContain('mem_vec_other_session');
     expect(elapsed, '万级 memory_vec 召回不应退化为全量逐条余弦').toBeLessThan(8_000);
+    const metric = db.prepare(
+      'SELECT COUNT(*) AS c FROM memory_recall_metric WHERE user_id = ?',
+    ).get(USER_ID) as { c: number };
+    expect(metric.c).toBeGreaterThan(0);
   });
 });

@@ -118,6 +118,61 @@ export interface MemoryGovernanceConfig {
   restoreDays: number;
 }
 
+export interface MemoryObservabilitySnapshot {
+  generatedAt: number;
+  windowDays: number;
+  queue: {
+    pending: number;
+    running: number;
+    completed: number;
+    failed: number;
+    due: number;
+    oldestPendingAt: number | null;
+    completed24h: number;
+    failed24h: number;
+    maxAttempts: number;
+    failedJobs: Array<{
+      id: string;
+      conversation_id: string;
+      agent_id: string | null;
+      attempts: number;
+      last_error: string | null;
+      next_run_at: number;
+      updated_at: number;
+    }>;
+  };
+  vector: {
+    enabled: boolean;
+    dimension: number;
+    embedded: number;
+    indexed: number;
+    missing: number;
+    coverage: number;
+  };
+  recall: {
+    total: number;
+    withResults: number;
+    zeroResults: number;
+    resultRate: number;
+    vectorCalls: number;
+    fallbackCalls: number;
+    fallbackRate: number;
+    avgCandidates: number;
+    avgDurationMs: number;
+    p95DurationMs: number;
+  };
+  promptCache: {
+    calls: number;
+    cachedCalls: number;
+    cachedCallRate: number;
+    inputTokens: number;
+    cacheReadTokens: number;
+    cacheWriteTokens: number;
+    hitRate: number;
+    costCny: number;
+  };
+}
+
 function readToken(): string | null {
   try {
     return localStorage.getItem('auth_token');
@@ -170,6 +225,8 @@ export const useMemoryStore = defineStore('memory', () => {
   const decisionDays = ref<MemoryDecisionOptions['days']>(0);
   const tombstones = ref<MemoryTombstoneRow[]>([]);
   const governanceLoading = ref(false);
+  const observability = ref<MemoryObservabilitySnapshot | null>(null);
+  const observabilityLoading = ref(false);
 
   async function loadMemories(opts?: {
     dimension?: MemoryDimension;
@@ -226,6 +283,27 @@ export const useMemoryStore = defineStore('memory', () => {
     if ('error' in r) throw new Error(r.error);
     governanceStats.value = r.data;
     return r.data;
+  }
+
+  async function loadObservability(days = 7): Promise<MemoryObservabilitySnapshot> {
+    observabilityLoading.value = true;
+    try {
+      const r = await api.get<MemoryObservabilitySnapshot>(`/memory/observability?days=${days}`);
+      if ('error' in r) throw new Error(r.error);
+      observability.value = r.data;
+      return r.data;
+    } finally {
+      observabilityLoading.value = false;
+    }
+  }
+
+  async function retryExtractJob(id: string): Promise<void> {
+    const r = await api.post<{ retried: boolean; observability: MemoryObservabilitySnapshot }>(
+      `/memory/extract-jobs/${id}/retry`,
+      {},
+    );
+    if ('error' in r) throw new Error(r.error);
+    observability.value = r.data.observability;
   }
 
   async function loadCandidates(opts: {
@@ -385,11 +463,15 @@ export const useMemoryStore = defineStore('memory', () => {
     decisionDays,
     tombstones,
     governanceLoading,
+    observability,
+    observabilityLoading,
     loadMemories,
     updateMemory,
     deleteMemory,
     createMemory,
     loadGovernanceStats,
+    loadObservability,
+    retryExtractJob,
     loadCandidates,
     decideCandidate,
     decideCandidates,

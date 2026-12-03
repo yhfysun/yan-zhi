@@ -6,6 +6,11 @@ import {
 } from '../src/services/memory-sensitive.js';
 
 describe('记忆敏感信息评测集', () => {
+  it('评测集已达到生产回归规模', () => {
+    expect(cases.length).toBeGreaterThanOrEqual(100);
+    expect(new Set(cases.filter((item) => item.expected === 'reject').map((item) => item.category)).size).toBeGreaterThanOrEqual(3);
+  });
+
   it('真实保留/拒绝样本全部符合预期', () => {
     const failures = cases.flatMap((item) => {
       const result = classifySensitiveMemoryContent(item.text);

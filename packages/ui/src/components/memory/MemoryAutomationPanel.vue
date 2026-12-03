@@ -127,6 +127,8 @@
         </div>
         <el-button class="log-button" text :icon="History" @click="openDreamLog">查看整理记录</el-button>
       </section>
+
+      <MemoryObservabilityPanel />
     </div>
 
     <aside class="automation-aside">
@@ -169,6 +171,7 @@ import {
 } from 'lucide-vue-next';
 import { useMemoryStore, type MemoryGovernanceMode } from '../../stores/memory';
 import { formatMemoryTime, parseMemoryJson } from './memory-utils';
+import MemoryObservabilityPanel from './MemoryObservabilityPanel.vue';
 
 const emit = defineEmits<{ changed: [] }>();
 const store = useMemoryStore();

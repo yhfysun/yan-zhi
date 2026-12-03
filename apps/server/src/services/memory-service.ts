@@ -4,7 +4,7 @@
 import type { Message, Platform, Model } from '@yan-zhi/shared';
 import { estimateTokens } from '@yan-zhi/shared';
 import { LlmClient } from '@yan-zhi/core';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { db } from '../db.js';
 import * as dbMeta from '../db.js';
 import { embedText } from './ollama-embed.js';
@@ -430,6 +430,166 @@ export interface RetrieveOptions {
   withScores?: boolean;
 }
 
+export interface MemoryRecallMetrics {
+  total: number;
+  withResults: number;
+  zeroResults: number;
+  resultRate: number;
+  vectorCalls: number;
+  fallbackCalls: number;
+  fallbackRate: number;
+  avgCandidates: number;
+  avgDurationMs: number;
+  p95DurationMs: number;
+}
+
+export interface MemoryVectorHealth {
+  enabled: boolean;
+  dimension: number;
+  embedded: number;
+  indexed: number;
+  missing: number;
+  coverage: number;
+}
+
+export interface PromptCacheMetrics {
+  calls: number;
+  cachedCalls: number;
+  cachedCallRate: number;
+  inputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  hitRate: number;
+  costCny: number;
+}
+
+export function recordMemoryRecallMetric(input: {
+  userId: string;
+  conversationId?: string;
+  agentId?: string | null;
+  query: string;
+  vectorAvailable: boolean;
+  vectorHits: number;
+  keywordHits: number;
+  candidateCount: number;
+  resultCount: number;
+  durationMs: number;
+  fallbackReason?: string | null;
+  now?: number;
+}): void {
+  try {
+    const queryHash = createHash('sha1').update(input.query).digest('hex');
+    db.prepare(
+      `INSERT INTO memory_recall_metric
+       (id, user_id, conversation_id, agent_id, query_hash, vector_available, vector_hits,
+        keyword_hits, candidate_count, result_count, duration_ms, fallback_reason, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      `memrecall_${randomUUID()}`,
+      input.userId,
+      input.conversationId || null,
+      input.agentId || null,
+      queryHash,
+      input.vectorAvailable ? 1 : 0,
+      Math.max(0, Math.round(input.vectorHits)),
+      Math.max(0, Math.round(input.keywordHits)),
+      Math.max(0, Math.round(input.candidateCount)),
+      Math.max(0, Math.round(input.resultCount)),
+      Math.max(0, Math.round(input.durationMs)),
+      input.fallbackReason || null,
+      input.now || Date.now(),
+    );
+  } catch { /* 观测写入绝不影响召回 */ }
+}
+
+export function getMemoryRecallMetrics(userId: string, days = 7, now = Date.now()): MemoryRecallMetrics {
+  const since = now - Math.max(1, Math.min(days, 365)) * 86_400_000;
+  const rows = db.prepare(
+    `SELECT result_count, duration_ms, vector_available, fallback_reason, candidate_count
+     FROM memory_recall_metric WHERE user_id = ? AND created_at >= ?`,
+  ).all(userId, since) as Array<{
+    result_count: number;
+    duration_ms: number;
+    vector_available: number;
+    fallback_reason: string | null;
+    candidate_count: number;
+  }>;
+  const total = rows.length;
+  const withResults = rows.filter((row) => Number(row.result_count) > 0).length;
+  const fallbackCalls = rows.filter((row) => row.fallback_reason && row.fallback_reason !== 'none').length;
+  const vectorCalls = rows.filter((row) => Number(row.vector_available) === 1).length;
+  const durations = rows.map((row) => Number(row.duration_ms) || 0).sort((a, b) => a - b);
+  const p95 = durations.length
+    ? durations[Math.min(durations.length - 1, Math.ceil(durations.length * 0.95) - 1)]
+    : 0;
+  const candidates = rows.reduce((sum, row) => sum + Number(row.candidate_count || 0), 0);
+  return {
+    total,
+    withResults,
+    zeroResults: total - withResults,
+    resultRate: total ? withResults / total : 0,
+    vectorCalls,
+    fallbackCalls,
+    fallbackRate: total ? fallbackCalls / total : 0,
+    avgCandidates: total ? candidates / total : 0,
+    avgDurationMs: total ? durations.reduce((sum, value) => sum + value, 0) / total : 0,
+    p95DurationMs: p95,
+  };
+}
+
+export function getMemoryVectorHealth(userId: string): MemoryVectorHealth {
+  const enabled = memoryVectorEnabled();
+  const embedded = Number((db.prepare(
+    `SELECT COUNT(*) AS c FROM memory
+     WHERE user_id = ? AND embedding IS NOT NULL AND COALESCE(status, 'active') = 'active'`,
+  ).get(userId) as { c?: number } | undefined)?.c || 0);
+  let indexed = 0;
+  if (enabled) {
+    try {
+      indexed = Number((db.prepare(
+        `SELECT COUNT(*) AS c FROM memory m
+         JOIN memory_vec v ON v.memory_rowid = m.rowid
+         WHERE m.user_id = ? AND m.embedding IS NOT NULL AND COALESCE(m.status, 'active') = 'active'`,
+      ).get(userId) as { c?: number } | undefined)?.c || 0);
+    } catch { indexed = 0; }
+  }
+  return {
+    enabled,
+    dimension: memoryVectorDimension(),
+    embedded,
+    indexed,
+    missing: Math.max(0, embedded - indexed),
+    coverage: !enabled ? 0 : embedded ? indexed / embedded : 1,
+  };
+}
+
+export function getPromptCacheMetrics(userId: string, days = 7, now = Date.now()): PromptCacheMetrics {
+  const since = now - Math.max(1, Math.min(days, 365)) * 86_400_000;
+  const row = db.prepare(
+    `SELECT COUNT(*) AS calls,
+            SUM(CASE WHEN cache_read_tokens > 0 THEN 1 ELSE 0 END) AS cached_calls,
+            COALESCE(SUM(input_tokens), 0) AS input_tokens,
+            COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
+            COALESCE(SUM(cache_write_tokens), 0) AS cache_write_tokens,
+            COALESCE(SUM(cost_cny), 0) AS cost_cny
+     FROM usage_event WHERE user_id = ? AND created_at >= ?`,
+  ).get(userId, since) as any;
+  const calls = Number(row?.calls || 0);
+  const cachedCalls = Number(row?.cached_calls || 0);
+  const inputTokens = Number(row?.input_tokens || 0);
+  const cacheReadTokens = Number(row?.cache_read_tokens || 0);
+  return {
+    calls,
+    cachedCalls,
+    cachedCallRate: calls ? cachedCalls / calls : 0,
+    inputTokens,
+    cacheReadTokens,
+    cacheWriteTokens: Number(row?.cache_write_tokens || 0),
+    hitRate: inputTokens + cacheReadTokens ? cacheReadTokens / (inputTokens + cacheReadTokens) : 0,
+    costCny: Number(row?.cost_cny || 0),
+  };
+}
+
 /**
  * 检索本轮相关记忆：
  * - sqlite-vec 可用时先按用户/类型/智能体/会话作用域做 KNN；
@@ -444,8 +604,17 @@ export async function retrieveRelevantMemories(
   query: string,
   opts: RetrieveOptions = {},
 ): Promise<RetrievedMemory[]> {
+  const startedAt = Date.now();
   const cfg = getInjectionConfig();
-  if (!cfg.enabled) return [];
+  if (!cfg.enabled) {
+    recordMemoryRecallMetric({
+      userId, conversationId: opts.conversationId, agentId,
+      query, vectorAvailable: false, vectorHits: 0, keywordHits: 0,
+      candidateCount: 0, resultCount: 0, durationMs: Date.now() - startedAt,
+      fallbackReason: 'disabled',
+    });
+    return [];
+  }
   const q = String(query || '').trim();
   if (!q) return [];
   const topK = Math.min(opts.topK ?? cfg.topK, 30);
@@ -457,8 +626,28 @@ export async function retrieveRelevantMemories(
   const vectorHits = qVec
     ? queryMemoryVectorCandidates(userId, agentId, opts.conversationId, qVec, topK)
     : null;
+  const vectorSearchAvailable = vectorHits !== null;
+  let candidateItems: CachedMemItem[] = [];
+  let vectorHitCount = vectorHits?.size || 0;
+  let keywordHitCount = 0;
+  let fallbackReason: string | null = qVec ? (vectorHits ? 'none' : 'vector_unavailable') : 'embedding_unavailable';
+  const finish = (items: RetrievedMemory[]): RetrievedMemory[] => {
+    recordMemoryRecallMetric({
+      userId,
+      conversationId: opts.conversationId,
+      agentId,
+      query: q,
+      vectorAvailable: vectorSearchAvailable,
+      vectorHits: vectorHitCount,
+      keywordHits: keywordHitCount,
+      candidateCount: candidateItems?.length || 0,
+      resultCount: items.length,
+      durationMs: Date.now() - startedAt,
+      fallbackReason,
+    });
+    return items;
+  };
 
-  let candidateItems: CachedMemItem[];
   let vectorDistanceById = new Map<string, number>();
   if (vectorHits) {
     const rowids = [...vectorHits.keys()];
@@ -476,6 +665,7 @@ export async function retrieveRelevantMemories(
            ORDER BY last_used_at DESC LIMIT 100`,
         ).all(userId, ...args) as any[]);
       } catch { /* 关键词召回失败不影响向量主路径 */ }
+      keywordHitCount = keywordRows.length;
     }
 
     const byRowid = new Map<number, any>();
@@ -500,6 +690,7 @@ export async function retrieveRelevantMemories(
     if (!candidateItems.length) {
       candidateItems = loadCachedItems(userId);
       vectorDistanceById = new Map();
+      fallbackReason = 'vector_candidates_empty';
     }
   } else {
     candidateItems = loadCachedItems(userId);
@@ -518,7 +709,7 @@ export async function retrieveRelevantMemories(
     if (m.type === 'agent') return agentId ? (m.agentId === agentId || m.agentId === null) : m.agentId === null;
     return false;
   });
-  if (!candidates.length) return [];
+  if (!candidates.length) return finish([]);
 
   const scored: RetrievedMemory[] = candidates.map((m): RetrievedMemory | null => {
     // relevancy
@@ -594,7 +785,7 @@ export async function retrieveRelevantMemories(
     used += lineTokens;
     result.push(item);
   }
-  return result;
+  return finish(result);
 }
 
 /**

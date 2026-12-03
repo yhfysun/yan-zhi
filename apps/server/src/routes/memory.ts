@@ -22,6 +22,7 @@ import {
   undoMemoryDecision,
 } from '../services/memory-candidates.js';
 import { classifySensitiveMemoryContent } from '../services/memory-sensitive.js';
+import { getMemoryObservability, retryMemoryExtractJob } from '../services/memory-observability.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -175,6 +176,29 @@ router.get('/governance/stats', (_req, res) => {
     const userId = _req.user?.userId;
     if (!userId) { res.status(401).json({ error: '未登录' }); return; }
     res.json({ data: getMemoryGovernanceStats(userId) });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/observability', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const days = Math.min(Math.max(Number(_req.query.days) || 7, 1), 365);
+    res.json({ data: getMemoryObservability(userId, days) });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post('/extract-jobs/:id/retry', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const retried = retryMemoryExtractJob(userId, String(_req.params.id || ''));
+    if (!retried) { res.status(404).json({ error: '失败任务不存在或状态已变化' }); return; }
+    res.json({ data: { retried: true, observability: getMemoryObservability(userId) } });
   } catch (e: unknown) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
   }

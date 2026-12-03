@@ -196,3 +196,75 @@ export function deferMemoryExtractJob(id: string, nextRunAt: number, now = Date.
      WHERE id = ? AND status = 'pending'`,
   ).run(nextRunAt, now, id);
 }
+
+export function listFailedMemoryExtractJobs(userId: string, limit = 10): MemoryExtractJobRow[] {
+  return db.prepare(
+    `SELECT * FROM memory_extract_job
+     WHERE user_id = ? AND status = 'failed'
+     ORDER BY updated_at DESC LIMIT ?`,
+  ).all(userId, Math.max(1, Math.min(limit, 50))) as MemoryExtractJobRow[];
+}
+
+export function getMemoryExtractQueueStats(userId: string, now = Date.now()): {
+  pending: number;
+  running: number;
+  completed: number;
+  failed: number;
+  due: number;
+  oldestPendingAt: number | null;
+  completed24h: number;
+  failed24h: number;
+  maxAttempts: number;
+  failedJobs: Array<Pick<MemoryExtractJobRow, 'id' | 'conversation_id' | 'agent_id' | 'attempts' | 'last_error' | 'next_run_at' | 'updated_at'>>;
+} {
+  const counts = new Map<string, number>();
+  const rows = db.prepare(
+    'SELECT status, COUNT(*) AS c FROM memory_extract_job WHERE user_id = ? GROUP BY status',
+  ).all(userId) as Array<{ status: string; c: number }>;
+  for (const row of rows) counts.set(row.status, Number(row.c) || 0);
+  const oldest = db.prepare(
+    `SELECT MIN(created_at) AS at FROM memory_extract_job
+     WHERE user_id = ? AND status = 'pending'`,
+  ).get(userId) as { at?: number | null } | undefined;
+  const completed24h = db.prepare(
+    `SELECT COUNT(*) AS c FROM memory_extract_job
+     WHERE user_id = ? AND completed_at IS NOT NULL AND completed_at >= ?`,
+  ).get(userId, now - 86_400_000) as { c?: number } | undefined;
+  const failed24h = db.prepare(
+    `SELECT COUNT(*) AS c FROM memory_extract_job
+     WHERE user_id = ? AND status = 'failed' AND updated_at >= ?`,
+  ).get(userId, now - 86_400_000) as { c?: number } | undefined;
+  return {
+    pending: counts.get('pending') || 0,
+    running: counts.get('running') || 0,
+    completed: counts.get('completed') || 0,
+    failed: counts.get('failed') || 0,
+    due: (db.prepare(
+      `SELECT COUNT(*) AS c FROM memory_extract_job
+       WHERE user_id = ? AND status = 'pending' AND next_run_at <= ?`,
+    ).get(userId, now) as { c?: number } | undefined)?.c || 0,
+    oldestPendingAt: oldest?.at ? Number(oldest.at) : null,
+    completed24h: Number(completed24h?.c || 0),
+    failed24h: Number(failed24h?.c || 0),
+    maxAttempts: MEMORY_EXTRACT_MAX_ATTEMPTS,
+    failedJobs: listFailedMemoryExtractJobs(userId, 10).map((job) => ({
+      id: job.id,
+      conversation_id: job.conversation_id,
+      agent_id: job.agent_id,
+      attempts: job.attempts,
+      last_error: job.last_error,
+      next_run_at: job.next_run_at,
+      updated_at: job.updated_at,
+    })),
+  };
+}
+
+export function retryMemoryExtractJob(userId: string, id: string, now = Date.now()): boolean {
+  const info = db.prepare(
+    `UPDATE memory_extract_job
+     SET status = 'pending', attempts = 0, next_run_at = ?, last_error = NULL,
+         completed_at = NULL, updated_at = ?
+     WHERE id = ? AND user_id = ? AND status = 'failed'`,
+  ).run(now, now, id, userId) as { changes?: number };
+  return Boolean(info?.changes);
+}

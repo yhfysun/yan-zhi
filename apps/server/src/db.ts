@@ -5822,6 +5822,31 @@ try {
   );
 } catch {}
 
+// ===== 记忆召回生产指标（不存 query/content，只保留哈希与聚合字段） =====
+db.exec(`
+  CREATE TABLE IF NOT EXISTS memory_recall_metric (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT,
+    agent_id TEXT,
+    query_hash TEXT NOT NULL,
+    vector_available INTEGER NOT NULL DEFAULT 0,
+    vector_hits INTEGER NOT NULL DEFAULT 0,
+    keyword_hits INTEGER NOT NULL DEFAULT 0,
+    candidate_count INTEGER NOT NULL DEFAULT 0,
+    result_count INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    fallback_reason TEXT,
+    created_at INTEGER NOT NULL
+  );
+`);
+try {
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_memory_recall_metric_user
+     ON memory_recall_metric(user_id, created_at DESC)`,
+  );
+} catch {}
+
 // ===== 记忆整理（Dreaming）日志：每次整理的统计与审计 =====
 db.exec(`
   CREATE TABLE IF NOT EXISTS memory_dream_log (
