@@ -72,5 +72,9 @@ export function createResumeVersion(
       .map((item) => ({ ...item, text: item.text.trim() }))
       .filter((item) => item.text.length > 0),
     createdAt: now.getTime(),
+    parentVersionId: draft.parentVersionId,
+    restoredFromVersionId: draft.restoredFromVersionId,
+    changeNote: draft.changeNote,
+    verification: draft.verification,
   };
 }

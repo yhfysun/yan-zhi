@@ -305,6 +305,14 @@ export function startBackgroundJobRuntime(): { resumed: number; stalled: number 
       resumed++;
       continue;
     }
+    if (job.kind === 'career_evaluation') {
+      finishBackgroundJob(job.id, {
+        status: 'stalled',
+        error: '服务或应用重启，求职批量评估已中断，请重新发起',
+      });
+      stalled++;
+      continue;
+    }
     ensureNativeBackgroundJobMonitor(job);
     resumed++;
   }

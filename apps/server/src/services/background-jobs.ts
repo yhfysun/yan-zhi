@@ -23,7 +23,8 @@ export type BackgroundJobKind =
   | 'python_process'
   | 'command_process'
   | 'package_build'
-  | 'drama_production';
+  | 'drama_production'
+  | 'career_evaluation';
 export type BackgroundJobWakePolicy = 'resume' | 'notify' | 'silent';
 export type BackgroundJobControlOperation = 'pause' | 'resume' | 'cancel';
 
@@ -183,7 +184,11 @@ function normalizeWakePolicy(raw: unknown): BackgroundJobWakePolicy {
 }
 
 function normalizeKind(raw: unknown): BackgroundJobKind {
-  return raw === 'python_process' || raw === 'command_process' || raw === 'package_build' || raw === 'drama_production'
+  return raw === 'python_process'
+    || raw === 'command_process'
+    || raw === 'package_build'
+    || raw === 'drama_production'
+    || raw === 'career_evaluation'
     ? raw
     : 'browser_download';
 }

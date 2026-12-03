@@ -6,7 +6,12 @@ const ROOT = resolve(__dirname, '../../../..');
 const WORKBENCH = readFileSync(resolve(__dirname, 'CareerWorkbench.vue'), 'utf8');
 const JOB_LIST = readFileSync(resolve(__dirname, '../components/career/CareerJobList.vue'), 'utf8');
 const JOB_DETAIL = readFileSync(resolve(__dirname, '../components/career/CareerJobDetail.vue'), 'utf8');
-const LEAD_SWITCH = readFileSync(resolve(__dirname, '../components/career/CareerLeadSwitch.vue'), 'utf8');
+const LEAD_SWITCH = readFileSync(resolve(__dirname, '../components/workbench/WorkspaceModeSwitch.vue'), 'utf8');
+const APPLICATION = readFileSync(resolve(__dirname, '../components/career/CareerApplicationDialog.vue'), 'utf8');
+const COMPARE = readFileSync(resolve(__dirname, '../components/career/CareerVersionCompareDialog.vue'), 'utf8');
+const REMINDER = readFileSync(resolve(__dirname, '../components/career/CareerReminderBar.vue'), 'utf8');
+const IMPORT = readFileSync(resolve(__dirname, '../components/career/CareerImportDialog.vue'), 'utf8');
+const SOURCES = readFileSync(resolve(__dirname, '../components/career/career-sources.ts'), 'utf8');
 const CSS = readFileSync(resolve(__dirname, '../components/career/career-workbench.css'), 'utf8');
 const MODE_SWITCH = readFileSync(resolve(__dirname, '../components/MobileModeSwitch.vue'), 'utf8');
 const DESKTOP_MODE_SWITCH = readFileSync(resolve(__dirname, '../components/workbench/ModeSwitcher.vue'), 'utf8');
@@ -47,15 +52,15 @@ describe('CareerWorkbench 双端模式', () => {
   it('has a purpose-built AI and manual work switch with an embedded AI workspace', () => {
     expect(LEAD_SWITCH).toContain('AI 协作');
     expect(LEAD_SWITCH).toContain('人工工作台');
-    expect(LEAD_SWITCH).toContain("setLead('career'");
+    expect(LEAD_SWITCH).toContain('setLead(mode, next)');
     expect(WORKBENCH).toContain('leadOf');
     expect(WORKBENCH).toContain('career-ai-workspace');
     expect(WORKBENCH).toContain('ChatMessageList');
     expect(WORKBENCH).toContain('ChatInputArea');
     expect(CSS).toContain('.career-ai-workspace');
-    expect(CSS).toContain('.career-lead-switch');
-    expect(APP).toContain("route.name !== 'career'");
-    expect(WEB_TOPBAR).toContain("route.name !== 'career'");
+    expect(APP).not.toContain("route.name !== 'career'");
+    expect(WEB_TOPBAR).not.toContain("route.name !== 'career'");
+    expect(WORKBENCH).not.toContain('CareerLeadSwitch');
   });
 
   it('keeps the core decision and evidence flow visible on both screens', () => {
@@ -72,7 +77,9 @@ describe('CareerWorkbench 双端模式', () => {
     expect(WORKBENCH).toContain('CareerResumeStudio');
     expect(WORKBENCH).toContain('resumeVersions');
     expect(studio).toContain('保存简历版本');
-    expect(studio).toContain('导出 Markdown 简历');
+    expect(studio).toContain('ATS PDF');
+    expect(studio).toContain('DOCX');
+    expect(studio).toContain('Markdown');
     expect(studio).toContain('initialVersion');
     expect(CSS).toContain('.career-resume-editor');
   });
@@ -93,7 +100,7 @@ describe('CareerWorkbench 双端模式', () => {
     expect(profileDialog).toContain('求职偏好');
     expect(profileDialog).toContain('保存偏好');
     expect(profileDialog).toContain('薪资底线');
-    expect(JOB_DETAIL).toContain('重新评估');
+    expect(JOB_DETAIL).toContain('规则重评');
   });
 
   it('persists a reusable evidence ledger and feeds it into tailored resumes', () => {
@@ -105,6 +112,86 @@ describe('CareerWorkbench 双端模式', () => {
     expect(vault).toContain("$emit('add-claim')");
     expect(WORKBENCH).toContain("api.post<CareerClaim>('/plugin/career-mode/claims'");
     expect(WORKBENCH).toContain("claim.allowedIn.includes('resume')");
+  });
+
+  it('supports ATS PDF, DOCX and Markdown exports from the current draft', () => {
+    const studio = readFileSync(resolve(__dirname, '../components/career/CareerResumeStudio.vue'), 'utf8');
+    expect(studio).toContain('/resumes/export/pdf');
+    expect(studio).toContain('Packer.toBlob');
+    expect(studio).toContain('ATS PDF');
+    expect(studio).toContain('DOCX');
+    expect(studio).toContain('downloadBlob');
+    expect(studio).toContain('/resumes/verify');
+    expect(studio).toContain('verification.passed');
+    expect(studio).toContain('发现需要修正的高风险事实');
+  });
+
+  it('supports batch evaluation, follow-up timelines and editable interview stories', () => {
+    expect(WORKBENCH).toContain('/jobs/evaluate-batch-async');
+    expect(WORKBENCH).toContain('batchEvaluating');
+    expect(WORKBENCH).toContain('CareerFollowUpDialog');
+    expect(WORKBENCH).toContain('CareerStoryDialog');
+    expect(JOB_DETAIL).toContain('设置跟进');
+    expect(JOB_DETAIL).toContain('下一步与时间线');
+    const storyDialog = readFileSync(resolve(__dirname, '../components/career/CareerStoryDialog.vue'), 'utf8');
+    expect(storyDialog).toContain('Situation');
+    expect(storyDialog).toContain('Reflection');
+    expect(storyDialog).toContain('保存故事');
+  });
+
+  it('adds validated AI evaluation, application materials and version recovery', () => {
+    expect(WORKBENCH).toContain('/evaluate-ai');
+    expect(WORKBENCH).toContain('AI 深评');
+    expect(APPLICATION).toContain('/applications/generate');
+    expect(APPLICATION).toContain('/applications/template');
+    expect(APPLICATION).toContain('复制草稿');
+    expect(APPLICATION).toContain('不自动发送');
+    expect(WORKBENCH).toContain('CareerVersionCompareDialog');
+    expect(COMPARE).toContain('恢复会创建新版本');
+    expect(COMPARE).toContain('restore');
+    expect(CSS).toContain('.career-compare-columns');
+  });
+
+  it('schedules real due reminders and exposes them in the workbench', () => {
+    expect(WORKBENCH).toContain('/reminders/due');
+    expect(WORKBENCH).toContain('/reminders/ack');
+    expect(WORKBENCH).toContain('pollReminders');
+    expect(REMINDER).toContain('求职到期提醒');
+    expect(REMINDER).toContain('全部知道了');
+    expect(CSS).toContain('.career-reminder-bar');
+  });
+
+  it('supports master-resume import and full career archive tools', () => {
+    expect(WORKBENCH).toContain('extractResumeText');
+    expect(WORKBENCH).toContain('parseResumeText');
+    expect(WORKBENCH).toContain('/plugin/career-mode/export');
+    expect(WORKBENCH).toContain('/plugin/career-mode/import');
+    expect(WORKBENCH).toContain('/plugin/career-mode/jobs/import-url');
+    expect(WORKBENCH).toContain('/plugin/career-mode/data');
+    const vault = readFileSync(resolve(__dirname, '../components/career/CareerResumeVault.vue'), 'utf8');
+    expect(vault).toContain('导入主简历');
+    const analytics = readFileSync(resolve(__dirname, '../components/career/CareerAnalytics.vue'), 'utf8');
+    expect(analytics).toContain('导出档案');
+    expect(analytics).toContain('清空数据');
+  });
+
+  it('provides official, graduate, civil-service and login-based recruitment channels', () => {
+    expect(SOURCES).toContain('国家大学生就业服务平台');
+    expect(SOURCES).toContain('中国公共招聘网');
+    expect(SOURCES).toContain('国聘');
+    expect(SOURCES).toContain('国家公务员局');
+    expect(SOURCES).toContain('BOSS 直聘');
+    expect(SOURCES).toContain('智联招聘');
+    expect(IMPORT).toContain('读取当前浏览器页');
+    expect(IMPORT).toContain('应用浏览器登录并打开');
+    expect(IMPORT).toContain('Cookie 只保存在隔离的应用浏览器分区');
+    expect(IMPORT).toContain('/sources/ncss/jobs');
+    expect(IMPORT).toContain('公开岗位库');
+    expect(IMPORT).toContain('加入已选岗位');
+    expect(WORKBENCH).toContain("path: '/browser'");
+    expect(WORKBENCH).toContain('/sources/ncss/import');
+    expect(WORKBENCH).toContain('/sources/ncss/jobs');
+    expect(WORKBENCH).toContain('根据简历画像推荐');
   });
 
   it('never offers automatic submission or sending', () => {

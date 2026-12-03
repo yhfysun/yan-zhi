@@ -50,6 +50,10 @@
           <footer class="career-sheet-footer">
             <span>证据默认留在本人工作区</span>
             <div>
+              <button v-if="claim" class="career-button danger" type="button" @click="$emit('delete', claim.id)">
+                <Trash2 :size="16" />
+                删除
+              </button>
               <button class="career-button ghost" type="button" @click="close">取消</button>
               <button class="career-button primary" type="button" :disabled="saving" @click="submit">
                 <Save :size="16" />
@@ -65,14 +69,14 @@
 
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
-import { Save, X } from 'lucide-vue-next';
+import { Save, Trash2, X } from 'lucide-vue-next';
 import type { CareerClaim } from '@yan-zhi/shared';
 
 const props = defineProps<{
   open: boolean;
   claim?: CareerClaim | null;
 }>();
-const emit = defineEmits<{ close: []; save: [claim: Partial<CareerClaim>] }>();
+const emit = defineEmits<{ close: []; save: [claim: Partial<CareerClaim>]; delete: [id: string] }>();
 
 const sheetRef = ref<HTMLElement | null>(null);
 const closeRef = ref<HTMLButtonElement | null>(null);

@@ -27,6 +27,26 @@
               <input v-model="form.locations" type="text" placeholder="上海、杭州、远程" />
             </label>
             <label class="career-form-field">
+              <span>目标行业</span>
+              <input v-model="form.industries" type="text" placeholder="人工智能、企业软件、金融科技" />
+            </label>
+            <div class="career-profile-grid">
+              <label class="career-form-field">
+                <span>工作经验</span>
+                <input v-model="form.experienceYears" inputmode="numeric" type="number" min="0" max="60" step="1" placeholder="5" />
+              </label>
+              <label class="career-form-field">
+                <span>学历</span>
+                <select v-model="form.educationLevel">
+                  <option value="">不限</option>
+                  <option value="大专">大专</option>
+                  <option value="本科">本科</option>
+                  <option value="硕士">硕士</option>
+                  <option value="博士">博士</option>
+                </select>
+              </label>
+            </div>
+            <label class="career-form-field">
               <span>薪资底线（K）</span>
               <input v-model="form.salaryFloor" inputmode="decimal" type="number" min="0" step="1" />
             </label>
@@ -38,6 +58,11 @@
                 placeholder="Java、Agent、模型路由、分布式系统"
               ></textarea>
               <small>规则评估会把这些关键词与 JD 对照，但仍然需要绑定真实履历证据。</small>
+            </label>
+            <label class="career-form-field">
+              <span>关注公司</span>
+              <input v-model="form.preferredCompanies" type="text" placeholder="国家电网、中国移动、目标创业公司" />
+              <small>岗位库排序会优先显示这些公司。</small>
             </label>
             <label class="career-form-field">
               <span>不考虑的条件</span>
@@ -81,6 +106,10 @@ const form = reactive({
   headline: '',
   targetRoles: '',
   locations: '',
+  industries: '',
+  experienceYears: '',
+  educationLevel: '',
+  preferredCompanies: '',
   salaryFloor: '',
   skills: '',
   exclusions: '',
@@ -95,6 +124,10 @@ function reset(): void {
   form.headline = profile?.headline || '';
   form.targetRoles = profile?.targetRoles.join('、') || '';
   form.locations = profile?.locations.join('、') || '';
+  form.industries = profile?.industries?.join('、') || '';
+  form.experienceYears = profile?.experienceYears == null ? '' : String(profile.experienceYears);
+  form.educationLevel = profile?.educationLevel || '';
+  form.preferredCompanies = profile?.preferredCompanies?.join('、') || '';
   form.salaryFloor = profile?.salaryFloor == null ? '' : String(profile.salaryFloor);
   form.skills = profile?.skills.join('、') || '';
   form.exclusions = profile?.exclusions.join('、') || '';
@@ -117,6 +150,10 @@ function save(): void {
     headline: form.headline.trim(),
     targetRoles: split(form.targetRoles),
     locations: split(form.locations),
+    industries: split(form.industries),
+    experienceYears: form.experienceYears === '' ? null : Number(form.experienceYears),
+    educationLevel: form.educationLevel,
+    preferredCompanies: split(form.preferredCompanies),
     skills: split(form.skills),
     exclusions: split(form.exclusions),
     salaryFloor: form.salaryFloor === '' ? null : Number(form.salaryFloor),

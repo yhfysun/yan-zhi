@@ -296,6 +296,9 @@ function isPluginRoute(path: string): boolean {
 }
 
 function friendlyHttpError(status: number, raw?: unknown): string {
+  if (raw && typeof raw === 'object' && typeof (raw as { message?: unknown }).message === 'string') {
+    return String((raw as { message: string }).message);
+  }
   const text = typeof raw === 'string' ? raw.trim() : '';
   if (status === 404 || /^HTTP\s*404\b/i.test(text)) {
     return '当前后端缺少这个功能，请更新服务端或对应插件后重试。';

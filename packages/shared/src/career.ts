@@ -2,12 +2,22 @@ export type CareerBand = 'A' | 'B' | 'C' | 'D';
 export type CareerDecision = 'review' | 'invest' | 'prepare' | 'applied' | 'interview' | 'skip';
 export type CareerEvidenceStrength = 'strong' | 'partial' | 'missing';
 export type CareerRiskSeverity = 'high' | 'medium' | 'low';
+export type CareerEvaluationSource = 'rules' | 'ai';
+export type CareerApplicationKind = 'cover' | 'email';
+export type CareerApplicationStatus = 'draft' | 'verified';
+export type CareerReminderStatus = 'pending' | 'acknowledged' | 'dismissed';
 
 export interface CareerProfile {
   headline: string;
+  masterResumeText?: string;
   targetRoles: string[];
   locations: string[];
   workModes: string[];
+  industries?: string[];
+  experienceYears?: number | null;
+  educationLevel?: string;
+  preferredCompanies?: string[];
+  preferredSources?: string[];
   salaryFloor: number | null;
   currency: string;
   skills: string[];
@@ -18,6 +28,8 @@ export interface CareerProfile {
 export interface CareerDimension {
   label: string;
   score: number;
+  weight?: number;
+  weightSource?: 'jd-text' | 'jd-structure' | 'estimate';
 }
 
 export interface CareerGate {
@@ -61,6 +73,9 @@ export interface CareerClaim {
 }
 
 export interface CareerEvaluation {
+  id?: string;
+  userId?: string;
+  jobId?: string;
   overall: number;
   band: CareerBand;
   confidence: 'high' | 'medium' | 'low';
@@ -71,6 +86,16 @@ export interface CareerEvaluation {
   requirements: CareerRequirement[];
   risks: CareerRisk[];
   evaluatedAt: number;
+  source?: CareerEvaluationSource;
+  model?: string;
+  promptVersion?: string;
+}
+
+export interface CareerTimelineEvent {
+  id: string;
+  type: 'follow-up' | 'interview' | 'offer' | 'note';
+  at: number;
+  note: string;
 }
 
 export interface CareerJob {
@@ -97,7 +122,12 @@ export interface CareerJob {
   requirements: CareerRequirement[];
   risks: CareerRisk[];
   evidence: CareerEvidence[];
+  nextAction?: string;
+  nextActionAt?: number | null;
+  timeline?: CareerTimelineEvent[];
   evaluationVersion?: string;
+  evaluationSource?: CareerEvaluationSource;
+  evaluationModel?: string;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -106,6 +136,20 @@ export interface CareerResumeBullet {
   id: string;
   text: string;
   claimIds: string[];
+}
+
+export interface CareerResumeDraft {
+  jobId: string;
+  company: string;
+  title: string;
+  headline: string;
+  summary: string;
+  bullets: CareerResumeBullet[];
+  omitted: string[];
+  parentVersionId?: string;
+  restoredFromVersionId?: string;
+  changeNote?: string;
+  verification?: CareerFactVerification;
 }
 
 export interface CareerResumeVersion {
@@ -118,6 +162,91 @@ export interface CareerResumeVersion {
   summary: string;
   bullets: CareerResumeBullet[];
   createdAt: number;
+  parentVersionId?: string;
+  restoredFromVersionId?: string;
+  changeNote?: string;
+  verification?: CareerFactVerification;
+}
+
+export interface CareerFactIssue {
+  code:
+    | 'missing_claim'
+    | 'unknown_claim'
+    | 'unsupported_metric'
+    | 'inflated_ownership'
+    | 'inflated_expertise'
+    | 'unsupported_skill';
+  severity: 'high' | 'medium';
+  message: string;
+  field: 'summary' | `bullet:${string}`;
+  claimIds: string[];
+}
+
+export interface CareerFactVerification {
+  passed: boolean;
+  checkedAt: number;
+  issues: CareerFactIssue[];
+  checkedFacts: string[];
+  checkedClaims: number;
+}
+
+export interface CareerApplicationDraft {
+  id: string;
+  userId?: string;
+  jobId: string;
+  company: string;
+  jobTitle: string;
+  kind: CareerApplicationKind;
+  subject: string;
+  content: string;
+  claimIds: string[];
+  status: CareerApplicationStatus;
+  verification?: CareerFactVerification;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CareerReminder {
+  id: string;
+  userId?: string;
+  jobId: string;
+  company: string;
+  jobTitle: string;
+  type: CareerTimelineEvent['type'];
+  note: string;
+  dueAt: number;
+  status: CareerReminderStatus;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface CareerFeedJob {
+  sourceId: string;
+  sourceName: string;
+  externalId: string;
+  company: string;
+  title: string;
+  location: string;
+  salary: string;
+  education: string;
+  industry: string;
+  tags: string[];
+  publishedAt: number;
+  detailUrl: string;
+  fetchedAt: number;
+  matchScore: number;
+  matchReasons: string[];
+}
+
+export interface CareerFeedResult {
+  sourceId: string;
+  sourceName: string;
+  query: string;
+  jobs: CareerFeedJob[];
+  cached: boolean;
+  fetchedAt: number;
+  expiresAt: number;
+  total: number;
 }
 
 export interface CareerStory {
@@ -141,6 +270,9 @@ export interface CareerBootstrap {
   claims: CareerClaim[];
   resumeVersions: CareerResumeVersion[];
   stories: CareerStory[];
+  evaluations?: CareerEvaluation[];
+  applicationDrafts?: CareerApplicationDraft[];
+  reminders?: CareerReminder[];
   loadedAt: number;
 }
 
@@ -159,5 +291,151 @@ export interface CareerApiError {
     code: string;
     message: string;
     details?: unknown;
+  };
+}
+
+function normalizeFactText(value: string): string {
+  return value
+    .replace(/[，。；：、（）()【】[\]“”"'`]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function metricTokens(value: string): string[] {
+  const matches = value.match(/\d+(?:[.,]\d+)?\s*(?:%|％|万|亿|k|K|w|W|家|个|人|天|月|年)?/g) || [];
+  return [...new Set(matches.map((item) => item.replace(/\s+/g, '').replace(/％/g, '%')))];
+}
+
+function containsEquivalentMetric(haystack: string, token: string): boolean {
+  if (haystack.includes(token)) return true;
+  const numeric = token.replace(/[^\d.,]/g, '');
+  if (!numeric) return false;
+  const escaped = numeric.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^\\d])${escaped}(?:$|[^\\d])`).test(haystack);
+}
+
+/**
+ * Deterministic export guard shared by the editor and API.
+ *
+ * This is intentionally conservative: it cannot prove prose is true, but it blocks
+ * unsupported numbers and the most common resume overclaims before material leaves the app.
+ */
+export function verifyCareerFacts(
+  draft: Pick<CareerResumeDraft, 'summary' | 'bullets'>,
+  claims: readonly CareerClaim[],
+  skillTerms: readonly string[] = [],
+  now = Date.now(),
+): CareerFactVerification {
+  const claimById = new Map(claims.map((item) => [item.id, item]));
+  const issues: CareerFactIssue[] = [];
+  const checkedFacts = new Set<string>();
+  const linkedClaimIds = new Set<string>();
+
+  for (const bullet of draft.bullets) {
+    const field = `bullet:${bullet.id}` as const;
+    const linked = bullet.claimIds
+      .map((id) => claimById.get(id))
+      .filter((item): item is CareerClaim => Boolean(item));
+    for (const id of bullet.claimIds) {
+      if (claimById.has(id)) linkedClaimIds.add(id);
+      else {
+        issues.push({
+          code: 'unknown_claim',
+          severity: 'high',
+          message: `证据 ${id} 不存在，无法核验这条经历。`,
+          field,
+          claimIds: [id],
+        });
+      }
+    }
+    if (!bullet.claimIds.length || !linked.length) {
+      issues.push({
+        code: 'missing_claim',
+        severity: 'high',
+        message: '这条经历没有绑定真实履历证据。',
+        field,
+        claimIds: bullet.claimIds,
+      });
+      continue;
+    }
+
+    const evidenceText = normalizeFactText(linked.map((item) => `${item.title} ${item.detail}`).join(' '));
+    for (const token of metricTokens(bullet.text)) {
+      checkedFacts.add(token);
+      if (!containsEquivalentMetric(evidenceText, token)) {
+        issues.push({
+          code: 'unsupported_metric',
+          severity: 'high',
+          message: `数字或范围“${token}”在引用证据中找不到。`,
+          field,
+          claimIds: bullet.claimIds,
+        });
+      }
+    }
+
+    if (/负责|主导|牵头/.test(bullet.text) && /参与|协助/.test(evidenceText) && !/负责|主导|牵头/.test(evidenceText)) {
+      issues.push({
+        code: 'inflated_ownership',
+        severity: 'high',
+        message: '原证据是“参与/协助”，当前表述改成了“负责/主导/牵头”。',
+        field,
+        claimIds: bullet.claimIds,
+      });
+    }
+    if (/精通|专家|深度掌握/.test(bullet.text) && !/精通|专家|深度掌握/.test(evidenceText)) {
+      issues.push({
+        code: 'inflated_expertise',
+        severity: 'high',
+        message: '引用证据没有出现“精通/专家/深度掌握”这类能力结论。',
+        field,
+        claimIds: bullet.claimIds,
+      });
+    }
+
+    for (const skill of skillTerms) {
+      const needle = skill.trim();
+      if (!needle || !bullet.text.toLowerCase().includes(needle.toLowerCase())) continue;
+      checkedFacts.add(needle);
+      if (!evidenceText.toLowerCase().includes(needle.toLowerCase())) {
+        issues.push({
+          code: 'unsupported_skill',
+          severity: 'high',
+          message: `技术或能力“${needle}”没有出现在引用证据中。`,
+          field,
+          claimIds: bullet.claimIds,
+        });
+      }
+    }
+  }
+
+  const summaryEvidence = normalizeFactText(
+    [...linkedClaimIds]
+      .map((id) => claimById.get(id))
+      .filter((item): item is CareerClaim => Boolean(item))
+      .map((item) => `${item.title} ${item.detail}`)
+      .join(' '),
+  );
+  for (const token of metricTokens(draft.summary)) {
+    checkedFacts.add(token);
+    if (!containsEquivalentMetric(summaryEvidence, token)) {
+      issues.push({
+        code: 'unsupported_metric',
+        severity: 'high',
+        message: `概述中的数字或范围“${token}”在已引用证据中找不到。`,
+        field: 'summary',
+        claimIds: [...linkedClaimIds],
+      });
+    }
+  }
+
+  const deduped = issues.filter((issue, index, all) => (
+    all.findIndex((item) => item.code === issue.code && item.field === issue.field && item.message === issue.message) === index
+  ));
+  return {
+    passed: !deduped.some((issue) => issue.severity === 'high'),
+    checkedAt: now,
+    issues: deduped,
+    checkedFacts: [...checkedFacts],
+    checkedClaims: linkedClaimIds.size,
   };
 }

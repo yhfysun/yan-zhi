@@ -8,18 +8,33 @@
         </div>
         <div class="career-panel-actions">
           <span class="career-good-chip">{{ verifiedCount }} / {{ totalEvidence }} 已核验</span>
+          <button class="career-button small" type="button" @click="resumeInput?.click()">
+            <Upload :size="14" />
+            导入主简历
+          </button>
           <button class="career-button small" type="button" @click="$emit('add-claim')">
             <Plus :size="14" />
             新增证据
           </button>
+          <button class="career-button small" type="button" @click="$emit('new-application')">
+            <MailPlus :size="14" />
+            申请材料
+          </button>
         </div>
+        <input
+          ref="resumeInput"
+          class="sr-only"
+          type="file"
+          accept=".pdf,.docx,.md,.markdown,.txt"
+          @change="onResumeFile"
+        />
       </header>
       <div class="career-panel-body">
         <div class="career-master-resume">
           <span><FileText :size="21" /></span>
           <div>
-            <strong>陈屿_主简历_v6.md</strong>
-            <small>最后更新 2026-12-03 · 本地存储 · 2 个来源附件</small>
+            <strong>{{ masterResumeTitle }}</strong>
+            <small>{{ masterResumeMeta }}</small>
           </div>
           <button class="career-button small" type="button" @click="$emit('edit-master')">查看来源</button>
         </div>
@@ -69,16 +84,57 @@
             <span><FileCheck2 :size="18" /></span>
             <div>
               <strong>{{ version.company }} · {{ version.jobTitle }}</strong>
-              <small>{{ formatDate(version.createdAt) }} · {{ version.bullets.length }} 条证据要点</small>
+              <small>
+                {{ formatDate(version.createdAt) }} · {{ version.bullets.length }} 条证据要点
+                <em v-if="version.restoredFromVersionId">· 已恢复</em>
+              </small>
             </div>
-            <button type="button" aria-label="查看简历版本" @click="$emit('open-version', version)">
-              <ChevronRight :size="17" />
-            </button>
+            <div class="career-version-actions">
+              <button type="button" aria-label="对比简历版本" @click="$emit('compare-version', version)">
+                <GitCompareArrows :size="16" />
+              </button>
+              <button type="button" aria-label="查看简历版本" @click="$emit('open-version', version)">
+                <ChevronRight :size="17" />
+              </button>
+            </div>
           </article>
           <div v-if="!versions.length" class="career-empty compact">
             <FilePenLine :size="22" />
             <strong>还没有定制简历</strong>
             <span>从职位详情开始制作第一份。</span>
+          </div>
+        </div>
+      </section>
+      <section class="career-panel">
+        <header class="career-panel-head">
+          <div>
+            <h2>申请材料</h2>
+            <p>{{ applications.length }} 份求职信与邮件草稿</p>
+          </div>
+          <button class="career-button small ghost" type="button" @click="$emit('new-application')">
+            <MailPlus :size="14" />
+            新建
+          </button>
+        </header>
+        <div class="career-version-list">
+          <button
+            v-for="draft in applications"
+            :key="draft.id"
+            type="button"
+            class="career-application-row"
+            @click="$emit('open-application', draft)"
+          >
+            <Mail :size="17" />
+            <span>
+              <strong>{{ draft.company }} · {{ draft.kind === 'email' ? '申请邮件' : '求职信' }}</strong>
+              <small>{{ formatDate(draft.updatedAt) }} · {{ draft.status === 'verified' ? '事实核验通过' : '待修正草稿' }}</small>
+            </span>
+            <ChevronRight :size="16" />
+          </button>
+          <div v-if="!applications.length" class="career-empty compact">
+            <MailPlus :size="22" />
+            <strong>还没有申请材料</strong>
+            <span>从当前岗位生成求职信或邮件草稿。</span>
           </div>
         </div>
       </section>
@@ -90,12 +146,16 @@
           </div>
         </header>
         <div class="career-panel-body">
-          <div class="career-quality-score"><strong>92</strong><span>ATS 兼容性 / 100</span></div>
+          <div class="career-quality-score"><strong>{{ qualityScore }}</strong><span>证据完整度 / 100</span></div>
           <div class="career-quality-list">
-            <div><CheckCircle2 :size="15" />标题层级清晰，关键词自然分布。</div>
-            <div><CheckCircle2 :size="15" />18 条数字和范围均可追溯到来源。</div>
-            <div class="warn"><AlertTriangle :size="15" />独立项目缺少一次评测样本量。</div>
-            <div class="warn"><AlertTriangle :size="15" />带教经历不能包装成正式管理。</div>
+            <div><CheckCircle2 :size="15" />{{ verifiedCount }} 条强证据可用于材料生成。</div>
+            <div><CheckCircle2 :size="15" />{{ totalEvidence }} 条证据已声明允许使用场景。</div>
+            <div v-if="partialCount" class="warn">
+              <AlertTriangle :size="15" />{{ partialCount }} 条证据仍需补充来源或结果。
+            </div>
+            <div v-if="!claims.length" class="warn">
+              <AlertTriangle :size="15" />还没有证据，定制材料不会被导出。
+            </div>
           </div>
         </div>
       </section>
@@ -111,21 +171,43 @@ import {
   FileCheck2,
   FilePenLine,
   FileText,
+  GitCompareArrows,
+  Mail,
+  MailPlus,
   Plus,
+  Upload,
 } from 'lucide-vue-next';
-import { computed } from 'vue';
-import type { CareerClaim, CareerResumeVersion } from '@yan-zhi/shared';
+import { computed, ref } from 'vue';
+import type {
+  CareerApplicationDraft,
+  CareerClaim,
+  CareerProfile,
+  CareerResumeVersion,
+} from '@yan-zhi/shared';
 
 const props = defineProps<{
   versions: readonly CareerResumeVersion[];
   claims: readonly CareerClaim[];
+  applications: readonly CareerApplicationDraft[];
+  profile?: CareerProfile | null;
 }>();
-defineEmits<{
+const emit = defineEmits<{
   'edit-master': [];
   'open-version': [version: CareerResumeVersion];
   'add-claim': [];
   'edit-claim': [claim: CareerClaim];
+  'import-master-file': [file: File];
+  'compare-version': [version: CareerResumeVersion];
+  'new-application': [];
+  'open-application': [draft: CareerApplicationDraft];
 }>();
+const resumeInput = ref<HTMLInputElement | null>(null);
+
+function onResumeFile(event: Event): void {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (file) emit('import-master-file', file);
+  (event.target as HTMLInputElement).value = '';
+}
 
 const evidenceRows = computed(() => props.claims.map((claim) => ({
   id: claim.id,
@@ -143,6 +225,16 @@ const evidenceRows = computed(() => props.claims.map((claim) => ({
 })));
 const totalEvidence = computed(() => props.claims.length);
 const verifiedCount = computed(() => props.claims.filter((claim) => claim.strength === 'strong').length);
+const partialCount = computed(() => props.claims.filter((claim) => claim.strength !== 'strong').length);
+const qualityScore = computed(() => Math.min(100, Math.round(
+  totalEvidence.value
+    ? (verifiedCount.value / totalEvidence.value) * 80 + Math.min(20, props.claims.length * 2)
+    : 0,
+)));
+const masterResumeTitle = computed(() => props.profile?.headline || '尚未导入主简历');
+const masterResumeMeta = computed(() => props.profile?.masterResumeText
+  ? '主简历正文已保存 · 本地加密存储 · 可用于证据提取'
+  : '需要先导入主简历，或手动添加可核验经历');
 
 function formatDate(value: string | number): string {
   const date = new Date(value);

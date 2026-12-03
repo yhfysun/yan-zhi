@@ -89,11 +89,18 @@
                 <h3 id="career-resume-step3">事实核验</h3>
                 <p>这份简历只包含你选中的履历证据。保存后可在“简历资产”中继续查看和复用。</p>
               </div>
-              <div class="career-verification-box">
-                <CheckCircle2 :size="18" />
+              <div class="career-verification-box" :class="{ failed: !verification.passed }">
+                <component :is="verification.passed ? CheckCircle2 : AlertTriangle" :size="18" />
                 <div>
-                  <strong>{{ draft.bullets.length }} 条经历要点已绑定真实证据</strong>
-                  <span>共 {{ claimCount }} 条证据引用，没有新增未核验事实。</span>
+                  <strong>{{ verification.passed ? '事实核验通过' : '发现需要修正的高风险事实' }}</strong>
+                  <span>
+                    已检查 {{ claimCount }} 条证据引用和 {{ verification.checkedFacts.length }} 个数字/能力事实。
+                  </span>
+                  <ul v-if="verification.issues.length" class="career-verification-issues">
+                    <li v-for="issue in verification.issues" :key="`${issue.field}-${issue.code}-${issue.message}`">
+                      {{ issue.message }}
+                    </li>
+                  </ul>
                 </div>
               </div>
               <div class="career-resume-preview">
@@ -112,6 +119,20 @@
                   <strong>未写入的待补内容</strong>
                   <span v-for="item in draft.omitted" :key="item">{{ item }}</span>
                 </div>
+                <div class="career-export-actions">
+                  <button class="career-button small" type="button" :disabled="!verification.passed" @click="exportPdf">
+                    <FileDown :size="14" />
+                    ATS PDF
+                  </button>
+                  <button class="career-button small" type="button" :disabled="!verification.passed" @click="exportDocx">
+                    <FileType2 :size="14" />
+                    DOCX
+                  </button>
+                  <button class="career-button small ghost" type="button" :disabled="!verification.passed" @click="exportMarkdown">
+                    <FileText :size="14" />
+                    Markdown
+                  </button>
+                </div>
               </div>
             </section>
           </div>
@@ -120,20 +141,10 @@
             <span>不自动投递 · 不自动发送</span>
             <div>
               <button v-if="step > 1" class="career-button ghost" type="button" @click="step -= 1">上一步</button>
-              <button v-if="step < 3" class="career-button primary" type="button" :disabled="!canContinue" @click="nextStep">
-                {{ step === 1 ? '生成定制简历' : '核验简历' }}
+              <button v-if="step < 3" class="career-button primary" type="button" :disabled="!canContinue || verifying" @click="nextStep">
+                {{ step === 1 ? '生成定制简历' : verifying ? '正在核验' : '核验简历' }}
               </button>
               <template v-else>
-                <button
-                  class="career-button ghost"
-                  type="button"
-                  title="导出 Markdown 简历"
-                  aria-label="导出 Markdown 简历"
-                  @click="exportMarkdown"
-                >
-                  <Download :size="16" />
-                  导出
-                </button>
                 <button class="career-button primary" type="button" @click="save">
                   <Save :size="16" />
                   保存简历版本
@@ -149,14 +160,18 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
-import { CheckCircle2, Download, RefreshCcw, Save, Trash2, X } from 'lucide-vue-next';
-import type { CareerEvidence, CareerJob, CareerResumeDraft, CareerResumeVersion } from './career-types';
+import { AlertTriangle, CheckCircle2, FileDown, FileText, FileType2, RefreshCcw, Save, Trash2, X } from 'lucide-vue-next';
+import { AlignmentType, Document, HeadingLevel, Packer, Paragraph, TextRun } from 'docx';
+import { api, API_BASE, buildRequestHeaders } from '../../api/client';
+import type { CareerClaim, CareerEvidence, CareerJob, CareerResumeDraft, CareerResumeVersion } from './career-types';
 import { buildTailoredResume } from './career-model';
+import { verifyCareerFacts } from '@yan-zhi/shared';
 
 const props = defineProps<{
   job: CareerJob;
   open: boolean;
   initialVersion?: CareerResumeVersion | null;
+  skills?: readonly string[];
 }>();
 const emit = defineEmits<{ close: []; save: [draft: CareerResumeDraft] }>();
 
@@ -166,6 +181,7 @@ const selectedEvidenceIds = ref<string[]>([]);
 const draft = ref<CareerResumeDraft>(buildTailoredResume(props.job, []));
 const sheetRef = ref<HTMLElement | null>(null);
 const closeRef = ref<HTMLButtonElement | null>(null);
+const verifying = ref(false);
 let lastFocusedElement: HTMLElement | null = null;
 
 const selectedEvidence = computed(() =>
@@ -179,6 +195,16 @@ const canContinue = computed(() =>
     ? selectedEvidence.value.some((item) => item.strength !== 'missing')
     : draft.value.headline.trim().length > 0 && draft.value.bullets.some((item) => item.text.trim()),
 );
+const verificationClaims = computed<CareerClaim[]>(() => props.job.evidence.map((item) => ({
+  ...item,
+  verifiedAt: 0,
+  allowedIn: ['resume', 'cover', 'email', 'interview'],
+})));
+const verification = computed(() => verifyCareerFacts(
+  draft.value,
+  verificationClaims.value,
+  props.skills || [],
+));
 
 function reset(): void {
   if (props.initialVersion) {
@@ -191,6 +217,9 @@ function reset(): void {
       summary: props.initialVersion.summary,
       bullets: props.initialVersion.bullets.map((item) => ({ ...item })),
       omitted: [],
+      parentVersionId: props.initialVersion.id,
+      changeNote: `基于 ${new Date(props.initialVersion.createdAt).toLocaleString('zh-CN')} 版本继续编辑`,
+      verification: props.initialVersion.verification,
     };
     step.value = 3;
     return;
@@ -202,14 +231,27 @@ function reset(): void {
   draft.value = buildTailoredResume(props.job, selectedEvidence.value);
 }
 
-function nextStep(): void {
+async function nextStep(): Promise<void> {
   if (!canContinue.value) return;
   if (step.value === 1) {
     regenerateDraft();
     step.value = 2;
     return;
   }
-  step.value = 3;
+  verifying.value = true;
+  try {
+    const result = await api.post<{ passed: boolean }>('/plugin/career-mode/resumes/verify', {
+      summary: draft.value.summary,
+      bullets: draft.value.bullets,
+    });
+    if ('error' in result) {
+      window.alert(`服务端事实核验不可用：${result.error}`);
+      return;
+    }
+    step.value = 3;
+  } finally {
+    verifying.value = false;
+  }
 }
 
 function regenerateDraft(): void {
@@ -238,10 +280,12 @@ function save(): void {
     headline: draft.value.headline.trim(),
     summary: draft.value.summary.trim(),
     bullets: draft.value.bullets.filter((item) => item.text.trim()).map((item) => ({ ...item, text: item.text.trim() })),
+    verification: verification.value,
   });
 }
 
 function exportMarkdown(): void {
+  if (!verification.value.passed) return;
   const lines = [
     `# ${draft.value.headline}`,
     '',
@@ -254,12 +298,62 @@ function exportMarkdown(): void {
     ...draft.value.bullets.map((item) => `- ${item.text}（${item.claimIds.join(' / ')}）`),
   ];
   const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+  downloadBlob(blob, `定制简历-${draft.value.company}-${jobTitleSlug(draft.value.title)}.md`);
+}
+
+async function exportPdf(): Promise<void> {
+  if (!verification.value.passed) return;
+  try {
+    const response = await fetch(`${API_BASE}/plugin/career-mode/resumes/export/pdf`, {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(draft.value),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    downloadBlob(await response.blob(), `定制简历-${draft.value.company}-${jobTitleSlug(draft.value.title)}.pdf`);
+  } catch (error) {
+    window.alert(`PDF 导出失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function exportDocx(): Promise<void> {
+  if (!verification.value.passed) return;
+  const children: Paragraph[] = [
+    new Paragraph({
+      text: draft.value.headline,
+      heading: HeadingLevel.TITLE,
+      alignment: AlignmentType.LEFT,
+    }),
+    new Paragraph({
+      children: [new TextRun({ text: `${draft.value.company} · ${draft.value.title}`, color: '475569' })],
+      spacing: { after: 160 },
+    }),
+    new Paragraph({ text: '个人概述', heading: HeadingLevel.HEADING_1 }),
+    new Paragraph({ text: draft.value.summary, spacing: { after: 160 } }),
+    new Paragraph({ text: '岗位相关经历', heading: HeadingLevel.HEADING_1 }),
+    ...draft.value.bullets.map((bullet) => new Paragraph({
+      text: bullet.text,
+      bullet: { level: 0 },
+      spacing: { after: 100 },
+    })),
+  ];
+  const doc = new Document({
+    sections: [{ properties: {}, children }],
+  });
+  const blob = await Packer.toBlob(doc);
+  downloadBlob(blob, `定制简历-${draft.value.company}-${jobTitleSlug(draft.value.title)}.docx`);
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
   anchor.href = url;
-  anchor.download = `定制简历-${draft.value.company}-${jobTitleSlug(draft.value.title)}.md`;
+  anchor.download = filename;
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
   anchor.click();
-  URL.revokeObjectURL(url);
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function jobTitleSlug(value: string): string {

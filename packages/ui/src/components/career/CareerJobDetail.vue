@@ -36,7 +36,7 @@
     <section class="career-detail-section">
       <div class="career-section-title">
         <h3>分维度匹配</h3>
-        <span>规则 v1.0</span>
+        <span>{{ job.evaluationSource === 'ai' ? 'AI 结构化评估' : '规则快速筛选' }}</span>
       </div>
       <div class="career-dimension-list">
         <div v-for="dimension in job.dimensions" :key="dimension.label" class="career-dimension">
@@ -102,6 +102,30 @@
       </div>
     </section>
 
+    <section v-if="job.nextAction || job.timeline?.length" class="career-detail-section">
+      <div class="career-section-title">
+        <h3>下一步与时间线</h3>
+        <span>{{ job.timeline?.length || 0 }} 条记录</span>
+      </div>
+      <div v-if="job.nextAction" class="career-next-action">
+        <CalendarClock :size="15" />
+        <span>
+          <strong>{{ job.nextAction }}</strong>
+          <small>{{ job.nextActionAt ? new Date(job.nextActionAt).toLocaleString('zh-CN') : '未设置提醒时间' }}</small>
+        </span>
+      </div>
+      <div v-if="job.timeline?.length" class="career-timeline">
+        <div v-for="event in job.timeline.slice(-3).reverse()" :key="event.id">
+          <span></span>
+          <div>
+            <strong>{{ timelineLabel(event.type) }}</strong>
+            <p>{{ event.note }}</p>
+            <small>{{ new Date(event.at).toLocaleString('zh-CN') }}</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <footer class="career-detail-footer">
       <button class="career-button primary career-tailor-cta" type="button" @click="$emit('tailor')">
         <FilePenLine :size="17" />
@@ -111,7 +135,19 @@
         <span>提交与发送由你确认</span>
         <button type="button" @click="$emit('evaluate')">
           <RefreshCw :size="14" />
-          重新评估
+          规则重评
+        </button>
+        <button type="button" @click="$emit('evaluate-ai')">
+          <Sparkles :size="14" />
+          AI 深评
+        </button>
+        <button type="button" @click="$emit('materials')">
+          <MailPlus :size="14" />
+          申请材料
+        </button>
+        <button type="button" @click="$emit('follow-up')">
+          <CalendarClock :size="14" />
+          设置跟进
         </button>
         <button type="button" @click="$emit('skip')"><ArchiveX :size="14" />不适合</button>
         <button type="button" @click="$emit('mark-applied')">
@@ -128,25 +164,44 @@ import {
   AlertCircle,
   ArchiveX,
   BadgeDollarSign,
+  CalendarClock,
   Check,
   CheckCheck,
   CircleDashed,
   Clock3,
   FilePenLine,
   Link2,
+  MailPlus,
   MapPin,
   RefreshCw,
+  Sparkles,
   X,
 } from 'lucide-vue-next';
 import type { CareerJob } from './career-types';
 import { careerBand, careerRecommendationLabel } from './career-model';
 
 defineProps<{ job: CareerJob }>();
-defineEmits<{ close: []; tailor: []; skip: []; evaluate: []; 'mark-applied': [] }>();
+defineEmits<{
+  close: [];
+  tailor: [];
+  skip: [];
+  evaluate: [];
+  'evaluate-ai': [];
+  materials: [];
+  'follow-up': [];
+  'mark-applied': [];
+}>();
 
 function strengthLabel(value: CareerJob['requirements'][number]['strength']): string {
   if (value === 'strong') return '覆盖';
   if (value === 'partial') return '部分';
   return '待补';
+}
+
+function timelineLabel(type: NonNullable<CareerJob['timeline']>[number]['type']): string {
+  if (type === 'interview') return '面试';
+  if (type === 'offer') return 'Offer';
+  if (type === 'note') return '记录';
+  return '跟进';
 }
 </script>

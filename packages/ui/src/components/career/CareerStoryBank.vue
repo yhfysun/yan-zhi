@@ -6,7 +6,13 @@
           <h2>故事库 · {{ stories.length }} 条</h2>
           <p>真实经历的 STAR + Reflection，面试前直接复用。</p>
         </div>
-        <span class="career-good-chip">岗位覆盖 78%</span>
+        <div class="career-panel-actions">
+          <span class="career-good-chip">岗位覆盖 78%</span>
+          <button class="career-button small" type="button" @click="$emit('add-story')">
+            <Plus :size="14" />
+            新建故事
+          </button>
+        </div>
       </header>
       <div class="career-story-grid">
         <button
@@ -57,6 +63,10 @@
           <Link2 :size="15" />
           复用到当前岗位
         </button>
+        <button class="career-button career-full-button" type="button" @click="$emit('edit-story', activeStory)">
+          <Pencil :size="15" />
+          编辑故事
+        </button>
       </div>
     </aside>
   </div>
@@ -64,11 +74,11 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Link2, MessagesSquare } from 'lucide-vue-next';
+import { Link2, MessagesSquare, Pencil, Plus } from 'lucide-vue-next';
 import type { CareerStory } from './career-types';
 
 const props = defineProps<{ stories: readonly CareerStory[] }>();
-defineEmits<{ reuse: [story: CareerStory] }>();
+defineEmits<{ reuse: [story: CareerStory]; 'add-story': []; 'edit-story': [story: CareerStory] }>();
 const activeIndex = ref(0);
 const activeStory = computed(() => props.stories[activeIndex.value] || props.stories[0]);
 </script>

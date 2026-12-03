@@ -56,7 +56,11 @@ function internalOnly(req: Request, res: Response, next: NextFunction): void {
 }
 
 function asKind(raw: unknown): BackgroundJobKind {
-  return raw === 'python_process' || raw === 'command_process' || raw === 'package_build' || raw === 'drama_production'
+  return raw === 'python_process'
+    || raw === 'command_process'
+    || raw === 'package_build'
+    || raw === 'drama_production'
+    || raw === 'career_evaluation'
     ? raw
     : 'browser_download';
 }

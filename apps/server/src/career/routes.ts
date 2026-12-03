@@ -2,20 +2,44 @@ import { Router, type NextFunction, type Request, type Response } from 'express'
 import { authMiddleware } from '../auth.js';
 import {
   evaluateCareerJob,
+  evaluateCareerJobsBatch,
+  acknowledgeCareerReminders,
+  clearCareerData,
+  deleteCareerClaim,
+  dueCareerReminders,
   getCareerBootstrap,
   getCareerJob,
   getCareerProfile,
+  importCareerBootstrap,
+  listCareerApplicationDrafts,
+  listCareerEvaluations,
   listCareerJobs,
   listCareerClaims,
   listCareerResumeVersions,
   listCareerStories,
+  saveCareerApplicationDraft,
   saveCareerProfile,
   saveCareerClaim,
   saveCareerResumeVersion,
   saveCareerStory,
   updateCareerJob,
   upsertCareerJob,
+  verifyCareerResume,
 } from './service.js';
+import { renderResumePdf } from './resume-export.js';
+import { readPublicJobPage } from './url-import.js';
+import {
+  evaluateCareerJobWithAi,
+  type EvaluateCareerWithAiOptions,
+} from './ai-evaluation-runner.js';
+import {
+  buildCareerApplicationTemplate,
+  generateCareerApplicationDraftWithAi,
+  type GenerateCareerApplicationOptions,
+} from './applications.js';
+import { startCareerEvaluationBatchJob } from './evaluation-jobs.js';
+import { getBackgroundJob, type BackgroundJob } from '../services/background-jobs.js';
+import { getPublicCareerFeed, importPublicFeedJobs } from './public-job-feeds.js';
 
 function sendError(res: Response, status: number, code: string, message: string, details?: unknown): void {
   res.status(status).json({ error: { code, message, ...(details === undefined ? {} : { details }) } });
@@ -39,16 +63,96 @@ function handle(res: Response, fn: () => void): void {
 
 export type CareerAuthMiddleware = (req: Request, res: Response, next: NextFunction) => void;
 
-export function createCareerRouter(auth: CareerAuthMiddleware = authMiddleware): Router {
+export interface CareerRouterOptions {
+  evaluateWithAi?: (
+    userId: string,
+    jobId: string,
+    options?: EvaluateCareerWithAiOptions,
+  ) => Promise<unknown>;
+  generateApplication?: (
+    userId: string,
+    jobId: string,
+    kind: 'cover' | 'email',
+    claimIds: string[],
+    options?: GenerateCareerApplicationOptions,
+  ) => Promise<unknown>;
+  startBatchJob?: (userId: string, ids: string[]) => BackgroundJob;
+}
+
+function publicJob(job: BackgroundJob): Record<string, unknown> {
+  return {
+    jobId: job.id,
+    kind: job.kind,
+    status: job.status,
+    title: job.title,
+    progress: job.progress,
+    bytesDone: job.bytesDone,
+    bytesTotal: job.bytesTotal,
+    result: job.result,
+    error: job.error,
+    updatedAt: job.updatedAt,
+    terminalAt: job.terminalAt,
+  };
+}
+
+export function createCareerRouter(
+  auth: CareerAuthMiddleware = authMiddleware,
+  options: CareerRouterOptions = {},
+): Router {
   const router = Router();
   router.use(auth);
+  const evaluateWithAi = options.evaluateWithAi || evaluateCareerJobWithAi;
+  const generateApplication = options.generateApplication || generateCareerApplicationDraftWithAi;
+  const startBatchJob = options.startBatchJob || startCareerEvaluationBatchJob;
 
   router.get('/bootstrap', (req, res) => {
     handle(res, () => res.json({ data: getCareerBootstrap(userIdOf(req)) }));
   });
 
+  router.get('/export', (req, res) => {
+    handle(res, () => res.json({ data: getCareerBootstrap(userIdOf(req)) }));
+  });
+
+  router.post('/import', (req, res) => {
+    handle(res, () => res.json({ data: importCareerBootstrap(userIdOf(req), req.body || {}) }));
+  });
+
+  router.delete('/data', (req, res) => {
+    handle(res, () => {
+      clearCareerData(userIdOf(req));
+      res.json({ data: { ok: true } });
+    });
+  });
+
   router.get('/profile', (req, res) => {
     handle(res, () => res.json({ data: getCareerProfile(userIdOf(req)) }));
+  });
+
+  router.get('/sources/ncss/jobs', async (req, res) => {
+    try {
+      const data = await getPublicCareerFeed(userIdOf(req), {
+        query: typeof req.query.query === 'string' ? req.query.query : undefined,
+        refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+      });
+      res.json({ data });
+    } catch (error) {
+      sendError(res, 502, 'JOB_FEED_UNAVAILABLE', error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  router.post('/sources/ncss/import', async (req, res) => {
+    try {
+      const ids = Array.isArray(req.body?.externalIds)
+        ? req.body.externalIds.map((id: unknown) => String(id)).filter(Boolean)
+        : [];
+      if (!ids.length) {
+        sendError(res, 422, 'VALIDATION_ERROR', '请选择要导入的岗位');
+        return;
+      }
+      res.json({ data: await importPublicFeedJobs(userIdOf(req), ids) });
+    } catch (error) {
+      sendError(res, 502, 'JOB_FEED_IMPORT_FAILED', error instanceof Error ? error.message : String(error));
+    }
   });
 
   router.put('/profile', (req, res) => {
@@ -66,6 +170,17 @@ export function createCareerRouter(auth: CareerAuthMiddleware = authMiddleware):
 
   router.post('/jobs', (req, res) => {
     handle(res, () => res.status(201).json({ data: upsertCareerJob(userIdOf(req), req.body || {}) }));
+  });
+
+  router.post('/jobs/import-url', async (req, res) => {
+    try {
+      userIdOf(req);
+      const data = await readPublicJobPage(String(req.body?.url || ''));
+      res.json({ data });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendError(res, 422, 'JOB_URL_IMPORT_FAILED', message);
+    }
   });
 
   router.get('/jobs/:id', (req, res) => {
@@ -87,6 +202,60 @@ export function createCareerRouter(auth: CareerAuthMiddleware = authMiddleware):
     handle(res, () => res.json({ data: evaluateCareerJob(userIdOf(req), req.params.id) }));
   });
 
+  router.post('/jobs/:id/evaluate-ai', async (req, res) => {
+    try {
+      if (req.body?.consent !== true) {
+        sendError(res, 422, 'AI_CONSENT_REQUIRED', 'AI 深度评估会发送岗位、职业档案和证据到当前模型，请先确认');
+        return;
+      }
+      const data = await evaluateWithAi(userIdOf(req), req.params.id);
+      res.json({ data });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const unavailable = /未找到可用模型|模型不可用|未配置 API URL/.test(message);
+      sendError(
+        res,
+        unavailable ? 503 : 422,
+        unavailable ? 'MODEL_UNAVAILABLE' : 'AI_EVALUATION_FAILED',
+        message,
+      );
+    }
+  });
+
+  router.post('/jobs/evaluate-batch', (req, res) => {
+    handle(res, () => {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((id: unknown) => String(id)).filter(Boolean) : [];
+      res.json({ data: evaluateCareerJobsBatch(userIdOf(req), ids) });
+    });
+  });
+
+  router.post('/jobs/evaluate-batch-async', (req, res) => {
+    handle(res, () => {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((id: unknown) => String(id)).filter(Boolean) : [];
+      res.status(202).json({ data: publicJob(startBatchJob(userIdOf(req), ids)) });
+    });
+  });
+
+  router.get('/jobs/evaluate-batch-async/:jobId', (req, res) => {
+    handle(res, () => {
+      const job = getBackgroundJob(req.params.jobId, userIdOf(req));
+      if (!job) {
+        sendError(res, 404, 'NOT_FOUND', '批量评估任务不存在');
+        return;
+      }
+      res.json({ data: publicJob(job) });
+    });
+  });
+
+  router.get('/evaluations', (req, res) => {
+    handle(res, () => res.json({
+      data: listCareerEvaluations(
+        userIdOf(req),
+        typeof req.query.jobId === 'string' && req.query.jobId ? req.query.jobId : undefined,
+      ),
+    }));
+  });
+
   router.get('/resumes', (req, res) => {
     handle(res, () => res.json({
       data: listCareerResumeVersions(
@@ -104,8 +273,38 @@ export function createCareerRouter(auth: CareerAuthMiddleware = authMiddleware):
     handle(res, () => res.status(201).json({ data: saveCareerClaim(userIdOf(req), req.body || {}) }));
   });
 
+  router.delete('/claims/:id', (req, res) => {
+    handle(res, () => {
+      deleteCareerClaim(userIdOf(req), req.params.id);
+      res.json({ data: { ok: true } });
+    });
+  });
+
   router.post('/resumes', (req, res) => {
     handle(res, () => res.status(201).json({ data: saveCareerResumeVersion(userIdOf(req), req.body || {}) }));
+  });
+
+  router.post('/resumes/verify', (req, res) => {
+    handle(res, () => res.json({
+      data: verifyCareerResume(userIdOf(req), {
+        summary: String(req.body?.summary || ''),
+        bullets: Array.isArray(req.body?.bullets) ? req.body.bullets : [],
+      }),
+    }));
+  });
+
+  router.post('/resumes/export/pdf', async (req, res) => {
+    try {
+      userIdOf(req);
+      const pdf = await renderResumePdf(req.body || {});
+      const name = encodeURIComponent(`${String(req.body?.company || '定制')}-简历.pdf`);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${name}`);
+      res.send(pdf);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      sendError(res, 500, 'PDF_EXPORT_FAILED', `PDF 导出失败：${message}`);
+    }
   });
 
   router.get('/stories', (req, res) => {
@@ -114,6 +313,71 @@ export function createCareerRouter(auth: CareerAuthMiddleware = authMiddleware):
 
   router.post('/stories', (req, res) => {
     handle(res, () => res.status(201).json({ data: saveCareerStory(userIdOf(req), req.body || {}) }));
+  });
+
+  router.get('/applications', (req, res) => {
+    handle(res, () => res.json({
+      data: listCareerApplicationDrafts(
+        userIdOf(req),
+        typeof req.query.jobId === 'string' && req.query.jobId ? req.query.jobId : undefined,
+      ),
+    }));
+  });
+
+  router.post('/applications/template', (req, res) => {
+    handle(res, () => {
+      const userId = userIdOf(req);
+      const jobId = String(req.body?.jobId || '');
+      const job = getCareerJob(userId, jobId);
+      if (!job) throw new Error('岗位不存在');
+      const kind = req.body?.kind === 'email' ? 'email' : 'cover';
+      const claims = listCareerClaims(userId);
+      res.json({ data: buildCareerApplicationTemplate(job, getCareerProfile(userId), claims, kind) });
+    });
+  });
+
+  router.post('/applications/generate', async (req, res) => {
+    try {
+      if (req.body?.consent !== true) {
+        sendError(res, 422, 'AI_CONSENT_REQUIRED', 'AI 生成申请材料会发送岗位和选中证据到当前模型，请先确认');
+        return;
+      }
+      const kind = req.body?.kind === 'email' ? 'email' : 'cover';
+      const claimIds = Array.isArray(req.body?.claimIds)
+        ? req.body.claimIds.map((id: unknown) => String(id)).filter(Boolean)
+        : [];
+      const data = await generateApplication(
+        userIdOf(req),
+        String(req.body?.jobId || ''),
+        kind,
+        claimIds,
+      );
+      res.json({ data });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const unavailable = /未找到可用模型|模型不可用|未配置 API URL/.test(message);
+      sendError(
+        res,
+        unavailable ? 503 : 422,
+        unavailable ? 'MODEL_UNAVAILABLE' : 'APPLICATION_GENERATION_FAILED',
+        message,
+      );
+    }
+  });
+
+  router.post('/applications', (req, res) => {
+    handle(res, () => res.status(201).json({ data: saveCareerApplicationDraft(userIdOf(req), req.body || {}) }));
+  });
+
+  router.get('/reminders/due', (req, res) => {
+    handle(res, () => res.json({ data: { items: dueCareerReminders(userIdOf(req)) } }));
+  });
+
+  router.post('/reminders/ack', (req, res) => {
+    handle(res, () => {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((id: unknown) => String(id)) : [];
+      res.json({ data: { acknowledged: acknowledgeCareerReminders(userIdOf(req), ids) } });
+    });
   });
 
   return router;

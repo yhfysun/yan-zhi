@@ -3,6 +3,7 @@ import express from 'express';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createCareerRouter } from '../src/career/routes.js';
+import { db } from '../src/db.js';
 
 let server: Server;
 let baseUrl = '';
@@ -11,10 +12,26 @@ let userId = '';
 beforeAll(async () => {
   const app = express();
   app.use(express.json({ limit: '512kb' }));
-  app.use('/api/career', createCareerRouter((req, _res, next) => {
-    (req as typeof req & { user: { userId: string } }).user = { userId };
-    next();
-  }));
+  app.use('/api/career', createCareerRouter(
+    (req, _res, next) => {
+      (req as typeof req & { user: { userId: string } }).user = { userId };
+      next();
+    },
+    {
+      evaluateWithAi: async (_owner, jobId) => ({
+        id: jobId,
+        evaluationSource: 'ai',
+        evaluationVersion: 'career-ai-v1',
+      }),
+      generateApplication: async (owner, jobId, kind, claimIds) => ({
+        id: `generated-${owner}-${jobId}`,
+        jobId,
+        kind,
+        claimIds,
+        content: '生成草稿',
+      }),
+    },
+  ));
   server = createServer(app);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/career`;
@@ -116,6 +133,11 @@ describe('求职工作台 API', () => {
     expect(bootstrap.body.data.resumeVersions).toHaveLength(1);
     expect(bootstrap.body.data.stories).toHaveLength(1);
     expect(bootstrap.body.data.claims).toHaveLength(1);
+
+    const deletedClaim = await api(`/claims/${claim.body.data.id}`, { method: 'DELETE' });
+    expect(deletedClaim.status).toBe(200);
+    const claimsAfterDelete = await api('/claims');
+    expect(claimsAfterDelete.body.data).toEqual([]);
   });
 
   it('keeps records isolated between users and validates oversized input', async () => {
@@ -159,5 +181,200 @@ describe('求职工作台 API', () => {
       totalPages: 2,
     });
     expect(list.body.data).toHaveLength(1);
+
+    const batch = await api('/jobs/evaluate-batch', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ['job-0', 'job-1', 'job-2'] }),
+    });
+    expect(batch.status).toBe(200);
+    expect(batch.body.data.evaluated).toBe(3);
+    expect(batch.body.data.failed).toBe(0);
+    expect(batch.body.data.jobs).toHaveLength(3);
+  });
+
+  it('exports, reimports and clears the career data archive', async () => {
+    userId = `career-archive-${Date.now()}`;
+    await api('/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ headline: '归档测试', skills: ['Java'] }),
+    });
+    await api('/claims', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'archive-claim',
+        title: '归档证据',
+        detail: '可核验的证据内容',
+        source: '测试来源',
+        strength: 'strong',
+      }),
+    });
+    const exported = await api('/export');
+    expect(exported.status).toBe(200);
+    expect(exported.body.data.claims).toHaveLength(1);
+
+    userId = `career-archive-import-${Date.now()}`;
+    const imported = await api('/import', {
+      method: 'POST',
+      body: JSON.stringify(exported.body.data),
+    });
+    expect(imported.status).toBe(200);
+    expect(imported.body.data.profile.headline).toBe('归档测试');
+    expect(imported.body.data.claims).toHaveLength(1);
+
+    const cleared = await api('/data', { method: 'DELETE' });
+    expect(cleared.status).toBe(200);
+    const after = await api('/bootstrap');
+    expect(after.body.data.jobs).toEqual([]);
+    expect(after.body.data.claims).toEqual([]);
+  });
+
+  it('runs structured AI evaluation, fact checks, application drafts, reminders and encrypted storage', async () => {
+    userId = `career-advanced-${Date.now()}`;
+    await api('/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ skills: ['Java', 'Agent'] }),
+    });
+    const claim = await api('/claims', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'advanced-claim',
+        title: '模型路由',
+        detail: '参与统一 4 家模型供应商接口，推理成本下降 18%。',
+        source: '主简历',
+        strength: 'strong',
+        allowedIn: ['resume', 'cover', 'email', 'interview'],
+      }),
+    });
+    expect(claim.status).toBe(201);
+    await api('/jobs', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'advanced-job',
+        company: '深核科技',
+        title: 'AI 平台工程师',
+        status: 'review',
+        jdText: '负责 Java Agent 平台与模型路由。',
+      }),
+    });
+
+    const rejectedAi = await api('/jobs/advanced-job/evaluate-ai', {
+      method: 'POST',
+      body: JSON.stringify({ consent: false }),
+    });
+    expect(rejectedAi.status).toBe(422);
+    expect(rejectedAi.body.error.code).toBe('AI_CONSENT_REQUIRED');
+
+    const ai = await api('/jobs/advanced-job/evaluate-ai', {
+      method: 'POST',
+      body: JSON.stringify({ consent: true }),
+    });
+    expect(ai.status).toBe(200);
+    expect(ai.body.data.evaluationSource).toBe('ai');
+
+    const verified = await api('/resumes/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        summary: '平台工程经验',
+        bullets: [{
+          id: 'bullet-1',
+          text: '参与统一 4 家模型供应商接口，推理成本下降 18%。',
+          claimIds: ['advanced-claim'],
+        }],
+      }),
+    });
+    expect(verified.status).toBe(200);
+    expect(verified.body.data.passed).toBe(true);
+
+    const unsupported = await api('/resumes/verify', {
+      method: 'POST',
+      body: JSON.stringify({
+        summary: '',
+        bullets: [{
+          id: 'bullet-2',
+          text: '负责统一 7 家模型供应商接口。',
+          claimIds: ['advanced-claim'],
+        }],
+      }),
+    });
+    expect(unsupported.body.data.passed).toBe(false);
+    expect(unsupported.body.data.issues.some((item: any) => item.code === 'unsupported_metric')).toBe(true);
+
+    const template = await api('/applications/template', {
+      method: 'POST',
+      body: JSON.stringify({ jobId: 'advanced-job', kind: 'cover' }),
+    });
+    expect(template.status).toBe(200);
+    expect(template.body.data.claimIds).toContain('advanced-claim');
+
+    const application = await api('/applications', {
+      method: 'POST',
+      body: JSON.stringify({
+        jobId: 'advanced-job',
+        company: '深核科技',
+        jobTitle: 'AI 平台工程师',
+        kind: 'cover',
+        subject: '求职信',
+        content: '参与统一 4 家模型供应商接口，推理成本下降 18%。',
+        claimIds: ['advanced-claim'],
+      }),
+    });
+    expect(application.status).toBe(201);
+    expect(application.body.data.status).toBe('verified');
+
+    const generated = await api('/applications/generate', {
+      method: 'POST',
+      body: JSON.stringify({
+        jobId: 'advanced-job',
+        kind: 'email',
+        claimIds: ['advanced-claim'],
+        consent: true,
+      }),
+    });
+    expect(generated.status).toBe(200);
+    expect(generated.body.data.kind).toBe('email');
+
+    const dueAt = Date.now() - 1000;
+    await api('/jobs/advanced-job', {
+      method: 'PATCH',
+      body: JSON.stringify({
+        nextAction: '发送补充材料',
+        nextActionAt: dueAt,
+        timeline: [{ id: 'follow-1', type: 'follow-up', at: dueAt, note: '发送补充材料' }],
+      }),
+    });
+    const due = await api('/reminders/due');
+    expect(due.status).toBe(200);
+    expect(due.body.data.items).toHaveLength(1);
+    expect(due.body.data.items[0].jobId).toBe('advanced-job');
+    const ack = await api('/reminders/ack', {
+      method: 'POST',
+      body: JSON.stringify({ ids: [due.body.data.items[0].id] }),
+    });
+    expect(ack.body.data.acknowledged).toBe(1);
+    expect((await api('/reminders/due')).body.data.items).toEqual([]);
+
+    const raw = db.prepare(
+      'SELECT job_json FROM career_job WHERE user_id = ? AND id = ?',
+    ).get(userId, 'advanced-job') as { job_json: string };
+    expect(raw.job_json.startsWith('career:v1:')).toBe(true);
+    expect(raw.job_json).not.toContain('深核科技');
+
+    const started = await api('/jobs/evaluate-batch-async', {
+      method: 'POST',
+      body: JSON.stringify({ ids: ['advanced-job'] }),
+    });
+    expect(started.status).toBe(202);
+    expect(started.body.data.kind).toBe('career_evaluation');
+    let batchStatus = started.body.data.status;
+    for (let attempt = 0; attempt < 40 && !['completed', 'failed', 'stalled'].includes(batchStatus); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const status = await api(`/jobs/evaluate-batch-async/${started.body.data.jobId}`);
+      batchStatus = status.body.data.status;
+      if (batchStatus === 'completed') {
+        expect(status.body.data.result.evaluated).toBe(1);
+        expect(status.body.data.progress).toBe(100);
+      }
+    }
+    expect(batchStatus).toBe('completed');
   });
 });

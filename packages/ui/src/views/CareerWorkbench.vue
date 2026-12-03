@@ -4,10 +4,9 @@
       <div>
         <div class="career-breadcrumb">求职工作台 <span>/</span> {{ currentTabLabel }}</div>
         <h1>{{ currentTabLabel }}</h1>
-        <p>先判断是否值得投入，再为值得的岗位制作定制简历。</p>
+        <p>{{ pageSubtitle }}</p>
       </div>
       <div class="career-head-actions">
-        <CareerLeadSwitch />
         <button class="career-button" type="button" @click="importOpen = true">
           <Link2 :size="16" />
           导入 JD
@@ -18,6 +17,12 @@
         </button>
       </div>
     </header>
+
+    <CareerReminderBar
+      :reminders="dueReminders"
+      @view="openReminder"
+      @acknowledge="acknowledgeReminders"
+    />
 
     <nav v-if="careerLead === 'human'" class="career-tabs" aria-label="求职工作台视图">
       <button
@@ -52,7 +57,7 @@
             偏好
           </button>
         </div>
-        <label class="career-ai-job-select">
+        <label v-if="jobs.length" class="career-ai-job-select">
           <span>协作岗位</span>
           <select v-model="selectedJobId">
             <option v-for="job in jobs" :key="job.id" :value="job.id">
@@ -60,6 +65,14 @@
             </option>
           </select>
         </label>
+        <div v-else class="career-ai-no-job">
+          <BriefcaseBusiness :size="18" />
+          <div>
+            <strong>还没有岗位上下文</strong>
+            <p>先选择招聘渠道导入一个岗位，AI 才会基于真实 JD 工作。</p>
+          </div>
+          <button type="button" @click="importOpen = true">添加岗位</button>
+        </div>
         <article v-if="selectedJob" class="career-ai-job-card">
           <div>
             <span class="career-ai-score">{{ selectedJob.score }}</span>
@@ -73,7 +86,7 @@
             <li><span>待补缺口</span><b>{{ selectedJob.requirements.filter((item) => item.strength !== 'strong').length }} 项</b></li>
           </ul>
         </article>
-        <div class="career-ai-prompts" aria-label="AI 快捷任务">
+        <div v-if="selectedJob" class="career-ai-prompts" aria-label="AI 快捷任务">
           <button
             v-for="prompt in careerAiPrompts"
             :key="prompt.label"
@@ -85,6 +98,16 @@
             <ChevronRight :size="15" />
           </button>
         </div>
+        <button
+          v-if="selectedJob"
+          class="career-ai-deep-evaluate"
+          type="button"
+          :disabled="aiEvaluatingId === selectedJob.id"
+          @click="evaluateJobWithAi(selectedJob.id)"
+        >
+          <Sparkles :size="15" />
+          {{ aiEvaluatingId === selectedJob.id ? '正在结构化深评' : '用模型生成结构化评估' }}
+        </button>
         <p class="career-ai-boundary">
           <ShieldCheck :size="14" />
           AI 生成内容保持草稿态，投递、发信和最终确认由你完成。
@@ -92,6 +115,57 @@
       </aside>
 
       <section class="career-ai-chat" aria-labelledby="career-ai-chat-title">
+        <div v-if="!selectedJob" class="career-ai-empty-state">
+          <span><Sparkles :size="24" /></span>
+          <p>从公开渠道或登录型招聘平台加入第一个岗位。</p>
+          <h2 id="career-ai-chat-title">先建立当前岗位上下文</h2>
+          <div class="career-ai-empty-steps">
+            <div><b>1</b><span>选择国家公共平台、校招或登录型渠道</span></div>
+            <div><b>2</b><span>读取当前岗位页或粘贴 JD</span></div>
+            <div><b>3</b><span>核验来源与证据，再让 AI 起草材料</span></div>
+          </div>
+          <section class="career-ai-recommendations" aria-label="AI 推荐岗位">
+            <header>
+              <div>
+                <strong>根据简历画像推荐</strong>
+                <span v-if="publicFeed">{{ publicFeed.total }} 个公开岗位 · {{ publicFeed.cached ? '缓存结果' : '刚刚同步' }}</span>
+                <span v-else>读取国家大学生就业服务平台公开岗位库</span>
+              </div>
+              <button type="button" :disabled="publicFeedLoading" @click="loadPublicFeed(true)">
+                <RefreshCw :size="14" />
+                {{ publicFeedLoading ? '同步中' : '刷新' }}
+              </button>
+            </header>
+            <div v-if="publicFeedLoading && !publicFeedJobs.length" class="career-ai-feed-loading">
+              正在按目标岗位、城市和技能匹配公开岗位…
+            </div>
+            <div v-else class="career-ai-feed-list">
+              <article v-for="job in publicFeedJobs.slice(0, 4)" :key="job.externalId">
+                <div>
+                  <strong>{{ job.title }}</strong>
+                  <small>{{ job.company }} · {{ job.location }} · {{ job.salary }}</small>
+                  <p>{{ job.matchReasons.slice(0, 2).join(' · ') || '来自公开岗位库' }}</p>
+                </div>
+                <b>{{ job.matchScore }}</b>
+                <button type="button" @click="importPublicFeedJob(job.externalId)">加入</button>
+              </article>
+              <p v-if="!publicFeedJobs.length" class="career-ai-feed-empty">
+                暂无推荐岗位，可刷新岗位库或手动选择招聘渠道。
+              </p>
+            </div>
+          </section>
+          <div class="career-ai-empty-actions">
+            <button class="career-button primary" type="button" @click="importOpen = true">
+              <Link2 :size="15" />
+              选择招聘渠道
+            </button>
+            <button class="career-button" type="button" @click="profileOpen = true">
+              <Settings2 :size="15" />
+              设置求职目标
+            </button>
+          </div>
+        </div>
+        <template v-else>
         <header>
           <div>
             <h2 id="career-ai-chat-title">AI 求职搭档</h2>
@@ -123,6 +197,7 @@
         <div class="career-ai-composer">
           <ChatInputArea ref="careerAiInput" />
         </div>
+        </template>
       </section>
     </section>
 
@@ -161,6 +236,9 @@
             @tailor="openResumeStudio(selectedJob)"
             @skip="skipJob(selectedJob.id)"
             @evaluate="evaluateJob(selectedJob.id)"
+            @evaluate-ai="evaluateJobWithAi(selectedJob.id)"
+            @materials="openApplication()"
+            @follow-up="followUpOpen = true"
             @mark-applied="markJobApplied(selectedJob.id)"
           />
         </div>
@@ -171,20 +249,33 @@
       v-else-if="activeTab === 'resume'"
       :versions="resumeVersions"
       :claims="claims"
+      :applications="applicationDrafts"
+      :profile="careerProfile"
       @edit-master="toastMessage = '主简历来源与证据核对会在正式文件工作台打开。'"
       @open-version="previewResumeVersion"
+      @compare-version="openVersionCompare"
       @add-claim="openClaimDialog()"
       @edit-claim="openClaimDialog"
+      @import-master-file="importMasterResume"
+      @new-application="openApplication()"
+      @open-application="openApplication($event)"
     />
     <CareerStoryBank
       v-else-if="activeTab === 'stories'"
       :stories="stories"
       @reuse="reuseStory"
+      @add-story="openStoryDialog()"
+      @edit-story="openStoryDialog"
     />
     <CareerAnalytics
       v-else
       :jobs="jobs"
+      :evaluating="batchEvaluating"
       @plan="toastMessage = '已生成 7 天补强计划，并加入求职待办。'"
+      @evaluate-all="evaluateAllJobs"
+      @export-data="exportCareerData"
+      @import-data="importCareerData"
+      @clear-data="clearCareerData"
     />
 
     <CareerResumeStudio
@@ -192,13 +283,32 @@
       :job="studioJob"
       :initial-version="studioInitialVersion"
       :open="resumeStudioOpen"
+      :skills="careerProfile?.skills || []"
       @close="resumeStudioOpen = false"
       @save="saveResumeVersion"
+    />
+    <CareerApplicationDialog
+      :open="applicationOpen"
+      :job="selectedJob || null"
+      :claims="claims"
+      :drafts="applicationDrafts"
+      :skills="careerProfile?.skills || []"
+      @close="applicationOpen = false"
+      @saved="upsertApplicationDraft"
+    />
+    <CareerVersionCompareDialog
+      :open="compareOpen"
+      :versions="resumeVersions"
+      :initial-version-id="compareVersionId"
+      @close="compareOpen = false"
+      @restore="restoreResumeVersion"
     />
     <CareerImportDialog
       :open="importOpen"
       @close="importOpen = false"
       @submit="addImportedJob"
+      @open-source="openCareerSource"
+      @import-feed="importFeedJobs"
     />
     <CareerProfileDialog
       :open="profileOpen"
@@ -211,6 +321,19 @@
       :claim="editingClaim"
       @close="claimOpen = false"
       @save="saveClaim"
+      @delete="deleteClaim"
+    />
+    <CareerFollowUpDialog
+      :open="followUpOpen"
+      :job="selectedJob || null"
+      @close="followUpOpen = false"
+      @save="saveFollowUp"
+    />
+    <CareerStoryDialog
+      :open="storyOpen"
+      :story="editingStory"
+      @close="storyOpen = false"
+      @save="saveStory"
     />
     <ChatDialogs v-if="careerLead === 'ai'" />
 
@@ -225,6 +348,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   BriefcaseBusiness,
   ChartNoAxesCombined,
@@ -234,20 +358,26 @@ import {
   Link2,
   MessagesSquare,
   Plus,
+  RefreshCw,
   Settings2,
   ShieldCheck,
   Sparkles,
 } from 'lucide-vue-next';
-import CareerLeadSwitch from '../components/career/CareerLeadSwitch.vue';
 import CareerJobList from '../components/career/CareerJobList.vue';
 import CareerJobDetail from '../components/career/CareerJobDetail.vue';
 import CareerResumeStudio from '../components/career/CareerResumeStudio.vue';
 import CareerImportDialog from '../components/career/CareerImportDialog.vue';
 import CareerProfileDialog from '../components/career/CareerProfileDialog.vue';
 import CareerClaimDialog from '../components/career/CareerClaimDialog.vue';
+import CareerFollowUpDialog from '../components/career/CareerFollowUpDialog.vue';
+import CareerStoryDialog from '../components/career/CareerStoryDialog.vue';
 import CareerResumeVault from '../components/career/CareerResumeVault.vue';
 import CareerStoryBank from '../components/career/CareerStoryBank.vue';
 import CareerAnalytics from '../components/career/CareerAnalytics.vue';
+import CareerApplicationDialog from '../components/career/CareerApplicationDialog.vue';
+import CareerVersionCompareDialog from '../components/career/CareerVersionCompareDialog.vue';
+import CareerReminderBar from '../components/career/CareerReminderBar.vue';
+import { extractResumeText, parseResumeText } from '../components/career/career-resume-parser';
 import { CAREER_JOBS, CAREER_STORIES, INITIAL_RESUME_VERSIONS } from '../components/career/career-data';
 import { api } from '../api/client';
 import {
@@ -256,8 +386,18 @@ import {
   filterCareerJobs,
   type CareerFilter,
 } from '../components/career/career-model';
-import type { CareerBootstrap, CareerClaim, CareerProfile } from '@yan-zhi/shared';
+import type {
+  CareerApplicationDraft,
+  CareerBootstrap,
+  CareerClaim,
+  CareerFeedJob,
+  CareerFeedResult,
+  CareerProfile,
+  CareerReminder,
+} from '@yan-zhi/shared';
+import { verifyCareerFacts } from '@yan-zhi/shared';
 import type { CareerJob, CareerResumeDraft, CareerResumeVersion, CareerStory } from '../components/career/career-types';
+import type { CareerJobSource } from '../components/career/career-sources';
 import { leadOf, setLead } from '../stores/mode';
 import '../components/career/career-workbench.css';
 
@@ -266,6 +406,7 @@ const ChatMessageList = defineAsyncComponent(() => import('../components/chat/Ch
 const ChatInputArea = defineAsyncComponent(() => import('../components/chat/ChatInputArea.vue'));
 const ChatDialogs = defineAsyncComponent(() => import('../components/chat/ChatDialogs.vue'));
 const STORAGE_KEY = 'yz:career:workbench:v1';
+const router = useRouter();
 const tabs = [
   { key: 'jobs' as const, label: '职位漏斗', shortLabel: '职位', icon: BriefcaseBusiness },
   { key: 'resume' as const, label: '简历资产', shortLabel: '简历', icon: FileBadge2 },
@@ -278,6 +419,11 @@ const query = ref('');
 const jobs = ref<CareerJob[]>(structuredClone(CAREER_JOBS));
 const stories = ref<CareerStory[]>(structuredClone(CAREER_STORIES));
 const resumeVersions = ref<CareerResumeVersion[]>(structuredClone(INITIAL_RESUME_VERSIONS));
+const applicationDrafts = ref<CareerApplicationDraft[]>([]);
+const dueReminders = ref<CareerReminder[]>([]);
+const publicFeed = ref<CareerFeedResult | null>(null);
+const publicFeedJobs = ref<CareerFeedJob[]>([]);
+const publicFeedLoading = ref(false);
 const claims = ref<CareerClaim[]>([]);
 const careerProfile = ref<CareerProfile | null>(null);
 const selectedJobId = ref(jobs.value[0]?.id || '');
@@ -289,15 +435,34 @@ const importOpen = ref(false);
 const profileOpen = ref(false);
 const claimOpen = ref(false);
 const editingClaim = ref<CareerClaim | null>(null);
+const followUpOpen = ref(false);
+const storyOpen = ref(false);
+const editingStory = ref<CareerStory | null>(null);
 const toastMessage = ref('');
+const batchEvaluating = ref(false);
+const applicationOpen = ref(false);
+const compareOpen = ref(false);
+const compareVersionId = ref('');
+const aiEvaluatingId = ref('');
 const careerAiInput = ref<{
   fillInput: (text: string) => void;
   fillAndSend: (text: string) => Promise<void>;
 } | null>(null);
 let toastTimer = 0;
+let reminderTimer = 0;
+const notifiedReminderIds = new Set<string>();
 
-const currentTabLabel = computed(() => tabs.find((tab) => tab.key === activeTab.value)?.label || '求职工作台');
 const careerLead = computed(() => leadOf('career'));
+const currentTabLabel = computed(() => (
+  careerLead.value === 'ai'
+    ? 'AI 求职协作'
+    : tabs.find((tab) => tab.key === activeTab.value)?.label || '求职工作台'
+));
+const pageSubtitle = computed(() => (
+  careerLead.value === 'ai'
+    ? '把岗位、证据和下一步交给 AI 协作，最终投递仍由你确认。'
+    : '先判断是否值得投入，再为值得的岗位制作定制简历。'
+));
 const filteredJobs = computed(() => filterCareerJobs(jobs.value, filter.value, query.value));
 const selectedJob = computed(() => jobs.value.find((job) => job.id === selectedJobId.value) || jobs.value[0]);
 const highMatchCount = computed(() => jobs.value.filter((job) => ['A', 'B'].includes(careerBand(job.score))).length);
@@ -313,26 +478,29 @@ const careerAiPrompts = computed(() => {
   const context = job
     ? `${profileContext} 岗位：${job.company} · ${job.title}；地点：${job.location} ${job.workMode}；薪资：${job.salary}；来源：${job.source}。`
     : `${profileContext} 当前还没有选中岗位。`;
+  const evidenceContext = claims.value.length
+    ? `已核验证据：${claims.value.slice(0, 20).map((claim) => `${claim.id} ${claim.title}：${claim.detail}`).join('；')}。`
+    : '当前还没有已核验履历证据。';
   return [
     {
       label: '判断是否值得投',
       detail: '核验硬门槛、匹配证据和主要风险',
-      prompt: `${context} 请先核验岗位和硬性门槛，再判断是否值得投入；逐条给出履历证据和缺口，不要用关键词凑分。`,
+      prompt: `${context} ${evidenceContext} 请先核验岗位和硬性门槛，再判断是否值得投入；逐条给出履历证据和缺口，不要用关键词凑分。`,
     },
     {
       label: '找证据缺口',
       detail: '定位低分要求和可补强材料',
-      prompt: `${context} 请对照主简历证据账本，找出最影响决策的 3 个证据缺口，并给出可核验的补强动作。`,
+      prompt: `${context} ${evidenceContext} 请对照主简历证据账本，找出最影响决策的 3 个证据缺口，并给出可核验的补强动作。`,
     },
     {
       label: '起草定制简历',
       detail: '只改写真实经历，不新增事实',
-      prompt: `${context} 请基于已核验的真实履历起草定制简历。只调整顺序和表达，不新增数字、职级、公司或职责；无法证明的内容标为待补。`,
+      prompt: `${context} ${evidenceContext} 请基于已核验的真实履历起草定制简历。只调整顺序和表达，不新增数字、职级、公司或职责；无法证明的内容标为待补。`,
     },
     {
       label: '准备面试追问',
       detail: '围绕风险与证据准备回答',
-      prompt: `${context} 请根据岗位风险和证据缺口，准备 5 个可能的面试追问，并提示每个回答应引用哪段真实经历。`,
+      prompt: `${context} ${evidenceContext} 请根据岗位风险和证据缺口，准备 5 个可能的面试追问，并提示每个回答应引用哪段真实经历。`,
     },
   ];
 });
@@ -347,6 +515,7 @@ function loadLocalState(): void {
       stories?: CareerStory[];
       profile?: CareerProfile | null;
       claims?: CareerClaim[];
+      applicationDrafts?: CareerApplicationDraft[];
       selectedJobId?: string;
     };
     if (Array.isArray(saved.jobs) && saved.jobs.length) jobs.value = saved.jobs;
@@ -354,6 +523,7 @@ function loadLocalState(): void {
     if (Array.isArray(saved.stories) && saved.stories.length) stories.value = saved.stories;
     if (saved.profile) careerProfile.value = saved.profile;
     if (Array.isArray(saved.claims)) claims.value = saved.claims;
+    if (Array.isArray(saved.applicationDrafts)) applicationDrafts.value = saved.applicationDrafts;
     if (saved.selectedJobId && jobs.value.some((job) => job.id === saved.selectedJobId)) {
       selectedJobId.value = saved.selectedJobId;
     }
@@ -379,6 +549,10 @@ function applyBootstrap(data: CareerBootstrap): void {
   resumeVersions.value = Array.isArray(data.resumeVersions) ? data.resumeVersions : [];
   stories.value = Array.isArray(data.stories) ? data.stories : [];
   claims.value = Array.isArray(data.claims) ? data.claims : [];
+  applicationDrafts.value = Array.isArray(data.applicationDrafts) ? data.applicationDrafts : [];
+  dueReminders.value = Array.isArray(data.reminders)
+    ? data.reminders.filter((item) => item.status === 'pending' && item.dueAt <= Date.now())
+    : [];
   if (!jobs.value.some((job) => job.id === selectedJobId.value)) {
     selectedJobId.value = jobs.value[0]?.id || '';
   }
@@ -415,10 +589,11 @@ async function syncAndEvaluateJob(job: CareerJob): Promise<void> {
   }
 }
 
-function syncJobPatch(job: CareerJob): void {
+function syncJobPatch(job: CareerJob, patch: Partial<CareerJob> = {}): void {
   void api.patch<CareerJob>(`/plugin/career-mode/jobs/${encodeURIComponent(job.id)}`, {
     status: job.status,
     applied: job.applied,
+    ...patch,
   }).then((result) => {
     if ('error' in result) return;
     const index = jobs.value.findIndex((item) => item.id === result.data.id);
@@ -434,6 +609,7 @@ function persist(): void {
       stories: stories.value,
       profile: careerProfile.value,
       claims: claims.value,
+      applicationDrafts: applicationDrafts.value,
       selectedJobId: selectedJobId.value,
     }));
   } catch {
@@ -501,6 +677,40 @@ function previewResumeVersion(version: CareerResumeVersion): void {
   }
 }
 
+function openVersionCompare(version: CareerResumeVersion): void {
+  compareVersionId.value = version.id;
+  compareOpen.value = true;
+}
+
+function restoreResumeVersion(version: CareerResumeVersion): void {
+  const now = Date.now();
+  const verification = verifyCareerFacts(
+    {
+      summary: version.summary,
+      bullets: version.bullets,
+    },
+    claims.value,
+    careerProfile.value?.skills || [],
+    now,
+  );
+  const restored: CareerResumeVersion = {
+    ...structuredClone(version),
+    id: `resume-${version.jobId}-${now}`,
+    createdAt: now,
+    parentVersionId: resumeVersions.value.find((item) => item.jobId === version.jobId)?.id,
+    restoredFromVersionId: version.id,
+    changeNote: `从 ${new Date(version.createdAt).toLocaleString('zh-CN')} 版本恢复`,
+    verification,
+  };
+  resumeVersions.value = [restored, ...resumeVersions.value];
+  compareOpen.value = false;
+  persist();
+  void api.post<CareerResumeVersion>('/plugin/career-mode/resumes', restored).catch(() => {});
+  notify(verification.passed
+    ? '历史版本已恢复为新版本。'
+    : '历史版本已恢复，但仍有事实核验问题，请打开后修正。');
+}
+
 function skipJob(id: string): void {
   const job = jobs.value.find((item) => item.id === id);
   if (!job) return;
@@ -536,6 +746,69 @@ function evaluateJob(id: string): void {
   }).catch(() => notify('服务端暂不可用，保留当前本地评估。'));
 }
 
+function evaluateJobWithAi(id: string): void {
+  if (aiEvaluatingId.value) return;
+  const job = jobs.value.find((item) => item.id === id);
+  if (!job) return;
+  if (!window.confirm('AI 深评会把岗位 JD、职业偏好和已核验履历证据发送到你当前配置的模型。继续？')) return;
+  aiEvaluatingId.value = id;
+  void api.post<CareerJob>(`/plugin/career-mode/jobs/${encodeURIComponent(id)}/evaluate-ai`, {
+    consent: true,
+  }).then((result) => {
+    if ('error' in result) {
+      notify(`AI 深评失败：${result.error}`);
+      return;
+    }
+    const index = jobs.value.findIndex((item) => item.id === id);
+    if (index >= 0) jobs.value[index] = result.data;
+    persist();
+    notify('AI 结构化评估已校验并保存。');
+  }).catch(() => notify('AI 深评暂不可用，请检查模型配置后重试。')).finally(() => {
+    aiEvaluatingId.value = '';
+  });
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+function evaluateAllJobs(): void {
+  if (batchEvaluating.value) return;
+  batchEvaluating.value = true;
+  void api.post<{
+    jobId: string;
+    status: string;
+    progress?: number | null;
+  }>('/plugin/career-mode/jobs/evaluate-batch-async', { ids: jobs.value.map((job) => job.id) }).then(async (result) => {
+    if ('error' in result) {
+      notify(`批量评估失败：${result.error}`);
+      return;
+    }
+    let job = result.data;
+    for (let attempt = 0; attempt < 240; attempt += 1) {
+      if (['completed', 'failed', 'cancelled', 'stalled'].includes(job.status)) break;
+      await wait(500);
+      const status = await api.get<typeof job>(
+        `/plugin/career-mode/jobs/evaluate-batch-async/${encodeURIComponent(job.jobId)}`,
+      );
+      if ('error' in status) break;
+      job = status.data;
+    }
+    const refreshed = await api.get<CareerBootstrap>('/plugin/career-mode/bootstrap');
+    if (!('error' in refreshed)) applyBootstrap(refreshed.data);
+    if (job.status === 'completed') {
+      const payload = job as typeof job & {
+        result?: { evaluated?: number; failed?: number };
+      };
+      notify(`后台批量评估完成：成功 ${payload.result?.evaluated ?? 0}，失败 ${payload.result?.failed ?? 0}。`);
+    } else {
+      notify('批量评估没有正常完成，请稍后重试。');
+    }
+  }).catch(() => notify('服务端暂不可用，批量评估未执行。')).finally(() => {
+    batchEvaluating.value = false;
+  });
+}
+
 function saveProfile(input: Partial<CareerProfile>): void {
   const previous = careerProfile.value;
   const fallback: CareerProfile = {
@@ -559,6 +832,7 @@ function saveProfile(input: Partial<CareerProfile>): void {
     }
     careerProfile.value = result.data;
     persist();
+    if (careerLead.value === 'ai') void loadPublicFeed(true);
     notify('求职偏好已保存。');
   }).catch(() => notify('服务端暂不可用，偏好仅保存在当前会话。'));
 }
@@ -596,7 +870,180 @@ function saveClaim(input: Partial<CareerClaim>): void {
   }).catch(() => notify('服务端暂不可用，证据仅保存在本地。'));
 }
 
+function deleteClaim(id: string): void {
+  if (!window.confirm('确认删除这条履历证据？已保存的历史简历版本不会改变。')) return;
+  claims.value = claims.value.filter((claim) => claim.id !== id);
+  claimOpen.value = false;
+  editingClaim.value = null;
+  persist();
+  void api.delete(`/plugin/career-mode/claims/${encodeURIComponent(id)}`).catch(() => {});
+  notify('履历证据已删除。');
+}
+
+async function importMasterResume(file: File): Promise<void> {
+  try {
+    const rawText = await extractResumeText(file);
+    const parsed = parseResumeText(rawText, `主简历 · ${file.name}`);
+    const nextClaims = new Map(claims.value.map((claim) => [claim.id, claim]));
+    for (const claim of parsed.claims) nextClaims.set(claim.id, claim);
+    claims.value = [...nextClaims.values()];
+    careerProfile.value = {
+      ...(careerProfile.value || {
+        headline: '',
+        targetRoles: [],
+        locations: [],
+        workModes: [],
+        industries: [],
+        experienceYears: null,
+        educationLevel: '',
+        preferredCompanies: [],
+        preferredSources: ['ncss'],
+        salaryFloor: null,
+        currency: 'CNY_K',
+        skills: [],
+        exclusions: [],
+        updatedAt: Date.now(),
+      }),
+      ...parsed.profile,
+      targetRoles: parsed.profile.targetRoles?.length
+        ? parsed.profile.targetRoles
+        : careerProfile.value?.targetRoles || [],
+      locations: parsed.profile.locations?.length
+        ? parsed.profile.locations
+        : careerProfile.value?.locations || [],
+      skills: parsed.profile.skills?.length
+        ? [...new Set([...(careerProfile.value?.skills || []), ...parsed.profile.skills])]
+        : careerProfile.value?.skills || [],
+      masterResumeText: parsed.text,
+      updatedAt: Date.now(),
+    };
+    persist();
+    if (careerProfile.value) {
+      await api.put<CareerProfile>('/plugin/career-mode/profile', careerProfile.value).catch(() => null);
+    }
+    await Promise.all(parsed.claims.slice(0, 50).map((claim) =>
+      api.post<CareerClaim>('/plugin/career-mode/claims', claim).catch(() => null),
+    ));
+    if (careerLead.value === 'ai') void loadPublicFeed(true);
+    notify(`主简历已导入，生成 ${parsed.claims.length} 条候选证据。`);
+  } catch (error) {
+    notify(`主简历导入失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+function upsertApplicationDraft(draft: CareerApplicationDraft): void {
+  const index = applicationDrafts.value.findIndex((item) => item.id === draft.id);
+  if (index >= 0) applicationDrafts.value[index] = draft;
+  else applicationDrafts.value = [draft, ...applicationDrafts.value];
+  persist();
+}
+
+function openApplication(draft?: CareerApplicationDraft): void {
+  if (draft) {
+    if (!jobs.value.some((job) => job.id === draft.jobId)) {
+      notify('这份材料关联的岗位已不存在。');
+      return;
+    }
+    selectedJobId.value = draft.jobId;
+  }
+  if (!selectedJob.value) {
+    notify('先选择一个岗位，再准备申请材料。');
+    return;
+  }
+  applicationOpen.value = true;
+}
+
+function openCareerSource(source: CareerJobSource): void {
+  importOpen.value = false;
+  void router.push({
+    path: '/browser',
+    query: {
+      url: source.url,
+      source: source.name,
+    },
+  });
+}
+
+function saveFollowUp(payload: {
+  type: 'follow-up' | 'interview' | 'offer' | 'note';
+  note: string;
+  at: number;
+}): void {
+  const job = selectedJob.value;
+  if (!job) return;
+  const now = Date.now();
+  const event = {
+    id: `timeline-${now}`,
+    type: payload.type,
+    at: payload.at,
+    note: payload.note,
+  };
+  job.nextAction = payload.note;
+  job.nextActionAt = payload.at;
+  job.timeline = [...(job.timeline || []), event].slice(-100);
+  followUpOpen.value = false;
+  persist();
+  syncJobPatch(job, {
+    nextAction: job.nextAction,
+    nextActionAt: job.nextActionAt,
+    timeline: job.timeline,
+  });
+  notify('下一步跟进已保存。');
+  void pollReminders();
+}
+
+async function pollReminders(): Promise<void> {
+  try {
+    const result = await api.get<{ items: CareerReminder[] }>('/plugin/career-mode/reminders/due');
+    if ('error' in result) return;
+    dueReminders.value = Array.isArray(result.data.items) ? result.data.items : [];
+    for (const reminder of dueReminders.value) {
+      if (notifiedReminderIds.has(reminder.id)) continue;
+      notifiedReminderIds.add(reminder.id);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        new Notification('求职跟进到期', {
+          body: `${reminder.company} · ${reminder.jobTitle}：${reminder.note}`,
+        });
+      }
+    }
+  } catch {
+    // Reminder polling is best-effort; the unified inbox remains the source of truth.
+  }
+}
+
+async function acknowledgeReminders(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  dueReminders.value = dueReminders.value.filter((item) => !ids.includes(item.id));
+  try {
+    await api.post('/plugin/career-mode/reminders/ack', { ids });
+  } catch {
+    // The next due poll restores any reminder the server did not acknowledge.
+  }
+}
+
+function openReminder(jobId: string): void {
+  if (jobs.value.some((job) => job.id === jobId)) {
+    activeTab.value = 'jobs';
+    selectedJobId.value = jobId;
+    if (window.matchMedia('(max-width: 900px)').matches) showDetail.value = true;
+  }
+  const reminder = dueReminders.value.find((item) => item.jobId === jobId);
+  if (reminder) void acknowledgeReminders([reminder.id]);
+}
+
 async function addImportedJob(payload: { url: string; text: string; source: string }): Promise<void> {
+  let remoteJd: { url: string; title: string; jdText: string; source: string } | null = null;
+  if (payload.url && !payload.text) {
+    try {
+      const imported = await api.post<{ url: string; title: string; jdText: string; source: string }>(
+        '/plugin/career-mode/jobs/import-url',
+        { url: payload.url },
+      );
+      if (!('error' in imported)) remoteJd = imported.data;
+    } catch {
+      // The pending record still lets the user continue in AI or paste the JD manually.
+    }
+  }
   const firstLine = payload.text.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
   let fromUrl = '';
   if (payload.url) {
@@ -610,18 +1057,19 @@ async function addImportedJob(payload: { url: string; text: string; source: stri
   const job: CareerJob = {
     id,
     company: fromUrl || '待核验公司',
-    title: firstLine?.slice(0, 40) || '待解析岗位',
+    title: firstLine?.slice(0, 40) || remoteJd?.title?.slice(0, 200) || '待解析岗位',
     location: '待核验',
     workMode: '待核验',
     salary: '待核验',
     level: '待核验',
-    source: payload.source,
+    source: remoteJd?.source || payload.source,
     verifiedAt: '刚刚导入',
     capturedAt: new Date().toISOString(),
     score: 0,
     confidence: 'low',
     recommendation: 'observe',
     summary: '岗位已加入待评估队列。先核验来源、硬性门槛和真实履历证据，再决定是否投入。',
+    jdText: payload.text || remoteJd?.jdText || '',
     status: 'review',
     needsEvidence: true,
     applied: false,
@@ -657,10 +1105,176 @@ async function addImportedJob(payload: { url: string; text: string; source: stri
   await sendCareerPrompt(`${sourcePrompt}\n先核验来源、硬门槛和岗位状态，再对照主简历证据评分。不要自动投递。`);
 }
 
+async function importFeedJobs(externalIds: string[]): Promise<void> {
+  try {
+    const result = await api.post<{
+      jobs: CareerJob[];
+      errors: Array<{ id: string; error: string }>;
+    }>('/plugin/career-mode/sources/ncss/import', { externalIds });
+    if ('error' in result) {
+      notify(`岗位导入失败：${result.error}`);
+      return;
+    }
+    const existing = new Map(jobs.value.map((job) => [job.id, job]));
+    for (const job of result.data.jobs) existing.set(job.id, job);
+    jobs.value = [...existing.values()];
+    selectedJobId.value = result.data.jobs[0]?.id || selectedJobId.value;
+    importOpen.value = false;
+    filter.value = 'all';
+    query.value = '';
+    persist();
+    notify(
+      result.data.errors.length
+        ? `已导入 ${result.data.jobs.length} 个岗位，${result.data.errors.length} 个失败。`
+        : `已导入 ${result.data.jobs.length} 个公开岗位，并完成初步筛选。`,
+    );
+  } catch {
+    notify('公开岗位导入暂不可用，请稍后重试。');
+  }
+}
+
+async function loadPublicFeed(refresh = false): Promise<void> {
+  if (publicFeedLoading.value) return;
+  publicFeedLoading.value = true;
+  try {
+    const result = await api.get<CareerFeedResult>(
+      `/plugin/career-mode/sources/ncss/jobs${refresh ? '?refresh=1' : ''}`,
+    );
+    if ('error' in result) return;
+    publicFeed.value = result.data;
+    publicFeedJobs.value = result.data.jobs;
+  } finally {
+    publicFeedLoading.value = false;
+  }
+}
+
+function importPublicFeedJob(externalId: string): void {
+  void importFeedJobs([externalId]).then(() => {
+    activeTab.value = 'jobs';
+    showDetail.value = window.matchMedia('(max-width: 900px)').matches;
+  });
+}
+
 function reuseStory(story: CareerStory): void {
   story.useCount += 1;
   void api.post<CareerStory>('/plugin/career-mode/stories', story).catch(() => {});
   notify(`“${story.title}”已关联到当前岗位的面试准备。`);
+}
+
+function openStoryDialog(story?: CareerStory): void {
+  editingStory.value = story || null;
+  storyOpen.value = true;
+}
+
+function saveStory(input: Partial<CareerStory>): void {
+  const now = Date.now();
+  const next: CareerStory = {
+    id: input.id || `story-${now}`,
+    title: String(input.title || '').trim(),
+    result: String(input.result || '').trim(),
+    tags: Array.isArray(input.tags) ? input.tags : [],
+    useCount: Math.max(0, Number(input.useCount) || 0),
+    situation: String(input.situation || '').trim(),
+    task: String(input.task || '').trim(),
+    action: String(input.action || '').trim(),
+    reflection: String(input.reflection || '').trim(),
+    createdAt: input.createdAt || now,
+    updatedAt: now,
+  };
+  const index = stories.value.findIndex((item) => item.id === next.id);
+  if (index >= 0) stories.value[index] = next;
+  else stories.value = [next, ...stories.value];
+  storyOpen.value = false;
+  editingStory.value = null;
+  persist();
+  void api.post<CareerStory>('/plugin/career-mode/stories', next).then((result) => {
+    if ('error' in result) return;
+    const serverIndex = stories.value.findIndex((item) => item.id === result.data.id);
+    if (serverIndex >= 0) stories.value[serverIndex] = result.data;
+    persist();
+    notify('面试故事已保存。');
+  }).catch(() => notify('服务端暂不可用，故事仅保存在本地。'));
+}
+
+async function exportCareerData(): Promise<void> {
+  let snapshot: CareerBootstrap = {
+    profile: careerProfile.value || {
+      headline: '',
+      targetRoles: [],
+      locations: [],
+      workModes: [],
+      salaryFloor: null,
+      currency: 'CNY_K',
+      skills: [],
+      exclusions: [],
+      updatedAt: Date.now(),
+    },
+    jobs: jobs.value,
+    claims: claims.value,
+    resumeVersions: resumeVersions.value,
+    stories: stories.value,
+    loadedAt: Date.now(),
+  };
+  try {
+    const result = await api.get<CareerBootstrap>('/plugin/career-mode/export');
+    if (!('error' in result)) snapshot = result.data;
+  } catch {
+    // Local snapshot remains exportable offline.
+  }
+  const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json;charset=utf-8' });
+  downloadBlob(blob, `求职档案-${new Date().toISOString().slice(0, 10)}.json`);
+  notify('求职档案已导出，不包含模型密钥或账号凭据。');
+}
+
+async function importCareerData(file: File): Promise<void> {
+  try {
+    const parsed = JSON.parse(await file.text()) as CareerBootstrap;
+    const result = await api.post<CareerBootstrap>('/plugin/career-mode/import', parsed);
+    applyBootstrap('error' in result ? parsed : result.data);
+    notify('求职档案已导入。');
+  } catch (error) {
+    notify(`档案导入失败：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
+async function clearCareerData(): Promise<void> {
+  if (!window.confirm('确认清空本人的求职档案、岗位、证据、简历版本和面试故事？此操作不可撤销。')) return;
+  try {
+    await api.delete('/plugin/career-mode/data');
+  } catch {
+    // Local cleanup still proceeds when the server is offline.
+  }
+  jobs.value = [];
+  claims.value = [];
+  resumeVersions.value = [];
+  stories.value = [];
+  applicationDrafts.value = [];
+  dueReminders.value = [];
+  selectedJobId.value = '';
+  careerProfile.value = {
+    headline: '',
+    targetRoles: [],
+    locations: [],
+    workModes: [],
+    salaryFloor: null,
+    currency: 'CNY_K',
+    skills: [],
+    exclusions: [],
+    updatedAt: Date.now(),
+  };
+  try { localStorage.removeItem(STORAGE_KEY); } catch { /* ignore */ }
+  notify('求职数据已清空。');
+}
+
+function downloadBlob(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function notify(message: string): void {
@@ -680,13 +1294,21 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && showDetail.value) showDetail.value = false;
 }
 
-watch([jobs, resumeVersions, selectedJobId], persist, { deep: true });
+watch([jobs, resumeVersions, applicationDrafts, selectedJobId], persist, { deep: true });
+watch(careerLead, (lead) => {
+  if (lead === 'ai' && !publicFeed.value && !publicFeedLoading.value) void loadPublicFeed();
+});
 onMounted(() => {
-  void loadState();
+  void loadState().then(() => {
+    void pollReminders();
+    if (careerLead.value === 'ai') void loadPublicFeed();
+  });
+  reminderTimer = window.setInterval(() => { void pollReminders(); }, 30_000);
   document.addEventListener('keydown', onKeydown);
 });
 onBeforeUnmount(() => {
   window.clearTimeout(toastTimer);
+  window.clearInterval(reminderTimer);
   document.removeEventListener('keydown', onKeydown);
 });
 </script>
