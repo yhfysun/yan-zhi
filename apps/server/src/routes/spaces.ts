@@ -197,7 +197,11 @@ router.put('/:id/memory', async (req: Request, res: Response) => {
     const userId = req.user!.userId;
     const content = String(req.body?.content ?? '');
     if (content.length > 512 * 1024) { res.status(400).json({ error: '空间记忆文件过大（上限 512KB）' }); return; }
-    const r = await writeSpaceMemory(userId, req.params.id, content);
+    const r = await writeSpaceMemory(userId, req.params.id, content, {
+      type: 'human',
+      id: userId,
+      source: 'trusted-direct:manual-editor',
+    });
     res.json({ data: r });
   } catch (e: unknown) {
     res.status(e instanceof Error && e.message.includes('不存在') ? 404 : 500).json({

@@ -33,6 +33,7 @@ describe('记忆自动化策略', () => {
       risk: 'low',
       confidence: 0.9,
       sourceType: 'user_statement',
+      evidenceValidated: true,
     })).toBe(true);
     expect(shouldAutoApproveMemoryCandidate('balanced', {
       action: 'add',
@@ -54,6 +55,7 @@ describe('记忆自动化策略', () => {
       risk: 'low',
       confidence: 0.8,
       sourceType: 'assistant_inference',
+      evidenceValidated: true,
     })).toBe(true);
     expect(shouldAutoApproveMemoryCandidate('effortless', {
       action: 'delete',

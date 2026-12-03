@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { db } from '../db.js';
 import { embedText } from './ollama-embed.js';
 import { createLogger } from './logger.js';
+import { verifyMemoryEvidence, type MemoryEvidenceMessage } from './memory-evidence.js';
 import type { MemoryWriteItem } from './memory-service.js';
 
 const logger = createLogger('memory-candidates');
@@ -18,6 +19,8 @@ export type MemoryCandidateSourceType =
   | 'dreaming'
   | 'flush'
   | 'manual'
+  | 'tool'
+  | 'workflow'
   | 'system';
 
 export interface MemoryGovernanceConfig {
@@ -43,6 +46,8 @@ export interface MemoryCandidateInput {
   confidence?: number;
   risk?: MemoryCandidateRisk;
   sourceType?: MemoryCandidateSourceType;
+  /** 仅由后端证据校验写入；模型不得自行决定自动批准。 */
+  evidenceValidated?: boolean;
   idempotencyKey?: string;
 }
 
@@ -143,17 +148,81 @@ function hasSensitiveContent(content: string): boolean {
 
 export function shouldAutoApproveMemoryCandidate(
   mode: MemoryGovernanceMode,
-  input: Pick<MemoryCandidateInput, 'action' | 'risk' | 'confidence' | 'sourceType'>,
+  input: Pick<MemoryCandidateInput, 'action' | 'risk' | 'confidence' | 'sourceType' | 'evidenceValidated'>,
 ): boolean {
   if (mode === 'strict') return false;
   if (input.risk === 'high') return false;
   if (!['add', 'promote', 'merge'].includes(input.action)) return false;
   if (input.action === 'merge' && input.risk !== 'low') return false;
+  if (
+    (input.sourceType === 'user_statement' || input.sourceType === 'assistant_inference')
+    && input.evidenceValidated !== true
+  ) {
+    return false;
+  }
   const confidence = Number(input.confidence ?? 0);
   if (mode === 'balanced') {
     return input.sourceType === 'user_statement' && input.risk === 'low' && confidence >= 0.85;
   }
   return input.risk === 'low' && confidence >= 0.78;
+}
+
+function validateCandidateEvidence(
+  userId: string,
+  input: MemoryCandidateInput,
+): { source: Record<string, unknown>; evidenceValidated?: boolean; error?: string } {
+  if (input.sourceType !== 'user_statement' && input.sourceType !== 'assistant_inference') {
+    return { source: input.source || {} };
+  }
+
+  const source = { ...(input.source || {}) };
+  const conversationId = String(input.conversationId || source.conversationId || '').trim();
+  if (!conversationId) {
+    return {
+      source: { ...source, evidenceValidated: false, evidenceError: '缺少来源会话，无法校验引用' },
+      evidenceValidated: false,
+      error: '缺少来源会话，无法校验引用',
+    };
+  }
+
+  let messages: MemoryEvidenceMessage[] = [];
+  try {
+    messages = db.prepare(
+      `SELECT id, role, content FROM message
+       WHERE conversation_id = ? AND user_id = ?
+       ORDER BY created_at DESC LIMIT 60`,
+    ).all(conversationId, userId) as MemoryEvidenceMessage[];
+  } catch {
+    return {
+      source: { ...source, evidenceValidated: false, evidenceError: '来源消息不可读，无法校验引用' },
+      evidenceValidated: false,
+      error: '来源消息不可读，无法校验引用',
+    };
+  }
+
+  const rawSnapshotIds = source.snapshotMessageIds;
+  const snapshotMessageIds = Array.isArray(rawSnapshotIds)
+    ? rawSnapshotIds.map(String).filter(Boolean).slice(0, 80)
+    : messages.map((m) => m.id);
+  const validation = verifyMemoryEvidence({
+    messageId: source.evidenceMessageId,
+    quote: source.evidenceQuote,
+    claimedUserStatement: input.sourceType === 'user_statement',
+  }, messages, snapshotMessageIds);
+
+  return {
+    source: {
+      ...source,
+      evidenceMessageId: validation.messageId,
+      evidenceQuote: validation.quote,
+      evidenceRole: validation.actualRole,
+      evidenceValidated: validation.valid,
+      evidenceReason: validation.reason,
+      ...(validation.valid ? {} : { evidenceError: validation.reason }),
+    },
+    evidenceValidated: validation.valid,
+    ...(validation.valid ? {} : { error: validation.reason }),
+  };
 }
 
 function candidateTitle(input: MemoryCandidateInput): string {
@@ -190,13 +259,25 @@ export async function submitMemoryCandidates(
       continue;
     }
 
+    const evidence = validateCandidateEvidence(userId, raw);
     const input: MemoryCandidateInput = {
       ...raw,
       content,
       title: candidateTitle({ ...raw, content }),
-      confidence: Math.max(0, Math.min(1, Number(raw.confidence ?? 0.7))),
-      risk: normalizeRisk(raw.risk),
-      sourceType: raw.sourceType || 'assistant_inference',
+      risk: evidence.evidenceValidated === false && normalizeRisk(raw.risk) === 'low'
+        ? 'medium'
+        : normalizeRisk(raw.risk),
+      sourceType: evidence.evidenceValidated === false && raw.sourceType === 'user_statement'
+        ? 'assistant_inference'
+        : (raw.sourceType || 'assistant_inference'),
+      source: evidence.source,
+      evidenceValidated: evidence.evidenceValidated,
+      confidence: evidence.evidenceValidated === false
+        ? Math.min(Math.max(0, Math.min(1, Number(raw.confidence ?? 0.7))), 0.6)
+        : Math.max(0, Math.min(1, Number(raw.confidence ?? 0.7))),
+      reasons: evidence.error
+        ? [...(raw.reasons || []), `证据校验未通过：${evidence.error}。为保证可追溯性，只能进入待确认。`]
+        : (raw.reasons || []),
     };
     const key = idempotencyKey(userId, input);
     const id = `memcand_${randomUUID()}`;
@@ -544,6 +625,33 @@ export function deleteMemoryWithRecovery(
   return { deleted: true, decisionId };
 }
 
+export function recordMemoryDecision(
+  userId: string,
+  action: string,
+  actorType: 'human' | 'tool' | 'policy' | 'system' | 'workflow',
+  actorId: string,
+  memoryIds: string[],
+  before: Record<string, unknown> = {},
+  after: Record<string, unknown> = {},
+): string {
+  const id = `memdec_${randomUUID()}`;
+  db.prepare(
+    `INSERT INTO memory_decision
+     (id, user_id, candidate_id, action, actor_type, actor_id, before_json, after_json, undoable, created_at)
+     VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 1, ?)`,
+  ).run(
+    id,
+    userId,
+    action,
+    actorType,
+    actorId,
+    JSON.stringify(before),
+    JSON.stringify({ memoryIds, ...after }),
+    Date.now(),
+  );
+  return id;
+}
+
 export function recordManualMemoryDecision(
   userId: string,
   action: 'manual:create' | 'manual:update',
@@ -551,21 +659,7 @@ export function recordManualMemoryDecision(
   memoryIds: string[],
   before: Record<string, unknown> = {},
 ): string {
-  const id = `memdec_${randomUUID()}`;
-  db.prepare(
-    `INSERT INTO memory_decision
-     (id, user_id, candidate_id, action, actor_type, actor_id, before_json, after_json, undoable, created_at)
-     VALUES (?, ?, NULL, ?, 'human', ?, ?, ?, 1, ?)`,
-  ).run(
-    id,
-    userId,
-    action,
-    actorId,
-    JSON.stringify(before),
-    JSON.stringify({ memoryIds }),
-    Date.now(),
-  );
-  return id;
+  return recordMemoryDecision(userId, action, 'human', actorId, memoryIds, before);
 }
 
 export function listMemoryDecisions(userId: string, limit = 50, offset = 0): { rows: MemoryDecisionRow[]; total: number } {

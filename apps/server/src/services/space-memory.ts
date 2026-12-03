@@ -6,6 +6,7 @@
 //   - 未绑定目录 → <serverState.workspaceDir>/spaces/<spaceId>/MEMORY.md
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { db } from '../db.js';
 import { serverState } from '../state.js';
@@ -15,6 +16,7 @@ import { createLogger } from './logger.js';
 const logger = createLogger('space-memory');
 
 const MEMORY_FILE_NAME = 'MEMORY.md';
+const TASK_MEMORY_DIR = '.yan-zhi/task-memory';
 
 /** 注入上下文时的单文件字符上限（防止空间记忆无限膨胀撑爆提示词） */
 const INJECT_MAX_CHARS = 6000;
@@ -24,6 +26,45 @@ interface SpaceRow {
   user_id: string;
   name: string;
   dir_path: string | null;
+}
+
+export interface SpaceMemoryActor {
+  type: 'human' | 'tool' | 'system';
+  id: string;
+  source: string;
+}
+
+const DEFAULT_ACTOR: SpaceMemoryActor = {
+  type: 'system',
+  id: 'space-memory',
+  source: 'trusted-direct:system',
+};
+
+function recordSpaceMemoryDecision(
+  userId: string,
+  action: string,
+  actor: SpaceMemoryActor,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): void {
+  try {
+    db.prepare(
+      `INSERT INTO memory_decision
+       (id, user_id, candidate_id, action, actor_type, actor_id, before_json, after_json, undoable, created_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, 0, ?)`,
+    ).run(
+      `memdec_${randomUUID()}`,
+      userId,
+      action,
+      actor.type,
+      actor.id,
+      JSON.stringify(before),
+      JSON.stringify({ ...after, source: actor.source, boundary: 'trusted-direct' }),
+      Date.now(),
+    );
+  } catch (e: any) {
+    logger.warn('[space-memory] 写入审计失败:', e?.message || e);
+  }
 }
 
 function getSpaceRow(userId: string | null, spaceId: string): SpaceRow | null {
@@ -37,6 +78,12 @@ function getSpaceRow(userId: string | null, spaceId: string): SpaceRow | null {
 export function getSpaceMemoryPath(space: Pick<SpaceRow, 'id' | 'dir_path'>): string {
   if (space.dir_path) return path.join(space.dir_path, MEMORY_FILE_NAME);
   return path.join(serverState.workspaceDir || process.cwd(), 'spaces', space.id, MEMORY_FILE_NAME);
+}
+
+/** 覆盖或滚动淘汰前的单步恢复副本，始终留在工作区 .yan-zhi 下。 */
+export function spaceMemoryBackupPath(space: Pick<SpaceRow, 'id' | 'dir_path'>): string {
+  if (space.dir_path) return path.join(space.dir_path, TASK_MEMORY_DIR, `${MEMORY_FILE_NAME}.bak`);
+  return path.join(serverState.workspaceDir || process.cwd(), 'spaces', space.id, TASK_MEMORY_DIR, `${MEMORY_FILE_NAME}.bak`);
 }
 
 /** 确保父目录存在（未绑定目录的空间按需创建 workspace/spaces/<id>/） */
@@ -203,12 +250,17 @@ async function appendLineWithHeader(
   header: string,
   line: string,
   keepPerMark?: { mark: RegExp; keep: number },
+  backupPath?: string,
 ): Promise<void> {
   // ★ 整段 RMW 必须串行（含 ensureParentDir —— 它也是 fs 写，同样不该并发）
   await runSerial(memoryFileChains, filePath, async () => {
     await ensureParentDir(filePath);
     let existing = '';
     try { existing = await readFile(filePath, 'utf-8'); } catch { /* 新文件 */ }
+    if (existing.trim() && backupPath) {
+      await mkdir(path.dirname(backupPath), { recursive: true });
+      await writeFile(backupPath, existing, 'utf-8');
+    }
     if (!existing.trim()) {
       await writeFile(filePath, `${header}\n\n- ${line}\n`, 'utf-8');
       return;
@@ -226,18 +278,37 @@ export async function writeSpaceMemory(
   userId: string,
   spaceId: string,
   content: string,
+  actor: SpaceMemoryActor = DEFAULT_ACTOR,
 ): Promise<{ spaceId: string; path: string; size: number }> {
   const space = getSpaceRow(userId, spaceId);
   if (!space) throw new Error('空间不存在或不属于当前用户');
   const filePath = getSpaceMemoryPath(space);
+  const backupPath = spaceMemoryBackupPath(space);
   const text = String(content || '').replace(/\r\n/g, '\n');
+  let before = '';
   // ★ A2：与 `appendLineWithHeader` **共用同一条链表**（同一文件的两个写入口必须互斥，
   //   否则"整文件覆盖"会与并发的"追加"互相踩踏 —— 覆盖掉的条目静默消失）。
   await runSerial(memoryFileChains, filePath, async () => {
     await ensureParentDir(filePath);
+    try { before = await readFile(filePath, 'utf-8'); } catch { before = ''; }
+    if (before.trim()) {
+      await mkdir(path.dirname(backupPath), { recursive: true });
+      await writeFile(backupPath, before, 'utf-8');
+    }
     await writeFile(filePath, text, 'utf-8');
   });
   pruneSerialChains(memoryFileChains, 500);
+  recordSpaceMemoryDecision(
+    space.user_id,
+    actor.type === 'human'
+      ? 'space-memory:manual-write'
+      : actor.type === 'tool'
+        ? 'space-memory:tool-write'
+        : 'space-memory:auto-write',
+    actor,
+    { path: filePath, chars: before.length, backupPath },
+    { path: filePath, chars: text.length, backupPath },
+  );
   return { spaceId: space.id, path: filePath, size: Buffer.byteLength(text, 'utf-8') };
 }
 
@@ -246,12 +317,14 @@ export async function appendSpaceMemory(
   userId: string,
   spaceId: string,
   entry: string,
+  actor: SpaceMemoryActor = DEFAULT_ACTOR,
 ): Promise<{ spaceId: string; path: string; appended: boolean }> {
   const space = getSpaceRow(userId, spaceId);
   if (!space) throw new Error('空间不存在或不属于当前用户');
   const line = String(entry || '').trim().replace(/\s*\n+\s*/g, ' '); // 追加语义=一行一条，压平换行
   if (!line) throw new Error('content 为必填项');
   const filePath = getSpaceMemoryPath(space);
+  const backupPath = spaceMemoryBackupPath(space);
   // ★ 顺手做一次任务进展行的滚动淘汰（2026-10-09）：人工/模型追加也是写入路径，
   //   同样应让文件有界 —— 否则只靠任务收尾时淘汰，长期不跑任务的档案会一直保留过期流水。
   await appendLineWithHeader(
@@ -259,6 +332,14 @@ export async function appendSpaceMemory(
     spaceMemoryHeader(space.name),
     `[${today()}] ${line}`,
     { mark: PROGRESS_ENTRY_MARK, keep: PROGRESS_ENTRY_KEEP },
+    backupPath,
+  );
+  recordSpaceMemoryDecision(
+    space.user_id,
+    actor.type === 'tool' ? 'space-memory:tool-append' : 'space-memory:auto-append',
+    actor,
+    { path: filePath, backupPath },
+    { path: filePath, backupPath, entry: line.slice(0, 500) },
   );
   return { spaceId: space.id, path: filePath, appended: true };
 }
@@ -386,7 +467,6 @@ export function estimateSpaceMemoryTokens(content: string): number {
 //   - 空间绑定目录 → <dir_path>/.yan-zhi/task-memory/decisions.md
 //   - 未绑定目录   → <workspaceDir>/spaces/<spaceId>/.yan-zhi/task-memory/decisions.md
 
-const TASK_MEMORY_DIR = '.yan-zhi/task-memory';
 const DECISIONS_FILE = 'decisions.md';
 /** 决策注入的字符上限（正文长任务确认多，但提示词预算有限；完整文件可用 api_space_memory_read 读） */
 const DECISIONS_INJECT_MAX_CHARS = 3000;
@@ -681,6 +761,7 @@ export async function distillStaleProgress(
       spaceMemoryHeader(space.name),
       `[${today()}] 【蒸馏·前 ${toDistill.length} 条超 ${afterDays} 天明细】${digest}`,
       { mark: PROGRESS_ENTRY_MARK, keep: PROGRESS_ENTRY_KEEP },
+      spaceMemoryBackupPath(space),
     );
 
     // ② 从 progress.md 删除被蒸馏的原条目（保留其它行与相对顺序）
@@ -692,9 +773,19 @@ export async function distillStaleProgress(
       if (drop.has(l)) { drop.delete(l); continue; }
       kept.push(l);
     }
+    const progressBackupPath = `${progressPath}.bak`;
     await runSerial(memoryFileChains, progressPath, async () => {
+      await mkdir(path.dirname(progressBackupPath), { recursive: true });
+      await writeFile(progressBackupPath, raw, 'utf-8');
       await writeFile(progressPath, kept.join('\n'), 'utf-8');
     });
+    recordSpaceMemoryDecision(
+      space.user_id,
+      'space-memory:distill',
+      { type: 'system', id: 'memory-distill', source: 'trusted-direct:distill' },
+      { path: progressPath, chars: raw.length, entries: toDistill.length, backupPath: progressBackupPath },
+      { path: getSpaceMemoryPath(space), chars: digest.length, distilledEntries: toDistill.length },
+    );
     pruneSerialChains(memoryFileChains, 500);
     logger.info(`[space-memory] 蒸馏完成：${toDistill.length} 条超期明细 → MEMORY.md 要点，原条目已删`);
     return true;
@@ -713,6 +804,18 @@ export function resolveConversationSpaceId(conversationId: string | null | undef
       | { space_id: string | null }
       | undefined;
     return conv?.space_id || '';
+  } catch {
+    return '';
+  }
+}
+
+function resolveConversationUserId(conversationId: string | null | undefined): string {
+  if (!conversationId) return '';
+  try {
+    const conv = db.prepare('SELECT user_id FROM conversation WHERE id = ?').get(conversationId) as
+      | { user_id?: string | null }
+      | undefined;
+    return conv?.user_id || '';
   } catch {
     return '';
   }
@@ -810,12 +913,24 @@ export async function appendTaskProgress(
     if (!spaceId) {
       if (!conversationId) return { ok: false };
       const solePath = getConversationProgressPath(conversationId);
+      const backupPath = `${solePath}.bak`;
       await appendLineWithHeader(
         solePath,
         `# 会话任务进展\n\n> 每个长任务收尾时自动追加一条（做到哪、还剩什么）。按需读取，不自动注入。`,
         `${prefix}${fullLine}`,
         { mark: PROGRESS_ENTRY_MARK, keep: PROGRESS_ENTRY_KEEP },
+        backupPath,
       );
+      const ownerId = resolveConversationUserId(conversationId);
+      if (ownerId) {
+        recordSpaceMemoryDecision(
+          ownerId,
+          'space-memory:task-progress',
+          { type: 'system', id: 'task-progress', source: 'trusted-direct:task-progress' },
+          { path: solePath, backupPath },
+          { path: solePath, backupPath, outcome, chars: fullLine.length },
+        );
+      }
       return { ok: true, path: solePath };
     }
     const space = getSpaceRow(null, spaceId);
@@ -832,6 +947,7 @@ export async function appendTaskProgress(
       `# ${space.name} · 任务进展\n\n> 每个长任务收尾时自动追加一条（做到哪、还剩什么）。按需读取，不自动注入。`,
       `${prefix}${fullLine}`,
       { mark: PROGRESS_ENTRY_MARK, keep: PROGRESS_ENTRY_KEEP },
+      `${getTaskProgressPath(space)}.bak`,
     );
     // ② 空间记忆：**一行要点**（真正被注入系统提示词的那份）+ 滚动淘汰最近 N 条
     const compact = compactProgressSummary(summary, fullLine);
@@ -840,6 +956,25 @@ export async function appendTaskProgress(
       spaceMemoryHeader(space.name),
       `${prefix}${compact}`,
       { mark: PROGRESS_ENTRY_MARK, keep: PROGRESS_ENTRY_KEEP },
+      spaceMemoryBackupPath(space),
+    );
+
+    recordSpaceMemoryDecision(
+      space.user_id,
+      'space-memory:task-progress',
+      { type: 'system', id: 'task-progress', source: 'trusted-direct:task-progress' },
+      {
+        path: getTaskProgressPath(space),
+        backupPath: `${getTaskProgressPath(space)}.bak`,
+        spaceMemoryBackupPath: spaceMemoryBackupPath(space),
+      },
+      {
+        path: getTaskProgressPath(space),
+        spaceMemoryPath: getSpaceMemoryPath(space),
+        outcome,
+        chars: fullLine.length,
+        compactChars: compact.length,
+      },
     );
 
     return { ok: true, path: getTaskProgressPath(space) };

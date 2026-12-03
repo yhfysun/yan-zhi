@@ -300,8 +300,8 @@ describe('压缩补强一：抢救必须覆盖"待办"，且落到 task_plan（�
   it('todo 不得进 memory 的写入列表（facts 与 todos 必须分流）', () => {
     expect(memSrc).toMatch(/const\s+todoItems\s*=\s*items\.filter/);
     expect(memSrc).toMatch(/const\s+factItems\s*=\s*items\.filter\(\(x\)\s*=>\s*x\?\.type\s*!==\s*'todo'\)/);
-    // writeItems 必须来自 factItems
-    expect(memSrc).toMatch(/const\s+writeItems:\s*MemoryWriteItem\[\]\s*=\s*factItems/);
+    // 写入候选必须来自 factItems；todo 已在上面分流到 task_plan
+    expect(memSrc).toMatch(/const\s+candidatesToSubmit[^=]*=\s*factItems/);
   });
 
   it('task-plan-file 必须导出 loadPlanJson / savePlanJson（供抢救复用，不另起炉灶）', () => {

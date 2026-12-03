@@ -128,8 +128,8 @@ const hoisted = vi.hoisted(() => {
   class MockLlmClient {
     constructor(private platform: any, private model: any) {}
     async *chatStream(_messages: any[], _options?: any): AsyncGenerator<ChatChunk> {
-      const sysMsg = _messages.find((m: any) => m.role === 'system');
-      if (sysMsg) capturedSystemPrompts.push(sysMsg.content || '');
+      const sysMessages = _messages.filter((m: any) => m.role === 'system');
+      if (sysMessages.length) capturedSystemPrompts.push(sysMessages.map((m: any) => m.content || '').join('\n\n'));
       const chunks = llmChunksQueue.shift() || [{ delta: { content: '好的。' } }];
       for (const c of chunks) yield c;
     }
@@ -305,10 +305,10 @@ describe('记忆注入（端到端）', () => {
     // ★ 2026-10-12 P2：系统提示词已去重（顶层 systemPrompt 省略；正文超阈值时在 messages[0]
     //   里存 `contentRef` 内容哈希引用）。读侧（服务端 hydrate / 客户端 formatSnapshot）会回填，
     //   这里按同样口径：优先顶层 → messages[0].content → messages[0].contentRef 查 blob。
-    const sysMsg = Array.isArray(snap.messages) ? snap.messages.find((m: any) => m && m.role === 'system') : null;
+    const sysMsgs = Array.isArray(snap.messages) ? snap.messages.filter((m: any) => m && m.role === 'system') : [];
     const sysFromSnap = (typeof snap.systemPrompt === 'string' && snap.systemPrompt)
       ? snap.systemPrompt
-      : (sysMsg?.content || (sysMsg?.contentRef ? (hoisted.blobs.get(sysMsg.contentRef) || '') : ''));
+      : sysMsgs.map((m: any) => m.content || (m.contentRef ? (hoisted.blobs.get(m.contentRef) || '') : '')).join('\n\n');
     expect(sysFromSnap).toContain('## 相关记忆');
     expect(sysFromSnap).toContain('深色主题');
 

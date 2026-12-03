@@ -18,6 +18,7 @@ import { DEFAULT_CONTEXT_WINDOW } from './constants.js';
 import { callMcpTool, loadServer, getToolsFromDb, mcpShortIdOf } from './mcp/client-manager.js';
 import { executeApiTool } from './mcp/api-tool-executor.js';
 import { createLogger } from './services/logger.js';
+import { submitMemoryCandidates } from './services/memory-candidates.js';
 const logger = createLogger('workflow-runner');
 
 export interface WorkflowAgentDef {
@@ -820,11 +821,38 @@ class ServerMemoryWriteNodeHandler implements NodeHandler {
     } else {
       content = JSON.stringify(upstream);
     }
-    const id = 'mem_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-    const ts = Date.now();
-    db.prepare('INSERT INTO memory (id, user_id, agent_id, content, tags_json, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, this.userId, agentId, content, JSON.stringify(tags), ts, ts);
-    return { output: { id, content, tags } };
+    const clean = String(content || '').trim();
+    if (!clean) return { output: { created: 0, pending: 0, content: '', tags } };
+    const submit = await submitMemoryCandidates(this.userId, [{
+      action: 'add',
+      memoryType: 'agent',
+      kind: 'fact',
+      scopeType: agentId ? 'agent' : 'user',
+      scopeId: agentId || this.userId,
+      agentId: agentId || null,
+      content: clean,
+      title: '工作流建议记住',
+      sourceType: 'workflow',
+      risk: 'medium',
+      confidence: 0.8,
+      reasons: ['工作流 memory_write 节点产生，需经候选决策后才会成为正式记忆。'],
+      source: {
+        source: 'workflow:memory_write',
+        nodeType: 'memory_write',
+        contentKey,
+        tags,
+      },
+    }]);
+    return {
+      output: {
+        candidateIds: submit.ids,
+        created: submit.created,
+        autoApproved: submit.autoApproved,
+        pending: submit.pending,
+        content: clean,
+        tags,
+      },
+    };
   }
 }
 

@@ -127,6 +127,19 @@ describe('② appendTaskProgress：真实文件系统落盘（不是"源码里�
     expect(prog, '★ progress.md 与 MEMORY.md 内容不一致').toMatch(/第 1-3 章/);
   });
 
+  it('★★ trusted-direct 追加在覆盖/淘汰前保留可恢复备份', async () => {
+    const { appendTaskProgress } = await import('../src/services/space-memory');
+    await appendTaskProgress('conv_1', 'max_steps', '第一批做到第二章。', { steps: 10 });
+    await appendTaskProgress('conv_1', 'max_steps', '第二批做到第三章。', { steps: 12 });
+
+    const memoryBackup = join(spaceDir, '.yan-zhi', 'task-memory', 'MEMORY.md.bak');
+    const progressBackup = join(spaceDir, '.yan-zhi', 'task-memory', 'progress.md.bak');
+    expect(existsSync(memoryBackup), '空间记忆覆盖前未生成恢复副本').toBe(true);
+    expect(existsSync(progressBackup), '任务进展覆盖前未生成恢复副本').toBe(true);
+    expect(readFileSync(memoryBackup, 'utf8')).toContain('第一批做到第二章');
+    expect(readFileSync(progressBackup, 'utf8')).toContain('第一批做到第二章');
+  });
+
   it('★ 多次追加必须都是独立一行（不能把上次的覆盖掉）', async () => {
     const { appendTaskProgress } = await import('../src/services/space-memory');
     await appendTaskProgress('conv_1', 'max_steps', '第一批完成');

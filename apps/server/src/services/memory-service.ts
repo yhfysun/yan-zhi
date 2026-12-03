@@ -6,9 +6,11 @@ import { estimateTokens } from '@yan-zhi/shared';
 import { LlmClient } from '@yan-zhi/core';
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
+import * as dbMeta from '../db.js';
 import { embedText } from './ollama-embed.js';
 import { createLogger } from './logger.js';
 import { submitMemoryCandidates, type MemoryCandidateInput } from './memory-candidates.js';
+import { verifyMemoryEvidence } from './memory-evidence.js';
 // 压缩前抢救的 todo 分流目标：待办必须进 task_plan（提示词「接力棒」会回注），
 // 不能塞 memory 表 —— 见 flushMemoriesBeforeCompression 注释。
 import { loadPlanJson, savePlanJson, writeTaskPlanFile, type TaskPlan } from './task-plan-file.js';
@@ -29,6 +31,184 @@ export function cosine(a: number[], b: number[]): number {
   let dot = 0, na = 0, nb = 0;
   for (let i = 0; i < n; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
   return dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
+}
+
+function memoryVectorDimension(): number {
+  const value = Number((dbMeta as any).MEMORY_VECTOR_DIMENSION);
+  return Number.isFinite(value) && value > 0 ? value : 1536;
+}
+
+export function memoryVectorEnabled(): boolean {
+  return !!(dbMeta as any).hasSqliteVec && (dbMeta as any).hasMemoryVec !== false;
+}
+
+export function normalizeMemoryVector(v: number[] | null | undefined): number[] | null {
+  if (!v?.length) return null;
+  const dim = memoryVectorDimension();
+  const out = new Array<number>(dim).fill(0);
+  for (let i = 0; i < Math.min(dim, v.length); i++) {
+    const n = Number(v[i]);
+    out[i] = Number.isFinite(n) ? n : 0;
+  }
+  return out;
+}
+
+function memoryVectorBytes(v: number[] | null | undefined): Buffer | null {
+  const normalized = normalizeMemoryVector(v);
+  return normalized ? Buffer.from(new Float32Array(normalized).buffer) : null;
+}
+
+function syncMemoryVector(
+  rowid: number,
+  userId: string,
+  type: string,
+  agentId: string | null,
+  metadata: Record<string, any>,
+  vec: number[] | null,
+): void {
+  if (!memoryVectorEnabled() || !vec?.length) return;
+  const bytes = memoryVectorBytes(vec);
+  if (!bytes) return;
+  try {
+    db.prepare('DELETE FROM memory_vec WHERE memory_rowid = ?').run(BigInt(rowid));
+    db.prepare(
+      `INSERT INTO memory_vec
+       (memory_rowid, user_id, memory_type, agent_key, conversation_key, embedding)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(
+      BigInt(rowid),
+      userId,
+      type,
+      agentId || '',
+      String(metadata.conversationId || ''),
+      bytes,
+    );
+  } catch (e: any) {
+    logger.warn('[memory] memory_vec 同步失败，将在下次回填时修复:', e?.message || e);
+  }
+}
+
+export function removeMemoryVectorByMemoryId(memoryId: string): void {
+  if (!memoryVectorEnabled()) return;
+  try {
+    const row = db.prepare('SELECT rowid FROM memory WHERE id = ?').get(memoryId) as { rowid?: number } | undefined;
+    if (row?.rowid !== undefined) {
+      db.prepare('DELETE FROM memory_vec WHERE memory_rowid = ?').run(BigInt(row.rowid));
+    }
+  } catch { /* 索引是派生物，不阻塞正式记忆状态变更 */ }
+}
+
+export function syncMemoryVectorByMemoryId(memoryId: string): void {
+  if (!memoryVectorEnabled()) return;
+  try {
+    const row = db.prepare(
+      `SELECT rowid, id, user_id, agent_id, embedding, metadata_json, type
+       FROM memory WHERE id = ? AND COALESCE(status, 'active') = 'active'`,
+    ).get(memoryId) as any;
+    if (!row || !row.embedding) return;
+    const vec = bytesToVec(row.embedding);
+    if (!vec) return;
+    let meta: Record<string, any> = {};
+    try { meta = JSON.parse(row.metadata_json || '{}'); } catch {}
+    const type = (row.type || 'agent') === 'agent' && !row.agent_id ? 'profile' : (row.type || 'agent');
+    syncMemoryVector(Number(row.rowid), row.user_id, type, row.agent_id || null, meta, vec);
+  } catch { /* 索引回填失败时由后台回填修复 */ }
+}
+
+/**
+ * 将存量 embedding 回填到 memory_vec。分批执行，避免 1 万条以上数据在启动时
+ * 一次性占用事件循环。返回本批同步数量；仍有数据时调用方应继续下一批。
+ */
+export function backfillMemoryVectors(batchSize = 500): { synced: number; hasMore: boolean } {
+  if (!memoryVectorEnabled()) return { synced: 0, hasMore: false };
+  const limit = Math.max(1, Math.min(Number(batchSize) || 500, 2000));
+  try {
+    const rows = db.prepare(
+      `SELECT m.rowid, m.id, m.user_id, m.agent_id, m.embedding, m.metadata_json, m.type
+       FROM memory m
+       WHERE m.embedding IS NOT NULL AND COALESCE(m.status, 'active') = 'active'
+         AND NOT EXISTS (SELECT 1 FROM memory_vec v WHERE v.memory_rowid = m.rowid)
+       ORDER BY m.rowid DESC LIMIT ?`,
+    ).all(limit) as any[];
+    let synced = 0;
+    for (const r of rows) {
+      const vec = bytesToVec(r.embedding);
+      if (!vec) continue;
+      let meta: Record<string, any> = {};
+      try { meta = JSON.parse(r.metadata_json || '{}'); } catch {}
+      const type = (r.type || 'agent') === 'agent' && !r.agent_id ? 'profile' : (r.type || 'agent');
+      syncMemoryVector(r.rowid, r.user_id, type, r.agent_id || null, meta, vec);
+      synced++;
+    }
+    const remaining = db.prepare(
+      `SELECT COUNT(*) AS c FROM memory m
+       WHERE m.embedding IS NOT NULL AND COALESCE(m.status, 'active') = 'active'
+         AND NOT EXISTS (SELECT 1 FROM memory_vec v WHERE v.memory_rowid = m.rowid)`,
+    ).get() as { c?: number } | undefined;
+    return { synced, hasMore: Number(remaining?.c || 0) > 0 };
+  } catch {
+    return { synced: 0, hasMore: false };
+  }
+}
+
+let memoryVectorBackfillTimer: NodeJS.Timeout | null = null;
+export function startMemoryVectorBackfill(): void {
+  if (!memoryVectorEnabled() || memoryVectorBackfillTimer) return;
+  const tick = (): void => {
+    const result = backfillMemoryVectors(500);
+    if (result.hasMore) {
+      memoryVectorBackfillTimer = setTimeout(tick, 250);
+      memoryVectorBackfillTimer.unref?.();
+    } else {
+      memoryVectorBackfillTimer = null;
+      if (result.synced) logger.info(`[memory] memory_vec 回填完成，本批 ${result.synced} 条`);
+    }
+  };
+  memoryVectorBackfillTimer = setTimeout(tick, 5_000);
+  memoryVectorBackfillTimer.unref?.();
+}
+
+function queryMemoryVectorCandidates(
+  userId: string,
+  agentId: string | null,
+  conversationId: string | undefined,
+  qVec: number[],
+  limit: number,
+): Map<number, number> | null {
+  if (!memoryVectorEnabled()) return null;
+  const bytes = memoryVectorBytes(qVec);
+  if (!bytes) return null;
+  const k = Math.min(Math.max(limit * 8, 80), 400);
+  const hits = new Map<number, number>();
+  try {
+    const query = (type: string, agentKey?: string, conversationKey?: string): void => {
+      let sql = `SELECT memory_rowid, distance FROM memory_vec
+        WHERE embedding MATCH ? AND k = ? AND user_id = ? AND memory_type = ?`;
+      const args: unknown[] = [bytes, k, userId, type];
+      if (agentKey !== undefined) {
+        sql += ' AND agent_key = ?';
+        args.push(agentKey);
+      }
+      if (conversationKey !== undefined) {
+        sql += ' AND conversation_key = ?';
+        args.push(conversationKey);
+      }
+      const rows = db.prepare(sql).all(...args) as Array<{ memory_rowid: number; distance: number }>;
+      for (const row of rows) {
+        const sim = Math.max(0, Math.min(1, 1 - Number(row.distance || 0)));
+        if (!hits.has(row.memory_rowid) || sim > hits.get(row.memory_rowid)!) hits.set(row.memory_rowid, sim);
+      }
+    };
+
+    query('profile');
+    if (agentId) query('agent', agentId);
+    query('daily', '');
+    if (agentId) query('daily', agentId);
+    if (conversationId) query('session', '', conversationId);
+    return hits;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -157,7 +337,7 @@ export function setInjectionConfig(cfg: Partial<MemoryInjectionConfig>): MemoryI
 // ── embedding 进程内缓存（避免每次检索全表扫描 + 每行反序列化） ──
 
 interface CachedMemItem {
-  id: string; type: string; agentId: string | null; content: string;
+  rowid: number; id: string; type: string; agentId: string | null; content: string;
   vec: number[] | null; createdAt: number; lastUsedAt: number; useCount: number;
   metadata: any; kind: string; status: string; confidence: number;
 }
@@ -171,12 +351,13 @@ function loadCachedItems(userId: string): CachedMemItem[] {
   const hit = embCache.get(userId);
   if (hit) return hit.items;
   const rows = db.prepare(
-    `SELECT id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
+    `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
             COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
             COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
      FROM memory WHERE user_id = ? AND COALESCE(status, 'active') = 'active'`,
   ).all(userId) as any[];
   const items: CachedMemItem[] = rows.map((r) => ({
+    rowid: Number(r.rowid),
     id: r.id,
     // 归一化：DB 中 profile = type='agent' 且 agent_id 为空（routes/list 的维度映射约定）
     type: (r.type || 'agent') === 'agent' && !r.agent_id ? 'profile' : (r.type || 'agent'),
@@ -193,6 +374,26 @@ function loadCachedItems(userId: string): CachedMemItem[] {
   }));
   embCache.set(userId, { items, loadedAt: Date.now() });
   return items;
+}
+
+function cachedItemFromRow(r: any): CachedMemItem {
+  let metadata: any = {};
+  try { metadata = JSON.parse(r.metadata_json || '{}'); } catch {}
+  return {
+    rowid: Number(r.rowid),
+    id: r.id,
+    type: (r.type || 'agent') === 'agent' && !r.agent_id ? 'profile' : (r.type || 'agent'),
+    agentId: r.agent_id || null,
+    content: r.content || '',
+    vec: bytesToVec(r.embedding),
+    createdAt: Number(r.created_at || 0),
+    lastUsedAt: Number(r.last_used_at || 0),
+    useCount: Number(r.use_count || 0),
+    metadata,
+    kind: r.kind || 'fact',
+    status: r.status || 'active',
+    confidence: Number(r.confidence ?? 1),
+  };
 }
 
 // ── 检索：recency × relevancy × type 加权 + 去重 + token 预算 ──
@@ -223,14 +424,18 @@ export interface RetrieveOptions {
   tokenBudget?: number;
   topK?: number;
   conversationId?: string;
+  excludeIds?: string[];
   /** 返回分项得分（调试端点用）；注入路径只需 content */
   withScores?: boolean;
 }
 
 /**
- * 检索与 query 相关的记忆：
- * 候选 = profile 全局 + 当前 agent 的 agent 记忆 + daily/session 全局；
- * session 优先当前会话，非本会话的 session 降权（typeBase × 0.5）。
+ * 检索本轮相关记忆：
+ * - sqlite-vec 可用时先按用户/类型/智能体/会话作用域做 KNN；
+ * - 同时补一路关键词命中，再做时间、类型、词面混合排序；
+ * - 向量不可用时保留原有全量余弦降级路径。
+ *
+ * status、已替代、跨会话和错误智能体作用域在进入打分层前硬过滤。
  */
 export async function retrieveRelevantMemories(
   userId: string,
@@ -245,11 +450,62 @@ export async function retrieveRelevantMemories(
   const topK = Math.min(opts.topK ?? cfg.topK, 30);
   const budget = opts.tokenBudget ?? cfg.tokenBudget;
   const now = Date.now();
+  const excluded = new Set(opts.excludeIds || []);
+  const qTokens = tokenize(q);
+  const qVec = await embedText(q).catch(() => null);
+  const vectorHits = qVec
+    ? queryMemoryVectorCandidates(userId, agentId, opts.conversationId, qVec, topK)
+    : null;
 
-  const all = loadCachedItems(userId);
-  // 作用域先于相似度过滤：session 只允许当前会话；daily 不能跨智能体；
-  // 旧版本仅靠降权会让其他会话内容进入当前提示词，这里改为硬边界。
-  const candidates = all.filter((m) => {
+  let candidateItems: CachedMemItem[];
+  let vectorDistanceById = new Map<string, number>();
+  if (vectorHits) {
+    const rowids = [...vectorHits.keys()];
+    const keywordRows: any[] = [];
+    if (qTokens.length) {
+      try {
+        const where = qTokens.slice(0, 6).map(() => 'content LIKE ?').join(' OR ');
+        const args = qTokens.slice(0, 6).map((t) => `%${t}%`);
+        keywordRows.push(...db.prepare(
+          `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
+                  COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
+                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
+           FROM memory
+           WHERE user_id = ? AND COALESCE(status, 'active') = 'active' AND (${where})
+           ORDER BY last_used_at DESC LIMIT 100`,
+        ).all(userId, ...args) as any[]);
+      } catch { /* 关键词召回失败不影响向量主路径 */ }
+    }
+
+    const byRowid = new Map<number, any>();
+    if (rowids.length) {
+      try {
+        const ph = rowids.map(() => '?').join(',');
+        const rows = db.prepare(
+          `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
+                  COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
+                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
+           FROM memory WHERE user_id = ? AND rowid IN (${ph})`,
+        ).all(userId, ...rowids) as any[];
+        for (const row of rows) byRowid.set(Number(row.rowid), row);
+      } catch { /* 回查失败则退回降级路径 */ }
+    }
+    for (const row of keywordRows) byRowid.set(Number(row.rowid), row);
+    candidateItems = [...byRowid.values()].map(cachedItemFromRow);
+    for (const item of candidateItems) {
+      const sim = vectorHits.get(item.rowid);
+      if (sim !== undefined) vectorDistanceById.set(item.id, sim);
+    }
+    if (!candidateItems.length) {
+      candidateItems = loadCachedItems(userId);
+      vectorDistanceById = new Map();
+    }
+  } else {
+    candidateItems = loadCachedItems(userId);
+  }
+
+  const candidates = candidateItems.filter((m) => {
+    if (excluded.has(m.id)) return false;
     if (m.status !== 'active' || m.metadata?.superseded_by) return false;
     if (m.type === 'session') {
       return !!opts.conversationId && m.metadata?.conversationId === opts.conversationId;
@@ -263,13 +519,13 @@ export async function retrieveRelevantMemories(
   });
   if (!candidates.length) return [];
 
-  const qTokens = tokenize(q);
-  const qVec = await embedText(q).catch(() => null);
-
   const scored: RetrievedMemory[] = candidates.map((m): RetrievedMemory | null => {
     // relevancy
     let rel: number;
-    if (qVec && m.vec) {
+    const vectorRel = vectorDistanceById.get(m.id);
+    if (vectorRel !== undefined) {
+      rel = vectorRel;
+    } else if (qVec && m.vec) {
       rel = Math.max(0, Math.min(1, cosine(qVec, m.vec)));
     } else {
       // 降级：词面命中率
@@ -278,7 +534,7 @@ export async function retrieveRelevantMemories(
     }
     // 相关性下限：向量余弦过低 = 主题无关；降级模式下词面零命中 = 无关。
     // 不过滤会让完全无关的查询也注入 top-K 噪声记忆。
-    if (qVec && m.vec) {
+    if (vectorRel !== undefined || (qVec && m.vec)) {
       if (rel < MIN_REL) return null;
     } else {
       const hits = qTokens.filter((t) => m.content.toLowerCase().includes(t)).length;
@@ -310,7 +566,7 @@ export async function retrieveRelevantMemories(
   const picked: RetrievedMemory[] = [];
   const pickedVecs: number[][] = [];
   const seenContent = new Set<string>();
-  const vecById = new Map(all.map((m) => [m.id, m.vec]));
+  const vecById = new Map(candidateItems.map((m) => [m.id, m.vec]));
   for (const item of scored) {
     if (picked.length >= topK) break;
     const key = item.content.trim();
@@ -340,6 +596,67 @@ export async function retrieveRelevantMemories(
   return result;
 }
 
+/**
+ * 会话稳定记忆索引：只放跨轮次稳定、与查询无关的偏好/决策类画像和长期记忆。
+ * 它进入 system prompt 的前缀；本轮相关事实走动态召回，避免每次用户输入都改写前缀。
+ */
+export function getStableMemoryIndex(
+  userId: string,
+  agentId: string | null,
+  tokenBudget = 360,
+): RetrievedMemory[] {
+  try {
+    const rows = db.prepare(
+      `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
+              COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
+              COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
+       FROM memory
+       WHERE user_id = ? AND type = 'agent' AND COALESCE(status, 'active') = 'active'
+         AND COALESCE(kind, 'fact') IN ('preference', 'decision')
+         AND (agent_id IS NULL OR agent_id = ?)
+       ORDER BY COALESCE(last_used_at, created_at) DESC LIMIT 30`,
+    ).all(userId, agentId || '') as any[];
+    const now = Date.now();
+    const items: RetrievedMemory[] = [];
+    let used = estimateTokens('## 会话稳定记忆索引\n');
+    for (const row of rows) {
+      const m = cachedItemFromRow(row);
+      if (!['preference', 'decision'].includes(m.kind)) continue;
+      if (m.metadata?.superseded_by) continue;
+      const item: RetrievedMemory = {
+        id: m.id,
+        type: m.type,
+        agentId: m.agentId,
+        content: m.content,
+        score: 0,
+        rel: 0,
+        rec: Math.exp(-Math.max(0, (now - Math.max(m.lastUsedAt, m.createdAt)) / 86_400_000) / 30),
+        typeBase: typeBaseScore(m.type),
+        createdAt: m.createdAt,
+        lastUsedAt: m.lastUsedAt,
+        kind: m.kind,
+        confidence: m.confidence,
+      };
+      item.score = item.rec * 0.7 + item.typeBase * 0.3;
+      const tokens = estimateTokens(formatOne(item));
+      if (used + tokens > tokenBudget) continue;
+      used += tokens;
+      items.push(item);
+    }
+    items.sort((a, b) => b.score - a.score);
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+export function formatStableMemoryContext(items: RetrievedMemory[]): string {
+  if (!items.length) return '';
+  return '## 会话稳定记忆索引\n'
+    + '> 与本轮问题无关，仅保留跨轮次稳定的用户偏好与已确认决策；具体事实由本轮动态召回补充。\n'
+    + items.map((m) => formatOne(m)).join('\n');
+}
+
 function typeLabel(type: string): string {
   return type === 'profile' ? '画像' : type === 'agent' ? '长期' : type === 'daily' ? '每日' : '会话';
 }
@@ -365,7 +682,7 @@ function memoryKindLabel(kind: string): string {
 /** 生成注入 system prompt 的紧凑记忆段 */
 export function formatMemoryContext(items: RetrievedMemory[]): string {
   if (!items.length) return '';
-  return '## 相关记忆（系统自动检索的历史信息，仅供参考；若与用户当前说法冲突，以用户为准）\n'
+  return '## 相关记忆（本轮动态召回；仅供参考，若与用户当前说法冲突，以用户为准）\n'
     + items.map((m) => formatOne(m)).join('\n');
 }
 
@@ -438,6 +755,7 @@ export async function writeMemoryItems(
         const emb = vecToBytes(await embedText(mergedContent).catch(() => null));
         db.prepare('UPDATE memory SET content = ?, embedding = ?, last_used_at = ? WHERE id = ?')
           .run(mergedContent, emb, ts, existing.id);
+        syncMemoryVectorByMemoryId(existing.id);
         result.merged++;
         result.ids.push(existing.id);
         continue;
@@ -471,6 +789,7 @@ export async function writeMemoryItems(
         const newEmb = newContent === content ? vecToBytes(emb) : dup.embedding;
         db.prepare('UPDATE memory SET content = ?, embedding = ?, last_used_at = ?, use_count = COALESCE(use_count,0)+1 WHERE id = ?')
           .run(newContent, newEmb, ts, dup.id);
+        syncMemoryVectorByMemoryId(dup.id);
         result.updated++;
         result.ids.push(dup.id);
         continue;
@@ -507,6 +826,7 @@ export async function writeMemoryItems(
           const newId = insertMemory(userId, agentId, content, item.tags, { ...(item.metadata || {}), supersedes: old.id }, type, emb, item);
           db.prepare(`UPDATE memory SET metadata_json = ?, status = 'superseded', superseded_at = ? WHERE id = ?`)
             .run(JSON.stringify({ ...oldMeta, superseded_by: newId, superseded_at: ts }), ts, old.id);
+          removeMemoryVectorByMemoryId(old.id);
           result.created++;
           result.superseded++;
           result.ids.push(newId);
@@ -558,7 +878,20 @@ function insertMemory(
     Math.max(0, Math.min(1, Number(options?.confidence ?? 1))),
     options?.sourceJson ? JSON.stringify(options.sourceJson) : null,
   );
+  syncMemoryVectorByMemoryId(id);
   return id;
+}
+
+/** 手工编辑记忆正文后刷新语义向量与 memory_vec，避免旧向量继续参与召回。 */
+export async function refreshMemoryEmbedding(userId: string, memoryId: string): Promise<void> {
+  const row = db.prepare(
+    `SELECT content FROM memory WHERE id = ? AND user_id = ? AND COALESCE(status, 'active') = 'active'`,
+  ).get(memoryId, userId) as { content?: string } | undefined;
+  if (!row?.content) return;
+  const emb = vecToBytes(await embedText(row.content).catch(() => null));
+  db.prepare('UPDATE memory SET embedding = ? WHERE id = ? AND user_id = ?').run(emb, memoryId, userId);
+  syncMemoryVectorByMemoryId(memoryId);
+  bumpMemoryCache(userId);
 }
 
 // ── 压缩前记忆抢救（pre-compaction flush，参考 OpenClaw） ──
@@ -596,7 +929,7 @@ export async function flushMemoriesBeforeCompression(params: FlushParams, toComp
     if (msgs.length < 2) return;
     const transcript = msgs.slice(-20).map((m) => {
       const role = m.role === 'user' ? '用户' : m.role === 'assistant' ? '助手' : m.role;
-      return `【${role}】\n${m.content || (m.toolCalls?.length ? '(调用工具)' : '')}`;
+      return `【${role}】【消息ID:${m.id}】\n${m.content || (m.toolCalls?.length ? '(调用工具)' : '')}`;
     }).join('\n\n---\n\n');
 
     // 当天 daily 现有内容（让 LLM 避免重复）
@@ -625,7 +958,7 @@ export async function flushMemoriesBeforeCompression(params: FlushParams, toComp
     const reqMessages: Message[] = [
       {
         id: 'sys', conversationId: '', role: 'system', createdAt: 0,
-        content: '你是记忆归档助手。以下对话片段即将被压缩丢失。请提取其中「尚未记录在现有记忆里」且后续步骤可能需要的信息，输出 JSON 数组。每项形如 {"type":"daily|session|todo","kind":"preference|decision|fact|experience|reference","sourceType":"user_statement|assistant_inference","risk":"low|medium|high","confidence":0.0,"content":"一句话事实，标识符原样保留"}。\n'
+        content: '你是记忆归档助手。以下对话片段即将被压缩丢失。请提取其中「尚未记录在现有记忆里」且后续步骤可能需要的信息，输出 JSON 数组。每项形如 {"type":"daily|session|todo","kind":"preference|decision|fact|experience|reference","sourceType":"user_statement|assistant_inference","evidenceMessageId":"对话里的消息ID","evidenceQuote":"该消息中的原文片段","risk":"low|medium|high","confidence":0.0,"content":"一句话事实，标识符原样保留"}。\n'
           + '· type=daily/session：关键数据、文件路径、ID、命令、决定、用户纠正/偏好等**事实**。\n'
           + '· type=todo：**尚未完成、且后续还要做的事**（下一步动作、待确认事项、待产出的文件）。\n'
           + '  只输出「当前任务计划」里**还没有的**待办；已在计划里的步骤不要重复输出。\n'
@@ -697,28 +1030,50 @@ export async function flushMemoriesBeforeCompression(params: FlushParams, toComp
       }
     }
 
+    const sourceMessages = msgs.slice(-20).map((m) => ({ id: m.id, role: m.role, content: m.content || '' }));
     const candidatesToSubmit: MemoryCandidateInput[] = factItems
       .filter((x) => x?.content && typeof x.content === 'string')
-      .map((x) => ({
-        action: 'add',
-        memoryType: x.type === 'daily' ? 'daily' : 'session',
-        kind: typeof x.kind === 'string' ? x.kind : 'fact',
-        scopeType: x.type === 'daily' ? 'user' : 'session',
-        scopeId: params.conversationId,
-        agentId: params.agentId ?? null,
-        conversationId: params.conversationId,
-        content: String(x.content),
-        sourceType: x.sourceType === 'user_statement' ? 'user_statement' : 'flush',
-        risk: x.risk === 'low' || x.risk === 'high' ? x.risk : 'medium',
-        confidence: Math.max(0, Math.min(1, Number(x.confidence ?? 0.7))),
-        reasons: ['压缩前抢救：该信息即将离开上下文窗口，但后续任务可能仍需要。'],
-        source: {
+      .slice(0, 8)
+      .map((x) => {
+        const claimedUser = x.sourceType === 'user_statement';
+        const evidence = verifyMemoryEvidence({
+          messageId: x.evidenceMessageId,
+          quote: x.evidenceQuote,
+          claimedUserStatement: claimedUser,
+        }, sourceMessages, sourceMessages.map((m) => m.id));
+        return {
+          action: 'add',
+          memoryType: x.type === 'daily' ? 'daily' : 'session',
+          kind: typeof x.kind === 'string' ? x.kind : 'fact',
+          scopeType: x.type === 'daily' ? 'user' : 'session',
+          scopeId: params.conversationId,
+          agentId: params.agentId ?? null,
           conversationId: params.conversationId,
-          flush: true,
-          evidence: String(x.content).slice(0, 160),
-          sourceType: x.sourceType === 'user_statement' ? 'user_statement' : 'flush',
-        },
-      }));
+          content: String(x.content),
+          sourceType: claimedUser && evidence.valid && evidence.actualRole === 'user'
+            ? 'user_statement'
+            : 'flush',
+          risk: evidence.valid
+            ? (x.risk === 'low' || x.risk === 'high' ? x.risk : 'medium')
+            : 'medium',
+          confidence: evidence.valid
+            ? Math.max(0, Math.min(1, Number(x.confidence ?? 0.7)))
+            : Math.min(0.6, Math.max(0, Number(x.confidence ?? 0.7))),
+          reasons: [
+            '压缩前抢救：该信息即将离开上下文窗口，但后续任务可能仍需要。',
+            ...(evidence.valid ? ['已核对对话原文引用。'] : [`证据校验未通过：${evidence.reason}。`]),
+          ],
+          source: {
+            conversationId: params.conversationId,
+            flush: true,
+            sourceType: claimedUser && evidence.valid && evidence.actualRole === 'user' ? 'user_statement' : 'flush',
+            evidenceMessageId: evidence.messageId || x.evidenceMessageId,
+            evidenceQuote: evidence.quote || x.evidenceQuote,
+            evidenceValidated: evidence.valid,
+            evidenceReason: evidence.reason,
+          },
+        };
+      });
     if (candidatesToSubmit.length) {
       const r = await submitMemoryCandidates(params.userId, candidatesToSubmit);
       logger.info(

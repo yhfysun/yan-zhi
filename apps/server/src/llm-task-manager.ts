@@ -40,8 +40,23 @@ import { listDesignResources } from './enterprise/design-resources.js';
 import {
   retrieveRelevantMemories, formatMemoryContext, bumpMemoryUsage,
   flushMemoriesBeforeCompression, parseExtractedItems,
+  getStableMemoryIndex, formatStableMemoryContext,
+  startMemoryVectorBackfill,
 } from './services/memory-service.js';
 import { submitMemoryCandidates } from './services/memory-candidates.js';
+import {
+  claimMemoryExtractJob,
+  completeMemoryExtractJob,
+  enqueueMemoryExtractJob,
+  failMemoryExtractJob,
+  listDueMemoryExtractJobs,
+  MEMORY_EXTRACT_BATCH_LIMIT,
+  MEMORY_EXTRACT_MESSAGE_LIMIT,
+  recoverInterruptedMemoryExtractJobs,
+  type MemoryExtractJobRow,
+  type MemoryExtractSnapshot,
+} from './services/memory-extract-jobs.js';
+import { verifyMemoryEvidence } from './services/memory-evidence.js';
 import { recordExecutionCheckpoint } from './services/execution-checkpoints.js';
 import { appendGoalEvent } from './services/goal-store.js';
 import { loadSpaceMemoryForConversation, formatSpaceMemoryContext, appendTaskDecision, loadTaskMemoryForConversation, formatTaskMemoryContext, appendTaskProgress, readTaskProgressForConversation, formatProgressContext } from './services/space-memory.js';
@@ -4002,15 +4017,25 @@ async function runReActLoop(task: LlmTask, params: {
           // 避免"用 plan_tasks 编排"与只读权限**互相矛盾**（同一事实两处判定必须同源）。
           canDelegate: (task.permissionMode || 'readonly') !== 'readonly',
         });
-    // 记忆注入：按用户当前输入检索相关记忆（recency×relevancy×type 加权、token 预算内），
-    // 拼在 system prompt 尾部。检索失败绝不阻塞任务。
+    // 记忆注入拆成两段：稳定偏好/决策进 system 前缀；本轮相关事实作为后续 system 上下文。
+    // 这样用户每一轮改问题时，不会重写 system prompt 的稳定前缀，保住上游前缀缓存。
+    const stableMemoryIds: string[] = [];
+    try {
+      const stableMems = getStableMemoryIndex(userId, params.agentId ?? null);
+      if (stableMems.length) {
+        stableMemoryIds.push(...stableMems.map((m) => m.id));
+        systemPromptBuilt += '\n\n' + formatStableMemoryContext(stableMems);
+      }
+    } catch { /* 稳定索引失败不影响任务 */ }
+    let dynamicMemoryContext = '';
     if (params.userContent) {
       try {
         const mems = await retrieveRelevantMemories(userId, params.agentId ?? null, params.userContent, {
           conversationId: convId,
+          excludeIds: stableMemoryIds,
         });
         if (mems.length) {
-          systemPromptBuilt += '\n\n' + formatMemoryContext(mems);
+          dynamicMemoryContext = formatMemoryContext(mems);
           bumpMemoryUsage(mems.map((m) => m.id));
         }
       } catch { /* 记忆注入失败不影响任务 */ }
@@ -4373,6 +4398,15 @@ async function runReActLoop(task: LlmTask, params: {
         const llmMessages: Message[] = [];
         if (systemPrompt) {
           llmMessages.push({ id: 'sys', conversationId: '', role: 'system', content: systemPrompt, createdAt: 0 });
+        }
+        if (dynamicMemoryContext) {
+          llmMessages.push({
+            id: 'sys',
+            conversationId: '',
+            role: 'system',
+            content: dynamicMemoryContext,
+            createdAt: 0,
+          });
         }
         llmMessages.push(...messagesToSend.map(m => ({
           id: m.id, conversationId: '', role: m.role,
@@ -4832,7 +4866,7 @@ async function runReActLoop(task: LlmTask, params: {
           task.status = 'completed';
           // 长任务收尾：把本轮结论沉淀进空间记忆（跨会话可见），见 recordTaskProgress
           void recordTaskProgress(task, 'completed', fullContent || fullReasoning || '');
-          void extractMemoryFromConversation(task);
+          scheduleMemoryExtraction(task);
           return;
         }
 
@@ -5115,7 +5149,7 @@ async function runReActLoop(task: LlmTask, params: {
             task.status = 'completed';
             void recordTaskProgress(task, 'max_steps', tipText, { steps: budgetReached });
             void consolidateOnTaskEnd(task, summaryText || tipText);
-            void extractMemoryFromConversation(task);
+            scheduleMemoryExtraction(task);
             return;
           }
           // ★★★ 循环闸门硬停优先于一切接力决策（2026-10-10）：
@@ -5130,7 +5164,7 @@ async function runReActLoop(task: LlmTask, params: {
             task.status = 'completed';
             void recordTaskProgress(task, 'loop_guard_stop', tipText, { steps: budgetReached });
             void consolidateOnTaskEnd(task, summaryText || tipText);
-            void extractMemoryFromConversation(task);
+            scheduleMemoryExtraction(task);
             return;
           }
           // 停滞判定（见 autoContinueHardCap 说明）：autoContinueMaxRounds 是"连续无进展"上限
@@ -5157,7 +5191,7 @@ async function runReActLoop(task: LlmTask, params: {
             task.status = 'completed';
             void recordTaskProgress(task, 'max_steps', tipText, { steps: budgetReached });
             void consolidateOnTaskEnd(task, summaryText || tipText);
-            void extractMemoryFromConversation(task);
+            scheduleMemoryExtraction(task);
             return;
           }
           // 结构化记账：把「做到哪 + 还剩什么」落进空间记忆与进度明细（跨会话可见），
@@ -5229,7 +5263,7 @@ async function runReActLoop(task: LlmTask, params: {
       // 收尾记忆整理（P0-4）：把本批新增记忆做一次轻量整理（light 扫描 + 合并去重），
       // 把「已完成 / 待办」拆出来，别让收尾只剩一团流水账。
       void consolidateOnTaskEnd(task, summaryText || tipText);
-      void extractMemoryFromConversation(task);
+      scheduleMemoryExtraction(task);
       return;
     } // ← 自动接力批次循环
 
@@ -5253,7 +5287,7 @@ async function runReActLoop(task: LlmTask, params: {
         emit(task, { type: 'task:completed' });
         task.status = 'completed';
         void recordTaskProgress(task, 'completed', lastAssistantText(convId));
-        void extractMemoryFromConversation(task);
+        scheduleMemoryExtraction(task);
       }
     }
 
@@ -5265,10 +5299,12 @@ async function runReActLoop(task: LlmTask, params: {
       // 空间记忆里完全无痕 → 同目录新会话读到的还是"从没做过这个任务"。
       // 取最后一条助手消息当"做到哪"的线索（不额外调 LLM，终止路径要快）。
       void recordTaskProgress(task, 'aborted', lastAssistantText(convId));
+      scheduleMemoryExtraction(task);
     } else {
       task.status = 'failed';
       task.error = e?.message || String(e);
       void recordTaskProgress(task, 'failed', `${task.error}｜${lastAssistantText(convId)}`);
+      scheduleMemoryExtraction(task);
       // 失败留痕：LLM 调用失败（429/401/超时/网络错误等）也要落库——本轮助手占位消息
       // 内容为空时直接把错误写进去，前端实时可见、刷新后也有记录；无占位消息则新增一条。
       const errText = `（调用失败：${task.error}）`;
@@ -7438,7 +7474,13 @@ async function recordSpawnedSubAgent(task: LlmTask, specId: string, resolved: Re
     const line = `- [${new Date().toLocaleString('zh-CN')}] 现场生成子智能体「${desc}」（${specId}）：开放工具 ${tools}；模型 ${resolved.modelId || resolved.platformId || '继承父级'}`;
     const { resolveConversationSpaceId, appendSpaceMemory } = await import('./services/space-memory.js');
     const spaceId = resolveConversationSpaceId(task.conversationId);
-    if (spaceId) await appendSpaceMemory(task.userId, spaceId, line);
+    if (spaceId) {
+      await appendSpaceMemory(task.userId, spaceId, line, {
+        type: 'system',
+        id: 'sub-agent-spawn',
+        source: 'trusted-direct:agent-spawn',
+      });
+    }
   } catch { /* 留痕失败不影响子智能体执行 */ }
 }
 
@@ -8837,97 +8879,213 @@ async function maybeDistillStaleMemory(task: LlmTask): Promise<void> {
   }
 }
 
-/** 记忆抽取：任务完成后从会话中抽取值得长期记住的信息，写入 memory 表。
- *  非阻塞（void 调用），不影响 task:completed 事件时序。 */
-async function extractMemoryFromConversation(task: LlmTask): Promise<void> {
+function hasActiveConversationTasks(conversationId: string): boolean {
+  for (const t of tasks.values()) {
+    if (t.conversationId === conversationId && (t.status === 'running' || (t.status as string) === 'waiting_tool')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * 任务收尾只登记持久快照，不直接调 LLM。会话静默后由后台 worker 批量抽取；
+ * 服务重启会从 memory_extract_job 继续，活动任务期间的新快照通过 revision 保留。
+ */
+function scheduleMemoryExtraction(task: LlmTask): void {
   try {
-    // 网页会话按问题计次：任务结束后的标题、记忆抽取和建议都不得再提交一次网页问题。
     if (task.webConnector) return;
-    const msgs = loadMessages(task.conversationId);
-    const recent = msgs.filter(m => m.content || m.toolCalls?.length).slice(-20);
+    const recent = loadMessages(task.conversationId)
+      .filter((m) => m.content || m.toolCalls?.length)
+      .slice(-MEMORY_EXTRACT_MESSAGE_LIMIT);
     if (recent.length < 4) return;
+    const last = recent[recent.length - 1];
+    const snapshot: MemoryExtractSnapshot = {
+      conversationId: task.conversationId,
+      agentId: task.agentId ?? null,
+      messageIds: recent.map((m) => m.id),
+      lastMessageId: last.id,
+      lastMessageAt: last.createdAt || Date.now(),
+    };
+    const jobId = enqueueMemoryExtractJob({
+      userId: task.userId,
+      conversationId: task.conversationId,
+      agentId: task.agentId ?? null,
+      platformId: task.platformId,
+      modelId: task.modelId,
+      preferredPlatformId: task.memoryExtractPlatformId || null,
+      preferredModelId: task.memoryExtractModelId || null,
+      snapshot,
+    });
+    logger.info(`[memory] 抽取已排队 job=${jobId} conv=${task.conversationId} messages=${recent.length}`);
+  } catch (e: any) {
+    logger.warn('[memory] 抽取排队失败（不影响任务收尾）:', e?.message || e);
+  }
+}
 
-    const transcript = recent.map(m => {
-      const role = m.role === 'user' ? '用户' : m.role === 'assistant' ? '助手' : m.role;
-      return `【${role}】\n${m.content || (m.toolCalls?.length ? '(调用工具)' : '')}`;
-    }).join('\n\n---\n\n');
+/** 后台 worker：只处理到期、会话空闲的作业，单轮最多 MEMORY_EXTRACT_BATCH_LIMIT 个。 */
+async function extractMemoryFromConversation(job: MemoryExtractJobRow): Promise<void> {
+  const snapshot = JSON.parse(job.snapshot_json || '{}') as MemoryExtractSnapshot;
+  const snapshotIds = new Set(Array.isArray(snapshot.messageIds) ? snapshot.messageIds : []);
+  const all = loadMessages(job.conversation_id);
+  const recent = all
+    .filter((m) => snapshotIds.has(m.id))
+    .sort((a, b) => a.createdAt - b.createdAt)
+    .slice(-MEMORY_EXTRACT_MESSAGE_LIMIT);
+  if (recent.length < 4) {
+    logger.info(`[memory] 抽取跳过 job=${job.id}: 快照消息不足或被删除`);
+    return;
+  }
 
-    const llm = resolveMemoryExtractLlm(task);
-    if (!llm) return;
+  const conv = db.prepare('SELECT user_id FROM conversation WHERE id = ?').get(job.conversation_id) as
+    | { user_id?: string }
+    | undefined;
+  if (conv?.user_id && conv.user_id !== job.user_id) throw new Error('抽取作业的会话归属不匹配');
 
-    // 避让上游配额（2026-10-07）：任务刚结束时同会话常有接力任务已在跑；此时再打一次
-    // 抽取调用会与主任务叠加限流（429 Too Many Requests）。有其它任务在跑就跳过本轮抽取
-    // （对话原文仍在，下轮或手动整理时补抽，不丢数据）。
-    if (hasActiveUserTasks()) {
-      logger.info('[memory] 抽取跳过：有任务运行中（避让上游配额）');
-      return;
-    }
+  const pseudoTask = {
+    userId: job.user_id,
+    platformId: job.platform_id || '',
+    modelId: job.model_id || '',
+    memoryExtractPlatformId: job.preferred_platform_id || undefined,
+    memoryExtractModelId: job.preferred_model_id || undefined,
+  } as LlmTask;
+  const llm = resolveMemoryExtractLlm(pseudoTask);
+  if (!llm) throw new Error('没有可用的记忆抽取模型');
 
-    const client = new LlmClient(llm.platform, llm.model);
-    const resp = await client.chat([
-      { id: 'sys', conversationId: '', role: 'system', content: '你是记忆抽取助手。从对话中抽取「值得长期记住的用户信息」，输出 JSON 数组，每项形如 {"type":"agent|session|daily","kind":"preference|decision|fact|experience|reference","sourceType":"user_statement|assistant_inference","risk":"low|medium|high","confidence":0.0,"content":"一句话事实"}。agent=稳定的用户偏好/背景；daily=当天的重要事件/进展；session=本会话的上下文结论。只有用户在对话中直接明确表达的内容才能标为 user_statement；助手推断必须标为 assistant_inference。若新信息与既有认知矛盾（如用户纠正了之前的偏好），可加 "conflictsWith" 字段说明被推翻的旧结论内容，并把 risk 标为 high。相对日期（如"昨天"）转为绝对日期。只输出 JSON，不要解释。若没有值得记的返回 []。', createdAt: 0 },
-      { id: 'usr', conversationId: '', role: 'user', content: transcript, createdAt: 0 },
-      // ★ 2026-10-14：800 → 1600。抽取条目多时 800 会把 JSON 截断，而**截断的 JSON 必然
-      //   解析失败** ⇒ 整批记忆被丢。截断是除"漏转义反斜杠"之外的另一条已知丢数据路径
-      //   （见 memory-service.ts 里 repairInvalidEscapes 的头注）。
-      //   ★ 同文件 6118 行那处「任务经验提炼」不用跟着改：它的提示词限死最多 3 条，800 够。
-    ], { temperature: 0.2, maxTokens: 1600, responseFormat: { type: 'json_object' } });
+  const transcript = recent.map((m) => {
+    const role = m.role === 'user' ? '用户' : m.role === 'assistant' ? '助手' : m.role;
+    return `【${role}】【消息ID:${m.id}】\n${m.content || (m.toolCalls?.length ? '(调用工具)' : '')}`;
+  }).join('\n\n---\n\n');
 
-    const text = resp.delta?.content || '';
-    // 兼容数组 / {items:[...]} / 单对象（部分模型 json_object 模式下返回单个对象而非数组，
-    // 此前只认数组导致抽取结果恒为 0 条且无任何日志）
-    const items = parseExtractedItems(text);
-    if (items.length) {
-      logger.info(`[memory] 抽取: 模型返回 ${items.length} 条候选`);
-    } else if (text.trim()) {
-      // ★ 2026-10-14：INFO → WARN 并带上长度/截断线索。此前只是 INFO，静默丢记忆时日志里
-      //   翻不到痕迹（实测两次：16:02:36、16:55:19，两次丢的还是最该记住的东西）。
-      logger.warn(
-        `[memory] 抽取: 模型输出无法解析为条目（len=${text.length}${text.length >= 1600 ? '，疑似被 maxTokens 截断' : ''}），本次记忆已丢弃。前120字:`,
-        text.slice(0, 120),
-      );
-    }
+  const client = new LlmClient(llm.platform, llm.model);
+  const resp = await client.chat([
+    {
+      id: 'sys',
+      conversationId: '',
+      role: 'system',
+      createdAt: 0,
+      content: '你是记忆抽取助手。从对话中抽取「值得长期记住的用户信息」，最多 8 条，输出 JSON 数组。'
+        + '每项必须形如 {"type":"agent|session|daily","kind":"preference|decision|fact|experience|reference",'
+        + '"sourceType":"user_statement|assistant_inference","evidenceMessageId":"对话里的消息 ID",'
+        + '"evidenceQuote":"该消息中的原文片段","risk":"low|medium|high","confidence":0.0,"content":"一句话事实"}。'
+        + 'agent=稳定的用户偏好/背景；daily=当天的重要事件/进展；session=本会话的上下文结论。'
+        + '只有用户在对话中直接明确表达的内容才能标为 user_statement；助手推断必须标为 assistant_inference。'
+        + 'evidenceMessageId 和 evidenceQuote 必须来自同一角色、同一消息；不能编造。'
+        + '若新信息与既有认知矛盾，可加 "conflictsWith" 字段并把 risk 标为 high。'
+        + '相对日期转为绝对日期。只输出 JSON，不要解释。若没有值得记的返回 []。',
+    },
+    { id: 'usr', conversationId: '', role: 'user', content: transcript, createdAt: 0 },
+  ], { temperature: 0.2, maxTokens: 1600, responseFormat: { type: 'json_object' } });
 
-    // LLM 只产候选。是否自动生效由治理模式决定；冲突、删除和敏感内容不会自动执行。
-    const candidates = items
-      .filter((x) => x?.content && typeof x.content === 'string')
-      .map((x) => ({
+  const text = resp.delta?.content || '';
+  const items = parseExtractedItems(text);
+  if (!items.length && text.trim()) {
+    logger.warn(
+      `[memory] 抽取 job=${job.id}: 模型输出无法解析（len=${text.length}），本次保留作业失败重试。前120字:`,
+      text.slice(0, 120),
+    );
+    throw new Error('记忆抽取输出无法解析');
+  }
+
+  const messagesForEvidence = recent.map((m) => ({ id: m.id, role: m.role, content: m.content || '' }));
+  const candidates = items
+    .filter((x) => x?.content && typeof x.content === 'string')
+    .slice(0, 8)
+    .map((x) => {
+      const claimedUser = x.sourceType === 'user_statement';
+      const evidence = verifyMemoryEvidence({
+        messageId: x.evidenceMessageId,
+        quote: x.evidenceQuote,
+        claimedUserStatement: claimedUser,
+      }, messagesForEvidence, [...snapshotIds]);
+      const sourceType = claimedUser && evidence.valid && evidence.actualRole === 'user'
+        ? 'user_statement' as const
+        : 'assistant_inference' as const;
+      return {
         action: typeof x.conflictsWith === 'string' && x.conflictsWith.trim() ? 'supersede' as const : 'add' as const,
         memoryType: x.type === 'daily' ? 'daily' as const : x.type === 'session' ? 'session' as const : 'agent' as const,
         kind: typeof x.kind === 'string' ? x.kind : 'fact',
         scopeType: x.type === 'session' ? 'session' as const : x.type === 'daily' ? 'user' as const : 'agent' as const,
-        scopeId: x.type === 'session' ? task.conversationId : task.agentId || task.userId,
-        agentId: task.agentId ?? null,
-        conversationId: task.conversationId,
+        scopeId: x.type === 'session' ? job.conversation_id : job.agent_id || job.user_id,
+        agentId: job.agent_id,
+        conversationId: job.conversation_id,
         content: String(x.content),
         targetIds: typeof x.conflictsWith === 'string' && x.conflictsWith.startsWith('mem_') ? [x.conflictsWith] : [],
-        sourceType: x.sourceType === 'user_statement' ? 'user_statement' as const : 'assistant_inference' as const,
-        risk: x.risk === 'low' || x.risk === 'high' ? x.risk as 'low' | 'high' : 'medium' as const,
-        confidence: Math.max(0, Math.min(1, Number(x.confidence ?? 0.7))),
+        sourceType,
+        risk: evidence.valid
+          ? (x.risk === 'low' || x.risk === 'high' ? x.risk as 'low' | 'high' : 'medium' as const)
+          : 'medium' as const,
+        confidence: evidence.valid
+          ? Math.max(0, Math.min(1, Number(x.confidence ?? 0.7)))
+          : Math.min(0.6, Math.max(0, Number(x.confidence ?? 0.7))),
         reasons: [
-          x.conflictsWith
-            ? `与旧记忆“${String(x.conflictsWith).slice(0, 80)}”存在冲突，需要确认后再替代。`
-            : x.sourceType === 'user_statement'
-              ? '该内容来自用户直接陈述。'
-              : '该内容由助手结合对话推断，需按当前记忆模式决定是否自动生效。',
+          evidence.valid
+            ? (sourceType === 'user_statement' ? '已核对用户原文引用。' : '已核对对话证据，按助手推断处理。')
+            : `证据校验未通过：${evidence.reason}。只能进入待确认。`,
         ],
         source: {
-          conversationId: task.conversationId,
-          taskId: task.id,
-          sourceType: x.sourceType === 'user_statement' ? 'user_statement' : 'assistant_inference',
+          conversationId: job.conversation_id,
+          jobId: job.id,
+          snapshotMessageIds: [...snapshotIds],
+          sourceType,
           conflictsWith: typeof x.conflictsWith === 'string' ? x.conflictsWith : undefined,
-          evidence: transcript.slice(-800),
+          evidenceMessageId: evidence.messageId || x.evidenceMessageId,
+          evidenceQuote: evidence.quote || x.evidenceQuote,
+          evidenceValidated: evidence.valid,
+          evidenceReason: evidence.reason,
         },
-      }));
-    if (candidates.length) {
-      const r = await submitMemoryCandidates(task.userId, candidates);
-      logger.info(
-        `[memory] 抽取: 候选 ${r.created} / 自动生效 ${r.autoApproved} / 待确认 ${r.pending} / 敏感跳过 ${r.skippedSensitive}`,
-      );
-    }
-  } catch (e: any) {
-    logger.error('[memory] 抽取失败:', e?.message || e);
+      };
+    });
+
+  if (candidates.length) {
+    const r = await submitMemoryCandidates(job.user_id, candidates);
+    logger.info(
+      `[memory] 抽取 job=${job.id}: 候选 ${r.created} / 自动生效 ${r.autoApproved} / 待确认 ${r.pending} / 敏感跳过 ${r.skippedSensitive}`,
+    );
   }
+}
+
+let memoryExtractTimer: NodeJS.Timeout | null = null;
+let memoryExtractTicking = false;
+
+async function memoryExtractTick(): Promise<void> {
+  if (memoryExtractTicking) return;
+  memoryExtractTicking = true;
+  try {
+    if (hasActiveUserTasks()) {
+      logger.info('[memory] 抽取调度延后：有任务运行中');
+      return;
+    }
+    const jobs = listDueMemoryExtractJobs(Date.now(), MEMORY_EXTRACT_BATCH_LIMIT);
+    for (const pending of jobs) {
+      if (hasActiveConversationTasks(pending.conversation_id)) continue;
+      const job = claimMemoryExtractJob(pending.id);
+      if (!job) continue;
+      try {
+        await extractMemoryFromConversation(job);
+        completeMemoryExtractJob(job);
+      } catch (e: any) {
+        failMemoryExtractJob(job, e);
+        logger.warn(`[memory] 抽取失败 job=${job.id} attempt=${job.attempts}:`, e?.message || e);
+      }
+    }
+  } finally {
+    memoryExtractTicking = false;
+  }
+}
+
+export function startMemoryExtractScheduler(): void {
+  if (memoryExtractTimer) return;
+  const recovered = recoverInterruptedMemoryExtractJobs();
+  if (recovered) logger.info(`[memory] 恢复 ${recovered} 个中断的抽取作业`);
+  startMemoryVectorBackfill();
+  memoryExtractTimer = setInterval(() => {
+    memoryExtractTick().catch((e) => logger.warn('[memory] 抽取调度异常:', e?.message || e));
+  }, 30_000);
+  setTimeout(() => {
+    memoryExtractTick().catch((e) => logger.warn('[memory] 抽取启动补跑异常:', e?.message || e));
+  }, 10_000);
+  logger.info('[memory] 抽取调度器已启动（30 秒轮询，单批最多 3 个会话）');
 }
 
 /**
@@ -9055,6 +9213,9 @@ async function distillExperienceFromTask(
 
 // 定期清理已完成任务
 setInterval(() => cleanupTasks(), 5 * 60 * 1000);
+if (!process.env.VITEST) {
+  startMemoryExtractScheduler();
+}
 
 // ============================================================
 // 后端独立构建系统提示词 + 工具 schema（供定时任务等无前端场景使用）

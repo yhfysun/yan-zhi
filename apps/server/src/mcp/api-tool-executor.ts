@@ -32,8 +32,13 @@ import {
   pollPeerMessages,
 } from '../services/peers.js';
 import { gitService } from '../services/git.js';
-import { bumpMemoryCache } from '../services/memory-service.js';
-import { deleteMemoryWithRecovery } from '../services/memory-candidates.js';
+import {
+  bumpMemoryCache,
+  bumpMemoryUsage,
+  retrieveRelevantMemories,
+  writeMemoryItems,
+} from '../services/memory-service.js';
+import { deleteMemoryWithRecovery, recordMemoryDecision } from '../services/memory-candidates.js';
 import { readSpaceMemory, appendSpaceMemory, readTaskProgressForConversation } from '../services/space-memory.js';
 import { setSpaceTaskType, resolveSpaceResourceRoot } from '../services/space-resources.js';
 import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, getTaskType } from '@yan-zhi/shared';
@@ -358,21 +363,6 @@ function resolveCjkFont(): string | null {
           ];
   for (const c of candidates) if (existsSync(c)) return c;
   return null;
-}
-
-function memBytesToVec(b: Uint8Array | Buffer | null): number[] | null {
-  if (!b) return null;
-  try { return Array.from(new Float32Array(b.buffer, b.byteOffset, b.byteLength / 4)); } catch { return null; }
-}
-function memVecToBytes(v: number[] | null): Buffer | null {
-  if (!v || !v.length) return null;
-  return Buffer.from(new Float32Array(v).buffer);
-}
-function memCosine(a: number[], b: number[]): number {
-  const n = Math.min(a.length, b.length);
-  let dot = 0, na = 0, nb = 0;
-  for (let i = 0; i < n; i++) { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i]; }
-  return dot / (Math.sqrt(na) * Math.sqrt(nb) || 1);
 }
 
 function requireUser(userId?: string): string {
@@ -5100,26 +5090,12 @@ export async function executeApiTool(
         const uid = requireUser(userId);
         const agentId = str(args, 'agentId');
         const topK = num(args, 'topK', 5);
-        const qVec = await embedText(str(args, 'query')).catch(() => null);
-        if (qVec) {
-          const rows = db.prepare(
-            `SELECT * FROM memory WHERE user_id = ? AND (? = '' OR agent_id = ?)
-             AND embedding IS NOT NULL AND COALESCE(status, 'active') = 'active'`,
-          ).all(uid, agentId, agentId) as any[];
-          const scored = rows
-            .map((r) => { const v = memBytesToVec(r.embedding); return v ? { r, score: memCosine(qVec, v) } : null; })
-            .filter((x): x is { r: any; score: number } => x !== null)
-            .sort((a, b) => b.score - a.score)
-            .slice(0, topK);
-          if (scored.length) return ok(scored.map((x) => x.r));
-        }
-        const q = `%${str(args, 'query')}%`;
-        const rows = db.prepare(
-          `SELECT * FROM memory WHERE user_id = ? AND (? = '' OR agent_id = ?)
-           AND content LIKE ? AND COALESCE(status, 'active') = 'active'
-           ORDER BY last_used_at DESC LIMIT ?`,
-        ).all(uid, agentId, agentId, q, topK);
-        return ok(rows);
+        const items = await retrieveRelevantMemories(uid, agentId || null, str(args, 'query'), {
+          topK,
+          conversationId,
+        });
+        if (items.length) bumpMemoryUsage(items.map((m) => m.id));
+        return ok(items.map((m) => db.prepare('SELECT * FROM memory WHERE id = ? AND user_id = ?').get(m.id, uid)).filter(Boolean));
       }
       case 'api_memory_list': {
         const uid = requireUser(userId);
@@ -5134,29 +5110,33 @@ export async function executeApiTool(
       }
       case 'api_memory_create': {
         const uid = requireUser(userId);
-        const id = uuid();
-        const ts = Date.now();
         const content = str(args, 'content');
-        const emb = memVecToBytes(await embedText(content).catch(() => null));
-        db.prepare(
-          `INSERT INTO memory
-           (id, user_id, agent_id, content, tags_json, metadata_json, embedding, created_at,
-            last_used_at, type, kind, status, confidence, source_json)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'agent', 'fact', 'active', 1, ?)`,
-        ).run(
-          id,
-          uid,
-          str(args, 'agentId') || null,
+        if (!content.trim()) return fail('content 为必填项');
+        const written = await writeMemoryItems(uid, str(args, 'agentId') || null, [{
+          type: str(args, 'agentId') ? 'agent' : 'profile',
           content,
-          JSON.stringify(arr(args, 'tags')),
-          '{}',
-          emb,
-          ts,
-          ts,
-          JSON.stringify({ sourceType: 'tool' }),
-        );
+          tags: arr(args, 'tags').map(String),
+          kind: str(args, 'kind') || 'fact',
+          confidence: 1,
+          sourceJson: {
+            sourceType: 'tool',
+            tool: 'api_memory_create',
+            trustedDirect: true,
+          },
+        }], 'tool');
         bumpMemoryCache(uid);
-        return ok(db.prepare('SELECT * FROM memory WHERE id = ?').get(id));
+        if (written.ids.length) {
+          recordMemoryDecision(
+            uid,
+            'tool:create',
+            'tool',
+            `api_memory_create:${uid}`,
+            written.ids,
+            {},
+            { source: 'api_memory_create', trustedDirect: true },
+          );
+        }
+        return ok(db.prepare('SELECT * FROM memory WHERE id = ?').get(written.ids[written.ids.length - 1] || ''));
       }
       case 'api_memory_delete': {
         const uid = requireUser(userId);
@@ -5187,7 +5167,11 @@ export async function executeApiTool(
         const uid = requireUser(userId);
         const spaceId = str(args, 'spaceId') || resolveTaskSpaceId(conversationId);
         if (!spaceId) return fail('未指定 spaceId，且当前会话未归属任何空间');
-        return ok(await appendSpaceMemory(uid, spaceId, str(args, 'content')));
+        return ok(await appendSpaceMemory(uid, spaceId, str(args, 'content'), {
+          type: 'tool',
+          id: 'api_space_memory_append',
+          source: 'trusted-direct:tool',
+        }));
       }
       case 'api_browser_memory_read': {
         requireUser(userId);

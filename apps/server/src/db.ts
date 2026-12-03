@@ -5617,6 +5617,34 @@ db.exec(`
     last_used_at INTEGER NOT NULL
   );
 `);
+
+/**
+ * 记忆向量索引维度。sqlite-vec 的 vec0 表要求固定维度；不同 embedding
+ * 模型可能返回 768/1024/1536，统一零填充或截断到 1536。零填充不改变余弦
+ * 相似度，超过 1536 维的模型则明确截断并走同一索引。
+ */
+export const MEMORY_VECTOR_DIMENSION = 1536;
+
+let memoryVecLoaded = false;
+if (hasSqliteVec) {
+  try {
+    db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(
+        memory_rowid INTEGER PRIMARY KEY,
+        user_id TEXT PARTITION KEY,
+        memory_type TEXT,
+        agent_key TEXT,
+        conversation_key TEXT,
+        embedding float[${MEMORY_VECTOR_DIMENSION}] distance_metric=cosine
+      )
+    `);
+    memoryVecLoaded = true;
+  } catch (e) {
+    logger.warn('[db] memory_vec 创建失败，记忆召回将降级为内存余弦:', e);
+  }
+}
+export const hasMemoryVec = memoryVecLoaded;
+
 // 记忆多层类型：daily=每日聚合 / session=会话 / agent=智能体长期（默认）。安全 ALTER，兼容已存在库。
 try {
   const cols = db.prepare(`SELECT name FROM pragma_table_info('memory')`).all() as Array<{ name: string }>;
@@ -5711,6 +5739,37 @@ try {
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_candidate_pending ON memory_candidate(user_id, status, created_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_decision_user ON memory_decision(user_id, created_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_tombstone_user ON memory_tombstone(user_id, restore_until DESC)'); } catch {}
+
+// ===== 自动记忆抽取：持久化作业队列 =====
+// 任务结束时只登记快照；会话空闲后由后台 worker 批量处理。重启后 running 会恢复为 pending。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS memory_extract_job (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    agent_id TEXT,
+    platform_id TEXT,
+    model_id TEXT,
+    preferred_platform_id TEXT,
+    preferred_model_id TEXT,
+    snapshot_json TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'pending',
+    revision INTEGER NOT NULL DEFAULT 1,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_run_at INTEGER NOT NULL,
+    last_error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    completed_at INTEGER,
+    UNIQUE(user_id, conversation_id)
+  );
+`);
+try {
+  db.exec(
+    `CREATE INDEX IF NOT EXISTS idx_memory_extract_due
+     ON memory_extract_job(status, next_run_at, created_at)`,
+  );
+} catch {}
 
 // ===== 记忆整理（Dreaming）日志：每次整理的统计与审计 =====
 db.exec(`

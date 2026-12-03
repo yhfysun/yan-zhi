@@ -5,7 +5,7 @@ import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
 import {
   retrieveRelevantMemories, formatMemoryContext, bumpMemoryUsage,
-  writeMemoryItems, bumpMemoryCache, type MemoryWriteItem,
+  writeMemoryItems, bumpMemoryCache, refreshMemoryEmbedding, type MemoryWriteItem,
 } from '../services/memory-service.js';
 import { runDreamingForUser, getDreamingConfig, setDreamingConfig } from '../services/memory-dreaming.js';
 import {
@@ -151,6 +151,8 @@ router.post('/upsert-daily', async (_req, res) => {
     const metadata = { ...(_req.body?.metadata || {}), date };
     // writeMemoryItems 内部对 daily 按自然天+agent 归属合并；指定历史日期时直接按 metadata 落库
     const r = await writeMemoryItems(userId, agentId, [{ type: 'daily', content, metadata }]);
+    recordManualMemoryDecision(userId, 'manual:create', userId, r.ids);
+    bumpMemoryCache(userId);
     const row = db.prepare(
       `SELECT * FROM memory WHERE user_id = ? AND type = 'daily' AND metadata_json LIKE ? ORDER BY last_used_at DESC LIMIT 1`,
     ).get(userId, `%"date":"${date}"%`);
@@ -370,7 +372,7 @@ router.get('/list', (_req, res) => {
 });
 
 // PATCH /api/memory/:id —— 更新单条记忆（content/tags/metadata 任选），同步刷新 last_used_at
-router.patch('/:id', (_req, res) => {
+router.patch('/:id', async (_req, res) => {
   try {
     const userId = _req.user?.userId;
     if (!userId) { res.status(401).json({ error: '未登录' }); return; }
@@ -405,6 +407,8 @@ router.patch('/:id', (_req, res) => {
     args.push(Date.now());
     args.push(id, userId);
     db.prepare(`UPDATE memory SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`).run(...args);
+    if (_req.body?.content !== undefined) await refreshMemoryEmbedding(userId, id);
+    bumpMemoryCache(userId);
     recordManualMemoryDecision(userId, 'manual:update', userId, [id], {
       memories: [{ id, content: existing.content, status: existing.status || 'active', metadata_json: existing.metadata_json }],
     });
