@@ -119,7 +119,9 @@ export function writeFeishuUserToken(
   token: ImFeishuUserToken | null,
 ): Record<string, any> {
   const next = { ...(config || {}) };
-  if (!token) delete next[FEISHU_USER_TOKEN_KEY];
+  // null 是显式撤销信号；prepareImConnectorConfig 会据此删除加密字段，
+  // 而不是把已有 token 当成“留空保持不变”重新合并回来。
+  if (!token) next[FEISHU_USER_TOKEN_KEY] = null;
   else next[FEISHU_USER_TOKEN_KEY] = encrypt(JSON.stringify(token));
   return next;
 }

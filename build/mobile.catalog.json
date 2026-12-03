@@ -3,6 +3,7 @@
   "_comment": "Android 正式发行唯一清单。模式、插件、ABI、裁剪策略和产物命名均从这里读取；桌面/Web 不消费本文件。",
   "modes": [
     "office",
+    "novel",
     "shop",
     "ops",
     "sec",
@@ -10,6 +11,7 @@
   ],
   "plugins": [
     "office-core",
+    "novel-studio",
     "shop-ops",
     "ops-shell",
     "sec-lab",

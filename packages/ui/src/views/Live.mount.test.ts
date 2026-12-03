@@ -121,6 +121,17 @@ describe('Live 页面', () => {
     expect(dm[0].textContent).toContain('主播好')
   })
 
+  it('弹幕游戏主播操作收口为四个高频动作，其余互动渐进展开', async () => {
+    mount()
+    await click(findButton('弹幕游戏'))
+    expect(host!.textContent).toContain('主播操作')
+    expect(findButton('加入左方')).toBeTruthy()
+    expect(findButton('加入右方')).toBeTruthy()
+    expect(findButton('超级空投 +24')).toBeTruthy()
+    expect(findButton('重开一局')).toBeTruthy()
+    expect(host!.querySelector('.live-host-more')?.textContent).toContain('更多互动')
+  })
+
   it('下播后遮罩回来、字幕清空', async () => {
     mount()
     await click(findButton('开播'))

@@ -21,6 +21,25 @@ import {
   getFeishuOAuthStatus,
   disconnectFeishuOAuth,
 } from '../services/im.js';
+import {
+  getImBotProfile,
+  ImBotProfileError,
+  updateImBotProfile,
+} from '../services/im-bot-profile.js';
+import {
+  readImConnectorConfig,
+} from '../services/im-credentials.js';
+import {
+  ensureImAccessPolicy,
+  listImAccessAttempts,
+  updateImAccessPolicy,
+} from '../services/im-access.js';
+import {
+  flushImOutboxOnce,
+  listImOutbox,
+  retryFailedImOutbox,
+} from '../services/im-outbox.js';
+import { listImApprovals } from '../services/im-approval.js';
 import { syncDingtalkStreamClients } from '../services/dingtalk-stream.js';
 import { syncFeishuStreamClients } from '../services/feishu-stream.js';
 import {
@@ -94,6 +113,112 @@ router.post('/connectors/:id/test', authMiddleware, async (req: Request, res: Re
     res.json({ data: result });
   } catch (e: unknown) {
     res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// POST /api/im/connectors/:id/export —— 显式导出完整配置（含密钥），仅连接器所有者可调用
+router.post('/connectors/:id/export', authMiddleware, (req: Request, res: Response) => {
+  const row = db.prepare('SELECT * FROM im_connector WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user!.userId) as any;
+  if (!row) { res.status(404).json({ error: '连接器不存在' }); return; }
+  res.json({ data: { provider: row.provider, name: row.name, config: readImConnectorConfig(row) } });
+});
+
+router.get('/connectors/:id/access', authMiddleware, (req: Request, res: Response) => {
+  try {
+    res.json({
+      data: {
+        policy: ensureImAccessPolicy(req.user!.userId, req.params.id),
+        attempts: listImAccessAttempts(req.user!.userId, req.params.id),
+      },
+    });
+  } catch (e: unknown) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.patch('/connectors/:id/access', authMiddleware, (req: Request, res: Response) => {
+  try {
+    res.json({
+      data: updateImAccessPolicy(req.user!.userId, req.params.id, req.body || {}),
+    });
+  } catch (e: unknown) {
+    res.status(400).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/connectors/:id/outbox', authMiddleware, (req: Request, res: Response) => {
+  const connector = db.prepare('SELECT id FROM im_connector WHERE id = ? AND user_id = ?')
+    .get(req.params.id, req.user!.userId);
+  if (!connector) { res.status(404).json({ error: '连接器不存在' }); return; }
+  res.json({
+    data: listImOutbox(
+      req.user!.userId,
+      req.params.id,
+      Number(req.query.limit) || 100,
+    ),
+  });
+});
+
+router.post('/outbox/flush', authMiddleware, async (req: Request, res: Response) => {
+  try {
+    const processed = await flushImOutboxOnce(Number(req.body?.limit) || 20, req.user!.userId);
+    res.json({ data: { processed } });
+  } catch {
+    res.status(500).json({ error: '消息投递失败，请稍后重试' });
+  }
+});
+
+router.post('/outbox/retry', authMiddleware, async (req: Request, res: Response) => {
+  const connectorId = String(req.body?.connectorId || '');
+  const connector = db.prepare('SELECT id FROM im_connector WHERE id = ? AND user_id = ?')
+    .get(connectorId, req.user!.userId);
+  if (!connector) {
+    res.status(404).json({ error: '连接器不存在' });
+    return;
+  }
+  try {
+    const retried = retryFailedImOutbox(req.user!.userId, connectorId);
+    const processed = await flushImOutboxOnce(Number(req.body?.limit) || 20, req.user!.userId);
+    res.json({ data: { retried, processed } });
+  } catch {
+    res.status(500).json({ error: '消息重试失败，请稍后重试' });
+  }
+});
+
+router.get('/approvals', authMiddleware, (req: Request, res: Response) => {
+  res.json({
+    data: listImApprovals(req.user!.userId, {
+      connectorId: typeof req.query.connectorId === 'string' ? req.query.connectorId : undefined,
+      status: typeof req.query.status === 'string' ? req.query.status : undefined,
+      limit: Number(req.query.limit) || 100,
+    }),
+  });
+});
+
+// GET /api/im/connectors/:id/profile —— 机器人执行配置
+router.get('/connectors/:id/profile', authMiddleware, (req: Request, res: Response) => {
+  try {
+    res.json({ data: getImBotProfile(req.user!.userId, req.params.id) });
+  } catch (e: unknown) {
+    const status = e instanceof ImBotProfileError && e.code === 'connector_not_found' ? 404 : 400;
+    res.status(status).json({
+      error: e instanceof Error ? e.message : String(e),
+      code: e instanceof ImBotProfileError ? e.code : 'PROFILE_READ_FAILED',
+    });
+  }
+});
+
+// PATCH /api/im/connectors/:id/profile —— 执行配置只影响之后新建的 IM 会话
+router.patch('/connectors/:id/profile', authMiddleware, (req: Request, res: Response) => {
+  try {
+    res.json({ data: updateImBotProfile(req.user!.userId, req.params.id, req.body || {}) });
+  } catch (e: unknown) {
+    const status = e instanceof ImBotProfileError && e.code === 'connector_not_found' ? 404 : 400;
+    res.status(status).json({
+      error: e instanceof Error ? e.message : String(e),
+      code: e instanceof ImBotProfileError ? e.code : 'PROFILE_UPDATE_FAILED',
+    });
   }
 });
 
@@ -202,7 +327,7 @@ router.post('/inbound/feishu', async (req: Request, res: Response) => {
     ).all() as any[];
     let verified = false;
     for (const connector of connectors) {
-      const config = connector.config_json ? JSON.parse(connector.config_json) : {};
+      const config = readImConnectorConfig(connector);
       const token = config.verificationToken || config.verification_token;
       if (!token) continue;
       const expected = feishuSignature(token, timestamp, nonce, encrypt, JSON.stringify(body));
@@ -328,7 +453,7 @@ function findWechatConnector() {
   return {
     id: row.id,
     user_id: row.user_id,
-    config: row.config_json ? JSON.parse(row.config_json) : {},
+    config: readImConnectorConfig(row),
   };
 }
 
@@ -430,11 +555,11 @@ router.post('/bridge/wechat-personal', express.json({ limit: '1mb' }), async (re
     return;
   }
   const rows = db.prepare(
-    "SELECT id, user_id, config_json, enabled FROM im_connector WHERE provider = 'wechat-personal' AND enabled = 1",
+    "SELECT * FROM im_connector WHERE provider = 'wechat-personal' AND enabled = 1",
   ).all() as any[];
   const row = rows.find((r) => {
     try {
-      return JSON.parse(r.config_json || '{}')?.bridgeToken === token;
+      return readImConnectorConfig(r)?.bridgeToken === token;
     } catch {
       return false;
     }
@@ -517,7 +642,7 @@ router.post('/openclaw/bridge/assemble', authMiddleware, async (req: Request, re
   }
   let bridgeToken = '';
   try {
-    bridgeToken = String(JSON.parse(row.config_json || '{}')?.bridgeToken || '');
+    bridgeToken = String(readImConnectorConfig(row)?.bridgeToken || '');
   } catch {
     bridgeToken = '';
   }

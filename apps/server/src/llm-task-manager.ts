@@ -39,8 +39,9 @@ import { listRulePromptForAgent } from './enterprise/resources.js';
 import { listDesignResources } from './enterprise/design-resources.js';
 import {
   retrieveRelevantMemories, formatMemoryContext, bumpMemoryUsage,
-  writeMemoryItems, flushMemoriesBeforeCompression, parseExtractedItems, type MemoryWriteItem,
+  flushMemoriesBeforeCompression, parseExtractedItems,
 } from './services/memory-service.js';
+import { submitMemoryCandidates } from './services/memory-candidates.js';
 import { recordExecutionCheckpoint } from './services/execution-checkpoints.js';
 import { appendGoalEvent } from './services/goal-store.js';
 import { loadSpaceMemoryForConversation, formatSpaceMemoryContext, appendTaskDecision, loadTaskMemoryForConversation, formatTaskMemoryContext, appendTaskProgress, readTaskProgressForConversation, formatProgressContext } from './services/space-memory.js';
@@ -8864,7 +8865,7 @@ async function extractMemoryFromConversation(task: LlmTask): Promise<void> {
 
     const client = new LlmClient(llm.platform, llm.model);
     const resp = await client.chat([
-      { id: 'sys', conversationId: '', role: 'system', content: '你是记忆抽取助手。从对话中抽取「值得长期记住的用户信息」，输出 JSON 数组，每项形如 {"type":"agent|session|daily","content":"一句话事实"}。agent=稳定的用户偏好/背景；daily=当天的重要事件/进展；session=本会话的上下文结论。若新信息与既有认知矛盾（如用户纠正了之前的偏好），可加 "conflictsWith" 字段说明被推翻的旧结论内容。相对日期（如"昨天"）转为绝对日期。只输出 JSON，不要解释。若没有值得记的返回 []。', createdAt: 0 },
+      { id: 'sys', conversationId: '', role: 'system', content: '你是记忆抽取助手。从对话中抽取「值得长期记住的用户信息」，输出 JSON 数组，每项形如 {"type":"agent|session|daily","kind":"preference|decision|fact|experience|reference","sourceType":"user_statement|assistant_inference","risk":"low|medium|high","confidence":0.0,"content":"一句话事实"}。agent=稳定的用户偏好/背景；daily=当天的重要事件/进展；session=本会话的上下文结论。只有用户在对话中直接明确表达的内容才能标为 user_statement；助手推断必须标为 assistant_inference。若新信息与既有认知矛盾（如用户纠正了之前的偏好），可加 "conflictsWith" 字段说明被推翻的旧结论内容，并把 risk 标为 high。相对日期（如"昨天"）转为绝对日期。只输出 JSON，不要解释。若没有值得记的返回 []。', createdAt: 0 },
       { id: 'usr', conversationId: '', role: 'user', content: transcript, createdAt: 0 },
       // ★ 2026-10-14：800 → 1600。抽取条目多时 800 会把 JSON 截断，而**截断的 JSON 必然
       //   解析失败** ⇒ 整批记忆被丢。截断是除"漏转义反斜杠"之外的另一条已知丢数据路径
@@ -8887,19 +8888,42 @@ async function extractMemoryFromConversation(task: LlmTask): Promise<void> {
       );
     }
 
-    // 统一走 memory-service 写入：语义去重（余弦>0.92 更新原行）、冲突标记（superseded_by）、
-    // daily 按天合并、session 带会话 id、agent 记忆带 agent 归属（修复此前全部 agent_id IS NULL 的 bug）
-    const writeItems: MemoryWriteItem[] = items
+    // LLM 只产候选。是否自动生效由治理模式决定；冲突、删除和敏感内容不会自动执行。
+    const candidates = items
       .filter((x) => x?.content && typeof x.content === 'string')
       .map((x) => ({
-        type: x.type === 'daily' ? 'daily' : x.type === 'session' ? 'session' : 'agent',
+        action: typeof x.conflictsWith === 'string' && x.conflictsWith.trim() ? 'supersede' as const : 'add' as const,
+        memoryType: x.type === 'daily' ? 'daily' as const : x.type === 'session' ? 'session' as const : 'agent' as const,
+        kind: typeof x.kind === 'string' ? x.kind : 'fact',
+        scopeType: x.type === 'session' ? 'session' as const : x.type === 'daily' ? 'user' as const : 'agent' as const,
+        scopeId: x.type === 'session' ? task.conversationId : task.agentId || task.userId,
+        agentId: task.agentId ?? null,
+        conversationId: task.conversationId,
         content: String(x.content),
-        metadata: x.type === 'session' ? { conversationId: task.conversationId } : {},
-        conflictsWith: typeof x.conflictsWith === 'string' && x.conflictsWith ? x.conflictsWith : undefined,
+        targetIds: typeof x.conflictsWith === 'string' && x.conflictsWith.startsWith('mem_') ? [x.conflictsWith] : [],
+        sourceType: x.sourceType === 'user_statement' ? 'user_statement' as const : 'assistant_inference' as const,
+        risk: x.risk === 'low' || x.risk === 'high' ? x.risk as 'low' | 'high' : 'medium' as const,
+        confidence: Math.max(0, Math.min(1, Number(x.confidence ?? 0.7))),
+        reasons: [
+          x.conflictsWith
+            ? `与旧记忆“${String(x.conflictsWith).slice(0, 80)}”存在冲突，需要确认后再替代。`
+            : x.sourceType === 'user_statement'
+              ? '该内容来自用户直接陈述。'
+              : '该内容由助手结合对话推断，需按当前记忆模式决定是否自动生效。',
+        ],
+        source: {
+          conversationId: task.conversationId,
+          taskId: task.id,
+          sourceType: x.sourceType === 'user_statement' ? 'user_statement' : 'assistant_inference',
+          conflictsWith: typeof x.conflictsWith === 'string' ? x.conflictsWith : undefined,
+          evidence: transcript.slice(-800),
+        },
       }));
-    if (writeItems.length) {
-      const r = await writeMemoryItems(task.userId, task.agentId ?? null, writeItems, 'extract');
-      logger.info(`[memory] 抽取写入: +${r.created} 新增 / ${r.updated} 去重更新 / ${r.merged} 合并 / ${r.superseded} 冲突取代`);
+    if (candidates.length) {
+      const r = await submitMemoryCandidates(task.userId, candidates);
+      logger.info(
+        `[memory] 抽取: 候选 ${r.created} / 自动生效 ${r.autoApproved} / 待确认 ${r.pending} / 敏感跳过 ${r.skippedSensitive}`,
+      );
     }
   } catch (e: any) {
     logger.error('[memory] 抽取失败:', e?.message || e);

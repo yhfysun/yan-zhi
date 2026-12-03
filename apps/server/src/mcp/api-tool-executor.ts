@@ -33,6 +33,7 @@ import {
 } from '../services/peers.js';
 import { gitService } from '../services/git.js';
 import { bumpMemoryCache } from '../services/memory-service.js';
+import { deleteMemoryWithRecovery } from '../services/memory-candidates.js';
 import { readSpaceMemory, appendSpaceMemory, readTaskProgressForConversation } from '../services/space-memory.js';
 import { setSpaceTaskType, resolveSpaceResourceRoot } from '../services/space-resources.js';
 import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, getTaskType } from '@yan-zhi/shared';
@@ -5102,7 +5103,8 @@ export async function executeApiTool(
         const qVec = await embedText(str(args, 'query')).catch(() => null);
         if (qVec) {
           const rows = db.prepare(
-            `SELECT * FROM memory WHERE user_id = ? AND (? = '' OR agent_id = ?) AND embedding IS NOT NULL`,
+            `SELECT * FROM memory WHERE user_id = ? AND (? = '' OR agent_id = ?)
+             AND embedding IS NOT NULL AND COALESCE(status, 'active') = 'active'`,
           ).all(uid, agentId, agentId) as any[];
           const scored = rows
             .map((r) => { const v = memBytesToVec(r.embedding); return v ? { r, score: memCosine(qVec, v) } : null; })
@@ -5113,14 +5115,22 @@ export async function executeApiTool(
         }
         const q = `%${str(args, 'query')}%`;
         const rows = db.prepare(
-          `SELECT * FROM memory WHERE user_id = ? AND (? = '' OR agent_id = ?) AND content LIKE ? ORDER BY last_used_at DESC LIMIT ?`,
+          `SELECT * FROM memory WHERE user_id = ? AND (? = '' OR agent_id = ?)
+           AND content LIKE ? AND COALESCE(status, 'active') = 'active'
+           ORDER BY last_used_at DESC LIMIT ?`,
         ).all(uid, agentId, agentId, q, topK);
         return ok(rows);
       }
       case 'api_memory_list': {
         const uid = requireUser(userId);
-        if (str(args, 'agentId')) return ok(db.prepare('SELECT * FROM memory WHERE user_id = ? AND agent_id = ? ORDER BY last_used_at DESC LIMIT ?').all(uid, str(args, 'agentId'), num(args, 'limit', 50)));
-        return ok(db.prepare('SELECT * FROM memory WHERE user_id = ? ORDER BY last_used_at DESC LIMIT ?').all(uid, num(args, 'limit', 50)));
+        if (str(args, 'agentId')) return ok(db.prepare(
+          `SELECT * FROM memory WHERE user_id = ? AND agent_id = ?
+           AND COALESCE(status, 'active') = 'active' ORDER BY last_used_at DESC LIMIT ?`,
+        ).all(uid, str(args, 'agentId'), num(args, 'limit', 50)));
+        return ok(db.prepare(
+          `SELECT * FROM memory WHERE user_id = ?
+           AND COALESCE(status, 'active') = 'active' ORDER BY last_used_at DESC LIMIT ?`,
+        ).all(uid, num(args, 'limit', 50)));
       }
       case 'api_memory_create': {
         const uid = requireUser(userId);
@@ -5129,14 +5139,28 @@ export async function executeApiTool(
         const content = str(args, 'content');
         const emb = memVecToBytes(await embedText(content).catch(() => null));
         db.prepare(
-          'INSERT INTO memory (id, user_id, agent_id, content, tags_json, metadata_json, embedding, created_at, last_used_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ).run(id, uid, str(args, 'agentId') || null, content, JSON.stringify(arr(args, 'tags')), '{}', emb, ts, ts);
+          `INSERT INTO memory
+           (id, user_id, agent_id, content, tags_json, metadata_json, embedding, created_at,
+            last_used_at, type, kind, status, confidence, source_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'agent', 'fact', 'active', 1, ?)`,
+        ).run(
+          id,
+          uid,
+          str(args, 'agentId') || null,
+          content,
+          JSON.stringify(arr(args, 'tags')),
+          '{}',
+          emb,
+          ts,
+          ts,
+          JSON.stringify({ sourceType: 'tool' }),
+        );
         bumpMemoryCache(uid);
         return ok(db.prepare('SELECT * FROM memory WHERE id = ?').get(id));
       }
       case 'api_memory_delete': {
         const uid = requireUser(userId);
-        db.prepare('DELETE FROM memory WHERE id = ? AND user_id = ?').run(str(args, 'id'), uid);
+        deleteMemoryWithRecovery(uid, str(args, 'id'), `tool:${uid}`, 'tool');
         bumpMemoryCache(uid);
         return ok({ deleted: true });
       }

@@ -1258,7 +1258,26 @@ db.exec(`
     provider TEXT NOT NULL,
     name TEXT NOT NULL,
     config_json TEXT NOT NULL DEFAULT '{}',
+    config_enc TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS im_bot_profile (
+    id TEXT PRIMARY KEY,
+    connector_id TEXT NOT NULL UNIQUE,
+    user_id TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'office',
+    agent_id TEXT NOT NULL DEFAULT 'a_default_assistant',
+    platform_id TEXT,
+    model_id TEXT,
+    reasoning_effort TEXT NOT NULL DEFAULT 'auto',
+    space_id TEXT,
+    permission_mode TEXT NOT NULL DEFAULT 'readonly',
+    path_guard TEXT NOT NULL DEFAULT 'ask',
+    task_type TEXT,
+    message_policy TEXT NOT NULL DEFAULT 'queue',
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
@@ -1285,6 +1304,72 @@ db.exec(`
     PRIMARY KEY (connector_id, external_user)
   );
 
+  CREATE TABLE IF NOT EXISTS im_pending_message (
+    id TEXT PRIMARY KEY,
+    conversation_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    task_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS im_access_policy (
+    connector_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    allowed_users_json TEXT NOT NULL DEFAULT '[]',
+    allowed_groups_json TEXT NOT NULL DEFAULT '[]',
+    group_require_mention INTEGER NOT NULL DEFAULT 1,
+    updated_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS im_access_audit (
+    id TEXT PRIMARY KEY,
+    connector_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS im_approval (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    call_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    sender_id TEXT NOT NULL,
+    reply_to TEXT NOT NULL,
+    receive_id_type TEXT,
+    payload_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    expires_at INTEGER
+  );
+
+  CREATE TABLE IF NOT EXISTS im_outbox (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    connector_id TEXT NOT NULL,
+    recipient TEXT NOT NULL,
+    receive_id_type TEXT,
+    content TEXT NOT NULL,
+    chunk_index INTEGER NOT NULL DEFAULT 1,
+    chunk_total INTEGER NOT NULL DEFAULT 1,
+    status TEXT NOT NULL DEFAULT 'pending',
+    attempts INTEGER NOT NULL DEFAULT 0,
+    next_retry_at INTEGER,
+    last_error TEXT,
+    external_message_id TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
   -- IM 出站审计：谁、通过哪个连接器、发给谁、结果如何（入站侧已有 im_inbound_event）
   CREATE TABLE IF NOT EXISTS im_outbound_audit (
     id TEXT PRIMARY KEY,
@@ -1302,10 +1387,22 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 `);
+try { db.exec('ALTER TABLE im_approval ADD COLUMN sender_id TEXT'); } catch {}
+try { db.exec('ALTER TABLE im_approval ADD COLUMN reply_to TEXT'); } catch {}
+try { db.exec('ALTER TABLE im_approval ADD COLUMN receive_id_type TEXT'); } catch {}
+try { db.exec('ALTER TABLE im_connector ADD COLUMN config_enc TEXT'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_connector_user ON im_connector(user_id, provider)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_bot_profile_user ON im_bot_profile(user_id, connector_id)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_inbound_provider ON im_inbound_event(provider, created_at)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_conv_map_conv ON im_conversation_map(conversation_id)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_pending_conversation ON im_pending_message(conversation_id, status, created_at)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_access_audit_connector ON im_access_audit(connector_id, created_at DESC)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_approval_pending ON im_approval(connector_id, status, created_at DESC)'); } catch {}
+try { db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_im_approval_call ON im_approval(task_id, call_id)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_outbox_due ON im_outbox(status, next_retry_at, created_at)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_im_outbound_audit_user ON im_outbound_audit(user_id, created_at)'); } catch {}
+// 进程重启后，未完成的排队消息回到 pending；对应运行任务会由孤儿任务回收标记为可续/中断。
+try { db.exec("UPDATE im_pending_message SET status = 'pending', task_id = NULL WHERE status = 'running'"); } catch {}
 
 // ===== 知识库 =====
 db.exec(`
@@ -5530,9 +5627,90 @@ try {
   if (!cols.some((c) => c.name === 'use_count')) {
     db.exec(`ALTER TABLE memory ADD COLUMN use_count INTEGER NOT NULL DEFAULT 0`);
   }
+  // 治理字段：kind 是语义类别，status 控制是否可被召回；confidence/source_json 用于审核与追溯。
+  if (!cols.some((c) => c.name === 'kind')) {
+    db.exec(`ALTER TABLE memory ADD COLUMN kind TEXT NOT NULL DEFAULT 'fact'`);
+  }
+  if (!cols.some((c) => c.name === 'status')) {
+    db.exec(`ALTER TABLE memory ADD COLUMN status TEXT NOT NULL DEFAULT 'active'`);
+  }
+  if (!cols.some((c) => c.name === 'confidence')) {
+    db.exec(`ALTER TABLE memory ADD COLUMN confidence REAL NOT NULL DEFAULT 1`);
+  }
+  if (!cols.some((c) => c.name === 'source_json')) {
+    db.exec(`ALTER TABLE memory ADD COLUMN source_json TEXT`);
+  }
+  if (!cols.some((c) => c.name === 'superseded_at')) {
+    db.exec(`ALTER TABLE memory ADD COLUMN superseded_at INTEGER`);
+  }
 } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_user_agent ON memory(user_id, agent_id, last_used_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_type ON memory(user_id, type, last_used_at DESC)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_status ON memory(user_id, status, last_used_at DESC)'); } catch {}
+
+// ===== 记忆治理：候选 → 人工/策略决策 → 正式记忆 =====
+// 候选、决策、墓碑三张表与 memory 分权：只有候选能等待批准，只有决策能改变正式记忆，
+// 删除前必须先落墓碑。自动模式也只改变“谁批准”，不绕过这三步。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS memory_candidate (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    agent_id TEXT,
+    conversation_id TEXT,
+    action TEXT NOT NULL DEFAULT 'add',
+    memory_type TEXT NOT NULL DEFAULT 'agent',
+    kind TEXT NOT NULL DEFAULT 'fact',
+    scope_type TEXT NOT NULL DEFAULT 'user',
+    scope_id TEXT,
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    target_ids_json TEXT NOT NULL DEFAULT '[]',
+    source_json TEXT NOT NULL DEFAULT '{}',
+    reasons_json TEXT NOT NULL DEFAULT '[]',
+    confidence REAL NOT NULL DEFAULT 0,
+    risk TEXT NOT NULL DEFAULT 'medium',
+    status TEXT NOT NULL DEFAULT 'pending',
+    idempotency_key TEXT,
+    created_at INTEGER NOT NULL,
+    reviewed_at INTEGER,
+    reviewed_by TEXT,
+    decision_note TEXT
+  );
+
+  CREATE TABLE IF NOT EXISTS memory_decision (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    candidate_id TEXT,
+    action TEXT NOT NULL,
+    actor_type TEXT NOT NULL,
+    actor_id TEXT,
+    before_json TEXT NOT NULL DEFAULT '{}',
+    after_json TEXT NOT NULL DEFAULT '{}',
+    undoable INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS memory_tombstone (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    memory_id TEXT NOT NULL,
+    decision_id TEXT,
+    snapshot_json TEXT NOT NULL,
+    deleted_at INTEGER NOT NULL,
+    restore_until INTEGER NOT NULL,
+    restored_at INTEGER
+  );
+`);
+try {
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_candidate_idempotency
+     ON memory_candidate(user_id, idempotency_key)
+     WHERE idempotency_key IS NOT NULL`,
+  );
+} catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_candidate_pending ON memory_candidate(user_id, status, created_at DESC)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_decision_user ON memory_decision(user_id, created_at DESC)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_tombstone_user ON memory_tombstone(user_id, restore_until DESC)'); } catch {}
 
 // ===== 记忆整理（Dreaming）日志：每次整理的统计与审计 =====
 db.exec(`

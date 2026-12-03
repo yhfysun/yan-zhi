@@ -8,6 +8,19 @@ import {
   writeMemoryItems, bumpMemoryCache, type MemoryWriteItem,
 } from '../services/memory-service.js';
 import { runDreamingForUser, getDreamingConfig, setDreamingConfig } from '../services/memory-dreaming.js';
+import {
+  decideMemoryCandidate,
+  deleteMemoryWithRecovery,
+  getMemoryGovernanceConfig,
+  getMemoryGovernanceStats,
+  listMemoryCandidates,
+  listMemoryDecisions,
+  listMemoryTombstones,
+  recordManualMemoryDecision,
+  restoreMemoryTombstone,
+  setMemoryGovernanceConfig,
+  undoMemoryDecision,
+} from '../services/memory-candidates.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -79,7 +92,8 @@ router.get('/recent', (_req, res) => {
       : '';
     if (conversationId) args.push(`%"conversationId":"${conversationId}"%`);
     const rows = db.prepare(
-      `SELECT * FROM memory WHERE user_id = ? AND type IN (${placeholders})${whereAgent}${whereSession}
+      `SELECT * FROM memory WHERE user_id = ? AND COALESCE(status, 'active') = 'active'
+       AND type IN (${placeholders})${whereAgent}${whereSession}
        ORDER BY last_used_at DESC LIMIT ?`,
     ).all(...args, limit);
     res.json({ data: rows });
@@ -99,11 +113,26 @@ router.post('/create', async (_req, res) => {
     const agentId = _req.body?.agentId ? String(_req.body.agentId) : null;
     const tags = Array.isArray(_req.body?.tags) ? _req.body.tags : [];
     const metadata = _req.body?.metadata || {};
-    const r = await writeMemoryItems(userId, agentId, [{ type: type as MemoryWriteItem['type'], content, tags, metadata }]);
+    const kind = String(_req.body?.kind || 'fact');
+    const confidence = Math.max(0, Math.min(1, Number(_req.body?.confidence ?? 1)));
+    const sourceJson = _req.body?.source && typeof _req.body.source === 'object' ? _req.body.source : {};
+    const r = await writeMemoryItems(userId, agentId, [{
+      type: type as MemoryWriteItem['type'],
+      content,
+      tags,
+      metadata,
+      kind,
+      confidence,
+      sourceJson,
+    }]);
+    recordManualMemoryDecision(userId, 'manual:create', userId, r.ids);
     // 去重更新时没有新行；返回最新一条该内容的记忆
-    const row = db.prepare(
-      `SELECT * FROM memory WHERE user_id = ? AND content = ? ORDER BY last_used_at DESC LIMIT 1`,
-    ).get(userId, content);
+    const row = r.ids.length
+      ? db.prepare('SELECT * FROM memory WHERE id = ? AND user_id = ?').get(r.ids[r.ids.length - 1], userId)
+      : db.prepare(
+        `SELECT * FROM memory WHERE user_id = ? AND content = ?
+         ORDER BY last_used_at DESC LIMIT 1`,
+      ).get(userId, content);
     res.json({ data: row, ...r });
   } catch (e: unknown) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
@@ -126,6 +155,159 @@ router.post('/upsert-daily', async (_req, res) => {
       `SELECT * FROM memory WHERE user_id = ? AND type = 'daily' AND metadata_json LIKE ? ORDER BY last_used_at DESC LIMIT 1`,
     ).get(userId, `%"date":"${date}"%`);
     res.json({ data: row, merged: r.merged > 0 });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// ===== 记忆治理：候选、决策、恢复与自动化配置 =====
+
+router.get('/governance/stats', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    res.json({ data: getMemoryGovernanceStats(userId) });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/candidates', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const limit = Math.min(Number(_req.query.limit) || 50, 100);
+    const page = Math.max(Number(_req.query.page) || 1, 1);
+    const result = listMemoryCandidates(userId, {
+      status: String(_req.query.status || 'pending'),
+      risk: String(_req.query.risk || ''),
+      keyword: String(_req.query.keyword || ''),
+      limit,
+      offset: (page - 1) * limit,
+    });
+    res.json({ data: result.rows, total: result.total, page, pageSize: limit });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post('/candidates/:id/decision', async (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const decision = String(_req.body?.decision || '');
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ error: 'decision 必须为 approve 或 reject' });
+      return;
+    }
+    const result = await decideMemoryCandidate(
+      userId,
+      String(_req.params.id || ''),
+      decision,
+      userId,
+      'human',
+      String(_req.body?.note || ''),
+      typeof _req.body?.content === 'string' ? _req.body.content : undefined,
+    );
+    bumpMemoryCache(userId);
+    res.json({ data: result });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post('/candidates/bulk-decision', async (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const decision = String(_req.body?.decision || '');
+    const ids = Array.isArray(_req.body?.ids) ? _req.body.ids.map(String).filter(Boolean) : [];
+    if (decision !== 'approve' && decision !== 'reject') {
+      res.status(400).json({ error: 'decision 必须为 approve 或 reject' });
+      return;
+    }
+    if (!ids.length) {
+      res.status(400).json({ error: 'ids 不能为空' });
+      return;
+    }
+    const results: any[] = [];
+    const errors: Array<{ id: string; error: string }> = [];
+    for (const id of ids.slice(0, 50)) {
+      try {
+        results.push(await decideMemoryCandidate(userId, id, decision, userId, 'human', String(_req.body?.note || '')));
+      } catch (e: unknown) {
+        errors.push({ id, error: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    bumpMemoryCache(userId);
+    res.json({ data: { processed: results.length, errors } });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/decisions', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const page = Math.max(Number(_req.query.page) || 1, 1);
+    const pageSize = Math.min(Math.max(Number(_req.query.pageSize) || 20, 1), 100);
+    const result = listMemoryDecisions(userId, pageSize, (page - 1) * pageSize);
+    res.json({ data: result.rows, total: result.total, page, pageSize });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post('/decisions/:id/undo', async (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const result = await undoMemoryDecision(userId, String(_req.params.id || ''), userId);
+    bumpMemoryCache(userId);
+    res.json({ data: result });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/tombstones', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    res.json({ data: listMemoryTombstones(userId, Number(_req.query.limit) || 50) });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post('/tombstones/:id/restore', async (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const result = await restoreMemoryTombstone(userId, String(_req.params.id || ''), userId);
+    bumpMemoryCache(userId);
+    res.json({ data: result });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/governance-config', (_req, res) => {
+  res.json({ data: getMemoryGovernanceConfig() });
+});
+
+router.patch('/governance-config', (_req, res) => {
+  try {
+    const cfg = setMemoryGovernanceConfig({
+      mode: ['strict', 'balanced', 'effortless'].includes(String(_req.body?.mode))
+        ? _req.body.mode
+        : undefined,
+      notifyThreshold: _req.body?.notifyThreshold,
+      candidateExpireDays: _req.body?.candidateExpireDays,
+      restoreDays: _req.body?.restoreDays,
+    });
+    res.json({ data: cfg });
   } catch (e: unknown) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
   }
@@ -155,7 +337,7 @@ router.get('/list', (_req, res) => {
     const offset = (page - 1) * pageSize;
 
     // 组装 WHERE 条件（user_id 必带，防越权）
-    let whereClause = 'user_id = ?';
+    let whereClause = `user_id = ? AND COALESCE(status, 'active') = 'active'`;
     const args: unknown[] = [userId];
     if (dimension === 'daily') {
       whereClause += ` AND type = 'daily'`;
@@ -194,7 +376,9 @@ router.patch('/:id', (_req, res) => {
     if (!userId) { res.status(401).json({ error: '未登录' }); return; }
     const id = String(_req.params.id || '');
     // WHERE 带 user_id 防越权改别人记忆
-    const existing = db.prepare('SELECT * FROM memory WHERE id = ? AND user_id = ?').get(id, userId);
+    const existing = db.prepare(
+      `SELECT * FROM memory WHERE id = ? AND user_id = ? AND COALESCE(status, 'active') = 'active'`,
+    ).get(id, userId) as any;
     if (!existing) { res.status(404).json({ error: '记忆不存在或不属于当前用户' }); return; }
 
     const sets: string[] = [];
@@ -221,6 +405,9 @@ router.patch('/:id', (_req, res) => {
     args.push(Date.now());
     args.push(id, userId);
     db.prepare(`UPDATE memory SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`).run(...args);
+    recordManualMemoryDecision(userId, 'manual:update', userId, [id], {
+      memories: [{ id, content: existing.content, status: existing.status || 'active', metadata_json: existing.metadata_json }],
+    });
     res.json({ data: db.prepare('SELECT * FROM memory WHERE id = ?').get(id) });
   } catch (e: unknown) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
@@ -233,11 +420,13 @@ router.delete('/:id', (_req, res) => {
     const userId = _req.user?.userId;
     if (!userId) { res.status(401).json({ error: '未登录' }); return; }
     const id = String(_req.params.id || '');
-    const existing = db.prepare('SELECT id FROM memory WHERE id = ? AND user_id = ?').get(id, userId);
+    const existing = db.prepare(
+      `SELECT id FROM memory WHERE id = ? AND user_id = ? AND COALESCE(status, 'active') = 'active'`,
+    ).get(id, userId);
     if (!existing) { res.status(404).json({ error: '记忆不存在或不属于当前用户' }); return; }
-    db.prepare('DELETE FROM memory WHERE id = ? AND user_id = ?').run(id, userId);
+    const result = deleteMemoryWithRecovery(userId, id, userId);
     bumpMemoryCache(userId);
-    res.json({ data: { id, deleted: true } });
+    res.json({ data: { id, deleted: true, decisionId: result.decisionId, restoreDays: getMemoryGovernanceConfig().restoreDays } });
   } catch (e: unknown) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
   }

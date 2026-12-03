@@ -98,8 +98,7 @@ async function mountEditor(props: Record<string, unknown> = {}) {
   await nextTick();
   await new Promise((r) => setTimeout(r, 0));
   await nextTick();
-  // Teleport to="body"：编辑器浮层挂在 body 下，返回 body 作为查询根
-  return document.body;
+  return host;
 }
 
 async function clickFile(el: HTMLElement, name: string): Promise<void> {
@@ -222,15 +221,64 @@ describe('GameProjectEditor 挂载', () => {
     expect(onClose).toHaveBeenCalled();
   });
 
-  it('浮层 Teleport 到 body 且隔离底层页面', async () => {
+  it('编辑器嵌在工作台内容区，不再使用 fixed 全屏浮层', async () => {
     const el = await mountEditor();
-    // 浮层直接挂在 body 下（脱离 .game-studio-page 的层叠上下文）
-    expect(document.querySelector('body > .gs-editor-overlay')).toBeTruthy();
-    // 沉浸隔离：body 带开关 class
-    expect(document.body.classList.contains('yz-game-editor-open')).toBe(true);
-    app?.unmount();
+    expect(el.querySelector('.gs-editor-workspace')).toBeTruthy();
+    expect(document.querySelector('body > .gs-editor-workspace')).toBeNull();
     expect(document.body.classList.contains('yz-game-editor-open')).toBe(false);
-    app = null;
+
+    const src = readFileSync(resolve(__dirname, 'GameProjectEditor.vue'), 'utf8');
+    expect(src).not.toContain('<Teleport');
+    expect(src).not.toContain('position: fixed');
+    expect(src).toContain('discardAndClose');
+    expect(src).toContain('saveAndClose');
+  });
+
+  it('窄屏一次只显示一个工作面，素材页选文件后回到代码编辑', async () => {
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: vi.fn().mockReturnValue({
+        matches: true,
+        media: '(max-width: 720px)',
+        onchange: null,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+        addListener: vi.fn(),
+        removeListener: vi.fn(),
+        dispatchEvent: vi.fn(),
+      }),
+    });
+    try {
+      const el = await mountEditor();
+      const body = el.querySelector('.gs-editor-body') as HTMLElement;
+      const tree = el.querySelector('.gs-file-tree') as HTMLElement;
+      const editor = el.querySelector('.gs-editor-main') as HTMLElement;
+      const preview = el.querySelector('.gs-preview-pane') as HTMLElement;
+
+      expect(body.style.gridTemplateColumns).toBe('minmax(0, 1fr)');
+      expect(tree.style.display).toBe('none');
+      expect(editor.style.display).toBe('');
+      expect(preview.style.display).toBe('none');
+
+      const materials = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.includes('素材')) as HTMLButtonElement;
+      materials.click();
+      await nextTick();
+      expect(tree.style.display).toBe('');
+      expect(editor.style.display).toBe('none');
+
+      await clickFile(el, 'main.js');
+      expect(tree.style.display).toBe('none');
+      expect(editor.style.display).toBe('');
+      expect(preview.style.display).toBe('none');
+    } finally {
+      Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        writable: true,
+        value: originalMatchMedia,
+      });
+    }
   });
 
   it('预览 iframe 使用独立 origin + 沙箱加载 ES 模块', () => {
@@ -240,6 +288,29 @@ describe('GameProjectEditor 挂载', () => {
     expect(src).toContain('sandbox="allow-scripts allow-same-origin allow-pointer-lock"');
     expect(src).not.toContain('allow-popups');
     expect(src).not.toContain('allow-forms');
+  });
+
+  it('直播互动开启后显示左右选边、礼物和关键词演练入口', async () => {
+    mockedApi.post.mockResolvedValue({
+      data: { url: 'http://127.0.0.1:59567/p/gp_test/?rev=3' },
+    });
+    const el = await mountEditor({ project: { ...PROJECT, title: '赤壁 · 借东风' } });
+    const previewBtn = Array.from(el.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('启动预览')) as HTMLButtonElement;
+    previewBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+
+    const liveToggle = el.querySelector('.gs-live-toggle') as HTMLButtonElement;
+    expect(liveToggle.disabled).toBe(false);
+    liveToggle.click();
+    await nextTick();
+
+    expect(el.querySelector('.gs-live-drill')).toBeTruthy();
+    expect(el.textContent).toContain('左方评论 + 礼物');
+    expect(el.textContent).toContain('右方评论 + 礼物');
+    expect(el.textContent).toContain('触发「东风」');
+    expect(el.textContent).toContain('等待游戏弹幕桥连接');
   });
 });
 

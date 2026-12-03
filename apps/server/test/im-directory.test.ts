@@ -283,12 +283,17 @@ describe('服务层：配置脱敏、凭据保留、OAuth 流程', () => {
     expect(feishu.feishuUserAuth).toEqual({ linked: true, name: '张三' });
   });
 
-  it('★★ 编辑连接器时不会把已授权的 token 冲掉', () => {
+  it('★★ 编辑连接器时不会把已授权的加密 token 冲掉', () => {
     updateImConnector(userId, connectorId, { config: { ...CFG, note: '改个名字' } });
-    const row = db.prepare('SELECT config_json FROM im_connector WHERE id = ?').get(connectorId) as any;
+    const row = db.prepare('SELECT config_json, config_enc FROM im_connector WHERE id = ?').get(connectorId) as any;
     const config = JSON.parse(row.config_json);
     expect(config.note).toBe('改个名字');
-    expect(typeof config.feishuUserTokenEnc).toBe('string');
+    expect(config.feishuUserTokenEnc).toBeUndefined();
+    expect(typeof row.config_enc).toBe('string');
+    expect(getFeishuOAuthStatus(userId, connectorId)).toMatchObject({
+      linked: true,
+      name: '张三',
+    });
   });
 
   it('★★ 客户端伪造 feishuUserTokenEnc 会被忽略（服务端专属字段）', () => {

@@ -1,6 +1,6 @@
 <template>
-  <div class="game-studio-page" :class="`is-lead-${lead}`">
-    <div v-if="lead === 'ai'" class="gs-ai-shell">
+  <div class="game-studio-page" :class="[`is-lead-${lead}`, { 'is-editing': !!editingProject }]">
+    <div v-if="!editingProject && lead === 'ai'" class="gs-ai-shell">
       <header class="gs-ai-top">
         <div>
           <span class="gs-eyebrow"><el-icon :size="14"><VideoPlay /></el-icon>游戏制作人</span>
@@ -67,7 +67,7 @@
       </div>
     </div>
 
-    <div v-else class="gs-human-shell">
+    <div v-else-if="!editingProject" class="gs-human-shell">
       <header class="gs-studio-head">
         <div class="gs-studio-title">
           <span class="gs-eyebrow"><el-icon :size="14"><VideoPlay /></el-icon>GAME WORKBENCH</span>
@@ -189,8 +189,8 @@
             <div class="gs-section-head">
               <div>
                 <span class="gs-section-index">02</span>
-                <h3>从模板开始</h3>
-                <p>先得到一局可玩内容，再改玩法、主题和镜头。Remix 会创建独立工程。</p>
+                <h3>直播玩法与游戏模板</h3>
+                <p>先看真实画面和观众输入，再决定直接开播或 Remix 成自己的版本。</p>
               </div>
               <span v-if="templates.length" class="gs-count">{{ templates.length }} 个模板</span>
             </div>
@@ -199,18 +199,94 @@
               <strong>模板库为空</strong>
               <span>安装模板包后，可玩起点会出现在这里。</span>
             </div>
-            <div v-else class="gs-template-grid">
+            <div v-else class="gs-template-toolbar">
+              <div class="gs-template-tabs" role="tablist" aria-label="模板类型">
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="effectiveTemplateView === 'live'"
+                  :class="{ active: effectiveTemplateView === 'live' }"
+                  @click="templateView = 'live'"
+                >
+                  <Radio :size="13" />直播玩法
+                  <span>{{ liveTemplates.length }}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  :aria-selected="effectiveTemplateView === 'all'"
+                  :class="{ active: effectiveTemplateView === 'all' }"
+                  @click="templateView = 'all'"
+                >
+                  全部模板
+                  <span>{{ templates.length }}</span>
+                </button>
+              </div>
+              <span>模板运行在独立 origin，可试玩、开播与导出</span>
+            </div>
+
+            <article
+              v-if="effectiveTemplateView === 'live' && featuredLiveTemplate"
+              class="gs-live-template"
+            >
+              <button
+                type="button"
+                class="gs-live-template-cover"
+                :aria-label="`试玩 ${featuredLiveTemplate.title}`"
+                @click="openTemplatePreview(featuredLiveTemplate)"
+              >
+                <img
+                  v-if="templateCover(featuredLiveTemplate)"
+                  :src="templateCover(featuredLiveTemplate)"
+                  :alt="`${featuredLiveTemplate.title} 游戏画面`"
+                />
+                <span class="gs-live-template-shade" />
+                <span class="gs-live-template-play"><Play :size="18" />真实试玩</span>
+              </button>
+              <div class="gs-live-template-copy">
+                <div class="gs-live-template-flags">
+                  <span>LIVE READY</span>
+                  <span v-for="badge in templateBadges(featuredLiveTemplate)" :key="badge">{{ badge }}</span>
+                </div>
+                <h4>{{ featuredLiveTemplate.title }}</h4>
+                <p>{{ featuredLiveTemplate.description }}</p>
+                <div class="gs-live-template-input">
+                  <MessageCircle :size="15" />
+                  <span>{{ templateAudienceHint(featuredLiveTemplate) }}</span>
+                </div>
+                <div class="gs-live-template-actions">
+                  <el-button @click="openTemplatePreview(featuredLiveTemplate)">
+                    <VideoPlay :size="14" />试玩
+                  </el-button>
+                  <el-button type="primary" @click="openTemplateLive(featuredLiveTemplate)">
+                    <Radio :size="14" />直接开播
+                  </el-button>
+                  <el-button text @click="remixTemplate(featuredLiveTemplate)">
+                    <Hammer :size="14" />Remix
+                  </el-button>
+                </div>
+              </div>
+            </article>
+
+            <div v-if="visibleTemplates.length" class="gs-template-grid is-curated">
               <article
                 v-for="tpl in visibleTemplates"
                 :key="tpl.id"
                 class="gs-template-card"
                 :class="`is-${stageVariant(tpl)}`"
               >
-                <div class="gs-template-visual" aria-hidden="true">
-                  <span>{{ templateCategory(tpl) }}</span>
-                  <strong>{{ tpl.runtime === 'three3d' ? '3D' : '2D' }}</strong>
-                  <i />
-                </div>
+                <button
+                  type="button"
+                  class="gs-template-cover"
+                  :aria-label="`试玩 ${tpl.title}`"
+                  @click="openTemplatePreview(tpl)"
+                >
+                  <img v-if="templateCover(tpl)" :src="templateCover(tpl)" :alt="`${tpl.title} 游戏画面`" />
+                  <span v-else class="gs-template-cover-fallback">{{ templateCategory(tpl) }}</span>
+                  <span class="gs-template-cover-shade" />
+                  <span class="gs-template-cover-action"><Play :size="14" />试玩</span>
+                  <span class="gs-template-cover-format">{{ isThreeDTemplate(tpl) ? '3D' : tpl.orientation === 'portrait' ? '9:16' : '16:9' }}</span>
+                </button>
                 <div class="gs-template-body">
                   <div class="gs-template-head">
                     <strong>{{ tpl.title }}</strong>
@@ -219,15 +295,27 @@
                     </span>
                   </div>
                   <p class="gs-template-desc">{{ tpl.description || '可玩模板，Remix 后可继续修改。' }}</p>
+                  <div class="gs-template-tags">
+                    <span v-for="badge in templateBadges(tpl)" :key="badge">{{ badge }}</span>
+                  </div>
                   <div class="gs-template-foot">
                     <span class="gs-template-meta">{{ tpl.provenance?.license || '授权待补充' }}</span>
-                    <el-button size="small" type="primary" :loading="remixingId === tpl.id" @click="remixTemplate(tpl)">Remix 创建</el-button>
+                    <div class="gs-template-actions">
+                      <el-button size="small" @click="openTemplatePreview(tpl)">试玩</el-button>
+                      <el-button
+                        v-if="isLiveDanmakuTemplate(tpl)"
+                        size="small"
+                        type="primary"
+                        @click="openTemplateLive(tpl)"
+                      >开播</el-button>
+                      <el-button size="small" :loading="remixingId === tpl.id" @click="remixTemplate(tpl)">Remix 创建</el-button>
+                    </div>
                   </div>
                 </div>
               </article>
             </div>
-            <button v-if="templates.length > 6" type="button" class="gs-show-all" @click="showAllTemplates = !showAllTemplates">
-              {{ showAllTemplates ? '收起模板' : `查看全部 ${templates.length} 个模板` }}
+            <button v-if="templatePool.length > visibleTemplates.length" type="button" class="gs-show-all" @click="showAllTemplates = !showAllTemplates">
+              {{ showAllTemplates ? '收起模板' : `查看全部 ${templatePool.length} 个模板` }}
             </button>
           </section>
 
@@ -337,6 +425,13 @@
       :on-close="closeEditor"
       :on-project-updated="onEditorRevision"
     />
+    <GameTemplatePreviewDialog
+      v-if="previewingTemplate"
+      :template="previewingTemplate"
+      @close="previewingTemplate = null"
+      @remix="remixFromPreview"
+      @open-live="openTemplateLive"
+    />
   </div>
 </template>
 
@@ -356,10 +451,19 @@ import {
   VideoPlay,
   WarningFilled,
 } from '@element-plus/icons-vue';
-import { Gamepad2 } from 'lucide-vue-next';
+import { Gamepad2, Hammer, MessageCircle, Play, Radio } from 'lucide-vue-next';
 import { api } from '../api/client';
 import GameProjectEditor from './GameProjectEditor.vue';
 import GameStagePreview from '../components/game/GameStagePreview.vue';
+import GameTemplatePreviewDialog from '../components/game/GameTemplatePreviewDialog.vue';
+import {
+  isLiveDanmakuTemplate,
+  isThreeDTemplate,
+  liveTemplateRank,
+  templateAudienceHint,
+  templateBadges,
+  templateCover,
+} from '../components/game/game-template-meta';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import { activeMode, leadOf } from '../stores/mode';
@@ -445,6 +549,12 @@ const previewingId = ref('');
 const editingProject = ref<GameProjectSummary | null>(null);
 const showAllProjects = ref(false);
 const showAllTemplates = ref(false);
+const templateView = ref<'live' | 'all'>('live');
+const previewingTemplate = ref<GameTemplateSummary | null>(null);
+
+watch(templateView, () => {
+  showAllTemplates.value = false;
+});
 
 const canCreate = computed(() => newTitle.value.trim().length > 0 && !creating.value);
 const sortedProjects = computed(() => [...projects.value].sort((a, b) => b.updatedAt - a.updatedAt));
@@ -460,8 +570,22 @@ const uniqueProjects = computed(() => {
 const projectCopies = computed(() => Math.max(0, projects.value.length - uniqueProjects.value.length));
 const featuredProject = computed(() => uniqueProjects.value[0] || null);
 const recentProjects = computed(() => uniqueProjects.value.slice(0, 6));
+const liveTemplates = computed(() => templates.value
+  .filter(isLiveDanmakuTemplate)
+  .sort((a, b) => liveTemplateRank(a) - liveTemplateRank(b)));
+const effectiveTemplateView = computed<'live' | 'all'>(() => (
+  templateView.value === 'live' && liveTemplates.value.length ? 'live' : 'all'
+));
+const featuredLiveTemplate = computed(() => (
+  effectiveTemplateView.value === 'live' ? liveTemplates.value[0] || null : null
+));
+const templatePool = computed(() => (
+  effectiveTemplateView.value === 'live'
+    ? liveTemplates.value.slice(featuredLiveTemplate.value ? 1 : 0)
+    : templates.value
+));
 const visibleTemplates = computed(() => (
-  showAllTemplates.value ? templates.value : templates.value.slice(0, 6)
+  showAllTemplates.value ? templatePool.value : templatePool.value.slice(0, effectiveTemplateView.value === 'live' ? 6 : 8)
 ));
 const playableProjects = computed(() => uniqueProjects.value.filter((project) => (
   project.status === 'verified' || project.status === 'published'
@@ -496,6 +620,23 @@ function orientationLabel(orientation: GameProjectSummary['orientation']): strin
 
 function openEditor(project: GameProjectSummary): void {
   editingProject.value = project;
+}
+
+function openTemplatePreview(tpl: GameTemplateSummary): void {
+  previewingTemplate.value = tpl;
+}
+
+function openTemplateLive(tpl: GameTemplateSummary): void {
+  previewingTemplate.value = null;
+  try {
+    sessionStorage.setItem('yz:liveStudioTemplate', tpl.id);
+  } catch { /* 存储不可用时仍进入直播页，用户可手动选择 */ }
+  void router.push('/live');
+}
+
+function remixFromPreview(tpl: GameTemplateSummary): void {
+  previewingTemplate.value = null;
+  void remixTemplate(tpl);
 }
 
 function closeEditor(): void {
@@ -720,6 +861,11 @@ onMounted(() => void refresh());
     radial-gradient(circle at 100% 32%, color-mix(in srgb, var(--el-color-warning) 8%, transparent), transparent 24%),
     color-mix(in srgb, var(--gs-bg) 92%, transparent);
   font-family: 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+.game-studio-page.is-editing {
+  display: flex;
+  padding: 12px 14px 14px;
+  overflow: hidden;
 }
 .game-studio-page :deep(.el-button) {
   border-radius: 5px;
@@ -1080,12 +1226,263 @@ onMounted(() => void refresh());
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
+.gs-template-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 10px;
+  padding: 8px;
+  border: 1px solid var(--gs-line);
+  border-radius: 7px;
+  background: var(--gs-panel);
+}
+.gs-template-toolbar > span {
+  padding-right: 4px;
+  color: var(--gs-text-3);
+  font-size: 9px;
+}
+.gs-template-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.035);
+}
+.gs-template-tabs button {
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  color: var(--gs-text-3);
+  background: transparent;
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.gs-template-tabs button span {
+  color: inherit;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 8px;
+}
+.gs-template-tabs button.active {
+  color: var(--gs-text);
+  border-color: rgba(108, 224, 202, 0.22);
+  background: rgba(108, 224, 202, 0.09);
+}
+.gs-live-template {
+  height: 360px;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(300px, 0.9fr);
+  margin-bottom: 10px;
+  overflow: hidden;
+  border: 1px solid rgba(111, 222, 202, 0.25);
+  border-radius: 8px;
+  background: #0a1013;
+}
+.gs-live-template-cover {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  color: inherit;
+  background: #081014;
+  cursor: pointer;
+}
+.gs-live-template-cover img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center 38%;
+  transition: transform 0.35s ease;
+}
+.gs-live-template-cover:hover img { transform: scale(1.025); }
+.gs-live-template-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, transparent 45%, rgba(8, 15, 18, 0.72) 100%),
+    linear-gradient(0deg, rgba(5, 8, 10, 0.6), transparent 40%);
+}
+.gs-live-template-play,
+.gs-template-cover-action {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  color: #f4fbf9;
+  background: rgba(5, 12, 14, 0.72);
+  backdrop-filter: blur(8px);
+  font-size: 10px;
+}
+.gs-live-template-play {
+  left: 16px;
+  bottom: 16px;
+  padding: 8px 11px;
+}
+.gs-live-template-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 24px 24px 22px;
+  background:
+    radial-gradient(circle at 100% 0%, rgba(108, 224, 202, 0.11), transparent 38%),
+    #0c1316;
+}
+.gs-live-template-flags,
+.gs-template-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.gs-live-template-flags span,
+.gs-template-tags span {
+  padding: 2px 6px;
+  border: 1px solid rgba(108, 224, 202, 0.18);
+  border-radius: 999px;
+  color: #a9e9df;
+  background: rgba(52, 139, 125, 0.08);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 8px;
+}
+.gs-live-template-flags span:first-child {
+  color: #ffce8f;
+  border-color: rgba(255, 188, 105, 0.22);
+  background: rgba(145, 87, 30, 0.12);
+}
+.gs-live-template-copy h4 {
+  margin: 12px 0 8px;
+  color: #f3faf8;
+  font-size: 24px;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+.gs-live-template-copy p {
+  margin: 0;
+  color: rgba(210, 227, 223, 0.74);
+  font-size: 11px;
+  line-height: 1.72;
+}
+.gs-live-template-input {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 13px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(173, 219, 210, 0.14);
+  color: rgba(221, 237, 233, 0.78);
+  font-size: 10px;
+  line-height: 1.6;
+}
+.gs-live-template-input svg {
+  flex: none;
+  margin-top: 1px;
+  color: var(--gs-accent);
+}
+.gs-live-template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 17px;
+}
+.gs-live-template-actions :deep(.el-button) {
+  color: rgba(239, 249, 246, 0.88);
+  border-color: rgba(210, 233, 228, 0.18);
+  background: rgba(255, 255, 255, 0.05);
+}
+.gs-live-template-actions :deep(.el-button--primary) {
+  color: #fff;
+  border-color: #6f66e8;
+  background: #6f66e8;
+}
+.gs-live-template-actions :deep(.el-button.is-text) {
+  background: transparent;
+}
+.gs-template-grid.is-curated {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 .gs-template-card {
   min-width: 0;
   overflow: hidden;
   border: 1px solid var(--gs-line);
   border-radius: 7px;
   background: var(--gs-panel);
+}
+.gs-template-cover {
+  position: relative;
+  width: 100%;
+  height: 166px;
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  color: inherit;
+  background: #101a1e;
+  cursor: pointer;
+}
+.gs-template-cover img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  object-position: center 38%;
+  transition: transform 0.3s ease;
+}
+.gs-template-cover:hover img { transform: scale(1.025); }
+.gs-template-cover-shade {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(0deg, rgba(4, 8, 10, 0.7), transparent 48%),
+    linear-gradient(90deg, rgba(5, 10, 12, 0.26), transparent 55%);
+}
+.gs-template-cover-fallback {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(230, 245, 241, 0.42);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+.gs-template-cover-action {
+  left: 10px;
+  bottom: 10px;
+  padding: 5px 8px;
+  opacity: 0;
+  transform: translateY(3px);
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+.gs-template-cover:hover .gs-template-cover-action,
+.gs-template-cover:focus-visible .gs-template-cover-action {
+  opacity: 1;
+  transform: translateY(0);
+}
+.gs-template-cover-format {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  color: rgba(241, 249, 247, 0.84);
+  background: rgba(4, 10, 12, 0.72);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 8px;
 }
 .gs-template-visual {
   position: relative;
@@ -1197,6 +1594,14 @@ onMounted(() => void refresh());
   gap: 8px;
   margin-top: auto;
 }
+.gs-template-tags { margin-top: -1px; }
+.gs-template-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+.gs-template-actions .el-button { margin-left: 0; }
 .gs-template-meta {
   overflow: hidden;
   color: #697977;
@@ -1522,9 +1927,9 @@ onMounted(() => void refresh());
 @keyframes gs-spin { to { transform: rotate(360deg); } }
 @media (max-width: 1240px) {
   .gs-cockpit-grid { grid-template-columns: minmax(0, 1fr) 288px; }
-  .gs-project-grid,
-  .gs-template-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gs-project-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gs-studio-summary { min-width: 280px; }
+  .gs-live-template { grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr); }
 }
 @media (max-width: 1020px) {
   .game-studio-page { padding: 20px; }
@@ -1538,9 +1943,11 @@ onMounted(() => void refresh());
   }
   .gs-rail-create { grid-column: 1 / -1; }
   .gs-ai-layout { grid-template-columns: minmax(0, 1fr) 288px; }
+  .gs-live-template { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 760px) {
   .game-studio-page { padding: 15px 13px 28px; }
+  .game-studio-page.is-editing { padding: 0; }
   .gs-studio-title h2 { font-size: 27px; }
   .gs-studio-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .gs-studio-summary div { padding: 9px 7px; }
@@ -1556,6 +1963,19 @@ onMounted(() => void refresh());
   .gs-project-grid,
   .gs-template-grid,
   .gs-studio-rail { grid-template-columns: 1fr; }
+  .gs-template-grid.is-curated { grid-template-columns: 1fr; }
+  .gs-live-template { height: auto; grid-template-columns: 1fr; }
+  .gs-live-template-cover { height: 300px; min-height: 0; }
+  .gs-live-template-shade {
+    background: linear-gradient(0deg, rgba(8, 15, 18, 0.72), transparent 52%);
+  }
+  .gs-live-template-copy { padding: 18px; }
+  .gs-live-template-copy h4 { font-size: 21px; }
+  .gs-live-template-actions { display: grid; grid-template-columns: 1fr 1fr; }
+  .gs-live-template-actions .el-button:last-child { grid-column: 1 / -1; }
+  .gs-template-toolbar { align-items: flex-start; flex-direction: column; }
+  .gs-template-toolbar > span { padding: 0 4px 2px; }
+  .gs-template-cover { height: 190px; }
   .gs-rail-create { grid-column: auto; }
   .gs-project { grid-template-columns: 82px minmax(0, 1fr); }
   .gs-project-actions { grid-column: 1 / -1; }

@@ -2,8 +2,8 @@
   <div class="page">
     <header class="page-header">
       <div>
-        <h2 class="page-title">记忆管理</h2>
-        <div class="page-sub">五维记忆：用户画像 / 每日 / 会话 / 智能体 / 空间，对话中自动抽取与注入</div>
+        <h2 class="page-title">记忆中心</h2>
+        <div class="page-sub">管理五维记忆、待确认建议和自动记忆规则，让助手记得更久，也让你始终可控。</div>
       </div>
     </header>
     <MemoryManage />
@@ -13,13 +13,3 @@
 <script setup lang="ts">
 import MemoryManage from '../components/memory/MemoryManage.vue';
 </script>
-
-<style scoped>
-.memory-manage {
-  background: var(--glass-bg);
-  backdrop-filter: var(--glass-filter);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md);
-  padding: 16px;
-}
-</style>

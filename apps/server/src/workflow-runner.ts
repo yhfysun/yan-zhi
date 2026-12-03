@@ -787,10 +787,12 @@ class ServerMemoryReadNodeHandler implements NodeHandler {
     const topK = Number(config.topK) || 3;
     let rows: any[] = [];
     if (agentId) {
-      rows = db.prepare('SELECT * FROM memory WHERE agent_id = ? AND (user_id = ? OR user_id IS NULL) ORDER BY last_used_at DESC LIMIT ?')
+      rows = db.prepare(`SELECT * FROM memory WHERE agent_id = ? AND (user_id = ? OR user_id IS NULL)
+        AND COALESCE(status, 'active') = 'active' ORDER BY last_used_at DESC LIMIT ?`)
         .all(agentId, this.userId, topK) as any[];
     } else {
-      rows = db.prepare('SELECT * FROM memory WHERE (user_id = ? OR user_id IS NULL) ORDER BY last_used_at DESC LIMIT ?')
+      rows = db.prepare(`SELECT * FROM memory WHERE (user_id = ? OR user_id IS NULL)
+        AND COALESCE(status, 'active') = 'active' ORDER BY last_used_at DESC LIMIT ?`)
         .all(this.userId, topK) as any[];
     }
     if (query) {

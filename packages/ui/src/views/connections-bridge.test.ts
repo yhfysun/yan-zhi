@@ -84,3 +84,51 @@ describe('⑤ IM 目标模板绑定', () => {
     expect(SRC).toContain('addGoalRule');
   });
 });
+
+describe('⑥ 机器人执行配置', () => {
+  it('★ 连接器卡片展示模式、智能体、模型和工作区', () => {
+    expect(SRC).toContain('class="execution-summary" aria-label="机器人执行配置"');
+    expect(SRC).toContain('modeLabel(c.botProfile?.mode)');
+    expect(SRC).toContain('agentLabel(c.botProfile?.agentId)');
+    expect(SRC).toContain('modelLabel(c.botProfile)');
+    expect(SRC).toContain('spaceLabel(c.botProfile?.spaceId)');
+  });
+
+  it('★ 向导加载智能体/模型/空间并复用主题皮肤变量组件', () => {
+    expect(SRC).toContain('<ImExecutionProfileFields');
+    expect(SRC).toContain("api.get<any[]>('/agents')");
+    expect(SRC).toContain("api.get<any[]>('/platforms/all-models')");
+    expect(SRC).toContain("api.get<any[]>('/spaces')");
+    expect(SRC).toContain('/im/connectors/${editingId.value}/profile');
+  });
+});
+
+describe('⑦ 凭据加密与入站 ACL', () => {
+  it('★ 编辑已有机器人时密钥只显示已配置状态', () => {
+    expect(SRC).toContain("secretPlaceholder('appSecret')");
+    expect(SRC).toContain("secretPlaceholder('verificationToken')");
+    expect(SRC).toContain("secretHelp('clientSecret'");
+    expect(SRC).toContain('留空保持不变');
+  });
+
+  it('★ 向导接入白名单策略并显示最近拦截身份', () => {
+    expect(SRC).toContain('<ImAccessPolicyFields');
+    expect(SRC).toContain('/im/connectors/${connectorId}/access');
+    expect(SRC).toContain('accessSummary(c.accessPolicy)');
+    expect(SRC).toContain('c.pendingApprovals');
+  });
+
+  it('★ 完整配置二维码走显式导出端点，不再从脱敏列表拼配置', () => {
+    expect(SRC).toContain('/im/connectors/${c.id}/export');
+    expect(SRC).not.toContain("JSON.stringify({ provider: c.provider, name: c.name, config: c.config })");
+  });
+
+  it('★ 运行状态面板可查看待审批、投递队列并显式重试失败消息', () => {
+    expect(SRC).toContain('openRunState(c)');
+    expect(SRC).toContain('/im/approvals?connectorId=');
+    expect(SRC).toContain('/im/connectors/${connector.id}/outbox?limit=50');
+    expect(SRC).toContain("'/im/outbox/retry'");
+    expect(SRC).toContain("'/im/outbox/flush'");
+    expect(SRC).toContain('重试失败并处理');
+  });
+});

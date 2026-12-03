@@ -298,7 +298,7 @@ export type LearningV2ReadingCollectionKey =
   | 'science'
   | 'trivia';
 
-export type LearningV2ReadingMode = 'builtin' | 'external' | 'platform' | 'import' | 'source';
+export type LearningV2ReadingMode = 'builtin' | 'external' | 'platform' | 'import' | 'source' | 'publication';
 
 export type LearningV2ReadingLanguage = 'zh-Hant' | 'zh-Hans' | 'en' | 'ja' | 'mixed';
 
@@ -322,6 +322,7 @@ export type LearningV2ReaderBook = {
   readonly source?: LearningV2BookSource;
   readonly bookUrl?: string;
   readonly contentUrl?: string;
+  readonly publicationId?: string;
   readonly sourceName: string;
   readonly license: string;
   readonly annotations: readonly LearningV2ReadingAnnotation[];

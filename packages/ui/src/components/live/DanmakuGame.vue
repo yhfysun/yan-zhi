@@ -1,38 +1,67 @@
 <template>
   <div class="dg">
-    <canvas ref="canvasEl" class="danmaku-canvas" />
+    <Danmaku3DStage
+      :state="stageState"
+      :active="active"
+      @ready="onStage3dReady"
+      @failed="onStage3dFailed"
+    />
+    <div v-if="!stage3dReady && !stage3dFailed" class="dg-stage-loading">
+      <i />
+      <strong>正在构建 3D 战场</strong>
+      <span>镜头 · 材质 · 阵营单位</span>
+    </div>
+    <canvas
+      ref="canvasEl"
+      class="danmaku-canvas"
+      :class="{ 'is-3d-hidden': !stage3dFailed }"
+    />
     <div
       class="dg-hud"
-      :class="{ 'is-judged': hud.resolved }"
+      :class="{ 'is-judged': hud.resolved, 'is-urgent': hud.urgent }"
       :style="{ '--dg-side-a': hud.colorA, '--dg-side-b': hud.colorB }"
     >
       <div class="dg-hud-top">
-        <div class="dg-hud-side is-a">
+        <div class="dg-hud-side is-a" :class="{ 'is-bump': hud.bumpSide === 'a' }">
           <span>{{ hud.sideA }}</span>
           <strong>{{ hud.scoreA }}</strong>
+          <em>{{ hud.joinedA }} 人</em>
         </div>
         <div class="dg-hud-round">
           <span>{{ hud.phase }}</span>
           <strong>{{ hud.countdown }}</strong>
           <em>{{ hud.modeName }}</em>
         </div>
-        <div class="dg-hud-side is-b">
+        <div class="dg-hud-side is-b" :class="{ 'is-bump': hud.bumpSide === 'b' }">
           <span>{{ hud.sideB }}</span>
           <strong>{{ hud.scoreB }}</strong>
+          <em>{{ hud.joinedB }} 人</em>
         </div>
       </div>
-      <div class="dg-hud-meter">
+      <div
+        class="dg-hud-meter"
+        role="progressbar"
+        :aria-label="`${hud.modeName} 战局进度`"
+        :aria-valuenow="hud.progress"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
         <i :style="{ width: `${hud.progress}%` }" />
-        <span :style="{ left: `${hud.gate}%` }" />
+        <span v-if="!hud.team" :style="{ left: `${hud.gate}%` }" />
+      </div>
+      <div class="dg-objective">
+        <span>本局目标</span>
+        <strong>{{ hud.objective }}</strong>
+        <em>{{ hud.nextAction }}</em>
       </div>
       <div class="dg-hud-bottom">
         <Transition name="dg-feed" mode="out-in">
-          <div :key="hud.feedId" class="dg-hud-feed">
+          <div :key="hud.feedId" class="dg-hud-feed" role="status" aria-live="polite">
             <b>{{ hud.feedSide }}</b>
             <span>{{ hud.feed }}</span>
           </div>
         </Transition>
-        <div class="dg-hud-command">发 1 / 2 选边 · 评论触发关键词 · 礼物改写战局</div>
+        <div class="dg-hud-command">{{ hud.command }}</div>
       </div>
     </div>
     <Transition name="dg-fade">
@@ -86,6 +115,9 @@ import { GATE, ROUND_MS, JUDGE_AT } from './danmaku/shared-constants'
 import { W, H, clamp, hexToRgba, FONT } from './danmaku/shared'
 import { createModeByKey, MODE_FACTORIES } from './danmaku/registry'
 import type { DanmakuGameMode, EngineState, ModeEvents, Side } from './danmaku/types'
+import { assignViewerSide, viewerSideOrStable } from './danmaku/viewer-identity'
+import Danmaku3DStage from './Danmaku3DStage.vue'
+import type { DanmakuWorldState } from './danmaku/world3d'
 
 const props = defineProps<{ active?: boolean }>()
 const emit = defineEmits<{ (e: 'say', text: string): void }>()
@@ -93,6 +125,31 @@ const emit = defineEmits<{ (e: 'say', text: string): void }>()
 const canvasEl = ref<HTMLCanvasElement | null>(null)
 const report = ref<Report | null>(null)
 const reportKey = ref('')
+const stage3dReady = ref(false)
+const stage3dFailed = ref(false)
+const stageState = ref<DanmakuWorldState>({
+  modeKey: 'chibi',
+  roundStartedAt: Date.now(),
+  rewrite: 0,
+  share: 50,
+  joinedA: 0,
+  joinedB: 0,
+  team: false,
+  resolved: false,
+  urgent: false,
+  bumpSide: '',
+  bumpAt: 0,
+})
+
+function onStage3dReady(): void {
+  stage3dFailed.value = false
+  stage3dReady.value = true
+}
+
+function onStage3dFailed(): void {
+  stage3dReady.value = false
+  stage3dFailed.value = true
+}
 
 interface Report {
   title: string
@@ -135,14 +192,22 @@ interface HudState {
   colorB: string
   scoreA: string
   scoreB: string
+  joinedA: number
+  joinedB: number
   modeName: string
   phase: string
   countdown: string
   progress: number
   gate: number
+  team: boolean
+  urgent: boolean
   resolved: boolean
   feed: string
   feedSide: string
+  command: string
+  objective: string
+  nextAction: string
+  bumpSide: '' | Side
   feedId: number
 }
 
@@ -153,14 +218,22 @@ const hud = ref<HudState>({
   colorB: '#76b9ff',
   scoreA: '—',
   scoreB: '—',
+  joinedA: 0,
+  joinedB: 0,
   modeName: '弹幕互动',
   phase: '等待开局',
   countdown: '01:00',
   progress: 50,
   gate: 60,
+  team: false,
+  urgent: false,
   resolved: false,
   feed: '观众评论与礼物会实时改变战局',
   feedSide: 'LIVE',
+  command: '发 1 / 2 选边 · 评论触发关键词 · 礼物放大战局',
+  objective: '先选边，再参与本局',
+  nextAction: '发 1 或 2 加入阵营',
+  bumpSide: '',
   feedId: 0,
 });
 let hudFeedId = 0;
@@ -216,9 +289,11 @@ function createEngine(
   let lastShare = 50
 
   const sides = new Map<string, Side>()
+  const joined = { a: 0, b: 0 }
   const paidBy = new Map<string, number>()
   let contribs: Array<{ name: string; action: string; coins: number }> = []
   const combos = new Map<string, { n: number; last: number }>()
+  const commentCombos = new Map<string, { side: Side; n: number; last: number }>()
 
   let floaters: Floater[] = []
   let pulses: Pulse[] = []
@@ -229,6 +304,7 @@ function createEngine(
   let revengeSide: Side | null = null
   let lastSayAt = 0
   let lastHudAt = 0
+  let sideBumpTimer = 0
 
   function pushHudFeed(text: string, side = 'LIVE') {
     if (!text) return
@@ -247,6 +323,32 @@ function createEngine(
     const remaining = resolved ? Math.max(0, ROUND_MS - t) : Math.max(0, JUDGE_AT - t)
     const seconds = Math.ceil(remaining / 1000)
     const percent = mode.team ? Math.round(lastShare) : Math.round(rewrite)
+    const commandWords = mode.freeWords.slice(0, 3).join(' / ')
+    const joinedTotal = joined.a + joined.b
+    const gapToGate = Math.max(0, mode.gate - percent)
+    const objective = mode.team
+      ? `${mode.sides.a} / ${mode.sides.b} 抢榜，票多者胜`
+      : modeKey === 'debate'
+        ? '争夺 50% 中线，领先方获胜'
+        : percent >= mode.gate
+          ? `「${mode.sides.a}」已越过 ${mode.gate}% 目标`
+          : `把「${mode.sides.a}」推进到 ${mode.gate}%`
+    let nextAction = joinedTotal === 0
+      ? '先发 1 或 2，再参与战局'
+      : mode.team
+        ? `发 ${commandWords} 为阵营记票`
+        : modeKey === 'debate'
+          ? percent > 50
+            ? `${mode.sides.a}领先 ${percent - 50}%`
+            : percent < 50
+              ? `${mode.sides.b}领先 ${50 - percent}%`
+              : '平局，下一票打破僵局'
+          : percent >= mode.gate
+            ? '已过目标，用礼物守住优势'
+            : `还差 ${gapToGate}%，礼物可加速`
+    if (!resolved && joinedTotal > 0 && remaining <= 10_000) {
+      nextAction = '最后 10 秒，礼物可冲刺'
+    }
     hud.value = {
       ...hud.value,
       sideA: mode.sides.a,
@@ -255,12 +357,33 @@ function createEngine(
       colorB: mode.sides.colorB,
       scoreA: mode.team ? '阵营' : `${percent}%`,
       scoreB: mode.team ? '阵营' : `${100 - percent}%`,
+      joinedA: joined.a,
+      joinedB: joined.b,
       modeName: mode.name,
       phase: mode.phases[Math.max(0, phaseIdx)]?.label || mode.phases[0]?.label || '进行中',
       countdown: `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`,
       progress: percent,
       gate: mode.gate,
+      team: mode.team,
+      urgent: !resolved && remaining <= 10_000,
       resolved,
+      command: `1 ${mode.sides.a} · 2 ${mode.sides.b} · ${commandWords}`,
+      objective,
+      nextAction,
+    }
+    const bumpActive = Date.now() - stageState.value.bumpAt < 350
+    stageState.value = {
+      modeKey,
+      roundStartedAt: stageState.value.roundStartedAt,
+      rewrite,
+      share: lastShare,
+      joinedA: joined.a,
+      joinedB: joined.b,
+      team: mode.team,
+      resolved,
+      urgent: !resolved && remaining <= 10_000,
+      bumpSide: bumpActive ? stageState.value.bumpSide : '',
+      bumpAt: stageState.value.bumpAt,
     }
   }
 
@@ -289,9 +412,12 @@ function createEngine(
     running = true
     startedAt = performance.now()
     sides.clear()
+    joined.a = 0
+    joined.b = 0
     paidBy.clear()
     contribs = []
     combos.clear()
+    commentCombos.clear()
     floaters = []
     pulses = []
     banner = null
@@ -300,6 +426,7 @@ function createEngine(
     revengeSide = pendingRevenge
     pendingRevenge = null
     lastShare = 50
+    stageState.value = { ...stageState.value, roundStartedAt: Date.now() }
     mode.reset()
     onReport(null, modeKey)
     pushHudFeed(mode.note, mode.name)
@@ -339,6 +466,32 @@ function createEngine(
 
   function engineState(): EngineState {
     return { rewrite, resolved }
+  }
+
+  function flashSide(side: Side) {
+    hud.value = { ...hud.value, bumpSide: side }
+    stageState.value = { ...stageState.value, bumpSide: side, bumpAt: Date.now() }
+    clearTimeout(sideBumpTimer)
+    sideBumpTimer = window.setTimeout(() => {
+      hud.value = { ...hud.value, bumpSide: '' }
+      stageState.value = { ...stageState.value, bumpSide: '', bumpAt: Date.now() }
+    }, 240)
+  }
+
+  function setViewerSide(user: string, side: Side): boolean {
+    const changed = assignViewerSide(sides, joined, user, side)
+    if (changed) flashSide(side)
+    return changed
+  }
+
+  function commentCombo(user: string, side: Side): number {
+    const now = performance.now()
+    const previous = commentCombos.get(user)
+    const n = previous && previous.side === side && now - previous.last <= 6000
+      ? previous.n + 1
+      : 1
+    commentCombos.set(user, { side, n, last: now })
+    return n
   }
 
   /* ---------------- 战报 ---------------- */
@@ -444,7 +597,9 @@ function createEngine(
   function gift(id: string, user = '主播') {
     const gf = GIFT_BY_ID[id]
     if (!gf || !running || !mode) return
-    const side = sides.get(user) || 'a'
+    const hadSide = sides.has(user)
+    const side = viewerSideOrStable(sides, user)
+    setViewerSide(user, side)
     // 复仇加成（上局败方，开局 15 秒）优先于绝地反击（弱势方小额）
     const revenge = revengeSide === side && performance.now() - startedAt < 15_000
     const comeback = !revenge && comebackSide === side && gf.coins <= 52
@@ -458,7 +613,10 @@ function createEngine(
     paidBy.set(user, (paidBy.get(user) || 0) + gf.coins)
     const action = mode.giftLabels[id]?.[side === 'a' ? 0 : 1] ?? gf.name
     contribs.push({ name: user, action, coins: gf.coins })
-    pushHudFeed(`${user} · ${action}`, side === 'a' ? mode.sides.a : mode.sides.b)
+    pushHudFeed(
+      `${user}${hadSide ? '' : ` · 自动归入${side === 'a' ? mode.sides.a : mode.sides.b}`} · ${action}`,
+      side === 'a' ? mode.sides.a : mode.sides.b,
+    )
 
     // 连击：8 秒内连刷算同一串，只做展示不给数值加成
     const stamp = performance.now()
@@ -496,12 +654,12 @@ function createEngine(
 
     // 1/2 选边是引擎级约定
     if (t === '1') {
-      sides.set(from, 'a')
+      setViewerSide(from, 'a')
       pushHudFeed(`${from} 加入${mode.sides.a}`, mode.sides.a)
       return
     }
     if (t === '2') {
-      sides.set(from, 'b')
+      setViewerSide(from, 'b')
       pushHudFeed(`${from} 加入${mode.sides.b}`, mode.sides.b)
       return
     }
@@ -510,18 +668,36 @@ function createEngine(
     const consumed = mode.onComment(t, from, side, engineState())
     if (consumed && typeof consumed === 'object' && 'join' in consumed) {
       // 玩法识别出主题站队词（如「甜」）：记队 + 按方向推拉锯
-      sides.set(from, consumed.join)
+      setViewerSide(from, consumed.join)
       pushHudFeed(`${from} 投给${consumed.join === 'a' ? mode.sides.a : mode.sides.b}`, consumed.join === 'a' ? mode.sides.a : mode.sides.b)
       if (!resolved && !mode.team) {
         const dir = consumed.join === 'a' ? 1.2 : -1.2
         rewrite = clamp(rewrite + dir, 0, 100)
       }
+      const n = commentCombo(from, consumed.join)
+      if (n === 3 || n % 5 === 0) {
+        const anchor = anchorOf(consumed.join)
+        floaters.push({ x: anchor.x, y: anchor.y + 22, text: `${from} 连发 ×${n}`, t: 0, color: '#ffd184' })
+      }
       return
     }
-    if (consumed === false && !resolved && !mode.team) {
-      // 引擎兜底：拉锯玩法按观众所属侧小幅推动（没站队默认改写方）
-      const dir = (side ?? 'a') === 'a' ? 0.8 : -0.8
-      rewrite = clamp(rewrite + dir, 0, 100)
+    if (consumed === false) {
+      if (!side) {
+        pushHudFeed(`${from} · 先发 1 或 2 选边`, '提示')
+        return
+      }
+      if (!resolved && !mode.team) {
+        // 引擎兜底：只让已选边观众的普通弹幕小幅推动，不奖励乱发。
+        const dir = side === 'a' ? 0.8 : -0.8
+        rewrite = clamp(rewrite + dir, 0, 100)
+        const n = commentCombo(from, side)
+        if (n === 3 || n % 5 === 0) {
+          rewrite = clamp(rewrite + dir * 0.25, 0, 100)
+          const anchor = anchorOf(side)
+          floaters.push({ x: anchor.x, y: anchor.y + 22, text: `${from} 应援 ×${n}`, t: 0, color: '#ffd184' })
+          pulses.push({ x: anchor.x, y: anchor.y + 8, t: 0, color: 'rgba(255,200,87,.45)' })
+        }
+      }
     }
   }
 
@@ -632,8 +808,10 @@ function createEngine(
     last = now
     if (!active.value) return
     tick(dt, now - startedAt)
-    draw()
-    drawOverlays()
+    if (!stage3dReady.value) {
+      draw()
+      drawOverlays()
+    }
   }
   raf = requestAnimationFrame(loop)
 
@@ -648,6 +826,7 @@ function createEngine(
     dispose() {
       cancelAnimationFrame(raf)
       clearTimeout(endTimer)
+      clearTimeout(sideBumpTimer)
     },
   }
 }
@@ -659,9 +838,46 @@ function createEngine(
   inset: 0;
 }
 .danmaku-canvas {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
   width: 100%;
   height: 100%;
   display: block;
+}
+.danmaku-canvas.is-3d-hidden {
+  visibility: hidden;
+}
+.dg-stage-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  color: rgba(225, 241, 238, 0.52);
+  background:
+    radial-gradient(circle at 50% 44%, rgba(74, 199, 180, 0.16), transparent 28%),
+    linear-gradient(160deg, #08141a, #090d12);
+  pointer-events: none;
+}
+.dg-stage-loading i {
+  width: 22px;
+  height: 22px;
+  border: 2px solid rgba(105, 224, 204, 0.2);
+  border-top-color: #6fe2cf;
+  border-radius: 50%;
+  animation: dg-stage-spin 0.8s linear infinite;
+}
+.dg-stage-loading strong {
+  color: #edf8f5;
+  font-size: 11px;
+}
+.dg-stage-loading span {
+  font-size: 8px;
+  letter-spacing: 0.08em;
 }
 .dg-hud {
   position: absolute;
@@ -707,11 +923,20 @@ function createEngine(
   font-variant-numeric: tabular-nums;
   line-height: 1.1;
 }
+.dg-hud-side em {
+  color: rgba(230, 240, 244, 0.52);
+  font-style: normal;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 8px;
+}
 .dg-hud-side.is-b {
   align-items: flex-end;
   text-align: right;
 }
 .dg-hud-side.is-b strong { color: var(--dg-side-b); }
+.dg-hud-side.is-bump strong {
+  animation: dg-score-bump 0.24s ease-out;
+}
 .dg-hud-round {
   min-width: 94px;
   display: flex;
@@ -775,6 +1000,44 @@ function createEngine(
   background: rgba(255, 255, 255, 0.82);
   transform: translateX(-1px);
 }
+.dg-objective {
+  position: absolute;
+  top: 86px;
+  left: 50%;
+  max-width: 84%;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 9px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 6px;
+  color: rgba(231, 241, 244, 0.74);
+  background: rgba(6, 11, 15, 0.58);
+  backdrop-filter: blur(7px);
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+.dg-objective span {
+  flex: none;
+  color: #75e2d0;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+.dg-objective strong {
+  min-width: 0;
+  overflow: hidden;
+  color: #f3f8f7;
+  font-size: 9px;
+  text-overflow: ellipsis;
+}
+.dg-objective em {
+  flex: none;
+  color: #ffd184;
+  font-style: normal;
+  font-size: 8px;
+}
 .dg-hud-bottom {
   position: absolute;
   left: 16px;
@@ -810,9 +1073,12 @@ function createEngine(
   white-space: nowrap;
 }
 .dg-hud-command {
+  overflow: hidden;
   color: rgba(230, 240, 241, 0.48);
   font-size: 8px;
   letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .dg-feed-enter-active,
 .dg-feed-leave-active { transition: opacity 0.16s ease, transform 0.16s ease; }
@@ -821,6 +1087,12 @@ function createEngine(
 .dg-hud.is-judged .dg-hud-meter i {
   background: #ffd184;
 }
+.dg-hud.is-urgent .dg-hud-round {
+  border-color: rgba(255, 191, 116, 0.58);
+  box-shadow: 0 0 0 4px rgba(255, 191, 116, 0.08);
+  animation: dg-urgent 1s ease-in-out infinite alternate;
+}
+.dg-hud.is-urgent .dg-hud-round strong { color: #ffd184; }
 .dg-report {
   position: absolute;
   inset: 0;
@@ -871,7 +1143,37 @@ function createEngine(
   .dg-hud-round { min-width: 82px; padding: 6px 9px; }
   .dg-hud-round strong { font-size: 17px; }
   .dg-hud-meter { top: 66px; width: 78%; }
+  .dg-objective {
+    top: 78px;
+    max-width: 92%;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px 5px;
+    padding: 4px 7px;
+    white-space: normal;
+  }
+  .dg-objective span { grid-row: 1 / span 2; }
+  .dg-objective strong { font-size: 8px; }
+  .dg-objective em {
+    grid-column: 2;
+    display: block;
+    font-size: 7px;
+  }
   .dg-hud-bottom { left: 12px; right: 12px; bottom: 12px; }
   .dg-hud-command { font-size: 7px; }
+}
+@keyframes dg-score-bump {
+  45% { transform: scale(1.16); filter: brightness(1.35); }
+}
+@keyframes dg-stage-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes dg-urgent {
+  to { transform: scale(1.035); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dg-hud.is-urgent .dg-hud-round { animation: none; }
+  .dg-hud-side.is-bump strong { animation: none; }
+  .dg-stage-loading i { animation: none; }
 }
 </style>

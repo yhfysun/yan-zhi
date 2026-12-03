@@ -4,7 +4,7 @@ import {
   BookOpen, ChevronLeft, ChevronRight, Languages, List, LoaderCircle, NotebookText,
   RotateCcw, SlidersHorizontal, X,
 } from 'lucide-vue-next';
-import type { LearningV2ReaderBook } from '@yan-zhi/shared';
+import type { LearningV2ReaderBook, StoryLibraryBookSnapshot } from '@yan-zhi/shared';
 import { BUILTIN_BOOK_LOADERS, type BuiltinBookAsset } from '../../../assets/learning-library/book-assets.generated';
 import { api } from '../../../api/client';
 import type { ImportedBookChapter } from './library-import';
@@ -210,6 +210,24 @@ async function loadBook() {
         paragraphs: [],
       }));
       sourceMeta.value = `${props.book.source.name} · 应用内正文${/^http:\/\//i.test(props.book.source.url) ? ' · HTTP 不安全' : ''}`;
+    } else if (props.book.readingMode === 'publication') {
+      if (!props.book.publicationId) throw new Error('图书馆发布版本标识缺失。');
+      const response = await api.get<{ snapshot: StoryLibraryBookSnapshot }>(
+        `/plugin/novel-studio/library/publications/${encodeURIComponent(props.book.publicationId)}`,
+      );
+      if ('error' in response) throw new Error(response.error);
+      const snapshot = response.data.snapshot;
+      chapters.value = (snapshot.chapters || []).map((chapter) => ({
+        title: chapter.title,
+        paragraphs: chapter.content.split(/\n+/u).map((paragraph) => paragraph.trim()).filter(Boolean),
+      }));
+      sourceMeta.value = [
+        '小说工作室发布版',
+        `第 ${snapshot.publication.revision} 版`,
+        snapshot.publication.visibility === 'public'
+          ? '公开'
+          : snapshot.publication.visibility === 'unlisted' ? '仅链接' : '私有',
+      ].join(' · ');
     }
     if (!usesExternalReader.value && !chapters.value.length && !comicPages.value.length) {
       throw new Error('正文为空或章节解析失败。');

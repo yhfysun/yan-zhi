@@ -6,6 +6,7 @@ import type * as Lark from '@larksuiteoapi/node-sdk';
 import { db } from '../db.js';
 import { handleImInbound } from './im.js';
 import { createLogger } from './logger.js';
+import { readImConnectorConfig } from './im-credentials.js';
 const logger = createLogger('feishu-stream');
 
 /** 惰性加载官方 SDK；加载失败（移动端内嵌后端）返回 null，由调用方跳过长连接 */
@@ -137,13 +138,13 @@ function clientKey(userId: string, appId: string, appSecret: string) {
  */
 export function syncFeishuStreamClients() {
   const rows = db.prepare(
-    "SELECT id, user_id, config_json, enabled FROM im_connector WHERE provider = 'feishu'",
+    "SELECT * FROM im_connector WHERE provider = 'feishu'",
   ).all() as any[];
 
   const want = new Map<string, { key: string }>();
   for (const r of rows) {
     if (!r.enabled) continue;
-    const cfg = r.config_json ? JSON.parse(r.config_json) : {};
+    const cfg = readImConnectorConfig(r);
     if (!cfg.appId || !cfg.appSecret) continue;
     want.set(r.id, { key: clientKey(r.user_id, String(cfg.appId), String(cfg.appSecret)) });
   }
@@ -156,7 +157,7 @@ export function syncFeishuStreamClients() {
       clients.delete(id);
     }
     const row = rows.find((r) => r.id === id)!;
-    const cfg = JSON.parse(row.config_json);
+  const cfg = readImConnectorConfig(row);
     const client = new FeishuStreamClient(id, row.user_id, String(cfg.appId), String(cfg.appSecret));
     client.start();
     clients.set(id, { client, key: info.key });

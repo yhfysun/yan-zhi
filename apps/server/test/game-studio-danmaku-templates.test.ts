@@ -31,6 +31,10 @@ describe('弹幕玩法模板生成', () => {
       expect(js).toContain('replay:');
       // 没有宿主时静默：__yzDanmaku 兜底占位
       expect(js).toContain('window.__yzDanmaku = window.__yzDanmaku ||');
+      expect(js).toContain('function stableSide(user)');
+      expect(js).toContain("if (text === '1' || text === '2')");
+      expect(js).toContain('const side = sideForUser(user);');
+      expect(js).toContain('joined: { a: state.joined.a, b: state.joined.b }');
     }
   });
 

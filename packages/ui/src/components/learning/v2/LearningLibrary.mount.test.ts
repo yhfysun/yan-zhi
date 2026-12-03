@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { getLearningV2Library } from '@yan-zhi/shared';
 import LearningLibrary from './LearningLibrary.vue';
+import { api } from '../../../api/client';
 
 let app: App | null = null;
 
@@ -54,6 +55,45 @@ describe('LearningLibrary', () => {
     expect(host.textContent).toContain('聊斋志异');
     expect(host.textContent).toContain('番茄小说官方书库');
     expect(host.textContent).toContain('公版漫画阅览室');
+  });
+
+  it('surfaces novels published from Novel Studio and opens the published revision', async () => {
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        books: [{
+          publicationId: 'publication-1',
+          libraryBookId: 'library-1',
+          projectId: 'story-1',
+          title: '潮汐来信',
+          synopsis: '一封来自退潮线的信。',
+          author: '林砚',
+          tags: ['悬疑'],
+          visibility: 'public',
+          revision: 2,
+          sourceRevision: 8,
+          chapterCount: 12,
+          wordCount: 42000,
+          updatedAt: Date.now(),
+        }],
+      },
+    } as never);
+    const onReadBook = vi.fn();
+    const host = await mountLibrary(onReadBook);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+
+    const card = [...host.querySelectorAll('.ll-book-card')]
+      .find((item) => item.textContent?.includes('潮汐来信')) as HTMLElement;
+    expect(card).toBeTruthy();
+    (card.querySelector('[data-read-book]') as HTMLButtonElement).click();
+    await nextTick();
+
+    expect(onReadBook).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'publication:publication-1',
+      title: '潮汐来信',
+      readingMode: 'publication',
+      publicationId: 'publication-1',
+    }));
   });
 
   it('opens a built-in book in the in-app reader instead of leaving the app', async () => {

@@ -1,7 +1,13 @@
 import { v4 as uuid } from 'uuid';
 import { basename } from 'node:path';
 import { db } from '../db.js';
-import { createTask, subscribe } from '../llm-task-manager.js';
+import {
+  createTask,
+  findRunningTaskId,
+  injectUserMessage,
+  resolveToolResult,
+  subscribe,
+} from '../llm-task-manager.js';
 import { createLogger } from './logger.js';
 import { imProviders } from './im/index.js';
 import {
@@ -33,6 +39,37 @@ import {
 import { createImGoalFromMessage } from './im-goal.js';
 import { normalizeImGoalRules, resolveImGoalRoute } from './im-goal-routing.js';
 import { handleImGoalApprovalCommand } from './im-goal-approval.js';
+import {
+  ensureImBotProfile,
+  resolveImBotExecution,
+  type ImBotExecution,
+  type ImBotMessagePolicy,
+  type ImBotProfile,
+} from './im-bot-profile.js';
+import { normalizePermissionMode } from '../tool-permission.js';
+import {
+  prepareImConnectorConfig,
+  readImConnectorConfig,
+  redactImConnectorConfig,
+} from './im-credentials.js';
+import {
+  ensureImAccessPolicy,
+  evaluateImAccess,
+  recordImAccessDenied,
+} from './im-access.js';
+import {
+  advanceImConfirm,
+  cancelImApprovalsForTask,
+  countPendingImApprovals,
+  createImApproval,
+  findImApproval,
+  parseImApprovalReply,
+  renderConfirmPage,
+  updateImApproval,
+  type ImApprovalKind,
+  type ImConfirmState,
+} from './im-approval.js';
+import { enqueueImOutboxText, imOutboxCounts } from './im-outbox.js';
 
 // 各平台出站实现已拆到 ./im/providers/，这里保留原导出名供现有调用方与测试使用
 export { sendWechatPersonal } from './im/providers/wechat-personal.js';
@@ -47,19 +84,27 @@ function now() {
 }
 
 function rowToConnector(r: any) {
-  const config = parseConnectorConfig(r.config_json);
+  const fullConfig = readImConnectorConfig(r);
+  const redacted = redactImConnectorConfig(r);
+  const botProfile = ensureImBotProfile(r.user_id, r.id);
+  const accessPolicy = ensureImAccessPolicy(r.user_id, r.id);
+  const outbox = imOutboxCounts(r.user_id, r.id);
   // 用户态凭据只留在服务端：对外只回授权状态，不回 token
-  const userToken = readFeishuUserToken(config);
-  delete config[FEISHU_USER_TOKEN_KEY];
+  const userToken = readFeishuUserToken(fullConfig);
   return {
     id: r.id,
     provider: r.provider,
     name: r.name,
-    config,
+    config: redacted.config,
+    secretConfigured: redacted.secretConfigured,
     enabled: !!r.enabled,
     ...(r.provider === 'feishu'
       ? { feishuUserAuth: { linked: !!userToken, name: userToken?.name } }
       : {}),
+    botProfile,
+    accessPolicy,
+    pendingApprovals: countPendingImApprovals(r.user_id, r.id),
+    outbox,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -99,15 +144,17 @@ export function createImConnector(
     config.bridgeToken = uuid();
   }
   const safeConfig = sanitizeGoalConnectorConfig(config);
+  const prepared = prepareImConnectorConfig(input.provider, safeConfig);
   db.prepare(
-    `INSERT INTO im_connector (id, user_id, provider, name, config_json, enabled, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO im_connector (id, user_id, provider, name, config_json, config_enc, enabled, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     userId,
     input.provider,
     input.name,
-    JSON.stringify(safeConfig),
+    prepared.safeConfigJson,
+    prepared.configEnc,
     input.enabled === false ? 0 : 1,
     ts,
     ts,
@@ -132,27 +179,24 @@ export function updateImConnector(
     // 个人微信：编辑时表单只回传 botName 等字段，绝不能把桥接令牌整体冲掉
     // （否则桥接插件持有的 token 与路由校验脱钩，收消息静默 401）
     const cfgOut: Record<string, unknown> = { ...(input.config as Record<string, unknown>) };
+    const existingFullConfig = readImConnectorConfig(existing);
     if (existing.provider === 'wechat-personal') {
-      const existingToken = (() => {
-        try {
-          return JSON.parse(existing.config_json || '{}')?.bridgeToken;
-        } catch {
-          return undefined;
-        }
-      })();
+      const existingToken = String(existingFullConfig.bridgeToken || '').trim();
       if (!cfgOut.bridgeToken && existingToken) cfgOut.bridgeToken = existingToken;
       else if (!cfgOut.bridgeToken) cfgOut.bridgeToken = uuid();
     }
     // 飞书：用户态 token 是服务端专属字段 —— 客户端传什么都不认，只保留库里已有值
     if (existing.provider === 'feishu') {
       delete cfgOut[FEISHU_USER_TOKEN_KEY];
-      const existingCfg = parseConnectorConfig(existing.config_json);
-      if (existingCfg[FEISHU_USER_TOKEN_KEY]) {
-        cfgOut[FEISHU_USER_TOKEN_KEY] = existingCfg[FEISHU_USER_TOKEN_KEY];
+      if (existingFullConfig[FEISHU_USER_TOKEN_KEY]) {
+        cfgOut[FEISHU_USER_TOKEN_KEY] = existingFullConfig[FEISHU_USER_TOKEN_KEY];
       }
     }
+    const prepared = prepareImConnectorConfig(existing.provider, sanitizeGoalConnectorConfig(cfgOut), existing);
     sets.push('config_json = ?');
-    vals.push(JSON.stringify(sanitizeGoalConnectorConfig(cfgOut)));
+    vals.push(prepared.safeConfigJson);
+    sets.push('config_enc = ?');
+    vals.push(prepared.configEnc);
   }
   if (input.enabled !== undefined) {
     sets.push('enabled = ?');
@@ -168,6 +212,7 @@ export function updateImConnector(
 export function deleteImConnector(userId: string, connectorId: string) {
   const existing = db.prepare('SELECT id FROM im_connector WHERE id = ? AND user_id = ?').get(connectorId, userId);
   if (!existing) throw new Error('连接器不存在');
+  db.prepare('DELETE FROM im_bot_profile WHERE connector_id = ? AND user_id = ?').run(connectorId, userId);
   db.prepare('DELETE FROM im_connector WHERE id = ?').run(connectorId);
   return true;
 }
@@ -230,7 +275,7 @@ export async function sendImMessage(
   if (!input.to) throw new Error('to 为必填项');
   if (!input.content && !input.file) throw new Error('content 或 file 至少提供一个');
 
-  const config = connector.config_json ? JSON.parse(connector.config_json) : {};
+  const config = readImConnectorConfig(connector);
   const provider = imProviders.require(connector.provider);
   const audit: ImOutboundAuditEntry = {
     userId,
@@ -259,16 +304,8 @@ export async function sendImMessage(
 export async function testImConnector(userId: string, connectorId: string) {
   const connector = db.prepare('SELECT * FROM im_connector WHERE id = ? AND user_id = ?').get(connectorId, userId) as any;
   if (!connector) throw new Error('连接器不存在');
-  const config = connector.config_json ? JSON.parse(connector.config_json) : {};
+  const config = readImConnectorConfig(connector);
   return imProviders.require(connector.provider).test(config);
-}
-
-function parseConnectorConfig(raw: any): Record<string, any> {
-  try {
-    return raw ? JSON.parse(raw) : {};
-  } catch {
-    return {};
-  }
 }
 
 /** 各连接器当前是否可用。探测失败返回 ready=false，不抛异常。 */
@@ -285,7 +322,7 @@ export async function getImStatus(userId: string, platform?: string): Promise<Im
     rows.map(async (row) => {
       const provider = imProviders.require(row.provider);
       const userToken =
-        row.provider === 'feishu' ? readFeishuUserToken(parseConnectorConfig(row.config_json)) : null;
+        row.provider === 'feishu' ? readFeishuUserToken(readImConnectorConfig(row)) : null;
       const base = {
         connectorId: row.id,
         name: row.name,
@@ -298,7 +335,7 @@ export async function getImStatus(userId: string, platform?: string): Promise<Im
       };
       if (!row.enabled) return { ...base, ready: false, error: '连接器已禁用' };
       try {
-        const tested = await provider.test(parseConnectorConfig(row.config_json));
+        const tested = await provider.test(readImConnectorConfig(row));
         return { ...base, ready: true, ...(tested.note ? { note: tested.note } : {}) };
       } catch (error) {
         return {
@@ -408,13 +445,13 @@ export async function sendImMessageUnified(userId: string, input: ImUnifiedSendI
 }
 
 function persistFeishuUserToken(connectorId: string, token: ImFeishuUserToken | null) {
-  const row = db.prepare('SELECT config_json FROM im_connector WHERE id = ?').get(connectorId) as
-    | { config_json: string | null }
-    | undefined;
+  const row = db.prepare('SELECT * FROM im_connector WHERE id = ?').get(connectorId) as any;
   if (!row) return;
-  const next = writeFeishuUserToken(parseConnectorConfig(row.config_json), token);
-  db.prepare('UPDATE im_connector SET config_json = ?, updated_at = ? WHERE id = ?').run(
-    JSON.stringify(next),
+  const next = writeFeishuUserToken(readImConnectorConfig(row), token);
+  const prepared = prepareImConnectorConfig(row.provider, next, row);
+  db.prepare('UPDATE im_connector SET config_json = ?, config_enc = ?, updated_at = ? WHERE id = ?').run(
+    prepared.safeConfigJson,
+    prepared.configEnc,
     now(),
     connectorId,
   );
@@ -449,7 +486,7 @@ export async function searchImContacts(userId: string, input: ImContactSearchInp
     const label = IM_PLATFORM_LABEL[connector.provider as ImPlatform] || connector.provider;
     throw new ImMessagingError('unsupported_content', `${label} 暂不支持联系人搜索`);
   }
-  const result = await provider.searchUsers(parseConnectorConfig(connector.config_json), input.query, {
+  const result = await provider.searchUsers(readImConnectorConfig(connector), input.query, {
     strategy: parseSearchStrategy(input.strategy),
     maxResults: input.maxResults,
     onUserToken: userTokenPersister(connector.id, connector.provider),
@@ -478,7 +515,7 @@ export async function listImChats(
     const label = IM_PLATFORM_LABEL[connector.provider as ImPlatform] || connector.provider;
     throw new ImMessagingError('unsupported_content', `${label} 暂不支持列出会话`);
   }
-  return provider.listChats(parseConnectorConfig(connector.config_json), input.types, {
+  return provider.listChats(readImConnectorConfig(connector), input.types, {
     onUserToken: userTokenPersister(connector.id, connector.provider),
   });
 }
@@ -505,7 +542,7 @@ function requireOwnedConnector(userId: string, connectorId: string) {
 /** 发起授权：返回浏览器可打开的 URL，用户在飞书完成授权后回调换 token。 */
 export function startFeishuOAuth(userId: string, connectorId: string, redirectUri: string) {
   const row = requireOwnedConnector(userId, connectorId);
-  const config = parseConnectorConfig(row.config_json);
+  const config = readImConnectorConfig(row);
   if (!config.appId || !config.appSecret) {
     throw new ImMessagingError('not_linked', '飞书连接器缺少 appId/appSecret');
   }
@@ -553,7 +590,7 @@ export async function completeFeishuOAuthCallback(state: string, code: string) {
     .get(pending.connectorId, pending.userId) as any;
   if (!row) throw new ImMessagingError('validation_failed', '连接器不存在');
   const token = await completeFeishuOAuth(
-    parseConnectorConfig(row.config_json),
+    readImConnectorConfig(row),
     code,
     pending.redirectUri,
   );
@@ -569,7 +606,7 @@ export async function completeFeishuOAuthCallback(state: string, code: string) {
 
 export function getFeishuOAuthStatus(userId: string, connectorId: string) {
   const row = requireOwnedConnector(userId, connectorId);
-  const token = readFeishuUserToken(parseConnectorConfig(row.config_json));
+  const token = readFeishuUserToken(readImConnectorConfig(row));
   return {
     linked: !!token,
     name: token?.name,
@@ -630,6 +667,7 @@ interface ParsedFeishuInbound {
   openId: string;
   chatId: string;
   chatType: string;
+  mentioned: boolean;
 }
 
 /** 解析飞书 v2 事件体，提取消息 ID / 文本 / 发送者 open_id / 会话 chat_id */
@@ -665,6 +703,8 @@ export function parseFeishuInbound(body: any): ParsedFeishuInbound {
     openId: String(sender?.open_id || body?.sender?.sender_id?.open_id || ''),
     chatId: String(message?.chat_id || ''),
     chatType: String(message?.chat_type || 'p2p'),
+    mentioned: (Array.isArray(message?.mentions) && message.mentions.length > 0)
+      || /@\S+/.test(text),
   };
 }
 
@@ -690,22 +730,76 @@ export function getDefaultModel(userId: string): { platformId: string; modelId: 
 }
 
 /** 查询/创建 IM 联系人 → 会话映射：同一 connector + 同一外部用户复用同一 conversation */
-function getOrCreateImConversation(connectorId: string, externalUser: string, userId: string, title: string): string {
+export interface ImConversationExecution extends ImBotExecution {}
+
+export interface ImConversationResolution {
+  conversationId: string;
+  execution: ImConversationExecution;
+}
+
+export function resolveImConversationForInbound(
+  connectorId: string,
+  externalUser: string,
+  userId: string,
+  title: string,
+  profile: ImBotProfile,
+  forceNew = false,
+): ImConversationResolution {
   const existing = db.prepare(
     'SELECT conversation_id FROM im_conversation_map WHERE connector_id = ? AND external_user = ?',
   ).get(connectorId, externalUser) as any;
-  if (existing) return existing.conversation_id;
+  if (existing?.conversation_id && !forceNew) {
+    const conversation = db.prepare(
+      `SELECT agent_id, platform_id, model_id, space_id, permission_mode, mode
+       FROM conversation WHERE id = ?`,
+    ).get(existing.conversation_id) as any;
+    if (conversation) {
+      const needsFallback = !conversation.agent_id || !conversation.platform_id || !conversation.model_id;
+      const fallback = needsFallback ? resolveImBotExecution(userId, profile) : null;
+      return {
+        conversationId: existing.conversation_id,
+        execution: {
+          mode: conversation.mode || fallback?.mode || profile.mode,
+          agentId: conversation.agent_id || fallback?.agentId || profile.agentId,
+          platformId: conversation.platform_id || fallback?.platformId || '',
+          modelId: conversation.model_id || fallback?.modelId || '',
+          reasoningEffort: profile.reasoningEffort,
+          spaceId: conversation.space_id || fallback?.spaceId || profile.spaceId,
+          permissionMode: normalizePermissionMode(conversation.permission_mode),
+          pathGuard: profile.pathGuard,
+        },
+      };
+    }
+  }
 
+  const execution = resolveImBotExecution(userId, profile);
   const convId = uuid();
   const ts = now();
   db.prepare(
-    `INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, system_prompt, pinned, created_at, updated_at)
-     VALUES (?, ?, ?, 'a_default_assistant', NULL, NULL, NULL, '[]', '[]', NULL, 0, ?, ?)`,
-  ).run(convId, userId, title, ts, ts);
+    `INSERT INTO conversation (
+       id, user_id, title, agent_id, platform_id, model_id, space_id,
+       mcp_servers_json, skill_ids_json, system_prompt, pinned, permission_mode, mode, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', NULL, 0, ?, ?, ?, ?)`,
+  ).run(
+    convId,
+    userId,
+    title,
+    execution.agentId,
+    execution.platformId,
+    execution.modelId,
+    execution.spaceId,
+    execution.permissionMode,
+    execution.mode,
+    ts,
+    ts,
+  );
   db.prepare(
-    'INSERT INTO im_conversation_map (connector_id, external_user, conversation_id, created_at) VALUES (?, ?, ?, ?)',
+    `INSERT INTO im_conversation_map (connector_id, external_user, conversation_id, created_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(connector_id, external_user)
+     DO UPDATE SET conversation_id = excluded.conversation_id, created_at = excluded.created_at`,
   ).run(connectorId, externalUser, convId, ts);
-  return convId;
+  return { conversationId: convId, execution };
 }
 
 /** 读取会话最后一条非空助手回复（排除占位/超长循环兜底文案） */
@@ -726,11 +820,362 @@ interface ImClosedLoopPayload {
   provider: ImPlatform;
   externalId: string;
   text: string;
+  senderId: string;
   fromUser: string;
   toUser: string;
+  isGroup: boolean;
+  mentioned: boolean;
   replyTo: string;
   receiveIdType?: string;
   rawJson: string;
+}
+
+export type ImInboundAction = 'create' | 'queue' | 'steer';
+
+export function decideImInboundAction(
+  policy: ImBotMessagePolicy,
+  hasRunningTask: boolean,
+): ImInboundAction {
+  if (!hasRunningTask) return 'create';
+  return policy === 'steer' ? 'steer' : 'queue';
+}
+
+interface PendingImMessage {
+  id: string;
+  conversation_id: string;
+  user_id: string;
+  payload_json: string;
+  status: string;
+  task_id?: string | null;
+}
+
+const queueDrainWatchers = new Set<string>();
+const activeResultDeliveries = new Map<string, Promise<void>>();
+
+function watchTaskForQueueDrain(taskId: string, conversationId: string): void {
+  if (queueDrainWatchers.has(taskId)) return;
+  queueDrainWatchers.add(taskId);
+  subscribe(taskId, 0, (event) => {
+    if (event.type !== 'task:completed' && event.type !== 'task:error' && event.type !== 'task:aborted') return;
+    queueDrainWatchers.delete(taskId);
+    const delivery = activeResultDeliveries.get(conversationId);
+    if (!delivery) drainImQueue(conversationId);
+  });
+}
+
+function enqueueImPendingMessage(
+  p: ImClosedLoopPayload,
+  conversationId: string,
+): string {
+  const id = uuid();
+  const ts = now();
+  db.prepare(
+    `INSERT INTO im_pending_message (
+       id, conversation_id, user_id, payload_json, status, task_id, created_at, updated_at
+     ) VALUES (?, ?, ?, ?, 'pending', NULL, ?, ?)`,
+  ).run(id, conversationId, p.userId, JSON.stringify(p), ts, ts);
+  return id;
+}
+
+function takeNextPendingMessage(conversationId: string): PendingImMessage | null {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const row = db.prepare(
+      `SELECT id, conversation_id, user_id, payload_json, status, task_id
+       FROM im_pending_message
+       WHERE conversation_id = ? AND status = 'pending'
+       ORDER BY created_at ASC
+       LIMIT 1`,
+    ).get(conversationId) as PendingImMessage | undefined;
+    if (!row) return null;
+    const changed = db.prepare(
+      `UPDATE im_pending_message
+       SET status = 'running', updated_at = ?
+       WHERE id = ? AND status = 'pending'`,
+    ).run(now(), row.id).changes;
+    if (changed) return { ...row, status: 'running' };
+  }
+  return null;
+}
+
+function finishPendingMessage(id: string, status: 'running' | 'done' | 'failed', taskId?: string): void {
+  db.prepare(
+    `UPDATE im_pending_message
+     SET status = ?, task_id = COALESCE(?, task_id), updated_at = ?
+     WHERE id = ?`,
+  ).run(status, taskId || null, now(), id);
+}
+
+function createImTaskForResolved(
+  p: ImClosedLoopPayload,
+  resolved: ImConversationResolution,
+  watchQueue = true,
+): string {
+  const taskId = createTask({
+    conversationId: resolved.conversationId,
+    userId: p.userId,
+    platformId: resolved.execution.platformId,
+    modelId: resolved.execution.modelId,
+    userContent: p.text,
+    agentId: resolved.execution.agentId,
+    includeUiTools: true,
+    options: resolved.execution.reasoningEffort === 'auto'
+      ? undefined
+      : { reasoningEffort: resolved.execution.reasoningEffort },
+    pathGuard: resolved.execution.pathGuard,
+    origin: 'im',
+    offlinePolicy: 'skip',
+  });
+  watchImTaskInteractions(taskId, p, resolved.conversationId);
+  if (watchQueue) watchTaskForQueueDrain(taskId, resolved.conversationId);
+  return taskId;
+}
+
+function queueImReply(p: ImClosedLoopPayload, content: string): void {
+  if (!p.connectorId || !p.replyTo) return;
+  enqueueImOutboxText({
+    userId: p.userId,
+    connectorId: p.connectorId,
+    recipient: p.replyTo,
+    receiveIdType: p.receiveIdType,
+    text: content,
+  });
+}
+
+function approvalKindForTool(toolName: string): ImApprovalKind | null {
+  if (toolName === '_tool_authorize') return 'tool_auth';
+  if (toolName === '_path_authorize') return 'path_auth';
+  if (toolName === 'ask_user') return 'ask_user';
+  if (toolName === 'confirm_user') return 'confirm_user';
+  return null;
+}
+
+function renderApprovalPrompt(kind: ImApprovalKind, payload: Record<string, any>): string {
+  if (kind === 'tool_auth') {
+    return [
+      '【需要工具授权】',
+      `工具：${String(payload.toolName || '未知工具')}`,
+      String(payload.argsPreview || '').slice(0, 1200),
+      '回复“同意”批准本任务内使用，回复“拒绝”放弃。',
+    ].filter(Boolean).join('\n');
+  }
+  if (kind === 'path_auth') {
+    const items = Array.isArray(payload.items) ? payload.items : [];
+    return [
+      '【需要访问确认】',
+      `工具：${String(payload.toolName || '未知工具')}`,
+      payload.dangerWhy ? `风险：${payload.dangerWhy}` : '',
+      items.map((item: any) => `${item.action || '访问'}：${item.absPath || item.rawPath || ''}`).join('\n'),
+      '回复“同意”仅允许本次，回复“拒绝”取消。',
+    ].filter(Boolean).join('\n');
+  }
+  if (kind === 'ask_user') {
+    const options = (Array.isArray(payload.options) ? payload.options : [])
+      .map((option: unknown, index: number) => `${index + 1}. ${String(option)}`)
+      .join('\n');
+    return [
+      '【需要你的回答】',
+      String(payload.question || '请补充信息'),
+      options,
+      options ? '回复数字或直接输入答案。' : '直接回复答案。',
+    ].filter(Boolean).join('\n');
+  }
+  const state = payload.state as ImConfirmState | undefined;
+  return state ? renderConfirmPage(state) : '【需要确认】请回复“取消”结束，或回到应用处理。';
+}
+
+function watchImTaskInteractions(
+  taskId: string,
+  p: ImClosedLoopPayload,
+  conversationId: string,
+): void {
+  if (!p.connectorId) return;
+  subscribe(taskId, 0, (event) => {
+    if (event.type === 'tool:execute') {
+      const raw = event as any;
+      const toolName = String(raw.toolName || '');
+      const kind = approvalKindForTool(toolName);
+      if (!kind || !raw.callId) return;
+      const payload: Record<string, any> = kind === 'confirm_user'
+        ? {
+            title: String(raw.args?.title || '用户确认'),
+            state: {
+              title: String(raw.args?.title || '用户确认'),
+              pages: Array.isArray(raw.args?.pages) ? raw.args.pages : [],
+              index: 0,
+              answers: [],
+            },
+          }
+        : { ...(raw.args || {}) };
+      const approval = createImApproval({
+        userId: p.userId,
+        connectorId: p.connectorId!,
+        conversationId,
+        taskId,
+        callId: String(raw.callId),
+        kind,
+        senderId: p.senderId,
+        replyTo: p.replyTo,
+        receiveIdType: p.receiveIdType,
+        payload,
+      });
+      if (approval.status === 'pending') queueImReply(p, renderApprovalPrompt(kind, payload));
+      return;
+    }
+    if (event.type === 'task:completed' || event.type === 'task:error' || event.type === 'task:aborted') {
+      cancelImApprovalsForTask(taskId, event.type === 'task:completed' ? 'expired' : 'cancelled');
+    }
+  });
+}
+
+function currentMappedConversation(connectorId: string, externalUser: string): string | null {
+  const row = db.prepare(
+    'SELECT conversation_id FROM im_conversation_map WHERE connector_id = ? AND external_user = ?',
+  ).get(connectorId, externalUser) as { conversation_id?: string } | undefined;
+  return row?.conversation_id || null;
+}
+
+function handleImApprovalReply(
+  p: ImClosedLoopPayload,
+): { handled: boolean; reply?: string } {
+  if (!p.connectorId) return { handled: false };
+  const conversationId = currentMappedConversation(p.connectorId, p.fromUser);
+  if (!conversationId) return { handled: false };
+  const approval = findImApproval(
+    p.userId,
+    p.connectorId,
+    conversationId,
+    p.senderId,
+    p.replyTo,
+  );
+  if (!approval) return { handled: false };
+
+  if (approval.kind === 'tool_auth' || approval.kind === 'path_auth') {
+    const decision = parseImApprovalReply(p.text, false);
+    if (!decision) {
+      return {
+        handled: true,
+        reply: '当前有待处理的授权请求，请回复“同意”或“拒绝”。',
+      };
+    }
+    const result = approval.kind === 'tool_auth'
+      ? JSON.stringify({ decision: decision === 'approve' ? 'allow' : 'deny' })
+      : JSON.stringify({ decision: decision === 'approve' ? 'once' : 'deny' });
+    resolveToolResult(approval.taskId, approval.callId, result);
+    updateImApproval(approval.id, { status: decision === 'approve' ? 'approved' : 'rejected' });
+    return {
+      handled: true,
+      reply: decision === 'approve' ? '已批准，任务继续执行。' : '已拒绝，本次操作不会执行。',
+    };
+  }
+
+  if (approval.kind === 'ask_user') {
+    if (!p.text.trim() || p.text.trim().startsWith('/')) return { handled: false };
+    resolveToolResult(approval.taskId, approval.callId, p.text.trim());
+    updateImApproval(approval.id, { status: 'answered' });
+    return { handled: true, reply: '回答已提交，任务继续执行。' };
+  }
+
+  const state = approval.payload.state as ImConfirmState | undefined;
+  if (!state) {
+    updateImApproval(approval.id, { status: 'cancelled' });
+    resolveToolResult(approval.taskId, approval.callId, JSON.stringify({
+      cancelled: true,
+      title: String(approval.payload.title || '用户确认'),
+      answers: [],
+      summary: 'IM 确认状态不可用，已取消。',
+    }));
+    return { handled: true, reply: '确认状态不可用，已取消本次操作。' };
+  }
+  const advanced = advanceImConfirm(state, p.text);
+  if (!advanced.done && advanced.state) {
+    updateImApproval(approval.id, {
+      payload: { ...approval.payload, state: advanced.state },
+    });
+    return { handled: true, reply: advanced.nextPrompt || renderConfirmPage(advanced.state) };
+  }
+  resolveToolResult(approval.taskId, approval.callId, advanced.result || JSON.stringify({
+    cancelled: true,
+    title: state.title,
+    answers: state.answers,
+  }));
+  updateImApproval(approval.id, { status: 'answered' });
+  return { handled: true, reply: '确认结果已提交，任务继续执行。' };
+}
+
+async function sendImTaskTerminalResult(
+  p: ImClosedLoopPayload,
+  conversationId: string,
+  event: Record<string, unknown>,
+): Promise<void> {
+  if (event.type === 'task:completed') {
+    const reply = readLastAssistantReply(conversationId) || '（助手未返回有效内容）';
+    queueImReply(p, reply);
+  } else if (event.type === 'task:error') {
+    queueImReply(p, `处理失败：${event.error || '未知错误'}`);
+  }
+}
+
+function deliverImTaskResult(p: ImClosedLoopPayload, conversationId: string, taskId: string): void {
+  subscribe(taskId, 0, (event) => {
+    if (event.type === 'task:completed' || event.type === 'task:error' || event.type === 'task:aborted') {
+      const delivery = sendImTaskTerminalResult(p, conversationId, event as unknown as Record<string, unknown>);
+      activeResultDeliveries.set(conversationId, delivery);
+      void delivery.finally(() => {
+        if (activeResultDeliveries.get(conversationId) === delivery) {
+          activeResultDeliveries.delete(conversationId);
+        }
+        drainImQueue(conversationId);
+      });
+    }
+  });
+}
+
+function drainImQueue(conversationId: string): void {
+  const row = takeNextPendingMessage(conversationId);
+  if (!row) return;
+  let payload: ImClosedLoopPayload;
+  try {
+    payload = JSON.parse(row.payload_json) as ImClosedLoopPayload;
+  } catch {
+    finishPendingMessage(row.id, 'failed');
+    drainImQueue(conversationId);
+    return;
+  }
+  try {
+    const profile = payload.connectorId
+      ? ensureImBotProfile(payload.userId, payload.connectorId)
+      : null;
+    if (!profile) throw new Error('机器人配置不存在');
+    const title = payload.text.length > 24 ? `${payload.text.slice(0, 24)}…` : payload.text;
+    const resolved = resolveImConversationForInbound(
+      payload.connectorId!,
+      payload.fromUser,
+      payload.userId,
+      title,
+      profile,
+    );
+    const taskId = createImTaskForResolved(payload, resolved, false);
+    finishPendingMessage(row.id, 'running', taskId);
+    subscribe(taskId, 0, (event) => {
+      if (event.type === 'task:completed' || event.type === 'task:error' || event.type === 'task:aborted') {
+        void sendImTaskTerminalResult(payload, resolved.conversationId, event as unknown as Record<string, unknown>)
+          .finally(() => {
+            finishPendingMessage(row.id, event.type === 'task:completed' ? 'done' : 'failed', taskId);
+            drainImQueue(resolved.conversationId);
+          });
+      }
+    });
+  } catch (error) {
+    finishPendingMessage(row.id, 'failed');
+    queueImReply(payload, `排队任务未能执行：${error instanceof Error ? error.message : String(error)}`);
+    drainImQueue(conversationId);
+  }
+}
+
+function parseNewConversationCommand(text: string): { title: string } | null {
+  const match = /^\/new(?:\s+([\s\S]+))?$/i.exec(String(text || '').trim());
+  if (!match) return null;
+  return { title: (match[1] || '').trim().slice(0, 80) };
 }
 
 /**
@@ -744,6 +1189,7 @@ function startImTask(
   | { ok: true; kind: 'task'; conversationId: string; taskId: string }
   | { ok: true; kind: 'goal'; conversationId: string; goalId: string; objective: string }
   | { ok: true; kind: 'approval'; reply: string }
+  | { ok: true; kind: 'notice'; conversationId: string; reply: string }
   | { ok: false; reason: string } {
   const inboundExists = () => !!db.prepare(
     'SELECT id FROM im_inbound_event WHERE connector_id = ? AND provider = ? AND external_id = ?',
@@ -768,6 +1214,40 @@ function startImTask(
     );
   };
 
+  let profile: ImBotProfile | null = null;
+  let connectorConfig: Record<string, any> = {};
+  if (p.connectorId) {
+    const connector = db.prepare(
+      'SELECT * FROM im_connector WHERE id = ? AND user_id = ?',
+    ).get(p.connectorId, p.userId) as any;
+    try {
+      connectorConfig = connector ? readImConnectorConfig(connector) : {};
+    } catch {
+      connectorConfig = {};
+    }
+    profile = ensureImBotProfile(p.userId, p.connectorId);
+  }
+
+  if (p.connectorId && profile) {
+    const policy = ensureImAccessPolicy(p.userId, p.connectorId);
+    const decision = evaluateImAccess(policy, {
+      senderId: p.senderId,
+      chatId: p.isGroup ? p.replyTo : p.fromUser,
+      isGroup: p.isGroup,
+      mentioned: p.mentioned,
+    });
+    if (!decision.allowed) {
+      recordImAccessDenied({
+        userId: p.userId,
+        connectorId: p.connectorId,
+        senderId: p.senderId,
+        chatId: p.isGroup ? p.replyTo : p.fromUser,
+        reason: decision.reason,
+      });
+      return { ok: false, reason: 'access_denied' };
+    }
+  }
+
   const approval = handleImGoalApprovalCommand({
     userId: p.userId,
     connectorId: p.connectorId,
@@ -781,21 +1261,70 @@ function startImTask(
     return { ok: true, kind: 'approval', reply: approval.reply };
   }
 
-  let connectorConfig: Record<string, any> = {};
-  if (p.connectorId) {
-    const connector = db.prepare(
-      'SELECT config_json FROM im_connector WHERE id = ? AND user_id = ?',
-    ).get(p.connectorId, p.userId) as { config_json?: string | null } | undefined;
-    try {
-      connectorConfig = connector?.config_json ? JSON.parse(connector.config_json) : {};
-    } catch {
-      connectorConfig = {};
-    }
+  const mappedConversationId = p.connectorId
+    ? currentMappedConversation(p.connectorId, p.fromUser)
+    : null;
+  if (mappedConversationId && inboundExists()) return { ok: false, reason: 'duplicate' };
+  const approvalReply = handleImApprovalReply(p);
+  if (approvalReply.handled) {
+    recordInbound();
+    return {
+      ok: true,
+      kind: 'notice',
+      conversationId: mappedConversationId || '',
+      reply: approvalReply.reply || '审批结果已提交。',
+    };
   }
+
+  const newConversation = parseNewConversationCommand(p.text);
+  if (newConversation && p.connectorId && profile) {
+    if (inboundExists()) return { ok: false, reason: 'duplicate' };
+    recordInbound();
+    const title = newConversation.title || `IM 会话 ${new Date().toLocaleDateString('zh-CN')}`;
+    let resolved: ImConversationResolution;
+    try {
+      resolved = resolveImConversationForInbound(
+        p.connectorId,
+        p.fromUser,
+        p.userId,
+        title,
+        profile,
+        true,
+      );
+    } catch (e: any) {
+      return { ok: false, reason: e?.code || 'bot_profile_invalid' };
+    }
+    return {
+      ok: true,
+      kind: 'notice',
+      conversationId: resolved.conversationId,
+      reply: `已新建会话：${title}`,
+    };
+  }
+
   const goalRoute = resolveImGoalRoute(p.text, connectorConfig);
   if (goalRoute) {
-    const model = getDefaultModel(p.userId);
-    if (!model) return { ok: false, reason: 'no_default_model' };
+    let execution: ImBotExecution | null = null;
+    try {
+      execution = profile
+        ? resolveImBotExecution(p.userId, profile)
+        : (() => {
+          const model = getDefaultModel(p.userId);
+          return model ? {
+            mode: 'office',
+            agentId: 'a_default_assistant',
+            platformId: model.platformId,
+            modelId: model.modelId,
+            reasoningEffort: 'auto' as const,
+            spaceId: null,
+            permissionMode: 'readonly' as const,
+            pathGuard: 'ask' as const,
+          } : null;
+        })();
+    } catch (e: any) {
+      return { ok: false, reason: e?.code || 'bot_profile_invalid' };
+    }
+    if (!execution) return { ok: false, reason: 'no_default_model' };
     const goal = createImGoalFromMessage({
       userId: p.userId,
       connectorId: p.connectorId,
@@ -803,8 +1332,12 @@ function startImTask(
       externalId: p.externalId,
       fromUser: p.fromUser,
       objective: goalRoute.objective,
-      platformId: model.platformId,
-      modelId: model.modelId,
+      platformId: execution.platformId,
+      modelId: execution.modelId,
+      mode: execution.mode,
+      agentId: execution.agentId,
+      spaceId: execution.spaceId,
+      permissionMode: execution.permissionMode,
       goalTemplateId: goalRoute.templateId,
       routeSource: goalRoute.source,
       ruleId: goalRoute.ruleId,
@@ -827,28 +1360,91 @@ function startImTask(
   if (inboundExists()) return { ok: false, reason: 'duplicate' };
   recordInbound();
 
-  const model = getDefaultModel(p.userId);
-  if (!model) return { ok: false, reason: 'no_default_model' };
-
   const title = p.text.length > 24 ? p.text.slice(0, 24) + '…' : p.text;
-  const conversationId = getOrCreateImConversation(p.connectorId || p.provider, p.fromUser, p.userId, title);
+  const fallbackModel = profile ? null : getDefaultModel(p.userId);
+  if (!profile && !fallbackModel) return { ok: false, reason: 'no_default_model' };
+  let resolved: ImConversationResolution;
+  try {
+    resolved = profile
+      ? resolveImConversationForInbound(
+          p.connectorId || p.provider,
+          p.fromUser,
+          p.userId,
+          title,
+          profile,
+        )
+      : (() => {
+        const convId = uuid();
+        const ts = now();
+        db.prepare(
+          `INSERT INTO conversation (
+             id, user_id, title, agent_id, platform_id, model_id, space_id,
+             mcp_servers_json, skill_ids_json, system_prompt, pinned, permission_mode, mode, created_at, updated_at
+           ) VALUES (?, ?, ?, 'a_default_assistant', ?, ?, NULL, '[]', '[]', NULL, 0, 'readonly', 'office', ?, ?)`,
+        ).run(
+          convId,
+          p.userId,
+          title,
+          fallbackModel!.platformId,
+          fallbackModel!.modelId,
+          ts,
+          ts,
+        );
+        db.prepare(
+          `INSERT INTO im_conversation_map (connector_id, external_user, conversation_id, created_at)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(connector_id, external_user)
+           DO UPDATE SET conversation_id = excluded.conversation_id, created_at = excluded.created_at`,
+        ).run(p.connectorId || p.provider, p.fromUser, convId, ts);
+        return {
+          conversationId: convId,
+          execution: {
+            mode: 'office',
+            agentId: 'a_default_assistant',
+            platformId: fallbackModel!.platformId,
+            modelId: fallbackModel!.modelId,
+            reasoningEffort: 'auto' as const,
+            spaceId: null,
+            permissionMode: 'readonly' as const,
+            pathGuard: 'ask' as const,
+          },
+        };
+      })();
+  } catch (e: any) {
+    return { ok: false, reason: e?.code || 'bot_profile_invalid' };
+  }
+
+  const runningTaskId = findRunningTaskId(resolved.conversationId, p.userId);
+  const inboundAction = decideImInboundAction(profile?.messagePolicy || 'queue', !!runningTaskId);
+  if (runningTaskId && inboundAction === 'steer') {
+    const injected = injectUserMessage(resolved.conversationId, p.text, p.userId);
+    if (injected.status === 'injected') {
+      return {
+        ok: true,
+        kind: 'notice',
+        conversationId: resolved.conversationId,
+        reply: '已并入当前任务，将在下一次工具边界后生效。',
+      };
+    }
+  }
+  if (runningTaskId && inboundAction === 'queue') {
+    enqueueImPendingMessage(p, resolved.conversationId);
+    watchTaskForQueueDrain(runningTaskId, resolved.conversationId);
+    return {
+      ok: true,
+      kind: 'notice',
+      conversationId: resolved.conversationId,
+      reply: '已排队，将在当前任务完成后继续处理。',
+    };
+  }
 
   try {
-    const taskId = createTask({
-      conversationId,
-      userId: p.userId,
-      platformId: model.platformId,
-      modelId: model.modelId,
-      userContent: p.text,
-      agentId: 'a_default_assistant',
-      origin: 'im',
-      offlinePolicy: 'skip',
-    });
-    return { ok: true, kind: 'task', conversationId, taskId };
+    const taskId = createImTaskForResolved(p, resolved);
+    return { ok: true, kind: 'task', conversationId: resolved.conversationId, taskId };
   } catch (e: any) {
     // 会话被归档/删除（用户手动收起来的 IM 会话）时不应再触发任务，也不该 500 掉整条 IM 链路
     const msg = String(e?.message || '');
-    logger.warn(`[im] 跳过任务创建（会话不可用）conv=${conversationId}: ${msg}`);
+    logger.warn(`[im] 跳过任务创建（会话不可用）conv=${resolved.conversationId}: ${msg}`);
     return { ok: false, reason: msg.startsWith('CONVERSATION_') ? 'conversation_unavailable' : 'create_task_failed' };
   }
 }
@@ -876,8 +1472,11 @@ export async function runWechatPersonalBridge(
     provider: 'wechat-personal',
     externalId: parsed.messageId,
     text: parsed.text,
+    senderId: parsed.fromUser,
     fromUser: parsed.fromUser,
     toUser: parsed.fromUser,
+    isGroup: false,
+    mentioned: false,
     replyTo: parsed.fromUser,
     rawJson: JSON.stringify(body || {}),
   };
@@ -891,6 +1490,9 @@ export async function runWechatPersonalBridge(
   if (started.kind === 'approval') {
     return { ok: true, reply: started.reply };
   }
+  if (started.kind === 'notice') {
+    return { ok: true, reply: started.reply };
+  }
 
   // 等 AI 任务结束（completed/error），超时给明确错误而不是挂死插件的 hook
   const reply = await new Promise<{ reply: string } | null>((resolve) => {
@@ -902,11 +1504,13 @@ export async function runWechatPersonalBridge(
       if (event.type === 'task:completed') {
         clearTimeout(timer);
         unsubscribe();
-        resolve({ reply: readLastAssistantReply(started.conversationId) || '（助手未返回有效内容）' });
+        const reply = readLastAssistantReply(started.conversationId) || '（助手未返回有效内容）';
+        resolve({ reply });
       } else if (event.type === 'task:error') {
         clearTimeout(timer);
         unsubscribe();
-        resolve({ reply: `处理失败：${(event as any).error || '未知错误'}` });
+        const reply = `处理失败：${(event as any).error || '未知错误'}`;
+        resolve({ reply });
       }
     });
   });
@@ -923,41 +1527,28 @@ function runImClosedLoop(p: ImClosedLoopPayload): { handled: boolean; reason?: s
   }
 
   const started = startImTask(p);
-  if (!started.ok) return { handled: false, reason: started.reason };
+  if (!started.ok) {
+    if (['model_not_found', 'no_default_model', 'agent_unavailable', 'invalid_mode', 'space_not_found'].includes(started.reason)) {
+      queueImReply(p, '机器人执行配置不可用，请在言智「IM 机器人」中检查模式、智能体、模型和工作区。');
+      return { handled: true, reason: started.reason };
+    }
+    return { handled: false, reason: started.reason };
+  }
   if (started.kind === 'goal') {
-    void sendImMessage(p.userId, p.connectorId || '', {
-      to: p.replyTo,
-      content: `目标已创建并开始执行：${started.objective}`,
-      receiveIdType: p.receiveIdType,
-    }).catch(() => {});
+    queueImReply(p, `目标已创建并开始执行：${started.objective}`);
     return { handled: true };
   }
   if (started.kind === 'approval') {
-    void sendImMessage(p.userId, p.connectorId || '', {
-      to: p.replyTo,
-      content: started.reply,
-      receiveIdType: p.receiveIdType,
-    }).catch(() => {});
+    queueImReply(p, started.reply);
+    return { handled: true };
+  }
+  if (started.kind === 'notice') {
+    queueImReply(p, started.reply);
     return { handled: true };
   }
   const { conversationId, taskId } = started;
 
-  subscribe(taskId, 0, (event) => {
-    if (event.type === 'task:completed') {
-      const reply = readLastAssistantReply(conversationId) || '（助手未返回有效内容）';
-      void sendImMessage(p.userId, p.connectorId || '', {
-        to: p.replyTo,
-        content: reply,
-        receiveIdType: p.receiveIdType,
-      }).catch(() => {});
-    } else if (event.type === 'task:error') {
-      void sendImMessage(p.userId, p.connectorId || '', {
-        to: p.replyTo,
-        content: `处理失败：${event.error || '未知错误'}`,
-        receiveIdType: p.receiveIdType,
-      }).catch(() => {});
-    }
-  });
+  deliverImTaskResult(p, conversationId, taskId);
 
   return { handled: true };
 }
@@ -989,8 +1580,11 @@ export function handleImInbound(
     provider: 'feishu',
     externalId: parsed.messageId,
     text: parsed.text,
+    senderId: parsed.openId,
     fromUser: parsed.openId,
     toUser: parsed.chatId,
+    isGroup: parsed.chatType === 'group',
+    mentioned: parsed.mentioned,
     replyTo,
     receiveIdType,
     rawJson: JSON.stringify(body || {}),
@@ -1036,8 +1630,11 @@ export function handleWechatInbound(
     provider: 'wechat',
     externalId: parsed.messageId,
     text: parsed.text,
+    senderId: parsed.fromUser,
     fromUser: parsed.fromUser,
     toUser: parsed.toUser,
+    isGroup: false,
+    mentioned: false,
     replyTo: parsed.fromUser,
     rawJson: JSON.stringify(parsed),
   });
@@ -1088,8 +1685,11 @@ export function handleWechatPersonalInbound(
     provider: 'wechat-personal',
     externalId: parsed.messageId,
     text: parsed.text,
+    senderId: parsed.fromUser,
     fromUser: parsed.fromUser,
     toUser: parsed.fromUser,
+    isGroup: false,
+    mentioned: false,
     replyTo: parsed.fromUser,
     rawJson: JSON.stringify(body || {}),
   });
@@ -1105,6 +1705,7 @@ export interface ParsedDingtalkInbound {
   msgtype: string;
   text: string;
   conversationType: string;
+  isInAtList: boolean;
   senderStaffId: string;
   senderId: string;
   openConversationId: string;
@@ -1121,6 +1722,7 @@ export function parseDingtalkInbound(data: any): ParsedDingtalkInbound {
     msgtype: String(data?.msgtype || 'text'),
     text,
     conversationType: String(data?.conversationType || '1'),
+    isInAtList: data?.isInAtList === true || data?.isInAtList === 1,
     senderStaffId: String(data?.senderStaffId || ''),
     senderId: String(data?.senderId || ''),
     openConversationId: String(data?.openConversationId || ''),
@@ -1162,8 +1764,11 @@ export function handleDingtalkInbound(
     provider: 'dingtalk',
     externalId: parsed.messageId,
     text,
+    senderId: sender,
     fromUser,
     toUser: isGroup ? fromUser : sender,
+    isGroup,
+    mentioned: isGroup && (parsed.isInAtList || /^@\S+/.test(parsed.text.trim())),
     replyTo: fromUser,
     rawJson: JSON.stringify(data || {}),
   });

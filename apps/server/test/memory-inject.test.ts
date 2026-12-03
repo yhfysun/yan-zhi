@@ -352,7 +352,7 @@ describe('记忆注入（端到端）', () => {
     expect(hit.length).toBe(1);
     expect(hit[0].id).toBe('mem_theme');
     // agent_id 为空的记忆归一化为 profile 维度 → 标签 [画像]
-    expect(formatMemoryContext(hit)).toContain('[画像] 用户偏好深色主题');
+    expect(formatMemoryContext(hit)).toContain('[画像|事实] 用户偏好深色主题');
 
     // 词面零命中 → 不注入
     const miss = await retrieveRelevantMemories(USER_ID, null, '明天股票行情');

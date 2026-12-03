@@ -370,7 +370,7 @@ const route = useRoute();
 const router = useRouter();
 const officeSidebarAvailable = computed(() => (
   activeMode.value === 'office'
-  && ['/chat', '/memory', '/scheduled-tasks', '/publish-queue'].includes(route.path)
+  && ['/chat', '/scheduled-tasks', '/publish-queue'].includes(route.path)
 ));
 const currentSidebarAvailable = computed(() =>
   officeSidebarAvailable.value || workspaceSidebarAvailable.value,

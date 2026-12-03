@@ -18,6 +18,10 @@ export interface ImGoalInput {
   objective: string;
   platformId: string;
   modelId: string;
+  mode?: string;
+  agentId?: string;
+  spaceId?: string | null;
+  permissionMode?: string;
   goalTemplateId?: string | null;
   routeSource?: 'command' | 'rule';
   ruleId?: string | null;
@@ -90,17 +94,24 @@ export function createImGoalFromMessage(
     const now = Date.now();
     const conversationId = `conv_${randomUUID()}`;
     const title = objective.length > 24 ? `${objective.slice(0, 24)}…` : objective;
+    const mode = input.mode || 'office';
+    const agentId = input.agentId || 'a_default_assistant';
+    const permissionMode = input.permissionMode || 'readonly';
     db.prepare(`
       INSERT INTO conversation (
         id, user_id, title, agent_id, platform_id, model_id, space_id,
-        mcp_servers_json, skill_ids_json, pinned, created_at, updated_at
-      ) VALUES (?, ?, ?, 'a_default_assistant', ?, ?, NULL, '[]', '[]', 0, ?, ?)
+        mcp_servers_json, skill_ids_json, pinned, permission_mode, mode, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 0, ?, ?, ?, ?)
     `).run(
       conversationId,
       input.userId,
       title,
+      agentId,
       input.platformId,
       input.modelId,
+      input.spaceId || null,
+      permissionMode,
+      mode,
       now,
       now,
     );
@@ -116,7 +127,7 @@ export function createImGoalFromMessage(
     const goal = createGoal({
       userId: input.userId,
       conversationId,
-      agentId: 'a_default_assistant',
+      agentId,
       platformId: input.platformId,
       modelId: input.modelId,
       objective,

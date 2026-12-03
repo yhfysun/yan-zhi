@@ -4,8 +4,8 @@
 // 调度仿 scheduled-tasks.ts：5min 轮询 + ticking 防重叠 + 启动补跑；按配置的每日时刻触发。
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
-import { embedText } from './ollama-embed.js';
-import { vecToBytes, bumpMemoryCache, parseExtractedItems } from './memory-service.js';
+import { bumpMemoryCache, parseExtractedItems } from './memory-service.js';
+import { submitMemoryCandidates, type MemoryCandidateInput } from './memory-candidates.js';
 import { chatViaRow } from './llm-call.js';
 import { createLogger } from './logger.js';
 import { hasActiveUserTasks } from '../llm-task-manager.js';
@@ -166,13 +166,6 @@ async function applyActions(userId: string, rows: CandidateRow[], actions: any[]
   const handled = new Set<string>();
   let deletes = 0;
 
-  const deleteMem = (id: string) => {
-    if (deletes >= MAX_DELETES_PER_RUN) return false;
-    db.prepare('DELETE FROM memory WHERE id = ? AND user_id = ?').run(id, userId);
-    deletes++;
-    return true;
-  };
-
   // merge 组：按 mergeWith 聚合，一次处理一组
   const mergeGroups: Map<string, string[]> = new Map();
   for (const a of actions) {
@@ -194,14 +187,24 @@ async function applyActions(userId: string, rows: CandidateRow[], actions: any[]
       if (action === 'promote') {
         const content = String(a.content || row.content).trim();
         if (!content || handled.has(id)) continue;
-        const meta = { ...parseMeta(row.metadata_json), promoted_from: [id], dream_run_id: dreamRunId };
-        const emb = await embedText(content).catch(() => null);
-        db.prepare(
-          `INSERT INTO memory (id, user_id, agent_id, content, tags_json, metadata_json, embedding, created_at, last_used_at, type)
-           VALUES (?, ?, ?, ?, '[]', ?, ?, ?, ?, 'agent')`,
-        ).run('mem_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
-          userId, row.agent_id, content, JSON.stringify(meta), vecToBytes(emb), Date.now(), Date.now());
-        deleteMem(id);
+        const input: MemoryCandidateInput = {
+          action: 'promote',
+          memoryType: 'agent',
+          kind: 'experience',
+          scopeType: 'agent',
+          scopeId: row.agent_id || userId,
+          agentId: row.agent_id,
+          title: '提升为长期记忆',
+          content,
+          targetIds: [id],
+          sourceType: 'dreaming',
+          risk: 'medium',
+          confidence: 0.82,
+          reasons: ['Dreaming 判断该信息稳定、跨天有复用价值，建议提升为长期记忆。'],
+          source: { dreamRunId, evidence: row.content, sourceMemoryId: id },
+        };
+        await submitMemoryCandidates(userId, [input]);
+        markDigested(id, row, dreamRunId);
         stats.promoted++;
         handled.add(id);
       } else if (action === 'merge') {
@@ -210,21 +213,50 @@ async function applyActions(userId: string, rows: CandidateRow[], actions: any[]
         if (group.some((x) => handled.has(x))) continue;
         const members = group.map((gid) => byId.get(gid)!).filter(Boolean);
         if (members.length < 2) continue;
-        const keeper = members.reduce((oldest, r) => (r.created_at < oldest.created_at ? r : oldest), members[0]);
         const content = String(a.content || members.map((m) => m.content).join('\n')).trim();
-        const emb = await embedText(content).catch(() => null);
-        const keeperMeta = { ...parseMeta(keeper.metadata_json), dream_run_id: dreamRunId, merged_from: members.map((m) => m.id).filter((x) => x !== keeper.id) };
-        db.prepare('UPDATE memory SET content = ?, embedding = ?, metadata_json = ?, last_used_at = ? WHERE id = ?')
-          .run(content, vecToBytes(emb), JSON.stringify(keeperMeta), Date.now(), keeper.id);
+        await submitMemoryCandidates(userId, [{
+          action: 'merge',
+          memoryType: 'agent',
+          kind: 'fact',
+          scopeType: 'agent',
+          scopeId: members[0].agent_id || userId,
+          agentId: members[0].agent_id,
+          title: '合并重复记忆',
+          content,
+          targetIds: members.map((m) => m.id),
+          sourceType: 'dreaming',
+          risk: 'high',
+          confidence: 0.86,
+          reasons: ['Dreaming 检测到多条记忆语义重复，合并后会减少重复召回。'],
+          source: { dreamRunId, sourceMemoryIds: members.map((m) => m.id) },
+        }]);
         for (const m of members) {
-          if (m.id !== keeper.id && deleteMem(m.id)) { /* deleted */ }
+          markDigested(m.id, m, dreamRunId);
           handled.add(m.id);
         }
         stats.merged++;
       } else if (action === 'discard') {
         // 防误删：淘汰候选（use_count=0 且超 30 天）或带 reason 的可删；其余降级为 keep
         const isStale = row.use_count === 0 && (Date.now() - row.created_at) > 30 * 86_400_000;
-        if ((isStale || a.reason) && !handled.has(id) && deleteMem(id)) {
+        if ((isStale || a.reason) && !handled.has(id) && deletes < MAX_DELETES_PER_RUN) {
+          await submitMemoryCandidates(userId, [{
+            action: 'delete',
+            memoryType: row.type === 'session' ? 'session' : row.type === 'daily' ? 'daily' : 'agent',
+            kind: 'fact',
+            scopeType: row.type === 'session' ? 'session' : 'agent',
+            scopeId: row.agent_id || userId,
+            agentId: row.agent_id,
+            title: '删除失效记忆',
+            content: row.content,
+            targetIds: [id],
+            sourceType: 'dreaming',
+            risk: 'high',
+            confidence: 0.9,
+            reasons: [String(a.reason || 'Dreaming 判断该记忆已过期或不再适用。')],
+            source: { dreamRunId, sourceMemoryId: id },
+          }]);
+          markDigested(id, row, dreamRunId);
+          deletes++;
           stats.discarded++;
         } else {
           markDigested(id, row, dreamRunId);

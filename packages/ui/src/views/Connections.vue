@@ -2,10 +2,10 @@
   <div class="page">
     <header class="page-header">
       <div>
-        <h2 class="page-title">IM 连接</h2>
-        <div class="page-sub">接入飞书 / 企业微信 / 钉钉，按向导一步步来</div>
+        <h2 class="page-title">IM 机器人</h2>
+        <div class="page-sub">接入飞书 / 企业微信 / 钉钉 / 个人微信，并绑定执行模式、智能体和工作区</div>
       </div>
-      <el-button type="primary" :icon="Plus" @click="openCreate">添加连接器</el-button>
+      <el-button type="primary" :icon="Plus" @click="openCreate">添加机器人</el-button>
     </header>
 
     <div v-if="loading" class="connector-grid">
@@ -13,7 +13,7 @@
         <el-skeleton animated :rows="4" />
       </div>
     </div>
-    <el-empty v-else-if="connectors.length === 0" description="还没有 IM 连接器，点右上角添加" />
+    <el-empty v-else-if="connectors.length === 0" description="还没有 IM 机器人，点右上角添加" />
     <div v-else class="connector-grid">
       <el-card v-for="c in connectors" :key="c.id" class="connector-card">
         <div class="connector-head">
@@ -22,6 +22,15 @@
         </div>
         <div class="connector-name">{{ c.name }}</div>
         <div class="connector-config">{{ configSummary(c) }}</div>
+        <div class="execution-summary" aria-label="机器人执行配置">
+          <span><b>{{ modeLabel(c.botProfile?.mode) }}</b><em>模式</em></span>
+          <span><b>{{ agentLabel(c.botProfile?.agentId) }}</b><em>智能体</em></span>
+          <span><b>{{ modelLabel(c.botProfile) }}</b><em>模型</em></span>
+          <span><b>{{ spaceLabel(c.botProfile?.spaceId) }}</b><em>工作区</em></span>
+          <span><b>{{ accessSummary(c.accessPolicy) }}</b><em>访问</em></span>
+          <span><b>{{ c.pendingApprovals || 0 }} 条</b><em>待审批</em></span>
+          <span><b>{{ c.outbox?.failed ? `${c.outbox.failed} 条失败` : `${c.outbox?.pending || 0} 条投递中` }}</b><em>消息</em></span>
+        </div>
         <div v-if="c.provider === 'feishu'" class="feishu-auth">
           <span class="feishu-auth-state" :class="{ linked: c.feishuUserAuth?.linked }">
             {{ c.feishuUserAuth?.linked
@@ -36,6 +45,7 @@
           </el-button>
         </div>
         <div class="connector-actions">
+          <el-button size="small" :icon="Bell" @click="openRunState(c)">状态</el-button>
           <el-button size="small" :icon="Connection" @click="testConnector(c)">测试</el-button>
           <el-button size="small" :icon="Promotion" @click="openExport(c)">导出码</el-button>
           <el-button size="small" :icon="Edit" @click="openEdit(c)">编辑</el-button>
@@ -45,7 +55,7 @@
     </div>
 
     <!-- 配置向导 -->
-    <el-dialog v-model="showWizard" :title="editingId ? '编辑连接器' : '添加连接器'" width="640px" :close-on-click-modal="false">
+    <el-dialog v-model="showWizard" :title="editingId ? '编辑机器人' : '添加机器人'" width="640px" :close-on-click-modal="false">
       <el-steps :active="step" finish-status="success" align-center class="wizard-steps">
         <el-step title="方式" />
         <el-step title="平台" />
@@ -140,6 +150,14 @@
             <el-form-item label="名称">
               <el-input v-model="form.name" placeholder="如：团队通知机器人" />
             </el-form-item>
+            <ImExecutionProfileFields
+              v-model="executionProfile"
+              :agents="executionAgents"
+              :models="executionModels"
+              :spaces="executionSpaces"
+              :platforms="executionPlatforms"
+            />
+            <ImAccessPolicyFields v-model="accessPolicy" :attempts="accessAttempts" />
             <el-form-item label="目标模板">
               <el-select v-model="form.goalTemplateId" clearable filterable placeholder="不绑定">
                 <el-option
@@ -175,12 +193,12 @@
                 <span class="field-help">凭证与基础信息页顶部</span>
               </el-form-item>
               <el-form-item label="App Secret">
-                <el-input v-model="form.appSecret" type="password" show-password />
-                <span class="field-help">同页，点「显示」复制</span>
+                <el-input v-model="form.appSecret" type="password" show-password :placeholder="secretPlaceholder('appSecret')" />
+                <span class="field-help">{{ secretHelp('appSecret', '同页，点「显示」复制') }}</span>
               </el-form-item>
               <el-form-item label="Verify Token">
-                <el-input v-model="form.verificationToken" />
-                <span class="field-help">事件与回调页，配回调后生成（收消息必需）</span>
+                <el-input v-model="form.verificationToken" :placeholder="secretPlaceholder('verificationToken')" />
+                <span class="field-help">{{ secretHelp('verificationToken', '事件与回调页，配回调后生成（收消息必需）') }}</span>
               </el-form-item>
             </template>
             <template v-else-if="form.provider === 'wechat'">
@@ -189,15 +207,15 @@
                 <span class="field-help">我的企业页的企业ID</span>
               </el-form-item>
               <el-form-item label="Secret">
-                <el-input v-model="form.secret" type="password" show-password />
-                <span class="field-help">应用详情页的 Secret</span>
+                <el-input v-model="form.secret" type="password" show-password :placeholder="secretPlaceholder('secret')" />
+                <span class="field-help">{{ secretHelp('secret', '应用详情页的 Secret') }}</span>
               </el-form-item>
               <el-form-item label="Agent ID">
                 <el-input v-model="form.agentId" />
                 <span class="field-help">应用详情页的 AgentId</span>
               </el-form-item>
             <el-form-item label="Token">
-              <el-input v-model="form.token">
+              <el-input v-model="form.token" :placeholder="secretPlaceholder('token')">
                 <template #append>
                   <el-button @click="genWechatCreds('token')">生成</el-button>
                 </template>
@@ -205,7 +223,7 @@
               <span class="field-help">接收消息 > API接收 设置的 Token（收消息必需，可一键生成）</span>
             </el-form-item>
             <el-form-item label="EncodingAESKey">
-              <el-input v-model="form.encodingAesKey">
+              <el-input v-model="form.encodingAesKey" :placeholder="secretPlaceholder('encodingAesKey')">
                 <template #append>
                   <el-button @click="genWechatCreds('aes')">生成</el-button>
                 </template>
@@ -219,8 +237,8 @@
                 <span class="field-help">凭证与基础信息页的 Client ID / AppKey</span>
               </el-form-item>
               <el-form-item label="Client Secret">
-                <el-input v-model="form.clientSecret" type="password" show-password />
-                <span class="field-help">同页的 Client Secret / AppSecret</span>
+                <el-input v-model="form.clientSecret" type="password" show-password :placeholder="secretPlaceholder('clientSecret')" />
+                <span class="field-help">{{ secretHelp('clientSecret', '同页的 Client Secret / AppSecret') }}</span>
               </el-form-item>
             </template>
             <!-- 个人微信一键面板（与名称同屏） -->
@@ -281,8 +299,8 @@
         <!-- 步骤 5：完成 -->
         <div v-else-if="step === 5" class="step-done">
           <el-icon :size="40" class="done-icon"><CircleCheckFilled /></el-icon>
-          <div class="done-text">连接器已保存并验证通过</div>
-          <div class="done-sub">到左侧导航「消息」即可收发会话</div>
+          <div class="done-text">机器人已保存并验证通过</div>
+          <div class="done-sub">到左侧导航「消息」即可查看会话；调整执行配置后发送 /new 开始新会话</div>
         </div>
       </div>
 
@@ -301,26 +319,126 @@
     <el-dialog v-model="showQr" title="导出配置二维码" width="320px">
       <div class="qr-wrap">
         <img v-if="qrDataUrl" :src="qrDataUrl" alt="配置二维码" class="qr-img" />
+        <div class="qr-secret-warning" role="alert">
+          <el-icon><WarningFilled /></el-icon>
+          <span>二维码包含连接器密钥，请仅交给可信设备，使用后及时删除图片。</span>
+        </div>
         <div class="qr-tip">在另一台设备「添加连接器 > 扫码导入」识别此图，即可一键填入</div>
         <el-button v-if="qrDataUrl" :icon="Download" @click="downloadQr">保存图片</el-button>
       </div>
     </el-dialog>
+
+    <el-drawer
+      v-model="showRunState"
+      :with-header="false"
+      size="min(480px, 94vw)"
+      class="run-state-drawer"
+    >
+      <div v-if="runStateConnector" class="run-state">
+        <header class="run-state-head">
+          <div>
+            <span>运行状态</span>
+            <h2>{{ runStateConnector.name }}</h2>
+          </div>
+          <button type="button" aria-label="关闭运行状态" @click="showRunState = false">
+            <el-icon><Close /></el-icon>
+          </button>
+        </header>
+
+        <div class="run-state-overview">
+          <div><span>待审批</span><b>{{ runStateConnector.pendingApprovals || 0 }}</b></div>
+          <div><span>投递中</span><b>{{ runStateConnector.outbox?.pending || 0 }}</b></div>
+          <div :class="{ danger: runStateConnector.outbox?.failed }">
+            <span>失败</span><b>{{ runStateConnector.outbox?.failed || 0 }}</b>
+          </div>
+        </div>
+
+        <div class="run-state-actions">
+          <el-button :icon="Refresh" :loading="runStateLoading" @click="refreshRunState()">刷新</el-button>
+          <el-button
+            type="primary"
+            :icon="Promotion"
+            :loading="runStateLoading"
+            @click="processRunOutbox"
+          >
+            {{ runStateConnector.outbox?.failed ? '重试失败并处理' : '处理队列' }}
+          </el-button>
+        </div>
+
+        <section class="run-state-section">
+          <div class="run-state-section-head">
+            <h3>待审批</h3>
+            <span>{{ runApprovals.length }} 条</span>
+          </div>
+          <div v-if="runStateLoading && !runApprovals.length" class="run-state-empty">正在读取审批…</div>
+          <div v-else-if="!runApprovals.length" class="run-state-empty">
+            当前没有等待 IM 回复的审批。
+          </div>
+          <article v-for="approval in runApprovals" :key="approval.id" class="run-state-row">
+            <div class="run-state-row-head">
+              <b>{{ approvalKindLabel(approval.kind) }}</b>
+              <span>{{ formatRunTime(approval.createdAt) }}</span>
+            </div>
+            <p>{{ approvalSummary(approval) }}</p>
+            <small>请在对应 IM 会话中回复，任务会继续沿用原执行上下文。</small>
+          </article>
+        </section>
+
+        <section class="run-state-section">
+          <div class="run-state-section-head">
+            <h3>消息投递</h3>
+            <span>最近 {{ runOutbox.length }} 条</span>
+          </div>
+          <div v-if="runStateLoading && !runOutbox.length" class="run-state-empty">正在读取队列…</div>
+          <div v-else-if="!runOutbox.length" class="run-state-empty">还没有待投递或历史消息。</div>
+          <article v-for="item in runOutbox" :key="item.id" class="run-state-row">
+            <div class="run-state-row-head">
+              <b :class="['outbox-status', item.status]">{{ outboxStatusLabel(item.status) }}</b>
+              <span>{{ formatRunTime(item.createdAt) }}</span>
+            </div>
+            <p>{{ outboxPreview(item.content) }}</p>
+            <small>
+              分片 {{ item.chunkIndex }}/{{ item.chunkTotal }} · 尝试 {{ item.attempts }} 次
+              <template v-if="item.lastError"> · {{ item.lastError }}</template>
+            </small>
+          </article>
+        </section>
+      </div>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { Plus, Promotion, Edit, Delete, Upload, EditPen, ArrowLeft, ArrowRight, CircleCheckFilled, Download, Connection } from '@element-plus/icons-vue';
+import { Plus, Promotion, Edit, Delete, Upload, EditPen, ArrowLeft, ArrowRight, CircleCheckFilled, Download, Connection, WarningFilled, Bell, Refresh, Close } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { api, LOCAL_API_BASE } from '../api/client';
+import ImExecutionProfileFields from '../components/im/ImExecutionProfileFields.vue';
+import ImAccessPolicyFields from '../components/im/ImAccessPolicyFields.vue';
+import {
+  defaultImAccessPolicy,
+  defaultImExecutionProfile,
+  type ImAccessAttempt,
+  type ImAccessPolicyForm,
+  type ImExecutionAgentOption,
+  type ImExecutionModelOption,
+  type ImExecutionPlatformOption,
+  type ImExecutionProfileForm,
+  type ImExecutionSpaceOption,
+} from '../components/im/execution-profile';
 
 const connectors = ref<any[]>([]);
 const loading = ref(false);
 const showWizard = ref(false);
 const showQr = ref(false);
 const qrDataUrl = ref('');
+const showRunState = ref(false);
+const runStateConnector = ref<any>(null);
+const runStateLoading = ref(false);
+const runApprovals = ref<any[]>([]);
+const runOutbox = ref<any[]>([]);
 const step = ref(0);
 const editingId = ref('');
 const saving = ref(false);
@@ -347,6 +465,14 @@ const form = ref({
   clientSecret: '',
 });
 const goalTemplates = ref<Array<{ id: string; name: string }>>([]);
+const executionProfile = ref<ImExecutionProfileForm>(defaultImExecutionProfile());
+const executionAgents = ref<ImExecutionAgentOption[]>([]);
+const executionModels = ref<ImExecutionModelOption[]>([]);
+const executionSpaces = ref<ImExecutionSpaceOption[]>([]);
+const executionPlatforms = ref<ImExecutionPlatformOption[]>([]);
+const accessPolicy = ref<ImAccessPolicyForm>(defaultImAccessPolicy());
+const accessAttempts = ref<ImAccessAttempt[]>([]);
+const secretConfigured = ref<Record<string, boolean>>({});
 
 const callbackBase = computed(() => {
   if (typeof window !== 'undefined' && window.location && window.location.origin && !window.location.origin.startsWith('file')) {
@@ -359,11 +485,51 @@ const callbackBase = computed(() => {
 onMounted(() => {
   void load();
   void loadGoalTemplates();
+  void loadExecutionOptions();
 });
 
 async function loadGoalTemplates() {
   const res = await api.get<any>('/llm/goal-templates');
   if (!('error' in res)) goalTemplates.value = res.data || [];
+}
+
+async function loadExecutionOptions() {
+  const [agentsRes, modelsRes, spacesRes, platformsRes] = await Promise.all([
+    api.get<any[]>('/agents'),
+    api.get<any[]>('/platforms/all-models'),
+    api.get<any[]>('/spaces'),
+    api.get<any[]>('/platforms'),
+  ]);
+  if (!('error' in agentsRes)) {
+    executionAgents.value = (agentsRes.data || []).filter((agent: any) => {
+      const kind = agent.agent_kind ?? agent.agentKind ?? 'main';
+      return kind !== 'sub' && agent.type !== 'workflow';
+    });
+  }
+  if (!('error' in modelsRes)) {
+    executionModels.value = (modelsRes.data || []).map((model: any) => ({
+      id: model.id,
+      platformId: model.platform_id,
+      modelId: model.model_id,
+      alias: model.alias,
+      type: model.type,
+      enabled: !!model.enabled,
+      visible: model.visible === undefined || model.visible === null ? true : !!model.visible,
+    }));
+  }
+  if (!('error' in spacesRes)) {
+    executionSpaces.value = (spacesRes.data || []).map((space: any) => ({
+      id: space.id,
+      name: space.name,
+      dirPath: space.dirPath || space.dir_path || '',
+    }));
+  }
+  if (!('error' in platformsRes)) {
+    executionPlatforms.value = (platformsRes.data || []).map((platform: any) => ({
+      id: platform.id,
+      name: platform.name,
+    }));
+  }
 }
 
 function addGoalRule() {
@@ -568,6 +734,10 @@ function resetForm() {
   testResult.value = '';
   testError.value = '';
   form.value = { provider: 'feishu', name: '', goalTemplateId: '', goalRules: [], appId: '', appSecret: '', verificationToken: '', corpId: '', secret: '', agentId: '', token: '', encodingAesKey: '', botName: '', clientId: '', clientSecret: '' };
+  executionProfile.value = defaultImExecutionProfile();
+  accessPolicy.value = defaultImAccessPolicy();
+  accessAttempts.value = [];
+  secretConfigured.value = {};
 }
 
 function openCreate() {
@@ -578,6 +748,7 @@ function openCreate() {
 
 function openEdit(c: any) {
   const config = c.config || {};
+  const botProfile = c.botProfile || {};
   form.value = {
     provider: c.provider,
     name: c.name,
@@ -600,6 +771,26 @@ function openEdit(c: any) {
     clientId: config.clientId || '',
     clientSecret: config.clientSecret || '',
   };
+  executionProfile.value = {
+    mode: botProfile.mode || 'office',
+    agentId: botProfile.agentId || 'a_default_assistant',
+    platformId: botProfile.platformId || null,
+    modelId: botProfile.modelId || null,
+    reasoningEffort: botProfile.reasoningEffort || 'auto',
+    spaceId: botProfile.spaceId || null,
+    permissionMode: botProfile.permissionMode || 'readonly',
+    pathGuard: botProfile.pathGuard || 'ask',
+    taskType: botProfile.taskType || null,
+    messagePolicy: botProfile.messagePolicy === 'steer' ? 'steer' : 'queue',
+  };
+  accessPolicy.value = {
+    allowedUsers: Array.isArray(c.accessPolicy?.allowedUsers) ? [...c.accessPolicy.allowedUsers] : [],
+    allowedGroups: Array.isArray(c.accessPolicy?.allowedGroups) ? [...c.accessPolicy.allowedGroups] : [],
+    groupRequireMention: c.accessPolicy?.groupRequireMention !== false,
+  };
+  accessAttempts.value = [];
+  secretConfigured.value = c.secretConfigured || {};
+  void loadAccessPolicy(c.id);
   editingId.value = c.id;
   testResult.value = '';
   testError.value = '';
@@ -630,6 +821,24 @@ async function testAndSave() {
     return;
   }
   if (!editingId.value) editingId.value = res.data.id;
+  const profileRes = await api.patch<any>(
+    `/im/connectors/${editingId.value}/profile`,
+    executionProfile.value,
+  );
+  if ('error' in profileRes) {
+    testResult.value = 'fail';
+    testError.value = profileRes.error;
+    return;
+  }
+  const accessRes = await api.patch<any>(
+    `/im/connectors/${editingId.value}/access`,
+    accessPolicy.value,
+  );
+  if ('error' in accessRes) {
+    testResult.value = 'fail';
+    testError.value = accessRes.error;
+    return;
+  }
   // 个人微信：保存后自动装配桥接插件并拉起网关（失败给出可行动错误，不再假装通过）
   if (form.value.provider === 'wechat-personal') {
     ocAssembling.value = true;
@@ -741,13 +950,160 @@ function configSummary(c: any) {
     : '';
   const goalSuffix = templateName ? ` · 目标模板 ${templateName}` : '';
   if (c.provider === 'feishu') return (config.appId ? `App ID ${config.appId}` : '未配置凭据') + goalSuffix;
-  if (c.provider === 'wechat-personal') return (config.bridgeToken ? '本机 OpenClaw 桥接' : '未连接') + goalSuffix;
+  if (c.provider === 'wechat-personal') return (c.secretConfigured?.bridgeToken ? '本机 OpenClaw 桥接' : '未连接') + goalSuffix;
   if (c.provider === 'dingtalk') return (config.clientId ? `Client ID ${config.clientId}` : '未配置凭据') + goalSuffix;
   return (config.corpId ? `Corp ID ${config.corpId}` : '未配置凭据') + goalSuffix;
 }
 
+function modeLabel(mode?: string) {
+  return ({
+    office: '办公模式',
+    dev: '开发模式',
+    ops: '运维模式',
+    sec: '安全模式',
+    wf: '工作流模式',
+    rpa: '自动化模式',
+    clip: '剪辑模式',
+    shop: '店铺运营模式',
+    learning: '学习模式',
+  } as Record<string, string>)[mode || ''] || mode || '办公模式';
+}
+
+function agentLabel(agentId?: string) {
+  return executionAgents.value.find((agent) => agent.id === agentId)?.name || '默认助手';
+}
+
+function modelLabel(profile?: any) {
+  if (!profile?.modelId) return '跟随默认';
+  return executionModels.value.find((model) => model.id === profile.modelId)?.alias
+    || executionModels.value.find((model) => model.id === profile.modelId)?.modelId
+    || '模型不可用';
+}
+
+function spaceLabel(spaceId?: string | null) {
+  if (!spaceId) return '未绑定';
+  return executionSpaces.value.find((space) => space.id === spaceId)?.name || '工作区不可用';
+}
+
+function accessSummary(policy?: ImAccessPolicyForm) {
+  if (!policy) return '白名单';
+  const users = Array.isArray(policy.allowedUsers) ? policy.allowedUsers.length : 0;
+  const groups = Array.isArray(policy.allowedGroups) ? policy.allowedGroups.length : 0;
+  return `${users} 人 / ${groups} 群`;
+}
+
+function secretPlaceholder(key: string): string {
+  return secretConfigured.value[key] ? '已加密保存，留空保持不变' : '';
+}
+
+function secretHelp(key: string, fallback: string): string {
+  return secretConfigured.value[key]
+    ? '密钥已保存在本机加密存储中；如不轮换请留空。'
+    : fallback;
+}
+
+async function loadAccessPolicy(connectorId: string) {
+  const res = await api.get<any>(`/im/connectors/${connectorId}/access`);
+  if ('error' in res || !res.data) return;
+  const policy = res.data.policy || {};
+  accessPolicy.value = {
+    allowedUsers: Array.isArray(policy.allowedUsers) ? [...policy.allowedUsers] : [],
+    allowedGroups: Array.isArray(policy.allowedGroups) ? [...policy.allowedGroups] : [],
+    groupRequireMention: policy.groupRequireMention !== false,
+  };
+  accessAttempts.value = Array.isArray(res.data.attempts) ? res.data.attempts : [];
+}
+
+async function openRunState(connector: any) {
+  runStateConnector.value = connector;
+  showRunState.value = true;
+  await refreshRunState();
+}
+
+async function refreshRunState() {
+  const connector = runStateConnector.value;
+  if (!connector) return;
+  runStateLoading.value = true;
+  const [approvalsRes, outboxRes] = await Promise.all([
+    api.get<any[]>(`/im/approvals?connectorId=${encodeURIComponent(connector.id)}&status=pending&limit=50`),
+    api.get<any[]>(`/im/connectors/${connector.id}/outbox?limit=50`),
+  ]);
+  if ('error' in approvalsRes) {
+    ElMessage.error(approvalsRes.error);
+  } else {
+    runApprovals.value = approvalsRes.data || [];
+  }
+  if ('error' in outboxRes) {
+    ElMessage.error(outboxRes.error);
+  } else {
+    runOutbox.value = outboxRes.data || [];
+  }
+  runStateLoading.value = false;
+}
+
+async function processRunOutbox() {
+  const connector = runStateConnector.value;
+  if (!connector) return;
+  runStateLoading.value = true;
+  const hasFailed = Number(connector.outbox?.failed || 0) > 0;
+  const res = hasFailed
+    ? await api.post<any>('/im/outbox/retry', { connectorId: connector.id, limit: 50 })
+    : await api.post<any>('/im/outbox/flush', { limit: 50 });
+  runStateLoading.value = false;
+  if ('error' in res) {
+    ElMessage.error(res.error);
+    return;
+  }
+  ElMessage.success(hasFailed ? '失败消息已重新排队并处理' : '投递队列已处理');
+  await load();
+  runStateConnector.value = connectors.value.find((item) => item.id === connector.id) || connector;
+  await refreshRunState();
+}
+
+function approvalKindLabel(kind: string): string {
+  return {
+    tool_auth: '工具授权',
+    path_auth: '路径访问确认',
+    ask_user: '等待补充信息',
+    confirm_user: '任务确认',
+  }[kind] || '任务审批';
+}
+
+function approvalSummary(approval: any): string {
+  const payload = approval.payload || {};
+  if (approval.kind === 'tool_auth') return `工具：${String(payload.toolName || '未知工具')}`;
+  if (approval.kind === 'path_auth') return `工具：${String(payload.toolName || '未知工具')}`;
+  if (approval.kind === 'ask_user') return String(payload.question || '等待你补充信息');
+  return String(payload.title || '等待你确认任务操作');
+}
+
+function outboxStatusLabel(status: string): string {
+  return {
+    pending: '待发送',
+    sending: '发送中',
+    retry: '等待重试',
+    failed: '发送失败',
+    sent: '已发送',
+  }[status] || status;
+}
+
+function outboxPreview(content: string): string {
+  const value = String(content || '').replace(/\s+/g, ' ').trim();
+  return value.length > 90 ? `${value.slice(0, 90)}...` : value;
+}
+
+function formatRunTime(value: number): string {
+  if (!value) return '';
+  return new Date(value).toLocaleString('zh-CN', { hour12: false });
+}
+
 async function openExport(c: any) {
-  const text = JSON.stringify({ provider: c.provider, name: c.name, config: c.config });
+  const exported = await api.post<any>(`/im/connectors/${c.id}/export`, {});
+  if ('error' in exported) {
+    ElMessage.error(exported.error);
+    return;
+  }
+  const text = JSON.stringify(exported.data);
   qrDataUrl.value = await QRCode.toDataURL(text, { width: 240, margin: 1 });
   showQr.value = true;
 }
@@ -804,6 +1160,10 @@ async function onImportFile(event: Event) {
     clientId: config.clientId || '',
     clientSecret: config.clientSecret || '',
   };
+  executionProfile.value = defaultImExecutionProfile();
+  accessPolicy.value = defaultImAccessPolicy();
+  accessAttempts.value = [];
+  secretConfigured.value = {};
   editingId.value = '';
   testResult.value = '';
   testError.value = '';
@@ -929,6 +1289,40 @@ async function decodeQrImage(file: File): Promise<string | null> {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.execution-summary {
+  margin-top: 12px;
+  padding: 10px 0 2px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  border-top: 1px solid color-mix(in srgb, var(--skin-text, var(--color-text)) 9%, transparent);
+}
+
+.execution-summary span {
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.execution-summary b {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 11px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.execution-summary em {
+  flex: none;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-style: normal;
 }
 
 .feishu-auth {
@@ -1097,11 +1491,201 @@ async function decodeQrImage(file: File): Promise<string | null> {
   text-align: center;
 }
 
+.qr-secret-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 24%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-warning) 8%, var(--skin-panel-bg, var(--glass-bg)));
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 17px;
+}
+
+.qr-secret-warning .el-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--color-warning);
+}
+
+.run-state {
+  display: grid;
+  gap: 18px;
+}
+
+.run-state-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.run-state-head > div {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.run-state-head span {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-weight: 650;
+}
+
+.run-state-head h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.run-state-head button {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--skin-text, var(--color-text)) 12%, transparent);
+  border-radius: 6px;
+  background: var(--skin-input-bg, var(--color-bg-elevated));
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.run-state-head button:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.run-state-overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.run-state-overview > div {
+  min-width: 0;
+  padding: 10px;
+  display: grid;
+  gap: 3px;
+  border: 1px solid color-mix(in srgb, var(--skin-text, var(--color-text)) 10%, transparent);
+  border-radius: 7px;
+  background: var(--skin-panel-bg, var(--glass-bg));
+}
+
+.run-state-overview span {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.run-state-overview b {
+  color: var(--color-text);
+  font-size: 20px;
+  line-height: 24px;
+}
+
+.run-state-overview .danger b {
+  color: var(--color-danger);
+}
+
+.run-state-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.run-state-section {
+  display: grid;
+  gap: 8px;
+}
+
+.run-state-section-head,
+.run-state-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.run-state-section-head h3 {
+  margin: 0;
+  font-size: 13px;
+}
+
+.run-state-section-head > span,
+.run-state-row-head > span {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+}
+
+.run-state-empty {
+  padding: 18px 12px;
+  border: 1px dashed color-mix(in srgb, var(--skin-text, var(--color-text)) 12%, transparent);
+  border-radius: 7px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  text-align: center;
+}
+
+.run-state-row {
+  padding: 10px;
+  display: grid;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--skin-text, var(--color-text)) 10%, transparent);
+  border-radius: 7px;
+  background: var(--skin-panel-bg, var(--glass-bg));
+}
+
+.run-state-row-head b {
+  font-size: 12px;
+}
+
+.run-state-row p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.run-state-row small {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
+.outbox-status {
+  color: var(--color-text-secondary);
+}
+
+.outbox-status.sending,
+.outbox-status.retry {
+  color: var(--color-warning);
+}
+
+.outbox-status.failed {
+  color: var(--color-danger);
+}
+
+.outbox-status.sent {
+  color: var(--color-success);
+}
+
 @media (max-width: 767px) {
   .connector-grid {
     grid-template-columns: 1fr;
   }
   .step-choice {
+    grid-template-columns: 1fr;
+  }
+
+  .run-state-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .execution-summary {
     grid-template-columns: 1fr;
   }
 }

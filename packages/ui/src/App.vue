@@ -250,7 +250,7 @@ const mobileShellAsRoot = computed(() => (
 const officeAiShellActive = computed(() => (
   !mobileShellAsRoot.value
   && activeMode.value === 'office'
-  && ['/chat', '/memory', '/scheduled-tasks', '/publish-queue', '/pet-settings'].includes(route.path)
+  && ['/chat', '/scheduled-tasks', '/publish-queue', '/pet-settings'].includes(route.path)
 ));
 const officeAiSidebarR = useResizable('office_ai_sidebar', 268, 232, 440);
 
@@ -793,7 +793,7 @@ const ROUTE_TITLES: Record<string, string> = {
   chat: '任务',
   'chat-hub': '消息',
   peers: '客户端节点',
-  memory: '记忆管理',
+    memory: '记忆中心',
   plugins: '插件管理',
   'data-sources': '数据源',
   ontologies: '本体管理',

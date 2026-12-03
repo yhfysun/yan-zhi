@@ -165,6 +165,8 @@ import {
 } from './services/background-jobs.js';
 import { wakeConversationForBackgroundJob } from './services/background-job-wake.js';
 import { startBackgroundJobRuntime } from './services/background-job-runtime.js';
+import { migrateImConnectorSecrets } from './services/im-credentials.js';
+import { startImOutboxWorker } from './services/im-outbox.js';
 // ★★★ 日志落盘（2026-10-10）：必须在**其它模块打日志之前**配置好，
 //   否则启动早期的日志（db/插件/迁移）拿不到文件流，只进控制台 → 重启后现场丢失。
 //   ★ 为什么落 DATA_DIR/logs：与 data.db 同根，卸载/清理数据时一并带走，不散落。
@@ -188,6 +190,14 @@ if (!serverInstanceLock.acquired) {
 
 // 企业工作台表结构：必须显式初始化，模块导入不得有建表副作用（否则 mock DB 的既有测试会在 import 阶段崩）。
 ensureEnterpriseSchema();
+
+try {
+  const migrated = migrateImConnectorSecrets();
+  if (migrated > 0) logger.info(`[im] 已加密迁移 ${migrated} 个连接器配置`);
+} catch (e) {
+  logger.warn('[im] 连接器凭据加密迁移失败:', e);
+}
+startImOutboxWorker();
 
 setPlatformAdapter(nodeAdapter);
 
@@ -1199,6 +1209,11 @@ try {
     await registerPkgOrSource('director-mode', async () => {
       const { directorModeManifest, directorModeModule } = await import('./plugins/director-mode.js');
       await mgr.registerBuiltin(directorModeManifest, directorModeModule);
+    });
+    // 小说工作室：独立创作模式，桌面与移动端同时注册。
+    await registerPkgOrSource('novel-studio', async () => {
+      const { novelStudioManifest, novelStudioModule } = await import('./plugins/novel-studio.js');
+      await mgr.registerBuiltin(novelStudioManifest, novelStudioModule);
     });
     // 开发 / 工作流模式（P4）：纯视图插件，贡献模式元数据与 /code、/workflow 路由。
     // 引擎与工具留基座，停用只让入口消失（会话/工程数据不动）。

@@ -89,6 +89,16 @@
       "views": ["views/DramaWorkbench.vue", "components/drama/**"],
       "markers": ["DramaWorkbench", "DramaProductionStudio"]
     },
+    "novel": {
+      "label": "小说工作室",
+      "icon": "EditPen",
+      "desc": "长篇小说 · 章节写作 · 故事记忆 · 图书来源与发布",
+      "route": "/novel",
+      "entry": "views/NovelWorkbench.vue",
+      "pluginId": "novel-studio",
+      "views": ["views/NovelWorkbench.vue", "components/novel/**"],
+      "markers": ["NovelWorkbench"]
+    },
     "shop": {
       "label": "店铺运营模式",
       "icon": "Shop",
@@ -125,6 +135,6 @@
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "wf", "dev", "rpa", "clip", "director", "ops", "sec", "shop", "learning", "game-studio"]
+    "pro": ["office", "wf", "dev", "rpa", "clip", "director", "novel", "ops", "sec", "shop", "learning", "game-studio"]
   }
 }

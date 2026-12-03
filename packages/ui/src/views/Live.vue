@@ -69,10 +69,16 @@
           </div>
 
           <DanmakuGame
-            v-if="liveStore.scene === 'danmaku-game'"
+            v-if="liveStore.scene === 'danmaku-game' && !studioTemplateId"
             ref="gameRef"
             :active="visible"
             @say="onGameSay"
+          />
+          <LiveStudioGame
+            v-else-if="liveStore.scene === 'danmaku-game' && studioTemplateId"
+            ref="studioGameRef"
+            :template-id="studioTemplateId"
+            :active="visible"
           />
 
           <div class="live-danmaku">
@@ -127,25 +133,58 @@
 
         <div v-if="liveStore.scene === 'danmaku-game'" class="live-card">
           <div class="live-card__title">弹幕游戏</div>
-          <div class="live-actions">
-            <el-button
+          <div class="live-game-modes">
+            <button
               v-for="m in gameModeList"
               :key="m.key"
-              size="small"
-              :type="gameModeKey === m.key ? 'primary' : 'default'"
+              type="button"
+              class="live-game-mode"
+              :class="{ active: !studioTemplateId && gameModeKey === m.key }"
               @click="gamePickMode(m.key)"
-            >{{ m.name }}</el-button>
+            >
+              <span>内置</span>
+              <strong>{{ m.name }}</strong>
+            </button>
           </div>
-          <div class="live-actions">
-            <el-button size="small" @click="gameGift('fairy')">仙女棒 +2</el-button>
-            <el-button size="small" @click="gameGift('donut')">甜甜圈 +8</el-button>
-            <el-button size="small" @click="gameGift('battery')">能量电池 +12</el-button>
+          <div v-if="liveStudioTemplates.length" class="live-studio-head">
+            <span>工作室互动</span>
+            <small>{{ liveStudioTemplates.length }} 个可直接开播</small>
           </div>
-          <div class="live-actions">
-            <el-button size="small" type="primary" @click="gameGift('super')">超级空投 +24</el-button>
-            <el-button size="small" @click="gameReset">重开一局</el-button>
+          <div v-if="liveStudioTemplates.length" class="live-game-modes is-studio">
+            <button
+              v-for="tpl in liveStudioTemplates"
+              :key="tpl.id"
+              type="button"
+              class="live-game-mode is-studio"
+              :class="{ active: studioTemplateId === tpl.id, 'is-3d': studioTemplate3d(tpl) }"
+              @click="gamePickStudioTemplate(tpl)"
+            >
+              <span>{{ studioTemplate3d(tpl) ? '3D 直播' : '互动模板' }}</span>
+              <strong>{{ tpl.title }}</strong>
+            </button>
           </div>
-          <div class="live-hint">{{ gameModeHint }}</div>
+          <div class="live-host-head">
+            <strong>主播操作</strong>
+            <span>快捷键 1 / 2 / G / R</span>
+          </div>
+          <div class="live-host-grid">
+            <el-button @click="gameComment('1', '左方测试')"><kbd>1</kbd>加入左方</el-button>
+            <el-button @click="gameComment('2', '右方测试')"><kbd>2</kbd>加入右方</el-button>
+            <el-button type="primary" @click="gameGift('super')"><kbd>G</kbd>超级空投 +24</el-button>
+            <el-button @click="gameReset"><kbd>R</kbd>重开一局</el-button>
+          </div>
+          <details class="live-host-more">
+            <summary>更多互动</summary>
+            <div class="live-actions">
+              <el-button size="small" @click="gameGift('fairy')">仙女棒 +2</el-button>
+              <el-button size="small" @click="gameGift('donut')">甜甜圈 +8</el-button>
+              <el-button size="small" @click="gameGift('battery')">能量电池 +12</el-button>
+              <el-button size="small" @click="gameComment(activeDemoKeyword, '关键词测试')">
+                关键词「{{ activeDemoKeyword }}」
+              </el-button>
+            </div>
+          </details>
+          <div class="live-hint">{{ activeGameHint }}</div>
         </div>
 
         <div v-if="isCaptureScene" class="live-card">
@@ -380,6 +419,8 @@ import { api } from '../api/client'
 import PetPerformer from '../components/live/PetPerformer.vue'
 import AvatarPerformer from '../components/live/AvatarPerformer.vue'
 import DanmakuGame from '../components/live/DanmakuGame.vue'
+import LiveStudioGame from '../components/live/LiveStudioGame.vue'
+import { liveTemplateRank } from '../components/game/game-template-meta'
 import { PET_PACKS } from '../components/pet/pet-assets'
 import { startStageRecording } from '../composables/live-recorder'
 import { isRtmpUrl, maskRtmpUrl, startLiveStream, type LiveStreamHandle } from '../composables/live-stream'
@@ -406,8 +447,15 @@ petStore.init()
 const chat = useChatStore()
 
 const gameRef = ref<InstanceType<typeof DanmakuGame> | null>(null)
-function gameGift(id: string) { gameRef.value?.gift(id) }
-function gameReset() { gameRef.value?.reset() }
+const studioGameRef = ref<InstanceType<typeof LiveStudioGame> | null>(null)
+function gameGift(id: string) {
+  if (studioTemplateId.value) studioGameRef.value?.gift(id)
+  else gameRef.value?.gift(id)
+}
+function gameReset() {
+  if (studioTemplateId.value) studioGameRef.value?.reset()
+  else gameRef.value?.reset()
+}
 function onGameSay(text: string) { liveStore.say(text, 'danmaku') }
 
 /* ---------- 弹幕游戏玩法切换 ---------- */
@@ -420,7 +468,75 @@ const GAME_MODE_NOTES: Record<string, string> = {
 }
 const gameModeList = ref<Array<{ key: string; name: string }>>([])
 const gameModeKey = ref('chibi')
-const gameModeHint = computed(() => GAME_MODE_NOTES[gameModeKey.value] ?? '')
+const GAME_MODE_DEMO: Record<string, string> = {
+  chibi: '东风',
+  stars: '点灯',
+  debate: '甜',
+  surname: '王',
+  mbti: 'INFP',
+}
+interface StudioTemplateSummary {
+  id: string
+  title: string
+  description: string
+  runtime: string
+  orientation: 'landscape' | 'portrait'
+  provenance?: { source: string; license: string; author: string }
+}
+const studioTemplates = ref<StudioTemplateSummary[]>([])
+const studioTemplateId = ref('')
+const liveStudioTemplates = computed(() => studioTemplates.value
+  .filter((tpl) => String(tpl.provenance?.source || '').startsWith('yanzhi@danmaku'))
+  .sort((a, b) => liveTemplateRank(a) - liveTemplateRank(b)))
+const activeStudioTemplate = computed(() => (
+  liveStudioTemplates.value.find((tpl) => tpl.id === studioTemplateId.value) || null
+))
+const activeDemoKeyword = computed(() => (
+  activeStudioTemplate.value ? studioDemoKeyword(activeStudioTemplate.value) : GAME_MODE_DEMO[gameModeKey.value] || '1'
+))
+const activeGameHint = computed(() => {
+  const tpl = activeStudioTemplate.value
+  if (!tpl) return GAME_MODE_NOTES[gameModeKey.value] || ''
+  if (tpl.title.includes('赤壁')) return '发「东风 / 火」推进火攻，发「守 / 稳」守常；未选边礼物会按昵称稳定分边。'
+  if (tpl.title.includes('观星')) return '发「点灯 / 观星」聚星力，发「守心」压回天命。'
+  if (tpl.title.includes('甜咸')) return '发「甜」或「咸」投票，礼物推动所属阵营。'
+  if (tpl.title.includes('百家姓')) return '发姓氏加入笔画阵营，礼物为所属阵营募兵。'
+  if (tpl.title.includes('MBTI')) return '发四字母人格点亮矩阵，I / E 阵营实时抢榜。'
+  return '评论与礼物经隔离弹幕桥实时投递。'
+})
+
+function studioTemplate3d(tpl: StudioTemplateSummary): boolean {
+  return tpl.runtime === 'three3d' || String(tpl.provenance?.source || '').includes('danmaku3d')
+}
+
+function studioDemoKeyword(tpl: StudioTemplateSummary): string {
+  if (tpl.title.includes('赤壁')) return '东风'
+  if (tpl.title.includes('观星')) return '点灯'
+  if (tpl.title.includes('甜咸')) return '甜'
+  if (tpl.title.includes('百家姓')) return '王'
+  if (tpl.title.includes('MBTI')) return 'INFP'
+  return '1'
+}
+
+async function refreshStudioTemplates(): Promise<void> {
+  try {
+    const result = await api.get<{ templates: StudioTemplateSummary[] }>('/plugin/game-studio/templates')
+    if ('data' in result && result.data) {
+      studioTemplates.value = result.data.templates || []
+      let requested = ''
+      try {
+        requested = sessionStorage.getItem('yz:liveStudioTemplate') || ''
+        if (requested) sessionStorage.removeItem('yz:liveStudioTemplate')
+      } catch { /* 存储不可用时保持手动选择 */ }
+      if (requested && liveStudioTemplates.value.some((tpl) => tpl.id === requested)) {
+        studioTemplateId.value = requested
+        liveStore.setScene('danmaku-game')
+      }
+    }
+  } catch {
+    // 非 Pro / 插件未启用时保留内置玩法，不阻断直播页
+  }
+}
 
 function syncGameModeList() {
   const list = gameRef.value?.modeList() ?? []
@@ -432,12 +548,47 @@ function syncGameModeList() {
 
 function gamePickMode(key: string) {
   gameModeKey.value = key
-  gameRef.value?.setMode(key)
+  studioTemplateId.value = ''
+  nextTick(() => {
+    syncGameModeList()
+    gameRef.value?.setMode(key)
+  })
+}
+
+function gamePickStudioTemplate(tpl: StudioTemplateSummary) {
+  studioTemplateId.value = tpl.id
+}
+
+function gameComment(text: string, from = '主播') {
+  if (studioTemplateId.value) studioGameRef.value?.comment(text, from)
+  else gameRef.value?.comment(text, from)
+}
+
+function onLiveGameHotkey(event: KeyboardEvent): void {
+  if (liveStore.scene !== 'danmaku-game' || event.ctrlKey || event.metaKey || event.altKey) return
+  const target = event.target as HTMLElement | null
+  if (target?.closest('input, textarea, [contenteditable="true"]')) return
+  const key = event.key.toLowerCase()
+  if (key === '1') {
+    event.preventDefault()
+    gameComment('1', '左方测试')
+  } else if (key === '2') {
+    event.preventDefault()
+    gameComment('2', '右方测试')
+  } else if (key === 'g') {
+    event.preventDefault()
+    gameGift('super')
+  } else if (key === 'r') {
+    event.preventDefault()
+    gameReset()
+  }
 }
 
 onMounted(() => {
   // 组件挂载后引擎才就绪；拉一次玩法清单供面板渲染
   nextTick(() => syncGameModeList())
+  void refreshStudioTemplates()
+  window.addEventListener('keydown', onLiveGameHotkey)
 })
 
 // DanmakuGame 是 v-if 挂载（切到弹幕游戏场景才创建），场景变化后补拉一次清单
@@ -771,8 +922,8 @@ const { start: startDanmaku, stop: stopDanmaku } = useLiveDanmaku({ onItem: hand
 
 function handleDanmaku(item: IncomingDanmaku) {
   liveStore.pushDanmaku(item.text)
-  // 弹幕游戏场景下，同一条弹幕直接驱动战局（1/2 选边，其余推进本方）
-  if (liveStore.scene === 'danmaku-game') gameRef.value?.comment(item.text, item.from)
+  // 内置玩法直接驱动；工作室模板由 LiveStudioGame 的隔离桥轮询投递，避免重复消费。
+  if (liveStore.scene === 'danmaku-game' && !studioTemplateId.value) gameRef.value?.comment(item.text, item.from)
   // 只有白名单动作词会驱动宠物；注入类（kind=ignore）只展示
   if (item.kind === 'action' && item.action) {
     playAction(item.action)
@@ -969,6 +1120,7 @@ async function stopRecording() {
 }
 
 onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onLiveGameHotkey)
   clearTimeout(actionTimer)
   visible.value = false
   if (recHandle) {

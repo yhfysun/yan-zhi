@@ -457,7 +457,16 @@ router.get('/preview/status', (_req: Request, res: Response) => {
 
 router.post('/preview/start', async (req: Request, res: Response) => {
   try {
-    const projectId = String((req.body || {}).projectId || '');
+    const body = (req.body || {}) as { projectId?: string; templateId?: string };
+    const templateId = String(body.templateId || '');
+    if (templateId) {
+      const template = getGameTemplate(templateId);
+      if (!template) throw new GameStoreError('NOT_FOUND', `模板不存在：${templateId}`);
+      const status = await gamePreviewServer.ensureRunning();
+      res.json({ ...status, url: `${status.origin}/t/${templateId}/?preview=1` });
+      return;
+    }
+    const projectId = String(body.projectId || '');
     const project = getGameProject(projectId);
     if (!project) throw new GameStoreError('NOT_FOUND', `工程不存在：${projectId}`);
     const status = await gamePreviewServer.ensureRunning();

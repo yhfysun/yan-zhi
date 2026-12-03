@@ -186,7 +186,7 @@ export function createMbti(): DanmakuGameMode {
       const t = teamOf(key)
       if (t) {
         reward(t.id, 1)
-        return true
+        return { join: t.id[0] === 'E' ? 'b' : 'a' }
       }
       void from; void side
       return false

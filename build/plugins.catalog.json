@@ -136,6 +136,23 @@
       "frontendBundle": true,
       "notes": "2026-12-02 独立模式化：此前只是 ClipWorkbench 的浮层；P1a 声明式插件 + 独立工作台，P1b 再迁 drama 路由与种子"
     },
+    "novel-studio": {
+      "kind": "mode",
+      "modeKey": "novel",
+      "label": "小说工作室",
+      "desc": "长篇小说 · 章节写作 · 故事记忆 · 图书来源与发布",
+      "icon": "EditPen",
+      "route": "/novel",
+      "backendEntry": "apps/server/src/plugins/novel-studio.ts",
+      "manifestExport": "novelStudioManifest",
+      "frontendViews": [
+        "views/NovelWorkbench.vue",
+        "components/novel/**"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "2026-12-03 独立小说工作室：当前切片提供 StoryProject 项目库、章节正文编辑与自动保存；不合并 AI 导演。"
+    },
     "ops-shell": {
       "kind": "mode",
       "modeKey": "ops",
@@ -322,6 +339,7 @@
       "game-studio",
       "clip-mode",
       "director-mode",
+      "novel-studio",
       "ops-shell",
       "cicd-pipeline",
       "java-suite",

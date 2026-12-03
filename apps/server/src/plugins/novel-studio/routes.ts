@@ -1,0 +1,314 @@
+import { Router, type Request, type Response } from 'express';
+import type {
+  CreateStoryProjectFromLibraryInput,
+  NewStoryProjectInput,
+  PublishStoryProjectInput,
+  StoryLibraryAccess,
+  StoryLibraryUsageMode,
+  StoryLibraryVisibility,
+  StoryProjectKind,
+  StoryRightsBasis,
+} from '@yan-zhi/shared';
+import { authMiddleware } from '../../auth.js';
+import {
+  StoryChapterNotFoundError,
+  StoryProjectConflictError,
+  StoryProjectNotFoundError,
+  addStoryChapter,
+  createStoryProject,
+  createStoryProjectFromExample,
+  createStoryProjectFromLibrary,
+  deleteStoryChapter,
+  deleteStoryProject,
+  getStoryChapter,
+  getStoryProject,
+  getPublishedStoryBook,
+  listStoryProjects,
+  listStoryLibraryBooks,
+  publishStoryProject,
+  saveStoryChapter,
+} from '../../services/story-store.js';
+
+function userIdOf(req: Request): string {
+  return req.user?.userId || 'guest';
+}
+
+function sendStoreError(res: Response, error: unknown): Response {
+  if (error instanceof StoryProjectConflictError) {
+    return res.status(409).json({ error: error.message, code: error.code });
+  }
+  if (error instanceof StoryProjectNotFoundError) {
+    return res.status(404).json({ error: error.message, code: error.code });
+  }
+  if (error instanceof StoryChapterNotFoundError) {
+    return res.status(404).json({ error: error.message, code: error.code });
+  }
+  return res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+}
+
+function kindOf(value: unknown): StoryProjectKind | undefined {
+  return value === 'long-novel'
+    || value === 'short-story'
+    || value === 'imported-novel'
+    || value === 'library-adaptation'
+    ? value
+    : undefined;
+}
+
+function libraryAccessOf(value: unknown): StoryLibraryAccess {
+  return value === 'public-domain'
+    || value === 'open-license'
+    || value === 'owned'
+    || value === 'authorized'
+    ? value
+    : 'platform';
+}
+
+function libraryUsageOf(value: unknown): StoryLibraryUsageMode {
+  return value === 'fulltext-import' || value === 'excerpt-import'
+    ? value
+    : 'reference-only';
+}
+
+function publicationVisibilityOf(value: unknown): StoryLibraryVisibility {
+  return value === 'public' || value === 'unlisted' ? value : 'private';
+}
+
+function rightsBasisOf(value: unknown): StoryRightsBasis {
+  return value === 'public-domain' || value === 'authorized-adaptation'
+    ? value
+    : 'original';
+}
+
+export function createNovelStudioRouter(): Router {
+  const router = Router();
+  router.use(authMiddleware);
+
+  router.get('/projects', (req, res) => {
+    try {
+      return res.json({ projects: listStoryProjects(userIdOf(req)) });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects', (req, res) => {
+    try {
+      const title = String(req.body?.title || '').trim();
+      if (!title) return res.status(400).json({ error: 'title 必填' });
+      const input: NewStoryProjectInput = {
+        title,
+        kind: kindOf(req.body?.kind),
+        genre: req.body?.genre ? String(req.body.genre) : undefined,
+        logline: req.body?.logline ? String(req.body.logline) : undefined,
+        audience: req.body?.audience ? String(req.body.audience) : undefined,
+        platform: req.body?.platform ? String(req.body.platform) : undefined,
+        language: req.body?.language === 'en' ? 'en' : 'zh',
+        targetChapters: Number(req.body?.targetChapters) || undefined,
+        targetChapterWords: Number(req.body?.targetChapterWords) || undefined,
+      };
+      return res.status(201).json({ project: createStoryProject(userIdOf(req), input) });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/from-library', (req, res) => {
+    try {
+      const body = req.body as {
+        title?: unknown;
+        genre?: unknown;
+        logline?: unknown;
+        source?: Record<string, unknown>;
+        chapters?: Array<Record<string, unknown>>;
+      };
+      const title = String(body.title || '').trim();
+      const source = body.source || {};
+      if (!title) return res.status(400).json({ error: 'title 必填' });
+      if (!String(source.libraryBookId || '').trim() || !String(source.title || '').trim()) {
+        return res.status(400).json({ error: '图书馆来源缺少书目标识或书名' });
+      }
+      const input: CreateStoryProjectFromLibraryInput = {
+        title,
+        genre: body.genre ? String(body.genre) : undefined,
+        logline: body.logline ? String(body.logline) : undefined,
+        source: {
+          libraryBookId: String(source.libraryBookId || ''),
+          title: String(source.title || ''),
+          author: String(source.author || ''),
+          sourceName: String(source.sourceName || '图书馆'),
+          license: String(source.license || '来源许可待确认'),
+          access: libraryAccessOf(source.access),
+          usageMode: libraryUsageOf(source.usageMode),
+          ...(source.sourceId ? { sourceId: String(source.sourceId) } : {}),
+          ...(source.sourceUrl ? { sourceUrl: String(source.sourceUrl) } : {}),
+          ...(source.contentVersion ? { contentVersion: String(source.contentVersion) } : {}),
+        },
+        chapters: Array.isArray(body.chapters)
+          ? body.chapters.map((chapter) => ({
+            ...(chapter.libraryChapterId ? { libraryChapterId: String(chapter.libraryChapterId) } : {}),
+            title: String(chapter.title || ''),
+            content: String(chapter.content || ''),
+          }))
+          : [],
+      };
+      return res.status(201).json({
+        project: createStoryProjectFromLibrary(userIdOf(req), input),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/from-example', (req, res) => {
+    try {
+      const exampleId = String(req.body?.exampleId || '').trim();
+      if (!exampleId) return res.status(400).json({ error: 'exampleId 必填' });
+      return res.status(201).json({
+        project: createStoryProjectFromExample(userIdOf(req), exampleId),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/projects/:projectId', (req, res) => {
+    try {
+      const project = getStoryProject(userIdOf(req), req.params.projectId);
+      if (!project) return res.status(404).json({ error: '小说项目不存在', code: 'STORY_PROJECT_NOT_FOUND' });
+      return res.json({ project });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.delete('/projects/:projectId', (req, res) => {
+    try {
+      deleteStoryProject(userIdOf(req), req.params.projectId);
+      return res.status(204).end();
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:projectId/publications', (req, res) => {
+    try {
+      const expectedRevision = Number(req.body?.expectedRevision);
+      if (!Number.isInteger(expectedRevision)) {
+        return res.status(400).json({ error: 'expectedRevision 必须是整数' });
+      }
+      const input: PublishStoryProjectInput = {
+        expectedRevision,
+        title: String(req.body?.title || ''),
+        synopsis: String(req.body?.synopsis || ''),
+        ...(req.body?.author ? { author: String(req.body.author) } : {}),
+        tags: Array.isArray(req.body?.tags)
+          ? req.body.tags.map((tag: unknown) => String(tag || '')).filter(Boolean)
+          : [],
+        visibility: publicationVisibilityOf(req.body?.visibility),
+        rightsDeclaration: {
+          confirmedByUser: req.body?.rightsDeclaration?.confirmedByUser === true,
+          basis: rightsBasisOf(req.body?.rightsDeclaration?.basis),
+          ...(req.body?.rightsDeclaration?.note
+            ? { note: String(req.body.rightsDeclaration.note) }
+            : {}),
+        },
+        allowDerivativeAdaptation: req.body?.allowDerivativeAdaptation === true,
+        ...(req.body?.coverAssetId ? { coverAssetId: String(req.body.coverAssetId) } : {}),
+      };
+      return res.status(201).json({
+        snapshot: publishStoryProject(userIdOf(req), req.params.projectId, input),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:projectId/chapters', (req, res) => {
+    try {
+      const expectedRevision = Number(req.body?.expectedRevision);
+      if (!Number.isInteger(expectedRevision)) {
+        return res.status(400).json({ error: 'expectedRevision 必须是整数' });
+      }
+      return res.status(201).json(addStoryChapter(
+        userIdOf(req),
+        req.params.projectId,
+        expectedRevision,
+      ));
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/projects/:projectId/chapters/:chapterId', (req, res) => {
+    try {
+      return res.json({
+        chapter: getStoryChapter(userIdOf(req), req.params.projectId, req.params.chapterId),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.put('/projects/:projectId/chapters/:chapterId', (req, res) => {
+    try {
+      const expectedRevision = Number(req.body?.expectedRevision);
+      if (!Number.isInteger(expectedRevision)) {
+        return res.status(400).json({ error: 'expectedRevision 必须是整数' });
+      }
+      return res.json(saveStoryChapter(
+        userIdOf(req),
+        req.params.projectId,
+        req.params.chapterId,
+        {
+          content: String(req.body?.content ?? ''),
+          title: req.body?.title ? String(req.body.title) : undefined,
+          status: req.body?.status,
+          expectedRevision,
+        },
+      ));
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.delete('/projects/:projectId/chapters/:chapterId', (req, res) => {
+    try {
+      const expectedRevision = Number(req.body?.expectedRevision ?? req.query.expectedRevision);
+      if (!Number.isInteger(expectedRevision)) {
+        return res.status(400).json({ error: 'expectedRevision 必须是整数' });
+      }
+      return res.json({
+        project: deleteStoryChapter(
+          userIdOf(req),
+          req.params.projectId,
+          req.params.chapterId,
+          expectedRevision,
+        ),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/library/publications', (req, res) => {
+    try {
+      return res.json({ books: listStoryLibraryBooks(userIdOf(req)) });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/library/publications/:publicationId', (req, res) => {
+    try {
+      return res.json({
+        snapshot: getPublishedStoryBook(userIdOf(req), req.params.publicationId),
+      });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  return router;
+}
+

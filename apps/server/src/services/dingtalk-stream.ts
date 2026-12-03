@@ -2,6 +2,7 @@ import WebSocket from 'ws';
 import { db } from '../db.js';
 import { handleDingtalkInbound } from './im.js';
 import { createLogger } from './logger.js';
+import { readImConnectorConfig } from './im-credentials.js';
 const logger = createLogger('dingtalk-stream');
 
 /**
@@ -175,13 +176,13 @@ function clientKey(userId: string, clientId: string, clientSecret: string) {
  */
 export function syncDingtalkStreamClients() {
   const rows = db.prepare(
-    "SELECT id, user_id, config_json, enabled FROM im_connector WHERE provider = 'dingtalk'",
+    "SELECT * FROM im_connector WHERE provider = 'dingtalk'",
   ).all() as any[];
 
   const want = new Map<string, { key: string }>();
   for (const r of rows) {
     if (!r.enabled) continue;
-    const cfg = r.config_json ? JSON.parse(r.config_json) : {};
+    const cfg = readImConnectorConfig(r);
     if (!cfg.clientId || !cfg.clientSecret) continue;
     want.set(r.id, { key: clientKey(r.user_id, String(cfg.clientId), String(cfg.clientSecret)) });
   }
@@ -194,7 +195,7 @@ export function syncDingtalkStreamClients() {
       clients.delete(id);
     }
     const row = rows.find((r) => r.id === id)!;
-    const cfg = JSON.parse(row.config_json);
+  const cfg = readImConnectorConfig(row);
     const client = new DingtalkStreamClient(id, row.user_id, String(cfg.clientId), String(cfg.clientSecret));
     client.start();
     clients.set(id, { client, key: info.key });

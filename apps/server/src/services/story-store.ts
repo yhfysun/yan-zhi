@@ -1,0 +1,622 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  countStoryTextLength,
+  createBlankStoryProject,
+  getStoryExampleDefinition,
+  normalizeStoryProject,
+  type CreateStoryProjectFromLibraryInput,
+  type NewStoryProjectInput,
+  type PublishStoryProjectInput,
+  type SaveStoryChapterInput,
+  type StoryChapter,
+  type StoryChapterMeta,
+  type StoryChapterSaveResult,
+  type StoryLibraryBookSnapshot,
+  type StoryLibraryBookSummary,
+  type StoryProject,
+  type StoryPublishedChapter,
+} from '@yan-zhi/shared';
+import { resolveArtifactDirFor } from '../host-bridge.js';
+
+const PROJECT_FILE_MAX_BYTES = 16 * 1024 * 1024;
+const CHAPTER_FILE_MAX_BYTES = 4 * 1024 * 1024;
+const PUBLICATION_FILE_MAX_BYTES = 32 * 1024 * 1024;
+
+export class StoryProjectNotFoundError extends Error {
+  readonly code = 'STORY_PROJECT_NOT_FOUND';
+}
+
+export class StoryChapterNotFoundError extends Error {
+  readonly code = 'STORY_CHAPTER_NOT_FOUND';
+}
+
+export class StoryProjectConflictError extends Error {
+  readonly code = 'STORY_PROJECT_CONFLICT';
+
+  constructor(expected: number, actual: number) {
+    super(`STORY_PROJECT_CONFLICT: 期望 revision ${expected}，当前 revision ${actual}`);
+  }
+}
+
+function safeUserId(userId: string | null | undefined): string {
+  const raw = String(userId || 'guest').trim() || 'guest';
+  return raw.replace(/[^A-Za-z0-9._-]/g, '_').slice(0, 96);
+}
+
+function safeSegment(value: string, label: string): string {
+  const text = String(value || '').trim();
+  if (!text || text === '.' || text === '..' || /[\\/:*?"<>|\0]/u.test(text)) {
+    throw new Error(`${label} 非法`);
+  }
+  return text.slice(0, 160);
+}
+
+function rootDir(userId?: string | null): string {
+  return path.join(resolveArtifactDirFor({ category: 'intermediate' }).dir, 'story-projects', safeUserId(userId));
+}
+
+function projectDir(userId: string | null | undefined, projectId: string): string {
+  return path.join(rootDir(userId), safeSegment(projectId, 'projectId'));
+}
+
+function projectFile(userId: string | null | undefined, projectId: string): string {
+  return path.join(projectDir(userId, projectId), 'project.json');
+}
+
+function chapterFile(userId: string | null | undefined, projectId: string, chapterId: string): string {
+  return path.join(projectDir(userId, projectId), 'chapters', `${safeSegment(chapterId, 'chapterId')}.md`);
+}
+
+function publicationFile(
+  userId: string | null | undefined,
+  projectId: string,
+  publicationId: string,
+): string {
+  return path.join(
+    projectDir(userId, projectId),
+    'publications',
+    `${safeSegment(publicationId, 'publicationId')}.json`,
+  );
+}
+
+function atomicWrite(file: string, content: string): void {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  fs.writeFileSync(tmp, content, 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function readProjectFile(file: string): StoryProject | null {
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > PROJECT_FILE_MAX_BYTES) return null;
+    return normalizeStoryProject(JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<StoryProject>);
+  } catch {
+    return null;
+  }
+}
+
+function readPublicationFile(file: string): StoryLibraryBookSnapshot | null {
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > PUBLICATION_FILE_MAX_BYTES) return null;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<StoryLibraryBookSnapshot>;
+    if (!raw.publication || !Array.isArray(raw.chapters) || raw.chapters.length === 0) return null;
+    const normalized = normalizeStoryProject({
+      id: String(raw.projectId || 'snapshot'),
+      title: String(raw.publication.title || ''),
+      chapters: raw.chapters.map((chapter, index) => ({
+        id: String(chapter.id || `chapter-${index + 1}`),
+        no: Number(chapter.no) || index + 1,
+        title: String(chapter.title || `第${index + 1}章`),
+        status: 'settled',
+        wordCount: Number(chapter.wordCount) || 0,
+        createdAt: nowFallback(raw.publication?.updatedAt),
+        updatedAt: nowFallback(raw.publication?.updatedAt),
+      })),
+      publication: raw.publication,
+    });
+    if (!normalized?.publication) return null;
+    return {
+      publication: normalized.publication,
+      projectId: String(raw.projectId || normalized.id),
+      chapters: raw.chapters.map((chapter, index) => ({
+        id: String(chapter.id || `chapter-${index + 1}`),
+        no: Number(chapter.no) || index + 1,
+        title: String(chapter.title || normalized.chapters[index]?.title || `第${index + 1}章`),
+        content: String(chapter.content || ''),
+        wordCount: Number(chapter.wordCount) || normalized.chapters[index]?.wordCount || 0,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function nowFallback(value: unknown): number {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : Date.now();
+}
+
+function writeProject(userId: string | null | undefined, project: StoryProject): StoryProject {
+  const normalized = normalizeStoryProject(project);
+  if (!normalized) throw new Error('小说项目结构非法');
+  atomicWrite(projectFile(userId, normalized.id), `${JSON.stringify(normalized, null, 2)}\n`);
+  return normalized;
+}
+
+function getProjectOrThrow(userId: string | null | undefined, projectId: string): StoryProject {
+  const project = getStoryProject(userId, projectId);
+  if (!project) throw new StoryProjectNotFoundError(`小说项目不存在: ${projectId}`);
+  return project;
+}
+
+function assertRevision(project: StoryProject, expectedRevision: number): void {
+  if (project.revision !== expectedRevision) {
+    throw new StoryProjectConflictError(expectedRevision, project.revision);
+  }
+}
+
+function chapterMeta(project: StoryProject, chapterId: string): StoryChapterMeta {
+  const chapter = project.chapters.find((item) => item.id === chapterId);
+  if (!chapter) throw new StoryChapterNotFoundError(`章节不存在: ${chapterId}`);
+  return chapter;
+}
+
+export function listStoryProjects(userId?: string | null): StoryProject[] {
+  const root = rootDir(userId);
+  if (!fs.existsSync(root)) return [];
+  return fs.readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => readProjectFile(path.join(root, entry.name, 'project.json')))
+    .filter((project): project is StoryProject => !!project)
+    .sort((left, right) => right.updatedAt - left.updatedAt)
+    .slice(0, 500);
+}
+
+export function getStoryProject(userId: string | null | undefined, projectId: string): StoryProject | null {
+  return readProjectFile(projectFile(userId, projectId));
+}
+
+export function createStoryProject(
+  userId: string | null | undefined,
+  input: NewStoryProjectInput,
+): StoryProject {
+  const project = createBlankStoryProject(input);
+  const firstChapter = project.chapters[0];
+  atomicWrite(chapterFile(userId, project.id, firstChapter.id), '');
+  return writeProject(userId, project);
+}
+
+export function createStoryProjectFromExample(
+  userId: string | null | undefined,
+  exampleId: string,
+): StoryProject {
+  const example = getStoryExampleDefinition(String(exampleId || ''));
+  if (!example) throw new Error('示例作品不存在');
+  const now = Date.now();
+  const blank = createBlankStoryProject({
+    title: example.title,
+    kind: example.kind,
+    genre: example.genre,
+    logline: example.logline,
+    targetChapters: example.targetChapters,
+    targetChapterWords: example.targetChapterWords,
+  });
+  const chapters = example.chapters.map((chapter, index) => ({
+    id: `chapter-${crypto.randomUUID()}`,
+    no: index + 1,
+    title: chapter.title,
+    status: chapter.status,
+    wordCount: countStoryTextLength(chapter.content),
+    createdAt: now,
+    updatedAt: now,
+  }));
+  const project = normalizeStoryProject({
+    ...blank,
+    brief: {
+      ...blank.brief,
+      genre: example.genre,
+      logline: example.logline,
+      targetChapters: example.targetChapters,
+      targetChapterWords: example.targetChapterWords,
+    },
+    bible: {
+      ...blank.bible,
+      premise: example.logline,
+    },
+    chapters,
+    selectedChapterId: chapters[0].id,
+    createdAt: now,
+    updatedAt: now,
+  });
+  if (!project) throw new Error('示例作品结构非法');
+  project.chapters.forEach((chapter, index) => {
+    atomicWrite(chapterFile(userId, project.id, chapter.id), example.chapters[index]?.content || '');
+  });
+  return writeProject(userId, project);
+}
+
+function contentHash(value: string): string {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
+
+export function createStoryProjectFromLibrary(
+  userId: string | null | undefined,
+  input: CreateStoryProjectFromLibraryInput,
+): StoryProject {
+  const title = String(input.title || '').trim();
+  const source = input.source;
+  if (!title) throw new Error('小说标题必填');
+  if (!source?.libraryBookId || !source.title) throw new Error('图书馆来源不完整');
+  if (source.access === 'platform') {
+    throw new Error('平台锁定内容只能建立参考链接');
+  }
+  if (source.usageMode === 'fulltext-import' || source.usageMode === 'excerpt-import') {
+    if (!['public-domain', 'open-license', 'owned', 'authorized'].includes(source.access)) {
+      throw new Error('该来源不允许导入正文');
+    }
+  }
+
+  const now = Date.now();
+  const rawChapters = source.usageMode === 'reference-only'
+    ? []
+    : Array.isArray(input.chapters)
+      ? input.chapters.slice(0, 5_000)
+      : [];
+  const blank = createBlankStoryProject({
+    title,
+    kind: 'library-adaptation',
+    genre: input.genre || '改编',
+    logline: input.logline || '',
+  });
+  const chapters: StoryChapterMeta[] = rawChapters.map((chapter, index) => {
+    const content = String(chapter.content ?? '');
+    if (Buffer.byteLength(content, 'utf8') > CHAPTER_FILE_MAX_BYTES) {
+      throw new Error(`第 ${index + 1} 章正文超过 4MB`);
+    }
+    const chapterTitle = String(chapter.title || `第${index + 1}章`).trim().slice(0, 240);
+    return {
+      id: `chapter-${crypto.randomUUID()}`,
+      no: index + 1,
+      title: chapterTitle || `第${index + 1}章`,
+      status: 'draft',
+      wordCount: countStoryTextLength(content),
+      createdAt: now,
+      updatedAt: now,
+      libraryChapterRef: {
+        libraryChapterId: String(chapter.libraryChapterId || `${source.libraryBookId}:${index + 1}`).slice(0, 180),
+        libraryChapterTitle: chapterTitle || `第${index + 1}章`,
+        libraryContentHash: contentHash(content),
+        importedAt: now,
+      },
+    };
+  });
+  if (!chapters.length) chapters.push(blank.chapters[0]);
+  const sourceHash = contentHash(chapters
+    .map((chapter, index) => `${chapter.libraryChapterRef?.libraryChapterId || index}:${chapter.title}:${rawChapters[index]?.content || ''}`)
+    .join('\n'));
+  const nextProject = normalizeStoryProject({
+    ...blank,
+    title,
+    kind: 'library-adaptation',
+    brief: {
+      ...blank.brief,
+      genre: input.genre || '改编',
+      logline: input.logline || '',
+    },
+    chapters,
+    selectedChapterId: chapters[0].id,
+    sources: [{
+      id: `source-${crypto.randomUUID()}`,
+      libraryBookId: source.libraryBookId,
+      usageMode: source.usageMode,
+      title: source.title,
+      author: source.author,
+      ...(source.sourceId ? { sourceId: source.sourceId } : {}),
+      sourceName: source.sourceName || '图书馆',
+      ...(source.sourceUrl ? { sourceUrl: source.sourceUrl } : {}),
+      license: source.license || '来源许可待确认',
+      access: source.access,
+      ...(source.contentVersion ? { contentVersion: source.contentVersion } : {}),
+      contentHash: sourceHash,
+      syncStatus: source.usageMode === 'reference-only' ? 'reference-only' : 'linked',
+      importedChapterIds: chapters
+        .filter((chapter) => !!chapter.libraryChapterRef && !!rawChapters.length)
+        .map((chapter) => chapter.id),
+      createdAt: now,
+      lastSyncedAt: now,
+    }],
+    revision: 1,
+    createdAt: now,
+    updatedAt: now,
+  });
+  if (!nextProject) throw new Error('小说项目结构非法');
+
+  nextProject.chapters.forEach((chapter, index) => {
+    atomicWrite(
+      chapterFile(userId, nextProject.id, chapter.id),
+      rawChapters[index]?.content || '',
+    );
+  });
+  return writeProject(userId, nextProject);
+}
+
+export function saveStoryProject(
+  userId: string | null | undefined,
+  input: Partial<StoryProject>,
+  expectedRevision: number,
+): StoryProject {
+  const projectId = String(input.id || '');
+  const current = getProjectOrThrow(userId, projectId);
+  assertRevision(current, expectedRevision);
+  const normalized = normalizeStoryProject({
+    ...current,
+    ...input,
+    revision: current.revision + 1,
+    updatedAt: Date.now(),
+  });
+  if (!normalized) throw new Error('小说项目结构非法');
+  return writeProject(userId, normalized);
+}
+
+export function getStoryChapter(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+): StoryChapter {
+  const project = getProjectOrThrow(userId, projectId);
+  const meta = chapterMeta(project, chapterId);
+  const file = chapterFile(userId, projectId, chapterId);
+  try {
+    const stat = fs.statSync(file);
+    if (!stat.isFile() || stat.size > CHAPTER_FILE_MAX_BYTES) {
+      throw new Error('章节文件过大或不是普通文件');
+    }
+    return {
+      ...meta,
+      content: fs.readFileSync(file, 'utf8'),
+    };
+  } catch (error) {
+    if (error instanceof StoryChapterNotFoundError) throw error;
+    throw new StoryChapterNotFoundError(`章节正文不存在: ${chapterId}`);
+  }
+}
+
+export function saveStoryChapter(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+  input: SaveStoryChapterInput,
+): StoryChapterSaveResult {
+  const project = getProjectOrThrow(userId, projectId);
+  assertRevision(project, input.expectedRevision);
+  const current = chapterMeta(project, chapterId);
+  const content = String(input.content ?? '');
+  if (Buffer.byteLength(content, 'utf8') > CHAPTER_FILE_MAX_BYTES) {
+    throw new Error('章节正文超过 4MB');
+  }
+  const now = Date.now();
+  const chapter: StoryChapter = {
+    ...current,
+    title: String(input.title || current.title).trim().slice(0, 240) || current.title,
+    status: input.status || current.status,
+    wordCount: countStoryTextLength(content),
+    updatedAt: now,
+    content,
+  };
+  const nextProject = normalizeStoryProject({
+    ...project,
+    revision: project.revision + 1,
+    updatedAt: now,
+    selectedChapterId: chapter.id,
+    chapters: project.chapters.map((item) => item.id === chapter.id
+      ? {
+        id: chapter.id,
+        no: chapter.no,
+        title: chapter.title,
+        status: chapter.status,
+        wordCount: chapter.wordCount,
+        createdAt: chapter.createdAt,
+        updatedAt: chapter.updatedAt,
+      }
+      : item),
+  });
+  if (!nextProject) throw new Error('小说项目结构非法');
+
+  atomicWrite(chapterFile(userId, projectId, chapterId), content);
+  return {
+    project: writeProject(userId, nextProject),
+    chapter,
+  };
+}
+
+export function publishStoryProject(
+  userId: string | null | undefined,
+  projectId: string,
+  input: PublishStoryProjectInput,
+): StoryLibraryBookSnapshot {
+  const project = getProjectOrThrow(userId, projectId);
+  assertRevision(project, input.expectedRevision);
+  if (input.rightsDeclaration?.confirmedByUser !== true) {
+    throw new Error('发布前必须确认原创或授权声明');
+  }
+  const title = String(input.title || '').trim();
+  const synopsis = String(input.synopsis || '').trim();
+  if (!title) throw new Error('发布书名必填');
+  if (!synopsis) throw new Error('发布简介必填');
+
+  const hasImportedSource = project.sources.some((source) => (
+    source.usageMode !== 'reference-only' && source.importedChapterIds.length > 0
+  ));
+  if (hasImportedSource && input.rightsDeclaration.basis === 'original') {
+    throw new Error('改编项目必须确认公版或已授权改编来源');
+  }
+
+  const chapters: StoryPublishedChapter[] = project.chapters.flatMap((chapter) => {
+    const stored = getStoryChapter(userId, project.id, chapter.id);
+    if (!stored.content.trim()) return [];
+    return [{
+      id: chapter.id,
+      no: chapter.no,
+      title: chapter.title,
+      content: stored.content,
+      wordCount: chapter.wordCount,
+    }];
+  });
+  if (!chapters.length) throw new Error('发布至少需要一个非空章节');
+
+  const now = Date.now();
+  const revision = (project.publication?.revision || 0) + 1;
+  const libraryBookId = project.publication?.libraryBookId || `library-${crypto.randomUUID()}`;
+  const publicationId = `publication-${crypto.randomUUID()}`;
+  const publication = {
+    id: publicationId,
+    libraryBookId,
+    revision,
+    sourceRevision: project.revision,
+    visibility: input.visibility,
+    status: 'published' as const,
+    title: title.slice(0, 240),
+    synopsis: synopsis.slice(0, 20_000),
+    tags: Array.from(new Set((input.tags || [])
+      .map((tag) => String(tag || '').trim())
+      .filter(Boolean)))
+      .slice(0, 20),
+    author: String(input.author || '本机作者').trim().slice(0, 160) || '本机作者',
+    ...(input.coverAssetId ? { coverAssetId: String(input.coverAssetId).slice(0, 160) } : {}),
+    rightsDeclaration: {
+      confirmedByUser: true,
+      basis: input.rightsDeclaration.basis,
+      ...(input.rightsDeclaration.note ? { note: String(input.rightsDeclaration.note).slice(0, 2_000) } : {}),
+    },
+    allowDerivativeAdaptation: input.allowDerivativeAdaptation === true,
+    publishedAt: now,
+    updatedAt: now,
+  };
+  const snapshot: StoryLibraryBookSnapshot = {
+    publication,
+    projectId: project.id,
+    chapters,
+  };
+  atomicWrite(publicationFile(userId, project.id, publicationId), `${JSON.stringify(snapshot, null, 2)}\n`);
+
+  const nextProject = normalizeStoryProject({
+    ...project,
+    status: 'completed',
+    revision: project.revision + 1,
+    publication,
+    updatedAt: now,
+  });
+  if (!nextProject) throw new Error('小说项目结构非法');
+  writeProject(userId, nextProject);
+  return snapshot;
+}
+
+export function listStoryLibraryBooks(userId: string | null | undefined): StoryLibraryBookSummary[] {
+  return listStoryProjects(userId)
+    .flatMap((project) => {
+      const publication = project.publication;
+      if (!publication) return [];
+      const snapshot = readPublicationFile(publicationFile(userId, project.id, publication.id));
+      if (!snapshot) return [];
+      return [{
+        publicationId: publication.id,
+        libraryBookId: publication.libraryBookId,
+        projectId: project.id,
+        title: publication.title,
+        synopsis: publication.synopsis,
+        author: publication.author,
+        tags: publication.tags,
+        visibility: publication.visibility,
+        revision: publication.revision,
+        sourceRevision: publication.sourceRevision,
+        chapterCount: snapshot.chapters.length,
+        wordCount: snapshot.chapters.reduce((total, chapter) => total + chapter.wordCount, 0),
+        ...(publication.publishedAt ? { publishedAt: publication.publishedAt } : {}),
+        updatedAt: publication.updatedAt,
+      }];
+    })
+    .sort((left, right) => right.updatedAt - left.updatedAt)
+    .slice(0, 500);
+}
+
+export function getPublishedStoryBook(
+  userId: string | null | undefined,
+  publicationId: string,
+): StoryLibraryBookSnapshot {
+  const root = rootDir(userId);
+  if (!fs.existsSync(root)) throw new StoryProjectNotFoundError('图书馆发布记录不存在');
+  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const file = path.join(root, entry.name, 'publications', `${safeSegment(publicationId, 'publicationId')}.json`);
+    const snapshot = readPublicationFile(file);
+    if (snapshot?.publication.id === publicationId) return snapshot;
+  }
+  throw new StoryProjectNotFoundError(`图书馆发布记录不存在: ${publicationId}`);
+}
+
+export function addStoryChapter(
+  userId: string | null | undefined,
+  projectId: string,
+  expectedRevision: number,
+): { project: StoryProject; chapter: StoryChapterMeta } {
+  const project = getProjectOrThrow(userId, projectId);
+  assertRevision(project, expectedRevision);
+  const now = Date.now();
+  const no = Math.max(0, ...project.chapters.map((chapter) => chapter.no)) + 1;
+  const chapter: StoryChapterMeta = {
+    id: `chapter-${crypto.randomUUID()}`,
+    no,
+    title: `第${no}章`,
+    status: 'draft',
+    wordCount: 0,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const nextProject = normalizeStoryProject({
+    ...project,
+    revision: project.revision + 1,
+    updatedAt: now,
+    selectedChapterId: chapter.id,
+    chapters: [...project.chapters, chapter],
+  });
+  if (!nextProject) throw new Error('小说项目结构非法');
+  atomicWrite(chapterFile(userId, projectId, chapter.id), '');
+  return { project: writeProject(userId, nextProject), chapter };
+}
+
+export function deleteStoryChapter(
+  userId: string | null | undefined,
+  projectId: string,
+  chapterId: string,
+  expectedRevision: number,
+): StoryProject {
+  const project = getProjectOrThrow(userId, projectId);
+  assertRevision(project, expectedRevision);
+  chapterMeta(project, chapterId);
+  if (project.chapters.length <= 1) throw new Error('至少保留一个章节');
+  const chapters = project.chapters.filter((chapter) => chapter.id !== chapterId);
+  const nextProject = normalizeStoryProject({
+    ...project,
+    revision: project.revision + 1,
+    updatedAt: Date.now(),
+    selectedChapterId: project.selectedChapterId === chapterId ? chapters[0].id : project.selectedChapterId,
+    chapters,
+  });
+  if (!nextProject) throw new Error('小说项目结构非法');
+  try {
+    fs.rmSync(chapterFile(userId, projectId, chapterId), { force: true });
+  } catch {
+    // Metadata is authoritative; a stale chapter file can be cleaned later.
+  }
+  return writeProject(userId, nextProject);
+}
+
+export function deleteStoryProject(userId: string | null | undefined, projectId: string): void {
+  const dir = projectDir(userId, projectId);
+  if (!fs.existsSync(dir)) return;
+  fs.rmSync(dir, { recursive: true, force: true });
+}

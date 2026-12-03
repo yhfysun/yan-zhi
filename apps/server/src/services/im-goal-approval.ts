@@ -1,6 +1,7 @@
 import { db } from '../db.js';
 import { approveGoal, cancelGoal } from './goal-runner.js';
 import { getGoal, type GoalRun } from './goal-store.js';
+import { enqueueImOutboxText } from './im-outbox.js';
 
 interface ImGoalApprovalCommand {
   action: 'approve' | 'reject';
@@ -130,10 +131,11 @@ export async function notifyGoalImApproval(
   const connectorId = String(payload.connectorId || '');
   const replyTo = String(payload.replyTo || payload.fromUser || '');
   if (!connectorId || !replyTo) return;
-  const { sendImMessage } = await import('./im.js');
-  await sendImMessage(goal.userId, connectorId, {
-    to: replyTo,
-    content: renderImGoalApprovalCard(goal, title, detail),
+  enqueueImOutboxText({
+    userId: goal.userId,
+    connectorId,
+    recipient: replyTo,
     receiveIdType: payload.receiveIdType ? String(payload.receiveIdType) : undefined,
+    text: renderImGoalApprovalCard(goal, title, detail),
   });
 }

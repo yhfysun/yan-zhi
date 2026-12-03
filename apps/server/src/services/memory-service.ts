@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
 import { embedText } from './ollama-embed.js';
 import { createLogger } from './logger.js';
+import { submitMemoryCandidates, type MemoryCandidateInput } from './memory-candidates.js';
 // 压缩前抢救的 todo 分流目标：待办必须进 task_plan（提示词「接力棒」会回注），
 // 不能塞 memory 表 —— 见 flushMemoriesBeforeCompression 注释。
 import { loadPlanJson, savePlanJson, writeTaskPlanFile, type TaskPlan } from './task-plan-file.js';
@@ -158,7 +159,7 @@ export function setInjectionConfig(cfg: Partial<MemoryInjectionConfig>): MemoryI
 interface CachedMemItem {
   id: string; type: string; agentId: string | null; content: string;
   vec: number[] | null; createdAt: number; lastUsedAt: number; useCount: number;
-  metadata: any;
+  metadata: any; kind: string; status: string; confidence: number;
 }
 const embCache = new Map<string, { items: CachedMemItem[]; loadedAt: number }>();
 
@@ -171,8 +172,9 @@ function loadCachedItems(userId: string): CachedMemItem[] {
   if (hit) return hit.items;
   const rows = db.prepare(
     `SELECT id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
-            COALESCE(use_count, 0) AS use_count
-     FROM memory WHERE user_id = ?`,
+            COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
+            COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
+     FROM memory WHERE user_id = ? AND COALESCE(status, 'active') = 'active'`,
   ).all(userId) as any[];
   const items: CachedMemItem[] = rows.map((r) => ({
     id: r.id,
@@ -185,6 +187,9 @@ function loadCachedItems(userId: string): CachedMemItem[] {
     lastUsedAt: r.last_used_at || 0,
     useCount: r.use_count || 0,
     metadata: (() => { try { return JSON.parse(r.metadata_json || '{}'); } catch { return {}; } })(),
+    kind: r.kind || 'fact',
+    status: r.status || 'active',
+    confidence: Number(r.confidence ?? 1),
   }));
   embCache.set(userId, { items, loadedAt: Date.now() });
   return items;
@@ -211,7 +216,7 @@ function typeBaseScore(type: string): number {
 export interface RetrievedMemory {
   id: string; type: string; agentId: string | null; content: string;
   score: number; rel: number; rec: number; typeBase: number;
-  createdAt: number; lastUsedAt: number;
+  createdAt: number; lastUsedAt: number; kind: string; confidence: number;
 }
 
 export interface RetrieveOptions {
@@ -242,9 +247,16 @@ export async function retrieveRelevantMemories(
   const now = Date.now();
 
   const all = loadCachedItems(userId);
-  // 候选过滤：profile（type=agent 且 agent_id 为空）全局可见；agent 记忆按归属；daily/session 全局
+  // 作用域先于相似度过滤：session 只允许当前会话；daily 不能跨智能体；
+  // 旧版本仅靠降权会让其他会话内容进入当前提示词，这里改为硬边界。
   const candidates = all.filter((m) => {
-    if (m.type === 'daily' || m.type === 'session') return true;
+    if (m.status !== 'active' || m.metadata?.superseded_by) return false;
+    if (m.type === 'session') {
+      return !!opts.conversationId && m.metadata?.conversationId === opts.conversationId;
+    }
+    if (m.type === 'daily') {
+      return !m.agentId || (!!agentId && m.agentId === agentId);
+    }
     if (m.type === 'profile') return true;
     if (m.type === 'agent') return agentId ? (m.agentId === agentId || m.agentId === null) : m.agentId === null;
     return false;
@@ -281,17 +293,14 @@ export async function retrieveRelevantMemories(
     const ageDays = Math.max(0, (now - Math.max(m.lastUsedAt, m.createdAt)) / 86_400_000);
     const rec = Math.exp(-ageDays / tau);
 
-    // type base + session 会话降权
+    // type base
     let tb = typeBaseScore(m.type);
-    if (m.type === 'session' && opts.conversationId && m.metadata?.conversationId !== opts.conversationId) {
-      tb *= 0.5;
-    }
 
     const score = cfg.weights.rel * rel + cfg.weights.rec * rec + cfg.weights.type * tb;
     return {
       id: m.id, type: m.type, agentId: m.agentId, content: m.content,
       score, rel, rec, typeBase: tb,
-      createdAt: m.createdAt, lastUsedAt: m.lastUsedAt,
+      createdAt: m.createdAt, lastUsedAt: m.lastUsedAt, kind: m.kind, confidence: m.confidence,
     };
   }).filter((x): x is RetrievedMemory => x !== null);
 
@@ -339,7 +348,18 @@ function formatOne(item: RetrievedMemory): string {
   const agentTag = item.type === 'agent' && item.agentId ? `|${item.agentId.slice(0, 8)}` : '';
   const dateTag = item.type === 'daily' && item.createdAt
     ? `|${new Date(item.createdAt).toISOString().slice(0, 10)}` : '';
-  return `[${typeLabel(item.type)}${agentTag}${dateTag}] ${item.content}`;
+  return `[${typeLabel(item.type)}|${memoryKindLabel(item.kind)}${agentTag}${dateTag}] ${item.content}`;
+}
+
+function memoryKindLabel(kind: string): string {
+  return ({
+    preference: '偏好',
+    decision: '决策',
+    fact: '事实',
+    experience: '经验',
+    reference: '参考',
+    episode: '事件',
+  } as Record<string, string>)[kind] || '事实';
 }
 
 /** 生成注入 system prompt 的紧凑记忆段 */
@@ -367,12 +387,15 @@ export interface MemoryWriteItem {
   content: string;
   tags?: string[];
   metadata?: Record<string, any>;
+  kind?: string;
+  confidence?: number;
+  sourceJson?: Record<string, unknown>;
   /** 与既有记忆语义冲突时，被取代的旧记忆 id（LLM 抽取标注） */
   conflictsWith?: string;
 }
 
 export interface WriteResult {
-  created: number; updated: number; superseded: number; merged: number;
+  created: number; updated: number; superseded: number; merged: number; ids: string[];
 }
 
 const DEDUP_THRESHOLD = 0.92;
@@ -390,7 +413,7 @@ export async function writeMemoryItems(
   items: MemoryWriteItem[],
   _source?: string,
 ): Promise<WriteResult> {
-  const result: WriteResult = { created: 0, updated: 0, superseded: 0, merged: 0 };
+  const result: WriteResult = { created: 0, updated: 0, superseded: 0, merged: 0, ids: [] };
   const ts = Date.now();
   const date = new Date().toISOString().slice(0, 10);
 
@@ -404,6 +427,7 @@ export async function writeMemoryItems(
       const day = String((item.metadata as any)?.date || date);
       const existing = db.prepare(
         `SELECT * FROM memory WHERE user_id = ? AND type = 'daily'
+         AND COALESCE(status, 'active') = 'active'
          AND (? IS NULL OR agent_id IS NULL OR agent_id = ?) AND metadata_json LIKE ?
          ORDER BY last_used_at DESC LIMIT 1`,
       ).all(userId, agentId, agentId, `%"date":"${day}"%`)[0] as any;
@@ -415,10 +439,12 @@ export async function writeMemoryItems(
         db.prepare('UPDATE memory SET content = ?, embedding = ?, last_used_at = ? WHERE id = ?')
           .run(mergedContent, emb, ts, existing.id);
         result.merged++;
+        result.ids.push(existing.id);
         continue;
       }
-      insertMemory(userId, agentId, content, item.tags, meta, type);
+      const id = insertMemory(userId, agentId, content, item.tags, meta, type, undefined, item);
       result.created++;
+      result.ids.push(id);
       continue;
     }
 
@@ -428,8 +454,8 @@ export async function writeMemoryItems(
     if (emb) {
       const sameType = db.prepare(
         type === 'profile'
-          ? `SELECT * FROM memory WHERE user_id = ? AND type = 'agent' AND agent_id IS NULL AND embedding IS NOT NULL`
-          : `SELECT * FROM memory WHERE user_id = ? AND type = ? AND embedding IS NOT NULL`,
+          ? `SELECT * FROM memory WHERE user_id = ? AND type = 'agent' AND agent_id IS NULL AND embedding IS NOT NULL AND COALESCE(status, 'active') = 'active'`
+          : `SELECT * FROM memory WHERE user_id = ? AND type = ? AND embedding IS NOT NULL AND COALESCE(status, 'active') = 'active'`,
       ).all(...(type === 'profile' ? [userId] : [userId, storeType])) as any[];
       let dup: any = null;
       let best = DEDUP_THRESHOLD;
@@ -446,6 +472,7 @@ export async function writeMemoryItems(
         db.prepare('UPDATE memory SET content = ?, embedding = ?, last_used_at = ?, use_count = COALESCE(use_count,0)+1 WHERE id = ?')
           .run(newContent, newEmb, ts, dup.id);
         result.updated++;
+        result.ids.push(dup.id);
         continue;
       }
     }
@@ -477,19 +504,21 @@ export async function writeMemoryItems(
         }
         if (old) {
           const oldMeta = (() => { try { return JSON.parse(old.metadata_json || '{}'); } catch { return {}; } })();
-          const newId = insertMemory(userId, agentId, content, item.tags, { ...(item.metadata || {}), supersedes: old.id }, type, emb);
-          db.prepare('UPDATE memory SET metadata_json = ? WHERE id = ?')
-            .run(JSON.stringify({ ...oldMeta, superseded_by: newId, superseded_at: ts }), old.id);
+          const newId = insertMemory(userId, agentId, content, item.tags, { ...(item.metadata || {}), supersedes: old.id }, type, emb, item);
+          db.prepare(`UPDATE memory SET metadata_json = ?, status = 'superseded', superseded_at = ? WHERE id = ?`)
+            .run(JSON.stringify({ ...oldMeta, superseded_by: newId, superseded_at: ts }), ts, old.id);
           result.created++;
           result.superseded++;
+          result.ids.push(newId);
           bumpMemoryCache(userId);
           continue;
         }
       } catch { /* conflictsWith 非法时按普通写入 */ }
     }
 
-    insertMemory(userId, agentId, content, item.tags, item.metadata, type, emb);
+    const id = insertMemory(userId, agentId, content, item.tags, item.metadata, type, emb, item);
     result.created++;
+    result.ids.push(id);
   }
 
   if (result.created || result.updated || result.merged) bumpMemoryCache(userId);
@@ -499,7 +528,7 @@ export async function writeMemoryItems(
 function insertMemory(
   userId: string, agentId: string | null, content: string,
   tags: string[] | undefined, metadata: Record<string, any> | undefined,
-  type: string, emb?: number[] | null,
+  type: string, emb?: number[] | null, options?: Pick<MemoryWriteItem, 'kind' | 'confidence' | 'sourceJson'>,
 ): string {
   const id = 'mem_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const embBytes = emb !== undefined ? vecToBytes(emb) : null;
@@ -510,9 +539,25 @@ function insertMemory(
   const tagsJson = JSON.stringify(Array.isArray(tags) ? tags : []);
   if (type === 'daily' && !meta.date) meta.date = new Date().toISOString().slice(0, 10);
   db.prepare(
-    `INSERT INTO memory (id, user_id, agent_id, content, tags_json, metadata_json, embedding, created_at, last_used_at, type)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, userId, storeAgentId, content, tagsJson, JSON.stringify(meta), embBytes, Date.now(), Date.now(), storeType);
+    `INSERT INTO memory
+     (id, user_id, agent_id, content, tags_json, metadata_json, embedding, created_at, last_used_at,
+      type, kind, status, confidence, source_json)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+  ).run(
+    id,
+    userId,
+    storeAgentId,
+    content,
+    tagsJson,
+    JSON.stringify(meta),
+    embBytes,
+    Date.now(),
+    Date.now(),
+    storeType,
+    options?.kind || 'fact',
+    Math.max(0, Math.min(1, Number(options?.confidence ?? 1))),
+    options?.sourceJson ? JSON.stringify(options.sourceJson) : null,
+  );
   return id;
 }
 
@@ -580,7 +625,7 @@ export async function flushMemoriesBeforeCompression(params: FlushParams, toComp
     const reqMessages: Message[] = [
       {
         id: 'sys', conversationId: '', role: 'system', createdAt: 0,
-        content: '你是记忆归档助手。以下对话片段即将被压缩丢失。请提取其中「尚未记录在现有记忆里」且后续步骤可能需要的信息，输出 JSON 数组。每项形如 {"type":"daily|session|todo","content":"一句话事实，标识符原样保留"}。\n'
+        content: '你是记忆归档助手。以下对话片段即将被压缩丢失。请提取其中「尚未记录在现有记忆里」且后续步骤可能需要的信息，输出 JSON 数组。每项形如 {"type":"daily|session|todo","kind":"preference|decision|fact|experience|reference","sourceType":"user_statement|assistant_inference","risk":"low|medium|high","confidence":0.0,"content":"一句话事实，标识符原样保留"}。\n'
           + '· type=daily/session：关键数据、文件路径、ID、命令、决定、用户纠正/偏好等**事实**。\n'
           + '· type=todo：**尚未完成、且后续还要做的事**（下一步动作、待确认事项、待产出的文件）。\n'
           + '  只输出「当前任务计划」里**还没有的**待办；已在计划里的步骤不要重复输出。\n'
@@ -624,7 +669,7 @@ export async function flushMemoriesBeforeCompression(params: FlushParams, toComp
     //     绝不能塞进 memory 表：writeMemoryItems 的 type 白名单是
     //     ['profile','agent','session','daily']，`todo` 会被**静默降级成 agent**，
     //     变成一条平铺事实混在记忆里，既不会被当计划执行、又污染记忆检索。
-    //   · daily/session → 走原有 memory 写入（事实类）。
+    //   · daily/session → 进入记忆候选；省心/平衡模式按来源和风险决定是否自动生效。
     const todoItems = items.filter((x) => x?.type === 'todo' && typeof x?.content === 'string' && x.content.trim());
     const factItems = items.filter((x) => x?.type !== 'todo');
 
@@ -652,16 +697,33 @@ export async function flushMemoriesBeforeCompression(params: FlushParams, toComp
       }
     }
 
-    const writeItems: MemoryWriteItem[] = factItems
+    const candidatesToSubmit: MemoryCandidateInput[] = factItems
       .filter((x) => x?.content && typeof x.content === 'string')
       .map((x) => ({
-        type: x.type === 'daily' ? 'daily' : 'session',
+        action: 'add',
+        memoryType: x.type === 'daily' ? 'daily' : 'session',
+        kind: typeof x.kind === 'string' ? x.kind : 'fact',
+        scopeType: x.type === 'daily' ? 'user' : 'session',
+        scopeId: params.conversationId,
+        agentId: params.agentId ?? null,
+        conversationId: params.conversationId,
         content: String(x.content),
-        metadata: x.type === 'session' ? { conversationId: params.conversationId, flush: true } : { flush: true },
+        sourceType: x.sourceType === 'user_statement' ? 'user_statement' : 'flush',
+        risk: x.risk === 'low' || x.risk === 'high' ? x.risk : 'medium',
+        confidence: Math.max(0, Math.min(1, Number(x.confidence ?? 0.7))),
+        reasons: ['压缩前抢救：该信息即将离开上下文窗口，但后续任务可能仍需要。'],
+        source: {
+          conversationId: params.conversationId,
+          flush: true,
+          evidence: String(x.content).slice(0, 160),
+          sourceType: x.sourceType === 'user_statement' ? 'user_statement' : 'flush',
+        },
       }));
-    if (writeItems.length) {
-      const r = await writeMemoryItems(params.userId, params.agentId ?? null, writeItems, 'flush');
-      logger.info(`[memory] 压缩前抢救: +${r.created} 新增 / ${r.merged} 合并到当日`);
+    if (candidatesToSubmit.length) {
+      const r = await submitMemoryCandidates(params.userId, candidatesToSubmit);
+      logger.info(
+        `[memory] 压缩前抢救: 候选 ${r.created} / 自动 ${r.autoApproved} / 待确认 ${r.pending} / 敏感跳过 ${r.skippedSensitive}`,
+      );
     }
   } catch (e: any) {
     logger.error('[memory] 压缩前抢救失败:', e?.message || e);

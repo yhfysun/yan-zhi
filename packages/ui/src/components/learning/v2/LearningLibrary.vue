@@ -18,6 +18,7 @@ import {
   type LearningV2ReadingCollectionKey,
   type LearningV2ReadingEntry,
   type LearningV2ReaderBook,
+  type StoryLibraryBookSummary,
 } from '@yan-zhi/shared';
 import { api } from '../../../api/client';
 import { decodeBookBytes, parseBookText } from './library-import';
@@ -71,6 +72,7 @@ type LibraryCard = {
   collections?: readonly LearningV2ReadingCollectionKey[];
   source?: LearningV2BookSource;
   sourceBook?: SourceBook;
+  publishedBook?: StoryLibraryBookSummary;
 };
 
 type SourceForm = {
@@ -140,6 +142,7 @@ const sourceForm = ref<SourceForm>({
 const searchInput = ref<HTMLInputElement | null>(null);
 const importInput = ref<HTMLInputElement | null>(null);
 const importedBooks = ref<ImportedBookMeta[]>([]);
+const publishedBooks = ref<StoryLibraryBookSummary[]>([]);
 const importing = ref(false);
 const importError = ref('');
 const sourceQuery = ref('');
@@ -199,6 +202,19 @@ const cards = computed<LibraryCard[]>(() => {
     contentKind: book.kind,
     collections: ['youth', 'adult'],
   }));
+  const publishedCards: LibraryCard[] = publishedBooks.value.map((book) => ({
+    id: `publication:${book.publicationId}`,
+    title: book.title,
+    author: book.author,
+    category: 'web-novel',
+    sourceId: 'novel-studio',
+    sourceName: '小说工作室',
+    license: '作者通过小说工作室发布；授权声明随发布修订保存',
+    description: `${book.synopsis} · 第 ${book.revision} 版 · ${book.chapterCount} 章`,
+    readingMode: 'publication',
+    publishedBook: book,
+    collections: ['adult'],
+  }));
   const sourceCards: LibraryCard[] = remoteSourceBooks.value.flatMap((book) => {
     const source = allSources.value.find((item) => item.id === book.sourceId);
     return source ? [sourceCard(source, book, `source-book:${book.id}`)] : [];
@@ -218,10 +234,11 @@ const cards = computed<LibraryCard[]>(() => {
     readingMode: 'external',
   }));
   const enabledSourceIds = new Set(enabledSources.value.map((source) => source.id));
-  return [...importedCards, ...sourceCards, ...readingCards, ...customCards, ...courseCards]
+  return [...publishedCards, ...importedCards, ...sourceCards, ...readingCards, ...customCards, ...courseCards]
     .filter((card) =>
       card.category === 'course'
       || card.sourceId === 'local-import'
+      || card.sourceId === 'novel-studio'
       || enabledSourceIds.has(card.sourceId),
     );
 });
@@ -680,6 +697,21 @@ function openBook(card: LibraryCard) {
     emit('readBook', readerBookFor(card.readingEntry));
     return;
   }
+  if (card.publishedBook) {
+    emit('readBook', {
+      id: card.id,
+      title: card.publishedBook.title,
+      author: card.publishedBook.author,
+      language: 'zh-Hans',
+      readingMode: 'publication',
+      publicationId: card.publishedBook.publicationId,
+      sourceName: '小说工作室',
+      license: card.license,
+      annotations: [],
+      collectionLabels: ['言智图书馆', `第 ${card.publishedBook.revision} 版`],
+    });
+    return;
+  }
   const imported = importedBooks.value.find((book) => book.id === card.importedBookId);
   if (imported) {
     emit('readBook', {
@@ -760,11 +792,23 @@ function collectionLabel(key: LearningV2ReadingCollectionKey): string {
 
 function readLabel(card: LibraryCard): string {
   if (card.learningEntry) return card.learningEntry.readable ? '开始研读' : '仅书目';
+  if (card.readingMode === 'publication') return '阅读发布版';
   if (card.readingMode === 'builtin') return '开始阅读';
   if (card.readingMode === 'import') return '继续阅读';
   if (card.readingMode === 'source') return '应用内阅读';
   if (card.readingMode === 'platform') return '应用内打开';
   return '阅读导读';
+}
+
+async function loadPublishedBooks() {
+  try {
+    const response = await api.get<{ books: StoryLibraryBookSummary[] }>(
+      '/plugin/novel-studio/library/publications',
+    );
+    if (!('error' in response)) publishedBooks.value = response.data.books || [];
+  } catch {
+    publishedBooks.value = [];
+  }
 }
 
 function chooseImport() {
@@ -1014,6 +1058,7 @@ watch(
 );
 onMounted(async () => {
   restorePreferences();
+  await loadPublishedBooks();
   try {
     importedBooks.value = await listImportedBooks();
   } catch {

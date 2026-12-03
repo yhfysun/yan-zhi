@@ -168,6 +168,7 @@ const state = {
   startedAt: 0, rewrite: START_AT, votes: { a: 0, b: 0 },
   resolved: false, outcome: null, elapsed: 0, frames: 0,
   fireLevel: 0, eventIdx: 0,
+  viewerSides: {}, joined: { a: 0, b: 0 },
 };
 
 // ===== 渲染器 / 场景 / 相机 =====
@@ -177,7 +178,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 // ★ 阴影在软件渲染（无 GPU 的回放环境）下极其昂贵，且夜景里几乎看不出投影层次。
 //   关掉阴影换帧率，视觉损失远小于收益。
 renderer.shadowMap.enabled = false;
-renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 // ★ ACES 会压暗中间调，1.15 的曝光让深色木船亮不起来 → 拍出来是黑剪影。提到 1.9。
 renderer.toneMappingExposure = 1.9;
@@ -930,6 +931,30 @@ for (let i = 0; i < MAX_SPARKS; i++) {
 const WORDS_A = ['东风', '火', '风', '火烧'];
 const WORDS_B = ['守', '稳', '退'];
 
+function stableSide(user) {
+  const text = String(user || '观众');
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % 2 === 0 ? 'a' : 'b';
+}
+
+function assignSide(user, side) {
+  const previous = state.viewerSides[user];
+  if (previous === side) return;
+  if (previous) state.joined[previous] = Math.max(0, state.joined[previous] - 1);
+  state.viewerSides[user] = side;
+  state.joined[side] += 1;
+}
+
+function sideForUser(user) {
+  const side = state.viewerSides[user] || stableSide(user);
+  assignSide(user, side);
+  return side;
+}
+
 function applyDanmaku(ev) {
   if (!ev || typeof ev !== 'object') return;
   const kind = ev.kind === 'gift' ? 'gift' : ev.kind === 'follow' ? 'follow' : 'comment';
@@ -937,27 +962,40 @@ function applyDanmaku(ev) {
 
   if (kind === 'gift') {
     const push = Math.min(30, 2 + (Number(ev.value) || 2) * 0.05);
-    if (!state.resolved) state.rewrite = clamp(state.rewrite + push, 0, 100);
+    const side = sideForUser(user);
+    if (!state.resolved) {
+      state.rewrite = clamp(state.rewrite + push * (side === 'a' ? 1 : -1), 0, 100);
+      state.votes[side] += 1;
+    }
     // 礼物 → 火雨爆发
     for (let k = 0; k < 40; k++) emitSpark((Math.random() * MAX_SPARKS) | 0);
-    float(user + ' 送出 ' + (ev.giftName || '礼物'), SIDES.a.color);
+    float(user + ' 送出 ' + (ev.giftName || '礼物') + ' → ' + SIDES[side].name, SIDES[side].color);
     return;
   }
   if (kind === 'follow') {
-    if (!state.resolved) state.rewrite = clamp(state.rewrite + 0.6, 0, 100);
+    const side = sideForUser(user);
+    if (!state.resolved) state.rewrite = clamp(state.rewrite + (side === 'a' ? 0.6 : -0.6), 0, 100);
     float(user + ' 关注了', '#9aa8bb');
     return;
   }
 
   const text = String(ev.text || '').trim();
+  if (text === '1' || text === '2') {
+    const chosen = text === '1' ? 'a' : 'b';
+    assignSide(user, chosen);
+    float(user + ' 加入 ' + SIDES[chosen].name, SIDES[chosen].color);
+    return;
+  }
   const isA = WORDS_A.some((w) => text.includes(w));
   const isB = WORDS_B.some((w) => text.includes(w));
   if (!isA && !isB) return;
+  const side = isA ? 'a' : 'b';
+  assignSide(user, side);
   if (!state.resolved) {
-    state.rewrite = clamp(state.rewrite + (isA ? 0.9 : -0.9), 0, 100);
-    state.votes[isA ? 'a' : 'b'] += 1;
+    state.rewrite = clamp(state.rewrite + (side === 'a' ? 0.9 : -0.9), 0, 100);
+    state.votes[side] += 1;
   }
-  float(user + ' → ' + (isA ? SIDES.a.name : SIDES.b.name), isA ? SIDES.a.color : SIDES.b.color);
+  float(user + ' → ' + SIDES[side].name, SIDES[side].color);
 }
 
 window.__yzDanmaku = window.__yzDanmaku || { on: function () { return function () {}; }, paused: false };
@@ -983,6 +1021,7 @@ function getState() {
     score: Math.round(state.rewrite),
     rewrite: Math.round(state.rewrite * 10) / 10,
     votes: { a: state.votes.a, b: state.votes.b },
+    joined: { a: state.joined.a, b: state.joined.b },
     resolved: state.resolved,
     outcome: state.outcome,
     share: Math.round(state.rewrite),
@@ -996,6 +1035,8 @@ function resetState(seed) {
   state.startedAt = performance.now();
   state.rewrite = START_AT;
   state.votes = { a: 0, b: 0 };
+  state.viewerSides = {};
+  state.joined = { a: 0, b: 0 };
   state.resolved = false;
   state.outcome = null;
   state.elapsed = 0;
@@ -1200,7 +1241,8 @@ function loop(now) {
   const v = Math.round(state.rewrite);
   elVal.textContent = v + '%';
   elFill.style.width = v + '%';
-  elMeta.textContent = SIDES.a.name + ' ' + state.votes.a + ' · ' + SIDES.b.name + ' ' + state.votes.b;
+  elMeta.textContent = SIDES.a.name + ' ' + state.votes.a + ' · ' + SIDES.b.name + ' ' +
+    state.votes.b + ' · ' + (state.joined.a + state.joined.b) + ' 人参战';
 
   // 相机轻微呼吸（增强临场感）
   camera.position.set(26, 13 + Math.sin(now * 0.0006) * 0.4, 30);
@@ -1222,10 +1264,12 @@ resize();
 resetState(42);
 requestAnimationFrame(loop);
 
-// 键盘兜底（无弹幕时试玩）
+// 键盘兜底（1/2 选边，3/4 触发双方关键词）
 addEventListener('keydown', function (e) {
-  if (e.key === '1') applyDanmaku({ kind: 'comment', user: '你', text: '东风' });
-  if (e.key === '2') applyDanmaku({ kind: 'comment', user: '你', text: '守' });
+  if (e.key === '1') applyDanmaku({ kind: 'comment', user: '你', text: '1' });
+  if (e.key === '2') applyDanmaku({ kind: 'comment', user: '你', text: '2' });
+  if (e.key === '3') applyDanmaku({ kind: 'comment', user: '你', text: '东风' });
+  if (e.key === '4') applyDanmaku({ kind: 'comment', user: '你', text: '守' });
 });
 `;
 }

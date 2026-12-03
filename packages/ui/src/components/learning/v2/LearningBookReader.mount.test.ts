@@ -143,6 +143,70 @@ describe('LearningBookReader', () => {
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes('/source/content'))).toHaveLength(2);
   });
 
+  it('reads an immutable novel-studio publication snapshot in the native reader', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (!url.includes('/plugin/novel-studio/library/publications/publication-1')) {
+        throw new Error(`unexpected request: ${url}`);
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          snapshot: {
+            projectId: 'story-1',
+            publication: {
+              id: 'publication-1',
+              libraryBookId: 'library-1',
+              revision: 2,
+              sourceRevision: 8,
+              visibility: 'public',
+              status: 'published',
+              title: '潮汐来信',
+              synopsis: '一封来自退潮线的信。',
+              tags: ['悬疑'],
+              author: '林砚',
+              rightsDeclaration: { confirmedByUser: true, basis: 'original' },
+              allowDerivativeAdaptation: false,
+              updatedAt: Date.now(),
+            },
+            chapters: [{
+              id: 'chapter-1',
+              no: 1,
+              title: '第一章 退潮',
+              content: '雨停以后，林砚第一次看见那张船票。',
+              wordCount: 18,
+            }],
+          },
+        }),
+      } as Response;
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(LearningBookReader, {
+      book: {
+        id: 'publication:publication-1',
+        title: '潮汐来信',
+        author: '林砚',
+        language: 'zh-Hans',
+        readingMode: 'publication',
+        publicationId: 'publication-1',
+        sourceName: '小说工作室',
+        license: '已发布图书馆修订',
+        annotations: [],
+      },
+    });
+    app.mount(host);
+
+    await vi.waitFor(() => {
+      expect(host.textContent).toContain('第一章 退潮');
+      expect(host.textContent).toContain('林砚第一次看见那张船票');
+    });
+    expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
   it('collapses the chapter and annotation panels from their close buttons', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);

@@ -307,7 +307,7 @@ const routes: RouteRecordRaw[] = [
     path: '/memory',
     name: 'memory',
     component: () => import('../views/MemoryPage.vue'),
-    meta: { title: '记忆管理' },
+    meta: { title: '记忆中心' },
   },
   {
     path: '/plugins',

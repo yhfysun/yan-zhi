@@ -5,12 +5,14 @@ import express from 'express';
 import type { Server } from 'node:http';
 import { createGameStudioRouter, gamePreviewServer } from '../src/plugins/game-studio/routes.js';
 import { createGameProject, getGameProject } from '../src/services/game-project-store.js';
+import { installGameTemplate } from '../src/services/game-template-store.js';
 import { writeProjectRevision } from '../src/services/game-revision-service.js';
 import { createBlankCanvas2DScaffold } from '../src/plugins/game-studio/scaffold.js';
 
 let server: Server;
 let baseUrl = '';
 let projectId = '';
+let templateId = '';
 
 beforeAll(async () => {
   // 用真实创建链路造一个工程（脚手架 revision 1）
@@ -25,6 +27,24 @@ beforeAll(async () => {
       { path: 'assets/dot.png', content: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
     ],
   });
+  templateId = installGameTemplate({
+    title: '模板预览测试',
+    description: '只读模板预览',
+    runtime: 'canvas2d',
+    orientation: 'portrait',
+    entry: 'index.html',
+    provenance: { source: 'test@preview', license: 'UNLICENSED', author: '测试' },
+    files: [
+      {
+        path: 'index.html',
+        content: '<!doctype html><html><head><title>只读模板</title></head><body><script src="./src/main.js"></script></body></html>',
+      },
+      {
+        path: 'src/main.js',
+        content: 'requestAnimationFrame(function tick(){ requestAnimationFrame(tick); });',
+      },
+    ],
+  }).id;
 
   const app = express();
   app.use(express.json());
@@ -123,6 +143,25 @@ describe('game-studio 预览运行器', () => {
     expect(js).toContain('clip(raw.text, 120)');
   });
 
+  it('只读模板可直接预览：不创建工程也能运行并注入弹幕桥', async () => {
+    const start = await previewApi('POST', '/api/plugin/game-studio/preview/start', { templateId });
+    expect(start.status).toBe(200);
+    expect(start.json.url).toContain(`/t/${templateId}/`);
+
+    const htmlRes = await fetch(start.json.url);
+    expect(htmlRes.status).toBe(200);
+    expect(htmlRes.headers.get('content-security-policy')).toContain("default-src 'self'");
+    const html = await htmlRes.text();
+    expect(html).toContain('<title>只读模板</title>');
+    expect(html).toContain('/_yz/console-bridge.js');
+    expect(html).toContain('/_yz/danmaku-bridge.js');
+
+    const jsRes = await fetch(`${start.json.origin}/t/${templateId}/src/main.js`);
+    expect(jsRes.status).toBe(200);
+    expect(jsRes.headers.get('content-type')).toContain('text/javascript');
+    expect(await jsRes.text()).toContain('requestAnimationFrame');
+  });
+
   it('隔离与安全：穿越路径 404、不存在工程 404、未知路径 404', async () => {
     const status = await previewApi('POST', '/api/plugin/game-studio/preview/start', { projectId });
     const origin = status.json.origin;
@@ -138,6 +177,14 @@ describe('game-studio 预览运行器', () => {
 
   it('不存在工程的 preview/start 返回 404', async () => {
     const res = await previewApi('POST', '/api/plugin/game-studio/preview/start', { projectId: 'gp_00000000000000000000000000000000' });
+    expect(res.status).toBe(404);
+    expect(res.json.error.code).toBe('NOT_FOUND');
+  });
+
+  it('不存在模板的 preview/start 返回 404', async () => {
+    const res = await previewApi('POST', '/api/plugin/game-studio/preview/start', {
+      templateId: 'gt_00000000000000000000000000000000',
+    });
     expect(res.status).toBe(404);
     expect(res.json.error.code).toBe('NOT_FOUND');
   });

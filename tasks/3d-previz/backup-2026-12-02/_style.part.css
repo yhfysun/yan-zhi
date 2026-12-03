@@ -1,0 +1,848 @@
+<style scoped>
+/* ============================================================
+   短剧制片台外壳（2026-12-02 重做）
+   ------------------------------------------------------------
+   规则：
+   ① 普通流式 flex，禁止 position:fixed（本组件是 /director 路由里的工作区）
+   ② 所有颜色/字号/圆角/间距/动效只引用 tokens.css 变量，零 hex / 零 rgb()
+   ③ 类名 .ds-*（Drama Studio 外壳），状态后缀用 .is-*
+   守门：packages/ui/test/dramaTokens.test.ts
+   ============================================================ */
+
+.ds {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-canvas);
+  color: var(--color-text);
+  font-family: var(--font-body);
+}
+
+.ds:focus {
+  outline: none;
+}
+
+/* ===== 通用按钮：图标 + 文字，控件档圆角 ===== */
+.ds-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 30px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard),
+              background-color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.ds-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.ds-btn-primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-surface);
+}
+
+.ds-btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-dark);
+  border-color: var(--color-primary-dark);
+  color: var(--color-surface);
+}
+
+.ds-btn-quiet {
+  background: transparent;
+}
+
+.ds-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-icon-btn:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
+/* ============================================================
+   一级：作品库
+   ============================================================ */
+.ds-library {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-5) clamp(var(--space-4), 4vw, var(--space-6)) var(--space-6);
+}
+
+.ds-library-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4);
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.ds-library-copy h1 {
+  margin: 0;
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  line-height: var(--line-height-lg);
+}
+
+.ds-library-copy p {
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+}
+
+/* 卡片墙：自适应列，不再写死 3 列 */
+.ds-works {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(288px, 1fr));
+  gap: var(--space-3);
+  max-width: 1120px;
+  margin: var(--space-4) auto 0;
+}
+
+.ds-work,
+.ds-new-work {
+  min-width: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              box-shadow var(--motion-fast) var(--ease-standard);
+}
+
+.ds-work {
+  position: relative;
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr) 16px;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  cursor: pointer;
+}
+
+.ds-work:hover {
+  border-color: var(--color-primary-ring);
+  box-shadow: var(--shadow-1);
+}
+
+.ds-work:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* 封面：深底 + 作品主色（--work-color 由角色色注入），内部文字走反白 */
+.ds-cover {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--work-color) 22%, var(--viz-bg-raised));
+  color: var(--viz-text);
+}
+
+.ds-cover::before {
+  position: absolute;
+  inset: var(--space-3);
+  border: 1px solid var(--viz-glass-line);
+  border-radius: var(--radius-xs);
+  content: '';
+  pointer-events: none;
+}
+
+.ds-cover-aspect {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-2);
+  color: var(--viz-text-tertiary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.ds-cover-count {
+  color: var(--viz-text-strong);
+  font-size: var(--ds-cover-count-size, 34px);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.ds-cover-unit {
+  margin-top: 2px;
+  color: var(--viz-text-tertiary);
+  font-size: var(--font-size-xs);
+}
+
+.ds-cover-rate {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  left: var(--space-2);
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--viz-glass-line);
+}
+
+.ds-cover-rate i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--viz-warning);
+  transition: width var(--motion-base) var(--ease-out);
+}
+
+.ds-work-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  padding: var(--space-1) 0;
+}
+
+.ds-work-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ds-work-title h2 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: var(--line-height-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-work-title span {
+  flex-shrink: 0;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.ds-work-copy > p {
+  display: -webkit-box;
+  margin: var(--space-2) 0 var(--space-3);
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.ds-work-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-top: auto;
+}
+
+.ds-work-meta span {
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface-hover);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+}
+
+.ds-work-arrow {
+  align-self: center;
+  color: var(--color-text-tertiary);
+}
+
+.ds-work-delete {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-surface);
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.ds-work-delete:hover {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.ds-work:hover .ds-work-delete,
+.ds-work:focus-within .ds-work-delete {
+  display: grid;
+}
+
+.ds-new-work {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 168px;
+  border-style: dashed;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-new-work:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.ds-new-work strong {
+  color: var(--color-text);
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.ds-new-work span {
+  max-width: 220px;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
+  text-align: center;
+}
+
+.ds-library-note {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 1120px;
+  margin: var(--space-4) auto 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
+}
+
+/* ============================================================
+   二级：作品内 —— 面包屑 / 头信息 / 阶段导航 / 内容
+   ============================================================ */
+.ds-project {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+}
+
+/* 面包屑条：与剪辑台 .cp-compound-nav 同构（一条细横条，右侧放进度与导出） */
+.ds-crumb {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+  min-height: 34px;
+  padding: 0 clamp(var(--space-3), 2vw, var(--space-4));
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.ds-crumb-back {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 2px var(--space-1);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-crumb-back:hover {
+  color: var(--color-primary);
+}
+
+.ds-crumb-sep {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-sm);
+}
+
+.ds-crumb-current {
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-crumb-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+.ds-progress {
+  flex-shrink: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ds-project-head {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-5);
+  padding: var(--space-3) clamp(var(--space-3), 2vw, var(--space-4));
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ds-project-copy {
+  min-width: 0;
+}
+
+.ds-project-kicker {
+  color: var(--color-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.ds-project-name {
+  display: block;
+  width: min(520px, 70%);
+  margin: 2px 0 0;
+  padding: 1px var(--space-1);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  line-height: var(--line-height-lg);
+  transition: border-color var(--motion-fast) var(--ease-standard),
+              background-color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-project-name:hover {
+  border-color: var(--color-border);
+}
+
+.ds-project-name:focus {
+  outline: none;
+  border-color: var(--color-primary);
+  background: var(--color-surface);
+}
+
+.ds-project-copy p {
+  max-width: 680px;
+  margin: var(--space-1) 0 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+}
+
+.ds-project-facts {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: repeat(4, minmax(72px, auto));
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.ds-project-facts div {
+  padding: var(--space-2) var(--space-3);
+}
+
+.ds-project-facts div + div {
+  border-left: 1px solid var(--color-border);
+}
+
+.ds-project-facts dt {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+}
+
+.ds-project-facts dd {
+  margin: 2px 0 0;
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* 阶段导航：下划线式页签（选中态用主色指示条，不做色块） */
+.ds-stages {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  padding: 0 clamp(var(--space-3), 2vw, var(--space-4));
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.ds-stages button {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px auto;
+  align-items: center;
+  column-gap: var(--space-2);
+  min-width: 120px;
+  min-height: 46px;
+  padding: var(--space-1) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--motion-fast) var(--ease-standard),
+              background-color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-stages button::after {
+  position: absolute;
+  right: var(--space-2);
+  bottom: -1px;
+  left: var(--space-2);
+  height: 2px;
+  border-radius: 999px;
+  background: transparent;
+  content: '';
+  transition: background-color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-stages button:hover {
+  background: var(--color-surface-hover);
+}
+
+.ds-stages button.is-active {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.ds-stages button.is-active::after {
+  background: var(--color-primary);
+}
+
+.ds-stages span {
+  font-size: var(--font-size-base);
+  font-weight: 600;
+}
+
+.ds-stages small {
+  grid-column: 2;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+}
+
+.ds-stages button.is-active small {
+  color: var(--color-primary);
+}
+
+/* 阶段内容：子组件自带布局，这里只负责撑满剩余高度并裁切 */
+.ds-stage-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ds-stage-body > * {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* ============================================================
+   新建作品弹窗
+   ============================================================ */
+.ds-dialog-mask {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-overlay);
+  display: grid;
+  place-items: center;
+  padding: var(--space-5);
+  background: color-mix(in srgb, var(--color-text) 32%, transparent);
+}
+
+.ds-dialog {
+  width: min(480px, 100%);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--overlay-radius);
+  background: var(--color-surface);
+  box-shadow: var(--overlay-shadow);
+}
+
+.ds-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+}
+
+.ds-dialog-kicker {
+  color: var(--color-primary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.ds-dialog-head h2 {
+  margin: 2px 0 0;
+  color: var(--color-text);
+  font-size: var(--font-size-lg);
+  font-weight: 600;
+  line-height: var(--line-height-lg);
+}
+
+.ds-dialog-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.ds-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  margin-bottom: var(--space-3);
+}
+
+.ds-field > span {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.ds-field input,
+.ds-field select {
+  width: 100%;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-family: inherit;
+  font-size: var(--font-size-base);
+  transition: border-color var(--motion-fast) var(--ease-standard);
+}
+
+.ds-field input:focus,
+.ds-field select:focus {
+  border-color: var(--color-primary);
+}
+
+.ds-dialog-note {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-xs);
+}
+
+.ds-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* ============================================================
+   提示条
+   ============================================================ */
+.ds-toast {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: var(--z-message);
+  max-width: 360px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-2);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-sm);
+}
+
+.ds-toast-enter-active,
+.ds-toast-leave-active {
+  transition: opacity var(--motion-base) var(--ease-out),
+              transform var(--motion-base) var(--ease-out);
+}
+
+.ds-toast-enter-from,
+.ds-toast-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+/* ============================================================
+   响应式
+   ============================================================ */
+@media (max-width: 1080px) {
+  .ds-project-head {
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .ds-project-facts {
+    width: 100%;
+  }
+}
+
+@media (max-width: 760px) {
+  .ds-library {
+    padding: var(--space-4) var(--space-3) var(--space-5);
+  }
+
+  .ds-works {
+    grid-template-columns: 1fr;
+  }
+
+  .ds-work {
+    grid-template-columns: 88px minmax(0, 1fr) 16px;
+  }
+
+  .ds-project-facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .ds-project-facts div:nth-child(3) {
+    border-top: 1px solid var(--color-border);
+    border-left: 0;
+  }
+
+  .ds-project-facts div:nth-child(4) {
+    border-top: 1px solid var(--color-border);
+  }
+
+  .ds-stages {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .ds-stages::-webkit-scrollbar {
+    display: none;
+  }
+
+  .ds-stages button {
+    flex: 0 0 auto;
+    min-width: 104px;
+    padding-right: var(--space-2);
+    padding-left: var(--space-2);
+  }
+}
+
+@media (max-width: 460px) {
+  .ds-library-head {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .ds-library-head .ds-btn-primary {
+    align-self: flex-start;
+  }
+
+  .ds-project-name {
+    width: 100%;
+    font-size: var(--font-size-md);
+  }
+
+  .ds-progress {
+    display: none;
+  }
+
+  .ds-stages {
+    overflow: visible;
+    gap: 0;
+    padding: 0 var(--space-1);
+  }
+
+  .ds-stages button {
+    flex: 1 1 0;
+    min-width: 0;
+    grid-template-columns: 1fr;
+    justify-items: center;
+    row-gap: 1px;
+    padding: var(--space-1) 2px;
+  }
+
+  .ds-stages span {
+    font-size: var(--font-size-sm);
+  }
+
+  .ds-stages small {
+    grid-column: 1;
+    max-width: 100%;
+    overflow: hidden;
+    font-size: var(--font-size-xs);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .ds-dialog-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

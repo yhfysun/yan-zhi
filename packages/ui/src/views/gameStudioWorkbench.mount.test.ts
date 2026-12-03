@@ -154,7 +154,7 @@ describe('GameStudioWorkbench 挂载', () => {
   it('模板库渲染模板卡（画幅/许可/Remix 按钮），Remix 调用真实 API 并进入编辑器', async () => {
     mockedApi.post.mockResolvedValue({ data: { project: { id: 'gp_remixed', title: '灯笼跳跃 Remix' } } });
     const el = await mountWorkbench();
-    expect(el.textContent).toContain('从模板开始');
+    expect(el.textContent).toContain('直播玩法与游戏模板');
     expect(el.textContent).toContain('灯笼跳跃');
     expect(el.textContent).toContain('16:9');
     expect(el.textContent).toContain('Apache-2.0');
@@ -169,6 +169,24 @@ describe('GameStudioWorkbench 挂载', () => {
     // ElMessageBox.prompt 在 jsdom 无挂载容器时可能拒绝；此处验证按钮触发了 POST（若弹窗链路成功）
     const called = mockedApi.post.mock.calls.some((c) => String(c[0]).includes('/templates/gt_tpl1/remix'));
     expect(called || el.textContent).toBeTruthy();
+  });
+
+  it('模板试玩先走只读预览入口，不为了预览创建 Remix 工程', async () => {
+    mockedApi.post.mockResolvedValue({ data: { url: 'http://127.0.0.1:59567/t/gt_tpl1/' } });
+    const el = await mountWorkbench();
+    const cover = el.querySelector('.gs-template-cover') as HTMLButtonElement;
+    expect(cover).toBeTruthy();
+    cover.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      '/plugin/game-studio/preview/start',
+      { templateId: 'gt_tpl1' },
+    );
+    expect(mockedApi.post.mock.calls.some((call) => String(call[0]).includes('/remix'))).toBe(false);
+    expect(document.body.querySelector('.gtp-dialog')).toBeTruthy();
   });
 
   it('Remix 成功后新工程直接进入编辑器（有 onClose 生命周期）', async () => {

@@ -1,129 +1,108 @@
 <template>
   <div class="memory-manage">
-    <!-- 顶部：维度切换 + 工具栏 -->
-    <div class="memory-toolbar">
-      <el-radio-group v-model="dimension" size="default" @change="onDimensionChange">
-        <el-radio-button value="profile"><el-icon class="dim-icon"><User /></el-icon> 用户画像</el-radio-button>
-        <el-radio-button value="daily"><el-icon class="dim-icon"><Calendar /></el-icon> 每日记忆</el-radio-button>
-        <el-radio-button value="session"><el-icon class="dim-icon"><ChatDotRound /></el-icon> 会话记忆</el-radio-button>
-        <el-radio-button value="agent"><el-icon class="dim-icon"><Avatar /></el-icon> 智能体记忆</el-radio-button>
-        <el-radio-button value="pet"><el-icon class="dim-icon"><Present /></el-icon> 宠物记忆</el-radio-button>
-      </el-radio-group>
+    <section class="memory-summary" aria-label="记忆概览">
+      <div class="summary-item">
+        <span class="summary-icon success"><Database :size="18" /></span>
+        <div><span>生效记忆</span><strong>{{ store.governanceStats.active }}</strong></div>
+      </div>
+      <div class="summary-item">
+        <span class="summary-icon warning"><Inbox :size="18" /></span>
+        <div><span>需要你决定</span><strong>{{ store.governanceStats.pending }}</strong></div>
+      </div>
+      <div class="summary-item">
+        <span class="summary-icon primary"><Zap :size="18" /></span>
+        <div><span>本周自动处理</span><strong>{{ store.governanceStats.autoThisWeek }}</strong></div>
+      </div>
+      <div class="summary-item">
+        <span class="summary-icon neutral"><ArchiveRestore :size="18" /></span>
+        <div><span>可恢复记忆</span><strong>{{ store.governanceStats.restoreAvailable }}</strong></div>
+      </div>
+      <div class="summary-mode">
+        <span class="status-dot" />
+        <div><span>当前为</span><strong>{{ modeLabel }}</strong></div>
+        <el-button text type="primary" @click="activeTab = 'automation'">调整</el-button>
+      </div>
+    </section>
 
-      <div class="toolbar-right">
-        <el-select
-          v-if="dimension === 'agent'"
-          v-model="agentFilter"
-          placeholder="选择智能体"
-          style="width: 180px"
-          clearable
-          @change="onAgentFilterChange"
-        >
-          <el-option label="全部智能体" value="" />
-          <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
-        </el-select>
+    <nav class="memory-tabs" aria-label="记忆中心分区" role="tablist">
+      <button
+        v-for="tab in tabs"
+        :key="tab.value"
+        type="button"
+        role="tab"
+        class="memory-tab"
+        :class="{ active: activeTab === tab.value }"
+        :aria-selected="activeTab === tab.value"
+        @click="activeTab = tab.value"
+      >
+        <component :is="tab.icon" :size="15" />
+        {{ tab.label }}
+        <span v-if="tab.value === 'inbox' && store.governanceStats.pending" class="tab-count">
+          {{ store.governanceStats.pending }}
+        </span>
+      </button>
+    </nav>
 
-        <el-input
-          v-model="keyword"
-          placeholder="关键词搜索记忆内容"
-          clearable
-          style="width: 220px"
-          @keyup.enter="onSearch"
-        >
-          <template #append>
-            <el-button :icon="Search" @click="onSearch" />
-          </template>
-        </el-input>
-
-        <el-button type="primary" :icon="Plus" @click="openCreate">手动新增</el-button>
-
-        <el-tooltip content="立即执行一次记忆整理：去重、矛盾清理、过期淘汰、短期记忆提拔为长期" placement="top">
-          <el-button :icon="MagicStick" :loading="store.dreamRunning" @click="onDreamRun">立即整理</el-button>
-        </el-tooltip>
-        <el-button :icon="Clock" @click="openDreamLog">整理记录</el-button>
+    <div v-if="activeTab === 'inbox'" class="mode-notice">
+      <span class="notice-icon"><ShieldCheck :size="18" /></span>
+      <div>
+        <strong>{{ modeNoticeTitle }}</strong>
+        <p>{{ modeNoticeText }}</p>
       </div>
     </div>
 
-    <!-- 整理记录：时间线展示每次整理的统计 -->
-    <el-dialog v-model="dreamLogOpen" title="记忆整理记录" width="560px">
-      <div v-if="dreamLogLoading" style="padding: 12px"><el-skeleton :rows="3" animated /></div>
-      <el-empty v-else-if="store.dreamLog.length === 0" description="暂无整理记录，点击「立即整理」试试" :image-size="72" />
-      <el-timeline v-else style="padding: 4px 8px">
-        <el-timeline-item
-          v-for="log in store.dreamLog"
-          :key="log.id"
-          :timestamp="formatTime(log.started_at)"
-          :type="log.error ? 'danger' : 'success'"
-        >
-          <div class="dream-log-item">
-            <span class="dream-log-title">
-              {{ log.trigger === 'manual' ? '手动整理' : '自动整理' }}
-              <el-tag v-if="log.error" size="small" type="danger">失败</el-tag>
-            </span>
-            <span v-if="log.error" class="dream-log-stats">{{ log.error }}</span>
-            <span v-else-if="parseDreamStats(log).scanned === 0" class="dream-log-stats">没有需要整理的记忆</span>
-            <span v-else class="dream-log-stats">
-              扫描 {{ parseDreamStats(log).scanned }} 条 · 提拔 {{ parseDreamStats(log).promoted }} ·
-              合并 {{ parseDreamStats(log).merged }} · 淘汰 {{ parseDreamStats(log).discarded }} ·
-              保留 {{ parseDreamStats(log).kept }}
-            </span>
-          </div>
-        </el-timeline-item>
-      </el-timeline>
-      <div v-if="store.dreamTotal > 10" class="memory-pagination">
-        <el-pagination
-          :total="store.dreamTotal"
-          :page-size="10"
-          layout="prev, pager, next"
-          small
-          background
-          @current-change="onDreamLogPage"
-        />
-      </div>
-    </el-dialog>
+    <MemoryReviewPanel v-if="activeTab === 'inbox'" @changed="onChanged" />
+    <MemoryLibraryPanel
+      v-else-if="activeTab === 'library'"
+      ref="libraryRef"
+      :agents="agents"
+      @create="openCreate"
+      @edit="openEdit"
+      @changed="onChanged"
+    />
+    <MemoryHistoryPanel v-else-if="activeTab === 'history'" @changed="onChanged" />
+    <MemoryAutomationPanel v-else @changed="onChanged" />
 
-    <!-- 手动新增：弹窗。此前为内联展开表单，「手动新增」是取反开关，
-         已打开时再点一次会静默关闭并丢弃已输入内容 -->
     <FormDialog
-      v-model="showCreateForm"
+      v-model="createOpen"
       title="手动新增记忆"
       width="600px"
       :loading="creating"
       :unsaved-guard="true"
       :dirty="createDirty"
       @submit="submitCreate"
-      @closed="onCreateClosed"
+      @closed="resetCreate"
     >
-      <el-form label-width="90px" class="memory-form">
-        <p class="fd-note">{{ dimensionHint }}</p>
+      <el-form label-width="84px" class="memory-form">
+        <p class="form-note">手动添加由你直接授权，会立即生效，并记录到变更历史。</p>
         <el-form-item label="内容">
           <el-input
             v-model="createForm.content"
             type="textarea"
-            :rows="3"
-            placeholder="输入要沉淀的记忆内容（一句话事实或偏好）"
+            :rows="4"
+            placeholder="例如：以后正式报告优先用 Word，图表放在正文里。"
           />
+        </el-form-item>
+        <el-form-item label="类别">
+          <el-select v-model="createForm.kind">
+            <el-option label="偏好" value="preference" />
+            <el-option label="决策" value="decision" />
+            <el-option label="事实" value="fact" />
+            <el-option label="经验" value="experience" />
+            <el-option label="参考" value="reference" />
+          </el-select>
+        </el-form-item>
+        <el-form-item v-if="createDimension === 'agent'" label="归属智能体">
+          <el-select v-model="createForm.agentId" placeholder="选择智能体" filterable>
+            <el-option v-for="agent in agents" :key="agent.id" :label="agent.name" :value="agent.id" />
+          </el-select>
         </el-form-item>
         <el-form-item label="标签">
-          <el-input
-            v-model="createForm.tags"
-            placeholder="多个标签用逗号分隔，如：偏好, 技术"
-          />
-        </el-form-item>
-        <el-form-item v-if="dimension === 'agent'" label="归属智能体">
-          <el-select
-            v-model="createForm.agentId"
-            placeholder="选择智能体（必选）"
-            style="width: 260px"
-            filterable
-          >
-            <el-option v-for="a in agents" :key="a.id" :label="a.name" :value="a.id" />
-          </el-select>
+          <el-input v-model="createForm.tags" placeholder="多个标签用逗号分隔" />
         </el-form-item>
       </el-form>
     </FormDialog>
 
-    <!-- 编辑记忆：弹窗。此前是 el-table 展开行内编辑，窄屏挤压、且保存后强制跳回第 1 页 -->
     <FormDialog
       v-model="editOpen"
       title="编辑记忆"
@@ -132,282 +111,123 @@
       :unsaved-guard="true"
       :dirty="editDirty"
       @submit="submitEdit"
-      @closed="onEditClosed"
+      @closed="resetEdit"
     >
-      <el-form label-width="70px" class="memory-form">
+      <el-form label-width="74px" class="memory-form">
         <el-form-item label="内容">
-          <el-input v-model="editForm.content" type="textarea" :rows="3" />
+          <el-input v-model="editForm.content" type="textarea" :rows="4" />
+        </el-form-item>
+        <el-form-item label="类别">
+          <el-select v-model="editForm.kind" disabled>
+            <el-option label="偏好" value="preference" />
+            <el-option label="决策" value="decision" />
+            <el-option label="事实" value="fact" />
+            <el-option label="经验" value="experience" />
+            <el-option label="参考" value="reference" />
+          </el-select>
         </el-form-item>
         <el-form-item label="标签">
           <el-input v-model="editForm.tags" placeholder="多个标签用逗号分隔" />
         </el-form-item>
       </el-form>
     </FormDialog>
-
-    <!-- 列表 -->
-    <div class="memory-table-wrap glass-sub">
-      <div v-if="store.loading" class="table-state"><el-skeleton :rows="4" animated /></div>
-      <el-empty
-        v-else-if="store.rows.length === 0"
-        :description="emptyHint"
-        :image-size="80"
-      />
-      <el-table
-        v-else-if="!isMobile"
-        :data="store.rows"
-        row-key="id"
-        size="small"
-        class="memory-table"
-      >
-        <el-table-column label="内容" min-width="280">
-          <template #default="{ row }">
-            <el-tooltip
-              :content="row.content"
-              placement="top"
-              :disabled="(row.content || '').length <= 80"
-              :show-after="200"
-            >
-              <span class="content-cell">{{ truncate(row.content, 80) }}</span>
-            </el-tooltip>
-          </template>
-        </el-table-column>
-        <el-table-column label="标签" min-width="150">
-          <template #default="{ row }">
-            <div class="tags-cell">
-              <template v-if="parseTags(row.tags_json).length > 0">
-                <el-tag
-                  v-for="t in parseTags(row.tags_json)"
-                  :key="t"
-                  size="small"
-                  type="info"
-                  effect="plain"
-                >{{ t }}</el-tag>
-              </template>
-              <span v-else class="muted">—</span>
-            </div>
-          </template>
-        </el-table-column>
-        <el-table-column label="更新时间" width="170">
-          <template #default="{ row }">
-            <span class="time-cell">{{ formatTime(row.last_used_at || row.created_at) }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="使用" width="70" align="center">
-          <template #default="{ row }">
-            <span class="time-cell">{{ (row as any).use_count ?? 0 }}</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="归属智能体" width="140">
-          <template #default="{ row }">
-            <span v-if="row.agent_id" class="agent-cell">{{ agentName(row.agent_id) }}</span>
-            <span v-else class="muted">—</span>
-          </template>
-        </el-table-column>
-        <el-table-column label="操作" width="120" fixed="right">
-          <template #default="{ row }">
-            <el-button link type="primary" size="small" @click="startEdit(row)">编辑</el-button>
-            <el-button link type="danger" size="small" @click="removeRow(row)">删除</el-button>
-          </template>
-        </el-table-column>
-      </el-table>
-      <!-- ★ 窄屏记忆卡片（§3）：6 列表格最小 ~930px，抽屉内容列必横滚 -->
-      <div v-else class="mm-card-list">
-        <div v-for="row in store.rows" :key="row.id" class="mm-card">
-          <div class="mm-card-content">{{ truncate(row.content, 160) }}</div>
-          <div v-if="parseTags(row.tags_json).length" class="mm-card-tags">
-            <el-tag v-for="t in parseTags(row.tags_json)" :key="t" size="small" type="info" effect="plain">{{ t }}</el-tag>
-          </div>
-          <div class="mm-card-meta">
-            <span>{{ formatTime(row.last_used_at || row.created_at) }}</span>
-            <span>用过 {{ (row as any).use_count ?? 0 }} 次</span>
-            <span v-if="row.agent_id">{{ agentName(row.agent_id) }}</span>
-          </div>
-          <div class="mm-card-actions">
-            <el-button size="small" @click="startEdit(row)">编辑</el-button>
-            <el-button size="small" type="danger" plain @click="removeRow(row)">删除</el-button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- 分页 -->
-    <div v-if="store.total > 0" class="memory-pagination">
-      <el-pagination
-        :current-page="store.page"
-        :page-size="store.pageSize"
-        :total="store.total"
-        layout="total, prev, pager, next"
-        background
-        @current-change="onPageChange"
-      />
-    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue';
-import { Plus, Search, MagicStick, Clock, User, Calendar, ChatDotRound, Avatar, Present } from '@element-plus/icons-vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
-import { useMemoryStore, useAgentStore } from '../../stores';
-import type { MemoryDimension, MemoryRow } from '../../stores/memory';
+import { computed, onMounted, ref } from 'vue';
+import { ElMessage } from 'element-plus';
+import {
+  ArchiveRestore, Database, History, Inbox, Library, Plus, ShieldCheck, SlidersHorizontal, Zap,
+} from 'lucide-vue-next';
+import { useAgentStore, useMemoryStore } from '../../stores';
+import {
+  type MemoryCandidateRow,
+  type MemoryDimension,
+  type MemoryGovernanceMode,
+  type MemoryRow,
+} from '../../stores/memory';
 import FormDialog from '../FormDialog.vue';
-import { useIsMobile } from '../../composables/useIsMobile';
+import MemoryReviewPanel from './MemoryReviewPanel.vue';
+import MemoryLibraryPanel from './MemoryLibraryPanel.vue';
+import MemoryHistoryPanel from './MemoryHistoryPanel.vue';
+import MemoryAutomationPanel from './MemoryAutomationPanel.vue';
+import { memoryKindLabel, parseMemoryJson } from './memory-utils';
+
+type TabValue = 'inbox' | 'library' | 'history' | 'automation';
 
 const store = useMemoryStore();
 const agentStore = useAgentStore();
-const isMobile = useIsMobile();
+const activeTab = ref<TabValue>('inbox');
+const libraryRef = ref<InstanceType<typeof MemoryLibraryPanel> | null>(null);
 
-const dimension = ref<MemoryDimension>('profile');
-const agentFilter = ref<string>('');
-const keyword = ref<string>('');
+const tabs = [
+  { value: 'library' as const, label: '记忆库', icon: Library },
+  { value: 'inbox' as const, label: '待确认', icon: Inbox },
+  { value: 'history' as const, label: '变更记录', icon: History },
+  { value: 'automation' as const, label: '自动化设置', icon: SlidersHorizontal },
+];
 
-const agents = computed(() => agentStore.agents || []);
+const agents = computed(() => (agentStore.agents || []).map((agent) => ({ id: agent.id, name: agent.name })));
 
-// 手动新增（弹窗）
-const showCreateForm = ref(false);
+const modeLabel = computed(() => ({
+  strict: '严格模式',
+  balanced: '平衡模式',
+  effortless: '省心模式',
+} as Record<MemoryGovernanceMode, string>)[store.governanceConfig.mode]);
+
+const modeNoticeTitle = computed(() => ({
+  strict: '所有自动整理都会等待确认',
+  balanced: '平衡模式正在保护你的记忆',
+  effortless: '省心模式正在替你工作',
+} as Record<MemoryGovernanceMode, string>)[store.governanceConfig.mode]);
+
+const modeNoticeText = computed(() => ({
+  strict: '助手不会自动改变正式记忆。你主动添加的内容仍然会立即生效。',
+  balanced: '你亲口说过的内容会直接生效；助手推断、冲突和删除建议会进入待确认。',
+  effortless: '低风险偏好和项目事实会自动生效；只有冲突、删除和敏感内容需要确认。',
+} as Record<MemoryGovernanceMode, string>)[store.governanceConfig.mode]);
+
+const createOpen = ref(false);
 const creating = ref(false);
-const createForm = ref({ content: '', tags: '', agentId: '' });
+const createDimension = ref<MemoryDimension>('profile');
+const createForm = ref({ content: '', kind: 'preference', tags: '', agentId: '' });
 const createSnap = ref('');
-const createDirty = computed(
-  () => showCreateForm.value && JSON.stringify(createForm.value) !== createSnap.value,
-);
+const createDirty = computed(() => createOpen.value && JSON.stringify(createForm.value) !== createSnap.value);
 
-// 编辑（弹窗）
 const editOpen = ref(false);
-const editingRow = ref<MemoryRow | null>(null);
 const saving = ref(false);
-const editForm = ref({ content: '', tags: '' });
+const editingRow = ref<MemoryRow | null>(null);
+const editForm = ref({ content: '', kind: 'fact', tags: '' });
 const editSnap = ref('');
-const editDirty = computed(
-  () => editOpen.value && JSON.stringify(editForm.value) !== editSnap.value,
-);
+const editDirty = computed(() => editOpen.value && JSON.stringify(editForm.value) !== editSnap.value);
 
-const dimensionHint = computed(() => {
-  switch (dimension.value) {
-    case 'profile': return '将作为用户个人画像沉淀（不绑定智能体）';
-    case 'agent': return '将绑定到所选智能体，仅该智能体可见';
-    case 'session': return '会话级记忆，跨会话不保留上下文';
-    case 'daily': return '每日记忆，按日期沉淀';
-    case 'pet': return '宠物伴星的相处记录（摸头/招手/跟随次数与好感），由宠物自动写入';
-    default: return '';
-  }
-});
-
-const emptyHint = computed(() => {
-  if (keyword.value.trim()) return '没有匹配的记忆';
-  return '暂无记忆，对话中自动沉淀或点击「手动新增」';
-});
-
-function truncate(s: string, n: number): string {
-  const t = s || '';
-  return t.length > n ? t.slice(0, n) + '…' : t;
-}
-
-function parseTags(raw: unknown): string[] {
-  if (!raw) return [];
-  try {
-    if (typeof raw === 'string') {
-      const v = JSON.parse(raw);
-      return Array.isArray(v) ? v.map(String) : [];
-    }
-    if (Array.isArray(raw)) return raw.map(String);
-  } catch {
-    return [];
-  }
-  return [];
-}
-
-function formatTime(t: unknown): string {
-  if (!t) return '—';
-  try {
-    const d = new Date(t as any);
-    if (isNaN(d.getTime())) return String(t);
-    return d.toLocaleString();
-  } catch {
-    return String(t);
-  }
-}
-
-function agentName(id: string): string {
-  const a = agents.value.find((x) => x.id === id);
-  return a?.name || id;
-}
-
-/** keepPage：新增/编辑后就地刷新，不把用户从第 N 页踢回第 1 页 */
-async function reload(keepPage = false) {
-  try {
-    await store.loadMemories({
-      dimension: dimension.value,
-      agentId: agentFilter.value,
-      keyword: keyword.value,
-      page: keepPage ? store.page : 1,
-    });
-  } catch (e: unknown) {
-    ElMessage.error(e instanceof Error ? e.message : '加载记忆失败');
-  }
-}
-
-function onDimensionChange() {
-  // 切换维度：重置智能体筛选与分页
-  agentFilter.value = '';
-  showCreateForm.value = false;
-  editOpen.value = false;
-  reload();
-}
-
-function onAgentFilterChange() {
-  editOpen.value = false;
-  reload();
-}
-
-function onSearch() {
-  editOpen.value = false;
-  reload();
-}
-
-function onPageChange(p: number) {
-  store.loadMemories({
-    dimension: dimension.value,
-    agentId: agentFilter.value,
-    keyword: keyword.value,
-    page: p,
-  }).catch((e: unknown) => ElMessage.error(e instanceof Error ? e.message : '加载记忆失败'));
-}
-
-// ── 手动新增 ──
-function openCreate() {
-  // 不再取反：弹窗已打开时再点「手动新增」保持打开，
-  // 避免旧实现里静默关闭并丢弃已输入内容
-  if (showCreateForm.value) return;
-  createForm.value = { content: '', tags: '', agentId: agentFilter.value || '' };
+function openCreate(dimension: MemoryDimension) {
+  createDimension.value = dimension;
+  createForm.value = { content: '', kind: 'preference', tags: '', agentId: '' };
   createSnap.value = JSON.stringify(createForm.value);
-  showCreateForm.value = true;
+  createOpen.value = true;
 }
 
-function onCreateClosed() {
+function resetCreate() {
   creating.value = false;
 }
 
-/** 维度 → 落库 type/agentId 映射（方案A）：profile/agent 都写 type=agent，profile 不传 agentId。 */
-function buildCreateBody(): { content: string; type: string; agentId?: string; tags?: string[] } {
-  const content = createForm.value.content.trim();
-  const tags = createForm.value.tags
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (dimension.value === 'profile') {
-    return { content, type: 'agent', tags: tags.length ? tags : undefined };
-  }
-  if (dimension.value === 'agent') {
-    return { content, type: 'agent', agentId: createForm.value.agentId, tags: tags.length ? tags : undefined };
-  }
-  if (dimension.value === 'session') {
-    return { content, type: 'session', tags: tags.length ? tags : undefined };
-  }
-  if (dimension.value === 'pet') {
-    return { content, type: 'pet', tags: tags.length ? tags : undefined };
-  }
-  return { content, type: 'daily', tags: tags.length ? tags : undefined };
+function createBody(): Record<string, unknown> {
+  const tags = createForm.value.tags.split(',').map((item) => item.trim()).filter(Boolean);
+  const agentId = createDimension.value === 'agent' ? createForm.value.agentId : undefined;
+  const type = createDimension.value === 'profile' ? 'agent'
+    : createDimension.value === 'agent' ? 'agent'
+      : createDimension.value;
+  return {
+    content: createForm.value.content.trim(),
+    type,
+    agentId,
+    tags,
+    kind: createForm.value.kind,
+    confidence: 1,
+    source: { sourceType: 'manual', scope: createDimension.value },
+  };
 }
 
 async function submitCreate() {
@@ -415,160 +235,89 @@ async function submitCreate() {
     ElMessage.warning('请输入记忆内容');
     return;
   }
-  if (dimension.value === 'agent' && !createForm.value.agentId) {
+  if (createDimension.value === 'agent' && !createForm.value.agentId) {
     ElMessage.warning('请选择归属智能体');
     return;
   }
   creating.value = true;
   try {
-    await store.createMemory(buildCreateBody());
-    ElMessage.success('已新增记忆');
-    showCreateForm.value = false;
-    await reload(true);
-  } catch (e: unknown) {
-    ElMessage.error(e instanceof Error ? e.message : '新增失败');
+    await store.createMemory(createBody() as any);
+    createOpen.value = false;
+    activeTab.value = 'library';
+    await Promise.all([store.loadGovernanceStats(), store.loadDecisions()]);
+    await libraryRef.value?.reload();
+    ElMessage.success('记忆已保存并立即生效');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '新增失败');
   } finally {
     creating.value = false;
   }
 }
 
-// ── 编辑 ──
-function startEdit(row: MemoryRow) {
+function openEdit(row: MemoryRow) {
   editingRow.value = row;
   editForm.value = {
-    content: row.content || '',
-    tags: parseTags(row.tags_json).join(', '),
+    content: row.content,
+    kind: row.kind || 'fact',
+    tags: parseMemoryJson<string[]>(row.tags_json, []).join(', '),
   };
   editSnap.value = JSON.stringify(editForm.value);
   editOpen.value = true;
 }
 
-function onEditClosed() {
-  editingRow.value = null;
+function resetEdit() {
   saving.value = false;
+  editingRow.value = null;
 }
 
 async function submitEdit() {
-  const row = editingRow.value;
-  if (!row) return;
+  if (!editingRow.value) return;
   if (!editForm.value.content.trim()) {
-    ElMessage.warning('内容不能为空');
+    ElMessage.warning('记忆内容不能为空');
     return;
   }
   saving.value = true;
   try {
-    const tags = editForm.value.tags
-      .split(',')
-      .map((s) => s.trim())
-      .filter(Boolean);
-    await store.updateMemory(row.id, {
+    await store.updateMemory(editingRow.value.id, {
       content: editForm.value.content.trim(),
-      tags,
+      tags: editForm.value.tags.split(',').map((item) => item.trim()).filter(Boolean),
     });
-    ElMessage.success('已更新');
     editOpen.value = false;
-    await reload(true);
-  } catch (e: unknown) {
-    ElMessage.error(e instanceof Error ? e.message : '更新失败');
+    await Promise.all([store.loadGovernanceStats(), store.loadDecisions()]);
+    await libraryRef.value?.reload();
+    ElMessage.success('记忆已更新');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '更新失败');
   } finally {
     saving.value = false;
   }
 }
 
-// ── 记忆整理（Dreaming） ──
-const dreamLogOpen = ref(false);
-const dreamLogLoading = ref(false);
-
-function parseDreamStats(log: any): { scanned: number; promoted: number; merged: number; discarded: number; kept: number } {
+async function onChanged() {
   try {
-    const s = typeof log.stats_json === 'string' ? JSON.parse(log.stats_json) : (log.stats_json || {});
-    return { scanned: s.scanned || 0, promoted: s.promoted || 0, merged: s.merged || 0, discarded: s.discarded || 0, kept: s.kept || 0 };
+    await Promise.all([
+      store.loadGovernanceStats(),
+      store.loadCandidates(),
+      store.loadDecisions(),
+      store.loadTombstones(),
+    ]);
   } catch {
-    return { scanned: 0, promoted: 0, merged: 0, discarded: 0, kept: 0 };
-  }
-}
-
-async function onDreamRun() {
-  try {
-    const r = await store.runDreaming();
-    const s = r || {};
-    if (s.skipped) {
-      ElMessage.info(`整理跳过：${s.skipped}`);
-    } else if (s.scanned) {
-      ElMessage.success(`整理完成：扫描 ${s.scanned} 条，提拔 ${s.promoted || 0}，合并 ${s.merged || 0}，淘汰 ${s.discarded || 0}，保留 ${s.kept || 0}`);
-    } else {
-      ElMessage.info('当前没有需要整理的记忆');
-    }
-    await reload(true);
-  } catch (e: unknown) {
-    ElMessage.error(e instanceof Error ? e.message : '整理失败');
-  }
-}
-
-async function openDreamLog() {
-  dreamLogOpen.value = true;
-  dreamLogLoading.value = true;
-  try {
-    await store.loadDreamLog(1, 10);
-  } catch (e: unknown) {
-    ElMessage.error(e instanceof Error ? e.message : '加载整理记录失败');
-  } finally {
-    dreamLogLoading.value = false;
-  }
-}
-
-async function onDreamLogPage(p: number) {
-  dreamLogLoading.value = true;
-  try {
-    await store.loadDreamLog(p, 10);
-  } catch (e: unknown) {
-    ElMessage.error(e instanceof Error ? e.message : '加载整理记录失败');
-  } finally {
-    dreamLogLoading.value = false;
-  }
-}
-
-// ── 删除 ──
-async function removeRow(row: MemoryRow) {
-  try {
-    await ElMessageBox.confirm('确认删除该条记忆？删除后不可恢复。', '删除记忆', {
-      type: 'warning',
-      confirmButtonClass: 'yz-confirm-danger',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
-    });
-  } catch {
-    return;
-  }
-  try {
-    await store.deleteMemory(row.id);
-    ElMessage.success('已删除');
-    if (editingRow.value?.id === row.id) {
-      editingRow.value = null;
-      editOpen.value = false;
-    }
-    // 删除后若当前页空了，回退一页
-    if (store.rows.length <= 1 && store.page > 1) {
-      await store.loadMemories({
-        dimension: dimension.value,
-        agentId: agentFilter.value,
-        keyword: keyword.value,
-        page: store.page - 1,
-      });
-    } else {
-      await reload();
-    }
-  } catch (e: unknown) {
-    ElMessage.error(e instanceof Error ? e.message : '删除失败');
+    // 各面板已经给出具体错误，这里只负责刷新汇总，不重复打扰。
   }
 }
 
 onMounted(async () => {
-  // 确保智能体列表可用（智能体筛选下拉 + 归属智能体名映射）
   if (!agentStore.agents.length) {
-    try { await agentStore.loadAgents(); } catch { /* 静默 */ }
+    agentStore.loadAgents().catch(() => {});
   }
-  await reload();
+  await Promise.allSettled([
+    store.loadGovernanceStats(),
+    store.loadGovernanceConfig(),
+    store.loadCandidates(),
+    store.loadMemories({ dimension: 'profile', page: 1 }),
+    store.loadDecisions(),
+    store.loadTombstones(),
+  ]);
 });
 </script>
 
@@ -576,135 +325,224 @@ onMounted(async () => {
 .memory-manage {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-3);
 }
 
-.memory-toolbar {
+.memory-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(120px, 1fr)) minmax(220px, 1.3fr);
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-border);
+}
+
+.summary-item,
+.summary-mode {
   display: flex;
+  min-height: 74px;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-.dim-icon { margin-right: 4px; vertical-align: -2px; }
-
-.toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: 12px 14px;
+  background: var(--color-surface);
 }
 
-/* 内联表单 / 列表容器：glass 风格 */
-.glass-sub {
-  background: var(--glass-bg, rgba(255, 255, 255, 0.6));
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-md, 12px);
-  padding: 14px 16px;
+.summary-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  place-items: center;
+  border-radius: var(--radius-sm);
 }
 
-/* 弹窗内的维度说明（承接原内联表单头部的 hint） */
-.fd-note {
-  margin: 0 0 12px;
-  font-size: 12px;
+.summary-icon.success {
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.summary-icon.warning {
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+}
+
+.summary-icon.primary {
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+}
+
+.summary-icon.neutral {
+  background: var(--color-bg);
   color: var(--color-text-secondary);
-  line-height: 1.5;
+}
+
+.summary-item > div,
+.summary-mode > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.summary-item span,
+.summary-mode span {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+}
+
+.summary-item strong {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  line-height: 1.15;
+}
+
+.summary-mode {
+  background: color-mix(in srgb, var(--color-primary-soft) 46%, var(--color-surface));
+}
+
+.summary-mode > div {
+  flex: 1;
+}
+
+.summary-mode strong {
+  font-size: var(--font-size-sm);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-success);
+  box-shadow: 0 0 0 4px var(--color-success-soft);
+}
+
+.memory-tabs {
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
+  scrollbar-width: none;
+}
+
+.memory-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.memory-tab {
+  position: relative;
+  display: inline-flex;
+  min-height: 42px;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.memory-tab::after {
+  position: absolute;
+  right: 10px;
+  bottom: -1px;
+  left: 10px;
+  height: 2px;
+  border-radius: 2px 2px 0 0;
+  background: transparent;
+  content: "";
+}
+
+.memory-tab.active {
+  color: var(--color-primary);
+}
+
+.memory-tab.active::after {
+  background: var(--color-primary);
+}
+
+.tab-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-warning-soft);
+  color: var(--color-warning);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  line-height: 18px;
+}
+
+.mode-notice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--color-success) 24%, var(--color-border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--color-success-soft) 55%, var(--color-surface));
+}
+
+.notice-icon {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: none;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.mode-notice strong {
+  font-size: var(--font-size-xs);
+}
+
+.mode-notice p {
+  margin: 2px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 10px;
 }
 
 .memory-form {
   max-width: 640px;
 }
 
-/* 列表 */
-.memory-table-wrap {
-  padding: 12px;
-  min-height: 200px;
+.form-note {
+  margin: 0 0 var(--space-3);
+  color: var(--color-success);
+  font-size: var(--font-size-xs);
 }
 
-.table-state {
-  padding: 8px 4px;
-}
+@media (max-width: 1100px) {
+  .memory-summary {
+    grid-template-columns: repeat(4, minmax(110px, 1fr));
+  }
 
-.content-cell {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--color-text);
-  word-break: break-word;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-
-.tags-cell {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  align-items: center;
-}
-
-.time-cell,
-.agent-cell {
-  font-size: 12.5px;
-  color: var(--color-text);
-}
-
-.muted {
-  color: var(--color-text-secondary);
-  font-size: 12px;
-}
-
-/* 整理记录时间线 */
-.dream-log-item {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.dream-log-title {
-  font-size: 13px;
-  color: var(--color-text);
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.dream-log-stats {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-/* 分页 */
-.memory-pagination {
-  display: flex;
-  justify-content: flex-end;
-  padding: 4px 0;
+  .summary-mode {
+    grid-column: 1 / -1;
+    min-height: 52px;
+  }
 }
 
 @media (max-width: 767px) {
-  .memory-toolbar {
-    flex-direction: column;
-    align-items: stretch;
+  .memory-summary {
+    grid-template-columns: 1fr 1fr;
   }
-  .toolbar-right {
-    justify-content: flex-start;
+
+  .summary-mode {
+    grid-column: 1 / -1;
   }
+
+  .memory-tab {
+    padding: 0 9px;
+  }
+
   .memory-form {
     max-width: 100%;
   }
 }
-</style>
-<style scoped>
-/* ★ 窄屏记忆卡片（§3 表格卡片化） */
-.mm-card-list { display: flex; flex-direction: column; gap: 10px; }
-.mm-card {
-  border: 1px solid var(--glass-border, #e7e4dc); border-radius: 10px;
-  padding: 10px 12px; background: var(--glass-bg, rgba(255, 255, 255, 0.6));
-  display: flex; flex-direction: column; gap: 8px;
-}
-.mm-card-content { font-size: 13px; line-height: 1.5; word-break: break-word; white-space: pre-wrap; }
-.mm-card-tags { display: flex; flex-wrap: wrap; gap: 4px; }
-.mm-card-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--color-text-secondary); }
-.mm-card-actions { display: flex; gap: 6px; }
-.mm-card-actions .el-button { margin-left: 0; }
 </style>

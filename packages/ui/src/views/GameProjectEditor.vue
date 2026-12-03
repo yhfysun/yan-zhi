@@ -1,16 +1,19 @@
 <template>
-  <Teleport to="body">
-  <div class="gs-editor-overlay" role="dialog" aria-label="游戏工程编辑器">
+  <section class="gs-editor-workspace" aria-label="游戏工程编辑器">
     <header class="gs-editor-head">
       <div class="gs-editor-title">
-        <el-button text @click="handleClose">
-          <el-icon><ArrowLeft /></el-icon>返回
-        </el-button>
+        <button type="button" class="gs-editor-back" aria-label="返回工作室" @click="handleClose">
+          <el-icon><ArrowLeft /></el-icon>
+          <span>返回工作室</span>
+        </button>
+        <span class="gs-editor-divider" aria-hidden="true" />
         <span class="gs-editor-project">
           <strong>{{ project.title }}</strong>
           <small>{{ runtimeLabel }} · {{ project.orientation === 'portrait' ? '9:16' : '16:9' }}</small>
         </span>
-        <span class="gs-editor-rev">rev {{ revision }}<template v-if="anyDirty"> · 未保存</template></span>
+        <span class="gs-editor-rev" :class="{ 'is-dirty': anyDirty }">
+          rev {{ revision }}<template v-if="anyDirty"> · 未保存</template>
+        </span>
       </div>
       <div class="gs-editor-pane-toggles" role="tablist" aria-label="创作模式">
         <button type="button" role="tab" :aria-selected="editorMode === 'play'" :class="{ active: editorMode === 'play' }" @click="setEditorMode('play')">
@@ -135,6 +138,16 @@
             <el-button size="small" text :loading="previewLoading" @click="openPreview">{{ previewUrl ? '重启预览' : '启动预览' }}</el-button>
           </span>
         </div>
+        <div v-if="liveDanmakuOn" class="gs-live-drill">
+          <span class="gs-live-drill-label">
+            <i :class="{ ready: danmakuForward.ready.value }" />
+            互动演练
+          </span>
+          <button type="button" @click="sendLiveDrill('a')">左方评论 + 礼物</button>
+          <button type="button" @click="sendLiveDrill('b')">右方评论 + 礼物</button>
+          <button type="button" @click="sendLiveDrill('keyword')">触发「{{ previewDemoKeyword }}」</button>
+          <small>{{ danmakuForward.ready.value ? '游戏弹幕桥已连接' : '等待游戏弹幕桥连接' }}</small>
+        </div>
         <div class="gs-preview-frame-wrap" :class="{ 'is-portrait': project.orientation === 'portrait' }">
           <template v-if="stageView === 'game'">
             <iframe
@@ -240,13 +253,34 @@
         <ChatInputArea />
       </aside>
     </div>
-  </div>
-  </Teleport>
+
+    <el-dialog
+      v-model="leaveDialogOpen"
+      class="gs-leave-dialog"
+      title="返回游戏工作室"
+      width="440px"
+      append-to-body
+      :close-on-click-modal="false"
+    >
+      <p class="gs-leave-copy">
+        有 {{ dirtyPaths.length }} 个文件尚未保存。你可以先保存再返回，也可以放弃这次修改。
+      </p>
+      <div class="gs-leave-files">
+        <code v-for="path in dirtyPaths.slice(0, 5)" :key="path">{{ path }}</code>
+        <span v-if="dirtyPaths.length > 5">另有 {{ dirtyPaths.length - 5 }} 个文件</span>
+      </div>
+      <template #footer>
+        <el-button @click="leaveDialogOpen = false">继续编辑</el-button>
+        <el-button @click="discardAndClose">放弃修改</el-button>
+        <el-button type="primary" :loading="saving" @click="saveAndClose">保存并返回</el-button>
+      </template>
+    </el-dialog>
+  </section>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ElMessage, ElMessageBox } from 'element-plus';
+import { ElMessage } from 'element-plus';
 import {
   ArrowLeft,
   ArrowRight,
@@ -315,7 +349,7 @@ const saving = ref(false);
 const previewUrl = ref('');
 const previewFrameRef = ref<HTMLIFrameElement | null>(null);
 const previewKey = ref(0);
-const editorMode = ref<'play' | 'build' | 'assets' | 'ai'>('play');
+const editorMode = ref<'play' | 'build' | 'assets' | 'ai'>('build');
 const stageView = ref<'game' | 'scene'>('game');
 const qaExpanded = ref(false);
 // 直播互动：把弹幕源投递进预览 iframe（游戏侧接 window.__yzDanmakuHandler）
@@ -330,6 +364,33 @@ function toggleLiveDanmaku(): void {
   }
   liveDanmakuOn.value = !liveDanmakuOn.value;
   if (liveDanmakuOn.value) ElMessage.success('直播互动已开：弹幕会实时投递给游戏');
+}
+
+function sendLiveDrill(kind: 'a' | 'b' | 'keyword'): void {
+  if (!previewUrl.value || !liveDanmakuOn.value) {
+    ElMessage.warning('先启动预览并开启直播互动');
+    return;
+  }
+  const at = Date.now();
+  const side = kind === 'a' || kind === 'b' ? kind : null;
+  const user = side === 'a' ? '左方演练' : side === 'b' ? '右方演练' : '关键词演练';
+  const text = side ? (side === 'a' ? '1' : '2') : previewDemoKeyword.value;
+  if (!danmakuForward.pushLocal({ kind: 'comment', user, text, at })) {
+    ElMessage.warning('预览窗口尚未连接，稍后再试');
+    return;
+  }
+  if (side) {
+    danmakuForward.pushLocal({
+      kind: 'gift',
+      user,
+      text: '',
+      giftId: 'super',
+      giftName: '超级空投',
+      value: 888,
+      count: 1,
+      at: at + 1,
+    });
+  }
 }
 const previewLoading = ref(false);
 const consoleLines = ref<ConsoleLine[]>([]);
@@ -357,6 +418,15 @@ const runtimeLabel = computed(() => (
       ? 'Canvas 2D'
       : props.project.runtime
 ));
+const previewDemoKeyword = computed(() => {
+  const title = props.project.title;
+  if (title.includes('赤壁')) return '东风';
+  if (title.includes('观星')) return '点灯';
+  if (title.includes('甜咸')) return '甜';
+  if (title.includes('百家姓')) return '王';
+  if (title.includes('MBTI')) return 'INFP';
+  return '1';
+});
 type StageVariant = 'chibi' | 'neon' | 'stars' | 'studio';
 const stageVariant = computed<StageVariant>(() => {
   const text = `${props.project.title} ${props.project.runtime}`.toLowerCase();
@@ -430,12 +500,15 @@ watch(sourceFiles, (list) => {
 
 // ===== 四栏布局：每栏可独立折叠；网格列按可见栏拼装（隐藏元素 display:none 不占列） =====
 const treeWidth = ref(200);
-const previewWidth = ref(520);
+const previewWidth = ref(440);
 const chatWidth = ref(380);
 const treeVisible = ref(true);
-const editorVisible = ref(false);
+const editorVisible = ref(true);
 const previewVisible = ref(true);
 const chatOpen = ref(false);
+const leaveDialogOpen = ref(false);
+const compactLayout = ref(false);
+let compactMedia: MediaQueryList | null = null;
 const bodyGridStyle = computed(() => {
   const cols: string[] = [];
   const add = (width: string): void => { if (cols.length) cols.push('5px'); cols.push(width); };
@@ -446,32 +519,44 @@ const bodyGridStyle = computed(() => {
   return { gridTemplateColumns: cols.join(' ') || 'minmax(0, 1fr)' };
 });
 
+function applyEditorSurface(mode: 'play' | 'build' | 'assets' | 'ai'): void {
+  chatOpen.value = mode === 'ai';
+  if (compactLayout.value) {
+    treeVisible.value = mode === 'assets';
+    editorVisible.value = mode === 'build';
+    previewVisible.value = mode === 'play';
+    return;
+  }
+  treeVisible.value = mode !== 'play';
+  editorVisible.value = mode === 'build';
+  previewVisible.value = mode === 'play' || mode === 'build' || mode === 'assets';
+}
+
+function syncCompactLayout(matches: boolean): void {
+  if (compactLayout.value === matches) return;
+  compactLayout.value = matches;
+  applyEditorSurface(editorMode.value);
+}
+
 function setEditorMode(mode: 'play' | 'build' | 'assets' | 'ai'): void {
   if (mode === 'ai') {
     askAi();
     return;
   }
   editorMode.value = mode;
-  chatOpen.value = false;
-  previewVisible.value = true;
+  applyEditorSurface(mode);
   if (mode === 'play') {
-    treeVisible.value = true;
-    editorVisible.value = false;
     previewWidth.value = Math.max(previewWidth.value, 520);
   } else if (mode === 'build') {
-    treeVisible.value = true;
-    editorVisible.value = true;
-    previewWidth.value = 440;
+    previewWidth.value = 420;
   } else {
-    treeVisible.value = true;
-    editorVisible.value = false;
     previewWidth.value = Math.max(previewWidth.value, 520);
   }
 }
 
 function toggleAiMode(): void {
   if (chatOpen.value) {
-    setEditorMode('play');
+    setEditorMode('build');
     return;
   }
   setEditorMode('ai');
@@ -482,6 +567,14 @@ const openPaths = ref<string[]>([]);
 const tabStates = ref<Record<string, { content: string; saved: string }>>({});
 const anyDirty = computed(() => dirty.value
   || Object.values(tabStates.value).some((s) => s.content !== s.saved));
+const dirtyPaths = computed(() => {
+  const paths = new Set<string>();
+  if (dirty.value && activePath.value) paths.add(activePath.value);
+  for (const [path, state] of Object.entries(tabStates.value)) {
+    if (state.content !== state.saved) paths.add(path);
+  }
+  return [...paths];
+});
 
 function fileNameOf(path: string): string {
   return path.split('/').pop() || path;
@@ -566,7 +659,7 @@ function askAi(): void {
     agentStore.selectedId = GAME_DESIGNER_AGENT_ID;
   }
   editorMode.value = 'ai';
-  chatOpen.value = true;
+  applyEditorSurface('ai');
 }
 
 function extOf(path: string): string {
@@ -654,6 +747,10 @@ async function openFile(path: string, opts: { force?: boolean } = {}): Promise<v
     if (!openPaths.value.includes(path)) openPaths.value.push(path);
     activePath.value = path;
     if (opts.force) delete tabStates.value[path];
+  }
+  if (compactLayout.value && editorMode.value !== 'play') {
+    editorMode.value = 'build';
+    applyEditorSurface('build');
   }
   if (BINARY_EXTS.has(extOf(path))) return; // 二进制：不进编辑器
   const cached = tabStates.value[path];
@@ -833,51 +930,76 @@ function onMessage(event: MessageEvent): void {
   if (consoleLines.value.length > 300) consoleLines.value.splice(0, consoleLines.value.length - 300);
 }
 
-/**
- * 返回。有未保存改动时不再静默拦住（原来只弹一条会飘走的 toast，
- * 用户体感就是「返回按钮点不动」）——改为确认框：保存并返回 / 放弃并返回 / 取消。
- */
 async function handleClose(): Promise<void> {
   if (!anyDirty.value) {
     props.onClose();
     return;
   }
-  const dirtyFiles = [
-    ...(dirty.value && activePath.value ? [activePath.value] : []),
-    ...Object.entries(tabStates.value)
-      .filter(([p, s]) => s.content !== s.saved && p !== activePath.value)
-      .map(([p]) => p),
-  ];
-  const hint = dirtyFiles.length === 1
-    ? `「${dirtyFiles[0]}」有未保存修改`
-    : `有 ${dirtyFiles.length} 个文件未保存（${dirtyFiles.join('、')}）`;
-  try {
-    await ElMessageBox.confirm(`${hint}，关闭后将丢失这些改动。`, '还有未保存的修改', {
-      confirmButtonText: '保存并返回',
-      cancelButtonText: '放弃并返回',
-      distinguishCancelAndClose: true,
-      type: 'warning',
-    });
-    // 确认 = 先保存当前文件再返回
-    await saveCurrentFile();
-    if (anyDirty.value) return; // 其他文件仍有未保存改动：留在原地，不丢数据
-    props.onClose();
-  } catch { /* confirm 取消或关闭：保持打开，不做任何事 */ }
+  leaveDialogOpen.value = true;
 }
 
-let underlayEl: HTMLElement | null = null;
-let underlayPrevInert = false;
+function discardAndClose(): void {
+  leaveDialogOpen.value = false;
+  props.onClose();
+}
+
+async function saveDirtyFiles(): Promise<boolean> {
+  const paths = dirtyPaths.value;
+  if (!paths.length) return true;
+  saving.value = true;
+  try {
+    const payloadFiles = paths.map((path) => ({
+      path,
+      content: path === activePath.value
+        ? activeContent.value
+        : tabStates.value[path]?.content ?? '',
+    }));
+    const result = await api.put<{ created: boolean; revision: { revision: number } }>(
+      `/plugin/game-studio/projects/${props.project.id}/files`,
+      {
+        expectedRevision: revision.value,
+        summary: `返回工作室前保存 ${payloadFiles.length} 个文件`,
+        requestId: `leave-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        files: payloadFiles,
+      },
+    );
+    if (!('data' in result) || !result.data?.revision) {
+      ElMessage.error(apiError(result) || '保存失败，尚未返回工作室');
+      return false;
+    }
+    for (const file of payloadFiles) {
+      if (file.path === activePath.value) {
+        savedContent.value = file.content;
+      }
+      tabStates.value[file.path] = { content: file.content, saved: file.content };
+    }
+    revision.value = result.data.revision.revision;
+    props.onProjectUpdated?.(revision.value);
+    if (previewUrl.value) refreshPreview();
+    ElMessage.success(`已保存 ${payloadFiles.length} 个文件 · rev ${revision.value}`);
+    return true;
+  } catch (error) {
+    ElMessage.error((error as Error)?.message || '保存失败，尚未返回工作室');
+    return false;
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function saveAndClose(): Promise<void> {
+  if (await saveDirtyFiles()) {
+    leaveDialogOpen.value = false;
+    props.onClose();
+  }
+}
 
 onMounted(async () => {
   window.addEventListener('message', onMessage);
-  // 沉浸隔离：底层页面 hidden + inert，防止穿透与焦点泄漏
-  underlayEl = document.querySelector<HTMLElement>('.game-studio-page');
-  if (underlayEl) {
-    underlayPrevInert = underlayEl.hasAttribute('inert');
-    underlayEl.setAttribute('inert', '');
-    underlayEl.setAttribute('aria-hidden', 'true');
+  if (typeof window.matchMedia === 'function') {
+    compactMedia = window.matchMedia('(max-width: 720px)');
+    syncCompactLayout(compactMedia.matches);
+    compactMedia.addEventListener('change', onCompactMediaChange);
   }
-  document.body.classList.add('yz-game-editor-open');
   await loadFiles();
   // 试玩优先：真实运行环境进入编辑器即启动本机预览；失败时保留 3D 舞台兜底。
   if (!/jsdom/i.test(navigator.userAgent)) void openPreview();
@@ -905,108 +1027,140 @@ async function pollRevision(): Promise<void> {
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', onMessage);
+  if (compactMedia) compactMedia.removeEventListener('change', onCompactMediaChange);
+  compactMedia = null;
   if (pollTimer) { clearInterval(pollTimer); pollTimer = 0; }
-  document.body.classList.remove('yz-game-editor-open');
   // 拖拽进行中卸载：清掉窗口级监听，避免泄漏
   onResizeEnd();
-  if (underlayEl) {
-    underlayEl.removeAttribute('inert');
-    underlayEl.removeAttribute('aria-hidden');
-    void underlayPrevInert;
-    underlayEl = null;
-  }
 });
+
+function onCompactMediaChange(event: MediaQueryListEvent): void {
+  syncCompactLayout(event.matches);
+}
 </script>
 
 <style scoped>
-.gs-editor-overlay {
+.gs-editor-workspace {
   --gs-editor-bg: var(--el-bg-color-overlay, var(--glass-bg, var(--color-bg)));
   --gs-editor-panel: var(--glass-bg-panel-sm, var(--glass-bg, var(--color-surface)));
   --gs-editor-line: var(--color-border);
   --gs-editor-text: var(--color-text);
   --gs-editor-text-2: var(--color-text-secondary);
   --gs-editor-accent: var(--color-primary);
-  position: fixed;
-  inset: 0;
-  z-index: 5000;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--gs-editor-line);
+  border-radius: 8px;
   color: var(--gs-editor-text);
   background:
     radial-gradient(circle at 88% 8%, color-mix(in srgb, var(--el-color-warning) 7%, transparent), transparent 22%),
-    color-mix(in srgb, var(--gs-editor-bg) 96%, transparent);
-  isolation: isolate;
-  visibility: visible;
+    var(--gs-editor-bg);
   font-family: 'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
 }
 
-/* 沉浸隔离：盖住底层游戏工作室页面（与 DramaProductionStudio 同方案） */
-:global(body.yz-game-editor-open .game-studio-page) {
-  visibility: hidden;
-}
 .gs-editor-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 14px;
-  min-height: 54px;
-  padding: 7px 12px;
+  min-height: 60px;
+  padding: 9px 14px;
   border-bottom: 1px solid var(--gs-editor-line);
   background: color-mix(in srgb, var(--gs-editor-panel) 92%, transparent);
 }
-.gs-editor-title { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.gs-editor-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.gs-editor-back {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  flex: none;
+  border: 1px solid var(--gs-editor-line);
+  border-radius: 6px;
+  color: var(--gs-editor-text);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.gs-editor-back:hover {
+  border-color: var(--gs-editor-accent);
+  background: color-mix(in srgb, var(--gs-editor-accent) 7%, transparent);
+}
+.gs-editor-divider {
+  width: 1px;
+  height: 28px;
+  flex: none;
+  background: var(--gs-editor-line);
+}
 .gs-editor-project {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 .gs-editor-project strong {
   overflow: hidden;
   color: var(--gs-editor-text);
-  font-size: 13px;
+  font-size: 14px;
+  line-height: 1.25;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.gs-editor-project small { color: var(--gs-editor-text-2); font-size: 9px; }
+.gs-editor-project small { color: var(--gs-editor-text-2); font-size: 10px; }
 .gs-editor-rev {
-  padding: 2px 6px;
+  padding: 3px 7px;
   border: 1px solid var(--gs-editor-line);
   border-radius: 999px;
   color: var(--gs-editor-text-2);
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 9px;
+  font-size: 10px;
   white-space: nowrap;
+}
+.gs-editor-rev.is-dirty {
+  color: var(--el-color-warning);
+  border-color: color-mix(in srgb, var(--el-color-warning) 45%, var(--gs-editor-line));
+  background: color-mix(in srgb, var(--el-color-warning) 8%, transparent);
 }
 .gs-editor-actions { display: flex; gap: 8px; flex: none; }
 .gs-editor-pane-toggles {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 2px;
+  gap: 3px;
+  padding: 3px;
   border: 1px solid var(--gs-editor-line);
-  border-radius: 7px;
+  border-radius: 8px;
   flex: none;
-  background: rgba(22, 31, 35, 0.9);
+  background: color-mix(in srgb, var(--gs-editor-panel) 78%, transparent);
 }
 .gs-editor-pane-toggles button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 28px;
+  min-height: 30px;
   border: 0;
   background: transparent;
   color: var(--gs-editor-text-2);
   font: inherit;
-  font-size: 11px;
-  padding: 3px 9px;
-  border-radius: 5px;
+  font-size: 12px;
+  padding: 3px 11px;
+  border-radius: 6px;
   cursor: pointer;
 }
-.gs-editor-pane-toggles button:hover { color: var(--gs-editor-text); background: rgba(108, 224, 202, 0.07); }
+.gs-editor-pane-toggles button:hover {
+  color: var(--gs-editor-text);
+  background: color-mix(in srgb, var(--gs-editor-accent) 7%, transparent);
+}
 .gs-editor-pane-toggles button.active {
-  background: rgba(108, 224, 202, 0.13);
+  background: color-mix(in srgb, var(--gs-editor-accent) 12%, transparent);
   color: var(--gs-editor-accent);
+  box-shadow: inset 0 -2px 0 currentColor;
 }
 .gs-file-tabs {
   display: flex;
@@ -1209,9 +1363,63 @@ onBeforeUnmount(() => {
   animation: gs-live-pulse 1.6s ease-in-out infinite;
 }
 .gs-live-count { font-variant-numeric: tabular-nums; opacity: 0.85; }
+.gs-live-drill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--gs-editor-line);
+  background: color-mix(in srgb, var(--gs-editor-panel) 88%, #1c3131);
+}
+.gs-live-drill-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: 2px;
+  color: var(--gs-editor-text-2);
+  font-size: 10px;
+}
+.gs-live-drill-label i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--el-text-color-placeholder);
+}
+.gs-live-drill-label i.ready {
+  background: #5fe0b0;
+  box-shadow: 0 0 0 2px rgba(95, 224, 176, 0.16);
+}
+.gs-live-drill button {
+  min-height: 24px;
+  padding: 2px 7px;
+  border: 1px solid var(--gs-editor-line);
+  border-radius: 4px;
+  color: var(--gs-editor-text);
+  background: rgba(255, 255, 255, 0.035);
+  font: inherit;
+  font-size: 9px;
+  cursor: pointer;
+}
+.gs-live-drill button:hover {
+  color: var(--gs-editor-accent);
+  border-color: color-mix(in srgb, var(--gs-editor-accent) 48%, transparent);
+}
+.gs-live-drill button:focus-visible {
+  outline: 2px solid var(--gs-editor-accent);
+  outline-offset: 1px;
+}
+.gs-live-drill small {
+  margin-left: auto;
+  color: var(--el-text-color-placeholder);
+  font-size: 9px;
+}
 @keyframes gs-live-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gs-live-toggle.active .gs-live-dot { animation: none; }
 }
 .gs-preview-frame-wrap {
   flex: 1;
@@ -1324,4 +1532,64 @@ onBeforeUnmount(() => {
 .gs-ai-btn:hover { background: var(--el-fill-color-light); color: var(--el-color-primary); }
 .gs-ai-msgs { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 /* 四栏宽度由内联 gridTemplateColumns 驱动（可拖拽），不再用断点写死 */
+.gs-leave-copy {
+  margin: 0;
+  color: var(--el-text-color-primary);
+  line-height: 1.7;
+}
+.gs-leave-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+.gs-leave-files code,
+.gs-leave-files span {
+  padding: 4px 7px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 5px;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-lighter);
+  font-size: 11px;
+}
+@media (max-width: 1060px) {
+  .gs-editor-head {
+    flex-wrap: wrap;
+  }
+  .gs-editor-title {
+    flex: 1 1 420px;
+  }
+  .gs-editor-pane-toggles {
+    order: 3;
+  }
+  .gs-editor-actions {
+    margin-left: auto;
+  }
+}
+@media (max-width: 720px) {
+  .gs-editor-workspace {
+    border-right: 0;
+    border-left: 0;
+    border-radius: 0;
+  }
+  .gs-editor-head {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .gs-editor-title {
+    flex-basis: 100%;
+  }
+  .gs-editor-back span,
+  .gs-editor-rev {
+    display: none;
+  }
+  .gs-editor-pane-toggles {
+    order: initial;
+    overflow-x: auto;
+  }
+  .gs-editor-pane-toggles button {
+    padding-right: 8px;
+    padding-left: 8px;
+  }
+}
 </style>

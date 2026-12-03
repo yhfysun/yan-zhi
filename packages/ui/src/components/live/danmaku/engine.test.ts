@@ -66,7 +66,8 @@ describe('团队玩法（抢榜）', () => {
     const mbti = createMbti()
     mbti.reset()
     expect(mbti.team).toBe(true)
-    expect(mbti.onComment('INTJ', '观众B', null, S(0))).toBe(true)
+    expect(mbti.onComment('INTJ', '观众B', null, S(0))).toEqual({ join: 'a' })
+    expect(mbti.onComment('ENFP', '观众C', null, S(0))).toEqual({ join: 'b' })
   })
 
   it('姓氏：发自己的姓加分，不认识的弹幕不消费', () => {
@@ -82,8 +83,8 @@ describe('团队玩法（抢榜）', () => {
   it('MBTI：四字母（含小写/混杂）都能点亮本型', () => {
     const m = createMbti()
     m.reset()
-    expect(m.onComment('intj', '观众D', null, S(0))).toBe(true)
-    expect(m.onComment('i n t j!', '观众D', null, S(0))).toBe(true)
+    expect(m.onComment('intj', '观众D', null, S(0))).toEqual({ join: 'a' })
+    expect(m.onComment('i n t j!', '观众D', null, S(0))).toEqual({ join: 'a' })
     expect(m.onComment('XYZW', '观众D', null, S(0))).toBe(false)
   })
 })

@@ -256,6 +256,9 @@ const state = {
   surnameCount: {},
   /** MBTI 玩法：每个型号累计票数（16 格分别计数） */
   typeCount: {},
+  /** 观众明确选边（1/2 或玩法关键词）；礼物未选边时按昵称稳定分边 */
+  viewerSides: {},
+  joined: { a: 0, b: 0 },
   /** 局内已运行毫秒（战场事件时间轴用） */
   elapsed: 0,
 };
@@ -280,6 +283,8 @@ function reset(seed) {
   state.log = [];
   state.surnameCount = {};
   state.typeCount = {};
+  state.viewerSides = {};
+  state.joined = { a: 0, b: 0 };
   state.floatSeq = 0;
   state.rngSeed = Number.isFinite(seed) ? seed : 42;
 }
@@ -293,6 +298,30 @@ function sideOf(text) {
   if (THEME === 'quiz' && /^[IEie]/.test(t)) return t[0].toUpperCase() === 'E' ? 'b' : 'a';
   if (THEME === 'board' && /^[\\u4e00-\\u9fa5]$/.test(t)) return strokeCount(t) >= 8 ? 'a' : 'b';
   return null;
+}
+
+function stableSide(user) {
+  const text = String(user || '观众');
+  let hash = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) % 2 === 0 ? 'a' : 'b';
+}
+
+function assignSide(user, side) {
+  const previous = state.viewerSides[user];
+  if (previous === side) return;
+  if (previous) state.joined[previous] = Math.max(0, state.joined[previous] - 1);
+  state.viewerSides[user] = side;
+  state.joined[side] += 1;
+}
+
+function sideForUser(user) {
+  const side = state.viewerSides[user] || stableSide(user);
+  assignSide(user, side);
+  return side;
 }
 
 function strokeCount(ch) {
@@ -313,22 +342,33 @@ function applyDanmaku(ev) {
 
   if (kind === 'gift') {
     const push = GIFT_PUSH[ev.giftId] || Math.min(24, Math.max(2, Number(ev.value) || 2));
+    const side = sideForUser(user);
     if (!state.resolved) {
-      if (TEAM) state.votes.a += 1; // 礼物在团队玩法里默认记给发起方，可自行改规则
-      else state.rewrite = clamp(state.rewrite + push, 0, 100);
+      if (TEAM) state.votes[side] += 1;
+      else state.rewrite = clamp(state.rewrite + push * (side === 'a' ? 1 : -1), 0, 100);
     }
-    float(user + ' 送出 ' + (ev.giftName || '礼物'), SIDES.a.color);
+    float(user + ' 送出 ' + (ev.giftName || '礼物') + ' → ' + SIDES[side].name, SIDES[side].color);
     return;
   }
 
   if (kind === 'follow') {
-    if (!state.resolved && !TEAM) state.rewrite = clamp(state.rewrite + 1, 0, 100);
+    const side = sideForUser(user);
+    if (!state.resolved && !TEAM) state.rewrite = clamp(state.rewrite + (side === 'a' ? 1 : -1), 0, 100);
     float(user + ' 关注了', PALETTE.dim);
     return;
   }
 
-  const side = sideOf(ev.text);
+  const text = String(ev.text || '').trim();
+  if (text === '1' || text === '2') {
+    const chosen = text === '1' ? 'a' : 'b';
+    assignSide(user, chosen);
+    float(user + ' 加入 ' + SIDES[chosen].name, SIDES[chosen].color);
+    return;
+  }
+
+  const side = sideOf(text);
   if (!side) return; // 与玩法无关的弹幕不参与战局
+  assignSide(user, side);
 
   if (state.combo.user === user) state.combo.n += 1;
   else state.combo = { user: user, n: 1 };
@@ -388,6 +428,7 @@ function getState() {
     score: Math.round(TEAM ? Math.max(state.votes.a, state.votes.b) : state.rewrite),
     rewrite: Math.round(state.rewrite * 10) / 10,
     votes: { a: state.votes.a, b: state.votes.b },
+    joined: { a: state.joined.a, b: state.joined.b },
     resolved: state.resolved,
     outcome: state.outcome,
     lead: lead,
@@ -1041,7 +1082,12 @@ function drawGauge(g) {
 
   g.font = '600 15px -apple-system,"PingFang SC",sans-serif';
   g.fillStyle = PALETTE.dim;
-  g.fillText(SIDES.a.name + '  ' + state.votes.a + '  ·  ' + state.votes.b + '  ' + SIDES.b.name, W / 2, barY + 42);
+  g.fillText(
+    SIDES.a.name + ' ' + state.votes.a + ' · ' + state.votes.b + ' ' + SIDES.b.name +
+      ' · ' + (state.joined.a + state.joined.b) + ' 人参战',
+    W / 2,
+    barY + 42,
+  );
 
   const t = performance.now() - state.startedAt;
   const left = Math.max(0, Math.ceil((JUDGE_AT - t) / 1000));
@@ -1087,10 +1133,12 @@ reset(42);
 state.startedAt = performance.now();
 requestAnimationFrame(loop);
 
-// 键盘兜底（单机试玩：1/2 选边，方便没有弹幕时验证战局）
+// 键盘兜底（单机试玩：1/2 选边，3/4 触发双方关键词）
 window.addEventListener('keydown', function (e) {
-  if (e.key === '1') applyDanmaku({ kind: 'comment', user: '你', text: WORDS.a[0] || 'a' });
-  if (e.key === '2') applyDanmaku({ kind: 'comment', user: '你', text: WORDS.b[0] || 'b' });
+  if (e.key === '1') applyDanmaku({ kind: 'comment', user: '你', text: '1' });
+  if (e.key === '2') applyDanmaku({ kind: 'comment', user: '你', text: '2' });
+  if (e.key === '3') applyDanmaku({ kind: 'comment', user: '你', text: WORDS.a[0] || 'a' });
+  if (e.key === '4') applyDanmaku({ kind: 'comment', user: '你', text: WORDS.b[0] || 'b' });
 });
 `;
 }

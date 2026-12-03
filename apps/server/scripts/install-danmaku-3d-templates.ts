@@ -53,7 +53,7 @@ function main(): void {
       id: deterministicTemplateId(spec.slug),
       title: spec.title,
       description: spec.description,
-      runtime: 'canvas2d', // 仍是单 canvas（WebGL 上下文），不依赖 three3d 标签
+      runtime: 'three3d',
       orientation: 'portrait',
       entry: 'index.html',
       builtin: true,

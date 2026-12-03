@@ -16,7 +16,8 @@ import { randomUUID } from 'node:crypto';
 import { getGameBuild, listGamePublications } from '../../services/game-project-store.js';
 import type { AddressInfo } from 'node:net';
 import { GameStoreError } from '../../services/game-project-store.js';
-import { getGameProject } from '../../services/game-project-store.js';
+import { getGameProject, getGameTemplate } from '../../services/game-project-store.js';
+import { readTemplateFile } from '../../services/game-template-store.js';
 import { normalizeWorkspaceRelPath, readProjectFile } from '../../services/game-workspace-store.js';
 
 const MIME: Record<string, string> = {
@@ -189,6 +190,23 @@ function probeIdlePort(): Promise<number> {
   });
 }
 
+/** 工程与只读模板共用同一套静态文件响应、CSP 与桥注入。 */
+function servePreviewFile(res: http.ServerResponse, relPath: string, body: Buffer): void {
+  const ext = path.extname(relPath).toLowerCase();
+  const contentType = MIME[ext] || 'application/octet-stream';
+  const headers: Record<string, string> = {
+    'content-type': contentType,
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+  };
+  if (contentType.startsWith('text/html')) {
+    headers['content-security-policy'] = CSP;
+    body = injectConsoleBridge(body);
+  }
+  res.writeHead(200, headers);
+  res.end(body);
+}
+
 export interface GamePreviewStatus {
   running: boolean;
   port?: number;
@@ -268,6 +286,28 @@ export class GamePreviewServer {
         return;
       }
 
+      // /t/<templateId>/<相对路径>：只读模板的真实试玩与直播预览。
+      const templateMatch = /^\/t\/(gt_[0-9a-f]{32})(?:\/(.*))?$/.exec(url.pathname);
+      if (templateMatch) {
+        const templateId = templateMatch[1];
+        const template = getGameTemplate(templateId);
+        if (!template) {
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('Game template not found');
+          return;
+        }
+        const relPath = templateMatch[2]
+          ? normalizeWorkspaceRelPath(templateMatch[2])
+          : normalizeWorkspaceRelPath(template.entry, 'index.html');
+        if (!relPath) {
+          res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
+        servePreviewFile(res, relPath, readTemplateFile(templateId, relPath));
+        return;
+      }
+
       // 分享路由（Task 8.3）：/share/<token>/<zip内路径>；无令牌或令牌失效一律 404
       const shareMatch = /^\/share\/([0-9a-f]{32})(?:\/(.*))?$/.exec(url.pathname);
       if (shareMatch) {
@@ -325,20 +365,7 @@ export class GamePreviewServer {
         return;
       }
 
-      let body = readProjectFile(projectId, relPath);
-      const ext = path.extname(relPath).toLowerCase();
-      const contentType = MIME[ext] || 'application/octet-stream';
-      const headers: Record<string, string> = {
-        'content-type': contentType,
-        'cache-control': 'no-store',
-        'x-content-type-options': 'nosniff',
-      };
-      if (contentType.startsWith('text/html')) {
-        headers['content-security-policy'] = CSP;
-        body = injectConsoleBridge(body);
-      }
-      res.writeHead(200, headers);
-      res.end(body);
+      servePreviewFile(res, relPath, readProjectFile(projectId, relPath));
     } catch (error) {
       if (error instanceof GameStoreError && error.code === 'NOT_FOUND') {
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });

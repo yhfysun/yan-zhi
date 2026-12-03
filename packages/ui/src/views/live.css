@@ -340,6 +340,24 @@
   word-break: break-word;
 }
 
+.live-stage[data-scene='danmaku-game'] .live-caption {
+  top: 10.5%;
+  bottom: auto;
+  left: 7%;
+  right: 7%;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: rgba(7, 12, 15, 0.64);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.live-stage[data-scene='danmaku-game'] .live-caption__who {
+  font-size: 9px;
+}
+
 .live-caption-fade-enter-active,
 .live-caption-fade-leave-active {
   transition: opacity 0.2s ease, transform 0.2s ease;
@@ -413,6 +431,164 @@
 
 .live-actions .el-button {
   margin-left: 0;
+}
+
+.live-game-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.live-game-mode {
+  min-width: 0;
+  min-height: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 3px;
+  padding: 7px 9px;
+  border: 1px solid var(--el-border-color, #2a3240);
+  border-radius: 7px;
+  color: var(--el-text-color-primary, #e8edf5);
+  background: color-mix(in srgb, var(--el-fill-color-blank, #11151c) 88%, var(--el-color-primary, #6ee2cf));
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+}
+
+.live-game-mode:hover {
+  border-color: color-mix(in srgb, var(--el-color-primary, #6ee2cf) 48%, transparent);
+  transform: translateY(-1px);
+}
+
+.live-game-mode:focus-visible {
+  outline: 2px solid var(--el-color-primary, #6ee2cf);
+  outline-offset: 2px;
+}
+
+.live-game-mode span {
+  overflow: hidden;
+  color: var(--el-text-color-secondary, #8b93a3);
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-game-mode strong {
+  width: 100%;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-game-mode.active {
+  border-color: color-mix(in srgb, var(--el-color-primary, #6ee2cf) 70%, transparent);
+  background: color-mix(in srgb, var(--el-color-primary, #6ee2cf) 14%, var(--el-fill-color-blank, #11151c));
+  box-shadow: inset 3px 0 0 var(--el-color-primary, #6ee2cf);
+}
+
+.live-game-mode.is-studio {
+  background: color-mix(in srgb, var(--el-color-warning, #e6a23c) 5%, var(--el-fill-color-blank, #11151c));
+}
+
+.live-game-mode.is-studio.is-3d {
+  background:
+    linear-gradient(135deg, rgba(92, 226, 204, 0.08), transparent 62%),
+    color-mix(in srgb, var(--el-fill-color-blank, #11151c) 92%, #2a7d70);
+}
+
+.live-game-mode.is-studio.active {
+  border-color: color-mix(in srgb, var(--el-color-primary, #6ee2cf) 74%, transparent);
+  box-shadow: inset 3px 0 0 var(--el-color-primary, #6ee2cf);
+}
+
+.live-studio-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 2px;
+  border-top: 1px solid var(--el-border-color-lighter, #252c38);
+}
+
+.live-studio-head span {
+  color: var(--el-text-color-primary, #e8edf5);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.live-studio-head small {
+  color: var(--el-text-color-secondary, #8b93a3);
+  font-size: 9px;
+}
+
+.live-host-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-lighter, #252c38);
+}
+
+.live-host-head strong {
+  color: var(--el-text-color-primary, #e8edf5);
+  font-size: 11px;
+}
+
+.live-host-head span {
+  color: var(--el-text-color-secondary, #8b93a3);
+  font-size: 9px;
+}
+
+.live-host-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.live-host-grid .el-button {
+  width: 100%;
+  min-height: 42px;
+  margin-left: 0;
+}
+
+.live-host-grid kbd {
+  min-width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-right: 6px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 9px;
+  opacity: 0.72;
+}
+
+.live-host-more {
+  border-top: 1px dashed var(--el-border-color-lighter, #252c38);
+}
+
+.live-host-more summary {
+  padding: 8px 0 7px;
+  color: var(--el-text-color-secondary, #8b93a3);
+  font-size: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.live-host-more[open] summary {
+  color: var(--el-color-primary, #6ee2cf);
+}
+
+.live-host-more .live-actions {
+  padding-bottom: 7px;
 }
 
 .live-select {
