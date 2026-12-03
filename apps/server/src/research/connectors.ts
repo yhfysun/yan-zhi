@@ -832,7 +832,7 @@ function xiaohongshuNoteFromState(state: any, noteId: string): any | null {
 
 function xiaohongshuImages(note: any): string[] {
   const list = Array.isArray(note?.imageList) ? note.imageList : [];
-  const urls = list
+  const urls: string[] = list
     .map((image: any) => image?.urlDefault || image?.urlPre || image?.infoList?.[0]?.url || '')
     .map((value: unknown) => String(value || '').trim())
     .filter((value: string) => /^https?:\/\//i.test(value));

@@ -112,7 +112,7 @@ async function saveXiaohongshuConnection(): Promise<void> {
   authSaving.value = true;
   authError.value = '';
   try {
-    const response = await api.put<{ data: XiaohongshuAuthStatus }>('/research/credentials/xiaohongshu', {
+    const response = await api.put<XiaohongshuAuthStatus>('/research/credentials/xiaohongshu', {
       label: xiaohongshuLabel.value,
       cookie: xiaohongshuCookie.value,
     });
@@ -132,7 +132,7 @@ async function disconnectXiaohongshu(): Promise<void> {
   authSaving.value = true;
   authError.value = '';
   try {
-    const response = await api.delete<{ data: XiaohongshuAuthStatus }>('/research/credentials/xiaohongshu');
+    const response = await api.delete<XiaohongshuAuthStatus>('/research/credentials/xiaohongshu');
     if ('error' in response) throw new Error(String(response.error));
     xiaohongshuAuth.value = response.data;
     xiaohongshuLabel.value = '';
