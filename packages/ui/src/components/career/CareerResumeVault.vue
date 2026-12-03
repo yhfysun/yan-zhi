@@ -107,9 +107,9 @@ const evidenceRows = [
 const totalEvidence = 20;
 const verifiedCount = 18;
 
-function formatDate(value: string): string {
+function formatDate(value: string | number): string {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
+  if (Number.isNaN(date.getTime())) return String(value);
   return new Intl.DateTimeFormat('zh-CN', {
     month: '2-digit',
     day: '2-digit',
