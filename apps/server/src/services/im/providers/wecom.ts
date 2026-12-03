@@ -47,18 +47,20 @@ async function send(config: any, input: ImSendInput) {
   }
   const token = await getToken(config.corpId, config.secret);
   let mediaId: string | null = null;
+  let isImage = false;
   if (input.file) {
-    const { name, buffer } = await resolveFile(input.file);
-    mediaId = await uploadMedia(token, buffer, name, 'file');
+    const { name, buffer, kind } = await resolveFile(input.file);
+    isImage = kind === 'image';
+    mediaId = await uploadMedia(token, buffer, name, isImage ? 'image' : 'file');
   }
 
   const payload: Record<string, unknown> = {
     touser: input.to,
-    msgtype: mediaId ? 'file' : 'text',
+    msgtype: mediaId ? (isImage ? 'image' : 'file') : 'text',
     agentid: Number(config.agentId),
   };
   if (mediaId) {
-    payload.file = { media_id: mediaId };
+    payload[isImage ? 'image' : 'file'] = { media_id: mediaId };
   } else {
     payload.text = { content: input.content || '' };
   }

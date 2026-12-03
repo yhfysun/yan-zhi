@@ -9,6 +9,7 @@ export const IM_PLATFORMS: readonly ImPlatform[] = [
 ];
 
 export interface ImFilePayload {
+  kind?: 'image' | 'file';
   name?: string;
   path?: string;
   data?: string;

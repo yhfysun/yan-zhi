@@ -156,13 +156,33 @@
               class="message-row"
               :class="{ mine: m.mine }"
             >
-              <div class="message-bubble">{{ m.text }}</div>
+              <div class="message-bubble">
+                <span v-if="m.text">{{ m.text }}</span>
+                <div v-if="m.file" class="message-file">
+                  <el-icon><Document /></el-icon>
+                  {{ m.file.name }}
+                </div>
+              </div>
             </div>
           </div>
 
           <form class="message-composer" @submit.prevent="sendImMsg">
-            <el-input v-model="draft" placeholder="输入消息..." />
-            <el-button type="primary" :loading="sending" @click="sendImMsg">发送</el-button>
+            <el-input v-model="draft" placeholder="输入消息..." :disabled="sendingFile" />
+            <input
+              ref="imFileInput"
+              class="im-file-input"
+              type="file"
+              @change="onImFileSelected"
+            />
+            <el-button
+              :icon="Paperclip"
+              :loading="sendingFile"
+              :disabled="sending || !imFileSupported"
+              :title="imFileSupported ? '发送附件' : '当前渠道暂不支持附件'"
+              aria-label="发送附件"
+              @click="imFileInput?.click()"
+            />
+            <el-button type="primary" :loading="sending" :disabled="sendingFile" @click="sendImMsg">发送</el-button>
           </form>
         </template>
       </section>
@@ -185,7 +205,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Refresh, Document, Edit, Setting, ArrowDown, Connection, Promotion } from '@element-plus/icons-vue';
+import { Refresh, Document, Edit, Setting, ArrowDown, Connection, Promotion, Paperclip } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { api, LOCAL_API_BASE } from '../api/client';
 import { startVisiblePolling } from '../utils/visible-polling';
@@ -223,9 +243,17 @@ const events = ref<ImEvent[]>([]);
 const activeFromUser = ref('');
 const draft = ref('');
 const sending = ref(false);
+const sendingFile = ref(false);
 const lastSince = ref(0);
-const outgoing = ref<{ id: string; to: string; content: string; createdAt: number }[]>([]);
+const outgoing = ref<{
+  id: string;
+  to: string;
+  content: string;
+  file?: { name: string; kind: 'image' | 'file' };
+  createdAt: number;
+}[]>([]);
 const imMessageList = ref<HTMLElement | null>(null);
+const imFileInput = ref<HTMLInputElement | null>(null);
 /** 可见性感知轮询的停止函数（2026-10-11：切走标签页时不再空转，见 utils/visible-polling） */
 let stopPolling: (() => void) | null = null;
 let stopHeartbeat: (() => void) | null = null;
@@ -241,6 +269,11 @@ const currentChannelSub = computed(() => {
 });
 
 const activeConnector = computed(() => connectors.value.find((c) => c.id === activeConnectorId.value));
+const imFileSupported = computed(() => (
+  activeConnector.value?.provider === 'feishu'
+  || activeConnector.value?.provider === 'wechat'
+  || activeConnector.value?.provider === 'wechat-personal'
+));
 
 // ===== 言智节点聊天（Peers）状态 =====
 const peers = ref<any[]>([]);
@@ -514,10 +547,22 @@ const activeMessages = computed(() => {
   if (!activeFromUser.value) return [];
   const incoming = events.value
     .filter((e) => e.fromUser === activeFromUser.value)
-    .map((e) => ({ id: e.id, mine: false, text: formatContent(e.content), createdAt: e.createdAt }));
+    .map((e) => ({
+      id: e.id,
+      mine: false,
+      text: formatContent(e.content),
+      file: undefined,
+      createdAt: e.createdAt,
+    }));
   const out = outgoing.value
     .filter((m) => m.to === activeFromUser.value)
-    .map((m) => ({ id: m.id, mine: true, text: m.content, createdAt: m.createdAt }));
+    .map((m) => ({
+      id: m.id,
+      mine: true,
+      text: m.content,
+      file: m.file,
+      createdAt: m.createdAt,
+    }));
   return [...incoming, ...out].sort((a, b) => a.createdAt - b.createdAt);
 });
 
@@ -580,6 +625,65 @@ async function sendImMsg() {
   });
   draft.value = '';
   scrollImToBottom();
+}
+
+function fileToDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(reader.error || new Error('读取附件失败'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function sendImAttachment(file: File) {
+  if (!activeConnector.value || !activeFromUser.value) return;
+  if (!imFileSupported.value) {
+    ElMessage.warning('当前渠道暂不支持附件发送');
+    return;
+  }
+  if (file.size > 20 * 1024 * 1024) {
+    ElMessage.warning('附件不能超过 20MB');
+    return;
+  }
+  sendingFile.value = true;
+  try {
+    const data = await fileToDataUrl(file);
+    const kind: 'image' | 'file' = file.type.startsWith('image/') ? 'image' : 'file';
+    const body: Record<string, unknown> = {
+      to: activeFromUser.value,
+      file: {
+        name: file.name,
+        data,
+        mimeType: file.type || undefined,
+        kind,
+      },
+    };
+    if (activeConnector.value.provider === 'feishu') body.receiveIdType = 'open_id';
+    const res = await api.post<any>(`/im/connectors/${activeConnector.value.id}/send`, body);
+    if ('error' in res) {
+      ElMessage.error(res.error);
+      return;
+    }
+    outgoing.value.push({
+      id: `out-file-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      to: activeFromUser.value,
+      content: '',
+      file: { name: file.name, kind },
+      createdAt: Date.now(),
+    });
+    scrollImToBottom();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : String(error));
+  } finally {
+    sendingFile.value = false;
+    if (imFileInput.value) imFileInput.value.value = '';
+  }
+}
+
+function onImFileSelected(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (file) void sendImAttachment(file);
 }
 
 function scrollImToBottom() {
@@ -856,6 +960,10 @@ function scrollImToBottom() {
   gap: 6px;
   margin-top: 6px;
   font-size: 12px;
+}
+
+.im-file-input {
+  display: none;
 }
 
 .message-composer {

@@ -1,7 +1,17 @@
 import { v4 as uuid } from 'uuid';
 import { db } from '../db.js';
+import type { ImFilePayload } from './im/types.js';
 
 export const IM_OUTBOX_CHUNK_CHARS = 1800;
+const IM_OUTBOX_FILE_LIMIT = 8;
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS im_outbox_file (
+    outbox_id TEXT PRIMARY KEY,
+    file_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+`);
 
 export interface ImOutboxRow {
   id: string;
@@ -19,6 +29,7 @@ export interface ImOutboxRow {
   lastError?: string | null;
   externalMessageId?: string | null;
   card?: Record<string, any> | null;
+  file?: ImFilePayload | null;
   createdAt: number;
   updatedAt: number;
 }
@@ -40,6 +51,7 @@ function rowToOutbox(row: any): ImOutboxRow {
     lastError: row.last_error || null,
     externalMessageId: row.external_message_id || null,
     card: parseCard(row.card_json),
+    file: parseFile(row.file_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -55,6 +67,18 @@ function parseCard(value: unknown): Record<string, any> | null {
   }
 }
 
+function parseFile(value: unknown): ImFilePayload | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(String(value));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as ImFilePayload
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function splitText(text: string): string[] {
   const value = String(text || '');
   if (!value) return [''];
@@ -65,29 +89,37 @@ function splitText(text: string): string[] {
   return chunks;
 }
 
-export function enqueueImOutboxText(input: {
+export function enqueueImOutboxDelivery(input: {
   userId: string;
   connectorId: string;
   recipient: string;
   receiveIdType?: string | null;
-  text: string;
+  text?: string;
+  files?: ImFilePayload[];
   card?: Record<string, any> | null;
 }): string[] {
-  const chunks = splitText(input.text);
+  const text = String(input.text || '');
+  const chunks = text ? splitText(text) : [];
+  const files = (input.files || []).slice(0, IM_OUTBOX_FILE_LIMIT);
+  if (!chunks.length && !files.length) return [];
   const batchId = uuid();
   const now = Date.now();
-  const insert = db.prepare(
+  const chunkTotal = chunks.length + files.length;
+  const insertRow = db.prepare(
     `INSERT INTO im_outbox (
        id, batch_id, user_id, connector_id, recipient, receive_id_type, content, chunk_index, chunk_total,
        status, attempts, next_retry_at, last_error, external_message_id, card_json, created_at, updated_at
      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', 0, NULL, NULL, NULL, ?, ?, ?)`,
+  );
+  const insertFile = db.prepare(
+    'INSERT INTO im_outbox_file (outbox_id, file_json, created_at) VALUES (?, ?, ?)',
   );
   const ids: string[] = [];
   const tx = db.transaction(() => {
     chunks.forEach((content, index) => {
       const id = uuid();
       ids.push(id);
-      insert.run(
+      insertRow.run(
         id,
         batchId,
         input.userId,
@@ -96,22 +128,54 @@ export function enqueueImOutboxText(input: {
         input.receiveIdType || null,
         content,
         index + 1,
-        chunks.length,
+        chunkTotal,
         input.card ? JSON.stringify(input.card) : null,
         now,
         now,
       );
+    });
+    files.forEach((file, index) => {
+      const id = uuid();
+      ids.push(id);
+      insertRow.run(
+        id,
+        batchId,
+        input.userId,
+        input.connectorId,
+        input.recipient,
+        input.receiveIdType || null,
+        '',
+        chunks.length + index + 1,
+        chunkTotal,
+        null,
+        now,
+        now,
+      );
+      insertFile.run(id, JSON.stringify(file), now);
     });
   });
   tx();
   return ids;
 }
 
+export function enqueueImOutboxText(input: {
+  userId: string;
+  connectorId: string;
+  recipient: string;
+  receiveIdType?: string | null;
+  text: string;
+  card?: Record<string, any> | null;
+}): string[] {
+  return enqueueImOutboxDelivery(input);
+}
+
 export function listImOutbox(userId: string, connectorId: string, limit = 100): ImOutboxRow[] {
   return (db.prepare(
-    `SELECT * FROM im_outbox
-     WHERE user_id = ? AND connector_id = ?
-     ORDER BY created_at DESC, rowid DESC
+    `SELECT o.*, f.file_json
+     FROM im_outbox o
+     LEFT JOIN im_outbox_file f ON f.outbox_id = o.id
+     WHERE o.user_id = ? AND o.connector_id = ?
+     ORDER BY o.created_at DESC, o.rowid DESC
      LIMIT ?`,
   ).all(userId, connectorId, Math.min(Math.max(limit, 1), 500)) as any[]).map(rowToOutbox);
 }
@@ -234,6 +298,7 @@ type ImOutboxSender = (
     content?: string;
     receiveIdType?: string;
     card?: Record<string, any>;
+    file?: ImFilePayload;
     idempotencyKey?: string;
   },
 ) => Promise<any>;
@@ -243,8 +308,9 @@ function nextEligibleOutboxRow(userId?: string): any[] {
   const params: any[] = [Date.now()];
   if (userId) params.push(userId);
   return db.prepare(
-    `SELECT o.*
+    `SELECT o.*, f.file_json
      FROM im_outbox o
+     LEFT JOIN im_outbox_file f ON f.outbox_id = o.id
      WHERE o.status IN ('pending', 'retry')
        AND (o.next_retry_at IS NULL OR o.next_retry_at <= ?)
        ${userCond}
@@ -286,6 +352,7 @@ export async function flushImOutboxOnce(
         content: row.content,
         receiveIdType: row.receiveIdType || undefined,
         card: row.card || undefined,
+        file: row.file || undefined,
         idempotencyKey: row.id,
       });
       const messageId = result && typeof result === 'object'

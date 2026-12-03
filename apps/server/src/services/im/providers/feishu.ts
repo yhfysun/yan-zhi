@@ -30,23 +30,43 @@ async function uploadFile(token: string, buffer: Buffer, name: string): Promise<
   return data.data.file_key;
 }
 
+async function uploadImage(token: string, buffer: Buffer, name: string): Promise<string> {
+  const form = new FormData();
+  form.append('image_type', 'message');
+  form.append('image', new Blob([buffer as unknown as BlobPart]), name || 'image');
+  const res = await fetch('https://open.feishu.cn/open-apis/im/v1/images', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  const data = await res.json();
+  if (!res.ok || data.code !== 0 || !data.data?.image_key) {
+    throw new Error(`飞书图片上传失败: ${data.msg || data.message || res.status}`);
+  }
+  return data.data.image_key;
+}
+
 async function send(config: any, input: ImSendInput) {
   if (!config.appId || !config.appSecret) {
     throw new Error('飞书连接器缺少 appId/appSecret');
   }
   const token = await getTenantToken(config.appId, config.appSecret);
   const receiveIdType = input.receiveIdType || 'open_id';
+  let imageKey: string | null = null;
   let fileKey: string | null = null;
   if (input.file) {
-    const { name, buffer } = await resolveFile(input.file);
-    fileKey = await uploadFile(token, buffer, name);
+    const { name, buffer, kind } = await resolveFile(input.file);
+    if (kind === 'image') imageKey = await uploadImage(token, buffer, name);
+    else fileKey = await uploadFile(token, buffer, name);
   }
 
   const payload: Record<string, unknown> = {
     receive_id: input.to,
-    msg_type: fileKey ? 'file' : input.card ? 'interactive' : 'text',
-    content: fileKey
-      ? JSON.stringify({ file_key: fileKey })
+    msg_type: imageKey ? 'image' : fileKey ? 'file' : input.card ? 'interactive' : 'text',
+    content: imageKey
+      ? JSON.stringify({ image_key: imageKey })
+      : fileKey
+        ? JSON.stringify({ file_key: fileKey })
       : input.card
         ? JSON.stringify(input.card)
       : JSON.stringify({ text: input.content || '' }),

@@ -1,9 +1,11 @@
 import { v4 as uuid } from 'uuid';
 import { basename } from 'node:path';
+import { stat } from 'node:fs/promises';
 import { db } from '../db.js';
 import {
   createTask,
   findRunningTaskId,
+  getTask,
   injectUserMessage,
   resolveToolResult,
   subscribe,
@@ -19,8 +21,10 @@ import {
   type ImPlatform,
   type ImRecipientKind,
   type ImSendInput,
+  type ImFilePayload,
   type ImSearchStrategy,
 } from './im/types.js';
+import { IM_OUTBOUND_FILE_MAX_BYTES, inferImFileKind } from './im/shared.js';
 import {
   FEISHU_USER_SCOPES,
   FEISHU_USER_TOKEN_KEY,
@@ -72,7 +76,7 @@ import {
   type ImApprovalKind,
   type ImConfirmState,
 } from './im-approval.js';
-import { enqueueImOutboxText, imOutboxCounts } from './im-outbox.js';
+import { enqueueImOutboxDelivery, enqueueImOutboxText, imOutboxCounts } from './im-outbox.js';
 import {
   executeImCommand,
   isImCommandAllowed,
@@ -264,7 +268,7 @@ interface ImOutboundAuditEntry {
   provider: string;
   recipientKind: ImRecipientKind | null;
   recipient: string;
-  contentKind: 'text' | 'file';
+  contentKind: 'text' | 'image' | 'file';
   fileName: string | null;
   ok: boolean;
   errorCode?: string;
@@ -314,13 +318,19 @@ export async function sendImMessage(
 
   const config = readImConnectorConfig(connector);
   const provider = imProviders.require(connector.provider);
+  if (input.file && !provider.capabilities.supportsFile) {
+    throw new ImMessagingError('unsupported_content', `${connector.provider} 暂不支持附件发送`);
+  }
+  const fileKind = input.file
+    ? inferImFileKind(input.file, input.file.name || (input.file.path ? basename(input.file.path) : ''))
+    : null;
   const audit: ImOutboundAuditEntry = {
     userId,
     connectorId: connector.id,
     provider: connector.provider,
     recipientKind: meta.recipientKind || null,
     recipient: input.to,
-    contentKind: input.file ? 'file' : 'text',
+    contentKind: fileKind === 'image' ? 'image' : input.file ? 'file' : 'text',
     fileName: input.file?.name || (input.file?.path ? basename(input.file.path) : null),
     ok: false,
   };
@@ -1010,6 +1020,76 @@ function queueImReply(
   });
 }
 
+export const IM_TASK_DELIVERY_FILE_LIMIT = 5;
+
+export async function queueImTaskCompletionDelivery(input: {
+  userId: string;
+  connectorId: string;
+  recipient: string;
+  receiveIdType?: string | null;
+  conversationId: string;
+  taskStartedAt: number;
+  text?: string;
+}): Promise<{ textRows: number; fileRows: number; skippedFiles: number }> {
+  const rows = db.prepare(
+    `SELECT name, path, mime_type, size, created_at
+     FROM conversation_file
+     WHERE conversation_id = ? AND user_id = ? AND category = 'deliverable'
+       AND created_at >= ?
+     ORDER BY created_at ASC, rowid ASC
+     LIMIT 50`,
+  ).all(input.conversationId, input.userId, Math.max(0, input.taskStartedAt)) as any[];
+
+  const files: ImFilePayload[] = [];
+  const seenPaths = new Set<string>();
+  let skippedFiles = 0;
+  for (const row of rows) {
+    const path = String(row.path || '').trim();
+    if (!path || seenPaths.has(path)) continue;
+    seenPaths.add(path);
+    if (files.length >= IM_TASK_DELIVERY_FILE_LIMIT) {
+      skippedFiles += 1;
+      continue;
+    }
+    try {
+      const info = await stat(path);
+      if (!info.isFile() || info.size > IM_OUTBOUND_FILE_MAX_BYTES) {
+        skippedFiles += 1;
+        continue;
+      }
+      const name = String(row.name || basename(path)).trim() || basename(path);
+      const mimeType = String(row.mime_type || '').trim();
+      const file: ImFilePayload = {
+        name,
+        path,
+        mimeType: mimeType || undefined,
+      };
+      file.kind = inferImFileKind(file, name);
+      files.push(file);
+    } catch {
+      skippedFiles += 1;
+    }
+  }
+
+  const text = [
+    String(input.text || '').trim(),
+    skippedFiles ? `有 ${skippedFiles} 个交付附件未回传（超过 20MB、文件不可用或数量超限）。` : '',
+  ].filter(Boolean).join('\n\n');
+  const ids = enqueueImOutboxDelivery({
+    userId: input.userId,
+    connectorId: input.connectorId,
+    recipient: input.recipient,
+    receiveIdType: input.receiveIdType,
+    text,
+    files,
+  });
+  return {
+    textRows: Math.max(0, ids.length - files.length),
+    fileRows: files.length,
+    skippedFiles,
+  };
+}
+
 function approvalKindForTool(toolName: string): ImApprovalKind | null {
   if (toolName === '_tool_authorize') return 'tool_auth';
   if (toolName === '_path_authorize') return 'path_auth';
@@ -1211,19 +1291,35 @@ async function sendImTaskTerminalResult(
   p: ImClosedLoopPayload,
   conversationId: string,
   event: Record<string, unknown>,
+  taskStartedAt: number,
 ): Promise<void> {
   if (event.type === 'task:completed') {
     const reply = readLastAssistantReply(conversationId) || '（助手未返回有效内容）';
-    queueImReply(p, reply);
+    if (!p.connectorId || !p.replyTo) return;
+    await queueImTaskCompletionDelivery({
+      userId: p.userId,
+      connectorId: p.connectorId,
+      recipient: p.replyTo,
+      receiveIdType: p.receiveIdType,
+      conversationId,
+      taskStartedAt,
+      text: reply,
+    });
   } else if (event.type === 'task:error') {
     queueImReply(p, `处理失败：${event.error || '未知错误'}`);
   }
 }
 
 function deliverImTaskResult(p: ImClosedLoopPayload, conversationId: string, taskId: string): void {
+  const taskStartedAt = getTask(taskId)?.createdAt || now();
   subscribe(taskId, 0, (event) => {
     if (event.type === 'task:completed' || event.type === 'task:error' || event.type === 'task:aborted') {
-      const delivery = sendImTaskTerminalResult(p, conversationId, event as unknown as Record<string, unknown>);
+      const delivery = sendImTaskTerminalResult(
+        p,
+        conversationId,
+        event as unknown as Record<string, unknown>,
+        taskStartedAt,
+      );
       activeResultDeliveries.set(conversationId, delivery);
       void delivery.finally(() => {
         if (activeResultDeliveries.get(conversationId) === delivery) {
@@ -1260,10 +1356,16 @@ function drainImQueue(conversationId: string): void {
       profile,
     );
     const taskId = createImTaskForResolved(payload, resolved, false);
+    const taskStartedAt = getTask(taskId)?.createdAt || now();
     finishPendingMessage(row.id, 'running', taskId);
     subscribe(taskId, 0, (event) => {
       if (event.type === 'task:completed' || event.type === 'task:error' || event.type === 'task:aborted') {
-        void sendImTaskTerminalResult(payload, resolved.conversationId, event as unknown as Record<string, unknown>)
+        void sendImTaskTerminalResult(
+          payload,
+          resolved.conversationId,
+          event as unknown as Record<string, unknown>,
+          taskStartedAt,
+        )
           .finally(() => {
             finishPendingMessage(row.id, event.type === 'task:completed' ? 'done' : 'failed', taskId);
             drainImQueue(resolved.conversationId);

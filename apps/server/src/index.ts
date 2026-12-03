@@ -327,6 +327,8 @@ app.use('/api/workspace/upload', express.json({ limit: '64mb' }));
 // 3D 场景预演导出的是画布 PNG 或 4 秒 WebM，base64 后可能超过全局 10MB。
 // 只放宽演播产物上传，读取接口仍经过鉴权与用户目录隔离。
 app.use('/api/plugin/clip-mode/3d/renders', express.json({ limit: '96mb' }));
+// IM 附件允许浏览器以 base64 发送；20MB 原文件编码后约 27MB，仍由 IM 服务层复核真实字节数。
+app.use(/^\/api\/im\/connectors\/[^/]+\/send$/, express.json({ limit: '32mb' }));
 app.use(express.json({ limit: '10mb' }));
 
 app.get('/api/health', (_req, res) => {

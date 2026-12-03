@@ -421,7 +421,7 @@
               <b :class="['outbox-status', item.status]">{{ outboxStatusLabel(item.status) }}</b>
               <span>{{ formatRunTime(item.createdAt) }}</span>
             </div>
-            <p>{{ outboxPreview(item.content) }}</p>
+            <p>{{ outboxPreview(item) }}</p>
             <small>
               分片 {{ item.chunkIndex }}/{{ item.chunkTotal }} · 尝试 {{ item.attempts }} 次
               <template v-if="item.lastError"> · {{ item.lastError }}</template>
@@ -1214,8 +1214,9 @@ function outboxStatusLabel(status: string): string {
   }[status] || status;
 }
 
-function outboxPreview(content: string): string {
-  const value = String(content || '').replace(/\s+/g, ' ').trim();
+function outboxPreview(item: { content?: string; file?: { name?: string } | null }): string {
+  if (item.file) return `附件：${item.file.name || '未命名文件'}`;
+  const value = String(item.content || '').replace(/\s+/g, ' ').trim();
   return value.length > 90 ? `${value.slice(0, 90)}...` : value;
 }
 
