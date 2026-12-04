@@ -13,6 +13,7 @@ import {
 import type {
   NewStoryProjectInput,
   StoryExampleDefinition,
+  StoryFoundationBook,
   StoryLibraryBookSummary,
   StoryProject,
   StoryProjectKind,
@@ -25,9 +26,13 @@ const props = withDefaults(defineProps<{
   error: string;
   publicBooks?: StoryLibraryBookSummary[];
   loadingPublic?: boolean;
+  foundations?: StoryFoundationBook[];
+  loadingFoundation?: boolean;
 }>(), {
   publicBooks: () => [],
   loadingPublic: false,
+  foundations: () => [],
+  loadingFoundation: false,
 });
 
 const emit = defineEmits<{
@@ -35,12 +40,15 @@ const emit = defineEmits<{
   (event: 'import'): void;
   (event: 'open', projectId: string): void;
   (event: 'open-public', publicationId: string): void;
+  (event: 'read-foundation', libraryBookId: string): void;
+  (event: 'adapt-foundation', libraryBookId: string): void;
   (event: 'delete', projectId: string): void;
   (event: 'use-example', exampleId: string): void;
 }>();
 
 const query = ref('');
 const publicQuery = ref('');
+const foundationQuery = ref('');
 const deleteTarget = ref<StoryProject | null>(null);
 const createOpen = ref(false);
 const form = reactive({
@@ -64,6 +72,13 @@ const filteredPublicBooks = computed(() => {
   const keyword = publicQuery.value.trim().toLocaleLowerCase();
   if (!keyword) return props.publicBooks;
   return props.publicBooks.filter((book) => [book.title, book.author, book.synopsis, ...book.tags]
+    .join(' ').toLocaleLowerCase().includes(keyword));
+});
+
+const filteredFoundations = computed(() => {
+  const keyword = foundationQuery.value.trim().toLocaleLowerCase();
+  if (!keyword) return props.foundations;
+  return props.foundations.filter((book) => [book.title, book.author, book.category, book.description]
     .join(' ').toLocaleLowerCase().includes(keyword));
 });
 
@@ -117,10 +132,9 @@ function updatedLabel(timestamp: number): string {
 <template>
   <main class="novel-library">
     <header class="novel-library-head">
-      <div>
-        <span class="novel-eyebrow">NOVEL STUDIO</span>
+      <div class="novel-library-title">
         <h1>小说工作室</h1>
-        <p>从故事设定到章节正文，作品、记忆和图书馆来源都留在同一个项目里。</p>
+        <p>作品、记忆与图书馆来源留在同一个项目里。</p>
       </div>
       <div class="novel-library-actions">
         <label class="novel-search">
@@ -147,11 +161,51 @@ function updatedLabel(timestamp: number): string {
 
     <div v-if="error" class="novel-inline-error" role="alert">{{ error }}</div>
 
+    <section class="novel-public" aria-labelledby="novel-foundation-title">
+      <div class="novel-section-heading">
+        <div>
+          <h2 id="novel-foundation-title">平台底本</h2>
+          <p>学习图书馆里的内置公版全文，可直接阅读，也可一句话起笔改成自己的故事。</p>
+        </div>
+        <label class="novel-search novel-public-search">
+          <Search :size="15" />
+          <input v-model="foundationQuery" type="search" placeholder="搜索书名、作者或题材">
+        </label>
+      </div>
+      <div v-if="loadingFoundation" class="novel-public-grid novel-loading" aria-busy="true">
+        <span v-for="index in 3" :key="index"></span>
+      </div>
+      <div v-else-if="filteredFoundations.length" class="novel-foundation-grid">
+        <article v-for="book in filteredFoundations" :key="book.libraryBookId" class="novel-foundation-card">
+          <span class="novel-public-icon"><BookOpen :size="18" /></span>
+          <div class="novel-foundation-copy">
+            <strong>{{ book.title }}</strong>
+            <small>{{ book.author }} · {{ book.edition }}<template v-if="book.chapterCount"> · {{ book.chapterCount }} 章</template></small>
+            <span>{{ book.description }}</span>
+          </div>
+          <div class="novel-foundation-actions">
+            <button type="button" class="novel-button" @click="emit('read-foundation', book.libraryBookId)">阅读</button>
+            <button
+              type="button"
+              class="novel-button novel-button-primary"
+              :disabled="!book.canAdapt"
+              @click="emit('adapt-foundation', book.libraryBookId)"
+            >改编</button>
+          </div>
+        </article>
+      </div>
+      <div v-else class="novel-public-empty">
+        <BookOpen :size="26" />
+        <strong>{{ foundationQuery ? '没有匹配的底本' : '底本目录暂时不可用' }}</strong>
+        <span>{{ foundationQuery ? '换个关键词试试。' : '学习图书馆的内置全文没有加载成功，重启后端后再试。' }}</span>
+      </div>
+    </section>
+
     <section class="novel-public" aria-labelledby="novel-public-title">
       <div class="novel-section-heading">
         <div>
-          <h2 id="novel-public-title">公共图书馆</h2>
-          <p>所有账号发布为公开的作品都在这里，可只读阅读。</p>
+          <h2 id="novel-public-title">作者作品</h2>
+          <p>其他作者发布为公开的作品，可只读阅读。</p>
         </div>
         <label class="novel-search novel-public-search">
           <Search :size="15" />
@@ -181,7 +235,7 @@ function updatedLabel(timestamp: number): string {
       </div>
       <div v-else class="novel-public-empty">
         <Globe2 :size="26" />
-        <strong>{{ publicQuery ? '没有匹配的公开作品' : '公共目录还是空的' }}</strong>
+        <strong>{{ publicQuery ? '没有匹配的公开作品' : '还没有作者公开作品' }}</strong>
         <span>{{ publicQuery ? '换个关键词试试。' : '作品发布为「公开」后，所有账号都能在这里读到。' }}</span>
       </div>
     </section>

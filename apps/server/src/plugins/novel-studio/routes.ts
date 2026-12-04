@@ -43,6 +43,11 @@ import {
   getStoryPipelineJob,
   startStoryPipelineJob,
 } from '../../services/story-pipeline-jobs.js';
+import {
+  createStoryProjectFromFoundation,
+  listStoryFoundationBooks,
+  readStoryFoundationBook,
+} from '../../services/story-store.js';
 
 function userIdOf(req: Request): string {
   return req.user?.userId || 'guest';
@@ -362,6 +367,36 @@ export function createNovelStudioRouter(): Router {
           expectedRevision,
         },
       ));
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.get('/foundations', (req, res) => {
+    return res.json({ books: listStoryFoundationBooks() });
+  });
+
+  router.get('/foundations/:libraryBookId', async (req, res) => {
+    try {
+      const { book, chapters } = await readStoryFoundationBook(req.params.libraryBookId);
+      return res.json({ book, chapters });
+    } catch (error) {
+      return sendStoreError(res, error);
+    }
+  });
+
+  router.post('/foundations/:libraryBookId/projects', async (req, res) => {
+    try {
+      const title = String(req.body?.title || '').trim();
+      if (!title) return res.status(400).json({ error: 'title 必填' });
+      const { chapters } = await readStoryFoundationBook(req.params.libraryBookId);
+      const project = await createStoryProjectFromFoundation(userIdOf(req), {
+        libraryBookId: req.params.libraryBookId,
+        title,
+        ...(req.body?.logline ? { logline: String(req.body.logline) } : {}),
+        ...(req.body?.genre ? { genre: String(req.body.genre) } : {}),
+      }, chapters);
+      return res.status(201).json({ project });
     } catch (error) {
       return sendStoreError(res, error);
     }

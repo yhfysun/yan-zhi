@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { X } from 'lucide-vue-next';
 import { STORY_EXAMPLE_DEFINITIONS } from '@yan-zhi/shared';
 import type {
   CreateStoryProjectFromLibraryInput,
@@ -8,6 +9,7 @@ import type {
   PublishStoryProjectInput,
   StoryChapter,
   StoryChapterVersion,
+  StoryFoundationBook,
   StoryLibraryBookSnapshot,
   StoryLibraryBookSummary,
   StoryProject,
@@ -17,6 +19,7 @@ import { api } from '../api/client';
 import LearningBookReader from '../components/learning/v2/LearningBookReader.vue';
 import '../components/learning/v2/learning-book-reader.css';
 import NovelConflictDialog from '../components/novel/NovelConflictDialog.vue';
+import NovelFoundationReader from '../components/novel/NovelFoundationReader.vue';
 import NovelLibraryView from '../components/novel/NovelLibraryView.vue';
 import NovelLibraryPicker from '../components/novel/NovelLibraryPicker.vue';
 import NovelProjectView from '../components/novel/NovelProjectView.vue';
@@ -35,6 +38,17 @@ import '../components/novel/novel.css';
 const projects = ref<StoryProject[]>([]);
 const publicBooks = ref<StoryLibraryBookSummary[]>([]);
 const loadingPublic = ref(true);
+const foundations = ref<StoryFoundationBook[]>([]);
+const loadingFoundation = ref(true);
+const foundationReader = ref<{
+  book: StoryFoundationBook;
+  chapters: Array<{ title: string; content: string }>;
+} | null>(null);
+const adaptTarget = ref<StoryFoundationBook | null>(null);
+const adaptTitle = ref('');
+const adaptLogline = ref('');
+const adapting = ref(false);
+const adaptError = ref('');
 const readerBook = ref<LearningV2ReaderBook | null>(null);
 const examples = STORY_EXAMPLE_DEFINITIONS;
 const activeProject = ref<StoryProject | null>(null);
@@ -82,7 +96,53 @@ async function loadPublicBooks(): Promise<void> {
   loadingPublic.value = false;
 }
 
-function openPublicBook(publicationId: string): void {
+async function loadFoundations(): Promise<void> {
+  loadingFoundation.value = true;
+  const result = await api.get<{ books: StoryFoundationBook[] }>('/plugin/novel-studio/foundations');
+  foundations.value = 'error' in result ? [] : result.data.books || [];
+  loadingFoundation.value = false;
+}
+
+async function readFoundation(libraryBookId: string): Promise<void> {
+  const result = await api.get<{ book: StoryFoundationBook; chapters: Array<{ title: string; content: string }> }>(
+    `/plugin/novel-studio/foundations/${encodeURIComponent(libraryBookId)}`,
+  );
+  if ('error' in result) {
+    error.value = result.error;
+    return;
+  }
+  foundationReader.value = result.data;
+}
+
+function adaptFoundation(libraryBookId: string): void {
+  const book = foundations.value.find((item) => item.libraryBookId === libraryBookId);
+  if (!book) return;
+  adaptTarget.value = book;
+  adaptTitle.value = `${book.title}·改编`;
+  adaptLogline.value = '';
+  adaptError.value = '';
+}
+
+async function confirmAdapt(): Promise<void> {
+  const book = adaptTarget.value;
+  if (!book || !adaptTitle.value.trim() || adapting.value) return;
+  adapting.value = true;
+  adaptError.value = '';
+  const result = await api.post<{ project: StoryProject }>(
+    `/plugin/novel-studio/foundations/${encodeURIComponent(book.libraryBookId)}/projects`,
+    { title: adaptTitle.value.trim(), logline: adaptLogline.value.trim() },
+  );
+  adapting.value = false;
+  if ('error' in result) {
+    adaptError.value = result.error;
+    return;
+  }
+  projects.value = [result.data.project, ...projects.value];
+  adaptTarget.value = null;
+  await openProject(result.data.project.id);
+}
+
+async function openPublicBookById(publicationId: string): Promise<void> {
   const book = publicBooks.value.find((item) => item.publicationId === publicationId);
   if (!book) return;
   readerBook.value = {
@@ -92,10 +152,9 @@ function openPublicBook(publicationId: string): void {
     language: 'zh-Hans',
     readingMode: 'publication',
     publicationId: book.publicationId,
-    sourceName: '公共图书馆',
-    license: '作者通过小说工作室发布；授权声明随发布修订保存',
-    annotations: [],
-    collectionLabels: ['公共目录', `第 ${book.revision} 版`],
+    sourceName: '作者作品',
+    license: '作者通过小说工作室发布；授权声明随发布修订保存',    annotations: [],
+    collectionLabels: ['作者作品', `第 ${book.revision} 版`],
   };
 }
 
@@ -544,7 +603,7 @@ watch(chapterTitle, () => scheduleSave());
 watch(chapterContent, () => scheduleSave());
 
 onMounted(() => {
-  void Promise.all([loadProjects(), loadPublicBooks()]);
+  void Promise.all([loadProjects(), loadPublicBooks(), loadFoundations()]);
   window.addEventListener('online', flushDrafts);
   window.addEventListener('offline', flushDrafts);
 });
@@ -566,10 +625,14 @@ onBeforeUnmount(() => {
       :error="error"
       :public-books="publicBooks"
       :loading-public="loadingPublic"
+      :foundations="foundations"
+      :loading-foundation="loadingFoundation"
       @create="createProject"
       @import="libraryPickerOpen = true; libraryImportError = ''"
       @open="openProject"
-      @open-public="openPublicBook"
+      @open-public="openPublicBookById"
+      @read-foundation="readFoundation"
+      @adapt-foundation="adaptFoundation"
       @delete="deleteProject"
       @use-example="createFromExample"
     />
@@ -604,8 +667,41 @@ onBeforeUnmount(() => {
       <p>正在载入章节…</p>
     </div>
 
-    <NovelConflictDialog
-      :open="!!conflictDraft"
+    <NovelFoundationReader
+      v-if="foundationReader"
+      :book="foundationReader.book"
+      :chapters="foundationReader.chapters"
+      @close="foundationReader = null"
+      @adapt="(id) => { foundationReader = null; adaptFoundation(id); }"
+    />
+    <Teleport to="body">
+      <div v-if="adaptTarget" class="novel-dialog-mask" @click.self="adaptTarget = null">
+        <section class="novel-dialog" role="dialog" aria-modal="true" aria-labelledby="novel-adapt-title">
+          <header class="novel-dialog-head">
+            <div>
+              <span class="novel-eyebrow">ADAPT</span>
+              <h2 id="novel-adapt-title">以《{{ adaptTarget.title }}》起笔</h2>
+            </div>
+            <button type="button" class="novel-icon-button" aria-label="关闭" @click="adaptTarget = null">
+              <X :size="16" />
+            </button>
+          </header>
+          <div class="novel-dialog-body">
+            <p class="novel-review-source">正文由服务端从内置公版全文复制，不需要本机再上传一遍。</p>
+            <label class="novel-field"><span>新作品名</span><input v-model="adaptTitle" maxlength="240"></label>
+            <label class="novel-field"><span>一句话故事</span><textarea v-model="adaptLogline" rows="3" placeholder="你想把这个底本改成什么"></textarea></label>
+            <div v-if="adaptError" class="novel-inline-error" role="alert">{{ adaptError }}</div>
+          </div>
+          <footer class="novel-dialog-foot">
+            <button type="button" class="novel-button" @click="adaptTarget = null">取消</button>
+            <button type="button" class="novel-button novel-button-primary" :disabled="!adaptTitle.trim() || adapting" @click="confirmAdapt">
+              {{ adapting ? '正在建立项目…' : '创建改编项目' }}
+            </button>
+          </footer>
+        </section>
+      </div>
+    </Teleport>
+    <NovelConflictDialog      :open="!!conflictDraft"
       :local-content="chapterContent"
       :base-content="conflictBaseContent"
       :server-state="conflictDraft?.conflict || null"

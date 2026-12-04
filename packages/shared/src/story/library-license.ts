@@ -63,6 +63,53 @@ export function resolveCatalogStoryLibraryCapability(libraryBookId: string): Sto
   };
 }
 
+export interface StoryFoundationBook {
+  libraryBookId: string;
+  assetKey: string;
+  title: string;
+  author: string;
+  category: string;
+  language: string;
+  edition: string;
+  license: string;
+  sourceName: string;
+  description: string;
+  chapterCount?: number;
+  canRead: boolean;
+  canAdapt: boolean;
+  reason?: string;
+}
+
+/**
+ * 平台底本 shelf：只收「内置全文 + 公版书源」的书目，与学习图书馆同一份目录数据。
+ * 只有这里列出的书，作者才能不看客户端上传的正文、直接凭内置全文建改编项目。
+ */
+export function listStoryFoundationBooks(): StoryFoundationBook[] {
+  return getLearningV2ReadingCatalog()
+    .flatMap((entry) => {
+      if (entry.category === 'comics') return [];
+      const capability = resolveCatalogStoryLibraryCapability(entry.id);
+      if (!capability.recognized || !entry.assetKey) return [];
+      return [{
+        libraryBookId: entry.id,
+        assetKey: entry.assetKey,
+        title: entry.title,
+        author: entry.author,
+        category: entry.category,
+        language: entry.language,
+        edition: entry.edition || '内置离线校读版',
+        license: entry.license,
+        sourceName: entry.sourceName,
+        description: entry.description,
+        ...(entry.chapterCount ? { chapterCount: entry.chapterCount } : {}),
+        canRead: true,
+        canAdapt: capability.canImport,
+        ...(capability.canImport ? {} : { reason: capability.reason || 'REFERENCE_ONLY_SOURCE' }),
+      } satisfies StoryFoundationBook];
+    })
+    .sort((left, right) => left.category.localeCompare(right.category) || left.title.localeCompare(right.title));
+}
+
 /** 本地导入书稿的 id 形状；目录内书目不能用这个入口伪装成自有书稿。 */
 export function isOwnedLocalLibraryBookId(libraryBookId: string): boolean {
   const id = String(libraryBookId || '').trim();

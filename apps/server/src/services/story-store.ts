@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import {
   countStoryTextLength,
   createBlankStoryProject,
@@ -23,6 +25,8 @@ import {
   type StoryProject,
   type StoryPublishedChapter,
   type StoryLibraryUsageMode,
+  type StoryFoundationBook,
+  listStoryFoundationBooks as listSharedStoryFoundationBooks,
 } from '@yan-zhi/shared';
 import { resolveArtifactDirFor } from '../host-bridge.js';
 
@@ -707,6 +711,155 @@ export function restoreStoryChapterVersion(
     title: snapshot.title,
     content: snapshot.content,
     expectedRevision,
+  });
+}
+
+export interface StoryFoundationChapter {
+  title: string;
+  content: string;
+}
+
+const foundationAssetCache = new Map<string, StoryFoundationChapter[] | null>();
+
+function resolveFoundationAssetDir(): string | null {
+  const candidates: string[] = [];
+  try {
+    candidates.push(path.resolve(process.cwd(), '..', '..', 'packages', 'ui', 'src', 'assets', 'learning-library'));
+  } catch {
+    // 打包后 cwd 可能是安装目录，继续看下面的候选。
+  }
+  try {
+    candidates.push(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../../../packages/ui/src/assets/learning-library'));
+  } catch {
+    // 单文件打包时 dirname 可能不可用。
+  }
+  return candidates.find((dir) => {
+    try {
+      return fs.statSync(dir).isDirectory();
+    } catch {
+      return false;
+    }
+  }) || null;
+}
+
+function foundationCacheFile(): string {
+  const base = String(process.env.DATA_DIR || process.env.APPDATA || os.tmpdir());
+  return path.join(base, 'story-foundation-cache-v1.json');
+}
+
+async function loadFoundationChapters(assetKey: string): Promise<StoryFoundationChapter[] | null> {
+  if (foundationAssetCache.has(assetKey)) return foundationAssetCache.get(assetKey) ?? null;
+  const cached = readFoundationCache(assetKey);
+  if (cached) {
+    foundationAssetCache.set(assetKey, cached);
+    return cached;
+  }
+  const dir = resolveFoundationAssetDir();
+  const file = dir ? path.join(dir, `${safeSegment(assetKey, 'assetKey')}.json`) : '';
+  if (!file || !fs.existsSync(file)) {
+    foundationAssetCache.set(assetKey, null);
+    return null;
+  }
+  try {
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+      chapters?: Array<{ title?: string; paragraphs?: string[] }>;
+    };
+    const chapters = (raw.chapters || []).map((chapter, index) => ({
+      title: String(chapter?.title || `第${index + 1}章`).trim().slice(0, 240),
+      content: (chapter?.paragraphs || [])
+        .map((paragraph) => String(paragraph || '').trim())
+        .filter(Boolean)
+        .join('\n\n'),
+    })).filter((chapter) => chapter.content);
+    const result = chapters.length ? chapters : null;
+    foundationAssetCache.set(assetKey, result);
+    writeFoundationCache(assetKey, result);
+    return result;
+  } catch {
+    foundationAssetCache.set(assetKey, null);
+    return null;
+  }
+}
+
+function readFoundationCache(assetKey: string): StoryFoundationChapter[] | null {
+  try {
+    const file = foundationCacheFile();
+    if (!fs.existsSync(file)) return null;
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, StoryFoundationChapter[]>;
+    return Array.isArray(raw[assetKey]) && raw[assetKey].length ? raw[assetKey] : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeFoundationCache(assetKey: string, chapters: StoryFoundationChapter[] | null): void {
+  if (!chapters) return;
+  try {
+    const file = foundationCacheFile();
+    const raw = fs.existsSync(file)
+      ? JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, StoryFoundationChapter[]>
+      : {};
+    raw[assetKey] = chapters;
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(raw), 'utf8');
+  } catch {
+    // 缓存写失败不影响本次请求，下次重新读磁盘。
+  }
+}
+
+/** 平台底本目录：与学习图书馆同一份书目，正文由服务端直接读内置全文。 */
+export function listStoryFoundationBooks(): StoryFoundationBook[] {
+  return listSharedStoryFoundationBooks();
+}
+
+/** 底本阅读器用：返回服务端核验过的正文，不依赖客户端上传。 */
+export async function readStoryFoundationBook(
+  libraryBookId: string,
+): Promise<{ book: StoryFoundationBook; chapters: StoryFoundationChapter[] }> {
+  const book = listStoryFoundationBooks().find((item) => item.libraryBookId === libraryBookId);
+  if (!book) throw new StoryProjectNotFoundError(`底本不存在: ${libraryBookId}`);
+  const chapters = await loadFoundationChapters(book.assetKey);
+  if (!chapters) throw new Error('这本书还没有可读取的内置全文');
+  return { book, chapters };
+}
+
+/**
+ * 用平台底本建改编项目：正文完全由服务端从内置全文读取。
+ *
+ * ★ 为什么不复用 from-library：那条入口的正文来自客户端，只适合用户自有书稿。
+ *   底本正文在服务端，让客户端上传等于把公版书交给客户端拼装，既多传一遍 4MB 正文，
+ *   又给伪造入口留口子。
+ */
+export async function createStoryProjectFromFoundation(
+  userId: string | null | undefined,
+  input: { libraryBookId: string; title: string; logline?: string; genre?: string },
+  chapters: StoryFoundationChapter[],
+): Promise<StoryProject> {
+  const book = listStoryFoundationBooks().find((item) => item.libraryBookId === input.libraryBookId);
+  if (!book) throw new StoryProjectNotFoundError(`底本不存在: ${input.libraryBookId}`);
+  if (!book.canAdapt) {
+    throw new StoryLibraryImportNotAllowedError(`这本书只允许引用，不允许复制正文`);
+  }
+  return createStoryProjectFromLibrary(userId, {
+    title: String(input.title || '').trim(),
+    genre: input.genre || '改编',
+    logline: input.logline || '',
+    source: {
+      libraryBookId: book.libraryBookId,
+      title: book.title,
+      author: book.author,
+      sourceId: book.libraryBookId,
+      sourceName: book.sourceName,
+      license: book.license,
+      access: 'public-domain',
+      usageMode: 'fulltext-import',
+      ...(book.edition ? { contentVersion: book.edition } : {}),
+    },
+    chapters: chapters.map((chapter, index) => ({
+      libraryChapterId: `${book.assetKey}:${index + 1}`,
+      title: chapter.title,
+      content: chapter.content,
+    })),
   });
 }
 
