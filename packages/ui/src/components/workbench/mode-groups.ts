@@ -39,8 +39,18 @@ export function groupModeDefs(defs: readonly ModeDef[], currentKey: string): Mod
   const rest = defs.filter((def) => !placed.has(def.key));
   if (rest.length) groups.push({ key: 'more', label: '其他', modes: rest });
 
-  // 当前模式所在组排最前：用户切模式时最常点的是「同类的其他模式」。
+  // 排序：单模式组（摊平成一行的）排最前 → 当前模式所在组 → 其余分组。
+  // ★ 之前把单模式组混在分组中间，一级菜单里「办公 / 店铺运营」和「研发 ›」交替出现，
+  //   看不出哪些能展开（实测截图里两块单项像被随手插进去的）。
+  const isSingle = (group: ModeGroup) => group.modes.length === 1;
   const currentIndex = groups.findIndex((group) => group.modes.some((mode) => mode.key === currentKey));
-  if (currentIndex > 0) groups.unshift(...groups.splice(currentIndex, 1));
-  return groups;
+  const currentGroup = currentIndex >= 0 && !isSingle(groups[currentIndex])
+    ? groups[currentIndex]
+    : null;
+
+  return [
+    ...groups.filter(isSingle),
+    ...(currentGroup ? [currentGroup] : []),
+    ...groups.filter((group) => !isSingle(group) && group !== currentGroup),
+  ];
 }

@@ -30,9 +30,19 @@ describe('mode menu grouping', () => {
     expect(keys.sort()).toEqual(defs.map((def) => def.key).sort());
   });
 
-  it('puts the current mode group first', () => {
+  it('puts single-mode groups first so flat rows never sit between submenus', () => {
     const groups = groupModeDefs(defs as never, 'novel');
-    expect(groups[0].modes.some((mode) => mode.key === 'novel')).toBe(true);
+    const single = groups.filter((group) => group.modes.length === 1);
+    const lead = groups.slice(0, single.length);
+    // 前 N 项必须全是单模式组：一级菜单里「办公 / 店铺运营」不会夹在「研发 ›」中间。
+    expect(lead.every((group) => group.modes.length === 1)).toBe(true);
+    expect(single.length).toBeGreaterThan(0);
+  });
+
+  it('puts the current mode group right after the single ones', () => {
+    const groups = groupModeDefs(defs as never, 'dev');
+    const singleCount = groups.filter((group) => group.modes.length === 1).length;
+    expect(groups[singleCount].modes.some((mode) => mode.key === 'dev')).toBe(true);
   });
 
   it('drops empty groups', () => {
