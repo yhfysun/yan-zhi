@@ -63,8 +63,23 @@ describe('NovelWorkbench', () => {
     expect(CSS).toContain('body.novel-writing-active .platform-mobile .main-content');
   });
 
-  it('is included in the mobile mode and plugin catalogs', () => {
-    expect(MOBILE).toContain('"novel"');
+  it('links the learning library foundations into the studio', () => {
+    expect(WORKBENCH).toContain("'/plugin/novel-studio/foundations'");
+    expect(WORKBENCH).toContain('/foundations/${encodeURIComponent(book.libraryBookId)}/projects');
+    expect(WORKBENCH).toContain('NovelFoundationReader');
+    expect(LIBRARY).toContain("emit('read-foundation'");
+    expect(LIBRARY).toContain("emit('adapt-foundation'");
+    expect(LIBRARY).toContain('平台底本');
+    expect(CSS).toContain('novel-foundation-card');
+  });
+
+  it('loads the foundation shelf through the real server route', () => {
+    expect(WORKBENCH).toContain("'/plugin/novel-studio/foundations'");
+    expect(WORKBENCH).toContain('loadFoundations()');
+    expect(WORKBENCH).toContain(':foundations="foundations"');
+  });
+
+  it('is included in the mobile mode and plugin catalogs', () => {    expect(MOBILE).toContain('"novel"');
     expect(MOBILE).toContain('"novel-studio"');
   });
 });
