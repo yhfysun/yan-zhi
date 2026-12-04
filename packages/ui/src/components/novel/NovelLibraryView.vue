@@ -6,6 +6,7 @@ import {
   FilePlus2,
   Globe2,
   Library,
+  PenLine,
   Plus,
   Search,
   X,
@@ -158,6 +159,13 @@ function updatedLabel(timestamp: number): string {
   if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
   return `${Math.floor(diff / 86_400_000)} 天前`;
 }
+function onFoundationWheel(event: WheelEvent): void {
+  const element = event.currentTarget as HTMLElement | null;
+  if (!element || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+  if (element.scrollWidth <= element.clientWidth) return;
+  event.preventDefault();
+  element.scrollLeft += event.deltaY;
+}
 </script>
 
 <template>
@@ -212,35 +220,33 @@ function updatedLabel(timestamp: number): string {
       <div v-if="loadingFoundation" class="novel-public-grid novel-loading" aria-busy="true">
         <span v-for="index in 3" :key="index"></span>
       </div>
-      <div v-else-if="filteredFoundations.length" class="novel-foundation-grid">
+      <div v-else-if="filteredFoundations.length" class="novel-foundation-grid" @wheel="onFoundationWheel">
         <article
           v-for="book in filteredFoundations"
           :key="book.libraryBookId"
           class="novel-foundation-card"
           :class="`is-cat-${book.category}`"
         >
-          <button type="button" class="novel-foundation-spine" :aria-label="`阅读 ${book.title}`" @click="emit('read-foundation', book.libraryBookId)">
-            <span class="novel-foundation-mark">{{ book.title.slice(0, 1) }}</span>
-            <span class="novel-foundation-cat">{{ categoryLabel(book.category) }}</span>
-          </button>
+          <span class="novel-foundation-mark" aria-hidden="true">{{ book.title.slice(0, 1) }}</span>
           <div class="novel-foundation-copy">
-            <strong>{{ book.title }}</strong>
+            <strong>
+              {{ book.title }}
+              <em v-if="book.fetchable" class="novel-foundation-badge">在线</em>
+            </strong>
             <small>{{ book.author }}</small>
-            <span>{{ book.description }}</span>
-            <em>
-              <span v-if="book.fetchable" class="novel-foundation-badge">在线</span>
-              {{ book.chapterCount ? `${book.chapterCount} 章 · ` : '' }}{{ book.edition }}
-            </em>
           </div>
-          <div class="novel-foundation-actions">
-            <button type="button" class="novel-button" @click="emit('read-foundation', book.libraryBookId)">阅读</button>
-            <button
-              type="button"
-              class="novel-button novel-button-primary"
-              :disabled="!book.canAdapt"
-              @click="emit('adapt-foundation', book.libraryBookId)"
-            >改编</button>
-          </div>
+          <button type="button" class="novel-mini-button" :aria-label="`阅读 ${book.title}`" @click="emit('read-foundation', book.libraryBookId)">
+            <BookOpen :size="14" />
+          </button>
+          <button
+            type="button"
+            class="novel-mini-button is-primary"
+            :aria-label="`改编 ${book.title}`"
+            :disabled="!book.canAdapt"
+            @click="emit('adapt-foundation', book.libraryBookId)"
+          >
+            <PenLine :size="14" />
+          </button>
         </article>
       </div>
       <div v-else class="novel-public-empty">

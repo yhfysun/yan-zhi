@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
 import { leadOf, setLead } from '../stores/mode';
+import NovelAdaptDialog from '../components/novel/NovelAdaptDialog.vue';
 import NovelAssistantPanel from '../components/novel/NovelAssistantPanel.vue';
 import { STORY_EXAMPLE_DEFINITIONS } from '@yan-zhi/shared';
 import type {
@@ -47,8 +48,6 @@ const foundationReader = ref<{
   chapters: Array<{ title: string; content: string }>;
 } | null>(null);
 const adaptTarget = ref<StoryFoundationBook | null>(null);
-const adaptTitle = ref('');
-const adaptLogline = ref('');
 const adapting = ref(false);
 const adaptError = ref('');
 const readerBook = ref<LearningV2ReaderBook | null>(null);
@@ -130,19 +129,17 @@ function adaptFoundation(libraryBookId: string): void {
   const book = foundations.value.find((item) => item.libraryBookId === libraryBookId);
   if (!book) return;
   adaptTarget.value = book;
-  adaptTitle.value = `${book.title}·改编`;
-  adaptLogline.value = '';
   adaptError.value = '';
 }
 
-async function confirmAdapt(): Promise<void> {
+async function confirmAdapt(input: { title: string; logline: string }): Promise<void> {
   const book = adaptTarget.value;
-  if (!book || !adaptTitle.value.trim() || adapting.value) return;
+  if (!book || !input.title.trim() || adapting.value) return;
   adapting.value = true;
   adaptError.value = '';
   const result = await api.post<{ project: StoryProject }>(
     `/plugin/novel-studio/foundations/${encodeURIComponent(book.libraryBookId)}/projects`,
-    { title: adaptTitle.value.trim(), logline: adaptLogline.value.trim() },
+    { title: input.title.trim(), logline: input.logline.trim() },
   );
   adapting.value = false;
   if ('error' in result) {
@@ -702,33 +699,14 @@ onBeforeUnmount(() => {
     />
 
     <template v-if="!foundationReader">
-    <Teleport to="body">
-      <div v-if="adaptTarget" class="novel-dialog-mask" @click.self="adaptTarget = null">
-        <section class="novel-dialog" role="dialog" aria-modal="true" aria-labelledby="novel-adapt-title">
-          <header class="novel-dialog-head">
-            <div>
-              <span class="novel-eyebrow">ADAPT</span>
-              <h2 id="novel-adapt-title">以《{{ adaptTarget.title }}》起笔</h2>
-            </div>
-            <button type="button" class="novel-icon-button" aria-label="关闭" @click="adaptTarget = null">
-              <X :size="16" />
-            </button>
-          </header>
-          <div class="novel-dialog-body">
-            <p class="novel-review-source">正文由服务端从内置公版全文复制，不需要本机再上传一遍。</p>
-            <label class="novel-field"><span>新作品名</span><input v-model="adaptTitle" maxlength="240"></label>
-            <label class="novel-field"><span>一句话故事</span><textarea v-model="adaptLogline" rows="3" placeholder="你想把这个底本改成什么"></textarea></label>
-            <div v-if="adaptError" class="novel-inline-error" role="alert">{{ adaptError }}</div>
-          </div>
-          <footer class="novel-dialog-foot">
-            <button type="button" class="novel-button" @click="adaptTarget = null">取消</button>
-            <button type="button" class="novel-button novel-button-primary" :disabled="!adaptTitle.trim() || adapting" @click="confirmAdapt">
-              {{ adapting ? '正在建立项目…' : '创建改编项目' }}
-            </button>
-          </footer>
-        </section>
-      </div>
-    </Teleport>
+    <NovelAdaptDialog
+      :open="!!adaptTarget"
+      :book="adaptTarget"
+      :saving="adapting"
+      :error="adaptError"
+      @close="adaptTarget = null"
+      @create="confirmAdapt"
+    />
     <NovelConflictDialog
       :open="!!conflictDraft"
       :local-content="chapterContent"

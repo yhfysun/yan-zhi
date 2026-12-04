@@ -2572,90 +2572,6 @@ body.novel-writing-active .platform-mobile .novel-root {
   color: var(--color-primary);
 }
 
-.novel-foundation-card {
-  grid-template-columns: 52px minmax(0, 1fr) auto;
-  grid-template-rows: auto;
-  align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-}
-
-.novel-foundation-spine {
-  display: grid;
-  min-height: 76px;
-  align-content: space-between;
-  justify-items: center;
-  padding: 6px 4px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-}
-
-.novel-foundation-mark {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-family: var(--font-display);
-  font-size: 17px;
-  font-weight: 600;
-}
-
-.novel-foundation-cat {
-  font-size: 10px;
-  letter-spacing: 0.08em;
-  line-height: 1.3;
-  text-align: center;
-  writing-mode: vertical-rl;
-}
-
-.novel-foundation-badge {
-  display: inline-block;
-  margin-right: 4px;
-  padding: 0 5px;
-  border-radius: var(--radius-sm);
-  background: var(--color-primary-soft);
-  color: var(--color-primary);
-  font-size: 10px;
-  line-height: 16px;
-}
-
-.novel-foundation-copy em {
-  color: var(--color-text-tertiary);
-  font-size: var(--font-size-xs);
-  font-style: normal;
-}
-
-.novel-foundation-card.is-cat-classics .novel-foundation-spine,
-.novel-foundation-card.is-cat-zhiguai .novel-foundation-spine {
-  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-bg));
-}
-
-.novel-foundation-card.is-cat-science .novel-foundation-spine,
-.novel-foundation-card.is-cat-course .novel-foundation-spine {
-  background: color-mix(in srgb, var(--color-primary) 6%, var(--color-bg));
-}
-
-.novel-foundation-card.is-cat-trivia .novel-foundation-spine,
-.novel-foundation-card.is-cat-common-sense .novel-foundation-spine {
-  background: color-mix(in srgb, var(--color-success) 12%, var(--color-bg));
-}
-
-.novel-foundation-card.is-cat-web-novel .novel-foundation-spine {
-  background: color-mix(in srgb, var(--color-warning) 14%, var(--color-bg));
-}
-
-.novel-foundation-actions {
-  justify-content: flex-end;
-  align-items: center;
-  flex-wrap: nowrap;
-}
-
 /* 双主导：人工 = 书稿占主区 + 助手右栏；AI = 会占据主区 + 书稿缩成手稿栏。
    ★ 用 grid 定死行列，不用 flex 高度链：flex-basis 占横轴时纵轴会塌成同一数值（实测 320px）。 */
 .novel-root.is-lead-human,
@@ -2810,55 +2726,132 @@ body.novel-writing-active .platform-mobile .novel-root {
 }
 
 .novel-foundation-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-3);
-  overflow: auto;
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  overflow-y: hidden;
   margin-top: var(--space-3);
-  padding-right: 2px;
+  padding: 2px 2px 6px;
+  scrollbar-width: none;
+  scroll-snap-type: x proximity;
+}
+
+.novel-foundation-grid::-webkit-scrollbar {
+  display: none;
 }
 
 .novel-foundation-card {
-  display: grid;
-  min-height: 96px;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
+  display: flex;
+  min-width: 208px;
+  max-width: 208px;
+  min-height: 48px;
+  flex: 0 0 auto;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3);
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
+  border-radius: var(--radius-sm);
   background: var(--color-surface);
+  scroll-snap-align: start;
+}
+
+.novel-foundation-mark {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.novel-foundation-card.is-cat-zhiguai .novel-foundation-mark,
+.novel-foundation-card.is-cat-science .novel-foundation-mark {
+  background: color-mix(in srgb, var(--color-success) 14%, var(--color-surface));
+  color: var(--color-success);
+}
+
+.novel-foundation-card.is-cat-web-novel .novel-foundation-mark,
+.novel-foundation-card.is-cat-trivia .novel-foundation-mark {
+  background: color-mix(in srgb, var(--color-warning) 14%, var(--color-surface));
+  color: var(--color-warning);
 }
 
 .novel-foundation-copy {
   display: grid;
   min-width: 0;
-  gap: 2px;
+  flex: 1 1 auto;
+  gap: 1px;
 }
 
 .novel-foundation-copy strong {
   overflow: hidden;
-  font-size: var(--font-size-md);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-sm);
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.novel-foundation-copy small,
-.novel-foundation-copy span {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
-}
-
-.novel-foundation-copy span {
-  display: -webkit-box;
+.novel-foundation-copy strong > em {
+  min-width: 0;
   overflow: hidden;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.novel-foundation-actions {
-  display: inline-flex;
-  gap: var(--space-1);
+.novel-foundation-copy small {
+  overflow: hidden;
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.novel-foundation-badge {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 10px;
+  font-style: normal;
+  line-height: 15px;
+}
+
+.novel-mini-button {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.novel-mini-button:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.novel-mini-button.is-primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--viz-on-solid);
+}
+
+.novel-mini-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .novel-foundation-reader {
@@ -2922,20 +2915,6 @@ body.novel-writing-active .platform-mobile .novel-root {
   .novel-library-head {
     align-items: stretch;
     flex-direction: column;
-  }
-
-  .novel-foundation-grid {
-    grid-template-columns: 1fr;
-    max-height: none;
-  }
-
-  .novel-foundation-card {
-    grid-template-columns: 36px minmax(0, 1fr);
-  }
-
-  .novel-foundation-actions {
-    grid-column: 1 / -1;
-    justify-content: flex-end;
   }
 
   .novel-foundation-reader-body {

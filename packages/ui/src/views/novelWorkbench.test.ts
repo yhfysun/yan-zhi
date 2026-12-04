@@ -9,6 +9,7 @@ const PUBLISH = readFileSync(resolve(__dirname, '../components/novel/NovelPublis
 const PROJECT = readFileSync(resolve(__dirname, '../components/novel/NovelProjectView.vue'), 'utf8');
 const READER = readFileSync(resolve(__dirname, '../components/novel/NovelFoundationReader.vue'), 'utf8');
 const ASSISTANT = readFileSync(resolve(__dirname, '../components/novel/NovelAssistantPanel.vue'), 'utf8');
+const ADAPT = readFileSync(resolve(__dirname, '../components/novel/NovelAdaptDialog.vue'), 'utf8');
 const CSS = readFileSync(resolve(__dirname, '../components/novel/novel.css'), 'utf8');
 const MOBILE = readFileSync(resolve(__dirname, '../../../../build/mobile.catalog.json'), 'utf8');
 
@@ -109,6 +110,17 @@ describe('NovelWorkbench', () => {
     expect(CSS).toContain('grid-column: 1 / -1');
     const gridRule = CSS.slice(CSS.indexOf('.novel-foundation-grid {'));
     expect(gridRule.slice(0, gridRule.indexOf('}'))).not.toContain('max-height');
+  });
+
+  it('uses a compact horizontally scrollable foundation shelf and an opaque adapt dialog', () => {
+    // ★ 实测回归：宽高卡片 + 半透明弹窗导致文字重叠，桌面截图里完全不可用。
+    expect(CSS).toContain('.novel-foundation-grid');
+    expect(CSS).toContain('overflow-x: auto');
+    expect(CSS).toContain('scrollbar-width: none');
+    expect(LIBRARY).toContain('onFoundationWheel');
+    expect(LIBRARY).toContain('novel-mini-button');
+    expect(ADAPT).toContain('.nad-dialog');
+    expect(ADAPT).toContain('background: #ffffff');
   });
 
   it('is included in the mobile mode and plugin catalogs', () => {    expect(MOBILE).toContain('"novel"');
