@@ -114,6 +114,8 @@ const filteredFoundations = computed(() => {
   });
 });
 
+defineExpose({ openCreate });
+
 function openCreate(): void {
   form.title = '';
   form.kind = 'long-novel';

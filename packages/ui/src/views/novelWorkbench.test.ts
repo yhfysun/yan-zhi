@@ -10,6 +10,7 @@ const PROJECT = readFileSync(resolve(__dirname, '../components/novel/NovelProjec
 const READER = readFileSync(resolve(__dirname, '../components/novel/NovelFoundationReader.vue'), 'utf8');
 const ASSISTANT = readFileSync(resolve(__dirname, '../components/novel/NovelAssistantPanel.vue'), 'utf8');
 const ADAPT = readFileSync(resolve(__dirname, '../components/novel/NovelAdaptDialog.vue'), 'utf8');
+const AI_ENTRY = readFileSync(resolve(__dirname, '../components/novel/NovelAiEntry.vue'), 'utf8');
 const CSS = readFileSync(resolve(__dirname, '../components/novel/novel.css'), 'utf8');
 const MOBILE = readFileSync(resolve(__dirname, '../../../../build/mobile.catalog.json'), 'utf8');
 
@@ -121,6 +122,15 @@ describe('NovelWorkbench', () => {
     expect(LIBRARY).toContain('novel-mini-button');
     expect(ADAPT).toContain('.nad-dialog');
     expect(ADAPT).toContain('background: #ffffff');
+  });
+
+  it('gives the AI lead a distinct entry screen instead of the human library', () => {
+    // ★ 实测回归：AI/人工入口曾完全一样，都是作品库网格。
+    expect(WORKBENCH).toContain('NovelAiEntry');
+    expect(WORKBENCH).toContain("!activeProject && lead === 'ai'");
+    expect(AI_ENTRY).toContain('ChatMessageList');
+    expect(AI_ENTRY).toContain('ChatInputArea');
+    expect(AI_ENTRY).toContain('nai-side');
   });
 
   it('is included in the mobile mode and plugin catalogs', () => {    expect(MOBILE).toContain('"novel"');

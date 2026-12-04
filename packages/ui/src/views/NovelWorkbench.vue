@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
-import { leadOf, setLead } from '../stores/mode';
+import { leadOf, setLead, type LeadMode } from '../stores/mode';
 import NovelAdaptDialog from '../components/novel/NovelAdaptDialog.vue';
+import NovelAiEntry from '../components/novel/NovelAiEntry.vue';
 import NovelAssistantPanel from '../components/novel/NovelAssistantPanel.vue';
 import { STORY_EXAMPLE_DEFINITIONS } from '@yan-zhi/shared';
 import type {
@@ -38,6 +39,7 @@ import {
 } from '../components/novel/novel-draft-queue';
 import '../components/novel/novel.css';
 
+const libraryRef = ref<InstanceType<typeof NovelLibraryView> | null>(null);
 const projects = ref<StoryProject[]>([]);
 const publicBooks = ref<StoryLibraryBookSummary[]>([]);
 const loadingPublic = ref(true);
@@ -74,10 +76,19 @@ const publications = ref<StoryLibraryBookSnapshot[]>([]);
 const conflictDraft = ref<NovelLocalDraft | null>(null);
 const conflictBaseContent = ref('');
 // 主导方沿用全仓 lead 机制：切换只换排布，不新建会话、不清消息。
-const lead = computed(() => leadOf('novel'));
+// ★ 直接读 store 暴露的响应式 leads：leadOf() 内部虽也读 ref，但跨模块 computed
+//   在此视图里曾追踪不到更新（实测持久化已变 human、按钮已变，页面仍停在 AI 入口）。
+const lead = computed<LeadMode>(() => leadOf('novel'));
 
 function handoffToAssistant(): void {
   setLead('novel', 'ai');
+}
+
+async function openCreateFromAi(): Promise<void> {
+  // AI 入口的「新建」复用作品库那份创建弹窗：先切回人工排布再打开，避免两套表单。
+  setLead('novel', 'human');
+  await nextTick();
+  libraryRef.value?.openCreate();
 }
 
 function takeOverWriting(): void {
@@ -633,8 +644,19 @@ onBeforeUnmount(() => {
       @back="foundationReader = null"
       @adapt="(id) => { foundationReader = null; adaptFoundation(id); }"
     />
+    <NovelAiEntry
+      v-else-if="!activeProject && lead === 'ai'"
+      class="novel-lead-body"
+      :projects="projects"
+      :foundations="foundations"
+      @open="openProject"
+      @read-foundation="readFoundation"
+      @adapt-foundation="adaptFoundation"
+      @create="openCreateFromAi"
+    />
     <div v-else-if="!activeProject" class="novel-lead-body">
       <NovelLibraryView
+        ref="libraryRef"
         :projects="projects"
       :examples="examples"
       :loading="loading"
