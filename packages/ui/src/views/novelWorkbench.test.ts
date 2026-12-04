@@ -7,6 +7,8 @@ const LIBRARY = readFileSync(resolve(__dirname, '../components/novel/NovelLibrar
 const PICKER = readFileSync(resolve(__dirname, '../components/novel/NovelLibraryPicker.vue'), 'utf8');
 const PUBLISH = readFileSync(resolve(__dirname, '../components/novel/NovelPublishDialog.vue'), 'utf8');
 const PROJECT = readFileSync(resolve(__dirname, '../components/novel/NovelProjectView.vue'), 'utf8');
+const READER = readFileSync(resolve(__dirname, '../components/novel/NovelFoundationReader.vue'), 'utf8');
+const ASSISTANT = readFileSync(resolve(__dirname, '../components/novel/NovelAssistantPanel.vue'), 'utf8');
 const CSS = readFileSync(resolve(__dirname, '../components/novel/novel.css'), 'utf8');
 const MOBILE = readFileSync(resolve(__dirname, '../../../../build/mobile.catalog.json'), 'utf8');
 
@@ -77,6 +79,36 @@ describe('NovelWorkbench', () => {
     expect(WORKBENCH).toContain("'/plugin/novel-studio/foundations'");
     expect(WORKBENCH).toContain('loadFoundations()');
     expect(WORKBENCH).toContain(':foundations="foundations"');
+  });
+
+  it('renders the foundation reader inline instead of a modal', () => {
+    expect(READER).not.toContain('novel-sheet-mask');
+    expect(READER).toContain('novel-reader-toc');
+    expect(READER).toContain('novel-reader-page');
+    expect(READER).toContain('novel-reader-side');
+    expect(READER).toContain("emit('back'");
+    expect(CSS).toContain('.novel-reader-body');
+    expect(CSS).toContain('.novel-foundation-filters');
+  });
+
+  it('gives the AI lead its own layout instead of reusing the human one', () => {
+    expect(WORKBENCH).toContain('is-lead-');
+    expect(WORKBENCH).toContain('NovelAssistantPanel');
+    expect(WORKBENCH).toContain('leadOf(\'novel\')');
+    expect(WORKBENCH).toContain('setLead(\'novel\'');
+    expect(CSS).toContain('.novel-root.is-lead-ai');
+    expect(CSS).toContain('grid-template-columns: 320px minmax(0, 1fr)');
+    expect(CSS).toContain('.novel-lead-doc.is-behind-assistant');
+    expect(ASSISTANT).toContain('ChatInputArea');
+    expect(ASSISTANT).toContain("emit('takeover')");
+  });
+
+  it('keeps the shelf full width in both leads and never clips the foundation grid', () => {
+    // ★ 实测回归：AI 主导曾把作品库压成 320px 窄缝、底本卡片竖排挤成一条。
+    expect(CSS).toContain('.novel-lead-body');
+    expect(CSS).toContain('grid-column: 1 / -1');
+    const gridRule = CSS.slice(CSS.indexOf('.novel-foundation-grid {'));
+    expect(gridRule.slice(0, gridRule.indexOf('}'))).not.toContain('max-height');
   });
 
   it('is included in the mobile mode and plugin catalogs', () => {    expect(MOBILE).toContain('"novel"');

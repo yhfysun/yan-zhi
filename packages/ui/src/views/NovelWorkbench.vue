@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { X } from 'lucide-vue-next';
+import { leadOf, setLead } from '../stores/mode';
+import NovelAssistantPanel from '../components/novel/NovelAssistantPanel.vue';
 import { STORY_EXAMPLE_DEFINITIONS } from '@yan-zhi/shared';
 import type {
   CreateStoryProjectFromLibraryInput,
@@ -72,6 +74,16 @@ const chapterReview = ref<StoryReview | null>(null);
 const publications = ref<StoryLibraryBookSnapshot[]>([]);
 const conflictDraft = ref<NovelLocalDraft | null>(null);
 const conflictBaseContent = ref('');
+// 主导方沿用全仓 lead 机制：切换只换排布，不新建会话、不清消息。
+const lead = computed(() => leadOf('novel'));
+
+function handoffToAssistant(): void {
+  setLead('novel', 'ai');
+}
+
+function takeOverWriting(): void {
+  setLead('novel', 'human');
+}
 const online = ref(typeof navigator === 'undefined' ? true : navigator.onLine);
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -616,10 +628,17 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="novel-root">
-    <NovelLibraryView
-      v-if="!activeProject"
-      :projects="projects"
+  <div class="novel-root" :class="`is-lead-${lead}`">
+    <NovelFoundationReader
+      v-if="foundationReader"
+      :book="foundationReader.book"
+      :chapters="foundationReader.chapters"
+      @back="foundationReader = null"
+      @adapt="(id) => { foundationReader = null; adaptFoundation(id); }"
+    />
+    <div v-else-if="!activeProject" class="novel-lead-body">
+      <NovelLibraryView
+        :projects="projects"
       :examples="examples"
       :loading="loading"
       :error="error"
@@ -635,11 +654,14 @@ onBeforeUnmount(() => {
       @adapt-foundation="adaptFoundation"
       @delete="deleteProject"
       @use-example="createFromExample"
-    />
+      />
+    </div>
     <NovelProjectView
       v-else-if="activeChapter"
       v-model:title="chapterTitle"
       v-model:content="chapterContent"
+      class="novel-lead-doc"
+      :class="{ 'is-behind-assistant': lead === 'ai' }"
       :project="activeProject"
       :chapter="activeChapter"
       :saving="saving"
@@ -667,13 +689,19 @@ onBeforeUnmount(() => {
       <p>正在载入章节…</p>
     </div>
 
-    <NovelFoundationReader
-      v-if="foundationReader"
-      :book="foundationReader.book"
-      :chapters="foundationReader.chapters"
-      @close="foundationReader = null"
-      @adapt="(id) => { foundationReader = null; adaptFoundation(id); }"
+    <!-- AI 主导：会话占主区，书稿缩成左侧手稿栏；人工主导：会话回到右栏窄条。 -->
+    <NovelAssistantPanel
+      v-if="!foundationReader && activeProject"
+      :project="activeProject"
+      :chapter="activeChapter"
+      :book="null"
+      :lead="lead"
+      class="novel-lead-aside"
+      @handoff="handoffToAssistant"
+      @takeover="takeOverWriting"
     />
+
+    <template v-if="!foundationReader">
     <Teleport to="body">
       <div v-if="adaptTarget" class="novel-dialog-mask" @click.self="adaptTarget = null">
         <section class="novel-dialog" role="dialog" aria-modal="true" aria-labelledby="novel-adapt-title">
@@ -701,7 +729,8 @@ onBeforeUnmount(() => {
         </section>
       </div>
     </Teleport>
-    <NovelConflictDialog      :open="!!conflictDraft"
+    <NovelConflictDialog
+      :open="!!conflictDraft"
       :local-content="chapterContent"
       :base-content="conflictBaseContent"
       :server-state="conflictDraft?.conflict || null"
@@ -729,5 +758,6 @@ onBeforeUnmount(() => {
       @close="publishOpen = false"
       @publish="publishProject"
     />
+    </template>
   </div>
 </template>

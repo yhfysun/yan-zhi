@@ -151,7 +151,6 @@ onBeforeUnmount(() => {
       <aside class="novel-directory" :class="{ 'is-mobile-open': directoryOpen }">
         <header class="novel-pane-head">
           <div>
-            <span class="novel-eyebrow">CHAPTERS</span>
             <h2>目录</h2>
           </div>
           <div class="novel-pane-actions">
@@ -213,7 +212,6 @@ onBeforeUnmount(() => {
         </div>
         <div class="novel-editor-meta">
           <span>本章 {{ wordCount.toLocaleString() }} 字</span>
-          <span>{{ saving ? '正在自动保存…' : '修改后自动保存' }}</span>
         </div>
         <textarea
           class="novel-prose-input"
@@ -228,7 +226,6 @@ onBeforeUnmount(() => {
       <aside class="novel-assistant" :class="{ 'is-mobile-open': assistantOpen }">
         <header class="novel-pane-head">
           <div>
-            <span class="novel-eyebrow">AUTHOR DESK</span>
             <h2>创作助手</h2>
           </div>
           <button type="button" class="novel-icon-button novel-mobile-close" aria-label="关闭创作助手" @click="assistantOpen = false">
@@ -238,7 +235,6 @@ onBeforeUnmount(() => {
 
         <section class="novel-assistant-card">
           <h3>故事方向</h3>
-          <p>{{ project.brief.logline || '尚未填写故事简介。可以稍后在故事圣经中补全。' }}</p>
           <dl>
             <div><dt>类型</dt><dd>{{ project.brief.genre }}</dd></div>
             <div><dt>目标</dt><dd>{{ project.brief.targetChapters }} 章</dd></div>
@@ -265,7 +261,6 @@ onBeforeUnmount(() => {
             <div><dt>本章字数</dt><dd>{{ wordCount.toLocaleString() }} 字</dd></div>
             <div><dt>来源引用</dt><dd>{{ selectedChapter.libraryChapterRef ? '已保留' : '无' }}</dd></div>
           </dl>
-          <p>{{ props.review?.summary || '尚未留下审稿记录。可手动添加问题，AI 审稿结果也会写在这里。' }}</p>
           <button type="button" class="novel-button" @click="reviewOpen = true">查看审稿</button>
         </section>
 
@@ -285,10 +280,8 @@ onBeforeUnmount(() => {
             <Send :size="15" />
             <span>
               <strong>已发布第 {{ project.publication.revision }} 版</strong>
-              <small>项目修订 {{ project.publication.sourceRevision }} · 不可变快照</small>
             </span>
           </div>
-          <p v-else>正文改动按项目修订保存，发布后生成不可变版本。</p>
           <button type="button" class="novel-button" @click="historyOpen = true">版本历史</button>
         </section>
 
@@ -301,7 +294,6 @@ onBeforeUnmount(() => {
               <small>{{ project.publication.visibility === 'public' ? '公开目录' : project.publication.visibility === 'unlisted' ? '仅链接可见' : '仅自己可见' }}</small>
             </span>
           </div>
-          <p v-else>完稿后可发布为不可变修订，并选择私有、仅链接或公开可见。</p>
           <button type="button" class="novel-button" @click="publicationOpen = true">发布管理</button>
         </section>
 
@@ -313,7 +305,6 @@ onBeforeUnmount(() => {
               <span><strong>{{ source.title }}</strong><small>{{ source.sourceName }}</small></span>
             </div>
           </div>
-          <p v-else>当前为原创项目。可从图书馆引入公版、自有或已授权来源。</p>
         </section>
       </aside>
     </div>

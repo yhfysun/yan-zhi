@@ -49,6 +49,7 @@ const emit = defineEmits<{
 const query = ref('');
 const publicQuery = ref('');
 const foundationQuery = ref('');
+const foundationCategory = ref('all');
 const deleteTarget = ref<StoryProject | null>(null);
 const createOpen = ref(false);
 const form = reactive({
@@ -75,11 +76,41 @@ const filteredPublicBooks = computed(() => {
     .join(' ').toLocaleLowerCase().includes(keyword));
 });
 
+const foundationFilters = computed(() => {
+  const byCategory = new Map<string, number>();
+  for (const book of props.foundations) {
+    byCategory.set(book.category, (byCategory.get(book.category) || 0) + 1);
+  }
+  return [
+    { key: 'all', label: '全部', count: props.foundations.length },
+    ...[...byCategory.entries()]
+      .sort((left, right) => right[1] - left[1])
+      .map(([key, count]) => ({ key, label: categoryLabel(key), count })),
+  ];
+});
+
+function categoryLabel(category: string): string {
+  const known: Record<string, string> = {
+    classics: '经典名著',
+    zhiguai: '志怪小说',
+    'web-novel': '网络小说',
+    science: '科学知识',
+    'common-sense': '生活常识',
+    'world-records': '世界之最',
+    trivia: '冷知识',
+    course: '课程原典',
+  };
+  return known[category] || category;
+}
+
 const filteredFoundations = computed(() => {
   const keyword = foundationQuery.value.trim().toLocaleLowerCase();
-  if (!keyword) return props.foundations;
-  return props.foundations.filter((book) => [book.title, book.author, book.category, book.description]
-    .join(' ').toLocaleLowerCase().includes(keyword));
+  return props.foundations.filter((book) => {
+    if (foundationCategory.value !== 'all' && book.category !== foundationCategory.value) return false;
+    if (!keyword) return true;
+    return [book.title, book.author, book.category, book.description]
+      .join(' ').toLocaleLowerCase().includes(keyword);
+  });
 });
 
 function openCreate(): void {
@@ -132,10 +163,6 @@ function updatedLabel(timestamp: number): string {
 <template>
   <main class="novel-library">
     <header class="novel-library-head">
-      <div class="novel-library-title">
-        <h1>小说工作室</h1>
-        <p>作品、记忆与图书馆来源留在同一个项目里。</p>
-      </div>
       <div class="novel-library-actions">
         <label class="novel-search">
           <Search :size="15" />
@@ -165,23 +192,42 @@ function updatedLabel(timestamp: number): string {
       <div class="novel-section-heading">
         <div>
           <h2 id="novel-foundation-title">平台底本</h2>
-          <p>学习图书馆里的内置公版全文，可直接阅读，也可一句话起笔改成自己的故事。</p>
         </div>
         <label class="novel-search novel-public-search">
           <Search :size="15" />
           <input v-model="foundationQuery" type="search" placeholder="搜索书名、作者或题材">
         </label>
       </div>
+      <div class="novel-foundation-filters" role="tablist" aria-label="底本筛选">
+        <button
+          v-for="filter in foundationFilters"
+          :key="filter.key"
+          type="button"
+          role="tab"
+          :aria-selected="foundationCategory === filter.key"
+          :class="{ 'is-active': foundationCategory === filter.key }"
+          @click="foundationCategory = filter.key"
+        >{{ filter.label }} <span>{{ filter.count }}</span></button>
+      </div>
       <div v-if="loadingFoundation" class="novel-public-grid novel-loading" aria-busy="true">
         <span v-for="index in 3" :key="index"></span>
       </div>
       <div v-else-if="filteredFoundations.length" class="novel-foundation-grid">
-        <article v-for="book in filteredFoundations" :key="book.libraryBookId" class="novel-foundation-card">
-          <span class="novel-public-icon"><BookOpen :size="18" /></span>
+        <article
+          v-for="book in filteredFoundations"
+          :key="book.libraryBookId"
+          class="novel-foundation-card"
+          :class="`is-cat-${book.category}`"
+        >
+          <button type="button" class="novel-foundation-spine" :aria-label="`阅读 ${book.title}`" @click="emit('read-foundation', book.libraryBookId)">
+            <span class="novel-foundation-mark">{{ book.title.slice(0, 1) }}</span>
+            <span class="novel-foundation-cat">{{ categoryLabel(book.category) }}</span>
+          </button>
           <div class="novel-foundation-copy">
             <strong>{{ book.title }}</strong>
-            <small>{{ book.author }} · {{ book.edition }}<template v-if="book.chapterCount"> · {{ book.chapterCount }} 章</template></small>
+            <small>{{ book.author }}</small>
             <span>{{ book.description }}</span>
+            <em>{{ book.chapterCount ? `${book.chapterCount} 章 · ` : '' }}{{ book.edition }}</em>
           </div>
           <div class="novel-foundation-actions">
             <button type="button" class="novel-button" @click="emit('read-foundation', book.libraryBookId)">阅读</button>
@@ -197,7 +243,6 @@ function updatedLabel(timestamp: number): string {
       <div v-else class="novel-public-empty">
         <BookOpen :size="26" />
         <strong>{{ foundationQuery ? '没有匹配的底本' : '底本目录暂时不可用' }}</strong>
-        <span>{{ foundationQuery ? '换个关键词试试。' : '学习图书馆的内置全文没有加载成功，重启后端后再试。' }}</span>
       </div>
     </section>
 
@@ -205,7 +250,6 @@ function updatedLabel(timestamp: number): string {
       <div class="novel-section-heading">
         <div>
           <h2 id="novel-public-title">作者作品</h2>
-          <p>其他作者发布为公开的作品，可只读阅读。</p>
         </div>
         <label class="novel-search novel-public-search">
           <Search :size="15" />
@@ -236,7 +280,6 @@ function updatedLabel(timestamp: number): string {
       <div v-else class="novel-public-empty">
         <Globe2 :size="26" />
         <strong>{{ publicQuery ? '没有匹配的公开作品' : '还没有作者公开作品' }}</strong>
-        <span>{{ publicQuery ? '换个关键词试试。' : '作品发布为「公开」后，所有账号都能在这里读到。' }}</span>
       </div>
     </section>
 
@@ -244,7 +287,6 @@ function updatedLabel(timestamp: number): string {
       <div class="novel-section-heading">
         <div>
           <h2 id="novel-recent-title">我的作品</h2>
-          <p>按最近编辑时间排序</p>
         </div>
         <span v-if="query">{{ filteredProjects.length }} 个结果</span>
       </div>
@@ -299,7 +341,6 @@ function updatedLabel(timestamp: number): string {
       <div v-else class="novel-empty">
         <BookOpen :size="32" />
         <h3>{{ query ? '没有匹配的作品' : '还没有小说项目' }}</h3>
-        <p>{{ query ? '换个关键词试试。' : '先建立作品，再开始写第一章。' }}</p>
         <div v-if="!query" class="novel-empty-actions">
           <button type="button" class="novel-button novel-button-primary" @click="openCreate">
             创建第一部小说
@@ -315,7 +356,6 @@ function updatedLabel(timestamp: number): string {
       <div class="novel-section-heading">
         <div>
           <h2 id="novel-examples-title">默认案例</h2>
-          <p>直接创建可编辑副本，从完整开头继续写。</p>
         </div>
       </div>
       <div class="novel-example-grid">

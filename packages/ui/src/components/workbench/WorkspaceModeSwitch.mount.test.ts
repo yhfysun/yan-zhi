@@ -53,7 +53,7 @@ describe('WorkspaceModeSwitch', () => {
     expect(router.currentRoute.value.path).toBe('/game-studio');
   });
 
-  it('exposes the work-mode switch in novel studio and routes AI lead to the chat', async () => {
+  it('switches the novel lead in place without navigating away', async () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -84,14 +84,16 @@ describe('WorkspaceModeSwitch', () => {
     await nextTick();
     expect(leadOf('novel')).toBe('ai');
     expect(activeMode.value).toBe('novel');
-    expect(pushSpy).toHaveBeenCalledWith('/chat');
+    // 只换排布，不导航：推路由会把写作台页面推走（实测切不了主导方）。
+    expect(pushSpy).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.path).toBe('/novel');
 
     buttons[1].click();
     await nextTick();
     await router.isReady();
     await nextTick();
     expect(leadOf('novel')).toBe('human');
-    expect(pushSpy).toHaveBeenCalledWith('/novel');
+    expect(pushSpy).not.toHaveBeenCalled();
   });
 
   it('supports career mode without leaving the workbench', async () => {

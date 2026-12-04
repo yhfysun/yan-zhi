@@ -102,9 +102,9 @@ async function pick(next: LeadMode): Promise<void> {
   }
   // 防止插件路由已进入、activeMode 还停留在 office 时把 lead 写错模式。
   if (activeMode.value !== mode) setMode(mode);
+  // ★ 只写 lead，不导航：小说工作室的 AI/人工是同一页面的两种排布（书稿居中 vs 会话居中），
+  //   推路由会把页面推走、回到写作台又强制 human → 实测「页面内切不了」。
   setLead(mode, next);
-  // 小说工作室的 AI 协作落在同模式会话里，人工写作留在作品库；不写两次 lead。
-  if (mode === 'novel') await router.push(next === 'ai' ? '/chat' : '/novel');
 }
 </script>
 
