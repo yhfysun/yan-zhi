@@ -2614,6 +2614,17 @@ body.novel-writing-active .platform-mobile .novel-root {
   writing-mode: vertical-rl;
 }
 
+.novel-foundation-badge {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
+  font-size: 10px;
+  line-height: 16px;
+}
+
 .novel-foundation-copy em {
   color: var(--color-text-tertiary);
   font-size: var(--font-size-xs);

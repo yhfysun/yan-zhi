@@ -227,7 +227,10 @@ function updatedLabel(timestamp: number): string {
             <strong>{{ book.title }}</strong>
             <small>{{ book.author }}</small>
             <span>{{ book.description }}</span>
-            <em>{{ book.chapterCount ? `${book.chapterCount} 章 · ` : '' }}{{ book.edition }}</em>
+            <em>
+              <span v-if="book.fetchable" class="novel-foundation-badge">在线</span>
+              {{ book.chapterCount ? `${book.chapterCount} 章 · ` : '' }}{{ book.edition }}
+            </em>
           </div>
           <div class="novel-foundation-actions">
             <button type="button" class="novel-button" @click="emit('read-foundation', book.libraryBookId)">阅读</button>

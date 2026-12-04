@@ -12,6 +12,8 @@ export interface StoryLibraryCapability {
   access: StoryLibraryAccess;
   usageModes: readonly StoryLibraryUsageMode[];
   canImport: boolean;
+  /** true = 需要在服务端抓取正文后再导入（外链书目）。 */
+  fetchRequired?: boolean;
   title?: string;
   author?: string;
   sourceId?: string;
@@ -44,15 +46,18 @@ export function resolveCatalogStoryLibraryCapability(libraryBookId: string): Sto
     };
   }
   const source = getLearningV2BookSources().find((item) => item.id === entry.sourceId);
-  const allowed = entry.readingMode === 'builtin'
-    && !!entry.assetKey
-    && source?.access === 'public-domain'
-    && !/-official$/u.test(entry.sourceId);
+  const sourceIsOpen = source?.access === 'public-domain' && !/-official$/u.test(entry.sourceId);
+  const builtin = entry.readingMode === 'builtin' && !!entry.assetKey;
+  // ★ 外链书目同样可导入：应用内本来就能读它，服务端抓下来缓存即可。
+  //   能不能抓只取决于书源许可，与「正文是否随包内置」无关。
+  const external = entry.readingMode === 'external' && !!entry.url;
+  const allowed = sourceIsOpen && (builtin || external);
   return {
     recognized: true,
     access: allowed ? 'public-domain' : 'platform',
     usageModes: allowed ? IMPORT_MODES : REFERENCE_ONLY,
     canImport: allowed,
+    fetchRequired: allowed && !builtin,
     title: entry.title,
     author: entry.author,
     sourceId: entry.sourceId,
@@ -77,34 +82,43 @@ export interface StoryFoundationBook {
   chapterCount?: number;
   canRead: boolean;
   canAdapt: boolean;
+  /** true = 正文要由服务端抓取后缓存（外链书目）；false = 已随包内置。 */
+  fetchable?: boolean;
   reason?: string;
 }
 
 /**
- * 平台底本 shelf：只收「内置全文 + 公版书源」的书目，与学习图书馆同一份目录数据。
- * 只有这里列出的书，作者才能不看客户端上传的正文、直接凭内置全文建改编项目。
+ * 平台底本 shelf：内置全文优先，其次是应用内可读的外链书目。
+ *
+ * ★ 外链书目既然能在应用里读，就能抓下来缓存后当底本——不能因为「正文不在包里」
+ *   就把它判成不可改编。许可仍由书源与目录决定，抓取能力由服务端提供。
  */
 export function listStoryFoundationBooks(): StoryFoundationBook[] {
   return getLearningV2ReadingCatalog()
     .flatMap((entry) => {
       if (entry.category === 'comics') return [];
       const capability = resolveCatalogStoryLibraryCapability(entry.id);
-      if (!capability.recognized || !entry.assetKey) return [];
+      if (!capability.recognized) return [];
+      const builtin = !!entry.assetKey;
+      if (!capability.canImport) return [];
+      const fetchable = builtin ? false : (capability.fetchRequired === true || !!entry.url);
+      if (!builtin && !fetchable) return [];
       return [{
         libraryBookId: entry.id,
-        assetKey: entry.assetKey,
+        assetKey: entry.assetKey || '',
         title: entry.title,
         author: entry.author,
         category: entry.category,
         language: entry.language,
-        edition: entry.edition || '内置离线校读版',
+        edition: entry.edition || (builtin ? '内置离线校读版' : '在线阅读版'),
         license: entry.license,
         sourceName: entry.sourceName,
         description: entry.description,
         ...(entry.chapterCount ? { chapterCount: entry.chapterCount } : {}),
         canRead: true,
-        canAdapt: capability.canImport,
-        ...(capability.canImport ? {} : { reason: capability.reason || 'REFERENCE_ONLY_SOURCE' }),
+        canAdapt: true,
+        fetchable,
+        reason: undefined,
       } satisfies StoryFoundationBook];
     })
     .sort((left, right) => left.category.localeCompare(right.category) || left.title.localeCompare(right.title));

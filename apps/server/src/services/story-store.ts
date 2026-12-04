@@ -27,8 +27,10 @@ import {
   type StoryLibraryUsageMode,
   type StoryFoundationBook,
   listStoryFoundationBooks as listSharedStoryFoundationBooks,
+  getLearningV2ReadingCatalog,
 } from '@yan-zhi/shared';
 import { resolveArtifactDirFor } from '../host-bridge.js';
+import { fetchFoundationChapters, type FetchedFoundationChapter } from './story-foundation-fetch.js';
 
 const PROJECT_FILE_MAX_BYTES = 16 * 1024 * 1024;
 const CHAPTER_FILE_MAX_BYTES = 4 * 1024 * 1024;
@@ -714,10 +716,7 @@ export function restoreStoryChapterVersion(
   });
 }
 
-export interface StoryFoundationChapter {
-  title: string;
-  content: string;
-}
+export type StoryFoundationChapter = FetchedFoundationChapter;
 
 const foundationAssetCache = new Map<string, StoryFoundationChapter[] | null>();
 
@@ -818,9 +817,16 @@ export async function readStoryFoundationBook(
 ): Promise<{ book: StoryFoundationBook; chapters: StoryFoundationChapter[] }> {
   const book = listStoryFoundationBooks().find((item) => item.libraryBookId === libraryBookId);
   if (!book) throw new StoryProjectNotFoundError(`底本不存在: ${libraryBookId}`);
-  const chapters = await loadFoundationChapters(book.assetKey);
-  if (!chapters) throw new Error('这本书还没有可读取的内置全文');
+  const chapters = book.fetchable
+    ? await fetchFoundationChapters(foundationUrlOf(libraryBookId), book.title)
+    : await loadFoundationChapters(book.assetKey);
+  if (!chapters) throw new Error('这本书还没有可读取的正文');
   return { book, chapters };
+}
+
+function foundationUrlOf(libraryBookId: string): string {
+  const entry = getLearningV2ReadingCatalog().find((item) => item.id === libraryBookId);
+  return String(entry?.url || '');
 }
 
 /**
