@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   ArrowLeft,
   BookOpen,
-  CheckCircle2,
   Cloud,
+  ArrowDown,
+  ArrowUp,
   Library,
   ListTree,
   PanelRight,
@@ -12,8 +13,13 @@ import {
   Save,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-vue-next';
+// 目录折叠图标与全站侧栏同一套（Element Plus 的 Fold / Expand），不另画一套箭头。
+import { Fold } from '@element-plus/icons-vue';
+import { useSidebarState } from '../../composables/useSidebarState';
+import NovelAssistantPanel from './NovelAssistantPanel.vue';
 import {
   countStoryTextLength,
   type StoryChapter,
@@ -71,6 +77,7 @@ const reviewOpen = ref(false);
 const historyOpen = ref(false);
 const generateOpen = ref(false);
 const publicationOpen = ref(false);
+
 const wordCount = computed(() => countStoryTextLength(props.content));
 const totalWords = computed(() => props.project.chapters.reduce((total, chapter) => total + chapter.wordCount, 0));
 const selectedChapter = computed<StoryChapterMeta>(() => (
@@ -96,6 +103,52 @@ function addChapter(): void {
   emit('add-chapter');
 }
 
+// 目录折叠：与全站左侧栏共用同一份折叠状态与折叠图标（Fold / Expand 换向）。
+const { collapsed: directoryCollapsed, toggle: toggleDirectory } = useSidebarState();
+
+// 右栏写稿台：宽度可拖拽（双栏分界线），可整栏收起，宽度持久化到本地。
+const ASSISTANT_WIDTH_KEY = 'yz:novel:assistant-width';
+const ASSISTANT_MIN = 260;
+const ASSISTANT_MAX = 720;
+const assistantCollapsed = ref(false);
+const assistantWidth = ref(readAssistantWidth());
+
+function readAssistantWidth(): number {
+  try {
+    const raw = Number(localStorage.getItem(ASSISTANT_WIDTH_KEY));
+    if (Number.isFinite(raw) && raw >= ASSISTANT_MIN) return Math.min(raw, ASSISTANT_MAX);
+  } catch {
+    // 隐私模式 / 配额：用默认宽度
+  }
+  return 380;
+}
+
+let resizeStartX = 0;
+let resizeStartWidth = 0;
+
+function onResizeMove(event: PointerEvent): void {
+  const next = resizeStartWidth - (event.clientX - resizeStartX);
+  assistantWidth.value = Math.max(ASSISTANT_MIN, Math.min(ASSISTANT_MAX, next));
+}
+
+function stopResize(): void {
+  window.removeEventListener('pointermove', onResizeMove);
+  window.removeEventListener('pointerup', stopResize);
+  try {
+    localStorage.setItem(ASSISTANT_WIDTH_KEY, String(Math.round(assistantWidth.value)));
+  } catch {
+    // 写入失败不影响本次会话
+  }
+}
+
+function startResize(event: PointerEvent): void {
+  event.preventDefault();
+  resizeStartX = event.clientX;
+  resizeStartWidth = assistantWidth.value;
+  window.addEventListener('pointermove', onResizeMove);
+  window.addEventListener('pointerup', stopResize);
+}
+
 function closeSheets(): void {
   directoryOpen.value = false;
   assistantOpen.value = false;
@@ -107,6 +160,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.body.classList.remove('novel-writing-active');
+  stopResize();
 });
 </script>
 
@@ -148,17 +202,32 @@ onBeforeUnmount(() => {
     <div v-if="error" class="novel-inline-error" role="alert">{{ error }}</div>
 
     <div class="novel-workspace-body">
-      <aside class="novel-directory" :class="{ 'is-mobile-open': directoryOpen }">
+      <aside class="novel-directory" :class="{ 'is-mobile-open': directoryOpen, 'is-collapsed': directoryCollapsed }">
         <header class="novel-pane-head">
-          <div>
+          <div v-show="!directoryCollapsed">
             <h2>目录</h2>
           </div>
           <div class="novel-pane-actions">
             <button type="button" class="novel-icon-button novel-mobile-close" aria-label="关闭目录" @click="directoryOpen = false">
               <X :size="15" />
             </button>
-            <button type="button" class="novel-icon-button" aria-label="新增章节" @click="addChapter">
+            <button
+              v-show="!directoryCollapsed"
+              type="button"
+              class="novel-icon-button"
+              aria-label="新增章节"
+              @click="addChapter"
+            >
               <Plus :size="16" />
+            </button>
+            <button
+              type="button"
+              class="novel-icon-button novel-directory-toggle"
+              :aria-label="directoryCollapsed ? '展开目录' : '收起目录'"
+              :title="directoryCollapsed ? '展开目录' : '收起目录'"
+              @click="toggleDirectory()"
+            >
+              <el-icon :size="15" class="novel-directory-toggle-icon" :class="{ 'is-collapsed': directoryCollapsed }"><Fold /></el-icon>
             </button>
           </div>
         </header>
@@ -176,25 +245,31 @@ onBeforeUnmount(() => {
             <span>{{ String(chapter.no).padStart(2, '0') }}</span>
             <strong>{{ chapter.title }}</strong>
             <small>{{ chapter.wordCount.toLocaleString() }} 字</small>
-            <span class="novel-chapter-actions">
+            <span class="novel-chapter-actions" @click.stop>
               <button
                 type="button"
+                class="novel-chapter-action"
+                title="上移"
                 aria-label="上移章节"
                 :disabled="index === 0"
                 @click.stop="emit('move-chapter', { chapterId: chapter.id, direction: 'up' })"
-              >↑</button>
+              ><ArrowUp :size="13" /></button>
               <button
                 type="button"
+                class="novel-chapter-action"
+                title="下移"
                 aria-label="下移章节"
                 :disabled="index === project.chapters.length - 1"
                 @click.stop="emit('move-chapter', { chapterId: chapter.id, direction: 'down' })"
-              >↓</button>
+              ><ArrowDown :size="13" /></button>
               <button
                 type="button"
+                class="novel-chapter-action is-danger"
+                title="删除本章"
                 aria-label="删除章节"
                 :disabled="project.chapters.length <= 1"
                 @click.stop="emit('delete-chapter', chapter.id)"
-              >×</button>
+              ><Trash2 :size="13" /></button>
             </span>
           </div>
         </div>
@@ -223,90 +298,56 @@ onBeforeUnmount(() => {
         ></textarea>
       </main>
 
-      <aside class="novel-assistant" :class="{ 'is-mobile-open': assistantOpen }">
-        <header class="novel-pane-head">
-          <div>
-            <h2>创作助手</h2>
-          </div>
-          <button type="button" class="novel-icon-button novel-mobile-close" aria-label="关闭创作助手" @click="assistantOpen = false">
+      <!-- 右栏：宽度可拖拽的会话助手，实时回显模型对正文的改动。 -->
+      <div
+        v-if="!assistantCollapsed"
+        class="novel-assistant-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="拖动调整助手宽度"
+        @pointerdown="startResize"
+      ></div>
+      <aside
+        v-show="!assistantCollapsed"
+        class="novel-chat-pane"
+        :class="{ 'is-mobile-open': assistantOpen }"
+        :style="{ width: `${assistantWidth}px` }"
+      >
+        <!-- 外层已有栏头，面板自身不再重复标题：去掉面板头与切换钮，只留上下文 + 会话。 -->
+        <NovelAssistantPanel
+          :project="project"
+          :chapter="selectedChapter"
+          :book="null"
+          lead="human"
+          compact
+          @handoff="assistantCollapsed = false"
+          @takeover="assistantCollapsed = false"
+        />
+        <div class="novel-chat-pane-actions">
+          <button type="button" class="novel-icon-button novel-mobile-close" aria-label="关闭作者助手" @click="assistantOpen = false">
             <X :size="15" />
           </button>
-        </header>
-
-        <section class="novel-assistant-card">
-          <h3>故事方向</h3>
-          <dl>
-            <div><dt>类型</dt><dd>{{ project.brief.genre }}</dd></div>
-            <div><dt>目标</dt><dd>{{ project.brief.targetChapters }} 章</dd></div>
-            <div><dt>每章</dt><dd>{{ project.brief.targetChapterWords }} 字</dd></div>
-          </dl>
-        </section>
-
-        <section class="novel-assistant-card">
-          <h3>当前章节</h3>
-          <div class="novel-check-row">
-            <CheckCircle2 :size="15" />
-            <span>章节已建立</span>
-          </div>
-          <div class="novel-check-row is-muted">
-            <Sparkles :size="15" />
-            <span>长期记忆与审稿将在下一阶段接入</span>
-          </div>
-        </section>
-
-        <section class="novel-assistant-card">
-          <h3>本章审稿</h3>
-          <dl>
-            <div><dt>章节状态</dt><dd>{{ statusLabel(selectedChapter.status) }}</dd></div>
-            <div><dt>本章字数</dt><dd>{{ wordCount.toLocaleString() }} 字</dd></div>
-            <div><dt>来源引用</dt><dd>{{ selectedChapter.libraryChapterRef ? '已保留' : '无' }}</dd></div>
-          </dl>
-          <button type="button" class="novel-button" @click="reviewOpen = true">查看审稿</button>
-        </section>
-
-        <section class="novel-assistant-card">
-          <h3>故事记忆</h3>
-          <dl>
-            <div><dt>事实</dt><dd>{{ project.memory?.facts.length || 0 }} 条</dd></div>
-            <div><dt>伏笔</dt><dd>{{ project.memory?.hooks.length || 0 }} 条</dd></div>
-            <div><dt>人物</dt><dd>{{ project.bible.characters.length }} 位</dd></div>
-          </dl>
-          <button type="button" class="novel-button" @click="memoryOpen = true">编辑故事圣经</button>
-        </section>
-
-        <section class="novel-assistant-card">
-          <h3>版本</h3>
-          <div v-if="project.publication" class="novel-publication-state">
-            <Send :size="15" />
-            <span>
-              <strong>已发布第 {{ project.publication.revision }} 版</strong>
-            </span>
-          </div>
-          <button type="button" class="novel-button" @click="historyOpen = true">版本历史</button>
-        </section>
-
-        <section class="novel-assistant-card">
-          <h3>图书馆发布</h3>
-          <div v-if="project.publication" class="novel-publication-state">
-            <Send :size="15" />
-            <span>
-              <strong>已发布第 {{ project.publication.revision }} 版</strong>
-              <small>{{ project.publication.visibility === 'public' ? '公开目录' : project.publication.visibility === 'unlisted' ? '仅链接可见' : '仅自己可见' }}</small>
-            </span>
-          </div>
-          <button type="button" class="novel-button" @click="publicationOpen = true">发布管理</button>
-        </section>
-
-        <section class="novel-assistant-card">
-          <h3>图书馆来源</h3>
-          <div v-if="project.sources.length" class="novel-source-list">
-            <div v-for="source in project.sources" :key="source.id">
-              <Library :size="15" />
-              <span><strong>{{ source.title }}</strong><small>{{ source.sourceName }}</small></span>
-            </div>
-          </div>
-        </section>
+          <button
+            type="button"
+            class="novel-icon-button"
+            aria-label="收起作者助手"
+            title="收起作者助手"
+            @click="assistantCollapsed = true"
+          >
+            <PanelRight :size="15" />
+          </button>
+        </div>
       </aside>
+      <button
+        v-if="assistantCollapsed"
+        type="button"
+        class="novel-assistant-reopen"
+        aria-label="展开作者助手"
+        title="展开作者助手"
+        @click="assistantCollapsed = false"
+      >
+        <PanelRight :size="15" style="transform: scaleX(-1)" />
+      </button>
     </div>
 
     <div v-if="directoryOpen || assistantOpen" class="novel-sheet-scrim" @click="closeSheets"></div>
@@ -316,7 +357,7 @@ onBeforeUnmount(() => {
         <ListTree :size="18" />
         <span>目录</span>
       </button>
-      <button type="button" @click="assistantOpen = true">
+      <button type="button" @click="assistantOpen = true; assistantCollapsed = false">
         <PanelRight :size="18" />
         <span>助手</span>
       </button>

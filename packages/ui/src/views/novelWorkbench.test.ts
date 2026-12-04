@@ -137,4 +137,43 @@ describe('NovelWorkbench', () => {
   it('is included in the mobile mode and plugin catalogs', () => {    expect(MOBILE).toContain('"novel"');
     expect(MOBILE).toContain('"novel-studio"');
   });
+
+  it('lays the writing desk out as directory | editor | live assistant, both side panes adjustable', () => {
+    // ★ 实测回归：右栏曾是静态卡片列表，模型改的正文根本看不到；目录折叠按钮也另画了一套。
+    expect(PROJECT).toContain('NovelAssistantPanel');
+    expect(PROJECT).toContain('class="novel-chat-pane"');
+    expect(PROJECT).toContain('novel-assistant-resizer');
+    expect(PROJECT).toContain('novel-assistant-reopen');
+    expect(PROJECT).toContain('startResize');
+    expect(PROJECT).toContain('assistantCollapsed');
+    expect(PROJECT).toContain('assistantWidth');
+    // 折叠状态与全站侧栏同源 + 同一套 Element Plus Fold 图标
+    expect(PROJECT).toContain("from '../../composables/useSidebarState'");
+    expect(PROJECT).toContain('useSidebarState()');
+    expect(PROJECT).toContain("from '@element-plus/icons-vue'");
+    // 三栏顺序：目录 → 编辑器 → 助手
+    const body = PROJECT.slice(PROJECT.indexOf('class="novel-workspace-body"'));
+    expect(body.indexOf('class="novel-directory"')).toBeLessThan(body.indexOf('class="novel-editor"'));
+    expect(body.indexOf('class="novel-editor"')).toBeLessThan(body.indexOf('class="novel-chat-pane"'));
+  });
+
+  it('keeps the seven sheet flags wired (regression: three-column refactor dropped them)', () => {
+    for (const flag of [
+      'assistantOpen',
+      'memoryOpen',
+      'reviewOpen',
+      'historyOpen',
+      'generateOpen',
+      'publicationOpen',
+    ]) {
+      expect(PROJECT).toContain(`const ${flag} = ref(false)`);
+    }
+    expect(PROJECT).toContain(':open="generateOpen"');
+    expect(PROJECT).toContain(':open="memoryOpen"');
+    expect(PROJECT).toContain(':open="publicationOpen"');
+    expect(PROJECT).toContain(':open="reviewOpen"');
+    expect(PROJECT).toContain(':open="historyOpen"');
+    expect(CSS).toContain('.novel-chat-pane');
+    expect(CSS).toContain('cursor: col-resize');
+  });
 });

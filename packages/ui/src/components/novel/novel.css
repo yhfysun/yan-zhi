@@ -738,27 +738,129 @@ body.novel-writing-active .platform-mobile .novel-root {
 }
 
 .novel-workspace-body {
-  display: grid;
+  display: flex;
   min-height: 0;
   flex: 1;
-  grid-template-columns: 200px minmax(360px, 1fr) 300px;
+  /* 左目录（可折叠）| 编辑器吃满剩余 | 右助手（可拖宽）。编辑器占满整列高度。 */
   overflow: hidden;
 }
 
+/* 折叠后目录只留一条窄栏，仅露出展开按钮 */
+.novel-directory.is-collapsed {
+  width: 42px;
+  padding: var(--space-1);
+  overflow: hidden;
+}
+
+.novel-directory.is-collapsed .novel-pane-head {
+  justify-content: center;
+  margin-bottom: 0;
+}
+
+.novel-directory.is-collapsed .novel-chapter-list {
+  display: none;
+}
+
+.novel-directory-toggle {
+  flex: 0 0 auto;
+}
+
+.novel-directory-toggle-icon.is-collapsed {
+  transform: rotate(180deg);
+}
+
 .novel-directory,
-.novel-assistant {
+.novel-chat-pane {
   min-height: 0;
   overflow: auto;
   padding: var(--space-3);
   background: var(--color-bg);
 }
 
-.novel-directory {
-  border-right: 1px solid var(--color-border);
+/* 右栏：作者助手会话（可拖宽 / 可收起的并列栏） */
+.novel-chat-pane {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
 }
 
-.novel-assistant {
+/* 栏操作浮在右上角，不占一行高度 */
+.novel-chat-pane-actions {
+  position: absolute;
+  top: var(--space-2);
+  right: var(--space-2);
+  display: flex;
+  gap: 2px;
+  z-index: 1;
+}
+
+.novel-chat-pane > .nap {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.novel-chat-pane > .nap.is-lead-human {
+  border-left: 0;
+}
+
+/* 无栏头时给上下文条留出操作钮的位置 */
+.novel-chat-pane > .nap.is-compact .nap-context {
+  padding-right: 66px;
+}
+
+/* 分界拖拽条：命中区 8px，视觉 1px 线 */
+.novel-assistant-resizer {
+  position: relative;
+  width: 8px;
+  flex: 0 0 8px;
+  margin-left: -4px;
+  cursor: col-resize;
+  touch-action: none;
+  z-index: 2;
+}
+
+.novel-assistant-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.novel-assistant-resizer:hover::after,
+.novel-assistant-resizer:active::after {
+  background: var(--color-primary);
+}
+
+.novel-assistant-reopen {
+  display: grid;
+  width: 30px;
+  align-self: stretch;
+  place-items: center;
+  border: 0;
   border-left: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+
+.novel-assistant-reopen:hover {
+  color: var(--color-primary);
+  background: var(--glass-bg-hover);
+}
+
+.novel-editor {
+  flex: 1 1 auto;
 }
 
 .novel-pane-head {
@@ -786,7 +888,40 @@ body.novel-writing-active .platform-mobile .novel-root {
 
 .novel-chapter-list {
   display: grid;
+  align-content: start;
   gap: 2px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+}
+
+/* 目录高度可拖：默认占一半，拖底部手柄调整。 */
+.novel-directory {
+  display: flex;
+  width: 208px;
+  flex-direction: column;
+  border-right: 1px solid var(--color-border);
+}
+
+.novel-directory-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 8px;
+  cursor: row-resize;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.novel-directory-resize:hover::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 40%;
+  left: 40%;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--color-primary);
 }
 
 .novel-chapter-item {
@@ -802,7 +937,56 @@ body.novel-writing-active .platform-mobile .novel-root {
   background: transparent;
   color: inherit;
   text-align: left;
+  position: relative;
+}
+
+/* 章节操作：不占独立一行，hover/选中时才在右侧浮出（之前拆成一行三个竖排字符，很丑）。 */
+.novel-chapter-actions {
+  position: absolute;
+  top: 50%;
+  right: var(--space-2);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: var(--space-2);
+  transform: translateY(-50%);
+  background: linear-gradient(90deg, transparent, var(--color-surface-hover) 24%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+
+.novel-chapter-item:hover .novel-chapter-actions,
+.novel-chapter-item.is-active .novel-chapter-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.novel-chapter-action {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
   cursor: pointer;
+}
+
+.novel-chapter-action:hover {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.novel-chapter-action.is-danger:hover {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.novel-chapter-action:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
 .novel-chapter-item:hover {
@@ -1619,10 +1803,16 @@ body.novel-writing-active .platform-mobile .novel-root {
   }
 
   .novel-workspace-body {
-    grid-template-columns: 190px minmax(0, 1fr);
+    display: flex;
   }
 
-  .novel-assistant {
+  .novel-directory {
+    width: 190px;
+  }
+
+  .novel-chat-pane,
+  .novel-assistant-resizer,
+  .novel-assistant-reopen {
     display: none;
   }
 }
@@ -1863,7 +2053,7 @@ body.novel-writing-active .platform-mobile .novel-root {
   }
 
   .novel-directory,
-  .novel-assistant {
+  .novel-chat-pane {
     position: fixed;
     right: 0;
     bottom: 0;
@@ -1884,13 +2074,13 @@ body.novel-writing-active .platform-mobile .novel-root {
   }
 
   .novel-directory.is-mobile-open,
-  .novel-assistant.is-mobile-open {
+  .novel-chat-pane.is-mobile-open {
     transform: translateY(0);
     visibility: visible;
   }
 
   .novel-directory::before,
-  .novel-assistant::before {
+  .novel-chat-pane::before {
     position: absolute;
     top: var(--space-2);
     left: 50%;
@@ -2186,30 +2376,6 @@ body.novel-writing-active .platform-mobile .novel-root {
   gap: var(--space-1);
 }
 
-.novel-chapter-actions {
-  display: inline-flex;
-  gap: 2px;
-}
-
-.novel-chapter-actions button,
-.novel-project-actions .novel-icon-button {
-  display: grid;
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
-  place-items: center;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface);
-  color: var(--color-text-secondary);
-  cursor: pointer;
-  font-size: var(--font-size-md);
-}
-
-.novel-chapter-actions button:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
 
 .novel-publication-actions {
   display: flex;
@@ -2738,8 +2904,14 @@ body.novel-writing-active .platform-mobile .novel-root {
 }
 
 .novel-root.is-lead-human {
-  grid-template-columns: minmax(0, 1fr) auto;
+  /* 单列：助手已在写作台右栏内，父级不再给第二列，否则右侧会多出一条空轨。 */
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+}
+
+/* 人工主导且已进入作品：写作台自带右栏助手，父级那份独立助手栏隐藏，避免同屏两套会话。 */
+.novel-root.is-lead-human .novel-lead-aside {
+  display: none;
 }
 
 /* AI 主导：宽屏并排分栏（书稿常驻左侧、会话在右），窄屏才用侧拉抽屉。
@@ -2815,7 +2987,9 @@ body.novel-writing-active .platform-mobile .novel-root {
   flex: 1 1 auto;
 }
 
-.novel-lead-doc.is-drawer .novel-assistant {
+.novel-lead-doc.is-drawer .novel-chat-pane,
+.novel-lead-doc.is-drawer .novel-assistant-resizer,
+.novel-lead-doc.is-drawer .novel-assistant-reopen {
   display: none;
 }
 

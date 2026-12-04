@@ -22,6 +22,8 @@ const props = defineProps<{
   chapter: StoryChapterMeta | null;
   book: StoryFoundationBook | null;
   lead: 'human' | 'ai';
+  /** 嵌进写作台右栏时用：外层栏头已给出标题与操作，这里不再重复渲染。 */
+  compact?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -57,8 +59,8 @@ function fill(prompt: string): void {
 </script>
 
 <template>
-  <aside class="nap" :class="`is-lead-${lead}`" aria-label="作者助手">
-    <header class="nap-head">
+  <aside class="nap" :class="[`is-lead-${lead}`, { 'is-compact': compact }]" aria-label="作者助手">
+    <header v-if="!compact" class="nap-head">
       <div class="nap-title">
         <button
           v-if="lead === 'ai' && project"
@@ -154,6 +156,12 @@ function fill(prompt: string): void {
   margin-right: auto;
   padding: var(--space-2) 0;
   border-bottom: 0;
+}
+
+/* 嵌进写作台右栏：去掉自己的竖栏边框与固定宽度，交给外层容器定宽 */
+.nap.is-compact {
+  width: 100%;
+  border-left: 0;
 }
 
 .nap-head {
