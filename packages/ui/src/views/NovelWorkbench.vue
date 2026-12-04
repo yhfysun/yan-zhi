@@ -79,9 +79,54 @@ const conflictBaseContent = ref('');
 // ★ 直接读 store 暴露的响应式 leads：leadOf() 内部虽也读 ref，但跨模块 computed
 //   在此视图里曾追踪不到更新（实测持久化已变 human、按钮已变，页面仍停在 AI 入口）。
 const lead = computed<LeadMode>(() => leadOf('novel'));
+// AI 主导下书稿是抽屉，默认收起：入口和进入作品后都保持单栏会话，不再中途换布局。
+// 宽屏 = 书稿栏并排常驻；窄屏 = 侧拉抽屉（默认收起，点按钮展开）。
+const drawerOpen = ref(typeof window === 'undefined' ? true : window.innerWidth > 1100);
+// AI 改稿时抽屉要「实时」变：轻量轮询项目 revision，变了就重载正文。
+const lastSyncedRevision = ref(0);
+let revisionTimer: ReturnType<typeof setInterval> | null = null;
+
+function startRevisionWatch(): void {
+  stopRevisionWatch();
+  revisionTimer = setInterval(() => {
+    const project = activeProject.value;
+    const chapter = activeChapter.value;
+    if (!project || !chapter) return;
+    void loadChapterAux(project.id, chapter.id);
+  }, 2500);
+}
+
+function stopRevisionWatch(): void {
+  if (revisionTimer) clearInterval(revisionTimer);
+  revisionTimer = null;
+}
+
+watch(lead, (value) => {
+  if (value !== 'ai') {
+    drawerOpen.value = false;
+    stopRevisionWatch();
+    return;
+  }
+  // AI 主导：书稿栏随排布常驻（宽屏并排、窄屏抽屉），并跟随 revision 实时刷新正文。
+  drawerOpen.value = isWideScreen();
+  if (activeProject.value) startRevisionWatch();
+});
+
+function isWideScreen(): boolean {
+  return typeof window === 'undefined' ? true : window.innerWidth > 1100;
+}
+
+watch(activeChapter, (chapter) => {
+  if (chapter && lead.value === 'ai') startRevisionWatch();
+});
 
 function handoffToAssistant(): void {
   setLead('novel', 'ai');
+}
+
+async function backToLibraryFromAi(): Promise<void> {
+  drawerOpen.value = false;
+  await backToLibrary();
 }
 
 async function openCreateFromAi(): Promise<void> {
@@ -90,6 +135,14 @@ async function openCreateFromAi(): Promise<void> {
   await nextTick();
   libraryRef.value?.openCreate();
 }
+
+/**
+ * AI 入口点作品：**不切排布**。
+ *
+ * ★ 之前这里直接走 openProject，页面会从「会话全屏入口」跳到「320px 书稿 + 会话」，
+ *   用户感知就是点一下书整个界面弹了一下。AI 协作下作品只作为上下文带进会话，
+ *   排布保持 AI 入口那一套，由助手在会话里操作。
+ */
 
 function takeOverWriting(): void {
   setLead('novel', 'human');
@@ -221,6 +274,27 @@ async function loadChapterAux(projectId: string, chapterId: string): Promise<voi
   chapterReview.value = 'error' in review
     ? null
     : review.data.project.reviews?.find((item) => item.chapterId === chapterId) || null;
+  if (!('error' in review)) {
+    activeProject.value = review.data.project;
+    const latest = review.data.project.revision;
+    // AI 在会话里改稿时，抽屉要跟着变：revision 变了就重载正文，但**不覆盖**正在手改的本地内容。
+    if (latest !== lastSyncedRevision.value) {
+      lastSyncedRevision.value = latest;
+      if (!dirty.value) await refreshChapterContent(chapterId);
+    }
+  }
+}
+
+async function refreshChapterContent(chapterId: string): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  const result = await api.get<{ chapter: StoryChapter }>(
+    `/plugin/novel-studio/projects/${encodeURIComponent(project.id)}/chapters/${encodeURIComponent(chapterId)}`,
+  );
+  if ('error' in result) return;
+  activeChapter.value = result.data.chapter;
+  chapterTitle.value = result.data.chapter.title;
+  chapterContent.value = result.data.chapter.content;
 }
 
 async function loadChapter(chapterId: string): Promise<void> {
@@ -628,6 +702,7 @@ onMounted(() => {
   window.addEventListener('offline', flushDrafts);
 });
 onBeforeUnmount(() => {
+  stopRevisionWatch();
   if (saveTimer) clearTimeout(saveTimer);
   window.removeEventListener('online', flushDrafts);
   window.removeEventListener('offline', flushDrafts);
@@ -680,7 +755,7 @@ onBeforeUnmount(() => {
       v-model:title="chapterTitle"
       v-model:content="chapterContent"
       class="novel-lead-doc"
-      :class="{ 'is-behind-assistant': lead === 'ai' }"
+      :class="{ 'is-drawer': lead === 'ai' && drawerOpen }"
       :project="activeProject"
       :chapter="activeChapter"
       :saving="saving"
@@ -718,6 +793,7 @@ onBeforeUnmount(() => {
       class="novel-lead-aside"
       @handoff="handoffToAssistant"
       @takeover="takeOverWriting"
+      @back="backToLibraryFromAi"
     />
 
     <template v-if="!foundationReader">

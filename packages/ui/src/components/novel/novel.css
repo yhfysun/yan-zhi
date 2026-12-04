@@ -2269,6 +2269,162 @@ body.novel-writing-active .platform-mobile .novel-root {
   font-size: var(--font-size-xs);
 }
 
+/* 作品库弹窗：独立类名 + 不透明底色，不复用全局 .novel-dialog
+   （皮肤模式下 --color-surface 自带 alpha，曾导致弹窗透出底页、字段文字叠在一起）。 */
+.novel-modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-overlay) + 40);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: rgb(247 248 250);
+  color: #1f2430;
+}
+
+.novel-modal {
+  display: flex;
+  width: min(520px, 100%);
+  max-height: calc(100dvh - var(--space-8));
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid #d6dae2;
+  border-radius: var(--radius-lg);
+  background: #ffffff;
+  box-shadow: var(--shadow-3);
+  color: #1f2430;
+}
+
+.novel-modal-head {
+  display: flex;
+  min-height: 52px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0 var(--space-4);
+  border-bottom: 1px solid #e6e9ef;
+}
+
+.novel-modal-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--font-size-md);
+}
+
+.novel-modal-body {
+  display: grid;
+  gap: var(--space-3);
+  overflow: auto;
+  padding: var(--space-4);
+}
+
+.novel-modal-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.novel-modal-field {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-1);
+}
+
+.novel-modal-field > span {
+  color: #5b6472;
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+}
+
+.novel-modal-field input,
+.novel-modal-field select,
+.novel-modal-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid #d6dae2;
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: #ffffff;
+  color: #1f2430;
+  font: inherit;
+  line-height: var(--line-height-reading);
+}
+
+.novel-modal-field textarea {
+  min-height: 80px;
+  resize: vertical;
+}
+
+.novel-modal-field input:focus,
+.novel-modal-field select:focus,
+.novel-modal-field textarea:focus {
+  border-color: var(--color-primary);
+}
+
+.novel-modal-icon {
+  display: grid;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid #d6dae2;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: #5b6472;
+  cursor: pointer;
+}
+
+.novel-modal-foot {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid #e6e9ef;
+  background: #f7f8fa;
+}
+
+.novel-modal-button {
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 1px solid #d6dae2;
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: #1f2430;
+  cursor: pointer;
+}
+
+.novel-modal-primary {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--viz-on-solid);
+}
+
+.novel-modal-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .novel-modal-mask {
+    align-items: flex-end;
+    padding: 0;
+  }
+
+  .novel-modal {
+    width: 100%;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
+
+  .novel-modal-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* 底本阅读台：与写作台明确区分——窄目录 + 纸面正文 + 固定信息栏 */
 .novel-reader {
   display: flex;
@@ -2586,104 +2742,98 @@ body.novel-writing-active .platform-mobile .novel-root {
   grid-template-rows: minmax(0, 1fr);
 }
 
+/* AI 主导：宽屏并排分栏（书稿常驻左侧、会话在右），窄屏才用侧拉抽屉。
+   ★ 侧拉浮层是窄屏降级，不是桌面形态——桌面用浮层会盖住会话（实测）。 */
 .novel-root.is-lead-ai {
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) clamp(380px, 34%, 460px);
   grid-template-rows: minmax(0, 1fr);
 }
 
-.novel-lead-body,
-.novel-lead-doc,
-.novel-loading-page,
-.novel-lead-aside {
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-}
-
-.novel-lead-doc {
+.novel-root.is-lead-ai .novel-lead-aside {
   grid-column: 1;
   grid-row: 1;
+  min-width: 0;
 }
 
-/* ★ 作品库在 AI/人工下都占满主区，只有「书稿」才在 AI 主导时缩成手稿栏（实测曾被压成窄缝）。 */
-.novel-lead-body {
+/* 入口页（还没有作品）不需要书稿栏：会话入口独占整宽 */
+.novel-root.is-lead-ai .novel-lead-body {
   grid-column: 1 / -1;
   grid-row: 1;
-  overflow: auto;
 }
 
-.novel-lead-aside {
+.novel-root.is-lead-ai .novel-lead-doc {
+  display: none;
   grid-column: 2;
   grid-row: 1;
+  min-width: 0;
+  overflow: hidden;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.novel-root.is-lead-ai .novel-lead-doc.is-drawer {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 窄屏：书稿改为侧拉抽屉，默认收起 */
+@media (max-width: 1100px) {
+  .novel-root.is-lead-ai {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .novel-root.is-lead-ai .novel-lead-doc.is-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: calc(var(--z-overlay) + 20);
+    width: min(560px, 86vw);
+    border-left: 1px solid var(--color-border);
+    box-shadow: var(--shadow-3);
+  }
+}
+
+/* 书稿栏内部：单列，目录与创作助手收起，只留正文 */
+.novel-lead-doc.is-drawer {
   display: flex;
   flex-direction: column;
   overflow: hidden;
 }
 
-/* 手稿栏：单列，目录与创作助手都收起，只留正文 */
-.novel-lead-doc.is-behind-assistant {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.novel-lead-doc.is-behind-assistant .novel-workspace {
+.novel-lead-doc.is-drawer .novel-workspace {
   display: flex;
   min-height: 0;
   flex: 1 1 auto;
   flex-direction: column;
 }
 
-.novel-lead-doc.is-behind-assistant .novel-workspace-body {
+.novel-lead-doc.is-drawer .novel-workspace-body {
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   flex: 1 1 auto;
 }
 
-.novel-lead-doc.is-behind-assistant .novel-directory,
-.novel-lead-doc.is-behind-assistant .novel-assistant {
+.novel-lead-doc.is-drawer .novel-assistant {
   display: none;
 }
 
-.novel-lead-doc.is-behind-assistant .novel-editor {
+.novel-lead-doc.is-drawer .novel-editor {
   min-height: 0;
   flex: 1 1 auto;
 }
 
-.novel-lead-doc.is-behind-assistant .novel-prose-input {
+.novel-lead-doc.is-drawer .novel-prose-input {
   min-height: 0;
   flex: 1 1 auto;
-  font-size: var(--font-size-sm);
-  line-height: 1.8;
-  padding: var(--space-3);
+  padding: var(--space-4);
+  line-height: var(--line-height-reading);
 }
 
-.novel-lead-doc.is-behind-assistant .novel-workspace-head {
-  padding: var(--space-2) var(--space-3);
-}
-
-.novel-lead-doc.is-behind-assistant .novel-workspace-status .novel-button,
-.novel-lead-doc.is-behind-assistant .novel-workspace-tabs {
+.novel-lead-doc.is-drawer .novel-workspace-status .novel-button,
+.novel-lead-doc.is-drawer .novel-workspace-tabs {
   display: none;
-}
-
-@media (max-width: 1100px) {
-  .novel-root.is-lead-ai {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: minmax(0, 1fr) 40vh;
-  }
-
-  .novel-root.is-lead-ai .novel-lead-aside {
-    grid-column: 1;
-    grid-row: 1;
-  }
-
-  .novel-root.is-lead-ai .novel-lead-doc {
-    grid-column: 1;
-    grid-row: 2;
-    border-right: 0;
-    border-top: 1px solid var(--color-border);
-  }
 }
 
 /* 首屏压缩 + 平台底本 */

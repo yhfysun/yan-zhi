@@ -50,11 +50,11 @@ describe('NovelLibraryView', () => {
     createButtons.find((button) => button.textContent?.includes('创建第一部小说'))?.click();
     await nextTick();
 
-    const input = document.querySelector('.novel-dialog input') as HTMLInputElement;
+    const input = document.querySelector('.novel-modal-field input') as HTMLInputElement;
     input.value = '雾隐镇的第七码头';
     input.dispatchEvent(new Event('input'));
     await nextTick();
-    const submit = [...document.querySelectorAll('.novel-dialog button')]
+    const submit = [...document.querySelectorAll('.novel-modal-foot button')]
       .find((button) => button.textContent?.includes('创建并开始写作')) as HTMLButtonElement;
     submit.click();
 

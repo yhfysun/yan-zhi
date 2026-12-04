@@ -388,49 +388,43 @@ function onFoundationWheel(event: WheelEvent): void {
       </div>
     </section>
 
-    <footer class="novel-library-foot">
-      <Library :size="14" />
-      <span>作品保存到服务端，可从图书馆取材，完稿后发布为不可变修订。</span>
-    </footer>
-
     <Teleport to="body">
-      <div v-if="createOpen" class="novel-dialog-mask" @click.self="createOpen = false">
-        <section class="novel-dialog" role="dialog" aria-modal="true" aria-labelledby="novel-create-title">
-          <header class="novel-dialog-head">
+      <div v-if="createOpen" class="novel-modal-mask" @click.self="createOpen = false">
+        <section class="novel-modal" role="dialog" aria-modal="true" aria-labelledby="novel-create-title">
+          <header class="novel-modal-head">
             <div>
-              <span class="novel-eyebrow">NEW STORY</span>
               <h2 id="novel-create-title">建立小说项目</h2>
             </div>
-            <button type="button" class="novel-icon-button" aria-label="关闭" @click="createOpen = false">
+            <button type="button" class="novel-modal-icon" aria-label="关闭" @click="createOpen = false">
               <X :size="16" />
             </button>
           </header>
-          <div class="novel-dialog-body">
-            <label class="novel-field">
+          <div class="novel-modal-body">
+            <label class="novel-modal-field">
               <span>作品名称</span>
               <input v-model="form.title" autofocus placeholder="例如：雾隐镇的第七码头" @keydown.enter="submitCreate">
             </label>
-            <div class="novel-form-grid">
-              <label class="novel-field">
+            <div class="novel-modal-grid">
+              <label class="novel-modal-field">
                 <span>作品类型</span>
                 <select v-model="form.kind">
                   <option value="long-novel">长篇连载</option>
                   <option value="short-story">独立短篇</option>
                 </select>
               </label>
-              <label class="novel-field">
+              <label class="novel-modal-field">
                 <span>题材</span>
                 <input v-model="form.genre" placeholder="悬疑、都市、科幻…">
               </label>
             </div>
-            <label class="novel-field">
+            <label class="novel-modal-field">
               <span>一句话故事</span>
               <textarea v-model="form.logline" rows="3" placeholder="用一句话说清主角、冲突和钩子"></textarea>
             </label>
           </div>
-          <footer class="novel-dialog-foot">
-            <button type="button" class="novel-button" @click="createOpen = false">取消</button>
-            <button type="button" class="novel-button novel-button-primary" :disabled="!form.title.trim()" @click="submitCreate">
+          <footer class="novel-modal-foot">
+            <button type="button" class="novel-modal-button" @click="createOpen = false">取消</button>
+            <button type="button" class="novel-button novel-modal-primary" :disabled="!form.title.trim()" @click="submitCreate">
               创建并开始写作
             </button>
           </footer>
@@ -439,20 +433,20 @@ function onFoundationWheel(event: WheelEvent): void {
     </Teleport>
 
     <Teleport to="body">
-      <div v-if="deleteTarget" class="novel-dialog-mask" @click.self="deleteTarget = null">
-        <section class="novel-dialog" role="alertdialog" aria-modal="true" aria-labelledby="novel-delete-title">
-          <header class="novel-dialog-head">
+      <div v-if="deleteTarget" class="novel-modal-mask" @click.self="deleteTarget = null">
+        <section class="novel-modal" role="alertdialog" aria-modal="true" aria-labelledby="novel-delete-title">
+          <header class="novel-modal-head">
             <h2 id="novel-delete-title">删除小说项目</h2>
-            <button type="button" class="novel-icon-button" aria-label="关闭" @click="deleteTarget = null">×</button>
+            <button type="button" class="novel-modal-icon" aria-label="关闭" @click="deleteTarget = null">×</button>
           </header>
-          <div class="novel-dialog-body">
+          <div class="novel-modal-body">
             <p>「{{ deleteTarget.title }}」的全部章节、记忆和发布快照都会被删除，无法恢复。</p>
           </div>
-          <footer class="novel-dialog-foot">
-            <button type="button" class="novel-button" @click="deleteTarget = null">取消</button>
+          <footer class="novel-modal-foot">
+            <button type="button" class="novel-modal-button" @click="deleteTarget = null">取消</button>
             <button
               type="button"
-              class="novel-button novel-button-primary"
+              class="novel-button novel-modal-primary"
               @click="emit('delete', deleteTarget.id); deleteTarget = null"
             >确认删除</button>
           </footer>

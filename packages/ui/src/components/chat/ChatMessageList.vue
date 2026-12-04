@@ -583,7 +583,19 @@
       <div class="wf-welcome-foot">提示：点上方「可用工作流」勾选几个，我就能用 wf_&lt;id&gt; 工具调用它们</div>
     </div>
 
-    <slot v-if="!isCodeMode && !isWorkflowMode && store.currentMessages.length === 0 && !store.streaming && !historyLoading" name="welcome">
+    <div v-if="isNovelMode && store.currentMessages.length === 0 && !store.streaming && !historyLoading" class="novel-welcome">
+      <div class="novel-welcome-head">
+        <el-icon :size="22"><Reading /></el-icon>
+        <h2>作者助手</h2>
+      </div>
+      <div class="novel-welcome-cards">
+        <button v-for="item in NOVEL_STARTERS" :key="item.title" type="button" @click="applyNovelStarter(item.prompt)">
+          <strong>{{ item.title }}</strong>
+          <span>{{ item.detail }}</span>
+        </button>
+      </div>
+    </div>
+    <slot v-if="!isCodeMode && !isWorkflowMode && !isNovelMode && store.currentMessages.length === 0 && !store.streaming && !historyLoading" name="welcome">
       <ChatWelcome />
     </slot>
     <div v-if="isCodeMode && store.currentMessages.length === 0 && !store.streaming && !historyLoading" class="code-welcome">
@@ -817,7 +829,7 @@
 import {
   ChatDotRound, CaretRight, CaretBottom, ArrowDown, ArrowRight, Loading, CircleCheck,
   CircleClose, CopyDocument, EditPen, Files, Delete, View, Fold, Refresh, Link, Download,
-  Grid, Document, Connection, ChatLineSquare, Lock, WarningFilled, Timer,
+  Grid, Document, Connection, ChatLineSquare, Lock, WarningFilled, Timer, Reading,
 } from '@element-plus/icons-vue';
 import { ref, reactive, watch, nextTick, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
 import { ElMessage } from 'element-plus';
@@ -1296,6 +1308,16 @@ onBeforeUnmount(() => {
 // ===== 工作流模式空态 =====
 // 与开发模式同一思路：不给它套办公模式的场景轮播欢迎卡（白底大卡塞窄栏很丑）
 const isWorkflowMode = computed(() => activeMode.value === 'wf');
+// 小说模式：欢迎页换成作者助手的写作起手式，不显示办公场景卡。
+const isNovelMode = computed(() => activeMode.value === 'novel');
+const NOVEL_STARTERS = [
+  { title: '写一个长篇开局', detail: '世界观 / 主角 / 首个冲突', prompt: '帮我构思一个长篇小说开局：世界观、主角、主要冲突，以及能撑起前十章的悬念。' },
+  { title: '续写当前章节', detail: '接着已有正文往下写', prompt: '接着当前章节的正文往下写，保持人称、节奏和已确认的事实设定。' },
+  { title: '检查连续性', detail: '对照事实与伏笔找冲突', prompt: '检查当前章节与已确认事实、伏笔是否冲突，列出具体段落。' },
+];
+function applyNovelStarter(prompt: string): void {
+  input.value = prompt;
+}
 const WF_TIPS = [
   '运行短剧流水线并看每个节点的输出',
   '这次运行卡在哪个节点了',
@@ -1915,6 +1937,55 @@ watch(activeNavRound, () => {
   width: 100%;
 }
 .code-welcome-greeting { text-align: center; }
+
+/* 小说模式欢迎页：只给写作起手式，不混入办公场景卡 */
+.novel-welcome {
+  display: grid;
+  gap: 18px;
+  justify-items: center;
+  padding: 48px 24px;
+}
+.novel-welcome-head {
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+  color: var(--color-primary, #4f46e5);
+}
+.novel-welcome-head h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--skin-text, var(--el-text-color-primary, #1e293b));
+}
+.novel-welcome-cards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: center;
+  max-width: 640px;
+}
+.novel-welcome-cards button {
+  display: grid;
+  gap: 2px;
+  min-width: 180px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border, #e2e6ee);
+  border-radius: 12px;
+  background: var(--color-surface, #fff);
+  text-align: left;
+  cursor: pointer;
+}
+.novel-welcome-cards button:hover {
+  border-color: var(--color-primary, #4f46e5);
+}
+.novel-welcome-cards strong {
+  font-size: 13px;
+  color: var(--skin-text, var(--el-text-color-primary, #1e293b));
+}
+.novel-welcome-cards span {
+  font-size: 12px;
+  color: var(--color-text-tertiary, #8b93a1);
+}
 /* 与办公模式 cw-avatar 同款小图标 */
 .code-welcome-avatar {
   width: 44px; height: 44px;

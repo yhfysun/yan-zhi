@@ -1,5 +1,6 @@
 import type { PluginManifest, PluginModule } from '@yan-zhi/core';
 import { createNovelStudioRouter } from './novel-studio/routes.js';
+import { buildNovelChapterTools } from './novel-studio/tools.js';
 
 export const NOVEL_STUDIO_ID = 'novel-studio';
 
@@ -32,6 +33,8 @@ const novelStudioModule: PluginModule = {
       const target = app as { use: (handler: unknown) => void };
       target.use(createNovelStudioRouter());
     });
+    // 作者助手要能真正改稿：没有这两个工具，模型只能「聊」小说、正文不会变。
+    for (const tool of buildNovelChapterTools()) ctx.registerTool(tool);
   },
 };
 

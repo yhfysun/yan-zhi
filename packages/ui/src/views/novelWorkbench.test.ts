@@ -99,9 +99,10 @@ describe('NovelWorkbench', () => {
     expect(WORKBENCH).toContain('leadOf(\'novel\')');
     expect(WORKBENCH).toContain('setLead(\'novel\'');
     expect(CSS).toContain('.novel-root.is-lead-ai');
-    expect(CSS).toContain('grid-template-columns: 320px minmax(0, 1fr)');
-    expect(CSS).toContain('.novel-lead-doc.is-behind-assistant');
+    expect(CSS).toContain('grid-template-columns: minmax(0, 1fr) clamp(380px, 34%, 460px)');
+    expect(CSS).toContain('.novel-lead-doc.is-drawer');
     expect(ASSISTANT).toContain('ChatInputArea');
+    expect(WORKBENCH).toContain('NovelAiEntry');
     expect(ASSISTANT).toContain("emit('takeover')");
   });
 

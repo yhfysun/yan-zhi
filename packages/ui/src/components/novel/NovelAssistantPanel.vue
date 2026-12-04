@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import {
+  ArrowLeft,
   ArrowRight,
   Compass,
   PenLine,
@@ -26,6 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (event: 'handoff'): void;
   (event: 'takeover'): void;
+  (event: 'back'): void;
 }>();
 
 const chat = useChat();
@@ -58,8 +60,17 @@ function fill(prompt: string): void {
   <aside class="nap" :class="`is-lead-${lead}`" aria-label="作者助手">
     <header class="nap-head">
       <div class="nap-title">
+        <button
+          v-if="lead === 'ai' && project"
+          type="button"
+          class="nap-back"
+          aria-label="返回作品列表"
+          @click="emit('back')"
+        >
+          <ArrowLeft :size="14" />
+        </button>
         <Sparkles :size="15" />
-        <strong>作者助手</strong>
+        <strong>{{ project && lead === 'ai' ? project.title : '作者助手' }}</strong>
       </div>
       <button
         type="button"
@@ -154,6 +165,18 @@ function fill(prompt: string): void {
   gap: var(--space-2);
   padding: 0 var(--space-3);
   border-bottom: 1px solid var(--color-border);
+}
+
+.nap-back {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
 }
 
 .nap-title {
