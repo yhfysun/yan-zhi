@@ -77,6 +77,7 @@ import {
 } from '../../stores/mode';
 import { isModeWindow } from '../../utils/modeWindow';
 import { usePluginStore } from '../../stores/plugin';
+import { groupModeDefs } from './mode-groups';
 import { isCapacitor } from '../../api/client';
 import { titleBarOverlayOpen } from '../../composables/useTitleBarOverlay';
 import HoverMenu from '../HoverMenu.vue';
@@ -155,7 +156,7 @@ function shortLabel(def: ModeDef): string {
  *    不出现置灰项、不带「需升级」提示文字。授权是硬边界，不是可选项。
  */
 const menuItems = computed<HoverMenuItem[]>(() => {
-  const modes = visibleModeDefs.value.map((def) => {
+  const toItem = (def: typeof visibleModeDefs.value[number]): HoverMenuItem => {
     const base = {
       key: def.key,
       label: shortLabel(def),
@@ -173,9 +174,26 @@ const menuItems = computed<HoverMenuItem[]>(() => {
     return enabled
       ? { ...base, check: on }
       : { ...base, desc: undefined, disabled: true, disabledReason: '对应插件未启用' };
+  };
+
+  const currentKey = currentDef.value?.key || '';
+  const groups = groupModeDefs(visibleModeDefs.value, currentKey);
+  // 组内只有一项时直接摊平，避免「点进去只有一个模式」的多余层级。
+  const grouped = groups.map((group) => {
+    const children = group.modes.map(toItem);
+    if (children.length === 1) return children[0];
+    const active = children.some((child) => child.check);
+    return {
+      key: `group-${group.key}`,
+      label: group.label,
+      desc: `${children.length} 个模式`,
+      check: active,
+      children,
+    } satisfies HoverMenuItem;
   });
+
   return [
-    ...modes,
+    ...grouped,
     { key: 'mode-menu-divider', label: '', divider: true },
     { key: '__open_standalone__', label: '在独立窗口打开', icon: TopRight },
   ];
