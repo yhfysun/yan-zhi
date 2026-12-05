@@ -2,8 +2,8 @@
   <div class="page live-page">
     <header class="page-header">
       <div>
-        <h2 class="page-title">直播</h2>
-        <div class="page-sub">宠物主播 · 本地预演</div>
+        <h2 class="page-title">直播模式</h2>
+        <div class="page-sub">{{ livePageSubtitle }}</div>
       </div>
       <div class="header-actions">
         <span class="live-status" :class="{ 'live-status--on': live }">
@@ -107,10 +107,31 @@
 
       <aside class="live-panel">
         <div class="live-card">
-          <div class="live-card__title">场景</div>
+          <div class="live-card__title">直播模式</div>
+          <div class="live-modes" role="group" aria-label="直播模式">
+            <button
+              v-for="m in LIVE_MODES"
+              :key="m.key"
+              type="button"
+              class="live-mode"
+              :class="{ active: activeLiveMode.key === m.key }"
+              :aria-pressed="activeLiveMode.key === m.key"
+              @click="pickLiveMode(m.key)"
+            >
+              <component :is="LIVE_MODE_ICONS[m.key]" :size="16" />
+              <span>
+                <strong>{{ m.label }}</strong>
+                <small>{{ m.desc }}</small>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="live-card">
+          <div class="live-card__title">画面场景</div>
           <div class="live-scenes">
             <button
-              v-for="s in scenes"
+              v-for="s in modeScenes"
               :key="s.key"
               type="button"
               class="live-scene-btn"
@@ -121,6 +142,52 @@
             >{{ s.label }}</button>
           </div>
           <div v-if="pendingScenesHint" class="live-hint">{{ pendingScenesHint }}</div>
+        </div>
+
+        <div class="live-card live-readiness" aria-live="polite">
+          <div class="live-readiness__head">
+            <div>
+              <div class="live-card__title">开播接入检查</div>
+              <div class="live-readiness__summary">{{ readinessSummary }}</div>
+            </div>
+            <span class="live-readiness__badge" :class="{ 'is-ready': canStartRealLive }">
+              {{ canStartRealLive ? '已就绪' : '待配置' }}
+            </span>
+          </div>
+          <ul class="live-readiness__list">
+            <li v-for="item in readinessItems" :key="item.key">
+              <span class="live-readiness__dot" :class="{ 'is-ready': item.ready, 'is-warn': item.warn }" />
+              <div>
+                <strong>{{ item.label }}</strong>
+                <small>{{ item.detail }}</small>
+              </div>
+            </li>
+          </ul>
+          <div v-if="live" class="live-readiness__runtime">
+            官方评论：{{ OFFICIAL_TASK_TEXT[officialState?.taskStatus || 'idle'] }}
+            <span v-if="officialState?.lastError" class="live-hint--err"> · {{ officialState.lastError }}</span>
+          </div>
+          <div class="live-readiness__automation">
+            <label>
+              <el-switch v-model="autoOfficialOnStart" size="small" @change="saveLiveAutomation" />
+              <span>自动评论</span>
+            </label>
+            <label>
+              <el-switch v-model="autoStreamOnStart" size="small" @change="saveLiveAutomation" />
+              <span>自动推流</span>
+            </label>
+          </div>
+          <div class="live-readiness__actions">
+            <el-button size="small" type="primary" :disabled="live" @click="handleReadinessAction">
+              {{ readinessActionText }}
+            </el-button>
+            <el-button v-if="!officialState?.configured" size="small" @click="openOfficialSource">
+              去配置官方接入
+            </el-button>
+          </div>
+          <div class="live-hint live-readiness__note">
+            扫码登录只完成账号身份；抖音直播评论还需要开放平台直播玩法授权和公网回调，配置一次后即可一键开播。
+          </div>
         </div>
 
         <div class="live-card">
@@ -320,9 +387,76 @@
           <el-select v-model="sourceKind" size="small" class="live-select" :disabled="sourceBusy" @change="onSourceKind">
             <el-option label="关闭" value="off" />
             <el-option label="模拟弹幕流" value="replay" />
-            <el-option label="抖音直播间" value="douyin" />
-            <el-option label="快手直播间" value="kuaishou" />
+            <el-option label="抖音开放平台（官方回调）" value="douyin-official" />
+            <el-option label="快手开放平台（暂无实时评论接口）" value="kuaishou-official" disabled />
+            <el-option label="抖音网页兼容抓取" value="douyin" />
+            <el-option label="快手网页兼容抓取" value="kuaishou" />
           </el-select>
+          <div v-if="sourceKind === 'douyin-official'" class="live-official-source">
+            <div class="live-hint">
+              先让直播间挂载该直播玩法，再启动评论推送。凭据加密保存在本机，Secret 不会回显。
+            </div>
+            <el-input
+              v-model="douyinAppId"
+              size="small"
+              placeholder="直播玩法 AppID（tt...）"
+              :disabled="officialBusy"
+            />
+            <el-input
+              v-model="douyinRoomId"
+              size="small"
+              placeholder="直播间 ID 或直播间链接"
+              :disabled="officialBusy"
+            />
+            <el-input
+              v-model="douyinAppSecret"
+              size="small"
+              type="password"
+              show-password
+              :placeholder="officialState?.hasAppSecret ? 'App Secret 已保存，留空不修改' : '直播玩法 App Secret'"
+              :disabled="officialBusy"
+            />
+            <el-input
+              v-model="douyinPushSecret"
+              size="small"
+              type="password"
+              show-password
+              :placeholder="officialState?.hasPushSecret ? '推送签名 Secret 已保存，留空不修改' : '数据推送签名 Secret'"
+              :disabled="officialBusy"
+            />
+            <div class="live-hint">
+              回调路径：<code>{{ officialState?.callbackPath || '/api/live/webhooks/douyin' }}</code>
+              ，需在开放平台配置为公网 HTTPS 地址。
+            </div>
+            <div class="live-actions">
+              <el-button size="small" :loading="officialBusy" @click="saveOfficialConfig">保存凭据</el-button>
+              <el-button
+                size="small"
+                type="primary"
+                :loading="officialBusy"
+                :disabled="!live || !officialState?.configured"
+                @click="startOfficialTask"
+              >启动评论推送</el-button>
+              <el-button
+                size="small"
+                :loading="officialBusy"
+                :disabled="!officialState?.configured"
+                @click="stopOfficialTask"
+              >停止</el-button>
+              <el-button
+                size="small"
+                :loading="officialBusy"
+                :disabled="!officialState?.configured"
+                @click="queryOfficialTask"
+              >查状态</el-button>
+            </div>
+            <div v-if="officialState" class="live-hint">
+              任务：{{ OFFICIAL_TASK_TEXT[officialState.taskStatus] || officialState.taskStatus }}
+              · 回调 {{ officialState.callbackCount }} 次
+              <span v-if="officialState.lastCommentAt"> · 最近评论 {{ formatOfficialTime(officialState.lastCommentAt) }}</span>
+            </div>
+            <div v-if="officialState?.lastError" class="live-hint live-hint--err">{{ officialState.lastError }}</div>
+          </div>
           <div v-if="sourceKind === 'douyin' || sourceKind === 'kuaishou'" class="live-voice-row">
             <el-input
               v-model="sourceUrl"
@@ -334,7 +468,10 @@
             <el-button size="small" type="primary" :disabled="sourceBusy" @click="applyWebSource">接入</el-button>
           </div>
           <div v-if="sourceKind === 'douyin' || sourceKind === 'kuaishou'" class="live-hint">
-            会用应用内浏览器打开该直播间读弹幕（延迟 1~3 秒，需桌面版）
+            兼容模式：应用内浏览器读取页面弹幕，平台改版时可能失效（需桌面版）。
+          </div>
+          <div v-if="sourceKind === 'kuaishou'" class="live-hint live-hint--warn">
+            快手公开文档目前只有直播间挂载/直播助手，未提供实时评论 API；当前只能使用兼容抓取。
           </div>
           <div v-if="sourceHint" class="live-hint" :class="{ 'live-hint--err': sourceHintIsError }">{{ sourceHint }}</div>
         </div>
@@ -407,14 +544,15 @@
 
 <script setup lang="ts">
 /**
- * 直播页（B0：宠物主体 + 场景画布 + 播报调度）
+ * 直播页：人工直播 / 宠物直播 / 直播游戏三种使用模式。
  *
- * 刻意只做"宠物主播"这一个场景：虚拟人还没接、窗口捕获还没做，
- * 先摆一排空壳场景只会让入口看起来能用其实不能用。
+ * 三种模式复用同一条「画面合成 → 音频混音 → 编码推流」管线；
+ * 第一层只决定直播任务，第二层才选择具体画面来源，避免技术选项先于使用目标。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Promotion, VideoCamera, VideoPause, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
+import { Gamepad2, PawPrint, UserRound } from 'lucide-vue-next'
 import { api } from '../api/client'
 import PetPerformer from '../components/live/PetPerformer.vue'
 import AvatarPerformer from '../components/live/AvatarPerformer.vue'
@@ -588,6 +726,7 @@ onMounted(() => {
   // 组件挂载后引擎才就绪；拉一次玩法清单供面板渲染
   nextTick(() => syncGameModeList())
   void refreshStudioTemplates()
+  void refreshOfficial()
   window.addEventListener('keydown', onLiveGameHotkey)
 })
 
@@ -599,17 +738,176 @@ watch(
     nextTick(() => syncGameModeList())
   },
 )
-/* ---------- 弹幕源（2026-11-01：模拟流之外接入抖音/快手网页抓取） ---------- */
+/* ---------- 弹幕源：官方回调优先，网页抓取只作兼容兜底 ---------- */
 
-type SourceKind = 'off' | 'replay' | 'douyin' | 'kuaishou'
+type SourceKind = 'off' | 'replay' | 'douyin-official' | 'kuaishou-official' | 'douyin' | 'kuaishou'
 const sourceKind = ref<SourceKind>('off')
 const sourceUrl = ref('')
 const sourceBusy = ref(false)
 const sourceHint = ref('')
 const sourceHintIsError = ref(false)
 
-/** 切换弹幕源；douyin/kuaishou 走「接入」按钮带上链接，这里只处理 off/replay */
+interface DouyinOfficialState {
+  configured: boolean
+  appId: string
+  roomId: string
+  hasAppSecret: boolean
+  hasPushSecret: boolean
+  callbackPath: string
+  taskStatus: 'idle' | 'starting' | 'running' | 'stopping' | 'stopped' | 'error'
+  taskId: string
+  taskStartedAt: number | null
+  lastError: string
+  callbackCount: number
+  lastCallbackAt: number | null
+  lastCommentAt: number | null
+  docsUrl: string
+}
+
+const OFFICIAL_TASK_TEXT: Record<DouyinOfficialState['taskStatus'], string> = {
+  idle: '未启动',
+  starting: '启动中',
+  running: '运行中',
+  stopping: '停止中',
+  stopped: '已停止',
+  error: '异常',
+}
+
+const officialState = ref<DouyinOfficialState | null>(null)
+const officialChecked = ref(false)
+const officialBusy = ref(false)
+const douyinAppId = ref('')
+const douyinRoomId = ref('')
+const douyinAppSecret = ref('')
+const douyinPushSecret = ref('')
+
+function unwrapApi<T = any>(value: unknown): T {
+  const box = value as { data?: T } | T
+  return ((box as { data?: T })?.data ?? box) as T
+}
+
+function applyOfficialState(next: DouyinOfficialState | null | undefined): void {
+  if (!next) return
+  officialState.value = next
+  douyinAppId.value = next.appId || douyinAppId.value
+  douyinRoomId.value = next.roomId || douyinRoomId.value
+}
+
+function officialError(prefix: string, error: unknown): string {
+  return `${prefix}：${error instanceof Error ? error.message : String(error || '未知错误')}`
+}
+
+async function refreshOfficial(): Promise<void> {
+  try {
+    const d = unwrapApi<any>(await api.get('/live/official'))
+    applyOfficialState(d?.douyin)
+    if (d?.douyin?.taskStatus === 'running' && sourceKind.value === 'off') {
+      sourceKind.value = 'douyin-official'
+    }
+  } catch {
+    // 官方接口未配置时保留页面可操作态，不能阻断整张直播页。
+  } finally {
+    officialChecked.value = true
+  }
+}
+
+async function saveOfficialConfig(): Promise<void> {
+  officialBusy.value = true
+  sourceHint.value = ''
+  try {
+    const d = unwrapApi<any>(await api.put('/live/official/douyin', {
+      appId: douyinAppId.value.trim(),
+      roomId: douyinRoomId.value.trim(),
+      appSecret: douyinAppSecret.value,
+      pushSecret: douyinPushSecret.value,
+    }))
+    if (d?.ok === false) throw new Error(d?.error || '保存失败')
+    applyOfficialState(d?.douyin)
+    douyinAppSecret.value = ''
+    douyinPushSecret.value = ''
+    sourceHintIsError.value = false
+    sourceHint.value = '抖音直播开放平台凭据已加密保存'
+  } catch (e) {
+    sourceHintIsError.value = true
+    sourceHint.value = officialError('保存官方凭据失败', e)
+  } finally {
+    officialBusy.value = false
+  }
+}
+
+async function startOfficialTask(silent = false): Promise<void> {
+  officialBusy.value = true
+  sourceHint.value = ''
+  try {
+    const d = unwrapApi<any>(await api.post('/live/official/douyin/start'))
+    if (d?.ok === false) throw new Error(d?.error || '启动失败')
+    applyOfficialState(d?.douyin)
+    sourceHintIsError.value = false
+    sourceHint.value = '抖音官方评论推送任务已启动'
+    if (silent) ElMessage.success('抖音官方评论已自动接入')
+  } catch (e) {
+    sourceHintIsError.value = true
+    sourceHint.value = officialError('启动评论推送失败', e)
+    if (silent) ElMessage.warning(sourceHint.value)
+    await refreshOfficial()
+  } finally {
+    officialBusy.value = false
+  }
+}
+
+async function stopOfficialTask(): Promise<void> {
+  officialBusy.value = true
+  sourceHint.value = ''
+  try {
+    const d = unwrapApi<any>(await api.post('/live/official/douyin/stop'))
+    if (d?.ok === false) throw new Error(d?.error || '停止失败')
+    applyOfficialState(d?.douyin)
+    sourceHintIsError.value = false
+    sourceHint.value = '抖音官方评论推送任务已停止'
+  } catch (e) {
+    sourceHintIsError.value = true
+    sourceHint.value = officialError('停止评论推送失败', e)
+    await refreshOfficial()
+  } finally {
+    officialBusy.value = false
+  }
+}
+
+async function queryOfficialTask(): Promise<void> {
+  officialBusy.value = true
+  sourceHint.value = ''
+  try {
+    const d = unwrapApi<any>(await api.get('/live/official/douyin/status'))
+    if (d?.ok === false) throw new Error(d?.error || '查询失败')
+    applyOfficialState(d?.douyin)
+    sourceHintIsError.value = false
+    sourceHint.value = d?.status === 3
+      ? '抖音官方任务运行中'
+      : d?.status === 2
+        ? '抖音官方任务尚未启动'
+        : '抖音官方任务不存在（检查是否挂载玩法/是否关播）'
+  } catch (e) {
+    sourceHintIsError.value = true
+    sourceHint.value = officialError('查询评论推送状态失败', e)
+    await refreshOfficial()
+  } finally {
+    officialBusy.value = false
+  }
+}
+
+function formatOfficialTime(value: number | null | undefined): string {
+  if (!value) return ''
+  return new Date(value).toLocaleTimeString('zh-CN', { hour12: false })
+}
+
+/** 切换弹幕源；网页兼容模式走「接入」按钮，这里只处理本地源 */
 async function onSourceKind(kind: SourceKind) {
+  if (kind === 'douyin-official' || kind === 'kuaishou-official') {
+    await postSource('off', '')
+    sourceHint.value = ''
+    if (kind === 'douyin-official') void refreshOfficial()
+    return
+  }
   if (kind === 'douyin' || kind === 'kuaishou') return
   await postSource(kind, '')
 }
@@ -657,6 +955,59 @@ const renderer = ref<'2d' | '3d'>(petStore.settings.renderer === '3d' ? '3d' : '
 const PENDING_SCENES = new Set<LiveScene>()
 const scenes = LIVE_SCENES.map((s) => ({ ...s, disabled: false, hint: '' }))
 const pendingScenesHint = ''
+
+type LiveModeKey = 'manual' | 'pet' | 'game'
+
+const LIVE_MODES: Array<{
+  key: LiveModeKey
+  label: string
+  desc: string
+  defaultScene: LiveScene
+  scenes: LiveScene[]
+}> = [
+  {
+    key: 'manual',
+    label: '人工直播',
+    desc: '人工把控节奏 · 虚拟人出镜或任务实录',
+    defaultScene: 'avatar-full',
+    scenes: ['avatar-full', 'task-live'],
+  },
+  {
+    key: 'pet',
+    label: '宠物直播',
+    desc: 'AI 宠物主播 · 自主互动与陪伴',
+    defaultScene: 'pet-full',
+    scenes: ['pet-full', 'duo'],
+  },
+  {
+    key: 'game',
+    label: '直播游戏',
+    desc: '游戏画面主位 · 解说或弹幕玩法',
+    defaultScene: 'game-pip',
+    scenes: ['game-pip', 'danmaku-game'],
+  },
+]
+
+const LIVE_MODE_ICONS = {
+  manual: UserRound,
+  pet: PawPrint,
+  game: Gamepad2,
+}
+
+const activeLiveMode = computed(() => (
+  LIVE_MODES.find((mode) => mode.scenes.includes(liveStore.scene)) || LIVE_MODES[1]
+))
+const modeScenes = computed(() => {
+  const allowed = new Set(activeLiveMode.value.scenes)
+  return scenes.filter((scene) => allowed.has(scene.key))
+})
+
+function pickLiveMode(key: LiveModeKey): void {
+  const mode = LIVE_MODES.find((item) => item.key === key)
+  if (!mode) return
+  pickScene(mode.defaultScene)
+}
+
 const isCaptureScene = computed(
   () => liveStore.scene === 'task-live' || liveStore.scene === 'game-pip'
 )
@@ -721,6 +1072,98 @@ const streamState = ref<'idle' | 'live' | 'error' | 'reconnecting'>('idle')
 let streamHandle: LiveStreamHandle | null = null
 let offStreamStatus: (() => void) | null = null
 let stoppingStream = false
+
+const AUTO_OFFICIAL_KEY = 'live:auto-official-comments'
+const AUTO_STREAM_KEY = 'live:auto-stream'
+
+function readAutoPreference(key: string, fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(key)
+    return raw == null ? fallback : raw === '1'
+  } catch {
+    return fallback
+  }
+}
+
+const autoOfficialOnStart = ref(readAutoPreference(AUTO_OFFICIAL_KEY, true))
+const autoStreamOnStart = ref(readAutoPreference(AUTO_STREAM_KEY, true))
+const streamConfigured = computed(() => isRtmpUrl(streamUrl.value.trim()))
+const canStartRealLive = computed(() => !!officialState.value?.configured && streamConfigured.value)
+const readinessSummary = computed(() => {
+  if (!officialChecked.value) return '正在检查直播接入状态'
+  if (canStartRealLive.value) return '开播后会自动接入官方评论并开始推流'
+  if (!officialState.value?.configured) return '还差抖音开放平台一次性配置'
+  if (!streamConfigured.value) return '还差直播平台推流地址'
+  return '检查完成后即可开播'
+})
+const livePageSubtitle = computed(() => {
+  if (!officialChecked.value) return '正在检查真实直播接入'
+  if (canStartRealLive.value) return '真实抖音直播已就绪 · 开播自动评论与推流'
+  if (!officialState.value?.configured) return '真实直播待配置 · 请先完成开播接入检查'
+  if (!streamConfigured.value) return '官方评论已配置 · 还差推流地址'
+  return '宠物主播 · 本地预演'
+})
+const readinessItems = computed(() => [
+  {
+    key: 'douyin',
+    label: '抖音官方评论',
+    ready: !!officialState.value?.configured,
+    warn: !officialState.value?.configured,
+    detail: officialState.value?.configured
+      ? `直播玩法 ${officialState.value.appId} 已保存`
+      : '需要开放平台直播玩法 AppID、Secret 和推送 Secret',
+  },
+  {
+    key: 'stream',
+    label: '推流地址',
+    ready: streamConfigured.value,
+    warn: !streamConfigured.value,
+    detail: streamConfigured.value
+      ? maskRtmpUrl(streamUrl.value)
+      : '从抖音直播后台复制 rtmp 地址与推流码',
+  },
+  {
+    key: 'automation',
+    label: '开播自动执行',
+    ready: autoOfficialOnStart.value || autoStreamOnStart.value,
+    warn: false,
+    detail: [
+      autoOfficialOnStart.value ? '评论自动启动' : '',
+      autoStreamOnStart.value ? '推流自动开始' : '',
+    ].filter(Boolean).join(' · ') || '开播后不自动执行，需手动接入',
+  },
+])
+const readinessActionText = computed(() => {
+  if (live.value) return '直播进行中'
+  if (!officialState.value?.configured) return '配置后一键开播'
+  if (!streamConfigured.value) return '填写推流地址'
+  return '一键开播'
+})
+
+function saveLiveAutomation(): void {
+  try {
+    localStorage.setItem(AUTO_OFFICIAL_KEY, autoOfficialOnStart.value ? '1' : '0')
+    localStorage.setItem(AUTO_STREAM_KEY, autoStreamOnStart.value ? '1' : '0')
+  } catch { /* 本地偏好读取失败不阻断开播 */ }
+}
+
+async function openOfficialSource(): Promise<void> {
+  sourceKind.value = 'douyin-official'
+  await nextTick()
+  document.querySelector('.live-official-source')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+async function handleReadinessAction(): Promise<void> {
+  if (!officialState.value?.configured) {
+    await openOfficialSource()
+    return
+  }
+  if (!streamConfigured.value) {
+    streamDialog.value = true
+    return
+  }
+  await onStart()
+}
 
 /** 断流重连：2s→4s→8s→15s，最多 5 次 */
 const MAX_RECONNECT = 5
@@ -876,12 +1319,34 @@ const caption = computed(() => liveStore.caption)
 /** 只播最后 6 条：更多会让动画层变成一堵墙 */
 const flyingDanmaku = computed(() => liveStore.danmaku.slice(-6))
 
-function onStart() {
+function onStart(): void {
   if (!liveStore.start()) return
-  // 开播即进直播模式：服务端只放行只读白名单，观众输入不可信
-  void setLiveMode(true)
   startDanmaku()
   liveStore.say(openingLine(), 'filler')
+  void startLiveAutomation()
+}
+
+async function startLiveAutomation(): Promise<void> {
+  // 开播即进直播模式：服务端只放行只读白名单，观众输入不可信
+  await setLiveMode(true)
+  if (!officialState.value?.configured) {
+    ElMessage.warning('抖音官方直播尚未配置，本次只启动本地预演')
+  } else if (autoOfficialOnStart.value) {
+    sourceKind.value = 'douyin-official'
+    await startOfficialTask(true)
+  }
+
+  if (autoStreamOnStart.value) {
+    if (!streamConfigured.value) {
+      ElMessage.warning('还没有推流地址，本次不会向抖音平台推流')
+    } else if (!streaming.value) {
+      await nextTick()
+      await confirmStream()
+      if (streamState.value === 'error') {
+        ElMessage.warning(`自动推流失败：${streamError.value || '请在推流面板检查地址'}`)
+      }
+    }
+  }
 }
 
 async function setLiveMode(on: boolean): Promise<void> {
@@ -1152,6 +1617,10 @@ function toggleStream() {
     return
   }
   streamError.value = ''
+  if (streamConfigured.value) {
+    void confirmStream()
+    return
+  }
   streamDialog.value = true
 }
 
