@@ -23,9 +23,9 @@
       </div>
     </div>
 
-    <!-- 知识页树 + 阅读 -->
+    <!-- 知识页树 + 阅读（宽度可拖动，localStorage 记忆） -->
     <div class="kb-pages-main">
-      <div class="kb-pages-tree">
+      <div class="kb-pages-tree" :style="{ flexBasis: pagesTreeWidth + 'px' }">
         <div class="kb-pages-tree-head"><span class="section-label">知识页</span></div>
         <div class="kb-pages-tree-body">
           <el-empty v-if="pages.length === 0" description="还没有知识页：收录来源 → 整理成提案 → 批准写入" :image-size="50" />
@@ -39,14 +39,29 @@
           </div>
         </div>
       </div>
+      <KbSplitter v-model="pagesTreeWidth" storage-key="kb.pagesTreeWidth" :min="180" :max="420" />
       <div class="kb-page-reader">
         <el-empty v-if="!current" description="点击左侧页面查看" :image-size="60" />
         <template v-else>
           <div class="kb-page-reader-head">
-            <span class="kb-page-reader-title">{{ current.title }}</span>
-            <span class="kb-page-reader-path">{{ current.path }} · rev {{ current.current_revision }}</span>
+            <div class="kb-page-reader-head-text">
+              <span class="kb-page-reader-title">{{ current.title }}</span>
+              <span class="kb-page-reader-path">{{ current.path }} · rev {{ current.current_revision }}</span>
+            </div>
+            <div v-if="!editing" class="kb-page-reader-actions">
+              <el-button size="small" @click="startEdit">编辑</el-button>
+            </div>
           </div>
-          <pre class="kb-page-reader-body">{{ current.content_md }}</pre>
+          <!-- 编辑模式：手编走修订记录（手编也是一版历史，不是覆盖） -->
+          <div v-if="editing" class="kb-page-edit">
+            <el-input v-model="draftTitle" size="small" placeholder="页面标题" />
+            <el-input v-model="draftContent" type="textarea" :rows="18" placeholder="页面 Markdown 内容" />
+            <div class="kb-page-edit-actions">
+              <el-button size="small" @click="cancelEdit">取消</el-button>
+              <el-button size="small" type="primary" :loading="saving" @click="saveEdit">保存（记一版修订）</el-button>
+            </div>
+          </div>
+          <pre v-else class="kb-page-reader-body">{{ current.content_md }}</pre>
           <div v-if="citations.length" class="kb-page-citations">
             <span class="section-label">引用（可回查原文）</span>
             <div v-for="c in citations" :key="c.id" class="kb-cite-item">
@@ -83,6 +98,7 @@
 
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
+import KbSplitter from './KbSplitter.vue';
 import { ElMessage } from 'element-plus';
 import {
   kbWorkbenchApi, PROPOSAL_KIND_LABEL, type ProposalLite,
@@ -96,6 +112,33 @@ const current = ref<any | null>(null);
 const citations = ref<any[]>([]);
 const reviewing = ref<ProposalLite | null>(null);
 const actingId = ref('');
+const pagesTreeWidth = ref(220);
+const editing = ref(false);
+const saving = ref(false);
+const draftTitle = ref('');
+const draftContent = ref('');
+
+function startEdit(): void {
+  if (!current.value) return;
+  draftTitle.value = String(current.value.title || '');
+  draftContent.value = String(current.value.content_md || '');
+  editing.value = true;
+}
+function cancelEdit(): void { editing.value = false; }
+async function saveEdit(): Promise<void> {
+  if (!current.value) return;
+  saving.value = true;
+  try {
+    await kbWorkbenchApi.editPage(current.value.id, {
+      title: draftTitle.value.trim(),
+      contentMd: draftContent.value,
+    });
+    ElMessage.success('已保存（记一版修订）');
+    editing.value = false;
+    await selectPage(current.value);
+  } catch (e: any) { ElMessage.error(e?.message || '保存失败'); }
+  finally { saving.value = false; }
+}
 
 const pendingProposals = computed(() => proposals.value.filter((p) => p.status === 'awaiting_review'));
 
@@ -186,7 +229,7 @@ async function doReject(p: ProposalLite) {
 .kb-proposal-errors { font-size: 11px; color: var(--el-color-danger); }
 .kb-proposal-actions { flex: 0 0 auto; }
 .kb-pages-main { flex: 1 1 auto; display: flex; gap: 10px; min-height: 0; }
-.kb-pages-tree { flex: 0 0 220px; display: flex; flex-direction: column; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; overflow: hidden; }
+.kb-pages-tree { flex: 0 0 auto; display: flex; flex-direction: column; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; overflow: hidden; }
 .kb-pages-tree-head { padding: 8px 10px; border-bottom: 1px solid var(--el-border-color-lighter); }
 .kb-pages-tree-body { flex: 1 1 auto; overflow-y: auto; }
 .kb-page-item { display: flex; align-items: center; gap: 6px; padding: 7px 10px; cursor: pointer; font-size: 13px; }
@@ -194,7 +237,10 @@ async function doReject(p: ProposalLite) {
 .kb-page-path { flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .kb-page-rev { font-size: 11px; color: var(--el-text-color-secondary); flex: 0 0 auto; }
 .kb-page-reader { flex: 1 1 auto; display: flex; flex-direction: column; border: 1px solid var(--el-border-color-lighter); border-radius: 8px; overflow: hidden; min-width: 0; }
-.kb-page-reader-head { padding: 10px 12px; border-bottom: 1px solid var(--el-border-color-lighter); display: flex; flex-direction: column; gap: 2px; }
+.kb-page-reader-head { padding: 10px 12px; border-bottom: 1px solid var(--el-border-color-lighter); display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.kb-page-reader-head-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.kb-page-edit { flex: 1 1 auto; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; overflow-y: auto; min-height: 0; }
+.kb-page-edit-actions { display: flex; justify-content: flex-end; gap: 6px; }
 .kb-page-reader-title { font-size: 14px; font-weight: 600; }
 .kb-page-reader-path { font-size: 11px; color: var(--el-text-color-secondary); }
 .kb-page-reader-body { flex: 1 1 auto; overflow-y: auto; margin: 0; padding: 12px; font-size: 13px; line-height: 1.7; white-space: pre-wrap; font-family: inherit; }

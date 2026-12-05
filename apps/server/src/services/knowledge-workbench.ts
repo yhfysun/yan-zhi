@@ -249,3 +249,36 @@ export function getKnowledgePage(userId: string, pageId: string): { page: KbPage
   ).all(pageId);
   return { page, citations };
 }
+
+/**
+ * 用户手编知识页（方案默认口径：允许手编，**走修订记录** —— 手编也是一版历史，不是覆盖）。
+ * ★ 与提案写入同构：revision+1 + 旧内容保留；差异只是 proposal_id 为空 + 来源标 manual。
+ * ★ 原始资料仍然只读 —— 本函数只动 knowledge_page，绝不触碰 knowledge_doc。
+ */
+export function editKnowledgePage(
+  userId: string,
+  pageId: string,
+  input: { title?: string; contentMd: string },
+): { pageId: string; revision: number } {
+  ensureKnowledgeWorkbenchSchema();
+  const page = db.prepare('SELECT * FROM knowledge_page WHERE id = ?').get(pageId) as any;
+  if (!page) throw new Error('知识页不存在');
+  getKnowledgeBase(userId, page.base_id);
+  if (page.status !== 'active') throw new Error('页面已归档，不能编辑');
+  if (!input.contentMd?.trim()) throw new Error('内容不能为空');
+  if (input.title !== undefined && !String(input.title).trim()) throw new Error('标题不能为空');
+
+  const now = Date.now();
+  const nextRevision = Number(page.current_revision) + 1;
+  const run = db.transaction((): { pageId: string; revision: number } => {
+    db.prepare(
+      `INSERT INTO knowledge_page_revision (id, page_id, revision, content_md, proposal_id, created_at)
+       VALUES (?, ?, ?, ?, NULL, ?)`,
+    ).run(`kr_${Math.random().toString(36).slice(2, 12)}`, pageId, nextRevision, input.contentMd, now);
+    db.prepare(
+      `UPDATE knowledge_page SET content_md = ?, title = ?, current_revision = ?, updated_at = ? WHERE id = ?`,
+    ).run(input.contentMd, input.title !== undefined ? String(input.title).trim() : page.title, nextRevision, now, pageId);
+    return { pageId, revision: nextRevision };
+  });
+  return run();
+}

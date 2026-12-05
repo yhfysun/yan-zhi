@@ -28,6 +28,8 @@ export const kbWorkbenchApi = {
       api.get(`/kb-workbench/pages?baseId=${encodeURIComponent(baseId)}`)),
   getPage: (id: string) =>
     unwrap(`/pages/${id}`, () => api.get(`/kb-workbench/pages/${id}`)),
+  editPage: (id: string, input: { title?: string; contentMd: string }) =>
+    unwrap(`/pages/${id}`, () => api.put(`/kb-workbench/pages/${id}`, input)),
   runAudit: (baseId: string, scope = 'base') =>
     unwrap('/audit', () => api.post('/kb-workbench/audit', { baseId, scope })),
   listAuditReports: (baseId: string) =>

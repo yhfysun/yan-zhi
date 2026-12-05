@@ -12,6 +12,7 @@ import {
   archiveInboxItem,
   listKnowledgePages,
   getKnowledgePage,
+  editKnowledgePage,
   type KbSourceKind,
 } from '../services/knowledge-workbench.js';
 import {
@@ -85,6 +86,18 @@ router.get('/pages', (req: Request, res: Response) => {
 router.get('/pages/:id', (req: Request, res: Response) => {
   try {
     res.json({ data: getKnowledgePage((req as any).user.userId, req.params.id) });
+  } catch (e) { err(res, e); }
+});
+
+// 用户手编知识页（走修订记录，手编也是一版历史）
+router.put('/pages/:id', (req: Request, res: Response) => {
+  try {
+    const b = req.body || {};
+    const r = editKnowledgePage((req as any).user.userId, req.params.id, {
+      title: b.title !== undefined ? String(b.title) : undefined,
+      contentMd: String(b.contentMd || ''),
+    });
+    res.json({ data: r });
   } catch (e) { err(res, e); }
 });
 

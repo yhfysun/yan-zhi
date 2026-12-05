@@ -136,7 +136,9 @@ describe('CSS 溢出约束（横向溢出的根因守卫）', () => {
     const here = path.dirname(fileURLToPath(import.meta.url));
     const src = readFileSync(path.resolve(here, 'Knowledge.vue'), 'utf8');
     expect(src).toMatch(/@media \(max-width: 1280px\) and \(min-width: 768px\)/);
-    expect(src).toMatch(/grid-template-columns: 220px 1fr/);
+    // 布局已从 grid 固定列升级为 flex + 可拖动 splitter（2026-12-05 用户实报「拖动不了」）
+    expect(src).toMatch(/KbSplitter/);
+    expect(src).toMatch(/storage-key="kb\.(layoutListWidth|inboxWidth|docTreeWidth)"/);
     // flex/grid 子项 min-width:auto 是内容撑破容器的经典根因 —— 必须显式归零
     expect(src).toMatch(/\.kb-pages-main > \*, \.kb-health-body > \*, \.kb-wb-sources > \*.*min-width: 0/s);
     // 长文本（quote/path）必须可断行

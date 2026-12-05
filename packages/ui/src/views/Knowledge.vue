@@ -43,7 +43,7 @@
     </template>
 
     <div class="knowledge-layout">
-      <aside class="kb-list glass-card">
+      <aside class="kb-list glass-card" :style="{ flexBasis: layoutListWidth + 'px' }">
         <div class="panel-head">
           <span>知识库</span>
           <el-button link type="primary" :icon="Refresh" @click="loadBases" />
@@ -110,8 +110,9 @@
             <el-tab-pane label="原始资料" name="sources">
               <div class="kb-wb-sources">
                 <KbCaptureInbox ref="kbInboxRef" :base-id="selected.id" @compile="openCompileDialog" @changed="loadDocs(selected.id)" />
+                <KbSplitter v-model="inboxWidth" storage-key="kb.inboxWidth" :min="220" :max="460" />
                 <div class="doc-explorer">
-                  <div class="doc-tree-panel">
+                  <div class="doc-tree-panel" :style="{ flexBasis: docTreeWidth + 'px' }">
                     <div class="doc-tree-toolbar">
                       <span class="section-label">原文（只读，修订走版本链）</span>
                     </div>
@@ -131,6 +132,7 @@
                       </div>
                     </div>
                   </div>
+                  <KbSplitter v-model="docTreeWidth" storage-key="kb.docTreeWidth" :min="180" :max="440" />
                   <div class="doc-preview-panel">
                     <el-empty v-if="!selectedDoc" description="点击左侧文档查看预览" :image-size="80" />
                     <template v-else>
@@ -285,6 +287,7 @@ import KbGraph from '../components/KbGraph.vue';
 import KbCaptureInbox from '../components/knowledge/workbench/KbCaptureInbox.vue';
 import KbPagesPanel from '../components/knowledge/workbench/KbPagesPanel.vue';
 import KbHealthPanel from '../components/knowledge/workbench/KbHealthPanel.vue';
+import KbSplitter from '../components/knowledge/workbench/KbSplitter.vue';
 import FormDialog from '../components/FormDialog.vue';
 import {
   localListBases, localCreateBase, localUpdateBase, localDeleteBase,
@@ -448,6 +451,10 @@ const activeTab = ref<'sources' | 'pages' | 'graph' | 'health'>('sources');
 const kbInboxRef = ref<InstanceType<typeof KbCaptureInbox> | null>(null);
 const kbPagesRef = ref<InstanceType<typeof KbPagesPanel> | null>(null);
 const kbHealthRef = ref<InstanceType<typeof KbHealthPanel> | null>(null);
+// 分栏宽度（可拖动，localStorage 记忆 —— 2026-12-05 用户实报「拖动不了」）
+const layoutListWidth = ref(280);
+const inboxWidth = ref(280);
+const docTreeWidth = ref(260);
 const selectedDoc = ref<any | null>(null);
 const selectedDocId = ref('');
 
@@ -870,17 +877,18 @@ async function resetBuiltinGuide() {
 }
 
 .knowledge-layout {
-  display: grid;
-  grid-template-columns: 280px 1fr;
-  gap: 16px;
+  display: flex;
+  gap: 10px;
   height: 100%;
   min-height: 0;
   overflow: hidden;
 }
+.knowledge-layout > .kb-detail { flex: 1 1 auto; min-width: 0; }
+.kb-list { flex: 0 0 auto; }
 
 .kb-wb-sources { display: flex; gap: 10px; height: 100%; overflow: hidden; }
-.kb-wb-sources > :first-child { flex: 0 0 280px; }
-.kb-wb-sources .doc-explorer { flex: 1 1 auto; min-width: 0; height: 100%; }
+.kb-wb-sources > :first-child { flex: 0 0 auto; }
+.kb-wb-sources .doc-explorer { display: flex; gap: 10px; min-height: 0; flex: 1 1 auto; min-width: 0; height: 100%; }
 .kb-compile-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 8px; }
 .kb-list,
 .kb-detail {
@@ -1082,7 +1090,8 @@ async function resetBuiltinGuide() {
 }
 
 @media (max-width: 1280px) and (min-width: 768px) {
-  .knowledge-layout { grid-template-columns: 220px 1fr; gap: 12px; }
+  .knowledge-layout { gap: 10px; }
+  .kb-list { flex-basis: 200px !important; }
   .kb-list, .kb-detail { padding: 12px; }
   /* 1024 级别：收件箱栏收窄，原文主区拿足空间 */
   .kb-wb-sources > :first-child { flex-basis: 240px; }
@@ -1180,6 +1189,8 @@ async function resetBuiltinGuide() {
 .doc-tree-panel {
   display: flex;
   flex-direction: column;
+  flex: 0 1 auto;
+  min-width: 0;
   border: 1px solid var(--glass-border);
   border-radius: 10px;
   background: var(--glass-bg, rgba(255, 255, 255, 0.4));
@@ -1248,6 +1259,8 @@ async function resetBuiltinGuide() {
   background: var(--glass-bg, rgba(255, 255, 255, 0.4));
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
 }
 .doc-preview-panel :deep(.el-empty) {
