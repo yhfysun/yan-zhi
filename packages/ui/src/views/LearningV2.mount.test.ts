@@ -246,6 +246,19 @@ describe('LearningV2', () => {
     expect(css).toMatch(/\.lv2-ai-composer :deep\(\.input-area\) \{[^}]*max-width: min\(1180px, calc\(100% - 32px\)\);/s);
   });
 
+  it('keeps the skinned AI workspace wallpaper-visible with paired glass and text', () => {
+    const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
+
+    // 2026-11-29 实报：study-full 的浅实底盖住壁纸，皮肤派生浅字压浅底 → 标题几乎不可见。
+    // 判据钉在唯一实现：主列透明 + 欢迎卡玻璃 + 文字/按钮与皮肤同族配对。
+    expect(css).toMatch(/html\[data-skin="on"\] \.lv2-ai-main \{[^}]*background: transparent;/s);
+    expect(css).toMatch(/html\[data-skin="on"\] \.lv2-ai-welcome \{[^}]*background: color-mix\(in srgb, var\(--skin-panel-bg-strong/s);
+    expect(css).toMatch(/html\[data-skin="on"\] \.lv2-ai-welcome h1,[\s\S]*?color: var\(--skin-text/);
+    expect(css).toMatch(/html\[data-skin="on"\] \.lv2-ai-welcome-prompts button,[\s\S]*?background: color-mix\(in srgb, var\(--skin-surface-raised/);
+    // 禁止退回整页浅实底：主列不能再刷 #eef2ef / --skin-panel-bg-strong 实色
+    expect(css).not.toMatch(/html\[data-skin="on"\] \.lv2-ai-main \{[^}]*background: #/);
+  });
+
   it('uses neutral surfaces for course selection instead of flooding the page with subject tint', () => {
     const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
     const libraryCss = readFileSync(resolve(__dirname, '../components/learning/v2/learning-library.css'), 'utf8');

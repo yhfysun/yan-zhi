@@ -446,6 +446,37 @@
   max-width: min(1180px, calc(100% - 32px));
   margin: 0 auto;
 }
+/* 皮肤模式：学习 AI 工作区必须像办公页一样透出壁纸。
+   2026-11-29 实报：activePage=coach 时根元素带 study-full，#eef2ef 浅实底盖住壁纸，
+   而标题继承 --skin-text 派生的浅色 → 浅字压浅底（截图近似白底白字）。
+   收口为「主列透明 + 欢迎卡同族玻璃 + 文字显式配对」；
+   不改 study-full 的浅纸面令牌，练习/实践页仍保持深字浅底。 */
+html[data-skin="on"] .lv2-ai-main {
+  background: transparent;
+  color: var(--skin-text, var(--color-text, #f2f0ea));
+}
+html[data-skin="on"] .lv2-ai-welcome {
+  border: 1px solid color-mix(in srgb, var(--skin-text, var(--color-text, #f2f0ea)) 14%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--skin-panel-bg-strong, var(--skin-surface, var(--skin-glass-tint, #1d1d1c))) 62%, transparent);
+  backdrop-filter: blur(16px) saturate(112%);
+  -webkit-backdrop-filter: blur(16px) saturate(112%);
+  color: var(--skin-text, var(--color-text, #f2f0ea));
+}
+html[data-skin="on"] .lv2-ai-welcome h1,
+html[data-skin="on"] .lv2-ai-welcome-prompts button > span {
+  color: var(--skin-text, var(--color-text, #f2f0ea));
+}
+html[data-skin="on"] .lv2-ai-welcome > p,
+html[data-skin="on"] .lv2-ai-welcome-prompts button > small,
+html[data-skin="on"] .lv2-ai-welcome-foot button {
+  color: color-mix(in srgb, var(--skin-text, var(--color-text, #f2f0ea)) 72%, transparent);
+}
+html[data-skin="on"] .lv2-ai-welcome-prompts button,
+html[data-skin="on"] .lv2-ai-welcome-foot button {
+  border-color: color-mix(in srgb, var(--skin-text, var(--color-text, #f2f0ea)) 18%, transparent);
+  background: color-mix(in srgb, var(--skin-surface-raised, var(--skin-surface, var(--skin-glass-tint, #1d1d1c))) 52%, transparent);
+}
 .lv2 button, .lv2 input, .lv2 select, .lv2 textarea { font: inherit; }
 .lv2-subjects {
   position: relative; display: flex; height: 100%; min-height: 0; flex-direction: column; overflow: hidden;
