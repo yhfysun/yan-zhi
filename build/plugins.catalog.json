@@ -153,6 +153,23 @@
       "frontendBundle": true,
       "notes": "2026-12-02 独立模式化：此前只是 ClipWorkbench 的浮层；P1a 声明式插件 + 独立工作台，P1b 再迁 drama 路由与种子"
     },
+    "design-studio": {
+      "kind": "mode",
+      "modeKey": "design-studio",
+      "label": "智造设计",
+      "desc": "空间室内结构 · 机械工程图 · PBR 视口 · AI 提案与导出",
+      "icon": "Grid",
+      "route": "/design-studio",
+      "backendEntry": "apps/server/src/plugins/design-studio.ts",
+      "manifestExport": "designStudioManifest",
+      "frontendViews": [
+        "views/DesignStudioWorkbench.vue",
+        "components/design-studio/**"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "阶段 A 评审工作台：空间/机械双专业域、PBR/HDRI/GLTF、AI 提案审阅与真实导出；不宣称已接 BIM/B-Rep 几何内核。"
+    },
     "novel-studio": {
       "kind": "mode",
       "modeKey": "novel",
@@ -356,6 +373,7 @@
       "game-studio",
       "clip-mode",
       "director-mode",
+      "design-studio",
       "novel-studio",
       "career-mode",
       "ops-shell",

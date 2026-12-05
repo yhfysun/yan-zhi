@@ -17,6 +17,34 @@ afterEach(() => {
 });
 
 describe('WorkspaceModeSwitch', () => {
+  it('离开工作台后收起，返回工作台时恢复', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/browser', component: { template: '<div />' } },
+        { path: '/design-studio', component: { template: '<div />' } },
+      ],
+    });
+    await router.push('/browser');
+    await router.isReady();
+    activeMode.value = 'design-studio';
+    setLead('design-studio', 'human');
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(WorkspaceModeSwitch);
+    app.use(router);
+    app.mount(host);
+    await nextTick();
+
+    expect(host.querySelector('.workspace-lead-switch')).toBeNull();
+
+    await router.push('/design-studio');
+    await nextTick();
+
+    expect(host.querySelector('.workspace-lead-switch')).not.toBeNull();
+  });
+
   it('插件模式按路由识别，切换 AI/人工时不跳回办公页', async () => {
     const router = createRouter({
       history: createMemoryHistory(),

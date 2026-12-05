@@ -10,13 +10,15 @@
   <footer class="app-statusbar" role="status" aria-live="polite">
     <span class="st-item">
       <span class="st-dot" :class="{ busy }"></span>
-      <strong>{{ modeLabel }}</strong>
+      <strong>{{ pageLabel }}</strong>
     </span>
-    <span class="st-sep"></span>
-    <span class="st-item">工作方式 <b>{{ leadLabel }}</b></span>
-    <template v-if="territory">
+    <template v-if="workbenchRoute">
       <span class="st-sep"></span>
-      <span class="st-item">当前 <b>{{ currentLabel }}</b></span>
+      <span class="st-item">工作方式 <b>{{ leadLabel }}</b></span>
+      <template v-if="territory">
+        <span class="st-sep"></span>
+        <span class="st-item">当前 <b>{{ currentLabel }}</b></span>
+      </template>
     </template>
     <span v-if="modelLabel" class="st-sep"></span>
     <span v-if="modelLabel" class="st-item st-model">
@@ -43,10 +45,11 @@ import { useRoute } from 'vue-router';
 import { useSettingsStore } from '../stores/settings';
 import { useChatStore } from '../stores/chat';
 import { usePlatformStore } from '../stores/platform';
-import { activeLead, activeMode, modeDefOf } from '../stores/mode';
+import { activeLead, activeMode, modeDefOf, type AppMode } from '../stores/mode';
 import { useCodeStore } from '../stores/code';
 import { workbenchContextOf } from '../stores/workbenchContext';
 import { officePanel } from '../stores/officeWorkbench';
+import { modeKeyOfRoute } from '../utils/modeWindow';
 
 const settingsStore = useSettingsStore();
 const chatStore = useChatStore();
@@ -56,8 +59,21 @@ const route = useRoute();
 const now = ref(Date.now());
 let clockTimer: ReturnType<typeof setInterval> | null = null;
 
-/** 工作台要同步显示 AI / 人工（人工 = 不调用任何模型），聊天页保持只显示模式名 */
-const modeLabel = computed(() => {
+/**
+ * 底栏第一项必须跟当前页面走。
+ *
+ * 顶栏「浏览器 / 资讯 / 更多」都是独立功能页，不会改变 activeMode；若这里继续读
+ * activeMode，用户从工作台点进功能页后，页面已经切换、底栏却还写着上一个工作台。
+ */
+const routeMode = computed<AppMode | null>(() => {
+  if (route.path === '/office') return 'office';
+  return (modeKeyOfRoute(route.path) as AppMode | null) || null;
+});
+const workbenchRoute = computed(() => routeMode.value !== null);
+const pageLabel = computed(() => {
+  if (routeMode.value) return modeDefOf(routeMode.value).label.replace(/模式$/, '');
+  const title = route.meta?.title;
+  if (typeof title === 'string' && title.trim()) return title.trim();
   return modeDefOf(activeMode.value).label.replace(/模式$/, '');
 });
 const leadLabel = computed(() => (

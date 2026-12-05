@@ -12,6 +12,17 @@
       "views": [],
       "markers": []
     },
+    "live": {
+      "label": "直播模式",
+      "icon": "VideoCamera",
+      "desc": "人工直播 · 宠物直播 · 直播游戏",
+      "route": "/live",
+      "desktopOnly": true,
+      "entry": "views/Live.vue",
+      "pluginId": null,
+      "views": ["views/Live.vue", "components/live/**"],
+      "markers": ["Live", "LiveStudioGame"]
+    },
     "dev": {
       "label": "开发模式",
       "icon": "Monitor",
@@ -89,6 +100,16 @@
       "views": ["views/DramaWorkbench.vue", "components/drama/**"],
       "markers": ["DramaWorkbench", "DramaProductionStudio"]
     },
+    "design-studio": {
+      "label": "智造设计",
+      "icon": "Grid",
+      "desc": "空间室内结构 · 机械工程图 · PBR 视口 · AI 提案与导出",
+      "route": "/design-studio",
+      "entry": "views/DesignStudioWorkbench.vue",
+      "pluginId": "design-studio",
+      "views": ["views/DesignStudioWorkbench.vue", "components/design-studio/**"],
+      "markers": ["DesignStudioWorkbench", "DesignStudioScene", "MechanicalDrawing"]
+    },
     "novel": {
       "label": "小说工作室",
       "icon": "EditPen",
@@ -145,6 +166,6 @@
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "wf", "dev", "rpa", "clip", "director", "novel", "ops", "sec", "shop", "learning", "career", "game-studio"]
+    "pro": ["office", "live", "wf", "dev", "rpa", "clip", "director", "design-studio", "novel", "ops", "sec", "shop", "learning", "career", "game-studio"]
   }
 }

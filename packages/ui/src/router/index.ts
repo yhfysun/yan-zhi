@@ -4,7 +4,7 @@ import { useLicenseStore } from '../stores/license';
 import { usePluginStore } from '../stores/plugin';
 import { resolvePluginComponent } from '../plugin-component-registry';
 import { loadPluginView } from '../plugin-runtime';
-import { SHELL_VIEW_LOADERS } from '../generated/build-modes';
+import { MODE_VIEW_LOADERS, SHELL_VIEW_LOADERS } from '../generated/build-modes';
 import { isCapacitor } from '../api/client';
 import { useAuthStore } from '../stores/auth';
 import { activeMode, modeRoute, visibleModeDefs, isModeAvailable, setMode, type AppMode } from '../stores/mode';
@@ -80,13 +80,15 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../views/PetWindow.vue'),
     meta: { title: '宠物', bare: true, guest: true },
   },
-  {
-    // 直播页（2026-10-29）：宠物主播预演。推流/窗口录制尚未接入，先做画面与播报调度。
-    path: '/live',
-    name: 'live',
-    component: () => import('../views/Live.vue'),
-    meta: { title: '直播' },
-  },
+  ...(MODE_VIEW_LOADERS.live
+    ? [{
+        // 直播模式：人工直播 / 宠物直播 / 直播游戏共用一条合成与推流管线。
+        path: '/live',
+        name: 'live',
+        component: MODE_VIEW_LOADERS.live,
+        meta: { title: '直播模式' },
+      } as RouteRecordRaw]
+    : []),
   {
     path: '/home',
     name: 'home',
@@ -416,6 +418,7 @@ function isMobileBlockedPath(path: string): boolean {
  */
 const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/chat': 'office',
+  '/live': 'live',
   '/pet-settings': 'office',
   '/scheduled-tasks': 'office',
   '/publish-queue': 'office',
@@ -430,6 +433,7 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/learning': 'learning',
   '/learning-v2': 'learning',
   '/director': 'director',
+  '/design-studio': 'design-studio',
   '/game-studio': 'game-studio',
 };
 

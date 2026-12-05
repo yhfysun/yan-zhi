@@ -4,6 +4,7 @@
   "label": "高级版",
   "modes": [
     "office",
+    "live",
     "dev",
     "ops",
     "sec",
@@ -11,6 +12,7 @@
     "rpa",
     "clip",
     "director",
+    "design-studio",
     "shop",
     "learning",
     "game-studio"
@@ -24,6 +26,7 @@
     "game-studio",
     "clip-mode",
     "director-mode",
+    "design-studio",
     "ops-shell",
     "sec-lab",
     "shop-ops",
@@ -52,6 +55,6 @@
     "shino",
     "sakurada"
   ],
-  "artifactSuffix": "-pro-office-dev-ops-sec-wf-rpa-clip-director-shop-learning-game-studio",
+  "artifactSuffix": "-pro-office-live-dev-ops-sec-wf-rpa-clip-director-shop-learning-game-studio",
   "authMode": "multi"
 }

@@ -27,7 +27,7 @@ import mobileProfile from '../../../../build/mobile.catalog.json';
 const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.modes;
 
 /** 构建期内置模式（type 只用于提示与兜底，运行时允许插件带来新 key） */
-export type BaseMode = 'office' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'novel' | 'shop' | 'learning' | 'career' | 'game-studio';
+export type BaseMode = 'office' | 'live' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'novel' | 'shop' | 'learning' | 'career' | 'game-studio';
 /** 模式 key：内置之外，插件可贡献新模式（contributes.mode.key），故不是封闭联合 */
 export type AppMode = BaseMode | (string & {});
 /** 主导方：ai = 对话居中；human = 工作区居中（编辑器/终端/控制台），对话靠边 */
@@ -44,6 +44,8 @@ const FIXED_AGENT_MODE_KEYS = new Set<AppMode>([
   'rpa',
   'clip',
   'director',
+  'live',
+  'design-studio',
   'novel',
   'shop',
   'learning',
@@ -202,6 +204,7 @@ export const licensedModesRef = licensedModes;
 /** 主导方默认值（决策 4 / 决策记录 #5）；运行时插件模式未声明时按 ai（对话居中） */
 const LEAD_DEFAULTS: Partial<Record<BaseMode, LeadMode | null>> = {
   office: null,
+  live: 'human',
   dev: 'human',
   ops: 'human',
   sec: 'human',
@@ -212,6 +215,7 @@ const LEAD_DEFAULTS: Partial<Record<BaseMode, LeadMode | null>> = {
   //   切到 ai 时导演会话居中，由 agent 推进剧本与派单。与同类产品（即梦短剧工作室的
   //   「右侧常驻 Agent + 主动画布」）同构，见 tasks/3d-previz/design-director-dual-mode-2026-12-02.md
   director: 'human',
+  'design-studio': 'human',
   novel: 'human',
   'game-studio': 'human', // 默认项目中心与完整 Studio 居中，游戏制作人对话在侧栏
   shop: 'human', // 默认店铺列表/工作台居中（人工主导），要 AI 主导时切到 ai
@@ -342,11 +346,13 @@ export const activeLead: ComputedRef<LeadMode> = computed(() => leadOf(activeMod
 /** 对话位置排布（决策 3.1 形态矩阵）；运行时插件模式读其 contributes.mode.chatPlacement */
 export function chatPlacementOf(m: AppMode, lead: LeadMode): ChatPlacement {
   if (m === 'office') return 'center';
+  if (m === 'live') return 'inline';
   if (m === 'dev') return lead === 'ai' ? 'center' : 'right';
   if (m === 'wf') return lead === 'ai' ? 'center' : 'right'; // 运行模式：运行台居中 + 对话在右
   if (m === 'rpa') return lead === 'ai' ? 'center' : 'right';
   if (m === 'clip') return lead === 'ai' ? 'center' : 'right'; // 剪辑模式：时间轴居中 + 对话在右
   if (m === 'director') return lead === 'ai' ? 'center' : 'right'; // AI 导演：作品库居中 + 导演对话在右
+  if (m === 'design-studio') return lead === 'ai' ? 'center' : 'right'; // 智造设计：工作视口居中 + AI 检查器在右
   if (m === 'novel') return lead === 'ai' ? 'center' : 'right'; // 小说工作室：书稿居中，作者助手在右
   if (m === 'game-studio') return lead === 'ai' ? 'center' : 'right';
   const meta = pluginModeMeta(m);

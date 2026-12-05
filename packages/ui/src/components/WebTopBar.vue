@@ -301,7 +301,7 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   Minus, FullScreen, CopyDocument, Close, Moon, Sunny, ChatDotRound, Monitor, Setting, Collection,
   More, Cpu, Tools, Files, User, Link, Platform, MagicStick, Memo, Box, DataLine, Operation, Share, Refresh, Key,
-  Search, VideoCamera, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets,
+  Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets,
 } from '@element-plus/icons-vue';
 import { Gamepad2 } from 'lucide-vue-next';
 import { useSettingsStore, useAuthStore, usePluginStore, useChatStore } from '@yan-zhi/ui';
@@ -551,7 +551,6 @@ const moreItems = computed<HoverMenuItem[]>(() => [
     ? [{ key: 'remote-control', label: '远程控制', icon: Monitor, path: '/remote', desc: '手机 / 浏览器观看并操作本机' }]
     : []),
   { key: 'divider-memory', label: '', divider: true },
-  { key: 'live', label: '直播', icon: VideoCamera, path: '/live', desc: '宠物主播预演' },
   { key: 'team', label: '团队工作台', icon: Cpu, path: '/team', desc: '团队资源、额度、节点与远程任务' },
   { key: 'memory', label: '记忆管理', icon: Memo, path: '/memory' },
   { key: 'plugins', label: '插件管理', icon: Box, path: '/plugins' },
@@ -579,7 +578,18 @@ const moreItems = computed<HoverMenuItem[]>(() => [
         ...pluginMenus.value.map((m) => ({ ...m })),
       ]
     : []),
-]);
+].map(markActiveMenu));
+
+/** 将当前路由映射到菜单项 check，让“更多”里的已选页面始终有明确反馈。 */
+function markActiveMenu(item: HoverMenuItem): HoverMenuItem {
+  const children = item.children?.map(markActiveMenu);
+  const childActive = children?.some((child) => child.check) || false;
+  return {
+    ...item,
+    ...(children ? { children } : {}),
+    check: childActive || (item.path ? isActive(item.path) : Boolean(item.check)),
+  };
+}
 
 const moreActive = computed(
   () =>

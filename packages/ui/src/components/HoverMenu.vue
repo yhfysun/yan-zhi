@@ -8,7 +8,7 @@
         <div
           v-else-if="item.children?.length"
           class="hm-item"
-          :class="{ 'is-open': openKey === groupKey(item, idx), 'is-disabled': item.disabled }"
+          :class="{ 'is-open': openKey === groupKey(item, idx), 'is-active': item.check, 'is-disabled': item.disabled }"
           :data-hm-key="groupKey(item, idx)"
           :title="item.disabled ? item.disabledReason : undefined"
           @mouseenter="openItem(item, idx, $event)"
@@ -204,6 +204,10 @@ defineExpose({ closeSubNow });
 
 .hm-item.is-open {
   background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+}
+
+.hm-item.is-active .hm-label {
+  color: var(--color-primary);
 }
 
 .hm-ic {

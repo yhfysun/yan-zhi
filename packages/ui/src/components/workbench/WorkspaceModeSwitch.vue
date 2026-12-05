@@ -52,12 +52,19 @@ const route = useRoute();
 
 // game-studio 是运行时插件模式（不在 BaseMode 联合里），但它在 mode.ts 的 DEFAULT_LEAD 里
 // 有 'human' 默认值、也有 setLead 语义 —— 漏在这里就等于「工作室只有一个模式」。
-const SUPPORTED = new Set<AppMode>(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'novel', 'shop', 'learning', 'career', 'game-studio']);
+const SUPPORTED = new Set<AppMode>(['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'shop', 'learning', 'career', 'game-studio']);
 const currentMode = computed<AppMode>(() => {
   const routeMode = modeKeyOfRoute(route.path) as AppMode | null;
   return routeMode && routeMode !== 'office' ? routeMode : activeMode.value;
 });
-const supported = computed(() => SUPPORTED.has(currentMode.value));
+// 浏览器、资讯、设置等独立页面不属于工作台；它们不会改变 activeMode，
+// 若继续按上一次模式渲染，AI/人工切换就会出现在没有作用的位置。
+const isWorkbenchRoute = computed(
+  () => route.path === '/office' || modeKeyOfRoute(route.path) !== null,
+);
+const supported = computed(
+  () => isWorkbenchRoute.value && SUPPORTED.has(currentMode.value),
+);
 const currentLead = computed<LeadMode>(() => (
   currentMode.value === 'office'
     ? (officePanel.value === 'manual' ? 'human' : 'ai')
@@ -69,6 +76,7 @@ const humanLabel = computed(() => {
   if (currentMode.value === 'rpa') return '脚本';
   if (currentMode.value === 'clip') return '时间轴';
   if (currentMode.value === 'director') return '导演台';
+  if (currentMode.value === 'design-studio') return '设计台';
   if (currentMode.value === 'novel') return '写作台';
   if (currentMode.value === 'shop') return '工作台';
   if (currentMode.value === 'learning') return '学习台';
@@ -82,6 +90,7 @@ const humanHint = computed(() => {
   if (currentMode.value === 'dev') return '人工：进入编辑器工作台';
   if (currentMode.value === 'clip') return '人工：进入时间轴工作台';
   if (currentMode.value === 'director') return '人工：进入作品库 / 分镜 / 3D 演播台';
+  if (currentMode.value === 'design-studio') return '人工：进入空间 / 室内 / 结构 / 机械设计工作台';
   if (currentMode.value === 'novel') return '人工：进入小说作品库与章节写作台';
   if (currentMode.value === 'shop') return '人工：进入店铺运营工作台';
   if (currentMode.value === 'wf') return '人工：进入工作流运行台';

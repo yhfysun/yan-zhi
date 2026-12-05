@@ -29,7 +29,7 @@ describe('DramaWorkbench dual-mode contract', () => {
     expect(INPUT).toMatch(/if \(def\.run === 'agent'\) \{\s*if \(agentSwitchBlocked\.value\)/);
     expect(INPUT).toMatch(/function pickSlashAgent[\s\S]{0,120}agentSwitchBlocked\.value/);
     expect(MODE).toContain('function isFixedAgentMode');
-    for (const mode of ['dev', 'wf', 'rpa', 'clip', 'director', 'shop', 'learning', 'game-studio']) {
+    for (const mode of ['dev', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'shop', 'learning', 'game-studio']) {
       expect(MODE).toContain(`'${mode}'`);
     }
   });

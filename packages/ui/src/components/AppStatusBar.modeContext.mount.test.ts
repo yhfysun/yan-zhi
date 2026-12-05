@@ -35,7 +35,7 @@ vi.mock('../api/client', () => ({
   },
 }));
 
-import { setMode, type AppMode } from '../stores/mode';
+import { modeRoute, setLead, setMode, type AppMode } from '../stores/mode';
 import { setWorkbenchContext } from '../stores/workbenchContext';
 import { useChatStore } from '../stores/chat';
 import { useSettingsStore } from '../stores/settings';
@@ -48,7 +48,10 @@ async function settle(times = 6): Promise<void> {
   for (let i = 0; i < times; i++) await nextTick();
 }
 
-async function mountWith(mode: AppMode): Promise<{ app: App; host: HTMLElement }> {
+async function mountWith(
+  mode: AppMode,
+  path = modeRoute(mode),
+): Promise<{ app: App; host: HTMLElement; router: ReturnType<typeof createRouter> }> {
   const pinia = createPinia();
   setActivePinia(pinia);
   setMode(mode);
@@ -58,15 +61,25 @@ async function mountWith(mode: AppMode): Promise<{ app: App; host: HTMLElement }
   const app = createApp({ render: () => h(AppStatusBar) });
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/:pathMatch(.*)*', component: { render: () => null } }],
+    routes: [
+      { path: '/browser', component: { render: () => null }, meta: { title: '浏览器' } },
+      { path: '/news', component: { render: () => null }, meta: { title: '资讯' } },
+      {
+        path: '/:pathMatch(.*)*',
+        component: { render: () => null },
+        meta: { title: '测试页面' },
+      },
+    ],
   });
+  await router.push(path);
+  await router.isReady();
   app.use(pinia);
   app.use(router);
   app.use(ElementPlus);
   for (const [name, comp] of Object.entries(Icons)) app.component(name, comp as never);
   app.mount(host);
   await settle();
-  return { app, host };
+  return { app, host, router };
 }
 
 beforeEach(() => {
@@ -184,5 +197,45 @@ describe('AppStatusBar · 各工作台确实会回填', () => {
     expect(read('views/plugin/SecConsole.vue')).toMatch(/setWorkbenchContext\('sec'/);
     expect(read('views/WorkflowWorkbench.vue')).toMatch(/setWorkbenchContext\('wf'/);
     expect(read('views/ClipWorkbench.vue')).toMatch(/setWorkbenchContext\('clip'/);
+  });
+});
+
+describe('AppStatusBar · 页面导航', () => {
+  it('独立功能页显示当前页面，不沿用上一个工作台的工作方式', async () => {
+    setLead('design-studio', 'human');
+    const { app, host } = await mountWith('design-studio', '/browser');
+    const text = host.textContent || '';
+
+    expect(text).toContain('浏览器');
+    expect(text).not.toContain('智造设计');
+    expect(text).not.toContain('工作方式');
+    app.unmount();
+  });
+
+  it('从“更多”菜单切到另一个功能页后，底栏页面名同步更新', async () => {
+    const { app, host, router } = await mountWith('career', '/browser');
+    expect(host.textContent || '').toContain('浏览器');
+
+    await router.push('/news');
+    await settle();
+
+    expect(host.textContent || '').toContain('资讯');
+    expect(host.textContent || '').not.toContain('浏览器');
+    expect(host.textContent || '').not.toContain('求职工作台');
+    app.unmount();
+  });
+
+  it('回到工作台路由后恢复模式名和工作方式', async () => {
+    setLead('career', 'ai');
+    const { app, host, router } = await mountWith('career', '/browser');
+
+    await router.push('/career');
+    await settle();
+
+    const text = host.textContent || '';
+    expect(text).toContain('求职工作台');
+    expect(text).toContain('工作方式');
+    expect(text).toContain('AI');
+    app.unmount();
   });
 });

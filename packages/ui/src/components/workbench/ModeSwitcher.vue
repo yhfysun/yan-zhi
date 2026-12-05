@@ -70,7 +70,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Check, Lock, ChatDotRound, Monitor, Platform, Connection, VideoCamera, VideoPlay, Film, Shop, TopRight, Reading, MagicStick, Suitcase } from '@element-plus/icons-vue';
+import { Check, Lock, ChatDotRound, Monitor, Platform, Connection, VideoCamera, VideoPlay, Film, Grid, Shop, TopRight, Reading, MagicStick, Suitcase } from '@element-plus/icons-vue';
 import {
   activeMode, allModeDefs, setMode, modeRoute, visibleModeDefs,
   type AppMode, type ModeDef,
@@ -138,15 +138,19 @@ function goCurrentMode() {
 // 注：VideoCamera（剪辑模式）是历史漏登记项 —— 2026-10-12 补 douyin 时一并补上；
 //     douyin 模式已于 2026-10-16 下线，其图标 Promotion 随之从本表移除。
 const ICONS: Record<string, unknown> = {
-  ChatDotRound, Monitor, Platform, Lock, Connection, VideoCamera, VideoPlay, Film, Shop, Reading, MagicStick,
+  ChatDotRound, Monitor, Platform, Lock, Connection, VideoCamera, VideoPlay, Film, Grid, Shop, Reading, MagicStick,
   Suitcase,
 };
 function iconOf(name: string) {
   return ICONS[name] || ChatDotRound;
 }
 
-/** 导航按钮与菜单项都不带「模式」两字（用户拍板 2026-09-16）：办公 / 开发 / 运维 / 安全 */
+/**
+ * 导航按钮与菜单项默认不带「模式」两字（用户拍板 2026-09-16）。
+ * 直播是例外：用户明确要求一级入口叫「直播模式」，避免和直播间内的主播类型混淆。
+ */
 function shortLabel(def: ModeDef): string {
+  if (def.key === 'live') return '直播模式';
   return def.label.replace(/模式$/, '');
 }
 
@@ -176,8 +180,7 @@ const menuItems = computed<HoverMenuItem[]>(() => {
       : { ...base, desc: undefined, disabled: true, disabledReason: '对应插件未启用' };
   };
 
-  const currentKey = currentDef.value?.key || '';
-  const groups = groupModeDefs(visibleModeDefs.value, currentKey);
+  const groups = groupModeDefs(visibleModeDefs.value);
   // 组内只有一项时直接摊平，避免「点进去只有一个模式」的多余层级。
   const grouped = groups.map((group) => {
     const children = group.modes.map(toItem);

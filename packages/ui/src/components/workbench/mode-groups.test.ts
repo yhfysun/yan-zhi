@@ -5,6 +5,7 @@ import { groupModeDefs } from './mode-groups';
 
 const defs = [
   { key: 'office', label: '办公模式', desc: 'a' },
+  { key: 'live', label: '直播模式', desc: 'live' },
   { key: 'dev', label: '开发模式', desc: 'b' },
   { key: 'ops', label: '运维模式', desc: 'c' },
   { key: 'sec', label: '安全模式', desc: 'd' },
@@ -21,43 +22,42 @@ const defs = [
 ];
 
 describe('mode menu grouping', () => {
-  it('collapses the mode list into study/work/life/fun groups', () => {
-    const groups = groupModeDefs(defs as never, 'office');
-    const labels = groups.map((group) => group.label).sort();
-    expect(labels).toEqual(['办公', '学习', '工作', '娱乐'].sort());
+  it('uses one fixed product order for top-level entries', () => {
+    const groups = groupModeDefs(defs as never);
+    expect(groups.map((group) => group.label)).toEqual(['办公', '直播模式', '工作', '学习', '娱乐']);
   });
 
   it('keeps every mode reachable exactly once', () => {
-    const groups = groupModeDefs(defs as never, 'office');
+    const groups = groupModeDefs(defs as never);
     const keys = groups.flatMap((group) => group.modes.map((mode) => mode.key));
     expect(keys.sort()).toEqual(defs.map((def) => def.key).sort());
   });
 
-  it('keeps office pinned first and folds shop into work', () => {
-    const groups = groupModeDefs(defs as never, 'novel');
+  it('keeps live as a direct entry and folds shop into work', () => {
+    const groups = groupModeDefs(defs as never);
     expect(groups[0].label).toBe('办公');
+    expect(groups[1]).toMatchObject({ label: '直播模式', modes: [{ key: 'live' }] });
     const work = groups.find((group) => group.label === '工作');
     expect(work?.modes.map((mode) => mode.key)).toContain('shop');
     expect(groups.some((group) => group.label === '生活')).toBe(false);
   });
 
-  it('puts the current mode group first', () => {
-    const groups = groupModeDefs(defs as never, 'dev');
-    // 办公固定第一，当前组排它之后。
-    expect(groups[0].label).toBe('办公');
-    expect(groups[1].modes.some((mode) => mode.key === 'dev')).toBe(true);
+  it('does not reorder groups when the page changes', () => {
+    const base = groupModeDefs(defs as never).map((group) => group.label);
+    expect(base).toEqual(groupModeDefs(defs as never).map((group) => group.label));
+    expect(base).toEqual(['办公', '直播模式', '工作', '学习', '娱乐']);
   });
 
   it('drops empty groups', () => {
-    const groups = groupModeDefs([{ key: 'office', label: '办公模式', desc: '' }] as never, 'office');
+    const groups = groupModeDefs([{ key: 'office', label: '办公模式', desc: '' }] as never);
     expect(groups).toHaveLength(1);
     expect(groups[0].modes[0].key).toBe('office');
   });
 
   it('renders the switcher straight from groupModeDefs', () => {
-    // ★ 分组结构改过一次（办公置顶 + 工作含店铺）：渲染层必须同源，不能另写一套归类。
+    // ★ 分组结构与顺序必须同源，渲染层不能另写一套归类或按当前页面重排。
     const switcher = readFileSync(resolve(__dirname, 'ModeSwitcher.vue'), 'utf8');
-    expect(switcher).toContain('groupModeDefs(visibleModeDefs.value, currentKey)');
+    expect(switcher).toContain('groupModeDefs(visibleModeDefs.value)');
     expect(switcher).toContain('group.label');
     expect(switcher).toContain('group.modes.map(toItem)');
     // 单项分组摊平，避免「点进去只有一个模式」的多余层级
