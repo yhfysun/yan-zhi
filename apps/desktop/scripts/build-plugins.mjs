@@ -173,10 +173,28 @@ function hostBridgeRewritePlugin(shimPath) {
  * 这里只求「模块图能求值完」，不碰真 DB；但少数模块在 import 阶段就会调宿主函数
  * （services/im 用 dataDir() 拼存储路径），所以桩不能简单返回 undefined。
  */
-function makeHostStub() {
+export function makeHostStub() {
   const noop = () => undefined;
   const logger = { info: noop, warn: noop, error: noop, debug: noop, child: () => logger };
-  const chainable = new Proxy(function () {}, { get: () => () => undefined });
+  // ★ 无限深度链式桩（2026-12-05 实报：clip-mode manifest 提取时 llm-task-manager
+  //   模块级 startMemoryExtractScheduler() → db.prepare(...).run(...)，旧桩
+  //   `get: () => () => undefined` 只有一层 —— prepare() 返回 undefined，.run() 直接炸
+  //   「Cannot read properties of undefined (reading 'run')」。改成递归代理：任何属性
+  //   访问/调用都返回自身，任意深度都扛住。两个陷阱：
+  //   · `then` 必须返回 undefined，否则 await 桩值时被当 thenable 反复解析；
+  //   · Symbol.toPrimitive 返回 ''，避免 Number()/String() 求值炸。
+  const makeChainable = () => {
+    const fn = function () { return proxy; };
+    const proxy = new Proxy(fn, {
+      get: (_t, p) => {
+        if (p === 'then') return undefined;
+        if (p === Symbol.toPrimitive) return () => '';
+        return proxy;
+      },
+    });
+    return proxy;
+  };
+  const chainable = makeChainable();
   const table = {
     createLogger: () => logger,
     // dataDir 在宿主里是**字符串常量**（db.ts 导出），不是函数

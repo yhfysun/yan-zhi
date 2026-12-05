@@ -535,6 +535,11 @@ const KEY_DEPS = [
   'packages/ui/node_modules/@codemirror/lang-python',
   'packages/ui/node_modules/@codemirror/lang-java',
   'packages/ui/node_modules/@codemirror/legacy-modes',
+  // 3d-previz / drama-asset-library（2026-12-05 实报）：缺失时插件 clip-mode 重建
+  // 在 manifest 桩 import 阶段炸 ERR_MODULE_NOT_FOUND，dev 启动直接失败，必须纳入检查。
+  'apps/server/node_modules/@gltf-transform/core',
+  'apps/server/node_modules/@gltf-transform/extensions',
+  'apps/server/node_modules/@gltf-transform/functions',
 ];
 
 async function syncDeps() {

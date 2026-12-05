@@ -13,8 +13,10 @@
     "clip",
     "director",
     "design-studio",
+    "novel",
     "shop",
     "learning",
+    "career",
     "game-studio"
   ],
   "plugins": [
@@ -23,10 +25,12 @@
     "wf-mode",
     "rpa-mode",
     "learning-mode",
+    "career-mode",
     "game-studio",
     "clip-mode",
     "director-mode",
     "design-studio",
+    "novel-studio",
     "ops-shell",
     "sec-lab",
     "shop-ops",
@@ -36,10 +40,11 @@
     "computer-use",
     "remote-control",
     "android-mirror",
-    "skins",
+    "skins"
+  ],
+  "pluginsExcluded": [
     "desktop-manager"
   ],
-  "pluginsExcluded": [],
   "pets": [
     "boba",
     "tiko",
@@ -55,6 +60,6 @@
     "shino",
     "sakurada"
   ],
-  "artifactSuffix": "-pro-office-live-dev-ops-sec-wf-rpa-clip-director-shop-learning-game-studio",
+  "artifactSuffix": "-pro",
   "authMode": "multi"
 }
