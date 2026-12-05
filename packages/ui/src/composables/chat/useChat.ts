@@ -31,7 +31,9 @@ import {
   useLicenseStore,
   useCostStore,
   useShareInboxStore,
+  useModelPoolStore,
 } from '../../stores';
+import { poolModelsOf } from '../../utils/model-pools';
 import { useResearchStore } from '../../stores/research';
 import { useGitStore } from '../../stores/git';
 import { SKIP_PAGE_SUPPLEMENT } from '../../stores/chat';
@@ -106,6 +108,9 @@ function quotePreview(text: string, maxLines = 6): string {
 function createChat() {  const router = useRouter();
   const store = useChatStore();
   const platformStore = usePlatformStore();
+  // ★ 候选池专用跨全平台清单：platformStore.models 会被 loadModels(pid) 整体替换成单平台，
+  //   对话模型列表/下拉分组不能吃那份（2026-12-05 用户报"两个平台只剩一个"）。
+  const modelPoolStore = useModelPoolStore();
   const mcpStore = useMcpStore();
   const skillStore = useSkillStore();
   const agentStore = useAgentStore();
@@ -1857,9 +1862,11 @@ function createChat() {  const router = useRouter();
   }
 
   /** 可供对话使用的模型：模型自身可见（visible）+ 所属平台总开关打开（llmEnabled）+ 类型是对话类。
-   *  平台模型动辄几百个时，用户靠 platform.llmEnabled 一键屏蔽整个平台、靠 model.visible 屏蔽单个模型。 */
+   *  平台模型动辄几百个时，用户靠 platform.llmEnabled 一键屏蔽整个平台、靠 model.visible 屏蔽单个模型。
+   *  ★ 数据源必须是 poolModelsOf(poolStore, ...) 的跨全平台清单：platformStore.models 会被
+   *    loadModels(pid) 整体替换成单平台（设置页/平台详情页触发）→ 下拉只剩一个平台且不报错。 */
   const chatModels = computed(() =>
-    platformStore.models.filter((m) =>
+    poolModelsOf(modelPoolStore, platformStore.models).filter((m) =>
       m.enabled &&
       m.visible !== false &&
       CHAT_MODEL_TYPES.includes(m.type) &&

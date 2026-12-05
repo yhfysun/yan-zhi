@@ -1061,7 +1061,8 @@ import ContextUsagePill from './ContextUsagePill.vue';
 import PlanStepDetailDialog from './PlanStepDetailDialog.vue';
 import { fmtDuration, planStepBusyMs, slowestPlanSteps } from '../../composables/chat/round-timing';
 import { useCodeStore } from '../../stores/code';
-import { useSettingsStore, usePlatformStore } from '../../stores';
+import { useSettingsStore, usePlatformStore, useModelPoolStore } from '../../stores';
+import { poolModelsOf } from '../../utils/model-pools';
 import { useScreenRecorderStore } from '../../stores/screen-recorder';
 import { formatContextWindow } from '../../utils/context-window';
 import type { Model, GoalTemplate } from '@yan-zhi/shared';
@@ -1838,6 +1839,8 @@ function pickEffort(v: string | null) {
 
 // ===== 模型候选池下拉瘦身（model-candidate-pools P2）=====
 const platformStore = usePlatformStore();
+// ★ 候选池自己的跨全平台清单：platformStore.models 会被 loadModels(pid) 替换成单平台
+const modelPoolStore = useModelPoolStore();
 
 // 仅开发模式：把「打开页面」暴露到 window，便于用 CDP 直接验证（生产构建不生效）
 if (import.meta.env.DEV) {
@@ -1883,10 +1886,12 @@ async function loadPoolForAgent(agentId: string) {
 }
 watch(poolAgentId, (id) => { void loadPoolForAgent(id); }, { immediate: true });
 
-/** 生效池分组：用 platformStore.models 反查完整 Model 对象（上下文面板/类型标注需要全字段） */
+/** 生效池分组：用候选池自己的跨全平台清单反查完整 Model 对象（上下文面板/类型标注需要全字段）。
+ *  ★ 绝不能直吃 platformStore.models：loadModels(pid) 会把它整体替换成单平台清单，
+ *    另一个平台的池条目在这里 `find` 不到 → 被 continue 跳过 → 下拉只剩一个平台（2026-12-05 实报）。 */
 const effectivePoolGroups = computed(() => {
   if (!poolEntries.value.length) return [];
-  const all = platformStore.models;
+  const all = poolModelsOf(modelPoolStore, platformStore.models);
   const groups: Array<{ platformId: string; platformName: string; models: Model[] }> = [];
   const index = new Map<string, { platformId: string; platformName: string; models: Model[] }>();
   for (const e of poolEntries.value) {
@@ -2054,6 +2059,9 @@ watch([modelPopOpen, mobileModelPopOpen], ([desktopOpen, mobileOpen]) => {
   //   不必再让他进「模型平台」页逛一圈。ensure* 幂等（空才拉 + 进行中复用），不会重复打接口。
   void platformStore.ensurePlatforms();
   void platformStore.ensureModels();
+  // ★ 候选池全量清单独立预热：上面两条只管共享缓存，被单平台覆盖过的缓存救不回
+  //   另一个平台的条目；ensureModels 幂等（已加载直接返回），展开时补一次即可。
+  void modelPoolStore.ensureModels();
   // 打开 → 定位到当前选中的模型。
   // ★ 必须 nextTick + 两帧 rAF：popover 内容是 Teleport 到 body 的、打开瞬间才挂载，
   //   nextTick 后 DOM 在，但布局（含 sticky 分组标题占位）要等一帧才稳定 ——
