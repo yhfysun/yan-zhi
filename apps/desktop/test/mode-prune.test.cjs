@@ -25,15 +25,21 @@ const {
 const catalog = readCatalog();
 
 test('清单包含全部模式且顺序稳定', () => {
-  // learning 与 game-studio 均已插件化，顺序由 modes.catalog.json 固定
-  assert.deepEqual(allModeKeys(catalog), ['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'shop', 'learning', 'game-studio']);
+  // 顺序由 modes.catalog.json 固定（新增模式必须同步这里，否则 CI quality 会假红）
+  assert.deepEqual(allModeKeys(catalog), [
+    'office', 'live', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
+    'design-studio', 'novel', 'shop', 'learning', 'career', 'game-studio',
+  ]);
 });
 
 test('resolveModes：显式模式优先于档位预设', () => {
   assert.deepEqual(resolveModes({ catalog, modes: ['dev', 'office'] }), ['office', 'dev']);
   assert.deepEqual(resolveModes({ catalog, edition: 'lite' }), ['office']);
   assert.deepEqual(resolveModes({ catalog, edition: 'basic' }), ['office', 'dev', 'wf', 'rpa']);
-  assert.deepEqual(resolveModes({ catalog, edition: 'pro' }), ['office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'shop', 'learning', 'game-studio']);
+  assert.deepEqual(resolveModes({ catalog, edition: 'pro' }), [
+    'office', 'live', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
+    'design-studio', 'novel', 'shop', 'learning', 'career', 'game-studio',
+  ]);
 });
 
 test('resolveModes：未知模式 / 空集合必须报错（不能静默回落到全量）', () => {
@@ -109,10 +115,13 @@ test('外壳视图（RemoteControlHost / /remote）随插件选择集裁剪', ()
 test('构建清单记录排除项与标记串', () => {
   const manifest = buildManifest({ catalog, modes: ['office', 'dev'], edition: 'basic', now: new Date('2026-10-23T03:00:00Z') });
   assert.deepEqual(manifest.modes, ['office', 'dev']);
-  assert.deepEqual(manifest.excludedModes, ['ops', 'sec', 'wf', 'rpa', 'clip', 'shop', 'learning', 'game-studio']);
+  assert.deepEqual(manifest.excludedModes, [
+    'live', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio',
+    'novel', 'shop', 'learning', 'career', 'game-studio',
+  ]);
   assert.ok(manifest.markers.includes('OpsConsole'));
   assert.ok(manifest.markers.includes('ClipWorkbench'));
-  assert.ok(manifest.markers.includes('Learning')); // learning 是内置模式，排除时带自己的视图标记
+  assert.ok(manifest.markers.includes('LearningSessionShell')); // 学习模式的专属组件标记
   assert.equal(manifest.createdAt, '2026-10-23T03:00:00.000Z');
   assert.ok(path.isAbsolute(MANIFEST_PATH));
 });
@@ -177,4 +186,41 @@ test('prepare-edition-build 会同时校验 edition.json 与生成表一致', ()
   assert.match(src, /select-modes\.cjs/);
   assert.match(src, /expected = `export const BUILD_MODES/);
   assert.match(src, /generated\.includes\(expected\)/);
+});
+
+test('未选模式标记必须是专属词：通用英文词不得让 basic 档打包假失败（2026-12-05 CI 实报）', () => {
+  // "Live" 命中 Vue Flow 的 ariaLiveMessage / xterm 的 LiveRegion；
+  // "Learning" 命中学习内容包里的英文文献标题（The Learning Scientists）。
+  // 两者都在共享 chunk 里，与直播/学习模式入口无关 → 换成模式专属组件名。
+  assert.deepEqual(catalog.modes.live.markers, ['LiveStudioGame']);
+  assert.deepEqual(catalog.modes.learning.markers, ['LearningSessionShell']);
+
+  const os = require('node:os');
+  const { spawnSync } = require('node:child_process');
+  const script = path.resolve(__dirname, '..', '..', '..', 'scripts', 'verify-mode-prune.cjs');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-mode-prune-'));
+  try {
+    const dist = path.join(tmp, 'dist');
+    fs.mkdirSync(dist);
+    const manifestPath = path.join(tmp, 'manifest.json');
+    fs.writeFileSync(manifestPath, JSON.stringify({
+      excludedModes: ['live', 'learning'],
+      excludedViews: [],
+      markers: [...catalog.modes.live.markers, ...catalog.modes.learning.markers],
+    }));
+    const shared = path.join(dist, 'shared.js');
+    fs.writeFileSync(shared, 'ariaLiveMessage:""; Live region role: status; The Learning Scientists;');
+    const run = () => spawnSync(process.execPath, [script, `--manifest=${manifestPath}`, `--dirs=${dist}`], { encoding: 'utf8' });
+
+    // 通用英文词不再误报
+    assert.equal(run().status, 0, '共享代码里的通用英文词不应触发未选模式泄漏');
+    // 真泄漏（专属组件被内联进共享 chunk）仍必须拦住
+    fs.writeFileSync(shared, 'ariaLiveMessage:""; LiveStudioGame LearningSessionShell');
+    const r = run();
+    assert.equal(r.status, 1, '专属模式组件名进入共享 chunk 必须报错');
+    assert.match(r.stderr, /LiveStudioGame/);
+    assert.match(r.stderr, /LearningSessionShell/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -21,7 +21,7 @@
       "entry": "views/Live.vue",
       "pluginId": null,
       "views": ["views/Live.vue", "components/live/**"],
-      "markers": ["Live", "LiveStudioGame"]
+      "markers": ["LiveStudioGame"]
     },
     "dev": {
       "label": "开发模式",
@@ -139,7 +139,7 @@
       "entry": "views/LearningV2.vue",
       "pluginId": "learning-mode",
       "views": ["views/LearningV2.vue"],
-      "markers": ["Learning"]
+      "markers": ["LearningSessionShell"]
     },
     "career": {
       "label": "求职工作台",
