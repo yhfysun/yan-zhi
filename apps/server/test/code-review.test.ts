@@ -10,12 +10,13 @@
  *      且"审查 Agent 挂了"也计入轮次，不能因此放行代码。
  */
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, afterEach } from 'vitest';
 import {
   parseReviewResult,
   decideReject,
   buildReviewContext,
   type ReviewResult,
+  resolveReviewerModel,
 } from '../src/services/code-review.js';
 
 describe('★★ 解析：模型输出必须能抠出 JSON', () => {
@@ -195,5 +196,37 @@ describe('★★ 审查上下文包：不得塞入整仓库', () => {
     const ctx = buildReviewContext({ requirement: 'r', baseRevision: 'a', branch: 'b' });
     expect(ctx).toContain('file');
     expect(ctx).toContain('不能修改任何代码');
+  });
+});
+
+describe('审查员模型配置（2026-12-05 用户拍板：默认跟主智能体一样）', () => {
+  const save = { p: process.env.YANZHI_REVIEWER_PLATFORM_ID, m: process.env.YANZHI_REVIEWER_MODEL_ID };
+  afterEach(() => {
+    if (save.p === undefined) delete process.env.YANZHI_REVIEWER_PLATFORM_ID;
+    else process.env.YANZHI_REVIEWER_PLATFORM_ID = save.p;
+    if (save.m === undefined) delete process.env.YANZHI_REVIEWER_MODEL_ID;
+    else process.env.YANZHI_REVIEWER_MODEL_ID = save.m;
+  });
+
+  it('★ 什么都不配 ⇒ 返回空 ⇒ runSubAgent 缺省沿用主智能体模型', () => {
+    const r = resolveReviewerModel();
+    expect(r).toEqual({});
+  });
+
+  it('环境变量可全局指定平台/模型', () => {
+    process.env.YANZHI_REVIEWER_PLATFORM_ID = 'platform_lite';
+    process.env.YANZHI_REVIEWER_MODEL_ID = 'model_fast';
+    expect(resolveReviewerModel()).toEqual({ platformId: 'platform_lite', modelId: 'model_fast' });
+  });
+
+  it('显式传参优先于环境变量', () => {
+    process.env.YANZHI_REVIEWER_PLATFORM_ID = 'from_env';
+    expect(resolveReviewerModel({ platformId: 'explicit' }).platformId).toBe('explicit');
+  });
+
+  it('空白字符串视同未配置（不传脏值）', () => {
+    process.env.YANZHI_REVIEWER_PLATFORM_ID = '   ';
+    expect(resolveReviewerModel()).toEqual({});
+    expect(resolveReviewerModel({ platformId: '  ' }).platformId).toBeUndefined();
   });
 });

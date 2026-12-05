@@ -19,9 +19,47 @@
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
 import { ensureWorkcellSchema } from './workcell-manager.js';
-import { MAX_AUTO_REJECT_ROUNDS, canAutoReject } from '@yan-zhi/core';
+import { MAX_AUTO_REJECT_ROUNDS, canAutoReject } from './workcell-core.js';
 
 export type ReviewStatus = 'passed' | 'changes_requested' | 'blocked' | 'pending';
+
+/* ------------------------------------------------------------------ *
+ * 审查员的模型配置（2026-12-05 用户拍板：可配置化，默认跟主智能体一样）
+ * ------------------------------------------------------------------ */
+
+export interface ReviewerModelConfig {
+  platformId?: string;
+  modelId?: string;
+}
+
+/**
+ * 解析审查员用哪个模型。
+ *
+ * ★ 用户口径（2026-12-05）：「可以配置化或者默认跟主智能体一样」。
+ *   优先级：显式传参 > 环境变量 > **不指定**。
+ *   「不指定」传给 runSubAgent 时缺省沿用调用方（主智能体）当前模型 ——
+ *   这正是"默认跟主智能体一样"的落地方式：什么都不配就是主智能体的模型。
+ *
+ * 环境变量：
+ *   - YANZHI_REVIEWER_PLATFORM_ID  审查员固定用某平台的模型
+ *   - YANZHI_REVIEWER_MODEL_ID     精确到模型（需属于上述平台，或沿用主智能体平台）
+ *
+ * ★ 为什么不做"每个会话配一次"：审查是调度器强制跑的门禁，不该每次执行都问；
+ *   全局默认 + 显式覆盖两级够用，成本差异由 runSubAgent 的选型注释承担
+ *   （写文案用强模型、格式转换用小模型 —— 审查同理可配轻量模型省钱）。
+ */
+export function resolveReviewerModel(
+  explicit?: { platformId?: string | null; modelId?: string | null } | null,
+): ReviewerModelConfig {
+  const envPlatform = process.env.YANZHI_REVIEWER_PLATFORM_ID?.trim();
+  const envModel = process.env.YANZHI_REVIEWER_MODEL_ID?.trim();
+  const platformId = explicit?.platformId?.trim() || envPlatform || undefined;
+  const modelId = explicit?.modelId?.trim() || envModel || undefined;
+  return {
+    ...(platformId ? { platformId } : {}),
+    ...(modelId ? { modelId } : {}),
+  };
+}
 
 export interface BlockingFinding {
   title: string;
