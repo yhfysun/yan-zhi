@@ -59,7 +59,7 @@
     </div>
 
     <!-- 提案差异审核弹层 -->
-    <el-dialog v-model="reviewing !== null" title="提案差异审核" width="720px">
+    <el-dialog :model-value="reviewing !== null" title="提案差异审核" width="720px" @update:model-value="onReviewDialogClose">
       <template v-if="reviewing">
         <div class="kb-review-meta">
           <span>{{ PROPOSAL_KIND_LABEL[reviewing.kind] }}</span>
@@ -108,6 +108,9 @@ function summaryOf(p: ProposalLite): string {
     const b = JSON.parse(p.proposal_json || '{}');
     return `${b.targetPath || ''} ${b.summary || ''}`.trim() || '(无摘要)';
   } catch { return '(提案内容解析失败)'; }
+}
+function onReviewDialogClose(v: boolean): void {
+  if (!v) reviewing.value = null;
 }
 function prettyJson(s: string): string {
   try { return JSON.stringify(JSON.parse(s), null, 2); } catch { return s; }
