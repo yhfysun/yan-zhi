@@ -797,6 +797,13 @@ function attachBrowserDebugCollectors(tabId, wc) {
         message: String(desc || ''), url: String(url || wc.getURL() || ''), isMainFrame: isMainFrame !== false,
       });
       trimBrowserDebug(debug);
+      if (isMainFrame !== false && Number(code) !== -3) {
+        sendToTabOwner(tabId, 'browserView:loadFailed', tabId, {
+          code: Number(code) || 0,
+          description: String(desc || ''),
+          url: String(url || wc.getURL() || ''),
+        });
+      }
     });
     wc.on('preload-error', (_event, preloadPath, error) => {
       debug.errors.push({

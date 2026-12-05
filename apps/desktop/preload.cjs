@@ -659,6 +659,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
       ipcRenderer.on('browserView:crashed', h);
       return () => ipcRenderer.removeListener('browserView:crashed', h);
     },
+    onLoadFailed: (callback) => {
+      const h = (_e, tabId, error) => callback(tabId, error);
+      ipcRenderer.on('browserView:loadFailed', h);
+      return () => ipcRenderer.removeListener('browserView:loadFailed', h);
+    },
     onTabActivated: (callback) => {
       const h = (_e, tabId) => callback(tabId);
       ipcRenderer.on('browserView:tabActivated', h);

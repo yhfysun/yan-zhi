@@ -28,6 +28,11 @@ export interface BrowserTab {
   canBack: boolean;
   canForward: boolean;
   /**
+   * 当前页面的可见加载失败信息。保留在 tab 上而不是组件局部状态里，
+   * 这样右栏收起/路由切换后回来仍能看到错误与重试入口，而不是重新变成空白页。
+   */
+  loadError?: BrowserLoadError | null;
+  /**
    * 这个页是**后台流**（`browserTarget:'background'` 的子智能体）建的工作页（2026-10-15 后台标签页方案）。
    * 用途：① 标签栏打标"后台"，避免用户以为是自己开的页；② 建页时不抢当前视图（见 BrowserPanel 的 onTabCreated）。
    * 用户自己开的页、前台 agent 开的页都不带这个标记。
@@ -38,6 +43,14 @@ export interface BrowserTab {
    * 渲染层据此不挂 <webview>；切回该 tab 或收到 tabResume 时按 url 重新加载。
    */
   suspended?: boolean;
+}
+
+export interface BrowserLoadError {
+  kind: 'network' | 'timeout' | 'crash';
+  code?: number;
+  description?: string;
+  url?: string;
+  offline?: boolean;
 }
 
 export type BrowserScope = string;

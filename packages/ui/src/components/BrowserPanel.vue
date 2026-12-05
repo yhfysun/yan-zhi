@@ -397,6 +397,7 @@
             @page-title-updated="onWebviewTitle(t.id, $event)"
             @did-start-loading="onWebviewLoading(t.id, true)"
             @did-stop-loading="onWebviewLoading(t.id, false)"
+            @did-fail-load="onWebviewFailed(t.id, $event)"
           ></webview>
         </template>
       </template>
@@ -413,9 +414,26 @@
           @pointerup="onScrollbarThumbUp" @pointercancel="onScrollbarThumbUp"></div>
       </div>
       <!-- 加载中遮罩 -->
-      <div v-if="loading" class="loading-overlay">
+      <div v-if="loading && !activeTab?.loadError" class="loading-overlay">
         <div class="loading-spinner"></div>
         <p>正在加载...</p>
+      </div>
+
+      <!-- 断网 / DNS / 连接失败 / 加载超时：不能把错误吞掉后只留一片白。 -->
+      <div v-if="activeTab?.loadError" class="browser-load-error" role="alert" aria-live="assertive">
+        <div class="load-error-content">
+          <div class="load-error-icon" aria-hidden="true"><el-icon :size="30"><CircleClose /></el-icon></div>
+          <h2 class="load-error-title">{{ loadErrorTitle(activeTab.loadError) }}</h2>
+          <p class="load-error-detail">{{ loadErrorDetail(activeTab.loadError) }}</p>
+          <p v-if="activeTab.loadError.url" class="load-error-url" :title="activeTab.loadError.url">{{ activeTab.loadError.url }}</p>
+          <p v-if="loadErrorTechnical(activeTab.loadError)" class="load-error-code">{{ loadErrorTechnical(activeTab.loadError) }}</p>
+          <div class="load-error-actions">
+            <button type="button" class="load-error-primary" @click="retryLoadError">
+              <el-icon><Refresh /></el-icon>重新加载
+            </button>
+            <button type="button" class="load-error-secondary" @click="goHome">返回主页</button>
+          </div>
+        </div>
       </div>
 
       <!-- 批注队列（P0，2026-10-28）：标了几条 / 清空 / 发送。
@@ -649,10 +667,10 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick, type Ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { ElMessage } from 'element-plus';
-import { ZoomIn, ZoomOut, CircleCheck, CircleClose, Loading, List } from '@element-plus/icons-vue';
+import { ZoomIn, ZoomOut, CircleCheck, CircleClose, Loading, List, Refresh } from '@element-plus/icons-vue';
 import { usePlatformStore } from '../stores/platform';
 import { useChatStore } from '../stores/chat';
-import { useBrowserStore, claimPopup, type BrowserTab } from '../stores/browser';
+import { useBrowserStore, claimPopup, type BrowserLoadError, type BrowserTab } from '../stores/browser';
 import { useBrowserAnnotation } from '../composables/useBrowserAnnotation';
 import {
   captureAnnotationScreenshot,
@@ -1121,20 +1139,68 @@ let loadingWatchdog: ReturnType<typeof setTimeout> | null = null;
 function clearLoadingWatchdog() {
   if (loadingWatchdog) { clearTimeout(loadingWatchdog); loadingWatchdog = null; }
 }
-function forceFinishLoading(reason: string) {
+function forceFinishLoading(reason: string, showLoadError = false) {
   if (!loading.value) return;
   console.warn(`[BrowserPanel] 强制结束加载态：${reason}`);
   loading.value = false;
   if (activeTab.value) activeTab.value.loading = false;
+  if (showLoadError && activeTab.value && !activeTab.value.loadError) {
+    setBrowserLoadError(activeTabId.value, {
+      kind: 'timeout',
+      url: activeTab.value.url || activeTab.value.srcUrl || currentUrl.value,
+    });
+  }
 }
 watch(loading, (on) => {
   clearLoadingWatchdog();
   if (!on) return;
   loadingWatchdog = setTimeout(() => {
     loadingWatchdog = null;
-    forceFinishLoading(`${LOADING_WATCHDOG_MS / 1000}s 内未收到 did-stop-loading`);
+    forceFinishLoading(`${LOADING_WATCHDOG_MS / 1000}s 内未收到 did-stop-loading`, true);
   }, LOADING_WATCHDOG_MS);
 });
+
+function clearBrowserLoadError(tabId = activeTabId.value) {
+  const tab = tabs.value.find(t => t.id === tabId);
+  if (tab) tab.loadError = null;
+}
+
+function setBrowserLoadError(tabId: string, error: BrowserLoadError) {
+  const tab = tabs.value.find(t => t.id === tabId);
+  if (!tab) return;
+  tab.loadError = {
+    ...error,
+    url: error.url || tab.url || tab.srcUrl || '',
+    offline: error.offline ?? (typeof navigator !== 'undefined' && !navigator.onLine),
+  };
+  tab.loading = false;
+  if (tabId === activeTabId.value) loading.value = false;
+}
+
+function loadErrorTitle(error: BrowserLoadError): string {
+  if (error.kind === 'timeout') return '页面加载超时';
+  if (error.kind === 'crash') return '页面已停止运行';
+  if (error.offline || error.code === -106) return '当前没有网络连接';
+  if (error.code === -105) return '找不到这个网站';
+  if (error.code === -102) return '网站拒绝了连接';
+  return '网页打不开';
+}
+
+function loadErrorDetail(error: BrowserLoadError): string {
+  if (error.kind === 'timeout') return '等待页面响应的时间过长，请检查网络状态后重试。';
+  if (error.kind === 'crash') return '页面进程异常退出，重新加载通常可以恢复。';
+  if (error.offline || error.code === -106) return '请检查 Wi-Fi 或移动网络连接，恢复联网后再试。';
+  if (error.code === -105) return '无法解析网站地址，请检查网址是否正确，或换一个可用的网络。';
+  if (error.code === -102) return '目标网站暂时无法访问，可能正在维护或拒绝了当前请求。';
+  return '页面没有成功加载，请检查网络连接后重试。';
+}
+
+function loadErrorTechnical(error: BrowserLoadError): string {
+  const description = String(error.description || '').trim();
+  if (description && error.code) return `${description} (${error.code})`;
+  if (description) return description;
+  return error.code ? `错误代码 ${error.code}` : '';
+}
 
 // 常驻元素编号高亮（2026-10-20）：面板开关 → 主进程 browserView:action 'highlight' 注入覆盖层。
 const highlightOn = ref(false);
@@ -2422,6 +2488,7 @@ async function navigate() {
     await newTab(target);
     return;
   }
+  clearBrowserLoadError(activeTabId.value);
   pendingNavUrl = target;
   pushHistory(target);
   loading.value = true;
@@ -2488,6 +2555,7 @@ function goHome() {
   histIndex.value = -1;
   urlInput.value = '';
   if (activeTab.value) {
+    activeTab.value.loadError = null;
     activeTab.value.url = '';
     activeTab.value.srcUrl = '';
     activeTab.value.urlInput = '';
@@ -2554,6 +2622,7 @@ async function goForward() {
 
 async function refresh() {
   if (!currentUrl.value) return;
+  clearBrowserLoadError(activeTabId.value);
   // webview 引擎：直接 reload 激活的 guest（.src 指向相同 url 不会触发重新加载，须显式 reload）
   if (isWebviewEngine.value) {
     const webEl = webviewEls.get(activeTabId.value);
@@ -2845,6 +2914,7 @@ async function reviveGuest(tabId: string, url?: string) {
   if (!tab) return;
   const target = url || tab.url || tab.srcUrl || '';
   if (target) { tab.url = target; tab.urlInput = target; tab.srcUrl = target; }
+  tab.loadError = null;
   tab.suspended = false;
   tab.loading = !!target;
   // 摘掉旧元素的登记与去重键：代次变了，这些引用全部作废
@@ -2961,10 +3031,12 @@ function applyNavigated(tid: string, url: string) {
       activeTab.value.url = '';
       activeTab.value.urlInput = '';
       activeTab.value.srcUrl = '';
+      activeTab.value.loadError = null;
     }
     if (isElectron) { electronCanBack.value = false; electronCanForward.value = false; }
     return;
   }
+  clearBrowserLoadError(tid);
   // 旧引擎：面板未打开却收到导航事件 → 隐藏图层避免残留（webview 引擎无需此兜底）
   if (!isWebviewEngine.value && !shouldBeVisible.value) {
     try { (window as any).electronAPI.browserView.hide(tid); } catch { /* ignore */ }
@@ -3005,11 +3077,55 @@ function onWebviewTitle(tabId: string, e: any) {
 }
 function onWebviewLoading(tabId: string, isLoading: boolean) {
   if (tabId !== activeTabId.value) return;
+  if (isLoading) clearBrowserLoadError(tabId);
   loading.value = isLoading;
   if (activeTab.value) activeTab.value.loading = isLoading;
   // webview 引擎：guest 原样加载完（did-stop-loading）后重注入自定义滚动条样式。
   // 插入的 CSS 会随导航重置，需在每次加载结束都补一次与旧 BrowserView did-finish-load 一致。
   if (!isLoading && isWebviewEngine.value) applyElectronScrollbarTheme();
+}
+
+function onWebviewFailed(tabId: string, event: any) {
+  if (event?.isMainFrame === false) return;
+  const code = Number(event?.errorCode ?? event?.code) || 0;
+  const description = String(event?.errorDescription || event?.description || '').trim();
+  // ERR_ABORTED 是导航被下一次导航正常接替，不是用户可见失败。
+  if (code === -3 || /ERR_ABORTED/i.test(description)) return;
+  setBrowserLoadError(tabId, {
+    kind: 'network',
+    code,
+    description,
+    url: String(event?.validatedURL || event?.url || ''),
+  });
+}
+
+function onBrowserLoadFailed(tabId: string, error: BrowserLoadError) {
+  if (Number(error?.code) === -3 || /ERR_ABORTED/i.test(String(error?.description || ''))) return;
+  setBrowserLoadError(tabId, {
+    kind: 'network',
+    code: Number(error?.code) || 0,
+    description: String(error?.description || ''),
+    url: String(error?.url || ''),
+  });
+}
+
+async function retryLoadError() {
+  const tab = activeTab.value;
+  if (!tab?.loadError) return;
+  const target = tab.loadError.url || tab.url || tab.srcUrl || currentUrl.value;
+  clearBrowserLoadError(tab.id);
+  if (!target) {
+    goHome();
+    return;
+  }
+  tab.url = target;
+  tab.srcUrl = target;
+  tab.urlInput = target;
+  if (isWebviewEngine.value && !isGuestAlive(tab.id)) {
+    await reviveGuest(tab.id, target);
+    return;
+  }
+  await refresh();
 }
 
 // 智能体（LLM）导航通道：agent 写 currentBrowserUrl → 预览面板跟随导航。
@@ -3471,6 +3587,7 @@ onMounted(async () => {
     // 监听页面加载完成事件（带 tabId）
     trackIpc(api.browserView.onLoaded(aliveGuard(async (tid: string, _url: string) => {
       if (tid !== activeTabId.value) return;
+      clearBrowserLoadError(tid);
       loading.value = false;
       if (activeTab.value) activeTab.value.loading = false;
       // 页面加载完成后注入滚动条主题样式（导航到新页面会重置，需重新注入）
@@ -3493,7 +3610,14 @@ onMounted(async () => {
       if (tid !== activeTabId.value) return;
       loading.value = false;
       if (activeTab.value) activeTab.value.loading = false;
+      setBrowserLoadError(tid, {
+        kind: 'crash',
+        description: String(reason || ''),
+      });
       console.warn('[BrowserPanel] 页面渲染进程崩溃且自动重载已达上限：', reason);
+    })));
+    trackIpc(api.browserView.onLoadFailed?.(aliveGuard((tid: string, error: BrowserLoadError) => {
+      onBrowserLoadFailed(tid, error);
     })));
     // 非 UI 路径（pageAgent 工具 / 页面 window.close）关闭当前 tab 时，主进程自行顶替并广播。
     // activeTabId 已一致则忽略（幂等）：UI 路径下渲染层自身也会顶替，避免两次 switchTab 抖动。
@@ -4335,6 +4459,52 @@ onUnmounted(() => {
   animation: spin 0.8s linear infinite;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
+
+.browser-load-error {
+  position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center;
+  padding: 28px; background: var(--el-bg-color, #fff);
+}
+[data-theme="dark"] .browser-load-error { background: var(--el-bg-color, #1b1d23); }
+.load-error-content {
+  width: min(460px, 100%); display: flex; flex-direction: column; align-items: center;
+  text-align: center;
+}
+.load-error-icon {
+  width: 56px; height: 56px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  color: var(--el-color-danger, #f56c6c);
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+}
+.load-error-title {
+  margin: 16px 0 0; font-size: 20px; line-height: 1.35; font-weight: 650;
+  color: var(--el-text-color-primary, #303133);
+}
+.load-error-detail {
+  margin: 8px 0 0; max-width: 400px; font-size: 14px; line-height: 1.7;
+  color: var(--el-text-color-regular, #606266);
+}
+.load-error-url {
+  margin: 14px 0 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 12px; color: var(--el-text-color-secondary, #909399);
+}
+.load-error-code {
+  margin: 6px 0 0; font-size: 11px; color: var(--el-text-color-placeholder, #a8abb2);
+}
+.load-error-actions { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 22px; }
+.load-error-primary, .load-error-secondary {
+  min-height: 36px; border-radius: 8px; padding: 0 16px; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  font-size: 13px; font-family: inherit;
+}
+.load-error-primary {
+  border: 1px solid var(--el-color-primary, #C2410C);
+  color: #fff; background: var(--el-color-primary, #C2410C);
+}
+.load-error-primary:hover { filter: brightness(0.94); }
+.load-error-secondary {
+  border: 1px solid var(--el-border-color, #dcdfe6);
+  color: var(--el-text-color-primary, #303133); background: transparent;
+}
+.load-error-secondary:hover { background: var(--el-fill-color-light, #f5f7fa); }
 
 
 /* 桌面端原生浏览器占位（主窗口已加载外部网页，这里只做提示） */
