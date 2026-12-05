@@ -1502,6 +1502,12 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_kb_chunk_base ON knowledge_chunk(b
 // 知识库向量检索：给 knowledge_chunk 加 embedding BLOB 列（存 Float32Array 的 buffer）
 try { db.exec('ALTER TABLE knowledge_chunk ADD COLUMN embedding BLOB'); } catch {}
 
+// 知识工作台（2026-12-05 · 三栏改造方案 §三）：原始资料只读 + 版本链标记
+// ★ is_readonly=1 ⇒ 知识页编译/审计流程不得改原文；管理端维护走专门入口，不走通用编辑 API
+try { db.exec('ALTER TABLE knowledge_doc ADD COLUMN content_hash TEXT'); } catch {}
+try { db.exec("ALTER TABLE knowledge_doc ADD COLUMN source_kind TEXT DEFAULT 'manual'"); } catch {}
+try { db.exec('ALTER TABLE knowledge_doc ADD COLUMN is_readonly INTEGER NOT NULL DEFAULT 1'); } catch {}
+
 // ===== 知识库实体关系图谱（实体抽取 + 融合）=====
 db.exec(`
   -- 实体：name 在本库内唯一（同名合并为同一实体 → 唯一标识）

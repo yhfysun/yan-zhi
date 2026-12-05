@@ -196,6 +196,144 @@ export const CODE_REVIEW_DDL = `CREATE TABLE IF NOT EXISTS code_review (
 );
 CREATE INDEX IF NOT EXISTS idx_review_workcell ON code_review(workcell_id, created_at);`;
 
+/* ==================================================================
+ * 知识工作台编译层 + 健康层（2026-12-05 · 知识工作台三栏改造实施方案 §三）
+ * —— 与 workcell 三表同模式：DDL 单一来源，客户端进 SCHEMA_SQL、
+ *    服务端 ensureKnowledgeWorkbenchSchema() 按需建（服务端不跑 initSchema）。
+ * ================================================================== */
+
+/**
+ * 收录层：来源不可变版本链 + 收件箱。
+ * ★ 原文只读：knowledge_doc 上的修订一律落新版本（source_version），不覆盖；
+ *   同 content_hash 只建版本/关联，不重复建来源。
+ */
+export const KB_CAPTURE_DDL = `CREATE TABLE IF NOT EXISTS knowledge_source_version (
+  id           TEXT PRIMARY KEY,
+  doc_id       TEXT NOT NULL REFERENCES knowledge_doc(id) ON DELETE CASCADE,
+  version      INTEGER NOT NULL,
+  content_hash TEXT NOT NULL,
+  raw_content  TEXT,
+  captured_at  INTEGER NOT NULL,
+  UNIQUE(doc_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_kb_src_ver_doc ON knowledge_source_version(doc_id, version);
+CREATE INDEX IF NOT EXISTS idx_kb_src_ver_hash ON knowledge_source_version(content_hash);
+
+CREATE TABLE IF NOT EXISTS knowledge_inbox (
+  id           TEXT PRIMARY KEY,
+  base_id      TEXT NOT NULL REFERENCES knowledge_base(id) ON DELETE CASCADE,
+  source_kind  TEXT NOT NULL,               -- browser_page|markdown_file|chat_message|paste_text
+  title        TEXT NOT NULL,
+  payload_json TEXT DEFAULT '{}',
+  doc_id       TEXT,                        -- 收录成功后回填
+  status       TEXT NOT NULL DEFAULT 'pending',  -- pending|compiling|awaiting_review|archived|failed
+  last_error   TEXT,
+  created_at   INTEGER NOT NULL,
+  updated_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_inbox_base ON knowledge_inbox(base_id, status, created_at);`;
+
+/**
+ * 编译层：知识页 + 修订 + 引用锚点 + 语义关系 + 编纂提案。
+ * ★ 引用锚点（方案 §8.2）：URL 用于打开来源，source_version + chunk_id + quote_hash
+ *   用于证明「当时依据了哪段内容」——只存 URL 不算引用。
+ * ★ 提案制：compile 只生成 knowledge_proposal，正式写入必须带 approved_token 且单事务。
+ */
+export const KB_COMPILE_DDL = `CREATE TABLE IF NOT EXISTS knowledge_page (
+  id               TEXT PRIMARY KEY,
+  base_id          TEXT NOT NULL REFERENCES knowledge_base(id) ON DELETE CASCADE,
+  path             TEXT NOT NULL,           -- 形如「概念/快照机制」，库内唯一
+  title            TEXT NOT NULL,
+  content_md       TEXT NOT NULL DEFAULT '',
+  status           TEXT NOT NULL DEFAULT 'active',  -- active|archived
+  current_revision INTEGER NOT NULL DEFAULT 0,
+  created_at       INTEGER NOT NULL,
+  updated_at       INTEGER NOT NULL,
+  UNIQUE(base_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_kb_page_base ON knowledge_page(base_id, status);
+
+CREATE TABLE IF NOT EXISTS knowledge_page_revision (
+  id          TEXT PRIMARY KEY,
+  page_id     TEXT NOT NULL REFERENCES knowledge_page(id) ON DELETE CASCADE,
+  revision    INTEGER NOT NULL,
+  content_md  TEXT NOT NULL,
+  proposal_id TEXT,
+  created_at  INTEGER NOT NULL,
+  UNIQUE(page_id, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_kb_page_rev_page ON knowledge_page_revision(page_id, revision);
+
+CREATE TABLE IF NOT EXISTS knowledge_citation (
+  id             TEXT PRIMARY KEY,
+  page_id        TEXT NOT NULL REFERENCES knowledge_page(id) ON DELETE CASCADE,
+  claim_id       TEXT NOT NULL,             -- 页内结论标识（同页可多条）
+  source_doc_id  TEXT NOT NULL,
+  source_version INTEGER NOT NULL,
+  chunk_id       TEXT,
+  quote          TEXT NOT NULL,
+  quote_hash     TEXT NOT NULL,
+  created_at     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_cite_page ON knowledge_citation(page_id, claim_id);
+CREATE INDEX IF NOT EXISTS idx_kb_cite_doc ON knowledge_citation(source_doc_id, source_version);
+
+CREATE TABLE IF NOT EXISTS knowledge_link (
+  id        TEXT PRIMARY KEY,
+  base_id   TEXT NOT NULL,
+  from_page TEXT NOT NULL REFERENCES knowledge_page(id) ON DELETE CASCADE,
+  to_page   TEXT NOT NULL REFERENCES knowledge_page(id) ON DELETE CASCADE,
+  kind      TEXT NOT NULL,                  -- related|parent_of|conflicts_with|supersedes
+  created_at INTEGER NOT NULL,
+  UNIQUE(from_page, to_page, kind)
+);
+CREATE INDEX IF NOT EXISTS idx_kb_link_base ON knowledge_link(base_id, kind);
+
+CREATE TABLE IF NOT EXISTS knowledge_proposal (
+  id              TEXT PRIMARY KEY,
+  base_id         TEXT NOT NULL REFERENCES knowledge_base(id) ON DELETE CASCADE,
+  inbox_id        TEXT,
+  kind            TEXT NOT NULL,            -- create_page|merge_page|add_conflict|save_summary|no_action
+  proposal_json   TEXT NOT NULL,            -- 差异 + 引用 + 风险（审核页直接渲染）
+  validation_json TEXT DEFAULT '{}',        -- 确定性校验结果（引用存在/链接可解析/原文未变）
+  status          TEXT NOT NULL DEFAULT 'awaiting_review',  -- awaiting_review|approved|rejected|applied|failed
+  approved_token  TEXT,                     -- 批准时签发；apply 时校验提案未被他人改过
+  applied_at      INTEGER,
+  created_by      TEXT,                     -- 编纂员 agent id
+  created_at      INTEGER NOT NULL,
+  updated_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_proposal_base ON knowledge_proposal(base_id, status, created_at);`;
+
+/**
+ * 健康层：审计报告 + 分级问题。
+ * ★ 审计员只能生成报告（hard-readonly-gate 的 knowledge_auditor 角色在工具层保证）；
+ *   问题可一键转编纂提案任务，但转换动作由用户发起，不是审计员自己写。
+ */
+export const KB_AUDIT_DDL = `CREATE TABLE IF NOT EXISTS knowledge_audit_report (
+  id          TEXT PRIMARY KEY,
+  base_id     TEXT NOT NULL REFERENCES knowledge_base(id) ON DELETE CASCADE,
+  scope       TEXT NOT NULL,                -- base|folder|page
+  target_ref  TEXT,                         -- scope=folder/page 时的对象
+  trigger     TEXT NOT NULL DEFAULT 'manual',  -- manual（定时/变更后触发留字段本期不启用）
+  summary_json TEXT DEFAULT '{}',
+  status      TEXT NOT NULL DEFAULT 'running',  -- running|done|failed
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_audit_base ON knowledge_audit_report(base_id, created_at);
+
+CREATE TABLE IF NOT EXISTS knowledge_audit_issue (
+  id            TEXT PRIMARY KEY,
+  report_id     TEXT NOT NULL REFERENCES knowledge_audit_report(id) ON DELETE CASCADE,
+  severity      TEXT NOT NULL,              -- P0|P1|P2
+  code          TEXT NOT NULL,              -- quote_broken|fact_inference_mixed|duplicate_page|orphan_page|stale_page|broken_link|...
+  target_ref    TEXT,                       -- 问题对象（页面 path / citation id）
+  evidence_json TEXT DEFAULT '{}',
+  created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_kb_audit_issue_report ON knowledge_audit_issue(report_id, severity);`;
+
 export const SCHEMA_SQL = `
 -- 平台
 CREATE TABLE IF NOT EXISTS platform (
@@ -657,6 +795,12 @@ ${WORKCELL_DDL}
 ${TASK_EVIDENCE_DDL}
 ${CODE_REVIEW_DDL}
 
+-- 知识工作台编译层 + 健康层（2026-12-05 · 知识工作台三栏改造实施方案 §三）
+-- ★ DDL 单一来源在上方 KB_CAPTURE_DDL / KB_COMPILE_DDL / KB_AUDIT_DDL —— 服务端也要建表。
+${KB_CAPTURE_DDL}
+${KB_COMPILE_DDL}
+${KB_AUDIT_DDL}
+
 -- 浏览器「页面指令」（2026-10-16 · 页面内对话与页面指令方案 §5 的 P1）
 -- 一条指令 = 站点匹配 + 一段"任务描述"（kind='task'，走页面内对话通道执行）。
 -- kind='script'（页面脚本）留到 P2：脚本在页面主世界跑、可读 cookie/带凭据 fetch，
@@ -752,6 +896,11 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
     try { await execFn(`ALTER TABLE mcp_tool ADD COLUMN ${col} TEXT;`); } catch { /* 列已存在 */ }
   }
   try { await execFn(`ALTER TABLE mcp_tool ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1;`); } catch { /* 列已存在 */ }
+  // 迁移：knowledge_doc 加知识工作台标记列（2026-12-05 · 三栏改造方案 §三）
+  // ★ is_readonly=1 ⇒ 编译/审计流程不得改原文；服务端 db.ts 迁移块有同样三条（双出口同语义）
+  try { await execFn(`ALTER TABLE knowledge_doc ADD COLUMN content_hash TEXT;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE knowledge_doc ADD COLUMN source_kind TEXT DEFAULT 'manual';`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE knowledge_doc ADD COLUMN is_readonly INTEGER NOT NULL DEFAULT 1;`); } catch { /* 列已存在 */ }
   // 迁移：skill 表新增商城相关字段
   for (const col of ['remote_source_id', 'is_public']) {
     try { await execFn(`ALTER TABLE skill ADD COLUMN ${col} TEXT;`); } catch { /* 列已存在 */ }
