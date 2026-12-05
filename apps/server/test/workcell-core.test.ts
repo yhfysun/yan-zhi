@@ -27,7 +27,7 @@ import {
   needsHumanWorkcellStatus,
   nextWorkcellStatus,
   resolveWorkcellRoot,
-} from './workcell-core';
+} from '../src/services/workcell-core.js';
 
 function tempRoot(): string {
   return mkdtempSync(join(tmpdir(), 'yz-workcell-test-'));
