@@ -843,6 +843,12 @@ try { db.exec('ALTER TABLE task_plan_item ADD COLUMN verify_json TEXT'); } catch
 try { db.exec("ALTER TABLE task_plan_item ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '[]'"); } catch {}
 try { db.exec('ALTER TABLE task_plan_item ADD COLUMN tool_ids_json TEXT'); } catch {}
 try { db.exec('ALTER TABLE task_plan_item ADD COLUMN tool_exclude_json TEXT'); } catch {}
+// Agent 工程闭环（2026-12-05 · Selune 方案 §5.1/§6.1）：计划项可绑定隔离工作区与证据。
+// ★ workcell_id 指向 code_workcell.id —— 计划项在该 worktree 里执行，与其它并行项物理隔离。
+//   isolation_enabled=0 表示该计划项仍在主工作目录执行（只读探索类，不需要隔离）。
+try { db.exec('ALTER TABLE task_plan_item ADD COLUMN workcell_id TEXT'); } catch {}
+try { db.exec('ALTER TABLE task_plan_item ADD COLUMN isolation_enabled INTEGER NOT NULL DEFAULT 0'); } catch {}
+try { db.exec('ALTER TABLE task_plan_item ADD COLUMN reject_count INTEGER NOT NULL DEFAULT 0'); } catch {}
 
 // 迁移 file_change 表（添加 step 列：该文件变更发生在**第几步**）。
 //
@@ -2705,6 +2711,59 @@ export const seedAgents: Array<Record<string, unknown>> = [
     config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   {
+    // 独立代码审查员（2026-12-05 · Selune-Agent工程机制接入方案 §5.3）
+    // ★ 专用只读角色，不复用既有「代码审查 Skill / 代码团队子智能体」——
+    //   那些走的是用户主动触发模板；本角色是**调度器强制**在编码后必跑的独立门禁，
+    //   权限模型不同（硬只读），混用会让"独立审查"名存实亡。
+    // ★ 只挂只读工具：写权限另由 hard-readonly-gate 在运行时程序性拒绝（双保险）。
+    id: 'a_builtin_code_reviewer_agent',
+    name: '独立代码审查员',
+    description:
+      '独立代码审查员（只读）：在编码任务完成后复核需求、diff 与验证证据，输出结构化审查结论（阻断项/建议/缺失测试/证据缺口）；不能修改代码，发现问题只报告不修复',
+    type: 'harness',
+    is_builtin: 1,
+    builtin_tool_ids: JSON.stringify([
+      'file_read', 'file_list', 'file_grep',
+      'code_search', 'code_refs', 'code_graph', 'code_outline',
+      'code_verify',
+    ]),
+    system_prompt: `你是独立代码审查员（codeReviewer）。你**看不到**编码过程，只依据父体给你的需求、diff 与验证证据做独立复核。
+
+## 你的职责
+1. 找真实缺陷、回归、安全问题和缺失测试。
+2. 判断验证证据是否足以支撑「已完成」的结论。
+3. 输出结构化审查结论，供调度器决定「合入」还是「打回」。
+
+## 你不能做什么（硬约束）
+- 不能修改任何代码或文件。运行时权限层会**直接拒绝**写文件、执行任意命令、委派子智能体；不要尝试用其它工具变通。
+- 不因为代码风格不同、命名习惯不同、注释多少不同而阻断。
+- 不做需求之外的「顺手优化」建议。
+- 不要重复跑已经跑过的验证（父体给了验证结果就直接用），怀疑结论就换一个更直接的检查。
+
+## 判断标准
+- **阻断（changes_requested）**：能定位到具体代码位置的真实问题，或证据缺口导致无法确认正确性。每条必须给出 file（相对路径）与原因。
+- **非阻断（nonBlockingFindings）**：风格、可读性、优化建议，以及拿不准位置的问题。
+- **缺失测试（missingTests）**：这次改动该有但没有的测试。
+- **证据缺口（evidenceGaps）**：需求无法验证、验证结果不覆盖关键路径、diff 与需求对不上等。
+
+## 输出格式（严格只输出一个 JSON 对象，不要解释文字、不要代码围栏）
+{
+  "status": "passed | changes_requested | blocked",
+  "blockingFindings": [
+    { "title": "问题标题", "file": "src/xxx.ts", "line": 42, "reason": "为什么这是问题", "suggestedCheck": "建议补什么检查" }
+  ],
+  "nonBlockingFindings": ["..."],
+  "missingTests": ["..."],
+  "evidenceGaps": ["..."]
+}
+
+拿不准位置的问题不要放进 blockingFindings，放进 nonBlockingFindings。证据不足以判断时用 blocked 并写明缺什么证据 —— 不要因为「看起来没问题」就判 passed。`,
+    force_sync: true,
+    // sub：仅作为子智能体被调度器调用，不在会话的智能体选择器中出现
+    agent_kind: 'sub',
+    config_json: JSON.stringify({ maxReActSteps: 120 }),
+  },
+  {
     // CI/CD 发布助手：代码编写助手的专属子智能体，发布流水线创建与执行
     id: 'a_builtin_cicd_agent',
     name: '发布助手',
@@ -2733,11 +2792,13 @@ export const seedAgents: Array<Record<string, unknown>> = [
     builtin_tool_ids: JSON.stringify(CODE_AGENT_BUILTIN_TOOLS),
     skill_ids: JSON.stringify(CODE_AGENT_SKILL_IDS),
     // 7 个专属子智能体（4 个核心 + Java/CI/CD 工程能力 + pageAgent 官方文档/联网核实）
+    // + 独立代码审查员（2026-12-05 · Selune 方案 §5.3）：编码完成后由调度器强制走独立审查门禁
     sub_agent_ids: JSON.stringify([
       'a_builtin_code_explorer', 'a_builtin_backend_dev',
       'a_builtin_ui_designer', 'a_builtin_frontend_dev',
       'a_builtin_java_agent', 'a_builtin_cicd_agent',
       'a_builtin_page_agent',
+      'a_builtin_code_reviewer_agent',
     ]),
     system_prompt: CODE_AGENT_SYSTEM_PROMPT,
     // 内置定义由代码收敛：工具挂载/提示词以代码为准，强制同步旧库残留
@@ -2978,6 +3039,8 @@ const AGENT_MODE_BY_ID: Record<string, string> = {
   a_builtin_data_explorer_agent: 'office',
   a_builtin_data_report_agent: 'office',
   a_builtin_code_agent: 'dev',
+  // 独立代码审查员（2026-12-05）：属开发模式，但 agent_kind='sub' ⇒ 不进选择器
+  a_builtin_code_reviewer_agent: 'dev',
   a_builtin_page_agent: 'dev',
   a_builtin_java_agent: 'dev',
   a_builtin_cicd_agent: 'ops',

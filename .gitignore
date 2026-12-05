@@ -310,3 +310,9 @@ build/game-studio/git-source/
 build/game-studio/cache/
 build/game-studio/smoke-data*
 build/game-studio/cache/
+
+# Agent 工程闭环：Workcell 隔离工作区（2026-12-05 · Selune 方案 §5.1）
+# 默认落在系统临时目录（%TEMP%/yan-zhi/workcells），但用户可通过
+# YANZHI_WORKCELL_ROOT 指到仓库内 —— 加这条兜底，避免并行 worktree 被 git 看到。
+.workbuddy/workcells/
+**/workcells/

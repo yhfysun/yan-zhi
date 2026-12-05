@@ -17,6 +17,8 @@ export * from './db/schema';
 export * from './db/conversation-source';
 // 页面指令的导入校验（P3-2）：导出/导入共用，导入的脚本强制"每次确认"
 export * from './db/page-command-import';
+// Agent 工程闭环 · Workcell 领域核心（2026-12-05）：目录守卫 + 生命周期状态机 + 合并判定
+export * from './workcell/workcell-core';
 export * from './skill/loader';
 export * from './tool';
 export * from './plugin';

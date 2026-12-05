@@ -138,6 +138,64 @@ CREATE INDEX IF NOT EXISTS idx_page_asset_run_asset
 CREATE INDEX IF NOT EXISTS idx_page_asset_run_conv
   ON page_asset_run(conversation_id, started_at DESC);`;
 
+/**
+ * Agent 工程闭环三表 DDL —— **单一来源**（2026-12-05 · Selune-Agent工程机制接入方案 §6）。
+ *
+ * 为什么单独抽出来（而不是只写在 SCHEMA_SQL 里）：这三张表由**服务端**（workcell-manager /
+ * task-evidence / merge-queue）真实读取，而服务端并不调用 initSchema（schema 一直是客户端
+ * 启动时建的）。照抄上面的 PAGE_COMMAND_DDL 模式：同一份文本，客户端进 SCHEMA_SQL、
+ * 服务端按需建表 —— 同一语义两处各写一份 DDL 是本项目的经典翻车点。
+ *
+ * ★ 边界：只在 SCHEMA_SQL 里写、服务端不建 ⇒ 接口 500 且只在真机上暴露。
+ */
+export const WORKCELL_DDL = `CREATE TABLE IF NOT EXISTS code_workcell (
+  id                TEXT PRIMARY KEY,
+  user_id           TEXT,
+  conversation_id   TEXT,
+  task_id           TEXT,
+  plan_item_id      TEXT,
+  goal_run_id       TEXT,
+  repo_root         TEXT NOT NULL,
+  worktree_path     TEXT NOT NULL,
+  branch            TEXT,
+  base_revision     TEXT,
+  executor_agent_id TEXT,
+  status            TEXT NOT NULL DEFAULT 'requested',
+  verification_plan TEXT,
+  last_error        TEXT,
+  created_at        INTEGER NOT NULL,
+  updated_at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_workcell_task ON code_workcell(task_id);
+CREATE INDEX IF NOT EXISTS idx_workcell_status ON code_workcell(status, updated_at);
+CREATE INDEX IF NOT EXISTS idx_workcell_goal ON code_workcell(goal_run_id);`;
+
+export const TASK_EVIDENCE_DDL = `CREATE TABLE IF NOT EXISTS task_evidence (
+  id           TEXT PRIMARY KEY,
+  task_id      TEXT NOT NULL,
+  workcell_id  TEXT REFERENCES code_workcell(id) ON DELETE SET NULL,
+  kind         TEXT NOT NULL,
+  label        TEXT NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'unknown',
+  ref          TEXT,
+  payload_json TEXT DEFAULT '{}',
+  digest       TEXT,
+  created_at   INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_evidence_task ON task_evidence(task_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_evidence_workcell ON task_evidence(workcell_id, kind);`;
+
+export const CODE_REVIEW_DDL = `CREATE TABLE IF NOT EXISTS code_review (
+  id                TEXT PRIMARY KEY,
+  workcell_id       TEXT NOT NULL REFERENCES code_workcell(id) ON DELETE CASCADE,
+  revision          TEXT,
+  reviewer_agent_id TEXT,
+  status            TEXT NOT NULL DEFAULT 'pending',
+  findings_json     TEXT DEFAULT '{}',
+  created_at        INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_review_workcell ON code_review(workcell_id, created_at);`;
+
 export const SCHEMA_SQL = `
 -- 平台
 CREATE TABLE IF NOT EXISTS platform (
@@ -587,6 +645,17 @@ CREATE TABLE IF NOT EXISTS shop_purchase (
   updated_at       INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_shop_purchase_shop ON shop_purchase(shop_id, status, created_at);
+
+-- Agent 工程闭环（2026-12-05 · Selune-Agent工程机制接入方案 §6）
+-- 三个核心对象：code_workcell（隔离工作区）、task_evidence（交付证据）、code_review（独立审查）。
+-- 设计约束（方案 §6.4 + §7.4）：
+--   ① 证据必须绑定 base revision + worktree + commit —— 否则「有证据」无法证明「对的是哪份代码」；
+--   ② 状态不可自报 —— status 由调度器按证据写入，Agent 口头完成不算；
+--   ③ 审查者与实现者分离 —— code_review.reviewer_agent_id 单独留痕，不复用编码者字段。
+-- ★ DDL 单一来源在上面 WORKCELL_DDL / TASK_EVIDENCE_DDL / CODE_REVIEW_DDL —— 服务端也要建表。
+${WORKCELL_DDL}
+${TASK_EVIDENCE_DDL}
+${CODE_REVIEW_DDL}
 
 -- 浏览器「页面指令」（2026-10-16 · 页面内对话与页面指令方案 §5 的 P1）
 -- 一条指令 = 站点匹配 + 一段"任务描述"（kind='task'，走页面内对话通道执行）。
