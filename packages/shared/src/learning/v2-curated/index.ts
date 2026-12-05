@@ -20,6 +20,8 @@ import { HUMANITIES_CURATED_PLANS } from './humanities.js';
 import { JAPANESE_CURATED_PLANS } from './japanese.js';
 import { MEDICINE_CURATED_PLANS } from '../medicine.js';
 import { PHYSICS_CURATED_PLANS } from './physics.js';
+import { PARTY_REMAINING_CURATED_PLANS } from './party-remaining.js';
+import { POLITICS_REMAINING_CURATED_PLANS } from './politics-remaining.js';
 import { PRACTICAL_CULTURE_CURATED_PLANS } from './practical-culture.js';
 import { PROGRAMMING_CURATED_PLANS } from './programming/catalog.js';
 import { PRIORITY_EXPANSION_CURATED_PLANS } from './priority-expansion.js';
@@ -48,6 +50,8 @@ export const LEARNING_V2_CURATED_PLANS: CuratedCoursePlanMap = {
   ...FOUNDATIONS_CURATED_PLANS,
   ...HUMANITIES_CURATED_PLANS,
   ...PHYSICS_CURATED_PLANS,
+  ...PARTY_REMAINING_CURATED_PLANS,
+  ...POLITICS_REMAINING_CURATED_PLANS,
   ...PRACTICAL_CULTURE_CURATED_PLANS,
   ...PROGRAMMING_CURATED_PLANS,
   ...PRIORITY_EXPANSION_CURATED_PLANS,

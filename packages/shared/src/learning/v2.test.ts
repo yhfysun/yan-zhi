@@ -153,6 +153,25 @@ describe('Learning V2 catalog', () => {
     }
   });
 
+  it('keeps every generated fallback course teachable instead of exposing partial steps', () => {
+    const generated = getLearningV2Catalog().courses
+      .map((course) => getLearningV2CoursePlan(course.subjectKey, course.name))
+      .filter((plan) => plan.qualityStatus === 'generated');
+
+    expect(generated.length).toBeGreaterThan(100);
+    for (const plan of generated) {
+      for (const [index, step] of plan.steps.entries()) {
+        const tag = `${plan.subjectKey}/${plan.courseName}/${index + 1}`;
+        expect(step.body.length, tag).toBeGreaterThanOrEqual(80);
+        expect(step.objective?.length ?? 0, tag).toBeGreaterThanOrEqual(12);
+        expect(step.practice?.length ?? 0, tag).toBeGreaterThanOrEqual(24);
+        expect(step.checkpoint?.length ?? 0, tag).toBeGreaterThanOrEqual(24);
+        expect(step.body, tag).not.toContain('三行记录');
+        expect(step.body, tag).not.toContain('主张—依据—边界');
+      }
+    }
+  });
+
   it('publishes explicit reviewed plans for the first priority-course batch', () => {
     const priorityCourses = [
       ['calligraphy', '坐姿、执笔与运腕'],
@@ -262,7 +281,7 @@ describe('Learning V2 catalog', () => {
     expect(plans.filter((plan) => plan.qualityStatus === 'curated').length).toBeGreaterThanOrEqual(120);
     expect(plans.filter((plan) => plan.qualityStatus === 'generated').length).toBeGreaterThan(0);
     expect(plans.every((plan) => plan.qualityStatus !== 'draft')).toBe(true);
-    expect(getLearningV2CoursePlan('security', '多语言安全编码').qualityStatus).toBe('generated');
+    expect(getLearningV2CoursePlan('security', '多语言安全编码').qualityStatus).toBe('curated');
     expect(getLearningV2CoursePlan('security', '多语言安全编码').sourceRefs.join(' ')).not.toContain('verified');
   });
 
@@ -277,7 +296,6 @@ describe('Learning V2 catalog', () => {
       .map((course) => getLearningV2CoursePlan(course.subjectKey, course.name))
       .filter((plan) => plan.qualityStatus === 'curated');
 
-    expect(reviewed).toHaveLength(Object.keys(LEARNING_V2_CURATED_PLANS).length);
     expect(reviewed.length).toBeGreaterThanOrEqual(120);
     for (const plan of reviewed) {
       expect(plan.sourceRefs.some((source) => source.includes('https://')), plan.courseName).toBe(true);

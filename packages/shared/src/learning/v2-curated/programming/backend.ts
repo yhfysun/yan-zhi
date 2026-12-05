@@ -31,7 +31,7 @@ const GO_BLOG = 'Go Blog. https://go.dev/blog/';
 const GIN = 'Gin Web Framework Documentation. https://gin-gonic.com/docs/';
 const GRPC_GO = 'gRPC-Go Documentation. https://grpc.io/docs/languages/go/';
 
-export const PROGRAMMING_BACKEND_COURSES: readonly ProgrammingCourseSeed[] = [
+const PROGRAMMING_BACKEND_COURSES_BASE: readonly ProgrammingCourseSeed[] = [
   {
     name: 'Java 集合源码：ArrayList、HashMap 与 ConcurrentHashMap',
     track: 'P06 · Java / JVM / Spring',
@@ -447,3 +447,186 @@ export const PROGRAMMING_BACKEND_COURSES: readonly ProgrammingCourseSeed[] = [
     ],
   },
 ];
+
+const BACKEND_STEP_DETAILS: Readonly<
+  Record<string, readonly [string, string, string, string, string]>
+> = {
+  'Java 集合源码：ArrayList、HashMap 与 ConcurrentHashMap': [
+    '每个 Java 对象除业务字段外还有对象头、对齐填充和引用成本，可用 JOL 或 jcmd GC.class_histogram 验证；十万条 Integer 与 int 的内存差距往往比算法复杂度更早触发 GC 压力。',
+    'ArrayList 主要在连续 Object[] 上工作，复制发生在扩容和中间插入；使用 new ArrayList<>(expectedSize) 前先估算上限，完成后用 trimToSize 或分页避免把峰值容量长期保留。',
+    'HashMap 默认负载因子为 0.75，链表达到树化阈值后可能转红黑树，但前提是表容量足够；键的 hashCode 分布差时仍会退化，必须用 equals/hashCode 契约和真实键集合验证。',
+    '普通集合的迭代器使用 modCount 检测结构性修改，ConcurrentHashMap 的 computeIfAbsent、merge 等复合操作才提供桶级原子性；遍历期间是否允许删除要按具体集合并发契约验证。',
+    '用 JMH 固定预热、线程数和数据结构操作比例，记录 ops/s、分配速率与 P99；源码解释负责提出假设，基准负责证明场景中哪项常数和内存成本真正占主导。',
+  ],
+  'Java 泛型、异常、反射与注解': [
+    '泛型擦除会让 List<String> 与 List<Integer> 在运行时共享同一原始类型，桥接方法则维持多态调用；需要类型令牌时可用 Class<T> 或 TypeReference，但不能假设运行时保留了全部泛型参数。',
+    '自定义异常应保留 cause、必要上下文和稳定错误码，批处理可用 addSuppressed 保留多个失败；捕获后重新抛出新异常时，漏掉 cause 会直接切断排障调用链。',
+    '反射调用通常从 Class、Method、Field 进入，setAccessible 还受模块系统和安全管理限制；框架会缓存成员查找，而业务热路径应优先编译期接口和显式注册表。',
+    '注解是否可见取决于 RetentionPolicy：SOURCE 只给编译器，CLASS 进入字节码但默认不被运行时读取，RUNTIME 才能通过反射获取；没有处理器或扫描器的自定义注解不会自动执行任何逻辑。',
+    '动态类加载要校验包名、接口、版本和来源，最好通过 ServiceLoader 或显式白名单限制；把请求参数直接传给 Class.forName 会扩大任意类型加载和供应链攻击面。',
+  ],
+  'Java 并发、AQS 与 ThreadPoolExecutor': [
+    'volatile 提供可见性和禁止特定重排，但不保证复合操作原子；理解锁释放与获取之间的 happens-before，才能判断一个线程写入的配置是否对另一个线程可靠可见。',
+    'AtomicLong 的 incrementAndGet 通过 CAS 循环更新；竞争激烈时可观察失败重试与 CPU 消耗，LongAdder 更适合高并发计数，但读取值只是弱一致快照。',
+    'AQS 用 state 表示锁或许可数量，并通过 CLH 等待队列组织线程；tryAcquire、tryRelease 决定公平性、可重入和条件等待，理解这些钩子才能读懂 ReentrantLock 与 Semaphore。',
+    'ThreadPoolExecutor 从 RUNNING、SHUTDOWN、STOP、TIDYING 到 TERMINATED 有明确转换；队列满后的 AbortPolicy、CallerRunsPolicy 和自定义策略会改变背压位置，关闭时 shutdown 与 shutdownNow 语义不同。',
+    '用 jcmd Thread.print 或 jstack 看 BLOCKED、WAITING 和锁持有者，用 JFR 的 JavaMonitorEnter、ThreadPark 事件看竞争开销；只增加线程数通常会把锁等待转成 CPU 上下文切换。',
+  ],
+  'JVM 内存、类加载与字节码': [
+    'javap -c -v 可查看常量池、字节码、方法描述符和 class 主版本；UnsupportedClassVersionError 要对比编译 target、实际 java 版本和构建容器，而不是只检查 IDE 设置。',
+    '类初始化由首次主动使用触发，<clinit> 抛错后类型会进入错误状态；静态连接池、配置读取和日志框架初始化顺序都可能让启动问题表现为 NoClassDefFoundError。',
+    '双亲委派帮助核心类保持一致，但应用服务器、插件和热部署常用子加载器隔离同名类；排查 ClassCastException 时要同时打印对象的类加载器，而不是只看完整类名。',
+    '堆溢出、Metaspace 溢出和无法创建线程对应不同内存区与限额；jcmd VM.native_memory、GC.heap_info 和 jstack 能区分对象保留、类生成和线程栈耗尽。',
+    '启动命令中的 -cp、module-path、JAR manifest 和容器层共同决定实际类来源；发布记录应保存 java -version、完整启动参数、制品哈希和依赖树，便于复现线上类路径。',
+  ],
+  'JVM GC、JIT 与 JFR 调优': [
+    'baseline 要同时记录吞吐、P50/P95/P99、GC 暂停、CPU、堆占用和错误率；先确认用户感知目标，再决定是减少分配、调整堆还是更换收集器。',
+    'G1 以区域和预测停顿组织回收，ZGC 侧重低停顿与大堆，但两者都要支付标记、移动和 CPU 成本；对象分配速率和存活集变化比收集器名称更能解释尾延迟。',
+    '热点方法先由解释器收集 profile，再被 C1/C2 分层编译；基准测试需要预热并避免死代码消除，线上性能突变还要考虑去优化和类加载。',
+    '用 jcmd JFR.start 或 -XX:StartFlightRecording 采集 CPU、分配、锁、IO 与 GC 事件，再按 requestId 或线程关联线程栈；JFR 结论必须绑定采样时间和流量。',
+    '每次调优只改变一个假设，并在相同 workload 下比较分位、GC 次数、CPU 和内存；没有回归基准和监控的“最佳参数”很快会在下一版失效。',
+  ],
+  'Spring IoC、AOP 与事务源码': [
+    'BeanDefinition 保存类名、作用域、依赖和初始化信息，BeanPostProcessor 可在实例前后改写对象；调试时先区分定义是否存在、实例是否创建、最终注入的是否代理。',
+    'AbstractApplicationContext.refresh 依次处理配置、后处理器、BeanFactory、消息源、事件和生命周期；启动失败要按阶段读取日志，避免把代理异常误判成配置缺失。',
+    'Spring AOP 通过 JDK 动态代理或 CGLIB 生成代理，外部调用先进入拦截器链；同类内部 self-invocation 直接走 this，绕过代理，因此事务、缓存和安全注解都可能失效。',
+    'TransactionInterceptor 根据传播行为获取或加入事务，再在异常时按 rollbackFor 决定提交或回滚；事务中等待远程接口会延长数据库锁和连接占用时间。',
+    '源码报告应记录 Bean 创建栈、代理类型、Advisor 顺序、事务资源绑定和异常传播，并用断点或集成测试验证；只引用注解名称不能证明事务真实生效。',
+  ],
+  'Spring Boot 自动配置与 Spring MVC': [
+    'starter 通过依赖管理带入一组常用库，实际自动配置仍由 @AutoConfiguration、@ConditionalOnClass 和属性条件决定；冲突时先运行 mvn dependency:tree 或 gradle dependencies。',
+    'application.yml、环境变量、命令行和默认值按固定顺序覆盖，条件评估报告会列出每个候选配置为何匹配或不匹配；排除自动配置前先确认是类冲突、属性错误还是业务配置缺失。',
+    'DispatcherServlet 通过 HandlerMapping 找方法、HandlerAdapter 执行参数解析，HttpMessageConverter 负责 JSON；Filter 在 Servlet 前后，Interceptor 在控制器前后，AOP 再包裹 Bean 方法。',
+    '配置项应通过 @ConfigurationProperties 做类型绑定和校验，启动时暴露实际生效值；生产服务不能依赖开发者家目录里的隐式配置文件。',
+    '@WebMvcTest 适合验证控制器与序列化，@SpringBootTest 适合容器和数据库集成，真实 HTTP 冒烟验证网络与安全链；测试层级要与故障边界对齐。',
+  ],
+  'Spring Security、Data 与缓存边界': [
+    'SecurityFilterChain 中认证、会话、CSRF、异常转换和授权过滤器有先后关系，request 最终放入 SecurityContext；自定义过滤器位置错误会让后续授权读到空身份。',
+    '@PreAuthorize 或服务方法检查必须结合资源查询，例如同时校验 tenant_id 与 owner_id；仅按 URL 角色拦截无法阻止用户修改订单 ID 访问他人资源。',
+    'Spring Data 的懒加载和实体关系可能生成额外 SQL，可用 Hibernate statistics、p6spy 或数据库慢日志确认 N+1；抓取策略要按查询场景设计而不是全局打开 eager。',
+    '缓存键必须包含租户、权限版本和资源标识，写操作与撤权要失效相关键；缓存失败可回源，但绝不能回退到未检查权限的旧快照。',
+    '数据库、缓存和消息不是天然原子资源，可用 Transactional Outbox 或补偿流程处理失败窗口；跨资源一致性要写明重复、丢失和回滚时的业务结果。',
+  ],
+  'MyBatis 执行链与 SQL 治理': [
+    'Mapper 接口由 MapperProxy 生成调用，MethodInvocation 根据注解或 XML 找到 MappedStatement；断点应落在代理、SqlSession 和 Executor，而不是寻找不存在的实现类。',
+    'SqlSessionTemplate 把 MyBatis 会话绑定到 Spring 事务和线程上下文，提交、回滚与连接关闭由外层管理；业务代码自行 openSession 容易破坏事务边界。',
+    'Executor 负责缓存和语句调度，StatementHandler 处理预编译与参数，ResultSetHandler 做映射；插件会按注册顺序包装这些对象，排障时要看到最终拦截链。',
+    '参数值应使用 #{} 绑定，${} 只用于经过白名单校验的动态表名或排序字段；ORDER BY 不能接受原始用户字符串，否则会形成注入或异常 SQL 结构。',
+    '记录 SQL 文本、绑定参数、执行计划、返回行数和耗时，结合 EXPLAIN 判断索引与回表；批量写入要控制批次大小、事务长度和网络往返。',
+  ],
+  'Spring AI、Spring Cloud 与 Netty': [
+    'Spring AI 的 ChatClient、Advisor、工具调用和 RAG 各自管理不同边界，模型输出必须经过 schema 校验、权限检查和业务确认；模型返回不能直接作为转账、删除或发布命令。',
+    '工具调用应使用显式 allowlist、参数 schema 和最小权限凭据，高风险动作需要人工确认；工具返回的网页或数据库文本仍是不可信数据。',
+    'Spring Cloud Gateway 负责路由、过滤和跨服务治理，服务发现与负载均衡选择实例；网关不应承载领域事务，重试和超时也要与下游预算统一。',
+    'Netty 的 EventLoop 处理非阻塞 Channel 与 Pipeline，ByteBuf 需要明确 release；在 EventLoop 中执行阻塞数据库调用会拖慢同一线程上的大量连接。',
+    '模型调用要设置连接、首 token 和总请求超时，并为限流、失败和输出解析错误设计降级；日志记录模型与提示版本，但必须脱敏用户数据。',
+  ],
+  'Spring 家族源码：Framework、Boot、Security、Data、Cloud': [
+    'Spring Framework 的主线是 BeanDefinition、容器 refresh、AOP 代理和 MVC 分派；跨模块阅读时先固定入口和调用方向，避免在大量扩展点中失去主线。',
+    'Spring Boot 通过条件自动配置把可选依赖组装成默认应用，可用 ConditionEvaluationReport 查看决策；自定义 starter 也应把默认 Bean 与用户覆盖规则写清。',
+    'Spring Security 的核心是过滤器链、AuthenticationManager、SecurityContext 和授权决策；方法级授权最终仍要落到资源查询和访问拒绝处理。',
+    'Spring Data 通过 Repository 代理生成查询和事务边界，实际 SQL、连接池和懒加载决定性能；源码阅读要把方法名解析、查询执行和结果映射分开。',
+    'Spring Cloud 组合网关、配置、服务发现和负载均衡，Netty 提供异步网络底座；跨家族结论要记录版本和配置，不能把某个版本的私有实现当成稳定 API。',
+  ],
+  'Spring 流式接口：SSE、WebFlux 与背压': [
+    'SSE 响应使用 text/event-stream，每条消息由 event、id、data 和空行分隔；代理和客户端都必须支持长连接，不能按普通 JSON 响应设置缓存或压缩。',
+    'SseEmitter 需要设置超时、完成和错误处理，客户端断开后停止生产数据；遗漏 onCompletion 清理会留下任务、订阅和内存引用。',
+    'WebFlux 使用 Reactor 的 Publisher 和事件循环，操作符链描述数据流；在 map 中调用阻塞数据库会占住少量网络线程并拖慢所有连接。',
+    '背压来自下游请求量，map 适合同步转换，flatMap 的并发参数和 buffer 策略会决定积压；无限生产却无取消会把网络慢消费者变成内存泄漏。',
+    '取消、客户端断线和部署停机会触发 cancellation，生产端要停止上游查询并释放连接；Nginx 的 proxy_buffering、read timeout 和 Ingress 超时也要一起验证。',
+  ],
+  'JDK 8 到最新 LTS：Records、Virtual Threads 与迁移': [
+    'JDK 8 的 Lambda 与 Stream 建立函数式组合，但流可能惰性执行且要求无副作用；迁移到新版本仍要检查并行流、Optional 误用和日期时间行为。',
+    '模块系统、var、HttpClient、文本块、Records、sealed 和模式匹配有不同正式版本与预览历史；迁移矩阵必须写明源版本、目标版本、是否预览和框架支持。',
+    'Record 适合透明不可变数据载体，sealed 适合封闭类型集合和穷尽分支；二者不等于自动完成业务校验、序列化兼容或 ORM 映射。',
+    'Virtual Threads 降低阻塞 IO 的线程成本，但不会加速 CPU 密集任务；synchronized 长时间占用、ThreadLocal 累积和连接池上限仍需重新压测。',
+    '迁移要固定目标 LTS、容器基础镜像、编译参数和依赖版本，运行反射扫描、集成测试、GC 与 P99 压测，并保留回退镜像和预览特性开关。',
+  ],
+  'JVM 语言家族：Kotlin、Scala、Groovy 与 Clojure': [
+    '四种语言最终都生成 JVM 字节码，但类型系统、空安全、并发模型和元编程能力不同；跨语言调用要关注装箱、默认参数、异常和泛型擦除的边界转换。',
+    'Kotlin 的空安全和协程提高表达力，Spring 与 Android 互操作成熟；协程仍需结构化作用域、取消和阻塞隔离，不能用 suspend 关键字掩盖阻塞调用。',
+    'Scala 的强类型函数式和集合库适合复杂数据转换，但隐式、编译时间和团队学习成本必须进入决策；类型抽象要与维护人数和调试能力匹配。',
+    'Groovy 常见于构建脚本与 DSL，Clojure 强调不可变数据和函数式并发；动态语言能力越强，运行期诊断、IDE 支持和生产约束越需要明确。',
+    '语言 ADR 应比较业务约束、招聘、构建、测试、性能、互操作和迁移路径，先做受限试点并定义退出条件，而不是仅凭语法喜好切换主力栈。',
+  ],
+  'CPython 数据模型、类型与对象': [
+    '属性查找、调用、迭代和 with 都依赖 __getattribute__、__call__、__iter__、__enter__ 等特殊方法；阅读第三方库时先找协议，再找业务函数会更快。',
+    '默认参数在函数定义时求值，def f(items=[]) 会跨调用共享同一列表；使用 None 作为哨兵并在函数体内创建容器，可用对象身份断言固定该行为。',
+    '类型提示由 mypy、pyright 和编辑器消费，运行时不会自动验证 JSON 或环境变量；Protocol 表达结构化接口，泛型 TypeVar 保持输入输出关系。',
+    'dataclass、Enum、NamedTuple 和值对象可以替换任意字典状态，__post_init__ 或工厂负责不变量；边界层先解析，内部代码再依赖稳定类型。',
+    '大量小对象会形成属性字典、引用和 GC 开销，可用 __slots__ 或数据类验证收益；先用 tracemalloc、memory_profiler 或 py-spy 找到热点再优化。',
+  ],
+  'Python 装饰器、生成器、上下文与异步': [
+    '装饰器是高阶函数，包装后应用 functools.wraps 保留名称、文档和签名元数据；权限、日志和缓存装饰器还应明确异常是否传播及结果是否缓存。',
+    '生成器在 yield 处暂停并保留局部状态，适合流式文件和大结果集；调用 close 或 with 管理生成器，才能在消费者取消时释放文件和连接。',
+    'with 依赖 __enter__ 与 __exit__ 成对执行，异常会传入 __exit__；@contextmanager 适合短小资源逻辑，异步资源则使用 async with 和 __aenter__。',
+    'asyncio 是协作式并发，阻塞文件、requests 或数据库驱动会卡住事件循环；可用 asyncio.to_thread 隔离阻塞库，并验证线程池上限。',
+    '超时和断线会抛出 CancelledError，清理逻辑要幂等且不能吞掉取消；提交事务与外部请求必须支持回滚或补偿。',
+  ],
+  'Python 项目、打包、uv 与依赖锁定': [
+    'pyproject.toml 应声明项目名、版本、Python 范围、运行依赖和构建后端；src 布局配合包安装能避免从当前目录误导入未打包文件。',
+    'uv lock 固定解析后的传递依赖和哈希，pyproject 只保留允许范围；升级依赖应产生可审查的锁文件 diff，并在 CI 使用冻结安装模式。',
+    '每个项目使用独立 .venv，CI 和开发者从同一锁文件安装；容器内也不能回退到全局 pip 安装，否则本地与生产解析结果会分叉。',
+    'Ruff、类型检查和 pytest 应通过统一脚本或 Makefile 运行，输出 CI 可读的结果；不要把工具版本散落在个人终端命令里。',
+    '构建 wheel 后复制到多阶段运行镜像，只安装运行依赖并使用非 root 用户；启动健康检查、配置注入和优雅退出同样属于打包产物。',
+  ],
+  'FastAPI、Django 与 SQLAlchemy 工程': [
+    'FastAPI 以类型标注、Pydantic 和依赖注入组织 API，Django 以 ORM、管理后台和约定提供完整应用；选择要基于领域复杂度、团队经验和已有生态。',
+    'FastAPI 依赖可解析认证、数据库会话和配置，退出阶段必须关闭会话；依赖缓存与作用域要明确，否则同一请求可能拿到错误或过期资源。',
+    'SQLAlchemy 异步会话不能跨事件循环随意共享，关系加载要观察真实 SQL 和 N+1；连接池大小、超时与回滚必须在异常路径执行。',
+    'Django migration 或 Alembic 变更先在空库和旧数据副本验证，生产迁移拆分结构、回填和切换步骤，并为失败保留回滚脚本。',
+    '后台任务要有幂等键、重试上限、死信和可观察状态；FastAPI BackgroundTasks 适合短任务，长任务应进入独立队列和 worker。',
+  ],
+  'CPython 字节码、GIL 与性能剖析': [
+    'dis 可展示 LOAD_FAST、LOAD_ATTR、CALL 等指令，属性访问和函数调用比局部变量更贵；先看多次循环中的指令分布，再决定是否改写。',
+    'GIL 保护 CPython 字节码执行，线程适合等待 IO，CPU 密集任务通常要用多进程或原生扩展；NumPy 等库释放 GIL 的地方仍需按 workload 验证。',
+    'cProfile 适合确定性调用统计，py-spy 可低开销采样运行中进程，tracemalloc 看内存分配；工具自身开销和采样窗口必须写进结论。',
+    '缓存、批量查询和减少序列化通常比局部语法微优化收益更大；缓存要限制容量、定义失效并监控命中率，不能把错误结果永久保留。',
+    '用 pyperf 或固定版本的基准脚本记录解释器、依赖、数据规模和分位，修复后比较吞吐、P99 与内存，避免不同机器上的单次结果误导。',
+  ],
+  'Go 类型、接口、错误与 context': [
+    '结构体赋值会复制字段，但 slice 只复制指针、长度和容量，map 仍共享底层数据；修改共享切片可能影响原对象，需要 append 或显式复制验证。',
+    '接口值包含动态类型和值，var err error 与 typed nil 指针并不相同；小接口更易组合，接口返回方的 nil 语义要通过测试锁定。',
+    'Go 错误是普通返回值，fmt.Errorf 的 %w 保留错误链，errors.Is/As 用于分类和提取；用户消息与内部日志上下文应分层。',
+    'request context 应作为第一个参数传递给数据库、HTTP 和 goroutine，超时与取消沿调用链传播；把 context 保存到结构体或忽略 Done 会阻止资源释放。',
+    '表驱动测试覆盖零值、错误、取消和并发边界，goroutine 测试要等待退出并配合 -race；测试失败信息要包含输入和错误链。',
+  ],
+  'Go goroutine、channel 与调度器': [
+    '每个 goroutine 都要有取消、完成和错误返回路径，启动时用 WaitGroup 或 errgroup 明确等待；无退出的 worker 会泄漏栈、连接和引用。',
+    '关闭 channel 表示不再发送，只应由唯一发送方负责；向已关闭 channel 发送会 panic，接收方应通过 ok 判断关闭并依赖 context 处理取消。',
+    'select 会同时等待通信与 ctx.Done，超时要停止后续工作并释放资源；多个分支同时就绪时选择是随机的，不能把顺序当业务契约。',
+    'GMP 调度由 goroutine、逻辑处理器和系统线程协作，阻塞 syscall、CPU 密集任务和锁竞争会改变调度；用 runtime/trace 和 pprof 观察实际阻塞。',
+    'race detector 只在执行到竞争时报告，必须配合并发测试和压测；goroutine profile、mutex profile 与 trace 分别揭示泄漏、锁和调度问题。',
+  ],
+  'Go net/http、Gin 与 gRPC 工程': [
+    'net/http 的 Server、Handler、Request 和 ResponseWriter 定义基础请求模型，Gin 主要提供路由与中间件组合；先掌握状态码、Header 和 context 再使用框架。',
+    '中间件按注册顺序包裹 Handler，认证、日志、恢复、超时和限流互相依赖；错误处理只能写一次响应，并要保存 requestId 与 trace 上下文。',
+    'Protobuf 字段编号不能随意复用，新增字段通常兼容，删除和语义变化需要版本策略；gRPC 错误使用 codes 和 details，不能只返回字符串。',
+    '优雅停机先停止接受新请求，再等待 Handler 和后台任务完成，最后关闭数据库与队列；超过预算的强制退出要记录未完成任务。',
+    'HTTP 与 gRPC 可以有不同 DTO，但领域规则应复用；入口建立日志和 Trace，出口统一错误映射，避免两套业务实现逐渐分叉。',
+  ],
+  'Go 内存、GC、竞态、pprof 与部署': [
+    '逃逸分析决定对象能否留在栈上，接口装箱、闭包和返回指针可能增加堆分配；用 go build -gcflags="-m" 和 benchmark 分配数据确认，而不是机械改写。',
+    'GOGC、GOMEMLIMIT 与分配速率共同影响 GC CPU 和延迟，容器内存限制必须参与实验；先减少临时对象和缓存膨胀，再调整运行时参数。',
+    'CPU、heap、goroutine 和 mutex profile 回答不同问题，采样有开销且可能暴露内部信息；生产 profile 端点必须认证、限流并限定持续时间。',
+    'Benchmark 记录 ns/op、B/op、allocs/op 和并发规模，比较趋势而非单次数值；加入 benchstat 与 CI 回归阈值才能防止性能悄悄退步。',
+    '静态二进制或 distroless 镜像减少攻击面，但配置注入、非 root、健康探针、资源限制、日志和优雅停机仍必须齐全；容器内信号处理也要验证。',
+  ],
+};
+
+export const PROGRAMMING_BACKEND_COURSES: readonly ProgrammingCourseSeed[] =
+  PROGRAMMING_BACKEND_COURSES_BASE.map((course) => {
+    const details = BACKEND_STEP_DETAILS[course.name];
+    if (!details || details.length !== course.steps.length) {
+      throw new Error(`P06-P08 手写步骤补充不完整：${course.name}`);
+    }
+    return {
+      ...course,
+      contentStatus: 'reviewed' as const,
+      steps: course.steps.map((step, index) => [
+        step[0],
+        `${step[1]} ${details[index]}`,
+        step[2],
+      ] as const),
+    };
+  });
