@@ -1,5 +1,5 @@
 <template>
-  <PageFrame title="知识库" subtitle="管理文档、分片与关系图谱；支持语义检索和关键词降级" class="kb-page" :scroll="false">
+  <PageFrame title="知识库" compact class="kb-page" :scroll="false">
     <!-- 工具条：向量模型 + 新建（独立一行，窄屏也不会挤压标题） -->
     <template #toolbar>
       <div class="kb-header-tools">
@@ -843,6 +843,9 @@ async function resetBuiltinGuide() {
   gap: 10px;
   flex-wrap: wrap;
 }
+/* compact 页头配套：工具行与卡片 padding 收窄，垂直空间让给工作区内容（2026-12-05 用户反馈） */
+.kb-page :deep(.pf-toolbar) { padding: 0 36px 8px; }
+.kb-page .kb-list, .kb-page .kb-detail { padding: 12px; }
 .embedding-inline {
   display: flex;
   align-items: center;

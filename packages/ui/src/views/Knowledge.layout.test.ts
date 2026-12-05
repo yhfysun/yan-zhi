@@ -49,3 +49,17 @@ describe('知识工作台四工作区（2026-12-05 · 三栏改造）', () => {
     expect(SRC).toContain('提案 JSON');
   });
 });
+
+describe('紧凑页头（2026-12-05 用户反馈：页头过高挤占工作区）', () => {
+  it('知识库页用 compact 页头（单行小标题、无副标题）', () => {
+    expect(SRC).toContain('compact');
+    // 副标题不再占一行（信息价值低、垂直成本高）
+    expect(SRC).not.toContain('subtitle=');
+  });
+  it('PageFrame 支持 compact 模式且向后兼容（默认 false）', () => {
+    const pf = readFileSync(path.resolve(here, '../components/common/PageFrame.vue'), 'utf8');
+    expect(pf).toContain('compact?: boolean');
+    expect(pf).toMatch(/compact: false/);
+    expect(pf).toContain('pf-header.compact');
+  });
+});

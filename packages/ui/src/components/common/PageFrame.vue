@@ -16,12 +16,13 @@
 -->
 <template>
   <section class="page-frame" :class="{ 'is-flush': !pad }" data-page-frame>
-    <header v-if="title || subtitle || $slots.back || $slots.actions" class="pf-header">
+    <header v-if="title || subtitle || $slots.back || $slots.actions" class="pf-header" :class="{ compact }">
       <div class="pf-heading">
         <slot name="back" />
         <div class="pf-text">
           <h2 v-if="title" class="pf-title">{{ title }}</h2>
-          <p v-if="subtitle" class="pf-subtitle">{{ subtitle }}</p>
+          <!-- compact 模式不渲染副标题：工作台类页面垂直空间优先给有效内容 -->
+          <p v-if="subtitle && !compact" class="pf-subtitle">{{ subtitle }}</p>
         </div>
       </div>
       <div v-if="$slots.actions" class="pf-actions">
@@ -48,8 +49,10 @@ withDefaults(
     scroll?: boolean;
     /** 内容区是否带页边距（默认 true）。false = 贴边（全出血分栏）。 */
     pad?: boolean;
+    /** 紧凑页头：单行小标题、无副标题、收窄 padding —— 工作台类页面用（2026-12-05 用户反馈页头过高挤占内容）。 */
+    compact?: boolean;
   }>(),
-  { title: '', subtitle: '', scroll: true, pad: true },
+  { title: '', subtitle: '', scroll: true, pad: true, compact: false },
 );
 </script>
 
@@ -70,6 +73,9 @@ withDefaults(
   gap: 16px;
   padding: 22px 36px 12px;
 }
+/* 紧凑页头：高度约为默认的一半（2026-12-05 知识工作台实报：大标题+副标题挤占内容区） */
+.pf-header.compact { padding: 10px 36px 6px; gap: 10px; }
+.pf-header.compact .pf-title { font-size: 15px; line-height: 1.2; }
 .pf-heading {
   display: flex;
   align-items: flex-start;
