@@ -17,8 +17,10 @@ export * from './db/schema';
 export * from './db/conversation-source';
 // 页面指令的导入校验（P3-2）：导出/导入共用，导入的脚本强制"每次确认"
 export * from './db/page-command-import';
-// Agent 工程闭环 · Workcell 领域核心（2026-12-05）：目录守卫 + 生命周期状态机 + 合并判定
-export * from './workcell/workcell-core';
+// ★ Workcell 领域核心（src/workcell/workcell-core）依赖 node:os / node:fs / node:path，
+//   只能由 Node 端经 apps/server/src/services/workcell-core.ts 导入。
+//   绝不要在这里 export * —— 前端从 @yan-zhi/core 导入时会把 node:os 拉进浏览器模块图，
+//   Vite 外部化后一访问 homedir 就抛 Uncaught Error（2026-12-05 实报）。
 export * from './skill/loader';
 export * from './tool';
 export * from './plugin';
