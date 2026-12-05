@@ -29,6 +29,9 @@ vi.mock('../src/db.js', () => ({
   hasSqliteVec: false,
 }));
 vi.mock('@yan-zhi/core', () => ({
+  // 2026-12-05：artifact-hooks 在模块加载期建 conversation_file 级联触发器，
+  //   DDL 常量从 @yan-zhi/core 取 ⇒ 白名单 mock 必须同步补（空串即可：mock 下不建表）。
+  CONVERSATION_FILE_DDL: '',
   // repo-map（经 llm-task-manager import）模块加载期 loadTsCompiler() 预热 + parseWithTs 提符号；白名单 mock 必须同步补
   loadTsCompiler: async () => null,
   parseWithTs: () => null,

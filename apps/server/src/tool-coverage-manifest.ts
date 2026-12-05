@@ -41,6 +41,7 @@ export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = 
   im: { status: 'tooled', tools: ['api_im_'] },
   install: { status: 'tooled', tools: ['install_resource'] },
   kb: { status: 'tooled', tools: ['api_kb_'] },
+  'kb-workbench': { status: 'partial', tools: ['api_kb_'], reason: '知识工作台编排 UI（捕获/编译/提案审批/QA/审计）；材料读写与检索走已有知识库工具' },
   lan: { status: 'partial', tools: ['lan_scan'], reason: '局域网发现 UI/启动流程；扫描工具按权限挂载' },
   learning: { status: 'partial', tools: ['learning_'], reason: '查询/当前步骤已工具化；判分、TTS、录音上传等前端交互不走工具' },
   'learning-culture': { status: 'partial', tools: ['learning_get_catalog', 'learning_get_course_step'], reason: '目录与步骤可查；对句/文库 UI 交互保留为应用形态' },
