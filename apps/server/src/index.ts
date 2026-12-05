@@ -130,6 +130,8 @@ import modelPoolRoutes from './routes/model-pools.js';
 import costBudgetRoutes from './routes/cost-budget.js';
 import reviewerSettingsRoutes from './routes/reviewer-settings.js';
 import kbWorkbenchRoutes from './routes/kb-workbench.js';
+// 知识工作台三角色 LLM 执行器（编纂员/问答员/审计员 —— 直调 LlmClient，不走 agent 运行时）
+import { registerKbAgentExecutors } from './services/kb-agents.js';
 import { enterpriseAdminRouter, enterpriseOAuthRouter, enterpriseRuntimeRouter, enterpriseUserRouter } from './routes/enterprise.js';
 import {
   currentRepositoryBackend, getEnterpriseRepository, startRuntimeRepositoryJanitor,
@@ -763,6 +765,9 @@ if (webDist) {
       : '[web] 未托管前端静态资源（未提供 WEB_DIST）—— 局域网 http 访问将不可用，窗口自身不受影响'
   );
 }
+
+// 知识工作台三角色 LLM 执行器注册（编纂员/问答员/审计员；种子在 db.ts 顶层 upsert 之后）
+registerKbAgentExecutors();
 
 const httpServer = app.listen(PORT_NUM, HOST, () => {
   logger.info(`后端已启动: http://${HOST === '0.0.0.0' ? '<局域网可达>' : HOST}:${PORT_NUM}`);
