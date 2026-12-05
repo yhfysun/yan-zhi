@@ -5,6 +5,12 @@ on:
     branches: [master, dev0.1, dev0.1-mobile]
   workflow_dispatch:
 
+# 同一分支连续提交时排队执行、不取消已在跑的那轮（产物要保留）：
+# 6 个 job × 十几分钟一轮，连推几次会让几十个 job 抢 runner，排队到超时。
+concurrency:
+  group: desktop-build-${{ github.ref }}
+  cancel-in-progress: false
+
 # 发行矩阵：lite / basic / pro 三档 × Windows + macOS 两平台 = 6 个包。
 # 每档独立 job（matrix），产物按档位目录隔离，artifact 也按档位命名，
 # 避免三档安装包同名（artifactName 固定为 yan-zhi-Setup-<version>-<arch>）互相覆盖。

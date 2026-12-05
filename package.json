@@ -48,6 +48,8 @@
     "package:android:full": "node scripts/package-android.cjs --android-full",
     "package:all": "node scripts/package.cjs all",
     "verify:package": "node scripts/verify-package-artifacts.cjs",
+    "verify:prepush": "node scripts/verify-pre-push.cjs",
+    "hooks:install": "node scripts/install-git-hooks.cjs",
     "sync:novel-skill": "node scripts/sync-novel-skill-seed.cjs",
     "typecheck": "pnpm -r typecheck",
     "lint": "pnpm -r lint"
