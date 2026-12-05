@@ -5,14 +5,25 @@ on:
     branches: [master, dev0.1, dev0.1-mobile]
   workflow_dispatch:
 
+# 发行矩阵：lite / basic / pro 三档 × Windows + macOS 两平台 = 6 个包。
+# 每档独立 job（matrix），产物按档位目录隔离，artifact 也按档位命名，
+# 避免三档安装包同名（artifactName 固定为 yan-zhi-Setup-<version>-<arch>）互相覆盖。
+# 全部固定多租户：YZ_DEFAULT_AUTH_MODE=multi + Windows 显式 --auth-mode=multi，
+# 不再产出 guest 包（本地开发要 guest 用命令行显式传参）。
+
 jobs:
   build-macos:
     runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [lite, basic, pro]
     # 受限网络：可用仓库 Secrets 覆盖下载源 / pip 源（与本地 build-python-runtime.mjs 约定一致）
     env:
       NODE_OPTIONS: '--max-old-space-size=4096'
       YZ_PYTHON_STANDALONE_MIRROR: ${{ secrets.YZ_PYTHON_STANDALONE_MIRROR }}
       YZ_PIP_INDEX_URL: ${{ secrets.YZ_PIP_INDEX_URL || 'https://pypi.org/simple' }}
+      YZ_DEFAULT_AUTH_MODE: multi
     # 注意：这里不能设 CSC_IDENTITY_AUTO_DISCOVERY=false。
     # arm64 macOS 要求应用内的每个原生二进制都签名（如 better-sqlite3 的 dylib），
     # 禁用自动发现会让 electron-builder 完全跳过签名，装出的 dmg 一启动就崩。
@@ -51,30 +62,34 @@ jobs:
           chmod +x scripts/gen-license.mjs
           echo "已还原签发私钥与签发脚本，打包时将现签预置码"
 
-      # macOS runner 只出基础版，供跨平台回归；Windows 交付档走下方 Pro 多用户链路。
-      - name: 构建 macOS 基础版
-        run: pnpm --filter @yan-zhi/desktop electron:build:basic
+      - name: 构建 macOS ${{ matrix.edition }} 档（多租户）
+        run: pnpm --filter @yan-zhi/desktop electron:build:${{ matrix.edition }}
 
       - name: 列出构建产物（诊断用）
         run: |
           echo "=== dist-release 树 ==="; find dist-release -type f 2>/dev/null || echo "(空)"
 
-      - name: 上传 macOS DMG
+      - name: 上传 macOS DMG（${{ matrix.edition }}）
         uses: actions/upload-artifact@v7
         with:
-          name: macOS-DMG
+          name: macOS-${{ matrix.edition }}-DMG
           # 统一产物树：dist-release/desktop/<档>/<版本>/（见 apps/desktop/scripts/lib/pack-helpers.cjs）
-          path: dist-release/desktop/*/*/*.dmg
+          path: dist-release/desktop/${{ matrix.edition }}/*/*.dmg
           if-no-files-found: error
 
   build-windows:
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        edition: [lite, basic, pro]
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
       NODE_OPTIONS: '--max-old-space-size=4096'
       # 受限网络：可用仓库 Secrets 覆盖下载源 / pip 源（与本地 build-python-runtime.mjs 约定一致）
       YZ_PYTHON_STANDALONE_MIRROR: ${{ secrets.YZ_PYTHON_STANDALONE_MIRROR }}
       YZ_PIP_INDEX_URL: ${{ secrets.YZ_PIP_INDEX_URL || 'https://pypi.org/simple' }}
+      YZ_DEFAULT_AUTH_MODE: multi
     steps:
       - uses: actions/checkout@v7
 
@@ -109,10 +124,10 @@ jobs:
           chmod +x scripts/gen-license.mjs
           echo "已还原签发私钥与签发脚本，打包时将现签预置码"
 
-      # Windows 交付包固定 Pro + 多用户发行模式：包含完整插件/模式，
-      # 并把登录与账号隔离作为默认发行行为（不依赖用户机器上的 host-config）。
-      - name: 构建 Windows Pro 多用户版
-        run: pnpm package:desktop:pro:multi
+      # 每档独立 job：package-desktop-<edition>.cjs 转发到 package.cjs 的 desktop:<edition>，
+      # 产物落在 dist-release/desktop/<edition>/<version>/，与其它档位互不覆盖。
+      - name: 构建 Windows ${{ matrix.edition }} 档（多租户）
+        run: pnpm package:desktop:${{ matrix.edition }} --auth-mode=multi --yes
 
       - name: 列出构建产物（诊断用）
         shell: pwsh
@@ -120,10 +135,10 @@ jobs:
           Write-Output "=== dist-release 树 ==="
           Get-ChildItem -Path dist-release -Recurse -File -ErrorAction SilentlyContinue | Select-Object FullName,Length | Format-Table -AutoSize
 
-      - name: 上传 NSIS 安装包
+      - name: 上传 NSIS 安装包（${{ matrix.edition }}）
         uses: actions/upload-artifact@v7
         with:
-          name: Windows-Pro-Multi-Installer
+          name: Windows-${{ matrix.edition }}-Installer
           # 统一产物树：dist-release/desktop/<档>/<版本>/（见 apps/desktop/scripts/lib/pack-helpers.cjs）
-          path: dist-release/desktop/*/*/*.exe
+          path: dist-release/desktop/${{ matrix.edition }}/*/*.exe
           if-no-files-found: error
