@@ -136,8 +136,8 @@ test('scanProductForLeaks：命中嵌套产物，忽略二进制与未选插件�
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-plugin-leak-'));
   try {
     fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
-    fs.writeFileSync(path.join(dir, 'index.mjs'), 'const x = "ClipWorkbench";');
-    fs.writeFileSync(path.join(dir, 'assets', 'bg.webp'), 'ClipWorkbench'); // 非文本扩展不扫
+    fs.writeFileSync(path.join(dir, 'index.mjs'), 'import x from "./ClipWorkbench-a1b2c3d4.js";');
+    fs.writeFileSync(path.join(dir, 'assets', 'bg.webp'), 'ClipWorkbench-a1b2c3d4.js'); // 非文本扩展不扫
     fs.writeFileSync(path.join(dir, 'plain.css'), 'body{}');
     const hits = scanProductForLeaks({
       dirs: [dir],
@@ -147,6 +147,31 @@ test('scanProductForLeaks：命中嵌套产物，忽略二进制与未选插件�
     assert.equal(hits.length, 1);
     assert.equal(hits[0].file, 'index.mjs');
     assert.equal(hits[0].pluginId, 'clip-mode');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('scanProductForLeaks：只认 chunk/import 路径，课程文本与组件名不误报（2026-12-05 CI 实报）', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-plugin-false-positive-'));
+  try {
+    // 学习内容包里的命令字符串 + Vue __name 组件标记，都不是"插件视图进包"
+    fs.writeFileSync(
+      path.join(dir, 'shared.js'),
+      '__name:"LearningV2"; pnpm exec vitest run src/views/LearningV2.mount.test.ts; '
+        + 'import("./CicdConsole-a1b2c3d4.js");',
+    );
+    const hits = scanProductForLeaks({
+      dirs: [dir],
+      markersByPlugin: {
+        'learning-mode': ['LearningV2'],
+        'cicd-pipeline': ['CicdConsole'],
+      },
+      baseDir: dir,
+    });
+    assert.equal(hits.length, 1, '只有真实 chunk 路径才算泄漏');
+    assert.equal(hits[0].pluginId, 'cicd-pipeline');
+    assert.equal(hits[0].marker, 'CicdConsole');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

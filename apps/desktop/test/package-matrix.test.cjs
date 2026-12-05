@@ -51,6 +51,14 @@ test('构建命令引用的脚本必须真实存在（否则 CI 只会报 comman
   assert.match(jobBlock('build-windows'), /pnpm package:desktop:\$\{\{ matrix\.edition \}\}/);
 });
 
+test('CodeSidebar 插件弹窗不得静态 import 未选插件视图（P5 裁剪）', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'packages', 'ui', 'src', 'components', 'code', 'CodeSidebar.vue'), 'utf8');
+  assert.doesNotMatch(src, /from ['"][^'"]*CicdConsole\.vue['"]/);
+  assert.doesNotMatch(src, /from ['"][^'"]*JavaSuite\.vue['"]/);
+  assert.match(src, /resolvePluginComponent\(componentPath\)/, '必须走构建期生成表解析');
+  assert.match(src, /<component :is="activePluginView"/);
+});
+
 test('每档独立 artifact：名字与产物路径都带档位，避免三档同名安装包互相覆盖', () => {
   const mac = jobBlock('build-macos');
   const win = jobBlock('build-windows');

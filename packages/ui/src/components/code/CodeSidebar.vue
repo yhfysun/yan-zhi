@@ -111,8 +111,8 @@
       destroy-on-close
     >
       <div class="plugin-dialog-body">
-        <CicdConsole v-if="activePluginId === 'cicd-pipeline'" />
-        <JavaSuite v-if="activePluginId === 'java-suite'" />
+        <!-- 视图走构建期生成表解析：未选插件的视图不在表里，不会被静态 import 拉回精简包 -->
+        <component :is="activePluginView" v-if="activePluginView" />
       </div>
     </el-dialog>
 
@@ -133,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, nextTick, onMounted, watch } from 'vue';
+import { computed, ref, nextTick, onMounted, watch, defineAsyncComponent, type Component } from 'vue';
 import { ElMessage } from 'element-plus';
 import { Files, Search, Share, Aim, Setting, Monitor, Box, ChatDotRound, View } from '@element-plus/icons-vue';
 import { useCodeStore, type SidebarView } from '../../stores/code';
@@ -146,8 +146,7 @@ import RunDebugPanel from './panels/RunDebugPanel.vue';
 import AiChangesReviewPanel from './panels/AiChangesReviewPanel.vue';
 import ChatGitPanel from '../chat/ChatGitPanel.vue';
 import GitDiffViewer from '../chat/GitDiffViewer.vue';
-import CicdConsole from '../../views/plugin/CicdConsole.vue';
-import JavaSuite from '../../views/plugin/JavaSuite.vue';
+import { resolvePluginComponent } from '../../plugin-component-registry';
 import TaskListSection from '../workbench/TaskListSection.vue';
 
 const emit = defineEmits<{ 'pick-dir': [] }>();
@@ -197,6 +196,27 @@ function openPluginDialog(p: { id: string; label: string }) {
   pluginDialogTitle.value = p.label;
   pluginDialogVisible.value = true;
 }
+
+/**
+ * 插件弹窗内容：按清单的 routes[].component 走构建期生成表解析。
+ * 静态 import 会把未选插件的视图拉回精简包（2026-12-05 CI：basic/lite 档
+ * verify-plugin-prune 抓到 CicdConsole / JavaSuite 的 import 路径）。
+ * 路径字符串来自运行时下发的 manifest，不写进前端源码，裁剪表没有就返回 null。
+ */
+const pluginViewCache = new Map<string, Component>();
+const activePluginView = computed<Component | null>(() => {
+  const plugin = pluginStore.enabledPlugins.find((p) => p.manifest.id === activePluginId.value);
+  const componentPath = plugin?.manifest.contributes?.routes?.[0]?.component;
+  if (typeof componentPath !== 'string' || !componentPath) return null;
+  let view = pluginViewCache.get(componentPath);
+  if (!view) {
+    const loader = resolvePluginComponent(componentPath);
+    if (!loader) return null;
+    view = defineAsyncComponent(loader as () => Promise<never>);
+    pluginViewCache.set(componentPath, view);
+  }
+  return view;
+});
 
 function onScopeSearch(scope: { rel: string; label: string }) {
   searchScope.value = scope;

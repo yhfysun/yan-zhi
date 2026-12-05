@@ -183,7 +183,12 @@ function scanProductForLeaks({ dirs = [], markersByPlugin = {}, fs = fsDefault, 
       }
       const rel = baseDir ? path.relative(baseDir, file).replace(/\\/g, '/') : file;
       for (const { pluginId, marker } of pairs) {
-        if (!text.includes(marker)) continue;
+        // ★ 只认 Vite 产物里的 chunk 文件名 / import 路径（CicdConsole-a1b2c3d4.js）。
+        //   纯文本子串会误报：学习内容包里的 `LearningV2.mount.test.ts` 命令字符串、
+        //   __name:"LearningV2" 组件标记都与「插件视图进包」无关（2026-12-05 CI 实报）。
+        const esc = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(?:^|["'/\`])${esc}(?:-[A-Za-z0-9_-]+)?\\.(?:js|mjs|css)`);
+        if (!re.test(text)) continue;
         const key = `${rel}|${marker}`;
         if (seen.has(key)) continue;
         seen.add(key);
