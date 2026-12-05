@@ -215,3 +215,37 @@ export function archiveInboxItem(userId: string, inboxId: string): void {
   db.prepare("UPDATE knowledge_inbox SET status = 'archived', updated_at = ? WHERE id = ?")
     .run(Date.now(), inboxId);
 }
+
+// ── 知识页（编译层读取面）────────────────────────────────────────
+
+export interface KbPageRow {
+  id: string;
+  base_id: string;
+  path: string;
+  title: string;
+  content_md: string;
+  status: string;
+  current_revision: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export function listKnowledgePages(userId: string, baseId: string): KbPageRow[] {
+  ensureKnowledgeWorkbenchSchema();
+  getKnowledgeBase(userId, baseId);
+  return db.prepare(
+    "SELECT id, base_id, path, title, content_md, status, current_revision, created_at, updated_at FROM knowledge_page WHERE base_id = ? AND status = 'active' ORDER BY path",
+  ).all(baseId) as KbPageRow[];
+}
+
+/** 页面详情 + 引用锚点（前端「可回查原文」引用卡） */
+export function getKnowledgePage(userId: string, pageId: string): { page: KbPageRow; citations: any[] } {
+  ensureKnowledgeWorkbenchSchema();
+  const page = db.prepare('SELECT * FROM knowledge_page WHERE id = ?').get(pageId) as any;
+  if (!page) throw new Error('知识页不存在');
+  getKnowledgeBase(userId, page.base_id);
+  const citations = db.prepare(
+    'SELECT id, claim_id, source_doc_id, source_version, chunk_id, quote, quote_hash, created_at FROM knowledge_citation WHERE page_id = ? ORDER BY created_at ASC',
+  ).all(pageId);
+  return { page, citations };
+}

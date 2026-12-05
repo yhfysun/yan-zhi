@@ -106,83 +106,76 @@
           </div>
 
           <el-tabs v-model="activeTab" class="kb-tabs">
-            <el-tab-pane label="文档" name="docs">
-              <div class="doc-explorer">
-                <div class="doc-tree-panel">
-                  <div class="doc-tree-toolbar">
-                    <span class="section-label">文档列表</span>
-                    <el-button size="small" type="primary" :icon="Plus" @click="openAddDoc">添加文档</el-button>
-                  </div>
-                  <div v-if="docLoading" class="panel-state"><el-skeleton :rows="5" animated /></div>
-                  <el-empty v-else-if="docs.length === 0" description="还没有文档，点击右上角添加" :image-size="60" />
-                  <div v-else class="doc-tree-body">
-                    <div
-                      v-for="doc in docs"
-                      :key="doc.id"
-                      class="doc-tree-item"
-                      :class="{ active: selectedDocId === doc.id }"
-                      @click="selectDoc(doc)"
-                    >
-                      <el-icon class="doc-tree-icon"><Document /></el-icon>
-                      <span class="doc-tree-name">{{ doc.name }}</span>
-                      <span class="doc-tree-chunk-count">{{ docChunksMap[doc.id]?.items.length ?? '—' }} 片</span>
+            <!-- 工作区一：原始资料（收件箱 + 文档只读列表 + 分片预览）-->
+            <el-tab-pane label="原始资料" name="sources">
+              <div class="kb-wb-sources">
+                <KbCaptureInbox ref="kbInboxRef" :base-id="selected.id" @compile="openCompileDialog" @changed="loadDocs(selected.id)" />
+                <div class="doc-explorer">
+                  <div class="doc-tree-panel">
+                    <div class="doc-tree-toolbar">
+                      <span class="section-label">原文（只读，修订走版本链）</span>
+                    </div>
+                    <div v-if="docLoading" class="panel-state"><el-skeleton :rows="5" animated /></div>
+                    <el-empty v-else-if="docs.length === 0" description="还没有文档" :image-size="60" />
+                    <div v-else class="doc-tree-body">
+                      <div
+                        v-for="doc in docs"
+                        :key="doc.id"
+                        class="doc-tree-item"
+                        :class="{ active: selectedDocId === doc.id }"
+                        @click="selectDoc(doc)"
+                      >
+                        <el-icon class="doc-tree-icon"><Document /></el-icon>
+                        <span class="doc-tree-name">{{ doc.name }}</span>
+                        <span class="doc-tree-chunk-count">{{ docChunksMap[doc.id]?.items.length ?? '—' }} 片</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div class="doc-preview-panel">
-                  <el-empty v-if="!selectedDoc" description="点击左侧文档查看预览" :image-size="80" />
-                  <template v-else>
-                    <div class="doc-preview-head">
-                      <div class="doc-preview-info">
-                        <div class="doc-preview-title">{{ selectedDoc.name }}</div>
-                        <div class="doc-preview-meta">
-                          <span>{{ docChunksMap[selectedDoc.id]?.items.length ?? 0 }} 个分片</span>
-                          <span v-if="selectedDoc.createdAt"> · {{ new Date(selectedDoc.createdAt).toLocaleString() }}</span>
+                  <div class="doc-preview-panel">
+                    <el-empty v-if="!selectedDoc" description="点击左侧文档查看预览" :image-size="80" />
+                    <template v-else>
+                      <div class="doc-preview-head">
+                        <div class="doc-preview-info">
+                          <div class="doc-preview-title">{{ selectedDoc.name }}</div>
+                          <div class="doc-preview-meta">
+                            <span>{{ docChunksMap[selectedDoc.id]?.items.length ?? 0 }} 个分片</span>
+                            <span v-if="selectedDoc.createdAt"> · {{ new Date(selectedDoc.createdAt).toLocaleString() }}</span>
+                          </div>
                         </div>
+                        <el-button size="small" type="danger" :icon="Delete" @click="removeDoc(selectedDoc.id)">删除</el-button>
                       </div>
-                      <el-button size="small" type="danger" :icon="Delete" @click="removeDoc(selectedDoc.id)">删除</el-button>
-                    </div>
-                    <div class="doc-preview-body">
-                      <div v-if="docChunksMap[selectedDoc.id]?.loading" class="panel-state">
-                        <el-skeleton :rows="6" animated />
-                      </div>
-                      <el-empty v-else-if="docChunksMap[selectedDoc.id] && docChunksMap[selectedDoc.id].items.length === 0" description="该文档暂无分片内容" :image-size="60" />
-                      <div v-else-if="docChunksMap[selectedDoc.id]" class="doc-preview-chunks">
-                        <div v-for="c in docChunksMap[selectedDoc.id].items" :key="c.id" class="doc-preview-chunk">
-                          <span class="doc-preview-chunk-index">分片 {{ c.chunkIndex }}</span>
-                          <p class="doc-preview-chunk-text">{{ c.content }}</p>
+                      <div class="doc-preview-body">
+                        <div v-if="docChunksMap[selectedDoc.id]?.loading" class="panel-state">
+                          <el-skeleton :rows="6" animated />
                         </div>
+                        <el-empty v-else-if="docChunksMap[selectedDoc.id] && docChunksMap[selectedDoc.id].items.length === 0" description="该文档暂无分片内容" :image-size="60" />
+                        <div v-else-if="docChunksMap[selectedDoc.id]" class="doc-preview-chunks">
+                          <div v-for="c in docChunksMap[selectedDoc.id].items" :key="c.id" class="doc-preview-chunk">
+                            <span class="doc-preview-chunk-index">分片 {{ c.chunkIndex }}</span>
+                            <p class="doc-preview-chunk-text">{{ c.content }}</p>
+                          </div>
+                        </div>
+                        <div v-else class="panel-state"><el-skeleton :rows="3" animated /></div>
                       </div>
-                      <div v-else class="panel-state"><el-skeleton :rows="3" animated /></div>
-                    </div>
-                  </template>
+                    </template>
+                  </div>
                 </div>
               </div>
             </el-tab-pane>
 
-            <el-tab-pane label="关系图谱" name="graph">
+            <!-- 工作区二：知识页（编译层 —— 提案审核 + 页面树 + 引用锚点）-->
+            <el-tab-pane label="知识页" name="pages">
+              <KbPagesPanel ref="kbPagesRef" :base-id="selected.id" />
+            </el-tab-pane>
+
+            <!-- 工作区三：关系（既有图谱能力保留）-->
+            <el-tab-pane label="关系" name="graph">
               <KbGraph :base-id="selected.id" />
             </el-tab-pane>
 
-            <el-tab-pane label="分片列表" name="chunks">
-              <div v-if="chunkLoading" class="panel-state"><el-skeleton :rows="4" animated /></div>
-              <el-empty v-else-if="chunksLoaded && chunks.length === 0" description="添加文档后会自动切分，分片将显示于此" :image-size="50" />
-              <div v-else-if="chunksLoaded" class="chunk-tree">
-                <div v-for="group in chunkGroups" :key="group.docId" class="chunk-group">
-                  <div class="chunk-group-name" @click="toggleChunkGroup(group.docId)">
-                    <el-icon class="chunk-caret" :class="{ open: expandedChunkGroups.includes(group.docId) }"><ArrowRight /></el-icon>
-                    <span class="chunk-group-title">{{ group.docName || '(文档)' }}</span>
-                    <span class="chunk-count">{{ group.items.length }} 片</span>
-                  </div>
-                  <div v-if="expandedChunkGroups.includes(group.docId)" class="chunk-items">
-                    <div v-for="c in group.items" :key="c.id" class="chunk-node" :class="{ open: expandedChunks.includes(c.id) }" @click="toggleChunk(c.id)">
-                      <span class="chunk-node-index">#{{ c.chunkIndex }}</span>
-                      <p class="chunk-node-preview">{{ c.content }}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div v-else class="panel-state"><el-skeleton :rows="4" animated /></div>
+            <!-- 工作区四：健康（审计报告 + 分级问题）-->
+            <el-tab-pane label="健康" name="health">
+              <KbHealthPanel ref="kbHealthRef" :base-id="selected.id" />
             </el-tab-pane>
           </el-tabs>
 
@@ -257,6 +250,24 @@
         <el-form-item label="来源路径"><el-input v-model="docForm.sourcePath" placeholder="可选，本地文件绝对路径" /></el-form-item>
       </el-form>
     </FormDialog>
+
+    <!-- 编译弹窗：AI 整理（agent）或粘贴编纂 JSON（manual）-->
+    <el-dialog v-model="compileDialogOpen" title="整理来源 → 编纂提案" width="680px">
+      <div class="kb-compile-hint">
+        推荐用「知识编纂员」智能体生成提案 JSON 后粘贴（写入需审核批准，编纂员不能直接写页）。
+        编纂员执行器接入后可直接 AI 整理。
+      </div>
+      <el-input
+        v-model="compileProposalJson"
+        type="textarea" :rows="12"
+        placeholder='{ "action": "create_page", "targetPath": "概念/…", "title": "…", "contentMd": "…", "citations": [ { "claimId": "c1", "sourceDocId": "…", "sourceVersion": 1, "quote": "原文原句" } ], "links": [], "risks": [], "summary": "…" }'
+      />
+      <template #footer>
+        <el-button @click="compileDialogOpen = false">取消</el-button>
+        <el-button :loading="compilingNow" @click="doCompile(true)">AI 整理</el-button>
+        <el-button type="primary" :loading="compilingNow" :disabled="!compileProposalJson.trim()" @click="doCompile(false)">提交提案 JSON</el-button>
+      </template>
+    </el-dialog>
   </PageFrame>
 </template>
 
@@ -270,6 +281,10 @@ import { startVisiblePolling } from '../utils/visible-polling';
 import { useAuthStore, useSettingsStore } from '../stores';
 import { DEFAULT_APP_GUIDE, APP_GUIDE_DOCS, APP_GUIDE_VERSION } from '../stores/settings';
 import KbGraph from '../components/KbGraph.vue';
+// 知识工作台（2026-12-05 · 三栏改造）：收录/收件箱、知识页+提案审核、健康审计
+import KbCaptureInbox from '../components/knowledge/workbench/KbCaptureInbox.vue';
+import KbPagesPanel from '../components/knowledge/workbench/KbPagesPanel.vue';
+import KbHealthPanel from '../components/knowledge/workbench/KbHealthPanel.vue';
 import FormDialog from '../components/FormDialog.vue';
 import {
   localListBases, localCreateBase, localUpdateBase, localDeleteBase,
@@ -429,7 +444,10 @@ const chunkLoading = ref(false);
 // 文档表格展开行：docId → 该文档的分片内容（懒加载缓存）
 const docChunksMap = ref<Record<string, { loading: boolean; items: any[] }>>({});
 
-const activeTab = ref<'docs' | 'graph' | 'chunks'>('docs');
+const activeTab = ref<'sources' | 'pages' | 'graph' | 'health'>('sources');
+const kbInboxRef = ref<InstanceType<typeof KbCaptureInbox> | null>(null);
+const kbPagesRef = ref<InstanceType<typeof KbPagesPanel> | null>(null);
+const kbHealthRef = ref<InstanceType<typeof KbHealthPanel> | null>(null);
 const selectedDoc = ref<any | null>(null);
 const selectedDocId = ref('');
 
@@ -477,7 +495,10 @@ async function loadChunks(baseId: string) {
 }
 // 切到分片列表 tab 自动加载，无需手动点「查看分片」
 watch(activeTab, (t) => {
-  if (t === 'chunks' && !chunksLoaded.value && !chunkLoading.value && selected.value?.id) loadChunks(selected.value.id);
+  if (t === 'sources') kbInboxRef.value?.reload();
+  if (t === 'pages') kbPagesRef.value?.reload();
+  if (t === 'health') kbHealthRef.value?.reload();
+  if (t === 'graph' && !chunksLoaded.value && !chunkLoading.value && selected.value?.id) loadChunks(selected.value.id);
 });
 function toggleChunkGroup(docId: string) {
   const i = expandedChunkGroups.value.indexOf(docId);
@@ -540,8 +561,35 @@ async function selectBase(id: string) {
   docChunksMap.value = {}; // 切库清空展开行缓存
   selectedDoc.value = null;
   selectedDocId.value = '';
-  activeTab.value = 'docs';
+  activeTab.value = 'sources';
   await loadDocs(id);
+}
+
+/** 收件箱「整理」入口：走编纂员（agent 模式；执行器未接入时提示可粘贴 JSON 手动编译） */
+const compileInboxId = ref('');
+const compileDialogOpen = ref(false);
+const compileProposalJson = ref('');
+const compilingNow = ref(false);
+function openCompileDialog(item: { id: string; title: string }) {
+  compileInboxId.value = item.id;
+  compileProposalJson.value = '';
+  compileDialogOpen.value = true;
+}
+async function doCompile(useAgent: boolean) {
+  compilingNow.value = true;
+  try {
+    const res = await api.post<any>('/kb-workbench/compile', {
+      inboxId: compileInboxId.value,
+      ...(useAgent ? {} : { proposalJson: compileProposalJson.value }),
+    });
+    if ('error' in res) throw new Error(String((res as any).error));
+    const ok = (res as any)?.data?.validation?.ok;
+    ElMessage.success(ok ? '提案已生成，进入待审核（知识页工作区可审核写入）' : '提案校验未通过，详情见提案列表');
+    compileDialogOpen.value = false;
+    kbInboxRef.value?.reload();
+    kbPagesRef.value?.reload();
+  } catch (e: any) { ElMessage.error(e?.message || '编译失败'); }
+  finally { compilingNow.value = false; }
 }
 
 async function loadDocs(baseId: string) {
@@ -827,6 +875,10 @@ async function resetBuiltinGuide() {
   overflow: hidden;
 }
 
+.kb-wb-sources { display: flex; flex-direction: column; gap: 10px; height: 100%; overflow: hidden; }
+.kb-wb-sources .kb-wb { flex: 0 1 auto; min-height: 200px; max-height: 340px; }
+.kb-wb-sources .doc-explorer { flex: 1 1 auto; min-height: 0; }
+.kb-compile-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 8px; }
 .kb-list,
 .kb-detail {
   min-height: 0;

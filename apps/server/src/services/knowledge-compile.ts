@@ -283,6 +283,25 @@ export async function createProposalFromInbox(userId: string, inboxId: string): 
     throw e;
   }
 
+  return finishProposal(inbox.base_id, inboxId, raw);
+}
+
+/**
+ * 手动编译：前端把编纂员产出的 JSON 直接提交（方案 Phase 0 的手工样例路径，
+ * 也兼容用户用任意智能体生成后粘贴）。走与 agent 模式**同一条**解析+校验+落库链。
+ */
+export function createProposalManual(userId: string, inboxId: string, raw: string): CreateProposalResult {
+  ensureKnowledgeWorkbenchSchema();
+  const inbox = db.prepare('SELECT * FROM knowledge_inbox WHERE id = ?').get(inboxId) as any;
+  if (!inbox) throw new Error('收件箱条目不存在');
+  const base = db.prepare('SELECT * FROM knowledge_base WHERE id = ?').get(inbox.base_id) as any;
+  if (!base || base.user_id !== userId) throw new Error('无权操作该知识库');
+  db.prepare("UPDATE knowledge_inbox SET status = 'compiling', updated_at = ? WHERE id = ?").run(Date.now(), inboxId);
+  return finishProposal(inbox.base_id, inboxId, String(raw || ''));
+}
+
+/** 解析 → 校验 → 落提案（agent 与 manual 共用；失败留痕不静默丢） */
+function finishProposal(baseId: string, inboxId: string, raw: string): CreateProposalResult {
   const body = parseProposal(raw);
   const now = Date.now();
   const id = `pr_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
@@ -292,19 +311,19 @@ export async function createProposalFromInbox(userId: string, inboxId: string): 
     db.prepare(
       `INSERT INTO knowledge_proposal (id, base_id, inbox_id, kind, proposal_json, validation_json, status, created_by, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, 'failed', ?, ?, ?)`,
-    ).run(id, inbox.base_id, inboxId, 'no_action', JSON.stringify({ raw: raw.slice(0, 8000) }),
+    ).run(id, baseId, inboxId, 'no_action', JSON.stringify({ raw: raw.slice(0, 8000) }),
       JSON.stringify({ ok: false, errors: ['编纂输出无法解析为结构化提案'] }), 'kb_compiler', now, now);
     db.prepare("UPDATE knowledge_inbox SET status = 'failed', last_error = '提案解析失败', updated_at = ? WHERE id = ?")
       .run(now, inboxId);
     throw new Error('编纂输出无法解析为结构化提案');
   }
 
-  const validation = validateProposal(inbox.base_id, body);
+  const validation = validateProposal(baseId, body);
   const status = validation.ok ? 'awaiting_review' : 'failed';
   db.prepare(
     `INSERT INTO knowledge_proposal (id, base_id, inbox_id, kind, proposal_json, validation_json, status, created_by, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, inbox.base_id, inboxId, body.action, JSON.stringify(body),
+  ).run(id, baseId, inboxId, body.action, JSON.stringify(body),
     JSON.stringify({ ok: validation.ok, errors: validation.errors }), status, 'kb_compiler', now, now);
   db.prepare(
     `UPDATE knowledge_inbox SET status = ?, last_error = ?, updated_at = ? WHERE id = ?`,

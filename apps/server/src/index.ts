@@ -129,6 +129,7 @@ import llmLogsRoutes from './routes/llm-logs.js';
 import modelPoolRoutes from './routes/model-pools.js';
 import costBudgetRoutes from './routes/cost-budget.js';
 import reviewerSettingsRoutes from './routes/reviewer-settings.js';
+import kbWorkbenchRoutes from './routes/kb-workbench.js';
 import { enterpriseAdminRouter, enterpriseOAuthRouter, enterpriseRuntimeRouter, enterpriseUserRouter } from './routes/enterprise.js';
 import {
   currentRepositoryBackend, getEnterpriseRepository, startRuntimeRepositoryJanitor,
@@ -397,6 +398,8 @@ app.use('/api/model-pools', modelPoolRoutes);
 app.use('/api/cost-budget', costBudgetRoutes);
 // 独立审查设置（2026-12-05）：审查门禁开关（默认关=不强制）+ 审查员模型表单配置
 app.use('/api/reviewer-settings', reviewerSettingsRoutes);
+// 知识工作台（2026-12-05 · 三栏改造）：收录/收件箱/编译提案/带出处问答/健康审计
+app.use('/api/kb-workbench', kbWorkbenchRoutes);
 // 企业团队资源、周期额度、集中式 MCP、工作节点与云工作区
 // ★ MCP OAuth 回调由第三方授权服务器重定向触发，无 JWT；必须挂在 enterpriseUserRouter 之前，
 //   否则会被它的 authMiddleware 拦掉。认证靠一次性 state + PKCE + 来源校验。
