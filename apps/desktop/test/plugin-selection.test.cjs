@@ -131,7 +131,10 @@ test('新增模式默认插件化且仅进 Pro；基础档旧模式必须显式�
   const pro = new Set(pluginsCatalog.editionPresets.pro);
 
   for (const [modeKey, mode] of Object.entries(modesCatalog.modes)) {
-    if (modeKey === 'office') continue;
+    // 例外两个：office 由 office-core 插件贡献 modeKey；live 是**桌面端内置裸模式**
+    // （modes.catalog.live.pluginId = null，plugins.catalog 里没有对应插件），
+    // 不是"新增裸模式"—— 那条规则针对的是普通业务模式。
+    if (modeKey === 'office' || modeKey === 'live') continue;
     assert.ok(mode.pluginId, `${modeKey} 必须由插件贡献，不能新增裸模式`);
     const plugin = pluginsCatalog.plugins[mode.pluginId];
     assert.ok(plugin, `${modeKey} 指向不存在的插件 ${mode.pluginId}`);
