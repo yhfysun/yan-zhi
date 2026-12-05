@@ -1,4 +1,5 @@
 import type {
+  CareerAutoSyncResult,
   CareerFeedJob,
   CareerFeedResult,
   CareerJob,
@@ -10,6 +11,7 @@ import {
   ensureCareerSchema,
   evaluateCareerJob,
   getCareerProfile,
+  listCareerJobs,
   upsertCareerJob,
 } from './service.js';
 import { readPublicJobPage } from './url-import.js';
@@ -226,7 +228,7 @@ export function normalizeMohrssRows(
         externalId,
         company,
         title,
-        location: [row.area_, row.aab302].filter(Boolean).join(' '),
+        location: [...new Set([row.area_, row.aab302].filter(Boolean))].join(' '),
         salary: monthlyYuanToK(row.acb241, row.acb242),
         education: '学历待核验',
         industry: String(row.aca111_ || '公共招聘'),
@@ -551,4 +553,152 @@ export async function importPublicFeedJobs(
     }
   }
   return { jobs, errors };
+}
+
+function dedupText(value: string): string {
+  return value.toLowerCase().replace(/[\s·,，.。()（）/\\|-]+/g, '');
+}
+
+function careerJobSignature(job: Pick<CareerFeedJob | CareerJob, 'company' | 'title' | 'location'>): string {
+  return [job.company, job.title, job.location].map(dedupText).join('|');
+}
+
+export function dedupeCareerFeedJobs(
+  jobs: CareerFeedJob[],
+  existing: CareerJob[] = [],
+): { jobs: CareerFeedJob[]; duplicates: number } {
+  const existingIds = new Set(existing.map((job) => job.id));
+  const existingSignatures = new Set(existing.map(careerJobSignature));
+  const seenIds = new Set<string>();
+  const seenSignatures = new Set<string>();
+  const unique: CareerFeedJob[] = [];
+  let duplicates = 0;
+
+  for (const job of jobs) {
+    const id = `${job.sourceId}-${job.externalId}`;
+    const signature = careerJobSignature(job);
+    if (
+      existingIds.has(id)
+      || existingSignatures.has(signature)
+      || seenIds.has(id)
+      || seenSignatures.has(signature)
+    ) {
+      duplicates += 1;
+      continue;
+    }
+    seenIds.add(id);
+    seenSignatures.add(signature);
+    unique.push(job);
+  }
+  return { jobs: unique, duplicates };
+}
+
+export interface CareerAutoSyncOptions {
+  query?: string;
+  sourceId?: string;
+  refresh?: boolean;
+  maxJobs?: number;
+  minimumScore?: number;
+}
+
+export function careerAutoSyncQueries(profile: CareerProfile, explicit?: string): string[] {
+  const explicitQuery = String(explicit || '').trim().slice(0, 60);
+  if (explicitQuery) return [explicitQuery];
+  const configuredRoles = (profile.targetRoles || [])
+    .map((item) => String(item || '').trim())
+    .filter((item) => item.length >= 2);
+  const fallbackQueries = [
+    profile.headline,
+    ...(profile.skills || []).slice(0, 2),
+  ].map((item) => String(item || '').trim()).filter((item) => item.length >= 2);
+  const queries = [...new Set(configuredRoles.length ? configuredRoles : fallbackQueries)].slice(0, 3);
+  return queries.length ? queries : ['工程师'];
+}
+
+export async function autoSyncCareerJobs(
+  userId: string,
+  options: CareerAutoSyncOptions = {},
+): Promise<CareerAutoSyncResult> {
+  ensureCareerSchema();
+  const profile = getCareerProfile(userId);
+  const explicitQuery = String(options.query || '').trim().slice(0, 60);
+  const queries = careerAutoSyncQueries(profile, explicitQuery);
+
+  const sourceIds = options.sourceId === NCSS_SOURCE_ID || options.sourceId === MOHRSS_SOURCE_ID
+    ? [options.sourceId]
+    : [NCSS_SOURCE_ID, MOHRSS_SOURCE_ID];
+  const tasks = queries.flatMap((query) => sourceIds.map((sourceId) => ({
+    query,
+    sourceId,
+    promise: sourceId === NCSS_SOURCE_ID
+      ? getPublicCareerFeed(userId, { query, refresh: options.refresh })
+      : getMohrssCareerFeed(userId, { query, refresh: options.refresh }),
+  })));
+  const settled = await Promise.allSettled(tasks.map((task) => task.promise));
+  const feeds: CareerFeedResult[] = [];
+  const errors: CareerAutoSyncResult['errors'] = [];
+  settled.forEach((result, index) => {
+    if (result.status === 'fulfilled') {
+      feeds.push(result.value);
+      return;
+    }
+    const task = tasks[index];
+    errors.push({
+      sourceId: task.sourceId,
+      query: task.query,
+      message: result.reason instanceof Error ? result.reason.message : String(result.reason),
+    });
+  });
+
+  const existing = listCareerJobs(userId, { page: 1, pageSize: 100 }).data;
+  const merged = feeds
+    .flatMap((feed) => feed.jobs)
+    .sort((a, b) => b.matchScore - a.matchScore || b.publishedAt - a.publishedAt);
+  const deduped = dedupeCareerFeedJobs(merged, existing);
+  const minimumScore = Math.max(0, Math.min(100, Number(options.minimumScore ?? (explicitQuery ? 0 : 45))));
+  const maxJobs = Math.max(1, Math.min(50, Number(options.maxJobs ?? (explicitQuery ? 20 : 8))));
+  const candidates = deduped.jobs.filter((job) => job.matchScore >= minimumScore);
+  const selected = candidates.slice(0, maxJobs);
+  const selectedBySource = new Map<string, CareerFeedJob[]>();
+  for (const job of selected) {
+    const list = selectedBySource.get(job.sourceId) || [];
+    list.push(job);
+    selectedBySource.set(job.sourceId, list);
+  }
+
+  const importedJobs: CareerJob[] = [];
+  for (const [sourceId, sourceJobs] of selectedBySource) {
+    try {
+      const imported = await importPublicFeedJobs(
+        userId,
+        sourceId,
+        sourceJobs.map((job) => job.externalId),
+      );
+      importedJobs.push(...imported.jobs);
+      for (const error of imported.errors) {
+        errors.push({
+          sourceId,
+          query: sourceJobs.find((job) => job.externalId === error.id)?.externalId || '',
+          message: error.error,
+        });
+      }
+    } catch (error) {
+      errors.push({
+        sourceId,
+        query: sourceJobs[0]?.externalId || '',
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  return {
+    jobs: importedJobs.sort((a, b) => b.score - a.score || (b.updatedAt || 0) - (a.updatedAt || 0)),
+    imported: importedJobs.length,
+    duplicates: deduped.duplicates,
+    skipped: deduped.jobs.length - selected.length,
+    queries,
+    sourceIds,
+    errors,
+    syncedAt: Date.now(),
+  };
 }

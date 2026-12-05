@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { CareerProfile } from '@yan-zhi/shared';
-import { normalizeMohrssRows, normalizeNcssRows } from '../src/career/public-job-feeds.js';
+import {
+  careerAutoSyncQueries,
+  dedupeCareerFeedJobs,
+  normalizeMohrssRows,
+  normalizeNcssRows,
+} from '../src/career/public-job-feeds.js';
 
 const profile: CareerProfile = {
   headline: '后端工程师',
@@ -81,5 +86,33 @@ describe('public career job feed', () => {
     expect(jobs[0].description).toContain('岗位职责');
     expect(jobs[0].detailUrl).toBe('https://example.com/job?id=1&source=public');
     expect(jobs[0].matchScore).toBeGreaterThan(45);
+  });
+
+  it('deduplicates repeated feed jobs across queries and public sources', () => {
+    const ncss = normalizeNcssRows([{
+      jobId: 'duplicate-ncss',
+      jobName: 'Java 平台工程师',
+      recName: '上海知行智能',
+      areaCodeName: '上海',
+    }], profile, 1);
+    const mohrss = normalizeMohrssRows([{
+      aab004: '上海知行智能',
+      aab302: '上海',
+      aca112: 'Java 平台工程师',
+      acb200: 9001,
+    }], profile, 1);
+    const crossSource = { ...ncss[0], sourceId: 'mohrss-public', externalId: '9001' };
+    const result = dedupeCareerFeedJobs([...ncss, ...ncss, crossSource, ...mohrss]);
+    expect(result.jobs).toHaveLength(1);
+    expect(result.duplicates).toBe(3);
+  });
+
+  it('uses configured target roles as the only automatic pull queries', () => {
+    expect(careerAutoSyncQueries({
+      ...profile,
+      targetRoles: ['Java 开发', 'AI 应用工程师'],
+    })).toEqual(['Java 开发', 'AI 应用工程师']);
+    expect(careerAutoSyncQueries({ ...profile, targetRoles: [] }))
+      .toEqual(['后端工程师', 'Java', 'Agent']);
   });
 });

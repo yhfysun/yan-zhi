@@ -30,6 +30,16 @@ beforeAll(async () => {
         claimIds,
         content: '生成草稿',
       }),
+      autoSyncJobs: async (_owner, syncOptions) => ({
+        jobs: [],
+        imported: 2,
+        duplicates: 3,
+        skipped: 1,
+        queries: [syncOptions.query || '目标岗位'],
+        sourceIds: [syncOptions.sourceId || 'ncss'],
+        errors: [],
+        syncedAt: 1,
+      }),
     },
   ));
   server = createServer(app);
@@ -50,6 +60,20 @@ async function api(path: string, init?: RequestInit): Promise<{ status: number; 
 }
 
 describe('求职工作台 API', () => {
+  it('auto-syncs target-role jobs without requiring manual selection', async () => {
+    userId = `career-auto-sync-${Date.now()}`;
+    const synced = await api('/auto-sync', {
+      method: 'POST',
+      body: JSON.stringify({ query: 'Java 平台工程师', sourceId: 'ncss', refresh: true }),
+    });
+    expect(synced.status).toBe(200);
+    expect(synced.body.data).toMatchObject({
+      imported: 2,
+      duplicates: 3,
+      queries: ['Java 平台工程师'],
+    });
+  });
+
   it('persists profile, jobs, evaluation, resumes and stories for the signed-in user', async () => {
     userId = `career-api-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 

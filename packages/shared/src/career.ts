@@ -256,6 +256,17 @@ export interface CareerFeedResult {
   total: number;
 }
 
+export interface CareerAutoSyncResult {
+  jobs: CareerJob[];
+  imported: number;
+  duplicates: number;
+  skipped: number;
+  queries: string[];
+  sourceIds: string[];
+  errors: Array<{ sourceId: string; query: string; message: string }>;
+  syncedAt: number;
+}
+
 export interface CareerStory {
   id: string;
   userId?: string;

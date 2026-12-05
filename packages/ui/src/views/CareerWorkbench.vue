@@ -1,32 +1,36 @@
 <template>
-  <div class="career-page">
+  <div class="career-page" :class="{ 'is-importing': importOpen }">
     <header class="career-page-head">
-      <div>
-        <div class="career-breadcrumb">求职工作台 <span>/</span> {{ currentTabLabel }}</div>
-        <h1>{{ currentTabLabel }}</h1>
-        <p>{{ pageSubtitle }}</p>
+      <div class="career-page-heading">
+        <span class="career-workbench-root">求职工作台</span>
+        <ChevronRight class="career-heading-separator" :size="13" aria-hidden="true" />
+        <h1>{{ importOpen ? '手动导入岗位' : currentTabLabel }}</h1>
+        <p>{{ importOpen ? '选择渠道后在右侧预览登录、搜索并读取岗位。' : pageSubtitle }}</p>
       </div>
       <div class="career-head-actions">
-        <button
-          v-if="notificationPermission === 'prompt'"
-          class="career-button"
-          type="button"
-          @click="enableCareerNotifications"
-        >
-          <BellRing :size="16" />
-          系统提醒
+        <button v-if="importOpen" class="career-button" type="button" @click="closeCareerImport">
+          <ArrowLeft :size="15" />
+          返回工作台
         </button>
-        <button class="career-button" type="button" @click="importOpen = true">
-          <Link2 :size="16" />
-          导入 JD
-        </button>
-        <button class="career-button primary" type="button" @click="importOpen = true">
-          <Plus :size="16" />
-          添加岗位
-        </button>
+        <template v-else>
+          <button
+            v-if="notificationPermission === 'prompt'"
+            class="career-button"
+            type="button"
+            @click="enableCareerNotifications"
+          >
+            <BellRing :size="15" />
+            系统提醒
+          </button>
+          <button class="career-button" type="button" @click="importOpen = true">
+            <Link2 :size="15" />
+            手动导入 JD
+          </button>
+        </template>
       </div>
     </header>
 
+    <template v-if="!importOpen">
     <CareerReminderBar
       :reminders="dueReminders"
       :notification-permission="notificationPermission"
@@ -56,14 +60,20 @@
       class="career-ai-workspace"
       aria-label="AI 求职协作"
     >
-      <aside class="career-ai-context">
+      <aside class="career-ai-context" :class="{ 'is-empty': !selectedJob }">
         <div class="career-ai-context-head">
           <span class="career-ai-mark"><Sparkles :size="18" /></span>
           <div>
             <h2>当前岗位上下文</h2>
             <p>AI 只基于当前岗位、主简历和已核验证据工作。</p>
           </div>
-          <button class="career-profile-edit" type="button" aria-label="编辑求职偏好" @click="profileOpen = true">
+          <button
+            v-if="selectedJob"
+            class="career-profile-edit"
+            type="button"
+            aria-label="编辑求职偏好"
+            @click="profileOpen = true"
+          >
             <Settings2 :size="15" />
             偏好
           </button>
@@ -79,10 +89,9 @@
         <div v-else class="career-ai-no-job">
           <BriefcaseBusiness :size="18" />
           <div>
-            <strong>还没有岗位上下文</strong>
-            <p>先选择招聘渠道导入一个岗位，AI 才会基于真实 JD 工作。</p>
+            <strong>正在等待自动匹配</strong>
+            <p>AI 会按目标岗位、地点和技能从公开岗位库拉取并建立岗位上下文。</p>
           </div>
-          <button type="button" @click="importOpen = true">添加岗位</button>
         </div>
         <article v-if="selectedJob" class="career-ai-job-card">
           <div>
@@ -125,55 +134,55 @@
         </p>
       </aside>
 
-      <section class="career-ai-chat" aria-labelledby="career-ai-chat-title">
+      <section
+        class="career-ai-chat"
+        :class="{ 'is-empty': !selectedJob }"
+        aria-labelledby="career-ai-chat-title"
+      >
         <div v-if="!selectedJob" class="career-ai-empty-state">
-          <span><Sparkles :size="24" /></span>
-          <p>从公开渠道或登录型招聘平台加入第一个岗位。</p>
-          <h2 id="career-ai-chat-title">先建立当前岗位上下文</h2>
-          <div class="career-ai-empty-steps">
-            <div><b>1</b><span>选择国家公共平台、校招或登录型渠道</span></div>
-            <div><b>2</b><span>读取当前岗位页或粘贴 JD</span></div>
-            <div><b>3</b><span>核验来源与证据，再让 AI 起草材料</span></div>
-          </div>
-          <section class="career-ai-recommendations" aria-label="AI 推荐岗位">
-            <header>
-              <div>
-                <strong>根据简历画像推荐</strong>
-                <span v-if="publicFeed">{{ publicFeed.total }} 个公开岗位 · {{ publicFeed.cached ? '缓存结果' : '刚刚同步' }}</span>
-                <span v-else>读取国家大学生就业服务平台公开岗位库</span>
-              </div>
-              <button type="button" :disabled="publicFeedLoading" @click="loadPublicFeed(true)">
-                <RefreshCw :size="14" />
-                {{ publicFeedLoading ? '同步中' : '刷新' }}
-              </button>
-            </header>
-            <div v-if="publicFeedLoading && !publicFeedJobs.length" class="career-ai-feed-loading">
-              正在按目标岗位、城市和技能匹配公开岗位…
+          <header class="career-ai-empty-head">
+            <span><Sparkles :size="20" /></span>
+            <div>
+              <p>AI 自动同步岗位</p>
+              <h2 id="career-ai-chat-title">按目标岗位自动寻找机会</h2>
             </div>
-            <div v-else class="career-ai-feed-list">
-              <article v-for="job in publicFeedJobs.slice(0, 4)" :key="job.externalId">
-                <div>
-                  <strong>{{ job.title }}</strong>
-                  <small>{{ job.company }} · {{ job.location }} · {{ job.salary }}</small>
-                  <p>{{ job.matchReasons.slice(0, 2).join(' · ') || '来自公开岗位库' }}</p>
-                </div>
-                <b>{{ job.matchScore }}</b>
-                <button type="button" @click="importPublicFeedJob(job.sourceId, job.externalId)">加入</button>
-              </article>
-              <p v-if="!publicFeedJobs.length" class="career-ai-feed-empty">
-                暂无推荐岗位，可刷新岗位库或手动选择招聘渠道。
-              </p>
+          </header>
+          <p class="career-ai-empty-copy">
+            已配置的目标岗位就是拉取条件。AI 会从公开岗位库识别匹配岗位、去重并自动建立上下文，不需要逐个添加。
+          </p>
+          <div
+            class="career-ai-sync-state"
+            :class="{ 'is-working': autoSyncLoading, 'is-error': Boolean(autoSyncError) }"
+            role="status"
+            aria-live="polite"
+          >
+            <LoaderCircle v-if="autoSyncLoading" class="career-spin" :size="18" />
+            <Sparkles v-else :size="18" />
+            <div>
+              <strong>{{ autoSyncStatusTitle }}</strong>
+              <span>{{ autoSyncStatusDetail }}</span>
             </div>
-          </section>
-          <div class="career-ai-empty-actions">
-            <button class="career-button primary" type="button" @click="importOpen = true">
-              <Link2 :size="15" />
-              选择招聘渠道
+            <button
+              v-if="!autoSyncLoading && (autoSyncError || autoSyncResult)"
+              type="button"
+              @click="syncTargetJobs(true, true)"
+            >
+              重新匹配
             </button>
-            <button class="career-button" type="button" @click="profileOpen = true">
-              <Settings2 :size="15" />
+          </div>
+          <div class="career-ai-target-roles" aria-label="自动匹配目标岗位">
+            <span v-for="role in autoSyncTargetRoles" :key="role">{{ role }}</span>
+          </div>
+          <div class="career-ai-empty-actions">
+            <button class="career-button primary" type="button" @click="profileOpen = true">
+              <Settings2 :size="16" />
               设置求职目标
             </button>
+          </div>
+          <div class="career-ai-empty-steps">
+            <div><b>1</b><span>自动拉取</span></div>
+            <div><b>2</b><span>AI 识别与去重</span></div>
+            <div><b>3</b><span>建立岗位上下文</span></div>
           </div>
         </div>
         <template v-else>
@@ -291,6 +300,24 @@
       @import-data="importCareerData"
       @clear-data="clearCareerData"
     />
+    </template>
+
+    <section v-else class="career-import-workspace" aria-label="手动导入岗位工作区">
+      <CareerImportDialog
+        :open="importOpen"
+        :browser-opening="browserOpening"
+        @close="closeCareerImport"
+        @submit="addImportedJob"
+        @open-source="openCareerSource"
+        @jobs-synced="handleSyncedJobs"
+      />
+      <CareerBrowserPreview
+        v-if="browserPreviewOpen"
+        :source="browserSource"
+        :opening="browserOpening"
+        @close="browserPreviewOpen = false"
+      />
+    </section>
 
     <CareerResumeStudio
       v-if="studioJob"
@@ -316,13 +343,6 @@
       :initial-version-id="compareVersionId"
       @close="compareOpen = false"
       @restore="restoreResumeVersion"
-    />
-    <CareerImportDialog
-      :open="importOpen"
-      @close="importOpen = false"
-      @submit="addImportedJob"
-      @open-source="openCareerSource"
-      @import-feed="importFeedJobs"
     />
     <CareerProfileDialog
       :open="profileOpen"
@@ -362,8 +382,8 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
 import {
+  ArrowLeft,
   BriefcaseBusiness,
   BellRing,
   ChartNoAxesCombined,
@@ -371,9 +391,8 @@ import {
   CheckCircle2,
   FileBadge2,
   Link2,
+  LoaderCircle,
   MessagesSquare,
-  Plus,
-  RefreshCw,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -392,6 +411,7 @@ import CareerAnalytics from '../components/career/CareerAnalytics.vue';
 import CareerApplicationDialog from '../components/career/CareerApplicationDialog.vue';
 import CareerVersionCompareDialog from '../components/career/CareerVersionCompareDialog.vue';
 import CareerReminderBar from '../components/career/CareerReminderBar.vue';
+import CareerBrowserPreview from '../components/career/CareerBrowserPreview.vue';
 import { extractResumeText, parseResumeText } from '../components/career/career-resume-parser';
 import { CAREER_JOBS, CAREER_STORIES, INITIAL_RESUME_VERSIONS } from '../components/career/career-data';
 import { api } from '../api/client';
@@ -403,23 +423,22 @@ import {
 } from '../components/career/career-model';
 import type {
   CareerApplicationDraft,
+  CareerAutoSyncResult,
   CareerBootstrap,
   CareerClaim,
-  CareerFeedJob,
-  CareerFeedResult,
   CareerProfile,
   CareerReminder,
 } from '@yan-zhi/shared';
 import { verifyCareerFacts } from '@yan-zhi/shared';
 import type { CareerJob, CareerResumeDraft, CareerResumeVersion, CareerStory } from '../components/career/career-types';
 import type { CareerJobSource } from '../components/career/career-sources';
-import { mergeCareerFeedJobs } from '../components/career/career-model';
 import {
   careerNotificationPermission,
   requestCareerNotificationPermission,
   scheduleCareerNotifications,
 } from '../components/career/career-notifications';
 import { leadOf, setLead } from '../stores/mode';
+import { useChatStore } from '../stores/chat';
 import '../components/career/career-workbench.css';
 
 type CareerTab = 'jobs' | 'resume' | 'stories' | 'analytics';
@@ -427,7 +446,7 @@ const ChatMessageList = defineAsyncComponent(() => import('../components/chat/Ch
 const ChatInputArea = defineAsyncComponent(() => import('../components/chat/ChatInputArea.vue'));
 const ChatDialogs = defineAsyncComponent(() => import('../components/chat/ChatDialogs.vue'));
 const STORAGE_KEY = 'yz:career:workbench:v1';
-const router = useRouter();
+const chatStore = useChatStore();
 const tabs = [
   { key: 'jobs' as const, label: '职位漏斗', shortLabel: '职位', icon: BriefcaseBusiness },
   { key: 'resume' as const, label: '简历资产', shortLabel: '简历', icon: FileBadge2 },
@@ -444,9 +463,9 @@ const applicationDrafts = ref<CareerApplicationDraft[]>([]);
 const dueReminders = ref<CareerReminder[]>([]);
 const scheduledReminders = ref<CareerReminder[]>([]);
 const notificationPermission = ref<'granted' | 'denied' | 'prompt' | 'unsupported'>('prompt');
-const publicFeed = ref<CareerFeedResult | null>(null);
-const publicFeedJobs = ref<CareerFeedJob[]>([]);
-const publicFeedLoading = ref(false);
+const autoSyncLoading = ref(false);
+const autoSyncResult = ref<CareerAutoSyncResult | null>(null);
+const autoSyncError = ref('');
 const claims = ref<CareerClaim[]>([]);
 const careerProfile = ref<CareerProfile | null>(null);
 const selectedJobId = ref(jobs.value[0]?.id || '');
@@ -455,6 +474,9 @@ const resumeStudioOpen = ref(false);
 const studioJob = ref<CareerJob | null>(null);
 const studioInitialVersion = ref<CareerResumeVersion | null>(null);
 const importOpen = ref(false);
+const browserPreviewOpen = ref(false);
+const browserOpening = ref(false);
+const browserSource = ref<CareerJobSource | null>(null);
 const profileOpen = ref(false);
 const claimOpen = ref(false);
 const editingClaim = ref<CareerClaim | null>(null);
@@ -474,6 +496,7 @@ const careerAiInput = ref<{
 } | null>(null);
 let toastTimer = 0;
 let reminderTimer = 0;
+let autoSyncTimer = 0;
 const notifiedReminderIds = new Set<string>();
 
 const careerLead = computed(() => leadOf('career'));
@@ -489,6 +512,29 @@ const pageSubtitle = computed(() => (
 ));
 const filteredJobs = computed(() => filterCareerJobs(jobs.value, filter.value, query.value));
 const selectedJob = computed(() => jobs.value.find((job) => job.id === selectedJobId.value) || jobs.value[0]);
+const autoSyncTargetRoles = computed(() => {
+  const roles = careerProfile.value?.targetRoles
+    ?.map((role) => role.trim())
+    .filter(Boolean)
+    .slice(0, 3) || [];
+  return roles.length ? roles : ['等待设置目标岗位'];
+});
+const autoSyncStatusTitle = computed(() => {
+  if (autoSyncLoading.value) return '正在自动拉取并识别岗位';
+  if (autoSyncError.value) return '自动同步暂时失败';
+  if (autoSyncResult.value) return '本轮同步已完成';
+  return '等待自动同步';
+});
+const autoSyncStatusDetail = computed(() => {
+  if (autoSyncLoading.value) return '按目标岗位从公开岗位库拉取，自动去重后写入协作区。';
+  if (autoSyncError.value) return autoSyncError.value;
+  if (autoSyncResult.value) {
+    const result = autoSyncResult.value;
+    if (result.imported > 0) return `新增 ${result.imported} 个岗位，已跳过 ${result.duplicates} 个重复岗位。`;
+    return `暂未发现新的匹配岗位，已跳过 ${result.duplicates} 个重复岗位。`;
+  }
+  return '进入 AI 协作后会按目标岗位、地点和技能自动同步。';
+});
 const highMatchCount = computed(() => jobs.value.filter((job) => ['A', 'B'].includes(careerBand(job.score))).length);
 const evidenceGapCount = computed(() => jobs.value.filter((job) => job.needsEvidence).length);
 const appliedCount = computed(() => jobs.value.filter((job) => job.applied).length);
@@ -910,7 +956,7 @@ function saveProfile(input: Partial<CareerProfile>): void {
     }
     careerProfile.value = result.data;
     persist();
-    if (careerLead.value === 'ai') void loadPublicFeed(true);
+    if (careerLead.value === 'ai') void syncTargetJobs(true, true);
     notify('求职偏好已保存。');
   }).catch(() => notify('服务端暂不可用，偏好仅保存在当前会话。'));
 }
@@ -1002,7 +1048,7 @@ async function importMasterResume(file: File): Promise<void> {
     await Promise.all(parsed.claims.slice(0, 50).map((claim) =>
       api.post<CareerClaim>('/plugin/career-mode/claims', claim).catch(() => null),
     ));
-    if (careerLead.value === 'ai') void loadPublicFeed(true);
+    if (careerLead.value === 'ai') void syncTargetJobs(true, true);
     notify(`主简历已导入，生成 ${parsed.claims.length} 条候选证据。`);
   } catch (error) {
     notify(`主简历导入失败：${error instanceof Error ? error.message : String(error)}`);
@@ -1031,15 +1077,26 @@ function openApplication(draft?: CareerApplicationDraft): void {
   applicationOpen.value = true;
 }
 
-function openCareerSource(source: CareerJobSource): void {
+async function openCareerSource(source: CareerJobSource): Promise<void> {
+  if (!source.url || browserOpening.value) return;
+  browserSource.value = source;
+  browserPreviewOpen.value = true;
+  browserOpening.value = true;
+  await nextTick();
+  try {
+    const opened = await chatStore.openBrowserUrl(source.url, source.name);
+    if (!opened) window.open(source.url, '_blank', 'noopener,noreferrer');
+  } catch (error) {
+    notify(`右侧预览打开失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    browserOpening.value = false;
+  }
+}
+
+function closeCareerImport(): void {
   importOpen.value = false;
-  void router.push({
-    path: '/browser',
-    query: {
-      url: source.url,
-      source: source.name,
-    },
-  });
+  browserPreviewOpen.value = false;
+  browserOpening.value = false;
 }
 
 function saveFollowUp(payload: {
@@ -1215,70 +1272,61 @@ async function addImportedJob(payload: { url: string; text: string; source: stri
   await sendCareerPrompt(`${sourcePrompt}\n先核验来源、硬门槛和岗位状态，再对照主简历证据评分。不要自动投递。`);
 }
 
-async function importFeedJobs(payload: { sourceId: string; externalIds: string[] }): Promise<void> {
+function applySyncedJobs(incoming: CareerJob[]): void {
+  if (!incoming.length) return;
+  const byId = new Map(jobs.value.map((job) => [job.id, job]));
+  for (const job of incoming) {
+    const existing = byId.get(job.id);
+    if (existing) {
+      byId.set(job.id, { ...existing, ...job });
+    } else {
+      byId.set(job.id, job);
+    }
+  }
+  jobs.value = [...byId.values()].sort((a, b) => b.score - a.score || (b.updatedAt || 0) - (a.updatedAt || 0));
+  if (!selectedJobId.value || !jobs.value.some((job) => job.id === selectedJobId.value)) {
+    selectedJobId.value = jobs.value[0]?.id || '';
+  }
+  persist();
+}
+
+async function syncTargetJobs(refresh = false, notifyUser = false): Promise<void> {
+  if (autoSyncLoading.value) return;
+  autoSyncLoading.value = true;
+  autoSyncError.value = '';
   try {
-    const result = await api.post<{
-      jobs: CareerJob[];
-      errors: Array<{ id: string; error: string }>;
-    }>(`/plugin/career-mode/sources/${encodeURIComponent(payload.sourceId)}/import`, {
-      externalIds: payload.externalIds,
+    const result = await api.post<CareerAutoSyncResult>('/plugin/career-mode/auto-sync', {
+      refresh,
+      maxJobs: 8,
+      minimumScore: 45,
     });
     if ('error' in result) {
-      notify(`岗位导入失败：${result.error}`);
+      autoSyncError.value = result.error;
       return;
     }
-    const existing = new Map(jobs.value.map((job) => [job.id, job]));
-    for (const job of result.data.jobs) existing.set(job.id, job);
-    jobs.value = [...existing.values()];
-    selectedJobId.value = result.data.jobs[0]?.id || selectedJobId.value;
-    importOpen.value = false;
-    activeTab.value = 'jobs';
-    filter.value = 'all';
-    query.value = '';
-    persist();
-    notify(
-      result.data.errors.length
-        ? `已导入 ${result.data.jobs.length} 个岗位，${result.data.errors.length} 个失败。`
-        : `已导入 ${result.data.jobs.length} 个公开岗位，并完成初步筛选。`,
-    );
-  } catch {
-    notify('公开岗位导入暂不可用，请稍后重试。');
-  }
-}
-
-async function loadPublicFeed(refresh = false): Promise<void> {
-  if (publicFeedLoading.value) return;
-  publicFeedLoading.value = true;
-  try {
-    const [ncss, mohrss] = await Promise.all([
-      api.get<CareerFeedResult>(`/plugin/career-mode/sources/ncss/jobs${refresh ? '?refresh=1' : ''}`),
-      api.get<CareerFeedResult>(`/plugin/career-mode/sources/mohrss-public/jobs${refresh ? '?refresh=1' : ''}`),
-    ]);
-    const feeds = [ncss, mohrss]
-      .filter((result): result is { data: CareerFeedResult } => !('error' in result))
-      .map((result) => result.data);
-    if (!feeds.length) return;
-    const jobs = mergeCareerFeedJobs(feeds.map((feed) => feed.jobs));
-    publicFeed.value = {
-      ...feeds[0],
-      query: feeds.map((feed) => feed.query).join(' / '),
-      jobs,
-      total: jobs.length,
-      cached: feeds.every((feed) => feed.cached),
-      fetchedAt: Math.max(...feeds.map((feed) => feed.fetchedAt)),
-      expiresAt: Math.max(...feeds.map((feed) => feed.expiresAt)),
-    };
-    publicFeedJobs.value = jobs;
+    autoSyncResult.value = result.data;
+    applySyncedJobs(result.data.jobs);
+    if (!result.data.jobs.length && result.data.errors.length) {
+      autoSyncError.value = result.data.errors[0]?.message || '公开岗位库暂时不可用。';
+    }
+    if (notifyUser) {
+      notify(
+        result.data.imported
+          ? `自动同步完成：新增 ${result.data.imported} 个岗位，跳过 ${result.data.duplicates} 个重复岗位。`
+          : `自动同步完成：没有新岗位，已跳过 ${result.data.duplicates} 个重复岗位。`,
+      );
+    }
+  } catch (error) {
+    autoSyncError.value = error instanceof Error ? error.message : String(error);
+    if (notifyUser) notify(`自动同步失败：${autoSyncError.value}`);
   } finally {
-    publicFeedLoading.value = false;
+    autoSyncLoading.value = false;
   }
 }
 
-function importPublicFeedJob(sourceId: string, externalId: string): void {
-  void importFeedJobs({ sourceId, externalIds: [externalId] }).then(() => {
-    activeTab.value = 'jobs';
-    showDetail.value = window.matchMedia('(max-width: 900px)').matches;
-  });
+function handleSyncedJobs(payload: { jobs: CareerJob[]; message: string }): void {
+  applySyncedJobs(payload.jobs);
+  if (payload.jobs.length) notify(payload.message);
 }
 
 function reuseStory(story: CareerStory): void {
@@ -1423,20 +1471,24 @@ function onKeydown(event: KeyboardEvent): void {
 
 watch([jobs, resumeVersions, applicationDrafts, selectedJobId], persist, { deep: true });
 watch(careerLead, (lead) => {
-  if (lead === 'ai' && !publicFeed.value && !publicFeedLoading.value) void loadPublicFeed();
+  if (lead === 'ai') void syncTargetJobs();
 });
 onMounted(() => {
   void careerNotificationPermission().then((permission) => { notificationPermission.value = permission; });
   void loadState().then(() => {
     void pollReminders();
-    if (careerLead.value === 'ai') void loadPublicFeed();
+    if (careerLead.value === 'ai') void syncTargetJobs();
   });
   reminderTimer = window.setInterval(() => { void pollReminders(); }, 30_000);
+  autoSyncTimer = window.setInterval(() => {
+    if (careerLead.value === 'ai' && !autoSyncLoading.value) void syncTargetJobs();
+  }, 30 * 60_000);
   document.addEventListener('keydown', onKeydown);
 });
 onBeforeUnmount(() => {
   window.clearTimeout(toastTimer);
   window.clearInterval(reminderTimer);
+  window.clearInterval(autoSyncTimer);
   document.removeEventListener('keydown', onKeydown);
 });
 </script>

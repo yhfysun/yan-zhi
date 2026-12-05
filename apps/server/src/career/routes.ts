@@ -39,8 +39,14 @@ import {
 } from './applications.js';
 import { startCareerEvaluationBatchJob } from './evaluation-jobs.js';
 import { getBackgroundJob, type BackgroundJob } from '../services/background-jobs.js';
-import { getMohrssCareerFeed, getPublicCareerFeed, importPublicFeedJobs } from './public-job-feeds.js';
+import {
+  autoSyncCareerJobs,
+  getMohrssCareerFeed,
+  getPublicCareerFeed,
+  importPublicFeedJobs,
+} from './public-job-feeds.js';
 import { revalidateCareerJob } from './job-revalidation.js';
+import type { CareerAutoSyncResult } from '@yan-zhi/shared';
 
 function sendError(res: Response, status: number, code: string, message: string, details?: unknown): void {
   res.status(status).json({ error: { code, message, ...(details === undefined ? {} : { details }) } });
@@ -78,6 +84,7 @@ export interface CareerRouterOptions {
     options?: GenerateCareerApplicationOptions,
   ) => Promise<unknown>;
   startBatchJob?: (userId: string, ids: string[]) => BackgroundJob;
+  autoSyncJobs?: typeof autoSyncCareerJobs;
 }
 
 function publicJob(job: BackgroundJob): Record<string, unknown> {
@@ -105,6 +112,7 @@ export function createCareerRouter(
   const evaluateWithAi = options.evaluateWithAi || evaluateCareerJobWithAi;
   const generateApplication = options.generateApplication || generateCareerApplicationDraftWithAi;
   const startBatchJob = options.startBatchJob || startCareerEvaluationBatchJob;
+  const autoSyncJobs = options.autoSyncJobs || autoSyncCareerJobs;
 
   router.get('/bootstrap', (req, res) => {
     handle(res, () => res.json({ data: getCareerBootstrap(userIdOf(req)) }));
@@ -150,6 +158,21 @@ export function createCareerRouter(
       res.json({ data });
     } catch (error) {
       sendError(res, 502, 'JOB_FEED_UNAVAILABLE', error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  router.post('/auto-sync', async (req, res) => {
+    try {
+      const data: CareerAutoSyncResult = await autoSyncJobs(userIdOf(req), {
+        query: typeof req.body?.query === 'string' ? req.body.query : undefined,
+        sourceId: typeof req.body?.sourceId === 'string' ? req.body.sourceId : undefined,
+        refresh: req.body?.refresh === true,
+        ...(Number.isFinite(Number(req.body?.maxJobs)) ? { maxJobs: Number(req.body.maxJobs) } : {}),
+        ...(Number.isFinite(Number(req.body?.minimumScore)) ? { minimumScore: Number(req.body.minimumScore) } : {}),
+      });
+      res.json({ data });
+    } catch (error) {
+      sendError(res, 502, 'JOB_AUTO_SYNC_FAILED', error instanceof Error ? error.message : String(error));
     }
   });
 

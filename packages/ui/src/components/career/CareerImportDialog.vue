@@ -1,14 +1,11 @@
 <template>
-  <Teleport to="body">
-    <Transition name="career-sheet">
-      <div v-if="open" class="career-sheet-mask" @mousedown.self="requestClose">
-        <section
-          ref="sheetRef"
-          class="career-sheet career-import-sheet career-source-sheet"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="career-import-title"
-        >
+  <Transition name="career-inline">
+    <section
+      v-if="open"
+      class="career-sheet career-import-sheet career-source-sheet career-import-inline"
+      role="region"
+      aria-labelledby="career-import-title"
+    >
           <header class="career-sheet-head">
             <div>
               <p>新增求职机会 · 公开来源优先</p>
@@ -84,10 +81,18 @@
                     v-if="selectedSource.url"
                     class="career-button primary"
                     type="button"
+                    :disabled="browserOpening"
                     @click="emit('open-source', selectedSource)"
                   >
-                    <ExternalLink :size="15" />
-                    {{ selectedSource.access === 'login' ? '在应用浏览器登录并打开' : '在应用浏览器打开' }}
+                    <LoaderCircle v-if="browserOpening" class="career-spin" :size="15" />
+                    <ExternalLink v-else :size="15" />
+                    {{
+                      browserOpening
+                        ? '正在右侧打开…'
+                        : selectedSource.access === 'login'
+                          ? '在右侧预览登录并打开'
+                          : '在右侧预览打开'
+                    }}
                   </button>
                   <button class="career-button" type="button" :disabled="busy" @click="readCurrentPage">
                     <ScanText :size="15" />
@@ -96,7 +101,7 @@
                 </div>
                 <p class="career-source-security">
                   <ShieldCheck :size="14" />
-                  第三方密码可交给应用浏览器的密码管理，Cookie 只保存在隔离的应用浏览器分区；后端不导出、不记录。
+                  登录在右侧应用浏览器中完成，Cookie 只保存在隔离分区；后端不导出、不记录。
                 </p>
               </section>
 
@@ -116,7 +121,7 @@
                       {{ feed.total }} 个岗位 · {{ feed.cached ? '来自 30 分钟缓存' : '刚刚同步' }}
                       · 查询“{{ feed.query }}”
                     </p>
-                    <p v-else>按你的目标岗位和简历画像拉取岗位，不会高频重复请求。</p>
+                    <p v-else>按目标岗位拉取；查询结果会自动同步到岗位池并去重。</p>
                   </div>
                   <div class="career-feed-actions">
                     <label>
@@ -129,23 +134,25 @@
                     </button>
                   </div>
                 </header>
-                <div v-if="feedLoading && !feedJobs.length" class="career-feed-loading">
-                  正在请求公开岗位库…
+                <div v-if="feedLoading && !feedJobs.length" class="career-feed-loading" role="status">
+                  正在请求岗位库并自动识别新岗位…
                 </div>
-                <div v-else-if="feedJobs.length" class="career-feed-filter-row" role="group" aria-label="岗位库筛选">
-                  <button
-                    v-for="item in feedFilters"
-                    :key="item.key"
-                    type="button"
-                    :class="{ active: feedFilter === item.key }"
-                    @click="feedFilter = item.key"
-                  >
-                    {{ item.label }}
-                  </button>
+                <div v-else-if="feedJobs.length" class="career-feed-filter-row">
+                  <div class="career-feed-filter-buttons" role="group" aria-label="岗位库筛选">
+                    <button
+                      v-for="item in feedFilters"
+                      :key="item.key"
+                      type="button"
+                      :class="{ active: feedFilter === item.key }"
+                      @click="feedFilter = item.key"
+                    >
+                      {{ item.label }}
+                    </button>
+                  </div>
+                  <span class="career-feed-auto-label">查询结果自动同步</span>
                 </div>
                 <div v-if="visibleFeedJobs.length" class="career-feed-list">
-                  <label v-for="job in visibleFeedJobs" :key="job.externalId" class="career-feed-job">
-                    <input v-model="selectedFeedIds" type="checkbox" :value="job.externalId" />
+                  <div v-for="job in visibleFeedJobs" :key="job.externalId" class="career-feed-job">
                     <span class="career-feed-main">
                       <strong>{{ job.title }}</strong>
                       <small>{{ job.company }} · {{ job.location }} · {{ job.education }}</small>
@@ -153,7 +160,7 @@
                     </span>
                     <span class="career-feed-salary">{{ job.salary }}</span>
                     <b>{{ job.matchScore }}</b>
-                  </label>
+                  </div>
                 </div>
                 <div v-else-if="feedJobs.length" class="career-feed-empty">
                   当前筛选下没有岗位，切换到“全部”或调整关键词。
@@ -162,16 +169,11 @@
                   暂未获取到岗位，可调整关键词后刷新，或使用下方链接/JD 导入。
                 </div>
                 <footer>
-                  <span>已选 {{ selectedFeedIds.length }} 个 · 导入后会再做完整评估</span>
-                  <button
-                    type="button"
-                    class="career-button primary small"
-                    :disabled="!selectedFeedIds.length || importingFeed"
-                    @click="importFeed"
-                  >
-                    <BriefcaseBusiness :size="14" />
-                    {{ importingFeed ? '导入中…' : '加入已选岗位' }}
-                  </button>
+                  <span class="career-feed-sync-note" role="status" aria-live="polite">
+                    <LoaderCircle v-if="feedSyncLoading" class="career-spin" :size="14" />
+                    <ShieldCheck v-else :size="14" />
+                    {{ feedSyncMessage || '新岗位会自动同步；重复来源、公司、岗位和地点会被跳过。' }}
+                  </span>
                 </footer>
               </section>
 
@@ -211,14 +213,12 @@
               </button>
             </div>
           </footer>
-        </section>
-      </div>
-    </Transition>
-  </Teleport>
+    </section>
+  </Transition>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import {
   BriefcaseBusiness,
   Building2,
@@ -226,6 +226,7 @@ import {
   Globe2,
   GraduationCap,
   Landmark,
+  LoaderCircle,
   RefreshCw,
   ScanText,
   Search,
@@ -233,7 +234,13 @@ import {
   X,
 } from 'lucide-vue-next';
 import { api } from '../../api/client';
-import type { CareerFeedJob, CareerFeedResult } from '@yan-zhi/shared';
+import { useBrowserStore } from '../../stores/browser';
+import type {
+  CareerAutoSyncResult,
+  CareerFeedJob,
+  CareerFeedResult,
+  CareerJob,
+} from '@yan-zhi/shared';
 import {
   CAREER_JOB_SOURCES,
   CAREER_SOURCE_CATEGORIES,
@@ -244,17 +251,20 @@ import {
 
 const PENDING_SOURCE_KEY = 'yz:career:pending-source';
 
-const props = defineProps<{ open: boolean }>();
+const props = defineProps<{
+  open: boolean;
+  browserOpening?: boolean;
+}>();
 const emit = defineEmits<{
   close: [];
   submit: [payload: { url: string; text: string; source: string }];
   'open-source': [source: CareerJobSource];
-  'import-feed': [payload: { sourceId: string; externalIds: string[] }];
+  'jobs-synced': [payload: { jobs: CareerJob[]; message: string }];
 }>();
 
-const sheetRef = ref<HTMLElement | null>(null);
 const closeRef = ref<HTMLButtonElement | null>(null);
 let lastFocusedElement: HTMLElement | null = null;
+const browserStore = useBrowserStore('preview');
 const sourceQuery = ref('');
 const categoryKey = ref<CareerSourceCategory | 'all'>('all');
 const selectedSource = ref<CareerJobSource | null>(null);
@@ -265,10 +275,10 @@ const busy = ref(false);
 const error = ref('');
 const feedQuery = ref('');
 const feedLoading = ref(false);
-const importingFeed = ref(false);
+const feedSyncLoading = ref(false);
+const feedSyncMessage = ref('');
 const feed = ref<CareerFeedResult | null>(null);
 const feedJobs = ref<CareerFeedJob[]>([]);
-const selectedFeedIds = ref<string[]>([]);
 const feedFilter = ref<'all' | 'high' | 'location' | 'salary'>('all');
 const feedFilters = [
   { key: 'all' as const, label: '全部' },
@@ -282,7 +292,6 @@ const visibleFeedJobs = computed(() => feedJobs.value.filter((job) => {
   if (feedFilter.value === 'salary') return job.matchReasons.some((reason) => reason.includes('薪资下限符合'));
   return true;
 }));
-
 const filteredSources = computed(() => {
   const keyword = sourceQuery.value.trim().toLowerCase();
   return CAREER_JOB_SOURCES.filter((item) => {
@@ -318,12 +327,12 @@ function selectSource(item: CareerJobSource): void {
   if (selectedSource.value?.id !== item.id) {
     feed.value = null;
     feedJobs.value = [];
-    selectedFeedIds.value = [];
+    feedSyncMessage.value = '';
     feedFilter.value = 'all';
   }
   selectedSource.value = item;
   source.value = item.name;
-  if (item.url && !url.value) url.value = item.url;
+  if (item.url) url.value = item.url;
   error.value = '';
   try {
     localStorage.setItem(PENDING_SOURCE_KEY, JSON.stringify({ id: item.id, url: item.url }));
@@ -348,21 +357,44 @@ async function loadFeed(refresh = false): Promise<void> {
     }
     feed.value = result.data;
     feedJobs.value = result.data.jobs;
-    selectedFeedIds.value = selectedFeedIds.value.filter((id) => (
-      result.data.jobs.some((job) => job.externalId === id)
-    ));
+    await autoSyncFeed(result.data);
   } finally {
     feedLoading.value = false;
   }
 }
 
-function importFeed(): void {
-  if (!selectedFeedIds.value.length || importingFeed.value) return;
-  importingFeed.value = true;
-  emit('import-feed', {
-    sourceId: feedSourceId.value,
-    externalIds: [...selectedFeedIds.value],
-  });
+async function autoSyncFeed(result: CareerFeedResult): Promise<void> {
+  if (feedSyncLoading.value) return;
+  feedSyncLoading.value = true;
+  feedSyncMessage.value = '';
+  try {
+    const synced = await api.post<CareerAutoSyncResult>('/plugin/career-mode/auto-sync', {
+      query: feedQuery.value.trim() || result.query,
+      sourceId: result.sourceId,
+      maxJobs: 20,
+      minimumScore: 0,
+    });
+    if ('error' in synced) {
+      feedSyncMessage.value = `自动同步失败：${synced.error}`;
+      return;
+    }
+    const data = synced.data;
+    if (data.jobs.length) {
+      emit('jobs-synced', {
+        jobs: data.jobs,
+        message: data.imported
+          ? `查询结果已自动同步 ${data.imported} 个岗位。`
+          : `查询结果已同步，${data.duplicates} 个重复岗位已跳过。`,
+      });
+    }
+    feedSyncMessage.value = data.imported
+      ? `已自动同步 ${data.imported} 个新岗位，跳过 ${data.duplicates} 个重复岗位。`
+      : `没有新增岗位，已跳过 ${data.duplicates} 个重复岗位。`;
+  } catch (syncError) {
+    feedSyncMessage.value = `自动同步失败：${syncError instanceof Error ? syncError.message : String(syncError)}`;
+  } finally {
+    feedSyncLoading.value = false;
+  }
 }
 
 async function readCurrentPage(): Promise<void> {
@@ -370,34 +402,43 @@ async function readCurrentPage(): Promise<void> {
   busy.value = true;
   error.value = '';
   try {
-    const state = await api.get<{ active?: boolean; url?: string; title?: string }>('/browser/state');
-    const stateData = 'error' in state ? null : state.data;
-    if (!stateData?.active) {
+    let tabId = browserStore.activeTabId;
+    if (!tabId) {
       const target = url.value.trim() || selectedSource.value?.url || '';
       if (!target) {
-        error.value = '应用浏览器还没有活动页面。请先打开渠道并在应用浏览器里完成登录或岗位搜索。';
+        error.value = '右侧预览还没有打开页面。请先打开招聘渠道并完成登录或岗位搜索。';
         return;
       }
-      const navigated = await api.post('/browser/navigate', { url: target });
-      if ('error' in navigated) {
-        error.value = `应用浏览器打开岗位页失败：${navigated.error}`;
+      if (!selectedSource.value) {
+        error.value = '请先从左侧选择招聘渠道，再打开右侧预览。';
         return;
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 1200));
+      emit('open-source', selectedSource.value);
+      for (let attempt = 0; attempt < 80 && !tabId; attempt += 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, 100));
+        tabId = browserStore.activeTabId;
+      }
     }
-    const result = await api.post<{ url?: string; title?: string; text?: string }>('/browser/action', {
-      action: 'get_page_content',
+    const browserView = (window as any).electronAPI?.browserView;
+    if (!tabId || !browserView?.action) {
+      error.value = '当前环境无法读取应用浏览器页面。请先打开右侧预览，再重试。';
+      return;
+    }
+    const result = await browserView.action(tabId, 'get_page_content', {
+      maxTextLength: 30000,
+      maxInteractive: 0,
     });
-    if ('error' in result) {
+    if (result?.error) {
       error.value = `读取当前页面失败：${result.error}`;
       return;
     }
-    url.value = String(result.data.url || stateData?.url || url.value);
-    text.value = String(result.data.text || '').slice(0, 30000);
+    url.value = String(result?.url || url.value);
+    text.value = String(result?.text || '').slice(0, 30000);
     if (selectedSource.value) source.value = selectedSource.value.name;
     if (!text.value.trim()) error.value = '当前页没有读到可见岗位正文，请确认页面仍在招聘详情页。';
     else {
       try { localStorage.removeItem(PENDING_SOURCE_KEY); } catch { /* ignore */ }
+      submit();
     }
   } finally {
     busy.value = false;
@@ -438,10 +479,10 @@ function reset(): void {
   busy.value = false;
   feedQuery.value = '';
   feedLoading.value = false;
-  importingFeed.value = false;
+  feedSyncLoading.value = false;
+  feedSyncMessage.value = '';
   feed.value = null;
   feedJobs.value = [];
-  selectedFeedIds.value = [];
   feedFilter.value = 'all';
   try {
     const raw = localStorage.getItem(PENDING_SOURCE_KEY);
@@ -453,51 +494,19 @@ function reset(): void {
   } catch { /* ignore a damaged pending source */ }
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape') {
-    event.preventDefault();
-    requestClose();
-    return;
-  }
-  if (event.key !== 'Tab' || !sheetRef.value) return;
-  const focusable = [...sheetRef.value.querySelectorAll<HTMLElement>(
-    'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-  )].filter((element) => element.getClientRects().length > 0);
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
-}
-
 watch(
   () => props.open,
   async (open) => {
-    const app = document.querySelector<HTMLElement>('.app-shell');
     if (open) {
       lastFocusedElement = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       reset();
-      app?.setAttribute('inert', '');
-      document.addEventListener('keydown', onKeydown);
       await nextTick();
       closeRef.value?.focus();
     } else {
-      app?.removeAttribute('inert');
-      document.removeEventListener('keydown', onKeydown);
       lastFocusedElement?.focus({ preventScroll: true });
       lastFocusedElement = null;
     }
   },
   { immediate: true },
 );
-
-onBeforeUnmount(() => {
-  document.querySelector<HTMLElement>('.app-shell')?.removeAttribute('inert');
-  document.removeEventListener('keydown', onKeydown);
-});
 </script>

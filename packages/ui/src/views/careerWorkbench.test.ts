@@ -11,6 +11,7 @@ const APPLICATION = readFileSync(resolve(__dirname, '../components/career/Career
 const COMPARE = readFileSync(resolve(__dirname, '../components/career/CareerVersionCompareDialog.vue'), 'utf8');
 const REMINDER = readFileSync(resolve(__dirname, '../components/career/CareerReminderBar.vue'), 'utf8');
 const IMPORT = readFileSync(resolve(__dirname, '../components/career/CareerImportDialog.vue'), 'utf8');
+const BROWSER_PREVIEW = readFileSync(resolve(__dirname, '../components/career/CareerBrowserPreview.vue'), 'utf8');
 const SOURCES = readFileSync(resolve(__dirname, '../components/career/career-sources.ts'), 'utf8');
 const CSS = readFileSync(resolve(__dirname, '../components/career/career-workbench.css'), 'utf8');
 const MODE_SWITCH = readFileSync(resolve(__dirname, '../components/MobileModeSwitch.vue'), 'utf8');
@@ -61,6 +62,15 @@ describe('CareerWorkbench 双端模式', () => {
     expect(APP).not.toContain("route.name !== 'career'");
     expect(WEB_TOPBAR).not.toContain("route.name !== 'career'");
     expect(WORKBENCH).not.toContain('CareerLeadSwitch');
+  });
+
+  it('auto-syncs target-role jobs without repeating manual add actions', () => {
+    expect(WORKBENCH).toContain('/plugin/career-mode/auto-sync');
+    expect(WORKBENCH).toContain('syncTargetJobs');
+    expect(WORKBENCH).toContain('autoSyncTargetRoles');
+    expect(WORKBENCH).not.toContain('<Plus');
+    expect((WORKBENCH.match(/手动导入 JD/g) || [])).toHaveLength(1);
+    expect((WORKBENCH.match(/设置求职目标/g) || [])).toHaveLength(1);
   });
 
   it('keeps the core decision and evidence flow visible on both screens', () => {
@@ -189,16 +199,37 @@ describe('CareerWorkbench 双端模式', () => {
     expect(SOURCES).toContain('BOSS 直聘');
     expect(SOURCES).toContain('智联招聘');
     expect(IMPORT).toContain('读取当前浏览器页');
-    expect(IMPORT).toContain('应用浏览器登录并打开');
-    expect(IMPORT).toContain('Cookie 只保存在隔离的应用浏览器分区');
+    expect(IMPORT).toContain('在右侧预览登录并打开');
+    expect(IMPORT).toContain('Cookie 只保存在隔离分区');
     expect(IMPORT).toContain('/sources/${feedSourceId.value}/jobs');
     expect(SOURCES).toContain('mohrss-public');
     expect(IMPORT).toContain('公开岗位库');
-    expect(IMPORT).toContain('加入已选岗位');
-    expect(WORKBENCH).toContain("path: '/browser'");
-    expect(WORKBENCH).toContain('/plugin/career-mode/sources/${encodeURIComponent(payload.sourceId)}/import');
-    expect(WORKBENCH).toContain('/sources/mohrss-public/jobs');
-    expect(WORKBENCH).toContain('根据简历画像推荐');
+    expect(IMPORT).toContain('查询结果自动同步');
+    expect(IMPORT).toContain('/plugin/career-mode/auto-sync');
+    expect(IMPORT).toContain('jobs-synced');
+    expect(IMPORT).toContain('browserView.action(tabId, \'get_page_content\'');
+    expect(BROWSER_PREVIEW).toContain('browserRuntimeStore.showFor');
+    expect(WORKBENCH).toContain('CareerBrowserPreview');
+    expect(WORKBENCH).toContain('chatStore.openBrowserUrl');
+    expect(WORKBENCH).not.toContain("path: '/browser'");
+    expect(WORKBENCH).toContain('/plugin/career-mode/auto-sync');
+    expect(WORKBENCH).toContain('AI 自动同步岗位');
+    expect(WORKBENCH).toContain('autoSyncStatusTitle');
+    expect(WORKBENCH).toContain('syncTargetJobs');
+    expect(CSS).toContain('.career-ai-sync-state');
+  });
+
+  it('keeps recruitment import in the workbench and on the shared visual scale', () => {
+    expect(IMPORT).not.toContain('<Teleport');
+    expect(IMPORT).not.toContain('aria-modal="true"');
+    expect(IMPORT).toContain('career-import-inline');
+    expect(WORKBENCH).toContain('class="career-import-workspace"');
+    expect(WORKBENCH).toContain('class="career-page-heading"');
+    expect(CSS).toContain('.career-import-workspace');
+    expect(CSS).toContain('.career-browser-preview');
+    expect(CSS).toContain('.career-page-head h1');
+    expect(CSS).toContain('font-size: 15px');
+    expect(CSS).toContain('.career-feed-auto-label');
   });
 
   it('never offers automatic submission or sending', () => {
