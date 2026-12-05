@@ -143,6 +143,7 @@ import { shopOpsManifest, shopOpsModule } from './plugins/shop-ops.js';
 import { secLabManifest, secLabModule } from './plugins/sec-lab.js';
 import { learningModeManifest, learningModeModule } from './plugins/learning-mode.js';
 import { careerModeManifest, careerModeModule } from './plugins/career-mode.js';
+import { designStudioManifest, designStudioModule } from './plugins/design-studio.js';
 import { syncAgensPlatformForAllUsers, bumpModelContextWindowToDefault } from './agens-platform/service.js';
 import { ensureProjectDataSource } from './services/datasource.js';
 import { ensureBuiltinOntologies } from './services/ontology.js';
@@ -1222,6 +1223,8 @@ try {
       const { directorModeManifest, directorModeModule } = await import('./plugins/director-mode.js');
       await mgr.registerBuiltin(directorModeManifest, directorModeModule);
     });
+    // 智造设计：空间 / 室内 / 结构 / 机械评审工作台，桌面与移动共用同一路由。
+    await registerPkgOrSource('design-studio', () => mgr.registerBuiltin(designStudioManifest, designStudioModule));
     // 小说工作室：独立创作模式，桌面与移动端同时注册。
     await registerPkgOrSource('novel-studio', async () => {
       const { novelStudioManifest, novelStudioModule } = await import('./plugins/novel-studio.js');
