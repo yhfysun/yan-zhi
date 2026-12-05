@@ -18,7 +18,7 @@ import { execFile } from 'node:child_process';
 import {
   evaluateMergeEligibility,
   type MergeDecision,
-} from '@yan-zhi/core';
+} from './workcell-core.js';
 import { db } from '../db.js';
 import {
   getWorkcell,
