@@ -15,6 +15,13 @@ import { runWithArtifactCollector, type ArtifactBrief } from './artifacts.js';
 import { verifyDeterministicCriteria } from './goal-verifier.js';
 import type { GoalCriterion } from './goal-store.js';
 import type { ExecutionEvidence } from '@yan-zhi/shared';
+// Agent 工程闭环（2026-12-05 · Selune 方案 §5.3）：可选审查门禁（默认关，不强制）
+import { isReviewGateEnabled, resolveReviewerModel, parseReviewResult, decideReject, recordReview, buildReviewContext, type ReviewResult } from './code-review.js';
+import { recordEvidence } from './task-evidence.js';
+import { getWorkcell, getWorkcellDiff } from './workcell-manager.js';
+
+/** 内建独立审查员（只读）：种子见 db.ts seedAgents */
+export const CODE_REVIEWER_AGENT_ID = 'a_builtin_code_reviewer_agent';
 
 const logger = createLogger('plan-runner');
 
@@ -58,6 +65,10 @@ export interface PlanItemRow {
   artifact_ids_json: string;
   evidence_json: string;
   result_brief: string | null;
+  // Agent 工程闭环（2026-12-05）：隔离工作区绑定与审查打回计数
+  workcell_id: string | null;
+  isolation_enabled: number;
+  reject_count: number;
 }
 
 /** 依赖注入：执行体与投递通道由 llm-task-manager 提供（避免循环 import） */
@@ -374,6 +385,14 @@ async function runPlanItem(task: any, item: PlanItemRow): Promise<void> {
       }] : []),
     ];
     const brief = result.length > 800 ? result.slice(0, 800) + '…' : result;
+    // ★ 可选审查门禁（2026-12-05 用户拍板：**不强制**）——
+    //   设置页开关（reviewer_settings.enabled）开了才审；默认关 ⇒ 直接 done，行为与旧版一致。
+    //   只审启用了隔离的编码项：审查的核心输入是 worktree diff，主工作区任务没有 base/diff 概念。
+    if (isReviewGateEnabled() && item.isolation_enabled === 1 && item.workcell_id) {
+      const gate = await runGateReview(task, item);
+      if (!gate.passed) return;   // 打回/转人工已在 gate 内落库
+      logger.warn(`[plan-runner] ${item.plan_id}/${item.item_key} 审查通过：${gate.summary}`);
+    }
     updateItem(item.id, {
       status: 'done',
       artifact_ids_json: JSON.stringify(artifacts.map((a: ArtifactBrief) => a.id)),
@@ -398,6 +417,133 @@ function onItemFailure(task: any, item: PlanItemRow, attempt: number, reason: st
     logger.warn(`[plan-runner] ${item.plan_id}/${item.item_key} 失败，将重试（${attempt}/${MAX_RETRIES}）：${reason.slice(0, 200)}`);
   }
   notifyPlanChange(task, item.plan_id);
+}
+
+/**
+ * 可选审查门禁（2026-12-05 · Selune 方案 §5.3，用户拍板：不强制，默认关）。
+ *
+ * 只在 `reviewer_settings.enabled=true` 且计划项绑定了隔离 Workcell 时执行：
+ *   独立只读审查员读「需求 + worktree diff + 验证证据」输出结构化结论 →
+ *   - passed ⇒ 计划项照常 done；
+ *   - changes_requested/blocked ⇒ 打回：reject_count+1，审查反馈**追加进 instruction**
+ *     （修复者重跑时真能看到要修什么，而不是只躺在 error_summary 里没人读）；
+ *   - 自动打回达上限（2 次）⇒ failed 转人工，不再无限循环。
+ *
+ * ★ 打回不算 attempts 重试耗尽路径 —— 审查轮次（reject_count）与执行重试（attempts）分开计。
+ */
+async function runGateReview(task: any, item: PlanItemRow): Promise<{ passed: boolean; summary: string }> {
+  const cell = item.workcell_id ? getWorkcell(item.workcell_id) : null;
+  if (!cell) {
+    return { passed: true, summary: 'Workcell 已不存在，跳过审查（不影响交付）' };
+  }
+
+  const diff = await getWorkcellDiff(cell.id);
+  const context = buildReviewContextPackage(item, diff);
+  const model = resolveReviewerModel();
+  const execTag = `plan_${item.id}_review_${++execSeqCounter}`;
+  const uiTools: Set<string> = (task as any).uiTools || new Set();
+
+  let raw = '';
+  try {
+    raw = await planDeps!.runSubAgent(
+      task,
+      {
+        agentId: CODE_REVIEWER_AGENT_ID,
+        input: context,
+        ...(model.platformId ? { platformId: model.platformId } : {}),
+        ...(model.modelId ? { modelId: model.modelId } : {}),
+      },
+      execTag, 0, uiTools, undefined,
+      { maxSteps: 120 },
+    );
+  } catch (e: any) {
+    if (e?.name === 'AbortError') throw e;
+    raw = `审查执行异常：${String(e?.message || e)}`;
+  }
+
+  const result = parseReviewResult(raw);
+  const review = recordReview({
+    workcellId: cell.id,
+    revision: cell.base_revision,
+    reviewerAgentId: CODE_REVIEWER_AGENT_ID,
+    result,
+  });
+  // 审查结论同时落一份证据（任务完成判定的输入之一）
+  recordEvidence({
+    taskId: item.task_id || `plan_item:${item.id}`,
+    workcellId: cell.id,
+    kind: 'review',
+    label: `审查 #${item.reject_count + 1}`,
+    status: result.status === 'passed' ? 'passed' : 'failed',
+    ref: review.id,
+    output: JSON.stringify(result).slice(0, 2000),
+    payload: { planItemId: item.id, status: result.status },
+  });
+
+  const decision = decideReject({ result, rejectCount: Number(item.reject_count) || 0 });
+
+  if (!decision.shouldReject) {
+    if (decision.needsHuman) {
+      updateItem(item.id, {
+        status: 'failed',
+        error_summary: `审查转人工：${decision.reason}；阻断项见 code_review#${review.id}`,
+      });
+      notifyPlanChange(task, item.plan_id);
+      logger.warn(`[plan-runner] ${item.plan_id}/${item.item_key} 审查转人工（reject_count=${item.reject_count}）`);
+      return { passed: false, summary: decision.reason };
+    }
+    return { passed: true, summary: result.status === 'passed' ? '无阻断项' : decision.reason };
+  }
+
+  // 打回：reject_count+1 + 审查反馈追加进 instruction（修复者重跑时能看到）
+  const feedback = formatReviewFeedback(result, item.reject_count + 1);
+  db.prepare(
+    `UPDATE task_plan_item
+        SET reject_count = reject_count + 1,
+            instruction = instruction || ?,
+            error_summary = ?,
+            updated_at = ?
+      WHERE id = ?`,
+  ).run(feedback, `审查打回（第 ${item.reject_count + 1} 轮）：${decision.reason}`, Date.now(), item.id);
+  // 回退计划项状态，等待调度器重跑（修复由原编码 Agent 完成，审查者不改代码）
+  updateItem(item.id, { status: 'pending', error_summary: `审查打回（第 ${item.reject_count + 1} 轮）：${decision.reason}`.slice(0, 500) });
+  notifyPlanChange(task, item.plan_id);
+  logger.warn(`[plan-runner] ${item.plan_id}/${item.item_key} 审查打回（第 ${item.reject_count + 1} 轮）：${decision.reason}`);
+  return { passed: false, summary: decision.reason };
+}
+
+/** 把审查结论格式化为追加给编码者的反馈段（有位置的问题在前） */
+function formatReviewFeedback(result: ReviewResult, round: number): string {
+  const lines: string[] = [
+    `\n\n【第 ${round} 轮审查反馈（由独立只读审查员给出；修复以下问题后交付，不要改动其它行为）】`,
+  ];
+  for (const f of result.blockingFindings.slice(0, 10)) {
+    lines.push(`- 阻断：${f.title}${f.file ? `（${f.file}${f.line ? `:${f.line}` : ''}）` : ''} —— ${f.reason}`);
+  }
+  for (const gap of result.evidenceGaps.slice(0, 5)) {
+    lines.push(`- 证据缺口：${gap}`);
+  }
+  for (const t of result.missingTests.slice(0, 5)) {
+    lines.push(`- 缺失测试：${t}`);
+  }
+  return lines.join('\n');
+}
+
+/** 组装审查上下文包（需求 + diff + 验证证据；不塞整仓库） */
+function buildReviewContextPackage(item: PlanItemRow, diff: string): string {
+  const evidenceRows = db.prepare(
+    "SELECT kind, label, status, ref FROM task_evidence WHERE task_id = ? ORDER BY created_at ASC LIMIT 20",
+  ).all(item.task_id || `plan_item:${item.id}`) as any[];
+  const verificationSummary = evidenceRows.length
+    ? evidenceRows.map((e) => `- [${e.status}] ${e.kind}/${e.label}${e.ref ? `（${e.ref}）` : ''}`).join('\n')
+    : '';
+  return buildReviewContext({
+    requirement: `${item.title}\n${item.instruction}`,
+    baseRevision: null,
+    branch: null,
+    diff,
+    verificationSummary,
+  });
 }
 
 /** 子智能体返回值是否表示失败（与 runSubAgent 的错误文案对齐） */

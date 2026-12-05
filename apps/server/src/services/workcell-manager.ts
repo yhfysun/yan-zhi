@@ -25,10 +25,12 @@ import { basename, resolve } from 'node:path';
 import { db } from '../db.js';
 import {
   WORKCELL_DDL, TASK_EVIDENCE_DDL, CODE_REVIEW_DDL,
+} from '@yan-zhi/core';
+import {
   assertInsideWorkcellRoot, assertSafeWorkcellBranch, buildWorkcellPath,
   nextWorkcellStatus, resolveWorkcellRoot,
   type WorkcellStatus,
-} from '@yan-zhi/core';
+} from './workcell-core.js';
 
 export interface WorkcellRow {
   id: string;
@@ -150,6 +152,18 @@ function runGit(repo: string, args: string[], timeoutMs = 120_000): Promise<GitR
 export async function resolveHeadRevision(repoRoot: string): Promise<string> {
   const r = await runGit(repoRoot, ['rev-parse', 'HEAD']);
   return r.ok ? r.stdout.trim() : '';
+}
+
+/**
+ * 取 Workcell 相对 base revision 的 diff（审查上下文包的核心输入）。
+ * 无 base 或 diff 为空时返回空串（审查员会按「无 diff」口径自查证据缺口）。
+ */
+export async function getWorkcellDiff(id: string): Promise<string> {
+  const cell = getWorkcell(id);
+  if (!cell?.base_revision) return '';
+  // 在 worktree 里 diff：拿的是该任务自己的改动，不含主工作区噪音
+  const r = await runGit(cell.worktree_path, ['diff', cell.base_revision]);
+  return r.ok ? r.stdout : '';
 }
 
 /* ------------------------------------------------------------------ *
