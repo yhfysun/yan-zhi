@@ -875,9 +875,9 @@ async function resetBuiltinGuide() {
   overflow: hidden;
 }
 
-.kb-wb-sources { display: flex; flex-direction: column; gap: 10px; height: 100%; overflow: hidden; }
-.kb-wb-sources .kb-wb { flex: 0 1 auto; min-height: 200px; max-height: 340px; }
-.kb-wb-sources .doc-explorer { flex: 1 1 auto; min-height: 0; }
+.kb-wb-sources { display: flex; gap: 10px; height: 100%; overflow: hidden; }
+.kb-wb-sources > :first-child { flex: 0 0 280px; }
+.kb-wb-sources .doc-explorer { flex: 1 1 auto; min-width: 0; height: 100%; }
 .kb-compile-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 8px; }
 .kb-list,
 .kb-detail {
@@ -1078,6 +1078,16 @@ async function resetBuiltinGuide() {
   margin-top: 2px;
 }
 
+@media (max-width: 1280px) and (min-width: 768px) {
+  .knowledge-layout { grid-template-columns: 220px 1fr; gap: 12px; }
+  .kb-list, .kb-detail { padding: 12px; }
+  /* 1024 级别：收件箱栏收窄，原文主区拿足空间 */
+  .kb-wb-sources > :first-child { flex-basis: 240px; }
+  /* flex/grid 子项默认 min-width:auto ⇒ 内容（长 path/quote）会撑破容器 —— 显式归零（任务 9 · 1024 宽度可用） */
+  .kb-pages-main > *, .kb-health-body > *, .kb-wb-sources > *, .doc-explorer > * { min-width: 0; }
+  .kb-page-reader-body, .kb-review-body { word-break: break-all; }
+}
+
 @media (max-width: 767px) {
   .knowledge-layout {
     display: flex;
@@ -1089,6 +1099,10 @@ async function resetBuiltinGuide() {
   .kb-detail { min-height: 620px; flex: 0 0 auto; overflow: visible; }
   .kb-detail > * { flex: 0 0 auto; }
   .kb-tabs { min-height: 460px; }
+  /* 手机：原始资料恢复纵向（收件箱定高在上，原文在下） */
+  .kb-wb-sources { flex-direction: column; overflow-y: auto; }
+  .kb-wb-sources > :first-child { flex: 0 0 auto; height: 300px; }
+  .kb-wb-sources .doc-explorer { flex: 0 0 auto; height: auto; min-height: 420px; }
 }
 
 /* ===== 分片列表（按文档分组，分片直接可读） ===== */

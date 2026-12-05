@@ -1,57 +1,65 @@
 <template>
-  <div class="kb-wb">
-    <!-- 收录表单（折叠面板，默认收起） -->
-    <div class="kb-capture">
-      <el-button size="small" type="primary" :icon="Plus" @click="captureOpen = !captureOpen">收录来源</el-button>
-      <span class="kb-capture-hint">网页正文 / Markdown 文件内容 / 聊天回答 / 粘贴文本；重复内容自动关联不重建</span>
-      <div v-if="captureOpen" class="kb-capture-form">
-        <el-select v-model="form.sourceKind" size="small" style="width: 130px">
-          <el-option label="粘贴文本" value="paste_text" />
-          <el-option label="网页正文" value="browser_page" />
-          <el-option label="Markdown 文件" value="markdown_file" />
-          <el-option label="聊天回答" value="chat_message" />
-        </el-select>
-        <el-input v-if="form.sourceKind === 'browser_page'" v-model="form.url" size="small" placeholder="来源 URL" style="width: 260px" />
-        <el-input v-model="form.title" size="small" placeholder="标题" style="width: 200px" />
-        <el-input v-model="form.content" type="textarea" :rows="4" placeholder="正文内容（粘贴或抓取的原文）" />
-        <div class="kb-capture-actions">
-          <el-button size="small" type="primary" :loading="capturing" @click="doCapture">收录</el-button>
+  <!-- 原始资料工作区 · 左侧栏：收录 + 收件箱（竖列，与右侧原文预览并排） -->
+  <aside class="kb-wb-aside">
+    <div class="kb-wb-aside-head">
+      <span class="kb-wb-aside-title">收件箱</span>
+      <el-button size="small" type="primary" :icon="Plus" @click="captureOpen = true">收录</el-button>
+    </div>
+    <div class="kb-wb-filter">
+      <el-radio-group v-model="statusFilter" size="small">
+        <el-radio-button value="">全部</el-radio-button>
+        <el-radio-button value="pending">待整理</el-radio-button>
+        <el-radio-button value="awaiting_review">待审核</el-radio-button>
+        <el-radio-button value="failed">失败</el-radio-button>
+      </el-radio-group>
+    </div>
+    <div class="kb-wb-list">
+      <div v-if="items.length === 0" class="kb-wb-empty">
+        <span>暂无待整理来源</span>
+        <span class="kb-wb-empty-sub">收录后先入收件箱，编译提案再写知识页</span>
+      </div>
+      <div
+        v-for="it in items" :key="it.id"
+        class="kb-wb-item" :class="{ active: it.status === 'awaiting_review' }"
+        @click="$emit('compile', it)"
+      >
+        <div class="kb-wb-item-main">
+          <span class="kb-wb-item-title">{{ it.title }}</span>
+          <span class="kb-wb-item-meta">
+            <span class="kb-wb-item-status" :class="it.status">{{ INBOX_STATUS_LABEL[it.status] || it.status }}</span>
+            <span v-if="it.last_error" class="kb-wb-item-error">{{ it.last_error }}</span>
+          </span>
         </div>
+        <el-button
+          v-if="it.status !== 'archived'"
+          link size="small" class="kb-wb-item-archive"
+          @click.stop="doArchive(it)"
+        >归档</el-button>
       </div>
     </div>
 
-    <!-- 收件箱 -->
-    <div class="kb-inbox">
-      <div class="kb-inbox-head">
-        <span class="section-label">收件箱</span>
-        <el-radio-group v-model="statusFilter" size="small">
-          <el-radio-button value="">全部</el-radio-button>
-          <el-radio-button value="pending">待整理</el-radio-button>
-          <el-radio-button value="awaiting_review">待审核</el-radio-button>
-          <el-radio-button value="failed">失败</el-radio-button>
-        </el-radio-group>
-      </div>
-      <div class="kb-inbox-body">
-        <el-empty v-if="items.length === 0" description="收录的来源先进入待整理，编译提案后再写知识页" :image-size="50" />
-        <div v-for="it in items" :key="it.id" class="kb-inbox-item">
-          <div class="kb-inbox-main">
-            <span class="kb-inbox-title">{{ it.title }}</span>
-            <span class="kb-inbox-status" :class="it.status">{{ INBOX_STATUS_LABEL[it.status] || it.status }}</span>
-            <span v-if="it.last_error" class="kb-inbox-error">{{ it.last_error }}</span>
-          </div>
-          <div class="kb-inbox-actions">
-            <el-button
-              v-if="it.status === 'pending' || it.status === 'failed'"
-              size="small" type="primary" plain
-              :loading="compilingId === it.id"
-              @click="$emit('compile', it)"
-            >整理</el-button>
-            <el-button size="small" @click="doArchive(it)">归档</el-button>
-          </div>
+    <!-- 收录弹窗（不占工作区空间） -->
+    <el-dialog v-model="captureOpen" title="收录来源" width="560px">
+      <div class="kb-capture-hint">网页正文 / Markdown 文件 / 聊天回答 / 粘贴文本；重复内容自动关联不重建，内容更新记新版本</div>
+      <div class="kb-capture-form">
+        <div class="kb-capture-row">
+          <el-select v-model="form.sourceKind" size="small" style="width: 140px">
+            <el-option label="粘贴文本" value="paste_text" />
+            <el-option label="网页正文" value="browser_page" />
+            <el-option label="Markdown 文件" value="markdown_file" />
+            <el-option label="聊天回答" value="chat_message" />
+          </el-select>
+          <el-input v-if="form.sourceKind === 'browser_page'" v-model="form.url" size="small" placeholder="来源 URL" style="flex: 1" />
         </div>
+        <el-input v-model="form.title" size="small" placeholder="标题" />
+        <el-input v-model="form.content" type="textarea" :rows="8" placeholder="正文内容（粘贴或抓取的原文）" />
       </div>
-    </div>
-  </div>
+      <template #footer>
+        <el-button @click="captureOpen = false">取消</el-button>
+        <el-button type="primary" :loading="capturing" @click="doCapture">收录</el-button>
+      </template>
+    </el-dialog>
+  </aside>
 </template>
 
 <script setup lang="ts">
@@ -68,7 +76,6 @@ const emit = defineEmits<{
 
 const captureOpen = ref(false);
 const capturing = ref(false);
-const compilingId = ref('');
 const statusFilter = ref('');
 const items = ref<InboxRowLite[]>([]);
 const form = ref({ sourceKind: 'paste_text', title: '', content: '', url: '' });
@@ -113,23 +120,39 @@ async function doArchive(it: { id: string }) {
 </script>
 
 <style scoped>
-.kb-wb { display: flex; flex-direction: column; gap: 10px; height: 100%; overflow: hidden; }
-.kb-capture { flex: 0 0 auto; }
-.kb-capture-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-left: 8px; }
-.kb-capture-form { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; }
-.kb-capture-actions { display: flex; justify-content: flex-end; }
-.kb-inbox { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
-.kb-inbox-head { display: flex; align-items: center; justify-content: space-between; flex: 0 0 auto; }
-.kb-inbox-body { flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.kb-inbox-item {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  border: 1px solid var(--el-border-color-lighter); border-radius: 8px; padding: 8px 10px;
+/* ★ 左侧栏形态：与右侧原文预览并排，高度撑满、列表独立滚动（筛选固定顶部） */
+.kb-wb-aside {
+  display: flex; flex-direction: column; gap: 8px;
+  height: 100%; min-height: 0; min-width: 0;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px; padding: 10px;
 }
-.kb-inbox-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.kb-inbox-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.kb-inbox-status { font-size: 11px; color: var(--el-text-color-secondary); }
-.kb-inbox-status.failed { color: var(--el-color-danger); }
-.kb-inbox-status.awaiting_review { color: var(--el-color-warning); }
-.kb-inbox-error { font-size: 11px; color: var(--el-color-danger); }
-.kb-inbox-actions { flex: 0 0 auto; display: flex; gap: 4px; }
+.kb-wb-aside-head { display: flex; align-items: center; justify-content: space-between; flex: 0 0 auto; }
+.kb-wb-aside-title { font-size: 13px; font-weight: 600; }
+.kb-wb-filter { flex: 0 0 auto; }
+.kb-wb-filter :deep(.el-radio-group) { display: flex; flex-wrap: wrap; }
+.kb-wb-list { flex: 1 1 auto; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; min-height: 0; }
+.kb-wb-empty {
+  flex: 1 1 auto; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 4px; padding: 24px 8px; text-align: center;
+}
+.kb-wb-empty > span:first-child { font-size: 13px; color: var(--el-text-color-regular); }
+.kb-wb-empty-sub { font-size: 11px; color: var(--el-text-color-secondary); }
+.kb-wb-item {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;
+  border: 1px solid var(--el-border-color-lighter); border-radius: 8px; padding: 8px 10px;
+  cursor: pointer;
+}
+.kb-wb-item:hover, .kb-wb-item.active { background: var(--el-fill-color-light); }
+.kb-wb-item-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
+.kb-wb-item-title { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-wb-item-meta { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.kb-wb-item-status { font-size: 11px; color: var(--el-text-color-secondary); flex: 0 0 auto; }
+.kb-wb-item-status.failed { color: var(--el-color-danger); }
+.kb-wb-item-status.awaiting_review { color: var(--el-color-warning); }
+.kb-wb-item-error { font-size: 11px; color: var(--el-color-danger); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kb-wb-item-archive { flex: 0 0 auto; }
+.kb-capture-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 10px; }
+.kb-capture-form { display: flex; flex-direction: column; gap: 10px; }
+.kb-capture-row { display: flex; gap: 8px; }
 </style>
