@@ -20,6 +20,9 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
 import { ensureWorkcellSchema } from './workcell-manager.js';
 import { MAX_AUTO_REJECT_ROUNDS, canAutoReject } from './workcell-core.js';
+// ★ ESM 里不能用 require（未定义，被 try/catch 静默吞 ⇒ 配置永远读不到）—— 顶层 import。
+// 无循环依赖：reviewer-settings 路由只依赖 db，不回 import 本模块。
+import { getReviewerSettings } from '../routes/reviewer-settings.js';
 
 export type ReviewStatus = 'passed' | 'changes_requested' | 'blocked' | 'pending';
 
@@ -35,30 +38,47 @@ export interface ReviewerModelConfig {
 /**
  * 解析审查员用哪个模型。
  *
- * ★ 用户口径（2026-12-05）：「可以配置化或者默认跟主智能体一样」。
- *   优先级：显式传参 > 环境变量 > **不指定**。
+ * ★ 用户口径（2026-12-05）：「设计里面或者别的地方加个表单」—— 主入口是
+ *   设置页表单（`/api/reviewer-settings`，存 app_config），**不是环境变量**。
+ *   优先级：显式传参 > 设置页表单 > 环境变量（仅 dev 兜底）> **不指定**。
  *   「不指定」传给 runSubAgent 时缺省沿用调用方（主智能体）当前模型 ——
  *   这正是"默认跟主智能体一样"的落地方式：什么都不配就是主智能体的模型。
- *
- * 环境变量：
- *   - YANZHI_REVIEWER_PLATFORM_ID  审查员固定用某平台的模型
- *   - YANZHI_REVIEWER_MODEL_ID     精确到模型（需属于上述平台，或沿用主智能体平台）
- *
- * ★ 为什么不做"每个会话配一次"：审查是调度器强制跑的门禁，不该每次执行都问；
- *   全局默认 + 显式覆盖两级够用，成本差异由 runSubAgent 的选型注释承担
- *   （写文案用强模型、格式转换用小模型 —— 审查同理可配轻量模型省钱）。
  */
 export function resolveReviewerModel(
   explicit?: { platformId?: string | null; modelId?: string | null } | null,
 ): ReviewerModelConfig {
+  // 设置页表单（主入口）；读库失败时静默回落，不让配置查询拖垮审查流程
+  let formPlatform = '';
+  let formModel = '';
+  try {
+    const settings = getReviewerSettings();
+    formPlatform = settings.platformId;
+    formModel = settings.modelId;
+  } catch { /* 设置不可读时回落 env */ }
+
   const envPlatform = process.env.YANZHI_REVIEWER_PLATFORM_ID?.trim();
   const envModel = process.env.YANZHI_REVIEWER_MODEL_ID?.trim();
-  const platformId = explicit?.platformId?.trim() || envPlatform || undefined;
-  const modelId = explicit?.modelId?.trim() || envModel || undefined;
+  const platformId = explicit?.platformId?.trim() || formPlatform || envPlatform || undefined;
+  const modelId = explicit?.modelId?.trim() || formModel || envModel || undefined;
   return {
     ...(platformId ? { platformId } : {}),
     ...(modelId ? { modelId } : {}),
   };
+}
+
+/**
+ * 审查门禁是否应当触发。
+ *
+ * ★ 用户口径（2026-12-05）：「审查门禁不是强制的」—— 编码完成后**不自动**跑审查。
+ *   只有设置页开启（`reviewer_settings.enabled`）或用户/编排者在任务里显式要求时才跑。
+ *   本函数只回答"设置开了没"；显式触发由调用方直接调用，不经过这里。
+ */
+export function isReviewGateEnabled(): boolean {
+  try {
+    return getReviewerSettings().enabled === true;
+  } catch {
+    return false;   // 读不到设置 = 不强制（fail-open 到用户拍板的默认）
+  }
 }
 
 export interface BlockingFinding {

@@ -226,6 +226,25 @@
             <el-button size="small" type="primary" :loading="costSaving" @click="saveCostBudget">保存费用预算</el-button>
             <span class="cost-saved-hint">{{ costSavedHint }}</span>
           </SettingRow>
+          <!-- 独立审查（2026-12-05 · Agent 工程闭环）：只读审查员，按需触发不强制。
+               审查门禁默认关：编码任务完成后不会自动跑审查，开启后编排在「完成」前多一步独立复核。 -->
+          <SettingRow label="启用独立审查" tip="编码任务可触发只读审查员复核（默认关，不强制）；审查只报告不修改代码" tip-after>
+            <el-switch v-model="reviewerForm.enabled" />
+          </SettingRow>
+          <SettingRow label="审查员模型" tip="留空则跟主智能体用同一个模型；审查是只读复核，可配轻量模型省钱" tip-after>
+            <div style="display:flex;gap:8px;align-items:center">
+              <el-select v-model="reviewerForm.platformId" placeholder="审查模型平台" style="width:140px" clearable @change="onReviewerPlatformChange">
+                <el-option v-for="p in platformStore.platforms" :key="p.id" :label="p.name" :value="p.id" />
+              </el-select>
+              <el-select v-model="reviewerForm.modelId" placeholder="审查模型" style="width:140px" clearable :disabled="!reviewerForm.platformId">
+                <el-option v-for="m in availableReviewerModels" :key="m.id" :label="m.alias || m.modelId" :value="m.id" />
+              </el-select>
+            </div>
+          </SettingRow>
+          <SettingRow label=" ">
+            <el-button size="small" type="primary" :loading="reviewerSaving" @click="saveReviewerSettings">保存审查设置</el-button>
+            <span class="cost-saved-hint">{{ reviewerSavedHint }}</span>
+          </SettingRow>
           <!-- 压缩触发阈值已移除：是否压缩由所选模型的上下文窗口配置自动决定 -->
           <!-- 桌面端截图 / 急停快捷键与聊天发送键已迁至独立「快捷键」分区（2026-10-17）：
                混在「通用」里层级太深，用户反馈"应该是个单独的菜单" -->
@@ -1463,6 +1482,58 @@ async function saveCostBudget() {
 const memoryExtractPlatformId = ref('');
 const memoryExtractModelId = ref('');
 
+// ── 独立审查设置（2026-12-05 · Agent 工程闭环）──────────────────────────────
+// 存后端 app_config（/api/reviewer-settings），不是 localStorage —— 桌面/移动/ guest 共用。
+// ★ 门禁默认关（用户拍板：审查不强制）；模型留空 = 跟主智能体一致。
+const reviewerSaving = ref(false);
+const reviewerSavedHint = ref('');
+const reviewerForm = ref({ enabled: false, platformId: '', modelId: '' });
+
+// ★ 数据源必须是 modelPoolStore.allModels（跨全部平台的独立全量清单）——
+//   platformStore.models 会被 loadModels(pid) 整体替换成单平台清单而静默变空（判据 6）。
+const availableReviewerModels = computed(() => {
+  const src = poolModelsOf(modelPoolStore, platformStore.models);
+  return src.filter((m) => m.platformId === reviewerForm.value.platformId && m.enabled);
+});
+
+function onReviewerPlatformChange() {
+  // 切平台后旧模型大概率不属于新平台 ⇒ 清空，让占位提示重新出现
+  reviewerForm.value.modelId = '';
+}
+
+async function loadReviewerSettings() {
+  try {
+    const resp = await fetch(`${API_BASE}/reviewer-settings`, { headers: buildRequestHeaders() });
+    const json = await resp.json();
+    const d = json?.data;
+    if (d) {
+      reviewerForm.value = {
+        enabled: d.enabled === true,
+        platformId: String(d.platformId || ''),
+        modelId: String(d.modelId || ''),
+      };
+    }
+  } catch { /* 加载失败保持默认（开关关、模型空），不打断设置页其它块 */ }
+}
+
+async function saveReviewerSettings() {
+  reviewerSaving.value = true;
+  reviewerSavedHint.value = '';
+  try {
+    const resp = await fetch(`${API_BASE}/reviewer-settings`, {
+      method: 'PUT',
+      headers: { ...buildRequestHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(reviewerForm.value),
+    });
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    reviewerSavedHint.value = '已保存，下一次触发审查即生效';
+  } catch {
+    reviewerSavedHint.value = '保存失败，请重试';
+  } finally {
+    reviewerSaving.value = false;
+  }
+}
+
 // ===== 截图全局快捷键（仅桌面端）=====
 const canScreenshot = typeof window !== 'undefined' && !!(window as any).electronAPI?.screenshot;
 const DEFAULT_SHOT_ACCEL = 'Control+Alt+A';
@@ -1753,6 +1824,8 @@ onMounted(async () => {
   await platformStore.loadPlatforms();
   // 费用预算：与其它设置独立加载（失败不阻塞设置页其它块）
   void loadCostBudget();
+  // 独立审查设置：同样独立加载（失败保持默认：开关关、模型空）
+  void loadReviewerSettings();
   // 全局候选池：platformStore.loadPlatforms 只拉平台列表不带模型；候选池要跨所有平台选，
   // 先拉全量模型（独立清单，不受 loadModels(pid) 影响），再读已保存的全局池
   await modelPoolStore.ensureModels().catch(() => {});

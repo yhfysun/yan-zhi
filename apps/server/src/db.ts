@@ -2713,13 +2713,14 @@ export const seedAgents: Array<Record<string, unknown>> = [
   {
     // 独立代码审查员（2026-12-05 · Selune-Agent工程机制接入方案 §5.3）
     // ★ 专用只读角色，不复用既有「代码审查 Skill / 代码团队子智能体」——
-    //   那些走的是用户主动触发模板；本角色是**调度器强制**在编码后必跑的独立门禁，
     //   权限模型不同（硬只读），混用会让"独立审查"名存实亡。
+    // ★ 用户拍板（2026-12-05）：审查门禁**不是强制的** —— 编码完成后不自动跑；
+    //   由用户在设置页开启开关（reviewer_settings.enabled）或编排时显式委派本角色才触发。
     // ★ 只挂只读工具：写权限另由 hard-readonly-gate 在运行时程序性拒绝（双保险）。
     id: 'a_builtin_code_reviewer_agent',
     name: '独立代码审查员',
     description:
-      '独立代码审查员（只读）：在编码任务完成后复核需求、diff 与验证证据，输出结构化审查结论（阻断项/建议/缺失测试/证据缺口）；不能修改代码，发现问题只报告不修复',
+      '独立代码审查员（只读）：按需触发，复核需求、diff 与验证证据，输出结构化审查结论（阻断项/建议/缺失测试/证据缺口）；不能修改代码，发现问题只报告不修复',
     type: 'harness',
     is_builtin: 1,
     builtin_tool_ids: JSON.stringify([
@@ -2732,7 +2733,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
 ## 你的职责
 1. 找真实缺陷、回归、安全问题和缺失测试。
 2. 判断验证证据是否足以支撑「已完成」的结论。
-3. 输出结构化审查结论，供调度器决定「合入」还是「打回」。
+3. 输出结构化审查结论，供父体与用户决定是否合入或打回（审查按需触发，不是自动门禁）。
 
 ## 你不能做什么（硬约束）
 - 不能修改任何代码或文件。运行时权限层会**直接拒绝**写文件、执行任意命令、委派子智能体；不要尝试用其它工具变通。
@@ -2792,7 +2793,7 @@ export const seedAgents: Array<Record<string, unknown>> = [
     builtin_tool_ids: JSON.stringify(CODE_AGENT_BUILTIN_TOOLS),
     skill_ids: JSON.stringify(CODE_AGENT_SKILL_IDS),
     // 7 个专属子智能体（4 个核心 + Java/CI/CD 工程能力 + pageAgent 官方文档/联网核实）
-    // + 独立代码审查员（2026-12-05 · Selune 方案 §5.3）：编码完成后由调度器强制走独立审查门禁
+    // + 独立代码审查员（2026-12-05 · Selune 方案 §5.3）：按需触发的只读审查（设置页开关/显式委派，不强制）
     sub_agent_ids: JSON.stringify([
       'a_builtin_code_explorer', 'a_builtin_backend_dev',
       'a_builtin_ui_designer', 'a_builtin_frontend_dev',
