@@ -94,8 +94,9 @@ describe('插件选择集与模式清单联动（P5）', () => {
   const pluginModeKeys = (ids: string[]) =>
     ids.map((id) => plugins[id]?.modeKey).filter((k): k is string => typeof k === 'string');
 
-  // 当前所有非 office 模式都由插件贡献；office 由 office-core 的 modeKey 覆盖。
-  const BUILTIN_MODES: string[] = [];
+  // 非插件贡献的内置模式：office 由 office-core 的 modeKey 覆盖；live 是内置模式
+  // （modes.catalog.live.pluginId = null），不能算进「插件 modeKey」这一侧。
+  const BUILTIN_MODES: string[] = ['live'];
 
   it('插件 modeKey ∪ 内置模式 = modes.catalog 的键（不许漂移）', () => {
     const fromPlugins = Object.values(plugins)

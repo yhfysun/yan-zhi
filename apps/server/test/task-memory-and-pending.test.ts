@@ -17,7 +17,11 @@ import { resolve } from 'node:path';
 
 // ★ 不能让导入链碰到真实 dev 库（data.db 被运行中的后端锁定 → flush EPERM，且测试不该写用户数据）
 vi.mock('../src/db.js', () => ({
-  db: { prepare: () => ({ get: () => undefined, all: () => [], run: () => {} }) },
+  // 2026-12-05：补 exec —— services/im-outbox.ts（经 im-goal-approval 进入导入链）
+  //   在**模块加载期**执行 `db.exec(CREATE TABLE IF NOT EXISTS im_outbox_file …)`，
+  //   mock 缺 exec 就报 `db.exec is not a function`，表象是"这两个用例莫名失败"。
+  //   （白名单 mock 必须与生产代码同步，本文件已记录过两次同类教训。）
+  db: { exec: () => {}, prepare: () => ({ get: () => undefined, all: () => [], run: () => {} }) },
   // 2026-10-02：补齐 db.js 导出（手写白名单 mock 必须与生产代码同步，否则报
   //   `No "X" export is defined on the "../src/db.js" mock`，表象却是「任务 failed」）。
   MESSAGE_LIST_COLS:

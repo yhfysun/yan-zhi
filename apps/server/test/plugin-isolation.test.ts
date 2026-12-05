@@ -35,12 +35,20 @@ function listTs(dir: string, base = dir): string[] {
 /** 不参与扫描的目录：templates/ 是"源码字符串容器"（导出的模板文本），不是插件目录 */
 const SKIP_DIRS = new Set(['templates']);
 
+/** 同理的文件：`*templates.ts` 是"源码字符串容器"（导出给用户工程的模板文本）。
+ *  其中的 `import ... from '../vendor/three.module.min.js'` 是**模板正文**，
+ *  不是本插件的真实依赖 —— 扫进去会误报"跨目录 import"。 */
+function isSourceStringContainer(name: string): boolean {
+  return name.endsWith('-templates.ts');
+}
+
 function collectEdges(): Edge[] {
   const edges: Edge[] = [];
   for (const ent of fs.readdirSync(PLUGINS_ROOT, { withFileTypes: true })) {
     if (!ent.isDirectory() || SKIP_DIRS.has(ent.name)) continue;
     const dirName = ent.name;
     for (const rel of listTs(path.join(PLUGINS_ROOT, dirName))) {
+      if (isSourceStringContainer(path.basename(rel))) continue;
       const abs = path.join(PLUGINS_ROOT, dirName, rel);
       const src = fs.readFileSync(abs, 'utf8');
       for (const m of src.matchAll(/(?:^\s*(?:import[^'"]*?from|export[^'"]*?from)\s*|import\s*\(\s*|require\s*\(\s*)'([^']+)'/gm)) {

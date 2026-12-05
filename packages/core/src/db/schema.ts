@@ -334,6 +334,33 @@ CREATE TABLE IF NOT EXISTS knowledge_audit_issue (
 );
 CREATE INDEX IF NOT EXISTS idx_kb_audit_issue_report ON knowledge_audit_issue(report_id, severity);`;
 
+/**
+ * 会话文件表（分类管理：上传/中间产物/交付物）—— 独立 DDL 常量。
+ *
+ * 为什么单独导出：apps/server 的 services/artifact-hooks.ts 在**模块加载期**建
+ * 「conversation_file 删除级联」触发器，而触发器引用的表就是本表 ⇒ 表必须能单独执行。
+ * 表不在时 SQLite 报 "no such table: main.conversation_file"，
+ * CI 上表现为 routes/conversations 相关用例莫名失败（2026-12-05 实报）。
+ * 唯一实现仍在本文件，SCHEMA_SQL 复用同一段，不存在第二份定义。
+ */
+export const CONVERSATION_FILE_DDL = `
+CREATE TABLE IF NOT EXISTS conversation_file (
+  id TEXT PRIMARY KEY,
+  conversation_id TEXT NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
+  space_id TEXT,
+  name TEXT NOT NULL,
+  path TEXT NOT NULL,
+  category TEXT NOT NULL DEFAULT 'intermediate',
+  mime_type TEXT,
+  size INTEGER NOT NULL DEFAULT 0,
+  source TEXT NOT NULL DEFAULT 'agent',
+  message_id TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_conv_file_conv ON conversation_file(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_conv_file_cat ON conversation_file(conversation_id, category);
+`;
+
 export const SCHEMA_SQL = `
 -- 平台
 CREATE TABLE IF NOT EXISTS platform (
@@ -599,21 +626,7 @@ CREATE TABLE IF NOT EXISTS marketplace_cache (
 CREATE INDEX IF NOT EXISTS idx_marketplace_cache_remote ON marketplace_cache(remote_id, item_type);
 
 -- 会话文件（分类管理：上传/中间产物/交付物）
-CREATE TABLE IF NOT EXISTS conversation_file (
-  id TEXT PRIMARY KEY,
-  conversation_id TEXT NOT NULL REFERENCES conversation(id) ON DELETE CASCADE,
-  space_id TEXT,
-  name TEXT NOT NULL,
-  path TEXT NOT NULL,
-  category TEXT NOT NULL DEFAULT 'intermediate',
-  mime_type TEXT,
-  size INTEGER NOT NULL DEFAULT 0,
-  source TEXT NOT NULL DEFAULT 'agent',
-  message_id TEXT,
-  created_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_conv_file_conv ON conversation_file(conversation_id);
-CREATE INDEX IF NOT EXISTS idx_conv_file_cat ON conversation_file(conversation_id, category);
+${CONVERSATION_FILE_DDL}
 
 -- 知识库（本地模式 / guest 不登录也可用）
 CREATE TABLE IF NOT EXISTS knowledge_base (

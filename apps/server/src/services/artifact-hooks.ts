@@ -7,10 +7,18 @@
 //   搬成钩子后：加新工具只需在这里多注册一个（或写个新的 hooks 文件），主循环不动。
 
 import { db } from '../db.js';
+import { CONVERSATION_FILE_DDL } from '@yan-zhi/core';
 import { promises as fsp } from 'node:fs';
 import { guessMime } from '../utils/mime.js';
 import { registerAfterToolHook, type ToolHookContext } from './tool-hooks.js';
 import { collectArtifact } from './artifacts.js';
+
+// ★ 先确保被级联引用的表存在再建触发器：触发器写在 conversation_file 上，
+//   表不在时 SQLite 直接报 "no such table: main.conversation_file"，
+//   而本模块是**模块加载期**执行 ⇒ 报在 import 链上，表象是别的用例莫名失败
+//   （2026-12-05 CI 实报：routes/conversations 的 title_source 用例红）。
+//   DDL 唯一实现仍在 core/db/schema（SCHEMA_SQL 复用同一段）。
+db.exec(CONVERSATION_FILE_DDL);
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS conversation_file_task (

@@ -13,9 +13,14 @@ import { manifestJson } from '../src/plugins/game-studio/scaffold.js';
 
 const SOURCE_ROOT = path.resolve(process.cwd(), '..', '..', 'build', 'game-studio', 'git-source', 'templates', 'games');
 const SLUG = 'lantern-hop';
+// ★ 第三方参考库不入库（build/game-studio/NOTICE.md §1：git-source 仅供阅读与移植，
+//   打包配置不得引用）⇒ CI 的 fresh checkout 里没有这份源。
+//   缺源时**跳过**而不是红：否则这个验收用例会让每次 CI 必红。
+//   有源的机器（克隆 OpenGame 到 git-source 后）仍会真跑全链路。
+const SOURCE_AVAILABLE = fs.existsSync(path.join(SOURCE_ROOT, SLUG, 'game.json'));
 
 describe('opengame 模板移植（Task 4.3）', () => {
-  it('lantern-hop：安装 → Remix → validate 全链路通过', () => {
+  it.skipIf(!SOURCE_AVAILABLE)('lantern-hop：安装 → Remix → validate 全链路通过', () => {
     const dir = path.join(SOURCE_ROOT, SLUG);
     const meta = JSON.parse(fs.readFileSync(path.join(dir, 'game.json'), 'utf8')) as {
       title?: string; orientation?: string; style?: string; i18n?: { 'zh-CN'?: { title?: string } };
