@@ -131,7 +131,7 @@ function main(argv) {
     if (!runGate(gate)) {
       console.error(`\n[pre-push] ✗ ${gate.label} 未通过 —— push 已拦下。`);
       console.error('  这类问题在 CI 上要等十几分钟才暴露；先修掉再推。');
-      console.error('  若日志里是 SAFE_DELETE_BULK（WorkBuddy 沙箱批量删除守卫），那是环境限制不是代码问题：');
+      console.error('  若日志里是 safe-delete / SAFE_DELETE_BULK（WorkBuddy 沙箱删除守卫），那是环境限制不是代码问题：');
       console.error('    YZ_SKIP_PREPUSH=1 git push   # 本地手动跑过门禁后再放行');
       return 1;
     }
