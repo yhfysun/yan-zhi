@@ -252,30 +252,68 @@ export function getRevectorizeStatus() {
   return { ...revectorizeStatus };
 }
 
-/** 重新向量化所有知识库 chunk（全局）。清除旧 embedding → 用当前 embedding 模型重新生成。 */
-export async function revectorizeAllKnowledgeBases(): Promise<{ total: number; done: number }> {
+/** 逐条生成 chunk embedding（调用方负责先清 NULL）。单条失败跳过。 */
+async function embedChunkList(chunks: Array<{ id: string; content: string }>): Promise<number> {
+  let done = 0;
+  for (const chunk of chunks) {
+    try {
+      const vec = await embedText(chunk.content || '');
+      if (vec) {
+        const bytes = vecToBytes(vec);
+        if (bytes) {
+          db.prepare('UPDATE knowledge_chunk SET embedding = ? WHERE id = ?').run(Buffer.from(bytes), chunk.id);
+        }
+      }
+    } catch {
+      // 单条失败跳过
+    }
+    done++;
+    revectorizeStatus.done = done;
+  }
+  return done;
+}
+
+/** 重新向量化 chunk。传 baseId 只重建该知识库（列表右击按库触发），不传 = 全量兜底。
+ *  流程：清除旧 embedding → 用当前 embedding 模型重新生成。 */
+export async function revectorizeAllKnowledgeBases(baseId?: string): Promise<{ total: number; done: number }> {
   if (revectorizeStatus.running) {
     throw new Error('重新向量化正在进行中，请等待完成');
   }
-  const chunks = db.prepare('SELECT id, content FROM knowledge_chunk').all() as any[];
-  // 清除所有旧 embedding
-  db.prepare('UPDATE knowledge_chunk SET embedding = NULL').run();
+  const chunks = baseId
+    ? db.prepare('SELECT id, content FROM knowledge_chunk WHERE base_id = ?').all(baseId) as any[]
+    : db.prepare('SELECT id, content FROM knowledge_chunk').all() as any[];
+  // 清除旧 embedding（只清目标范围）
+  if (baseId) {
+    db.prepare('UPDATE knowledge_chunk SET embedding = NULL WHERE base_id = ?').run(baseId);
+  } else {
+    db.prepare('UPDATE knowledge_chunk SET embedding = NULL').run();
+  }
   revectorizeStatus = { running: true, total: chunks.length, done: 0, error: '' };
   try {
-    for (const chunk of chunks) {
-      try {
-        const vec = await embedText(chunk.content || '');
-        if (vec) {
-          const bytes = vecToBytes(vec);
-          if (bytes) {
-            db.prepare('UPDATE knowledge_chunk SET embedding = ? WHERE id = ?').run(Buffer.from(bytes), chunk.id);
-          }
-        }
-      } catch {
-        // 单条失败跳过
-      }
-      revectorizeStatus.done++;
-    }
+    await embedChunkList(chunks);
+    return { total: revectorizeStatus.total, done: revectorizeStatus.done };
+  } catch (error) {
+    revectorizeStatus.error = error instanceof Error ? error.message : String(error);
+    throw error;
+  } finally {
+    revectorizeStatus.running = false;
+  }
+}
+
+/** 重新向量化单个文档的 chunk（文档右击触发；只清/只建该文档范围）。 */
+export async function revectorizeKnowledgeDoc(userId: string, docId: string): Promise<{ total: number; done: number }> {
+  if (revectorizeStatus.running) {
+    throw new Error('重新向量化正在进行中，请等待完成');
+  }
+  const doc = db.prepare('SELECT * FROM knowledge_doc WHERE id = ?').get(docId) as any;
+  if (!doc) throw new Error('文档不存在');
+  const base = getKnowledgeBase(userId, doc.base_id); // 校验读权限
+  if (!canWriteBase(userId, base)) throw new Error('无权修改该知识库文档');
+  const chunks = db.prepare('SELECT id, content FROM knowledge_chunk WHERE doc_id = ?').all(docId) as any[];
+  db.prepare('UPDATE knowledge_chunk SET embedding = NULL WHERE doc_id = ?').run(docId);
+  revectorizeStatus = { running: true, total: chunks.length, done: 0, error: '' };
+  try {
+    await embedChunkList(chunks);
     return { total: revectorizeStatus.total, done: revectorizeStatus.done };
   } catch (error) {
     revectorizeStatus.error = error instanceof Error ? error.message : String(error);

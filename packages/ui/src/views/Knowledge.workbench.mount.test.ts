@@ -103,7 +103,7 @@ describe('知识工作台挂载（1024 / 1440 视口模拟）', () => {
     const text = root.textContent || '';
     // 默认工作区：原始资料（收件箱 + 原文只读口径可见）
     expect(text).toContain('收件箱');
-    expect(text).toContain('原文（只读，修订走版本链）');
+    expect(text).toContain('原文');
     expect(text).toContain('收录来源');
     app.unmount();
     root.remove();

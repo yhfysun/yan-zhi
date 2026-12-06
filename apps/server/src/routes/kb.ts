@@ -32,6 +32,7 @@ import {
   ensureBuiltinAppGuide,
   resetBuiltinAppGuide,
   revectorizeAllKnowledgeBases,
+  revectorizeKnowledgeDoc,
   getRevectorizeStatus,
 } from '../services/kb.js';
 import {
@@ -175,10 +176,11 @@ router.post('/embedding-model', (req: Request, res: Response) => {
   res.json({ ok: true, current: { platformId, modelId } });
 });
 
-// POST /api/kb/revectorize —— 重新向量化所有知识库
-router.post('/revectorize', async (_req: Request, res: Response) => {
+// POST /api/kb/revectorize —— 重新向量化。body 可选 { baseId }：传了只重建该知识库，不传 = 全量。
+router.post('/revectorize', async (req: Request, res: Response) => {
   try {
-    const r = await revectorizeAllKnowledgeBases();
+    const baseId = typeof req.body?.baseId === 'string' && req.body.baseId ? req.body.baseId : undefined;
+    const r = await revectorizeAllKnowledgeBases(baseId);
     res.json({ ok: true, ...r });
   } catch (e: unknown) {
     handleError(res, e);
@@ -311,5 +313,14 @@ router.delete('/documents/:docId', (req: Request, res: Response) => {
   }
 });
 
+// POST /api/kb/documents/:docId/revectorize —— 单独向量化一个文档（文档右击触发）
+router.post('/documents/:docId/revectorize', async (req: Request, res: Response) => {
+  try {
+    const r = await revectorizeKnowledgeDoc(req.user!.userId, req.params.docId);
+    res.json({ ok: true, ...r });
+  } catch (e: unknown) {
+    handleError(res, e);
+  }
+});
 
 export default router;

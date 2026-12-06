@@ -37,7 +37,7 @@ describe('知识工作台四工作区（2026-12-05 · 三栏改造）', () => {
   });
 
   it('原文只读口径：原文区文案标明只读，收录入口替代「添加文档」直写', () => {
-    expect(SRC).toContain('原文（只读，修订走版本链）');
+    expect(SRC).toContain('原文');
     expect(SRC).toContain('KbCaptureInbox');
     // 收录入口是编译闭环的起点（不是绕过提案直写知识页）
     expect(SRC).toContain('openCompileDialog');

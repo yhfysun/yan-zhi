@@ -1,54 +1,17 @@
 <template>
-  <PageFrame title="知识库" compact class="kb-page" :scroll="false">
-    <!-- 工具条：向量模型 + 新建（独立一行，窄屏也不会挤压标题） -->
-    <template #toolbar>
-      <div class="kb-header-tools">
-        <div class="embedding-inline">
-          <el-icon><Histogram /></el-icon>
-          <span class="embedding-config-title">向量模型</span>
-          <el-select
-            v-model="currentEmbeddingModel"
-            size="small"
-            style="width: 240px"
-            :loading="embeddingLoading"
-            placeholder="未选择（兜底 Ollama）"
-            @change="switchEmbeddingModel"
-          >
-            <el-option-group v-for="g in embeddingGroups" :key="g.platformId" :label="g.platformName">
-              <el-option
-                v-for="m in g.models"
-                :key="`${g.platformId}:${m.id}`"
-                :label="m.alias || m.model_id"
-                :value="`${g.platformId}:${m.id}`"
-              />
-            </el-option-group>
-          </el-select>
-          <span class="embedding-config-hint">{{ currentEmbeddingDesc }}</span>
-        </div>
-        <el-button
-          size="small"
-          type="warning"
-          plain
-          :loading="revectorizing"
-          :disabled="revectorizing"
-          @click="triggerRevectorize"
-        >
-          重新向量化
-        </el-button>
-        <span v-if="revectorizing && revectorizeProgress.total > 0" class="revectorize-progress">
-          {{ revectorizeProgress.done }} / {{ revectorizeProgress.total }}
-        </span>
-        <el-button type="primary" :icon="Plus" @click="openCreate">新建知识库</el-button>
-      </div>
-    </template>
-
+  <!-- 页面标题行已去掉（2026-12-06 用户反馈：左侧列表已有「知识库」标题，顶部整行标题多余） -->
+  <PageFrame compact class="kb-page" :scroll="false">
     <div class="knowledge-layout">
       <aside class="kb-list glass-card" :style="{ flexBasis: layoutListWidth + 'px' }">
         <div class="panel-head">
           <span>知识库</span>
-          <el-button link type="primary" :icon="Refresh" @click="loadBases" />
+          <span class="panel-head-actions">
+            <el-button link type="primary" :icon="Plus" title="新建知识库" @click="openCreate" />
+            <el-button link type="primary" :icon="Setting" title="向量模型设置" @click="openEmbeddingDialog" />
+            <el-button link type="primary" :icon="Refresh" title="刷新" @click="loadBases" />
+          </span>
         </div>
-        <div class="kb-list-body">
+        <div class="kb-list-body" @contextmenu.prevent="openCtxMenu($event)">
           <div v-if="loading" class="panel-state">
             <el-skeleton :rows="5" animated />
           </div>
@@ -60,6 +23,7 @@
             :class="{ active: selectedId === kb.id }"
             type="button"
             @click="selectBase(kb.id)"
+            @contextmenu.prevent.stop="openCtxMenu($event, kb)"
           >
             <span class="kb-item-title">{{ kb.name }}</span>
             <span class="kb-item-title" style="font-size:11px;font-weight:400;margin-left:auto">
@@ -76,45 +40,28 @@
           <el-empty description="选择或新建一个知识库" />
         </template>
         <template v-else>
-          <div class="detail-head">
-            <div>
-              <div class="detail-title">{{ selected.name }}</div>
-              <div class="detail-desc">{{ selected.description || '无描述' }}</div>
-            </div>
-            <div class="detail-actions">
-              <el-button v-if="authStore.isLoggedIn && selected && selected.visibility !== 'public'" size="small" type="primary" plain :icon="Share" @click="publishBase" title="发布为公开共享，所有人可见">发布</el-button>
-              <!-- 内置「应用使用说明」：仅提供恢复默认，编辑文档方式和普通库一致，不允许删除 -->
-              <el-button v-if="isBuiltin" size="small" type="warning" plain :icon="Refresh" @click="resetBuiltinGuide">恢复默认</el-button>
-              <template v-if="!isBuiltin">
-                <el-button size="small" :icon="Edit" @click="openEdit">编辑</el-button>
-                <el-button size="small" type="danger" :icon="Delete" @click="removeBase">删除</el-button>
-              </template>
-            </div>
-          </div>
-
-          <div class="search-row">
-            <el-input
-              v-model="query"
-              clearable
-              placeholder="输入关键词或自然语言搜索知识片段"
-              @keyup.enter="search"
-            >
-              <template #append>
-                <el-button :icon="Search" @click="search" />
-              </template>
-            </el-input>
-          </div>
-
           <el-tabs v-model="activeTab" class="kb-tabs">
             <!-- 工作区一：原始资料（收件箱 + 文档只读列表 + 分片预览）-->
             <el-tab-pane label="原始资料" name="sources">
               <div class="kb-wb-sources">
-                <KbCaptureInbox ref="kbInboxRef" :base-id="selected.id" @compile="openCompileDialog" @changed="loadDocs(selected.id)" />
-                <KbSplitter v-model="inboxWidth" storage-key="kb.inboxWidth" :min="220" :max="460" />
+                <KbCaptureInbox ref="kbInboxRef" :style="{ flexBasis: inboxWidth + 'px' }" :base-id="selected.id" @compile="openCompileDialog" @changed="loadDocs(selected.id)" />
+                <KbSplitter v-model="inboxWidth" storage-key="kb.inboxWidth" :min="170" :max="460" />
                 <div class="doc-explorer">
                   <div class="doc-tree-panel" :style="{ flexBasis: docTreeWidth + 'px' }">
                     <div class="doc-tree-toolbar">
-                      <span class="section-label">原文（只读，修订走版本链）</span>
+                      <span class="section-label">原文</span>
+                      <el-input
+                        v-model="query"
+                        size="small"
+                        clearable
+                        class="doc-search"
+                        placeholder="搜索知识片段"
+                        @keyup.enter="search"
+                      >
+                        <template #append>
+                          <el-button :icon="Search" @click="search" />
+                        </template>
+                      </el-input>
                     </div>
                     <div v-if="docLoading" class="panel-state"><el-skeleton :rows="5" animated /></div>
                     <el-empty v-else-if="docs.length === 0" description="还没有文档" :image-size="60" />
@@ -125,6 +72,7 @@
                         class="doc-tree-item"
                         :class="{ active: selectedDocId === doc.id }"
                         @click="selectDoc(doc)"
+                        @contextmenu.prevent.stop="openCtxMenu($event, undefined, doc)"
                       >
                         <el-icon class="doc-tree-icon"><Document /></el-icon>
                         <span class="doc-tree-name">{{ doc.name }}</span>
@@ -270,16 +218,75 @@
         <el-button type="primary" :loading="compilingNow" :disabled="!compileProposalJson.trim()" @click="doCompile(false)">提交提案 JSON</el-button>
       </template>
     </el-dialog>
-  </PageFrame>
+
+    <!-- 右击菜单：列表空白=新建；库条目=库操作；文档条目=单独向量化 -->
+    <div v-if="ctxMenu.visible" class="ctx-overlay" @click="closeCtxMenu" @contextmenu.prevent="closeCtxMenu">
+      <div class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }" @click.stop>
+        <template v-if="ctxMenu.docId">
+          <button
+            class="ctx-item"
+            type="button"
+            :disabled="revectorizing"
+            @click="triggerDocRevectorize(ctxMenu.docId, ctxMenu.docName); closeCtxMenu()"
+          >重新向量化（本文档）</button>
+        </template>
+        <template v-else>
+          <button class="ctx-item" type="button" @click="openCreate(); closeCtxMenu()">新建知识库</button>
+          <template v-if="ctxMenu.baseId">
+            <button class="ctx-item" type="button" :disabled="revectorizing" @click="triggerRevectorize(ctxMenu.baseId); closeCtxMenu()">重新向量化</button>
+            <button
+              v-if="ctxMenu.base && authStore.isLoggedIn && ctxMenu.base.visibility !== 'public'"
+              class="ctx-item" type="button" @click="runCtxBaseAction(publishBase)"
+            >发布</button>
+            <button
+              v-if="ctxMenu.baseId !== BUILTIN_GUIDE_ID"
+              class="ctx-item" type="button" @click="runCtxBaseAction(openEdit)"
+            >编辑</button>
+            <button
+              v-if="ctxMenu.baseId === BUILTIN_GUIDE_ID"
+              class="ctx-item" type="button" @click="runCtxBaseAction(resetBuiltinGuide)"
+            >恢复默认</button>
+            <button
+              v-if="ctxMenu.baseId !== BUILTIN_GUIDE_ID"
+              class="ctx-item ctx-danger" type="button" @click="runCtxBaseAction(removeBase)"
+            >删除</button>
+          </template>
+        </template>
+      </div>
+    </div>
+
+    <!-- 向量模型设置（全局）：「+」旁齿轮进入；切换后建议全量重新向量化保持召回一致 -->
+    <el-dialog v-model="embeddingDialogOpen" title="向量模型设置" width="460px">
+      <div class="kb-compile-hint">向量模型全局生效（各库共用一套向量保证召回一致）。切换后建议重新向量化。</div>
+      <el-select
+        v-model="embeddingPick"
+        style="width: 100%"
+        :loading="embeddingLoading"
+        placeholder="未选择（兜底 Ollama）"
+      >
+        <el-option-group v-for="g in embeddingGroups" :key="g.platformId" :label="g.platformName">
+          <el-option
+            v-for="m in g.models"
+            :key="`${g.platformId}:${m.id}`"
+            :label="m.alias || m.model_id"
+            :value="`${g.platformId}:${m.id}`"
+          />
+        </el-option-group>
+      </el-select>
+      <template #footer>
+        <el-button @click="embeddingDialogOpen = false">取消</el-button>
+        <el-button type="primary" :loading="embeddingSaving" @click="saveEmbeddingModel">保存</el-button>
+      </template>
+    </el-dialog>
+</PageFrame>
 </template>
 
 <script setup lang="ts">
-import { onMounted, onBeforeUnmount, ref, computed, watch } from 'vue';
+import { onMounted, ref, computed, watch } from 'vue';
 import PageFrame from '../components/common/PageFrame.vue';
-import { Plus, Refresh, Edit, Delete, Search, Folder, Share, ArrowRight, Histogram, Document } from '@element-plus/icons-vue';
+import { Plus, Refresh, Edit, Delete, Search, Folder, Share, Setting, Document } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api/client';
-import { startVisiblePolling } from '../utils/visible-polling';
 import { useAuthStore, useSettingsStore } from '../stores';
 import { DEFAULT_APP_GUIDE, APP_GUIDE_DOCS, APP_GUIDE_VERSION } from '../stores/settings';
 import KbGraph from '../components/KbGraph.vue';
@@ -326,59 +333,16 @@ const docForm = ref({ name: '', content: '', sourcePath: '' });
 const docFileInputRef = ref<HTMLInputElement | null>(null);
 const docFileName = ref('');
 
-// ── 全局 Embedding 模型配置（可从任意已配置平台选择）──
-const embeddingGroups = ref<Array<{ platformId: string; platformName: string; models: any[] }>>([]);
-const currentEmbeddingModel = ref('');
-const currentEmbeddingDesc = ref('');
-const embeddingLoading = ref(false);
+// ── 重新向量化（右击触发：库=按库；文档=按文档；不传=全量兜底）──
 const revectorizing = ref(false);
-const revectorizeProgress = ref({ done: 0, total: 0 });
-/** 向量化进度轮询的停止函数（2026-10-11：改用可见性感知轮询，见 utils/visible-polling）。
- *  ★ 非 null 即表示"正在轮询"（替代旧的 timer 非空判定）。 */
-let revectorizePollTimer: (() => void) | null = null;
 
-async function loadEmbeddingModels() {
-  embeddingLoading.value = true;
-  try {
-    const r = await api.get<any>('/kb/embedding-model');
-    if ('data' in r && r.data) {
-      const platforms = r.data.platforms || [];
-      const models = r.data.models || [];
-      embeddingGroups.value = platforms.map((p: any) => ({
-        platformId: p.id,
-        platformName: p.name,
-        models: models.filter((m: any) => m.platform_id === p.id),
-      })).filter((g: any) => g.models.length > 0);
-      const cur = r.data.current;
-      currentEmbeddingModel.value = cur ? `${cur.platformId}:${cur.modelId}` : '';
-      currentEmbeddingDesc.value = cur ? '已配置平台向量模型' : '未配置（兜底 Ollama）';
-    }
-  } catch {
-    // 后端不可用，静默
-  } finally {
-    embeddingLoading.value = false;
-  }
-}
-
-async function switchEmbeddingModel(val: string) {
-  const idx = val.indexOf(':');
-  const platformId = val.slice(0, idx);
-  const modelId = val.slice(idx + 1);
-  if (!platformId || !modelId) return;
-  try {
-    await api.post('/kb/embedding-model', { platformId, modelId });
-    currentEmbeddingDesc.value = '已配置平台向量模型';
-    ElMessage.success('已切换向量模型，建议重新向量化以获得最佳检索效果');
-  } catch (e: unknown) {
-    ElMessage.error('切换向量模型失败：' + (e instanceof Error ? e.message : String(e)));
-    await loadEmbeddingModels();
-  }
-}
-
-async function triggerRevectorize() {
+async function triggerRevectorize(baseId?: string) {
+  const target = baseId
+    ? (bases.value.find((b: any) => b.id === baseId)?.name || '当前知识库')
+    : '所有知识库';
   try {
     await ElMessageBox.confirm(
-      '将使用当前向量模型重新生成所有知识库的向量。文档较多时可能需要几分钟，期间检索会受影响。',
+      `将使用当前向量模型重新生成「${target}」的向量。文档较多时可能需要几分钟，期间该范围检索会受影响。`,
       '确认重新向量化',
       { confirmButtonText: '开始', cancelButtonText: '取消', type: 'warning' },
     );
@@ -386,9 +350,8 @@ async function triggerRevectorize() {
     return;
   }
   revectorizing.value = true;
-  revectorizeProgress.value = { done: 0, total: 0 };
   try {
-    const resp = await api.post<any>('/kb/revectorize');
+    const resp = await api.post<any>('/kb/revectorize', baseId ? { baseId } : {});
     // api.post 统一包一层 { data: <响应体> }，需解包后判断 ok
     const rd: any = (resp && typeof resp === 'object' && 'data' in resp) ? (resp as any).data : resp;
     if (rd && typeof rd === 'object' && 'ok' in rd && rd.ok) {
@@ -401,26 +364,119 @@ async function triggerRevectorize() {
   }
 }
 
-function startRevectorizePoll() {
-  if (revectorizePollTimer) return;
-  // ★★★ 2026-10-11：改用可见性感知轮询（utils/visible-polling）——
-  //   本处是"向量化进度"轮询（有终止条件，属正当用法），但用户切走标签页时
-  //   仍在每 1s 打一次接口是纯浪费。现在隐藏时不安排下一次，切回来立即补一次。
-  const stop = startVisiblePolling(async () => {
+/** 单独向量化一个文档（文档右击触发）。 */
+async function triggerDocRevectorize(docId: string, docName?: string) {
+  try {
+    await ElMessageBox.confirm(
+      `将使用当前向量模型重新生成「${docName || '该文档'}」的向量，期间该文档检索会受影响。`,
+      '确认重新向量化',
+      { confirmButtonText: '开始', cancelButtonText: '取消', type: 'warning' },
+    );
+  } catch {
+    return;
+  }
+  revectorizing.value = true;
+  try {
+    const resp = await api.post<any>(`/kb/documents/${docId}/revectorize`);
+    const rd: any = (resp && typeof resp === 'object' && 'data' in resp) ? (resp as any).data : resp;
+    if (rd && typeof rd === 'object' && 'ok' in rd && rd.ok) {
+      ElMessage.success(`重新向量化完成：${rd.done}/${rd.total} 片`);
+      if (selectedDocId.value === docId) loadChunks(selectedId.value); // 刷新该文档分片缓存
+    }
+  } catch (e: unknown) {
+    ElMessage.error('重新向量化失败：' + (e instanceof Error ? e.message : String(e)));
+  } finally {
+    revectorizing.value = false;
+  }
+}
+
+// ── 全局向量模型设置（列表头齿轮进入；GET/POST /kb/embedding-model）──
+const embeddingDialogOpen = ref(false);
+const embeddingLoading = ref(false);
+const embeddingSaving = ref(false);
+const embeddingPick = ref('');
+const embeddingGroups = ref<Array<{ platformId: string; platformName: string; models: any[] }>>([]);
+
+async function openEmbeddingDialog() {
+  embeddingDialogOpen.value = true;
+  embeddingLoading.value = true;
+  try {
+    const r = await api.get<any>('/kb/embedding-model');
+    if ('data' in r && r.data) {
+      const platforms = r.data.platforms || [];
+      const models = r.data.models || [];
+      embeddingGroups.value = platforms
+        .map((p: any) => ({
+          platformId: p.id,
+          platformName: p.name,
+          models: models.filter((m: any) => m.platform_id === p.id),
+        }))
+        .filter((g: any) => g.models.length > 0);
+      const cur = r.data.current;
+      embeddingPick.value = cur ? `${cur.platformId}:${cur.modelId}` : '';
+    }
+  } catch (e: unknown) {
+    ElMessage.error('加载向量模型配置失败：' + (e instanceof Error ? e.message : String(e)));
+  } finally {
+    embeddingLoading.value = false;
+  }
+}
+
+async function saveEmbeddingModel() {
+  embeddingSaving.value = true;
+  try {
+    const idx = embeddingPick.value.indexOf(':');
+    const platformId = embeddingPick.value.slice(0, idx);
+    const modelId = embeddingPick.value.slice(idx + 1);
+    if (platformId && modelId) {
+      await api.post('/kb/embedding-model', { platformId, modelId });
+    }
+    embeddingDialogOpen.value = false;
+    ElMessage.success('已保存向量模型配置');
     try {
-      const r = await api.get<any>('/kb/revectorize-status');
-      if ('data' in r && r.data) {
-        revectorizeProgress.value = { done: r.data.done || 0, total: r.data.total || 0 };
-        if (!r.data.running) {
-          revectorizing.value = false;
-          stop();
-          revectorizePollTimer = null;
-        }
-      }
-    } catch { /* ignore */ }
-  }, { intervalMs: 1000, immediate: false });
-  // 非 null 即表示"正在轮询"（外部用 `if (revectorizePollTimer) return` 判定）
-  revectorizePollTimer = stop;
+      await ElMessageBox.confirm(
+        '建议重新向量化所有知识库以保持召回一致，是否立即开始？',
+        '重新向量化',
+        { confirmButtonText: '开始', cancelButtonText: '稍后', type: 'warning' },
+      );
+      triggerRevectorize();
+    } catch { /* 稍后 */ }
+  } catch (e: unknown) {
+    ElMessage.error('保存失败：' + (e instanceof Error ? e.message : String(e)));
+  } finally {
+    embeddingSaving.value = false;
+  }
+}
+
+// ── 列表右击菜单（库条目=库操作；文档条目=单独向量化；列表空白=新建） ──
+const ctxMenu = ref<{
+  visible: boolean; x: number; y: number;
+  baseId: string; base: any | null;
+  docId: string; docName: string;
+}>({ visible: false, x: 0, y: 0, baseId: '', base: null, docId: '', docName: '' });
+
+function openCtxMenu(e: MouseEvent, kb?: any, doc?: any) {
+  ctxMenu.value = {
+    visible: true,
+    x: e.clientX,
+    y: e.clientY,
+    baseId: kb ? String(kb.id) : '',
+    base: kb || null,
+    docId: doc ? String(doc.id) : '',
+    docName: doc ? String(doc.name || '') : '',
+  };
+}
+function closeCtxMenu() {
+  ctxMenu.value.visible = false;
+}
+
+/** 右击菜单里的库操作：先确保该库处于选中态（这些动作内部都读 selected），再执行。 */
+async function runCtxBaseAction(fn: () => void) {
+  const id = ctxMenu.value.baseId;
+  closeCtxMenu();
+  if (!id) return;
+  if (selectedId.value !== id) await selectBase(id);
+  fn();
 }
 
 async function onDocFilePicked(e: Event) {
@@ -452,8 +508,9 @@ const kbInboxRef = ref<InstanceType<typeof KbCaptureInbox> | null>(null);
 const kbPagesRef = ref<InstanceType<typeof KbPagesPanel> | null>(null);
 const kbHealthRef = ref<InstanceType<typeof KbHealthPanel> | null>(null);
 // 分栏宽度（可拖动，localStorage 记忆 —— 2026-12-05 用户实报「拖动不了」）
-const layoutListWidth = ref(280);
-const inboxWidth = ref(280);
+// 2026-12-06 用户反馈收件箱/知识库列表太宽：默认收窄（280 → 230/210），拖拽范围同步放宽
+const layoutListWidth = ref(230);
+const inboxWidth = ref(210);
 const docTreeWidth = ref(260);
 const selectedDoc = ref<any | null>(null);
 const selectedDocId = ref('');
@@ -521,12 +578,6 @@ function toggleChunk(id: string) {
 onMounted(async () => {
   await ensureBuiltinGuide(); // 确保内置「应用使用说明」库存在（种子化）
   await loadBases();
-  loadEmbeddingModels(); // 加载全局 embedding 模型配置（非阻塞）
-});
-
-// 卸载时收口向量化进度轮询（旧实现没有清理 → 离开页面后轮询仍在跑）
-onBeforeUnmount(() => {
-  if (revectorizePollTimer) { revectorizePollTimer(); revectorizePollTimer = null; }
 });
 
 async function loadBases() {
@@ -836,44 +887,12 @@ async function resetBuiltinGuide() {
 </script>
 
 <style scoped>
-/* 页头单行工具栏：标题 | 向量模型 | 重新向量化 | 新建 */
-.kb-header {
-  flex-wrap: wrap;
-  row-gap: 10px;
-  margin-bottom: 16px;
-}
-.kb-header-title { min-width: 0; }
-.kb-header .page-sub { margin-top: 2px; }
-.kb-header-tools {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-/* compact 页头配套：工具行与卡片 padding 收窄，垂直空间让给工作区内容（2026-12-05 用户反馈） */
-.kb-page :deep(.pf-toolbar) { padding: 0 36px 8px; }
+/* compact 页头配套：卡片 padding 收窄，垂直空间让给工作区内容（2026-12-05 用户反馈；工具条已移除 2026-12-06） */
 .kb-page .kb-list, .kb-page .kb-detail { padding: 12px; }
-.embedding-inline {
-  display: flex;
+.panel-head-actions {
+  display: inline-flex;
   align-items: center;
-  gap: 8px;
-}
-.embedding-config-title {
-  font-weight: 600;
-  white-space: nowrap;
-  font-size: 13px;
-}
-.embedding-config-hint {
-  font-size: 12px;
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 220px;
-}
-.revectorize-progress {
-  font-size: 12px;
-  color: var(--color-text-secondary);
+  gap: 2px;
 }
 
 .knowledge-layout {
@@ -887,7 +906,8 @@ async function resetBuiltinGuide() {
 .kb-list { flex: 0 0 auto; }
 
 .kb-wb-sources { display: flex; gap: 10px; height: 100%; overflow: hidden; }
-.kb-wb-sources > :first-child { flex: 0 0 auto; }
+/* 收件箱：宽度由 inboxWidth（拖拽记忆）决定；旧实现 max-content 撑宽且拖拽条是死的（inboxWidth 没人消费） */
+.kb-wb-sources > :first-child { flex: 0 0 auto; min-width: 0; }
 .kb-wb-sources .doc-explorer { display: flex; gap: 10px; min-height: 0; flex: 1 1 auto; min-width: 0; height: 100%; }
 .kb-compile-hint { font-size: 12px; color: var(--el-text-color-secondary); margin-bottom: 8px; }
 .kb-list,
@@ -919,7 +939,6 @@ async function resetBuiltinGuide() {
 }
 
 .panel-head,
-.detail-head,
 .doc-toolbar {
   display: flex;
   align-items: center;
@@ -993,25 +1012,11 @@ async function resetBuiltinGuide() {
   max-width: 100%;
 }
 
-.detail-title {
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.detail-desc {
-  margin-top: 4px;
-  font-size: 12px;
-  color: var(--color-text-secondary);
-}
-
-.detail-actions {
-  display: flex;
-  gap: 6px;
-}
-
-.search-row {
-  margin: 16px 0 14px;
-  flex: 0 0 auto;
+/* 详情头已整行移除（2026-12-06）：操作收进列表右击菜单，搜索挪到「原文」工具条 */
+.doc-search {
+  flex: 1 1 auto;
+  min-width: 110px;
+  max-width: 240px;
 }
 
 .section-label {
@@ -1155,14 +1160,14 @@ async function resetBuiltinGuide() {
 
 /* ===== Tab 切换主体 ===== */
 .kb-tabs {
-  margin-top: 14px;
+  margin-top: 8px;
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
 }
 .kb-tabs :deep(.el-tabs__header) {
-  margin-bottom: 12px;
+  margin-bottom: 8px;
   flex: 0 0 auto;
 }
 .kb-tabs :deep(.el-tabs__nav-wrap::after) {
@@ -1189,7 +1194,10 @@ async function resetBuiltinGuide() {
 .doc-tree-panel {
   display: flex;
   flex-direction: column;
-  flex: 0 1 auto;
+  /* 0 0 auto：宽度只由 docTreeWidth（拖拽记忆）决定，绝不参与收缩——
+     2026-12-06 实报塌成竖条：预览列 basis=auto（长文档 max-content 数千 px），
+     收缩量按 basis 加权 → 预览把自己的巨量基准"退回"，却把 260px 的原文列挤没 */
+  flex: 0 0 auto;
   min-width: 0;
   border: 1px solid var(--glass-border);
   border-radius: 10px;
@@ -1259,7 +1267,8 @@ async function resetBuiltinGuide() {
   background: var(--glass-bg, rgba(255, 255, 255, 0.4));
   display: flex;
   flex-direction: column;
-  flex: 1 1 auto;
+  /* basis 必须是 0 不是 auto：长文档 max-content 会毒化整行 flex 收缩分摊（见 .doc-tree-panel 注释） */
+  flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
 }
@@ -1331,5 +1340,44 @@ async function resetBuiltinGuide() {
   .doc-preview-panel {
     min-height: 260px;
   }
+}
+
+/* 列表右击菜单 */
+.ctx-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+}
+.ctx-menu {
+  position: fixed;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--glass-bg, #fff);
+  border: 1px solid var(--glass-border);
+  border-radius: 8px;
+  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.14));
+  display: flex;
+  flex-direction: column;
+}
+.ctx-item {
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 13px;
+  text-align: left;
+  padding: 7px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ctx-item:hover:not(:disabled) {
+  background: var(--glass-bg-hover);
+}
+.ctx-item:disabled {
+  color: var(--color-text-secondary);
+  cursor: not-allowed;
+}
+.ctx-danger {
+  color: var(--el-color-danger, #dc2626);
 }
 </style>

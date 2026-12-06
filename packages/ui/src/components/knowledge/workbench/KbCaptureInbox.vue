@@ -6,12 +6,13 @@
       <el-button size="small" type="primary" :icon="Plus" @click="captureOpen = true">收录</el-button>
     </div>
     <div class="kb-wb-filter">
-      <el-radio-group v-model="statusFilter" size="small">
-        <el-radio-button value="">全部</el-radio-button>
-        <el-radio-button value="pending">待整理</el-radio-button>
-        <el-radio-button value="awaiting_review">待审核</el-radio-button>
-        <el-radio-button value="failed">失败</el-radio-button>
-      </el-radio-group>
+      <!-- 2026-12-06 用户反馈：radio 按钮组占宽，收窄成下拉 -->
+      <el-select v-model="statusFilter" size="small" style="width: 100%">
+        <el-option label="全部" value="" />
+        <el-option label="待整理" value="pending" />
+        <el-option label="待审核" value="awaiting_review" />
+        <el-option label="失败" value="failed" />
+      </el-select>
     </div>
     <div class="kb-wb-list">
       <div v-if="items.length === 0" class="kb-wb-empty">
