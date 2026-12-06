@@ -828,7 +828,8 @@ async function testCapabilityInForm(c: { value: string; label: string; kind: str
 }
 .model-card-actions { display: flex; flex-wrap: nowrap; gap: 6px; margin-left: auto; min-width: 0; }
 .model-card-actions .el-button + .el-button { margin-left: 0; }
-.model-card-actions .el-button.is-circle { width: 30px; padding: 0; }
+/* 2026-12-05：圆按钮宽高必须相等，否则 small 高度 ~24px 配 30px 宽 → 扁椭圆。 */
+.model-card-actions .el-button.is-circle { width: 30px; height: 30px; padding: 0; }
 .model-action-danger { color: var(--el-color-danger); }
 
 /* 添加卡片 */

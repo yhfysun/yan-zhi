@@ -1039,9 +1039,18 @@ html[data-theme="dark"][data-skin="on"] :is(
   border: 1px solid var(--skin-glass-border, transparent);
   border-radius: var(--radius-lg);
 }
-/* 按钮：圆角随皮肤；实心主按钮文字色随皮肤（plain/text/link 字色走主色逻辑，不错杀） */
+/* 按钮：圆角按按钮尺寸分档，不再一刀切 --radius-sm。
+   ★ 2026-12-05 实报：一刀切会抹掉 EP 的 --el-border-radius-small 分档，
+   小按钮(24px)套 8px 显得过圆发胖、大按钮显得过方 —— 就是「按钮变形」的来源。
+   三档跟随 --skin-radius 旋钮派生（皮肤调大小仍生效）：大 10 / 中 8 / 小 6px。 */
 [data-skin="on"] .el-button {
-  border-radius: var(--radius-sm);
+  border-radius: var(--el-border-radius-base);
+}
+[data-skin="on"] .el-button--small {
+  border-radius: var(--el-border-radius-small);
+}
+[data-skin="on"] .el-button--large {
+  border-radius: calc(var(--skin-radius, 14px) * 5 / 7);
 }
 /* 圆形按钮（el-button circle）：必须仍然是正圆。
    上面这条 (0,2,0) 与 EP 自带的 `.el-button.is-circle{border-radius:50%}` (0,2,0) 同权重，
@@ -1060,9 +1069,11 @@ html[data-theme="dark"][data-skin="on"] :is(
    分类规则设置普通 / 主操作 / 警告 / 危险 / 成功 / 信息的色层与文字。
 
    贴图层顺序（从顶到底）：
-     ① 高光斜面：让按钮不再是一块纯色矩形
-     ② 语义色纱：按分类染色，同时保留约 20~32% 的皮肤图细节
-     ③ 皮肤按钮图：插件皮肤 button-bg.webp / 内置系列按钮图
+     ① 语义色纱：按分类染色，同时保留约 20~32% 的皮肤图细节
+     ② 皮肤按钮图：插件皮肤 button-bg.webp / 内置系列按钮图
+   ★ 2026-12-05：移除原第一层「高光斜面」(--skin-btn-sheen，上白下黑渐变)。
+     它与 inset 内高光叠加后让按钮呈现凸起塑料浮雕感（用户实报「按钮丑/变形」）。
+     皮肤贴图与语义色纱保留 —— 皮肤质感仍在，只是不再假装凸起。
    通过 !important 压住组件 scoped 的 background 简写；不碰尺寸、布局与图标。 */
 [data-skin="on"] :is(
   .el-button:not(.is-text):not(.is-link):not(.is-plain),
@@ -1090,10 +1101,9 @@ html[data-theme="dark"][data-skin="on"] :is(
   .tab-new
 ):not(:disabled):not(.is-disabled) {
   background-image:
-    var(--skin-btn-sheen),
     linear-gradient(var(--skin-btn-local-veil, var(--skin-btn-normal-veil)), var(--skin-btn-local-veil, var(--skin-btn-normal-veil))),
     var(--skin-btn-local-pattern, var(--skin-btn-pattern, none)) !important;
-  background-size: 100% 100%, 100% 100%, var(--skin-pattern-size, cover) !important;
+  background-size: 100% 100%, var(--skin-pattern-size, cover) !important;
   background-position: center !important;
   background-repeat: no-repeat !important;
   background-blend-mode: normal !important;
@@ -1116,9 +1126,7 @@ html[data-theme="dark"][data-skin="on"] :is(
   background-color: color-mix(in srgb, var(--color-primary) 74%, var(--skin-surface, #f5f1ea)) !important;
   border-color: color-mix(in srgb, var(--color-primary) 72%, var(--skin-glass-border, transparent)) !important;
   color: var(--skin-btn-text, #ffffff) !important;
-  box-shadow:
-    inset 0 1px 0 color-mix(in srgb, #ffffff 24%, transparent),
-    0 2px 8px color-mix(in srgb, var(--color-primary) 20%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 
 /* 警告：暖色底配深色字（浅色）/ 暖白字（深色），靠色相和对比度双重区分 */
@@ -1137,9 +1145,7 @@ html[data-theme="dark"][data-skin="on"] :is(
   background-color: color-mix(in srgb, var(--el-color-warning, #e6a23c) 72%, var(--skin-surface, #f5f1ea)) !important;
   border-color: color-mix(in srgb, var(--el-color-warning-dark-2, #b88230) 68%, var(--skin-glass-border, transparent)) !important;
   color: var(--skin-btn-warning-text) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.28),
-    0 2px 8px color-mix(in srgb, var(--el-color-warning, #e6a23c) 18%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--el-color-warning, #e6a23c) 14%, transparent);
 }
 
 /* 危险：必须保留强功能色，不用皮肤主色替代 */
@@ -1159,9 +1165,7 @@ html[data-theme="dark"][data-skin="on"] :is(
   background-color: var(--el-color-danger-dark-2, #c45656) !important;
   border-color: color-mix(in srgb, var(--el-color-danger-dark-2, #c45656) 72%, var(--skin-glass-border, transparent)) !important;
   color: var(--skin-btn-danger-text) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    0 2px 8px color-mix(in srgb, var(--el-color-danger, #f56c6c) 18%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--el-color-danger, #f56c6c) 14%, transparent);
 }
 
 /* 成功 / 信息：同样走分类贴图，避免所有语义按钮只剩 Element Plus 默认纯色 */
@@ -1257,12 +1261,12 @@ html[data-theme="dark"][data-skin="on"] :is(
   border-color: color-mix(in srgb, var(--color-primary) 25%, var(--btn-border));
   box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 6%, transparent);
 }
-/* 主按钮：皮肤阴影增强（按下时有立体感） */
+/* 主按钮：克制的薄底影，不再用深阴影堆「立体感」（2026-12-05 去塑料浮雕） */
 [data-skin="on"] .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled) {
-  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 20%, transparent);
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 [data-skin="on"] .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is-disabled):hover {
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--color-primary) 30%, transparent);
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--color-primary) 24%, transparent);
 }
 
 /* ===== 皮肤可配置项扩展：按钮渐变/输入框圆角/卡片圆角/标签圆角/滚动条/分割线 ===== */

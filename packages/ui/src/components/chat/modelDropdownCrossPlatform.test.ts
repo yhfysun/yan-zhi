@@ -58,8 +58,24 @@ describe('② 「显示全部模型」的全量分组走同一份清单', () => 
     expect(fn).not.toMatch(/=\s*platformStore\.models\.filter/);
   });
 
-  it('★ modelGroups 基于 chatModels 分组（唯一实现，不另写一份）', () => {
-    expect(snippet(code, 'const modelGroups = computed', 500)).toMatch(/chatModels\.value\.filter/);
+  it('★ modelGroups 按 chatModels 自身分组，不遍历 platformStore.platforms（共享平台不漏组）', () => {
+    const mg = snippet(code, 'const modelGroups = computed', 900);
+    expect(mg).toMatch(/for \(const m of chatModels\.value\)/);
+    expect(mg).not.toMatch(/platformStore\.platforms\s*\.map/);
+  });
+});
+
+describe('④ 平台名取后端返回值，不能只靠本地平台列表反查', () => {
+  const code = strip(read('components/chat/ChatInputArea.vue'));
+
+  it('★ llm/vision 两槽位 map 都保留后端给的 platformName', () => {
+    const fn = snippet(code, 'async function loadPoolForAgent', 1400);
+    expect((fn.match(/platformName: e\.platformName/g) || []).length).toBe(2);
+  });
+
+  it('★ 分组名优先用 e.platformName，再回退本地平台名/id', () => {
+    const g = snippet(code, 'const effectivePoolGroups = computed', 1400);
+    expect(g).toMatch(/platformName:\s*e\.platformName \|\| platformStore\.platforms\.find/);
   });
 });
 

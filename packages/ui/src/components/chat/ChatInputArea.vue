@@ -1852,7 +1852,9 @@ const commandsStore = useCommandsStore();
 // 回退顺序（agent → 平台 → 全局 → 兜底）在后端解析，前端不重复实现。
 // 池为空或用户点「显示全部模型」时回落全量（modelGroups），行为与旧版一致。
 const showAllModels = ref(false);
-const poolEntries = ref<Array<{ modelId: string; platformId: string; alias?: string; modelApiId: string }>>([]);
+// ★ platformName 必须保留：后端 effective 已带回真实平台名（agnes / new-api），
+//   丢掉它就只能靠 platformStore.platforms 反查——共享平台不在当前用户列表里 → 显示成 ID。
+const poolEntries = ref<Array<{ modelId: string; platformId: string; platformName?: string; alias?: string; modelApiId: string }>>([]);
 const poolAgentKey = ref('');
 const poolAgentId = computed(() => agentStore.selectedAgent?.id || '');
 
@@ -1865,8 +1867,8 @@ async function loadPoolForAgent(agentId: string) {
     if ('error' in r || !r.data?.effective) { poolEntries.value = []; return; }
     // llm 池在前、vision 池在后，各自保持池内顺序
     const merged = [
-      ...((r.data.effective.llm || []) as any[]).map((e) => ({ modelId: e.modelId, platformId: e.platformId, alias: e.alias, modelApiId: e.modelApiId })),
-      ...((r.data.effective.vision || []) as any[]).map((e) => ({ modelId: e.modelId, platformId: e.platformId, alias: e.alias, modelApiId: e.modelApiId })),
+      ...((r.data.effective.llm || []) as any[]).map((e) => ({ modelId: e.modelId, platformId: e.platformId, platformName: e.platformName, alias: e.alias, modelApiId: e.modelApiId })),
+      ...((r.data.effective.vision || []) as any[]).map((e) => ({ modelId: e.modelId, platformId: e.platformId, platformName: e.platformName, alias: e.alias, modelApiId: e.modelApiId })),
     ];
     // ★ 按 modelId 去重（保序留首个）：`type='llm'` 且带 vision 能力的模型**同时命中 llm 与 vision
     //   两个槽位**（shared/matchesModelSlot：llm 判据「非多模态」、vision 判据「有 vision 能力」，
@@ -1901,7 +1903,9 @@ const effectivePoolGroups = computed(() => {
     if (!g) {
       g = {
         platformId: e.platformId,
-        platformName: platformStore.platforms.find((p: any) => p.id === e.platformId)?.name || e.platformId,
+        // ★ 优先用后端 effective 自带的真实名字；共享/外部平台不在 platformStore.platforms 里，
+        //   只剩 id 可显示时会变成「6E258430-D6FB-…」这种鬼东西（2026-12-05 用户实报）。
+        platformName: e.platformName || platformStore.platforms.find((p: any) => p.id === e.platformId)?.name || e.platformId,
         models: [],
       };
       index.set(e.platformId, g);

@@ -1875,13 +1875,22 @@ function createChat() {  const router = useRouter();
   );
 
   const modelGroups = computed(() => {
-    return platformStore.platforms
-      .map((p) => ({
-        platformId: p.id,
-        platformName: p.name,
-        models: chatModels.value.filter((m) => m.platformId === p.id),
-      }))
-      .filter((g) => g.models.length > 0);
+    // ★ 按模型自身 platformId 分组，不遍历 platformStore.platforms：
+    //   共享/外部平台的模型在 allModels 里，但平台未必在当前用户列表里 → 遍历平台会整组漏掉。
+    const byPlatform = new Map<string, { platformId: string; platformName: string; models: Model[] }>();
+    for (const m of chatModels.value) {
+      let g = byPlatform.get(m.platformId);
+      if (!g) {
+        g = {
+          platformId: m.platformId,
+          platformName: platformStore.platforms.find((p) => p.id === m.platformId)?.name || m.platformId,
+          models: [],
+        };
+        byPlatform.set(m.platformId, g);
+      }
+      g.models.push(m);
+    }
+    return [...byPlatform.values()];
   });
 
   const mountableServers = computed(() =>

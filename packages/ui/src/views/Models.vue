@@ -887,7 +887,16 @@ async function toggleShare(p: any) {
 .platform-detail-pane :deep(.page) { flex: 1; min-height: 0; overflow-y: auto; padding: 0 18px 16px; }
 .platform-detail-pane :deep(.page-header) { padding-top: 0; }
 
-.platform-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 20px; }
+/* 2026-12-05：卡片宽度封顶 460px —— 详情面板打开后左侧 pane 被拉到 661px，
+   minmax(340px,1fr) 会让卡片一路撑满，内容（logo+一行按钮）只占 234px，右侧 400px 全空，
+   看起来又宽又空。用 auto-fill + minmax(340px, 460px) 让卡片在够宽时排成两列，
+   单列时也封顶不再拉伸；justify-content:start 避免剩余空间把卡片硬拉宽。 */
+.platform-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 460px));
+  justify-content: start;
+  gap: 20px;
+}
 .filter-select { width: 116px; }
 
 .platform-card {
@@ -929,9 +938,13 @@ async function toggleShare(p: any) {
    → 统一归零，间距只由 gap 控制（同 shop.css 的 .shop-mcard-actions 写法）。 */
 .card-actions { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .card-actions .el-button + .el-button { margin-left: 0; }
-.card-actions .platform-manage-btn { flex: 1; min-width: 132px; }
+/* 2026-12-05：去掉 flex:1 —— 它让「管理模型」独占整行剩余宽度，宽得变形。
+   改为内容自适应宽度，与「测试」「更多」自然并排。 */
+.card-actions .platform-manage-btn { flex: 0 0 auto; min-width: 132px; }
 .card-actions .platform-test-btn { flex: 0 0 auto; }
-.platform-action-menu .el-button { width: 32px; padding: 0; }
+/* 2026-12-05：circle 按钮必须宽高相等才是正圆。原来只设 width:32px，
+   高度仍是 small 档的 ~24px → 被拉成扁椭圆（用户截图红框实报）。 */
+.platform-action-menu .el-button { width: 32px; height: 32px; padding: 0; }
 .platform-action-danger { color: var(--el-color-danger); }
 .form-tip { font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; line-height: 1.5; }
 .form-tip code { background: rgba(59, 130, 246, 0.1); padding: 1px 4px; border-radius: 3px; font-family: "JetBrains Mono", "Cascadia Code", monospace; }
@@ -970,7 +983,7 @@ async function toggleShare(p: any) {
   }
   .card-actions .platform-manage-btn { flex: 1; min-width: 0; }
   .card-actions .platform-test-btn { flex: 0 0 68px; }
-  .platform-action-menu .el-button { width: 36px; padding: 0; }
+  .platform-action-menu .el-button { width: 36px; height: 36px; padding: 0; }
 }
 
 .platform-loading {

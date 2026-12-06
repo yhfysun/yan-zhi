@@ -867,9 +867,9 @@ onMounted(() => void refresh());
   padding: 12px 14px 14px;
   overflow: hidden;
 }
-.game-studio-page :deep(.el-button) {
-  border-radius: 5px;
-}
+/* 2026-12-05：删掉硬编码 border-radius:5px —— 它把全局按尺寸分档的按钮圆角
+   （大 10 / 中 8 / 小 6）一刀切压成 5px，小按钮又回到"变形"的老问题。
+   圆角统一交给 skin.css / tokens.css 的 --radius-* 分档。 */
 .game-studio-page :deep(.el-button--primary) {
   font-weight: 700;
 }

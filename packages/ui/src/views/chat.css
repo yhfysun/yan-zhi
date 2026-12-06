@@ -1215,7 +1215,9 @@
   box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 /* 编辑智能体按钮保持小尺寸，随 agent-bar 使用，不受工具栏统一尺寸影响 */
-.input-agent-bar .el-button.is-circle { width: 26px; height: 26px; border-radius: 8px; font-size: 14px; padding: 0; }
+/* 2026-12-05：26px 的 is-circle 按钮必须保持正圆；原来硬写 8px 把它压成方角，
+   和 skin.css 里同名的圆角覆盖是同一个坑。圆按钮的圆角只交给 is-circle 的 50%。 */
+.input-agent-bar .el-button.is-circle { width: 26px; height: 26px; border-radius: 50%; font-size: 14px; padding: 0; }
 .btn-badge {
   position: absolute; top: -4px; right: -4px;
   min-width: 14px; height: 14px; padding: 0 3px; box-sizing: border-box;
