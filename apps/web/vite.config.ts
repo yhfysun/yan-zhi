@@ -16,13 +16,16 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    dedupe: ['three'],
     extensions: ['.ts', '.mjs', '.js', '.vue', '.json'],
-    alias: {
-      '@yan-zhi/ui': resolve(__dirname, '../../packages/ui/src'),
-      '@yan-zhi/core': resolve(__dirname, '../../packages/core/src'),
-      '@yan-zhi/shared': resolve(__dirname, '../../packages/shared/src'),
-    },
+    alias: [
+      // three 收口到唯一物理实例（packages/ui 下）。不能用 resolve.dedupe：它强制从 apps
+      // 根解析而 three 只装在 packages/ui → Rollup failed to resolve。^three$ 精确匹配裸
+      // 导入，避免字符串前缀劫持 three/addons/*（真身在 examples/jsm）。
+      { find: /^three$/, replacement: resolve(__dirname, '../../packages/ui/node_modules/three') },
+      { find: '@yan-zhi/ui', replacement: resolve(__dirname, '../../packages/ui/src') },
+      { find: '@yan-zhi/core', replacement: resolve(__dirname, '../../packages/core/src') },
+      { find: '@yan-zhi/shared', replacement: resolve(__dirname, '../../packages/shared/src') },
+    ],
   },
   // workspace 包为源码软链：排除预打包，使改 packages/* 源码后前端实时热更。
   // three 必须在 resolve 层去重：workspace 源码软链 + 预打包排除会产生两份 THREE 实例

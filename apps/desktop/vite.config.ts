@@ -102,15 +102,20 @@ export default defineConfig({
     }),
   ],
   resolve: {
-    dedupe: ['three'],
     // 关键：packages/*/src 下有 tsc 编译残留 .js（8月24日旧产物）。Vite 默认 .js 优先于 .ts，
     // 会导致前端加载旧 .js（缺新功能导出，如 localAddDoc → SyntaxError）。让 .ts 优先。
     extensions: ['.ts', '.mjs', '.js', '.vue', '.json'],
-    alias: {
-      '@yan-zhi/ui': resolve(__dirname, '../../packages/ui/src'),
-      '@yan-zhi/core': resolve(__dirname, '../../packages/core/src'),
-      '@yan-zhi/shared': resolve(__dirname, '../../packages/shared/src'),
-    },
+    // 数组形式（支持正则 find）。three 收口到唯一物理实例：workspace 源码软链 + 预打包
+    // 排除会产生两份 THREE 实例。用 alias 而非 resolve.dedupe —— dedupe 强制从 apps 根解析，
+    // 但 three 只装在 packages/ui 下（desktop/web 无 three 依赖）→ Rollup "failed to resolve"。
+    // 正则 ^three$ 精确匹配裸导入：字符串前缀会劫持 three/addons/* 到物理目录（真身在
+    // examples/jsm，addons 只是 exports 别名）导致 ENOENT。
+    alias: [
+      { find: /^three$/, replacement: resolve(__dirname, '../../packages/ui/node_modules/three') },
+      { find: '@yan-zhi/ui', replacement: resolve(__dirname, '../../packages/ui/src') },
+      { find: '@yan-zhi/core', replacement: resolve(__dirname, '../../packages/core/src') },
+      { find: '@yan-zhi/shared', replacement: resolve(__dirname, '../../packages/shared/src') },
+    ],
   },
   // 关键：workspace 包是源码软链（非预构建 dist），默认会被 Vite 预打包进 .vite 缓存且不监听 HMR。
   // 排除后改为按需编译并监听源码，改 packages/* 后桌面前端实时热更，无需手动重启。
