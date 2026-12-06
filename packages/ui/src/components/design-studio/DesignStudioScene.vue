@@ -13,6 +13,7 @@
       @wheel.prevent="onWheel"
       @dblclick="focusSelected"
       @keydown="onKeyDown"
+      @contextmenu.prevent
     />
 
     <div class="scene-atmosphere" aria-hidden="true" />
@@ -67,6 +68,22 @@
       <span>双击聚焦</span>
     </div>
 
+    <button
+      v-if="presentation === 'tour' && !walkActive"
+      type="button"
+      class="walk-enter"
+      @click.stop="enterWalk"
+    >
+      进入行走视角 · WASD 移动
+    </button>
+    <template v-else-if="walkActive">
+      <div class="walk-crosshair" aria-hidden="true" />
+      <div class="walk-hint" aria-hidden="true">
+        {{ walkLocked ? 'WASD 移动 · 空格跳上家具 · E 开门 · Esc 退出' : '点击门开关 · 单指拖动行走 · 双指拖动转视角' }}
+      </div>
+      <button v-if="!walkLocked" type="button" class="walk-exit" @click.stop="exitWalk">退出行走</button>
+    </template>
+
     <div v-if="assetStatus" class="scene-assets" role="status">
       <span>{{ assetStatus }}</span>
     </div>
@@ -78,7 +95,48 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
+import { WebGLPathTracer } from 'three-gpu-pathtracer';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { PointerLockControls } from 'three/examples/jsm/controls/PointerLockControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import {
+  furnitureFootprint,
+  inStairRegion,
+  openingVerticalRange,
+  openingsForFloor,
+  STAIR_SLAB_HOLE,
+  STAIRCASE,
+  stairProgress,
+  type DesignFloor,
+  wallLength,
+  wallSegments,
+  wallUnit,
+  wallsForFloor,
+} from './designStudioGeometry';
+import { furnitureItems, findFurnitureItem, moveFurnitureCenter, type FurnitureItem } from './designStudioFurnitureStore';
+import { activePresetName, planOpenings, planWalls } from './designStudioPlanStore';
+import { internalSize, JITTER_PATTERN, OFFLINE_RENDER_TILE, planTiles, type OfflineRenderOptions } from './offlineRender';
+
+/** 楼层墙网包络（geo mm），用于参数化楼板/屋顶 */
+function wallExtents(floor: DesignFloor): { minX: number; maxX: number; minY: number; maxY: number } {
+  const walls = planWalls(floor);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const wall of walls) {
+    minX = Math.min(minX, wall.x1, wall.x2);
+    maxX = Math.max(maxX, wall.x1, wall.x2);
+    minY = Math.min(minY, wall.y1, wall.y2);
+    maxY = Math.max(maxY, wall.y1, wall.y2);
+  }
+  if (!Number.isFinite(minX)) return { minX: 0, maxX: 13600, minY: 0, maxY: 8400 };
+  return { minX, maxX, minY, maxY };
+}
 import {
   DESIGN_ROOMS,
   type DesignDomain,
@@ -89,7 +147,7 @@ import {
 const props = withDefaults(defineProps<{
   domain: DesignDomain;
   presentation: DesignPresentation;
-  floor: 'floor1' | 'floor2';
+  floor: DesignFloor;
   selectedObjectId?: string;
   roomId?: string;
   quality?: 'realtime' | 'realistic' | 'photo';
@@ -102,6 +160,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   (event: 'select', objectId: string): void;
   (event: 'enter-room', roomId: string): void;
+  (event: 'floor-change', floor: DesignFloor): void;
   (event: 'ready'): void;
   (event: 'error', message: string): void;
 }>();
@@ -125,8 +184,10 @@ let assetStatusTimer: number | null = null;
 const shellGroup = new THREE.Group();
 const floorOneGroup = new THREE.Group();
 const floorTwoGroup = new THREE.Group();
+const floorThreeGroup = new THREE.Group();
 const furnitureGroup = new THREE.Group();
 const furnitureTwoGroup = new THREE.Group();
+const furnitureThreeGroup = new THREE.Group();
 const plantFallbackGroup = new THREE.Group();
 const structureGroup = new THREE.Group();
 const siteGroup = new THREE.Group();
@@ -134,6 +195,8 @@ const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 const interactiveMeshes: THREE.Object3D[] = [];
 const textureCache = new Map<string, THREE.Texture>();
+/** 贴图加载失败时按缓存键登记的回退回调（把材质对应槽位清空，回退基色，避免渲染成纯黑） */
+const textureErrorCbs = new Map<string, Set<() => void>>();
 
 const orbit = {
   yaw: 0.64,
@@ -142,6 +205,158 @@ const orbit = {
   target: new THREE.Vector3(0, 2.4, 0),
 };
 let dragStart: { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null = null;
+/** 右键拖拽平移（环游视图） */
+let panStart: { x: number; y: number } | null = null;
+
+// ---------- B1 行走视角（PointerLock + WASD + 墙体碰撞） ----------
+const walkActive = ref(false);
+const walkLocked = ref(false);
+let walkControls: PointerLockControls | null = null;
+const walkKeys = new Set<string>();
+/** 拖拽行走：活动指针（单指 = 行走，双指 = 转视角） */
+const walkPointers = new Map<number, { x: number; y: number }>();
+const walkLook = { yaw: 0, pitch: 0 };
+/** 锁定态按住左键拖动行走 */
+let lockedDrag: { x: number; y: number } | null = null;
+/** 跳跃（空格）：离地偏移与垂直速度 */
+const jumpState = { y: 0, vy: 0 };
+/** 当前地面标高（楼梯井内随进度变化） */
+let walkGroundBase = 0;
+interface WalkCollider { box: THREE.Box3; floor: DesignFloor }
+let walkColliders: WalkCollider[] = [];
+let lastFrameTime = 0;
+const WALK_EYE = 1.62;
+const WALK_RADIUS = 0.28;
+const WALK_FOV = 66;
+const ORBIT_FOV = 38;
+/** 行走地面标高（m）：F1 楼板顶 0.33 / F2 楼板顶 3.23，与场景盒体几何一致 */
+const WALK_BASE: Record<'floor1' | 'floor2' | 'floor3', number> = { floor1: 0.33, floor2: 3.23, floor3: 6.06 };
+/** 室内活动范围（m），防止从门窗洞口走出室外 */
+const WALK_BOUNDS = { x: 6.55, z: 3.95 } as const;
+
+// ---------- 几何模型 mm → 场景米制映射（原点 = 外墙外皮左下角，Y 向上） ----------
+const GEO_OFFSET = { x: 6.8, z: 4.2 } as const;
+const geoToSceneX = (mm: number): number => mm / 1000 - GEO_OFFSET.x;
+const geoToSceneZ = (mm: number): number => mm / 1000 - GEO_OFFSET.z;
+const sceneToGeoX = (m: number): number => (m + GEO_OFFSET.x) * 1000;
+const sceneToGeoZ = (m: number): number => (m + GEO_OFFSET.z) * 1000;
+/** 楼层墙高（m）：与 WALK_BASE 配对（0.33+2.85=3.18 / 3.23+2.65=5.88） */
+const WALL_HEIGHT: Record<'floor1' | 'floor2' | 'floor3', number> = { floor1: 2.85, floor2: 2.65, floor3: 2.65 };
+
+// ---------- B2 参数化家具（实例来自家具 store，可拖拽 / 改尺寸 / 旋转） ----------
+interface FurnitureEntry {
+  group: THREE.Group;
+  partsGroup: THREE.Group;
+  modelGroup: THREE.Group | null;
+  modelUrl: string | null;
+  dimsKey: string;
+}
+const furnitureMeshRegistry = new Map<string, FurnitureEntry>();
+let invalidFurnitureMaterial: THREE.MeshStandardMaterial | null = null;
+let sceneMaterials: SceneMaterials | null = null;
+let furnitureDrag: { id: string; plane: THREE.Plane; grab: THREE.Vector3; moved: boolean } | null = null;
+
+// ---------- B5 GLTF 家具资产管道（有模型用模型，失败回落参数化） ----------
+interface FurnitureModelSpec { url: string; rotationY: number }
+
+/** 家具 → GLTF 资产映射（Poly Haven / Khronos CC0 资产；未映射品类使用参数化软体模型） */
+function furnitureModelSpec(item: FurnitureItem): FurnitureModelSpec | null {
+  if (item.kind === 'seating' && item.id.includes('sofa')) {
+    // Poly Haven 实拍沙发（1K PBR），比 Khronos 演示模型更贴近真实家居
+    return { url: 'models/polyhaven/sofa_03/sofa_03_1k.gltf', rotationY: Math.PI / 2 };
+  }
+  if (item.kind === 'decor' && (item.id.includes('plant') || item.name.includes('绿植'))) {
+    return { url: 'models/polyhaven/potted_plant_01/potted_plant_01_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'seating' && (item.id.includes('armchair') || item.name.includes('单人沙发'))) {
+    return { url: 'models/khronos/SheenChair.glb', rotationY: Math.PI };
+  }
+  if (item.kind === 'table' && item.shape === 'circle') {
+    return { url: 'models/polyhaven/coffee_table_round_01/coffee_table_round_01_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'bed') {
+    return { url: 'models/polyhaven/old_bed_frame/old_bed_frame_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'table' && (item.id.includes('dining-table') || item.name.includes('餐桌'))) {
+    return { url: 'models/polyhaven/dining_table/dining_table_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'table' && (item.id.includes('desk') || item.name.includes('书桌'))) {
+    return { url: 'models/polyhaven/metal_office_desk/metal_office_desk_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'cabinet' && (item.id.includes('wardrobe') || item.name.includes('衣柜'))) {
+    return { url: 'models/polyhaven/chinese_cabinet/chinese_cabinet_1k.gltf', rotationY: 0 };
+  }
+  return null;
+}
+
+const gltfCache = new Map<string, THREE.Object3D | 'loading' | 'failed'>();
+const gltfWaiters = new Map<string, Array<() => void>>();
+
+function ensureGltfSource(url: string, onReady: () => void): void {
+  const cached = gltfCache.get(url);
+  if (cached && cached !== 'loading') {
+    // failed 状态没有可挂载的模型，不再回调（回调方是定点挂载，重入会无限递归）
+    if (cached !== 'failed') onReady();
+    return;
+  }
+  if (cached === 'loading') {
+    gltfWaiters.get(url)?.push(onReady);
+    return;
+  }
+  gltfCache.set(url, 'loading');
+  gltfWaiters.set(url, [onReady]);
+  const loader = new GLTFLoader(loadingManager);
+  loader.load(
+    assetUrl(url),
+    (gltf) => {
+      gltfCache.set(url, gltf.scene);
+      gltfWaiters.get(url)?.forEach((callback) => callback());
+      gltfWaiters.delete(url);
+    },
+    undefined,
+    () => {
+      gltfCache.set(url, 'failed');
+      gltfWaiters.get(url)?.forEach((callback) => callback());
+      gltfWaiters.delete(url);
+      showAssetStatus('部分家具模型载入失败，已使用参数化软体家具');
+    },
+  );
+}
+
+/** 把 GLTF 实例按占地尺寸适配进家具组（居中 + 落地 + 等比缩放） */
+function mountModelIntoEntry(entry: FurnitureEntry, item: FurnitureItem, spec: FurnitureModelSpec): void {
+  const source = gltfCache.get(spec.url);
+  if (!source || source === 'loading' || source === 'failed') return;
+  // 家具条目已被清掉（组已离场）→ 跳过
+  if (!entry.group.parent) return;
+  if (entry.modelUrl === spec.url && entry.modelGroup) return;
+  if (entry.modelGroup) {
+    entry.group.remove(entry.modelGroup);
+    disposeGroup(entry.modelGroup);
+    entry.modelGroup = null;
+    entry.modelUrl = null;
+  }
+  const inner = new THREE.Group();
+  const model = source.clone(true);
+  inner.add(model);
+  inner.rotation.y = spec.rotationY;
+  const box = new THREE.Box3().setFromObject(inner);
+  const size = box.getSize(new THREE.Vector3());
+  const fp = furnitureFootprint(item);
+  // 等比缩放到占地内（不放大余量，避免模型顶穿墙体）
+  const scale = Math.min((fp.w / 1000) / Math.max(size.x, 0.01), (fp.h / 1000) / Math.max(size.z, 0.01));
+  inner.scale.setScalar(scale);
+  const fitted = new THREE.Box3().setFromObject(inner);
+  inner.position.y -= fitted.min.y;
+  inner.position.x -= (fitted.min.x + fitted.max.x) / 2;
+  inner.position.z -= (fitted.min.z + fitted.max.z) / 2;
+  const modelGroup = new THREE.Group();
+  modelGroup.add(inner);
+  entry.group.add(modelGroup);
+  entry.modelGroup = modelGroup;
+  entry.modelUrl = spec.url;
+  if (entry.partsGroup) entry.partsGroup.visible = false;
+}
 
 const sceneLabel = computed(() => {
   if (props.domain === 'mechanical') return 'MB-120 · 实时工作视口';
@@ -159,7 +374,11 @@ const presentationTitle = computed(() => {
 });
 
 const presentationHint = computed(() => {
-  if (props.presentation === 'tour') return 'WASD / 方向键移动，Esc 退出人眼视角';
+  if (props.presentation === 'tour') {
+    if (walkActive.value && walkLocked.value) return '行走中 · WASD 或按住鼠标拖动 · 空格跳上家具 · E 开门 · Esc 退出';
+    if (walkActive.value) return '点击门开关 · 单指拖动行走 · 双指拖动转视角';
+    return '拖动旋转 · 滚轮缩放 · 点「进入行走视角」走进房间';
+  }
   if (props.domain === 'structure') return '结构墙、梁柱与楼板为演示语义构件';
   if (props.domain === 'mechanical') return '当前为工程图与几何演示，不是 B-Rep 实体';
   return 'PBR 材质 · 环境光 · 可旋转工作视口';
@@ -171,6 +390,54 @@ const showRoomHotspots = computed(() => ['cutaway', 'frame', 'floor1', 'floor2']
 function assetUrl(path: string): string {
   const base = import.meta.env.BASE_URL || '/';
   return `${base.replace(/\/?$/, '/')}design-studio/${path.replace(/^\/+/, '')}`;
+}
+
+/** 后处理链（照片级：SSAO 环境光遮蔽 + 轻微 Bloom 泛光）；构建失败静默回退直渲染 */
+let composer: EffectComposer | null = null;
+let ssaoPass: SSAOPass | null = null;
+let bloomPass: UnrealBloomPass | null = null;
+let composerBroken = false;
+
+function buildComposer(): void {
+  if (!renderer || !scene || !camera || composerBroken) return;
+  // 画布尺寸为 0 时 SSAO/Bloom 会以非法参数构建，必须等首帧真实尺寸
+  const width = renderer.domElement.width;
+  const height = renderer.domElement.height;
+  if (!width || !height) return;
+  try {
+    composer = new EffectComposer(renderer);
+    composer.addPass(new RenderPass(scene, camera));
+    ssaoPass = new SSAOPass(scene, camera, width, height);
+    ssaoPass.kernelRadius = 0.8;
+    ssaoPass.minDistance = 0.0008;
+    ssaoPass.maxDistance = 0.12;
+    composer.addPass(ssaoPass);
+    bloomPass = new UnrealBloomPass(new THREE.Vector2(width, height), 0.18, 0.5, 0.92);
+    composer.addPass(bloomPass);
+    composer.addPass(new OutputPass());
+  } catch (e) {
+    console.warn('[design-studio] 后处理初始化失败，回退直渲染', e);
+    composer = null;
+    ssaoPass = null;
+    bloomPass = null;
+    composerBroken = true;
+  }
+}
+
+function renderFrame(): void {
+  if (!renderer || !scene || !camera) return;
+  if (!composer && !composerBroken && props.quality !== 'realtime') buildComposer();
+  if (composer && props.quality !== 'realtime') {
+    try {
+      composer.render();
+      return;
+    } catch (e) {
+      console.warn('[design-studio] 后处理渲染失败，回退直渲染', e);
+      composer = null;
+      composerBroken = true;
+    }
+  }
+  renderer.render(scene, camera);
 }
 
 function showAssetStatus(message: string, duration = 3600): void {
@@ -214,11 +481,37 @@ function disposeGroup(group: THREE.Object3D): void {
   group.clear();
 }
 
-function texture(path: string, srgb = false, repeat = 1): THREE.Texture {
+function texture(path: string, srgb = false, repeat = 1, onError?: () => void): THREE.Texture {
   const key = `${path}:${srgb}:${repeat}`;
   const cached = textureCache.get(key);
-  if (cached) return cached;
-  const map = new THREE.TextureLoader(loadingManager).load(assetUrl(path));
+  if (cached) {
+    if (onError) {
+      if (cached.userData.failed) queueMicrotask(onError);
+      else {
+        const cbs = textureErrorCbs.get(key) ?? new Set();
+        cbs.add(onError);
+        textureErrorCbs.set(key, cbs);
+      }
+    }
+    return cached;
+  }
+  // 首次加载也必须登记失败回调：否则 404 贴图残留在材质上会渲染成纯黑
+  if (onError) {
+    const callbacks = textureErrorCbs.get(key) ?? new Set<() => void>();
+    callbacks.add(onError);
+    textureErrorCbs.set(key, callbacks);
+  }
+  const map = new THREE.TextureLoader(loadingManager).load(
+    assetUrl(path),
+    undefined,
+    undefined,
+    () => {
+      map.userData.failed = true;
+      const cbs = textureErrorCbs.get(key);
+      textureErrorCbs.delete(key);
+      cbs?.forEach((cb) => cb());
+    },
+  );
   map.wrapS = THREE.RepeatWrapping;
   map.wrapT = THREE.RepeatWrapping;
   map.repeat.set(repeat, repeat);
@@ -240,13 +533,26 @@ function pbrMaterial(options: {
   const repeat = options.repeat || 1;
   const material = new THREE.MeshStandardMaterial({
     color: options.color,
-    map: texture(options.diffuse, true, repeat),
+    map: texture(options.diffuse, true, repeat, () => {
+      material.map = null;
+      material.needsUpdate = true;
+    }),
     roughness: options.roughness ?? 0.72,
     metalness: options.metalness ?? 0.02,
   });
-  if (options.normal) material.normalMap = texture(options.normal, false, repeat);
+  if (options.normal) {
+    material.normalMap = texture(options.normal, false, repeat, () => {
+      material.normalMap = null;
+      material.needsUpdate = true;
+    });
+  }
   if (options.arm) {
-    const arm = texture(options.arm, false, repeat);
+    const arm = texture(options.arm, false, repeat, () => {
+      material.roughnessMap = null;
+      material.metalnessMap = null;
+      material.aoMap = null;
+      material.needsUpdate = true;
+    });
     material.roughnessMap = arm;
     material.metalnessMap = arm;
     material.aoMap = arm;
@@ -258,7 +564,7 @@ function addBox(
   parent: THREE.Object3D,
   size: [number, number, number],
   position: [number, number, number],
-  material: THREE.Material,
+  material: THREE.Material | THREE.Material[],
   objectId?: string,
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
@@ -321,6 +627,8 @@ function addCylinder(
 function buildSite(materials: {
   grass: THREE.Material;
   slab: THREE.Material;
+  brick: THREE.Material;
+  paving: THREE.Material;
 }): void {
   disposeGroup(siteGroup);
 
@@ -333,8 +641,13 @@ function buildSite(materials: {
   const slab = addBox(siteGroup, [17.2, 0.32, 11.2], [0, 0.06, 0], materials.slab);
   slab.receiveShadow = true;
 
-  const pathMaterial = new THREE.MeshStandardMaterial({ color: 0xd8d4c9, roughness: 0.94 });
-  addBox(siteGroup, [2.8, 0.05, 5.2], [3.9, 0.22, 7.8], pathMaterial);
+  // 入户步道（石板铺装实拍贴图）
+  addBox(siteGroup, [2.8, 0.05, 5.2], [3.9, 0.22, 7.8], materials.paving);
+  // 农村自建房门前水泥院地（大面积，浅灰）
+  if (activePresetName() === 'villa3f') {
+    const yard = addBox(siteGroup, [13.6, 0.06, 7.2], [0, 0.04, geoToSceneZ(-2400)], materials.slab);
+    yard.receiveShadow = true;
+  }
 }
 
 function addWindow(
@@ -370,39 +683,445 @@ function addWindow(
   parent.add(frameGroup);
 }
 
-function buildHouse(materials: {
-  wall: THREE.Material;
-  wallDark: THREE.Material;
-  wood: THREE.Material;
-  roof: THREE.Material;
-  concrete: THREE.Material;
-}): void {
+function buildHouse(materials: SceneMaterials): void {
+  doorLeafRegistry.clear();
   disposeGroup(shellGroup);
   disposeGroup(floorOneGroup);
   disposeGroup(floorTwoGroup);
+  disposeGroup(floorThreeGroup);
   disposeGroup(structureGroup);
-  interactiveMeshes.length = 0;
 
-  addBox(floorOneGroup, [13.6, 0.18, 8.5], [0, 0.24, 0], materials.wood, 'slab-floor2');
-  addBox(floorOneGroup, [13.6, 2.9, 0.24], [0, 1.65, -4.1], materials.wall, 'wall-living-south');
-  addBox(floorOneGroup, [0.24, 2.9, 8.4], [-6.7, 1.65, 0], materials.wall, 'wall-living-south');
-  addBox(floorOneGroup, [0.24, 2.9, 8.4], [6.7, 1.65, 0], materials.wallDark, 'wall-living-south');
-  addBox(floorOneGroup, [5.2, 2.9, 0.24], [-4.2, 1.65, 4.1], materials.wall, 'wall-living-south');
-  addBox(floorOneGroup, [3.1, 2.9, 0.24], [5.25, 1.65, 4.1], materials.wallDark, 'wall-living-south');
-  addBox(floorOneGroup, [5.3, 0.7, 0.24], [0, 2.85, 4.1], materials.wall, 'wall-living-south');
-  addWindow(floorOneGroup, [0.2, 1.55, 4.2], [5.2, 2.35]);
+  // 参数化墙体：由几何模型（mm，唯一数据源）生成，含门窗洞口竖向分割与窗玻璃
+  const openingsByWall = new Map<string, ReturnType<typeof openingsForFloor>>();
+  for (const floor of ['floor1', 'floor2', 'floor3'] as const) {
+    for (const opening of planOpenings(floor)) {
+      const list = openingsByWall.get(opening.wallId) || [];
+      list.push(opening);
+      openingsByWall.set(opening.wallId, list);
+    }
+  }
+  const floorGroups: Array<[DesignFloor, THREE.Group]> = [
+    ['floor1', floorOneGroup],
+    ['floor2', floorTwoGroup],
+    ['floor3', floorThreeGroup],
+  ];
+  for (const [floor, group] of floorGroups) {
+    const base = WALK_BASE[floor];
+    const wallHeight = WALL_HEIGHT[floor];
+    for (const wall of planWalls(floor)) {
+      const [ux, uy] = wallUnit(wall);
+      const length = wallLength(wall);
+      const horizontal = Math.abs(uy) < 0.5;
+      const thickness = wall.thickness / 1000;
+      const segments = wallSegments(wall, openingsByWall.get(wall.id) || []);
+      // 外墙：大面外侧=水泥实拍、内侧=白灰；内墙保持白灰（runs 与洞口共用）
+      let wallMaterial: THREE.Material | THREE.Material[] = materials.wall;
+      if (wall.kind === 'external') {
+        const faces: THREE.Material[] = Array(6).fill(materials.wall);
+        const outer = horizontal ? (wall.y1 < 4200 ? 5 : 4) : (wall.x1 < 6800 ? 1 : 0);
+        faces[outer] = activePresetName() === 'villa3f' ? materials.whiteTile : materials.cement;
+        wallMaterial = faces;
+      }
+      for (const run of segments.runs) {
+        const mid = (run.a + run.b) / 2;
+        const len = (run.b - run.a) / 1000;
+        const cx = wall.x1 + ux * mid;
+        const cy = wall.y1 + uy * mid;
+        const mesh = addBox(
+          group,
+          horizontal ? [len, wallHeight, thickness] : [thickness, wallHeight, len],
+          [geoToSceneX(cx), base + wallHeight / 2, geoToSceneZ(cy)],
+          wallMaterial,
+          wall.id,
+        );
+        mesh.userData.kind = 'wall';
+      }
+      for (const opening of openingsByWall.get(wall.id) || []) {
+        const spanA = opening.center - opening.width / 2;
+        const spanB = opening.center + opening.width / 2;
+        const mid = (spanA + spanB) / 2;
+        const len = (spanB - spanA) / 1000;
+        const cx = wall.x1 + ux * mid;
+        const cy = wall.y1 + uy * mid;
+        const pos: [number, number, number] = [geoToSceneX(cx), 0, geoToSceneZ(cy)];
+        const vertical = openingVerticalRange(opening);
+        if (vertical.bottom > 0.01) {
+          const lower = addBox(
+            group,
+            horizontal ? [len, vertical.bottom / 1000, thickness] : [thickness, vertical.bottom / 1000, len],
+            [pos[0], base + vertical.bottom / 2000, pos[2]],
+            wallMaterial,
+            wall.id,
+          );
+          lower.userData.kind = 'wall';
+        }
+        if (vertical.top < wallHeight * 1000 - 1) {
+          const upperHeight = wallHeight - vertical.top / 1000;
+          const upper = addBox(
+            group,
+            horizontal ? [len, upperHeight, thickness] : [thickness, upperHeight, len],
+            [pos[0], base + vertical.top / 1000 + upperHeight / 2, pos[2]],
+            wallMaterial,
+            wall.id,
+          );
+          upper.userData.kind = 'wall';
+        }
+        if (opening.kind === 'window') {
+          const glassHeight = (vertical.top - vertical.bottom) / 1000;
+          const glass = addBox(
+            group,
+            horizontal ? [len, glassHeight, 0.02] : [0.02, glassHeight, len],
+            [pos[0], base + (vertical.bottom + vertical.top) / 2000, pos[2]],
+            materials.glass,
+            wall.id,
+          );
+          glass.userData.kind = 'glass';
+          glass.castShadow = false;
+          // 农村自建房防盗窗：外窗加竖向铁栅栏（villa3f）
+          if (wall.kind === 'external' && activePresetName() === 'villa3f') {
+            const bars = Math.max(3, Math.round(len / 0.42));
+            const outward = horizontal ? (wall.y1 < 4200 ? -1 : 1) : (wall.x1 < 6800 ? -1 : 1);
+            for (let index = 0; index <= bars; index += 1) {
+              const t = spanA + ((spanB - spanA) * index) / bars;
+              const bx = wall.x1 + ux * t;
+              const by = wall.y1 + uy * t;
+              addBox(
+                group,
+                horizontal ? [0.025, glassHeight, 0.025] : [0.025, glassHeight, 0.025],
+                [geoToSceneX(bx) + (horizontal ? 0 : outward * 0.1), base + (vertical.bottom + vertical.top) / 2000, geoToSceneZ(by) + (horizontal ? outward * 0.1 : 0)],
+                materials.dark,
+              ).userData.kind = 'grill';
+            }
+            for (const ratio of [0.08, 0.92]) {
+              addBox(
+                group,
+                horizontal ? [len, 0.025, 0.025] : [0.025, 0.025, len],
+                [
+                  pos[0] + (horizontal ? 0 : outward * 0.1),
+                  base + vertical.bottom + glassHeight * ratio,
+                  pos[2] + (horizontal ? outward * 0.1 : 0),
+                ],
+                materials.dark,
+              ).userData.kind = 'grill';
+            }
+          }
+          // 外墙窗加深色窗框（外立面可读性）
+          if (wall.id.startsWith('ext-')) {
+            const outward = horizontal ? (wall.y1 < 4200 ? -1 : 1) : (wall.x1 < 6800 ? -1 : 1);
+            const frame = addBox(
+              group,
+              horizontal ? [len + 0.08, glassHeight + 0.08, 0.05] : [0.05, glassHeight + 0.08, len + 0.08],
+              horizontal ? [pos[0], pos[1], pos[2] + outward * 0.07] : [pos[0] + outward * 0.07, pos[1], pos[2]],
+              materials.oakDark,
+              wall.id,
+            );
+            frame.userData.kind = 'frame';
+          }
+        } else if (opening.kind === 'door') {
+          // 门：门框套 + 开启状态门扇（绕铰链旋转，与 2D 门弧一致）+ 把手
+          const leafHeight = (vertical.top - vertical.bottom) / 1000;
+          const frameMat = materials.oakDark;
+          const jambA = addBox(
+            group,
+            horizontal ? [0.07, leafHeight + 0.06, thickness + 0.05] : [thickness + 0.05, leafHeight + 0.06, 0.07],
+            [geoToSceneX(wall.x1 + ux * (spanA + 0.035)), base + (vertical.bottom + vertical.top) / 2000, geoToSceneZ(wall.y1 + uy * (spanA + 0.035))],
+            frameMat,
+            opening.id,
+          );
+          jambA.userData.kind = 'door';
+          const jambB = addBox(
+            group,
+            horizontal ? [0.07, leafHeight + 0.06, thickness + 0.05] : [thickness + 0.05, leafHeight + 0.06, 0.07],
+            [geoToSceneX(wall.x1 + ux * (spanB - 0.035)), base + (vertical.bottom + vertical.top) / 2000, geoToSceneZ(wall.y1 + uy * (spanB - 0.035))],
+            frameMat,
+            opening.id,
+          );
+          jambB.userData.kind = 'door';
+          const leafLen = len - 0.12;
+          const hingeX = wall.x1 + ux * (spanA + 0.06);
+          const hingeY = wall.y1 + uy * (spanA + 0.06);
+          const leafGroup = new THREE.Group();
+          leafGroup.position.set(geoToSceneX(hingeX), base + vertical.bottom / 1000, geoToSceneZ(hingeY));
+          const leaf = addBox(
+            leafGroup,
+            horizontal ? [leafLen, leafHeight, 0.05] : [0.05, leafHeight, leafLen],
+            horizontal ? [leafLen / 2, leafHeight / 2, 0] : [0, leafHeight / 2, leafLen / 2],
+            opening.id === 'door-entry'
+              ? (activePresetName() === 'villa3f' ? materials.entryDoorRed : materials.oakDark)
+              : materials.oak,
+            opening.id,
+          );
+          leaf.userData.kind = 'door';
+          // 入户门：室外台阶 + 入口雨棚（外观一眼认出大门）
+          if (opening.id === 'door-entry') {
+            const entryX = geoToSceneX(wall.x1 + ux * opening.center);
+            const groundZ = geoToSceneZ(0);
+            addBox(floorOneGroup, [1.5, 0.22, 0.42], [entryX, 0.11, groundZ - 0.21], materials.brick);
+            addBox(floorOneGroup, [1.8, 0.11, 0.36], [entryX, 0.055, groundZ - 0.6], materials.brick);
+            addBox(floorOneGroup, [2.1, 0.1, 1.0], [entryX, 2.55, groundZ + 0.3], materials.concrete);
+          }
+          const knobZ = horizontal ? 0.055 : 0;
+          const knobX = horizontal ? 0 : 0.055;
+          const knobPos: [number, number, number] = horizontal
+            ? [leafLen - 0.14, leafHeight * 0.45, knobZ]
+            : [knobX, leafHeight * 0.45, leafLen - 0.14];
+          const knob = addCylinder(leafGroup, 0.022, 0.022, 0.1, 12, knobPos, materials.dark);
+          knob.rotation.x = horizontal ? Math.PI / 2 : 0;
+          knob.rotation.z = horizontal ? 0 : Math.PI / 2;
+          // 开启方向 = 墙行进方向的 swing 侧垂直方向；门扇半开（约 31°）不挡洞口视线
+          const closedDX = ux;
+          const closedDZ = uy;
+          const closedAngle = Math.atan2(-closedDZ, closedDX);
+          const openDX = -uy * (opening.swing ?? 1);
+          const openDZ = ux * (opening.swing ?? 1);
+          const openAngle = Math.atan2(-openDZ, openDX);
+          let angleDiff = openAngle - closedAngle;
+          while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+          while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+          const ajarAngle = closedAngle + angleDiff * 0.92;
+          // 初始关闭：外观视图能清楚看到门扇（E 键 / 点击开门）
+          leafGroup.rotation.y = closedAngle;
+          doorLeafRegistry.set(opening.id, {
+            group: leafGroup,
+            closedAngle,
+            ajarAngle,
+            open: false,
+            anchor: new THREE.Vector3(pos[0], base + 1.0, pos[2]),
+          });
+          group.add(leafGroup);
+        }
+      }
+    }
+  }
 
-  addBox(floorOneGroup, [13.7, 0.18, 8.6], [0, 3.14, 0], materials.concrete, 'ceiling-floor2');
-  addBox(floorTwoGroup, [10.9, 2.65, 0.24], [0, 4.55, -3.4], materials.wall, 'wall-floor2');
-  addBox(floorTwoGroup, [0.24, 2.65, 6.8], [-5.45, 4.55, 0], materials.wall, 'wall-floor2');
-  addBox(floorTwoGroup, [0.24, 2.65, 6.8], [5.45, 4.55, 0], materials.wallDark, 'wall-floor2');
-  addBox(floorTwoGroup, [2.2, 2.65, 0.24], [-4.35, 4.55, 3.4], materials.wall, 'wall-floor2');
-  addBox(floorTwoGroup, [2.4, 2.65, 0.24], [4.2, 4.55, 3.4], materials.wallDark, 'wall-floor2');
-  addBox(floorTwoGroup, [3.5, 0.9, 0.24], [0, 5.55, 3.4], materials.wall, 'wall-floor2');
-  addWindow(floorTwoGroup, [-2.7, 4.65, 3.55], [2.4, 1.55]);
-  addWindow(floorTwoGroup, [3.2, 4.65, 3.55], [2.2, 1.55]);
-  addWindow(floorTwoGroup, [-5.62, 4.52, -0.8], [2.5, 1.65], true);
-  addBox(floorTwoGroup, [11.5, 0.22, 7.2], [0, 5.92, 0], materials.roof);
+  // 楼板按墙网包络参数化（两种 preset 通用）
+  const f1Ext = wallExtents('floor1');
+  addBox(
+    floorOneGroup,
+    [(f1Ext.maxX - f1Ext.minX) / 1000 + 0.1, 0.18, (f1Ext.maxY - f1Ext.minY) / 1000 + 0.1],
+    [geoToSceneX((f1Ext.minX + f1Ext.maxX) / 2), 0.24, geoToSceneZ((f1Ext.minY + f1Ext.maxY) / 2)],
+    materials.terrazzo,
+    'slab-floor2',
+  );
+  // 二层楼板（即 F1 天花）——别墅 preset 在楼梯井位置留洞（四块拼合）；中式宅院整块
+  const f2Ext = wallExtents('floor2');
+  const slabCenterX = geoToSceneX((f2Ext.minX + f2Ext.maxX) / 2);
+  const slabCenterZ = geoToSceneZ((f2Ext.minY + f2Ext.maxY) / 2);
+  const slabW = (f2Ext.maxX - f2Ext.minX) / 1000 + 0.3;
+  const slabD = (f2Ext.maxY - f2Ext.minY) / 1000 + 0.3;
+  const slabHalfX = slabW / 2;
+  const slabHalfZ = slabD / 2;
+  const slabY = 3.14;
+  const hasStairHole = activePresetName() === 'villa118' || activePresetName() === 'villa3f';
+  if (!hasStairHole) {
+    addBox(floorTwoGroup, [slabW, 0.18, slabD], [slabCenterX, slabY, slabCenterZ], materials.concrete, 'ceiling-floor2');
+  } else {
+    const holeX1 = geoToSceneX(STAIR_SLAB_HOLE.x1);
+    const holeX2 = geoToSceneX(STAIR_SLAB_HOLE.x2);
+    const holeZ1 = geoToSceneZ(STAIR_SLAB_HOLE.y2);
+    const holeZ2 = geoToSceneZ(STAIR_SLAB_HOLE.y1);
+    addBox(floorTwoGroup, [holeX1 - (slabCenterX - slabHalfX), 0.18, slabD], [(slabCenterX - slabHalfX + holeX1) / 2, slabY, slabCenterZ], materials.concrete, 'ceiling-floor2');
+    addBox(floorTwoGroup, [(slabCenterX + slabHalfX) - holeX2, 0.18, slabD], [(holeX2 + slabCenterX + slabHalfX) / 2, slabY, slabCenterZ], materials.concrete, 'ceiling-floor2');
+    addBox(floorTwoGroup, [holeX2 - holeX1, 0.18, slabCenterZ + slabHalfZ - holeZ1], [holeX1 + (holeX2 - holeX1) / 2, slabY, (holeZ1 + slabCenterZ + slabHalfZ) / 2], materials.concrete, 'ceiling-floor2');
+    addBox(floorTwoGroup, [holeX2 - holeX1, 0.18, holeZ2 - (slabCenterZ - slabHalfZ)], [holeX1 + (holeX2 - holeX1) / 2, slabY, (slabCenterZ - slabHalfZ + holeZ2) / 2], materials.concrete, 'ceiling-floor2');
+  }
+  // 楼梯踏步（悬挑踏板样式，侧面看是明显的楼梯而非实心块）——仅 118㎡ 别墅 preset 生成
+  if ((activePresetName() === 'villa118' || activePresetName() === 'villa3f') && planWalls('floor1').length > 0) {
+    const treadDepth = (STAIRCASE.y2 - STAIRCASE.y1) / 1000 / STAIRCASE.steps;
+    const riser = STAIRCASE.rise / STAIRCASE.steps;
+    const stepX = geoToSceneX((STAIRCASE.x1 + STAIRCASE.x2) / 2);
+    for (let index = 0; index < STAIRCASE.steps; index += 1) {
+      const top = STAIRCASE.bottomBase + ((index + 1) * STAIRCASE.rise) / STAIRCASE.steps;
+      const zCenter = geoToSceneZ(STAIRCASE.y1) + (index + 0.5) * treadDepth;
+      const step = addBox(floorOneGroup, [0.78, 0.07, treadDepth], [stepX, top - 0.035, zCenter], materials.oak);
+      step.userData.kind = 'stair';
+      const stepUpper = addBox(floorTwoGroup, [0.78, 0.07, treadDepth], [stepX, top - 0.035, zCenter], materials.oak);
+      stepUpper.userData.kind = 'stair';
+      if (activePresetName() === 'villa3f') {
+        // F2→F3 第二跑：同一楼梯几何整体抬高一个层高
+        const stepRise2 = addBox(floorTwoGroup, [0.78, 0.07, treadDepth], [stepX, top - 0.035 + 2.83, zCenter], materials.oak);
+        stepRise2.userData.kind = 'stair';
+      }
+    }
+    // 扶手侧板（西侧，高 0.9m，随坡度）
+    const railLength = Math.hypot(STAIRCASE.y2 - STAIRCASE.y1, STAIRCASE.rise) / 1000;
+    const railAngle = Math.atan2(STAIRCASE.rise, (STAIRCASE.y2 - STAIRCASE.y1) / 1000);
+    const rail = addBox(
+      floorOneGroup,
+      [0.05, 0.06, railLength],
+      [geoToSceneX(STAIRCASE.x1 + 40), STAIRCASE.bottomBase + STAIRCASE.rise / 2 + 0.9, geoToSceneZ((STAIRCASE.y1 + STAIRCASE.y2) / 2)],
+      materials.oakDark,
+    );
+    rail.rotation.x = -railAngle;
+    const railUpper = addBox(
+      floorTwoGroup,
+      [0.05, 0.06, railLength],
+      [geoToSceneX(STAIRCASE.x1 + 40), STAIRCASE.bottomBase + STAIRCASE.rise / 2 + 0.9, geoToSceneZ((STAIRCASE.y1 + STAIRCASE.y2) / 2)],
+      materials.oakDark,
+    );
+    railUpper.rotation.x = -railAngle;
+  }
+  // 坡屋顶：红瓦双坡 + 屋脊 + 两端山墙 + 檐口带（按 F2 墙网包络参数化）
+  const roofRise = 1.7;
+  const roofMinX = geoToSceneX(f2Ext.minX) - 0.25;
+  const roofMaxX = geoToSceneX(f2Ext.maxX) + 0.25;
+  const roofMinZ = geoToSceneZ(f2Ext.minY) - 0.25;
+  const roofMaxZ = geoToSceneZ(f2Ext.maxY) + 0.25;
+  const roofWidth = roofMaxX - roofMinX;
+  const roofDepth = roofMaxZ - roofMinZ;
+  const roofCenterX = (roofMinX + roofMaxX) / 2;
+  const roofCenterZ = (roofMinZ + roofMaxZ) / 2;
+  const roofHalf = roofDepth / 2;
+  const slopeLen = Math.hypot(roofHalf, roofRise) + 0.45;
+  const roofAngle = Math.atan2(roofRise, roofHalf);
+  const roofRidgeY = 5.95 + roofRise;
+  if (activePresetName() === 'villa3f') {
+    // 三层别墅：平屋顶 + 女儿墙 + F3 露台（南侧开敞）+ F2 挑出阳台
+    const f3Ext = wallExtents('floor3');
+    const inX = (f3Ext.minX + f3Ext.maxX) / 2;
+    const inZ = (f3Ext.minY + f3Ext.maxY) / 2;
+    const inW = (f3Ext.maxX - f3Ext.minX) / 1000 + 0.1;
+    const inD = (f3Ext.maxY - f3Ext.minY) / 1000 + 0.1;
+    // F3 室内楼板（顶 6.06）
+    addBox(floorThreeGroup, [inW, 0.18, inD], [geoToSceneX(inX), 5.97, geoToSceneZ(inZ)], materials.concrete, 'ceiling-floor3');
+    // F3 露台楼板：南墙以南到外包络（y 120~5120），同一标高
+    const terTop = 5120;
+    const terBottom = 120;
+    const terD = (terTop - terBottom) / 1000;
+    const terZ = geoToSceneZ((terTop + terBottom) / 2);
+    addBox(floorThreeGroup, [inW, 0.18, terD + 0.1], [geoToSceneX(inX), 5.97, terZ], materials.concrete, 'terrace-slab3');
+    // 平屋顶（室内顶 8.71 上方）+ 女儿墙
+    addBox(floorThreeGroup, [inW, 0.18, inD], [geoToSceneX(inX), 8.8, geoToSceneZ(inZ)], materials.concrete, 'roof-slab3');
+    const parapet = (size: [number, number, number], pos: [number, number, number]): void => {
+      addBox(floorThreeGroup, size, pos, materials.redBrick).userData.kind = 'roof';
+    };
+    parapet([inW, 0.5, 0.12], [geoToSceneX(inX), 8.8 + 0.34, geoToSceneZ(f3Ext.maxY)]);
+    parapet([0.12, 0.5, inD], [geoToSceneX(f3Ext.minX), 8.8 + 0.34, geoToSceneZ(inZ)]);
+    parapet([0.12, 0.5, inD], [geoToSceneX(f3Ext.maxX), 8.8 + 0.34, geoToSceneZ(inZ)]);
+    parapet([inW, 0.5, 0.12], [geoToSceneX(inX), 8.8 + 0.34, geoToSceneZ(f3Ext.minY)]);
+    // 露台栏杆（南/西/东三边，高 1.0m）
+    const terraceRail = (axis: 'x' | 'z', fixed: number, from: number, to: number): void => {
+      const length = Math.abs(to - from) / 1000;
+      if (length <= 0.1) return;
+      const center = (from + to) / 2;
+      const top = 6.06 + 1.0;
+      const sizeX: [number, number, number] = axis === 'z' ? [0.06, 0.06, length] : [length, 0.06, 0.06];
+      const pos: [number, number, number] = axis === 'z'
+        ? [geoToSceneX(fixed), top, geoToSceneZ(center)]
+        : [geoToSceneX(center), top, geoToSceneZ(fixed)];
+      addBox(floorThreeGroup, sizeX, pos, materials.oakDark).userData.kind = 'roof';
+      const posts = Math.max(2, Math.round(length / 1.1));
+      for (let index = 0; index <= posts; index += 1) {
+        const t = from + (to - from) * (index / posts);
+        const postSize: [number, number, number] = axis === 'z' ? [0.05, 1.0, 0.05] : [0.05, 1.0, 0.05];
+        const postPos: [number, number, number] = axis === 'z'
+          ? [geoToSceneX(fixed), 6.06 + 0.5, geoToSceneZ(t)]
+          : [geoToSceneX(t), 6.06 + 0.5, geoToSceneZ(fixed)];
+        addBox(floorThreeGroup, postSize, postPos, materials.oakDark).userData.kind = 'roof';
+      }
+    };
+    // 南沿（沿 X，固定 Z=120）；西/东沿（沿 Z，固定 X=120/13480）
+    terraceRail('x', 120, 120, 13480);
+    terraceRail('z', 120, 120, 5120);
+    terraceRail('z', 13480, 120, 5120);
+    // F2 挑出阳台（南墙 west 段，挑出 1.4m）+ 三面栏杆
+    const bX1 = geoToSceneX(390);
+    const bX2 = geoToSceneX(2010);
+    const bZ1 = geoToSceneZ(120);
+    const bZ2 = geoToSceneZ(-1280);
+    // 阳台板加厚到 260mm（外观能看到板的厚度），外沿下方两根支撑柱承托
+    const balconyThickness = 0.26;
+    addBox(
+      floorTwoGroup,
+      [bX2 - bX1, balconyThickness, bZ1 - bZ2],
+      [(bX1 + bX2) / 2, 3.23 - balconyThickness / 2, (bZ1 + bZ2) / 2],
+      materials.concrete,
+    ).userData.kind = 'trim';
+    const columnZ = (bZ1 + bZ2) / 2;
+    const columnTop = 3.23 - balconyThickness;
+    for (const cx of [bX1 + 0.22, bX2 - 0.22]) {
+      addBox(
+        floorOneGroup,
+        [0.22, columnTop, 0.22],
+        [cx, columnTop / 2, columnZ],
+        materials.concrete,
+      ).userData.kind = 'column';
+      // 柱脚小基座
+      addBox(floorOneGroup, [0.34, 0.12, 0.34], [cx, 0.06, columnZ], materials.brick).userData.kind = 'column';
+    }
+    const balconyRail = (axis: 'x' | 'z', fixed: number, from: number, to: number): void => {
+      const length = Math.abs(to - from) / 1000;
+      if (length <= 0.05) return;
+      const center = (from + to) / 2;
+      const sizeX: [number, number, number] = axis === 'z' ? [0.06, 0.06, length] : [length, 0.06, 0.06];
+      const pos: [number, number, number] = axis === 'z'
+        ? [geoToSceneX(fixed), 3.23 + 1.0, geoToSceneZ(center)]
+        : [geoToSceneX(center), 3.23 + 1.0, geoToSceneZ(fixed)];
+      addBox(floorTwoGroup, sizeX, pos, materials.oakDark).userData.kind = 'trim';
+      const posts = Math.max(2, Math.round(length / 0.9));
+      for (let index = 0; index <= posts; index += 1) {
+        const t = from + (to - from) * (index / posts);
+        const postPos: [number, number, number] = axis === 'z'
+          ? [geoToSceneX(fixed), 3.23 + 0.5, geoToSceneZ(t)]
+          : [geoToSceneX(t), 3.23 + 0.5, geoToSceneZ(fixed)];
+        addBox(floorTwoGroup, [0.05, 1.0, 0.05], postPos, materials.oakDark).userData.kind = 'trim';
+      }
+    };
+    // 南沿（沿 X，固定 Z=-1160）；西/东沿（沿 Z，固定 X=390/2010）
+    balconyRail('x', -1160, 390, 2010);
+    balconyRail('z', 390, 120, -1280);
+    balconyRail('z', 2010, 120, -1280);
+  } else {
+  const northSlope = addBox(floorTwoGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, 5.95 + roofRise / 2, roofCenterZ + roofHalf / 2 - 0.1], materials.tile);
+  northSlope.rotation.x = roofAngle;
+  northSlope.userData.kind = 'roof';
+  const southSlope = addBox(floorTwoGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, 5.95 + roofRise / 2, roofCenterZ - roofHalf / 2 + 0.1], materials.tile);
+  southSlope.rotation.x = -roofAngle;
+  southSlope.userData.kind = 'roof';
+  addBox(floorTwoGroup, [roofWidth + 0.6, 0.2, 0.34], [roofCenterX, roofRidgeY + 0.08, roofCenterZ], materials.oakDark).userData.kind = 'roof';
+  // 山墙（三角封板）
+  for (const endX of [roofMinX, roofMaxX]) {
+    const shape = new THREE.Shape();
+    shape.moveTo(-roofHalf - 0.2, 0);
+    shape.lineTo(roofHalf + 0.2, 0);
+    shape.lineTo(0, roofRise);
+    shape.closePath();
+    const gable = new THREE.Mesh(
+      new THREE.ShapeGeometry(shape),
+      new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.85, side: THREE.DoubleSide }),
+    );
+    gable.rotation.y = Math.PI / 2;
+    gable.position.set(endX, 5.95, roofCenterZ);
+    gable.userData.kind = 'roof';
+    floorTwoGroup.add(gable);
+  }
+  // 檐口带（屋顶下白色线脚圈）
+  addBox(floorTwoGroup, [roofWidth, 0.28, 0.18], [roofCenterX, 5.9, roofMaxZ - 0.1], materials.wallDark).userData.kind = 'roof';
+  addBox(floorTwoGroup, [roofWidth, 0.28, 0.18], [roofCenterX, 5.9, roofMinZ + 0.1], materials.wallDark).userData.kind = 'roof';
+  addBox(floorTwoGroup, [0.18, 0.28, roofDepth], [roofMaxX - 0.1, 5.9, roofCenterZ], materials.wallDark).userData.kind = 'roof';
+  addBox(floorTwoGroup, [0.18, 0.28, roofDepth], [roofMinX + 0.1, 5.9, roofCenterZ], materials.wallDark).userData.kind = 'roof';
+  // 二层阳台栏杆（南/北沿；别墅 preset 避开楼梯井）
+  const railingY = 3.23 + 0.45;
+  const railSeg = (z: number, x1: number, x2: number): void => {
+    const width = x2 - x1;
+    if (width <= 0.1) return;
+    const centerX = (x1 + x2) / 2;
+    addBox(floorTwoGroup, [width, 0.06, 0.06], [centerX, railingY + 0.45, z], materials.oakDark).userData.kind = 'trim';
+    const posts = Math.max(2, Math.round(width / 1.1));
+    for (let index = 0; index <= posts; index += 1) {
+      const px = x1 + (width * index) / posts;
+      addBox(floorTwoGroup, [0.05, 0.45, 0.05], [px, railingY + 0.225, z], materials.oakDark).userData.kind = 'trim';
+    }
+  };
+  railSeg(roofMaxZ - 0.35, roofMinX, roofMaxX);
+  if (activePresetName() === 'villa118') {
+    // 南沿避开楼梯井（scene x 2.16~2.96）
+    railSeg(roofMinZ + 0.35, roofMinX, geoToSceneX(STAIR_SLAB_HOLE.x1) - 0.1);
+    railSeg(roofMinZ + 0.35, geoToSceneX(STAIR_SLAB_HOLE.x2) + 0.1, roofMaxX);
+  } else {
+    railSeg(roofMinZ + 0.35, roofMinX, roofMaxX);
+  }
+  }
 
   const columnMaterial = new THREE.MeshStandardMaterial({
     color: 0x6f7774,
@@ -418,73 +1137,296 @@ function buildHouse(materials: {
   }
   addBox(structureGroup, [13.8, 0.16, 8.6], [0, 3.12, 0], columnMaterial, 'slab-floor2');
 
-  shellGroup.add(floorOneGroup, floorTwoGroup, structureGroup);
+  shellGroup.add(floorOneGroup, floorTwoGroup, floorThreeGroup, structureGroup);
 }
 
-function buildFurniture(materials: {
+interface SceneMaterials {
+  terrazzo: THREE.Material;
+  wall: THREE.Material;
+  cement: THREE.Material;
+  whiteTile: THREE.Material;
+  redBrick: THREE.Material;
+  entryDoorRed: THREE.Material;
+  wallDark: THREE.Material;
   linen: THREE.Material;
   marble: THREE.Material;
+  rug: THREE.Material;
+  grass: THREE.Material;
   oak: THREE.Material;
   oakDark: THREE.Material;
-  rug: THREE.Material;
   sage: THREE.Material;
+  concrete: THREE.Material;
+  roof: THREE.Material;
+  tile: THREE.Material;
+  brick: THREE.Material;
+  paving: THREE.Material;
+  asphalt: THREE.Material;
+  slab: THREE.Material;
   dark: THREE.Material;
-  wall: THREE.Material;
-}): void {
+  screen: THREE.Material;
+  glass: THREE.Material;
+}
+
+const furnitureVariantMaterials = new Map<string, THREE.MeshStandardMaterial>();
+
+/** 门扇运行时状态（行走中 E 键 / 点击开关） */
+const doorLeafRegistry = new Map<string, {
+  group: THREE.Group;
+  closedAngle: number;
+  ajarAngle: number;
+  open: boolean;
+  anchor: THREE.Vector3; // 洞口中心（世界坐标），开门后射线打不到门扇时用它就近拾取
+}>();
+
+function toggleDoor(openingId: string): void {
+  const entry = doorLeafRegistry.get(openingId);
+  if (!entry) return;
+  entry.open = !entry.open;
+  entry.group.rotation.y = entry.open ? entry.ajarAngle : entry.closedAngle;
+}
+
+/** 从相机/点击位置拾取门（返回洞口 id） */
+function pickDoorAt(ndcX: number, ndcY: number, maxDistance = 3.5): string | null {
+  if (!camera) return null;
+  pointer.set(ndcX, ndcY);
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(interactiveMeshes.filter((mesh) => mesh.visible), true);
+  for (const hit of hits) {
+    if (hit.distance > maxDistance) return null;
+    let cursor: THREE.Object3D | null = hit.object;
+    while (cursor && cursor.userData.kind !== 'door') cursor = cursor.parent;
+    if (cursor?.userData.kind === 'door' && cursor.userData.objectId) {
+      return String(cursor.userData.objectId);
+    }
+  }
+  return null;
+}
+
+/** 就近拾取门（开门后门扇偏到一侧，准星射线可能打空） */
+function nearestDoor(maxDistance = 2.4): string | null {
+  if (!camera) return null;
+  let best: string | null = null;
+  let bestDistance = maxDistance;
+  for (const [id, entry] of doorLeafRegistry) {
+    const distance = camera.position.distanceTo(entry.anchor);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = id;
+    }
+  }
+  return best;
+}
+
+function variantMaterial(key: 'oak' | 'walnut' | 'white' | 'gray'): THREE.MeshStandardMaterial {
+  let mat = furnitureVariantMaterials.get(key);
+  if (!mat) {
+    const colors: Record<string, number> = { oak: 0xa87648, walnut: 0x5b3f2c, white: 0xe8e5df, gray: 0x8a9095 };
+    mat = new THREE.MeshStandardMaterial({ color: colors[key], roughness: 0.62 });
+    furnitureVariantMaterials.set(key, mat);
+  }
+  return mat!;
+}
+
+function furnitureBaseMaterial(item: FurnitureItem, materials: SceneMaterials): THREE.Material {
+  if (item.material) return variantMaterial(item.material);
+  if (item.id === 'furn-island') return materials.sage;
+  switch (item.kind) {
+    case 'seating':
+    case 'bed':
+      return materials.linen;
+    case 'table':
+      return materials.oak;
+    case 'appliance':
+      return materials.dark;
+    case 'tv':
+      return materials.dark;
+    case 'aircon':
+      return materials.concrete;
+    case 'sanitary':
+      return materials.marble;
+    default:
+      return materials.oak;
+  }
+}
+
+function dimsKeyOf(item: FurnitureItem): string {
+  return `${item.w}|${item.h}|${item.height}|${item.rotation ?? 0}|${item.material ?? ''}`;
+}
+
+function buildFurnitureParts(parent: THREE.Group, item: FurnitureItem, materials: SceneMaterials): void {
+  const W = item.w / 1000;
+  const D = item.h / 1000;
+  const H = item.height / 1000;
+  const mat = furnitureBaseMaterial(item, materials);
+  const box = (size: [number, number, number], pos: [number, number, number], material: THREE.Material = mat): void => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
+    mesh.position.set(...pos);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+  };
+  const soft = (size: [number, number, number], radius: number, pos: [number, number, number], material: THREE.Material = mat): void => {
+    const safe = [Math.max(size[0], 0.02), Math.max(size[1], 0.02), Math.max(size[2], 0.02)] as [number, number, number];
+    const mesh = new THREE.Mesh(new RoundedBoxGeometry(safe[0], safe[1], safe[2], 4, Math.min(radius, Math.min(safe[0], safe[1], safe[2]) / 2.1)), material);
+    mesh.position.set(...pos);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+  };
+  if (item.shape === 'circle') {
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(W / 2, W / 2, H, 32), mat);
+    cyl.position.set(0, H / 2, 0);
+    cyl.castShadow = true;
+    cyl.receiveShadow = true;
+    parent.add(cyl);
+    return;
+  }
+  if (item.kind === 'seating') {
+    // 靠背在本地 -Z 方向；朝向由 rotation 决定。软包圆角：座箱 + 分体坐垫 + 靠枕
+    soft([W, H * 0.42, D], 0.12, [0, H * 0.24, 0]);
+    const seatCount = Math.max(2, Math.min(3, Math.round(W / 0.85)));
+    for (let index = 0; index < seatCount; index += 1) {
+      const cushionW = (W * 0.92) / seatCount;
+      soft([cushionW * 0.94, H * 0.16, D * 0.62], 0.07,
+        [-W * 0.46 + cushionW * (index + 0.5), H * 0.5, D * 0.12], materials.linen);
+    }
+    soft([W, H * 0.5, D * 0.24], 0.09, [0, H * 0.68, -(D - D * 0.24) / 2]);
+    const backCount = Math.max(2, Math.min(3, Math.round(W / 0.95)));
+    for (let index = 0; index < backCount; index += 1) {
+      const cushionW = (W * 0.88) / backCount;
+      soft([cushionW * 0.9, H * 0.3, D * 0.14], 0.09,
+        [-W * 0.44 + cushionW * (index + 0.5), H * 0.78, -(D - D * 0.24) / 2 + D * 0.04], materials.linen);
+    }
+    soft([D * 0.24, H * 0.58, D], 0.1, [-(W - D * 0.24) / 2, H * 0.4, 0]);
+    soft([D * 0.24, H * 0.58, D], 0.1, [(W - D * 0.24) / 2, H * 0.4, 0]);
+    return;
+  }
+  if (item.kind === 'tv') {
+    // 电视：矮柜 + 落在柜面上方的亮面屏幕（居中，两面观看都成立）
+    soft([W, H * 0.26, D * 0.94], 0.03, [0, (H * 0.26) / 2, 0], materials.oak);
+    soft([W * 0.97, H * 0.55, 0.075], 0.02, [0, H * 0.26 + (H * 0.55) / 2, 0], materials.screen);
+    return;
+  }
+  if (item.kind === 'aircon') {
+    // 空调挂机：悬在 height（H）高度不落地，深色栅缝在机身下缘
+    soft([W, 0.34, D * 0.96], 0.05, [0, H - 0.19, 0], materials.concrete);
+    box([W * 0.98, 0.025, D * 0.9], [0, H - 0.375, 0], materials.dark);
+    return;
+  }
+  if (item.kind === 'bed') {
+    // 床头在本地 -Z 方向。床架 + 床垫 + 床品被层（折角）+ 枕头 + 软包床头板
+    soft([W, H * 0.4, D], 0.08, [0, H * 0.2, 0], materials.oak);
+    soft([W * 0.96, H * 0.3, D * 0.94], 0.07, [0, H * 0.5, D * 0.02], mat);
+    soft([W * 0.98, H * 0.16, D * 0.55], 0.1, [0, H * 0.66, D * 0.18], materials.oak);
+    soft([W * 0.9, H * 0.05, D * 0.12], 0.03, [0, H * 0.73, D * 0.42], materials.marble);
+    soft([W * 0.36, H * 0.14, D * 0.16], 0.06, [-W * 0.22, H * 0.62, -(D / 2 - D * 0.2)], materials.marble);
+    soft([W * 0.36, H * 0.14, D * 0.16], 0.06, [W * 0.22, H * 0.62, -(D / 2 - D * 0.2)], materials.marble);
+    soft([W, H * 0.95, 0.07], 0.025, [0, H * 0.48, -(D / 2 - 0.035)], materials.oak);
+    return;
+  }
+  if (item.kind === 'table') {
+    soft([W, 0.045, D], 0.02, [0, H - 0.0225, 0], materials.oak);
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+      box([0.06, H - 0.05, 0.06], [sx * (W / 2 - 0.09), (H - 0.05) / 2, sz * (D / 2 - 0.09)], materials.oakDark);
+    }
+    return;
+  }
+  box([W, H, D], [0, H / 2, 0]);
+}
+
+function placeFurnitureGroup(group: THREE.Group, item: FurnitureItem, floor: DesignFloor): void {
+  const fp = furnitureFootprint(item);
+  group.position.set(geoToSceneX(fp.x + fp.w / 2), WALK_BASE[floor], geoToSceneZ(fp.y + fp.h / 2));
+  group.rotation.y = THREE.MathUtils.degToRad(-(item.rotation ?? 0));
+}
+
+function refreshFurniture(materials: SceneMaterials): void {
+  if (!invalidFurnitureMaterial) {
+    invalidFurnitureMaterial = new THREE.MeshStandardMaterial({ color: 0xd2543e, roughness: 0.6, transparent: true, opacity: 0.92 });
+  }
+  const seen = new Set<string>();
+  for (const floor of ['floor1', 'floor2', 'floor3'] as const) {
+    const parent = floor === 'floor1' ? furnitureGroup : floor === 'floor2' ? furnitureTwoGroup : furnitureThreeGroup;
+    for (const item of furnitureItems(floor)) {
+      seen.add(item.id);
+      let entry = furnitureMeshRegistry.get(item.id);
+      if (!entry) {
+        // 新增家具（家具库放置）：建组并注册拾取
+        const group = new THREE.Group();
+        const partsGroup = new THREE.Group();
+        group.add(partsGroup);
+        group.userData.objectId = item.id;
+        parent.add(group);
+        interactiveMeshes.push(group);
+        entry = { group, partsGroup, modelGroup: null, modelUrl: null, dimsKey: '' };
+        furnitureMeshRegistry.set(item.id, entry);
+      }
+      const key = dimsKeyOf(item);
+      if (entry.dimsKey !== key) {
+        disposeGroup(entry.partsGroup);
+        buildFurnitureParts(entry.partsGroup, item, materials);
+        entry.dimsKey = key;
+        // 尺寸变了 → GLTF 模型需按新占地重新适配
+        if (entry.modelGroup) {
+          entry.group.remove(entry.modelGroup);
+          disposeGroup(entry.modelGroup);
+          entry.modelGroup = null;
+          entry.modelUrl = null;
+        }
+      }
+      // GLTF 资产管道：有映射且模型就绪 → 挂模型、隐藏参数化替身；失败保持参数化
+      // 注意：就绪回调只做定点挂载，不得重入 refreshFurniture（同步递归 → 栈溢出）
+      const spec = furnitureModelSpec(item);
+      if (spec) {
+        ensureGltfSource(spec.url, () => mountModelIntoEntry(entry, item, spec));
+        mountModelIntoEntry(entry, item, spec);
+      } else if (entry.partsGroup) {
+        entry.partsGroup.visible = true;
+        if (entry.modelGroup) {
+          entry.group.remove(entry.modelGroup);
+          disposeGroup(entry.modelGroup);
+          entry.modelGroup = null;
+          entry.modelUrl = null;
+        }
+      }
+      placeFurnitureGroup(entry.group, item, floor);
+      entry.group.traverse((child) => {
+        if (child instanceof THREE.Mesh) {
+          if (!child.userData.origMaterial) child.userData.origMaterial = child.material;
+          child.material = item.invalid ? invalidFurnitureMaterial : child.userData.origMaterial;
+        }
+      });
+    }
+  }
+  // 已删除的家具：清理组与拾取注册
+  for (const [id, entry] of furnitureMeshRegistry) {
+    if (seen.has(id)) continue;
+    entry.group.parent?.remove(entry.group);
+    disposeGroup(entry.group);
+    const index = interactiveMeshes.indexOf(entry.group);
+    if (index >= 0) interactiveMeshes.splice(index, 1);
+    furnitureMeshRegistry.delete(id);
+  }
+}
+
+function buildFurniture(materials: SceneMaterials): void {
   disposeGroup(furnitureGroup);
   disposeGroup(furnitureTwoGroup);
+  disposeGroup(furnitureThreeGroup);
   disposeGroup(plantFallbackGroup);
-  addBox(furnitureGroup, [9.2, 1.12, 0.15], [-0.6, 0.8, -3.88], materials.wall);
-  addBox(furnitureGroup, [0.15, 1.12, 6.8], [-6.48, 0.8, 0], materials.wall);
-  addBox(furnitureGroup, [0.15, 1.12, 6.8], [6.28, 0.8, 0], materials.wall);
-  addBox(furnitureTwoGroup, [9.1, 1.05, 0.14], [0, 3.78, -3.2], materials.wall);
-  addBox(furnitureTwoGroup, [0.14, 1.05, 6.1], [-5.25, 3.78, 0], materials.wall);
-  addBox(furnitureTwoGroup, [0.14, 1.05, 6.1], [5.25, 3.78, 0], materials.wall);
-
-  const sofa = addRoundedBox(furnitureGroup, [3.3, 0.5, 1.25], 0.12, [-2.7, 0.62, -0.3], materials.linen, 'sofa-linen');
-  sofa.rotation.y = 0.08;
-  addRoundedBox(furnitureGroup, [3.45, 0.72, 0.2], 0.08, [-2.7, 1.05, -0.95], materials.linen, 'sofa-linen');
-  addRoundedBox(furnitureGroup, [0.22, 0.6, 1.25], 0.07, [-4.42, 0.83, -0.3], materials.linen, 'sofa-linen');
-  addRoundedBox(furnitureGroup, [0.22, 0.6, 1.25], 0.07, [-0.98, 0.83, -0.3], materials.linen, 'sofa-linen');
-  addRoundedBox(furnitureGroup, [1.02, 0.16, 0.92], 0.07, [-3.55, 0.83, -0.25], materials.linen, 'sofa-linen');
-  addRoundedBox(furnitureGroup, [1.02, 0.16, 0.92], 0.07, [-2.0, 0.83, -0.25], materials.linen, 'sofa-linen');
-  addRoundedBox(furnitureGroup, [0.48, 0.48, 0.12], 0.04, [-3.75, 1.05, -0.72], materials.sage, 'sofa-linen').rotation.z = -0.16;
-  addRoundedBox(furnitureGroup, [0.48, 0.48, 0.12], 0.04, [-1.72, 1.05, -0.72], materials.rug, 'sofa-linen').rotation.z = 0.13;
-
-  addBox(furnitureGroup, [5.1, 0.045, 3.5], [-2.8, 0.35, -0.1], materials.rug, 'rug-warm');
-  addCylinder(furnitureGroup, 0.78, 0.78, 0.09, 48, [-2.8, 0.58, 1.25], materials.marble, 'coffee-table-marble');
-  addCylinder(furnitureGroup, 0.12, 0.22, 0.45, 20, [-2.8, 0.36, 1.25], materials.oakDark, 'coffee-table-marble');
-
-  addBox(furnitureGroup, [2.6, 0.16, 1.2], [2.7, 0.91, 0.65], materials.oak, 'dining-table-oak');
-  for (const [x, z] of [[1.7, -0.1], [3.7, -0.1], [1.7, 1.4], [3.7, 1.4]]) {
-    addBox(furnitureGroup, [0.12, 0.68, 0.12], [x, 0.54, z], materials.oakDark, 'dining-table-oak');
-  }
-  for (const [x, z] of [[1.9, 2.05], [2.75, 2.05], [3.6, 2.05], [1.9, 0.02], [2.75, 0.02], [3.6, 0.02]]) {
-    addRoundedBox(furnitureGroup, [0.46, 0.07, 0.46], 0.025, [x, 0.66, z], materials.linen, 'dining-chair-set');
-    addRoundedBox(furnitureGroup, [0.42, 0.64, 0.08], 0.025, [x, 0.95, z + (z > 1 ? 0.2 : -0.2)], materials.linen, 'dining-chair-set');
-    for (const lx of [-0.16, 0.16]) {
-      for (const lz of [-0.16, 0.16]) {
-        addBox(furnitureGroup, [0.045, 0.52, 0.045], [x + lx, 0.38, z + lz], materials.oakDark);
-      }
+  furnitureMeshRegistry.clear();
+  for (let index = interactiveMeshes.length - 1; index >= 0; index -= 1) {
+    if (String(interactiveMeshes[index].userData.objectId || '').startsWith('furn-')) {
+      interactiveMeshes.splice(index, 1);
     }
   }
 
-  addBox(furnitureGroup, [2.9, 0.92, 1.1], [3.2, 0.8, -2.35], materials.sage, 'kitchen-island');
-  addBox(furnitureGroup, [3.02, 0.08, 1.2], [3.2, 1.3, -2.35], materials.marble, 'kitchen-island');
-  addBox(furnitureGroup, [2.8, 0.7, 0.55], [-4.3, 0.62, 3.35], materials.oakDark, 'entry-cabinet');
-
-  addRoundedBox(furnitureTwoGroup, [2.5, 0.48, 2.15], 0.08, [2.0, 3.62, 0.2], materials.linen, 'bed-master');
-  addRoundedBox(furnitureTwoGroup, [2.28, 0.7, 0.16], 0.06, [2.0, 3.94, -0.94], materials.oak, 'bed-master');
-  addBox(furnitureTwoGroup, [3.2, 2.4, 0.6], [4.7, 4.45, 2.45], materials.oak, 'wardrobe-oak');
-  addRoundedBox(furnitureTwoGroup, [1.15, 0.46, 2.0], 0.06, [-3.3, 3.6, 0.3], materials.linen, 'bed-child');
-  addBox(furnitureTwoGroup, [1.1, 0.08, 0.56], [-1.5, 3.56, 2.3], materials.oak, 'desk-child');
-  addBox(furnitureTwoGroup, [1.4, 0.08, 0.68], [1.7, 3.58, 2.3], materials.oakDark, 'desk-study');
-  addBox(furnitureTwoGroup, [1.75, 2.15, 0.34], [-2.2, 4.3, 2.7], materials.oakDark, 'bookshelf-study');
-
+  // 装饰：地毯（客厅几何中心对齐）与绿植
+  addBox(furnitureGroup, [3.6, 0.045, 2.6], [-4.9, WALK_BASE.floor1 + 0.02, 1.05], materials.rug, 'rug-warm');
   const potMaterial = new THREE.MeshStandardMaterial({ color: 0x9b765d, roughness: 0.86 });
   const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x4f7458, roughness: 0.92 });
-  addCylinder(plantFallbackGroup, 0.2, 0.15, 0.38, 24, [4.8, 0.54, 2.5], potMaterial);
-  for (const [x, y, z, scale] of [[4.8, 1.05, 2.5, 0.38], [4.58, 1.16, 2.48, 0.28], [5.02, 1.2, 2.54, 0.3]]) {
+  addCylinder(plantFallbackGroup, 0.2, 0.15, 0.38, 24, [4.8, 0.87, 2.5], potMaterial);
+  for (const [x, y, z, scale] of [[4.8, 1.38, 2.5, 0.38], [4.58, 1.49, 2.48, 0.28], [5.02, 1.53, 2.54, 0.3]]) {
     const leaf = new THREE.Mesh(new THREE.SphereGeometry(scale, 16, 12), leafMaterial);
     leaf.position.set(x, y, z);
     leaf.castShadow = true;
@@ -492,11 +1434,209 @@ function buildFurniture(materials: {
   }
   furnitureGroup.add(plantFallbackGroup);
 
-  const pendantMetal = new THREE.MeshStandardMaterial({ color: 0x2e3632, roughness: 0.4, metalness: 0.52 });
-  const pendantGlow = new THREE.MeshStandardMaterial({ color: 0xf2ddba, emissive: 0xffb96b, emissiveIntensity: 0.9 });
-  addCylinder(furnitureGroup, 0.018, 0.018, 1.35, 8, [2.7, 2.42, 0.65], pendantMetal);
-  addCylinder(furnitureGroup, 0.32, 0.22, 0.2, 32, [2.7, 1.78, 0.65], pendantMetal);
-  addCylinder(furnitureGroup, 0.23, 0.23, 0.05, 32, [2.7, 1.7, 0.65], pendantGlow);
+  // 参数化家具 + GLTF 资产管道：实例来自家具响应式 store（几何模型 mm 数据源）
+  for (const floor of ['floor1', 'floor2', 'floor3'] as const) {
+    const parent = floor === 'floor1' ? furnitureGroup : floor === 'floor2' ? furnitureTwoGroup : furnitureThreeGroup;
+    for (const item of furnitureItems(floor)) {
+      const group = new THREE.Group();
+      const partsGroup = new THREE.Group();
+      group.add(partsGroup);
+      group.userData.objectId = item.id;
+      buildFurnitureParts(partsGroup, item, materials);
+      placeFurnitureGroup(group, item, floor);
+      parent.add(group);
+      furnitureMeshRegistry.set(item.id, { group, partsGroup, modelGroup: null, modelUrl: null, dimsKey: dimsKeyOf(item) });
+      interactiveMeshes.push(group);
+    }
+  }
+}
+
+function buildWalkColliders(): void {
+  walkColliders = [];
+  const groups: Array<[DesignFloor, THREE.Group]> = [
+    ['floor1', floorOneGroup],
+    ['floor2', floorTwoGroup],
+    ['floor3', floorThreeGroup],
+  ];
+  for (const [floor, group] of groups) {
+    for (const mesh of group.children) {
+      if (!(mesh instanceof THREE.Mesh)) continue;
+      if (mesh.userData.kind !== 'wall') continue;
+      walkColliders.push({ box: new THREE.Box3().setFromObject(mesh), floor });
+    }
+  }
+}
+
+/** 行走碰撞：圆柱半径 WALK_RADIUS 与所在楼层墙体 + 家具 AABB 求交（轴分离移动）；可踏上的矮家具不阻挡 */
+function walkBlocked(x: number, z: number, base: number, feet = base): boolean {
+  const yMin = base + 0.15;
+  const yMax = base + 1.75;
+  for (const collider of walkColliders) {
+    if (collider.floor !== props.floor) continue;
+    const box = collider.box;
+    if (box.max.y < yMin || box.min.y > yMax) continue;
+    if (x < box.min.x - WALK_RADIUS || x > box.max.x + WALK_RADIUS) continue;
+    if (z < box.min.z - WALK_RADIUS || z > box.max.z + WALK_RADIUS) continue;
+    return true;
+  }
+  // 关闭的门扇阻挡通行：打开后才能穿过（AABB 取世界坐标，含墙高过滤）
+  for (const entry of doorLeafRegistry.values()) {
+    if (entry.open) continue;
+    const box = new THREE.Box3().setFromObject(entry.group);
+    if (box.max.y < yMin || box.min.y > yMax) continue;
+    if (x < box.min.x - WALK_RADIUS || x > box.max.x + WALK_RADIUS) continue;
+    if (z < box.min.z - WALK_RADIUS || z > box.max.z + WALK_RADIUS) continue;
+    return true;
+  }
+  // 家具阻挡（占地外接矩形，来自家具 store）——顶部在 feet+0.55 内的可踏家具不阻挡
+  for (const item of furnitureItems(props.floor)) {
+    const fp = furnitureFootprint(item);
+    const minX = fp.x / 1000 - GEO_OFFSET.x;
+    const maxX = (fp.x + fp.w) / 1000 - GEO_OFFSET.x;
+    const minZ = fp.y / 1000 - GEO_OFFSET.z;
+    const maxZ = (fp.y + fp.h) / 1000 - GEO_OFFSET.z;
+    if (x < minX - WALK_RADIUS || x > maxX + WALK_RADIUS) continue;
+    if (z < minZ - WALK_RADIUS || z > maxZ + WALK_RADIUS) continue;
+    const top = WALK_BASE[props.floor] + item.height / 1000;
+    if (top <= feet + 0.55) continue;
+    return true;
+  }
+  return false;
+}
+
+/** 行走地面高度：楼梯井 > 可踏家具顶（feet+0.55 内） > 楼层地板 */
+function groundAt(geoX: number, geoY: number): number {
+  const hasStair = activePresetName() === 'villa118' && planWalls('floor1').length > 0;
+  if (hasStair && inStairRegion(geoX, geoY)) {
+    return STAIRCASE.bottomBase + stairProgress(geoY) * STAIRCASE.rise;
+  }
+  let base = WALK_BASE[props.floor];
+  const feet = walkGroundBase + jumpState.y;
+  for (const item of furnitureItems(props.floor)) {
+    if (item.invalid) continue;
+    const fp = furnitureFootprint(item);
+    if (geoX <= fp.x || geoX >= fp.x + fp.w || geoY <= fp.y || geoY >= fp.y + fp.h) continue;
+    const top = WALK_BASE[item.floor] + item.height / 1000;
+    if (top <= feet + 0.55) base = Math.max(base, top);
+  }
+  return base;
+}
+
+/** 统一移动入口：键鼠 WASD 与拖拽行走共用（轴分离 + 碰撞 + 室内限位 + 楼梯爬升 + 跳跃 + 家具顶站立） */
+function tryMove(forwardAmount: number, strafeAmount: number): void {
+  if (!camera) return;
+  let geoX = sceneToGeoX(camera.position.x);
+  let geoY = sceneToGeoZ(camera.position.z);
+  const base = groundAt(geoX, geoY);
+  walkGroundBase = base;
+  camera.position.y = base + WALK_EYE + jumpState.y;
+  const forward = new THREE.Vector3();
+  camera.getWorldDirection(forward);
+  forward.y = 0;
+  if (forward.lengthSq() < 1e-6) return;
+  forward.normalize();
+  const right = new THREE.Vector3(-forward.z, 0, forward.x);
+  const move = new THREE.Vector3()
+    .addScaledVector(forward, forwardAmount)
+    .addScaledVector(right, strafeAmount);
+  if (move.lengthSq() === 0) return;
+  const position = camera.position;
+  const nextX = THREE.MathUtils.clamp(position.x + move.x, -WALK_BOUNDS.x, WALK_BOUNDS.x);
+  const nextZ = THREE.MathUtils.clamp(position.z + move.z, -WALK_BOUNDS.z, WALK_BOUNDS.z);
+  const feet = base + jumpState.y;
+  if (!walkBlocked(nextX, position.z, base, feet)) position.x = nextX;
+  if (!walkBlocked(position.x, nextZ, base, feet)) position.z = nextZ;
+  // 楼梯井：钳位梯段宽度，按行进进度插值高度，到顶/到底自动切层（从零模式无楼梯）
+  geoX = sceneToGeoX(position.x);
+  geoY = sceneToGeoZ(position.z);
+  if (activePresetName() === 'villa118' && planWalls('floor1').length > 0 && inStairRegion(geoX, geoY)) {
+    position.x = THREE.MathUtils.clamp(position.x, geoToSceneX(STAIRCASE.x1 + 60), geoToSceneX(STAIRCASE.x2 - 60));
+    geoY = sceneToGeoZ(position.z);
+    const progress = stairProgress(geoY);
+    walkGroundBase = STAIRCASE.bottomBase + progress * STAIRCASE.rise;
+    if (progress >= 0.97 && props.floor === 'floor1') emit('floor-change', 'floor2');
+    else if (progress <= 0.03 && props.floor === 'floor2') emit('floor-change', 'floor1');
+    else if (progress >= 0.97 && props.floor === 'floor2' && activePresetName() === 'villa3f') emit('floor-change', 'floor3');
+    else if (progress <= 0.03 && props.floor === 'floor3' && activePresetName() === 'villa3f') emit('floor-change', 'floor2');
+  } else {
+    walkGroundBase = groundAt(geoX, geoY);
+  }
+  position.y = walkGroundBase + WALK_EYE + jumpState.y;
+}
+
+function updateWalk(now: number): void {
+  if (!camera) return;
+  const dt = Math.min((now - lastFrameTime) / 1000, 0.05);
+  if (dt <= 0) return;
+  // 跳跃物理：重力回落
+  if (jumpState.vy !== 0 || jumpState.y > 0) {
+    jumpState.y += jumpState.vy * dt;
+    jumpState.vy -= 9.8 * dt;
+    if (jumpState.y <= 0) {
+      jumpState.y = 0;
+      jumpState.vy = 0;
+    }
+  }
+  const speed = (walkKeys.has('shift') ? 4.6 : 2.4) * dt;
+  let forwardAmount = 0;
+  let strafeAmount = 0;
+  if (walkKeys.has('w') || walkKeys.has('arrowup')) forwardAmount += speed;
+  if (walkKeys.has('s') || walkKeys.has('arrowdown')) forwardAmount -= speed;
+  if (walkKeys.has('a') || walkKeys.has('arrowleft')) strafeAmount -= speed;
+  if (walkKeys.has('d') || walkKeys.has('arrowright')) strafeAmount += speed;
+  tryMove(forwardAmount, strafeAmount);
+}
+
+/** 进入行走：桌面尝试 PointerLock（鼠标转视角），触屏 / 拒锁时进入拖拽行走（单指走 / 双指转） */
+function enterWalk(): void {
+  if (!camera || !canvasRef.value) return;
+  walkActive.value = true;
+  walkPointers.clear();
+  camera.fov = WALK_FOV;
+  camera.updateProjectionMatrix();
+  const room = DESIGN_ROOMS.find((item) => item.id === props.roomId)
+    || DESIGN_ROOMS.find((item) => item.floor === props.floor)
+    || DESIGN_ROOMS[0];
+  const eyeY = WALK_BASE[props.floor] + WALK_EYE;
+  camera.position.set(room.camera[0], eyeY, room.camera[2]);
+  camera.rotation.order = 'YXZ';
+  camera.lookAt(room.look[0], eyeY, room.look[2]);
+  const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+  walkLook.yaw = euler.y;
+  walkLook.pitch = euler.x;
+  applyPresentation();
+  const canLock = typeof canvasRef.value.requestPointerLock === 'function'
+    && !window.matchMedia('(pointer: coarse)').matches;
+  if (canLock) walkControls?.lock();
+}
+
+function exitWalk(): void {
+  walkActive.value = false;
+  walkKeys.clear();
+  walkPointers.clear();
+  if (camera) {
+    camera.fov = ORBIT_FOV;
+    camera.updateProjectionMatrix();
+  }
+  applyPresentation();
+}
+
+function setupWalkControls(canvas: HTMLCanvasElement): void {
+  if (!camera) return;
+  walkControls?.disconnect();
+  walkControls = new PointerLockControls(camera, canvas);
+  walkControls.addEventListener('lock', () => {
+    walkLocked.value = true;
+    if (!camera) return;
+    camera.fov = WALK_FOV;
+    camera.updateProjectionMatrix();
+    camera.position.y = WALK_BASE[props.floor] + WALK_EYE;
+    applyPresentation();
+  });
+  walkControls.addEventListener('unlock', () => {
+    walkLocked.value = false;
+    exitWalk();
+  });
 }
 
 function mountGltfModel(
@@ -651,12 +1791,14 @@ function loadFurnitureModels(): void {
 
 function buildEnvironment(): void {
   if (!scene) return;
-  const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x786b55, 1.05);
+  const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x786b55, 1.15);
   scene.add(hemi);
   const sun = new THREE.DirectionalLight(0xffefd8, 2.65);
   sun.position.set(-9, 15, 8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(props.quality === 'photo' ? 2048 : 1024, props.quality === 'photo' ? 2048 : 1024);
+  sun.shadow.radius = 4;
+  sun.shadow.bias = -0.0004;
   sun.shadow.camera.left = -18;
   sun.shadow.camera.right = 18;
   sun.shadow.camera.top = 18;
@@ -680,15 +1822,45 @@ function buildMaterials() {
       diffuse: 'textures/wood_floor/wood_floor_diff_1k.jpg',
       arm: 'textures/wood_floor/wood_floor_arm_1k.jpg',
       normal: 'textures/wood_floor/wood_floor_nor_gl_1k.jpg',
-      repeat: 4,
+      repeat: 8,
     }),
     wall: pbrMaterial({
-      color: 0xe6dfd2,
-      diffuse: 'textures/plastered_wall/plastered_wall_diff_1k.jpg',
-      arm: 'textures/plastered_wall/plastered_wall_arm_1k.jpg',
-      normal: 'textures/plastered_wall/plastered_wall_nor_gl_1k.jpg',
-      repeat: 2,
-      roughness: 0.85,
+      // 不用颜色乘染：白墙/水泥的本色由 2K 实拍贴图决定（染成灰蓝是"卡通感"主因）
+      color: 0xffffff,
+      diffuse: 'textures/concrete_wall_001/concrete_wall_001_diff_2k.jpg',
+      arm: 'textures/concrete_wall_001/concrete_wall_001_arm_2k.jpg',
+      normal: 'textures/concrete_wall_001/concrete_wall_001_nor_gl_2k.jpg',
+      repeat: 4,
+      roughness: 0.9,
+    }),
+    // 农村自建房白瓷砖外墙（照片风格）
+    whiteTile: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/long_white_tiles/long_white_tiles_diff_2k.jpg',
+      arm: 'textures/long_white_tiles/long_white_tiles_arm_2k.jpg',
+      normal: 'textures/long_white_tiles/long_white_tiles_nor_gl_2k.jpg',
+      repeat: 4,
+      roughness: 0.35,
+    }),
+    // 红砖压顶 / 门套
+    redBrick: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/red_brick/red_brick_diff_2k.jpg',
+      arm: 'textures/red_brick/red_brick_arm_2k.jpg',
+      normal: 'textures/red_brick/red_brick_nor_gl_2k.jpg',
+      repeat: 3,
+      roughness: 0.9,
+    }),
+    // 红漆双开大门
+    entryDoorRed: new THREE.MeshStandardMaterial({ color: 0x7c2d24, roughness: 0.52, metalness: 0.06 }),
+    // 外墙水泥抹面（2K 实拍）：外墙外表面用，内表面仍是白灰墙
+    cement: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/concrete_wall_001/concrete_wall_001_diff_2k.jpg',
+      arm: 'textures/concrete_wall_001/concrete_wall_001_arm_2k.jpg',
+      normal: 'textures/concrete_wall_001/concrete_wall_001_nor_gl_2k.jpg',
+      repeat: 4,
+      roughness: 0.95,
     }),
     wallDark: pbrMaterial({
       color: 0x6c746f,
@@ -703,7 +1875,7 @@ function buildMaterials() {
       diffuse: 'textures/rough_linen/rough_linen_diff_1k.jpg',
       arm: 'textures/rough_linen/rough_linen_arm_1k.jpg',
       normal: 'textures/rough_linen/rough_linen_nor_gl_1k.jpg',
-      repeat: 2,
+      repeat: 4,
       roughness: 0.9,
     }),
     marble: pbrMaterial({
@@ -711,7 +1883,7 @@ function buildMaterials() {
       diffuse: 'textures/marble_01/marble_01_diff_1k.jpg',
       arm: 'textures/marble_01/marble_01_arm_1k.jpg',
       normal: 'textures/marble_01/marble_01_nor_gl_1k.jpg',
-      repeat: 1.5,
+      repeat: 3,
       roughness: 0.34,
     }),
     rug: pbrMaterial({
@@ -723,11 +1895,11 @@ function buildMaterials() {
       roughness: 1,
     }),
     grass: pbrMaterial({
-      color: 0x7d8f69,
-      diffuse: 'textures/grass_ground/grass_ground_diff_1k.jpg',
-      arm: 'textures/grass_ground/grass_ground_arm_1k.jpg',
-      normal: 'textures/grass_ground/grass_ground_nor_gl_1k.jpg',
-      repeat: 8,
+      color: 0xffffff,
+      diffuse: 'textures/leafy_grass/leafy_grass_diff_2k.jpg',
+      arm: 'textures/leafy_grass/leafy_grass_arm_2k.jpg',
+      normal: 'textures/leafy_grass/leafy_grass_nor_gl_2k.jpg',
+      repeat: 20,
       roughness: 1,
     }),
     oak: new THREE.MeshStandardMaterial({ color: 0xa87648, roughness: 0.62 }),
@@ -735,8 +1907,51 @@ function buildMaterials() {
     sage: new THREE.MeshStandardMaterial({ color: 0x718b79, roughness: 0.68 }),
     concrete: new THREE.MeshStandardMaterial({ color: 0xb8b6ae, roughness: 0.88 }),
     roof: new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.82 }),
+    tile: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/clay_roof_tiles/clay_roof_tiles_diff_2k.jpg',
+      arm: 'textures/clay_roof_tiles/clay_roof_tiles_arm_2k.jpg',
+      normal: 'textures/clay_roof_tiles/clay_roof_tiles_nor_gl_2k.jpg',
+      repeat: 7,
+      roughness: 0.85,
+    }),
+    brick: pbrMaterial({
+      color: 0xa8796a,
+      diffuse: 'textures/brick_wall_003/brick_wall_003_diff_1k.jpg',
+      arm: 'textures/brick_wall_003/brick_wall_003_arm_1k.jpg',
+      normal: 'textures/brick_wall_003/brick_wall_003_nor_gl_1k.jpg',
+      repeat: 3,
+      roughness: 0.9,
+    }),
+    // 实拍材质包（Poly Haven CC0）：石板铺装 / 水磨石地面 / 水泥外墙备用
+    paving: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/rectangular_paving/rectangular_paving_diff_2k.jpg',
+      arm: 'textures/rectangular_paving/rectangular_paving_arm_2k.jpg',
+      normal: 'textures/rectangular_paving/rectangular_paving_nor_gl_2k.jpg',
+      repeat: 8,
+      roughness: 0.92,
+    }),
+    terrazzo: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/terrazzo_tiles/terrazzo_tiles_diff_2k.jpg',
+      arm: 'textures/terrazzo_tiles/terrazzo_tiles_arm_2k.jpg',
+      normal: 'textures/terrazzo_tiles/terrazzo_tiles_nor_gl_2k.jpg',
+      repeat: 6,
+      roughness: 0.42,
+    }),
+    asphalt: pbrMaterial({
+      color: 0x5c5f61,
+      diffuse: 'textures/asphalt_02/asphalt_02_diff_1k.jpg',
+      arm: 'textures/asphalt_02/asphalt_02_arm_1k.jpg',
+      normal: 'textures/asphalt_02/asphalt_02_nor_gl_1k.jpg',
+      repeat: 14,
+      roughness: 0.94,
+    }),
     slab: new THREE.MeshStandardMaterial({ color: 0xd7d4ca, roughness: 0.9 }),
     dark: new THREE.MeshStandardMaterial({ color: 0x303634, roughness: 0.45 }),
+    screen: new THREE.MeshStandardMaterial({ color: 0x10161a, roughness: 0.16, metalness: 0.35 }),
+    glass: new THREE.MeshStandardMaterial({ color: 0xcfe4ea, transparent: true, opacity: 0.25, roughness: 0.12, metalness: 0.05 }),
   };
 }
 
@@ -752,6 +1967,7 @@ function buildScene(): void {
     renderer.domElement.remove();
   }
   textureCache.clear();
+  textureErrorCbs.clear();
   interactiveMeshes.length = 0;
 
   try {
@@ -768,11 +1984,12 @@ function buildScene(): void {
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = props.quality === 'realtime' ? 0.96 : 1.02;
     renderer.shadowMap.enabled = props.quality !== 'realtime';
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = props.quality === 'photo' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
     scene = new THREE.Scene();
     scene.background = new THREE.Color(0xdde7e6);
     camera = new THREE.PerspectiveCamera(38, 1, 0.08, 180);
+    buildComposer();
 
     loadingManager = new THREE.LoadingManager(
       () => {
@@ -792,10 +2009,12 @@ function buildScene(): void {
     );
 
     const materials = buildMaterials();
-    buildSite({ grass: materials.grass, slab: materials.slab });
+    sceneMaterials = materials;
+    buildSite({ grass: materials.grass, slab: materials.slab, brick: materials.brick, paving: materials.paving });
     buildHouse(materials);
+    buildWalkColliders();
     buildFurniture(materials);
-    scene.add(siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup);
+    scene.add(siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup, furnitureThreeGroup);
     buildEnvironment();
 
     const hdriLoader = new HDRLoader(loadingManager);
@@ -805,7 +2024,11 @@ function buildScene(): void {
         if (!scene || disposed) return;
         hdr.mapping = THREE.EquirectangularReflectionMapping;
         scene.environment = hdr;
-        scene.environmentIntensity = props.quality === 'photo' ? 1.3 : 1.0;
+        scene.environmentIntensity = props.quality === 'photo' ? 1.45 : 1.2;
+        // 实拍 HDRI 天空背景：比纯色渐变真实得多；虚化避免抢房子细节
+        scene.background = hdr;
+        scene.backgroundBlurriness = 0.34;
+        scene.backgroundIntensity = props.quality === 'photo' ? 0.62 : 0.5;
       },
       undefined,
       () => {
@@ -813,15 +2036,15 @@ function buildScene(): void {
       },
     );
 
-    loadSofa(materials);
-    loadFurnitureModels();
+    setupWalkControls(canvas);
+    refreshFurniture(materials);
     applyPresentation();
     resize();
     animate();
 
     window.requestAnimationFrame(() => {
       if (disposed || !renderer || !scene || !camera) return;
-      renderer.render(scene, camera);
+      renderFrame();
       markSceneReady('场景已就绪 · PBR 材质与家具后台载入');
     });
   } catch (error) {
@@ -841,22 +2064,51 @@ function applyPresentation(): void {
   const cutaway = props.presentation === 'cutaway' || props.presentation === 'floor1' || props.presentation === 'floor2' || tour;
 
   siteGroup.visible = !tour;
-  floorOneGroup.visible = !floorTwo || exterior;
-  floorTwoGroup.visible = (!floorOne || exterior) && !tour && !cutaway;
+  structureGroup.visible = props.domain === 'structure';
+  const floorThree = props.floor === 'floor3';
+  floorOneGroup.visible = (!floorTwo && !floorThree) || exterior;
+  floorTwoGroup.visible = ((!floorOne && !floorThree) || exterior) && !tour && !cutaway;
+  floorThreeGroup.visible = (floorThree || exterior) && !tour && !cutaway;
   furnitureGroup.visible = props.domain !== 'structure';
 
+  // 屋顶：仅外观与结构域显示（剖切多层结构时不能盖住二层）
+  for (const mesh of interactiveMeshes) {
+    if (mesh.userData.kind === 'roof') {
+      mesh.visible = props.presentation === 'exterior' || props.domain === 'structure';
+    }
+  }
+
   if (props.domain === 'interior' || cutaway) {
-    floorTwoGroup.visible = props.floor === 'floor2' && props.presentation !== 'tour';
-    floorOneGroup.visible = props.floor === 'floor1';
+    // 剖切 = 多层结构：F1/F2 同时显示（上下堆叠）；F1/F2 按钮为单层模式
+    const multi = props.presentation === 'cutaway';
+    floorOneGroup.visible = props.floor === 'floor1' || walkActive.value || multi;
+    floorTwoGroup.visible = props.floor === 'floor2' || walkActive.value || multi;
+    floorThreeGroup.visible = props.floor === 'floor3' || walkActive.value || multi;
+    // 剖切 / 看房模式都显示墙体（俯视时只藏天花），不再出现无墙光板
     for (const mesh of interactiveMeshes) {
       const objectId = String(mesh.userData.objectId || '');
-      if (objectId.startsWith('wall-') || objectId.startsWith('frame-') || objectId.startsWith('ceiling-') || objectId === 'window-south') {
+      // 仅 F1 人眼看房待机时二层楼板当天花隐藏（俯视看进房间）；F2 视角它是地板，必须显示
+      if (
+        objectId === 'ceiling-floor2'
+        && !walkActive.value
+        && props.presentation === 'tour'
+        && props.floor === 'floor1'
+      ) {
+        mesh.visible = false;
+      }
+      if (
+        objectId === 'ceiling-floor3'
+        && !walkActive.value
+        && props.presentation === 'tour'
+        && props.floor === 'floor2'
+      ) {
         mesh.visible = false;
       }
     }
     structureGroup.visible = false;
-    furnitureGroup.visible = props.domain !== 'structure' && props.floor === 'floor1';
-    furnitureTwoGroup.visible = props.domain !== 'structure' && props.floor === 'floor2';
+    furnitureGroup.visible = props.domain !== 'structure' && (props.floor === 'floor1' || multi);
+    furnitureTwoGroup.visible = props.domain !== 'structure' && (props.floor === 'floor2' || multi);
+    furnitureThreeGroup.visible = props.domain !== 'structure' && (props.floor === 'floor3' || multi);
     siteGroup.visible = false;
   }
 
@@ -867,27 +2119,33 @@ function applyPresentation(): void {
     furnitureGroup.visible = false;
     furnitureTwoGroup.visible = false;
     for (const mesh of interactiveMeshes) {
-      const objectId = String(mesh.userData.objectId || '');
-      if (objectId.startsWith('wall-')) mesh.visible = false;
+      if (mesh.userData.kind === 'wall' || mesh.userData.kind === 'glass') mesh.visible = false;
     }
   }
 
-  setView(tour ? 'tour' : exterior ? 'exterior' : frame ? 'frame' : 'cutaway', false);
+  if (!walkActive.value) {
+    setView(tour ? 'tour' : exterior ? 'exterior' : frame ? 'frame' : 'cutaway', false);
+  }
 }
 
 function setView(view: 'exterior' | 'cutaway' | 'frame' | 'tour', animate = true): void {
   if (!camera) return;
   if (view === 'tour') {
+    // 看房待机 = 环游视图：可拖旋转/滚轮缩放/点选，进入行走才锁定鼠标
     const room = DESIGN_ROOMS.find((item) => item.id === props.roomId) || DESIGN_ROOMS[0];
-    camera.position.set(...room.camera);
-    orbit.target.set(...room.look);
-    camera.lookAt(orbit.target);
+    orbit.target.set(room.look[0], room.look[1], room.look[2]);
+    orbit.yaw = 0.78;
+    orbit.pitch = 0.4;
+    orbit.radius = 7.5;
+    applyCamera(animate);
     return;
   }
-  orbit.target.set(0, view === 'exterior' ? 2.6 : 1.15, 0);
-  orbit.yaw = view === 'exterior' ? 0.62 : 0.72;
-  orbit.pitch = view === 'frame' ? 0.64 : view === 'cutaway' ? 0.5 : 0.32;
-  orbit.radius = view === 'exterior' ? 23.5 : view === 'frame' ? 20.5 : 16.8;
+  const tallHouse = activePresetName() === 'villa3f';
+  orbit.target.set(0, view === 'exterior' ? (tallHouse ? 4.4 : 2.6) : view === 'cutaway' ? 2.7 : 1.15, 0);
+  // 大门在南墙（geo 南 = scene -Z）：exterior 视角方位角取 π−0.62，相机转到南侧正对大门
+  orbit.yaw = view === 'exterior' ? Math.PI - 0.62 : 0.72;
+  orbit.pitch = view === 'frame' ? 0.64 : view === 'cutaway' ? 0.55 : 0.32;
+  orbit.radius = view === 'exterior' ? (tallHouse ? 30 : 23.5) : view === 'frame' ? 20.5 : 16.8;
   applyCamera(animate);
 }
 
@@ -910,6 +2168,7 @@ function resize(): void {
   const width = Math.max(canvasRef.value.clientWidth, 1);
   const height = Math.max(canvasRef.value.clientHeight, 1);
   renderer.setSize(width, height, false);
+  composer?.setSize(width, height);
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
 }
@@ -918,12 +2177,85 @@ function animate(): void {
   if (disposed) return;
   animationFrame = requestAnimationFrame(animate);
   if (!renderer || !scene || !camera) return;
-  if (props.presentation === 'tour') applyCamera(true);
-  renderer.render(scene, camera);
+  const now = performance.now();
+  if (walkActive.value && props.presentation === 'tour') updateWalk(now);
+  else if (props.presentation === 'tour') applyCamera(true);
+  lastFrameTime = now;
+  renderFrame();
+}
+
+/** 拾取家具组（objectId 以 furn- 开头） */
+function furnitureGroupAt(event: PointerEvent): THREE.Object3D | null {
+  if (!canvasRef.value || !camera) return null;
+  const rect = canvasRef.value.getBoundingClientRect();
+  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(pointer, camera);
+  const hits = raycaster.intersectObjects(interactiveMeshes.filter((mesh) => mesh.visible), true);
+  for (const hit of hits) {
+    let cursor: THREE.Object3D | null = hit.object;
+    while (cursor) {
+      if (String(cursor.userData.objectId || '').startsWith('furn-')) return cursor;
+      cursor = cursor.parent;
+    }
+  }
+  return null;
 }
 
 function onPointerDown(event: PointerEvent): void {
-  if (props.presentation === 'tour') return;
+  if (walkActive.value) {
+    // 点击门 → 开/关门（触屏与拒锁模式）
+    if (!walkControls?.isLocked) {
+      const doorId = pickDoorAt(
+        (event.clientX / window.innerWidth) * 2 - 1,
+        -(event.clientY / window.innerHeight) * 2 + 1,
+      );
+      if (doorId) {
+        toggleDoor(doorId);
+        return;
+      }
+      walkPointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      canvasRef.value?.setPointerCapture(event.pointerId);
+    } else if (event.button === 0) {
+      // 锁定态按住左键拖动 = 行走（拖动期间关闭鼠标转向）
+      lockedDrag = { x: event.clientX, y: event.clientY };
+      if ('pointerSpeed' in walkControls) walkControls.pointerSpeed = 0;
+      canvasRef.value?.setPointerCapture(event.pointerId);
+    }
+    return;
+  }
+  // 待机（环游视图）与剖切共用：右键平移 → 家具拾取拖拽 → 左键环游旋转
+  if (event.button === 2) {
+    panStart = { x: event.clientX, y: event.clientY };
+    canvasRef.value?.setPointerCapture(event.pointerId);
+    return;
+  }
+  const target = furnitureGroupAt(event);
+  if (target) {
+    const id = String(target.userData.objectId);
+    const item = findFurnitureItem(id);
+    if (item) {
+      canvasRef.value?.setPointerCapture(event.pointerId);
+      emit('select', id);
+      // 家具拖拽只在编辑语境可用（室内域 / 剖切与单层视图）；外观等展示模式仅选中
+      const dragEnabled = props.domain === 'interior' || ['cutaway', 'floor1', 'floor2'].includes(props.presentation);
+      if (!dragEnabled) {
+        dragStart = { x: event.clientX, y: event.clientY, yaw: orbit.yaw, pitch: orbit.pitch, moved: false };
+        return;
+      }
+      const base = WALK_BASE[item.floor];
+      const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -base);
+      const hitPoint = new THREE.Vector3();
+      raycaster.ray.intersectPlane(plane, hitPoint);
+      furnitureDrag = {
+        id,
+        plane,
+        grab: hitPoint.clone().sub(target.position),
+        moved: false,
+      };
+      return;
+    }
+  }
   canvasRef.value?.setPointerCapture(event.pointerId);
   dragStart = {
     x: event.clientX,
@@ -935,7 +2267,68 @@ function onPointerDown(event: PointerEvent): void {
 }
 
 function onPointerMove(event: PointerEvent): void {
-  if (!dragStart || props.presentation === 'tour') return;
+  if (walkActive.value && props.presentation === 'tour') {
+    if (walkControls?.isLocked) {
+      if (lockedDrag) {
+        const dx = event.clientX - lockedDrag.x;
+        const dy = event.clientY - lockedDrag.y;
+        lockedDrag.x = event.clientX;
+        lockedDrag.y = event.clientY;
+        tryMove(-dy * 0.008, dx * 0.008);
+      }
+      return;
+    }
+    const record = walkPointers.get(event.pointerId);
+    if (record && camera) {
+      const dx = event.clientX - record.x;
+      const dy = event.clientY - record.y;
+      record.x = event.clientX;
+      record.y = event.clientY;
+      const primaryId = walkPointers.keys().next().value;
+      if (walkPointers.size >= 2) {
+        // 双指拖动：转视角（只取主指针增量，避免双倍）
+        if (event.pointerId !== primaryId) return;
+        walkLook.yaw -= dx * 0.0045;
+        walkLook.pitch = THREE.MathUtils.clamp(walkLook.pitch - dy * 0.003, -1.2, 1.2);
+        camera.rotation.set(walkLook.pitch, walkLook.yaw, 0, 'YXZ');
+      } else {
+        // 单指 / 鼠标拖动：上拖前进、左右平移
+        tryMove(-dy * 0.008, dx * 0.008);
+      }
+    }
+    return;
+  }
+  if (panStart && camera) {
+    const dx = event.clientX - panStart.x;
+    const dy = event.clientY - panStart.y;
+    panStart.x = event.clientX;
+    panStart.y = event.clientY;
+    const right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+    const scale = orbit.radius * 0.0016;
+    orbit.target.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
+    applyCamera();
+    return;
+  }
+  if (furnitureDrag) {
+    if (!canvasRef.value || !camera) return;
+    const rect = canvasRef.value.getBoundingClientRect();
+    pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointer, camera);
+    const hitPoint = new THREE.Vector3();
+    if (raycaster.ray.intersectPlane(furnitureDrag.plane, hitPoint)) {
+      const target = hitPoint.clone().sub(furnitureDrag.grab);
+      const entry = furnitureMeshRegistry.get(furnitureDrag.id);
+      if (entry && (Math.abs(entry.group.position.x - target.x) > 0.003 || Math.abs(entry.group.position.z - target.z) > 0.003)) {
+        furnitureDrag.moved = true;
+      }
+      // mm 中心点（50mm 吸附 + 室内夹取在 store 内完成）
+      moveFurnitureCenter(furnitureDrag.id, sceneToGeoX(target.x), sceneToGeoZ(target.z));
+    }
+    return;
+  }
+  if (!dragStart) return;
   const dx = event.clientX - dragStart.x;
   const dy = event.clientY - dragStart.y;
   dragStart.moved = dragStart.moved || Math.abs(dx) + Math.abs(dy) > 3;
@@ -945,36 +2338,40 @@ function onPointerMove(event: PointerEvent): void {
 }
 
 function onPointerUp(event: PointerEvent): void {
+  if (walkActive.value) {
+    walkPointers.delete(event.pointerId);
+    if (lockedDrag) {
+      lockedDrag = null;
+      if (walkControls && 'pointerSpeed' in walkControls) walkControls.pointerSpeed = 1;
+    }
+    return;
+  }
+  if (panStart) {
+    panStart = null;
+    return;
+  }
+  if (furnitureDrag) {
+    furnitureDrag = null;
+    return;
+  }
   const drag = dragStart;
   dragStart = null;
-  if (!drag || drag.moved || props.presentation === 'tour') return;
+  if (!drag || drag.moved) return;
   selectAt(event);
 }
 
 function onWheel(event: WheelEvent): void {
-  if (props.presentation === 'tour') return;
+  if (walkActive.value) return;
   orbit.radius = THREE.MathUtils.clamp(orbit.radius + event.deltaY * 0.015, 10, 42);
   applyCamera();
 }
 
 function onKeyDown(event: KeyboardEvent): void {
-  if (props.presentation === 'tour') {
-    const speed = event.shiftKey ? 0.3 : 0.14;
-    const forward = new THREE.Vector3();
-    camera?.getWorldDirection(forward);
-    forward.y = 0;
-    forward.normalize();
-    const right = new THREE.Vector3(forward.z, 0, -forward.x);
-    if (event.key === 'w' || event.key === 'ArrowUp') camera?.position.addScaledVector(forward, speed);
-    if (event.key === 's' || event.key === 'ArrowDown') camera?.position.addScaledVector(forward, -speed);
-    if (event.key === 'a' || event.key === 'ArrowLeft') camera?.position.addScaledVector(right, speed);
-    if (event.key === 'd' || event.key === 'ArrowRight') camera?.position.addScaledVector(right, -speed);
-    if (['w', 'a', 's', 'd', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) {
-      event.preventDefault();
-    }
+  if (walkActive.value) {
+    // 行走移动由 window 键盘监听接管（PointerLock 期间画布不持焦点）
     return;
   }
-  if (event.key === '+' || event.key === '=') orbit.radius = Math.max(10, orbit.radius - 1.2);
+  if (event.key === '+' || event.key === '=') orbit.radius = Math.max(4, orbit.radius - 1.2);
   if (event.key === '-') orbit.radius = Math.min(42, orbit.radius + 1.2);
   applyCamera();
 }
@@ -1025,15 +2422,194 @@ function capturePng(width = 3840, height = 2160): string {
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   applyCamera();
-  renderer.render(scene, camera);
+  renderFrame();
   const result = canvasRef.value.toDataURL('image/png');
   renderer.setPixelRatio(oldPixelRatio);
   renderer.setSize(oldSize.x, oldSize.y, false);
   camera.aspect = oldAspect;
   camera.updateProjectionMatrix();
   resize();
-  renderer.render(scene, camera);
+  renderFrame();
   return result;
+}
+
+/**
+ * 离线渲染（照片级出图）：离屏 WebGL 上下文 + camera.setViewOffset 分块渲染后拼合。
+ * 质量增强：SSAO 环境光遮蔽 + 泛光后处理、亚像素抖动多采样累积（SSAA）、阴影贴图 4096。
+ * 边界：仍是实时 PBR 管线的离线增强（非全局光照 path tracing），比视口实时画面显著更真实，耗时也更长。
+ */
+async function renderOffline(options: OfflineRenderOptions, onProgress?: (ratio: number) => void): Promise<Blob> {
+  if (!scene || !camera) throw new Error('三维视口尚未就绪');
+  if (walkActive.value) throw new Error('行走视角下不可离线渲染，请先退出行走');
+  const { width: fullW, height: fullH } = internalSize(options);
+  const samples = Math.max(1, Math.min(JITTER_PATTERN.length, Math.round(options.samples || 1)));
+
+  // 相机状态保存；按需切到指定视角
+  const savedView = { yaw: orbit.yaw, pitch: orbit.pitch, radius: orbit.radius, target: orbit.target.clone() };
+  const savedAspect = camera.aspect;
+  if (options.viewpoint === 'exterior') setView('exterior', false);
+  else if (options.viewpoint === 'interior') setView('tour', false);
+
+  // 阴影强化：阴影贴图临时提到 4096（dispose 触发重初始化），渲染完恢复
+  const shadowLights: Array<{ light: THREE.DirectionalLight; size: number; radius: number }> = [];
+  scene.traverse((object) => {
+    const light = object as THREE.DirectionalLight;
+    if (light.isDirectionalLight && light.castShadow) {
+      shadowLights.push({ light, size: light.shadow.mapSize.x, radius: light.shadow.radius });
+      light.shadow.mapSize.set(4096, 4096);
+      light.shadow.radius = 6;
+      light.shadow.map?.dispose();
+      light.shadow.map = null;
+    }
+  });
+
+  // 独立离屏上下文：与主画布互不干扰（场景资源会按需上传到该上下文）
+  const offCanvas = document.createElement('canvas');
+  const off = new THREE.WebGLRenderer({ canvas: offCanvas, antialias: true, preserveDrawingBuffer: true });
+  off.outputColorSpace = THREE.SRGBColorSpace;
+  off.toneMapping = THREE.ACESFilmicToneMapping;
+  off.toneMappingExposure = props.quality === 'realtime' ? 0.96 : 1.02;
+  off.shadowMap.enabled = true;
+  off.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  // 离屏后处理链：SSAO 环境光遮蔽 + 轻泛光（与主视口同款）
+  let offComposer: EffectComposer | null = null;
+  let offSsao: SSAOPass | null = null;
+  try {
+    offComposer = new EffectComposer(off);
+    offComposer.addPass(new RenderPass(scene, camera));
+    offSsao = new SSAOPass(scene, camera, OFFLINE_RENDER_TILE, OFFLINE_RENDER_TILE);
+    offSsao.kernelRadius = 0.8;
+    offSsao.minDistance = 0.0008;
+    offSsao.maxDistance = 0.12;
+    offComposer.addPass(offSsao);
+    offComposer.addPass(new UnrealBloomPass(new THREE.Vector2(OFFLINE_RENDER_TILE, OFFLINE_RENDER_TILE), 0.14, 0.5, 0.94));
+    offComposer.addPass(new OutputPass());
+  } catch (error) {
+    console.warn('[design-studio] 离线后处理构建失败，回退直渲染', error);
+    offComposer = null;
+    offSsao = null;
+  }
+
+  const tiles = planTiles(fullW, fullH);
+  const out = document.createElement('canvas');
+  out.width = fullW;
+  out.height = fullH;
+  const ctx = out.getContext('2d');
+
+  try {
+    for (let index = 0; index < tiles.length; index += 1) {
+      const tile = tiles[index];
+      off.setSize(tile.w, tile.h, false);
+      offComposer?.setSize(tile.w, tile.h);
+      for (let sample = 0; sample < samples; sample += 1) {
+        const [jx, jy] = JITTER_PATTERN[sample % JITTER_PATTERN.length];
+        camera.setViewOffset(fullW, fullH, tile.x + jx, tile.y + jy, tile.w, tile.h);
+        camera.aspect = fullW / fullH;
+        camera.updateProjectionMatrix();
+        if (offComposer) {
+          try {
+            offComposer.render();
+          } catch {
+            // 后处理在这块崩了 → 退直渲染，保出图不中断
+            offComposer = null;
+            off.render(scene, camera);
+          }
+        } else {
+          off.render(scene, camera);
+        }
+        // 多帧累积（running average）：第 k 帧（k 从 0 计）以 alpha=1/(k+1) 混入
+        if (ctx) {
+          ctx.globalAlpha = sample === 0 ? 1 : 1 / (sample + 1);
+          ctx.drawImage(offCanvas, 0, 0, tile.w, tile.h, tile.x, tile.y, tile.w, tile.h);
+          ctx.globalAlpha = 1;
+        }
+        onProgress?.((index + (sample + 1) / samples) / tiles.length);
+        // 让出主线程：进度条可刷新，主视口不卡死
+        await new Promise((resolve) => window.setTimeout(resolve, 0));
+      }
+    }
+  } finally {
+    // 恢复相机 / 阴影 / 主视口渲染
+    camera.aspect = savedAspect;
+    camera.clearViewOffset();
+    orbit.yaw = savedView.yaw;
+    orbit.pitch = savedView.pitch;
+    orbit.radius = savedView.radius;
+    orbit.target.copy(savedView.target);
+    applyCamera(false);
+    for (const { light, size, radius } of shadowLights) {
+      light.shadow.mapSize.set(size, size);
+      light.shadow.radius = radius;
+      light.shadow.map?.dispose();
+      light.shadow.map = null;
+    }
+    offComposer?.dispose?.();
+    off.dispose();
+    resize();
+    renderFrame();
+  }
+
+  return await new Promise<Blob>((resolve, reject) => {
+    out.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('离线渲染 PNG 编码失败'))), 'image/png');
+  });
+}
+
+/**
+ * 当前视口真实渲染：CPU/GPU 路径追踪（全局光照 + 真实反射/软阴影，Poly Haven HDRI 环境）。
+ * 与 SSAO 增强版的天壤之别：这是物理级光线模拟，出图接近照片。
+ */
+async function renderPreview(onProgress?: (ratio: number) => void): Promise<string> {
+  if (!scene || !camera || !canvasRef.value) throw new Error('三维视口尚未就绪');
+  const canvas = canvasRef.value;
+  const width = Math.max(320, Math.round((canvas.clientWidth || 1024) * 0.75));
+  const height = Math.max(240, Math.round((canvas.clientHeight || 640) * 0.75));
+  const targetSamples = 24;
+  const offCanvas = document.createElement('canvas');
+  const offRenderer = new THREE.WebGLRenderer({ canvas: offCanvas, antialias: false, preserveDrawingBuffer: true });
+  offRenderer.setPixelRatio(1);
+  offRenderer.setSize(width, height, false);
+  offRenderer.outputColorSpace = THREE.SRGBColorSpace;
+  offRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+  offRenderer.toneMappingExposure = 1.0;
+
+  let tracer: WebGLPathTracer | null = null;
+  try {
+    tracer = new WebGLPathTracer(offRenderer);
+    tracer.renderToCanvas = true;
+    tracer.rasterizeScene = false;
+    tracer.fadeDuration = 0;
+    tracer.renderDelay = 0;
+    tracer.minSamples = 0;
+    tracer.tiles.set(2, 2);
+    tracer.bounces = 4;
+    tracer.multipleImportanceSampling = true;
+    tracer.filterGlossyFactor = 0.4;
+    await tracer.setSceneAsync(scene, camera);
+    tracer.reset();
+    for (let step = 0; step < targetSamples * 2 && tracer.samples < targetSamples; step += 1) {
+      tracer.renderSample();
+      onProgress?.(Math.min(1, tracer.samples / targetSamples));
+      await new Promise((resolve) => window.setTimeout(resolve, 0));
+    }
+    return offCanvas.toDataURL('image/png');
+  } catch (error) {
+    console.warn('[design-studio] 路径追踪失败，回退 SSAO 渲染', error);
+    // 回落：上一版 SSAO + 多采样（能力弱但保证出图不中断）
+    const blob = await renderOffline(
+      { width, height, supersampling: 1, samples: 4, viewpoint: 'current' },
+      onProgress,
+    );
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('视口渲染结果读取失败'));
+      reader.readAsDataURL(blob);
+    });
+  } finally {
+    tracer?.dispose();
+    offRenderer.dispose();
+  }
 }
 
 watch(
@@ -1047,6 +2623,79 @@ watch(
   },
 );
 
+// 家具 store 变化 → 同步 3D（移动 / 改尺寸 / 旋转 / 穿墙高亮）
+watch(
+  () => [furnitureItems('floor1'), furnitureItems('floor2'), furnitureItems('floor3')],
+  () => {
+    if (scene && sceneMaterials) refreshFurniture(sceneMaterials);
+  },
+  { deep: true },
+);
+
+// 平面编辑 store 变化（画墙 / 放门窗）→ 重建墙体壳体 + 行走碰撞（家具组不动）
+watch(
+  () => [planWalls('floor1'), planOpenings('floor1'), planWalls('floor2'), planOpenings('floor2')],
+  () => {
+    if (!scene || !sceneMaterials || !camera) return;
+    // 仅清非家具拾取项（家具注册保留）
+    for (let index = interactiveMeshes.length - 1; index >= 0; index -= 1) {
+      const objectId = String(interactiveMeshes[index].userData.objectId || '');
+      if (!objectId.startsWith('furn-')) interactiveMeshes.splice(index, 1);
+    }
+    buildHouse(sceneMaterials);
+    buildWalkColliders();
+    applyPresentation();
+  },
+  { deep: true },
+);
+
+/** 行走中切层：UI 点击切层瞬移到该层机位；楼梯爬升触发的切层不瞬移（保持连续） */
+watch(() => props.floor, (floor) => {
+  if (!walkActive.value || !camera) return;
+  const geoX = sceneToGeoX(camera.position.x);
+  const geoY = sceneToGeoZ(camera.position.z);
+  if (inStairRegion(geoX, geoY)) return;
+  const room = DESIGN_ROOMS.find((item) => item.floor === floor) || DESIGN_ROOMS[0];
+  const eyeY = WALK_BASE[floor] + WALK_EYE;
+  camera.position.set(room.camera[0], eyeY, room.camera[2]);
+  camera.lookAt(room.look[0], eyeY, room.look[2]);
+  const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
+  walkLook.yaw = euler.y;
+  walkLook.pitch = euler.x;
+});
+
+function onWindowKeyDown(event: KeyboardEvent): void {
+  if (!walkActive.value) return;
+  if (event.key === 'Escape') {
+    exitWalk();
+    return;
+  }
+  if (event.key === ' ' && jumpState.y === 0 && jumpState.vy === 0) {
+    jumpState.vy = 3.6;
+    event.preventDefault();
+    return;
+  }
+  if (event.key === 'e' || event.key === 'E') {
+    if (event.repeat) return; // 长按 E 不反复开关
+    // 准星所指的门；射线打空时（门已开到一侧）按洞口中心就近拾取
+    const doorId = pickDoorAt(0, 0) ?? nearestDoor();
+    if (doorId) toggleDoor(doorId);
+    event.preventDefault();
+    return;
+  }
+  const key = event.key.toLowerCase();
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+    walkKeys.add(key);
+    event.preventDefault();
+  } else if (key === 'shift') {
+    walkKeys.add('shift');
+  }
+}
+
+function onWindowKeyUp(event: KeyboardEvent): void {
+  walkKeys.delete(event.key.toLowerCase());
+}
+
 onMounted(() => {
   void nextTick(() => buildScene());
   if (canvasRef.value) {
@@ -1054,17 +2703,23 @@ onMounted(() => {
     resizeObserver.observe(canvasRef.value);
   }
   window.addEventListener('resize', resize);
+  window.addEventListener('keydown', onWindowKeyDown);
+  window.addEventListener('keyup', onWindowKeyUp);
 });
 
 onBeforeUnmount(() => {
   disposed = true;
   cancelAnimationFrame(animationFrame);
+  walkControls?.disconnect();
+  window.removeEventListener('keydown', onWindowKeyDown);
+  window.removeEventListener('keyup', onWindowKeyUp);
   if (assetStatusTimer !== null) window.clearTimeout(assetStatusTimer);
   resizeObserver?.disconnect();
   window.removeEventListener('resize', resize);
-  for (const group of [siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup, structureGroup]) disposeGroup(group);
+  for (const group of [siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup, furnitureThreeGroup, floorThreeGroup, structureGroup]) disposeGroup(group);
   textureCache.forEach((value) => value.dispose());
   textureCache.clear();
+  textureErrorCbs.clear();
   scene?.traverse((child) => {
     if (child instanceof THREE.Mesh) {
       child.geometry.dispose();
@@ -1074,7 +2729,7 @@ onBeforeUnmount(() => {
   renderer?.dispose();
 });
 
-defineExpose({ capturePng, resetView, focusSelected });
+defineExpose({ capturePng, renderOffline, renderPreview, resetView, focusSelected });
 </script>
 
 <style scoped>
@@ -1308,6 +2963,75 @@ defineExpose({ capturePng, resetView, focusSelected });
   border: 1px solid rgba(255, 255, 255, 0.38);
   border-radius: var(--radius-xs);
   background: rgba(247, 250, 248, 0.45);
+}
+
+.walk-enter {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  padding: 8px 18px;
+  border: 1px solid rgba(255, 255, 255, 0.6);
+  border-radius: 999px;
+  color: #17251f;
+  background: rgba(250, 253, 251, 0.86);
+  font-size: var(--font-size-xs);
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.walk-enter:hover,
+.walk-enter:focus-visible {
+  background: #ffffff;
+  outline: 2px solid var(--color-primary-ring);
+  outline-offset: 2px;
+}
+
+.walk-crosshair {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.92);
+  box-shadow: 0 0 0 1px rgba(23, 37, 31, 0.55);
+  pointer-events: none;
+}
+
+.walk-hint {
+  position: absolute;
+  z-index: 5;
+  left: 50%;
+  bottom: 44px;
+  transform: translateX(-50%);
+  padding: 5px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.95);
+  background: rgba(23, 37, 31, 0.55);
+  font-size: 10px;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+
+.walk-exit {
+  position: absolute;
+  z-index: 5;
+  right: var(--space-3);
+  bottom: 44px;
+  padding: 6px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.95);
+  background: rgba(23, 37, 31, 0.6);
+  font-size: 10px;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
 }
 
 .scene-assets {

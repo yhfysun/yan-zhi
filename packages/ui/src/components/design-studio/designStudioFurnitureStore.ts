@@ -1,0 +1,323 @@
+import { reactive } from 'vue';
+import {
+  furnitureFootprint,
+  furnitureForFloor,
+  furnitureOverlapsWall,
+  type PlanFurniture,
+} from './designStudioGeometry';
+import { activePresetName, planWalls, type PlanFloor } from './designStudioPlanStore';
+
+/**
+ * 家具响应式状态（B2 编辑的唯一写入口）。
+ * 3D 场景、2D 图纸、检查器、DXF 导出全部消费这里的状态；
+ * 几何模型里的 FLOOR*_FURNITURE 只是初始默认值。
+ */
+
+export type FurnitureItem = PlanFurniture & { invalid?: boolean };
+
+const INTERIOR = { minX: 240, minY: 240, maxX: 13360, maxY: 8160 } as const;
+const SNAP = 50;
+
+type FurnitureFloors = Record<PlanFloor, FurnitureItem[]>;
+
+function cloneDefaults(): FurnitureFloors {
+  return {
+    floor1: furnitureForFloor('floor1').map((item) => ({ ...item })),
+    floor2: furnitureForFloor('floor2').map((item) => ({ ...item })),
+    // 仅三层别墅 preset 提供 F3 默认家具；其他 preset F3 无墙网，保持为空
+    floor3: activePresetName() === 'villa3f' ? furnitureForFloor('floor3').map((item) => ({ ...item })) : [],
+  };
+}
+
+const state = reactive<FurnitureFloors>(cloneDefaults());
+
+function find(id: string): FurnitureItem | undefined {
+  return state.floor1.find((item) => item.id === id)
+    || state.floor2.find((item) => item.id === id)
+    || state.floor3.find((item) => item.id === id);
+}
+
+function floorOf(id: string): PlanFloor | undefined {
+  if (state.floor1.some((item) => item.id === id)) return 'floor1';
+  if (state.floor2.some((item) => item.id === id)) return 'floor2';
+  if (state.floor3.some((item) => item.id === id)) return 'floor3';
+  return undefined;
+}
+
+function clampAnchor(item: FurnitureItem): void {
+  // 旋转态下锚点可在室外（占地在内即可）：按占地边界反推锚点位移
+  const fp = furnitureFootprint(item);
+  const dx = Math.min(Math.max(fp.x, INTERIOR.minX), INTERIOR.maxX - fp.w) - fp.x;
+  const dy = Math.min(Math.max(fp.y, INTERIOR.minY), INTERIOR.maxY - fp.h) - fp.y;
+  if (dx) item.x += dx;
+  if (dy) item.y += dy;
+}
+
+function validate(item: FurnitureItem): void {
+  item.invalid = furnitureOverlapsWall(item, item.floor, planWalls(item.floor));
+}
+
+function snap(value: number): number {
+  return Math.round(value / SNAP) * SNAP;
+}
+
+export function furnitureItems(floor: PlanFloor): FurnitureItem[] {
+  // 非 villa3f preset 的 F3 没有墙网：家具一律不显示（避免悬空穿模）
+  if (floor === 'floor3' && activePresetName() !== 'villa3f') return [];
+  return state[floor];
+}
+
+export function findFurnitureItem(id: string): FurnitureItem | undefined {
+  return find(id);
+}
+
+/** 移动（mm，50 吸附），越界自动夹取，穿墙标记 invalid */
+export function moveFurniture(id: string, x: number, y: number): FurnitureItem | undefined {
+  const item = find(id);
+  if (!item) return undefined;
+  item.x = snap(x);
+  item.y = snap(y);
+  clampAnchor(item);
+  validate(item);
+  return item;
+}
+
+/** 键盘微移（不吸附，支持 10mm 精调），越界自动夹取，穿墙标记 invalid */
+export function nudgeFurniture(id: string, dx: number, dy: number): FurnitureItem | undefined {
+  const item = find(id);
+  if (!item) return undefined;
+  item.x += dx;
+  item.y += dy;
+  clampAnchor(item);
+  validate(item);
+  return item;
+}
+
+/** 改尺寸（mm；最小 200，越界自动夹取） */
+export function resizeFurniture(
+  id: string,
+  patch: { w?: number; h?: number; height?: number },
+): FurnitureItem | undefined {
+  const item = find(id);
+  if (!item) return undefined;
+  if (patch.w !== undefined) item.w = Math.max(200, Math.round(patch.w));
+  if (patch.h !== undefined) item.h = Math.max(200, Math.round(patch.h));
+  if (patch.height !== undefined) item.height = Math.max(100, Math.round(patch.height));
+  clampAnchor(item);
+  validate(item);
+  return item;
+}
+
+/** 旋转 90°（绕自身中心），旋转后自动夹回室内 */
+export function rotateFurniture(id: string): FurnitureItem | undefined {
+  const item = find(id);
+  if (!item || item.shape !== 'rect') return undefined;
+  item.rotation = (((item.rotation ?? 0) + 90) % 360) as 0 | 90 | 180 | 270;
+  clampAnchor(item);
+  validate(item);
+  return item;
+}
+
+/** 按占地中心移动（3D 拖拽用；旋转态下中心不变，锚点自动换算） */
+export function moveFurnitureCenter(id: string, centerX: number, centerZ: number): FurnitureItem | undefined {
+  const item = find(id);
+  if (!item) return undefined;
+  item.x = snap(centerX) - item.w / 2;
+  item.y = snap(centerZ) - item.h / 2;
+  clampAnchor(item);
+  validate(item);
+  return item;
+}
+
+/** 恢复默认布局 */
+export function resetFurniture(): void {
+  Object.assign(state, cloneDefaults());
+  for (const floor of ['floor1', 'floor2'] as const) {
+    for (const item of state[floor]) validate(item);
+  }
+}
+
+// ---------- B3 家具库：新增 / 删除 ----------
+
+export interface FurnitureTemplate {
+  key: string;
+  name: string;
+  kind: FurnitureItem['kind'];
+  shape: 'rect' | 'circle';
+  /** 默认占地 宽×深（mm，X/Y 方向） */
+  w: number;
+  h: number;
+  /** 默认高度（mm） */
+  height: number;
+}
+
+/** 参数化家具目录：真实家具默认尺寸，放入后可在检查器改参数 */
+export const FURNITURE_TEMPLATES: readonly FurnitureTemplate[] = [
+  { key: 'sofa', name: '三人沙发', kind: 'seating', shape: 'rect', w: 2280, h: 920, height: 760 },
+  { key: 'armchair', name: '单人沙发', kind: 'seating', shape: 'rect', w: 920, h: 920, height: 760 },
+  { key: 'bed-double', name: '双人床', kind: 'bed', shape: 'rect', w: 1800, h: 2100, height: 560 },
+  { key: 'bed-single', name: '单人床', kind: 'bed', shape: 'rect', w: 1200, h: 2000, height: 520 },
+  { key: 'wardrobe', name: '衣柜', kind: 'cabinet', shape: 'rect', w: 1200, h: 600, height: 2400 },
+  { key: 'nightstand', name: '床头柜', kind: 'cabinet', shape: 'rect', w: 500, h: 450, height: 550 },
+  { key: 'desk', name: '书桌', kind: 'table', shape: 'rect', w: 1400, h: 700, height: 750 },
+  { key: 'dining-table', name: '餐桌', kind: 'table', shape: 'rect', w: 1800, h: 900, height: 750 },
+  { key: 'coffee-table', name: '圆茶几', kind: 'table', shape: 'circle', w: 900, h: 900, height: 430 },
+  { key: 'bookshelf', name: '书架', kind: 'cabinet', shape: 'rect', w: 800, h: 320, height: 2100 },
+  { key: 'fridge', name: '冰箱', kind: 'appliance', shape: 'rect', w: 700, h: 700, height: 1800 },
+  { key: 'tv', name: '电视', kind: 'tv', shape: 'rect', w: 1800, h: 420, height: 1700 },
+  { key: 'aircon', name: '空调挂机', kind: 'aircon', shape: 'rect', w: 280, h: 900, height: 2200 },
+  { key: 'plant', name: '绿植', kind: 'decor', shape: 'rect', w: 600, h: 600, height: 1500 },
+  { key: 'basin', name: '洗手台', kind: 'sanitary', shape: 'rect', w: 700, h: 400, height: 850 },
+];
+
+function overlapsOther(item: FurnitureItem, floor: PlanFloor): boolean {
+  const fp = furnitureFootprint(item);
+  for (const other of state[floor]) {
+    if (other.id === item.id) continue;
+    const ofp = furnitureFootprint(other);
+    if (fp.x < ofp.x + ofp.w && fp.x + fp.w > ofp.x && fp.y < ofp.y + ofp.h && fp.y + fp.h > ofp.y) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const PLACEMENT_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [0, 0], [600, 0], [-600, 0], [0, 600], [0, -600],
+  [600, 600], [-600, 600], [600, -600], [-600, -600],
+  [1200, 0], [-1200, 0], [0, 1200], [0, -1200],
+  [1800, 0], [-1800, 0], [0, 1800], [0, -1800],
+];
+
+let customSeq = 0;
+
+/** 从模板新增家具：优先放在 near（房间中心）附近的无墙无家具空位 */
+export function addFurniture(
+  template: FurnitureTemplate,
+  floor: PlanFloor,
+  near: [number, number],
+): FurnitureItem {
+  customSeq += 1;
+  const item: FurnitureItem = reactive({
+    id: `furn-custom-${template.key}-${customSeq}`,
+    name: `${template.name} ${customSeq}`,
+    floor,
+    kind: template.kind,
+    shape: template.shape,
+    x: 0,
+    y: 0,
+    w: template.w,
+    h: template.h,
+    height: template.height,
+    rotation: 0,
+    invalid: false,
+  });
+  for (const [dx, dy] of PLACEMENT_OFFSETS) {
+    item.x = near[0] + dx - item.w / 2;
+    item.y = near[1] + dy - item.h / 2;
+    clampAnchor(item);
+    if (!furnitureOverlapsWall(item, floor) && !overlapsOther(item, floor)) break;
+  }
+  validate(item);
+  state[floor].push(item);
+  return item;
+}
+
+export function removeFurniture(id: string): void {
+  const floor = floorOf(id);
+  if (!floor) return;
+  const list = state[floor];
+  const index = list.findIndex((item) => item.id === id);
+  if (index >= 0) list.splice(index, 1);
+}
+
+/** 家具换材质款式（3D 即时换色，尺寸与占地不变） */
+export function setFurnitureMaterial(
+  id: string,
+  material: 'oak' | 'walnut' | 'white' | 'gray',
+): FurnitureItem | undefined {
+  const item = find(id);
+  if (!item) return undefined;
+  item.material = material;
+  return item;
+}
+
+// ---------- 撤销/重做快照 ----------
+
+/** 家具重命名（2D 标签与检查器同步） */
+export function renameFurniture(id: string, name: string): FurnitureItem | undefined {
+  const item = find(id);
+  if (!item) return undefined;
+  const trimmed = name.trim();
+  if (!trimmed) return item;
+  item.name = trimmed;
+  return item;
+}
+
+/** 清空全部家具（整体重新布局的起点） */
+export function clearFurniture(): void {
+  state.floor1 = [];
+  state.floor2 = [];
+  state.floor3 = [];
+}
+
+export interface FurnitureSnapshot {
+  floor1: FurnitureItem[];
+  floor2: FurnitureItem[];
+  /** 旧快照（两层时期）没有该字段 → restore 回退空 */
+  floor3: FurnitureItem[];
+}
+
+export function snapshotFurniture(): FurnitureSnapshot {
+  return {
+    floor1: state.floor1.map((item) => ({ ...item })),
+    floor2: state.floor2.map((item) => ({ ...item })),
+    floor3: state.floor3.map((item) => ({ ...item })),
+  };
+}
+
+export function restoreFurniture(snapshot: FurnitureSnapshot): void {
+  state.floor1 = snapshot.floor1.map((item) => ({ ...item }));
+  state.floor2 = snapshot.floor2.map((item) => ({ ...item }));
+  state.floor3 = (snapshot.floor3 ?? []).map((item) => ({ ...item }));
+}
+
+// ---------- AI 智能布局（规则式设计预设 v1） ----------
+
+/** 设计师预设：对称舒适布局（中心坐标 mm + 朝向，均为合法摆位） */
+const AI_LAYOUT_TARGETS: ReadonlyArray<{ id: string; cx: number; cy: number; rotation?: 0 | 90 | 180 | 270 }> = [
+  { id: 'furn-sofa-living', cx: 3600, cy: 800, rotation: 0 },      // 沙发居中南墙（落地窗前），面朝北
+  { id: 'furn-coffee-living', cx: 3600, cy: 2150 },                // 茶几正对沙发
+  { id: 'furn-dining-table', cx: 10220, cy: 6100 },                // 餐桌居中餐厨
+  { id: 'furn-island', cx: 8500, cy: 4410 },                       // 中岛贴 B 轴墙
+  { id: 'furn-bed-master', cx: 2190, cy: 7110, rotation: 180 },    // 主卧床头居中北墙
+  { id: 'furn-wardrobe-oak', cx: 4560, cy: 6060 },                 // 衣柜贴衣帽间西墙
+  { id: 'furn-bed-child', cx: 11660, cy: 7160, rotation: 180 },    // 次卧床头居中北墙
+  { id: 'furn-desk-child', cx: 13060, cy: 2500, rotation: 90 },    // 次卧书桌贴东墙
+  { id: 'furn-desk-study', cx: 8460, cy: 7810 },                   // 书房书桌贴北墙
+  { id: 'furn-sofa-family', cx: 4690, cy: 700, rotation: 0 },      // 家庭厅沙发贴南墙（2 轴墙以西）
+  { id: 'furn-fridge', cx: 13010, cy: 7810 },                      // 冰箱东北角
+];
+
+/** 应用 AI 布局预设，返回处理件数（此后可在 3D 拖拽或检查器微调） */
+export function applyAiLayout(): number {
+  let changed = 0;
+  for (const target of AI_LAYOUT_TARGETS) {
+    const item = find(target.id);
+    if (!item) continue;
+    if (target.rotation !== undefined && item.shape === 'rect') {
+      item.rotation = target.rotation;
+    }
+    item.x = snap(target.cx) - item.w / 2;
+    item.y = snap(target.cy) - item.h / 2;
+    clampAnchor(item);
+    validate(item);
+    changed += 1;
+  }
+  return changed;
+}
+
+// 初始校验一遍（默认布局应全部合法）
+for (const floor of ['floor1', 'floor2', 'floor3'] as const) {
+  for (const item of state[floor]) validate(item);
+}

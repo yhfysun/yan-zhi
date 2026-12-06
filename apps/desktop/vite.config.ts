@@ -102,6 +102,7 @@ export default defineConfig({
     }),
   ],
   resolve: {
+    dedupe: ['three'],
     // 关键：packages/*/src 下有 tsc 编译残留 .js（8月24日旧产物）。Vite 默认 .js 优先于 .ts，
     // 会导致前端加载旧 .js（缺新功能导出，如 localAddDoc → SyntaxError）。让 .ts 优先。
     extensions: ['.ts', '.mjs', '.js', '.vue', '.json'],
@@ -113,8 +114,10 @@ export default defineConfig({
   },
   // 关键：workspace 包是源码软链（非预构建 dist），默认会被 Vite 预打包进 .vite 缓存且不监听 HMR。
   // 排除后改为按需编译并监听源码，改 packages/* 后桌面前端实时热更，无需手动重启。
+  // three 必须在 resolve 层去重：workspace 源码软链 + 预打包排除会产生两份 THREE 实例
   optimizeDeps: {
     exclude: ['@yan-zhi/ui', '@yan-zhi/core', '@yan-zhi/shared'],
+    include: ['three'],
   },
   base: './',
   // 桌面端共享 web 的 public 目录（纹理图片、GeoJSON 等静态资源）

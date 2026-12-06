@@ -5,11 +5,12 @@ export type DesignPresentation =
   | 'frame'
   | 'floor1'
   | 'floor2'
+  | 'floor3'
   | 'tour'
   | 'drawing'
   | 'solid'
   | 'exploded';
-export type DesignFloor = 'floor1' | 'floor2';
+export type DesignFloor = 'floor1' | 'floor2' | 'floor3';
 
 export interface DesignDomainMeta {
   key: DesignDomain;
@@ -82,13 +83,57 @@ export const DESIGN_DOMAINS: readonly DesignDomainMeta[] = [
 
 export const DESIGN_ROOMS: readonly DesignRoom[] = [
   {
+    id: 'courtyard',
+    name: '庭院',
+    floor: 'floor1',
+    area: 36.8,
+    category: 'public',
+    camera: [-1.0, 1.75, -2.2],
+    look: [0.5, 1.5, -1.0],
+    hotspot: [50, 40],
+    objects: [],
+  },
+  {
+    id: 'hall',
+    name: '堂屋',
+    floor: 'floor1',
+    area: 31.2,
+    category: 'public',
+    camera: [-3.4, 1.62, 2.3],
+    look: [-2.0, 1.2, 3.2],
+    hotspot: [30, 30],
+    objects: [],
+  },
+  {
+    id: 'bedroom-cy',
+    name: '正房卧室',
+    floor: 'floor1',
+    area: 30.4,
+    category: 'private',
+    camera: [0.8, 1.62, 2.3],
+    look: [2.4, 1.2, 3.2],
+    hotspot: [55, 30],
+    objects: [],
+  },
+  {
+    id: 'cy-master',
+    name: '主卧',
+    floor: 'floor2',
+    area: 30.4,
+    category: 'private',
+    camera: [-3.4, 4.85, 2.3],
+    look: [-2.0, 4.4, 3.2],
+    hotspot: [30, 40],
+    objects: [],
+  },
+  {
     id: 'living',
     name: '客厅 · 会客区',
     floor: 'floor1',
-    area: 32.4,
+    area: 53.2,
     category: 'public',
-    camera: [-2.8, 1.62, 2.6],
-    look: [4.6, 1.15, -2.8],
+    camera: [-3.2, 1.62, 0.0],
+    look: [1.0, 1.15, 0.3],
     hotspot: [35, 49],
     objects: ['sofa-linen', 'coffee-table-marble', 'rug-warm', 'window-south'],
   },
@@ -96,10 +141,10 @@ export const DESIGN_ROOMS: readonly DesignRoom[] = [
     id: 'dining',
     name: '餐厅 · 岛台',
     floor: 'floor1',
-    area: 14.8,
+    area: 26.4,
     category: 'public',
-    camera: [2.2, 1.58, 1.6],
-    look: [-3.1, 1.05, -2.2],
+    camera: [3.42, 1.58, 0.4],
+    look: [3.42, 1.05, 2.0],
     hotspot: [61, 45],
     objects: ['dining-table-oak', 'dining-chair-set', 'kitchen-island'],
   },
@@ -107,10 +152,10 @@ export const DESIGN_ROOMS: readonly DesignRoom[] = [
     id: 'entry',
     name: '玄关',
     floor: 'floor1',
-    area: 4.2,
+    area: 9.9,
     category: 'service',
-    camera: [5.6, 1.6, 2.2],
-    look: [1.2, 1.1, -3.1],
+    camera: [1.66, 1.6, -2.16],
+    look: [2.6, 1.1, -2.0],
     hotspot: [18, 63],
     objects: ['entry-cabinet'],
   },
@@ -118,10 +163,10 @@ export const DESIGN_ROOMS: readonly DesignRoom[] = [
     id: 'master',
     name: '主卧 · 衣帽间',
     floor: 'floor2',
-    area: 26.1,
+    area: 16.4,
     category: 'private',
-    camera: [-3.8, 4.92, 2.8],
-    look: [3.5, 4.35, -2.5],
+    camera: [-3.5, 4.92, -0.2],
+    look: [-4.5, 4.35, 2.0],
     hotspot: [29, 46],
     objects: ['bed-master', 'wardrobe-oak'],
   },
@@ -129,10 +174,10 @@ export const DESIGN_ROOMS: readonly DesignRoom[] = [
     id: 'child',
     name: '次卧 · 儿童房',
     floor: 'floor2',
-    area: 14.2,
+    area: 14.3,
     category: 'private',
-    camera: [4.2, 4.9, 2.2],
-    look: [-2.8, 4.35, -2.7],
+    camera: [4.86, 4.9, 1.86],
+    look: [5.8, 4.35, 2.6],
     hotspot: [59, 47],
     objects: ['bed-child', 'desk-child'],
   },
@@ -140,10 +185,10 @@ export const DESIGN_ROOMS: readonly DesignRoom[] = [
     id: 'study',
     name: '书房',
     floor: 'floor2',
-    area: 9.6,
+    area: 11.6,
     category: 'private',
-    camera: [-1.8, 4.88, 2.4],
-    look: [1.4, 4.3, -2.6],
+    camera: [1.66, 4.88, 1.86],
+    look: [1.0, 4.3, 3.0],
     hotspot: [76, 58],
     objects: ['desk-study', 'bookshelf-study'],
   },
@@ -450,6 +495,12 @@ const FLOOR_PLAN_ROOMS: Readonly<Record<DesignFloor, readonly DesignPlanRoom[]>>
     { id: 'plan-child', roomId: 'child', x: 174, y: 30, w: 66, h: 50, label: '次卧', area: '14.2㎡' },
     { id: 'plan-bath-f2', roomId: 'master', x: 112, y: 80, w: 48, h: 44, label: '卫生间', area: '6.0㎡' },
     { id: 'plan-study', roomId: 'study', x: 160, y: 80, w: 80, h: 44, label: '书房', area: '9.6㎡' },
+  ],
+  floor3: [
+    { id: 'plan-bed3', roomId: 'bed3', x: 34, y: 30, w: 78, h: 94, label: '卧室三', area: '24.0㎡' },
+    { id: 'plan-bed4', roomId: 'bed4', x: 112, y: 30, w: 62, h: 50, label: '卧室四', area: '12.6㎡' },
+    { id: 'plan-bath-f3', roomId: 'bed3', x: 112, y: 80, w: 48, h: 44, label: '卫生间', area: '6.0㎡' },
+    { id: 'plan-terrace', roomId: 'terrace', x: 160, y: 80, w: 80, h: 44, label: '露台', area: '18.5㎡' },
   ],
 };
 

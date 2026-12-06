@@ -16,6 +16,7 @@ export default defineConfig({
     }),
   ],
   resolve: {
+    dedupe: ['three'],
     extensions: ['.ts', '.mjs', '.js', '.vue', '.json'],
     alias: {
       '@yan-zhi/ui': resolve(__dirname, '../../packages/ui/src'),
@@ -24,8 +25,10 @@ export default defineConfig({
     },
   },
   // workspace 包为源码软链：排除预打包，使改 packages/* 源码后前端实时热更。
+  // three 必须在 resolve 层去重：workspace 源码软链 + 预打包排除会产生两份 THREE 实例
   optimizeDeps: {
     exclude: ['@yan-zhi/ui', '@yan-zhi/core', '@yan-zhi/shared'],
+    include: ['three'],
   },
   server: {
     port: 5173,

@@ -45,6 +45,16 @@
         <button type="button" class="ds-icon-button" title="项目总览" aria-label="项目总览" @click="overviewOpen = true">
           <LayoutDashboard :size="15" />
         </button>
+        <button
+          v-if="state.domain !== 'mechanical'"
+          type="button"
+          class="ds-icon-button"
+          title="离线渲染"
+          aria-label="离线渲染"
+          @click="renderOpen = true"
+        >
+          <Aperture :size="15" />
+        </button>
         <el-dropdown trigger="click" @command="handleExport">
           <button type="button" class="ds-export-button">
             <Download :size="15" />
@@ -56,8 +66,14 @@
               <el-dropdown-item command="plan" :disabled="state.domain === 'mechanical'">
                 <FileImage :size="14" />当前楼层平面 SVG
               </el-dropdown-item>
+              <el-dropdown-item command="dxf-plan" :disabled="state.domain === 'mechanical'">
+                <FileImage :size="14" />楼层平面 DXF（CAD）
+              </el-dropdown-item>
               <el-dropdown-item command="mechanical" :disabled="state.domain !== 'mechanical'">
                 <FileImage :size="14" />机械工程图 SVG
+              </el-dropdown-item>
+              <el-dropdown-item command="dxf-mechanical" :disabled="state.domain !== 'mechanical'">
+                <FileImage :size="14" />机械零件 DXF（CAD）
               </el-dropdown-item>
               <el-dropdown-item command="png" :disabled="state.domain === 'mechanical'">
                 <Camera :size="14" />当前视口 4K PNG
@@ -81,17 +97,38 @@
         </button>
       </div>
 
-      <div class="ds-toolgroup" aria-label="建模工具">
+      <div v-if="state.domain !== 'mechanical' && state.viewMode === '2d'" class="ds-toolgroup" aria-label="平面编辑工具">
         <button
-          v-for="tool in activeTools"
+          v-for="tool in PLAN_TOOLS"
           :key="tool.key"
           type="button"
           :class="{ active: activeTool === tool.key }"
           :aria-pressed="activeTool === tool.key"
+          :title="tool.key === 'select' ? '选择：点击查看构件' : tool.key === 'wall' ? '画墙：两点画墙，右键/Esc 取消' : '点墙放门窗：自动编号'"
           @click="activeTool = tool.key"
         >
           <component :is="tool.icon" :size="14" />
           {{ tool.label }}
+        </button>
+        <button
+          type="button"
+          :class="{ active: showGrid }"
+          :aria-pressed="showGrid"
+          title="轴网显隐"
+          @click="showGrid = !showGrid"
+        >
+          <Grid3X3 :size="14" />
+          轴网
+        </button>
+        <button
+          type="button"
+          :class="{ active: showDim }"
+          :aria-pressed="showDim"
+          title="尺寸标注显隐"
+          @click="showDim = !showDim"
+        >
+          <Ruler :size="14" />
+          尺寸
         </button>
       </div>
 
@@ -120,6 +157,18 @@
             3D
           </button>
         </div>
+        <div v-if="state.domain !== 'mechanical' && state.viewMode === '2d'" class="ds-segment" role="group" aria-label="楼层">
+          <button
+            v-for="floor in availableFloors"
+            :key="floor.key"
+            type="button"
+            :class="{ active: state.floor === floor.key }"
+            :aria-pressed="state.floor === floor.key"
+            @click="selectFloor(floor.key)"
+          >
+            {{ floor.label.replace(/ F\d.*/, '') }}
+          </button>
+        </div>
         <div v-if="state.domain !== 'mechanical' && state.viewMode === '3d'" class="ds-segment" role="group" aria-label="视图">
           <button
             v-for="view in presentationOptions"
@@ -133,6 +182,25 @@
           </button>
         </div>
         <button
+          v-if="state.domain !== 'mechanical' && state.viewMode === '3d' && !photoOverlay"
+          type="button"
+          class="ds-reset"
+          title="把当前 3D 视口离线渲染成真实质感"
+          :disabled="photoRendering"
+          @click="renderCurrentView"
+        >
+          <Sparkles :size="14" />
+        </button>
+        <button
+          v-if="photoOverlay"
+          type="button"
+          class="ds-reset"
+          title="返回实时视口"
+          @click="photoOverlay = ''"
+        >
+          <RotateCcw :size="14" />
+        </button>
+        <button
           type="button"
           class="ds-reset"
           :title="state.viewMode === '2d' ? '适合窗口' : '重置视口'"
@@ -140,19 +208,6 @@
           @click="resetView"
         >
           <RotateCcw :size="14" />
-        </button>
-      </div>
-
-      <div v-if="state.domain !== 'mechanical' && state.viewMode === '3d'" class="ds-quality" role="group" aria-label="渲染质量">
-        <button
-          v-for="quality in QUALITY_OPTIONS"
-          :key="quality.key"
-          type="button"
-          :class="{ active: state.quality === quality.key }"
-          :aria-pressed="state.quality === quality.key"
-          @click="state.quality = quality.key"
-        >
-          {{ quality.label }}
         </button>
       </div>
     </div>
@@ -213,8 +268,14 @@
             ref="planRef"
             :floor="state.floor"
             :selected-room-id="state.roomId"
+            :tool="activeTool"
+            :show-axis="showGrid"
+            :show-dim="showDim"
             @select-room="selectPlanRoom"
             @create-model="createModelFromPlan"
+            @edited="onPlanEdited"
+            @pick="onPicked"
+            @edit-request="onEditRequest"
           />
           <DesignStudioScene
             v-else
@@ -227,17 +288,25 @@
             :room-id="state.roomId"
             @select="selectObject"
             @enter-room="enterRoom"
+            @floor-change="onSceneFloorChange"
             @error="onSceneError"
           />
 
-          <div v-if="selectedObject" class="ds-selection-chip">
+          <img
+            v-if="photoOverlay"
+            class="ds-photo-overlay"
+            :src="photoOverlay"
+            alt="当前视口真实渲染结果"
+          />
+          <div v-if="photoRendering" class="ds-photo-progress">真实渲染中 · {{ photoProgress }}%</div>
+          <div v-if="selectedObject && !selectedFurniture" class="ds-selection-chip">
             <span>{{ selectedObject.type }}</span>
             <strong>{{ selectedObject.name }}</strong>
             <small>{{ selectedObject.dimensions }}</small>
           </div>
 
           <button
-            v-if="state.domain !== 'mechanical' && state.viewMode === '3d'"
+            v-if="state.domain !== 'mechanical'"
             type="button"
             class="ds-camera-button"
             title="当前视口全屏查看"
@@ -278,8 +347,8 @@
 
         <div v-if="state.domain !== 'mechanical' && state.viewMode === '3d'" class="ds-plan-strip">
           <div class="ds-plan-copy">
-            <span>{{ state.floor === 'floor2' ? 'F2' : 'F1' }} · PLAN</span>
-            <strong>{{ state.floor === 'floor2' ? '二层平面' : '一层平面' }}</strong>
+            <span>{{ FLOOR_LABELS[state.floor] }} · PLAN</span>
+            <strong>{{ FLOOR_NAMES[state.floor] }}平面</strong>
             <small>由当前模型视图派生 · 1:100</small>
           </div>
           <div class="ds-plan-preview" aria-hidden="true" v-html="floorPlanPreview" />
@@ -324,7 +393,110 @@
         </div>
 
         <div v-if="rightTab === 'inspector'" class="ds-inspector">
-          <section v-if="selectedObject" class="ds-inspector-card">
+          <section v-if="isBuildingDomain && selectedFurniture" class="ds-inspector-card">
+            <div class="ds-object-title">
+              <span><Boxes :size="17" /></span>
+              <div>
+                <strong>{{ selectedFurniture.name }}</strong>
+                <small>固定家具 · {{ FLOOR_LABELS[selectedFurniture.floor] }} · 可拖拽编辑</small>
+              </div>
+              <button type="button" title="在视口中聚焦" aria-label="在视口中聚焦" @click="focusSelection">
+                <Focus :size="14" />
+              </button>
+            </div>
+            <dl class="ds-properties">
+              <div><dt>占地</dt><dd>{{ selectedFurnitureFp?.w }} × {{ selectedFurnitureFp?.h }} mm</dd></div>
+              <div><dt>高度</dt><dd>{{ selectedFurniture.height }} mm</dd></div>
+              <div><dt>旋转</dt><dd>{{ selectedFurniture.rotation ?? 0 }}°</dd></div>
+              <div><dt>中心 X / Y</dt><dd>{{ selectedFurniture.x + (selectedFurnitureFp?.w ?? 0) / 2 }} / {{ selectedFurniture.y + (selectedFurnitureFp?.h ?? 0) / 2 }} mm</dd></div>
+            </dl>
+            <div class="ds-furniture-edit">
+              <label class="ds-name-edit">名称<el-input :model-value="selectedFurniture.name" @change="(value: string) => renameSelectedFurniture(value)" /></label>
+              <label>宽 mm<el-input-number :model-value="selectedFurniture.w" :min="200" :max="8000" :step="50" @change="setFurnitureWidth" /></label>
+              <label>深 mm<el-input-number :model-value="selectedFurniture.h" :min="200" :max="8000" :step="50" @change="setFurnitureDepth" /></label>
+              <label>高 mm<el-input-number :model-value="selectedFurniture.height" :min="100" :max="3000" :step="50" @change="setFurnitureHeight" /></label>
+              <label>中心 X<el-input-number :model-value="Math.round(selectedFurniture.x + (selectedFurnitureFp?.w ?? 0) / 2)" :min="0" :max="13600" :step="50" @change="setFurnitureCenterX" /></label>
+              <label>中心 Y<el-input-number :model-value="Math.round(selectedFurniture.y + (selectedFurnitureFp?.h ?? 0) / 2)" :min="0" :max="8400" :step="50" @change="setFurnitureCenterY" /></label>
+              <div class="ds-furniture-actions">
+                <button type="button" @click="rotateSelectedFurniture">旋转 90°</button>
+                <button type="button" @click="removeSelectedFurniture">删除家具</button>
+                <button type="button" @click="resetFurniture">恢复默认</button>
+              </div>
+              <div class="ds-material-picker">
+                <span>材质款式</span>
+                <button
+                  v-for="[key, label] in FURNITURE_MATERIALS"
+                  :key="key"
+                  type="button"
+                  :class="{ active: selectedFurniture.material === key }"
+                  @click="changeFurnitureMaterial(key)"
+                >
+                  {{ label }}
+                </button>
+              </div>
+            </div>
+            <div v-if="selectedFurniture.invalid" class="ds-invalid-warning">
+              <TriangleAlert :size="13" />
+              <span>与墙体相交：3D 视口中红色高亮，移动或改尺寸后自动消除</span>
+            </div>
+          </section>
+
+          <section v-else-if="selectedRoom" class="ds-inspector-card">
+            <div class="ds-object-title">
+              <span><House :size="17" /></span>
+              <div>
+                <strong>{{ selectedRoom.name }}</strong>
+                <small>房间 · {{ FLOOR_LABELS[selectedRoom.floor] }} · 点 2D 房间名可选中</small>
+              </div>
+            </div>
+            <dl class="ds-properties">
+              <div><dt>默认名</dt><dd>{{ selectedRoom.name }}</dd></div>
+            </dl>
+            <div class="ds-furniture-edit">
+              <label class="ds-name-edit">名称<el-input :model-value="roomDisplayName(selectedRoom!.id, selectedRoom!.name)" @change="(value: string) => renameRoomById(selectedRoom!.id, value)" /></label>
+            </div>
+          </section>
+
+          <section v-else-if="selectedOpening" class="ds-inspector-card">
+            <div class="ds-object-title">
+              <span><DoorOpen :size="17" /></span>
+              <div>
+                <strong>{{ selectedOpening.code }}</strong>
+                <small>{{ selectedOpening.kind === 'door' ? '门' : '窗' }} · {{ FLOOR_LABELS[state.floor] }} · 可编辑</small>
+              </div>
+            </div>
+            <dl class="ds-properties">
+              <div><dt>宽度</dt><dd>{{ selectedOpening.width }} mm</dd></div>
+              <div><dt>类型</dt><dd>{{ selectedOpening.kind === 'door' ? '门 M 系列' : '窗 C 系列' }}</dd></div>
+            </dl>
+            <div class="ds-furniture-edit">
+              <label>宽 mm<el-input-number :model-value="selectedOpening.width" :min="300" :max="4000" :step="50" @change="(value: number | undefined) => patchOpeningWidth(value)" /></label>
+              <div class="ds-furniture-actions">
+                <button type="button" @click="deleteSelectedOpening">删除门窗</button>
+              </div>
+            </div>
+          </section>
+
+          <section v-else-if="selectedWall" class="ds-inspector-card">
+            <div class="ds-object-title">
+              <span><Frame :size="17" /></span>
+              <div>
+                <strong>{{ selectedWall.kind === 'external' ? '外墙' : '内墙' }}</strong>
+                <small>{{ selectedWall.id }} · {{ FLOOR_LABELS[state.floor] }}</small>
+              </div>
+            </div>
+            <dl class="ds-properties">
+              <div><dt>长度</dt><dd>{{ Math.round(wallLength(selectedWall)) }} mm</dd></div>
+              <div><dt>厚度</dt><dd>{{ selectedWall.thickness }} mm</dd></div>
+            </dl>
+            <div class="ds-furniture-edit">
+              <div class="ds-furniture-actions">
+                <button type="button" @click="deleteSelectedWall">删除墙体</button>
+              </div>
+            </div>
+          </section>
+
+          <section v-else-if="selectedObject" class="ds-inspector-card">
             <div class="ds-object-title">
               <span><component :is="objectIcon(selectedObject.type)" :size="17" /></span>
               <div>
@@ -341,6 +513,51 @@
               <div><dt>楼层</dt><dd>{{ floorLabel(selectedObject.floor) }}</dd></div>
               <div><dt>状态</dt><dd>{{ statusLabel(selectedObject.status) }}</dd></div>
             </dl>
+          </section>
+
+          <section v-if="isBuildingDomain" class="ds-furniture-library" aria-label="家具库">
+            <header>
+              <span>FURNITURE LIBRARY</span>
+              <strong>家具库 · 点击放置到 {{ FLOOR_LABELS[state.floor] }}</strong>
+              <div class="ds-sample-switch" role="group" aria-label="样例切换">
+                <button type="button" :class="{ active: activePresetName() === 'villa118' }" @click="switchSample('villa118')">118㎡ 三居</button>
+                <button type="button" :class="{ active: activePresetName() === 'villa3f' }" @click="switchSample('villa3f')">三层别墅</button>
+                <button type="button" :class="{ active: activePresetName() === 'courtyard' }" @click="switchSample('courtyard')">中式宅院</button>
+              </div>
+              <label class="ds-ai-instruction">
+                <el-input
+                  v-model.trim="aiInstruction"
+                  type="textarea"
+                  :rows="2"
+                  resize="none"
+                  placeholder="告诉 AI 你的布局需求，如：主卧要双人床+衣柜，客厅留观影区，厨房要岛台"
+                  @keydown.enter.prevent="runAiInstruction"
+                />
+              </label>
+              <button type="button" class="ds-ai-layout" @click="runAiInstruction">
+                <Sparkles :size="12" />AI 生成布局
+              </button>
+              <button type="button" class="ds-ai-layout" @click="runAiLayout">
+                规则布局（无 LLM 时兜底）
+              </button>
+              <button type="button" class="ds-clear-furniture" @click="onClearFurniture">
+                清空家具 · 重新布局
+              </button>
+              <button type="button" class="ds-clear-furniture" @click="onStartFromScratch">
+                从零开始 · 空户型自己画
+              </button>
+            </header>
+            <div class="ds-furniture-grid">
+              <button
+                v-for="template in FURNITURE_TEMPLATES"
+                :key="template.key"
+                type="button"
+                @click="addFromTemplate(template)"
+              >
+                <strong>{{ template.name }}</strong>
+                <small>{{ template.shape === 'circle' ? `Ø${template.w}` : `${template.w}×${template.h}` }} · 高 {{ template.height }}</small>
+              </button>
+            </div>
           </section>
 
           <section class="ds-check-card">
@@ -441,6 +658,9 @@
             ref="aiPlanRef"
             :floor="state.floor"
             :selected-room-id="state.roomId"
+            :tool="'select'"
+            :show-axis="showGrid"
+            :show-dim="showDim"
             @select-room="selectPlanRoom"
             @create-model="createModelFromPlan"
           />
@@ -455,6 +675,7 @@
             :room-id="state.roomId"
             @select="selectObject"
             @enter-room="enterRoom"
+            @floor-change="onSceneFloorChange"
           />
         </div>
         <div class="ds-ai-facts">
@@ -467,15 +688,27 @@
 
     <div v-if="stageExpanded && state.domain !== 'mechanical'" class="ds-lightbox" role="dialog" aria-modal="true" aria-label="全屏设计视口">
       <header>
-        <div>
-          <span>{{ domainMeta.label }}</span>
-          <strong>{{ project.title }}</strong>
-        </div>
+        <strong>{{ project.title }}</strong>
         <button type="button" aria-label="关闭全屏视口" @click="stageExpanded = false">
           <X :size="17" />
         </button>
       </header>
+      <DesignStudioPlan
+        v-if="state.viewMode === '2d'"
+        ref="expandedPlanRef"
+        :floor="state.floor"
+        :selected-room-id="state.roomId"
+        :tool="activeTool"
+        :show-axis="showGrid"
+        :show-dim="showDim"
+        @select-room="selectPlanRoom"
+        @create-model="createModelFromPlan"
+        @edited="onPlanEdited"
+        @pick="onPicked"
+        @edit-request="onEditRequest"
+      />
       <DesignStudioScene
+        v-else
         ref="expandedSceneRef"
         :domain="state.domain"
         :presentation="state.presentation"
@@ -485,24 +718,68 @@
         :room-id="state.roomId"
         @select="selectObject"
         @enter-room="enterRoom"
+        @floor-change="onSceneFloorChange"
       />
+    </div>
+
+    <!-- 渲染完成后的效果图：直接全屏展示，不让用户去对话框里找 -->
+    <div v-if="renderResultOpen && renderResultJob" class="ds-render-result" role="dialog" aria-modal="true" aria-label="渲染效果图">
+      <header>
+        <div>
+          <span>离线渲染 · 4K 效果图</span>
+          <strong>{{ renderResultJob.label }}</strong>
+        </div>
+        <button type="button" aria-label="关闭效果图" @click="renderResultOpen = false"><X :size="17" /></button>
+      </header>
+      <img :src="renderResultJob.url" :alt="renderResultJob.label" />
+      <footer>
+        <div class="ds-render-result-tabs">
+          <button
+            v-for="job in renderJobs.filter((item) => item.status === 'done' && item.url)"
+            :key="job.id"
+            type="button"
+            :class="{ active: job.id === renderResultJob.id }"
+            @click="renderResultJob = job"
+          >
+            {{ job.label }}
+          </button>
+        </div>
+        <button type="button" class="ds-render-result-download" @click="downloadRender(renderResultJob)">
+          <Download :size="14" /> 下载 PNG
+        </button>
+      </footer>
     </div>
 
     <el-dialog v-model="overviewOpen" title="智造设计 · 项目总览" width="760px" append-to-body>
       <div class="ds-overview">
         <section class="ds-overview-feature">
-          <span>最近项目</span>
-          <div class="ds-overview-project">
-            <div class="ds-overview-thumb">
-              <Building2 :size="26" />
-              <span>F1 / F2</span>
-            </div>
-            <div>
-              <strong>{{ project.title }}</strong>
-              <p>118㎡ · 三房两卫 · 现代自然风 · 当前 rev {{ project.revision }}</p>
-              <span>上次编辑于刚刚 · 本地自动保存</span>
-            </div>
-            <el-button type="primary" @click="overviewOpen = false">继续设计</el-button>
+          <header class="ds-project-head">
+            <span>我的项目</span>
+            <small>{{ projects.length }} 个 · 点击切换</small>
+          </header>
+          <div class="ds-project-list">
+            <button
+              v-for="item in projects"
+              :key="item.id"
+              type="button"
+              class="ds-project-item"
+              :class="{ 'is-active': item.id === project.id }"
+              @click="openProject(item.id)"
+            >
+              <span class="ds-overview-thumb">
+                <Building2 :size="20" />
+              </span>
+              <span class="ds-project-meta">
+                <strong>{{ item.title }}</strong>
+                <small>{{ item.preset === 'villa3f' ? '三层自建房别墅' : item.preset === 'courtyard' ? '中式宅院' : '118㎡ 三居' }} · rev {{ item.revision }} · {{ item.updatedAtLabel }}</small>
+              </span>
+              <em v-if="item.id === project.id">当前</em>
+              <em v-else>打开</em>
+            </button>
+          </div>
+          <div class="ds-new-project">
+            <el-input v-model="newProjectName" placeholder="输入新项目名称，如：我的三层别墅" @keyup.enter="createProject" />
+            <el-button type="primary" @click="createProject">新建项目</el-button>
           </div>
         </section>
         <div class="ds-overview-grid">
@@ -532,10 +809,21 @@
               <div><strong>实时拟真预览</strong><small>绑定 rev {{ project.revision }} · 当前视口</small></div>
               <em>已就绪</em>
             </div>
-            <div class="ds-render-row">
-              <span class="ds-render-dot is-muted" />
-              <div><strong>照片级 4K</strong><small>需要离线渲染后端</small></div>
-              <em>未配置</em>
+            <button type="button" class="ds-render-row is-clickable" @click="renderOpen = true">
+              <span class="ds-render-dot" :class="{ 'is-muted': !renderBusy && !latestDoneJob }" />
+              <div><strong>照片级离线渲染</strong><small>2K / 4K · 超采样 · 点击配置</small></div>
+              <em>{{ renderBusy ? '渲染中…' : latestDoneJob ? '可出图' : '未渲染' }}</em>
+            </button>
+            <div v-for="job in renderJobs.slice(0, 3)" :key="job.id" class="ds-render-row">
+              <span class="ds-render-dot" :class="{ 'is-muted': job.status !== 'done' }" />
+              <div>
+                <strong>{{ job.label }}</strong>
+                <small>{{ job.width }}×{{ job.height }} · {{ job.status === 'done' ? '完成' : job.status === 'running' ? `渲染中 ${job.progress}%` : '失败' }}</small>
+              </div>
+              <em v-if="job.status === 'done'" class="ds-render-actions">
+                <a :href="job.url" target="_blank" @click.stop>预览</a>
+                <a href="#" @click.prevent.stop="downloadRender(job)">下载</a>
+              </em>
             </div>
           </section>
         </div>
@@ -546,13 +834,50 @@
       </div>
     </el-dialog>
 
+    <el-dialog v-model="renderOpen" title="离线渲染 · 高清出图" width="500px" append-to-body>
+      <div class="ds-render-dialog">
+        <p class="ds-render-note">
+          一键出两张高清图：建筑外观（大门正面）+ 室内透视。4K · 环境光遮蔽 · 多采样累积，
+          自动先后渲染，约需几分钟，完成后在下方预览/下载。
+        </p>
+        <el-progress
+          v-if="renderBusy"
+          :percentage="renderProgress"
+          :stroke-width="8"
+        />
+        <div v-for="job in renderJobs.slice(0, 4)" :key="job.id" class="ds-render-row">
+          <span class="ds-render-dot" :class="{ 'is-muted': job.status !== 'done' }" />
+          <div>
+            <strong>{{ job.label }}</strong>
+            <small>{{ job.width }}×{{ job.height }} · {{ job.status === 'done' ? '完成' : job.status === 'running' ? `渲染中 ${job.progress}%` : '失败' }}</small>
+          </div>
+          <em v-if="job.status === 'done'" class="ds-render-actions">
+            <a :href="job.url" target="_blank" @click.stop>预览</a>
+            <a href="#" @click.prevent.stop="downloadRender(job)">下载</a>
+          </em>
+        </div>
+        <img v-if="latestDoneJob" :src="latestDoneJob.url" class="ds-render-preview" alt="最近一次渲染结果" />
+      </div>
+      <template #footer>
+        <el-button @click="renderOpen = false">关闭</el-button>
+        <el-button
+          type="primary"
+          :disabled="renderBusy || state.domain === 'mechanical' || state.viewMode !== '3d'"
+          @click="startOfflineRender"
+        >
+          {{ renderBusy ? '渲染中…' : '开始渲染' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <div v-if="notice" class="ds-toast" role="status" @click="notice = ''">{{ notice }}</div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
+  Aperture,
   Box,
   Boxes,
   Building2,
@@ -609,13 +934,61 @@ import {
   type DesignObject,
   type DesignPresentation,
 } from '../components/design-studio/designStudioModel';
+import { createMechanicalDxf, createPlanDxf } from '../components/design-studio/designStudioDxf';
+import {
+  addFurniture,
+  applyAiLayout,
+  clearFurniture,
+  findFurnitureItem,
+  FURNITURE_TEMPLATES,
+  furnitureItems,
+  moveFurnitureCenter,
+  removeFurniture,
+  renameFurniture,
+  resetFurniture,
+  resizeFurniture,
+  restoreFurniture,
+  rotateFurniture,
+  setFurnitureMaterial,
+  snapshotFurniture,
+  type FurnitureSnapshot,
+  type FurnitureTemplate,
+} from '../components/design-studio/designStudioFurnitureStore';
+import {
+  planOpenings,
+  planWalls,
+  removeOpening as removeOpeningItem,
+  removeWall as removeWallItem,
+  renameRoom,
+  roomDisplayName,
+  restorePlan,
+  setPreset,
+  activePresetName,
+  snapshotPlan,
+  updateOpening,
+  clearPlan,
+  type PlanSnapshot,
+} from '../components/design-studio/designStudioPlanStore';
+import { furnitureFootprint, planRooms, roomCenter, wallLength, type DesignPreset } from '../components/design-studio/designStudioGeometry';
 import DesignStudioAssistant from '../components/design-studio/DesignStudioAssistant.vue';
 import DesignStudioPlan from '../components/design-studio/DesignStudioPlan.vue';
 import DesignStudioScene from '../components/design-studio/DesignStudioScene.vue';
 import MechanicalDrawing from '../components/design-studio/MechanicalDrawing.vue';
+import { RESOLUTION_PRESETS } from '../components/design-studio/offlineRender';
 
 type SceneExpose = {
   capturePng: (width?: number, height?: number) => string;
+  renderOffline: (
+    options: {
+      width: number;
+      height: number;
+      supersampling: number;
+      viewpoint: 'current' | 'exterior' | 'interior';
+      samples: number;
+    },
+    onProgress?: (ratio: number) => void,
+  ) => Promise<Blob>;
+  renderPreview: (onProgress?: (ratio: number) => void) => Promise<string>;
   resetView: () => void;
   focusSelected: () => void;
 };
@@ -635,14 +1008,21 @@ type WorkspaceState = {
   selectedObjectId: string;
   roomId: string;
   quality: 'realtime' | 'realistic' | 'photo';
+  plan?: PlanSnapshot;
+  furniture?: FurnitureSnapshot;
 };
 
 const STORAGE_KEY = 'yz.design-studio.workspace.v1';
+const PROJECTS_KEY = 'yz.design-studio.projects.v1';
+const PROJECT_DATA_PREFIX = 'yz.design-studio.project.';
 const HISTORY_LIMIT = 20;
 const FLOOR_OPTIONS: Array<{ key: DesignFloor; label: string }> = [
   { key: 'floor1', label: 'F1 公共区' },
   { key: 'floor2', label: 'F2 私密区' },
+  { key: 'floor3', label: 'F3 露台层' },
 ];
+const FLOOR_LABELS: Record<DesignFloor, string> = { floor1: 'F1', floor2: 'F2', floor3: 'F3' };
+const FLOOR_NAMES: Record<DesignFloor, string> = { floor1: '一层', floor2: '二层', floor3: '三层' };
 const QUALITY_OPTIONS = [
   { key: 'realtime' as const, label: '实时' },
   { key: 'realistic' as const, label: '拟真' },
@@ -652,6 +1032,280 @@ const QUALITY_OPTIONS = [
 const lead = computed<LeadMode>(() => leadOf('design-studio'));
 const domainMeta = computed(() => DESIGN_DOMAINS.find((item) => item.key === state.domain) || DESIGN_DOMAINS[0]);
 const selectedObject = computed(() => objectById(state.selectedObjectId) || objectsForDomain(state.domain)[0] || null);
+
+const selectedFurniture = computed(() => (state.domain === 'architecture' || state.domain === 'interior') ? findFurnitureItem(state.selectedObjectId) || null : null);
+const isBuildingDomain = computed(() => state.domain === 'architecture' || state.domain === 'interior');
+const selectedFurnitureFp = computed(() => selectedFurniture.value ? furnitureFootprint(selectedFurniture.value) : null);
+
+// 2D 点选（家具/墙/门窗/房间名）→ 检查器联动
+function onPicked(kind: 'wall' | 'opening' | 'furniture' | 'room', id: string): void {
+  state.selectedObjectId = id;
+  rightOpen.value = true;
+  persist();
+}
+
+/** 双击进入编辑模式 */
+function onEditRequest(kind: 'furniture' | 'room' | 'plan'): void {
+  rightOpen.value = true;
+  const message = kind === 'furniture'
+    ? '已进入家具编辑模式：检查器可改名称/尺寸/材质，或删除'
+    : kind === 'room'
+      ? '已进入房间编辑模式：检查器可改房间名'
+      : '编辑模式：用工具栏「画墙 / 门 / 窗」从零绘制，选中对象后 Delete 删除';
+  showNotice(message);
+}
+
+const selectedRoom = computed(() => {
+  if (!isBuildingDomain.value) return null;
+  return DESIGN_ROOMS.find((item) => item.id === state.selectedObjectId) || null;
+});
+
+function renameRoomById(roomId: string, name: string): void {
+  renameRoom(roomId, name);
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  pushHistory();
+  persist();
+  showNotice('房间名已更新（2D 标签同步）');
+}
+
+function renameSelectedFurniture(name: string): void {
+  if (!selectedFurniture.value) return;
+  renameFurniture(selectedFurniture.value.id, name);
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  pushHistory();
+  persist();
+  showNotice('家具名已更新（2D 标签同步）');
+}
+
+function onClearFurniture(): void {
+  clearFurniture();
+  state.selectedObjectId = '';
+  pushHistory();
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  persist();
+  showNotice('已清空全部家具，可从家具库重新布局');
+}
+
+// ---------- AI 实时布局（LLM 驱动；失败回退规则布局） ----------
+const aiInstruction = ref('');
+const aiBusy = ref(false);
+
+async function runAiInstruction(): Promise<void> {
+  if (aiBusy.value) return;
+  aiBusy.value = true;
+  showNotice('AI 正在生成布局…');
+  try {
+    const { usePlatformStore } = await import('../stores/platform');
+    const platformStore = usePlatformStore();
+    await platformStore.ensurePlatforms();
+    const platform = platformStore.platforms.find((p) => p.llmEnabled && (p.status === 'healthy'))
+      || platformStore.platforms.find((p) => p.llmEnabled);
+    if (!platform) throw new Error('未配置可用 LLM 平台');
+    await platformStore.ensureModels();
+    const model = platformStore.models.find((m) => m.platformId === platform.id)
+      || platformStore.models.find((m) => m.platformId === platform.id && m.type === 'llm');
+    if (!model) throw new Error('该平台没有可用模型');
+    const { generateLayoutPlan, applyLayoutPlan } = await import('../components/design-studio/designStudioAiLayout');
+    const items = await generateLayoutPlan(platform.id, model.id, aiInstruction.value, state.floor);
+    const result = applyLayoutPlan(items, state.floor);
+    state.selectedObjectId = result.placed[0] || '';
+    pushHistory();
+    project.revision = nextRevision(project.revision);
+    state.revision = project.revision;
+    persist();
+    showNotice(`AI 布局完成：放置 ${result.placed.length} 件，拒绝 ${result.rejected.length} 件（越界/重叠/穿墙）`);
+  } catch (e) {
+    runAiLayout();
+    showNotice(`LLM 布局失败，已回退规则布局：${(e as Error).message}`);
+  } finally {
+    aiBusy.value = false;
+  }
+}
+
+/** 从零开始：空户型（无墙网）+ 空家具，用「画墙」自己画 */
+function onStartFromScratch(): void {
+  clearPlan();
+  clearFurniture();
+  state.selectedObjectId = '';
+  pushHistory();
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  persist();
+  showNotice('已进入从零模式：用「画墙」绘制户型，再放门窗和家具');
+}
+
+/** 样例切换：118㎡ 三居 / 中式宅院（墙网+门窗重置，家具清空待自配） */
+function switchSample(preset: 'villa118' | 'courtyard' | 'villa3f'): void {
+  if (activePresetName() === preset) return;
+  setPreset(preset);
+  clearFurniture();
+  state.selectedObjectId = '';
+  state.roomId = preset === 'courtyard' ? 'courtyard' : 'living';
+  if (state.presentation === 'tour' || state.presentation === 'floor1' || state.presentation === 'floor2' || state.presentation === 'floor3') {
+    if (preset !== 'villa3f' && state.floor === 'floor3') state.floor = 'floor1';
+  }
+  project.title = preset === 'villa3f'
+    ? '云庐 · 三层自建房别墅'
+    : preset === 'courtyard'
+      ? '云栖 · 中式宅院'
+      : '云栖 118㎡ 三居';
+  pushHistory();
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  persist();
+  showNotice(preset === 'villa3f'
+    ? '已切换样例：三层别墅（F1 客餐厨 / F2 卧室+阳台 / F3 卧室+露台），实拍材质已就绪'
+    : preset === 'courtyard'
+      ? '已切换样例：中式宅院（围墙合院 + 两层正房 + 厢房），从家具库自行布置'
+      : '已切换样例：118㎡ 两层三居');
+}
+
+// 2D 选中门窗 / 墙 → 检查器编辑（宽度 / 删除）
+const selectedOpening = computed(() => {
+  if (!isBuildingDomain.value) return null;
+  return planOpenings('floor1').find((item) => item.id === state.selectedObjectId)
+    || planOpenings('floor2').find((item) => item.id === state.selectedObjectId)
+    || planOpenings('floor3').find((item) => item.id === state.selectedObjectId)
+    || null;
+});
+
+const selectedWall = computed(() => {
+  if (!isBuildingDomain.value) return null;
+  return planWalls('floor1').find((item) => item.id === state.selectedObjectId)
+    || planWalls('floor2').find((item) => item.id === state.selectedObjectId)
+    || planWalls('floor3').find((item) => item.id === state.selectedObjectId)
+    || null;
+});
+
+function patchOpeningWidth(value: number | undefined): void {
+  const opening = selectedOpening.value;
+  if (!opening || !value) return;
+  updateOpening(state.floor, opening.id, { width: value });
+}
+
+function deleteSelectedOpening(): void {
+  const opening = selectedOpening.value;
+  if (!opening) return;
+  removeOpeningItem(state.floor, opening.id);
+  state.selectedObjectId = objectsForDomain(state.domain)[0]?.id || '';
+  pushHistory();
+  persist();
+  showNotice(`已删除门窗 ${opening.code}（3D / DXF 已同步）`);
+}
+
+function deleteSelectedWall(): void {
+  const wall = selectedWall.value;
+  if (!wall) return;
+  removeWallItem(state.floor, wall.id);
+  state.selectedObjectId = objectsForDomain(state.domain)[0]?.id || '';
+  pushHistory();
+  persist();
+  showNotice('已删除墙体及其门窗（3D / 碰撞 / DXF 已同步）');
+}
+
+/** 平面编辑（画墙 / 放门窗 / 2D 删除）→ 记入撤销历史 */
+function onPlanEdited(message: string): void {
+  showNotice(message);
+  pushHistory();
+}
+
+// 基线快照：保证第一步操作也能撤销
+onMounted(() => {
+  pushHistory();
+});
+
+function patchFurnitureSize(patch: { w?: number; h?: number; height?: number }): void {
+  if (selectedFurniture.value) resizeFurniture(selectedFurniture.value.id, patch);
+}
+
+function setFurnitureWidth(value: number | undefined): void {
+  const item = selectedFurniture.value;
+  if (item) resizeFurniture(item.id, { w: value ?? item.w });
+}
+
+function setFurnitureDepth(value: number | undefined): void {
+  const item = selectedFurniture.value;
+  if (item) resizeFurniture(item.id, { h: value ?? item.h });
+}
+
+function setFurnitureHeight(value: number | undefined): void {
+  const item = selectedFurniture.value;
+  if (item) resizeFurniture(item.id, { height: value ?? item.height });
+}
+
+function setFurnitureCenterX(value: number | undefined): void {
+  const item = selectedFurniture.value;
+  if (!item) return;
+  const fp = furnitureFootprint(item);
+  moveFurnitureCenter(item.id, value ?? item.x + fp.w / 2, item.y + fp.h / 2);
+}
+
+function setFurnitureCenterY(value: number | undefined): void {
+  const item = selectedFurniture.value;
+  if (!item) return;
+  const fp = furnitureFootprint(item);
+  moveFurnitureCenter(item.id, item.x + fp.w / 2, value ?? item.y + fp.h / 2);
+}
+
+function rotateSelectedFurniture(): void {
+  if (selectedFurniture.value) rotateFurniture(selectedFurniture.value.id);
+}
+
+function removeSelectedFurniture(): void {
+  const item = selectedFurniture.value;
+  if (!item) return;
+  removeFurniture(item.id);
+  state.selectedObjectId = objectsForDomain(state.domain)[0]?.id || '';
+  showNotice(`已删除 ${item.name}`);
+}
+
+function addFromTemplate(template: FurnitureTemplate): void {
+  const floor = state.floor;
+  const rooms = planRooms(floor);
+  const room = rooms.find((item) => item.roomId === state.roomId) || rooms[0];
+  const [cx, cy] = roomCenter(room);
+  const item = addFurniture(template, floor, [Math.round(cx), Math.round(cy)]);
+  pushHistory();
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  state.selectedObjectId = item.id;
+  rightOpen.value = true;
+  persist();
+  showNotice(`已放置 ${item.name}（自动避开墙与家具），可拖拽摆位`);
+}
+
+/** 行走爬楼梯到顶/到底 → 切换楼层（3D 视口回传） */
+function onSceneFloorChange(floor: DesignFloor): void {
+  if (state.floor !== floor) {
+    state.floor = floor;
+    persist();
+    showNotice(`已切换到 ${FLOOR_NAMES[floor]}`);
+  }
+}
+
+const FURNITURE_MATERIALS: ReadonlyArray<readonly ['oak' | 'walnut' | 'white' | 'gray', string]> = [
+  ['oak', '原木'],
+  ['walnut', '胡桃'],
+  ['white', '白色'],
+  ['gray', '灰色'],
+];
+
+function changeFurnitureMaterial(material: 'oak' | 'walnut' | 'white' | 'gray'): void {
+  if (selectedFurniture.value) setFurnitureMaterial(selectedFurniture.value.id, material);
+}
+
+/** AI 智能布局：应用设计师预设（对称舒适），之后可拖拽微调 */
+function runAiLayout(): void {
+  const count = applyAiLayout();
+  pushHistory();
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  persist();
+  showNotice(`AI 已重新布局 ${count} 件家具（对称舒适方案），可在 3D 拖拽或检查器微调`);
+}
 const proposal = computed(() => proposalDismissed.value ? null : DESIGN_PROPOSALS[state.domain]);
 const activeChecks = computed(() => proposal.value?.checks || []);
 const passedChecks = computed(() => activeChecks.value.filter((check) => check.ok).length);
@@ -695,13 +1349,149 @@ function loadState(): WorkspaceState {
 
 const state = reactive<WorkspaceState>(loadState());
 const project = reactive({ id: state.projectId, title: state.title, revision: state.revision });
+
+type ProjectMeta = { id: string; title: string; revision: number; preset: DesignPreset; updatedAt: number; updatedAtLabel: string };
+function loadProjects(): ProjectMeta[] {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PROJECTS_KEY) || 'null');
+    if (Array.isArray(saved) && saved.length) {
+      return saved.map((item: ProjectMeta) => ({
+        ...item,
+        updatedAtLabel: new Date(item.updatedAt).toLocaleDateString('zh-CN'),
+      }));
+    }
+  } catch { /* 坏数据回退默认项目 */ }
+  return [{
+    id: defaultState.projectId,
+    title: defaultState.title,
+    revision: state.revision,
+    preset: 'villa118',
+    updatedAt: Date.now(),
+    updatedAtLabel: '刚刚',
+  }];
+}
+const projects = ref<ProjectMeta[]>(loadProjects());
+const newProjectName = ref('');
+
 const history = ref<WorkspaceState[]>([]);
 const future = ref<WorkspaceState[]>([]);
 const overviewOpen = ref(false);
+
+// ---------- 离线渲染（照片级出图） ----------
+type RenderJob = {
+  id: number;
+  label: string;
+  status: 'running' | 'done' | 'failed';
+  progress: number;
+  url: string;
+  width: number;
+  height: number;
+};
+const renderOpen = ref(false);
+/** 一键渲染固定最优参数（不做选项：用户只按一个按钮） */
+const OFFLINE_RENDER_SETTINGS = {
+  resolution: '4k' as keyof typeof RESOLUTION_PRESETS,
+  supersampling: 2,
+  samples: 8,
+};
+/** 室内外一起出：先后渲染的两张图 */
+const OFFLINE_RENDER_VIEWS: ReadonlyArray<{ viewpoint: 'exterior' | 'interior'; label: string }> = [
+  { viewpoint: 'exterior', label: '建筑外观 · 大门正面' },
+  { viewpoint: 'interior', label: '室内透视 · 客厅' },
+];
+const renderJobs = ref<RenderJob[]>([]);
+/** 当前 3D 视口的真实渲染结果（覆盖实时画面，随时可切回） */
+const photoOverlay = ref('');
+const photoRendering = ref(false);
+const photoProgress = ref(0);
+const renderResultOpen = ref(false);
+
+// 视图/楼层/预设变化时清掉旧的效果图（必须放在 state/photoOverlay 声明之后）
+watch(
+  () => [state.viewMode, state.presentation, state.floor, activePresetName()],
+  () => { photoOverlay.value = ''; },
+);
+const renderResultJob = ref<RenderJob | null>(null);
+const renderBusy = computed(() => renderJobs.value.some((job) => job.status === 'running'));
+const renderProgress = computed(() => renderJobs.value.find((job) => job.status === 'running')?.progress ?? 0);
+const latestDoneJob = computed(() => renderJobs.value.find((job) => job.status === 'done' && job.url));
+
+async function renderCurrentView(): Promise<void> {
+  const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
+  if (!scene) {
+    showNotice('请先切到 3D 视图再渲染');
+    return;
+  }
+  photoRendering.value = true;
+  photoProgress.value = 0;
+  try {
+    photoOverlay.value = await scene.renderPreview((ratio) => {
+      photoProgress.value = Math.round(ratio * 100);
+    });
+    showNotice('当前视口已渲染为真实质感，点左上角 ↺ 返回实时');
+  } catch (error) {
+    showNotice(error instanceof Error ? error.message : '视口渲染失败');
+  } finally {
+    photoRendering.value = false;
+  }
+}
+
+async function startOfflineRender(): Promise<void> {
+  const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
+  if (!scene) {
+    showNotice('请先切到 3D 视图再渲染');
+    return;
+  }
+  const preset = RESOLUTION_PRESETS[OFFLINE_RENDER_SETTINGS.resolution];
+  const jobs = OFFLINE_RENDER_VIEWS.map((view, index) => reactive<RenderJob>({
+    id: Date.now() + index,
+    label: view.label,
+    status: 'running',
+    progress: 0,
+    url: '',
+    width: preset.width,
+    height: preset.height,
+  }));
+  renderJobs.value.unshift(...jobs);
+  let failed = '';
+  for (let index = 0; index < OFFLINE_RENDER_VIEWS.length; index += 1) {
+    const view = OFFLINE_RENDER_VIEWS[index];
+    const job = jobs[index];
+    try {
+      const blob = await scene.renderOffline(
+        {
+          width: preset.width,
+          height: preset.height,
+          supersampling: OFFLINE_RENDER_SETTINGS.supersampling,
+          viewpoint: view.viewpoint,
+          samples: OFFLINE_RENDER_SETTINGS.samples,
+        },
+        // 整批进度：当前视图内部进度 ×（1/张数）+ 已完成张数占比
+        (ratio) => { job.progress = Math.round(((index + ratio) / OFFLINE_RENDER_VIEWS.length) * 100); },
+      );
+      job.url = URL.createObjectURL(blob);
+      job.status = 'done';
+    } catch (error) {
+      job.status = 'failed';
+      failed = error instanceof Error ? error.message : '离线渲染失败';
+    }
+  }
+  if (!failed) {
+    renderResultJob.value = jobs.find((job) => job.status === 'done') ?? null;
+    renderResultOpen.value = Boolean(renderResultJob.value);
+  }
+  showNotice(failed ? `渲染失败：${failed}` : '渲染完成：外观 + 室内两张图已就绪');
+}
+
+function downloadRender(job: RenderJob): void {
+  const anchor = document.createElement('a');
+  anchor.href = job.url;
+  anchor.download = `design-render-${job.width}x${job.height}-${job.id}.png`;
+  anchor.click();
+}
 const leftOpen = ref(false);
 const rightOpen = ref(false);
 const rightTab = ref<'inspector' | 'assistant'>('inspector');
-const activeTool = ref('select');
 const treeSearch = ref('');
 const collapsedSections = ref(new Set<string>());
 const proposalDismissed = ref(false);
@@ -713,23 +1503,19 @@ const planRef = ref<PlanExpose | null>(null);
 const aiSceneRef = ref<SceneExpose | null>(null);
 const aiPlanRef = ref<PlanExpose | null>(null);
 const expandedSceneRef = ref<SceneExpose | null>(null);
+const expandedPlanRef = ref<PlanExpose | null>(null);
 let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 
-const SPATIAL_TOOLS = [
+// ---------- 2D 编辑工具（真实功能：画墙 / 点墙放门窗 / 轴网与尺寸显隐） ----------
+const activeTool = ref<'select' | 'wall' | 'door' | 'window'>('select');
+const showGrid = ref(true);
+const showDim = ref(true);
+const PLAN_TOOLS = [
   { key: 'select', label: '选择', icon: MousePointer2 },
-  { key: 'wall', label: '墙体', icon: Frame },
-  { key: 'door', label: '门窗', icon: DoorOpen },
-  { key: 'dimension', label: '尺寸', icon: Ruler },
-  { key: 'grid', label: '轴网', icon: Grid3X3 },
-];
-const MECHANICAL_TOOLS = [
-  { key: 'select', label: '选择', icon: MousePointer2 },
-  { key: 'sketch', label: '草图', icon: Square },
-  { key: 'extrude', label: '拉伸', icon: Columns3 },
-  { key: 'hole', label: '孔', icon: Grid3X3 },
-  { key: 'dimension', label: '尺寸', icon: Ruler },
-];
-const activeTools = computed(() => state.domain === 'mechanical' ? MECHANICAL_TOOLS : SPATIAL_TOOLS);
+  { key: 'wall', label: '画墙', icon: Frame },
+  { key: 'door', label: '门', icon: DoorOpen },
+  { key: 'window', label: '窗', icon: Square },
+] as const;
 
 const presentationOptions = computed<Array<{ key: DesignPresentation; label: string }>>(() => {
   if (state.domain === 'mechanical') {
@@ -740,25 +1526,31 @@ const presentationOptions = computed<Array<{ key: DesignPresentation; label: str
     ];
   }
   if (state.domain === 'interior') {
-    return [
+    const options: Array<{ key: DesignPresentation; label: string }> = [
       { key: 'cutaway', label: '剖切' },
       { key: 'floor1', label: 'F1' },
       { key: 'floor2', label: 'F2' },
       { key: 'tour', label: '人眼看房' },
     ];
+    if (activePresetName() === 'villa3f') options.splice(3, 0, { key: 'floor3' as DesignPresentation, label: 'F3' });
+    return options;
   }
   if (state.domain === 'structure') {
-    return [
+    const options: Array<{ key: DesignPresentation; label: string }> = [
       { key: 'frame', label: '结构' },
       { key: 'floor1', label: 'F1' },
       { key: 'floor2', label: 'F2' },
     ];
+    if (activePresetName() === 'villa3f') options.splice(3, 0, { key: 'floor3' as DesignPresentation, label: 'F3' });
+    return options;
   }
-  return [
+  const options: Array<{ key: DesignPresentation; label: string }> = [
     { key: 'exterior', label: '外观' },
     { key: 'floor1', label: 'F1' },
     { key: 'floor2', label: 'F2' },
   ];
+  if (activePresetName() === 'villa3f') options.splice(3, 0, { key: 'floor3' as DesignPresentation, label: 'F3' });
+  return options;
 });
 
 const visibleTree = computed(() => {
@@ -774,16 +1566,30 @@ const visibleTree = computed(() => {
     ].filter((section) => section.items.length);
   }
 
-  const floorSections = ['floor1', 'floor2'].map((floor) => ({
-    id: floor,
-    label: floor === 'floor1' ? 'F1 · 公共区' : 'F2 · 私密区',
-    items: objects.filter((item) => item.floor === floor),
-  })).filter((section) => section.items.length);
-  const structureItems = objects.filter((item) => item.floor === 'whole');
-  return [
-    ...floorSections,
-    ...(structureItems.length ? [{ id: 'structure', label: '结构构件', items: structureItems }] : []),
+  // 建筑/室内：直接列出可编辑的家具（演示语义构件不再占据模型树）
+  const materialNames: Record<string, string> = { oak: '原木', walnut: '胡桃', white: '白色', gray: '灰色' };
+  const furnitureSection = (floor: DesignFloor, label: string) => ({
+    id: `furniture-${floor}`,
+    label,
+    items: furnitureItems(floor)
+      .filter((item) => !query || item.name.toLowerCase().includes(query))
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        type: item.invalid ? '家具 · 穿墙' : '家具',
+        material: item.material ? materialNames[item.material] ?? '默认' : '默认',
+        floor,
+        status: 'ok',
+        dimensions: `${furnitureFootprint(item).w} × ${furnitureFootprint(item).h} × ${item.height} mm`,
+        roomId: '',
+      })),
+  });
+  const sections = [
+    furnitureSection('floor1', 'F1 · 公共区家具'),
+    furnitureSection('floor2', 'F2 · 私密区家具'),
   ];
+  if (activePresetName() === 'villa3f') sections.push(furnitureSection('floor3', 'F3 · 露台层家具'));
+  return sections.filter((section) => section.items.length);
 });
 
 const canUndo = computed(() => history.value.length > 0);
@@ -801,6 +1607,8 @@ function snapshotState(): WorkspaceState {
     selectedObjectId: state.selectedObjectId,
     roomId: state.roomId,
     quality: state.quality,
+    plan: snapshotPlan(),
+    furniture: snapshotFurniture(),
   };
 }
 
@@ -809,6 +1617,8 @@ function restoreState(value: WorkspaceState): void {
   project.id = value.projectId;
   project.title = value.title;
   project.revision = value.revision;
+  if (value.plan) restorePlan(value.plan);
+  if (value.furniture) restoreFurniture(value.furniture);
 }
 
 function pushHistory(): void {
@@ -834,12 +1644,23 @@ function redo(): void {
 
 function persist(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+    const snapshot = {
       ...snapshotState(),
       projectId: project.id,
       title: project.title,
       revision: project.revision,
-    }));
+    };
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(snapshot));
+    localStorage.setItem(PROJECT_DATA_PREFIX + project.id, JSON.stringify(snapshot));
+    const meta = projects.value.find((item) => item.id === project.id);
+    if (meta) {
+      meta.title = project.title;
+      meta.revision = project.revision;
+      meta.preset = activePresetName();
+      meta.updatedAt = Date.now();
+      meta.updatedAtLabel = '刚刚';
+    }
+    localStorage.setItem(PROJECTS_KEY, JSON.stringify(projects.value.map(({ updatedAtLabel: _label, ...rest }) => rest)));
     saveState.value = '已自动保存';
   } catch {
     saveState.value = '本地保存失败';
@@ -863,18 +1684,86 @@ function setDomain(domain: DesignDomain): void {
   state.floor = domain === 'mechanical' ? state.floor : state.floor;
   const first = objectsForDomain(domain)[0];
   state.selectedObjectId = first?.id || '';
-  activeTool.value = 'select';
+
   if (domain === 'interior') {
     state.roomId = 'living';
   }
   persist();
 }
 
+const availableFloors = computed(() => activePresetName() === 'villa3f' ? FLOOR_OPTIONS : FLOOR_OPTIONS.slice(0, 2));
+
+function selectFloor(floor: DesignFloor): void {
+  if (state.floor === floor) return;
+  state.floor = floor;
+  persist();
+}
+
+/** 新建项目：保存当前项目 → 新 id/空白墙网/家具 → 切过去 */
+function createProject(): void {
+  const title = newProjectName.value.trim() || `未命名项目 ${projects.value.length + 1}`;
+  persist();
+  const id = `design-${Date.now()}`;
+  state.projectId = id;
+  state.title = title;
+  state.revision = 1;
+  state.domain = 'architecture';
+  state.viewMode = '3d';
+  state.presentation = 'exterior';
+  state.floor = 'floor1';
+  state.selectedObjectId = '';
+  state.roomId = 'living';
+  setPreset('villa118');
+  clearFurniture();
+  project.id = id;
+  project.title = title;
+  project.revision = 1;
+  projects.value.unshift({
+    id,
+    title,
+    revision: 1,
+    preset: 'villa118',
+    updatedAt: Date.now(),
+    updatedAtLabel: '刚刚',
+  });
+  newProjectName.value = '';
+  pushHistory();
+  persist();
+  overviewOpen.value = false;
+  showNotice(`已新建项目「${title}」`);
+}
+
+/** 打开项目：保存当前 → 载入目标项目的完整快照（墙网/家具/楼层/预设） */
+function openProject(id: string): void {
+  if (id === project.id) {
+    overviewOpen.value = false;
+    return;
+  }
+  persist();
+  const meta = projects.value.find((item) => item.id === id);
+  const raw = localStorage.getItem(PROJECT_DATA_PREFIX + id);
+  let snapshot: WorkspaceState | null = null;
+  if (raw) {
+    try { snapshot = JSON.parse(raw) as WorkspaceState; } catch { snapshot = null; }
+  }
+  if (meta?.preset) setPreset(meta.preset);
+  restoreState(snapshot ?? {
+    ...defaultState,
+    projectId: id,
+    title: meta?.title ?? '未命名项目',
+    revision: meta?.revision ?? 1,
+  });
+  pushHistory();
+  persist();
+  overviewOpen.value = false;
+  showNotice(`已打开项目「${project.title}」`);
+}
+
 function setViewMode(viewMode: '2d' | '3d'): void {
   if (state.viewMode === viewMode) return;
   pushHistory();
   state.viewMode = viewMode;
-  activeTool.value = 'select';
+
   persist();
 }
 
@@ -980,7 +1869,7 @@ function createModelFromPlan(): void {
   pushHistory();
   state.viewMode = '3d';
   state.presentation = state.floor === 'floor2' ? 'floor2' : 'floor1';
-  activeTool.value = 'select';
+
   persist();
   const floor = state.floor === 'floor2' ? 'F2' : 'F1';
   showNotice(`已根据 ${floor} 平面生成基础三维模型，材质与家具继续后台载入`);
@@ -1030,6 +1919,17 @@ function downloadMechanicalSvg(): void {
   showNotice('已导出机械工程图 SVG');
 }
 
+function downloadPlanDxf(): void {
+  const floor = state.floor === 'floor2' ? '二层' : '一层';
+  downloadBlob(new Blob([createPlanDxf(state.floor, furnitureItems(state.floor))], { type: 'application/dxf;charset=utf-8' }), `云栖-${floor}平面图-${fileStamp()}.dxf`);
+  showNotice(`已导出 ${floor}平面图 DXF（AutoCAD / 中望 / 浩辰 可直接打开）`);
+}
+
+function downloadMechanicalDxf(): void {
+  downloadBlob(new Blob([createMechanicalDxf()], { type: 'application/dxf;charset=utf-8' }), `MB-120-立板零件图-${fileStamp()}.dxf`);
+  showNotice('已导出机械零件 DXF');
+}
+
 function downloadPng(): void {
   const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
   try {
@@ -1062,7 +1962,9 @@ function downloadProjectSnapshot(): void {
 
 function handleExport(command: string): void {
   if (command === 'plan') downloadPlanSvg();
+  else if (command === 'dxf-plan') downloadPlanDxf();
   else if (command === 'mechanical') downloadMechanicalSvg();
+  else if (command === 'dxf-mechanical') downloadMechanicalDxf();
   else if (command === 'png') downloadPng();
   else if (command === 'snapshot') downloadProjectSnapshot();
 }
@@ -1112,7 +2014,15 @@ watch(
 
 onBeforeUnmount(() => {
   if (noticeTimer) clearTimeout(noticeTimer);
+  window.removeEventListener('keydown', onLightboxKeydown);
 });
+
+/** 全屏视口：Esc 退出（窗口级监听；行走视角的 Esc 由场景画布自己消化，此处兜底关灯箱） */
+function onLightboxKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || !stageExpanded.value) return;
+  stageExpanded.value = false;
+}
+window.addEventListener('keydown', onLightboxKeydown);
 </script>
 
 <style scoped>
@@ -2016,6 +2926,218 @@ onBeforeUnmount(() => {
   padding: var(--space-1) var(--space-2);
 }
 
+.ds-furniture-edit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2) var(--space-2);
+}
+
+.ds-furniture-edit label {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-text-tertiary);
+  font-size: 9px;
+}
+
+.ds-furniture-edit .el-input-number {
+  width: 100%;
+}
+
+.ds-furniture-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.ds-furniture-actions button {
+  flex: 1;
+  min-height: 26px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ds-furniture-actions button:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.ds-material-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) 0;
+}
+
+.ds-material-picker > span {
+  min-width: 52px;
+  color: var(--color-text-tertiary);
+  font-size: 9px;
+}
+
+.ds-material-picker button {
+  flex: 1;
+  min-height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ds-material-picker button.active {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary-soft) 40%, transparent);
+}
+
+.ds-invalid-warning {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 var(--space-2) var(--space-2);
+  padding: 6px 8px;
+  border: 1px solid #d2543e;
+  border-radius: var(--radius-xs);
+  color: #b0402c;
+  background: color-mix(in srgb, #d2543e 10%, transparent);
+  font-size: 9px;
+}
+
+.ds-furniture-library {
+  margin-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-2);
+}
+
+.ds-furniture-library header {
+  padding: 0 var(--space-2) var(--space-2);
+}
+
+.ds-furniture-library header span {
+  display: block;
+  color: var(--color-primary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.ds-furniture-library header strong {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+}
+
+.ds-ai-layout {
+  margin-top: 6px;
+  min-height: 26px;
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 8px;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-xs);
+  color: var(--viz-on-solid);
+  background: var(--color-primary);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ds-ai-layout:hover {
+  background: var(--color-primary-dark);
+}
+
+.ds-clear-furniture {
+  margin-top: var(--space-1);
+  min-height: 26px;
+  width: 100%;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ds-clear-furniture:hover {
+  color: #b0402c;
+  border-color: #b0402c;
+}
+
+.ds-sample-switch {
+  margin-top: var(--space-1);
+  display: flex;
+  gap: var(--space-1);
+}
+
+.ds-sample-switch button {
+  flex: 1;
+  min-height: 24px;
+  padding: 0 4px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ds-sample-switch button.active {
+  color: var(--viz-on-solid);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.ds-furniture-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+}
+
+.ds-furniture-grid button {
+  min-height: 46px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: var(--color-bg);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-furniture-grid button:hover {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary-soft) 30%, transparent);
+}
+
+.ds-furniture-grid button strong {
+  color: var(--color-text);
+  font-size: 10px;
+}
+
+.ds-furniture-grid button small {
+  color: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
 .ds-properties > div {
   min-height: 30px;
   display: grid;
@@ -2400,7 +3522,10 @@ onBeforeUnmount(() => {
 .ds-lightbox {
   position: fixed;
   inset: 0;
-  z-index: var(--z-overlay);
+  /* 顶栏（WebTopBar，56px，含窗口关闭按钮）保持可见可点：灯箱从顶栏下方开始，
+     灯箱 × 与系统窗口 × 不再重叠（z-index 还要压过 SideNav 5000） */
+  top: 56px;
+  z-index: 6000;
   display: flex;
   flex-direction: column;
   padding: var(--space-3);
@@ -2410,22 +3535,12 @@ onBeforeUnmount(() => {
 
 .ds-lightbox header {
   flex: none;
-  min-height: 42px;
+  min-height: 34px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3);
   padding: 0 var(--space-2);
-}
-
-.ds-lightbox header span,
-.ds-lightbox header strong {
-  display: block;
-}
-
-.ds-lightbox header span {
-  color: var(--color-text-tertiary);
-  font-size: 9px;
 }
 
 .ds-lightbox header strong {
@@ -2445,9 +3560,122 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.ds-lightbox > :deep(.design-scene) {
+.ds-lightbox > :deep(.design-scene),
+.ds-lightbox > :deep(.design-plan) {
   flex: 1;
   min-height: 0;
+}
+
+.ds-photo-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
+.ds-photo-progress {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: var(--space-4);
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+}
+
+.ds-render-result {
+  position: fixed;
+  inset: 56px 0 0;
+  z-index: 6500;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: color-mix(in srgb, var(--color-bg) 96%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.ds-render-result header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ds-render-result header span,
+.ds-render-result header strong {
+  display: block;
+}
+
+.ds-render-result header span {
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+}
+
+.ds-render-result header button {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.ds-render-result > img {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  object-fit: contain;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+}
+
+.ds-render-result footer {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ds-render-result-tabs {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.ds-render-result-tabs button,
+.ds-render-result-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+
+.ds-render-result-tabs button.active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+/* 灯箱内图纸自带 head（F1·PLAN/缩放行）与灯箱标题重复：收掉，缩放走滚轮/键盘（+/-/0） */
+.ds-lightbox > :deep(.design-plan) .plan-head {
+  display: none;
 }
 
 .ds-overview {
@@ -2455,9 +3683,88 @@ onBeforeUnmount(() => {
   gap: var(--space-3);
 }
 
-.ds-overview-feature > span {
+.ds-overview-feature > span,
+.ds-project-head > span {
   color: var(--color-text-tertiary);
   font-size: 10px;
+}
+
+.ds-project-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ds-project-head small {
+  color: var(--color-text-tertiary);
+  font-size: 9px;
+}
+
+.ds-project-list {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+}
+
+.ds-project-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-project-item.is-active {
+  border-color: var(--color-primary);
+}
+
+.ds-project-item:hover {
+  background: color-mix(in srgb, var(--color-primary-soft, transparent) 32%, transparent);
+}
+
+.ds-project-item .ds-overview-thumb {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+}
+
+.ds-project-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.ds-project-meta strong,
+.ds-project-meta small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ds-project-meta small {
+  color: var(--color-text-tertiary);
+  font-size: 9px;
+}
+
+.ds-project-item em {
+  color: var(--color-primary);
+  font-size: 9px;
+  font-style: normal;
+}
+
+.ds-new-project {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .ds-overview-project {
@@ -2616,6 +3923,57 @@ onBeforeUnmount(() => {
 
 .ds-render-row:last-child {
   border-bottom: 0;
+}
+
+.ds-render-row.is-clickable {
+  width: 100%;
+  border: 0;
+  text-align: left;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.ds-render-row.is-clickable:hover {
+  background: color-mix(in srgb, var(--color-primary-soft, transparent) 40%, transparent);
+}
+
+.ds-render-actions a {
+  margin-left: var(--space-2);
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.ds-render-dialog {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.ds-render-field {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.ds-render-field > span {
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+}
+
+.ds-render-note {
+  margin: 0;
+  padding: var(--space-2);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.ds-render-preview {
+  width: 100%;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
 }
 
 .ds-render-dot {

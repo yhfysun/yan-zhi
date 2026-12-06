@@ -57,6 +57,8 @@
     "pinia": "^2.2.0",
     "qrcode": "^1.5.4",
     "three": "^0.185.1",
+    "three-gpu-pathtracer": "0.0.27",
+    "three-mesh-bvh": "^0.10.0",
     "vue": "^3.5.0",
     "vue-router": "^4.4.0",
     "xlsx": "^0.18.5"
