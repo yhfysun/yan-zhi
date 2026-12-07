@@ -23,6 +23,32 @@ export const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 export const CODEX_CLIENT_VERSION = '0.153.4';
 export const CODEX_PREEMPT_MS = 5 * 60_000;
 
+const CODEX_ENDPOINT_ENV = {
+  authorize: 'YZ_CODEX_AUTHORIZE_URL',
+  token: 'YZ_CODEX_TOKEN_URL',
+  api: 'YZ_CODEX_API_URL',
+  models: 'YZ_CODEX_MODELS_URL',
+  usage: 'YZ_CODEX_USAGE_URL',
+} as const;
+
+const CODEX_ENDPOINT_DEFAULTS = {
+  authorize: CODEX_AUTHORIZE_URL,
+  token: CODEX_TOKEN_URL,
+  api: CODEX_API_URL,
+  models: CODEX_MODELS_URL,
+  usage: CODEX_USAGE_URL,
+} as const;
+
+function codexEndpoint(kind: keyof typeof CODEX_ENDPOINT_DEFAULTS): string {
+  const raw = process.env[CODEX_ENDPOINT_ENV[kind]]?.trim();
+  if (!raw) return CODEX_ENDPOINT_DEFAULTS[kind];
+  const url = new URL(raw);
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') {
+    throw new Error(`${CODEX_ENDPOINT_ENV[kind]} 只支持 HTTP/HTTPS`);
+  }
+  return url.toString().replace(/\/$/, '');
+}
+
 const CODEX_SCOPE = 'openid profile email offline_access api.connectors.read api.connectors.invoke';
 const CODEX_CALLBACK_PATH = '/auth/callback';
 const DEFAULT_CODEX_INSTRUCTIONS = 'You are Codex, a coding agent based on GPT-5. '
@@ -160,6 +186,7 @@ export function buildCodexOAuthAttempt(input: {
   attemptId?: string;
   state?: string;
   pkce?: { verifier: string; challenge: string };
+  authorizeUrl?: string;
 }): CodexOAuthAttempt {
   const attemptId = input.attemptId ?? crypto.randomUUID();
   const state = input.state ?? base64Url(crypto.randomBytes(32));
@@ -178,7 +205,7 @@ export function buildCodexOAuthAttempt(input: {
   });
   return {
     attemptId,
-    authorizeUrl: `${CODEX_AUTHORIZE_URL}?${params.toString()}`,
+    authorizeUrl: `${input.authorizeUrl ?? codexEndpoint('authorize')}?${params.toString()}`,
     redirectUri: input.redirectUri,
     state,
     codeVerifier: pkce.verifier,
@@ -204,9 +231,10 @@ export async function exchangeCodexCode(input: {
   codeVerifier: string;
   redirectUri: string;
   fetchFn?: typeof fetch;
+  tokenUrl?: string;
 }): Promise<CodexSession> {
   const fetchFn = input.fetchFn ?? fetch;
-  const response = await fetchFn(CODEX_TOKEN_URL, {
+  const response = await fetchFn(input.tokenUrl ?? codexEndpoint('token'), {
     method: 'POST',
     headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -224,8 +252,9 @@ export async function exchangeCodexCode(input: {
 export async function refreshCodexSession(
   session: CodexSession,
   fetchFn: typeof fetch = fetch,
+  tokenUrl?: string,
 ): Promise<CodexSession> {
-  const response = await fetchFn(CODEX_TOKEN_URL, {
+  const response = await fetchFn(tokenUrl ?? codexEndpoint('token'), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
@@ -336,8 +365,9 @@ export async function listCodexModels(
   session: CodexSession,
   fetchFn: typeof fetch = fetch,
   signal?: AbortSignal,
+  modelsUrl?: string,
 ): Promise<SubscriptionModelView[]> {
-  const url = `${CODEX_MODELS_URL}?client_version=${encodeURIComponent(CODEX_CLIENT_VERSION)}`;
+  const url = `${modelsUrl ?? codexEndpoint('models')}?client_version=${encodeURIComponent(CODEX_CLIENT_VERSION)}`;
   const response = await fetchFn(url, {
     headers: { ...authHeaders(session), accept: 'application/json' },
     signal,
@@ -397,8 +427,9 @@ export async function fetchCodexUsage(
   session: CodexSession,
   fetchFn: typeof fetch = fetch,
   signal?: AbortSignal,
+  usageUrl?: string,
 ): Promise<SubscriptionUsageView> {
-  const response = await fetchFn(CODEX_USAGE_URL, {
+  const response = await fetchFn(usageUrl ?? codexEndpoint('usage'), {
     headers: { ...authHeaders(session), accept: 'application/json' },
     signal,
   });
@@ -412,6 +443,7 @@ export async function* streamCodexChat(input: {
   messages: unknown[];
   options?: CodexStreamOptions;
   fetchFn?: typeof fetch;
+  apiUrl?: string;
 }): AsyncIterable<ChatChunk> {
   const fetchFn = input.fetchFn ?? fetch;
   const body = buildCodexRequestBody({
@@ -419,7 +451,7 @@ export async function* streamCodexChat(input: {
     messages: input.messages,
     options: input.options,
   });
-  const response = await fetchFn(CODEX_API_URL, {
+  const response = await fetchFn(input.apiUrl ?? codexEndpoint('api'), {
     method: 'POST',
     headers: {
       ...authHeaders(input.session, input.options?.sessionId),

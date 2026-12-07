@@ -19,6 +19,7 @@
     "learning:content:verify": "pnpm --filter @yan-zhi/server content:verify",
     "build:web": "pnpm --filter @yan-zhi/web build",
     "sync:brand-icons": "node scripts/sync-yanzhi-icons.cjs",
+    "mock:codex": "node tools/mock-codex-server.cjs",
     "generate:learning-v2": "node scripts/generate-learning-v2-catalog.cjs",
     "build:desktop": "pnpm --filter @yan-zhi/desktop electron:build",
     "build:desktop:full": "pnpm --filter @yan-zhi/desktop electron:build:full",
