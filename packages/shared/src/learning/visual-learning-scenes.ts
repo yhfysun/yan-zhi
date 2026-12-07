@@ -4,7 +4,10 @@ export type VisualLearningSceneId =
   | 'linear-transform'
   | 'surface'
   | 'electromagnetic-field'
-  | 'medical-anatomy';
+  | 'medical-anatomy'
+  | 'circuit'
+  | 'probability-distribution'
+  | 'optics';
 
 export type VisualLearningSceneKind = 'graph' | 'simulation' | 'three';
 export type VisualLearningSubject = '数学' | '物理' | '医学';
@@ -91,6 +94,48 @@ export type ElectromagneticParameters = {
 
 export type MagneticFieldVector = VisualPoint3 & {
   readonly magnitude: number;
+};
+
+export type CircuitMode = 'series' | 'parallel';
+
+export type CircuitParameters = {
+  readonly mode: CircuitMode;
+  readonly voltage: number;
+  readonly resistance1: number;
+  readonly resistance2: number;
+};
+
+export type CircuitSolution = {
+  readonly equivalentResistance: number;
+  readonly totalCurrent: number;
+  readonly branchCurrents: readonly [number, number];
+  readonly branchVoltages: readonly [number, number];
+};
+
+export type BinomialParameters = {
+  readonly trials: number;
+  readonly probability: number;
+};
+
+export type BinomialSummary = {
+  readonly probabilities: readonly number[];
+  readonly expectedValue: number;
+  readonly variance: number;
+  readonly mostLikely: number;
+};
+
+export type OpticsParameters = {
+  readonly objectDistance: number;
+  readonly focalLength: number;
+  readonly objectHeight: number;
+};
+
+export type OpticsSolution = {
+  readonly imageDistance: number;
+  readonly magnification: number;
+  readonly imageHeight: number;
+  readonly kind: '实像' | '虚像' | '不成像';
+  readonly orientation: '倒立' | '正立' | '无';
 };
 
 export const VISUAL_LEARNING_SCENES: readonly VisualLearningScene[] = [
@@ -340,6 +385,129 @@ export const VISUAL_LEARNING_SCENES: readonly VisualLearningScene[] = [
       },
     ],
   },
+  {
+    id: 'circuit',
+    subject: '物理',
+    label: '电路实验',
+    title: '串并联电路：电压、电流与电阻',
+    description: '切换串联与并联，改变电压和电阻，观察总电阻、电流分配和元件电压。',
+    question: '为什么并联增加支路后会降低总电阻？',
+    output: '一组串并联电路计算与电流分配记录',
+    boundary: '采用理想电源与理想导线模型，不包含内阻、温升和真实元件误差。',
+    fallback: '电路图、公式和数据表始终同步显示，不依赖动画。',
+    source: 'OpenStax College Physics 2e · 串并联电路',
+    accent: '#356d52',
+    tint: '#e9f3ed',
+    kind: 'simulation',
+    steps: [
+      {
+        title: '先看电流怎样走',
+        body: '串联只有一条主路径，并联在节点处分流。先用箭头判断电流路径，再写公式。',
+        observe: '主路电流和支路电流',
+        checkpoint: '能指出串并联中电流在哪一点分叉或汇合。',
+      },
+      {
+        title: '比较总电阻',
+        body: '串联总电阻直接相加；并联倒数相加，因此新增支路会提供更多通路。',
+        observe: '等效电阻随连接方式的变化',
+        checkpoint: '能解释并联后总电阻为什么小于任一支路电阻。',
+      },
+      {
+        title: '读每个元件的电压',
+        body: '串联电流相同、电压分配；并联电压相同、电流分配。观察数据与电路图是否一致。',
+        observe: 'R1 与 R2 的电压和电流',
+        checkpoint: '能根据连接方式判断哪一个物理量相同。',
+      },
+      {
+        title: '改变一个参数再核对',
+        body: '只改变一个电阻，记录总电阻、总电流和另一支路的变化，再用公式验证。',
+        observe: '单参数变化对整体电路的影响',
+        checkpoint: '能说明变化是通过哪条公式传播到整体电路。',
+      },
+    ],
+  },
+  {
+    id: 'probability-distribution',
+    subject: '数学',
+    label: '概率分布',
+    title: '二项分布：试验次数如何改变分布',
+    description: '改变试验次数和单次成功概率，观察概率柱、期望和方差如何一起变化。',
+    question: '为什么随机变量每次只取整数值，但期望可以是小数？',
+    output: '一张概率分布图与均值、方差对照记录',
+    boundary: '模型要求每次试验相互独立且成功概率相同，不适用于不独立事件。',
+    fallback: '概率表、期望和方差始终以文字同步显示。',
+    source: 'OpenStax Statistics · Binomial Distribution',
+    accent: '#8a5d2f',
+    tint: '#f6efe6',
+    kind: 'graph',
+    steps: [
+      {
+        title: '先读离散概率柱',
+        body: '二项随机变量只能取 0 到 n 的整数。先观察峰值位置，再计算概率。',
+        observe: '峰值对应的成功次数与尾部概率',
+        checkpoint: '能说明概率柱高度总和为什么等于 1。',
+      },
+      {
+        title: '改变成功概率',
+        body: '固定试验次数，只改变 p。峰值会随之移动，分布可能由偏斜接近对称。',
+        observe: 'p 变化后峰值和左右尾部',
+        checkpoint: '能描述偏斜方向与 p 的关系。',
+      },
+      {
+        title: '用期望定位中心',
+        body: '期望 np 是长期平均，不一定等于某个可取得的整数结果。',
+        observe: '期望线与最高概率柱的位置',
+        checkpoint: '能区分“最可能取值”和“期望”。',
+      },
+      {
+        title: '比较方差与波动',
+        body: '方差 np(1-p) 描述分布宽度。固定 p 时增加 n，中心移动，波动也随之改变。',
+        observe: '分布宽度和标准差',
+        checkpoint: '能解释 n 与 p 分别怎样影响方差。',
+      },
+    ],
+  },
+  {
+    id: 'optics',
+    subject: '物理',
+    label: '透镜成像',
+    title: '凸透镜成像：物距如何改变像',
+    description: '改变物距、焦距和物高，观察像距、放大率和实像或虚像的变化。',
+    question: '为什么物体位于焦点以内时，凸透镜会形成虚像？',
+    output: '一张光线图与透镜公式核对记录',
+    boundary: '采用近轴薄透镜模型，不处理像差、镜片厚度和真实光路误差。',
+    fallback: '成像公式、数值表和关键光线示意始终同步呈现。',
+    source: 'OpenStax College Physics 2e · Thin Lenses',
+    accent: '#9a5a39',
+    tint: '#f6ece7',
+    kind: 'graph',
+    steps: [
+      {
+        title: '先找焦点与光心',
+        body: '光线穿过光心不偏折，平行主光轴的光线经透镜后通过焦点。先建立三条关键光线。',
+        observe: '焦点、光心与主光轴',
+        checkpoint: '能画出至少两条决定像位置的关键光线。',
+      },
+      {
+        title: '改变物距观察像距',
+        body: '物体从远处靠近焦点时，像的位置和大小持续改变。不要只看像在左还是在右。',
+        observe: '物距、像距和像高',
+        checkpoint: '能读出某一物距对应的像距数值。',
+      },
+      {
+        title: '跨越焦点检查边界',
+        body: '物距大于焦距时形成实像；物距小于焦距时，出射光线发散，反向延长形成虚像。',
+        observe: '实线与反向延长线',
+        checkpoint: '能解释虚像为什么不能直接投在光屏上。',
+      },
+      {
+        title: '用薄透镜公式核对',
+        body: '使用 1/f = 1/do + 1/di 和放大率 m = -di/do 验证图中的位置和方向。',
+        observe: '公式结果与光线图是否一致',
+        checkpoint: '能正确解释像距正负号和像的倒立或正立。',
+      },
+    ],
+  },
 ] as const;
 
 export function getVisualLearningScene(
@@ -364,9 +532,12 @@ export function visualLearningSceneForCourse(
   if (subject === '医学') return 'medical-anatomy';
   if (subject === '物理') {
     if (/磁|电场|电荷|电磁/.test(courseName)) return 'electromagnetic-field';
+    if (/电路|电流|电阻/.test(courseName)) return 'circuit';
+    if (/光|透镜|折射|反射|成像/.test(courseName)) return 'optics';
     if (/运动|速度|加速度|力与/.test(courseName)) return 'kinematics';
     return null;
   }
+  if (/概率|随机变量|分布|统计/.test(courseName)) return 'probability-distribution';
   if (/二次函数|函数：参数/.test(courseName)) return 'quadratic';
   if (/向量|矩阵|线性/.test(courseName)) return 'linear-transform';
   if (/曲面|偏导|空间几何/.test(courseName)) return 'surface';
@@ -446,5 +617,79 @@ export function magneticFieldAt(
     y,
     z: 0,
     magnitude: Math.hypot(x, y),
+  };
+}
+
+export function solveCircuit(parameters: CircuitParameters): CircuitSolution {
+  const r1 = Math.max(0.1, parameters.resistance1);
+  const r2 = Math.max(0.1, parameters.resistance2);
+  if (parameters.mode === 'series') {
+    const equivalentResistance = r1 + r2;
+    const totalCurrent = parameters.voltage / equivalentResistance;
+    return {
+      equivalentResistance,
+      totalCurrent,
+      branchCurrents: [totalCurrent, totalCurrent],
+      branchVoltages: [totalCurrent * r1, totalCurrent * r2],
+    };
+  }
+  const equivalentResistance = 1 / (1 / r1 + 1 / r2);
+  const totalCurrent = parameters.voltage / equivalentResistance;
+  return {
+    equivalentResistance,
+    totalCurrent,
+    branchCurrents: [parameters.voltage / r1, parameters.voltage / r2],
+    branchVoltages: [parameters.voltage, parameters.voltage],
+  };
+}
+
+function combination(n: number, k: number): number {
+  if (k < 0 || k > n) return 0;
+  const count = Math.min(k, n - k);
+  let value = 1;
+  for (let index = 1; index <= count; index += 1) {
+    value = value * (n - count + index) / index;
+  }
+  return value;
+}
+
+export function binomialDistribution(parameters: BinomialParameters): BinomialSummary {
+  const trials = Math.max(1, Math.min(30, Math.round(parameters.trials)));
+  const probability = Math.max(0.01, Math.min(0.99, parameters.probability));
+  const probabilities = Array.from({ length: trials + 1 }, (_, success) =>
+    combination(trials, success)
+      * probability ** success
+      * (1 - probability) ** (trials - success),
+  );
+  const maxProbability = Math.max(...probabilities);
+  return {
+    probabilities,
+    expectedValue: trials * probability,
+    variance: trials * probability * (1 - probability),
+    mostLikely: probabilities.findIndex((value) => value === maxProbability),
+  };
+}
+
+export function solveThinLens(parameters: OpticsParameters): OpticsSolution {
+  const focalLength = Math.max(0.1, parameters.focalLength);
+  const objectDistance = Math.max(0.1, parameters.objectDistance);
+  const denominator = objectDistance - focalLength;
+  if (Math.abs(denominator) < 0.0001) {
+    return {
+      imageDistance: Number.POSITIVE_INFINITY,
+      magnification: Number.POSITIVE_INFINITY,
+      imageHeight: Number.POSITIVE_INFINITY,
+      kind: '不成像',
+      orientation: '无',
+    };
+  }
+  const imageDistance = focalLength * objectDistance / denominator;
+  const magnification = -imageDistance / objectDistance;
+  return {
+    imageDistance,
+    magnification,
+    imageHeight: parameters.objectHeight * magnification,
+    kind: imageDistance > 0 ? '实像' : '虚像',
+    orientation: magnification < 0 ? '倒立' : '正立',
   };
 }

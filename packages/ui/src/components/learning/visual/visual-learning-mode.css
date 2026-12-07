@@ -657,6 +657,33 @@
   accent-color: var(--visual-accent);
 }
 
+.visual-segmented-control {
+  display: inline-flex;
+  grid-column: 1 / -1;
+  width: fit-content;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid color-mix(in srgb, var(--visual-accent) 22%, transparent);
+  border-radius: 7px;
+}
+
+.visual-segmented-control button {
+  min-height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-secondary, #52615c);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.visual-segmented-control button.active {
+  background: var(--visual-accent);
+  color: #fff;
+}
+
 .visual-time-control {
   display: grid;
   grid-column: 1 / -1;

@@ -36,7 +36,7 @@ describe('VisualLearningMode', () => {
     mountMode();
     expect(host.querySelector('[data-visual-mode]')).toBeTruthy();
     expect(host.querySelector('[data-visual-mode]')?.textContent).toContain('视觉学习模式');
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(6);
+    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(9);
   });
 
   it('filters visual scenes by subject without leaving the mode overview', async () => {
@@ -60,7 +60,7 @@ describe('VisualLearningMode', () => {
     physics.dispatchEvent(new Event('change', { bubbles: true }));
     await nextTick();
 
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(4);
+    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(5);
     expect([...host.querySelectorAll('.visual-subject-filter button')]
       .some((button) => button.textContent?.includes('物理'))).toBe(false);
     expect(localStorage.getItem('yz.visual-learning.subjects.v1')).toBe('["数学","医学"]');
@@ -75,6 +75,17 @@ describe('VisualLearningMode', () => {
     current.dispatchEvent(new Event('input', { bubbles: true }));
     await nextTick();
     expect(host.querySelector('[data-visual-summary]')?.textContent).toContain('向屏幕外');
+  });
+
+  it('switches circuit modes and keeps the computed summary synchronized', async () => {
+    mountMode();
+    (host.querySelector('[data-visual-scene="circuit"]') as HTMLButtonElement).click();
+    await nextTick();
+    buttonByText(host, '并联').click();
+    await nextTick();
+    const summary = host.querySelector('[data-visual-summary]')?.textContent || '';
+    expect(summary).toContain('R总 = 1.33 Ω');
+    expect(summary).toContain('I总 = 9.00 A');
   });
 
   it('opens one scene and keeps one learning step on screen', async () => {

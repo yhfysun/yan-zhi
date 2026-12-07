@@ -15,12 +15,16 @@ import {
   RotateCcw,
   Sparkles,
   X,
+  Zap,
 } from 'lucide-vue-next';
 import {
   VISUAL_LEARNING_SCENES,
   getVisualLearningScene,
   type LinearTransformParameters,
   type ElectromagneticParameters,
+  type CircuitMode,
+  type BinomialParameters,
+  type OpticsParameters,
   type SurfaceParameters,
   type VisualLearningSceneId,
   type VisualLearningSubject,
@@ -31,6 +35,9 @@ import VisualThreeStage from './VisualThreeStage.vue';
 import FunctionSurfaceStage from './FunctionSurfaceStage.vue';
 import ElectromagnetismStage from './ElectromagnetismStage.vue';
 import Anatomy3DStage from './Anatomy3DStage.vue';
+import CircuitStage from './CircuitStage.vue';
+import ProbabilityStage from './ProbabilityStage.vue';
+import OpticsStage from './OpticsStage.vue';
 
 const props = withDefaults(defineProps<{
   embedded?: boolean;
@@ -79,6 +86,19 @@ const linearTransform = reactive({
 });
 const surface = reactive<SurfaceParameters>({ curvature: 0.35, cross: 0.2, offset: 0 });
 const electromagnetic = reactive<ElectromagneticParameters>({ current: 2, fieldScale: 0.5 });
+const circuit = reactive<{
+  mode: CircuitMode;
+  voltage: number;
+  resistance1: number;
+  resistance2: number;
+}>({
+  mode: 'series',
+  voltage: 12,
+  resistance1: 2,
+  resistance2: 4,
+});
+const probability = reactive<BinomialParameters>({ trials: 10, probability: 0.4 });
+const optics = reactive<OpticsParameters>({ objectDistance: 30, focalLength: 10, objectHeight: 4 });
 const completedScenes = ref<VisualLearningSceneId[]>(readCompletedScenes());
 
 const selectedScene = computed(() =>
@@ -114,6 +134,9 @@ const SCENE_ICONS = {
   surface: Activity,
   'electromagnetic-field': Magnet,
   'medical-anatomy': HeartPulse,
+  circuit: Zap,
+  'probability-distribution': Activity,
+  optics: Sparkles,
 } as const;
 
 function readCompletedScenes(): VisualLearningSceneId[] {
@@ -188,6 +211,15 @@ function resetSceneParameters(sceneId: VisualLearningSceneId): void {
   }
   if (sceneId === 'electromagnetic-field') {
     Object.assign(electromagnetic, { current: 2, fieldScale: 0.5 });
+  }
+  if (sceneId === 'circuit') {
+    Object.assign(circuit, { mode: 'series', voltage: 12, resistance1: 2, resistance2: 4 });
+  }
+  if (sceneId === 'probability-distribution') {
+    Object.assign(probability, { trials: 10, probability: 0.4 });
+  }
+  if (sceneId === 'optics') {
+    Object.assign(optics, { objectDistance: 30, focalLength: 10, objectHeight: 4 });
   }
 }
 
@@ -473,6 +505,18 @@ onBeforeUnmount(() => {
               :parameters="electromagnetic"
             />
             <Anatomy3DStage v-else-if="selectedScene.id === 'medical-anatomy'" />
+            <CircuitStage
+              v-else-if="selectedScene.id === 'circuit'"
+              :parameters="circuit"
+            />
+            <ProbabilityStage
+              v-else-if="selectedScene.id === 'probability-distribution'"
+              :parameters="probability"
+            />
+            <OpticsStage
+              v-else-if="selectedScene.id === 'optics'"
+              :parameters="optics"
+            />
           </div>
 
           <section class="visual-controls" aria-label="场景参数">
@@ -582,6 +626,51 @@ onBeforeUnmount(() => {
               <p class="visual-control-note">
                 只反转电流时，磁感线方向反转；只改变图示比例时，方向不变。
               </p>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'circuit'">
+              <div class="visual-segmented-control" role="group" aria-label="电路连接方式">
+                <button type="button" :class="{ active: circuit.mode === 'series' }" @click="circuit.mode = 'series'">串联</button>
+                <button type="button" :class="{ active: circuit.mode === 'parallel' }" @click="circuit.mode = 'parallel'">并联</button>
+              </div>
+              <label>
+                <span>电源电压 <output>{{ circuit.voltage.toFixed(1) }} V</output></span>
+                <input v-model.number="circuit.voltage" data-visual-control="voltage" type="range" min="1" max="24" step=".5" aria-label="电源电压" />
+              </label>
+              <label>
+                <span>R1 <output>{{ circuit.resistance1.toFixed(1) }} Ω</output></span>
+                <input v-model.number="circuit.resistance1" data-visual-control="resistance1" type="range" min="1" max="20" step=".5" aria-label="电阻 R1" />
+              </label>
+              <label>
+                <span>R2 <output>{{ circuit.resistance2.toFixed(1) }} Ω</output></span>
+                <input v-model.number="circuit.resistance2" data-visual-control="resistance2" type="range" min="1" max="20" step=".5" aria-label="电阻 R2" />
+              </label>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'probability-distribution'">
+              <label>
+                <span>试验次数 n <output>{{ probability.trials }}</output></span>
+                <input v-model.number="probability.trials" data-visual-control="trials" type="range" min="1" max="30" step="1" aria-label="试验次数" />
+              </label>
+              <label>
+                <span>成功概率 p <output>{{ probability.probability.toFixed(2) }}</output></span>
+                <input v-model.number="probability.probability" data-visual-control="probability" type="range" min=".05" max=".95" step=".01" aria-label="单次成功概率" />
+              </label>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'optics'">
+              <label>
+                <span>物距 do <output>{{ optics.objectDistance.toFixed(1) }} cm</output></span>
+                <input v-model.number="optics.objectDistance" data-visual-control="objectDistance" type="range" min="2" max="60" step=".5" aria-label="物距" />
+              </label>
+              <label>
+                <span>焦距 f <output>{{ optics.focalLength.toFixed(1) }} cm</output></span>
+                <input v-model.number="optics.focalLength" data-visual-control="focalLength" type="range" min="5" max="20" step=".5" aria-label="焦距" />
+              </label>
+              <label>
+                <span>物高 <output>{{ optics.objectHeight.toFixed(1) }} cm</output></span>
+                <input v-model.number="optics.objectHeight" data-visual-control="objectHeight" type="range" min="2" max="8" step=".5" aria-label="物高" />
+              </label>
             </template>
 
             <template v-else>

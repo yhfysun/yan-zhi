@@ -1,0 +1,133 @@
+.optics-stage {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: auto minmax(300px, 1fr) auto;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, #9a5a39 22%, var(--color-border, #d5ddda));
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, #f6ece7 54%, transparent), transparent 44%),
+    var(--lv2-surface, #fff);
+}
+
+.optics-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.optics-head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.optics-head span {
+  color: #9a5a39;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.optics-head b {
+  font-size: 17px;
+}
+
+.optics-head p {
+  max-width: 440px;
+  margin: 0;
+  color: #7c4d36;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.optics-diagram {
+  width: 100%;
+  min-height: 300px;
+  border: 1px solid #eadbd4;
+  border-radius: 6px;
+  background: #fffaf8;
+}
+
+.optics-axis {
+  stroke: #8a817c;
+  stroke-width: 1.5;
+}
+
+.optics-lens {
+  stroke: #78a8b8;
+  stroke-width: 3;
+}
+
+.optics-lens-shape {
+  fill: rgba(120, 168, 184, .12);
+  stroke: #78a8b8;
+  stroke-width: 2;
+}
+
+.optics-lens-label,
+.optics-focus-label,
+.optics-object-label,
+.optics-image-label {
+  fill: #704c3a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.optics-focus {
+  fill: #fff;
+  stroke: #4d7890;
+  stroke-width: 3;
+}
+
+.optics-object,
+.optics-image {
+  stroke: #9a5a39;
+  stroke-width: 4;
+}
+
+.optics-image.virtual {
+  stroke: #695f9c;
+  stroke-dasharray: 7 5;
+}
+
+.optics-ray {
+  stroke: #3e7cad;
+  stroke-width: 2;
+  opacity: .72;
+}
+
+.optics-ray.ray-two {
+  stroke: #4b9a70;
+}
+
+.optics-stage footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: #785b4b;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .optics-stage {
+    min-height: auto;
+    padding: 12px;
+  }
+
+  .optics-head {
+    flex-direction: column;
+  }
+
+  .optics-head p {
+    max-width: none;
+    text-align: left;
+  }
+
+  .optics-diagram {
+    min-height: 240px;
+  }
+}

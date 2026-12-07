@@ -2,17 +2,20 @@ import { describe, expect, it } from 'vitest';
 import {
   VISUAL_LEARNING_SCENES,
   describeQuadratic,
+  binomialDistribution,
   magneticFieldAt,
   sampleKinematics,
   sampleQuadratic,
   surfaceHeight,
+  solveCircuit,
+  solveThinLens,
   transformLinearPoint,
   visualLearningSceneForCourse,
   visualLearningSubjectForKey,
 } from './visual-learning-scenes.js';
 
 describe('visual learning scenes', () => {
-  it('publishes six complete learning scenes across math, physics and medicine', () => {
+  it('publishes nine complete learning scenes across math, physics and medicine', () => {
     expect(VISUAL_LEARNING_SCENES.map((scene) => scene.id)).toEqual([
       'quadratic',
       'kinematics',
@@ -20,6 +23,9 @@ describe('visual learning scenes', () => {
       'surface',
       'electromagnetic-field',
       'medical-anatomy',
+      'circuit',
+      'probability-distribution',
+      'optics',
     ]);
     expect(new Set(VISUAL_LEARNING_SCENES.map((scene) => scene.subject))).toEqual(
       new Set(['数学', '物理', '医学']),
@@ -93,7 +99,50 @@ describe('visual learning scenes', () => {
     expect(visualLearningSceneForCourse('math', '二次函数：参数如何改变图像')).toBe('quadratic');
     expect(visualLearningSceneForCourse('physics', '运动学：位置、速度与加速度')).toBe('kinematics');
     expect(visualLearningSceneForCourse('physics', '磁场与电磁感应')).toBe('electromagnetic-field');
+    expect(visualLearningSceneForCourse('physics', '电路、电流与电阻')).toBe('circuit');
+    expect(visualLearningSceneForCourse('physics', '光的反射、折射与成像')).toBe('optics');
+    expect(visualLearningSceneForCourse('math', '随机变量与分布')).toBe('probability-distribution');
     expect(visualLearningSceneForCourse('medicine', '呼吸系统')).toBe('medical-anatomy');
     expect(visualLearningSceneForCourse('english', '长篇阅读')).toBeNull();
+  });
+
+  it('solves series and parallel circuits from the same inputs', () => {
+    const series = solveCircuit({
+      mode: 'series', voltage: 12, resistance1: 2, resistance2: 4,
+    });
+    expect(series.equivalentResistance).toBe(6);
+    expect(series.totalCurrent).toBe(2);
+    expect(series.branchVoltages).toEqual([4, 8]);
+
+    const parallel = solveCircuit({
+      mode: 'parallel', voltage: 12, resistance1: 2, resistance2: 4,
+    });
+    expect(parallel.equivalentResistance).toBeCloseTo(4 / 3);
+    expect(parallel.totalCurrent).toBe(9);
+    expect(parallel.branchCurrents).toEqual([6, 3]);
+  });
+
+  it('keeps the binomial distribution normalized and reports its center', () => {
+    const summary = binomialDistribution({ trials: 10, probability: 0.4 });
+    expect(summary.probabilities).toHaveLength(11);
+    expect(summary.probabilities.reduce((sum, value) => sum + value, 0)).toBeCloseTo(1);
+    expect(summary.expectedValue).toBe(4);
+    expect(summary.variance).toBeCloseTo(2.4);
+    expect(summary.mostLikely).toBe(4);
+  });
+
+  it('distinguishes real, virtual and no-image thin-lens cases', () => {
+    const real = solveThinLens({ objectDistance: 30, focalLength: 10, objectHeight: 4 });
+    expect(real.imageDistance).toBe(15);
+    expect(real.magnification).toBe(-0.5);
+    expect(real.kind).toBe('实像');
+    expect(real.orientation).toBe('倒立');
+
+    const virtual = solveThinLens({ objectDistance: 5, focalLength: 10, objectHeight: 4 });
+    expect(virtual.imageDistance).toBe(-10);
+    expect(virtual.kind).toBe('虚像');
+    expect(virtual.orientation).toBe('正立');
+
+    expect(solveThinLens({ objectDistance: 10, focalLength: 10, objectHeight: 4 }).kind).toBe('不成像');
   });
 });

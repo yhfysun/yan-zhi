@@ -1,0 +1,111 @@
+.probability-stage {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: auto minmax(300px, 1fr) auto;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, #8a5d2f 22%, var(--color-border, #d5ddda));
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, #f6efe6 52%, transparent), transparent 44%),
+    var(--lv2-surface, #fff);
+}
+
+.probability-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.probability-head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.probability-head span {
+  color: #8a5d2f;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.probability-head b {
+  font-size: 17px;
+}
+
+.probability-head p {
+  max-width: 440px;
+  margin: 0;
+  color: #7b542f;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.probability-chart {
+  width: 100%;
+  min-height: 300px;
+  border: 1px solid #eaded1;
+  border-radius: 6px;
+  background: #fffaf5;
+}
+
+.probability-grid line {
+  stroke: #eadfd5;
+  stroke-width: 1;
+}
+
+.probability-bar {
+  fill: #b8844c;
+}
+
+.probability-bar.peak {
+  fill: #7b542f;
+}
+
+.probability-mean {
+  stroke: #416f74;
+  stroke-width: 2;
+  stroke-dasharray: 6 5;
+}
+
+.probability-mean-label {
+  fill: #416f74;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.probability-axis-label {
+  fill: #725e4d;
+  font-size: 10px;
+}
+
+.probability-stage footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: #765f4b;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .probability-stage {
+    min-height: auto;
+    padding: 12px;
+  }
+
+  .probability-head {
+    flex-direction: column;
+  }
+
+  .probability-head p {
+    max-width: none;
+    text-align: left;
+  }
+
+  .probability-chart {
+    min-height: 240px;
+  }
+}

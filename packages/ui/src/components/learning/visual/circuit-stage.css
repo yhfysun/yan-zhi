@@ -1,0 +1,140 @@
+.circuit-stage {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: auto minmax(300px, 1fr) auto;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, #356d52 22%, var(--color-border, #d5ddda));
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, #e9f3ed 80%, transparent), transparent 48%),
+    var(--lv2-surface, #fff);
+}
+
+.circuit-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.circuit-head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.circuit-head span {
+  color: #356d52;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.circuit-head b {
+  font-size: 17px;
+}
+
+.circuit-head p {
+  max-width: 450px;
+  margin: 0;
+  color: #356d52;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.circuit-diagram {
+  width: 100%;
+  min-height: 300px;
+  border: 1px solid #dbe9df;
+  border-radius: 6px;
+  background: #f9fcfa;
+}
+
+.circuit-wires path,
+.circuit-branch {
+  fill: none;
+  stroke: #43755f;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.circuit-battery line {
+  stroke: #315745;
+  stroke-width: 5;
+}
+
+.circuit-battery text,
+.circuit-resistor text,
+.circuit-current-label {
+  fill: #315745;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.circuit-resistor rect {
+  fill: #fff;
+  stroke: #9b7046;
+  stroke-width: 3;
+}
+
+.circuit-current {
+  fill: none;
+  stroke: #3d79b7;
+  stroke-width: 3;
+}
+
+.circuit-current-label {
+  fill: #3d79b7;
+}
+
+.circuit-data {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.circuit-data article {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border: 1px solid #dbe9df;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.circuit-data span {
+  color: #61766b;
+  font-size: 10px;
+}
+
+.circuit-data b {
+  color: #315745;
+  font-size: 15px;
+}
+
+@media (max-width: 720px) {
+  .circuit-stage {
+    min-height: auto;
+    padding: 12px;
+  }
+
+  .circuit-head {
+    flex-direction: column;
+  }
+
+  .circuit-head p {
+    max-width: none;
+    text-align: left;
+  }
+
+  .circuit-diagram {
+    min-height: 240px;
+  }
+
+  .circuit-data {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
