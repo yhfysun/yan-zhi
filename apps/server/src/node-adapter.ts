@@ -314,6 +314,21 @@ export const nodeAdapter: PlatformAdapter = {
       });
     },
   },
+  subscriptionChat: {
+    async *chat(input) {
+      const { streamSubscriptionChat } = await import('./services/subscription-chat.js');
+      const db = await getDb();
+      const row = db.prepare('SELECT user_id FROM platform WHERE id = ?').get(input.platform.id) as any;
+      if (!row?.user_id) throw new Error('订阅模型平台不存在');
+      yield* streamSubscriptionChat({
+        userId: row.user_id,
+        platformId: input.platform.id,
+        model: input.model.modelId,
+        messages: input.messages,
+        options: input.options as any,
+      });
+    },
+  },
   shell: shellAdapter,
 };
 

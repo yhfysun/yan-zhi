@@ -21,6 +21,7 @@ import {
 import { recordStandaloneUsage } from '../services/usage-ledger.js';
 import { recordModelFailure, recordModelSuccess, resolveModelPrimaryId } from '../services/model-health.js';
 import { generateWebSessionImage, streamWebSessionChat } from '../services/web-session-chat.js';
+import { streamSubscriptionChat } from '../services/subscription-chat.js';
 import {
   isDashscopePlatform,
   dashscopeNativeRoot,
@@ -45,6 +46,7 @@ const BILLED_MODEL_PATHS = new Set([
   '/images/edits',
   '/videos',
   '/web-chat',
+  '/subscription-chat',
 ]);
 router.use((req: Request, res: ExpressResponse, next: () => void) => {
   if (req.method !== 'POST' || !BILLED_MODEL_PATHS.has(req.path)) {
@@ -377,6 +379,95 @@ router.post('/web-chat', async (req: Request, res: ExpressResponse) => {
     const message = e?.name === 'AbortError' ? '网页会话请求已中止' : String(e?.message || e);
     if (!res.headersSent) {
       const status = Number(e?.status) === 429 ? 429 : 502;
+      res.status(status).json({ error: message, code: e?.code || undefined });
+      return;
+    }
+    try {
+      res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+      res.write('data: [DONE]\n\n');
+      res.end();
+    } catch {}
+  }
+});
+
+/**
+ * 订阅账号模型：浏览器端只发送标准消息与生成参数，服务端负责选账号、刷新 token、
+ * 转换 provider 协议并回传 OpenAI Chat Completions 形态的 SSE。
+ */
+router.post('/subscription-chat', async (req: Request, res: ExpressResponse) => {
+  const p = loadPlatform(req);
+  if (!p) {
+    platformNotFound(res, req);
+    return;
+  }
+  if (p.protocol !== 'subscription') {
+    res.status(400).json({ error: '该平台不是订阅模型协议' });
+    return;
+  }
+  if (rejectDisabledPlatform(p, res)) return;
+  const payload = (req.body as any)?.payload || {};
+  const messages = Array.isArray(payload.messages) ? payload.messages : [];
+  if (!messages.length) {
+    res.status(400).json({ error: 'payload.messages 不能为空' });
+    return;
+  }
+  const abort = new AbortController();
+  res.on('close', () => {
+    if (!res.writableEnded) abort.abort();
+  });
+  try {
+    const iterator = streamSubscriptionChat({
+      userId: req.user!.userId,
+      platformId: p.id,
+      model: String(payload.model || ''),
+      messages,
+      options: {
+        ...(payload.options || {}),
+        signal: abort.signal,
+      },
+    })[Symbol.asyncIterator]();
+    const first = await iterator.next();
+    if (first.done) {
+      res.status(502).json({ error: '订阅模型没有返回内容' });
+      return;
+    }
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+    const writeChunk = (chunk: any, finishReason?: string) => {
+      res.write(`data: ${JSON.stringify({
+        model: payload.model || '',
+        choices: [{
+          index: 0,
+          delta: chunk?.delta || {},
+          finish_reason: finishReason || chunk?.finishReason || null,
+        }],
+        ...(chunk?.usage ? {
+          usage: {
+            prompt_tokens: chunk.usage.promptTokens,
+            completion_tokens: chunk.usage.completionTokens,
+            prompt_tokens_details: {
+              cached_tokens: chunk.usage.cachedTokens || 0,
+            },
+          },
+        } : {}),
+      })}\n\n`);
+    };
+    writeChunk(first.value);
+    for (;;) {
+      const next = await iterator.next();
+      if (next.done) break;
+      writeChunk(next.value);
+    }
+    res.write('data: [DONE]\n\n');
+    res.end();
+  } catch (e: any) {
+    const message = e?.name === 'AbortError' ? '订阅模型请求已中止' : String(e?.message || e);
+    if (!res.headersSent) {
+      const upstreamStatus = Number(e?.status);
+      const status = [400, 401, 403, 429].includes(upstreamStatus) ? upstreamStatus : 502;
       res.status(status).json({ error: message, code: e?.code || undefined });
       return;
     }
