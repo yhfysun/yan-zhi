@@ -55,6 +55,19 @@ describe('mode menu grouping', () => {
     expect(groups[0].modes[0].key).toBe('office');
   });
 
+  it('groups user-created visual modes under 自定义', () => {
+    const custom = {
+      key: 'user-visual-physics-abc123',
+      label: '物理实验',
+      icon: 'Histogram',
+      desc: '电路与透镜',
+      route: '/custom-visual/user-visual-physics-abc123',
+    };
+    const groups = groupModeDefs([...defs, custom] as never);
+    expect(groups.find((group) => group.key === 'custom')?.modes.map((mode) => mode.key))
+      .toEqual([custom.key]);
+  });
+
   it('renders the switcher straight from groupModeDefs', () => {
     // ★ 分组结构与顺序必须同源，渲染层不能另写一套归类或按当前页面重排。
     const switcher = readFileSync(resolve(__dirname, 'ModeSwitcher.vue'), 'utf8');

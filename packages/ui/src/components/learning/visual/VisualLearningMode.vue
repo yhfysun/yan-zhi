@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   Activity,
   ArrowLeft,
@@ -14,6 +15,7 @@ import {
   Play,
   Presentation,
   RotateCcw,
+  Settings2,
   Sparkles,
   X,
   Zap,
@@ -47,15 +49,26 @@ const props = withDefaults(defineProps<{
   initialSubject?: VisualLearningSubject;
   initialSceneId?: VisualLearningSceneId;
   contextCourse?: string;
+  sceneIds?: readonly VisualLearningSceneId[];
+  modeTitle?: string;
+  modeDescription?: string;
+  profileMode?: boolean;
+  showAuthoringEntry?: boolean;
 }>(), {
   embedded: false,
   initialSubject: undefined,
   initialSceneId: undefined,
   contextCourse: '',
+  sceneIds: () => [],
+  modeTitle: '',
+  modeDescription: '',
+  profileMode: false,
+  showAuthoringEntry: true,
 });
 const emit = defineEmits<{
   close: [];
 }>();
+const router = useRouter();
 
 const COMPLETED_KEY = 'yz.learning.visual.completed.v1';
 const SUBJECT_PREF_KEY = 'yz.visual-learning.subjects.v1';
@@ -139,19 +152,42 @@ const transformParameters = computed<LinearTransformParameters>(() => ({
 }));
 const sceneSubjects = computed(() => [
   '全部' as const,
-  ...ALL_SUBJECTS.filter((subject) => enabledSubjects.value.includes(subject)),
+  ...ALL_SUBJECTS.filter((subject) => effectiveSubjects.value.includes(subject)),
 ]);
-const availableScenes = computed(() =>
-  VISUAL_LEARNING_SCENES.filter((scene) =>
+const profileSceneIds = computed(() =>
+  [...new Set(props.sceneIds.filter((id) =>
+    VISUAL_LEARNING_SCENES.some((scene) => scene.id === id),
+  ))],
+);
+const profileMode = computed(() => props.profileMode || profileSceneIds.value.length > 0);
+const profileScenes = computed(() => {
+  const selected = new Set(profileSceneIds.value);
+  return VISUAL_LEARNING_SCENES.filter((scene) => selected.has(scene.id));
+});
+const effectiveSubjects = computed<VisualSubject[]>(() => {
+  if (profileMode.value) {
+    return ALL_SUBJECTS.filter((subject) =>
+      profileScenes.value.some((scene) => scene.subject === subject),
+    );
+  }
+  return enabledSubjects.value;
+});
+const availableScenes = computed(() => {
+  if (profileMode.value) return profileScenes.value;
+  return VISUAL_LEARNING_SCENES.filter((scene) =>
     enabledSubjects.value.includes(scene.subject)
     && enabledSceneIds.value.includes(scene.id),
-  ),
-);
+  );
+});
 const filteredScenes = computed(() =>
   activeSubject.value === '全部'
     ? availableScenes.value
     : availableScenes.value.filter((scene) => scene.subject === activeSubject.value),
 );
+const completedAvailableScenes = computed(() => {
+  const available = new Set(availableScenes.value.map((scene) => scene.id));
+  return completedScenes.value.filter((id) => available.has(id));
+});
 
 const SCENE_ICONS = {
   quadratic: Activity,
@@ -203,6 +239,7 @@ function readEnabledScenes(): VisualLearningSceneId[] {
 }
 
 function toggleSubject(subject: VisualSubject): void {
+  if (profileMode.value) return;
   const enabled = enabledSubjects.value.includes(subject);
   if (enabled && enabledSubjects.value.length === 1) return;
   enabledSubjects.value = enabled
@@ -219,6 +256,7 @@ function toggleSubject(subject: VisualSubject): void {
 }
 
 function toggleScene(sceneId: VisualLearningSceneId): void {
+  if (profileMode.value) return;
   const enabled = enabledSceneIds.value.includes(sceneId);
   if (enabled && enabledSceneIds.value.length === 1) return;
   enabledSceneIds.value = enabled
@@ -297,6 +335,10 @@ function closeMode(): void {
   emit('close');
 }
 
+function openAuthoring(): void {
+  void router.push('/visual-mode-author');
+}
+
 function resetCurrentScene(): void {
   if (selectedSceneId.value) resetSceneParameters(selectedSceneId.value);
 }
@@ -364,7 +406,7 @@ onMounted(() => {
   if (props.initialSubject && !enabledSubjects.value.includes(props.initialSubject)) {
     enabledSubjects.value = [...enabledSubjects.value, props.initialSubject];
   }
-  if (props.initialSceneId && !enabledSceneIds.value.includes(props.initialSceneId)) {
+  if (!profileMode.value && props.initialSceneId && !enabledSceneIds.value.includes(props.initialSceneId)) {
     enabledSceneIds.value = [...enabledSceneIds.value, props.initialSceneId];
   }
   if (
@@ -398,13 +440,23 @@ onBeforeUnmount(() => {
         <div class="visual-mode-brand">
           <span><Sparkles :size="18" /></span>
           <div>
-            <b>视觉学习模式</b>
-            <small>{{ contextCourse ? `当前课程：${contextCourse}` : '图形、运动与三维空间' }}</small>
+            <b>{{ modeTitle || '视觉学习模式' }}</b>
+            <small>{{ contextCourse ? `当前课程：${contextCourse}` : modeDescription || '图形、运动与三维空间' }}</small>
           </div>
         </div>
-        <button v-if="!embedded" type="button" class="visual-close" data-visual-close @click="closeMode">
-          <X :size="17" /><span>退出视觉模式</span>
-        </button>
+        <div class="visual-mode-head-tools">
+          <button
+            v-if="showAuthoringEntry && !profileMode"
+            type="button"
+            class="visual-author-open"
+            @click="openAuthoring"
+          >
+            <Settings2 :size="16" /><span>模式作者台</span>
+          </button>
+          <button v-if="!embedded" type="button" class="visual-close" data-visual-close @click="closeMode">
+            <X :size="17" /><span>退出视觉模式</span>
+          </button>
+        </div>
       </header>
 
       <main class="visual-mode-overview" data-visual-overview>
@@ -416,8 +468,8 @@ onBeforeUnmount(() => {
           </div>
           <dl>
             <div><dt>场景</dt><dd>{{ availableScenes.length }}</dd></div>
-            <div><dt>科目</dt><dd>{{ enabledSubjects.length }}</dd></div>
-            <div><dt>完成</dt><dd>{{ completedScenes.length }} / {{ VISUAL_LEARNING_SCENES.length }}</dd></div>
+            <div><dt>科目</dt><dd>{{ effectiveSubjects.length }}</dd></div>
+            <div><dt>完成</dt><dd>{{ completedAvailableScenes.length }} / {{ availableScenes.length }}</dd></div>
           </dl>
         </div>
 
@@ -442,7 +494,7 @@ onBeforeUnmount(() => {
               <span>实验场景</span>
               <h2 id="visual-scene-library-title">知识点与三维场景</h2>
             </div>
-            <div class="visual-scene-library-actions">
+            <div v-if="!profileMode" class="visual-scene-library-actions">
               <button
                 type="button"
                 :aria-expanded="subjectSettingsOpen"
@@ -469,7 +521,7 @@ onBeforeUnmount(() => {
               </span>
             </button>
           </nav>
-          <section v-if="subjectSettingsOpen" class="visual-subject-settings" aria-label="视觉学习科目配置">
+          <section v-if="!profileMode && subjectSettingsOpen" class="visual-subject-settings" aria-label="视觉学习科目配置">
             <div>
               <b>启用科目</b>
               <p>这里决定当前模式显示哪些科目的视觉场景，至少保留一个科目。</p>

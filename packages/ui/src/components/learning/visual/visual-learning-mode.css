@@ -93,6 +93,38 @@
   margin-left: auto;
 }
 
+.visual-mode-head-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.visual-mode-head-tools .visual-close {
+  margin-left: 0;
+}
+
+.visual-author-open {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--visual-accent) 28%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--visual-accent);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.visual-author-open:hover {
+  background: color-mix(in srgb, var(--visual-accent) 8%, transparent);
+}
+
 .visual-close:hover,
 .visual-back:hover {
   border-color: color-mix(in srgb, var(--visual-accent) 42%, transparent);
@@ -966,9 +998,17 @@
   }
 
   .visual-close span,
+  .visual-author-open span,
   .visual-back span,
   .visual-presentation-toggle span {
     display: none;
+  }
+
+  .visual-author-open {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
   }
 
   .visual-presentation-toggle {

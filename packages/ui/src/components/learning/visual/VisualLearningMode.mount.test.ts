@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { nextTick } from 'vue';
 import { createApp, type App } from 'vue';
+import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import VisualLearningMode from './VisualLearningMode.vue';
 
@@ -14,11 +15,19 @@ function buttonByText(host: HTMLElement, text: string): HTMLButtonElement {
 describe('VisualLearningMode', () => {
   let app: App | null = null;
   let host: HTMLElement;
+  let router: Router;
 
   beforeEach(() => {
     localStorage.clear();
     host = document.createElement('div');
     document.body.appendChild(host);
+    router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/', component: { template: '<div />' } },
+        { path: '/visual-mode-author', component: { template: '<div />' } },
+      ],
+    });
   });
 
   afterEach(() => {
@@ -29,6 +38,7 @@ describe('VisualLearningMode', () => {
 
   function mountMode(props: Record<string, unknown> = {}): void {
     app = createApp(VisualLearningMode, props);
+    app.use(router);
     app.mount(host);
   }
 
@@ -37,6 +47,22 @@ describe('VisualLearningMode', () => {
     expect(host.querySelector('[data-visual-mode]')).toBeTruthy();
     expect(host.querySelector('[data-visual-mode]')?.textContent).toContain('视觉学习模式');
     expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(9);
+  });
+
+  it('renders a custom mode with only its authored scene composition', () => {
+    mountMode({
+      modeTitle: '我的物理实验',
+      modeDescription: '电路与透镜',
+      profileMode: true,
+      sceneIds: ['circuit', 'optics'],
+      showAuthoringEntry: false,
+    });
+    expect(host.querySelector('[data-visual-mode]')?.textContent).toContain('我的物理实验');
+    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(2);
+    expect(host.querySelector('[data-visual-scene="circuit"]')).toBeTruthy();
+    expect(host.querySelector('[data-visual-scene="optics"]')).toBeTruthy();
+    expect(host.textContent).not.toContain('科目配置');
+    expect(host.textContent).not.toContain('模式作者台');
   });
 
   it('filters visual scenes by subject without leaving the mode overview', async () => {

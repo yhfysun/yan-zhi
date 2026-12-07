@@ -16,6 +16,7 @@ export * from './learning/v2-library';
 export * from './learning/learning-content-pack';
 export type * from './learning/v2-types';
 export * from './learning/visual-learning-scenes';
+export * from './learning/visual-mode-packages';
 
 // 内置模型价格参考表（纯数据，与厂商目录同层）
 // ★ P0 必备：没有价格数据 ⇒ 费用恒 ¥0 ⇒ 阈值永不触发（见 model-pricing-presets.ts 文件头）

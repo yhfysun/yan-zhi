@@ -15,7 +15,9 @@ export function isModeWindow(): boolean {
 
 /** 从路由路径反查模式 key（全部模式定义 route 反向映射，含运行时插件模式）。 */
 export function modeKeyOfRoute(path: string): string | null {
-  const hit = allModeDefs.value.find((d) => path === d.route || path.startsWith(d.route + '/'));
+  const exact = allModeDefs.value.find((d) => path === d.route);
+  if (exact) return exact.key;
+  const hit = allModeDefs.value.find((d) => path.startsWith(d.route + '/'));
   return hit?.key || null;
 }
 

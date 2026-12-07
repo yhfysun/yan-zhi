@@ -14,6 +14,10 @@ import { BUILD_MODES, BUILD_MODE_DEFS } from '../generated/build-modes';
 import { usePluginStore } from './plugin';
 import { isCapacitor } from '../api/client';
 import mobileProfile from '../../../../build/mobile.catalog.json';
+import {
+  customVisualModeDefs,
+  isCustomVisualModeKey,
+} from '../components/learning/visual/custom-visual-modes';
 
 /**
  * 移动端模式白名单（2026-12-07 调整）：手机开放「办公、小说、店铺、运维、安全、智造设计、学习、视觉学习、求职」。
@@ -88,7 +92,10 @@ const runtimeDefs: Ref<ModeDef[]> = ref([]);
 
 /** 写入运行时模式定义（App.vue 调；传空数组 = 清空）。返回实际并入的新模式 key。 */
 export function setRuntimeModeDefs(defs: ModeDef[]): string[] {
-  const built = new Set(MODE_DEFS.map((d) => d.key));
+  const built = new Set([
+    ...MODE_DEFS.map((d) => d.key),
+    ...customVisualModeDefs.value.map((d) => d.key),
+  ]);
   const next: ModeDef[] = [];
   for (const d of defs || []) {
     if (!d || !d.key || !d.route || built.has(d.key)) continue;
@@ -118,11 +125,17 @@ export function setRuntimeModeDefs(defs: ModeDef[]): string[] {
 }
 
 /** 构建期 + 运行时（内置在前，顺序稳定：下拉/侧栏顺序由它决定）。 */
-export const allModeDefs: ComputedRef<ModeDef[]> = computed(() => [...MODE_DEFS, ...runtimeDefs.value]);
+export const allModeDefs: ComputedRef<ModeDef[]> = computed(() => [
+  ...MODE_DEFS,
+  ...runtimeDefs.value,
+  ...customVisualModeDefs.value,
+]);
 
 /** 该模式是否**可用**（构建期编译进包 或 插件运行时贡献）——不看授权。 */
 export function isModeBuilt(m: AppMode): boolean {
-  return BUILD_MODES.includes(m) || runtimeDefs.value.some((d) => d.key === m);
+  return BUILD_MODES.includes(m)
+    || runtimeDefs.value.some((d) => d.key === m)
+    || customVisualModeDefs.value.some((d) => d.key === m);
 }
 
 const MODE_KEY = 'yz:mode';
@@ -182,6 +195,24 @@ export function setPermittedModes(modes: string[] | null): void {
  *   multi 模式下角色没给 menu.ops 权限的，同样不能露。
  */
 export function isModeAvailable(m: AppMode): boolean {
+  if (isCustomVisualModeKey(m)) {
+    if (isCapacitor && !MOBILE_ALLOWED_MODES.includes('visual-learning')) return false;
+    if (!isModeBuilt('visual-learning')) return false;
+    if (licensedModes.value && !licensedModes.value.includes('visual-learning')) return false;
+    if (permittedModes.value && !permittedModes.value.includes('visual-learning')) return false;
+    const visualPluginId = MODE_DEFS.find((d) => d.key === 'visual-learning')?.pluginId;
+    if (visualPluginId) {
+      try {
+        const plugin = usePluginStore().plugins.find(
+          (item) => item.manifest.id === visualPluginId,
+        );
+        if (plugin && plugin.state !== 'enabled') return false;
+      } catch {
+        // 启动早期 pinia 尚未就绪时先放行，插件快照到达后会重新计算可见模式。
+      }
+    }
+    return isModeBuilt(m);
+  }
   if (isCapacitor && !MOBILE_ALLOWED_MODES.includes(m)) return false;
   if (permittedModes.value && !permittedModes.value.includes(m)) return false;
   return isModeBuilt(m) && isModeLicensed(m);
@@ -234,7 +265,15 @@ let pendingRuntimeMode: string | null = null;
 function readStoredMode(): AppMode {
   try {
     const v = localStorage.getItem(MODE_KEY);
-    if (v && MODE_DEFS.some((d) => d.key === v)) return v as AppMode;
+    if (
+      v
+      && (
+        MODE_DEFS.some((d) => d.key === v)
+        || customVisualModeDefs.value.some((d) => d.key === v)
+      )
+    ) {
+      return v as AppMode;
+    }
     // 形态合法但不是内置模式：先记下，等插件快照确认（是插件模式才恢复）
     if (v && MODE_KEY_RE.test(v) && v !== 'douyin') pendingRuntimeMode = v;
     // 旧标记迁移：yz:code:active === '1' → dev，随后删除旧键
@@ -261,7 +300,7 @@ function readStoredLeads(): Record<string, LeadMode | null> {
     const raw = localStorage.getItem(LEAD_KEY);
     if (!raw) return out;
     const parsed = JSON.parse(raw) as Partial<Record<AppMode, LeadMode>>;
-    for (const d of MODE_DEFS) {
+    for (const d of allModeDefs.value) {
       const v = parsed[d.key];
       // 无 lead 的模式（仅 office）：持久化里也不读，避免脏数据造出个 lead 切换器
       if (d.key === 'office') continue;
@@ -290,7 +329,7 @@ watch(leads, (v) => {
   try {
     // 只存有 lead 的模式（office 无 lead，不落持久化）
     const slim: Partial<Record<AppMode, LeadMode>> = {};
-    for (const d of MODE_DEFS) {
+    for (const d of allModeDefs.value) {
       if (d.key === 'office') continue;
       const lv = v[d.key];
       if (lv) slim[d.key] = lv;
@@ -331,6 +370,7 @@ export function modeRoute(m: AppMode): string {
 export function leadOf(m: AppMode): LeadMode {
   const stored = leads.value[m];
   if (stored) return stored;
+  if (isCustomVisualModeKey(m)) return 'human';
   // office 无 lead（表里是 null），但对外仍返回 ai 兜底；插件模式未声明时同样 ai
   const dflt = LEAD_DEFAULTS[m as BaseMode];
   return (dflt ?? 'ai') as LeadMode;
@@ -347,6 +387,7 @@ export const activeLead: ComputedRef<LeadMode> = computed(() => leadOf(activeMod
 /** 对话位置排布（决策 3.1 形态矩阵）；运行时插件模式读其 contributes.mode.chatPlacement */
 export function chatPlacementOf(m: AppMode, lead: LeadMode): ChatPlacement {
   if (m === 'office') return 'center';
+  if (isCustomVisualModeKey(m)) return lead === 'ai' ? 'center' : 'right';
   if (m === 'live') return 'inline';
   if (m === 'dev') return lead === 'ai' ? 'center' : 'right';
   if (m === 'wf') return lead === 'ai' ? 'center' : 'right'; // 运行模式：运行台居中 + 对话在右

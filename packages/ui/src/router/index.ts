@@ -11,6 +11,10 @@ import { activeMode, modeRoute, visibleModeDefs, isModeAvailable, setMode, type 
 import { barePathHashTarget } from './barePathHash';
 import { guestAuthEntryRedirect } from './authEntryGuard';
 import { modeKeyOfRoute } from '../utils/modeWindow';
+import {
+  CUSTOM_VISUAL_MODE_ROUTE_PREFIX,
+  isCustomVisualModeKey,
+} from '../components/learning/visual/custom-visual-modes';
 
 /**
  * 裸路径引导：远控邀请/二维码给的是裸路径（见 barePathHash.ts 的说明），
@@ -94,6 +98,18 @@ const routes: RouteRecordRaw[] = [
     name: 'home',
     component: () => import('../views/Home.vue'),
     meta: { title: '首页' },
+  },
+  {
+    path: `${CUSTOM_VISUAL_MODE_ROUTE_PREFIX}/:modeKey`,
+    name: 'custom-visual-learning',
+    component: () => import('../views/CustomVisualLearningWorkbench.vue'),
+    meta: { title: '自定义视觉模式', mobilePageShell: true },
+  },
+  {
+    path: '/visual-mode-author',
+    name: 'visual-mode-author',
+    component: () => import('../views/VisualModeAuthor.vue'),
+    meta: { title: '视觉模式作者台', mobilePageShell: true },
   },
   {
     path: '/license',
@@ -433,6 +449,7 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/learning': 'learning',
   '/learning-v2': 'learning',
   '/visual-learning': 'visual-learning',
+  '/visual-mode-author': 'visual-learning',
   '/director': 'director',
   '/design-studio': 'design-studio',
   '/game-studio': 'game-studio',
@@ -471,6 +488,11 @@ function firstLicensedRoute(): string {
  *   也不用 router.resolve()：它对无匹配路径同样会打那条 warn（白白刷控制台）。
  */
 function isModeRouteRegistered(m: AppMode): boolean {
+  if (isCustomVisualModeKey(m)) {
+    return router.getRoutes().some((r) =>
+      r.path === `${CUSTOM_VISUAL_MODE_ROUTE_PREFIX}/:modeKey`,
+    );
+  }
   const target = modeRoute(m);
   return router.getRoutes().some((r) => r.path === target);
 }

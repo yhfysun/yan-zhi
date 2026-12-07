@@ -55,12 +55,18 @@ import {
   ChatDotRound,
   Check,
   Close,
+  Cpu,
   DataAnalysis,
   EditPen,
+  Grid,
+  Histogram,
   Lock,
+  MagicStick,
+  Monitor,
   Platform,
   Reading,
   Shop,
+  Star,
   Suitcase,
 } from '@element-plus/icons-vue';
 import { visibleModeDefs, activeMode, setMode, modeRoute } from '../stores/mode';
@@ -73,12 +79,18 @@ let previousBodyOverflow = '';
 
 const ICONS: Record<string, Component> = {
   ChatDotRound,
+  Cpu,
   DataAnalysis,
   EditPen,
+  Grid,
+  Histogram,
   Platform,
   Lock,
+  MagicStick,
+  Monitor,
   Shop,
   Reading,
+  Star,
   Suitcase,
 };
 

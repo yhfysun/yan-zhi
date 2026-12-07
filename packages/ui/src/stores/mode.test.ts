@@ -249,3 +249,28 @@ describe('activeMode 是字符串，不能当布尔用（回归：办公模式�
     }
   });
 });
+
+describe('用户自定义视觉模式', () => {
+  it('loads a saved custom mode as a real top-level route without a plugin dependency', async () => {
+    const ls = new LocalStorageStub();
+    const id = 'user-visual-physics-lab-abc123';
+    ls.setItem('yz.visual-learning.custom-modes.v1', JSON.stringify([{
+      id,
+      name: '物理实验',
+      icon: 'Histogram',
+      description: '电路与透镜',
+      sceneIds: ['circuit', 'optics'],
+      createdAt: 1_800_000_000_000,
+      updatedAt: 1_800_000_000_000,
+    }]));
+    ls.setItem('yz:mode', id);
+    (globalThis as Record<string, unknown>).localStorage = ls as unknown as Storage;
+    const m = await freshModule(ls);
+
+    expect(m.activeMode.value).toBe(id);
+    expect(m.modeRoute(id)).toBe(`/custom-visual/${id}`);
+    expect(m.isModeBuilt(id)).toBe(true);
+    expect(m.leadOf(id)).toBe('human');
+    expect(m.allModeDefs.value.find((item) => item.key === id)?.pluginId).toBeUndefined();
+  });
+});

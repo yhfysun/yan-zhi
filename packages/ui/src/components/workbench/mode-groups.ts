@@ -1,4 +1,5 @@
 import type { ModeDef } from '../../stores/mode';
+import { isCustomVisualModeKey } from '../learning/visual/custom-visual-modes';
 
 export interface ModeGroup {
   key: string;
@@ -40,6 +41,12 @@ export function groupModeDefs(defs: readonly ModeDef[]): ModeGroup[] {
     if (!modes.length) continue;
     modes.forEach((mode) => placed.add(mode.key));
     groups.push({ key: group.key, label: group.label, modes });
+  }
+
+  const custom = defs.filter((def) => isCustomVisualModeKey(def.key));
+  if (custom.length) {
+    custom.forEach((mode) => placed.add(mode.key));
+    groups.push({ key: 'custom', label: '自定义', modes: custom });
   }
 
   const rest = defs.filter((def) => !placed.has(def.key));
