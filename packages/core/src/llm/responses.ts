@@ -85,6 +85,15 @@ export function toResponsesInput(
       continue;
     }
 
+    // Codex 的加密 reasoning 不属于普通 assistant 文本，必须按原顺序回放。
+    const providerState = (m as any)._providerState || (m as any).providerState;
+    const reasoningItems = Array.isArray(providerState?.codexReasoningItems)
+      ? providerState.codexReasoningItems
+        .filter((item: any) => item && typeof item === 'object' && item.type === 'reasoning')
+        .slice(0, 64)
+      : [];
+    if (role === 'assistant') input.push(...reasoningItems);
+
     // assistant 的工具调用：转成 function_call item（**在文本之前**，顺序与请求历史一致）
     const calls = (m as any).tool_calls || (m as any).toolCalls;
     if (role === 'assistant' && Array.isArray(calls) && calls.length) {
@@ -200,7 +209,9 @@ export async function* parseResponsesSSE(
     } else if (type === 'response.output_item.done') {
       // 末帧给完整字段（含最终 arguments），用来兜住"分片丢帧"的情况
       const item = ev.item || {};
-      if (item.type === 'function_call') {
+      if (item.type === 'reasoning') {
+        yield { delta: { providerState: { codexReasoningItems: [item] } } };
+      } else if (item.type === 'function_call') {
         const idx = itemToIndex.get(String(item.id || item.call_id || '')) ?? 0;
         const tc: DeltaToolCall = {
           index: idx,

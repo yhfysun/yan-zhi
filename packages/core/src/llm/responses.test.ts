@@ -106,6 +106,29 @@ describe('toResponsesInput：消息 → instructions + input[]', () => {
     ]);
     expect(JSON.stringify(r.input)).not.toContain('让我想想');
   });
+
+  it('Codex providerState 的加密 reasoning 原样回放到 assistant 工具调用之前', () => {
+    const reasoning = {
+      type: 'reasoning',
+      id: 'rs_1',
+      encrypted_content: 'encrypted-state',
+      summary: [],
+    };
+    const r = toResponsesInput([{
+      role: 'assistant',
+      content: '',
+      _providerState: { codexReasoningItems: [reasoning] },
+      tool_calls: [{
+        id: 'c1',
+        type: 'function',
+        function: { name: 'file_list', arguments: '{"path":"."}' },
+      }],
+    } as any]);
+    expect(r.input).toEqual([
+      reasoning,
+      { type: 'function_call', call_id: 'c1', name: 'file_list', arguments: '{"path":"."}' },
+    ]);
+  });
 });
 
 describe('toResponsesTools / toResponsesToolChoice', () => {
@@ -159,6 +182,20 @@ describe('parseResponsesSSE：事件 → ChatChunk（形状与 OpenAI 路径一�
     ));
     expect(chunks[0].delta.reasoningContent).toBe('思考A');
     expect(chunks[1].delta.reasoningContent).toBe('思考B');
+  });
+
+  it('reasoning output_item.done → providerState 加密条目', async () => {
+    const chunks = await collect(sse(
+      'event: response.output_item.done\ndata: {"type":"response.output_item.done","item":{"type":"reasoning","id":"rs_1","encrypted_content":"sealed","summary":[]}}\n\n',
+    ));
+    expect(chunks[0].delta.providerState).toEqual({
+      codexReasoningItems: [{
+        type: 'reasoning',
+        id: 'rs_1',
+        encrypted_content: 'sealed',
+        summary: [],
+      }],
+    });
   });
 
   it('★ function_call 流：index 连续、id/name/arguments 与 OpenAI 路径同形', async () => {

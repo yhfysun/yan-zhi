@@ -297,6 +297,11 @@ export interface Message {
   toolCalls?: ToolCall[];
   toolCallId?: string;
   reasoningContent?: string;
+  /**
+   * 上游协议需要的非展示状态（例如 Codex Responses 的 reasoning.encrypted_content）。
+   * 只用于续轮请求回放，不进入普通正文渲染。
+   */
+  providerState?: Record<string, unknown>;
   systemPromptSnapshot?: string;
   tokens?: number;
   createdAt: number;
@@ -762,6 +767,8 @@ export interface ChatChunk {
     content?: string;
     reasoningContent?: string;
     toolCalls?: DeltaToolCall[];
+    /** 非展示的 provider 状态增量，由任务循环累积并落库。 */
+    providerState?: Record<string, unknown>;
   };
   finishReason?: string;
   usage?: {

@@ -330,6 +330,7 @@ export class LlmClient {
       });
     }
     if (m.toolCallId) out.tool_call_id = m.toolCallId;
+    if (m.providerState) out._providerState = m.providerState;
     // ★★★ 带回 `reasoning_content`（2026-10-10 实据修复，两次迭代）：
     //   【第一版】只把「历史里有 reasoning 的」回传 —— **不够**。实测仍 400：
     //     模型中某一轮**只吐 tool_calls、没吐 reasoning**（落库 reasoning_content=NULL），

@@ -507,6 +507,8 @@ try {
 // 新库由下面的 CREATE 带列；老库靠这条 ALTER 补（SQLite 无 IF NOT EXISTS，失败可忽略）。
 // 刻意不进 MESSAGE_LIST_COLS：那是喂 LLM 的热路径列，dataView 只是 UI 状态，不该占上下文。
 try { db.exec('ALTER TABLE message ADD COLUMN data_view_json TEXT'); } catch {}
+// 上游协议回放状态（如 Codex reasoning.encrypted_content）；只供 LLM 热路径读取。
+try { db.exec('ALTER TABLE message ADD COLUMN provider_state_json TEXT'); } catch {}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS message (
@@ -518,6 +520,7 @@ db.exec(`
     tool_calls_json TEXT,
     tool_call_id TEXT,
     reasoning_content TEXT,
+    provider_state_json TEXT,
     system_prompt_snapshot TEXT,
     tokens INTEGER DEFAULT 0,
     data_view_json TEXT,

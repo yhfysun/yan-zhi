@@ -802,6 +802,15 @@ function rowToMsg(row: any): Message {
     toolCalls: row.tool_calls_json ? JSON.parse(row.tool_calls_json) : undefined,
     toolCallId: row.tool_call_id || undefined,
     reasoningContent: row.reasoning_content || undefined,
+    providerState: (() => {
+      if (!row.provider_state_json) return undefined;
+      try {
+        const parsed = JSON.parse(row.provider_state_json);
+        return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : undefined;
+      } catch {
+        return undefined;
+      }
+    })(),
     parentToolCallId: row.parent_tool_call_id || undefined,
     subAgentId: row.sub_agent_id || undefined,
     subAgentName: row.sub_agent_name || undefined,
@@ -983,14 +992,14 @@ export function loadMessages(convId: string): Message[] {
   // ★★★ 必须用白名单列（不含 system_prompt_snapshot）—— 见 db.ts:MESSAGE_LIST_COLS 注释。
   //   SELECT * 会把单条可达 200KB 的快照读进来，而 rowToMsg 立刻丢弃它：
   //   实测会话 deed2862 每步白读 183MB（快照占 99.8%），是「上下文越长越慢」的头号成因。
-  const rows = db.prepare(`SELECT ${MESSAGE_LIST_COLS} FROM message WHERE conversation_id = ? ORDER BY created_at ASC`).all(convId) as any[];
+  const rows = db.prepare(`SELECT ${MESSAGE_LIST_COLS}, provider_state_json FROM message WHERE conversation_id = ? ORDER BY created_at ASC`).all(convId) as any[];
   return rows.map(rowToMsg);
 }
 
 /** 加载子智能体消息：按 parent_tool_call_id 过滤，只取该子智能体自己的消息 */
 function loadSubAgentMessages(convId: string, parentToolCallId: string): Message[] {
   // 同上：白名单列，避免每步把快照读进来又丢弃
-  const rows = db.prepare(`SELECT ${MESSAGE_LIST_COLS} FROM message WHERE conversation_id = ? AND parent_tool_call_id = ? ORDER BY created_at ASC`).all(convId, parentToolCallId) as any[];
+  const rows = db.prepare(`SELECT ${MESSAGE_LIST_COLS}, provider_state_json FROM message WHERE conversation_id = ? AND parent_tool_call_id = ? ORDER BY created_at ASC`).all(convId, parentToolCallId) as any[];
   return rows.map(rowToMsg);
 }
 
@@ -1120,12 +1129,13 @@ export function insertMessage(convId: string, userId: string, role: string, cont
   const id = 'msg_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const ts = Date.now();
   db.prepare(
-    'INSERT INTO message (id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, system_prompt_snapshot, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO message (id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, provider_state_json, system_prompt_snapshot, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     id, convId, userId, role, content || null,
     extra?.toolCalls ? JSON.stringify(extra.toolCalls) : null,
     extra?.toolCallId || null,
     extra?.reasoningContent || null,
+    extra?.providerState ? JSON.stringify(extra.providerState) : null,
     extra?.systemPromptSnapshot || null,
     extra?.tokens || 0,
     extra?.parentToolCallId || null,
@@ -1137,10 +1147,42 @@ export function insertMessage(convId: string, userId: string, role: string, cont
   return id;
 }
 
-function updateMessageContent(msgId: string, content: string, reasoning?: string, toolCalls?: any[], tokens?: number) {
+function updateMessageContent(
+  msgId: string,
+  content: string,
+  reasoning?: string,
+  toolCalls?: any[],
+  tokens?: number,
+  providerState?: Record<string, unknown>,
+) {
   db.prepare(
-    'UPDATE message SET content = ?, reasoning_content = ?, tool_calls_json = ?, tokens = COALESCE(?, tokens) WHERE id = ?',
-  ).run(content, reasoning || null, toolCalls ? JSON.stringify(toolCalls) : null, tokens ?? null, msgId);
+    `UPDATE message SET content = ?, reasoning_content = ?, tool_calls_json = ?, tokens = COALESCE(?, tokens),
+      provider_state_json = COALESCE(?, provider_state_json) WHERE id = ?`,
+  ).run(
+    content,
+    reasoning || null,
+    toolCalls ? JSON.stringify(toolCalls) : null,
+    tokens ?? null,
+    providerState ? JSON.stringify(providerState) : null,
+    msgId,
+  );
+}
+
+function mergeProviderState(
+  target: Record<string, unknown> | undefined,
+  incoming: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!incoming) return target;
+  const merged: Record<string, unknown> = { ...(target || {}) };
+  for (const [key, value] of Object.entries(incoming)) {
+    if (Array.isArray(value)) {
+      const prior = Array.isArray(merged[key]) ? merged[key] as unknown[] : [];
+      merged[key] = [...prior, ...value];
+    } else {
+      merged[key] = value;
+    }
+  }
+  return merged;
 }
 
 // ══════════════════════════════════════════════════════════════════════════
@@ -4411,7 +4453,7 @@ async function runReActLoop(task: LlmTask, params: {
         llmMessages.push(...messagesToSend.map(m => ({
           id: m.id, conversationId: '', role: m.role,
           content: m.content, toolCalls: m.toolCalls,
-          toolCallId: m.toolCallId, createdAt: m.createdAt,
+          toolCallId: m.toolCallId, providerState: m.providerState, createdAt: m.createdAt,
         })));
 
         // ★★★ C1：发送前把 `已存档: <path>` 标记展开为图片块（视觉模型据此**真正看到**截图）。
@@ -4485,6 +4527,7 @@ async function runReActLoop(task: LlmTask, params: {
         // 流式请求
         let fullContent = '';
         let fullReasoning = '';
+        let providerState: Record<string, unknown> | undefined;
         let usageTokens = 0; // 本轮 LLM 调用 token 用量（provider 返回 usage 时累计，供 LLM 交互日志统计）
         const toolCallAcc: DeltaToolCall[] = [];
         /**
@@ -4541,6 +4584,9 @@ async function runReActLoop(task: LlmTask, params: {
               accumulateToolCallDeltas(toolCallAcc, chunk.delta.toolCalls);
               emit(task, { type: 'tool_call', toolCalls: [...toolCallAcc] });
             }
+            if (chunk.delta?.providerState) {
+              providerState = mergeProviderState(providerState, chunk.delta.providerState);
+            }
           }
         };
 
@@ -4582,7 +4628,7 @@ async function runReActLoop(task: LlmTask, params: {
               }).join('\n');
               sysMsg.content = (sysMsg.content || '') + `\n\n## 工具调用（文本模式）\n当要调用工具时，在回复中以下格式输出（可多次调用）：\n[TOOL_CALL]{"name":"工具名","arguments":{"参数名":"参数值"}}[/TOOL_CALL]\n可用工具：\n${toolList}\n调用后等待返回结果，再继续回复。${TEXT_MODE_NESTED_HINT}`;
             }
-            fullContent = ''; fullReasoning = ''; toolCallAcc.length = 0; usageTokens = 0;
+            fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
             streamFlag.terminated = true; // 文本模式重试同样重置收尾判定
             // 文本模式重试不带 tools（端点不支持 tools 时的降级路径）
             await consumeStream({
@@ -4602,7 +4648,7 @@ async function runReActLoop(task: LlmTask, params: {
                 `（第 ${failoverCursor + 1}/${failoverChain.length} 个候选）conv=${task.conversationId} err=${e?.message || e}`,
               );
               // 重置本轮累加器：失败那次可能已经吐了半截内容/工具调用残片
-              fullContent = ''; fullReasoning = ''; toolCallAcc.length = 0; usageTokens = 0;
+              fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
               streamFinish = undefined; streamFlag.terminated = true;
               await consumeStream(streamOpts);
             } else {
@@ -4773,7 +4819,14 @@ async function runReActLoop(task: LlmTask, params: {
         // 落库前补齐缺失的 call id：避免 assistant.tool_calls 与 tool 消息无法配对而被 sanitize 剥掉，
         // 导致模型下一轮看不到自己调用过什么（详见 ensureToolCallIds 注释）。
         if (toolCallAcc.length > 0) ensureToolCallIds(toolCallAcc);
-        updateMessageContent(assistantMsgId, fullContent, fullReasoning, toolCallAcc.length > 0 ? toolCallAcc as any : undefined, estTokens);
+        updateMessageContent(
+          assistantMsgId,
+          fullContent,
+          fullReasoning,
+          toolCallAcc.length > 0 ? toolCallAcc as any : undefined,
+          estTokens,
+          providerState,
+        );
         emit(task, { type: 'message:updated', messageId: assistantMsgId, content: fullContent, reasoning: fullReasoning, toolCalls: toolCallAcc.length > 0 ? toolCallAcc : undefined });
 
         // 无工具调用 → 完成
@@ -8169,7 +8222,7 @@ async function runSubAgentImpl(
       llmMessages.push(...messagesToSend.map(m => ({
         id: m.id, conversationId: '', role: m.role,
         content: m.content, toolCalls: m.toolCalls,
-        toolCallId: m.toolCallId, createdAt: m.createdAt,
+        toolCallId: m.toolCallId, providerState: m.providerState, createdAt: m.createdAt,
       })));
 
       // ★★★ C1（2026-10-09）：子智能体循环同样要能"看到图" ——
@@ -8222,6 +8275,7 @@ async function runSubAgentImpl(
       // 流式请求
       let fullContent = '';
       let fullReasoning = '';
+      let providerState: Record<string, unknown> | undefined;
       let usageTokens = 0;
       const toolCallAcc: DeltaToolCall[] = [];
       // ★ 费用记账回调（2026-10-17）：子智能体用量按**自己的**平台/模型单价计价，
@@ -8263,6 +8317,9 @@ async function runSubAgentImpl(
             accumulateToolCallDeltas(toolCallAcc, chunk.delta.toolCalls);
             emit(task, { type: 'tool_call', toolCalls: [...toolCallAcc], subAgentId: resolvedId, parentToolCallId });
           }
+          if (chunk.delta?.providerState) {
+            providerState = mergeProviderState(providerState, chunk.delta.providerState);
+          }
         }
         streamOk = true;
       } catch (e: any) {
@@ -8281,7 +8338,7 @@ async function runSubAgentImpl(
             }).join('\n');
             sysMsg.content = (sysMsg.content || '') + `\n\n## 工具调用（文本模式）\n当要调用工具时，在回复中以下格式输出（可多次调用）：\n[TOOL_CALL]{"name":"工具名","arguments":{"参数名":"参数值"}}[/TOOL_CALL]\n可用工具：\n${toolList}\n调用后等待返回结果，再继续回复。${TEXT_MODE_NESTED_HINT}`;
           }
-          fullContent = ''; fullReasoning = ''; toolCallAcc.length = 0; usageTokens = 0;
+          fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
           for await (const chunk of client.chatStream(llmMessages, {
             temperature: agent.temperature, maxTokens: agent.max_tokens,
             signal: task.abortController.signal,
@@ -8301,7 +8358,7 @@ async function runSubAgentImpl(
               `[sub-agent] 模型调用失败，切换到候选池下一模型重试：${subFailoverChain[subFailoverCursor - 1]?.model.id} → ${nextId}` +
               `（第 ${subFailoverCursor + 1}/${subFailoverChain.length} 个候选）sub=${resolvedId} conv=${task.conversationId} err=${e?.message || e}`,
             );
-            fullContent = ''; fullReasoning = ''; toolCallAcc.length = 0; usageTokens = 0;
+            fullContent = ''; fullReasoning = ''; providerState = undefined; toolCallAcc.length = 0; usageTokens = 0;
             // 换模型后重算工具支持度，避免无工具模型被当纯对话降级（与主循环同口径）
             const st = modelSupportsTools((model.capabilities as string[] | undefined));
             tools = st ? subTools : [];
@@ -8381,7 +8438,14 @@ async function runSubAgentImpl(
 
       // 更新助手消息（tokens 同主循环：usage 优先，缺失按内容长度粗估）
       if (toolCallAcc.length > 0) ensureToolCallIds(toolCallAcc);
-      updateMessageContent(assistantMsgId, fullContent, fullReasoning, toolCallAcc.length > 0 ? toolCallAcc as any : undefined, usageTokens || Math.round((fullContent.length + fullReasoning.length) / 2));
+      updateMessageContent(
+        assistantMsgId,
+        fullContent,
+        fullReasoning,
+        toolCallAcc.length > 0 ? toolCallAcc as any : undefined,
+        usageTokens || Math.round((fullContent.length + fullReasoning.length) / 2),
+        providerState,
+      );
       emit(task, { type: 'message:updated', messageId: assistantMsgId, content: fullContent, reasoning: fullReasoning, toolCalls: toolCallAcc.length > 0 ? toolCallAcc : undefined });
       // ★ 坑 #8（2026-10-17 修）：子智能体用量必须同步累加进父任务
       //   （口径：子智能体的每次 LLM 调用都真实消耗父任务的配额）。
