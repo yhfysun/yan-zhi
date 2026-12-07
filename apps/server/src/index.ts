@@ -120,6 +120,7 @@ import dashboardRoutes from './routes/dashboards.js';
 import documentTypeRoutes from './routes/document-types.js';
 import ontologyRoutes from './routes/ontologies.js';
 import llmProxyRoutes from './routes/llm-proxy.js';
+import subscriptionRoutes from './routes/subscriptions.js';
 import llmTaskRoutes from './routes/llm-tasks.js';
 // 无头执行（对标 codex exec）：一次性跑完任务返回 JSON，供 CI / 脚本调用（2026-10-19）
 import execRoutes from './routes/exec.js';
@@ -395,6 +396,7 @@ app.use('/api/spaces', spaceRoutes);
 // 发布队列：模型入队的内容在这里人工确认（2026-10-17 合规设计）
 app.use('/api/publish-queue', publishQueueRoutes);
 app.use('/api/platforms', platformRoutes);
+app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/model-pools', modelPoolRoutes);
 // 费用预算配置 + 会话账单（2026-10-17 任务费用核算与阈值）
 app.use('/api/cost-budget', costBudgetRoutes);

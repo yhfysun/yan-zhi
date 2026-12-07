@@ -357,6 +357,29 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS subscription_account (
+    id TEXT PRIMARY KEY,
+    platform_id TEXT NOT NULL REFERENCES platform(id),
+    user_id TEXT NOT NULL REFERENCES user(id),
+    provider TEXT NOT NULL,
+    account_key TEXT NOT NULL,
+    display_name TEXT,
+    email TEXT,
+    plan_type TEXT,
+    status TEXT NOT NULL DEFAULT 'connected',
+    credential_enc TEXT NOT NULL,
+    models_json TEXT NOT NULL DEFAULT '[]',
+    usage_json TEXT,
+    expires_at INTEGER,
+    last_refresh_at INTEGER,
+    last_used_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(platform_id, account_key)
+  );
+  CREATE INDEX IF NOT EXISTS idx_subscription_account_user
+    ON subscription_account(user_id, platform_id, updated_at DESC);
+
   CREATE TABLE IF NOT EXISTS space (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES user(id),

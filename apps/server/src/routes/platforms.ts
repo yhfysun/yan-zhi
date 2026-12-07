@@ -124,6 +124,10 @@ router.post('/:id/share', (req: Request, res: Response) => {
   const pid = req.params.id;
   const existing = db.prepare('SELECT * FROM platform WHERE id = ? AND user_id = ?').get(pid, userId(req)) as any;
   if (!existing) { res.status(404).json({ error: '平台不存在或无权共享（只有平台归属者能设置共享）' }); return; }
+  if (existing.protocol === 'subscription') {
+    res.status(403).json({ error: '订阅账号平台不能共享', code: 'SUBSCRIPTION_NOT_SHAREABLE' });
+    return;
+  }
   if (!canPublishShared('platform', userId(req))) {
     res.status(403).json({ error: '共享平台需要管理员授权（share.platform.publish）', code: 'FORBIDDEN' });
     return;
@@ -137,6 +141,10 @@ router.post('/:id/share', (req: Request, res: Response) => {
 router.post('/', (req: Request, res: Response) => {
   const { name, protocol, apiUrl, apiKeyEnc, headers, pauseMinMs, pauseMaxMs } = req.body || {};
   if (!name) { res.status(400).json({ error: '名称为必填项' }); return; }
+  if (protocol === 'subscription') {
+    res.status(400).json({ error: '订阅模型平台请使用专用登录入口创建' });
+    return;
+  }
   const id = uuid();
   const now = Date.now();
   db.prepare(
@@ -501,6 +509,9 @@ router.delete('/:id', async (req: Request, res: Response) => {
     }
     await deleteWebSessionProfile(pid);
   }
+  if (existing.protocol === 'subscription') {
+    db.prepare('DELETE FROM subscription_account WHERE platform_id = ? AND user_id = ?').run(pid, userId(req));
+  }
   db.prepare('DELETE FROM model WHERE platform_id = ?').run(pid);
   db.prepare('DELETE FROM platform WHERE id = ?').run(pid);
   res.json({ ok: true });
@@ -524,6 +535,10 @@ router.patch('/:id', (req: Request, res: Response) => {
   }
   if ((existing as any).protocol === 'web-session' && configTouched) {
     res.status(400).json({ error: '网页会话平台请使用专用账号配置入口修改连接信息' });
+    return;
+  }
+  if ((existing as any).protocol === 'subscription' && configTouched) {
+    res.status(400).json({ error: '订阅模型平台请使用专用账号入口修改连接信息' });
     return;
   }
   if ((existing as any).is_builtin) {
@@ -571,6 +586,11 @@ router.post('/models/:mid/share', (req: Request, res: Response) => {
   const mid = req.params.mid;
   const m = db.prepare('SELECT * FROM model WHERE id = ? AND user_id = ?').get(mid, userId(req)) as any;
   if (!m) { res.status(404).json({ error: '模型不存在或无权共享（只有模型归属者能设置共享）' }); return; }
+  const platform = db.prepare('SELECT protocol FROM platform WHERE id = ?').get(m.platform_id) as any;
+  if (platform?.protocol === 'subscription') {
+    res.status(403).json({ error: '订阅账号模型不能共享', code: 'SUBSCRIPTION_NOT_SHAREABLE' });
+    return;
+  }
   if (!canPublishShared('model', userId(req))) {
     res.status(403).json({ error: '共享模型需要管理员授权（share.model.publish）', code: 'FORBIDDEN' });
     return;
