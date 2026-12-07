@@ -91,6 +91,23 @@ describe('VisualLearningMode', () => {
     expect(localStorage.getItem('yz.visual-learning.subjects.v1')).toBe('["数学","医学"]');
   });
 
+  it('lets the learner hide individual scenes without changing the subject', async () => {
+    mountMode();
+    buttonByText(host, '科目配置').click();
+    await nextTick();
+    const circuit = [...host.querySelectorAll<HTMLInputElement>('.visual-scene-settings input')]
+      .find((input) => input.closest('label')?.textContent?.includes('串并联电路'));
+    if (!circuit) throw new Error('Missing circuit scene setting');
+    circuit.checked = false;
+    circuit.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+
+    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(8);
+    expect(host.querySelector('[data-visual-scene="circuit"]')).toBeNull();
+    expect(JSON.parse(localStorage.getItem('yz.visual-learning.scenes.v1') || '[]'))
+      .not.toContain('circuit');
+  });
+
   it('reverses the electromagnetic-field direction when current changes sign', async () => {
     mountMode();
     (host.querySelector('[data-visual-scene="electromagnetic-field"]') as HTMLButtonElement).click();

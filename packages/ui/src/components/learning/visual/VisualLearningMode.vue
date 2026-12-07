@@ -59,6 +59,7 @@ const emit = defineEmits<{
 
 const COMPLETED_KEY = 'yz.learning.visual.completed.v1';
 const SUBJECT_PREF_KEY = 'yz.visual-learning.subjects.v1';
+const SCENE_PREF_KEY = 'yz.visual-learning.scenes.v1';
 const ALL_SUBJECTS = ['数学', '物理', '医学'] as const;
 type VisualSubject = VisualLearningSubject;
 const modeRoot = ref<HTMLElement | null>(null);
@@ -66,6 +67,7 @@ const stageRoot = ref<HTMLElement | null>(null);
 const selectedSceneId = ref<VisualLearningSceneId | null>(null);
 const activeSubject = ref<'全部' | VisualSubject>(props.initialSubject || '全部');
 const enabledSubjects = ref<VisualSubject[]>(readEnabledSubjects());
+const enabledSceneIds = ref<VisualLearningSceneId[]>(readEnabledScenes());
 const subjectSettingsOpen = ref(false);
 const stepIndex = ref(0);
 const playing = ref(false);
@@ -140,7 +142,10 @@ const sceneSubjects = computed(() => [
   ...ALL_SUBJECTS.filter((subject) => enabledSubjects.value.includes(subject)),
 ]);
 const availableScenes = computed(() =>
-  VISUAL_LEARNING_SCENES.filter((scene) => enabledSubjects.value.includes(scene.subject)),
+  VISUAL_LEARNING_SCENES.filter((scene) =>
+    enabledSubjects.value.includes(scene.subject)
+    && enabledSceneIds.value.includes(scene.id),
+  ),
 );
 const filteredScenes = computed(() =>
   activeSubject.value === '全部'
@@ -183,6 +188,20 @@ function readEnabledSubjects(): VisualSubject[] {
   }
 }
 
+function readEnabledScenes(): VisualLearningSceneId[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SCENE_PREF_KEY) || '[]');
+    if (!Array.isArray(parsed)) return VISUAL_LEARNING_SCENES.map((scene) => scene.id);
+    const allowed = new Set<VisualLearningSceneId>(VISUAL_LEARNING_SCENES.map((scene) => scene.id));
+    const enabled = parsed.filter((item): item is VisualLearningSceneId =>
+      typeof item === 'string' && allowed.has(item as VisualLearningSceneId),
+    );
+    return enabled.length ? enabled : VISUAL_LEARNING_SCENES.map((scene) => scene.id);
+  } catch {
+    return VISUAL_LEARNING_SCENES.map((scene) => scene.id);
+  }
+}
+
 function toggleSubject(subject: VisualSubject): void {
   const enabled = enabledSubjects.value.includes(subject);
   if (enabled && enabledSubjects.value.length === 1) return;
@@ -196,6 +215,19 @@ function toggleSubject(subject: VisualSubject): void {
     localStorage.setItem(SUBJECT_PREF_KEY, JSON.stringify(enabledSubjects.value));
   } catch {
     // 配置只影响本机范围选择，不阻塞学习。
+  }
+}
+
+function toggleScene(sceneId: VisualLearningSceneId): void {
+  const enabled = enabledSceneIds.value.includes(sceneId);
+  if (enabled && enabledSceneIds.value.length === 1) return;
+  enabledSceneIds.value = enabled
+    ? enabledSceneIds.value.filter((item) => item !== sceneId)
+    : [...enabledSceneIds.value, sceneId];
+  try {
+    localStorage.setItem(SCENE_PREF_KEY, JSON.stringify(enabledSceneIds.value));
+  } catch {
+    // 配置只影响本机场景可见范围。
   }
 }
 
@@ -332,6 +364,9 @@ onMounted(() => {
   if (props.initialSubject && !enabledSubjects.value.includes(props.initialSubject)) {
     enabledSubjects.value = [...enabledSubjects.value, props.initialSubject];
   }
+  if (props.initialSceneId && !enabledSceneIds.value.includes(props.initialSceneId)) {
+    enabledSceneIds.value = [...enabledSceneIds.value, props.initialSceneId];
+  }
   if (
     props.initialSceneId
     && availableScenes.value.some((scene) => scene.id === props.initialSceneId)
@@ -449,6 +484,26 @@ onBeforeUnmount(() => {
               <span>{{ subject }}</span>
               <small>{{ VISUAL_LEARNING_SCENES.filter((scene) => scene.subject === subject).length }} 个场景</small>
             </label>
+            <div class="visual-scene-settings">
+              <div>
+                <b>启用场景</b>
+                <p>可以进一步隐藏不需要的场景；课程上下文指定的场景会自动启用。</p>
+              </div>
+              <label
+                v-for="scene in VISUAL_LEARNING_SCENES"
+                :key="scene.id"
+                :class="{ muted: !enabledSubjects.includes(scene.subject) }"
+              >
+                <input
+                  type="checkbox"
+                  :checked="enabledSceneIds.includes(scene.id)"
+                  :disabled="!enabledSubjects.includes(scene.subject) || (enabledSceneIds.length === 1 && enabledSceneIds.includes(scene.id))"
+                  @change="toggleScene(scene.id)"
+                />
+                <span>{{ scene.title }}</span>
+                <small>{{ scene.subject }} · {{ scene.label }}</small>
+              </label>
+            </div>
           </section>
           <div class="visual-scene-list">
             <button
