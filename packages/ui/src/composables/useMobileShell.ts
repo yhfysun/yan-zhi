@@ -13,7 +13,7 @@
 // ★ 为什么这样改不影响桌面端/Web 端：这两端都进不了 Capacitor，platform 恒非 mobile，
 //   于是本判定退化成原宽度断点，行为与改动前逐字一致。这是本次改动的安全边界。
 import { ref, computed, type ComputedRef } from 'vue';
-import { getPlatformAdapter } from '@yan-zhi/core';
+import { getPlatformAdapter } from '@yan-zhi/core/platform/types';
 import { useIsMobile } from './useIsMobile';
 
 /**

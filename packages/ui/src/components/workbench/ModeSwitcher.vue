@@ -99,7 +99,7 @@ import { isModeWindow } from '../../utils/modeWindow';
 import { usePluginStore } from '../../stores/plugin';
 import { groupModeDefs } from './mode-groups';
 import { isCapacitor } from '../../api/client';
-import { titleBarOverlayOpen } from '../../composables/useTitleBarOverlay';
+import { setTitleBarOverlayOpen } from '../../composables/useTitleBarOverlay';
 import HoverMenu from '../HoverMenu.vue';
 import type { HoverMenuItem } from '../HoverMenu.vue';
 
@@ -280,7 +280,7 @@ async function openStandalone() {
 
 // 浮层展开 → 避让 BrowserView（与「更多」菜单同一机制）
 watch(open, (v) => {
-  if (v) titleBarOverlayOpen.value = true;
+  setTitleBarOverlayOpen('mode-switcher', v);
 });
 
 onMounted(() => {

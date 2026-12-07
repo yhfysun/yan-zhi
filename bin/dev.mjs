@@ -691,6 +691,14 @@ process.on('SIGTERM', () => shutdown(0));
 
 async function main() {
   log(`目标: ${app.label}  分支工作区: ${ROOT}`);
+  try {
+    const branch = execFileSync('git', ['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    const revision = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    const dirty = execFileSync('git', ['status', '--porcelain'], { cwd: ROOT, encoding: 'utf8' }).trim();
+    log(`代码版本: ${branch || '(detached)'}@${revision}${dirty ? '（含未提交改动）' : ''}`);
+  } catch {
+    warn('无法读取 Git 版本信息，继续启动');
+  }
 
   if (appName === 'server') {
     await syncStaleBuiltinPlugins();

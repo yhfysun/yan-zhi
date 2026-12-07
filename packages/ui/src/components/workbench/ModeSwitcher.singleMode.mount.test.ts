@@ -31,7 +31,10 @@ vi.mock('../../stores/plugin', () => ({
 
 vi.mock('../../utils/modeWindow', () => ({ isModeWindow: () => false }));
 vi.mock('../../api/client', () => ({ isCapacitor: false }));
-vi.mock('../../composables/useTitleBarOverlay', () => ({ titleBarOverlayOpen: ref(false) }));
+vi.mock('../../composables/useTitleBarOverlay', () => ({
+  titleBarOverlayOpen: ref(false),
+  setTitleBarOverlayOpen: vi.fn(),
+}));
 vi.mock('vue-router', () => ({
   useRoute: () => ({ path: '/settings' }),
   useRouter: () => ({ push }),

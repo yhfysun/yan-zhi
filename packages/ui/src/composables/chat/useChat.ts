@@ -16,23 +16,27 @@ import { downloadStamp } from '../../utils/download-name';
 import { splitUserContent } from '../../utils/user-attachments';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownIt from 'markdown-it';
-import hljs from '../../utils/highlight';
-import {
-  useChatStore,
-  usePlatformStore,
-  useMcpStore,
-  useSkillStore,
-  useAgentStore,
-  useAuthStore,
-  useSpaceStore,
-  useFileStore,
-  useDistillStore,
-  useSettingsStore,
-  useLicenseStore,
-  useCostStore,
-  useShareInboxStore,
-  useModelPoolStore,
-} from '../../stores';
+type HighlightApi = (typeof import('../../utils/highlight'))['default'];
+let hljs: HighlightApi | null = null;
+// highlight.js 的语言定义有几十个模块，不能在应用首屏静态链路里一起加载。
+// 先让 Markdown 正常渲染，语言包在后台就绪后，后续解析的代码块再自动高亮。
+void import('../../utils/highlight')
+  .then((mod) => { hljs = mod.default; })
+  .catch(() => { /* 高亮失败时保持转义纯文本 */ });
+import { useChatStore } from '../../stores/chat';
+import { usePlatformStore } from '../../stores/platform';
+import { useMcpStore } from '../../stores/mcp';
+import { useSkillStore } from '../../stores/skill';
+import { useAgentStore } from '../../stores/agent';
+import { useAuthStore } from '../../stores/auth';
+import { useSpaceStore } from '../../stores/space';
+import { useFileStore } from '../../stores/file';
+import { useDistillStore } from '../../stores/distill';
+import { useSettingsStore } from '../../stores/settings';
+import { useLicenseStore } from '../../stores/license';
+import { useCostStore } from '../../stores/cost';
+import { useShareInboxStore } from '../../stores/shareInbox';
+import { useModelPoolStore } from '../../stores/model-pool';
 import { poolModelsOf } from '../../utils/model-pools';
 import { useResearchStore } from '../../stores/research';
 import { useGitStore } from '../../stores/git';
@@ -50,9 +54,19 @@ import { usePlatform } from '../usePlatform';
 import { useRouter } from 'vue-router';
 import { api } from '../../api/client';
 import { waitForBackend } from '../../api/backend-ready';
-import type { Agent, Message, Conversation, Platform, Model, BrowserAnnotation, WebConnectorSelection } from '@yan-zhi/shared';
-import { estimateTokens, CHAT_MODEL_TYPES, buildArtifactRelDir, joinArtifactPath, TASK_TYPES, getTaskType, isParentTaskType, getChildTaskTypes, effectiveContextLimit, contextUsagePercent } from '@yan-zhi/shared';
-import { computeCost, normalizePricing, formatCny } from '@yan-zhi/shared';
+import type { Agent, Message, Conversation, Platform, Model, BrowserAnnotation } from '@yan-zhi/shared/types';
+import type { WebConnectorSelection } from '@yan-zhi/shared/web-session';
+import { CHAT_MODEL_TYPES } from '@yan-zhi/shared/types';
+import { estimateTokens } from '@yan-zhi/shared/utils';
+import { buildArtifactRelDir, joinArtifactPath } from '@yan-zhi/shared/utils/artifact-paths';
+import {
+  TASK_TYPES,
+  getTaskType,
+  isParentTaskType,
+  getChildTaskTypes,
+} from '@yan-zhi/shared/utils/task-types';
+import { effectiveContextLimit, contextUsagePercent } from '@yan-zhi/shared/utils/context-policy';
+import { computeCost, normalizePricing, formatCny } from '@yan-zhi/shared/utils/model-cost';
 import {
   selectMedia,
   openMediaViewer,
@@ -1328,7 +1342,7 @@ function createChat() {  const router = useRouter();
     highlight(str: string, lang: string): string {
       const codeClass = lang ? ` class="language-${lang}"` : '';
       const langLabel = lang ? `<span class="code-lang">${lang}</span>` : '';
-      if (lang && hljs.getLanguage(lang)) {
+      if (lang && hljs?.getLanguage(lang)) {
         try {
           const h = hljs.highlight(str, { language: lang }).value;
           return `<pre class="hljs code-block-wrapper">${langLabel}<button class="code-copy-btn" data-code="${encodeURIComponent(str)}">复制</button><code${codeClass}>${h}</code></pre>`;

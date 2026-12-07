@@ -9,6 +9,7 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
+const ts = require('typescript');
 
 const REPO = path.join(__dirname, '..', '..', '..');
 const BUILTIN = path.join(REPO, 'apps', 'server', 'plugins', 'builtin');
@@ -19,6 +20,27 @@ const BUNDLED = Object.entries(CATALOG.plugins)
 
 function bundleFiles(dir) {
   return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith('.mjs')) : [];
+}
+
+/** 只读真实 ESM 语法里的相对模块引用，避免把页面文案中的 "import ../x" 示例当成代码。 */
+function relativeModuleSpecifiers(source) {
+  const file = ts.createSourceFile('bundle.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const specs = [];
+  const push = (node) => {
+    if (node && ts.isStringLiteralLike(node) && node.text.startsWith('.')) specs.push(node.text);
+  };
+  const visit = (node) => {
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) push(node.moduleSpecifier);
+    if (
+      ts.isCallExpression(node)
+      && node.expression.kind === ts.SyntaxKind.ImportKeyword
+    ) {
+      push(node.arguments[0]);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return specs;
 }
 
 for (const id of BUNDLED) {
@@ -55,9 +77,7 @@ for (const id of BUNDLED) {
 
     // 自包含：bundle 里所有相对 import 都必须能在包内找到文件（相对路径在 yz:// 与 HTTP 下
     // 语义一致，只要文件在包里就一定能解析；缺一个就是运行期 404/模块找不到）。
-    const relSpecs = new Set(
-      [...text.matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)].map((m) => m[1]),
-    );
+    const relSpecs = new Set(relativeModuleSpecifiers(text));
     const unresolved = [...relSpecs].filter((spec) => {
       const target = path.resolve(path.join(pkgRoot, 'frontend'), spec);
       return !fs.existsSync(target);

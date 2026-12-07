@@ -5,8 +5,10 @@ import ElementPlus from 'element-plus';
 import 'element-plus/dist/index.css';
 import * as Icons from '@element-plus/icons-vue';
 import App from './App.vue';
-import { initPluginHostBridge, router } from '@yan-zhi/ui';
-import { setPlatformAdapter, initSchema } from '@yan-zhi/core';
+import router from '@yan-zhi/ui/router';
+import { initPluginHostBridge } from '@yan-zhi/ui/plugin-host-bridge';
+import { setPlatformAdapter } from '@yan-zhi/core/platform/types';
+import { initSchema } from '@yan-zhi/core/db/schema';
 import { webAdapter } from './platform';
 
 const log = (...args: unknown[]) => console.log('[Web]', ...args);

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, webContents, dialog, ipcMain, Menu, session, shell, clipboard, Tray, globalShortcut, desktopCapturer, nativeImage, Notification, screen: electronScreen, safeStorage, protocol, net, powerSaveBlocker } = require('electron');
+const { app, BrowserWindow, BrowserView, webContents, dialog, ipcMain, Menu, session, shell, clipboard, Tray, globalShortcut, desktopCapturer, nativeImage, Notification, screen: electronScreen, safeStorage, protocol, net, powerSaveBlocker, utilityProcess } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -650,7 +650,7 @@ let splashWindow = null;
 let splashLastUpdate = null;   // splashAPI.getLastUpdate 的数据源（防错过已推送状态）
 const SPLASH_HEALTH_TIMEOUT_MS = 120000; // dev tsx 冷编译实测 60s+，30s 太紧
 // 主窗首屏闸门兜底：渲染层异常/脚本报错时永远等不到 ui-ready，超时后照旧显示，别让 splash 常驻
-const MAIN_REVEAL_TIMEOUT_MS = 15000;
+const MAIN_REVEAL_TIMEOUT_MS = 30000;
 // 满格那一帧：show() 后先推 100%，留给用户看一眼再销毁（仍在首屏闸门内）
 // 必须大于 splash.html 里 .bar 的 width 过渡（260ms），否则进度条还没滑到 100% 就被销毁
 const SPLASH_FINISH_HOLD_MS = 360;
@@ -2034,18 +2034,58 @@ async function startServer() {
     if (logFd !== null) fs.writeSync(logFd, `\n===== [${stamp()}] 后端启动（守护模式） =====\n`);
     const logStream = logFd !== null ? null : fs.createWriteStream(logPath, { flags: 'a' });
     if (logStream) logStream.write(`\n===== [${stamp()}] 后端启动 =====\n`);
-    serverProcess = spawn(process.execPath, [serverPath], {
-      stdio: logFd !== null ? ['ignore', logFd, logFd] : ['ignore', 'pipe', 'pipe'],
-      windowsHide: true,
-      ...(detached ? { detached: true } : {}),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PORT: String(API_PORT), YZ_INTERNAL_TOKEN: INTERNAL_TOKEN, YANZHI_MODELS_DIR: modelsDir, BROWSER_MODE: 'cdp', CDP_ENDPOINT: cdpEndpoint, WEB_DIST: path.join(process.resourcesPath, 'server', 'web-dist'), ...(dataDir ? { DATA_DIR: dataDir } : {}), YZ_DESKTOP_LOCAL_EXECUTION: '1', ...bridgeEnv, ...controlEnv, ...editionEnv, ...hostEnv, ...guardEnv, ...readLicenseCodesEnv(), ...sharedModeEnv(), ...serverIdentityEnv() },
-    });
+    const serverEnv = {
+      ...process.env,
+      PORT: String(API_PORT),
+      YZ_INTERNAL_TOKEN: INTERNAL_TOKEN,
+      YANZHI_MODELS_DIR: modelsDir,
+      BROWSER_MODE: 'cdp',
+      CDP_ENDPOINT: cdpEndpoint,
+      WEB_DIST: path.join(process.resourcesPath, 'server', 'web-dist'),
+      ...(dataDir ? { DATA_DIR: dataDir } : {}),
+      YZ_DESKTOP_LOCAL_EXECUTION: '1',
+      ...bridgeEnv,
+      ...controlEnv,
+      ...editionEnv,
+      ...hostEnv,
+      ...guardEnv,
+      ...readLicenseCodesEnv(),
+      ...sharedModeEnv(),
+      ...serverIdentityEnv(),
+    };
+    // 安装版不要每次都再启动一份完整 Electron 可执行文件（Windows 上会被安全软件
+    // 重新扫描数百 MB 的 yan-zhi.exe，实测可多等 20-30 秒）。utilityProcess 复用
+    // Electron 自带的 Node runtime，ABI 一致，且主进程退出时会随之回收。
+    // 守护模式仍需独立 detached 进程，保留原 spawn 分支。
+    let usingUtilityProcess = false;
+    if (!detached && utilityProcess?.fork) {
+      try {
+        serverProcess = utilityProcess.fork(serverPath, [], {
+          cwd: path.join(process.resourcesPath, 'server'),
+          env: serverEnv,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        });
+        usingUtilityProcess = true;
+        console.log('后端服务器启动中（utilityProcess）:', serverPath);
+      } catch (err) {
+        console.warn('[后端] utilityProcess 启动失败，回退独立进程:', err && err.message);
+      }
+    }
+    if (!usingUtilityProcess) {
+      serverProcess = spawn(process.execPath, [serverPath], {
+        stdio: logFd !== null ? ['ignore', logFd, logFd] : ['ignore', 'pipe', 'pipe'],
+        windowsHide: true,
+        ...(detached ? { detached: true } : {}),
+        env: { ...serverEnv, ELECTRON_RUN_AS_NODE: '1' },
+      });
+    }
     if (logStream) {
       serverProcess.stdout.on('data', (d) => logStream.write(d));
       serverProcess.stderr.on('data', (d) => logStream.write(d));
     }
     serverProcess.on('error', (err) => {
-      const line = `[${stamp()}] 后端进程启动失败: ${err.stack || err}\n`;
+      const detail = err instanceof Error ? (err.stack || err.message) : String(err);
+      const line = `[${stamp()}] 后端进程启动失败: ${detail}\n`;
       if (logFd !== null) fs.writeSync(logFd, line); else logStream?.write(line);
       console.error('后端启动失败:', err);
     });
@@ -2062,7 +2102,7 @@ async function startServer() {
       serverProcess = null;
       console.log('[后端] 守护模式：后端已脱离本进程，桌面端退出后继续运行');
     }
-    console.log('后端服务器启动中:', serverPath, detached ? '(守护模式)' : '');
+    if (!usingUtilityProcess) console.log('后端服务器启动中:', serverPath, detached ? '(守护模式)' : '');
   }
 }
 
@@ -2312,10 +2352,10 @@ function createWindow() {
   });
 
   // 外链（http/https）用系统浏览器打开，避免在应用窗口内导航离开。
-  // 例外：dev 模式下应用自身经 http://localhost:1420 提供 —— 同源导航（含 hash 路由）
+  // 例外：dev 模式下应用自身经 http://127.0.0.1:1420 提供 —— 同源导航（含 hash 路由）
   // 是应用内跳转，绝不能甩给系统浏览器（打包版走 file:// 无此问题，此坑只在 dev 暴露）。
   const isDevServe = process.argv.includes('--dev') && !app.isPackaged;
-  const selfOrigin = isDevServe ? 'http://localhost:1420' : null;
+  const selfOrigin = isDevServe ? 'http://127.0.0.1:1420' : null;
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     console.log('[nav] window-open:', url);
     if (isSafeExternalUrl(url) && !(selfOrigin && url.startsWith(selfOrigin))) {
@@ -2472,7 +2512,7 @@ function createWindow() {
   const forceDev = process.argv.includes('--dev');
   const isDev = forceDev && !app.isPackaged;
   if (isDev) {
-    mainWindow.loadURL('http://localhost:1420');
+    mainWindow.loadURL('http://127.0.0.1:1420');
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
     // 预览/生产模式：加载打包后的文件
@@ -13136,7 +13176,7 @@ function showPetPopup(kind) {
 function petViewBaseUrl() {
   const devMode = process.argv.includes('--dev') && !app.isPackaged;
   if (!devMode) return { devMode, base: '' };
-  let base = 'http://localhost:1420/';
+  let base = 'http://127.0.0.1:1420/';
   try {
     if (mainWindow && !mainWindow.isDestroyed()) base = mainWindow.webContents.getURL().split('#')[0] || base;
   } catch { /* 用默认基址 */ }
@@ -13464,7 +13504,7 @@ function createPetWindow() {
   const devMode = process.argv.includes('--dev') && !app.isPackaged;
   if (devMode) {
     // 复用主窗口的实际基址：dev 端口 / 实例配置变了也不会把宠物窗打到 404 空白
-    let base = 'http://localhost:1420/';
+    let base = 'http://127.0.0.1:1420/';
     try { if (mainWindow && !mainWindow.isDestroyed()) base = mainWindow.webContents.getURL().split('#')[0] || base; } catch {}
     if (!base.endsWith('/')) base += '/';
     petWindow.loadURL(base + '#/pet-window');
@@ -16287,7 +16327,7 @@ app.whenReady().then(async () => {
       void win.loadFile(path.join(__dirname, 'dist', 'capture.html'))
         .catch((e) => console.warn('[rc-capture] 加载失败:', e && e.message));
     } else {
-      void win.loadURL('http://localhost:1420/capture.html')
+      void win.loadURL('http://127.0.0.1:1420/capture.html')
         .catch((e) => console.warn('[rc-capture] 加载失败:', e && e.message));
     }
     return win;
@@ -16422,25 +16462,8 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
-  // 采集窗口常驻（阶段 1 第 3 步起由它持有信令与采集）：
-  // 它自己轮询 /status、按需连 host WS，主窗口只负责 UI 与确认弹窗。
-  // 空闲销毁留到第 6 步，先保证行为可验证。
-  void app.whenReady().then(() => {
-    setTimeout(() => {
-      if (rcCaptureWindow && !rcCaptureWindow.isDestroyed()) return;
-      try {
-        createRcCaptureWindow();
-        rcCaptureProbeTimer = setTimeout(() => {
-          rcCaptureProbeTimer = null;
-          if (!rcCaptureReadyAt) {
-            console.warn('[rc-capture] 采集窗口 15s 未上报 ready');
-          }
-        }, 15000);
-      } catch (e) {
-        console.warn('[rc-capture] 采集窗口创建失败:', e && e.message);
-      }
-    }, 3000);
-  });
+  // 采集窗口只在远控会话真正开始时创建（rc:capture-start）。启动时预热这个隐藏
+  // WebRTC 页面会抢占 Vite 的首次模块编译，主窗口请求会被拖到十几秒后才返回。
 
   // 远控明示原则（护栏 10）：会话开始弹系统通知，不静默。渲染层伴生组件在
   // /status 轮询发现新会话时调用（纯 Web 宿主无 electronAPI 自动跳过）。
@@ -16902,7 +16925,7 @@ app.whenReady().then(async () => {
     if (app.isPackaged) {
       void win.loadFile(path.join(__dirname, 'dist', 'rc-card.html')).catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
     } else {
-      void win.loadURL('http://localhost:1420/rc-card.html').catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
+      void win.loadURL('http://127.0.0.1:1420/rc-card.html').catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
     }
     return win;
   }
@@ -17200,7 +17223,7 @@ app.whenReady().then(async () => {
       //   只放行 ${wsOrigins}（本机）会让 192.168.x.x 的 WS 被拦 —— /pair 的 fetch 走 http: 能过，
       //   WS 不过，表现正是「配对受理了但实时通道没建起来 / 连上没画面」，且只有控制端控制台
       //   可见 CSP 违规（2026-10-31 实报，两台 PC 互控全中）。
-      `connect-src 'self' blob: ws: wss: ws://localhost:1420 wss://localhost:1420 ${wsOrigins} ${API_ORIGIN} http://localhost:${API_PORT} https: http:;` +
+      `connect-src 'self' blob: ws: wss: ws://127.0.0.1:1420 wss://127.0.0.1:1420 ws://localhost:1420 wss://localhost:1420 ${wsOrigins} ${API_ORIGIN} http://localhost:${API_PORT} https: http:;` +
       // ★ HTML 产物预览用 iframe 加载 `/api/workspace/file-stream?path=…`（见下方 artifact CSP）——
       //   `default-src 'self'` 会把它当外部框架直接拦掉（iframe 里只有一片空白，且报 CSP 违规），
       //   所以显式放行本机 API 源。
@@ -17333,7 +17356,7 @@ app.whenReady().then(async () => {
   //   ① 超时**不再强制 createWindow**（旧逻辑把必然白屏/拒连的窗口丢给用户），
   //      改为 splash 显示「启动失败」态（见 server.log）；
   //   ② dev 模式额外等 Vite(1420) 就绪 —— Vite 未起时建主窗同样白屏。
-  const viteOrigin = 'http://localhost:1420';
+  const viteOrigin = 'http://127.0.0.1:1420';
   const isDevWindow = process.argv.includes('--dev') && !app.isPackaged;
   let backendReady = false;
   let viteReady = false;

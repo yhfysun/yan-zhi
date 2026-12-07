@@ -173,6 +173,14 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: false,
+    // 远控采集窗口与主窗口是两套生命周期。Vite 的多入口预加载曾把远控采集共用块
+    // （含 WebRTC/远控依赖，线上产物约 19MB）塞进主窗口 index.html，导致首屏
+    // 尚未挂载就先解析一大块无关代码。该块改为真正需要时再加载。
+    modulePreload: {
+      resolveDependencies(_filename, deps) {
+        return deps.filter((dep) => !/[\\/]useRcHostSignaling-[^/]+\.js$/.test(dep));
+      },
+    },
     // ★ 构建清单：scripts/verify-mode-prune.cjs 用它断言「未选模式的源模块没有产出 chunk」。
     //   清单本身就是产物的一部分（.vite/manifest.json，几 KB），不影响运行。
     manifest: true,

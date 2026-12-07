@@ -10,6 +10,9 @@ import { toolError } from '../../result';
 import { getPlatformAdapter } from '../../../platform/types';
 import { joinPath } from '../fs-walk';
 import { getRecipe, listRecipes, runRecipe, findRecipesForHost, allRecipes, loadFileRecipes, type RecipeApi } from './recipes';
+import { computePageStateSignature } from './page-state';
+
+export { computePageStateSignature } from './page-state';
 
 /** 获取 auth token（浏览器/web/桌面端均可访问 localStorage） */
 function getAuthToken(): string | null {
@@ -997,19 +1000,6 @@ export class BrowserGetVisibleTextTool implements BuiltInTool {
       return ok(text.slice(0, 8000));
     } catch (e: any) { return err(e?.message || '获取文本失败'); }
   }
-}
-
-/**
- * ★ P1-6（2026-10-07）：页面状态签名（Skyvern validator 思路，导出供测试）。
- * url + title + 编号元素清单（index:tag 序列）的 djb2 轻量哈希 + 元素数。
- * pageAgent 每步对比两次读取的 pageState：相同 = 操作未生效（index 清单也没变），
- * 把"页面变没变"的判据**硬编码进回执**，不再依赖提示词软约束。
- */
-export function computePageStateSignature(data: { url?: string; title?: string; interactive?: any[]; interactiveCount?: number }): string {
-  const sigSrc = `${data.url || ''}|${data.title || ''}|${(data.interactive || []).map((e: any) => `${e.index}:${e.tag}`).join(',')}`;
-  let sig = 5381;
-  for (let i = 0; i < sigSrc.length; i++) { sig = ((sig << 5) + sig + sigSrc.charCodeAt(i)) >>> 0; }
-  return `sig${sig.toString(16)}#${data.interactiveCount ?? (data.interactive || []).length}`;
 }
 
 // ========== 获取页面内容（pageAgent 四件套之"读页"，聚合一次给齐） ==========

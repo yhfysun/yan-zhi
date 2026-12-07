@@ -9,3 +9,16 @@ import { ref } from 'vue';
  * 浮层打开期间临时隐藏 BrowserView，关闭后由既有 watch 自动恢复。
  */
 export const titleBarOverlayOpen = ref(false);
+
+const activeSources = new Set<string>();
+
+/**
+ * 多个标题栏浮层可能同时存在。用来源集合而不是直接赋值，
+ * 避免某个菜单关闭时把另一个仍打开的下拉状态一起清掉。
+ */
+export function setTitleBarOverlayOpen(source: string, open: boolean): void {
+  if (!source) return;
+  if (open) activeSources.add(source);
+  else activeSources.delete(source);
+  titleBarOverlayOpen.value = activeSources.size > 0;
+}

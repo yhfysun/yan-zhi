@@ -1,9 +1,22 @@
 // 聊天 store
 import { defineStore } from 'pinia';
 import { ref, computed, nextTick, watch } from 'vue';
-import type { Conversation, Message, Platform, Model, DeltaToolCall, InlineDataView, InlineDataViewChart, GoalRun, GoalTemplate, WebConnectorSelection } from '@yan-zhi/shared';
-import { getPlatformAdapter, LlmClient, ContextWindow, getToolRegistry, resolveToolPath, parseSourceMeta, CONV_SOURCE_BROWSER_PAGE, excludeSourceClause, computePageStateSignature, type ConversationSourceMeta } from '@yan-zhi/core';
-import { uid, PAGE_AGENT_ID, isPhoneUseToolName } from '@yan-zhi/shared';
+import type { Conversation, Message, Platform, Model, DeltaToolCall, InlineDataView, InlineDataViewChart, GoalRun, GoalTemplate } from '@yan-zhi/shared/types';
+import type { WebConnectorSelection } from '@yan-zhi/shared/web-session';
+import { getPlatformAdapter } from '@yan-zhi/core/platform/types';
+import { LlmClient } from '@yan-zhi/core/llm/client';
+import { ContextWindow } from '@yan-zhi/core/compress/window';
+import {
+  parseSourceMeta,
+  CONV_SOURCE_BROWSER_PAGE,
+  excludeSourceClause,
+  type ConversationSourceMeta,
+} from '@yan-zhi/core/db/conversation-source';
+import { resolveToolPath } from '@yan-zhi/core/tool/builtin/fs-walk';
+import { computePageStateSignature } from '@yan-zhi/core/tool/builtin/browser/page-state';
+import { uid } from '@yan-zhi/shared/utils';
+import { PAGE_AGENT_ID } from '@yan-zhi/shared/page-agent';
+import { isPhoneUseToolName } from '@yan-zhi/shared/phone-use';
 import { useMcpStore } from './mcp';
 import { useAgentStore } from './agent';
 import { useCostStore } from './cost';
@@ -2624,7 +2637,6 @@ async function dispatchToolCall(fullName: string, args: unknown, ctx?: { parentT
 
 async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { parentToolCallId?: string; depth?: number; convId?: string }): Promise<{ ok: boolean; result?: unknown; msg?: string }> {
     const mcpStore = useMcpStore();
-    const registry = getToolRegistry();
 
     // 0) 越界访问授权卡（2026-10-01）—— 服务端 path-guard 判定越界后下发，等用户点头才放行。
     //    ★ 放在最前：它不是真工具（registry 里没有），也不该被 MCP/自定义前缀逻辑碰到。
@@ -2743,6 +2755,8 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
 
     // 2) 内置工具裸名（经 ToolRegistry + 平台适配器执行）
     // 注意：custom_/call_agent/list_sub_agents 已由后端直接执行，不再委托前端
+    const { getToolRegistry } = await import('@yan-zhi/core/tool');
+    const registry = getToolRegistry();
     if (registry.has(fullName)) {
       if (fullName.startsWith(MCP_PREFIX) || fullName.startsWith(CUSTOM_PREFIX)) {
         return { ok: false, msg: '内置工具名与保留前缀冲突: ' + fullName };

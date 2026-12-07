@@ -163,7 +163,7 @@
          这里保持宿主常驻，右栏只负责把占位矩形同步过来。隐藏态用透明而非
          display:none，保证 Chromium 仍保留页面执行上下文。 -->
     <div
-      v-if="isElectron && !isBareRoute"
+      v-if="isElectron && !isBareRoute && appBrowserRuntimeMounted"
       class="app-browser-runtime"
       :class="{
         'is-visible': appBrowserRuntimeVisible,
@@ -184,13 +184,10 @@ import { ArrowLeft } from '@element-plus/icons-vue';
 import AppStatusBar from './components/AppStatusBar.vue';
 import { activeMode } from './stores/mode';
 import { officeAiSidebarCollapsed } from './stores/officeWorkbench';
-import OfficeAiSidebar from './components/office/OfficeAiSidebar.vue';
 import { useAuthStore } from './stores/auth';
 import { useSettingsStore } from './stores/settings';
 import { usePluginStore } from './stores/plugin';
 import SideNav from './components/SideNav.vue';
-import SettingsDrawer from './components/SettingsDrawer.vue';
-import MobileNavDrawer from './components/MobileNavDrawer.vue';
 import MobileModeSwitch from './components/MobileModeSwitch.vue';
 import { SHELL_VIEW_LOADERS } from './generated/build-modes';
 import { syncPluginRoutes } from './router';
@@ -214,13 +211,24 @@ import * as modeModule from './stores/mode';
 import { pluginModeMeta } from './stores/mode';
 import { resolveModeAgentId } from './utils/modeAgent';
 import { recordModeTransition } from './stores/modeTransitions';
-import { useChat } from './composables/chat/useChat';
 import { usePetBridge } from './composables/usePetBridge';
 import { useChatStore } from './stores/chat';
 import { useAgentStore } from './stores/agent';
 import { useCodeStore } from './stores/code';
 import { useBrowserRuntimeStore } from './stores/browser-runtime';
-import BrowserPanel from './components/BrowserPanel.vue';
+
+// 首屏只挂外壳；这些体量较大的面板在真正使用或组件异步加载时再进入模块图。
+const OfficeAiSidebar = defineAsyncComponent(() => import('./components/office/OfficeAiSidebar.vue'));
+const SettingsDrawer = defineAsyncComponent(() => import('./components/SettingsDrawer.vue'));
+const MobileNavDrawer = defineAsyncComponent(() => import('./components/MobileNavDrawer.vue'));
+const BrowserPanel = defineAsyncComponent(() => import('./components/BrowserPanel.vue'));
+
+type ChatComposable = ReturnType<(typeof import('./composables/chat/useChat'))['useChat']>;
+let chatComposablePromise: Promise<ChatComposable> | null = null;
+function getChatComposable(): Promise<ChatComposable> {
+  chatComposablePromise ||= import('./composables/chat/useChat').then((mod) => mod.useChat());
+  return chatComposablePromise;
+}
 
 const route = useRoute();
 // router 提到 setup 顶层取一次（useRouter 内部是 inject，onMounted 回调里再调会拿 undefined）
@@ -443,13 +451,13 @@ function scheduleModeViewWarmup() {
   idle(next);
 }
 
-// 会话/模式窗口共用的 chat 实例：onMounted 的会话窗口引导 + 下方「按模式记忆会话」
-// 都要用（useChat 在 App.vue 挂载一次，避免重复实例化注册两套监听）。
-const chat = useChat();
+// 会话/模式窗口共用的 chat 实例按需加载：登录页/非会话首屏不把整套聊天 store
+// 与消息渲染依赖拖进启动模块图；首次切模式或打开会话时再加载一次。
 const chatStore = useChatStore();
 const browserRuntimeStore = useBrowserRuntimeStore();
 const appBrowserRuntimeVisible = computed(() => isElectron && browserRuntimeStore.visible);
 const appBrowserRuntimeExpanded = computed(() => appBrowserRuntimeVisible.value && chatStore.browserExpanded);
+const appBrowserRuntimeMounted = ref(false);
 const appBrowserRuntimeStyle = computed(() => {
   if (!appBrowserRuntimeVisible.value || appBrowserRuntimeExpanded.value) return undefined;
   const r = browserRuntimeStore.rect;
@@ -461,9 +469,10 @@ const appBrowserRuntimeStyle = computed(() => {
   };
 });
 watch(appBrowserRuntimeVisible, (visible) => {
+  if (visible) appBrowserRuntimeMounted.value = true;
   // 离开聊天页时收起系统全屏，避免浏览器宿主已隐藏但窗口仍被浏览器实况占着。
   if (!visible && chatStore.browserExpanded) chatStore.browserExpanded = false;
-});
+}, { immediate: true });
 
 interface BrowserDownloadDirPrompt {
   requestId: string;
@@ -605,6 +614,7 @@ onMounted(async () => {
       void (async () => {
         try {
           await chatStore.loadConversations();
+          const chat = await getChatComposable();
           await chat.selectConv(cid);
         } catch { /* 目标会话可能已删除：维持草稿态即可 */ }
       })();
@@ -881,6 +891,7 @@ authStore.loadUser();
     // 绑进旧会话（实测把 a_builtin_code_agent 写进办公会话 → 切回办公助手"串"）。
     // 恢复的会话有自己的 agentId 绑定，第 4 步 selectConv 后由 applyConvAgent 接管。
     if (agentId && agentStore.agents.some((a) => a.id === agentId) && agentStore.selectedId !== agentId) {
+      const chat = await getChatComposable();
       chat.onAgentSwitch(agentId, false);
     }
     // 3) ★ 先按新模式重载会话列表，再做归属判断。
@@ -901,6 +912,7 @@ authStore.loadUser();
       !!savedConv &&
       (savedConv.mode || 'office') === m &&
       (m !== 'dev' || savedConv.spaceId === codeStore.projectSpaceId);
+    const chat = await getChatComposable();
     if (belongs) {
       await chat.selectConv(convId);
     } else {
@@ -915,7 +927,7 @@ authStore.loadUser();
   // 列表就绪后再次收敛，避免输入区显示上一模式的智能体，或打开编辑弹窗改错人。
   watch(
     () => agentStore.agents.map((a) => a.id).join('\u0000'),
-    () => {
+    async () => {
       const m = activeMode.value;
       if (!modeModule.isFixedAgentMode(m) || agentStore.agents.length === 0) return;
       const fallbackId = resolveModeAgentId({
@@ -925,6 +937,7 @@ authStore.loadUser();
         runtimeFallback: pluginModeMeta(m)?.fallbackAgent,
       });
       if (fallbackId && agentStore.selectedId !== fallbackId) {
+        const chat = await getChatComposable();
         chat.onAgentSwitch(fallbackId, false);
       }
     },

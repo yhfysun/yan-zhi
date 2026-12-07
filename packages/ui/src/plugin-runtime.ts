@@ -14,6 +14,7 @@
  */
 import type { PluginManifest } from '@yan-zhi/core';
 import { API_BASE, LOCAL_API_BASE, withMediaAuthQuery } from './api/client';
+import { waitForPluginHostModules } from './plugin-host-bridge';
 
 /** 是否 Electron 渲染层（desktop 入口注入的 electronAPI） */
 export function isElectronHost(): boolean {
@@ -57,6 +58,7 @@ export async function loadPluginFrontend(pluginId: string, entry: string): Promi
   // 没挂桥时 bundle 里的 shared/*.mjs 会立即抛错。返回 undefined 让路由走内置组件，
   // 不缓存这次结果；后续入口补挂桥或重试时仍可正常加载。
   if (!isPluginHostBridgeReady()) return undefined;
+  await waitForPluginHostModules();
   const key = `${pluginId}#${entry}`;
   const cached = loaded.get(key);
   if (cached) return cached;

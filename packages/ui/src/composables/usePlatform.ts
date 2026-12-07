@@ -1,7 +1,7 @@
 // 运行平台门控：区分 desktop / web / mobile 三端
 // 注意：与 useIsMobile（基于 viewport 宽度的断点判断）语义不同，二者互补，请勿合并。
 import type { RuntimePlatform } from '@yan-zhi/shared';
-import { getPlatformAdapter } from '@yan-zhi/core';
+import { getPlatformAdapter } from '@yan-zhi/core/platform/types';
 
 // 延迟解析：本模块在 import 阶段就会被加载（早于入口 setPlatformAdapter 调用），
 // 若在模块顶层立即解析会误判回退到 "web"。改为在 usePlatform() 调用时解析——

@@ -1,24 +1,17 @@
 <template>
   <div class="game-studio-page" :class="[`is-lead-${lead}`, { 'is-editing': !!editingProject }]">
     <div v-if="!editingProject && lead === 'ai'" class="gs-ai-shell">
-      <header class="gs-ai-top">
-        <div>
-          <span class="gs-eyebrow"><el-icon :size="14"><VideoPlay /></el-icon>游戏制作人</span>
-          <h2>{{ convTitle }}</h2>
-        </div>
-        <div class="gs-ai-top-actions">
-          <span class="gs-live-chip"><i />{{ previewStatus.running ? '预览服务运行中' : '本机预览待命' }}</span>
-          <el-button text :loading="loading" @click="refresh">
-            <el-icon><Refresh /></el-icon>
-          </el-button>
-        </div>
-      </header>
-
       <div class="gs-ai-layout">
         <main class="gs-ai-chat">
           <div class="gs-ai-commandbar">
             <span><el-icon :size="14"><Monitor /></el-icon>描述目标，制作人会读取工程、修改并跑校验</span>
-            <span>{{ uniqueProjects.length }} 个作品 · {{ projectCopies }} 个历史副本已收纳</span>
+            <div class="gs-ai-command-meta">
+              <span>{{ uniqueProjects.length }} 个作品 · {{ projectCopies }} 个历史副本已收纳</span>
+              <span class="gs-live-chip"><i />{{ previewStatus.running ? '预览服务运行中' : '本机预览待命' }}</span>
+              <el-button text size="small" :loading="loading" title="刷新工作室数据" aria-label="刷新工作室数据" @click="refresh">
+                <el-icon><Refresh /></el-icon>
+              </el-button>
+            </div>
           </div>
           <div class="gs-ai-chat-msgs"><ChatMessageList /></div>
           <ChatInputArea />
@@ -467,7 +460,6 @@ import {
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import { activeMode, leadOf } from '../stores/mode';
-import { useChatStore } from '../stores/chat';
 import { useAgentStore } from '../stores/agent';
 
 // 与 apps/server/src/plugins/game-studio/seed.ts 的 GAME_DESIGNER_AGENT_ID 同源
@@ -477,11 +469,7 @@ const GAME_DESIGNER_AGENT_ID = 'a_builtin_game_designer';
 // 与 dev/ops/clip 一致（顶栏 WorkspaceModeSwitch 切的就是这个状态位），
 // 之前 game-studio 只写不读，切过去画面毫无变化。
 const lead = computed(() => leadOf(activeMode.value));
-const chatStore = useChatStore();
 const agentStore = useAgentStore();
-const convTitle = computed(
-  () => chatStore.conversations.find((c) => c.id === chatStore.currentConvId)?.title || '游戏制作人',
-);
 
 // AI 模式下对话默认用游戏制作人：切进来时如果选中的是别的场景智能体（如短剧导演），改回来。
 // 只在「智能体已加载」时改，不持久化，避免污染其他模式的选择。
@@ -1762,20 +1750,6 @@ onMounted(() => void refresh());
   display: flex;
   flex-direction: column;
 }
-.gs-ai-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 4px 2px 14px;
-  border-bottom: 1px solid var(--gs-line);
-}
-.gs-ai-top h2 {
-  margin: 5px 0 0;
-  font-size: 20px;
-  line-height: 1.2;
-}
-.gs-ai-top-actions { display: flex; align-items: center; gap: 8px; }
 .gs-live-chip {
   display: inline-flex;
   align-items: center;
@@ -1828,6 +1802,17 @@ onMounted(() => void refresh());
   align-items: center;
   gap: 7px;
   min-width: 0;
+}
+.gs-ai-command-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.gs-ai-command-meta > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .gs-ai-chat-msgs {
   flex: 1;

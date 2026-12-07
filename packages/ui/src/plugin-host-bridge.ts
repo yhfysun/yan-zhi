@@ -17,7 +17,6 @@ import * as elementPlus from 'element-plus';
 import * as elementPlusIcons from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox, ElNotification } from 'element-plus';
 import { API_BASE, withMediaAuthQuery } from './api/client';
-import { HOST_MODULES } from './host-modules';
 
 export const HOST_API_VERSION = 1;
 
@@ -52,6 +51,18 @@ declare global {
 }
 
 let installed = false;
+let hostModulesPromise: Promise<void> | null = null;
+
+/** 插件前端 bundle 可能在宿主模块登记完成前就请求装载，装载器必须等这一个闸。 */
+export function waitForPluginHostModules(): Promise<void> {
+  hostModulesPromise ||= import('./host-modules')
+    .then(({ HOST_MODULES }) => {
+      const bridge = window.__YZ_HOST__;
+      if (bridge) Object.assign(bridge.mods, HOST_MODULES);
+    })
+    .catch((err) => console.warn('[plugin-host] 宿主模块登记失败:', err));
+  return hostModulesPromise;
+}
 
 /** 挂载宿主桥（幂等）。必须在任何插件前端装载之前调用（desktop/web 入口最早处）。 */
 export function initPluginHostBridge(): void {
@@ -60,7 +71,7 @@ export function initPluginHostBridge(): void {
   const bridge: YzHostBridge = {
     apiVersion: HOST_API_VERSION,
     m: { vue, vueRouter, pinia, elementPlus, elementPlusIcons },
-    mods: HOST_MODULES,
+    mods: {},
     api: {
       // Element Plus 反馈组件（插件 UI 与宿主同一套弹层风格）
       ElMessage,
@@ -85,4 +96,6 @@ export function initPluginHostBridge(): void {
     },
   };
   window.__YZ_HOST__ = bridge;
+  // 首屏不把 stores/composables/api/utils 的 eager glob 全拖进来；
+  // waitForPluginHostModules() 只在插件前端真正装载时触发一次。
 }

@@ -7,7 +7,7 @@ import {
   WEB_PAGE_OPERATION_DESC,
   WEB_PAGE_OPERATION_SKILL_ID,
   WEB_PAGE_OPERATION_TRIGGERS,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/page-agent';
 /**
  * 浏览器「页面指令」表 DDL —— **单一来源**（2026-10-16 · 页面内对话与页面指令方案 §5 P1）。
  *

@@ -1,6 +1,6 @@
 // API 客户端 —— 自动附带 JWT Token
 // Electron file:// 协议下 /api 会失效，需用本机内嵌后端绝对地址（端口随实例：生产 3001 / 开发 3002）
-import { resolveLocalApiPort, localApiBase } from '@yan-zhi/shared';
+import { resolveLocalApiPort, localApiBase } from '@yan-zhi/shared/utils/local-server';
 import { getLicenseCodeSync } from './license-code';
 
 export const isElectron = typeof window !== 'undefined' && !!(window as any).electronAPI?.isElectron;

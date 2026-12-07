@@ -291,12 +291,12 @@
     </div>
 
     <!-- ⌘K 全局搜索面板：Teleport 到 body，⌘K/Ctrl+K 与 🔍 按钮共用（基础版：任务/空间） -->
-    <CommandPalette v-model:visible="paletteVisible" />
+    <CommandPalette v-if="paletteVisible" v-model:visible="paletteVisible" />
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
+import { ref, computed, defineAsyncComponent, watch, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   Minus, FullScreen, CopyDocument, Close, Moon, Sunny, ChatDotRound, Monitor, Setting, Collection,
@@ -304,7 +304,10 @@ import {
   Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets,
 } from '@element-plus/icons-vue';
 import { Gamepad2 } from 'lucide-vue-next';
-import { useSettingsStore, useAuthStore, usePluginStore, useChatStore } from '@yan-zhi/ui';
+import { useSettingsStore } from '../stores/settings';
+import { useAuthStore } from '../stores/auth';
+import { usePluginStore } from '../stores/plugin';
+import { useChatStore } from '../stores/chat';
 import { getViewAs, setViewAs } from '../api/client';
 import { isElectron, isCapacitor } from '../api/client';
 import { ElMessage } from 'element-plus';
@@ -312,11 +315,10 @@ import { plainRect } from '../composables/pluginWindowHotkeys';
 import { resolvePluginIcon } from '@yan-zhi/ui/plugin-icons';
 import HoverMenu from './HoverMenu.vue';
 import type { HoverMenuItem } from './HoverMenu.vue';
-import { titleBarOverlayOpen } from '../composables/useTitleBarOverlay';
-import CommandPalette from './common/CommandPalette.vue';
+import { setTitleBarOverlayOpen } from '../composables/useTitleBarOverlay';
+const CommandPalette = defineAsyncComponent(() => import('./common/CommandPalette.vue'));
 import ModeSwitcher from './workbench/ModeSwitcher.vue';
 import WorkspaceModeSwitch from './workbench/WorkspaceModeSwitch.vue';
-import { useChat } from '../composables/chat/useChat';
 import { activeMode } from '../stores/mode';
 import { officeAiSidebarCollapsed, officePanel, toggleOfficeAiSidebar } from '../stores/officeWorkbench';
 import {
@@ -330,6 +332,12 @@ import { isStandaloneWindow } from '../utils/modeWindow';
 // 独立窗口锁定（模式窗口 / 会话窗口）：整个生命周期内上下文不变（窗口打开时即带
 // window= 标记），用常量而非 computed —— 避免模板里每个分支都走 hash 解析。
 const modeLocked = isStandaloneWindow();
+
+let chatModulePromise: Promise<typeof import('../composables/chat/useChat')> | null = null;
+function loadChatModule() {
+  chatModulePromise ||= import('../composables/chat/useChat');
+  return chatModulePromise;
+}
 
 // 超级剪贴板（2026-10-29）：只有桌面端主进程提供了面板能力才显示入口
 const clipboardAvailable = typeof window !== 'undefined' && !!(window as any).electronAPI?.clipboardPanel;
@@ -604,7 +612,7 @@ const avatarMenuOpen = ref(false);
 const notificationOpen = ref(false);
 // 浮层任一展开 → 通知 BrowserPanel 临时隐藏原生 BrowserView（关闭后自动恢复）
 watch([moreOpen, avatarMenuOpen, notificationOpen], ([m, a, n]) => {
-  titleBarOverlayOpen.value = m || a || n;
+  setTitleBarOverlayOpen('topbar', m || a || n);
 });
 
 const chatStore = useChatStore();
@@ -687,7 +695,10 @@ async function openNotification(convId: string): Promise<void> {
   notificationOpen.value = false;
   markNotificationsRead();
   if (convId && convId !== chatStore.currentConvId) {
-    try { await useChat().selectConv(convId); } catch { /* 会话可能已删除 */ }
+    try {
+      const { useChat } = await loadChatModule();
+      await useChat().selectConv(convId);
+    } catch { /* 会话可能已删除 */ }
   }
   await router.push('/chat');
 }
@@ -796,20 +807,22 @@ function onCmdKKeydown(e: KeyboardEvent) {
       toggleOfficeAiSidebar();
       return;
     }
-    const chat = useChat();
-    chat.convCollapsed.value = !chat.convCollapsed.value;
+    void loadChatModule().then(({ useChat }) => {
+      const chat = useChat();
+      chat.convCollapsed.value = !chat.convCollapsed.value;
+    });
     return;
   }
   if (key === 'j') {
     e.preventDefault();
     if (!route.path.startsWith('/chat')) { void router.push('/chat'); return; }
-    useChat().toggleContextSidebar();
+    void loadChatModule().then(({ useChat }) => useChat().toggleContextSidebar());
     return;
   }
   if (key === 'n') {
     e.preventDefault();
     if (!route.path.startsWith('/chat')) void router.push('/chat');
-    void useChat().startNewChat();
+    void loadChatModule().then(({ useChat }) => useChat().startNewChat());
   }
 }
 

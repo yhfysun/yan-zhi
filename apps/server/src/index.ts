@@ -1129,6 +1129,13 @@ try {
 // 插件系统初始化：恢复已启用插件、同步工具到 ToolRegistry、挂载插件后端路由
 (async () => {
   try {
+    // 先让刚启动的 HTTP 服务处理一轮 health/首批静态请求，再进入插件同步。
+    // 插件初始化会连续执行大量同步 SQLite 与模块注册；若立即开跑，会把已监听端口的
+    // health 响应一起堵到初始化结束，桌面端因此白等数秒才拿到窗口。
+    const pluginStartDelay = Math.max(0, Number(process.env.YZ_PLUGIN_START_DELAY_MS ?? 250) || 0);
+    if (pluginStartDelay > 0) {
+      await new Promise((resolve) => setTimeout(resolve, pluginStartDelay));
+    }
     // 插件宿主桥注入（mode-pluginization P0）：插件包形态的后端入口经 globalThis.__YZ_SERVER_HOST__
     // 取宿主能力；源码注册形态（现状全部内置插件）不走 globalThis，提前注入无害。
     const { injectServerHostBridge } = await import('./host-bridge.js');

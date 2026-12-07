@@ -20,7 +20,7 @@ import { computed } from 'vue';
 import { useRoute } from 'vue-router';
 import WebTopBar from '@yan-zhi/ui/components/WebTopBar.vue';
 import SharedApp from '@yan-zhi/ui/App.vue';
-import { useMobileShell } from '@yan-zhi/ui';
+import { useMobileShell } from '@yan-zhi/ui/composables/useMobileShell';
 
 const route = useRoute();
 /** 独立窗口视图：不套应用顶栏（与 packages/ui 的 App.vue 同一判定口径） */

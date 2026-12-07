@@ -16,7 +16,7 @@
         </template>
         <template v-else>
           <h2>{{ isLogin ? '登录' : '注册' }}</h2>
-          <p>{{ isLogin ? '欢迎回来，登录以跨设备同步任务' : '创建账号以跨设备同步数据' }}</p>
+          <p>{{ isLogin ? '登录到当前言智实例' : '创建账号以使用当前言智实例' }}</p>
         </template>
       </div>
 

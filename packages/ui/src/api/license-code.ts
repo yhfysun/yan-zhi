@@ -7,7 +7,7 @@
 // 所以做成两级：**异步持久化到 keyring + 同步内存缓存供请求头读取**。
 // 内存缓存由 useLicenseStore 在启动时填充（路由守卫里 init() 必然先跑），
 // 请求发出时缓存已就绪。localStorage 仅作迁移期兜底。
-import { getPlatformAdapter } from '@yan-zhi/core';
+import { getPlatformAdapter } from '@yan-zhi/core/platform/types';
 
 const STORAGE_KEY = 'license_code';
 const LEGACY_LOCALSTORAGE_KEY = 'license_code';

@@ -48,4 +48,11 @@ describe('GameStudioWorkbench（项目中心）', () => {
     expect(source).not.toContain('GameControlBar');
     expect(source).not.toContain('browser_run_loop');
   });
+
+  it('AI 制作人不再重复渲染整条标题头，状态和刷新收进紧凑命令栏', () => {
+    expect(source).not.toContain('class="gs-ai-top"');
+    expect(source).not.toContain('gs-ai-top-actions');
+    expect(source).toContain('class="gs-ai-command-meta"');
+    expect(source).toContain('refresh');
+  });
 });
