@@ -71,12 +71,25 @@ describe('game-studio 路由：工程闭环', () => {
     expect(paths).toContain('src/main.js');
     expect(paths).toContain('design/brief.md');
     expect(paths).toContain('design/assets.csv');
+    expect(paths).toContain('design/knowledge.md');
 
     // 脚手架可运行的最小内容
     const html = (await api('GET', `/api/plugin/game-studio/projects/${projectId}/files/index.html`)).json;
     expect(html.content).toContain('<canvas id="game"');
     const main = (await api('GET', `/api/plugin/game-studio/projects/${projectId}/files/src/main.js`)).json;
     expect(main.content).toContain('requestAnimationFrame');
+  });
+
+  it('POST /ground-truth 对未声明知识表的工程返回可审计失败证据', async () => {
+    const { status, json } = await api(
+      'POST',
+      `/api/plugin/game-studio/projects/${projectId}/ground-truth`,
+      {},
+    );
+    expect(status).toBe(200);
+    expect(json.kind).toBe('groundTruth');
+    expect(json.status).toBe('failed');
+    expect(json.diagnostics[0].code).toBe('GROUND_TRUTH_KNOWLEDGE_MISSING');
   });
 
   it('GET /projects 列出真实工程（含刚创建的）', async () => {

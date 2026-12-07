@@ -25,6 +25,7 @@ import {
   captureCover,
   recordTrailer,
 } from '../../services/game-qa-service.js';
+import { runGroundTruth } from '../../services/game-groundtruth-service.js';
 import { createBlankCanvas2DScaffold } from './scaffold.js';
 import { listGameTemplates, getGameTemplate } from '../../services/game-project-store.js';
 import { listTemplateFiles, readTemplateFile } from '../../services/game-template-store.js';
@@ -268,6 +269,29 @@ export function registerGameProjectTools(ctx: PluginContext): void {
     execute: async (args) => {
       try {
         return textResult(validateAndRecordGameProject(String(args.projectId)));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_project_ground_truth',
+    description: '验证 design/knowledge.json 中每条 skill 规则是否真实影响胜负：运行 informed 与 mis:K 策略并写入证据报告',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        seed: { type: 'number', description: '基础种子；默认从 42 派生三组固定种子' },
+      },
+      required: ['projectId'],
+    },
+    execute: async (args) => {
+      try {
+        return textResult(await runGroundTruth({
+          projectId: String(args.projectId),
+          seed: args.seed === undefined ? undefined : Number(args.seed),
+        }));
       } catch (error) {
         return errorResult(error);
       }

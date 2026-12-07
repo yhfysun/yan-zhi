@@ -2840,6 +2840,9 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
     max-height: none;
     margin-top: 12px;
   }
+  .lv2-session-apply-layout.is-knowledge-game .lv2-session-apply-rail {
+    display: none;
+  }
   .lv2-session-practice-head > button {
     width: 100%;
     min-height: 44px;

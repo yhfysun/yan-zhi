@@ -35,6 +35,7 @@ export interface GameProjectRevision {
 export type GameEvidenceKind =
   | 'validate'
   | 'simulate'
+  | 'groundTruth'
   | 'playtest'
   | 'visual'
   | 'performance'
@@ -59,6 +60,52 @@ export interface GameEvidence {
   artifacts: string[];
   diagnostics: GameEvidenceDiagnostic[];
   createdAt: number;
+}
+
+export type GameKnowledgeRuleKind = 'skill' | 'fact';
+export type GameKnowledgeBoundary = 'exact' | 'simplified' | 'fictionalised';
+
+export interface GameKnowledgeRule {
+  id: string;
+  kind: GameKnowledgeRuleKind;
+  statement: string;
+  misconception?: string;
+  source: string;
+  boundary: GameKnowledgeBoundary;
+  boundaryNote?: string;
+  mechanic?: string;
+  verification?: string;
+  dependsOn?: string[];
+}
+
+export interface GameKnowledgeMap {
+  version: 1;
+  goal: string;
+  rules: GameKnowledgeRule[];
+}
+
+export type GameGroundTruthRuleStatus = 'passed' | 'failed';
+
+export interface GameGroundTruthRuleResult {
+  ruleId: string;
+  status: GameGroundTruthRuleStatus;
+  seeds: number[];
+  informedScore: number;
+  misconceptionScore: number;
+  gapRatio: number;
+  informedTags: string[];
+  misconceptionTags: string[];
+  diagnostics: string[];
+}
+
+export interface GameGroundTruthReport {
+  version: 1;
+  projectId: string;
+  revision: number;
+  seed: number;
+  generatedAt: number;
+  ok: boolean;
+  rules: GameGroundTruthRuleResult[];
 }
 
 export interface GameAssetProvenance {
@@ -139,7 +186,9 @@ export interface NewGameProjectInput {
 
 const GAME_RUNTIME_KINDS: readonly GameRuntimeKind[] = ['canvas2d', 'three3d', 'external-unity', 'external-unreal'];
 const GAME_PROJECT_STATUSES: readonly GameProjectStatus[] = ['draft', 'building', 'verified', 'published', 'failed'];
-const GAME_EVIDENCE_KINDS: readonly GameEvidenceKind[] = ['validate', 'simulate', 'playtest', 'visual', 'performance', 'cover', 'trailer'];
+const GAME_EVIDENCE_KINDS: readonly GameEvidenceKind[] = [
+  'validate', 'simulate', 'groundTruth', 'playtest', 'visual', 'performance', 'cover', 'trailer',
+];
 const GAME_EVIDENCE_STATUSES: readonly GameEvidenceStatus[] = ['queued', 'running', 'passed', 'failed', 'cancelled'];
 
 function oneOf<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {

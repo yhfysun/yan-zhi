@@ -54,6 +54,7 @@ export {
   ALGORITHM_TRACKS,
   ALGORITHM_LESSONS,
 } from './algorithms.js';
+export * from './knowledge-game.js';
 export {
   MEDICINE_SUBJECT,
   MEDICINE_TRACKS,

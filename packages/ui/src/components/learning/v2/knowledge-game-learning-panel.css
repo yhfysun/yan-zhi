@@ -1,0 +1,280 @@
+.kg-learning {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid color-mix(in srgb, var(--lv2-accent, #854d61) 22%, #d9d9d9);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--lv2-surface, #fff) 94%, var(--lv2-tint, #f8f1f4));
+}
+
+.kg-learning > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.kg-learning > header > div {
+  display: grid;
+  gap: 3px;
+}
+
+.kg-learning > header span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--lv2-accent, #854d61);
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .04em;
+}
+
+.kg-learning h3 {
+  margin: 0;
+  color: var(--color-text, #17211e);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+.kg-learning > header p {
+  max-width: 760px;
+  margin: 0;
+  color: var(--color-text-secondary, #5f6f68);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.kg-learning > header strong {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  flex: none;
+  border: 1px solid color-mix(in srgb, #b45309 24%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, #b45309 6%, transparent);
+  color: #8a5a15;
+  font-size: 9px;
+}
+
+.kg-learning > header strong.complete {
+  border-color: color-mix(in srgb, var(--lv2-accent, #854d61) 30%, transparent);
+  background: color-mix(in srgb, var(--lv2-accent, #854d61) 7%, transparent);
+  color: var(--lv2-accent, #854d61);
+}
+
+.kg-learning-attempts {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid color-mix(in srgb, var(--color-text, #17211e) 9%, transparent);
+  border-radius: 6px;
+  background: var(--lv2-surface, #fff);
+}
+
+.kg-learning-attempts ol {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kg-learning-attempts li {
+  display: grid;
+  min-height: 54px;
+  place-items: center;
+  gap: 3px;
+  padding: 5px;
+  border: 1px dashed color-mix(in srgb, var(--color-text, #17211e) 15%, transparent);
+  border-radius: 5px;
+  color: var(--color-text-muted, #738078);
+}
+
+.kg-learning-attempts li span {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-text, #17211e) 7%, transparent);
+  font: 700 9px/1 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+}
+
+.kg-learning-attempts li small {
+  font-size: 8px;
+}
+
+.kg-learning-attempts li.done {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--lv2-accent, #854d61) 24%, transparent);
+  background: color-mix(in srgb, var(--lv2-accent, #854d61) 5%, transparent);
+  color: var(--lv2-accent, #854d61);
+}
+
+.kg-learning-attempts li.current {
+  border-color: var(--lv2-accent, #854d61);
+}
+
+.kg-learning-attempts dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+}
+
+.kg-learning-attempts dl div {
+  padding: 7px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color-text, #17211e) 4%, transparent);
+}
+
+.kg-learning-attempts dt {
+  color: var(--color-text-muted, #738078);
+  font-size: 8px;
+}
+
+.kg-learning-attempts dd {
+  margin: 2px 0 0;
+  color: var(--color-text, #17211e);
+  font: 700 13px/1.2 ui-monospace, 'SFMono-Regular', Consolas, monospace;
+}
+
+.kg-learning-transfer {
+  display: grid;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid color-mix(in srgb, var(--lv2-accent, #854d61) 18%, transparent);
+  border-radius: 6px;
+  background: var(--lv2-surface, #fff);
+}
+
+.kg-learning-transfer.locked {
+  opacity: .66;
+}
+
+.kg-learning-transfer > header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.kg-learning-transfer > header > div {
+  display: grid;
+  gap: 3px;
+}
+
+.kg-learning-transfer > header span {
+  color: var(--lv2-accent, #854d61);
+  font-size: 9px;
+  font-weight: 750;
+}
+
+.kg-learning-transfer > header h3 {
+  font-size: 12px;
+}
+
+.kg-learning-transfer > header small {
+  flex: none;
+  color: var(--color-text-muted, #738078);
+  font-size: 9px;
+}
+
+.kg-learning-transfer > header small.passed {
+  color: var(--lv2-accent, #854d61);
+  font-weight: 700;
+}
+
+.kg-learning-options {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.kg-learning-options button {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--color-text, #17211e) 13%, transparent);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-secondary, #52615c);
+  font: inherit;
+  font-size: 10px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.kg-learning-options button:hover:not(:disabled) {
+  border-color: var(--lv2-accent, #854d61);
+}
+
+.kg-learning-options button.correct {
+  border-color: var(--lv2-accent, #854d61);
+  background: color-mix(in srgb, var(--lv2-accent, #854d61) 7%, transparent);
+  color: var(--lv2-accent, #854d61);
+}
+
+.kg-learning-options button.wrong {
+  border-color: color-mix(in srgb, #b45309 40%, transparent);
+  color: #8a5a15;
+}
+
+.kg-learning-options button:disabled {
+  cursor: default;
+}
+
+.kg-learning-transfer > p {
+  margin: 0;
+  color: #8a5a15;
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.kg-learning-transfer > p.correct {
+  color: var(--lv2-accent, #854d61);
+}
+
+.kg-learning > footer p {
+  margin: 0;
+  color: var(--color-text-muted, #738078);
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+@media (max-width: 900px) {
+  .kg-learning > header,
+  .kg-learning-transfer > header {
+    flex-direction: column;
+  }
+
+  .kg-learning-attempts {
+    grid-template-columns: 1fr;
+  }
+
+  .kg-learning-options {
+    grid-template-columns: 1fr;
+  }
+
+  .kg-learning-options button {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 520px) {
+  .kg-learning {
+    padding: 11px;
+  }
+
+  .kg-learning-attempts dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

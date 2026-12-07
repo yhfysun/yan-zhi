@@ -319,10 +319,39 @@ describe('GameProjectEditor 质量与证据面板', () => {
     const el = await mountEditor();
     expect(el.textContent).toContain('质量与证据');
     expect(el.textContent).toContain('静态校验');
+    expect(el.textContent).toContain('知识规则');
     expect(el.textContent).toContain('无头试玩');
     expect(el.textContent).toContain('仿真');
     expect(el.textContent).toContain('封面');
     expect(el.textContent).toContain('预告片');
+  });
+
+  it('点击知识规则调用 POST ground-truth 并显示规则证据', async () => {
+    mockedApi.post.mockResolvedValue({
+      data: {
+        id: 'ge_truth',
+        kind: 'groundTruth',
+        status: 'passed',
+        revision: 3,
+        artifacts: ['evidence/ground-truth/report.json'],
+        diagnostics: [],
+        createdAt: Date.now(),
+      },
+    });
+    const el = await mountEditor();
+    const btn = Array.from(el.querySelectorAll('button'))
+      .find((item) => item.textContent?.trim() === '知识规则') as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    btn.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      `/plugin/game-studio/projects/${PROJECT.id}/ground-truth`,
+      {},
+    );
+    expect(el.textContent).toContain('知识规则通过');
+    expect(el.textContent).toContain('evidence/ground-truth/report.json');
   });
 
   it('点击静态校验调用 POST validate 并把结果插入证据列表', async () => {

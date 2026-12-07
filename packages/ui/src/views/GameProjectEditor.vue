@@ -187,6 +187,7 @@
           <div v-show="qaExpanded">
             <div class="gs-qa-toolbar">
               <el-button size="small" :loading="qaRunning === 'validate'" :disabled="!!qaRunning" @click="runQa('validate')">静态校验</el-button>
+              <el-button size="small" :loading="qaRunning === 'groundTruth'" :disabled="!!qaRunning" @click="runQa('groundTruth')">知识规则</el-button>
               <el-button size="small" :loading="qaRunning === 'playtest'" :disabled="!!qaRunning" @click="runQa('playtest')">无头试玩</el-button>
               <el-button size="small" :loading="qaRunning === 'simulate'" :disabled="!!qaRunning" @click="runQa('simulate')">仿真</el-button>
               <el-button size="small" :loading="qaRunning === 'cover'" :disabled="!!qaRunning" @click="runQa('cover')">封面</el-button>
@@ -822,6 +823,7 @@ async function openPreview(): Promise<void> {
 
 const QA_ENDPOINT: Record<string, string> = {
   validate: 'validate',
+  groundTruth: 'ground-truth',
   playtest: 'playtest',
   simulate: 'simulate',
   cover: 'cover',
@@ -830,7 +832,7 @@ const QA_ENDPOINT: Record<string, string> = {
 
 function evidenceKindLabel(kind: string): string {
   const map: Record<string, string> = {
-    validate: '静态校验', simulate: '仿真', playtest: '无头试玩',
+    validate: '静态校验', groundTruth: '知识规则', simulate: '仿真', playtest: '无头试玩',
     visual: '视觉', performance: '性能', cover: '封面', trailer: '预告片',
   };
   return map[kind] || kind;

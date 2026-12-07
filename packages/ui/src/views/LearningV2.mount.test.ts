@@ -7,6 +7,7 @@ import { resolve } from 'node:path';
 import LearningV2 from './LearningV2.vue';
 import { setLead, setMode } from '../stores/mode';
 import { toggleRegisteredWorkspaceSidebar } from '../stores/workspaceSidebar';
+import { SORTING_KNOWLEDGE_GAME } from '@yan-zhi/shared';
 
 const apiState = vi.hoisted(() => ({
   get: vi.fn(async (_url: string): Promise<any> => ({ data: { lessonIds: [] } })),
@@ -1570,6 +1571,34 @@ describe('LearningV2', () => {
     expect(host.textContent).toContain('梅花易数');
     expect(host.textContent).toContain('大衍筮法');
     expect(host.textContent).toContain('民俗文化体验 · 教学演示');
+  });
+
+  it('opens the sorting knowledge game only inside its algorithm lesson and accumulates 1/5 plus transfer evidence', async () => {
+    const host = await mountPage();
+    (host.querySelector('[data-subject="algorithms"]') as HTMLButtonElement).click();
+    await nextTick();
+
+    const course = [...host.querySelectorAll('.lv2-textbook-toc button')]
+      .find((button) => button.textContent?.includes(SORTING_KNOWLEDGE_GAME.courseName.replace(
+        '算法与数据结构 · 树、堆、排序与索引：',
+        '',
+      ))) as HTMLButtonElement;
+    expect(course).toBeTruthy();
+    course.click();
+    await nextTick();
+
+    (host.querySelector('[data-session-stage="apply"]') as HTMLButtonElement).click();
+    await nextTick();
+    await nextTick();
+
+    expect(host.querySelector('[data-knowledge-game="sorting-dispatch"]')).toBeTruthy();
+    expect(host.textContent).toContain('知识游戏验证');
+    expect(host.textContent).toContain('三轮排序决策');
+    expect(host.textContent).toContain('不把自动验证等同于真人已经掌握');
+    const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
+    expect(css).toMatch(
+      /@media \(max-width: 900px\)[\s\S]*?\.lv2-session-apply-layout\.is-knowledge-game \.lv2-session-apply-rail \{\s*display: none;/,
+    );
   });
 
   it('opens practice in an in-page workspace with its own scroll and Escape exit', async () => {

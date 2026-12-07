@@ -18,7 +18,7 @@ export const gameStudioManifest: PluginManifest = {
       'game_project_list', 'game_project_get', 'game_project_read_file',
       'game_project_create', 'game_project_write_files',
       'game_template_list', 'game_template_remix',
-      'game_project_validate', 'game_project_playtest', 'game_project_simulate',
+      'game_project_validate', 'game_project_ground_truth', 'game_project_playtest', 'game_project_simulate',
       'game_project_capture_cover', 'game_project_record_trailer', 'game_project_export', 'game_project_build', 'external_engines_detect', 'game_project_delete',
     ],
     mode: {

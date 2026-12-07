@@ -20,8 +20,13 @@ import {
   getLearningV2Library,
   getLearningV2Subject,
   getLearningV2Subjects,
+  knowledgeGameForCourse,
+  createKnowledgeGameLearningRecord,
   isLearningV2CourseReady,
+  recordKnowledgeGameAttempt,
+  recordKnowledgeGameTransfer,
   registerLearningContentPacks,
+  summarizeKnowledgeGameLearning,
   unregisterLearningContentPack,
   PROGRAMMING_COURSE_PACKAGES,
   PROGRAMMING_CURRICULUM_PHASES,
@@ -36,6 +41,8 @@ import {
   type LearningV2Practice,
   type LearningV2ReaderBook,
   type LearningSubjectContentPack,
+  type AnyKnowledgeGameEvidence,
+  type KnowledgeGameLearningRecord,
 } from '@yan-zhi/shared';
 import { api } from '../api/client';
 import NoteQuickCreateDialog from '../components/notes/NoteQuickCreateDialog.vue';
@@ -46,6 +53,9 @@ import LearningConversationRail from '../components/learning/v2/LearningConversa
 import LearningLibrary from '../components/learning/v2/LearningLibrary.vue';
 import LearningBookReader from '../components/learning/v2/LearningBookReader.vue';
 import LearningPracticeStudio from '../components/learning/v2/LearningPracticeStudio.vue';
+import KnowledgeGameLab from '../components/learning/v2/KnowledgeGameLab.vue';
+import RhythmKnowledgeGameLab from '../components/learning/v2/RhythmKnowledgeGameLab.vue';
+import KnowledgeGameLearningPanel from '../components/learning/v2/KnowledgeGameLearningPanel.vue';
 import LearningSessionShell from '../components/learning/v2/LearningSessionShell.vue';
 import LearningResearchDrawer from '../components/learning/v2/LearningResearchDrawer.vue';
 import LearningContentManager from '../components/learning/v2/LearningContentManager.vue';
@@ -73,6 +83,7 @@ import {
 const SESSION_KEY = 'yz.learning.v2.session.v1';
 const PROGRESS_KEY = 'yz.learning.v2.progress.v1';
 const CODE_EVIDENCE_KEY = 'yz.learning.v2.code-evidence.v1';
+const KNOWLEDGE_GAME_EVIDENCE_KEY = 'yz.learning.v2.knowledge-game-evidence.v1';
 const RESEARCH_EVIDENCE_KEY = 'yz.learning.v2.research-evidence.v1';
 const STUDY_RAIL_PREF_KEY = 'yz.learning.v2.study-rail.v1';
 const SUBJECTS_COLLAPSED_KEY = 'yz.learning.v2.subjects-collapsed.v1';
@@ -216,6 +227,7 @@ type StoredLearningCodeEvidence = {
   savedAt: string;
 };
 const codeEvidence = ref<Record<string, StoredLearningCodeEvidence>>({});
+const knowledgeGameLearningRecords = ref<Record<string, KnowledgeGameLearningRecord>>({});
 const libraryOpen = ref(false);
 const readerOpen = ref(false);
 const readerBook = ref<LearningV2ReaderBook | null>(null);
@@ -601,6 +613,102 @@ function restoreCodeEvidence(): void {
   }
 }
 
+function knowledgeGameRecordFor(courseName: string): KnowledgeGameLearningRecord | null {
+  return knowledgeGameLearningRecords.value[courseName] || null;
+}
+
+function knowledgeGameEvidenceFor(courseName: string): AnyKnowledgeGameEvidence | null {
+  const record = knowledgeGameRecordFor(courseName);
+  return record?.attempts
+    .map((attempt) => attempt.evidence)
+    .find((evidence) =>
+      evidence.passed
+      && evidence.automaticVerification.ok,
+    ) || null;
+}
+
+function persistKnowledgeGameLearning(): void {
+  try {
+    localStorage.setItem(
+      KNOWLEDGE_GAME_EVIDENCE_KEY,
+      JSON.stringify(knowledgeGameLearningRecords.value),
+    );
+  } catch {
+    // Local evidence remains available for the current session when storage is unavailable.
+  }
+}
+
+function handleKnowledgeGameAttempted(evidence: AnyKnowledgeGameEvidence): void {
+  if (!knowledgeGame.value || evidence.courseName !== selectedCourseName.value) return;
+  const current = knowledgeGameRecordFor(evidence.courseName)
+    || createKnowledgeGameLearningRecord(knowledgeGame.value);
+  knowledgeGameLearningRecords.value = {
+    ...knowledgeGameLearningRecords.value,
+    [evidence.courseName]: recordKnowledgeGameAttempt(current, evidence),
+  };
+  persistKnowledgeGameLearning();
+  studioPracticeCompleted.value = evidence.passed && evidence.automaticVerification.ok;
+}
+
+function handleKnowledgeGameTransfer(optionId: string): void {
+  if (!knowledgeGame.value) return;
+  const current = knowledgeGameRecordFor(selectedCourseName.value);
+  if (!current) return;
+  knowledgeGameLearningRecords.value = {
+    ...knowledgeGameLearningRecords.value,
+    [selectedCourseName.value]: recordKnowledgeGameTransfer(
+      current,
+      knowledgeGame.value.transferQuestion,
+      optionId,
+    ),
+  };
+  persistKnowledgeGameLearning();
+}
+
+function restoreKnowledgeGameEvidence(): void {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KNOWLEDGE_GAME_EVIDENCE_KEY) || '{}') as unknown;
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return;
+    const restored: Record<string, KnowledgeGameLearningRecord> = {};
+    for (const [courseName, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) continue;
+      const candidate = value as Partial<KnowledgeGameLearningRecord> & Partial<AnyKnowledgeGameEvidence>;
+      if (
+        candidate.version === 1
+        && Array.isArray(candidate.attempts)
+        && Array.isArray(candidate.transferAttempts)
+        && typeof candidate.gameId === 'string'
+        && typeof candidate.courseName === 'string'
+      ) {
+        restored[courseName] = candidate as KnowledgeGameLearningRecord;
+        continue;
+      }
+      if (
+        candidate.version === 1
+        && typeof candidate.gameId === 'string'
+        && typeof candidate.courseName === 'string'
+        && typeof candidate.passed === 'boolean'
+      ) {
+        const evidence = candidate as AnyKnowledgeGameEvidence;
+        restored[courseName] = {
+          version: 1,
+          gameId: evidence.gameId,
+          courseName: evidence.courseName,
+          attempts: [{
+            attemptNumber: 1,
+            evidence,
+            recordedAt: evidence.completedAt,
+          }],
+          transferAttempts: [],
+        };
+      }
+    }
+    knowledgeGameLearningRecords.value = restored;
+  } catch {
+    knowledgeGameLearningRecords.value = {};
+  }
+}
+
 /* ===== 练习测评：支持本课与全科两种题库范围 =====
    · 本课模式只取当前 coursePlan.quiz；全科模式聚合当前学科全部课程题目
    · 全科模式仍从当前课程题目开始，底部题库按课程标注来源
@@ -842,6 +950,27 @@ const studios = computed(() => {
     },
   };
 });
+const knowledgeGame = computed(() =>
+  knowledgeGameForCourse(selectedSubjectKey.value, selectedCourseName.value),
+);
+const currentKnowledgeGameRecord = computed(() =>
+  knowledgeGameRecordFor(selectedCourseName.value),
+);
+const currentKnowledgeGameSummary = computed(() =>
+  summarizeKnowledgeGameLearning(currentKnowledgeGameRecord.value),
+);
+const activeStudioTitle = computed(() =>
+  knowledgeGame.value?.title || studios.value.studio.title,
+);
+const activeStudioSteps = computed(() =>
+  knowledgeGame.value?.steps || studios.value.studio.steps,
+);
+const activeStudioOutput = computed(() =>
+  knowledgeGame.value?.output || studios.value.output,
+);
+const activeStudioBoundary = computed(() =>
+  knowledgeGame.value?.boundary || studios.value.boundary,
+);
 const libraryRecords = getLearningV2Library();
 const completedCourseCount = computed(() =>
   courses.value.filter((course) => completedCourseIds.value.includes(course.id)).length,
@@ -870,11 +999,17 @@ const sessionPracticeLabel = computed(() =>
     ? `${quizSubmittedCount.value}/${quizTotal.value} 题`
     : `${courseQuizSubmittedCount.value}/${courseQuizTotal.value} 题`);
 const sessionApplyLabel = computed(() =>
-  studioPracticeCompleted.value ? '已完成' : `${studios.value.studio.steps.length} 步`,
+  knowledgeGame.value
+    ? currentKnowledgeGameSummary.value.complete
+      ? '证据完整'
+      : knowledgeGameEvidenceFor(selectedCourseName.value)
+        ? `${Math.min(currentKnowledgeGameSummary.value.attemptCount, 5)}/5 次`
+        : '待开始'
+    : studioPracticeCompleted.value ? '已完成' : `${studios.value.studio.steps.length} 步`,
 );
 const sessionObjective = computed(() => {
   if (sessionStage.value === 'practice') return currentQuiz.value?.focus || '用一组本课判断检查理解。';
-  if (sessionStage.value === 'apply') return studios.value.studio.title;
+  if (sessionStage.value === 'apply') return knowledgeGame.value?.goal || studios.value.studio.title;
   if (sessionStage.value === 'coach') return subject.value.coach.opening;
   return currentLessonStep.value?.objective || coursePlan.value.plainLanguageGoal;
 });
@@ -894,6 +1029,17 @@ const sessionEvidence = computed(() => {
       : `已完成 ${quizTotal.value} 题，答对 ${quizScore.value} 题；错题可回原文复习。`;
   }
   if (sessionStage.value === 'apply') {
+    if (knowledgeGame.value) {
+      const evidence = knowledgeGameEvidenceFor(selectedCourseName.value);
+      const summary = currentKnowledgeGameSummary.value;
+      if (summary.complete) {
+        return `首次误差 ${summary.firstAttemptCost}，第五次误差 ${summary.fifthAttemptCost}，游戏外迁移题通过；学习效果证据已完整。`;
+      }
+      if (evidence) {
+        return `本轮规则验证已通过；同一学习者 ${summary.attemptCount}/5 次重复游玩，迁移题${summary.transferPassed ? '已通过' : '待完成'}。`;
+      }
+      return '先通过一轮知识游戏，再累计第 1 至第 5 次游玩并完成游戏外迁移题。';
+    }
     if (courseCodeLab.value && hasCodeEvidence('apply')) {
       return '课程代码已运行通过，退出码、输出与运行环境已记入本课证据。';
     }
@@ -909,6 +1055,8 @@ const sessionOutput = computed(() =>
     ? practiceScope.value === 'subject'
       ? `${subject.value.name}全科题库 ${quizTotal.value} 题`
       : `本课程题库 ${quizTotal.value} 题`
+    : knowledgeGame.value
+      ? knowledgeGame.value.output
     : courseCodeLab.value
       ? `${courseCodeLab.value.apply.title} · 可运行源码与运行证据`
       : studios.value.output,
@@ -920,6 +1068,7 @@ const sessionPracticeDone = computed(() =>
 );
 const sessionApplyDone = computed(() =>
   studioPracticeCompleted.value
+  || (!!knowledgeGame.value && !!knowledgeGameEvidenceFor(selectedCourseName.value))
   || (!!courseCodeLab.value && hasCodeEvidence('apply')),
 );
 const todayPlanItems = computed(() => [
@@ -1685,6 +1834,7 @@ onMounted(async () => {
   // discovery finishes; otherwise an immediate lesson cannot be exited.
   restoreStudyRailPreferences();
   restoreCodeEvidence();
+  restoreKnowledgeGameEvidence();
   subjectsCollapsed.value = localStorage.getItem(SUBJECTS_COLLAPSED_KEY) === '1';
   openTrackNames.value = currentTrackName.value ? [currentTrackName.value] : [];
   window.addEventListener('keydown', onKeydown);
@@ -2772,24 +2922,27 @@ onBeforeUnmount(() => {
         </template>
 
         <template v-else-if="activePage === 'studio'">
-          <div class="lv2-session-stage-layout lv2-session-apply-layout">
+          <div
+            class="lv2-session-stage-layout lv2-session-apply-layout"
+            :class="{ 'is-knowledge-game': knowledgeGame }"
+          >
             <aside class="lv2-session-stage-rail lv2-session-apply-rail">
               <header>
-                <span>本课实践</span>
-                <b>{{ studios.studio.title }}</b>
+                <span>{{ knowledgeGame ? '知识游戏验证' : '本课实践' }}</span>
+                <b>{{ activeStudioTitle }}</b>
               </header>
               <ol class="lv2-session-apply-steps">
-                <li v-for="(step, index) in studios.studio.steps" :key="`${index}-${step}`">
+                <li v-for="(step, index) in activeStudioSteps" :key="`${index}-${step}`">
                   <i>{{ index + 1 }}</i><span>{{ step }}</span>
                 </li>
               </ol>
               <section>
                 <small>验收产出</small>
-                <p>{{ studios.output }}</p>
+                <p>{{ activeStudioOutput }}</p>
               </section>
               <section>
                 <small>操作边界</small>
-                <p>{{ studios.boundary }}</p>
+                <p>{{ activeStudioBoundary }}</p>
               </section>
             </aside>
             <div class="lv2-session-stage-main lv2-session-apply-main">
@@ -2797,8 +2950,24 @@ onBeforeUnmount(() => {
               <div class="lv2-studio-immersive-body" :class="{ embedded: usesEmbeddedStudioPractice }">
                 <div class="lv2-studio-immersive-content" :class="{ embedded: usesEmbeddedStudioPractice }">
                   <!-- 页头「实践」标题已删除：顶部信息条已含「实践 · 类型」与课程名，重复且占空间（2026-11-21） -->
+                  <template v-if="knowledgeGame">
+                    <RhythmKnowledgeGameLab
+                      v-if="knowledgeGame.kind === 'rhythm'"
+                      @attempted="handleKnowledgeGameAttempted"
+                    />
+                    <KnowledgeGameLab
+                      v-else
+                      :course-name="selectedCourseName"
+                      @attempted="handleKnowledgeGameAttempted"
+                    />
+                    <KnowledgeGameLearningPanel
+                      :game="knowledgeGame"
+                      :record="currentKnowledgeGameRecord"
+                      @answer="handleKnowledgeGameTransfer"
+                    />
+                  </template>
                   <LearningCodeLab
-                    v-if="courseCodeLab"
+                    v-else-if="courseCodeLab"
                     :lab="courseCodeLab"
                     mode="apply"
                     :course-name="selectedCourseName"

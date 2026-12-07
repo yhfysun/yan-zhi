@@ -11,6 +11,7 @@ import type { GameEvidenceDiagnostic } from '@yan-zhi/shared';
 import { getGameProject, GameStoreError, insertGameEvidence } from './game-project-store.js';
 import { listProjectFiles, readProjectTextFile } from './game-workspace-store.js';
 import { computeFilesHash } from './game-revision-service.js';
+import { parseGameKnowledgeMap } from './game-knowledge-service.js';
 
 export type GameDiagnosticSeverity = 'error' | 'warning' | 'info';
 
@@ -154,6 +155,21 @@ export function validateGameProject(projectId: string): GameValidationResult {
       message: `入口文件不存在：${project.entry}`, file: project.entry,
       fix: `创建 ${project.entry}（可参考模板），或更新工程清单`,
     });
+  }
+
+  // 5. 可选教育知识契约：缺失允许；一旦存在必须可解析且字段完整。
+  const knowledgeText = readText('design/knowledge.json');
+  if (knowledgeText !== null) {
+    const knowledge = parseGameKnowledgeMap(knowledgeText);
+    for (const item of knowledge.diagnostics) {
+      diagnostics.push({
+        code: item.code,
+        severity: 'error',
+        message: item.message,
+        file: 'design/knowledge.json',
+        fix: '补全 knowledge goal、K 编号、来源、边界说明和 skill misconception，或删除该文件并声明本游戏不验证知识规则',
+      });
+    }
   }
 
   // 3. HTML 资源引用 + 禁外链；CSS url() + 禁外链

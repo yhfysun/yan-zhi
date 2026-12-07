@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import {
+  SORTING_KNOWLEDGE_GAME,
+  buildKnowledgeGameEvidence,
+  createKnowledgeGameSession,
+  knowledgeGameForCourse,
+  verifyKnowledgeGame,
+  type KnowledgeGameChoice,
+} from './knowledge-game.js';
+
+function bestChoice(session: ReturnType<typeof createKnowledgeGameSession>, index: number): KnowledgeGameChoice {
+  const round = session.rounds[index];
+  const methodId = round.actions
+    .map((action) => action.id)
+    .sort((left, right) => round.costs[left] - round.costs[right])[0];
+  return {
+    roundId: round.id,
+    methodId,
+    cost: round.costs[methodId],
+    tags: round.tags[methodId],
+  };
+}
+
+describe('sorting knowledge game', () => {
+  it('is deterministic for the same seed and scoped to the sorting lesson only', () => {
+    expect(createKnowledgeGameSession(73)).toEqual(createKnowledgeGameSession(73));
+    expect(createKnowledgeGameSession(73)).not.toEqual(createKnowledgeGameSession(74));
+    expect(knowledgeGameForCourse('algorithms', SORTING_KNOWLEDGE_GAME.courseName)?.id)
+      .toBe(SORTING_KNOWLEDGE_GAME.id);
+    expect(knowledgeGameForCourse('programming', SORTING_KNOWLEDGE_GAME.courseName)).toBeNull();
+  });
+
+  it('uses the real comparison counts to make each knowledge rule affect the best decision', () => {
+    const session = createKnowledgeGameSession(42);
+    const first = session.rounds[0];
+    const second = session.rounds[1];
+    const third = session.rounds[2];
+
+    expect(first.costs.insertion).toBeLessThan(first.costs.merge);
+    expect(second.costs['quick-last']).toBeGreaterThan(second.costs.merge);
+    expect(third.costs.merge).toBeLessThan(third.costs.insertion);
+    expect(third.costs.merge).toBeLessThan(third.costs['quick-last']);
+  });
+
+  it('offers a follow and violation tag for every declared skill rule', () => {
+    const verification = verifyKnowledgeGame(createKnowledgeGameSession(42));
+
+    expect(verification.ok).toBe(true);
+    expect(verification.rules.map((rule) => rule.ruleId)).toEqual(['K1', 'K2', 'K3']);
+    expect(verification.rules.every((rule) => rule.offered && rule.gapRatio >= 0.15)).toBe(true);
+    for (const ruleId of ['K1', 'K2', 'K3']) {
+      expect(verification.offeredTags).toContain(`${ruleId}:follow`);
+      expect(verification.offeredTags).toContain(`${ruleId}:violate`);
+    }
+  });
+
+  it('passes only when the chosen decisions stay inside the evidence budget', () => {
+    const session = createKnowledgeGameSession(42);
+    const informed = session.rounds.map((_, index) => bestChoice(session, index));
+    const passed = buildKnowledgeGameEvidence(session, informed, 1000);
+    expect(passed.passed).toBe(true);
+    expect(passed.totalCost).toBe(session.referenceCost);
+
+    const misconception = session.rounds.map((round, index) => ({
+      ...bestChoice(session, index),
+      methodId: round.misconceptionMethodId,
+      cost: round.costs[round.misconceptionMethodId],
+      tags: round.tags[round.misconceptionMethodId],
+    }));
+    const failed = buildKnowledgeGameEvidence(session, misconception, 1001);
+    expect(failed.passed).toBe(false);
+    expect(failed.totalCost).toBeGreaterThan(session.budget);
+  });
+});

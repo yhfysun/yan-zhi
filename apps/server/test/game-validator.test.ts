@@ -109,6 +109,34 @@ describe('game-validator（Task 6.1）', () => {
     deleteGameProject(projectId);
   });
 
+  it('可选知识规则：缺失不报错，存在但 schema 无效时以稳定诊断阻止继续', () => {
+    const absent = bootstrapProject('未声明知识规则', HEALTHY_FILES);
+    expect(validateGameProject(absent).ok).toBe(true);
+    deleteGameProject(absent);
+
+    const invalid = bootstrapProject('坏知识规则', [
+      ...HEALTHY_FILES,
+      {
+        path: 'design/knowledge.json',
+        content: JSON.stringify({
+          version: 1,
+          goal: '',
+          rules: [{ id: 'rule-1', kind: 'skill', source: '', boundary: 'simplified' }],
+        }),
+      },
+    ]);
+    const result = validateGameProject(invalid);
+    expect(result.ok).toBe(false);
+    expect(result.diagnostics.map((item) => item.code)).toEqual(expect.arrayContaining([
+      'KNOWLEDGE_GOAL_REQUIRED',
+      'RULE_ID_INVALID',
+      'RULE_SOURCE_REQUIRED',
+      'RULE_BOUNDARY_NOTE_REQUIRED',
+      'RULE_MISCONCEPTION_REQUIRED',
+    ]));
+    deleteGameProject(invalid);
+  });
+
   it('validate 路由结果入库为证据并绑定 revision；源码推进后旧证据过期', async () => {
     const projectId = bootstrapProject('证据绑定', [
       ...HEALTHY_FILES,

@@ -7472,7 +7472,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL CHECK (revision >= 0),
-    kind TEXT NOT NULL CHECK (kind IN ('validate','simulate','playtest','visual','performance','cover','trailer')),
+    kind TEXT NOT NULL CHECK (kind IN ('validate','simulate','groundTruth','playtest','visual','performance','cover','trailer')),
     status TEXT NOT NULL CHECK (status IN ('queued','running','passed','failed','cancelled')),
     input_hash TEXT NOT NULL DEFAULT '',
     artifacts_json TEXT NOT NULL DEFAULT '[]',
@@ -7482,6 +7482,38 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_game_evidence_project
     ON game_evidence(project_id, revision, kind, created_at DESC);
 `);
+
+// 旧库的 CHECK 约束只包含 7 类证据；SQLite 不能直接修改 CHECK，只能原子重建表。
+try {
+  const evidenceTable = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'game_evidence'",
+  ).get() as { sql?: string } | undefined;
+  if (evidenceTable?.sql && !evidenceTable.sql.includes("'groundTruth'")) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE game_evidence RENAME TO game_evidence_legacy;
+        CREATE TABLE game_evidence (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL CHECK (revision >= 0),
+          kind TEXT NOT NULL CHECK (kind IN ('validate','simulate','groundTruth','playtest','visual','performance','cover','trailer')),
+          status TEXT NOT NULL CHECK (status IN ('queued','running','passed','failed','cancelled')),
+          input_hash TEXT NOT NULL DEFAULT '',
+          artifacts_json TEXT NOT NULL DEFAULT '[]',
+          diagnostics_json TEXT NOT NULL DEFAULT '[]',
+          created_at INTEGER NOT NULL
+        );
+        INSERT INTO game_evidence
+          (id, project_id, revision, kind, status, input_hash, artifacts_json, diagnostics_json, created_at)
+        SELECT id, project_id, revision, kind, status, input_hash, artifacts_json, diagnostics_json, created_at
+        FROM game_evidence_legacy;
+        DROP TABLE game_evidence_legacy;
+        CREATE INDEX IF NOT EXISTS idx_game_evidence_project
+          ON game_evidence(project_id, revision, kind, created_at DESC);
+      `);
+    })();
+  }
+} catch { /* 旧库损坏/权限不足时保留原表，由后续显式迁移处理 */ }
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS game_asset (

@@ -26,6 +26,7 @@ import {
 } from '../../services/game-revision-service.js';
 import type { GameProjectManifest, GameTemplateProvenance } from '@yan-zhi/shared';
 import { validateAndRecordGameProject } from '../../services/game-validator.js';
+import { runGroundTruth } from '../../services/game-groundtruth-service.js';
 import { runPlaytest, runSimulation, captureCover, recordTrailer } from '../../services/game-qa-service.js';
 import { exportGamePackage } from '../../services/game-export-service.js';
 import { detectExternalEngines, buildExternalGame } from '../../services/game-external-engine.js';
@@ -198,6 +199,17 @@ export function createGameStudioRouter(): Router {
       const body = (req.body || {}) as { seed?: number };
       const evidence = await runSimulation({ projectId, seed: body.seed });
       res.json(evidence);
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:id/ground-truth', async (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      const body = (req.body || {}) as { seed?: number };
+      res.json(await runGroundTruth({ projectId, seed: body.seed }));
     } catch (error) {
       sendStoreError(res, error);
     }

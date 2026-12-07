@@ -126,7 +126,7 @@ export const realPlaywrightLauncher: PlaytestLauncher = {
 // 无头 Chromium 与 FFmpeg 都是重资源；同一工程并发跑两个 QA 任务会导致预览/录制互相污染。
 const qaLocks = new Map<string, true>();
 
-async function withProjectQaLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+export async function withProjectQaLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
   if (qaLocks.has(projectId)) {
     throw new GameStoreError('QA_TASK_BUSY', '该工程已有质量任务在运行，请等待完成后再试', { retryable: true });
   }

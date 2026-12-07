@@ -165,6 +165,62 @@ const VERIFICATION_MD = `# 验证记录
 | --- | --- | --- | --- | --- | --- |
 `;
 
+const KNOWLEDGE_MD = `# 知识规则与 groundTruth
+
+普通游戏可以不声明知识规则。教育游戏必须创建 \`design/knowledge.json\`，并让规则真正改变游戏结果。
+
+## 文件契约
+
+\`\`\`json
+{
+  "version": 1,
+  "goal": "玩家通过重复游玩应改善的可观察决策",
+  "rules": [
+    {
+      "id": "K1",
+      "kind": "skill",
+      "statement": "规则本体的准确表述",
+      "misconception": "一个合理但错误、且会产生可观察代价的误区",
+      "source": "作者、书名/标准、版本、章节或可检索链接",
+      "boundary": "simplified",
+      "boundaryNote": "本游戏简化了什么，哪些现实条件未覆盖",
+      "mechanic": "这条规则如何改变动作、状态、反馈或胜负",
+      "verification": "对应源码规则测试或 seed 验证说明",
+      "dependsOn": []
+    }
+  ]
+}
+\`\`\`
+
+来源必填。\`boundary\` 只允许 \`exact\`、\`simplified\`、\`fictionalised\`；不是 exact 时必须写 \`boundaryNote\`。\`skill\` 规则必须写 \`misconception\`。
+
+## 测试钩子
+
+除现有 \`reset(seed)\`、\`step(action)\`、\`getState()\` 外，groundTruth 还需要：
+
+\`\`\`js
+window.__yzGameTestHooks = {
+  reset(seed),
+  step(action),
+  getState() {
+    // score 越高越好，便于比较 informed 与误区策略
+    return { score, status: 'playing' | 'won' | 'lost' };
+  },
+  nextAction({ strategy, ruleId }) {
+    // strategy: 'informed' | 'misconception'
+    // 误区策略应在有机会时选择 ruleId 对应的 violation，其他时候正常玩
+  },
+  actionTags(action) {
+    // 返回如 ['K1:follow'] 或 ['K1:violate']
+  },
+};
+\`\`\`
+
+验证会在同一组固定 seed 上分别运行正确策略和每条 skill 规则的误区策略。只有正确策略执行了 follow、误区策略执行了 violate，且正确策略得分显著更高时，groundTruth 才通过。报告写入 \`evidence/ground-truth/report.json\`。
+
+自动验证只能证明规则影响结果，不能替代真人试玩和学习迁移测试。
+`;
+
 /** 生成空白 Canvas 2D 工程的全部初始文件（作为 revision 1 提交） */
 export function createBlankCanvas2DScaffold({ manifest }: ScaffoldInput): WorkspaceFileInput[] {
   return [
@@ -174,6 +230,7 @@ export function createBlankCanvas2DScaffold({ manifest }: ScaffoldInput): Worksp
     { path: 'design/brief.md', content: briefMd(manifest) },
     { path: 'design/plan.md', content: PLAN_MD },
     { path: 'design/assets.csv', content: ASSETS_CSV },
+    { path: 'design/knowledge.md', content: KNOWLEDGE_MD },
     { path: 'assets/README.txt', content: ASSETS_README },
     { path: 'design/verification.md', content: VERIFICATION_MD },
   ];
