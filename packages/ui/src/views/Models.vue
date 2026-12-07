@@ -20,6 +20,7 @@
             <el-option label="OpenAI Responses" value="openai-responses" />
             <el-option label="Anthropic" value="anthropic" />
             <el-option label="网页会话" value="web-session" />
+            <el-option label="订阅账号" value="subscription" />
             <el-option label="自定义" value="custom" />
           </el-select>
           <el-select v-model="statusFilter" size="small" placeholder="全部状态" class="filter-select">
@@ -77,14 +78,14 @@
             :icon="Setting"
             class="platform-manage-btn"
             @click="openPlatform(p.id)"
-          >管理模型</el-button>
+          >{{ p.protocol === 'subscription' ? '管理账号' : '管理模型' }}</el-button>
           <el-button
             size="small"
             :icon="Connection"
             :loading="testing === p.id"
             class="platform-test-btn"
             @click="test(p.id)"
-          >测试</el-button>
+          >{{ p.protocol === 'subscription' ? '连接' : '测试' }}</el-button>
           <template v-if="!p.shared">
             <el-dropdown trigger="click" placement="bottom-end" class="platform-action-menu">
               <el-button size="small" circle :icon="MoreFilled" aria-label="更多平台操作" title="更多平台操作" />
@@ -96,7 +97,7 @@
                     {{ p.llmEnabled === false ? '启用平台' : '禁用平台' }}
                   </el-dropdown-item>
                   <!-- 共享需 share.platform.publish 权限；guest 单机恒有。 -->
-                  <el-dropdown-item v-if="canShare" :disabled="sharingId === p.id" @click="toggleShare(p)">
+                  <el-dropdown-item v-if="canShare && p.protocol !== 'subscription'" :disabled="sharingId === p.id" @click="toggleShare(p)">
                     {{ p.isPublic ? '取消共享' : '共享平台' }}
                   </el-dropdown-item>
                   <el-dropdown-item divided @click="del(p.id)">
@@ -268,6 +269,7 @@
       <PlatformPresetGrid ref="presetGridRef" :show-head="false" @pick="onPickPreset" @open="onPresetOpen" @custom="onCustomPick" />
       <div class="vendor-manual">
         <el-button type="primary" plain @click="openGenericWebSession">网页 AI 连接器（豆包 / 千问 / WorkBuddy / 天材）</el-button>
+        <el-button type="primary" plain @click="openSubscriptionPlatform">ChatGPT 订阅（Codex OAuth）</el-button>
         <el-button text type="primary" @click="openManualForm">没找到厂商？手动填写完整表单 →</el-button>
       </div>
     </el-dialog>
@@ -284,6 +286,11 @@
       :preset="webSessionPreset"
       :platform-id="webSessionPlatformId"
       @saved="onWebSessionSaved"
+    />
+    <SubscriptionPlatformDialog
+      v-model="showSubscription"
+      :platform-id="subscriptionPlatformId"
+      @saved="onSubscriptionSaved"
     />
 
     <!-- 本地模型商城：国内源下载 / 测试启用 / 删除 / Ollama 接入 -->
@@ -312,6 +319,7 @@ import PlatformPresetGrid from '../components/PlatformPresetGrid.vue';
 import AddPresetDialog from '../components/AddPresetDialog.vue';
 import CustomModelDialog from '../components/CustomModelDialog.vue';
 import WebSessionPlatformDialog from '../components/WebSessionPlatformDialog.vue';
+import SubscriptionPlatformDialog from '../components/SubscriptionPlatformDialog.vue';
 import type { ModelProviderPreset } from '@yan-zhi/shared';
 
 const store = usePlatformStore();
@@ -327,6 +335,8 @@ const showCustom = ref(false);
 const showWebSession = ref(false);
 const webSessionPreset = ref<ModelProviderPreset | null>(null);
 const webSessionPlatformId = ref('');
+const showSubscription = ref(false);
+const subscriptionPlatformId = ref('');
 
 /** 新增平台第一步：弹厂商选择；宫格首次打开时由自身 onMounted 加载，之后每次打开刷新「已添加」态 */
 function openAdd() {
@@ -363,6 +373,18 @@ function openGenericWebSession() {
   webSessionPreset.value = null;
   webSessionPlatformId.value = '';
   showWebSession.value = true;
+}
+
+function openSubscriptionPlatform() {
+  showVendorPicker.value = false;
+  subscriptionPlatformId.value = '';
+  showSubscription.value = true;
+}
+
+function onSubscriptionSaved(platformId: string) {
+  subscriptionPlatformId.value = platformId;
+  void refreshModelCounts();
+  void store.loadPlatforms();
 }
 
 /** 第一步兜底：宫格里没有的厂商 → 旧版完整表单（多 Token / 停顿 / 拉取模型） */
@@ -531,6 +553,7 @@ function modelCount(platformId: string) {
 
 function protocolLabel(protocol: string) {
   if (protocol === 'web-session') return '网页会话';
+  if (protocol === 'subscription') return '订阅账号';
   if (protocol === 'openai-responses') return 'OpenAI Responses';
   if (protocol === 'anthropic') return 'Anthropic';
   return 'OpenAI';
@@ -637,6 +660,11 @@ function editPlatform(p: any) {
     webSessionPreset.value = null;
     webSessionPlatformId.value = p.id;
     showWebSession.value = true;
+    return;
+  }
+  if (p.protocol === 'subscription') {
+    subscriptionPlatformId.value = p.id;
+    showSubscription.value = true;
     return;
   }
   // 目录厂商平台（preset）可编辑：名称/Token/停顿开放，协议/API URL 由厂商文档决定（表单内只读）
@@ -790,6 +818,12 @@ async function delKey(k: PlatformApiKey) {
 }
 
 async function test(id: string) {
+  const platform = store.platforms.find((item) => item.id === id);
+  if (platform?.protocol === 'subscription') {
+    subscriptionPlatformId.value = id;
+    showSubscription.value = true;
+    return;
+  }
   testing.value = id;
   try {
     const r = await store.testConnectivity(id);
@@ -801,6 +835,12 @@ async function test(id: string) {
 }
 
 function openPlatform(id: string) {
+  const platform = store.platforms.find((item) => item.id === id);
+  if (platform?.protocol === 'subscription') {
+    subscriptionPlatformId.value = id;
+    showSubscription.value = true;
+    return;
+  }
   detailId.value = id;
   showDetail.value = true;
 }
