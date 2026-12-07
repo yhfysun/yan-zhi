@@ -38,8 +38,8 @@ Proposed
    Agent 或聊天系统。
 4. 订阅 token 独立加密存储，账号绑定用户，禁止共享平台和跨用户使用。
 5. 首发只验证 Codex，第二家接 Claude；Grok 与 Copilot 后置，Antigravity 首版排除。
-6. 能力默认由 feature flag 控制。上游失效时只能禁用订阅 provider，不得影响普通
-   API Key 平台。
+6. 订阅平台创建后默认禁用，用户主动完成登录并同步模型后才启用。上游失效时只能禁用
+   订阅 provider，不得影响普通 API Key 平台。
 7. 如移植 MIT 仓库代码，保留版权与许可声明，记录修改；代码许可不替代上游服务条款。
 
 ## Alternatives Considered
