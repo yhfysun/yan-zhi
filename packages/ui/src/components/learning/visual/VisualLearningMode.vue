@@ -12,6 +12,7 @@ import {
   Magnet,
   Pause,
   Play,
+  Presentation,
   RotateCcw,
   Sparkles,
   X,
@@ -66,6 +67,7 @@ const enabledSubjects = ref<VisualSubject[]>(readEnabledSubjects());
 const subjectSettingsOpen = ref(false);
 const stepIndex = ref(0);
 const playing = ref(false);
+const presentationMode = ref(false);
 const kinematicsTime = ref(0);
 const rotationDegrees = ref(22);
 let playTimer: ReturnType<typeof setInterval> | null = null;
@@ -232,6 +234,7 @@ async function openScene(sceneId: VisualLearningSceneId): Promise<void> {
 
 async function showOverview(): Promise<void> {
   stopPlayback();
+  presentationMode.value = false;
   selectedSceneId.value = null;
   await nextTick();
   modeRoot.value?.focus({ preventScroll: true });
@@ -239,6 +242,7 @@ async function showOverview(): Promise<void> {
 
 function closeMode(): void {
   stopPlayback();
+  presentationMode.value = false;
   emit('close');
 }
 
@@ -288,6 +292,11 @@ function togglePlayback(): void {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return;
+  if (presentationMode.value) {
+    event.preventDefault();
+    presentationMode.value = false;
+    return;
+  }
   if (selectedSceneId.value) {
     event.preventDefault();
     void showOverview();
@@ -321,7 +330,7 @@ onBeforeUnmount(() => {
   <section
     ref="modeRoot"
     class="visual-learning-mode"
-    :class="{ 'is-scene': !!selectedScene, 'is-embedded': embedded }"
+    :class="{ 'is-scene': !!selectedScene, 'is-embedded': embedded, 'is-presentation': presentationMode }"
     :style="{
       '--visual-accent': selectedScene?.accent || '#2b6f77',
       '--visual-tint': selectedScene?.tint || '#e7f2f1',
@@ -450,6 +459,16 @@ onBeforeUnmount(() => {
           <span>{{ stepIndex + 1 }} / {{ selectedScene.steps.length }}</span>
           <b>{{ currentStep?.title }}</b>
         </div>
+        <button
+          type="button"
+          class="visual-presentation-toggle"
+          :class="{ active: presentationMode }"
+          :aria-pressed="presentationMode"
+          @click="presentationMode = !presentationMode"
+        >
+          <Presentation :size="16" />
+          <span>{{ presentationMode ? '退出演示' : '演示' }}</span>
+        </button>
         <button v-if="!embedded" type="button" class="visual-close" data-visual-close @click="closeMode">
           <X :size="17" /><span>退出</span>
         </button>

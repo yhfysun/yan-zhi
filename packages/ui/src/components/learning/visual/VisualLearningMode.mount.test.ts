@@ -88,6 +88,23 @@ describe('VisualLearningMode', () => {
     expect(summary).toContain('I总 = 9.00 A');
   });
 
+  it('enters a clean presentation mode without leaving the current scene', async () => {
+    mountMode();
+    (host.querySelector('[data-visual-scene="quadratic"]') as HTMLButtonElement).click();
+    await nextTick();
+    buttonByText(host, '演示').click();
+    await nextTick();
+
+    const root = host.querySelector('[data-visual-mode]') as HTMLElement;
+    expect(root.classList.contains('is-presentation')).toBe(true);
+    expect(host.querySelector('[data-visual-stage="quadratic"]')).toBeTruthy();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await nextTick();
+    expect(root.classList.contains('is-presentation')).toBe(false);
+    expect(host.querySelector('[data-visual-stage="quadratic"]')).toBeTruthy();
+  });
+
   it('opens one scene and keeps one learning step on screen', async () => {
     mountMode();
     (host.querySelector('[data-visual-scene="quadratic"]') as HTMLButtonElement).click();

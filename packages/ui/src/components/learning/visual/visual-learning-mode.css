@@ -418,7 +418,7 @@
 
 .visual-mode-scene-head {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(180px, auto) auto;
+  grid-template-columns: auto minmax(0, 1fr) minmax(180px, auto) auto auto;
 }
 
 .visual-scene-title {
@@ -448,6 +448,28 @@
 
 .visual-mode-scene-head .visual-close {
   margin-left: 0;
+}
+
+.visual-presentation-toggle {
+  display: inline-flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--visual-accent) 28%, transparent);
+  border-radius: 7px;
+  background: transparent;
+  color: var(--visual-accent);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.visual-presentation-toggle.active {
+  background: var(--visual-accent);
+  color: #fff;
 }
 
 .visual-mode-workbench {
@@ -810,6 +832,31 @@
   grid-row: 1;
 }
 
+.visual-learning-mode.is-presentation .visual-mode-workbench {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.visual-learning-mode.is-presentation .visual-step-rail,
+.visual-learning-mode.is-presentation .visual-evidence-rail,
+.visual-learning-mode.is-presentation .visual-controls,
+.visual-learning-mode.is-presentation .visual-step-check {
+  display: none;
+}
+
+.visual-learning-mode.is-presentation .visual-step-surface {
+  padding: 22px clamp(22px, 4vw, 58px) 28px;
+}
+
+.visual-learning-mode.is-presentation .visual-stage-frame {
+  min-height: 500px;
+}
+
+.visual-learning-mode.is-presentation .visual-step-copy {
+  max-width: 1120px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
 @media (max-width: 1120px) {
   .visual-mode-workbench {
     grid-template-columns: 210px minmax(0, 1fr);
@@ -892,7 +939,7 @@
   }
 
   .visual-mode-scene-head {
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
   }
 
   .visual-step-progress {
@@ -900,8 +947,16 @@
   }
 
   .visual-close span,
-  .visual-back span {
+  .visual-back span,
+  .visual-presentation-toggle span {
     display: none;
+  }
+
+  .visual-presentation-toggle {
+    width: 40px;
+    height: 40px;
+    min-height: 40px;
+    padding: 0;
   }
 
   .visual-mode-workbench {
@@ -962,6 +1017,14 @@
   }
 
   .visual-stage-frame {
+    min-height: 0;
+  }
+
+  .visual-learning-mode.is-presentation .visual-step-surface {
+    padding: 14px 12px 18px;
+  }
+
+  .visual-learning-mode.is-presentation .visual-stage-frame {
     min-height: 0;
   }
 
