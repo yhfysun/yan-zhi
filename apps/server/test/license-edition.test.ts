@@ -126,7 +126,7 @@ describe('EDITION_MODES · 档位到模式的映射', () => {
 
   it('高级版包含直播、小说、求职与游戏工作室', () => {
     expect(EDITION_MODES.pro).toEqual([
-      'office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'career', 'game-studio',
+      'office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio',
     ]);
   });
 
@@ -157,7 +157,7 @@ describe('allowedModes · 构建档 ∩ 授权档', () => {
       pro: {
         lite: ['office'],
         basic: ['office', 'wf', 'dev', 'rpa'],
-        pro: ['office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'career', 'game-studio'],
+        pro: ['office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio'],
       },
     };
     for (const build of EDITIONS) {
@@ -210,7 +210,7 @@ describe('验签结果携带档位与放行模式', () => {
     expect(verify(codeOf('lite'), 'lite').modes).toEqual(['office']);
     expect(verify(codeOf('basic'), 'basic').modes).toEqual(['office', 'wf', 'dev', 'rpa']);
     expect(verify(codeOf('pro'), 'pro').modes).toEqual([
-      'office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'career', 'game-studio',
+      'office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio',
     ]);
   });
 
@@ -219,7 +219,7 @@ describe('验签结果携带档位与放行模式', () => {
     expect(r.valid).toBe(true);
     expect(r.edition).toBe('pro');
     expect(r.modes).toEqual([
-      'office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'career', 'game-studio',
+      'office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio',
     ]);
   });
 
@@ -243,7 +243,7 @@ describe('验签结果携带档位与放行模式', () => {
     // payload 已解析出来 → 能报出真实档位
     expect(r.edition).toBe('pro');
     expect(r.modes).toEqual([
-      'office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'career', 'game-studio',
+      'office', 'live', 'wf', 'dev', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'ops', 'sec', 'shop', 'learning', 'visual-learning', 'career', 'game-studio',
     ]);
   });
 

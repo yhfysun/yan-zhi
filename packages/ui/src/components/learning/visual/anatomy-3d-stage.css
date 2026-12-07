@@ -1,0 +1,181 @@
+.anatomy-3d-stage {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: auto auto minmax(320px, 1fr) auto auto;
+  gap: 10px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, #8b4c4c 22%, var(--color-border, #d5ddda));
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, #f4eaea 84%, transparent), transparent 50%),
+    var(--lv2-surface, #fff);
+}
+
+.anatomy-3d-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.anatomy-3d-head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.anatomy-3d-head span {
+  color: #8b4c4c;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.anatomy-3d-head b {
+  font-size: 17px;
+}
+
+.anatomy-3d-head p {
+  max-width: 440px;
+  margin: 0;
+  color: #744747;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.anatomy-layer-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.anatomy-layer-tabs button,
+.anatomy-part-list button {
+  min-height: 32px;
+  padding: 6px 11px;
+  border: 1px solid #dfcccc;
+  border-radius: 6px;
+  background: #fffafa;
+  color: #725959;
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.anatomy-layer-tabs button.active,
+.anatomy-part-list button.active {
+  border-color: #8b4c4c;
+  background: #f3e3e3;
+  color: #743939;
+  font-weight: 750;
+}
+
+.anatomy-3d-viewport {
+  position: relative;
+  display: grid;
+  min-height: 320px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #e5d8d8;
+  border-radius: 6px;
+  background: #fdfafa;
+}
+
+.anatomy-3d-viewport canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  touch-action: none;
+}
+
+.anatomy-3d-viewport canvas:focus-visible {
+  outline: 2px solid #8b4c4c;
+  outline-offset: -3px;
+}
+
+.anatomy-loading {
+  color: #796060;
+  font-size: 12px;
+}
+
+.anatomy-fallback {
+  display: grid;
+  width: 100%;
+  min-height: 320px;
+  grid-template-columns: minmax(170px, 240px) minmax(180px, 1fr);
+  gap: 16px;
+  align-items: center;
+  padding: 14px;
+}
+
+.anatomy-fallback svg {
+  width: 100%;
+  min-height: 280px;
+}
+
+.anatomy-fallback p {
+  margin: 0;
+  color: #796060;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.anatomy-part-list {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.anatomy-part-list button {
+  display: grid;
+  flex: 0 0 160px;
+  gap: 2px;
+  text-align: left;
+}
+
+.anatomy-part-list b {
+  font-size: 11px;
+}
+
+.anatomy-part-list small {
+  color: #806b6b;
+  font-size: 9.5px;
+  line-height: 1.45;
+}
+
+.anatomy-3d-stage footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: #785d5d;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .anatomy-3d-stage {
+    min-height: auto;
+    padding: 12px;
+  }
+
+  .anatomy-3d-head {
+    flex-direction: column;
+  }
+
+  .anatomy-3d-head p {
+    max-width: none;
+    text-align: left;
+  }
+
+  .anatomy-3d-viewport,
+  .anatomy-3d-viewport canvas,
+  .anatomy-fallback {
+    min-height: 260px;
+  }
+
+  .anatomy-fallback {
+    grid-template-columns: 1fr;
+  }
+}

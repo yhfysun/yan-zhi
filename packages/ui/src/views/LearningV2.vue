@@ -8,9 +8,10 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
-  BookOpen, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck,
+  BookOpen, Box, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck,
   Ellipsis, Library, ListChecks, NotebookPen, PackageOpen, Play, Search, Sparkles, Wrench, X,
 } from 'lucide-vue-next';
+import { useRouter } from 'vue-router';
 import {
   LEARNING_V2_PAGES,
   configureLearningContentDistribution,
@@ -26,6 +27,8 @@ import {
   PROGRAMMING_CURRICULUM_PHASES,
   PROGRAMMING_PROJECTS,
   SUBJECT_EXPERT_NOTES,
+  visualLearningSceneForCourse,
+  visualLearningSubjectForKey,
   type LearningV2ExpertNote,
   type LearningV2EventDetail,
   type LearningV2LibraryEntry,
@@ -80,6 +83,7 @@ const STUDY_RAIL_COLLAPSED_WIDTH = 42;
 const LEARNING_AGENT_ID = 'a_builtin_learning_subject_coach';
 const LEGACY_ENGLISH_AGENT_ID = 'a_builtin_learning_coach';
 const subjects = ref(getLearningV2Subjects());
+const appRouter = useRouter();
 const contentManagerOpen = ref(false);
 const registeredContentPacks = ref<LearningSubjectContentPack[]>([]);
 const learningReady = ref(false);
@@ -308,6 +312,12 @@ const programmingTocGroups = computed(() =>
 const isStudyPage = (page: LearningV2PageKey): boolean =>
   page === 'lesson' || page === 'studio' || page === 'practice' || page === 'coach';
 const isStudySurface = computed(() => isStudyPage(activePage.value));
+const visualLearningAvailable = computed(() =>
+  !!visualLearningSubjectForKey(selectedSubjectKey.value),
+);
+const currentVisualScene = computed(() =>
+  visualLearningSceneForCourse(selectedSubjectKey.value, selectedCourseName.value),
+);
 const showTextbookToc = computed(() =>
   !isCompactLayout.value && !isStudySurface.value && activePage.value === 'overview',
 );
@@ -1158,6 +1168,20 @@ function selectPage(page: LearningV2PageKey) {
   activePage.value = page;
 }
 
+function openVisualLearningFromCourse(): void {
+  if (!visualLearningAvailable.value) return;
+  closeMobileMore();
+  void appRouter.push({
+    path: '/visual-learning',
+    query: {
+      subject: selectedSubjectKey.value,
+      course: selectedCourseName.value,
+      scene: currentVisualScene.value || undefined,
+      from: 'learning',
+    },
+  });
+}
+
 function handleSessionStageChange(stage: 'learn' | 'practice' | 'apply'): void {
   researchDrawerOpen.value = false;
   if (stage === 'learn') selectPage('lesson');
@@ -1467,7 +1491,7 @@ function closeLibrary() {
   libraryOpen.value = false;
 }
 
-type MobileLearningAction = 'studio' | 'practice' | 'coach' | 'content' | 'library';
+type MobileLearningAction = 'visual' | 'studio' | 'practice' | 'coach' | 'content' | 'library';
 
 function closeMobileMore(restoreFocus = false): void {
   mobileMoreOpen.value = false;
@@ -1487,6 +1511,7 @@ function openMobileSubjects(): void {
 
 function runMobileLearningAction(action: MobileLearningAction): void {
   mobileMoreOpen.value = false;
+  if (action === 'visual') openVisualLearningFromCourse();
   if (action === 'studio') selectPage('studio');
   if (action === 'practice') selectPage('practice');
   if (action === 'coach') selectPage('coach');
@@ -1812,6 +1837,9 @@ onBeforeUnmount(() => {
           <button type="button" @click="openLearningPage('overview')">
             <BookOpen :size="15" /><span><b>学习台</b><small>课程、路线与进度</small></span><ChevronRight :size="14" />
           </button>
+          <button v-if="visualLearningAvailable" type="button" @click="openVisualLearningFromCourse">
+            <Box :size="15" /><span><b>视觉演示</b><small>{{ currentVisualScene ? '打开当前课程对应场景' : '按当前科目查看场景' }}</small></span><ChevronRight :size="14" />
+          </button>
           <button type="button" @click="libraryOpen = true">
             <Library :size="15" /><span><b>图书馆</b><small>小说、名著、漫画与书架</small></span><ChevronRight :size="14" />
           </button>
@@ -2022,6 +2050,15 @@ onBeforeUnmount(() => {
         </div>
         <div class="lv2-topbar-actions">
           <LearningSpeechButton :text="narrationText" :compact="true" />
+          <button
+            v-if="visualLearningAvailable"
+            class="lv2-tool-chip"
+            type="button"
+            data-learning-visual-entry
+            @click="openVisualLearningFromCourse"
+          >
+            视觉学习
+          </button>
           <button class="lv2-tool-chip" type="button" @click="selectPage('studio')">实践</button>
           <button class="lv2-tool-chip" type="button" @click="selectPage('practice')">练习</button>
           <button class="lv2-tool-chip" type="button" @click="selectPage('coach')">陪练</button>
@@ -2069,6 +2106,9 @@ onBeforeUnmount(() => {
             aria-label="更多学习工具"
             data-mobile-more-menu
           >
+            <button v-if="visualLearningAvailable" type="button" role="menuitem" data-mobile-action="visual" @click="runMobileLearningAction('visual')">
+              <Box :size="17" /><span>视觉学习</span>
+            </button>
             <button type="button" role="menuitem" data-mobile-action="studio" @click="runMobileLearningAction('studio')">
               <Wrench :size="17" /><span>实践</span>
             </button>
@@ -2652,6 +2692,15 @@ onBeforeUnmount(() => {
                 </button>
               </section>
               <div class="lv2-lesson-actions">
+                <button
+                  v-if="visualLearningAvailable"
+                  class="lv2-lesson-note-action"
+                  type="button"
+                  data-learning-visual-entry
+                  @click="openVisualLearningFromCourse"
+                >
+                  <Box :size="14" />看视觉演示
+                </button>
                 <LearningSpeechButton
                   :text="`${currentLessonStep?.title || ''}。${currentLessonStep?.body || ''}。${currentLessonStep?.practice || ''}。${currentLessonStep?.checkpoint || ''}。${currentLessonStep?.note || ''}`"
                   label="朗读本步"

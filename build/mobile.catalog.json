@@ -9,6 +9,7 @@
     "sec",
     "design-studio",
     "learning",
+    "visual-learning",
     "career"
   ],
   "plugins": [
@@ -19,6 +20,7 @@
     "sec-lab",
     "design-studio",
     "learning-mode",
+    "visual-learning-mode",
     "career-mode",
     "remote-control",
     "skins"

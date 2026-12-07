@@ -147,6 +147,7 @@ import { opsShellManifest, opsShellModule } from './plugins/ops-shell.js';
 import { shopOpsManifest, shopOpsModule } from './plugins/shop-ops.js';
 import { secLabManifest, secLabModule } from './plugins/sec-lab.js';
 import { learningModeManifest, learningModeModule } from './plugins/learning-mode.js';
+import { visualLearningModeManifest, visualLearningModeModule } from './plugins/visual-learning-mode.js';
 import { careerModeManifest, careerModeModule } from './plugins/career-mode.js';
 import { designStudioManifest, designStudioModule } from './plugins/design-studio.js';
 import { syncAgensPlatformForAllUsers, bumpModelContextWindowToDefault } from './agens-platform/service.js';
@@ -1259,6 +1260,11 @@ try {
     });
     // 学习模式（Pro）：纯视图插件，页面入口随插件选择集裁剪；学习数据与 API 留在基座。
     await registerPkgOrSource('learning-mode', () => mgr.registerBuiltin(learningModeManifest, learningModeModule));
+    // 视觉学习模式（Pro）：独立顶层模式，按数学、物理、医学等科目组织可视化场景。
+    await registerPkgOrSource(
+      'visual-learning-mode',
+      () => mgr.registerBuiltin(visualLearningModeManifest, visualLearningModeModule),
+    );
     // 求职工作台（Pro / 桌面与移动）：数据首版留前端本地，插件负责路由与求职场景提示词。
     await registerPkgOrSource('career-mode', () => mgr.registerBuiltin(careerModeManifest, careerModeModule));
     // 游戏工作室（Pro / 桌面端）：完整 OpenGame Studio 运行时 + 游戏制作人智能体。

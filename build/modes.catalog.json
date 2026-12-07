@@ -141,6 +141,19 @@
       "views": ["views/LearningV2.vue"],
       "markers": ["LearningSessionShell"]
     },
+    "visual-learning": {
+      "label": "视觉学习模式",
+      "icon": "DataAnalysis",
+      "desc": "数学图像 · 物理运动与场 · 医学三维图鉴 · 分科场景配置",
+      "route": "/visual-learning",
+      "entry": "views/VisualLearningWorkbench.vue",
+      "pluginId": "visual-learning-mode",
+      "views": [
+        "views/VisualLearningWorkbench.vue",
+        "components/learning/visual/**"
+      ],
+      "markers": ["VisualLearningWorkbench", "VisualLearningMode"]
+    },
     "career": {
       "label": "求职工作台",
       "icon": "Suitcase",
@@ -166,6 +179,6 @@
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "live", "wf", "dev", "rpa", "clip", "director", "design-studio", "novel", "ops", "sec", "shop", "learning", "career", "game-studio"]
+    "pro": ["office", "live", "wf", "dev", "rpa", "clip", "director", "design-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio"]
   }
 }

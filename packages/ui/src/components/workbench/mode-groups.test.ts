@@ -17,6 +17,7 @@ const defs = [
   { key: 'novel', label: '小说工作室', desc: 'i' },
   { key: 'shop', label: '店铺运营模式', desc: 'j' },
   { key: 'learning', label: '学习模式', desc: 'k' },
+  { key: 'visual-learning', label: '视觉学习模式', desc: 'vk' },
   { key: 'career', label: '求职工作台', desc: 'l' },
   { key: 'game-studio', label: '游戏工作室', desc: 'm' },
 ];

@@ -16,8 +16,8 @@ import { isCapacitor } from '../api/client';
 import mobileProfile from '../../../../build/mobile.catalog.json';
 
 /**
- * 移动端模式白名单（2026-12-03 调整）：手机开放「办公、小说、店铺、运维、安全、学习、求职」。
- * 开发、工作流、自动化、剪辑仍属于桌面重工作台，不在移动一级模式中露出。
+ * 移动端模式白名单（2026-12-07 调整）：手机开放「办公、小说、店铺、运维、安全、智造设计、学习、视觉学习、求职」。
+ * 开发、工作流、自动化、剪辑、直播、AI 导演和游戏工作室不在移动一级模式中露出。
  *
  * ★ 收口在 isModeAvailable（模式可见性的唯一判定出口）：模式下拉、侧栏入口、
  *   路由守卫、运行时插件模式全部经过它 —— 单独在某处过滤必然漏（判据：同一语义只能有一处实现）。
@@ -27,7 +27,7 @@ import mobileProfile from '../../../../build/mobile.catalog.json';
 const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.modes;
 
 /** 构建期内置模式（type 只用于提示与兜底，运行时允许插件带来新 key） */
-export type BaseMode = 'office' | 'live' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'novel' | 'shop' | 'learning' | 'career' | 'game-studio';
+export type BaseMode = 'office' | 'live' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'novel' | 'shop' | 'learning' | 'visual-learning' | 'career' | 'game-studio';
 /** 模式 key：内置之外，插件可贡献新模式（contributes.mode.key），故不是封闭联合 */
 export type AppMode = BaseMode | (string & {});
 /** 主导方：ai = 对话居中；human = 工作区居中（编辑器/终端/控制台），对话靠边 */
@@ -220,6 +220,7 @@ const LEAD_DEFAULTS: Partial<Record<BaseMode, LeadMode | null>> = {
   'game-studio': 'human', // 默认项目中心与完整 Studio 居中，游戏制作人对话在侧栏
   shop: 'human', // 默认店铺列表/工作台居中（人工主导），要 AI 主导时切到 ai
   learning: 'human', // 默认进入学习台，要 AI 陪学/辅导时切到 ai
+  'visual-learning': 'human',
   career: 'human', // 默认岗位漏斗居中，要 AI 陪练时切到 ai
 };
 

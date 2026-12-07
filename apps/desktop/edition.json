@@ -16,6 +16,7 @@
     "novel",
     "shop",
     "learning",
+    "visual-learning",
     "career",
     "game-studio"
   ],
@@ -25,6 +26,7 @@
     "wf-mode",
     "rpa-mode",
     "learning-mode",
+    "visual-learning-mode",
     "career-mode",
     "game-studio",
     "clip-mode",

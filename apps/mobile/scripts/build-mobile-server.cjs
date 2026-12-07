@@ -306,6 +306,10 @@ pruneExcludedModeSources();
     error('builtin 重建后缺少 learning-mode/manifest.json，中止打包');
     process.exit(1);
   }
+  if (!fs.existsSync(path.join(builtinSrc, 'visual-learning-mode', 'manifest.json'))) {
+    error('builtin 重建后缺少 visual-learning-mode/manifest.json，中止打包');
+    process.exit(1);
+  }
 }
 {
   const builtinSrc = path.join(SERVER_DIST, '..', 'plugins', 'builtin');

@@ -1,0 +1,126 @@
+.function-surface-stage {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: auto minmax(320px, 1fr) auto;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, #705084 22%, var(--color-border, #d5ddda));
+  border-radius: 8px;
+  background:
+    radial-gradient(circle at 50% 42%, color-mix(in srgb, #f1ebf5 76%, transparent), transparent 48%),
+    var(--lv2-surface, #fff);
+}
+
+.function-surface-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.function-surface-head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.function-surface-head span {
+  color: #705084;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.function-surface-head b {
+  font-size: 17px;
+}
+
+.function-surface-head p {
+  max-width: 430px;
+  margin: 0;
+  color: #705084;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.function-surface-viewport {
+  position: relative;
+  display: grid;
+  min-height: 320px;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid #e2dbe8;
+  border-radius: 6px;
+  background: #fbfaff;
+}
+
+.function-surface-viewport canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  touch-action: none;
+}
+
+.function-surface-viewport canvas:focus-visible {
+  outline: 2px solid #705084;
+  outline-offset: -3px;
+}
+
+.surface-loading {
+  color: #70667b;
+  font-size: 12px;
+}
+
+.surface-fallback {
+  display: grid;
+  width: 100%;
+  min-height: 320px;
+  grid-template-rows: minmax(240px, 1fr) auto;
+  place-items: center;
+  padding: 14px;
+}
+
+.surface-fallback svg {
+  width: min(100%, 560px);
+  min-height: 240px;
+}
+
+.surface-fallback p {
+  margin: 0;
+  color: #70667b;
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.function-surface-stage footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: #6d6078;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .function-surface-stage {
+    min-height: auto;
+    padding: 12px;
+  }
+
+  .function-surface-head {
+    flex-direction: column;
+  }
+
+  .function-surface-head p {
+    max-width: none;
+    text-align: left;
+  }
+
+  .function-surface-viewport,
+  .function-surface-viewport canvas,
+  .surface-fallback {
+    min-height: 260px;
+  }
+}

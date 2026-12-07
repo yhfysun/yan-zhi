@@ -70,7 +70,7 @@
 <script setup lang="ts">
 import { computed, ref, watch, onMounted, onBeforeUnmount } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Check, Lock, ChatDotRound, Monitor, Platform, Connection, VideoCamera, VideoPlay, Film, Grid, Shop, TopRight, Reading, MagicStick, Suitcase } from '@element-plus/icons-vue';
+import { Check, Lock, ChatDotRound, Monitor, Platform, Connection, VideoCamera, VideoPlay, Film, Grid, Shop, TopRight, Reading, MagicStick, Suitcase, DataAnalysis } from '@element-plus/icons-vue';
 import {
   activeMode, allModeDefs, setMode, modeRoute, visibleModeDefs,
   type AppMode, type ModeDef,
@@ -139,7 +139,7 @@ function goCurrentMode() {
 //     douyin 模式已于 2026-10-16 下线，其图标 Promotion 随之从本表移除。
 const ICONS: Record<string, unknown> = {
   ChatDotRound, Monitor, Platform, Lock, Connection, VideoCamera, VideoPlay, Film, Grid, Shop, Reading, MagicStick,
-  Suitcase,
+  Suitcase, DataAnalysis,
 };
 function iconOf(name: string) {
   return ICONS[name] || ChatDotRound;

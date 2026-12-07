@@ -1,0 +1,650 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import {
+  Activity,
+  ArrowLeft,
+  Box,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Gauge,
+  HeartPulse,
+  Magnet,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  X,
+} from 'lucide-vue-next';
+import {
+  VISUAL_LEARNING_SCENES,
+  getVisualLearningScene,
+  type LinearTransformParameters,
+  type ElectromagneticParameters,
+  type SurfaceParameters,
+  type VisualLearningSceneId,
+  type VisualLearningSubject,
+} from '@yan-zhi/shared';
+import QuadraticStage from './QuadraticStage.vue';
+import KinematicsStage from './KinematicsStage.vue';
+import VisualThreeStage from './VisualThreeStage.vue';
+import FunctionSurfaceStage from './FunctionSurfaceStage.vue';
+import ElectromagnetismStage from './ElectromagnetismStage.vue';
+import Anatomy3DStage from './Anatomy3DStage.vue';
+
+const props = withDefaults(defineProps<{
+  embedded?: boolean;
+  initialSubject?: VisualLearningSubject;
+  initialSceneId?: VisualLearningSceneId;
+  contextCourse?: string;
+}>(), {
+  embedded: false,
+  initialSubject: undefined,
+  initialSceneId: undefined,
+  contextCourse: '',
+});
+const emit = defineEmits<{
+  close: [];
+}>();
+
+const COMPLETED_KEY = 'yz.learning.visual.completed.v1';
+const SUBJECT_PREF_KEY = 'yz.visual-learning.subjects.v1';
+const ALL_SUBJECTS = ['数学', '物理', '医学'] as const;
+type VisualSubject = VisualLearningSubject;
+const modeRoot = ref<HTMLElement | null>(null);
+const stageRoot = ref<HTMLElement | null>(null);
+const selectedSceneId = ref<VisualLearningSceneId | null>(null);
+const activeSubject = ref<'全部' | VisualSubject>(props.initialSubject || '全部');
+const enabledSubjects = ref<VisualSubject[]>(readEnabledSubjects());
+const subjectSettingsOpen = ref(false);
+const stepIndex = ref(0);
+const playing = ref(false);
+const kinematicsTime = ref(0);
+const rotationDegrees = ref(22);
+let playTimer: ReturnType<typeof setInterval> | null = null;
+
+const quadratic = reactive({ a: 1, h: 0, k: 0 });
+const kinematics = reactive({
+  initialPosition: 0,
+  initialVelocity: 0,
+  acceleration: 2,
+  duration: 4,
+  samples: 49,
+});
+const linearTransform = reactive({
+  scaleX: 1.4,
+  scaleY: 0.8,
+  shear: 0,
+  rotation: 0,
+});
+const surface = reactive<SurfaceParameters>({ curvature: 0.35, cross: 0.2, offset: 0 });
+const electromagnetic = reactive<ElectromagneticParameters>({ current: 2, fieldScale: 0.5 });
+const completedScenes = ref<VisualLearningSceneId[]>(readCompletedScenes());
+
+const selectedScene = computed(() =>
+  selectedSceneId.value ? getVisualLearningScene(selectedSceneId.value) : null,
+);
+const currentStep = computed(() =>
+  selectedScene.value?.steps[Math.min(stepIndex.value, selectedScene.value.steps.length - 1)] || null,
+);
+const sceneCompleted = computed(() =>
+  !!selectedSceneId.value && completedScenes.value.includes(selectedSceneId.value),
+);
+const transformParameters = computed<LinearTransformParameters>(() => ({
+  ...linearTransform,
+  rotation: rotationDegrees.value * Math.PI / 180,
+}));
+const sceneSubjects = computed(() => [
+  '全部' as const,
+  ...ALL_SUBJECTS.filter((subject) => enabledSubjects.value.includes(subject)),
+]);
+const availableScenes = computed(() =>
+  VISUAL_LEARNING_SCENES.filter((scene) => enabledSubjects.value.includes(scene.subject)),
+);
+const filteredScenes = computed(() =>
+  activeSubject.value === '全部'
+    ? availableScenes.value
+    : availableScenes.value.filter((scene) => scene.subject === activeSubject.value),
+);
+
+const SCENE_ICONS = {
+  quadratic: Activity,
+  kinematics: Gauge,
+  'linear-transform': Box,
+  surface: Activity,
+  'electromagnetic-field': Magnet,
+  'medical-anatomy': HeartPulse,
+} as const;
+
+function readCompletedScenes(): VisualLearningSceneId[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(COMPLETED_KEY) || '[]');
+    if (!Array.isArray(parsed)) return [];
+    const allowed = new Set(VISUAL_LEARNING_SCENES.map((scene) => scene.id));
+    return parsed.filter((item): item is VisualLearningSceneId => allowed.has(item));
+  } catch {
+    return [];
+  }
+}
+
+function readEnabledSubjects(): VisualSubject[] {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(SUBJECT_PREF_KEY) || '[]');
+    if (!Array.isArray(parsed)) return [...ALL_SUBJECTS];
+    const allowed = new Set<string>(ALL_SUBJECTS);
+    const enabled = parsed.filter((item): item is VisualSubject => typeof item === 'string' && allowed.has(item));
+    return enabled.length ? enabled : [...ALL_SUBJECTS];
+  } catch {
+    return [...ALL_SUBJECTS];
+  }
+}
+
+function toggleSubject(subject: VisualSubject): void {
+  const enabled = enabledSubjects.value.includes(subject);
+  if (enabled && enabledSubjects.value.length === 1) return;
+  enabledSubjects.value = enabled
+    ? enabledSubjects.value.filter((item) => item !== subject)
+    : [...enabledSubjects.value, subject];
+  if (activeSubject.value !== '全部' && !enabledSubjects.value.includes(activeSubject.value)) {
+    activeSubject.value = '全部';
+  }
+  try {
+    localStorage.setItem(SUBJECT_PREF_KEY, JSON.stringify(enabledSubjects.value));
+  } catch {
+    // 配置只影响本机范围选择，不阻塞学习。
+  }
+}
+
+function persistCompletedScenes(): void {
+  try {
+    localStorage.setItem(COMPLETED_KEY, JSON.stringify(completedScenes.value));
+  } catch {
+    // 学习模式仍可继续；完成状态只是本机辅助记录。
+  }
+}
+
+function resetSceneParameters(sceneId: VisualLearningSceneId): void {
+  stopPlayback();
+  stepIndex.value = 0;
+  if (sceneId === 'quadratic') {
+    Object.assign(quadratic, { a: 1, h: 0, k: 0 });
+  }
+  if (sceneId === 'kinematics') {
+    Object.assign(kinematics, {
+      initialPosition: 0,
+      initialVelocity: 0,
+      acceleration: 2,
+      duration: 4,
+      samples: 49,
+    });
+    kinematicsTime.value = 0;
+  }
+  if (sceneId === 'linear-transform') {
+    Object.assign(linearTransform, { scaleX: 1.4, scaleY: 0.8, shear: 0, rotation: 0 });
+    rotationDegrees.value = 22;
+  }
+  if (sceneId === 'surface') {
+    Object.assign(surface, { curvature: 0.35, cross: 0.2, offset: 0 });
+  }
+  if (sceneId === 'electromagnetic-field') {
+    Object.assign(electromagnetic, { current: 2, fieldScale: 0.5 });
+  }
+}
+
+async function openScene(sceneId: VisualLearningSceneId): Promise<void> {
+  selectedSceneId.value = sceneId;
+  resetSceneParameters(sceneId);
+  await nextTick();
+  stageRoot.value?.focus({ preventScroll: true });
+}
+
+async function showOverview(): Promise<void> {
+  stopPlayback();
+  selectedSceneId.value = null;
+  await nextTick();
+  modeRoot.value?.focus({ preventScroll: true });
+}
+
+function closeMode(): void {
+  stopPlayback();
+  emit('close');
+}
+
+function resetCurrentScene(): void {
+  if (selectedSceneId.value) resetSceneParameters(selectedSceneId.value);
+}
+
+function previousStep(): void {
+  stepIndex.value = Math.max(0, stepIndex.value - 1);
+}
+
+function nextStep(): void {
+  if (!selectedScene.value) return;
+  if (stepIndex.value >= selectedScene.value.steps.length - 1) {
+    completeScene();
+    return;
+  }
+  stepIndex.value += 1;
+}
+
+function completeScene(): void {
+  if (!selectedSceneId.value) return;
+  if (!completedScenes.value.includes(selectedSceneId.value)) {
+    completedScenes.value = [...completedScenes.value, selectedSceneId.value];
+    persistCompletedScenes();
+  }
+}
+
+function stopPlayback(): void {
+  playing.value = false;
+  if (playTimer) clearInterval(playTimer);
+  playTimer = null;
+}
+
+function togglePlayback(): void {
+  if (playing.value) {
+    stopPlayback();
+    return;
+  }
+  if (kinematicsTime.value >= kinematics.duration) kinematicsTime.value = 0;
+  playing.value = true;
+  playTimer = setInterval(() => {
+    kinematicsTime.value = Math.min(kinematics.duration, kinematicsTime.value + 0.04);
+    if (kinematicsTime.value >= kinematics.duration) stopPlayback();
+  }, 40);
+}
+
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') return;
+  if (selectedSceneId.value) {
+    event.preventDefault();
+    void showOverview();
+  } else if (!props.embedded) {
+    event.preventDefault();
+    closeMode();
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown);
+  modeRoot.value?.focus({ preventScroll: true });
+  if (props.initialSubject && !enabledSubjects.value.includes(props.initialSubject)) {
+    enabledSubjects.value = [...enabledSubjects.value, props.initialSubject];
+  }
+  if (
+    props.initialSceneId
+    && availableScenes.value.some((scene) => scene.id === props.initialSceneId)
+  ) {
+    void openScene(props.initialSceneId);
+  }
+});
+
+onBeforeUnmount(() => {
+  stopPlayback();
+  window.removeEventListener('keydown', onKeydown);
+});
+</script>
+
+<template>
+  <section
+    ref="modeRoot"
+    class="visual-learning-mode"
+    :class="{ 'is-scene': !!selectedScene, 'is-embedded': embedded }"
+    :style="{
+      '--visual-accent': selectedScene?.accent || '#2b6f77',
+      '--visual-tint': selectedScene?.tint || '#e7f2f1',
+    }"
+    data-visual-mode
+    tabindex="-1"
+  >
+    <template v-if="!selectedScene">
+      <header class="visual-mode-overview-head">
+        <div class="visual-mode-brand">
+          <span><Sparkles :size="18" /></span>
+          <div>
+            <b>视觉学习模式</b>
+            <small>{{ contextCourse ? `当前课程：${contextCourse}` : '图形、运动与三维空间' }}</small>
+          </div>
+        </div>
+        <button v-if="!embedded" type="button" class="visual-close" data-visual-close @click="closeMode">
+          <X :size="17" /><span>退出视觉模式</span>
+        </button>
+      </header>
+
+      <main class="visual-mode-overview" data-visual-overview>
+        <div class="visual-mode-intro">
+          <div>
+            <span>VISUAL LAB</span>
+            <h1>把抽象关系变成可操作的画面</h1>
+            <p>每个场景只围绕一个可观察问题，参数、图像、数据和结论同步出现。</p>
+          </div>
+          <dl>
+            <div><dt>场景</dt><dd>{{ availableScenes.length }}</dd></div>
+            <div><dt>科目</dt><dd>{{ enabledSubjects.length }}</dd></div>
+            <div><dt>完成</dt><dd>{{ completedScenes.length }} / {{ VISUAL_LEARNING_SCENES.length }}</dd></div>
+          </dl>
+        </div>
+
+        <section class="visual-scene-library" aria-labelledby="visual-scene-library-title">
+          <header>
+            <div>
+              <span>实验场景</span>
+              <h2 id="visual-scene-library-title">选择一个知识点进入</h2>
+            </div>
+            <div class="visual-scene-library-actions">
+              <p>打开后只显示当前步骤、当前画面和必要控制。</p>
+              <button
+                type="button"
+                :aria-expanded="subjectSettingsOpen"
+                @click="subjectSettingsOpen = !subjectSettingsOpen"
+              >
+                科目配置
+              </button>
+            </div>
+          </header>
+          <nav class="visual-subject-filter" aria-label="按科目筛选视觉场景">
+            <button
+              v-for="subject in sceneSubjects"
+              :key="subject"
+              type="button"
+              :class="{ active: activeSubject === subject }"
+              :aria-pressed="activeSubject === subject"
+              @click="activeSubject = subject"
+            >
+              {{ subject }}
+              <span>
+                {{ subject === '全部'
+                  ? availableScenes.length
+                  : availableScenes.filter((scene) => scene.subject === subject).length }}
+              </span>
+            </button>
+          </nav>
+          <section v-if="subjectSettingsOpen" class="visual-subject-settings" aria-label="视觉学习科目配置">
+            <div>
+              <b>启用科目</b>
+              <p>这里决定当前模式显示哪些科目的视觉场景，至少保留一个科目。</p>
+            </div>
+            <label v-for="subject in ALL_SUBJECTS" :key="subject">
+              <input
+                type="checkbox"
+                :checked="enabledSubjects.includes(subject)"
+                :disabled="enabledSubjects.length === 1 && enabledSubjects.includes(subject)"
+                @change="toggleSubject(subject)"
+              />
+              <span>{{ subject }}</span>
+              <small>{{ VISUAL_LEARNING_SCENES.filter((scene) => scene.subject === subject).length }} 个场景</small>
+            </label>
+          </section>
+          <div class="visual-scene-list">
+            <button
+              v-for="scene in filteredScenes"
+              :key="scene.id"
+              type="button"
+              class="visual-scene-entry"
+              :class="{ completed: completedScenes.includes(scene.id) }"
+              :data-visual-scene="scene.id"
+              :style="{ '--scene-accent': scene.accent, '--scene-tint': scene.tint }"
+              @click="openScene(scene.id)"
+            >
+              <span class="visual-scene-icon">
+                <component :is="SCENE_ICONS[scene.id]" :size="24" />
+              </span>
+              <span class="visual-scene-copy">
+                <small>{{ scene.subject }} · {{ scene.label }}</small>
+                <b>{{ scene.title }}</b>
+                <span>{{ scene.description }}</span>
+              </span>
+              <span class="visual-scene-meta">
+                <i>{{ scene.kind === 'three' ? '3D' : scene.kind === 'simulation' ? '动态' : '2D' }}</i>
+                <em v-if="completedScenes.includes(scene.id)"><Check :size="12" />已完成</em>
+                <ChevronRight :size="18" />
+              </span>
+            </button>
+          </div>
+        </section>
+      </main>
+    </template>
+
+    <template v-else>
+      <header class="visual-mode-scene-head">
+        <button type="button" class="visual-back" data-visual-back="overview" @click="showOverview">
+          <ArrowLeft :size="17" /><span>场景库</span>
+        </button>
+        <div class="visual-scene-title">
+          <span>{{ selectedScene.subject }} · {{ selectedScene.label }}</span>
+          <b>{{ selectedScene.title }}</b>
+        </div>
+        <div class="visual-step-progress">
+          <span>{{ stepIndex + 1 }} / {{ selectedScene.steps.length }}</span>
+          <b>{{ currentStep?.title }}</b>
+        </div>
+        <button v-if="!embedded" type="button" class="visual-close" data-visual-close @click="closeMode">
+          <X :size="17" /><span>退出</span>
+        </button>
+      </header>
+
+      <main class="visual-mode-workbench">
+        <aside class="visual-step-rail" aria-label="当前场景学习步骤">
+          <header>
+            <span>本课步骤</span>
+            <b>{{ selectedScene.steps.length }} 步</b>
+          </header>
+          <nav>
+            <button
+              v-for="(step, index) in selectedScene.steps"
+              :key="step.title"
+              type="button"
+              :class="{ active: index === stepIndex, passed: index < stepIndex }"
+              :aria-current="index === stepIndex ? 'step' : undefined"
+              @click="stepIndex = index"
+            >
+              <i>{{ String(index + 1).padStart(2, '0') }}</i>
+              <span><b>{{ step.title }}</b><small>{{ step.observe }}</small></span>
+            </button>
+          </nav>
+        </aside>
+
+        <section ref="stageRoot" class="visual-step-surface" tabindex="-1" data-visual-stage-root>
+          <header class="visual-step-copy">
+            <div>
+              <span>当前步骤</span>
+              <h1 data-visual-step-title>{{ currentStep?.title }}</h1>
+            </div>
+            <p>{{ currentStep?.body }}</p>
+          </header>
+
+          <div class="visual-stage-frame" :data-visual-stage="selectedScene.id">
+            <QuadraticStage v-if="selectedScene.id === 'quadratic'" :parameters="quadratic" />
+            <KinematicsStage
+              v-else-if="selectedScene.id === 'kinematics'"
+              :parameters="kinematics"
+              :time="kinematicsTime"
+            />
+            <VisualThreeStage
+              v-else-if="selectedScene.id === 'linear-transform'"
+              :parameters="transformParameters"
+            />
+            <FunctionSurfaceStage
+              v-else-if="selectedScene.id === 'surface'"
+              :parameters="surface"
+            />
+            <ElectromagnetismStage
+              v-else-if="selectedScene.id === 'electromagnetic-field'"
+              :parameters="electromagnetic"
+            />
+            <Anatomy3DStage v-else-if="selectedScene.id === 'medical-anatomy'" />
+          </div>
+
+          <section class="visual-controls" aria-label="场景参数">
+            <header>
+              <div>
+                <span>参数控制</span>
+                <b>{{ selectedScene.question }}</b>
+              </div>
+              <button type="button" @click="resetCurrentScene">
+                <RotateCcw :size="15" />重置
+              </button>
+            </header>
+
+            <template v-if="selectedScene.id === 'quadratic'">
+              <label>
+                <span>a <output>{{ quadratic.a.toFixed(1) }}</output></span>
+                <input v-model.number="quadratic.a" data-visual-control="a" type="range" min="-3" max="3" step=".1" aria-label="二次函数参数 a" />
+              </label>
+              <label>
+                <span>h <output>{{ quadratic.h.toFixed(1) }}</output></span>
+                <input v-model.number="quadratic.h" data-visual-control="h" type="range" min="-4" max="4" step=".1" aria-label="二次函数参数 h" />
+              </label>
+              <label>
+                <span>k <output>{{ quadratic.k.toFixed(1) }}</output></span>
+                <input v-model.number="quadratic.k" data-visual-control="k" type="range" min="-6" max="6" step=".1" aria-label="二次函数参数 k" />
+              </label>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'kinematics'">
+              <label>
+                <span>初速度 <output>{{ kinematics.initialVelocity.toFixed(1) }} m/s</output></span>
+                <input v-model.number="kinematics.initialVelocity" data-visual-control="initialVelocity" type="range" min="-6" max="6" step=".5" aria-label="初速度" />
+              </label>
+              <label>
+                <span>加速度 <output>{{ kinematics.acceleration.toFixed(1) }} m/s²</output></span>
+                <input v-model.number="kinematics.acceleration" data-visual-control="acceleration" type="range" min="-4" max="4" step=".5" aria-label="加速度" />
+              </label>
+              <label>
+                <span>总时间 <output>{{ kinematics.duration.toFixed(1) }} s</output></span>
+                <input v-model.number="kinematics.duration" data-visual-control="duration" type="range" min="2" max="8" step=".5" aria-label="总时间" />
+              </label>
+              <div class="visual-time-control">
+                <button type="button" :aria-label="playing ? '暂停运动' : '播放运动'" @click="togglePlayback">
+                  <Pause v-if="playing" :size="16" />
+                  <Play v-else :size="16" />
+                  <span>{{ playing ? '暂停' : '播放' }}</span>
+                </button>
+                <label>
+                  <span>时间 <output>{{ kinematicsTime.toFixed(2) }} s</output></span>
+                  <input
+                    v-model.number="kinematicsTime"
+                    data-visual-control="time"
+                    type="range"
+                    min="0"
+                    :max="kinematics.duration"
+                    step=".02"
+                    aria-label="运动时间"
+                    @input="stopPlayback"
+                  />
+                </label>
+              </div>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'linear-transform'">
+              <label>
+                <span>旋转 <output>{{ rotationDegrees }}°</output></span>
+                <input v-model.number="rotationDegrees" data-visual-control="rotation" type="range" min="-180" max="180" step="1" aria-label="旋转变换角度" />
+              </label>
+              <label>
+                <span>x 轴伸缩 <output>×{{ linearTransform.scaleX.toFixed(1) }}</output></span>
+                <input v-model.number="linearTransform.scaleX" data-visual-control="scaleX" type="range" min=".4" max="2.2" step=".1" aria-label="x 轴伸缩" />
+              </label>
+              <label>
+                <span>y 轴伸缩 <output>×{{ linearTransform.scaleY.toFixed(1) }}</output></span>
+                <input v-model.number="linearTransform.scaleY" data-visual-control="scaleY" type="range" min=".4" max="2.2" step=".1" aria-label="y 轴伸缩" />
+              </label>
+              <label>
+                <span>斜切 <output>{{ linearTransform.shear.toFixed(1) }}</output></span>
+                <input v-model.number="linearTransform.shear" data-visual-control="shear" type="range" min="-1.2" max="1.2" step=".1" aria-label="斜切参数" />
+              </label>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'surface'">
+              <label>
+                <span>曲率 c <output>{{ surface.curvature.toFixed(2) }}</output></span>
+                <input v-model.number="surface.curvature" data-visual-control="curvature" type="range" min="-.8" max=".8" step=".05" aria-label="曲面曲率" />
+              </label>
+              <label>
+                <span>交叉项 s <output>{{ surface.cross.toFixed(2) }}</output></span>
+                <input v-model.number="surface.cross" data-visual-control="cross" type="range" min="-.6" max=".6" step=".05" aria-label="曲面交叉项" />
+              </label>
+              <label>
+                <span>高度 k <output>{{ surface.offset.toFixed(2) }}</output></span>
+                <input v-model.number="surface.offset" data-visual-control="offset" type="range" min="-1" max="1" step=".05" aria-label="曲面高度偏移" />
+              </label>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'electromagnetic-field'">
+              <label>
+                <span>电流 I <output>{{ electromagnetic.current.toFixed(1) }} A</output></span>
+                <input v-model.number="electromagnetic.current" data-visual-control="current" type="range" min="-4" max="4" step=".2" aria-label="导线电流" />
+              </label>
+              <label>
+                <span>图示比例 <output>{{ electromagnetic.fieldScale.toFixed(2) }}</output></span>
+                <input v-model.number="electromagnetic.fieldScale" data-visual-control="fieldScale" type="range" min=".2" max="1.2" step=".05" aria-label="磁场图示比例" />
+              </label>
+              <p class="visual-control-note">
+                只反转电流时，磁感线方向反转；只改变图示比例时，方向不变。
+              </p>
+            </template>
+
+            <template v-else>
+              <p class="visual-control-note">
+                人体图鉴的图层与结构选择在三维画面内完成。空间关系只用于学习，不用于诊断或真实操作。
+              </p>
+            </template>
+          </section>
+
+          <section class="visual-step-check">
+            <div>
+              <span>完成检查</span>
+              <p>{{ currentStep?.checkpoint }}</p>
+            </div>
+            <div>
+              <span>本课产出</span>
+              <p>{{ selectedScene.output }}</p>
+            </div>
+          </section>
+        </section>
+
+        <aside class="visual-evidence-rail">
+          <section>
+            <span>观察目标</span>
+            <b>{{ currentStep?.observe }}</b>
+          </section>
+          <section>
+            <span>操作边界</span>
+            <p>{{ selectedScene.boundary }}</p>
+          </section>
+          <section>
+            <span>降级方案</span>
+            <p>{{ selectedScene.fallback }}</p>
+          </section>
+          <section>
+            <span>来源</span>
+            <p>{{ selectedScene.source }}</p>
+          </section>
+        </aside>
+      </main>
+
+      <footer class="visual-mode-footer">
+        <p><b>{{ sceneCompleted ? '已完成' : '进行中' }}</b>{{ selectedScene.title }}</p>
+        <div>
+          <button type="button" :disabled="stepIndex === 0" @click="previousStep">
+            <ChevronLeft :size="16" />上一步
+          </button>
+          <button
+            v-if="!sceneCompleted || stepIndex < selectedScene.steps.length - 1"
+            type="button"
+            class="primary"
+            @click="nextStep"
+          >
+            {{ stepIndex >= selectedScene.steps.length - 1 ? '完成本场景' : '下一步' }}
+            <ChevronRight :size="16" />
+          </button>
+          <button v-else type="button" class="primary" @click="completeScene">
+            <Check :size="16" />已完成
+          </button>
+        </div>
+      </footer>
+    </template>
+  </section>
+</template>
+
+<style scoped src="./visual-learning-mode.css"></style>

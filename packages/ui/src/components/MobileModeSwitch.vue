@@ -55,6 +55,7 @@ import {
   ChatDotRound,
   Check,
   Close,
+  DataAnalysis,
   EditPen,
   Lock,
   Platform,
@@ -72,6 +73,7 @@ let previousBodyOverflow = '';
 
 const ICONS: Record<string, Component> = {
   ChatDotRound,
+  DataAnalysis,
   EditPen,
   Platform,
   Lock,

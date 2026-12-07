@@ -20,13 +20,13 @@ afterEach(() => {
 describe('verifyLicenseCodeWithKey · MOBILE_MODE 免激活', () => {
   it('MOBILE_MODE：任意码都 valid；配置了构建模式时只下发本包移动模式', () => {
     process.env.MOBILE_MODE = '1';
-    process.env.YZ_BUILD_MODES = 'office,novel,shop,ops,sec,design-studio,learning,career';
+    process.env.YZ_BUILD_MODES = 'office,novel,shop,ops,sec,design-studio,learning,visual-learning,career';
     for (const code of ['garbage', '', 'not.a.code']) {
       const r = verifyLicenseCodeWithKey(code, 'no-key-needed', IDENTITY, 'lite');
       expect(r.valid, `code=${code}`).toBe(true);
       expect(r.edition).toBe('pro');
       expect(r.buildEdition).toBe('pro');
-      expect(r.modes).toEqual(['office', 'novel', 'shop', 'ops', 'sec', 'design-studio', 'learning', 'career']);
+      expect(r.modes).toEqual(['office', 'novel', 'shop', 'ops', 'sec', 'design-studio', 'learning', 'visual-learning', 'career']);
       expect(r.reason).toBe('mobile-full');
       expect(r.expireAt).toBeNull();
     }

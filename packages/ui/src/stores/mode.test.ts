@@ -171,7 +171,7 @@ describe('模式定义完整性（路由与插件依赖）', () => {
 
   it('模式定义与 openspec 表格一致（含 live / wf / rpa / clip / director / design-studio / novel / shop / learning / career / game-studio；douyin 已于 2026-10-16 下线）', async () => {
     const m = await freshModule(new LocalStorageStub());
-    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'live', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'shop', 'learning', 'career', 'game-studio']);
+    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'live', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio']);
     expect(m.modeRoute('office')).toBe('/chat');
     const live = m.MODE_DEFS.find((d) => d.key === 'live');
     expect(live?.label).toBe('直播模式');
@@ -206,6 +206,10 @@ describe('模式定义完整性（路由与插件依赖）', () => {
     expect(career?.pluginId).toBe('career-mode');
     expect(career?.route).toBe('/career');
     expect(career?.desktopOnly).toBeUndefined();
+    const visualLearning = m.MODE_DEFS.find((d) => d.key === 'visual-learning');
+    expect(visualLearning?.pluginId).toBe('visual-learning-mode');
+    expect(visualLearning?.route).toBe('/visual-learning');
+    expect(visualLearning?.desktopOnly).toBeUndefined();
     const gameStudio = m.MODE_DEFS.find((d) => d.key === 'game-studio');
     expect(gameStudio?.pluginId).toBe('game-studio');
     expect(gameStudio?.desktopOnly).toBe(true);

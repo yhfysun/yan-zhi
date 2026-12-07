@@ -215,10 +215,10 @@ describe('Android 打包链接线', () => {
     expect(fetchIndex).toBeLessThan(applyIndex);
   });
 
-  it('★ 移动发行配置是唯一真相源：七模式、保留 TTS/皮肤/远控控制端，排除 Git/CICD/Java', () => {
+  it('★ 移动发行配置是唯一真相源：九模式、保留 TTS/皮肤/远控控制端，排除 Git/CICD/Java', () => {
     const profile = JSON.parse(readFileSync(resolve(REPO_ROOT, 'build/mobile.catalog.json'), 'utf8'));
 
-    expect(profile.modes).toEqual(['office', 'novel', 'shop', 'ops', 'sec', 'learning', 'career']);
+    expect(profile.modes).toEqual(['office', 'novel', 'shop', 'ops', 'sec', 'design-studio', 'learning', 'visual-learning', 'career']);
     expect(profile.plugins).toEqual(expect.arrayContaining([
       'office-core',
       'novel-studio',
@@ -226,6 +226,7 @@ describe('Android 打包链接线', () => {
       'ops-shell',
       'sec-lab',
       'learning-mode',
+      'visual-learning-mode',
       'career-mode',
       'remote-control',
       'skins',

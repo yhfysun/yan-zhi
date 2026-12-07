@@ -813,6 +813,7 @@ const ROUTE_TITLES: Record<string, string> = {
   shop: '店铺运营',
   'learning-v2': '学习',
   learning: '学习',
+  'visual-learning': '视觉学习',
   career: '求职',
   workflow: '工作流',
   automation: '自动化',
@@ -834,6 +835,7 @@ const pageTitle = computed(() => {
   if (route.path.startsWith('/sec')) return '安全';
   if (route.path.startsWith('/shop')) return '店铺运营';
   if (route.path.startsWith('/learning')) return '学习';
+  if (route.path.startsWith('/visual-learning')) return '视觉学习';
   if (route.path.startsWith('/career')) return '求职';
   return '言智';
 });

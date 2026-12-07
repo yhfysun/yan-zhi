@@ -90,6 +90,7 @@ const forbiddenSlimEntries = [
   'assets/public/nodejs/dist/apps/server/src/routes/env.js',
   'assets/public/nodejs/dist/apps/server/src/routes/debug.js',
   'assets/public/nodejs/dist/plugins/builtin/learning-mode/frontend/',
+  'assets/public/nodejs/dist/plugins/builtin/visual-learning-mode/frontend/',
   'assets/public/nodejs/dist/plugins/builtin/shop-ops/frontend/',
   'assets/public/nodejs/dist/plugins/builtin/ops-shell/frontend/',
   'assets/public/nodejs/dist/plugins/builtin/sec-lab/frontend/',

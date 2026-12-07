@@ -84,6 +84,24 @@
       "notes": "默认只在 Pro 档随包；学习数据、API 与学习陪练智能体留在基座，插件只贡献模式与页面入口",
       "frontendBundle": true
     },
+    "visual-learning-mode": {
+      "kind": "mode",
+      "modeKey": "visual-learning",
+      "label": "视觉学习模式",
+      "desc": "数学图像 · 物理运动与场 · 医学三维图鉴 · 分科场景配置",
+      "icon": "DataAnalysis",
+      "route": "/visual-learning",
+      "backendEntry": "apps/server/src/plugins/visual-learning-mode.ts",
+      "manifestExport": "visualLearningModeManifest",
+      "backendNoop": true,
+      "frontendViews": [
+        "views/VisualLearningWorkbench.vue",
+        "components/learning/visual/**"
+      ],
+      "defaultEnabled": true,
+      "notes": "独立顶层视觉学习模式；场景公式与数据留在共享包，插件贡献模式和可配置入口。",
+      "frontendBundle": true
+    },
     "career-mode": {
       "kind": "mode",
       "modeKey": "career",
@@ -370,6 +388,7 @@
       "wf-mode",
       "rpa-mode",
       "learning-mode",
+      "visual-learning-mode",
       "game-studio",
       "clip-mode",
       "director-mode",
