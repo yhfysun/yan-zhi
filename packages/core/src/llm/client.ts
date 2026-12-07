@@ -2,7 +2,7 @@
 // 浏览器端通过 PlatformAdapter.llmProxyBase 走后端代理（/api/llm 下的接口），避免 CORS 且不暴露 API Key；
 // server 端（无 llmProxyBase）直连上游。
 import type { Platform, Model, Message, ChatChunk, ChatRequest, TokenUsageDetail } from '@yan-zhi/shared';
-import { isResponsesProtocol, isWebSessionProtocol, normalizeOpenAiUsage } from '@yan-zhi/shared';
+import { isResponsesProtocol, isSubscriptionProtocol, isWebSessionProtocol, normalizeOpenAiUsage } from '@yan-zhi/shared';
 import { getPlatformAdapter } from '../platform/types';
 import { parseSSE } from './stream';
 import { withUsageHook, type UsageCallback } from './usage-hook.js';
@@ -537,8 +537,9 @@ export class LlmClient {
    *  不能复用 OpenAI 的组装与解析，也不能复用 Anthropic 的。三者在此分派。 */
   private get isResponses() { return isResponsesProtocol(this.platform.protocol); }
   private get isWebSession() { return isWebSessionProtocol(this.platform.protocol); }
+  private get isSubscription() { return isSubscriptionProtocol(this.platform.protocol); }
   /** Anthropic 官方协议不提供 embeddings 接口，上层 UI 应据此隐藏相关入口。 */
-  get supportsEmbeddings() { return !this.isAnthropic && !this.isWebSession; }
+  get supportsEmbeddings() { return !this.isAnthropic && !this.isWebSession && !this.isSubscription; }
 
   /** 后端 LLM 代理基址（浏览器端注入）；server 端无此字段则直连上游 */
   private get proxyBase(): string | undefined {
@@ -753,6 +754,10 @@ export class LlmClient {
       yield* this.webSessionStream(messages, options);
       return;
     }
+    if (this.isSubscription) {
+      yield* this.subscriptionStream(messages, options);
+      return;
+    }
     if (this.isResponses) {
       yield* this.responsesStream(messages, options);
       return;
@@ -868,6 +873,75 @@ export class LlmClient {
       model: { modelId: this.model.modelId },
       messages,
       signal: options?.signal,
+    });
+  }
+
+  /**
+   * 订阅账号流式调用。浏览器端只把已清洗的标准消息发给后端，token 与 OAuth
+   * 状态永远不进入渲染进程；server 端直接调用注入的 adapter。
+   */
+  private async *subscriptionStream(
+    messages: Message[],
+    options?: {
+      tools?: unknown[];
+      temperature?: number;
+      maxTokens?: number;
+      topP?: number;
+      reasoningEffort?: string;
+      toolChoice?: ToolChoiceOption;
+      signal?: AbortSignal;
+    },
+  ): AsyncIterable<ChatChunk> {
+    const cleaned = this.sanitizeToolMessages(
+      messages.map((message) => this.toApiMessage(message)),
+      !!options?.tools?.length,
+    );
+    const payload = {
+      model: this.model.modelId,
+      messages: cleaned,
+      options: {
+        tools: options?.tools,
+        temperature: options?.temperature,
+        maxTokens: options?.maxTokens,
+        topP: options?.topP,
+        reasoningEffort: options?.reasoningEffort,
+        toolChoice: options?.toolChoice,
+      },
+    };
+    if (this.proxyBase) {
+      const response = await fetch(`${this.proxyBase}/subscription-chat`, {
+        method: 'POST',
+        headers: this.proxyAuthHeaders(),
+        body: JSON.stringify({
+          platformId: this.platform.id,
+          payload,
+        }),
+        signal: options?.signal,
+      });
+      if (!response.ok || !response.body) {
+        const text = await response.text().catch(() => '');
+        throw makeUpstreamError(response.status, response.statusText, `${this.proxyBase}/subscription-chat`, text, 300);
+      }
+      yield* parseSSE(response.body);
+      return;
+    }
+    const adapter = getPlatformAdapter().subscriptionChat;
+    if (!adapter) {
+      throw new Error('订阅模型适配器未初始化（仅服务端支持订阅模型）');
+    }
+    yield* adapter.chat({
+      platform: { id: this.platform.id },
+      model: { modelId: this.model.modelId },
+      messages: cleaned,
+      options: {
+        tools: options?.tools,
+        temperature: options?.temperature,
+        maxTokens: options?.maxTokens,
+        topP: options?.topP,
+        reasoningEffort: options?.reasoningEffort,
+        toolChoice: options?.toolChoice,
+        signal: options?.signal,
+      },
     });
   }
 
@@ -1060,6 +1134,29 @@ export class LlmClient {
         finishReason,
       };
     }
+    if (this.isSubscription) {
+      let content = '';
+      let reasoningContent = '';
+      let finishReason = 'stop';
+      let usage: ChatChunk['usage'];
+      const toolCalls: NonNullable<NonNullable<ChatChunk['delta']>['toolCalls']> = [];
+      for await (const chunk of this.subscriptionStream(messages, options)) {
+        if (chunk.delta?.content) content += chunk.delta.content;
+        if (chunk.delta?.reasoningContent) reasoningContent += chunk.delta.reasoningContent;
+        if (chunk.delta?.toolCalls) toolCalls.push(...chunk.delta.toolCalls);
+        if (chunk.finishReason) finishReason = chunk.finishReason;
+        if (chunk.usage) usage = chunk.usage;
+      }
+      return {
+        delta: {
+          ...(content ? { content } : {}),
+          ...(reasoningContent ? { reasoningContent } : {}),
+          ...(toolCalls.length ? { toolCalls } : {}),
+        },
+        finishReason,
+        ...(usage ? { usage } : {}),
+      };
+    }
     if (this.isResponses) {
       return this.responsesChat(messages, options);
     }
@@ -1158,7 +1255,7 @@ export class LlmClient {
   }
 
   async listModels(): Promise<{ id: string; type?: string }[]> {
-    if (this.isWebSession) return [];
+    if (this.isWebSession || this.isSubscription) return [];
     if (this.isAnthropic) {
       // 拉取失败（上游不支持 /v1/models 等）时返回空列表，由 UI 引导手动添加模型 ID
       try {
@@ -1190,6 +1287,9 @@ export class LlmClient {
 
   async ping(): Promise<boolean> {
     if (this.isWebSession) {
+      return (await this.chatTest()).ok;
+    }
+    if (this.isSubscription) {
       return (await this.chatTest()).ok;
     }
     if (this.isAnthropic) {
@@ -1232,6 +1332,29 @@ export class LlmClient {
           ok: false,
           durationMs: Date.now() - start,
           msg: e?.message || '网页会话调用失败',
+        };
+      }
+    }
+    if (this.isSubscription) {
+      const start = Date.now();
+      try {
+        const chunk = await this.chat(
+          [{ id: 't', conversationId: '', role: 'user', content: '请只回复：连接成功', createdAt: 0 }],
+          { maxTokens: 64 },
+        );
+        const content = String(chunk.delta?.content || '').trim();
+        return {
+          ok: !!content,
+          durationMs: Date.now() - start,
+          finishReason: chunk.finishReason,
+          content,
+          msg: content ? '订阅模型调用成功' : '订阅模型没有返回文本',
+        };
+      } catch (error: any) {
+        return {
+          ok: false,
+          durationMs: Date.now() - start,
+          msg: error?.message || '订阅模型调用失败',
         };
       }
     }
@@ -1462,8 +1585,8 @@ export class LlmClient {
   }
 
   async embeddings(input: string[]): Promise<number[][]> {
-    if (this.isWebSession) {
-      throw new Error('网页会话协议不支持 embeddings 接口');
+    if (this.isWebSession || this.isSubscription) {
+      throw new Error('当前模型协议不支持 embeddings 接口');
     }
     if (this.isAnthropic) {
       throw new Error('Anthropic 协议不支持 embeddings 接口（请使用支持 embeddings 的平台）');

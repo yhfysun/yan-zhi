@@ -14,9 +14,10 @@ import type { ExecutionEvidence } from '../execution.js';
  * - `openai-responses`：OpenAI **Responses API** 格式（`/v1/responses`）
  * - `anthropic`：Anthropic **Messages** 格式（`/v1/messages`）
  * - `web-session`：网页会话模型（服务端持久浏览器登录、DOM 提交、DOM 流式读回）
+ * - `subscription`：订阅账号模型（服务端 OAuth 登录，provider adapter 转换上游协议）
  * - `custom`：历史遗留值，**语义未定义**，运行时一律按 `openai` 处理；UI 不再提供该选项
  */
-export type Protocol = 'openai' | 'openai-responses' | 'anthropic' | 'web-session' | 'custom';
+export type Protocol = 'openai' | 'openai-responses' | 'anthropic' | 'web-session' | 'subscription' | 'custom';
 
 /** 是否为 Responses API 协议 */
 export function isResponsesProtocol(p: unknown): boolean {
@@ -35,6 +36,7 @@ export function normalizeProtocol(p: unknown): Protocol {
   if (v === 'openai-responses') return 'openai-responses';
   if (v === 'anthropic') return 'anthropic';
   if (v === 'web-session') return 'web-session';
+  if (v === 'subscription') return 'subscription';
   if (v === 'openai' || v === 'custom' || v === '') return 'openai';
   return 'openai'; // 未知值保守回落：Chat Completions 是兼容性最广的一种
 }

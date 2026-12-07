@@ -85,6 +85,31 @@ export interface WebChatAdapter {
   }): AsyncIterable<ChatChunk>;
 }
 
+/**
+ * 订阅账号模型适配器（仅 server 端注入）。
+ *
+ * OAuth token 和 provider 协议差异都留在服务端；LlmClient 只负责传入标准化消息与
+ * 生成选项，并消费统一 ChatChunk。
+ */
+export interface SubscriptionChatAdapter {
+  chat(input: {
+    platform: { id: string };
+    model: { modelId: string };
+    messages: unknown[];
+    options?: {
+      tools?: unknown[];
+      temperature?: number;
+      maxTokens?: number;
+      topP?: number;
+      reasoningEffort?: string;
+      toolChoice?: unknown;
+      signal?: AbortSignal;
+      sessionId?: string;
+      fast?: boolean;
+    };
+  }): AsyncIterable<ChatChunk>;
+}
+
 /** MCP 子进程适配器（仅桌面端） */
 export interface McpProcessAdapter {
   start(command: string, args: string[], env: Record<string, string>): Promise<string>; // 返回 childId
@@ -123,6 +148,8 @@ export interface PlatformAdapter {
   llmKeyPool?: LlmKeyPoolAdapter;
   /** 网页会话适配器（仅 server 端注入）。浏览器端通过 llmProxyBase 走后端。 */
   webChat?: WebChatAdapter;
+  /** 订阅账号适配器（仅 server 端注入）。浏览器端通过 llmProxyBase 走后端。 */
+  subscriptionChat?: SubscriptionChatAdapter;
   /**
    * 授权码读取器（浏览器端注入）。走后端 LLM 代理时，请求必须带 `x-license` 头，
    * 否则开启授权门禁（YZ_LICENSE_GUARD=1）的部署会一律 403。
