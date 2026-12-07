@@ -6,6 +6,9 @@ import {
   listCodexAccounts,
   persistCodexSession,
   removeCodexAccount,
+  saveCodexAccountModels,
+  saveCodexAccountUsage,
+  syncCodexModelUnion,
   syncCodexModels,
 } from '../src/services/subscription-store.js';
 
@@ -76,10 +79,39 @@ describe('订阅账号持久化', () => {
     expect(model).toMatchObject({ alias: '我的 Codex', context_window: 200000 });
   });
 
+  it('多个账号的模型目录取并集，账号状态带各自额度', () => {
+    const first = listCodexAccounts(USER_ID, platformId)[0];
+    saveCodexAccountModels(first.id, [{
+      id: 'gpt-5.4-codex',
+      name: 'GPT-5.4 Codex',
+      contextWindow: 400000,
+    }]);
+    const second = persistCodexSession(USER_ID, platformId, {
+      accessToken: 'second-access',
+      refreshToken: 'second-refresh',
+      expiresAt: Date.now() + 3600_000,
+      accountId: 'acct_store_2',
+      email: 'second@example.com',
+      planType: 'pro',
+    });
+    saveCodexAccountModels(second.id, [{ id: 'account-only-model', name: 'Account Only' }]);
+    saveCodexAccountUsage(second.id, {
+      windows: [{ kind: 'weekly', usedPercent: 73, resetsAt: Date.now() + 3600_000 }],
+      refreshedAt: Date.now(),
+    });
+    const models = syncCodexModelUnion(USER_ID, platformId);
+    expect(models.map((model) => model.id)).toEqual(expect.arrayContaining(['gpt-5.4-codex', 'account-only-model']));
+    const status = getSubscriptionPlatformStatus(USER_ID, platformId);
+    expect(status.models).toHaveLength(2);
+    expect(status.accounts.find((account) => account.accountKey === 'acct_store_2')?.usage?.windows[0].usedPercent).toBe(73);
+  });
+
   it('移除最后一个账号后禁用平台和模型', () => {
-    const account = listCodexAccounts(USER_ID, platformId)[0];
-    expect(account).toBeTruthy();
-    expect(removeCodexAccount(USER_ID, account.id)).toBe(true);
+    const accounts = listCodexAccounts(USER_ID, platformId);
+    expect(accounts.length).toBeGreaterThanOrEqual(2);
+    for (const account of accounts) {
+      expect(removeCodexAccount(USER_ID, account.id)).toBe(true);
+    }
     const platform = db.prepare('SELECT llm_enabled FROM platform WHERE id = ?').get(platformId) as any;
     const model = db.prepare('SELECT enabled FROM model WHERE platform_id = ?').get(platformId) as any;
     expect(platform.llm_enabled).toBe(0);

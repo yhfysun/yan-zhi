@@ -18,7 +18,7 @@ import {
   persistCodexSession,
   saveCodexAccountModels,
   saveCodexAccountUsage,
-  syncCodexModels,
+  syncCodexModelUnion,
 } from './subscription-store.js';
 
 const FLOW_TIMEOUT_MS = 180_000;
@@ -139,7 +139,7 @@ async function finishLogin(attempt: PendingCodexLogin, code: string): Promise<vo
       saveCodexAccountModels(accountRow.id, models);
       if (usage) saveCodexAccountUsage(accountRow.id, usage);
     }
-    syncCodexModels(attempt.userId, attempt.platformId, models);
+    syncCodexModelUnion(attempt.userId, attempt.platformId);
     attempt.status = {
       status: 'success',
       account,

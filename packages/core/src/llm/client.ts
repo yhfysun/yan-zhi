@@ -735,7 +735,7 @@ export class LlmClient {
 
   async *chatStream(
     messages: Message[],
-    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal; onUsage?: UsageCallback },
+    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal; sessionId?: string; onUsage?: UsageCallback },
   ): AsyncIterable<ChatChunk> {
     // ★ 费用接线（2026-10-17）：onUsage 钩子包在**最外层** —— 三条协议路径与各自的
     //   重试/降级分支因此全部覆盖。挂在某个分支上必然漏（本项目"同一语义多处收口"的老教训）。
@@ -750,7 +750,7 @@ export class LlmClient {
   /** chatStream 的协议分派 + 重试/降级（抽出来只为让 onUsage 钩子能整体包住它，行为不变） */
   private async *chatStreamInner(
     messages: Message[],
-    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal },
+    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal; sessionId?: string },
   ): AsyncIterable<ChatChunk> {
     if (this.isWebSession) {
       yield* this.webSessionStream(messages, options);
@@ -892,6 +892,7 @@ export class LlmClient {
       reasoningEffort?: string;
       toolChoice?: ToolChoiceOption;
       signal?: AbortSignal;
+      sessionId?: string;
     },
   ): AsyncIterable<ChatChunk> {
     const cleaned = this.sanitizeToolMessages(
@@ -908,6 +909,7 @@ export class LlmClient {
         topP: options?.topP,
         reasoningEffort: options?.reasoningEffort,
         toolChoice: options?.toolChoice,
+        sessionId: options?.sessionId,
       },
     };
     if (this.proxyBase) {
@@ -943,6 +945,7 @@ export class LlmClient {
         reasoningEffort: options?.reasoningEffort,
         toolChoice: options?.toolChoice,
         signal: options?.signal,
+        sessionId: options?.sessionId,
       },
     });
   }
@@ -1107,7 +1110,7 @@ export class LlmClient {
 
   async chat(
     messages: Message[],
-    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal; onUsage?: UsageCallback },
+    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal; sessionId?: string; onUsage?: UsageCallback },
   ): Promise<ChatChunk> {
     const chunk = await this.chatInner(messages, options);
     if (options?.onUsage) {
@@ -1122,7 +1125,7 @@ export class LlmClient {
   /** chat 的协议分派（抽出来同 chatStreamInner：让 onUsage 能在统一位置回调） */
   private async chatInner(
     messages: Message[],
-    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal },
+    options?: { tools?: unknown[]; temperature?: number; maxTokens?: number; topP?: number; frequencyPenalty?: number; presencePenalty?: number; reasoningEffort?: string; responseFormat?: { type: 'json_object' | 'json_schema'; json_schema?: unknown }; toolChoice?: ToolChoiceOption; signal?: AbortSignal; sessionId?: string },
   ): Promise<ChatChunk> {
     if (this.isWebSession) {
       let content = '';

@@ -17,6 +17,7 @@ import {
   refreshCodexSession,
   type CodexSession,
 } from './subscription-codex.js';
+import type { CodexPoolAccount } from './subscription-codex-pool.js';
 
 const CODEX_PLATFORM_PREFIX = 'sub_codex_';
 
@@ -75,6 +76,7 @@ function rowToAccount(row: SubscriptionAccountRow): SubscriptionAccountView {
     ...(row.plan_type ? { planType: row.plan_type } : {}),
     status: row.status,
     ...(row.expires_at ? { expiresAt: row.expires_at } : {}),
+    ...(parseUsage(row) ? { usage: parseUsage(row)! } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -309,7 +311,33 @@ export function syncCodexModels(userId: string, platformId: string, models: Subs
       }
     }
   })();
-  db.prepare('UPDATE platform SET llm_enabled = 1 WHERE id = ? AND user_id = ?').run(platformId, userId);
+  db.prepare('UPDATE platform SET llm_enabled = ? WHERE id = ? AND user_id = ?')
+    .run(remoteIds.size > 0 ? 1 : 0, platformId, userId);
+}
+
+export function syncCodexModelUnion(userId: string, platformId: string): SubscriptionModelView[] {
+  const models = new Map<string, SubscriptionModelView>();
+  for (const account of listCodexAccounts(userId, platformId)) {
+    for (const model of parseModels(account)) {
+      const current = models.get(model.id);
+      if (!current) {
+        models.set(model.id, model);
+        continue;
+      }
+      models.set(model.id, {
+        ...current,
+        ...model,
+        contextWindow: Math.min(current.contextWindow || model.contextWindow || Infinity, model.contextWindow || current.contextWindow || Infinity),
+        reasoningEfforts: [...new Set([...(current.reasoningEfforts || []), ...(model.reasoningEfforts || [])])],
+      });
+    }
+  }
+  const union = [...models.values()].map((model) => ({
+    ...model,
+    ...(Number.isFinite(model.contextWindow) ? {} : { contextWindow: undefined }),
+  }));
+  syncCodexModels(userId, platformId, union);
+  return union;
 }
 
 export async function refreshCodexAccount(
@@ -325,14 +353,20 @@ export async function refreshCodexAccount(
   ]);
   saveCodexAccountModels(row.id, models);
   if (usage) saveCodexAccountUsage(row.id, usage);
-  syncCodexModels(userId, row.platform_id, models);
+  syncCodexModelUnion(userId, row.platform_id);
   const updated = getCodexAccount(userId, row.id)!;
   return { account: rowToAccount(updated), models, ...(usage ? { usage } : {}) };
 }
 
 export function getSubscriptionPlatformStatus(userId: string, platformId: string): SubscriptionPlatformStatus {
   const accounts = listCodexAccounts(userId, platformId);
-  const models = parseModels(accounts[0]);
+  const modelMap = new Map<string, SubscriptionModelView>();
+  for (const account of accounts) {
+    for (const model of parseModels(account)) {
+      if (!modelMap.has(model.id)) modelMap.set(model.id, model);
+    }
+  }
+  const models = [...modelMap.values()];
   const usage = parseUsage(accounts[0]);
   return {
     platformId,
@@ -351,6 +385,7 @@ export function removeCodexAccount(userId: string, accountIdValue: string): bool
     db.prepare('UPDATE platform SET llm_enabled = 0 WHERE id = ? AND user_id = ?').run(row.platform_id, userId);
     db.prepare('UPDATE model SET enabled = 0 WHERE platform_id = ? AND user_id = ?').run(row.platform_id, userId);
   }
+  syncCodexModelUnion(userId, row.platform_id);
   return true;
 }
 
@@ -361,4 +396,12 @@ export function getPrimaryCodexAccount(userId: string, platformId: string): Subs
 export function touchCodexAccount(accountIdValue: string): void {
   db.prepare('UPDATE subscription_account SET last_used_at = ?, updated_at = ? WHERE id = ?')
     .run(Date.now(), Date.now(), accountIdValue);
+}
+
+export function listCodexPoolAccounts(userId: string, platformId: string): Array<CodexPoolAccount & SubscriptionAccountRow> {
+  return listCodexAccounts(userId, platformId).map((row) => ({
+    ...row,
+    usage: parseUsage(row),
+    lastUsedAt: row.last_used_at || undefined,
+  })) as Array<CodexPoolAccount & SubscriptionAccountRow>;
 }

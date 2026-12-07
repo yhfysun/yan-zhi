@@ -19,6 +19,7 @@ export interface SubscriptionAccountView {
   planType?: string;
   status: SubscriptionAccountStatus;
   expiresAt?: number;
+  usage?: SubscriptionUsageView;
   createdAt: number;
   updatedAt: number;
 }

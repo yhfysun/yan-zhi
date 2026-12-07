@@ -156,6 +156,30 @@ describe('Codex 订阅适配', () => {
     });
   });
 
+  it('429 响应会把重置时间挂到错误上供账号池冷却', async () => {
+    const session = {
+      accessToken: 'access_rate',
+      refreshToken: 'refresh_rate',
+      expiresAt: Date.now() + 3600_000,
+      accountId: 'acct_rate',
+    };
+    await expect((async () => {
+      for await (const _chunk of streamCodexChat({
+        session,
+        model: 'gpt-5.4-codex',
+        messages: [{ role: 'user', content: 'x' }],
+        fetchFn: (async () => new Response(JSON.stringify({
+          error: { code: 'rate_limit_exceeded', resets_in_seconds: 3600 },
+        }), {
+          status: 429,
+          headers: { 'content-type': 'application/json' },
+        })) as typeof fetch,
+      })) {
+        // consume
+      }
+    })()).rejects.toMatchObject({ status: 429, retryAfterMs: 3_600_000 });
+  });
+
   it('目录过滤隐藏模型并保留推理档位与 fast 标记', () => {
     const models = mapCodexModels({
       models: [

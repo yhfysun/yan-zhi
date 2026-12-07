@@ -226,6 +226,37 @@ async function oauthError(response: Response, label: string): Promise<LlmUpstrea
   );
 }
 
+function codexRetryAfterMs(response: Response, text: string, now = Date.now()): number | undefined {
+  let payload: any;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    payload = undefined;
+  }
+  const candidates = [
+    payload?.resets_in_seconds,
+    payload?.reset_after_seconds,
+    payload?.resets_at,
+    payload?.reset_at,
+    payload?.error?.resets_in_seconds,
+    payload?.error?.reset_after_seconds,
+  ];
+  for (const value of candidates) {
+    const numeric = Number(value);
+    if (!Number.isFinite(numeric) || numeric <= 0) continue;
+    const timestamp = numeric > 10_000_000_000 ? numeric : numeric > 1_000_000_000 ? numeric * 1000 : now + numeric * 1000;
+    return Math.max(1, timestamp - now);
+  }
+  const retryAfter = response.headers.get('retry-after');
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds) && seconds > 0) return seconds * 1000;
+    const at = Date.parse(retryAfter);
+    if (Number.isFinite(at)) return Math.max(1, at - now);
+  }
+  return undefined;
+}
+
 export async function exchangeCodexCode(input: {
   code: string;
   codeVerifier: string;
@@ -468,11 +499,14 @@ export async function* streamCodexChat(input: {
       const parsed = JSON.parse(text);
       code = String(parsed?.error?.code || parsed?.code || '');
     } catch {}
-    throw new LlmUpstreamError(
+    const error = new LlmUpstreamError(
       response.status,
       `Codex 请求失败：HTTP ${response.status} ${response.statusText}${text ? ` ${text.slice(0, 300)}` : ''}`,
       code,
     );
+    const retryAfterMs = codexRetryAfterMs(response, text);
+    if (retryAfterMs) (error as any).retryAfterMs = retryAfterMs;
+    throw error;
   }
   yield* parseResponsesSSE(response.body, { idleTimeoutMs: 300_000 });
 }

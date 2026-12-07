@@ -4606,6 +4606,7 @@ async function runReActLoop(task: LlmTask, params: {
           presencePenalty: effOpts.presencePenalty,
           reasoningEffort: effOpts.reasoningEffort,
           signal: task.abortController.signal,
+          sessionId: task.conversationId,
           onUsage: usageRecorder('main'),
         };
 
@@ -4634,6 +4635,7 @@ async function runReActLoop(task: LlmTask, params: {
             await consumeStream({
               temperature: effOpts.temperature, maxTokens: effOpts.maxTokens,
               signal: task.abortController.signal,
+              sessionId: task.conversationId,
               onUsage: usageRecorder('main'),
             });
           } else if (isPoolFailoverable(e)) {
@@ -8296,6 +8298,7 @@ async function runSubAgentImpl(
           frequencyPenalty: agent.frequency_penalty,
           presencePenalty: agent.presence_penalty,
           signal: task.abortController.signal,
+          sessionId: `${task.conversationId}:${resolvedId}`,
           onUsage: subUsageRecorder,
         })) {
           if (chunk.usage) {
@@ -8342,6 +8345,7 @@ async function runSubAgentImpl(
           for await (const chunk of client.chatStream(llmMessages, {
             temperature: agent.temperature, maxTokens: agent.max_tokens,
             signal: task.abortController.signal,
+            sessionId: `${task.conversationId}:${resolvedId}`,
             onUsage: subUsageRecorder,
           })) {
             if (chunk.usage) { usageTokens = (chunk.usage.promptTokens || 0) + (chunk.usage.completionTokens || 0); }

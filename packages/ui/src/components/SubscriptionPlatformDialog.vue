@@ -44,6 +44,9 @@
               {{ account.planType || '订阅账号' }}
               · {{ account.status === 'connected' ? '已连接' : account.status === 'expired' ? '需重新登录' : '异常' }}
             </span>
+            <small v-if="account.usage?.windows?.length">
+              {{ account.usage.windows.map((window) => `${window.kind === 'session' ? '5h' : window.kind === 'weekly' ? '周' : '其他'} ${Math.round(window.usedPercent)}%`).join(' · ') }}
+            </small>
           </div>
           <el-tag size="small" :type="account.status === 'connected' ? 'success' : 'danger'">
             {{ status.models.length }} 个模型
@@ -55,7 +58,7 @@
               :loading="refreshing"
               aria-label="刷新订阅模型"
               title="刷新订阅模型"
-              @click="refresh"
+              @click="refresh(account.id)"
             />
             <el-button
               text
@@ -68,6 +71,11 @@
             />
           </div>
         </article>
+        <div class="account-tools">
+          <el-button text type="primary" :icon="UserPlus" :loading="starting" @click="startLogin">
+            添加账号
+          </el-button>
+        </div>
       </div>
 
       <div v-if="status?.models.length" class="model-strip">
@@ -116,7 +124,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { LogIn, RefreshCw, Trash2 } from 'lucide-vue-next';
+import { LogIn, RefreshCw, Trash2, UserPlus } from 'lucide-vue-next';
 import type {
   SubscriptionLoginStart,
   SubscriptionLoginStatus,
@@ -230,12 +238,10 @@ async function submitManual(): Promise<void> {
   }
 }
 
-async function refresh(): Promise<void> {
-  const account = status.value?.accounts[0];
-  if (!account) return;
+async function refresh(accountId: string): Promise<void> {
   refreshing.value = true;
   try {
-    const result = await api.post(`/subscriptions/codex/refresh`, { accountId: account.id });
+    const result = await api.post(`/subscriptions/codex/refresh`, { accountId });
     if ('error' in result) {
       ElMessage.error(result.error);
       return;
@@ -312,7 +318,12 @@ watch(() => props.modelValue, (open) => {
 .account-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .account-main strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .account-main span { font-size: 12px; color: var(--color-text-secondary); }
+.account-main small { font-size: 11px; color: var(--color-text-secondary); }
 .account-actions { display: flex; align-items: center; gap: 2px; }
+.account-tools {
+  display: flex; justify-content: flex-end; padding: 8px 12px;
+  border-top: 1px solid var(--color-border); background: var(--glass-bg);
+}
 .model-strip { display: flex; flex-wrap: wrap; gap: 8px; }
 .model-chip {
   max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
