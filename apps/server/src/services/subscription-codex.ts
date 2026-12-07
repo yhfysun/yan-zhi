@@ -20,6 +20,10 @@ export const CODEX_TOKEN_URL = 'https://auth.openai.com/oauth/token';
 export const CODEX_API_URL = 'https://chatgpt.com/backend-api/codex/responses';
 export const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models';
 export const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
+export const CODEX_SEARCH_URL = 'https://chatgpt.com/backend-api/codex/alpha/search';
+export const CODEX_IMAGE_GENERATE_URL = 'https://chatgpt.com/backend-api/codex/images/generations';
+export const CODEX_SEARCH_MODEL = 'gpt-5.6-terra';
+export const CODEX_IMAGE_MODEL = 'gpt-image-2';
 export const CODEX_CLIENT_VERSION = '0.153.4';
 export const CODEX_PREEMPT_MS = 5 * 60_000;
 
@@ -29,6 +33,8 @@ const CODEX_ENDPOINT_ENV = {
   api: 'YZ_CODEX_API_URL',
   models: 'YZ_CODEX_MODELS_URL',
   usage: 'YZ_CODEX_USAGE_URL',
+  search: 'YZ_CODEX_SEARCH_URL',
+  image: 'YZ_CODEX_IMAGE_GENERATE_URL',
 } as const;
 
 const CODEX_ENDPOINT_DEFAULTS = {
@@ -37,9 +43,11 @@ const CODEX_ENDPOINT_DEFAULTS = {
   api: CODEX_API_URL,
   models: CODEX_MODELS_URL,
   usage: CODEX_USAGE_URL,
+  search: CODEX_SEARCH_URL,
+  image: CODEX_IMAGE_GENERATE_URL,
 } as const;
 
-function codexEndpoint(kind: keyof typeof CODEX_ENDPOINT_DEFAULTS): string {
+export function codexEndpoint(kind: keyof typeof CODEX_ENDPOINT_DEFAULTS): string {
   const raw = process.env[CODEX_ENDPOINT_ENV[kind]]?.trim();
   if (!raw) return CODEX_ENDPOINT_DEFAULTS[kind];
   const url = new URL(raw);
@@ -226,7 +234,7 @@ async function oauthError(response: Response, label: string): Promise<LlmUpstrea
   );
 }
 
-function codexRetryAfterMs(response: Response, text: string, now = Date.now()): number | undefined {
+export function codexRetryAfterMs(response: Response, text: string, now = Date.now()): number | undefined {
   let payload: any;
   try {
     payload = JSON.parse(text);
@@ -302,7 +310,7 @@ export function isPermanentCodexRefreshError(error: unknown): boolean {
   return error instanceof LlmUpstreamError && PERMANENT_REFRESH_CODES.has(error.code);
 }
 
-function authHeaders(session: CodexSession, sessionId?: string): Record<string, string> {
+export function codexAuthHeaders(session: CodexSession, sessionId?: string): Record<string, string> {
   return {
     authorization: `Bearer ${session.accessToken}`,
     'chatgpt-account-id': session.accountId,
@@ -400,7 +408,7 @@ export async function listCodexModels(
 ): Promise<SubscriptionModelView[]> {
   const url = `${modelsUrl ?? codexEndpoint('models')}?client_version=${encodeURIComponent(CODEX_CLIENT_VERSION)}`;
   const response = await fetchFn(url, {
-    headers: { ...authHeaders(session), accept: 'application/json' },
+    headers: { ...codexAuthHeaders(session), accept: 'application/json' },
     signal,
   });
   if (!response.ok) throw await oauthError(response, '读取 Codex 模型目录');
@@ -461,7 +469,7 @@ export async function fetchCodexUsage(
   usageUrl?: string,
 ): Promise<SubscriptionUsageView> {
   const response = await fetchFn(usageUrl ?? codexEndpoint('usage'), {
-    headers: { ...authHeaders(session), accept: 'application/json' },
+    headers: { ...codexAuthHeaders(session), accept: 'application/json' },
     signal,
   });
   if (!response.ok) throw await oauthError(response, '读取 Codex 订阅额度');
@@ -485,7 +493,7 @@ export async function* streamCodexChat(input: {
   const response = await fetchFn(input.apiUrl ?? codexEndpoint('api'), {
     method: 'POST',
     headers: {
-      ...authHeaders(input.session, input.options?.sessionId),
+      ...codexAuthHeaders(input.session, input.options?.sessionId),
       accept: 'text/event-stream',
       'content-type': 'application/json',
     },

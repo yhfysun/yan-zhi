@@ -50,6 +50,7 @@ export const CLIP_AGENT_BUILTIN_TOOLS = [
   // 配音与音色（要旁白/解说时）与 AI 素材生成（缺空镜时）
   'api_tts_speak', 'api_tts_voices',
   'api_image_generate', 'api_video_generate', 'api_video_status',
+  'api_codex_image_generate',
   // 本地 AI 配乐：模型写和弦/旋律，本地合成器出器乐 BGM（免版权、BPM 精确）
   // 想让它「唱」时还需要歌声合成运行时（DiffSinger ONNX，按需安装）
   'music_compose', 'media_install_singing',

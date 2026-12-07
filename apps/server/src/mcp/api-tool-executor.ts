@@ -93,6 +93,10 @@ import {
 } from '../services/web-session-chat.js';
 import { parseStoredWebSessionConfig } from '../services/web-session-config.js';
 import {
+  generateCodexSubscriptionImage,
+  searchCodexSubscription,
+} from '../services/subscription-codex-tools.js';
+import {
   buildMulticamFromFiles, planMulticamCuts, buildMulticamSegments, insertMulticamSegments,
   makeMulticamGroup, computeBeatBoundaries,
 } from '../services/clip-multicam.js';
@@ -489,6 +493,8 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_document_type_list',
   // AI 媒体生成（文生图/文生视频，agnes 平台）
   'api_image_generate', 'api_video_generate', 'api_video_status',
+  // ChatGPT/Codex 订阅专属通道（OAuth 账号池，与平台 API Key 媒体工具分开）
+  'api_codex_web_search', 'api_codex_image_generate',
   'api_web_connector_list', 'api_web_connector_chat',
   // 文字转语音（模型层 + 系统语音兜底）+ 音色枚举
   'api_tts_speak', 'api_tts_voices',
@@ -708,6 +714,58 @@ export function mediaTarget(opts: {
     dir: process.env.DATA_DIR ? path.join(process.env.DATA_DIR, sub) : path.resolve(sub),
     urlBase: `/api/generated/${opts.kind}`,
   };
+}
+
+async function codexWebSearchTool(args: Record<string, unknown>, userId?: string): Promise<MpcToolExecutionResult> {
+  const result = await searchCodexSubscription({
+    userId: requireUser(userId),
+    query: str(args, 'query'),
+    maxResults: Number(args.maxResults) || undefined,
+  });
+  return ok(JSON.stringify(result));
+}
+
+function codexImageExtension(mediaType: string): string {
+  if (mediaType === 'image/jpeg') return 'jpg';
+  if (mediaType === 'image/webp') return 'webp';
+  return 'png';
+}
+
+async function codexImageGenerateTool(
+  args: Record<string, unknown>,
+  userId?: string,
+  conversationId?: string,
+): Promise<MpcToolExecutionResult> {
+  const result = await generateCodexSubscriptionImage({
+    userId: requireUser(userId),
+    prompt: str(args, 'prompt'),
+    size: str(args, 'size') as any || undefined,
+    quality: str(args, 'quality') as any || undefined,
+  });
+  const target = mediaTarget({ conversationId, kind: 'images' });
+  await mkdir(target.dir, { recursive: true });
+  const artifacts: Array<{ url: string; file: string; mediaType: string }> = [];
+  for (const [index, image] of result.images.entries()) {
+    const fileName = `codex-image-${Date.now()}-${uuid().slice(0, 8)}-${index}.${codexImageExtension(image.mediaType)}`;
+    const file = path.join(target.dir, fileName);
+    await writeFile(file, image.data);
+    artifacts.push({
+      url: `${target.urlBase}/${fileName}`,
+      file,
+      mediaType: image.mediaType,
+    });
+  }
+  const primary = artifacts[0];
+  const revisedPrompt = result.images.find((image) => image.revisedPrompt)?.revisedPrompt;
+  return ok(JSON.stringify({
+    type: 'image',
+    model: result.model,
+    description: str(args, 'prompt'),
+    url: primary.url,
+    file: primary.file,
+    ...(revisedPrompt ? { revisedPrompt } : {}),
+    ...(artifacts.length > 1 ? { images: artifacts } : {}),
+  }));
 }
 
 /**
@@ -6321,6 +6379,10 @@ export async function executeApiTool(
         return await webConnectorChat(args, userId);
       case 'api_image_generate':
         return await mediaGenerateImage(args, userId, conversationId);
+      case 'api_codex_web_search':
+        return await codexWebSearchTool(args, userId);
+      case 'api_codex_image_generate':
+        return await codexImageGenerateTool(args, userId, conversationId);
       case 'api_video_generate':
         return await mediaGenerateVideo(args, userId, conversationId);
       case 'api_video_status':

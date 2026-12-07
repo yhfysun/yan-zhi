@@ -38,6 +38,7 @@ db.exec(`
 /** 媒体生成/加工类工具（产物落会话交付目录，需登记）。与 llm-task-manager 的 MEDIA_TOOLS 同集。 */
 const MEDIA_TOOLS = new Set([
   'api_image_generate', 'api_video_generate', 'api_video_status',
+  'api_codex_image_generate',
   'api_tts_speak', 'api_srt_generate', 'media_compose', 'media_edit',
   // 本地 AI 配乐（music_compose）：产物是会话交付目录里的 m4a，不登记则文件管理看不到
   'music_compose',

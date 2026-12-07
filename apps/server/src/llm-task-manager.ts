@@ -350,6 +350,7 @@ const READONLY_PARALLEL_TOOLS = new Set<string>([
   'file_list',
   'code_search',
   'web_search',
+  'api_codex_web_search',
 ]);
 /** 兼容旧名（runTask 内多处引用）—— 新代码一律用 EMPTY_ARGS_THRESHOLD */
 const EMPTY_ARGS_DEGENERATE_THRESHOLD = EMPTY_ARGS_THRESHOLD;
@@ -10492,6 +10493,8 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     'api_code_definition',
     // AI 媒体生成：文生图/文生视频（agnes 平台专用端点），默认暴露让所有智能体都能直接出图/出片
     'api_image_generate', 'api_video_generate', 'api_video_status',
+    // ChatGPT/Codex 订阅通道：复用已登录的订阅账号池，默认暴露给所有智能体
+    'api_codex_web_search', 'api_codex_image_generate',
     // 短信验证码中继：手机上收到验证码后自动转发到本节点，默认暴露让所有智能体都能直接取用
     'api_verification_code_latest', 'api_verification_code_list',
     // 领域经验档案（自进化经验层，2026-10-09）：读=查历史坑/步骤/事实；写=当场沉淀经验。

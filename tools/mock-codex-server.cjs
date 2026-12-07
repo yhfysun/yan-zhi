@@ -3,6 +3,7 @@ const crypto = require('node:crypto');
 const http = require('node:http');
 
 const PORT = Number(process.env.YZ_CODEX_MOCK_PORT || 1456);
+const MOCK_PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 function jwt(payload) {
   return [
@@ -100,6 +101,31 @@ const server = http.createServer(async (req, res) => {
     });
     return;
   }
+  if (url.pathname === '/alpha/search') {
+    const body = JSON.parse(await readBody(req) || '{}');
+    const query = String(body.input || '').trim();
+    sendJson(res, {
+      output: `本地假 Codex 搜索完成：${query}`,
+      results: [
+        {
+          title: 'Mock Codex 搜索来源',
+          url: 'https://example.com/mock-codex-search',
+          snippet: '由 tools/mock-codex-server.cjs 返回，不访问真实网络。',
+        },
+      ],
+    });
+    return;
+  }
+  if (url.pathname === '/images/generations') {
+    const body = JSON.parse(await readBody(req) || '{}');
+    sendJson(res, {
+      data: [{
+        b64_json: MOCK_PNG_BASE64,
+        revised_prompt: `Mock gpt-image-2: ${String(body.prompt || '')}`,
+      }],
+    });
+    return;
+  }
   if (url.pathname === '/responses') {
     const raw = await readBody(req);
     const body = JSON.parse(raw || '{}');
@@ -143,4 +169,6 @@ server.listen(PORT, '127.0.0.1', () => {
   console.log(`[mock-codex] export YZ_CODEX_MODELS_URL=http://127.0.0.1:${PORT}/models`);
   console.log(`[mock-codex] export YZ_CODEX_USAGE_URL=http://127.0.0.1:${PORT}/usage`);
   console.log(`[mock-codex] export YZ_CODEX_API_URL=http://127.0.0.1:${PORT}/responses`);
+  console.log(`[mock-codex] export YZ_CODEX_SEARCH_URL=http://127.0.0.1:${PORT}/alpha/search`);
+  console.log(`[mock-codex] export YZ_CODEX_IMAGE_GENERATE_URL=http://127.0.0.1:${PORT}/images/generations`);
 });

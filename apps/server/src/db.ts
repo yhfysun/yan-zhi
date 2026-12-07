@@ -1613,6 +1613,8 @@ const DEFAULT_AGENT_BUILTIN_TOOLS = [
   // 联网搜索
   // web_search / web_fetch 工具已从项目移除；公开网页、视频与社区检索走 research_* 只读适配器。
   'research_search', 'research_read', 'research_transcript', 'research_channel_status',
+  // ChatGPT/Codex 订阅托管搜索与生图（有订阅账号时复用账号池；无账号时工具会给出明确提示）
+  'api_codex_web_search', 'api_codex_image_generate',
   // 网络安全
   'http_request', 'dns_lookup', 'port_scan', 'tcp_send', 'udp_send',
   // 子智能体（委派 / 列表 / 运行时现场生成）
@@ -2349,6 +2351,8 @@ const STORYBOARD_AGENT_BUILTIN_TOOLS = [
   'image_analyze',
   // 媒体产物：分镜出图 / 出片 / 台词配音 / 字幕 / 音视频合成（agnes 媒体模型 + 系统语音 + ffmpeg 兜底）
   'api_image_generate', 'api_video_generate', 'api_video_status', 'api_tts_speak', 'api_tts_voices', 'api_srt_generate', 'media_compose', 'media_edit', 'api_media_audio_sync', 'media_install_ffmpeg', 'media_install_ytdlp',
+  // Codex 订阅生图作为第二通道：账号池可用时优先消耗订阅额度
+  'api_codex_image_generate',
   // 网络素材获取 + 竖屏规格统一：找参考视频/空镜素材自己下载；多镜拼长视频前先统一规格
   'api_media_fetch', 'api_media_normalize',
   // 联网查风格参考与平台参数（委派 pageAgent）；list_models 用于生产段挑选可用的图/视频模型

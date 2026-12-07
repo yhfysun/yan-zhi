@@ -34,6 +34,7 @@ export const COMMON_DISCOVERY_TOOLS = [
   'tool_search',        // 关键词搜索
   'tool_detail',        // 查参数详情
   'install_resource',   // 统一安装（弹确认）
+  'api_codex_web_search', // ChatGPT/Codex 订阅托管搜索（无订阅账号时明确报登录提示）
 ];
 /**
  * ★ 合并：发现工具跟着"文件工具"一起下发。

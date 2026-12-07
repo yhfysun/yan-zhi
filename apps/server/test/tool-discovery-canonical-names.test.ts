@@ -24,6 +24,8 @@ describe('工具发现名称统一', () => {
     const names = [...getApiToolRegistry().values()].flat().map((tool) => tool.name);
     expect(names).toContain('tool_search');
     expect(names).toContain('tool_detail');
+    expect(names).toContain('api_codex_web_search');
+    expect(names).toContain('api_codex_image_generate');
     expect(names).not.toContain('api_tool_search');
     expect(names).not.toContain('api_tool_detail');
   });
@@ -33,5 +35,7 @@ describe('工具发现名称统一', () => {
     expect(SUPPORTED_API_TOOLS.has('tool_detail')).toBe(true);
     expect(isApiExecutableTool('api_tool_search')).toBe(true);
     expect(isApiExecutableTool('api_tool_detail')).toBe(true);
+    expect(SUPPORTED_API_TOOLS.has('api_codex_web_search')).toBe(true);
+    expect(SUPPORTED_API_TOOLS.has('api_codex_image_generate')).toBe(true);
   });
 });

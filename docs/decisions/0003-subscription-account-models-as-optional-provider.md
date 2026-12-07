@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted
 
 ## Date
 
@@ -41,6 +41,8 @@ Proposed
 6. 订阅平台创建后默认禁用，用户主动完成登录并同步模型后才启用。上游失效时只能禁用
    订阅 provider，不得影响普通 API Key 平台。
 7. 如移植 MIT 仓库代码，保留版权与许可声明，记录修改；代码许可不替代上游服务条款。
+8. 订阅附赠工具按 provider 独立命名并复用账号池。Codex 只提供搜索和生图；
+   视频生成属于 Grok，在 Grok provider 接入前不暴露伪 Codex 视频工具。
 
 ## Alternatives Considered
 
@@ -72,6 +74,9 @@ Proposed
 
 - `Protocol`、`LlmClient`、模型平台 UI 和订阅账号服务需要新增代码。
 - 需要新增 OAuth 回调、token 刷新、额度缓存、账号池和 provider fixture 测试。
+- 搜索与生图是非公开上游接口，必须设响应大小、URL 协议、图片格式和失败切换边界；
+  接口变化时只禁用对应工具，不能影响普通聊天与 API Key 平台。
+- 视频能力跟随 provider 接入，不应把 Grok 的视频接口归到 Codex 能力名下。
 - 订阅模型默认不能共享，远程访问和移动端 OAuth 体验需要单独设计。
 - 上游接口变化会带来持续维护成本，必须接受快速禁用和独立升级。
 - 现有 Agent、任务、候选池和本地网关可以直接复用，避免长期双轨。
@@ -82,5 +87,6 @@ Proposed
 - token 只在服务端解密，API、日志和错误详情不泄露原始凭据。
 - Codex 基础流式、工具调用、reasoning 回放和模型目录测试通过。
 - 429 重置时间解析和多账号前段 failover 测试通过。
+- Codex 搜索请求、来源过滤、生图解析、429 换号和执行器落盘测试通过。
 - 订阅模型可通过言智聊天、智能体和本地网关调用。
 - 关闭 feature flag 或 provider 后，普通 API Key 平台完全不受影响。

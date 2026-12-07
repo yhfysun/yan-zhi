@@ -8,7 +8,11 @@
 - **ChatGPT（Codex）订阅账号模型源（2026-12-07）**：模型平台新增订阅账号入口，支持浏览器 OAuth + PKCE
   登录、服务端 AES-256-GCM 加密保存 token、自动刷新、实时模型目录与 5 小时/周额度展示。订阅模型复用现有
   `LlmClient`、智能体任务与本地网关；平台创建后默认禁用，登录并同步模型成功后启用，且禁止共享给其他用户。
-  首版仅接 Codex，Claude、Grok、Copilot 与 Antigravity 后续评估。
+  同 provider 支持多账号池、额度感知选择、会话粘性、429/5xx 冷却和前段 failover；Codex 加密 reasoning
+  条目可跨轮持久化并按原顺序回放。新增 `api_codex_web_search` 订阅托管搜索与
+  `api_codex_image_generate`（gpt-image-2）生图，结果分别做 HTTP(S) 来源过滤、图片格式校验和会话产物登记。
+  文章中的视频生成属于 Grok，不在 Codex 接入范围内，也不会以伪 Codex 工具暴露。首版仅接 Codex，
+  Claude、Grok、Copilot 与 Antigravity 后续评估。
 - **AI 导演、游戏工作室与模式隔离集中收口（2026-12-02）**：新增独立 `director` Pro 模式与 `/director` 路由，
   人工主导保留作品库/分镜/3D 演播台并在右侧提供上下文副导演，AI 主导改为“导演计划轨 + 运行画布 +
   当前镜头工作面”，支持交接、接管、锁定配方后逐镜批准生成，生产启动不再跳走会话。游戏工作室重做为

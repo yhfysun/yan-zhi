@@ -282,6 +282,8 @@ export const NOVEL_TUIWEN_AGENT_BUILTIN_TOOLS = [
   //   此前本智能体工具面没有它，skill 写了也调不到（静默失效）→ 补挂。
   //   生图只出底图，文字仍走 ffmpeg drawtext 烧（见 skill references/cover-recipes.md）。
   'api_image_generate',
+  // ChatGPT/Codex 订阅生图：有订阅账号时作为封面底图的第二通道。
+  'api_codex_image_generate',
   // 背景视频：链接下载（yt-dlp）+ 规格统一
   ...COMMON_MEDIA_FETCH_TOOLS,
   // 选书/取文：授权平台页面的浏览与抓取委派 pageAgent

@@ -131,6 +131,7 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   // ═══ 媒体 · 图像 ═══
   image_analyze: 'media-image',
   api_image_generate: 'media-image',
+  api_codex_image_generate: 'media-image',
   api_tool_ocr: 'media-image',
   api_media_normalize: 'media-image',
 
@@ -463,6 +464,7 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   list_agents: 'agent',
   search_marketplace: 'marketplace',
   web_search: 'network',
+  api_codex_web_search: 'network',
 };
 
 /** 取某工具的分类；未登记返回 null（守门测试据此报错）。 */

@@ -34,6 +34,8 @@ export const DOUYIN_AGENT_BUILTIN_TOOLS = [
   'novel_tuiwen', 'music_compose',
   // 图文素材生成（封面/商品图/轮播图）
   'api_image_generate',
+  // ChatGPT/Codex 订阅生图（gpt-image-2；有订阅账号时直接走账号池）
+  'api_codex_image_generate',
   // 委派 pageAgent 查平台规则/热点/竞品；list_models 用于挑选图片生成模型
   'call_agent', 'list_sub_agents', 'spawn_subagent', 'list_models',
   // 交互与规划
