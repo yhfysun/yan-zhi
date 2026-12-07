@@ -18,8 +18,11 @@ function platformFromRow(row: any): Platform {
     headers = {};
   }
   return {
-    id: String(row.id),
-    name: String(row.name || ''),
+    // 显式模型查询返回的是 `model.* + platform.*` 联查行：平台 id 在
+    // m.platform_id，`row.id` 是模型主键。loadPlatformForModel 返回 p.* 时
+    // 才以 row.id 为平台 id。
+    id: String(row.platform_id ?? row.pid ?? row.id),
+    name: String(row.platform_name ?? row.name ?? ''),
     protocol: String(row.protocol || 'openai') as Platform['protocol'],
     apiUrl: String(row.api_url || ''),
     apiKeyEnc: String(row.api_key_enc || ''),

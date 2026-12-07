@@ -15,6 +15,7 @@ import { resolveUpstreamUrl, upstreamRelPath, type UpstreamKind } from './api-pa
 // （`tool_calls must be followed by tool messages`）。
 import { reorderToolGroups } from './message-order';
 import { healToolArguments } from './tool-arguments-heal';
+import { mergeToolCallDeltas } from './tool-call-deltas.js';
 import {
   toAnthropicMessages,
   toAnthropicTools,
@@ -1143,7 +1144,7 @@ export class LlmClient {
       for await (const chunk of this.subscriptionStream(messages, options)) {
         if (chunk.delta?.content) content += chunk.delta.content;
         if (chunk.delta?.reasoningContent) reasoningContent += chunk.delta.reasoningContent;
-        if (chunk.delta?.toolCalls) toolCalls.push(...chunk.delta.toolCalls);
+        if (chunk.delta?.toolCalls) mergeToolCallDeltas(toolCalls, chunk.delta.toolCalls);
         if (chunk.finishReason) finishReason = chunk.finishReason;
         if (chunk.usage) usage = chunk.usage;
       }

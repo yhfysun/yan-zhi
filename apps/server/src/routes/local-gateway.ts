@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
-import { LlmClient } from '@yan-zhi/core';
+import { LlmClient, mergeToolCallDeltas } from '@yan-zhi/core';
 import { isMissingUsage, type DeltaToolCall, type TokenUsageDetail } from '@yan-zhi/shared';
 import { db } from '../db.js';
 import {
@@ -338,25 +338,6 @@ function writeProtocolEvent(res: Response, event: string, payload: unknown): voi
   res.write(`data: ${JSON.stringify(payload)}\n\n`);
 }
 
-function mergeToolDeltas(target: DeltaToolCall[], incoming: DeltaToolCall[]): void {
-  for (const delta of incoming) {
-    const index = Number.isInteger(delta.index) ? Number(delta.index) : target.length;
-    const current = target[index] || { index };
-    target[index] = {
-      ...current,
-      ...(delta.id ? { id: delta.id } : {}),
-      ...(delta.type ? { type: delta.type } : {}),
-      function: {
-        ...(current.function || {}),
-        ...(delta.function?.name ? { name: delta.function.name } : {}),
-        ...(delta.function?.arguments
-          ? { arguments: String(current.function?.arguments || '') + delta.function.arguments }
-          : {}),
-      },
-    };
-  }
-}
-
 router.post('/v1/responses', gatewayAuth, enforceGatewayLimits, async (req: Request, res: Response) => {
   const key = res.locals.gatewayKey as GatewayClientKeyRecord;
   const requestId = crypto.randomUUID();
@@ -424,7 +405,7 @@ router.post('/v1/responses', gatewayAuth, enforceGatewayLimits, async (req: Requ
             delta: chunk.delta.content,
           });
         }
-        if (chunk.delta?.toolCalls?.length) mergeToolDeltas(toolCalls, chunk.delta.toolCalls);
+        if (chunk.delta?.toolCalls?.length) mergeToolCallDeltas(toolCalls, chunk.delta.toolCalls);
         if (chunk.finishReason) finishReason = chunk.finishReason;
       }
     } catch (error) {

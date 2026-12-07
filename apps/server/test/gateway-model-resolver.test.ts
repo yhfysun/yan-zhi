@@ -94,4 +94,13 @@ describe('gateway model resolver · 网页连接器隔离', () => {
       expect(result.model.modelId).toBe('chat-openai');
     }
   });
+
+  it('显式模型路由返回真实平台 id，而不是模型主键', () => {
+    const result = resolveGatewayModel(db, 'guest', 'chat-openai', ['*']);
+    expect('error' in result).toBe(false);
+    if (!('error' in result)) {
+      expect(result.platform).toMatchObject({ id: 'p-openai', name: '通用平台' });
+      expect(result.model.id).toBe('m-openai');
+    }
+  });
 });

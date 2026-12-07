@@ -76,4 +76,52 @@ describe('LlmClient subscription', () => {
     expect(chunks[1]?.delta?.toolCalls?.[0]?.function?.name).toBe('read_file');
     expect(chunks.at(-1)?.finishReason).toBe('tool_calls');
   });
+
+  it('非流式调用会合并同一工具调用的名称与参数增量', async () => {
+    const split = adapter();
+    split.subscriptionChat = {
+      async *chat(): AsyncIterable<ChatChunk> {
+        yield {
+          delta: {
+            toolCalls: [{
+              index: 0,
+              id: 'call_1',
+              type: 'function',
+              function: { name: 'read_file', arguments: '' },
+            }],
+          },
+        };
+        yield {
+          delta: {
+            toolCalls: [{ index: 0, function: { arguments: '{"path":"a.txt"}' } }],
+          },
+        };
+        yield { finishReason: 'tool_calls', terminated: true };
+      },
+    };
+    setPlatformAdapter(split);
+    const platform = {
+      id: 'p-sub',
+      name: 'ChatGPT 订阅',
+      protocol: 'subscription',
+      apiUrl: 'https://chatgpt.com/backend-api/codex/responses',
+    } as Platform;
+    const model = { modelId: 'gpt-5.4-codex' } as Model;
+    const messages: Message[] = [{
+      id: 'u',
+      conversationId: 'c',
+      role: 'user',
+      content: '请检查文件',
+      createdAt: 0,
+    }];
+    const chunk = await new LlmClient(platform, model).chat(messages, {
+      tools: [{ type: 'function', function: { name: 'read_file', parameters: { type: 'object' } } }],
+    });
+    expect(chunk.delta?.toolCalls).toEqual([{
+      index: 0,
+      id: 'call_1',
+      type: 'function',
+      function: { name: 'read_file', arguments: '{"path":"a.txt"}' },
+    }]);
+  });
 });
