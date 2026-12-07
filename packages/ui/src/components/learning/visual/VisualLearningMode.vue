@@ -39,6 +39,8 @@ import Anatomy3DStage from './Anatomy3DStage.vue';
 import CircuitStage from './CircuitStage.vue';
 import ProbabilityStage from './ProbabilityStage.vue';
 import OpticsStage from './OpticsStage.vue';
+import VisualModelLibrary from './VisualModelLibrary.vue';
+import { useVisualModelLibrary } from './visualModelLibrary';
 
 const props = withDefaults(defineProps<{
   embedded?: boolean;
@@ -102,6 +104,23 @@ const circuit = reactive<{
 const probability = reactive<BinomialParameters>({ trials: 10, probability: 0.4 });
 const optics = reactive<OpticsParameters>({ objectDistance: 30, focalLength: 10, objectHeight: 4 });
 const completedScenes = ref<VisualLearningSceneId[]>(readCompletedScenes());
+const {
+  models: visualModels,
+  activeModel: activeVisualModel,
+  activeModelId,
+  loadTimes: visualModelLoadTimes,
+  loading: visualModelsLoading,
+  busy: visualModelBusy,
+  message: visualModelMessage,
+  error: visualModelError,
+  load: loadVisualModels,
+  selectModel: selectVisualModel,
+  importGlb: importVisualModel,
+  approveModel: approveVisualModel,
+  rejectModel: rejectVisualModel,
+  removeModel: removeVisualModel,
+  recordLoadTime: recordVisualModelLoadTime,
+} = useVisualModelLibrary();
 
 const selectedScene = computed(() =>
   selectedSceneId.value ? getVisualLearningScene(selectedSceneId.value) : null,
@@ -309,6 +328,7 @@ function onKeydown(event: KeyboardEvent): void {
 onMounted(() => {
   window.addEventListener('keydown', onKeydown);
   modeRoot.value?.focus({ preventScroll: true });
+  void loadVisualModels();
   if (props.initialSubject && !enabledSubjects.value.includes(props.initialSubject)) {
     enabledSubjects.value = [...enabledSubjects.value, props.initialSubject];
   }
@@ -355,9 +375,9 @@ onBeforeUnmount(() => {
       <main class="visual-mode-overview" data-visual-overview>
         <div class="visual-mode-intro">
           <div>
-            <span>VISUAL LAB</span>
-            <h1>把抽象关系变成可操作的画面</h1>
-            <p>每个场景只围绕一个可观察问题，参数、图像、数据和结论同步出现。</p>
+            <span>视觉实验台</span>
+            <h1>场景总览</h1>
+            <p>选择知识点进入单步实验；模型、参数、证据和降级状态集中在这里管理。</p>
           </div>
           <dl>
             <div><dt>场景</dt><dd>{{ availableScenes.length }}</dd></div>
@@ -366,14 +386,28 @@ onBeforeUnmount(() => {
           </dl>
         </div>
 
+        <VisualModelLibrary
+          :models="visualModels"
+          :active-model-id="activeModelId"
+          :load-times="visualModelLoadTimes"
+          :loading="visualModelsLoading"
+          :busy="visualModelBusy"
+          :message="visualModelMessage"
+          :error="visualModelError"
+          @import-file="importVisualModel"
+          @select="selectVisualModel"
+          @approve="approveVisualModel"
+          @reject="rejectVisualModel"
+          @remove="removeVisualModel"
+        />
+
         <section class="visual-scene-library" aria-labelledby="visual-scene-library-title">
           <header>
             <div>
               <span>实验场景</span>
-              <h2 id="visual-scene-library-title">选择一个知识点进入</h2>
+              <h2 id="visual-scene-library-title">知识点与三维场景</h2>
             </div>
             <div class="visual-scene-library-actions">
-              <p>打开后只显示当前步骤、当前画面和必要控制。</p>
               <button
                 type="button"
                 :aria-expanded="subjectSettingsOpen"
@@ -457,7 +491,6 @@ onBeforeUnmount(() => {
         </div>
         <div class="visual-step-progress">
           <span>{{ stepIndex + 1 }} / {{ selectedScene.steps.length }}</span>
-          <b>{{ currentStep?.title }}</b>
         </div>
         <button
           type="button"
@@ -490,20 +523,16 @@ onBeforeUnmount(() => {
               @click="stepIndex = index"
             >
               <i>{{ String(index + 1).padStart(2, '0') }}</i>
-              <span><b>{{ step.title }}</b><small>{{ step.observe }}</small></span>
+              <span>
+                <b :data-visual-step-title="index === stepIndex ? step.title : undefined">{{ step.title }}</b>
+                <small>{{ index === stepIndex ? step.body : step.observe }}</small>
+              </span>
             </button>
           </nav>
         </aside>
 
         <section ref="stageRoot" class="visual-step-surface" tabindex="-1" data-visual-stage-root>
-          <header class="visual-step-copy">
-            <div>
-              <span>当前步骤</span>
-              <h1 data-visual-step-title>{{ currentStep?.title }}</h1>
-            </div>
-            <p>{{ currentStep?.body }}</p>
-          </header>
-
+          <p class="visual-step-inline" data-visual-step-body>{{ currentStep?.body }}</p>
           <div class="visual-stage-frame" :data-visual-stage="selectedScene.id">
             <QuadraticStage v-if="selectedScene.id === 'quadratic'" :parameters="quadratic" />
             <KinematicsStage
@@ -523,7 +552,11 @@ onBeforeUnmount(() => {
               v-else-if="selectedScene.id === 'electromagnetic-field'"
               :parameters="electromagnetic"
             />
-            <Anatomy3DStage v-else-if="selectedScene.id === 'medical-anatomy'" />
+            <Anatomy3DStage
+              v-else-if="selectedScene.id === 'medical-anatomy'"
+              :model="activeVisualModel"
+              @load-time="recordVisualModelLoadTime"
+            />
             <CircuitStage
               v-else-if="selectedScene.id === 'circuit'"
               :parameters="circuit"

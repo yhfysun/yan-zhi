@@ -49,6 +49,31 @@ describe('VisualLearningMode', () => {
     expect(host.querySelector('[data-visual-scene="medical-anatomy"]')).toBeTruthy();
   });
 
+  it('shows the audited GLB library with required model metrics and acceptance state', () => {
+    mountMode();
+    expect(host.querySelector('[data-visual-model-library]')).toBeTruthy();
+    expect(host.querySelectorAll('[data-visual-model-card]')).toHaveLength(2);
+    const maleCard = host.querySelector('[data-visual-model-card="anatomy-male-audited"]');
+    expect(maleCard?.classList.contains('is-active')).toBe(true);
+    expect(maleCard?.textContent).toContain('7.26 MB');
+    expect(maleCard?.textContent).toContain('1,026,032');
+    expect(maleCard?.textContent).toContain('128');
+    expect(maleCard?.textContent).toContain('已通过验收');
+    expect(host.querySelector('[data-visual-model-import]')).toBeTruthy();
+  });
+
+  it('switches the medical scene model and persists the approved selection', async () => {
+    mountMode();
+    const femaleCard = host.querySelector('[data-visual-model-card="anatomy-female-audited"]') as HTMLElement;
+    buttonByText(femaleCard, '用于医学场景').click();
+    await nextTick();
+
+    expect(femaleCard.classList.contains('is-active')).toBe(true);
+    expect(localStorage.getItem('yz.visual-learning.active-model.v1')).toBe('anatomy-female-audited');
+    expect(host.querySelector('[data-visual-model-card="anatomy-male-audited"]')
+      ?.classList.contains('is-active')).toBe(false);
+  });
+
   it('remembers which subjects are enabled for this top-level mode', async () => {
     mountMode();
     buttonByText(host, '科目配置').click();
@@ -81,7 +106,9 @@ describe('VisualLearningMode', () => {
     mountMode();
     (host.querySelector('[data-visual-scene="circuit"]') as HTMLButtonElement).click();
     await nextTick();
-    buttonByText(host, '并联').click();
+    const parallel = [...host.querySelectorAll<HTMLButtonElement>('.visual-segmented-control button')]
+      .find((button) => button.textContent?.includes('并联'));
+    parallel?.click();
     await nextTick();
     const summary = host.querySelector('[data-visual-summary]')?.textContent || '';
     expect(summary).toContain('R总 = 1.33 Ω');
@@ -117,6 +144,7 @@ describe('VisualLearningMode', () => {
     buttonByText(host, '下一步').click();
     await nextTick();
     expect(host.querySelector('[data-visual-step-title]')?.textContent).toContain('把参数与结构对应起来');
+    expect(host.querySelector('[data-visual-step-body]')?.textContent).toContain('顶点式');
   });
 
   it('keeps the graph summary synchronized with parameter sliders', async () => {

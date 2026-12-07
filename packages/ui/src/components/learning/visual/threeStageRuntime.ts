@@ -30,6 +30,7 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
   host: Ref<HTMLElement | null>;
   status: Ref<'loading' | 'ready' | 'fallback'>;
   rebuild: () => void;
+  setOverlay: (object: THREE.Object3D | null) => void;
 } {
   const canvas = ref<HTMLCanvasElement | null>(null);
   const host = ref<HTMLElement | null>(null);
@@ -39,6 +40,7 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
   let camera: THREE.PerspectiveCamera | null = null;
   let controls: OrbitControls | null = null;
   let group: THREE.Group | null = null;
+  let overlay: THREE.Object3D | null = null;
   let animationFrame = 0;
   let resizeObserver: ResizeObserver | null = null;
 
@@ -66,6 +68,14 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
     scene.remove(group);
     disposeObject(group);
     group = null;
+  }
+
+  function setOverlay(object: THREE.Object3D | null): void {
+    if (overlay && scene) scene.remove(overlay);
+    if (overlay) disposeObject(overlay);
+    overlay = object;
+    if (overlay && scene) scene.add(overlay);
+    if (renderer && scene && camera) renderer.render(scene, camera);
   }
 
   function rebuild(): void {
@@ -116,6 +126,7 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
     const directional = new THREE.DirectionalLight(0xffffff, 2.1);
     directional.position.set(4, 8, 6);
     scene.add(ambient, directional);
+    if (overlay) scene.add(overlay);
 
     status.value = 'ready';
     resize();
@@ -160,6 +171,11 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
     resizeObserver = null;
     window.removeEventListener('resize', resize);
     clearGroup();
+    if (overlay) {
+      scene?.remove(overlay);
+      disposeObject(overlay);
+      overlay = null;
+    }
     controls?.dispose();
     controls = null;
     renderer?.dispose();
@@ -168,5 +184,5 @@ export function useThreeStageRuntime(options: RuntimeOptions): {
     camera = null;
   });
 
-  return { canvas, host, status, rebuild };
+  return { canvas, host, status, rebuild, setOverlay };
 }

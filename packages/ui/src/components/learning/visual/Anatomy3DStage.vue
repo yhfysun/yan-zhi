@@ -1,7 +1,22 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import * as THREE from 'three';
 import { useThreeStageRuntime } from './threeStageRuntime';
+import {
+  disposeVisualModelObject,
+  loadVisualModelObject,
+  type VisualModelAsset,
+} from './visualModelLibrary';
+
+const props = withDefaults(defineProps<{
+  model?: VisualModelAsset | null;
+}>(), {
+  model: null,
+});
+
+const emit = defineEmits<{
+  'load-time': [id: string, value: number];
+}>();
 
 type AnatomyLayer = 'all' | 'skeleton' | 'organs';
 type PartId =
@@ -39,6 +54,10 @@ const PARTS: readonly PartDefinition[] = [
 
 const activeLayer = ref<AnatomyLayer>('all');
 const selectedPartId = ref<PartId>('heart');
+const modelState = ref<'idle' | 'loading' | 'ready' | 'fallback'>('idle');
+const modelFallbackReason = ref('');
+let loadedModelRoot: THREE.Object3D | null = null;
+let modelLoadToken = 0;
 const selectedPart = computed(() =>
   PARTS.find((part) => part.id === selectedPartId.value) || PARTS[4],
 );
@@ -53,6 +72,12 @@ const labelledParts = computed(() => {
     .map((id) => PARTS.find((part) => part.id === id))
     .filter((part): part is PartDefinition => !!part);
 });
+const modelSourceLabel = computed(() => {
+  if (modelState.value === 'ready' && props.model) return `审核版 GLB · ${props.model.name}`;
+  if (modelState.value === 'loading' && props.model) return `正在载入 ${props.model.name}`;
+  if (modelState.value === 'fallback') return 'GLB 不可用 · 程序化降级';
+  return '程序化教学图鉴';
+});
 
 const runtime = useThreeStageRuntime({
   watchSource: () => [activeLayer.value, selectedPartId.value],
@@ -62,13 +87,181 @@ const runtime = useThreeStageRuntime({
   maxDistance: 11,
   autoRotateSpeed: 0.18,
   build: ({ group }) => {
-    group.add(buildBodyOutline());
-    if (activeLayer.value !== 'organs') group.add(buildSkeleton());
-    if (activeLayer.value !== 'skeleton') group.add(buildOrgans());
+    if (!loadedModelRoot) {
+      group.add(buildBodyOutline());
+      if (activeLayer.value !== 'organs') group.add(buildSkeleton());
+      if (activeLayer.value !== 'skeleton') group.add(buildOrgans());
+    }
     group.add(buildAnatomyLabels());
   },
 });
-const { canvas, host, status } = runtime;
+const { canvas, host, status, setOverlay, rebuild } = runtime;
+
+const MODEL_PART_ALIASES: Record<PartId, readonly string[]> = {
+  skull: ['skull'],
+  spine: ['spine_cervical', 'spine_thoracic', 'spine_lumbar'],
+  ribs: ['ribs_l', 'ribs_r', 'sternum'],
+  pelvis: ['pelvis'],
+  brain: ['brain', 'cerebellum', 'brainstem'],
+  lungs: ['lung_l', 'lung_r'],
+  heart: ['heart'],
+  liver: ['liver'],
+  stomach: ['stomach'],
+  kidneys: ['kidney_l', 'kidney_r'],
+  bladder: ['bladder'],
+};
+
+const ORGAN_COLORS: Readonly<Record<string, number>> = {
+  brain: 0xd7989c,
+  cerebellum: 0xc98991,
+  brainstem: 0xb97882,
+  lung_l: 0xb3cfd9,
+  lung_r: 0xb3cfd9,
+  heart: 0xb34f5f,
+  liver: 0x9b6852,
+  stomach: 0xc89c6e,
+  kidney_l: 0x8c5e63,
+  kidney_r: 0x8c5e63,
+  bladder: 0xc7b47c,
+};
+
+function disposeMaterials(materials: THREE.Material | THREE.Material[]): void {
+  const list = Array.isArray(materials) ? materials : [materials];
+  for (const material of list) material.dispose();
+}
+
+function modelSystemFor(node: THREE.Object3D): string {
+  let current: THREE.Object3D | null = node;
+  while (current) {
+    if (['skin', 'skeleton', 'muscles', 'organs', 'vessels', 'nerves'].includes(current.name)) {
+      return current.name;
+    }
+    current = current.parent;
+  }
+  return '';
+}
+
+function prepareModelScene(root: THREE.Object3D): THREE.Object3D {
+  root.updateMatrixWorld(true);
+  const bounds = new THREE.Box3().setFromObject(root);
+  const size = bounds.getSize(new THREE.Vector3());
+  if (!Number.isFinite(size.y) || size.y <= 0) {
+    throw new Error('模型包围盒无效');
+  }
+  root.scale.multiplyScalar(3.3 / size.y);
+  root.updateMatrixWorld(true);
+  bounds.setFromObject(root);
+  const center = bounds.getCenter(new THREE.Vector3());
+  root.position.x -= center.x;
+  root.position.z -= center.z;
+  root.position.y += 0.55 - center.y;
+  root.updateMatrixWorld(true);
+
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const system = modelSystemFor(node);
+    if (!system) return;
+    const baseColor = system === 'skeleton'
+      ? 0xd9d6bf
+      : ORGAN_COLORS[node.name] ?? 0xb98683;
+    disposeMaterials(node.material);
+    const material = new THREE.MeshStandardMaterial({
+      color: baseColor,
+      emissive: 0x000000,
+      roughness: system === 'skeleton' ? 0.68 : 0.5,
+      metalness: 0.02,
+      side: system === 'organs' ? THREE.DoubleSide : THREE.FrontSide,
+    });
+    node.material = material;
+    node.userData.visualModelBaseColor = baseColor;
+  });
+  applyModelLayerVisibility(root);
+  applyModelSelection(root);
+  return root;
+}
+
+function applyModelLayerVisibility(root: THREE.Object3D = loadedModelRoot as THREE.Object3D): void {
+  if (!root) return;
+  const visibility: Record<string, boolean> = {
+    skin: false,
+    skeleton: activeLayer.value !== 'organs',
+    muscles: false,
+    organs: activeLayer.value !== 'skeleton',
+    vessels: false,
+    nerves: false,
+  };
+  for (const [name, visible] of Object.entries(visibility)) {
+    const object = root.getObjectByName(name);
+    if (object) object.visible = visible;
+  }
+}
+
+function applyModelSelection(root: THREE.Object3D = loadedModelRoot as THREE.Object3D): void {
+  if (!root) return;
+  const selectedAliases = MODEL_PART_ALIASES[selectedPartId.value];
+  root.traverse((node) => {
+    if (!(node instanceof THREE.Mesh)) return;
+    const standard = node.material instanceof THREE.MeshStandardMaterial ? node.material : null;
+    if (!standard) return;
+    const baseColor = Number(node.userData.visualModelBaseColor ?? 0xb98683);
+    const selected = selectedAliases.includes(node.name);
+    standard.color.setHex(selected ? 0xe89b45 : baseColor);
+    standard.emissive.setHex(selected ? 0x5b2b08 : 0x000000);
+    standard.emissiveIntensity = selected ? 0.65 : 0;
+  });
+}
+
+async function loadSelectedModel(): Promise<void> {
+  const token = ++modelLoadToken;
+  if (status.value !== 'ready' || !props.model) {
+    loadedModelRoot = null;
+    modelState.value = 'idle';
+    modelFallbackReason.value = '';
+    setOverlay(null);
+    rebuild();
+    return;
+  }
+
+  modelState.value = 'loading';
+  modelFallbackReason.value = '';
+  try {
+    const loaded = await loadVisualModelObject(props.model);
+    if (token !== modelLoadToken) {
+      disposeVisualModelObject(loaded.scene);
+      return;
+    }
+    loadedModelRoot = prepareModelScene(loaded.scene);
+    setOverlay(loadedModelRoot);
+    modelState.value = 'ready';
+    emit('load-time', props.model.id, loaded.loadTimeMs);
+    rebuild();
+  } catch (cause) {
+    if (token !== modelLoadToken) return;
+    loadedModelRoot = null;
+    setOverlay(null);
+    modelState.value = 'fallback';
+    modelFallbackReason.value = cause instanceof Error ? cause.message : '模型载入失败';
+    rebuild();
+  }
+}
+
+watch(
+  [() => props.model?.id, status],
+  () => {
+    void loadSelectedModel();
+  },
+  { immediate: true },
+);
+
+watch([activeLayer, selectedPartId], () => {
+  applyModelLayerVisibility();
+  applyModelSelection();
+});
+
+onBeforeUnmount(() => {
+  modelLoadToken += 1;
+  loadedModelRoot = null;
+});
 
 function buildBodyOutline(): THREE.Mesh {
   const geometry = new THREE.CapsuleGeometry(1.05, 2.15, 12, 28);
@@ -240,8 +433,8 @@ function torus(
   <section class="anatomy-3d-stage" aria-label="人体三维图鉴">
     <header class="anatomy-3d-head">
       <div>
-        <span>人体三维图鉴</span>
-        <b>教学简化模型，标签用于建立结构关系</b>
+        <span>{{ modelSourceLabel }}</span>
+        <b>{{ modelState === 'ready' ? '审核版 GLB 优先生成结构画面' : '程序化图鉴保持可用与可解释' }}</b>
       </div>
       <p data-visual-summary>
         {{ LAYERS.find((layer) => layer.id === activeLayer)?.label }} ·
@@ -262,12 +455,16 @@ function torus(
       </button>
     </nav>
 
-    <div ref="host" class="anatomy-3d-viewport">
+    <div
+      ref="host"
+      class="anatomy-3d-viewport"
+      :data-visual-model-source="modelState === 'ready' ? 'glb' : 'procedural'"
+    >
       <canvas
         v-show="status !== 'fallback'"
         ref="canvas"
         tabindex="0"
-        aria-label="可旋转缩放的骨骼与器官三维模型"
+        :aria-label="modelState === 'ready' ? '可旋转缩放的审核版 GLB 人体模型' : '可旋转缩放的程序化骨骼与器官三维模型'"
       ></canvas>
       <div v-if="status === 'loading'" class="anatomy-loading" role="status">
         正在建立人体图鉴
@@ -283,6 +480,12 @@ function torus(
           <circle cx="183" cy="236" r="22" fill="#c89c6e" />
         </svg>
         <p>当前环境使用前视示意图，图层、标签和使用边界仍然完整保留。</p>
+      </div>
+      <div v-if="modelState === 'loading'" class="anatomy-model-notice" role="status">
+        正在载入审核版 GLB；完成前暂时显示程序化图鉴
+      </div>
+      <div v-else-if="modelState === 'fallback'" class="anatomy-model-notice is-warning" role="status">
+        GLB 未能载入，已保留程序化降级：{{ modelFallbackReason }}
       </div>
     </div>
 
@@ -303,7 +506,14 @@ function torus(
     <footer>
       <span>模型只用于方位和相邻关系</span>
       <span>不用于诊断、影像判读、穿刺或真实解剖操作</span>
+      <span v-if="modelState === 'ready' && model">
+        {{ model.license }} ·
+        <a v-if="model.licenseUrl" :href="model.licenseUrl" target="_blank" rel="noreferrer">许可原文</a>
+      </span>
     </footer>
+    <p v-if="modelState === 'ready' && model" class="anatomy-model-attribution">
+      {{ model.attribution }}
+    </p>
   </section>
 </template>
 
