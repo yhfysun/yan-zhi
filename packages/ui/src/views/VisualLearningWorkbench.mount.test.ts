@@ -39,7 +39,7 @@ describe('VisualLearningWorkbench', () => {
   it('renders the visual learning mode as an independent embedded workbench', async () => {
     await mountWorkbench();
     expect(host.querySelector('[data-visual-mode]')?.classList.contains('is-embedded')).toBe(true);
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(9);
+    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(12);
     expect(host.querySelector('[data-visual-close]')).toBeNull();
   });
 

@@ -46,7 +46,7 @@ describe('VisualLearningMode', () => {
     mountMode();
     expect(host.querySelector('[data-visual-mode]')).toBeTruthy();
     expect(host.querySelector('[data-visual-mode]')?.textContent).toContain('视觉学习模式');
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(9);
+    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(12);
   });
 
   it('renders a custom mode with only its authored scene composition', () => {
@@ -145,7 +145,7 @@ describe('VisualLearningMode', () => {
     circuit.dispatchEvent(new Event('change', { bubbles: true }));
     await nextTick();
 
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(8);
+    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(11);
     expect(host.querySelector('[data-visual-scene="circuit"]')).toBeNull();
     expect(JSON.parse(localStorage.getItem('yz.visual-learning.scenes.v1') || '[]'))
       .not.toContain('circuit');
@@ -173,6 +173,51 @@ describe('VisualLearningMode', () => {
     const summary = host.querySelector('[data-visual-summary]')?.textContent || '';
     expect(summary).toContain('R总 = 1.33 Ω');
     expect(summary).toContain('I总 = 9.00 A');
+  });
+
+  it('keeps the heating summary synchronized with thermal parameters', async () => {
+    mountMode();
+    (host.querySelector('[data-visual-scene="thermal-transfer"]') as HTMLButtonElement).click();
+    await nextTick();
+    const mass = host.querySelector('[data-visual-control="mass"]') as HTMLInputElement;
+    mass.value = '2';
+    mass.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    const summary = host.querySelector('[data-visual-summary]')?.textContent || '';
+    expect(summary).toContain('Q = 300000 J');
+    expect(summary).toContain('ΔT = 35.71 °C');
+    expect(summary).toContain('当前时间内不沸腾');
+  });
+
+  it('updates the wave summary when the frequency changes', async () => {
+    mountMode();
+    (host.querySelector('[data-visual-scene="mechanical-wave"]') as HTMLButtonElement).click();
+    await nextTick();
+    const frequency = host.querySelector('[data-visual-control="frequency"]') as HTMLInputElement;
+    frequency.value = '2';
+    frequency.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    const summary = host.querySelector('[data-visual-summary]')?.textContent || '';
+    expect(summary).toContain('v = 4.00 m/s');
+    expect(summary).toContain('T = 0.50 s');
+  });
+
+  it('moves the magnetic null point outside the wires when one current reverses', async () => {
+    mountMode();
+    (host.querySelector('[data-visual-scene="magnetic-superposition"]') as HTMLButtonElement).click();
+    await nextTick();
+    const before = host.querySelector('[data-visual-summary]')?.textContent || '';
+    expect(before).toContain('零场点 x = 0.80 m');
+
+    const current2 = host.querySelector('[data-visual-control="current2"]') as HTMLInputElement;
+    current2.value = '-3';
+    current2.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+
+    const after = host.querySelector('[data-visual-summary]')?.textContent || '';
+    expect(after).toContain('零场点 x = -4.00 m');
   });
 
   it('enters a clean presentation mode without leaving the current scene', async () => {

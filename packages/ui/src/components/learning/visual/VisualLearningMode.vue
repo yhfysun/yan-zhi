@@ -8,8 +8,10 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Flame,
   Gauge,
   HeartPulse,
+  Layers,
   Magnet,
   Pause,
   Play,
@@ -17,6 +19,7 @@ import {
   RotateCcw,
   Settings2,
   Sparkles,
+  Waves,
   X,
   Zap,
 } from 'lucide-vue-next';
@@ -27,11 +30,14 @@ import {
   type ElectromagneticParameters,
   type CircuitMode,
   type BinomialParameters,
+  type MagneticSuperpositionParameters,
   type OpticsParameters,
   type SurfaceParameters,
+  type ThermalParameters,
   type VisualLearningSceneId,
   type VisualLearningSubject,
   type VisualModeActivity,
+  type WaveParameters,
 } from '@yan-zhi/shared';
 import QuadraticStage from './QuadraticStage.vue';
 import KinematicsStage from './KinematicsStage.vue';
@@ -42,6 +48,9 @@ import Anatomy3DStage from './Anatomy3DStage.vue';
 import CircuitStage from './CircuitStage.vue';
 import ProbabilityStage from './ProbabilityStage.vue';
 import OpticsStage from './OpticsStage.vue';
+import ThermalStage from './ThermalStage.vue';
+import WaveStage from './WaveStage.vue';
+import MagneticSuperpositionStage from './MagneticSuperpositionStage.vue';
 import VisualModelLibrary from './VisualModelLibrary.vue';
 import { useVisualModelLibrary } from './visualModelLibrary';
 
@@ -89,6 +98,9 @@ const stepIndex = ref(0);
 const playing = ref(false);
 const presentationMode = ref(false);
 const kinematicsTime = ref(0);
+const waveTime = ref(0);
+const WAVE_PLAY_SPAN = 4;
+const waveParameters = computed<WaveParameters>(() => ({ ...wave, time: waveTime.value }));
 const rotationDegrees = ref(22);
 let playTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -121,6 +133,25 @@ const circuit = reactive<{
 });
 const probability = reactive<BinomialParameters>({ trials: 10, probability: 0.4 });
 const optics = reactive<OpticsParameters>({ objectDistance: 30, focalLength: 10, objectHeight: 4 });
+const thermal = reactive<ThermalParameters>({
+  mass: 1,
+  specificHeat: 4200,
+  power: 1000,
+  initialTemperature: 20,
+  duration: 300,
+});
+const wave = reactive<WaveParameters>({
+  amplitude: 0.5,
+  wavelength: 2,
+  frequency: 1,
+  time: 0,
+});
+const superposition = reactive<MagneticSuperpositionParameters>({
+  current1: 2,
+  current2: 3,
+  separation: 2,
+  probeX: 0.8,
+});
 const completedScenes = ref<VisualLearningSceneId[]>(readCompletedScenes());
 const {
   models: visualModels,
@@ -209,6 +240,9 @@ const SCENE_ICONS = {
   circuit: Zap,
   'probability-distribution': Activity,
   optics: Sparkles,
+  'thermal-transfer': Flame,
+  'mechanical-wave': Waves,
+  'magnetic-superposition': Layers,
 } as const;
 
 function readCompletedScenes(): VisualLearningSceneId[] {
@@ -322,6 +356,22 @@ function resetSceneParameters(sceneId: VisualLearningSceneId): void {
   if (sceneId === 'optics') {
     Object.assign(optics, { objectDistance: 30, focalLength: 10, objectHeight: 4 });
   }
+  if (sceneId === 'thermal-transfer') {
+    Object.assign(thermal, {
+      mass: 1,
+      specificHeat: 4200,
+      power: 1000,
+      initialTemperature: 20,
+      duration: 300,
+    });
+  }
+  if (sceneId === 'mechanical-wave') {
+    Object.assign(wave, { amplitude: 0.5, wavelength: 2, frequency: 1, time: 0 });
+    waveTime.value = 0;
+  }
+  if (sceneId === 'magnetic-superposition') {
+    Object.assign(superposition, { current1: 2, current2: 3, separation: 2, probeX: 0.8 });
+  }
 }
 
 async function openScene(sceneId: VisualLearningSceneId): Promise<void> {
@@ -385,9 +435,19 @@ function togglePlayback(): void {
     stopPlayback();
     return;
   }
-  if (kinematicsTime.value >= kinematics.duration) kinematicsTime.value = 0;
+  const playsWave = selectedSceneId.value === 'mechanical-wave';
+  if (playsWave) {
+    if (waveTime.value >= WAVE_PLAY_SPAN) waveTime.value = 0;
+  } else if (kinematicsTime.value >= kinematics.duration) {
+    kinematicsTime.value = 0;
+  }
   playing.value = true;
   playTimer = setInterval(() => {
+    if (playsWave) {
+      waveTime.value = Math.min(WAVE_PLAY_SPAN, waveTime.value + 0.04);
+      if (waveTime.value >= WAVE_PLAY_SPAN) stopPlayback();
+      return;
+    }
     kinematicsTime.value = Math.min(kinematics.duration, kinematicsTime.value + 0.04);
     if (kinematicsTime.value >= kinematics.duration) stopPlayback();
   }, 40);
@@ -686,6 +746,18 @@ onBeforeUnmount(() => {
               v-else-if="selectedScene.id === 'optics'"
               :parameters="optics"
             />
+            <ThermalStage
+              v-else-if="selectedScene.id === 'thermal-transfer'"
+              :parameters="thermal"
+            />
+            <WaveStage
+              v-else-if="selectedScene.id === 'mechanical-wave'"
+              :parameters="waveParameters"
+            />
+            <MagneticSuperpositionStage
+              v-else-if="selectedScene.id === 'magnetic-superposition'"
+              :parameters="superposition"
+            />
           </div>
 
           <section class="visual-controls" aria-label="场景参数">
@@ -840,6 +912,86 @@ onBeforeUnmount(() => {
                 <span>物高 <output>{{ optics.objectHeight.toFixed(1) }} cm</output></span>
                 <input v-model.number="optics.objectHeight" data-visual-control="objectHeight" type="range" min="2" max="8" step=".5" aria-label="物高" />
               </label>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'thermal-transfer'">
+              <label>
+                <span>质量 m <output>{{ thermal.mass.toFixed(1) }} kg</output></span>
+                <input v-model.number="thermal.mass" data-visual-control="mass" type="range" min="0.2" max="5" step=".1" aria-label="质量" />
+              </label>
+              <label>
+                <span>比热容 c <output>{{ thermal.specificHeat.toFixed(0) }} J/(kg·°C)</output></span>
+                <input v-model.number="thermal.specificHeat" data-visual-control="specificHeat" type="range" min="400" max="4500" step="100" aria-label="比热容" />
+              </label>
+              <label>
+                <span>加热功率 P <output>{{ thermal.power.toFixed(0) }} W</output></span>
+                <input v-model.number="thermal.power" data-visual-control="power" type="range" min="100" max="3000" step="100" aria-label="加热功率" />
+              </label>
+              <label>
+                <span>初温 T0 <output>{{ thermal.initialTemperature.toFixed(0) }} °C</output></span>
+                <input v-model.number="thermal.initialTemperature" data-visual-control="initialTemperature" type="range" min="0" max="90" step="1" aria-label="初始温度" />
+              </label>
+              <label>
+                <span>加热时间 t <output>{{ thermal.duration.toFixed(0) }} s</output></span>
+                <input v-model.number="thermal.duration" data-visual-control="duration" type="range" min="60" max="600" step="10" aria-label="加热时间" />
+              </label>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'mechanical-wave'">
+              <label>
+                <span>振幅 A <output>{{ wave.amplitude.toFixed(2) }} m</output></span>
+                <input v-model.number="wave.amplitude" data-visual-control="amplitude" type="range" min="0.1" max="1" step=".05" aria-label="振幅" />
+              </label>
+              <label>
+                <span>波长 λ <output>{{ wave.wavelength.toFixed(1) }} m</output></span>
+                <input v-model.number="wave.wavelength" data-visual-control="wavelength" type="range" min="0.5" max="4" step=".1" aria-label="波长" />
+              </label>
+              <label>
+                <span>频率 f <output>{{ wave.frequency.toFixed(1) }} Hz</output></span>
+                <input v-model.number="wave.frequency" data-visual-control="frequency" type="range" min="0.5" max="4" step=".1" aria-label="频率" />
+              </label>
+              <div class="visual-time-control">
+                <button type="button" :aria-label="playing ? '暂停传播' : '播放传播'" @click="togglePlayback">
+                  <Pause v-if="playing" :size="16" />
+                  <Play v-else :size="16" />
+                  <span>{{ playing ? '暂停' : '播放' }}</span>
+                </button>
+                <label>
+                  <span>时间 <output>{{ waveTime.toFixed(2) }} s</output></span>
+                  <input
+                    v-model.number="waveTime"
+                    data-visual-control="waveTime"
+                    type="range"
+                    min="0"
+                    :max="WAVE_PLAY_SPAN"
+                    step=".02"
+                    aria-label="波传播时间"
+                    @input="stopPlayback"
+                  />
+                </label>
+              </div>
+            </template>
+
+            <template v-else-if="selectedScene.id === 'magnetic-superposition'">
+              <label>
+                <span>电流 I1 <output>{{ superposition.current1.toFixed(1) }} A</output></span>
+                <input v-model.number="superposition.current1" data-visual-control="current1" type="range" min="-4" max="4" step=".5" aria-label="导线一电流" />
+              </label>
+              <label>
+                <span>电流 I2 <output>{{ superposition.current2.toFixed(1) }} A</output></span>
+                <input v-model.number="superposition.current2" data-visual-control="current2" type="range" min="-4" max="4" step=".5" aria-label="导线二电流" />
+              </label>
+              <label>
+                <span>间距 d <output>{{ superposition.separation.toFixed(1) }} m</output></span>
+                <input v-model.number="superposition.separation" data-visual-control="separation" type="range" min="0.5" max="4" step=".1" aria-label="导线间距" />
+              </label>
+              <label>
+                <span>探针位置 x <output>{{ superposition.probeX.toFixed(1) }} m</output></span>
+                <input v-model.number="superposition.probeX" data-visual-control="probeX" type="range" min="-3" max="6" step=".1" aria-label="探针位置" />
+              </label>
+              <p class="visual-control-note">
+                只反转其中一根电流时，零场点会从两导线之间移到外侧。
+              </p>
             </template>
 
             <template v-else>

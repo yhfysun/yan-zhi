@@ -1,0 +1,105 @@
+.wave-stage {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: auto minmax(300px, 1fr) auto;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, #2f6d8a 22%, var(--color-border, #d5ddda));
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, #e6f1f6 54%, transparent), transparent 44%),
+    var(--lv2-surface, #fff);
+}
+
+.wave-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.wave-head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.wave-head span {
+  color: #2f6d8a;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.wave-head b {
+  font-size: 17px;
+}
+
+.wave-head p {
+  max-width: 440px;
+  margin: 0;
+  color: #2a5a72;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.wave-diagram {
+  width: 100%;
+  min-height: 300px;
+  border: 1px solid #d7e6ee;
+  border-radius: 6px;
+  background: #f8fcfe;
+}
+
+.wave-axis {
+  stroke: #8a817c;
+  stroke-width: 1.5;
+}
+
+.wave-curve {
+  fill: none;
+  stroke: #2f6d8a;
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.wave-mark {
+  stroke: #4a5a9a;
+  stroke-width: 2;
+}
+
+.wave-mark-label,
+.wave-axis-label {
+  fill: #35506a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.wave-stage footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: #44606f;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .wave-stage {
+    min-height: auto;
+    padding: 12px;
+  }
+
+  .wave-head {
+    flex-direction: column;
+  }
+
+  .wave-head p {
+    max-width: none;
+    text-align: left;
+  }
+
+  .wave-diagram {
+    min-height: 240px;
+  }
+}

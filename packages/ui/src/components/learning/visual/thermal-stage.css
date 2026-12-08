@@ -1,0 +1,112 @@
+.thermal-stage {
+  display: grid;
+  min-height: 100%;
+  grid-template-rows: auto minmax(300px, 1fr) auto;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid color-mix(in srgb, #a8502f 22%, var(--color-border, #d5ddda));
+  border-radius: 8px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, #f7ebe6 54%, transparent), transparent 44%),
+    var(--lv2-surface, #fff);
+}
+
+.thermal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.thermal-head > div {
+  display: grid;
+  gap: 4px;
+}
+
+.thermal-head span {
+  color: #a8502f;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .08em;
+}
+
+.thermal-head b {
+  font-size: 17px;
+}
+
+.thermal-head p {
+  max-width: 460px;
+  margin: 0;
+  color: #8a4630;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.7;
+  text-align: right;
+}
+
+.thermal-diagram {
+  width: 100%;
+  min-height: 300px;
+  border: 1px solid #ecdcd5;
+  border-radius: 6px;
+  background: #fffaf8;
+}
+
+.thermal-axis {
+  stroke: #8a817c;
+  stroke-width: 1.5;
+}
+
+.thermal-axis-label,
+.thermal-boiling-label {
+  fill: #704c3a;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.thermal-curve {
+  fill: none;
+  stroke: #a8502f;
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+
+.thermal-boiling {
+  stroke: #4d7890;
+  stroke-width: 2;
+  stroke-dasharray: 7 5;
+}
+
+.thermal-boil-point {
+  fill: #fff;
+  stroke: #4d7890;
+  stroke-width: 3;
+}
+
+.thermal-stage footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  color: #785b4b;
+  font-size: 11px;
+}
+
+@media (max-width: 720px) {
+  .thermal-stage {
+    min-height: auto;
+    padding: 12px;
+  }
+
+  .thermal-head {
+    flex-direction: column;
+  }
+
+  .thermal-head p {
+    max-width: none;
+    text-align: left;
+  }
+
+  .thermal-diagram {
+    min-height: 240px;
+  }
+}
