@@ -21,6 +21,7 @@ describe('CustomVisualLearningWorkbench', () => {
       name: '物理实验',
       icon: 'Histogram',
       description: '电路与透镜',
+      activities: [],
       sceneIds: ['circuit', 'optics'],
       createdAt: 1_800_000_000_000,
       updatedAt: 1_800_000_000_000,

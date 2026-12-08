@@ -2,9 +2,10 @@ import {
   VISUAL_LEARNING_SCENES,
   type VisualLearningSceneId,
 } from './visual-learning-scenes.js';
+import type { KnowledgeGameRef } from './knowledge-game.js';
 
 export const CUSTOM_VISUAL_MODE_FORMAT = 'yanzhi.visual-mode-package';
-export const CUSTOM_VISUAL_MODE_FORMAT_VERSION = 1;
+export const CUSTOM_VISUAL_MODE_FORMAT_VERSION = 2;
 
 export const CUSTOM_VISUAL_MODE_ICONS = [
   'DataAnalysis',
@@ -21,11 +22,24 @@ export const CUSTOM_VISUAL_MODE_ICONS = [
 
 export type CustomVisualModeIcon = typeof CUSTOM_VISUAL_MODE_ICONS[number];
 
+export type VisualModeActivity =
+  | {
+    activityId: string;
+    kind: 'scene';
+    sceneId: VisualLearningSceneId;
+  }
+  | {
+    activityId: string;
+    kind: 'knowledge-game';
+    gameRef: KnowledgeGameRef;
+  };
+
 export type CustomVisualMode = {
   id: string;
   name: string;
   icon: CustomVisualModeIcon;
   description: string;
+  activities: VisualModeActivity[];
   sceneIds: VisualLearningSceneId[];
   createdAt: number;
   updatedAt: number;
@@ -45,7 +59,12 @@ export type CustomVisualModeParseResult =
 const SCENE_IDS = new Set<VisualLearningSceneId>(
   VISUAL_LEARNING_SCENES.map((scene) => scene.id),
 );
+const KNOWLEDGE_GAME_REFS = new Set<KnowledgeGameRef>([
+  'game.sorting-dispatch.v1',
+  'game.rhythm-meter.v1',
+]);
 const ICONS = new Set<string>(CUSTOM_VISUAL_MODE_ICONS);
+const FORBIDDEN_MODE_FIELDS = new Set(['script', 'html', 'url', 'entry', 'renderer']);
 
 function cleanText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -55,6 +74,53 @@ function normalizeTimestamp(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0
     ? Math.round(value)
     : fallback;
+}
+
+function forbiddenField(source: Record<string, unknown>): string | null {
+  for (const field of FORBIDDEN_MODE_FIELDS) {
+    if (field in source) return field;
+  }
+  return null;
+}
+
+function sceneActivity(sceneId: VisualLearningSceneId): VisualModeActivity {
+  return { activityId: `scene.${sceneId}`, kind: 'scene', sceneId };
+}
+
+function knowledgeGameActivity(gameRef: KnowledgeGameRef): VisualModeActivity {
+  return { activityId: gameRef, kind: 'knowledge-game', gameRef };
+}
+
+function normalizeActivities(
+  source: Record<string, unknown>,
+  legacySceneIds: readonly unknown[],
+): VisualModeActivity[] {
+  const rawActivities = Array.isArray(source.activities) && source.activities.length
+    ? source.activities
+    : legacySceneIds.map((sceneId) => ({ kind: 'scene', sceneId }));
+  const activities: VisualModeActivity[] = [];
+  for (const candidate of rawActivities) {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) continue;
+    const activity = candidate as Record<string, unknown>;
+    if (activity.kind === 'scene'
+      && typeof activity.sceneId === 'string'
+      && SCENE_IDS.has(activity.sceneId as VisualLearningSceneId)) {
+      const normalized = sceneActivity(activity.sceneId as VisualLearningSceneId);
+      if (!activities.some((item) => item.activityId === normalized.activityId)) {
+        activities.push(normalized);
+      }
+      continue;
+    }
+    if (activity.kind === 'knowledge-game'
+      && typeof activity.gameRef === 'string'
+      && KNOWLEDGE_GAME_REFS.has(activity.gameRef as KnowledgeGameRef)) {
+      const normalized = knowledgeGameActivity(activity.gameRef as KnowledgeGameRef);
+      if (!activities.some((item) => item.activityId === normalized.activityId)) {
+        activities.push(normalized);
+      }
+    }
+  }
+  return activities;
 }
 
 export function isCustomVisualModeIcon(value: string): value is CustomVisualModeIcon {
@@ -73,6 +139,8 @@ export function normalizeCustomVisualMode(
     return { ok: false, error: '模式数据必须是对象' };
   }
   const source = input as Record<string, unknown>;
+  const forbidden = forbiddenField(source);
+  if (forbidden) return { ok: false, error: `模式包不允许 ${forbidden} 字段` };
   const id = cleanText(source.id);
   const name = cleanText(source.name);
   const description = cleanText(source.description);
@@ -89,18 +157,20 @@ export function normalizeCustomVisualMode(
   if (!isCustomVisualModeIcon(iconValue)) {
     return { ok: false, error: '模式图标不在允许列表中' };
   }
-  if (!Array.isArray(source.sceneIds)) {
+  if (!Array.isArray(source.sceneIds) && !Array.isArray(source.activities)) {
     return { ok: false, error: '场景组合必须是数组' };
   }
-  const sceneIds = [...new Set(
-    source.sceneIds
-      .filter((item): item is string => typeof item === 'string')
-      .filter((item): item is VisualLearningSceneId =>
-        SCENE_IDS.has(item as VisualLearningSceneId),
-      ),
-  )];
-  if (!sceneIds.length) {
-    return { ok: false, error: '至少选择一个有效场景' };
+  const activities = normalizeActivities(
+    source,
+    Array.isArray(source.sceneIds) ? source.sceneIds : [],
+  );
+  const sceneIds = activities
+    .filter((activity): activity is Extract<VisualModeActivity, { kind: 'scene' }> =>
+      activity.kind === 'scene',
+    )
+    .map((activity) => activity.sceneId);
+  if (!activities.length) {
+    return { ok: false, error: '至少一个有效活动' };
   }
   const createdAt = normalizeTimestamp(source.createdAt, now);
   return {
@@ -110,6 +180,7 @@ export function normalizeCustomVisualMode(
       name,
       icon: iconValue,
       description,
+      activities,
       sceneIds,
       createdAt,
       updatedAt: normalizeTimestamp(source.updatedAt, createdAt),
@@ -153,11 +224,21 @@ export function parseCustomVisualModePackage(
     return { ok: false, error: '配置文件必须是 JSON 对象' };
   }
   const source = input as Record<string, unknown>;
+  const forbidden = forbiddenField(source);
+  if (forbidden) return { ok: false, error: `模式包不允许 ${forbidden} 字段` };
   if (source.format !== CUSTOM_VISUAL_MODE_FORMAT) {
     return { ok: false, error: '不是言知视觉模式包' };
   }
-  if (source.formatVersion !== CUSTOM_VISUAL_MODE_FORMAT_VERSION) {
+  if (source.formatVersion !== 1 && source.formatVersion !== CUSTOM_VISUAL_MODE_FORMAT_VERSION) {
     return { ok: false, error: `不支持的包版本：${String(source.formatVersion)}` };
   }
   return normalizeCustomVisualMode(source.mode, now);
+}
+
+export function visualModeSceneIds(mode: CustomVisualMode): VisualLearningSceneId[] {
+  return mode.activities
+    .filter((activity): activity is Extract<VisualModeActivity, { kind: 'scene' }> =>
+      activity.kind === 'scene',
+    )
+    .map((activity) => activity.sceneId);
 }

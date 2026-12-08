@@ -9,6 +9,7 @@ export type RhythmKnowledgeTag =
   | `${RhythmKnowledgeRuleId}:follow`
   | `${RhythmKnowledgeRuleId}:violate`;
 export type KnowledgeGameId = 'sorting-dispatch' | 'rhythm-meter';
+export type KnowledgeGameRef = 'game.sorting-dispatch.v1' | 'game.rhythm-meter.v1';
 export type KnowledgeGameKind = 'sorting' | 'rhythm';
 
 export type KnowledgeGamePattern = 'nearly-sorted' | 'reversed' | 'shuffled';
@@ -47,6 +48,7 @@ export interface KnowledgeGameTransferQuestion {
 
 export interface KnowledgeGameDefinition {
   readonly id: 'sorting-dispatch';
+  readonly gameRef: KnowledgeGameRef;
   readonly kind: 'sorting';
   readonly title: string;
   readonly courseName: string;
@@ -136,6 +138,7 @@ export interface RhythmKnowledgeRound {
 
 export interface RhythmKnowledgeGameDefinition {
   readonly id: 'rhythm-meter';
+  readonly gameRef: KnowledgeGameRef;
   readonly kind: 'rhythm';
   readonly title: string;
   readonly courseName: string;
@@ -239,6 +242,7 @@ const ACTIONS: readonly KnowledgeGameAction[] = [
 
 export const SORTING_KNOWLEDGE_GAME: KnowledgeGameDefinition = {
   id: 'sorting-dispatch',
+  gameRef: 'game.sorting-dispatch.v1',
   kind: 'sorting',
   title: '排序调度台',
   courseName: '算法与数据结构 · 树、堆、排序与索引：归并、快排、堆排和稳定性',
@@ -573,6 +577,7 @@ const RHYTHM_ACTIONS: readonly RhythmKnowledgeAction[] = [
 
 export const RHYTHM_KNOWLEDGE_GAME: RhythmKnowledgeGameDefinition = {
   id: 'rhythm-meter',
+  gameRef: 'game.rhythm-meter.v1',
   kind: 'rhythm',
   title: '节拍修复台',
   courseName: '现代通用乐理',

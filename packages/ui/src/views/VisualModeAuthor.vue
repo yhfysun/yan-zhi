@@ -97,6 +97,7 @@ function createDraft(): CustomVisualMode {
     name: '我的视觉模式',
     icon: 'DataAnalysis',
     description: '从白名单场景中组合自己的学习工作区。',
+    activities: [],
     sceneIds: ['quadratic', 'kinematics'],
     createdAt: now,
     updatedAt: now,
