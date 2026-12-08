@@ -7,7 +7,7 @@
 - 当前 worktree：`C:\Users\yhfys\.codex\worktrees\subscription-codex-provider\ai-assistant`
 - 当前分支：`codex/subscription-codex-provider`
 - 基线：`fcb80085c0172ea3a4ea5afa4e3014a5dd7258fe`
-- 当前提交：`fd7dfa96`
+- 当前提交：`0cb2ffb8`
 - 请求基线提交 `6b7f3fa7`、`15e35c5b`、`9bb438f4`、`fcb80085` 不得回退。
 - 主工作区 `C:\Users\yhfys\Desktop\ai-assistant` 当前不是本任务分支，且存在未提交改动；不要在那里混入本任务。
 
@@ -43,6 +43,20 @@ UI 只做了类型兼容：
 
 尚没有把作者台实际改为可编辑活动顺序，也尚没有让沉浸学习台按 `activities` 顺序渲染。
 
+### 作者台有序活动
+
+提交 `0cb2ffb8` 完成：
+
+- 作者台以 `activities` 为唯一编辑对象，`sceneIds` 只做派生同步。
+- 新增有序活动列表，支持上移、下移、移除；白名单场景勾选即新增活动。
+- 至少保留一个活动，最后一个活动的移除会被拒绝并给出提示。
+- 沉浸学习台新增 `activities` 属性，自定义模式工作台按 `activities` 顺序渲染场景。
+- `packages/shared` 导出活动工厂、白名单游戏引用与活动标题，供作者台直接消费。
+
+遗留边界：
+
+- 知识游戏活动可以显示、上移、下移、移除，但作者台还没有“新增知识游戏活动”的入口，沉浸学习台也暂不渲染知识游戏活动；这两项属于第 5 步。
+
 ### 定向验证
 
 以下命令已通过：
@@ -64,7 +78,7 @@ $env:PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN='false'
 
 ## 下一步执行顺序
 
-### 1. 作者台有序活动
+### 1. 作者台有序活动（已完成，提交 `0cb2ffb8`）
 
 目标：
 
