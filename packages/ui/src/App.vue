@@ -1006,12 +1006,10 @@ html.yz-learning-study .main-content.no-shell-topbar {
 .platform-web .main-content {
   margin-left: 0;                 /* web 端 SideNav 已退役（导航上移 WebTopBar），主区全宽 */
   padding-right: 0;
-  padding-top: var(--titlebar-h);
-}
-/* 学习页的 WebTopBar 已在 .web-root 的正常文档流中占位；这里再让一次会形成
-   56px 宽的空白带（900–1240px 学习总览实测）。只取消学习模式下的重复留白。 */
-.platform-web.app-shell.is-learning .main-content {
-  padding-top: 0;
+  /* ★ 2026-12-08：删掉 padding-top: var(--titlebar-h)。WebTopBar 在 .web-root 的
+     正常文档流中占位（apps/web/src/App.vue），这里再让 56px 就是每个页面顶部的
+     重复空白带（此前只有 is-learning 修过，办公/模型/资讯等页一直在吃）。
+     如确需顶栏让位，应由具体页面的容器自行处理。 */
 }
 .platform-web .page { padding-top: 24px; }  /* 主区已抬出 --titlebar-h，page 内顶部留 24px，避免与原 28px 叠加 */
 .platform-desktop .page-title { font-size: 18px; }

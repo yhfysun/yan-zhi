@@ -1,8 +1,15 @@
+import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   resolve: {
     extensions: ['.ts', '.tsx', '.mjs', '.js', '.jsx', '.cjs', '.json'],
+    // core/db/schema.ts 从 @yan-zhi/shared/page-agent 子路径取页面指令 DDL；
+    // TS 侧由 tsconfig paths 解析，vitest 的 vite resolver 需要显式 alias，
+    // 否则任何 import 到 core 的测试都在收集阶段报 Failed to load url。
+    alias: {
+      '@yan-zhi/shared/page-agent': path.resolve(__dirname, '../../packages/shared/src/page-agent.ts'),
+    },
   },
   // ★ 依赖/SSR 缓存固定到项目内 tmp/（2026-10-16）。
   //   默认 vitest 会把缓存写到系统临时目录（%TEMP%\<随机>\ssr\...）；

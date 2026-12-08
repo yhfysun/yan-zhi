@@ -39,6 +39,9 @@ import {
   writeMemoryItems,
 } from '../services/memory-service.js';
 import { deleteMemoryWithRecovery, recordMemoryDecision } from '../services/memory-candidates.js';
+import {
+  getMemoryNode, getMemoryNodeByPath, listMemoryNodes, type MemoryScope,
+} from '../services/memory-map.js';
 import { readSpaceMemory, appendSpaceMemory, readTaskProgressForConversation } from '../services/space-memory.js';
 import { setSpaceTaskType, resolveSpaceResourceRoot } from '../services/space-resources.js';
 import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, getTaskType } from '@yan-zhi/shared';
@@ -452,6 +455,7 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_workspace_list_dir', 'api_workspace_search_files',
   'api_code_semantic_search', 'api_code_definition',
   'api_memory_search', 'api_memory_list', 'api_memory_create', 'api_memory_delete',
+  'api_memory_outline', 'api_memory_read',
   'api_space_memory_read', 'api_space_memory_append',
   'api_experience_read', 'api_experience_write',
   'api_browser_memory_read',
@@ -5148,12 +5152,65 @@ export async function executeApiTool(
         const uid = requireUser(userId);
         const agentId = str(args, 'agentId');
         const topK = num(args, 'topK', 5);
+        const scopeObj = obj(args, 'scope');
+        const scope: MemoryScope | undefined = Object.keys(scopeObj).length
+          ? {
+              spaceId: str(scopeObj, 'spaceId') || undefined,
+              agentId: str(scopeObj, 'agentId') || undefined,
+              nodePath: str(scopeObj, 'nodePath') || undefined,
+            }
+          : undefined;
+        const level = str(args, 'level') || 'L2';
+        const includeTrace = args.includeTrace === true;
+        // L0/L1：只看主题目录层，不读正文；L2（默认）：走条目召回
+        if (level === 'L0' || level === 'L1') {
+          const nodes = listMemoryNodes(uid, scope)
+            .filter((n) => level === 'L0' ? !!n.abstract : !!n.overview)
+            .slice(0, Math.max(1, Math.min(topK, 30)));
+          return ok(nodes.map((n) => ({
+            id: n.id, path: n.path, title: n.title,
+            abstract: n.abstract || '', overview: level === 'L1' ? (n.overview || '') : undefined,
+          })));
+        }
         const items = await retrieveRelevantMemories(uid, agentId || null, str(args, 'query'), {
-          topK,
-          conversationId,
+          topK, conversationId, scope, includeTrace,
         });
         if (items.length) bumpMemoryUsage(items.map((m) => m.id));
-        return ok(items.map((m) => db.prepare('SELECT * FROM memory WHERE id = ? AND user_id = ?').get(m.id, uid)).filter(Boolean));
+        const rows = items
+          .map((m) => db.prepare('SELECT * FROM memory WHERE id = ? AND user_id = ?').get(m.id, uid))
+          .filter(Boolean);
+        return ok(includeTrace ? { items: rows, trace: items[0]?.trace || [] } : rows);
+      }
+      case 'api_memory_outline': {
+        const uid = requireUser(userId);
+        const scope: MemoryScope = {
+          spaceId: str(args, 'spaceId') || undefined,
+          agentId: str(args, 'agentId') || undefined,
+          nodePath: str(args, 'nodePath') || undefined,
+        };
+        const nodes = listMemoryNodes(uid, scope).slice(0, 50);
+        return ok(nodes.map((n) => ({
+          id: n.id, path: n.path, title: n.title, kind: n.kind,
+          abstract: n.abstract || '', version: n.version,
+        })));
+      }
+      case 'api_memory_read': {
+        const uid = requireUser(userId);
+        const nodeId = str(args, 'nodeId');
+        const nodePath = str(args, 'path');
+        const node = nodeId
+          ? getMemoryNode(nodeId, uid)
+          : (nodePath ? getMemoryNodeByPath(nodePath, uid) : undefined);
+        if (!node) return fail('未找到记忆节点，或节点不属于当前用户');
+        const rows = db.prepare(
+          `SELECT id, content, kind, created_at, last_used_at FROM memory
+           WHERE user_id = ? AND node_id = ? AND COALESCE(status, 'active') = 'active'
+           ORDER BY last_used_at DESC LIMIT ?`,
+        ).all(uid, node.id, Math.max(1, Math.min(num(args, 'limit', 30), 100)));
+        return ok({
+          node: { id: node.id, path: node.path, title: node.title, kind: node.kind, abstract: node.abstract, overview: node.overview },
+          memories: rows,
+        });
       }
       case 'api_memory_list': {
         const uid = requireUser(userId);

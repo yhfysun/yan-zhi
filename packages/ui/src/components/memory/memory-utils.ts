@@ -33,6 +33,14 @@ export function memoryKindLabel(kind?: string): string {
   } as Record<string, string>)[String(kind || 'fact')] || '事实';
 }
 
+export function memoryNodeKindLabel(kind?: string): string {
+  return ({
+    directory: '目录',
+    topic: '主题',
+    experience: '经验',
+  } as Record<string, string>)[String(kind || 'topic')] || '主题';
+}
+
 export function memoryScopeLabel(scope?: string): string {
   return ({
     user: '个人画像',

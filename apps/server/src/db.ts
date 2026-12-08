@@ -5926,6 +5926,42 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_user_agent ON memory(user_i
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_type ON memory(user_id, type, last_used_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_memory_status ON memory(user_id, status, last_used_at DESC)'); } catch {}
 
+// ===== 记忆地图：主题节点 + L0/L1 摘要（2026-12-08，自研） =====
+// 只在现有 memory 上加一层目录，旧字段语义不变；node_id 为 NULL 的存量记忆始终参与召回。
+try {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS memory_node (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      scope_type TEXT NOT NULL DEFAULT 'global',
+      scope_id TEXT,
+      parent_id TEXT,
+      path TEXT NOT NULL,
+      title TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'topic',
+      abstract TEXT,
+      overview TEXT,
+      embedding BLOB,
+      version INTEGER NOT NULL DEFAULT 0,
+      source_json TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+  db.exec('CREATE INDEX IF NOT EXISTS idx_memory_node_path ON memory_node(user_id, path)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_memory_node_scope ON memory_node(user_id, scope_type, scope_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_memory_node_parent ON memory_node(parent_id)');
+} catch (e) {
+  logger.warn('[db] memory_node 创建失败，记忆地图降级为扁平召回:', e);
+}
+try {
+  const cols = db.prepare(`SELECT name FROM pragma_table_info('memory')`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'node_id')) {
+    db.exec('ALTER TABLE memory ADD COLUMN node_id TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_memory_node_id ON memory(node_id)');
+} catch {}
+
 // ===== 记忆治理：候选 → 人工/策略决策 → 正式记忆 =====
 // 候选、决策、墓碑三张表与 memory 分权：只有候选能等待批准，只有决策能改变正式记忆，
 // 删除前必须先落墓碑。自动模式也只改变“谁批准”，不绕过这三步。
@@ -6048,6 +6084,13 @@ try {
     `CREATE INDEX IF NOT EXISTS idx_memory_recall_metric_created
      ON memory_recall_metric(created_at)`,
   );
+} catch {}
+// 命中轨迹：记录本轮筛中的节点路径/层级/打分来源，供倒查与 UI 展示。安全 ALTER。
+try {
+  const cols = db.prepare(`SELECT name FROM pragma_table_info('memory_recall_metric')`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'trace_json')) {
+    db.exec('ALTER TABLE memory_recall_metric ADD COLUMN trace_json TEXT');
+  }
 } catch {}
 
 // ===== 记忆整理（Dreaming）日志：每次整理的统计与审计 =====

@@ -41,9 +41,11 @@ import {
   retrieveRelevantMemories, formatMemoryContext, bumpMemoryUsage,
   flushMemoriesBeforeCompression, parseExtractedItems,
   getStableMemoryIndex, formatStableMemoryContext,
+  getMemoryMapIndex, formatNodeOverview,
   startMemoryVectorBackfill,
 } from './services/memory-service.js';
 import { submitMemoryCandidates } from './services/memory-candidates.js';
+import { captureMemoryExperience } from './services/memory-experience.js';
 import {
   claimMemoryExtractJob,
   completeMemoryExtractJob,
@@ -4070,15 +4072,25 @@ async function runReActLoop(task: LlmTask, params: {
         systemPromptBuilt += '\n\n' + formatStableMemoryContext(stableMems);
       }
     } catch { /* 稳定索引失败不影响任务 */ }
+    // 记忆地图 L0（2026-12-08）：节点标题 + 一句话摘要，与 query 无关，进稳定前缀。
+    // mapVersion 写在段头，节点/摘要变化时文本变化，上游前缀缓存自然失效。
+    try {
+      const mapIndex = getMemoryMapIndex(userId);
+      if (mapIndex) systemPromptBuilt += '\n\n' + mapIndex;
+    } catch { /* 地图索引失败不影响任务 */ }
     let dynamicMemoryContext = '';
     if (params.userContent) {
       try {
         const mems = await retrieveRelevantMemories(userId, params.agentId ?? null, params.userContent, {
           conversationId: convId,
           excludeIds: stableMemoryIds,
+          includeTrace: true,
         });
         if (mems.length) {
           dynamicMemoryContext = formatMemoryContext(mems);
+          // 记忆地图 L1：本轮命中主题概览，随 query 变化 → 只进动态段
+          const overview = formatNodeOverview(mems[0]?.trace, userId);
+          if (overview) dynamicMemoryContext += '\n\n' + overview;
           bumpMemoryUsage(mems.map((m) => m.id));
         }
       } catch { /* 记忆注入失败不影响任务 */ }
@@ -8064,6 +8076,7 @@ async function runSubAgentImpl(
     ? []
     : [
         'api_memory_search', 'api_memory_list', 'api_memory_create', 'api_memory_delete',
+        'api_memory_outline', 'api_memory_read',
         'api_experience_read', 'api_experience_write',
       ];
   const apiRegistrySub = getApiToolRegistry();
@@ -8894,6 +8907,24 @@ async function recordTaskProgress(
   } catch { /* 收尾留痕失败不影响任务状态上报 */ }
   // 经验提炼（自进化经验层）：成功挖步骤/事实，失败挖坑与规避。非阻塞，失败不影响收尾。
   void distillExperienceFromTask(task, outcome);
+  // 记忆经验卡（2026-12-08）：四段结构化沉淀到 memory_candidate，走既有治理链。
+  // 只挂 completed / max_steps —— 中断和失败没有可复用的结论；全程 fire-and-forget。
+  if (outcome === 'completed' || outcome === 'max_steps') {
+    void (async () => {
+      try {
+        const row = db.prepare('SELECT space_id, task_type FROM conversation WHERE id = ?').get(task.conversationId) as any;
+        await captureMemoryExperience({
+          userId: task.userId,
+          conversationId: task.conversationId,
+          summary,
+          outcome,
+          agentId: task.agentId || null,
+          spaceId: row?.space_id || null,
+          taskType: row?.task_type || null,
+        });
+      } catch { /* 经验卡失败不影响任务终态 */ }
+    })();
+  }
   // 学习错误本自动抽取（§2.4）：教学会话正常完成时抽纠错入错误本（fire-and-forget，只挂 learning_coach）
   if (outcome === 'completed') {
     void extractLearningErrorsFromTask(task, summary);
@@ -10485,6 +10516,7 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
   const apiRegistry = getApiToolRegistry();
   const alwaysApiTools = [
     'api_memory_search', 'api_memory_list', 'api_memory_create', 'api_memory_delete',
+    'api_memory_outline', 'api_memory_read',
     'api_kb_search', 'api_kb_list',
     // 语义代码检索（P1，2026-10-03）：只读、有工作目录才有意义，默认暴露给所有智能体
     //（mountedApiTools 非空时本组被整组替换 —— 挂载了专属 api 工具链的智能体按需自行加挂）

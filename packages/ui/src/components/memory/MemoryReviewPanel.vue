@@ -185,6 +185,7 @@
               <div class="detail-source-meta">
                 <span>{{ sourceLabel }}</span>
                 <span v-if="selected.conversation_id">会话 {{ selected.conversation_id.slice(0, 10) }}</span>
+                <span v-if="source.nodePath">建议节点 {{ source.nodePath }}</span>
               </div>
             </section>
 
@@ -557,7 +558,9 @@ onBeforeUnmount(() => {
 .review-grid {
   display: grid;
   grid-template-columns: minmax(320px, 390px) minmax(0, 1fr);
-  min-height: 560px;
+  /* ★ 2026-12-08：flex 弹性高度（由 MemoryManage 统一分配），内部滚动 */
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);

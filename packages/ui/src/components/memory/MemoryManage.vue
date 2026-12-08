@@ -2,19 +2,19 @@
   <div class="memory-manage">
     <section class="memory-summary" aria-label="记忆概览">
       <div class="summary-item">
-        <span class="summary-icon success"><Database :size="18" /></span>
+        <span class="summary-icon success"><Database :size="15" /></span>
         <div><span>生效记忆</span><strong>{{ store.governanceStats.active }}</strong></div>
       </div>
       <div class="summary-item">
-        <span class="summary-icon warning"><Inbox :size="18" /></span>
+        <span class="summary-icon warning"><Inbox :size="15" /></span>
         <div><span>需要你决定</span><strong>{{ store.governanceStats.pending }}</strong></div>
       </div>
       <div class="summary-item">
-        <span class="summary-icon primary"><Zap :size="18" /></span>
+        <span class="summary-icon primary"><Zap :size="15" /></span>
         <div><span>本周自动处理</span><strong>{{ store.governanceStats.autoThisWeek }}</strong></div>
       </div>
       <div class="summary-item">
-        <span class="summary-icon neutral"><ArchiveRestore :size="18" /></span>
+        <span class="summary-icon neutral"><ArchiveRestore :size="15" /></span>
         <div><span>可恢复记忆</span><strong>{{ store.governanceStats.restoreAvailable }}</strong></div>
       </div>
       <div class="summary-mode">
@@ -60,6 +60,7 @@
       @edit="openEdit"
       @changed="onChanged"
     />
+    <MemoryMapPanel v-else-if="activeTab === 'map'" />
     <MemoryHistoryPanel v-else-if="activeTab === 'history'" @changed="onChanged" />
     <MemoryAutomationPanel v-else @changed="onChanged" />
 
@@ -135,10 +136,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
 import {
-  ArchiveRestore, Database, History, Inbox, Library, Plus, ShieldCheck, SlidersHorizontal, Zap,
+  ArchiveRestore, Database, History, Inbox, Library, Network, Plus, ShieldCheck, SlidersHorizontal, Zap,
 } from 'lucide-vue-next';
 import { useAgentStore, useMemoryStore } from '../../stores';
 import {
@@ -150,11 +151,13 @@ import {
 import FormDialog from '../FormDialog.vue';
 import MemoryReviewPanel from './MemoryReviewPanel.vue';
 import MemoryLibraryPanel from './MemoryLibraryPanel.vue';
+// 地图面板按需加载：它依赖 api/client，避免所有记忆中心挂载场景都被迫解析该链路
+const MemoryMapPanel = defineAsyncComponent(() => import('./MemoryMapPanel.vue'));
 import MemoryHistoryPanel from './MemoryHistoryPanel.vue';
 import MemoryAutomationPanel from './MemoryAutomationPanel.vue';
 import { memoryKindLabel, parseMemoryJson } from './memory-utils';
 
-type TabValue = 'inbox' | 'library' | 'history' | 'automation';
+type TabValue = 'inbox' | 'library' | 'map' | 'history' | 'automation';
 
 const store = useMemoryStore();
 const agentStore = useAgentStore();
@@ -163,6 +166,7 @@ const libraryRef = ref<InstanceType<typeof MemoryLibraryPanel> | null>(null);
 
 const tabs = [
   { value: 'library' as const, label: '记忆库', icon: Library },
+  { value: 'map' as const, label: '记忆地图', icon: Network },
   { value: 'inbox' as const, label: '待确认', icon: Inbox },
   { value: 'history' as const, label: '变更记录', icon: History },
   { value: 'automation' as const, label: '自动化设置', icon: SlidersHorizontal },
@@ -325,12 +329,21 @@ onMounted(async () => {
 .memory-manage {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
+  flex: 1;
+  min-height: 0;
+}
+
+/* ★ 2026-12-08：所有分区面板统一自持高度、内部滚动（整页不再滚动）。
+   .memory-summary 也是 section，必须排除。FormDialog teleport 到 body 不在文档流 */
+.memory-manage > section:not(.memory-summary) {
+  flex: 1;
+  min-height: 0;
 }
 
 .memory-summary {
   display: grid;
-  grid-template-columns: repeat(4, minmax(120px, 1fr)) minmax(220px, 1.3fr);
+  grid-template-columns: repeat(4, minmax(110px, 1fr)) minmax(220px, 1.3fr);
   gap: 1px;
   overflow: hidden;
   border: 1px solid var(--color-border);
@@ -341,17 +354,17 @@ onMounted(async () => {
 .summary-item,
 .summary-mode {
   display: flex;
-  min-height: 74px;
+  min-height: 44px;
   align-items: center;
-  gap: var(--space-3);
-  padding: 12px 14px;
+  gap: var(--space-2);
+  padding: 6px 12px;
   background: var(--color-surface);
 }
 
 .summary-icon {
   display: grid;
-  width: 34px;
-  height: 34px;
+  width: 24px;
+  height: 24px;
   flex: none;
   place-items: center;
   border-radius: var(--radius-sm);
@@ -380,20 +393,21 @@ onMounted(async () => {
 .summary-item > div,
 .summary-mode > div {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 6px;
 }
 
 .summary-item span,
 .summary-mode span {
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .summary-item strong {
   font-family: var(--font-mono);
-  font-size: 20px;
-  line-height: 1.15;
+  font-size: 16px;
+  line-height: 1.1;
 }
 
 .summary-mode {

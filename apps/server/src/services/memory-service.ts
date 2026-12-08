@@ -12,6 +12,9 @@ import { createLogger } from './logger.js';
 import { submitMemoryCandidates, type MemoryCandidateInput } from './memory-candidates.js';
 import { verifyMemoryEvidence } from './memory-evidence.js';
 import { classifySensitiveMemoryContent, redactSensitiveMemoryData } from './memory-sensitive.js';
+import {
+  getMemoryMapVersion, getMemoryNode, selectMemoryNodes, type MemoryScope, type MemoryTraceItem,
+} from './memory-map.js';
 // 压缩前抢救的 todo 分流目标：待办必须进 task_plan（提示词「接力棒」会回注），
 // 不能塞 memory 表 —— 见 flushMemoriesBeforeCompression 注释。
 import { loadPlanJson, savePlanJson, writeTaskPlanFile, type TaskPlan } from './task-plan-file.js';
@@ -341,6 +344,8 @@ interface CachedMemItem {
   rowid: number; id: string; type: string; agentId: string | null; content: string;
   vec: number[] | null; createdAt: number; lastUsedAt: number; useCount: number;
   metadata: any; kind: string; status: string; confidence: number;
+  /** 记忆地图节点；NULL = 存量未分类，始终保底参与召回 */
+  nodeId: string | null;
 }
 const embCache = new Map<string, { items: CachedMemItem[]; loadedAt: number }>();
 
@@ -352,7 +357,7 @@ function loadCachedItems(userId: string): CachedMemItem[] {
   const hit = embCache.get(userId);
   if (hit) return hit.items;
   const rows = db.prepare(
-    `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
+    `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
             COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
             COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
      FROM memory WHERE user_id = ? AND COALESCE(status, 'active') = 'active'`,
@@ -372,6 +377,7 @@ function loadCachedItems(userId: string): CachedMemItem[] {
     kind: r.kind || 'fact',
     status: r.status || 'active',
     confidence: Number(r.confidence ?? 1),
+    nodeId: r.node_id || null,
   }));
   embCache.set(userId, { items, loadedAt: Date.now() });
   return items;
@@ -394,6 +400,7 @@ function cachedItemFromRow(r: any): CachedMemItem {
     kind: r.kind || 'fact',
     status: r.status || 'active',
     confidence: Number(r.confidence ?? 1),
+    nodeId: r.node_id || null,
   };
 }
 
@@ -419,6 +426,8 @@ export interface RetrievedMemory {
   id: string; type: string; agentId: string | null; content: string;
   score: number; rel: number; rec: number; typeBase: number;
   createdAt: number; lastUsedAt: number; kind: string; confidence: number;
+  /** 记忆地图命中轨迹：筛中哪个节点、哪一层、向量还是词面。仅在 includeTrace 时填充 */
+  trace?: MemoryTraceItem[];
 }
 
 export interface RetrieveOptions {
@@ -428,6 +437,10 @@ export interface RetrieveOptions {
   excludeIds?: string[];
   /** 返回分项得分（调试端点用）；注入路径只需 content */
   withScores?: boolean;
+  /** 目录化召回作用域；不传时也按节点摘要筛选，节点表为空则退化为原扁平召回 */
+  scope?: MemoryScope;
+  /** 返回命中轨迹（调试端点与 UI 用），默认关闭以免污染注入格式 */
+  includeTrace?: boolean;
 }
 
 export interface MemoryRecallMetrics {
@@ -475,6 +488,7 @@ export function recordMemoryRecallMetric(input: {
   resultCount: number;
   durationMs: number;
   fallbackReason?: string | null;
+  trace?: MemoryTraceItem[] | null;
   now?: number;
 }): void {
   try {
@@ -482,8 +496,8 @@ export function recordMemoryRecallMetric(input: {
     db.prepare(
       `INSERT INTO memory_recall_metric
        (id, user_id, conversation_id, agent_id, query_hash, vector_available, vector_hits,
-        keyword_hits, candidate_count, result_count, duration_ms, fallback_reason, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        keyword_hits, candidate_count, result_count, duration_ms, fallback_reason, trace_json, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       `memrecall_${randomUUID()}`,
       input.userId,
@@ -497,6 +511,7 @@ export function recordMemoryRecallMetric(input: {
       Math.max(0, Math.round(input.resultCount)),
       Math.max(0, Math.round(input.durationMs)),
       input.fallbackReason || null,
+      input.trace?.length ? JSON.stringify(input.trace) : null,
       input.now || Date.now(),
     );
   } catch { /* 观测写入绝不影响召回 */ }
@@ -627,6 +642,17 @@ export async function retrieveRelevantMemories(
     ? queryMemoryVectorCandidates(userId, agentId, opts.conversationId, qVec, topK)
     : null;
   const vectorSearchAvailable = vectorHits !== null;
+  // ★ 记忆地图 Stage 1（2026-12-08 自研）：先按 scope + 节点摘要挑目录，Stage 2 原打分逻辑不动。
+  // 节点表为空或本轮无命中时 allowedNodeIds = null，完全退化为改造前的扁平召回。
+  let allowedNodeIds: Set<string> | null = null;
+  let recallTrace: MemoryTraceItem[] = [];
+  try {
+    const selection = selectMemoryNodes(userId, qVec, q, opts.scope, 3);
+    if (selection.ids.length) {
+      allowedNodeIds = new Set(selection.ids);
+      recallTrace = selection.traces;
+    }
+  } catch { /* 地图筛选失败不影响召回 */ }
   let candidateItems: CachedMemItem[] = [];
   let vectorHitCount = vectorHits?.size || 0;
   let keywordHitCount = 0;
@@ -644,6 +670,7 @@ export async function retrieveRelevantMemories(
       resultCount: items.length,
       durationMs: Date.now() - startedAt,
       fallbackReason,
+      trace: recallTrace.length ? recallTrace : null,
     });
     return items;
   };
@@ -657,7 +684,7 @@ export async function retrieveRelevantMemories(
         const where = qTokens.slice(0, 6).map(() => 'content LIKE ?').join(' OR ');
         const args = qTokens.slice(0, 6).map((t) => `%${t}%`);
         keywordRows.push(...db.prepare(
-          `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
+          `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
                   COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
                   COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
            FROM memory
@@ -673,7 +700,7 @@ export async function retrieveRelevantMemories(
       try {
         const ph = rowids.map(() => '?').join(',');
         const rows = db.prepare(
-          `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type,
+          `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
                   COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
                   COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
            FROM memory WHERE user_id = ? AND rowid IN (${ph})`,
@@ -698,6 +725,8 @@ export async function retrieveRelevantMemories(
 
   const candidates = candidateItems.filter((m) => {
     if (excluded.has(m.id)) return false;
+    // 目录筛选：只过滤已挂节点的新记忆；存量 node_id=NULL 保底参与
+    if (allowedNodeIds && m.nodeId && !allowedNodeIds.has(m.nodeId)) return false;
     if (m.status !== 'active' || m.metadata?.superseded_by) return false;
     if (m.type === 'session') {
       return !!opts.conversationId && m.metadata?.conversationId === opts.conversationId;
@@ -749,6 +778,7 @@ export async function retrieveRelevantMemories(
       id: m.id, type: m.type, agentId: m.agentId, content: m.content,
       score, rel, rec, typeBase: tb,
       createdAt: m.createdAt, lastUsedAt: m.lastUsedAt, kind: m.kind, confidence: m.confidence,
+      ...(opts.includeTrace && recallTrace.length ? { trace: recallTrace } : {}),
     };
   }).filter((x): x is RetrievedMemory => x !== null);
 
@@ -869,6 +899,75 @@ function memoryKindLabel(kind: string): string {
     reference: '参考',
     episode: '事件',
   } as Record<string, string>)[kind] || '事实';
+}
+
+/**
+ * 记忆地图 L0 索引：只放节点标题 + 一句话摘要，与 query 无关，可进 system 稳定前缀。
+ * mapVersion 随节点/摘要变化写进段头 —— 上游前缀缓存按文本哈希，版本变化自然失效。
+ * 预算硬上限 400 token，最多 12 条；节点无摘要时跳过，避免空段污染缓存。
+ */
+export function getMemoryMapIndex(userId: string, tokenBudget = 400, maxEntries = 12): string {
+  // 进程内缓存（2026-12-08）：每轮 system prompt 都会调它；以 mapVersion 为键，
+  // 节点/摘要变化时 version 变化自动失效，无需手动清理。
+  const version = getMemoryMapVersion(userId);
+  const cached = mapIndexCache.get(userId);
+  if (cached && cached.version === version && cached.tokenBudget === tokenBudget && cached.maxEntries === maxEntries) {
+    return cached.text;
+  }
+  try {
+    const rows = db.prepare(
+      `SELECT id, path, title, abstract, updated_at FROM memory_node
+       WHERE user_id = ? AND abstract IS NOT NULL AND TRIM(abstract) != ''
+       ORDER BY updated_at DESC LIMIT ?`,
+    ).all(userId, Math.max(1, Math.min(maxEntries, 30))) as Array<{ id: string; path: string; title: string; abstract: string }>;
+    if (!rows.length) return '';
+    const header = `## 记忆地图\n> 版本 ${version}；先按主题判断是否相关，具体事实用工具按需读。\n`;
+    let used = estimateTokens(header);
+    const lines: string[] = [];
+    for (const row of rows) {
+      const line = `- ${row.path} ${row.title}：${String(row.abstract).replace(/\s+/g, ' ').slice(0, 120)}`;
+      const tokens = estimateTokens(line);
+      if (used + tokens > tokenBudget) break;
+      used += tokens;
+      lines.push(line);
+    }
+    const text = lines.length ? header + lines.join('\n') : '';
+    mapIndexCache.set(userId, { version, tokenBudget, maxEntries, text });
+    return text;
+  } catch {
+    return '';
+  }
+}
+
+interface MapIndexCacheEntry { version: number; tokenBudget: number; maxEntries: number; text: string; }
+const mapIndexCache = new Map<string, MapIndexCacheEntry>();
+
+/**
+ * 记忆地图 L1：本轮命中节点的概览，放动态段（与 query 相关）。
+ * 最多 2 个节点、500 token；无命中或摘要缺失返回空串。
+ */
+export function formatNodeOverview(traces: MemoryTraceItem[] | undefined, userId: string, tokenBudget = 500): string {
+  if (!traces?.length) return '';
+  try {
+    const seen = new Set<string>();
+    const lines: string[] = [];
+    let used = estimateTokens('## 命中主题概览\n');
+    for (const trace of traces) {
+      if (seen.has(trace.nodeId)) continue;
+      seen.add(trace.nodeId);
+      if (lines.length >= 2) break;
+      const node = getMemoryNode(trace.nodeId, userId);
+      if (!node?.overview) continue;
+      const line = `- ${node.path} ${node.title}：${String(node.overview).replace(/\s+/g, ' ').slice(0, 400)}`;
+      const tokens = estimateTokens(line);
+      if (used + tokens > tokenBudget) break;
+      used += tokens;
+      lines.push(line);
+    }
+    return lines.length ? '## 命中主题概览\n' + lines.join('\n') : '';
+  } catch {
+    return '';
+  }
 }
 
 /** 生成注入 system prompt 的紧凑记忆段 */

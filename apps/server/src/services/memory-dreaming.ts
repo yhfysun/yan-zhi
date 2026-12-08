@@ -6,10 +6,10 @@ import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
 import { bumpMemoryCache, parseExtractedItems } from './memory-service.js';
 import { submitMemoryCandidates, type MemoryCandidateInput } from './memory-candidates.js';
-import { chatViaRow } from './llm-call.js';
+import { callModel, findDefaultModel } from './memory-llm.js';
+import { refreshNodeSummary, shouldRebuild } from './memory-summary.js';
 import { createLogger } from './logger.js';
 import { hasActiveUserTasks } from '../llm-task-manager.js';
-import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
 const logger = createLogger('memory-dreaming');
 
 const TICK_MS = 5 * 60_000;
@@ -55,40 +55,7 @@ export function setDreamingConfig(patch: Partial<Pick<DreamingConfig, 'enabled' 
   return next;
 }
 
-// ── 模型选择与非流式调用（仿 scheduled-tasks.ts）──
-
-/** 记忆整理用的默认模型：只认「可见」的模型与平台（与前端模型下拉、list_models 同口径） */
-function findDefaultModel(userId: string): any | null {
-  return (
-    db.prepare(
-      `SELECT m.id, m.model_id, p.id AS pid, p.api_url, p.api_key_enc, p.protocol, p.headers_json
-       FROM model m JOIN platform p ON p.id = m.platform_id
-       WHERE m.user_id = ? AND m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
-         AND p.id NOT IN (${TOKEN_DEAD_PLATFORM_IDS_SQL})
-       ORDER BY CASE
-         WHEN m.is_default = 1 AND p.is_builtin = 0 THEN 0
-         WHEN m.is_default = 1 THEN 1
-         ELSE 2
-       END, m.created_at ASC
-       LIMIT 1`,
-    ).get(userId) || null
-  );
-}
-
-/**
- * 非流式 LLM 调用（P2 收敛）：走统一出口 chatViaRow（LlmClient）——
- * 协议头/错误 hint/发送前清洗与主链路同源。此前这里手写了一份平行实现，
- * 吃不到 client.ts 后来修的清洗与 hint 逻辑。
- */
-async function callModel(model: any, messages: Array<{ role: string; content: string }>): Promise<string> {
-  // Anthropic 协议保留原 2048 max_tokens 口径；OpenAI 分支原实现不带 max_tokens（undefined 不序列化）
-  const { content } = await chatViaRow(
-    model,
-    messages,
-    { maxTokens: model.protocol === 'anthropic' ? 2048 : undefined },
-  );
-  return content;
-}
+// ── 模型选择与非流式调用（2026-12-08 抽到 memory-llm.ts，摘要/经验卡共用同一出口）──
 
 // ── light 扫描：无 LLM 圈候选 ──
 
@@ -286,6 +253,27 @@ async function applyActions(userId: string, rows: CandidateRow[], actions: any[]
   return stats;
 }
 
+/** 找出需要重建摘要的主题节点（无摘要或摘要有更新落后），单次最多 3 个，防止 LLM 风暴。 */
+async function rebuildStaleNodeSummaries(userId: string): Promise<void> {
+  const nodes = db.prepare(
+    'SELECT id, path FROM memory_node WHERE user_id = ? ORDER BY updated_at DESC LIMIT 20',
+  ).all(userId) as Array<{ id: string; path: string }>;
+  if (!nodes.length) return;
+  let rebuilt = 0;
+  for (const node of nodes) {
+    if (rebuilt >= 3) break;
+    const row = getMemoryNodeRow(userId, node.id);
+    if (!row || !shouldRebuild(userId, row)) continue;
+    await refreshNodeSummary(userId, node.id);
+    rebuilt++;
+  }
+  if (rebuilt) logger.info(`[memory-dreaming] 记忆地图摘要重建 ${rebuilt} 个节点`);
+}
+
+function getMemoryNodeRow(userId: string, nodeId: string): any {
+  return db.prepare('SELECT * FROM memory_node WHERE id = ? AND user_id = ?').get(nodeId, userId) || null;
+}
+
 function markDigested(id: string, row: CandidateRow, dreamRunId: string): void {
   const meta = { ...parseMeta(row.metadata_json), digested: 1, dream_run_id: dreamRunId };
   db.prepare('UPDATE memory SET metadata_json = ? WHERE id = ?').run(JSON.stringify(meta), id);
@@ -334,6 +322,13 @@ export async function runDreamingForUser(userId: string, trigger: 'scheduled' | 
       bumpMemoryCache(userId);
     }
     const logId = insertDreamLog(userId, startedAt, Date.now(), trigger, stats);
+    // 记忆地图摘要重建（2026-12-08）：复用同一模型，每次最多 3 个节点，失败不影响整理。
+    // 没有这里，L0/L1 摘要在生产上永远不会生成（refreshNodeSummary 此前只有测试调用）。
+    try {
+      await rebuildStaleNodeSummaries(userId);
+    } catch (e: any) {
+      logger.warn('[memory-dreaming] 记忆地图摘要重建失败（不影响整理）:', e?.message || e);
+    }
     // 更新用户级 lastRun
     const cfg2 = getDreamingConfig();
     cfg2.users[userId] = Date.now();

@@ -516,6 +516,14 @@ async function applyCandidate(
     'candidate',
   );
   const memoryId = write.ids[write.ids.length - 1] || null;
+  // 记忆地图（2026-12-08）：候选带 nodeId 标记（经验卡等）时，批准写入正式记忆后立即挂到主题节点。
+  // 不挂的话节点详情看不到这条记忆，目录化召回也筛不到它。
+  if (memoryId && source.nodeId) {
+    try {
+      const { attachMemoryToNode } = await import('./memory-map.js');
+      attachMemoryToNode(memoryId, String(source.nodeId), userId);
+    } catch { /* 挂载失败不影响批准流程 */ }
+  }
   const superseded: string[] = [];
   if ((candidate.action === 'merge' || candidate.action === 'supersede' || candidate.action === 'promote') && memoryId) {
     for (const targetId of targetIds) {

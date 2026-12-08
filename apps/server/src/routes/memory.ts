@@ -23,6 +23,10 @@ import {
 } from '../services/memory-candidates.js';
 import { classifySensitiveMemoryContent } from '../services/memory-sensitive.js';
 import {
+  getMemoryNode, listMemoryNodes, type MemoryScope,
+} from '../services/memory-map.js';
+import { refreshNodeSummary } from '../services/memory-summary.js';
+import {
   getMemoryObservability,
   getMemoryProductionObservability,
   memoryMetricsServiceTokenConfigured,
@@ -394,6 +398,76 @@ router.patch('/governance-config', (_req, res) => {
 const VALID_DIMENSIONS = new Set(['profile', 'agent', 'session', 'daily', 'pet']);
 
 // GET /api/memory/list?dimension=&agentId=&keyword=&page=&pageSize= —— 分页查询记忆（按维度/关键词过滤）
+// 记忆地图（2026-12-08）：目录树 / 节点详情 / 命中轨迹，均按 user_id 隔离。
+router.get('/nodes', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const scope: MemoryScope = {
+      spaceId: String(_req.query.spaceId || '').trim() || undefined,
+      nodePath: String(_req.query.nodePath || '').trim() || undefined,
+    };
+    res.json({ data: listMemoryNodes(userId, scope) });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/nodes/:id', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const node = getMemoryNode(String(_req.params.id || ''), userId);
+    if (!node) { res.status(404).json({ error: '记忆节点不存在' }); return; }
+    const memories = db.prepare(
+      `SELECT id, content, kind, created_at, last_used_at FROM memory
+       WHERE user_id = ? AND node_id = ? AND COALESCE(status, 'active') = 'active'
+       ORDER BY last_used_at DESC LIMIT 100`,
+    ).all(userId, node.id);
+    res.json({ node, memories });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// 手动重建单个节点的 L0/L1 摘要（异步生成，失败保留旧值）
+router.post('/nodes/:id/rebuild-summary', async (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const id = String(_req.params.id || '');
+    if (!getMemoryNode(id, userId)) { res.status(404).json({ error: '记忆节点不存在' }); return; }
+    const summary = await refreshNodeSummary(userId, id);
+    res.json({ ok: true, rebuilt: !!summary, node: getMemoryNode(id, userId) });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.get('/recall-trace', (_req, res) => {
+  try {
+    const userId = _req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const conversationId = String(_req.query.conversationId || '').trim() || null;
+    const rows = db.prepare(
+      `SELECT id, query_hash, trace_json, result_count, created_at FROM memory_recall_metric
+       WHERE user_id = ? AND trace_json IS NOT NULL AND (? IS NULL OR conversation_id = ?)
+       ORDER BY rowid DESC LIMIT 30`,
+    ).all(userId, conversationId, conversationId) as any[];
+    res.json({
+      data: rows.map((r) => ({
+        id: r.id,
+        queryHash: r.query_hash,
+        resultCount: r.result_count,
+        createdAt: r.created_at,
+        trace: (() => { try { return JSON.parse(r.trace_json); } catch { return []; } })(),
+      })),
+    });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
 router.get('/list', (_req, res) => {
   try {
     const userId = _req.user?.userId;

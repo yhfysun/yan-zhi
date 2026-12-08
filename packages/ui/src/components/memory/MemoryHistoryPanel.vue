@@ -253,10 +253,15 @@ onMounted(loadAll);
   grid-template-columns: minmax(0, 1fr) 300px;
   align-items: start;
   gap: var(--space-4);
+  /* ★ 2026-12-08：自持高度、时间线独立滚动（统一整页不滚动） */
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .history-main {
   min-width: 0;
+  overflow-y: auto;
 }
 
 .history-heading {
