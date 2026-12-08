@@ -1,0 +1,178 @@
+# 视觉学习与知识游戏统一推进交接
+
+日期：2026-12-08
+
+## 当前执行环境
+
+- 当前 worktree：`C:\Users\yhfys\.codex\worktrees\subscription-codex-provider\ai-assistant`
+- 当前分支：`codex/subscription-codex-provider`
+- 基线：`fcb80085c0172ea3a4ea5afa4e3014a5dd7258fe`
+- 当前提交：`fd7dfa96`
+- 请求基线提交 `6b7f3fa7`、`15e35c5b`、`9bb438f4`、`fcb80085` 不得回退。
+- 主工作区 `C:\Users\yhfys\Desktop\ai-assistant` 当前不是本任务分支，且存在未提交改动；不要在那里混入本任务。
+
+## 已完成
+
+### 契约切片
+
+提交 `fd7dfa96` 完成：
+
+- `KnowledgeGameDefinition` 和 `RhythmKnowledgeGameDefinition` 增加稳定 `gameRef`。
+- 已声明两个稳定引用：`game.sorting-dispatch.v1`、`game.rhythm-meter.v1`。
+- 自定义视觉模式包升级到 `formatVersion: 2`。
+- 新增 `VisualModeActivity`，支持两类活动：
+  - `scene`，字段为 `sceneId`。
+  - `knowledge-game`，字段为 `gameRef`。
+- `activities` 数组是当前契约中的顺序真相。
+- v1 包仍可导入，`sceneIds` 会按原顺序迁移为场景活动。
+- v2 导出同时保留 `activities` 和由其派生的 `sceneIds`，让旧 UI 读取不中断。
+- 场景 ID 和游戏引用都只接受白名单。
+- `script`、`html`、`url`、`entry`、`renderer` 字段会被拒绝，不会静默导入。
+- 未知场景或未知游戏引用会被过滤；全部无效时导入失败。
+
+主要文件：
+
+- `packages/shared/src/learning/knowledge-game.ts`
+- `packages/shared/src/learning/visual-mode-packages.ts`
+- `packages/shared/src/learning/visual-mode-packages.test.ts`
+
+UI 只做了类型兼容：
+
+- `packages/ui/src/views/VisualModeAuthor.vue`
+- `packages/ui/src/views/CustomVisualLearningWorkbench.mount.test.ts`
+
+尚没有把作者台实际改为可编辑活动顺序，也尚没有让沉浸学习台按 `activities` 顺序渲染。
+
+### 定向验证
+
+以下命令已通过：
+
+```powershell
+pnpm --filter @yan-zhi/shared exec vitest run visual-mode-packages.test.ts knowledge-game.test.ts knowledge-game-rhythm.test.ts
+pnpm --filter @yan-zhi/ui exec vitest run VisualModeAuthor.mount.test.ts CustomVisualLearningWorkbench.mount.test.ts
+pnpm --filter @yan-zhi/shared typecheck
+pnpm --filter @yan-zhi/ui typecheck
+```
+
+运行前需要设置：
+
+```powershell
+$env:PNPM_CONFIG_VERIFY_DEPS_BEFORE_RUN='false'
+```
+
+原因是本 worktree 第一次依赖状态校验会触发完整安装，而 `better-sqlite3` 原生构建需要 Visual Studio C++ 工具链。本机缺少该工具链时，先用 `pnpm install --ignore-scripts` 安装 JavaScript 依赖，再跑不依赖原生模块的目标测试。
+
+## 下一步执行顺序
+
+### 1. 作者台有序活动
+
+目标：
+
+- 作者台以 `activities` 为唯一编辑对象，不再只用 `sceneIds`。
+- 有序活动列表支持上移、下移、移除、新增。
+- 保存、重载、导出、导入后顺序保持一致。
+- 沉浸学习台和自定义模式工作台按 `activities` 顺序渲染。
+
+建议优先改：
+
+- `packages/ui/src/views/VisualModeAuthor.vue`
+- `packages/ui/src/components/learning/visual/custom-visual-modes.ts`
+- `packages/ui/src/components/learning/visual/VisualLearningMode.vue`
+- `packages/ui/src/views/CustomVisualLearningWorkbench.vue`
+
+验收测试：
+
+```powershell
+pnpm --filter @yan-zhi/shared exec vitest run visual-mode-packages.test.ts
+pnpm --filter @yan-zhi/ui exec vitest run VisualModeAuthor.mount.test.ts VisualLearningMode.mount.test.ts CustomVisualLearningWorkbench.mount.test.ts
+```
+
+### 2. 三个新视觉场景
+
+新增场景：
+
+- 热学。
+- 机械波。
+- 磁场合成。
+
+实现约束：
+
+- 公式和采样放在 `packages/shared` 纯函数中。
+- 页面组件只消费结果。
+- 复用现有单步学习台、参数控件、暂停/单步、重置、降级说明和使用边界。
+- 不要新建第二套学习外框。
+- 移动端 320px 不允许横向溢出。
+
+建议文件：
+
+- `packages/shared/src/learning/visual-learning-scenes.ts`
+- `packages/ui/src/components/learning/visual/VisualLearningMode.vue`
+- 新增三个独立 Stage 组件
+
+### 3. 真实教育游戏 E2E
+
+先做一个真实排序教育游戏工程 fixture：
+
+- 包含 `design/knowledge.json`。
+- 暴露 `reset(seed)`、`step(action)`、`getState()`、`nextAction({strategy,ruleId})`、`actionTags(action)`。
+- 用真实本机预览服务和系统 Chrome/Edge 运行。
+- 不要使用 mock launcher 冒充 E2E。
+
+重点路径：
+
+1. 有效 `design/knowledge.json`。
+2. 缺少知识表。
+3. 坏 schema。
+4. 缺少 `nextAction` 或 `actionTags`。
+5. 误区无代价。
+
+### 4. QA 硬超时与取消
+
+目标：
+
+- 单次 `page.evaluate` 有硬超时。
+- 整次 groundTruth 有硬超时。
+- 浏览器启动、跳转、hook 探测都纳入超时。
+- 提供可取消的 QA job。
+- 超时和取消释放项目 QA 锁。
+- 浏览器崩溃、未返回 Promise、无限循环都落失败证据。
+- UI 提供运行中状态和取消入口。
+
+主要文件：
+
+- `apps/server/src/services/game-qa-service.ts`
+- `apps/server/src/services/game-groundtruth-service.ts`
+- `apps/server/src/plugins/game-studio/routes.ts`
+- `packages/ui/src/views/GameProjectEditor.vue`
+
+### 5. 稳定绑定与作者台接入
+
+目标：
+
+- Learning V2 课程使用 `subjectKey + courseId + gameRef` 绑定，不依赖显示课程名。
+- 游戏工程通过 `gameRef` 找到当前绑定工程；课程包和视觉模式包不保存临时工程 ID。
+- 自定义模式作者台能加入知识游戏活动。
+- 游戏活动复用现有单步知识游戏组件。
+
+后续不要把 gameRef、courseId 和 project ID 混在一个字段里。
+
+### 6. 视觉端侧验收
+
+完成：
+
+- Electron Pro 多账号包构建。
+- 真实 Chromium 桌面/移动低端性能验证。
+- bundle 增量记录。
+
+明确边界：
+
+- 无 Android 真机时，Android 端必须标记“未验证”，不能用浏览器模拟冒充。
+
+## 全局约束
+
+- 所有 Codex 提交备注使用中文。
+- 提交拆分，不要做一个大混合提交。
+- 只跑定向测试和对应构建，不跑全量测试。
+- 保持白名单 ID，不允许模式包执行脚本。
+- 不回退排序/节奏知识游戏、五次尝试、groundTruth 证据链相关提交。
+- 学习模式必须保持“一次只显示一个学习步骤”；路线和课程列表属于总览层。
