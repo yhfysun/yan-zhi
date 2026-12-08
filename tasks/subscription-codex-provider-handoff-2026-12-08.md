@@ -7,7 +7,7 @@
 - 当前 worktree：`C:\Users\yhfys\.codex\worktrees\subscription-codex-provider\ai-assistant`
 - 当前分支：`codex/subscription-codex-provider`
 - 基线：`fcb80085c0172ea3a4ea5afa4e3014a5dd7258fe`
-- 当前提交：`0cb2ffb8`
+- 当前提交：`1fcc4e88`
 - 请求基线提交 `6b7f3fa7`、`15e35c5b`、`9bb438f4`、`fcb80085` 不得回退。
 - 主工作区 `C:\Users\yhfys\Desktop\ai-assistant` 当前不是本任务分支，且存在未提交改动；不要在那里混入本任务。
 
@@ -101,27 +101,31 @@ pnpm --filter @yan-zhi/shared exec vitest run visual-mode-packages.test.ts
 pnpm --filter @yan-zhi/ui exec vitest run VisualModeAuthor.mount.test.ts VisualLearningMode.mount.test.ts CustomVisualLearningWorkbench.mount.test.ts
 ```
 
-### 2. 三个新视觉场景
+### 2. 三个新视觉场景（已完成，提交 `ecc3f446`、`1fcc4e88`）
 
 新增场景：
 
-- 热学。
-- 机械波。
-- 磁场合成。
+- 热学：`thermal-transfer`。
+- 机械波：`mechanical-wave`。
+- 磁场合成：`magnetic-superposition`。
 
-实现约束：
+已完成：
 
-- 公式和采样放在 `packages/shared` 纯函数中。
-- 页面组件只消费结果。
-- 复用现有单步学习台、参数控件、暂停/单步、重置、降级说明和使用边界。
-- 不要新建第二套学习外框。
-- 移动端 320px 不允许横向溢出。
+- 公式、采样与零场点计算全部在 `packages/shared/src/learning/visual-learning-scenes.ts` 纯函数中。
+- 新增三个独立 Stage 组件：`ThermalStage.vue`、`WaveStage.vue`、`MagneticSuperpositionStage.vue`。
+- 复用现有单步学习台、参数控件、重置、降级说明和使用边界；机械波支持播放/暂停与时间单步。
+- 课程名映射已接入三个新场景。
 
-建议文件：
+未验证：
 
-- `packages/shared/src/learning/visual-learning-scenes.ts`
-- `packages/ui/src/components/learning/visual/VisualLearningMode.vue`
-- 新增三个独立 Stage 组件
+- 移动端 320px 实际不横向溢出只做了 CSS 层面的保证，没有真实低端设备或浏览器验证，属于第 6 步。
+
+验收测试：
+
+```powershell
+pnpm --filter @yan-zhi/shared exec vitest run visual-learning-scenes.test.ts
+pnpm --filter @yan-zhi/ui exec vitest run VisualLearningMode.mount.test.ts VisualLearningWorkbench.mount.test.ts
+```
 
 ### 3. 真实教育游戏 E2E
 
