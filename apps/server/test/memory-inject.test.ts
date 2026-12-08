@@ -100,13 +100,14 @@ const hoisted = vi.hoisted(() => {
         return {
           get: () => undefined, all: () => [],
           run: (...p: any[]) => {
-            messages.push({
-              id: p[0], conversation_id: p[1], user_id: p[2], role: p[3],
-              content: p[4], tool_calls_json: p[5], tool_call_id: p[6],
-              reasoning_content: p[7], system_prompt_snapshot: p[8],
-              tokens: p[9], parent_tool_call_id: p[10], sub_agent_id: p[11],
-              sub_agent_name: p[12], sub_agent_depth: p[13], created_at: p[14],
-            });
+            // ★ 列序与 llm-task-manager 的 INSERT 对齐（734a2947 起第 9 列是 provider_state_json，
+            //   system_prompt_snapshot 顺移到第 10 列）：按列名取位，别再按固定下标硬编码。
+            const cols = ['id', 'conversation_id', 'user_id', 'role', 'content', 'tool_calls_json', 'tool_call_id',
+              'reasoning_content', 'provider_state_json', 'system_prompt_snapshot', 'tokens',
+              'parent_tool_call_id', 'sub_agent_id', 'sub_agent_name', 'sub_agent_depth', 'created_at'];
+            const row: any = { };
+            cols.forEach((c, i) => { row[c] = p[i]; });
+            messages.push(row);
           },
         };
       }
