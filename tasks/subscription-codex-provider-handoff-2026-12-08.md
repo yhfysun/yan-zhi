@@ -127,22 +127,37 @@ pnpm --filter @yan-zhi/shared exec vitest run visual-learning-scenes.test.ts
 pnpm --filter @yan-zhi/ui exec vitest run VisualLearningMode.mount.test.ts VisualLearningWorkbench.mount.test.ts
 ```
 
-### 3. 真实教育游戏 E2E
+### 3. 真实教育游戏 E2E（已完成，提交 `4bf0d034`）
 
-先做一个真实排序教育游戏工程 fixture：
+新增文件：
 
-- 包含 `design/knowledge.json`。
-- 暴露 `reset(seed)`、`step(action)`、`getState()`、`nextAction({strategy,ruleId})`、`actionTags(action)`。
-- 用真实本机预览服务和系统 Chrome/Edge 运行。
-- 不要使用 mock launcher 冒充 E2E。
+- `apps/server/test/fixtures/sorting-knowledge-game.ts`：真实可运行的排序调度台工程 fixture。
+- `apps/server/test/game-groundtruth-e2e.test.ts`：真实预览服务 + 真实浏览器 E2E，不注入 mock launcher。
 
-重点路径：
+fixture 约定：
 
-1. 有效 `design/knowledge.json`。
-2. 缺少知识表。
-3. 坏 schema。
-4. 缺少 `nextAction` 或 `actionTags`。
-5. 误区无代价。
+- 动作编码为 `${roundIndex}:${methodId}`，`actionTags(action)` 只凭动作即可判断规则标签。
+- 三轮分别对应 K1 / K2 / K3，`informed` 取最小比较次数方法，`misconception` 在对应轮次取误区方法。
+- 得分 `score = budget - totalCost`，终局 `status` 为 `won` / `lost`。
+
+已覆盖路径：
+
+1. 有效 `design/knowledge.json`：passed，报告三条规则全部 `follow` / `violate` 覆盖且 `gapRatio >= 0.05`。
+2. 缺少知识表：`GROUND_TRUTH_KNOWLEDGE_MISSING`。
+3. 坏 schema（skill 规则缺 misconception）：`GROUND_TRUTH_KNOWLEDGE_INVALID`。
+4. 缺少 `nextAction` / 缺少 `actionTags`：均为 `GROUND_TRUTH_UNSUPPORTED`。
+5. 误区无代价：`GROUND_TRUTH_NO_ADVANTAGE`。
+
+验收命令：
+
+```powershell
+pnpm --filter @yan-zhi/server exec vitest run game-groundtruth-e2e.test.ts
+```
+
+未覆盖：
+
+- 浏览器崩溃、Promise 不返回、无限循环等超时场景仍属第 4 步。
+- 仿真（simulate）路径没有为该 fixture 单独加真实浏览器 E2E。
 
 ### 4. QA 硬超时与取消
 
