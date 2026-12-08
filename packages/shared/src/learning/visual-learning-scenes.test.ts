@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import {
   VISUAL_LEARNING_SCENES,
   describeQuadratic,
+  describeThermal,
+  describeWave,
   binomialDistribution,
   magneticFieldAt,
+  magneticFieldFromWire,
   sampleKinematics,
   sampleQuadratic,
+  sampleThermal,
+  sampleWave,
+  superposeMagneticFields,
   surfaceHeight,
   solveCircuit,
   solveThinLens,
@@ -15,7 +21,7 @@ import {
 } from './visual-learning-scenes.js';
 
 describe('visual learning scenes', () => {
-  it('publishes nine complete learning scenes across math, physics and medicine', () => {
+  it('publishes twelve complete learning scenes across math, physics and medicine', () => {
     expect(VISUAL_LEARNING_SCENES.map((scene) => scene.id)).toEqual([
       'quadratic',
       'kinematics',
@@ -26,6 +32,9 @@ describe('visual learning scenes', () => {
       'circuit',
       'probability-distribution',
       'optics',
+      'thermal-transfer',
+      'mechanical-wave',
+      'magnetic-superposition',
     ]);
     expect(new Set(VISUAL_LEARNING_SCENES.map((scene) => scene.subject))).toEqual(
       new Set(['数学', '物理', '医学']),
@@ -99,6 +108,9 @@ describe('visual learning scenes', () => {
     expect(visualLearningSceneForCourse('math', '二次函数：参数如何改变图像')).toBe('quadratic');
     expect(visualLearningSceneForCourse('physics', '运动学：位置、速度与加速度')).toBe('kinematics');
     expect(visualLearningSceneForCourse('physics', '磁场与电磁感应')).toBe('electromagnetic-field');
+    expect(visualLearningSceneForCourse('physics', '热学：温度、比热与内能')).toBe('thermal-transfer');
+    expect(visualLearningSceneForCourse('physics', '机械波与振动')).toBe('mechanical-wave');
+    expect(visualLearningSceneForCourse('physics', '磁场合成与磁感应强度')).toBe('magnetic-superposition');
     expect(visualLearningSceneForCourse('physics', '电路、电流与电阻')).toBe('circuit');
     expect(visualLearningSceneForCourse('physics', '光的反射、折射与成像')).toBe('optics');
     expect(visualLearningSceneForCourse('math', '随机变量与分布')).toBe('probability-distribution');
@@ -144,5 +156,86 @@ describe('visual learning scenes', () => {
     expect(virtual.orientation).toBe('正立');
 
     expect(solveThinLens({ objectDistance: 10, focalLength: 10, objectHeight: 4 }).kind).toBe('不成像');
+  });
+
+  it('keeps the heating curve consistent with Q = m·c·ΔT', () => {
+    const parameters = {
+      mass: 2,
+      specificHeat: 1000,
+      power: 500,
+      initialTemperature: 20,
+      duration: 60,
+    };
+    const summary = describeThermal(parameters);
+    expect(summary.heat).toBe(30_000);
+    expect(summary.temperatureRise).toBe(15);
+    expect(summary.finalTemperature).toBe(35);
+    expect(summary.timeToBoil).toBeNull();
+
+    const samples = sampleThermal(parameters, 3);
+    expect(samples.map((sample) => sample.t)).toEqual([0, 30, 60]);
+    expect(samples[2].temperature).toBeCloseTo(35);
+
+    const boiling = describeThermal({
+      mass: 1,
+      specificHeat: 4000,
+      power: 1000,
+      initialTemperature: 20,
+      duration: 400,
+    });
+    expect(boiling.timeToBoil).toBe(320);
+  });
+
+  it('relates wavelength, frequency and wave speed for a travelling wave', () => {
+    const parameters = { amplitude: 0.5, wavelength: 2, frequency: 3, time: 0 };
+    const summary = describeWave(parameters);
+    expect(summary.period).toBeCloseTo(1 / 3);
+    expect(summary.waveSpeed).toBe(6);
+    expect(summary.waveNumber).toBeCloseTo(Math.PI);
+
+    const samples = sampleWave(parameters, [0, 0.5, 1]);
+    expect(samples[0].y).toBeCloseTo(0);
+    expect(samples[1].y).toBeCloseTo(0.5);
+    expect(samples[2].y).toBeCloseTo(0);
+
+    const later = sampleWave({ ...parameters, time: 1 / 12 }, [0]);
+    expect(later[0].y).toBeCloseTo(-0.5);
+  });
+
+  it('superposes two wire fields and locates the null point', () => {
+    const single = magneticFieldFromWire(2, { x: 0, y: 0 }, { x: 1, y: 0 });
+    expect(single.x).toBeCloseTo(0);
+    expect(single.y).toBeCloseTo(0.4);
+    expect(single.magnitude).toBeCloseTo(0.4);
+
+    const same = superposeMagneticFields({
+      current1: 1,
+      current2: 2,
+      separation: 3,
+      probeX: 1,
+    });
+    expect(same.sameDirection).toBe(true);
+    expect(same.nullPointX).toBeCloseTo(1);
+    expect(same.total.magnitude).toBeCloseTo(0);
+    expect(same.field1.y).toBeGreaterThan(0);
+    expect(same.field2.y).toBeLessThan(0);
+
+    const opposite = superposeMagneticFields({
+      current1: 1,
+      current2: -2,
+      separation: 3,
+      probeX: -3,
+    });
+    expect(opposite.sameDirection).toBe(false);
+    expect(opposite.nullPointX).toBeCloseTo(-3);
+    expect(opposite.total.magnitude).toBeCloseTo(0);
+
+    const balanced = superposeMagneticFields({
+      current1: 1,
+      current2: -1,
+      separation: 3,
+      probeX: 1,
+    });
+    expect(balanced.nullPointX).toBeNull();
   });
 });

@@ -7,7 +7,10 @@ export type VisualLearningSceneId =
   | 'medical-anatomy'
   | 'circuit'
   | 'probability-distribution'
-  | 'optics';
+  | 'optics'
+  | 'thermal-transfer'
+  | 'mechanical-wave'
+  | 'magnetic-superposition';
 
 export type VisualLearningSceneKind = 'graph' | 'simulation' | 'three';
 export type VisualLearningSubject = '数学' | '物理' | '医学';
@@ -136,6 +139,61 @@ export type OpticsSolution = {
   readonly imageHeight: number;
   readonly kind: '实像' | '虚像' | '不成像';
   readonly orientation: '倒立' | '正立' | '无';
+};
+
+export type ThermalParameters = {
+  readonly mass: number;
+  readonly specificHeat: number;
+  readonly power: number;
+  readonly initialTemperature: number;
+  readonly duration: number;
+};
+
+export type ThermalSample = {
+  readonly t: number;
+  readonly temperature: number;
+  readonly heat: number;
+};
+
+export type ThermalSummary = {
+  readonly heat: number;
+  readonly temperatureRise: number;
+  readonly finalTemperature: number;
+  readonly timeToBoil: number | null;
+};
+
+export type WaveParameters = {
+  readonly amplitude: number;
+  readonly wavelength: number;
+  readonly frequency: number;
+  readonly time: number;
+};
+
+export type WaveSample = {
+  readonly x: number;
+  readonly y: number;
+};
+
+export type WaveSummary = {
+  readonly period: number;
+  readonly waveSpeed: number;
+  readonly waveNumber: number;
+  readonly angularFrequency: number;
+};
+
+export type MagneticSuperpositionParameters = {
+  readonly current1: number;
+  readonly current2: number;
+  readonly separation: number;
+  readonly probeX: number;
+};
+
+export type MagneticSuperpositionResult = {
+  readonly field1: MagneticFieldVector;
+  readonly field2: MagneticFieldVector;
+  readonly total: MagneticFieldVector;
+  readonly nullPointX: number | null;
+  readonly sameDirection: boolean;
 };
 
 export const VISUAL_LEARNING_SCENES: readonly VisualLearningScene[] = [
@@ -508,6 +566,129 @@ export const VISUAL_LEARNING_SCENES: readonly VisualLearningScene[] = [
       },
     ],
   },
+  {
+    id: 'thermal-transfer',
+    subject: '物理',
+    label: '热学实验',
+    title: '热学：比热容如何决定升温快慢',
+    description: '改变质量、比热容和加热功率，观察升温曲线、吸收热量和沸腾所需时间。',
+    question: '为什么相同功率下，比热容大的物质升温更慢？',
+    output: '一条升温曲线与热量、温度变化核对记录',
+    boundary: '采用无散热、功率恒定的理想模型，不包含相变潜热、散热损失和容器热容。',
+    fallback: '升温公式、数值表和曲线始终同步显示，不依赖动画播放。',
+    source: 'OpenStax College Physics 2e · Temperature and Heat',
+    accent: '#a8502f',
+    tint: '#f7ebe6',
+    kind: 'simulation',
+    steps: [
+      {
+        title: '先读升温公式',
+        body: '吸收热量 Q = P·t，温度变化 ΔT = Q / (m·c)。先确认公式里每个量对应曲线的哪一部分。',
+        observe: '功率、时间与温度变化的关系',
+        checkpoint: '能说出比热容 c 在公式中的位置。',
+      },
+      {
+        title: '只改比热容',
+        body: '固定质量和功率，只改变比热容。曲线斜率随之改变，但同一时刻吸收的热量不变。',
+        observe: '曲线斜率与总热量',
+        checkpoint: '能解释比热容变大时为什么升温变慢。',
+      },
+      {
+        title: '只改质量',
+        body: '固定比热容和功率，只改变质量。温度变化与质量成反比，热量仍然由功率和时间决定。',
+        observe: '质量变化后的终点温度',
+        checkpoint: '能区分“吸收的热量”和“温度变化”各自由什么决定。',
+      },
+      {
+        title: '核对沸腾时间',
+        body: '用 t = m·c·(100 − T0) / P 估算到达沸点的时间，再与曲线读数比较。',
+        observe: '沸腾时间与曲线上的 100 °C 交点',
+        checkpoint: '能判断在给定时间内是否可能沸腾。',
+      },
+    ],
+  },
+  {
+    id: 'mechanical-wave',
+    subject: '物理',
+    label: '机械波',
+    title: '机械波：波长、频率与波速',
+    description: '改变振幅、波长和频率，观察波形传播、周期和波速如何相互制约。',
+    question: '为什么提高频率而不改变介质时，波长一定会变短？',
+    output: '一条传播波形与周期、波速核对记录',
+    boundary: '采用无衰减的平面简谐波模型，不包含介质色散、反射和干涉。',
+    fallback: '波形公式、周期和波速始终以文字同步显示。',
+    source: 'OpenStax College Physics 2e · Waves',
+    accent: '#2f6d8a',
+    tint: '#e6f1f6',
+    kind: 'simulation',
+    steps: [
+      {
+        title: '先看一个完整波形',
+        body: '波峰到相邻波峰的距离是波长 λ；介质本身只在平衡位置附近振动，波形向前传播。',
+        observe: '波峰间距与质点位移',
+        checkpoint: '能在图上指出一个波长。',
+      },
+      {
+        title: '只改频率',
+        body: '固定波长时改变频率，波形移动变快；介质不变时波速不变，因此波长会随之改变。',
+        observe: '频率变化后的周期与波长',
+        checkpoint: '能说明 v = λ·f 中哪一项由介质决定。',
+      },
+      {
+        title: '只改振幅',
+        body: '振幅只改变位移大小，不改变波长、频率和波速。',
+        observe: '振幅变化后波峰高度与其他量',
+        checkpoint: '能解释为什么振幅不影响波速。',
+      },
+      {
+        title: '用波速公式核对',
+        body: '使用 v = λ·f 和 T = 1/f 核对图中的读数，确认三者关系始终成立。',
+        observe: '波速、波长与频率的数值关系',
+        checkpoint: '能由任意两个量算出第三个量。',
+      },
+    ],
+  },
+  {
+    id: 'magnetic-superposition',
+    subject: '物理',
+    label: '磁场合成',
+    title: '磁场合成：两根通电导线的叠加',
+    description: '改变两根平行导线的电流大小、方向和间距，观察合磁场与磁感应强度为零的位置。',
+    question: '两根同向电流导线之间为什么会出现磁场为零的点？',
+    output: '一张合磁场矢量图与零场点位置记录',
+    boundary: '采用无限长直导线模型，忽略导线半径、边缘效应和介质磁化。',
+    fallback: '各导线磁场大小、方向与合磁场始终以数值同步显示。',
+    source: 'OpenStax College Physics 2e · Sources of Magnetic Fields',
+    accent: '#4a5a9a',
+    tint: '#eaecf7',
+    kind: 'graph',
+    steps: [
+      {
+        title: '先看单根导线的磁场',
+        body: '直导线周围磁场沿环绕方向，大小与电流成正比、与距离成反比。先确认探针处只有一根导线时的方向。',
+        observe: '单根导线磁场的方向与大小',
+        checkpoint: '能判断电流反向后磁场方向如何变化。',
+      },
+      {
+        title: '把两个磁场按矢量相加',
+        body: '合磁场是两根导线磁场在同一探针点的矢量和，不是大小直接相加。',
+        observe: '两个分量与合矢量的方向',
+        checkpoint: '能说明为什么同向电流之间两磁场方向相反。',
+      },
+      {
+        title: '寻找磁感应强度为零的点',
+        body: '两磁场大小相等、方向相反的位置合磁场为零；该点靠近电流较小的那根导线。',
+        observe: '零场点位置与两电流的比值',
+        checkpoint: '能用 x = d·I1 / (I1 + I2) 估算零场点。',
+      },
+      {
+        title: '改变电流方向再核对',
+        body: '把其中一根电流反向后，零场点会移到两根导线外侧；电流大小相等且反向时不存在有限零场点。',
+        observe: '反向后的零场点位置',
+        checkpoint: '能区分钟向与反向电流时零场点的位置规律。',
+      },
+    ],
+  },
 ] as const;
 
 export function getVisualLearningScene(
@@ -531,6 +712,9 @@ export function visualLearningSceneForCourse(
   if (!subject) return null;
   if (subject === '医学') return 'medical-anatomy';
   if (subject === '物理') {
+    if (/磁场合成|磁感应强度|叠加/.test(courseName)) return 'magnetic-superposition';
+    if (/热|温度|比热|内能/.test(courseName)) return 'thermal-transfer';
+    if (/机械波|波|振动|干涉/.test(courseName)) return 'mechanical-wave';
     if (/磁|电场|电荷|电磁/.test(courseName)) return 'electromagnetic-field';
     if (/电路|电流|电阻/.test(courseName)) return 'circuit';
     if (/光|透镜|折射|反射|成像/.test(courseName)) return 'optics';
@@ -691,5 +875,136 @@ export function solveThinLens(parameters: OpticsParameters): OpticsSolution {
     imageHeight: parameters.objectHeight * magnification,
     kind: imageDistance > 0 ? '实像' : '虚像',
     orientation: magnification < 0 ? '倒立' : '正立',
+  };
+}
+
+const BOILING_POINT = 100;
+const MAGNETIC_FIELD_CONSTANT = 0.2; // μT·m/A，等于 μ0 / (2π)
+
+export function thermalHeatCapacity(parameters: ThermalParameters): number {
+  return Math.max(1, parameters.mass * parameters.specificHeat);
+}
+
+export function thermalTemperatureAt(parameters: ThermalParameters, t: number): number {
+  return parameters.initialTemperature
+    + parameters.power * Math.max(0, t) / thermalHeatCapacity(parameters);
+}
+
+export function sampleThermal(
+  parameters: ThermalParameters,
+  samples = 49,
+): ThermalSample[] {
+  const count = Math.max(2, Math.round(samples));
+  const duration = Math.max(0, parameters.duration);
+  return Array.from({ length: count }, (_, index) => {
+    const t = duration * index / (count - 1);
+    return {
+      t,
+      temperature: thermalTemperatureAt(parameters, t),
+      heat: parameters.power * t,
+    };
+  });
+}
+
+export function describeThermal(parameters: ThermalParameters): ThermalSummary {
+  const capacity = thermalHeatCapacity(parameters);
+  const heat = parameters.power * Math.max(0, parameters.duration);
+  const temperatureRise = heat / capacity;
+  const finalTemperature = parameters.initialTemperature + temperatureRise;
+  const needed = (BOILING_POINT - parameters.initialTemperature) * capacity;
+  const timeToBoil = parameters.power > 0 && needed > 0
+    ? needed / parameters.power
+    : null;
+  return {
+    heat,
+    temperatureRise,
+    finalTemperature,
+    timeToBoil: timeToBoil !== null && timeToBoil <= Math.max(0, parameters.duration)
+      ? timeToBoil
+      : null,
+  };
+}
+
+export function waveDisplacement(parameters: WaveParameters, x: number): number {
+  const wavelength = Math.max(0.1, parameters.wavelength);
+  const phase = 2 * Math.PI * (x / wavelength - parameters.frequency * parameters.time);
+  return parameters.amplitude * Math.sin(phase);
+}
+
+export function sampleWave(
+  parameters: WaveParameters,
+  xs: readonly number[],
+): WaveSample[] {
+  return xs.map((x) => ({ x, y: waveDisplacement(parameters, x) }));
+}
+
+export function describeWave(parameters: WaveParameters): WaveSummary {
+  const wavelength = Math.max(0.1, parameters.wavelength);
+  const frequency = Math.max(0, parameters.frequency);
+  return {
+    period: frequency > 0 ? 1 / frequency : Number.POSITIVE_INFINITY,
+    waveSpeed: wavelength * frequency,
+    waveNumber: 2 * Math.PI / wavelength,
+    angularFrequency: 2 * Math.PI * frequency,
+  };
+}
+
+export function magneticFieldFromWire(
+  current: number,
+  wire: { readonly x: number; readonly y: number },
+  point: { readonly x: number; readonly y: number },
+): MagneticFieldVector {
+  const dx = point.x - wire.x;
+  const dy = point.y - wire.y;
+  const radiusSquared = dx ** 2 + dy ** 2;
+  if (radiusSquared < 1e-8) {
+    return { x: 0, y: 0, z: 0, magnitude: 0 };
+  }
+  const scale = MAGNETIC_FIELD_CONSTANT * current / radiusSquared;
+  const x = -dy * scale;
+  const y = dx * scale;
+  return {
+    x,
+    y,
+    z: 0,
+    magnitude: Math.hypot(x, y),
+  };
+}
+
+export function superposeMagneticFields(
+  parameters: MagneticSuperpositionParameters,
+): MagneticSuperpositionResult {
+  const separation = Math.max(0.1, parameters.separation);
+  const probe = { x: parameters.probeX, y: 0 };
+  const field1 = magneticFieldFromWire(parameters.current1, { x: 0, y: 0 }, probe);
+  const field2 = magneticFieldFromWire(
+    parameters.current2,
+    { x: separation, y: 0 },
+    probe,
+  );
+  const totalX = field1.x + field2.x;
+  const totalY = field1.y + field2.y;
+  const sum = parameters.current1 + parameters.current2;
+  const hasBothCurrents = Math.abs(parameters.current1) > 1e-6
+    && Math.abs(parameters.current2) > 1e-6;
+  const candidate = hasBothCurrents && Math.abs(sum) > 1e-6
+    ? separation * parameters.current1 / sum
+    : null;
+  const nullPointX = candidate !== null
+    && Math.abs(candidate) > 1e-6
+    && Math.abs(candidate - separation) > 1e-6
+    ? candidate
+    : null;
+  return {
+    field1,
+    field2,
+    total: {
+      x: totalX,
+      y: totalY,
+      z: 0,
+      magnitude: Math.hypot(totalX, totalY),
+    },
+    nullPointX,
+    sameDirection: parameters.current1 * parameters.current2 > 0,
   };
 }
