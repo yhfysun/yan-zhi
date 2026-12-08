@@ -31,6 +31,7 @@ import {
   type SurfaceParameters,
   type VisualLearningSceneId,
   type VisualLearningSubject,
+  type VisualModeActivity,
 } from '@yan-zhi/shared';
 import QuadraticStage from './QuadraticStage.vue';
 import KinematicsStage from './KinematicsStage.vue';
@@ -50,6 +51,7 @@ const props = withDefaults(defineProps<{
   initialSceneId?: VisualLearningSceneId;
   contextCourse?: string;
   sceneIds?: readonly VisualLearningSceneId[];
+  activities?: readonly VisualModeActivity[];
   modeTitle?: string;
   modeDescription?: string;
   profileMode?: boolean;
@@ -60,6 +62,7 @@ const props = withDefaults(defineProps<{
   initialSceneId: undefined,
   contextCourse: '',
   sceneIds: () => [],
+  activities: () => [],
   modeTitle: '',
   modeDescription: '',
   profileMode: false,
@@ -154,16 +157,23 @@ const sceneSubjects = computed(() => [
   '全部' as const,
   ...ALL_SUBJECTS.filter((subject) => effectiveSubjects.value.includes(subject)),
 ]);
-const profileSceneIds = computed(() =>
-  [...new Set(props.sceneIds.filter((id) =>
-    VISUAL_LEARNING_SCENES.some((scene) => scene.id === id),
-  ))],
-);
-const profileMode = computed(() => props.profileMode || profileSceneIds.value.length > 0);
-const profileScenes = computed(() => {
-  const selected = new Set(profileSceneIds.value);
-  return VISUAL_LEARNING_SCENES.filter((scene) => selected.has(scene.id));
+const profileSceneIds = computed(() => {
+  const ordered = props.activities.length
+    ? props.activities
+      .filter((activity): activity is Extract<VisualModeActivity, { kind: 'scene' }> =>
+        activity.kind === 'scene')
+      .map((activity) => activity.sceneId)
+    : [...props.sceneIds];
+  const allowed = new Set<VisualLearningSceneId>(
+    VISUAL_LEARNING_SCENES.map((scene) => scene.id),
+  );
+  return [...new Set(ordered.filter((id) => allowed.has(id)))];
 });
+const profileMode = computed(() =>
+  props.profileMode || props.activities.length > 0 || profileSceneIds.value.length > 0);
+const profileScenes = computed(() =>
+  profileSceneIds.value.map((id) => getVisualLearningScene(id)),
+);
 const effectiveSubjects = computed<VisualSubject[]>(() => {
   if (profileMode.value) {
     return ALL_SUBJECTS.filter((subject) =>

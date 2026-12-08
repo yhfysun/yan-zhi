@@ -34,7 +34,7 @@ function openAuthor(): void {
       embedded
       profile-mode
       :show-authoring-entry="false"
-      :scene-ids="customMode.sceneIds"
+      :activities="customMode.activities"
       :mode-title="customMode.name"
       :mode-description="customMode.description"
     />

@@ -485,6 +485,15 @@
   .visual-author-scenes {
     grid-template-columns: 1fr;
   }
+
+  .visual-author-activities li {
+    grid-template-columns: 32px minmax(0, 1fr);
+  }
+
+  .visual-author-activity-actions {
+    grid-column: 1 / -1;
+    justify-content: flex-end;
+  }
 }
 
 @media (max-width: 680px) {
@@ -517,7 +526,91 @@
     padding: 12px;
   }
 
-  .visual-author-footer {
+.visual-author-activities {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.visual-author-activities li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border: 1px solid color-mix(in srgb, var(--color-text, #17211e) 10%, transparent);
+  border-radius: 6px;
+}
+
+.visual-author-activity-order {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-primary, #2f6d54) 10%, transparent);
+  color: var(--color-primary, #2f6d54);
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.visual-author-activity-copy {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.visual-author-activity-copy b,
+.visual-author-activity-copy small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.visual-author-activity-copy b {
+  font-size: 12px;
+}
+
+.visual-author-activity-copy small {
+  color: var(--color-text-muted, #66736e);
+  font-size: 10px;
+}
+
+.visual-author-activity-actions {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.visual-author-activity-actions button {
+  display: inline-flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--color-text, #17211e) 14%, transparent);
+  border-radius: 6px;
+  background: var(--color-surface, #fff);
+  color: var(--color-text-secondary, #52615c);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.visual-author-activity-actions button:disabled {
+  cursor: not-allowed;
+  opacity: .45;
+}
+
+.visual-author-activity-actions button:focus-visible {
+  outline: 2px solid var(--color-primary, #2f6d54);
+  outline-offset: 2px;
+}
+
+.visual-author-footer {
     align-items: stretch;
     flex-direction: column-reverse;
   }

@@ -2,7 +2,9 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
   Download,
   Eye,
@@ -29,12 +31,15 @@ import {
   VISUAL_LEARNING_SCENES,
   buildCustomVisualModePackage,
   createCustomVisualModeId,
+  createSceneVisualModeActivity,
   normalizeCustomVisualMode,
   parseCustomVisualModePackage,
+  visualModeActivityTitle,
   type CustomVisualMode,
   type CustomVisualModeIcon,
   type VisualLearningSceneId,
   type VisualLearningSubject,
+  type VisualModeActivity,
 } from '@yan-zhi/shared';
 import {
   customVisualModes,
@@ -86,19 +91,27 @@ const groupedScenes = computed(() =>
   })),
 );
 const selectedScenes = computed(() => {
-  const selected = new Set(draft.sceneIds);
+  const selected = new Set(draft.activities
+    .filter((activity): activity is Extract<VisualModeActivity, { kind: 'scene' }> =>
+      activity.kind === 'scene')
+    .map((activity) => activity.sceneId));
   return VISUAL_LEARNING_SCENES.filter((scene) => selected.has(scene.id));
 });
 
 function createDraft(): CustomVisualMode {
   const now = Date.now();
+  const activities = (['quadratic', 'kinematics'] as const)
+    .map((sceneId) => createSceneVisualModeActivity(sceneId));
   return {
     id: createCustomVisualModeId('mode', now),
     name: '我的视觉模式',
     icon: 'DataAnalysis',
     description: '从白名单场景中组合自己的学习工作区。',
-    activities: [],
-    sceneIds: ['quadratic', 'kinematics'],
+    activities,
+    sceneIds: activities
+      .filter((activity): activity is Extract<VisualModeActivity, { kind: 'scene' }> =>
+        activity.kind === 'scene')
+      .map((activity) => activity.sceneId),
     createdAt: now,
     updatedAt: now,
   };
@@ -107,6 +120,7 @@ function createDraft(): CustomVisualMode {
 function replaceDraft(mode: CustomVisualMode): void {
   Object.assign(draft, {
     ...mode,
+    activities: mode.activities.map((activity) => ({ ...activity })),
     sceneIds: [...mode.sceneIds],
   });
   selectedId.value = mode.id;
@@ -126,16 +140,54 @@ function selectMode(id: string): void {
   message.value = '';
 }
 
-function toggleScene(sceneId: VisualLearningSceneId): void {
-  const selected = draft.sceneIds.includes(sceneId);
-  if (selected && draft.sceneIds.length === 1) {
-    error.value = '自定义模式至少需要保留一个场景';
+function syncSceneIds(): void {
+  draft.sceneIds = draft.activities
+    .filter((activity): activity is Extract<VisualModeActivity, { kind: 'scene' }> =>
+      activity.kind === 'scene')
+    .map((activity) => activity.sceneId);
+}
+
+function hasSceneActivity(sceneId: VisualLearningSceneId): boolean {
+  return draft.activities.some((activity) =>
+    activity.kind === 'scene' && activity.sceneId === sceneId);
+}
+
+function addActivity(activity: VisualModeActivity): void {
+  if (draft.activities.some((item) => item.activityId === activity.activityId)) return;
+  draft.activities = [...draft.activities, activity];
+  syncSceneIds();
+  error.value = '';
+}
+
+function removeActivity(activityId: string): void {
+  if (!draft.activities.some((item) => item.activityId === activityId)) return;
+  if (draft.activities.length === 1) {
+    error.value = '自定义模式至少需要保留一个活动';
     return;
   }
-  draft.sceneIds = selected
-    ? draft.sceneIds.filter((id) => id !== sceneId)
-    : [...draft.sceneIds, sceneId];
+  draft.activities = draft.activities.filter((item) => item.activityId !== activityId);
+  syncSceneIds();
   error.value = '';
+}
+
+function moveActivity(index: number, delta: number): void {
+  const target = index + delta;
+  if (index < 0 || index >= draft.activities.length) return;
+  if (target < 0 || target >= draft.activities.length) return;
+  const next = [...draft.activities];
+  const [moved] = next.splice(index, 1);
+  next.splice(target, 0, moved);
+  draft.activities = next;
+  syncSceneIds();
+  error.value = '';
+}
+
+function toggleScene(sceneId: VisualLearningSceneId): void {
+  if (hasSceneActivity(sceneId)) {
+    removeActivity(`scene.${sceneId}`);
+    return;
+  }
+  addActivity(createSceneVisualModeActivity(sceneId));
 }
 
 function validateDraft(): CustomVisualMode | null {
@@ -338,6 +390,60 @@ onMounted(() => {
         <div class="visual-author-section">
           <header>
             <div>
+              <span>活动顺序</span>
+              <h2>按顺序呈现的学习活动</h2>
+            </div>
+            <small>{{ draft.activities.length }} 个活动</small>
+          </header>
+          <ol class="visual-author-activities" aria-label="模式活动顺序">
+            <li
+              v-for="(activity, index) in draft.activities"
+              :key="activity.activityId"
+              :data-activity-id="activity.activityId"
+            >
+              <span class="visual-author-activity-order">{{ String(index + 1).padStart(2, '0') }}</span>
+              <span class="visual-author-activity-copy">
+                <b>{{ visualModeActivityTitle(activity) }}</b>
+                <small>{{ activity.kind === 'scene' ? '视觉场景' : '知识游戏' }}</small>
+              </span>
+              <span class="visual-author-activity-actions">
+                <button
+                  type="button"
+                  :data-activity-up="activity.activityId"
+                  :disabled="index === 0"
+                  :aria-label="`上移${visualModeActivityTitle(activity)}`"
+                  @click="moveActivity(index, -1)"
+                >
+                  <ArrowUp :size="14" />上移
+                </button>
+                <button
+                  type="button"
+                  :data-activity-down="activity.activityId"
+                  :disabled="index === draft.activities.length - 1"
+                  :aria-label="`下移${visualModeActivityTitle(activity)}`"
+                  @click="moveActivity(index, 1)"
+                >
+                  <ArrowDown :size="14" />下移
+                </button>
+                <button
+                  type="button"
+                  :data-activity-remove="activity.activityId"
+                  :aria-label="`移除${visualModeActivityTitle(activity)}`"
+                  @click="removeActivity(activity.activityId)"
+                >
+                  <Trash2 :size="14" />移除
+                </button>
+              </span>
+            </li>
+          </ol>
+          <p v-if="!draft.activities.length" class="visual-author-empty">
+            还没有活动；从下方白名单场景中勾选加入。
+          </p>
+        </div>
+
+        <div class="visual-author-section">
+          <header>
+            <div>
               <span>场景组合</span>
               <h2>选择这个模式包含的知识点</h2>
             </div>
@@ -349,7 +455,7 @@ onMounted(() => {
               <label v-for="scene in group.scenes" :key="scene.id">
                 <input
                   type="checkbox"
-                  :checked="draft.sceneIds.includes(scene.id)"
+                  :checked="hasSceneActivity(scene.id)"
                   @change="toggleScene(scene.id)"
                 />
                 <span>

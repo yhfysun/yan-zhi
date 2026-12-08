@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import CustomVisualLearningWorkbench from './CustomVisualLearningWorkbench.vue';
 import {
   customVisualModes,
+  getCustomVisualMode,
   upsertCustomVisualMode,
 } from '../components/learning/visual/custom-visual-modes';
 
@@ -21,7 +22,10 @@ describe('CustomVisualLearningWorkbench', () => {
       name: '物理实验',
       icon: 'Histogram',
       description: '电路与透镜',
-      activities: [],
+      activities: [
+        { activityId: 'scene.optics', kind: 'scene', sceneId: 'optics' },
+        { activityId: 'scene.circuit', kind: 'scene', sceneId: 'circuit' },
+      ],
       sceneIds: ['circuit', 'optics'],
       createdAt: 1_800_000_000_000,
       updatedAt: 1_800_000_000_000,
@@ -56,8 +60,26 @@ describe('CustomVisualLearningWorkbench', () => {
     expect(host.querySelector('[data-visual-mode]')?.classList.contains('is-embedded')).toBe(true);
     expect(host.textContent).toContain('物理实验');
     expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(2);
+    expect([...host.querySelectorAll<HTMLElement>('[data-visual-scene]')]
+      .map((item) => item.dataset.visualScene)).toEqual(['optics', 'circuit']);
     expect(host.querySelector('[data-visual-scene="circuit"]')).toBeTruthy();
     expect(host.querySelector('[data-visual-scene="optics"]')).toBeTruthy();
     expect(host.textContent).toContain('编辑模式');
+  });
+
+  it('renders a legacy mode saved with only scene ids in the stored order', async () => {
+    upsertCustomVisualMode({
+      id: 'user-visual-legacy-order-abc123',
+      name: '旧顺序模式',
+      icon: 'Grid',
+      description: '',
+      activities: [],
+      sceneIds: ['kinematics', 'circuit'],
+      createdAt: 1_800_000_000_000,
+      updatedAt: 1_800_000_000_000,
+    });
+    const legacy = getCustomVisualMode('user-visual-legacy-order-abc123');
+    expect(legacy?.activities.map((activity) => activity.activityId))
+      .toEqual(['scene.kinematics', 'scene.circuit']);
   });
 });

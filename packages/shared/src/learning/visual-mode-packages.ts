@@ -2,7 +2,11 @@ import {
   VISUAL_LEARNING_SCENES,
   type VisualLearningSceneId,
 } from './visual-learning-scenes.js';
-import type { KnowledgeGameRef } from './knowledge-game.js';
+import {
+  RHYTHM_KNOWLEDGE_GAME,
+  SORTING_KNOWLEDGE_GAME,
+  type KnowledgeGameRef,
+} from './knowledge-game.js';
 
 export const CUSTOM_VISUAL_MODE_FORMAT = 'yanzhi.visual-mode-package';
 export const CUSTOM_VISUAL_MODE_FORMAT_VERSION = 2;
@@ -59,10 +63,14 @@ export type CustomVisualModeParseResult =
 const SCENE_IDS = new Set<VisualLearningSceneId>(
   VISUAL_LEARNING_SCENES.map((scene) => scene.id),
 );
-const KNOWLEDGE_GAME_REFS = new Set<KnowledgeGameRef>([
-  'game.sorting-dispatch.v1',
-  'game.rhythm-meter.v1',
-]);
+export const CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES = [
+  { gameRef: SORTING_KNOWLEDGE_GAME.gameRef, title: SORTING_KNOWLEDGE_GAME.title },
+  { gameRef: RHYTHM_KNOWLEDGE_GAME.gameRef, title: RHYTHM_KNOWLEDGE_GAME.title },
+] as const satisfies readonly { gameRef: KnowledgeGameRef; title: string }[];
+
+const KNOWLEDGE_GAME_REFS = new Set<KnowledgeGameRef>(
+  CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES.map((game) => game.gameRef),
+);
 const ICONS = new Set<string>(CUSTOM_VISUAL_MODE_ICONS);
 const FORBIDDEN_MODE_FIELDS = new Set(['script', 'html', 'url', 'entry', 'renderer']);
 
@@ -89,6 +97,29 @@ function sceneActivity(sceneId: VisualLearningSceneId): VisualModeActivity {
 
 function knowledgeGameActivity(gameRef: KnowledgeGameRef): VisualModeActivity {
   return { activityId: gameRef, kind: 'knowledge-game', gameRef };
+}
+
+export function createSceneVisualModeActivity(sceneId: VisualLearningSceneId): VisualModeActivity {
+  return sceneActivity(sceneId);
+}
+
+export function createKnowledgeGameVisualModeActivity(
+  gameRef: KnowledgeGameRef,
+): VisualModeActivity {
+  return knowledgeGameActivity(gameRef);
+}
+
+export function customVisualModeKnowledgeGameRefs(): KnowledgeGameRef[] {
+  return CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES.map((game) => game.gameRef);
+}
+
+export function visualModeActivityTitle(activity: VisualModeActivity): string {
+  if (activity.kind === 'scene') {
+    return VISUAL_LEARNING_SCENES.find((scene) => scene.id === activity.sceneId)?.title
+      || activity.sceneId;
+  }
+  return CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES
+    .find((game) => game.gameRef === activity.gameRef)?.title || activity.gameRef;
 }
 
 function normalizeActivities(

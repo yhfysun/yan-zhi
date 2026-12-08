@@ -65,6 +65,23 @@ describe('VisualLearningMode', () => {
     expect(host.textContent).not.toContain('模式作者台');
   });
 
+  it('renders authored activities in their authored order', () => {
+    mountMode({
+      modeTitle: '有序模式',
+      profileMode: true,
+      showAuthoringEntry: false,
+      sceneIds: ['circuit', 'optics'],
+      activities: [
+        { activityId: 'scene.optics', kind: 'scene', sceneId: 'optics' },
+        { activityId: 'scene.quadratic', kind: 'scene', sceneId: 'quadratic' },
+        { activityId: 'scene.circuit', kind: 'scene', sceneId: 'circuit' },
+      ],
+    });
+    expect([...host.querySelectorAll<HTMLElement>('[data-visual-scene]')]
+      .map((item) => item.dataset.visualScene))
+      .toEqual(['optics', 'quadratic', 'circuit']);
+  });
+
   it('filters visual scenes by subject without leaving the mode overview', async () => {
     mountMode();
     const medicine = [...host.querySelectorAll<HTMLButtonElement>('.visual-subject-filter button')]

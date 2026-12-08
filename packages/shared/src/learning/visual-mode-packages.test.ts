@@ -3,7 +3,11 @@ import {
   CUSTOM_VISUAL_MODE_FORMAT,
   buildCustomVisualModePackage,
   createCustomVisualModeId,
+  createKnowledgeGameVisualModeActivity,
+  createSceneVisualModeActivity,
+  customVisualModeKnowledgeGameRefs,
   parseCustomVisualModePackage,
+  visualModeActivityTitle,
   visualModeSceneIds,
   type VisualModeActivity,
 } from './visual-mode-packages.js';
@@ -82,6 +86,25 @@ describe('custom visual mode packages', () => {
       },
     });
     expect(unknownGame).toEqual({ ok: false, error: '至少一个有效活动' });
+  });
+
+  it('exposes stable activity factories and titles for the author workbench', () => {
+    expect(createSceneVisualModeActivity('optics')).toEqual({
+      activityId: 'scene.optics',
+      kind: 'scene',
+      sceneId: 'optics',
+    });
+    expect(createKnowledgeGameVisualModeActivity('game.rhythm-meter.v1')).toEqual({
+      activityId: 'game.rhythm-meter.v1',
+      kind: 'knowledge-game',
+      gameRef: 'game.rhythm-meter.v1',
+    });
+    expect(customVisualModeKnowledgeGameRefs())
+      .toEqual(['game.sorting-dispatch.v1', 'game.rhythm-meter.v1']);
+    expect(visualModeActivityTitle(createSceneVisualModeActivity('circuit')))
+      .toBe('串并联电路：电压、电流与电阻');
+    expect(visualModeActivityTitle(createKnowledgeGameVisualModeActivity('game.rhythm-meter.v1')))
+      .toBe('节拍修复台');
   });
 
   it('filters unknown scenes instead of registering executable content', () => {
