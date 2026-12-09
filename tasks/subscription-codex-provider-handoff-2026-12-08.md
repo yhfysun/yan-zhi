@@ -159,24 +159,29 @@ pnpm --filter @yan-zhi/server exec vitest run game-groundtruth-e2e.test.ts
 - 浏览器崩溃、Promise 不返回、无限循环等超时场景仍属第 4 步。
 - 仿真（simulate）路径没有为该 fixture 单独加真实浏览器 E2E。
 
-### 4. QA 硬超时与取消
+### 4. QA 硬超时与取消（已完成，提交 `e5bd58a7`）
 
-目标：
+把工程 QA 锁升级为 QA job 注册表，全部目标已落地：
 
-- 单次 `page.evaluate` 有硬超时。
-- 整次 groundTruth 有硬超时。
-- 浏览器启动、跳转、hook 探测都纳入超时。
-- 提供可取消的 QA job。
-- 超时和取消释放项目 QA 锁。
-- 浏览器崩溃、未返回 Promise、无限循环都落失败证据。
-- UI 提供运行中状态和取消入口。
+- 单次 `page.evaluate` 硬超时（`guard('evaluate')`，默认 20s，playtest/groundTruth/simulate 均纳入）。
+- 整次任务硬超时（`overall` 默认 180s，到点 `controller.abort`）。
+- 浏览器启动 / 新建页 / 跳转 / 稳定窗口 / hook 探测 / 截图 / 关页 / 关浏览器都套阶段超时；关页关浏览器用 `closeQaQuietly` 限时吞错。
+- 可取消的 QA job：`cancelQaJob(projectId)`，任务侧经 `run.signal` 感知。
+- 超时与取消都在 `withProjectQaLock` 的 `finally` 释放工程锁（`clearTimeout` + `qaJobs.delete`），可用同一工程再跑。
+- 浏览器崩溃 / Promise 不返回 / 无限循环 → `hangEvaluate` 场景落 `*_TIMEOUT` 失败证据；取消落 `status:'cancelled'` + `*_CANCELLED`。
+- UI：编辑器 QA 工具栏在 `qaRunning` 时显示「取消 XXX」按钮，走 `POST /projects/:id/qa/cancel`；`GET /projects/:id/qa` 可查运行态。
 
-主要文件：
+诊断码：`qaDiagnosticCode(kind, error, fallback)` 映射为 `GROUND_TRUTH_TIMEOUT` / `GROUND_TRUTH_CANCELLED` / `SIMULATE_TIMEOUT` / `PLAYTEST_TIMEOUT` 等；`qaEvidenceStatus` 把取消映射 `cancelled`、超时映射 `failed`。
 
-- `apps/server/src/services/game-qa-service.ts`
-- `apps/server/src/services/game-groundtruth-service.ts`
-- `apps/server/src/plugins/game-studio/routes.ts`
-- `packages/ui/src/views/GameProjectEditor.vue`
+验收命令：
+
+```powershell
+pnpm --filter @yan-zhi/server exec vitest run game-qa-timeout.test.ts game-groundtruth-service.test.ts game-knowledge-service.test.ts game-qa-service.test.ts
+```
+
+新增测试 `apps/server/test/game-qa-timeout.test.ts`（6 项）：单次 evaluate 永不返回、浏览器启动永不返回、整次超时、运行中查询+取消、并发第二个任务 `QA_TASK_BUSY`、simulate 超时。
+
+已知无关问题：`packages/ui/src/views/GameProjectEditor.ai-panel.test.ts` 有 7 项在 HEAD 上即失败（分栏 `gridColumns()` / `.gs-resizer` 布局断言与实现不一致），与本次第 4 步无关，未处理，归属 UI 布局后续单独修。
 
 ### 5. 稳定绑定与作者台接入
 
