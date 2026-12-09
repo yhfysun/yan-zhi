@@ -195,7 +195,7 @@ pnpm --filter @yan-zhi/server exec vitest run game-qa-timeout.test.ts game-groun
 未完成（明确边界）：
 
 - goal #2 服务端部分：已完成（`d1206b83`）。`GameProjectManifest` 增加 `gameRef`（normalizeGameManifest 读取收敛，空/非法回落 null）；`game_project` 迁移加 `game_ref` 列 + 非 NULL 部分唯一索引；创建/更新可绑定或解绑（写入严格校验 `[a-z0-9][a-z0-9._-]*` ≤64，非法报 INVALID_INPUT，重复报 DUPLICATE_GAME_REF→409）；新增 `findGameProjectByRef` 与 `GET /projects/by-ref/:gameRef`。测试：`game-project-store.test.ts` + `game-studio-routes.test.ts` 23 项全绿；server/shared typecheck 干净。gameRef、courseId、project ID 保持三个独立字段。
-- goal #1 迁移部分：`LearningV2.vue` 仍按 `selectedCourseName` 经 `knowledgeGameForCourse(subjectKey, courseName)` 选课（该视图 3389 行且整套选课以 `course.name` 为准）。新解析器已就绪但尚未接管该路径；迁移 `course.name` → `courseId` 会波及大量课程测试，需单独规划。
+- goal #1 迁移部分：已完成（`3e2cb50a`）。`LearningV2Course` 增加 `courseId`、`LearningV2CourseRef` 增加 `stableId` 并在目录 flatten 与内容包路径透传；算法排序课与音乐「现代通用乐理」课登记稳定 courseId（prototype-data.js 的 `course()` 助手加第三参数并重新生成目录）；`LearningV2.vue` 选课优先 `knowledgeGameByCourse(subjectKey, stableId)`，未声明 stableId 的课程回落按名匹配 `knowledgeGameForCourse`。目录位置派生 id（`subject:track:idx`）不变，进度存储键不受影响。验证：shared `v2.test.ts` 20 项、知识游戏测试 6 项（含 stableId→gameRef 直连断言）全绿；ui `LearningV2.mount` + `visualHandoff` + `KnowledgeGameLearningPanel` 87 项全绿；shared/ui typecheck 干净。
 - 验收命令：`pnpm --filter @yan-zhi/ui exec vitest run VisualLearningMode.mount.test.ts CustomVisualLearningWorkbench.mount.test.ts VisualModeAuthor.mount.test.ts VisualLearningWorkbench.mount.test.ts`（28 通过）；`pnpm --filter @yan-zhi/shared exec vitest run knowledge-game.test.ts knowledge-game-rhythm.test.ts visual-mode-packages.test.ts`（16 通过）。
 
 后续不要把 gameRef、courseId 和 project ID 混在一个字段里。
