@@ -422,6 +422,52 @@
   font-size: 9px;
 }
 
+.visual-author-games {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.visual-author-games label {
+  display: grid;
+  min-height: 48px;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 7px;
+  padding: 5px;
+  border: 1px solid color-mix(in srgb, var(--color-text, #17211e) 10%, transparent);
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.visual-author-games label:hover {
+  background: color-mix(in srgb, var(--color-primary, #2f6d54) 5%, transparent);
+}
+
+.visual-author-games input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-primary, #2f6d54);
+}
+
+.visual-author-games label span {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.visual-author-games label b {
+  font-size: 11px;
+}
+
+.visual-author-games label small {
+  color: var(--color-text-muted, #66736e);
+  font-size: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .visual-author-footer {
   display: flex;
   align-items: center;

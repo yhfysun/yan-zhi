@@ -28,15 +28,18 @@ import {
 } from '@element-plus/icons-vue';
 import {
   CUSTOM_VISUAL_MODE_ICONS,
+  CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES,
   VISUAL_LEARNING_SCENES,
   buildCustomVisualModePackage,
   createCustomVisualModeId,
+  createKnowledgeGameVisualModeActivity,
   createSceneVisualModeActivity,
   normalizeCustomVisualMode,
   parseCustomVisualModePackage,
   visualModeActivityTitle,
   type CustomVisualMode,
   type CustomVisualModeIcon,
+  type KnowledgeGameRef,
   type VisualLearningSceneId,
   type VisualLearningSubject,
   type VisualModeActivity,
@@ -188,6 +191,19 @@ function toggleScene(sceneId: VisualLearningSceneId): void {
     return;
   }
   addActivity(createSceneVisualModeActivity(sceneId));
+}
+
+function hasGameActivity(gameRef: KnowledgeGameRef): boolean {
+  return draft.activities.some((activity) =>
+    activity.kind === 'knowledge-game' && activity.gameRef === gameRef);
+}
+
+function toggleKnowledgeGame(gameRef: KnowledgeGameRef): void {
+  if (hasGameActivity(gameRef)) {
+    removeActivity(gameRef);
+    return;
+  }
+  addActivity(createKnowledgeGameVisualModeActivity(gameRef));
 }
 
 function validateDraft(): CustomVisualMode | null {
@@ -464,6 +480,29 @@ onMounted(() => {
                 </span>
               </label>
             </section>
+          </div>
+        </div>
+
+        <div class="visual-author-section">
+          <header>
+            <div>
+              <span>知识游戏活动</span>
+              <h2>在模式中穿插可验证的判断游戏</h2>
+            </div>
+            <small>可选</small>
+          </header>
+          <div class="visual-author-games">
+            <label v-for="game in CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES" :key="game.gameRef">
+              <input
+                type="checkbox"
+                :checked="hasGameActivity(game.gameRef)"
+                @change="toggleKnowledgeGame(game.gameRef)"
+              />
+              <span>
+                <b>{{ game.title }}</b>
+                <small>{{ game.gameRef }}</small>
+              </span>
+            </label>
           </div>
         </div>
 

@@ -119,6 +119,39 @@ describe('VisualModeAuthor', () => {
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('至少需要保留一个活动');
   });
 
+  it('adds a knowledge-game activity from the picker and keeps sceneIds scene-only', async () => {
+    const gameInput = host.querySelector<HTMLInputElement>('.visual-author-games input');
+    if (!gameInput) throw new Error('Missing knowledge-game checkbox');
+    gameInput.checked = true;
+    gameInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+
+    const activityIds = [...host.querySelectorAll<HTMLElement>('[data-activity-id]')]
+      .map((item) => item.dataset.activityId);
+    expect(activityIds).toContain('game.sorting-dispatch.v1');
+
+    const save = [...host.querySelectorAll<HTMLButtonElement>('button')]
+      .find((button) => button.textContent?.includes('保存模式'));
+    save?.click();
+    await nextTick();
+
+    const saved = customVisualModes.value[0];
+    expect(saved.activities.some((activity) =>
+      activity.kind === 'knowledge-game' && activity.gameRef === 'game.sorting-dispatch.v1'))
+      .toBe(true);
+    // 知识游戏活动不进 sceneIds，sceneIds 只反映场景活动
+    expect(saved.sceneIds).toEqual(['quadratic', 'kinematics']);
+
+    // 取消勾选会移除该游戏活动，不影响场景活动
+    const uncheck = host.querySelector<HTMLInputElement>('.visual-author-games input');
+    if (!uncheck) throw new Error('Missing knowledge-game checkbox after save');
+    uncheck.checked = false;
+    uncheck.dispatchEvent(new Event('change', { bubbles: true }));
+    await nextTick();
+    expect([...host.querySelectorAll<HTMLElement>('[data-activity-id]')]
+      .map((item) => item.dataset.activityId)).not.toContain('game.sorting-dispatch.v1');
+  });
+
   it('supports deleting the selected custom mode', async () => {
     const name = host.querySelector<HTMLInputElement>('input[aria-label="自定义模式名称"]');
     if (!name) throw new Error('Missing mode name input');
