@@ -192,6 +192,7 @@
               <el-button size="small" :loading="qaRunning === 'simulate'" :disabled="!!qaRunning" @click="runQa('simulate')">仿真</el-button>
               <el-button size="small" :loading="qaRunning === 'cover'" :disabled="!!qaRunning" @click="runQa('cover')">封面</el-button>
               <el-button size="small" :loading="qaRunning === 'trailer'" :disabled="!!qaRunning" @click="runQa('trailer')">预告片</el-button>
+              <el-button v-if="qaRunning" size="small" type="danger" :loading="cancelingQa" @click="cancelQa">取消{{ evidenceKindLabel(qaRunning) }}</el-button>
               <el-button size="small" :loading="exporting" :disabled="!!qaRunning" @click="exportPackage">导出 ZIP</el-button>
               <el-button v-if="!shareUrl" size="small" :loading="sharing" :disabled="!!qaRunning" @click="toggleShare(true)">开启分享</el-button>
               <el-button v-else size="small" type="warning" @click="toggleShare(false)">停止分享</el-button>
@@ -397,6 +398,7 @@ const previewLoading = ref(false);
 const consoleLines = ref<ConsoleLine[]>([]);
 const fpsDisplay = ref('FPS —');
 const qaRunning = ref('');
+const cancelingQa = ref(false);
 const evidenceList = ref<GameEvidenceSummary[]>([]);
 const exporting = ref(false);
 const sharing = ref(false);
@@ -913,6 +915,26 @@ async function runQa(kind: string): Promise<void> {
     ElMessage.error((error as Error)?.message || '质量检查执行失败');
   } finally {
     qaRunning.value = '';
+  }
+}
+
+// 取消当前运行中的 QA 任务；在飞的 runQa 请求会拿到 cancelled 证据并复位状态。
+async function cancelQa(): Promise<void> {
+  if (!qaRunning.value) return;
+  cancelingQa.value = true;
+  try {
+    const result = await api.post<{ cancelled: boolean }>(
+      `/plugin/game-studio/projects/${props.project.id}/qa/cancel`, {},
+    );
+    if ('data' in result && result.data?.cancelled) {
+      ElMessage.info(`${evidenceKindLabel(qaRunning.value)}已取消`);
+    } else {
+      ElMessage.info('该任务已结束，无需取消');
+    }
+  } catch (error) {
+    ElMessage.error((error as Error)?.message || '取消失败');
+  } finally {
+    cancelingQa.value = false;
   }
 }
 

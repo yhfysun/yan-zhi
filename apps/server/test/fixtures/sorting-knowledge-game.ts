@@ -17,6 +17,8 @@ export interface SortingGameFixtureOptions {
   exposeActionTags?: boolean;
   /** 误区无代价：所有排序方法比较次数相同 */
   costless?: boolean;
+  /** nextAction 死循环：用于验证真实浏览器下的硬超时 */
+  infiniteLoop?: boolean;
 }
 
 export const SORTING_GAME_KNOWLEDGE = {
@@ -73,13 +75,14 @@ const INDEX_HTML = `<!doctype html>
 `;
 
 function mainScript(options: Required<Pick<SortingGameFixtureOptions,
-  'exposeNextAction' | 'exposeActionTags' | 'costless'>>): string {
+  'exposeNextAction' | 'exposeActionTags' | 'costless' | 'infiniteLoop'>>): string {
   return `/* 排序调度台：真实可运行的排序教育游戏 fixture */
 (function () {
   var CONFIG = {
     exposeNextAction: ${options.exposeNextAction},
     exposeActionTags: ${options.exposeActionTags},
     costless: ${options.costless},
+    infiniteLoop: ${options.infiniteLoop},
   };
 
   var METHODS = ['insertion', 'merge', 'quick-last'];
@@ -289,6 +292,9 @@ function mainScript(options: Required<Pick<SortingGameFixtureOptions,
   }
 
   function nextAction(request) {
+    if (CONFIG.infiniteLoop) {
+      while (true) { /* 故意死循环：验证真实浏览器下的硬超时 */ }
+    }
     if (!state || state.status !== 'playing') return null;
     var round = state.rounds[state.index];
     var methodId = round.best;

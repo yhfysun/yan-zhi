@@ -27,7 +27,7 @@ import {
 import type { GameProjectManifest, GameTemplateProvenance } from '@yan-zhi/shared';
 import { validateAndRecordGameProject } from '../../services/game-validator.js';
 import { runGroundTruth } from '../../services/game-groundtruth-service.js';
-import { runPlaytest, runSimulation, captureCover, recordTrailer } from '../../services/game-qa-service.js';
+import { runPlaytest, runSimulation, captureCover, recordTrailer, getQaJob, cancelQaJob } from '../../services/game-qa-service.js';
 import { exportGamePackage } from '../../services/game-export-service.js';
 import { detectExternalEngines, buildExternalGame } from '../../services/game-external-engine.js';
 import { insertGameEvidence } from '../../services/game-project-store.js';
@@ -231,6 +231,27 @@ export function createGameStudioRouter(): Router {
       if (!projectId) return;
       const body = (req.body || {}) as { durationSec?: number };
       res.json(await recordTrailer({ projectId, durationSec: body.durationSec }));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  // ===== QA 运行状态与取消（超时/取消都会释放工程 QA 锁）=====
+  router.get('/projects/:id/qa', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json({ job: getQaJob(projectId) });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:id/qa/cancel', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json({ cancelled: cancelQaJob(projectId) });
     } catch (error) {
       sendStoreError(res, error);
     }

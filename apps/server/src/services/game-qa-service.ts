@@ -124,17 +124,214 @@ export const realPlaywrightLauncher: PlaytestLauncher = {
 
 // ===== 生产化约束（Task 10.1）：同工程同时只允许一个 QA 重任务 =====
 // 无头 Chromium 与 FFmpeg 都是重资源；同一工程并发跑两个 QA 任务会导致预览/录制互相污染。
-const qaLocks = new Map<string, true>();
+// 锁同时是 QA job 注册表：运行中的任务可查询、可取消，超时或取消后必须释放锁。
 
-export async function withProjectQaLock<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
-  if (qaLocks.has(projectId)) {
+export type QaJobKind = 'playtest' | 'simulate' | 'groundTruth' | 'cover' | 'trailer';
+
+/** 硬超时（毫秒）。浏览器启动、跳转、hook 探测、单次 evaluate 与整次任务都纳入。 */
+export const QA_TIMEOUTS = {
+  launch: 30_000,
+  newPage: 15_000,
+  goto: 30_000,
+  evaluate: 20_000,
+  close: 5_000,
+  overall: 180_000,
+} as const;
+
+export type QaTimeouts = Partial<typeof QA_TIMEOUTS>;
+
+export type QaStage =
+  | 'browser-launch'
+  | 'new-page'
+  | 'goto'
+  | 'stabilize'
+  | 'hook-probe'
+  | 'evaluate'
+  | 'screenshot'
+  | 'record'
+  | 'transcode'
+  | 'verify';
+
+function defaultTimeoutFor(stage: QaStage, timeouts: typeof QA_TIMEOUTS): number {
+  switch (stage) {
+    case 'browser-launch':
+      return timeouts.launch;
+    case 'new-page':
+      return timeouts.newPage;
+    case 'goto':
+    case 'stabilize':
+    case 'screenshot':
+      return timeouts.goto;
+    case 'record':
+    case 'transcode':
+    case 'verify':
+      return timeouts.overall;
+    default:
+      return timeouts.evaluate;
+  }
+}
+
+export interface QaJobStatus {
+  projectId: string;
+  kind: QaJobKind;
+  stage: string;
+  startedAt: number;
+}
+
+export interface QaRun {
+  readonly signal: AbortSignal;
+  setStage(stage: string): void;
+  /** 给单个操作套硬超时与取消；超时抛 QA_TIMEOUT，取消抛 QA_CANCELLED */
+  guard<T>(stage: QaStage, promise: Promise<T>, timeoutMs?: number): Promise<T>;
+}
+
+interface QaJobEntry {
+  kind: QaJobKind;
+  stage: string;
+  startedAt: number;
+  controller: AbortController;
+  overallTimer: ReturnType<typeof setTimeout>;
+}
+
+const QA_KIND_PREFIX: Record<QaJobKind, string> = {
+  playtest: 'PLAYTEST',
+  simulate: 'SIMULATE',
+  groundTruth: 'GROUND_TRUTH',
+  cover: 'COVER',
+  trailer: 'TRAILER',
+};
+
+const qaJobs = new Map<string, QaJobEntry>();
+
+export function getQaJob(projectId: string): QaJobStatus | null {
+  const job = qaJobs.get(projectId);
+  return job
+    ? { projectId, kind: job.kind, stage: job.stage, startedAt: job.startedAt }
+    : null;
+}
+
+export function listQaJobs(): QaJobStatus[] {
+  return [...qaJobs.entries()].map(([projectId, job]) => ({
+    projectId,
+    kind: job.kind,
+    stage: job.stage,
+    startedAt: job.startedAt,
+  }));
+}
+
+/** 取消运行中的 QA 任务；任务侧通过 guard 感知并落取消证据，锁在 finally 释放 */
+export function cancelQaJob(projectId: string): boolean {
+  const job = qaJobs.get(projectId);
+  if (!job) return false;
+  job.controller.abort(new GameStoreError('QA_CANCELLED', '质量任务已被取消', { retryable: false }));
+  return true;
+}
+
+function qaAbortError(reason: unknown, stage: string): GameStoreError {
+  if (reason instanceof GameStoreError) return reason;
+  return new GameStoreError('QA_CANCELLED', `质量任务已取消（阶段：${stage}）`, { retryable: false });
+}
+
+export function qaErrorCode(error: unknown): 'QA_TIMEOUT' | 'QA_CANCELLED' | null {
+  const code = (error as { code?: string } | null)?.code;
+  return code === 'QA_TIMEOUT' || code === 'QA_CANCELLED' ? code : null;
+}
+
+/** 证据诊断码：超时/取消用独立 code，其余保持既有失败码 */
+export function qaDiagnosticCode(kind: QaJobKind, error: unknown, fallback: string): string {
+  const code = qaErrorCode(error);
+  if (code === 'QA_TIMEOUT') return `${QA_KIND_PREFIX[kind]}_TIMEOUT`;
+  if (code === 'QA_CANCELLED') return `${QA_KIND_PREFIX[kind]}_CANCELLED`;
+  return fallback;
+}
+
+export function qaEvidenceStatus(error: unknown): 'failed' | 'cancelled' {
+  return qaErrorCode(error) === 'QA_CANCELLED' ? 'cancelled' : 'failed';
+}
+
+/** 关闭页面/浏览器：本身也可能挂死，因此单独限时并吞掉错误 */
+export async function closeQaQuietly(
+  close: (() => Promise<unknown> | undefined) | undefined,
+): Promise<void> {
+  if (!close) return;
+  try {
+    await Promise.race([
+      close(),
+      new Promise((resolve) => setTimeout(resolve, QA_TIMEOUTS.close)),
+    ]);
+  } catch {
+    // 关闭失败只影响资源回收，不影响已经落库的证据
+  }
+}
+
+function guardQaOperation<T>(run: QaRun, stage: string, promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    if (run.signal.aborted) {
+      reject(qaAbortError(run.signal.reason, stage));
+      return;
+    }
+    run.setStage(stage);
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const onAbort = (): void => finish(() => reject(qaAbortError(run.signal.reason, stage)));
+    function finish(settle: () => void): void {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      run.signal.removeEventListener('abort', onAbort);
+      settle();
+    }
+    timer = setTimeout(() => finish(() => reject(new GameStoreError(
+      'QA_TIMEOUT',
+      `阶段 ${stage} 超过 ${timeoutMs} ms 未返回，已判定失败`,
+      { retryable: true },
+    ))), timeoutMs);
+    run.signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    );
+  });
+}
+
+export async function withProjectQaLock<T>(
+  projectId: string,
+  kind: QaJobKind,
+  fn: (run: QaRun) => Promise<T>,
+  timeouts: QaTimeouts = {},
+): Promise<T> {
+  if (qaJobs.has(projectId)) {
     throw new GameStoreError('QA_TASK_BUSY', '该工程已有质量任务在运行，请等待完成后再试', { retryable: true });
   }
-  qaLocks.set(projectId, true);
+  const controller = new AbortController();
+  const resolved = { ...QA_TIMEOUTS, ...timeouts };
+  const overall = resolved.overall;
+  const entry: QaJobEntry = {
+    kind,
+    stage: 'queued',
+    startedAt: Date.now(),
+    controller,
+    overallTimer: setTimeout(() => controller.abort(new GameStoreError(
+      'QA_TIMEOUT',
+      `质量任务总时长超过 ${overall} ms，已判定失败`,
+      { retryable: true },
+    )), overall),
+  };
+  qaJobs.set(projectId, entry);
+  const run: QaRun = {
+    signal: controller.signal,
+    setStage(stage: string) {
+      entry.stage = stage;
+    },
+    guard<T>(stage: QaStage, promise: Promise<T>, timeoutMs?: number): Promise<T> {
+      return guardQaOperation(run, stage, promise, timeoutMs ?? defaultTimeoutFor(stage, resolved));
+    },
+  };
   try {
-    return await fn();
+    return await fn(run);
   } finally {
-    qaLocks.delete(projectId);
+    clearTimeout(entry.overallTimer);
+    qaJobs.delete(projectId);
   }
 }
 
@@ -143,13 +340,19 @@ export interface RunPlaytestInput {
   /** 1-4 个并发客户端（plan.md Task 6.3 验收） */
   clients?: number;
   launcher?: PlaytestLauncher;
+  timeouts?: QaTimeouts;
 }
 
 export function runPlaytest(input: RunPlaytestInput): Promise<GameEvidence> {
-  return withProjectQaLock(input.projectId, () => runPlaytestLocked(input));
+  return withProjectQaLock(
+    input.projectId,
+    'playtest',
+    (run) => runPlaytestLocked(input, run),
+    input.timeouts,
+  );
 }
 
-async function runPlaytestLocked(input: RunPlaytestInput): Promise<GameEvidence> {
+async function runPlaytestLocked(input: RunPlaytestInput, run: QaRun): Promise<GameEvidence> {
   const project = getGameProject(input.projectId);
   if (!project) throw new GameStoreError('NOT_FOUND', `工程不存在：${input.projectId}`);
   const clients = Math.max(1, Math.min(Math.floor(input.clients ?? 1), 4));
@@ -166,42 +369,47 @@ async function runPlaytestLocked(input: RunPlaytestInput): Promise<GameEvidence>
   const diagnostics: Array<{ code: string; message: string }> = [];
   const artifacts: string[] = [];
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  let failure: unknown = null;
 
   try {
-    browser = await (input.launcher ?? realPlaywrightLauncher).launch();
+    browser = await run.guard(
+      'browser-launch',
+      (input.launcher ?? realPlaywrightLauncher).launch(),
+    );
     for (let i = 1; i <= clients; i++) {
-      const page = await browser.newPage(viewport);
+      const page = await run.guard('new-page', browser.newPage(viewport));
       try {
-        await page.goto(url);
-        await page.waitForTimeout(2000); // 稳定运行窗口
+        await run.guard('goto', page.goto(url));
+        await run.guard('stabilize', page.waitForTimeout(2000)); // 稳定运行窗口
         for (const msg of page.consoleMessages().filter((m) => m.level === 'error')) {
           diagnostics.push({ code: 'CONSOLE_ERROR', message: i === 1 ? msg.text.slice(0, 500) : `client${i}: ${msg.text.slice(0, 480)}` });
         }
         for (const f of page.failedRequests()) {
           diagnostics.push({ code: 'REQUEST_FAILED', message: `${i === 1 ? '' : `client${i}: `}${f.method} ${f.url.slice(0, 300)}` });
         }
-        const shot = await page.screenshot();
+        const shot = await run.guard('screenshot', page.screenshot());
         const relPath = `evidence/playtest/${stamp}-client${i}.png`;
         writeProjectFiles(project.id, [{ path: relPath, content: shot }]);
         artifacts.push(relPath);
       } finally {
-        await page.close();
+        await closeQaQuietly(() => page.close());
       }
     }
   } catch (error) {
+    failure = error;
     diagnostics.push({
-      code: 'PLAYTEST_LAUNCH_FAILED',
+      code: qaDiagnosticCode('playtest', error, 'PLAYTEST_LAUNCH_FAILED'),
       message: `无头试玩执行失败：${(error as Error)?.message ?? String(error)}`.slice(0, 500),
     });
   } finally {
-    await browser?.close();
+    await closeQaQuietly(() => browser?.close());
   }
 
   return insertGameEvidence({
     projectId: project.id,
     revision: project.currentRevision,
     kind: 'playtest',
-    status: diagnostics.length === 0 ? 'passed' : 'failed',
+    status: diagnostics.length === 0 ? 'passed' : qaEvidenceStatus(failure),
     inputHash: `${clients}:${viewport.width}x${viewport.height}:${url}`,
     artifacts,
     diagnostics,
@@ -212,6 +420,7 @@ export interface RunSimulationInput {
   projectId: string;
   seed?: number;
   launcher?: PlaytestLauncher;
+  timeouts?: QaTimeouts;
 }
 
 /**
@@ -221,10 +430,15 @@ export interface RunSimulationInput {
  * 无钩子 → status 'failed' + SIMULATE_UNSUPPORTED（明确不支持，不冒充通过）。
  */
 export function runSimulation(input: RunSimulationInput): Promise<GameEvidence> {
-  return withProjectQaLock(input.projectId, () => runSimulationLocked(input));
+  return withProjectQaLock(
+    input.projectId,
+    'simulate',
+    (run) => runSimulationLocked(input, run),
+    input.timeouts,
+  );
 }
 
-async function runSimulationLocked(input: RunSimulationInput): Promise<GameEvidence> {
+async function runSimulationLocked(input: RunSimulationInput, run: QaRun): Promise<GameEvidence> {
   const project = getGameProject(input.projectId);
   if (!project) throw new GameStoreError('NOT_FOUND', `工程不存在：${input.projectId}`);
   const seed = Math.floor(Number(input.seed ?? 42));
@@ -235,14 +449,21 @@ async function runSimulationLocked(input: RunSimulationInput): Promise<GameEvide
 
   // 启动纳入 try：无可用浏览器时同样落 SIMULATE_LAUNCH_FAILED 证据而非 HTTP 500
   let browser: PlaytestBrowser | undefined;
+  let failure: unknown = null;
   try {
-    browser = await (input.launcher ?? realPlaywrightLauncher).launch();
-    const page = await browser.newPage(
-      project.orientation === 'portrait' ? { width: 390, height: 844 } : { width: 1280, height: 720 },
+    browser = await run.guard(
+      'browser-launch',
+      (input.launcher ?? realPlaywrightLauncher).launch(),
+    );
+    const page = await run.guard(
+      'new-page',
+      browser.newPage(
+        project.orientation === 'portrait' ? { width: 390, height: 844 } : { width: 1280, height: 720 },
+      ),
     );
     try {
-      await page.goto(url);
-      const hasHooks = await page.evaluate<boolean>('Boolean(window.__yzGameTestHooks)');
+      await run.guard('goto', page.goto(url));
+      const hasHooks = await run.guard('hook-probe', page.evaluate<boolean>('Boolean(window.__yzGameTestHooks)'));
       if (!hasHooks) {
         return insertGameEvidence({
           projectId: project.id,
@@ -265,9 +486,9 @@ async function runSimulationLocked(input: RunSimulationInput): Promise<GameEvide
           return hooks.getState();
         })()
       `;
-      const reference = await page.evaluate<{ score?: number }>(runScript(300, 1, seed));
-      const idle = await page.evaluate<{ score?: number }>(runScript(600, 0, seed));
-      const repeat = await page.evaluate<{ score?: number }>(runScript(300, 1, seed));
+      const reference = await run.guard('evaluate', page.evaluate<{ score?: number }>(runScript(300, 1, seed)));
+      const idle = await run.guard('evaluate', page.evaluate<{ score?: number }>(runScript(600, 0, seed)));
+      const repeat = await run.guard('evaluate', page.evaluate<{ score?: number }>(runScript(300, 1, seed)));
 
       const refScore = Number(reference?.score ?? 0);
       const idleScore = Number(idle?.score ?? 0);
@@ -279,22 +500,23 @@ async function runSimulationLocked(input: RunSimulationInput): Promise<GameEvide
         diagnostics.push({ code: 'SIMULATE_NONDETERMINISTIC', message: `同种子两次运行结果不同（${refScore} vs ${repeatScore}）` });
       }
     } finally {
-      await page.close();
+      await closeQaQuietly(() => page.close());
     }
   } catch (error) {
+    failure = error;
     diagnostics.push({
-      code: 'SIMULATE_LAUNCH_FAILED',
+      code: qaDiagnosticCode('simulate', error, 'SIMULATE_LAUNCH_FAILED'),
       message: `仿真执行失败：${(error as Error)?.message ?? String(error)}`.slice(0, 500),
     });
   } finally {
-    await browser?.close();
+    await closeQaQuietly(() => browser?.close());
   }
 
   return insertGameEvidence({
     projectId: project.id,
     revision: project.currentRevision,
     kind: 'simulate',
-    status: diagnostics.length === 0 ? 'passed' : 'failed',
+    status: diagnostics.length === 0 ? 'passed' : qaEvidenceStatus(failure),
     inputHash: `seed:${seed}`,
     diagnostics,
   });
@@ -305,6 +527,7 @@ async function runSimulationLocked(input: RunSimulationInput): Promise<GameEvide
 export interface CaptureCoverInput {
   projectId: string;
   launcher?: PlaytestLauncher;
+  timeouts?: QaTimeouts;
 }
 
 /**
@@ -313,10 +536,15 @@ export interface CaptureCoverInput {
  * 捕获期间的控制台错误也会记入证据，避免"截到的是报错画面还标通过"。
  */
 export function captureCover(input: CaptureCoverInput): Promise<GameEvidence> {
-  return withProjectQaLock(input.projectId, () => captureCoverLocked(input));
+  return withProjectQaLock(
+    input.projectId,
+    'cover',
+    (run) => captureCoverLocked(input, run),
+    input.timeouts,
+  );
 }
 
-async function captureCoverLocked(input: CaptureCoverInput): Promise<GameEvidence> {
+async function captureCoverLocked(input: CaptureCoverInput, run: QaRun): Promise<GameEvidence> {
   const project = getGameProject(input.projectId);
   if (!project) throw new GameStoreError('NOT_FOUND', `工程不存在：${input.projectId}`);
 
@@ -327,15 +555,21 @@ async function captureCoverLocked(input: CaptureCoverInput): Promise<GameEvidenc
   // 启动纳入 try：无可用浏览器时同样落 COVER_CAPTURE_FAILED 证据而非 HTTP 500
   let browser: PlaytestBrowser | undefined;
   try {
-    browser = await (input.launcher ?? realPlaywrightLauncher).launch();
-    const page = await browser.newPage({ width: 1280, height: 720 });
+    browser = await run.guard(
+      'browser-launch',
+      (input.launcher ?? realPlaywrightLauncher).launch(),
+    );
+    const page = await run.guard(
+      'new-page',
+      browser.newPage({ width: 1280, height: 720 }),
+    );
     try {
-      await page.goto(url);
-      await page.waitForTimeout(2500); // 等首帧稳定
+      await run.guard('goto', page.goto(url));
+      await run.guard('stabilize', page.waitForTimeout(2500)); // 等首帧稳定
       for (const msg of page.consoleMessages().filter((m) => m.level === 'error')) {
         diagnostics.push({ code: 'CONSOLE_ERROR', message: msg.text.slice(0, 500) });
       }
-      const shot = await page.screenshotCanvas();
+      const shot = await run.guard('screenshot', page.screenshotCanvas());
       if (!shot || shot.byteLength < 100) {
         diagnostics.push({ code: 'COVER_CAPTURE_EMPTY', message: '页面没有可截取的 canvas 或画面为空' });
         return insertGameEvidence({
@@ -359,16 +593,19 @@ async function captureCoverLocked(input: CaptureCoverInput): Promise<GameEvidenc
         diagnostics,
       });
     } finally {
-      await page.close();
+      await closeQaQuietly(() => page.close());
     }
   } catch (error) {
     return insertGameEvidence({
       projectId: project.id, revision: project.currentRevision, kind: 'cover',
-      status: 'failed', inputHash: '', artifacts: [],
-      diagnostics: [{ code: 'COVER_CAPTURE_FAILED', message: `封面捕获失败：${(error as Error)?.message ?? String(error)}`.slice(0, 500) }],
+      status: qaEvidenceStatus(error), inputHash: '', artifacts: [],
+      diagnostics: [{
+        code: qaDiagnosticCode('cover', error, 'COVER_CAPTURE_FAILED'),
+        message: `封面捕获失败：${(error as Error)?.message ?? String(error)}`.slice(0, 500),
+      }],
     });
   } finally {
-    await browser?.close();
+    await closeQaQuietly(() => browser?.close());
   }
 }
 
@@ -459,13 +696,19 @@ export interface RecordTrailerInput {
   /** 录制秒数（默认 12s，经 FFmpeg 成片约 12s 的可编辑 MP4） */
   durationSec?: number;
   deps?: TrailerDeps;
+  timeouts?: QaTimeouts;
 }
 
 export function recordTrailer(input: RecordTrailerInput): Promise<GameEvidence> {
-  return withProjectQaLock(input.projectId, () => recordTrailerLocked(input));
+  return withProjectQaLock(
+    input.projectId,
+    'trailer',
+    (run) => recordTrailerLocked(input, run),
+    input.timeouts,
+  );
 }
 
-async function recordTrailerLocked(input: RecordTrailerInput): Promise<GameEvidence> {
+async function recordTrailerLocked(input: RecordTrailerInput, run: QaRun): Promise<GameEvidence> {
   const project = getGameProject(input.projectId);
   if (!project) throw new GameStoreError('NOT_FOUND', `工程不存在：${input.projectId}`);
   const seconds = Math.max(3, Math.min(Math.floor(input.durationSec ?? 12), 30));
@@ -477,28 +720,30 @@ async function recordTrailerLocked(input: RecordTrailerInput): Promise<GameEvide
   const artifacts: string[] = [];
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const relPath = `evidence/trailer/${stamp}.mp4`;
+  let failure: unknown = null;
 
   try {
     // 1. 真实录制（隔离 origin 画面）
-    const webmPath = await (deps.record ?? defaultRecord)(
+    const webmPath = await run.guard('record', (deps.record ?? defaultRecord)(
       project.id,
       project.orientation === 'portrait' ? { width: 390, height: 844 } : { width: 1280, height: 720 },
       url,
       seconds,
-    );
+    ));
     // 2. 转码 MP4（可编辑规格）
     const mp4Tmp = path.join(os.tmpdir(), `yz-trailer-${stamp}.mp4`);
-    await (deps.transcode ?? defaultTranscode)(webmPath, mp4Tmp);
+    await run.guard('transcode', (deps.transcode ?? defaultTranscode)(webmPath, mp4Tmp));
     // 3. 验证（完整解码）
-    await (deps.verify ?? defaultVerify)(mp4Tmp);
+    await run.guard('verify', (deps.verify ?? defaultVerify)(mp4Tmp));
     // 4. 落盘工程证据目录
     writeProjectFiles(project.id, [{ path: relPath, content: fs.readFileSync(mp4Tmp) }]);
     artifacts.push(relPath);
     try { fs.rmSync(mp4Tmp, { force: true }); } catch { /* 尽力清理 */ }
     try { fs.rmSync(path.dirname(webmPath), { recursive: true, force: true }); } catch { /* 尽力清理 */ }
   } catch (error) {
+    failure = error;
     diagnostics.push({
-      code: 'TRAILER_FAILED',
+      code: qaDiagnosticCode('trailer', error, 'TRAILER_FAILED'),
       message: `预告片录制失败：${(error as Error)?.message ?? String(error)}`.slice(0, 500),
     });
   }
@@ -507,7 +752,7 @@ async function recordTrailerLocked(input: RecordTrailerInput): Promise<GameEvide
     projectId: project.id,
     revision: project.currentRevision,
     kind: 'trailer',
-    status: artifacts.length > 0 ? 'passed' : 'failed',
+    status: artifacts.length > 0 ? 'passed' : qaEvidenceStatus(failure),
     inputHash: `trailer:${seconds}s:rev${project.currentRevision}`,
     artifacts,
     diagnostics,

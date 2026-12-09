@@ -10,9 +10,14 @@ import type {
 import { getGameProject, GameStoreError, insertGameEvidence } from './game-project-store.js';
 import { writeProjectFiles } from './game-workspace-store.js';
 import {
+  closeQaQuietly,
+  qaDiagnosticCode,
+  qaEvidenceStatus,
   realPlaywrightLauncher,
   withProjectQaLock,
   type PlaytestLauncher,
+  type QaRun,
+  type QaTimeouts,
 } from './game-qa-service.js';
 import { gamePreviewServer } from '../plugins/game-studio/preview.js';
 import { readGameKnowledgeMap } from './game-knowledge-service.js';
@@ -26,6 +31,8 @@ export interface RunGroundTruthInput {
   seed?: number;
   seeds?: number[];
   launcher?: PlaytestLauncher;
+  /** 硬超时覆盖（测试与调用方按需收紧） */
+  timeouts?: QaTimeouts;
 }
 
 interface HookSupport {
@@ -93,22 +100,28 @@ function failure(
   revision: number,
   inputHash: string,
   diagnostics: GameEvidenceDiagnostic[],
+  status: GameEvidence['status'] = 'failed',
 ): GameEvidence {
   return insertGameEvidence({
     projectId,
     revision,
     kind: 'groundTruth',
-    status: 'failed',
+    status,
     inputHash,
     diagnostics,
   });
 }
 
 export function runGroundTruth(input: RunGroundTruthInput): Promise<GameEvidence> {
-  return withProjectQaLock(input.projectId, () => runGroundTruthLocked(input));
+  return withProjectQaLock(
+    input.projectId,
+    'groundTruth',
+    (qa) => runGroundTruthLocked(input, qa),
+    input.timeouts,
+  );
 }
 
-async function runGroundTruthLocked(input: RunGroundTruthInput): Promise<GameEvidence> {
+async function runGroundTruthLocked(input: RunGroundTruthInput, qa: QaRun): Promise<GameEvidence> {
   const project = getGameProject(input.projectId);
   if (!project) throw new GameStoreError('NOT_FOUND', `工程不存在：${input.projectId}`);
 
@@ -146,13 +159,19 @@ async function runGroundTruthLocked(input: RunGroundTruthInput): Promise<GameEvi
   let browser: Awaited<ReturnType<PlaytestLauncher['launch']>> | undefined;
 
   try {
-    browser = await (input.launcher ?? realPlaywrightLauncher).launch();
-    const page = await browser.newPage(
-      project.orientation === 'portrait' ? { width: 390, height: 844 } : { width: 1280, height: 720 },
+    browser = await qa.guard(
+      'browser-launch',
+      (input.launcher ?? realPlaywrightLauncher).launch(),
+    );
+    const page = await qa.guard(
+      'new-page',
+      browser.newPage(
+        project.orientation === 'portrait' ? { width: 390, height: 844 } : { width: 1280, height: 720 },
+      ),
     );
     try {
-      await page.goto(url);
-      const support = await page.evaluate<HookSupport>(`
+      await qa.guard('goto', page.goto(url));
+      const support = await qa.guard<HookSupport>('hook-probe', page.evaluate<HookSupport>(`
         (() => {
           const hooks = window.__yzGameTestHooks;
           return {
@@ -161,7 +180,7 @@ async function runGroundTruthLocked(input: RunGroundTruthInput): Promise<GameEvi
             actionTags: typeof hooks?.actionTags === 'function',
           };
         })()
-      `);
+      `));
       if (!support.hooks || !support.nextAction || !support.actionTags) {
         return failure(
           project.id,
@@ -176,14 +195,18 @@ async function runGroundTruthLocked(input: RunGroundTruthInput): Promise<GameEvi
 
       const informedBySeed = new Map<number, GroundTruthRun>();
       for (const seed of seeds) {
-        informedBySeed.set(seed, await page.evaluate<GroundTruthRun>(policyScript(seed, 'informed')));
+        informedBySeed.set(seed, await qa.guard(
+          'evaluate',
+          page.evaluate<GroundTruthRun>(policyScript(seed, 'informed')),
+        ));
       }
 
       for (const rule of skillRules) {
         const misconceptionRuns: GroundTruthRun[] = [];
         for (const seed of seeds) {
-          misconceptionRuns.push(await page.evaluate<GroundTruthRun>(
-            policyScript(seed, 'misconception', rule.id),
+          misconceptionRuns.push(await qa.guard(
+            'evaluate',
+            page.evaluate<GroundTruthRun>(policyScript(seed, 'misconception', rule.id)),
           ));
         }
         const informedRuns = seeds.map((seed) => informedBySeed.get(seed)!);
@@ -254,7 +277,7 @@ async function runGroundTruthLocked(input: RunGroundTruthInput): Promise<GameEvi
         diagnostics,
       });
     } finally {
-      await page.close();
+      await closeQaQuietly(() => page.close());
     }
   } catch (error) {
     return failure(
@@ -262,11 +285,12 @@ async function runGroundTruthLocked(input: RunGroundTruthInput): Promise<GameEvi
       project.currentRevision,
       `ground-truth-failed:${project.currentRevision}`,
       [{
-        code: 'GROUND_TRUTH_FAILED',
+        code: qaDiagnosticCode('groundTruth', error, 'GROUND_TRUTH_FAILED'),
         message: `知识规则验证失败：${(error as Error)?.message ?? String(error)}`.slice(0, 800),
       }],
+      qaEvidenceStatus(error),
     );
   } finally {
-    await browser?.close();
+    await closeQaQuietly(() => browser?.close());
   }
 }
