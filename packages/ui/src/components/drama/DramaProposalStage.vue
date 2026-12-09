@@ -63,6 +63,15 @@
       @connect-libtv="emit('connect-libtv')"
     />
 
+    <!-- P2 · 项目受控同步：剧本/分镜/角色/时间线/节点 → LibTV，只报告差异、不静默删远端 -->
+    <DramaProjectSyncPanel
+      v-if="libtv && libtvConnected"
+      :libtv="libtv"
+      :project-id="project.id"
+      :connected="true"
+      @notify="emit('notify', $event)"
+    />
+
     <div class="dps-web-channel">
       <div>
         <span>网页模型通道</span>
@@ -149,6 +158,8 @@ import { computed } from 'vue';
 import type { DramaProposalStatus, DramaProposalTier, DramaProject } from '@yan-zhi/shared';
 import DramaEngineSelector from './DramaEngineSelector.vue';
 import DramaProductionPlanPanel from './DramaProductionPlanPanel.vue';
+import DramaProjectSyncPanel from './DramaProjectSyncPanel.vue';
+import type { DramaLibtvChannel } from './useDramaLibtvChannel';
 
 const props = defineProps<{
   project: DramaProject;
@@ -163,6 +174,8 @@ const props = defineProps<{
   libtvConnected?: boolean;
   libtvDetail?: string;
   libtvAuthorizing?: boolean;
+  /** P2：LibTV 通道（提供时展示项目受控同步面板）。 */
+  libtv?: DramaLibtvChannel;
 }>();
 
 const emit = defineEmits<{
@@ -174,6 +187,7 @@ const emit = defineEmits<{
   (event: 'update:web-model', modelRowId: string): void;
   (event: 'select-engine', engine: 'native' | 'libtv'): void;
   (event: 'connect-libtv'): void;
+  (event: 'notify', message: string): void;
 }>();
 
 const selectedProposal = computed(() => props.project.proposals.find((proposal) => proposal.id === props.project.selectedProposalId));

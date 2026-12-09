@@ -187,7 +187,17 @@
             还没有外部渲染任务记录。
           </p>
           <div v-if="batchItems?.length" class="des-batch">
-            <strong>批量任务计划</strong>
+            <div class="des-batch-head">
+              <strong>批量任务计划</strong>
+              <button
+                type="button"
+                :disabled="retrying || !batchItems.some((item) => item.action === 'retry')"
+                :title="batchItems.some((item) => item.action === 'retry') ? '按原幂等键重试失败镜头，不重复付费' : '没有可重试的失败任务'"
+                @click="emit('retry-failed')"
+              >
+                {{ retrying ? '重试中…' : `重试失败镜头（${batchItems.filter((item) => item.action === 'retry').length}）` }}
+              </button>
+            </div>
             <ul>
               <li v-for="item in batchItems" :key="item.shotId" :class="`is-${item.action}`">
                 <span class="des-batch-action">{{ batchActionLabel(item.action) }}</span>
@@ -197,6 +207,15 @@
             </ul>
           </div>
         </div>
+        <!-- P2 · 批量任务队列 + 部分失败重试（走 batch_queue op） -->
+        <DramaBatchQueuePanel
+          v-if="libtv && libtvConnected"
+          :libtv="libtv"
+          :project-id="project.id"
+          :episode-id="selectedEpisode.id"
+          :connected="true"
+          @notify="emit('notify', $event)"
+        />
       </aside>
     </div>
   </section>
@@ -217,7 +236,9 @@ import {
   type DramaProposalTier,
 } from '@yan-zhi/shared';
 import DramaShotProductionBadge from './DramaShotProductionBadge.vue';
+import DramaBatchQueuePanel from './DramaBatchQueuePanel.vue';
 import { shotProductionState } from './dramaLibtvUi';
+import type { DramaLibtvChannel } from './useDramaLibtvChannel';
 
 export interface DramaProductionJobView {
   jobId: string;
@@ -241,6 +262,11 @@ const props = defineProps<{
   costReport?: DramaExternalCostReport | null;
   batchItems?: DramaExternalBatchPlanItem[];
   costLoading?: boolean;
+  /** P2：失败镜头一键重试进行中（由外壳控制）。 */
+  retrying?: boolean;
+  /** P2：LibTV 通道（提供时展示批量任务队列面板）。 */
+  libtv?: DramaLibtvChannel;
+  libtvConnected?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -254,6 +280,8 @@ const emit = defineEmits<{
   (event: 'control-production', operation: 'pause' | 'resume' | 'cancel'): void;
   (event: 'import-to-clip', episodeId: string): void;
   (event: 'request-cost-report'): void;
+  (event: 'retry-failed'): void;
+  (event: 'notify', message: string): void;
 }>();
 
 /** 本集可导入剪辑素材库的产物数（镜头产物 + 演播帧 + 整集产物）。 */
@@ -855,6 +883,30 @@ function formatTime(ts: number): string {
 
 .des-batch > strong {
   font-size: 11px;
+}
+
+.des-batch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.des-batch-head button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--el-fill-color-blank);
+  color: var(--el-text-color-regular);
+  font: inherit;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.des-batch-head button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
 }
 
 .des-batch ul {

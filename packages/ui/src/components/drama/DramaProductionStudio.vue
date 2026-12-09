@@ -146,6 +146,7 @@
           :libtv-connected="libtvConnected"
           :libtv-detail="libtvDetail"
           :libtv-authorizing="libtvAuthorizing"
+          :libtv="libtv"
           @select-proposal="selectProposal"
           @toggle-lock="toggleProposalLock"
           @generate-proposal="generateProposal"
@@ -154,6 +155,7 @@
           @start-production="(channel) => startProduction(channel)"
           @select-engine="selectProposalEngine"
           @connect-libtv="connectLibtv"
+          @notify="notify"
         />
         <DramaEpisodesStage
           v-else
@@ -162,6 +164,9 @@
           :cost-report="costReport"
           :batch-items="batchItems"
           :cost-loading="costReportLoading"
+          :retrying="batchRetrying"
+          :libtv="libtv"
+          :libtv-connected="libtvConnected"
           @select-episode="selectEpisode"
           @generate-episode="generateEpisode"
           @start-production="() => startProduction('agent')"
@@ -171,6 +176,8 @@
           @open-production="emit('open-production', $event)"
           @control-production="controlProduction"
           @request-cost-report="requestCostReport"
+          @retry-failed="retryFailedShots"
+          @notify="notify"
         />
       </div>
     </section>
@@ -230,6 +237,7 @@
       @composition-change="applySceneComposition"
       @actor-transform="applyActorTransform"
       @generate-video="generateShotVideo"
+      @compare-submit="compareShotSubmit"
       @patch-shot="patchShot"
       @patch-scene="patchScene"
       @patch-character="patchCharacter"
@@ -292,6 +300,7 @@ import DramaProposalStage from './DramaProposalStage.vue';
 import DramaSceneStudio from './DramaSceneStudio.vue';
 import DramaScriptStage from './DramaScriptStage.vue';
 import { useDramaLibtvChannel } from './useDramaLibtvChannel';
+import { recipeContract } from './dramaLibtvUi';
 import {
   countPendingShots,
   type DirectorWorkbenchContext,
@@ -413,7 +422,13 @@ const libtvAuthorizing = computed(() => libtv.connection.value.status === 'autho
 
 /** 生成前确认单（方案 §5.4）：试拍与批量分开授权。 */
 const confirmPlan = ref<DramaProductionConfirmPlan | null>(null);
-const confirmTarget = ref<{ shotId?: string; episodeId: string; scope: 'shot' | 'episode' } | null>(null);
+const confirmTarget = ref<{
+  shotId?: string;
+  episodeId: string;
+  scope: 'shot' | 'episode';
+  /** P2 对比试拍：确认后按变体逐任务提交（模型 key / 语言）。 */
+  variants?: Array<{ modelKey?: string; language?: string }>;
+} | null>(null);
 const confirmBusy = ref(false);
 
 async function connectLibtv(): Promise<void> {
@@ -981,6 +996,105 @@ async function runLibtvBatch(plan: DramaProductionConfirmPlan, episodeId: string
   }
 }
 
+/** P2 · 对比试拍入口：先出确认单，确认后按变体逐任务提交。 */
+async function compareShotSubmit(payload: { shotId: string; models: string[]; language?: string }): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  if (!project.proposalLocked) {
+    notify('请先锁定制作配方，再发起对比试拍');
+    return;
+  }
+  const proposal = project.proposals.find((item) => item.id === project.selectedProposalId) || project.proposals[0];
+  const episode = project.episodes.find((item) => item.shots.some((shot) => shot.id === payload.shotId));
+  if (!episode || !proposal) {
+    notify('当前镜头缺少所属剧集或提案配方');
+    return;
+  }
+  if (!libtvConnected.value) {
+    notify('LibTV 未连接：请先在提案阶段完成授权');
+    return;
+  }
+  const variants = [
+    ...payload.models.map((modelKey) => ({ modelKey })),
+    ...(payload.language ? [{ language: payload.language }] : []),
+  ];
+  confirmTarget.value = { shotId: payload.shotId, episodeId: episode.id, scope: 'shot', variants };
+  confirmBusy.value = true;
+  try {
+    const result = await libtv.fetchConfirmPlan({
+      projectId: project.id,
+      episodeId: episode.id,
+      shotId: payload.shotId,
+      scope: 'shot',
+      authorizationScope: 'trial-shot',
+    });
+    confirmPlan.value = result.plan;
+  } catch (error) {
+    notify(`获取对比试拍确认单失败：${error instanceof Error ? error.message : String(error)}`);
+    confirmTarget.value = null;
+  } finally {
+    confirmBusy.value = false;
+  }
+}
+
+/** 变体逐任务提交：contract 由引擎配方推导并覆盖模型 key，语言变体走独立幂等键。 */
+async function runVariantSubmissions(
+  plan: DramaProductionConfirmPlan,
+  target: NonNullable<typeof confirmTarget.value>,
+): Promise<void> {
+  const project = activeProject.value;
+  if (!project) return;
+  const shot = findDramaShot(project, target.shotId || '');
+  if (!shot) return;
+  const baseContract = recipeContract(
+    (project.proposals.find((item) => item.id === project.selectedProposalId) || project.proposals[0])?.recipe?.engineRecipe,
+  );
+  const stillReference = shot.renderReferences
+    ? [...shot.renderReferences].reverse().find((item) => item.kind === 'still')
+    : undefined;
+  confirmBusy.value = true;
+  let done = 0;
+  const failures: string[] = [];
+  try {
+    for (const variant of target.variants || []) {
+      const contract = variant.modelKey && baseContract
+        ? { ...baseContract, modelKey: variant.modelKey }
+        : variant.modelKey
+          ? undefined
+          : baseContract || undefined;
+      try {
+        const result = await libtv.submitExternalRender({
+          projectId: project.id,
+          episodeId: target.episodeId,
+          shotId: shot.id,
+          prompt: buildDramaShotPrompt(project, shot),
+          durationSec: shot.duration || 5,
+          ...(stillReference ? { stillFile: stillReference.file } : {}),
+          ...(plan.size ? { size: plan.size } : {}),
+          ...(variant.language ? { language: variant.language } : {}),
+          references: shot.references || [],
+          ...(contract ? { contract } : {}),
+        });
+        const task = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
+        const isResumed = Boolean((result as { resumed?: boolean }).resumed);
+        patchProject((next) => {
+          const patched = next.episodes.flatMap((episode) => episode.shots).find((item) => item.id === shot.id);
+          if (!patched) return;
+          if (task && !isResumed) patched.externalTasks = [...(patched.externalTasks || []), task];
+          if (patched.status === 'draft') patched.status = 'queued';
+        });
+        done += 1;
+      } catch (error) {
+        failures.push(`${variant.modelKey || variant.language}：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    notify(`对比试拍已提交 ${done} 个变体${failures.length ? `，失败 ${failures.length} 个：${failures[0]}` : ''}`);
+    if (failures.length > 1) notify(failures.slice(1).join('；'));
+  } finally {
+    confirmBusy.value = false;
+  }
+}
+
 async function onConfirmPlan(confirmed: boolean): Promise<void> {
   const plan = confirmPlan.value;
   const target = confirmTarget.value;
@@ -1000,6 +1114,10 @@ async function onConfirmPlan(confirmed: boolean): Promise<void> {
   }
   if (target.scope === 'episode') {
     await runLibtvBatch(plan, target.episodeId);
+    return;
+  }
+  if (target.variants?.length) {
+    await runVariantSubmissions(plan, target);
     return;
   }
   if (!target.shotId) return;
@@ -1177,6 +1295,49 @@ async function requestCostReport(): Promise<void> {
     batchItems.value = [];
   } finally {
     costReportLoading.value = false;
+  }
+}
+
+// ===== P2 · 部分失败重试：按 batch_plan 的 retry 动作逐镜按原幂等键重跑 =====
+const batchRetrying = ref(false);
+
+async function retryFailedShots(): Promise<void> {
+  const project = activeProject.value;
+  if (!project || batchRetrying.value) return;
+  batchRetrying.value = true;
+  let retried = 0;
+  const failures: string[] = [];
+  try {
+    const batch = await libtv.fetchBatchPlan({ projectId: project.id });
+    for (const item of (batch.items || []) as DramaExternalBatchPlanItem[]) {
+      if (item.action !== 'retry') continue;
+      const episodeId = project.episodes.find((episode) =>
+        episode.shots.some((shot) => shot.id === item.shotId))?.id;
+      try {
+        const result = await libtv.submitExternalRender({
+          projectId: project.id,
+          ...(episodeId ? { episodeId } : {}),
+          shotId: item.shotId,
+        });
+        const task = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
+        const isResumed = Boolean((result as { resumed?: boolean }).resumed);
+        patchProject((next) => {
+          const shot = next.episodes.flatMap((episode) => episode.shots).find((entry) => entry.id === item.shotId);
+          if (!shot) return;
+          if (task && !isResumed) shot.externalTasks = [...(shot.externalTasks || []), task];
+          if (shot.status === 'draft' || shot.status === 'failed') shot.status = 'queued';
+        });
+        retried += 1;
+      } catch (error) {
+        failures.push(`${item.shotId}：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    notify(`已按原幂等键重试 ${retried} 个失败镜头${failures.length ? `，${failures.length} 个失败：${failures[0]}` : ''}`);
+    await requestCostReport();
+  } catch (error) {
+    notify(`重试计划读取失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    batchRetrying.value = false;
   }
 }
 

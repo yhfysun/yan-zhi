@@ -45,6 +45,7 @@ import {
 import { readSpaceMemory, appendSpaceMemory, readTaskProgressForConversation } from '../services/space-memory.js';
 import { setSpaceTaskType, resolveSpaceResourceRoot } from '../services/space-resources.js';
 import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, getTaskType } from '@yan-zhi/shared';
+import { dramaExternalBatchQueueProgress } from '@yan-zhi/shared';
 import { readBrowserMemoryOverview } from '../services/browser-memory.js';
 import {
   resolveExperienceBase, listExperienceSummaries, readExperienceFile,
@@ -72,13 +73,28 @@ import {
   upsertDramaProject,
 } from '../services/drama-store.js';
 import {
+  adoptDramaVariantOutput,
   buildDramaExternalRenderConfirmPlan,
   completeDramaExternalRender,
+  createDramaExternalRenderQueue,
   DramaExternalRenderBlockedError,
+  listDramaExternalRenderQueues,
+  markDramaExternalRenderQueueItem,
   planDramaExternalRenderBatch,
+  planDramaProjectSync,
+  previewDramaModelComparison,
+  previewDramaShotEdit,
+  previewDramaVariantMatrix,
+  recordDramaProjectSync,
   reportDramaExternalRenderCost,
+  reportDramaModelComparison,
+  retryDramaExternalRenderQueue,
   reviewDramaShotEvidence,
+  submitDramaAbVariants,
   submitDramaExternalRender,
+  submitDramaLanguageVariants,
+  submitDramaModelComparison,
+  submitDramaShotEdit,
   updateDramaExternalRenderTask,
 } from '../services/drama-external-render.js';
 import { applyRecipe } from '../services/clip-recipes.js';
@@ -2601,10 +2617,259 @@ export async function dramaProjectTool(
       if (!projectId) return fail('cost_report 需要 projectId');
       return ok(JSON.stringify({ ok: true, report: reportDramaExternalRenderCost({ userId, projectId }) }));
     }
+    // ===== P2：项目受控同步 / 多模型对比 / 时间窗编辑 / 语言与 A/B 变体 / 批量队列 =====
+    if (op === 'project_sync') {
+      if (!projectId) return fail('project_sync 需要 projectId');
+      const action = (str(args, 'action') || 'plan').trim().toLowerCase();
+      if (action === 'record') {
+        if (!Array.isArray(args.syncResults) || !args.syncResults.length) {
+          return fail('project_sync action=record 需要 syncResults：[{ entityKey, externalRef?, revision }]');
+        }
+        type SyncResult = Parameters<typeof recordDramaProjectSync>[0]['results'][number];
+        const result = recordDramaProjectSync({
+          userId,
+          projectId,
+          ...(args.externalProjectId ? { externalProjectId: String(args.externalProjectId) } : {}),
+          results: args.syncResults as SyncResult[],
+        });
+        return ok(JSON.stringify({ ok: true, state: result.state }));
+      }
+      const plan = planDramaProjectSync({
+        userId,
+        projectId,
+        includeUnchanged: args.includeUnchanged === true,
+      });
+      return ok(JSON.stringify({ ok: true, ...plan, project: undefined }));
+    }
+    if (op === 'model_compare') {
+      const action = (str(args, 'action') || 'plan').trim().toLowerCase();
+      const shotId = str(args, 'shotId').trim();
+      if (!projectId || !shotId) return fail('model_compare 需要 projectId 与 shotId');
+      type Candidate = Parameters<typeof submitDramaModelComparison>[0]['candidates'][number];
+      if (action === 'submit') {
+        if (!Array.isArray(args.candidates) || args.candidates.length < 2) {
+          return fail('model_compare action=submit 需要至少 2 个 candidates（运行时发现的模型契约）');
+        }
+        const result = submitDramaModelComparison({
+          userId,
+          projectId,
+          shotId,
+          candidates: args.candidates as Candidate[],
+          ...(args.prompt ? { prompt: String(args.prompt) } : {}),
+          ...(Number(args.durationSec) > 0 ? { durationSec: Number(args.durationSec) } : {}),
+          ...(args.size ? { size: String(args.size) } : {}),
+        });
+        return ok(JSON.stringify({
+          ok: true,
+          groupId: result.groupId,
+          submitted: result.submitted.map((item) => ({
+            modelKey: item.modelKey,
+            taskId: item.task.id,
+            status: item.task.status,
+            idempotencyKey: item.task.idempotencyKey,
+            resumed: item.resumed,
+          })),
+          blocked: result.blocked,
+        }));
+      }
+      if (action === 'report') {
+        const groupId = str(args, 'groupId').trim();
+        if (!groupId) return fail('model_compare action=report 需要 groupId');
+        return ok(JSON.stringify({
+          ok: true,
+          ...reportDramaModelComparison({
+            userId,
+            projectId,
+            shotId,
+            groupId,
+            ...(Array.isArray(args.modelKeys) ? { modelKeys: args.modelKeys.map(String) } : {}),
+          }),
+        }));
+      }
+      if (!Array.isArray(args.candidates) || !args.candidates.length) {
+        return fail('model_compare action=plan 需要 candidates');
+      }
+      return ok(JSON.stringify({
+        ok: true,
+        plan: previewDramaModelComparison({
+          userId,
+          projectId,
+          shotId,
+          candidates: args.candidates as Candidate[],
+          ...(args.prompt ? { prompt: String(args.prompt) } : {}),
+          ...(Number(args.durationSec) > 0 ? { durationSec: Number(args.durationSec) } : {}),
+        }),
+      }));
+    }
+    if (op === 'shot_edit') {
+      const action = (str(args, 'action') || 'plan').trim().toLowerCase();
+      const shotId = str(args, 'shotId').trim();
+      const kind = str(args, 'editKind').trim().toLowerCase();
+      if (!projectId || !shotId || !kind) return fail('shot_edit 需要 projectId / shotId / editKind');
+      if (!['timestamp-cut', 'partial-regenerate', 'dubbing', 'subtitle'].includes(kind)) {
+        return fail('editKind 必须是 timestamp-cut / partial-regenerate / dubbing / subtitle');
+      }
+      const common = {
+        userId,
+        projectId,
+        shotId,
+        kind: kind as Parameters<typeof submitDramaShotEdit>[0]['kind'],
+        startSec: Number(args.startSec) || 0,
+        endSec: Number(args.endSec) || 0,
+        ...(args.instruction ? { instruction: String(args.instruction) } : {}),
+        ...(args.sourceTaskId ? { sourceTaskId: String(args.sourceTaskId) } : {}),
+        ...(args.contract && typeof args.contract === 'object'
+          ? { contract: args.contract as Parameters<typeof submitDramaShotEdit>[0]['contract'] }
+          : {}),
+      };
+      if (action === 'plan') {
+        return ok(JSON.stringify({ ok: true, plan: previewDramaShotEdit(common) }));
+      }
+      try {
+        const result = submitDramaShotEdit(common);
+        return ok(JSON.stringify({
+          ok: true,
+          plan: result.plan,
+          taskId: result.task?.id,
+          resumed: result.resumed,
+          localOnly: !result.task,
+          hint: result.task
+            ? '任务已按窗口排队，用 external_render_update / external_render_complete 回写。'
+            : '本地后期动作：用 clip_project 或 tts 生成对应音轨/字幕，再 record_output 回写，不要发起付费生成。',
+        }));
+      } catch (e) {
+        if (e instanceof DramaExternalRenderBlockedError) {
+          return fail(JSON.stringify({ ok: false, blocked: true, message: e.message, issues: e.issues }));
+        }
+        throw e;
+      }
+    }
+    if (op === 'variant_matrix') {
+      const action = (str(args, 'action') || 'plan').trim().toLowerCase();
+      const shotId = str(args, 'shotId').trim();
+      const mode = (str(args, 'variantMode') || 'language').trim().toLowerCase();
+      if (!projectId || !shotId) return fail('variant_matrix 需要 projectId 与 shotId');
+      if (mode !== 'language' && mode !== 'ab') return fail('variantMode 必须是 language 或 ab');
+      const contractArg = args.contract && typeof args.contract === 'object'
+        ? { contract: args.contract as Parameters<typeof submitDramaLanguageVariants>[0]['contract'] }
+        : {};
+      if (action === 'adopt') {
+        const taskId = str(args, 'taskId').trim();
+        if (!taskId) return fail('variant_matrix action=adopt 需要 taskId');
+        const result = adoptDramaVariantOutput({ userId, projectId, shotId, taskId });
+        return ok(JSON.stringify({ ok: true, output: result.output }));
+      }
+      if (action === 'plan') {
+        return ok(JSON.stringify({
+          ok: true,
+          plan: previewDramaVariantMatrix({
+            userId,
+            projectId,
+            shotId,
+            mode: mode as 'language' | 'ab',
+            ...(Array.isArray(args.languages) ? { languages: args.languages.map(String) } : {}),
+            ...(args.baseLanguage ? { baseLanguage: String(args.baseLanguage) } : {}),
+            ...(Array.isArray(args.axes) ? { axes: args.axes as Parameters<typeof submitDramaAbVariants>[0]['axes'] } : {}),
+            ...contractArg,
+            ...(args.prompt ? { prompt: String(args.prompt) } : {}),
+            ...(Number(args.durationSec) > 0 ? { durationSec: Number(args.durationSec) } : {}),
+          }),
+        }));
+      }
+      const base = {
+        userId,
+        projectId,
+        shotId,
+        ...contractArg,
+        ...(args.prompt ? { prompt: String(args.prompt) } : {}),
+        ...(Number(args.durationSec) > 0 ? { durationSec: Number(args.durationSec) } : {}),
+        ...(args.size ? { size: String(args.size) } : {}),
+      };
+      const result = mode === 'ab'
+        ? submitDramaAbVariants({
+          ...base,
+          axes: (Array.isArray(args.axes) ? args.axes : []) as Parameters<typeof submitDramaAbVariants>[0]['axes'],
+        })
+        : submitDramaLanguageVariants({
+          ...base,
+          languages: (Array.isArray(args.languages) ? args.languages : []).map(String),
+          ...(args.baseLanguage ? { baseLanguage: String(args.baseLanguage) } : {}),
+        });
+      return ok(JSON.stringify({
+        ok: true,
+        groupId: result.groupId,
+        submitted: result.submitted.map((item) => ({
+          label: item.label,
+          language: item.language,
+          taskId: item.task.id,
+          status: item.task.status,
+          idempotencyKey: item.task.idempotencyKey,
+          resumed: item.resumed,
+        })),
+        skipped: result.skipped,
+      }));
+    }
+    if (op === 'batch_queue') {
+      const action = (str(args, 'action') || 'create').trim().toLowerCase();
+      if (!projectId) return fail('batch_queue 需要 projectId');
+      if (action === 'list') {
+        return ok(JSON.stringify({ ok: true, queues: listDramaExternalRenderQueues({ userId, projectId }) }));
+      }
+      const queueId = str(args, 'queueId').trim();
+      if (action === 'create') {
+        const result = createDramaExternalRenderQueue({
+          userId,
+          projectId,
+          ...(args.episodeId ? { episodeId: String(args.episodeId) } : {}),
+          ...(Array.isArray(args.shotIds) ? { shotIds: args.shotIds.map(String) } : {}),
+          ...(Array.isArray(args.approvedShotIds) ? { approvedShotIds: args.approvedShotIds.map(String) } : {}),
+          ...(Number.isFinite(Number(args.budgetRemainingCny))
+            ? { budgetRemainingCny: Number(args.budgetRemainingCny) }
+            : {}),
+          ...(args.authorizationScope
+            ? { authorizationScope: String(args.authorizationScope) as 'trial-shot' | 'batch' }
+            : {}),
+        });
+        return ok(JSON.stringify({
+          ok: true,
+          queue: result.queue,
+          progress: dramaExternalBatchQueueProgress(result.queue),
+        }));
+      }
+      if (!queueId) return fail('batch_queue 需要 queueId');
+      if (action === 'retry') {
+        const result = retryDramaExternalRenderQueue({ userId, projectId, queueId });
+        return ok(JSON.stringify({
+          ok: true,
+          queue: result.queue,
+          progress: result.progress,
+          retriedShotIds: result.retriedShotIds,
+          note: '重试项保留原幂等键：按 external_render_submit 逐个恢复，不新起付费任务。',
+        }));
+      }
+      if (action === 'mark') {
+        const shotId = str(args, 'shotId').trim();
+        if (!shotId) return fail('batch_queue action=mark 需要 shotId');
+        const result = markDramaExternalRenderQueueItem({
+          userId,
+          projectId,
+          queueId,
+          shotId,
+          patch: {
+            ...(args.itemStatus ? { status: String(args.itemStatus) as 'queued' } : {}),
+            ...(args.taskId ? { taskId: String(args.taskId) } : {}),
+            ...(args.itemError ? { error: String(args.itemError) } : {}),
+            ...(args.itemReason ? { reason: String(args.itemReason) } : {}),
+          },
+        });
+        return ok(JSON.stringify({ ok: true, queue: result.queue, progress: result.progress }));
+      }
+      return fail('batch_queue action 必须是 create / list / mark / retry');
+    }
     return fail(
       'op 必须是 get / save / patch_shot / record_output / link_clip / external_render_submit / '
       + 'external_render_update / external_render_complete / production_confirm / review_evidence / '
-      + 'batch_plan / cost_report 之一',
+      + 'batch_plan / cost_report / project_sync / model_compare / shot_edit / variant_matrix / batch_queue 之一',
     );
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));

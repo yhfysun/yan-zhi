@@ -183,6 +183,43 @@ export function useDramaLibtvChannel() {
     return callDramaProject({ op: 'cost_report', projectId });
   }
 
+  // ===== P2（方案 §9 P2）：多模型对比 / 变体矩阵 / 时间窗编辑 / 项目同步 / 批量队列 =====
+  // 复用 callDramaProject 通用通道，前端不写第二份业务规则，服务端仍是权威。
+  function modelCompare<T = Record<string, unknown>>(args: Record<string, unknown>): Promise<T> {
+    return callDramaProject<T>({ op: 'model_compare', ...args });
+  }
+
+  function shotEdit<T = Record<string, unknown>>(args: Record<string, unknown>): Promise<T> {
+    return callDramaProject<T>({ op: 'shot_edit', ...args });
+  }
+
+  function variantMatrix<T = Record<string, unknown>>(args: Record<string, unknown>): Promise<T> {
+    return callDramaProject<T>({ op: 'variant_matrix', ...args });
+  }
+
+  function projectSync<T = Record<string, unknown>>(args: Record<string, unknown>): Promise<T> {
+    return callDramaProject<T>({ op: 'project_sync', ...args });
+  }
+
+  function batchQueue<T = Record<string, unknown>>(args: Record<string, unknown>): Promise<T> {
+    return callDramaProject<T>({ op: 'batch_queue', ...args });
+  }
+
+  /**
+   * P2 多模型对比：经连接器通用通道调 search_models 动态发现模型能力。
+   * 不写死任何模型名；返回结构由 normalizeDiscoveredModels 宽松归一。
+   */
+  async function searchModels(): Promise<unknown> {
+    await ensureLibtvServer();
+    const r = await api.post<{ result?: string; msg?: string }>(
+      `/mcp-servers/${serverId.value}/call`,
+      { toolName: 'search_models', args: {} },
+    );
+    if ('error' in r) throw new Error(r.error || 'search_models 调用失败');
+    if (r.data && r.data.result !== undefined) return safeParse(String(r.data.result));
+    throw new Error(r.data?.msg || 'search_models 返回为空');
+  }
+
   const isConnected = computed(() => connection.value.status === 'connected');
 
   return {
@@ -198,6 +235,12 @@ export function useDramaLibtvChannel() {
     reviewEvidence,
     fetchBatchPlan,
     fetchCostReport,
+    modelCompare,
+    shotEdit,
+    variantMatrix,
+    projectSync,
+    batchQueue,
+    searchModels,
   };
 }
 

@@ -126,6 +126,24 @@ describe('外部渲染任务', () => {
     expect(key).not.toBe(key3);
   });
 
+  it('P2 语言变体：不同语言产生不同幂等键（A/B 变体不互相合并）', () => {
+    const zh = computeDramaRenderIdempotencyKey({
+      shotId: 's1', engine: 'libtv', modelKey: 'm1', prompt: 'p', durationSec: 8, language: 'zh',
+    });
+    const en = computeDramaRenderIdempotencyKey({
+      shotId: 's1', engine: 'libtv', modelKey: 'm1', prompt: 'p', durationSec: 8, language: 'en',
+    });
+    const none = computeDramaRenderIdempotencyKey({
+      shotId: 's1', engine: 'libtv', modelKey: 'm1', prompt: 'p', durationSec: 8,
+    });
+    expect(zh).not.toBe(en);
+    expect(none).not.toBe(zh);
+    // 同语言重复提交仍是同一键（幂等恢复）
+    expect(computeDramaRenderIdempotencyKey({
+      shotId: 's1', engine: 'libtv', modelKey: 'm1', prompt: 'p', durationSec: 8, language: 'zh',
+    })).toBe(zh);
+  });
+
   it('状态迁移遵循白名单', () => {
     const task = createDramaExternalRenderTask({ id: 't1', shotId: 's1', idempotencyKey: key });
     expect(task.status).toBe('queued');

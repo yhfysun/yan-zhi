@@ -11,6 +11,7 @@ import type {
   DramaMediaReference,
   DramaShotEvidence,
 } from './libtv';
+import type { DramaExternalBatchQueue, DramaLibtvSyncState } from './libtv-p2';
 
 export const DRAMA_PROJECT_VERSION = 1 as const;
 
@@ -232,6 +233,13 @@ export interface DramaProject {
   selectedProposalId: string;
   proposalLocked: boolean;
   productionHandoff?: DramaProductionHandoff;
+  /**
+   * P2 与外部媒体平台（LibTV）项目的受控同步状态：远端项目 id + 各实体内容指纹。
+   * 只记录「已经推出去的事实」，删除与覆盖都必须先看同步计划。
+   */
+  libtvSync?: DramaLibtvSyncState;
+  /** P2 批量任务队列：持久化队列项，支持部分失败重试与进度回读。 */
+  externalQueues?: DramaExternalBatchQueue[];
   episodes: DramaEpisode[];
   characters: DramaCharacter[];
   scenes: DramaScene[];
@@ -591,6 +599,12 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
       : publicProposals[0].id,
     proposalLocked: !!input.proposalLocked,
     ...(productionHandoff ? { productionHandoff } : {}),
+    ...(input.libtvSync && typeof input.libtvSync === 'object' && input.libtvSync.entities
+      ? { libtvSync: input.libtvSync }
+      : {}),
+    ...(Array.isArray(input.externalQueues) && input.externalQueues.length
+      ? { externalQueues: input.externalQueues }
+      : {}),
     episodes,
     characters,
     scenes,

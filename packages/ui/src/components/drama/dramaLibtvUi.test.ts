@@ -197,3 +197,147 @@ describe('mergeEvidenceChecklist / buildShotProductionStateInput', () => {
     expect(input.hasPlanAndBudget).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// P2 · UI 辅助函数
+// ---------------------------------------------------------------------------
+
+import {
+  compareRowToContract,
+  formatCostCny,
+  languageVariantLabel,
+  modelCompareRows,
+  normalizeDiscoveredModels,
+  parseAbAxes,
+  queueProgressTone,
+  taskStatusLabel,
+} from './dramaLibtvUi';
+
+describe('normalizeDiscoveredModels', () => {
+  it('数组与 {models:[]} 均可解析，无 modelKey 的条目丢弃', () => {
+    const arr = [{ modelKey: 'm1', maxDurationSec: 10 }, { name: 'm2', max_duration_sec: 20 }];
+    expect(normalizeDiscoveredModels(arr)).toHaveLength(2);
+    expect(normalizeDiscoveredModels({ models: arr })).toHaveLength(2);
+    expect(normalizeDiscoveredModels([{ foo: 'bar' }])).toHaveLength(0);
+    expect(normalizeDiscoveredModels(null)).toHaveLength(0);
+  });
+
+  it('snake_case 字段归一，重复 modelKey 去重', () => {
+    const rows = normalizeDiscoveredModels([
+      { model_key: 'a', per_second: 0.8 },
+      { model_key: 'a', per_second: 1.0 },
+    ]);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].modelKey).toBe('a');
+  });
+});
+
+describe('modelCompareRows', () => {
+  const models = [
+    { modelKey: 'm-short', maxDurationSec: 3, maxReferences: 9, languages: [], perSecond: 0.5 },
+    { modelKey: 'm-refs', maxDurationSec: 10, maxReferences: 1, languages: [], perSecond: 0.5 },
+    { modelKey: 'm-ok', maxDurationSec: 10, maxReferences: 9, languages: [], perSecond: 0.5 },
+  ];
+
+  it('时长超限 → blockedReason，不隐藏行', () => {
+    const shot = { id: 's1', duration: 8, references: [], renderReferences: [] } as never;
+    const rows = modelCompareRows(models, shot);
+    expect(rows.find((r) => r.modelKey === 'm-short')?.blockedReason).toContain('超限');
+    expect(rows).toHaveLength(3);
+  });
+
+  it('参考超限 → blockedReason', () => {
+    const shot = {
+      id: 's1', duration: 5,
+      references: [
+        { id: 'r1', role: 'character-identity', label: '林哥', required: true },
+        { id: 'r2', role: 'scene', label: '街道', required: true },
+      ],
+      renderReferences: [],
+    } as never;
+    const rows = modelCompareRows(models, shot);
+    expect(rows.find((r) => r.modelKey === 'm-refs')?.blockedReason).toContain('参考超限');
+  });
+
+  it('有 perSecond 时给出 estimatedCostCny', () => {
+    const shot = { id: 's1', duration: 5, references: [], renderReferences: [] } as never;
+    const rows = modelCompareRows(models, shot);
+    const ok = rows.find((r) => r.modelKey === 'm-ok');
+    expect(ok?.estimatedCostCny).toBeGreaterThan(0);
+  });
+});
+
+describe('compareRowToContract', () => {
+  it('有 perSecond 时 contractSource = provider-live', () => {
+    const contract = compareRowToContract({
+      modelKey: 'm1', perSecond: 1.0, languages: ['zh'],
+    });
+    expect(contract.contractSource).toBe('provider-live');
+    expect(contract.pricing?.perSecond).toBe(1.0);
+  });
+
+  it('无 perSecond 时 recipe 价格兜底', () => {
+    const recipe = { engine: 'libtv', modelKey: 'm1', pricing: { currency: 'CNY', perSecond: 0.3, source: 'preset' } } as never;
+    const contract = compareRowToContract({ modelKey: 'm1', languages: [] }, recipe);
+    expect(contract.contractSource).toBe('unknown');
+    expect(contract.pricing?.perSecond).toBe(0.3);
+  });
+});
+
+describe('formatCostCny', () => {
+  it('undefined 时显示"待补价"，不误读成免费', () => {
+    expect(formatCostCny(undefined)).toBe('待补价');
+    expect(formatCostCny(3.14)).toBe('¥3.14');
+  });
+});
+
+describe('parseAbAxes', () => {
+  it('全角/半角冒号均可解析为 label/instruction', () => {
+    const axes = parseAbAxes('钩子前置：冲突前置\n产品特写：材质微距');
+    expect(axes).toHaveLength(2);
+    expect(axes[0].label).toBe('钩子前置');
+    expect(axes[0].instruction).toBe('冲突前置');
+    expect(axes[1].key).toBe('axis-2');
+  });
+
+  it('无冒号行以"变体 N"为标签，整行作为指令', () => {
+    const axes = parseAbAxes('快节奏开场');
+    expect(axes[0].label).toBe('变体 1');
+    expect(axes[0].instruction).toBe('快节奏开场');
+  });
+});
+
+describe('queueProgressTone', () => {
+  it('有失败项 → danger 档位', () => {
+    const result = queueProgressTone({ total: 5, inFlight: 1, failed: 2, review: 0, settled: false });
+    expect(result.tone).toBe('danger');
+    expect(result.label).toContain('2');
+  });
+
+  it('空队列 → muted 档位', () => {
+    expect(queueProgressTone({ total: 0, inFlight: 0, failed: 0, review: 0, settled: true }).tone).toBe('muted');
+  });
+
+  it('全部就绪 → ok 档位', () => {
+    expect(queueProgressTone({ total: 3, inFlight: 0, failed: 0, review: 0, settled: true }).tone).toBe('ok');
+  });
+});
+
+describe('taskStatusLabel', () => {
+  it('各状态有中文标签', () => {
+    expect(taskStatusLabel('running')).toBe('生成中');
+    expect(taskStatusLabel('failed')).toBe('失败');
+    expect(taskStatusLabel('completed')).toBe('已完成');
+    expect(taskStatusLabel('not-started')).toBe('未开始');
+  });
+});
+
+describe('languageVariantLabel', () => {
+  it('常见语言码返回中文标签', () => {
+    expect(languageVariantLabel('zh')).toBe('中文');
+    expect(languageVariantLabel('en')).toBe('英语');
+  });
+  it('未知语言码原样返回', () => {
+    expect(languageVariantLabel('sw')).toBe('sw');
+  });
+});

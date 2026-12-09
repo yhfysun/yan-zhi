@@ -639,35 +639,84 @@
                 @remove-reference="removeMatrixReference"
               />
 
-              <div v-if="extTask" class="dss3d-ext-task" :class="`is-${extTask.status}`">
+              <!-- P2 · 对比视图：同镜头多任务（多模型 / 语言变体）并列，按更新时间倒序 -->
+              <div v-for="task in allTasks" :key="task.id" class="dss3d-ext-task" :class="`is-${task.status}`">
                 <div class="dss3d-ext-task-head">
-                  <strong>LibTV 任务 · {{ extTask.status }}</strong>
-                  <span v-if="extTask.status === 'queued' || extTask.status === 'running'">
-                    已等待 {{ formatWaited(extWaited) }}
+                  <strong>LibTV 任务 · {{ task.status }}<small v-if="task.modelKey"> · {{ task.modelKey }}</small></strong>
+                  <span v-if="task.status === 'queued' || task.status === 'running'">
+                    已等待 {{ formatWaited(taskWaitedSec(task, nowTick)) }}
                   </span>
                 </div>
                 <dl>
-                  <div v-if="extTask.modelKey"><dt>模型</dt><dd>{{ extTask.modelKey }}</dd></div>
-                  <div><dt>任务 ID</dt><dd>{{ extTask.taskId || extTask.id }}</dd></div>
-                  <div v-if="extTask.estimatedCostCny !== undefined"><dt>预估费用</dt><dd>¥{{ extTask.estimatedCostCny.toFixed(2) }}</dd></div>
+                  <div v-if="task.modelKey"><dt>模型</dt><dd>{{ task.modelKey }}</dd></div>
+                  <div><dt>任务 ID</dt><dd>{{ task.taskId || task.id }}</dd></div>
+                  <div v-if="task.estimatedCostCny !== undefined"><dt>预估费用</dt><dd>¥{{ task.estimatedCostCny.toFixed(2) }}</dd></div>
+                  <div v-if="task.actualCostCny !== undefined"><dt>实际费用</dt><dd>¥{{ task.actualCostCny.toFixed(2) }}</dd></div>
                 </dl>
-                <p v-if="extTask.error" class="dss3d-ext-task-error" role="alert">{{ extTask.error }}</p>
+                <p v-if="task.error" class="dss3d-ext-task-error" role="alert">{{ task.error }}</p>
                 <button
-                  v-if="extTask.status === 'failed' || extTask.status === 'cancelled'"
+                  v-if="task.status === 'failed' || task.status === 'cancelled'"
                   type="button"
                   class="dss3d-mini-action"
                   :disabled="extBusy"
-                  @click="retryExternalTask"
+                  @click="retryExternalTask(task.id)"
                 >
                   {{ extBusy ? '回读中…' : '按原幂等键恢复' }}
                 </button>
-                <small v-else-if="extTask.status === 'queued' || extTask.status === 'running'">
+                <small v-else-if="task.status === 'queued' || task.status === 'running'">
                   重启后任务仍在，进度按原任务 ID 回读，不会重复提交。
                 </small>
               </div>
-              <p v-else-if="isLibtvEngine && libtvConnected === false" class="dss3d-ext-task-hint">
+              <p v-if="!allTasks.length && isLibtvEngine && libtvConnected === false" class="dss3d-ext-task-hint">
                 LibTV 未连接：请先在提案阶段完成授权，再提交外部渲染任务。
               </p>
+              <p v-else-if="!allTasks.length && isLibtvEngine" class="dss3d-ext-task-hint">
+                本镜还没有外部渲染任务。生成前会先出确认单。
+              </p>
+
+              <!-- P2 · 高级生产：多模型对比 / 变体矩阵 / 时间窗编辑（走 model_compare / variant_matrix / shot_edit） -->
+              <div v-if="isLibtvEngine && libtv" class="dss3d-p2">
+                <div class="dss3d-inspector-head">
+                  <div>
+                    <span>高级生产 · P2</span>
+                    <strong>对比 / 变体 / 时间窗</strong>
+                  </div>
+                </div>
+                <div class="dss3d-p2-tabs" role="tablist">
+                  <button type="button" :class="{ 'is-on': p2Tab === 'compare' }" @click="p2Tab = 'compare'">多模型对比</button>
+                  <button type="button" :class="{ 'is-on': p2Tab === 'variant' }" @click="p2Tab = 'variant'">变体矩阵</button>
+                  <button type="button" :class="{ 'is-on': p2Tab === 'edit' }" @click="p2Tab = 'edit'">时间窗编辑</button>
+                </div>
+                <DramaModelComparePanel
+                  v-if="p2Tab === 'compare'"
+                  :libtv="libtv"
+                  :project-id="project.id"
+                  :shot-id="shot.id"
+                  :recipe="engineRecipe"
+                  :duration-sec="shot.duration"
+                  :connected="libtvConnected !== false"
+                  @notify="emit('notify', $event)"
+                />
+                <DramaVariantMatrixPanel
+                  v-else-if="p2Tab === 'variant'"
+                  :libtv="libtv"
+                  :project-id="project.id"
+                  :shot-id="shot.id"
+                  :recipe="engineRecipe"
+                  :duration-sec="shot.duration"
+                  :connected="libtvConnected !== false"
+                  @notify="emit('notify', $event)"
+                />
+                <DramaShotEditPanel
+                  v-else
+                  :libtv="libtv"
+                  :project-id="project.id"
+                  :shot="shot"
+                  :recipe="engineRecipe"
+                  :connected="libtvConnected !== false"
+                  @notify="emit('notify', $event)"
+                />
+              </div>
 
               <div class="dss3d-evidence">
                 <div class="dss3d-inspector-head">
@@ -840,6 +889,9 @@ import {
 import type { DramaLibtvChannel } from './useDramaLibtvChannel';
 import DramaReferenceMatrix from './DramaReferenceMatrix.vue';
 import DramaShotProductionBadge from './DramaShotProductionBadge.vue';
+import DramaModelComparePanel from './DramaModelComparePanel.vue';
+import DramaVariantMatrixPanel from './DramaVariantMatrixPanel.vue';
+import DramaShotEditPanel from './DramaShotEditPanel.vue';
 import Drama3dGenerator from './Drama3dGenerator.vue';
 import DramaAssetNetworkPanel from './DramaAssetNetworkPanel.vue';
 import {
@@ -878,6 +930,7 @@ const emit = defineEmits<{
   (event: 'patch-scene', payload: { sceneId: string; patch: Partial<DramaScene> }): void;
   (event: 'patch-character', payload: { characterId: string; patch: Partial<DramaCharacter> }): void;
   (event: 'patch-shot', payload: { shotId: string; patch: Partial<DramaShot> }): void;
+  (event: 'compare-submit', payload: { shotId: string; models: string[]; language?: string }): void;
 }>();
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
@@ -969,9 +1022,12 @@ const prodState = computed(() => shotProductionState(props.shot, {
   ...(isLibtvEngine.value ? { hasAuthorization: props.libtvConnected !== false } : {}),
 }));
 const extTask = computed(() => latestExternalTask(props.shot.externalTasks || []));
+const allTasks = computed(() => (props.shot.externalTasks || []).slice().sort((a, b) => b.updatedAt - a.updatedAt));
 const nowTick = ref(Date.now());
 let nowTimer: ReturnType<typeof setInterval> | null = null;
-const extWaited = computed(() => extTask.value ? taskWaitedSec(extTask.value, nowTick.value) : 0);
+
+// ===== P2 · 高级生产工作面（多模型对比 / 变体矩阵 / 时间窗编辑）：见三个专用面板组件 =====
+const p2Tab = ref<'compare' | 'variant' | 'edit'>('compare');
 
 const evidenceChecklist = ref<DramaEvidenceChecklistItem[]>([]);
 const evidenceNoteDraft = ref('');
@@ -1050,7 +1106,7 @@ function redoShot(full: boolean): void {
 
 const extBusy = ref(false);
 
-async function retryExternalTask(): Promise<void> {
+async function retryExternalTask(_taskId?: string): Promise<void> {
   if (!props.libtv) return;
   extBusy.value = true;
   try {
@@ -3505,6 +3561,36 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 
+.dss3d-p2 {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.dss3d-p2-tabs {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.dss3d-p2-tabs button {
+  padding: 3px 10px;
+  font-size: 10px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+}
+
+.dss3d-p2-tabs button.is-on {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
+
 .dss3d-ext-task {
   padding: 8px 10px;
   border: 1px solid var(--color-border);
@@ -3672,5 +3758,43 @@ onBeforeUnmount(() => {
   margin: 0;
   color: var(--color-success, var(--color-primary));
   font-size: 10px;
+}
+
+/* P2 · 对比试拍（多模型 / 语言变体） */
+.dss3d-variant {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+}
+
+.dss3d-variant-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.dss3d-variant-field span {
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+}
+
+.dss3d-variant-field input,
+.dss3d-variant-field select {
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 11px;
+}
+
+.dss3d-variant small {
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
 }
 </style>

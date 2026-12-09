@@ -289,6 +289,21 @@ export interface DramaExternalRenderTask {
   idempotencyKey: string;
   status: DramaExternalTaskStatus;
   modelKey?: string;
+  /** 语言变体（P2 多语言矩阵）：进幂等键，不同语言是不同产物任务。 */
+  language?: string;
+  /** P2 多模型对比分组：同一 groupId 内的任务才是可横向比较的一组。 */
+  comparisonGroupId?: string;
+  /** P2 变体分组（多语言 / A/B）：UI 按组并排展示与采用。 */
+  variantGroup?: string;
+  variantLabel?: string;
+  /** P2 局部重生成 / 时间窗任务：记录窗口与来源任务，避免当成整镜重拍。 */
+  edit?: {
+    kind: 'timestamp-cut' | 'partial-regenerate' | 'dubbing' | 'subtitle';
+    startSec: number;
+    endSec: number;
+    instruction?: string;
+    sourceTaskId?: string;
+  };
   requestedDurationSec?: number;
   referenceCounts?: Record<string, number>;
   estimatedCostCny?: number;
@@ -319,7 +334,14 @@ export function computeDramaRenderIdempotencyKey(input: {
   prompt: string;
   durationSec?: number;
   size?: string;
+  /** 语言变体（P2 A/B）：不同语言是不同产物，必须产生不同任务。 */
+  language?: string;
   referenceIds?: string[];
+  /**
+   * P2 变体盐：时间戳编辑窗口、A/B 轴、对比组等「同镜头不同意图」的区分项。
+   * 不进盐的同类请求会命中同一幂等键，从而被当成恢复而不是重复付费。
+   */
+  salt?: string;
 }): string {
   const canonical = JSON.stringify([
     input.shotId,
@@ -328,9 +350,19 @@ export function computeDramaRenderIdempotencyKey(input: {
     input.prompt,
     input.durationSec ?? null,
     input.size || '',
+    input.language || '',
+    input.salt || '',
     [...(input.referenceIds || [])].sort(),
   ]);
   return `drt-${stableHash(canonical)}${stableHash(canonical.split('').reverse().join(''))}`;
+}
+
+/**
+ * 稳定内容指纹（跨 Node / 浏览器一致）。
+ * P2 项目同步用它判断「本地事实是否真的变了」，而不是靠时间戳或对象引用。
+ */
+export function computeDramaContentFingerprint(input: unknown): string {
+  return stableHash(JSON.stringify(input ?? null));
 }
 
 export function createDramaExternalRenderTask(input: {
@@ -338,6 +370,11 @@ export function createDramaExternalRenderTask(input: {
   shotId: string;
   idempotencyKey: string;
   modelKey?: string;
+  language?: string;
+  comparisonGroupId?: string;
+  variantGroup?: string;
+  variantLabel?: string;
+  edit?: DramaExternalRenderTask['edit'];
   requestedDurationSec?: number;
   referenceCounts?: Record<string, number>;
   estimatedCostCny?: number;
@@ -353,6 +390,11 @@ export function createDramaExternalRenderTask(input: {
     idempotencyKey: input.idempotencyKey,
     status: 'queued',
     ...(input.modelKey ? { modelKey: input.modelKey } : {}),
+    ...(input.language ? { language: input.language } : {}),
+    ...(input.comparisonGroupId ? { comparisonGroupId: input.comparisonGroupId } : {}),
+    ...(input.variantGroup ? { variantGroup: input.variantGroup } : {}),
+    ...(input.variantLabel ? { variantLabel: input.variantLabel } : {}),
+    ...(input.edit ? { edit: input.edit } : {}),
     ...(input.requestedDurationSec ? { requestedDurationSec: input.requestedDurationSec } : {}),
     ...(input.referenceCounts ? { referenceCounts: input.referenceCounts } : {}),
     ...(input.estimatedCostCny ? { estimatedCostCny: input.estimatedCostCny } : {}),
