@@ -200,17 +200,31 @@ pnpm --filter @yan-zhi/server exec vitest run game-qa-timeout.test.ts game-groun
 
 后续不要把 gameRef、courseId 和 project ID 混在一个字段里。
 
-### 6. 视觉端侧验收
+### 6. 视觉端侧验收（部分完成：web bundle 增量已记录）
 
-完成：
+已完成 — web 生产构建 bundle 增量记录（`pnpm build:web`，对比基点 `fa730a55` 与 `b263af78` 的 vite 产物，单位 kB，未压缩）：
 
-- Electron Pro 多账号包构建。
-- 真实 Chromium 桌面/移动低端性能验证。
-- bundle 增量记录。
+| 特性 chunk | before | after | 增量 | 说明 |
+|---|---|---|---|---|
+| `VisualLearningMode` | 105.38 | 122.98 | +17.60 | 热学/机械波/磁场三个新 Stage + 知识游戏活动渲染 |
+| `VisualModeAuthor` | 7.94 | 10.95 | +3.01 | 有序活动编辑 + 知识游戏入口 |
+| `Knowledge`（游戏 chunk） | 49.58 | 49.58 | 0 | 游戏组件基线已随 LearningV2 产出，本次仅被视觉台复用 |
+| `LearningV2`（主 chunk） | 916.54 | 893.21 | — | rollup 分块再平衡带来的噪声，不作逐特性增量依据 |
 
-明确边界：
+视觉特性净增约 +20.6 kB（未压缩，仅特性 chunk）。构建本身成功，无 error/警告阻断（除既有 @vueuse/core 注解噪声）。
 
-- 无 Android 真机时，Android 端必须标记“未验证”，不能用浏览器模拟冒充。
+未完成（明确边界，须真实环境/设备执行，不可在本会话冒充）：
+
+- Electron Pro 多账号包构建（`build:desktop:pro`）：需打包与签名链，未在本会话运行验证。
+- 真实 Chromium 桌面 / 移动低端性能验证（帧率、首帧、长列表）：需真机或对应硬件档位实测。
+- 第 2 步遗留的「320px 不横向溢出」仅做到 CSS 层面，需真实窄屏设备核验。
+- Android 端无真机时标记「未验证」，不得用浏览器模拟冒充。
+
+验收/复测命令：
+
+```powershell
+pnpm build:web   # 记录 dist/assets 视觉 chunk 尺寸
+```
 
 ## 全局约束
 
