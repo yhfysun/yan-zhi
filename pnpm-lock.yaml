@@ -295,6 +295,10 @@ importers:
       vitest:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@24.19.2)(jsdom@25.0.1(supports-color@8.1.1))(supports-color@8.1.1)
+    optionalDependencies:
+      '@trycua/cua-driver':
+        specifier: 0.73.6
+        version: 0.73.6
 
   apps/web:
     dependencies:
@@ -1991,6 +1995,41 @@ packages:
     resolution: {integrity: sha512-HqmEUIGRJ5fSXchkVgR5F7qn48bDBzv0kWj/Kfu5e6uci4UlEeng4331LnBkWffb++Ei3FOVLxo8JJWMFBDMeQ==}
     engines: {node: '>= 10'}
 
+  '@trycua/cua-driver-darwin-arm64@0.73.6':
+    resolution: {integrity: sha512-UydBD5XMAaLYALNBT5oNnmMeLohAygbrSnZZ+mJItwOnawExHrSalIUJWWvCM+W9RPMWBxRrtg3a2rPNd1Z1IQ==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@trycua/cua-driver-darwin-x64@0.73.6':
+    resolution: {integrity: sha512-QxlfbwsLUSGKUKIM70XszYIGX6B5IhVYN1DKcQmYRHki2SznllYSt2rytrUzFdk7SilFhK4ZNWlv0BWCXo814A==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@trycua/cua-driver-linux-arm64-gnu@0.73.6':
+    resolution: {integrity: sha512-tEprO/w1jLn2Gbwx74gUjPwtX4j7brSlS9j9CXtqQ25XMqOWqqL1+HEqXkIyhtP5RC4GqV7ZDNxHRZdrZCXU+Q==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@trycua/cua-driver-linux-x64-gnu@0.73.6':
+    resolution: {integrity: sha512-bPSN61VfJLX5F0aYI+egLwUkhfbbrovdbBh/xxiapw00hzOb226SkxYC+zIxNbBBI5H3PcfW+ZXcKN5PtV54rA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@trycua/cua-driver-win32-arm64-msvc@0.73.6':
+    resolution: {integrity: sha512-wWLHHrUPKB+LUaQUFPs770zXMG3Ib2MToWr7/Eq7dC7TnKPxEfkyWSclZJAppT1l/IVDaF5McQGXfF8tOFd4rA==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@trycua/cua-driver-win32-x64-msvc@0.73.6':
+    resolution: {integrity: sha512-eZNZFXIepPDiY+4YH2pEaDyCLzky2Qal/f5jvtYlnL49aGV+ABg9ConKn88M7whQWbLRBI18UK9YjOrsWRUFbw==}
+    cpu: [x64]
+    os: [win32]
+
+  '@trycua/cua-driver@0.73.6':
+    resolution: {integrity: sha512-iVMQJtumhoygecDkVgupxvMwCJul+vjmPnq4fxYkSjmIHS5uvk3SFy3HTFATg4R/veMe4k/fq07hQQI6AwgY0A==}
+
   '@tweenjs/tween.js@23.1.3':
     resolution: {integrity: sha512-vJmvvwFxYuGnF2axRtPYocag6Clbb5YS7kLL+SO/TeVFzHqDIWrNKYtcsPMibjDx9O+bu+psAy9NKfWklassUA==}
 
@@ -2159,6 +2198,56 @@ packages:
   '@types/ws@8.18.2':
     resolution: {integrity: sha512-67MQl+fpWKVTT1NYdnmo3U4sc/xPo/zQBncVnI74qmQa0z/b+1g6iYqNmGCPbxO+zz2aklb08a0oHfegiVd0/w==}
 
+  '@ubjs/core@0.31.0-3':
+    resolution: {integrity: sha512-39XrJgUZ2VVb561sSnkXPhczNoeBsNiSRArecsV0JE7CJq69ajFkcn9/tBAUS2NpgHkLIDU+z6Ks2+1wXnboxg==}
+
+  '@ubjs/node-darwin-arm64@0.31.0-3':
+    resolution: {integrity: sha512-GGQVPLkVo4Gc8qVLW4IGvS8bjl8eHXyeP4a97ntGmsAdXwE5gsS29o8xUEFROjhwHKD+9sgVeblCSWVG3CpHsw==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@ubjs/node-darwin-x64@0.31.0-3':
+    resolution: {integrity: sha512-2sc47u4XFYOsbmP5EW+Gx8m/yGrYnfFDFQm6+kz7goSWTNg84eEiz3COs9HKJDVuNJ5Khv5XipTO8CFadMLXCw==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@ubjs/node-linux-arm64-gnu@0.31.0-3':
+    resolution: {integrity: sha512-YStVXhYz/5jvlWf/p4fhiVT72unYAbGugifFC9QmO/+hnroQDAQ5t8SARbsc15G4olMcamdIB+GETiUB7gmaYg==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@ubjs/node-linux-arm64-musl@0.31.0-3':
+    resolution: {integrity: sha512-Izp4nvfy/LmibzFowAztkoDOksCR2fb2zl6fh1ojR1HEsg0rAGruxtI8d3fn8DI0lBXwqmn6SF///oD4mFNJPQ==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@ubjs/node-linux-x64-gnu@0.31.0-3':
+    resolution: {integrity: sha512-Xdm21blyg5U/kW6s7OMvgrr8coGTkUlt26DVR9x8gKISif+E3YwdEskbFScWqystAiJnfjw7xHEc8UMu0Qlz7Q==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@ubjs/node-linux-x64-musl@0.31.0-3':
+    resolution: {integrity: sha512-fFQ9BWS6i2LUH9SJgD9oEiKXXo/say59vHy7usFe1t7C2xvwvP34f5SuxXmWP9R8fHyA0aC4kIZ+TTwyHSv1Kw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@ubjs/node-win32-arm64-msvc@0.31.0-3':
+    resolution: {integrity: sha512-ID6rSz1NmPsWTNBBNAw4OnJ5Dj8pcbtNJtdPB3OxcGigLBd/e0x7buhSI7os6Mo5iYtEdCynBRQHFJwub5XSPg==}
+    cpu: [arm64]
+    os: [win32]
+
+  '@ubjs/node-win32-x64-msvc@0.31.0-3':
+    resolution: {integrity: sha512-wevs+Y+szwcCUT8IJFbB4/1nfxyRv/51l8oG7FGUPWD1xLPyuHfJBG27C+PDeC7KRzes/2n6aLo4DGZbr/LYTw==}
+    cpu: [x64]
+    os: [win32]
+
+  '@ubjs/node@0.31.0-3':
+    resolution: {integrity: sha512-qNMpi2LICNwxGXZyRF8fSDBSpbezyZbEsydrbiMPJOmtOWr4tmZIEl7jkWGHVGShoBvHfFo4eHp5B4UVP928Cg==}
+
   '@vitejs/plugin-vue@5.2.4':
     resolution: {integrity: sha512-7Yx/SXSOcQq5HiiV3orevHUFn+pmMB4cgbEkDYgnkUWb0WfeQ/wa2yFv6D5ICiCQOVpjA7vYDXrC7AGO8yjDHA==}
     engines: {node: ^18.0.0 || >=20.0.0}
@@ -2249,6 +2338,7 @@ packages:
 
   '@vue-flow/core@1.48.2':
     resolution: {integrity: sha512-raxhgKWE+G/mcEvXJjGFUDYW9rAI3GOtiHR3ZkNpwBWuIaCC1EYiBmKGwJOoNzVFgwO7COgErnK7i08i287AFA==}
+    deprecated: This package moved to a new home. Please use @xyflow/vue from now on https://vueflow.dev/learn/troubleshooting/migrate-to-v2
     peerDependencies:
       vue: ^3.3.0
 
@@ -4129,6 +4219,10 @@ packages:
 
   negotiator@0.6.3:
     resolution: {integrity: sha512-+EUsqGPLsM+j/zdChZjsnX51g4XrHFOIXwfnCVPGlQk/k5giakcKsuxCObBRu6DSm9opw/O6slWbJdghQM4bBg==}
+    engines: {node: '>= 0.6'}
+
+  negotiator@0.6.5:
+    resolution: {integrity: sha512-vW9jHoEh5h9LhFq1ty5UHkTKj41A4KXFxNhGt9NjLgftg+90zM0JztED16gRa9p+b/8R36ACwBTomlsQVgXnFQ==}
     engines: {node: '>= 0.6'}
 
   node-abi@3.94.0:
@@ -6709,6 +6803,37 @@ snapshots:
 
   '@tootallnate/once@2.0.1': {}
 
+  '@trycua/cua-driver-darwin-arm64@0.73.6':
+    optional: true
+
+  '@trycua/cua-driver-darwin-x64@0.73.6':
+    optional: true
+
+  '@trycua/cua-driver-linux-arm64-gnu@0.73.6':
+    optional: true
+
+  '@trycua/cua-driver-linux-x64-gnu@0.73.6':
+    optional: true
+
+  '@trycua/cua-driver-win32-arm64-msvc@0.73.6':
+    optional: true
+
+  '@trycua/cua-driver-win32-x64-msvc@0.73.6':
+    optional: true
+
+  '@trycua/cua-driver@0.73.6':
+    dependencies:
+      '@ubjs/core': 0.31.0-3
+      '@ubjs/node': 0.31.0-3
+    optionalDependencies:
+      '@trycua/cua-driver-darwin-arm64': 0.73.6
+      '@trycua/cua-driver-darwin-x64': 0.73.6
+      '@trycua/cua-driver-linux-arm64-gnu': 0.73.6
+      '@trycua/cua-driver-linux-x64-gnu': 0.73.6
+      '@trycua/cua-driver-win32-arm64-msvc': 0.73.6
+      '@trycua/cua-driver-win32-x64-msvc': 0.73.6
+    optional: true
+
   '@tweenjs/tween.js@23.1.3': {}
 
   '@types/bcryptjs@2.4.6': {}
@@ -6909,6 +7034,45 @@ snapshots:
   '@types/ws@8.18.2':
     dependencies:
       '@types/node': 24.19.2
+
+  '@ubjs/core@0.31.0-3':
+    optional: true
+
+  '@ubjs/node-darwin-arm64@0.31.0-3':
+    optional: true
+
+  '@ubjs/node-darwin-x64@0.31.0-3':
+    optional: true
+
+  '@ubjs/node-linux-arm64-gnu@0.31.0-3':
+    optional: true
+
+  '@ubjs/node-linux-arm64-musl@0.31.0-3':
+    optional: true
+
+  '@ubjs/node-linux-x64-gnu@0.31.0-3':
+    optional: true
+
+  '@ubjs/node-linux-x64-musl@0.31.0-3':
+    optional: true
+
+  '@ubjs/node-win32-arm64-msvc@0.31.0-3':
+    optional: true
+
+  '@ubjs/node-win32-x64-msvc@0.31.0-3':
+    optional: true
+
+  '@ubjs/node@0.31.0-3':
+    optionalDependencies:
+      '@ubjs/node-darwin-arm64': 0.31.0-3
+      '@ubjs/node-darwin-x64': 0.31.0-3
+      '@ubjs/node-linux-arm64-gnu': 0.31.0-3
+      '@ubjs/node-linux-arm64-musl': 0.31.0-3
+      '@ubjs/node-linux-x64-gnu': 0.31.0-3
+      '@ubjs/node-linux-x64-musl': 0.31.0-3
+      '@ubjs/node-win32-arm64-msvc': 0.31.0-3
+      '@ubjs/node-win32-x64-msvc': 0.31.0-3
+    optional: true
 
   '@vitejs/plugin-vue@5.2.4(vite@5.4.21(@types/node@24.19.2))(vue@3.5.40(typescript@5.9.3))':
     dependencies:
@@ -9078,7 +9242,7 @@ snapshots:
       minipass-fetch: 2.1.2
       minipass-flush: 1.0.7
       minipass-pipeline: 1.2.4
-      negotiator: 0.6.3
+      negotiator: 0.6.5
       promise-retry: 2.0.1
       socks-proxy-agent: 7.0.0(supports-color@8.1.1)
       ssri: 9.0.1
@@ -9294,6 +9458,8 @@ snapshots:
       is-buffer: 1.1.6
 
   negotiator@0.6.3: {}
+
+  negotiator@0.6.5: {}
 
   node-abi@3.94.0:
     dependencies:

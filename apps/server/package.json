@@ -45,6 +45,9 @@
     "ws": "^8.18.0",
     "yaml": "^2.9.0"
   },
+  "optionalDependencies": {
+    "@trycua/cua-driver": "0.73.6"
+  },
   "devDependencies": {
     "@types/bcryptjs": "^2.4.6",
     "@types/better-sqlite3": "^7.6.11",

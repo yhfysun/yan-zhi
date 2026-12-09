@@ -307,9 +307,17 @@ export class ComputerControlCoordinator {
     const chained = previous.catch(() => undefined).then(async () => {
       this.beginAction(sessionId, effect);
       try {
-        await execute();
+        const outcome = await execute();
         const observation = refresh ? await refresh() : null;
-        return this.finishAction(sessionId, 'ok', Date.now(), observation);
+        // 执行体可以返回 { status } 表明「动作完成了但结果不可回读」，
+        // 不能因为「没抛异常」就一律记成成功。
+        const reported = outcome && typeof outcome === 'object' && 'status' in outcome
+          ? String((outcome as { status?: unknown }).status)
+          : 'ok';
+        const status: 'ok' | 'failed' | 'unknown' = reported === 'ok'
+          ? 'ok'
+          : reported === 'failed' ? 'failed' : 'unknown';
+        return this.finishAction(sessionId, status, Date.now(), observation);
       } catch (err) {
         const receipt = this.finishAction(sessionId, 'unknown', Date.now(), null);
         return { ...receipt, error: String((err as Error)?.message || err) };

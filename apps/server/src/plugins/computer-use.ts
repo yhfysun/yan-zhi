@@ -10,7 +10,7 @@ import crypto from 'node:crypto';
 import { getPluginManager } from '@yan-zhi/core';
 import type { McpCallResult, PluginManifest, PluginModule } from '@yan-zhi/core';
 import type { ShellAdapter } from '@yan-zhi/core';
-import { createExecutionReceipt, type ExecutionEvidence } from '@yan-zhi/shared';
+import { createExecutionReceipt, validateAutomationScriptDraft, type ExecutionEvidence } from '@yan-zhi/shared';
 import {
   buildPowerShellFileArgs,
   buildWindowsUiActionScript,
@@ -71,18 +71,32 @@ import {
   pickUniqueControlWindow,
   type ControlActionEffect,
   type ControlObservation,
+  type ControlSession,
   type ControlWindow,
 } from './computer-control-session.js';
 import { ComputerControlAppPolicy } from './computer-control-policy.js';
 import { windowPointToPhysical } from './computer-input-adapter.js';
+import {
+  BackendError,
+  ComputerActionTrace,
+  createRouterFromConfig,
+  type BackendActionKind,
+  type BackendActionRequest,
+  type BackendActionResult,
+  type BackendObservation,
+  type BackendWindowHandle,
+  type ComputerBackendRouter,
+  type NativeDelegate,
+  type VerifyPredicate,
+} from './computer-backends/index.js';
 
 export const computerUseManifest: PluginManifest = {
   id: 'computer-use',
   name: '电脑使用',
-  version: '0.2.0',
+  version: '0.3.0',
   category: '操作',
   description:
-    '智能体可操作本机软件：鼠标点击、键盘输入/快捷键、窗口激活、截屏、启动应用（Windows 全量支持；macOS 基础支持需辅助功能权限）；系统体检与设置：读取整机硬件/显示/配色配置（只读，无需确认）、按白名单读写系统设置项（写入前自动备份注册表）、显示器亮度对比度调节；系统管理：安装/卸载应用、强制删除残留文件、注册表键清理（高危操作全部需用户确认后传 confirm:true 才执行）；默认关闭，需手动开启',
+    '智能体可操作本机软件：鼠标点击、键盘输入/快捷键、窗口激活、截屏、启动应用（Windows 全量支持；macOS 基础支持需辅助功能权限）；系统体检与设置：读取整机硬件/显示/配色配置（只读，无需确认）、按白名单读写系统设置项（写入前自动备份注册表）、显示器亮度对比度调节；系统管理：安装/卸载应用、强制删除残留文件、注册表键清理（高危操作全部需用户确认后传 confirm:true 才执行）；会话化控制支持 native / Cua Driver 双后端（后台优先、结构化拒绝、验收三态与操作留痕），默认 native 且默认关闭，需手动开启',
   permissions: ['desktop-input', 'shell'],
   contributes: {
     tools: [
@@ -113,9 +127,14 @@ export const computerUseManifest: PluginManifest = {
       'computer_control_start',
       'computer_control_observe',
       'computer_control_act',
+      'computer_control_verify',
       'computer_control_handoff',
       'computer_control_end',
       'computer_control_app_approval',
+      'computer_control_backend_status',
+      'computer_control_record_start',
+      'computer_control_record_stop',
+      'computer_control_save_draft',
     ],
   },
   config: {
@@ -123,6 +142,18 @@ export const computerUseManifest: PluginManifest = {
     properties: {
       maxOps: { type: 'number', description: '10 分钟窗口内最大输入操作次数', default: 200 },
       allowSelfWindowClick: { type: 'boolean', description: '允许操作本应用自身窗口（默认禁止）', default: false },
+      backend: {
+        type: 'string',
+        enum: ['native', 'auto', 'cua-driver'],
+        description:
+          '执行后端。native=现有 PowerShell+UIA（默认，行为与之前一致）；auto=Cua Driver 可用则用、否则回退原生；cua-driver=只用 Cua，不可用直接报错',
+        default: 'native',
+      },
+      backendSession: {
+        type: 'string',
+        description: 'Cua 会话标签，会显示在光标徽章上，默认 yanzhi',
+        default: 'yanzhi',
+      },
       sessionV2: {
         type: 'boolean',
         description: '启用会话化控制、黄色窗口边框和动作级审批；关闭时保留旧 computer_* 工具路径',
@@ -147,6 +178,9 @@ let screenshotsDirOverride = '';
 let panicActive = false;
 let residentInputAdapter: ComputerInputAdapter | null = null;
 let activeControlSessions: ComputerControlCoordinator | null = null;
+/** 执行后端路由与操作轨迹（每次 activate 重建，deactivate 释放）。 */
+let backendRouterInstance: ComputerBackendRouter | null = null;
+let actionTraceInstance: ComputerActionTrace | null = null;
 let controlExpiryTimer: ReturnType<typeof setInterval> | null = null;
 const controlScreenshotFiles = new Map<string, Set<string>>();
 
@@ -503,6 +537,69 @@ export const computerUseModule: PluginModule = {
     controlExpiryTimer.unref?.();
     let controlPolicyPromise: Promise<ComputerControlAppPolicy> | null = null;
     const rawToolDefs = new Map<string, { name: string; execute: (args: any, ctx: any) => Promise<McpCallResult> }>();
+
+    // ===== 执行后端（native / Cua Driver）=====
+    // 控制面（会话、授权、审批、急停、审计）不变，只在这里挂一层执行后端路由。
+    const actionTrace = new ComputerActionTrace({ maxEntries: 300 });
+    /** 会话最近一次后端快照：坐标与元素 token 只对它有效。 */
+    const backendObservations = new Map<string, BackendObservation>();
+    const backendHandles = new Map<string, BackendWindowHandle>();
+    const nativeDelegate: NativeDelegate = {
+      listWindows: async (query) => listControlWindows({
+        page: Number(query.page) || 1,
+        pageSize: Number(query.pageSize) || 100,
+        processName: query.processName ? String(query.processName) : '',
+      }),
+      screenshot: async (handle) => {
+        const data = parseToolResult(await executeRawTool('computer_screenshot', {
+          window: handle.window.title,
+        }, {}));
+        if (!data?.file) return null;
+        return {
+          file: String(data.file),
+          width: Number(data.width) || 0,
+          height: Number(data.height) || 0,
+        };
+      },
+      uiTree: async (handle, options) => {
+        const data = parseToolResult(await executeRawTool('computer_get_ui_tree', {
+          pid: handle.window.pid,
+          window: handle.window.title,
+          maxDepth: Number(options.maxDepth) || 8,
+          maxNodes: Number(options.maxNodes) || 500,
+        }, {}));
+        return {
+          revision: String(data?.revision || ''),
+          nodes: Array.isArray(data?.nodes) ? data.nodes as UiNode[] : [],
+        };
+      },
+      act: async (request) => runNativeBackendAction(request),
+      processRunning: async (query) => {
+        if (query.pid != null) {
+          try {
+            process.kill(Number(query.pid), 0);
+            return true;
+          } catch {
+            return false;
+          }
+        }
+        // 名称探测不走 nameFilter 拼接，避免把外部字符串塞进 PowerShell 命令行。
+        const data = parseToolResult(await executeRawTool('computer_list_processes', { limit: 500 }, {}));
+        const needle = String(query.name || '').toLowerCase();
+        return (Array.isArray(data?.processes) ? data.processes : []).some((item: any) => (
+          String(item?.name || '').toLowerCase().includes(needle)
+          || String(item?.exePath || '').toLowerCase().includes(needle)
+        ));
+      },
+    };
+    const backendRouter = createRouterFromConfig(
+      { backend: cfg.backend, backendSession: cfg.backendSession },
+      nativeDelegate,
+      (message) => ctx.log(message),
+    );
+    backendRouterInstance = backendRouter;
+    actionTraceInstance = actionTrace;
+    ctx.log(`[computer-use] backend choice=${backendRouter.choice}`);
     ctx.log(
       `[computer-use] execution routing configuredLocal=${configuredLocalExecution} envLocal=${process.env.YZ_DESKTOP_LOCAL_EXECUTION === '1'} platform=${process.platform}`,
     );
@@ -873,6 +970,10 @@ export const computerUseModule: PluginModule = {
       if (!session?.window) throw new ControlSessionError('window-required', 'bind a target window before observing');
       const includeScreenshot = args.includeScreenshot !== false;
       const includeUi = args.includeUi === true || args.includeText === true;
+      const backend = await backendRouter.select();
+      if (backend.id === 'cua-driver') {
+        return await captureBackendObservation(sessionId, session, args, includeScreenshot, includeUi);
+      }
       let screenshot: Record<string, any> | null = null;
       let ui: Record<string, any> | null = null;
       let uiError = '';
@@ -929,6 +1030,196 @@ export const computerUseModule: PluginModule = {
       };
     }
 
+    /**
+     * 后端观察（Cua）：一次调用同时拿到窗口截图与 UIA 元素 token。
+     * 快照失败必须清掉旧观察，避免下一步拿着过期坐标继续输入。
+     */
+    async function captureBackendObservation(
+      sessionId: string,
+      session: ControlSession,
+      args: Record<string, unknown>,
+      includeScreenshot: boolean,
+      includeUi: boolean,
+    ): Promise<Record<string, any>> {
+      const handle = await controlBackendHandle(sessionId, session.window!);
+      const screenshotFile = includeScreenshot
+        ? path.join(screenshotsDir(), `screenshot-${Date.now()}.png`)
+        : undefined;
+      let observation: BackendObservation;
+      try {
+        observation = await backendRouter.snapshot(handle, {
+          includeScreenshot,
+          includeUi,
+          ...(screenshotFile ? { screenshotFile } : {}),
+          maxDepth: Number(args.maxDepth) || undefined,
+          maxNodes: Number(args.maxNodes) || 500,
+          ...(args.query ? { query: String(args.query) } : {}),
+        });
+      } catch (err) {
+        backendObservations.delete(sessionId);
+        backendHandles.delete(sessionId);
+        throw err;
+      }
+      const shot = observation.screenshot;
+      if (shot) {
+        const pixels = (Number(shot.width) || 0) * (Number(shot.height) || 0);
+        if (shot.width > 0 && shot.height > 0 && pixels > 16_000_000) {
+          try { fs.rmSync(shot.file, { force: true }); } catch { /* best effort */ }
+          throw new Error(`目标窗口截图过大（${shot.width}x${shot.height}），请先调整窗口大小后再观察`);
+        }
+        rememberControlScreenshot(sessionId, shot.file);
+      }
+      const screenshotId = shot ? path.basename(shot.file) : undefined;
+      const refs = observation.nodes.map((node) => String(node.ref || '')).filter(Boolean);
+      const control: ControlObservation = {
+        version: `obs-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`,
+        windowId: session.window!.id,
+        ...(screenshotId ? { screenshotId } : {}),
+        refs,
+        createdAt: observation.createdAt,
+        captureMode: 'cua-window-snapshot',
+      };
+      backendObservations.set(sessionId, observation);
+      controlSessions.observe(sessionId, control);
+      return {
+        session: controlSessions.get(sessionId),
+        observation: control,
+        backend: 'cua-driver',
+        snapshot: {
+          snapshotId: observation.snapshotId || null,
+          captureId: observation.captureId || null,
+          uiTreeRevision: observation.uiTreeRevision || null,
+          elementsComplete: observation.elementsComplete,
+          containsUntrustedRegion: observation.containsUntrustedRegion,
+          truncated: observation.truncated,
+          coordinateFrame: observation.coordinateFrame,
+        },
+        screenshot: shot ? { file: shot.file, width: shot.width, height: shot.height } : null,
+        ui: includeUi
+          ? {
+              revision: observation.uiTreeRevision || null,
+              title: handle.window.title,
+              nodes: observation.nodes.slice(0, 500),
+            }
+          : null,
+      };
+    }
+
+    /**
+     * 原生后端动作执行体：就是接入 Cua 之前的那条路径（常驻输入代理 + UIA 元素工具）。
+     * 抽成函数只为让路由器在 native / cua-driver 之间共用同一个调用点，不复制执行逻辑。
+     */
+    async function runNativeBackendAction(request: BackendActionRequest): Promise<BackendActionResult> {
+      const target = request.handle.window;
+      const rect = target.rect || { x: 0, y: 0, width: 1, height: 1 };
+      const scale = Number(request.scale) || 1;
+      residentInputAdapter ||= new ComputerInputAdapter();
+      const physical = (x?: number, y?: number) => windowPointToPhysical(rect, Number(x), Number(y), scale);
+      const elementArgs = {
+        pid: target.pid,
+        window: String(target.title || ''),
+        ...(request.ref ? { ref: request.ref } : {}),
+        ...(request.selector?.name ? { name: request.selector.name } : {}),
+        ...(request.selector?.nameContains ? { nameContains: request.selector.nameContains } : {}),
+        ...(request.selector?.automationId ? { automationId: request.selector.automationId } : {}),
+        ...(request.selector?.controlType ? { controlType: request.selector.controlType } : {}),
+      };
+
+      switch (request.kind) {
+        case 'click':
+        case 'double_click':
+        case 'right_click': {
+          const double = request.kind === 'double_click' || request.double === true;
+          const button = request.kind === 'right_click' ? 'right' : (request.button || 'left');
+          if (request.ref) {
+            parseToolResult(await executeRawTool('computer_click_element', {
+              ...elementArgs, double, ...(button === 'right' ? { button } : {}),
+            }, {}));
+            return { status: 'ok', delivery: 'foreground', route: 'uia-element-invoke' };
+          }
+          const point = physical(request.x, request.y);
+          await residentInputAdapter!.click({
+            x: point.x,
+            y: point.y,
+            button: ['left', 'right', 'middle'].includes(String(button))
+              ? String(button) as 'left' | 'right' | 'middle'
+              : 'left',
+            double,
+            window: target,
+          });
+          return { status: 'ok', delivery: 'foreground', route: 'resident-sendinput' };
+        }
+        case 'click_element': {
+          parseToolResult(await executeRawTool('computer_click_element', elementArgs, {}));
+          return { status: 'ok', delivery: 'foreground', route: 'uia-element-invoke' };
+        }
+        case 'move': {
+          const point = physical(request.x, request.y);
+          await residentInputAdapter!.move({ ...point, window: target });
+          return { status: 'ok', delivery: 'foreground', route: 'resident-sendinput' };
+        }
+        case 'scroll': {
+          const point = physical(request.x, request.y);
+          await residentInputAdapter!.scroll({
+            ...point,
+            deltaY: request.deltaY ?? (request.direction === 'up' ? 120 : -120),
+            window: target,
+          });
+          return { status: 'ok', delivery: 'foreground', route: 'resident-sendinput' };
+        }
+        case 'drag': {
+          const from = physical(request.fromX, request.fromY);
+          const to = physical(request.toX, request.toY);
+          await residentInputAdapter!.drag({
+            fromX: from.x,
+            fromY: from.y,
+            toX: to.x,
+            toY: to.y,
+            window: target,
+          });
+          return { status: 'ok', delivery: 'foreground', route: 'resident-sendinput' };
+        }
+        case 'type': {
+          await residentInputAdapter!.typeText(String(request.text || ''));
+          return { status: 'ok', delivery: 'foreground', route: 'resident-sendinput' };
+        }
+        case 'press_key':
+        case 'hotkey': {
+          await residentInputAdapter!.pressKey((request.keys || []).map(String));
+          return { status: 'ok', delivery: 'foreground', route: 'resident-sendinput' };
+        }
+        case 'set_value': {
+          parseToolResult(await executeRawTool('computer_set_value', {
+            ...elementArgs, value: String(request.value ?? ''),
+          }, {}));
+          return { status: 'ok', delivery: 'foreground', route: 'uia-set-value' };
+        }
+        default:
+          throw new BackendError('unsupported_action', `原生后端不支持动作 ${String(request.kind)}`);
+      }
+    }
+
+
+    /** 会话动作到后端动作类型的映射；与 computer_control_act 的 action 枚举一致。 */
+    const CONTROL_ACTION_KINDS = new Set<BackendActionKind>([
+      'click', 'move', 'scroll', 'drag', 'type', 'press_key', 'click_element', 'set_value',
+    ]);
+
+    /**
+     * 会话窗口的后端句柄。原生后端直接沿用会话已绑定的窗口（行为与之前一致，
+     * 不会因重新枚举引入额外的歧义判定）；Cua 后端需要原生窗口句柄，按 pid+标题解析一次并缓存。
+     */
+    async function controlBackendHandle(sessionId: string, window: ControlWindow): Promise<BackendWindowHandle> {
+      const cached = backendHandles.get(sessionId);
+      if (cached && cached.window.id === window.id) return cached;
+      const backend = await backendRouter.select();
+      const handle: BackendWindowHandle = backend.id === 'native'
+        ? { window, pid: window.pid }
+        : await backendRouter.resolveWindow({ pid: window.pid, title: window.title });
+      backendHandles.set(sessionId, handle);
+      return handle;
+    }
+
     async function executeControlAction(
       sessionId: string,
       args: Record<string, unknown>,
@@ -957,118 +1248,117 @@ export const computerUseModule: PluginModule = {
         ref: args.ref ? String(args.ref) : undefined,
       });
       const action = String(args.action || '');
-      residentInputAdapter ||= new ComputerInputAdapter();
+      if (!CONTROL_ACTION_KINDS.has(action as BackendActionKind)) {
+        throw new Error(`不支持的控制动作: ${action}`);
+      }
+      const kind = action as BackendActionKind;
+      const scale = Number(args.scale) || 1;
       let lastCursor: { x: number; y: number } | undefined;
+      if (Number.isFinite(Number(args.x)) && Number.isFinite(Number(args.y))) {
+        lastCursor = windowPointToPhysical(session.window!.rect!, Number(args.x), Number(args.y), scale);
+      } else if (Number.isFinite(Number(args.toX)) && Number.isFinite(Number(args.toY))) {
+        lastCursor = windowPointToPhysical(session.window!.rect!, Number(args.toX), Number(args.toY), scale);
+      }
+      const handle = await controlBackendHandle(sessionId, session.window);
+      const actionRequest: BackendActionRequest = {
+        kind,
+        handle,
+        effect,
+        delivery: 'background',
+        // 坐标与元素 token 只对这次观察有效；没有观察就不允许坐标动作。
+        observation: backendObservations.get(sessionId) || null,
+        ...(args.ref ? { ref: String(args.ref) } : {}),
+        ...(Number.isFinite(Number(args.x)) ? { x: Number(args.x) } : {}),
+        ...(Number.isFinite(Number(args.y)) ? { y: Number(args.y) } : {}),
+        ...(Number.isFinite(Number(args.fromX)) ? { fromX: Number(args.fromX) } : {}),
+        ...(Number.isFinite(Number(args.fromY)) ? { fromY: Number(args.fromY) } : {}),
+        ...(Number.isFinite(Number(args.toX)) ? { toX: Number(args.toX) } : {}),
+        ...(Number.isFinite(Number(args.toY)) ? { toY: Number(args.toY) } : {}),
+        ...(args.button ? { button: String(args.button) as 'left' | 'right' | 'middle' } : {}),
+        ...(args.double != null ? { double: !!args.double } : {}),
+        ...(Number.isFinite(Number(args.deltaY)) ? { deltaY: Number(args.deltaY) } : {}),
+        ...(args.text != null ? { text: String(args.text) } : {}),
+        ...(Array.isArray(args.keys) ? { keys: args.keys.map(String) } : {}),
+        ...(args.value != null ? { value: String(args.value) } : {}),
+        ...(args.name || args.nameContains || args.automationId || args.controlType
+          ? {
+              selector: {
+                name: args.name ? String(args.name) : undefined,
+                nameContains: args.nameContains ? String(args.nameContains) : undefined,
+                automationId: args.automationId ? String(args.automationId) : undefined,
+                controlType: args.controlType ? String(args.controlType) : undefined,
+              },
+            }
+          : {}),
+        scale,
+      };
+      let backendResult: BackendActionResult = { status: 'unknown', delivery: 'background' };
       const receipt = await controlSessions.runAction(sessionId, effect, async () => {
         checkLimit();
-        switch (action) {
-          case 'click': {
-            const physical = windowPointToPhysical(
-              session.window!.rect!,
-              Number(args.x),
-              Number(args.y),
-              Number(args.scale) || 1,
-            );
-            lastCursor = physical;
-            await residentInputAdapter!.click({
-              x: physical.x,
-              y: physical.y,
-              button: ['left', 'right', 'middle'].includes(String(args.button))
-                ? String(args.button) as 'left' | 'right' | 'middle'
-                : 'left',
-              double: !!args.double,
-              window: session.window!,
-            });
-            break;
-          }
-          case 'move': {
-            const physical = windowPointToPhysical(
-              session.window!.rect!,
-              Number(args.x),
-              Number(args.y),
-              Number(args.scale) || 1,
-            );
-            lastCursor = physical;
-            await residentInputAdapter!.move({ ...physical, window: session.window! });
-            break;
-          }
-          case 'scroll': {
-            const physical = windowPointToPhysical(
-              session.window!.rect!,
-              Number(args.x),
-              Number(args.y),
-              Number(args.scale) || 1,
-            );
-            lastCursor = physical;
-            await residentInputAdapter!.scroll({
-              ...physical,
-              deltaY: Number(args.deltaY) || -120,
-              window: session.window!,
-            });
-            break;
-          }
-          case 'drag': {
-            const from = windowPointToPhysical(
-              session.window!.rect!,
-              Number(args.fromX),
-              Number(args.fromY),
-              Number(args.scale) || 1,
-            );
-            const to = windowPointToPhysical(
-              session.window!.rect!,
-              Number(args.toX),
-              Number(args.toY),
-              Number(args.scale) || 1,
-            );
-            lastCursor = to;
-            await residentInputAdapter!.drag({
-              fromX: from.x,
-              fromY: from.y,
-              toX: to.x,
-              toY: to.y,
-              window: session.window!,
-            });
-            break;
-          }
-          case 'type':
-            await residentInputAdapter!.typeText(String(args.text || ''));
-            break;
-          case 'press_key':
-            await residentInputAdapter!.pressKey(Array.isArray(args.keys) ? args.keys.map(String) : []);
-            break;
-          case 'click_element': {
-            const result = await executeRawTool('computer_click_element', {
-              ...args,
-              pid: session.window!.pid,
-              window: session.window!.title,
-              effect: undefined,
-              preapproved: undefined,
-            }, toolCtx);
-            parseToolResult(result);
-            break;
-          }
-          case 'set_value': {
-            const result = await executeRawTool('computer_set_value', {
-              ...args,
-              pid: session.window!.pid,
-              window: session.window!.title,
-              effect: undefined,
-              preapproved: undefined,
-            }, toolCtx);
-            parseToolResult(result);
-            break;
-          }
-          default:
-            throw new Error(`不支持的控制动作: ${action}`);
+        const startedAt = Date.now();
+        const backend = backendRouter.activeBackendId();
+        try {
+          backendResult = await backendRouter.act(actionRequest);
+        } catch (err) {
+          const code = err instanceof BackendError ? err.code : 'driver_error';
+          actionTrace.record(sessionId, {
+            request: actionRequest,
+            result: { status: 'failed', delivery: 'background', code },
+            observation: actionRequest.observation,
+            backend,
+            actionLabel: action,
+          });
+          recordOp();
+          await pushPluginAudit(ctx.storage, {
+            t: Date.now(),
+            target: 'desktop',
+            action: `computer_control_act:${action}`,
+            ok: false,
+            detail: {
+              sessionId,
+              effect,
+              preapproved,
+              backend,
+              window: { app: session.window!.app, title: session.window!.title, pid: session.window!.pid },
+              observationVersion: session.observation?.version,
+              code,
+              error: String((err as Error)?.message || err),
+              ms: Date.now() - startedAt,
+            },
+          });
+          throw err;
         }
+        actionTrace.record(sessionId, {
+          request: actionRequest,
+          result: backendResult,
+          observation: actionRequest.observation,
+          backend,
+          actionLabel: action,
+        });
         recordOp();
         await pushPluginAudit(ctx.storage, {
           t: Date.now(),
           target: 'desktop',
           action: `computer_control_act:${action}`,
-          ok: true,
-          detail: { sessionId, effect, preapproved },
+          ok: backendResult.status !== 'failed',
+          detail: {
+            sessionId,
+            effect,
+            preapproved,
+            backend,
+            delivery: backendResult.delivery,
+            escalated: backendResult.escalated === true,
+            result: backendResult.status,
+            route: backendResult.route,
+            ...(backendResult.code ? { code: backendResult.code } : {}),
+            ...(backendResult.message ? { message: backendResult.message } : {}),
+            window: { app: session.window!.app, title: session.window!.title, pid: session.window!.pid },
+            observationVersion: session.observation?.version,
+            evidence: backendResult.evidence || [],
+            ms: Date.now() - startedAt,
+          },
         });
+        return backendResult;
       }, async () => {
         const observed = await captureControlObservation(sessionId, {
           includeScreenshot: true,
@@ -2992,7 +3282,21 @@ if (Test-Path -LiteralPath $k) { Write-Output 'STILL_EXISTS' } else { Write-Outp
           if (action === 'take') controlSessions.beginHandoff(sessionId);
           else if (action === 'return') controlSessions.returnControl(sessionId);
           else throw new Error('action 必须是 take 或 return');
-          return textResult({ ok: true, session: controlSessions.get(sessionId) });
+          // 接管与交还会改变窗口状态：后端快照与句柄缓存一律作废，强制重新观察。
+          backendObservations.delete(sessionId);
+          backendHandles.delete(sessionId);
+          await pushPluginAudit(ctx.storage, {
+            t: Date.now(),
+            target: 'desktop',
+            action: `computer_control_handoff:${action}`,
+            ok: true,
+            detail: { sessionId },
+          });
+          return textResult({
+            ok: true,
+            session: controlSessions.get(sessionId),
+            ...(action === 'return' ? { nextStep: '旧观察与坐标已全部失效，请重新 computer_control_observe' } : {}),
+          });
         } catch (err) {
           return errResult(err);
         }
@@ -3012,8 +3316,11 @@ if (Test-Path -LiteralPath $k) { Write-Output 'STILL_EXISTS' } else { Write-Outp
           const sessionId = String(args.sessionId || '');
           const session = controlSessions.end(sessionId);
           cleanupControlScreenshots(sessionId);
+          backendObservations.delete(sessionId);
+          backendHandles.delete(sessionId);
           await stopComputerControl(sessionId);
-          return textResult({ ok: true, session });
+          // 轨迹保留：结束会话后仍要能「保存为自动化草稿」，由插件停用时统一释放。
+          return textResult({ ok: true, session, traceSteps: actionTrace.entries(sessionId).length });
         } catch (err) {
           return errResult(err);
         }
@@ -3063,6 +3370,308 @@ if (Test-Path -LiteralPath $k) { Write-Output 'STILL_EXISTS' } else { Write-Outp
       },
     });
 
+    // ===== 验收 / 录制 / 草稿 / 后端状态（Cua 融合方案 §5.3）=====
+    // 这五个工具只做「读取、判定、留证、生成草稿」，不直接改外部状态；
+    // 验收 unknown 绝不当成成功；录制默认关且开录必须确认；草稿只产出、不发布。
+
+    /** 把模型传入的 expect 数组归一为后端可消费的 VerifyPredicate，最多 8 条（Cua 上限）。 */
+    const toVerifyPredicates = (raw: unknown): VerifyPredicate[] => {
+      const arr = Array.isArray(raw) ? raw : [];
+      const out: VerifyPredicate[] = [];
+      for (const item of arr.slice(0, 8)) {
+        if (!item || typeof item !== 'object') continue;
+        const o = item as Record<string, unknown>;
+        const kind = String(o.kind || '').toLowerCase();
+        if (kind === 'window') {
+          const boundsAtLeast = o.boundsAtLeast && typeof o.boundsAtLeast === 'object'
+            ? o.boundsAtLeast as Record<string, unknown> : null;
+          out.push({
+            kind: 'window',
+            ...(o.exists != null ? { exists: o.exists !== false } : {}),
+            ...(o.titleContains ? { titleContains: String(o.titleContains) } : {}),
+            ...(o.processName ? { processName: String(o.processName) } : {}),
+            ...(boundsAtLeast
+              ? { boundsAtLeast: { width: Number(boundsAtLeast.width) || 0, height: Number(boundsAtLeast.height) || 0 } }
+              : {}),
+          });
+        } else if (kind === 'element') {
+          out.push({
+            kind: 'element',
+            ...(o.ref ? { ref: String(o.ref) } : {}),
+            ...(o.role ? { role: String(o.role) } : {}),
+            ...(o.name ? { name: String(o.name) } : {}),
+            ...(o.nameContains ? { nameContains: String(o.nameContains) } : {}),
+            ...(o.automationId ? { automationId: String(o.automationId) } : {}),
+            ...(o.valueEquals != null ? { valueEquals: String(o.valueEquals) } : {}),
+            ...(o.exists != null ? { exists: o.exists !== false } : {}),
+            ...(o.enabled != null ? { enabled: o.enabled !== false } : {}),
+          });
+        } else if (kind === 'file') {
+          out.push({
+            kind: 'file',
+            path: String(o.path || ''),
+            ...(o.exists != null ? { exists: o.exists !== false } : {}),
+            ...(o.nonEmpty != null ? { nonEmpty: o.nonEmpty !== false } : {}),
+            ...(o.sha256 ? { sha256: String(o.sha256) } : {}),
+            ...(o.modifiedAfter != null ? { modifiedAfter: Number(o.modifiedAfter) } : {}),
+          });
+        } else if (kind === 'process') {
+          out.push({
+            kind: 'process',
+            ...(o.name ? { name: String(o.name) } : {}),
+            ...(o.pid != null ? { pid: Number(o.pid) } : {}),
+            running: o.running !== false,
+          });
+        }
+      }
+      return out;
+    };
+
+    const currentWorkspaceRoot = (): string => {
+      const ws = serverState.workspaceDir?.trim();
+      return ws ? path.resolve(ws) : '';
+    };
+
+    ctx.registerTool({
+      name: 'computer_control_backend_status',
+      description:
+        '返回电脑操作执行后端的选择结果与各后端状态：当前配置(auto/native/cua-driver)、已选后端、回退原因、每个后端是否可用、驱动版本、能力清单与已知限制。用于插件管理页展示与故障诊断，只读、不产生任何输入。',
+      inputSchema: { type: 'object', properties: {} },
+      execute: async () => {
+        try {
+          const snapshot = await backendRouter.status();
+          return textResult({ ok: true, activeBackend: backendRouter.activeBackendId(), ...snapshot });
+        } catch (err) {
+          return errResult(err);
+        }
+      },
+    });
+
+    ctx.registerTool({
+      name: 'computer_control_verify',
+      description:
+        '对当前会话窗口执行结构化完成条件判断，返回 satisfied / unsatisfied / unknown 三态结论。'
+        + 'expect 为 1~8 个谓词（AND 关系）：kind=window(存在/标题/进程/尺寸)、kind=element(ref/role/name/value/enabled，ref 来自最近一次 observe)、kind=file(存在/非空/sha256/修改时间)、kind=process(运行状态)。'
+        + 'unknown 表示「无法判定」，绝不能当成成功——遍历不完整、含不可信区域或文件越出工作目录都会返回 unknown。这是只读判定，不改变窗口状态。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string' },
+          expect: { type: 'array', description: '验收谓词数组，最多 8 条，AND 组合', items: { type: 'object' } },
+        },
+        required: ['sessionId', 'expect'],
+      },
+      execute: async (args, toolCtx) => {
+        if (!sessionV2) return errResult(new Error('sessionV2 已关闭'));
+        try {
+          const sessionId = String(args.sessionId || '');
+          const session = controlSessions.get(sessionId);
+          if (!session) throw new ControlSessionError('session-not-found', `session not found: ${sessionId}`);
+          if (session.phase === 'ended') throw new ControlSessionError('invalid-transition', '会话已结束，无法验收');
+          if (!session.window) throw new ControlSessionError('window-required', '绑定目标窗口后才能验收');
+          const predicates = toVerifyPredicates(args.expect);
+          if (!predicates.length) throw new Error('expect 至少包含一个有效谓词（window/element/file/process）');
+          const handle = await controlBackendHandle(sessionId, session.window);
+          const observation = backendObservations.get(sessionId) || null;
+          const allowedRoots: string[] = [];
+          const ws = currentWorkspaceRoot();
+          if (ws) allowedRoots.push(ws);
+          const startedAt = Date.now();
+          const result = await backendRouter.verify(handle, predicates, observation, { allowedRoots });
+          await pushPluginAudit(ctx.storage, {
+            t: Date.now(),
+            target: 'desktop',
+            action: 'computer_control_verify',
+            ok: true,
+            readOnly: true,
+            detail: {
+              sessionId,
+              backend: result.backend,
+              status: result.status,
+              predicates: result.predicates.map((p) => ({ index: p.index, status: p.status, unknownReason: p.unknownReason })),
+              ms: Date.now() - startedAt,
+            },
+          });
+          void toolCtx;
+          return textResult({
+            ok: true,
+            verify: {
+              status: result.status,
+              satisfied: result.status === 'satisfied',
+              done: result.status === 'satisfied',
+              message: result.status === 'satisfied'
+                ? '全部条件满足，任务可判定完成。'
+                : result.status === 'unsatisfied'
+                  ? '存在未满足条件，任务未完成，可继续操作或提示用户。'
+                  : '无法判定完成（unknown），必须补充证据或转人工，不得当作成功。',
+            },
+            predicates: result.predicates,
+            evidence: result.evidence,
+            elapsedMs: result.elapsedMs,
+            backend: result.backend,
+          });
+        } catch (err) {
+          return errResult(err);
+        }
+      },
+    });
+
+    ctx.registerTool({
+      name: 'computer_control_record_start',
+      description:
+        '开始记录当前会话的操作轨迹、动作 JSON 与（可选）截图/视频证据，供失败诊断与「保存为自动化草稿」。'
+        + '原生后端不支持录制，仅 Cua 后端可用。recordVideo=true 会录屏，画面不会自动脱敏，必须先向用户确认并传 confirm=true。'
+        + '输出目录固定落在工作目录内的 recordings 子目录，不得越界。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string' },
+          recordVideo: { type: 'boolean', description: '默认 false；true 需 confirm=true' },
+          redactValues: { type: 'array', items: { type: 'string' }, description: '动作 JSON 中需替换为 [redacted] 的敏感字面量' },
+        },
+        required: ['sessionId'],
+      },
+      execute: async (args) => {
+        if (!sessionV2) return errResult(new Error('sessionV2 已关闭'));
+        try {
+          const sessionId = String(args.sessionId || '');
+          const session = controlSessions.get(sessionId);
+          if (!session || session.phase === 'ended') throw new ControlSessionError('session-not-found', '会话不存在或已结束');
+          const recordVideo = args.recordVideo === true;
+          if (recordVideo) {
+            requireConfirm(args as Record<string, unknown>, '开启屏幕录制（画面不会自动脱敏）');
+          }
+          const ws = currentWorkspaceRoot();
+          const base = ws || screenshotsDir();
+          const outputDir = path.join(base, 'computer-control-record', sessionId.replace(/[^\w.-]/g, '_'));
+          if (ws && !isWithinRoot(outputDir, ws)) throw new Error('录制目录越出工作目录');
+          const redactValues = Array.isArray(args.redactValues) ? (args.redactValues as unknown[]).map(String).filter(Boolean) : [];
+          await backendRouter.startRecording({ outputDir, recordVideo, redactValues });
+          await pushPluginAudit(ctx.storage, {
+            t: Date.now(),
+            target: 'desktop',
+            action: 'computer_control_record_start',
+            ok: true,
+            detail: { sessionId, recordVideo, outputDir },
+          });
+          return textResult({
+            ok: true,
+            recording: { outputDir, recordVideo, redacted: true },
+            warning: '录制脱敏只清理动作 JSON；截图与视频不会自动脱敏。敏感输入（密码/验证码/Token）期间必须先 record_stop 或转人工接管。',
+            nextStep: '完成动作后调用 computer_control_record_stop 收口并登记证据文件。',
+          });
+        } catch (err) {
+          return errResult(err);
+        }
+      },
+    });
+
+    ctx.registerTool({
+      name: 'computer_control_record_stop',
+      description: '停止当前会话的录制，登记动作文件与（可选）视频证据路径，回传脱敏范围与风险提示。',
+      inputSchema: {
+        type: 'object',
+        properties: { sessionId: { type: 'string' } },
+        required: ['sessionId'],
+      },
+      execute: async (args) => {
+        if (!sessionV2) return errResult(new Error('sessionV2 已关闭'));
+        try {
+          const sessionId = String(args.sessionId || '');
+          const result = await backendRouter.stopRecording();
+          await pushPluginAudit(ctx.storage, {
+            t: Date.now(),
+            target: 'desktop',
+            action: 'computer_control_record_stop',
+            ok: true,
+            detail: { sessionId, dir: result.dir, actionCount: result.actionCount },
+          });
+          return textResult({ ok: true, recording: result });
+        } catch (err) {
+          return errResult(err);
+        }
+      },
+    });
+
+    ctx.registerTool({
+      name: 'computer_control_save_draft',
+      description:
+        '把当前会话的操作轨迹折叠成可重跑的自动化「草稿」（RPA desktop 步骤）：丢弃无效动作、把坐标点击尽量升级为 UIA 元素定位、标记高危步骤。'
+        + '本工具只生成草稿并做结构校验，绝不自动发布——发布仍需在自动化工作台试跑并人工确认。'
+        + '轨迹为空或校验不过会返回原因，不写入。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          sessionId: { type: 'string' },
+          name: { type: 'string', description: '草稿名称' },
+          description: { type: 'string' },
+          params: { type: 'array', items: { type: 'object' }, description: '可参数化占位（可选）' },
+        },
+        required: ['sessionId', 'name'],
+      },
+      execute: async (args) => {
+        if (!sessionV2) return errResult(new Error('sessionV2 已关闭'));
+        try {
+          const sessionId = String(args.sessionId || '');
+          const name = String(args.name || '').trim();
+          if (!name) throw new Error('name 必填');
+          const traceEntries = actionTrace.entries(sessionId);
+          if (!traceEntries.length) {
+            return textResult({ ok: false, error: 'EMPTY_TRACE', message: '当前会话没有已记录的操作，无法生成草稿。先完成 observe + act 序列。' });
+          }
+          const { draft, notes } = actionTrace.toDraft(sessionId, {
+            name,
+            description: args.description ? String(args.description) : undefined,
+            params: Array.isArray(args.params) ? (args.params as any) : undefined,
+          });
+          const validation = validateAutomationScriptDraft(draft);
+          if (!validation.ok) {
+            return textResult({
+              ok: false,
+              error: 'DRAFT_INVALID',
+              errors: validation.errors,
+              notes,
+              draft,
+              message: '草稿步骤未通过校验，请根据错误补充后重试（常见：步骤为空、元素定位缺少 processName）。',
+            });
+          }
+          // 追加写入插件存储，供自动化工作台读取为「草稿」；发布流程仍由人工在工作台完成。
+          const id = `draft-${crypto.randomUUID().slice(0, 12)}`;
+          const record = {
+            id,
+            sessionId,
+            name,
+            createdAt: Date.now(),
+            source: 'computer-control',
+            draft: validation.value,
+            notes,
+          };
+          const existing = await ctx.storage.get<Array<Record<string, unknown>>>('controlAutoDrafts').catch(() => []);
+          const list = Array.isArray(existing) ? existing : [];
+          list.unshift(record);
+          await ctx.storage.set('controlAutoDrafts', list.slice(0, 30));
+          await pushPluginAudit(ctx.storage, {
+            t: Date.now(),
+            target: 'desktop',
+            action: 'computer_control_save_draft',
+            ok: true,
+            detail: { sessionId, draftId: id, name, steps: validation.value.steps.length },
+          });
+          return textResult({
+            ok: true,
+            draftId: id,
+            steps: validation.value.steps.length,
+            notes,
+            risky: validation.value.steps.filter((s) => s.type !== 'desktop.activateWindow').length,
+            draft: validation.value,
+            nextStep: '草稿已保存，可在自动化工作台打开试跑；试跑通过并人工确认后才允许发布，模型不能直接发布。',
+          });
+        } catch (err) {
+          return errResult(err);
+        }
+      },
+    });
+
     ctx.log(
       `computer-use 插件已激活（maxOps=${maxOps}/10min，allowSelfWindowClick=${allowSelfWindowClick}），` +
         `注册 ${computerUseManifest.contributes?.tools?.length ?? 0} 个 computer_* 工具` +
@@ -3077,6 +3686,10 @@ if (Test-Path -LiteralPath $k) { Write-Output 'STILL_EXISTS' } else { Write-Outp
     cleanupControlScreenshots();
     try { residentInputAdapter?.stop(); } catch { /* ignore */ }
     residentInputAdapter = null;
+    // 释放执行后端：Cua 内嵌驱动必须 shutdown，急停/禁用后不能留下还在接收输入的会话。
+    try { await backendRouterInstance?.dispose(); } catch { /* ignore */ }
+    backendRouterInstance = null;
+    actionTraceInstance = null;
     await stopComputerControl('*');
   },
 };
