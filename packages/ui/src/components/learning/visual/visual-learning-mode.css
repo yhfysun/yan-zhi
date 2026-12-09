@@ -409,6 +409,53 @@
     var(--lv2-surface, #fff);
 }
 
+.visual-game-list {
+  display: grid;
+  gap: 10px;
+}
+
+.visual-game-entry {
+  --scene-accent: #7c4dcb;
+  --scene-tint: #efe8fb;
+}
+
+.visual-game-entry {
+  display: grid;
+  width: 100%;
+  min-height: 118px;
+  grid-template-columns: 54px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 18px;
+  border: 1px solid color-mix(in srgb, var(--scene-accent) 18%, transparent);
+  border-radius: 8px;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--scene-tint) 72%, transparent), transparent 52%),
+    var(--lv2-surface, #fff);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 160ms ease, transform 160ms ease, background 160ms ease;
+}
+
+.visual-game-entry:hover {
+  transform: translateX(3px);
+  border-color: color-mix(in srgb, var(--scene-accent) 52%, transparent);
+}
+
+.visual-game-workbench {
+  padding: 16px;
+}
+
+.visual-game-stage {
+  display: flex;
+  width: 100%;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  outline: none;
+}
+
 .visual-scene-icon {
   display: grid;
   width: 52px;

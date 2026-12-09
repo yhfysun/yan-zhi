@@ -82,6 +82,33 @@ describe('VisualLearningMode', () => {
       .toEqual(['optics', 'quadratic', 'circuit']);
   });
 
+  it('lists knowledge-game activities and opens the single-step game', async () => {
+    mountMode({
+      modeTitle: '游戏混合模式',
+      profileMode: true,
+      showAuthoringEntry: false,
+      sceneIds: ['quadratic'],
+      activities: [
+        { activityId: 'scene.quadratic', kind: 'scene', sceneId: 'quadratic' },
+        { activityId: 'game.sorting-dispatch.v1', kind: 'knowledge-game', gameRef: 'game.sorting-dispatch.v1' },
+      ],
+    });
+    const gameEntry = host.querySelector<HTMLElement>('[data-visual-game="game.sorting-dispatch.v1"]');
+    if (!gameEntry) throw new Error('Missing knowledge-game entry');
+    expect(host.querySelector('[data-visual-scene="quadratic"]')).toBeTruthy();
+
+    gameEntry.click();
+    await nextTick();
+
+    expect(host.querySelector('[data-knowledge-game="sorting-dispatch"]')).toBeTruthy();
+    expect(host.querySelector('[data-visual-scene]')).toBeNull();
+
+    const back = host.querySelector<HTMLElement>('[data-visual-back="overview"]');
+    back?.click();
+    await nextTick();
+    expect(host.querySelector('[data-visual-game="game.sorting-dispatch.v1"]')).toBeTruthy();
+  });
+
   it('filters visual scenes by subject without leaving the mode overview', async () => {
     mountMode();
     const medicine = [...host.querySelectorAll<HTMLButtonElement>('.visual-subject-filter button')]

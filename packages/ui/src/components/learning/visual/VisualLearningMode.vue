@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, type Component } from 'vue';
 import { useRouter } from 'vue-router';
 import {
   Activity,
@@ -9,6 +9,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Flame,
+  Gamepad2,
   Gauge,
   HeartPulse,
   Layers,
@@ -26,6 +27,8 @@ import {
 import {
   VISUAL_LEARNING_SCENES,
   getVisualLearningScene,
+  CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES,
+  type KnowledgeGameRef,
   type LinearTransformParameters,
   type ElectromagneticParameters,
   type CircuitMode,
@@ -51,6 +54,8 @@ import OpticsStage from './OpticsStage.vue';
 import ThermalStage from './ThermalStage.vue';
 import WaveStage from './WaveStage.vue';
 import MagneticSuperpositionStage from './MagneticSuperpositionStage.vue';
+import KnowledgeGameLab from '../v2/KnowledgeGameLab.vue';
+import RhythmKnowledgeGameLab from '../v2/RhythmKnowledgeGameLab.vue';
 import VisualModelLibrary from './VisualModelLibrary.vue';
 import { useVisualModelLibrary } from './visualModelLibrary';
 
@@ -90,6 +95,27 @@ type VisualSubject = VisualLearningSubject;
 const modeRoot = ref<HTMLElement | null>(null);
 const stageRoot = ref<HTMLElement | null>(null);
 const selectedSceneId = ref<VisualLearningSceneId | null>(null);
+const selectedGameRef = ref<KnowledgeGameRef | null>(null);
+
+const GAME_ACTIVITY_META: Record<KnowledgeGameRef, {
+  title: string;
+  label: string;
+  lab: Component;
+}> = {
+  'game.sorting-dispatch.v1': {
+    title: CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES[0].title,
+    label: '判断排序方法',
+    lab: KnowledgeGameLab,
+  },
+  'game.rhythm-meter.v1': {
+    title: CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES[1].title,
+    label: '判断节拍时值',
+    lab: RhythmKnowledgeGameLab,
+  },
+};
+const selectedGame = computed(() =>
+  selectedGameRef.value ? GAME_ACTIVITY_META[selectedGameRef.value] : null,
+);
 const activeSubject = ref<'全部' | VisualSubject>(props.initialSubject || '全部');
 const enabledSubjects = ref<VisualSubject[]>(readEnabledSubjects());
 const enabledSceneIds = ref<VisualLearningSceneId[]>(readEnabledScenes());
@@ -205,6 +231,17 @@ const profileMode = computed(() =>
 const profileScenes = computed(() =>
   profileSceneIds.value.map((id) => getVisualLearningScene(id)),
 );
+const profileGameActivities = computed(() => {
+  if (!profileMode.value) return [];
+  const allowed = new Set<KnowledgeGameRef>(
+    CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES.map((game) => game.gameRef),
+  );
+  return props.activities
+    .filter((activity): activity is Extract<VisualModeActivity, { kind: 'knowledge-game' }> =>
+      activity.kind === 'knowledge-game' && allowed.has(activity.gameRef),
+    )
+    .map((activity) => activity.gameRef);
+});
 const effectiveSubjects = computed<VisualSubject[]>(() => {
   if (profileMode.value) {
     return ALL_SUBJECTS.filter((subject) =>
@@ -375,8 +412,17 @@ function resetSceneParameters(sceneId: VisualLearningSceneId): void {
 }
 
 async function openScene(sceneId: VisualLearningSceneId): Promise<void> {
+  selectedGameRef.value = null;
   selectedSceneId.value = sceneId;
   resetSceneParameters(sceneId);
+  await nextTick();
+  stageRoot.value?.focus({ preventScroll: true });
+}
+
+async function openGame(gameRef: KnowledgeGameRef): Promise<void> {
+  stopPlayback();
+  selectedSceneId.value = null;
+  selectedGameRef.value = gameRef;
   await nextTick();
   stageRoot.value?.focus({ preventScroll: true });
 }
@@ -385,6 +431,7 @@ async function showOverview(): Promise<void> {
   stopPlayback();
   presentationMode.value = false;
   selectedSceneId.value = null;
+  selectedGameRef.value = null;
   await nextTick();
   modeRoot.value?.focus({ preventScroll: true });
 }
@@ -460,7 +507,7 @@ function onKeydown(event: KeyboardEvent): void {
     presentationMode.value = false;
     return;
   }
-  if (selectedSceneId.value) {
+  if (selectedSceneId.value || selectedGameRef.value) {
     event.preventDefault();
     void showOverview();
   } else if (!props.embedded) {
@@ -497,7 +544,7 @@ onBeforeUnmount(() => {
   <section
     ref="modeRoot"
     class="visual-learning-mode"
-    :class="{ 'is-scene': !!selectedScene, 'is-embedded': embedded, 'is-presentation': presentationMode }"
+    :class="{ 'is-scene': !!selectedScene || !!selectedGameRef, 'is-game': !!selectedGameRef, 'is-embedded': embedded, 'is-presentation': presentationMode }"
     :style="{
       '--visual-accent': selectedScene?.accent || '#2b6f77',
       '--visual-tint': selectedScene?.tint || '#e7f2f1',
@@ -505,7 +552,7 @@ onBeforeUnmount(() => {
     data-visual-mode
     tabindex="-1"
   >
-    <template v-if="!selectedScene">
+    <template v-if="!selectedScene && !selectedGameRef">
       <header class="visual-mode-overview-head">
         <div class="visual-mode-brand">
           <span><Sparkles :size="18" /></span>
@@ -653,11 +700,32 @@ onBeforeUnmount(() => {
               </span>
             </button>
           </div>
+          <div v-if="profileGameActivities.length" class="visual-game-list">
+            <button
+              v-for="gameRef in profileGameActivities"
+              :key="gameRef"
+              type="button"
+              class="visual-game-entry"
+              :data-visual-game="gameRef"
+              @click="openGame(gameRef)"
+            >
+              <span class="visual-scene-icon"><Gamepad2 :size="24" /></span>
+              <span class="visual-scene-copy">
+                <small>知识游戏 · {{ GAME_ACTIVITY_META[gameRef].label }}</small>
+                <b>{{ GAME_ACTIVITY_META[gameRef].title }}</b>
+                <span>用真实计分判断你的选择是否正确。</span>
+              </span>
+              <span class="visual-scene-meta">
+                <i>游戏</i>
+                <ChevronRight :size="18" />
+              </span>
+            </button>
+          </div>
         </section>
       </main>
     </template>
 
-    <template v-else>
+    <template v-else-if="selectedScene">
       <header class="visual-mode-scene-head">
         <button type="button" class="visual-back" data-visual-back="overview" @click="showOverview">
           <ArrowLeft :size="17" /><span>场景库</span>
@@ -1053,6 +1121,26 @@ onBeforeUnmount(() => {
           </button>
         </div>
       </footer>
+    </template>
+
+    <template v-else-if="selectedGame && selectedGameRef">
+      <header class="visual-mode-scene-head">
+        <button type="button" class="visual-back" data-visual-back="overview" @click="showOverview">
+          <ArrowLeft :size="17" /><span>活动库</span>
+        </button>
+        <div class="visual-scene-title">
+          <span>知识游戏 · {{ selectedGame.label }}</span>
+          <b>{{ selectedGame.title }}</b>
+        </div>
+        <button v-if="!embedded" type="button" class="visual-close" data-visual-close @click="closeMode">
+          <X :size="17" /><span>退出</span>
+        </button>
+      </header>
+      <main class="visual-mode-workbench visual-game-workbench">
+        <section class="visual-game-stage" ref="stageRoot" tabindex="-1" aria-label="知识游戏">
+          <component :is="selectedGame.lab" />
+        </section>
+      </main>
     </template>
   </section>
 </template>
