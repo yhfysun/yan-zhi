@@ -21,6 +21,7 @@ import {
   getLearningV2Subject,
   getLearningV2Subjects,
   knowledgeGameForCourse,
+  knowledgeGameByCourse,
   createKnowledgeGameLearningRecord,
   isLearningV2CourseReady,
   recordKnowledgeGameAttempt,
@@ -950,8 +951,10 @@ const studios = computed(() => {
     },
   };
 });
+// 稳定绑定优先：subjectKey + 稳定 courseId；未声明 stableId 的课程回落按名匹配（兼容旧数据）
 const knowledgeGame = computed(() =>
-  knowledgeGameForCourse(selectedSubjectKey.value, selectedCourseName.value),
+  knowledgeGameByCourse(selectedSubjectKey.value, selectedCourse.value?.stableId || '')
+  ?? knowledgeGameForCourse(selectedSubjectKey.value, selectedCourseName.value),
 );
 const currentKnowledgeGameRecord = computed(() =>
   knowledgeGameRecordFor(selectedCourseName.value),

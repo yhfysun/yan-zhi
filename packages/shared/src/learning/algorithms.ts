@@ -21,6 +21,7 @@ export type AlgorithmLesson = {
   readonly trackTitle: string;
   readonly title: string;
   readonly courseName: string;
+  readonly courseId?: string;
   readonly minutes: number;
 };
 
@@ -203,6 +204,11 @@ export const ALGORITHM_TRACKS: readonly AlgorithmTrack[] = [
   },
 ] as const;
 
+/** 知识游戏稳定绑定表：courseName（内容派生、与游戏定义一致）→ 稳定 courseId */
+const ALGORITHM_LESSON_COURSE_IDS: Record<string, string> = {
+  '算法与数据结构 · 树、堆、排序与索引：归并、快排、堆排和稳定性': 'course.algorithms.sorting-stability',
+};
+
 export const ALGORITHM_LESSONS: readonly AlgorithmLesson[] = ALGORITHM_TRACKS.flatMap(
   (track) => track.topics.map((title, index) => {
     const courseName = `算法与数据结构 · ${track.title}：${title}`;
@@ -212,10 +218,13 @@ export const ALGORITHM_LESSONS: readonly AlgorithmLesson[] = ALGORITHM_TRACKS.fl
       trackTitle: track.title,
       title,
       courseName,
+      /** 稳定课程标识：仅绑定知识游戏的课需要；其余缺省 */
+      courseId: ALGORITHM_LESSON_COURSE_IDS[courseName],
       minutes: 34 + index * 2,
     };
   }),
 );
+
 
 function algorithmPlan(track: AlgorithmTrack, lesson: AlgorithmLesson): LearningV2CuratedCoursePlan {
   const topic = lesson.title;
@@ -341,6 +350,7 @@ export const ALGORITHM_SUBJECT: LearningV2Subject = {
       .map((lesson) => ({
         name: lesson.courseName,
         meta: `${lesson.minutes} 分钟`,
+        courseId: lesson.courseId,
       })),
   })),
   lesson: {

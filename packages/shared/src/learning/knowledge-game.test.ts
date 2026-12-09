@@ -10,6 +10,7 @@ import {
   verifyKnowledgeGame,
   type KnowledgeGameChoice,
 } from './knowledge-game.js';
+import { getLearningV2Catalog } from './v2.js';
 
 function bestChoice(session: ReturnType<typeof createKnowledgeGameSession>, index: number): KnowledgeGameChoice {
   const round = session.rounds[index];
@@ -88,5 +89,24 @@ describe('sorting knowledge game', () => {
     const failed = buildKnowledgeGameEvidence(session, misconception, 1001);
     expect(failed.passed).toBe(false);
     expect(failed.totalCost).toBeGreaterThan(session.budget);
+  });
+});
+
+describe('知识游戏稳定绑定：目录 stableId 直连', () => {
+  it('两个绑定课程的目录项带 stableId，且 knowledgeGameByCourse 能按它解析到同一游戏', () => {
+    const catalog = getLearningV2Catalog();
+    const cases = [
+      { subjectKey: SORTING_KNOWLEDGE_GAME.subjectKey, game: SORTING_KNOWLEDGE_GAME },
+      { subjectKey: RHYTHM_KNOWLEDGE_GAME.subjectKey, game: RHYTHM_KNOWLEDGE_GAME },
+    ] as const;
+    for (const { subjectKey, game } of cases) {
+      const subject = catalog.subjects.find((s) => s.key === subjectKey);
+      expect(subject, `缺少科目 ${subjectKey}`).toBeTruthy();
+      const course = subject!.courses.find((c) => c.name === game.courseName);
+      expect(course?.stableId, `${game.courseName} 缺 stableId`).toBeTruthy();
+      expect(course!.stableId).toBe(game.courseId);
+      expect(knowledgeGameByCourse(subjectKey, course!.stableId!)).toBeTruthy();
+      expect(knowledgeGameByCourse(subjectKey, course!.stableId!)?.gameRef).toBe(game.gameRef);
+    }
   });
 });

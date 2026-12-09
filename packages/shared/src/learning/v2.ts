@@ -96,6 +96,7 @@ function flattenCourses(subject: LearningV2Subject): LearningV2CourseRef[] {
     track.courses.map((course, courseIndex) => ({
       ...course,
       id: `${subject.key}:${trackIndex}:${courseIndex}`,
+      stableId: course.courseId,
       subjectKey: subject.key,
       subjectName: subject.name,
       trackName: track.name,
@@ -148,6 +149,7 @@ function packSubjectView(pack: LearningSubjectContentPack): LearningV2SubjectVie
       id: course.id,
       name: course.name,
       meta: `${course.trackName} · ${course.plan.steps.length} 步`,
+      stableId: course.id,
       subjectKey: pack.subject.key,
       subjectName: pack.subject.name,
       trackName: course.trackName,

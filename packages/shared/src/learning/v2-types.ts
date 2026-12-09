@@ -11,6 +11,8 @@ export type LearningV2PageKey =
 export type LearningV2Course = {
   readonly name: string;
   readonly meta: string;
+  /** 稳定课程标识（知识游戏绑定用）；位置派生的展示 id 与它分离 */
+  readonly courseId?: string;
 };
 
 export type LearningV2Track = {
@@ -202,6 +204,8 @@ export type LearningV2CourseRef = LearningV2Course & {
   readonly subjectKey: string;
   readonly subjectName: string;
   readonly trackName: string;
+  /** 稳定课程标识（原样透传 course.courseId / 内容包课程 id）；未声明时缺省 */
+  readonly stableId?: string;
 };
 
 export type LearningV2ExpertNote = {
