@@ -194,7 +194,7 @@ pnpm --filter @yan-zhi/server exec vitest run game-qa-timeout.test.ts game-groun
 
 未完成（明确边界）：
 
-- goal #2 服务端部分：`gameRef → 当前绑定游戏工程` 的注册/查找尚未实现（`game-project-store` 无 `gameRef` 字段）。需要给工程清单加 `gameRef`、加 `findGameProjectByRef`、校验与路由，并补服务端测试——属较大数据模型改动，本次未做。
+- goal #2 服务端部分：已完成（`d1206b83`）。`GameProjectManifest` 增加 `gameRef`（normalizeGameManifest 读取收敛，空/非法回落 null）；`game_project` 迁移加 `game_ref` 列 + 非 NULL 部分唯一索引；创建/更新可绑定或解绑（写入严格校验 `[a-z0-9][a-z0-9._-]*` ≤64，非法报 INVALID_INPUT，重复报 DUPLICATE_GAME_REF→409）；新增 `findGameProjectByRef` 与 `GET /projects/by-ref/:gameRef`。测试：`game-project-store.test.ts` + `game-studio-routes.test.ts` 23 项全绿；server/shared typecheck 干净。gameRef、courseId、project ID 保持三个独立字段。
 - goal #1 迁移部分：`LearningV2.vue` 仍按 `selectedCourseName` 经 `knowledgeGameForCourse(subjectKey, courseName)` 选课（该视图 3389 行且整套选课以 `course.name` 为准）。新解析器已就绪但尚未接管该路径；迁移 `course.name` → `courseId` 会波及大量课程测试，需单独规划。
 - 验收命令：`pnpm --filter @yan-zhi/ui exec vitest run VisualLearningMode.mount.test.ts CustomVisualLearningWorkbench.mount.test.ts VisualModeAuthor.mount.test.ts VisualLearningWorkbench.mount.test.ts`（28 通过）；`pnpm --filter @yan-zhi/shared exec vitest run knowledge-game.test.ts knowledge-game-rhythm.test.ts visual-mode-packages.test.ts`（16 通过）。
 
