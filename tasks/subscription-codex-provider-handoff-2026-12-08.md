@@ -183,14 +183,20 @@ pnpm --filter @yan-zhi/server exec vitest run game-qa-timeout.test.ts game-groun
 
 已知无关问题：`packages/ui/src/views/GameProjectEditor.ai-panel.test.ts` 有 7 项在 HEAD 上即失败（分栏 `gridColumns()` / `.gs-resizer` 布局断言与实现不一致），与本次第 4 步无关，未处理，归属 UI 布局后续单独修。
 
-### 5. 稳定绑定与作者台接入
+### 5. 稳定绑定与作者台接入（部分完成，提交 `c1621956` `2704c1f4` `6a7da5ec`）
 
-目标：
+已完成：
 
-- Learning V2 课程使用 `subjectKey + courseId + gameRef` 绑定，不依赖显示课程名。
-- 游戏工程通过 `gameRef` 找到当前绑定工程；课程包和视觉模式包不保存临时工程 ID。
-- 自定义模式作者台能加入知识游戏活动。
-- 游戏活动复用现有单步知识游戏组件。
+- 作者台加入知识游戏活动入口（`c1621956`）：白名单游戏区可勾选 `game.sorting-dispatch.v1` / `game.rhythm-meter.v1` 进入有序活动列表，复用单步上移/下移/移除；游戏活动不进 `sceneIds`。`VisualModeAuthor.mount.test.ts` 新增用例。
+- 学习台按活动顺序渲染知识游戏（`2704c1f4`）：`VisualLearningMode.vue` 在 profile 模式总览列出知识游戏活动，点击进入并复用现有单步 `KnowledgeGameLab` / `RhythmKnowledgeGameLab`；场景与游戏选择互斥，返回回到活动总览。采用纯增量分支（顶层 `!selectedScene && !selectedGameRef` 总览 / `v-else-if=selectedScene` / `v-else-if=selectedGame`），既有场景流程与 19 个 VisualLearningMode 用例不变。`VisualLearningMode.mount.test.ts` 新增「列出并打开单步游戏」用例。
+- 稳定绑定解析器（`6a7da5ec`，goal #1 共享层）：两个游戏定义补充稳定 `subjectKey` / `courseId` 字段；新增 `knowledgeGameByRef(gameRef)` 与 `knowledgeGameByCourse(subjectKey, courseId)`，绑定不依赖显示课程名。`knowledge-game.test.ts` 新增解析用例。
+- goal #2「视觉模式包不保存临时工程 ID」在第 1 步已满足：`visual-mode-packages` 活动只存 `gameRef`，不存工程 ID。
+
+未完成（明确边界）：
+
+- goal #2 服务端部分：`gameRef → 当前绑定游戏工程` 的注册/查找尚未实现（`game-project-store` 无 `gameRef` 字段）。需要给工程清单加 `gameRef`、加 `findGameProjectByRef`、校验与路由，并补服务端测试——属较大数据模型改动，本次未做。
+- goal #1 迁移部分：`LearningV2.vue` 仍按 `selectedCourseName` 经 `knowledgeGameForCourse(subjectKey, courseName)` 选课（该视图 3389 行且整套选课以 `course.name` 为准）。新解析器已就绪但尚未接管该路径；迁移 `course.name` → `courseId` 会波及大量课程测试，需单独规划。
+- 验收命令：`pnpm --filter @yan-zhi/ui exec vitest run VisualLearningMode.mount.test.ts CustomVisualLearningWorkbench.mount.test.ts VisualModeAuthor.mount.test.ts VisualLearningWorkbench.mount.test.ts`（28 通过）；`pnpm --filter @yan-zhi/shared exec vitest run knowledge-game.test.ts knowledge-game-rhythm.test.ts visual-mode-packages.test.ts`（16 通过）。
 
 后续不要把 gameRef、courseId 和 project ID 混在一个字段里。
 
