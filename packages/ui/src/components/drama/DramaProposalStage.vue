@@ -53,6 +53,16 @@
       </article>
     </div>
 
+    <!-- 方案 §5.1：执行引擎选择，未连接时给一键 OAuth，不藏进设置 -->
+    <DramaEngineSelector
+      :project="project"
+      :is-connected="libtvConnected ?? false"
+      :connection-detail="libtvDetail || '未连接。LibTV 是可选执行引擎，需完成 OAuth 授权后使用。'"
+      :authorizing="libtvAuthorizing ?? false"
+      @select-engine="(engine) => emit('select-engine', engine)"
+      @connect-libtv="emit('connect-libtv')"
+    />
+
     <div class="dps-web-channel">
       <div>
         <span>网页模型通道</span>
@@ -137,6 +147,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { DramaProposalStatus, DramaProposalTier, DramaProject } from '@yan-zhi/shared';
+import DramaEngineSelector from './DramaEngineSelector.vue';
 import DramaProductionPlanPanel from './DramaProductionPlanPanel.vue';
 
 const props = defineProps<{
@@ -148,6 +159,10 @@ const props = defineProps<{
   }>;
   selectedWebConnectorId?: string;
   selectedWebModelRowId?: string;
+  /** LibTV 连接器状态（方案 §5.1）：未连接时引擎选择器给一键 OAuth 入口。 */
+  libtvConnected?: boolean;
+  libtvDetail?: string;
+  libtvAuthorizing?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -157,6 +172,8 @@ const emit = defineEmits<{
   (event: 'start-production', channel: 'agent' | 'web'): void;
   (event: 'update:web-connector', connectorId: string): void;
   (event: 'update:web-model', modelRowId: string): void;
+  (event: 'select-engine', engine: 'native' | 'libtv'): void;
+  (event: 'connect-libtv'): void;
 }>();
 
 const selectedProposal = computed(() => props.project.proposals.find((proposal) => proposal.id === props.project.selectedProposalId));

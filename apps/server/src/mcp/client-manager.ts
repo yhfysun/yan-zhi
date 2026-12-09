@@ -7,10 +7,11 @@
 // 连接按 serverId 复用，工具清单在连接成功后同步回 mcp_tool 表，供离线解析与构建工具 schema。
 import { randomBytes } from 'node:crypto';
 import type { McpServer, McpTool } from '@yan-zhi/shared';
-import { McpClient } from '@yan-zhi/core';
+import { McpAuthorizationRequiredError, McpClient } from '@yan-zhi/core';
 import { db } from '../db.js';
 import { decrypt } from '../utils/crypto.js';
 import { StdioMcpClient, type McpCallResult } from './stdio-client.js';
+import { hasPersonalMcpOAuth, markPersonalMcpReauthorizationRequired, resolvePersonalMcpAccessToken } from './personal-oauth.js';
 import { createLogger } from '../services/logger.js';
 const logger = createLogger('client-manager');
 
@@ -76,6 +77,16 @@ export function loadServer(serverId: string, userId?: string): McpServer | null 
   return row ? rowToServer(row) : null;
 }
 
+/**
+ * 个人连接器 OAuth：把有效 access token 注入请求头（过期由 personal-oauth 负责刷新）。
+ * 没走过 OAuth 的连接器保持原样（静态凭证 / 无认证），不改变既有行为。
+ */
+async function applyPersonalOAuth(server: McpServer, serverId: string, userId?: string): Promise<void> {
+  if (server.transport === 'stdio' || !hasPersonalMcpOAuth(serverId)) return;
+  const token = await resolvePersonalMcpAccessToken(serverId, userId);
+  server.headers = { ...(server.headers || {}), Authorization: `Bearer ${token}` };
+}
+
 export function isConnected(serverId: string): boolean {
   const conn = connections.get(serverId);
   if (!conn) return false;
@@ -99,6 +110,7 @@ export async function ensureConnected(serverId: string, userId?: string): Promis
   const p = (async (): Promise<Connection> => {
     const server = loadServer(serverId, userId);
     if (!server) throw new Error(`MCP 服务不存在: ${serverId}`);
+    await applyPersonalOAuth(server, serverId, userId);
 
     const client: McpClient | StdioMcpClient =
       server.transport === 'stdio' ? new StdioMcpClient(server) : new McpClient(server);
@@ -187,18 +199,37 @@ export function getToolsFromDb(serverId: string): McpTool[] {
 
 /** 调用 MCP 工具，返回可直接塞进 ReAct 消息的纯文本 */
 export async function callMcpTool(serverId: string, toolName: string, args: unknown): Promise<string> {
-  let conn: Connection;
+  const run = async (): Promise<string> => {
+    let conn: Connection;
+    try {
+      conn = await ensureConnected(serverId);
+    } catch {
+      // 子进程可能已崩，清掉缓存重建一次；再次失败则把错误抛给调用方降级处理
+      connections.delete(serverId);
+      conn = await ensureConnected(serverId);
+    }
+    const result = await conn.client.callTool(toolName, args) as McpCallResult;
+    const text = (result?.content || []).map((c: any) => c.text ?? JSON.stringify(c)).join('\n');
+    if (result?.isError) return `MCP 工具返回错误: ${text}`;
+    return text || '(工具无输出)';
+  };
+
   try {
-    conn = await ensureConnected(serverId);
-  } catch {
-    // 子进程可能已崩，清掉缓存重建一次；再次失败则把错误抛给调用方降级处理
-    connections.delete(serverId);
-    conn = await ensureConnected(serverId);
+    return await run();
+  } catch (e) {
+    if (!(e instanceof McpAuthorizationRequiredError)) throw e;
+    // 401 说明本次调用没有被执行：丢弃缓存连接（重新解析/刷新 token）后按原参数重试一次。
+    await disconnectServer(serverId);
+    try {
+      return await run();
+    } catch (retryError) {
+      if (retryError instanceof McpAuthorizationRequiredError) {
+        markPersonalMcpReauthorizationRequired(serverId, '上游返回 401，授权已失效');
+        throw new Error('该 MCP 连接的授权已失效，请在连接器页面重新授权后再调用。');
+      }
+      throw retryError;
+    }
   }
-  const result = await conn.client.callTool(toolName, args) as McpCallResult;
-  const text = (result?.content || []).map((c: any) => c.text ?? JSON.stringify(c)).join('\n');
-  if (result?.isError) return `MCP 工具返回错误: ${text}`;
-  return text || '(工具无输出)';
 }
 
 // ============================================================

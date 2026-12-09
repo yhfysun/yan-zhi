@@ -71,6 +71,16 @@ import {
   recordDramaOutput,
   upsertDramaProject,
 } from '../services/drama-store.js';
+import {
+  buildDramaExternalRenderConfirmPlan,
+  completeDramaExternalRender,
+  DramaExternalRenderBlockedError,
+  planDramaExternalRenderBatch,
+  reportDramaExternalRenderCost,
+  reviewDramaShotEvidence,
+  submitDramaExternalRender,
+  updateDramaExternalRenderTask,
+} from '../services/drama-external-render.js';
 import { applyRecipe } from '../services/clip-recipes.js';
 import { deleteCustomRecipe, findRecipe, listAllRecipes, saveCustomRecipe } from '../services/clip-recipe-store.js';
 import {
@@ -2461,7 +2471,141 @@ export async function dramaProjectTool(
       const project = linkDramaEpisodeClip(userId, projectId, episodeId, clipProjectId);
       return ok(JSON.stringify({ ok: true, project }));
     }
-    return fail('op 必须是 get / save / patch_shot / record_output / link_clip 之一');
+    // ===== 外部引擎渲染（LibTV 等）：幂等提交 / 状态推进 / 产物回写 / 验收 =====
+    if (op === 'external_render_submit') {
+      const shotId = str(args, 'shotId').trim();
+      if (!projectId || !shotId) return fail('external_render_submit 需要 projectId 与 shotId');
+      type SubmitInput = Parameters<typeof submitDramaExternalRender>[0];
+      try {
+        const result = submitDramaExternalRender({
+          userId,
+          projectId,
+          shotId,
+          ...(args.prompt ? { prompt: String(args.prompt) } : {}),
+          ...(args.desiredMode ? { desiredMode: String(args.desiredMode) as SubmitInput['desiredMode'] } : {}),
+          ...(Number(args.durationSec) > 0 ? { durationSec: Number(args.durationSec) } : {}),
+          ...(args.contract && typeof args.contract === 'object'
+            ? { contract: args.contract as SubmitInput['contract'] }
+            : {}),
+          ...(Array.isArray(args.references) ? { references: args.references as SubmitInput['references'] } : {}),
+          ...(args.stillFile ? { stillFile: String(args.stillFile) } : {}),
+          ...(args.size ? { size: String(args.size) } : {}),
+          ...(args.language ? { language: String(args.language) } : {}),
+          ...(args.externalProjectId ? { externalProjectId: String(args.externalProjectId) } : {}),
+        });
+        return ok(JSON.stringify({ ok: true, ...result }));
+      } catch (e) {
+        // 生成前校验不通过：在本地阻止，并说明可删除项，绝不静默发起付费生成。
+        if (e instanceof DramaExternalRenderBlockedError) {
+          return fail(JSON.stringify({
+            ok: false,
+            blocked: true,
+            message: e.message,
+            issues: e.issues,
+            removableReferenceIds: e.removableReferenceIds,
+          }));
+        }
+        throw e;
+      }
+    }
+    if (op === 'external_render_update') {
+      const shotId = str(args, 'shotId').trim();
+      const taskId = str(args, 'taskId').trim();
+      const status = str(args, 'taskStatus').trim();
+      if (!projectId || !shotId || !taskId || !status) {
+        return fail('external_render_update 需要 projectId / shotId / taskId / taskStatus');
+      }
+      type UpdateInput = Parameters<typeof updateDramaExternalRenderTask>[0];
+      const result = updateDramaExternalRenderTask({
+        userId,
+        projectId,
+        shotId,
+        taskId,
+        status: status as UpdateInput['status'],
+        ...(args.taskPatch && typeof args.taskPatch === 'object'
+          ? { patch: args.taskPatch as UpdateInput['patch'] }
+          : {}),
+      });
+      return ok(JSON.stringify({ ok: true, ...result }));
+    }
+    if (op === 'external_render_complete') {
+      const shotId = str(args, 'shotId').trim();
+      const taskId = str(args, 'taskId').trim();
+      const file = str(args, 'file').trim();
+      if (!projectId || !shotId || !taskId || !file) {
+        return fail('external_render_complete 需要 projectId / shotId / taskId / file');
+      }
+      const result = completeDramaExternalRender({
+        userId,
+        projectId,
+        shotId,
+        taskId,
+        file,
+        ...(args.url ? { url: String(args.url) } : {}),
+        ...(args.note ? { note: String(args.note) } : {}),
+      });
+      return ok(JSON.stringify({ ok: true, ...result }));
+    }
+    if (op === 'production_confirm') {
+      if (!projectId) return fail('production_confirm 需要 projectId');
+      type ConfirmInput = Parameters<typeof buildDramaExternalRenderConfirmPlan>[0];
+      const plan = buildDramaExternalRenderConfirmPlan({
+        userId,
+        projectId,
+        ...(args.scope ? { scope: String(args.scope) as ConfirmInput['scope'] } : {}),
+        ...(args.shotId ? { shotId: String(args.shotId) } : {}),
+        ...(args.episodeId ? { episodeId: String(args.episodeId) } : {}),
+        ...(args.sceneId ? { sceneId: String(args.sceneId) } : {}),
+        ...(args.contract && typeof args.contract === 'object'
+          ? { contract: args.contract as ConfirmInput['contract'] }
+          : {}),
+        ...(Number.isFinite(Number(args.budgetRemainingCny))
+          ? { budgetRemainingCny: Number(args.budgetRemainingCny) }
+          : {}),
+        ...(args.skill ? { skill: String(args.skill) } : {}),
+        ...(args.authorizationScope
+          ? { authorizationScope: String(args.authorizationScope) as ConfirmInput['authorizationScope'] }
+          : {}),
+      });
+      return ok(JSON.stringify({ ok: true, plan }));
+    }
+    if (op === 'review_evidence') {
+      const shotId = str(args, 'shotId').trim();
+      if (!projectId || !shotId) return fail('review_evidence 需要 projectId 与 shotId');
+      type ReviewInput = Parameters<typeof reviewDramaShotEvidence>[0];
+      const result = reviewDramaShotEvidence({
+        userId,
+        projectId,
+        shotId,
+        ...(Array.isArray(args.checklist) ? { checklist: args.checklist as ReviewInput['checklist'] } : {}),
+        ...(args.reviewer ? { reviewer: String(args.reviewer) as ReviewInput['reviewer'] } : {}),
+        ...(args.redoHint ? { redoHint: String(args.redoHint) } : {}),
+      });
+      return ok(JSON.stringify({ ok: true, ...result }));
+    }
+    if (op === 'batch_plan') {
+      if (!projectId) return fail('batch_plan 需要 projectId');
+      const result = planDramaExternalRenderBatch({
+        userId,
+        projectId,
+        ...(args.episodeId ? { episodeId: String(args.episodeId) } : {}),
+        ...(Array.isArray(args.shotIds) ? { shotIds: args.shotIds.map(String) } : {}),
+        ...(Array.isArray(args.approvedShotIds) ? { approvedShotIds: args.approvedShotIds.map(String) } : {}),
+        ...(Number.isFinite(Number(args.budgetRemainingCny))
+          ? { budgetRemainingCny: Number(args.budgetRemainingCny) }
+          : {}),
+      });
+      return ok(JSON.stringify({ ok: true, ...result }));
+    }
+    if (op === 'cost_report') {
+      if (!projectId) return fail('cost_report 需要 projectId');
+      return ok(JSON.stringify({ ok: true, report: reportDramaExternalRenderCost({ userId, projectId }) }));
+    }
+    return fail(
+      'op 必须是 get / save / patch_shot / record_output / link_clip / external_render_submit / '
+      + 'external_render_update / external_render_complete / production_confirm / review_evidence / '
+      + 'batch_plan / cost_report 之一',
+    );
   } catch (e) {
     return fail(e instanceof Error ? e.message : String(e));
   }

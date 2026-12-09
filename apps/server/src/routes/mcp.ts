@@ -6,10 +6,21 @@ import {
   ensureConnected, disconnectServer, isConnected, getToolsFromDb, testServerConfig, callMcpTool,
   listMcpResources, readMcpResource, listMcpPrompts, getMcpPrompt,
 } from '../mcp/client-manager.js';
+import {
+  completePersonalMcpOAuth, getPersonalMcpOAuthStatus, PERSONAL_MCP_OAUTH_CALLBACK_PATH,
+  revokePersonalMcpOAuth, startPersonalMcpOAuth,
+} from '../mcp/personal-oauth.js';
+import { BUILTIN_MCP_CONNECTOR_TEMPLATES } from '../mcp/builtin-connectors.js';
 import { precheckMcpCommand, planInstall } from '../services/runtime-installer.js';
 
 const router = Router();
 router.use(authMiddleware);
+
+/** 反代下用 X-Forwarded-Proto 还原外部协议，保证 redirect_uri 与发起时一致。 */
+function requestOrigin(req: Request): string {
+  const forwarded = String(req.get('x-forwarded-proto') || '').split(',')[0].trim();
+  return `${forwarded || req.protocol}://${req.get('host')}`;
+}
 
 // ===== 连接管理：连接统一由后端持有，前端只发指令 =====
 
@@ -143,6 +154,42 @@ router.post('/:id/prompt-get', async (req: Request, res: Response) => {
   }
 });
 
+// GET /api/mcp-servers/templates  内置连接器模板（LibTV 等），一键创建而不是手工填地址
+router.get('/templates', (_req: Request, res: Response) => {
+  res.json({ data: BUILTIN_MCP_CONNECTOR_TEMPLATES });
+});
+
+// ===== 个人连接器 OAuth 2.1：动态客户端注册 + PKCE，每用户独立授权 =====
+
+// POST /api/mcp-servers/:id/oauth/start  返回授权 URL（不含 client_secret / verifier / token）
+router.post('/:id/oauth/start', async (req: Request, res: Response) => {
+  try {
+    const result = await startPersonalMcpOAuth(req.params.id, req.user!.userId, { publicOrigin: requestOrigin(req) });
+    res.json({ data: result });
+  } catch (e: any) {
+    res.status(e?.status || 400).json({ error: e?.message || String(e), code: e?.code });
+  }
+});
+
+// GET /api/mcp-servers/:id/oauth/status
+router.get('/:id/oauth/status', (req: Request, res: Response) => {
+  try {
+    res.json({ data: getPersonalMcpOAuthStatus(req.params.id, req.user!.userId) });
+  } catch (e: any) {
+    res.status(e?.status || 400).json({ error: e?.message || String(e), code: e?.code });
+  }
+});
+
+// POST /api/mcp-servers/:id/oauth/revoke
+router.post('/:id/oauth/revoke', (req: Request, res: Response) => {
+  try {
+    revokePersonalMcpOAuth(req.params.id, req.user!.userId);
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(e?.status || 400).json({ error: e?.message || String(e), code: e?.code });
+  }
+});
+
 // GET /api/mcp-servers
 router.get('/', (req: Request, res: Response) => {
   const rows = db.prepare('SELECT * FROM mcp_server WHERE user_id = ? ORDER BY created_at DESC').all(req.user!.userId);
@@ -271,6 +318,32 @@ router.patch('/:id/tools/:name', (req: Request, res: Response) => {
   vals.push(sid, tname);
   db.prepare(`UPDATE mcp_tool SET ${sets.join(', ')} WHERE mcp_server_id = ? AND name = ?`).run(...vals);
   res.json({ ok: true });
+});
+
+/**
+ * 公开回调：由第三方授权服务器通过浏览器重定向触发，带不了 JWT，
+ * 因此单独导出并在 index.ts 里先于 /api/mcp-servers 注册。
+ * 认证完全依赖一次性 state + PKCE + redirect_uri 来源校验。
+ */
+export const mcpOAuthCallbackRouter = Router();
+mcpOAuthCallbackRouter.get('/callback', async (req: Request, res: Response) => {
+  const q = req.query;
+  try {
+    const result = await completePersonalMcpOAuth({
+      state: typeof q.state === 'string' ? q.state : undefined,
+      code: typeof q.code === 'string' ? q.code : undefined,
+      error: typeof q.error === 'string' ? q.error : undefined,
+      currentRedirectUri: `${requestOrigin(req)}${PERSONAL_MCP_OAUTH_CALLBACK_PATH}`,
+    });
+    // 相对 Location：反代 / 多域名部署下由浏览器补全 origin；query 里不含任何凭证。
+    const params = new URLSearchParams({
+      mcp_oauth: result.status === 'authorized' ? 'success' : 'denied',
+      server: result.serverId,
+    });
+    res.redirect(302, `/?${params.toString()}`);
+  } catch (e: any) {
+    res.status(e?.status || 400).json({ error: e?.message || String(e), code: e?.code });
+  }
 });
 
 export default router;

@@ -5,6 +5,12 @@ import {
   type DramaRenderReference,
   type DramaSceneComposition,
 } from './scene';
+import type {
+  DramaEngineRecipe,
+  DramaExternalRenderTask,
+  DramaMediaReference,
+  DramaShotEvidence,
+} from './libtv';
 
 export const DRAMA_PROJECT_VERSION = 1 as const;
 
@@ -61,6 +67,12 @@ export interface DramaShot {
   /** 当前镜头最后一次 3D 场景合成设置，用于重新打开预演台。 */
   sceneComposition?: DramaSceneComposition;
   outputs?: DramaOutput[];
+  /** 结构化参考矩阵：多模态参考按角色登记，生成前按模型契约校验。 */
+  references?: DramaMediaReference[];
+  /** 外部引擎（如 LibTV）渲染任务。挂在镜头下，应用重启后可恢复。 */
+  externalTasks?: DramaExternalRenderTask[];
+  /** 逐镜验收证据：视频有文件不等于镜头完成。 */
+  evidence?: DramaShotEvidence;
 }
 
 export interface DramaEpisode {
@@ -152,6 +164,11 @@ export interface DramaProposalRecipe {
   voiceEngine: string;
   sampleEpisodes: number;
   draftFirst: boolean;
+  /**
+   * 可选执行引擎配方（LibTV 连接器等）。旧项目缺省时继续走原生通道。
+   * 时长上限、参考数量与价格必须来自模型实时契约，不硬编码。
+   */
+  engineRecipe?: DramaEngineRecipe;
 }
 
 export interface DramaProposal {
@@ -229,7 +246,12 @@ export interface NewDramaProjectInput {
   targetPlatform?: string;
 }
 
-export type DramaShotRenderMode = 'still-motion' | 'image-to-video' | 'text-to-video';
+export type DramaShotRenderMode =
+  | 'still-motion'
+  | 'image-to-video'
+  | 'text-to-video'
+  | 'reference-to-video'
+  | 'long-take-video';
 
 export interface DramaShotProductionDecision {
   shotId: string;
@@ -482,7 +504,7 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
           id: String(shot?.id || `shot-${episodeIndex + 1}-${shotIndex + 1}`),
           no: Number(shot?.no) || shotIndex + 1,
           title: String(shot?.title || `镜头 ${shotIndex + 1}`),
-          duration: Math.max(1, Math.min(15, Number(shot?.duration) || 3)),
+          duration: Math.max(1, Math.min(60, Number(shot?.duration) || 3)),
           shotSize: String(shot?.shotSize || '中景'),
           action: String(shot?.action || ''),
           dialogue: String(shot?.dialogue || ''),
@@ -497,6 +519,20 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
             ? { sceneComposition: normalizeDramaSceneComposition(shot.sceneComposition) }
             : {}),
           ...(Array.isArray(shot?.outputs) ? { outputs: clone(shot.outputs).filter((item) => item && item.id && item.file) } : {}),
+          ...(Array.isArray(shot?.references)
+            ? { references: clone(shot.references).filter((item) => item && item.id && item.role) }
+            : {}),
+          ...(Array.isArray(shot?.externalTasks)
+            ? (() => {
+              const externalTasks = clone(shot.externalTasks).filter(
+                (item) => item && item.id && item.shotId && item.idempotencyKey,
+              );
+              return externalTasks.length ? { externalTasks } : {};
+            })()
+            : {}),
+          ...(shot?.evidence && Array.isArray(shot.evidence.checklist)
+            ? { evidence: shot.evidence }
+            : {}),
         }))
         : [],
       ...(Array.isArray(episode?.outputs) ? { outputs: clone(episode.outputs).filter((item) => item && item.id && item.file) } : {}),

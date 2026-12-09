@@ -145,6 +145,7 @@
               {{ shot.title }}
               <em v-if="shot.outputs?.length">已记录 {{ shot.outputs.length }} 个产物</em>
             </span>
+            <DramaShotProductionBadge :state="shotProductionState(shot)" />
             <span class="des-shot-status" :class="`is-${shot.status}`">{{ DRAMA_SHOT_STATUS_LABEL[shot.status] }}</span>
             <span class="des-shot-actions">
               <button type="button" @click="emit('open-shot', { episodeId: selectedEpisode.id, shotId: shot.id })">查看</button>
@@ -162,6 +163,40 @@
           <strong>制作闸门</strong>
           <p>“流程预演”只推进本地状态；“交给 AI 导演”会创建可暂停、继续、终止并可恢复跟踪的持久制片任务。</p>
         </div>
+
+        <!-- 方案 §5 外部任务成本报表：消费 cost_report，费用以实际账单为准 -->
+        <div class="des-cost" aria-label="外部渲染成本报表">
+          <div class="des-cost-head">
+            <strong>外部渲染成本</strong>
+            <button type="button" :disabled="costLoading" @click="emit('request-cost-report')">
+              {{ costLoading ? '读取中…' : costReport ? '刷新' : '读取成本报表' }}
+            </button>
+          </div>
+          <dl v-if="costReport" class="des-cost-facts">
+            <div><dt>任务</dt><dd>{{ costReport.taskCount }}</dd></div>
+            <div><dt>完成</dt><dd>{{ costReport.completedCount }}</dd></div>
+            <div><dt>失败</dt><dd>{{ costReport.failedCount }}</dd></div>
+            <div><dt>预估</dt><dd>¥{{ costReport.estimatedCostCny.toFixed(2) }}</dd></div>
+            <div><dt>实际</dt><dd>¥{{ costReport.actualCostCny.toFixed(2) }}</dd></div>
+            <div><dt>完成时长</dt><dd>{{ costReport.totalDurationSec }} 秒</dd></div>
+          </dl>
+          <ul v-if="costReport?.notes.length" class="des-cost-notes">
+            <li v-for="note in costReport.notes" :key="note">{{ note }}</li>
+          </ul>
+          <p v-else-if="!costReport && !costLoading" class="des-cost-empty">
+            还没有外部渲染任务记录。
+          </p>
+          <div v-if="batchItems?.length" class="des-batch">
+            <strong>批量任务计划</strong>
+            <ul>
+              <li v-for="item in batchItems" :key="item.shotId" :class="`is-${item.action}`">
+                <span class="des-batch-action">{{ batchActionLabel(item.action) }}</span>
+                <span class="des-batch-shot">{{ shotLabel(item.shotId) }}</span>
+                <span class="des-batch-reason">{{ item.reason }}</span>
+              </li>
+            </ul>
+          </div>
+        </div>
       </aside>
     </div>
   </section>
@@ -176,9 +211,13 @@ import {
   episodeProgress,
   findDramaEpisode,
   type DramaEpisode,
+  type DramaExternalBatchPlanItem,
+  type DramaExternalCostReport,
   type DramaProject,
   type DramaProposalTier,
 } from '@yan-zhi/shared';
+import DramaShotProductionBadge from './DramaShotProductionBadge.vue';
+import { shotProductionState } from './dramaLibtvUi';
 
 export interface DramaProductionJobView {
   jobId: string;
@@ -198,6 +237,10 @@ export interface DramaProductionJobView {
 const props = defineProps<{
   project: DramaProject;
   productionJob?: DramaProductionJobView | null;
+  /** 外部渲染成本报表（由外壳通过 cost_report 通道拉取后传入）。 */
+  costReport?: DramaExternalCostReport | null;
+  batchItems?: DramaExternalBatchPlanItem[];
+  costLoading?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -210,6 +253,7 @@ const emit = defineEmits<{
   (event: 'open-production', conversationId: string): void;
   (event: 'control-production', operation: 'pause' | 'resume' | 'cancel'): void;
   (event: 'import-to-clip', episodeId: string): void;
+  (event: 'request-cost-report'): void;
 }>();
 
 /** 本集可导入剪辑素材库的产物数（镜头产物 + 演播帧 + 整集产物）。 */
@@ -223,6 +267,15 @@ function importableCount(episode: DramaEpisode): number {
 }
 
 const selectedEpisode = computed(() => findDramaEpisode(props.project, props.project.selectedEpisodeId));
+
+function batchActionLabel(action: DramaExternalBatchPlanItem['action']): string {
+  return { submit: '提交', resume: '恢复', retry: '重试', skip: '跳过' }[action] || action;
+}
+
+function shotLabel(shotId: string): string {
+  const shot = selectedEpisode.value?.shots.find((item) => item.id === shotId);
+  return shot ? `SC-${String(shot.no).padStart(3, '0')} ${shot.title}` : shotId;
+}
 const handoff = computed(() => {
   const current = props.project.productionHandoff;
   if (!current) return null;
@@ -672,7 +725,7 @@ function formatTime(ts: number): string {
 
 .des-shot-row {
   display: grid;
-  grid-template-columns: 54px minmax(0, 1fr) 58px auto;
+  grid-template-columns: 54px minmax(0, 1fr) auto 58px auto;
   align-items: center;
   gap: 8px;
   min-height: 42px;
@@ -715,6 +768,137 @@ function formatTime(ts: number): string {
 
 .des-shot-status.is-failed {
   color: var(--el-color-danger);
+}
+
+/* 外部渲染成本报表（方案 §5）：消费 cost_report，只读展示 */
+.des-cost {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+}
+
+.des-cost-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.des-cost-head strong {
+  font-size: 11px;
+}
+
+.des-cost-head button {
+  min-height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 4px;
+  background: var(--el-fill-color-blank);
+  color: var(--el-text-color-regular);
+  font: inherit;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.des-cost-head button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.des-cost-facts {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin: 10px 0 0;
+}
+
+.des-cost-facts div {
+  padding: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 4px;
+}
+
+.des-cost-facts dt {
+  color: var(--el-text-color-placeholder);
+  font-size: 8px;
+}
+
+.des-cost-facts dd {
+  margin: 2px 0 0;
+  color: var(--el-text-color-primary);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.des-cost-notes {
+  margin: 8px 0 0;
+  padding-left: 16px;
+  color: var(--el-text-color-secondary);
+  font-size: 9px;
+  line-height: 1.6;
+}
+
+.des-cost-empty {
+  margin: 8px 0 0;
+  color: var(--el-text-color-placeholder);
+  font-size: 9px;
+}
+
+/* 批量任务计划（方案 §5 / P2）：消费 batch_plan，动作 + 原因只读展示 */
+.des-batch {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+.des-batch > strong {
+  font-size: 11px;
+}
+
+.des-batch ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.des-batch li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+  padding: 3px 0;
+  font-size: 9px;
+}
+
+.des-batch li.is-skip {
+  color: var(--el-text-color-placeholder);
+}
+
+.des-batch li.is-retry {
+  color: var(--el-color-warning);
+}
+
+.des-batch-action {
+  padding: 1px 6px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 999px;
+  color: var(--el-text-color-regular);
+}
+
+.des-batch-shot {
+  color: var(--el-text-color-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.des-batch-reason {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--el-text-color-placeholder);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .des-shot-actions {
@@ -830,7 +1014,7 @@ function formatTime(ts: number): string {
   }
 
   .des-shot-row {
-    grid-template-columns: 54px minmax(0, 1fr) auto;
+    grid-template-columns: 54px minmax(0, 1fr) auto auto;
   }
 
   .des-shot-status {

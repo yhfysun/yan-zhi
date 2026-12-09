@@ -622,6 +622,104 @@
               </div>
             </section>
 
+            <!-- 方案 §5.3 / §5.5 / §10：镜头生产工作面（状态、参考矩阵、外部任务、验收中心） -->
+            <section class="dss3d-libtv" aria-label="镜头生产状态">
+              <div class="dss3d-inspector-head">
+                <div>
+                  <span>镜头生产</span>
+                  <strong>{{ engineRecipe?.engine === 'libtv' ? 'LibTV 连接器' : '言智原生通道' }}</strong>
+                </div>
+                <DramaShotProductionBadge :state="prodState" />
+              </div>
+
+              <DramaReferenceMatrix
+                :references="matrixRefs"
+                :contract="matrixContract"
+                :requested-duration-sec="shot.duration"
+                @remove-reference="removeMatrixReference"
+              />
+
+              <div v-if="extTask" class="dss3d-ext-task" :class="`is-${extTask.status}`">
+                <div class="dss3d-ext-task-head">
+                  <strong>LibTV 任务 · {{ extTask.status }}</strong>
+                  <span v-if="extTask.status === 'queued' || extTask.status === 'running'">
+                    已等待 {{ formatWaited(extWaited) }}
+                  </span>
+                </div>
+                <dl>
+                  <div v-if="extTask.modelKey"><dt>模型</dt><dd>{{ extTask.modelKey }}</dd></div>
+                  <div><dt>任务 ID</dt><dd>{{ extTask.taskId || extTask.id }}</dd></div>
+                  <div v-if="extTask.estimatedCostCny !== undefined"><dt>预估费用</dt><dd>¥{{ extTask.estimatedCostCny.toFixed(2) }}</dd></div>
+                </dl>
+                <p v-if="extTask.error" class="dss3d-ext-task-error" role="alert">{{ extTask.error }}</p>
+                <button
+                  v-if="extTask.status === 'failed' || extTask.status === 'cancelled'"
+                  type="button"
+                  class="dss3d-mini-action"
+                  :disabled="extBusy"
+                  @click="retryExternalTask"
+                >
+                  {{ extBusy ? '回读中…' : '按原幂等键恢复' }}
+                </button>
+                <small v-else-if="extTask.status === 'queued' || extTask.status === 'running'">
+                  重启后任务仍在，进度按原任务 ID 回读，不会重复提交。
+                </small>
+              </div>
+              <p v-else-if="isLibtvEngine && libtvConnected === false" class="dss3d-ext-task-hint">
+                LibTV 未连接：请先在提案阶段完成授权，再提交外部渲染任务。
+              </p>
+
+              <div class="dss3d-evidence">
+                <div class="dss3d-inspector-head">
+                  <div>
+                    <span>验收中心 · 七项证据</span>
+                    <strong>
+                      {{ evidenceVerdict.verdict === 'approved' ? '全部通过'
+                        : evidenceVerdict.verdict === 'redo' ? `需重做（${evidenceVerdict.failedKeys.length} 项失败）`
+                        : `待检查 ${evidenceVerdict.pendingKeys.length} 项` }}
+                    </strong>
+                  </div>
+                </div>
+                <ul class="dss3d-evidence-list">
+                  <li v-for="item in evidenceChecklist" :key="item.key" :class="`is-${item.status}`">
+                    <div class="dss3d-evidence-item-head">
+                      <strong>{{ item.label }}</strong>
+                      <span class="dss3d-evidence-actions">
+                        <button type="button" :class="{ active: item.status === 'pass' }" @click="setEvidenceStatus(item.key, 'pass')">通过</button>
+                        <button type="button" :class="{ active: item.status === 'fail' }" @click="setEvidenceStatus(item.key, 'fail')">失败</button>
+                        <button type="button" :class="{ active: item.status === 'not-applicable' }" @click="setEvidenceStatus(item.key, 'not-applicable')">不适用</button>
+                      </span>
+                    </div>
+                    <small>{{ item.detail }}</small>
+                    <input
+                      v-model="item.note"
+                      class="dss3d-evidence-note"
+                      :placeholder="`${item.label}说明（可选）`"
+                    />
+                  </li>
+                </ul>
+                <input
+                  v-model="evidenceNoteDraft"
+                  class="dss3d-evidence-note"
+                  placeholder="验收备注 / 重做说明"
+                />
+                <div class="dss3d-evidence-actions-row">
+                  <button type="button" class="dss3d-mini-action" :disabled="evidenceBusy" @click="submitEvidenceReview">
+                    {{ evidenceBusy ? '提交中…' : '提交验收结果' }}
+                  </button>
+                  <button type="button" class="dss3d-mini-action" :disabled="evidenceVerdict.verdict !== 'redo'" @click="redoShot(false)">
+                    局部重做
+                  </button>
+                  <button type="button" class="dss3d-mini-action" @click="redoShot(true)">
+                    整镜重拍
+                  </button>
+                </div>
+                <p v-if="evidenceVerdict.verdict === 'approved'" class="dss3d-evidence-pass">
+                  验收通过：产物可进入剪辑与素材库。
+                </p>
+              </div>
+            </section>
+
             <section class="dss3d-submit">
               <button type="button" class="dss3d-secondary" :disabled="!!busyKind || loading" @click="exportPrevis">
                 <Video :size="14" />
@@ -701,9 +799,13 @@ import {
 import {
   DRAMA_SCENE_LIGHT_LABELS,
   DRAMA_SCENE_PROP_LABELS,
+  evaluateDramaShotEvidence,
+  normalizeDramaEngineRecipe,
   normalizeDramaSceneComposition,
   type DramaCharacter,
   type DramaCharacterModelAsset,
+  type DramaEvidenceChecklistItem,
+  type DramaEvidenceChecklistKey,
   type DramaProject,
   type DramaCharacterAction,
   type DramaRenderReference,
@@ -726,6 +828,18 @@ import {
   type Drama3dAssetRecord,
   type DramaTextureAssetRecord,
 } from './drama3dAssets';
+import {
+  formatWaited,
+  latestExternalTask,
+  matrixReferences,
+  mergeEvidenceChecklist,
+  recipeContract,
+  shotProductionState,
+  taskWaitedSec,
+} from './dramaLibtvUi';
+import type { DramaLibtvChannel } from './useDramaLibtvChannel';
+import DramaReferenceMatrix from './DramaReferenceMatrix.vue';
+import DramaShotProductionBadge from './DramaShotProductionBadge.vue';
 import Drama3dGenerator from './Drama3dGenerator.vue';
 import DramaAssetNetworkPanel from './DramaAssetNetworkPanel.vue';
 import {
@@ -749,6 +863,9 @@ const props = defineProps<{
   open: boolean;
   project: DramaProject;
   shot: DramaShot;
+  /** LibTV 通道（可选）：验收与外部任务操作经由 drama_project 工具走服务端。 */
+  libtv?: DramaLibtvChannel;
+  libtvConnected?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -760,6 +877,7 @@ const emit = defineEmits<{
   (event: 'notify', message: string): void;
   (event: 'patch-scene', payload: { sceneId: string; patch: Partial<DramaScene> }): void;
   (event: 'patch-character', payload: { characterId: string; patch: Partial<DramaCharacter> }): void;
+  (event: 'patch-shot', payload: { shotId: string; patch: Partial<DramaShot> }): void;
 }>();
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
@@ -836,8 +954,126 @@ const generatorPrompt = computed(() => {
   ].join('；');
 });
 
-function ensureAnimation(): NonNullable<DramaSceneComposition['animation']> {
-  if (!composition.value.animation) {
+// ===== LibTV 生产面板（方案 §5.3 / §5.5 / §10）：状态、参考矩阵、外部任务与验收 =====
+const selectedProposalRecipe = computed(() => {
+  const proposal = props.project.proposals.find((item) => item.id === props.project.selectedProposalId)
+    || props.project.proposals[0];
+  return proposal?.recipe;
+});
+const engineRecipe = computed(() => normalizeDramaEngineRecipe(selectedProposalRecipe.value?.engineRecipe));
+const isLibtvEngine = computed(() => engineRecipe.value?.engine === 'libtv');
+const matrixContract = computed(() => recipeContract(selectedProposalRecipe.value?.engineRecipe));
+const matrixRefs = computed(() => matrixReferences(props.shot));
+const prodState = computed(() => shotProductionState(props.shot, {
+  hasRecipe: true,
+  ...(isLibtvEngine.value ? { hasAuthorization: props.libtvConnected !== false } : {}),
+}));
+const extTask = computed(() => latestExternalTask(props.shot.externalTasks || []));
+const nowTick = ref(Date.now());
+let nowTimer: ReturnType<typeof setInterval> | null = null;
+const extWaited = computed(() => extTask.value ? taskWaitedSec(extTask.value, nowTick.value) : 0);
+
+const evidenceChecklist = ref<DramaEvidenceChecklistItem[]>([]);
+const evidenceNoteDraft = ref('');
+watch(() => props.open, (open) => {
+  if (open) {
+    evidenceChecklist.value = mergeEvidenceChecklist(props.shot.evidence);
+    evidenceNoteDraft.value = props.shot.evidence?.redoHint || '';
+    nowTick.value = Date.now();
+    if (!nowTimer) {
+      nowTimer = setInterval(() => { nowTick.value = Date.now(); }, 5000);
+    }
+  } else if (nowTimer) {
+    clearInterval(nowTimer);
+    nowTimer = null;
+  }
+}, { immediate: true });
+onBeforeUnmount(() => { if (nowTimer) clearInterval(nowTimer); });
+
+const evidenceVerdict = computed(() => evaluateDramaShotEvidence({
+  checklist: evidenceChecklist.value,
+  verdict: 'pending',
+}));
+
+function setEvidenceStatus(key: DramaEvidenceChecklistKey, status: DramaEvidenceChecklistItem['status']): void {
+  const item = evidenceChecklist.value.find((entry) => entry.key === key);
+  if (item) item.status = status;
+}
+
+function removeMatrixReference(referenceId: string): void {
+  const next = matrixReferences(props.shot).filter((reference) => reference.id !== referenceId);
+  emit('patch-shot', { shotId: props.shot.id, patch: { references: next } });
+  emit('notify', '已移除该参考，重新校验后再生成');
+}
+
+const evidenceBusy = ref(false);
+
+async function submitEvidenceReview(): Promise<void> {
+  if (!props.libtv) {
+    emit('notify', '验收通道不可用：drama_project 工具未连接');
+    return;
+  }
+  evidenceBusy.value = true;
+  try {
+    const result = await props.libtv.reviewEvidence({
+      projectId: props.project.id,
+      shotId: props.shot.id,
+      checklist: evidenceChecklist.value,
+      reviewer: 'user',
+      ...(evidenceNoteDraft.value.trim() ? { redoHint: evidenceNoteDraft.value.trim() } : {}),
+    });
+    const evidence = (result as { evidence?: DramaShot['evidence'] }).evidence;
+    emit('patch-shot', {
+      shotId: props.shot.id,
+      patch: evidence ? { evidence } : { evidence: { checklist: evidenceChecklist.value, verdict: evidenceVerdict.value.verdict } },
+    });
+    emit('notify', `验收已提交：${evidenceVerdict.value.verdict === 'approved' ? '镜头通过' : evidenceVerdict.value.verdict === 'redo' ? '需重做' : '仍有待检查项'}`);
+  } catch (error) {
+    emit('notify', `验收提交失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    evidenceBusy.value = false;
+  }
+}
+
+function redoShot(full: boolean): void {
+  if (full) {
+    emit('patch-shot', {
+      shotId: props.shot.id,
+      patch: { evidence: { checklist: mergeEvidenceChecklist(), verdict: 'pending' } },
+    });
+    emit('notify', '整镜重拍：验收清单已重置，重新走生成与验收');
+  } else {
+    emit('notify', '局部重做：只重跑失败项对应的镜头生成');
+  }
+  emit('generate-video', props.shot.id);
+}
+
+const extBusy = ref(false);
+
+async function retryExternalTask(): Promise<void> {
+  if (!props.libtv) return;
+  extBusy.value = true;
+  try {
+    const result = await props.libtv.submitExternalRender({
+      projectId: props.project.id,
+      shotId: props.shot.id,
+    });
+    const task = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
+    if (task && !(result as { resumed?: boolean }).resumed) {
+      emit('patch-shot', {
+        shotId: props.shot.id,
+        patch: { externalTasks: [...(props.shot.externalTasks || []), task] },
+      });
+    }
+    emit('notify', '已按原幂等键回读/重试外部任务，不重复提交付费生成');
+  } catch (error) {
+    emit('notify', `外部任务重试失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    extBusy.value = false;
+  }
+}
+
+function ensureAnimation(): NonNullable<DramaSceneComposition['animation']> {  if (!composition.value.animation) {
     composition.value.animation = {
       duration: 6,
       fps: 24,
@@ -3260,5 +3496,181 @@ onBeforeUnmount(() => {
   font-size: 10.5px;
   line-height: 1.6;
   color: var(--viz-accent);
+}
+
+/* LibTV 生产面板：状态 / 参考矩阵 / 外部任务 / 验收中心（方案 §5.3 / §5.5 / §10） */
+.dss3d-libtv {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dss3d-ext-task {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  font-size: 11px;
+}
+
+.dss3d-ext-task.is-failed,
+.dss3d-ext-task.is-cancelled {
+  border-color: var(--color-danger);
+}
+
+.dss3d-ext-task.is-completed {
+  border-color: var(--color-success, var(--color-primary));
+}
+
+.dss3d-ext-task-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dss3d-ext-task-head strong {
+  font-size: 11px;
+}
+
+.dss3d-ext-task-head span {
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.dss3d-ext-task dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0 0;
+}
+
+.dss3d-ext-task dt {
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+}
+
+.dss3d-ext-task dd {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 10px;
+  word-break: break-all;
+}
+
+.dss3d-ext-task-error {
+  margin: 6px 0 0;
+  color: var(--color-danger);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dss3d-ext-task-hint {
+  margin: 0;
+  color: var(--color-warning, var(--color-text-tertiary));
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dss3d-ext-task small {
+  display: block;
+  margin-top: 6px;
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dss3d-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.dss3d-evidence-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dss3d-evidence-list li {
+  padding: 6px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+}
+
+.dss3d-evidence-list li.is-pass {
+  border-color: var(--color-success, var(--color-primary));
+}
+
+.dss3d-evidence-list li.is-fail {
+  border-color: var(--color-danger);
+}
+
+.dss3d-evidence-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dss3d-evidence-item-head strong {
+  font-size: 11px;
+}
+
+.dss3d-evidence-actions {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.dss3d-evidence-actions button {
+  padding: 1px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.dss3d-evidence-actions button.active {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.dss3d-evidence-list li small {
+  display: block;
+  margin-top: 3px;
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.dss3d-evidence-note {
+  width: 100%;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: 10px;
+}
+
+.dss3d-evidence-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dss3d-evidence-pass {
+  margin: 0;
+  color: var(--color-success, var(--color-primary));
+  font-size: 10px;
 }
 </style>

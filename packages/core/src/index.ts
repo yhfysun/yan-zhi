@@ -10,6 +10,8 @@ export * from './llm/api-path';
 export { reorderToolGroups } from './llm/message-order';
 export * from './llm/tool-args-advice';
 export * from './mcp/client';
+// MCP OAuth 2.1 协议层：元数据发现、动态客户端注册、PKCE 与令牌交换（不持有凭证存储）。
+export * from './mcp/oauth';
 export * from './workflow/engine';
 export * from './workflow/nodes';
 export * from './automation/runner';
