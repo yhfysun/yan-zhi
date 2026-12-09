@@ -6,6 +6,7 @@ import {
   createGameProject,
   deleteGameProject,
   getGameProject,
+  findGameProjectByRef,
   findGameProjectIdByRequestId,
   getGameRevision,
   getGameTemplate,
@@ -45,7 +46,7 @@ import {
 /** GameStoreError → 统一错误结构（plan.md §3.3：{ error: { code, message, details?, retryable } }） */
 function sendStoreError(res: Response, error: unknown): void {
   if (error instanceof GameStoreError) {
-    const status = error.code === 'VERSION_CONFLICT' || error.code === 'DUPLICATE_REQUEST'
+    const status = error.code === 'VERSION_CONFLICT' || error.code === 'DUPLICATE_REQUEST' || error.code === 'DUPLICATE_GAME_REF'
       ? 409
       : error.code === 'NOT_FOUND' ? 404
       : error.code.startsWith('FORBIDDEN') ? 403
@@ -98,13 +99,26 @@ export function createGameStudioRouter(): Router {
     }
   });
 
+  // 按稳定游戏引用查工程（知识游戏绑定）：/projects/by-ref/game.sorting-dispatch.v1
+  router.get('/projects/by-ref/:gameRef', (req: Request, res: Response) => {
+    try {
+      const gameRef = String(req.params.gameRef || '').trim();
+      const project = findGameProjectByRef(gameRef);
+      if (!project) throw new GameStoreError('NOT_FOUND', `没有绑定 gameRef=${gameRef} 的工程`);
+      res.json({ project });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
   router.post('/projects', (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as { title?: string; orientation?: 'landscape' | 'portrait' };
+      const body = (req.body || {}) as { title?: string; orientation?: 'landscape' | 'portrait'; gameRef?: string };
       const manifest = createGameProject({
         title: String(body.title || '').trim(),
         runtime: 'canvas2d',
         orientation: body.orientation === 'portrait' ? 'portrait' : 'landscape',
+        gameRef: typeof body.gameRef === 'string' ? body.gameRef : null,
         userId: userIdOf(req),
       });
       try {

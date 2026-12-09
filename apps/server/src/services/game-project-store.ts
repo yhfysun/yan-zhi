@@ -57,6 +57,7 @@ interface GameProjectRow {
   template_id: string | null;
   provenance_json: string | null;
   external_path: string | null;
+  game_ref: string | null;
   current_revision: number;
   created_at: number;
   updated_at: number;
@@ -80,11 +81,11 @@ function rowToManifest(row: GameProjectRow): GameProjectManifest & { userId: str
   } catch {
     provenance = null;
   }
-  return { ...manifest, userId: row.user_id, templateId: row.template_id, provenance, externalPath: row.external_path ?? null };
+  return { ...manifest, userId: row.user_id, templateId: row.template_id, provenance, externalPath: row.external_path ?? null, gameRef: row.game_ref ?? null };
 }
 
 const SELECT_PROJECT = `SELECT id, user_id, title, runtime, orientation, entry, status, template_id, provenance_json,
-  external_path, current_revision, created_at, updated_at FROM game_project`;
+  external_path, game_ref, current_revision, created_at, updated_at FROM game_project`;
 
 function getProjectRow(projectId: string): GameProjectRow | undefined {
   return db.prepare(`${SELECT_PROJECT} WHERE id = ?`).get(projectId) as GameProjectRow | undefined;
@@ -101,7 +102,23 @@ export interface CreateGameProjectInput {
   provenance?: GameTemplateProvenance | null;
   /** 外部引擎工程的受控目录（Unity/Unreal 项目路径，Task 9.1） */
   externalPath?: string | null;
+  /** 稳定游戏引用（如 game.sorting-dispatch.v1），全局唯一 */
+  gameRef?: string | null;
   userId?: string;
+}
+
+/** gameRef 创建/更新时的严格校验：非空但格式非法直接拒绝（normalize 的静默回落只用于读取收敛） */
+function requireGameRef(value: unknown): string | null {
+  if (value === undefined || value === null || value === '') return null;
+  const raw = String(value).trim();
+  if (raw.length > 64 || !/^[a-z0-9][a-z0-9._-]*$/.test(raw)) {
+    throw new GameStoreError('INVALID_INPUT', `gameRef 格式非法：${raw.slice(0, 80)}`);
+  }
+  return raw;
+}
+
+function findGameProjectRowByRef(gameRef: string): GameProjectRow | undefined {
+  return db.prepare(`${SELECT_PROJECT} WHERE game_ref = ?`).get(gameRef) as GameProjectRow | undefined;
 }
 
 export function createGameProject(input: CreateGameProjectInput): GameProjectManifest {
@@ -112,13 +129,17 @@ export function createGameProject(input: CreateGameProjectInput): GameProjectMan
   const runtime = input.runtime || 'canvas2d';
   const orientation = input.orientation || 'landscape';
   const entry = normalizeGameEntryPath(input.entry);
+  const gameRef = requireGameRef(input.gameRef);
   if (input.templateId && !getGameTemplate(input.templateId)) {
     throw new GameStoreError('NOT_FOUND', `模板不存在：${input.templateId}`);
   }
+  if (gameRef && findGameProjectRowByRef(gameRef)) {
+    throw new GameStoreError('DUPLICATE_GAME_REF', `gameRef 已被其它工程绑定：${gameRef}`);
+  }
   db.prepare(
-    `INSERT INTO game_project (id, user_id, title, runtime, orientation, entry, status, template_id, provenance_json, external_path,
+    `INSERT INTO game_project (id, user_id, title, runtime, orientation, entry, status, template_id, provenance_json, external_path, game_ref,
        current_revision, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, 0, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, 0, ?, ?)`,
   ).run(
     id,
     String(input.userId || 'guest'),
@@ -129,6 +150,7 @@ export function createGameProject(input: CreateGameProjectInput): GameProjectMan
     input.templateId ?? null,
     input.provenance ? JSON.stringify(input.provenance) : null,
     input.externalPath ?? null,
+    gameRef,
     now,
     now,
   );
@@ -137,6 +159,14 @@ export function createGameProject(input: CreateGameProjectInput): GameProjectMan
 
 export function getGameProject(projectId: string): GameProjectManifest & { userId: string; templateId: string | null; provenance: GameTemplateProvenance | null } | null {
   const row = getProjectRow(projectId);
+  return row ? rowToManifest(row) : null;
+}
+
+/** 按稳定游戏引用查工程（知识游戏绑定用）；未绑定或未知引用返回 null */
+export function findGameProjectByRef(gameRef: string): ReturnType<typeof rowToManifest> | null {
+  const raw = String(gameRef || '').trim();
+  if (!raw) return null;
+  const row = findGameProjectRowByRef(raw);
   return row ? rowToManifest(row) : null;
 }
 
@@ -151,6 +181,8 @@ export interface UpdateGameProjectPatch {
   title?: string;
   status?: GameProjectStatus;
   entry?: string;
+  /** 绑定/解绑稳定游戏引用；传空串或 null 解绑 */
+  gameRef?: string | null;
 }
 
 /** 更新清单字段（不带 revision bump：文件写入才产生版本，见 commitGameRevision） */
@@ -172,6 +204,17 @@ export function updateGameProject(projectId: string, patch: UpdateGameProjectPat
   if (patch.entry !== undefined) {
     sets.push('entry = ?');
     args.push(normalizeGameEntryPath(patch.entry));
+  }
+  if (patch.gameRef !== undefined) {
+    const gameRef = requireGameRef(patch.gameRef);
+    if (gameRef) {
+      const existing = findGameProjectRowByRef(gameRef);
+      if (existing && existing.id !== projectId) {
+        throw new GameStoreError('DUPLICATE_GAME_REF', `gameRef 已被其它工程绑定：${gameRef}`);
+      }
+    }
+    sets.push('game_ref = ?');
+    args.push(gameRef);
   }
   args.push(projectId);
   db.prepare(`UPDATE game_project SET ${sets.join(', ')} WHERE id = ?`).run(...args);

@@ -8,6 +8,7 @@ import {
   createGameProject,
   deleteGameAsset,
   deleteGameProject,
+  findGameProjectByRef,
   GameStoreError,
   getGameBuild,
   getGameProject,
@@ -308,5 +309,65 @@ describe('game-project-store：构建与发布', () => {
     deleteGameProject(project.id);
     expect(getGameBuild(build.id)).toBeNull();
     deleteGameProject(other.id);
+  });
+});
+
+describe('game-project-store：gameRef 稳定绑定', () => {
+  it('创建时带 gameRef 可按 ref 查回，未绑定为 null', () => {
+    const p = createGameProject({ title: '排序调度台', runtime: 'canvas2d', gameRef: 'game.sorting-dispatch.v1', userId: USER });
+    try {
+      expect(p.gameRef).toBe('game.sorting-dispatch.v1');
+      const byRef = findGameProjectByRef('game.sorting-dispatch.v1');
+      expect(byRef?.id).toBe(p.id);
+      expect(findGameProjectByRef('game.unknown.v9')).toBeNull();
+      expect(findGameProjectByRef('')).toBeNull();
+      const plain = createGameProject({ title: '无绑定工程', runtime: 'canvas2d', userId: USER });
+      try {
+        expect(plain.gameRef).toBeNull();
+      } finally {
+        deleteGameProject(plain.id);
+      }
+    } finally {
+      deleteGameProject(p.id);
+    }
+  });
+
+  it('重复绑定同一 gameRef 被拒绝（创建与更新两条路径）', () => {
+    const a = createGameProject({ title: 'A', runtime: 'canvas2d', gameRef: 'game.dup.v1', userId: USER });
+    const b = createGameProject({ title: 'B', runtime: 'canvas2d', userId: USER });
+    try {
+      expect(() => createGameProject({ title: 'C', runtime: 'canvas2d', gameRef: 'game.dup.v1', userId: USER }))
+        .toThrowError(expect.objectContaining({ code: 'DUPLICATE_GAME_REF' }));
+      expect(() => updateGameProject(b.id, { gameRef: 'game.dup.v1' }))
+        .toThrowError(expect.objectContaining({ code: 'DUPLICATE_GAME_REF' }));
+      // 自己重新绑定自己不报错
+      updateGameProject(a.id, { gameRef: 'game.dup.v1' });
+    } finally {
+      deleteGameProject(a.id);
+      deleteGameProject(b.id);
+    }
+  });
+
+  it('gameRef 格式非法拒绝；传空解绑', () => {
+    const p = createGameProject({ title: '格式', runtime: 'canvas2d', gameRef: 'game.valid.v1', userId: USER });
+    try {
+      expect(() => updateGameProject(p.id, { gameRef: 'BAD REF!' }))
+        .toThrowError(expect.objectContaining({ code: 'INVALID_INPUT' }));
+      expect(() => createGameProject({ title: 'x', runtime: 'canvas2d', gameRef: 'UPPER.v1', userId: USER }))
+        .toThrowError(expect.objectContaining({ code: 'INVALID_INPUT' }));
+      updateGameProject(p.id, { gameRef: null });
+      expect(getGameProject(p.id)?.gameRef).toBeNull();
+      expect(findGameProjectByRef('game.valid.v1')).toBeNull();
+    } finally {
+      deleteGameProject(p.id);
+    }
+  });
+
+  it('删除工程后 gameRef 可被新工程重新绑定', () => {
+    const a = createGameProject({ title: '旧', runtime: 'canvas2d', gameRef: 'game.recycle.v1', userId: USER });
+    deleteGameProject(a.id);
+    const b = createGameProject({ title: '新', runtime: 'canvas2d', gameRef: 'game.recycle.v1', userId: USER });
+    expect(findGameProjectByRef('game.recycle.v1')?.id).toBe(b.id);
+    deleteGameProject(b.id);
   });
 });
