@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   SORTING_KNOWLEDGE_GAME,
+  RHYTHM_KNOWLEDGE_GAME,
   buildKnowledgeGameEvidence,
   createKnowledgeGameSession,
+  knowledgeGameByCourse,
+  knowledgeGameByRef,
   knowledgeGameForCourse,
   verifyKnowledgeGame,
   type KnowledgeGameChoice,
@@ -28,6 +31,21 @@ describe('sorting knowledge game', () => {
     expect(knowledgeGameForCourse('algorithms', SORTING_KNOWLEDGE_GAME.courseName)?.id)
       .toBe(SORTING_KNOWLEDGE_GAME.id);
     expect(knowledgeGameForCourse('programming', SORTING_KNOWLEDGE_GAME.courseName)).toBeNull();
+  });
+
+  it('resolves games by stable gameRef and by subjectKey + courseId, not display name', () => {
+    expect(knowledgeGameByRef(SORTING_KNOWLEDGE_GAME.gameRef)?.id).toBe(SORTING_KNOWLEDGE_GAME.id);
+    expect(knowledgeGameByRef(RHYTHM_KNOWLEDGE_GAME.gameRef)?.id).toBe(RHYTHM_KNOWLEDGE_GAME.id);
+    expect(knowledgeGameByRef('game.unknown.v9')).toBeNull();
+
+    expect(knowledgeGameByCourse('algorithms', SORTING_KNOWLEDGE_GAME.courseId)?.gameRef)
+      .toBe(SORTING_KNOWLEDGE_GAME.gameRef);
+    expect(knowledgeGameByCourse('music', RHYTHM_KNOWLEDGE_GAME.courseId)?.gameRef)
+      .toBe(RHYTHM_KNOWLEDGE_GAME.gameRef);
+    // wrong subject or wrong courseId must not bind
+    expect(knowledgeGameByCourse('music', SORTING_KNOWLEDGE_GAME.courseId)).toBeNull();
+    expect(knowledgeGameByCourse('algorithms', RHYTHM_KNOWLEDGE_GAME.courseId)).toBeNull();
+    expect(knowledgeGameByCourse('algorithms', '')).toBeNull();
   });
 
   it('uses the real comparison counts to make each knowledge rule affect the best decision', () => {

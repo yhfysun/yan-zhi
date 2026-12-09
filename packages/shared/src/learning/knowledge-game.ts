@@ -51,6 +51,8 @@ export interface KnowledgeGameDefinition {
   readonly gameRef: KnowledgeGameRef;
   readonly kind: 'sorting';
   readonly title: string;
+  readonly subjectKey: string;
+  readonly courseId: string;
   readonly courseName: string;
   readonly goal: string;
   readonly steps: readonly string[];
@@ -141,6 +143,8 @@ export interface RhythmKnowledgeGameDefinition {
   readonly gameRef: KnowledgeGameRef;
   readonly kind: 'rhythm';
   readonly title: string;
+  readonly subjectKey: string;
+  readonly courseId: string;
   readonly courseName: string;
   readonly goal: string;
   readonly steps: readonly string[];
@@ -245,6 +249,8 @@ export const SORTING_KNOWLEDGE_GAME: KnowledgeGameDefinition = {
   gameRef: 'game.sorting-dispatch.v1',
   kind: 'sorting',
   title: '排序调度台',
+  subjectKey: 'algorithms',
+  courseId: 'course.algorithms.sorting-stability',
   courseName: '算法与数据结构 · 树、堆、排序与索引：归并、快排、堆排和稳定性',
   goal: '根据数据有序程度与规模选择排序方法，用真实比较次数证明选择依据。',
   steps: ['读这批货的顺序', '选择排序方法', '核对比较次数与规则证据'],
@@ -487,6 +493,28 @@ export function knowledgeGameForCourse(
     : null;
 }
 
+/** 按稳定 gameRef 解析知识游戏，不依赖显示课程名。 */
+export function knowledgeGameByRef(gameRef: string): AnyKnowledgeGameDefinition | null {
+  if (gameRef === SORTING_KNOWLEDGE_GAME.gameRef) return SORTING_KNOWLEDGE_GAME;
+  if (gameRef === RHYTHM_KNOWLEDGE_GAME.gameRef) return RHYTHM_KNOWLEDGE_GAME;
+  return null;
+}
+
+/** 按 subjectKey + courseId 稳定绑定解析知识游戏，不依赖显示课程名。 */
+export function knowledgeGameByCourse(
+  subjectKey: string,
+  courseId: string,
+): AnyKnowledgeGameDefinition | null {
+  if (!subjectKey || !courseId) return null;
+  return SORTING_KNOWLEDGE_GAME.subjectKey === subjectKey
+    && SORTING_KNOWLEDGE_GAME.courseId === courseId
+    ? SORTING_KNOWLEDGE_GAME
+    : RHYTHM_KNOWLEDGE_GAME.subjectKey === subjectKey
+      && RHYTHM_KNOWLEDGE_GAME.courseId === courseId
+      ? RHYTHM_KNOWLEDGE_GAME
+      : null;
+}
+
 export function verifyKnowledgeGame(session: KnowledgeGameSession): KnowledgeGameVerification {
   const rules = SORTING_KNOWLEDGE_GAME.rules.map(({ id }) => {
     const round = session.rounds.find((item) => item.primaryRuleId === id);
@@ -580,6 +608,8 @@ export const RHYTHM_KNOWLEDGE_GAME: RhythmKnowledgeGameDefinition = {
   gameRef: 'game.rhythm-meter.v1',
   kind: 'rhythm',
   title: '节拍修复台',
+  subjectKey: 'music',
+  courseId: 'course.music.rhythm-meter',
   courseName: '现代通用乐理',
   goal: '用音符时值和小节容量修复节奏谱，不被符号数量或视觉重音误导。',
   steps: ['读拍号与小节容量', '选择补全休止', '核对时值与迁移证据'],
