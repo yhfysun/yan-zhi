@@ -27,7 +27,11 @@ import resourceAclRoutes from './routes/resource-acl.js';
 import { scanBuiltinPackages } from './plugins/builtin-packages.js';
 import { installedRebinds, scanInstalledPackages } from './plugins/installed-packages.js';
 import { resolveInstalledEntryPath } from './plugins/install-entry.js';
-import { excludedPluginIds } from './plugins/build-selection.js';
+import { excludedPluginIds, routeEnabled } from './plugins/build-selection.js';
+// ★ slim packaging：模式专属路由的 loader 全部来自生成表（scripts/select-backend-routes.cjs）。
+//   未选模式的 `import('./routes/x.js')` 表达式在源码层不存在 ⇒ 编译产物无这条边
+//   ⇒ scripts/lib/backend-prune.cjs 的静态闭包算不到它 ⇒ 可物理删除。
+import { BACKEND_ROUTE_LOADERS } from './generated/build-routes.js';
 import { refreshRuntimeModes } from './plugins/runtime-modes.js';
 import { requireLicense, isLicenseGuardEnabled, isGuardExemptPath, extractLicenseCode, verifyLicenseCached } from './license-guard.js';
 import { matchPluginWsRoute } from './plugin-ws-dispatch.js';
@@ -53,9 +57,9 @@ import agentRoutes from './routes/agents.js';
 import sceneConfigRoutes from './routes/scene-configs.js';
 // 任务类型配置（2026-10-14）：动态创建任务类型 = 流程 + 智能体 + skill 挂载 + 父任务
 import taskTypeRoutes from './routes/task-types.js';
-import workflowRoutes from './routes/workflow.js';
-import automationRoutes from './routes/automation.js';
-import mcpRoutes from './routes/mcp.js';
+// ★ workflow / automation / live / learning-{culture,music,zhouyi} 已改为「选择集 gate + 动态 import」
+//   （build/backend-routes.catalog.json），不在本段静态 import。详见 mountOptionalRoute。
+import mcpRoutes, { mcpOAuthCallbackRouter } from './routes/mcp.js';
 import mcpCredentialRoutes from './routes/mcp-credentials.js';
 import mcpAccessKeyRoutes from './routes/mcp-access-keys.js';
 import gatewayKeyRoutes from './routes/gateway-keys.js';
@@ -81,12 +85,10 @@ import officeRoutes from './routes/office.js';
 import workspaceRoutes from './routes/workspace.js';
 import memoryRoutes from './routes/memory.js';
 // 学习模式（docs/英语学习模式方案-2026-11-08.md）：档案/词书关卡/闯关/错误本/上下文注入
+// ★ 刻意**不**进 gate：ChatInputArea.vue 的语音输入调 /api/learning/voice（基座组件，
+//   chat 与 design-studio 的 AI 助手都用它），裁掉会打断未选模式之外的功能。
 import learningRoutes from './routes/learning.js';
-// 传统文化（docs/传统文化与音乐学习模式方案-2026-11-14.md）：精读台/对句台/典籍文库
-import learningCultureRoutes from './routes/learning-culture.js';
-// 音乐（同方案 §4.3）：谱面工作台/四记法/编曲格子
-import learningMusicRoutes from './routes/learning-music.js';
-import learningZhouyiRoutes from './routes/learning-zhouyi.js';
+// 传统文化 / 音乐 / 周易：仅学习模式内消费，已改为选择集 gate + 动态 import。
 // 笔记（docs/笔记功能方案-2026-11-14.md）：笔记/计划/收藏/到期提醒
 import noteRoutes from './routes/notes.js';
 import newsRoutes from './routes/news.js';
@@ -101,7 +103,7 @@ import pageAssetRoutes from './routes/page-assets.js';
 import userHookRoutes from './routes/user-hooks.js';
 import ollamaMarketRoutes from './routes/ollama-market.js';
 import ttsPackRoutes from './routes/tts-packs.js';
-import liveModeRoutes from './routes/live-mode.js';
+// 直播模式已改为选择集 gate + 动态 import（live / game-studio 共用 /api/live/danmaku）。
 // 本地资源安装（2026-10-22）：通道 A（用户点击）的统一入口，
 // 与 install_resource 工具共用同一套 install()
 import installRoutes from './routes/install.js';
@@ -139,17 +141,11 @@ import {
 } from './enterprise/repository.js';
 import { handleRuntimeWsUpgrade } from './enterprise/runtime-ws.js';
 import { ensureEnterpriseSchema } from './enterprise/schema.js';
-// 远程控制（向日葵式配对：授权码 + 白名单免确认 + WebRTC/JPEG 双通道），见 plugins/remote-control.ts 文件头
-import { remoteControlManifest, remoteControlModule } from './plugins/remote-control.js';
-import { registerBuiltinSkins } from './plugins/skins.js';
-import { opsShellManifest, opsShellModule } from './plugins/ops-shell.js';
-// 店铺运营（亚马逊/淘宝/1688/跨境中转仓）：P0 只读 + 店铺连接管理，见 plugins/shop-ops.ts 文件头
-import { shopOpsManifest, shopOpsModule } from './plugins/shop-ops.js';
-import { secLabManifest, secLabModule } from './plugins/sec-lab.js';
-import { learningModeManifest, learningModeModule } from './plugins/learning-mode.js';
-import { visualLearningModeManifest, visualLearningModeModule } from './plugins/visual-learning-mode.js';
-import { careerModeManifest, careerModeModule } from './plugins/career-mode.js';
-import { designStudioManifest, designStudioModule } from './plugins/design-studio.js';
+// 远程控制 / 皮肤 / 运维 / 店铺 / 安全 / 学习 / 视觉学习 / 求职 / 智造设计的插件 manifest
+// ★ 全部改为 registerPkgOrSource 回调内**动态 import**（见下方插件注册区）：
+//   静态 import 会让它们的整棵依赖树（ops-shell 256KB、shop-ops 181KB、sec-lab 152KB …）
+//   在任何选择集下都被算成基座可达，后端物理裁剪根本压不动。
+// 平台同步服务（基座）
 import { syncAgensPlatformForAllUsers, bumpModelContextWindowToDefault } from './agens-platform/service.js';
 import { ensureProjectDataSource } from './services/datasource.js';
 import { ensureBuiltinOntologies } from './services/ontology.js';
@@ -163,6 +159,12 @@ import { syncFeishuStreamClients } from './services/feishu-stream.js';
 import { nodeAdapter } from './node-adapter.js';
 import { db, dataDir } from './db.js';
 import { dedupeDuplicateModelRows, ensureModelDedupeIndex } from './services/model-dedupe.js';
+// 智造设计后端：地理编码代理、户型资源库、AI 房间关系图（2026-12-08）
+import designGeocodeRoutes from './routes/design-geocode.js';
+import designFloorplanRoutes from './routes/design-floorplans.js';
+import designRemoteFloorplanRoutes from './routes/design-remote-floorplans.js';
+import designRoomGraphRoutes from './routes/design-room-graph.js';
+import designPartRoutes from './routes/design-part.js';
 import { registerPythonSelfHeal } from './services/python-self-heal.js';
 import { checkAndQuarantine } from './services/db-integrity.js';
 import { logCredentialAudit } from './services/credential-audit.js';
@@ -315,6 +317,28 @@ function resolveListenPort(): number {
 
 const PORT = resolveListenPort();
 
+/**
+ * 挂载一条「模式专属路由」（slim packaging）。
+ *
+ * 双重 gate，缺一不可：
+ *   ① 生成表里有没有 loader —— 物理裁剪的**权威**。scripts/select-backend-routes.cjs
+ *      按选择集生成 apps/server/src/generated/build-routes.ts，未选模式的
+ *      `import('./routes/x.js')` 表达式在源码层不存在 ⇒ 编译产物无这条边 ⇒
+ *      scripts/lib/backend-prune.cjs 的静态闭包算不到它 ⇒ 整组路由源码可被删除。
+ *   ② routeEnabled(key) —— 运行时兜底（读 YZ_BUILD_MODES）。精简包内嵌后端由打包脚本
+ *      写入该 env；即使有人拿未裁剪的 dist 配了模式 env，也不会把未选路由挂起来。
+ *
+ * 未选时**不挂载**（表现为 404），而不是挂一个空 Router —— 空 Router 会把 404 变成 200。
+ */
+async function mountOptionalRoute(key: string, mountPath: string): Promise<void> {
+  const loader = BACKEND_ROUTE_LOADERS[key];
+  if (!loader) return;
+  if (!routeEnabled(key)) return;
+  const mod = (await loader()) as { default: unknown };
+  app.use(mountPath, mod.default as never);
+  logger.info(`[routes] 已挂载模式专属路由 ${mountPath}（${key}）`);
+}
+
 app.use(cors({ origin: true, credentials: true }));
 // 插件包安装/预览的请求体可能很大：skins 整包 .yzp 20.7MB → base64 约 28MB，10MB 全局上限
 // 会直接 413（用户看到的是"安装失败"却查不出原因）。只对这两条路径放宽到 64MB。
@@ -415,8 +439,9 @@ app.use('/api/agents', agentRoutes);
 // 场景（模式）配置：动态创建「模式」= 智能体 + skill 关键词 + 场景提示词（2026-10-12）
 app.use('/api/scene-configs', sceneConfigRoutes);
 app.use('/api/task-types', taskTypeRoutes);
-app.use('/api/workflow', workflowRoutes);
-app.use('/api/automation', automationRoutes);
+await mountOptionalRoute('workflow', '/api/workflow');
+await mountOptionalRoute('automation', '/api/automation');
+app.use('/api/mcp-servers/oauth', mcpOAuthCallbackRouter);
 app.use('/api/mcp-servers', mcpRoutes);
 app.use('/api/mcp-credentials', mcpCredentialRoutes);
 app.use('/api/mcp-access-keys', mcpAccessKeyRoutes);
@@ -469,11 +494,18 @@ app.use('/api/mcp', mcpBridgeRoutes);
 app.use('/api/workspace', workspaceRoutes);
 app.use('/api/memory', memoryRoutes);
 app.use('/api/learning', learningRoutes);
-app.use('/api/learning/culture', learningCultureRoutes);
-app.use('/api/learning/music', learningMusicRoutes);
-app.use('/api/learning/zhouyi', learningZhouyiRoutes);
+await mountOptionalRoute('learning-culture', '/api/learning/culture');
+await mountOptionalRoute('learning-music', '/api/learning/music');
+await mountOptionalRoute('learning-zhouyi', '/api/learning/zhouyi');
 app.use('/api/notes', noteRoutes);
 app.use('/api/news', newsRoutes);
+// 智造设计后端（地理编码 / 户型库 / 房间关系图），前端不直接访问第三方服务
+app.use('/api/design/geocode', designGeocodeRoutes);
+app.use('/api/design/floorplans', designFloorplanRoutes);
+app.use('/api/design/remote-floorplans', designRemoteFloorplanRoutes);
+app.use('/api/design/room-graph', designRoomGraphRoutes);
+// 智造设计 · 零件：propose 只读提案，accept 才写 revision（用户明确确认）
+app.use('/api/design/part', designPartRoutes);
 app.use('/api/research', researchRoutes);
 app.use('/api/scheduled-tasks', scheduledTaskRoutes);
 app.use('/api/llm/goal-schedules', goalScheduleRoutes);
@@ -485,7 +517,7 @@ app.use('/api/system', systemRoutes);
 app.use('/api/user-hooks', userHookRoutes);
 app.use('/api/ollama-market', ollamaMarketRoutes);
 app.use('/api/tts-packs', ttsPackRoutes);
-app.use('/api/live', liveModeRoutes);
+await mountOptionalRoute('live', '/api/live');
 // 本地资源安装（ffmpeg / yt-dlp / whisper / DiffSinger / 语音包 / ACE-Step）
 app.use('/api/install', installRoutes);
 app.use('/api/plugins', pluginRoutes);
@@ -1209,7 +1241,10 @@ try {
     // 看并操作桌面机只依赖 WS 信令 + REST（activate 期零桌面专属动作；C# 代理与剪贴板
     // powershell 都是被控会话内**按需**拉起，移动端走不到那条路径）。
     // 被控端（屏幕采集/输入注入/rc:* IPC）仍仅桌面可用 —— RemoteControlHost 无 electronAPI 自动跳过。
-    await registerPkgOrSource('remote-control', () => mgr.registerBuiltin(remoteControlManifest, remoteControlModule));
+    await registerPkgOrSource('remote-control', async () => {
+      const { remoteControlManifest, remoteControlModule } = await import('./plugins/remote-control.js');
+      await mgr.registerBuiltin(remoteControlManifest, remoteControlModule);
+    });
     // android-mirror（安卓远控 / scrcpy）：依赖本机 adb 与 tools/scrcpy，只登记桌面端。
     // 默认开启 —— 不点「连接」时不产生任何进程。
     if (!process.env.MOBILE_MODE) {
@@ -1228,6 +1263,7 @@ try {
         await mgr.registerBuiltin(m, skinsPkg.entryPath, true);
       }
     } else {
+      const { registerBuiltinSkins } = await import('./plugins/skins.js');
       await registerBuiltinSkins();
     }
     // 剪辑模式（P4）：后端接口 + /clip 路由 + 模式元数据都随插件；桌面与移动端都注册
@@ -1245,7 +1281,10 @@ try {
       await mgr.registerBuiltin(directorModeManifest, directorModeModule);
     });
     // 智造设计：空间 / 室内 / 结构 / 机械评审工作台，桌面与移动共用同一路由。
-    await registerPkgOrSource('design-studio', () => mgr.registerBuiltin(designStudioManifest, designStudioModule));
+    await registerPkgOrSource('design-studio', async () => {
+      const { designStudioManifest, designStudioModule } = await import('./plugins/design-studio.js');
+      await mgr.registerBuiltin(designStudioManifest, designStudioModule);
+    });
     // 小说工作室：独立创作模式，桌面与移动端同时注册。
     await registerPkgOrSource('novel-studio', async () => {
       const { novelStudioManifest, novelStudioModule } = await import('./plugins/novel-studio.js');
@@ -1265,15 +1304,29 @@ try {
       const { rpaModeManifest, rpaModeModule } = await import('./plugins/rpa-mode.js');
       await mgr.registerBuiltin(rpaModeManifest, rpaModeModule);
     });
+    // 嵌入式开发模式（Pro / 桌面端）：纯视图插件，贡献 /embedded 路由。P0 串口/模拟/判分/
+    // 证据全在共享层前端执行，无后端接口；移动端不注册（只保留课程与模拟实验本身）。
+    if (!process.env.MOBILE_MODE) {
+      await registerPkgOrSource('embedded-mode', async () => {
+        const { embeddedModeManifest, embeddedModeModule } = await import('./plugins/embedded-mode.js');
+        await mgr.registerBuiltin(embeddedModeManifest, embeddedModeModule);
+      });
+    }
     // 学习模式（Pro）：纯视图插件，页面入口随插件选择集裁剪；学习数据与 API 留在基座。
-    await registerPkgOrSource('learning-mode', () => mgr.registerBuiltin(learningModeManifest, learningModeModule));
+    await registerPkgOrSource('learning-mode', async () => {
+      const { learningModeManifest, learningModeModule } = await import('./plugins/learning-mode.js');
+      await mgr.registerBuiltin(learningModeManifest, learningModeModule);
+    });
     // 视觉学习模式（Pro）：独立顶层模式，按数学、物理、医学等科目组织可视化场景。
-    await registerPkgOrSource(
-      'visual-learning-mode',
-      () => mgr.registerBuiltin(visualLearningModeManifest, visualLearningModeModule),
-    );
+    await registerPkgOrSource('visual-learning-mode', async () => {
+      const { visualLearningModeManifest, visualLearningModeModule } = await import('./plugins/visual-learning-mode.js');
+      await mgr.registerBuiltin(visualLearningModeManifest, visualLearningModeModule);
+    });
     // 求职工作台（Pro / 桌面与移动）：数据首版留前端本地，插件负责路由与求职场景提示词。
-    await registerPkgOrSource('career-mode', () => mgr.registerBuiltin(careerModeManifest, careerModeModule));
+    await registerPkgOrSource('career-mode', async () => {
+      const { careerModeManifest, careerModeModule } = await import('./plugins/career-mode.js');
+      await mgr.registerBuiltin(careerModeManifest, careerModeModule);
+    });
     // 游戏工作室（Pro / 桌面端）：完整 OpenGame Studio 运行时 + 游戏制作人智能体。
     // 与顶栏“AI 代玩”浏览器游戏窗完全分离；移动端不注册该模式。
     if (!process.env.MOBILE_MODE) {
@@ -1282,10 +1335,21 @@ try {
         await mgr.registerBuiltin(gameStudioManifest, gameStudioModule);
       });
     }
+    // Game Pilot（桌面端 / Pro）：游戏工作室 AI 试玩员。注册为未启用（registerBuiltin 默认
+    // enabled=false），需在插件管理里手动开启 —— 它能控制系统级键鼠，不做默认开启。
+    if (!process.env.MOBILE_MODE) {
+      await registerPkgOrSource('game-pilot', async () => {
+        const { gamePilotManifest, gamePilotModule } = await import('./plugins/game-pilot.js');
+        await mgr.registerBuiltin(gamePilotManifest, gamePilotModule);
+      });
+    }
     // 移动端一级模式包含运维 / 安全 / 店铺，因此这三个插件的后端模块必须与前端页面
     // 同时注册；只恢复数据库里的 enabled 状态而不注册模块，会让 UI 调用的
     // /plugin/{ops-shell,sec-lab,shop-ops}/* 全部落 404。
-    await registerPkgOrSource('ops-shell', () => mgr.registerBuiltin(opsShellManifest, opsShellModule, true));
+    await registerPkgOrSource('ops-shell', async () => {
+      const { opsShellManifest, opsShellModule } = await import('./plugins/ops-shell.js');
+      await mgr.registerBuiltin(opsShellManifest, opsShellModule, true);
+    });
     // CICD / Java 仍属桌面重工作台：移动端没有本地发布与 JVM 项目环境。
     if (!process.env.MOBILE_MODE) {
       // CICD 流水线插件：本地一键发布（打包→备份→上传→重启），复用 ops-shell SSH 连接
@@ -1301,9 +1365,15 @@ try {
       });
     }
     // 安全工作台：授权范围内的侦察/扫描/审计（护栏：授权范围 + 危险动作黑名单 + 全量审计）
-    await registerPkgOrSource('sec-lab', () => mgr.registerBuiltin(secLabManifest, secLabModule, true));
+    await registerPkgOrSource('sec-lab', async () => {
+      const { secLabManifest, secLabModule } = await import('./plugins/sec-lab.js');
+      await mgr.registerBuiltin(secLabManifest, secLabModule, true);
+    });
     // 店铺运营（亚马逊/淘宝/1688/跨境中转仓）：P0 只读 + 店铺连接管理
-    await registerPkgOrSource('shop-ops', () => mgr.registerBuiltin(shopOpsManifest, shopOpsModule, true));
+    await registerPkgOrSource('shop-ops', async () => {
+      const { shopOpsManifest, shopOpsModule } = await import('./plugins/shop-ops.js');
+      await mgr.registerBuiltin(shopOpsManifest, shopOpsModule, true);
+    });
     // ★ 随包的可后装插件（--plugins=<optional id> 时打包脚本把它们拷进 builtin）：
     //   注册为**未启用**（registerBuiltin 默认 enabled=false），插件管理里可见、可手动开启。
     //   可后装插件的语义就是"装了不等于要用"—— 自动启用会让每个装包用户凭空多出一堆工具与权限。
