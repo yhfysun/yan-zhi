@@ -5,9 +5,36 @@
 //   · experiment_id 必须过 isEmbeddedExperimentId 形态校验（挡脏数据入库）；
 //   · 只存摘要（serial_summary / build_log_digest ≤400 字符），完整串口日志不进库；
 //   · 同一实验以 recorded_at 最新一条为准（列表 DESC，课程侧取首条）。
+// §6.2（P0）：新增**烧录/擦除审计**（独立表 + 幂等迁移 + 用户隔离）与 i18n 标签，
+//   改写闪存的危险动作全部留痕，可按 user 查询；证据/日志/审计三表都强制 user 维度。
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
 import { isEmbeddedExperimentId, type EmbeddedLessonEvidence } from '@yan-zhi/shared';
+
+/**
+ * §6.2 烧录/擦除审计表 + §6.3 迁移幂等。
+ * 用 IF NOT EXISTS，可重复执行（进程重启 / 测试调用两次都不报错），
+ * 故本模块加载时调用一次；测试可直接再调一次验证幂等。
+ */
+export function ensureEmbeddedAuditSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS embedded_flash_audit (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'guest',
+      board_id TEXT NOT NULL,
+      chip TEXT NOT NULL DEFAULT '',
+      action TEXT NOT NULL CHECK (action IN ('flash','erase')),
+      ok INTEGER NOT NULL CHECK (ok IN (0,1)),
+      kind TEXT NOT NULL DEFAULT '',
+      port TEXT NOT NULL DEFAULT '',
+      message_digest TEXT NOT NULL DEFAULT '',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_embedded_audit_user
+      ON embedded_flash_audit(user_id, board_id, created_at DESC);
+  `);
+}
+ensureEmbeddedAuditSchema();
 
 export class EmbeddedStoreError extends Error {
   constructor(readonly code: 'INVALID_INPUT' | 'NOT_FOUND', message: string) {
@@ -142,4 +169,74 @@ export function listEmbeddedOpLogs(userId: string, boardId?: string, limit = 50)
   return rows.map((r) => ({
     id: r.id, boardId: r.board_id, action: r.action, ok: Boolean(r.ok), kind: r.kind, message: r.message_digest, createdAt: r.created_at,
   }));
+}
+
+// ───────────────────────────── §6.2 烧录/擦除审计 ─────────────────────────────
+
+export interface FlashAuditEntry {
+  readonly boardId: string;
+  readonly chip?: string;
+  readonly action: 'flash' | 'erase';
+  readonly ok: boolean;
+  readonly kind?: string;
+  readonly port?: string;
+  readonly message?: string;
+}
+
+/** 记录一次改写板卡闪存的危险动作（flash/erase），按用户隔离。 */
+export function insertEmbeddedFlashAudit(userId: string, entry: FlashAuditEntry): string {
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO embedded_flash_audit
+      (id, user_id, board_id, chip, action, ok, kind, port, message_digest, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    userId || 'guest',
+    String(entry.boardId).slice(0, 64),
+    String(entry.chip ?? '').slice(0, 64),
+    entry.action,
+    entry.ok ? 1 : 0,
+    (entry.kind ?? '').slice(0, 40),
+    String(entry.port ?? '').slice(0, 64),
+    (entry.message ?? '').slice(0, 400),
+    Date.now(),
+  );
+  return id;
+}
+
+export function listEmbeddedFlashAudit(userId: string, opts: { boardId?: string; action?: 'flash' | 'erase'; limit?: number } = {}): Array<{
+  id: string; boardId: string; chip: string; action: string; ok: boolean; kind: string; port: string; message: string; createdAt: number;
+}> {
+  const clauses = ['user_id = ?'];
+  const params: (string | number)[] = [userId || 'guest'];
+  if (opts.boardId) { clauses.push('board_id = ?'); params.push(opts.boardId); }
+  if (opts.action) { clauses.push('action = ?'); params.push(opts.action); }
+  const limit = Math.min(Math.max(opts.limit ?? 100, 1), 500);
+  const rows = db.prepare(
+    `SELECT * FROM embedded_flash_audit WHERE ${clauses.join(' AND ')} ORDER BY created_at DESC LIMIT ?`,
+  ).all(...params, limit) as Array<{
+    id: string; board_id: string; chip: string; action: string; ok: number; kind: string; port: string; message_digest: string; created_at: number;
+  }>;
+  return rows.map((r) => ({
+    id: r.id, boardId: r.board_id, chip: r.chip, action: r.action, ok: Boolean(r.ok), kind: r.kind, port: r.port, message: r.message_digest, createdAt: r.created_at,
+  }));
+}
+
+/** §6.2 本地化：审计/操作动作的 i18n 标签键（UI 侧用 t() 渲染，后端只回结构化 code）。 */
+export const EMBEDDED_ACTION_LABEL_KEYS = {
+  detect: 'embedded.action.detect',
+  build: 'embedded.action.build',
+  flash: 'embedded.action.flash',
+  erase: 'embedded.action.erase',
+  monitor: 'embedded.action.monitor',
+  'serial-open': 'embedded.action.serialOpen',
+  'serial-close': 'embedded.action.serialClose',
+} as const;
+
+export type EmbeddedActionLabelKey = (typeof EMBEDDED_ACTION_LABEL_KEYS)[keyof typeof EMBEDDED_ACTION_LABEL_KEYS];
+
+/** 动作 → i18n 标签键；未知动作回落通用键。 */
+export function embeddedActionLabelKey(action: string): string {
+  return EMBEDDED_ACTION_LABEL_KEYS[action as keyof typeof EMBEDDED_ACTION_LABEL_KEYS] ?? 'embedded.action.other';
 }

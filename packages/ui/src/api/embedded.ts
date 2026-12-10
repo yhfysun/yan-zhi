@@ -77,6 +77,8 @@ export interface EmbeddedFrameDto {
 export interface EmbeddedFramesDto {
   frames: EmbeddedFrameDto[];
   closed: boolean;
+  reconnectable?: boolean;
+  lastSummary?: string;
 }
 
 export interface EmbeddedEvidenceDto {
@@ -122,11 +124,38 @@ export function embeddedOpenSerial(req: {
   baud?: number;
   host?: string;
   tcpPort?: number;
+  /** §1.3 TCP 远程桥鉴权/加密/心跳（仅 tcp 生效）。 */
+  token?: string;
+  tls?: boolean;
+  heartbeatMs?: number;
+  reconnect?: boolean;
 }): Promise<EmbeddedApiResult<EmbeddedSessionDto>> {
   return apiFetch<EmbeddedSessionDto>(`${BASE}/serial/open`, {
     method: 'POST',
     body: JSON.stringify(req),
   });
+}
+
+/** §6.2 全片擦除：显式确认（confirm=true），后端审计。 */
+export function embeddedErase(args: { boardId: string; port?: string; confirm: true }): Promise<EmbeddedApiResult<EmbeddedToolchainDto>> {
+  return apiFetch<EmbeddedToolchainDto>(`${BASE}/toolchain/erase`, {
+    method: 'POST',
+    body: JSON.stringify(args),
+  });
+}
+
+/** §2.3 arduino-cli core 安装引导（update-index → core install，可离线 --additional-urls）。 */
+export function embeddedCoreInstall(args: { ref: string; additionalUrls?: string[] }): Promise<EmbeddedApiResult<{ ok: boolean; ref: string; steps: Array<{ argv: string[]; ok: boolean; code: number; digest: string }> }>> {
+  return apiFetch(`${BASE}/toolchain/core-install`, {
+    method: 'POST',
+    body: JSON.stringify(args),
+  });
+}
+
+/** §6.2 烧录/擦除审计（按当前用户隔离）。 */
+export function embeddedFlashAudit(params: { boardId?: string; action?: 'flash' | 'erase' } = {}): Promise<EmbeddedApiResult<{ audit: Array<{ id: string; boardId: string; chip: string; action: string; ok: boolean; kind: string; port: string; message: string; createdAt: number }> }>> {
+  const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null) as [string, string][]).toString();
+  return apiFetch(`${BASE}/audit/flash${q ? `?${q}` : ''}`);
 }
 
 export function embeddedWrite(id: string, payload: string): Promise<EmbeddedApiResult<{ ok: boolean; seq: number }>> {

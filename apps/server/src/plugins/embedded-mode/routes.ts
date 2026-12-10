@@ -13,9 +13,11 @@ import path from 'node:path';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import {
+  EMBEDDED_BOARD_PROFILES,
   embeddedBoardProfileOf,
-  planToolchainCommand,
   runToolchain,
+  planErase,
+  planCoreInstall,
   type EmbeddedBoardProfile,
   type ProcessResult,
   type ProcessRunner,
@@ -25,8 +27,10 @@ import {
   EmbeddedStoreError,
   insertEmbeddedEvidence,
   insertEmbeddedOpLog,
-  latestEmbeddedEvidence,
+  insertEmbeddedFlashAudit,
   listEmbeddedEvidence,
+  listEmbeddedFlashAudit,
+  latestEmbeddedEvidence,
   listEmbeddedOpLogs,
 } from '../../services/embedded-store.js';
 import {
@@ -140,6 +144,13 @@ async function runAction(req: Request, res: Response, action: 'detect' | 'build'
     kind: outcome.kind,
     message: [outcome.message, outcome.hint].filter(Boolean).join('；'),
   });
+  // §6.2 烧录是改写闪存的危险动作 → 独立审计（按用户隔离）。
+  if (action === 'flash') {
+    insertEmbeddedFlashAudit(userId, {
+      boardId: profile.id, chip: profile.chip, action: 'flash', ok: outcome.ok,
+      kind: outcome.kind, port: String(vars.port ?? ''), message: [outcome.message, outcome.hint].filter(Boolean).join('；'),
+    });
+  }
   res.status(outcome.ok ? 200 : 400).json({
     action,
     ok: outcome.ok,
@@ -149,6 +160,50 @@ async function runAction(req: Request, res: Response, action: 'detect' | 'build'
     detail: outcome.detail,
     manualFlash: action === 'flash' ? outcome.kind === 'manual-required' : undefined,
   });
+}
+
+/** §6.2 全片擦除：显式确认 + 白名单命令 + 审计。esp-idf 走 idf.py erase；其余引导专用工具。 */
+async function runErase(req: Request, res: Response): Promise<void> {
+  const profile = profileOf(req, res);
+  if (!profile) return;
+  const userId = userIdOf(req);
+  if (req.body?.confirm !== true) {
+    fail(res, 400, 'CONFIRM_REQUIRED', '擦除必须显式确认（confirm=true）', '该操作会清空板卡闪存，不可逆');
+    return;
+  }
+  const port = String(req.body?.port ?? '');
+  const plan = planErase(profile, port ? { port } : {});
+  if (plan.error || !plan.argv.length) {
+    const kind = profile.toolchain === 'keil-c51' ? 'manual-required' : 'plan-error';
+    insertEmbeddedOpLog(userId, { boardId: profile.id, action: 'monitor', ok: false, kind, message: plan.error ?? '擦除计划为空' });
+    insertEmbeddedFlashAudit(userId, { boardId: profile.id, chip: profile.chip, action: 'erase', ok: false, kind, port, message: plan.error ?? '' });
+    res.status(400).json({ action: 'erase', ok: false, kind, message: plan.error ?? '该板卡不支持安全擦除' });
+    return;
+  }
+  const result = await processRunner(plan.argv, { timeoutMs: COMMAND_TIMEOUT_MS });
+  const ok = result.code === 0;
+  const message = (ok ? '擦除完成' : (result.stderr || result.stdout || `退出码 ${result.code}`)).slice(0, 400);
+  insertEmbeddedOpLog(userId, { boardId: profile.id, action: 'monitor', ok, kind: ok ? 'success' : 'flash-failed', message });
+  insertEmbeddedFlashAudit(userId, { boardId: profile.id, chip: profile.chip, action: 'erase', ok, kind: ok ? 'success' : 'flash-failed', port, message });
+  res.status(ok ? 200 : 400).json({ action: 'erase', ok, message });
+}
+
+/** §2.3 arduino-cli core 安装引导：update-index → core install（可离线 --additional-urls），逐条白名单执行。 */
+async function runCoreInstall(req: Request, res: Response): Promise<void> {
+  const userId = userIdOf(req);
+  const ref = String(req.body?.ref ?? '');
+  const urls = Array.isArray(req.body?.additionalUrls) ? (req.body.additionalUrls as unknown[]).map(String) : [];
+  const plan = planCoreInstall(ref, { additionalUrls: urls });
+  if (plan.error) { fail(res, 400, 'INVALID_INPUT', plan.error); return; }
+  const steps: Array<{ argv: readonly string[]; ok: boolean; code: number; digest: string }> = [];
+  for (const step of plan.steps) {
+    const r = await processRunner(step.argv, { timeoutMs: COMMAND_TIMEOUT_MS });
+    steps.push({ argv: step.argv, ok: r.code === 0, code: r.code, digest: (r.stdout || r.stderr || `退出码 ${r.code}`).slice(0, 200) });
+    if (r.code !== 0) break; // 第一步失败即停（不静默继续）
+  }
+  const ok = steps.length === plan.steps.length && steps.every((s) => s.ok);
+  insertEmbeddedOpLog(userId, { boardId: ref.slice(0, 64), action: 'build', ok, kind: ok ? 'success' : 'toolchain-missing', message: `core install ${ref}` });
+  res.status(ok ? 200 : 400).json({ ok, ref, steps });
 }
 
 export function createEmbeddedRouter(): Router {
@@ -180,6 +235,18 @@ export function createEmbeddedRouter(): Router {
   router.post('/toolchain/detect', (req: Request, res: Response) => void runAction(req, res, 'detect'));
   router.post('/toolchain/build', (req: Request, res: Response) => void runAction(req, res, 'build'));
   router.post('/toolchain/flash', (req: Request, res: Response) => void runAction(req, res, 'flash'));
+  router.post('/toolchain/erase', (req: Request, res: Response) => void runErase(req, res));
+  router.post('/toolchain/core-install', (req: Request, res: Response) => void runCoreInstall(req, res));
+
+  // §6.2 审计查询（按当前用户隔离）。
+  router.get('/audit/flash', (req: Request, res: Response) => {
+    res.json({
+      audit: listEmbeddedFlashAudit(userIdOf(req), {
+        boardId: req.query.boardId ? String(req.query.boardId) : undefined,
+        action: req.query.action === 'erase' ? 'erase' : req.query.action === 'flash' ? 'flash' : undefined,
+      }),
+    });
+  });
 
   /** 监视 = 打开真实串口只读会话（写者仍是协调器；断开自动释放）。 */
   router.post('/monitor', (req: Request, res: Response) => void openSession(req, res, req.body?.baud));
@@ -264,9 +331,14 @@ async function openSession(req: Request, res: Response, baud?: number) {
     host: req.body?.host ? String(req.body.host) : undefined,
     tcpPort: req.body?.tcpPort ? Number(req.body.tcpPort) : undefined,
     baud: Number(baud ?? 0) || undefined,
+    // §1.3 TCP 远程桥鉴权 + 加密 + 心跳（仅 tcp 生效，serial 忽略）
+    token: req.body?.token ? String(req.body.token) : undefined,
+    tls: req.body?.tls === true,
+    heartbeatMs: Number(req.body?.heartbeatMs ?? 0) || undefined,
+    reconnect: req.body?.reconnect === true,
   });
   if (!out.ok) {
-    const status = out.code === 'PORT_BUSY' ? 409 : out.code === 'SERIAL_UNAVAILABLE' ? 503 : out.code === 'OPEN_FAILED' ? 502 : 400;
+    const status = out.code === 'PORT_BUSY' ? 409 : out.code === 'SERIAL_UNAVAILABLE' ? 503 : out.code === 'OPEN_FAILED' ? 502 : out.code === 'AUTH_FAILED' ? 401 : 400;
     fail(res, status, out.code, out.message, 'hint' in out ? out.hint : undefined);
     return;
   }
@@ -274,18 +346,18 @@ async function openSession(req: Request, res: Response, baud?: number) {
 }
 
 function listBoards() {
-  return ['esp32-s3', 'arduino-uno', 'stc89c52'].map((id) => embeddedBoardProfileOf(id)).filter(Boolean).map((b) => ({
-    id: b!.id,
-    vendor: b!.vendor,
-    chip: b!.chip,
-    frameworks: b!.frameworks,
-    defaultBaud: b!.defaultBaud,
-    toolchain: b!.toolchain,
-    connect: b!.connect,
-    requirements: b!.requirements,
-    docsUrl: b!.docsUrl,
-    moduleSupport: b!.moduleSupport,
-    manualFlash: planToolchainCommand(b!, 'flash', { port: 'COM1', buildDir: 'x', baud: 9600 }) && requiresManual(b!),
+  return EMBEDDED_BOARD_PROFILES.map((b) => ({
+    id: b.id,
+    vendor: b.vendor,
+    chip: b.chip,
+    frameworks: b.frameworks,
+    defaultBaud: b.defaultBaud,
+    toolchain: b.toolchain,
+    connect: b.connect,
+    requirements: b.requirements,
+    docsUrl: b.docsUrl,
+    moduleSupport: b.moduleSupport,
+    manualFlash: requiresManual(b),
   }));
 }
 

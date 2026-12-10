@@ -26,6 +26,8 @@ import {
   embeddedDetect,
   embeddedBuild,
   embeddedFlash,
+  embeddedErase,
+  embeddedCoreInstall,
   embeddedOpenSerial,
   embeddedWrite,
   embeddedFrames,
@@ -54,12 +56,18 @@ const manualFlash = ref(false);
 const kind = ref<'serial' | 'tcp'>('serial');
 const host = ref('127.0.0.1');
 const tcpPort = ref(23);
+const token = ref('');
+const useTls = ref(false);
+const heartbeatSec = ref(15);
 const sessionId = ref('');
 const sessionLabel = ref('');
 const frames = ref<EmbeddedFrameDto[]>([]);
 const payload = ref('');
+const reconnectable = ref(false);
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
+// §2.3 core 安装引导：默认填当前板 FQBN 前缀（vendor:arch）。
+const coreRef = ref('');
 const curveChannelDef = ref('0,1'); // 默认取负载第 0、1 字节为两通道
 const boardProfile = computed(() => embeddedBoardProfileOf(boardId.value));
 const needsProject = computed(() => boardProfile.value?.toolchain !== 'keil-c51');
@@ -133,7 +141,13 @@ function startPoll(): void {
     const res = await embeddedFrames(sessionId.value, since);
     if ('error' in res) return;
     if (res.data.frames.length) frames.value = [...frames.value, ...res.data.frames].slice(-5000);
-    if (res.data.closed) { say('会话已在服务器侧断开'); void stopPoll(); }
+    if (res.data.closed) {
+      void stopPoll();
+      sessionId.value = '';
+      // §1.3 明确恢复：桥端断开不自动重开，仅给出「重连」入口与断线摘要。
+      if (res.data.reconnectable) { reconnectable.value = true; say(`连接断开${res.data.lastSummary ? `（${res.data.lastSummary}）` : ''}，可点「重连」显式恢复`); }
+      else say('会话已在服务器侧断开');
+    }
   }, 700);
 }
 
@@ -141,13 +155,26 @@ function stopPoll(): void {
   if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
 }
 
+function tcpOpenReq(): { kind: 'tcp'; host: string; tcpPort: number; token?: string; tls?: boolean; heartbeatMs?: number; reconnect?: boolean } {
+  return {
+    kind: 'tcp',
+    host: host.value,
+    tcpPort: tcpPort.value,
+    ...(token.value ? { token: token.value } : {}),
+    ...(useTls.value ? { tls: true } : {}),
+    ...(heartbeatSec.value > 0 ? { heartbeatMs: heartbeatSec.value * 1000 } : {}),
+    reconnect: true,
+  };
+}
+
 async function openSession(): Promise<void> {
   stopPoll();
   frames.value = [];
+  reconnectable.value = false;
   busy.value = true;
   const req = kind.value === 'serial'
     ? { kind: 'serial' as const, port: port.value, baud: baud.value }
-    : { kind: 'tcp' as const, host: host.value, tcpPort: tcpPort.value };
+    : tcpOpenReq();
   const res = await embeddedOpenSerial(req);
   busy.value = false;
   if ('error' in res) { say(`打开失败：${fail(res)}`); return; }
@@ -155,6 +182,12 @@ async function openSession(): Promise<void> {
   sessionLabel.value = res.data.label;
   startPoll();
   say(`已连接 ${res.data.kind}:${res.data.label}`);
+}
+
+/** §1.3 断线显式重连（不自动；用户点一下复用同一端点参数）。 */
+async function reconnectSession(): Promise<void> {
+  reconnectable.value = false;
+  await openSession();
 }
 
 async function closeSession(): Promise<void> {
@@ -203,7 +236,6 @@ const curvePaths = computed(() => {
   const { t, channels } = curve.value;
   const names = Object.keys(channels).filter((n) => channels[n].length > 1);
   if (!names.length || t.length < 2) return [] as { name: string; d: string }[];
-  const span = Math.max(...t, 1);
   return names.map((name) => {
     const vals = channels[name];
     const max = Math.max(...vals, 1);
@@ -225,6 +257,38 @@ function exportCsv(): void {
   a.click();
   URL.revokeObjectURL(url);
   say('已导出 CSV');
+}
+
+/** §6.2 全片擦除：显式确认 + 后端审计（esp-idf 可自动，其余引导专用工具/人工）。 */
+async function runErase(): Promise<void> {
+  // eslint-disable-next-line no-alert
+  if (typeof window !== 'undefined' && !window.confirm(`确认擦除 ${boardProfile.value?.chip} 全片闪存？此操作不可逆。`)) {
+    say('已取消擦除');
+    return;
+  }
+  busy.value = true;
+  const res = await embeddedErase({ boardId: boardId.value, port: port.value || undefined, confirm: true });
+  busy.value = false;
+  if ('error' in res) { say(`擦除失败：${fail(res)}`); return; }
+  toolResult.value = res.data;
+  say(`擦除：${res.data.ok ? '完成' : res.data.kind}`);
+}
+
+/** §2.3 一键装 core：默认装当前板 FQBN 前缀（vendor:arch）。 */
+async function runCoreInstall(): Promise<void> {
+  const ref = coreRef.value || arduinoFqbnPrefixFromBoard();
+  if (!ref) { say('该板非 arduino-cli 路线，无需 core 安装'); return; }
+  busy.value = true;
+  const res = await embeddedCoreInstall({ ref });
+  busy.value = false;
+  if ('error' in res) { say(`core 安装失败：${fail(res)}`); return; }
+  const last = res.data.steps[res.data.steps.length - 1];
+  say(`core ${ref}：${res.data.ok ? '安装成功' : `失败(${last?.digest.slice(0, 60) ?? '执行异常'})`}`);
+}
+
+function arduinoFqbnPrefixFromBoard(): string {
+  const m = /--fqbn\s+([A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.-]*)/.exec(boardProfile.value?.buildCommandTemplate ?? '');
+  return m ? m[1] : '';
 }
 
 async function syncEvidence(): Promise<void> {
@@ -277,6 +341,12 @@ onUnmounted(() => {
         <button :disabled="busy" @click="runDetect">探测工具链</button>
         <button v-if="needsProject" :disabled="busy" @click="runBuild">编译</button>
         <button :disabled="busy" @click="runFlash">烧录（需确认）</button>
+        <button :disabled="busy" class="danger" @click="runErase">擦除（需确认）</button>
+      </div>
+      <div class="ehp-field core">
+        <span>装核心</span>
+        <input v-model="coreRef" :placeholder="arduinoFqbnPrefixFromBoard() || 'arduino-cli core（如 STM32:stm32）'" />
+        <button class="ehp-mini" :disabled="busy" @click="runCoreInstall">core 安装</button>
       </div>
       <div v-if="manualFlash" class="ehp-warn">
         {{ boardProfile?.chip }} 的下载由图形工具（如 STC-ISP）完成：在工具里选 .hex、COM 口与波特率，点下载并按提示冷启动，再用下方真机串口验证。
@@ -306,10 +376,17 @@ onUnmounted(() => {
       <template v-else>
         <div class="ehp-field"><span>主机</span><input v-model="host" placeholder="192.168.1.20" /></div>
         <div class="ehp-field"><span>端口</span><input v-model.number="tcpPort" type="number" /></div>
+        <div class="ehp-field"><span>Token</span><input v-model="token" placeholder="言智串口桥鉴权（ser2net 原始流留空）" /></div>
+        <div class="ehp-field inline">
+          <label class="ehp-chk"><input type="checkbox" v-model="useTls" /> TLS 加密</label>
+          <label class="ehp-chk">心跳 <input v-model.number="heartbeatSec" type="number" style="width:56px" /> 秒</label>
+        </div>
+        <div class="ehp-hint">ser2net 原始流无鉴权：建议套 TLS/反向代理或改用言智串口桥并填 Token；心跳走 TCP keepalive，断开需手动「重连」（不自动重开）。</div>
       </template>
       <div class="ehp-btns">
         <button v-if="!sessionId" :disabled="busy" @click="openSession">连接</button>
         <button v-else class="danger" @click="closeSession">断开</button>
+        <button v-if="reconnectable && !sessionId" @click="reconnectSession">重连</button>
       </div>
 
       <div v-if="sessionId" class="ehp-io">
@@ -382,5 +459,22 @@ onUnmounted(() => {
 .ehp-tool { font-size: 13px; padding: 8px; border-radius: 6px; background: var(--el-fill-color-light); }
 .ehp-tool.ok { background: #f0f9eb; }
 .ehp-empty { font-size: 12px; color: var(--el-text-color-secondary); }
+.ehp-field.core { margin-top: 2px; }
+.ehp-field.inline { flex-wrap: wrap; }
+.ehp-field.inline input { flex: none; }
+.ehp-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--el-text-color-secondary); }
+.ehp-actions .mini.on { border-color: #e6a23c; color: #e6a23c; background: #fdf6ec; }
+.ehp-readout { font-size: 12px; font-family: monospace; color: var(--el-color-primary); }
+.ehp-curve { cursor: crosshair; }
+
+/* §6.1 320px 窄屏：单列堆叠、触控区加大，避免横向溢出 */
+@media (max-width: 360px) {
+  .ehp { gap: 10px; }
+  .ehp-col, .ehp-col.log { flex: 1 1 100%; min-width: 0; }
+  .ehp-field > span { width: 44px; }
+  .ehp-btns button, .send button, .ehp-mini, .ehp-actions .mini { min-height: 44px; }
+  .ehp-frames { max-height: 160px; }
+  .ehp-actions { gap: 6px; }
+}
 .ehp-logline { font-size: 12px; font-family: monospace; color: var(--el-text-color-regular); }
 </style>

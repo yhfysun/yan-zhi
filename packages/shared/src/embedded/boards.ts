@@ -79,11 +79,68 @@ export const STC89C52_PROFILE: EmbeddedBoardProfile = {
   },
 };
 
+/**
+ * ESP32-S3（ESP-IDF 路线）：与 arduino-cli 版同芯片，但走原生 idf.py 工具链。
+ * 用于方案 §2.1「ESP-IDF 真实适配器」——set-target/build/flash/monitor 全链，
+ * 覆盖 FreeRTOS/LWIFI/OTA 底层，适合进阶课。环境探测先 `idf.py --version`。
+ */
+export const ESP32_S3_IDF_PROFILE: EmbeddedBoardProfile = {
+  id: 'esp32-s3-idf',
+  vendor: 'Espressif',
+  chip: 'ESP32-S3 (ESP-IDF)',
+  frameworks: ['esp-idf'],
+  defaultBaud: 115200,
+  // idf.py 需先 source $IDF_PATH/export.sh 进入环境；服务端适配器把
+  // set-target 作为 build/flash 前置注入（见 toolchain.ts espIdfPrelude）。
+  uploadCommandTemplate: 'idf.py -p {port} flash',
+  monitorCommandTemplate: 'idf.py -p {port} monitor',
+  buildCommandTemplate: 'idf.py -DIDF_TARGET=esp32s3 build',
+  detectCommandTemplate: 'idf.py --version',
+  toolchain: 'esp-idf',
+  connect: 'usb-cdc',
+  requirements: ['ESP-IDF v5.x（idf.py + export.sh）', 'USB 串口驱动 (CP210x/CH343)'],
+  docsUrl: 'https://docs.espressif.com/projects/esp-idf/en/latest/esp32s3/',
+  moduleSupport: {
+    1: 'native', 2: 'native', 3: 'native', 4: 'native', 5: 'native',
+    6: 'native', 7: 'native', 8: 'external', 9: 'native',
+  },
+};
+
+/**
+ * STM32F103C8T6（Blue Pill 蓝 pill）：ARM Cortex-M3，走 arduino-cli 的 stm32duino core，
+ * FQBN `STM32:stm32:Generic_F103C8`。烧录经串口 STCFly（板载 USART1 + BOOT0 拉高进串口
+ * bootloader，CH340 转 USB），与「烧录=串口下载」的普中 51 同属 uart-bridge 路线，可直接
+ * 复用 arduino-cli 执行/白名单路径。片上原生 ADC(12b)/I2C/SPI/USART/bxCAN，无 WiFi/BLE。
+ * 定位第二块「完整真机」板：探测→编译→烧录→监视四步全走通。
+ */
+export const STM32F103_BLUEPILL_PROFILE: EmbeddedBoardProfile = {
+  id: 'stm32f103-c8t6',
+  vendor: 'ST',
+  chip: 'STM32F103C8T6 (Cortex-M3)',
+  frameworks: ['arduino', 'stm32cube'],
+  defaultBaud: 115200,
+  // STCFly 是 arduino-cli(stm32duino) 在 F1 串口 bootloader 下的上传方式，输出 "Performing STCFly..."。
+  uploadCommandTemplate: 'arduino-cli upload --fqbn STM32:stm32:Generic_F103C8 --port {port} {buildDir}',
+  monitorCommandTemplate: 'arduino-cli monitor -p {port} -c baud={baud}',
+  buildCommandTemplate: 'arduino-cli compile --fqbn STM32:stm32:Generic_F103C8 --output-dir {buildDir} {project}',
+  detectCommandTemplate: 'arduino-cli version',
+  toolchain: 'arduino-cli',
+  connect: 'uart-bridge',
+  requirements: ['arduino-cli', 'STM32 core (stm32duino)', 'CH340 串口驱动', '上电时 BOOT0=1 进串口下载模式'],
+  docsUrl: 'https://github.com/stm32duino/Arduino_Core_STM32',
+  moduleSupport: {
+    1: 'native', 2: 'native', 3: 'native', 4: 'native', 5: 'native',
+    6: 'external', 7: 'external', 8: 'native', 9: 'native',
+  },
+};
+
 /** 板卡总表：id → profile。实验通过 boardProfileId 绑定。 */
 export const EMBEDDED_BOARD_PROFILES: readonly EmbeddedBoardProfile[] = [
   ESP32_S3_PROFILE,
+  ESP32_S3_IDF_PROFILE,
   UNO_PROFILE,
   STC89C52_PROFILE,
+  STM32F103_BLUEPILL_PROFILE,
 ];
 
 const BY_ID = new Map(EMBEDDED_BOARD_PROFILES.map((b) => [b.id, b]));

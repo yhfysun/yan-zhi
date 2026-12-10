@@ -118,6 +118,112 @@ export function needsManualFlash(profile: EmbeddedBoardProfile): boolean {
   return profile.toolchain === 'keil-c51';
 }
 
+/**
+ * 全片擦除命令规划（§6.2：烧录/擦除均走白名单且需显式确认+审计）。
+ * esp-idf → `idf.py -p {port} erase`；arduino-cli 无稳定通用擦除（返回错误引导用专用工具）；
+ * keil-c51 → 人工（STC-ISP 内有擦除）。返回的 argv 仍由调用方 execFile 执行。
+ */
+export function planErase(profile: EmbeddedBoardProfile, vars: { readonly port?: string } = {}): CommandPlan {
+  if (profile.toolchain === 'esp-idf') {
+    if (vars.port !== undefined && !isSafeSerialPort(vars.port)) return { argv: [], error: `非法串口名：${vars.port}` };
+    return { argv: ['idf.py', '-p', vars.port ?? '', 'erase'].filter((a, i) => !(i === 2 && !vars.port)) };
+  }
+  if (profile.toolchain === 'keil-c51') {
+    return { argv: [], error: `${profile.chip} 的擦除/下载由图形工具（STC-ISP）完成，无安全 CLI` };
+  }
+  if (profile.toolchain === 'arduino-cli') {
+    return { argv: [], error: `${profile.chip} 的 arduino-cli 无通用全片擦除；如需擦除请用厂商工具（STM32CubeProgrammer / pico-examples UF2）` };
+  }
+  return { argv: [], error: '该板卡未配置擦除能力' };
+}
+
+// ───────────────────────────── 2.1 ESP-IDF 真实适配器 ─────────────────────────────
+
+/**
+ * ESP-IDF 工程在执行 build/flash/monitor 前需选定目标芯片。适配器把它拆成一条
+ * 前置命令 `idf.py set-target <target>`，与 profile 的 build/flash 模板同走白名单。
+ * target 形态严格校验（挡注入），仅小写字母数字与下划线。
+ */
+export function espIdfSetTargetPlan(target: string): CommandPlan {
+  const t = String(target ?? '').trim();
+  if (!/^[a-z0-9_]{2,24}$/.test(t)) return { argv: [], error: `非法 IDF_TARGET：${t || '(空)'}` };
+  const argv = ['idf.py', 'set-target', t];
+  if (!EMBEDDED_TOOL_WHITELIST['esp-idf'].map((s) => s.toLowerCase()).includes('idf.py')) {
+    return { argv, error: 'idf.py 不在 esp-idf 白名单内（内部错误）' };
+  }
+  return { argv };
+}
+
+/** ESP-IDF 环境探测：先决环境变量 + `idf.py --version` 命令计划。 */
+export interface EspIdfEnvProbe {
+  readonly requiredEnv: readonly string[];
+  readonly detect: CommandPlan;
+  readonly missingHint?: string;
+}
+
+export function espIdfEnvProbe(env: Record<string, string | undefined> = {}): EspIdfEnvProbe {
+  const required = ['IDF_PATH', 'IDF_TOOLS_PATH'];
+  const missing = required.filter((k) => !env[k]);
+  return {
+    requiredEnv: required,
+    detect: planToolchainCommand(
+      { id: 'esp-idf', toolchain: 'esp-idf', detectCommandTemplate: 'idf.py --version' } as EmbeddedBoardProfile,
+      'detect',
+    ),
+    missingHint: missing.length
+      ? `未检测到环境变量 ${missing.join(', ')}；请先 source $IDF_PATH/export.sh 进入 ESP-IDF 环境`
+      : undefined,
+  };
+}
+
+// ───────────────────────────── 2.3 arduino-cli core 安装引导 ─────────────────────────────
+
+/** core 包名（FQBN 前缀或全 FQBN）：vendor:arch[:board]，各段限安全字符。 */
+function isSafeCoreRef(value: string): boolean {
+  return /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}){0,2}$/.test(value);
+}
+
+/** 板卡 profile 的 FQBN 前缀（vendor:arch），从 buildCommandTemplate 里正则抽出。 */
+export function arduinoFqbnPrefix(profile: EmbeddedBoardProfile): string | undefined {
+  const m = /--fqbn\s+([A-Za-z0-9][A-Za-z0-9_.-]*:[A-Za-z0-9][A-Za-z0-9_.-]*)/.exec(profile.buildCommandTemplate ?? '');
+  return m ? m[1] : undefined;
+}
+
+export interface CoreInstallOptions {
+  /** 离线/第三方 core 索引 URL（package index JSON）。 */
+  readonly additionalUrls?: readonly string[];
+}
+
+/**
+ * 规划 arduino-cli core 安装命令（白名单内、无 shell）：
+ *  update-index（可带 --additional-urls）→ core install <ref>。
+ * 返回按序执行的多条 argv；调用方逐条 execFile。非法 ref/URL 一律拒绝并说明原因。
+ */
+export function planCoreInstall(ref: string, opts: CoreInstallOptions = {}): { steps: CommandPlan[]; error?: string } {
+  const coreRef = ref.trim();
+  if (!isSafeCoreRef(coreRef)) return { steps: [], error: `非法 core 标识：${coreRef || '(空)'}` };
+  const urls = (opts.additionalUrls ?? []).map((u) => u.trim()).filter(Boolean);
+  for (const u of urls) {
+    if (!/^https?:\/\/[A-Za-z0-9._~:/?#@!$&'()*+,;=%-]{1,512}$/.test(u)) {
+      return { steps: [], error: `非法索引 URL：${u.slice(0, 80)}` };
+    }
+  }
+  const steps: CommandPlan[] = [];
+  const update = urls.length ? ['arduino-cli', 'core', 'update-index', '--additional-urls', urls.join(',')] : ['arduino-cli', 'core', 'update-index'];
+  steps.push({ argv: update });
+  const install = urls.length
+    ? ['arduino-cli', 'core', 'install', coreRef, '--additional-urls', urls.join(',')]
+    : ['arduino-cli', 'core', 'install', coreRef];
+  steps.push({ argv: install });
+  for (const s of steps) {
+    const exe = s.argv[0].toLowerCase();
+    if (!EMBEDDED_TOOL_WHITELIST['arduino-cli'].map((x) => x.toLowerCase()).includes(exe)) {
+      return { steps: [], error: `命令被白名单拒绝：${s.argv[0]}` };
+    }
+  }
+  return { steps };
+}
+
 export type EmbeddedFailureKind =
   | 'toolchain-missing'
   | 'driver-missing'

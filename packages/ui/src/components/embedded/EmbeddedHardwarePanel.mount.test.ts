@@ -11,6 +11,9 @@ const api = vi.hoisted(() => ({
   embeddedDetect: vi.fn(),
   embeddedBuild: vi.fn(),
   embeddedFlash: vi.fn(),
+  embeddedErase: vi.fn(),
+  embeddedCoreInstall: vi.fn(),
+  embeddedFlashAudit: vi.fn(),
   embeddedOpenSerial: vi.fn(),
   embeddedWrite: vi.fn(),
   embeddedFrames: vi.fn(),
@@ -60,6 +63,8 @@ beforeEach(() => {
   ], closed: false } });
   api.embeddedClose.mockResolvedValue({ data: { ok: true, summary: 'rx=1 tx=0' } });
   api.embeddedPushEvidence.mockResolvedValue({ data: { ok: true, id: 'e1' } });
+  api.embeddedErase.mockResolvedValue({ data: { action: 'erase', ok: true, kind: 'success', message: '擦除完成' } });
+  api.embeddedCoreInstall.mockResolvedValue({ data: { ok: true, ref: 'STM32:stm32', steps: [{ argv: [], ok: true, code: 0, digest: 'ok' }, { argv: [], ok: true, code: 0, digest: 'ok' }] } });
 });
 
 async function mount(props: Record<string, string> = {}): Promise<HTMLElement> {
@@ -110,5 +115,40 @@ describe('EmbeddedHardwarePanel', () => {
     const pushed = api.embeddedPushEvidence.mock.calls[0][0];
     expect(pushed.status).toBe('real-pass');
     expect(getEmbeddedEvidence('嵌入式开发', 'embedded-l5', 'embedded-l5-uart')?.status).toBe('real-pass');
+  });
+
+  it('core 安装按钮以板卡 FQBN 前缀调用后端', async () => {
+    const root = await mount();
+    btn(root, 'core 安装')!.click();
+    await settle();
+    expect(api.embeddedCoreInstall).toHaveBeenCalledWith({ ref: 'esp32:esp32' });
+    expect(root.textContent).toContain('安装成功');
+  });
+
+  it('擦除需确认（stub confirm=true）→ 透传 confirm', async () => {
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const root = await mount();
+    btn(root, '擦除')!.click();
+    await settle();
+    expect(api.embeddedErase).toHaveBeenCalledWith(expect.objectContaining({ boardId: 'esp32-s3', confirm: true }));
+    confirmSpy.mockRestore();
+  });
+
+  it('TCP 远程页显示 token / TLS 鉴权字段', async () => {
+    const root = await mount();
+    btn(root, 'TCP 远程')!.click();
+    await settle();
+    const placeholders = Array.from(root.querySelectorAll('input')).map((i) => i.getAttribute('placeholder') ?? '');
+    expect(placeholders.some((p) => p.includes('鉴权'))).toBe(true);
+    expect(root.textContent).toContain('TLS');
+  });
+
+  it('桥端断开且 reconnectable → 出现「重连」按钮', async () => {
+    api.embeddedFrames.mockResolvedValue({ data: { frames: [], closed: true, reconnectable: true, lastSummary: 'rx=1 tx=0' } });
+    const root = await mount();
+    btn(root, '连接')!.click();
+    await new Promise((r) => setTimeout(r, 800));
+    await settle();
+    expect(btn(root, '重连')).toBeTruthy();
   });
 });
