@@ -70,6 +70,9 @@ describe('TrajectoryView', () => {
     expect(text).toContain('缓存命中 50%');
     // 子智能体下钻条 + 导出按钮
     expect(text).toContain('explore');
+    // 树形默认：子智能体流程作为可折叠分组挂在父调用下（完整流程）
+    expect(document.querySelector('.sub-group')).toBeTruthy();
+    expect(text).toContain('子智能体 · explore');
     app.unmount();
   });
 

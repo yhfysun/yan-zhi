@@ -112,6 +112,13 @@
         </el-button>
       </el-tooltip>
 
+      <!-- ★ 会话轨迹（2026-12-10 对标 DSH）：当前会话一键看完整执行流程（主流程 + 子智能体树 + 工具结果配对）。 -->
+      <el-tooltip v-if="!isMobile && store.currentConvId" content="查看会话轨迹（完整流程）" placement="bottom">
+        <el-button size="small" circle @click="trajOpen = true" aria-label="会话轨迹">
+          <el-icon><Share /></el-icon>
+        </el-button>
+      </el-tooltip>
+
       <ChatFilePanel v-if="!isMobile" />
 
       <el-dropdown v-if="!isMobile" trigger="click">
@@ -166,11 +173,17 @@
       </router-link>
     </div>
   </div>
+
+  <!-- 会话轨迹全屏抽屉 -->
+  <el-dialog v-model="trajOpen" fullscreen :show-close="true" class="traj-dialog" append-to-body>
+    <TrajectoryView v-if="trajOpen && store.currentConvId" :conversation-id="store.currentConvId" @back="trajOpen = false" />
+  </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue';
-import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search } from '@element-plus/icons-vue';
+import { computed, onMounted, ref } from 'vue';
+import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search, Share } from '@element-plus/icons-vue';
+import TrajectoryView from '../../views/TrajectoryView.vue';
 import { useChat } from '../../composables/chat/useChat';
 import { openMobileNavDrawer } from '../../composables/useMobileNavDrawer';
 import { usePlatform } from '../../composables/usePlatform';
@@ -190,6 +203,7 @@ const {
 
 const settingsStore = useSettingsStore();
 const spaceStore = useSpaceStore();
+const trajOpen = ref(false);
 // 所属空间（2026-10-23）：只读展示，空间列表一般侧栏已加载；为空时这里补一次
 const convSpace = computed(() => {
   const id = currentConv.value?.spaceId;

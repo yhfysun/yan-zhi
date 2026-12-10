@@ -32,6 +32,10 @@
 
     <!-- 维度切换 -->
     <div class="dim-row">
+      <span class="dim-label">布局</span>
+      <button :class="{ on: layout === 'tree' }" @click="layout = 'tree'">树形</button>
+      <button :class="{ on: layout === 'flat' }" @click="layout = 'flat'">平铺</button>
+      <span class="dim-sep"></span>
       <span class="dim-label">维度</span>
       <button v-for="d in dims" :key="d.k" :class="{ on: dim === d.k }" @click="dim = d.k">{{ d.t }}</button>
       <template v-if="summary.subAgents?.length">
@@ -84,44 +88,56 @@
         </div>
       </template>
 
-      <!-- 轨迹视图：带类型徽标的步骤卡 -->
+      <!-- 轨迹视图：树形（主流程 + 折叠的子智能体流程）/ 平铺 -->
       <template v-else>
         <div v-if="focusSub" class="focus-bar">正在查看子智能体「{{ focusSubName }}」的 {{ displaySteps.length }} 步 · <span class="fb-link" @click="focusSub = ''">返回全部</span></div>
-        <div v-for="s in visibleSteps" :key="s.id" class="step" :data-step="s.id"
-          :class="['type-' + s.type, { 'sub-indent': s.subAgent, 'hit': s.id === activeHit }]">
-          <div class="step-rail">
-            <span class="step-badge" :class="s.type">{{ typeLabel(s) }}</span>
-            <span v-if="s.subAgent" class="step-sub" :title="'只看 ' + s.subAgent.name" @click.stop="focusSubAgent(s.subAgent.id)">{{ s.subAgent.name }} ›</span>
+        <template v-for="row in visibleRows" :key="row.kind === 'sub' ? 'g' + row.g.id : row.s.id">
+          <!-- 子智能体分组头 -->
+          <div v-if="row.kind === 'sub'" class="sub-group" :style="{ marginLeft: row.depth * 18 + 'px' }"
+            @click="toggleGroup(row.g.id)">
+            <span class="sg-arrow">{{ subCollapsed[row.g.id] ? '▸' : '▾' }}</span>
+            <span class="sg-name">子智能体 · {{ row.g.name }}</span>
+            <span class="sg-meta">{{ row.g.steps.length }} 步 · {{ fmtNum(row.g.tokens) }} tok</span>
+            <span class="sg-hint">{{ subCollapsed[row.g.id] ? '展开完整子流程' : '折叠' }}</span>
           </div>
-          <div class="step-main">
-            <div class="step-head" @click="toggle(s.id)">
-              <span class="sh-time">{{ fmtTime(s.createdAt) }}</span>
-              <span class="sh-sum">{{ stepSummary(s) }}</span>
-              <span v-if="s.tokens" class="sh-tok">{{ fmtNum(s.tokens) }} tok</span>
-              <span v-if="s.durationMs" class="sh-dur">{{ (s.durationMs / 1000).toFixed(1) }}s</span>
-              <el-icon class="sh-arrow" :class="{ open: expanded[s.id] }"><ArrowDown /></el-icon>
+          <!-- 步骤卡 -->
+          <div v-else class="step" :data-step="row.s.id"
+            :style="{ marginLeft: row.depth * 18 + 'px' }"
+            :class="['type-' + row.s.type, { 'sub-step': row.depth > 0, 'hit': row.s.id === activeHit }]">
+            <div class="step-rail">
+              <span class="step-badge" :class="row.s.type">{{ typeLabel(row.s) }}</span>
+              <span v-if="row.s.subAgent" class="step-sub" :title="'只看 ' + row.s.subAgent.name" @click.stop="focusSubAgent(row.s.subAgent.id)">{{ row.s.subAgent.name }} ›</span>
             </div>
-            <div v-if="expanded[s.id]" class="step-body">
-              <div v-if="s.reasoning" class="sb-block">
-                <div class="sb-title">思考过程</div>
-                <pre class="sb-pre">{{ s.reasoning }}</pre>
+            <div class="step-main">
+              <div class="step-head" @click="toggle(row.s.id)">
+                <span class="sh-time">{{ fmtTime(row.s.createdAt) }}</span>
+                <span class="sh-sum">{{ stepSummary(row.s) }}</span>
+                <span v-if="row.s.tokens" class="sh-tok">{{ fmtNum(row.s.tokens) }} tok</span>
+                <span v-if="row.s.durationMs" class="sh-dur">{{ (row.s.durationMs / 1000).toFixed(1) }}s</span>
+                <el-icon class="sh-arrow" :class="{ open: expanded[row.s.id] }"><ArrowDown /></el-icon>
               </div>
-              <div v-if="s.text" class="sb-block">
-                <div class="sb-title">助手</div>
-                <pre class="sb-pre">{{ s.text }}</pre>
+              <div v-if="expanded[row.s.id]" class="step-body">
+                <div v-if="row.s.reasoning" class="sb-block">
+                  <div class="sb-title">思考过程</div>
+                  <pre class="sb-pre">{{ row.s.reasoning }}</pre>
+                </div>
+                <div v-if="row.s.text" class="sb-block">
+                  <div class="sb-title">助手</div>
+                  <pre class="sb-pre">{{ row.s.text }}</pre>
+                </div>
+                <div v-for="(tc, i) in row.s.toolCalls || []" :key="i" class="sb-block tool-call">
+                  <div class="sb-title">工具 · {{ tc.name }}</div>
+                  <pre class="sb-pre args">{{ fmtArgs(tc.args) }}</pre>
+                  <div class="sb-title result">结果</div>
+                  <pre class="sb-pre result" :class="{ empty: tc.result == null }">{{ tc.result == null ? '（无返回 / 未执行）' : tc.result }}</pre>
+                </div>
+                <button v-if="row.s.type === 'assistant' || row.s.type === 'tool'" class="sb-snap" @click.stop="openSnapshot(row.s.id)">查看提示词快照</button>
               </div>
-              <div v-for="(tc, i) in s.toolCalls || []" :key="i" class="sb-block tool-call">
-                <div class="sb-title">工具 · {{ tc.name }}</div>
-                <pre class="sb-pre args">{{ fmtArgs(tc.args) }}</pre>
-                <div class="sb-title result">结果</div>
-                <pre class="sb-pre result" :class="{ empty: tc.result == null }">{{ tc.result == null ? '（无返回 / 未执行）' : tc.result }}</pre>
-              </div>
-              <button v-if="s.type === 'assistant' || s.type === 'tool'" class="sb-snap" @click.stop="openSnapshot(s.id)">查看提示词快照</button>
             </div>
           </div>
-        </div>
-        <div v-if="visibleCount < displaySteps.length" class="steps-more" @click="grow()">
-          加载更多（还有 {{ displaySteps.length - visibleCount }} 步）
+        </template>
+        <div v-if="visibleCount < renderRows.length" class="steps-more" @click="grow()">
+          加载更多（还有 {{ renderRows.length - visibleCount }} 项）
         </div>
       </template>
     </div>
@@ -217,8 +233,65 @@ const chatSteps = computed(() => displaySteps.value.filter((s) => s.type === 'us
 function grow() { visibleCount.value += 120; }
 function onScroll() {
   const el = stepsRef.value;
-  if (el && el.scrollTop + el.clientHeight >= el.scrollHeight - 400 && visibleCount.value < displaySteps.value.length) grow();
+  if (el && el.scrollTop + el.clientHeight >= el.scrollHeight - 400 && visibleCount.value < renderRows.value.length) grow();
 }
+
+// ★ 树形装配（默认）：主流程按时间序，每个 call_agent 调用下面挂出它的子智能体流程，可折叠。
+//   平铺模式 / 聚焦某子智能体时退化为单层列表。
+const layout = ref<'tree' | 'flat'>('tree');
+const subCollapsed = reactive<Record<string, boolean>>({});
+function toggleGroup(id: string) { subCollapsed[id] = !subCollapsed[id]; }
+
+const subGroups = computed(() => {
+  const m = new Map<string, { id: string; name: string; parent: string | null; steps: any[]; tokens: number }>();
+  for (const s of steps.value) {
+    if (!s.subAgent) continue;
+    const g: { id: string; name: string; parent: string | null; steps: any[]; tokens: number } =
+      m.get(s.subAgent.id) || { id: s.subAgent.id, name: s.subAgent.name, parent: s.subAgent.parentToolCallId || null, steps: [], tokens: 0 };
+    g.steps.push(s); g.tokens += s.tokens || 0;
+    m.set(s.subAgent.id, g);
+  }
+  return m;
+});
+const byParent = computed(() => {
+  const m = new Map<string, any[]>();
+  for (const g of subGroups.value.values()) {
+    if (!g.parent) continue;
+    let arr = m.get(g.parent);
+    if (!arr) { arr = []; m.set(g.parent, arr); }
+    arr.push(g);
+  }
+  return m;
+});
+const renderRows = computed(() => {
+  if (layout.value === 'flat' || focusSub.value) {
+    return displaySteps.value.map((s) => ({ kind: 'step', s, depth: 0 }));
+  }
+  const rows: any[] = [];
+  const placed = new Set<string>();
+  for (const s of steps.value) {
+    if (s.subAgent) continue;
+    rows.push({ kind: 'step', s, depth: 0 });
+    for (const tc of s.toolCalls || []) {
+      const gs = byParent.value.get(tc.id);
+      if (!gs) continue;
+      for (const g of gs) {
+        if (placed.has(g.id)) continue;
+        placed.add(g.id);
+        rows.push({ kind: 'sub', g, depth: 1 });
+        if (!subCollapsed[g.id]) for (const cs of g.steps) rows.push({ kind: 'step', s: cs, depth: 2 });
+      }
+    }
+  }
+  for (const g of subGroups.value.values()) {
+    if (placed.has(g.id)) continue;
+    rows.push({ kind: 'sub', g, depth: 1 });
+    if (!subCollapsed[g.id]) for (const cs of g.steps) rows.push({ kind: 'step', s: cs, depth: 2 });
+  }
+  return rows;
+});
+const visibleRows = computed(() => renderRows.value.slice(0, visibleCount.value));
+function expandGroupOf(s: any) { if (s.subAgent) subCollapsed[s.subAgent.id] = false; }
 
 // 泳道时间轴：按维度（时长=时间比例；轮次/调用/子调用=等宽序号）从展示步骤派生
 const timeline = computed(() => {
@@ -267,7 +340,8 @@ function focusStep(id: string) {
   const s = steps.value.find((x) => x.id === id);
   if (!s) return;
   if (focusSub.value && s.subAgent?.id !== focusSub.value) focusSub.value = '';
-  const di = displaySteps.value.findIndex((x) => x.id === id);
+  expandGroupOf(s);
+  const di = renderRows.value.findIndex((r) => r.s && r.s.id === id);
   if (di >= visibleCount.value) visibleCount.value = di + 40;
   expanded[s.id] = true;
   requestAnimationFrame(() => {
@@ -408,6 +482,13 @@ onMounted(load);
 .step { display: flex; gap: 10px; border: 1px solid var(--glass-border); border-radius: 10px; background: var(--el-bg-color, #fff); overflow: hidden; }
 .step.hit { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); }
 .step.sub-indent { margin-left: 22px; border-left: 3px solid #67c23a; }
+.sub-group { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-radius: 9px; cursor: pointer; font-size: 12.5px; background: rgba(103,194,58,.1); border: 1px dashed rgba(103,194,58,.4); }
+.sub-group:hover { background: rgba(103,194,58,.16); }
+.sg-arrow { color: #3f9d2f; width: 12px; }
+.sg-name { font-weight: 700; color: #3f9d2f; }
+.sg-meta { color: var(--color-text-secondary); }
+.sg-hint { margin-left: auto; color: var(--color-text-secondary); font-size: 11px; }
+.sub-step { border-left: 3px solid rgba(103,194,58,.45); }
 .step-rail { width: 64px; flex-shrink: 0; padding: 10px 0 10px 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .step-badge { font-size: 11px; padding: 1px 8px; border-radius: 20px; white-space: nowrap; }
 .step-badge.user { background: rgba(64,158,255,.14); color: #409eff; }
