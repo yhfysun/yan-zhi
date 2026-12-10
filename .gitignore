@@ -323,3 +323,25 @@ build/game-studio/cache/
 # 否定规则必须放在后面（gitignore 后写覆盖先写）。
 !apps/miniprogram/*.js
 !apps/miniprogram/**/*.js
+
+# ── 仓库只收源码 / 配置 / 文档（2026-12-10 清理）──
+# 以下四类都是**可重新生成或一次性的证据**，已经从仓库删除（不只是忽略），
+# 这里加规则防止它们再被 add 进来。
+
+# 1. 构建产物与报告（由 scripts/prune-backend.cjs、select-backend-routes.cjs、lib/slim-assets.cjs 写出）
+/build/backend-prune-report*.json
+/build/backend-routes.catalog.json
+/build/build-backend-manifest.json
+/build/slim-assets.json
+/build/slim-profiles.json
+*.tsbuildinfo
+
+# 2. IDE 运行时输入图（Qoder 客户端临时目录）
+/.qoder-input-images/
+
+# 3. 运行时产物目录（artifacts/ 下除源码外的全部）
+/artifacts/
+
+# 4. 一次性验证截图与组件备份（git 本身就是备份，不要往仓库里放副本）
+/tasks/**/verify-shots/
+/tasks/**/backup-*/
