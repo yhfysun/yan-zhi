@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseFloorplanSvg, svgRoomsToRoomGraph, floorplanInputFromSvg } from '@yan-zhi/shared';
 import { guardRasterSvg, unwrapModelSvg } from '../src/services/design-raster-svg.js';
 
 describe('unwrapModelSvg（剥大模型脏外壳）', () => {
@@ -73,5 +74,59 @@ describe('guardRasterSvg（入库前护栏，绝不绕过确定性解析器）',
   it('拆壳后再校验：围栏内合法矩形通过', () => {
     const wrapped = '```svg\n<svg><rect x="0" y="0" width="100" height="100"/></svg>\n```';
     expect(guardRasterSvg(unwrapModelSvg(wrapped)).ok).toBe(true);
+  });
+});
+
+describe('真实模型脏输出 → 剥壳 → 确定性解析器（串接，不绕过解析器）', () => {
+  // 模拟视觉模型真实会吐的脏输出：```svg 代码围栏 + <?xml?> 声明 + 多层 data-floor，
+  // 单位 1=mm 量级（房间尺寸控制在 ≤6m 开间以免触发江西开间 error）。
+  const dirty = [
+    '```svg',
+    '<?xml version="1.0"?>',
+    '<svg viewBox="0 0 11000 9000" xmlns="http://www.w3.org/2000/svg">',
+    '  <rect x="0" y="0" width="11000" height="9000" fill="none" stroke="#000"/>',
+    '  <rect id="room-living" data-kind="living" x="0" y="0" width="4500" height="5000"/>',
+    '  <rect id="room-kitchen" data-kind="kitchen" x="4500" y="0" width="3500" height="3000"/>',
+    '  <rect id="room-bath" data-kind="bathroom" x="4500" y="3000" width="3500" height="2000"/>',
+    '  <rect id="room-stair" data-kind="stair" x="8000" y="0" width="1500" height="2500"/>',
+    '  <rect id="room-bed" data-kind="bedroom" data-floor="2" x="0" y="5000" width="4500" height="4000"/>',
+    '  <rect id="room-stair2" data-kind="stair" data-floor="2" x="8000" y="0" width="1500" height="2500"/>',
+    '</svg>',
+    '```',
+  ].join('\n');
+
+  it('脏围栏输出剥壳后通过入库护栏，并交给解析器解析出多层 data-kind', () => {
+    const svg = unwrapModelSvg(dirty);
+    expect(svg).not.toContain('```');
+    expect(svg).not.toContain('<?xml');
+    const guard = guardRasterSvg(svg);
+    expect(guard.ok).toBe(true);
+
+    const parse = parseFloorplanSvg(svg, { scaleMmPerUnit: 1 });
+    expect(parse.rooms.length).toBeGreaterThanOrEqual(6);
+    expect(parse.floors).toBe(2);
+    const kinds = new Set(parse.rooms.map((r) => r.kind));
+    expect(kinds.has('living')).toBe(true);
+    expect(kinds.has('stair')).toBe(true);
+    // 没有绕过解析器：房间几何由确定性解析器产出，含 id/kind/尺寸
+    const living = parse.rooms.find((r) => r.kind === 'living');
+    expect(living?.width).toBe(4500);
+  });
+
+  it('剥壳后的脏输出仍可投影为可入库的结构化关系图', () => {
+    const svg = unwrapModelSvg(dirty);
+    const graph = svgRoomsToRoomGraph(parseFloorplanSvg(svg, { scaleMmPerUnit: 1 }));
+    expect(graph.nodes.length).toBeGreaterThanOrEqual(6);
+    const built = floorplanInputFromSvg(svg, { name: '栅格识别', license: '自绘', scaleMmPerUnit: 1 });
+    expect(built.input).not.toBeNull();
+    expect(built.issues.filter((i) => /越界|非法/.test(i))).toEqual([]);
+  });
+
+  it('脏输出里藏位图 → 在入库护栏处拒绝，绝不进入解析器', () => {
+    const withBitmap = '```svg\n<svg><image href="data:image/png;base64,AA"/><rect data-kind="living" x="0" y="0" width="3000" height="4000"/></svg>\n```';
+    const svg = unwrapModelSvg(withBitmap);
+    const guard = guardRasterSvg(svg);
+    expect(guard.ok).toBe(false);
+    expect(guard.message).toContain('位图');
   });
 });
