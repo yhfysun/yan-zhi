@@ -18,6 +18,7 @@ import {
 import { floorplanInputFromSvg } from '@yan-zhi/shared';
 import type { DesignFloorplanQuery } from '@yan-zhi/shared';
 import { rasterFloorplanSvg } from '../services/design-raster-floorplan-ai.js';
+import { renderHtmlToPdf, type PdfPaperFormat } from '../services/design-drawing-pdf.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -187,6 +188,36 @@ router.post('/import-raster', async (req: Request, res: Response) => {
       error: message,
       code: status === 412 ? 'LLM_NOT_CONFIGURED' : 'RASTER_IMPORT_FAILED',
     });
+  }
+});
+
+// 服务端图集直出 PDF：前端把已生成的"打印就绪 HTML"POST 过来，Chromium 渲染成真 PDF 下载。
+router.post('/export-pdf', async (req: Request, res: Response) => {
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const html = typeof body.html === 'string' ? body.html : '';
+  if (!html.trim()) {
+    res.status(400).json({
+      error: '图集 HTML 不能为空',
+      code: 'DRAWING_HTML_REQUIRED',
+      data: { issues: ['html 不能为空'] },
+    });
+    return;
+  }
+  const rawName = typeof body.filename === 'string' && body.filename.trim()
+    ? body.filename.trim()
+    : 'design-drawings.pdf';
+  const filename = /\.pdf$/i.test(rawName) ? rawName : `${rawName}.pdf`;
+  const format = (typeof body.format === 'string' ? body.format : 'A3') as PdfPaperFormat;
+  const landscape = body.landscape !== false;
+  try {
+    const pdf = await renderHtmlToPdf(html, { format, landscape });
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename.replace(/"/g, '')}"`);
+    res.send(pdf);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const status = message.includes('为空') || message.includes('过大') ? 400 : 502;
+    res.status(status).json({ error: message, code: 'PDF_EXPORT_FAILED' });
   }
 });
 
