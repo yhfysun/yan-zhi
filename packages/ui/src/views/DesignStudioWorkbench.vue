@@ -81,6 +81,9 @@
                <el-dropdown-item command="drawing-print" :disabled="state.domain === 'mechanical'">
                  <FileText :size="14" />整套图集（直接打印）
                </el-dropdown-item>
+               <el-dropdown-item command="drawing-pdf" :disabled="state.domain === 'mechanical'">
+                 <FileText :size="14" />整套图集（服务端直出 PDF）
+               </el-dropdown-item>
               <el-dropdown-item command="mechanical" :disabled="state.domain !== 'mechanical'">
                 <FileImage :size="14" />机械工程图 SVG
               </el-dropdown-item>
@@ -2272,6 +2275,24 @@ async function printDrawingPackage(): Promise<void> {
   showNotice(`已打开打印图集：${pkg.sheets.length} 张图纸，选择 A3 横向并另存为 PDF`);
 }
 
+async function exportDrawingPdf(): Promise<void> {
+  const { createDrawingPackage } = await import('../components/design-studio/designStudioDrawingPackage');
+  const pkg = createDrawingPackage({
+    projectName: project.title,
+    revision: project.revision,
+    date: new Date().toISOString().slice(0, 10),
+  });
+  showNotice(`正在服务端渲染 PDF（${pkg.sheets.length} 张图纸），请稍候…`);
+  const { exportDesignDrawingPdf } = await import('../components/design-studio/designStudioFloorplanApi');
+  const result = await exportDesignDrawingPdf(pkg.html, `云栖-图集-${fileStamp()}`);
+  if (!result.ok) {
+    showNotice(`服务端出图失败：${result.message}`);
+    return;
+  }
+  downloadBlob(result.blob, `云栖-图集-${fileStamp()}.pdf`);
+  showNotice(`已导出 PDF（${pkg.sheets.length} 张图纸，A3 横向）`);
+}
+
 function downloadPng(): void {
   const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
   try {
@@ -2309,6 +2330,7 @@ function handleExport(command: string): void {
   else if (command === 'site-dxf') downloadSitePlanDxf();
   else if (command === 'drawing-package') void downloadDrawingPackage();
   else if (command === 'drawing-print') void printDrawingPackage();
+  else if (command === 'drawing-pdf') void exportDrawingPdf();
   else if (command === 'mechanical') downloadMechanicalSvg();
   else if (command === 'dxf-mechanical') downloadMechanicalDxf();
   else if (command === 'png') downloadPng();
