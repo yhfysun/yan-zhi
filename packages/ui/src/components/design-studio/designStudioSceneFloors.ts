@@ -90,3 +90,77 @@ export function geoOffsetFromExtents(list: readonly FloorExtents[]): { x: number
 export function staleDynamicGroupIds(keys: Iterable<string>): string[] {
   return [...keys].filter((id) => !isKnownFloor(id));
 }
+
+/** 结构轴网目标柱距（mm）。真实农房/别墅柱跨约 3.6m，据此在包络内均分。 */
+export const STRUCTURAL_GRID_TARGET_MM = 3600;
+/** 单轴最多划分跨数，避免大平面 × 多层的柱体爆量（每层 ≤ 7×7=49 根）。 */
+const STRUCTURAL_MAX_DIVISIONS = 6;
+
+export interface StructuralLevelInput {
+  id: string;
+  /** 楼板顶标高（米，与 walkBaseOf 对齐） */
+  baseM: number;
+  /** 该层墙/柱高（米） */
+  wallHeightM: number;
+  extents: FloorExtents;
+}
+
+export interface StructuralColumn {
+  x: number;
+  z: number;
+}
+
+export interface StructuralLevel {
+  id: string;
+  baseM: number;
+  wallHeightM: number;
+  /** 柱位（geo mm），由包络按目标柱距均分得到，含四角 */
+  columns: StructuralColumn[];
+  /** 楼板（geo mm）中心与净尺寸 */
+  slab: { cx: number; cy: number; w: number; d: number };
+}
+
+/** 在 [min,max] 内按目标柱距均分出网格坐标（含两端），返回 geo mm 数组 */
+function gridAxis(min: number, max: number, targetMm = STRUCTURAL_GRID_TARGET_MM): number[] {
+  const lo = Math.min(min, max);
+  const hi = Math.max(min, max);
+  const span = hi - lo;
+  if (span <= 1) return [Math.round(lo)];
+  const divisions = Math.min(STRUCTURAL_MAX_DIVISIONS, Math.max(1, Math.round(span / targetMm)));
+  const step = span / divisions;
+  const points: number[] = [];
+  for (let i = 0; i <= divisions; i += 1) points.push(Math.round(lo + step * i));
+  return [...new Set(points)];
+}
+
+/**
+ * 由真实注册楼层（层数 / 层高 / 墙网包络）算出结构域轴网：每层一圈柱网 + 一块楼板。
+ * 无墙楼层跳过（不凭空造结构），保证结构域跟随动态楼层而非写死三层。
+ * 纯 geo/米数据，渲染时由组件换算到场景坐标，便于单测。
+ */
+export function buildStructuralFrame(levels: readonly StructuralLevelInput[]): StructuralLevel[] {
+  const result: StructuralLevel[] = [];
+  for (const level of levels) {
+    const ext = level.extents;
+    if (!ext || !ext.hasWalls) continue;
+    const xs = gridAxis(ext.minX, ext.maxX);
+    const zs = gridAxis(ext.minY, ext.maxY);
+    const columns: StructuralColumn[] = [];
+    for (const x of xs) {
+      for (const z of zs) columns.push({ x, z });
+    }
+    result.push({
+      id: level.id,
+      baseM: level.baseM,
+      wallHeightM: level.wallHeightM,
+      columns,
+      slab: {
+        cx: (ext.minX + ext.maxX) / 2,
+        cy: (ext.minY + ext.maxY) / 2,
+        w: Math.max(0, ext.maxX - ext.minX),
+        d: Math.max(0, ext.maxY - ext.minY),
+      },
+    });
+  }
+  return result;
+}
