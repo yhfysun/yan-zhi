@@ -2,7 +2,7 @@
 // 失败返回可读 message，不抛异常，不静默降级。
 
 import { api } from '../../api/client';
-import { API_BASE } from '../../api/client';
+import { API_BASE, buildRequestHeaders } from '../../api/client';
 import type {
   DesignFloorplanQuery,
   DesignFloorplanRecord,
@@ -97,4 +97,33 @@ export async function importRasterFloorplan(payload: {
 }): Promise<{ ok: true; data: ImportRasterFloorplanResult } | { ok: false; message: string }> {
   const res = await api.post<ImportRasterFloorplanResult>('/api/design/floorplans/import-raster', payload);
   return unwrap<ImportRasterFloorplanResult>(res, '栅格户型图结构化失败');
+}
+
+/**
+ * 服务端直出 PDF：把"打印就绪 HTML"交给后端 Chromium 渲染成真 PDF 字节。
+ * 成功返回 Blob，失败返回可读 message（不抛异常、不静默出空文件）。
+ * 走与 apiFetch 同口径的 BASE_URL + path 与鉴权头；二进制不能用 api.post（会按 JSON 解包）。
+ */
+export async function exportDesignDrawingPdf(
+  html: string,
+  filename = 'design-drawings',
+  options: { format?: 'A3' | 'A4' | 'Letter'; landscape?: boolean } = {},
+): Promise<{ ok: true; blob: Blob } | { ok: false; message: string }> {
+  if (!html.trim()) return { ok: false, message: '图集内容为空，无法出图' };
+  try {
+    const res = await fetch(`${API_BASE}/api/design/floorplans/export-pdf`, {
+      method: 'POST',
+      headers: buildRequestHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ html, filename, format: options.format ?? 'A3', landscape: options.landscape ?? true }),
+    });
+    if (!res.ok) {
+      const json = await res.json().catch(() => null);
+      return { ok: false, message: (json as { error?: string } | null)?.error || `服务端出图失败（${res.status}）` };
+    }
+    const blob = await res.blob();
+    if (!blob.size) return { ok: false, message: '服务端返回空 PDF，请重试' };
+    return { ok: true, blob };
+  } catch {
+    return { ok: false, message: '无法连接服务端出图接口，请确认后端已启动并安装浏览器内核' };
+  }
 }
