@@ -119,6 +119,15 @@ import {
 } from './designStudioGeometry';
 import { furnitureItems, findFurnitureItem, moveFurnitureCenter, type FurnitureItem } from './designStudioFurnitureStore';
 import { activePresetName, planOpenings, planWalls } from './designStudioPlanStore';
+import { currentSitePlan } from './designStudioSitePlan';
+import { allFloorIds, floorLevel, floorModel, floorModels } from './designStudioFloors';
+import {
+  dynamicShellFloorIds,
+  geoOffsetFromExtents,
+  hasDynamicShellFloors,
+  roofCapForFloor,
+  staleDynamicGroupIds,
+} from './designStudioSceneFloors';
 import { internalSize, JITTER_PATTERN, OFFLINE_RENDER_TILE, planTiles, type OfflineRenderOptions } from './offlineRender';
 
 /** 楼层墙网包络（geo mm），用于参数化楼板/屋顶 */
@@ -188,6 +197,8 @@ const floorThreeGroup = new THREE.Group();
 const furnitureGroup = new THREE.Group();
 const furnitureTwoGroup = new THREE.Group();
 const furnitureThreeGroup = new THREE.Group();
+const extraFloorGroups = new Map<string, THREE.Group>();
+const extraFurnitureGroups = new Map<string, THREE.Group>();
 const plantFallbackGroup = new THREE.Group();
 const structureGroup = new THREE.Group();
 const siteGroup = new THREE.Group();
@@ -230,18 +241,92 @@ const WALK_RADIUS = 0.28;
 const WALK_FOV = 66;
 const ORBIT_FOV = 38;
 /** 行走地面标高（m）：F1 楼板顶 0.33 / F2 楼板顶 3.23，与场景盒体几何一致 */
-const WALK_BASE: Record<'floor1' | 'floor2' | 'floor3', number> = { floor1: 0.33, floor2: 3.23, floor3: 6.06 };
+const WALK_BASE_DEFAULT: Record<string, number> = { floor1: 0.33, floor2: 3.23, floor3: 6.06 };
+/** 楼层墙高（m）：与 WALK_BASE 配对（0.33+2.85=3.18 / 3.23+2.65=5.88） */
+const WALL_HEIGHT_DEFAULT: Record<string, number> = { floor1: 2.85, floor2: 2.65, floor3: 2.65 };
+
+/** 行走地面标高：既有三层沿用实测值；新增楼层按注册表层高累加 */
+function walkBaseOf(floor: string): number {
+  if (floor in WALK_BASE_DEFAULT) return WALK_BASE_DEFAULT[floor];
+  const level = floorLevel(floor);
+  let base = 0.33;
+  for (const model of floorModels()) {
+    if (model.level < level) base += model.heightMm / 1000;
+  }
+  return base;
+}
+
+/** 楼层墙高：既有三层沿用实测值；新增楼层按层高扣楼板厚 */
+function wallHeightOf(floor: string): number {
+  if (floor in WALL_HEIGHT_DEFAULT) return WALL_HEIGHT_DEFAULT[floor];
+  const model = floorModel(floor);
+  return model ? Math.max(2.2, model.heightMm / 1000 - 0.35) : 2.65;
+}
 /** 室内活动范围（m），防止从门窗洞口走出室外 */
 const WALK_BOUNDS = { x: 6.55, z: 3.95 } as const;
 
 // ---------- 几何模型 mm → 场景米制映射（原点 = 外墙外皮左下角，Y 向上） ----------
-const GEO_OFFSET = { x: 6.8, z: 4.2 } as const;
+const GEO_OFFSET = { x: 6.8, z: 4.2 };
+function setGeoOffsetFromPlan(): void {
+  // 按注册表所有“有墙楼层”的包络并集居中，适配非默认尺寸与首层清空只在高层画图的情况
+  const offset = geoOffsetFromExtents(
+    allFloorIds().map((floor) => ({ ...wallExtents(floor), hasWalls: planWalls(floor).length > 0 })),
+  );
+  GEO_OFFSET.x = offset.x;
+  GEO_OFFSET.z = offset.z;
+}
+function floorGroupFor(floor: string): THREE.Group {
+  if (floor === 'floor1') return floorOneGroup;
+  if (floor === 'floor2') return floorTwoGroup;
+  if (floor === 'floor3') return floorThreeGroup;
+  let group = extraFloorGroups.get(floor);
+  if (!group) {
+    group = new THREE.Group();
+    extraFloorGroups.set(floor, group);
+  }
+  return group;
+}
+function allFloorGroups(): Array<[string, THREE.Group]> {
+  return [
+    ['floor1', floorOneGroup],
+    ['floor2', floorTwoGroup],
+    ['floor3', floorThreeGroup],
+    ...extraFloorGroups.entries(),
+  ];
+}
+function furnitureGroupFor(floor: string): THREE.Group {
+  if (floor === 'floor1') return furnitureGroup;
+  if (floor === 'floor2') return furnitureTwoGroup;
+  if (floor === 'floor3') return furnitureThreeGroup;
+  let group = extraFurnitureGroups.get(floor);
+  if (!group) {
+    group = new THREE.Group();
+    extraFurnitureGroups.set(floor, group);
+  }
+  return group;
+}
+function allFurnitureGroups(): Array<[string, THREE.Group]> {
+  return [
+    ['floor1', furnitureGroup],
+    ['floor2', furnitureTwoGroup],
+    ['floor3', furnitureThreeGroup],
+    ...extraFurnitureGroups.entries(),
+  ];
+}
+/** 把动态楼层（floor4+）的壳组与家具组挂进场景（幂等：已挂则跳过） */
+function attachDynamicGroups(): void {
+  if (!scene) return;
+  for (const group of extraFloorGroups.values()) {
+    if (!group.parent) shellGroup.add(group);
+  }
+  for (const group of extraFurnitureGroups.values()) {
+    if (!group.parent) scene.add(group);
+  }
+}
 const geoToSceneX = (mm: number): number => mm / 1000 - GEO_OFFSET.x;
 const geoToSceneZ = (mm: number): number => mm / 1000 - GEO_OFFSET.z;
 const sceneToGeoX = (m: number): number => (m + GEO_OFFSET.x) * 1000;
 const sceneToGeoZ = (m: number): number => (m + GEO_OFFSET.z) * 1000;
-/** 楼层墙高（m）：与 WALK_BASE 配对（0.33+2.85=3.18 / 3.23+2.65=5.88） */
-const WALL_HEIGHT: Record<'floor1' | 'floor2' | 'floor3', number> = { floor1: 2.85, floor2: 2.65, floor3: 2.65 };
 
 // ---------- B2 参数化家具（实例来自家具 store，可拖拽 / 改尺寸 / 旋转） ----------
 interface FurnitureEntry {
@@ -631,6 +716,10 @@ function buildSite(materials: {
   paving: THREE.Material;
 }): void {
   disposeGroup(siteGroup);
+  setGeoOffsetFromPlan();
+  const sitePlan = currentSitePlan();
+  const siteWidth = sitePlan.plot.w / 1000 + 0.35;
+  const siteDepth = sitePlan.plot.h / 1000 + 0.35;
 
   const site = new THREE.Mesh(new THREE.CircleGeometry(32, 96), materials.grass);
   site.rotation.x = -Math.PI / 2;
@@ -638,14 +727,18 @@ function buildSite(materials: {
   site.receiveShadow = true;
   siteGroup.add(site);
 
-  const slab = addBox(siteGroup, [17.2, 0.32, 11.2], [0, 0.06, 0], materials.slab);
+  const slab = addBox(siteGroup, [siteWidth, 0.32, siteDepth], [0, 0.06, 0], materials.slab);
   slab.receiveShadow = true;
 
-  // 入户步道（石板铺装实拍贴图）
-  addBox(siteGroup, [2.8, 0.05, 5.2], [3.9, 0.22, 7.8], materials.paving);
-  // 农村自建房门前水泥院地（大面积，浅灰）
-  if (activePresetName() === 'villa3f') {
-    const yard = addBox(siteGroup, [13.6, 0.06, 7.2], [0, 0.04, geoToSceneZ(-2400)], materials.slab);
+  // 总平面分区实时转成场地盒子；分区几何已经通过越界检查
+  for (const zone of sitePlan.zones) {
+    if (zone.areaM2 <= 0) continue;
+    const yard = addBox(
+      siteGroup,
+      [zone.w / 1000, 0.05, zone.h / 1000],
+      [geoToSceneX(zone.x + zone.w / 2), 0.04, geoToSceneZ(zone.y + zone.h / 2)],
+      zone.paved ? materials.paving : materials.slab,
+    );
     yard.receiveShadow = true;
   }
 }
@@ -689,25 +782,33 @@ function buildHouse(materials: SceneMaterials): void {
   disposeGroup(floorOneGroup);
   disposeGroup(floorTwoGroup);
   disposeGroup(floorThreeGroup);
+  // 动态楼层（floor4+）：每次重建前清空旧壳，避免叠加与泄漏
+  for (const group of extraFloorGroups.values()) disposeGroup(group);
+  // 注册表已删除的动态层：把空壳从场景与 Map 中回收，避免删层后残留（内存泄漏）
+  for (const staleId of staleDynamicGroupIds(extraFloorGroups.keys())) {
+    const group = extraFloorGroups.get(staleId);
+    if (group) {
+      group.removeFromParent();
+      disposeGroup(group);
+    }
+    extraFloorGroups.delete(staleId);
+  }
   disposeGroup(structureGroup);
 
   // 参数化墙体：由几何模型（mm，唯一数据源）生成，含门窗洞口竖向分割与窗玻璃
   const openingsByWall = new Map<string, ReturnType<typeof openingsForFloor>>();
-  for (const floor of ['floor1', 'floor2', 'floor3'] as const) {
+  for (const floor of allFloorIds()) {
     for (const opening of planOpenings(floor)) {
       const list = openingsByWall.get(opening.wallId) || [];
       list.push(opening);
       openingsByWall.set(opening.wallId, list);
     }
   }
-  const floorGroups: Array<[DesignFloor, THREE.Group]> = [
-    ['floor1', floorOneGroup],
-    ['floor2', floorTwoGroup],
-    ['floor3', floorThreeGroup],
-  ];
+  // 楼层壳组来自注册表：既有三层沿用固定组，新增层走 floorGroupFor 动态组
+  const floorGroups: Array<[DesignFloor, THREE.Group]> = allFloorGroups();
   for (const [floor, group] of floorGroups) {
-    const base = WALK_BASE[floor];
-    const wallHeight = WALL_HEIGHT[floor];
+    const base = walkBaseOf(floor);
+    const wallHeight = wallHeightOf(floor);
     for (const wall of planWalls(floor)) {
       const [ux, uy] = wallUnit(wall);
       const length = wallLength(wall);
@@ -1123,6 +1224,44 @@ function buildHouse(materials: SceneMaterials): void {
   }
   }
 
+  // ---- 动态楼层壳（floor4+）：标准层楼板 + 顶层封顶/女儿墙/露台栏杆 ----
+  // 注册表来自 designStudioSceneFloors，无墙的动态层不凭空造几何（返回空集合）。
+  for (const id of dynamicShellFloorIds()) {
+    if (!planWalls(id).length) continue;
+    const ext = wallExtents(id);
+    const base = walkBaseOf(id);
+    const wallHeight = wallHeightOf(id);
+    const cx = geoToSceneX((ext.minX + ext.maxX) / 2);
+    const cz = geoToSceneZ((ext.minY + ext.maxY) / 2);
+    const w = (ext.maxX - ext.minX) / 1000 + 0.3;
+    const d = (ext.maxY - ext.minY) / 1000 + 0.3;
+    const group = floorGroupFor(id);
+    // 楼板：站在其上，标高与 walkBaseOf 对齐（与既有三层楼板做法一致）
+    addBox(group, [w, 0.18, d], [cx, base - 0.09, cz], materials.concrete, `slab-${id}`);
+    const cap = roofCapForFloor(id);
+    if (cap === 'flat' || cap === 'roof') {
+      const topY = base + wallHeight;
+      addBox(group, [w, 0.18, d], [cx, topY + 0.09, cz], materials.concrete, `roofcap-${id}`).userData.kind = 'roof';
+      const parapet = (size: [number, number, number], pos: [number, number, number], oid: string): void => {
+        addBox(group, size, pos, materials.redBrick, oid).userData.kind = 'roof';
+      };
+      parapet([w, 0.5, 0.12], [cx, topY + 0.43, cz + d / 2 - 0.06], `parapet-${id}-s`);
+      parapet([w, 0.5, 0.12], [cx, topY + 0.43, cz - d / 2 + 0.06], `parapet-${id}-n`);
+      parapet([0.12, 0.5, d], [cx + w / 2 - 0.06, topY + 0.43, cz], `parapet-${id}-e`);
+      parapet([0.12, 0.5, d], [cx - w / 2 + 0.06, topY + 0.43, cz], `parapet-${id}-w`);
+    } else if (cap === 'terrace') {
+      const topY = base + wallHeight;
+      addBox(group, [w, 0.18, d], [cx, topY + 0.09, cz], materials.concrete, `roofcap-${id}`).userData.kind = 'roof';
+      const rail = (size: [number, number, number], pos: [number, number, number], oid: string): void => {
+        addBox(group, size, pos, materials.oakDark, oid).userData.kind = 'roof';
+      };
+      rail([w, 0.06, 0.06], [cx, base + 1.0, cz + d / 2 - 0.05], `rail-${id}-s`);
+      rail([w, 0.06, 0.06], [cx, base + 1.0, cz - d / 2 + 0.05], `rail-${id}-n`);
+      rail([0.06, 0.06, d], [cx + w / 2 - 0.05, base + 1.0, cz], `rail-${id}-e`);
+      rail([0.06, 0.06, d], [cx - w / 2 + 0.05, base + 1.0, cz], `rail-${id}-w`);
+    }
+  }
+
   const columnMaterial = new THREE.MeshStandardMaterial({
     color: 0x6f7774,
     roughness: 0.7,
@@ -1336,7 +1475,7 @@ function buildFurnitureParts(parent: THREE.Group, item: FurnitureItem, materials
 
 function placeFurnitureGroup(group: THREE.Group, item: FurnitureItem, floor: DesignFloor): void {
   const fp = furnitureFootprint(item);
-  group.position.set(geoToSceneX(fp.x + fp.w / 2), WALK_BASE[floor], geoToSceneZ(fp.y + fp.h / 2));
+  group.position.set(geoToSceneX(fp.x + fp.w / 2), walkBaseOf(floor), geoToSceneZ(fp.y + fp.h / 2));
   group.rotation.y = THREE.MathUtils.degToRad(-(item.rotation ?? 0));
 }
 
@@ -1345,8 +1484,8 @@ function refreshFurniture(materials: SceneMaterials): void {
     invalidFurnitureMaterial = new THREE.MeshStandardMaterial({ color: 0xd2543e, roughness: 0.6, transparent: true, opacity: 0.92 });
   }
   const seen = new Set<string>();
-  for (const floor of ['floor1', 'floor2', 'floor3'] as const) {
-    const parent = floor === 'floor1' ? furnitureGroup : floor === 'floor2' ? furnitureTwoGroup : furnitureThreeGroup;
+  for (const floor of allFloorIds()) {
+    const parent = furnitureGroupFor(floor);
     for (const item of furnitureItems(floor)) {
       seen.add(item.id);
       let entry = furnitureMeshRegistry.get(item.id);
@@ -1413,6 +1552,16 @@ function buildFurniture(materials: SceneMaterials): void {
   disposeGroup(furnitureGroup);
   disposeGroup(furnitureTwoGroup);
   disposeGroup(furnitureThreeGroup);
+  for (const group of extraFurnitureGroups.values()) disposeGroup(group);
+  // 注册表已删除的动态层：回收其家具组，避免删层后残留
+  for (const staleId of staleDynamicGroupIds(extraFurnitureGroups.keys())) {
+    const group = extraFurnitureGroups.get(staleId);
+    if (group) {
+      group.removeFromParent();
+      disposeGroup(group);
+    }
+    extraFurnitureGroups.delete(staleId);
+  }
   disposeGroup(plantFallbackGroup);
   furnitureMeshRegistry.clear();
   for (let index = interactiveMeshes.length - 1; index >= 0; index -= 1) {
@@ -1422,7 +1571,7 @@ function buildFurniture(materials: SceneMaterials): void {
   }
 
   // 装饰：地毯（客厅几何中心对齐）与绿植
-  addBox(furnitureGroup, [3.6, 0.045, 2.6], [-4.9, WALK_BASE.floor1 + 0.02, 1.05], materials.rug, 'rug-warm');
+  addBox(furnitureGroup, [3.6, 0.045, 2.6], [-4.9, walkBaseOf('floor1') + 0.02, 1.05], materials.rug, 'rug-warm');
   const potMaterial = new THREE.MeshStandardMaterial({ color: 0x9b765d, roughness: 0.86 });
   const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x4f7458, roughness: 0.92 });
   addCylinder(plantFallbackGroup, 0.2, 0.15, 0.38, 24, [4.8, 0.87, 2.5], potMaterial);
@@ -1435,8 +1584,8 @@ function buildFurniture(materials: SceneMaterials): void {
   furnitureGroup.add(plantFallbackGroup);
 
   // 参数化家具 + GLTF 资产管道：实例来自家具响应式 store（几何模型 mm 数据源）
-  for (const floor of ['floor1', 'floor2', 'floor3'] as const) {
-    const parent = floor === 'floor1' ? furnitureGroup : floor === 'floor2' ? furnitureTwoGroup : furnitureThreeGroup;
+  for (const floor of allFloorIds()) {
+    const parent = furnitureGroupFor(floor);
     for (const item of furnitureItems(floor)) {
       const group = new THREE.Group();
       const partsGroup = new THREE.Group();
@@ -1453,11 +1602,7 @@ function buildFurniture(materials: SceneMaterials): void {
 
 function buildWalkColliders(): void {
   walkColliders = [];
-  const groups: Array<[DesignFloor, THREE.Group]> = [
-    ['floor1', floorOneGroup],
-    ['floor2', floorTwoGroup],
-    ['floor3', floorThreeGroup],
-  ];
+  const groups: Array<[DesignFloor, THREE.Group]> = allFloorGroups();
   for (const [floor, group] of groups) {
     for (const mesh of group.children) {
       if (!(mesh instanceof THREE.Mesh)) continue;
@@ -1497,7 +1642,7 @@ function walkBlocked(x: number, z: number, base: number, feet = base): boolean {
     const maxZ = (fp.y + fp.h) / 1000 - GEO_OFFSET.z;
     if (x < minX - WALK_RADIUS || x > maxX + WALK_RADIUS) continue;
     if (z < minZ - WALK_RADIUS || z > maxZ + WALK_RADIUS) continue;
-    const top = WALK_BASE[props.floor] + item.height / 1000;
+    const top = walkBaseOf(props.floor) + item.height / 1000;
     if (top <= feet + 0.55) continue;
     return true;
   }
@@ -1510,13 +1655,13 @@ function groundAt(geoX: number, geoY: number): number {
   if (hasStair && inStairRegion(geoX, geoY)) {
     return STAIRCASE.bottomBase + stairProgress(geoY) * STAIRCASE.rise;
   }
-  let base = WALK_BASE[props.floor];
+  let base = walkBaseOf(props.floor);
   const feet = walkGroundBase + jumpState.y;
   for (const item of furnitureItems(props.floor)) {
     if (item.invalid) continue;
     const fp = furnitureFootprint(item);
     if (geoX <= fp.x || geoX >= fp.x + fp.w || geoY <= fp.y || geoY >= fp.y + fp.h) continue;
-    const top = WALK_BASE[item.floor] + item.height / 1000;
+    const top = walkBaseOf(item.floor) + item.height / 1000;
     if (top <= feet + 0.55) base = Math.max(base, top);
   }
   return base;
@@ -1597,7 +1742,7 @@ function enterWalk(): void {
   const room = DESIGN_ROOMS.find((item) => item.id === props.roomId)
     || DESIGN_ROOMS.find((item) => item.floor === props.floor)
     || DESIGN_ROOMS[0];
-  const eyeY = WALK_BASE[props.floor] + WALK_EYE;
+  const eyeY = walkBaseOf(props.floor) + WALK_EYE;
   camera.position.set(room.camera[0], eyeY, room.camera[2]);
   camera.rotation.order = 'YXZ';
   camera.lookAt(room.look[0], eyeY, room.look[2]);
@@ -1630,7 +1775,7 @@ function setupWalkControls(canvas: HTMLCanvasElement): void {
     if (!camera) return;
     camera.fov = WALK_FOV;
     camera.updateProjectionMatrix();
-    camera.position.y = WALK_BASE[props.floor] + WALK_EYE;
+    camera.position.y = walkBaseOf(props.floor) + WALK_EYE;
     applyPresentation();
   });
   walkControls.addEventListener('unlock', () => {
@@ -2015,6 +2160,11 @@ function buildScene(): void {
     buildWalkColliders();
     buildFurniture(materials);
     scene.add(siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup, furnitureThreeGroup);
+    // 动态楼层（floor4+）：把注册表里新建的楼层壳与家具组挂进场景
+    attachDynamicGroups();
+    if (hasDynamicShellFloors()) {
+      showAssetStatus('已为新增楼层生成楼板与屋顶：示例三层自带屋顶仍按预设渲染，外观请人工复核', 5200);
+    }
     buildEnvironment();
 
     const hdriLoader = new HDRLoader(loadingManager);
@@ -2059,35 +2209,35 @@ function applyPresentation(): void {
   const exterior = props.presentation === 'exterior';
   const frame = props.presentation === 'frame' || props.domain === 'structure';
   const tour = props.presentation === 'tour';
-  const floorOne = props.floor === 'floor1';
-  const floorTwo = props.floor === 'floor2';
+  const structure = props.domain === 'structure';
   const cutaway = props.presentation === 'cutaway' || props.presentation === 'floor1' || props.presentation === 'floor2' || tour;
+  // 多层剖切（cutaway 按钮）= 上下堆叠；单层按钮 / 看房 = 仅当前层
+  const multi = props.presentation === 'cutaway';
+  const active = props.floor;
 
   siteGroup.visible = !tour;
-  structureGroup.visible = props.domain === 'structure';
-  const floorThree = props.floor === 'floor3';
-  floorOneGroup.visible = (!floorTwo && !floorThree) || exterior;
-  floorTwoGroup.visible = ((!floorOne && !floorThree) || exterior) && !tour && !cutaway;
-  floorThreeGroup.visible = (floorThree || exterior) && !tour && !cutaway;
-  furnitureGroup.visible = props.domain !== 'structure';
+  structureGroup.visible = structure;
 
-  // 屋顶：仅外观与结构域显示（剖切多层结构时不能盖住二层）
+  // 楼层壳 / 家具可见性以注册表为准，支持 floor4+：
+  //   整栋（外观）或多层堆叠（剖切 / 行走）→ 全显示；单层视图 → 仅当前层
+  for (const [id, group] of allFloorGroups()) {
+    group.visible = !structure && (exterior || multi || walkActive.value || id === active);
+  }
+  for (const [id, group] of allFurnitureGroups()) {
+    group.visible = !structure && (exterior || multi || walkActive.value || id === active);
+  }
+
+  // 屋顶：仅外观与结构域显示（剖切多层结构时不能盖住上层）
   for (const mesh of interactiveMeshes) {
     if (mesh.userData.kind === 'roof') {
-      mesh.visible = props.presentation === 'exterior' || props.domain === 'structure';
+      mesh.visible = exterior || structure;
     }
   }
 
   if (props.domain === 'interior' || cutaway) {
-    // 剖切 = 多层结构：F1/F2 同时显示（上下堆叠）；F1/F2 按钮为单层模式
-    const multi = props.presentation === 'cutaway';
-    floorOneGroup.visible = props.floor === 'floor1' || walkActive.value || multi;
-    floorTwoGroup.visible = props.floor === 'floor2' || walkActive.value || multi;
-    floorThreeGroup.visible = props.floor === 'floor3' || walkActive.value || multi;
-    // 剖切 / 看房模式都显示墙体（俯视时只藏天花），不再出现无墙光板
+    // 人眼看房待机时，把上一层楼板当天花隐藏（俯视看进房间）；当前层它是地板必须显示
     for (const mesh of interactiveMeshes) {
       const objectId = String(mesh.userData.objectId || '');
-      // 仅 F1 人眼看房待机时二层楼板当天花隐藏（俯视看进房间）；F2 视角它是地板，必须显示
       if (
         objectId === 'ceiling-floor2'
         && !walkActive.value
@@ -2106,18 +2256,15 @@ function applyPresentation(): void {
       }
     }
     structureGroup.visible = false;
-    furnitureGroup.visible = props.domain !== 'structure' && (props.floor === 'floor1' || multi);
-    furnitureTwoGroup.visible = props.domain !== 'structure' && (props.floor === 'floor2' || multi);
-    furnitureThreeGroup.visible = props.domain !== 'structure' && (props.floor === 'floor3' || multi);
     siteGroup.visible = false;
   }
 
-  if (props.domain === 'structure') {
-    floorOneGroup.visible = true;
-    floorTwoGroup.visible = props.floor === 'floor2';
+  if (structure) {
+    // 结构域：隐藏墙体与玻璃，只留柱网与楼板；首层恒显示，二层按当前层
+    floorGroupFor('floor1').visible = true;
+    floorGroupFor('floor2').visible = props.floor === 'floor2';
     structureGroup.visible = true;
-    furnitureGroup.visible = false;
-    furnitureTwoGroup.visible = false;
+    for (const [, group] of allFurnitureGroups()) group.visible = false;
     for (const mesh of interactiveMeshes) {
       if (mesh.userData.kind === 'wall' || mesh.userData.kind === 'glass') mesh.visible = false;
     }
@@ -2243,7 +2390,7 @@ function onPointerDown(event: PointerEvent): void {
         dragStart = { x: event.clientX, y: event.clientY, yaw: orbit.yaw, pitch: orbit.pitch, moved: false };
         return;
       }
-      const base = WALK_BASE[item.floor];
+      const base = walkBaseOf(item.floor);
       const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -base);
       const hitPoint = new THREE.Vector3();
       raycaster.ray.intersectPlane(plane, hitPoint);
@@ -2623,18 +2770,22 @@ watch(
   },
 );
 
-// 家具 store 变化 → 同步 3D（移动 / 改尺寸 / 旋转 / 穿墙高亮）
+// 家具 store 变化 → 同步 3D（移动 / 改尺寸 / 旋转 / 穿墙高亮），覆盖注册表全部楼层
 watch(
-  () => [furnitureItems('floor1'), furnitureItems('floor2'), furnitureItems('floor3')],
+  () => allFloorIds().flatMap((floor) => furnitureItems(floor)),
   () => {
     if (scene && sceneMaterials) refreshFurniture(sceneMaterials);
   },
   { deep: true },
 );
 
-// 平面编辑 store 变化（画墙 / 放门窗）→ 重建墙体壳体 + 行走碰撞（家具组不动）
+// 平面编辑 store 变化（画墙 / 放门窗）或楼层增删 → 重建墙体壳体 + 行走碰撞 + 动态壳挂载 + 家具同步
 watch(
-  () => [planWalls('floor1'), planOpenings('floor1'), planWalls('floor2'), planOpenings('floor2')],
+  () => [
+    // 楼层清单签名：新增/删除楼层即使墙网为空也要触发重建
+    allFloorIds().join('|'),
+    ...allFloorIds().flatMap((floor) => [planWalls(floor), planOpenings(floor)]),
+  ],
   () => {
     if (!scene || !sceneMaterials || !camera) return;
     // 仅清非家具拾取项（家具注册保留）
@@ -2644,6 +2795,8 @@ watch(
     }
     buildHouse(sceneMaterials);
     buildWalkColliders();
+    attachDynamicGroups();
+    refreshFurniture(sceneMaterials);
     applyPresentation();
   },
   { deep: true },
@@ -2656,7 +2809,7 @@ watch(() => props.floor, (floor) => {
   const geoY = sceneToGeoZ(camera.position.z);
   if (inStairRegion(geoX, geoY)) return;
   const room = DESIGN_ROOMS.find((item) => item.floor === floor) || DESIGN_ROOMS[0];
-  const eyeY = WALK_BASE[floor] + WALK_EYE;
+  const eyeY = walkBaseOf(floor) + WALK_EYE;
   camera.position.set(room.camera[0], eyeY, room.camera[2]);
   camera.lookAt(room.look[0], eyeY, room.look[2]);
   const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
@@ -2717,6 +2870,11 @@ onBeforeUnmount(() => {
   resizeObserver?.disconnect();
   window.removeEventListener('resize', resize);
   for (const group of [siteGroup, shellGroup, furnitureGroup, furnitureTwoGroup, furnitureThreeGroup, floorThreeGroup, structureGroup]) disposeGroup(group);
+  // 动态楼层（floor4+）组随组件卸载一并释放，避免 GPU 资源泄漏
+  for (const group of extraFloorGroups.values()) disposeGroup(group);
+  for (const group of extraFurnitureGroups.values()) disposeGroup(group);
+  extraFloorGroups.clear();
+  extraFurnitureGroups.clear();
   textureCache.forEach((value) => value.dispose());
   textureCache.clear();
   textureErrorCbs.clear();
