@@ -22,6 +22,8 @@ export type AlgorithmLesson = {
   readonly title: string;
   readonly courseName: string;
   readonly minutes: number;
+  /** 稳定业务 id（与知识游戏登记的 courseId 对齐）；缺省表示仅按名绑定。 */
+  readonly courseId?: string;
 };
 
 export const ALGORITHM_TRACKS: readonly AlgorithmTrack[] = [
@@ -203,9 +205,16 @@ export const ALGORITHM_TRACKS: readonly AlgorithmTrack[] = [
   },
 ] as const;
 
+// 稳定 id 登记表：courseName → courseId。与 knowledge-game 里同名游戏的 courseId 完全一致，
+// 使绑定从「按课程名」升级为「按稳定 id」，课程改名不再断链（红线：不改位置派生 id）。
+const ALGORITHM_STABLE_COURSE_IDS: Readonly<Record<string, string>> = {
+  '算法与数据结构 · 树、堆、排序与索引：归并、快排、堆排和稳定性': 'course.algorithms.sorting',
+};
+
 export const ALGORITHM_LESSONS: readonly AlgorithmLesson[] = ALGORITHM_TRACKS.flatMap(
   (track) => track.topics.map((title, index) => {
     const courseName = `算法与数据结构 · ${track.title}：${title}`;
+    const stableCourseId = ALGORITHM_STABLE_COURSE_IDS[courseName];
     return {
       id: `${track.id.toLowerCase()}-${String(index + 1).padStart(2, '0')}`,
       trackId: track.id,
@@ -213,6 +222,7 @@ export const ALGORITHM_LESSONS: readonly AlgorithmLesson[] = ALGORITHM_TRACKS.fl
       title,
       courseName,
       minutes: 34 + index * 2,
+      ...(stableCourseId ? { courseId: stableCourseId } : {}),
     };
   }),
 );
@@ -341,6 +351,7 @@ export const ALGORITHM_SUBJECT: LearningV2Subject = {
       .map((lesson) => ({
         name: lesson.courseName,
         meta: `${lesson.minutes} 分钟`,
+        ...(lesson.courseId ? { courseId: lesson.courseId } : {}),
       })),
   })),
   lesson: {

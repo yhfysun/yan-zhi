@@ -3628,7 +3628,8 @@ export const LEARNING_V2_RAW_CATALOG = {
           "courses": [
             {
               "name": "现代通用乐理",
-              "meta": "已完成"
+              "meta": "已完成",
+              "courseId": "course.music.rhythm-meter"
             },
             {
               "name": "中国传统音乐",

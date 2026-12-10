@@ -1,6 +1,6 @@
 /* 学习模式全科目重构原型数据。只服务原型评审，不接入生产运行时代码。 */
 (function () {
-  const course = (name, meta) => ({ name, meta: meta || '' });
+  const course = (name, meta, courseId) => (courseId ? { name, meta: meta || '', courseId } : { name, meta: meta || '' });
 
   const subjects = [
     {
@@ -1762,7 +1762,7 @@
           name: '音乐',
           note: '一个科目两个方向，每个方向一条完整学习路径',
           courses: [
-            course('现代通用乐理', '已完成'),
+            course('现代通用乐理', '已完成', 'course.music.rhythm-meter'),
             course('中国传统音乐', '进行中'),
           ],
         },

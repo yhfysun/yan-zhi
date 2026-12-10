@@ -112,13 +112,29 @@ describe('knowledge game stable-id contract', () => {
     }
   });
 
-  it('内置科目未登记 courseId 时 stableId 为 undefined（位置派生 id 不受影响）', () => {
+  it('已登记 courseId 的内置课程透出 stableId，并按稳定 id 命中（课程改名不断链）', () => {
+    const sorting = getLearningV2Subject('algorithms')?.courses.find((c) => c.courseId === 'course.algorithms.sorting');
+    expect(sorting?.stableId).toBe('course.algorithms.sorting');
+    expect(sorting?.id).toContain(':'); // 位置派生 id 仍在，进度键不受影响
+    expect(knowledgeGameForCourse('algorithms', '已改名的课程-Z', 'course.algorithms.sorting')?.id).toBe('sorting-dispatch');
+
+    const rhythm = getLearningV2Subject('music')?.courses.find((c) => c.courseId === 'course.music.rhythm-meter');
+    expect(rhythm?.stableId).toBe('course.music.rhythm-meter');
+    expect(knowledgeGameForCourse('music', '已改名的课程-W', 'course.music.rhythm-meter')?.id).toBe('rhythm-meter');
+  });
+
+  it('未登记 courseId 的内置课程 stableId 仍为 undefined（位置派生 id 不受影响）', () => {
+    let undefinedCount = 0;
     for (const subject of getLearningV2Subjects()) {
       for (const course of subject.courses) {
-        expect(course.stableId).toBeUndefined();
-        expect(course.id).toContain(':'); // 位置派生展示 id 仍照常生成
+        if (!course.courseId) {
+          expect(course.stableId).toBeUndefined();
+          undefinedCount += 1;
+        }
+        expect(course.id).toContain(':'); // 位置派生展示 id 始终照常生成
       }
     }
+    expect(undefinedCount).toBeGreaterThan(10);
   });
 
   it('内容包课程自带 id 透传为 stableId', () => {
