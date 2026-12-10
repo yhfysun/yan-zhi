@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   addFloor,
   allFloorIds,
+  ELEVATION_LIMIT_MM,
+  elevationOverrideMm,
   floorIdForLevel,
   floorLabel,
   floorLevel,
@@ -107,6 +109,58 @@ describe('楼层注册表', () => {
     ]);
 
     expect(restored.ok).toBe(false);
+    expect(allFloorIds()).toEqual(['floor1', 'floor2', 'floor3']);
+  });
+});
+
+describe('地下层显式标高（elevationMm）', () => {
+  it('未设置标高时一律回退 null（历史堆叠语义零变化）', () => {
+    resetFloors();
+    expect(elevationOverrideMm('floor1')).toBeNull();
+    expect(elevationOverrideMm('floor2')).toBeNull();
+    expect(elevationOverrideMm('不存在')).toBeNull();
+  });
+
+  it('新增地下层带负标高 → override 返回米制负值', () => {
+    resetFloors();
+    const res = addFloor({ level: 4, kind: 'basement', heightMm: 2600, elevationMm: -2700 });
+    expect(res.ok).toBe(true);
+    expect(floorModel('floor4')?.kind).toBe('basement');
+    expect(floorModel('floor4')?.elevationMm).toBe(-2700);
+    expect(elevationOverrideMm('floor4')).toBe(-2.7);
+  });
+
+  it('超出 ±60m 的标高被拒绝，不写入注册表', () => {
+    resetFloors();
+    const res = addFloor({ level: 4, kind: 'basement', heightMm: 2600, elevationMm: ELEVATION_LIMIT_MM + 1 });
+    expect(res.ok).toBe(false);
+    expect(floorModel('floor4')).toBeUndefined();
+  });
+
+  it('updateFloor 可设/清除标高', () => {
+    resetFloors();
+    updateFloor('floor1', { elevationMm: 500 });
+    expect(elevationOverrideMm('floor1')).toBe(0.5);
+    updateFloor('floor1', { elevationMm: null });
+    expect(elevationOverrideMm('floor1')).toBeNull();
+    expect(floorModel('floor1')?.elevationMm).toBeUndefined();
+  });
+
+  it('快照往返保留 elevationMm；非法标高整体拒绝', () => {
+    resetFloors();
+    addFloor({ level: 4, kind: 'basement', heightMm: 2600, elevationMm: -2700 });
+    const snap = snapshotFloorModels();
+    expect(snap.find((f) => f.id === 'floor4')?.elevationMm).toBe(-2700);
+    resetFloors();
+    const restored = restoreFloorModels(snap);
+    expect(restored.ok).toBe(true);
+    expect(elevationOverrideMm('floor4')).toBe(-2.7);
+    // 非法标高
+    resetFloors();
+    const bad = restoreFloorModels([
+      { id: 'floor1', level: 1, kind: 'ground', heightMm: 3300, elevationMm: 999999999 },
+    ]);
+    expect(bad.ok).toBe(false);
     expect(allFloorIds()).toEqual(['floor1', 'floor2', 'floor3']);
   });
 });
