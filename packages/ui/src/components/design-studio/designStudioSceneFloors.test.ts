@@ -3,6 +3,7 @@ import { addFloor, removeFloor, resetFloors, updateFloor } from './designStudioF
 import {
   DEFAULT_GEO_OFFSET,
   PRESET_SHELL_FLOOR_IDS,
+  buildStructuralFrame,
   dynamicShellFloorIds,
   geoOffsetFromExtents,
   hasDynamicShellFloors,
@@ -121,5 +122,61 @@ describe('删除动态层后回收残留组（防内存泄漏）', () => {
     addFloor({ level: 5, kind: 'standard', heightMm: 3000 });
     removeFloor('floor5');
     expect(staleDynamicGroupIds(['floor4', 'floor5', 'floor9'])).toEqual(['floor5', 'floor9']);
+  });
+});
+
+describe('结构域轴网按真实楼层生成', () => {
+  it('无墙楼层一律跳过，不凭空造结构', () => {
+    const frame = buildStructuralFrame([
+      { id: 'floor1', baseM: 0.33, wallHeightM: 2.85, extents: { minX: 0, maxX: 13600, minY: 0, maxY: 8400, hasWalls: false } },
+    ]);
+    expect(frame).toEqual([]);
+  });
+
+  it('单层按包络均分柱网，含四角，楼板取中心净尺寸', () => {
+    const frame = buildStructuralFrame([
+      { id: 'floor1', baseM: 0.33, wallHeightM: 2.85, extents: { minX: 0, maxX: 13600, minY: 0, maxY: 8400, hasWalls: true } },
+    ]);
+    expect(frame).toHaveLength(1);
+    const level = frame[0];
+    const xs = new Set(level.columns.map((c) => c.x));
+    const zs = new Set(level.columns.map((c) => c.z));
+    expect(xs.has(0)).toBe(true);
+    expect(xs.has(13600)).toBe(true);
+    expect(zs.has(0)).toBe(true);
+    expect(zs.has(8400)).toBe(true);
+    expect(level.slab).toEqual({ cx: 6800, cy: 4200, w: 13600, d: 8400 });
+  });
+
+  it('多层各生成一帧，标高/墙高跟随各层输入（不再写死三层）', () => {
+    resetFloors();
+    addFloor({ level: 4, kind: 'standard', heightMm: 3000 });
+    const frame = buildStructuralFrame([
+      { id: 'floor1', baseM: 0.33, wallHeightM: 2.85, extents: { minX: 0, maxX: 12000, minY: 0, maxY: 8000, hasWalls: true } },
+      { id: 'floor2', baseM: 3.23, wallHeightM: 2.65, extents: { minX: 0, maxX: 12000, minY: 0, maxY: 8000, hasWalls: true } },
+      { id: 'floor3', baseM: 6.06, wallHeightM: 2.65, extents: { minX: 0, maxX: 12000, minY: 0, maxY: 8000, hasWalls: true } },
+      { id: 'floor4', baseM: 9.06, wallHeightM: 2.65, extents: { minX: 0, maxX: 12000, minY: 0, maxY: 8000, hasWalls: true } },
+    ]);
+    expect(frame.map((l) => l.id)).toEqual(['floor1', 'floor2', 'floor3', 'floor4']);
+    const f4 = frame.find((l) => l.id === 'floor4')!;
+    expect(f4.baseM).toBe(9.06);
+    expect(f4.wallHeightM).toBe(2.65);
+    // 第 4 层的柱网应真正生成（不再被三层写死逻辑吞掉）
+    expect(f4.columns.length).toBeGreaterThan(0);
+  });
+
+  it('超大平面柱数封顶（每轴 ≤ 7 点），避免柱体爆量', () => {
+    const frame = buildStructuralFrame([
+      { id: 'floor1', baseM: 0.33, wallHeightM: 3, extents: { minX: 0, maxX: 60000, minY: 0, maxY: 60000, hasWalls: true } },
+    ]);
+    expect(frame[0].columns.length).toBeLessThanOrEqual(49);
+  });
+
+  it('退化包络（零跨度）只生成单点柱，不报错', () => {
+    const frame = buildStructuralFrame([
+      { id: 'floor1', baseM: 0.33, wallHeightM: 2.85, extents: { minX: 5000, maxX: 5000, minY: 5000, maxY: 5000, hasWalls: true } },
+    ]);
+    expect(frame[0].columns).toEqual([{ x: 5000, z: 5000 }]);
+    expect(frame[0].slab).toEqual({ cx: 5000, cy: 5000, w: 0, d: 0 });
   });
 });
