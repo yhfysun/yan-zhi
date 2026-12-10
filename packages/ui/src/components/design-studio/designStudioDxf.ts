@@ -1,4 +1,6 @@
 import type { DesignFloor } from './designStudioModel';
+import { ygeo, MB120_BRACKET, buildDesignPart } from '@yan-zhi/shared';
+import { floorPlanName } from './designStudioFloors';
 import {
   AXIS_LETTER_BUBBLE_CX,
   AXIS_NUMBER_BUBBLE_CY,
@@ -6,12 +8,9 @@ import {
   PLAN_VIEW,
   STAIRCASE,
   TITLE_BLOCK_RECT,
-  dimChainsForFloor,
   doorSymbol,
   furnitureFootprint,
-  openingSchedule,
   openingSpan,
-  planRooms,
   roomAreaLabel,
   roomCenter,
   titleBlock,
@@ -20,7 +19,7 @@ import {
   windowLines,
   type PlanFurniture,
 } from './designStudioGeometry';
-import { planOpenings, planWalls } from './designStudioPlanStore';
+import { planDimChains, planOpeningSchedule, planOpenings, planRoomPolygons, planWalls } from './designStudioPlanStore';
 
 /**
  * DXF 导出（AC1009 / R12 ASCII）。
@@ -52,6 +51,7 @@ const PLAN_LAYERS: LayerDef[] = [
 
 const MECH_LAYERS: LayerDef[] = [
   { name: 'MECH-OUT', color: 7 },
+  { name: 'MECH-HIDDEN', color: 8 },
   { name: 'MECH-HOLE', color: 1 },
   { name: 'MECH-CENTER', color: 3 },
   { name: 'TEXT', color: 2 },
@@ -240,7 +240,7 @@ function planEntities(floor: DesignFloor, furniture: PlanFurniture[]): DxfEntity
   }
 
   // DIM：尺寸标注链（洞口 / 轴线 / 总尺寸，几何推导）
-  for (const chain of dimChainsForFloor(floor)) {
+  for (const chain of planDimChains(floor)) {
     entities.push(...chainEntities(chain));
   }
 
@@ -257,7 +257,7 @@ function planEntities(floor: DesignFloor, furniture: PlanFurniture[]): DxfEntity
   }
 
   // TEXT：房间名 + 净面积（几何计算）
-  for (const room of planRooms(floor)) {
+  for (const room of planRoomPolygons(floor)) {
     const [cx, cy] = roomCenter(room);
     entities.push({ type: 'text', layer: 'TEXT', x: cx, y: cy + 350, height: 480, value: room.name, center: true });
     entities.push({ type: 'text', layer: 'TEXT', x: cx, y: cy - 300, height: 320, value: roomAreaLabel(room), center: true });
@@ -281,11 +281,11 @@ function planEntities(floor: DesignFloor, furniture: PlanFurniture[]): DxfEntity
 
 function scheduleEntities(floor: DesignFloor): DxfEntity[] {
   const entities: DxfEntity[] = [];
-  const rows = openingSchedule(floor);
+  const rows = planOpeningSchedule(floor);
   const rect = { x: 2400, y: -3640, w: 6800, h: 180 + Math.max(rows.length, 1) * 120 };
   entities.push(...rectLines('TITLE', rect.x, rect.y, rect.w, rect.h));
   entities.push({ type: 'line', layer: 'TITLE', x1: rect.x, y1: rect.y + rect.h - 180, x2: rect.x + rect.w, y2: rect.y + rect.h - 180 });
-  entities.push({ type: 'text', layer: 'TITLE', x: rect.x + 120, y: rect.y + rect.h - 160, height: 130, value: `门窗表 · ${floor === 'floor2' ? '二层平面图' : '一层平面图'} · 单位 mm` });
+  entities.push({ type: 'text', layer: 'TITLE', x: rect.x + 120, y: rect.y + rect.h - 160, height: 130, value: `门窗表 · ${floorPlanName(floor)}图 · 单位 mm` });
   rows.forEach((row, index) => {
     const y = rect.y + rect.h - 280 - index * 120;
     entities.push({ type: 'text', layer: 'TITLE', x: rect.x + 160, y, height: 110, value: `${row.code} ${row.name} 宽${row.width} 标高${row.bottom}~${row.top} ${row.count}樘` });
@@ -330,21 +330,95 @@ export function createPlanDxf(floor: DesignFloor, furniture: PlanFurniture[]): s
   );
 }
 
-// ---------- 机械零件 DXF（MB-120 立板，与检查器数据一致：240×240×10，主孔 Ø32 H7，加强筋厚 8） ----------
+// ---------- 机械零件 DXF（由 ygeo 内核从零件模型投影生成） ----------
+//
+// ★ 为什么不再写死：旧实现把 MB-120 写成 240×240×10、4×Ø10，
+//   而同一张工程图画的是 12mm 厚、4×Ø9 —— 两处各写一套必然对不上，
+//   而且改孔位要同时改两个文件。现在 DXF、图纸、接触图都从同一份模型算。
+//
+// ★ 硬约束 2：只导出**几何事实**。不写公差带（H7 之类）、不写工艺与结构复核。
 
-export function createMechanicalDxf(): string {
+export interface MechanicalDxfOptions {
+  /** 投影视图；缺省 top —— 板上孔的轴线通常沿 z，俯视才呈圆形 */
+  view?: ygeo.BlueprintView;
+  title?: string;
+}
+
+export function createMechanicalDxfFromModel(
+  model: ygeo.Model,
+  options: MechanicalDxfOptions = {},
+): string {
+  const view = options.view ?? 'top';
+  const basis = ygeo.BLUEPRINT_VIEWS[view];
+  const [projected] = ygeo.projectBlueprintViews(model, [view]);
   const entities: DxfEntity[] = [];
-  entities.push(...rectLines('MECH-OUT', 0, 0, 240, 240));
-  entities.push({ type: 'circle', layer: 'MECH-HOLE', cx: 120, cy: 120, r: 16 });
-  for (const [hx, hy] of [[50, 50], [190, 50], [50, 190], [190, 190]] as const) {
-    entities.push({ type: 'circle', layer: 'MECH-HOLE', cx: hx, cy: hy, r: 5 });
+
+  for (const s of projected.segments) {
+    entities.push({
+      type: 'line',
+      layer: s.hidden ? 'MECH-HIDDEN' : 'MECH-OUT',
+      x1: s.x1,
+      y1: s.y1,
+      x2: s.x2,
+      y2: s.y2,
+    });
   }
-  entities.push(...rectLines('MECH-OUT', 114, 20, 12, 70));
-  entities.push(...rectLines('MECH-OUT', 114, 150, 12, 70));
-  entities.push({ type: 'line', layer: 'MECH-CENTER', x1: 120, y1: -20, x2: 120, y2: 260 });
-  entities.push({ type: 'line', layer: 'MECH-CENTER', x1: -20, y1: 120, x2: 260, y2: 120 });
-  entities.push({ type: 'text', layer: 'TEXT', x: 120, y: 280, height: 18, value: 'MB-120 立板 240x240x10 · 6061-T6', center: true });
-  entities.push({ type: 'text', layer: 'TEXT', x: 120, y: 120, height: 12, value: 'Ø32 H7', center: true });
-  entities.push({ type: 'text', layer: 'TEXT', x: 120, y: -40, height: 14, value: '4xØ10 · 加强筋厚 8 · 单位 mm', center: true });
-  return entitiesToDxf(entities, MECH_LAYERS, [-40, -60], [280, 300]);
+
+  // 孔：只有轴线与视线近似平行时才呈圆形；否则在图上是两条边（已由投影线段覆盖）
+  const holeCircles: Array<{ cx: number; cy: number; r: number }> = [];
+  for (const part of model.parts) {
+    for (const f of part.features) {
+      if (f.kind !== 'hole') continue;
+      const along = Math.abs(f.axis[0] * basis.toward[0] + f.axis[1] * basis.toward[1] + f.axis[2] * basis.toward[2]);
+      if (along < 0.9) continue;
+      const cx = f.center[0] * basis.right[0] + f.center[1] * basis.right[1] + f.center[2] * basis.right[2];
+      const cy = f.center[0] * basis.up[0] + f.center[1] * basis.up[1] + f.center[2] * basis.up[2];
+      holeCircles.push({ cx, cy, r: f.radius });
+      entities.push({ type: 'circle', layer: 'MECH-HOLE', cx, cy, r: f.radius });
+      const arm = f.radius * 1.6;
+      entities.push({ type: 'line', layer: 'MECH-CENTER', x1: cx - arm, y1: cy, x2: cx + arm, y2: cy });
+      entities.push({ type: 'line', layer: 'MECH-CENTER', x1: cx, y1: cy - arm, x2: cx, y2: cy + arm });
+    }
+  }
+
+  const b = projected.bounds;
+  const w = b.maxX - b.minX;
+  const h = b.maxY - b.minY;
+  const midX = (b.minX + b.maxX) / 2;
+  const title = options.title ?? `${model.parts.length} 个部件`;
+  entities.push({
+    type: 'text',
+    layer: 'TEXT',
+    x: midX,
+    y: b.maxY + h * 0.12 + 8,
+    height: Math.max(4, h * 0.05),
+    value: `${title} · ${w.toFixed(1)}x${h.toFixed(1)} · 单位 ${model.units}`,
+    center: true,
+  });
+  entities.push({
+    type: 'text',
+    layer: 'TEXT',
+    x: midX,
+    y: b.minY - h * 0.12 - 8,
+    height: Math.max(3, h * 0.035),
+    value: `孔 ${holeCircles.length} 个 · 几何示意图，不含公差与工艺`,
+    center: true,
+  });
+
+  const margin = Math.max(w, h) * 0.2 + 10;
+  return entitiesToDxf(
+    entities,
+    MECH_LAYERS,
+    [b.minX - margin, b.minY - margin],
+    [b.maxX + margin, b.maxY + margin],
+  );
+}
+
+/** MB-120 立板组件的 DXF（从零件库构建模型后投影，保留旧调用点） */
+export function createMechanicalDxf(): string {
+  const built = buildDesignPart(MB120_BRACKET);
+  return createMechanicalDxfFromModel(built.model, {
+    view: 'top',
+    title: `${MB120_BRACKET.drawingNo} ${MB120_BRACKET.name}`,
+  });
 }

@@ -69,6 +69,18 @@
               <el-dropdown-item command="dxf-plan" :disabled="state.domain === 'mechanical'">
                 <FileImage :size="14" />楼层平面 DXF（CAD）
               </el-dropdown-item>
+              <el-dropdown-item command="site-svg" :disabled="state.domain === 'mechanical'">
+                <FileImage :size="14" />总平面图 SVG
+              </el-dropdown-item>
+              <el-dropdown-item command="site-dxf" :disabled="state.domain === 'mechanical'">
+                <FileImage :size="14" />总平面 DXF（CAD）
+              </el-dropdown-item>
+              <el-dropdown-item command="drawing-package" :disabled="state.domain === 'mechanical'">
+                <FileText :size="14" />整套图集（打印就绪 → PDF）
+              </el-dropdown-item>
+               <el-dropdown-item command="drawing-print" :disabled="state.domain === 'mechanical'">
+                 <FileText :size="14" />整套图集（直接打印）
+               </el-dropdown-item>
               <el-dropdown-item command="mechanical" :disabled="state.domain !== 'mechanical'">
                 <FileImage :size="14" />机械工程图 SVG
               </el-dropdown-item>
@@ -159,14 +171,14 @@
         </div>
         <div v-if="state.domain !== 'mechanical' && state.viewMode === '2d'" class="ds-segment" role="group" aria-label="楼层">
           <button
-            v-for="floor in availableFloors"
+            v-for="floor in FLOOR_OPTIONS"
             :key="floor.key"
             type="button"
             :class="{ active: state.floor === floor.key }"
             :aria-pressed="state.floor === floor.key"
             @click="selectFloor(floor.key)"
           >
-            {{ floor.label.replace(/ F\d.*/, '') }}
+            {{ floor.shortLabel }}
           </button>
         </div>
         <div v-if="state.domain !== 'mechanical' && state.viewMode === '3d'" class="ds-segment" role="group" aria-label="视图">
@@ -347,8 +359,8 @@
 
         <div v-if="state.domain !== 'mechanical' && state.viewMode === '3d'" class="ds-plan-strip">
           <div class="ds-plan-copy">
-            <span>{{ FLOOR_LABELS[state.floor] }} · PLAN</span>
-            <strong>{{ FLOOR_NAMES[state.floor] }}平面</strong>
+            <span>{{ floorLabel(state.floor) }} · PLAN</span>
+            <strong>{{ floorLabel(state.floor) }}平面</strong>
             <small>由当前模型视图派生 · 1:100</small>
           </div>
           <div class="ds-plan-preview" aria-hidden="true" v-html="floorPlanPreview" />
@@ -398,7 +410,7 @@
               <span><Boxes :size="17" /></span>
               <div>
                 <strong>{{ selectedFurniture.name }}</strong>
-                <small>固定家具 · {{ FLOOR_LABELS[selectedFurniture.floor] }} · 可拖拽编辑</small>
+                <small>固定家具 · {{ floorLabel(selectedFurniture.floor) }} · 可拖拽编辑</small>
               </div>
               <button type="button" title="在视口中聚焦" aria-label="在视口中聚焦" @click="focusSelection">
                 <Focus :size="14" />
@@ -446,7 +458,7 @@
               <span><House :size="17" /></span>
               <div>
                 <strong>{{ selectedRoom.name }}</strong>
-                <small>房间 · {{ FLOOR_LABELS[selectedRoom.floor] }} · 点 2D 房间名可选中</small>
+                <small>房间 · {{ floorLabel(selectedRoom.floor) }} · 点 2D 房间名可选中</small>
               </div>
             </div>
             <dl class="ds-properties">
@@ -462,7 +474,7 @@
               <span><DoorOpen :size="17" /></span>
               <div>
                 <strong>{{ selectedOpening.code }}</strong>
-                <small>{{ selectedOpening.kind === 'door' ? '门' : '窗' }} · {{ FLOOR_LABELS[state.floor] }} · 可编辑</small>
+                <small>{{ selectedOpening.kind === 'door' ? '门' : '窗' }} · {{ floorLabel(state.floor) }} · 可编辑</small>
               </div>
             </div>
             <dl class="ds-properties">
@@ -482,7 +494,7 @@
               <span><Frame :size="17" /></span>
               <div>
                 <strong>{{ selectedWall.kind === 'external' ? '外墙' : '内墙' }}</strong>
-                <small>{{ selectedWall.id }} · {{ FLOOR_LABELS[state.floor] }}</small>
+                <small>{{ selectedWall.id }} · {{ floorLabel(state.floor) }}</small>
               </div>
             </div>
             <dl class="ds-properties">
@@ -510,7 +522,7 @@
             <dl class="ds-properties">
               <div><dt>尺寸</dt><dd>{{ selectedObject.dimensions }}</dd></div>
               <div><dt>材质</dt><dd>{{ selectedObject.material }}</dd></div>
-              <div><dt>楼层</dt><dd>{{ floorLabel(selectedObject.floor) }}</dd></div>
+              <div><dt>楼层</dt><dd>{{ objectFloorLabel(selectedObject.floor) }}</dd></div>
               <div><dt>状态</dt><dd>{{ statusLabel(selectedObject.status) }}</dd></div>
             </dl>
           </section>
@@ -518,7 +530,7 @@
           <section v-if="isBuildingDomain" class="ds-furniture-library" aria-label="家具库">
             <header>
               <span>FURNITURE LIBRARY</span>
-              <strong>家具库 · 点击放置到 {{ FLOOR_LABELS[state.floor] }}</strong>
+              <strong>家具库 · 点击放置到 {{ floorLabel(state.floor) }}</strong>
               <div class="ds-sample-switch" role="group" aria-label="样例切换">
                 <button type="button" :class="{ active: activePresetName() === 'villa118' }" @click="switchSample('villa118')">118㎡ 三居</button>
                 <button type="button" :class="{ active: activePresetName() === 'villa3f' }" @click="switchSample('villa3f')">三层别墅</button>
@@ -571,6 +583,37 @@
               <span>{{ check.label }}</span>
             </div>
           </section>
+
+          <section class="ds-check-card" :class="{ 'has-error': jiangxiReview.summary.errors }" aria-label="江西农房规则检查">
+            <header>
+              <span>JIANGXI RULES</span>
+              <strong>{{ jiangxiStatusLabel }}</strong>
+            </header>
+            <div
+              v-for="finding in jiangxiReview.findings"
+              :key="finding.id"
+              :class="{ 'is-warning': finding.status !== 'pass' }"
+            >
+              <Check v-if="finding.status === 'pass'" :size="13" />
+              <TriangleAlert v-else :size="13" />
+              <span>
+                <strong>{{ finding.message }}</strong>
+                <small v-if="finding.source">{{ finding.source }}</small>
+              </span>
+            </div>
+          </section>
+
+          <DesignStudioSitePanel
+            @before-floor-change="onBeforeFloorChange"
+            @floors-changed="onFloorsChanged"
+            @before-site-change="onBeforeSiteChange"
+            @site-changed="onSiteChanged"
+          />
+
+          <DesignStudioPlanMatcher
+            @apply-plan="applyMatchedFloorplan"
+            @show-exterior="showRemoteExterior"
+          />
 
           <section v-if="proposal" class="ds-proposal" aria-label="AI 变更审阅">
             <header>
@@ -890,6 +933,7 @@ import {
   DoorOpen,
   Download,
   FileImage,
+  FileText,
   FileJson,
   Focus,
   Frame,
@@ -917,9 +961,11 @@ import {
 } from 'lucide-vue-next';
 import { ElMessage } from 'element-plus';
 import { leadOf, type LeadMode } from '../stores/mode';
+import { validateJiangxiRuralPlan } from '@yan-zhi/shared';
 import {
   DESIGN_DOMAINS,
   DESIGN_PROPOSALS,
+  proposalForDomain,
   DESIGN_ROOMS,
   buildProjectSnapshot,
   createMechanicalSvg,
@@ -936,6 +982,26 @@ import {
 } from '../components/design-studio/designStudioModel';
 import { createMechanicalDxf, createPlanDxf } from '../components/design-studio/designStudioDxf';
 import {
+  currentSitePlan,
+  createSitePlanDxf,
+  createSitePlanSvg,
+  restoreSitePlanOverrides,
+  sitePlanHasError,
+  snapshotSitePlanOverrides,
+  type SitePlanOverrides,
+} from '../components/design-studio/designStudioSitePlan';
+import { solveRoomGraph } from '../components/design-studio/designStudioRoomGraphApi';
+import { applySolvedRoomsToPlan } from '../components/design-studio/designStudioApplySolvedPlan';
+import {
+  addFloor,
+  floorLabel,
+  floorLevel,
+  floorModels,
+  restoreFloorModels,
+  snapshotFloorModels,
+  type FloorModel,
+} from '../components/design-studio/designStudioFloors';
+import {
   addFurniture,
   applyAiLayout,
   clearFurniture,
@@ -951,10 +1017,12 @@ import {
   rotateFurniture,
   setFurnitureMaterial,
   snapshotFurniture,
+  syncFurnitureFloors,
   type FurnitureSnapshot,
   type FurnitureTemplate,
 } from '../components/design-studio/designStudioFurnitureStore';
 import {
+  allPlanFloors,
   planOpenings,
   planWalls,
   removeOpening as removeOpeningItem,
@@ -965,15 +1033,32 @@ import {
   setPreset,
   activePresetName,
   snapshotPlan,
+  syncFloors,
   updateOpening,
   clearPlan,
+  planOutlineSize,
   type PlanSnapshot,
 } from '../components/design-studio/designStudioPlanStore';
+import {
+  restoreDesignSite,
+  setBuildingFootprint,
+  snapshotDesignSite,
+  type DesignSiteSnapshot,
+} from '../components/design-studio/designStudioSiteStore';
+import {
+  restoreDesignSiteContext,
+  snapshotDesignSiteContext,
+  type DesignSiteContextSnapshot,
+} from '../components/design-studio/designStudioContextStore';
 import { furnitureFootprint, planRooms, roomCenter, wallLength, type DesignPreset } from '../components/design-studio/designStudioGeometry';
+import { buildJiangxiRuralPlanInput } from '../components/design-studio/designStudioJiangxiReview';
 import DesignStudioAssistant from '../components/design-studio/DesignStudioAssistant.vue';
 import DesignStudioPlan from '../components/design-studio/DesignStudioPlan.vue';
 import DesignStudioScene from '../components/design-studio/DesignStudioScene.vue';
 import MechanicalDrawing from '../components/design-studio/MechanicalDrawing.vue';
+import DesignStudioSitePanel from '../components/design-studio/DesignStudioSitePanel.vue';
+import DesignStudioPlanMatcher from '../components/design-studio/DesignStudioPlanMatcher.vue';
+import type { DesignFloorplanRecord } from '@yan-zhi/shared';
 import { RESOLUTION_PRESETS } from '../components/design-studio/offlineRender';
 
 type SceneExpose = {
@@ -1005,24 +1090,33 @@ type WorkspaceState = {
   viewMode: '2d' | '3d';
   presentation: DesignPresentation;
   floor: DesignFloor;
+  floors?: FloorModel[];
   selectedObjectId: string;
   roomId: string;
   quality: 'realtime' | 'realistic' | 'photo';
   plan?: PlanSnapshot;
   furniture?: FurnitureSnapshot;
+  site?: DesignSiteSnapshot;
+  sitePlan?: SitePlanOverrides;
+  siteContext?: DesignSiteContextSnapshot;
+};
+
+type FloorChangeEvent = {
+  action: 'add' | 'remove' | 'update';
+  floorId: string;
+  ok: boolean;
+  message: string;
 };
 
 const STORAGE_KEY = 'yz.design-studio.workspace.v1';
 const PROJECTS_KEY = 'yz.design-studio.projects.v1';
 const PROJECT_DATA_PREFIX = 'yz.design-studio.project.';
 const HISTORY_LIMIT = 20;
-const FLOOR_OPTIONS: Array<{ key: DesignFloor; label: string }> = [
-  { key: 'floor1', label: 'F1 公共区' },
-  { key: 'floor2', label: 'F2 私密区' },
-  { key: 'floor3', label: 'F3 露台层' },
-];
-const FLOOR_LABELS: Record<DesignFloor, string> = { floor1: 'F1', floor2: 'F2', floor3: 'F3' };
-const FLOOR_NAMES: Record<DesignFloor, string> = { floor1: '一层', floor2: '二层', floor3: '三层' };
+const FLOOR_OPTIONS = computed(() => floorModels().map((floor) => ({
+  key: floor.id as DesignFloor,
+  label: floorLabel(floor.id),
+  shortLabel: `${floor.level}F`,
+})));
 const QUALITY_OPTIONS = [
   { key: 'realtime' as const, label: '实时' },
   { key: 'realistic' as const, label: '拟真' },
@@ -1144,9 +1238,6 @@ function switchSample(preset: 'villa118' | 'courtyard' | 'villa3f'): void {
   clearFurniture();
   state.selectedObjectId = '';
   state.roomId = preset === 'courtyard' ? 'courtyard' : 'living';
-  if (state.presentation === 'tour' || state.presentation === 'floor1' || state.presentation === 'floor2' || state.presentation === 'floor3') {
-    if (preset !== 'villa3f' && state.floor === 'floor3') state.floor = 'floor1';
-  }
   project.title = preset === 'villa3f'
     ? '云庐 · 三层自建房别墅'
     : preset === 'courtyard'
@@ -1166,18 +1257,20 @@ function switchSample(preset: 'villa118' | 'courtyard' | 'villa3f'): void {
 // 2D 选中门窗 / 墙 → 检查器编辑（宽度 / 删除）
 const selectedOpening = computed(() => {
   if (!isBuildingDomain.value) return null;
-  return planOpenings('floor1').find((item) => item.id === state.selectedObjectId)
-    || planOpenings('floor2').find((item) => item.id === state.selectedObjectId)
-    || planOpenings('floor3').find((item) => item.id === state.selectedObjectId)
-    || null;
+  for (const floor of allPlanFloors()) {
+    const opening = planOpenings(floor).find((item) => item.id === state.selectedObjectId);
+    if (opening) return opening;
+  }
+  return null;
 });
 
 const selectedWall = computed(() => {
   if (!isBuildingDomain.value) return null;
-  return planWalls('floor1').find((item) => item.id === state.selectedObjectId)
-    || planWalls('floor2').find((item) => item.id === state.selectedObjectId)
-    || planWalls('floor3').find((item) => item.id === state.selectedObjectId)
-    || null;
+  for (const floor of allPlanFloors()) {
+    const wall = planWalls(floor).find((item) => item.id === state.selectedObjectId);
+    if (wall) return wall;
+  }
+  return null;
 });
 
 function patchOpeningWidth(value: number | undefined): void {
@@ -1212,8 +1305,9 @@ function onPlanEdited(message: string): void {
   pushHistory();
 }
 
-// 基线快照：保证第一步操作也能撤销
+// 启动时把持久化快照写回各 store，再建立第一笔撤销基线
 onMounted(() => {
+  restoreState({ ...state });
   pushHistory();
 });
 
@@ -1282,7 +1376,7 @@ function onSceneFloorChange(floor: DesignFloor): void {
   if (state.floor !== floor) {
     state.floor = floor;
     persist();
-    showNotice(`已切换到 ${FLOOR_NAMES[floor]}`);
+    showNotice(`已切换到 ${floorLabel(floor)}`);
   }
 }
 
@@ -1306,10 +1400,18 @@ function runAiLayout(): void {
   persist();
   showNotice(`AI 已重新布局 ${count} 件家具（对称舒适方案），可在 3D 拖拽或检查器微调`);
 }
-const proposal = computed(() => proposalDismissed.value ? null : DESIGN_PROPOSALS[state.domain]);
+// ★ 机械域提案由零件模型算出（不再是写死的文案）；其它域仍走静态提案
+const proposal = computed(() => (proposalDismissed.value ? null : proposalForDomain(state.domain)));
 const activeChecks = computed(() => proposal.value?.checks || []);
 const passedChecks = computed(() => activeChecks.value.filter((check) => check.ok).length);
 const totalChecks = computed(() => Math.max(activeChecks.value.length, 1));
+const jiangxiReview = computed(() => validateJiangxiRuralPlan(buildJiangxiRuralPlanInput()));
+const jiangxiStatusLabel = computed(() => {
+  const { errors, warnings } = jiangxiReview.value.summary;
+  if (errors) return `${errors} 项阻断`;
+  if (warnings) return `${warnings} 项提醒`;
+  return '通过';
+});
 const objectCountLabel = computed(() => `${objectsForDomain(state.domain).length} 个对象`);
 const qualityLabel = computed(() => QUALITY_OPTIONS.find((item) => item.key === state.quality)?.label || '实时');
 const roomsForFloor = computed(() => DESIGN_ROOMS.filter((room) => room.floor === state.floor));
@@ -1584,11 +1686,9 @@ const visibleTree = computed(() => {
         roomId: '',
       })),
   });
-  const sections = [
-    furnitureSection('floor1', 'F1 · 公共区家具'),
-    furnitureSection('floor2', 'F2 · 私密区家具'),
-  ];
-  if (activePresetName() === 'villa3f') sections.push(furnitureSection('floor3', 'F3 · 露台层家具'));
+  const sections = floorModels().map((floor) => (
+    furnitureSection(floor.id, `${floorLabel(floor.id)} · 家具`)
+  ));
   return sections.filter((section) => section.items.length);
 });
 
@@ -1607,18 +1707,114 @@ function snapshotState(): WorkspaceState {
     selectedObjectId: state.selectedObjectId,
     roomId: state.roomId,
     quality: state.quality,
+    floors: snapshotFloorModels(),
     plan: snapshotPlan(),
     furniture: snapshotFurniture(),
+    site: snapshotDesignSite(),
+    sitePlan: snapshotSitePlanOverrides(),
+    siteContext: snapshotDesignSiteContext(),
   };
 }
 
 function restoreState(value: WorkspaceState): void {
-  Object.assign(state, value);
+  restoreFloorModels(value.floors);
+  syncFloors();
+  const available = allPlanFloors();
+  const floor = available.includes(value.floor) ? value.floor : available.at(-1) ?? 'floor1';
+  Object.assign(state, value, { floor });
   project.id = value.projectId;
   project.title = value.title;
   project.revision = value.revision;
   if (value.plan) restorePlan(value.plan);
   if (value.furniture) restoreFurniture(value.furniture);
+  syncFurnitureFloors();
+  restoreDesignSite(value.site);
+  restoreSitePlanOverrides(value.sitePlan);
+  restoreDesignSiteContext(value.siteContext);
+}
+
+function onBeforeFloorChange(): void {
+  pushHistory();
+}
+
+function onBeforeSiteChange(): void {
+  pushHistory();
+}
+
+function onSiteChanged(): void {
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  persist();
+  showNotice('基地轮廓已更新');
+}
+
+function onFloorsChanged(change: FloorChangeEvent): void {
+  syncFloors();
+  syncFurnitureFloors();
+  const available = allPlanFloors();
+  if (change.action === 'add' && available.includes(change.floorId)) state.floor = change.floorId;
+  else if (!available.includes(state.floor)) state.floor = available.at(-1) ?? 'floor1';
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  persist();
+  showNotice(change.message);
+}
+
+async function applyMatchedFloorplan(record: DesignFloorplanRecord): Promise<void> {
+  const solved = await solveRoomGraph({
+    graph: record.graph,
+    footprintWidthMm: record.widthMm,
+    footprintDepthMm: record.depthMm,
+  });
+  if (!solved.ok) {
+    showNotice(solved.message);
+    return;
+  }
+
+  pushHistory();
+  let failed = false;
+  const maxLevel = Math.max(0, ...floorModels().map((floor) => floor.level));
+  for (let level = maxLevel + 1; level <= record.floors; level += 1) {
+    const added = addFloor({ level });
+    if (!added.ok) {
+      showNotice(added.message);
+      failed = true;
+      break;
+    }
+  }
+  syncFloors();
+  syncFurnitureFloors();
+
+  if (!failed) {
+    const applied = applySolvedRoomsToPlan(solved.data.rooms);
+    if (!applied.ok) {
+      showNotice(applied.message);
+      failed = true;
+    }
+  }
+
+  if (failed) {
+    undo();
+    return;
+  }
+
+  state.floor = 'floor1';
+  state.viewMode = '3d';
+  state.presentation = 'exterior';
+  state.selectedObjectId = '';
+  state.roomId = 'living';
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  persist();
+  showNotice(`已套用「${record.name}」，已切到建筑外观`);
+}
+
+function showRemoteExterior(imageUrl: string): void {
+  photoOverlay.value = imageUrl;
+  state.viewMode = '3d';
+  state.presentation = 'exterior';
+  persist();
+  showNotice('已显示在线图纸外观，来源与授权以图库标注为准');
 }
 
 function pushHistory(): void {
@@ -1691,7 +1887,14 @@ function setDomain(domain: DesignDomain): void {
   persist();
 }
 
-const availableFloors = computed(() => activePresetName() === 'villa3f' ? FLOOR_OPTIONS : FLOOR_OPTIONS.slice(0, 2));
+watch(
+  () => [activePresetName(), floorModels().length, planWalls('floor1').length, planOutlineSize('floor1')],
+  () => {
+    const size = planOutlineSize('floor1');
+    setBuildingFootprint(size.widthMm, size.depthMm, floorModels().length);
+  },
+  { immediate: true, deep: true },
+);
 
 function selectFloor(floor: DesignFloor): void {
   if (state.floor === floor) return;
@@ -1908,8 +2111,14 @@ function fileStamp(): string {
   return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
 }
 
+/** 文件名用层号短标签（动态楼层下不再硬编码「一层/二层」） */
+function floorFileTag(floor: string): string {
+  const level = floorLevel(floor);
+  return level > 0 ? `${level}F` : floor;
+}
+
 function downloadPlanSvg(): void {
-  const floor = state.floor === 'floor2' ? '二层' : '一层';
+  const floor = floorFileTag(state.floor);
   downloadBlob(new Blob([createPlanSvg(state.floor)], { type: 'image/svg+xml;charset=utf-8' }), `云栖-${floor}平面-${fileStamp()}.svg`);
   showNotice(`已导出 ${floor}平面 SVG`);
 }
@@ -1920,7 +2129,7 @@ function downloadMechanicalSvg(): void {
 }
 
 function downloadPlanDxf(): void {
-  const floor = state.floor === 'floor2' ? '二层' : '一层';
+  const floor = floorFileTag(state.floor);
   downloadBlob(new Blob([createPlanDxf(state.floor, furnitureItems(state.floor))], { type: 'application/dxf;charset=utf-8' }), `云栖-${floor}平面图-${fileStamp()}.dxf`);
   showNotice(`已导出 ${floor}平面图 DXF（AutoCAD / 中望 / 浩辰 可直接打开）`);
 }
@@ -1928,6 +2137,57 @@ function downloadPlanDxf(): void {
 function downloadMechanicalDxf(): void {
   downloadBlob(new Blob([createMechanicalDxf()], { type: 'application/dxf;charset=utf-8' }), `MB-120-立板零件图-${fileStamp()}.dxf`);
   showNotice('已导出机械零件 DXF');
+}
+
+function downloadSitePlanSvg(): void {
+  const plan = currentSitePlan();
+  if (sitePlanHasError(plan)) {
+    showNotice(`总平面存在阻断问题：${plan.issues.find((i) => i.level === 'error')?.message ?? '建筑超出基地'}`);
+  }
+  downloadBlob(new Blob([createSitePlanSvg(plan)], { type: 'image/svg+xml;charset=utf-8' }), `云栖-总平面图-${fileStamp()}.svg`);
+  showNotice('已导出总平面图 SVG');
+}
+
+function downloadSitePlanDxf(): void {
+  const plan = currentSitePlan();
+  downloadBlob(new Blob([createSitePlanDxf(plan)], { type: 'application/dxf;charset=utf-8' }), `云栖-总平面-${fileStamp()}.dxf`);
+  showNotice('已导出总平面 DXF（AutoCAD / 中望 / 浩辰 可直接打开）');
+}
+
+async function downloadDrawingPackage(): Promise<void> {
+  const { createDrawingPackage } = await import('../components/design-studio/designStudioDrawingPackage');
+  const pkg = createDrawingPackage({
+    projectName: project.title,
+    revision: project.revision,
+    date: new Date().toISOString().slice(0, 10),
+  });
+  downloadBlob(new Blob([pkg.html], { type: 'text/html;charset=utf-8' }), `云栖-图集-${fileStamp()}.html`);
+  showNotice(
+    pkg.warnings.length > 0
+      ? `已导出图集（${pkg.sheets.length} 张）：${pkg.warnings.join('；')}`
+      : `已导出图集（${pkg.sheets.length} 张）：打开后 Ctrl/Cmd+P 存为 A3 PDF`,
+  );
+}
+
+async function printDrawingPackage(): Promise<void> {
+  const { createDrawingPackage } = await import('../components/design-studio/designStudioDrawingPackage');
+  const pkg = createDrawingPackage({
+    projectName: project.title,
+    revision: project.revision,
+    date: new Date().toISOString().slice(0, 10),
+  });
+  const target = window.open('', '_blank');
+  if (!target) {
+    showNotice('浏览器阻止了打印窗口，请允许弹窗后重试');
+    return;
+  }
+  target.opener = null;
+  target.document.open();
+  target.document.write(pkg.html);
+  target.document.close();
+  target.focus();
+  window.setTimeout(() => target.print(), 300);
+  showNotice(`已打开打印图集：${pkg.sheets.length} 张图纸，选择 A3 横向并另存为 PDF`);
 }
 
 function downloadPng(): void {
@@ -1963,6 +2223,10 @@ function downloadProjectSnapshot(): void {
 function handleExport(command: string): void {
   if (command === 'plan') downloadPlanSvg();
   else if (command === 'dxf-plan') downloadPlanDxf();
+  else if (command === 'site-svg') downloadSitePlanSvg();
+  else if (command === 'site-dxf') downloadSitePlanDxf();
+  else if (command === 'drawing-package') void downloadDrawingPackage();
+  else if (command === 'drawing-print') void printDrawingPackage();
   else if (command === 'mechanical') downloadMechanicalSvg();
   else if (command === 'dxf-mechanical') downloadMechanicalDxf();
   else if (command === 'png') downloadPng();
@@ -1995,7 +2259,7 @@ function roomName(roomId?: string): string {
   return DESIGN_ROOMS.find((room) => room.id === roomId)?.name || '全屋';
 }
 
-function floorLabel(floor: DesignObject['floor']): string {
+function objectFloorLabel(floor: DesignObject['floor']): string {
   return floor === 'floor1' ? 'F1 公共区' : floor === 'floor2' ? 'F2 私密区' : floor === 'whole' ? '全楼' : '机械项目';
 }
 
@@ -3209,6 +3473,28 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-check-card > div.is-warning svg {
   color: var(--color-warning);
+}
+
+.ds-check-card.has-error header strong {
+  color: var(--color-danger);
+}
+
+.ds-check-card > div > span {
+  min-width: 0;
+  display: block;
+}
+
+.ds-check-card > div strong {
+  display: block;
+  font-weight: 500;
+}
+
+.ds-check-card > div small {
+  display: block;
+  margin-top: 2px;
+  color: var(--color-text-tertiary);
+  font-size: 8px;
+  line-height: 1.35;
 }
 
 .ds-proposal {

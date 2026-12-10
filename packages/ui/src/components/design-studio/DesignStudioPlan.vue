@@ -2,9 +2,37 @@
   <section class="design-plan" :aria-label="`${title}视图`">
     <header class="plan-head">
       <div>
-        <span>{{ floor === 'floor2' ? 'F2' : 'F1' }} · PLAN</span>
+        <span>{{ floorLevel(floor) }}F · PLAN</span>
         <strong>{{ title }}</strong>
         <small>{{ rooms.length }} 个空间 · 1:100 · 单位 mm</small>
+      </div>
+      <div class="plan-outline" aria-label="轮廓尺寸自适应">
+        <label>
+          <span>面宽</span>
+          <input
+            v-model.number="outlineWidthMm"
+            type="number"
+            min="1800"
+            max="24000"
+            step="100"
+            :disabled="isBlank"
+          />
+        </label>
+        <label>
+          <span>进深</span>
+          <input
+            v-model.number="outlineDepthMm"
+            type="number"
+            min="1800"
+            max="24000"
+            step="100"
+            :disabled="isBlank"
+          />
+        </label>
+        <button type="button" :disabled="isBlank" @click="applyOutlineStretch">
+          <Ruler :size="13" />
+          拉伸
+        </button>
       </div>
       <div class="plan-zoom" role="group" aria-label="平面图缩放">
         <button type="button" title="缩小平面图" aria-label="缩小平面图" @click="zoomBy(-0.25)">
@@ -374,6 +402,27 @@
             />
           </g>
 
+          <g v-if="!isBlank" class="plan-outline-handles" aria-label="轮廓拉伸把手">
+            <rect
+              class="plan-outline-handle is-width"
+              :x="outlineBounds.maxX"
+              :y="screenY((outlineBounds.minY + outlineBounds.maxY) / 2) - 120"
+              width="240"
+              height="240"
+              rx="40"
+              @pointerdown.stop="startOutlineResize('width', $event)"
+            />
+            <rect
+              class="plan-outline-handle is-depth"
+              :x="(outlineBounds.minX + outlineBounds.maxX) / 2 - 120"
+              :y="screenY(outlineBounds.minY) - 120"
+              width="240"
+              height="240"
+              rx="40"
+              @pointerdown.stop="startOutlineResize('depth', $event)"
+            />
+          </g>
+
           <!-- 图框与标题栏 -->
           <g class="plan-titleblock" aria-hidden="true">
             <rect
@@ -401,9 +450,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import { Maximize2, ZoomIn, ZoomOut } from 'lucide-vue-next';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { Maximize2, Ruler, ZoomIn, ZoomOut } from 'lucide-vue-next';
 import type { DesignFloor } from './designStudioModel';
+import { floorLevel, floorPlanName } from './designStudioFloors';
 import {
   FLIP_TOP,
   PLAN_VIEW,
@@ -411,13 +461,9 @@ import {
   TITLE_BLOCK_RECT,
   axisBubbles,
   axisLines,
-  dimChainsForFloor,
   doorSymbol,
   furnitureFootprint,
-  openingSchedule,
   openingSpan,
-  planRooms,
-  presetRooms,
   roomAreaLabel,
   roomCenter,
   screenPoints,
@@ -430,7 +476,23 @@ import {
   windowLines,
 } from './designStudioGeometry';
 import { furnitureItems, moveFurnitureCenter, nudgeFurniture, removeFurniture as removeFurnitureItem } from './designStudioFurnitureStore';
-import { addOpening, addWall, activePresetName, planOpenings, planWalls, removeOpening as removeOpeningItem, removeWall as removeWallItem, roomDisplayName } from './designStudioPlanStore';
+import {
+  addOpening,
+  addWall,
+  activePresetName,
+  isOutlineAdjusted,
+  planDimChains,
+  planOpeningSchedule,
+  planOpenings,
+  planOutlineBounds,
+  planOutlineSize,
+  planRoomPolygons,
+  planWalls,
+  removeOpening as removeOpeningItem,
+  removeWall as removeWallItem,
+  roomDisplayName,
+  stretchPlanToOutline,
+} from './designStudioPlanStore';
 
 const props = withDefaults(defineProps<{
   floor: DesignFloor;
@@ -462,6 +524,12 @@ const zoom = ref(1);
 const pan = reactive({ x: 0, y: 0 });
 const dragging = ref(false);
 let dragStart: { x: number; y: number; panX: number; panY: number; moved: boolean } | null = null;
+let outlineResizeDrag: {
+  axis: 'width' | 'depth';
+  start: { x: number; y: number };
+  widthMm: number;
+  depthMm: number;
+} | null = null;
 let suppressClick = false;
 
 /** 视图范围：默认 PLAN_VIEW，挂载后按实际内容 bbox 收紧（四周只留少量边距）→ 图纸铺满视口 */
@@ -498,14 +566,35 @@ function measureContentBounds(): void {
   view.width = contentW + pad * 2;
   view.height = contentH + pad * 2;
 }
-const rooms = computed(() => planWalls(props.floor).length === 0 ? [] : presetRooms(activePresetName(), props.floor).map((room) => ({
+const rooms = computed(() => planWalls(props.floor).length === 0 ? [] : planRoomPolygons(props.floor).map((room) => ({
   ...room,
   name: roomDisplayName(room.roomId, room.name),
 })));
 // 从零模式（无墙）：隐藏默认户型的尺寸链/门窗表/楼梯符号，交给用户自己画
 const isBlank = computed(() => planWalls(props.floor).length === 0);
-// 尺寸链/门窗表依赖默认户型常量，仅 118㎡ preset 展示
-const hasDefaults = computed(() => activePresetName() === 'villa118');
+// 尺寸链/门窗表依赖默认户型常量；拉伸后用头部轮廓尺寸，避免出现错误的旧尺寸。
+const hasDefaults = computed(() => activePresetName() === 'villa118' && !isOutlineAdjusted(props.floor));
+const outlineWidthMm = ref(13600);
+const outlineDepthMm = ref(8400);
+const outlineBounds = computed(() => planOutlineBounds(props.floor));
+
+function syncOutlineInputs(): void {
+  const size = planOutlineSize(props.floor);
+  outlineWidthMm.value = size.widthMm;
+  outlineDepthMm.value = size.depthMm;
+}
+
+function applyOutlineStretch(): void {
+  const width = Number(outlineWidthMm.value);
+  const depth = Number(outlineDepthMm.value);
+  if (!Number.isFinite(width) || !Number.isFinite(depth)) {
+    emit('edited', '请先输入有效的轮廓尺寸');
+    return;
+  }
+  const result = stretchPlanToOutline(props.floor, Math.round(width), Math.round(depth));
+  emit('edited', result.message);
+  if (result.ok) nextTick(measureContentBounds);
+}
 const walls = computed(() => planWalls(props.floor));
 const furniture = computed(() => {
   return furnitureItems(props.floor).map((item) => ({
@@ -522,7 +611,8 @@ const drawing = ref<{ x: number; y: number } | null>(null);
 const previewEnd = ref<{ x: number; y: number } | null>(null);
 
 function planPoint(event: MouseEvent): { x: number; y: number } {
-  const svg = event.currentTarget as SVGSVGElement;
+  const svg = event.currentTarget instanceof SVGSVGElement ? event.currentTarget : sheetRef.value;
+  if (!svg) return { x: 0, y: 0 };
   const ctm = svg.getScreenCTM();
   if (!ctm) return { x: 0, y: 0 };
   const pt = new DOMPoint(event.clientX, event.clientY).matrixTransform(ctm.inverse());
@@ -531,6 +621,50 @@ function planPoint(event: MouseEvent): { x: number; y: number } {
 
 function snapValue(value: number, step: number): number {
   return Math.round(value / step) * step;
+}
+
+function startOutlineResize(axis: 'width' | 'depth', event: PointerEvent): void {
+  if (isBlank.value || event.button !== 0) return;
+  const size = planOutlineSize(props.floor);
+  outlineResizeDrag = {
+    axis,
+    start: planPoint(event),
+    widthMm: size.widthMm,
+    depthMm: size.depthMm,
+  };
+  (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+  window.addEventListener('pointermove', onWindowOutlineResizeMove);
+  window.addEventListener('pointerup', onWindowOutlineResizeUp, { once: true });
+  event.preventDefault();
+}
+
+function onWindowOutlineResizeMove(event: PointerEvent): void {
+  if (!outlineResizeDrag) return;
+  const point = planPoint(event);
+  const widthMm = outlineResizeDrag.axis === 'width'
+    ? outlineResizeDrag.widthMm + (point.x - outlineResizeDrag.start.x)
+    : outlineResizeDrag.widthMm;
+  const depthMm = outlineResizeDrag.axis === 'depth'
+    ? outlineResizeDrag.depthMm - (point.y - outlineResizeDrag.start.y)
+    : outlineResizeDrag.depthMm;
+  const result = stretchPlanToOutline(
+    props.floor,
+    Math.max(1800, snapValue(widthMm, 50)),
+    Math.max(1800, snapValue(depthMm, 50)),
+  );
+  if (result.ok) {
+    syncOutlineInputs();
+    nextTick(measureContentBounds);
+  }
+}
+
+function onWindowOutlineResizeUp(): void {
+  window.removeEventListener('pointermove', onWindowOutlineResizeMove);
+  if (!outlineResizeDrag) return;
+  outlineResizeDrag = null;
+  suppressClick = true;
+  const size = planOutlineSize(props.floor);
+  emit('edited', `轮廓已拖动为 ${size.widthMm} × ${size.depthMm} mm，墙线保持轴对齐`);
 }
 
 function nearestWall(gx: number, gy: number): { wall: { id: string }; center: number } | null {
@@ -759,10 +893,13 @@ function deleteSelection(): void {
   }
   selected.value = null;
 }
-const title = computed(() => props.floor === 'floor2' ? '二层平面图' : '一层平面图');
+const title = computed(() => `${floorPlanName(props.floor)}图`);
 
 // 内容变化（楼层 / 家具增删 / 轴网标注开关）后重新收紧视图范围，保证图纸始终铺满视口
-onMounted(() => { nextTick(measureContentBounds); });
+onMounted(() => {
+  syncOutlineInputs();
+  nextTick(measureContentBounds);
+});
 watch(
   [
     () => props.floor,
@@ -770,8 +907,13 @@ watch(
     () => props.showDim,
     () => furniture.value.length,
     () => rooms.value.length,
+    () => planWalls(props.floor).length,
+    () => activePresetName(),
   ],
-  () => { nextTick(measureContentBounds); },
+  () => {
+    syncOutlineInputs();
+    nextTick(measureContentBounds);
+  },
 );
 const titleFields = computed(() => titleBlock(props.floor));
 const zoomPercent = computed(() => Math.round(zoom.value * 100));
@@ -857,7 +999,7 @@ const doorArcs = computed<string[]>(() => {
 
 const axisLineList = computed(() => axisLines());
 const bubbles = computed(() => axisBubbles());
-const dimChainList = computed(() => dimChainsForFloor(props.floor));
+const dimChainList = computed(() => planDimChains(props.floor));
 
 // 门窗编号（M/C）：标注在洞口中心靠外墙一侧
 const openingCodes = computed(() => {
@@ -888,7 +1030,7 @@ const stairArrowPath = computed(() => {
   return `M ${xc} ${yStart} L ${xc} ${yEnd} M ${xc - 150} ${yEnd + 260} L ${xc} ${yEnd} L ${xc + 150} ${yEnd + 260}`;
 });
 
-const scheduleRows = computed(() => openingSchedule(props.floor));
+const scheduleRows = computed(() => planOpeningSchedule(props.floor));
 const scheduleRect = computed(() => ({
   x: 2400,
   y: -3640,
@@ -1075,6 +1217,11 @@ function chooseRoom(roomId: string): void {
 
 watch(() => props.floor, resetView);
 
+onBeforeUnmount(() => {
+  window.removeEventListener('pointermove', onWindowOutlineResizeMove);
+  window.removeEventListener('pointerup', onWindowOutlineResizeUp);
+});
+
 defineExpose({ resetView });
 </script>
 
@@ -1126,6 +1273,68 @@ defineExpose({ resetView });
 .plan-head small {
   color: var(--color-text-tertiary);
   font-size: 9px;
+}
+
+.plan-outline {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.plan-outline label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-tertiary);
+  font-size: 9px;
+}
+
+.plan-outline label span {
+  color: var(--color-text-tertiary);
+  font-family: var(--font-body);
+  font-size: 9px;
+}
+
+.plan-outline input {
+  width: 70px;
+  height: 27px;
+  padding: 0 5px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-family: var(--font-mono);
+  font-size: 9px;
+}
+
+.plan-outline button {
+  height: 27px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--color-primary-ring);
+  border-radius: var(--radius-xs);
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.plan-outline button:disabled {
+  cursor: not-allowed;
+  opacity: .48;
+}
+
+.plan-outline input:focus-visible,
+.plan-outline button:focus-visible {
+  outline: 2px solid var(--color-primary-ring);
+  outline-offset: 1px;
 }
 
 .plan-zoom {
@@ -1306,6 +1515,24 @@ defineExpose({ resetView });
   fill: none;
 }
 
+.plan-outline-handle {
+  fill: var(--color-primary);
+  stroke: var(--color-surface);
+  stroke-width: 40;
+  cursor: ew-resize;
+  pointer-events: all;
+}
+
+.plan-outline-handle.is-depth {
+  cursor: ns-resize;
+}
+
+.plan-outline-handle:hover,
+.plan-outline-handle:focus-visible {
+  fill: var(--color-primary-hover, var(--color-primary));
+  stroke-width: 60;
+}
+
 .plan-sheet.is-editing {
   cursor: crosshair;
 }
@@ -1452,6 +1679,15 @@ defineExpose({ resetView });
 }
 
 @media (max-width: 820px) {
+  .plan-head {
+    flex-wrap: wrap;
+  }
+
+  .plan-outline {
+    order: 3;
+    margin-left: auto;
+  }
+
   .plan-sheet {
     width: min(96%, 760px);
   }
@@ -1465,6 +1701,21 @@ defineExpose({ resetView });
   .plan-head small,
   .plan-axis {
     display: none;
+  }
+
+  .plan-outline {
+    width: 100%;
+    margin-left: 0;
+  }
+
+  .plan-outline label {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .plan-outline input {
+    width: 100%;
+    min-width: 0;
   }
 }
 </style>

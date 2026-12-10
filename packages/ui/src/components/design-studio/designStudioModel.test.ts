@@ -32,6 +32,7 @@ describe('智造设计项目模型', () => {
   it('平面和机械图纸导出为独立 SVG 文本', () => {
     expect(createPlanSvg('floor1')).toContain('<svg');
     expect(createPlanSvg('floor1')).toContain('一层平面');
+    expect(createPlanSvg('floor4')).toContain('四层平面');
     expect(createMechanicalSvg()).toContain('<svg');
     expect(createMechanicalSvg()).toContain('演示数据');
   });

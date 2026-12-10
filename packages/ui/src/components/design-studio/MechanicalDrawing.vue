@@ -1,20 +1,75 @@
 <template>
-  <section class="mechanical-drawing" :class="`is-${view}`" aria-label="MB-120 机械工程图">
+  <section class="mechanical-drawing" :class="`is-${view}`" :aria-label="`${sheetTitle} 机械工程图`">
     <div class="mechanical-sheet">
       <header class="mechanical-sheet-head">
         <div>
-          <small>MB-120 / BRACKET ASSEMBLY</small>
-          <strong>立板 · 工程图</strong>
+          <small>{{ sheetCode }}</small>
+          <strong>{{ sheetTitle }}</strong>
         </div>
         <div class="mechanical-sheet-meta">
-          <span>单位 mm</span>
-          <span>比例 1:2</span>
+          <span>单位 {{ sheetUnits }}</span>
+          <span>{{ sheetRevision }}</span>
           <span>A2</span>
         </div>
       </header>
 
+      <!-- 模型驱动工程图：线段与尺寸链都由 ygeo 内核从脚本算出，不再是写死的坐标 -->
       <svg
-        v-if="view === 'drawing'"
+        v-if="view === 'drawing' && placed.length"
+        class="mechanical-svg"
+        viewBox="0 0 1000 620"
+        role="img"
+        :aria-label="`${sheetTitle} 主视图、右视图、俯视图与尺寸标注`"
+      >
+        <rect class="sheet-grid-minor" x="0" y="0" width="1000" height="620" />
+        <g class="sheet-grid">
+          <path d="M0 31h1000M0 62h1000M0 93h1000M0 124h1000M0 155h1000M0 186h1000M0 217h1000M0 248h1000M0 279h1000M0 310h1000M0 341h1000M0 372h1000M0 403h1000M0 434h1000M0 465h1000M0 496h1000M0 527h1000M0 558h1000M0 589h1000" />
+          <path d="M31 0v620M62 0v620M93 0v620M124 0v620M155 0v620M186 0v620M217 0v620M248 0v620M279 0v620M310 0v620M341 0v620M372 0v620M403 0v620M434 0v620M465 0v620M496 0v620M527 0v620M558 0v620M589 0v620M620 0v620M651 0v620M682 0v620M713 0v620M744 0v620M775 0v620M806 0v620M837 0v620M868 0v620M899 0v620M930 0v620M961 0v620M992 0v620" />
+        </g>
+
+        <g v-for="v in placed" :key="v.view" class="model-view">
+          <text class="sheet-view-label" :x="v.rect.x" :y="v.rect.y - 10">{{ v.label }}</text>
+          <line
+            v-for="(s, si) in v.lines"
+            :key="si"
+            :class="s.hidden ? 'hidden-line' : 'visible-line'"
+            :x1="s.x1"
+            :y1="s.y1"
+            :x2="s.x2"
+            :y2="s.y2"
+          />
+        </g>
+
+        <g class="dimension-lines">
+          <template v-for="v in placed" :key="`dim-${v.view}`">
+            <path :d="`M${v.rect.x} ${v.rect.y + v.rect.h + 16}h${v.rect.w}M${v.rect.x} ${v.rect.y + v.rect.h + 8}v16M${v.rect.x + v.rect.w} ${v.rect.y + v.rect.h + 8}v16`" />
+            <path :d="`M${v.rect.x - 16} ${v.rect.y}v${v.rect.h}M${v.rect.x - 24} ${v.rect.y}h16M${v.rect.x - 24} ${v.rect.y + v.rect.h}h16`" />
+          </template>
+        </g>
+        <g class="dimension-text">
+          <template v-for="v in placed" :key="`txt-${v.view}`">
+            <text :x="v.rect.x + v.rect.w / 2" :y="v.rect.y + v.rect.h + 34" text-anchor="middle">{{ fmt(v.width) }}</text>
+            <text :x="v.rect.x - 30" :y="v.rect.y + v.rect.h / 2" text-anchor="end">{{ fmt(v.height) }}</text>
+          </template>
+        </g>
+
+        <g class="sheet-footer">
+          <path d="M48 572h904M660 536v78M790 536v78" />
+          <text x="58" y="590">材料 {{ sheetMaterial }} · 几何示意图</text>
+          <text x="674" y="552">图号 {{ sheetDrawingNo }}</text>
+          <text x="674" y="590">{{ sheetRevision }}</text>
+          <text x="804" y="552">单位 {{ sheetUnits }}</text>
+          <text x="804" y="590">A2 · 第三视角</text>
+        </g>
+      </svg>
+
+      <div v-else-if="view === 'drawing' && buildError" class="mechanical-error" role="alert">
+        <strong>零件构建失败</strong>
+        <span>{{ buildError }}</span>
+      </div>
+
+      <svg
+        v-else-if="view === 'drawing'"
         class="mechanical-svg"
         viewBox="0 0 1000 620"
         role="img"
@@ -87,6 +142,32 @@
         </g>
       </svg>
 
+      <!-- 立体 / 分解视图：内核轴测平涂（画家算法），不再是手绘坐标 -->
+      <svg
+        v-if="view !== 'drawing' && solidTriangles.length"
+        class="mechanical-svg is-solid"
+        viewBox="0 0 1000 620"
+        role="img"
+        :aria-label="`${sheetTitle} ${view === 'exploded' ? '装配分解' : '立体'}视图`"
+      >
+        <rect class="solid-stage" width="1000" height="620" rx="10" />
+        <g class="solid-triangles">
+          <polygon
+            v-for="(t, ti) in solidTriangles"
+            :key="ti"
+            :points="t.svgPoints"
+            :fill="t.fill"
+            stroke="#3d4744"
+            stroke-width="0.4"
+          />
+        </g>
+        <g class="solid-annotations">
+          <text x="750" y="560" class="solid-boundary">
+            {{ view === 'exploded' ? '分解视图' : '立体视图' }} · 几何示意图 · 不得用于制造
+          </text>
+        </g>
+      </svg>
+
       <svg
         v-else
         class="mechanical-svg is-solid"
@@ -141,21 +222,181 @@
       </svg>
 
       <footer class="mechanical-sheet-note">
-        <span>特征树、孔位、尺寸和 BOM 为评审演示数据</span>
-        <strong>演示数据 · 不得用于制造</strong>
+        <span>{{ footerNote }}</span>
+        <strong>{{ footerBoundary }}</strong>
       </footer>
     </div>
   </section>
 </template>
 
 <script setup lang="ts">
-withDefaults(defineProps<{
+// 三个视图全部由 ygeo 内核从 YGeo-Pipe 脚本算出：
+//   · drawing  —— 三视图投影 + 隐藏线 + 尺寸链
+//   · solid    —— 轴测平涂（画家算法，按法向量取亮度）
+//   · exploded —— 同上，各部件沿 up 轴拉开
+// 内核不做像素光栅化：像素级预览复用现有 three 视口。
+import { computed, ref } from 'vue';
+import {
+  ygeo,
+  buildDesignPart,
+  findDesignPart,
+  type DesignPartBuild,
+} from '@yan-zhi/shared';
+
+const props = withDefaults(defineProps<{
   view?: 'drawing' | 'solid' | 'exploded';
   selectedObjectId?: string;
+  /** 绑定零件库里的零件 id；缺省绑 MB-120 立板组件 */
+  partId?: string;
 }>(), {
   view: 'drawing',
   selectedObjectId: 'mechanical-bracket',
+  partId: 'part-mb120-bracket',
 });
+
+interface PlacedLine { x1: number; y1: number; x2: number; y2: number; hidden: boolean }
+interface PlacedView {
+  view: string;
+  label: string;
+  rect: { x: number; y: number; w: number; h: number };
+  lines: PlacedLine[];
+  width: number;
+  height: number;
+}
+
+/**
+ * 三视图格位（**第三视角**：俯视图在主视图**上方**）。
+ *
+ * ★ 早期把俯视图放在主视图下方 —— 那是第一视角的排法，与图签上的「第三视角」自相矛盾。
+ */
+const CELLS = [
+  { x: 96, y: 260, w: 360, h: 200 },  // 主视图
+  { x: 560, y: 260, w: 360, h: 200 }, // 右视图
+  { x: 96, y: 60, w: 360, h: 150 },   // 俯视图（主视图上方）
+];
+
+const buildError = ref('');
+
+const built = computed<DesignPartBuild | null>(() => {
+  buildError.value = '';
+  const def = props.partId ? findDesignPart(props.partId) : undefined;
+  if (!def) return null;
+  try {
+    return buildDesignPart(def);
+  } catch (e) {
+    // ★ 不静默回退到演示图：构建失败要如实报出来
+    buildError.value = e instanceof Error ? e.message : String(e);
+    return null;
+  }
+});
+
+const placed = computed<PlacedView[]>(() => {
+  const b = built.value;
+  if (!b) return [];
+  const data = ygeo.projectBlueprintViews(b.model, ['front', 'right', 'top']);
+  return data.map((v, i) => {
+    const cell = CELLS[i] ?? CELLS[0];
+    const spanX = Math.max(1e-9, v.bounds.maxX - v.bounds.minX);
+    const spanY = Math.max(1e-9, v.bounds.maxY - v.bounds.minY);
+    const scale = Math.min(cell.w / spanX, cell.h / spanY);
+    const ox = cell.x + (cell.w - spanX * scale) / 2;
+    const oy = cell.y + (cell.h - spanY * scale) / 2;
+    const mapX = (x: number): number => ox + (x - v.bounds.minX) * scale;
+    const mapY = (y: number): number => oy + (v.bounds.maxY - y) * scale;
+    return {
+      view: v.view,
+      label: v.label,
+      rect: cell,
+      width: v.width,
+      height: v.height,
+      lines: v.segments.map((s) => ({
+        x1: mapX(s.x1),
+        y1: mapY(s.y1),
+        x2: mapX(s.x2),
+        y2: mapY(s.y2),
+        hidden: s.hidden,
+      })),
+    };
+  });
+});
+
+const sheetTitle = computed(() => built.value?.definition.name ?? 'MB-120 立板 · 工程图');
+
+/**
+ * 立体 / 分解视图的平涂三角形。
+ *
+ * 内核不做像素光栅化，但矢量平涂足够表达立体感：按视线深度排序后由远及近填充，
+ * 亮度按法向量与光照方向的夹角取。分解视图把各部件沿 up 轴拉开。
+ */
+const solidTriangles = computed(() => {
+  const b = built.value;
+  if (!b || props.view === 'drawing') return [];
+  const tris = ygeo.projectSolidTriangles(b.model, {
+    view: 'iso',
+    explode: props.view === 'exploded' ? explodeStep.value : 0,
+  });
+  if (tris.length === 0) return [];
+  // 统一映射到 1000×620 画布（y 轴翻转）
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const t of tris) {
+    for (const p of t.points) {
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[1] > maxY) maxY = p[1];
+    }
+  }
+  const pad = 60;
+  const spanX = Math.max(1e-9, maxX - minX);
+  const spanY = Math.max(1e-9, maxY - minY);
+  const scale = Math.min((1000 - pad * 2) / spanX, (620 - pad * 2) / spanY);
+  const ox = (1000 - spanX * scale) / 2;
+  const oy = (620 - spanY * scale) / 2;
+  return tris.map((t) => {
+    const mapped = t.points.map((p) => [
+      ox + (p[0] - minX) * scale,
+      620 - oy - (p[1] - minY) * scale,
+    ]);
+    const g = Math.round(60 + t.shade * 150);
+    return {
+      svgPoints: mapped.map((p) => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' '),
+      fill: `rgb(${g},${g + 4},${g + 2})`,
+      partName: t.partName,
+    };
+  });
+});
+
+/** 分解步长：取模型最大尺寸的 25%，让各部件明显拉开又不越出画布 */
+const explodeStep = computed(() => {
+  const b = built.value;
+  if (!b) return 0;
+  const bb = ygeo.boundingBox(b.model.parts[0].mesh);
+  return Math.max(bb.size[0], bb.size[1], bb.size[2]) * 0.25;
+});
+
+const sheetCode = computed(() => {
+  const d = built.value?.definition;
+  return d ? `${d.drawingNo} / ${d.material}` : 'MB-120 / BRACKET ASSEMBLY';
+});
+const sheetUnits = computed(() => built.value?.definition.units ?? 'mm');
+const sheetRevision = computed(() => built.value?.definition.revision ?? '比例 1:2');
+const sheetDrawingNo = computed(() => built.value?.definition.drawingNo ?? 'MB120-02');
+const sheetMaterial = computed(() => built.value?.definition.material ?? '6061-T6');
+
+const footerNote = computed(() => (built.value
+  ? `线段、隐藏线与尺寸链由几何内核从脚本算出（${built.value.model.parts.length} 个部件）`
+  : '特征树、孔位、尺寸和 BOM 为评审演示数据'));
+const footerBoundary = computed(() => (built.value
+  ? '几何示意图 · 不得用于制造'
+  : '演示数据 · 不得用于制造'));
+
+function fmt(n: number): string {
+  const r = Math.round(n * 100) / 100;
+  return Object.is(r, -0) ? '0' : String(r);
+}
 </script>
 
 <style scoped>
@@ -265,6 +506,42 @@ withDefaults(defineProps<{
 
 .hidden-line {
   stroke-dasharray: 6 4;
+}
+
+/* 模型驱动工程图：线段由内核投影给出，不沿用 .part-main 的填充与描边 */
+.model-view .visible-line {
+  fill: none;
+  stroke: var(--color-text);
+  stroke-width: 1.1;
+  stroke-linecap: round;
+}
+
+.model-view .hidden-line {
+  fill: none;
+  stroke: var(--color-text-tertiary);
+  stroke-width: 0.85;
+  stroke-dasharray: 6 4;
+}
+
+.sheet-view-label {
+  fill: var(--color-text-secondary);
+  stroke: none;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.mechanical-error {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-5);
+  color: var(--color-danger, #c0392b);
+  font-size: 13px;
+}
+
+.mechanical-error span {
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
 }
 
 .datum-lines path {

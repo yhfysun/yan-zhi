@@ -22,8 +22,10 @@ import {
   setFurnitureMaterial,
   snapshotFurniture,
   restoreFurniture,
+  syncFurnitureFloors,
   type FurnitureTemplate,
 } from './designStudioFurnitureStore';
+import { addFloor, removeFloor, resetFloors } from './designStudioFloors';
 
 describe('家具参数化（B2）', () => {
   it('家具都有正的高度参数（3D 体积与检查器编辑共用）', () => {
@@ -195,5 +197,33 @@ describe('家具撤销快照', () => {
     restoreFurniture(JSON.parse(before));
     expect(findFurnitureItem(item.id)).toBeUndefined();
     expect(JSON.stringify(snapshotFurniture())).toBe(before);
+  });
+
+  it('新增楼层可放家具，并随动态快照往返恢复', () => {
+    resetFloors();
+    resetFurniture();
+    addFloor({ level: 4, heightMm: 2850 });
+    const item = addFurniture(FURNITURE_TEMPLATES[0], 'floor4', [3600, 4200]);
+    const snapshot = snapshotFurniture();
+
+    removeFurniture(item.id);
+    expect(furnitureItems('floor4')).toHaveLength(0);
+
+    restoreFurniture(snapshot);
+    expect(findFurnitureItem(item.id)?.floor).toBe('floor4');
+  });
+
+  it('删除楼层会丢弃该层家具，重新加层不会复活旧数据', () => {
+    resetFloors();
+    resetFurniture();
+    addFloor({ level: 4 });
+    const item = addFurniture(FURNITURE_TEMPLATES[0], 'floor4', [3600, 4200]);
+    expect(findFurnitureItem(item.id)).toBeDefined();
+
+    removeFloor('floor4');
+    syncFurnitureFloors();
+    addFloor({ level: 4 });
+
+    expect(furnitureItems('floor4')).toHaveLength(0);
   });
 });

@@ -10,10 +10,18 @@ import {
   restorePlan,
   setPreset,
   snapshotPlan,
+  syncFloors,
   updateOpening,
 } from './designStudioPlanStore';
 import { furnitureOverlapsWall, wallById } from './designStudioGeometry';
 import { furnitureItems } from './designStudioFurnitureStore';
+import {
+  addFloor,
+  allFloorIds,
+  resetFloors,
+  restoreFloorModels,
+  snapshotFloorModels,
+} from './designStudioFloors';
 
 describe('2D 平面编辑 store（画墙 / 放门窗）', () => {
   it('画墙：默认内墙 120，长度 ≥3m 自动外墙 240，50 吸附', () => {
@@ -93,6 +101,37 @@ describe('门窗宽度编辑与撤销快照', () => {
     restorePlan(snap);
     expect(planWalls('floor1').some((item) => item.id === wall.id)).toBe(true);
     expect(planOpenings('floor1').some((item) => item.wallId === wall.id)).toBe(true);
+  });
+
+  it('snapshotPlan / restorePlan 可恢复五层墙网', () => {
+    resetFloors();
+    addFloor({ level: 4, heightMm: 2850 });
+    addFloor({ level: 5, heightMm: 2450 });
+    syncFloors();
+    resetPlan();
+    const walls = new Map<string, string>();
+    for (const floor of allFloorIds()) {
+      const wall = addWall(floor, 3000, 5000, 9000, 5000);
+      walls.set(floor, wall.id);
+    }
+    const workspaceSnapshot = JSON.parse(JSON.stringify({
+      floors: snapshotFloorModels(),
+      plan: snapshotPlan(),
+    })) as {
+      floors: ReturnType<typeof snapshotFloorModels>;
+      plan: ReturnType<typeof snapshotPlan>;
+    };
+
+    resetFloors();
+    syncFloors();
+    restoreFloorModels(workspaceSnapshot.floors);
+    syncFloors();
+    restorePlan(workspaceSnapshot.plan);
+
+    expect(allFloorIds()).toEqual(['floor1', 'floor2', 'floor3', 'floor4', 'floor5']);
+    for (const [floor, wallId] of walls) {
+      expect(planWalls(floor).some((wall) => wall.id === wallId)).toBe(true);
+    }
   });
 });
 

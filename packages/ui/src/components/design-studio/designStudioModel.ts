@@ -1,3 +1,12 @@
+import {
+  ygeo,
+  MB120_BRACKET,
+  buildDesignPart,
+  designPartFacts,
+  diffDesignPartModels,
+} from '@yan-zhi/shared';
+import { floorPlanName } from './designStudioFloors';
+
 export type DesignDomain = 'architecture' | 'interior' | 'structure' | 'mechanical';
 export type DesignPresentation =
   | 'exterior'
@@ -10,7 +19,10 @@ export type DesignPresentation =
   | 'drawing'
   | 'solid'
   | 'exploded';
-export type DesignFloor = 'floor1' | 'floor2' | 'floor3';
+// ★ 楼层不再是三个字面量：id 由楼层注册表（designStudioFloors.ts）派生，类型放宽为字符串。
+//   历史 id 仍是 'floor1' 这类字符串，既有项目快照与 preset 数据无需迁移。
+export type DesignFloor = string;
+export type { FloorKind, FloorModel } from './designStudioFloors';
 
 export interface DesignDomainMeta {
   key: DesignDomain;
@@ -457,6 +469,59 @@ export const DESIGN_PROPOSALS: Readonly<Record<DesignDomain, DesignProposal>> = 
   },
 };
 
+/**
+ * 机械域提案：从**真实零件模型**算出来，不再是写死的文案。
+ *
+ * ★ 为什么必须改：旧文案写着「主孔 Ø32 H7」「质量估算 +0.82 kg」——
+ *   H7 是公差带（内核不提供，也不许声称），质量需要密度假设（内核同样不提供）。
+ *   这类「看起来专业、实际无依据」的文案正是要消灭的。
+ *   现在 before/after/impact/checks 全部来自 buildDesignPart + diffDesignPartModels。
+ */
+export function mechanicalProposal(): DesignProposal {
+  const base = buildDesignPart(MB120_BRACKET);
+  // 提案：把加强筋从 8mm 加厚到 10mm（真实几何变更，可审阅）
+  const variantScript = MB120_BRACKET.script.replace(
+    'rib = box(100, 8, 12)',
+    'rib = box(100, 10, 12)',
+  );
+  const { model: after } = ygeo.runPipe(variantScript, { strict: true });
+  const diff = diffDesignPartModels(base.model, after);
+
+  const plate = base.facts.find((f) => f.partId === 'plate');
+  // ★ 基件用 local 定义后不再产出部件，加强筋的实际部件名是 rib1 / rib2 / rib3
+  const rib = base.facts.find((f) => f.partId === 'rib1');
+  const ribAfter = designPartFacts(after).find((f) => f.partId === 'rib1');
+
+  const impact = diff.changes
+    .filter((c) => c.kind !== 'unchanged')
+    .flatMap((c) => c.deltas.map((d) => `${c.partId} ${d.metric} ${d.before} → ${d.after}`));
+
+  return {
+    id: 'proposal-mechanical-rib',
+    title: 'MB-120 · 加强筋加厚复核',
+    scope: diff.changes.filter((c) => c.kind !== 'unchanged').map((c) => c.partId),
+    before: plate
+      ? `基板 ${plate.size.join(' × ')} mm，体积 ${plate.volume}；加强筋 ${rib ? rib.size.join(' × ') : '—'} mm`
+      : '当前没有可用的零件模型',
+    after: ribAfter
+      ? `保持基板与孔位不变，加强筋改为 ${ribAfter.size.join(' × ')} mm`
+      : '加强筋尺寸待定',
+    impact: impact.length > 0 ? impact : ['几何无实质变更'],
+    checks: [
+      { label: '全部部件水密', ok: base.facts.every((f) => f.watertight) },
+      { label: '提案后约束检查通过', ok: diff.violations.length === 0 },
+      { label: '接触图已复核', ok: after.observations.some((o) => o.kind === 'contact') },
+      // ★ 这条必须保留为 false：内核只给几何事实，公差与工艺不在范围内
+      { label: '制造前仍需 CAM 与公差复核', ok: false },
+    ],
+  };
+}
+
+/** 按域取提案：机械域用模型驱动结果，其它域仍是既有静态提案 */
+export function proposalForDomain(domain: DesignDomain): DesignProposal {
+  return domain === 'mechanical' ? mechanicalProposal() : DESIGN_PROPOSALS[domain];
+}
+
 export function presentationForDomain(domain: DesignDomain): DesignPresentation {
   return {
     architecture: 'exterior',
@@ -482,7 +547,7 @@ export function nextRevision(revision: number): number {
   return Math.max(0, Math.floor(revision)) + 1;
 }
 
-const FLOOR_PLAN_ROOMS: Readonly<Record<DesignFloor, readonly DesignPlanRoom[]>> = {
+const FLOOR_PLAN_ROOMS: Readonly<Record<string, readonly DesignPlanRoom[]>> = {
   floor1: [
     { id: 'plan-living', roomId: 'living', x: 34, y: 30, w: 94, h: 94, label: '客厅', area: '32.4㎡' },
     { id: 'plan-dining', roomId: 'dining', x: 128, y: 30, w: 84, h: 54, label: '餐厨', area: '21.8㎡' },
@@ -505,7 +570,8 @@ const FLOOR_PLAN_ROOMS: Readonly<Record<DesignFloor, readonly DesignPlanRoom[]>>
 };
 
 export function planRoomsForFloor(floor: DesignFloor): readonly DesignPlanRoom[] {
-  return FLOOR_PLAN_ROOMS[floor];
+  // 新增楼层没有示意平面数据时返回空数组，不回退到别的楼层
+  return FLOOR_PLAN_ROOMS[floor] ?? [];
 }
 
 function escapeXml(value: string): string {
@@ -517,8 +583,7 @@ function escapeXml(value: string): string {
 }
 
 export function createPlanSvg(floor: DesignFloor): string {
-  const second = floor === 'floor2';
-  const title = second ? '二层平面' : '一层平面';
+  const title = floorPlanName(floor);
   const rooms = planRoomsForFloor(floor);
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 280 170" width="1120" height="680" role="img" aria-label="云栖住宅${title}">
   <title>${title}</title>

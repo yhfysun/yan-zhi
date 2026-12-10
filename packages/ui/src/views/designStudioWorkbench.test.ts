@@ -75,6 +75,92 @@ describe('智造设计独立模式', () => {
     expect(plan).not.toContain('plan-foot');
     expect(plan).toContain('onWheel');
     expect(plan).toContain('translate3d');
+    expect(plan).toContain('stretchPlanToOutline');
+    expect(plan).toContain('plan-outline-handle');
+    expect(plan).toContain('startOutlineResize');
+  });
+
+  it('基地、院子与环境上下文参与检查器并进入项目快照', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const siteStore = read('../components/design-studio/designStudioSiteStore.ts');
+    const contextStore = read('../components/design-studio/designStudioContextStore.ts');
+    const panel = read('../components/design-studio/DesignStudioSitePanel.vue');
+
+    expect(source).toContain('<DesignStudioSitePanel');
+    expect(source).toContain('snapshotDesignSite()');
+    expect(source).toContain('snapshotDesignSiteContext()');
+    expect(source).toContain('restoreDesignSite(value.site)');
+    expect(source).toContain('restoreDesignSiteContext(value.siteContext)');
+    expect(siteStore).toContain('export function designSiteMetrics');
+    expect(contextStore).toContain('export function designSiteContext');
+    expect(panel).toContain('aria-label="基地与环境"');
+    expect(panel).toContain('民俗偏好');
+  });
+
+  it('动态楼层贯穿切换器、持久化、启动恢复与楼层管理面板', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const panel = read('../components/design-studio/DesignStudioSitePanel.vue');
+
+    expect(source).toContain('floors?: FloorModel[]');
+    expect(source).toContain('snapshotFloorModels()');
+    expect(source).toContain('restoreFloorModels(value.floors)');
+    expect(source).toContain('syncFurnitureFloors()');
+    expect(source).toContain('const FLOOR_OPTIONS = computed');
+    expect(source).not.toContain('FLOOR_OPTIONS.slice(0, 2)');
+    expect(source).toContain('onMounted');
+    expect(source).toContain('restoreState({ ...state })');
+    expect(panel).toContain('楼层管理');
+    expect(panel).toContain('addFloor');
+    expect(panel).toContain('removeFloor');
+    expect(panel).toContain('updateFloor');
+    expect(panel).toContain("emit('floors-changed'");
+  });
+
+  it('推荐图纸、网红案例和需求匹配接进工作台并直达外观', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const matcher = read('../components/design-studio/DesignStudioPlanMatcher.vue');
+
+    expect(source).toContain('<DesignStudioPlanMatcher');
+    expect(source).toContain('applyMatchedFloorplan');
+    expect(source).toContain("state.presentation = 'exterior'");
+    expect(matcher).toContain('推荐图纸');
+    expect(matcher).toContain('网红案例');
+    expect(matcher).toContain('匹配结果');
+    expect(matcher).toContain('在线图库');
+    expect(matcher).toContain('remoteFloorplanImageUrl');
+    expect(matcher).toContain('matchDesignFloorplans');
+    expect(matcher).toContain('套用并出外观');
+    expect(source).toContain('showRemoteExterior');
+  });
+
+  it('非矩形基地轮廓可编辑并进入项目持久化', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const panel = read('../components/design-studio/DesignStudioSitePanel.vue');
+    const editor = read('../components/design-studio/DesignStudioSiteOutlineEditor.vue');
+    const zones = read('../components/design-studio/DesignStudioSiteZonesEditor.vue');
+
+    expect(panel).toContain('<DesignStudioSiteOutlineEditor');
+    expect(source).toContain('onBeforeSiteChange');
+    expect(source).toContain('onSiteChanged');
+    expect(editor).toContain('加顶点');
+    expect(editor).toContain('startDrag');
+    expect(editor).toContain('nudgePoint');
+    expect(editor).toContain('setDesignSiteOutline');
+    expect(panel).toContain('<DesignStudioSiteZonesEditor');
+    expect(zones).toContain('setDesignSiteZoneRect');
+    expect(zones).toContain('startDrag');
+    expect(zones).toContain('恢复自动');
+  });
+
+  it('整套图集含目录、图框图签和直接打印入口', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const pkg = read('../components/design-studio/designStudioDrawingPackage.ts');
+
+    expect(source).toContain('drawing-print');
+    expect(source).toContain('printDrawingPackage');
+    expect(pkg).toContain('图纸目录');
+    expect(pkg).toContain('sheet-frame');
+    expect(pkg).toContain('sheet-titleblock');
   });
 
   it('三维视口先显示首帧，材质和家具在后台继续载入', () => {
@@ -130,7 +216,7 @@ describe('智造设计独立模式', () => {
     expect(scene).toContain('function tryMove');
     expect(scene).toContain('function updateWalk');
     expect(scene).toContain('buildWalkColliders');
-    expect(scene).toContain("WALK_BASE[props.floor]");
+    expect(scene).toContain("walkBaseOf(props.floor)");
     // 拖拽行走（触屏 / 拒锁）：单指拖动行走，双指拖动转视角
     expect(scene).toContain('walkPointers');
     expect(scene).toContain('双指拖动转视角');
@@ -148,6 +234,26 @@ describe('智造设计独立模式', () => {
     // 碰撞体来源是场景墙体盒体（userData.kind），而不是写死坐标
     expect(scene).toContain("mesh.userData.kind !== 'wall'");
     expect(scene).toContain('furnitureFootprint');
+  });
+
+  it('T5 3D 场景按动态楼层注册表渲染，不再写死三层', () => {
+    const scene = read('../components/design-studio/DesignStudioScene.vue');
+    const sceneFloors = read('../components/design-studio/designStudioSceneFloors.ts');
+
+    // 墙体/家具/碰撞/可见性都走注册表助手，而不是 floor1/2/3 字面量循环
+    expect(scene).toContain('allFloorGroups()');
+    expect(scene).toContain('allFloorIds()');
+    expect(scene).toContain('floorGroupFor(');
+    expect(scene).toContain('furnitureGroupFor(');
+    expect(scene).toContain('dynamicShellFloorIds()');
+    expect(scene).toContain('roofCapForFloor(');
+    expect(scene).toContain('attachDynamicGroups()');
+    expect(scene).toContain("./designStudioSceneFloors'");
+    // 场景不应残留写死的三层墙网循环
+    expect(scene).not.toContain("['floor1', 'floor2', 'floor3']");
+    // 动态壳判定模块以注册表为唯一事实来源
+    expect(sceneFloors).toContain('dynamicShellFloorIds');
+    expect(sceneFloors).toContain('roofCapForFloor');
   });
 
   it('机械域使用独立工程图组件，不把演示网格冒充 CAD 实体', () => {

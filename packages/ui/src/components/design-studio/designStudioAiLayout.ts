@@ -2,7 +2,8 @@ import { furnitureFootprint, furnitureOverlapsWall, presetRooms, type DesignPres
 import { addFurniture, clearFurniture, FURNITURE_TEMPLATES, removeFurniture, rotateFurniture } from './designStudioFurnitureStore';
 import { activePresetName, planWalls as storeWalls } from './designStudioPlanStore';
 
-type PlanFloor = 'floor1' | 'floor2' | 'floor3';
+// ★ 楼层 id 由楼层注册表派生（designStudioFloors.ts），不再限定三层
+type PlanFloor = string;
 
 /**
  * AI 实时布局（LLM 驱动）：

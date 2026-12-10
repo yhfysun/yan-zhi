@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { createMechanicalDxf, createPlanDxf, entitiesToDxf } from './designStudioDxf';
+import {
+  createMechanicalDxf,
+  createMechanicalDxfFromModel,
+  createPlanDxf,
+  entitiesToDxf,
+} from './designStudioDxf';
 import { furnitureItems } from './designStudioFurnitureStore';
 import { wallsForFloor } from './designStudioGeometry';
+import { buildDesignPart, FLANGE_PLATE, ygeo } from '@yan-zhi/shared';
 
 function countOccurrences(text: string, needle: string): number {
   return text.split(needle).length - 1;
@@ -59,14 +65,52 @@ describe('DXF 导出', () => {
     expect(dxf).toContain('4');
   });
 
-  it('机械零件 DXF：240 外形 + Ø32 主孔 + 4×Ø10 孔', () => {
+  it('机械零件 DXF：外形 + 孔 + 中心线全部来自零件模型', () => {
     const dxf = createMechanicalDxf();
     expect(dxf).toContain('AC1009');
     expect(dxf).toContain('MECH-OUT');
     expect(dxf).toContain('MECH-HOLE');
-    expect(dxf).toContain('40\n16'); // Ø32 半径
-    expect(dxf).toContain('40\n5'); // Ø10 半径
-    expect(dxf).toContain('Ø32 H7');
+    expect(dxf).toContain('MECH-CENTER');
+    // 主轴承孔 Ø32（半径 16）与 4 个 Ø9 安装孔（半径 4.5）—— 与图纸同一份模型
+    expect(dxf).toContain('40\n16');
+    expect(dxf).toContain('40\n4.50');
+    expect(countOccurrences(dxf, 'MECH-HOLE')).toBeGreaterThanOrEqual(5);
+  });
+
+  it('机械零件 DXF 不写公差带（硬约束：只导出几何事实）', () => {
+    const dxf = createMechanicalDxf();
+    expect(dxf).not.toContain('H7');
+    expect(dxf).toContain('不含公差与工艺');
+  });
+
+  it('换零件模型时 DXF 跟着变（不再是写死的 MB-120 坐标）', () => {
+    const built = buildDesignPart(FLANGE_PLATE);
+    const dxf = createMechanicalDxfFromModel(built.model, { view: 'top', title: 'FL-200-01' });
+    expect(dxf).toContain('FL-200-01');
+    // 法兰盘：中心孔 r=30，安装孔 r=9
+    expect(dxf).toContain('40\n30');
+    expect(dxf).toContain('40\n9');
+  });
+
+  it('确定性：同一模型两次导出字节一致', () => {
+    const built = buildDesignPart(FLANGE_PLATE);
+    const a = createMechanicalDxfFromModel(built.model, { view: 'top', title: 'x' });
+    const b = createMechanicalDxfFromModel(built.model, { view: 'top', title: 'x' });
+    expect(a).toBe(b);
+  });
+
+  it('孔轴线与视线不平行时不画圆（俯视之外的视图不会出现假圆）', () => {
+    const built = buildDesignPart(FLANGE_PLATE);
+    const front = createMechanicalDxfFromModel(built.model, { view: 'front' });
+    const top = createMechanicalDxfFromModel(built.model, { view: 'top' });
+    // ★ 不能断言不含 'MECH-HOLE' —— 图层表里一定声明了这个层。
+    //   要查的是有没有 CIRCLE **实体**。
+    expect(front).not.toContain('0\nCIRCLE');
+    expect(top).toContain('0\nCIRCLE');
+  });
+
+  it('projectBlueprintViews 的视图标签与 DXF 视图一致', () => {
+    expect(ygeo.BLUEPRINT_VIEWS.top.label).toBe('俯视图');
   });
 
   it('entitiesToDxf 文本实体支持居中与旋转', () => {

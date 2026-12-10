@@ -1,4 +1,5 @@
 import type { DesignFloor } from './designStudioModel';
+import { floorPlanName } from './designStudioFloors';
 
 export type { DesignFloor };
 
@@ -342,55 +343,78 @@ const VILLA3F_FURNITURE_F3: PlanFurniture[] = [
   { id: 'furn-ac-bed3', name: '空调挂机', floor: 'floor3', kind: 'aircon', shape: 'rect', x: 240, y: 6400, w: 280, h: 900, height: 2200 },
   { id: 'furn-plant-terrace', name: '绿植', floor: 'floor3', kind: 'decor', shape: 'rect', x: 12400, y: 3800, w: 600, h: 600, height: 1500 },
 ];
-
-const PRESET_WALLS: Record<DesignPreset, { floor1: PlanWall[]; floor2: PlanWall[]; floor3: PlanWall[] }> = {
+// ★ 楼层键放宽为字符串：新增楼层没有 preset 数据时返回空数组（由用户绘制或整层写入），
+//   不再回退到别的楼层，避免把一层的墙网误当成另一层。
+const PRESET_WALLS: Record<DesignPreset, Record<string, PlanWall[]>> = {
   villa118: { floor1: FLOOR1_WALLS, floor2: FLOOR2_WALLS, floor3: [] },
   courtyard: { floor1: COURTYARD_WALLS_F1, floor2: COURTYARD_WALLS_F2, floor3: [] },
   villa3f: { floor1: FLOOR1_WALLS, floor2: FLOOR2_WALLS, floor3: VILLA3F_WALLS_F3 },
 };
 
-const PRESET_OPENINGS: Record<DesignPreset, { floor1: PlanOpening[]; floor2: PlanOpening[]; floor3: PlanOpening[] }> = {
+const PRESET_OPENINGS: Record<DesignPreset, Record<string, PlanOpening[]>> = {
   villa118: { floor1: FLOOR1_OPENINGS, floor2: FLOOR2_OPENINGS, floor3: [] },
   courtyard: { floor1: COURTYARD_OPENINGS_F1, floor2: COURTYARD_OPENINGS_F2, floor3: [] },
   villa3f: { floor1: VILLA3F_OPENINGS_F1, floor2: VILLA3F_OPENINGS_F2, floor3: VILLA3F_OPENINGS_F3 },
 };
 
-const PRESET_ROOMS: Record<DesignPreset, { floor1: PlanRoom[]; floor2: PlanRoom[]; floor3: PlanRoom[] }> = {
+const PRESET_ROOMS: Record<DesignPreset, Record<string, PlanRoom[]>> = {
   villa118: { floor1: FLOOR1_ROOMS, floor2: FLOOR2_ROOMS, floor3: [] },
   courtyard: { floor1: COURTYARD_ROOMS_F1, floor2: COURTYARD_ROOMS_F2, floor3: [] },
   villa3f: { floor1: FLOOR1_ROOMS, floor2: FLOOR2_ROOMS, floor3: VILLA3F_ROOMS_F3 },
 };
 
+// 平面/3D 的"默认楼层数据"沿用历史语义：F1/F2 用基础样例，F3 用三层别墅样例；
+// 新增楼层没有默认数据 → 空数组（由用户绘制或整层写入）。
+const DEFAULT_WALLS: Record<string, PlanWall[]> = {
+  floor1: FLOOR1_WALLS,
+  floor2: FLOOR2_WALLS,
+  floor3: VILLA3F_WALLS_F3,
+};
+
+const DEFAULT_OPENINGS: Record<string, PlanOpening[]> = {
+  floor1: FLOOR1_OPENINGS,
+  floor2: FLOOR2_OPENINGS,
+  floor3: VILLA3F_OPENINGS_F3,
+};
+
+const DEFAULT_ROOMS: Record<string, PlanRoom[]> = {
+  floor1: FLOOR1_ROOMS,
+  floor2: FLOOR2_ROOMS,
+  floor3: VILLA3F_ROOMS_F3,
+};
+
+const PRESET_FURNITURE: Record<string, PlanFurniture[]> = {
+  floor1: FLOOR1_FURNITURE,
+  floor2: FLOOR2_FURNITURE,
+  floor3: VILLA3F_FURNITURE_F3,
+};
+
 export function presetWalls(preset: DesignPreset, floor: DesignFloor): PlanWall[] {
-  return PRESET_WALLS[preset][floor];
+  return PRESET_WALLS[preset][floor] ?? [];
 }
 
 export function presetOpenings(preset: DesignPreset, floor: DesignFloor): PlanOpening[] {
-  return PRESET_OPENINGS[preset][floor];
+  return PRESET_OPENINGS[preset][floor] ?? [];
 }
 
 export function presetRooms(preset: DesignPreset, floor: DesignFloor): PlanRoom[] {
-  return PRESET_ROOMS[preset][floor];
+  return PRESET_ROOMS[preset][floor] ?? [];
 }
 
 export function wallsForFloor(floor: DesignFloor): PlanWall[] {
-  if (floor === 'floor3') return VILLA3F_WALLS_F3;
-  return floor === 'floor1' ? FLOOR1_WALLS : FLOOR2_WALLS;
+  return DEFAULT_WALLS[floor] ?? [];
 }
 
 export function openingsForFloor(floor: DesignFloor): PlanOpening[] {
-  if (floor === 'floor3') return VILLA3F_OPENINGS_F3;
-  return floor === 'floor1' ? FLOOR1_OPENINGS : FLOOR2_OPENINGS;
+  return DEFAULT_OPENINGS[floor] ?? [];
 }
 
 export function planRooms(floor: DesignFloor): PlanRoom[] {
-  if (floor === 'floor3') return VILLA3F_ROOMS_F3;
-  return floor === 'floor1' ? FLOOR1_ROOMS : FLOOR2_ROOMS;
+  return DEFAULT_ROOMS[floor] ?? [];
 }
 
 export function furnitureForFloor(floor: DesignFloor): PlanFurniture[] {
-  if (floor === 'floor3') return VILLA3F_FURNITURE_F3;
-  return floor === 'floor1' ? FLOOR1_FURNITURE : FLOOR2_FURNITURE;
+  return PRESET_FURNITURE[floor] ?? [];
 }
 
 /** 洞口竖向范围（mm）：门 0—2100，窗按窗台/顶标高，过道洞口 0—2400 */
@@ -662,6 +686,45 @@ export function dimChainsForFloor(floor: DesignFloor): DimChain[] {
   return [southOpeningChain(floor), SOUTH_AXIS_CHAIN, SOUTH_TOTAL_CHAIN, WEST_AXIS_CHAIN, WEST_TOTAL_CHAIN];
 }
 
+/**
+ * 由**实际墙网与门窗**推导尺寸链（整层写入 / 拉伸后使用，替代 preset 常量版本）。
+ * 轴线取墙体轴线坐标，洞口边缘并入同一道链，总尺寸取墙网包络。
+ */
+export function dimChainsForPlan(walls: PlanWall[], openings: PlanOpening[]): DimChain[] {
+  if (!walls.length) return [];
+  const boxes = walls.map((wall) => wallAabb(wall));
+  const minX = Math.min(...boxes.map((box) => box.minX));
+  const maxX = Math.max(...boxes.map((box) => box.maxX));
+  const minY = Math.min(...boxes.map((box) => box.minY));
+  const maxY = Math.max(...boxes.map((box) => box.maxY));
+
+  const wallById = new Map(walls.map((wall) => [wall.id, wall]));
+  const verticalAxes = [...new Set(walls.filter((w) => w.x1 === w.x2).map((w) => w.x1))].sort((a, b) => a - b);
+  const horizontalAxes = [...new Set(walls.filter((w) => w.y1 === w.y2).map((w) => w.y1))].sort((a, b) => a - b);
+
+  const openingXs: number[] = [];
+  const openingYs: number[] = [];
+  for (const opening of openings) {
+    const wall = wallById.get(opening.wallId);
+    if (!wall) continue;
+    const span = openingSpan(wall, opening);
+    if (wall.y1 === wall.y2) openingXs.push(span.ax, span.bx);
+    else openingYs.push(span.ay, span.by);
+  }
+
+  const uniq = (values: number[]): number[] => [...new Set(values.map((v) => Math.round(v)))].sort((a, b) => a - b);
+  const southPoints = uniq([minX, ...openingXs, ...verticalAxes, maxX]);
+  const westPoints = uniq([minY, ...openingYs, ...horizontalAxes, maxY]);
+
+  return [
+    { kind: 'h', at: minY - 700, points: southPoints, labels: chainLabels(southPoints) },
+    { kind: 'h', at: minY - 1500, points: verticalAxes, labels: chainLabels(verticalAxes) },
+    { kind: 'h', at: minY - 2300, points: [minX, maxX], labels: [String(Math.round(maxX - minX))] },
+    { kind: 'v', at: minX - 2600, points: horizontalAxes, labels: chainLabels(horizontalAxes) },
+    { kind: 'v', at: minX - 3400, points: [minY, maxY], labels: [String(Math.round(maxY - minY))] },
+  ];
+}
+
 // ---------- 门窗表（按编号归并） ----------
 
 export interface OpeningScheduleRow {
@@ -674,8 +737,13 @@ export interface OpeningScheduleRow {
 }
 
 export function openingSchedule(floor: DesignFloor): OpeningScheduleRow[] {
+  return openingScheduleForOpenings(openingsForFloor(floor));
+}
+
+/** 由**实际门窗**生成门窗表（整层写入 / 拉伸后使用，替代 preset 常量版本） */
+export function openingScheduleForOpenings(openings: PlanOpening[]): OpeningScheduleRow[] {
   const map = new Map<string, OpeningScheduleRow>();
-  for (const opening of openingsForFloor(floor)) {
+  for (const opening of openings) {
     if (opening.kind === 'opening' || !opening.code) continue;
     const vertical = openingVerticalRange(opening);
     const key = `${opening.code}|${opening.width}|${vertical.bottom}|${vertical.top}`;
@@ -786,7 +854,7 @@ export function svgArcPath(arc: { cx: number; cy: number; r: number; startDeg: n
 export function titleBlock(floor: DesignFloor): Array<{ label: string; value: string }> {
   return [
     { label: '项目', value: '云栖 118㎡ 三居' },
-    { label: '图名', value: floor === 'floor2' ? '二层平面图' : '一层平面图' },
+    { label: '图名', value: `${floorPlanName(floor)}图` },
     { label: '比例', value: '1:100' },
     { label: '单位', value: 'mm' },
     { label: '轴网', value: '1—4 / A—C' },

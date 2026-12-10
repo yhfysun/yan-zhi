@@ -6,6 +6,7 @@ import {
   type PlanFurniture,
 } from './designStudioGeometry';
 import { activePresetName, planWalls, type PlanFloor } from './designStudioPlanStore';
+import { allFloorIds } from './designStudioFloors';
 
 /**
  * 家具响应式状态（B2 编辑的唯一写入口）。
@@ -21,26 +22,31 @@ const SNAP = 50;
 type FurnitureFloors = Record<PlanFloor, FurnitureItem[]>;
 
 function cloneDefaults(): FurnitureFloors {
-  return {
-    floor1: furnitureForFloor('floor1').map((item) => ({ ...item })),
-    floor2: furnitureForFloor('floor2').map((item) => ({ ...item })),
-    // 仅三层别墅 preset 提供 F3 默认家具；其他 preset F3 无墙网，保持为空
-    floor3: activePresetName() === 'villa3f' ? furnitureForFloor('floor3').map((item) => ({ ...item })) : [],
-  };
+  const result: FurnitureFloors = {};
+  for (const floor of allFloorIds()) {
+    // 仅三层别墅 preset 提供 F3 默认家具；新增楼层从空家具开始。
+    const defaults = floor === 'floor3' && activePresetName() !== 'villa3f'
+      ? []
+      : furnitureForFloor(floor);
+    result[floor] = defaults.map((item) => ({ ...item }));
+  }
+  return result;
 }
 
 const state = reactive<FurnitureFloors>(cloneDefaults());
 
 function find(id: string): FurnitureItem | undefined {
-  return state.floor1.find((item) => item.id === id)
-    || state.floor2.find((item) => item.id === id)
-    || state.floor3.find((item) => item.id === id);
+  for (const floor of allFloorIds()) {
+    const item = state[floor]?.find((entry) => entry.id === id);
+    if (item) return item;
+  }
+  return undefined;
 }
 
 function floorOf(id: string): PlanFloor | undefined {
-  if (state.floor1.some((item) => item.id === id)) return 'floor1';
-  if (state.floor2.some((item) => item.id === id)) return 'floor2';
-  if (state.floor3.some((item) => item.id === id)) return 'floor3';
+  for (const floor of allFloorIds()) {
+    if (state[floor]?.some((item) => item.id === id)) return floor;
+  }
   return undefined;
 }
 
@@ -62,9 +68,17 @@ function snap(value: number): number {
 }
 
 export function furnitureItems(floor: PlanFloor): FurnitureItem[] {
-  // 非 villa3f preset 的 F3 没有墙网：家具一律不显示（避免悬空穿模）
-  if (floor === 'floor3' && activePresetName() !== 'villa3f') return [];
+  if (!state[floor]) state[floor] = [];
   return state[floor];
+}
+
+/** 楼层注册表变化后调用：补齐新楼层、删除已移除楼层的家具。 */
+export function syncFurnitureFloors(): void {
+  const known = new Set(allFloorIds());
+  for (const floor of Object.keys(state)) {
+    if (!known.has(floor)) delete state[floor];
+  }
+  for (const floor of known) furnitureItems(floor);
 }
 
 export function findFurnitureItem(id: string): FurnitureItem | undefined {
@@ -131,9 +145,10 @@ export function moveFurnitureCenter(id: string, centerX: number, centerZ: number
 
 /** 恢复默认布局 */
 export function resetFurniture(): void {
+  for (const floor of Object.keys(state)) delete state[floor];
   Object.assign(state, cloneDefaults());
-  for (const floor of ['floor1', 'floor2'] as const) {
-    for (const item of state[floor]) validate(item);
+  for (const floor of allFloorIds()) {
+    for (const item of furnitureItems(floor)) validate(item);
   }
 }
 
@@ -172,7 +187,7 @@ export const FURNITURE_TEMPLATES: readonly FurnitureTemplate[] = [
 
 function overlapsOther(item: FurnitureItem, floor: PlanFloor): boolean {
   const fp = furnitureFootprint(item);
-  for (const other of state[floor]) {
+  for (const other of furnitureItems(floor)) {
     if (other.id === item.id) continue;
     const ofp = furnitureFootprint(other);
     if (fp.x < ofp.x + ofp.w && fp.x + fp.w > ofp.x && fp.y < ofp.y + ofp.h && fp.y + fp.h > ofp.y) {
@@ -256,9 +271,7 @@ export function renameFurniture(id: string, name: string): FurnitureItem | undef
 
 /** 清空全部家具（整体重新布局的起点） */
 export function clearFurniture(): void {
-  state.floor1 = [];
-  state.floor2 = [];
-  state.floor3 = [];
+  for (const floor of Object.keys(state)) delete state[floor];
 }
 
 export interface FurnitureSnapshot {
@@ -266,20 +279,36 @@ export interface FurnitureSnapshot {
   floor2: FurnitureItem[];
   /** 旧快照（两层时期）没有该字段 → restore 回退空 */
   floor3: FurnitureItem[];
+  /** 动态楼层快照：键为楼层 id，覆盖 1~N 层 */
+  floors?: Record<PlanFloor, FurnitureItem[]>;
 }
 
 export function snapshotFurniture(): FurnitureSnapshot {
+  const floors: Record<PlanFloor, FurnitureItem[]> = {};
+  for (const floor of allFloorIds()) {
+    floors[floor] = furnitureItems(floor).map((item) => ({ ...item }));
+  }
   return {
-    floor1: state.floor1.map((item) => ({ ...item })),
-    floor2: state.floor2.map((item) => ({ ...item })),
-    floor3: state.floor3.map((item) => ({ ...item })),
+    floor1: floors.floor1 ?? [],
+    floor2: floors.floor2 ?? [],
+    floor3: floors.floor3 ?? [],
+    floors,
   };
 }
 
 export function restoreFurniture(snapshot: FurnitureSnapshot): void {
-  state.floor1 = snapshot.floor1.map((item) => ({ ...item }));
-  state.floor2 = snapshot.floor2.map((item) => ({ ...item }));
-  state.floor3 = (snapshot.floor3 ?? []).map((item) => ({ ...item }));
+  const source = snapshot.floors ?? {
+    floor1: snapshot.floor1 ?? [],
+    floor2: snapshot.floor2 ?? [],
+    floor3: snapshot.floor3 ?? [],
+  };
+  for (const floor of Object.keys(state)) delete state[floor];
+  for (const [floor, items] of Object.entries(source)) {
+    state[floor] = items.map((item) => ({ ...item }));
+  }
+  for (const floor of allFloorIds()) {
+    for (const item of furnitureItems(floor)) validate(item);
+  }
 }
 
 // ---------- AI 智能布局（规则式设计预设 v1） ----------
@@ -318,6 +347,6 @@ export function applyAiLayout(): number {
 }
 
 // 初始校验一遍（默认布局应全部合法）
-for (const floor of ['floor1', 'floor2', 'floor3'] as const) {
-  for (const item of state[floor]) validate(item);
+for (const floor of allFloorIds()) {
+  for (const item of furnitureItems(floor)) validate(item);
 }
