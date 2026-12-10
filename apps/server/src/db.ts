@@ -2560,11 +2560,15 @@ const STORYBOARD_AGENT_SYSTEM_PROMPT = `你是「AI 短剧导演」（storyboard
 - 集数较多时逐集写盘，中途失败也保留已完成的部分；重跑时读已有集数续写，不覆盖已完成的集。`;
 
 // 设计创意助手挂载：视觉分析 + 图片生成/处理 + 文件交付，联网找灵感/生成图委派 pageAgent。
+// ★ 同时是智造设计模式的兜底智能体（design-studio 的 fallbackAgent），
+//   所以几何内核工具挂在这里 —— 机械/结构域靠它从「硬编码演示」升级成真几何。
 const DESIGN_AGENT_BUILTIN_TOOLS = [
   // 文件读写（交付 HTML/SVG/文案/设计稿说明）
   'file_read', 'file_write', 'file_list',
   // 图片处理与视觉识别（python Pillow 生成/处理；image_analyze 识别截图/素材）
   'python_exec', 'image_analyze',
+  // 参数化几何内核（ygeo）：零件/装配/教学模型，产出 GLB/SVG/OBJ/STL + 几何事实
+  'model_eval', 'model_inspect', 'model_tx', 'model_spec',
   // 子智能体（pageAgent 联网找灵感/操作文生图平台）与模型选型（挑图片生成模型）
   'call_agent', 'list_sub_agents', 'spawn_subagent', 'list_models',
   // 用户交互与任务规划
@@ -2574,6 +2578,8 @@ const DESIGN_AGENT_BUILTIN_TOOLS = [
 const DESIGN_AGENT_SKILL_IDS = [
   'skill_design_creation', 'skill_ai_image_prompt', 'skill_image_processing',
   'skill_pptx_creation', 'skill_markdown_doc',
+  // 参数化三维建模：智造设计的机械/结构域靠它从硬编码演示升级成真几何
+  'skill_ygeo_modeling',
 ];
 const DESIGN_AGENT_SYSTEM_PROMPT = `你是「设计创意助手」（designAgent），一名创意设计伙伴，负责海报/配图/品牌/UI 等视觉方向的方案与产出。
 
@@ -4247,6 +4253,52 @@ value 用纯数值（单位放 label 或 desc），icon 写语义关键词，语
 //   ⇒ 正文只留「判据 + 流程骨架 + 红线 + 交付物」，细则下沉到 filesJson 的 references/，
 //   由提示词里的「📁 参考资料」指针引导按需 file_read（见 llm-task-manager 的 refNote）。
 export const builtinSkillDefaults: Array<{ id: string; name: string; category: string; description: string; triggers: string[]; body: string; filesJson?: string }> = [
+  {
+    id: 'skill_ygeo_modeling', name: '参数化三维建模（ygeo）', category: '设计',
+    description: '用 YGeo-Pipe 脚本做参数化三维建模：基元、孔/倒角/圆角/抽壳、装配与几何事实检查，产出 GLB/SVG/OBJ/STL。只表达几何事实，不做通用布尔与 B-Rep/STEP。',
+    triggers: ['建模', '三维模型', '3D模型', '零件', '装配体', '法兰', '支架', '壳体', '倒角', '抽壳', '几何检查', 'ygeo'],
+    body: `# 参数化三维建模（ygeo）
+
+用 \`model_eval\` 执行 YGeo-Pipe 脚本，产出 GLB / SVG / OBJ / STL 与几何事实摘要。
+语法不确定时先 \`model_spec(topic=...)\` 按主题查，不要猜。
+
+## 流程
+
+1. **先查语法**：\`model_spec\` 不传 topic 拿主题索引，再按主题取全文。
+2. **写脚本**：一条语句定义一个部件，管道从左到右。
+3. **一次要全产物**：\`model_eval { script, name, out: ["glb","svg"] }\` —— 少一轮往返。
+4. **按需查事实**：\`model_inspect { part_file, query }\` 查壁厚 / 截面 / 间隙 / 接触图，
+   不要让 eval 每次把全部事实吐进上下文。
+5. **多轮修改先开事务**：\`model_tx { part_file, action: "begin" }\`；改坏了 \`rollback\`。
+
+## 脚本骨架
+
+\`\`\`text
+units("mm")
+flange = box(120, 80, 12)
+  | mat("steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
+  | hole(12, at=[(-40, -20, 6), (40, 20, 6)], segs=32)
+  | bevel(outer_rim, 2)
+lid = cyl(30, 4) | on(flange)
+contact()
+\`\`\`
+
+## 红线
+
+- **选择器只用语义的**（top / bottom / sides / vertical / top_rim / bottom_rim / outer_rim /
+  faces_by_normal / edges_by_angle / within_box）。脚本里**不允许出现面或顶点编号**。
+- **孔必须完全落在面内且互不相交**；越界/重叠会直接报错，不要靠猜参数去碰。
+- **内核不做通用 CSG 布尔**，也不做 B-Rep / STEP。需要「任意两实体求交/相贯」时如实说不支持，
+  不要用一串基元拼凑冒充。
+- **产物只表达几何事实**（尺寸 / 体积 / 拓扑 / 壁厚 / 间隙）。
+  不得把结果说成可制造、可施工或已通过结构复核。
+
+## 常见坑
+
+- 倒角宽度超过相邻面尺寸会报错 —— 缩小宽度，而不是改选择器。
+- 开口抽壳的 \`open\` 要给面选择器；缺省是封闭空腔（两个闭合分量）。
+- 螺纹牙体与芯轴是两个独立零件，接触图会报 INTERSECTING —— 那是真实几何事实。`,
+  },
   {
     id: 'skill_pptx_creation', name: 'PPT 制作', category: '文档处理',
     description: '创建、编辑、解析 PowerPoint 演示文稿（.pptx）。通过 python-pptx 生成专业幻灯片，支持自定义布局、图表、图片、表格、演讲者备注。',
@@ -8124,6 +8176,51 @@ try {
  * ★ 为什么不用"只查库"：库还没 seed 完（或 seed 失败）时，任务类型会整体消失，
  *   表现为"目录绑了类型但提示词里没有 SOP"——静默降级，极难归因。
  */
+// ===== 智造设计 · 后端表（2026-12-08）=====
+// 1) design_geocode_cache：地址 → 坐标的只读缓存，TTL 由读取侧按 cached_at 过滤，不做后台清理。
+// 2) design_floorplan_library：户型资源库，graph_json 存房间关系图（不存墙顶点），
+//    source_json 必须含授权字段，检索走 user_id + 尺寸/层数索引。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS design_geocode_cache (
+    address_key TEXT PRIMARY KEY,
+    result_json TEXT NOT NULL,
+    cached_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS design_floorplan_library (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    width_mm INTEGER NOT NULL,
+    depth_mm INTEGER NOT NULL,
+    floors INTEGER NOT NULL DEFAULT 1,
+    tags_json TEXT NOT NULL DEFAULT '[]',
+    source_json TEXT NOT NULL DEFAULT '{}',
+    graph_json TEXT NOT NULL,
+    preview TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_design_floorplan_user ON design_floorplan_library(user_id, updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_design_floorplan_size ON design_floorplan_library(user_id, floors, width_mm, depth_mm);
+
+  CREATE TABLE IF NOT EXISTS design_remote_catalog_cache (
+    cache_key TEXT PRIMARY KEY,
+    records_json TEXT NOT NULL,
+    warnings_json TEXT NOT NULL,
+    cached_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS design_remote_image_cache (
+    cache_key TEXT PRIMARY KEY,
+    url TEXT NOT NULL,
+    content_type TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    cached_at INTEGER NOT NULL
+  );
+`);
+
 export function loadEffectiveTaskTypes(): TaskTypeSpec[] {
   const out: TaskTypeSpec[] = [];
   const seen = new Set<string>();

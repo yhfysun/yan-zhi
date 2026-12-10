@@ -17,6 +17,8 @@ export * from './learning/learning-content-pack';
 export type * from './learning/v2-types';
 export * from './learning/visual-learning-scenes';
 export * from './learning/visual-mode-packages';
+// 视觉学习 · 参数化教学模型（ygeo 内核按 sceneId 现场生成）
+export * from './learning/visual-learning-models';
 
 // 内置模型价格参考表（纯数据，与厂商目录同层）
 // ★ P0 必备：没有价格数据 ⇒ 费用恒 ¥0 ⇒ 阈值永不触发（见 model-pricing-presets.ts 文件头）
@@ -44,6 +46,8 @@ export * from './news/types';
 
 // 短剧制片：作品、剧集、资产、导演站位、提案和分镜提示词拼装。
 export * from './drama/index';
+// 短剧 3D 预演 · 参数化道具（ygeo 内核）
+export * from './drama/kernel-props';
 
 // 小说工作室：长篇/短篇项目、章节、来源与图书馆发布链接。
 export * from './story/index';
@@ -53,6 +57,33 @@ export * from './career';
 
 // 游戏工作室：工程清单、版本、证据链、素材许可与模板登记（plan.md §3.3 契约）。
 export * from './game/index';
+// 游戏工作室 · 3D 资产生产（ygeo 内核）
+export * from './game/kernel-assets';
 
 // 嵌入式开发：模式↔课程契约、应用内串口引擎、板卡 profile、课程实验与判分
+// （docs/嵌入式开发模式与课程方案-2026-12-08.md）。
+// ★ 导出名已核对与既有模块无重名（Serial* / Embedded* / formatHex / sum8 / crc8 等）。
 export * from './embedded/index';
+
+// 智造设计：建筑空间规则本体。首包按江西农房口径提供硬约束检查。
+export * from './design-ontology/jiangxi-rules';
+export * from './design-ontology/design-site-metrics';
+export * from './design-ontology/design-site-context-rules';
+export * from './design-ontology/design-site-plan';
+// 智造设计 · 服务端能力契约：地理编码结果、房间关系图、户型资源库。
+// ★ 导出名带 Design 前缀，避免与其它模块经 export * 静默覆盖。
+export * from './design-ontology/design-geocode';
+export * from './design-ontology/design-room-graph';
+export * from './design-ontology/design-floorplan-library';
+export * from './design-ontology/design-floorplan-matching';
+export * from './design-ontology/design-floorplan-remote';
+export * from './design-ontology/design-floorplan-svg';
+export * from './design-ontology/design-plan-solver';
+// 智造设计 · 零件/装配语义对象与模型驱动入口（机械域从硬编码演示升级成真几何）。
+// ★ 导出名带 Design 前缀，避免与其它模块经 export * 静默覆盖。
+export * from './design-ontology/design-part';
+
+// 自研无头参数化几何内核（ygeo）：Agent 写 DSL → 几何事实 + GLB/SVG/OBJ/STL 产物。
+// ★ 用命名空间导出：内核的 box / pipe / section / Model 等短名与既有模块重名风险高，
+//   经 export * 平铺会静默覆盖（项目一贯判据）。统一走 ygeo.xxx。
+export * as ygeo from './geometry/index';
