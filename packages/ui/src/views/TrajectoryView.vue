@@ -25,6 +25,7 @@
           <button v-if="searchHits.length" class="sh-nav" @click="jumpSearch(1)">▼</button>
           <span v-if="search" class="sh-count">{{ searchHits.length }}</span>
         </div>
+        <el-button size="small" text :icon="Download" @click="exportMd">导出</el-button>
         <el-button size="small" text @click="expandAll">{{ allExpanded ? '全部折叠' : '全部展开' }}</el-button>
       </div>
     </div>
@@ -33,6 +34,13 @@
     <div class="dim-row">
       <span class="dim-label">维度</span>
       <button v-for="d in dims" :key="d.k" :class="{ on: dim === d.k }" @click="dim = d.k">{{ d.t }}</button>
+      <template v-if="summary.subAgents?.length">
+        <span class="dim-sep"></span>
+        <span class="dim-label">子智能体</span>
+        <button v-for="sa in summary.subAgents" :key="sa.id" :class="{ on: focusSub === sa.id }"
+          @click="focusSubAgent(sa.id)">{{ sa.name }} ({{ sa.calls }})</button>
+      </template>
+      <button v-if="focusSub" class="dim-clear" @click="focusSub = ''">✕ 看全部</button>
     </div>
 
     <!-- 泳道时间轴 -->
@@ -42,21 +50,21 @@
           <span class="tl-tag in">输入</span>
           <div class="tl-track">
             <span v-for="(b, i) in timeline.input" :key="'i' + i" class="tl-blk in"
-              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.idx)"></span>
+              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
           </div>
         </div>
         <div class="tl-lane">
           <span class="tl-tag model">模型</span>
           <div class="tl-track">
             <span v-for="(b, i) in timeline.model" :key="'m' + i" class="tl-blk model"
-              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.idx)"></span>
+              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
           </div>
         </div>
         <div class="tl-lane">
           <span class="tl-tag tool">工具</span>
           <div class="tl-track">
             <span v-for="(b, i) in timeline.tool" :key="'t' + i" class="tl-blk tool"
-              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.idx)"></span>
+              :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
           </div>
         </div>
       </div>
@@ -78,11 +86,12 @@
 
       <!-- 轨迹视图：带类型徽标的步骤卡 -->
       <template v-else>
+        <div v-if="focusSub" class="focus-bar">正在查看子智能体「{{ focusSubName }}」的 {{ displaySteps.length }} 步 · <span class="fb-link" @click="focusSub = ''">返回全部</span></div>
         <div v-for="s in visibleSteps" :key="s.id" class="step" :data-step="s.id"
           :class="['type-' + s.type, { 'sub-indent': s.subAgent, 'hit': s.id === activeHit }]">
           <div class="step-rail">
             <span class="step-badge" :class="s.type">{{ typeLabel(s) }}</span>
-            <span v-if="s.subAgent" class="step-sub" :title="s.subAgent.name">{{ s.subAgent.name }}</span>
+            <span v-if="s.subAgent" class="step-sub" :title="'只看 ' + s.subAgent.name" @click.stop="focusSubAgent(s.subAgent.id)">{{ s.subAgent.name }} ›</span>
           </div>
           <div class="step-main">
             <div class="step-head" @click="toggle(s.id)">
@@ -111,8 +120,8 @@
             </div>
           </div>
         </div>
-        <div v-if="visibleCount < steps.length" class="steps-more" @click="grow()">
-          加载更多（还有 {{ steps.length - visibleCount }} 步）
+        <div v-if="visibleCount < displaySteps.length" class="steps-more" @click="grow()">
+          加载更多（还有 {{ displaySteps.length - visibleCount }} 步）
         </div>
       </template>
     </div>
@@ -137,7 +146,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { Back, Search, ArrowDown } from '@element-plus/icons-vue';
+import { Back, Search, ArrowDown, Download } from '@element-plus/icons-vue';
 import { api } from '../api/client';
 
 const props = defineProps<{ conversationId: string }>();
@@ -155,6 +164,7 @@ const dims = [
 ];
 const search = ref('');
 const activeHit = ref('');
+const focusSub = ref('');
 const visibleCount = ref(120);
 const stepsRef = ref<HTMLElement | null>(null);
 const tlRef = ref<HTMLElement | null>(null);
@@ -199,26 +209,49 @@ function expandAll() {
   for (const s of steps.value) expanded[s.id] = v;
 }
 
-const visibleSteps = computed(() => steps.value.slice(0, visibleCount.value));
-const chatSteps = computed(() => steps.value.filter((s) => s.type === 'user' || s.type === 'assistant' || (s.type === 'tool' && s.text)));
+const displaySteps = computed(() => focusSub.value ? steps.value.filter((s) => s.subAgent?.id === focusSub.value) : steps.value);
+const focusSubName = computed(() => (summary.subAgents || []).find((a: any) => a.id === focusSub.value)?.name || focusSub.value);
+function focusSubAgent(id: string) { focusSub.value = id; visibleCount.value = 120; activeHit.value = ''; }
+const visibleSteps = computed(() => displaySteps.value.slice(0, visibleCount.value));
+const chatSteps = computed(() => displaySteps.value.filter((s) => s.type === 'user' || s.type === 'assistant' || (s.type === 'tool' && s.text)));
 function grow() { visibleCount.value += 120; }
 function onScroll() {
   const el = stepsRef.value;
-  if (el && el.scrollTop + el.clientHeight >= el.scrollHeight - 400 && visibleCount.value < steps.value.length) grow();
+  if (el && el.scrollTop + el.clientHeight >= el.scrollHeight - 400 && visibleCount.value < displaySteps.value.length) grow();
 }
 
-// 泳道时间轴：从 steps 的 createdAt + durationMs 派生
+// 泳道时间轴：按维度（时长=时间比例；轮次/调用/子调用=等宽序号）从展示步骤派生
 const timeline = computed(() => {
   const out = { input: [] as any[], model: [] as any[], tool: [] as any[] };
-  if (!steps.value.length) return out;
-  const t0 = steps.value[0].createdAt;
-  const last = steps.value[steps.value.length - 1];
+  const list = displaySteps.value;
+  if (!list.length) return out;
+  const n = list.length;
+  const t0 = list[0].createdAt;
+  const last = list[n - 1];
   const tEnd = (last.createdAt + (last.durationMs || 0)) || t0 + 1;
   const span = Math.max(tEnd - t0, 1);
-  steps.value.forEach((s, idx) => {
-    const start = (s.createdAt - t0) / span * 100;
-    const dur = (s.durationMs || (span * 0.006)) / span * 100;
-    const blk = { left: Math.max(0, Math.min(99, start)), width: Math.max(0.5, Math.min(100 - start, dur)), idx, tip: `${typeLabel(s)} ${fmtTime(s.createdAt)} ${stepSummary(s).slice(0, 40)}` };
+  let turnNo = -1, callNo = -1;
+  const totalTurns = list.filter((s) => s.type === 'user').length || 1;
+  const totalCalls = list.filter((s) => s.type !== 'user').length || 1;
+  list.forEach((s, idx) => {
+    let left: number, width: number;
+    if (dim.value === 'duration') {
+      left = (s.createdAt - t0) / span * 100;
+      width = (s.durationMs || span * 0.006) / span * 100;
+    } else if (dim.value === 'turn') {
+      if (s.type === 'user') turnNo += 1;
+      left = Math.max(0, turnNo) / totalTurns * 100;
+      width = 100 / totalTurns * 0.85;
+    } else if (dim.value === 'call') {
+      if (s.type !== 'user') callNo += 1;
+      left = Math.max(0, callNo) / totalCalls * 100;
+      width = 100 / totalCalls * 0.85;
+    } else { // sub：等宽序号，子智能体步骤额外标记
+      left = idx / n * 100;
+      width = 100 / n * 0.85;
+    }
+    const tag = dim.value === 'sub' && s.subAgent ? ` ${s.subAgent.name}` : '';
+    const blk = { id: s.id, left: Math.max(0, Math.min(99, left)), width: Math.max(0.5, Math.min(100 - left, width)), idx, tip: `${typeLabel(s)}${tag} ${fmtTime(s.createdAt)} ${stepSummary(s).slice(0, 40)}` };
     if (s.type === 'user') out.input.push(blk);
     else if (s.type === 'tool') { out.model.push({ ...blk }); out.tool.push(blk); }
     else out.model.push(blk);
@@ -230,10 +263,12 @@ const hasTimeline = computed(() => {
   return t.input.length + t.model.length + t.tool.length > 0;
 });
 function blkStyle(b: any) { return { left: b.left + '%', width: b.width + '%' }; }
-function focusStep(idx: number) {
-  const s = steps.value[idx];
+function focusStep(id: string) {
+  const s = steps.value.find((x) => x.id === id);
   if (!s) return;
-  if (idx >= visibleCount.value) visibleCount.value = idx + 40;
+  if (focusSub.value && s.subAgent?.id !== focusSub.value) focusSub.value = '';
+  const di = displaySteps.value.findIndex((x) => x.id === id);
+  if (di >= visibleCount.value) visibleCount.value = di + 40;
   expanded[s.id] = true;
   requestAnimationFrame(() => {
     const el = stepsRef.value?.querySelector(`[data-step="${s.id}"]`) as HTMLElement | null;
@@ -256,8 +291,7 @@ function jumpSearch(dir: number) {
   if (!hits.length) { activeHit.value = ''; return; }
   hitCursor = (hitCursor + dir + hits.length) % hits.length;
   const s = hits[hitCursor];
-  const idx = steps.value.indexOf(s);
-  focusStep(idx);
+  focusStep(s.id);
   activeHit.value = s.id;
 }
 
@@ -278,6 +312,44 @@ async function openSnapshot(msgId: string) {
   const r = await api.get(`/llm/logs/${msgId}/detail`);
   const snap = r && (r as any).data ? (r as any).data.systemPromptSnapshot : null;
   snapText.value = typeof snap === 'string' ? snap : JSON.stringify(snap, null, 2);
+}
+
+function exportMd() {
+  const list = displaySteps.value;
+  const lines: string[] = [];
+  lines.push(`# 会话轨迹：${conv.value?.title || '（无标题）'}`);
+  lines.push('');
+  lines.push(`- 用户：${conv.value?.username || 'guest'}｜模型：${conv.value?.model_name || '未知'}｜平台：${conv.value?.platform_name || '-'}`);
+  lines.push(`- 汇总：${summary.turns || 0} 轮 · ${list.length} 步 · ${summary.calls || 0} 次调用 · ${summary.toolCalls || 0} 工具 · ${fmtNum(summary.totalTokens)} tok` + (cacheHitPct.value !== null ? ` · 缓存命中 ${cacheHitPct.value}%` : ''));
+  lines.push('');
+  for (const s of list) {
+    const who = s.subAgent ? `${typeLabel(s)}（子智能体 ${s.subAgent.name}）` : typeLabel(s);
+    lines.push(`## ${who} · ${fmtTime(s.createdAt)}${s.durationMs ? ` · ${(s.durationMs / 1000).toFixed(1)}s` : ''}${s.tokens ? ` · ${s.tokens} tok` : ''}`);
+    if (s.reasoning) { lines.push(''); lines.push('**思考**'); lines.push(''); lines.push('```'); lines.push(String(s.reasoning)); lines.push('```'); }
+    if (s.text) { lines.push(''); lines.push(s.text); }
+    for (const tc of s.toolCalls || []) {
+      lines.push('');
+      lines.push(`**工具 · ${tc.name}**`);
+      lines.push('');
+      lines.push('```');
+      lines.push(fmtArgs(tc.args));
+      lines.push('```');
+      lines.push('');
+      lines.push('**结果**');
+      lines.push('');
+      lines.push('```');
+      lines.push(tc.result == null ? '（无返回 / 未执行）' : String(tc.result));
+      lines.push('```');
+    }
+    lines.push('');
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `trajectory-${props.conversationId}-${Date.now()}.md`;
+  a.click();
+  URL.revokeObjectURL(url);
 }
 
 async function load() {
@@ -316,6 +388,10 @@ onMounted(load);
 .dim-label { font-size: 12px; color: var(--color-text-secondary); }
 .dim-row button { border: 1px solid var(--glass-border); background: var(--el-bg-color, #fff); border-radius: 14px; padding: 2px 12px; font-size: 12px; cursor: pointer; color: var(--color-text); }
 .dim-row button.on { border-color: var(--color-primary); color: var(--color-primary); background: rgba(124,58,237,.1); }
+.dim-sep { width: 1px; height: 16px; background: var(--glass-border); margin: 0 4px; }
+.dim-clear { border: none !important; color: #e6a23c !important; background: transparent !important; }
+.focus-bar { font-size: 12px; color: var(--color-text-secondary); padding: 4px 10px; margin-bottom: 6px; border-radius: 8px; background: rgba(103,194,58,.1); }
+.fb-link { color: var(--color-primary); cursor: pointer; }
 
 .timeline { border: 1px solid var(--glass-border); border-radius: 10px; padding: 8px 12px; margin-bottom: 10px; background: var(--el-bg-color, #fff); }
 .tl-lane { display: flex; align-items: center; gap: 8px; height: 16px; }
@@ -337,7 +413,8 @@ onMounted(load);
 .step-badge.user { background: rgba(64,158,255,.14); color: #409eff; }
 .step-badge.assistant { background: rgba(124,58,237,.12); color: var(--color-primary); }
 .step-badge.tool { background: rgba(230,162,60,.16); color: #e6a23c; }
-.step-sub { font-size: 11px; color: #3f9d2f; }
+.step-sub { font-size: 11px; color: #3f9d2f; cursor: pointer; }
+.step-sub:hover { text-decoration: underline; }
 .step-main { flex: 1; min-width: 0; }
 .step-head { display: flex; align-items: center; gap: 10px; padding: 9px 12px 9px 0; cursor: pointer; font-size: 13px; }
 .step-head:hover { background: var(--glass-bg-hover); }

@@ -370,7 +370,7 @@ router.get('/logs/conversations', (req: Request, res: Response) => {
   const rows = db.prepare(`
     SELECT c.id, c.title, u.username,
       COALESCE(mo.alias, mo.model_id, '未知模型') AS model_name,
-      COUNT(m.id) AS calls,
+      SUM(CASE WHEN m.role = 'assistant' THEN 1 ELSE 0 END) AS calls,
       SUM(CASE WHEN m.role = 'user' THEN 1 ELSE 0 END) AS turns,
       SUM(CASE WHEN m.role = 'assistant' AND m.sub_agent_id IS NOT NULL THEN 1 ELSE 0 END) AS sub_calls,
       COALESCE(SUM(CASE WHEN m.role = 'assistant' THEN m.tokens ELSE 0 END), 0) AS tokens,
