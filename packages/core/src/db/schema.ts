@@ -450,6 +450,10 @@ CREATE TABLE IF NOT EXISTS message (
   sub_agent_id TEXT,
   sub_agent_name TEXT,
   sub_agent_depth INTEGER,
+  duration_ms INTEGER,
+  prompt_tokens INTEGER,
+  completion_tokens INTEGER,
+  cached_tokens INTEGER,
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_message_conv ON message(conversation_id, created_at);
@@ -995,6 +999,11 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
     { name: 'sub_agent_id',        def: 'TEXT' },
     { name: 'sub_agent_name',      def: 'TEXT' },
     { name: 'sub_agent_depth',     def: 'INTEGER' },
+    // ★ 轨迹视图 P1 埋点（2026-12-10）：本轮耗时 + usage 明细，与 server/db.ts 成对。
+    { name: 'duration_ms',         def: 'INTEGER' },
+    { name: 'prompt_tokens',       def: 'INTEGER' },
+    { name: 'completion_tokens',   def: 'INTEGER' },
+    { name: 'cached_tokens',       def: 'INTEGER' },
   ]) {
     try { await execFn(`ALTER TABLE message ADD COLUMN ${col.name} ${col.def};`); } catch { /* 列已存在 */ }
   }

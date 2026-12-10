@@ -22,6 +22,10 @@ export const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models';
 export const CODEX_USAGE_URL = 'https://chatgpt.com/backend-api/wham/usage';
 export const CODEX_SEARCH_URL = 'https://chatgpt.com/backend-api/codex/alpha/search';
 export const CODEX_IMAGE_GENERATE_URL = 'https://chatgpt.com/backend-api/codex/images/generations';
+// ★ 图生图/参考图编辑走独立端点：有 images 时必须打这里，打 generations 会忽略参考图。
+//   协议实测自 dsh-plugin-subscriptions（MIT，mirrors codex-rs codex-api/src/images.rs）：
+//   body = { prompt, model:'gpt-image-2', size?, quality?, images:[{image_url:'data:image/...;base64,...'}] }
+export const CODEX_IMAGE_EDIT_URL = 'https://chatgpt.com/backend-api/codex/images/edits';
 export const CODEX_SEARCH_MODEL = 'gpt-5.6-terra';
 export const CODEX_IMAGE_MODEL = 'gpt-image-2';
 export const CODEX_CLIENT_VERSION = '0.153.4';
@@ -35,6 +39,7 @@ const CODEX_ENDPOINT_ENV = {
   usage: 'YZ_CODEX_USAGE_URL',
   search: 'YZ_CODEX_SEARCH_URL',
   image: 'YZ_CODEX_IMAGE_GENERATE_URL',
+  imageEdit: 'YZ_CODEX_IMAGE_EDIT_URL',
 } as const;
 
 const CODEX_ENDPOINT_DEFAULTS = {
@@ -45,6 +50,7 @@ const CODEX_ENDPOINT_DEFAULTS = {
   usage: CODEX_USAGE_URL,
   search: CODEX_SEARCH_URL,
   image: CODEX_IMAGE_GENERATE_URL,
+  imageEdit: CODEX_IMAGE_EDIT_URL,
 } as const;
 
 export function codexEndpoint(kind: keyof typeof CODEX_ENDPOINT_DEFAULTS): string {

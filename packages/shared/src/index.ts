@@ -83,6 +83,9 @@ export * from './design-ontology/design-plan-solver';
 // ★ 导出名带 Design 前缀，避免与其它模块经 export * 静默覆盖。
 export * from './design-ontology/design-part';
 
+// 建筑效果图 AI 出图提示词预设（单一真相源，服务端生图工具拼接用）。
+export * from './design-ontology/design-render-presets';
+
 // 自研无头参数化几何内核（ygeo）：Agent 写 DSL → 几何事实 + GLB/SVG/OBJ/STL 产物。
 // ★ 用命名空间导出：内核的 box / pipe / section / Model 等短名与既有模块重名风险高，
 //   经 export * 平铺会静默覆盖（项目一贯判据）。统一走 ygeo.xxx。

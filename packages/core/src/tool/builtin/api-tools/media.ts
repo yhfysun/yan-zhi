@@ -58,6 +58,9 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
       description:
         '文生图：按文字描述生成一张图片（默认 agnes-image-2.5-flash；也支持其他平台的生图模型，用 model+platformId 指定，先用 list_models 查询）。' +
         'prompt 要具体（主体/场景/风格/构图/光线/质量词），支持中英文。' +
+        '★ 建筑效果图出图：传 stylePreset 用固化好的提示词模板（modern-villa 现代简约 / chinese-courtyard 中式合院），' +
+        '服务端自动拼全「严格保持构图+材质+光影+质量词」长提示词；prompt 此时只写补充要求（如「加个泳池」）即可，' +
+        '不传补充也行。中式合院建议先出线稿定体块再用本预设叠材质（见工具返回的 notes）。' +
         '可选 images 传入参考图（URL/base64/本机路径，可多张）做图生图/多图合成/构图保留编辑。' +
         '★ 按平台自动选通道：标准平台（agnes 等 OpenAI 兼容）走 /v1/images/generations；' +
         '百炼（DashScope）走其原生端点（自动区分同步/异步），无需额外参数。' +
@@ -70,7 +73,8 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
       inputSchema: {
         type: 'object',
         properties: {
-          prompt: { type: 'string', description: '画面描述，越具体越好（主体+场景+风格+构图+光线+质量词）' },
+          prompt: { type: 'string', description: '画面描述，越具体越好（主体+场景+风格+构图+光线+质量词）。传 stylePreset 时此字段只写补充要求，可留空' },
+          stylePreset: { type: 'string', enum: ['modern-villa', 'chinese-courtyard'], description: '可选，建筑效果图出图预设：modern-villa（现代简约）/ chinese-courtyard（中式合院）。服务端自动拼完整提示词模板，prompt 只写补充要求即可' },
           model: { type: 'string', description: '生图模型：默认 agnes-image-2.5-flash；也可传其他平台的生图模型 id 或别名（先用 list_models 按 type=image 查询）。百炼（DashScope）平台推荐 qwen-image-3.0-pro / wan2.7-image-pro / wan2.7-image / z-image-turbo' },
           platformId: { type: 'string', description: '可选，指定平台 id（配合 model 使用）；都不传默认走 agnes 平台。传百炼平台 id 时自动走其原生图像生成端点' },
           size: { type: 'string', description: '尺寸档位 "1K"/"2K"/"3K"/"4K" 或 宽x高（如 2048x1152，平台映射到最近支持的档位）；不传默认 1024x1024' },

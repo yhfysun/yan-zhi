@@ -58,7 +58,14 @@ export interface GenerateCodexImageInput {
   size?: '1024x1024' | '1024x1536' | '1536x1024' | 'auto';
   quality?: 'low' | 'medium' | 'high' | 'auto';
   sessionKey?: string;
+  /** 仅测试注入：覆盖请求地址（不传时按有无 images 自动选 generations/edits） */
   imageUrl?: string;
+  /**
+   * ★ 参考图（1-5 张 dataURL，如 data:image/png;base64,...）。
+   * 有值时切 /images/edits 走图生图；不传则走 /images/generations 文生图。
+   * 本地路径/裸 URL 由上层 api-tool-executor 的 toImageBlob 统一转成 dataURL 后再传进来。
+   */
+  images?: string[];
   fetchFn?: typeof fetch;
 }
 
@@ -308,20 +315,25 @@ export async function generateCodexSubscriptionImage(
   if (input.quality && !['low', 'medium', 'high', 'auto'].includes(input.quality)) {
     throw new Error('quality 只支持 low、medium、high 或 auto');
   }
+  // ★ 1-5 张参考图走 edits 端点，body 带 images:[{image_url}]；否则保持原生文生图零改动。
+  const refs = input.images?.map((v) => String(v).trim()).filter(Boolean) ?? [];
+  if (refs.length > 5) throw new Error('参考图最多 5 张');
+  const isEdit = refs.length > 0;
   const value = await runCodexAccountRequest({
     userId: input.userId,
     platformId,
     sessionKey: input.sessionKey || `${input.userId}:codex:image`,
     operation: (session) => requestJson({
-      url: input.imageUrl || codexEndpoint('image'),
+      url: input.imageUrl || codexEndpoint(isEdit ? 'imageEdit' : 'image'),
       session,
       body: {
         prompt,
         model: CODEX_IMAGE_MODEL,
         ...(input.size ? { size: input.size } : {}),
         ...(input.quality ? { quality: input.quality } : {}),
+        ...(isEdit ? { images: refs.map((image_url) => ({ image_url })) } : {}),
       },
-      label: 'Codex 生图',
+      label: isEdit ? 'Codex 图生图' : 'Codex 生图',
       maxBytes: MAX_IMAGE_RESPONSE_BYTES,
       timeoutMs: IMAGE_TIMEOUT_MS,
       fetchFn: input.fetchFn,

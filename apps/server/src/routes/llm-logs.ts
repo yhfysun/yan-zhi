@@ -221,4 +221,170 @@ router.get('/logs/:id/detail', (req: Request, res: Response) => {
   });
 });
 
+// ============================================================================
+// ★ 会话轨迹视图（2026-12-10，对标 DSH「轨迹」页）
+//   把一条会话按时间正序、跨 role 串成可读轨迹：user 输入 / assistant 叙述 /
+//   tool 调用（与结果配对）/ 子智能体嵌套。只读，不影响现有 /logs 列表。
+// ============================================================================
+
+interface TrajRow {
+  id: string;
+  role: string;
+  content: string | null;
+  tool_calls_json: string | null;
+  tool_call_id: string | null;
+  reasoning_content: string | null;
+  tokens: number | null;
+  parent_tool_call_id: string | null;
+  sub_agent_id: string | null;
+  sub_agent_name: string | null;
+  sub_agent_depth: number | null;
+  duration_ms: number | null;
+  prompt_tokens: number | null;
+  completion_tokens: number | null;
+  cached_tokens: number | null;
+  created_at: number;
+}
+
+// GET /api/llm/trajectory?conversationId=&limit=&offset=  单会话轨迹（正序）
+router.get('/trajectory', (req: Request, res: Response) => {
+  const conversationId = req.query.conversationId as string;
+  if (!conversationId) { res.status(400).json({ error: '缺少 conversationId' }); return; }
+  const limit = Math.min(parseInt(req.query.limit as string) || 800, 3000);
+  const offset = Math.max(parseInt(req.query.offset as string) || 0, 0);
+
+  // 会话元信息
+  const conv = db.prepare(`
+    SELECT c.id, c.title, u.username,
+      COALESCE(mo.alias, mo.model_id) AS model_alias, mo.model_id AS model_name, p.name AS platform_name
+    FROM conversation c
+    LEFT JOIN user u ON u.id = c.user_id
+    LEFT JOIN model mo ON mo.id = c.model_id
+    LEFT JOIN platform p ON p.id = c.platform_id
+    WHERE c.id = ?
+  `).get(conversationId) as { id: string; title: string; username?: string; model_alias?: string; model_name?: string; platform_name?: string } | undefined;
+  if (!conv) { res.status(404).json({ error: '会话不存在' }); return; }
+
+  const totalRow = db.prepare(
+    `SELECT COUNT(*) AS c FROM message WHERE conversation_id = ?`,
+  ).get(conversationId) as { c: number };
+
+  const rows = db.prepare(`
+    SELECT id, role, content, tool_calls_json, tool_call_id, reasoning_content, tokens,
+      parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth,
+      duration_ms, prompt_tokens, completion_tokens, cached_tokens, created_at
+    FROM message WHERE conversation_id = ?
+    ORDER BY created_at ASC, rowid ASC LIMIT ? OFFSET ?
+  `).all(conversationId, limit, offset) as unknown as TrajRow[];
+
+  // 工具结果索引：tool_call_id -> 结果文本（tool 消息不单独成步，回连到调用上）
+  const toolResult = new Map<string, string>();
+  for (const r of rows) {
+    if (r.role === 'tool' && r.tool_call_id) toolResult.set(r.tool_call_id, r.content || '');
+  }
+
+  const steps: any[] = [];
+  for (const r of rows) {
+    if (r.role === 'tool') continue; // 已并入对应 assistant 的 toolCalls
+    const subAgent = r.sub_agent_id
+      ? { id: r.sub_agent_id, name: r.sub_agent_name || '子智能体', depth: r.sub_agent_depth ?? 1, parentToolCallId: r.parent_tool_call_id || null }
+      : null;
+    const base = {
+      id: r.id,
+      createdAt: r.created_at,
+      tokens: r.tokens || 0,
+      durationMs: r.duration_ms ?? null,
+      promptTokens: r.prompt_tokens ?? null,
+      completionTokens: r.completion_tokens ?? null,
+      cachedTokens: r.cached_tokens ?? null,
+      subAgent,
+    };
+    if (r.role === 'user') {
+      steps.push({ ...base, type: 'user', text: r.content || '' });
+      continue;
+    }
+    // assistant：可能同时有正文 + 工具调用
+    let toolCalls: any[] = [];
+    try { toolCalls = JSON.parse(r.tool_calls_json || '[]'); } catch {}
+    const calls = (Array.isArray(toolCalls) ? toolCalls : []).map((tc: any) => {
+      const fn = tc.function || tc;
+      const cid = tc.id || '';
+      return {
+        id: cid,
+        name: fn.name || tc.name || '工具',
+        args: fn.arguments ?? tc.arguments ?? '',
+        result: cid ? toolResult.get(cid) ?? null : null,
+      };
+    });
+    steps.push({
+      ...base,
+      type: calls.length > 0 ? 'tool' : 'assistant',
+      text: r.content || '',
+      reasoning: r.reasoning_content || '',
+      toolCalls: calls,
+      hasSnapshot: !!r.role && true,
+    });
+  }
+
+  // 汇总（基于本批拉取的行；前端按分页累加或一次性展示）
+  const summary = {
+    totalMessages: totalRow.c,
+    returnedSteps: steps.length,
+    offset,
+    limit,
+    turns: rows.filter((r) => r.role === 'user').length,
+    calls: rows.filter((r) => r.role === 'assistant').length,
+    toolCalls: steps.reduce((n, s) => n + (s.toolCalls ? s.toolCalls.length : 0), 0),
+    totalTokens: rows.reduce((n, r) => n + (r.tokens || 0), 0),
+    promptTokens: rows.reduce((n, r) => n + (r.prompt_tokens || 0), 0),
+    completionTokens: rows.reduce((n, r) => n + (r.completion_tokens || 0), 0),
+    cachedTokens: rows.reduce((n, r) => n + (r.cached_tokens || 0), 0),
+    firstAt: rows.length ? rows[0].created_at : null,
+    lastAt: rows.length ? rows[rows.length - 1].created_at : null,
+    subAgents: (() => {
+      const m = new Map<string, { id: string; name: string; calls: number; tokens: number }>();
+      for (const r of rows) {
+        if (!r.sub_agent_id) continue;
+        const e = m.get(r.sub_agent_id) || { id: r.sub_agent_id, name: r.sub_agent_name || '子智能体', calls: 0, tokens: 0 };
+        e.calls += 1; e.tokens += r.tokens || 0;
+        m.set(r.sub_agent_id, e);
+      }
+      return Array.from(m.values());
+    })(),
+  };
+
+  res.json({ data: { conversation: conv, steps, summary } });
+});
+
+// GET /api/llm/logs/conversations  会话级列表（轨迹视图下钻入口）
+router.get('/logs/conversations', (req: Request, res: Response) => {
+  const { userId, keyword } = (req.query || {}) as any;
+  const limit = Math.min(parseInt(req.query.limit as string) || 100, 500);
+  const offset = Math.max(parseInt(req.query.offset as string) || 0, 0);
+  const conds: string[] = [];
+  const args: any[] = [];
+  if (userId) { conds.push('c.user_id = ?'); args.push(userId); }
+  if (keyword) { conds.push('c.title LIKE ?'); args.push(`%${keyword}%`); }
+  const where = conds.length ? 'WHERE ' + conds.join(' AND ') : '';
+
+  const rows = db.prepare(`
+    SELECT c.id, c.title, u.username,
+      COALESCE(mo.alias, mo.model_id, '未知模型') AS model_name,
+      COUNT(m.id) AS calls,
+      SUM(CASE WHEN m.role = 'user' THEN 1 ELSE 0 END) AS turns,
+      SUM(CASE WHEN m.role = 'assistant' AND m.sub_agent_id IS NOT NULL THEN 1 ELSE 0 END) AS sub_calls,
+      COALESCE(SUM(CASE WHEN m.role = 'assistant' THEN m.tokens ELSE 0 END), 0) AS tokens,
+      MIN(m.created_at) AS firstAt, MAX(m.created_at) AS lastAt
+    FROM conversation c
+    LEFT JOIN user u ON u.id = c.user_id
+    LEFT JOIN model mo ON mo.id = c.model_id
+    LEFT JOIN message m ON m.conversation_id = c.id
+    ${where}
+    GROUP BY c.id
+    HAVING calls > 0
+    ORDER BY lastAt DESC LIMIT ? OFFSET ?
+  `).all(...args, limit, offset) as unknown as any[];
+  res.json({ data: rows });
+});
+
 export default router;

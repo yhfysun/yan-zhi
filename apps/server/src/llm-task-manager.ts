@@ -1157,16 +1157,25 @@ function updateMessageContent(
   toolCalls?: any[],
   tokens?: number,
   providerState?: Record<string, unknown>,
+  metrics?: { durationMs?: number; promptTokens?: number; completionTokens?: number; cachedTokens?: number },
 ) {
   db.prepare(
     `UPDATE message SET content = ?, reasoning_content = ?, tool_calls_json = ?, tokens = COALESCE(?, tokens),
-      provider_state_json = COALESCE(?, provider_state_json) WHERE id = ?`,
+      provider_state_json = COALESCE(?, provider_state_json),
+      duration_ms = COALESCE(?, duration_ms),
+      prompt_tokens = COALESCE(?, prompt_tokens),
+      completion_tokens = COALESCE(?, completion_tokens),
+      cached_tokens = COALESCE(?, cached_tokens) WHERE id = ?`,
   ).run(
     content,
     reasoning || null,
     toolCalls ? JSON.stringify(toolCalls) : null,
     tokens ?? null,
     providerState ? JSON.stringify(providerState) : null,
+    metrics?.durationMs ?? null,
+    metrics?.promptTokens ?? null,
+    metrics?.completionTokens ?? null,
+    metrics?.cachedTokens ?? null,
     msgId,
   );
 }
@@ -4542,6 +4551,12 @@ async function runReActLoop(task: LlmTask, params: {
         let fullReasoning = '';
         let providerState: Record<string, unknown> | undefined;
         let usageTokens = 0; // 本轮 LLM 调用 token 用量（provider 返回 usage 时累计，供 LLM 交互日志统计）
+        // ★ 轨迹视图 P1 埋点（2026-12-10）：本轮 usage 明细 + 墙钟耗时，落到 assistant 消息行，
+        //   供「会话轨迹」时间轴/状态栏（tps、缓存命中、上下文占用）读取。全部可空，旧数据不回填。
+        let roundPromptTokens = 0;
+        let roundCompletionTokens = 0;
+        let roundCachedTokens = 0;
+        const roundStartTs = Date.now();
         const toolCallAcc: DeltaToolCall[] = [];
         /**
          * 本轮的 finish_reason（末次非空值）。
@@ -4573,6 +4588,9 @@ async function runReActLoop(task: LlmTask, params: {
             if (chunk.terminated !== undefined) streamFlag.terminated = chunk.terminated;
             if (chunk.usage) {
               usageTokens = (chunk.usage.promptTokens || 0) + (chunk.usage.completionTokens || 0);
+              roundPromptTokens = chunk.usage.promptTokens || 0;
+              roundCompletionTokens = chunk.usage.completionTokens || 0;
+              roundCachedTokens = chunk.usage.cachedTokens || 0;
               // ★ D1 可观测（2026-10-09）：缓存命中的 token 数落日志 —— 先能看见才谈优化。
               //   判据：**同会话连续两轮，第二轮 cachedTokens 应 > 0**；恒为 0 说明前缀不稳定
               //   （最常见原因就是 system prompt 里的动态内容，如已被移除的尾部时间戳）。
@@ -4841,6 +4859,12 @@ async function runReActLoop(task: LlmTask, params: {
           toolCallAcc.length > 0 ? toolCallAcc as any : undefined,
           estTokens,
           providerState,
+          {
+            durationMs: Date.now() - roundStartTs,
+            promptTokens: roundPromptTokens || undefined,
+            completionTokens: roundCompletionTokens || undefined,
+            cachedTokens: roundCachedTokens || undefined,
+          },
         );
         emit(task, { type: 'message:updated', messageId: assistantMsgId, content: fullContent, reasoning: fullReasoning, toolCalls: toolCallAcc.length > 0 ? toolCallAcc : undefined });
 
@@ -8293,6 +8317,10 @@ async function runSubAgentImpl(
       let fullReasoning = '';
       let providerState: Record<string, unknown> | undefined;
       let usageTokens = 0;
+      let subPromptTokens = 0;
+      let subCompletionTokens = 0;
+      let subCachedTokens = 0;
+      const subRoundStart = Date.now();
       const toolCallAcc: DeltaToolCall[] = [];
       // ★ 费用记账回调（2026-10-17）：子智能体用量按**自己的**平台/模型单价计价，
       //   计进**同一会话账本**（source='sub_agent'）—— 与主循环同库不同源，对账时能分开看。
@@ -8317,6 +8345,9 @@ async function runSubAgentImpl(
         })) {
           if (chunk.usage) {
             usageTokens = (chunk.usage.promptTokens || 0) + (chunk.usage.completionTokens || 0);
+            subPromptTokens = chunk.usage.promptTokens || 0;
+            subCompletionTokens = chunk.usage.completionTokens || 0;
+            subCachedTokens = chunk.usage.cachedTokens || 0;
           }
           if (chunk.delta?.content) {
             fullContent += chunk.delta.content;
@@ -8362,7 +8393,7 @@ async function runSubAgentImpl(
             sessionId: `${task.conversationId}:${resolvedId}`,
             onUsage: subUsageRecorder,
           })) {
-            if (chunk.usage) { usageTokens = (chunk.usage.promptTokens || 0) + (chunk.usage.completionTokens || 0); }
+            if (chunk.usage) { usageTokens = (chunk.usage.promptTokens || 0) + (chunk.usage.completionTokens || 0); subPromptTokens = chunk.usage.promptTokens || 0; subCompletionTokens = chunk.usage.completionTokens || 0; subCachedTokens = chunk.usage.cachedTokens || 0; }
             if (chunk.delta?.content) { fullContent += chunk.delta.content; emit(task, { type: 'chunk', content: chunk.delta.content, subAgentId: resolvedId, parentToolCallId }); }
             if (chunk.delta?.reasoningContent) { fullReasoning += chunk.delta.reasoningContent; emit(task, { type: 'chunk', reasoning: chunk.delta.reasoningContent, subAgentId: resolvedId, parentToolCallId }); }
           }
@@ -8463,6 +8494,12 @@ async function runSubAgentImpl(
         toolCallAcc.length > 0 ? toolCallAcc as any : undefined,
         usageTokens || Math.round((fullContent.length + fullReasoning.length) / 2),
         providerState,
+        {
+          durationMs: Date.now() - subRoundStart,
+          promptTokens: subPromptTokens || undefined,
+          completionTokens: subCompletionTokens || undefined,
+          cachedTokens: subCachedTokens || undefined,
+        },
       );
       emit(task, { type: 'message:updated', messageId: assistantMsgId, content: fullContent, reasoning: fullReasoning, toolCalls: toolCallAcc.length > 0 ? toolCallAcc : undefined });
       // ★ 坑 #8（2026-10-17 修）：子智能体用量必须同步累加进父任务

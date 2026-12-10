@@ -55,11 +55,19 @@ export function registerSubscriptionTools(m: Map<ApiModuleName, ToolDefinition[]
       description:
         'ChatGPT/Codex 订阅生图（gpt-image-2）。使用用户已登录的 Codex 订阅账号池，按额度选择账号并在 429/5xx 时自动切换。' +
         '生成结果会保存到当前会话交付目录并返回 {type:"image",url,file,model}，界面可直接预览。' +
-        '该工具只做文生图；需要参考图编辑、多图合成或指定第三方生图模型时用 api_image_generate。',
+        '★★ 支持图生图：传 images 参考图（1-5 张，URL/base64/本机路径）走 /images/edits，' +
+        '严格保留线稿/参考图的构图与比例——建筑立面线稿转照片级效果图强烈建议走这里（gpt-image-2 的编辑能力最稳）。' +
+        '★ 建筑效果图：传 stylePreset（modern-villa / chinese-courtyard）自动拼固化提示词，prompt 只写补充要求即可。' +
+        '需要指定第三方生图模型时用 api_image_generate。',
       inputSchema: {
         type: 'object',
         properties: {
-          prompt: { type: 'string', description: '画面描述，最多 8000 字（主体、场景、构图、光线、风格）' },
+          prompt: { type: 'string', description: '画面描述，最多 8000 字（主体、场景、构图、光线、风格）。传 stylePreset 时只写补充要求，可留空' },
+          stylePreset: { type: 'string', enum: ['modern-villa', 'chinese-courtyard'], description: '可选，建筑效果图出图预设，服务端自动拼完整提示词；与 api_image_generate 同源' },
+          images: {
+            type: 'array', items: { type: 'string' },
+            description: '可选，参考图 1-5 张（URL / dataURL / base64 / 本机路径）。传入后走图生图编辑通道，严格保留构图与比例（适合线稿转效果图）',
+          },
           size: {
             type: 'string',
             enum: ['1024x1024', '1024x1536', '1536x1024', 'auto'],

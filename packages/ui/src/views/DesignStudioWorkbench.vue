@@ -857,6 +857,16 @@
               <div><strong>照片级离线渲染</strong><small>2K / 4K · 超采样 · 点击配置</small></div>
               <em>{{ renderBusy ? '渲染中…' : latestDoneJob ? '可出图' : '未渲染' }}</em>
             </button>
+            <button
+              type="button"
+              class="ds-render-row is-clickable"
+              :disabled="state.domain === 'mechanical' || state.viewMode !== '3d'"
+              @click="aiRenderOpen = true"
+            >
+              <span class="ds-render-dot" :class="{ 'is-muted': !aiRenderResult }" />
+              <div><strong>AI 效果图</strong><small>线稿转照片级 · 保留构图比例</small></div>
+              <em>{{ aiRenderBusy ? '生成中…' : aiRenderResult ? '可查看' : '未生成' }}</em>
+            </button>
             <div v-for="job in renderJobs.slice(0, 3)" :key="job.id" class="ds-render-row">
               <span class="ds-render-dot" :class="{ 'is-muted': job.status !== 'done' }" />
               <div>
@@ -913,6 +923,43 @@
       </template>
     </el-dialog>
 
+    <!-- AI 效果图：当前 3D 视口截图 → gpt-image-2 图生图，保留构图比例 -->
+    <el-dialog v-model="aiRenderOpen" title="AI 效果图 · 线稿转照片级" width="560px" append-to-body>
+      <div class="ds-render-dialog">
+        <p class="ds-render-note">
+          用当前视口的线稿作为构图基准，交给 AI 生成照片级效果图。构图与层高比例会被保留，约需 1-3 分钟。
+        </p>
+        <div class="ds-ai-render-style">
+          <button
+            type="button"
+            :class="{ active: aiRenderPreset === 'modern-villa' }"
+            @click="aiRenderPreset = 'modern-villa'"
+          >现代简约</button>
+          <button
+            type="button"
+            :class="{ active: aiRenderPreset === 'chinese-courtyard' }"
+            @click="aiRenderPreset = 'chinese-courtyard'"
+          >中式合院</button>
+        </div>
+        <el-input
+          v-model="aiRenderExtra"
+          placeholder="补充要求（可选）：加个泳池、黄昏光线…"
+          maxlength="200"
+        />
+        <el-progress v-if="aiRenderBusy" :percentage="100" :stroke-width="8" :show-text="false" />
+        <img v-if="aiRenderResult" :src="aiRenderResult.images[0]?.url" class="ds-render-preview" alt="AI 效果图结果" />
+        <p v-if="aiRenderResult" class="ds-ai-render-meta">
+          {{ aiRenderResult.model }} · {{ aiRenderResult.images.length }} 张
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="aiRenderOpen = false">关闭</el-button>
+        <el-button type="primary" :disabled="aiRenderBusy" @click="startAiRender">
+          {{ aiRenderBusy ? '生成中…' : '生成效果图' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
     <div v-if="notice" class="ds-toast" role="status" @click="notice = ''">{{ notice }}</div>
   </div>
 </template>
@@ -960,6 +1007,7 @@ import {
   X,
 } from 'lucide-vue-next';
 import { ElMessage } from 'element-plus';
+import { renderDesignImage, type DesignAiRenderResult } from '../components/design-studio/designAiRenderApi';
 import { leadOf, type LeadMode } from '../stores/mode';
 import { validateJiangxiRuralPlan } from '@yan-zhi/shared';
 import {
@@ -1490,6 +1538,40 @@ type RenderJob = {
   height: number;
 };
 const renderOpen = ref(false);
+
+/** ★ AI 效果图（线稿/视口截图 → gpt-image-2 图生图，保留构图） */
+const aiRenderOpen = ref(false);
+const aiRenderBusy = ref(false);
+const aiRenderPreset = ref<'modern-villa' | 'chinese-courtyard'>('modern-villa');
+const aiRenderExtra = ref('');
+const aiRenderResult = ref<DesignAiRenderResult | null>(null);
+
+/** 拿当前 3D 视口截图（capturePng 返回 dataURL），交给图生图保留构图 */
+async function startAiRender(): Promise<void> {
+  if (aiRenderBusy.value) return;
+  const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
+  if (!scene) {
+    ElMessage.warning('请先切到 3D 视图再生成效果图');
+    return;
+  }
+  aiRenderBusy.value = true;
+  try {
+    const imageDataUrl = scene.capturePng(1280, 720);
+    const result = await renderDesignImage({
+      imageDataUrl,
+      stylePreset: aiRenderPreset.value,
+      ...(aiRenderExtra.value.trim() ? { prompt: aiRenderExtra.value.trim() } : {}),
+    });
+    if (!result.ok) {
+      ElMessage.error(result.message);
+      return;
+    }
+    aiRenderResult.value = result.data;
+    ElMessage.success('效果图已生成');
+  } finally {
+    aiRenderBusy.value = false;
+  }
+}
 /** 一键渲染固定最优参数（不做选项：用户只按一个按钮） */
 const OFFLINE_RENDER_SETTINGS = {
   resolution: '4k' as keyof typeof RESOLUTION_PRESETS,
@@ -4234,6 +4316,34 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-render-dialog {
   display: grid;
   gap: var(--space-3);
+}
+
+.ds-ai-render-style {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.ds-ai-render-style button {
+  flex: 1;
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ds-ai-render-style button.active {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+}
+
+.ds-ai-render-meta {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: 10px;
 }
 
 .ds-render-field {

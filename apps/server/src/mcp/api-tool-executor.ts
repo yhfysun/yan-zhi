@@ -111,6 +111,7 @@ import {
   AUDIO_EFFECTS,
   effectCatalogText,
   effectFilter,
+  buildDesignRenderPrompt,
   type Message,
 } from '@yan-zhi/shared';
 import { analyzeBeats } from '../services/clip-beats.js';
@@ -766,11 +767,30 @@ async function codexImageGenerateTool(
   userId?: string,
   conversationId?: string,
 ): Promise<MpcToolExecutionResult> {
+  // ★ 参考图（线稿/体块图）→ dataURL，交给 service 切 /images/edits 走图生图。
+  //   toFrameRef 已是 URL/dataURL/base64/本机路径的统一转换器，这里直接复用（不另造一份）。
+  const rawImages = args.images;
+  const imageRefs = (Array.isArray(rawImages)
+    ? rawImages
+    : (typeof rawImages === 'string' && rawImages.trim() ? [rawImages] : []))
+    .map((v) => String(v).trim())
+    .filter(Boolean);
+  const refs: string[] = [];
+  for (const ref of imageRefs) {
+    const dataUrl = await toFrameRef(ref);
+    if (!dataUrl) return fail(`参考图不可读（支持 URL / dataURL / base64 / 本机路径）：${ref.slice(0, 80)}`);
+    refs.push(dataUrl);
+  }
+  if (refs.length > 5) return fail('参考图最多 5 张（Codex images/edits 上限）');
+  // ★ stylePreset 复用同一套固化提示词（与 api_image_generate 同源，不另抄一份）
+  const resolvedPrompt = resolveImagePrompt(args);
+  if (!resolvedPrompt) return fail('prompt 为必填项（传 stylePreset 时可留空）');
   const result = await generateCodexSubscriptionImage({
     userId: requireUser(userId),
-    prompt: str(args, 'prompt'),
+    prompt: resolvedPrompt,
     size: str(args, 'size') as any || undefined,
     quality: str(args, 'quality') as any || undefined,
+    images: refs.length ? refs : undefined,
   });
   const target = mediaTarget({ conversationId, kind: 'images' });
   await mkdir(target.dir, { recursive: true });
@@ -790,7 +810,7 @@ async function codexImageGenerateTool(
   return ok(JSON.stringify({
     type: 'image',
     model: result.model,
-    description: str(args, 'prompt'),
+    description: resolvedPrompt,
     url: primary.url,
     file: primary.file,
     ...(revisedPrompt ? { revisedPrompt } : {}),
@@ -1112,13 +1132,26 @@ async function mediaGenerateImageDashscope(
  * 为什么池化：生图/生视频同样会被上游限流（429），此前默认写死 agnes-image-2.5-flash，
  *   一个模型打挂整段流水线就断；池中候选按序回退与会话对话链路同口径。
  */
+/**
+ * 建筑效果图出图：stylePreset 存在时拼固化模板，prompt 退化为「补充要求」。
+ * 入口与 Once 两处共用（幂等：都从原始 prompt + preset 重算，不写回 args）。
+ */
+export function resolveImagePrompt(args: Record<string, unknown>): string {
+  // prompt 必须是字符串：str() 会把数字/对象 String() 化，脏数据进 prompt 会污染出图。
+  // 非字符串一律忽略（有 preset 时退化成纯预设，无 preset 时视为空）。
+  const promptValue = args.prompt;
+  const raw = typeof promptValue === 'string' ? promptValue.trim() : '';
+  const presetId = str(args, 'stylePreset').trim();
+  return presetId ? buildDesignRenderPrompt(presetId, raw) : raw;
+}
+
 async function mediaGenerateImage(
   args: Record<string, unknown>,
   userId?: string | null,
   conversationId?: string,
 ): Promise<MpcToolExecutionResult> {
-  const prompt = str(args, 'prompt').trim();
-  if (!prompt) return fail('prompt 为必填项');
+  const prompt = resolveImagePrompt(args);
+  if (!prompt) return fail('prompt 为必填项（传 stylePreset 时可留空）');
   const explicitModel = str(args, 'model').trim();
   const chain = explicitModel
     ? [explicitModel]
@@ -1221,8 +1254,8 @@ async function mediaGenerateImageOnce(
   conversationId?: string,
   forcedModel?: string,
 ): Promise<MpcToolExecutionResult> {
-  const prompt = str(args, 'prompt').trim();
-  if (!prompt) return fail('prompt 为必填项');
+  const prompt = resolveImagePrompt(args);
+  if (!prompt) return fail('prompt 为必填项（传 stylePreset 时可留空）');
   const model = forcedModel || str(args, 'model') || 'agnes-image-2.5-flash';
   const size = str(args, 'size');
   const imagesRaw = args.images;

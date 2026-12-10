@@ -165,6 +165,7 @@ import designFloorplanRoutes from './routes/design-floorplans.js';
 import designRemoteFloorplanRoutes from './routes/design-remote-floorplans.js';
 import designRoomGraphRoutes from './routes/design-room-graph.js';
 import designPartRoutes from './routes/design-part.js';
+import designAiRenderRoutes from './routes/design-ai-render.js';
 import { registerPythonSelfHeal } from './services/python-self-heal.js';
 import { checkAndQuarantine } from './services/db-integrity.js';
 import { logCredentialAudit } from './services/credential-audit.js';
@@ -506,6 +507,7 @@ app.use('/api/design/remote-floorplans', designRemoteFloorplanRoutes);
 app.use('/api/design/room-graph', designRoomGraphRoutes);
 // 智造设计 · 零件：propose 只读提案，accept 才写 revision（用户明确确认）
 app.use('/api/design/part', designPartRoutes);
+app.use('/api/design/ai-render', designAiRenderRoutes);
 app.use('/api/research', researchRoutes);
 app.use('/api/scheduled-tasks', scheduledTaskRoutes);
 app.use('/api/llm/goal-schedules', goalScheduleRoutes);

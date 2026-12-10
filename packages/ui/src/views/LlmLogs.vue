@@ -1,5 +1,8 @@
 <template>
   <div class="page logs-page">
+    <!-- 轨迹下钻视图 -->
+    <TrajectoryView v-if="activeConvId" :conversation-id="activeConvId" @back="activeConvId = ''" />
+    <template v-else>
     <!-- 顶栏 -->
     <div class="logs-header">
       <div class="page-info">
@@ -104,9 +107,13 @@
           <tbody>
             <tr v-if="statsLoading"><td colspan="8" class="stats-empty"><el-icon class="is-loading"><Loading /></el-icon> 加载中...</td></tr>
             <tr v-else-if="stats.length === 0"><td colspan="8" class="stats-empty">暂无数据</td></tr>
-            <tr v-for="(s, i) in stats" :key="s.key">
+            <tr v-for="(s, i) in stats" :key="s.key" :class="{ 'tr-clickable': statsBy === 'conversation' }"
+              @click="statsBy === 'conversation' && s.key && openTrajectory(s.key)">
               <td class="t-index">{{ i + 1 }}</td>
-              <td class="t-name">{{ s.name || '（无标题）' }}</td>
+              <td class="t-name">
+                {{ s.name || '（无标题）' }}
+                <span v-if="statsBy === 'conversation'" class="t-traj">查看轨迹 ›</span>
+              </td>
               <td v-if="statsBy !== 'model'">{{ s.username || 'guest' }}</td>
               <td v-if="statsBy === 'model'">{{ s.platform_name || '-' }}</td>
               <td class="t-num">{{ fmtNum(s.calls) }}</td>
@@ -135,6 +142,7 @@
             {{ it.model_alias || it.model_name || '未知模型' }}
           </span>
           <span class="li-tokens">{{ fmtNum(it.tokens) }} tok</span>
+          <button class="li-traj" @click.stop="openTrajectory(it.conversation_id)">轨迹 ›</button>
           <el-icon class="li-arrow" :class="{ open: expanded[it.id] }"><ArrowDown /></el-icon>
         </div>
         <div v-if="expanded[it.id]" class="log-item-body">
@@ -169,6 +177,7 @@
         />
       </div>
     </div>
+    </template>
   </div>
 </template>
 
@@ -179,6 +188,10 @@ import {
   ArrowDown, ArrowUp, Loading,
 } from '@element-plus/icons-vue';
 import { api } from '../api/client';
+import TrajectoryView from './TrajectoryView.vue';
+
+const activeConvId = ref('');
+function openTrajectory(convId: string) { activeConvId.value = convId; }
 
 const loading = ref(false);
 const statsLoading = ref(false);
@@ -537,6 +550,13 @@ onMounted(() => {
 .lb-pre.system { color: var(--color-text); background: var(--el-fill-color-blank, #fff); }
 
 .logs-pager { display: flex; justify-content: center; padding: 12px 0; flex-shrink: 0; }
+
+/* 轨迹下钻入口 */
+.tr-clickable { cursor: pointer; }
+.t-traj { font-size: 11px; color: var(--color-primary); margin-left: 8px; opacity: 0; transition: opacity .15s ease; }
+.tr-clickable:hover .t-traj { opacity: 1; }
+.li-traj { border: 1px solid var(--glass-border); background: transparent; border-radius: 6px; padding: 1px 9px; font-size: 11px; cursor: pointer; color: var(--color-primary); white-space: nowrap; }
+.li-traj:hover { background: rgba(124,58,237,.1); }
 
 /* —— 深色模式配色适配：保证数据/图标可读（背景深、文字浅） —— */
 [data-theme="dark"] .ov-icon.primary { background: rgba(96,165,250,.18); color: #7fb2ff; }

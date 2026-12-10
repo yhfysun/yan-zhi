@@ -345,3 +345,16 @@ build/game-studio/cache/
 # 4. 一次性验证截图与组件备份（git 本身就是备份，不要往仓库里放副本）
 /tasks/**/verify-shots/
 /tasks/**/backup-*/
+
+# 5. 原型（一次性设计验证，不进仓库；需要时留在本地即可）
+# ★ docs/prototypes/learning-redesign-v2/prototype-data.js 是**构建数据源**
+#   （scripts/generate-learning-v2-catalog.cjs 读它生成 packages/shared/src/learning/v2-catalog.ts），
+#   不是原型本体 —— 必须留着，否则 pnpm generate:learning-v2 会断。
+#   否定规则必须成对：先放行目录，再放行目录内的具体文件（gitignore 后写覆盖先写）。
+/docs/prototypes/*
+!/docs/prototypes/learning-redesign-v2/
+/docs/prototypes/learning-redesign-v2/*
+!/docs/prototypes/learning-redesign-v2/prototype-data.js
+!/docs/prototypes/learning-redesign-v2/README.md
+/game-workbench-mode-prototype.html
+/tasks/**/*-prototype.html

@@ -325,3 +325,112 @@ describe('Codex 订阅工具执行器', () => {
     }
   });
 });
+
+describe('Codex 图生图（参考图编辑 / images-edits）', () => {
+  it('★★★ 有参考图时打 edits 端点，body 带 images:[{image_url}]，保留构图', async () => {
+    addAccount('image-edit-main');
+    let requestPath = '';
+    let requestBody: any;
+    const server = createServer(async (req, res) => {
+      requestPath = req.url || '';
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      requestBody = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ b64_json: PNG_BASE64 }] }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('fake server has no port');
+    const base = `http://127.0.0.1:${address.port}`;
+    try {
+      const result = await generateCodexSubscriptionImage({
+        userId: USER_ID,
+        prompt: '严格保持线稿构图，转成照片级效果图',
+        images: [`data:image/png;base64,${PNG_BASE64}`],
+        sessionKey: 'image-edit-success',
+        imageUrl: `${base}/images/edits`,
+      });
+      expect(requestPath).toBe('/images/edits');
+      expect(requestBody).toEqual({
+        prompt: '严格保持线稿构图，转成照片级效果图',
+        model: 'gpt-image-2',
+        images: [{ image_url: `data:image/png;base64,${PNG_BASE64}` }],
+      });
+      expect(result.images[0].mediaType).toBe('image/png');
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  });
+
+  it('★★★ 多张参考图按序传（最多 5 张）', async () => {
+    addAccount('image-edit-multi');
+    let requestBody: any;
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      requestBody = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ b64_json: PNG_BASE64 }] }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('fake server has no port');
+    try {
+      const refs = Array.from({ length: 5 }, (_, i) => `data:image/png;base64,${PNG_BASE64}#${i}`);
+      await generateCodexSubscriptionImage({
+        userId: USER_ID,
+        prompt: '多图合成',
+        images: refs,
+        sessionKey: 'image-edit-multi',
+        imageUrl: `http://127.0.0.1:${address.port}/images/edits`,
+      });
+      expect(requestBody.images).toHaveLength(5);
+      expect(requestBody.images[4].image_url).toBe(refs[4]);
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  });
+
+  it('★ 超过 5 张参考图直接拒绝，不发请求', async () => {
+    addAccount('image-edit-limit');
+    await expect(generateCodexSubscriptionImage({
+      userId: USER_ID,
+      prompt: 'too many',
+      images: Array.from({ length: 6 }, () => `data:image/png;base64,${PNG_BASE64}`),
+      sessionKey: 'image-edit-limit',
+    })).rejects.toThrow('参考图最多 5 张');
+  });
+
+  it('★ 无参考图时 body 不含 images（文生图零回归）', async () => {
+    addAccount('image-edit-none');
+    let requestBody: any;
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(Buffer.from(chunk));
+      requestBody = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ b64_json: PNG_BASE64 }] }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw new Error('fake server has no port');
+    try {
+      await generateCodexSubscriptionImage({
+        userId: USER_ID,
+        prompt: '纯文生图',
+        sessionKey: 'image-text-only',
+        imageUrl: `http://127.0.0.1:${address.port}/images/generations`,
+      });
+      expect(requestBody).not.toHaveProperty('images');
+    } finally {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => error ? reject(error) : resolve());
+      });
+    }
+  });
+});

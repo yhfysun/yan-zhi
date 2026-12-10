@@ -1155,6 +1155,11 @@ for (const col of ['parent_tool_call_id TEXT', 'sub_agent_id TEXT', 'sub_agent_n
   try { db.exec(`ALTER TABLE message ADD COLUMN ${col}`); } catch {}
   void name;
 }
+// ★ 轨迹视图 P1 埋点（2026-12-10）：本轮耗时 + usage 明细，供会话轨迹时间轴/状态栏读取。
+//   全部可空，存量行为 NULL（UI 对缺失指标降级显示），与 core/src/db/schema.ts 成对。
+for (const col of ['duration_ms INTEGER', 'prompt_tokens INTEGER', 'completion_tokens INTEGER', 'cached_tokens INTEGER']) {
+  try { db.exec(`ALTER TABLE message ADD COLUMN ${col}`); } catch {}
+}
 
 // 迁移 skill 表（添加商城相关字段）
 for (const col of ['source', 'remote_source_id']) {
