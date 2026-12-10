@@ -20,6 +20,12 @@ export interface FloorModel {
   kind: FloorKind;
   /** 层高（mm） */
   heightMm: number;
+  /**
+   * 可选：楼板顶面标高（mm，相对室外地坪 ±，可为负表示地下）。
+   * 缺省（undefined）时沿用按 level 自下而上堆叠的历史语义；显式给出时覆盖堆叠，
+   * 用于把地下层(basement)放到地坪以下。不强制任何层必须有此字段，兼容旧快照。
+   */
+  elevationMm?: number;
 }
 
 /** 楼层 id：历史上就是 'floor1' 这类字符串，迁移后不再限定为三个 */
@@ -27,6 +33,20 @@ export type DesignFloorId = string;
 
 export const DEFAULT_FLOOR_HEIGHT_MM = 3000;
 export const MAX_FLOORS = 12;
+/** 显式标高的合理范围（mm）：地下到 +/−60m，超出视为非法输入。 */
+export const ELEVATION_LIMIT_MM = 60_000;
+
+/**
+ * 读取某层的显式标高覆盖（米）。返回 null 表示未设置 → 调用方应回退到历史堆叠逻辑。
+ * 这是地下层低于地坪的唯一入口：只有显式 elevationMm（常为负）才改变标高，
+ * 未设置时各层行为与历史完全一致，保证零回归。
+ */
+export function elevationOverrideMm(id: string): number | null {
+  const model = floorModel(id);
+  const mm = model?.elevationMm;
+  if (mm == null || !Number.isFinite(mm)) return null;
+  return Math.round(mm) / 1000;
+}
 
 const DEFAULT_FLOORS: readonly FloorModel[] = [
   { id: 'floor1', level: 1, kind: 'ground', heightMm: 3300 },
@@ -134,8 +154,19 @@ export function restoreFloorModels(models?: readonly FloorModel[] | null): Floor
     if (!Number.isFinite(heightMm) || heightMm <= 0) {
       return { ok: false, message: `楼层 ${id} 层高非法，已恢复默认三层` };
     }
+    const rawElev = item?.elevationMm;
+    let elevationMm: number | undefined;
+    if (rawElev !== undefined && rawElev !== null) {
+      const elev = Number(rawElev);
+      if (!Number.isFinite(elev) || Math.abs(elev) > ELEVATION_LIMIT_MM) {
+        return { ok: false, message: `楼层 ${id} 标高非法，已恢复默认三层` };
+      }
+      elevationMm = Math.round(elev);
+    }
     seenLevels.add(level);
-    restored.push({ id, level, kind, heightMm: Math.round(heightMm) });
+    restored.push(elevationMm === undefined
+      ? { id, level, kind, heightMm: Math.round(heightMm) }
+      : { id, level, kind, heightMm: Math.round(heightMm), elevationMm });
   }
 
   registry.items = restored.sort((a, b) => a.level - b.level);
@@ -149,7 +180,7 @@ export interface FloorMutationResult {
 }
 
 /** 新增楼层：level 必须是未占用的正整数；id 由 level 派生，保证与历史命名一致 */
-export function addFloor(input: { level: number; kind?: FloorKind; heightMm?: number }): FloorMutationResult {
+export function addFloor(input: { level: number; kind?: FloorKind; heightMm?: number; elevationMm?: number }): FloorMutationResult {
   const level = Number(input?.level);
   if (!Number.isInteger(level) || level < 1) {
     return { ok: false, message: '楼层序号必须是正整数' };
@@ -162,12 +193,20 @@ export function addFloor(input: { level: number; kind?: FloorKind; heightMm?: nu
     return { ok: false, message: `楼层 ${id} 已存在` };
   }
   const heightMm = Number(input.heightMm);
+  const rawElev = input.elevationMm;
+  if (rawElev !== undefined && rawElev !== null) {
+    const elev = Number(rawElev);
+    if (!Number.isFinite(elev) || Math.abs(elev) > ELEVATION_LIMIT_MM) {
+      return { ok: false, message: `楼层 ${id} 标高必须是 |≤${ELEVATION_LIMIT_MM / 1000}m| 的数字` };
+    }
+  }
   const floor: FloorModel = {
     id,
     level,
     kind: input.kind ?? (level === 1 ? 'ground' : 'standard'),
     heightMm: Number.isFinite(heightMm) && heightMm > 0 ? Math.round(heightMm) : DEFAULT_FLOOR_HEIGHT_MM,
   };
+  if (rawElev !== undefined && rawElev !== null) floor.elevationMm = Math.round(Number(rawElev));
   registry.items.push(floor);
   registry.items.sort((a, b) => a.level - b.level);
   return { ok: true, message: `已新增 ${floorLabel(id)}`, floor };
@@ -184,8 +223,8 @@ export function removeFloor(id: string): FloorMutationResult {
   return { ok: true, message: `已删除 ${floorLabel(removed.id)}`, floor: removed };
 }
 
-/** 更新层高/类型 */
-export function updateFloor(id: string, patch: { kind?: FloorKind; heightMm?: number }): FloorMutationResult {
+/** 更新层高/类型/标高；elevationMm 传 null 可清除显式标高回到堆叠语义 */
+export function updateFloor(id: string, patch: { kind?: FloorKind; heightMm?: number; elevationMm?: number | null }): FloorMutationResult {
   const floor = floorModel(id);
   if (!floor) return { ok: false, message: `楼层 ${id} 不存在` };
   if (patch.kind !== undefined && !FLOOR_KINDS.includes(patch.kind)) {
@@ -197,6 +236,17 @@ export function updateFloor(id: string, patch: { kind?: FloorKind; heightMm?: nu
       return { ok: false, message: `楼层 ${id} 层高必须是大于 0 的数字` };
     }
     floor.heightMm = Math.round(heightMm);
+  }
+  if (patch.elevationMm !== undefined) {
+    if (patch.elevationMm === null) {
+      delete floor.elevationMm;
+    } else {
+      const elev = Number(patch.elevationMm);
+      if (!Number.isFinite(elev) || Math.abs(elev) > ELEVATION_LIMIT_MM) {
+        return { ok: false, message: `楼层 ${id} 标高必须是 |≤${ELEVATION_LIMIT_MM / 1000}m| 的数字` };
+      }
+      floor.elevationMm = Math.round(elev);
+    }
   }
   if (patch.kind !== undefined) floor.kind = patch.kind;
   return { ok: true, message: `已更新 ${floorLabel(id)}`, floor };
