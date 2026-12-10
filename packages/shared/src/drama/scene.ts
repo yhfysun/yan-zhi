@@ -81,7 +81,9 @@ export type DramaScenePropKind =
   | 'snowman'
   | 'water-panel'
   | 'figure'
-  | 'flower-vase';
+  | 'flower-vase'
+  // 参数化几何内核（ygeo）生成的道具：本地、免费、毫秒级，尺寸精确可复现
+  | 'kernel-model';
 
 export type DramaSceneLightPreset =
   | 'night-city'
@@ -150,6 +152,13 @@ export interface DramaSceneProp {
   /** 用户导入或 AI 生成、保存在本机 3D 资产库的 GLB。 */
   assetId?: string;
   assetName?: string;
+  /**
+   * kind === 'kernel-model' 时的 YGeo-Pipe 脚本（脚本即真相源）。
+   * GLB 由内核产出后走既有 assetId 链路进渲染器，渲染侧不需要知道它来自内核。
+   */
+  modelScript?: string;
+  /** 内核产出的 GLB 字节数（UI 显示与预算用） */
+  modelBytes?: number;
   /** 用户导入并保存在本机贴图库的图片。 */
   textureAssetId?: string;
   textureName?: string;
@@ -275,6 +284,7 @@ export const DRAMA_SCENE_PROP_LABELS: Record<DramaScenePropKind, string> = {
   'water-panel': '水域板块',
   figure: '人形道具',
   'flower-vase': '玻璃花瓶',
+  'kernel-model': '参数化模型',
 };
 
 export const DRAMA_SCENE_LIGHT_LABELS: Record<DramaSceneLightPreset, string> = {

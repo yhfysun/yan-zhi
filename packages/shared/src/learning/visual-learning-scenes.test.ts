@@ -15,8 +15,10 @@ import {
 } from './visual-learning-scenes.js';
 
 describe('visual learning scenes', () => {
-  it('publishes nine complete learning scenes across math, physics and medicine', () => {
+  it('publishes eleven complete learning scenes across math, physics and medicine', () => {
     expect(VISUAL_LEARNING_SCENES.map((scene) => scene.id)).toEqual([
+      'mechanical-fit',
+      'prism-geometry',
       'quadratic',
       'kinematics',
       'linear-transform',

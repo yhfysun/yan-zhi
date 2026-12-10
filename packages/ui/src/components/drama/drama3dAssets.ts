@@ -140,6 +140,44 @@ export async function deleteDramaTextureAsset(id: string): Promise<void> {
   }
 }
 
+/**
+ * 直接把一段字节写进本机 3D 资产库（不经 File 对象）。
+ *
+ * 参数化内核（ygeo）产出的 GLB 是 Uint8Array，没有 File 包装；
+ * 走 importDrama3dFile 会因为拿不到 name/size 而失败。
+ */
+export async function putDrama3dBlob(
+  name: string,
+  bytes: Uint8Array,
+  format: Drama3dFormat = 'glb',
+): Promise<Drama3dAssetRecord> {
+  if (format !== 'glb' && format !== 'vrm') throw new Error('只支持 .vrm 或 .glb 模型文件');
+  if (bytes.byteLength <= 0) throw new Error('模型文件为空');
+  if (bytes.byteLength > MAX_ASSET_BYTES) throw new Error('模型文件超过 200MB，请先压缩或简化网格');
+  const blob = new Blob([bytes as unknown as BlobPart], { type: 'model/gltf-binary' });
+  const record: Drama3dAssetRecord = {
+    id: `drama3d-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    name: name.endsWith(`.${format}`) ? name : `${name}.${format}`,
+    format,
+    size: bytes.byteLength,
+    blob,
+    createdAt: Date.now(),
+  };
+  const db = await openDatabase()
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const transaction = db.transaction(STORE_NAME, 'readwrite')
+      transaction.objectStore(STORE_NAME).put(record)
+      transaction.oncomplete = () => resolve()
+      transaction.onerror = () => reject(transaction.error || new Error('模型保存失败'))
+      transaction.onabort = () => reject(transaction.error || new Error('模型保存已取消'))
+    })
+    return record
+  } finally {
+    db.close()
+  }
+}
+
 export async function importDramaTextureFile(file: File): Promise<DramaTextureAssetRecord> {
   const mimeType = String(file.type || '').toLowerCase()
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(mimeType)) {

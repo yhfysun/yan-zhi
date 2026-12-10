@@ -5,7 +5,7 @@
 
 const ILLEGAL_CHARS = /[\\/:*?"<>|]/g;
 /** 复合扩展名（按第一个点切会切错） */
-const COMPOUND_EXTS = ['.ychart.json'];
+const COMPOUND_EXTS = ['.ychart.json', '.ypart.json'];
 
 const pad2 = (n: number) => String(n).padStart(2, '0');
 

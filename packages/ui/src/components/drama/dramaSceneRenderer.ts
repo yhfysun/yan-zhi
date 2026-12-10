@@ -2669,7 +2669,9 @@ export class DramaSceneRenderer {
     const generation = Number(root.userData.contentGeneration || 0) + 1;
     root.userData.contentGeneration = generation;
     try {
-      if (prop.kind === 'custom-model' && prop.assetId) {
+      // ★ kernel-model 与 custom-model 走同一条 GLB 链路：内核只负责产出 GLB，
+      //   渲染器不需要知道它来自参数化内核还是外部生成。
+      if ((prop.kind === 'custom-model' || prop.kind === 'kernel-model') && prop.assetId) {
         const record = await loadDrama3dFile(prop.assetId);
         if (!record) throw new Error(`自定义模型「${prop.assetName || prop.label}」不在本机素材库`);
         const gltf = await new GLTFLoader().parseAsync(await record.blob.arrayBuffer(), '');

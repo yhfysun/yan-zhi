@@ -7,9 +7,22 @@ export type VisualLearningSceneId =
   | 'medical-anatomy'
   | 'circuit'
   | 'probability-distribution'
-  | 'optics';
+  | 'optics'
+  // 参数化教学模型（ygeo 内核按 sceneId 现场生成，不预置 GLB 资产库）
+  | 'mechanical-fit'
+  | 'prism-geometry';
 
-export type VisualLearningSceneKind = 'graph' | 'simulation' | 'three';
+export type VisualLearningSceneKind = 'graph' | 'simulation' | 'three' | 'model';
+
+/**
+ * 场景类型的中文标签。
+ *
+ * ★ 为什么收口在 shared：总览页与作者台各写一套三元表达式时，
+ *   新增 kind 必然漏一处（早期两处都把 model 显示成「2D」）。
+ */
+export function visualLearningSceneKindLabel(kind: VisualLearningSceneKind): string {
+  return { graph: '2D', simulation: '动态', three: '3D', model: '模型' }[kind];
+}
 export type VisualLearningSubject = '数学' | '物理' | '医学';
 
 export type VisualLearningSceneStep = {
@@ -34,6 +47,12 @@ export type VisualLearningScene = {
   readonly tint: string;
   readonly kind: VisualLearningSceneKind;
   readonly steps: readonly VisualLearningSceneStep[];
+  /**
+   * kind === 'model' 时的 YGeo-Pipe 脚本。
+   * ★ 脚本即真相源：同一 sceneId 必然生成同一模型（可复现、可 diff）。
+   *   缺省时由 visual-learning-models.ts 按 sceneId 提供。
+   */
+  readonly modelScript?: string;
 };
 
 export type QuadraticParameters = {
@@ -139,6 +158,88 @@ export type OpticsSolution = {
 };
 
 export const VISUAL_LEARNING_SCENES: readonly VisualLearningScene[] = [
+  {
+    id: 'mechanical-fit',
+    subject: '物理',
+    label: '孔与轴配合',
+    title: '孔与轴：间隙从哪里来',
+    description: '用一个带孔的支架和两根销轴，直接量出孔半径、轴半径与单边间隙。',
+    question: '孔比轴大 0.5mm 时，单边间隙是多少？为什么不能只看直径差？',
+    output: '孔半径、轴半径与单边间隙的对应关系',
+    boundary: '几何间隙只是装配事实之一；配合是否合适还要看公差带、载荷与热膨胀。',
+    fallback: '数值与结论始终以文字同步给出，不依赖三维模型渲染。',
+    source: '机械制图 · 孔轴配合与间隙（几何口径）',
+    accent: '#5b6f77',
+    tint: '#eaeff1',
+    kind: 'model',
+    steps: [
+      {
+        title: '先量孔与轴的半径',
+        body: '支架上有两个通孔，两根销轴各穿过一个。先读出孔半径与轴半径。',
+        observe: '孔半径 10mm、轴半径 9.5mm',
+        checkpoint: '能说出孔径与轴径的差值。',
+      },
+      {
+        title: '把直径差换算成单边间隙',
+        body: '直径差是 1mm，但间隙分布在圆周一整圈，所以单边间隙是直径差的一半。',
+        observe: '单边间隙 0.5mm',
+        checkpoint: '能解释为什么单边间隙不是直径差。',
+      },
+      {
+        title: '用接触图确认它们没有穿入',
+        body: '内核的接触图会给出每个零件对的关系：贴合、留缝还是穿入。',
+        observe: '支架与销轴的关系',
+        checkpoint: '能区分 CONTACT / NEAR_GAP / INTERSECTING 三种关系。',
+      },
+      {
+        title: '回到边界：几何不等于配合',
+        body: '间隙 0.5mm 只是一个几何事实。配合能不能用，还要看公差带、载荷和热膨胀。',
+        observe: '本场景只回答「间隙是多少」',
+        checkpoint: '能说出还有哪些因素不在本场景范围内。',
+      },
+    ],
+  },
+  {
+    id: 'prism-geometry',
+    subject: '数学',
+    label: '正棱柱与外接圆',
+    title: '正棱柱：外接圆半径决定边长',
+    description: '把正六棱柱与它的外接圆环摆在一起，看外接圆半径如何决定每条边长。',
+    question: '外接圆半径固定时，正六边形的边长是多少？换成正八边形呢？',
+    output: '外接圆半径与正多边形边长的关系',
+    boundary: '这里只讨论几何关系，不涉及加工与测量误差。',
+    fallback: '边长与外接圆半径的数值始终以文字给出，不依赖三维模型渲染。',
+    source: '平面几何 · 正多边形与外接圆',
+    accent: '#2b6f77',
+    tint: '#e7f2f1',
+    kind: 'model',
+    steps: [
+      {
+        title: '先认外接圆',
+        body: '外接圆过正多边形的所有顶点。正棱柱的侧面边长就等于底面正多边形的边长。',
+        observe: '外接圆半径 30mm',
+        checkpoint: '能指出哪一圈是外接圆。',
+      },
+      {
+        title: '把半径换算成边长',
+        body: '正 n 边形的边长 = 2R·sin(π/n)。六边形时边长等于半径。',
+        observe: '六边形边长与半径的关系',
+        checkpoint: '能代入公式算出边长。',
+      },
+      {
+        title: '换多边形再核对',
+        body: '半径不变，把六边形换成八边形，边长会变短。用公式核对变化方向。',
+        observe: '边数越多边长越短',
+        checkpoint: '能说明边数与边长的变化方向。',
+      },
+      {
+        title: '用模型尺寸验证公式',
+        body: '读出模型里棱柱的包围盒尺寸，代入 2R·sin(π/n) 核对边长是否一致。',
+        observe: '模型尺寸与公式结果',
+        checkpoint: '能用模型数据独立验证一次公式。',
+      },
+    ],
+  },
   {
     id: 'quadratic',
     subject: '数学',
