@@ -129,6 +129,10 @@ import { PySaveExecTool } from './py-save-exec';
 import { DataSaveTool } from './data-save';
 import { BuildChartDslTool } from './build-chart-dsl';
 import { BuildDashboardDslTool } from './build-dashboard-dsl';
+import { ModelEvalTool } from './model-eval';
+import { ModelInspectTool } from './model-inspect';
+import { ModelTxTool } from './model-tx';
+import { ModelSpecTool } from './model-spec';
 import { JobStatusTool } from './job-status';
 import { JobControlTool } from './job-control';
 import { DoyzTool } from './doyz';
@@ -246,6 +250,12 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   registry.register(new PySaveExecTool());
   registry.register(new BuildChartDslTool());
   registry.register(new BuildDashboardDslTool());
+  // 自研无头参数化几何内核（ygeo）：写脚本 → 几何事实 + GLB/SVG/OBJ/STL 产物。
+  // ★ 与 build_chart_dsl 同一范式：产物落盘 + [ypart] 标记，网格数据不进模型上下文。
+  registry.register(new ModelEvalTool());
+  registry.register(new ModelInspectTool());
+  registry.register(new ModelTxTool());
+  registry.register(new ModelSpecTool());
   registry.register(new ConfirmUserTool());
   registry.register(new TaskPlanTool());
   registry.register(new TaskStepTool());

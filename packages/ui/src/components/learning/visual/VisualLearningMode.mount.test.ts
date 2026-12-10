@@ -4,6 +4,7 @@ import { createApp, type App } from 'vue';
 import { createMemoryHistory, createRouter, type Router } from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import VisualLearningMode from './VisualLearningMode.vue';
+import { VISUAL_LEARNING_SCENES } from '@yan-zhi/shared';
 
 function buttonByText(host: HTMLElement, text: string): HTMLButtonElement {
   const button = [...host.querySelectorAll<HTMLButtonElement>('button')]
@@ -46,7 +47,9 @@ describe('VisualLearningMode', () => {
     mountMode();
     expect(host.querySelector('[data-visual-mode]')).toBeTruthy();
     expect(host.querySelector('[data-visual-mode]')?.textContent).toContain('视觉学习模式');
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(9);
+        // 场景数不写死：新增 model 场景时这里会漂移。改用「等于当前场景表长度」。
+        expect(host.querySelectorAll('[data-visual-scene]'))
+          .toHaveLength(VISUAL_LEARNING_SCENES.length);
   });
 
   it('renders a custom mode with only its authored scene composition', () => {
@@ -111,7 +114,9 @@ describe('VisualLearningMode', () => {
     physics.dispatchEvent(new Event('change', { bubbles: true }));
     await nextTick();
 
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(5);
+        // 关闭物理后只剩数学 + 医学的场景（按表算，不写死数字）
+        const withoutPhysics = VISUAL_LEARNING_SCENES.filter((s) => s.subject !== '物理').length;
+        expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(withoutPhysics);
     expect([...host.querySelectorAll('.visual-subject-filter button')]
       .some((button) => button.textContent?.includes('物理'))).toBe(false);
     expect(localStorage.getItem('yz.visual-learning.subjects.v1')).toBe('["数学","医学"]');
@@ -128,7 +133,8 @@ describe('VisualLearningMode', () => {
     circuit.dispatchEvent(new Event('change', { bubbles: true }));
     await nextTick();
 
-    expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(8);
+        // 隐藏 circuit 后 = 全部场景 − 1（按表算，不写死数字）
+        expect(host.querySelectorAll('[data-visual-scene]')).toHaveLength(VISUAL_LEARNING_SCENES.length - 1);
     expect(host.querySelector('[data-visual-scene="circuit"]')).toBeNull();
     expect(JSON.parse(localStorage.getItem('yz.visual-learning.scenes.v1') || '[]'))
       .not.toContain('circuit');

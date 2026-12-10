@@ -73,3 +73,18 @@ export const COMMON_SPACE_TOOLS = ['api_space_list', 'api_space_set_task_type', 
  *   只读会话里会被拦 —— 这是对的，声明与实现一致。
  */
 export const COMMON_MEMORY_TOOLS = ['api_space_memory_read', 'api_space_memory_append'];
+
+/**
+ * 自研无头参数化几何内核（ygeo）的四个工具。
+ *
+ * ★ 硬约束：只在执行器白名单注册 = 模型看不到，等于没上（clip-prompt-capabilities 的教训）。
+ *   所以内核工具必须**同时**挂进需要它的智能体的 builtin_tool_ids。
+ * ★ 为什么放公共集：四个方向（智造设计机械域 / 短剧道具 / 视觉学习教学模型 / 游戏资产）
+ *   要的是同一套工具，逐个改 4 处工具数组易漏；这里加一次，各智能体引用即可。
+ * ★ 四个工具的分工：
+ *   model_eval    写脚本 → 产出 GLB/SVG/OBJ/STL + 几何事实摘要（网格不进上下文）
+ *   model_inspect 按需查几何事实（壁厚 / 截面 / 间隙 / 接触图）
+ *   model_tx      快照 / 回滚 / 提交 / 约束校验
+ *   model_spec    按主题查 YGeo-Pipe 语法（避免整份语法挤占上下文）
+ */
+export const COMMON_MODEL_TOOLS = ['model_eval', 'model_inspect', 'model_tx', 'model_spec'];

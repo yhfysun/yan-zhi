@@ -31,6 +31,7 @@ import {
   createCustomVisualModeId,
   normalizeCustomVisualMode,
   parseCustomVisualModePackage,
+  visualLearningSceneKindLabel as sceneKindLabel,
   type CustomVisualMode,
   type CustomVisualModeIcon,
   type VisualLearningSceneId,
@@ -353,7 +354,7 @@ onMounted(() => {
                 />
                 <span>
                   <b>{{ scene.title }}</b>
-                  <small>{{ scene.label }} · {{ scene.kind === 'three' ? '3D' : scene.kind === 'simulation' ? '动态' : '2D' }}</small>
+                  <small>{{ scene.label }} · {{ sceneKindLabel(scene.kind) }}</small>
                 </span>
               </label>
             </section>

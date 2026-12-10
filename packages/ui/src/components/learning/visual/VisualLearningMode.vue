@@ -23,6 +23,8 @@ import {
 import {
   VISUAL_LEARNING_SCENES,
   getVisualLearningScene,
+  findVisualLearningModel,
+  visualLearningSceneKindLabel as sceneKindLabel,
   type LinearTransformParameters,
   type ElectromagneticParameters,
   type CircuitMode,
@@ -42,6 +44,7 @@ import CircuitStage from './CircuitStage.vue';
 import ProbabilityStage from './ProbabilityStage.vue';
 import OpticsStage from './OpticsStage.vue';
 import VisualModelLibrary from './VisualModelLibrary.vue';
+import KernelModelStage from './KernelModelStage.vue';
 import { useVisualModelLibrary } from './visualModelLibrary';
 
 const props = withDefaults(defineProps<{
@@ -312,6 +315,33 @@ function resetSceneParameters(sceneId: VisualLearningSceneId): void {
   if (sceneId === 'optics') {
     Object.assign(optics, { objectDistance: 30, focalLength: 10, objectHeight: 4 });
   }
+  // 参数化教学模型：重置回 spec 里的缺省值
+  resetModelParams(sceneId);
+}
+
+/**
+ * 当前场景的可调模型参数。
+ *
+ * ★ 参数定义在 shared 的 visual-learning-models.ts，UI 只负责画滑杆 ——
+ *   避免「脚本默认值」和「界面初值」两处各写一套。
+ */
+const modelParams = computed(() => {
+  const scene = selectedScene.value;
+  if (!scene || scene.kind !== 'model') return [];
+  return findVisualLearningModel(scene.id)?.params ?? [];
+});
+
+const modelParamValues = reactive<Record<string, number>>({});
+
+function resetModelParams(sceneId: string): void {
+  const spec = findVisualLearningModel(sceneId);
+  if (!spec?.params) return;
+  for (const p of spec.params) modelParamValues[p.key] = p.value;
+}
+
+function formatModelParam(key: string): string {
+  const value = modelParamValues[key];
+  return Number.isFinite(value) ? String(value) : '—';
 }
 
 async function openScene(sceneId: VisualLearningSceneId): Promise<void> {
@@ -577,7 +607,7 @@ onBeforeUnmount(() => {
                 <span>{{ scene.description }}</span>
               </span>
               <span class="visual-scene-meta">
-                <i>{{ scene.kind === 'three' ? '3D' : scene.kind === 'simulation' ? '动态' : '2D' }}</i>
+                <i>{{ sceneKindLabel(scene.kind) }}</i>
                 <em v-if="completedScenes.includes(scene.id)"><Check :size="12" />已完成</em>
                 <ChevronRight :size="18" />
               </span>
@@ -675,6 +705,12 @@ onBeforeUnmount(() => {
             <OpticsStage
               v-else-if="selectedScene.id === 'optics'"
               :parameters="optics"
+            />
+            <!-- 参数化教学模型：由 ygeo 内核按 sceneId 现场生成（零 GPU 矢量蓝图） -->
+            <KernelModelStage
+              v-else-if="selectedScene.kind === 'model'"
+              :scene-id="selectedScene.id"
+              :params="modelParamValues"
             />
           </div>
 
@@ -829,6 +865,25 @@ onBeforeUnmount(() => {
               <label>
                 <span>物高 <output>{{ optics.objectHeight.toFixed(1) }} cm</output></span>
                 <input v-model.number="optics.objectHeight" data-visual-control="objectHeight" type="range" min="2" max="8" step=".5" aria-label="物高" />
+              </label>
+            </template>
+
+            <!-- 参数化教学模型：按 spec.params 生成滑杆，模型随参数重建 -->
+            <template v-else-if="selectedScene.kind === 'model' && modelParams.length">
+              <label v-for="param in modelParams" :key="param.key">
+                <span>
+                  {{ param.label }}
+                  <output>{{ formatModelParam(param.key) }}{{ param.unit ? ` ${param.unit}` : '' }}</output>
+                </span>
+                <input
+                  v-model.number="modelParamValues[param.key]"
+                  :data-visual-control="`model-${param.key}`"
+                  type="range"
+                  :min="param.min"
+                  :max="param.max"
+                  :step="param.step"
+                  :aria-label="`${param.label}`"
+                />
               </label>
             </template>
 

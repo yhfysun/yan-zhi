@@ -26,6 +26,11 @@ const WRITE_TOOLS = new Set([
   'clip_jianying',
   // —— 文件系统 ——
   'file_write', 'file_edit',
+  // —— 参数化几何内核（ygeo）——
+  // ★ model_eval 落盘 GLB/SVG/OBJ/STL + .ypart.json；model_tx 的 begin/rollback/commit
+  //   会复制/覆盖模型文件。两者都是真写，只读会话必须走授权。
+  //   model_inspect / model_spec 只读，不进本清单。
+  'model_eval', 'model_tx',
   // —— 任意代码执行 ——
   'cmd_exec', 'python_exec',
   // —— 浏览器：会改变页面/远端状态的操作 ——

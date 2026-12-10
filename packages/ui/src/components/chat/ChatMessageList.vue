@@ -129,6 +129,11 @@
                 <span v-if="isProcessOpen(vr.round, vr.ri)" class="agent-process-summary-collapse">收起</span>
                 <el-icon v-if="canExpandProcess(vr.round)" :size="12" class="agent-process-summary-chevron"><ArrowRight /></el-icon>
               </div>
+              <ComputerUsePanel
+                v-if="computerUseGroups(vr.round).length"
+                :groups="computerUseGroups(vr.round)"
+                :conversation-id="store.currentConvId || ''"
+              />
               <button
                 v-if="roundHasResearch(vr.round) && researchSources.length"
                 type="button"
@@ -218,9 +223,9 @@
                     <div v-if="expandedReasoning['agent-step-' + vr.ri + '-' + si]" class="reasoning-body">{{ step.reasoningContent }}</div>
                   </div>
                   <div v-if="step.partialContent" class="agent-step-partial" v-html="renderMarkdown(step.partialContent)" @click="handleContentClick"></div>
-                  <div v-if="step.toolCalls.length" class="tool-group-card tool-group-card-flat">
+                  <div v-if="step.toolCalls.some(tc => !isComputerUseTool(tc))" class="tool-group-card tool-group-card-flat">
                     <div class="tool-group-body">
-                      <div v-for="(tc, idx) in step.toolCalls" :key="idx" class="tool-item">
+                      <div v-for="(tc, idx) in step.toolCalls" v-show="!isComputerUseTool(tc)" :key="idx" class="tool-item">
                         <div class="tool-item-header" @click="openToolItemWithDetails('agent-step-' + vr.ri + '-' + si + '-' + idx, tc)">
                           <div class="tool-item-left">
                             <el-icon :size="12" class="tool-item-status" :class="getStepToolStatusClass(step, tc.id)">
@@ -308,10 +313,10 @@
                   </div>
                 </div>
                 </template>
-                <div v-if="!vr.round.steps.length && vr.round.allToolCalls.length" class="agent-old-tools">
+                <div v-if="!vr.round.steps.length && vr.round.allToolCalls.some(tc => !isComputerUseTool(tc))" class="agent-old-tools">
                   <div class="tool-group-card tool-group-card-flat">
                     <div class="tool-group-body">
-                      <div v-for="(tc, idx) in vr.round.allToolCalls" :key="idx" class="tool-item">
+                      <div v-for="(tc, idx) in vr.round.allToolCalls" v-show="!isComputerUseTool(tc)" :key="idx" class="tool-item">
                         <div class="tool-item-header" @click="openToolItemWithDetails('round-' + vr.ri + '-' + idx, tc)">
                           <div class="tool-item-left">
                             <el-icon :size="12" class="tool-item-status" :class="getToolStatusClass(tc.id)">
@@ -459,6 +464,12 @@
                         v-for="(cf, cfi) in roundCharts(vr.round)"
                         :key="vr.round.finalAssistant.id + '-cf-' + cfi"
                         :dsl="cf"
+                      />
+                      <!-- 模型卡片：本轮 model_eval 生成的参数化模型（按产物路径读，网格不进上下文） -->
+                      <PartFileCard
+                        v-for="(pf, pfi) in roundParts(vr.round)"
+                        :key="vr.round.finalAssistant.id + '-pf-' + pfi"
+                        :part="pf"
                       />
                       <!-- 信息图围栏块：模型输出 ```infographic 语法，前端就地渲染为 SVG（可导出） -->
                       <InfographicBlock
@@ -752,6 +763,23 @@
     <div class="inline-ask-icon"><el-icon><ChatDotRound /></el-icon></div>
     <div class="inline-ask-body">
       <div class="inline-ask-step">第 {{ store.pendingConfirmation.index + 1 }} / {{ store.pendingConfirmation.pages.length }} 页</div>
+      <div
+        v-if="computerConfirmationKind"
+        class="computer-confirm-hint"
+        :class="`is-${computerConfirmationKind}`"
+        role="note"
+      >
+        <el-icon><WarningFilled /></el-icon>
+        <div>
+          <strong>{{ computerConfirmationKind === 'app-approval' ? '应用授权确认' : '高风险电脑动作确认' }}</strong>
+          <span>
+            {{ computerConfirmationKind === 'app-approval'
+              ? '确认后才会记录该应用授权；未授权前 AI 不会注入输入。'
+              : '该动作可能改变外部或系统状态，确认只对本次具体动作生效。' }}
+          </span>
+          </div>
+      </div>
+        </div>
       <div class="inline-ask-question">{{ confirmCurrentPage.question }}</div>
       <div v-if="confirmCurrentPage.description" class="inline-ask-desc">{{ confirmCurrentPage.description }}</div>
       <div v-if="confirmMultiSelect" class="inline-ask-options">
@@ -861,7 +889,10 @@ const SceneResultCard = defineAsyncComponent(() => import('./SceneResultCard.vue
 const DashboardCard = defineAsyncComponent(() => import('./DashboardCard.vue'));
 // 图表卡片：build_chart_dsl 产物（读 data_path 渲染，数据不进上下文）
 const ChartFileCard = defineAsyncComponent(() => import('./ChartFileCard.vue'));
+// 模型卡片：model_eval 产物（读产物路径渲染，网格数据不进上下文）
+const PartFileCard = defineAsyncComponent(() => import('./PartFileCard.vue'));
 import { collectChartDsls } from '../../utils/chart-file';
+import { collectParts } from '../../utils/part-file';
 import { extractInfographicBlocks, stripInfographicBlocks } from '../../utils/infographic-blocks';
 import { extractDocumentBlocks, stripDocumentBlocks } from '../../utils/document-blocks';
 import { extractSceneResultBlocks, stripSceneResultBlocks } from '../../utils/scene-result';
@@ -883,6 +914,12 @@ import { roundReasoningChars, roundReasoningText } from '../../composables/chat/
 import ChatTaskChangeSummary from './ChatTaskChangeSummary.vue';
 import UserAttachmentList from './UserAttachmentList.vue';
 import ResearchToolStep from './ResearchToolStep.vue';
+import ComputerUsePanel from '../computer-use/ComputerUsePanel.vue';
+import {
+  buildComputerUseGroups,
+  classifyComputerUseConfirmation,
+  isComputerUseToolName,
+} from '../computer-use/computer-use-ui';
 import { splitUserContent, type UserAttachment, type UserQuotedLink } from '../../utils/user-attachments';
 import { researchActionOf, researchToolName } from '../../utils/research-sources';
 import { exportMarkdownDocx, absoluteMediaSrc, mediaOfTool, type MediaTarget } from '../../composables/useMediaPreview';
@@ -916,6 +953,42 @@ const {
 function isResearchTool(toolCall: any): boolean {
   return !!researchActionOf(researchToolName(toolCall));
 }
+
+function isComputerUseTool(toolCall: { toolName?: string }): boolean {
+  return isComputerUseToolName(String(toolCall.toolName || ''));
+}
+
+function computerUseGroups(round: MessageRound) {
+  const entries = [];
+  const seen = new Set<string>();
+  for (const step of round.steps) {
+    for (const toolCall of step.toolCalls) {
+      if (!isComputerUseTool(toolCall) || seen.has(toolCall.id)) continue;
+      seen.add(toolCall.id);
+      entries.push({
+        id: toolCall.id,
+        toolName: toolCall.toolName,
+        args: toolCall.arguments,
+        resultText: getStepToolResult(step, toolCall.id),
+      });
+    }
+  }
+  for (const toolCall of round.allToolCalls) {
+    if (!isComputerUseTool(toolCall) || seen.has(toolCall.id)) continue;
+    seen.add(toolCall.id);
+    entries.push({
+      id: toolCall.id,
+      toolName: toolCall.toolName,
+      args: toolCall.arguments,
+      resultText: getToolResult(toolCall.id),
+    });
+  }
+  return buildComputerUseGroups(entries);
+}
+
+const computerConfirmationKind = computed(() =>
+  classifyComputerUseConfirmation(store.pendingConfirmation),
+);
 
 function roundHasResearch(round: MessageRound): boolean {
   return round.allToolCalls.some(isResearchTool)
@@ -991,6 +1064,10 @@ async function retryScene() {
 /** build_chart_dsl 的结果里带 [ychart] 定义标记：本轮生成的图直接渲染在正文下方 */
 function roundCharts(round: MessageRound) {
   return collectChartDsls(collectRoundToolTexts(round));
+}
+/** model_eval 的结果里带 [ypart] 定义标记：本轮生成的模型直接渲染在正文下方 */
+function roundParts(round: MessageRound) {
+  return collectParts(collectRoundToolTexts(round));
 }
 /** build_dashboard_dsl 的结果里带 [ydash] 定义：按看板卡片渲染（可勾选存入右侧看板） */
 function roundToolDashboards(round: MessageRound) {
@@ -2511,4 +2588,33 @@ watch(activeNavRound, () => {
   transition: opacity 0.15s ease;
 }
 .no-model-hint-btn:hover { opacity: 0.88; }
+
+.computer-confirm-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  margin: 8px 0 10px;
+  border: 1px solid color-mix(in srgb, var(--color-warning, #d97706) 28%, var(--color-border));
+  border-radius: 7px;
+  padding: 8px 10px;
+  color: color-mix(in srgb, var(--color-warning, #d97706) 82%, var(--color-text));
+  background: color-mix(in srgb, var(--color-warning, #d97706) 7%, transparent);
+}
+.computer-confirm-hint.is-high-risk-action {
+  border-color: color-mix(in srgb, #dc2626 30%, var(--color-border));
+  color: #b42318;
+  background: color-mix(in srgb, #dc2626 7%, transparent);
+}
+.computer-confirm-hint > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.computer-confirm-hint strong { font-size: 12px; }
+.computer-confirm-hint span {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 1.45;
+}
 </style>

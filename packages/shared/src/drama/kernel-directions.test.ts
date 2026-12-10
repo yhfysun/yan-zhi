@@ -25,6 +25,8 @@ import {
   buildGameKernelAsset,
   buildGameKernelAssetFromScript,
   findGameKernelAsset,
+  packageGameKernelAsset,
+  toBase64,
 } from '../game/kernel-assets';
 import { VISUAL_LEARNING_SCENES } from '../learning/visual-learning-scenes';
 
@@ -179,6 +181,48 @@ describe('游戏 · 3D 资产生产', () => {
 
   it('按 id 查不到时返回 undefined', () => {
     expect(findGameKernelAsset('nope')).toBeUndefined();
+  });
+});
+
+describe('游戏 · 文本安全打包（工程只存文本）', () => {
+  const build = buildGameKernelAsset(findGameKernelAsset('kernel-crystal')!);
+  const pkg = packageGameKernelAsset(build);
+
+  it('产出两个文本文件：base64 资产模块 + 加载器', () => {
+    expect(pkg.assetModule.path).toBe('assets/models/crystal.glb.b64.js');
+    expect(pkg.loader.path).toBe('assets/models/crystal.loader.js');
+    expect(pkg.assetModule.content).toContain('export default "');
+    expect(pkg.loader.content).toContain('atob(b64)');
+  });
+
+  it('base64 可无损还原出原始 GLB 字节', () => {
+    const m = pkg.assetModule.content.match(/export default "([A-Za-z0-9+/=]+)"/);
+    expect(m).not.toBeNull();
+    const b64 = m![1];
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    expect(bytes.length).toBe(build.byteLength);
+    expect(Buffer.from(bytes).equals(Buffer.from(build.asset.glb))).toBe(true);
+  });
+
+  it('toBase64 对 1/2/3 字节余数都正确补位', () => {
+    expect(toBase64(new Uint8Array([]))).toBe('');
+    expect(toBase64(new Uint8Array([77]))).toBe('TQ==');
+    expect(toBase64(new Uint8Array([77, 97]))).toBe('TWE=');
+    expect(toBase64(new Uint8Array([77, 97, 110]))).toBe('TWFu');
+  });
+
+  it('资产模块带指纹与几何事实，不宣称工程能力', () => {
+    expect(pkg.assetModule.content).toContain(build.fingerprint);
+    expect(pkg.assetModule.content).toContain('仅表达几何事实');
+    expect(pkg.assetModule.content).not.toContain('可制造');
+    expect(pkg.assetModule.content).not.toContain('可施工');
+  });
+
+  it('usage 给出可直接粘贴的加载写法', () => {
+    expect(pkg.usage).toContain('GLTFLoader');
+    expect(pkg.usage).toContain('Buffer()');
   });
 });
 

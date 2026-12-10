@@ -15,7 +15,7 @@
 
         <div class="d3g-grid">
           <form class="d3g-form" @submit.prevent="startGeneration">
-            <section v-if="config && !hasProviderToken" class="d3g-token">
+            <section v-if="mode !== 'kernel' && config && !hasProviderToken" class="d3g-token">
               <div class="d3g-section-title">
                 <KeyRound :size="15" />
                 <strong>连接 {{ providerName }}</strong>
@@ -51,7 +51,38 @@
                 <button type="button" :class="{ active: mode === 'image' }" @click="mode = 'image'">
                   <ImageIcon :size="14" /> 参考图生成
                 </button>
+                <!-- 第三条通道：几何内核本地生成（免费、毫秒级、尺寸精确） -->
+                <button type="button" :class="{ active: mode === 'kernel' }" @click="mode = 'kernel'">
+                  <Box :size="14" /> 参数化（本地）
+                </button>
               </div>
+            </section>
+
+            <!-- 参数化通道：不需要 Token、不发服务端任务，本机直接出 GLB -->
+            <section v-if="mode === 'kernel'" class="d3g-kernel">
+              <div class="d3g-section-title">
+                <Box :size="15" />
+                <strong>参数化道具</strong>
+              </div>
+              <div class="d3g-kernel-presets">
+                <button
+                  v-for="preset in kernelPropPresets"
+                  :key="preset.id"
+                  type="button"
+                  :class="{ active: kernelPresetId === preset.id }"
+                  @click="kernelPresetId = preset.id"
+                >
+                  {{ preset.label }}
+                </button>
+              </div>
+              <label class="d3g-field">
+                <span>或自己写 YGeo-Pipe 脚本（留空则用所选预设）</span>
+                <textarea v-model="kernelScript" rows="7" placeholder="units(&quot;m&quot;)&#10;crate = box(0.8, 0.6, 0.5) | shell(0.03, open=top)" />
+              </label>
+              <p>
+                内核只做参数化特征（孔 / 倒角 / 圆角 / 抽壳），不做通用布尔，也不做 B-Rep/STEP；
+                角色与有机形体请用文字生成或参考图生成。
+              </p>
             </section>
 
             <label v-if="mode === 'text'" class="d3g-field">
@@ -59,7 +90,7 @@
               <textarea v-model="prompt" rows="7" placeholder="描述角色或场景的外观、结构、材质和风格" />
             </label>
 
-            <section v-else class="d3g-reference">
+            <section v-else-if="mode === 'image'" class="d3g-reference">
               <div class="d3g-section-title">
                 <ImagePlus :size="15" />
                 <strong>参考图</strong>
@@ -75,7 +106,7 @@
               <p>会自动压缩到 256KB 以内再提交，避免上传失败。</p>
             </section>
 
-            <section>
+            <section v-if="mode !== 'kernel'">
               <div class="d3g-section-title">
                 <Gem :size="15" />
                 <strong>模型质量</strong>
@@ -92,14 +123,17 @@
               </div>
             </section>
 
-            <p class="d3g-privacy">
+            <p v-if="mode !== 'kernel'" class="d3g-privacy">
               开始生成后，主体描述或参考图会发送至 {{ providerName }}，用于本次 3D 推理。费用以服务商账单为准。
+            </p>
+            <p v-else class="d3g-privacy">
+              本机生成，不联网、不计费。产物只表达几何事实，不含公差、工艺与结构复核。
             </p>
 
             <div class="d3g-submit">
               <button type="submit" class="d3g-primary" :disabled="!canStart">
                 <Box :size="16" />
-                {{ busy ? '生成中…' : '开始生成 3D 模型' }}
+                {{ busy ? '生成中…' : mode === 'kernel' ? '本机生成 3D 模型' : '开始生成 3D 模型' }}
               </button>
               <button v-if="busy" type="button" class="d3g-danger" :disabled="canceling" @click="cancelJob">
                 {{ canceling ? '正在终止…' : '终止任务' }}
@@ -177,7 +211,17 @@ import {
 import type { Drama3dConfig, Drama3dJob, Drama3dMode, Drama3dQuality, Drama3dTargetKind } from '@yan-zhi/shared';
 import { API_BASE, api, buildRequestHeaders, withMediaAuthQuery } from '../../api/client';
 import { downscaleImageBase64 } from '../../utils/image-compress';
-import { importDrama3dFile } from './drama3dAssets';
+import { importDrama3dFile, putDrama3dBlob } from './drama3dAssets';
+import { DRAMA_KERNEL_PROP_PRESETS as kernelPropPresets, findDramaKernelProp } from './dramaKernelProps';
+import { buildDramaKernelProp, buildDramaKernelPropFromScript } from '@yan-zhi/shared';
+
+/**
+ * 生成方式：服务端两条（文字 / 参考图）+ 本机一条（参数化）。
+ *
+ * ★ 'kernel' 只存在于前端：它不发服务端任务、不需要 Token。
+ *   服务端的 Drama3dMode 仍然只有 text / image，不改契约。
+ */
+type GeneratorMode = Drama3dMode | 'kernel';
 
 const props = defineProps<{
   open: boolean;
@@ -198,7 +242,10 @@ const referenceInput = ref<HTMLInputElement | null>(null);
 const config = ref<Drama3dConfig | null>(null);
 const tokenInput = ref('');
 const savingToken = ref(false);
-const mode = ref<Drama3dMode>('text');
+const mode = ref<GeneratorMode>('text');
+const kernelPresetId = ref(kernelPropPresets[0]?.id ?? '');
+const kernelScript = ref('');
+const kernelBusy = ref(false);
 const quality = ref<Drama3dQuality>('standard');
 const prompt = ref('');
 const referenceDataUrl = ref('');
@@ -209,7 +256,7 @@ const canceling = ref(false);
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let applyingJobId = '';
 
-const busy = computed(() => !!job.value && ['queued', 'running'].includes(job.value.status));
+const busy = computed(() => kernelBusy.value || (!!job.value && ['queued', 'running'].includes(job.value.status)));
 const providerName = computed(() => mode.value === 'text' ? 'Meshy' : 'Replicate');
 const hasProviderToken = computed(() => mode.value === 'text'
   ? !!config.value?.hasMeshyToken
@@ -217,9 +264,15 @@ const hasProviderToken = computed(() => mode.value === 'text'
 const tokenHelpUrl = computed(() => mode.value === 'text'
   ? 'https://www.meshy.ai/settings/api'
   : 'https://replicate.com/account/api-tokens');
-const providerHeader = computed(() => mode.value === 'text' ? 'MESHY · MESHY 7.1' : 'REPLICATE · TRELLIS');
+const providerHeader = computed(() => {
+  if (mode.value === 'kernel') return 'LOCAL · YGEO 内核';
+  return mode.value === 'text' ? 'MESHY · MESHY 7.1' : 'REPLICATE · TRELLIS';
+});
 const canStart = computed(() => {
-  if (!hasProviderToken.value || busy.value || savingToken.value) return false;
+  if (busy.value || savingToken.value) return false;
+  // 参数化通道本机跑，不需要 Token
+  if (mode.value === 'kernel') return true;
+  if (!hasProviderToken.value) return false;
   return mode.value === 'text' ? prompt.value.trim().length >= 6 : !!referenceDataUrl.value;
 });
 const stageLabel = computed(() => {
@@ -315,6 +368,10 @@ async function startGeneration(): Promise<void> {
   if (!canStart.value) return;
   formError.value = '';
   appliedAsset.value = null;
+  if (mode.value === 'kernel') {
+    await startKernelGeneration();
+    return;
+  }
   try {
     const result = await api.post<{ job: Drama3dJob }>('/plugin/clip-mode/3d/jobs', {
       projectId: props.projectId,
@@ -332,6 +389,32 @@ async function startGeneration(): Promise<void> {
     schedulePoll();
   } catch (error) {
     formError.value = error instanceof Error ? error.message : '3D 任务创建失败';
+  }
+}
+
+/**
+ * 参数化通道：本机跑内核 → GLB → 进本机资产库 → 走与外部生成同一个 generated 事件。
+ *
+ * ★ 复用同一个出口：调用方（DramaSceneStudio）不需要区分模型来自内核还是外部生成。
+ */
+async function startKernelGeneration(): Promise<void> {
+  kernelBusy.value = true;
+  try {
+    const script = kernelScript.value.trim();
+    const preset = findDramaKernelProp(kernelPresetId.value);
+    const label = script ? `${props.targetName || '参数化道具'}` : (preset?.label ?? '参数化道具');
+    const asset = script
+      ? buildDramaKernelPropFromScript(script, label)
+      : preset
+        ? buildDramaKernelProp(preset)
+        : null;
+    if (!asset) throw new Error('请选择预设或填写脚本');
+    const record = await putDrama3dBlob(label, asset.glb, 'glb');
+    appliedAsset.value = { id: record.id, name: record.name, format: 'glb', size: record.size };
+  } catch (error) {
+    formError.value = error instanceof Error ? error.message : '参数化生成失败';
+  } finally {
+    kernelBusy.value = false;
   }
 }
 
@@ -411,20 +494,22 @@ function finish(): void {
 async function resumeStoredJob(): Promise<void> {
   const id = localStorage.getItem(storageKey());
   if (!id) return;
+  // ★ 服务端任务只有 text / image；kernel 通道不存在服务端任务
+  const serverMode: Drama3dMode = mode.value === 'kernel' ? 'text' : mode.value;
   job.value = {
     id,
     projectId: props.projectId,
     targetKind: props.targetKind,
     targetId: props.targetId,
     targetName: props.targetName,
-    mode: mode.value,
+    mode: serverMode,
     quality: quality.value,
     prompt: prompt.value,
     status: 'running',
     stage: 'queued',
     progress: 1,
-    provider: mode.value === 'text' ? 'meshy' : 'replicate',
-    model: mode.value === 'text' ? 'meshy-7.1' : 'firtoz/trellis',
+    provider: serverMode === 'text' ? 'meshy' : 'replicate',
+    model: serverMode === 'text' ? 'meshy-7.1' : 'firtoz/trellis',
     createdAt: 0,
     updatedAt: 0,
   };
@@ -438,6 +523,8 @@ watch(() => props.open, async (open) => {
   quality.value = 'standard';
   prompt.value = props.defaultPrompt;
   referenceDataUrl.value = '';
+  kernelScript.value = '';
+  kernelPresetId.value = kernelPropPresets[0]?.id ?? '';
   formError.value = '';
   appliedAsset.value = null;
   await loadConfig();
@@ -455,6 +542,28 @@ onBeforeUnmount(clearTimer);
 </script>
 
 <style scoped>
+.d3g-kernel-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 10px;
+}
+
+.d3g-kernel-presets button {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--el-border-color-lighter);
+  background: var(--el-fill-color-blank);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.d3g-kernel-presets button.active {
+  border-color: var(--el-color-primary);
+  color: var(--el-color-primary);
+}
+
 .d3g-backdrop {
   position: fixed;
   inset: 0;

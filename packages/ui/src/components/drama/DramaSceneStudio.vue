@@ -71,6 +71,22 @@
                   AI 生成道具
                 </button>
               </div>
+              <!-- 参数化道具：ygeo 内核本地生成（免费、毫秒级、尺寸精确），与 Meshy/TRELLIS 并列 -->
+              <div class="dss3d-kernel-presets">
+                <span class="dss3d-kernel-label">参数化道具（本地生成）</span>
+                <button
+                  v-for="preset in kernelPropPresets"
+                  :key="preset.id"
+                  type="button"
+                  :disabled="!!assetBusy"
+                  :title="`用几何内核生成 ${preset.label}`"
+                  @click="addKernelProp(preset.id)"
+                >
+                  <LoaderCircle v-if="assetBusy === preset.id" :size="11" class="dss3d-spin" />
+                  <Box v-else :size="11" />
+                  <span>{{ preset.label }}</span>
+                </button>
+              </div>
               <input
                 ref="customModelInput"
                 class="dss3d-file-input"
@@ -878,6 +894,11 @@ import {
   type DramaTextureAssetRecord,
 } from './drama3dAssets';
 import {
+  DRAMA_KERNEL_PROP_PRESETS as kernelPropPresets,
+  addKernelPropPreset,
+  summarizeKernelProp,
+} from './dramaKernelProps';
+import {
   formatWaited,
   latestExternalTask,
   matrixReferences,
@@ -1462,6 +1483,33 @@ function addCustomModelAsset(asset: Pick<Drama3dAssetRecord, 'id' | 'name'>): vo
   composition.value.props.push(prop);
   selectedPropId.value = prop.id;
   emit('notify', `已从素材库添加 ${asset.name}`);
+}
+
+/**
+ * 用几何内核生成参数化道具并放进场景。
+ *
+ * 与 Meshy / TRELLIS 并列的第三条通道：本地、免费、毫秒级、尺寸精确，
+ * 但只适合能写成参数化特征的道具（箱体、底座、门框）。
+ */
+async function addKernelProp(presetId: string): Promise<void> {
+  assetBusy.value = presetId;
+  actionError.value = '';
+  try {
+    const index = composition.value.props.length;
+    const result = await addKernelPropPreset(presetId, {
+      x: Math.cos(index * 0.85) * Math.min(2.2, 0.5 + index * 0.18),
+      y: 0,
+      z: Math.sin(index * 0.85) * Math.min(1.8, 0.35 + index * 0.15),
+    });
+    composition.value.props.push(result.prop);
+    selectedPropId.value = result.prop.id;
+    await loadCustomAssetLibrary();
+    emit('notify', summarizeKernelProp(result));
+  } catch (error) {
+    actionError.value = error instanceof Error ? error.message : '参数化道具生成失败';
+  } finally {
+    assetBusy.value = '';
+  }
 }
 
 async function importCustomModel(event: Event): Promise<void> {
@@ -2285,6 +2333,27 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 3px;
   margin-top: 5px;
+}
+
+.dss3d-kernel-presets {
+  display: grid;
+  gap: 3px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+
+.dss3d-kernel-label {
+  font-size: 11px;
+  color: var(--color-text-tertiary);
+}
+
+.dss3d-kernel-presets button {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+  text-align: left;
 }
 
 .dss3d-my-list button {

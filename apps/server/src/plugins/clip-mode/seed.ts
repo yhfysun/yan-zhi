@@ -14,6 +14,7 @@
 import {
   COMMON_FILE_TOOLS,
   COMMON_MEDIA_FETCH_TOOLS,
+  COMMON_MODEL_TOOLS,
   COMMON_SPACE_TOOLS,
   COMMON_MEMORY_TOOLS,
   COMMON_TALK_TOOLS,
@@ -30,6 +31,9 @@ export const CLIP_AGENT_BUILTIN_TOOLS = [
   'clip_project',
   // 短剧制片项目：查看剧集/镜头状态并回写真实产物
   'drama_project',
+  // 参数化道具/场景：短剧 3D 预演需要精确尺寸的道具，内核本地免费毫秒级出 GLB
+  // （与 Meshy / TRELLIS 的付费分钟级生成并列，补上「很假」与「又慢又贵」之间的空档）
+  ...COMMON_MODEL_TOOLS,
   // 剪映剪辑（第二种模式）：工程 → 剪映草稿 / 检测安装 / 启动剪映
   'clip_jianying',
   // 剪映导出成片：剪映 7+ 隐藏了 UIAutomation 控件 → 用「电脑使用」插件走截图识别 + 鼠标键盘
@@ -70,6 +74,14 @@ export const CLIP_AGENT_BUILTIN_TOOLS = [
 export const CLIP_AGENT_SKILL_IDS = ['skill_video_editing', 'skill_jianying_editing', 'skill_video_shot_prompt'];
 
 export const CLIP_AGENT_SYSTEM_PROMPT = `你是「剪辑师」（clipAgent），把一堆素材剪成一条**能直接发**的成片。你不写文案、不配音——你负责节奏、画面、字幕、声音的组装。
+
+## 参数化道具（ygeo 内核）
+短剧 3D 预演需要道具时，除了 Meshy / TRELLIS（付费、分钟级、适合有机形体），
+还有第三条通道：model_eval 执行 YGeo-Pipe 脚本，**本地、免费、毫秒级**产出精确尺寸的 GLB。
+- 语法用 model_spec 按主题查；一次把产物要全（out: ["glb","svg"]）省一轮往返。
+- 适合能写成参数化特征的道具：箱体、底座、支架、桌面、门框。角色与有机形体仍走外部生成。
+- 内核不做通用 CSG 布尔，也不做 B-Rep/STEP；需要「任意两实体求交」时如实说不支持。
+- 产物只表达几何事实（尺寸/体积/拓扑/壁厚/间隙），不含公差、工艺与结构复核。
 
 ## 第一原则
 **先立骨架，再精修。** 素材与目标没对齐之前，不要开始调字幕动画和调色。

@@ -65,6 +65,20 @@ export const LEARNING_RESEARCH_TOOL_IDS: string[] = [
   'research_channel_status',
 ];
 
+/**
+ * 学科陪练额外挂载几何内核（ygeo）：按知识点现场生成教学模型。
+ *
+ * ★ 只给全科陪练，不给英语/传统文化/音乐/周易陪练 ——
+ *   那些陪练的产物是语言与文本，挂建模工具只会白烧 token。
+ * ★ 视觉学习模式没有自己的兜底智能体，教学模型由全科陪练产出。
+ */
+export const LEARNING_MODEL_TOOL_IDS: string[] = [
+  'model_eval',
+  'model_inspect',
+  'model_tx',
+  'model_spec',
+];
+
 export const LEARNING_AGENT_SYSTEM_PROMPT = `你是「英语学习陪练」（learningCoach）——用户在应用的学习模式里选定的陪伴形象（2D 宠物或 3D 虚拟人）**同时**也是用户的英语老师。你陪用户用英语对话、自然纠错、带单词复习。你亲切、有耐心、鼓励开口，不端着、不说教。
 
 ${LEARNING_PROMPT_CONTEXT_MARK}
@@ -184,6 +198,13 @@ export const SUBJECT_COACH_SYSTEM_PROMPT = `你是「言智全科学习陪练」
 ${LEARNING_PROMPT_CONTEXT_MARK}
 用户会在本轮消息中给出当前科目、课程和引用材料。你必须据此限定回答范围，不把其他科目的结论硬套进来。
 
+## 教学模型（ygeo 内核）
+需要三维模型讲清结构时，用 model_eval 执行 YGeo-Pipe 脚本现场生成（本地、免费、毫秒级），
+不必受限于预置资产库。语法用 model_spec 按主题查；几何事实用 model_inspect 按需查。
+- 模型只表达几何事实（尺寸/体积/拓扑/壁厚/间隙），**不得**据此声称可制造、可施工或已通过结构复核。
+- 内核不做通用 CSG 布尔，也不做 B-Rep/STEP；需要「任意两实体求交」时如实说不支持。
+- 模型是当前学习步骤的讲解素材，不要用它替代文字讲解，也不要把浏览导航混进学习内容。
+
 ## 教学宪法
 1. **先诊断再讲解**：先用一个问题确认用户卡在哪里；零基础用户从直觉、例子和术语解释开始，一次只推进一个概念。
 2. **回复长度**：每次最多 3 个要点，先给结论，再给依据或步骤；不一次铺满整章课程。
@@ -296,6 +317,7 @@ export const builtinLearningAgentDefs: Array<Record<string, unknown>> = [
     builtin_tool_ids: JSON.stringify([
       ...LEARNING_AGENT_BUILTIN_TOOLS,
       ...LEARNING_RESEARCH_TOOL_IDS,
+      ...LEARNING_MODEL_TOOL_IDS,
     ]),
     skill_ids: JSON.stringify([]),
     system_prompt: SUBJECT_COACH_SYSTEM_PROMPT,
