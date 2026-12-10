@@ -120,7 +120,7 @@ import {
 import { furnitureItems, findFurnitureItem, moveFurnitureCenter, type FurnitureItem } from './designStudioFurnitureStore';
 import { activePresetName, planOpenings, planWalls } from './designStudioPlanStore';
 import { currentSitePlan } from './designStudioSitePlan';
-import { allFloorIds, floorLevel, floorModel, floorModels } from './designStudioFloors';
+import { allFloorIds, elevationOverrideMm, floorLevel, floorModel, floorModels } from './designStudioFloors';
 import {
   buildStructuralFrame,
   dynamicShellFloorIds,
@@ -246,8 +246,10 @@ const WALK_BASE_DEFAULT: Record<string, number> = { floor1: 0.33, floor2: 3.23, 
 /** 楼层墙高（m）：与 WALK_BASE 配对（0.33+2.85=3.18 / 3.23+2.65=5.88） */
 const WALL_HEIGHT_DEFAULT: Record<string, number> = { floor1: 2.85, floor2: 2.65, floor3: 2.65 };
 
-/** 行走地面标高：既有三层沿用实测值；新增楼层按注册表层高累加 */
+/** 行走地面标高：地下层显式标高(含负)优先；否则既有三层沿用实测值，新增楼层按注册表层高累加 */
 function walkBaseOf(floor: string): number {
+  const override = elevationOverrideMm(floor);
+  if (override !== null) return override;
   if (floor in WALK_BASE_DEFAULT) return WALK_BASE_DEFAULT[floor];
   const level = floorLevel(floor);
   let base = 0.33;
