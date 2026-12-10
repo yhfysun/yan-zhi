@@ -546,3 +546,138 @@ export function framesToCsv(frames: readonly SerialFrame[]): string {
   }
   return `${lines.join('\n')}\n`;
 }
+
+/** 帧序列增量导出（§3.3）：只导 seq>sinceSeq 的行，供实时追加落盘不重复。 */
+export function framesToCsvDelta(frames: readonly SerialFrame[], sinceSeq = 0): string {
+  const lines: string[] = [];
+  for (const frame of frames) {
+    if (frame.seq <= sinceSeq) continue;
+    lines.push([
+      String(frame.seq),
+      frame.direction,
+      frame.source,
+      String(frame.at),
+      csvCell(formatHex(frame.bytes)),
+      csvCell(formatAscii(frame.bytes)),
+    ].join(','));
+  }
+  return lines.length ? `${lines.join('\n')}\n` : '';
+}
+
+// ───────────────────────────── 自定义帧规格编辑器（GenericFrameSpec，§3.1） ─────────────────────────────
+
+/** 帧规格字段的元数据，供 UI 渲染表单与提示。 */
+export const FRAME_SPEC_FIELDS = {
+  startByte: { min: 0, max: 255, label: '起始字节' },
+  lengthOffset: { min: 0, max: 8, label: '长度字段偏移' },
+  commandOffset: { min: 1, max: 8, label: '命令字段偏移' },
+} as const;
+
+/**
+ * 帧规格校验（编辑器保存前）：偏移合法、长度字段必须早于命令字段，
+ * crc 取值合法、且 crc 为 none 以外时要给校验字段留出位置（声明长度=负载长+1）。
+ * 返回错误路径与中文原因，供表单直接展示。
+ */
+export function validateFrameSpec(spec: GenericFrameSpec): string[] {
+  const errors: string[] = [];
+  if (typeof spec.startByte !== 'number' || spec.startByte < 0 || spec.startByte > 255 || !Number.isInteger(spec.startByte)) {
+    errors.push('起始字节须为 0–255 的整数');
+  }
+  if (!Number.isInteger(spec.lengthOffset) || spec.lengthOffset < 0 || spec.lengthOffset > 8) errors.push('长度字段偏移须为 0–8');
+  if (!Number.isInteger(spec.commandOffset) || spec.commandOffset < 1 || spec.commandOffset > 8) errors.push('命令字段偏移须为 1–8');
+  if (spec.commandOffset <= spec.lengthOffset) errors.push('命令字段偏移须大于长度字段偏移');
+  if (!['none', 'sum8', 'crc8'].includes(spec.crc)) errors.push('校验方式只能为 none / sum8 / crc8');
+  return errors;
+}
+
+/** 解析用户输入（支持十进制与 0x 十六进制）为整数；非法返回 null，不静默兜底。 */
+export function parseByteInput(value: string): number | null {
+  const s = String(value).trim();
+  if (!s) return null;
+  const n = /^0[xX][0-9a-fA-F]+$/.test(s) ? Number.parseInt(s, 16) : Number(s);
+  return Number.isInteger(n) && n >= 0 && n <= 255 ? n : null;
+}
+
+/** 按任意帧规格组装一帧的 HEX 文本（§3.1 编辑器"试组帧"）。与 parseGenericFrame 严格互逆。 */
+export function assembleFrameWithSpec(command: number, payload: Uint8Array, spec: GenericFrameSpec): string {
+  const crcLen = spec.crc === 'none' ? 0 : 1;
+  const total = spec.commandOffset + 1 + payload.length + crcLen;
+  const declared = total - spec.lengthOffset - 1;
+  const body = new Uint8Array(total);
+  body[0] = spec.startByte;
+  body[spec.lengthOffset] = declared & 0xff;
+  body[spec.commandOffset] = command & 0xff;
+  body.set(payload, spec.commandOffset + 1);
+  if (crcLen) {
+    const crcIndex = total - 1;
+    body[crcIndex] = spec.crc === 'sum8' ? sum8(body, 0, crcIndex) : crc8(body, 0, crcIndex);
+  }
+  return formatHex(body);
+}
+
+// ───────────────────────────── 曲线实时化（§3.3：暂停/缩放/游标/增量） ─────────────────────────────
+
+/** 已绘制的曲线点序列（时间 + 各通道值），增量追加友好。 */
+export interface CurvePoint {
+  readonly t: number;
+  readonly values: readonly number[];
+}
+
+/**
+ * 增量构建曲线点：只处理 seq>sinceSeq 的 rx 帧，按 ChannelSpec 取负载值，
+ * 时间轴相对首帧（origin 传入则复用，避免暂停/续采后时间跳变）。
+ */
+export function buildCurvePoints(
+  frames: readonly SerialFrame[],
+  specs: readonly ChannelSpec[],
+  state: { sinceSeq?: number; points?: CurvePoint[]; origin?: number } = {},
+): { points: CurvePoint[]; origin: number; lastSeq: number } {
+  const points = [...(state.points ?? [])];
+  let origin = state.origin;
+  let lastSeq = state.sinceSeq ?? 0;
+  let maxSeq = lastSeq;
+  for (const frame of frames) {
+    if (frame.direction !== 'rx' || frame.seq <= lastSeq) continue;
+    if (origin === undefined) origin = frame.at;
+    const source = frame.parsed?.payload?.length ? frame.parsed.payload : frame.bytes;
+    const values = specs.map((spec) => parseChannels(source, [spec])[0] ?? NaN);
+    points.push({ t: frame.at - origin, values });
+    if (frame.seq > maxSeq) maxSeq = frame.seq;
+  }
+  return { points, origin: origin ?? 0, lastSeq: maxSeq };
+}
+
+/** 降采样到最多 maxPoints 点（等距抽样，保首尾），供长会话流畅重绘。 */
+export function downsampleCurve(points: readonly CurvePoint[], maxPoints: number): CurvePoint[] {
+  const n = points.length;
+  if (maxPoints <= 0 || n <= maxPoints) return [...points];
+  if (maxPoints === 1) return [points[n - 1]];
+  const out: CurvePoint[] = [];
+  for (let i = 0; i < maxPoints; i += 1) out.push(points[Math.round((i * (n - 1)) / (maxPoints - 1))]);
+  return out;
+}
+
+/** 游标读数：给定时间点 t，返回最近样本及其通道值（索引已排序时二分）。 */
+export function curveReadoutAt(points: readonly CurvePoint[], t: number): CurvePoint | null {
+  if (!points.length) return null;
+  let lo = 0;
+  let hi = points.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (points[mid].t < t) lo = mid + 1;
+    else hi = mid;
+  }
+  const cand = [points[Math.max(0, lo - 1)], points[lo]];
+  return cand.reduce((a, b) => (Math.abs(a.t - t) <= Math.abs(b.t - t) ? a : b));
+}
+
+/** 曲线点 → CSV 增量行（t, ch1, ch2, ...）；sinceT 之前不重复导出。 */
+export function curvePointsToCsv(points: readonly CurvePoint[], channelNames: readonly string[], sinceT = -1): string {
+  const header = `t,${channelNames.join(',')}`;
+  const rows: string[] = [];
+  for (const p of points) {
+    if (p.t <= sinceT) continue;
+    rows.push([String(p.t), ...p.values.map((v) => (Number.isFinite(v) ? String(v) : ''))].join(','));
+  }
+  return rows.length ? `${header}\n${rows.join('\n')}\n` : '';
+}

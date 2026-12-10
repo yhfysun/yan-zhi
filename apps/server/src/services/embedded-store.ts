@@ -9,7 +9,7 @@
 //   改写闪存的危险动作全部留痕，可按 user 查询；证据/日志/审计三表都强制 user 维度。
 import { randomUUID } from 'node:crypto';
 import { db } from '../db.js';
-import { isEmbeddedExperimentId, type EmbeddedLessonEvidence } from '@yan-zhi/shared';
+import { isEmbeddedExperimentId, isValidLabDevice, type EmbeddedLessonEvidence, type LabDevice } from '@yan-zhi/shared';
 
 /**
  * §6.2 烧录/擦除审计表 + §6.3 迁移幂等。
@@ -239,4 +239,78 @@ export type EmbeddedActionLabelKey = (typeof EMBEDDED_ACTION_LABEL_KEYS)[keyof t
 /** 动作 → i18n 标签键；未知动作回落通用键。 */
 export function embeddedActionLabelKey(action: string): string {
   return EMBEDDED_ACTION_LABEL_KEYS[action as keyof typeof EMBEDDED_ACTION_LABEL_KEYS] ?? 'embedded.action.other';
+}
+
+// ───────────────────────────── §5.1/§4.2 远程实验室（P3） ─────────────────────────────
+
+/** 远程实验台表（§5.1，P3）：登记 + 占用/排队。计费/身份另行立项，这里只做调度状态。 */
+export function ensureRemoteLabSchema(): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS embedded_lab_device (
+      id TEXT PRIMARY KEY,
+      label TEXT NOT NULL DEFAULT '',
+      board_id TEXT NOT NULL,
+      host TEXT NOT NULL,
+      tcp_port INTEGER NOT NULL,
+      serial_port TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'idle' CHECK (status IN ('idle','occupied','maintenance','offline')),
+      hold_user TEXT NOT NULL DEFAULT '',
+      hold_start INTEGER NOT NULL DEFAULT 0,
+      hold_release INTEGER NOT NULL DEFAULT 0,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+}
+ensureRemoteLabSchema();
+
+type LabRow = {
+  id: string; label: string; board_id: string; host: string; tcp_port: number;
+  serial_port: string; status: string; hold_user: string; hold_start: number; hold_release: number;
+};
+
+function rowToLab(r: LabRow): LabDevice {
+  return {
+    id: r.id, label: r.label, boardId: r.board_id, host: r.host, tcpPort: r.tcp_port,
+    serialPort: r.serial_port || undefined, status: r.status as LabDevice['status'],
+    hold: r.hold_user ? { userId: r.hold_user, startedAt: r.hold_start, releaseAt: r.hold_release } : null,
+  };
+}
+
+/** 登记/更新一台实验台（host/port 非法拒收）。 */
+export function upsertLabDevice(device: LabDevice): void {
+  if (!isValidLabDevice(device)) throw new EmbeddedStoreError('INVALID_INPUT', '实验台端点非法（host + 1-65535 端口）');
+  db.prepare(
+    `INSERT INTO embedded_lab_device (id, label, board_id, host, tcp_port, serial_port, status, hold_user, hold_start, hold_release, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET label=excluded.label, board_id=excluded.board_id, host=excluded.host,
+       tcp_port=excluded.tcp_port, serial_port=excluded.serial_port, status=excluded.status,
+       hold_user=excluded.hold_user, hold_start=excluded.hold_start, hold_release=excluded.hold_release, updated_at=excluded.updated_at`,
+  ).run(
+    device.id, String(device.label).slice(0, 120), String(device.boardId).slice(0, 64), device.host, device.tcpPort,
+    String(device.serialPort ?? '').slice(0, 64), device.status, device.hold?.userId ?? '', device.hold?.startedAt ?? 0,
+    device.hold?.releaseAt ?? 0, Date.now(),
+  );
+}
+
+export function listLabDevices(): LabDevice[] {
+  return (db.prepare('SELECT * FROM embedded_lab_device ORDER BY id').all() as LabRow[]).map(rowToLab);
+}
+
+export function getLabDevice(id: string): LabDevice | null {
+  const row = db.prepare('SELECT * FROM embedded_lab_device WHERE id = ?').get(id) as LabRow | undefined;
+  return row ? rowToLab(row) : null;
+}
+
+/** 占用实验台（写 hold + status=occupied）。 */
+export function holdLabDevice(id: string, userId: string, releaseAt: number): void {
+  db.prepare(
+    `UPDATE embedded_lab_device SET status='occupied', hold_user=?, hold_start=?, hold_release=?, updated_at=? WHERE id=?`,
+  ).run(userId || 'guest', Date.now(), releaseAt, Date.now(), id);
+}
+
+/** 释放实验台（回 idle，清 hold）。 */
+export function releaseLabDevice(id: string): void {
+  db.prepare(
+    `UPDATE embedded_lab_device SET status='idle', hold_user='', hold_start=0, hold_release=0, updated_at=? WHERE id=?`,
+  ).run(Date.now(), id);
 }

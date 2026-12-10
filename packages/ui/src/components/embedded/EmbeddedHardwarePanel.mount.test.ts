@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   embeddedErase: vi.fn(),
   embeddedCoreInstall: vi.fn(),
   embeddedFlashAudit: vi.fn(),
+  embeddedReport: vi.fn(),
   embeddedOpenSerial: vi.fn(),
   embeddedWrite: vi.fn(),
   embeddedFrames: vi.fn(),
@@ -65,6 +66,7 @@ beforeEach(() => {
   api.embeddedPushEvidence.mockResolvedValue({ data: { ok: true, id: 'e1' } });
   api.embeddedErase.mockResolvedValue({ data: { action: 'erase', ok: true, kind: 'success', message: '擦除完成' } });
   api.embeddedCoreInstall.mockResolvedValue({ data: { ok: true, ref: 'STM32:stm32', steps: [{ argv: [], ok: true, code: 0, digest: 'ok' }, { argv: [], ok: true, code: 0, digest: 'ok' }] } });
+  api.embeddedReport.mockResolvedValue({ data: { report: { total: 9, mastered: 2, realMastered: 1, coverage: 0.22, experiments: [], byModule: {} }, summary: '掌握度 2/9（22%），其中真机 1 项' } });
 });
 
 async function mount(props: Record<string, string> = {}): Promise<HTMLElement> {
@@ -150,5 +152,37 @@ describe('EmbeddedHardwarePanel', () => {
     await new Promise((r) => setTimeout(r, 800));
     await settle();
     expect(btn(root, '重连')).toBeTruthy();
+  });
+
+  it('学习报告按钮拉取并展示掌握度摘要', async () => {
+    const root = await mount();
+    btn(root, '学习报告')!.click();
+    await settle();
+    expect(api.embeddedReport).toHaveBeenCalledWith('嵌入式开发');
+    expect(root.textContent).toContain('掌握度 2/9');
+  });
+
+  it('连接后帧规格编辑器可见，点帧展开协议结构', async () => {
+    const root = await mount();
+    btn(root, '连接')!.click();
+    await new Promise((r) => setTimeout(r, 800));
+    await settle();
+    expect(root.textContent).toContain('帧规格编辑器');
+    const frameEl = root.querySelector('.ehp-frame') as HTMLElement | null;
+    expect(frameEl).toBeTruthy();
+    frameEl!.click();
+    await settle();
+    expect(root.textContent).toContain('结构展开');
+  });
+
+  it('试组帧把组装结果写入发送框（默认 AA 头规格）', async () => {
+    const root = await mount();
+    btn(root, '连接')!.click();
+    await new Promise((r) => setTimeout(r, 800));
+    await settle();
+    btn(root, '试组帧')!.click();
+    await settle();
+    const send = root.querySelector('.ehp-field.send input') as HTMLInputElement | null;
+    expect(send?.value ?? '').toContain('AA');
   });
 });

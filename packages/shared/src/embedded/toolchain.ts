@@ -224,6 +224,49 @@ export function planCoreInstall(ref: string, opts: CoreInstallOptions = {}): { s
   return { steps };
 }
 
+// ───────────────────────────── 排障上下文（脱敏，隐私红线只送摘要） ─────────────────────────────
+
+/**
+ * 把一次工具链/串口结果压成**可安全交给 AI** 的结构化上下文：
+ * 只有板卡/工具链/动作/分类 + ≤400 字摘要 + 下一步建议，绝不含完整日志、源码或原始串口字节。
+ * 供 §2.4「编译烧录证据 × AI 排障联动」调用。
+ */
+export interface TroubleshootingContext {
+  readonly boardId: string;
+  readonly chip: string;
+  readonly toolchain: string;
+  readonly action: string;
+  readonly kind: string;
+  readonly ok: boolean;
+  readonly digest: string;
+  readonly suggestions: readonly string[];
+}
+
+export function buildTroubleshootingContext(
+  profile: EmbeddedBoardProfile,
+  input: { action: string; ok: boolean; kind: string; message?: string },
+): TroubleshootingContext {
+  const suggestions: string[] = [];
+  const k = input.kind;
+  if (k === 'toolchain-missing') suggestions.push('安装工具链并加入 PATH（arduino-cli / idf.py / Keil UV4）');
+  if (k === 'driver-missing') suggestions.push('安装 USB 串口驱动（CH340/CP210x），设备管理器确认 COM 口');
+  if (k === 'port-occupied') suggestions.push('关闭占用串口的其它程序（串口助手/监视器/IDE）后重试');
+  if (k === 'flash-failed') suggestions.push('确认进入下载模式（ESP32 拉低 GPIO0；蓝 pill BOOT0=1；STC 冷启动）后重烧');
+  if (k === 'build-error') suggestions.push('核对 FQBN/芯片型号与工程目录，确认依赖 core 已安装（可用 core 安装引导）');
+  if (k === 'manual-required') suggestions.push('该板下载需图形工具（STC-ISP），手动下载后用真机串口监视验证');
+  if (input.ok && !suggestions.length) suggestions.push('命令成功，继续下一步或采集证据');
+  return {
+    boardId: profile.id,
+    chip: profile.chip,
+    toolchain: profile.toolchain ?? 'none',
+    action: input.action,
+    kind: k,
+    ok: input.ok,
+    digest: String(input.message ?? '').slice(0, 400),
+    suggestions,
+  };
+}
+
 export type EmbeddedFailureKind =
   | 'toolchain-missing'
   | 'driver-missing'

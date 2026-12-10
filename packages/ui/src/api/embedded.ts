@@ -191,4 +191,62 @@ export function embeddedLatestEvidence(params: { coursePackageId: string; lesson
   return apiFetch<EmbeddedEvidenceDto>(`${BASE}/evidence/latest?${q}`);
 }
 
+// ── 二轮新增：报告 / 排障联动 / 知识库 / 进阶 / 远程实验室 ──
+
+/** 学习报告 DTO（shared LearningReport 的服务端形态，含文字摘要）。 */
+export interface EmbeddedReportDto {
+  report: {
+    coursePackageId: string;
+    total: number;
+    mastered: number;
+    realMastered: number;
+    coverage: number;
+    experiments: Array<{ experimentId: string; title: string; module: number; passed: boolean; hasRealPass: boolean; latestStatus: string }>;
+    byModule: Record<string, { total: number; mastered: number }>;
+  };
+  summary: string;
+}
+
+export function embeddedReport(coursePackageId = '嵌入式开发'): Promise<EmbeddedApiResult<EmbeddedReportDto>> {
+  return apiFetch<EmbeddedReportDto>(`${BASE}/evidence/report?coursePackageId=${encodeURIComponent(coursePackageId)}`);
+}
+
+export interface EmbeddedTroubleshootDto {
+  context: { boardId: string; chip: string; toolchain: string; action: string; kind: string; ok: boolean; digest: string; suggestions: string[] };
+  faultCases: Array<{ id: string; cause: string; fix: string }>;
+}
+
+export function embeddedTroubleshoot(args: { boardId: string; action?: string; ok?: boolean; kind?: string; message?: string }): Promise<EmbeddedApiResult<EmbeddedTroubleshootDto>> {
+  return apiFetch<EmbeddedTroubleshootDto>(`${BASE}/troubleshoot`, { method: 'POST', body: JSON.stringify(args) });
+}
+
+export function embeddedKnowledge(boardId?: string): Promise<EmbeddedApiResult<{ knowledge: unknown }>> {
+  return apiFetch(boardId ? `${BASE}/knowledge/${encodeURIComponent(boardId)}` : `${BASE}/knowledge`);
+}
+
+export function embeddedAdvanced(): Promise<EmbeddedApiResult<{ modules: Record<string, unknown>; experiments: unknown[] }>> {
+  return apiFetch(`${BASE}/advanced`);
+}
+
+export interface EmbeddedLabDeviceDto {
+  id: string; label: string; boardId: string; host: string; tcpPort: number; serialPort?: string;
+  status: 'idle' | 'occupied' | 'maintenance' | 'offline'; hold?: { userId: string; startedAt: number; releaseAt: number } | null;
+}
+
+export function embeddedLabList(): Promise<EmbeddedApiResult<{ devices: EmbeddedLabDeviceDto[]; utilization: { total: number; occupied: number; idle: number; utilization: number } }>> {
+  return apiFetch(`${BASE}/lab`);
+}
+
+export function embeddedLabRegister(device: EmbeddedLabDeviceDto): Promise<EmbeddedApiResult<{ ok: boolean }>> {
+  return apiFetch(`${BASE}/lab/devices`, { method: 'POST', body: JSON.stringify({ device }) });
+}
+
+export function embeddedLabSchedule(args: { boardId?: string; durationMs: number }): Promise<EmbeddedApiResult<{ ok: boolean; deviceId?: string; startAt?: number; releaseAt?: number; waitMs?: number; reason?: string; endpoint?: EmbeddedLabDeviceDto }>> {
+  return apiFetch(`${BASE}/lab/schedule`, { method: 'POST', body: JSON.stringify(args) });
+}
+
+export function embeddedLabRelease(id: string): Promise<EmbeddedApiResult<{ ok: boolean }>> {
+  return apiFetch(`${BASE}/lab/${encodeURIComponent(id)}/release`, { method: 'POST' });
+}
+
 export type { EmbeddedBoardProfile };

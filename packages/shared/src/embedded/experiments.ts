@@ -171,3 +171,57 @@ export function embeddedExperimentOf(id: string): EmbeddedLessonExperiment | und
 export function embeddedExperimentIdForLesson(lessonNumber: number): string | undefined {
   return EMBEDDED_EXPERIMENTS[lessonNumber - 1]?.experimentId;
 }
+
+// ───────────────────────────── 第 6–9 模块「真机内容与实验」（§4.1，依赖硬件） ─────────────────────────────
+
+/**
+ * 真机实验：把模拟实验换成真实传输（real-serial / TCP 远程桥），绑推荐板卡。
+ * **不并进 EMBEDDED_EXPERIMENTS**，避免破坏「九门课 ↔ 九个 id」课程一一对应不变量；
+ * 课程侧仍走上面九个，工作台在检测到真机环境时按 module 追加这些可选实验。
+ */
+export interface RealHardwareExperiment {
+  readonly experimentId: string;
+  readonly module: number;
+  readonly title: string;
+  readonly brief: string;
+  readonly transport: 'real-serial';
+  readonly boards: readonly string[];
+  readonly requires: readonly string[];
+  readonly steps: readonly string[];
+}
+
+export const REAL_HARDWARE_EXPERIMENTS: readonly RealHardwareExperiment[] = [
+  {
+    experimentId: 'embedded-r6-rtos', module: 6, title: 'RTOS（真机）：任务与堆栈水线',
+    brief: '在 ESP32-S3 上跑双任务，串口打印各自计数与 uxTaskGetStackHighWaterMark。',
+    transport: 'real-serial', boards: ['esp32-s3', 'esp32-s3-idf'],
+    requires: ['烧录 RTOS 示例固件', '115200 连接'],
+    steps: ['探测/编译/烧录 → BOOT 复位', '连接真机串口', '观察两任务交错输出 + 水线值', '同步证据（real-pass）'],
+  },
+  {
+    experimentId: 'embedded-r7-ota', module: 7, title: '联网与 OTA（真机）：握手 + 回滚',
+    brief: 'ESP32-S3 连 Wi-Fi，发 OTA 握手收 ACK；断电模拟一次失败触发回滚。',
+    transport: 'real-serial', boards: ['esp32-s3', 'esp32-s3-idf'],
+    requires: ['配网完成', '双分区固件'],
+    steps: ['连真机串口看连接日志', '触发 OTA 握手（帧 0x70→ACK 0x71）', '断电重上电观察回滚横幅', '证据回写'],
+  },
+  {
+    experimentId: 'embedded-r8-modbus', module: 8, title: '工业通信（真机）：Modbus RTU 读寄存器',
+    brief: '蓝 pill / Uno 经 RS-485 与从站通信，读保持寄存器并用 protocols.ts 校验 CRC-16。',
+    transport: 'real-serial', boards: ['stm32f103-c8t6', 'arduino-uno'],
+    requires: ['RS-485 收发器 + 终端电阻', '从站地址/寄存器规划'],
+    steps: ['发 modbusRequestHex(1,3,0,2)', '收帧并 decodeModbusRtu 校验 CRC', '展开字段级视图核对寄存器', '证据回写'],
+  },
+  {
+    experimentId: 'embedded-r9-capstone', module: 9, title: '综合采集（真机）：曲线 + 断线恢复 + 报告',
+    brief: '多通道采样绘制曲线，断线（TCP 桥 reconnectable）显式重连不丢数据，导出 CSV 并生成掌握度报告。',
+    transport: 'real-serial', boards: ['esp32-s3', 'stm32f103-c8t6'],
+    requires: ['ChannelSpec 定义', '（可选）远程实验台 TCP 桥'],
+    steps: ['连接采集', '曲线暂停/缩放/游标读数', '断开后点「重连」复用端点', '增量 CSV 导出 + 证据→报告'],
+  },
+];
+
+/** 某模块（6–9）的真机实验。 */
+export function realHardwareExperimentsForModule(module: number): RealHardwareExperiment[] {
+  return REAL_HARDWARE_EXPERIMENTS.filter((e) => e.module === module);
+}

@@ -323,3 +323,94 @@ export function compareRecordings(a: readonly RecordingFrameLine[], b: readonly 
 
 /** 校验和助记（课程实验里常用 sum8/crc8 出题，避免手算错）。 */
 export const protocolChecksums = { sum8, crc8 } as const;
+
+// ───────────────────────────── 字段级结构化视图（§3.2） ─────────────────────────────
+
+/** 展开后的一个字段：名称 + 值（可空）+ 可选单位/枚举说明。 */
+export interface ProtocolFieldView {
+  readonly name: string;
+  readonly value: string;
+  readonly note?: string;
+}
+
+export const MODBUS_FUNC_NAMES: Record<number, string> = {
+  0x01: '读线圈', 0x02: '读离散输入', 0x03: '读保持寄存器', 0x04: '读输入寄存器',
+  0x05: '写单线圈', 0x06: '写单寄存器', 0x0f: '写多线圈', 0x10: '写多寄存器',
+};
+
+/** Modbus RTU 帧展开为字段级视图（从站/功能码名/寄存器或位数据/CRC 校验结论）。 */
+export function describeModbusRtu(bytes: Uint8Array): { ok: boolean; reason?: string; fields: ProtocolFieldView[] } {
+  const decoded = decodeModbusRtu(bytes);
+  if (!decoded.ok) return { ok: false, reason: decoded.reason, fields: [] };
+  const fields: ProtocolFieldView[] = [
+    { name: '从站地址', value: String(decoded.slaveAddr), note: `0x${decoded.slaveAddr.toString(16).toUpperCase().padStart(2, '0')}` },
+    { name: '功能码', value: MODBUS_FUNC_NAMES[decoded.func] ?? `未知 0x${decoded.func.toString(16)}`, note: `0x${decoded.func.toString(16).toUpperCase()}` },
+  ];
+  if (decoded.exception) {
+    fields.push({ name: '异常响应', value: '是', note: modbusExceptionText(decoded.exceptionCode) });
+  }
+  if (decoded.func === 0x03 || decoded.func === 0x04) {
+    decoded.data.forEach((reg, i) => fields.push({ name: `寄存器[${i}]`, value: String(reg), note: `0x${reg.toString(16).toUpperCase().padStart(4, '0')}` }));
+  } else if (decoded.func === 0x01 || decoded.func === 0x02) {
+    let bit = 0;
+    for (const b of decoded.data) {
+      for (let k = 0; k < 8 && bit < decoded.data.length * 8; k += 1, bit += 1) {
+        fields.push({ name: `位[${bit}]`, value: (b >> k) & 1 ? 'ON' : 'OFF' });
+        if (fields.length > 64) break;
+      }
+    }
+  } else {
+    decoded.data.forEach((d, i) => fields.push({ name: `数据[${i}]`, value: `0x${(d & 0xff).toString(16).toUpperCase().padStart(2, '0')}` }));
+  }
+  return { ok: true, fields };
+}
+
+const NMEA_MESSAGE_NAMES: Record<string, string> = {
+  GGA: '全球定位系统固定数据', RMC: '推荐最小定位信息', GLL: '经纬度和时间',
+  VTG: '航向和地速', GSA: '卫星状态和 DOP', GSV: '可视卫星信息',
+};
+
+/** NMEA 语句展开为字段级视图：识别 talker/messageId/校验，并把经纬度换算成十进制度。 */
+export function describeNmea(line: string): { ok: boolean; reason?: string; fields: ProtocolFieldView[] } {
+  const decoded = decodeNmea(line);
+  if (!decoded.ok) return { ok: false, reason: decoded.reason, fields: [] };
+  const fields: ProtocolFieldView[] = [
+    { name: 'Talker', value: decoded.talker },
+    { name: '语句', value: decoded.messageId, note: NMEA_MESSAGE_NAMES[decoded.messageId] ?? undefined },
+    { name: '校验', value: decoded.checksumValid ? '通过' : '不符（仍展示原文）', note: `0x${decoded.checksum}` },
+  ];
+  const f = decoded.fields;
+  if (decoded.messageId === 'GGA' || decoded.messageId === 'RMC') {
+    // 常见字段：时间 / 纬度 / 经度
+    if (f[0]) fields.push({ name: '时间(UTC)', value: f[0] });
+    const lat = decoded.messageId === 'GGA' ? 1 : 2;
+    const lon = decoded.messageId === 'GGA' ? 3 : 4;
+    if (f[lat] && f[lat + 1]) {
+      const deg = nmeaCoordinateToDegrees(f[lat], f[lat + 1]);
+      fields.push({ name: '纬度', value: deg === null ? f[lat] : deg.toFixed(6), note: `${f[lat]} ${f[lat + 1]}` });
+    }
+    if (f[lon] && f[lon + 1]) {
+      const deg = nmeaCoordinateToDegrees(f[lon], f[lon + 1]);
+      fields.push({ name: '经度', value: deg === null ? f[lon] : deg.toFixed(6), note: `${f[lon]} ${f[lon + 1]}` });
+    }
+  }
+  f.forEach((val, i) => {
+    if (val) fields.push({ name: `字段[${i}]`, value: val });
+  });
+  return { ok: true, fields };
+}
+
+/** 把一帧按最可能协议展开（面板"展开结构"按钮的入口）。 */
+export function describeFrame(bytes: Uint8Array): { protocol: ProtocolGuess; fields: ProtocolFieldView[] } {
+  const protocol = guessProtocol(bytes);
+  if (protocol === 'modbus-rtu') return { protocol, fields: describeModbusRtu(bytes).fields };
+  if (protocol === 'nmea') return { protocol, fields: describeNmea(formatAscii(bytes)).fields };
+  if (protocol === 'generic-aa') {
+    const parsed = parseGenericFrame(bytes);
+    if (parsed.ok) return { protocol, fields: [
+      { name: '命令', value: `0x${parsed.command.toString(16).toUpperCase()}` },
+      { name: '负载', value: formatHex(parsed.payload) },
+    ] };
+  }
+  return { protocol, fields: [{ name: 'HEX', value: formatHex(bytes) }, { name: 'ASCII', value: formatAscii(bytes) }] };
+}

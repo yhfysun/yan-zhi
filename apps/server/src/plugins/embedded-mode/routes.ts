@@ -18,7 +18,19 @@ import {
   runToolchain,
   planErase,
   planCoreInstall,
+  buildTroubleshootingContext,
+  buildLearningReport,
+  reportSummary,
+  matchFaultCases,
+  boardKnowledgeOf,
+  BOARD_KNOWLEDGE,
+  ADVANCED_MODULE_CONTENT,
+  REAL_HARDWARE_EXPERIMENTS,
+  scheduleLab,
+  labUtilization,
+  isValidLabDevice,
   type EmbeddedBoardProfile,
+  type LabDevice,
   type ProcessResult,
   type ProcessRunner,
 } from '@yan-zhi/shared';
@@ -32,6 +44,11 @@ import {
   listEmbeddedFlashAudit,
   latestEmbeddedEvidence,
   listEmbeddedOpLogs,
+  upsertLabDevice,
+  listLabDevices,
+  getLabDevice,
+  holdLabDevice,
+  releaseLabDevice,
 } from '../../services/embedded-store.js';
 import {
   closeAllBridges,
@@ -318,6 +335,82 @@ export function createEmbeddedRouter(): Router {
 
   router.get('/ops', (req: Request, res: Response) => {
     res.json({ ops: listEmbeddedOpLogs(userIdOf(req), req.query.boardId ? String(req.query.boardId) : undefined) });
+  });
+
+  // ── §4.3 证据→学习报告/掌握度 ──
+  router.get('/evidence/report', (req: Request, res: Response) => {
+    const coursePackageId = String(req.query.coursePackageId || '嵌入式开发');
+    const list = listEmbeddedEvidence(userIdOf(req), { coursePackageId });
+    const report = buildLearningReport(coursePackageId, list);
+    res.json({ report, summary: reportSummary(report) });
+  });
+
+  // ── §2.4 编译烧录证据 × AI 排障联动（脱敏上下文 + 故障案例） ──
+  router.post('/troubleshoot', (req: Request, res: Response) => {
+    const profile = profileOf(req, res);
+    if (!profile) return;
+    const ctx = buildTroubleshootingContext(profile, {
+      action: String(req.body?.action ?? 'build'),
+      ok: req.body?.ok === true,
+      kind: String(req.body?.kind ?? 'unknown'),
+      message: String(req.body?.message ?? ''),
+    });
+    res.json({ context: ctx, faultCases: matchFaultCases(ctx) });
+  });
+
+  // ── §5.3 板卡知识库 / 原理图视图 ──
+  router.get('/knowledge', (_req: Request, res: Response) => {
+    res.json({ knowledge: BOARD_KNOWLEDGE });
+  });
+  router.get('/knowledge/:boardId', (req: Request, res: Response) => {
+    const k = boardKnowledgeOf(req.params.boardId);
+    if (!k) { fail(res, 404, 'NOT_FOUND', `无板卡知识：${req.params.boardId}`); return; }
+    res.json({ knowledge: k });
+  });
+
+  // ── §4.1 / §5.2 第 6–9 进阶主题 + 真机实验 ──
+  router.get('/advanced', (_req: Request, res: Response) => {
+    res.json({ modules: ADVANCED_MODULE_CONTENT, experiments: REAL_HARDWARE_EXPERIMENTS });
+  });
+
+  // ── §5.1 / §4.2 远程实验室调度（P3：仅调度，不含计费/身份） ──
+  router.get('/lab', (_req: Request, res: Response) => {
+    const devices = listLabDevices();
+    res.json({ devices, utilization: labUtilization(devices, Date.now()) });
+  });
+  router.post('/lab/devices', (req: Request, res: Response) => {
+    try {
+      upsertLabDevice(req.body?.device as LabDevice);
+      res.status(201).json({ ok: true });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+  router.post('/lab/schedule', (req: Request, res: Response) => {
+    const devices = listLabDevices();
+    const decision = scheduleLab(devices, {
+      userId: userIdOf(req),
+      boardId: req.body?.boardId ? String(req.body.boardId) : undefined,
+      durationMs: Number(req.body?.durationMs ?? 0),
+      now: Date.now(),
+    });
+    if (!decision.ok || !decision.deviceId) {
+      res.status(409).json({ ok: false, reason: decision.reason });
+      return;
+    }
+    if (decision.startAt !== undefined && decision.startAt <= Date.now() && decision.waitMs === 0) {
+      holdLabDevice(decision.deviceId, userIdOf(req), decision.releaseAt ?? Date.now());
+    }
+    res.json({ ...decision, endpoint: getLabDevice(decision.deviceId) });
+  });
+  router.post('/lab/:id/release', (req: Request, res: Response) => {
+    if (!getLabDevice(req.params.id)) { fail(res, 404, 'NOT_FOUND', `无实验台：${req.params.id}`); return; }
+    releaseLabDevice(req.params.id);
+    res.json({ ok: true });
+  });
+  // 校验端点（登记前用），不落库
+  router.post('/lab/validate', (req: Request, res: Response) => {
+    res.json({ valid: isValidLabDevice({ host: String(req.body?.host ?? ''), tcpPort: Number(req.body?.tcpPort ?? 0) }) });
   });
 
   return router;

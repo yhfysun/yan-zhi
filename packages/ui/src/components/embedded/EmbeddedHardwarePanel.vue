@@ -16,7 +16,17 @@ import {
   EMBEDDED_BOARD_PROFILES,
   embeddedBoardProfileOf,
   buildCurveSeries,
+  buildCurvePoints,
+  curveReadoutAt,
   framesToCsv,
+  validateFrameSpec,
+  parseByteInput,
+  assembleFrameWithSpec,
+  DEFAULT_GENERIC_FRAME_SPEC,
+  describeFrame,
+  buildTroubleshootingContext,
+  matchFaultCases,
+  type GenericFrameSpec,
   type SerialFrame,
   type EmbeddedLessonEvidence,
 } from '@yan-zhi/shared';
@@ -28,6 +38,7 @@ import {
   embeddedFlash,
   embeddedErase,
   embeddedCoreInstall,
+  embeddedReport,
   embeddedOpenSerial,
   embeddedWrite,
   embeddedFrames,
@@ -71,6 +82,20 @@ const coreRef = ref('');
 const curveChannelDef = ref('0,1'); // 默认取负载第 0、1 字节为两通道
 const boardProfile = computed(() => embeddedBoardProfileOf(boardId.value));
 const needsProject = computed(() => boardProfile.value?.toolchain !== 'keil-c51');
+
+// §3.3 曲线实时化
+const paused = ref(false);
+const zoomMs = ref(0);
+const cursorMs = ref<number | null>(null);
+// §3.1 自定义帧规格编辑器
+const specStart = ref('0xAA');
+const specLenOff = ref('1');
+const specCmdOff = ref('2');
+const specCrc = ref<'none' | 'sum8' | 'crc8'>('sum8');
+// §3.2 协议展开 / §2.4 AI 排障 / §4.3 报告
+const expandedSeq = ref<number | null>(null);
+const aiHint = ref<{ suggestions: string[]; faultCases: Array<{ id: string; cause: string; fix: string }> } | null>(null);
+const reportSummary = ref('');
 
 function say(line: string): void {
   log.value = [`${new Date().toLocaleTimeString()} · ${line}`, ...log.value].slice(0, 80);
@@ -140,7 +165,7 @@ function startPoll(): void {
     const since = frames.value.length ? frames.value[frames.value.length - 1].seq : 0;
     const res = await embeddedFrames(sessionId.value, since);
     if ('error' in res) return;
-    if (res.data.frames.length) frames.value = [...frames.value, ...res.data.frames].slice(-5000);
+    if (!paused.value && res.data.frames.length) frames.value = [...frames.value, ...res.data.frames].slice(-5000);
     if (res.data.closed) {
       void stopPoll();
       sessionId.value = '';
@@ -171,6 +196,8 @@ async function openSession(): Promise<void> {
   stopPoll();
   frames.value = [];
   reconnectable.value = false;
+  expandedSeq.value = null;
+  cursorMs.value = null;
   busy.value = true;
   const req = kind.value === 'serial'
     ? { kind: 'serial' as const, port: port.value, baud: baud.value }
@@ -207,8 +234,8 @@ async function send(): Promise<void> {
 }
 
 /** DTO 帧 → shared SerialFrame（还原字节），供曲线与 CSV 复用共享层实现。 */
-function toSerialFrames(): SerialFrame[] {
-  return frames.value.map((f) => ({
+function toSerialFrames(source: readonly EmbeddedFrameDto[] = frames.value): SerialFrame[] {
+  return source.map((f) => ({
     seq: f.seq,
     at: f.at,
     direction: f.direction === 'rx' ? 'rx' : 'tx',
@@ -247,6 +274,31 @@ const curvePaths = computed(() => {
   });
 });
 
+// ── §3.3 曲线实时化：缩放窗口 + 游标读数 ──
+const curvePts = computed(() => {
+  const all = toSerialFrames();
+  if (!all.length) return buildCurvePoints(all, channelSpecs.value).points;
+  const maxAt = all[all.length - 1].at;
+  const win = zoomMs.value > 0 ? all.filter((f) => f.at >= maxAt - zoomMs.value) : all;
+  return buildCurvePoints(win, channelSpecs.value).points;
+});
+
+const cursorReadout = computed(() => {
+  if (cursorMs.value === null || !curvePts.value.length) return null;
+  const r = curveReadoutAt(curvePts.value, cursorMs.value);
+  if (!r) return null;
+  return { t: r.t, values: r.values.map((v, i) => `CH${i + 1}=${Number.isFinite(v) ? v : '—'}`).join('  ') };
+});
+
+function setCursor(evt: MouseEvent): void {
+  const svg = evt.currentTarget as SVGSVGElement | null;
+  const pts = curvePts.value;
+  if (!svg || !pts.length) return;
+  const rect = svg.getBoundingClientRect();
+  const frac = Math.min(1, Math.max(0, (evt.clientX - rect.left) / (rect.width || 1)));
+  cursorMs.value = Math.round(frac * (pts[pts.length - 1].t || 1));
+}
+
 function exportCsv(): void {
   const csv = framesToCsv(toSerialFrames());
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
@@ -257,6 +309,51 @@ function exportCsv(): void {
   a.click();
   URL.revokeObjectURL(url);
   say('已导出 CSV');
+}
+
+// ── §3.1 自定义帧规格编辑器 ──
+const editorSpec = computed<GenericFrameSpec>(() => ({
+  startByte: parseByteInput(specStart.value) ?? DEFAULT_GENERIC_FRAME_SPEC.startByte,
+  lengthOffset: parseByteInput(specLenOff.value) ?? DEFAULT_GENERIC_FRAME_SPEC.lengthOffset,
+  commandOffset: parseByteInput(specCmdOff.value) ?? DEFAULT_GENERIC_FRAME_SPEC.commandOffset,
+  crc: specCrc.value,
+}));
+const specErrors = computed(() => validateFrameSpec(editorSpec.value));
+
+function tryAssemble(): void {
+  if (specErrors.value.length) { say(`帧规格无效：${specErrors.value[0]}`); return; }
+  payload.value = assembleFrameWithSpec(0x10, new Uint8Array(0), editorSpec.value);
+  say('已按帧规格试组一帧（命令 0x10）填入发送框');
+}
+
+// ── §3.2 协议字段级展开 ──
+const expanded = computed(() => {
+  if (expandedSeq.value === null) return null;
+  const f = frames.value.find((x) => x.seq === expandedSeq.value);
+  if (!f) return null;
+  return { seq: f.seq, ...describeFrame(hexToBytes(f.hex)) };
+});
+
+function toggleExpand(seq: number): void {
+  expandedSeq.value = expandedSeq.value === seq ? null : seq;
+}
+
+// ── §2.4 AI 排障联动（本地脱敏：上下文 + 故障案例） ──
+function runTroubleshoot(): void {
+  const profile = boardProfile.value;
+  const tr = toolResult.value;
+  if (!profile || !tr) { say('先执行一次探测/编译/烧录，再点排障'); return; }
+  const ctx = buildTroubleshootingContext(profile, { action: tr.action, ok: tr.ok, kind: tr.kind, message: tr.message });
+  aiHint.value = { suggestions: [...ctx.suggestions], faultCases: matchFaultCases(ctx).map((c) => ({ id: c.id, cause: c.cause, fix: c.fix })) };
+  say(`排障：${ctx.kind}${ctx.suggestions.length ? ` · ${ctx.suggestions[0]}` : ''}`);
+}
+
+// ── §4.3 掌握度报告 ──
+async function runReport(): Promise<void> {
+  const res = await embeddedReport(props.coursePackageId || '嵌入式开发');
+  if ('error' in res) { say(`报告失败：${fail(res)}`); return; }
+  reportSummary.value = res.data.summary;
+  say('已生成学习报告');
 }
 
 /** §6.2 全片擦除：显式确认 + 后端审计（esp-idf 可自动，其余引导专用工具/人工）。 */
@@ -355,6 +452,15 @@ onUnmounted(() => {
         <strong>{{ toolResult.kind }}</strong> — {{ toolResult.message }}
         <div v-if="toolResult.hint" class="ehp-hint">{{ toolResult.hint }}</div>
       </div>
+      <div class="ehp-btns">
+        <button class="ghost" @click="runTroubleshoot">AI 排障联动</button>
+        <button class="ghost" @click="runReport">学习报告</button>
+      </div>
+      <div v-if="aiHint" class="ehp-tool">
+        <div v-for="(s, i) in aiHint.suggestions" :key="'s'+i" class="ehp-hint">· {{ s }}</div>
+        <div v-for="fc in aiHint.faultCases" :key="fc.id" class="ehp-fault"><b>{{ fc.cause }}</b><div class="ehp-hint">{{ fc.fix }}</div></div>
+      </div>
+      <div v-if="reportSummary" class="ehp-tool ok">{{ reportSummary }}</div>
     </div>
 
     <div class="ehp-col">
@@ -394,23 +500,39 @@ onUnmounted(() => {
           <input v-model="payload" placeholder="HEX（AA 03）或 ASCII，回车发送" @keyup.enter="send" />
           <button @click="send">发送</button>
         </div>
+        <div class="ehp-spec">
+          <span class="ehp-h">帧规格编辑器</span>
+          <div class="ehp-actions">
+            <label class="ehp-chan">起始<input v-model="specStart" style="width:64px" /></label>
+            <label class="ehp-chan">长偏<input v-model="specLenOff" style="width:44px" type="number" /></label>
+            <label class="ehp-chan">令偏<input v-model="specCmdOff" style="width:44px" type="number" /></label>
+            <select v-model="specCrc" class="ehp-crc"><option value="sum8">sum8</option><option value="crc8">crc8</option><option value="none">none</option></select>
+            <button class="mini" @click="tryAssemble">试组帧</button>
+          </div>
+          <div v-if="specErrors.length" class="ehp-badr">✗ {{ specErrors[0] }}</div>
+        </div>
         <div class="ehp-actions">
           <button class="mini" @click="exportCsv">导出 CSV</button>
           <button class="mini" @click="syncEvidence">同步证据</button>
-          <label class="ehp-chan">曲线取字节
-            <input v-model="curveChannelDef" style="width:80px" />
-          </label>
+          <button class="mini" :class="{ on: paused }" @click="paused = !paused">{{ paused ? '继续采集' : '暂停显示' }}</button>
+          <label class="ehp-chan">曲线取字节<input v-model="curveChannelDef" style="width:80px" /></label>
+          <label class="ehp-chan">窗口ms<input v-model.number="zoomMs" type="number" min="0" style="width:64px" /></label>
         </div>
-        <svg v-if="curvePaths.length" class="ehp-curve" viewBox="0 0 320 72" preserveAspectRatio="none">
+        <svg v-if="curvePaths.length" class="ehp-curve" viewBox="0 0 320 72" preserveAspectRatio="none" @click="setCursor">
           <path v-for="(p, i) in curvePaths" :key="p.name" :d="p.d" :stroke="i === 0 ? '#409eff' : '#67c23a'" fill="none" stroke-width="1.4" />
         </svg>
+        <div v-if="cursorReadout" class="ehp-readout">游标 t={{ cursorReadout.t }}ms · {{ cursorReadout.values }}</div>
         <div class="ehp-frames">
-          <div v-for="f in frames.slice(-60)" :key="f.seq" class="ehp-frame" :class="[f.direction, { bad: !f.parsedOk }]">
+          <div v-for="f in frames.slice(-60)" :key="f.seq" class="ehp-frame" :class="[f.direction, { bad: !f.parsedOk }]" @click="toggleExpand(f.seq)">
             <span class="dir">{{ f.direction }}</span>
             <span class="hex">{{ f.hex }}</span>
             <span class="asc">{{ f.ascii }}</span>
             <span v-if="!f.parsedOk" class="badr">✗ {{ f.parsedReason }}</span>
           </div>
+        </div>
+        <div v-if="expanded" class="ehp-expand">
+          <div class="ehp-h">结构展开 · {{ expanded.protocol }}</div>
+          <div v-for="(fl, i) in expanded.fields" :key="i" class="ehp-kv"><span>{{ fl.name }}</span><b>{{ fl.value }}</b><em v-if="fl.note">{{ fl.note }}</em></div>
         </div>
       </div>
       <div v-else class="ehp-empty">连接后可收发光机数据、画曲线、导出 CSV。真实串口需装 serialport 与 USB 驱动。</div>
@@ -477,4 +599,15 @@ onUnmounted(() => {
   .ehp-actions { gap: 6px; }
 }
 .ehp-logline { font-size: 12px; font-family: monospace; color: var(--el-text-color-regular); }
+.ehp-spec { display: flex; flex-direction: column; gap: 6px; border: 1px dashed var(--el-border-color); border-radius: 8px; padding: 8px; }
+.ehp-crc { min-height: 30px; width: 76px; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-bg-color); color: inherit; }
+.ehp-badr { font-size: 12px; color: #f56c6c; }
+.ehp-btns button.ghost { border: 1px solid var(--el-border-color); background: transparent; color: var(--el-text-color-regular); }
+.ehp-frame { cursor: pointer; }
+.ehp-expand { border-top: 1px dashed var(--el-border-color); padding-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.ehp-kv { display: flex; gap: 10px; font-size: 12px; font-family: monospace; }
+.ehp-kv > span { width: 92px; color: var(--el-text-color-secondary); flex: none; }
+.ehp-kv > b { color: var(--el-text-color-primary); }
+.ehp-kv > em { color: var(--el-text-color-secondary); font-style: normal; }
+.ehp-fault { margin-top: 6px; padding-top: 6px; border-top: 1px dotted var(--el-border-color); font-size: 13px; }
 </style>

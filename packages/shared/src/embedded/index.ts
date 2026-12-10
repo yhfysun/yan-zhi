@@ -6,3 +6,6 @@ export * from './toolchain.js';
 export * from './protocols.js';
 export * from './experiments.js';
 export * from './evaluate.js';
+export * from './report.js';
+export * from './knowledge.js';
+export * from './remote-lab.js';
