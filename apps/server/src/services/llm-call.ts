@@ -63,10 +63,16 @@ export interface ChatViaRowOptions {
   signal?: AbortSignal;
 }
 
+export interface ChatViaRowMessage {
+  role: 'system' | 'user' | 'assistant' | 'tool';
+  content: string;
+  imageParts?: Array<{ mime: string; base64: string }>;
+}
+
 /** 非流式调用：返回文本 + token 用量（usage 缺失时 tokens=0） */
 export async function chatViaRow(
   row: PlatformModelRow,
-  messages: Array<{ role: string; content: string }>,
+  messages: Array<ChatViaRowMessage>,
   options?: ChatViaRowOptions,
 ): Promise<{ content: string; tokens: number }> {
   if (!String(row.api_url || '').trim()) throw new Error('平台未配置 API URL');
@@ -74,6 +80,7 @@ export async function chatViaRow(
   const chunk = await client.chat(
     messages.map((m) => ({
       id: '', conversationId: '', role: m.role as Message['role'], content: m.content, createdAt: 0,
+      ...(m.imageParts?.length ? { imageParts: m.imageParts } : {}),
     })) as unknown as Message[],
     { maxTokens: options?.maxTokens, signal: options?.signal },
   );
