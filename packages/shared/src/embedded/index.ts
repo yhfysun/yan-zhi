@@ -1,6 +1,8 @@
-/** 嵌入式开发模式与课程实验的共享层（契约 + 串口引擎 + 板卡 + 实验 + 判分）。 */
+/** 嵌入式开发模式与课程实验的共享层（契约 + 串口引擎 + 板卡 + 实验 + 判分 + 工具链）。 */
 export * from './contracts.js';
 export * from './serial.js';
 export * from './boards.js';
+export * from './toolchain.js';
+export * from './protocols.js';
 export * from './experiments.js';
 export * from './evaluate.js';

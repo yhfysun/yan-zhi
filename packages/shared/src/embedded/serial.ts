@@ -337,6 +337,18 @@ export class SerialSession {
     this.buffer = [];
   }
 
+  /**
+   * 外部数据入帧（P1 服务端桥接真实串口/TCP 用）：直接进帧缓冲并解析，
+   * 不触发设备应答规则；来源标记为 device（rx）或 user（tx 由写者回显）。
+   */
+  feedRx(bytes: Uint8Array, source: SerialFrame['source'] = 'device'): SerialFrame {
+    return this.push('rx', bytes, source);
+  }
+
+  feedTx(bytes: Uint8Array, source: SerialFrame['source'] = 'user'): SerialFrame {
+    return this.push('tx', bytes, source);
+  }
+
   private decode(payload: string): Uint8Array | null {
     if (looksLikeHex(payload)) return parseHexPayload(payload);
     return new Uint8Array(Array.from(payload, (ch) => ch.charCodeAt(0) & 0xff));
@@ -390,4 +402,147 @@ export function serialSummaryOf(frames: readonly SerialFrame[], sample = 3): str
     `首帧 ${head.join(' | ') || '无'}`,
     `末帧 ${tail.join(' | ') || '无'}`,
   ].join('；');
+}
+
+// ───────────────────────────── 传输接口（P1 真实串口） ─────────────────────────────
+
+/** 串口打开配置（真实串口用；应用内传输忽略波特率等仍可复用同一接口）。 */
+export interface SerialOpenConfig {
+  readonly port: string;
+  readonly baud: number;
+  readonly dataBits?: 5 | 6 | 7 | 8;
+  readonly stopBits?: 1 | 1.5 | 2;
+  readonly parity?: 'none' | 'even' | 'odd';
+}
+
+/** 统一传输层：真实串口（服务端 serialport）、回环、模拟设备都实现它。
+ *  open 的 cfg 可选：serial/TCP 传输在构造时已捕获端口与波特率，接口只作形态约束。 */
+export interface SerialTransport {
+  readonly kind: EmbeddedTransportKind | 'real';
+  open(cfg?: SerialOpenConfig): Promise<void>;
+  close(): Promise<void>;
+  write(bytes: Uint8Array): Promise<void>;
+  onData(cb: (bytes: Uint8Array) => void): void;
+  onError(cb: (err: unknown) => void): void;
+  onEnd(cb: () => void): void;
+}
+
+/** 枚举到的物理/虚拟端口。 */
+export interface SerialPortInfo {
+  readonly path: string;
+  readonly manufacturer?: string;
+  readonly serialNumber?: string;
+  readonly pnpId?: string;
+}
+
+/** 测试 / 无硬件用的假传输：记录写入，外部可 feed 收到的字节。 */
+export class FakeTransport implements SerialTransport {
+  readonly kind = 'real' as const;
+  readonly written: Uint8Array[] = [];
+  isOpen = false;
+  private dataCb: ((bytes: Uint8Array) => void) | null = null;
+  private errorCb: ((err: unknown) => void) | null = null;
+  private endCb: (() => void) | null = null;
+
+  constructor(private readonly onOpenError?: (cfg: SerialOpenConfig) => unknown) {}
+
+  async open(cfg: SerialOpenConfig): Promise<void> {
+    if (this.onOpenError) throw this.onOpenError(cfg);
+    this.isOpen = true;
+  }
+  async close(): Promise<void> {
+    this.isOpen = false;
+    this.endCb?.();
+  }
+  async write(bytes: Uint8Array): Promise<void> {
+    if (!this.isOpen) throw new Error('closed');
+    this.written.push(bytes);
+  }
+  onData(cb: (bytes: Uint8Array) => void): void { this.dataCb = cb; }
+  onError(cb: (err: unknown) => void): void { this.errorCb = cb; }
+  onEnd(cb: () => void): void { this.endCb = cb; }
+  /** 模拟设备端发来字节。 */
+  feed(bytes: Uint8Array): void { this.dataCb?.(bytes); }
+  fail(err: unknown): void { this.errorCb?.(err); }
+}
+
+// ───────────────────────────── 多通道曲线 ─────────────────────────────
+
+/** 一条曲线通道：从帧负载指定字节偏移取数。 */
+export interface ChannelSpec {
+  readonly name: string;
+  /** 相对负载起点的字节偏移。 */
+  readonly offset: number;
+  /** 1 或 2 字节，大端。 */
+  readonly width: 1 | 2;
+  readonly signed?: boolean;
+  readonly scale?: number;
+}
+
+/** 从一段字节里按规格取所有通道值；越界的通道跳过（不报错，便于混合帧流）。 */
+export function parseChannels(bytes: Uint8Array, specs: readonly ChannelSpec[]): number[] {
+  const out: number[] = [];
+  for (const spec of specs) {
+    const end = spec.offset + spec.width;
+    if (spec.offset < 0 || end > bytes.length) continue;
+    let raw = 0;
+    for (let i = 0; i < spec.width; i += 1) raw = (raw << 8) | bytes[spec.offset + i];
+    if (spec.signed) {
+      const max = 1 << (spec.width * 8);
+      if (raw >= max / 2) raw -= max;
+    }
+    out.push(raw * (spec.scale ?? 1));
+  }
+  return out;
+}
+
+export interface CurveSeries {
+  /** 相对首帧的时间轴（毫秒）。 */
+  readonly t: number[];
+  /** 通道名 → 与 t 对齐的数值数组（缺值帧该通道跳过，长度可能短于 t）。 */
+  readonly channels: Record<string, number[]>;
+}
+
+/** 由接收帧构建多通道曲线（优先取解析后的负载，回退原始字节）。 */
+export function buildCurveSeries(
+  frames: readonly SerialFrame[],
+  specs: readonly ChannelSpec[],
+): CurveSeries {
+  const rx = frames.filter((frame) => frame.direction === 'rx');
+  if (!rx.length) return { t: [], channels: Object.fromEntries(specs.map((s) => [s.name, []])) };
+  const origin = rx[0].at;
+  const t: number[] = [];
+  const channels: Record<string, number[]> = Object.fromEntries(specs.map((s) => [s.name, []]));
+  for (const frame of rx) {
+    t.push(frame.at - origin);
+    const source = frame.parsed?.payload?.length ? frame.parsed.payload : frame.bytes;
+    specs.forEach((spec, index) => {
+      const value = parseChannels(source, [spec])[0];
+      if (value !== undefined) channels[spec.name].push(value);
+      void index;
+    });
+  }
+  return { t, channels };
+}
+
+// ───────────────────────────── CSV 导出 ─────────────────────────────
+
+function csvCell(value: string): string {
+  return /[",\n\r]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+/** 帧序列导出 CSV（seq/方向/来源/时间戳/HEX/ASCII），供离线分析。 */
+export function framesToCsv(frames: readonly SerialFrame[]): string {
+  const lines = ['seq,direction,source,ts,hex,ascii'];
+  for (const frame of frames) {
+    lines.push([
+      String(frame.seq),
+      frame.direction,
+      frame.source,
+      String(frame.at),
+      csvCell(formatHex(frame.bytes)),
+      csvCell(formatAscii(frame.bytes)),
+    ].join(','));
+  }
+  return `${lines.join('\n')}\n`;
 }

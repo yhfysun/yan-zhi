@@ -1,0 +1,386 @@
+<script setup lang="ts">
+/**
+ * 嵌入式「真机工作台」（P1/P2）。桌面端 /embedded 的硬件面。
+ *
+ * 与模拟面板（EmbeddedSerialPanel）互补：模拟走前端 SerialSession，真机走服务端
+ * serial-bridge —— 前端只 POST 打开/写、GET 轮询帧、POST 关闭，绝不碰本机串口或命令。
+ *
+ * 能力（对应方案 §十 P1/P2 通过条件）：
+ *  · 板卡选择（含 stc89c52），按工具链探测 → 编译 → 烧录（烧录需二次确认；keil 走人工提示）；
+ *  · 真实串口枚举/打开/收发/断开；TCP 远程实验台桥（ser2net/ESP32 串口转 TCP）；
+ *  · 多通道曲线（帧负载按 ChannelSpec 取数）+ CSV 导出；
+ *  · 完整串口日志只留服务器，前端「同步证据」仅回写摘要到服务器 + 本地课程桥。
+ */
+import { ref, computed, onUnmounted } from 'vue';
+import {
+  EMBEDDED_BOARD_PROFILES,
+  embeddedBoardProfileOf,
+  buildCurveSeries,
+  framesToCsv,
+  type SerialFrame,
+  type EmbeddedLessonEvidence,
+} from '@yan-zhi/shared';
+import {
+  embeddedBoards,
+  embeddedPorts,
+  embeddedDetect,
+  embeddedBuild,
+  embeddedFlash,
+  embeddedOpenSerial,
+  embeddedWrite,
+  embeddedFrames,
+  embeddedClose,
+  embeddedPushEvidence,
+  type EmbeddedBoardDto,
+  type EmbeddedFrameDto,
+  type EmbeddedToolchainDto,
+} from '../../api/embedded';
+import { recordEmbeddedEvidence } from '../../stores/embedded';
+
+const props = defineProps<{ coursePackageId?: string; lessonId?: string; experimentId?: string }>();
+const emit = defineEmits<{ (e: 'synced', value: EmbeddedLessonEvidence): void }>();
+
+const boards = ref<EmbeddedBoardDto[]>([]);
+const boardId = ref('esp32-s3');
+const ports = ref<string[]>([]);
+const portsHint = ref('');
+const port = ref('');
+const baud = ref(115200);
+const busy = ref(false);
+const log = ref<string[]>([]);
+const toolResult = ref<EmbeddedToolchainDto | null>(null);
+const manualFlash = ref(false);
+
+const kind = ref<'serial' | 'tcp'>('serial');
+const host = ref('127.0.0.1');
+const tcpPort = ref(23);
+const sessionId = ref('');
+const sessionLabel = ref('');
+const frames = ref<EmbeddedFrameDto[]>([]);
+const payload = ref('');
+let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+const curveChannelDef = ref('0,1'); // 默认取负载第 0、1 字节为两通道
+const boardProfile = computed(() => embeddedBoardProfileOf(boardId.value));
+const needsProject = computed(() => boardProfile.value?.toolchain !== 'keil-c51');
+
+function say(line: string): void {
+  log.value = [`${new Date().toLocaleTimeString()} · ${line}`, ...log.value].slice(0, 80);
+}
+
+function fail(err: { error?: string; status?: number }): string {
+  return err?.error || `请求失败${err?.status ? `（${err.status}）` : ''}`;
+}
+
+async function loadBoards(): Promise<void> {
+  const res = await embeddedBoards();
+  if ('error' in res) { say(`板卡加载失败：${fail(res)}`); return; }
+  boards.value = res.data.boards;
+}
+
+async function loadPorts(): Promise<void> {
+  const res = await embeddedPorts();
+  if ('error' in res) { say(`端口枚举失败：${fail(res)}`); return; }
+  ports.value = res.data.ports.map((p) => p.path);
+  portsHint.value = res.data.hint ?? '';
+  if (!port.value && ports.value[0]) port.value = ports.value[0];
+  say(`枚举到 ${ports.value.length} 个串口${ports.value.length ? '' : '（无，或需装 serialport/驱动）'}`);
+}
+
+async function runDetect(): Promise<void> {
+  busy.value = true;
+  const res = await embeddedDetect(boardId.value);
+  busy.value = false;
+  if ('error' in res) { toolResult.value = null; say(`探测失败：${fail(res)}`); return; }
+  toolResult.value = res.data;
+  say(`探测：${res.data.kind}${res.data.detail ? ` · ${res.data.detail.slice(0, 60)}` : ''}`);
+}
+
+async function runBuild(): Promise<void> {
+  const projectName = port.value || 'lesson';
+  busy.value = true;
+  const res = await embeddedBuild({ boardId: boardId.value, project: projectName });
+  busy.value = false;
+  if ('error' in res) { toolResult.value = null; say(`编译失败：${fail(res)}`); return; }
+  toolResult.value = res.data;
+  manualFlash.value = false;
+  if (res.data.kind === 'manual-required') manualFlash.value = true;
+  say(`编译：${res.data.ok ? '成功' : `失败(${res.data.kind})`}`);
+}
+
+async function runFlash(): Promise<void> {
+  if (!port.value) { say('烧录需先选择串口'); return; }
+  // 方案红线：烧录/擦除必须显式确认。
+  // eslint-disable-next-line no-alert
+  if (typeof window !== 'undefined' && !window.confirm(`确认向 ${port.value}（${boardProfile.value?.chip}）烧录固件？这会改写板卡闪存。`)) {
+    say('已取消烧录');
+    return;
+  }
+  busy.value = true;
+  const res = await embeddedFlash({ boardId: boardId.value, port: port.value, baud: baud.value, confirm: true });
+  busy.value = false;
+  if ('error' in res) { toolResult.value = null; say(`烧录失败：${fail(res)}`); return; }
+  toolResult.value = res.data;
+  manualFlash.value = res.data.kind === 'manual-required';
+  say(`烧录：${res.data.kind}`);
+}
+
+function startPoll(): void {
+  stopPoll();
+  pollTimer = setInterval(async () => {
+    if (!sessionId.value) return;
+    const since = frames.value.length ? frames.value[frames.value.length - 1].seq : 0;
+    const res = await embeddedFrames(sessionId.value, since);
+    if ('error' in res) return;
+    if (res.data.frames.length) frames.value = [...frames.value, ...res.data.frames].slice(-5000);
+    if (res.data.closed) { say('会话已在服务器侧断开'); void stopPoll(); }
+  }, 700);
+}
+
+function stopPoll(): void {
+  if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+}
+
+async function openSession(): Promise<void> {
+  stopPoll();
+  frames.value = [];
+  busy.value = true;
+  const req = kind.value === 'serial'
+    ? { kind: 'serial' as const, port: port.value, baud: baud.value }
+    : { kind: 'tcp' as const, host: host.value, tcpPort: tcpPort.value };
+  const res = await embeddedOpenSerial(req);
+  busy.value = false;
+  if ('error' in res) { say(`打开失败：${fail(res)}`); return; }
+  sessionId.value = res.data.sessionId;
+  sessionLabel.value = res.data.label;
+  startPoll();
+  say(`已连接 ${res.data.kind}:${res.data.label}`);
+}
+
+async function closeSession(): Promise<void> {
+  if (!sessionId.value) return;
+  const res = await embeddedClose(sessionId.value);
+  stopPoll();
+  if ('error' in res) { say(`关闭异常：${fail(res)}`); }
+  else say(`已断开，摘要：${res.data.summary}`);
+  sessionId.value = '';
+}
+
+async function send(): Promise<void> {
+  if (!sessionId.value || !payload.value) return;
+  const res = await embeddedWrite(sessionId.value, payload.value);
+  if ('error' in res) { say(`发送失败：${fail(res)}`); return; }
+  payload.value = '';
+}
+
+/** DTO 帧 → shared SerialFrame（还原字节），供曲线与 CSV 复用共享层实现。 */
+function toSerialFrames(): SerialFrame[] {
+  return frames.value.map((f) => ({
+    seq: f.seq,
+    at: f.at,
+    direction: f.direction === 'rx' ? 'rx' : 'tx',
+    source: f.source === 'user' ? 'user' : 'device',
+    bytes: hexToBytes(f.hex),
+  }));
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const cleaned = hex.replace(/[\s,:-]/g, '');
+  const out = new Uint8Array(Math.floor(cleaned.length / 2));
+  for (let i = 0; i < out.length; i += 1) out[i] = Number.parseInt(cleaned.slice(i * 2, i * 2 + 2), 16) || 0;
+  return out;
+}
+
+const channelSpecs = computed(() => curveChannelDef.value
+  .split(',')
+  .map((s) => s.trim())
+  .filter((s) => s !== '')
+  .map((s, i) => ({ name: `CH${i + 1}`, offset: Number(s) || 0, width: 1 as const })));
+
+const curve = computed(() => buildCurveSeries(toSerialFrames(), channelSpecs.value));
+
+const curvePaths = computed(() => {
+  const { t, channels } = curve.value;
+  const names = Object.keys(channels).filter((n) => channels[n].length > 1);
+  if (!names.length || t.length < 2) return [] as { name: string; d: string }[];
+  const span = Math.max(...t, 1);
+  return names.map((name) => {
+    const vals = channels[name];
+    const max = Math.max(...vals, 1);
+    const min = Math.min(...vals, 0);
+    const range = max - min || 1;
+    const stepX = 320 / (vals.length - 1 || 1);
+    const d = vals.map((v, i) => `${(i * stepX).toFixed(1)},${(70 - ((v - min) / range) * 70).toFixed(1)}`).join(' ');
+    return { name, d: `M${d}` };
+  });
+});
+
+function exportCsv(): void {
+  const csv = framesToCsv(toSerialFrames());
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `embedded-serial-${Date.now()}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  say('已导出 CSV');
+}
+
+async function syncEvidence(): Promise<void> {
+  const coursePackageId = props.coursePackageId || '嵌入式开发';
+  const lessonId = props.lessonId || 'hardware';
+  const experimentId = props.experimentId || 'embedded-real-serial';
+  const rx = frames.value.filter((f) => f.direction === 'rx').length;
+  const tx = frames.value.filter((f) => f.direction === 'tx').length;
+  const evidence: EmbeddedLessonEvidence = {
+    coursePackageId,
+    lessonId,
+    experimentId,
+    status: rx > 0 ? 'real-pass' : 'failed',
+    toolchain: boardProfile.value?.toolchain ?? '',
+    board: boardProfile.value?.id ?? '',
+    flashResult: manualFlash.value ? 'skipped' : 'passed',
+    serialSummary: `rx=${rx} tx=${tx}（真机串口）`,
+    checks: [{ id: 'real-rx', passed: rx > 0, note: rx > 0 ? '收到真机数据' : '未收到数据' }],
+    recordedAt: Date.now(),
+  };
+  recordEmbeddedEvidence(evidence);
+  emit('synced', evidence);
+  const res = await embeddedPushEvidence(evidence);
+  if ('error' in res) say(`证据同步失败：${fail(res)}`);
+  else say('证据已同步到服务器');
+}
+
+void loadBoards();
+
+onUnmounted(() => {
+  stopPoll();
+  if (sessionId.value) void embeddedClose(sessionId.value);
+});
+</script>
+
+<template>
+  <div class="ehp">
+    <div class="ehp-col">
+      <div class="ehp-h">板卡与工具链</div>
+      <label class="ehp-field">
+        <span>目标板</span>
+        <select v-model="boardId">
+          <option v-for="b in (boards.length ? boards : EMBEDDED_BOARD_PROFILES.map((x) => ({ id: x.id, chip: x.chip } as EmbeddedBoardDto)))" :key="b.id" :value="b.id">
+            {{ b.chip }}
+          </option>
+        </select>
+      </label>
+      <div class="ehp-req" v-if="boardProfile">{{ boardProfile.requirements.join(' · ') }}</div>
+      <div class="ehp-btns">
+        <button :disabled="busy" @click="runDetect">探测工具链</button>
+        <button v-if="needsProject" :disabled="busy" @click="runBuild">编译</button>
+        <button :disabled="busy" @click="runFlash">烧录（需确认）</button>
+      </div>
+      <div v-if="manualFlash" class="ehp-warn">
+        {{ boardProfile?.chip }} 的下载由图形工具（如 STC-ISP）完成：在工具里选 .hex、COM 口与波特率，点下载并按提示冷启动，再用下方真机串口验证。
+      </div>
+      <div v-if="toolResult" class="ehp-tool" :class="{ ok: toolResult.ok }">
+        <strong>{{ toolResult.kind }}</strong> — {{ toolResult.message }}
+        <div v-if="toolResult.hint" class="ehp-hint">{{ toolResult.hint }}</div>
+      </div>
+    </div>
+
+    <div class="ehp-col">
+      <div class="ehp-h">真机串口 / 远程实验台</div>
+      <div class="ehp-tabs">
+        <button :class="{ on: kind === 'serial' }" @click="kind = 'serial'">本机串口</button>
+        <button :class="{ on: kind === 'tcp' }" @click="kind = 'tcp'">TCP 远程</button>
+      </div>
+      <template v-if="kind === 'serial'">
+        <div class="ehp-field">
+          <span>串口</span>
+          <input v-model="port" list="ehp-ports" placeholder="COM5 / /dev/ttyUSB0" />
+          <datalist id="ehp-ports"><option v-for="p in ports" :key="p" :value="p" /></datalist>
+          <button class="ehp-mini" :disabled="busy" @click="loadPorts">枚举</button>
+        </div>
+        <div class="ehp-field"><span>波特率</span><input v-model.number="baud" type="number" /></div>
+        <div v-if="portsHint" class="ehp-hint">{{ portsHint }}</div>
+      </template>
+      <template v-else>
+        <div class="ehp-field"><span>主机</span><input v-model="host" placeholder="192.168.1.20" /></div>
+        <div class="ehp-field"><span>端口</span><input v-model.number="tcpPort" type="number" /></div>
+      </template>
+      <div class="ehp-btns">
+        <button v-if="!sessionId" :disabled="busy" @click="openSession">连接</button>
+        <button v-else class="danger" @click="closeSession">断开</button>
+      </div>
+
+      <div v-if="sessionId" class="ehp-io">
+        <div class="ehp-field send">
+          <input v-model="payload" placeholder="HEX（AA 03）或 ASCII，回车发送" @keyup.enter="send" />
+          <button @click="send">发送</button>
+        </div>
+        <div class="ehp-actions">
+          <button class="mini" @click="exportCsv">导出 CSV</button>
+          <button class="mini" @click="syncEvidence">同步证据</button>
+          <label class="ehp-chan">曲线取字节
+            <input v-model="curveChannelDef" style="width:80px" />
+          </label>
+        </div>
+        <svg v-if="curvePaths.length" class="ehp-curve" viewBox="0 0 320 72" preserveAspectRatio="none">
+          <path v-for="(p, i) in curvePaths" :key="p.name" :d="p.d" :stroke="i === 0 ? '#409eff' : '#67c23a'" fill="none" stroke-width="1.4" />
+        </svg>
+        <div class="ehp-frames">
+          <div v-for="f in frames.slice(-60)" :key="f.seq" class="ehp-frame" :class="[f.direction, { bad: !f.parsedOk }]">
+            <span class="dir">{{ f.direction }}</span>
+            <span class="hex">{{ f.hex }}</span>
+            <span class="asc">{{ f.ascii }}</span>
+            <span v-if="!f.parsedOk" class="badr">✗ {{ f.parsedReason }}</span>
+          </div>
+        </div>
+      </div>
+      <div v-else class="ehp-empty">连接后可收发光机数据、画曲线、导出 CSV。真实串口需装 serialport 与 USB 驱动。</div>
+    </div>
+
+    <div class="ehp-col log">
+      <div class="ehp-h">操作日志</div>
+      <div class="ehp-logline" v-for="(line, i) in log" :key="i">{{ line }}</div>
+      <div v-if="!log.length" class="ehp-empty">—</div>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.ehp { display: flex; gap: 14px; flex-wrap: wrap; }
+.ehp-col { flex: 1 1 260px; min-width: 240px; border: 1px solid var(--el-border-color-lighter); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.ehp-col.log { flex: 1 1 200px; max-height: 420px; overflow: auto; }
+.ehp-h { font-size: 12px; font-weight: 600; color: var(--el-text-color-secondary); letter-spacing: .04em; }
+.ehp-field { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.ehp-field > span { width: 56px; color: var(--el-text-color-secondary); flex: none; }
+.ehp-field input, .ehp-field select { flex: 1; min-width: 0; min-height: 34px; padding: 0 8px; border: 1px solid var(--el-border-color); border-radius: 6px; background: var(--el-bg-color); color: inherit; }
+.ehp-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.ehp-btns button { min-height: 34px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--el-color-primary); background: var(--el-color-primary); color: #fff; cursor: pointer; }
+.ehp-btns button:disabled { opacity: .5; cursor: not-allowed; }
+.ehp-btns button.danger { border-color: #f56c6c; background: #f56c6c; }
+.ehp-tabs { display: flex; gap: 6px; }
+.ehp-tabs button { flex: 1; min-height: 32px; border: 1px solid var(--el-border-color); background: transparent; border-radius: 6px; cursor: pointer; }
+.ehp-tabs button.on { border-color: var(--el-color-primary); color: var(--el-color-primary); background: var(--el-color-primary-light-9); }
+.ehp-mini, .ehp-actions .mini { min-height: 30px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--el-border-color); background: transparent; cursor: pointer; font-size: 12px; }
+.ehp-io { display: flex; flex-direction: column; gap: 8px; }
+.ehp-io.send { flex-direction: row; }
+.send button { min-height: 34px; padding: 0 14px; border-radius: 6px; border: 0; background: var(--el-color-primary); color: #fff; cursor: pointer; }
+.ehp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ehp-chan { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--el-text-color-secondary); }
+.ehp-curve { width: 100%; height: 72px; background: var(--el-fill-color-light); border-radius: 6px; }
+.ehp-frames { max-height: 220px; overflow: auto; border-top: 1px dashed var(--el-border-color); padding-top: 6px; display: flex; flex-direction: column; gap: 2px; }
+.ehp-frame { display: flex; gap: 8px; font-family: monospace; font-size: 12px; }
+.ehp-frame.tx .dir { color: var(--el-color-primary); }
+.ehp-frame.rx .dir { color: #67c23a; }
+.ehp-frame.bad .hex { color: #f56c6c; }
+.ehp-frame .dir { width: 20px; flex: none; }
+.ehp-frame .asc { color: var(--el-text-color-secondary); }
+.ehp-frame .badr { color: #f56c6c; }
+.ehp-req, .ehp-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.ehp-warn { font-size: 12px; color: #e6a23c; background: #fdf6ec; border-radius: 6px; padding: 8px; }
+.ehp-tool { font-size: 13px; padding: 8px; border-radius: 6px; background: var(--el-fill-color-light); }
+.ehp-tool.ok { background: #f0f9eb; }
+.ehp-empty { font-size: 12px; color: var(--el-text-color-secondary); }
+.ehp-logline { font-size: 12px; font-family: monospace; color: var(--el-text-color-regular); }
+</style>

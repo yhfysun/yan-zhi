@@ -587,6 +587,7 @@ const COURSE_SOURCES_BY_ID: Record<string, readonly string[]> = {
     'SLSA Specification. https://slsa.dev/spec/',
   ],
   'embedded-development': [
+    '新手开发板选购指南（类型/品牌/AI 板/避坑）. docs/新手开发板选购指南-2026-12-10.md',
     'Espressif ESP32-S3 Technical Reference Manual. https://www.espressif.com/en/support/document-downloads',
     'Arduino CLI Documentation. https://docs.arduino.cc/arduino-cli',
     'FreeRTOS Documentation. https://www.freertos.org/',

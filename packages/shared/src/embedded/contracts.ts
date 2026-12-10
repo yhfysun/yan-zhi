@@ -14,6 +14,15 @@
 /** 传输形态：应用内模拟 / 应用内回环 / 真实串口（P1 起）。 */
 export type EmbeddedTransportKind = 'simulated-device' | 'virtual-loopback' | 'real-serial';
 
+/** 板卡如何连主机（P1 真实串口枚举/打开的语义）。 */
+export type EmbeddedConnectKind = 'usb-cdc' | 'uart-bridge' | 'isp-serial';
+
+/** 工具链种类：命令白名单据此放行可执行文件。 */
+export type EmbeddedToolchainKind = 'arduino-cli' | 'esp-idf' | 'keil-c51' | 'none';
+
+/** 某课程模块在该板上的支持度。 */
+export type EmbeddedModuleSupport = 'native' | 'bit-bang' | 'external' | 'none';
+
 /** 板卡 profile：数据化描述，页面不散落板卡信息。 */
 export interface EmbeddedBoardProfile {
   readonly id: string;
@@ -25,6 +34,17 @@ export interface EmbeddedBoardProfile {
   readonly monitorCommandTemplate: string;
   readonly requirements: readonly string[];
   readonly docsUrl: string;
+  /** —— 以下 P1 新增，均可选，缺省不影响 P0 —— */
+  /** 编译/下载走哪套工具链（决定命令白名单）。 */
+  readonly toolchain?: EmbeddedToolchainKind;
+  /** 编译命令模板（白名单内、占位符替换后执行）。 */
+  readonly buildCommandTemplate?: string;
+  /** 工具链探测命令模板。 */
+  readonly detectCommandTemplate?: string;
+  /** 连接形态。 */
+  readonly connect?: EmbeddedConnectKind;
+  /** 课程模块（1–9）支持度矩阵，UI 据此给"这块板能做哪几课"。 */
+  readonly moduleSupport?: Readonly<Record<number, EmbeddedModuleSupport>>;
 }
 
 /** 实验检查项：全部通过才算实验完成（不允许「点击完成」代替证据）。 */

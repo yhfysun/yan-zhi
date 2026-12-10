@@ -7695,6 +7695,43 @@ try {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_game_revision_request ON game_project_revision(project_id, request_id) WHERE request_id IS NOT NULL');
 } catch {}
 
+// ── 嵌入式开发模式（P1）：实验证据落盘 + 工具链操作日志 ──
+// 方案红线：编译、烧录和串口输出不能只留在聊天气泡里，必须进入项目证据；
+// 但证据只存摘要（serial_summary 为帧计数+首尾 HEX，不含完整字节日志——完整日志留在本机）。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS embedded_lesson_evidence (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'guest',
+    course_package_id TEXT NOT NULL,
+    lesson_id TEXT NOT NULL,
+    experiment_id TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('simulated-pass','real-pass','failed')),
+    toolchain TEXT NOT NULL DEFAULT '',
+    board TEXT NOT NULL DEFAULT '',
+    build_log_digest TEXT NOT NULL DEFAULT '',
+    flash_result TEXT NOT NULL DEFAULT '',
+    serial_summary TEXT NOT NULL DEFAULT '',
+    checks_json TEXT NOT NULL DEFAULT '[]',
+    recorded_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_embedded_evidence_key
+    ON embedded_lesson_evidence(user_id, course_package_id, lesson_id, experiment_id, recorded_at DESC);
+`);
+db.exec(`
+  CREATE TABLE IF NOT EXISTS embedded_op_log (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'guest',
+    board_id TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('detect','build','flash','monitor','serial-open','serial-close')),
+    ok INTEGER NOT NULL CHECK (ok IN (0,1)),
+    kind TEXT NOT NULL DEFAULT '',
+    message_digest TEXT NOT NULL DEFAULT '',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_embedded_oplog_user
+    ON embedded_op_log(user_id, board_id, created_at DESC);
+`);
+
 db.exec(`
   CREATE TABLE IF NOT EXISTS game_evidence (
     id TEXT PRIMARY KEY,

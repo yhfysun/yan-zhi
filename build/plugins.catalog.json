@@ -36,7 +36,7 @@
       "kind": "mode",
       "modeKey": "embedded",
       "label": "嵌入式开发模式",
-      "desc": "板卡 · 编译烧录 · 串口调试 · 实验证据",
+      "desc": "板卡 · 编译烧录 · 串口调试 · 协议曲线 · 实验证据",
       "icon": "Cpu",
       "route": "/embedded",
       "backendEntry": "apps/server/src/plugins/embedded-mode.ts",
