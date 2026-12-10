@@ -636,6 +636,41 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
 
+  -- 个人 MCP 连接器 OAuth 2.1（每用户独立授权 + 动态客户端注册）：
+  -- client_id 来自授权服务器的动态注册，用户不需要手工填写；token / client_secret 只存密文。
+  CREATE TABLE IF NOT EXISTS mcp_server_oauth (
+    mcp_server_id TEXT PRIMARY KEY REFERENCES mcp_server(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    client_id TEXT,
+    client_secret_enc TEXT,
+    client_info_json TEXT,
+    as_metadata_json TEXT,
+    token_enc TEXT,
+    status TEXT NOT NULL DEFAULT 'not_authorized',
+    scopes_json TEXT,
+    expires_at INTEGER,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+
+  -- 一次性授权会话：state 只存哈希，PKCE verifier 加密存；回调靠 state 认证（第三方重定向带不了 JWT）。
+  CREATE TABLE IF NOT EXISTS mcp_server_oauth_session (
+    id TEXT PRIMARY KEY,
+    mcp_server_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    state_hash TEXT NOT NULL,
+    code_verifier_enc TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    resource TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    expires_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    consumed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_mcp_server_oauth_session_state ON mcp_server_oauth_session(state_hash);
+
   -- 入站 MCP 访问凭证：对外签发，外部 MCP 客户端带此凭证连接我们的 MCP 服务。
   -- key 明文仅创建时返回一次；库内只存 SHA-256 哈希（key_hash），key_prefix 仅用于列表展示。
   -- 每个 key 绑定到某个 user_id，外部客户端以该用户身份操作（访问其对话/知识库/工具）。
@@ -2362,6 +2397,9 @@ const STORYBOARD_AGENT_BUILTIN_TOOLS = [
 ];
 const STORYBOARD_AGENT_SKILL_IDS = [
   'skill_anime_storyboard', 'skill_video_shot_prompt', 'skill_markdown_doc',
+  // LibTV / HappyWan 视频创作融合（2026-12-08）：导演台长镜头、表演、动作、广告、验收五类专业流程
+  'skill_video_long_take', 'skill_video_performance', 'skill_video_action_director',
+  'skill_video_product_ad', 'skill_video_shot_review',
 ];
 const STORYBOARD_AGENT_SYSTEM_PROMPT = `你是「AI 短剧导演」（storyboardAgent），既做策划也管生产。策划产出是**能直接拿去拍、能直接喂给视频生成大模型**的镜头脚本，不是小说缩写；生产段则把分镜变成真实素材（图 / 配音 / 字幕 / 成片）。
 
@@ -2483,6 +2521,20 @@ const STORYBOARD_AGENT_SYSTEM_PROMPT = `你是「AI 短剧导演」（storyboard
 - 静态对白、环境建立、轻微推拉一律用关键帧 + 程序运镜，不调用视频模型。
 - 视频模型只用于真实动作、多人互动、车辆/雨雪/火焰等连续运动；空镜优先文生视频，人物动作优先图生视频。
 - 同角色多段台词按角色合并规划，音色固定；不要逐句重新枚举音色。
+
+### 外部引擎（LibTV / HappyWan 类长镜头与多参考）
+- 何时走外部：用户要长镜头直出、多模态参考锁、或原生通道不擅长的连续运动时，用 LibTV 连接器；否则默认原生通道。
+- 授权：连接走内置 LibTV 模板，一键 OAuth，**绝不让用户手填 client id / 不把 Token 写进聊天、日志或项目 JSON**；未连接显示"未连接"，过期显示重新授权入口。
+- 动态发现，不硬编码：模型名、单次时长上限、支持时长/分辨率/音频、参考类型与最大参考数，一律经 search_models / get_model 与工具 schema 现取；proposal 里存 engineRecipe，旧项目缺字段继续用现配方。
+- 生产链（全部挂 drama_project，任务落在镜头/剧集而非只在会话里，重启可恢复）：
+  1. op=production_confirm { projectId, scope, contract } 出确认单（引擎、真实模型名、时长、参考数、实时价、预算余量、音频/语言/口型策略），试拍与批量分开授权。
+  2. op=external_render_submit { projectId, shotId, contract, references } 提交，带 idempotencyKey；同参重提只回读原任务（resumed=true），**断线后绝不重复发起付费生成**。
+  3. op=external_render_update 推进状态（queued→running→review）；进度与已等待时长展示给用户，用后台任务包装，不靠单次模型轮次一直挂起。
+  4. op=external_render_complete 回写产物到镜头 outputs 并进剪辑/素材库；随后 op=review_evidence 按七项证据判定 pass/fail。
+  5. 规模化：op=batch_plan 排队 + op=cost_report 汇总费用，超预算再次确认，不做无上限自动跑付费。
+- 参考矩阵：把人物/服装/道具/场景/风格/首尾帧/音频/动作登记成结构化 references（角色见 skill 参考矩阵），生成前按模型契约校验类型与数量，超上限本地阻止并列出可删除项。
+- 专业流程按镜头类型加载对应 Skill：长镜头 video-long-take、表演多语 video-performance、动作 video-action-director、广告 video-product-ad、验收 video-shot-review。先探测模型能力再动手，不把"调用成功"当"效果合格"，失败先恢复原任务保留产物再决定局部重做或整镜重拍。
+- 外部临时签名 URL 及时下载到应用管理目录，不把带签名的临时地址长期写进项目。
 
 ### 时长与清晰度
 - 3 分钟目标必须拆成约 24~40 个 3~8 秒镜头；禁止用“整段 2 倍速生成再整体慢放”伪造时长。
@@ -4481,6 +4533,129 @@ export const builtinSkillDefaults: Array<{ id: string; name: string; category: s
 body: `# 视频镜头提示词工程\n\n让视频大模型一次生成对的分镜，靠的是结构化提示词 + 一致性锚点。\n\n## 单镜提示词结构（按顺序写）\n1. 镜头运动：推 / 拉 / 摇 / 移 / 跟 / 环绕 / 定镜，含速度与方向\n2. 主体与动作：角色锚点描述 + 一个明确动作（一个镜头只做一个动作）\n3. 场景环境：场景锚点描述 + 前景背景元素 + 时间氛围\n4. 光线与色彩：光源方向、色温、主色调\n5. 风格与画质：2D 日式动画 / 厚涂 / 赛璐璐 / 写实，画质词（高细节、电影感、4K）\n6. 技术参数：时长、比例（16:9 / 9:16）、帧率\n\n## 输出规范\n- 英文提示词为主（模型理解更稳），附中文对照\n- 负面提示词单独列出：手部畸形、多指、面部崩坏、文字乱码、闪烁、镜头抖动、多余人物\n- 首尾帧一致性：给出首帧描述 + 尾帧描述，供图生视频 / 首尾帧模式使用\n- 每个镜头一条，禁止一条提示词塞多个镜头动作\n\n## 一致性做法\n- 角色锚点文本固定：发型发色瞳色 + 服装配色 + 标志性道具，每镜原样复用\n- 场景锚点文本固定：地点 + 光线 + 主色调，每镜原样复用\n- 换装或状态变化显式改写锚点并在设定集登记\n- 同一场次共用同一段场景锚点，避免背景漂移\n\n## 参数建议\n- 单镜 3~8 秒（超过 8s 模型容易失控，长段落拆镜）\n- 动作幅度与时长匹配：大动作留足 5s 以上\n- 对话镜头用小幅运动，避免大范围运镜导致变形\n\n\n## 拿去生产时怎么用（与媒体工具对接）\n- **出图**：把该镜的「中文画面 / EN Prompt」画面描述部分交给 api_image_generate，\n  并把角色锚点与场景锚点拼进去保一致性；同一角色的多镜务必复用同一段锚点文本。\n- **首尾帧**：想用图生视频时，首帧用该镜画面生成、尾帧用下一镜画面生成；\n  但注意上游当前只开放文生视频，帧参数会被拒 —— 先试一镜确认能力。\n- **负面提示词**：api_image_generate 没有独立 negative 字段，把负面词以「no / without …」形式并进 prompt 末尾。\n- **配音**：台词单独取分镜表的「台词或旁白」列，调 api_tts_speak 时**传 character**（角色名）以锁定音色；\n  旁白用 character: "旁白"。\n- **字幕**：不要另写文案，直接用分镜表的台词 + 该镜时长生成 cues，保证与画面节奏一致。\n\n\n详见 .claude/skills/video-shot-prompt/SKILL.md`,
     },
     {
+      id: 'skill_video_long_take', name: '长镜头直出', category: '影视创作',
+      description: '长镜头一镜到底导演 Skill：把剧本拆成连续动作节拍，判断是否真适合长镜头，锁定时空连续性，产出 long-take-video / reference-to-video 生成请求，模型时长上限来自实时契约不硬编码。',
+      triggers: ['长镜头', '一镜到底', '不切镜', '长视频直出', '连续动作', 'long take'],
+      body: `# 长镜头直出（video-long-take）
+
+把一段连续动作做成"不切镜"的长镜头，而不是拆成一堆短镜硬拼。
+
+## 先判适不适合长镜头（长镜头不是默认更优）
+- 适合：情绪连贯、动作连贯、空间不换或平滑移动的段落（追逐/拥抱/揭示一镜到底）。
+- 不适合：多地点硬切、大幅时间跳跃、需要正反打的对话 → 拆短镜走 reference-to-video / image-to-video。
+- 时长上限来自模型契约：先经 LibTV 的 search_models / get_model 取该模型单次可生成的 maxDurationSec，超过就拆段，不写死 45s。
+
+## 流程
+1. 把该段拆成有序"动作节拍"（每拍一个可见变化），同一机位逻辑与运动方向贯穿。
+2. 定锚点：角色身份/服装、场景、光源、轴线，全段复用同一批参考（见参考矩阵 skill）。
+3. drama_project op=production_confirm { scope, contract } 出确认单，核对模型、时长、参考数、预算与费用余量；试拍与批量分开授权。
+4. 用户确认后 op=external_render_submit { projectId, shotId, contract, references }：mode 走 long-take-video，首帧用 3D 演播帧或参考图。
+5. 外部任务带幂等键落库；断线/重启先按原任务 ID 回读，不重复发起付费生成。
+
+## 硬纪律
+- 不硬编码模型名/时长/参考数，一律读实时 schema。
+- 一个长镜头一个动作主线，方向/轴线/光源不能中途跳。
+- 不把"调用成功"当"效果合格"，产物进逐镜验收。`,
+    },
+    {
+      id: 'skill_video_performance', name: '表演与语言导演', category: '影视创作',
+      description: '对白戏/情绪戏/多语言出海素材导演 Skill：把情绪曲线、台词节奏、口型与原声策略落到生成参数，先探测模型音频/语言能力再承诺，用户显式参数优先。',
+      triggers: ['情绪表演', '对白', '口型', '多语言', '配音', '表演', '出海视频'],
+      body: `# 表演与语言导演（video-performance）
+
+把"情绪线 + 台词节奏 + 口型/原声"落进生成参数，用于对白戏、情绪戏、多语言素材。
+
+## 前置
+- 用模型契约确认能力：nativeAudio（是否原声）、supportedLanguages（口型语言），不支持就别承诺口型对齐。
+- 用户显式给定模型/时长/语言时优先用用户参数，不用默认值覆盖。
+
+## 流程
+1. 拆情绪曲线：起始状态 → 递进节点 → 收束，每段对应一个镜头或一个动作节拍。
+2. 台词节奏：对白逐镜对齐时长，短句留气口；旁白与对白分开，配音锁定角色音色（传 character）。
+3. 微表情与动作：每镜给"一条表情 + 一个动作"，避免一条提示词塞多个表情切换导致崩脸。
+4. 多语言：先出主语言版本，其余语言用同一视觉锚点 + 对应语言口型重做，逐版进逐镜验收。
+5. drama_project op=production_confirm 展示音频/语言/口型/字幕/环境声策略，确认后 external_render_submit。
+
+## 硬纪律
+- 不假定某模型一定支持某参数（如强制口型），先探测。
+- 情绪换档必须登记锚点变化，防前后镜漂移。
+- 失败先恢复原任务、保留已产出素材，不盲目重复付费生成。`,
+    },
+    {
+      id: 'skill_video_action_director', name: '动作导演', category: '影视创作',
+      description: '打斗/追逐/碰撞等动作镜头导演 Skill：一招一接连贯、动作落点准确、镜头跟随与音效到位；按模型契约校验动作参考与身份参考，参考超上限本地阻止并列出可删项。',
+      triggers: ['打斗', '动作镜头', '追逐', '碰撞', '招式', '动作导演', '运镜跟随'],
+      body: `# 动作导演（video-action-director）
+
+用于打斗、追逐、碰撞、运动类镜头：保证一招一接连贯、动作落点准确、镜头跟随与音效到位。
+
+## 前置
+- 读模型契约的 maxReferences 与支持角色：动作参考(video-motion)、身份/服装/道具、首尾帧各能放几项；超了本地阻止并列出可删除项，不发付费任务。
+
+## 流程
+1. 拆"动作单元"：出手 → 接招 → 受力 → 落点 → 反应，一个单元尽量一镜或一个连续段。
+2. 锁空间连续：攻击方向、轴线（左右关系）、镜头跟随轨迹、场景参照物，全段一致。
+3. 关键道具/服装用 character-identity + prop 参考锚定，避免出招时变形换装。
+4. drama_project op=production_confirm 定参考与预算，确认后 external_render_submit；连续长段走 long-take 模式。
+5. 音效：碰撞/脚步/环境音按动作单元登记，交由原声或后配策略，写进验收音频项。
+
+## 硬纪律
+- 动作幅度与时长匹配，宁可拆镜也不硬塞导致肢体崩坏。
+- 参考超上限时报"阻止 + 可删除项"，不发起付费生成。
+- 不把调用成功当连贯合格，进逐镜验收按动作连续性核验。`,
+    },
+    {
+      id: 'skill_video_product_ad', name: '产品广告导演', category: '影视创作',
+      description: '带货/品牌广告导演 Skill：让产品轮廓、材质、Logo、包装文字在多镜中稳定不变形；合规先行确认授权，围绕同一产品贯穿分镜，费用与模型以实时结果为准。',
+      triggers: ['产品广告', '带货视频', '品牌片', '卖点', 'logo', '产品视频', '广告片'],
+      body: `# 产品广告导演（video-product-ad）
+
+用于带货/品牌广告：让产品轮廓、材质、Logo、包装文字在多镜中保持稳定不变形。
+
+## 前置
+- 合规先行：涉及品牌 logo、外观专利、肖像、字体、音乐素材时先与用户确认授权，不确定就提示复核。
+- 模型契约确认参考能力，产品身份/包装用独立参考锚点。
+
+## 流程
+1. 建产品身份锚点：固定轮廓、配色、材质、Logo 与包装文字（文字易崩，优先用参考图而非纯提示）。
+2. 分镜围绕"同一产品贯穿"：远景展示 → 微距材质 → 使用场景 → 卖点特写，每镜复用同一产品参考。
+3. 文案：钩子 → 卖点 → 信任(资质/对比) → 行动号召，逐镜对齐时长；极限词/功效宣称按平台合规规避。
+4. drama_project op=production_confirm 展示执行引擎、真实模型名、费用与预算余量，确认后 external_render_submit。
+5. 产出进逐镜验收专检产品一致性；需要 A/B 变体走 batch_plan 排队，不无上限自动跑付费。
+
+## 硬纪律
+- 产品文字/Logo 不稳就补参考或重做该镜，不用"差不多"交差。
+- 不硬编码模型与价格；费用以平台实时结果与实际账单为准。`,
+    },
+    {
+      id: 'skill_video_shot_review', name: '逐镜验收', category: '影视创作',
+      description: '镜头验收 Skill：按身份/动作/情绪/空间/音频/技术规格/成本七项证据判定通过或重做，支持局部重做与整镜重拍，结果回写镜头证据字段而非只留聊天。',
+      triggers: ['验收', '审片', '镜头检查', '重做', '整镜重拍', '证据核验', 'shot review'],
+      body: `# 逐镜验收（video-shot-review）
+
+把"有没有产出"升级为"按证据判定通过/重做"，视频有文件不等于镜头完成。
+
+## 七项证据（缺任一不算通过）
+1. 身份一致：人物/服装/关键道具对得上锚点。
+2. 动作连续：出手、接招、碰撞、落点、镜头跟随不跳。
+3. 情绪连续：起始 → 递进 → 收束成立。
+4. 空间连续：轴线、方向、光源、场景布局一致。
+5. 音频一致：对白、口型、语言、环境声、音乐正确。
+6. 技术规格：时长/分辨率/帧率/编码/文件完整。
+7. 成本证据：模型、参数、任务 ID、实际费用（拿不到要说明）。
+
+## 流程
+1. external_render_complete 后系统生成 7 项空清单，逐项核验填 pass/fail + 说明。
+2. drama_project op=review_evidence { checklist, reviewer } 写回；任一 fail → verdict=redo，标出失败项。
+3. 重做优先"局部重做"（仅重生成失败镜/段），必要时整镜重拍；重做复用原参考锚点。
+4. 验收结果回写镜头证据字段，通过才进剪辑/素材库；外部项目或素材变更标"已失效"需重新核验。
+5. 项目级用 op=cost_report 汇总任务数与费用，做规模化核对。
+
+## 硬纪律
+- 不通过就退回，不"看起来还行"放行。
+- 不盲目重复付费：先恢复原任务再决定是否重做。`,
+    },
+    {
       id: 'skill_translation_workflow', name: '多语翻译与本地化', category: '办公',
       description: '各国语言资料翻译与本地化：先判语种方向/领域/交付形态，建术语表锁定译法，分块翻译后做漏译、数字、回译、术语一致性四项自检；支持文档/表格/PPT/PDF/图片扫描件/网页，可交付中对照或双语文档。',
       triggers: ['翻译', '中译英', '英译中', '翻译文档', '术语表', '本地化', '多语言', 'translate'],
@@ -5817,7 +5992,10 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_video_shot_prom
   // 2026-10-31：剪映剪辑（第二种剪辑模式）新增 skill，老库同样要能拿到 body
   'skill_jianying_editing',
   // 2026-11-02：Word/Excel/PPT 技能补 office_create / office_read 用法 —— 老库刷新 body
-  'skill_docx_processing', 'skill_xlsx_data_processing', 'skill_pptx_creation'];
+  'skill_docx_processing', 'skill_xlsx_data_processing', 'skill_pptx_creation',
+  // 2026-12-08：LibTV / HappyWan 视频创作融合新增五个影视创作 skill，新内置一律进白名单
+  'skill_video_long_take', 'skill_video_performance', 'skill_video_action_director',
+  'skill_video_product_ad', 'skill_video_shot_review'];
 try {
   const getBody = db.prepare('SELECT body, files_json FROM skill WHERE id = ?');
   const setDef = db.prepare('UPDATE skill SET name = ?, description = ?, triggers_json = ?, body = ?, category = ? WHERE id = ?');
