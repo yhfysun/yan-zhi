@@ -122,6 +122,7 @@ import { activePresetName, planOpenings, planWalls } from './designStudioPlanSto
 import { currentSitePlan } from './designStudioSitePlan';
 import { allFloorIds, floorLevel, floorModel, floorModels } from './designStudioFloors';
 import {
+  buildStructuralFrame,
   dynamicShellFloorIds,
   geoOffsetFromExtents,
   hasDynamicShellFloors,
@@ -1262,19 +1263,56 @@ function buildHouse(materials: SceneMaterials): void {
     }
   }
 
+  // ---- 结构域：按真实动态楼层生成轴网柱 + 楼板（不再写死三层演示）----
   const columnMaterial = new THREE.MeshStandardMaterial({
     color: 0x6f7774,
     roughness: 0.7,
     metalness: 0.04,
     wireframe: true,
   });
-  for (const x of [-5.6, 0, 5.6]) {
-    for (const z of [-3.4, 0, 3.4]) {
-      const column = addBox(structureGroup, [0.28, 5.8, 0.28], [x, 2.9, z], columnMaterial, 'frame-column-a1');
+  const frameLevels = buildStructuralFrame(
+    allFloorIds()
+      .filter((id) => planWalls(id).length > 0)
+      .map((id) => ({
+        id,
+        baseM: walkBaseOf(id),
+        wallHeightM: wallHeightOf(id),
+        extents: { ...wallExtents(id), hasWalls: true },
+      })),
+  );
+  for (const level of frameLevels) {
+    for (const col of level.columns) {
+      const column = addBox(
+        structureGroup,
+        [0.28, level.wallHeightM, 0.28],
+        [geoToSceneX(col.x), level.baseM + level.wallHeightM / 2, geoToSceneZ(col.z)],
+        columnMaterial,
+        `frame-column-${level.id}`,
+      );
       column.castShadow = false;
+      column.userData.kind = 'column';
     }
+    // 楼板：站在其上的结构板（中心标高 = 该层 base）
+    const slab = addBox(
+      structureGroup,
+      [level.slab.w / 1000 + 0.1, 0.16, level.slab.d / 1000 + 0.1],
+      [geoToSceneX(level.slab.cx), level.baseM - 0.08, geoToSceneZ(level.slab.cy)],
+      columnMaterial,
+      `struct-slab-${level.id}`,
+    );
+    slab.castShadow = false;
+    slab.userData.kind = 'column';
   }
-  addBox(structureGroup, [13.8, 0.16, 8.6], [0, 3.12, 0], columnMaterial, 'slab-floor2');
+  // 兜底：无任何有墙楼层时保留一片参考板，避免结构域整片空白（演示语义）
+  if (!frameLevels.length) {
+    for (const x of [-5.6, 0, 5.6]) {
+      for (const z of [-3.4, 0, 3.4]) {
+        const column = addBox(structureGroup, [0.28, 5.8, 0.28], [x, 2.9, z], columnMaterial, 'frame-column-a1');
+        column.castShadow = false;
+      }
+    }
+    addBox(structureGroup, [13.8, 0.16, 8.6], [0, 3.12, 0], columnMaterial, 'slab-floor2');
+  }
 
   shellGroup.add(floorOneGroup, floorTwoGroup, floorThreeGroup, structureGroup);
 }
