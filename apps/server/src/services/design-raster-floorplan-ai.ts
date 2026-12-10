@@ -2,6 +2,7 @@
 // 视觉模型只负责矢量化，不做语义几何的静默猜测；结果仍必须过 parseFloorplanSvg 与江西规则。
 
 import { extractJsonObject } from './design-room-graph-ai.js';
+import { guardRasterSvg, unwrapModelSvg } from './design-raster-svg.js';
 import { loadModelRow } from './model-row.js';
 import { chatViaRow } from './llm-call.js';
 
@@ -27,10 +28,6 @@ const SYSTEM_PROMPT = [
   '多层户型必须给每个 <rect> 标 data-floor（首层为 1，逐层递增），楼梯在每层各画一个 stair 房间。',
   '不要输出解释文字、Markdown 或代码块围栏。',
 ].join('\n');
-
-function cleanSvg(value: unknown): string {
-  return typeof value === 'string' ? value.trim() : '';
-}
 
 export async function rasterFloorplanSvg(
   request: RasterFloorplanRequest,
@@ -79,11 +76,10 @@ export async function rasterFloorplanSvg(
   }
 
   const parsed = extractJsonObject(content);
-  const svg = cleanSvg((parsed as { svg?: unknown } | null)?.svg);
+  const svg = unwrapModelSvg((parsed as { svg?: unknown } | null)?.svg);
   if (!svg) throw new Error('AI 返回格式异常（结果里没有可解析的 svg 字段），请重试或更换提示词');
-  if (!/<rect\b/i.test(svg)) throw new Error('AI 矢量化结果没有房间矩形，请重试');
-  if (/<image\b/i.test(svg)) throw new Error('AI 返回的 SVG 仍包含位图，不能入库');
-  if (/<g\b[^>]*\stransform\s*=/i.test(svg)) throw new Error('AI 返回的 SVG 包含 transform，不能入库');
+  const guard = guardRasterSvg(svg);
+  if (!guard.ok) throw new Error(guard.message);
 
   const warnings = [
     '栅格图识别结果是模型推断，入库后请在平面/求解结果中复核房间类型和尺寸',
