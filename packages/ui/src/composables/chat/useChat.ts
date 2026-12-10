@@ -4689,6 +4689,33 @@ ${q.text}
     },
     { immediate: true },
   );
+
+  // 电脑操作卡片依赖工具回执还原当前窗口、动作序号、验收与证据。
+  // 历史消息为省内存会剥掉工具正文，这里只对最近 8 轮的 computer_control_* 回执做后台补拉；
+  // 卡片本身仍保持收起，不展开完整参数/模型思考。
+  const computerUseResultHydrating = new Set<string>();
+  watch(
+    () => [store.currentConvId, messageRounds.value, toolResultIndex.value] as const,
+    ([conversationId, rounds]) => {
+      if (!conversationId) return;
+      const toolCalls = rounds.slice(-8).flatMap((round) => [
+        ...round.allToolCalls,
+        ...round.steps.flatMap((step) => step.toolCalls),
+      ]);
+      for (const toolCall of toolCalls) {
+        if (!String(toolCall?.toolName || '').startsWith('computer_control_') || !toolCall?.id) continue;
+        const result = toolResultIndex.value.get(toolCall.id);
+        if (!result || result.content !== null) continue;
+        const key = `${conversationId}:${toolCall.id}`;
+        if (computerUseResultHydrating.has(key)) continue;
+        computerUseResultHydrating.add(key);
+        void store.fetchToolResult(conversationId, toolCall.id).finally(() => {
+          computerUseResultHydrating.delete(key);
+        });
+      }
+    },
+    { immediate: true },
+  );
   /** 展开某个 call_agent 卡片 → 拉该子智能体的内部步骤 */
   function requestSubAgentDetails(toolCallId: string): void {
     if (!toolCallId) return;

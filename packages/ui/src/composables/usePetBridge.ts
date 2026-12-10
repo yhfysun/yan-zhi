@@ -19,6 +19,7 @@ import {
   type PetStats,
 } from '../stores/pet'
 import { useMemoryStore } from '../stores/memory'
+import { API_BASE, buildRequestHeaders } from '../api/client'
 import { useAgentStore } from '../stores/agent'
 import { useSpaceStore } from '../stores/space'
 
@@ -253,8 +254,17 @@ export function usePetBridge() {
   async function loadPetMemory() {
     petStats.value = readLocalStats() || emptyPetStats()
     try {
-      const r = await mem.loadMemories?.({ dimension: 'pet', page: 1, pageSize: 5 })
-      const rows = Array.isArray(r?.rows) ? r.rows : []
+      // ★ 2026-12-08：只拉 5 条做统计，不得覆写共享 store 的 pageSize（曾把用户在记忆库
+      // 选的每页条数偷偷打回 5）。走轻量 fetch，完全不碰 store 状态
+      const headers = buildRequestHeaders({ 'Content-Type': 'application/json' });
+      if (!headers.Authorization) {
+        const token = localStorage.getItem('auth_token');
+        if (token) headers.Authorization = `Bearer ${token}`;
+      }
+      const json = await fetch(`${API_BASE}/memory/list?${new URLSearchParams({ dimension: 'pet', page: '1', pageSize: '5' })}`, { headers })
+        .then((r) => r.json())
+        .catch(() => ({ error: 'fetch failed' }));
+      const rows = Array.isArray(json?.data) ? json.data : Array.isArray(json?.data?.items) ? json.data.items : []
       const fromServer = petStatsFromRows(rows)
       if (fromServer) {
         petStats.value = fromServer

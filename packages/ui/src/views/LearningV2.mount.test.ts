@@ -650,7 +650,7 @@ describe('LearningV2', () => {
 
   it('renders all 22 zero-base subjects and eight surfaces', async () => {
     const host = await mountPage();
-    expect(host.querySelectorAll('[data-subject], [data-programming-subject-package]')).toHaveLength(38);
+    expect(host.querySelectorAll('[data-subject], [data-programming-subject-package]')).toHaveLength(39);
     expect(host.querySelectorAll('[data-page]')).toHaveLength(8);
     expect(host.textContent).toContain('党史');
     expect(host.textContent).toContain('编程');
@@ -852,7 +852,7 @@ describe('LearningV2', () => {
       .find((item) => item.textContent?.includes('编程算法')) as HTMLButtonElement;
     technology.click();
     await nextTick();
-    expect(host.querySelectorAll('[data-programming-subject-package]')).toHaveLength(17);
+    expect(host.querySelectorAll('[data-programming-subject-package]')).toHaveLength(18);
     expect(host.querySelector('[data-subject="programming"]')).toBeNull();
     (host.querySelector('[data-programming-subject-package="java-enterprise"]') as HTMLButtonElement).click();
     await nextTick();
@@ -868,10 +868,10 @@ describe('LearningV2', () => {
     await nextTick();
 
     expect(host.querySelector('[data-programming-subject-package]')).toBeTruthy();
-    expect(host.querySelectorAll('[data-programming-subject-package]')).toHaveLength(17);
+    expect(host.querySelectorAll('[data-programming-subject-package]')).toHaveLength(18);
     expect(host.querySelector('[data-subject="programming"]')).toBeNull();
     expect(host.querySelector('[data-subject="algorithms"]')).toBeTruthy();
-    expect(technology.querySelector('small')?.textContent).toBe('18');
+    expect(technology.querySelector('small')?.textContent).toBe('19');
     expect(host.textContent).toContain('Java 企业级后端');
     expect(host.textContent).toContain('Python');
     expect(host.textContent).toContain('C++');
@@ -901,7 +901,7 @@ describe('LearningV2', () => {
     const technology = host.querySelector('[data-mobile-subject-category="technology"] .lv2-mobile-subject-group-head') as HTMLButtonElement;
     technology.click();
     await nextTick();
-    expect(host.querySelectorAll('[data-mobile-programming-package]')).toHaveLength(17);
+    expect(host.querySelectorAll('[data-mobile-programming-package]')).toHaveLength(18);
     expect(host.querySelector('[data-mobile-programming-package="go-cloud"]')?.textContent).toContain('Go');
 
     technology.click();

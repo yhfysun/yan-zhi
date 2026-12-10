@@ -124,6 +124,13 @@ public class RcAgent
   [DllImport("user32.dll")] public static extern bool GetCursorInfo(out CURSORINFO ci);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
   [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonitorEnumProc proc, IntPtr data);
+  // ---- Game Pilot 增量能力（窗口枚举 / 窗口矩形 / 可见性 / 枚举回调）----
+  [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc proc, IntPtr data);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  public delegate bool EnumProc(IntPtr h, IntPtr data);
   [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO info);
   public delegate bool MonitorEnumProc(IntPtr hMonitor, IntPtr hdc, ref RECT rect, IntPtr data);
   [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
@@ -148,6 +155,11 @@ public class RcAgent
   const uint KEYEVENTF_KEYUP = 0x0002;
   const uint KEYEVENTF_UNICODE = 0x0004;
   const uint INPUT_KEYBOARD = 1;
+  const uint INPUT_MOUSE = 0;
+  const uint MOUSEEVENTF_MOVE = 0x0001;
+  // Game Pilot 按住态：统一释放的唯一真相源（暂停/接管/停止/退出都必须清零）
+  static HashSet<byte> heldKeys = new HashSet<byte>();
+  static bool heldLeft = false, heldRight = false, heldMiddle = false;
 
   static JavaScriptSerializer js = new JavaScriptSerializer();
   static object outLock = new object();
@@ -236,6 +248,16 @@ public class RcAgent
     if (op == "type") { DoType(m, id); return; }
     if (op == "frame") { CaptureOnce(GetDouble(m, "scale", frameScalePct / 100.0), (int)GetDouble(m, "quality", frameQuality), id, GetInt(m, "mon", -1)); return; }
     if (op == "stream") { ApplyStream(m); EmitEvent(Ok(id)); return; }
+    // ---- Game Pilot：只增不改，旧指令行为保持不变 ----
+    if (op == "gp_windows") { EmitEvent(GpWindows(id)); return; }
+    if (op == "gp_foreground") { EmitEvent(GpForeground(id)); return; }
+    if (op == "gp_focus") { GpFocus(m, id); return; }
+    if (op == "gp_capture") { GpCapture(m, id); return; }
+    if (op == "gp_move_slices") { GpMoveSlices(m, id); return; }
+    if (op == "gp_button") { GpButton(m, id); return; }
+    if (op == "gp_keydown") { GpKey(m, id, true); return; }
+    if (op == "gp_keyup") { GpKey(m, id, false); return; }
+    if (op == "gp_release_all") { GpReleaseAll(id); return; }
     EmitEvent(Err(id, "unknown op: " + op));
   }
 
@@ -550,6 +572,220 @@ public class RcAgent
     ImageCodecInfo[] codecs = ImageCodecInfo.GetImageEncoders();
     foreach (ImageCodecInfo c in codecs) if (c.FormatID == ImageFormat.Jpeg.Guid) return c;
     throw new InvalidOperationException("jpeg codec missing");
+  }
+
+  // ---- Game Pilot：窗口绑定 / 采集 / 30Hz 输入 ----
+
+  static Dictionary<string, object> GpWindows(int id)
+  {
+    ArrayList arr = new ArrayList();
+    EnumWindows(delegate(IntPtr h, IntPtr data)
+    {
+      if (!IsWindowVisible(h)) return true;
+      StringBuilder sb = new StringBuilder(256);
+      GetWindowText(h, sb, 256);
+      string title = sb.ToString();
+      if (title.Length == 0) return true;
+      RECT r; if (!GetWindowRect(h, out r)) return true;
+      int w = r.Right - r.Left, hh = r.Bottom - r.Top;
+      if (w <= 0 || hh <= 0) return true;
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      Dictionary<string, object> d = new Dictionary<string, object>();
+      d["hwnd"] = h.ToInt64();
+      d["pid"] = (int)pid;
+      d["title"] = title;
+      d["x"] = r.Left; d["y"] = r.Top; d["w"] = w; d["h"] = hh;
+      d["minimized"] = IsIconic(h);
+      arr.Add(d);
+      return true;
+    }, IntPtr.Zero);
+    Dictionary<string, object> ev = Ok(id);
+    ev["foreground"] = GetForegroundWindow().ToInt64();
+    ev["windows"] = arr;
+    return ev;
+  }
+
+  static Dictionary<string, object> GpForeground(int id)
+  {
+    IntPtr fg = GetForegroundWindow();
+    StringBuilder sb = new StringBuilder(256);
+    GetWindowText(fg, sb, 256);
+    Dictionary<string, object> ev = Ok(id);
+    ev["hwnd"] = fg.ToInt64();
+    ev["title"] = sb.ToString();
+    return ev;
+  }
+
+  static void GpFocus(Dictionary<string, object> m, int id)
+  {
+    long hwnd = (long)GetDouble(m, "hwnd", 0);
+    IntPtr h = new IntPtr(hwnd);
+    bool ok = SetForegroundWindow(h);
+    Thread.Sleep(30);
+    Dictionary<string, object> ev = Ok(id);
+    ev["focused"] = GetForegroundWindow() == h;
+    ev["setForeground"] = ok;
+    EmitEvent(ev);
+  }
+
+  // 目标窗口裁剪 -> 固定分辨率缩放 -> JPEG。先推帧再推事件：Node 侧 await 事件时帧必已到达。
+  static void GpCapture(Dictionary<string, object> m, int id)
+  {
+    long hwnd = (long)GetDouble(m, "hwnd", 0);
+    IntPtr h = new IntPtr(hwnd);
+    int tw = (int)GetDouble(m, "width", 1280);
+    int th = (int)GetDouble(m, "height", 720);
+    int quality = (int)GetDouble(m, "quality", 80);
+    if (tw <= 0 || th <= 0) { EmitEvent(Err(id, "目标分辨率无效")); return; }
+    if (!IsWindowVisible(h)) { EmitEvent(Err(id, "目标窗口不可见")); return; }
+    if (IsIconic(h)) { EmitEvent(Err(id, "目标窗口已最小化")); return; }
+    RECT r;
+    if (!GetWindowRect(h, out r)) { EmitEvent(Err(id, "读取窗口矩形失败")); return; }
+    int sw = r.Right - r.Left, sh = r.Bottom - r.Top;
+    if (sw <= 0 || sh <= 0) { EmitEvent(Err(id, "窗口矩形为空")); return; }
+
+    Stopwatch t0 = Stopwatch.StartNew();
+    long tGrab = 0, tEnc = 0;
+    int bytes = 0;
+    lock (capLock)
+    {
+      // 单次带缩放变换的 CopyFromScreen：抓屏与缩放合成一步，省掉中间全尺寸位图。
+      // 实测（tools/game-pilot/loopback-bench.mjs，n=120）：P95 37.9ms vs 旧两段式 103.6ms。
+      // 位图仍每帧新分配：实测复用缓冲反而更慢（脏位图 + 长生命周期内存）。
+      using (Bitmap dst = new Bitmap(tw, th, PixelFormat.Format24bppRgb))
+      {
+        using (Graphics g = Graphics.FromImage(dst))
+        {
+          g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.Bilinear;
+          g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+          g.ScaleTransform((float)tw / sw, (float)th / sh);
+          g.CopyFromScreen(r.Left, r.Top, 0, 0, new Size(sw, sh), CopyPixelOperation.SourceCopy);
+        }
+        tGrab = t0.ElapsedTicks;
+        ImageCodecInfo jpg = FindJpeg();
+        EncoderParameters ep = new EncoderParameters(1);
+        ep.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, (long)quality);
+        using (MemoryStream ms = new MemoryStream())
+        {
+          dst.Save(ms, jpg, ep);
+          byte[] frame = ms.ToArray();
+          bytes = frame.Length;
+          tEnc = t0.ElapsedTicks;
+          EmitBinary(frame);
+        }
+      }
+    }
+
+    Dictionary<string, object> ev = Ok(id);
+    ev["hwnd"] = hwnd;
+    ev["srcW"] = sw; ev["srcH"] = sh;
+    ev["dstW"] = tw; ev["dstH"] = th;
+    ev["quality"] = quality;
+    ev["bytes"] = bytes;
+    ev["grabMs"] = TicksMs(tGrab);
+    ev["scaleMs"] = 0;
+    ev["encodeMs"] = TicksMs(tEnc - tGrab);
+    ev["totalMs"] = TicksMs(tEnc);
+    ev["foreground"] = GetForegroundWindow().ToInt64();
+    EmitEvent(ev);
+  }
+
+  static double TicksMs(long ticks)
+  {
+    return Math.Round(ticks * 1000.0 / Stopwatch.Frequency, 3);
+  }
+
+  // 相对鼠标移动：一次动作拆成 slices 个 sliceMs 切片，按绝对时间点对齐，避免累积漂移。
+  static void GpMoveSlices(Dictionary<string, object> m, int id)
+  {
+    int slices = (int)GetDouble(m, "slices", 6);
+    int sliceMs = (int)GetDouble(m, "sliceMs", 33);
+    double dx = GetDouble(m, "dx", 0);
+    double dy = GetDouble(m, "dy", 0);
+    if (slices <= 0 || slices > 60) { EmitEvent(Err(id, "切片数超出范围")); return; }
+    if (sliceMs <= 0 || sliceMs > 200) { EmitEvent(Err(id, "切片时长超出范围")); return; }
+
+    int sent = 0;
+    ArrayList stepMs = new ArrayList();
+    Stopwatch t0 = Stopwatch.StartNew();
+    long prev = 0;
+    for (int s = 0; s < slices; s++)
+    {
+      long target = (long)(s + 1) * sliceMs;
+      long now = t0.ElapsedMilliseconds;
+      if (target > now) Thread.Sleep((int)(target - now));
+      INPUT one = new INPUT();
+      one.type = INPUT_MOUSE;
+      one.u.mi.dx = (int)Math.Round(dx);
+      one.u.mi.dy = (int)Math.Round(dy);
+      one.u.mi.dwFlags = MOUSEEVENTF_MOVE;
+      INPUT[] arr = new INPUT[1]; arr[0] = one;
+      if (SendInput(1, arr, Marshal.SizeOf(typeof(INPUT))) == 1) sent++;
+      long cur = t0.ElapsedMilliseconds;
+      stepMs.Add(cur - prev);
+      prev = cur;
+    }
+
+    POINT p; GetCursorPos(out p);
+    Dictionary<string, object> ev = Ok(id);
+    ev["sent"] = sent;
+    ev["slices"] = slices;
+    ev["sliceMs"] = sliceMs;
+    ev["stepMs"] = stepMs;
+    ev["totalMs"] = t0.ElapsedMilliseconds;
+    ev["cursorX"] = p.X; ev["cursorY"] = p.Y;
+    EmitEvent(ev);
+  }
+
+  static void GpButton(Dictionary<string, object> m, int id)
+  {
+    string button = GetStr(m, "button", "left");
+    bool down = GetBool(m, "down", true);
+    uint f = button == "right" ? (down ? MOUSE_RIGHT_DOWN : MOUSE_RIGHT_UP)
+           : button == "middle" ? (down ? MOUSE_MIDDLE_DOWN : MOUSE_MIDDLE_UP)
+           : (down ? MOUSE_LEFT_DOWN : MOUSE_LEFT_UP);
+    mouse_event(f, 0, 0, 0, UIntPtr.Zero);
+    if (button == "right") heldRight = down;
+    else if (button == "middle") heldMiddle = down;
+    else heldLeft = down;
+    Dictionary<string, object> ev = Ok(id);
+    ev["button"] = button; ev["down"] = down;
+    EmitEvent(ev);
+  }
+
+  static void GpKey(Dictionary<string, object> m, int id, bool down)
+  {
+    object ko; m.TryGetValue("keys", out ko);
+    ArrayList keys = ko as ArrayList;
+    if (keys == null || keys.Count == 0) { EmitEvent(Err(id, "keys 不能为空")); return; }
+    List<byte> seq = new List<byte>();
+    foreach (object o in keys) seq.Add(VkOf((string)o));
+    for (int i = 0; i < seq.Count; i++)
+    {
+      keybd_event(seq[i], 0, down ? 0u : KEYEVENTF_KEYUP, UIntPtr.Zero);
+      if (down) heldKeys.Add(seq[i]); else heldKeys.Remove(seq[i]);
+    }
+    Dictionary<string, object> ev = Ok(id);
+    ev["down"] = down; ev["held"] = heldKeys.Count;
+    EmitEvent(ev);
+  }
+
+  // 统一释放：任何离开 running 的状态都必须先走这里，避免幽灵按键 / 卡死鼠标按钮。
+  static void GpReleaseAll(int id)
+  {
+    int released = 0;
+    foreach (byte vk in new List<byte>(heldKeys))
+    {
+      keybd_event(vk, 0, KEYEVENTF_KEYUP, UIntPtr.Zero);
+      released++;
+    }
+    heldKeys.Clear();
+    if (heldLeft) { mouse_event(MOUSE_LEFT_UP, 0, 0, 0, UIntPtr.Zero); released++; heldLeft = false; }
+    if (heldRight) { mouse_event(MOUSE_RIGHT_UP, 0, 0, 0, UIntPtr.Zero); released++; heldRight = false; }
+    if (heldMiddle) { mouse_event(MOUSE_MIDDLE_UP, 0, 0, 0, UIntPtr.Zero); released++; heldMiddle = false; }
+    Dictionary<string, object> ev = Ok(id);
+    ev["released"] = released;
+    EmitEvent(ev);
   }
 
   // ---- 状态事件 ----

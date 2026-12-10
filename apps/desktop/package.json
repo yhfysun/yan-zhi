@@ -17,6 +17,7 @@
     "electron:build:basic": "node ./scripts/prepare-edition-build.cjs basic && pnpm --filter @yan-zhi/server build && vite build && node ../../scripts/verify-mode-prune.cjs && node ./scripts/pre-sign-license.cjs && node ./scripts/prepare-server-runtime.cjs && node ./scripts/clean-broken-symlinks.cjs && node ./scripts/electron-build.cjs electron-builder.full.yml",
     "electron:build:pro": "node ./scripts/prepare-edition-build.cjs pro && pnpm --filter @yan-zhi/server build && vite build && node ../../scripts/verify-mode-prune.cjs && node ./scripts/pre-sign-license.cjs && node ./scripts/prepare-server-runtime.cjs && node ./scripts/clean-broken-symlinks.cjs && node ./scripts/electron-build.cjs electron-builder.full.yml",
     "electron:build:all": "node ./scripts/build-all-editions.cjs",
+    "electron:build:slim": "node ./scripts/build-slim.cjs",
     "electron:build:mac": "node ./scripts/prepare-edition-build.cjs basic && pnpm --filter @yan-zhi/server build && vite build && node ../../scripts/verify-mode-prune.cjs && node ./scripts/pre-sign-license.cjs && node ./scripts/prepare-server-runtime.cjs && node ./scripts/clean-broken-symlinks.cjs && node ./scripts/electron-build.cjs electron-builder.mac.yml --mac",
     "prepare:server-runtime": "node ./scripts/pre-sign-license.cjs && node ./scripts/prepare-server-runtime.cjs",
     "generate:host-shims": "node ./scripts/generate-host-shims.mjs",

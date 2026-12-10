@@ -24,6 +24,11 @@
  *   node scripts/package.cjs desktop:lite,pro    # 出两档
  *   node scripts/package.cjs android             # 安卓 APK
  *   node scripts/package.cjs all                 # 桌面三档 + 安卓
+ *   node scripts/package.cjs slim --profile=design-studio --targets=exe,apk
+ *                                  # ★ 自选模式精简打包（slim）：前后端 + 资源按选择集**物理裁剪**，
+ *                                  #   不是三档也不是「打进去再隐藏」。整条链委托给
+ *                                  #   scripts/package-slim.cjs（参数原样透传），因为它与
+ *                                  #   三档/安卓链的裁剪语义不同（独立 yml + 独立裁剪副本）。
  *   node scripts/package.cjs --editions=lite,pro # 等价 desktop:lite,pro（--edition= 同义）
  *   node scripts/package.cjs desktop --modes=office,dev
  *                                  # 只把「办公 + 开发」的代码打进包：
@@ -156,6 +161,23 @@ const MOVABLE = [
 ];
 
 const argv = process.argv.slice(2);
+
+// ── slim 目标：整条链与三档/安卓不同（选择集**物理裁剪**），直接委托给 scripts/package-slim.cjs ──
+// ★ 为什么不在本文件里实现：三档/安卓链是「按档位预设 + 插件目录暂存」，
+//   slim 是「前端生成表 + 后端路由表 + 后端编译产物物理删除 + 资源 move-to-hold」，
+//   且走独立 yml（electron-builder.slim.yml）与独立裁剪副本（runtime/pruned-server-dist）。
+//   混进本文件会让两条链互相污染（全量档的 dist 绝不能被裁）。
+if (argv.includes('slim') || argv.includes('--slim')) {
+  const forwarded = argv.filter((a) => a !== 'slim' && a !== '--slim');
+  console.log('[package] slim 目标 → 委托 scripts/package-slim.cjs');
+  const r = require('node:child_process').spawnSync(
+    process.execPath,
+    [path.join(__dirname, 'package-slim.cjs'), ...forwarded],
+    { cwd: ROOT, stdio: 'inherit' },
+  );
+  process.exit(r.status === null ? 1 : r.status);
+}
+
 const flags = new Set(argv.filter((a) => a.startsWith('--')));
 const VERIFY = !flags.has('--no-verify');
 const KEEP_TMP = flags.has('--keep-tmp');
@@ -437,6 +459,8 @@ if (flags.has('--help') || flags.has('-h')) {
   desktop[:档位]   桌面（lite/basic/pro，可逗号多档；不写档位 = 三档）
   android          安卓 APK
   all              桌面三档 + 安卓
+  slim             自选模式精简打包（委托 scripts/package-slim.cjs，参数原样透传）
+                   例: node scripts/package.cjs slim --profile=design-studio --targets=exe,apk
 
 内容裁剪（互斥，--plugins 优先）:
   --modes=<m,csv>    按模式裁剪前端入口/页面/插件视图

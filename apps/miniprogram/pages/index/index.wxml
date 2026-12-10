@@ -1,0 +1,7 @@
+<!-- 全屏 web-view；src 由 config.js 提供（scripts/build-web-slim.cjs --mp-url 生成） -->
+<web-view wx:if="{{src && !error}}" src="{{src}}" bindmessage="onMessage" binderror="onError"></web-view>
+
+<view wx:else class="fallback">
+  <view class="title">言智</view>
+  <view class="msg">{{error || '正在加载…'}}</view>
+</view>

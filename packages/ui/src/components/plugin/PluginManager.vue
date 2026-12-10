@@ -116,6 +116,7 @@
               <el-button v-if="canManagePlugins" size="small" text bg type="primary" @click="aclTarget = { id: p.manifest.id, name: p.manifest.name }; aclVisible = true">授权</el-button>
               <el-button size="small" text bg @click="onExport(p)">导出</el-button>
               <el-button v-if="AUDIT_PLUGIN_IDS.includes(p.manifest.id) && p.state === 'enabled'" size="small" text bg @click="onAudit(p)">记录</el-button>
+              <el-button v-if="p.manifest.id === 'computer-use' && p.state === 'enabled'" size="small" text bg @click="onAudit(p)">诊断</el-button>
               <el-button
                 v-if="p.manifest.id === 'remote-control' && p.state === 'enabled'"
                 size="small" text bg @click="gotoRcSetup"
@@ -252,8 +253,9 @@
     </el-dialog>
 
     <!-- 电脑使用：操作审计 -->
-    <el-dialog v-model="auditOpen" title="电脑使用 · 操作记录" width="680">
+    <el-dialog v-model="auditOpen" title="电脑使用 · 状态与操作记录" width="min(680px, calc(100vw - 24px))">
       <template v-if="auditPluginId === 'computer-use'">
+        <ComputerUseStatusPanel />
         <div class="pm-control-summary">
           <div class="pm-control-heading">
             <span>控制会话</span>
@@ -285,7 +287,9 @@
         <el-table-column label="时间" width="170">
           <template #default="{ row }">{{ new Date(row.t).toLocaleString('zh-CN') }}</template>
         </el-table-column>
-        <el-table-column prop="op" label="操作" width="150" />
+        <el-table-column label="操作" width="150">
+          <template #default="{ row }">{{ row.op || row.action || '操作' }}</template>
+        </el-table-column>
         <el-table-column label="参数">
           <template #default="{ row }">
             <span class="pm-detail pm-param-cell">{{ JSON.stringify(row.detail ?? {}) }}</span>
@@ -385,6 +389,7 @@ import type { PluginManifest, PluginWindowContribution } from '@yan-zhi/core';
 
 import { useAuthStore } from '../../stores/auth';
 import ResourceAclDialog from '../common/ResourceAclDialog.vue';
+import ComputerUseStatusPanel from '../computer-use/ComputerUseStatusPanel.vue';
 
 const authStore = useAuthStore();
 /** 插件定向授权（2026-11-01 ACL）：管理员（admin.permission.manage）可把单个插件授权给指定用户 */
@@ -704,7 +709,7 @@ function gotoRcSetup() {
   router.push({ path: '/settings', query: { pane: 'lan' } });
 }
 const auditOpen = ref(false);
-const auditList = ref<Array<{ t: number; op: string; detail?: Record<string, unknown> }>>([]);
+const auditList = ref<Array<{ t: number; op?: string; action?: string; detail?: Record<string, unknown> }>>([]);
 const auditPanic = ref(false);
 const auditPluginId = ref('');
 const controlSessions = ref<Array<{ id: string; deviceId: string; phase: string; window?: { title?: string } }>>([]);
@@ -752,7 +757,7 @@ async function revokeControlApp(appId: string) {
 
 async function onAudit(p: PluginInfo) {
   auditPluginId.value = p.manifest.id;
-  const res = await api.get<{ panic: boolean; ops: Array<{ t: number; op: string; detail?: Record<string, unknown> }> }>(
+  const res = await api.get<{ panic: boolean; ops: Array<{ t: number; op?: string; action?: string; detail?: Record<string, unknown> }> }>(
     `/plugin/${p.manifest.id}/audit`,
   );
   if ('error' in res) { ElMessage.error(res.error); return; }

@@ -24,7 +24,16 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DESKTOP = path.resolve(__dirname, '..');
-const YMLS = ['electron-builder.full.yml', 'electron-builder.lite.yml', 'electron-builder.mac.yml'];
+// ★ electron-builder.slim.yml（自选模式精简打包）也在守门范围内：它与 full.yml 只差
+//   extraResources（裁剪副本 / 不带 python），files: 段与排除规则必须完全一致 ——
+//   漏登记一个 .cjs 同样是「构建成功、安装版启动即崩」，而 slim 包是按模式裁过的，
+//   现场更难定位。
+const YMLS = [
+  'electron-builder.full.yml',
+  'electron-builder.lite.yml',
+  'electron-builder.mac.yml',
+  'electron-builder.slim.yml',
+];
 /**
  * 轻量壳专用构建产物：main.cjs 在 SHELL_MODE 分支里条件加载，构建时才生成。
  * 它不是三档完整包的顶层依赖，因此不能在源码树里要求预先存在，也不能要求进入
@@ -92,7 +101,7 @@ describe('打包入口模块：本地 require 必须真实存在', () => {
   });
 });
 
-describe('打包入口模块：必须登记进三份 yml 的 files:', () => {
+describe('打包入口模块：必须登记进各份 yml 的 files:', () => {
   const requires = localCjsRequires(ENTRY_FILES)
     .filter((f) => !SHELL_GENERATED_MODULES.has(f));
 
@@ -110,7 +119,7 @@ describe('打包入口模块：必须登记进三份 yml 的 files:', () => {
     });
   }
 
-  test('★ 反向校验：instance.cjs 确实在三份 yml 里（修复的原始缺陷）', () => {
+  test('★ 反向校验：instance.cjs 确实在各份 yml 里（修复的原始缺陷）', () => {
     for (const yml of YMLS) {
       assert.ok(
         ymlFilesSection(yml).includes('instance.cjs'),
@@ -147,12 +156,12 @@ describe('打包入口模块：必须登记进三份 yml 的 files:', () => {
  *   但 `build/Release/better_sqlite3.node` 必须留（原生二进制，运行时加载）。
  *   所以这里专门断言「deps/ 被排除」且「build/ 未被任何规则覆盖」。
  */
-describe('体积裁剪：三份 yml 的排除规则必须一致', () => {
+describe('体积裁剪：各份 yml 的排除规则必须一致', () => {
   /** 从 files: 段抽出以 ! 开头的排除项（剥掉 YAML 必需的引号） */
   const exclusions = (yml) =>
     ymlFilesSection(yml).map(unquote).filter((i) => i.startsWith('!'));
 
-  test('三份 yml 的排除项完全相同（改一份必须同步另两份）', () => {
+  test('各份 yml 的排除项完全相同（改一份必须同步另几份）', () => {
     const [first, ...rest] = YMLS;
     const base = exclusions(first);
     assert.ok(base.length > 0, `${first} 没有任何排除规则 —— 裁剪被整段删掉了？`);
@@ -194,7 +203,7 @@ describe('体积裁剪：三份 yml 的排除规则必须一致', () => {
   });
 });
 
-describe('体积裁剪：electronLanguages 三份一致', () => {
+describe('体积裁剪：electronLanguages 各份一致', () => {
   const languagesOf = (yml) => {
     const src = fs.readFileSync(path.join(DESKTOP, yml), 'utf8');
     const lines = src.split(/\r?\n/);
@@ -209,7 +218,7 @@ describe('体积裁剪：electronLanguages 三份一致', () => {
     return out;
   };
 
-  test('三份 yml 都限制了语言包，且集合一致（locales 实测 41MB）', () => {
+  test('各份 yml 都限制了语言包，且集合一致（locales 实测 41MB）', () => {
     const values = YMLS.map((y) => [y, languagesOf(y)]);
     for (const [yml, langs] of values) {
       assert.ok(langs, `${yml} 缺 electronLanguages —— 会随包 Electron 全部语言包（41MB）`);

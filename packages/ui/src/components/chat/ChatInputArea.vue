@@ -91,6 +91,14 @@
       </div>
     </Teleport>
 
+    <div v-if="computerControlPaused" class="computer-input-pause" role="status">
+      <el-icon><VideoPause /></el-icon>
+      <div>
+        <strong>AI 已暂停，等待你交还控制</strong>
+        <span>你正在操作目标窗口；交还前聊天输入不会发送给 AI。</span>
+      </div>
+    </div>
+
     <div v-if="store.currentGoal" class="goal-status-bar" :data-status="store.currentGoal.status">
       <el-icon class="goal-status-ic" :class="{ 'is-loading': goalIsActive }">
         <Loading v-if="goalIsActive" />
@@ -335,8 +343,8 @@
             'is-collapsed': isMobileShell && !mobileExpanded,
             'is-expanded': isMobileShell && mobileExpanded,
           }"
-          :placeholder="ghostVisible ? '' : inputPlaceholder"
-          :disabled="currentConvArchived"
+          :placeholder="computerControlPaused ? 'AI 已暂停，请在电脑操作面板交还控制' : (ghostVisible ? '' : inputPlaceholder)"
+          :disabled="currentConvArchived || computerControlPaused"
           @keydown.enter.exact="onEnter"
           @keydown.enter.ctrl="onCtrlEnter"
           @keydown.up="onKeyUp"
@@ -986,7 +994,7 @@
                  用户明确反感（重复弹出 + 冗余提示）→ 简化为恒定「发送 (Enter)」。 -->
           <el-tooltip :content="`发送 (${sendKeyHint})`" placement="top">
             <span>
-              <el-button type="primary" :icon="Promotion" :disabled="!canSubmit" @click="send" circle class="send-btn" />
+              <el-button type="primary" :icon="Promotion" :disabled="!canSubmit || computerControlPaused" @click="send" circle class="send-btn" />
             </span>
           </el-tooltip>
         </div>
@@ -1047,7 +1055,7 @@ import {
 } from '../../utils/commandParser';
 import {
   FolderOpened, ArrowDown, ArrowRight, Connection, Files, UploadFilled, User, EditPen, Cpu, Setting, Plus, Camera,
-  Promotion, Close, Lock, Check, Picture, Document, Tickets, Box, VideoCamera, Headset, Memo, ChatDotRound,
+  Promotion, Close, Lock, Check, Picture, Document, Tickets, Box, VideoCamera, VideoPause, Headset, Memo, ChatDotRound,
   Operation, Search, Link, Delete, Clock, Tools, Coin, DocumentAdd, Aim, FolderAdd, CopyDocument, DocumentCopy, Loading, CaretRight, Odometer, Star, View, Download, Microphone,
 } from '@element-plus/icons-vue';
 import { activeMode, isFixedAgentMode } from '../../stores/mode';
@@ -1070,6 +1078,7 @@ import { useRouter } from 'vue-router';
 import AgentAvatar from '../AgentAvatar.vue';
 import AgentPicker from './AgentPicker.vue';
 import WebConnectorPicker from './WebConnectorPicker.vue';
+import { useComputerUseStore } from '../../stores/computer-use';
 
 const props = defineProps<{
   hideAgentBar?: boolean;
@@ -1099,6 +1108,8 @@ const {
   // 归档会话只读（2026-10-16）：禁用输入 + 占位符说明去向
   currentConvArchived,
 } = useChat();
+const computerUseStore = useComputerUseStore();
+const computerControlPaused = computed(() => computerUseStore.isPaused(store.currentConvId || ''));
 
 /** 当前会话已发生的自动压缩次数（消息流里的 compact_boundary 标记数），供胶囊明细展示 */
 const compactCount = computed(() =>
@@ -1423,7 +1434,7 @@ const canSubmit = computed(() => (
 ) && (
   !!selectedModelId.value
   || (isWebConnectorAgent.value && !!webConnectorSelection.value)
-));
+) && !computerControlPaused.value);
 
 function openInputMenu(x: number, y: number) {
   // 贴边收口：菜单宽约 132、高约 180（4 项 + 分隔线）
@@ -1505,6 +1516,10 @@ async function ilmPaste() {
 /** 发送：与工具条发送按钮同一条路径（send 内部自己判断入队还是直发） */
 function ilmSend() {
   closeInputMenu();
+  if (computerControlPaused.value) {
+    ElMessage.warning('AI 已暂停，请先在电脑操作面板交还控制');
+    return;
+  }
   if (!canSubmit.value) return;
   send();
 }
@@ -2701,6 +2716,10 @@ function pickAtFile(f: { name: string; path: string; isSymbol?: boolean; line?: 
 // 发送动作收口：slash / @ / 剧本召唤 / 命令行 / send 的原有顺序 —— onEnter 与 onCtrlEnter
 // 两种模式共用同一条链路，只做"哪个键触发"的区分，动作语义零漂移。
 function handleSendIntent() {
+  if (computerControlPaused.value) {
+    ElMessage.warning('AI 已暂停，请先在电脑操作面板交还控制');
+    return;
+  }
   if (slashMenuOpen.value) { executeSlashActive(); return; }
   if (atMenuOpen.value) {
     const f = atFileList.value[atIndex.value];
@@ -3445,6 +3464,29 @@ onBeforeUnmount(() => {
   height: 1px;
   margin: 4px 6px;
   background: var(--color-border, rgba(0, 0, 0, 0.08));
+}
+
+.computer-input-pause {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 6px 0;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
+  border-radius: 7px;
+  padding: 8px 10px;
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 7%, transparent);
+}
+.computer-input-pause > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.computer-input-pause strong { font-size: 12px; }
+.computer-input-pause span {
+  color: var(--color-text-secondary, #646a73);
+  font-size: 11px;
+  line-height: 1.45;
 }
 </style>
 

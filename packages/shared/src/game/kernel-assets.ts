@@ -119,3 +119,88 @@ export function buildGameKernelAssetFromScript(
     suggestedPath,
   };
 }
+
+// ───────────────────────── 文本安全打包 ─────────────────────────
+
+/**
+ * 纯 JS base64（不依赖 Buffer / btoa，Node 与浏览器同跑）。
+ *
+ * ★ 为什么不用 Buffer：shared 是平台无关层，浏览器里没有 Buffer。
+ */
+export function toBase64(bytes: Uint8Array): string {
+  const CHARS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    out += CHARS[b0 >> 2];
+    out += CHARS[((b0 & 3) << 4) | (b1 >> 4)];
+    out += i + 1 < bytes.length ? CHARS[((b1 & 15) << 2) | (b2 >> 6)] : '=';
+    out += i + 2 < bytes.length ? CHARS[b2 & 63] : '=';
+  }
+  return out;
+}
+
+export interface GameKernelAssetFile {
+  /** 工程内相对路径 */
+  path: string;
+  /** 文本内容（game_project_write_files 只收文本） */
+  content: string;
+}
+
+export interface GameKernelAssetPackage {
+  /** base64 资产模块：export default "<base64>" */
+  assetModule: GameKernelAssetFile;
+  /** 加载器：把 base64 解成 ArrayBuffer，交给 GLTFLoader */
+  loader: GameKernelAssetFile;
+  /** 建议在游戏代码里怎么用（写进摘要给模型看） */
+  usage: string;
+}
+
+/**
+ * 把二进制 GLB 打包成**文本文件**，以便写进只存文本的游戏工程。
+ *
+ * ★ 为什么需要：game_project_write_files 的 files[].content 是 string，
+ *   二进制 GLB 进不去。而游戏工程目前没有二进制资产库。
+ *   所以这里产出「base64 模块 + 加载器」两个文本文件，Agent 用
+ *   game_project_write_files 写进工程后，游戏代码 import 加载器即可。
+ *
+ * ★ 已知取舍：base64 会让体积膨胀约 33%。真要存二进制，
+ *   需要给游戏工程加一条二进制资产通道（独立特性，不在这里）。
+ */
+export function packageGameKernelAsset(
+  build: GameKernelAssetBuild,
+  options: { moduleName?: string } = {},
+): GameKernelAssetPackage {
+  const base = build.suggestedPath.replace(/\.glb$/i, '');
+  const moduleName = options.moduleName
+    ?? base.split('/').pop()!.replace(/[^A-Za-z0-9_]/g, '_');
+  const b64 = toBase64(build.asset.glb);
+  return {
+    assetModule: {
+      path: `${base}.glb.b64.js`,
+      content: `// 由 ygeo 几何内核生成（${build.preset.label}，指纹 ${build.fingerprint}，${build.byteLength} 字节）\n`
+        + `// 几何事实：${build.asset.facts.map((f) => `${f.partId} ${f.size.join('×')}${build.asset.units}`).join('；')}\n`
+        + `// 仅表达几何事实，不含公差、工艺与结构复核。\n`
+        + `export default "${b64}";\n`,
+    },
+    loader: {
+      path: `${base}.loader.js`,
+      content: [
+        `// 把 base64 资产模块解成 ArrayBuffer，交给 GLTFLoader。`,
+        `import b64 from './${moduleName}.glb.b64.js';`,
+        ``,
+        `export function ${moduleName}Buffer() {`,
+        `  const bin = atob(b64);`,
+        `  const out = new Uint8Array(bin.length);`,
+        `  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);`,
+        `  return out.buffer;`,
+        `}`,
+        ``,
+      ].join('\n'),
+    },
+    usage: `import { ${moduleName}Buffer } from './${base}.loader.js';\n`
+      + `const gltf = await new GLTFLoader().parseAsync(${moduleName}Buffer(), '');`,
+  };
+}

@@ -27,7 +27,7 @@ const catalog = readCatalog();
 test('清单包含全部模式且顺序稳定', () => {
   // 顺序由 modes.catalog.json 固定（新增模式必须同步这里，否则 CI quality 会假红）
   assert.deepEqual(allModeKeys(catalog), [
-    'office', 'live', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
+    'office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
     'design-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio',
   ]);
 });
@@ -37,7 +37,7 @@ test('resolveModes：显式模式优先于档位预设', () => {
   assert.deepEqual(resolveModes({ catalog, edition: 'lite' }), ['office']);
   assert.deepEqual(resolveModes({ catalog, edition: 'basic' }), ['office', 'dev', 'wf', 'rpa']);
   assert.deepEqual(resolveModes({ catalog, edition: 'pro' }), [
-    'office', 'live', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
+    'office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
     'design-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio',
   ]);
 });
@@ -116,7 +116,7 @@ test('构建清单记录排除项与标记串', () => {
   const manifest = buildManifest({ catalog, modes: ['office', 'dev'], edition: 'basic', now: new Date('2026-10-23T03:00:00Z') });
   assert.deepEqual(manifest.modes, ['office', 'dev']);
   assert.deepEqual(manifest.excludedModes, [
-    'live', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio',
+    'live', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio',
     'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio',
   ]);
   assert.ok(manifest.markers.includes('OpsConsole'));

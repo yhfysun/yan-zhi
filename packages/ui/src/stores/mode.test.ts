@@ -171,7 +171,7 @@ describe('模式定义完整性（路由与插件依赖）', () => {
 
   it('模式定义与 openspec 表格一致（含 live / wf / rpa / clip / director / design-studio / novel / shop / learning / career / game-studio；douyin 已于 2026-10-16 下线）', async () => {
     const m = await freshModule(new LocalStorageStub());
-    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'live', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio']);
+    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio']);
     expect(m.modeRoute('office')).toBe('/chat');
     const live = m.MODE_DEFS.find((d) => d.key === 'live');
     expect(live?.label).toBe('直播模式');
@@ -192,6 +192,11 @@ describe('模式定义完整性（路由与插件依赖）', () => {
     // P4：dev / wf / clip 全部改为插件贡献（模式 = 插件能力开关；停用即入口消失）。
     // 三者都**不是** desktopOnly —— 插件默认启用，ModeSwitcher 不会置灰。
     expect(m.MODE_DEFS.find((d) => d.key === 'dev')?.pluginId).toBe('dev-mode');
+    // 嵌入式开发模式（桌面专属，独立 /embedded）：与 dev 并列，依赖 embedded-mode 插件。
+    const embedded = m.MODE_DEFS.find((d) => d.key === 'embedded');
+    expect(embedded?.pluginId).toBe('embedded-mode');
+    expect(embedded?.desktopOnly).toBe(true);
+    expect(m.modeRoute('embedded')).toBe('/embedded');
     const wf = m.MODE_DEFS.find((d) => d.key === 'wf');
     expect(wf?.pluginId).toBe('wf-mode');
     expect(wf?.desktopOnly).toBeUndefined();

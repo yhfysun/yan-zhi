@@ -1021,15 +1021,33 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
         'op=get 读取全部作品或指定 projectId；save 保存完整作品；patch_shot 更新镜头字段/状态；' +
         'record_output 记录真实图片/视频/音频/字幕/成片路径，并自动把镜头推进到待审；' +
         '成片记录会自动把当前剪辑会话写回 episode.clipProjectId；link_clip 可手动修正关联。' +
-        '真实生产前先 get；每完成一个镜头就 record_output，长任务中断后可按已有 outputs 续跑，禁止重做已完成镜头。',
+        '真实生产前先 get；每完成一个镜头就 record_output，长任务中断后可按已有 outputs 续跑，禁止重做已完成镜头。' +
+        '外部引擎（LibTV 等）任务走 external_render_submit / external_render_update / external_render_complete：' +
+        '同一镜头 + 同一参数重复提交只会按原任务回读（resumed=true），不会重复发起付费生成；' +
+        'production_confirm 给出生成前确认单（实时价格、预算余量、试拍与批量分开授权）；' +
+        'review_evidence 按 7 项证据验收（有文件不等于镜头完成）；batch_plan / cost_report 用于批量队列与成本证据。' +
+        'P2：project_sync 出「剧本/分镜/角色/场景/时间线/节点」的受控同步计划（action=plan/record，远端孤儿只报告不删除）；' +
+        'model_compare 用同一提示词+同一参考矩阵做多模型对比（action=plan/submit/report）；' +
+        'shot_edit 做时间戳编辑 / 局部重生成 / 配音 / 字幕变体（action=plan/submit，只有 partial-regenerate 会付费）；' +
+        'variant_matrix 做多语言矩阵与广告 A/B 变体（action=plan/submit/adopt）；' +
+        'batch_queue 持久化批量队列并支持部分失败重试（action=create/list/mark/retry，重试仍按原幂等键）。',
       inputSchema: {
         type: 'object',
         properties: {
-          op: { type: 'string', enum: ['get', 'save', 'patch_shot', 'record_output', 'link_clip'] },
+          op: {
+            type: 'string',
+            enum: [
+              'get', 'save', 'patch_shot', 'record_output', 'link_clip',
+              'external_render_submit', 'external_render_update', 'external_render_complete',
+              'production_confirm', 'review_evidence', 'batch_plan', 'cost_report',
+              'project_sync', 'model_compare', 'shot_edit', 'variant_matrix', 'batch_queue',
+            ],
+          },
           projectId: { type: 'string', description: '作品 id；get 不传时返回全部作品' },
           project: { type: 'object', description: 'save：完整 DramaProject JSON' },
-          shotId: { type: 'string', description: 'patch_shot/record_output：镜头 id' },
+          shotId: { type: 'string', description: 'patch_shot/record_output/外部渲染：镜头 id' },
           episodeId: { type: 'string', description: 'record_output：集 id（成片/字幕记录到集级时使用）' },
+          sceneId: { type: 'string', description: 'production_confirm：scope=scene 时的场景 id' },
           clipProjectId: { type: 'string', description: 'link_clip：要关联的剪辑会话；缺省使用当前会话' },
           patch: { type: 'object', description: 'patch_shot：镜头局部字段，可含 status/title/action/dialogue/stage/outputs 等' },
           output: {
@@ -1046,6 +1064,161 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
             },
             required: ['kind', 'file'],
           },
+          // ===== 外部引擎渲染（LibTV 等）=====
+          contract: {
+            type: 'object',
+            description:
+              'external_render_submit / production_confirm：当前模型契约，**必须来自 search_models / get_model 实时发现**，不要写死模型名、时长或价格',
+            properties: {
+              modelKey: { type: 'string' },
+              maxDurationSec: { type: 'number', description: '模型单次可生成的最长连续时长（秒）' },
+              maxReferences: { type: 'number' },
+              supportedReferenceRoles: { type: 'array', items: { type: 'string' } },
+              supportsFirstFrame: { type: 'boolean' },
+              nativeAudio: { type: 'boolean' },
+              supportedLanguages: { type: 'array', items: { type: 'string' } },
+              inputKinds: { type: 'array', items: { type: 'string', enum: ['text', 'image', 'video', 'audio'] } },
+              pricing: {
+                type: 'object',
+                properties: {
+                  currency: { type: 'string', enum: ['CNY'] },
+                  perSecond: { type: 'number' },
+                  source: { type: 'string', enum: ['provider-live', 'manual', 'unknown'] },
+                },
+              },
+            },
+            required: ['modelKey', 'maxDurationSec', 'nativeAudio'],
+          },
+          desiredMode: {
+            type: 'string',
+            enum: ['still-motion', 'image-to-video', 'text-to-video', 'reference-to-video', 'long-take-video'],
+            description: 'external_render_submit：期望渲染模式；缺省按参考矩阵与演播帧自动判定',
+          },
+          durationSec: { type: 'number', description: 'external_render_submit：请求时长（秒），实际按契约上限裁剪' },
+          stillFile: { type: 'string', description: 'external_render_submit：首帧文件；缺省用最新 3D 演播帧' },
+          size: { type: 'string', description: 'external_render_submit：输出规格，如 1080x1920' },
+          language: { type: 'string', description: 'external_render_submit：原生音频语言（仅模型支持时生效）' },
+          externalProjectId: { type: 'string', description: 'external_render_submit：外部平台项目 id（target_project）' },
+          references: {
+            type: 'array',
+            description: 'external_render_submit：结构化参考矩阵；缺省用镜头上已登记的 references',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                role: { type: 'string' },
+                nodeId: { type: 'string' },
+                file: { type: 'string' },
+                url: { type: 'string' },
+                label: { type: 'string' },
+                required: { type: 'boolean' },
+                source: { type: 'string', enum: ['project', 'user', 'generated', 'external'] },
+              },
+              required: ['id', 'role', 'label', 'required', 'source'],
+            },
+          },
+          taskId: { type: 'string', description: 'external_render_update / external_render_complete：本系统外部任务 id' },
+          taskStatus: {
+            type: 'string',
+            enum: ['queued', 'running', 'review', 'completed', 'failed', 'cancelled'],
+            description: 'external_render_update：目标状态（受迁移白名单约束）',
+          },
+          taskPatch: {
+            type: 'object',
+            description: 'external_render_update：外部平台返回的真实任务 id / 节点 / 实际费用 / 错误',
+            properties: {
+              taskId: { type: 'string', description: '外部平台任务 id（恢复与补查的唯一锚点）' },
+              nodeId: { type: 'string' },
+              projectId: { type: 'string' },
+              actualCostCny: { type: 'number' },
+              error: { type: 'string' },
+              modelKey: { type: 'string' },
+            },
+          },
+          file: { type: 'string', description: 'external_render_complete：真实视频文件本机绝对路径' },
+          url: { type: 'string', description: 'external_render_complete：外部临时地址（应尽快下载到本机）' },
+          note: { type: 'string', description: 'external_render_complete：产物备注' },
+          checklist: {
+            type: 'array',
+            description: 'review_evidence：7 项验收证据更新',
+            items: {
+              type: 'object',
+              properties: {
+                key: { type: 'string', enum: ['identity', 'action', 'emotion', 'space', 'audio', 'tech', 'cost'] },
+                status: { type: 'string', enum: ['pending', 'pass', 'fail', 'not-applicable'] },
+                note: { type: 'string' },
+              },
+              required: ['key', 'status'],
+            },
+          },
+          reviewer: { type: 'string', enum: ['user', 'agent'], description: 'review_evidence：验收人' },
+          redoHint: { type: 'string', description: 'review_evidence：局部重做或整镜重拍的说明' },
+          scope: { type: 'string', enum: ['shot', 'scene', 'episode'], description: 'production_confirm：生产范围' },
+          budgetRemainingCny: { type: 'number', description: 'production_confirm / batch_plan：项目预算余量（元）' },
+          skill: { type: 'string', description: 'production_confirm：当前使用的制作 Skill' },
+          authorizationScope: { type: 'string', enum: ['trial-shot', 'batch'], description: 'production_confirm：试拍与批量必须分开授权' },
+          shotIds: { type: 'array', items: { type: 'string' }, description: 'batch_plan：指定镜头；缺省取整集' },
+          approvedShotIds: { type: 'array', items: { type: 'string' }, description: 'batch_plan：已获授权的镜头' },
+          // ===== P2：同步 / 对比 / 时间窗 / 变体 / 批量队列 =====
+          action: {
+            type: 'string',
+            enum: ['plan', 'submit', 'report', 'record', 'adopt', 'create', 'list', 'mark', 'retry'],
+            description: 'project_sync / model_compare / shot_edit / variant_matrix / batch_queue 的动作',
+          },
+          includeUnchanged: { type: 'boolean', description: 'project_sync plan：true 时连未变化实体一起返回（默认只返回差异）' },
+          syncResults: {
+            type: 'array',
+            description: 'project_sync record：智能体推送成功后回写的实体结果',
+            items: {
+              type: 'object',
+              properties: {
+                entityKey: { type: 'string', description: '形如 shot:xxx / character:xxx / timeline:xxx' },
+                revision: { type: 'string', description: 'plan 给出的 localRevision 原样回传' },
+                externalRef: { type: 'string', description: '远端节点/对象 id，用于后续定位' },
+              },
+              required: ['entityKey', 'revision'],
+            },
+          },
+          candidates: {
+            type: 'array',
+            description: 'model_compare：候选模型契约列表（必须来自 search_models / get_model 实时发现）',
+            items: { type: 'object' },
+          },
+          groupId: { type: 'string', description: 'model_compare report / variant_matrix：对比组或变体组 id（由 plan 返回）' },
+          modelKeys: { type: 'array', items: { type: 'string' }, description: 'model_compare report：指定要展示的模型顺序' },
+          editKind: {
+            type: 'string',
+            enum: ['timestamp-cut', 'partial-regenerate', 'dubbing', 'subtitle'],
+            description: 'shot_edit：局部重生成会产生付费任务，其余为本地后期动作',
+          },
+          startSec: { type: 'number', description: 'shot_edit：窗口起始秒' },
+          endSec: { type: 'number', description: 'shot_edit：窗口结束秒' },
+          instruction: { type: 'string', description: 'shot_edit：该窗口的重绘/裁剪指令' },
+          sourceTaskId: { type: 'string', description: 'shot_edit：来源外部任务 id（保留前后段）' },
+          variantMode: { type: 'string', enum: ['language', 'ab'], description: 'variant_matrix：多语言矩阵或广告 A/B' },
+          languages: { type: 'array', items: { type: 'string' }, description: 'variant_matrix language：目标语言列表' },
+          baseLanguage: { type: 'string', description: 'variant_matrix language：基础语言（对照版本）' },
+          axes: {
+            type: 'array',
+            description: 'variant_matrix ab：只改变一个变量的指令轴',
+            items: {
+              type: 'object',
+              properties: {
+                key: { type: 'string' },
+                label: { type: 'string' },
+                instruction: { type: 'string', description: '追加到基础提示词后的差异描述' },
+              },
+              required: ['key', 'label', 'instruction'],
+            },
+          },
+          queueId: { type: 'string', description: 'batch_queue mark / retry：队列 id' },
+          itemStatus: {
+            type: 'string',
+            enum: ['not-started', 'queued', 'running', 'review', 'completed', 'failed', 'cancelled'],
+            description: 'batch_queue mark：队列项状态',
+          },
+          itemError: { type: 'string', description: 'batch_queue mark：失败原因（必须保留给用户看）' },
+          itemReason: { type: 'string', description: 'batch_queue mark：动作说明' },
         },
         required: ['op'],
       },

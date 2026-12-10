@@ -11,6 +11,7 @@ overrides:
 # pnpm 10+ 默认不执行任何依赖的安装脚本，逐个放行才与 pnpm 9 的行为一致
 allowBuilds:
   "@capawesome/capacitor-nodejs": true
+  '@serialport/bindings-cpp': set this to true or false
   better-sqlite3: true
   cpu-features: true
   electron: true

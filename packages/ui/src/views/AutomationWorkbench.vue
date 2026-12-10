@@ -565,6 +565,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { useRoute } from 'vue-router';
 import {
   ArrowDown,
   ArrowUp,
@@ -602,12 +603,15 @@ import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import ChatDialogs from '../components/chat/ChatDialogs.vue';
 import { useChat } from '../composables/chat/useChat';
 import { activeMode, leadOf, type LeadMode } from '../stores/mode';
+import { useComputerUseStore } from '../stores/computer-use';
 
 const BrowserPanel = defineAsyncComponent(() => import('../components/BrowserPanel.vue'));
 
 const store = useAutomationStore();
 const chatStore = useChatStore();
 const scheduledTaskStore = useScheduledTaskStore();
+const computerUseStore = useComputerUseStore();
+const route = useRoute();
 const chat = useChat();
 
 // ★ Builder 对话留在自动化模式工作台内（对话在右），不 push /chat：
@@ -1215,9 +1219,24 @@ function closeRecording(): void {
   recordingCount.value = 0;
 }
 
+async function openComputerUseDraftFromRoute(): Promise<void> {
+  if (String(route.query.source || '') !== 'computer-control') return;
+  const draftId = String(route.query.draftId || '');
+  const pending = computerUseStore.takePendingDraft(draftId || undefined);
+  if (!pending) return;
+  try {
+    const record = await store.createScript(pending.draft);
+    await selectScript(record.id);
+    ElMessage.success('电脑操作草稿已打开。请检查步骤并试跑，通过后再人工发布。');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '打开电脑操作草稿失败');
+  }
+}
+
 onMounted(async () => {
   await store.loadScripts();
-  if (store.scripts[0]) await selectScript(store.scripts[0].id);
+  await openComputerUseDraftFromRoute();
+  if (!store.current && store.scripts[0]) await selectScript(store.scripts[0].id);
 });
 
 onBeforeUnmount(() => {

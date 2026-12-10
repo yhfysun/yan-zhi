@@ -30,7 +30,9 @@ test('collectLanIps：只收 IPv4 私网、剔 internal 与公网', () => {
 test('isExcluded：resources 下后端专属目录 + 安装器遗留物', () => {
   for (const rel of [
     'resources/server/dist/apps/server/src/index.js',
-    'resources/server',
+    'resources/server/assets/plugin-assets/skins/wallpaper.webp',
+    'resources/server/node_modules/express/index.js',
+    'resources/server/package.json',
     'resources/license/default-codes.json',
     'resources/python/python.exe',
     'resources/python-tools/doyz/main.py',
@@ -47,6 +49,9 @@ test('isExcluded：resources 下后端专属目录 + 安装器遗留物', () => 
     'resources/icon.ico',
     'resources/edition.json',
     'resources/server-base.json', // 由导出器覆盖写入，不是剔除
+    'resources/server',
+    'resources/server/web-dist/index.html',
+    'resources/server/web-dist/assets/main.js',
     'locales/zh-CN.pak',
     'yan-zhi.exe',
   ]) {
@@ -57,7 +62,8 @@ test('isExcluded：resources 下后端专属目录 + 安装器遗留物', () => 
 test('makeCopyFilter：源相对路径归一化（反斜杠→/）', () => {
   const root = 'C:\\fake\\root';
   const filter = makeCopyFilter(root);
-  assert.strictEqual(filter(path.join(root, 'resources', 'server', 'x.js')), false);
+  assert.strictEqual(filter(path.join(root, 'resources', 'server', 'dist', 'x.js')), false);
+  assert.strictEqual(filter(path.join(root, 'resources', 'server', 'web-dist', 'index.html')), true);
   assert.strictEqual(filter(path.join(root, 'resources', 'app.asar')), true);
   assert.strictEqual(filter(path.join(root, 'yan-zhi.exe')), true);
 });
@@ -65,11 +71,14 @@ test('makeCopyFilter：源相对路径归一化（反斜杠→/）', () => {
 /** 造一个最小"安装目录"：resources/app.asar + 一个该剔除的后端目录 + 一个该保留的文件 */
 function makeFakeInstall(root) {
   fs.mkdirSync(path.join(root, 'resources', 'server', 'dist'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'resources', 'server', 'web-dist', 'assets'), { recursive: true });
   fs.mkdirSync(path.join(root, 'resources', 'license'), { recursive: true });
   fs.mkdirSync(path.join(root, 'resources', 'python'), { recursive: true });
   fs.mkdirSync(path.join(root, 'locales'), { recursive: true });
   fs.writeFileSync(path.join(root, 'resources', 'app.asar'), 'fake-asar');
   fs.writeFileSync(path.join(root, 'resources', 'server', 'dist', 'index.js'), 'backend');
+  fs.writeFileSync(path.join(root, 'resources', 'server', 'web-dist', 'index.html'), '<div id="app"></div>');
+  fs.writeFileSync(path.join(root, 'resources', 'server', 'web-dist', 'assets', 'main.js'), 'app');
   fs.writeFileSync(path.join(root, 'resources', 'license', 'codes.json'), 'codes');
   fs.writeFileSync(path.join(root, 'resources', 'python', 'python.exe'), 'py');
   fs.writeFileSync(path.join(root, 'locales', 'zh-CN.pak'), 'pak');
@@ -100,7 +109,8 @@ test('exportShell：端到端（zip=false 文件夹模式）——排除后端�
     const out = r.folderPath;
     assert.ok(fs.existsSync(path.join(out, 'resources', 'app.asar')));
     assert.ok(fs.existsSync(path.join(out, 'locales', 'zh-CN.pak')));
-    assert.ok(!fs.existsSync(path.join(out, 'resources', 'server')), 'server 必须被剔除');
+    assert.ok(fs.existsSync(path.join(out, 'resources', 'server', 'web-dist', 'index.html')), '唯一一份前端必须保留');
+    assert.ok(!fs.existsSync(path.join(out, 'resources', 'server', 'dist')), '后端 server/dist 必须被剔除');
     assert.ok(!fs.existsSync(path.join(out, 'resources', 'license')), 'license 必须被剔除');
     assert.ok(!fs.existsSync(path.join(out, 'resources', 'python')), 'python 必须被剔除');
     assert.ok(!fs.existsSync(path.join(out, 'Uninstall yan-zhi.exe')), '卸载器必须被剔除');

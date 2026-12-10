@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "_comment": "后端「模式专属路由」选择集（slim packaging）。key → { module, mount, modes }：modes 为空数组表示基座路由（恒在，不参与 gate）。scripts/select-backend-routes.cjs 按 --modes 生成 apps/server/src/generated/build-routes.ts —— 未选模式的 loader 表达式在源码层不存在，编译后 index.js 里没有对应动态 import，后端静态闭包才算不到它，才能被物理删除。★ 新增条目前必须确认：该路由没有被基座（chat / agents / tools / 通用组件）调用，否则会打断未选模式之外的功能。",
+  "routes": {
+    "workflow": {
+      "label": "工作流工作台",
+      "module": "routes/workflow.js",
+      "mount": "/api/workflow",
+      "modes": ["wf"],
+      "notes": "唯一消费者 packages/ui/src/stores/workflow.ts（工作流模式工作台）。服务端仅 index.ts 静态 import 它。"
+    },
+    "automation": {
+      "label": "自动化（固定脚本 RPA）",
+      "module": "routes/automation.js",
+      "mount": "/api/automation",
+      "modes": ["rpa"],
+      "notes": "唯一消费者 automation store（/automation/scripts、/automation/runs/*）。执行器与工具留基座。"
+    },
+    "live": {
+      "label": "直播模式",
+      "module": "routes/live-mode.js",
+      "mount": "/api/live",
+      "modes": ["live", "game-studio"],
+      "notes": "★ modes 必须含 game-studio：GameProjectEditor.vue / LiveStudioGame.vue 经 useGameDanmakuForward 调 /api/live/danmaku。只写 live 会让游戏工作室的弹幕转发 404。"
+    },
+    "learning-culture": {
+      "label": "传统文化学习（精读台/对句台/典籍文库）",
+      "module": "routes/learning-culture.js",
+      "mount": "/api/learning/culture",
+      "modes": ["learning"],
+      "notes": "消费者 components/learning/culture/*（仅学习模式内）。"
+    },
+    "learning-music": {
+      "label": "音乐学习（谱面工作台/四记法/编曲格子）",
+      "module": "routes/learning-music.js",
+      "mount": "/api/learning/music",
+      "modes": ["learning"],
+      "notes": "消费者 components/learning/MusicWorkbench.vue。"
+    },
+    "learning-zhouyi": {
+      "label": "周易学习",
+      "module": "routes/learning-zhouyi.js",
+      "mount": "/api/learning/zhouyi",
+      "modes": ["learning"],
+      "notes": "消费者 components/learning/zhouyi/ZhouyiWorkbench.vue。"
+    }
+  },
+  "baseRoutes": {
+    "_comment": "以下路由刻意**不**进 gate：它们被基座（非模式专属）代码调用，裁掉会打断未选模式之外的功能。记录在此避免后续误加。",
+    "learning": "routes/learning.js —— ChatInputArea.vue 的语音输入调 /api/learning/voice（基座组件，chat 与 design-studio 的 AI 助手都用它）。",
+    "browser": "routes/browser.js —— 办公模式的 pageAgent 依赖 /api/browser。",
+    "notes": "routes/notes.js —— App.vue 的全局路由判定引用 notes/news 路由名。",
+    "news": "routes/news.js —— 同上。",
+    "research": "routes/research.js —— 调研报告生成助手（内置智能体）在基座侧使用。"
+  }
+}

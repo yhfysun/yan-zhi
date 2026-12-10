@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "_comment": "slim packaging 的资源选择集（唯一真相源）。每条资源走两条裁剪通道之一：① 带 `public` 字段的 = 前端 publicDir 里的静态资源 → 构建后从 **dist** 里剪除（scripts/lib/slim-assets.cjs 的 pruneDistAssets），**不动源码**；② 其余（Python 运行时 / server 资产）→ 构建期 **move-to-hold**（改名进 tmp/slim-assets-hold，不删），构建结束后 restore。★ 为什么 public 资源不走 move-to-hold：实测 dev Vite / vite preview 持有 apps/web/public/* 的句柄，rename 持续 EPERM（2026-12-08 复现），而打包机经常同时跑着 dev —— 剪 dist 既不受句柄影响，也不可能损坏工作区。判定规则见 lib 注释；未声明归属的资源一律「保留」（安全默认）。",
+  "assets": [
+    {
+      "id": "python-runtime",
+      "path": "apps/desktop/resources/python",
+      "label": "内置 Python 运行时（约 567MB）",
+      "plugins": ["computer-use"],
+      "requireFlag": "with-python",
+      "notes": "默认不带；--with-python 才带。运行时按文件存在与否判定，缺失即回退系统 python。catalog 里归 computer-use 的 extraResources。"
+    },
+    {
+      "id": "python-tools",
+      "path": "apps/desktop/resources/python-tools",
+      "label": "随包 Python 脚本与预烤依赖",
+      "plugins": ["computer-use"],
+      "requireFlag": "with-python",
+      "notes": "与 python-runtime 同进同出。"
+    },
+    {
+      "id": "public-design-studio",
+      "path": "apps/web/public/design-studio",
+      "public": "design-studio",
+      "label": "智造设计静态资源（约 184MB：HDRI / GLTF / 贴图）",
+      "modes": ["design-studio"]
+    },
+    {
+      "id": "public-visual-learning",
+      "path": "apps/web/public/visual-learning",
+      "public": "visual-learning",
+      "label": "视觉学习静态资源（约 15MB）",
+      "modes": ["visual-learning"]
+    },
+    {
+      "id": "public-phonics-audio",
+      "path": "apps/web/public/phonics-audio",
+      "public": "phonics-audio",
+      "label": "自然拼读音标本音（约 1MB / 51 文件）",
+      "modes": ["learning"],
+      "notes": "移动端的 publicDir 是 apps/mobile/public（由 vite.config 从 web 同步），`public` 字段是相对 publicDir 的路径，两端通用。"
+    },
+    {
+      "id": "server-learning-content",
+      "path": "apps/server/assets/learning-content",
+      "label": "内置学习科目内容包（由 --content 生成）",
+      "modes": ["learning"],
+      "notes": "不存在时跳过（--content 未跑过就是不存在）。"
+    },
+    {
+      "id": "server-plugin-assets",
+      "path": "apps/server/assets/plugin-assets",
+      "label": "皮肤壁纸/预览图（皮肤库缩略图）",
+      "plugins": ["skins"],
+      "notes": "未选 skins 时移出；否则皮肤缩略图全裂、壁纸应用后空白。"
+    }
+  ],
+  "baseAssets": {
+    "_comment": "以下资源刻意**不**进选择集：被基座（非模式专属）代码使用，裁掉会打断未选模式之外的功能。记录在此避免后续误加。",
+    "textures": "apps/web/public/textures（7.5MB 行星贴图）—— components/home/SolarSystem.vue（基座首页）异步加载，裁掉首页星空会裂。",
+    "vrm": "apps/web/public/vrm（32.9MB 宠物 VRM）—— 由 scripts/lib/pet-selection.cjs + apps/desktop/vite.config.ts 的 closeBundle 独立处理，不进本表（避免两套机制互相覆盖）。",
+    "vrma": "packages/ui/public/vrma —— 宠物动作库，同上。"
+  }
+}

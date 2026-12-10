@@ -6,6 +6,7 @@ const { spawn, execFile, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const http = require('http');
 const os = require('os');
+const { resolveWebDistDir } = require('./web-dist.cjs');
 // 实例配置单一真相源：端口 / userData / 共享目录一律从这里取，禁止在本文件再硬编码。
 // 目的见 instance.cjs 顶部注释（dev 与安装版的运行期隔离）。
 const inst = require('./instance.cjs');
@@ -56,6 +57,11 @@ const { createDesktopCapabilityRelay } = require('./desktop-capability-relay.cjs
 const { collectLanIps, exportShell } = require('./export-shell.cjs');
 // ★ privileged scheme 注册必须在 app ready 之前（模块顶层即执行）。
 protocol.registerSchemesAsPrivileged([YZ_SCHEME_PRIVILEGES]);
+const WEB_DIST_DIR = resolveWebDistDir({
+  isPackaged: app.isPackaged,
+  mainDir: __dirname,
+  resourcesPath: process.resourcesPath,
+});
 
 let mainWindow = null;
 /**
@@ -323,7 +329,7 @@ async function startLocalCapabilitiesRuntime() {
       // 轻量壳作为被控端监听局域网；dev 壳可用 YZ_SHELL_HOST_PORT 避开本机后端。
       port: app.isPackaged ? API_PORT : (Number(process.env.YZ_SHELL_HOST_PORT) || API_PORT),
       host: '0.0.0.0',
-      distDir: path.join(__dirname, 'dist'),
+      distDir: WEB_DIST_DIR,
       dataDir: path.join(app.getPath('userData'), 'local-capabilities'),
       onComputerControl: async (event) => {
         if (!computerControlOverlay) return { ok: false, error: 'overlay-unavailable' };
@@ -2041,7 +2047,7 @@ async function startServer() {
       YANZHI_MODELS_DIR: modelsDir,
       BROWSER_MODE: 'cdp',
       CDP_ENDPOINT: cdpEndpoint,
-      WEB_DIST: path.join(process.resourcesPath, 'server', 'web-dist'),
+      WEB_DIST: WEB_DIST_DIR,
       ...(dataDir ? { DATA_DIR: dataDir } : {}),
       YZ_DESKTOP_LOCAL_EXECUTION: '1',
       ...bridgeEnv,
@@ -2515,8 +2521,8 @@ function createWindow() {
     mainWindow.loadURL('http://127.0.0.1:1420');
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
-    // 预览/生产模式：加载打包后的文件
-    mainWindow.loadFile(path.join(__dirname, 'dist', 'index.html'));
+    // 预览/生产模式：完整版加载 resources/server/web-dist，壳包回退 app.asar/dist
+    mainWindow.loadFile(path.join(WEB_DIST_DIR, 'index.html'));
   }
 
   // 窗口几何变化后同步 BrowserView。分两类处理：
@@ -13247,7 +13253,7 @@ function createPetPopup(kind) {
   }
   const { devMode, base } = petViewBaseUrl();
   if (devMode) win.loadURL(base + '#/pet-popup/' + kind);
-  else win.loadFile(path.join(__dirname, 'dist', 'index.html'), { hash: '/pet-popup/' + kind });
+  else win.loadFile(path.join(WEB_DIST_DIR, 'index.html'), { hash: '/pet-popup/' + kind });
 
   positionPetPopup(kind, win);
   // 快问条上半截是透明区：靠探针开关穿透，别让它挡住背后的窗口
@@ -13508,7 +13514,7 @@ function createPetWindow() {
     try { if (mainWindow && !mainWindow.isDestroyed()) base = mainWindow.webContents.getURL().split('#')[0] || base; } catch {}
     if (!base.endsWith('/')) base += '/';
     petWindow.loadURL(base + '#/pet-window');
-  } else petWindow.loadFile(path.join(__dirname, 'dist', 'index.html'), { hash: '/pet-window' });
+  } else petWindow.loadFile(path.join(WEB_DIST_DIR, 'index.html'), { hash: '/pet-window' });
 
   petWindow.once('ready-to-show', () => { try { petWindow.showInactive(); } catch {} });
   petWindow.on('moved', () => { savePetPos(); repositionPetPopups(); });
@@ -14008,9 +14014,9 @@ ipcMain.handle('pet:read-vrm', async (_e, file) => {
 const PET_BUILTIN_VRM_FILES = { shino: 'sendagaya_shino.vrm', sakurada: 'sakurada_fumiriya.vrm' };
 ipcMain.handle('pet:read-builtin-vrm', async (_e, id) => {
   try {
-    // 内置模型放 public/vrm/，构建时原样拷到 dist/vrm/（文件名不加 hash，便于这里直接定位）
+    // 内置模型放 public/vrm/，构建时原样拷到 web-dist/vrm/（文件名不加 hash，便于这里直接定位）
     const file = PET_BUILTIN_VRM_FILES[String(id || 'shino')] || PET_BUILTIN_VRM_FILES.shino;
-    return { ok: true, data: await readVrmBytes(path.join(__dirname, 'dist', 'vrm', file)) };
+    return { ok: true, data: await readVrmBytes(path.join(WEB_DIST_DIR, 'vrm', file)) };
   } catch (err) {
     return { ok: false, msg: String((err && err.message) || err) };
   }
@@ -14543,11 +14549,15 @@ function setScreenshotHotkey(accel) {
 
 /** 急停热键实际动作：通知后端 panic（冻结输入工具并禁用插件）。
  *  插件未启用时后端返回 404，静默忽略；请求失败也不影响本进程。
- *  computer-use（电脑使用）与 remote-control（远程控制）同时打：一次急停把两条
- *  输入注入通道全部冻结 —— 远控若还在流式推帧，只冻 computer-use 是不够的。 */
+ *  computer-use（电脑使用）、remote-control（远程控制）与 game-pilot（AI 试玩员）同时打：
+ *  一次急停把三条输入注入通道全部冻结 —— 远控若还在流式推帧，只冻 computer-use 是不够的。 */
 function triggerPanicHotkey() {
   try { computerControlOverlay?.stop(); } catch { /* overlay may already be gone */ }
-  for (const p of ['/api/plugin/computer-use/panic', '/api/plugin/remote-control/panic']) {
+  for (const p of [
+    '/api/plugin/computer-use/panic',
+    '/api/plugin/remote-control/panic',
+    '/api/plugin/game-pilot/panic',
+  ]) {
     const req = http.request(API_ORIGIN + p, { method: 'POST', timeout: 3000 }, (res) => {
       res.resume();
     });
@@ -14562,6 +14572,17 @@ function triggerPanicHotkey() {
 function setPanicHotkey(accel) {
   const target = String(accel || '').trim() || DEFAULT_PANIC_ACCEL;
   return setGlobalHotkey(panicHotkey, target, triggerPanicHotkey, '急停');
+}
+
+/**
+ * AI 试玩员第二急停键（方案第八节：Ctrl+F12 / Ctrl+Alt+Esc 任一方式均可停止）。
+ * 与主急停键共用同一动作；注册失败（被占用）只记日志，不影响主急停键这个安全阀。
+ */
+const gamePilotPanicHotkey = { current: null };
+function registerGamePilotPanicHotkey() {
+  const result = setGlobalHotkey(gamePilotPanicHotkey, 'Control+F12', triggerPanicHotkey, 'AI 试玩员急停');
+  if (!result.ok) console.warn('[hotkey] AI 试玩员第二急停键不可用：', result.error);
+  return result;
 }
 
 // 渲染层主动清理：截图界面上任何入口在开始新一次截图前先调一次，
@@ -16324,7 +16345,7 @@ app.whenReady().then(async () => {
       console.warn(`[rc-capture] 页面加载失败 code=${code} ${desc}`);
     });
     if (app.isPackaged) {
-      void win.loadFile(path.join(__dirname, 'dist', 'capture.html'))
+      void win.loadFile(path.join(WEB_DIST_DIR, 'capture.html'))
         .catch((e) => console.warn('[rc-capture] 加载失败:', e && e.message));
     } else {
       void win.loadURL('http://127.0.0.1:1420/capture.html')
@@ -16923,7 +16944,7 @@ app.whenReady().then(async () => {
       stopRcCardHover();
     });
     if (app.isPackaged) {
-      void win.loadFile(path.join(__dirname, 'dist', 'rc-card.html')).catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
+      void win.loadFile(path.join(WEB_DIST_DIR, 'rc-card.html')).catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
     } else {
       void win.loadURL('http://127.0.0.1:1420/rc-card.html').catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
     }
@@ -17334,6 +17355,10 @@ app.whenReady().then(async () => {
   //（渲染层未就绪也能急停），渲染层读到 settings.panicAccelerator 后会重注册覆盖。
   try { setPanicHotkey(DEFAULT_PANIC_ACCEL); } catch (e) {
     console.warn('[panic] 急停热键注册失败:', e);
+  }
+  // AI 试玩员第二急停键（Ctrl+F12）：与主急停键同动作，失败只记日志
+  try { registerGamePilotPanicHotkey(); } catch (e) {
+    console.warn('[panic] AI 试玩员急停键注册失败:', e);
   }
 
   // 截图热键：先按内置默认值占坑；渲染层读到本地设置后会用保存过的组合重注册一次

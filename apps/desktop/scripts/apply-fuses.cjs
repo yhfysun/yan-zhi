@@ -52,7 +52,7 @@ async function applyFuses({ appOutDir, platform = process.platform }) {
     [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
     [FuseV1Options.OnlyLoadAppFromAsar]: true,
     [FuseV1Options.LoadBrowserProcessSpecificV8Snapshot]: false,
-    // 保持默认（开启）：应用自身用 file:// 加载 dist 资源，关掉会误伤。
+    // 保持默认（开启）：应用自身用 file:// 加载本地 web-dist 资源，关掉会误伤。
     [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
   });
   console.log(`[fuses] 已写入: ${path.relative(process.cwd(), exe)}`);

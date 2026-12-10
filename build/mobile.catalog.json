@@ -1,40 +1,76 @@
 {
-  "version": 1,
-  "_comment": "Android 正式发行唯一清单。模式、插件、ABI、裁剪策略和产物命名均从这里读取；桌面/Web 不消费本文件。",
-  "modes": [
-    "office",
-    "novel",
-    "shop",
-    "ops",
-    "sec",
-    "design-studio",
-    "learning",
-    "visual-learning",
-    "career"
-  ],
-  "plugins": [
-    "office-core",
-    "novel-studio",
-    "shop-ops",
-    "ops-shell",
-    "sec-lab",
-    "design-studio",
-    "learning-mode",
-    "visual-learning-mode",
-    "career-mode",
-    "remote-control",
-    "skins"
-  ],
+  "version": 2,
+  "_comment": "Android 正式发行唯一清单。模式、插件、ABI、裁剪策略和产物命名均从这里读取；桌面/Web 不消费本文件。★ v2 起改为 profiles：default 保持历史发行口径不变，新增 profile 供 slim 打包（scripts/package-slim.cjs --targets=apk --profile=design-studio）。断言（必带插件 / 必带皮肤 / 离线 TTS / 禁用桌面能力）从硬编码改为 defaults + profile 覆盖，缺省值与 v1 完全一致。",
+  "artifactPrefix": "yan-zhi",
   "abis": [
     "arm64-v8a",
     "armeabi-v7a"
   ],
-  "artifactPrefix": "yan-zhi",
-  "keepOfflineTts": true,
-  "keepSkins": true,
-  "stripBuiltinFrontends": true,
-  "stripDesktopPetAssets": true,
-  "stripSourceMaps": true,
+  "defaults": {
+    "keepOfflineTts": true,
+    "keepSkins": true,
+    "stripBuiltinFrontends": true,
+    "stripDesktopPetAssets": true,
+    "stripSourceMaps": true,
+    "requiredPlugins": ["office-core"],
+    "requireSkins": true,
+    "requireRemoteControl": true,
+    "forbiddenPlugins": ["git-explorer", "cicd-pipeline", "java-suite"]
+  },
+  "profiles": {
+    "default": {
+      "label": "正式发行（六模式）",
+      "desc": "办公 + 小说 + 店铺 + 运维 + 安全 + 智造设计 + 学习 + 视觉学习 + 求职",
+      "modes": [
+        "office",
+        "novel",
+        "shop",
+        "ops",
+        "sec",
+        "design-studio",
+        "learning",
+        "visual-learning",
+        "career"
+      ],
+      "plugins": [
+        "office-core",
+        "novel-studio",
+        "shop-ops",
+        "ops-shell",
+        "sec-lab",
+        "design-studio",
+        "learning-mode",
+        "visual-learning-mode",
+        "career-mode",
+        "remote-control",
+        "skins"
+      ]
+    },
+    "design-studio": {
+      "label": "智造设计专版（手机）",
+      "desc": "只带办公基座 + 智造设计；保留远程控制控制端与皮肤库",
+      "modes": ["office", "design-studio"],
+      "plugins": ["office-core", "design-studio", "remote-control", "skins"]
+    },
+    "learning": {
+      "label": "学习专版（手机）",
+      "desc": "只带办公基座 + 学习 + 视觉学习",
+      "modes": ["office", "learning", "visual-learning"],
+      "plugins": ["office-core", "learning-mode", "visual-learning-mode", "remote-control", "skins"]
+    },
+    "dev": {
+      "label": "开发专版（手机）",
+      "desc": "只带办公基座 + 开发模式（Git 资源管理器是桌面能力，不进手机包）",
+      "modes": ["office", "dev"],
+      "plugins": ["office-core", "dev-mode", "remote-control", "skins"]
+    },
+    "minimal": {
+      "label": "只留办公基座（手机）",
+      "desc": "体积下限参考值",
+      "modes": ["office"],
+      "plugins": ["office-core", "remote-control", "skins"]
+    }
+  },
   "desktopOnlyFeatures": [
     "pet-companion",
     "git-explorer",

@@ -84,8 +84,8 @@ describe('Learning V2 catalog', () => {
       'soft', 'security', 'culture', 'music', 'zhouyi', 'divination', 'programming', 'algorithms', 'medicine',
     ]);
     // 课程总数随手写教案包（programming/handwritten）扩展而增长；新增课程包后同步更新：
-    expect(catalog.courses).toHaveLength(1387);
-    expect(new Set(catalog.courses.map((course) => course.id)).size).toBe(1387);
+    expect(catalog.courses).toHaveLength(1423);
+    expect(new Set(catalog.courses.map((course) => course.id)).size).toBe(1423);
   });
 
   it('ships eight learning surfaces in both desktop and mobile', () => {

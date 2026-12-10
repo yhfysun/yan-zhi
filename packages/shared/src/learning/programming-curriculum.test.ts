@@ -28,7 +28,7 @@ describe('Learning V2 programming curriculum', () => {
 
   it('models each language as a standalone course package with staged lessons', () => {
     const programming = getLearningV2Subject('programming')!;
-    expect(PROGRAMMING_COURSE_PACKAGES).toHaveLength(17);
+    expect(PROGRAMMING_COURSE_PACKAGES).toHaveLength(18);
     expect(PROGRAMMING_CURRICULUM_PHASES.map((phase) => phase.step)).toEqual(
       Array.from({ length: PROGRAMMING_CURRICULUM_PHASES.length }, (_, index) => index + 1),
     );
@@ -36,12 +36,12 @@ describe('Learning V2 programming curriculum', () => {
       phase.courses.map((course) => course.courseId),
     )).toEqual(PROGRAMMING_COURSE_PACKAGES.map((course) => course.id));
     expect(PROGRAMMING_COURSE_PACKAGES[0].id).toBe('programming-foundations');
-    expect(PROGRAMMING_COURSE_PACKAGES.at(-1)?.id).toBe('software-engineering');
+    expect(PROGRAMMING_COURSE_PACKAGES.at(-1)?.id).toBe('embedded-development');
     expect(PROGRAMMING_COURSE_PACKAGES.every((course) => course.status === 'ready')).toBe(true);
-    expect(PROGRAMMING_COURSE_PACKAGES.reduce((sum, course) => sum + course.readyLessons, 0)).toBe(714);
+    expect(PROGRAMMING_COURSE_PACKAGES.reduce((sum, course) => sum + course.readyLessons, 0)).toBe(750);
     expect(new Set(PROGRAMMING_COURSE_PACKAGES.flatMap((course) =>
       course.stages.flatMap((stage) => stage.lessons.map((lesson) => lesson.courseName)),
-    )).size).toBe(714);
+    )).size).toBe(750);
     expect(JAVA_ENTERPRISE_COURSE.totalLessons).toBe(110);
     expect(JAVA_ENTERPRISE_COURSE.readyLessons).toBe(110);
     expect(JAVA_ENTERPRISE_COURSE.stages).toHaveLength(12);

@@ -2,10 +2,10 @@
  * export-shell.cjs — 从当前完整安装目录导出「轻量壳（无后端）」包（2026-11-08）。
  *
  * ★★★ 为什么可以运行时导出而不用打包工具链：
- *   壳与完整版的 app.asar 内容完全一致（electron-builder.shell.yml 与 full.yml 的
- *   files: 段同源），壳只少 extraResources 里的后端专属资源（server / license /
- *   python / python-tools）。⇒ 完整安装目录 = 壳安装目录 + 后端专属资源。
- *   导出 = 拷贝自身目录 → 剔除后端资源 → 写入 server-base.json → 压缩 zip。
+ *   完整版把前端放在 resources/server/web-dist，后端与 Python 在其同级。
+ *   ⇒ 完整安装目录 = 可导出的壳 + 后端专属资源。
+ *   导出 = 拷贝自身目录 → 保留唯一一份 web-dist、剔除后端资源 →
+ *   写入 server-base.json → 压缩 zip。
  *   附带收益：导出的壳与主机后端**版本天然一致**（比另行打包更可靠）。
  *
  * 模块约束：不依赖 electron（路径/版本全部由调用方传入），便于 node --test 直测。
@@ -19,8 +19,9 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-/** resources 下后端专属目录：壳包必须剔除（与 electron-builder.full.yml extraResources 对应） */
-const BACKEND_ONLY_RESOURCES = ['server', 'license', 'python', 'python-tools'];
+/** resources 下后端专属目录：壳包必须剔除（web-dist 是前端静态资源，单独保留）。 */
+const BACKEND_ONLY_RESOURCES = ['license', 'python', 'python-tools'];
+const SERVER_WEB_DIST = 'web-dist';
 
 /** NSIS 安装器遗留物：绿色壳包不该带卸载器 */
 const INSTALLER_LEFTOVERS = [/^Uninstall /i, /^unins\d+\./i];
@@ -49,7 +50,12 @@ function collectLanIps(ifaces) {
  */
 function isExcluded(rel) {
   const segs = rel.split('/');
-  if (segs[0] === 'resources' && BACKEND_ONLY_RESOURCES.includes(segs[1])) return true;
+  if (segs[0] === 'resources') {
+    if (BACKEND_ONLY_RESOURCES.includes(segs[1])) return true;
+    if (segs[1] === 'server' && segs.length > 2) {
+      return segs[2] !== SERVER_WEB_DIST;
+    }
+  }
   const base = segs[segs.length - 1];
   if (INSTALLER_LEFTOVERS.some((re) => re.test(base))) return true;
   return false;
@@ -91,6 +97,18 @@ function rmrfSync(p) {
   fs.rmSync(p, { recursive: true, force: true });
 }
 
+/** 双保险：明确只留 server/web-dist，避免 cpSync filter 或未来新增后端目录漏删。 */
+function pruneExportShellResources(rootDir) {
+  const resources = path.join(rootDir, 'resources');
+  for (const name of BACKEND_ONLY_RESOURCES) rmrfSync(path.join(resources, name));
+  const server = path.join(resources, 'server');
+  if (!fs.existsSync(server)) return;
+  for (const entry of fs.readdirSync(server, { withFileTypes: true })) {
+    if (entry.name === SERVER_WEB_DIST) continue;
+    rmrfSync(path.join(server, entry.name));
+  }
+}
+
 /**
  * 导出壳包。
  * @param {object} opts
@@ -112,6 +130,10 @@ async function exportShell(opts, onProgress) {
     if (!sourceDir || !fs.existsSync(path.join(sourceDir, 'resources', 'app.asar'))) {
       return { ok: false, error: `源目录不是有效的言智安装目录（缺 resources/app.asar）: ${sourceDir}` };
     }
+    const sourceWebIndex = path.join(sourceDir, 'resources', 'server', SERVER_WEB_DIST, 'index.html');
+    if (!fs.existsSync(sourceWebIndex)) {
+      return { ok: false, error: `源目录缺少唯一前端副本（resources/server/${SERVER_WEB_DIST}/index.html）: ${sourceDir}` };
+    }
     if (!/^https?:\/\//i.test(serverBase)) {
       return { ok: false, error: '后端地址必须以 http:// 或 https:// 开头' };
     }
@@ -132,12 +154,16 @@ async function exportShell(opts, onProgress) {
 
     prog({ phase: 'copy', detail: '正在拷贝应用文件（剔除后端资源）…' });
     fs.cpSync(sourceDir, staging, { recursive: true, filter: makeCopyFilter(sourceDir) });
+    pruneExportShellResources(staging);
+    if (!fs.existsSync(path.join(staging, 'resources', 'server', SERVER_WEB_DIST, 'index.html'))) {
+      return { ok: false, error: '导出失败：web-dist 未保留' };
+    }
 
     prog({ phase: 'config', detail: '写入内置后端地址…' });
     // 与 build-shell.cjs 同一格式：_说明 字段给人看，运行时只读 serverBase
     fs.writeFileSync(path.join(staging, 'resources', 'server-base.json'), JSON.stringify({
       serverBase,
-      _说明: '轻量壳内置后端地址（2026-11-08 由完整版「导出壳安装包」生成）。★ 仅在轻量壳包（resources/server 缺失）时生效，完整版包即使带了也会忽略。',
+      _说明: '轻量壳内置后端地址（2026-11-08 由完整版「导出壳安装包」生成）。★ 仅在轻量壳包（resources/server/dist 缺失）时生效，完整版包即使带了也会忽略。',
     }, null, 2), 'utf8');
 
     let outputPath;

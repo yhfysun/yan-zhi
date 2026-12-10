@@ -33,8 +33,8 @@ describe('CareerWorkbench 双端模式', () => {
       modeKey: 'career',
       route: '/career',
     });
-    expect(MOBILE.modes).toContain('career');
-    expect(MOBILE.plugins).toContain('career-mode');
+    expect(MOBILE.profiles.default.modes).toContain('career');
+    expect(MOBILE.profiles.default.plugins).toContain('career-mode');
     expect(MODE_SWITCH).toContain('Suitcase');
     expect(DESKTOP_MODE_SWITCH).toContain('Suitcase');
   });

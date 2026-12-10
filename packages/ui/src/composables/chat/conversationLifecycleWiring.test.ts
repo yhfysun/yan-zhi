@@ -121,7 +121,7 @@ describe('UI · 两处列表同口径 + 归档只读', () => {
   it('Chat 视图有归档只读横幅，输入区据此禁用', () => {
     expect(CHAT_VIEW).toMatch(/conv-archived-banner/);
     expect(CHAT_VIEW).toMatch(/unarchiveCurrent/);
-    expect(INPUT_AREA).toMatch(/:disabled="currentConvArchived"/);
+    expect(INPUT_AREA).toMatch(/:disabled="currentConvArchived \|\| computerControlPaused"/);
     expect(INPUT_AREA).toMatch(/该会话已归档（只读）/);
   });
 

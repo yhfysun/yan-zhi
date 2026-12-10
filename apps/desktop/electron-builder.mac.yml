@@ -22,8 +22,8 @@ afterPack: ./electron-builder.after-pack.cjs
 #   边界由 test/asar-runtime-deps.test.cjs 双向守门，打包后用
 #   `node scripts/verify-package-artifacts.cjs asar-deps <app.asar>` 验产物。
 files:
-  - dist/**/*
   - main.cjs
+  - web-dist.cjs
   - desktop-capability-relay.cjs
   - export-shell.cjs
   - preload.cjs

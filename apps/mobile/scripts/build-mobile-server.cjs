@@ -20,8 +20,9 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const ts = require('typescript');
 const { collectRuntimeSpecifiers } = require('./lib/runtime-imports.cjs');
+// ★ slim packaging：静态闭包与删除逻辑收口到共享库（桌面/APK/报告共用同一份实现）。
+const { pruneServerDist } = require('../../../scripts/lib/backend-prune.cjs');
 
 // __dirname = <root>/apps/mobile/scripts
 // ROOT 需要回到仓库根：scripts -> mobile -> apps -> root
@@ -42,65 +43,27 @@ const PLUGIN_KEEP = (() => {
   return raw ? new Set(raw.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean)) : null;
 })();
 
-function staticRelativeSpecifiers(code, fileName) {
-  const source = ts.createSourceFile(fileName, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
-  const out = [];
-  const visit = (node) => {
-    if (
-      (ts.isImportDeclaration(node) || ts.isExportDeclaration(node))
-      && node.moduleSpecifier
-      && ts.isStringLiteral(node.moduleSpecifier)
-      && node.moduleSpecifier.text.startsWith('.')
-    ) {
-      out.push(node.moduleSpecifier.text);
-    }
-    ts.forEachChild(node, visit);
-  };
-  visit(source);
-  return out;
-}
-
-function resolveCompiledImport(fromFile, specifier) {
-  if (!specifier.startsWith('.')) return null;
-  const base = path.resolve(path.dirname(fromFile), specifier);
-  for (const candidate of [base, `${base}.js`, path.join(base, 'index.js')]) {
-    if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) return candidate;
-  }
-  return null;
-}
-
 /**
- * 遍历编译产物的静态相对依赖；动态 import 故意不收。
+ * 按选择集物理裁剪未选插件/模式的编译产物。
  *
- * 精简移动包里的未选模式由 index.js 在运行期动态 import，且被
- * YZ_BUILD_PLUGINS_EXCLUDED 提前拦截。只有按“静态依赖”计算可达集，
- * 才能安全删除这些模式的入口与专属 services/routes，同时保留 core 共用的基座文件。
+ * ★ 实现已整体搬到 scripts/lib/backend-prune.cjs（与桌面 slim 链同源）。
+ *   相比本文件的历史实现，共享库多了三件事：
+ *     ① 跟随**字面量动态 import**（旧实现一律不跟 → 插件间的动态依赖会被误删）；
+ *     ② dynamicSkipFiles 例外：index.js 与 generated/build-routes.js **不跟**动态 import
+ *        —— 路由 gate 与插件注册全靠这条边不可见才能裁得动；
+ *     ③ prunePatterns 只作用于基座不可达的文件（实测 api-tool-executor.ts 静态 import 了
+ *        整组 clip services，旧实现无条件删它们 = 启动即崩）。
+ *
+ * ★ 旧实现里「routes/git.js / env.js / debug.js / plugins/desktop-capability.js」四条
+ *   硬编码删除已不需要：它们在 index.js 里就是动态 import，共享库算不到 → 自动被删。
  */
-function staticDependencyClosure(roots, stopFiles = new Set()) {
-  const seen = new Set();
-  const stack = roots.filter((file) => fs.existsSync(file));
-  while (stack.length) {
-    const file = stack.pop();
-    const normalized = path.resolve(file);
-    if (stopFiles.has(normalized) || seen.has(normalized)) continue;
-    if (!fs.existsSync(normalized) || !fs.statSync(normalized).isFile()) continue;
-    seen.add(normalized);
-    const code = fs.readFileSync(normalized, 'utf8');
-    for (const specifier of staticRelativeSpecifiers(code, normalized)) {
-      const dep = resolveCompiledImport(normalized, specifier);
-      if (dep && !seen.has(dep)) stack.push(dep);
-    }
-  }
-  return seen;
-}
-
 function pruneExcludedModeSources() {
   if (!PLUGIN_KEEP) return;
   const catalog = JSON.parse(fs.readFileSync(PLUGIN_CATALOG, 'utf8'));
   const serverSrc = path.join(NODEJS_DIST, 'apps', 'server', 'src');
   const indexEntry = path.join(serverSrc, 'index.js');
   const keepRoots = [indexEntry];
-  const excludedModes = [];
+  const excludedRoots = [];
 
   for (const [id, plugin] of Object.entries(catalog.plugins || {})) {
     // 模式与功能插件统一按选择集计算可达性。CICD/Java/Git 等桌面功能不是 mode，
@@ -111,76 +74,42 @@ function pruneExcludedModeSources() {
       plugin.backendEntry.replace(/\.ts$/, '.js').replace(/\//g, path.sep),
     );
     if (PLUGIN_KEEP.has(id)) keepRoots.push(compiled);
-    else excludedModes.push({ id, root: compiled });
+    else excludedRoots.push({ id, root: compiled });
   }
 
-  const reachableFromBase = staticDependencyClosure(keepRoots, new Set(excludedModes.map((p) => p.root)));
-  const removed = new Set();
-  const removeCompiled = (file) => {
-    if (reachableFromBase.has(file)) return;
-    for (const candidate of [file, `${file}.map`, file.replace(/\.js$/, '.d.ts')]) {
-      if (!fs.existsSync(candidate)) continue;
-      fs.rmSync(candidate, { force: true });
-      removed.add(path.relative(NODEJS_DIST, candidate));
-    }
-  };
+  const extraRemovePatterns = [];
+  for (const { id } of excludedRoots) {
+    for (const p of catalog.plugins?.[id]?.prunePatterns || []) extraRemovePatterns.push(new RegExp(p));
+  }
 
-  for (const { id, root } of excludedModes) {
-    const closure = staticDependencyClosure([root]);
-    for (const file of closure) removeCompiled(file);
+  const report = pruneServerDist({
+    distRoot: NODEJS_DIST,
+    keepRoots,
+    excludedRoots,
+    dynamicSkipFiles: new Set([indexEntry, path.join(serverSrc, 'generated', 'build-routes.js')]),
+    extraRemovePatterns,
+    // ★ 不设 failOnLeak：基座静态引用未选插件时会保留它（运行时需要），只告警。
+    //   硬闸在 apps/mobile/scripts/build-android-slim.cjs 的 verifySlimBackend。
+    failOnLeak: false,
+    log,
+    holdDir: path.join(NODEJS_DIST, '.prune-hold'),
+  });
 
-    // 剪辑路由的 services/mcp 依赖是运行时拼接加载，静态图看不到。
-    // 这些路径只服务 clip-mode，未选时必须一并物理删除。
-    if (id === 'clip-mode') {
-      const clipPatterns = [
-        /^routes[\\/]clip\.js(?:\.map)?$/i,
-        /^services[\\/]clip-[^\\/]+\.js(?:\.map)?$/i,
-        /^services[\\/]sfx-library\.js(?:\.map)?$/i,
-        /^mcp[\\/](?:ffmpeg-runtime|whisper-runtime|subtitle-style)\.js(?:\.map)?$/i,
-      ];
-      const scan = (dir) => {
-        if (!fs.existsSync(dir)) return;
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-          const full = path.join(dir, entry.name);
-          if (entry.isDirectory()) {
-            scan(full);
-            continue;
-          }
-          const rel = path.relative(serverSrc, full);
-          if (clipPatterns.some((re) => re.test(rel))) removeCompiled(full);
-        }
-      };
-      scan(path.join(serverSrc, 'routes'));
-      scan(path.join(serverSrc, 'services'));
-      scan(path.join(serverSrc, 'mcp'));
-    }
-
+  // 插件入口的同名**目录**（plugins/<id>/）不在 .js 扫描范围内，单独删。
+  for (const { root } of excludedRoots) {
     const sideDir = root.replace(/\.js$/, '');
-    if (fs.existsSync(sideDir)) {
-      fs.rmSync(sideDir, { recursive: true, force: true });
-    }
+    if (fs.existsSync(sideDir)) fs.rmSync(sideDir, { recursive: true, force: true });
   }
 
-  // 这四个入口不在 catalog 的 mode/feature 插件表里，但仍是桌面专属：
-  // - Git/开发环境/调试路由只在桌面挂载；
-  // - desktop-capability 是轻量壳执行桥。
-  // index.js 已改成动态 import，因此手机端可以安全物理删除。
-  for (const rel of [
-    'routes/git.js',
-    'routes/env.js',
-    'routes/debug.js',
-    'plugins/desktop-capability.js',
-  ]) {
-    removeCompiled(path.join(serverSrc, ...rel.split('/')));
-  }
+  // ★ 报告落盘：build-android-slim.cjs 的 verifySlimBackend 靠它区分
+  //   「真泄漏」与「基座仍引用而保留」（后者是可解释的待解耦项，不该判构建失败）。
+  fs.writeFileSync(
+    path.join(NODEJS_DIR, 'prune-report.json'),
+    `${JSON.stringify({ ...report, generatedAt: new Date().toISOString() }, null, 2)}\n`,
+    'utf8',
+  );
 
-  for (const { root } of excludedModes) {
-    if (fs.existsSync(root)) {
-    error('未选插件的静态入口未裁干净: ' + path.relative(NODEJS_DIST, root));
-      process.exit(1);
-    }
-  }
-  log(`后端模式物理裁剪完成：移出 ${removed.size} 个编译文件（含 sourcemap）`);
+  log(`后端模式物理裁剪完成：移出 ${report.removedCount} 个编译文件（含 sourcemap / .d.ts）`);
 }
 
 function copyRecursive(src, dest, skip = null) {

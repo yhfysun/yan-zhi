@@ -316,3 +316,10 @@ build/game-studio/cache/
 # YANZHI_WORKCELL_ROOT 指到仓库内 —— 加这条兜底，避免并行 worktree 被 git 看到。
 .workbuddy/workcells/
 **/workcells/
+
+# 微信小程序壳（apps/miniprogram）：小程序工程**没有构建步骤**，.js 就是源码本身
+# （app.js / config.js / pages/*/index.js 由微信开发者工具直接加载）。
+# 上面第 11 行的全局 `*.js` 会把它们全部忽略 → 别人拉下来只有 wxml/json，壳直接跑不起来。
+# 否定规则必须放在后面（gitignore 后写覆盖先写）。
+!apps/miniprogram/*.js
+!apps/miniprogram/**/*.js

@@ -1,0 +1,138 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# slim 打包配置（自选模式精简打包）
+#
+# 与 electron-builder.full.yml 的**唯一**实质差异：
+#   1) 后端产物指向**裁剪后的副本** `runtime/pruned-server-dist/`
+#      （apps/desktop/scripts/build-slim.cjs 用 scripts/prune-backend.cjs 从
+#       apps/server/dist 拷一份再按选择集物理删除未选模块的 .js/.map/.d.ts）。
+#      ★ 绝不直接裁 apps/server/dist —— 全量档与 dev 都靠它。
+#   2) **不随包内置 Python 运行时**（resources/python 约 567MB）。
+#      需要时由 build-slim.cjs 生成 `electron-builder.slim.python.yml`（加回两条
+#      extraResources），或直接在 --plugins 里带上 computer-use。
+#   3) server/assets 与 plugins/builtin 的内容在构建期已由
+#      scripts/lib/slim-assets.cjs / electron-build 的 stage-plugins 按选择集移出，
+#      这里照常整目录拷贝即可（源里已经只剩选中的）。
+#
+# 其余段（files / asarUnpack / nsis / win / mac / linux）与 full.yml 保持一致，
+# 由 apps/desktop/test/packaged-entry-modules.test.cjs 一并守门。
+# ─────────────────────────────────────────────────────────────────────────────
+appId: com.yanzhi.desktop
+productName: yan-zhi
+directories:
+  output: ${env.YZ_OUTPUT_DIR}
+npmRebuild: false
+asar: true
+asarUnpack:
+  - node_modules/sqlite-vec-windows-x64/**
+  - node_modules/sqlite-vec-darwin-x64/**
+  - node_modules/sqlite-vec-darwin-arm64/**
+  - node_modules/sqlite-vec-linux-x64/**
+  - node_modules/sqlite-vec-linux-arm64/**
+afterPack: ./electron-builder.after-pack.cjs
+files:
+  - main.cjs
+  - web-dist.cjs
+  - desktop-capability-relay.cjs
+  - export-shell.cjs
+  - preload.cjs
+  - browser-preload.cjs
+  - snip-preload.cjs
+  - snip-overlay.html
+  - snip-overlay.js
+  - computer-control-overlay.cjs
+  - computer-control-overlay.html
+  - computer-control-preload.cjs
+  - computer-control-bridge.cjs
+  - splash.html
+  - splash-preload.cjs
+  - splash-progress.cjs
+  - keyring-crypto.cjs
+  - instance.cjs
+  - url-guard.cjs
+  - bookmarks-import.cjs
+  - browser-op-chain.cjs
+  - browser-bridge.cjs
+  - browser-target.cjs
+  - tab-keepalive.cjs
+  - pet-dock.cjs
+  - game-studio-window.cjs
+  - popup-dismiss.cjs
+  - clipboard-store.cjs
+  - browser-extensions.cjs
+  - proxy-fetch.cjs
+  - extension-whitelist.cjs
+  - extension-context-menus.cjs
+  - extension-actions.cjs
+  - extension-scripting.cjs
+  - extension-cookies.cjs
+  - extension-web-navigation.cjs
+  - extension-api.preload.cjs
+  - main-log.cjs
+  - edition.json
+  - plugin-protocol.cjs
+  - desktop-shell.cjs
+  - plugin-hotkeys.cjs
+  - dev-taskbar.cjs
+  - host-shims/**/*
+  - '!**/*.js.map'
+  - '!**/*.mjs.map'
+  - '!**/*.cjs.map'
+  - '!**/*.css.map'
+  - '!**/node_modules/better-sqlite3/deps/**'
+  - '!**/*.d.ts'
+  - '!**/*.d.ts.map'
+electronLanguages:
+  - zh-CN
+  - en-US
+extraResources:
+  # ★★ 与 full.yml 的核心差异：指向裁剪后的副本（不是 ../server/dist）。
+  - from: runtime/pruned-server-dist
+    to: server/dist
+    filter:
+      - '**/*'
+      - '!**/*.map'
+      - '!**/*.d.ts'
+  - from: ../server/assets
+    to: server/assets
+    filter:
+      - '**/*'
+      - '!learning-content/ondemand/**'
+  - from: ../server/plugins/builtin
+    to: server/dist/plugins/builtin
+  - from: runtime/server-runtime/node_modules
+    to: server/node_modules
+  - from: ../server/package.json
+    to: server/package.json
+  - from: dist
+    to: server/web-dist
+  - from: resources/license
+    to: license
+  # ★ 刻意不带 resources/python 与 resources/python-tools（见文件头 ②）。
+  #   build-slim.cjs 在 --with-python 时生成 electron-builder.slim.python.yml 追加这两条。
+  - from: ../../assets/icons/icon.ico
+    to: icon.ico
+  - from: ../../assets/icons/icon-dev.bmp.ico
+    to: icon-window.ico
+win:
+  target: nsis
+  icon: ../../assets/icons/icon.ico
+mac:
+  target: dmg
+  icon: ../../assets/icons/icon.icns
+  hardenedRuntime: false
+  gatekeeperAssess: false
+linux:
+  target: AppImage
+  icon: ../../assets/icons/icon.png
+nsis:
+  include: build/installer.nsh
+  oneClick: false
+  perMachine: true
+  allowToChangeInstallationDirectory: true
+  allowElevation: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: 言智
+  installerIcon: ../../assets/icons/icon.ico
+  uninstallerIcon: ../../assets/icons/icon.ico
+  artifactName: ${productName}-Setup-${version}-${arch}.${ext}

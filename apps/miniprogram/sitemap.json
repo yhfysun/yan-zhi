@@ -1,0 +1,9 @@
+{
+  "desc": "言智小程序壳只有一页（web-view），无内容索引需求",
+  "rules": [
+    {
+      "action": "allow",
+      "page": "*"
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "startedAt": "2026-12-08T09:27:39.260Z",
+  "platform": "win32 10.0.26300",
+  "cpu": "13th Gen Intel(R) Core(TM) i7-13620H",
+  "cpus": 16,
+  "windows": 21,
+  "foreground": 1905134,
+  "target": {
+    "hwnd": 1905134,
+    "pid": 21144,
+    "title": "ChatGPT",
+    "w": 1920,
+    "h": 1032
+  },
+  "capture": {
+    "grab": {
+      "n": 120,
+      "min": 24.77,
+      "p50": 39.27,
+      "p95": 46.63,
+      "p99": 48.59,
+      "max": 54.99,
+      "mean": 38.91
+    },
+    "scale": {
+      "n": 120,
+      "min": 7.99,
+      "p50": 9.85,
+      "p95": 16.78,
+      "p99": 17.49,
+      "max": 18.16,
+      "mean": 11.63
+    },
+    "encode": {
+      "n": 120,
+      "min": 1.38,
+      "p50": 3.08,
+      "p95": 3.69,
+      "p99": 6.42,
+      "max": 8.07,
+      "mean": 2.58
+    },
+    "total": {
+      "n": 120,
+      "min": 34.42,
+      "p50": 50.79,
+      "p95": 66.48,
+      "p99": 68.53,
+      "max": 71.88,
+      "mean": 53.12
+    },
+    "jpegBytes": 77758,
+    "srcSize": "1920x1032",
+    "dstSize": "1280x720",
+    "quality": 80
+  },
+  "budget": {
+    "endToEndMs": 200,
+    "captureP95Ms": 66.48,
+    "inputTailP95Ms": null,
+    "localOverheadP95Ms": 66.48,
+    "remainingForInferenceMs": 133.52,
+    "verdict": "本机开销可接受，推理仍需 ≤ 剩余预算才可能达标"
+  },
+  "finishedAt": "2026-12-08T09:27:46.520Z"
+}

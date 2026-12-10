@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "generatedAt": "2026-12-08T08:49:24.922Z",
+  "restore": true,
+  "edition": null,
+  "modes": [
+    "office",
+    "live",
+    "dev",
+    "ops",
+    "sec",
+    "wf",
+    "rpa",
+    "clip",
+    "director",
+    "design-studio",
+    "novel",
+    "shop",
+    "learning",
+    "visual-learning",
+    "career",
+    "game-studio"
+  ],
+  "selectedRoutes": [
+    "workflow",
+    "automation",
+    "live",
+    "learning-culture",
+    "learning-music",
+    "learning-zhouyi"
+  ],
+  "excludedRoutes": [],
+  "excludedModules": []
+}

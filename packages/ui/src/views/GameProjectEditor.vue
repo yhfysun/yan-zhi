@@ -197,6 +197,8 @@
               <el-button v-else size="small" type="warning" @click="toggleShare(false)">停止分享</el-button>
             </div>
             <div v-if="exportInfo" class="gs-share-info">已导出：{{ exportInfo }}</div>
+            <!-- AI 试玩员：绑定真实游戏窗口按目标自动试玩，结果写回 game_evidence -->
+            <GamePilotPanel :project-id="props.project.id" :revision="revision" />
             <div v-if="shareUrl" class="gs-share-info">
               分享地址（仅本机可访问）：
               <code class="gs-share-url">{{ shareUrl }}</code>
@@ -297,6 +299,7 @@ import CodeEditorPane from '../components/code/CodeEditorPane.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import GameStagePreview from '../components/game/GameStagePreview.vue';
+import GamePilotPanel from '../components/game/GamePilotPanel.vue';
 import { api } from '../api/client';
 import { activeMode, setLead, setMode } from '../stores/mode';
 import { useChatStore } from '../stores/chat';

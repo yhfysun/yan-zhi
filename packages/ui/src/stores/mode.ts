@@ -28,10 +28,10 @@ import {
  *   构建期清单不裁剪：build-modes.ts 是桌面/移动共用的生成文件，谁最后构建谁说了算，
  *   在这里做平台维度收敛不抢构建期状态。
  */
-const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.modes;
+const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.profiles.default.modes;
 
 /** 构建期内置模式（type 只用于提示与兜底，运行时允许插件带来新 key） */
-export type BaseMode = 'office' | 'live' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'novel' | 'shop' | 'learning' | 'visual-learning' | 'career' | 'game-studio';
+export type BaseMode = 'office' | 'live' | 'dev' | 'embedded' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'novel' | 'shop' | 'learning' | 'visual-learning' | 'career' | 'game-studio';
 /** 模式 key：内置之外，插件可贡献新模式（contributes.mode.key），故不是封闭联合 */
 export type AppMode = BaseMode | (string & {});
 /** 主导方：ai = 对话居中；human = 工作区居中（编辑器/终端/控制台），对话靠边 */
@@ -42,6 +42,7 @@ export type ChatPlacement = 'center' | 'right' | 'inline';
 /** 这些模式由业务工作台绑定固定角色智能体，不允许在会话输入区临时换人。 */
 const FIXED_AGENT_MODE_KEYS = new Set<AppMode>([
   'dev',
+  'embedded',
   'ops',
   'sec',
   'wf',
@@ -237,6 +238,7 @@ const LEAD_DEFAULTS: Partial<Record<BaseMode, LeadMode | null>> = {
   office: null,
   live: 'human',
   dev: 'human',
+  embedded: 'human', // 嵌入式工作台：板卡/串口/实验居中，AI 排障对话在右
   ops: 'human',
   sec: 'human',
   wf: 'human', // 默认运行模式（人工填参执行），调试优先
@@ -390,6 +392,7 @@ export function chatPlacementOf(m: AppMode, lead: LeadMode): ChatPlacement {
   if (isCustomVisualModeKey(m)) return lead === 'ai' ? 'center' : 'right';
   if (m === 'live') return 'inline';
   if (m === 'dev') return lead === 'ai' ? 'center' : 'right';
+  if (m === 'embedded') return lead === 'ai' ? 'center' : 'right'; // 嵌入式：工作台居中 + AI 排障对话在右
   if (m === 'wf') return lead === 'ai' ? 'center' : 'right'; // 运行模式：运行台居中 + 对话在右
   if (m === 'rpa') return lead === 'ai' ? 'center' : 'right';
   if (m === 'clip') return lead === 'ai' ? 'center' : 'right'; // 剪辑模式：时间轴居中 + 对话在右

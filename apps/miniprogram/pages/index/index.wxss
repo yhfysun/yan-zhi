@@ -1,0 +1,17 @@
+.fallback {
+  padding: 96rpx 48rpx;
+  color: #e5e7eb;
+}
+
+.title {
+  font-size: 44rpx;
+  font-weight: 600;
+  margin-bottom: 32rpx;
+}
+
+.msg {
+  font-size: 26rpx;
+  line-height: 1.7;
+  color: #9ca3af;
+  white-space: pre-wrap;
+}

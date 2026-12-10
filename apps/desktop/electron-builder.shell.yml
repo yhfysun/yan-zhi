@@ -15,6 +15,7 @@ afterPack: ./electron-builder.after-pack.cjs
 files:
   - dist/**/*
   - main.cjs
+  - web-dist.cjs
   - local-capabilities.bundle.cjs
   - desktop-capability-relay.cjs
   - export-shell.cjs

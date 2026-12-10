@@ -154,6 +154,19 @@
       "frontendBundle": true,
       "notes": "自研建设中（tasks/game-studio-self-developed/plan.md）：不嵌套第三方工作台应用，按 Apache-2.0 合规移植；与现有 browser scope=game 的 AI 代玩严格分离。"
     },
+    "game-pilot": {
+      "kind": "feature",
+      "label": "Game Pilot",
+      "desc": "游戏工作室 AI 试玩员（高危：控制系统级键鼠）",
+      "desktopOnly": true,
+      "backendEntry": "apps/server/src/plugins/game-pilot.ts",
+      "manifestExport": "gamePilotManifest",
+      "frontendViews": [
+        "components/game/GamePilotPanel.vue"
+      ],
+      "defaultEnabled": false,
+      "notes": "docs/AI游戏Agent融合方案-2026-12-08.md：仅 Pro 桌面端随包、默认关闭，需在插件管理手动开启；首发场景是游戏工作室自有模板的 AI 试玩员，消费级桌面代玩不开放默认入口。采集/输入复用 remote-control-agent 常驻通道的 gp_* 指令。"
+    },
     "clip-mode": {
       "kind": "mode",
       "modeKey": "clip",
@@ -169,6 +182,13 @@
       ],
       "defaultEnabled": true,
       "notes": "P4 已包化：routes/clip.ts + services/clip-* + sfx-library + mcp/{ffmpeg,whisper}-runtime、subtitle-style 随插件包；接口在 /api/plugin/clip-mode/*",
+      "prunePatterns": [
+        "^routes/clip\\.js$",
+        "^services/clip-[^/]+\\.js$",
+        "^services/sfx-library\\.js$",
+        "^mcp/(?:ffmpeg-runtime|whisper-runtime|subtitle-style)\\.js$"
+      ],
+      "prunePatternsNote": "运行时拼接加载、静态图看不到的模块。scripts/lib/backend-prune.cjs 只对**基座不可达**的文件生效 —— 实测 mcp/api-tool-executor.ts（基座）静态 import 了整组 clip services / ffmpeg-runtime / whisper-runtime / subtitle-style / sfx-library，未解耦前它们一律保留并计入 patternLeaks（Phase 4 解耦指引）。",
       "frontendBundle": true
     },
     "director-mode": {
@@ -408,7 +428,8 @@
       "rpa-mode",
       "learning-mode",
       "visual-learning-mode",
-      "game-studio",
+                "game-studio",
+                "game-pilot",
       "clip-mode",
       "director-mode",
       "design-studio",
