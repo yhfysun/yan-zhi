@@ -11,6 +11,12 @@ export type LearningV2PageKey =
 export type LearningV2Course = {
   readonly name: string;
   readonly meta: string;
+  /**
+   * 稳定业务 id（约定格式 `course.<subject>.<topic>`）。仅供知识游戏等**业务绑定**使用，
+   * 与位置派生展示 id（`subject:track:idx`，大量进度记录的存储键）互不影响：
+   * 缺省即 undefined → 绑定回退按课程名匹配，旧课零改动。改课程名不会影响登记了 courseId 的课。
+   */
+  readonly courseId?: string;
 };
 
 export type LearningV2Track = {
@@ -202,6 +208,8 @@ export type LearningV2CourseRef = LearningV2Course & {
   readonly subjectKey: string;
   readonly subjectName: string;
   readonly trackName: string;
+  /** 来自 `course.courseId` 的稳定 id（flattenCourses / packSubjectView 透传）；缺省 undefined。 */
+  readonly stableId?: string;
 };
 
 export type LearningV2ExpertNote = {

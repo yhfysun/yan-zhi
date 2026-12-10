@@ -2930,3 +2930,34 @@ html[data-skin="on"] .lv2 .lv2-pages button:hover,
 html[data-skin="on"] .lv2 .lv2-pages button.active {
   color: var(--lv2-accent);
 }
+
+/* 移动端嵌入式模拟实验内联层（/embedded 为 desktopOnly，被路由守卫屏蔽，故就地运行 SerialSession） */
+.lv2-embedded-inline {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  background: var(--lv2-bg, #fff);
+}
+.lv2-embedded-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--lv2-border, #e4e7ed);
+}
+.lv2-embedded-inline-close {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: 6px;
+  border: 1px solid var(--lv2-border, #e4e7ed);
+  background: transparent;
+  cursor: pointer;
+}
+.lv2-embedded-inline-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px;
+}

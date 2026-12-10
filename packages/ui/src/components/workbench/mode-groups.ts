@@ -18,7 +18,7 @@ export interface ModeGroup {
 const GROUP_ORDER: Array<{ key: string; label: string; modes: string[] }> = [
   { key: 'office', label: '办公', modes: ['office'] },
   { key: 'live', label: '直播模式', modes: ['live'] },
-  { key: 'work', label: '工作', modes: ['dev', 'ops', 'sec', 'wf', 'rpa', 'design-studio', 'shop'] },
+  { key: 'work', label: '工作', modes: ['dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'design-studio', 'shop'] },
   { key: 'study', label: '学习', modes: ['learning', 'visual-learning', 'career'] },
   { key: 'fun', label: '娱乐', modes: ['novel', 'director', 'clip', 'game-studio'] },
 ];

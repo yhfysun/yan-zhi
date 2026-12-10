@@ -7683,6 +7683,13 @@ db.exec(`
 // 外部引擎工程（Task 9.1）：Unity/Unreal 工程的受控目录路径（阶段 9）
 try { db.exec("ALTER TABLE game_project ADD COLUMN external_path TEXT"); } catch {}
 
+// 知识游戏稳定绑定（stable-ID 约定）：一个 gameRef 最多绑定一个游戏工程；
+// game_ref 为 NULL 表示未绑定，不受唯一约束——用部分唯一索引，与 request_id 幂等索引同范式。
+try { db.exec('ALTER TABLE game_project ADD COLUMN game_ref TEXT'); } catch {}
+try {
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_game_project_game_ref ON game_project(game_ref) WHERE game_ref IS NOT NULL');
+} catch {}
+
 // 同一请求 ID 重试不得产生重复版本（plan.md Task 1.3）：部分唯一索引只约束非 NULL request_id。
 try {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_game_revision_request ON game_project_revision(project_id, request_id) WHERE request_id IS NOT NULL');

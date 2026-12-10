@@ -32,6 +32,10 @@ import {
   PROGRAMMING_CURRICULUM_PHASES,
   PROGRAMMING_PROJECTS,
   SUBJECT_EXPERT_NOTES,
+  EMBEDDED_COURSE_PACKAGE_ID,
+  embeddedExperimentOf,
+  type EmbeddedLessonExperiment,
+  type EmbeddedLessonEvidence,
   visualLearningSceneForCourse,
   visualLearningSubjectForKey,
   type LearningV2ExpertNote,
@@ -44,7 +48,7 @@ import {
   type AnyKnowledgeGameEvidence,
   type KnowledgeGameLearningRecord,
 } from '@yan-zhi/shared';
-import { api } from '../api/client';
+import { api, isCapacitor } from '../api/client';
 import NoteQuickCreateDialog from '../components/notes/NoteQuickCreateDialog.vue';
 import AlgorithmWorkbench from '../components/learning/AlgorithmWorkbench.vue';
 import LearningCoachPanel from '../components/learning/v2/LearningCoachPanel.vue';
@@ -63,6 +67,12 @@ import LearningEventDetailDialog from '../components/learning/v2/LearningEventDe
 import ResizablePane from '../components/learning/v2/ResizablePane.vue';
 import LearningSpeechButton from '../components/learning/v2/LearningSpeechButton.vue';
 import ProgrammingCourseHub from '../components/learning/ProgrammingCourseHub.vue';
+import EmbeddedSerialPanel from '../components/embedded/EmbeddedSerialPanel.vue';
+import {
+  requestEmbeddedExperimentLaunch,
+  recordEmbeddedEvidence,
+  isEmbeddedExperimentPassed,
+} from '../stores/embedded';
 import EnglishPathWorkbench from '../components/learning/EnglishPathWorkbench.vue';
 import CyberSecurityWorkbench from '../components/learning/CyberSecurityWorkbench.vue';
 import CultureWorkbench from '../components/learning/CultureWorkbench.vue';
@@ -257,6 +267,8 @@ const studyRailCollapsed = ref(false);
 const denseRailExpanded = ref(false);
 const legacySecurityPathId = ref('');
 const programmingPackageId = ref('');
+// 移动端：/embedded 是 desktopOnly，被路由守卫屏蔽，故课程侧内联跑模拟实验（纯逻辑，无系统串口）。
+const embeddedInlineExperiment = ref<EmbeddedLessonExperiment | null>(null);
 const isCompactLayout = ref(
   typeof window !== 'undefined' && !!window.matchMedia?.('(max-width: 900px)')?.matches,
 );
@@ -950,8 +962,11 @@ const studios = computed(() => {
     },
   };
 });
+const selectedCourseStableId = computed(() =>
+  courses.value.find((course) => course.name === selectedCourseName.value)?.stableId,
+);
 const knowledgeGame = computed(() =>
-  knowledgeGameForCourse(selectedSubjectKey.value, selectedCourseName.value),
+  knowledgeGameForCourse(selectedSubjectKey.value, selectedCourseName.value, selectedCourseStableId.value),
 );
 const currentKnowledgeGameRecord = computed(() =>
   knowledgeGameRecordFor(selectedCourseName.value),
@@ -1329,6 +1344,41 @@ function openVisualLearningFromCourse(): void {
       from: 'learning',
     },
   });
+}
+
+/**
+ * 课程侧「在嵌入式模式打开实验」：
+ *  - 桌面/Web：写入 pendingLaunch 并进入 /embedded 全工作台，完成后按 returnRoute 回课程；
+ *  - 移动端（isCapacitor）：/embedded 是 desktopOnly 被守卫屏蔽，改为内联运行 EmbeddedSerialPanel，
+ *    同样用 SerialSession 判分并把证据写回课程。两路都以稳定的 experimentId 为键（不挂位置派生 id）。
+ */
+function openEmbeddedFromCourse(payload: { stageId: string; stageIndex: number; experimentId: string }): void {
+  const experiment = embeddedExperimentOf(payload.experimentId);
+  if (!experiment) return;
+  closeMobileMore();
+  if (isCapacitor) {
+    embeddedInlineExperiment.value = experiment;
+    return;
+  }
+  requestEmbeddedExperimentLaunch({
+    coursePackageId: EMBEDDED_COURSE_PACKAGE_ID,
+    lessonId: experiment.experimentId,
+    experimentId: experiment.experimentId,
+    boardProfileId: experiment.boardProfileId,
+    transport: experiment.transport,
+    returnRoute: appRouter.currentRoute.value.fullPath,
+  });
+  void appRouter.push({ path: '/embedded', query: { experiment: experiment.experimentId } });
+}
+
+/** 课程侧完成判定：证据全检查项通过才算该阶段实验完成（不允许「点击完成」代替证据）。 */
+function embeddedExperimentPassedFor(experimentId: string): boolean {
+  return isEmbeddedExperimentPassed(EMBEDDED_COURSE_PACKAGE_ID, experimentId, experimentId);
+}
+
+function onEmbeddedInlineRecorded(evidence: import('@yan-zhi/shared').EmbeddedLessonEvidence): void {
+  recordEmbeddedEvidence(evidence);
+  embeddedInlineExperiment.value = null;
 }
 
 function handleSessionStageChange(stage: 'learn' | 'practice' | 'apply'): void {
@@ -2529,9 +2579,24 @@ onBeforeUnmount(() => {
             :courses="PROGRAMMING_COURSE_PACKAGES"
             :projects="PROGRAMMING_PROJECTS"
             :initial-course-id="programmingPackageId"
+            :embedded-experiment-passed="embeddedExperimentPassedFor"
             @open-lesson="openProgrammingLesson"
             @select-course="programmingPackageId = $event"
+            @open-embedded="openEmbeddedFromCourse"
           />
+          <div v-if="embeddedInlineExperiment" class="lv2-embedded-inline" role="dialog" aria-modal="true">
+            <div class="lv2-embedded-inline-head">
+              <b>嵌入式模拟实验</b>
+              <button type="button" class="lv2-embedded-inline-close" @click="embeddedInlineExperiment = null">关闭</button>
+            </div>
+            <div class="lv2-embedded-inline-body">
+              <EmbeddedSerialPanel
+                :experiment="embeddedInlineExperiment"
+                :lesson-id="embeddedInlineExperiment.experimentId"
+                @recorded="onEmbeddedInlineRecorded"
+              />
+            </div>
+          </div>
           <AlgorithmWorkbench
             v-else-if="selectedSubjectKey === 'algorithms'"
             @open-lesson="openProgrammingLesson"

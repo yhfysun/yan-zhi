@@ -32,6 +32,24 @@
       "notes": "P4 纯视图插件：只贡献 mode 元数据与 /code 路由（code 工具留基座）",
       "frontendBundle": true
     },
+    "embedded-mode": {
+      "kind": "mode",
+      "modeKey": "embedded",
+      "label": "嵌入式开发模式",
+      "desc": "板卡 · 编译烧录 · 串口调试 · 实验证据",
+      "icon": "Cpu",
+      "route": "/embedded",
+      "backendEntry": "apps/server/src/plugins/embedded-mode.ts",
+      "manifestExport": "embeddedModeManifest",
+      "desktopOnly": true,
+      "frontendViews": [
+        "views/EmbeddedWorkbench.vue",
+        "components/embedded/**"
+      ],
+      "defaultEnabled": true,
+      "notes": "工作层独立模式：项目/板卡/串口/证据（docs/嵌入式开发模式与课程方案-2026-12-08.md）。移动端不注册该模式，课程与模拟实验留在 learning。",
+      "frontendBundle": true
+    },
     "wf-mode": {
       "kind": "mode",
       "modeKey": "wf",
@@ -385,6 +403,7 @@
       "remote-control",
       "android-mirror",
       "dev-mode",
+      "embedded-mode",
       "wf-mode",
       "rpa-mode",
       "learning-mode",

@@ -33,6 +33,17 @@
       "views": ["views/CodeWorkbench.vue"],
       "markers": ["CodeWorkbench"]
     },
+    "embedded": {
+      "label": "嵌入式开发模式",
+      "icon": "Cpu",
+      "desc": "板卡 · 编译烧录 · 串口调试 · 实验证据",
+      "route": "/embedded",
+      "desktopOnly": true,
+      "entry": "views/EmbeddedWorkbench.vue",
+      "pluginId": "embedded-mode",
+      "views": ["views/EmbeddedWorkbench.vue", "components/embedded/**"],
+      "markers": ["EmbeddedWorkbench", "EmbeddedSerialPanel"]
+    },
     "ops": {
       "label": "运维模式",
       "icon": "Platform",
@@ -179,6 +190,6 @@
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "live", "wf", "dev", "rpa", "clip", "director", "design-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio"]
+    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio"]
   }
 }

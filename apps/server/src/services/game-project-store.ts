@@ -15,6 +15,7 @@ import {
   normalizeGameEvidence,
   normalizeGameEntryPath,
   validateGameTemplateProvenance,
+  isValidKnowledgeGameRef,
   type GameProjectManifest,
   type GameProjectRevision,
   type GameEvidence,
@@ -57,12 +58,13 @@ interface GameProjectRow {
   template_id: string | null;
   provenance_json: string | null;
   external_path: string | null;
+  game_ref: string | null;
   current_revision: number;
   created_at: number;
   updated_at: number;
 }
 
-function rowToManifest(row: GameProjectRow): GameProjectManifest & { userId: string; templateId: string | null; provenance: GameTemplateProvenance | null; externalPath: string | null } {
+function rowToManifest(row: GameProjectRow): GameProjectManifest & { userId: string; templateId: string | null; provenance: GameTemplateProvenance | null; externalPath: string | null; gameRef: string | null } {
   const manifest = normalizeGameManifest({
     id: row.id,
     title: row.title,
@@ -80,11 +82,11 @@ function rowToManifest(row: GameProjectRow): GameProjectManifest & { userId: str
   } catch {
     provenance = null;
   }
-  return { ...manifest, userId: row.user_id, templateId: row.template_id, provenance, externalPath: row.external_path ?? null };
+  return { ...manifest, userId: row.user_id, templateId: row.template_id, provenance, externalPath: row.external_path ?? null, gameRef: row.game_ref ?? null };
 }
 
 const SELECT_PROJECT = `SELECT id, user_id, title, runtime, orientation, entry, status, template_id, provenance_json,
-  external_path, current_revision, created_at, updated_at FROM game_project`;
+  external_path, game_ref, current_revision, created_at, updated_at FROM game_project`;
 
 function getProjectRow(projectId: string): GameProjectRow | undefined {
   return db.prepare(`${SELECT_PROJECT} WHERE id = ?`).get(projectId) as GameProjectRow | undefined;
@@ -101,6 +103,8 @@ export interface CreateGameProjectInput {
   provenance?: GameTemplateProvenance | null;
   /** 外部引擎工程的受控目录（Unity/Unreal 项目路径，Task 9.1） */
   externalPath?: string | null;
+  /** 知识游戏稳定绑定（stable-ID 约定）：格式 [a-z0-9][a-z0-9._-]* ≤64，全局唯一，重复绑定 409。 */
+  gameRef?: string | null;
   userId?: string;
 }
 
@@ -115,23 +119,46 @@ export function createGameProject(input: CreateGameProjectInput): GameProjectMan
   if (input.templateId && !getGameTemplate(input.templateId)) {
     throw new GameStoreError('NOT_FOUND', `模板不存在：${input.templateId}`);
   }
-  db.prepare(
-    `INSERT INTO game_project (id, user_id, title, runtime, orientation, entry, status, template_id, provenance_json, external_path,
-       current_revision, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, 0, ?, ?)`,
-  ).run(
-    id,
-    String(input.userId || 'guest'),
-    title,
-    runtime,
-    orientation,
-    entry,
-    input.templateId ?? null,
-    input.provenance ? JSON.stringify(input.provenance) : null,
-    input.externalPath ?? null,
-    now,
-    now,
-  );
+  const gameRef = input.gameRef == null ? null : String(input.gameRef).trim() || null;
+  if (gameRef) {
+    if (!isValidKnowledgeGameRef(gameRef)) {
+      throw new GameStoreError('INVALID_INPUT', 'gameRef 非法：需匹配 [a-z0-9][a-z0-9._-]* 且长度 ≤64');
+    }
+    const clash = db.prepare('SELECT id FROM game_project WHERE game_ref = ? LIMIT 1').get(gameRef) as { id?: string } | undefined;
+    if (clash?.id) {
+      throw new GameStoreError('DUPLICATE_GAME_REF', `gameRef 已被其它工程绑定：${gameRef}`, {
+        details: { gameRef, projectId: clash.id },
+      });
+    }
+  }
+  try {
+    db.prepare(
+      `INSERT INTO game_project (id, user_id, title, runtime, orientation, entry, status, template_id, provenance_json, external_path, game_ref,
+         current_revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, 0, ?, ?)`,
+    ).run(
+      id,
+      String(input.userId || 'guest'),
+      title,
+      runtime,
+      orientation,
+      entry,
+      input.templateId ?? null,
+      input.provenance ? JSON.stringify(input.provenance) : null,
+      input.externalPath ?? null,
+      gameRef,
+      now,
+      now,
+    );
+  } catch (err) {
+    // 并发下部分唯一索引兜底：转成稳定的 409 语义，而非裸驱动异常。
+    if (gameRef && /UNIQUE constraint failed: game_project\.game_ref/i.test(String((err as Error)?.message))) {
+      throw new GameStoreError('DUPLICATE_GAME_REF', `gameRef 已被其它工程绑定：${gameRef}`, {
+        details: { gameRef },
+      });
+    }
+    throw err;
+  }
   return rowToManifest(getProjectRow(id)!);
 }
 

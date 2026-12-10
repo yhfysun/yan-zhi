@@ -360,6 +360,18 @@ const PROGRAMMING_COURSE_PACKAGE_LIBRARY: readonly ProgrammingCoursePackage[] = 
       ['供应链', '扫描、SBOM、签名和门禁。', 12],
       ['安全运营', '检测、恢复和复盘。', 10],
     ]),
+  outlinePackage('embedded-development', '嵌入式开发：从板卡、C 与外设到 RTOS、OTA 与工业通信', '嵌入式开发', 'systems',
+    '开发板与工具链、C 与寄存器/GPIO、中断/定时器/PWM/ADC、UART/I2C/SPI/CAN、串口协议、RTOS、联网 OTA、工业通信与综合采集项目；每个模块配套应用内虚拟串口模拟实验（无硬件也能完成，真机验证留待自备板卡）。', '具备 C 语言与计算机基础', '嵌入式 / 物联网固件工程师', [
+      ['嵌入式系统、开发板与工具链', '板卡、供电、接口、编译烧录链路与最小上电。', 8],
+      ['C 语言、内存、寄存器与 GPIO', '指针、内存布局、寄存器读写与最小点灯工程。', 10],
+      ['中断、定时器、PWM 与 ADC', '中断与优先级、定时器、占空比与采样。', 10],
+      ['UART、I2C、SPI、CAN 与外设', '常见总线时序、地址与传感执行器接入。', 12],
+      ['串口协议、帧结构与校验', '帧头/长度/CRC、异常数据与日志设计。', 10],
+      ['RTOS 任务、队列与低功耗', '任务调度、队列、信号量与实时性。', 10],
+      ['Wi-Fi、BLE、OTA 与联网可靠性', '配网、连接管理与安全升级。', 10],
+      ['工业通信、故障恢复与安全边界', '现场总线、看门狗与可观测性。', 10],
+      ['综合项目：采集设备与验收', '采集 + 通信 + 断线恢复 + 验收报告。', 12],
+    ]),
 ];
 
 /**
@@ -455,6 +467,16 @@ export const PROGRAMMING_CURRICULUM_PHASES: readonly ProgrammingCurriculumPhase[
     outcome: '能完成架构权衡、容量规划、发布回滚和跨团队技术决策，并对结果负责。',
     courses: [
       { courseId: 'software-engineering', note: '课程终点 · 架构与交付' },
+    ],
+  },
+  {
+    id: 'embedded-development',
+    step: 9,
+    title: '嵌入式开发（独立方向）',
+    description: '掌握 C 与系统基础后进入的独立垂直方向：板卡与工具链、外设总线、串口协议、RTOS、联网 OTA 与工业通信。P0 全部配套应用内虚拟串口模拟实验，无硬件、无驱动也能完成；真机验证（ESP32-S3 自备板卡）留待 P1。',
+    outcome: '能在无硬件条件下完成外设、串口协议与采集闭环的模拟实验，生成可回写课程的串口证据，并理解从固件到验收的完整链路。',
+    courses: [
+      { courseId: 'embedded-development', note: '独立方向 · 配套应用内串口模拟实验' },
     ],
   },
 ];
@@ -563,6 +585,11 @@ const COURSE_SOURCES_BY_ID: Record<string, readonly string[]> = {
     'OWASP ASVS. https://owasp.org/www-project-application-security-verification-standard/',
     'NIST SSDF. https://csrc.nist.gov/projects/ssdf',
     'SLSA Specification. https://slsa.dev/spec/',
+  ],
+  'embedded-development': [
+    'Espressif ESP32-S3 Technical Reference Manual. https://www.espressif.com/en/support/document-downloads',
+    'Arduino CLI Documentation. https://docs.arduino.cc/arduino-cli',
+    'FreeRTOS Documentation. https://www.freertos.org/',
   ],
 };
 

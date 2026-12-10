@@ -53,3 +53,6 @@ export * from './career';
 
 // 游戏工作室：工程清单、版本、证据链、素材许可与模板登记（plan.md §3.3 契约）。
 export * from './game/index';
+
+// 嵌入式开发：模式↔课程契约、应用内串口引擎、板卡 profile、课程实验与判分
+export * from './embedded/index';

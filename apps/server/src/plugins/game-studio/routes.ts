@@ -45,7 +45,7 @@ import {
 /** GameStoreError → 统一错误结构（plan.md §3.3：{ error: { code, message, details?, retryable } }） */
 function sendStoreError(res: Response, error: unknown): void {
   if (error instanceof GameStoreError) {
-    const status = error.code === 'VERSION_CONFLICT' || error.code === 'DUPLICATE_REQUEST'
+    const status = error.code === 'VERSION_CONFLICT' || error.code === 'DUPLICATE_REQUEST' || error.code === 'DUPLICATE_GAME_REF'
       ? 409
       : error.code === 'NOT_FOUND' ? 404
       : error.code.startsWith('FORBIDDEN') ? 403
@@ -100,11 +100,12 @@ export function createGameStudioRouter(): Router {
 
   router.post('/projects', (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as { title?: string; orientation?: 'landscape' | 'portrait' };
+      const body = (req.body || {}) as { title?: string; orientation?: 'landscape' | 'portrait'; gameRef?: string | null };
       const manifest = createGameProject({
         title: String(body.title || '').trim(),
         runtime: 'canvas2d',
         orientation: body.orientation === 'portrait' ? 'portrait' : 'landscape',
+        gameRef: body.gameRef,
         userId: userIdOf(req),
       });
       try {

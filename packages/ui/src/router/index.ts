@@ -412,7 +412,7 @@ const router = createRouter({
 
 // 移动端（Capacitor）屏蔽的桌面专属路由。插件动态路由还会额外检查 meta.desktopOnly。
 const MOBILE_BLOCKED_PATHS = new Set([
-  '/code', '/browser', '/distill', '/ontologies', '/std-attributes',
+  '/code', '/embedded', '/browser', '/distill', '/ontologies', '/std-attributes',
   '/sql-console', '/data-sources', '/peers', '/connections',
   '/diff-window', '/task-window', '/clip-panel', '/live',
   '/pet-settings', '/pet-window', '/pet-popup', '/git-explorer',
@@ -442,6 +442,7 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/workflow': 'wf',
   '/automation': 'rpa',
   '/code': 'dev',
+  '/embedded': 'embedded',
   '/clip': 'clip',
   '/ops': 'ops',
   '/sec': 'sec',

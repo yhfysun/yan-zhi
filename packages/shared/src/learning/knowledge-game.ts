@@ -50,6 +50,12 @@ export interface KnowledgeGameDefinition {
   readonly kind: 'sorting';
   readonly title: string;
   readonly courseName: string;
+  /** 归属科目 key（如 'algorithms'）；与课程登记侧的 subjectKey 对齐。 */
+  readonly subjectKey?: string;
+  /** 绑定的课程稳定 id（course.<subject>.<topic>）；命中即按稳定 id 绑定，课程改名不断。 */
+  readonly courseId?: string;
+  /** 全局唯一稳定引用（[a-z0-9][a-z0-9._-]*，≤64）；服务端创建游戏工程时携带、重复绑定 409。 */
+  readonly gameRef?: string;
   readonly goal: string;
   readonly steps: readonly string[];
   readonly output: string;
@@ -139,6 +145,12 @@ export interface RhythmKnowledgeGameDefinition {
   readonly kind: 'rhythm';
   readonly title: string;
   readonly courseName: string;
+  /** 归属科目 key（如 'music'）；与课程登记侧的 subjectKey 对齐。 */
+  readonly subjectKey?: string;
+  /** 绑定的课程稳定 id（course.<subject>.<topic>）；命中即按稳定 id 绑定，课程改名不断。 */
+  readonly courseId?: string;
+  /** 全局唯一稳定引用（[a-z0-9][a-z0-9._-]*，≤64）；服务端创建游戏工程时携带、重复绑定 409。 */
+  readonly gameRef?: string;
   readonly goal: string;
   readonly steps: readonly string[];
   readonly output: string;
@@ -242,6 +254,9 @@ export const SORTING_KNOWLEDGE_GAME: KnowledgeGameDefinition = {
   kind: 'sorting',
   title: '排序调度台',
   courseName: '算法与数据结构 · 树、堆、排序与索引：归并、快排、堆排和稳定性',
+  subjectKey: 'algorithms',
+  courseId: 'course.algorithms.sorting',
+  gameRef: 'kg.algorithms.sorting-dispatch',
   goal: '根据数据有序程度与规模选择排序方法，用真实比较次数证明选择依据。',
   steps: ['读这批货的顺序', '选择排序方法', '核对比较次数与规则证据'],
   output: '三轮排序决策、总比较次数与 K1–K3 规则证据',
@@ -474,11 +489,20 @@ export function createKnowledgeGameSession(seed = 42): KnowledgeGameSession {
 export function knowledgeGameForCourse(
   subjectKey: string,
   courseName: string,
+  stableId?: string,
 ): AnyKnowledgeGameDefinition | null {
-  if (subjectKey === 'music' && courseName === RHYTHM_KNOWLEDGE_GAME.courseName) {
+  // 1) 稳定 id 优先：命中 (subjectKey + courseId) 即用，课程改名不影响绑定。
+  if (stableId) {
+    if (SORTING_KNOWLEDGE_GAME.courseId === stableId
+      && SORTING_KNOWLEDGE_GAME.subjectKey === subjectKey) return SORTING_KNOWLEDGE_GAME;
+    if (RHYTHM_KNOWLEDGE_GAME.courseId === stableId
+      && RHYTHM_KNOWLEDGE_GAME.subjectKey === subjectKey) return RHYTHM_KNOWLEDGE_GAME;
+  }
+  // 2) 按名匹配旧路径保留（渐进迁移：未登记 courseId 的课仍按 courseName 命中，旧课不动）。
+  if (subjectKey === RHYTHM_KNOWLEDGE_GAME.subjectKey && courseName === RHYTHM_KNOWLEDGE_GAME.courseName) {
     return RHYTHM_KNOWLEDGE_GAME;
   }
-  return subjectKey === 'algorithms' && courseName === SORTING_KNOWLEDGE_GAME.courseName
+  return subjectKey === SORTING_KNOWLEDGE_GAME.subjectKey && courseName === SORTING_KNOWLEDGE_GAME.courseName
     ? SORTING_KNOWLEDGE_GAME
     : null;
 }
@@ -576,6 +600,9 @@ export const RHYTHM_KNOWLEDGE_GAME: RhythmKnowledgeGameDefinition = {
   kind: 'rhythm',
   title: '节拍修复台',
   courseName: '现代通用乐理',
+  subjectKey: 'music',
+  courseId: 'course.music.rhythm-meter',
+  gameRef: 'kg.music.rhythm-meter',
   goal: '用音符时值和小节容量修复节奏谱，不被符号数量或视觉重音误导。',
   steps: ['读拍号与小节容量', '选择补全休止', '核对时值与迁移证据'],
   output: '三小节完整体、节拍误差与 R1–R3 规则证据',
@@ -609,6 +636,60 @@ export const RHYTHM_KNOWLEDGE_GAME: RhythmKnowledgeGameDefinition = {
     },
   ],
 };
+
+/**
+ * gameRef 稳定引用约定（核心红线）：小写字母/数字开头，可含数字与 . _ -，≤64，全局唯一。
+ * 服务端创建知识游戏工程时携带 gameRef，重复绑定应 409；shared 层只提供纯校验，供服务端与内容审计复用。
+ */
+export const KNOWLEDGE_GAME_REF_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+export const KNOWLEDGE_GAME_REF_MAX_LENGTH = 64;
+
+export function isValidKnowledgeGameRef(ref: string | undefined): boolean {
+  return typeof ref === 'string'
+    && ref.length > 0
+    && ref.length <= KNOWLEDGE_GAME_REF_MAX_LENGTH
+    && KNOWLEDGE_GAME_REF_PATTERN.test(ref);
+}
+
+/** 已声明的全部知识游戏定义（gameRef / courseId 审计与按 ref 查询的数据源）。 */
+export const ALL_KNOWLEDGE_GAMES: readonly AnyKnowledgeGameDefinition[] = [
+  SORTING_KNOWLEDGE_GAME,
+  RHYTHM_KNOWLEDGE_GAME,
+];
+
+/** 按 gameRef 取游戏定义（服务端创建工程、回写绑定时反查）。 */
+export function knowledgeGameByRef(gameRef: string): AnyKnowledgeGameDefinition | null {
+  return ALL_KNOWLEDGE_GAMES.find((game) => game.gameRef === gameRef) ?? null;
+}
+
+/**
+ * 审计已声明游戏的稳定绑定：gameRef 必须存在、格式合法、全局唯一；courseId 若登记则唯一。
+ * 返回问题列表（空即通过）——挂到内容审计 / CI，专治「绑定看似生效其实仍挂在显示名上」。
+ */
+export function auditKnowledgeGameRefs(
+  games: readonly AnyKnowledgeGameDefinition[] = ALL_KNOWLEDGE_GAMES,
+): readonly string[] {
+  const errors: string[] = [];
+  const refSeen = new Map<string, string>();
+  const courseIdSeen = new Map<string, string>();
+  for (const game of games) {
+    if (!game.gameRef) {
+      errors.push(`${game.id}: 缺少 gameRef`);
+    } else if (!isValidKnowledgeGameRef(game.gameRef)) {
+      errors.push(`${game.id}: gameRef 非法，需匹配 ${KNOWLEDGE_GAME_REF_PATTERN.source} 且 ≤${KNOWLEDGE_GAME_REF_MAX_LENGTH}：${game.gameRef}`);
+    } else {
+      const dup = refSeen.get(game.gameRef);
+      if (dup) errors.push(`gameRef 重复：${game.gameRef}（${dup} 与 ${game.id}）`);
+      else refSeen.set(game.gameRef, game.id);
+    }
+    if (game.courseId) {
+      const dupCourse = courseIdSeen.get(game.courseId);
+      if (dupCourse) errors.push(`courseId 重复绑定到多个游戏：${game.courseId}（${dupCourse} 与 ${game.id}）`);
+      else courseIdSeen.set(game.courseId, game.id);
+    }
+  }
+  return errors;
+}
 
 function rhythmTags(
   primaryRuleId: RhythmKnowledgeRuleId,

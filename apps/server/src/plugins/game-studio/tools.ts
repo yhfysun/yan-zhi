@@ -119,6 +119,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
       properties: {
         title: { type: 'string', description: '工程名称' },
         orientation: { type: 'string', enum: ['landscape', 'portrait'], description: '画幅，默认 landscape' },
+        gameRef: { type: 'string', description: '知识游戏稳定绑定（可选，[a-z0-9][a-z0-9._-]* ≤64，全局唯一；重复绑定返回 409）' },
         requestId: { type: 'string', description: '幂等请求 ID' },
       },
       required: ['title'],
@@ -129,6 +130,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
           title: String(args.title || ''),
           runtime: 'canvas2d',
           orientation: args.orientation === 'portrait' ? 'portrait' : 'landscape',
+          gameRef: typeof args.gameRef === 'string' ? args.gameRef : null,
           userId: 'guest',
         });
         try {

@@ -310,3 +310,45 @@ describe('game-project-store：构建与发布', () => {
     deleteGameProject(other.id);
   });
 });
+
+describe('game-project-store：知识游戏稳定绑定 gameRef', () => {
+  it('合法 gameRef 落库并随工程返回；未绑定（null）可存在多个', () => {
+    const bound = createGameProject({ title: '稳定绑定', runtime: 'canvas2d', gameRef: 'kg.test.sorting', userId: USER });
+    try {
+      expect((getGameProject(bound.id) as { gameRef: string | null }).gameRef).toBe('kg.test.sorting');
+      // 多条未绑定（game_ref 为 NULL）不受唯一约束影响
+      const a = createGameProject({ title: '无绑定 A', runtime: 'canvas2d', userId: USER });
+      const b = createGameProject({ title: '无绑定 B', runtime: 'canvas2d', gameRef: null, userId: USER });
+      expect((getGameProject(a.id) as { gameRef: string | null }).gameRef).toBeNull();
+      expect((getGameProject(b.id) as { gameRef: string | null }).gameRef).toBeNull();
+      deleteGameProject(a.id);
+      deleteGameProject(b.id);
+    } finally {
+      deleteGameProject(bound.id);
+    }
+  });
+
+  it('非法 gameRef 抛 INVALID_INPUT', () => {
+    expect.assertions(1);
+    try {
+      createGameProject({ title: '坏绑定', runtime: 'canvas2d', gameRef: 'Bad-Ref', userId: USER });
+    } catch (e) {
+      expect((e as GameStoreError).code).toBe('INVALID_INPUT');
+    }
+  });
+
+  it('重复绑定同一 gameRef 抛 DUPLICATE_GAME_REF（路由层映射 409）', () => {
+    const first = createGameProject({ title: '首个绑定', runtime: 'canvas2d', gameRef: 'kg.test.dup', userId: USER });
+    try {
+      expect.assertions(1);
+      try {
+        createGameProject({ title: '重复绑定', runtime: 'canvas2d', gameRef: 'kg.test.dup', userId: USER });
+      } catch (e) {
+        expect((e as GameStoreError).code).toBe('DUPLICATE_GAME_REF');
+      }
+    } finally {
+      deleteGameProject(first.id);
+    }
+  });
+});
+

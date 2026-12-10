@@ -9,6 +9,7 @@ import {
   CircleDashed,
   Clock3,
   Code2,
+  Cpu,
   FolderKanban,
   Layers3,
 } from 'lucide-vue-next';
@@ -17,18 +18,24 @@ import type {
   ProgrammingLessonOutline,
   ProgrammingProject,
 } from '@yan-zhi/shared';
-import { PROGRAMMING_CURRICULUM_PHASES } from '@yan-zhi/shared';
+import { PROGRAMMING_CURRICULUM_PHASES, embeddedExperimentIdForLesson } from '@yan-zhi/shared';
 import ProgrammingProjectHub from './ProgrammingProjectHub.vue';
 
 const props = defineProps<{
   courses: readonly ProgrammingCoursePackage[];
   projects: readonly ProgrammingProject[];
   initialCourseId?: string;
+  /** 由父级（持有证据 store）提供的「该实验是否已通过」判定；未传则不显示通过态。 */
+  embeddedExperimentPassed?: (experimentId: string) => boolean;
 }>();
 const emit = defineEmits<{
   openLesson: [courseName: string];
   selectCourse: [courseId: string];
+  openEmbedded: [payload: { stageId: string; stageIndex: number; experimentId: string }];
 }>();
+
+/** 嵌入式课程包 id：唯一在阶段尾部提供「在嵌入式模式打开实验」跳转的包（方案课程闭环）。 */
+const EMBEDDED_COURSE_ID = 'embedded-development';
 
 const COURSE_STATE_KEY = 'yz.learning.programming.course.v1';
 const LAYER_STATE_KEY = 'yz.learning.programming.layer.v1';
@@ -137,6 +144,23 @@ function saveCourseState(): void {
 function openLesson(lesson: ProgrammingLessonOutline): void {
   if (lesson.status !== 'ready' || !lesson.courseName) return;
   emit('openLesson', lesson.courseName);
+}
+
+const isEmbeddedCourse = computed(() => selectedCourse.value?.id === EMBEDDED_COURSE_ID);
+
+/** 阶段索引（0 起）→ 实验 id（模块级 1 起），与 experiments.ts 的九模块主线一一对应。 */
+function embeddedExperimentIdForStage(stageIndex: number): string {
+  return embeddedExperimentIdForLesson(stageIndex + 1) || '';
+}
+
+function embeddedPassed(experimentId: string): boolean {
+  return experimentId ? props.embeddedExperimentPassed?.(experimentId) === true : false;
+}
+
+function openEmbeddedExperiment(stageId: string, stageIndex: number): void {
+  const experimentId = embeddedExperimentIdForStage(stageIndex);
+  if (!experimentId) return;
+  emit('openEmbedded', { stageId, stageIndex, experimentId });
 }
 
 function durationLabel(minutes: number): string {
@@ -365,6 +389,24 @@ watch(() => props.initialCourseId, (courseId) => {
           <footer v-if="stageIndex === 0 && selectedCourse.id === 'java-enterprise'">
             <BookOpen :size="14" />
             Java 主线已覆盖 J0-J11；继续按阶段完成源码、实验和企业项目验收。
+          </footer>
+          <footer v-if="isEmbeddedCourse" class="programming-stage-embedded">
+            <button
+              type="button"
+              class="programming-embedded-btn"
+              :data-embedded-experiment="embeddedExperimentIdForStage(stageIndex)"
+              @click="openEmbeddedExperiment(stage.id, stageIndex)"
+            >
+              <Cpu :size="14" />
+              在嵌入式模式打开实验
+            </button>
+            <span
+              v-if="embeddedPassed(embeddedExperimentIdForStage(stageIndex))"
+              class="programming-embedded-done"
+            >
+              <CheckCircle2 :size="13" />串口证据已通过
+            </span>
+            <small v-else>无硬件即可用应用内虚拟串口完成，证据写回本阶段</small>
           </footer>
           </template>
         </li>
@@ -862,10 +904,37 @@ watch(() => props.initialCourseId, (courseId) => {
   color: var(--color-text-tertiary);
   font-size: 9px;
 }
+.programming-stage-embedded {
+  flex-wrap: wrap;
+}
+.programming-embedded-btn {
+  display: inline-flex;
+  min-height: 32px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 45%, var(--color-border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--color-surface));
+  color: var(--color-primary);
+  font-size: 10px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.programming-embedded-btn:hover { background: color-mix(in srgb, var(--color-primary) 15%, var(--color-surface)); }
+.programming-embedded-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: #1f9d55;
+  font-size: 9px;
+  font-weight: 650;
+}
 .programming-course-card:focus-visible,
 .programming-lesson-list button:focus-visible,
 .programming-back:focus-visible,
 .programming-stage-toggle:focus-visible,
+.programming-embedded-btn:focus-visible,
 .programming-layer-tabs button:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;

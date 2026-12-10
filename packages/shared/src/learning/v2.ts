@@ -96,6 +96,8 @@ function flattenCourses(subject: LearningV2Subject): LearningV2CourseRef[] {
     track.courses.map((course, courseIndex) => ({
       ...course,
       id: `${subject.key}:${trackIndex}:${courseIndex}`,
+      // 稳定 id 独立于位置派生 id：登记了 courseId 才透传，否则 undefined（回退按名匹配）。
+      stableId: course.courseId,
       subjectKey: subject.key,
       subjectName: subject.name,
       trackName: track.name,
@@ -146,6 +148,8 @@ function packSubjectView(pack: LearningSubjectContentPack): LearningV2SubjectVie
     ...pack.subject,
     courses: pack.courses.map((course) => ({
       id: course.id,
+      // pack 课程自带稳定 id，直接透传为 stableId（业务绑定优先用它，不受展示名变化影响）。
+      stableId: course.id,
       name: course.name,
       meta: `${course.trackName} · ${course.plan.steps.length} 步`,
       subjectKey: pack.subject.key,
