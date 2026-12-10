@@ -4,6 +4,7 @@ import {
   DEFAULT_GEO_OFFSET,
   PRESET_SHELL_FLOOR_IDS,
   buildStructuralFrame,
+  columnsVerticallyAligned,
   dynamicShellFloorIds,
   geoOffsetFromExtents,
   hasDynamicShellFloors,
@@ -178,5 +179,39 @@ describe('结构域轴网按真实楼层生成', () => {
     ]);
     expect(frame[0].columns).toEqual([{ x: 5000, z: 5000 }]);
     expect(frame[0].slab).toEqual({ cx: 5000, cy: 5000, w: 0, d: 0 });
+  });
+
+  it('跨层柱网竖向对位：缩小的上层柱位是下层共用轴的子集（不再各算各的）', () => {
+    // 首层 13600×8400，二层退台到 10800×8400；共用并集轴网后二者 X 坐标必须同源。
+    const frame = buildStructuralFrame([
+      { id: 'floor1', baseM: 0.33, wallHeightM: 2.85, extents: { minX: 0, maxX: 13600, minY: 0, maxY: 8400, hasWalls: true } },
+      { id: 'floor2', baseM: 3.23, wallHeightM: 2.65, extents: { minX: 0, maxX: 10800, minY: 0, maxY: 8400, hasWalls: true } },
+    ]);
+    expect(frame).toHaveLength(2);
+    const f1x = new Set(frame[0].columns.map((c) => c.x));
+    const f2x = [...new Set(frame[1].columns.map((c) => c.x))];
+    // 上层每一根柱的 X 都必须能在下层共用轴上找到 → 竖向共线
+    for (const x of f2x) expect(f1x.has(x)).toBe(true);
+    expect(columnsVerticallyAligned(frame)).toBe(true);
+    // 上层不含超出自身 footprint 的悬空柱
+    expect(f2x.every((x) => x <= 10800 + 1)).toBe(true);
+  });
+
+  it('columnsVerticallyAligned 能识别出未对齐的柱网', () => {
+    // 手工构造两层各自独立的网格：二层有 3600 这种首层没有的柱位 → 判定未对齐
+    const misaligned = [
+      { id: 'floor1', baseM: 0, wallHeightM: 3, columns: [{ x: 0, z: 0 }, { x: 3400, z: 0 }, { x: 6800, z: 0 }], slab: { cx: 0, cy: 0, w: 6800, d: 6800 } },
+      { id: 'floor2', baseM: 3, wallHeightM: 3, columns: [{ x: 0, z: 0 }, { x: 3600, z: 0 }, { x: 7200, z: 0 }], slab: { cx: 0, cy: 0, w: 7200, d: 7200 } },
+    ];
+    expect(columnsVerticallyAligned(misaligned)).toBe(false);
+  });
+
+  it('多层共享轴网时柱数仍受每轴 ≤7 点封顶约束', () => {
+    const frame = buildStructuralFrame([
+      { id: 'floor1', baseM: 0.33, wallHeightM: 3, extents: { minX: 0, maxX: 60000, minY: 0, maxY: 60000, hasWalls: true } },
+      { id: 'floor2', baseM: 3.33, wallHeightM: 3, extents: { minX: 0, maxX: 60000, minY: 0, maxY: 60000, hasWalls: true } },
+    ]);
+    for (const level of frame) expect(level.columns.length).toBeLessThanOrEqual(49);
+    expect(columnsVerticallyAligned(frame)).toBe(true);
   });
 });

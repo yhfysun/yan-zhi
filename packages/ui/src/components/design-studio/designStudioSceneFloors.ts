@@ -136,18 +136,47 @@ function gridAxis(min: number, max: number, targetMm = STRUCTURAL_GRID_TARGET_MM
 /**
  * 由真实注册楼层（层数 / 层高 / 墙网包络）算出结构域轴网：每层一圈柱网 + 一块楼板。
  * 无墙楼层跳过（不凭空造结构），保证结构域跟随动态楼层而非写死三层。
+ *
+ * 跨层竖向对位（#1）：柱网不是各层各算各的，而是先取所有有墙楼层包络的并集，
+ * 在并集上按目标柱距均分出「共用轴网」，每层再在自己的 footprint 范围内取用共用轴上的柱点。
+ * 这样上下层落在同一竖直面内的柱子严格共线（柱位来自同一套 xs/zs），实现竖向柱网对齐；
+ * 每层楼板仍按自身包络，避免为缩小的上层凭空补出悬空柱。
  * 纯 geo/米数据，渲染时由组件换算到场景坐标，便于单测。
  */
 export function buildStructuralFrame(levels: readonly StructuralLevelInput[]): StructuralLevel[] {
-  const result: StructuralLevel[] = [];
-  for (const level of levels) {
+  const built = levels.filter((level) => level.extents && level.extents.hasWalls);
+  if (!built.length) return [];
+
+  // 共用轴网：所有有墙层包络并集
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const level of built) {
     const ext = level.extents;
-    if (!ext || !ext.hasWalls) continue;
-    const xs = gridAxis(ext.minX, ext.maxX);
-    const zs = gridAxis(ext.minY, ext.maxY);
+    minX = Math.min(minX, ext.minX, ext.maxX);
+    maxX = Math.max(maxX, ext.minX, ext.maxX);
+    minY = Math.min(minY, ext.minY, ext.maxY);
+    maxY = Math.max(maxY, ext.minY, ext.maxY);
+  }
+  const commonXs = gridAxis(minX, maxX);
+  const commonZs = gridAxis(minY, maxY);
+
+  const result: StructuralLevel[] = [];
+  for (const level of built) {
+    const ext = level.extents;
+    const loX = Math.min(ext.minX, ext.maxX);
+    const hiX = Math.max(ext.minX, ext.maxX);
+    const loZ = Math.min(ext.minY, ext.maxY);
+    const hiZ = Math.max(ext.minY, ext.maxY);
+    // 取用落在本层 footprint 内的共用轴柱点（含等值边界），保证与上下层共线
     const columns: StructuralColumn[] = [];
-    for (const x of xs) {
-      for (const z of zs) columns.push({ x, z });
+    for (const x of commonXs) {
+      if (x < loX - 1 || x > hiX + 1) continue;
+      for (const z of commonZs) {
+        if (z < loZ - 1 || z > hiZ + 1) continue;
+        columns.push({ x, z });
+      }
     }
     result.push({
       id: level.id,
@@ -163,4 +192,22 @@ export function buildStructuralFrame(levels: readonly StructuralLevelInput[]): S
     });
   }
   return result;
+}
+
+/**
+ * 判断多层结构柱是否竖向共线：取占地最大的参考层，要求其它每一层的每根柱都落在
+ * 参考层的 X/Z 轴集合上（即上下层共用同一套轴网）。参考层自身恒成立；空/单层视为已对齐。
+ * 旧版"每层各算各的柱距"会让上层出现参考层没有的坐标 → 该函数返回 false。
+ */
+export function columnsVerticallyAligned(levels: readonly StructuralLevel[]): boolean {
+  if (levels.length <= 1) return true;
+  let ref = levels[0];
+  for (const level of levels) {
+    if (level.slab.w * level.slab.d >= ref.slab.w * ref.slab.d) ref = level;
+  }
+  const refX = new Set(ref.columns.map((col) => col.x));
+  const refZ = new Set(ref.columns.map((col) => col.z));
+  return levels.every((level) =>
+    level.columns.every((col) => refX.has(col.x) && refZ.has(col.z)),
+  );
 }
