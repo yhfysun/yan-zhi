@@ -6,10 +6,12 @@ import {
   addComment,
   addRelation,
   autoClaimCandidates,
+  claimIssue,
   createIssue,
   createProject,
   deleteProject,
   exportProject,
+  findIssueByRef,
   getIssueDetail,
   importProject,
   listIssues,
@@ -199,5 +201,63 @@ describe('任务看板 · 评论 / 关系 / 自动化 / 导入导出', () => {
     const project = seedProject('Bad Import');
     expect(() => importProject(USER, project.id, { issues: [] })).toThrowError(/没有议题/);
     expect(() => importProject(USER, project.id, null)).toThrowError(/不是合法的 JSON 对象/);
+  });
+});
+
+describe('任务看板 · 智能体认领（api_board_issue_claim 的业务闸门）', () => {
+  it('按编号或 id 都能查到议题', () => {
+    const project = seedProject('Ref Lookup');
+    const issue = createIssue(USER, { projectId: project.id, title: '按编号查' });
+    expect(findIssueByRef(USER, issue.identifier)?.id).toBe(issue.id);
+    expect(findIssueByRef(USER, issue.identifier.toLowerCase())?.id).toBe(issue.id);
+    expect(findIssueByRef(USER, issue.id)?.id).toBe(issue.id);
+    expect(findIssueByRef(USER, 'NOPE-9')).toBeNull();
+  });
+
+  it('认领：todo → in_progress，绑定智能体/会话/目录并记活动', () => {
+    const project = seedProject('Claim');
+    const issue = createIssue(USER, { projectId: project.id, title: '认领我' });
+    const claimed = claimIssue(USER, issue.identifier, {
+      agentId: 'agent_dev',
+      conversationId: 'conv_1',
+      workspacePath: 'C:/work/repo',
+    });
+    expect(claimed.status).toBe('in_progress');
+    expect(claimed.assigneeAgentId).toBe('agent_dev');
+    expect(claimed.conversationId).toBe('conv_1');
+    expect(claimed.workspacePath).toBe('C:/work/repo');
+    expect(claimed.version).toBe(issue.version + 1);
+    expect(getIssueDetail(USER, issue.id).activity.some((a) => a.action === 'claimed' && a.actorKind === 'agent')).toBe(true);
+  });
+
+  it('认领：已被认领的不能再认领；别的会话也不能抢', () => {
+    const project = seedProject('Claim Guard');
+    const issue = createIssue(USER, { projectId: project.id, title: '别抢' });
+    claimIssue(USER, issue.id, { conversationId: 'conv_a' });
+    expect(() => claimIssue(USER, issue.id, { conversationId: 'conv_b' })).toThrowError(/只有「等待认领」/);
+  });
+
+  it('认领：前置议题未完成时被拒，完成后可以认领', () => {
+    const project = seedProject('Claim Blocked');
+    const blocker = createIssue(USER, { projectId: project.id, title: '前面' });
+    const dependent = createIssue(USER, { projectId: project.id, title: '后面' });
+    addRelation(USER, { fromIssueId: blocker.id, toIssueId: dependent.id, type: 'blocks' });
+    expect(() => claimIssue(USER, dependent.id, {})).toThrowError(/前置议题未完成/);
+    const moved = moveIssue(USER, blocker.id, 'done', blocker.version);
+    expect(moved.status).toBe('done');
+    expect(claimIssue(USER, dependent.id, {}).status).toBe('in_progress');
+  });
+
+  it('认领：版本号过期给 409，避免覆盖别人的改动', () => {
+    const project = seedProject('Claim Version');
+    const issue = createIssue(USER, { projectId: project.id, title: '版本' });
+    patchIssue(USER, issue.id, { title: '被别人改了' }, issue.version);
+    let error: unknown;
+    try {
+      claimIssue(USER, issue.id, { expectedVersion: issue.version });
+    } catch (caught) {
+      error = caught;
+    }
+    expect((error as BoardError).status).toBe(409);
   });
 });

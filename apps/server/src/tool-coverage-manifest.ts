@@ -83,6 +83,7 @@ export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = 
   'reviewer-settings': { status: 'internal', tools: [], reason: '审查员模型配置（人工设定），不让模型自行改配置面' },
   'scene-configs': { status: 'partial', tools: ['api_scene_'], reason: '配置 UI；场景本身通过提示词/路由生效，不鼓励模型直接改全局配置' },
   'scheduled-tasks': { status: 'tooled', tools: ['api_scheduled_task_'] },
+  'task-board': { status: 'tooled', tools: ['api_board_'] },
   search: { status: 'partial', tools: ['browser_get_page_content'], reason: '服务端搜索辅助入口；联网检索统一委派 pageAgent' },
   'skill-drafts': { status: 'internal', tools: [], reason: '技能草稿编辑工作区' },
   'skill-marketplace-sources': { status: 'tooled', tools: ['api_marketplace_'] },

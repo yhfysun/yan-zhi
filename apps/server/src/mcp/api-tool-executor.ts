@@ -2,6 +2,17 @@ import { v4 as uuid } from 'uuid';
 import { readdir, stat, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { runCmd } from '../services/exec-cmd.js';
+// 任务看板（议题层）：闸门全在 services/task-board.ts，这里只搬运上下文
+import {
+  addComment as boardAddComment,
+  claimIssue as boardClaimIssue,
+  createIssue as boardCreateIssue,
+  findIssueByRef as boardFindIssue,
+  getIssueDetail as boardIssueDetail,
+  getProjectReadme as boardProjectReadme,
+  listIssuesForUser as boardListIssues,
+  moveIssue as boardMoveIssue,
+} from '../services/task-board.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { lookup } from 'node:dns/promises';
@@ -505,6 +516,10 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_kb_graph', 'api_kb_entity_graph', 'api_kb_embedding_model', 'api_kb_revectorize_status',
   // 定时任务
   'api_scheduled_task_list', 'api_scheduled_task_create', 'api_scheduled_task_update', 'api_scheduled_task_delete', 'api_scheduled_task_run',
+  // 任务看板（议题层）：跨会话的项目层。写类在 tool-permission 的只读拦截清单里
+  'api_board_issue_list', 'api_board_issue_get', 'api_board_issue_create',
+  'api_board_issue_claim', 'api_board_issue_move', 'api_board_issue_comment',
+  'api_board_project_readme_get',
   // 本地模型（Ollama）
   'api_ollama_list', 'api_ollama_pull', 'api_ollama_pull_status', 'api_ollama_delete', 'api_ollama_test',
   // Git
@@ -4865,6 +4880,74 @@ export async function executeApiTool(
   try {
     name = canonicalToolName(name);
     switch (name) {
+      // ── 任务看板（议题层）──────────────────────────────────────────────
+      // 闸门全在 services/task-board.ts：这里只把「谁在哪个会话/哪个目录」交下去。
+      case 'api_board_issue_list': {
+        const uid = requireUser(userId);
+        return ok(boardListIssues(uid, {
+          projectId: str(args, 'projectId') || undefined,
+          status: str(args, 'status') || undefined,
+          priority: str(args, 'priority') || undefined,
+          label: str(args, 'label') || undefined,
+          query: str(args, 'query') || undefined,
+          limit: Number(args.limit) > 0 ? Number(args.limit) : undefined,
+        }));
+      }
+      case 'api_board_issue_get': {
+        const uid = requireUser(userId);
+        const issue = boardFindIssue(uid, str(args, 'issue'));
+        if (!issue) return fail(`议题不存在：${str(args, 'issue')}（先用 api_board_issue_list 查编号）`);
+        return ok(boardIssueDetail(uid, issue.id));
+      }
+      case 'api_board_issue_create': {
+        const uid = requireUser(userId);
+        return ok(boardCreateIssue(uid, {
+          projectId: str(args, 'projectId'),
+          title: str(args, 'title'),
+          description: str(args, 'description'),
+          status: str(args, 'status') || 'todo',
+          priority: str(args, 'priority') || 'medium',
+          labels: args.labels,
+        }));
+      }
+      case 'api_board_issue_claim': {
+        const uid = requireUser(userId);
+        return ok(boardClaimIssue(uid, str(args, 'issue'), {
+          agentId,
+          conversationId,
+          workspacePath: str(args, 'workspacePath') || workspaceDir || undefined,
+          expectedVersion: args.expectedVersion === undefined ? undefined : Number(args.expectedVersion),
+        }));
+      }
+      case 'api_board_issue_move': {
+        const uid = requireUser(userId);
+        const issue = boardFindIssue(uid, str(args, 'issue'));
+        if (!issue) return fail(`议题不存在：${str(args, 'issue')}`);
+        // 验收权归用户：智能体不能自己把议题置成 done（否则「等你确认」形同虚设）
+        if (str(args, 'status') === 'done' && issue.status !== 'in_review') {
+          return fail('「完成」只能由用户在看板上点「验收通过」；写完验证记录后请把状态移到 in_review');
+        }
+        return ok(boardMoveIssue(
+          uid,
+          issue.id,
+          str(args, 'status'),
+          args.expectedVersion === undefined ? undefined : Number(args.expectedVersion),
+        ));
+      }
+      case 'api_board_issue_comment': {
+        const uid = requireUser(userId);
+        const issue = boardFindIssue(uid, str(args, 'issue'));
+        if (!issue) return fail(`议题不存在：${str(args, 'issue')}`);
+        return ok(boardAddComment(uid, issue.id, {
+          kind: str(args, 'kind') || 'note',
+          body: str(args, 'body'),
+          verification: (args.verification as Record<string, unknown> | undefined) || undefined,
+          authorKind: 'agent',
+        }));
+      }
+      case 'api_board_project_readme_get': {
+        return ok(boardProjectReadme(requireUser(userId), str(args, 'projectId') || undefined));
+      }
       // Agent
       case 'api_agent_list':
         return ok(db.prepare('SELECT id, name, description, type, version, is_public FROM agent ORDER BY created_at DESC').all());

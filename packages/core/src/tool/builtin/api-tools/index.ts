@@ -18,6 +18,7 @@ import { registerPageAssetTools } from './page-assets';
 import { registerPlatformTools } from './platform';
 import { registerPluginTools } from './plugin';
 import { registerScheduledTaskTools } from './scheduled-task';
+import { registerTaskBoardTools } from './task-board';
 import { registerSkillTools } from './skill';
 import { registerSpaceTools } from './space';
 import { registerTaskTypeTools } from './task-type';
@@ -49,6 +50,7 @@ export type ApiModuleName =
   | 'im'
   | 'knowledge'
   | 'scheduled-task'
+  | 'task-board'
   | 'ollama'
   | 'git'
   | 'plugin'
@@ -80,6 +82,7 @@ export const API_MODULES: ApiModuleName[] = [
   'im',
   'knowledge',
   'scheduled-task',
+  'task-board',
   'ollama',
   'git',
   'plugin',
@@ -127,6 +130,7 @@ export function initApiToolRegistry(): void {
   registerImTools(registry);
   registerKnowledgeTools(registry);
   registerScheduledTaskTools(registry);
+  registerTaskBoardTools(registry);
   registerOllamaTools(registry);
   registerGitTools(registry);
   registerPluginTools(registry);

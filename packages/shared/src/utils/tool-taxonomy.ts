@@ -440,6 +440,17 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   // ═══ 任务 ═══
   task_plan: 'task',
   task_step: 'task',
+  // 记忆地图的读侧（与 api_memory_search 同一族）
+  api_memory_outline: 'memory',
+  api_memory_read: 'memory',
+  // 任务看板（议题层）：跨会话的项目层，读走 list/get/readme，写走 create/claim/move/comment
+  api_board_issue_list: 'task',
+  api_board_issue_get: 'task',
+  api_board_issue_create: 'task',
+  api_board_issue_claim: 'task',
+  api_board_issue_move: 'task',
+  api_board_issue_comment: 'task',
+  api_board_project_readme_get: 'task',
   app_create_task: 'task',
   app_get_task_status: 'task',
 

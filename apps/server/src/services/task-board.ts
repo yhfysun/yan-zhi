@@ -687,10 +687,10 @@ export function getIssueDetail(userId: string, issueId: string): BoardIssueDetai
     .prepare('SELECT * FROM board_attachment WHERE issue_id = ? ORDER BY created_at ASC')
     .all(issueId) as any[];
   const comments = (db
-    .prepare('SELECT * FROM board_comment WHERE issue_id = ? ORDER BY created_at ASC')
+    .prepare('SELECT * FROM board_comment WHERE issue_id = ? ORDER BY created_at ASC, rowid ASC')
     .all(issueId) as any[]).map(rowToComment);
   const activity = (db
-    .prepare('SELECT * FROM board_activity WHERE issue_id = ? ORDER BY created_at DESC LIMIT 50')
+    .prepare('SELECT * FROM board_activity WHERE issue_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 50')
     .all(issueId) as any[]).map(rowToActivity);
   return {
     issue,
@@ -847,7 +847,136 @@ export function importProject(
 
 // ── 自动认领 ────────────────────────────────────────────────────────────
 
-/** 认领候选：等待认领 + 没有被未完成的阻塞关系挡住 + 没打 no-auto-claim 标签 */
+// ── 智能体工具面（api_board_*）────────────────────────────────────────────
+//
+// 语义约束刻意放在这一层而不是 executor：认领/流转/评论的闸门（状态、阻塞、会话独占）
+// 是**业务规则**，REST 与工具两条入口必须同一套，不能各写一份。
+
+/** 按 id 或编号（YZ-3 / yz-3）查找议题；找不到返回 null（工具层要给可读提示） */
+export function findIssueByRef(userId: string, ref: string): BoardIssue | null {
+  ensureSchema();
+  const raw = str(ref).trim();
+  if (!raw) return null;
+  const byId = db.prepare('SELECT * FROM board_issue WHERE id = ?').get(raw) as any;
+  if (byId) {
+    requireProject(userId, byId.project_id);
+    return rowToIssue(byId);
+  }
+  const byIdentifier = db
+    .prepare('SELECT * FROM board_issue WHERE UPPER(identifier) = ?')
+    .get(raw.toUpperCase()) as any;
+  if (!byIdentifier) return null;
+  requireProject(userId, byIdentifier.project_id);
+  return rowToIssue(byIdentifier);
+}
+
+export interface BoardIssueFilter {
+  projectId?: string;
+  status?: string;
+  priority?: string;
+  label?: string;
+  query?: string;
+  limit?: number;
+}
+
+/** 跨项目列议题（工具层用）：带过滤，按项目 + 编号排序 */
+export function listIssuesForUser(userId: string, filter: BoardIssueFilter = {}): BoardIssue[] {
+  ensureSchema();
+  const projects = filter.projectId
+    ? [requireProject(userId, filter.projectId)]
+    : listProjects(userId);
+  const limit = Number(filter.limit) > 0 ? Math.min(Number(filter.limit), 200) : 100;
+  const out: BoardIssue[] = [];
+  for (const project of projects) {
+    for (const issue of listIssues(userId, project.id)) {
+      if (filter.status && issue.status !== filter.status) continue;
+      if (filter.priority && issue.priority !== filter.priority) continue;
+      if (filter.label && !issue.labels.includes(filter.label)) continue;
+      if (filter.query) {
+        const q = filter.query.toLowerCase();
+        const hit =
+          issue.title.toLowerCase().includes(q) ||
+          issue.description.toLowerCase().includes(q) ||
+          issue.identifier.toLowerCase().includes(q);
+        if (!hit) continue;
+      }
+      out.push(issue);
+    }
+  }
+  return out.slice(0, limit);
+}
+
+/** 读项目约定（智能体规划前先读它）；不传 projectId 时返回当前用户第一个项目 */
+export function getProjectReadme(userId: string, projectId?: string): { id: string; name: string; readme: string } {
+  ensureSchema();
+  const projects = listProjects(userId);
+  const project = projectId ? requireProject(userId, projectId) : projects[0];
+  if (!project) throw new BoardError('还没有看板项目，先在「任务看板」新建一个', 404);
+  return { id: project.id, name: project.name, readme: project.readme };
+}
+
+export interface ClaimIssueInput {
+  agentId?: string;
+  conversationId?: string;
+  workspacePath?: string;
+  expectedVersion?: number;
+}
+
+/**
+ * 认领议题：todo → in_progress，并把「哪个会话/哪个智能体/哪个目录在干」记下来。
+ *
+ * 三条硬闸（用户拍板）：
+ *   ① 只有「等待认领」能认领，处理中/已完成的不许抢占；
+ *   ② 前置议题没完成（blocks 关系）不许开工；
+ *   ③ 一条议题同时只归一个会话，换个会话必须先放手。
+ */
+export function claimIssue(userId: string, issueRef: string, input: ClaimIssueInput = {}): BoardIssue {
+  ensureSchema();
+  const issue = findIssueByRef(userId, issueRef);
+  if (!issue) throw new BoardError(`议题不存在：${issueRef}（先用 api_board_issue_list 查编号）`, 404);
+  assertVersion(issue, input.expectedVersion);
+  if (issue.status !== 'todo') {
+    throw new BoardError(`只有「等待认领」的议题可以认领（当前状态：${issue.status}）`);
+  }
+  const blockers = db
+    .prepare(
+      `SELECT i.identifier, i.status FROM board_relation r JOIN board_issue i ON i.id = r.from_issue_id
+       WHERE r.to_issue_id = ? AND r.type = 'blocks' AND i.status NOT IN ('done', 'canceled')`,
+    )
+    .all(issue.id) as Array<{ identifier: string; status: string }>;
+  if (blockers.length) {
+    throw new BoardError(
+      `前置议题未完成，暂不能认领：${blockers.map((b) => `${b.identifier}(${b.status})`).join('、')}`,
+    );
+  }
+  if (issue.conversationId && input.conversationId && issue.conversationId !== input.conversationId) {
+    throw new BoardError('这条议题已经绑在别的会话上，先让那个会话放手');
+  }
+  const now = Date.now();
+  db.prepare(
+    `UPDATE board_issue SET status = 'in_progress',
+       assignee_agent_id = COALESCE(?, assignee_agent_id),
+       conversation_id = COALESCE(?, conversation_id),
+       workspace_path = COALESCE(?, workspace_path),
+       version = version + 1, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    input.agentId ? String(input.agentId) : null,
+    input.conversationId ? String(input.conversationId) : null,
+    input.workspacePath ? String(input.workspacePath) : null,
+    now,
+    issue.id,
+  );
+  writeActivity(issue.id, 'claimed', {
+    actorKind: 'agent',
+    fromStatus: issue.status,
+    toStatus: 'in_progress',
+  });
+  publish(issue.projectId, issue.id);
+  return requireIssue(userId, issue.id);
+}
+
+/** 自动认领候选：等待认领 + 没有被未完成的阻塞关系挡住 + 没打 no-auto-claim 标签 */
 export function autoClaimCandidates(projectId: string, limit: number): BoardIssue[] {
   ensureSchema();
   const rows = db
