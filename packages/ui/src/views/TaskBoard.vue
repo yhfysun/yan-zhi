@@ -25,6 +25,7 @@
 
       <div class="tb-toolbar-right">
         <el-button size="small" :disabled="!store.activeProjectId" @click="openAutomation">自动化</el-button>
+        <el-button size="small" :disabled="!store.activeProjectId" @click="openWorkflow">审批模板</el-button>
         <el-button size="small" :disabled="!store.activeProjectId" @click="onExport">导出</el-button>
         <el-button size="small" :disabled="!store.activeProjectId" @click="importDialog = true">导入</el-button>
         <span class="tb-stream" :class="{ on: store.streaming }">
@@ -561,6 +562,30 @@
       </template>
     </el-dialog>
 
+    <!-- 审批模板（项目级工作流） -->
+    <el-dialog v-model="workflowDialog" title="审批模板" width="560px">
+      <div class="tb-muted tb-mb">
+        议题从「处理中」转到「等你确认」时，按这里的环节自动挂审批单；有未处理审批时「验收通过」会被拒绝。
+      </div>
+      <div v-for="(step, index) in workflowForm.steps" :key="index" class="tb-wf-step">
+        <el-input v-model="step.name" size="small" placeholder="环节名，如：上线审批" class="tb-wf-name" />
+        <el-select v-model="step.ids" size="small" multiple filterable placeholder="审批人" class="tb-wf-approvers">
+          <el-option-group label="人">
+            <el-option v-for="a in assignable.users" :key="`user:${a.id}`" :label="a.name" :value="`user:${a.id}`" />
+          </el-option-group>
+          <el-option-group label="智能体">
+            <el-option v-for="a in assignable.agents" :key="`agent:${a.id}`" :label="a.name" :value="`agent:${a.id}`" />
+          </el-option-group>
+        </el-select>
+        <el-button size="small" text type="danger" @click="removeWorkflowStep(index)">删除</el-button>
+      </div>
+      <el-button size="small" @click="addWorkflowStep">添加环节</el-button>
+      <template #footer>
+        <el-button size="small" @click="workflowDialog = false">取消</el-button>
+        <el-button size="small" type="primary" @click="saveWorkflow">保存模板</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 导入 -->
     <el-dialog v-model="importDialog" title="导入看板（生成新项目）" width="520px">
       <input type="file" accept="application/json" @change="onImportFile" />
@@ -644,6 +669,10 @@ const rejectForm = reactive({ reason: '', createBug: true });
 const approvalDialog = ref(false);
 const approvalForm = reactive<{ step: string; ids: string[]; comment: string }>({ step: '', ids: [], comment: '' });
 const assignable = ref<{ users: BoardAssignee[]; agents: BoardAssignee[] }>({ users: [], agents: [] });
+
+// 审批模板（项目级工作流）
+const workflowDialog = ref(false);
+const workflowForm = reactive<{ steps: Array<{ name: string; ids: string[] }> }>({ steps: [] });
 
 const commentForm = reactive<{
   kind: BoardCommentKind;
@@ -957,8 +986,42 @@ async function submitReject(): Promise<void> {
   }
 }
 
-function openApproval(): void {
-  approvalForm.step = '';
+// ── 审批模板（项目级工作流）──
+function openWorkflow(): void {
+  const project = store.activeProject;
+  if (!project) return;
+  workflowForm.steps = (project.workflow?.approvalSteps || []).map((step) => ({
+    name: step.name,
+    ids: toActorIds(step.approvers),
+  }));
+  void loadAssignable();
+  workflowDialog.value = true;
+}
+
+function addWorkflowStep(): void {
+  workflowForm.steps.push({ name: '', ids: [] });
+}
+
+function removeWorkflowStep(index: number): void {
+  workflowForm.steps.splice(index, 1);
+}
+
+async function saveWorkflow(): Promise<void> {
+  const project = store.activeProject;
+  if (!project) return;
+  const approvalSteps = workflowForm.steps
+    .map((step) => ({ name: step.name.trim(), approvers: parseActorIds(step.ids) }))
+    .filter((step) => step.name && step.approvers.length);
+  try {
+    await store.updateProject(project.id, { workflow: { approvalSteps } });
+    workflowDialog.value = false;
+    ElMessage.success(`已保存 ${approvalSteps.length} 个审批环节`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存审批模板失败');
+  }
+}
+
+function openApproval(): void {  approvalForm.step = '';
   approvalForm.ids = [];
   approvalForm.comment = '';
   void loadAssignable();
@@ -1933,6 +1996,23 @@ onBeforeUnmount(() => {
   display: flex;
   gap: 8px;
   margin-top: 6px;
+}
+
+.tb-wf-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.tb-wf-name {
+  width: 150px;
+  flex: none;
+}
+
+.tb-wf-approvers {
+  flex: 1;
+  min-width: 0;
 }
 
 @media (max-width: 900px) {

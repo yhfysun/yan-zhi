@@ -41,12 +41,23 @@ export const BOARD_COMMENT_KIND_LABELS: Record<BoardCommentKind, string> = {
   verification: '验证记录',
 };
 
+export interface BoardWorkflowStep {
+  name: string;
+  approvers: BoardAssignee[];
+}
+
+export interface BoardWorkflow {
+  approvalSteps: BoardWorkflowStep[];
+}
+
 export interface BoardProject {
   id: string;
   name: string;
   key: string;
   readme: string;
   automation: Record<string, unknown>;
+  /** 项目级审批模板：议题转「等你确认」时自动挂上 */
+  workflow: BoardWorkflow;
   createdAt: number;
   updatedAt: number;
 }
@@ -213,7 +224,7 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
 
   async function updateProject(
     projectId: string,
-    patch: { name?: string; readme?: string; automation?: Record<string, unknown> },
+    patch: { name?: string; readme?: string; automation?: Record<string, unknown>; workflow?: BoardWorkflow },
   ): Promise<BoardProject> {
     const project = await unwrap(api.patch<BoardProject>(`/task-board/projects/${projectId}`, patch));
     await loadProjects();

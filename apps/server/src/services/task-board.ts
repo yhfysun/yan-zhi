@@ -35,12 +35,23 @@ export class BoardError extends Error {
   }
 }
 
+/** 项目级工作流配置：审批模板（议题进「等你确认」时自动挂上） */
+export interface BoardWorkflowStep {
+  name: string;
+  approvers: BoardAssignee[];
+}
+
+export interface BoardWorkflow {
+  approvalSteps: BoardWorkflowStep[];
+}
+
 export interface BoardProject {
   id: string;
   name: string;
   key: string;
   readme: string;
   automation: Record<string, unknown>;
+  workflow: BoardWorkflow;
   createdAt: number;
   updatedAt: number;
 }
@@ -283,9 +294,27 @@ function rowToProject(r: any): BoardProject {
     key: r.key,
     readme: r.readme ?? '',
     automation: parseJson<Record<string, unknown>>(r.automation_json, {}),
+    workflow: normalizeWorkflow(parseJson<unknown>(r.workflow_json, {})),
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
+}
+
+/** 规整审批模板：丢掉没有名字或没有审批人的环节，approvers 复用受派人规整 */
+function normalizeWorkflow(input: unknown): BoardWorkflow {
+  if (!input || typeof input !== 'object') return { approvalSteps: [] };
+  const raw = (input as Record<string, unknown>).approvalSteps;
+  if (!Array.isArray(raw)) return { approvalSteps: [] };
+  const steps: BoardWorkflowStep[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const step = item as Record<string, unknown>;
+    const name = str(step.name).trim();
+    const approvers = normalizeAssignees(step.approvers);
+    if (!name || !approvers.length) continue;
+    steps.push({ name, approvers });
+  }
+  return { approvalSteps: steps };
 }
 
 function rowToIssue(r: any): BoardIssue {
@@ -413,7 +442,7 @@ export function createProject(userId: string, input: { name?: unknown; readme?: 
 export function updateProject(
   userId: string,
   projectId: string,
-  patch: { name?: unknown; readme?: unknown; automation?: unknown },
+  patch: { name?: unknown; readme?: unknown; automation?: unknown; workflow?: unknown },
 ): BoardProject {
   ensureSchema();
   const project = requireProject(userId, projectId);
@@ -422,11 +451,15 @@ export function updateProject(
   const readme = patch.readme === undefined ? project.readme : str(patch.readme);
   const automation =
     patch.automation === undefined ? project.automation : (patch.automation as Record<string, unknown>) || {};
-  db.prepare('UPDATE board_project SET name = ?, key = ?, readme = ?, automation_json = ?, updated_at = ? WHERE id = ?').run(
+  const workflow = patch.workflow === undefined ? project.workflow : normalizeWorkflow(patch.workflow);
+  db.prepare(
+    'UPDATE board_project SET name = ?, key = ?, readme = ?, automation_json = ?, workflow_json = ?, updated_at = ? WHERE id = ?',
+  ).run(
     name,
     patch.name === undefined ? project.key : projectKey(name),
     readme,
     JSON.stringify(automation),
+    JSON.stringify(workflow),
     Date.now(),
     projectId,
   );
@@ -1188,8 +1221,30 @@ export function submitForReview(
     "UPDATE board_issue SET status = 'in_review', assignees_json = ?, version = version + 1, updated_at = ? WHERE id = ?",
   ).run(JSON.stringify(assignees), Date.now(), issue.id);
   writeActivity(issue.id, 'submitted_for_review', { fromStatus: issue.status, toStatus: 'in_review' });
+  // 项目里配了审批模板就自动挂上（同一环节已有未驳回的审批单则跳过，避免重复挂）
+  const project = requireProject(userId, issue.projectId);
+  const mounted = mountWorkflowApprovals(issue.id, project.workflow);
+  if (mounted) writeActivity(issue.id, 'approval_requested');
   publish(issue.projectId, issue.id);
   return requireIssue(userId, issue.id);
+}
+
+/** 按项目审批模板生成 pending 审批单，返回新挂了几条 */
+export function mountWorkflowApprovals(issueId: string, workflow: BoardWorkflow): number {
+  const existing = new Set(
+    listApprovals(issueId)
+      .filter((a) => a.status !== 'rejected')
+      .map((a) => a.step),
+  );
+  let mounted = 0;
+  for (const step of workflow.approvalSteps) {
+    if (existing.has(step.name)) continue;
+    db.prepare(
+      'INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(uuid(), issueId, step.name, 'pending', '', JSON.stringify(step.approvers), '', '', Date.now());
+    mounted += 1;
+  }
+  return mounted;
 }
 
 export interface RejectResult {

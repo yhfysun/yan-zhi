@@ -349,4 +349,48 @@ describe('任务看板 · 分派 / 转测试 / 打回 / 审批（任务分配流
     const issue = createIssue(USER, { projectId: project.id, title: '没审批人' });
     expect(() => requestApproval(USER, issue.id, { step: '审核', approvers: [] })).toThrowError(/至少要指定一个审批人/);
   });
+
+  it('项目审批模板：转测试时自动挂审批单，pending 挡住验收，通过后可验收', () => {
+    const project = seedProject('Workflow Template');
+    const updated = updateProject(USER, project.id, {
+      workflow: {
+        approvalSteps: [{ name: '上线审批', approvers: [{ id: 'u_boss', kind: 'user', name: '王老板' }] }],
+      },
+    });
+    expect(updated.workflow.approvalSteps.map((s) => s.name)).toEqual(['上线审批']);
+
+    const issue = createIssue(USER, { projectId: project.id, title: '走模板' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    const reviewed = submitForReview(USER, issue.id, {});
+    const approvals = listApprovals(issue.id);
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0].step).toBe('上线审批');
+    expect(approvals[0].approvers[0].name).toBe('王老板');
+    expect(() => acceptIssue(USER, issue.id, reviewed.version)).toThrowError(/还有 1 条审批未处理/);
+
+    decideApproval(USER, approvals[0].id, { approve: true, decidedBy: 'u_boss' });
+    expect(acceptIssue(USER, issue.id, reviewed.version).status).toBe('done');
+  });
+
+  it('模板里没有审批人的环节被丢弃；重新转测试不会重复挂同一环节', () => {
+    const project = seedProject('Workflow Guard');
+    const updated = updateProject(USER, project.id, {
+      workflow: {
+        approvalSteps: [
+          { name: '空环节', approvers: [] },
+          { name: '有效环节', approvers: [{ id: 'u_x', kind: 'user', name: 'X' }] },
+        ],
+      },
+    });
+    expect(updated.workflow.approvalSteps.map((s) => s.name)).toEqual(['有效环节']);
+
+    const issue = createIssue(USER, { projectId: project.id, title: '不重复' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    expect(listApprovals(issue.id)).toHaveLength(1);
+    // 打回再转测试：同一环节已存在（未驳回），不重复挂
+    rejectToDev(USER, issue.id, { reason: '再改一版', createBug: false });
+    submitForReview(USER, issue.id, {});
+    expect(listApprovals(issue.id)).toHaveLength(1);
+  });
 });
