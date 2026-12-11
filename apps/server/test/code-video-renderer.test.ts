@@ -1,0 +1,89 @@
+/**
+ * 代码视频渲染引擎守门测试（2026-12-11）。
+ * 只钉纯逻辑：Chrome 候选解析、场景页宿主、WebCodecs 脚本参数、ffmpeg 命令拼装。
+ * 不跑真实 Playwright/Chrome/GPU（那属于端到端，CI 环境不稳定）。
+ */
+import { describe, it, expect } from 'vitest';
+import {
+  buildFfmpegArgsForProject,
+  buildSceneFrameScript,
+  buildSceneHostHtml,
+  resolveChrome,
+  scenePartPath,
+  systemChromeCandidates,
+} from '../src/services/code-video-renderer';
+import { validateCodeVideoProject } from '@yan-zhi/shared/code-video';
+
+const project = validateCodeVideoProject({
+  schemaVersion: 1,
+  name: 'demo',
+  resolution: '1080p',
+  fps: 30,
+  scenes: [
+    { id: 'intro', file: 'scenes/intro.html', durationSec: 2 },
+    { id: 'main', file: 'scenes/main.html', durationSec: 3 },
+  ],
+  audio: [{ file: 'bgm.mp3', gain: 0.2 }],
+}).project!;
+
+describe('Chrome 解析', () => {
+  it('系统候选包含 Windows Chrome 与 Edge', () => {
+    const list = systemChromeCandidates('win32');
+    expect(list.some((p) => p.includes('Google') && p.includes('chrome.exe'))).toBe(true);
+    expect(list.some((p) => p.includes('Edge') && p.includes('msedge.exe'))).toBe(true);
+  });
+
+  it('★ 解析顺序：env 优先，显式路径不存在即报错而非回落', () => {
+    const exists = (p: string) => /custom[/\\]chrome\.exe$/i.test(p) || p.endsWith('bundled/chrome') || p.endsWith('system/chrome');
+    const env = resolveChrome({ envPath: 'C:/custom/chrome.exe', bundledPaths: ['bundled/chrome'], exists });
+    expect(env.source).toBe('env');
+    expect(env.ok).toBe(true);
+    const badEnv = resolveChrome({ envPath: 'C:/missing/chrome.exe', bundledPaths: ['bundled/chrome'], exists });
+    expect(badEnv.source).toBe('env');
+    expect(badEnv.ok).toBe(false);
+    expect(badEnv.error).toContain('不存在');
+  });
+
+  it('bundled 优先于 system，都没有则 none', () => {
+    const exists = (p: string) => p.includes('bundled');
+    expect(resolveChrome({ bundledPaths: ['/x/bundled/chrome'], systemPaths: ['/sys/chrome'], exists }).source).toBe('bundled');
+    expect(resolveChrome({ bundledPaths: [], systemPaths: ['/sys/chrome'], exists }).source).toBe('none');
+  });
+});
+
+describe('场景页与 WebCodecs 脚本', () => {
+  it('宿主 HTML 含 canvas#c 与注入的场景脚本', () => {
+    const html = buildSceneHostHtml('window.renderAt=()=>{};');
+    expect(html).toContain('canvas id="c"');
+    expect(html).toContain('window.renderAt=()=>{};');
+  });
+
+  it('★ WebCodecs 脚本按 fps*duration 计算帧数', () => {
+    const script = buildSceneFrameScript({ width: 1920, height: 1080, fps: 30, durationSec: 2.5 });
+    expect(script).toContain('new VideoEncoder');
+    expect(script).toContain('i < 75');
+    expect(script).toContain('1920');
+    expect(script).toContain('window.renderAt(t)');
+    expect(script).toContain('await encoder.flush()');
+  });
+
+  it('分片文件名带序号与场景 id', () => {
+    expect(scenePartPath('/tmp/out', { id: 'intro', file: 'a.html', durationSec: 1 }, 2)).toMatch(/part-002-intro\.mp4$/);
+  });
+});
+
+describe('ffmpeg 拼接命令', () => {
+  it('★ 复用 shared 纯函数：多分片 concat + 音频 amix', () => {
+    const args = buildFfmpegArgsForProject({ project, parts: ['p1.mp4', 'p2.mp4'], out: 'out.mp4' });
+    expect(args[0]).toBe('-y');
+    expect(args.join(' ')).toContain('concat=n=2');
+    expect(args.join(' ')).toContain('amix');
+    expect(args[args.length - 1]).toBe('out.mp4');
+  });
+
+  it('无音频项目不塞 amix', () => {
+    const noAudio = { ...project, audio: undefined };
+    const args = buildFfmpegArgsForProject({ project: noAudio, parts: ['p1.mp4', 'p2.mp4'], out: 'out.mp4' });
+    expect(args.join(' ')).not.toContain('amix');
+  });
+});

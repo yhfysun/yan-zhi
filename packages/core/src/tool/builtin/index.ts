@@ -51,6 +51,7 @@ export {
 } from './background-job-client';
 export { DoyzTool } from './doyz';
 export { NovelTuiwenTool } from './novel-tuiwen';
+export { CodeVideoRenderTool } from './code-video-render';
 export { BrowserToolClasses, BROWSER_TOOL_NAMES, BrowserRunRecipeTool, BrowserRunPageOperationTool, computePageStateSignature } from './browser';
 // ★ A4 根治（2026-10-10）：会话标识透传的入口 —— 执行器在调用 browser_* 前设置，
 //   `callBrowserApi` 把它作为 `x-yz-conversation-id` 带给服务端（读路由据此按会话隔离）。
@@ -137,6 +138,7 @@ import { JobStatusTool } from './job-status';
 import { JobControlTool } from './job-control';
 import { DoyzTool } from './doyz';
 import { NovelTuiwenTool } from './novel-tuiwen';
+import { CodeVideoRenderTool } from './code-video-render';
 import { BrowserToolClasses } from './browser';
 import { CallAgentTool } from './call-agent';
 import { RouteAgentTool } from './route-agent';
@@ -220,6 +222,8 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   registry.register(new DoyzTool());
   // 有声小说推文视频生成（章节txt + 背景视频 → 标题/字幕/配音成片）
   registry.register(new NovelTuiwenTool());
+  // 代码渲染视频（与 api_video_generate 大模型直出并列的第二种模式）
+  registry.register(new CodeVideoRenderTool());
   // 浏览器自动化工具集（E3）
   for (const ToolClass of BrowserToolClasses) {
     registry.register(new ToolClass());

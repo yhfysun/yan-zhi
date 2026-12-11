@@ -9,6 +9,9 @@ export default defineConfig({
     // 否则任何 import 到 core 的测试都在收集阶段报 Failed to load url。
     alias: {
       '@yan-zhi/shared/page-agent': path.resolve(__dirname, '../../packages/shared/src/page-agent.ts'),
+      // 通用子路径（@yan-zhi/shared/code-video 等）：与 tsconfig.base.json 的 paths 对齐，
+      // 放在精确项之后，不覆盖 page-agent 特例。
+      '@yan-zhi/shared': path.resolve(__dirname, '../../packages/shared/src'),
     },
   },
   // ★ 依赖/SSR 缓存固定到项目内 tmp/（2026-10-16）。

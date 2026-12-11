@@ -1,0 +1,167 @@
+/**
+ * 代码渲染视频 · 场景契约（2026-12-11 · motlab 机制融合）。
+ *
+ * 对齐 motlab 的 project.json + renderAt(t) 场景页契约，但不引它的 CLI（要求 Node 24+）。
+ * 本模块是纯逻辑（无 DOM / Node 依赖），三端共用：类型 + 校验 + ffmpeg 命令拼装。
+ *
+ * 场景页契约（与 motlab 一致，Agent 照此写 HTML）：
+ *   <canvas id="c"></canvas>
+ *   window.TOTAL = 3; window.ready = false;
+ *   window.renderAt = (t) => { ... };  window.ready = true;
+ */
+
+export type CodeVideoTransition = 'none' | 'fade' | 'cut';
+export type CodeVideoResolution = '720p' | '1080p' | '1440p' | '4K';
+
+export interface CodeVideoScene {
+  id: string;
+  /** 场景 HTML 文件路径（相对 project.json 所在目录） */
+  file: string;
+  /** 场景时长（秒，>0） */
+  durationSec: number;
+  /** 与下一场景的转场，默认 none */
+  transition?: CodeVideoTransition;
+}
+
+export interface CodeVideoAudio {
+  file: string;
+  /** 音量 0~1 */
+  gain?: number;
+}
+
+export interface CodeVideoProject {
+  schemaVersion: 1;
+  name: string;
+  resolution: CodeVideoResolution;
+  fps: number;
+  scenes: CodeVideoScene[];
+  audio?: CodeVideoAudio[];
+}
+
+export interface CodeVideoValidationResult {
+  ok: boolean;
+  errors: string[];
+  project: CodeVideoProject | null;
+}
+
+export const CODE_VIDEO_RESOLUTIONS: Record<CodeVideoResolution, { width: number; height: number }> = {
+  '720p': { width: 1280, height: 720 },
+  '1080p': { width: 1920, height: 1080 },
+  '1440p': { width: 2560, height: 1440 },
+  '4K': { width: 3840, height: 2160 },
+};
+
+const TRANSITIONS = new Set<CodeVideoTransition>(['none', 'fade', 'cut']);
+const MAX_SCENES = 200;
+const MAX_NAME = 200;
+const MAX_FILE = 1000;
+
+function isObject(value: unknown): value is Record<string, any> {
+  return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+function text(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+/** 校验并归一化 project.json；任一场景非法即整体拒绝 */
+export function validateCodeVideoProject(input: unknown): CodeVideoValidationResult {
+  const errors: string[] = [];
+  if (!isObject(input)) return { ok: false, errors: ['project 必须是对象'], project: null };
+
+  if (input.schemaVersion !== 1) errors.push('schemaVersion 必须为 1');
+  const name = text(input.name, MAX_NAME);
+  if (!name) errors.push('name 不能为空');
+  const resolution = String(input.resolution ?? '') as CodeVideoResolution;
+  if (!Object.prototype.hasOwnProperty.call(CODE_VIDEO_RESOLUTIONS, resolution)) {
+    errors.push(`resolution 必须是 720p/1080p/1440p/4K，收到 ${String(input.resolution)}`);
+  }
+  const fps = Number(input.fps);
+  if (!Number.isInteger(fps) || fps < 1 || fps > 120) errors.push('fps 必须是 1~120 的整数');
+
+  const rawScenes = Array.isArray(input.scenes) ? input.scenes : [];
+  if (!rawScenes.length) errors.push('scenes 不能为空');
+  if (rawScenes.length > MAX_SCENES) errors.push(`scenes 超过上限 ${MAX_SCENES}`);
+
+  const seen = new Set<string>();
+  const scenes: CodeVideoScene[] = [];
+  for (let i = 0; i < Math.min(rawScenes.length, MAX_SCENES); i++) {
+    const raw = rawScenes[i];
+    const at = `scenes[${i}]`;
+    if (!isObject(raw)) { errors.push(`${at} 必须是对象`); continue; }
+    const id = text(raw.id, 200);
+    if (!id) errors.push(`${at}.id 不能为空`);
+    else if (seen.has(id)) errors.push(`${at}.id 重复：${id}`);
+    else seen.add(id);
+    const file = text(raw.file, MAX_FILE);
+    if (!file) errors.push(`${at}.file 不能为空`);
+    const durationSec = Number(raw.durationSec);
+    if (!Number.isFinite(durationSec) || durationSec <= 0) errors.push(`${at}.durationSec 必须 >0`);
+    const transition = (raw.transition ?? 'none') as CodeVideoTransition;
+    if (!TRANSITIONS.has(transition)) errors.push(`${at}.transition 必须是 none/fade/cut`);
+    scenes.push({
+      id,
+      file,
+      durationSec,
+      transition,
+    });
+  }
+
+  const audio: CodeVideoAudio[] = [];
+  if (input.audio !== undefined && !Array.isArray(input.audio)) errors.push('audio 必须是数组');
+  for (const raw of Array.isArray(input.audio) ? input.audio.slice(0, 50) : []) {
+    if (!isObject(raw)) { errors.push('audio 项必须是对象'); continue; }
+    const file = text(raw.file, MAX_FILE);
+    if (!file) { errors.push('audio.file 不能为空'); continue; }
+    const gain = raw.gain === undefined ? undefined : Number(raw.gain);
+    if (gain !== undefined && (!Number.isFinite(gain) || gain < 0 || gain > 1)) errors.push('audio.gain 必须是 0~1');
+    audio.push({ file, ...(gain !== undefined ? { gain } : {}) });
+  }
+
+  if (errors.length) return { ok: false, errors, project: null };
+  return {
+    ok: true,
+    errors: [],
+    project: {
+      schemaVersion: 1,
+      name,
+      resolution,
+      fps,
+      scenes,
+      ...(audio.length ? { audio } : {}),
+    },
+  };
+}
+
+/** 项目总时长（秒） */
+export function codeVideoDuration(project: CodeVideoProject): number {
+  return project.scenes.reduce((sum, s) => sum + s.durationSec, 0);
+}
+
+/**
+ * 拼装 ffmpeg 拼接混流命令（只做 -c copy，不重新编码）。
+ * 分片由 WebCodecs 在页内产出（或降级为截图序列后编码），这里是纯命令生成，便于单测。
+ */
+export function buildCodeVideoFfmpegArgs(input: {
+  parts: string[];
+  out: string;
+  audio?: string;
+  resolution: CodeVideoResolution;
+  fps: number;
+}): string[] {
+  const args: string[] = ['-y'];
+  for (const part of input.parts) args.push('-i', part);
+  if (input.audio) args.push('-i', input.audio);
+  const n = input.parts.length;
+  if (n > 1) {
+    const filter = input.audio
+      ? `[0:v][1:v]concat=n=${n}:v=1:a=0[v];[v][${n}:a]amix=inputs=2[a]`
+      : `${Array.from({ length: n }, (_, i) => `[${i}:v]`).join('')}concat=n=${n}:v=1:a=0[v]`;
+    args.push('-filter_complex', filter, '-map', input.audio ? '[v]' : '[v]');
+    if (input.audio) args.push('-map', '[a]');
+  } else {
+    args.push('-map', '0:v:0');
+    if (input.audio) args.push('-map', `1:a:0`, '-c:a', 'aac', '-shortest');
+  }
+  args.push('-c:v', 'copy', '-movflags', '+faststart', input.out);
+  return args;
+}
