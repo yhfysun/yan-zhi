@@ -20,6 +20,12 @@
           <span v-if="!row.roles?.length" class="dim">无角色</span>
         </template>
       </el-table-column>
+      <el-table-column label="直属上级" width="120">
+        <template #default="{ row }">
+          <span v-if="row.manager_id">{{ row.managerName || row.manager_id }}</span>
+          <span v-else class="dim">未设置</span>
+        </template>
+      </el-table-column>
       <el-table-column label="额度" width="190">
         <template #default="{ row }">
           <span :class="{ 'quota-over': row.quota_cost_cny != null && (row.usedCost || 0) >= row.quota_cost_cny }">
@@ -59,6 +65,16 @@
         <el-form-item label="角色">
           <el-select v-model="form.roleIds" multiple placeholder="选择角色" style="width: 100%">
             <el-option v-for="r in roles" :key="r.id" :label="r.name" :value="r.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="直属上级">
+          <el-select v-model="form.managerId" clearable filterable placeholder="审批流的「上级审批」来源" style="width: 100%">
+            <el-option
+              v-for="u in users.filter((x) => x.id !== editing?.id)"
+              :key="u.id"
+              :label="u.username"
+              :value="u.id"
+            />
           </el-select>
         </el-form-item>
         <el-form-item label="额度">
@@ -104,7 +120,7 @@ const loading = ref(false);
 const dialog = ref(false);
 const saving = ref(false);
 const editing = ref<AdminUser | null>(null);
-const form = ref({ username: '', email: '', password: '', orgIds: [] as string[], roleIds: [] as string[], quotaCostCny: null as number | null, usedCost: 0 });
+const form = ref({ username: '', email: '', password: '', orgIds: [] as string[], roleIds: [] as string[], quotaCostCny: null as number | null, usedCost: 0, managerId: null as string | null });
 
 async function reload() {
   loading.value = true;
@@ -119,7 +135,7 @@ async function reload() {
 
 function openCreate() {
   editing.value = null;
-  form.value = { username: '', email: '', password: '', orgIds: [], roleIds: [], quotaCostCny: null, usedCost: 0 };
+  form.value = { username: '', email: '', password: '', orgIds: [], roleIds: [], quotaCostCny: null, usedCost: 0, managerId: null };
   dialog.value = true;
 }
 
@@ -133,6 +149,7 @@ function openEdit(u: AdminUser) {
     roleIds: u.roles?.map((r) => r.id) || [],
     quotaCostCny: u.quota_cost_cny ?? null,
     usedCost: u.usedCost || 0,
+    managerId: u.manager_id || null,
   };
   dialog.value = true;
 }
@@ -140,7 +157,7 @@ function openEdit(u: AdminUser) {
 async function save() {
   saving.value = true;
   try {
-    const body: any = { email: form.value.email || undefined, orgIds: form.value.orgIds, roleIds: form.value.roleIds, quotaCostCny: form.value.quotaCostCny };
+    const body: any = { email: form.value.email || undefined, orgIds: form.value.orgIds, roleIds: form.value.roleIds, quotaCostCny: form.value.quotaCostCny, managerId: form.value.managerId };
     let res;
     if (editing.value) {
       if (form.value.password) body.password = form.value.password;

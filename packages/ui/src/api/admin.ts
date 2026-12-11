@@ -13,8 +13,22 @@ export interface AdminUser {
   /** 额度（元，null/缺省 = 不限）与已用成本（2026-11-01 用户额度闸） */
   quota_cost_cny?: number | null;
   usedCost?: number;
+  /** 直属上级（审批流的「上级审批」来源） */
+  manager_id?: string | null;
+  managerName?: string | null;
 }
-export interface AdminOrg { id: string; name: string; parent_id: string | null; sort_order: number; user_count?: number; role_ids?: string[] }
+export interface AdminOrg {
+  id: string;
+  name: string;
+  parent_id: string | null;
+  sort_order: number;
+  user_count?: number;
+  role_ids?: string[];
+  /** 组织负责人（审批流的「部门负责人」来源） */
+  leader_id?: string | null;
+  leader_name?: string | null;
+  members?: { id: string; name: string }[];
+}
 export interface AdminRole { id: string; name: string; parent_id: string | null; is_system: number; remark: string | null; permission_count?: number }
 export interface RoleBinding { role_id: string; permission_id: string }
 export interface PermissionDef { id: string; name: string; parent: string | null }
@@ -24,10 +38,10 @@ export const adminApi = {
     const r = await api.get<{ users: AdminUser[] }>('/admin/users');
     return 'data' in r ? r.data.users : null;
   },
-  async createUser(body: { username: string; password: string; email?: string; orgIds?: string[]; roleIds?: string[] }) {
+  async createUser(body: { username: string; password: string; email?: string; orgIds?: string[]; roleIds?: string[]; managerId?: string | null }) {
     return api.post('/admin/users', body);
   },
-  async updateUser(id: string, body: { email?: string; password?: string; orgIds?: string[]; roleIds?: string[] }) {
+  async updateUser(id: string, body: { email?: string; password?: string; orgIds?: string[]; roleIds?: string[]; managerId?: string | null }) {
     return api.patch(`/admin/users/${id}`, body);
   },
   async deleteUser(id: string) {
@@ -38,11 +52,14 @@ export const adminApi = {
     const r = await api.get<{ orgs: AdminOrg[] }>('/admin/orgs');
     return 'data' in r ? r.data.orgs : null;
   },
-  async createOrg(body: { name: string; parentId?: string | null; sortOrder?: number }) {
+  async createOrg(body: { name: string; parentId?: string | null; sortOrder?: number; leaderId?: string | null }) {
     return api.post('/admin/orgs', body);
   },
-  async updateOrg(id: string, body: { name?: string; parentId?: string | null; sortOrder?: number }) {
+  async updateOrg(id: string, body: { name?: string; parentId?: string | null; sortOrder?: number; leaderId?: string | null }) {
     return api.patch(`/admin/orgs/${id}`, body);
+  },
+  async setOrgMembers(id: string, userIds: string[]) {
+    return api.put(`/admin/orgs/${id}/members`, { userIds });
   },
   async deleteOrg(id: string) {
     return api.delete(`/admin/orgs/${id}`);

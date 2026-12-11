@@ -566,6 +566,53 @@ describe('任务看板 · 组织与角色审批人', () => {
   });
 });
 
+describe('任务看板 · 组织负责人 / 直属上级作为审批人', () => {
+  it('组织负责人与直属上级都会展开成具体的人', async () => {
+    await import('../src/rbac.js');
+    const now = Date.now();
+    for (const [id, name] of [['u_leader', '部门负责人'], ['u_staff', '小兵'], ['u_boss9', '大老板']] as const) {
+      db.prepare('INSERT OR IGNORE INTO user (id, username, password_hash, created_at) VALUES (?,?,?,?)').run(id, name, '!test', now);
+    }
+    db.prepare('INSERT OR IGNORE INTO org (id, name, parent_id, sort_order, leader_id, created_at) VALUES (?,?,?,?,?,?)').run(
+      'org_leader_test', '研发一部', null, 0, 'u_leader', now,
+    );
+    db.prepare('UPDATE user SET manager_id = ? WHERE id = ?').run('u_boss9', 'u_staff');
+
+    const project = seedProject('Org Leader');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          {
+            id: 'l1',
+            type: 'approver',
+            name: '部门负责人审批',
+            approvers: [{ id: 'org_leader_test', kind: 'orgLeader', name: '研发一部' }],
+            mode: 'any',
+            auto: 'manual',
+          },
+          {
+            id: 'l2',
+            type: 'approver',
+            name: '上级审批',
+            approvers: [{ id: 'u_staff', kind: 'manager', name: '小兵的上级' }],
+            mode: 'any',
+            auto: 'manual',
+          },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '组织审批人' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const approvals = listApprovals(issue.id);
+    expect(approvals.map((a) => a.step)).toEqual(['部门负责人审批', '上级审批']);
+    expect(approvals[0].approvers.map((a) => a.id)).toEqual(['u_leader']);
+    expect(approvals[1].approvers.map((a) => a.id)).toEqual(['u_boss9']);
+  });
+});
+
 describe('任务看板 · 分派 / 转测试 / 打回 / 审批（任务分配流程）', () => {
   it('分派：可多人、人机混合；智能体顺手写进兼容字段', () => {
     const project = seedProject('Assign');

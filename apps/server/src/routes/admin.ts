@@ -58,21 +58,23 @@ function bad(res: Response, msg: string, status = 400) {
 // ==================== 用户管理 ====================
 
 router.get('/users', requirePerm('admin.user.manage'), (_req: Request, res: Response) => {
-  const rows = db.prepare('SELECT id, username, email, created_at, quota_cost_cny FROM user ORDER BY created_at ASC').all() as any[];
+  const rows = db.prepare('SELECT id, username, email, created_at, quota_cost_cny, manager_id FROM user ORDER BY created_at ASC').all() as any[];
   const usedMap = new Map<string, number>(
     (db.prepare('SELECT user_id, COALESCE(SUM(cost_cny), 0) AS c FROM usage_event GROUP BY user_id').all() as any[])
       .map((r) => [r.user_id, r.c]),
   );
+  const nameById = new Map<string, string>(rows.map((u: any) => [u.id, u.username]));
   const list = rows
     .filter((u) => u.id !== 'guest')
     .map((u) => ({
       ...u,
       usedCost: usedMap.get(u.id) || 0,
+      managerName: u.manager_id ? nameById.get(u.manager_id) || u.manager_id : null,
       orgs: db.prepare(
         'SELECT org.id, org.name FROM user_org JOIN org ON org.id = user_org.org_id WHERE user_org.user_id = ?',
       ).all(u.id),
       roles: db.prepare(
-        'SELECT role.id, role.name FROM user_role JOIN role ON role.id = user_role.role_id WHERE user_role.user_id = ?',
+        'SELECT role.id, role.name FROM role JOIN user_role ON role.id = user_role.role_id WHERE user_role.user_id = ?',
       ).all(u.id),
       permissions: getUserPermissions(u.id),
     }));
@@ -80,7 +82,7 @@ router.get('/users', requirePerm('admin.user.manage'), (_req: Request, res: Resp
 });
 
 router.post('/users', requirePerm('admin.user.manage'), (req: Request, res: Response) => {
-  const { username, password, email, orgIds = [], roleIds = [], quotaCostCny } = req.body || {};
+  const { username, password, email, orgIds = [], roleIds = [], quotaCostCny, managerId = null } = req.body || {};
   if (!username || !password) return bad(res, '用户名和密码为必填项');
   if (String(username).length < 2 || String(username).length > 32) return bad(res, '用户名长度 2-32 字符');
   if (String(password).length < 6) return bad(res, '密码至少 6 位');
@@ -93,8 +95,9 @@ router.post('/users', requirePerm('admin.user.manage'), (req: Request, res: Resp
   }
   const id = uuid();
   const now = Date.now();
-  db.prepare('INSERT INTO user (id, username, email, password_hash, quota_cost_cny, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-    .run(id, username, email || null, bcrypt.hashSync(password, 10), quotaVal, now);
+  if (managerId && !db.prepare('SELECT id FROM user WHERE id = ?').get(managerId)) return bad(res, '直属上级不存在', 404);
+  db.prepare('INSERT INTO user (id, username, email, password_hash, quota_cost_cny, manager_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, username, email || null, bcrypt.hashSync(password, 10), quotaVal, managerId || null, now);
   const insOrg = db.prepare('INSERT OR IGNORE INTO user_org (user_id, org_id, created_at) VALUES (?, ?, ?)');
   for (const orgId of orgIds) insOrg.run(id, orgId, now);
   const insRole = db.prepare('INSERT OR IGNORE INTO user_role (user_id, role_id, created_at) VALUES (?, ?, ?)');
@@ -109,7 +112,7 @@ router.patch('/users/:id', requirePerm('admin.user.manage'), (req: Request, res:
   const row = db.prepare('SELECT id FROM user WHERE id = ?').get(target) as { id: string } | undefined;
   if (!row) return bad(res, '用户不存在', 404);
   if (target === 'guest') return bad(res, 'guest 是内置数据归属身份，不可修改', 403);
-  const { email, password, orgIds, roleIds, quotaCostCny } = req.body || {};
+  const { email, password, orgIds, roleIds, quotaCostCny, managerId } = req.body || {};
   if (quotaCostCny !== undefined) {
     // 额度（元）：null = 不限；非负数字生效
     const v = quotaCostCny === null ? null : Number(quotaCostCny);
@@ -117,6 +120,13 @@ router.patch('/users/:id', requirePerm('admin.user.manage'), (req: Request, res:
     db.prepare('UPDATE user SET quota_cost_cny = ? WHERE id = ?').run(v, target);
   }
   if (email !== undefined) db.prepare('UPDATE user SET email = ? WHERE id = ?').run(email || null, target);
+  if (managerId !== undefined) {
+    if (managerId) {
+      if (managerId === target) return bad(res, '直属上级不能是自己');
+      if (!db.prepare('SELECT id FROM user WHERE id = ?').get(managerId)) return bad(res, '直属上级不存在', 404);
+    }
+    db.prepare('UPDATE user SET manager_id = ? WHERE id = ?').run(managerId || null, target);
+  }
   if (password) {
     if (String(password).length < 6) return bad(res, '密码至少 6 位');
     db.prepare('UPDATE user SET password_hash = ? WHERE id = ?').run(bcrypt.hashSync(password, 10), target);
@@ -181,7 +191,8 @@ router.delete('/users/:id', requirePerm('admin.user.manage'), (req: Request, res
 
 router.get('/orgs', requirePerm('admin.org.manage'), (_req: Request, res: Response) => {
   const rows = db.prepare(
-    `SELECT o.id, o.name, o.parent_id, o.sort_order, o.created_at,
+    `SELECT o.id, o.name, o.parent_id, o.sort_order, o.created_at, o.leader_id,
+            (SELECT username FROM user WHERE user.id = o.leader_id) AS leader_name,
             (SELECT COUNT(*) FROM user_org WHERE org_id = o.id) AS user_count
        FROM org o ORDER BY o.sort_order ASC, o.created_at ASC`,
   ).all() as any[];
@@ -193,19 +204,47 @@ router.get('/orgs', requirePerm('admin.org.manage'), (_req: Request, res: Respon
     list.push(r.role_id);
     roleMap.set(r.org_id, list);
   }
-  res.json({ orgs: rows.map((o) => ({ ...o, role_ids: roleMap.get(o.id) || [] })) });
+  // 成员清单：组织管理页直接看/编成员，不必绕到用户页
+  const memberRows = db.prepare(
+    'SELECT uo.org_id, u.id, u.username FROM user_org uo JOIN user u ON u.id = uo.user_id ORDER BY u.username ASC',
+  ).all() as Array<{ org_id: string; id: string; username: string }>;
+  const memberMap = new Map<string, Array<{ id: string; name: string }>>();
+  for (const m of memberRows) {
+    const list = memberMap.get(m.org_id) || [];
+    list.push({ id: m.id, name: m.username });
+    memberMap.set(m.org_id, list);
+  }
+  res.json({
+    orgs: rows.map((o) => ({
+      ...o,
+      role_ids: roleMap.get(o.id) || [],
+      members: memberMap.get(o.id) || [],
+    })),
+  });
+});
+
+router.put('/orgs/:id/members', requirePerm('admin.org.manage'), (req: Request, res: Response) => {
+  const id = req.params.id;
+  if (!db.prepare('SELECT id FROM org WHERE id = ?').get(id)) return bad(res, '组织不存在', 404);
+  const { userIds = [] } = req.body || {};
+  db.prepare('DELETE FROM user_org WHERE org_id = ?').run(id);
+  const ins = db.prepare('INSERT OR IGNORE INTO user_org (user_id, org_id, created_at) VALUES (?, ?, ?)');
+  for (const userId of userIds) ins.run(userId, id, Date.now());
+  invalidatePermissionCache();
+  res.json({ ok: true, count: userIds.length });
 });
 
 router.post('/orgs', requirePerm('admin.org.manage'), (req: Request, res: Response) => {
-  const { name, parentId = null, sortOrder = 0 } = req.body || {};
+  const { name, parentId = null, sortOrder = 0, leaderId = null } = req.body || {};
   if (!name || !String(name).trim()) return bad(res, '组织名称为必填项');
   if (parentId) {
     const parent = db.prepare('SELECT id FROM org WHERE id = ?').get(parentId);
     if (!parent) return bad(res, '父组织不存在', 404);
   }
+  if (leaderId && !db.prepare('SELECT id FROM user WHERE id = ?').get(leaderId)) return bad(res, '负责人不存在', 404);
   const id = uuid();
-  db.prepare('INSERT INTO org (id, name, parent_id, sort_order, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(id, String(name).trim(), parentId, Number(sortOrder) || 0, Date.now());
+  db.prepare('INSERT INTO org (id, name, parent_id, sort_order, leader_id, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, String(name).trim(), parentId, Number(sortOrder) || 0, leaderId || null, Date.now());
   res.json({ org: db.prepare('SELECT * FROM org WHERE id = ?').get(id) });
 });
 
@@ -214,7 +253,8 @@ router.patch('/orgs/:id', requirePerm('admin.org.manage'), (req: Request, res: R
   const row = db.prepare('SELECT * FROM org WHERE id = ?').get(id) as any;
   if (!row) return bad(res, '组织不存在', 404);
   if (id === ROOT_ORG_ID && req.body?.parentId) return bad(res, '根组织不可挂到其它组织下', 403);
-  const { name, parentId, sortOrder } = req.body || {};
+  const { name, parentId, sortOrder, leaderId } = req.body || {};
+  if (leaderId && !db.prepare('SELECT id FROM user WHERE id = ?').get(leaderId)) return bad(res, '负责人不存在', 404);
   if (parentId) {
     if (parentId === id) return bad(res, '父组织不能是自己');
     // 防环：新父不能在自己子树里
@@ -228,10 +268,11 @@ router.patch('/orgs/:id', requirePerm('admin.org.manage'), (req: Request, res: R
       cursor = p?.parent_id ?? null;
     }
   }
-  db.prepare('UPDATE org SET name = ?, parent_id = ?, sort_order = ? WHERE id = ?').run(
+  db.prepare('UPDATE org SET name = ?, parent_id = ?, sort_order = ?, leader_id = ? WHERE id = ?').run(
     name !== undefined ? String(name).trim() : row.name,
     parentId !== undefined ? parentId : row.parent_id,
     sortOrder !== undefined ? Number(sortOrder) || 0 : row.sort_order,
+    leaderId !== undefined ? leaderId || null : row.leader_id ?? null,
     id,
   );
   invalidatePermissionCache();

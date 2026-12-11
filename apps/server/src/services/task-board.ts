@@ -153,10 +153,10 @@ export interface BoardIssue {
   updatedAt: number;
 }
 
-/** 受派人：人 / 智能体 / 角色 / 组织（后两者在挂审批时展开成人） */
+/** 受派人：人 / 智能体 / 角色 / 组织 / 组织负责人 / 直属上级（后四者在挂审批时展开成人） */
 export interface BoardAssignee {
   id: string;
-  kind: 'user' | 'agent' | 'role' | 'org';
+  kind: 'user' | 'agent' | 'role' | 'org' | 'orgLeader' | 'manager';
   name: string;
 }
 
@@ -1561,6 +1561,28 @@ export function resolveApprovers(assignees: BoardAssignee[]): BoardAssignee[] {
           )
           .all(actor.id, actor.id) as any[];
         for (const row of rows) addUser(row.id, row.username || row.id);
+      } else if (actor.kind === 'orgLeader') {
+        // 组织负责人：本组织没配负责人就沿父组织往上找（对齐「部门负责人」的直觉）
+        let cursor: string | null = actor.id;
+        const seen = new Set<string>();
+        while (cursor && !seen.has(cursor)) {
+          seen.add(cursor);
+          const row = db.prepare('SELECT leader_id, parent_id FROM org WHERE id = ?').get(cursor) as any;
+          if (!row) break;
+          if (row.leader_id) {
+            const u = db.prepare('SELECT id, username FROM user WHERE id = ?').get(row.leader_id) as any;
+            if (u) addUser(u.id, u.username || u.id);
+            break;
+          }
+          cursor = row.parent_id ?? null;
+        }
+      } else if (actor.kind === 'manager') {
+        // 直属上级：沿 manager_id 往上找一级（找不到就没人，由调用方跳过该节点）
+        const row = db.prepare('SELECT manager_id FROM user WHERE id = ?').get(actor.id) as any;
+        if (row?.manager_id) {
+          const u = db.prepare('SELECT id, username FROM user WHERE id = ?').get(row.manager_id) as any;
+          if (u) addUser(u.id, u.username || u.id);
+        }
       } else if (actor.kind === 'org') {
         const collect = (orgId: string) => {
           const rows = db
@@ -1591,7 +1613,17 @@ function normalizeAssignees(input: unknown): BoardAssignee[] {
     const id = str(item.id).trim();
     if (!id) continue;
     const kind: BoardAssignee['kind'] =
-      item.kind === 'agent' ? 'agent' : item.kind === 'role' ? 'role' : item.kind === 'org' ? 'org' : 'user';
+      item.kind === 'agent'
+        ? 'agent'
+        : item.kind === 'role'
+          ? 'role'
+          : item.kind === 'org'
+            ? 'org'
+            : item.kind === 'orgLeader'
+              ? 'orgLeader'
+              : item.kind === 'manager'
+                ? 'manager'
+                : 'user';
     const key = `${kind}:${id}`;
     if (seen.has(key)) continue;
     seen.add(key);

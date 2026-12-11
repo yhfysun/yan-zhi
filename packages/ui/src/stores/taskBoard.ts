@@ -132,7 +132,7 @@ export interface BoardIssue {
   updatedAt: number;
 }
 
-export type BoardAssigneeKind = 'user' | 'agent' | 'role' | 'org';
+export type BoardAssigneeKind = 'user' | 'agent' | 'role' | 'org' | 'orgLeader' | 'manager';
 
 export interface BoardAssignee {
   id: string;

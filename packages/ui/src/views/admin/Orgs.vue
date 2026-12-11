@@ -6,8 +6,14 @@
     </div>
 
     <el-table :data="orgTree" v-loading="loading" border row-key="id" default-expand-all>
-      <el-table-column prop="name" label="组织名称" min-width="240" />
-      <el-table-column label="角色授权" min-width="220">
+      <el-table-column prop="name" label="组织名称" min-width="220" />
+      <el-table-column label="负责人" width="140">
+        <template #default="{ row }">
+          <span v-if="row.leader_id">{{ row.leader_name || row.leader_id }}</span>
+          <span v-else class="dim">未指定</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="角色授权" min-width="180">
         <template #default="{ row }">
           <el-tag v-for="rid in row.role_ids" :key="rid" size="small" type="warning" class="tag">
             {{ roleName(rid) }}
@@ -16,17 +22,19 @@
         </template>
       </el-table-column>
       <el-table-column prop="user_count" label="成员数" width="90" />
-      <el-table-column label="操作" width="230" fixed="right">
+      <el-table-column label="操作" width="330" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="openCreate(row.id)">加子组织</el-button>
+          <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
+          <el-button link type="primary" @click="openMembers(row)">成员</el-button>
           <el-button link type="warning" @click="openRoles(row)">授权角色</el-button>
           <el-button link type="danger" :disabled="row.id === 'org_root'" @click="remove(row)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
 
-    <el-dialog v-model="dialog" title="新建组织" width="420px">
-      <el-form label-width="80px">
+    <el-dialog v-model="dialog" :title="form.id ? '编辑组织' : '新建组织'" width="460px">
+      <el-form label-width="90px">
         <el-form-item label="名称">
           <el-input v-model="form.name" placeholder="组织名称" />
         </el-form-item>
@@ -40,10 +48,26 @@
             style="width: 100%"
           />
         </el-form-item>
+        <el-form-item label="负责人">
+          <el-select v-model="form.leaderId" clearable filterable placeholder="部门负责人（审批流可用）" style="width: 100%">
+            <el-option v-for="u in users" :key="u.id" :label="u.username" :value="u.id" />
+          </el-select>
+        </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="dialog = false">取消</el-button>
         <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="membersDialog" :title="`成员 · ${memberOrg?.name || ''}`" width="480px">
+      <el-select v-model="selectedUserIds" multiple filterable placeholder="选择成员" style="width: 100%">
+        <el-option v-for="u in users" :key="u.id" :label="`${u.username}（${(u.orgs || []).map((o) => o.name).join('、') || '无组织'}）`" :value="u.id" />
+      </el-select>
+      <div class="dim" style="margin-top: 8px">一个用户可同时属于多个组织；成员会自动继承该组织的角色授权。</div>
+      <template #footer>
+        <el-button @click="membersDialog = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveMembers">保存成员</el-button>
       </template>
     </el-dialog>
 
@@ -62,19 +86,23 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { adminApi, type AdminOrg, type AdminRole } from '../../api/admin';
+import { adminApi, type AdminOrg, type AdminRole, type AdminUser } from '../../api/admin';
 
 interface OrgRow extends AdminOrg { role_ids: string[]; children?: OrgRow[] }
 
 const orgs = ref<OrgRow[]>([]);
 const roles = ref<AdminRole[]>([]);
+const users = ref<AdminUser[]>([]);
 const loading = ref(false);
 const dialog = ref(false);
 const rolesDialog = ref(false);
+const membersDialog = ref(false);
 const saving = ref(false);
-const form = ref({ name: '', parentId: null as string | null });
+const form = ref({ id: '', name: '', parentId: null as string | null, leaderId: null as string | null });
 const selectedOrg = ref<OrgRow | null>(null);
 const selectedRoleIds = ref<string[]>([]);
+const memberOrg = ref<OrgRow | null>(null);
+const selectedUserIds = ref<string[]>([]);
 
 function roleName(id: string): string {
   return roles.value.find((r) => r.id === id)?.name || id;
@@ -102,13 +130,19 @@ async function reload() {
   try {
     orgs.value = ((await adminApi.orgs()) as OrgRow[]) || [];
     roles.value = (await adminApi.roles())?.roles || [];
+    users.value = (await adminApi.users()) || [];
   } finally {
     loading.value = false;
   }
 }
 
 function openCreate(parentId: string | null = null) {
-  form.value = { name: '', parentId };
+  form.value = { id: '', name: '', parentId, leaderId: null };
+  dialog.value = true;
+}
+
+function openEdit(org: OrgRow) {
+  form.value = { id: org.id, name: org.name, parentId: org.parent_id, leaderId: org.leader_id || null };
   dialog.value = true;
 }
 
@@ -116,10 +150,40 @@ async function save() {
   if (!form.value.name.trim()) { ElMessage.warning('请填写组织名称'); return; }
   saving.value = true;
   try {
-    const res = await adminApi.createOrg({ name: form.value.name, parentId: form.value.parentId });
-    if ('error' in res) { ElMessage.error(res.error); return; }
-    ElMessage.success('已创建');
+    const res = form.value.id
+      ? await adminApi.updateOrg(form.value.id, {
+          name: form.value.name,
+          parentId: form.value.parentId,
+          leaderId: form.value.leaderId,
+        })
+      : await adminApi.createOrg({
+          name: form.value.name,
+          parentId: form.value.parentId,
+          leaderId: form.value.leaderId,
+        });
+    if ('error' in res) { ElMessage.error((res as { error: string }).error); return; }
+    ElMessage.success('已保存');
     dialog.value = false;
+    await reload();
+  } finally {
+    saving.value = false;
+  }
+}
+
+function openMembers(org: OrgRow) {
+  memberOrg.value = org;
+  selectedUserIds.value = (org.members || []).map((m) => m.id);
+  membersDialog.value = true;
+}
+
+async function saveMembers() {
+  if (!memberOrg.value) return;
+  saving.value = true;
+  try {
+    const res = await adminApi.setOrgMembers(memberOrg.value.id, selectedUserIds.value);
+    if ('error' in res) { ElMessage.error((res as { error: string }).error); return; }
+    ElMessage.success('成员已更新');
+    membersDialog.value = false;
     await reload();
   } finally {
     saving.value = false;
@@ -137,7 +201,7 @@ async function saveRoles() {
   saving.value = true;
   try {
     const res = await adminApi.setOrgRoles(selectedOrg.value.id, selectedRoleIds.value);
-    if ('error' in res) { ElMessage.error(res.error); return; }
+    if ('error' in res) { ElMessage.error((res as { error: string }).error); return; }
     ElMessage.success('已保存授权');
     rolesDialog.value = false;
     await reload();
@@ -150,7 +214,7 @@ async function remove(org: OrgRow) {
   const confirmed = await ElMessageBox.confirm(`确定删除组织「${org.name}」？`, '删除组织', { type: 'warning' }).catch(() => false);
   if (!confirmed) return;
   const res = await adminApi.deleteOrg(org.id);
-  if ('error' in res) { ElMessage.error(res.error); return; }
+  if ('error' in res) { ElMessage.error((res as { error: string }).error); return; }
   ElMessage.success('已删除');
   await reload();
 }

@@ -69,6 +69,19 @@ try {
   console.error('[rbac] 建表失败（表已存在则忽略此错）:', err instanceof Error ? err.message : err);
 }
 
+// 组织负责人 / 直属上级（2026-12-11）：老库补列，CREATE TABLE IF NOT EXISTS 不会给已存在的表加列。
+// 有了这两列，审批流才能支持「部门负责人」「直属上级」这两类审批人来源。
+for (const sql of [
+  'ALTER TABLE org ADD COLUMN leader_id TEXT',
+  'ALTER TABLE user ADD COLUMN manager_id TEXT',
+]) {
+  try {
+    db.exec(sql);
+  } catch {
+    /* 列已存在 */
+  }
+}
+
 // ===== 权限目录（种子树）。id 即 key，前端按前缀分组消费 =====
 export interface PermissionDef { id: string; name: string; parent: string | null }
 export const PERMISSION_TREE: PermissionDef[] = [

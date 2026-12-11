@@ -673,6 +673,22 @@
                 <el-option-group label="组织（含子部门）">
                   <el-option v-for="a in assignable.orgs" :key="`org:${a.id}`" :label="a.name" :value="`org:${a.id}`" />
                 </el-option-group>
+                <el-option-group label="组织负责人">
+                  <el-option
+                    v-for="a in assignable.orgs"
+                    :key="`orgLeader:${a.id}`"
+                    :label="`${a.name}负责人`"
+                    :value="`orgLeader:${a.id}`"
+                  />
+                </el-option-group>
+                <el-option-group label="直属上级">
+                  <el-option
+                    v-for="a in assignable.users"
+                    :key="`manager:${a.id}`"
+                    :label="`${a.name}的上级`"
+                    :value="`manager:${a.id}`"
+                  />
+                </el-option-group>
               </el-select>
               <template v-if="node.type === 'approver'">
                 <el-select v-model="node.mode" size="small" class="tb-fd-sel">
@@ -1207,7 +1223,17 @@ function parseActorIds(ids: string[]): BoardAssignee[] {
     const idx = raw.indexOf(':');
     const prefix = raw.slice(0, idx);
     const kind: BoardAssignee['kind'] =
-      prefix === 'agent' ? 'agent' : prefix === 'role' ? 'role' : prefix === 'org' ? 'org' : 'user';
+      prefix === 'agent'
+        ? 'agent'
+        : prefix === 'role'
+          ? 'role'
+          : prefix === 'org'
+            ? 'org'
+            : prefix === 'orgLeader'
+              ? 'orgLeader'
+              : prefix === 'manager'
+                ? 'manager'
+                : 'user';
     const id = raw.slice(idx + 1);
     const hit = pool.find((a) => a.kind === kind && a.id === id);
     return { id, kind, name: hit?.name || id };
