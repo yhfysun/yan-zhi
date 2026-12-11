@@ -124,6 +124,7 @@ const WRITE_TOOLS = new Set([
   // —— 任务看板（议题层）：建单/认领/流转/写评论都写库 ——
   //   只读三件套（api_board_issue_list / get / api_board_project_readme_get）不进本清单。
   'api_board_issue_create', 'api_board_issue_claim', 'api_board_issue_move', 'api_board_issue_comment',
+  'api_board_issue_assign', 'api_board_issue_review', 'api_board_issue_reject',
 
   // —— 笔记：写库/删除/模板和字典管理。查询与统计在只读侧放行 ——
   'notes_add', 'notes_update', 'notes_delete', 'notes_toggle',

@@ -41,13 +41,41 @@ export const BOARD_COMMENT_KIND_LABELS: Record<BoardCommentKind, string> = {
   verification: '验证记录',
 };
 
+export type BoardFormFieldType = 'text' | 'textarea' | 'number' | 'date' | 'select' | 'checkbox';
+
+export interface BoardFormField {
+  key: string;
+  label: string;
+  type: BoardFormFieldType;
+  required?: boolean;
+  options?: string[];
+}
+
+export interface BoardFormTemplate {
+  id: string;
+  name: string;
+  fields: BoardFormField[];
+}
+
+export interface BoardAutoApprove {
+  enabled: boolean;
+  field: string;
+  op: 'eq' | 'gt' | 'lt' | 'contains';
+  value: string;
+}
+
 export interface BoardWorkflowStep {
   name: string;
   approvers: BoardAssignee[];
+  /** 绑定的表单模板 id */
+  formId?: string;
+  /** 自动通过规则 */
+  autoApprove?: BoardAutoApprove;
 }
 
 export interface BoardWorkflow {
   approvalSteps: BoardWorkflowStep[];
+  forms: BoardFormTemplate[];
 }
 
 export interface BoardProject {
@@ -104,6 +132,8 @@ export interface BoardApproval {
   approvers: BoardAssignee[];
   decidedBy: string;
   comment: string;
+  formId: string | null;
+  formData: Record<string, unknown> | null;
   createdAt: number;
   decidedAt: number | null;
 }
@@ -144,6 +174,18 @@ export interface BoardIssueDetail {
   comments: BoardComment[];
   activity: BoardActivity[];
   approvals: BoardApproval[];
+  /** 由这条议题引出的缺陷单 */
+  bugs: BoardIssue[];
+}
+
+export interface BoardNotification {
+  id: string;
+  issueId: string | null;
+  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug';
+  title: string;
+  body: string;
+  readAt: number | null;
+  createdAt: number;
 }
 
 export interface BoardExportData {
@@ -408,6 +450,42 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     return approval;
   }
 
+  /** 给已挂上的审批单补填表单（命中自动通过规则时服务端会直接置为通过） */
+  async function fillApprovalForm(
+    approvalId: string,
+    formData: Record<string, unknown>,
+  ): Promise<BoardApproval> {
+    const approval = await unwrap<BoardApproval>(api.post(`/task-board/approvals/${approvalId}/form`, { formData }));
+    if (detail.value) await openIssue(detail.value.issue.id);
+    return approval;
+  }
+
+  // ── 站内信 ──
+  const notifications = ref<BoardNotification[]>([]);
+  const unreadCount = ref(0);
+
+  async function loadNotifications(): Promise<void> {
+    notifications.value = await unwrap(api.get<BoardNotification[]>('/task-board/notifications'));
+    await loadUnreadCount();
+  }
+
+  async function loadUnreadCount(): Promise<void> {
+    const r = await unwrap<{ count: number }>(api.get('/task-board/notifications/unread-count'));
+    unreadCount.value = r.count;
+  }
+
+  async function markNotificationRead(id: string): Promise<void> {
+    const r = await unwrap<{ count: number }>(api.post(`/task-board/notifications/${id}/read`));
+    unreadCount.value = r.count;
+    const hit = notifications.value.find((n) => n.id === id);
+    if (hit) hit.readAt = Date.now();
+  }
+
+  async function markAllNotificationsRead(): Promise<void> {
+    await unwrap(api.post('/task-board/notifications/read-all'));
+    await loadNotifications();
+  }
+
   /** SSE：服务端任何写入都会推 change，这里去抖后刷新列表（详情一并刷新） */
   function startStream(): void {
     if (stream) return;
@@ -491,6 +569,13 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     rejectToDev,
     requestApproval,
     decideApproval,
+    fillApprovalForm,
+    notifications,
+    unreadCount,
+    loadNotifications,
+    loadUnreadCount,
+    markNotificationRead,
+    markAllNotificationsRead,
     startStream,
     stopStream,
   };

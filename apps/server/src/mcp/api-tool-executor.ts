@@ -5,6 +5,7 @@ import { runCmd } from '../services/exec-cmd.js';
 // 任务看板（议题层）：闸门全在 services/task-board.ts，这里只搬运上下文
 import {
   addComment as boardAddComment,
+  assignIssue as boardAssignIssue,
   claimIssue as boardClaimIssue,
   createIssue as boardCreateIssue,
   findIssueByRef as boardFindIssue,
@@ -12,6 +13,8 @@ import {
   getProjectReadme as boardProjectReadme,
   listIssuesForUser as boardListIssues,
   moveIssue as boardMoveIssue,
+  rejectToDev as boardRejectToDev,
+  submitForReview as boardSubmitForReview,
 } from '../services/task-board.js';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -519,6 +522,7 @@ export const SUPPORTED_API_TOOLS = new Set([
   // 任务看板（议题层）：跨会话的项目层。写类在 tool-permission 的只读拦截清单里
   'api_board_issue_list', 'api_board_issue_get', 'api_board_issue_create',
   'api_board_issue_claim', 'api_board_issue_move', 'api_board_issue_comment',
+  'api_board_issue_assign', 'api_board_issue_review', 'api_board_issue_reject',
   'api_board_project_readme_get',
   // 本地模型（Ollama）
   'api_ollama_list', 'api_ollama_pull', 'api_ollama_pull_status', 'api_ollama_delete', 'api_ollama_test',
@@ -4947,6 +4951,37 @@ export async function executeApiTool(
       }
       case 'api_board_project_readme_get': {
         return ok(boardProjectReadme(requireUser(userId), str(args, 'projectId') || undefined));
+      }
+      case 'api_board_issue_assign': {
+        const uid = requireUser(userId);
+        const issue = boardFindIssue(uid, str(args, 'issue'));
+        if (!issue) return fail(`议题不存在：${str(args, 'issue')}`);
+        return ok(boardAssignIssue(
+          uid,
+          issue.id,
+          args.assignees,
+          args.expectedVersion === undefined ? undefined : Number(args.expectedVersion),
+        ));
+      }
+      case 'api_board_issue_review': {
+        const uid = requireUser(userId);
+        const issue = boardFindIssue(uid, str(args, 'issue'));
+        if (!issue) return fail(`议题不存在：${str(args, 'issue')}`);
+        return ok(boardSubmitForReview(uid, issue.id, {
+          reviewer: args.reviewer,
+          expectedVersion: args.expectedVersion === undefined ? undefined : Number(args.expectedVersion),
+        }));
+      }
+      case 'api_board_issue_reject': {
+        const uid = requireUser(userId);
+        const issue = boardFindIssue(uid, str(args, 'issue'));
+        if (!issue) return fail(`议题不存在：${str(args, 'issue')}`);
+        return ok(boardRejectToDev(uid, issue.id, {
+          reason: args.reason,
+          dev: args.dev,
+          createBug: args.createBug,
+          expectedVersion: args.expectedVersion === undefined ? undefined : Number(args.expectedVersion),
+        }));
       }
       // Agent
       case 'api_agent_list':

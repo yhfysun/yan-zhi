@@ -8,16 +8,21 @@ import {
   assignIssue,
   autoClaimCandidates,
   claimIssue,
+  countUnreadNotifications,
   createIssue,
   createProject,
   decideApproval,
   deleteProject,
   exportProject,
+  fillApprovalForm,
   findIssueByRef,
   getIssueDetail,
   importProject,
   listApprovals,
   listIssues,
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
   moveIssue,
   patchIssue,
   rejectToDev,
@@ -268,6 +273,45 @@ describe('任务看板 · 智能体认领（api_board_issue_claim 的业务闸�
   });
 });
 
+describe('任务看板 · 站内信与缺陷回挂', () => {
+  it('分派 / 打回 / 审批都会给当事人发站内信', () => {
+    const project = seedProject('Notify');
+    const issue = createIssue(USER, { projectId: project.id, title: '通知我' });
+    const assigned = assignIssue(USER, issue.id, [{ id: 'u_notify_dev', kind: 'user', name: '张开发' }]);
+    expect(listNotifications('u_notify_dev', { unreadOnly: true }).some((n) => n.kind === 'assigned')).toBe(true);
+    expect(countUnreadNotifications('u_notify_dev')).toBeGreaterThan(0);
+
+    moveIssue(USER, issue.id, 'in_progress', assigned.version);
+    submitForReview(USER, issue.id, { reviewer: { id: 'u_notify_qa', kind: 'user', name: '李测试' } });
+    expect(listNotifications('u_notify_qa', { unreadOnly: true }).some((n) => n.kind === 'review')).toBe(true);
+
+    rejectToDev(USER, issue.id, {
+      reason: '点了没反应',
+      dev: { id: 'u_notify_dev', kind: 'user', name: '张开发' },
+      createBug: false,
+    });
+    expect(listNotifications('u_notify_dev').some((n) => n.kind === 'rejected')).toBe(true);
+
+    const unread = listNotifications('u_notify_dev', { unreadOnly: true });
+    markNotificationRead('u_notify_dev', unread[0].id);
+    expect(listNotifications('u_notify_dev', { unreadOnly: true }).length).toBe(unread.length - 1);
+    markAllNotificationsRead('u_notify_dev');
+    expect(countUnreadNotifications('u_notify_dev')).toBe(0);
+  });
+
+  it('缺陷回挂：原单详情能列出由它引出的缺陷单', () => {
+    const project = seedProject('Bug Backlink');
+    const issue = createIssue(USER, { projectId: project.id, title: '原需求' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const result = rejectToDev(USER, issue.id, { reason: '边界没处理', createBug: true });
+    expect(result.bug).not.toBeNull();
+    const detail = getIssueDetail(USER, issue.id);
+    expect(detail.bugs.map((b) => b.id)).toEqual([result.bug!.id]);
+    expect(detail.bugs[0].issueType).toBe('bug');
+  });
+});
+
 describe('任务看板 · 分派 / 转测试 / 打回 / 审批（任务分配流程）', () => {
   it('分派：可多人、人机混合；智能体顺手写进兼容字段', () => {
     const project = seedProject('Assign');
@@ -372,8 +416,80 @@ describe('任务看板 · 分派 / 转测试 / 打回 / 审批（任务分配流
     expect(acceptIssue(USER, issue.id, reviewed.version).status).toBe('done');
   });
 
-  it('模板里没有审批人的环节被丢弃；重新转测试不会重复挂同一环节', () => {
-    const project = seedProject('Workflow Guard');
+  it('表单绑定：自动挂载的审批带 formId，补填时校验必填并落库', () => {    const project = seedProject('Form Bind');
+    const updated = updateProject(USER, project.id, {
+      workflow: {
+        forms: [
+          {
+            id: 'f_release',
+            name: '上线单',
+            fields: [
+              { key: 'risk', label: '风险等级', type: 'select', options: ['低', '中', '高'], required: true },
+              { key: 'amount', label: '变更量', type: 'number' },
+            ],
+          },
+        ],
+        approvalSteps: [
+          { name: '上线审批', approvers: [{ id: 'u_boss', kind: 'user', name: '王老板' }], formId: 'f_release' },
+        ],
+      },
+    });
+    expect(updated.workflow.forms[0].fields.map((f) => f.key)).toEqual(['risk', 'amount']);
+
+    const issue = createIssue(USER, { projectId: project.id, title: '带表单' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const [approval] = listApprovals(issue.id);
+    expect(approval.formId).toBe('f_release');
+    expect(approval.formData).toBeNull();
+
+    expect(() => fillApprovalForm(USER, approval.id, { amount: 5 })).toThrowError(/必填表单项未填：风险等级/);
+    const filled = fillApprovalForm(USER, approval.id, { risk: '中', amount: 5 });
+    expect(filled.formData).toEqual({ risk: '中', amount: 5 });
+    expect(filled.status).toBe('pending');
+  });
+
+  it('自动通过：命中规则直接 approved（system），字段不匹配则留 pending', () => {
+    const project = seedProject('Auto Approve');
+    updateProject(USER, project.id, {
+      workflow: {
+        forms: [
+          {
+            id: 'f_small',
+            name: '小额变更单',
+            fields: [{ key: 'amount', label: '变更量', type: 'number', required: true }],
+          },
+        ],
+        approvalSteps: [
+          {
+            name: '变更审批',
+            approvers: [{ id: 'u_boss', kind: 'user', name: '王老板' }],
+            formId: 'f_small',
+            autoApprove: { enabled: true, field: 'amount', op: 'lt', value: '100' },
+          },
+        ],
+      },
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '小额免审' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const [approval] = listApprovals(issue.id);
+
+    const auto = fillApprovalForm(USER, approval.id, { amount: 50 });
+    expect(auto.status).toBe('approved');
+    expect(auto.decidedBy).toBe('system');
+    expect(auto.comment).toContain('命中自动通过规则');
+
+    // 另一条：金额超阈值 → 仍然 pending，等人批
+    const issue2 = createIssue(USER, { projectId: project.id, title: '大额要批' });
+    moveIssue(USER, issue2.id, 'in_progress', issue2.version);
+    submitForReview(USER, issue2.id, {});
+    const [approval2] = listApprovals(issue2.id);
+    const pending = fillApprovalForm(USER, approval2.id, { amount: 500 });
+    expect(pending.status).toBe('pending');
+  });
+
+  it('模板里没有审批人的环节被丢弃；重新转测试不会重复挂同一环节', () => {    const project = seedProject('Workflow Guard');
     const updated = updateProject(USER, project.id, {
       workflow: {
         approvalSteps: [

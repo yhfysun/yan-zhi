@@ -14,18 +14,23 @@ import {
   assignIssue,
   attachConversationFile,
   bindWorktree,
+  countUnreadNotifications,
   createIssue,
   createProject,
   decideApproval,
   deleteProject,
   detachAttachment,
   exportProject,
+  fillApprovalForm,
   getIssueDetail,
   importProject,
   listAssignableActors,
   listConversationFiles,
   listIssues,
+  listNotifications,
   listProjects,
+  markAllNotificationsRead,
+  markNotificationRead,
   moveIssue,
   openIssueConversation,
   patchIssue,
@@ -227,6 +232,41 @@ router.post('/issues/:id/conversation', (req, res) => {
   }
 });
 
+// ── 站内信 ──────────────────────────────────────────────────────────────
+
+router.get('/notifications', (req, res) => {
+  try {
+    res.json(listNotifications(userIdOf(req), { unreadOnly: req.query.unread === '1' }));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/notifications/unread-count', (req, res) => {
+  try {
+    res.json({ count: countUnreadNotifications(userIdOf(req)) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/notifications/:id/read', (req, res) => {
+  try {
+    markNotificationRead(userIdOf(req), req.params.id);
+    res.json({ ok: true, count: countUnreadNotifications(userIdOf(req)) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/notifications/read-all', (req, res) => {
+  try {
+    res.json({ read: markAllNotificationsRead(userIdOf(req)) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
 // ── 关系 / 会话产物 ─────────────────────────────────────────────────────
 
 /** 可分派的人与智能体（详情页受派人选择器） */
@@ -284,6 +324,8 @@ router.post('/issues/:id/approvals', (req, res) => {
         step: req.body?.step,
         approvers: req.body?.approvers,
         comment: req.body?.comment,
+        formId: req.body?.formId,
+        formData: req.body?.formData,
         requestedBy: userIdOf(req),
       }),
     );
@@ -292,8 +334,15 @@ router.post('/issues/:id/approvals', (req, res) => {
   }
 });
 
-router.post('/approvals/:id/decide', (req, res) => {
+router.post('/approvals/:id/form', (req, res) => {
   try {
+    res.json(fillApprovalForm(userIdOf(req), req.params.id, req.body?.formData || req.body));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/approvals/:id/decide', (req, res) => {  try {
     res.json(
       decideApproval(userIdOf(req), req.params.id, {
         approve: req.body?.approve,

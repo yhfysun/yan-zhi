@@ -125,5 +125,82 @@ export function registerTaskBoardTools(m: Map<ApiModuleName, ToolDefinition[]>) 
         },
       },
     },
+    {
+      name: 'api_board_issue_assign',
+      description:
+        '把议题分派给一个人或一批人（也可分给智能体）。受派人清单是整体替换，传空数组等于清空分派。' +
+        '认领、转测试、打回都不需要先分派，但分派能让当事人收到站内信。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          issue: { type: 'string', description: '议题编号或 id' },
+          assignees: {
+            type: 'array',
+            description: '受派人清单（整体替换）',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: '用户 id 或智能体 id' },
+                kind: { type: 'string', enum: ['user', 'agent'] },
+                name: { type: 'string' },
+              },
+              required: ['id', 'kind'],
+            },
+          },
+          expectedVersion: { type: 'number', description: '可选：议题当前 version' },
+        },
+        required: ['issue', 'assignees'],
+      },
+    },
+    {
+      name: 'api_board_issue_review',
+      description:
+        '把做完的议题交给测试（处理中 → 等你确认），可同时指定测试人。' +
+        '转测试会自动挂上项目审批模板里的审批环节；有未处理审批时用户无法验收。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          issue: { type: 'string', description: '议题编号或 id' },
+          reviewer: {
+            type: 'object',
+            description: '测试人（可选）',
+            properties: {
+              id: { type: 'string' },
+              kind: { type: 'string', enum: ['user', 'agent'] },
+              name: { type: 'string' },
+            },
+            required: ['id', 'kind'],
+          },
+          expectedVersion: { type: 'number' },
+        },
+        required: ['issue'],
+      },
+    },
+    {
+      name: 'api_board_issue_reject',
+      description:
+        '测试打回：把「等你确认」的议题退回处理中（in_progress），必须写清原因；' +
+        '默认还会自动开一张 [Bug] 缺陷单派回给开发，便于追踪「哪个 bug 是哪条需求引出的」。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          issue: { type: 'string', description: '议题编号或 id' },
+          reason: { type: 'string', description: '打回原因：看到什么、期望什么' },
+          dev: {
+            type: 'object',
+            description: '打回给谁（可选，默认沿用当前受派人）',
+            properties: {
+              id: { type: 'string' },
+              kind: { type: 'string', enum: ['user', 'agent'] },
+              name: { type: 'string' },
+            },
+            required: ['id', 'kind'],
+          },
+          createBug: { type: 'boolean', description: '是否同时生成缺陷单（默认 true）' },
+          expectedVersion: { type: 'number' },
+        },
+        required: ['issue', 'reason'],
+      },
+    },
   ]);
 }
