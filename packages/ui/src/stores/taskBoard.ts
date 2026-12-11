@@ -64,17 +64,24 @@ export interface BoardAutoApprove {
   value: string;
 }
 
-export interface BoardWorkflowStep {
+export type BoardNodeType = 'approver' | 'cc' | 'condition';
+export type BoardApproverMode = 'any' | 'all' | 'sequential';
+export type BoardNodeAuto = 'manual' | 'approve' | 'reject';
+
+export interface BoardFlowNode {
+  id: string;
+  type: BoardNodeType;
   name: string;
   approvers: BoardAssignee[];
-  /** 绑定的表单模板 id */
+  mode: BoardApproverMode;
+  auto: BoardNodeAuto;
   formId?: string;
-  /** 自动通过规则 */
+  condition?: { field: string; op: 'eq' | 'gt' | 'lt' | 'contains'; value: string };
   autoApprove?: BoardAutoApprove;
 }
 
 export interface BoardWorkflow {
-  approvalSteps: BoardWorkflowStep[];
+  nodes: BoardFlowNode[];
   forms: BoardFormTemplate[];
 }
 
@@ -132,8 +139,14 @@ export interface BoardApproval {
   approvers: BoardAssignee[];
   decidedBy: string;
   comment: string;
+  /** 绑定的表单模板 id（可空） */
   formId: string | null;
+  /** 发起人填的表单数据 */
   formData: Record<string, unknown> | null;
+  /** 多人审批方式 */
+  mode: BoardApproverMode;
+  /** 已表态的审批人 id */
+  decided: string[];
   createdAt: number;
   decidedAt: number | null;
 }

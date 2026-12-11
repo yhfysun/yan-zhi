@@ -312,6 +312,119 @@ describe('任务看板 · 站内信与缺陷回挂', () => {
   });
 });
 
+describe('任务看板 · 流程节点（参考钉钉/飞书流程设计器）', () => {
+  it('会签：两人都通过才 approved，先通过只算进度', () => {
+    const project = seedProject('All Sign');
+    updateProject(USER, project.id, {
+      workflow: {
+        nodes: [
+          {
+            id: 'n_all',
+            type: 'approver',
+            name: '双人复核',
+            approvers: [
+              { id: 'u_a', kind: 'user', name: '甲' },
+              { id: 'u_b', kind: 'user', name: '乙' },
+            ],
+            mode: 'all',
+            auto: 'manual',
+          },
+        ],
+        forms: [],
+      },
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '会签' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const [approval] = listApprovals(issue.id);
+    expect(approval.mode).toBe('all');
+
+    const first = decideApproval(USER, approval.id, { approve: true, decidedBy: 'u_a' });
+    expect(first.status).toBe('pending');
+    expect(first.decided).toEqual(['u_a']);
+
+    const second = decideApproval(USER, approval.id, { approve: true, decidedBy: 'u_b' });
+    expect(second.status).toBe('approved');
+    expect(second.decided.sort()).toEqual(['u_a', 'u_b']);
+  });
+
+  it('或签：任意一人通过即 approved', () => {
+    const project = seedProject('Any Sign');
+    updateProject(USER, project.id, {
+      workflow: {
+        nodes: [
+          {
+            id: 'n_any',
+            type: 'approver',
+            name: '任一人',
+            approvers: [
+              { id: 'u_a', kind: 'user', name: '甲' },
+              { id: 'u_b', kind: 'user', name: '乙' },
+            ],
+            mode: 'any',
+            auto: 'manual',
+          },
+        ],
+        forms: [],
+      },
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '或签' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const [approval] = listApprovals(issue.id);
+    expect(decideApproval(USER, approval.id, { approve: true, decidedBy: 'u_a' }).status).toBe('approved');
+  });
+
+  it('条件节点：不满足条件整条跳过，满足才挂审批；抄送节点只发通知不建单', () => {
+    const project = seedProject('Condition');
+    updateProject(USER, project.id, {
+      workflow: {
+        nodes: [
+          {
+            id: 'n_cond',
+            type: 'condition',
+            name: '只有紧急才审',
+            approvers: [],
+            mode: 'any',
+            auto: 'manual',
+            condition: { field: 'priority', op: 'eq', value: 'urgent' },
+          },
+          {
+            id: 'n_appr',
+            type: 'approver',
+            name: '紧急审批',
+            approvers: [{ id: 'u_boss2', kind: 'user', name: '老板' }],
+            mode: 'any',
+            auto: 'manual',
+          },
+          {
+            id: 'n_cc',
+            type: 'cc',
+            name: '抄送行政',
+            approvers: [{ id: 'u_cc', kind: 'user', name: '行政' }],
+            mode: 'any',
+            auto: 'manual',
+          },
+        ],
+        forms: [],
+      },
+    });
+
+    const low = createIssue(USER, { projectId: project.id, title: '普通', priority: 'low' });
+    moveIssue(USER, low.id, 'in_progress', low.version);
+    submitForReview(USER, low.id, {});
+    // 条件不满足 → 后面的审批与抄送整段跳过
+    expect(listApprovals(low.id)).toHaveLength(0);
+    expect(listNotifications('u_cc').some((n) => n.kind === 'cc')).toBe(false);
+
+    const urgent = createIssue(USER, { projectId: project.id, title: '紧急', priority: 'urgent' });
+    moveIssue(USER, urgent.id, 'in_progress', urgent.version);
+    submitForReview(USER, urgent.id, {});
+    expect(listApprovals(urgent.id)).toHaveLength(1);
+    expect(listNotifications('u_cc').some((n) => n.kind === 'cc')).toBe(true);
+  });
+});
+
 describe('任务看板 · 分派 / 转测试 / 打回 / 审批（任务分配流程）', () => {
   it('分派：可多人、人机混合；智能体顺手写进兼容字段', () => {
     const project = seedProject('Assign');
@@ -401,7 +514,7 @@ describe('任务看板 · 分派 / 转测试 / 打回 / 审批（任务分配流
         approvalSteps: [{ name: '上线审批', approvers: [{ id: 'u_boss', kind: 'user', name: '王老板' }] }],
       },
     });
-    expect(updated.workflow.approvalSteps.map((s) => s.name)).toEqual(['上线审批']);
+    expect(updated.workflow.nodes.map((n) => n.name)).toEqual(['上线审批']);
 
     const issue = createIssue(USER, { projectId: project.id, title: '走模板' });
     moveIssue(USER, issue.id, 'in_progress', issue.version);
@@ -498,7 +611,7 @@ describe('任务看板 · 分派 / 转测试 / 打回 / 审批（任务分配流
         ],
       },
     });
-    expect(updated.workflow.approvalSteps.map((s) => s.name)).toEqual(['有效环节']);
+    expect(updated.workflow.nodes.map((n) => n.name)).toEqual(['有效环节']);
 
     const issue = createIssue(USER, { projectId: project.id, title: '不重复' });
     moveIssue(USER, issue.id, 'in_progress', issue.version);

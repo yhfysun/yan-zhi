@@ -591,45 +591,81 @@
       </template>
     </el-dialog>
 
-    <!-- 审批模板（项目级工作流 + 表单） -->
-    <el-dialog v-model="workflowDialog" title="审批模板与表单" width="760px" top="6vh">
+    <!-- 审批流程设计器（对齐钉钉/飞书的流程设计：发起 → 节点 → 结束） -->
+    <el-dialog v-model="workflowDialog" title="审批流程设计" width="860px" top="5vh">
       <div class="tb-muted tb-mb">
-        议题从「处理中」转到「等你确认」时，按下面的环节自动挂审批单；环节可绑一张表单，发起时填、审批人照着批；
-        配了自动通过规则的环节，表单提交后命中条件就直接通过（记为「系统自动通过」）。
+        发起人 → 流程节点 → 结束。节点可加「审批人 / 抄送人 / 条件分支」：审批人支持或签、会签、依次，
+        也能设为自动通过或自动拒绝；条件分支命中后，它后面的节点才走；节点还能绑一张表单，发起时填、审批人照着批。
       </div>
 
-      <h4 class="tb-wf-h4">审批环节</h4>
-      <div v-for="(step, index) in workflowForm.steps" :key="`s${index}`" class="tb-wf-step-card">
-        <div class="tb-wf-step-row">
-          <el-input v-model="step.name" size="small" placeholder="环节名，如：上线审批" class="tb-wf-name" />
-          <el-select v-model="step.ids" size="small" multiple filterable placeholder="审批人" class="tb-wf-approvers">
-            <el-option-group label="人">
-              <el-option v-for="a in assignable.users" :key="`user:${a.id}`" :label="a.name" :value="`user:${a.id}`" />
-            </el-option-group>
-            <el-option-group label="智能体">
-              <el-option v-for="a in assignable.agents" :key="`agent:${a.id}`" :label="a.name" :value="`agent:${a.id}`" />
-            </el-option-group>
-          </el-select>
-          <el-select v-model="step.formId" size="small" clearable placeholder="绑定表单（可选）" class="tb-wf-form">
-            <el-option v-for="f in workflowForm.forms" :key="f.id" :label="f.name || '未命名表单'" :value="f.id" />
-          </el-select>
-          <el-button size="small" text type="danger" @click="removeWorkflowStep(index)">删除</el-button>
-        </div>
-        <div class="tb-wf-auto">
-          <el-checkbox v-model="step.autoEnabled">自动通过</el-checkbox>
-          <template v-if="step.autoEnabled">
-            <el-input v-model="step.autoField" size="small" placeholder="字段 key" class="tb-wf-auto-field" />
-            <el-select v-model="step.autoOp" size="small" class="tb-wf-auto-op">
-              <el-option label="等于" value="eq" />
-              <el-option label="大于" value="gt" />
-              <el-option label="小于" value="lt" />
-              <el-option label="包含" value="contains" />
-            </el-select>
-            <el-input v-model="step.autoValue" size="small" placeholder="值" class="tb-wf-auto-value" />
-          </template>
-        </div>
+      <div class="tb-fd">
+        <div class="tb-fd-node is-start">发起人</div>
+        <template v-for="(node, index) in workflowForm.nodes" :key="node.id">
+          <div class="tb-fd-link" />
+          <div class="tb-fd-node" :class="`is-${node.type}`">
+            <div class="tb-fd-head">
+              <el-tag size="small" :type="node.type === 'approver' ? 'primary' : node.type === 'cc' ? 'info' : 'warning'">
+                {{ node.type === 'approver' ? '审批人' : node.type === 'cc' ? '抄送人' : '条件分支' }}
+              </el-tag>
+              <el-input v-model="node.name" size="small" class="tb-fd-name" placeholder="节点名" />
+              <el-button size="small" text @click="moveFlowNode(index, -1)">↑</el-button>
+              <el-button size="small" text @click="moveFlowNode(index, 1)">↓</el-button>
+              <el-button size="small" text type="danger" @click="removeFlowNode(index)">删除</el-button>
+            </div>
+
+            <div v-if="node.type === 'condition'" class="tb-fd-row">
+              <el-select v-model="node.conditionField" size="small" class="tb-fd-sel">
+                <el-option label="优先级" value="priority" />
+                <el-option label="议题类型" value="issueType" />
+                <el-option label="标题" value="title" />
+                <el-option label="编号" value="identifier" />
+              </el-select>
+              <el-select v-model="node.conditionOp" size="small" class="tb-fd-sel-sm">
+                <el-option label="等于" value="eq" />
+                <el-option label="包含" value="contains" />
+                <el-option label="大于" value="gt" />
+                <el-option label="小于" value="lt" />
+              </el-select>
+              <el-input v-model="node.conditionValue" size="small" placeholder="urgent / bug / 关键字" class="tb-fd-val" />
+              <span class="tb-muted">命中后后面的节点才走</span>
+            </div>
+
+            <div v-else class="tb-fd-row">
+              <el-select v-model="node.ids" size="small" multiple filterable placeholder="选择人 / 智能体" class="tb-fd-people">
+                <el-option-group label="人">
+                  <el-option v-for="a in assignable.users" :key="`user:${a.id}`" :label="a.name" :value="`user:${a.id}`" />
+                </el-option-group>
+                <el-option-group label="智能体">
+                  <el-option v-for="a in assignable.agents" :key="`agent:${a.id}`" :label="a.name" :value="`agent:${a.id}`" />
+                </el-option-group>
+              </el-select>
+              <template v-if="node.type === 'approver'">
+                <el-select v-model="node.mode" size="small" class="tb-fd-sel">
+                  <el-option label="或签（任一人）" value="any" />
+                  <el-option label="会签（全部）" value="all" />
+                  <el-option label="依次审批" value="sequential" />
+                </el-select>
+                <el-select v-model="node.auto" size="small" class="tb-fd-sel">
+                  <el-option label="人工审批" value="manual" />
+                  <el-option label="自动通过" value="approve" />
+                  <el-option label="自动拒绝" value="reject" />
+                </el-select>
+                <el-select v-model="node.formId" size="small" clearable placeholder="绑定表单" class="tb-fd-sel">
+                  <el-option v-for="f in workflowForm.forms" :key="f.id" :label="f.name || '未命名表单'" :value="f.id" />
+                </el-select>
+              </template>
+            </div>
+          </div>
+        </template>
+        <div class="tb-fd-link" />
+        <div class="tb-fd-node is-end">结束</div>
       </div>
-      <el-button size="small" @click="addWorkflowStep">添加环节</el-button>
+
+      <div class="tb-fd-add">
+        <el-button size="small" @click="addFlowNode('approver')">+ 审批人</el-button>
+        <el-button size="small" @click="addFlowNode('cc')">+ 抄送人</el-button>
+        <el-button size="small" @click="addFlowNode('condition')">+ 条件分支</el-button>
+      </div>
 
       <h4 class="tb-wf-h4">表单模板</h4>
       <div v-for="(form, fi) in workflowForm.forms" :key="form.id" class="tb-wf-form-card">
@@ -663,7 +699,7 @@
 
       <template #footer>
         <el-button size="small" @click="workflowDialog = false">取消</el-button>
-        <el-button size="small" type="primary" @click="saveWorkflow">保存模板</el-button>
+        <el-button size="small" type="primary" @click="saveWorkflow">保存流程</el-button>
       </template>
     </el-dialog>
 
@@ -733,12 +769,15 @@ import {
   BOARD_PRIORITY_LABELS,
   useTaskBoardStore,
   type BoardAssignee,
+  type BoardApproverMode,
   type BoardCommentKind,
   type BoardFormField,
   type BoardFormFieldType,
   type BoardIssue,
   type BoardIssuePriority,
   type BoardIssueStatus,
+  type BoardNodeAuto,
+  type BoardNodeType,
   type BoardNotification,
   type BoardRelationType,
 } from '../stores/taskBoard';
@@ -797,24 +836,28 @@ const approvalDialog = ref(false);
 const approvalForm = reactive<{ step: string; ids: string[]; comment: string }>({ step: '', ids: [], comment: '' });
 const assignable = ref<{ users: BoardAssignee[]; agents: BoardAssignee[] }>({ users: [], agents: [] });
 
-// 审批模板（项目级工作流 + 表单）
+// 审批模板（流程设计器）+ 表单
 const workflowDialog = ref(false);
+type FlowNodeDraft = {
+  id: string;
+  type: BoardNodeType;
+  name: string;
+  ids: string[];
+  mode: BoardApproverMode;
+  auto: BoardNodeAuto;
+  formId: string;
+  conditionField: string;
+  conditionOp: 'eq' | 'gt' | 'lt' | 'contains';
+  conditionValue: string;
+};
 const workflowForm = reactive<{
-  steps: Array<{
-    name: string;
-    ids: string[];
-    formId: string;
-    autoEnabled: boolean;
-    autoField: string;
-    autoOp: 'eq' | 'gt' | 'lt' | 'contains';
-    autoValue: string;
-  }>;
+  nodes: FlowNodeDraft[];
   forms: Array<{
     id: string;
     name: string;
     fields: Array<{ key: string; label: string; type: BoardFormFieldType; required: boolean; options: string }>;
   }>;
-}>({ steps: [], forms: [] });
+}>({ nodes: [], forms: [] });
 
 const commentForm = reactive<{
   kind: BoardCommentKind;
@@ -837,7 +880,9 @@ const detailTitle = computed(() =>
 const flowSteps = computed<Array<{ name: string; state: string }>>(() => {
   const approvals = store.detail?.approvals || [];
   if (approvals.length) return approvals.map((a) => ({ name: a.step, state: a.status }));
-  return (store.activeProject?.workflow?.approvalSteps || []).map((s) => ({ name: s.name, state: 'todo' }));
+  return (store.activeProject?.workflow?.nodes || [])
+    .filter((node) => node.type === 'approver')
+    .map((node) => ({ name: node.name, state: 'todo' }));
 });
 
 const filteredIssues = computed(() =>
@@ -1139,14 +1184,17 @@ async function submitReject(): Promise<void> {
 function openWorkflow(): void {
   const project = store.activeProject;
   if (!project) return;
-  workflowForm.steps = (project.workflow?.approvalSteps || []).map((step) => ({
-    name: step.name,
-    ids: toActorIds(step.approvers),
-    formId: step.formId || '',
-    autoEnabled: step.autoApprove?.enabled === true,
-    autoField: step.autoApprove?.field || '',
-    autoOp: step.autoApprove?.op || 'eq',
-    autoValue: step.autoApprove?.value || '',
+  workflowForm.nodes = (project.workflow?.nodes || []).map((node) => ({
+    id: node.id,
+    type: node.type,
+    name: node.name,
+    ids: toActorIds(node.approvers),
+    mode: node.mode,
+    auto: node.auto,
+    formId: node.formId || '',
+    conditionField: node.condition?.field || '',
+    conditionOp: node.condition?.op || 'eq',
+    conditionValue: node.condition?.value || '',
   }));
   workflowForm.forms = (project.workflow?.forms || []).map((form) => ({
     id: form.id,
@@ -1163,20 +1211,31 @@ function openWorkflow(): void {
   workflowDialog.value = true;
 }
 
-function addWorkflowStep(): void {
-  workflowForm.steps.push({
-    name: '',
+function addFlowNode(type: BoardNodeType): void {
+  const base: FlowNodeDraft = {
+    id: `n_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+    type,
+    name: type === 'cc' ? '抄送' : type === 'condition' ? '条件分支' : '审批',
     ids: [],
+    mode: 'any',
+    auto: 'manual',
     formId: '',
-    autoEnabled: false,
-    autoField: '',
-    autoOp: 'eq',
-    autoValue: '',
-  });
+    conditionField: 'priority',
+    conditionOp: 'eq',
+    conditionValue: 'urgent',
+  };
+  workflowForm.nodes.push(base);
 }
 
-function removeWorkflowStep(index: number): void {
-  workflowForm.steps.splice(index, 1);
+function removeFlowNode(index: number): void {
+  workflowForm.nodes.splice(index, 1);
+}
+
+function moveFlowNode(index: number, delta: number): void {
+  const target = index + delta;
+  if (target < 0 || target >= workflowForm.nodes.length) return;
+  const [node] = workflowForm.nodes.splice(index, 1);
+  workflowForm.nodes.splice(target, 0, node);
 }
 
 function addWorkflowForm(): void {
@@ -1215,27 +1274,34 @@ async function saveWorkflow(): Promise<void> {
             : {}),
         })),
     }));
-  const approvalSteps = workflowForm.steps
-    .map((step) => ({
-      name: step.name.trim(),
-      approvers: parseActorIds(step.ids),
-      ...(step.formId ? { formId: step.formId } : {}),
-      ...(step.autoEnabled && step.autoField.trim()
+  const nodes = workflowForm.nodes
+    .map((node) => ({
+      id: node.id,
+      type: node.type,
+      name: node.name.trim(),
+      approvers: node.type === 'condition' ? [] : parseActorIds(node.ids),
+      mode: node.mode,
+      auto: node.auto,
+      ...(node.type !== 'condition' && node.formId ? { formId: node.formId } : {}),
+      ...(node.type === 'condition'
         ? {
-            autoApprove: {
-              enabled: true,
-              field: step.autoField.trim(),
-              op: step.autoOp,
-              value: step.autoValue.trim(),
+            condition: {
+              field: node.conditionField.trim(),
+              op: node.conditionOp,
+              value: node.conditionValue.trim(),
             },
           }
         : {}),
     }))
-    .filter((step) => step.name && step.approvers.length);
+    .filter((node) =>
+      node.type === 'condition'
+        ? Boolean(node.condition?.field && node.condition?.value)
+        : node.name && (node.approvers.length || node.auto !== 'manual'),
+    );
   try {
-    await store.updateProject(project.id, { workflow: { approvalSteps, forms } });
+    await store.updateProject(project.id, { workflow: { nodes, forms } });
     workflowDialog.value = false;
-    ElMessage.success(`已保存 ${approvalSteps.length} 个环节、${forms.length} 张表单`);
+    ElMessage.success(`已保存 ${nodes.length} 个流程节点、${forms.length} 张表单`);
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '保存审批模板失败');
   }
@@ -2328,6 +2394,98 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+/* ===== 流程设计器 ===== */
+.tb-fd {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 12px 0;
+  border: 1px dashed var(--color-border);
+  border-radius: 10px;
+  background: var(--color-bg);
+}
+
+.tb-fd-node {
+  width: min(680px, 100%);
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+}
+
+.tb-fd-node.is-start,
+.tb-fd-node.is-end {
+  width: auto;
+  padding: 4px 16px;
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.tb-fd-node.is-approver {
+  border-left-color: var(--color-primary);
+}
+
+.tb-fd-node.is-cc {
+  border-left-color: var(--el-color-info);
+}
+
+.tb-fd-node.is-condition {
+  border-left-color: var(--el-color-warning);
+}
+
+.tb-fd-link {
+  width: 2px;
+  height: 14px;
+  background: var(--color-border);
+}
+
+.tb-fd-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-fd-name {
+  flex: 1;
+  min-width: 0;
+}
+
+.tb-fd-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.tb-fd-people {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.tb-fd-sel {
+  width: 150px;
+  flex: none;
+}
+
+.tb-fd-sel-sm {
+  width: 96px;
+  flex: none;
+}
+
+.tb-fd-val {
+  width: 150px;
+  flex: none;
+}
+
+.tb-fd-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
 }
 
 .tb-wf-form {

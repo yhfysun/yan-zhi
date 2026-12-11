@@ -60,18 +60,39 @@ export interface BoardAutoApprove {
   value: string;
 }
 
-/** 项目级工作流配置：审批模板（议题进「等你确认」时自动挂上）+ 可绑定的表单 */
+/** 流程节点类型（对齐钉钉 / 飞书的流程设计器） */
+export type BoardNodeType = 'approver' | 'cc' | 'condition';
+/** 多人审批方式：或签 / 会签 / 依次 */
+export type BoardApproverMode = 'any' | 'all' | 'sequential';
+/** 节点自动化：人工 / 自动通过 / 自动拒绝 */
+export type BoardNodeAuto = 'manual' | 'approve' | 'reject';
+
+export interface BoardFlowNode {
+  id: string;
+  type: BoardNodeType;
+  name: string;
+  /** 审批人 / 抄送人（condition 节点不用） */
+  approvers: BoardAssignee[];
+  mode: BoardApproverMode;
+  auto: BoardNodeAuto;
+  /** 绑定表单模板 id（可空） */
+  formId?: string;
+  /** 条件分支：只在议题满足条件时才走这个节点 */
+  condition?: { field: string; op: 'eq' | 'gt' | 'lt' | 'contains'; value: string };
+  /** 表单值自动通过规则：补填表单命中时该节点自动通过（对齐「小额免审」类场景） */
+  autoApprove?: BoardAutoApprove;
+}
+
+/** 兼容旧结构：早期版本只有扁平的 approvalSteps */
 export interface BoardWorkflowStep {
   name: string;
   approvers: BoardAssignee[];
-  /** 绑定的表单模板 id（可空） */
   formId?: string;
-  /** 自动通过规则（可空） */
   autoApprove?: BoardAutoApprove;
 }
 
 export interface BoardWorkflow {
-  approvalSteps: BoardWorkflowStep[];
+  nodes: BoardFlowNode[];
   forms: BoardFormTemplate[];
 }
 
@@ -134,6 +155,10 @@ export interface BoardApproval {
   formId: string | null;
   /** 发起人填的表单数据 */
   formData: Record<string, unknown> | null;
+  /** 多人审批方式：或签 / 会签 / 依次 */
+  mode: BoardApproverMode;
+  /** 已表态的审批人 id（会签进度） */
+  decided: string[];
   createdAt: number;
   decidedAt: number | null;
 }
@@ -182,7 +207,7 @@ export interface BoardIssueDetail {
 export interface BoardNotification {
   id: string;
   issueId: string | null;
-  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug';
+  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug' | 'cc';
   title: string;
   body: string;
   readAt: number | null;
@@ -253,6 +278,8 @@ function ensureSchema(): void {
       comment TEXT,
       form_id TEXT,
       form_data_json TEXT,
+      mode TEXT NOT NULL DEFAULT 'any',
+      decided_json TEXT NOT NULL DEFAULT '[]',
       created_at INTEGER NOT NULL,
       decided_at INTEGER
     );
@@ -321,6 +348,8 @@ function ensureSchema(): void {
     "ALTER TABLE board_project ADD COLUMN workflow_json TEXT NOT NULL DEFAULT '{}'",
     'ALTER TABLE board_approval ADD COLUMN form_id TEXT',
     'ALTER TABLE board_approval ADD COLUMN form_data_json TEXT',
+    "ALTER TABLE board_approval ADD COLUMN mode TEXT NOT NULL DEFAULT 'any'",
+    "ALTER TABLE board_approval ADD COLUMN decided_json TEXT NOT NULL DEFAULT '[]'",
   ]) {
     try {
       db.exec(sql);
@@ -366,32 +395,103 @@ function rowToProject(r: any): BoardProject {
 
 /** 规整审批模板：丢掉没有名字或没有审批人的环节，approvers 复用受派人规整 */
 function normalizeWorkflow(input: unknown): BoardWorkflow {
-  const empty: BoardWorkflow = { approvalSteps: [], forms: [] };
+  const empty: BoardWorkflow = { nodes: [], forms: [] };
   if (!input || typeof input !== 'object') return empty;
   const source = input as Record<string, unknown>;
   const forms = normalizeForms(source.forms);
   const formIds = new Set(forms.map((f) => f.id));
-  const raw = source.approvalSteps;
-  const steps: BoardWorkflowStep[] = [];
-  if (Array.isArray(raw)) {
-    for (const item of raw) {
+  const nodes: BoardFlowNode[] = [];
+  const pushNode = (node: BoardFlowNode) => {
+    if (node.formId && !formIds.has(node.formId)) delete node.formId;
+    nodes.push(node);
+  };
+
+  // 新结构：nodes（审批 / 抄送 / 条件分支）
+  if (Array.isArray(source.nodes)) {
+    for (const item of source.nodes) {
+      if (!item || typeof item !== 'object') continue;
+      const raw = item as Record<string, unknown>;
+      const type: BoardNodeType = ['approver', 'cc', 'condition'].includes(str(raw.type))
+        ? (str(raw.type) as BoardNodeType)
+        : 'approver';
+      const name = str(raw.name).trim();
+      const approvers = normalizeAssignees(raw.approvers);
+      const mode: BoardApproverMode = ['any', 'all', 'sequential'].includes(str(raw.mode))
+        ? (str(raw.mode) as BoardApproverMode)
+        : 'any';
+      const auto: BoardNodeAuto = ['approve', 'reject'].includes(str(raw.auto))
+        ? (str(raw.auto) as BoardNodeAuto)
+        : 'manual';
+      const cond = raw.condition as Record<string, unknown> | undefined;
+      const autoRule = raw.autoApprove as Record<string, unknown> | undefined;
+      const condition =
+        type === 'condition' && cond && str(cond.field)
+          ? {
+              field: str(cond.field),
+              op: (['eq', 'gt', 'lt', 'contains'].includes(str(cond.op)) ? str(cond.op) : 'eq') as
+                | 'eq'
+                | 'gt'
+                | 'lt'
+                | 'contains',
+              value: str(cond.value),
+            }
+          : undefined;
+      // 条件节点不需要人；审批/抄送节点必须有人（自动通过除外）
+      if (!name) continue;
+      if (type !== 'condition' && !approvers.length && auto === 'manual') continue;
+      if (type === 'condition' && !condition) continue;
+      const node: BoardFlowNode = {
+        id: str(raw.id) || uuid(),
+        type,
+        name,
+        approvers: type === 'condition' ? [] : approvers,
+        mode,
+        auto,
+        ...(str(raw.formId) ? { formId: str(raw.formId) } : {}),
+        ...(condition ? { condition } : {}),
+        ...(autoRule && autoRule.enabled === true
+          ? {
+              autoApprove: {
+                enabled: true,
+                field: str(autoRule.field),
+                op: (['eq', 'gt', 'lt', 'contains'].includes(str(autoRule.op))
+                  ? str(autoRule.op)
+                  : 'eq') as BoardAutoApprove['op'],
+                value: str(autoRule.value),
+              },
+            }
+          : {}),
+      };
+      pushNode(node);
+    }
+    return { nodes, forms };
+  }
+
+  // 兼容旧结构：approvalSteps → 审批节点
+  if (Array.isArray(source.approvalSteps)) {
+    for (const item of source.approvalSteps) {
       if (!item || typeof item !== 'object') continue;
       const step = item as Record<string, unknown>;
       const name = str(step.name).trim();
       const approvers = normalizeAssignees(step.approvers);
       if (!name || !approvers.length) continue;
-      const formId = str(step.formId).trim();
       const auto = step.autoApprove as Record<string, unknown> | undefined;
-      steps.push({
+      pushNode({
+        id: uuid(),
+        type: 'approver',
         name,
         approvers,
-        ...(formId && formIds.has(formId) ? { formId } : {}),
+        mode: 'any',
+        auto: 'manual',
+        ...(str(step.formId) ? { formId: str(step.formId) } : {}),
         ...(auto && auto.enabled === true
           ? {
               autoApprove: {
                 enabled: true,
                 field: str(auto.field),
-                op: (['eq', 'gt', 'lt', 'contains'].includes(str(auto.op)) ? str(auto.op) : 'eq') as BoardAutoApprove['op'],
+                op: (['eq', 'gt', 'lt', 'contains'].includes(str(auto.op))
+                  ? str(auto.op)
+                  : 'eq') as BoardAutoApprove['op'],
                 value: str(auto.value),
               },
             }
@@ -399,7 +499,7 @@ function normalizeWorkflow(input: unknown): BoardWorkflow {
       });
     }
   }
-  return { approvalSteps: steps, forms };
+  return { nodes, forms };
 }
 
 /** 表单模板规整：字段必须有 key/label，select 至少一个选项；key 冲突自动加后缀 */
@@ -957,6 +1057,7 @@ const NOTIFY_KIND_LABEL: Record<BoardNotification['kind'], string> = {
   approval_result: '审批结果',
   claimed: '认领',
   bug: '缺陷',
+  cc: '抄送',
 };
 
 /** 通知一组人（只发人，智能体没有收件箱）；返回实际写入条数 */
@@ -1455,7 +1556,7 @@ export function submitForReview(
   return requireIssue(userId, issue.id);
 }
 
-/** 按项目审批模板生成 pending 审批单，返回新挂了几条 */
+/** 按项目审批模板生成审批单，返回新挂了几条（抄送节点只发通知，不建单） */
 export function mountWorkflowApprovals(issueId: string, workflow: BoardWorkflow): number {
   const existing = new Set(
     listApprovals(issueId)
@@ -1463,32 +1564,79 @@ export function mountWorkflowApprovals(issueId: string, workflow: BoardWorkflow)
       .map((a) => a.step),
   );
   let mounted = 0;
-  const issueRow = db.prepare('SELECT identifier, title FROM board_issue WHERE id = ?').get(issueId) as any;
-  for (const step of workflow.approvalSteps) {
-    if (existing.has(step.name)) continue;
+  const issueRow = db.prepare('SELECT identifier, title, priority, issue_type FROM board_issue WHERE id = ?').get(issueId) as any;
+  const label = issueRow?.identifier || '议题';
+  // 条件节点是「分支开关」：命中后，它后面的节点才走；下一个条件节点再重新判定
+  let active = true;
+  for (const node of workflow.nodes) {
+    if (node.type === 'condition') {
+      active = matchesIssueCondition(node.condition, issueRow);
+      continue;
+    }
+    if (!active) continue;
+    if (node.type === 'cc') {
+      notifyAssignees(node.approvers, {
+        issueId,
+        kind: 'cc',
+        title: `【${label}】抄送给你：${node.name}`,
+        body: issueRow?.title || '',
+      });
+      continue;
+    }
+    if (node.type !== 'approver') continue;
+    if (existing.has(node.name)) continue;    const autoApproved = node.auto === 'approve';
+    const autoRejected = node.auto === 'reject';
     db.prepare(
-      'INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment, form_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      `INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment,
+        form_id, mode, decided_json, created_at, decided_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
     ).run(
       uuid(),
       issueId,
-      step.name,
-      'pending',
+      node.name,
+      autoApproved ? 'approved' : autoRejected ? 'rejected' : 'pending',
       '',
-      JSON.stringify(step.approvers),
-      '',
-      '',
-      step.formId || null,
+      JSON.stringify(node.approvers),
+      autoApproved || autoRejected ? 'system' : '',
+      autoApproved ? '节点配置为自动通过' : autoRejected ? '节点配置为自动拒绝' : '',
+      node.formId || null,
+      node.mode,
       Date.now(),
+      autoApproved || autoRejected ? Date.now() : null,
     );
-    notifyAssignees(step.approvers, {
-      issueId,
-      kind: 'approval',
-      title: `【${issueRow?.identifier || '议题'}】待审批：${step.name}`,
-      body: issueRow?.title || '',
-    });
+    if (!autoApproved && !autoRejected) {
+      notifyAssignees(node.approvers, {
+        issueId,
+        kind: 'approval',
+        title: `【${label}】待审批：${node.name}`,
+        body: issueRow?.title || '',
+      });
+    }
     mounted += 1;
   }
   return mounted;
+}
+
+/** 条件分支判据：支持议题的 priority / issueType / title（eq、contains、gt、lt） */
+function matchesIssueCondition(
+  condition: BoardFlowNode['condition'] | undefined,
+  issueRow: any,
+): boolean {
+  if (!condition || !condition.field) return true;
+  const map: Record<string, string> = {
+    priority: String(issueRow?.priority ?? ''),
+    issueType: String(issueRow?.issue_type ?? ''),
+    title: String(issueRow?.title ?? ''),
+    identifier: String(issueRow?.identifier ?? ''),
+  };
+  const raw = map[condition.field];
+  if (raw === undefined) return false;
+  if (condition.op === 'contains') return raw.includes(condition.value);
+  if (condition.op === 'eq') return raw === condition.value;
+  const left = Number(raw);
+  const right = Number(condition.value);
+  if (!Number.isFinite(left) || !Number.isFinite(right)) return false;
+  return condition.op === 'gt' ? left > right : left < right;
 }
 
 export interface RejectResult {
@@ -1569,6 +1717,8 @@ export function listApprovals(issueId: string): BoardApproval[] {
       comment: r.comment ?? '',
       formId: r.form_id ?? null,
       formData: parseJson<Record<string, unknown> | null>(r.form_data_json, null),
+      mode: (r.mode === 'all' || r.mode === 'sequential' ? r.mode : 'any') as BoardApproverMode,
+      decided: parseJson<string[]>(r.decided_json, []),
       createdAt: r.created_at,
       decidedAt: r.decided_at ?? null,
     }),
@@ -1649,7 +1799,7 @@ export function requestApproval(
   if (!approvers.length) throw new BoardError('审批至少要指定一个审批人');
   const step = str(input.step).trim() || '审批';
   const project = requireProject(userId, issue.projectId);
-  const stepConfig = project.workflow.approvalSteps.find((s) => s.name === step);
+  const stepConfig = project.workflow.nodes.find((n) => n.type === 'approver' && n.name === step);
   const formId = str(input.formId).trim() || stepConfig?.formId || '';
   const form = formId ? project.workflow.forms.find((f) => f.id === formId) : undefined;
   const formData = collectFormData(form, input.formData);
@@ -1662,8 +1812,8 @@ export function requestApproval(
   const now = Date.now();
   db.prepare(
     `INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment,
-      form_id, form_data_json, created_at, decided_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      form_id, form_data_json, mode, decided_json, created_at, decided_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
   ).run(
     id,
     issue.id,
@@ -1675,6 +1825,7 @@ export function requestApproval(
     autoApproved ? autoComment : str(input.comment),
     form ? form.id : null,
     formData ? JSON.stringify(formData) : null,
+    stepConfig?.mode || 'any',
     now,
     autoApproved ? now : null,
   );
@@ -1709,7 +1860,7 @@ export function fillApprovalForm(
   const form = row.form_id ? project.workflow.forms.find((f) => f.id === row.form_id) : undefined;
   if (!form) throw new BoardError('这条审批没有绑定表单');
   const data = collectFormData(form, formData);
-  const stepConfig = project.workflow.approvalSteps.find((s) => s.name === row.step);
+  const stepConfig = project.workflow.nodes.find((n) => n.type === 'approver' && n.name === row.step);
   const auto = stepConfig?.autoApprove;
   const autoApproved = auto ? matchesAutoApprove(auto, data) : false;
   const now = Date.now();
@@ -1728,7 +1879,12 @@ export function fillApprovalForm(
   return listApprovals(issue.id).find((a) => a.id === approvalId)!;
 }
 
-/** 审批决定：通过 / 驳回（驳回只记事实并留意见，状态流转由调用方决定） */export function decideApproval(
+/**
+ * 审批决定：通过 / 驳回。
+ * 会签 / 依次审批：每次通过只记一个人，全部审批人都通过后才置为 approved；
+ * 任何一人驳回即整节点 rejected（与钉钉/飞书口径一致）。
+ */
+export function decideApproval(
   userId: string,
   approvalId: string,
   input: { approve?: unknown; comment?: unknown; decidedBy?: unknown } = {},
@@ -1738,21 +1894,43 @@ export function fillApprovalForm(
   if (!row) throw new BoardError('审批单不存在', 404);
   const issue = requireIssue(userId, row.issue_id);
   if (row.status !== 'pending') throw new BoardError(`这条审批已经处理过（${row.status}）`);
+
+  const approvers = parseJson<BoardAssignee[]>(row.approvers_json, []);
+  const decided = parseJson<string[]>(row.decided_json, []);
+  const who = str(input.decidedBy) || 'user';
   const approve = input.approve === true;
-  db.prepare('UPDATE board_approval SET status = ?, decided_by = ?, comment = ?, decided_at = ? WHERE id = ?').run(
-    approve ? 'approved' : 'rejected',
-    str(input.decidedBy) || 'user',
-    str(input.comment),
-    Date.now(),
-    approvalId,
-  );
-  writeActivity(row.issue_id, approve ? 'approval_approved' : 'approval_rejected');
-  notifyAssignees(issue.assignees, {
-    issueId: issue.id,
-    kind: 'approval_result',
-    title: `【${issue.identifier}】${approve ? '审批通过' : '审批被驳回'}：${row.step}`,
-    body: str(input.comment) || issue.title,
-  });
+  const now = Date.now();
+  const comment = str(input.comment);
+
+  if (!approve) {
+    const next = [...new Set([...decided, who])];
+    db.prepare(
+      'UPDATE board_approval SET status = ?, decided_by = ?, comment = ?, decided_json = ?, decided_at = ? WHERE id = ?',
+    ).run('rejected', who, comment, JSON.stringify(next), now, approvalId);
+    writeActivity(row.issue_id, 'approval_rejected');
+    notifyAssignees(issue.assignees, {
+      issueId: issue.id,
+      kind: 'approval_result',
+      title: `【${issue.identifier}】审批被驳回：${row.step}`,
+      body: comment || issue.title,
+    });
+  } else {
+    const next = [...new Set([...decided, who])];
+    const mode = row.mode === 'all' || row.mode === 'sequential' ? row.mode : 'any';
+    const done = mode === 'any' || approvers.every((a) => next.includes(a.id));
+    db.prepare(
+      'UPDATE board_approval SET status = ?, decided_by = ?, comment = ?, decided_json = ?, decided_at = ? WHERE id = ?',
+    ).run(done ? 'approved' : 'pending', who, comment, JSON.stringify(next), done ? now : null, approvalId);
+    if (done) {
+      writeActivity(row.issue_id, 'approval_approved');
+      notifyAssignees(issue.assignees, {
+        issueId: issue.id,
+        kind: 'approval_result',
+        title: `【${issue.identifier}】审批通过：${row.step}`,
+        body: comment || issue.title,
+      });
+    }
+  }
   publish(issue.projectId, issue.id);
   return listApprovals(row.issue_id).find((a) => a.id === approvalId)!;
 }
