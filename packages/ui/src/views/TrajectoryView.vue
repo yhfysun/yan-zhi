@@ -30,7 +30,6 @@
           <span v-if="search" class="sh-count">{{ searchHits.length }}</span>
         </div>
         <el-button size="small" text :icon="Download" @click="exportMd">导出</el-button>
-        <el-button size="small" text @click="expandAll">{{ allExpanded ? '全部折叠' : '全部展开' }}</el-button>
       </div>
     </div>
 
@@ -101,7 +100,8 @@
       </div>
     </div>
 
-    <!-- 步骤流 -->
+    <!-- 步骤流 + 右侧详情栏（对标 DSH：点步骤不就地展开，改为右侧固定详情，流保持可扫） -->
+    <div class="tv-main">
     <div class="steps" ref="stepsRef" @scroll="onScroll">
         <el-empty v-if="!loading && !loadError && steps.length === 0" description="该会话暂无可展示的轨迹" :image-size="80" />
         <div v-else-if="!loading && loadError" class="tv-error">
@@ -134,55 +134,75 @@
               @click.stop="jumpToParent(row.g)">↗ 父调用</span>
             <span class="sg-hint">{{ subCollapsed[row.g.id] ? '展开完整子流程' : '折叠' }}</span>
           </div>
-          <!-- 步骤卡 -->
+          <!-- 步骤行：一行一条（徽标 + 摘要 + 弱化的 tok/耗时/时间），详情在右侧栏 -->
           <div v-else class="step" :data-step="row.s.id"
             :style="{ marginLeft: row.depth * 18 + 'px' }"
-            :class="['type-' + row.s.type, { 'sub-step': row.depth > 0, 'hit': row.s.id === activeHit }]">
-            <div class="step-rail">
-              <span class="step-badge" :class="row.s.type">{{ typeLabel(row.s) }}</span>
-              <span v-if="row.s.subAgent" class="step-sub" :title="'只看 ' + row.s.subAgent.name" @click.stop="focusSubAgent(row.s.subAgent.id)">{{ row.s.subAgent.name }} ›</span>
-            </div>
-            <div class="step-main">
-              <div class="step-head" @click="toggle(row.s.id)">
-                <span class="sh-time">{{ fmtTime(row.s.createdAt) }}</span>
-                <span v-if="!summaryDup(row.s)" class="sh-sum">{{ stepSummary(row.s) }}</span>
-                <span v-if="row.s.tokens" class="sh-tok">{{ fmtNum(row.s.tokens) }} tok</span>
-                <span v-if="row.s.durationMs" class="sh-dur">{{ (row.s.durationMs / 1000).toFixed(1) }}s</span>
-                <el-icon class="sh-arrow" :class="{ open: expanded[row.s.id] }"><ArrowDown /></el-icon>
-              </div>
-              <div v-if="expanded[row.s.id]" class="step-body">
-                <div v-if="row.s.reasoning" class="sb-block">
-                  <div class="sb-title">思考过程</div>
-                  <pre class="sb-pre">{{ row.s.reasoning }}</pre>
-                </div>
-                <div v-if="row.s.text" class="sb-block">
-                  <div class="sb-title">助手</div>
-                  <pre class="sb-pre">{{ row.s.text }}</pre>
-                </div>
-                <div v-for="(tc, i) in row.s.toolCalls || []" :key="i" class="sb-block tool-call">
-                  <div class="sb-title">工具 · {{ tc.name }}</div>
-                  <pre class="sb-pre args">{{ fmtArgs(tc.args) }}</pre>
-                  <div class="sb-title result">结果</div>
-                  <pre class="sb-pre result" :class="{ empty: tc.result == null }">{{ tc.result == null ? '（无返回 / 未执行）' : tc.result }}</pre>
-                  <button v-if="tc.resultTruncated" class="sb-full" @click.stop="loadFullResult(tc)">查看完整结果（{{ fmtNum(tc.resultLen) }} 字符）</button>
-                </div>
-                <button v-if="row.s.type === 'assistant' || row.s.type === 'tool'" class="sb-snap" @click.stop="openSnapshot(row.s.id)">查看提示词快照</button>
-              </div>
-            </div>
+            :class="['type-' + row.s.type, { 'sub-step': row.depth > 0, 'hit': row.s.id === activeHit, 'sel': row.s.id === selId }]"
+            @click="selectStep(row.s)">
+            <span class="step-badge" :class="row.s.type">{{ typeLabel(row.s) }}</span>
+            <span v-if="row.s.subAgent" class="step-sub" :title="'只看 ' + row.s.subAgent.name" @click.stop="focusSubAgent(row.s.subAgent.id)">{{ row.s.subAgent.name }}</span>
+            <span class="sh-sum">{{ stepSummary(row.s) }}</span>
+            <span v-if="row.s.tokens" class="sh-tok">{{ fmtNum(row.s.tokens) }}</span>
+            <span v-if="row.s.durationMs" class="sh-dur">{{ (row.s.durationMs / 1000).toFixed(1) }}s</span>
+            <span class="sh-time">{{ fmtTime(row.s.createdAt) }}</span>
           </div>
         </template>
         <div v-if="visibleCount < renderRows.length" class="steps-more" @click="grow()">
           加载更多（还有 {{ renderRows.length - visibleCount }} 项）
         </div>
         <div v-if="live && streamingText" class="step streaming type-assistant">
-          <div class="step-rail"><span class="step-badge assistant">助手</span></div>
-          <div class="step-main">
-            <div class="step-head"><span class="sh-sum">正在输出…</span></div>
-            <div class="step-body"><pre class="sb-pre">{{ streamingText }}</pre></div>
-          </div>
+          <span class="step-badge assistant">助手</span>
+          <span class="sh-sum">正在输出… {{ head(streamingText, 70) }}</span>
         </div>
       </template>
     </div>
+
+      <!-- 右侧详情栏：概述 / 参数 / 结果 / 计时（按步骤类型给页签） -->
+      <aside v-if="selStep" class="tv-detail">
+        <div class="td-head">
+          <span class="step-badge" :class="selStep.type">{{ typeLabel(selStep) }}</span>
+          <span class="td-pos">第 {{ selPos.turn }} 轮 · 第 {{ selPos.idx }} 步</span>
+          <button type="button" class="td-close" aria-label="关闭详情" @click="selId = ''">✕</button>
+        </div>
+        <div v-if="selToolCalls.length > 1" class="td-chips">
+          <button v-for="(tc, i) in selToolCalls" :key="'c' + i" type="button" :class="{ on: selCallIdx === i }"
+            @click="selCallIdx = i">{{ i + 1 }} · {{ tc.name }}</button>
+        </div>
+        <div class="td-tabs">
+          <button v-for="t in selTabs" :key="t.k" type="button" :class="{ on: tdTab === t.k }" @click="tdTab = t.k">{{ t.t }}</button>
+        </div>
+        <div class="td-body">
+          <template v-if="tdTab === 'overview'">
+            <div class="td-kv"><span>时间</span><b>{{ fmtTime(selStep.createdAt) }}</b></div>
+            <div v-if="selStep.tokens" class="td-kv"><span>Token</span><b>{{ fmtNum(selStep.tokens) }} tok</b></div>
+            <div v-if="selStep.durationMs" class="td-kv"><span>耗时</span><b>{{ (selStep.durationMs / 1000).toFixed(2) }} 秒</b></div>
+            <div v-if="selCall" class="td-kv"><span>来源</span><b>{{ selCall.name }}</b></div>
+            <div v-if="selCall" class="td-kv"><span>状态</span><b>{{ selCall.result == null ? '未执行 / 无返回' : '已完成' }}</b></div>
+            <div v-if="selStep.subAgent" class="td-kv"><span>子智能体</span><b>{{ selStep.subAgent.name }}</b></div>
+            <div v-if="selStep.text" class="td-sec">
+              <div class="td-sec-t">预览</div>
+              <pre class="sb-pre">{{ selStep.text }}</pre>
+            </div>
+            <button v-if="selStep.type === 'assistant' || selStep.type === 'tool'" class="sb-snap" @click="openSnapshot(selStep.id)">查看提示词快照</button>
+          </template>
+          <pre v-else-if="tdTab === 'args'" class="sb-pre args">{{ selCall ? fmtArgs(selCall.args) : '（无工具调用）' }}</pre>
+          <template v-else-if="tdTab === 'result'">
+            <pre class="sb-pre result" :class="{ empty: !selCall || selCall.result == null }">{{ selCall && selCall.result != null ? selCall.result : '（无返回 / 未执行）' }}</pre>
+            <button v-if="selCall && selCall.resultTruncated" class="sb-full" @click="loadFullResult(selCall)">查看完整结果（{{ fmtNum(selCall.resultLen) }} 字符）</button>
+          </template>
+          <pre v-else-if="tdTab === 'reasoning'" class="sb-pre">{{ selStep.reasoning || '（无）' }}</pre>
+          <pre v-else-if="tdTab === 'text'" class="sb-pre">{{ selStep.text || '（空）' }}</pre>
+          <div v-else-if="tdTab === 'timing'" class="td-timing">
+            <div class="td-kv"><span>开始时间</span><b>{{ fmtTime(selStep.createdAt) }}</b></div>
+            <div class="td-kv"><span>总时长</span><b>{{ selStep.durationMs ? (selStep.durationMs / 1000).toFixed(2) + ' 秒' : '未记录' }}</b></div>
+            <div v-if="selStep.completionTokens && selStep.durationMs" class="td-kv">
+              <span>吞吐量</span><b>{{ Math.round(selStep.completionTokens / (selStep.durationMs / 1000)) }} tok/s</b>
+            </div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
     <button v-if="live && !atBottom" class="jump-latest" @click="scrollToBottom()">↓ 跳到最新</button>
 
     <!-- 状态栏 -->
@@ -205,7 +225,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
-import { Back, Search, ArrowDown, Download } from '@element-plus/icons-vue';
+import { Back, Search, Download } from '@element-plus/icons-vue';
 import { api } from '../api/client';
 
 const props = defineProps<{
@@ -220,7 +240,11 @@ const loadError = ref('');
 const conv = ref<any>(null);
 const steps = ref<any[]>([]);
 const summary = reactive<any>({ turns: 0, calls: 0, toolCalls: 0, totalTokens: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, subAgents: [] });
-const expanded = reactive<Record<string, boolean>>({});
+/* 右侧详情栏（2026-12-11 对标 DSH）：点步骤不再就地展开（那会把整条流挤乱），
+   改为「选中该行 + 右侧详情栏分页签看」。 */
+const selId = ref('');
+const selCallIdx = ref(0);
+const tdTab = ref('overview');
 const viewMode = ref<'traj' | 'chat'>('traj');
 const dim = ref('duration');
 const dims = [
@@ -266,22 +290,43 @@ function head(t: string, n = 90): string {
   return s.length > n ? s.slice(0, n) + '…' : s;
 }
 
-/**
- * 展开态下摘要行是否与正文完全重复（短文本时 head(text) 就是原文）。
- * 重复就收掉摘要行 —— 否则同一句话在卡头、卡体各显示一遍（用户实反馈的观感问题）。
- */
-function summaryDup(s: any): boolean {
-  if (!expanded[s.id]) return false;
-  if (s.type === 'tool' && s.toolCalls?.length) return false; // 工具卡头显示的是工具名，与正文不同义
-  const t = (s.text || '').trim();
-  return !!t && head(t) === t;
-}
+/* ===== 详情栏数据 ===== */
+const selStep = computed<any>(() => steps.value.find((s: any) => s.id === selId.value) || null);
+const selToolCalls = computed<any[]>(() => selStep.value?.toolCalls || []);
+const selCall = computed<any>(() => selToolCalls.value[selCallIdx.value] || null);
+/** 页签按步骤类型给：工具看参数/结果/计时，助手看思考/正文，用户只看正文 */
+const selTabs = computed<{ k: string; t: string }[]>(() => {
+  const s = selStep.value;
+  if (!s) return [];
+  if (s.type === 'tool' && selToolCalls.value.length) {
+    const t = [{ k: 'overview', t: '概述' }, { k: 'args', t: '参数' }, { k: 'result', t: '结果' }];
+    if (s.reasoning) t.push({ k: 'reasoning', t: '思考' });
+    if (s.text) t.push({ k: 'text', t: '正文' });
+    t.push({ k: 'timing', t: '计时' });
+    return t;
+  }
+  const t: { k: string; t: string }[] = [{ k: 'overview', t: '概述' }];
+  if (s.reasoning) t.push({ k: 'reasoning', t: '思考' });
+  t.push({ k: 'text', t: '正文' });
+  return t;
+});
+/** 「第 N 轮 · 第 M 步」：轮 = 到该步为止的 user 消息数，步 = 全局序号 */
+const stepPos = computed<Record<string, { turn: number; idx: number }>>(() => {
+  const map: Record<string, { turn: number; idx: number }> = {};
+  let turn = 0, idx = 0;
+  for (const s of steps.value) {
+    if (s.type === 'user') turn += 1;
+    idx += 1;
+    map[s.id] = { turn: Math.max(1, turn), idx };
+  }
+  return map;
+});
+const selPos = computed(() => stepPos.value[selId.value] || { turn: 0, idx: 0 });
 
-function toggle(id: string) { expanded[id] = !expanded[id]; }
-const allExpanded = computed(() => steps.value.length > 0 && steps.value.every((s) => expanded[s.id]));
-function expandAll() {
-  const v = !allExpanded.value;
-  for (const s of steps.value) expanded[s.id] = v;
+function selectStep(s: any) {
+  selId.value = s.id;
+  selCallIdx.value = 0;
+  tdTab.value = 'overview';
 }
 
 const displaySteps = computed(() => focusSub.value ? steps.value.filter((s) => s.subAgent?.id === focusSub.value) : steps.value);
@@ -400,7 +445,7 @@ function subDurPct(g: any) {
 function jumpToParent(g: any) {
   const p = parentStepOf(g);
   if (!p) return;
-  expanded[p.id] = true;
+  selectStep(p);
   requestAnimationFrame(() => {
     const el = stepsRef.value?.querySelector(`[data-step="${p.id}"]`) as HTMLElement | null;
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -533,7 +578,7 @@ function focusStep(id: string) {
   expandGroupOf(s);
   const di = renderRows.value.findIndex((r) => r.s && r.s.id === id);
   if (di >= visibleCount.value) visibleCount.value = di + 40;
-  expanded[s.id] = true;
+  selectStep(s);
   requestAnimationFrame(() => {
     const el = stepsRef.value?.querySelector(`[data-step="${s.id}"]`) as HTMLElement | null;
     el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -680,8 +725,8 @@ watch(() => props.conversationId, (v, old) => {
   search.value = '';
   activeHit.value = '';
   hitCursor = -1;
-  // expanded / subCollapsed 是 reactive 对象，不能整体赋 .value
-  Object.keys(expanded).forEach((k) => delete expanded[k]);
+  selId.value = ''; selCallIdx.value = 0; tdTab.value = 'overview';
+  // subCollapsed 是 reactive 对象，不能整体赋 .value
   Object.keys(subCollapsed).forEach((k) => delete subCollapsed[k]);
   summary.turns = 0; summary.calls = 0; summary.toolCalls = 0;
   summary.totalTokens = 0; summary.promptTokens = 0; summary.completionTokens = 0;
@@ -735,12 +780,12 @@ onMounted(load);
 .sh-count { font-size: 12px; font-weight: 600; color: var(--color-primary); min-width: 16px; text-align: center; }
 
 /* ── 工具条（布局/维度/子智能体） ── */
-.dim-row { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-.dim-label { font-size: 12px; font-weight: 600; color: var(--color-text-secondary); display: inline-flex; align-items: center; height: 27px; }
-.dim-row button { display: inline-flex; align-items: center; height: 27px; line-height: 1; border: 1px solid var(--glass-border); background: var(--el-bg-color, #fff); border-radius: 999px; padding: 0 14px; font-size: 12.5px; font-weight: 500; cursor: pointer; color: var(--color-text); transition: all .15s ease; }
-.dim-row button:hover { border-color: var(--color-primary); color: var(--color-primary); }
-.dim-row button.on { border-color: var(--color-primary); color: #fff; background: var(--color-primary); }
-.dim-row button.dis { opacity: .4; }
+.dim-row { display: flex; align-items: center; gap: 2px; margin-bottom: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--glass-border); }
+.dim-label { font-size: 11.5px; font-weight: 600; color: var(--color-text-secondary); display: inline-flex; align-items: center; height: 26px; margin-right: 4px; }
+.dim-row button { display: inline-flex; align-items: center; height: 26px; line-height: 1; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 0 10px; font-size: 12.5px; font-weight: 500; cursor: pointer; color: var(--color-text-secondary); transition: color .15s ease, border-color .15s ease; }
+.dim-row button:hover { color: var(--color-primary); }
+.dim-row button.on { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; }
+.dim-row button.dis { opacity: .38; }
 .dim-sep { width: 1px; height: 18px; background: var(--glass-border); margin: 0 4px; }
 .dim-clear { border: none !important; color: #e6a23c !important; background: transparent !important; }
 .focus-bar { font-size: 12.5px; color: var(--color-text-secondary); padding: 7px 12px; margin-bottom: 8px; border-radius: 10px; background: rgba(16,185,129,.1); border: 1px solid rgba(16,185,129,.25); }
@@ -772,48 +817,42 @@ onMounted(load);
 .tl-hint-sep { opacity: .5; }
 
 /* ── 步骤流 ── */
-.steps { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 11px; padding: 2px 4px 10px 2px; }
+/* 两栏：左=可扫的步骤流，右=选中步的详情栏（对标 DSH，不再行内展开） */
+.tv-main { display: flex; flex: 1; min-height: 0; position: relative; }
+.steps { flex: 1; min-width: 0; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 1px; padding: 2px 0 10px; }
 .steps-more { text-align: center; padding: 12px; color: var(--color-primary); cursor: pointer; font-size: 13px; font-weight: 600; border-radius: 10px; }
 .steps-more:hover { background: rgba(124,58,237,.06); }
 
-/* 卡片：去掉重边框（连续边框会形成网格墙），靠留白 + 极淡描边 + 左侧色轨分层 */
+/* 密集单行：无边框、无阴影、34px 一行 —— 长会话一屏能扫三十步。
+   层级靠「左侧 2px 色条（选中时）+ 徽标色 + 极浅底」表达，不再靠卡片边框堆网格墙。 */
 .step {
-  position: relative; display: flex; gap: 12px; border: 1px solid rgba(0,0,0,.045);
-  border-left: 3px solid var(--acc, var(--glass-border)); border-radius: 13px;
-  background: var(--el-bg-color, #fff); overflow: hidden;
-  box-shadow: 0 1px 2px rgba(15,23,42,.05); transition: box-shadow .16s ease, transform .16s ease, border-color .16s ease;
+  display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 12px;
+  border: 0; border-left: 2px solid transparent; background: transparent;
+  cursor: pointer; font-size: 13px; transition: background .12s ease, border-color .12s ease;
 }
-.step:hover { box-shadow: 0 4px 14px rgba(15,23,42,.09); transform: translateY(-1px); }
 .step.type-user { --acc: var(--u); } .step.type-assistant { --acc: var(--a); } .step.type-tool { --acc: var(--t); }
-.step.hit { border-color: var(--color-primary); box-shadow: 0 0 0 2px rgba(124,58,237,.25); }
-.step.sub-step { border-left-color: var(--s); }
+.step.sub-step { --acc: var(--s); }
+.step:hover { background: var(--el-fill-color-light, rgba(0,0,0,.035)); }
+.step.sel { background: var(--el-fill-color-light, rgba(0,0,0,.05)); border-left-color: var(--acc, var(--color-primary)); }
+.step.hit { background: rgba(124,58,237,.10); }
 
-.step-rail { width: 78px; flex-shrink: 0; padding: 11px 0; display: flex; flex-direction: column; gap: 6px; align-items: center; }
-.step-badge { font-size: 11px; font-weight: 600; padding: 3px 0; border-radius: 7px; white-space: nowrap; width: 46px; text-align: center; letter-spacing: .5px; }
+.step-badge { flex: none; font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 5px; white-space: nowrap; letter-spacing: .3px; }
 .step-badge.user { background: rgba(59,130,246,.13); color: var(--u); }
 .step-badge.assistant { background: rgba(124,58,237,.12); color: var(--a); }
 .step-badge.tool { background: rgba(217,119,6,.11); color: #92400e; }
-.step-sub { font-size: 11px; font-weight: 600; color: var(--s); cursor: pointer; }
+.step-sub { flex: none; font-size: 11px; font-weight: 600; color: var(--s); cursor: pointer; }
 .step-sub:hover { text-decoration: underline; }
-.step-main { flex: 1; min-width: 0; padding-right: 4px; }
-.step-head { display: flex; align-items: center; gap: 10px; padding: 11px 12px 11px 0; cursor: pointer; font-size: 13px; }
-.sh-time { color: var(--color-text-secondary); opacity: .85; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 11.5px; letter-spacing: .2px; }
-.sh-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-size: 13.5px; font-weight: 600; }
-.sh-tok, .sh-dur { font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 1px 8px; border-radius: 999px; }
-.sh-tok { color: var(--color-text-secondary); background: rgba(100,116,139,.12); }
-.sh-dur { color: #92400e; background: rgba(217,119,6,.10); }
+.sh-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-size: 13px; }
+.sh-tok, .sh-dur { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 0; border-radius: 0; }
+.sh-tok { color: var(--color-text-secondary); opacity: .85; }
+.sh-dur { color: #92400e; }
+.sh-time { flex: none; width: 62px; text-align: right; font-size: 11px; color: var(--color-text-secondary); opacity: .7; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 加载失败态（不再静默留白） */
 .tv-error { margin: 26px auto; max-width: 460px; text-align: center; padding: 26px 24px; border: 1px solid var(--glass-border); border-radius: 14px; background: var(--el-bg-color, #fff); }
 .tv-error .te-title { font-size: 15px; font-weight: 700; color: var(--color-text); margin-bottom: 8px; }
 .tv-error .te-msg { font-size: 12.5px; line-height: 1.6; color: var(--color-text-secondary); margin-bottom: 16px; }
 .tv-error .te-retry { border: none; background: var(--color-primary); color: #fff; border-radius: 999px; padding: 7px 22px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .tv-error .te-retry:hover { filter: brightness(1.06); }
-.sh-arrow { color: var(--color-text-secondary); transition: transform .18s ease; }
-.sh-arrow.open { transform: rotate(180deg); }
-.step-body { border-top: 1px solid var(--glass-border); padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 12px; background: var(--el-fill-color-lighter, rgba(0,0,0,.02)); }
-.sb-block { display: flex; flex-direction: column; }
-.sb-title { font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--color-text-secondary); margin-bottom: 6px; }
-.sb-title.result { color: #b45309; }
 .sb-pre { margin: 0; padding: 10px 12px; border-radius: 10px; background: var(--el-bg-color, #fff); border: 1px solid var(--glass-border); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; max-height: 320px; overflow: auto; color: var(--color-text); }
 .sb-pre.args { border-left: 3px solid var(--t); }
 .sb-pre.result { border-left: 3px solid var(--s); }
@@ -851,19 +890,44 @@ onMounted(load);
 .chat-text { white-space: pre-wrap; word-break: break-word; color: var(--color-text); }
 
 /* 状态栏 */
-.status-bar { display: flex; gap: 8px; flex-wrap: wrap; padding: 10px 2px 2px; font-size: 12px; color: var(--color-text-secondary); border-top: 1px solid var(--glass-border); }
-.status-bar span { padding: 3px 11px; border-radius: 999px; background: var(--el-fill-color-light, rgba(0,0,0,.04)); font-variant-numeric: tabular-nums; }
+.status-bar { display: flex; align-items: center; justify-content: center; gap: 0; flex-wrap: wrap; padding: 7px 2px 2px; font-size: 11.5px; color: var(--color-text-secondary); border-top: 1px solid var(--glass-border); font-variant-numeric: tabular-nums; }
+.status-bar span { padding: 0 11px; background: transparent; border-right: 1px solid var(--glass-border); line-height: 1.5; }
+.status-bar span:last-child { border-right: 0; }
+/* ── 右侧详情栏 ── */
+.tv-detail {
+  width: 384px; flex: none; display: flex; flex-direction: column; min-height: 0;
+  border-left: 1px solid var(--glass-border); background: var(--el-bg-color, #fff);
+}
+.td-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--glass-border); }
+.td-pos { font-size: 12px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
+.td-close { margin-left: auto; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; color: var(--color-text-secondary); font-size: 13px; line-height: 1; }
+.td-close:hover { background: var(--el-fill-color-light, rgba(0,0,0,.05)); color: var(--color-text); }
+.td-chips { display: flex; gap: 6px; flex-wrap: wrap; padding: 9px 12px 0; }
+.td-chips button { border: 1px solid var(--glass-border); background: transparent; border-radius: 999px; padding: 2px 10px; font-size: 11.5px; cursor: pointer; color: var(--color-text-secondary); }
+.td-chips button.on { border-color: var(--color-primary); color: var(--color-primary); background: rgba(124,58,237,.08); }
+.td-tabs { display: flex; gap: 2px; padding: 9px 12px 0; border-bottom: 1px solid var(--glass-border); }
+.td-tabs button { border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 5px 10px; font-size: 12.5px; cursor: pointer; color: var(--color-text-secondary); }
+.td-tabs button:hover { color: var(--color-primary); }
+.td-tabs button.on { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; }
+.td-body { flex: 1; overflow-y: auto; min-height: 0; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.td-kv { display: flex; align-items: baseline; gap: 12px; font-size: 12.5px; }
+.td-kv > span { flex: none; min-width: 64px; color: var(--color-text-secondary); }
+.td-kv > b { font-weight: 600; color: var(--color-text); font-variant-numeric: tabular-nums; word-break: break-all; }
+.td-sec { display: flex; flex-direction: column; }
+.td-sec-t { font-size: 11px; font-weight: 700; letter-spacing: .4px; text-transform: uppercase; color: var(--color-text-secondary); margin-bottom: 6px; }
+@media (max-width: 1180px) {
+  .tv-detail { position: absolute; right: 0; top: 0; bottom: 0; width: 360px; z-index: 6; box-shadow: -6px 0 20px rgba(15,23,42,.12); }
+}
 .snap-pre { max-height: 62vh; overflow: auto; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.6; margin: 0; padding: 14px; border-radius: 12px; background: var(--el-fill-color-lighter, rgba(0,0,0,.03)); }
 
 /* 深色模式 */
-[data-theme="dark"] .timeline, [data-theme="dark"] .step, [data-theme="dark"] .chat-bubble.assistant, [data-theme="dark"] .th-search, [data-theme="dark"] .sb-pre, [data-theme="dark"] .sb-snap { background: var(--el-fill-color-blank, #181a24); }
+[data-theme="dark"] .timeline, [data-theme="dark"] .chat-bubble.assistant, [data-theme="dark"] .th-search, [data-theme="dark"] .sb-pre, [data-theme="dark"] .sb-snap { background: var(--el-fill-color-blank, #181a24); }
 [data-theme="dark"] .sb-pre { border-color: var(--el-border-color); }
-[data-theme="dark"] .step-body { background: rgba(255,255,255,.02); }
-[data-theme="dark"] .step-badge.tool, [data-theme="dark"] .sh-dur, [data-theme="dark"] .sb-title.result { color: #fbbf24; }
+[data-theme="dark"] .tv-detail { background: var(--el-fill-color-blank, #181a24); }
+[data-theme="dark"] .step-badge.tool, [data-theme="dark"] .sh-dur { color: #fbbf24; }
 [data-theme="dark"] .sg-name { color: #34d399; }
-[data-theme="dark"] .step { border-color: rgba(255,255,255,.06); box-shadow: none; }
-[data-theme="dark"] .step:hover { box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+[data-theme="dark"] .step:hover { background: rgba(255,255,255,.045); }
+[data-theme="dark"] .step.sel { background: rgba(255,255,255,.07); }
 [data-theme="dark"] .step-badge.tool { background: rgba(245,158,11,.14); }
 [data-theme="dark"] .tl-hint { opacity: .8; }
-[data-theme="dark"] .sb-title { color: var(--color-text-secondary); }
 </style>

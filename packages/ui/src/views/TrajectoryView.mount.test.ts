@@ -243,7 +243,8 @@ describe('TrajectoryView', () => {
     app.unmount();
   });
 
-  it('展开步骤后显示配对的工具结果', async () => {
+  // 对标 DSH 的信息架构：点步骤不再行内展开，而是选中该行并打开右侧详情栏
+  it('点击工具步骤行 → 右侧详情栏出现，页签含 概述/参数/结果/计时，结果页签能看到配对结果', async () => {
     document.body.innerHTML = '';
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -258,15 +259,34 @@ describe('TrajectoryView', () => {
     app.mount(host);
     await settle();
 
-    // 点击工具步骤头部展开
-    const head = document.querySelector('.step.type-tool .step-head') as HTMLElement | null;
-    expect(head).toBeTruthy();
-    head!.click();
+    // 改前：详情靠行内手风琴；改后不该再有展开体
+    expect(document.querySelector('.step-body')).toBeFalsy();
+
+    const row = document.querySelector('.step.type-tool') as HTMLElement | null;
+    expect(row).toBeTruthy();
+    row!.click();
     await settle();
 
-    const text = document.body.textContent || '';
-    expect(text).toContain('file1');
-    expect(text).toContain('结果');
+    expect(row!.className).toContain('sel');
+    const panel = document.querySelector('.tv-detail');
+    expect(panel).toBeTruthy();
+    const tabs = Array.from(document.querySelectorAll('.td-tabs button')).map((b) => (b.textContent || '').trim());
+    expect(tabs).toEqual(expect.arrayContaining(['概述', '参数', '结果', '计时']));
+    // 位置标注：第 N 轮 · 第 M 步
+    expect(document.querySelector('.td-pos')?.textContent).toMatch(/第 \d+ 轮 · 第 \d+ 步/);
+
+    // 默认概述页签能看到工具名与状态
+    const ov = document.querySelector('.td-body')?.textContent || '';
+    expect(ov).toContain('pwsh');
+    expect(ov).toContain('已完成');
+
+    // 切到「结果」页签 → 看到配对的工具返回
+    const resultTab = Array.from(document.querySelectorAll<HTMLElement>('.td-tabs button'))
+      .find((b) => (b.textContent || '').trim() === '结果');
+    expect(resultTab).toBeTruthy();
+    resultTab!.click();
+    await settle();
+    expect(document.querySelector('.td-body')?.textContent || '').toContain('file1');
     app.unmount();
   });
 
@@ -440,7 +460,7 @@ describe('TrajectoryView', () => {
     app.unmount();
   });
 
-  it('展开短文本步骤后，同一句话不再在卡头和卡体各显示一遍', async () => {
+  it('步骤流是密集单行：每步一行摘要，点选后流里不会塞进详情体、也不会重复显示同一句', async () => {
     document.body.innerHTML = '';
     const pinia = createPinia();
     setActivePinia(pinia);
@@ -453,15 +473,23 @@ describe('TrajectoryView', () => {
     app.mount(host);
     await settle();
 
-    const before = document.querySelectorAll('.sh-sum').length;
-    const head = Array.from(document.querySelectorAll<HTMLElement>('.step-head'))
-      .find((h) => (h.textContent || '').includes('完成'));
-    expect(head).toBeTruthy();
-    head!.click();
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('.steps .step'));
+    expect(rows.length).toBe(4);
+    // 一行一条：每步恰好一个摘要节点
+    for (const r of rows) expect(r.querySelectorAll('.sh-sum').length).toBe(1);
+
+    const row = rows.find((r) => (r.textContent || '').includes('完成'))!;
+    expect(row).toBeTruthy();
+    row.click();
     await settle();
-    // 该步摘要行收起，其余步的摘要行还在
-    expect(document.querySelectorAll('.sh-sum').length).toBe(before - 1);
-    expect(document.body.textContent).toContain('完成');
+
+    // 选中只加类名，不改变流里的行数，也不在流内插入详情体
+    expect(document.querySelectorAll('.steps .step').length).toBe(4);
+    expect(document.querySelector('.steps .step-body')).toBeFalsy();
+    expect(row.className).toContain('sel');
+    // 同一句话在「流」里只出现一次（详情栏在另一个容器）
+    const inStream = Array.from(document.querySelectorAll('.steps .sh-sum')).filter((e) => (e.textContent || '').includes('完成')).length;
+    expect(inStream).toBe(1);
     app.unmount();
   });
 
