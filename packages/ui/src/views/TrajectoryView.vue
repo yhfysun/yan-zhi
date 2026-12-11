@@ -1,18 +1,21 @@
 <template>
   <div class="traj-page">
     <!-- 头部 -->
-    <div class="traj-header">
+    <div class="traj-header" :class="{ 'th-compact': embedded }">
       <div class="th-left">
         <el-button v-if="!embedded" text :icon="Back" size="small" @click="$emit('back')">返回</el-button>
-        <div class="th-title-wrap">
+        <!-- 内嵌在聊天页时，标题与「用户 · 模型 · 平台」聊天顶栏已经显示过了，
+             这里再顶一行大标题就是纯重复（用户实反馈“这么丑”的主因之一）→ 只留一个小标签。 -->
+        <div v-if="!embedded" class="th-title-wrap">
           <h3 class="th-title">{{ conv?.title || '（无标题会话）' }}</h3>
           <div class="th-meta">
-            <span v-if="live" class="live-chip">● 实时跟随</span>
             <span v-if="conv?.username">{{ conv.username }}</span>
             <span v-if="conv?.model_name">· {{ conv.model_name }}</span>
             <span v-if="conv?.platform_name">· {{ conv.platform_name }}</span>
           </div>
         </div>
+        <span v-else class="th-embed-label">会话轨迹</span>
+        <span v-if="live" class="live-chip">● 实时跟随</span>
       </div>
       <div class="th-right">
         <div v-if="!embedded" class="view-switch">
@@ -32,14 +35,20 @@
     </div>
 
     <!-- 维度切换 -->
-    <div v-if="!loadError && steps.length" class="dim-row">
-      <span class="dim-label">布局</span>
-      <button :class="{ on: layout === 'tree' }" @click="layout = 'tree'">树形</button>
-      <button :class="{ on: layout === 'flat' }" @click="layout = 'flat'">平铺</button>
-      <span class="dim-sep"></span>
-      <span class="dim-label">维度</span>
-      <button v-for="d in dims" :key="d.k" :class="{ on: dim === d.k, dis: d.k === 'duration' && !hasDurData }"
-        :title="d.k === 'duration' && !hasDurData ? '该会话早于耗时埋点版本，没有逐次时长数据' : ''" @click="dim = d.k">{{ d.t }}</button>
+    <!-- 控件条：只在「真的有事可做」时出现。没有泳道就不给维度按钮，
+         没有子智能体就不给树形/平铺（几步的会话摆一排灰按钮很吵）。 -->
+    <div v-if="!loadError && steps.length && (hasTimeline || summary.subAgents?.length)" class="dim-row">
+      <template v-if="summary.subAgents?.length">
+        <span class="dim-label">布局</span>
+        <button :class="{ on: layout === 'tree' }" @click="layout = 'tree'">树形</button>
+        <button :class="{ on: layout === 'flat' }" @click="layout = 'flat'">平铺</button>
+      </template>
+      <template v-if="hasTimeline">
+        <span v-if="summary.subAgents?.length" class="dim-sep"></span>
+        <span class="dim-label">维度</span>
+        <button v-for="d in dims" :key="d.k" :class="{ on: dim === d.k, dis: d.k === 'duration' && !hasDurData }"
+          :title="d.k === 'duration' && !hasDurData ? '该会话早于耗时埋点版本，没有逐次时长数据' : ''" @click="dim = d.k">{{ d.t }}</button>
+      </template>
       <template v-if="summary.subAgents?.length">
         <span class="dim-sep"></span>
         <span class="dim-label">子智能体</span>
@@ -136,7 +145,7 @@
             <div class="step-main">
               <div class="step-head" @click="toggle(row.s.id)">
                 <span class="sh-time">{{ fmtTime(row.s.createdAt) }}</span>
-                <span class="sh-sum">{{ stepSummary(row.s) }}</span>
+                <span v-if="!summaryDup(row.s)" class="sh-sum">{{ stepSummary(row.s) }}</span>
                 <span v-if="row.s.tokens" class="sh-tok">{{ fmtNum(row.s.tokens) }} tok</span>
                 <span v-if="row.s.durationMs" class="sh-dur">{{ (row.s.durationMs / 1000).toFixed(1) }}s</span>
                 <el-icon class="sh-arrow" :class="{ open: expanded[row.s.id] }"><ArrowDown /></el-icon>
@@ -178,11 +187,11 @@
 
     <!-- 状态栏 -->
     <div class="status-bar">
-      <span>{{ summary.turns || 0 }} 轮</span>
+      <span v-if="summary.turns">{{ summary.turns }} 轮</span>
       <span>{{ steps.length }} 步</span>
-      <span>{{ summary.calls || 0 }} 次调用</span>
-      <span>{{ summary.toolCalls || 0 }} 工具</span>
-      <span>{{ fmtNum(summary.totalTokens) }} tok</span>
+      <span v-if="summary.calls">{{ summary.calls }} 次调用</span>
+      <span v-if="summary.toolCalls">{{ summary.toolCalls }} 工具</span>
+      <span v-if="summary.totalTokens">{{ fmtNum(summary.totalTokens) }} tok</span>
       <span v-if="tps">{{ tps }} tok/s</span>
       <span v-if="cacheHitPct !== null">缓存命中 {{ cacheHitPct }}%</span>
       <span v-if="summary.subAgents?.length">{{ summary.subAgents.length }} 个子智能体</span>
@@ -255,6 +264,17 @@ function stepSummary(s: any): string {
 function head(t: string, n = 90): string {
   const s = (t || '').replace(/\s+/g, ' ').trim();
   return s.length > n ? s.slice(0, n) + '…' : s;
+}
+
+/**
+ * 展开态下摘要行是否与正文完全重复（短文本时 head(text) 就是原文）。
+ * 重复就收掉摘要行 —— 否则同一句话在卡头、卡体各显示一遍（用户实反馈的观感问题）。
+ */
+function summaryDup(s: any): boolean {
+  if (!expanded[s.id]) return false;
+  if (s.type === 'tool' && s.toolCalls?.length) return false; // 工具卡头显示的是工具名，与正文不同义
+  const t = (s.text || '').trim();
+  return !!t && head(t) === t;
 }
 
 function toggle(id: string) { expanded[id] = !expanded[id]; }
@@ -480,7 +500,12 @@ const timeline = computed(() => {
 });
 const hasTimeline = computed(() => {
   const t = timeline.value;
-  return t.input.length + t.model.length + t.tool.length > 0;
+  const n = t.input.length + t.model.length + t.tool.length;
+  // 只有几步的会话画不出“节奏”：三条泳道里两条是空的、剩下一根长条，看着像控件坏了
+  // （用户实反馈的图就是这种）。数据量不足以表达密度时，整块不显示。
+  if (steps.value.length < 12) return false;
+  const lanes = [t.input, t.model, t.tool].filter((l) => l.length).length;
+  return n > 0 && lanes >= 2;
 });
 function blkStyle(b: any) {
   const s: Record<string, string> = { left: b.left + '%', width: b.width + '%' };
@@ -685,6 +710,12 @@ onMounted(load);
 /* ── 头部 ── */
 .traj-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--glass-border); }
 .th-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
+/* 内嵌态：没有大标题了，头部收成一条细工具条，别在聊天页里再占一大块 */
+.th-compact { padding: 0 0 2px; margin-bottom: 8px; }
+.th-embed-label {
+  font-size: 12px; font-weight: 700; letter-spacing: .5px; color: var(--color-text-secondary);
+  padding: 3px 10px; border-radius: 999px; background: var(--el-fill-color-light, rgba(0,0,0,.05));
+}
 .th-title-wrap { min-width: 0; }
 .th-title { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: .2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 480px; color: var(--color-text); }
 .th-meta { font-size: 12px; color: var(--color-text-secondary); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -709,7 +740,7 @@ onMounted(load);
 .dim-row button { display: inline-flex; align-items: center; height: 27px; line-height: 1; border: 1px solid var(--glass-border); background: var(--el-bg-color, #fff); border-radius: 999px; padding: 0 14px; font-size: 12.5px; font-weight: 500; cursor: pointer; color: var(--color-text); transition: all .15s ease; }
 .dim-row button:hover { border-color: var(--color-primary); color: var(--color-primary); }
 .dim-row button.on { border-color: var(--color-primary); color: #fff; background: var(--color-primary); }
-.dim-row button.dis { opacity: .45; text-decoration: underline dotted; text-underline-offset: 3px; }
+.dim-row button.dis { opacity: .4; }
 .dim-sep { width: 1px; height: 18px; background: var(--glass-border); margin: 0 4px; }
 .dim-clear { border: none !important; color: #e6a23c !important; background: transparent !important; }
 .focus-bar { font-size: 12.5px; color: var(--color-text-secondary); padding: 7px 12px; margin-bottom: 8px; border-radius: 10px; background: rgba(16,185,129,.1); border: 1px solid rgba(16,185,129,.25); }

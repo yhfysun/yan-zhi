@@ -8,17 +8,20 @@ vi.mock('../api/client', () => {
       // 无效会话 id（如误传用户 id / 会话已删）→ 接口报错，验证不再静默留白
       if (url.includes('conversationId=c_bad')) throw new Error('HTTP 404 Not Found');
       // 旧会话（无耗时埋点）：整段 durationMs 缺失，用于验证时间轴退化保护
+      // 步数要过「太少就不画泳道」的门槛（≥12），否则时间轴整块隐藏、测不到退化提示
       if (url.includes('conversationId=c_nodur')) {
+        const nodur: any[] = [{ id: 'n1', type: 'user', text: '第一条', createdAt: 1000, tokens: 10 }];
+        for (let i = 2; i <= 15; i++) {
+          nodur.push({
+            id: 'n' + i, type: i % 4 === 0 ? 'assistant' : 'tool', text: '步骤' + i, createdAt: 1000 + i * 100, tokens: 20, subAgent: null,
+            toolCalls: i % 4 === 0 ? [] : [{ id: 'x' + i, name: 'file_list', args: '{}', result: 'b' }],
+          });
+        }
         return {
           data: {
             conversation: { id: 'c_nodur', title: '旧会话', username: 'guest', model_name: 'deepseek', platform_name: 'DS' },
-            steps: [
-              { id: 'n1', type: 'user', text: '第一条', createdAt: 1000, tokens: 10 },
-              { id: 'n2', type: 'tool', text: '查目录', createdAt: 1100, tokens: 20, subAgent: null, toolCalls: [{ id: 'x1', name: 'file_list', args: '{}', result: 'a' }] },
-              { id: 'n3', type: 'tool', text: '读文件', createdAt: 1200, tokens: 20, subAgent: null, toolCalls: [{ id: 'x2', name: 'file_read', args: '{}', result: 'b' }] },
-              { id: 'n4', type: 'assistant', text: '完成', createdAt: 1300, tokens: 20 },
-            ],
-            summary: { turns: 1, calls: 4, toolCalls: 2, totalTokens: 70, promptTokens: 30, completionTokens: 40, cachedTokens: 0, subAgents: [], firstAt: 1000, lastAt: 1300 },
+            steps: nodur,
+            summary: { turns: 1, calls: 15, toolCalls: 11, totalTokens: 290, promptTokens: 120, completionTokens: 170, cachedTokens: 0, subAgents: [], firstAt: 1000, lastAt: 2500 },
           },
         };
       }
@@ -28,13 +31,32 @@ vi.mock('../api/client', () => {
         for (let i = 0; i < 300; i++) {
           big.push(i === 0
             ? { id: 'b0', type: 'user', text: '开始', createdAt: 1000, tokens: 5 }
-            : { id: 'b' + i, type: 'tool', text: 'step' + i, createdAt: 1000 + i * 10, tokens: 5, durationMs: 8, subAgent: null, toolCalls: [{ id: 'bc' + i, name: 'pwsh', args: '{}', result: 'r' }] });
+            : { id: 'b' + i, type: 'tool', text: 'step' + i, createdAt: 1000 + i * 10, tokens: 5, durationMs: 8 + i * 7, subAgent: null, toolCalls: [{ id: 'bc' + i, name: 'pwsh', args: '{}', result: 'r' }] });
         }
         return {
           data: {
             conversation: { id: 'c_big', title: '大会话', username: 'guest', model_name: 'deepseek', platform_name: 'DS' },
             steps: big,
             summary: { turns: 1, calls: 300, toolCalls: 299, totalTokens: 1500, promptTokens: 700, completionTokens: 800, cachedTokens: 0, subAgents: [], firstAt: 1000, lastAt: 4000 },
+          },
+        };
+      }
+      // 中等规模、耗时各异：用于验证「时长」维度块宽真的随耗时变化、且同泳道不互相覆盖
+      // （步数要 ≥12 才会画泳道，<140 才不会触发密度聚合）
+      if (url.includes('conversationId=c_dur')) {
+        const dur: any[] = [{ id: 'd0', type: 'user', text: '开始', createdAt: 1000, tokens: 5 }];
+        for (let i = 1; i <= 29; i++) {
+          dur.push({
+            id: 'd' + i, type: 'tool', text: 'step' + i, createdAt: 1000 + i * 2000, tokens: 6,
+            durationMs: 200 + i * 160, subAgent: null,
+            toolCalls: [{ id: 'dc' + i, name: 'pwsh', args: '{}', result: 'r' }],
+          });
+        }
+        return {
+          data: {
+            conversation: { id: 'c_dur', title: '耗时会话', username: 'guest', model_name: 'deepseek', platform_name: 'DS' },
+            steps: dur,
+            summary: { turns: 1, calls: 30, toolCalls: 29, totalTokens: 185, promptTokens: 80, completionTokens: 105, cachedTokens: 0, subAgents: [], firstAt: 1000, lastAt: 60000 },
           },
         };
       }
@@ -255,7 +277,7 @@ describe('TrajectoryView', () => {
     document.body.innerHTML = '';
     const pinia = createPinia();
     setActivePinia(pinia);
-    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c1' }) });
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c_dur' }) });
     app.use(pinia);
     app.use(ElementPlus);
     for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
@@ -375,7 +397,71 @@ describe('TrajectoryView', () => {
     expect(getSpy.mock.calls.length).toBeGreaterThan(before);
     const lastCall = String(getSpy.mock.calls[getSpy.mock.calls.length - 1][0]);
     expect(lastCall).toContain('conversationId=c_nodur');
-    expect((document.querySelector('.th-title')?.textContent || '').trim()).toBe('旧会话');
+    // 内嵌态没有大标题（见上一条用例），改用渲染出的步数证明确实换成了新会话的数据
+    expect(document.querySelectorAll('.steps .step').length).toBe(15);
+    app.unmount();
+  });
+
+  // 用户实反馈“UI 怎么这么丑”的三条根因，各上一把锁
+  it('只有几步的会话不画泳道（避免出现两条空轨道 + 一根长条的坏观感）', async () => {
+    document.body.innerHTML = '';
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c1' }) });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+    expect(document.querySelector('.timeline')).toBeFalsy();
+    // 非内嵌（抽屉）仍应显示会话标题
+    expect(document.querySelector('.th-title')).toBeTruthy();
+    app.unmount();
+  });
+
+  it('内嵌聊天页时头部不再重复会话标题，只留小标签', async () => {
+    document.body.innerHTML = '';
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c_dur', embedded: true }) });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+    expect(document.querySelector('.th-title')).toBeFalsy();
+    expect((document.querySelector('.th-embed-label')?.textContent || '').trim()).toBe('会话轨迹');
+    // 数据量够 → 泳道该出现
+    expect(document.querySelector('.timeline')).toBeTruthy();
+    app.unmount();
+  });
+
+  it('展开短文本步骤后，同一句话不再在卡头和卡体各显示一遍', async () => {
+    document.body.innerHTML = '';
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c1' }) });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+
+    const before = document.querySelectorAll('.sh-sum').length;
+    const head = Array.from(document.querySelectorAll<HTMLElement>('.step-head'))
+      .find((h) => (h.textContent || '').includes('完成'));
+    expect(head).toBeTruthy();
+    head!.click();
+    await settle();
+    // 该步摘要行收起，其余步的摘要行还在
+    expect(document.querySelectorAll('.sh-sum').length).toBe(before - 1);
+    expect(document.body.textContent).toContain('完成');
     app.unmount();
   });
 
