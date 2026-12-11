@@ -1,0 +1,242 @@
+/**
+ * 任务看板（议题层）HTTP 路由。
+ *
+ * 鉴权统一走 authMiddleware（Authorization 头或 `?token=`，SSE 只能用后者）。
+ * 所有业务错误都是 BoardError，这里统一翻译成状态码 + 中文可读消息，不泄露堆栈。
+ */
+import { Router, Request, Response } from 'express';
+import { authMiddleware } from '../auth.js';
+import {
+  BoardError,
+  acceptIssue,
+  addComment,
+  addRelation,
+  attachConversationFile,
+  bindWorktree,
+  createIssue,
+  createProject,
+  deleteProject,
+  detachAttachment,
+  exportProject,
+  getIssueDetail,
+  importProject,
+  listConversationFiles,
+  listIssues,
+  listProjects,
+  moveIssue,
+  openIssueConversation,
+  patchIssue,
+  taskBoardEvents,
+  updateProject,
+} from '../services/task-board.js';
+
+const router = Router();
+router.use(authMiddleware);
+
+function userIdOf(req: Request): string {
+  return (req as any).user?.id || (req as any).user?.userId || 'local';
+}
+
+function fail(res: Response, error: unknown): void {
+  if (error instanceof BoardError) {
+    res.status(error.status).json({ error: error.message });
+    return;
+  }
+  const message = error instanceof Error ? error.message : '未知错误';
+  console.error('[task-board] 处理失败：', error);
+  res.status(500).json({ error: `看板服务出错：${message}` });
+}
+
+/** GET /api/task-board/stream —— SSE：项目/议题任何写入都会推一条 change，前端据此刷新 */
+router.get('/stream', (req: Request, res: Response) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+  res.write(`data: ${JSON.stringify({ type: 'ready', at: Date.now() })}\n\n`);
+
+  const onPing = setInterval(() => {
+    try {
+      res.write(`: ping ${Date.now()}\n\n`);
+    } catch {
+      /* 连接已断，close 事件会收尾 */
+    }
+  }, 15_000);
+  const onChange = (payload: { projectId: string; issueId?: string }) => {
+    try {
+      res.write(`data: ${JSON.stringify({ type: 'change', ...payload, at: Date.now() })}\n\n`);
+    } catch {
+      /* ignore */
+    }
+  };
+  taskBoardEvents.on('change', onChange);
+  req.on('close', () => {
+    clearInterval(onPing);
+    taskBoardEvents.off('change', onChange);
+  });
+});
+
+// ── 项目 ────────────────────────────────────────────────────────────────
+
+router.get('/projects', (req, res) => {
+  try {
+    res.json(listProjects(userIdOf(req)));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/projects', (req, res) => {
+  try {
+    res.json(createProject(userIdOf(req), req.body || {}));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.patch('/projects/:id', (req, res) => {
+  try {
+    res.json(updateProject(userIdOf(req), req.params.id, req.body || {}));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.delete('/projects/:id', (req, res) => {
+  try {
+    deleteProject(userIdOf(req), req.params.id);
+    res.json({ ok: true });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/projects/:id/issues', (req, res) => {
+  try {
+    res.json(listIssues(userIdOf(req), req.params.id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/projects/:id/export', (req, res) => {
+  try {
+    res.json(exportProject(userIdOf(req), req.params.id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/projects/:id/import', (req, res) => {
+  try {
+    const payload = (req.body && (req.body.data ?? req.body)) || null;
+    res.json(importProject(userIdOf(req), req.params.id, payload));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// ── 议题 ────────────────────────────────────────────────────────────────
+
+router.post('/issues', (req, res) => {
+  try {
+    res.json(createIssue(userIdOf(req), req.body || {}));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/issues/:id', (req, res) => {
+  try {
+    res.json(getIssueDetail(userIdOf(req), req.params.id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.patch('/issues/:id', (req, res) => {
+  try {
+    res.json(patchIssue(userIdOf(req), req.params.id, req.body || {}));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/move', (req, res) => {
+  try {
+    res.json(moveIssue(userIdOf(req), req.params.id, req.body?.status, req.body?.version));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/accept', (req, res) => {
+  try {
+    res.json(acceptIssue(userIdOf(req), req.params.id, req.body?.version));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/comments', (req, res) => {
+  try {
+    res.json(addComment(userIdOf(req), req.params.id, req.body || {}));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/attachments', (req, res) => {
+  try {
+    const fileId = String(req.body?.fileId || '');
+    if (!fileId) throw new BoardError('缺少 fileId');
+    res.json(attachConversationFile(userIdOf(req), req.params.id, fileId));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.delete('/issues/:id/attachments/:attachmentId', (req, res) => {
+  try {
+    detachAttachment(userIdOf(req), req.params.attachmentId, req.params.id);
+    res.json({ ok: true });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/worktree', (req, res) => {
+  try {
+    res.json(bindWorktree(userIdOf(req), req.params.id, req.body || {}, req.body?.version));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/conversation', (req, res) => {
+  try {
+    res.json(openIssueConversation(userIdOf(req), req.params.id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// ── 关系 / 会话产物 ─────────────────────────────────────────────────────
+
+router.post('/relations', (req, res) => {
+  try {
+    res.json(addRelation(userIdOf(req), req.body || {}));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/conversations/:id/files', (req, res) => {
+  try {
+    res.json(listConversationFiles(userIdOf(req), req.params.id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+export default router;

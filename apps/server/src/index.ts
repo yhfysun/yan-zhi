@@ -94,6 +94,7 @@ import noteRoutes from './routes/notes.js';
 import newsRoutes from './routes/news.js';
 import researchRoutes from './routes/research.js';
 import scheduledTaskRoutes from './routes/scheduled-tasks.js';
+import taskBoardRoutes from './routes/task-board.js';
 import goalScheduleRoutes from './routes/goal-schedules.js';
 import goalGovernanceRoutes from './routes/goal-governance.js';
 // 浏览器「页面指令」库（2026-10-16 · 页面内对话与页面指令方案 §5 P1）——
@@ -152,6 +153,7 @@ import { ensureBuiltinOntologies } from './services/ontology.js';
 import stdAttributeRoutes from './routes/std-attributes.js';
 import ontologyGroupRoutes from './routes/ontology-groups.js';
 import { startScheduledTaskScheduler } from './services/scheduled-tasks.js';
+import { startTaskBoardAutoClaimScheduler } from './services/task-board-automation.js';
 import { startMemoryDreamingScheduler } from './services/memory-dreaming.js';
 import { startMemoryObservabilityMaintenance } from './services/memory-observability.js';
 import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
@@ -510,6 +512,8 @@ app.use('/api/design/part', designPartRoutes);
 app.use('/api/design/ai-render', designAiRenderRoutes);
 app.use('/api/research', researchRoutes);
 app.use('/api/scheduled-tasks', scheduledTaskRoutes);
+// 任务看板（议题层）：跨会话的项目层，鉴权在路由内（authMiddleware）。
+app.use('/api/task-board', taskBoardRoutes);
 app.use('/api/llm/goal-schedules', goalScheduleRoutes);
 app.use('/api/llm/goal-governance', goalGovernanceRoutes);
 // 系统信息：当前数据目录 / 实例类型（dev 还是安装版）
@@ -1120,6 +1124,8 @@ void migrateModelPricingUnit().then((r) => {
 
 // 启动对话定时任务调度器（内部有 guard，只会启动一次）
 startScheduledTaskScheduler();
+// 任务看板自动认领（60s 轮询）：只派「等待认领 + 无未完成阻塞 + 无 no-auto-claim 标签」的议题
+startTaskBoardAutoClaimScheduler();
 
 // 启动记忆整理（Dreaming）调度器：每日按配置时刻后台整理记忆
 startMemoryDreamingScheduler();

@@ -1,0 +1,889 @@
+/**
+ * 任务看板（议题层）—— 跨会话的项目层：建单 → 智能体认领 → 写验证记录 → 等确认 → 验收完成。
+ *
+ * 设计约束（与仓库其它功能保持一致）：
+ * - 只新增 `board_*` 六张表（项目 / 议题 / 评论 / 关系 / 附件 / 活动），不引入第二套任务体系；
+ * - 一切写操作都经过 `writeActivity()`，活动记录不会漏；
+ * - 乐观并发：`board_issue.version` 每次写 +1，调用方带 `expectedVersion`，冲突给可读中文错误；
+ * - 建表在模块加载时 ensure 一次（不往 db.ts 的大建表块里塞，避免与并发会话的改动互相打架）。
+ */
+import { EventEmitter } from 'node:events';
+import { v4 as uuid } from 'uuid';
+import { db } from '../db.js';
+
+export type BoardIssueStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'canceled';
+export type BoardIssuePriority = 'low' | 'medium' | 'high' | 'urgent';
+export type BoardRelationType = 'blocks' | 'parent' | 'related';
+export type BoardCommentKind = 'note' | 'requirement' | 'verification';
+export type BoardActorKind = 'user' | 'agent';
+
+export const BOARD_STATUSES: BoardIssueStatus[] = ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'canceled'];
+export const BOARD_PRIORITIES: BoardIssuePriority[] = ['low', 'medium', 'high', 'urgent'];
+export const BOARD_RELATION_TYPES: BoardRelationType[] = ['blocks', 'parent', 'related'];
+export const BOARD_COMMENT_KINDS: BoardCommentKind[] = ['note', 'requirement', 'verification'];
+
+/** 变更广播：路由层订阅后推 SSE，自动认领调度器也用它通知前端刷新 */
+export const taskBoardEvents = new EventEmitter();
+taskBoardEvents.setMaxListeners(200);
+
+export class BoardError extends Error {
+  status: number;
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = 'BoardError';
+    this.status = status;
+  }
+}
+
+export interface BoardProject {
+  id: string;
+  name: string;
+  key: string;
+  readme: string;
+  automation: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BoardIssue {
+  id: string;
+  projectId: string;
+  number: number;
+  identifier: string;
+  title: string;
+  description: string;
+  status: BoardIssueStatus;
+  priority: BoardIssuePriority;
+  assigneeAgentId: string | null;
+  labels: string[];
+  startAt: number | null;
+  dueAt: number | null;
+  version: number;
+  workspacePath: string | null;
+  gitBranch: string | null;
+  worktreePath: string | null;
+  conversationId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BoardComment {
+  id: string;
+  issueId: string;
+  kind: BoardCommentKind;
+  body: string;
+  authorKind: BoardActorKind;
+  verification: { changes?: string; verified?: string; unverified?: string; risks?: string } | null;
+  createdAt: number;
+}
+
+export interface BoardAttachment {
+  id: string;
+  issueId: string;
+  fileId: string;
+  name: string;
+  path: string;
+  createdAt: number;
+}
+
+export interface BoardActivity {
+  id: string;
+  issueId: string;
+  actorKind: BoardActorKind;
+  action: string;
+  fromStatus: string | null;
+  toStatus: string | null;
+  createdAt: number;
+}
+
+export interface BoardIssueDetail {
+  issue: BoardIssue;
+  relations: { blockedBy: BoardIssue[]; parent: BoardIssue[] };
+  attachments: BoardAttachment[];
+  comments: BoardComment[];
+  activity: BoardActivity[];
+}
+
+export interface ConversationFileBrief {
+  id: string;
+  name: string;
+  path: string;
+  size: number;
+}
+
+let schemaReady = false;
+
+function ensureSchema(): void {
+  if (schemaReady) return;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS board_project (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      key TEXT NOT NULL,
+      readme TEXT NOT NULL DEFAULT '',
+      automation_json TEXT NOT NULL DEFAULT '{}',
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_board_project_user ON board_project(user_id);
+
+    CREATE TABLE IF NOT EXISTS board_issue (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      identifier TEXT NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'todo',
+      priority TEXT NOT NULL DEFAULT 'medium',
+      assignee_agent_id TEXT,
+      labels_json TEXT NOT NULL DEFAULT '[]',
+      start_at INTEGER,
+      due_at INTEGER,
+      version INTEGER NOT NULL DEFAULT 1,
+      workspace_path TEXT,
+      git_branch TEXT,
+      worktree_path TEXT,
+      conversation_id TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_board_issue_project ON board_issue(project_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_board_issue_number ON board_issue(project_id, number);
+
+    CREATE TABLE IF NOT EXISTS board_comment (
+      id TEXT PRIMARY KEY,
+      issue_id TEXT NOT NULL,
+      kind TEXT NOT NULL DEFAULT 'note',
+      body TEXT NOT NULL,
+      author_kind TEXT NOT NULL DEFAULT 'user',
+      verification_json TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_board_comment_issue ON board_comment(issue_id);
+
+    CREATE TABLE IF NOT EXISTS board_relation (
+      id TEXT PRIMARY KEY,
+      from_issue_id TEXT NOT NULL,
+      to_issue_id TEXT NOT NULL,
+      type TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_board_relation_to ON board_relation(to_issue_id, type);
+    CREATE INDEX IF NOT EXISTS idx_board_relation_from ON board_relation(from_issue_id, type);
+
+    CREATE TABLE IF NOT EXISTS board_attachment (
+      id TEXT PRIMARY KEY,
+      issue_id TEXT NOT NULL,
+      file_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      path TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_board_attachment_issue ON board_attachment(issue_id);
+
+    CREATE TABLE IF NOT EXISTS board_activity (
+      id TEXT PRIMARY KEY,
+      issue_id TEXT NOT NULL,
+      actor_kind TEXT NOT NULL DEFAULT 'user',
+      action TEXT NOT NULL,
+      from_status TEXT,
+      to_status TEXT,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_board_activity_issue ON board_activity(issue_id);
+  `);
+  schemaReady = true;
+}
+
+function parseJson<T>(raw: unknown, fallback: T): T {
+  if (typeof raw !== 'string' || !raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw);
+    return (parsed ?? fallback) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function str(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function numOrNull(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function rowToProject(r: any): BoardProject {
+  return {
+    id: r.id,
+    name: r.name,
+    key: r.key,
+    readme: r.readme ?? '',
+    automation: parseJson<Record<string, unknown>>(r.automation_json, {}),
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function rowToIssue(r: any): BoardIssue {
+  return {
+    id: r.id,
+    projectId: r.project_id,
+    number: r.number,
+    identifier: r.identifier,
+    title: r.title,
+    description: r.description ?? '',
+    status: r.status as BoardIssueStatus,
+    priority: r.priority as BoardIssuePriority,
+    assigneeAgentId: r.assignee_agent_id ?? null,
+    labels: parseJson<string[]>(r.labels_json, []),
+    startAt: r.start_at ?? null,
+    dueAt: r.due_at ?? null,
+    version: r.version,
+    workspacePath: r.workspace_path ?? null,
+    gitBranch: r.git_branch ?? null,
+    worktreePath: r.worktree_path ?? null,
+    conversationId: r.conversation_id ?? null,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function rowToComment(r: any): BoardComment {
+  return {
+    id: r.id,
+    issueId: r.issue_id,
+    kind: r.kind as BoardCommentKind,
+    body: r.body,
+    authorKind: r.author_kind as BoardActorKind,
+    verification: parseJson<BoardComment['verification']>(r.verification_json, null),
+    createdAt: r.created_at,
+  };
+}
+
+function rowToActivity(r: any): BoardActivity {
+  return {
+    id: r.id,
+    issueId: r.issue_id,
+    actorKind: r.actor_kind as BoardActorKind,
+    action: r.action,
+    fromStatus: r.from_status ?? null,
+    toStatus: r.to_status ?? null,
+    createdAt: r.created_at,
+  };
+}
+
+function assertStatus(status: unknown): BoardIssueStatus {
+  if (!BOARD_STATUSES.includes(status as BoardIssueStatus)) {
+    throw new BoardError(`议题状态不合法：${String(status)}`);
+  }
+  return status as BoardIssueStatus;
+}
+
+function assertPriority(priority: unknown): BoardIssuePriority {
+  if (!BOARD_PRIORITIES.includes(priority as BoardIssuePriority)) {
+    throw new BoardError(`优先级不合法：${String(priority)}`);
+  }
+  return priority as BoardIssuePriority;
+}
+
+/** 项目 key：取名字里的字母数字，前 3 位大写；全中文等取不到时回落 BOARD */
+function projectKey(name: string): string {
+  const key = name.replace(/[^a-zA-Z0-9]/g, '').slice(0, 3).toUpperCase();
+  return key || 'BOARD';
+}
+
+function writeActivity(
+  issueId: string,
+  action: string,
+  opts: { actorKind?: BoardActorKind; fromStatus?: string | null; toStatus?: string | null } = {},
+): void {
+  db.prepare(
+    'INSERT INTO board_activity (id, issue_id, actor_kind, action, from_status, to_status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    uuid(),
+    issueId,
+    opts.actorKind || 'user',
+    action,
+    opts.fromStatus ?? null,
+    opts.toStatus ?? null,
+    Date.now(),
+  );
+}
+
+function publish(projectId: string, issueId?: string): void {
+  taskBoardEvents.emit('change', { projectId, issueId });
+}
+
+// ── 项目 ────────────────────────────────────────────────────────────────
+
+export function listProjects(userId: string): BoardProject[] {
+  ensureSchema();
+  return db
+    .prepare('SELECT * FROM board_project WHERE user_id = ? ORDER BY created_at ASC')
+    .all(userId)
+    .map(rowToProject);
+}
+
+function requireProject(userId: string, projectId: string): BoardProject {
+  const row = db.prepare('SELECT * FROM board_project WHERE id = ? AND user_id = ?').get(projectId, userId);
+  if (!row) throw new BoardError('看板项目不存在或无权访问', 404);
+  return rowToProject(row);
+}
+
+export function createProject(userId: string, input: { name?: unknown; readme?: unknown }): BoardProject {
+  ensureSchema();
+  const name = str(input.name).trim();
+  if (!name) throw new BoardError('项目名不能为空');
+  const now = Date.now();
+  const id = uuid();
+  db.prepare(
+    'INSERT INTO board_project (id, user_id, name, key, readme, automation_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, userId, name, projectKey(name), str(input.readme), '{}', now, now);
+  publish(id);
+  return requireProject(userId, id);
+}
+
+export function updateProject(
+  userId: string,
+  projectId: string,
+  patch: { name?: unknown; readme?: unknown; automation?: unknown },
+): BoardProject {
+  ensureSchema();
+  const project = requireProject(userId, projectId);
+  const name = patch.name === undefined ? project.name : str(patch.name).trim();
+  if (!name) throw new BoardError('项目名不能为空');
+  const readme = patch.readme === undefined ? project.readme : str(patch.readme);
+  const automation =
+    patch.automation === undefined ? project.automation : (patch.automation as Record<string, unknown>) || {};
+  db.prepare('UPDATE board_project SET name = ?, key = ?, readme = ?, automation_json = ?, updated_at = ? WHERE id = ?').run(
+    name,
+    patch.name === undefined ? project.key : projectKey(name),
+    readme,
+    JSON.stringify(automation),
+    Date.now(),
+    projectId,
+  );
+  publish(projectId);
+  return requireProject(userId, projectId);
+}
+
+export function deleteProject(userId: string, projectId: string): void {
+  ensureSchema();
+  requireProject(userId, projectId);
+  const issues = db.prepare('SELECT id FROM board_issue WHERE project_id = ?').all(projectId) as Array<{ id: string }>;
+  const tx = db.transaction(() => {
+    for (const issue of issues) {
+      db.prepare('DELETE FROM board_comment WHERE issue_id = ?').run(issue.id);
+      db.prepare('DELETE FROM board_attachment WHERE issue_id = ?').run(issue.id);
+      db.prepare('DELETE FROM board_activity WHERE issue_id = ?').run(issue.id);
+      db.prepare('DELETE FROM board_relation WHERE from_issue_id = ? OR to_issue_id = ?').run(issue.id, issue.id);
+    }
+    db.prepare('DELETE FROM board_issue WHERE project_id = ?').run(projectId);
+    db.prepare('DELETE FROM board_project WHERE id = ?').run(projectId);
+  });
+  tx();
+  publish(projectId);
+}
+
+// ── 议题 ────────────────────────────────────────────────────────────────
+
+export function listIssues(userId: string, projectId: string): BoardIssue[] {
+  ensureSchema();
+  requireProject(userId, projectId);
+  return db
+    .prepare('SELECT * FROM board_issue WHERE project_id = ? ORDER BY number ASC')
+    .all(projectId)
+    .map(rowToIssue);
+}
+
+function requireIssue(userId: string, issueId: string): BoardIssue {
+  const row = db.prepare('SELECT * FROM board_issue WHERE id = ?').get(issueId);
+  if (!row) throw new BoardError('议题不存在', 404);
+  requireProject(userId, row.project_id);
+  return rowToIssue(row);
+}
+
+export function createIssue(
+  userId: string,
+  input: {
+    projectId?: unknown;
+    title?: unknown;
+    description?: unknown;
+    status?: unknown;
+    priority?: unknown;
+    labels?: unknown;
+    startAt?: unknown;
+    dueAt?: unknown;
+  },
+): BoardIssue {
+  ensureSchema();
+  const projectId = str(input.projectId);
+  if (!projectId) throw new BoardError('缺少 projectId');
+  requireProject(userId, projectId);
+  const title = str(input.title).trim();
+  if (!title) throw new BoardError('标题不能为空');
+  const status = input.status === undefined ? 'todo' : assertStatus(input.status);
+  const priority = input.priority === undefined ? 'medium' : assertPriority(input.priority);
+  const labels = Array.isArray(input.labels) ? input.labels.map((l) => String(l)).filter(Boolean) : [];
+  const now = Date.now();
+  const id = uuid();
+  const number = (db.prepare('SELECT COALESCE(MAX(number), 0) AS n FROM board_issue WHERE project_id = ?').get(projectId) as any).n + 1;
+  const project = requireProject(userId, projectId);
+  db.prepare(
+    `INSERT INTO board_issue (id, project_id, number, identifier, title, description, status, priority, assignee_agent_id,
+      labels_json, start_at, due_at, version, workspace_path, git_branch, worktree_path, conversation_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, NULL, NULL, NULL, NULL, ?, ?)`,
+  ).run(
+    id,
+    projectId,
+    number,
+    `${project.key}-${number}`,
+    title,
+    str(input.description),
+    status,
+    priority,
+    JSON.stringify(labels),
+    numOrNull(input.startAt),
+    numOrNull(input.dueAt),
+    now,
+    now,
+  );
+  writeActivity(id, 'created', { fromStatus: null, toStatus: status });
+  publish(projectId, id);
+  return requireIssue(userId, id);
+}
+
+function assertVersion(issue: BoardIssue, expected: unknown): void {
+  if (expected === undefined || expected === null) return;
+  if (Number(expected) !== issue.version) {
+    throw new BoardError(
+      `议题已被其他人改过（当前版本 v${issue.version}，你基于 v${String(expected)}），请刷新后重试`,
+      409,
+    );
+  }
+}
+
+const PATCH_FIELDS: Array<{ key: keyof BoardIssue; column: string }> = [
+  { key: 'title', column: 'title' },
+  { key: 'description', column: 'description' },
+  { key: 'priority', column: 'priority' },
+  { key: 'assigneeAgentId', column: 'assignee_agent_id' },
+  { key: 'startAt', column: 'start_at' },
+  { key: 'dueAt', column: 'due_at' },
+  { key: 'labels', column: 'labels_json' },
+];
+
+export function patchIssue(userId: string, issueId: string, patch: Record<string, unknown>): BoardIssue {
+  ensureSchema();
+  const issue = requireIssue(userId, issueId);
+  assertVersion(issue, patch.version);
+  const sets: string[] = [];
+  const values: unknown[] = [];
+  for (const field of PATCH_FIELDS) {
+    if (!(field.key in patch)) continue;
+    const raw = patch[field.key as string];
+    let value: unknown;
+    if (field.key === 'title') {
+      const title = str(raw).trim();
+      if (!title) throw new BoardError('标题不能为空');
+      value = title;
+    } else if (field.key === 'description') {
+      value = str(raw);
+    } else if (field.key === 'priority') {
+      value = assertPriority(raw);
+    } else if (field.key === 'labels') {
+      value = JSON.stringify(Array.isArray(raw) ? raw.map((l) => String(l)).filter(Boolean) : []);
+    } else if (field.key === 'startAt' || field.key === 'dueAt') {
+      value = numOrNull(raw);
+    } else {
+      value = raw === null || raw === undefined || raw === '' ? null : String(raw);
+    }
+    sets.push(`${field.column} = ?`);
+    values.push(value);
+  }
+  if (!sets.length) return issue;
+  sets.push('version = version + 1', 'updated_at = ?');
+  values.push(Date.now(), issueId);
+  db.prepare(`UPDATE board_issue SET ${sets.join(', ')} WHERE id = ?`).run(...values);
+  const action = 'assigneeAgentId' in patch ? 'assigned' : 'updated';
+  writeActivity(issueId, action);
+  publish(issue.projectId, issueId);
+  return requireIssue(userId, issueId);
+}
+
+function setStatus(userId: string, issueId: string, next: BoardIssueStatus, expected?: unknown, action = 'status'): BoardIssue {
+  const issue = requireIssue(userId, issueId);
+  assertVersion(issue, expected);
+  if (issue.status === next) return issue;
+  db.prepare('UPDATE board_issue SET status = ?, version = version + 1, updated_at = ? WHERE id = ?').run(
+    next,
+    Date.now(),
+    issueId,
+  );
+  writeActivity(issueId, action, { fromStatus: issue.status, toStatus: next });
+  publish(issue.projectId, issueId);
+  return requireIssue(userId, issueId);
+}
+
+export function moveIssue(userId: string, issueId: string, status: unknown, expected?: unknown): BoardIssue {
+  ensureSchema();
+  return setStatus(userId, issueId, assertStatus(status), expected, 'status');
+}
+
+/** 验收：只允许从「等你确认」推进到完成，避免误点把处理中的单直接关掉 */
+export function acceptIssue(userId: string, issueId: string, expected?: unknown): BoardIssue {
+  ensureSchema();
+  const issue = requireIssue(userId, issueId);
+  if (issue.status !== 'in_review') {
+    throw new BoardError(`只有「等你确认」的议题可以验收（当前状态：${issue.status}）`);
+  }
+  return setStatus(userId, issueId, 'done', expected, 'accepted');
+}
+
+export function bindWorktree(
+  userId: string,
+  issueId: string,
+  input: { branch?: unknown; worktreePath?: unknown; workspacePath?: unknown },
+  expected?: unknown,
+): BoardIssue {
+  ensureSchema();
+  const issue = requireIssue(userId, issueId);
+  assertVersion(issue, expected);
+  const branch = input.branch === undefined ? issue.gitBranch : str(input.branch) || null;
+  const worktreePath = input.worktreePath === undefined ? issue.worktreePath : str(input.worktreePath) || null;
+  const workspacePath = input.workspacePath === undefined ? issue.workspacePath : str(input.workspacePath) || null;
+  db.prepare(
+    'UPDATE board_issue SET git_branch = ?, worktree_path = ?, workspace_path = ?, version = version + 1, updated_at = ? WHERE id = ?',
+  ).run(branch, worktreePath, workspacePath, Date.now(), issueId);
+  writeActivity(issueId, 'worktree');
+  publish(issue.projectId, issueId);
+  return requireIssue(userId, issueId);
+}
+
+// ── 评论 / 关系 / 附件 / 活动 ───────────────────────────────────────────
+
+export function addComment(
+  userId: string,
+  issueId: string,
+  input: { kind?: unknown; body?: unknown; verification?: unknown; authorKind?: unknown },
+): BoardComment {
+  ensureSchema();
+  const issue = requireIssue(userId, issueId);
+  const body = str(input.body).trim();
+  if (!body) throw new BoardError('评论内容不能为空');
+  const kind = (input.kind === undefined ? 'note' : input.kind) as BoardCommentKind;
+  if (!BOARD_COMMENT_KINDS.includes(kind)) throw new BoardError(`评论类型不合法：${String(input.kind)}`);
+  const verification =
+    kind === 'verification' && input.verification && typeof input.verification === 'object'
+      ? (input.verification as Record<string, unknown>)
+      : null;
+  const id = uuid();
+  const now = Date.now();
+  db.prepare(
+    'INSERT INTO board_comment (id, issue_id, kind, body, author_kind, verification_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    id,
+    issueId,
+    kind,
+    body,
+    input.authorKind === 'agent' ? 'agent' : 'user',
+    verification ? JSON.stringify(verification) : null,
+    now,
+  );
+  writeActivity(issueId, kind === 'verification' ? 'verified' : 'commented');
+  publish(issue.projectId, issueId);
+  return rowToComment(db.prepare('SELECT * FROM board_comment WHERE id = ?').get(id));
+}
+
+export function addRelation(
+  userId: string,
+  input: { fromIssueId?: unknown; toIssueId?: unknown; type?: unknown },
+): { id: string; fromIssueId: string; toIssueId: string; type: BoardRelationType } {
+  ensureSchema();
+  const fromIssueId = str(input.fromIssueId);
+  const toIssueId = str(input.toIssueId);
+  const type = input.type as BoardRelationType;
+  if (!fromIssueId || !toIssueId) throw new BoardError('缺少议题 id');
+  if (!BOARD_RELATION_TYPES.includes(type)) throw new BoardError(`关系类型不合法：${String(input.type)}`);
+  if (fromIssueId === toIssueId) throw new BoardError('不能和自己建立关系');
+  const from = requireIssue(userId, fromIssueId);
+  requireIssue(userId, toIssueId);
+  const exists = db
+    .prepare('SELECT id FROM board_relation WHERE from_issue_id = ? AND to_issue_id = ? AND type = ?')
+    .get(fromIssueId, toIssueId, type);
+  if (exists) throw new BoardError('这条关系已经存在');
+  const id = uuid();
+  db.prepare('INSERT INTO board_relation (id, from_issue_id, to_issue_id, type, created_at) VALUES (?, ?, ?, ?, ?)').run(
+    id,
+    fromIssueId,
+    toIssueId,
+    type,
+    Date.now(),
+  );
+  writeActivity(toIssueId, type === 'parent' ? 'parented' : type === 'blocks' ? 'blocked' : 'related');
+  publish(from.projectId, toIssueId);
+  return { id, fromIssueId, toIssueId, type };
+}
+
+export function attachConversationFile(userId: string, issueId: string, fileId: string): BoardAttachment {
+  ensureSchema();
+  const issue = requireIssue(userId, issueId);
+  if (!issue.conversationId) throw new BoardError('议题还没绑定会话，先「在新对话中执行」或手动绑定会话');
+  const file = db
+    .prepare('SELECT id, name, path FROM conversation_file WHERE id = ? AND conversation_id = ?')
+    .get(fileId, issue.conversationId) as { id: string; name: string; path: string } | undefined;
+  if (!file) throw new BoardError('该文件不在这条议题绑定的会话里', 404);
+  const exists = db.prepare('SELECT id FROM board_attachment WHERE issue_id = ? AND file_id = ?').get(issueId, fileId);
+  if (exists) throw new BoardError('这个产物已经挂过了');
+  const id = uuid();
+  db.prepare('INSERT INTO board_attachment (id, issue_id, file_id, name, path, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+    id,
+    issueId,
+    file.id,
+    file.name,
+    file.path,
+    Date.now(),
+  );
+  writeActivity(issueId, 'attached');
+  publish(issue.projectId, issueId);
+  return { id, issueId, fileId: file.id, name: file.name, path: file.path, createdAt: Date.now() };
+}
+
+export function detachAttachment(userId: string, attachmentId: string, issueId: string): void {
+  ensureSchema();
+  const issue = requireIssue(userId, issueId);
+  const row = db.prepare('SELECT id FROM board_attachment WHERE id = ? AND issue_id = ?').get(attachmentId, issueId);
+  if (!row) throw new BoardError('附件不存在', 404);
+  db.prepare('DELETE FROM board_attachment WHERE id = ?').run(attachmentId);
+  writeActivity(issueId, 'detached');
+  publish(issue.projectId, issueId);
+}
+
+export function getIssueDetail(userId: string, issueId: string): BoardIssueDetail {
+  ensureSchema();
+  const issue = requireIssue(userId, issueId);
+  const blockedBy = (
+    db
+      .prepare(
+        `SELECT i.* FROM board_relation r JOIN board_issue i ON i.id = r.from_issue_id
+         WHERE r.to_issue_id = ? AND r.type = 'blocks' ORDER BY i.number ASC`,
+      )
+      .all(issueId) as any[]
+  ).map(rowToIssue);
+  const parent = (
+    db
+      .prepare(
+        `SELECT i.* FROM board_relation r JOIN board_issue i ON i.id = r.from_issue_id
+         WHERE r.to_issue_id = ? AND r.type = 'parent' ORDER BY i.number ASC`,
+      )
+      .all(issueId) as any[]
+  ).map(rowToIssue);
+  const attachments = db
+    .prepare('SELECT * FROM board_attachment WHERE issue_id = ? ORDER BY created_at ASC')
+    .all(issueId) as any[];
+  const comments = (db
+    .prepare('SELECT * FROM board_comment WHERE issue_id = ? ORDER BY created_at ASC')
+    .all(issueId) as any[]).map(rowToComment);
+  const activity = (db
+    .prepare('SELECT * FROM board_activity WHERE issue_id = ? ORDER BY created_at DESC LIMIT 50')
+    .all(issueId) as any[]).map(rowToActivity);
+  return {
+    issue,
+    relations: { blockedBy, parent },
+    attachments: attachments.map((r) => ({
+      id: r.id,
+      issueId: r.issue_id,
+      fileId: r.file_id,
+      name: r.name,
+      path: r.path,
+      createdAt: r.created_at,
+    })),
+    comments,
+    activity,
+  };
+}
+
+// ── 会话对接 ────────────────────────────────────────────────────────────
+
+export function listConversationFiles(userId: string, conversationId: string): ConversationFileBrief[] {
+  ensureSchema();
+  return (db
+    .prepare(
+      `SELECT id, name, path, size FROM conversation_file
+       WHERE conversation_id = ? AND user_id = ? ORDER BY created_at DESC LIMIT 200`,
+    )
+    .all(conversationId, userId) as any[]).map((r) => ({
+    id: r.id,
+    name: r.name,
+    path: r.path,
+    size: r.size ?? 0,
+  }));
+}
+
+/** 给议题开一条新会话（与 POST /api/conversations 同构；模型取该用户的默认模型） */
+export function openIssueConversation(userId: string, issueId: string): { conversationId: string } {
+  ensureSchema();
+  const issue = requireIssue(userId, issueId);
+  if (issue.conversationId) return { conversationId: issue.conversationId };
+  const model = db
+    .prepare('SELECT id, platform_id FROM model WHERE user_id = ? AND enabled = 1 ORDER BY is_default DESC, created_at ASC LIMIT 1')
+    .get(userId) as { id: string; platform_id: string } | undefined;
+  if (!model) throw new BoardError('没有可用模型，请先在「设置 → 模型平台」配置并启用模型');
+  const conversationId = uuid();
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, permission_mode, mode, task_type, title_source, source, source_meta_json, created_at, updated_at)
+     VALUES (?, ?, ?, NULL, ?, ?, NULL, '[]', '[]', 0, 'readonly', 'office', NULL, 'auto', NULL, ?, ?, ?)`,
+  ).run(
+    conversationId,
+    userId,
+    `${issue.identifier} ${issue.title}`.slice(0, 80),
+    model.platform_id,
+    model.id,
+    JSON.stringify({ source: 'task-board', issueId }),
+    now,
+    now,
+  );
+  db.prepare(
+    'UPDATE board_issue SET conversation_id = ?, workspace_path = COALESCE(workspace_path, ?), version = version + 1, updated_at = ? WHERE id = ?',
+  ).run(conversationId, null, now, issueId);
+  writeActivity(issueId, 'conversation');
+  publish(issue.projectId, issueId);
+  return { conversationId };
+}
+
+// ── 导出 / 导入 ─────────────────────────────────────────────────────────
+
+export interface BoardExport {
+  version: 1;
+  exportedAt: number;
+  project: { name: string; key: string; readme: string; automation: Record<string, unknown> };
+  issues: Array<BoardIssue & { comments: BoardComment[]; blockedBy: string[]; parent: string[] }>;
+}
+
+export function exportProject(userId: string, projectId: string): BoardExport {
+  ensureSchema();
+  const project = requireProject(userId, projectId);
+  const issues = listIssues(userId, projectId);
+  const byId = new Map(issues.map((i) => [i.id, i]));
+  return {
+    version: 1,
+    exportedAt: Date.now(),
+    project: { name: project.name, key: project.key, readme: project.readme, automation: project.automation },
+    issues: issues.map((issue) => {
+      const relations = db
+        .prepare('SELECT from_issue_id, to_issue_id, type FROM board_relation WHERE to_issue_id = ? OR from_issue_id = ?')
+        .all(issue.id, issue.id) as Array<{ from_issue_id: string; to_issue_id: string; type: string }>;
+      const comments = (db
+        .prepare('SELECT * FROM board_comment WHERE issue_id = ? ORDER BY created_at ASC')
+        .all(issue.id) as any[]).map(rowToComment);
+      return {
+        ...issue,
+        comments,
+        blockedBy: relations
+          .filter((r) => r.type === 'blocks' && r.to_issue_id === issue.id && byId.has(r.from_issue_id))
+          .map((r) => byId.get(r.from_issue_id)!.identifier),
+        parent: relations
+          .filter((r) => r.type === 'parent' && r.to_issue_id === issue.id && byId.has(r.from_issue_id))
+          .map((r) => byId.get(r.from_issue_id)!.identifier),
+      };
+    }),
+  };
+}
+
+/** 导入：新建一个项目再灌议题（不污染当前项目），关系按 identifier 还原 */
+export function importProject(
+  userId: string,
+  _targetProjectId: string,
+  data: unknown,
+): { imported: number; project: BoardProject } {
+  ensureSchema();
+  if (!data || typeof data !== 'object') throw new BoardError('导入内容不是合法的 JSON 对象');
+  const payload = data as Partial<BoardExport>;
+  const issues = Array.isArray(payload.issues) ? payload.issues : [];
+  if (!issues.length) throw new BoardError('导入内容里没有议题');
+  const baseName = payload.project && typeof payload.project.name === 'string' ? payload.project.name : '导入的看板';
+  const project = createProject(userId, {
+    name: `${baseName}（导入 ${new Date().toLocaleDateString('zh-CN')}）`,
+    readme: payload.project?.readme ?? '',
+  });
+  const identifierToId = new Map<string, string>();
+  const created: Array<{ issue: BoardIssue; blockedBy: string[]; parent: string[] }> = [];
+  for (const raw of issues) {
+    const issue = createIssue(userId, {
+      projectId: project.id,
+      title: raw.title,
+      description: raw.description,
+      status: BOARD_STATUSES.includes(raw.status as BoardIssueStatus) ? raw.status : 'todo',
+      priority: BOARD_PRIORITIES.includes(raw.priority as BoardIssuePriority) ? raw.priority : 'medium',
+      labels: Array.isArray(raw.labels) ? raw.labels : [],
+      startAt: raw.startAt ?? null,
+      dueAt: raw.dueAt ?? null,
+    });
+    if (raw.identifier) identifierToId.set(String(raw.identifier), issue.id);
+    created.push({
+      issue,
+      blockedBy: Array.isArray((raw as any).blockedBy) ? (raw as any).blockedBy.map((x: unknown) => String(x)) : [],
+      parent: Array.isArray((raw as any).parent) ? (raw as any).parent.map((x: unknown) => String(x)) : [],
+    });
+  }
+  for (const entry of created) {
+    for (const blocker of entry.blockedBy) {
+      const from = identifierToId.get(blocker);
+      if (from) addRelation(userId, { fromIssueId: from, toIssueId: entry.issue.id, type: 'blocks' });
+    }
+    for (const parent of entry.parent) {
+      const from = identifierToId.get(parent);
+      if (from) addRelation(userId, { fromIssueId: from, toIssueId: entry.issue.id, type: 'parent' });
+    }
+  }
+  return { imported: created.length, project };
+}
+
+// ── 自动认领 ────────────────────────────────────────────────────────────
+
+/** 认领候选：等待认领 + 没有被未完成的阻塞关系挡住 + 没打 no-auto-claim 标签 */
+export function autoClaimCandidates(projectId: string, limit: number): BoardIssue[] {
+  ensureSchema();
+  const rows = db
+    .prepare(
+      `SELECT i.* FROM board_issue i
+       WHERE i.project_id = ? AND i.status = 'todo'
+         AND NOT EXISTS (
+           SELECT 1 FROM board_relation r JOIN board_issue b ON b.id = r.from_issue_id
+           WHERE r.to_issue_id = i.id AND r.type = 'blocks' AND b.status NOT IN ('done', 'canceled')
+         )
+       ORDER BY CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 ELSE 3 END, i.number ASC
+       LIMIT ?`,
+    )
+    .all(projectId, Math.max(1, limit)) as any[];
+  return rows.map(rowToIssue).filter((issue) => !issue.labels.includes('no-auto-claim'));
+}
+
+/** 跑一轮自动认领，返回本轮认领的议题数（调度器 60s 调一次） */
+export function runTaskBoardAutoClaimTick(now = Date.now()): number {
+  ensureSchema();
+  const projects = db.prepare('SELECT * FROM board_project').all() as any[];
+  let claimedCount = 0;
+  for (const rawProject of projects) {
+    const automation = parseJson<Record<string, any>>(rawProject.automation_json, {});
+    const cfg = automation.autoClaim;
+    if (!cfg || cfg.enabled !== true) continue;
+    const limit = Number(cfg.maxPerTick) > 0 ? Number(cfg.maxPerTick) : 1;
+    for (const issue of autoClaimCandidates(rawProject.id, limit)) {
+      db.prepare(
+        `UPDATE board_issue SET status = 'in_progress', assignee_agent_id = COALESCE(?, assignee_agent_id),
+         version = version + 1, updated_at = ? WHERE id = ?`,
+      ).run(cfg.agentId ? String(cfg.agentId) : null, now, issue.id);
+      writeActivity(issue.id, 'claimed', { actorKind: 'agent', fromStatus: issue.status, toStatus: 'in_progress' });
+      publish(rawProject.id, issue.id);
+      claimedCount += 1;
+    }
+  }
+  return claimedCount;
+}

@@ -1,0 +1,393 @@
+// 任务看板 store —— 项目（看板）/ 议题（卡片）/ 评论 / 关系 / 附件 / 活动记录
+// 服务端是唯一事实源：所有写操作走 /api/task-board/*，写完就地刷新「列表 + 当前详情」。
+import { defineStore } from 'pinia';
+import { computed, ref } from 'vue';
+import { API_BASE, api, withMediaAuthQuery } from '../api/client';
+
+export type BoardIssueStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'canceled';
+export type BoardIssuePriority = 'low' | 'medium' | 'high' | 'urgent';
+export type BoardRelationType = 'blocks' | 'parent' | 'related';
+export type BoardCommentKind = 'note' | 'requirement' | 'verification';
+export type BoardActorKind = 'user' | 'agent';
+
+/** 看板列（顺序即泳道顺序）。canceled 是终态，不单独占一列，只在列表里可见。 */
+export const BOARD_COLUMNS: Array<{ key: BoardIssueStatus; label: string }> = [
+  { key: 'todo', label: '等待认领' },
+  { key: 'in_progress', label: '处理中' },
+  { key: 'in_review', label: '等你确认' },
+  { key: 'blocked', label: '遇到阻碍' },
+  { key: 'done', label: '完成' },
+];
+
+export const BOARD_PRIORITY_LABELS: Record<BoardIssuePriority, string> = {
+  low: '低',
+  medium: '中',
+  high: '高',
+  urgent: '紧急',
+};
+
+export const BOARD_STATUS_LABELS: Record<BoardIssueStatus, string> = {
+  todo: '等待认领',
+  in_progress: '处理中',
+  in_review: '等你确认',
+  blocked: '遇到阻碍',
+  done: '完成',
+  canceled: '已取消',
+};
+
+export const BOARD_COMMENT_KIND_LABELS: Record<BoardCommentKind, string> = {
+  note: '备注',
+  requirement: '补充需求',
+  verification: '验证记录',
+};
+
+export interface BoardProject {
+  id: string;
+  name: string;
+  key: string;
+  readme: string;
+  automation: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BoardIssue {
+  id: string;
+  projectId: string;
+  number: number;
+  identifier: string;
+  title: string;
+  description: string;
+  status: BoardIssueStatus;
+  priority: BoardIssuePriority;
+  assigneeAgentId: string | null;
+  labels: string[];
+  startAt: number | null;
+  dueAt: number | null;
+  version: number;
+  workspacePath: string | null;
+  gitBranch: string | null;
+  worktreePath: string | null;
+  conversationId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BoardComment {
+  id: string;
+  issueId: string;
+  kind: BoardCommentKind;
+  body: string;
+  authorKind: BoardActorKind;
+  verification: { changes?: string; verified?: string; unverified?: string; risks?: string } | null;
+  createdAt: number;
+}
+
+export interface BoardAttachment {
+  id: string;
+  issueId: string;
+  fileId: string;
+  name: string;
+  path: string;
+  createdAt: number;
+}
+
+export interface BoardActivity {
+  id: string;
+  issueId: string;
+  actorKind: BoardActorKind;
+  action: string;
+  fromStatus: string | null;
+  toStatus: string | null;
+  createdAt: number;
+}
+
+export interface BoardIssueDetail {
+  issue: BoardIssue;
+  relations: { blockedBy: BoardIssue[]; parent: BoardIssue[] };
+  attachments: BoardAttachment[];
+  comments: BoardComment[];
+  activity: BoardActivity[];
+}
+
+export interface BoardExportData {
+  version: number;
+  exportedAt: number;
+  project: { name: string; key: string; readme: string; automation: Record<string, unknown> };
+  issues: Array<BoardIssue & { comments?: BoardComment[]; blockedBy?: string[]; parent?: string[] }>;
+}
+
+/**
+ * apiFetch 的错误是「带 error 字段的结果对象」而不是抛异常（见 api/client.ts），
+ * 这里统一拆包：有 error 就抛出可读中文，视图层 catch 后直接 ElMessage.error(e.message)。
+ */
+async function unwrap<T>(request: Promise<{ data: T } | { error?: string }>): Promise<T> {
+  const result = await request;
+  if (result && typeof result === 'object' && 'error' in result && !('data' in result)) {
+    throw new Error((result as { error?: string }).error || '看板请求失败');
+  }
+  return (result as { data: T }).data;
+}
+
+let stream: EventSource | null = null;
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+export const useTaskBoardStore = defineStore('taskBoard', () => {
+  const projects = ref<BoardProject[]>([]);
+  const issues = ref<BoardIssue[]>([]);
+  const activeProjectId = ref('');
+  const detail = ref<BoardIssueDetail | null>(null);
+  const loading = ref(false);
+  const streaming = ref(false);
+
+  const activeProject = computed(() => projects.value.find((p) => p.id === activeProjectId.value) || null);
+
+  async function loadProjects(): Promise<void> {
+    projects.value = await unwrap(api.get<BoardProject[]>('/task-board/projects'));
+    if (!activeProjectId.value || !projects.value.some((p) => p.id === activeProjectId.value)) {
+      activeProjectId.value = projects.value[0]?.id || '';
+    }
+  }
+
+  async function loadIssues(): Promise<void> {
+    if (!activeProjectId.value) {
+      issues.value = [];
+      return;
+    }
+    issues.value = await unwrap(api.get<BoardIssue[]>(`/task-board/projects/${activeProjectId.value}/issues`));
+  }
+
+  async function refreshAll(): Promise<void> {
+    loading.value = true;
+    try {
+      await loadProjects();
+      await loadIssues();
+      if (detail.value && activeProjectId.value && detail.value.issue.projectId !== activeProjectId.value) {
+        detail.value = null;
+      }
+    } finally {
+      loading.value = false;
+    }
+  }
+
+  async function openIssue(issueId: string): Promise<void> {
+    detail.value = await unwrap(api.get<BoardIssueDetail>(`/task-board/issues/${issueId}`));
+  }
+
+  function closeIssue(): void {
+    detail.value = null;
+  }
+
+  async function createProject(input: { name: string; readme?: string }): Promise<BoardProject> {
+    const project = await unwrap(api.post<BoardProject>('/task-board/projects', input));
+    await loadProjects();
+    activeProjectId.value = project.id;
+    await loadIssues();
+    return project;
+  }
+
+  async function updateProject(
+    projectId: string,
+    patch: { name?: string; readme?: string; automation?: Record<string, unknown> },
+  ): Promise<BoardProject> {
+    const project = await unwrap(api.patch<BoardProject>(`/task-board/projects/${projectId}`, patch));
+    await loadProjects();
+    return project;
+  }
+
+  async function deleteProject(projectId: string): Promise<void> {
+    await unwrap(api.delete(`/task-board/projects/${projectId}`));
+    detail.value = null;
+    await loadProjects();
+    await loadIssues();
+  }
+
+  async function createIssue(input: {
+    projectId: string;
+    title: string;
+    description?: string;
+    status?: BoardIssueStatus;
+    priority?: BoardIssuePriority;
+    labels?: string[];
+    startAt?: number | null;
+    dueAt?: number | null;
+  }): Promise<BoardIssue> {
+    const issue = await unwrap(api.post<BoardIssue>('/task-board/issues', input));
+    await loadIssues();
+    return issue;
+  }
+
+  async function patchDetail(issue: BoardIssue): Promise<void> {
+    if (detail.value?.issue.id === issue.id) await openIssue(issue.id);
+    await loadIssues();
+  }
+
+  async function patchIssue(issueId: string, patch: Record<string, unknown>, version?: number): Promise<BoardIssue> {
+    const issue = await unwrap(api.patch<BoardIssue>(`/task-board/issues/${issueId}`, { ...patch, version }));
+    await patchDetail(issue);
+    return issue;
+  }
+
+  async function moveIssue(issueId: string, status: BoardIssueStatus, version?: number): Promise<BoardIssue> {
+    const issue = await unwrap(api.post<BoardIssue>(`/task-board/issues/${issueId}/move`, { status, version }));
+    await patchDetail(issue);
+    return issue;
+  }
+
+  async function acceptIssue(issueId: string, version?: number): Promise<BoardIssue> {
+    const issue = await unwrap(api.post<BoardIssue>(`/task-board/issues/${issueId}/accept`, { version }));
+    await patchDetail(issue);
+    return issue;
+  }
+
+  async function addComment(
+    issueId: string,
+    input: { kind: BoardCommentKind; body: string; verification?: BoardComment['verification'] },
+  ): Promise<BoardComment> {
+    const comment = await unwrap(api.post<BoardComment>(`/task-board/issues/${issueId}/comments`, input));
+    if (detail.value?.issue.id === issueId) await openIssue(issueId);
+    return comment;
+  }
+
+  async function addRelation(fromIssueId: string, toIssueId: string, type: BoardRelationType): Promise<void> {
+    await unwrap(api.post('/task-board/relations', { fromIssueId, toIssueId, type }));
+    if (detail.value) await openIssue(detail.value.issue.id);
+  }
+
+  async function attachFile(issueId: string, fileId: string): Promise<BoardAttachment> {
+    const attachment = await unwrap(
+      api.post<BoardAttachment>(`/task-board/issues/${issueId}/attachments`, { fileId }),
+    );
+    if (detail.value?.issue.id === issueId) await openIssue(issueId);
+    return attachment;
+  }
+
+  async function detachAttachment(attachmentId: string, issueId: string): Promise<void> {
+    await unwrap(api.delete(`/task-board/issues/${issueId}/attachments/${attachmentId}`));
+    if (detail.value?.issue.id === issueId) await openIssue(issueId);
+  }
+
+  async function bindWorktree(
+    issueId: string,
+    input: { branch?: string; worktreePath?: string; workspacePath?: string },
+    version?: number,
+  ): Promise<BoardIssue> {
+    const issue = await unwrap(
+      api.post<BoardIssue>(`/task-board/issues/${issueId}/worktree`, { ...input, version }),
+    );
+    await patchDetail(issue);
+    return issue;
+  }
+
+  async function listConversationFiles(
+    conversationId: string,
+  ): Promise<Array<{ id: string; name: string; path: string; size: number }>> {
+    return unwrap(api.get(`/task-board/conversations/${conversationId}/files`));
+  }
+
+  async function openInNewConversation(issueId: string): Promise<{ conversationId: string }> {
+    const result = await unwrap(
+      api.post<{ conversationId: string }>(`/task-board/issues/${issueId}/conversation`),
+    );
+    await loadIssues();
+    return result;
+  }
+
+  async function exportProject(projectId: string): Promise<BoardExportData> {
+    return unwrap(api.get<BoardExportData>(`/task-board/projects/${projectId}/export`));
+  }
+
+  async function importProject(
+    projectId: string,
+    data: unknown,
+  ): Promise<{ imported: number; project: BoardProject }> {
+    const result = await unwrap(
+      api.post<{ imported: number; project: BoardProject }>(`/task-board/projects/${projectId}/import`, { data }),
+    );
+    await loadProjects();
+    activeProjectId.value = result.project.id;
+    await loadIssues();
+    return result;
+  }
+
+  /** SSE：服务端任何写入都会推 change，这里去抖后刷新列表（详情一并刷新） */
+  function startStream(): void {
+    if (stream) return;
+    try {
+      stream = new EventSource(withMediaAuthQuery(`${API_BASE}/task-board/stream`));
+    } catch {
+      streaming.value = false;
+      return;
+    }
+    stream.onopen = () => {
+      streaming.value = true;
+    };
+    stream.onerror = () => {
+      streaming.value = false;
+    };
+    stream.onmessage = (event: MessageEvent<string>) => {
+      let payload: { type?: string };
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (payload.type !== 'change' && payload.type !== 'ready') return;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => {
+        void (async () => {
+          try {
+            await loadProjects();
+            await loadIssues();
+            if (detail.value) await openIssue(detail.value.issue.id);
+          } catch {
+            /* 断线重连期间静默，下一轮事件会补上 */
+          }
+        })();
+      }, 200);
+    };
+  }
+
+  function stopStream(): void {
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = null;
+    }
+    stream?.close();
+    stream = null;
+    streaming.value = false;
+  }
+
+  return {
+    projects,
+    issues,
+    activeProjectId,
+    activeProject,
+    detail,
+    loading,
+    streaming,
+    loadProjects,
+    loadIssues,
+    refreshAll,
+    openIssue,
+    closeIssue,
+    createProject,
+    updateProject,
+    deleteProject,
+    createIssue,
+    patchIssue,
+    moveIssue,
+    acceptIssue,
+    addComment,
+    addRelation,
+    attachFile,
+    detachAttachment,
+    bindWorktree,
+    listConversationFiles,
+    openInNewConversation,
+    exportProject,
+    importProject,
+    startStream,
+    stopStream,
+  };
+});

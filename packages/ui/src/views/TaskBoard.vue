@@ -1,0 +1,1604 @@
+<template>
+  <div class="task-board">
+    <div class="tb-toolbar">
+      <div class="tb-toolbar-left">
+        <el-button size="small" text @click="goBack">返回任务</el-button>
+        <el-select
+          v-model="store.activeProjectId"
+          size="small"
+          class="tb-project-select"
+          placeholder="选择看板项目"
+          @change="onProjectChange"
+        >
+          <el-option v-for="p in store.projects" :key="p.id" :label="p.name" :value="p.id" />
+        </el-select>
+        <el-button size="small" @click="projectDialog = true">新建项目</el-button>
+        <el-button size="small" type="primary" :disabled="!store.activeProjectId" @click="issueDialog = true">新建议题</el-button>
+        <el-button size="small" type="danger" plain :disabled="!store.activeProjectId" @click="onDeleteProject">删除项目</el-button>
+      </div>
+      <el-radio-group v-model="viewMode" size="small" class="tb-view-switch">
+        <el-radio-button value="board">看板</el-radio-button>
+        <el-radio-button value="list">列表</el-radio-button>
+        <el-radio-button value="dashboard">仪表盘</el-radio-button>
+        <el-radio-button value="gantt">甘特</el-radio-button>
+      </el-radio-group>
+
+      <div class="tb-filters">
+        <el-input v-model="filters.query" size="small" clearable placeholder="搜索标题 / 描述 / 编号" class="tb-search" />
+        <el-select v-model="filters.status" size="small" clearable placeholder="状态" class="tb-filter">
+          <el-option v-for="c in BOARD_COLUMNS" :key="c.key" :label="c.label" :value="c.key" />
+        </el-select>
+        <el-select v-model="filters.priority" size="small" clearable placeholder="优先级" class="tb-filter">
+          <el-option v-for="(label, key) in BOARD_PRIORITY_LABELS" :key="key" :label="label" :value="key" />
+        </el-select>
+        <el-select v-model="filters.assignee" size="small" clearable placeholder="负责人" class="tb-filter" filterable>
+          <el-option v-for="a in agentOptions" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+        <el-input v-model="filters.label" size="small" clearable placeholder="标签" class="tb-filter" />
+        <el-button size="small" text @click="resetFilters">重置</el-button>
+      </div>
+
+      <div class="tb-toolbar-right">
+        <el-button size="small" :disabled="!store.activeProjectId" @click="openAutomation">自动化</el-button>
+        <el-button size="small" :disabled="!store.activeProjectId" @click="onExport">导出</el-button>
+        <el-button size="small" :disabled="!store.activeProjectId" @click="importDialog = true">导入</el-button>
+        <span class="tb-stream" :class="{ on: store.streaming }">
+          <i class="tb-stream-dot" />{{ store.streaming ? '实时已连接' : '实时未连接' }}
+        </span>
+      </div>
+    </div>
+
+    <div class="tb-workspace">
+      <el-empty v-if="!store.projects.length && !store.loading" description="还没有看板项目，先新建一个" class="tb-empty" />
+
+      <!-- 看板视图 -->
+      <div v-else-if="viewMode === 'board'" class="tb-columns">
+        <section
+          v-for="col in visibleColumns"
+          :key="col.key"
+          class="tb-col"
+          @dragover.prevent
+          @drop="onDrop(col.key)"
+        >
+          <header class="tb-col-head">
+            <span class="tb-col-label">{{ col.label }}</span>
+            <span class="tb-count">{{ col.issues.length }}</span>
+          </header>
+          <div class="tb-cards">
+            <article
+              v-for="issue in col.issues"
+              :key="issue.id"
+              class="tb-card"
+              draggable="true"
+              @dragstart="onDragStart(issue)"
+              @click="openDetail(issue.id)"
+            >
+              <div class="tb-card-top">
+                <span class="tb-ident">{{ issue.identifier }}</span>
+                <span class="tb-priority" :class="`is-${issue.priority}`">{{ BOARD_PRIORITY_LABELS[issue.priority] }}</span>
+              </div>
+              <div class="tb-card-title">{{ issue.title }}</div>
+              <div v-if="issue.labels.length || issue.conversationId || issue.worktreePath" class="tb-card-meta">
+                <span v-for="label in issue.labels" :key="label" class="tb-chip">{{ label }}</span>
+                <span v-if="issue.conversationId" class="tb-chip is-bound">已绑会话</span>
+                <span v-if="issue.worktreePath" class="tb-chip is-bound">worktree</span>
+              </div>
+              <!-- 触屏 / 键盘没有拖拽：给一个状态下拉兜底 -->
+              <el-select
+                size="small"
+                class="tb-status-select"
+                :model-value="issue.status"
+                @change="(value: BoardIssueStatus) => onStatusChange(issue, value)"
+                @click.stop
+              >
+                <el-option v-for="c in BOARD_COLUMNS" :key="c.key" :label="c.label" :value="c.key" />
+              </el-select>
+            </article>
+            <div v-if="!col.issues.length" class="tb-col-empty">拖到这里</div>
+          </div>
+        </section>
+      </div>
+
+      <!-- 列表视图 -->
+      <div v-else-if="viewMode === 'list'" class="tb-list">
+        <el-table :data="filteredIssues" size="small" border height="100%" @row-click="(row: BoardIssue) => openDetail(row.id)">
+          <el-table-column prop="identifier" label="编号" width="96" />
+          <el-table-column prop="title" label="标题" min-width="220" show-overflow-tooltip />
+          <el-table-column label="状态" width="110">
+            <template #default="{ row }">{{ statusLabel(row.status) }}</template>
+          </el-table-column>
+          <el-table-column label="优先级" width="90">
+            <template #default="{ row }">{{ BOARD_PRIORITY_LABELS[row.priority as BoardIssuePriority] }}</template>
+          </el-table-column>
+          <el-table-column label="负责人" width="140">
+            <template #default="{ row }">{{ agentName(row.assigneeAgentId) }}</template>
+          </el-table-column>
+          <el-table-column label="开始" width="110">
+            <template #default="{ row }">{{ row.startAt ? formatDate(row.startAt) : '—' }}</template>
+          </el-table-column>
+          <el-table-column label="截止" width="110">
+            <template #default="{ row }">{{ row.dueAt ? formatDate(row.dueAt) : '—' }}</template>
+          </el-table-column>
+          <el-table-column prop="version" label="版本" width="70" />
+        </el-table>
+      </div>
+
+      <!-- 仪表盘 -->
+      <div v-else-if="viewMode === 'dashboard'" class="tb-dashboard">
+        <div class="tb-kpis">
+          <div v-for="k in dashboardKpis" :key="k.key" class="tb-kpi">
+            <span class="tb-kpi-label">{{ k.label }}</span>
+            <strong class="tb-kpi-value">{{ k.value }}</strong>
+          </div>
+        </div>
+        <div class="tb-dash-grid">
+          <section class="tb-dash-card">
+            <h4>按状态</h4>
+            <div v-for="c in BOARD_COLUMNS" :key="c.key" class="tb-bar-row">
+              <span class="tb-bar-label">{{ c.label }}</span>
+              <div class="tb-bar-track">
+                <div class="tb-bar-fill" :style="{ width: percent(countByStatus(c.key), filteredIssues.length) }" />
+              </div>
+              <span class="tb-bar-num">{{ countByStatus(c.key) }}</span>
+            </div>
+          </section>
+          <section class="tb-dash-card">
+            <h4>按优先级</h4>
+            <div v-for="(label, key) in BOARD_PRIORITY_LABELS" :key="key" class="tb-bar-row">
+              <span class="tb-bar-label">{{ label }}</span>
+              <div class="tb-bar-track">
+                <div class="tb-bar-fill" :style="{ width: percent(countByPriority(key as BoardIssuePriority), filteredIssues.length) }" />
+              </div>
+              <span class="tb-bar-num">{{ countByPriority(key as BoardIssuePriority) }}</span>
+            </div>
+          </section>
+          <section class="tb-dash-card">
+            <h4>按负责人</h4>
+            <div v-for="row in assigneeRows" :key="row.id" class="tb-bar-row">
+              <span class="tb-bar-label">{{ row.name }}</span>
+              <div class="tb-bar-track">
+                <div class="tb-bar-fill" :style="{ width: percent(row.count, filteredIssues.length) }" />
+              </div>
+              <span class="tb-bar-num">{{ row.count }}</span>
+            </div>
+            <div v-if="!assigneeRows.length" class="tb-muted">还没有指派负责人</div>
+          </section>
+          <section class="tb-dash-card">
+            <h4>已逾期</h4>
+            <div v-for="issue in overdueIssues" :key="issue.id" class="tb-overdue" @click="openDetail(issue.id)">
+              <span class="tb-ident">{{ issue.identifier }}</span>
+              <span class="tb-overdue-title">{{ issue.title }}</span>
+              <span class="tb-muted">{{ issue.dueAt ? formatDate(issue.dueAt) : '' }}</span>
+            </div>
+            <div v-if="!overdueIssues.length" class="tb-muted">没有逾期议题</div>
+          </section>
+        </div>
+      </div>
+
+      <!-- 甘特 -->
+      <div v-else class="tb-gantt">
+        <div class="tb-gantt-head">
+          <span>排期（开始 → 截止）</span>
+          <span class="tb-muted">{{ ganttRangeLabel }}</span>
+        </div>
+        <div v-for="row in ganttRows" :key="row.issue.id" class="tb-gantt-row" @click="openDetail(row.issue.id)">
+          <span class="tb-gantt-name">{{ row.issue.identifier }} {{ row.issue.title }}</span>
+          <div class="tb-gantt-track">
+            <div v-if="row.left !== null" class="tb-gantt-bar" :style="{ left: row.left + '%', width: row.width + '%' }" />
+            <span v-else class="tb-muted tb-gantt-unscheduled">未排期</span>
+          </div>
+        </div>
+        <div v-if="!ganttRows.length" class="tb-muted">还没有议题</div>
+      </div>
+    </div>
+
+    <!-- 议题详情 -->
+    <el-drawer v-model="drawerOpen" size="580px" :title="detailTitle" destroy-on-close append-to-body>
+      <template v-if="store.detail">
+        <div class="tb-detail-actions">
+          <el-button size="small" @click="openInNewConversation">在新对话打开</el-button>
+          <el-button v-if="store.detail.issue.status === 'in_review'" size="small" type="success" @click="onAccept">
+            验收通过
+          </el-button>
+          <el-button size="small" @click="startEdit">编辑</el-button>
+        </div>
+
+        <div class="tb-muted tb-mt">
+          提示：若议题绑定的会话是「只读」权限，智能体的认领 / 流转 / 写验证记录会被服务端拒绝（读不受影响）。
+        </div>
+
+        <el-descriptions :column="1" size="small" border class="tb-desc">
+          <el-descriptions-item label="状态">
+            <el-select
+              size="small"
+              :model-value="store.detail.issue.status"
+              @change="(value: BoardIssueStatus) => onStatusChange(store.detail!.issue, value)"
+            >
+              <el-option v-for="c in BOARD_COLUMNS" :key="c.key" :label="c.label" :value="c.key" />
+            </el-select>
+          </el-descriptions-item>
+          <el-descriptions-item label="优先级">
+            <el-select
+              size="small"
+              :model-value="store.detail.issue.priority"
+              @change="(value: BoardIssuePriority) => onPriorityChange(value)"
+            >
+              <el-option v-for="(label, key) in BOARD_PRIORITY_LABELS" :key="key" :label="label" :value="key" />
+            </el-select>
+          </el-descriptions-item>
+          <el-descriptions-item label="负责人">
+            <el-select
+              size="small"
+              clearable
+              filterable
+              :model-value="store.detail.issue.assigneeAgentId"
+              @change="(value: string) => onAssigneeChange(value)"
+            >
+              <el-option v-for="a in agentOptions" :key="a.id" :label="a.name" :value="a.id" />
+            </el-select>
+          </el-descriptions-item>
+          <el-descriptions-item label="排期">
+            <div class="tb-date-row">
+              <el-date-picker
+                size="small"
+                type="date"
+                value-format="x"
+                placeholder="开始"
+                :model-value="store.detail.issue.startAt"
+                @change="(value: string | null) => onDateChange('startAt', value)"
+              />
+              <el-date-picker
+                size="small"
+                type="date"
+                value-format="x"
+                placeholder="截止"
+                :model-value="store.detail.issue.dueAt"
+                @change="(value: string | null) => onDateChange('dueAt', value)"
+              />
+            </div>
+          </el-descriptions-item>
+          <el-descriptions-item label="版本">v{{ store.detail.issue.version }}</el-descriptions-item>
+          <el-descriptions-item label="开发上下文">
+            <div>
+              <span v-if="store.detail.issue.workspacePath">目录：{{ store.detail.issue.workspacePath }}</span>
+              <span v-if="store.detail.issue.gitBranch"> · 分支：{{ store.detail.issue.gitBranch }}</span>
+              <span v-if="store.detail.issue.worktreePath"> · worktree：{{ store.detail.issue.worktreePath }}</span>
+              <span v-if="store.detail.issue.conversationId"> · 会话：{{ store.detail.issue.conversationId }}</span>
+              <span
+                v-if="!store.detail.issue.workspacePath && !store.detail.issue.conversationId && !store.detail.issue.worktreePath"
+              >
+                未绑定
+              </span>
+            </div>
+            <div class="tb-worktree-row">
+              <el-input v-model="worktreeBranch" size="small" placeholder="分支名（缺省 board/编号）" />
+              <el-button size="small" @click="onBindWorktree">绑定 worktree</el-button>
+            </div>
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <section class="tb-section">
+          <h4>描述</h4>
+          <div v-if="editing">
+            <el-input v-model="editForm.title" size="small" placeholder="标题" class="tb-mb" />
+            <el-input v-model="editForm.description" type="textarea" :rows="8" placeholder="需求与验收条件" />
+            <div class="tb-detail-actions">
+              <el-button size="small" type="primary" @click="saveEdit">保存</el-button>
+              <el-button size="small" @click="editing = false">取消</el-button>
+            </div>
+          </div>
+          <MarkdownPreview v-else :content="store.detail.issue.description || '（无描述）'" />
+        </section>
+
+        <section class="tb-section">
+          <h4>关系</h4>
+          <div class="tb-rel-row">
+            <span class="tb-rel-label">前置阻塞</span>
+            <el-tag
+              v-for="b in store.detail.relations.blockedBy"
+              :key="b.id"
+              size="small"
+              type="warning"
+              @click="openDetail(b.id)"
+            >
+              {{ b.identifier }} {{ b.title }}
+            </el-tag>
+            <span v-if="!store.detail.relations.blockedBy.length" class="tb-muted">无</span>
+          </div>
+          <div class="tb-rel-row">
+            <span class="tb-rel-label">父议题</span>
+            <el-tag v-for="p in store.detail.relations.parent" :key="p.id" size="small" @click="openDetail(p.id)">
+              {{ p.identifier }} {{ p.title }}
+            </el-tag>
+            <span v-if="!store.detail.relations.parent.length" class="tb-muted">无</span>
+          </div>
+          <div class="tb-rel-add">
+            <el-select v-model="relationForm.type" size="small" class="tb-filter">
+              <el-option label="被它阻塞" value="blocks" />
+              <el-option label="它是父议题" value="parent" />
+              <el-option label="相关" value="related" />
+            </el-select>
+            <el-select v-model="relationForm.toIssueId" size="small" filterable placeholder="选择议题" class="tb-rel-select">
+              <el-option
+                v-for="other in relationCandidates"
+                :key="other.id"
+                :label="`${other.identifier} ${other.title}`"
+                :value="other.id"
+              />
+            </el-select>
+            <el-button size="small" @click="submitRelation">添加</el-button>
+          </div>
+        </section>
+
+        <section class="tb-section">
+          <h4>附件（会话产物）</h4>
+          <div v-for="att in store.detail.attachments" :key="att.id" class="tb-attachment">
+            <span class="tb-att-name">{{ att.name }}</span>
+            <span class="tb-muted tb-att-path">{{ att.path }}</span>
+            <el-button size="small" text type="danger" @click="onDetach(att.id)">摘掉</el-button>
+          </div>
+          <div v-if="!store.detail.attachments.length" class="tb-muted">还没有附件</div>
+          <div v-if="store.detail.issue.conversationId" class="tb-rel-add">
+            <el-select v-model="attachFileId" size="small" filterable placeholder="选择会话产物" class="tb-rel-select">
+              <el-option v-for="f in conversationFiles" :key="f.id" :label="f.name" :value="f.id" />
+            </el-select>
+            <el-button size="small" @click="onAttach">挂上</el-button>
+          </div>
+          <div v-else class="tb-muted">议题绑定会话后，可把会话产物挂成附件</div>
+        </section>
+
+        <section class="tb-section">
+          <h4>评论与验证记录</h4>
+          <div v-for="c in store.detail.comments" :key="c.id" class="tb-comment" :class="`is-${c.kind}`">
+            <div class="tb-comment-head">
+              <span>{{ c.authorKind === 'agent' ? '智能体' : '我' }}</span>
+              <el-tag size="small" :type="c.kind === 'verification' ? 'success' : c.kind === 'requirement' ? 'warning' : 'info'">
+                {{ commentKindLabel(c.kind) }}
+              </el-tag>
+              <span class="tb-muted">{{ formatTime(c.createdAt) }}</span>
+            </div>
+            <MarkdownPreview :content="c.body" />
+            <dl v-if="c.verification" class="tb-verify">
+              <dt>改动</dt><dd>{{ c.verification.changes || '—' }}</dd>
+              <dt>已验</dt><dd>{{ c.verification.verified || '—' }}</dd>
+              <dt>未验</dt><dd class="tb-warn">{{ c.verification.unverified || '—' }}</dd>
+              <dt>风险</dt><dd class="tb-warn">{{ c.verification.risks || '—' }}</dd>
+            </dl>
+          </div>
+          <div v-if="!store.detail.comments.length" class="tb-muted">还没有评论</div>
+
+          <div class="tb-comment-form">
+            <el-select v-model="commentForm.kind" size="small" class="tb-filter">
+              <el-option label="备注" value="note" />
+              <el-option label="补充需求" value="requirement" />
+              <el-option label="验证记录" value="verification" />
+            </el-select>
+            <el-input v-model="commentForm.body" type="textarea" :rows="3" placeholder="内容" />
+            <template v-if="commentForm.kind === 'verification'">
+              <el-input v-model="commentForm.changes" size="small" placeholder="改动" class="tb-mb" />
+              <el-input v-model="commentForm.verified" size="small" placeholder="已验项（带具体结果）" class="tb-mb" />
+              <el-input v-model="commentForm.unverified" size="small" placeholder="未验项" class="tb-mb" />
+              <el-input v-model="commentForm.risks" size="small" placeholder="剩余风险" class="tb-mb" />
+            </template>
+            <el-button size="small" type="primary" @click="submitComment">发送</el-button>
+          </div>
+        </section>
+
+        <section class="tb-section">
+          <h4>活动记录</h4>
+          <div v-for="a in store.detail.activity" :key="a.id" class="tb-activity">
+            <span class="tb-muted">{{ formatTime(a.createdAt) }}</span>
+            <span>{{ a.actorKind === 'agent' ? '智能体' : '我' }} · {{ a.action }}</span>
+            <span v-if="a.fromStatus || a.toStatus" class="tb-muted">{{ a.fromStatus }} → {{ a.toStatus }}</span>
+          </div>
+        </section>
+      </template>
+    </el-drawer>
+
+    <!-- 新建项目 -->
+    <el-dialog v-model="projectDialog" title="新建看板项目" width="420px">
+      <el-input v-model="projectForm.name" placeholder="项目名" class="tb-mb" />
+      <el-input v-model="projectForm.readme" type="textarea" :rows="5" placeholder="项目约定（智能体规划前会先读）" />
+      <template #footer>
+        <el-button size="small" @click="projectDialog = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitProject">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 新建议题 -->
+    <el-dialog v-model="issueDialog" title="新建议题" width="520px">
+      <el-input v-model="issueForm.title" placeholder="标题" class="tb-mb" />
+      <el-input v-model="issueForm.description" type="textarea" :rows="6" placeholder="需求与验收条件（写清怎么算做完）" class="tb-mb" />
+      <div class="tb-form-row">
+        <el-select v-model="issueForm.status" size="small" class="tb-filter">
+          <el-option label="待立项" value="backlog" />
+          <el-option label="等待认领" value="todo" />
+        </el-select>
+        <el-select v-model="issueForm.priority" size="small" class="tb-filter">
+          <el-option v-for="(label, key) in BOARD_PRIORITY_LABELS" :key="key" :label="label" :value="key" />
+        </el-select>
+      </div>
+      <template #footer>
+        <el-button size="small" @click="issueDialog = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitIssue">创建</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 自动化（自动认领） -->
+    <el-dialog v-model="automationDialog" title="自动认领" width="460px">
+      <el-switch v-model="automationForm.enabled" active-text="启用自动认领" />
+      <div class="tb-mt">
+        <el-select v-model="automationForm.agentId" size="small" clearable filterable placeholder="执行智能体（缺省项目默认）" class="tb-full">
+          <el-option v-for="a in agentOptions" :key="a.id" :label="a.name" :value="a.id" />
+        </el-select>
+      </div>
+      <div class="tb-mt">
+        <el-select v-model="automationForm.permissionMode" size="small" class="tb-full">
+          <el-option label="默认（按需授权）" value="default" />
+          <el-option label="全放行" value="all" />
+          <el-option label="只读" value="readonly" />
+        </el-select>
+      </div>
+      <div class="tb-mt">
+        <el-input-number v-model="automationForm.maxPerTick" size="small" :min="1" :max="10" />
+        <span class="tb-muted">每轮最多派发条数（60s 一轮）</span>
+      </div>
+      <div class="tb-muted tb-mt">
+        只派「等待认领 + 未绑会话 + 前置已完成 + 无 no-auto-claim 标签」的议题；派发后仍由智能体自己认领。
+      </div>
+      <template #footer>
+        <el-button size="small" @click="automationDialog = false">取消</el-button>
+        <el-button size="small" type="primary" @click="saveAutomation">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 导入 -->
+    <el-dialog v-model="importDialog" title="导入看板（生成新项目）" width="520px">
+      <input type="file" accept="application/json" @change="onImportFile" />
+      <el-input v-model="importText" type="textarea" :rows="8" placeholder="或直接粘贴导出的 JSON" class="tb-mt" />
+      <template #footer>
+        <el-button size="small" @click="importDialog = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitImport">导入</el-button>
+      </template>
+    </el-dialog>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import { ElMessage, ElMessageBox } from 'element-plus';
+import MarkdownPreview from '../components/code/MarkdownPreview.vue';
+import { useAgentStore } from '../stores/agent';
+import {
+  BOARD_COLUMNS,
+  BOARD_PRIORITY_LABELS,
+  useTaskBoardStore,
+  type BoardCommentKind,
+  type BoardIssue,
+  type BoardIssuePriority,
+  type BoardIssueStatus,
+  type BoardRelationType,
+} from '../stores/taskBoard';
+
+const store = useTaskBoardStore();
+const agentStore = useAgentStore();
+const router = useRouter();
+
+type ViewMode = 'board' | 'list' | 'dashboard' | 'gantt';
+const viewMode = ref<ViewMode>('board');
+
+const filters = reactive<{
+  query: string;
+  status: BoardIssueStatus | '';
+  priority: BoardIssuePriority | '';
+  assignee: string;
+  label: string;
+}>({ query: '', status: '', priority: '', assignee: '', label: '' });
+
+const drawerOpen = ref(false);
+const editing = ref(false);
+const editForm = reactive({ title: '', description: '' });
+const dragging = ref<BoardIssue | null>(null);
+const worktreeBranch = ref('');
+const attachFileId = ref('');
+const conversationFiles = ref<Array<{ id: string; name: string; path: string; size: number }>>([]);
+
+const projectDialog = ref(false);
+const projectForm = reactive({ name: '', readme: '' });
+
+const issueDialog = ref(false);
+const issueForm = reactive<{
+  title: string;
+  description: string;
+  status: BoardIssueStatus;
+  priority: BoardIssuePriority;
+}>({ title: '', description: '', status: 'todo', priority: 'medium' });
+
+const automationDialog = ref(false);
+const automationForm = reactive<{ enabled: boolean; agentId: string; permissionMode: string; maxPerTick: number }>({
+  enabled: false,
+  agentId: '',
+  permissionMode: 'default',
+  maxPerTick: 1,
+});
+
+const importDialog = ref(false);
+const importText = ref('');
+
+const commentForm = reactive<{
+  kind: BoardCommentKind;
+  body: string;
+  changes: string;
+  verified: string;
+  unverified: string;
+  risks: string;
+}>({ kind: 'note', body: '', changes: '', verified: '', unverified: '', risks: '' });
+
+const relationForm = reactive<{ type: BoardRelationType; toIssueId: string }>({ type: 'blocks', toIssueId: '' });
+
+const agentOptions = computed(() => agentStore.agents.map((a) => ({ id: a.id, name: a.name })));
+
+const detailTitle = computed(() =>
+  store.detail ? `${store.detail.issue.identifier} ${store.detail.issue.title}` : '议题详情',
+);
+
+const filteredIssues = computed(() =>
+  store.issues.filter((issue) => {
+    if (filters.status && issue.status !== filters.status) return false;
+    if (filters.priority && issue.priority !== filters.priority) return false;
+    if (filters.assignee && issue.assigneeAgentId !== filters.assignee) return false;
+    if (filters.label && !issue.labels.includes(filters.label)) return false;
+    if (filters.query) {
+      const q = filters.query.toLowerCase();
+      const hit =
+        issue.title.toLowerCase().includes(q) ||
+        issue.description.toLowerCase().includes(q) ||
+        issue.identifier.toLowerCase().includes(q);
+      if (!hit) return false;
+    }
+    return true;
+  }),
+);
+
+const visibleColumns = computed(() =>
+  BOARD_COLUMNS.map((col) => ({
+    ...col,
+    issues: filteredIssues.value.filter((issue) => issue.status === col.key),
+  })),
+);
+
+const dashboardKpis = computed(() => [
+  { key: 'total', label: '议题总数', value: filteredIssues.value.length },
+  { key: 'todo', label: '等待认领', value: countByStatus('todo') },
+  { key: 'in_progress', label: '处理中', value: countByStatus('in_progress') },
+  { key: 'in_review', label: '等你确认', value: countByStatus('in_review') },
+  { key: 'blocked', label: '遇到阻碍', value: countByStatus('blocked') },
+  { key: 'done', label: '完成', value: countByStatus('done') },
+]);
+
+const assigneeRows = computed(() => {
+  const map = new Map<string, number>();
+  for (const issue of filteredIssues.value) {
+    if (!issue.assigneeAgentId) continue;
+    map.set(issue.assigneeAgentId, (map.get(issue.assigneeAgentId) || 0) + 1);
+  }
+  return [...map.entries()].map(([id, count]) => ({ id, name: agentName(id), count }));
+});
+
+const overdueIssues = computed(() => {
+  const now = Date.now();
+  return filteredIssues.value.filter(
+    (issue) => issue.dueAt && issue.dueAt < now && issue.status !== 'done' && issue.status !== 'canceled',
+  );
+});
+
+const ganttRows = computed(() => {
+  const withDates = filteredIssues.value.filter((i) => i.startAt || i.dueAt);
+  const starts = withDates.map((i) => i.startAt || i.dueAt || 0);
+  const ends = withDates.map((i) => i.dueAt || i.startAt || 0);
+  const min = starts.length ? Math.min(...starts) : 0;
+  const max = ends.length ? Math.max(...ends) : 0;
+  const span = Math.max(max - min, 1);
+  return filteredIssues.value.map((issue) => {
+    const start = issue.startAt || issue.dueAt;
+    const end = issue.dueAt || issue.startAt;
+    if (!start || !end) return { issue, left: null as number | null, width: 0 };
+    const left = ((start - min) / span) * 100;
+    const width = Math.max(((end - start) / span) * 100, 2);
+    return { issue, left: Math.min(Math.max(left, 0), 98), width: Math.min(width, 100 - left) };
+  });
+});
+
+const ganttRangeLabel = computed(() => {
+  const rows = ganttRows.value.filter((r) => r.left !== null);
+  if (!rows.length) return '';
+  const starts = rows.map((r) => r.issue.startAt || r.issue.dueAt || 0);
+  const ends = rows.map((r) => r.issue.dueAt || r.issue.startAt || 0);
+  return `${formatDate(Math.min(...starts))} → ${formatDate(Math.max(...ends))}`;
+});
+
+/** 关系候选：同项目其它议题（排除自己与已有父议题） */
+const relationCandidates = computed(() => {
+  const current = store.detail?.issue;
+  if (!current) return [];
+  const parentIds = new Set((store.detail?.relations.parent || []).map((i) => i.id));
+  return store.issues.filter((i) => i.projectId === current.projectId && i.id !== current.id && !parentIds.has(i.id));
+});
+
+function countByStatus(status: BoardIssueStatus): number {
+  return filteredIssues.value.filter((i) => i.status === status).length;
+}
+
+function countByPriority(priority: BoardIssuePriority): number {
+  return filteredIssues.value.filter((i) => i.priority === priority).length;
+}
+
+function percent(count: number, total: number): string {
+  if (!total) return '0%';
+  return `${Math.round((count / total) * 100)}%`;
+}
+
+function statusLabel(status: BoardIssueStatus): string {
+  return BOARD_COLUMNS.find((c) => c.key === status)?.label || status;
+}
+
+function agentName(agentId: string | null): string {
+  if (!agentId) return '—';
+  return agentOptions.value.find((a) => a.id === agentId)?.name || agentId;
+}
+
+function commentKindLabel(kind: BoardCommentKind): string {
+  if (kind === 'verification') return '验证记录';
+  if (kind === 'requirement') return '需求';
+  return '备注';
+}
+
+function formatTime(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function formatDate(ts: number): string {
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+function resetFilters(): void {
+  filters.query = '';
+  filters.status = '';
+  filters.priority = '';
+  filters.assignee = '';
+  filters.label = '';
+}
+
+function goBack(): void {
+  void router.push('/chat');
+}
+
+async function onProjectChange(): Promise<void> {
+  store.closeIssue();
+  drawerOpen.value = false;
+  await store.loadIssues();
+}
+
+async function openDetail(id: string): Promise<void> {
+  try {
+    await store.openIssue(id);
+    drawerOpen.value = true;
+    editing.value = false;
+    worktreeBranch.value = '';
+    attachFileId.value = '';
+    conversationFiles.value = store.detail?.issue.conversationId
+      ? await store.listConversationFiles(store.detail.issue.conversationId)
+      : [];
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '读取议题详情失败');
+  }
+}
+
+function onDragStart(issue: BoardIssue): void {
+  dragging.value = issue;
+}
+
+async function onDrop(status: BoardIssueStatus): Promise<void> {
+  const issue = dragging.value;
+  dragging.value = null;
+  if (!issue || issue.status === status) return;
+  await onStatusChange(issue, status);
+}
+
+async function onStatusChange(issue: BoardIssue, status: BoardIssueStatus): Promise<void> {
+  if (issue.status === status) return;
+  try {
+    await store.moveIssue(issue.id, status, issue.version);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '流转失败');
+  }
+}
+
+async function onPriorityChange(priority: BoardIssuePriority): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.patchIssue(issue.id, { priority }, issue.version);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '更新优先级失败');
+  }
+}
+
+async function onAssigneeChange(agentId: string): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.patchIssue(issue.id, { assigneeAgentId: agentId || null }, issue.version);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '更新负责人失败');
+  }
+}
+
+async function onDateChange(field: 'startAt' | 'dueAt', value: string | null): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.patchIssue(issue.id, { [field]: value ? Number(value) : null }, issue.version);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '更新排期失败');
+  }
+}
+
+async function onAccept(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.acceptIssue(issue.id, issue.version);
+    ElMessage.success('已验收通过');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '验收失败');
+  }
+}
+
+function startEdit(): void {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  editForm.title = issue.title;
+  editForm.description = issue.description;
+  editing.value = true;
+}
+
+async function saveEdit(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.patchIssue(issue.id, { title: editForm.title, description: editForm.description }, issue.version);
+    editing.value = false;
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存失败');
+  }
+}
+
+async function submitComment(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  if (!commentForm.body.trim()) {
+    ElMessage.warning('评论内容不能为空');
+    return;
+  }
+  const verification =
+    commentForm.kind === 'verification'
+      ? {
+          changes: commentForm.changes,
+          verified: commentForm.verified,
+          unverified: commentForm.unverified,
+          risks: commentForm.risks,
+        }
+      : undefined;
+  try {
+    await store.addComment(issue.id, { kind: commentForm.kind, body: commentForm.body, verification });
+    commentForm.body = '';
+    commentForm.changes = '';
+    commentForm.verified = '';
+    commentForm.unverified = '';
+    commentForm.risks = '';
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '评论失败');
+  }
+}
+
+async function submitRelation(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue || !relationForm.toIssueId) return;
+  try {
+    // 语义统一为「对方 → 当前议题」：blocks = 对方阻塞我；parent = 对方是我父议题
+    const fromId = relationForm.type === 'related' ? issue.id : relationForm.toIssueId;
+    const toId = relationForm.type === 'related' ? relationForm.toIssueId : issue.id;
+    await store.addRelation(fromId, toId, relationForm.type);
+    relationForm.toIssueId = '';
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '建立关系失败');
+  }
+}
+
+async function onAttach(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue || !attachFileId.value) return;
+  try {
+    await store.attachFile(issue.id, attachFileId.value);
+    attachFileId.value = '';
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '挂附件失败');
+  }
+}
+
+async function onDetach(attachmentId: string): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.detachAttachment(attachmentId, issue.id);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '摘附件失败');
+  }
+}
+
+async function onBindWorktree(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.bindWorktree(issue.id, { branch: worktreeBranch.value || undefined }, issue.version);
+    ElMessage.success('已绑定 worktree');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '绑定 worktree 失败');
+  }
+}
+
+async function openInNewConversation(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    const { conversationId } = await store.openInNewConversation(issue.id);
+    drawerOpen.value = false;
+    await router.push(`/chat/${conversationId}`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '打开新对话失败');
+  }
+}
+
+async function submitProject(): Promise<void> {
+  if (!projectForm.name.trim()) {
+    ElMessage.warning('项目名不能为空');
+    return;
+  }
+  try {
+    await store.createProject({ name: projectForm.name, readme: projectForm.readme });
+    projectDialog.value = false;
+    projectForm.name = '';
+    projectForm.readme = '';
+    await store.loadIssues();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '创建项目失败');
+  }
+}
+
+async function submitIssue(): Promise<void> {
+  if (!store.activeProjectId) return;
+  if (!issueForm.title.trim()) {
+    ElMessage.warning('标题不能为空');
+    return;
+  }
+  try {
+    await store.createIssue({
+      projectId: store.activeProjectId,
+      title: issueForm.title,
+      description: issueForm.description,
+      status: issueForm.status,
+      priority: issueForm.priority,
+    });
+    issueDialog.value = false;
+    issueForm.title = '';
+    issueForm.description = '';
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '创建议题失败');
+  }
+}
+
+async function onDeleteProject(): Promise<void> {
+  const project = store.activeProject;
+  if (!project) return;
+  try {
+    await ElMessageBox.confirm(`删除看板项目「${project.name}」及其全部议题？此操作不可撤销。`, '删除项目', {
+      type: 'warning',
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+    });
+  } catch {
+    return; // 用户取消
+  }
+  try {
+    await store.deleteProject(project.id);
+    drawerOpen.value = false;
+    ElMessage.success('已删除项目');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '删除项目失败');
+  }
+}
+
+function openAutomation(): void {
+  const raw = (store.activeProject?.automation || {}) as Record<string, unknown>;
+  const cfg = (raw.autoClaim || {}) as Record<string, unknown>;
+  automationForm.enabled = cfg.enabled === true;
+  automationForm.agentId = cfg.agentId ? String(cfg.agentId) : '';
+  automationForm.permissionMode = cfg.permissionMode ? String(cfg.permissionMode) : 'default';
+  automationForm.maxPerTick = Number(cfg.maxPerTick) > 0 ? Number(cfg.maxPerTick) : 1;
+  automationDialog.value = true;
+}
+
+async function saveAutomation(): Promise<void> {
+  const project = store.activeProject;
+  if (!project) return;
+  const automation = {
+    ...(project.automation || {}),
+    autoClaim: {
+      enabled: automationForm.enabled,
+      agentId: automationForm.agentId || undefined,
+      permissionMode: automationForm.permissionMode,
+      maxPerTick: automationForm.maxPerTick,
+    },
+  };
+  try {
+    await store.updateProject(project.id, { automation });
+    automationDialog.value = false;
+    ElMessage.success('自动化设置已保存');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '保存自动化设置失败');
+  }
+}
+
+async function onExport(): Promise<void> {
+  const project = store.activeProject;
+  if (!project) return;
+  try {
+    const data = await store.exportProject(project.id);
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${project.name}-board.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '导出失败');
+  }
+}
+
+function onImportFile(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    importText.value = String(reader.result || '');
+  };
+  reader.readAsText(file);
+}
+
+async function submitImport(): Promise<void> {
+  if (!store.activeProjectId) return;
+  if (!importText.value.trim()) {
+    ElMessage.warning('请先选择或粘贴导出的 JSON');
+    return;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(importText.value);
+  } catch {
+    ElMessage.error('JSON 解析失败');
+    return;
+  }
+  try {
+    const result = await store.importProject(store.activeProjectId, parsed);
+    importDialog.value = false;
+    importText.value = '';
+    ElMessage.success(`已导入 ${result.imported} 条议题到新项目「${result.project.name}」`);
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '导入失败');
+  }
+}
+
+watch(
+  () => store.detail?.issue.conversationId,
+  async (conversationId) => {
+    conversationFiles.value = conversationId ? await store.listConversationFiles(conversationId) : [];
+  },
+);
+
+onMounted(async () => {
+  try {
+    await store.refreshAll();
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '读取看板失败');
+  }
+  void agentStore.loadAgents?.();
+  store.startStream();
+});
+
+onBeforeUnmount(() => {
+  store.stopStream();
+});
+</script>
+
+<style scoped>
+/* ===== 页面骨架：与 PublishQueue / Notes 同一套房屋风格（--color-* token 驱动） ===== */
+.task-board {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+  padding: 14px 20px 18px;
+  background: var(--color-bg);
+}
+
+.tb-toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-project-select {
+  width: 200px;
+}
+
+/* ===== 工具条：视图切换 / 筛选 / 导入导出各占一组 ===== */
+.tb-toolbar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+
+.tb-filters {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tb-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-search {
+  width: 210px;
+}
+
+.tb-filter {
+  width: 124px;
+}
+
+.tb-full {
+  width: 100%;
+}
+
+.tb-stream {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-text-tertiary);
+}
+
+.tb-stream-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-text-tertiary);
+}
+
+.tb-stream.on {
+  color: var(--el-color-success);
+}
+
+.tb-stream.on .tb-stream-dot {
+  background: var(--el-color-success);
+}
+
+/* ===== 工作区：内容都在这张卡片里，四视图共用 ===== */
+.tb-workspace {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+
+.tb-empty {
+  margin: auto;
+}
+
+.tb-columns {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  align-items: stretch;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 14px;
+}
+
+.tb-col {
+  display: flex;
+  flex: 0 0 272px;
+  min-height: 0;
+  flex-direction: column;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-bg);
+}
+
+.tb-col-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 4px 10px;
+}
+
+.tb-col-label {
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tb-count {
+  min-width: 22px;
+  padding: 1px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 16px;
+  text-align: center;
+}
+
+.tb-cards {
+  display: flex;
+  min-height: 48px;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+}
+
+.tb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+  cursor: pointer;
+  transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.tb-card:hover {
+  border-color: var(--color-primary);
+  transform: translateY(-1px);
+}
+
+.tb-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tb-ident {
+  color: var(--color-text-tertiary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.tb-priority {
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+}
+
+.tb-priority.is-urgent {
+  color: var(--el-color-danger);
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+}
+
+.tb-priority.is-high {
+  color: var(--el-color-warning);
+  background: color-mix(in srgb, var(--el-color-warning) 14%, transparent);
+}
+
+.tb-card-title {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.tb-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tb-chip {
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 4px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.tb-chip.is-bound {
+  border-color: color-mix(in srgb, var(--color-primary) 40%, transparent);
+  color: var(--color-primary);
+}
+
+.tb-status-select {
+  width: 100%;
+}
+
+.tb-status-select :deep(.el-select__wrapper) {
+  min-height: 24px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.tb-col-empty {
+  padding: 16px 0;
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-tertiary);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* ===== 列表 / 仪表盘 / 甘特 ===== */
+.tb-list,
+.tb-dashboard,
+.tb-gantt {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px;
+}
+
+.tb-kpis {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.tb-kpi {
+  display: flex;
+  flex: 0 0 148px;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-bg);
+}
+
+.tb-kpi-label {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.tb-kpi-value {
+  color: var(--color-text);
+  font-size: 22px;
+  line-height: 1.2;
+}
+
+.tb-dash-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.tb-dash-card {
+  padding: 12px 14px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+}
+
+.tb-dash-card h4 {
+  margin: 0 0 10px;
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.tb-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.tb-bar-label {
+  width: 72px;
+  color: var(--color-text-secondary);
+}
+
+.tb-bar-track {
+  flex: 1;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--color-bg);
+}
+
+.tb-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--color-primary);
+}
+
+.tb-bar-num {
+  width: 28px;
+  color: var(--color-text);
+  text-align: right;
+}
+
+.tb-overdue {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tb-overdue-title {
+  flex: 1;
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-gantt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+  color: var(--color-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tb-gantt-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+.tb-gantt-name {
+  width: 220px;
+  overflow: hidden;
+  color: var(--color-text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-gantt-track {
+  position: relative;
+  flex: 1;
+  height: 16px;
+  border-radius: 6px;
+  background: var(--color-bg);
+}
+
+.tb-gantt-bar {
+  position: absolute;
+  top: 3px;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--color-primary);
+}
+
+.tb-gantt-unscheduled {
+  position: absolute;
+  top: 0;
+  left: 8px;
+  line-height: 16px;
+}
+
+/* ===== 详情抽屉 ===== */
+.tb-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.tb-desc {
+  margin: 10px 0 12px;
+}
+
+.tb-date-row,
+.tb-worktree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.tb-section {
+  margin-top: 16px;
+}
+
+.tb-section h4 {
+  margin: 0 0 8px;
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.tb-mb {
+  margin-bottom: 8px;
+}
+
+.tb-mt {
+  margin-top: 8px;
+}
+
+.tb-muted {
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.tb-warn {
+  color: var(--el-color-warning);
+}
+
+.tb-rel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.tb-rel-label {
+  width: 64px;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.tb-rel-add {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.tb-rel-select {
+  flex: 1;
+}
+
+.tb-attachment {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.tb-att-name {
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.tb-att-path {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tb-comment {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.tb-comment.is-verification {
+  border-color: color-mix(in srgb, var(--el-color-success) 55%, var(--color-border));
+}
+
+.tb-comment-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+}
+
+.tb-verify {
+  display: grid;
+  grid-template-columns: 48px 1fr;
+  gap: 4px 8px;
+  margin: 8px 0 0;
+  font-size: 12px;
+}
+
+.tb-verify dt {
+  color: var(--color-text-secondary);
+}
+
+.tb-verify dd {
+  margin: 0;
+}
+
+.tb-comment-form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.tb-activity {
+  display: flex;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12px;
+}
+
+.tb-form-row {
+  display: flex;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .task-board {
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .tb-col {
+    flex-basis: 240px;
+  }
+}
+</style>
