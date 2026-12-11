@@ -7,6 +7,7 @@
         <div class="th-title-wrap">
           <h3 class="th-title">{{ conv?.title || '（无标题会话）' }}</h3>
           <div class="th-meta">
+            <span v-if="live" class="live-chip">● 实时跟随</span>
             <span v-if="conv?.username">{{ conv.username }}</span>
             <span v-if="conv?.model_name">· {{ conv.model_name }}</span>
             <span v-if="conv?.platform_name">· {{ conv.platform_name }}</span>
@@ -97,7 +98,9 @@
             @click="toggleGroup(row.g.id)">
             <span class="sg-arrow">{{ subCollapsed[row.g.id] ? '▸' : '▾' }}</span>
             <span class="sg-name">子智能体 · {{ row.g.name }}</span>
-            <span class="sg-meta">{{ row.g.steps.length }} 步 · {{ fmtNum(row.g.tokens) }} tok</span>
+            <span class="sg-meta">{{ row.g.steps.length }} 步 · {{ fmtNum(row.g.tokens) }} tok<template v-if="subDurPct(row.g) !== null"> · 占全程 {{ subDurPct(row.g) }}%</template></span>
+            <span v-if="parentStepOf(row.g)" class="sg-parent" title="跳到发起这次子调用的工具步骤"
+              @click.stop="jumpToParent(row.g)">↗ 父调用</span>
             <span class="sg-hint">{{ subCollapsed[row.g.id] ? '展开完整子流程' : '折叠' }}</span>
           </div>
           <!-- 步骤卡 -->
@@ -161,11 +164,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Back, Search, ArrowDown, Download } from '@element-plus/icons-vue';
 import { api } from '../api/client';
 
-const props = defineProps<{ conversationId: string }>();
+const props = defineProps<{ conversationId: string; live?: boolean }>();
 defineEmits<{ (e: 'back'): void }>();
 
 const loading = ref(false);
@@ -292,6 +295,30 @@ const renderRows = computed(() => {
 });
 const visibleRows = computed(() => renderRows.value.slice(0, visibleCount.value));
 function expandGroupOf(s: any) { if (s.subAgent) subCollapsed[s.subAgent.id] = false; }
+
+// ★ 双向链接 + 子流程耗时占比（完整流程导航）
+const totalSpanMs = computed(() => {
+  const l = steps.value;
+  if (!l.length) return 0;
+  const last = l[l.length - 1];
+  return Math.max((last.createdAt + (last.durationMs || 0)) - l[0].createdAt, 0);
+});
+function parentStepOf(g: any) {
+  return steps.value.find((s) => !s.subAgent && (s.toolCalls || []).some((tc: any) => tc.id === g.parent)) || null;
+}
+function subDurPct(g: any) {
+  const sum = (g.steps || []).reduce((n: number, s: any) => n + (s.durationMs || 0), 0);
+  return totalSpanMs.value > 0 ? Math.min(99, Math.max(1, Math.round(sum / totalSpanMs.value * 100))) : null;
+}
+function jumpToParent(g: any) {
+  const p = parentStepOf(g);
+  if (!p) return;
+  expanded[p.id] = true;
+  requestAnimationFrame(() => {
+    const el = stepsRef.value?.querySelector(`[data-step="${p.id}"]`) as HTMLElement | null;
+    el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  });
+}
 
 // 泳道时间轴：按维度（时长=时间比例；轮次/调用/子调用=等宽序号）从展示步骤派生
 const timeline = computed(() => {
@@ -440,6 +467,28 @@ async function load() {
   loading.value = false;
 }
 
+// ★ 实时跟随（2026-12-10）：任务运行中每 4s 增量拉取，新步骤自动追加。
+//   展开态按消息 id 记忆，刷新不丢；轮询比接 SSE 侵入小，关闭抽屉/停止运行即停。
+let liveTimer: ReturnType<typeof setInterval> | null = null;
+async function pollLive() {
+  const r = await api.get(`/llm/trajectory?conversationId=${encodeURIComponent(props.conversationId)}&limit=3000`);
+  if (r && (r as any).data) {
+    const d = (r as any).data;
+    steps.value = d.steps || [];
+    Object.assign(summary, d.summary || {});
+  }
+}
+watch(() => props.live, (v) => {
+  if (v && !liveTimer) {
+    void pollLive();
+    liveTimer = setInterval(() => { void pollLive(); }, 4000);
+  } else if (!v && liveTimer) {
+    clearInterval(liveTimer);
+    liveTimer = null;
+  }
+});
+onBeforeUnmount(() => { if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } });
+
 onMounted(load);
 </script>
 
@@ -488,6 +537,11 @@ onMounted(load);
 .sg-name { font-weight: 700; color: #3f9d2f; }
 .sg-meta { color: var(--color-text-secondary); }
 .sg-hint { margin-left: auto; color: var(--color-text-secondary); font-size: 11px; }
+.sg-parent { color: var(--color-primary); cursor: pointer; font-size: 11px; white-space: nowrap; }
+.sg-parent:hover { text-decoration: underline; }
+.live-chip { color: #f56c6c; font-weight: 700; margin-right: 6px; }
+.live-chip::before { content: ''; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #f56c6c; margin-right: 4px; animation: livePulse 1.4s ease-in-out infinite; }
+@keyframes livePulse { 0%, 100% { opacity: .3; } 50% { opacity: 1; } }
 .sub-step { border-left: 3px solid rgba(103,194,58,.45); }
 .step-rail { width: 64px; flex-shrink: 0; padding: 10px 0 10px 12px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
 .step-badge { font-size: 11px; padding: 1px 8px; border-radius: 20px; white-space: nowrap; }

@@ -21,6 +21,10 @@
     <button class="mobile-chat-icon is-primary" type="button" aria-label="新建任务" @click="startNewChat()">
       <el-icon :size="18"><DocumentAdd /></el-icon>
     </button>
+    <!-- 会话轨迹（2026-12-10）：移动端同样给完整流程入口 -->
+    <button v-if="store.currentConvId" class="mobile-chat-icon" type="button" aria-label="会话轨迹" @click="trajOpen = true">
+      <el-icon :size="18"><Share /></el-icon>
+    </button>
     <button class="mobile-chat-icon" type="button" aria-label="更多" @click="openMobileNavDrawer">
       <el-icon :size="19"><MoreFilled /></el-icon>
     </button>
@@ -176,7 +180,7 @@
 
   <!-- 会话轨迹全屏抽屉 -->
   <el-dialog v-model="trajOpen" fullscreen :show-close="true" class="traj-dialog" append-to-body>
-    <TrajectoryView v-if="trajOpen && store.currentConvId" :conversation-id="store.currentConvId" @back="trajOpen = false" />
+    <TrajectoryView v-if="trajOpen && store.currentConvId" :conversation-id="store.currentConvId" :live="store.streaming" @back="trajOpen = false" />
   </el-dialog>
 </template>
 

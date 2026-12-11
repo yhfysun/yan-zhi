@@ -15,7 +15,7 @@ vi.mock('../api/client', () => {
               tokens: 100, durationMs: 2000, subAgent: null,
               toolCalls: [{ id: 'c1', name: 'pwsh', args: '{"command":"ls"}', result: 'file1\nfile2' }],
             },
-            { id: 's4', type: 'assistant', text: '子结论', createdAt: 1500, tokens: 30, subAgent: { id: 'sa1', name: 'explore', depth: 1, parentToolCallId: 'c1' } },
+            { id: 's4', type: 'assistant', text: '子结论', createdAt: 1500, tokens: 30, durationMs: 500, subAgent: { id: 'sa1', name: 'explore', depth: 1, parentToolCallId: 'c1' } },
             { id: 's3', type: 'assistant', text: '完成', createdAt: 2300, tokens: 40 },
           ],
           summary: { turns: 1, calls: 3, toolCalls: 1, totalTokens: 170, promptTokens: 80, completionTokens: 90, cachedTokens: 40, subAgents: [{ id: 'sa1', name: 'explore', calls: 1, tokens: 30 }], firstAt: 1000, lastAt: 2300 },
@@ -73,6 +73,27 @@ describe('TrajectoryView', () => {
     // 树形默认：子智能体流程作为可折叠分组挂在父调用下（完整流程）
     expect(document.querySelector('.sub-group')).toBeTruthy();
     expect(text).toContain('子智能体 · explore');
+    // 双向链接 + 子流程耗时占比（子步 500ms / 全程 1300ms → 38%）
+    expect(text).toContain('↗ 父调用');
+    expect(text).toContain('占全程 38%');
+    app.unmount();
+  });
+
+  it('live 模式显示实时跟随指示', async () => {
+    document.body.innerHTML = '';
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({
+      render: () => h(TrajectoryView as never, { conversationId: 'c1', live: true }),
+    });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+    expect((document.body.textContent || '')).toContain('实时跟随');
     app.unmount();
   });
 
