@@ -5,9 +5,12 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
+  buildConcatListContent,
   buildFfmpegArgsForProject,
+  buildH264WrapArgs,
   buildSceneFrameScript,
   buildSceneHostHtml,
+  buildScreenshotEncodeArgs,
   resolveChrome,
   scenePartPath,
   systemChromeCandidates,
@@ -73,17 +76,44 @@ describe('场景页与 WebCodecs 脚本', () => {
 });
 
 describe('ffmpeg 拼接命令', () => {
-  it('★ 复用 shared 纯函数：多分片 concat + 音频 amix', () => {
-    const args = buildFfmpegArgsForProject({ project, parts: ['p1.mp4', 'p2.mp4'], out: 'out.mp4' });
+  it('★ 复用 shared 纯函数：concat demuxer 流复制 + 音频 aac', () => {
+    const args = buildFfmpegArgsForProject({ project, parts: ['p1.mp4', 'p2.mp4'], out: 'out.mp4', concatListFile: 'list.txt' });
     expect(args[0]).toBe('-y');
-    expect(args.join(' ')).toContain('concat=n=2');
-    expect(args.join(' ')).toContain('amix');
+    expect(args.join(' ')).toContain('-f concat');
+    expect(args.join(' ')).toContain('-c:v copy');
+    expect(args.join(' ')).toContain('aac');
     expect(args[args.length - 1]).toBe('out.mp4');
   });
 
-  it('无音频项目不塞 amix', () => {
+  it('无音频项目不带音频参数', () => {
     const noAudio = { ...project, audio: undefined };
-    const args = buildFfmpegArgsForProject({ project: noAudio, parts: ['p1.mp4', 'p2.mp4'], out: 'out.mp4' });
-    expect(args.join(' ')).not.toContain('amix');
+    const args = buildFfmpegArgsForProject({ project: noAudio, parts: ['p1.mp4'], out: 'out.mp4', concatListFile: 'l.txt' });
+    expect(args.join(' ')).not.toContain('aac');
+    expect(args.join(' ')).not.toContain('-shortest');
+  });
+
+  it('★ concat 清单按行写绝对路径并做单引号转义', () => {
+    const content = buildConcatListContent(['C:\\a\\p1.mp4', "C:\\b\\it's.mp4"]);
+    expect(content).toContain("file 'C:/a/p1.mp4'");
+    expect(content).toContain("it'\\''s.mp4");
+  });
+});
+
+describe('降级路径命令', () => {
+  it('★ WebCodecs 裸流封装：-f h264 + -c copy（不重编码）', () => {
+    const args = buildH264WrapArgs({ rawFile: 'p.h264', partFile: 'p.mp4', fps: 30 });
+    expect(args.join(' ')).toContain('-f h264');
+    expect(args.join(' ')).toContain('-c copy');
+    expect(args.join(' ')).toContain('-framerate 30');
+    expect(args[args.length - 1]).toBe('p.mp4');
+  });
+
+  it('★★ 截图序列降级：libx264 + yuv420p + crf', () => {
+    const args = buildScreenshotEncodeArgs({ framesDir: '/tmp/frames', partFile: 'p.mp4', fps: 30 });
+    expect(args.join(' ')).toContain('frame-%06d.png');
+    expect(args.join(' ')).toContain('libx264');
+    expect(args.join(' ')).toContain('yuv420p');
+    expect(args.join(' ')).toContain('-crf 18');
+    expect(args[args.length - 1]).toBe('p.mp4');
   });
 });

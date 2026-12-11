@@ -74,27 +74,40 @@ describe('code video · project 校验', () => {
 });
 
 describe('code video · ffmpeg 拼接命令', () => {
-  it('★ 多分片无音频：concat filter + -c copy', () => {
+  it('★ 多分片无音频：concat demuxer + -c:v copy（滤镜与 copy 不能共存）', () => {
     const args = buildCodeVideoFfmpegArgs({
       parts: ['p1.mp4', 'p2.mp4'], out: 'out.mp4', resolution: '1080p', fps: 30,
+      concatListFile: 'list.txt',
     });
-    expect(args).toContain('-filter_complex');
-    expect(args.join(' ')).toContain('concat=n=2:v=1:a=0');
-    expect(args).toContain('-c:v');
+    expect(args.join(' ')).toContain('-f concat');
+    expect(args).toContain('list.txt');
+    expect(args.join(' ')).toContain('-c:v copy');
+    expect(args.join(' ')).not.toContain('-filter_complex');
     expect(args[args.length - 1]).toBe('out.mp4');
   });
 
-  it('★ 有音频：amix 混流并 -shortest', () => {
+  it('★ 有音频：流复制视频 + aac 音频 + -shortest', () => {
     const args = buildCodeVideoFfmpegArgs({
       parts: ['p1.mp4'], out: 'out.mp4', audio: 'bgm.mp3', resolution: '1080p', fps: 30,
+      concatListFile: 'list.txt',
     });
-    expect(args.join(' ')).toContain('1:a:0');
+    expect(args.join(' ')).toContain('-c:v copy');
     expect(args).toContain('-shortest');
+    expect(args.join(' ')).toContain('aac');
+  });
+
+  it('★ 需要重编码时才走滤镜 concat + libx264', () => {
+    const args = buildCodeVideoFfmpegArgs({
+      parts: ['p1.mp4', 'p2.mp4'], out: 'out.mp4', resolution: '1080p', fps: 30, reencode: true,
+    });
+    expect(args.join(' ')).toContain('-filter_complex');
+    expect(args.join(' ')).toContain('concat=n=2');
+    expect(args.join(' ')).toContain('libx264');
   });
 
   it('强制 -y 覆盖与 faststart', () => {
     const args = buildCodeVideoFfmpegArgs({
-      parts: ['p1.mp4'], out: 'out.mp4', resolution: '720p', fps: 24,
+      parts: ['p1.mp4'], out: 'out.mp4', resolution: '720p', fps: 24, concatListFile: 'l.txt',
     });
     expect(args[0]).toBe('-y');
     expect(args.join(' ')).toContain('+faststart');

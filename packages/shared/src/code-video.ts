@@ -138,8 +138,12 @@ export function codeVideoDuration(project: CodeVideoProject): number {
 }
 
 /**
- * 拼装 ffmpeg 拼接混流命令（只做 -c copy，不重新编码）。
- * 分片由 WebCodecs 在页内产出（或降级为截图序列后编码），这里是纯命令生成，便于单测。
+ * 拼装 ffmpeg 拼接混流命令。
+ *
+ * ★ 2026-12-11 实测：`-filter_complex concat` 与 `-c:v copy` **不能共存**
+ *   （ffmpeg 报 "Filtering and streamcopy cannot be used together"）。
+ *   分片是同一次渲染产出的、编码参数一致 ⇒ 走 **concat demuxer** 纯流复制（快且无损）；
+ *   只有需要改分辨率/帧率时才走滤镜重编码（reencode=true）。
  */
 export function buildCodeVideoFfmpegArgs(input: {
   parts: string[];
@@ -147,21 +151,30 @@ export function buildCodeVideoFfmpegArgs(input: {
   audio?: string;
   resolution: CodeVideoResolution;
   fps: number;
+  /** true = 用滤镜重编码（分片参数不一致时）；默认 false = concat demuxer 流复制 */
+  reencode?: boolean;
+  /** concat demuxer 清单文件路径（reencode=false 时必填） */
+  concatListFile?: string;
 }): string[] {
   const args: string[] = ['-y'];
+  if (!input.reencode) {
+    // 纯流复制：concat demuxer
+    args.push('-f', 'concat', '-safe', '0', '-i', input.concatListFile || input.parts[0]);
+    if (input.audio) args.push('-i', input.audio);
+    args.push('-c:v', 'copy');
+    if (input.audio) args.push('-c:a', 'aac', '-shortest');
+    args.push('-movflags', '+faststart', input.out);
+    return args;
+  }
+  // 重编码路径：滤镜 concat
   for (const part of input.parts) args.push('-i', part);
   if (input.audio) args.push('-i', input.audio);
   const n = input.parts.length;
-  if (n > 1) {
-    const filter = input.audio
-      ? `[0:v][1:v]concat=n=${n}:v=1:a=0[v];[v][${n}:a]amix=inputs=2[a]`
-      : `${Array.from({ length: n }, (_, i) => `[${i}:v]`).join('')}concat=n=${n}:v=1:a=0[v]`;
-    args.push('-filter_complex', filter, '-map', input.audio ? '[v]' : '[v]');
-    if (input.audio) args.push('-map', '[a]');
-  } else {
-    args.push('-map', '0:v:0');
-    if (input.audio) args.push('-map', `1:a:0`, '-c:a', 'aac', '-shortest');
-  }
-  args.push('-c:v', 'copy', '-movflags', '+faststart', input.out);
+  const filter = input.audio
+    ? `${Array.from({ length: n }, (_, i) => `[${i}:v]`).join('')}concat=n=${n}:v=1:a=0[v]`
+    : `${Array.from({ length: n }, (_, i) => `[${i}:v]`).join('')}concat=n=${n}:v=1:a=0[v]`;
+  args.push('-filter_complex', filter, '-map', '[v]');
+  if (input.audio) args.push('-map', `${n}:a`, '-c:a', 'aac', '-shortest');
+  args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', input.out);
   return args;
 }

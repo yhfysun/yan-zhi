@@ -35,9 +35,12 @@ describe('code video · 审片联动闭环', () => {
   it('★ 修订后重渲染：场景 id 与项目一致，拼接命令可用', () => {
     const ids = project.scenes.map((s) => s.id);
     const parts = ids.map((id, i) => `part-${String(i).padStart(3, '0')}-${id}.mp4`);
-    const args = buildCodeVideoFfmpegArgs({ parts, out: 'demo-v2.mp4', resolution: project.resolution, fps: project.fps });
+    const args = buildCodeVideoFfmpegArgs({
+      parts, out: 'demo-v2.mp4', resolution: project.resolution, fps: project.fps, concatListFile: 'list.txt',
+    });
     expect(args).toContain('-y');
-    expect(args.join(' ')).toContain('concat=n=2');
+    expect(args.join(' ')).toContain('-f concat');
+    expect(args.join(' ')).toContain('-c:v copy');
     expect(args[args.length - 1]).toBe('demo-v2.mp4');
   });
 
