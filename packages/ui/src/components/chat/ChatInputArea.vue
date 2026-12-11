@@ -476,10 +476,14 @@
 
       <div class="input-toolbar">
         <div class="toolbar-left">
-          <!-- 6.1/6.2 上下文用量胶囊：常驻工具条左下（spec 场景「点击输入区左下角胶囊」）。
-               数据取自 useChat 的 tokenCount/tokenPercent（前端估算 + 有效窗口口径），
-               分段明细与压缩提示见 ContextUsagePill 组件内注释。 -->
+          <!-- 上下文用量胶囊（2026-12-11 分工调整）：
+               · 桌面/Web → 移到**应用底部状态栏**（AppStatusBar），与运行统计并排，工具条不再挂它；
+               · 移动端 → 仍留在工具条左下（移动端不渲染底部状态栏，TabBar 占了那一条）。
+               ★ 两侧必须 `v-if` 严格互斥、不能只靠 CSS 隐藏：el-popover 的内容 Teleport 到 body，
+                 父容器 display:none 对它无效，两份同时存在会「点一次弹两个明细」（本项目踩过）。
+               数据绑定仍在本组件（tokenCount/tokenPercent 来自 useChat），胶囊自身不变。 -->
           <ContextUsagePill
+            v-if="isMobileShell"
             :used-tokens="tokenCount"
             :limit-tokens="contextLimit"
             :declared-window="declaredContextWindow"

@@ -22,7 +22,15 @@ describe('发送按钮禁用条件（症状①②）', () => {
     const m = INPUT.match(/<el-button[^>]*class="send-btn"[^>]*\/>/);
     expect(m, '★ 找不到发送按钮').not.toBeNull();
     const btn = m![0];
-    expect(btn, '★ 发送按钮仍把 sending 挂进 disabled（任务跑着/建会话窗口期点不动）').toMatch(/:disabled="!canSubmit"/);
+    // ★ 2026-12-11 放宽：判据从「逐字等于 !canSubmit」改成「以 !canSubmit 开头 + 只允许再挂
+    //   computerControlPaused」。后者是 computer-use 的"AI 已暂停、等用户交还控制"闸门
+    //   （见 ChatInputArea 的 .computer-input-pause 提示行），与本测试要钉的
+    //   「重入锁 sending / 运行态 streaming 不许禁发送」是两回事 —— 追加消息在运行中
+    //   本就该能发（进队列），而暂停交还前发送是无意义的。
+    expect(btn, '★ 发送按钮的 disabled 不再以 canSubmit 为基础').toMatch(/:disabled="!canSubmit/);
+    expect(btn, '★ 发送按钮把 sending 挂进 disabled（任务跑着/建会话窗口期点不动）').not.toMatch(/sending/);
+    expect(btn, '★ 发送按钮把 streaming 挂进 disabled（运行中无法追加消息）').not.toMatch(/streaming/);
+    expect(btn, '★ 发送按钮内联了 canSubmit 之外的其它内容判据').not.toMatch(/uploadedFiles|quotedUrls|input\.trim/);
     expect(btn, '★ 发送按钮仍内联旧的四段式 disabled 表达式').not.toMatch(/:disabled="sending \|\|/);
     expect(btn, '★ 发送按钮未复用 canSubmit').not.toMatch(/uploadedFiles\.length === 0 && quotedUrls\.length === 0/);
   });

@@ -506,7 +506,54 @@ export const useChatStore = defineStore('chat', () => {
   // 会话级最近一次任务运行记录（2026-10-07）：驱动输入区上方运行指示的进度条 / 已用时 / 结束状态。
   //   status=running 期间由 UI 自行走秒；结束态（completed/aborted/error）由 SSE 终态事件或
   //   callLlm 的 catch/finally 落定（markRunEnd 幂等：先到者为准，finally 只兜底补 endedAt）。
-  const runStatsByConv = ref<Record<string, { status: 'running' | 'completed' | 'aborted' | 'error'; startedAt: number; endedAt?: number }>>({});
+  const runStatsByConv = ref<Record<string, {
+    status: 'running' | 'completed' | 'aborted' | 'error';
+    startedAt: number;
+    endedAt?: number;
+    /**
+     * 底部运行状态栏（2026-12-11）：本次运行的模型用量累计，来自服务端 `task:usage` 事件。
+     * 与 `llm-task-manager.ts` 的 `LlmTask.runUsage` 同口径：`calls` 是模型调用次数（显示为「步」），
+     * `precise=false` 表示 provider 没回 usage、这些数是粗估的 → 状态栏要标「估算」。
+     * 未收到过事件时整段为 undefined → 状态栏回落到前端估算口径（ContextUsagePill 那套）。
+     */
+    usage?: {
+      calls: number;
+      toolCalls: number;
+      promptTokens: number;
+      completionTokens: number;
+      cachedTokens: number;
+      llmMs: number;
+      precise: boolean;
+      at: number;
+    };
+  }>>({});
+  /**
+   * 落 `task:usage` 事件（2026-12-11）。
+   *
+   * ★ 取「最大值覆盖」而不是累加：服务端下发的是**累计值**，且断线重连会重放 `task.events`，
+   *   累加会把重放的那部分算两遍；取大者在重放/乱序/双通道重复送达下都幂等。
+   * ★ 运行记录不存在时不凭空建：`status:'running'` 由开跑路径负责写入，这里只补 usage，
+   *   避免"收到一个迟到事件就把已结束的会话标回有数据"。
+   */
+  function applyUsageEvent(convId: string, event: any): void {
+    if (!convId || !event || typeof event !== 'object') return;
+    const rec = runStatsByConv.value[convId];
+    if (!rec) return;
+    const num = (v: unknown) => (Number.isFinite(Number(v)) ? Math.max(0, Math.floor(Number(v))) : 0);
+    const calls = num(event.calls);
+    const prev = rec.usage;
+    if (prev && prev.calls > calls) return; // 重放到的旧事件：不回退
+    rec.usage = {
+      calls,
+      toolCalls: Math.max(prev?.toolCalls || 0, num(event.toolCalls)),
+      promptTokens: Math.max(prev?.promptTokens || 0, num(event.promptTokens)),
+      completionTokens: Math.max(prev?.completionTokens || 0, num(event.completionTokens)),
+      cachedTokens: Math.max(prev?.cachedTokens || 0, num(event.cachedTokens)),
+      llmMs: Math.max(prev?.llmMs || 0, num(event.llmMs)),
+      precise: !!event.precise,
+      at: Date.now(),
+    };
+  }
   /** 落定运行结束态：已结束（endedAt 已有）则不动，避免 finally 覆盖 SSE 终态 */
   function markRunEnd(convId: string, status: 'completed' | 'aborted' | 'error' = 'completed') {
     const rec = runStatsByConv.value[convId];
@@ -3561,6 +3608,12 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
             costStore.applyCostEvent(convId, event);
             break;
           }
+          // ★ 运行统计（2026-12-11，底部状态栏）：与 task:cost 一样**不进消息流** ——
+          //   落进消息就会进上下文，统计自身在推高它统计的 token（同坑 #15）。
+          case 'task:usage': {
+            applyUsageEvent(convId, event);
+            break;
+          }
           case 'task:cost_notice': {
             costStore.applyNoticeEvent(convId, event);
             break;
@@ -4624,7 +4677,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
     conversations, currentMessages, streaming, currentConvId, nextConversationSourceMeta, setNextConversationSourceMeta, mountedMcpServers, mcpDisabledTools, mcpToolAliases,
     // messagesByConv 只读暴露：宠物窗的活动气泡要跨会话读"正在执行哪个工具"（不新起订阅）
     messagesByConv,
-    runningConvIds, isConvStreaming, runStatsByConv,
+    runningConvIds, isConvStreaming, runStatsByConv, applyUsageEvent,
     browserExpanded, browserUserDismissed, browserLockInput, browserPaused, pausedConvIds,
     browserTaskActive, markBrowserTaskActive, clearBrowserTaskActive, browserHighlightManual,
     lastBrowserToolAt, browserStepSeq, resetBrowserStepSeq, BROWSER_LIVE_GRACE_MS,

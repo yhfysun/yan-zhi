@@ -696,6 +696,30 @@ interface LlmTask {
   lastPromptTokens?: number;
   cachedTokensTotal?: number;
   /**
+   * ★ 底部运行状态栏（2026-12-11）：本任务的**运行统计累计**，随每轮 `task:usage` 事件下发。
+   *
+   * 为什么要在内存里另存一份而不是让前端去查 `/llm/trajectory`：
+   * · 状态栏要"运行中实时跳动"，REST 轮询要么打爆接口要么滞后；
+   * · 这些值每轮本来就已经算出来并落库（`updateMessageContent` 的 metrics 参数），
+   *   多推一个事件是零额外查询；
+   * · 子智能体用量按既有口径（与 `totalTokens` 一致）**计入父任务**，否则状态栏会低估。
+   *
+   * `llmMs` 只累计模型耗时（不含工具执行），tok/s = completionTokens / (llmMs/1000)。
+   *
+   * 口径命名（避免与"会话轮次"混用）：
+   * · `calls` = 本任务内的**模型调用次数**（状态栏显示为「步」）；
+   * · `toolCalls` = 本任务内发起的**工具调用次数**；
+   * · 会话级「轮」由前端从 `messageRounds` 取（用户↔助手往返），不在这里重复。
+   */
+  runUsage?: {
+    calls: number;
+    toolCalls: number;
+    promptTokens: number;
+    completionTokens: number;
+    cachedTokens: number;
+    llmMs: number;
+  };
+  /**
    * ★ 费用账本内存增量（2026-10-17，方案 §3.4）—— **仅用于展示与对账**。
    *
    * ★ 阈值判定**不读这里**，读库（`conversation_usage.cost_cny`）：
@@ -795,6 +819,42 @@ function emit(task: LlmTask, event: SSEEvent) {
   }
   flushTaskChunks(task);
   emitNow(task, event);
+}
+
+/**
+ * 累计本轮模型用量并下发 `task:usage`（输入区底部运行状态栏，2026-12-11）。
+ *
+ * ★ 为什么下发**累计值**而不是本轮增量：`emitNow` 会把事件存进 `task.events` 供断线重放，
+ *   增量语义下重放会重复累加；累计语义下前端「取最大值覆盖」天然幂等（与 seq 重放同思路）。
+ * ★ 主循环与子智能体两条路径共用：子智能体计入父任务，口径与 `task.totalTokens` 一致
+ *   （子智能体的每次调用都真实消耗父任务配额，见 8510 附近既有注释）。
+ * ★ `precise=false` 表示 provider 没回 usage、这些数是按内容长度粗估的 →
+ *   前端据此标「估算」，不冒充精确值（与 ContextUsagePill 的口径纪律一致）。
+ */
+function emitRunUsage(
+  task: LlmTask,
+  d: { ms: number; promptTokens: number; completionTokens: number; cachedTokens: number; toolCalls: number; subAgent?: boolean },
+) {
+  const ru = task.runUsage
+    || (task.runUsage = { calls: 0, toolCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, llmMs: 0 });
+  ru.calls += 1;
+  ru.toolCalls += d.toolCalls || 0;
+  ru.promptTokens += d.promptTokens || 0;
+  ru.completionTokens += d.completionTokens || 0;
+  ru.cachedTokens += d.cachedTokens || 0;
+  ru.llmMs += d.ms || 0;
+  emit(task, {
+    type: 'task:usage',
+    calls: ru.calls,
+    toolCalls: ru.toolCalls,
+    promptTokens: ru.promptTokens,
+    completionTokens: ru.completionTokens,
+    cachedTokens: ru.cachedTokens,
+    llmMs: ru.llmMs,
+    roundMs: d.ms || 0,
+    precise: !!(d.promptTokens || d.completionTokens),
+    ...(d.subAgent ? { subAgent: true } : {}),
+  });
 }
 
 function rowToMsg(row: any): Message {
@@ -1683,6 +1743,8 @@ export function createTask(params: {
     spawnCount: 0,
     // 任务累计 token（只做可观测，2026-10-18 起不再参与任何停机判定）
     totalTokens: 0,
+    // 底部运行状态栏的累计口径（2026-12-11）：随每轮 task:usage 下发，见 LlmTask.runUsage 注释
+    runUsage: { calls: 0, toolCalls: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, llmMs: 0 },
     specFingerprints: new Map<string, number>(),
     backgroundSubAgents: new Map<string, BackgroundSubAgentInfo>(),
   };
@@ -4857,6 +4919,9 @@ async function runReActLoop(task: LlmTask, params: {
         // 落库前补齐缺失的 call id：避免 assistant.tool_calls 与 tool 消息无法配对而被 sanitize 剥掉，
         // 导致模型下一轮看不到自己调用过什么（详见 ensureToolCallIds 注释）。
         if (toolCallAcc.length > 0) ensureToolCallIds(toolCallAcc);
+        // ★ 本轮模型耗时只取一次：落库的 metrics 与下发的 task:usage 必须是同一个数，
+        //   否则「轨迹视图」与「状态栏」两处会差几十毫秒对不上账。
+        const roundMs = Date.now() - roundStartTs;
         updateMessageContent(
           assistantMsgId,
           fullContent,
@@ -4865,13 +4930,21 @@ async function runReActLoop(task: LlmTask, params: {
           estTokens,
           providerState,
           {
-            durationMs: Date.now() - roundStartTs,
+            durationMs: roundMs,
             promptTokens: roundPromptTokens || undefined,
             completionTokens: roundCompletionTokens || undefined,
             cachedTokens: roundCachedTokens || undefined,
           },
         );
         emit(task, { type: 'message:updated', messageId: assistantMsgId, content: fullContent, reasoning: fullReasoning, toolCalls: toolCallAcc.length > 0 ? toolCallAcc : undefined });
+        // ★ 底部运行状态栏（2026-12-11）：与上面落库的 metrics 同一批数值，零额外查询。
+        emitRunUsage(task, {
+          ms: roundMs,
+          promptTokens: roundPromptTokens || 0,
+          completionTokens: roundCompletionTokens || 0,
+          cachedTokens: roundCachedTokens || 0,
+          toolCalls: toolCallAcc.length,
+        });
 
         // 无工具调用 → 完成
         if (toolCallAcc.length === 0) {
@@ -8492,6 +8565,7 @@ async function runSubAgentImpl(
 
       // 更新助手消息（tokens 同主循环：usage 优先，缺失按内容长度粗估）
       if (toolCallAcc.length > 0) ensureToolCallIds(toolCallAcc);
+      const subRoundMs = Date.now() - subRoundStart;
       updateMessageContent(
         assistantMsgId,
         fullContent,
@@ -8500,7 +8574,7 @@ async function runSubAgentImpl(
         usageTokens || Math.round((fullContent.length + fullReasoning.length) / 2),
         providerState,
         {
-          durationMs: Date.now() - subRoundStart,
+          durationMs: subRoundMs,
           promptTokens: subPromptTokens || undefined,
           completionTokens: subCompletionTokens || undefined,
           cachedTokens: subCachedTokens || undefined,
@@ -8511,6 +8585,15 @@ async function runSubAgentImpl(
       //   （口径：子智能体的每次 LLM 调用都真实消耗父任务的配额）。
       //   ★ 2026-10-18：只做可观测 —— 原预算闸已退役，不再据此停子智能体。
       task.totalTokens = (task.totalTokens || 0) + (usageTokens || Math.round((fullContent.length + fullReasoning.length) / 2));
+      // ★ 底部运行状态栏（2026-12-11）：与 totalTokens 同口径计入父任务，否则状态栏会低估。
+      emitRunUsage(task, {
+        ms: subRoundMs,
+        promptTokens: subPromptTokens || 0,
+        completionTokens: subCompletionTokens || 0,
+        cachedTokens: subCachedTokens || 0,
+        toolCalls: toolCallAcc.length,
+        subAgent: true,
+      });
 
       // 无工具调用 → 子智能体完成
       if (toolCallAcc.length === 0) {

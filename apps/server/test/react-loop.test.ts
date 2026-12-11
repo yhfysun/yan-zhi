@@ -364,6 +364,62 @@ describe('ReActLoopHistoryReplay', () => {
   });
 
   // ─────────────────────────────────────────────────────────────────────
+  // 底部运行状态栏（2026-12-11）：每轮模型调用必须下发 `task:usage`
+  //   ★ 钉三件事：
+  //     ① 事件确实发出（前端底栏的轮/步/tok·s/缓存命中全靠它，REST 轮询不做）；
+  //     ② 数值是**累计值**而不是增量 —— `emitNow` 会把事件存进 task.events 供断线重放，
+  //        增量语义下重放一次就把 token 算两遍，状态栏数字会凭空翻倍；
+  //     ③ `precise` 随 provider 是否回 usage 变化 —— 没回时前端要标「估算」，不能冒充精确值。
+  // ─────────────────────────────────────────────────────────────────────
+  it('场景1b: task:usage 每轮下发，且是累计口径（precise=true）', async () => {
+    const convId = 'conv_test_usage';
+    hoisted.conversations[convId] = { id: convId, user_id: USER_ID, title: '状态栏用量', agent_id: AGENT_ID, platform_id: PLATFORM_ID, model_id: MODEL_ID };
+
+    hoisted.llmChunksQueue.push([
+      { delta: { content: '[TOOL_CALL]{"name":"file_read","arguments":{"path":"2026年值得入手的手机推荐"}}[/TOOL_CALL]' }, usage: { promptTokens: 1200, completionTokens: 40, cachedTokens: 900 }, finishReason: 'tool_calls', terminated: true },
+    ]);
+    hoisted.llmChunksQueue.push([
+      { delta: { content: '好了，就这些。' }, usage: { promptTokens: 1500, completionTokens: 20, cachedTokens: 1200 }, finishReason: 'stop', terminated: true },
+    ]);
+
+    const taskId = createTask({ conversationId: convId, userId: USER_ID, platformId: PLATFORM_ID, modelId: MODEL_ID, userContent: '状态栏用量', agentId: AGENT_ID });
+    const { events, unsubscribe } = collectEvents(taskId);
+    await waitForTaskDone(taskId);
+    unsubscribe();
+
+    const usage = events.filter(e => e.type === 'task:usage');
+    expect(usage.length, '★ 一轮都没下发 task:usage → 底部状态栏永远空态').toBeGreaterThanOrEqual(2);
+    expect(usage[0].calls).toBe(1);
+    // 累计口径：最后一条的 calls 必须等于事件条数（每条对应一次模型调用）
+    expect(usage[usage.length - 1].calls).toBe(usage.length);
+    // 且是累加值，不是本轮增量
+    expect(usage[usage.length - 1].promptTokens).toBeGreaterThanOrEqual(2700);
+    expect(usage[usage.length - 1].cachedTokens).toBeGreaterThanOrEqual(2100);
+    expect(usage[usage.length - 1].completionTokens).toBeGreaterThanOrEqual(60);
+    expect(usage[usage.length - 1].precise).toBe(true);
+    expect(usage[usage.length - 1].llmMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it('场景1c: provider 不回 usage 时仍下发，但标 precise=false', async () => {
+    const convId = 'conv_test_usage_est';
+    hoisted.conversations[convId] = { id: convId, user_id: USER_ID, title: '状态栏估算', agent_id: AGENT_ID, platform_id: PLATFORM_ID, model_id: MODEL_ID };
+    hoisted.llmChunksQueue.push([
+      { delta: { content: '没有 usage 的一轮，直接回答。' }, finishReason: 'stop', terminated: true },
+    ]);
+
+    const taskId = createTask({ conversationId: convId, userId: USER_ID, platformId: PLATFORM_ID, modelId: MODEL_ID, userContent: '状态栏估算', agentId: AGENT_ID });
+    const { events, unsubscribe } = collectEvents(taskId);
+    await waitForTaskDone(taskId);
+    unsubscribe();
+
+    const usage = events.filter(e => e.type === 'task:usage');
+    expect(usage.length).toBeGreaterThanOrEqual(1);
+    const last = usage[usage.length - 1];
+    expect(last.calls).toBe(usage.length);
+    expect(last.precise, '★ provider 没回 usage 却标精确 → 状态栏会把粗估当真实数字').toBe(false);
+  });
+
+  // ─────────────────────────────────────────────────────────────────────
   // 场景2 (历史会话 71453caf): "分析今年哪些手机值得入手"
   //   历史故障: web_search → fetch failed → web_search(arguments={}) → "query is required" → 卡死
   //   修复后: 缺参由后端前置校验拦下并给出可自纠指引 → 模型据此修正 → 继续回答 → completed
