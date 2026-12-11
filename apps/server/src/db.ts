@@ -6298,6 +6298,13 @@ try {
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_memory_node_id ON memory(node_id)');
 } catch {}
+// ★ Octop 对照优化 ②（2026-12-11）：近义检索短语列，仅入词法索引助召回，不参与答案回注。
+try {
+  const cols = db.prepare(`SELECT name FROM pragma_table_info('memory')`).all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'search_phrases')) {
+    db.exec('ALTER TABLE memory ADD COLUMN search_phrases TEXT');
+  }
+} catch {}
 
 // ===== 记忆治理：候选 → 人工/策略决策 → 正式记忆 =====
 // 候选、决策、墓碑三张表与 memory 分权：只有候选能等待批准，只有决策能改变正式记忆，

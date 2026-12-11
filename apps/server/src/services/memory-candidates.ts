@@ -248,6 +248,12 @@ export async function submitMemoryCandidates(
   const result = { created: 0, autoApproved: 0, pending: 0, skippedSensitive: 0, ids: [] as string[] };
   const cfg = getMemoryGovernanceConfig();
 
+  // ★ Octop 对照优化 ③（2026-12-11）：候选落库整批原子化。
+  //   阶段A 用同步事务插入所有 memory_candidate，任一条抛错即整轮回滚；调用方随后 failMemoryExtractJob
+  //   不推进游标，杜绝「游标前移、候选半批可见」被 listMemoryCandidates 读到的幽灵状态。
+  //   auto-approve 内含异步 embedText，故移到阶段B（事务外），逐条失败降级为待确认、不回滚候选。
+  const toAutoApprove: Array<{ id: string; input: MemoryCandidateInput }> = [];
+  db.transaction(() => {
   for (const raw of inputs) {
     const content = String(raw.content || '').trim();
     if (!content) continue;
@@ -314,14 +320,20 @@ export async function submitMemoryCandidates(
     result.ids.push(id);
 
     if (shouldAutoApproveMemoryCandidate(cfg.mode, input)) {
-      try {
-        await decideMemoryCandidate(userId, id, 'approve', `policy:${cfg.mode}`, 'policy', '状态满足当前记忆模式，自动生效');
-        result.autoApproved++;
-      } catch (e: any) {
-        logger.warn('[memory-candidate] 自动生效失败，保留待确认:', e?.message || e);
-        result.pending++;
-      }
+      toAutoApprove.push({ id, input });
     } else {
+      result.pending++;
+    }
+  }
+  })();
+
+  // 阶段B：事务外异步 auto-approve；单条失败仅让该候选停在待确认，不回滚已提交的候选。
+  for (const { id, input } of toAutoApprove) {
+    try {
+      await decideMemoryCandidate(userId, id, 'approve', `policy:${cfg.mode}`, 'policy', '状态满足当前记忆模式，自动生效');
+      result.autoApproved++;
+    } catch (e: any) {
+      logger.warn('[memory-candidate] 自动生效失败，保留待确认:', e?.message || e);
       result.pending++;
     }
   }
@@ -512,6 +524,8 @@ async function applyCandidate(
       kind: candidate.kind,
       confidence: candidate.confidence,
       sourceJson: source,
+      // ★ Octop 对照优化 ②：仅助召回的近义检索短语，落在 search_phrases 列，不并入 content
+      phrases: Array.isArray(source.phrases) ? source.phrases.map(String) : undefined,
     }],
     'candidate',
   );

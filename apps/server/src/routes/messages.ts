@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { authMiddleware } from '../auth.js';
 import { db } from '../db.js';
 import { hydrateSnapshot } from '../services/context-snapshot.js';
+import { markEvidenceLostForMessages } from '../services/memory-service.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -53,6 +54,8 @@ router.delete('/:mid', (req: Request, res: Response) => {
   const row = db.prepare('SELECT * FROM message WHERE id = ? AND user_id = ?').get(mid, userId);
   if (!row) { res.status(404).json({ error: '消息不存在' }); return; }
   db.prepare('DELETE FROM message WHERE id = ?').run(mid);
+  // ★ Octop 对照优化 ⑥：该消息若是活跃记忆的证据来源，标记证据失效（召回层随后排除）。
+  markEvidenceLostForMessages(userId, [mid]);
   res.json({ ok: true });
 });
 

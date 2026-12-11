@@ -274,6 +274,18 @@ async function appendLineWithHeader(
   pruneSerialChains(memoryFileChains, 500); // 上限兜底（防链表随文件数无限增长）
 }
 
+/**
+ * ★ Octop 对照优化 ⑤：用户手改空间档案后，异步检出疑似矛盾的旧自动记忆 → supersede 候选（人审）。
+ * best-effort：动态 import、异常吞掉、不 await 阻塞写路径，绝不影响档案写入本身。
+ */
+function maybeReconcileProfile(userId: string, spaceId: string, handLines: string[]): void {
+  const lines = (handLines || []).map((s) => String(s || '').trim()).filter(Boolean);
+  if (!lines.length) return;
+  import('./memory-profile-reconcile.js')
+    .then((m) => m.reconcileProfileWithHandEdits(userId, spaceId, lines))
+    .catch((e) => logger.warn('[space-memory] 档案对账失败（不影响写入）:', e?.message || e));
+}
+
 /** 整体写入空间记忆文件（覆盖） */
 export async function writeSpaceMemory(
   userId: string,
@@ -312,6 +324,12 @@ export async function writeSpaceMemory(
     { path: filePath, chars: before.length, backupPath },
     { path: filePath, chars: text.length, backupPath },
   );
+  // ★ Octop 对照优化 ⑤：人工整体覆盖档案 → 对新增行做异步对账（仅取相对旧内容新增的行）。
+  if (actor.type === 'human') {
+    const beforeSet = new Set(before.split('\n').map((l) => l.trim()).filter(Boolean));
+    const added = text.split('\n').map((l) => l.trim()).filter((l) => l && !beforeSet.has(l));
+    maybeReconcileProfile(space.user_id, space.id, added);
+  }
   return { spaceId: space.id, path: filePath, size: Buffer.byteLength(text, 'utf-8') };
 }
 
@@ -346,6 +364,8 @@ export async function appendSpaceMemory(
     { path: filePath, backupPath },
     { path: filePath, backupPath, entry: line.slice(0, 500) },
   );
+  // ★ Octop 对照优化 ⑤：人工追加档案条目 → 对这条新事实做异步对账。
+  if (actor.type === 'human') maybeReconcileProfile(space.user_id, space.id, [line]);
   return { spaceId: space.id, path: filePath, appended: true };
 }
 

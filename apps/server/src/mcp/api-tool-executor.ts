@@ -37,6 +37,7 @@ import {
   bumpMemoryUsage,
   retrieveRelevantMemories,
   writeMemoryItems,
+  markEvidenceLostForMessages,
 } from '../services/memory-service.js';
 import { deleteMemoryWithRecovery, recordMemoryDecision } from '../services/memory-candidates.js';
 import {
@@ -5177,6 +5178,8 @@ export async function executeApiTool(
       case 'api_message_delete': {
         const uid = requireUser(userId);
         db.prepare('DELETE FROM message WHERE id = ? AND user_id = ?').run(str(args, 'id'), uid);
+        // ★ Octop 对照优化 ⑥：被删消息若是活跃记忆的证据来源，标记证据失效。
+        markEvidenceLostForMessages(uid, [str(args, 'id')]);
         return ok({ deleted: true });
       }
 

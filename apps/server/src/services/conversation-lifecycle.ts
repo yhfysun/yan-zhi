@@ -16,6 +16,7 @@
  */
 import { db, clearMessageSummaries } from '../db.js';
 import { clearAuthorization } from './path-guard.js';
+import { markEvidenceLostForMessages } from './memory-service.js';
 
 /** 列表 scope 取值。非法值一律按 'active' 处理 —— 宁可少显示，不能把已删/已归档漏进主列表 */
 export type LifecycleScope = 'active' | 'archived' | 'trashed' | 'all';
@@ -46,7 +47,11 @@ export function lifecycleOf(row: { archived_at?: number | null; deleted_at?: num
 
 /** ★★★ 唯一的真删出口。任何地方要抹会话都必须调它，不许再手写 DELETE FROM conversation */
 export function hardDeleteRow(cid: string): void {
+  // ★ Octop 对照优化 ⑥：先取本会话消息与其主人，删除后把引用它们为证据的活跃记忆标记失效。
+  const owner = (db.prepare('SELECT user_id FROM conversation WHERE id = ?').get(cid) as any)?.user_id as string | undefined;
+  const msgIds = (db.prepare('SELECT id FROM message WHERE conversation_id = ?').all(cid) as any[]).map((r) => String(r.id));
   db.prepare('DELETE FROM message WHERE conversation_id = ?').run(cid);
+  if (owner && msgIds.length) markEvidenceLostForMessages(owner, msgIds);
   // 下面每一项都是「会话的派生物 / 会话级状态」，漏一个就是孤儿数据或脏内存。
   // ★ 新增任何带 conversation_id 的表/内存状态，都要补到这里
   //   （历史上 message_summary、task_plan_item、path-guard 授权都是事后才补的）。

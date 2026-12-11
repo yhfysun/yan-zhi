@@ -41,7 +41,7 @@ import {
   retrieveRelevantMemories, formatMemoryContext, bumpMemoryUsage,
   flushMemoriesBeforeCompression, parseExtractedItems,
   getStableMemoryIndex, formatStableMemoryContext,
-  getMemoryMapIndex, formatNodeOverview,
+  getMemoryMapIndex, formatNodeOverview, getInjectionConfig,
   startMemoryVectorBackfill,
 } from './services/memory-service.js';
 import { submitMemoryCandidates } from './services/memory-candidates.js';
@@ -59,6 +59,7 @@ import {
   type MemoryExtractSnapshot,
 } from './services/memory-extract-jobs.js';
 import { verifyMemoryEvidence } from './services/memory-evidence.js';
+import { filterByFieldAssertion } from './services/memory-field-verify.js';
 import { recordExecutionCheckpoint } from './services/execution-checkpoints.js';
 import { appendGoalEvent } from './services/goal-store.js';
 import { loadSpaceMemoryForConversation, formatSpaceMemoryContext, appendTaskDecision, loadTaskMemoryForConversation, formatTaskMemoryContext, appendTaskProgress, readTaskProgressForConversation, formatProgressContext } from './services/space-memory.js';
@@ -4090,11 +4091,15 @@ async function runReActLoop(task: LlmTask, params: {
     let dynamicMemoryContext = '';
     if (params.userContent) {
       try {
-        const mems = await retrieveRelevantMemories(userId, params.agentId ?? null, params.userContent, {
+        let mems = await retrieveRelevantMemories(userId, params.agentId ?? null, params.userContent, {
           conversationId: convId,
           excludeIds: stableMemoryIds,
           includeTrace: true,
         });
+        // ★ Octop 对照优化 ④：注入侧字段级证据核验，剔除答非所问的候选（可配置回退）
+        if (mems.length && getInjectionConfig().enableFieldVerify) {
+          mems = filterByFieldAssertion(params.userContent, mems);
+        }
         if (mems.length) {
           dynamicMemoryContext = formatMemoryContext(mems);
           // 记忆地图 L1：本轮命中主题概览，随 query 变化 → 只进动态段
@@ -9104,8 +9109,10 @@ async function extractMemoryFromConversation(job: MemoryExtractJobRow): Promise<
       content: '你是记忆抽取助手。从对话中抽取「值得长期记住的用户信息」，最多 8 条，输出 JSON 数组。'
         + '每项必须形如 {"type":"agent|session|daily","kind":"preference|decision|fact|experience|reference",'
         + '"sourceType":"user_statement|assistant_inference","evidenceMessageId":"对话里的消息 ID",'
-        + '"evidenceQuote":"该消息中的原文片段","risk":"low|medium|high","confidence":0.0,"content":"一句话事实"}。'
+        + '"evidenceQuote":"该消息中的原文片段","risk":"low|medium|high","confidence":0.0,"content":"一句话事实",'
+        + '"phrases":["用户日后可能用来问这件事的口语化说法，最多3个"]}。'
         + 'agent=稳定的用户偏好/背景；daily=当天的重要事件/进展；session=本会话的上下文结论。'
+        + 'phrases 只是给该项补的近义检索别名（换种说法/缩写/同义词），仅帮助日后召回，绝不改变或替代 content 的事实表述；没把握可省略或给 []。'
         + '只有用户在对话中直接明确表达的内容才能标为 user_statement；助手推断必须标为 assistant_inference。'
         + 'evidenceMessageId 和 evidenceQuote 必须来自同一角色、同一消息；不能编造。'
         + '若新信息与既有认知矛盾，可加 "conflictsWith" 字段并把 risk 标为 high。'
@@ -9166,6 +9173,8 @@ async function extractMemoryFromConversation(job: MemoryExtractJobRow): Promise<
           snapshotMessageIds: [...snapshotIds],
           sourceType,
           conflictsWith: typeof x.conflictsWith === 'string' ? x.conflictsWith : undefined,
+          // ★ Octop 对照优化 ②：近义检索短语随候选留存，批准写入时落 search_phrases（仅助检索）
+          phrases: Array.isArray(x.phrases) ? x.phrases.map((s: unknown) => String(s).trim()).filter(Boolean).slice(0, 3) : undefined,
           evidenceMessageId: evidence.messageId || x.evidenceMessageId,
           evidenceQuote: evidence.quote || x.evidenceQuote,
           evidenceValidated: evidence.valid,

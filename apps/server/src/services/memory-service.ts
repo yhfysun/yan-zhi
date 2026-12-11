@@ -294,6 +294,20 @@ export interface MemoryInjectionConfig {
   topK: number;
   weights: { rel: number; rec: number; type: number };
   taus: { session: number; daily: number; agent: number; profile: number };
+  /**
+   * ★ Octop 对照优化 ①（2026-12-11）：无向量降级路径的词法覆盖率下限。
+   * 仅当候选既无向量命中、又无 embedding 可比（走词面命中率兜底打分）时生效：
+   * 命中 query 分词的覆盖率 `hits/qTokens.length` 低于此值即判"字面凑数"直接丢弃，
+   * 防止单个高频二元组撑出 rel=0.3 底分再叠加 recency 挤占 top-K。
+   * 0 = 关闭（向后兼容旧行为）。
+   */
+  minTokenCoverage: number;
+  /**
+   * ★ Octop 对照优化 ④（2026-12-11）：注入侧字段级证据核验开关。
+   * 当 query 明确索要某类有固定值形态的字段（电话/邮箱/链接/日期/数量）时，
+   * 剔除正文不含该类型具体值的候选，压制"词面高重合但答非所问"的误注入。默认开启，可置 false 回退。
+   */
+  enableFieldVerify: boolean;
 }
 
 const DEFAULT_INJECTION_CONFIG: MemoryInjectionConfig = {
@@ -306,6 +320,9 @@ const DEFAULT_INJECTION_CONFIG: MemoryInjectionConfig = {
   topK: 12,
   weights: { rel: 0.55, rec: 0.30, type: 0.15 },
   taus: { session: 3, daily: 5, agent: 30, profile: 30 },
+  // 保守默认：中文二元组下约要求命中 ≥2 个 query 分词，压掉单高频词撑底分；可回退 0 关闭。
+  minTokenCoverage: 0.16,
+  enableFieldVerify: true,
 };
 
 /** 向量检索的最小相关性：余弦低于此值视为主题无关，不注入 */
@@ -346,11 +363,73 @@ interface CachedMemItem {
   metadata: any; kind: string; status: string; confidence: number;
   /** 记忆地图节点；NULL = 存量未分类，始终保底参与召回 */
   nodeId: string | null;
+  /**
+   * ★ Octop 对照优化 ②：content + 近义检索短语，仅供词法命中判定，绝不回注为答案。
+   * 无 phrases 时等于 content，向后兼容旧召回行为。
+   */
+  searchText: string;
+}
+
+/** 从 search_phrases 列（JSON 数组或空）拼出仅供词法命中用的检索文本 */
+function buildSearchText(content: string, phrasesRaw: unknown): string {
+  let phrases: string[] = [];
+  if (Array.isArray(phrasesRaw)) phrases = phrasesRaw.map(String);
+  else if (typeof phrasesRaw === 'string' && phrasesRaw.trim()) {
+    try { const p = JSON.parse(phrasesRaw); if (Array.isArray(p)) phrases = p.map(String); } catch {}
+  }
+  const extra = phrases.map((s) => String(s || '').trim()).filter(Boolean).join(' ');
+  return extra ? `${content} ${extra}` : content;
 }
 const embCache = new Map<string, { items: CachedMemItem[]; loadedAt: number }>();
 
 export function bumpMemoryCache(userId: string): void {
   embCache.delete(userId);
+}
+
+/**
+ * ★ Octop 对照优化 ⑥（2026-12-11）：L0 原始证据清理保护。
+ * 当被「活跃记忆」引用为证据的原始消息被删除（单条删除 / 会话硬删 / 清回收站）时，
+ * 把对应记忆的 `source_json.evidenceMessageId` 命中项标记 `evidenceLost`、撤回 `evidenceValidated`，
+ * 并让召回层排除它（宁空勿错：无法回原文核对的记忆不再当作已核实注入）。软保留、可复核，不硬删记忆。
+ * 只精确匹配 source_json.evidenceMessageId（非 snapshotMessageIds 整窗），避免误伤同窗其它记忆。
+ */
+export function markEvidenceLostForMessages(userId: string, messageIds: Array<string | null | undefined>): number {
+  const ids = new Set((messageIds || []).map((x) => String(x || '')).filter(Boolean));
+  if (!ids.size) return 0;
+  let rows: any[] = [];
+  try {
+    rows = db.prepare(
+      `SELECT id, metadata_json, source_json FROM memory
+       WHERE user_id = ? AND COALESCE(status, 'active') = 'active'
+         AND source_json IS NOT NULL AND source_json LIKE '%evidenceMessageId%'`,
+    ).all(userId) as any[];
+  } catch {
+    return 0;
+  }
+  if (!rows.length) return 0;
+  let touched = 0;
+  const run = () => {
+    for (const r of rows) {
+      let src: any;
+      try { src = JSON.parse(r.source_json || '{}'); } catch { continue; }
+      const ev = String(src.evidenceMessageId || '');
+      if (!ev || !ids.has(ev) || src.evidenceLost) continue;
+      let meta: any = {};
+      try { meta = JSON.parse(r.metadata_json || '{}'); } catch {}
+      src = { ...src, evidenceLost: true, evidenceValidated: false, evidenceLostAt: Date.now() };
+      meta = { ...meta, evidenceLost: true };
+      db.prepare('UPDATE memory SET source_json = ?, metadata_json = ? WHERE id = ?')
+        .run(JSON.stringify(src), JSON.stringify(meta), r.id);
+      touched++;
+    }
+  };
+  try {
+    db.transaction(run)();
+  } catch {
+    return 0;
+  }
+  if (touched) bumpMemoryCache(userId);
+  return touched;
 }
 
 function loadCachedItems(userId: string): CachedMemItem[] {
@@ -359,7 +438,7 @@ function loadCachedItems(userId: string): CachedMemItem[] {
   const rows = db.prepare(
     `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
             COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
-            COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
+            COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence, search_phrases
      FROM memory WHERE user_id = ? AND COALESCE(status, 'active') = 'active'`,
   ).all(userId) as any[];
   const items: CachedMemItem[] = rows.map((r) => ({
@@ -378,6 +457,7 @@ function loadCachedItems(userId: string): CachedMemItem[] {
     status: r.status || 'active',
     confidence: Number(r.confidence ?? 1),
     nodeId: r.node_id || null,
+    searchText: buildSearchText(r.content || '', r.search_phrases),
   }));
   embCache.set(userId, { items, loadedAt: Date.now() });
   return items;
@@ -401,6 +481,7 @@ function cachedItemFromRow(r: any): CachedMemItem {
     status: r.status || 'active',
     confidence: Number(r.confidence ?? 1),
     nodeId: r.node_id || null,
+    searchText: buildSearchText(r.content || '', r.search_phrases),
   };
 }
 
@@ -681,12 +762,12 @@ export async function retrieveRelevantMemories(
     const keywordRows: any[] = [];
     if (qTokens.length) {
       try {
-        const where = qTokens.slice(0, 6).map(() => 'content LIKE ?').join(' OR ');
-        const args = qTokens.slice(0, 6).map((t) => `%${t}%`);
+        const where = qTokens.slice(0, 6).map(() => '(content LIKE ? OR search_phrases LIKE ?)').join(' OR ');
+        const args = qTokens.slice(0, 6).flatMap((t) => [`%${t}%`, `%${t}%`]);
         keywordRows.push(...db.prepare(
           `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
                   COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
-                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
+                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence, search_phrases
            FROM memory
            WHERE user_id = ? AND COALESCE(status, 'active') = 'active' AND (${where})
            ORDER BY last_used_at DESC LIMIT 100`,
@@ -702,7 +783,7 @@ export async function retrieveRelevantMemories(
         const rows = db.prepare(
           `SELECT rowid, id, agent_id, content, embedding, metadata_json, created_at, last_used_at, type, node_id,
                   COALESCE(use_count, 0) AS use_count, COALESCE(kind, 'fact') AS kind,
-                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence
+                  COALESCE(status, 'active') AS status, COALESCE(confidence, 1) AS confidence, search_phrases
            FROM memory WHERE user_id = ? AND rowid IN (${ph})`,
         ).all(userId, ...rowids) as any[];
         for (const row of rows) byRowid.set(Number(row.rowid), row);
@@ -728,6 +809,8 @@ export async function retrieveRelevantMemories(
     // 目录筛选：只过滤已挂节点的新记忆；存量 node_id=NULL 保底参与
     if (allowedNodeIds && m.nodeId && !allowedNodeIds.has(m.nodeId)) return false;
     if (m.status !== 'active' || m.metadata?.superseded_by) return false;
+    // ★ Octop 对照优化 ⑥：证据来源已被删除的记忆（无法回原文核对）不再注入。
+    if (m.metadata?.evidenceLost) return false;
     if (m.type === 'session') {
       return !!opts.conversationId && m.metadata?.conversationId === opts.conversationId;
     }
@@ -750,19 +833,23 @@ export async function retrieveRelevantMemories(
       rel = Math.max(0, Math.min(1, cosine(qVec, m.vec)));
     } else {
       // 降级：词面命中率
-      const hits = qTokens.filter((t) => m.content.toLowerCase().includes(t)).length;
-      rel = 0.3 + 0.4 * (qTokens.length ? hits / qTokens.length : 0);
+      const hits = qTokens.filter((t) => m.searchText.toLowerCase().includes(t)).length;
+      const coverage = qTokens.length ? hits / qTokens.length : 0;
+      // ★ Octop 对照优化 ①：降级路径上覆盖率过低的候选直接出局，
+      //   早于 recency/type 叠加，防止单个高频词撑出 rel 底分挤占 top-K。
+      if (cfg.minTokenCoverage > 0 && coverage < cfg.minTokenCoverage) return null;
+      rel = 0.3 + 0.4 * coverage;
     }
     // 相关性下限：向量余弦过低 = 主题无关；降级模式下词面零命中 = 无关。
     // 不过滤会让完全无关的查询也注入 top-K 噪声记忆。
     if (vectorRel !== undefined || (qVec && m.vec)) {
       if (rel < MIN_REL) return null;
     } else {
-      const hits = qTokens.filter((t) => m.content.toLowerCase().includes(t)).length;
+      const hits = qTokens.filter((t) => m.searchText.toLowerCase().includes(t)).length;
       if (hits === 0) return null;
     }
     // 词面叠加分（弱信号，最多 +0.1，帮助向量模型区分同义条目）
-    const hits = qTokens.filter((t) => m.content.toLowerCase().includes(t)).length;
+    const hits = qTokens.filter((t) => m.searchText.toLowerCase().includes(t)).length;
     if (qTokens.length && hits > 0) rel = Math.min(1, rel + 0.1 * Math.min(hits / qTokens.length, 1));
 
     // recency
@@ -1000,6 +1087,11 @@ export interface MemoryWriteItem {
   sourceJson?: Record<string, unknown>;
   /** 与既有记忆语义冲突时，被取代的旧记忆 id（LLM 抽取标注） */
   conflictsWith?: string;
+  /**
+   * ★ Octop 对照优化 ②（2026-12-11）：抽取期顺手产的近义检索短语（≤3，口语改写）。
+   * 仅写入词法索引（search_phrases 列）助召回，**绝不参与 content 答案回注**。
+   */
+  phrases?: string[];
 }
 
 export interface WriteResult {
@@ -1146,7 +1238,7 @@ export async function writeMemoryItems(
 function insertMemory(
   userId: string, agentId: string | null, content: string,
   tags: string[] | undefined, metadata: Record<string, any> | undefined,
-  type: string, emb?: number[] | null, options?: Pick<MemoryWriteItem, 'kind' | 'confidence' | 'sourceJson'>,
+  type: string, emb?: number[] | null, options?: Pick<MemoryWriteItem, 'kind' | 'confidence' | 'sourceJson' | 'phrases'>,
 ): string {
   const id = 'mem_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const embBytes = emb !== undefined ? vecToBytes(emb) : null;
@@ -1155,12 +1247,18 @@ function insertMemory(
   const storeAgentId = type === 'profile' ? null : agentId;
   const meta = redactSensitiveMemoryData({ ...(metadata || {}) });
   const tagsJson = JSON.stringify(redactSensitiveMemoryData(Array.isArray(tags) ? tags : []));
+  // ★ Octop 对照优化 ②：近义检索短语仅入词法索引，去重截断 ≤3，正文不含。
+  const phrasesJson = (() => {
+    const raw = Array.isArray(options?.phrases) ? options!.phrases! : [];
+    const clean = [...new Set(raw.map((s) => String(s || '').trim()).filter(Boolean))].slice(0, 3);
+    return clean.length ? JSON.stringify(clean) : null;
+  })();
   if (type === 'daily' && !meta.date) meta.date = new Date().toISOString().slice(0, 10);
   db.prepare(
     `INSERT INTO memory
      (id, user_id, agent_id, content, tags_json, metadata_json, embedding, created_at, last_used_at,
-      type, kind, status, confidence, source_json)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+      type, kind, status, confidence, source_json, search_phrases)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
   ).run(
     id,
     userId,
@@ -1175,6 +1273,7 @@ function insertMemory(
     options?.kind || 'fact',
     Math.max(0, Math.min(1, Number(options?.confidence ?? 1))),
     options?.sourceJson ? JSON.stringify(redactSensitiveMemoryData(options.sourceJson)) : null,
+    phrasesJson,
   );
   syncMemoryVectorByMemoryId(id);
   return id;
