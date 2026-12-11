@@ -69,13 +69,13 @@ import { useChatStore } from '../../stores/chat';
 import { toWindowsPath } from '../../utils/file-open';
 import { stampedFileName } from '../../utils/download-name';
 import {
-  absoluteMediaSrc,
   openMediaMenu,
   openMediaViewer,
   openMediaHover,
   closeMediaHover,
-  type MediaTarget,
 } from '../../composables/useMediaPreview';
+// 媒体寻址与失败回退：与「会话图片总览带」共用同一份实现（见 utils/conversation-file-media.ts）
+import { isImage, isVideo, hasThumb, mediaOf, useConversationFileMedia } from '../../utils/conversation-file-media';
 // 移动端：交付物卡片没有右键，长按即弹出「另存为 / 打开目录 / 复制」菜单
 import { bindLongPress } from '../../composables/useLongPress';
 
@@ -131,20 +131,6 @@ const showToggle = computed(() => props.files.length > collapseCap.value);
 // 换一轮消息（文件集合变化）时复位展开态，不把上一轮的展开带到下一轮
 watch(() => props.files.map((f) => f.id).join('|'), () => { expanded.value = false; });
 
-const IMAGE_EXT_RE = /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i;
-const VIDEO_EXT_RE = /\.(mp4|webm|mov|m4v|ogg)$/i;
-
-function isVideo(f: ConversationFile): boolean {
-  return (f.mimeType || '').startsWith('video/') || VIDEO_EXT_RE.test(f.name || '');
-}
-function isImage(f: ConversationFile): boolean {
-  return (f.mimeType || '').startsWith('image/') || IMAGE_EXT_RE.test(f.name || '');
-}
-/** 图片 / 视频才有缩略图；其余（docx / md / xlsx…）只出文件名卡 */
-function hasThumb(f: ConversationFile): boolean {
-  return isVideo(f) || isImage(f);
-}
-
 /* ===== 文档类交付物的类型标识（2026-10-30）=====
  * 无缩略图卡此前留空，网格拉伸后中间一坨空白；改为「按扩展名给图标 + 扩展名角标」。 */
 type FileKind = 'doc' | 'pdf' | 'sheet' | 'slide' | 'audio' | 'archive' | 'code' | 'file';
@@ -178,65 +164,8 @@ function extLabel(f: ConversationFile): string {
   return ext ? ext.slice(0, 4).toUpperCase() : 'FILE';
 }
 
-/**
- * 媒体访问地址：统一走服务端 /api/generated 三段式（会话 id + 文件名唯一定位到交付目录）。
- * 桌面端也一样 —— 直接把本地绝对路径喂给 <img>/<video> 是不成立的：
- * 渲染进程页面是 http(s) 源，`C:/...` 会被 URL 解析器当成 c: 协议，图直接裂。
- * 只有拿不到会话 id 的历史数据才退回本地路径（至少还能交给系统打开）。
- */
-function plainSrc(f: ConversationFile): string {
-  const name = (f.name || '').replace(/[?#].*$/, '');
-  if (f.conversationId && name) {
-    const kind = isVideo(f) ? 'videos' : 'images';
-    return absoluteMediaSrc(`/api/generated/${kind}/${f.conversationId}/${encodeURIComponent(name)}`);
-  }
-  return (f.path || '').replace(/\\/g, '/');
-}
-
-/** 缩略图地址：视频补 #t=0.1 媒体片段，preload=metadata 即渲染出首帧画面 */
-function thumbSrc(f: ConversationFile): string {
-  // 已触发过加载失败的文件改用本地绝对路径直读（见 onThumbError）
-  if (fallbackSrcs.value[f.id]) return fallbackSrcs.value[f.id]!;
-  const src = plainSrc(f);
-  if (!src) return '';
-  if (isVideo(f)) return src.includes('#') ? src : `${src}#t=0.1`;
-  return src;
-}
-
-/**
- * 缩略图加载失败时的回退：桌面端改用 file:// 直读本地文件。
- *
- * 为什么需要：plainSrc 走的是服务端 /api/generated 三段式，若服务端未启动、
- * 路由 404（如文件名不在白名单）或产物已被清理，图会裂且没有任何提示。
- * 桌面端页面本身是 file:// 源，本地文件可直接读，作为最后兜底。
- * 只在第一次失败时切换（避免失败→换源→再失败的死循环）。
- */
-const fallbackSrcs = ref<Record<string, string>>({});
-/** 文件已不存在：主源 404 且无可用回退（或回退也失败）→ 卡片显示占位，不再静默裂图 */
-const missingFiles = ref<Record<string, boolean>>({});
-function onThumbError(f: ConversationFile) {
-  // ★ 已回退过还失败 = file:// 也读不到 → 文件物理不存在，显示占位（终态，不再循环）
-  if (fallbackSrcs.value[f.id]) {
-    missingFiles.value = { ...missingFiles.value, [f.id]: true };
-    return;
-  }
-  // ★ file:// 回退只在"页面本身是 file:// 源"（打包版桌面端）下可行；
-  //   dev 页面是 http://localhost 源，Chromium 必然拦截 file:// 子资源
-  //   （报 "Not allowed to load local resource"，实测误导排障——多数是文件真没了）。
-  //   dev 下直接进"文件已不存在"占位，不再发起必然失败的请求。
-  if (window.location.protocol !== 'file:') return;
-  if (adapter.platform !== 'desktop') return;        // Web 端无本地文件可读
-  const raw = (f.path || '').replace(/\\/g, '/');
-  if (!raw) { missingFiles.value = { ...missingFiles.value, [f.id]: true }; return; }
-  const url = raw.startsWith('/') ? `file://${raw}` : `file:///${raw}`;
-  fallbackSrcs.value = { ...fallbackSrcs.value, [f.id]: f.conversationId && isVideo(f) ? `${url}#t=0.1` : url };
-}
-
-/** 交付文件 → 统一媒体对象：hover 浮层 / 灯箱 / 右键菜单共用同一份描述 */
-function mediaOf(f: ConversationFile): MediaTarget {
-  const kind = isVideo(f) ? 'video' : isImage(f) ? 'image' : 'file';
-  return { src: plainSrc(f), path: f.path, name: f.name, kind };
-}
+// 缩略图地址 / 失败回退 / 媒体对象来自共享实现；本组件只持自己那份回退状态
+const { missingFiles, thumbSrc, onThumbError } = useConversationFileMedia();
 
 /* ===== hover：统一走 MediaHoverFloat（body 级浮层），卡内放大必被容器裁剪，故不在卡内做 transform ===== */
 function onThumbEnter(ev: MouseEvent, f: ConversationFile) {
