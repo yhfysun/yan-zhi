@@ -32,13 +32,14 @@
     </div>
 
     <!-- 维度切换 -->
-    <div class="dim-row">
+    <div v-if="!loadError && steps.length" class="dim-row">
       <span class="dim-label">布局</span>
       <button :class="{ on: layout === 'tree' }" @click="layout = 'tree'">树形</button>
       <button :class="{ on: layout === 'flat' }" @click="layout = 'flat'">平铺</button>
       <span class="dim-sep"></span>
       <span class="dim-label">维度</span>
-      <button v-for="d in dims" :key="d.k" :class="{ on: dim === d.k }" @click="dim = d.k">{{ d.t }}</button>
+      <button v-for="d in dims" :key="d.k" :class="{ on: dim === d.k, dis: d.k === 'duration' && !hasDurData }"
+        :title="d.k === 'duration' && !hasDurData ? '该会话早于耗时埋点版本，没有逐次时长数据' : ''" @click="dim = d.k">{{ d.t }}</button>
       <template v-if="summary.subAgents?.length">
         <span class="dim-sep"></span>
         <span class="dim-label">子智能体</span>
@@ -52,32 +53,53 @@
     <div v-if="viewMode === 'traj' && hasTimeline" class="timeline" ref="tlRef">
       <div class="tl-lanes">
         <div class="tl-lane">
-          <span class="tl-tag in">输入</span>
+          <span class="tl-tag in">输入<i>{{ timeline.counts.input }}</i></span>
           <div class="tl-track">
             <span v-for="(b, i) in timeline.input" :key="'i' + i" class="tl-blk in"
               :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
           </div>
         </div>
         <div class="tl-lane">
-          <span class="tl-tag model">模型</span>
+          <span class="tl-tag model">模型<i>{{ timeline.counts.model }}</i></span>
           <div class="tl-track">
             <span v-for="(b, i) in timeline.model" :key="'m' + i" class="tl-blk model"
               :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
           </div>
         </div>
         <div class="tl-lane">
-          <span class="tl-tag tool">工具</span>
+          <span class="tl-tag tool">工具<i>{{ timeline.counts.tool }}</i></span>
           <div class="tl-track">
             <span v-for="(b, i) in timeline.tool" :key="'t' + i" class="tl-blk tool"
               :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
           </div>
         </div>
       </div>
+      <!-- 时间刻度：没有刻度就只知道“这里密”，不知道“这是几点” -->
+      <div class="tl-ruler">
+        <span class="tl-ruler-pad"></span>
+        <div class="tl-ruler-track">
+          <span class="tr-t start">{{ fmtTime(tlRange.start) }}</span>
+          <span class="tr-t q1">{{ fmtTime(tlRange.q1) }}</span>
+          <span class="tr-t mid">{{ fmtTime(tlRange.mid) }}</span>
+          <span class="tr-t q3">{{ fmtTime(tlRange.q3) }}</span>
+          <span class="tr-t end">{{ fmtTime(tlRange.end) }}</span>
+        </div>
+      </div>
+      <div v-if="tlHint || tlAggregated" class="tl-hint">
+        <span v-if="tlHint">{{ tlHint }}</span>
+        <span v-if="tlHint && tlAggregated" class="tl-hint-sep">·</span>
+        <span v-if="tlAggregated">步数较多，已按密度聚合为离散柱：柱越实＝该段步数越密</span>
+      </div>
     </div>
 
     <!-- 步骤流 -->
     <div class="steps" ref="stepsRef" @scroll="onScroll">
-      <el-empty v-if="!loading && steps.length === 0" description="该会话暂无可展示的轨迹" :image-size="80" />
+        <el-empty v-if="!loading && !loadError && steps.length === 0" description="该会话暂无可展示的轨迹" :image-size="80" />
+        <div v-else-if="!loading && loadError" class="tv-error">
+          <div class="te-title">轨迹加载失败</div>
+          <div class="te-msg">{{ loadError }}</div>
+          <button class="te-retry" @click="load">重试</button>
+        </div>
 
       <!-- 对话视图：仅 user/assistant 文本 -->
       <template v-if="viewMode === 'chat'">
@@ -181,6 +203,7 @@ const props = defineProps<{ conversationId: string; live?: boolean; refreshSigna
 defineEmits<{ (e: 'back'): void }>();
 
 const loading = ref(false);
+const loadError = ref('');
 const conv = ref<any>(null);
 const steps = ref<any[]>([]);
 const summary = reactive<any>({ turns: 0, calls: 0, toolCalls: 0, totalTokens: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, subAgents: [] });
@@ -328,6 +351,21 @@ const totalSpanMs = computed(() => {
   const last = l[l.length - 1];
   return Math.max((last.createdAt + (last.durationMs || 0)) - l[0].createdAt, 0);
 });
+// ★ 时间轴退化保护（2026-12-11 真实应用实测）：耗时埋点是后加的，旧会话整段 durationMs 为空，
+//   「时长」维度会退化成一片等宽条形码，节奏信息为零。这里量化覆盖率，给出中位数兜底宽度，
+//   无数据时自动切到「轮次」维度并提示，避免呈现一条既看不懂又难看的时间轴。
+const durStats = computed(() => {
+  const ds = steps.value.map((s: any) => s.durationMs).filter((v: any) => typeof v === 'number' && v > 0).sort((a: number, b: number) => a - b);
+  return {
+    coverage: steps.value.length ? ds.length / steps.value.length : 0,
+    median: ds.length
+      ? (ds.length % 2 ? ds[(ds.length - 1) / 2] : (ds[ds.length / 2 - 1] + ds[ds.length / 2]) / 2)
+      : 0,
+  };
+});
+const hasDurData = computed(() => durStats.value.coverage >= 0.25);
+const dimLabel = computed(() => (dims.find((d) => d.k === dim.value) || { t: dim.value }).t);
+
 function parentStepOf(g: any) {
   return steps.value.find((s) => !s.subAgent && (s.toolCalls || []).some((tc: any) => tc.id === g.parent)) || null;
 }
@@ -345,9 +383,37 @@ function jumpToParent(g: any) {
   });
 }
 
-// 泳道时间轴：按维度（时长=时间比例；轮次/调用/子调用=等宽序号）从展示步骤派生
+// ★ 时间轴密度聚合（2026-12-11 实测）：千步级会话单条泳道曾有 ~989 个块、每块仅 1.27px、
+//   覆盖率 65%，视觉上是一条实心色带（且白造近 2000 个 DOM 节点）。超过阈值就按位置分桶，
+//   渲染成“等宽离散柱”，用透明度表达该段步数密度：既数得出段数、又不糊。
+const TL_MAX = 140;
+function bucketizeLane(arr: any[]): { blocks: any[]; aggregated: boolean } {
+  if (arr.length <= TL_MAX) return { blocks: arr, aggregated: false };
+  const K = TL_MAX;
+  const bw = 100 / K;
+  const map = new Map<number, any>();
+  for (const b of arr) {
+    const bi = Math.min(K - 1, Math.max(0, Math.floor(b.left / bw)));
+    const cur = map.get(bi);
+    if (!cur) map.set(bi, { ...b, count: 1, rgt: b.left + b.width });
+    else { cur.count += 1; cur.left = Math.min(cur.left, b.left); cur.rgt = Math.max(cur.rgt, b.left + b.width); }
+  }
+  const blocks = Array.from(map.values());
+  const maxC = Math.max(1, ...blocks.map((x: any) => x.count));
+  const unit = (100 / K) * 0.56;
+  for (const x of blocks as any[]) {
+    const mid = (x.left + x.rgt) / 2;
+    x.left = Math.max(0, mid - unit / 2);
+    x.width = unit;
+    x.density = x.count / maxC;
+    x.tip = `${x.count} 步 · ${x.tip}`;
+  }
+  return { blocks, aggregated: true };
+}
+
+// 泳道时间轴：按维度（时长=时间比例；轮次/调用/子调用=序号布局）从展示步骤派生
 const timeline = computed(() => {
-  const out = { input: [] as any[], model: [] as any[], tool: [] as any[] };
+  const out = { input: [] as any[], model: [] as any[], tool: [] as any[], aggregated: false, counts: { input: 0, model: 0, tool: 0 } };
   const list = displaySteps.value;
   if (!list.length) return out;
   const n = list.length;
@@ -355,18 +421,39 @@ const timeline = computed(() => {
   const last = list[n - 1];
   const tEnd = (last.createdAt + (last.durationMs || 0)) || t0 + 1;
   const span = Math.max(tEnd - t0, 1);
-  let turnNo = -1, callNo = -1;
+  const counts = { input: 0, model: 0, tool: 0 };
+  let callNo = -1;
   const totalTurns = list.filter((s) => s.type === 'user').length || 1;
   const totalCalls = list.filter((s) => s.type !== 'user').length || 1;
+  // ★ 轮次维度按「轮内序号」细分：同一步全部落在同一 left 会叠成一根粗条（实测 146 块同位）
+  const turnIdx: number[] = [];
+  const turnSeq: number[] = [];
+  {
+    let t = -1; const seen: number[] = [];
+    for (const s of list) {
+      if (s.type === 'user') t += 1;
+      const ti = Math.max(0, t);
+      seen[ti] = (seen[ti] || 0) + 1;
+      turnIdx.push(ti); turnSeq.push(seen[ti] - 1);
+    }
+  }
+  const turnCount = new Array(totalTurns).fill(0);
+  turnIdx.forEach((ti) => { turnCount[ti] = (turnCount[ti] || 0) + 1; });
   list.forEach((s, idx) => {
     let left: number, width: number;
     if (dim.value === 'duration') {
       left = (s.createdAt - t0) / span * 100;
-      width = (s.durationMs || span * 0.006) / span * 100;
+      // 缺埋点的步骤用中位数兜底，否则整条退化成等宽条纹
+      width = (s.durationMs || durStats.value.median || span * 0.006) / span * 100;
+      // ★ 钳到「距下一步的时间间隔」：单次耗时可能大于相邻步间隔，不钳会互相覆盖成一坨
+      const nextLeft = idx < n - 1 ? (list[idx + 1].createdAt - t0) / span * 100 : 100;
+      width = Math.max(0.4, Math.min(width, nextLeft - left));
     } else if (dim.value === 'turn') {
-      if (s.type === 'user') turnNo += 1;
-      left = Math.max(0, turnNo) / totalTurns * 100;
-      width = 100 / totalTurns * 0.85;
+      const ti = turnIdx[idx];
+      const cnt = Math.max(1, turnCount[ti] || 1);
+      const seg = 100 / totalTurns;
+      left = ti * seg + (turnSeq[idx] / cnt) * seg;
+      width = seg / cnt * 0.82;
     } else if (dim.value === 'call') {
       if (s.type !== 'user') callNo += 1;
       left = Math.max(0, callNo) / totalCalls * 100;
@@ -377,17 +464,39 @@ const timeline = computed(() => {
     }
     const tag = dim.value === 'sub' && s.subAgent ? ` ${s.subAgent.name}` : '';
     const blk = { id: s.id, left: Math.max(0, Math.min(99, left)), width: Math.max(0.5, Math.min(100 - left, width)), idx, tip: `${typeLabel(s)}${tag} ${fmtTime(s.createdAt)} ${stepSummary(s).slice(0, 40)}` };
-    if (s.type === 'user') out.input.push(blk);
-    else if (s.type === 'tool') { out.model.push({ ...blk }); out.tool.push(blk); }
-    else out.model.push(blk);
+    if (s.type === 'user') { out.input.push(blk); counts.input++; }
+    else if (s.type === 'tool') { out.model.push({ ...blk }); out.tool.push(blk); counts.model++; counts.tool++; }
+    else { out.model.push(blk); counts.model++; }
   });
-  return out;
+  const bIn = bucketizeLane(out.input); const bM = bucketizeLane(out.model); const bT = bucketizeLane(out.tool);
+  return {
+    input: bIn.blocks, model: bM.blocks, tool: bT.blocks, counts,
+    aggregated: bIn.aggregated || bM.aggregated || bT.aggregated,
+  };
 });
 const hasTimeline = computed(() => {
   const t = timeline.value;
   return t.input.length + t.model.length + t.tool.length > 0;
 });
-function blkStyle(b: any) { return { left: b.left + '%', width: b.width + '%' }; }
+function blkStyle(b: any) {
+  const s: Record<string, string> = { left: b.left + '%', width: b.width + '%' };
+  if (typeof b.density === 'number') s.opacity = (0.34 + 0.66 * b.density).toFixed(2);
+  return s;
+}
+const tlAggregated = computed(() => !!timeline.value.aggregated);
+// 说明统一收进时间轴内部，不再塞进控件条打断按钮组对齐
+const tlHint = computed(() => {
+  if (!steps.value.length || hasDurData.value) return '';
+  return dim.value === 'duration' ? '无逐次耗时数据，柱位按发生位置表示' : `旧会话无耗时埋点，已按${dimLabel.value}展示`;
+});
+const tlRange = computed(() => {
+  const l = displaySteps.value;
+  if (!l.length) return { start: 0, mid: 0, end: 0 };
+  const a = l[0].createdAt;
+  const last = l[l.length - 1];
+  const b = (last.createdAt + (last.durationMs || 0)) || a + 1;
+  return { start: a, q1: Math.round(a + (b - a) * 0.25), mid: Math.round((a + b) / 2), q3: Math.round(a + (b - a) * 0.75), end: b };
+});
 function focusStep(id: string) {
   const s = steps.value.find((x) => x.id === id);
   if (!s) return;
@@ -480,14 +589,25 @@ function exportMd() {
 
 async function load() {
   loading.value = true;
+  loadError.value = '';
   steps.value = [];
-  const r = await api.get(`/llm/trajectory?conversationId=${encodeURIComponent(props.conversationId)}&limit=3000`);
-  if (r && (r as any).data) {
-    const d = (r as any).data;
-    conv.value = d.conversation;
-    steps.value = d.steps || [];
-    Object.assign(summary, d.summary || {});
-    visibleCount.value = Math.max(120, Math.min(steps.value.length, 120));
+  try {
+    const r = await api.get(`/llm/trajectory?conversationId=${encodeURIComponent(props.conversationId)}&limit=3000`);
+    if (r && (r as any).data) {
+      const d = (r as any).data;
+      conv.value = d.conversation;
+      steps.value = d.steps || [];
+      Object.assign(summary, d.summary || {});
+      visibleCount.value = Math.max(120, Math.min(steps.value.length, 120));
+      // 旧会话无耗时埋点 → 自动改用「轮次」维度，别呈现一条看不懂的等宽时间轴
+      if (steps.value.length && !hasDurData.value && dim.value === 'duration') dim.value = 'turn';
+    } else {
+      // 之前这里静默留白：接口 404（会话已删 / 无权 / 误传非会话 id）时页面只显示
+      // 「（无标题会话）」+ 全 0，用户无从判断是空会话还是出错。改为显式报错并可重试。
+      loadError.value = '未能读取该会话的轨迹：会话可能已被删除，或当前账号无权查看。';
+    }
+  } catch (e: any) {
+    loadError.value = '轨迹加载失败：' + (e?.message || String(e));
   }
   loading.value = false;
 }
@@ -560,10 +680,11 @@ onMounted(load);
 
 /* ── 工具条（布局/维度/子智能体） ── */
 .dim-row { display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
-.dim-label { font-size: 12px; font-weight: 600; color: var(--color-text-secondary); }
-.dim-row button { border: 1px solid var(--glass-border); background: var(--el-bg-color, #fff); border-radius: 999px; padding: 4px 14px; font-size: 12.5px; font-weight: 500; cursor: pointer; color: var(--color-text); transition: all .15s ease; }
+.dim-label { font-size: 12px; font-weight: 600; color: var(--color-text-secondary); display: inline-flex; align-items: center; height: 27px; }
+.dim-row button { display: inline-flex; align-items: center; height: 27px; line-height: 1; border: 1px solid var(--glass-border); background: var(--el-bg-color, #fff); border-radius: 999px; padding: 0 14px; font-size: 12.5px; font-weight: 500; cursor: pointer; color: var(--color-text); transition: all .15s ease; }
 .dim-row button:hover { border-color: var(--color-primary); color: var(--color-primary); }
 .dim-row button.on { border-color: var(--color-primary); color: #fff; background: var(--color-primary); }
+.dim-row button.dis { opacity: .45; text-decoration: underline dotted; text-underline-offset: 3px; }
 .dim-sep { width: 1px; height: 18px; background: var(--glass-border); margin: 0 4px; }
 .dim-clear { border: none !important; color: #e6a23c !important; background: transparent !important; }
 .focus-bar { font-size: 12.5px; color: var(--color-text-secondary); padding: 7px 12px; margin-bottom: 8px; border-radius: 10px; background: rgba(16,185,129,.1); border: 1px solid rgba(16,185,129,.25); }
@@ -571,48 +692,66 @@ onMounted(load);
 .fb-link:hover { text-decoration: underline; }
 
 /* ── 泳道时间轴 ── */
-.timeline { border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 16px; margin-bottom: 14px; background: var(--el-bg-color, #fff); box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+.timeline { border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 16px 11px; margin-bottom: 14px; background: var(--el-bg-color, #fff); box-shadow: 0 1px 3px rgba(0,0,0,.04); }
 .tl-lane { display: flex; align-items: center; gap: 12px; height: 22px; }
 .tl-lane + .tl-lane { margin-top: 4px; }
-.tl-tag { font-size: 11px; font-weight: 600; width: 34px; flex-shrink: 0; letter-spacing: .3px; }
+.tl-tag { font-size: 11px; font-weight: 600; width: 54px; flex-shrink: 0; letter-spacing: .3px; display: flex; align-items: center; gap: 4px; }
+.tl-tag i { font-style: normal; font-size: 10.5px; font-weight: 600; opacity: .72; font-variant-numeric: tabular-nums; }
 .tl-tag.in { color: var(--s); } .tl-tag.model { color: var(--a); } .tl-tag.tool { color: var(--t); }
 .tl-track { position: relative; flex: 1; height: 14px; background: var(--el-fill-color-light, rgba(0,0,0,.04)); border-radius: 999px; }
-.tl-blk { position: absolute; top: 2px; height: 10px; border-radius: 999px; cursor: pointer; min-width: 4px; transition: transform .12s ease, filter .12s ease; }
+.tl-blk { position: absolute; top: 2px; height: 10px; border-radius: 3px; cursor: pointer; min-width: 4px; transition: transform .12s ease, filter .12s ease; }
 .tl-blk.in { background: linear-gradient(180deg, #34d399, var(--s)); }
 .tl-blk.model { background: linear-gradient(180deg, #a78bfa, var(--a)); }
-.tl-blk.tool { background: linear-gradient(180deg, #fbbf24, var(--t)); }
-.tl-blk:hover { transform: scaleY(1.5); filter: brightness(1.08); z-index: 1; }
+.tl-blk.tool { background: linear-gradient(180deg, #f59e0b, #b45309); }
+.tl-blk:hover { transform: scaleY(1.5); filter: brightness(1.1); z-index: 1; }
+/* 时间刻度 + 说明（收在时间轴内部，保证与轨道同宽对齐） */
+.tl-ruler { display: flex; align-items: center; gap: 12px; margin-top: 7px; }
+.tl-ruler-pad { width: 54px; flex-shrink: 0; }
+.tl-ruler-track { position: relative; flex: 1; height: 13px; font-size: 10.5px; color: var(--color-text-secondary); opacity: .9; font-variant-numeric: tabular-nums; }
+.tr-t { position: absolute; top: 0; white-space: nowrap; }
+.tr-t.start { left: 0; } .tr-t.mid { left: 50%; transform: translateX(-50%); } .tr-t.end { right: 0; }
+.tr-t.q1 { left: 25%; transform: translateX(-50%); opacity: .62; } .tr-t.q3 { left: 75%; transform: translateX(-50%); opacity: .62; }
+@media (max-width: 1180px) { .tr-t.q1, .tr-t.q3 { display: none; } }
+.tl-hint { margin-top: 3px; font-size: 11.5px; color: var(--color-text-secondary); display: flex; gap: 6px; flex-wrap: wrap; }
+.tl-hint-sep { opacity: .5; }
 
 /* ── 步骤流 ── */
-.steps { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; padding: 2px 4px 8px 2px; }
+.steps { flex: 1; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 11px; padding: 2px 4px 10px 2px; }
 .steps-more { text-align: center; padding: 12px; color: var(--color-primary); cursor: pointer; font-size: 13px; font-weight: 600; border-radius: 10px; }
 .steps-more:hover { background: rgba(124,58,237,.06); }
 
+/* 卡片：去掉重边框（连续边框会形成网格墙），靠留白 + 极淡描边 + 左侧色轨分层 */
 .step {
-  position: relative; display: flex; gap: 12px; border: 1px solid var(--glass-border);
-  border-left: 3px solid var(--acc, var(--glass-border)); border-radius: 12px;
+  position: relative; display: flex; gap: 12px; border: 1px solid rgba(0,0,0,.045);
+  border-left: 3px solid var(--acc, var(--glass-border)); border-radius: 13px;
   background: var(--el-bg-color, #fff); overflow: hidden;
-  box-shadow: 0 1px 2px rgba(0,0,0,.04); transition: box-shadow .16s ease, transform .16s ease, border-color .16s ease;
+  box-shadow: 0 1px 2px rgba(15,23,42,.05); transition: box-shadow .16s ease, transform .16s ease, border-color .16s ease;
 }
-.step:hover { box-shadow: 0 4px 14px rgba(0,0,0,.08); transform: translateY(-1px); }
+.step:hover { box-shadow: 0 4px 14px rgba(15,23,42,.09); transform: translateY(-1px); }
 .step.type-user { --acc: var(--u); } .step.type-assistant { --acc: var(--a); } .step.type-tool { --acc: var(--t); }
 .step.hit { border-color: var(--color-primary); box-shadow: 0 0 0 2px rgba(124,58,237,.25); }
 .step.sub-step { border-left-color: var(--s); }
 
-.step-rail { width: 70px; flex-shrink: 0; padding: 12px 0 12px 14px; display: flex; flex-direction: column; gap: 5px; align-items: flex-start; }
-.step-badge { font-size: 11px; font-weight: 600; padding: 2px 10px; border-radius: 999px; white-space: nowrap; }
-.step-badge.user { background: rgba(59,130,246,.14); color: var(--u); }
-.step-badge.assistant { background: rgba(124,58,237,.13); color: var(--a); }
-.step-badge.tool { background: rgba(245,158,11,.16); color: #b45309; }
+.step-rail { width: 78px; flex-shrink: 0; padding: 11px 0; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.step-badge { font-size: 11px; font-weight: 600; padding: 3px 0; border-radius: 7px; white-space: nowrap; width: 46px; text-align: center; letter-spacing: .5px; }
+.step-badge.user { background: rgba(59,130,246,.13); color: var(--u); }
+.step-badge.assistant { background: rgba(124,58,237,.12); color: var(--a); }
+.step-badge.tool { background: rgba(217,119,6,.11); color: #92400e; }
 .step-sub { font-size: 11px; font-weight: 600; color: var(--s); cursor: pointer; }
 .step-sub:hover { text-decoration: underline; }
 .step-main { flex: 1; min-width: 0; padding-right: 4px; }
-.step-head { display: flex; align-items: center; gap: 10px; padding: 12px 12px 12px 0; cursor: pointer; font-size: 13px; }
-.sh-time { color: var(--color-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 12px; }
-.sh-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-weight: 500; }
+.step-head { display: flex; align-items: center; gap: 10px; padding: 11px 12px 11px 0; cursor: pointer; font-size: 13px; }
+.sh-time { color: var(--color-text-secondary); opacity: .85; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 11.5px; letter-spacing: .2px; }
+.sh-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-size: 13.5px; font-weight: 600; }
 .sh-tok, .sh-dur { font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; padding: 1px 8px; border-radius: 999px; }
 .sh-tok { color: var(--color-text-secondary); background: rgba(100,116,139,.12); }
-.sh-dur { color: #b45309; background: rgba(245,158,11,.14); }
+.sh-dur { color: #92400e; background: rgba(217,119,6,.10); }
+/* 加载失败态（不再静默留白） */
+.tv-error { margin: 26px auto; max-width: 460px; text-align: center; padding: 26px 24px; border: 1px solid var(--glass-border); border-radius: 14px; background: var(--el-bg-color, #fff); }
+.tv-error .te-title { font-size: 15px; font-weight: 700; color: var(--color-text); margin-bottom: 8px; }
+.tv-error .te-msg { font-size: 12.5px; line-height: 1.6; color: var(--color-text-secondary); margin-bottom: 16px; }
+.tv-error .te-retry { border: none; background: var(--color-primary); color: #fff; border-radius: 999px; padding: 7px 22px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.tv-error .te-retry:hover { filter: brightness(1.06); }
 .sh-arrow { color: var(--color-text-secondary); transition: transform .18s ease; }
 .sh-arrow.open { transform: rotate(180deg); }
 .step-body { border-top: 1px solid var(--glass-border); padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 12px; background: var(--el-fill-color-lighter, rgba(0,0,0,.02)); }
@@ -666,5 +805,9 @@ onMounted(load);
 [data-theme="dark"] .step-body { background: rgba(255,255,255,.02); }
 [data-theme="dark"] .step-badge.tool, [data-theme="dark"] .sh-dur, [data-theme="dark"] .sb-title.result { color: #fbbf24; }
 [data-theme="dark"] .sg-name { color: #34d399; }
+[data-theme="dark"] .step { border-color: rgba(255,255,255,.06); box-shadow: none; }
+[data-theme="dark"] .step:hover { box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+[data-theme="dark"] .step-badge.tool { background: rgba(245,158,11,.14); }
+[data-theme="dark"] .tl-hint { opacity: .8; }
 [data-theme="dark"] .sb-title { color: var(--color-text-secondary); }
 </style>
