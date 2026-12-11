@@ -97,6 +97,32 @@ describe('TrajectoryView', () => {
     app.unmount();
   });
 
+  it('refreshSignal 自增触发事件式刷新（去抖后重新拉取）', async () => {
+    document.body.innerHTML = '';
+    const { api } = await import('../api/client');
+    const getSpy = api.get as ReturnType<typeof vi.fn>;
+    const { ref: vref } = await import('vue');
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const sig = vref(0);
+    const app: App = createApp({
+      setup: () => () => h(TrajectoryView as never, { conversationId: 'c1', live: true, refreshSignal: sig.value }),
+    });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+    const before = getSpy.mock.calls.length;
+    sig.value++;
+    await nextTick();
+    await new Promise((r) => setTimeout(r, 600)); // 覆盖 400ms 去抖
+    expect(getSpy.mock.calls.length).toBeGreaterThan(before);
+    app.unmount();
+  });
+
   it('点击子智能体步骤徽标 → 下钻只看该子智能体', async () => {
     document.body.innerHTML = '';
     const pinia = createPinia();

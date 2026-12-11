@@ -168,7 +168,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Back, Search, ArrowDown, Download } from '@element-plus/icons-vue';
 import { api } from '../api/client';
 
-const props = defineProps<{ conversationId: string; live?: boolean }>();
+const props = defineProps<{ conversationId: string; live?: boolean; refreshSignal?: number }>();
 defineEmits<{ (e: 'back'): void }>();
 
 const loading = ref(false);
@@ -467,9 +467,9 @@ async function load() {
   loading.value = false;
 }
 
-// ★ 实时跟随（2026-12-10）：任务运行中每 4s 增量拉取，新步骤自动追加。
-//   展开态按消息 id 记忆，刷新不丢；轮询比接 SSE 侵入小，关闭抽屉/停止运行即停。
-let liveTimer: ReturnType<typeof setInterval> | null = null;
+// ★ 实时跟随（2026-12-10，事件驱动版）：
+//   · refreshSignal 由宿主（聊天顶栏）在「新消息进 store / 任务结束」时自增 → 去抖拉一次全量轨迹（含工具结果）。
+//   · live 期间再挂一个 10s 慢兜底轮询，防 SSE 重连漏事件。非 live 完全不轮询。
 async function pollLive() {
   const r = await api.get(`/llm/trajectory?conversationId=${encodeURIComponent(props.conversationId)}&limit=3000`);
   if (r && (r as any).data) {
@@ -478,16 +478,27 @@ async function pollLive() {
     Object.assign(summary, d.summary || {});
   }
 }
+let liveTimer: ReturnType<typeof setInterval> | null = null;
+let debounce: ReturnType<typeof setTimeout> | null = null;
+function scheduleRefetch(immediate = false) {
+  if (immediate) { void pollLive(); return; }
+  if (debounce) return;
+  debounce = setTimeout(() => { debounce = null; void pollLive(); }, 400);
+}
 watch(() => props.live, (v) => {
   if (v && !liveTimer) {
-    void pollLive();
-    liveTimer = setInterval(() => { void pollLive(); }, 4000);
+    scheduleRefetch(true);
+    liveTimer = setInterval(() => void pollLive(), 10000);
   } else if (!v && liveTimer) {
     clearInterval(liveTimer);
     liveTimer = null;
   }
 });
-onBeforeUnmount(() => { if (liveTimer) { clearInterval(liveTimer); liveTimer = null; } });
+watch(() => props.refreshSignal, () => { if (props.live) scheduleRefetch(); });
+onBeforeUnmount(() => {
+  if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
+  if (debounce) { clearTimeout(debounce); debounce = null; }
+});
 
 onMounted(load);
 </script>

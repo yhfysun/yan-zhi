@@ -180,12 +180,12 @@
 
   <!-- 会话轨迹全屏抽屉 -->
   <el-dialog v-model="trajOpen" fullscreen :show-close="true" class="traj-dialog" append-to-body>
-    <TrajectoryView v-if="trajOpen && store.currentConvId" :conversation-id="store.currentConvId" :live="store.streaming" @back="trajOpen = false" />
+    <TrajectoryView v-if="trajOpen && store.currentConvId" :conversation-id="store.currentConvId" :live="store.streaming" :refresh-signal="trajTick" @back="trajOpen = false" />
   </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search, Share } from '@element-plus/icons-vue';
 import TrajectoryView from '../../views/TrajectoryView.vue';
 import { useChat } from '../../composables/chat/useChat';
@@ -208,6 +208,17 @@ const {
 const settingsStore = useSettingsStore();
 const spaceStore = useSpaceStore();
 const trajOpen = ref(false);
+// 轨迹实时跟随信号：抽屉打开时，新消息进 store 或任务结束 → 自增，驱动 TrajectoryView 事件式刷新（替代固定轮询）。
+const trajTick = ref(0);
+let trajUnsubFinish: (() => void) | null = null;
+watch(trajOpen, (open) => {
+  if (open) {
+    trajUnsubFinish = store.onTaskFinished?.((cid: string) => { if (cid === store.currentConvId) trajTick.value++; });
+  } else if (trajUnsubFinish) {
+    trajUnsubFinish(); trajUnsubFinish = null;
+  }
+});
+watch(() => store.messagesByConv?.[store.currentConvId]?.length ?? 0, () => { if (trajOpen.value) trajTick.value++; });
 // 所属空间（2026-10-23）：只读展示，空间列表一般侧栏已加载；为空时这里补一次
 const convSpace = computed(() => {
   const id = currentConv.value?.spaceId;
