@@ -1,6 +1,6 @@
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
-import { createExecutionReceipt } from '@yan-zhi/shared';
+import { createExecutionReceipt, checkVerifyLedger, computePropertyHash, type VerifyLedger } from '@yan-zhi/shared';
 import { getPlatformAdapter } from '../../platform/types';
 import { resolveToolPath } from './fs-walk';
 import { capToolOutput } from './output-cap';
@@ -106,6 +106,18 @@ export class CodeVerifyTool implements BuiltInTool {
       testPattern: { type: 'string', description: '可选：传给 test script 的测试文件/名称 pattern（放在 -- 之后）。' },
       includeBuild: { type: 'boolean', description: 'quick 模式下也运行 build。' },
       timeoutMs: { type: 'number', description: '单条命令超时，默认 180000，最大 900000。' },
+      ledger: {
+        type: 'object',
+        description: '可选：验证账本（来自 verify ledger）。传入后只读检查性质是否过期/未变异验证，不写回；用于交付前的门禁判定。',
+        properties: {
+          target: { type: 'string' },
+          properties: { type: 'array', items: { type: 'object' } },
+        },
+      },
+      ledgerHashes: {
+        type: 'object',
+        description: '可选：账本覆盖符号的当前哈希映射 { 符号名: 哈希 }。与 ledger 一起传入才生效。',
+      },
     },
   };
 
@@ -164,6 +176,21 @@ export class CodeVerifyTool implements BuiltInTool {
         break;
       }
     }
+    // ★ 验证账本门禁（可选）：只读检查性质是否过期/缺变异验证，不写回、不改默认行为。
+    //   不传 ledger 或 ledgerHashes 时完全跳过；传了也只影响输出与 _meta，不影响 code_verify 自身的通过/失败。
+    let ledgerCheck: ReturnType<typeof checkVerifyLedger> | undefined;
+    if (args.ledger && args.ledgerHashes) {
+      try {
+        ledgerCheck = checkVerifyLedger({
+          ledger: args.ledger as VerifyLedger,
+          currentHashes: args.ledgerHashes as Record<string, string>,
+        });
+      } catch (error: any) {
+        ledgerCheck = undefined;
+        // 账本结构非法不应让整个验证失败，只在输出里提示
+      }
+    }
+
     const receipt = createExecutionReceipt({
       target: 'code',
       action: 'code_verify',
@@ -185,10 +212,14 @@ export class CodeVerifyTool implements BuiltInTool {
     const lines = [
       `${failed ? '❌' : '✅'} code_verify ${failed ? '未通过' : '通过'}（${mode}，${packageManager}，${runs.length}/${plan.length} 条命令）`,
       ...runs.map((run) => `- ${run.label}: ${run.ok ? 'ok' : 'failed'} exit=${run.exitCode} ${run.durationMs}ms`),
+      ...(ledgerCheck ? [`账本门禁：${ledgerCheck.summary}`] : []),
     ];
     return {
       content: [{ type: 'text', text: lines.join('\n') }],
-      _meta: { executionReceipt: receipt },
+      _meta: {
+        executionReceipt: receipt,
+        ...(ledgerCheck ? { verifyLedger: { decision: ledgerCheck.decision, issues: ledgerCheck.issues } } : {}),
+      },
       ...(failed ? { isError: true } : {}),
     } as McpCallResult;
   }

@@ -36,6 +36,7 @@ const {
   dirStats,
   mb,
 } = require('./lib/backend-prune.cjs');
+const { isProtectedPath, scanOnlyGuard } = require('./lib/prune-safety.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
 const PLUGIN_CATALOG = path.join(ROOT, 'build', 'plugins.catalog.json');
@@ -217,12 +218,26 @@ function main() {
       dynamicSkipFiles,
     });
     const before = dirStats(distRoot);
+    // ★ 安全链报告字段（2026-12-11）：报告模式下只展示「哪些候选受保护 / 只允许 scan」，
+    //   不做任何删除，也不改变既有裁剪主流程。真实 cut 需由调用方显式提供检查命令并走安全判定。
+    const safetyGuard = scanOnlyGuard({ checkCommand: opts.checkCommand });
+    const protectedCandidates = analysis.unreachable
+      .map((f) => path.relative(distRoot, f).replace(/\\/g, '/'))
+      .filter(isProtectedPath);
     const report = {
       generatedAt: new Date().toISOString(),
       distRoot: path.relative(ROOT, distRoot),
       modes,
       keepPlugins: keepIds,
       excludedPlugins: excludedRoots.map((p) => p.id),
+      safety: {
+        mode: safetyGuard.mode,
+        allowedToCut: safetyGuard.allowed,
+        reason: safetyGuard.reason,
+        protectedCandidates: protectedCandidates.slice(0, 50),
+        protectedCount: protectedCandidates.length,
+        note: '本轮只出 scan 报告；cut 需在副本上提供检查命令并通过测试数基线判定',
+      },
       totals: analysis.totals,
       distBytes: before.bytes,
       distFiles: before.files,
