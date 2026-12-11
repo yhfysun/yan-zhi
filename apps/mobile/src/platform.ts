@@ -19,6 +19,41 @@ import {
 // 系统 TTS（Android 原生 TextToSpeech 插件）：注入 mobileAdapter.nativeTts
 import { nativeSpeak, nativeStopTts } from './tts';
 import { getStorageAccessStatus, requestStorageAccess } from './storage-access';
+// 剪贴板跨设备同步（2026-12-10,P0）：@capacitor/clipboard 读/写系统剪贴板，
+// 采集/拉取/写回见 ./clipboard-sync.ts（配置与桌面同步开关同语义）
+import {
+  isClipSyncSupported,
+  getClipSyncConfig,
+  setClipSyncConfig,
+  startClipSync,
+  stopClipSync,
+  getClipSyncHistory,
+  copyClipSyncEntry,
+  clearClipSyncHistory,
+  onClipSyncChanged,
+} from './clipboard-sync';
+// 手机通知镜像（2026-12-11,P1）：NotificationListenerService 采集 + 批量上报，见 ./notifications.ts
+import {
+  isNotifSyncSupported,
+  getNotifSyncConfig,
+  setNotifSyncConfig,
+  checkNotifPermission,
+  openNotifSettings,
+  startNotifSync,
+  stopNotifSync,
+  listRecentNotifications,
+  clearNotifQueue,
+  onNotifSyncChanged,
+} from './notifications';
+// 跨设备文件互传（2026-12-11,P1）：发送到电脑 / 接收落 Directory.Data，见 ./transfer-send.ts
+import {
+  isTransferSupported,
+  getTransferConfig,
+  listTransfers,
+  sendToDesktop,
+  receiveFromDesktop,
+  cancelTransfer,
+} from './transfer-send';
 
 /**
  * LLM 代理基址：远程模式代理到远程节点的 /api/llm，内嵌模式代理到本机内嵌后端。
@@ -199,5 +234,41 @@ export const mobileAdapter: PlatformAdapter = {
   nativeTts: {
     speak: (text: string, lang: string) => nativeSpeak(text, lang),
     stop: () => nativeStopTts(),
+  },
+  // 剪贴板跨设备同步（2026-12-10,P0）：UI（Settings 移动分支 + ClipSyncMobile 页）
+  // 据此渲染开关与历史列表，与 smsForward 同一套注入约定
+  // 手机通知镜像（2026-12-11,P1）：UI 据此渲染开关、权限状态与「去授权」引导
+  notifications: {
+    isSupported: () => isNotifSyncSupported(),
+    getConfig: () => getNotifSyncConfig(),
+    setConfig: (cfg) => setNotifSyncConfig(cfg),
+    permission: () => checkNotifPermission(),
+    openSettings: () => openNotifSettings(),
+    start: () => startNotifSync(),
+    stop: () => stopNotifSync(),
+    recent: () => listRecentNotifications(),
+    clear: () => clearNotifQueue(),
+    onChanged: (handler) => onNotifSyncChanged(handler),
+  },
+  // 跨设备文件互传（2026-12-11,P1）：UI 据此渲染可接收列表与发送入口
+  transfer: {
+    isSupported: () => isTransferSupported(),
+    getConfig: () => getTransferConfig(),
+    list: () => listTransfers(),
+    send: (fileName, bytes) => sendToDesktop(fileName, bytes),
+    receive: (session) => receiveFromDesktop(session as never),
+    cancel: (sessionId) => cancelTransfer(sessionId),
+  },
+  clipboardSync: {
+    isSupported: () => isClipSyncSupported(),
+    getConfig: () => getClipSyncConfig(),
+    setConfig: (cfg) => setClipSyncConfig(cfg),
+    start: () => startClipSync(),
+    // stopClipSync 是同步停循环；接口声明 Promise<void>，包一层 async 对齐
+    stop: async () => stopClipSync(),
+    history: () => getClipSyncHistory(),
+    copyOut: (text) => copyClipSyncEntry(text),
+    clearHistory: () => clearClipSyncHistory(),
+    onChanged: (handler) => onClipSyncChanged(handler),
   },
 };

@@ -14688,7 +14688,25 @@ function loadClipConfig() {
         : CLIP_DEFAULT_HEIGHT,
     },
     pinned: saved.pinned === true,
+    // 跨设备同步(2026-12-10,P0):默认关闭 —— 同步会把本地剪贴板内容送出本机,
+    // 必须是显式选择(与「自动删历史必须显式选择」同一哲学)。endpoint 指向对端言智节点
+    // (同机桌面端留空即本机 API_ORIGIN);pairToken 与验证码中继共用同一份。
+    sync: {
+      enabled: saved.sync?.enabled === true,
+      endpoint: typeof saved.sync?.endpoint === 'string' ? saved.sync.endpoint.replace(/\/+$/, '') : '',
+      pairToken: typeof saved.sync?.pairToken === 'string' ? saved.sync.pairToken : '',
+      skipSensitive: saved.sync?.skipSensitive !== false,
+      deviceId: typeof saved.sync?.deviceId === 'string' ? saved.sync.deviceId : '',
+      deviceName: typeof saved.sync?.deviceName === 'string' ? saved.sync.deviceName : '',
+    },
   };
+  // deviceId/deviceName 缺省生成一次(重启不变):deviceId 是同步池里的「来源设备」标识
+  if (!clipConfigCache.sync.deviceId) {
+    clipConfigCache.sync.deviceId = 'd_' + cryptoMod.randomBytes(8).toString('hex');
+  }
+  if (!clipConfigCache.sync.deviceName) {
+    try { clipConfigCache.sync.deviceName = require('os').hostname() || 'Desktop'; } catch { clipConfigCache.sync.deviceName = 'Desktop'; }
+  }
   return clipConfigCache;
 }
 function persistClipConfig() {
@@ -14730,15 +14748,12 @@ function clipNotifyPanel() {
   try { win.webContents.send('clipboard:changed'); } catch { /* 面板正在关闭 */ }
 }
 
-/** 敏感内容识别(仅当设置开启时跳过):私钥 / AWS AK / OpenAI 风格 key / JWT */
-const CLIP_SENSITIVE_RULES = [
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bsk-[A-Za-z0-9_-]{20,}\b/,
-  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/,
-];
+/**
+ * 敏感内容识别:规则清单在 clipboard-store.cjs(2026-12-10 从此处收编,服务端同口径复刻),
+ * main 只保留函数壳 —— 采集跳过 / 同步推送 / 服务端守门三处共用同一份判定。
+ */
 function looksSensitive(text) {
-  return CLIP_SENSITIVE_RULES.some((re) => re.test(text));
+  return clipStore.looksSensitiveText(text);
 }
 
 /** 类型识别:链接 / 颜色 / JSON / 代码 / 纯文本(与原型一致,面板按 kind 出图标与 chip) */
@@ -14945,7 +14960,9 @@ async function pasteClipItemByHotkey(id) {
  */
 function pushClipItem(item) {
   const items = loadClipItems();
-  const idx = items.findIndex((x) => x.hash === item.hash);
+  // 判重:hash 优先(本地口径),再按内容兜底(2026-12-10)——远端条目带的是服务端 hash 口径,
+  // 用户复制与远端相同内容时本地 hash 不同,只比 hash 会出现重复条目
+  const idx = items.findIndex((x) => x.hash === item.hash || clipStore.sameClipContent(x, item));
   if (idx >= 0) {
     const [old] = items.splice(idx, 1);
     old.createdAt = Date.now();
@@ -14962,6 +14979,9 @@ function pushClipItem(item) {
   clipLastHash = item.hash;
   scheduleClipPersist();
   clipNotifyPanel();
+  // 跨设备同步:入历史成功后异步推送(2026-12-10)。scheduleClipSyncPush 内部自判
+  // 开关/类型/敏感与节流,关闭或失败都不影响本地历史这条主路径。
+  scheduleClipSyncPush(item);
 }
 
 /**
@@ -15054,7 +15074,10 @@ async function captureClipboardOnce() {
     if (!img.isEmpty()) {
       const png = img.toPNG();
       if (png && png.length) {
-        const hash = clipHash(['image', cryptoMod.createHash('sha1').update(png).digest('hex')]);
+        // imageSha1:图片原始字节指纹(2026-12-10)—— 跨设备内容级判重用(本地 hash 口径
+        // 与服务端不同,见 clipboard-store.sameClipContent)
+        const imageSha1 = cryptoMod.createHash('sha1').update(png).digest('hex');
+        const hash = clipHash(['image', imageSha1]);
         if (hash !== clipLastHash) {
           const id = 'c_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
           const file = path.join(clipAssetsDir(), id + '.png');
@@ -15068,7 +15091,7 @@ async function captureClipboardOnce() {
             thumb = 'data:image/jpeg;base64,' + small.toJPEG(70).toString('base64');
           } catch { /* 缩略图失败不影响主体 */ }
           pushClipItem({
-            id, kind: 'image', hash, text: '', html: '',
+            id, kind: 'image', hash, imageSha1, text: '', html: '',
             imageFile: saved ? file : '', thumb, width: size.width, height: size.height, size: png.length,
             createdAt: Date.now(), pinned: false,
           });
@@ -15113,6 +15136,458 @@ function startClipWatcher() {
   }, CLIP_POLL_MS);
   console.log('[clipboard] 监听已启动');
 }
+
+/* ===== 跨设备同步(2026-12-10,P0) =====
+ * 推送:采集入历史后异步 push(文本/富文本/图片;file 不同步,文件互传是后续独立能力)。
+ * 接收:2.5s 增量轮询 pull?since=游标 → 归一化 → 图片资产下载落盘 → 内容判重合并 → 入历史。
+ *   不用 SSE:桌面接收与采集同为轮询节奏,轮询断网自愈零状态;服务端 /stream(SSE)
+ *   保留给后续通知镜像等真正的实时场景。
+ * 回环(方案定稿口径):远端条目只进本地历史不写系统剪贴板;用户手动粘贴远端条目 →
+ *   写回剪贴板 → 采集静默期(clipSuppressUntil)挡住立即重采;即使再采到并 push,
+ *   服务端按 hash 判重 duplicate(不广播),对端 pull 后内容判重跳过 —— 循环在判重处断掉。
+ */
+let clipSyncTimer = null;
+let clipSyncCursor = 0;
+let clipSyncInflight = false;
+let clipSyncPushTimer = null;
+const clipSyncPushQueue = new Map();
+const CLIP_SYNC_POLL_MS = 2500;
+
+function clipSyncReady() {
+  const s = loadClipConfig().sync;
+  return !!(s.enabled && s.pairToken && s.deviceId);
+}
+
+/** 同步端点:显式配置对端节点;留空 = 本机后端(桌面端同机场景) */
+function clipSyncBase() {
+  const s = loadClipConfig().sync;
+  return s.endpoint || API_ORIGIN;
+}
+
+function clipSyncIdentity() {
+  const s = loadClipConfig().sync;
+  return { deviceId: s.deviceId, deviceName: s.deviceName, platform: 'desktop' };
+}
+
+async function clipSyncFetch(pathname, init) {
+  const s = loadClipConfig().sync;
+  const res = await fetch(clipSyncBase() + pathname, {
+    ...(init || {}),
+    headers: { 'Content-Type': 'application/json', 'x-pair-token': s.pairToken, ...((init && init.headers) || {}) },
+    signal: AbortSignal.timeout(8000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error((data && data.error) || ('HTTP ' + res.status));
+  return data;
+}
+
+/** 推送单条(读图片文件转 base64 在这里做,纯函数 clipSyncBody 不碰 fs);失败只记日志 */
+async function clipSyncPushItem(item) {
+  if (!clipSyncReady()) return;
+  const cfg = loadClipConfig();
+  const check = clipStore.shouldSyncItem(item, { skipSensitive: cfg.sync.skipSensitive });
+  if (!check.ok) {
+    if (cfg.sync.skipSensitive || check.reason.indexOf('敏感') < 0) {
+      console.log('[clipboard-sync] 跳过推送:', check.reason);
+    }
+    return;
+  }
+  try {
+    const body = clipStore.clipSyncBody(item, clipSyncIdentity());
+    if (item.kind === 'image') {
+      if (!item.imageFile) return;
+      body.imageBase64 = fs.readFileSync(item.imageFile).toString('base64');
+    }
+    const r = await clipSyncFetch('/push', { method: 'POST', body: JSON.stringify(body) });
+    if (r && r.ok && r.data && r.data.item) {
+      // 自己推的条目 cursor 前移:下轮 pull 不会再拉到自己(对端拉到后也会内容判重跳过)
+      clipSyncCursor = Math.max(clipSyncCursor, Number(r.data.item.createdAt) || 0);
+    }
+  } catch (e) {
+    console.warn('[clipboard-sync] 推送失败(局域网环境常见于对端未启动,静默等下一次复制):', e && e.message);
+  }
+}
+
+/** 推送节流:800ms 合并同批次(连续复制多条只发一轮请求);inflight 由队列天然串行 */
+function scheduleClipSyncPush(item) {
+  if (!item || !loadClipConfig().sync.enabled) return;
+  clipSyncPushQueue.set(item.id, item);
+  if (clipSyncPushTimer) return;
+  clipSyncPushTimer = setTimeout(() => {
+    clipSyncPushTimer = null;
+    const batch = [...clipSyncPushQueue.values()];
+    clipSyncPushQueue.clear();
+    void (async () => {
+      for (const it of batch) await clipSyncPushItem(it);
+    })();
+  }, 800);
+}
+
+/** 首次接入/开启开关时把游标定位到服务端池顶:不把历史池整份灌进本地历史 */
+async function clipSyncInitCursor() {
+  if (!clipSyncReady()) return;
+  try {
+    const r = await clipSyncFetch('/cursor');
+    clipSyncCursor = Math.max(clipSyncCursor, Number(r && r.data && r.data.cursor) || 0);
+  } catch { /* 后端未起:cursor 保持 0,首轮 pull 最多灌 100 条,可接受 */ }
+}
+
+async function clipSyncPullOnce() {
+  if (clipSyncInflight || !clipSyncReady()) return;
+  clipSyncInflight = true;
+  try {
+    const r = await clipSyncFetch('/?since=' + clipSyncCursor + '&limit=100');
+    const list = Array.isArray(r && r.data) ? r.data : [];
+    if (!list.length) return;
+    clipSyncCursor = Math.max(clipSyncCursor, ...list.map((x) => Number(x.createdAt) || 0));
+    const entries = [];
+    for (const raw of list) {
+      const e = clipStore.normalizeSyncEntry(raw, { now: Date.now() });
+      if (!e) continue;
+      // 图片条目:下载资产落盘 + 缩略图(与本地采集同一份面板数据形态);失败降级为无图占位
+      if (e.kind === 'image' && e.assetUrl) {
+        try {
+          const s = loadClipConfig().sync;
+          const res = await fetch(clipSyncBase() + e.assetUrl, {
+            headers: { 'x-pair-token': s.pairToken },
+            signal: AbortSignal.timeout(10000),
+          });
+          if (res.ok) {
+            const buf = Buffer.from(await res.arrayBuffer());
+            const file = path.join(clipAssetsDir(), e.id + '.png');
+            fs.writeFileSync(file, buf);
+            e.imageFile = file;
+            e.size = buf.length;
+            try {
+              const img = nativeImage.createFromBuffer(buf);
+              if (!img.isEmpty()) {
+                const dim = img.getSize();
+                const small = img.resize({ width: Math.min(240, dim.width || 240) });
+                e.thumb = 'data:image/jpeg;base64,' + small.toJPEG(70).toString('base64');
+                e.width = dim.width;
+                e.height = dim.height;
+              }
+            } catch { /* 缩略图失败不影响主体 */ }
+          }
+        } catch (err) {
+          console.warn('[clipboard-sync] 图片资产下载失败:', err && err.message);
+        }
+      }
+      entries.push(e);
+    }
+    if (!entries.length) return;
+    const merged = clipStore.mergeRemoteItems(loadClipItems(), entries, { maxItems: loadClipConfig().maxItems, now: Date.now() });
+    if (!merged.added.length) return;
+    // 合并被裁掉的旧条目:清理图片资产与单条快捷键(与 pruneClipItems 同一份副作用)
+    if (merged.overflow > 0) {
+      const keptIds = new Set(merged.items.map((x) => x.id));
+      for (const old of loadClipItems()) {
+        if (!keptIds.has(old.id)) discardClipItem(old);
+      }
+    }
+    const arr = loadClipItems();
+    arr.length = 0;
+    arr.push(...merged.items);
+    scheduleClipPersist();
+    clipNotifyPanel();
+    console.log('[clipboard-sync] 收到远端条目', merged.added.length, '条(来源:', (merged.added[0] && merged.added[0].deviceName) || '未知设备', ')');
+  } catch {
+    // 拉取失败静默:对端未启动/断网时轮询自愈,不弹错误打扰(方案 P0 口径)
+  } finally {
+    clipSyncInflight = false;
+  }
+}
+
+function startClipSync() {
+  if (clipSyncTimer) return;
+  void clipSyncInitCursor();
+  clipSyncTimer = setInterval(() => { void clipSyncPullOnce(); }, CLIP_SYNC_POLL_MS);
+  console.log('[clipboard-sync] 接收轮询已启动');
+}
+function stopClipSync() {
+  if (clipSyncTimer) {
+    clearInterval(clipSyncTimer);
+    clipSyncTimer = null;
+  }
+}
+
+// ============================================================
+// 统一设备通道（WS /api/device/ws，方案 arch-2）+ 手机通知进 AI（P1）
+// ------------------------------------------------------------
+// 通道定位是**传输层**：落库 / 校验 / 去重仍在各能力服务里。这里只做：
+//   · 连接与重连（指数退避；失败不影响任何本地能力）；
+//   · clip 通道：收到信号即触发一次既有 pull（合并逻辑只有一份，避免两套实现漂移）；
+//   · notif 通道：原生通知 + 验证码写剪贴板（不进会话）+ 其余通知可选 AI 摘要；
+//   · transfer 通道：只做提示，实际分片收发由互传页按需拉。
+// ★ ws 依赖缺失 / 连接失败时自动退回 HTTP 轮询 —— 功能不因通道降级而消失。
+// ============================================================
+let deviceWs = null;
+let deviceWsRetryTimer = null;
+let deviceWsBackoffMs = 2000;
+let notifPollTimer = null;
+let notifCursor = 0;
+let notifConfig = { enabled: true, aiSummary: false };
+
+function deviceWsImpl() {
+  try { return require('ws'); } catch { /* 未装 ws：退回轮询 */ }
+  try { return globalThis.WebSocket || null; } catch { return null; }
+}
+
+function deviceWsUrl() {
+  const s = loadClipConfig().sync;
+  const base = clipSyncBase().replace(/^http/, 'ws');
+  const q = new URLSearchParams({
+    pairToken: String(s.pairToken || ''),
+    deviceId: String(s.deviceId || ''),
+    deviceName: String(s.deviceName || ''),
+    platform: 'desktop',
+  });
+  return base + '/api/device/ws?' + q.toString();
+}
+
+/** 处理一条手机通知镜像：原生通知 + 验证码写剪贴板 + 可选 AI 摘要 */
+function handleRemoteNotification(rec) {
+  if (!rec || notifConfig.enabled === false) return;
+  const appName = String(rec.appName || rec.packageName || '手机');
+  const title = String(rec.title || '');
+  const body = String(rec.body || '');
+  // 1) 原生通知展示（失败不阻断后续处理）
+  try {
+    const { Notification } = require('electron');
+    if (Notification && Notification.isSupported()) {
+      const n = new Notification({ title: appName + (title ? ' · ' + title : ''), body: body.slice(0, 300) });
+      n.show();
+    }
+  } catch (e) { console.warn('[notif] 原生通知失败:', e && e.message); }
+  // 2) 验证码 → 直接写系统剪贴板并提示，**不进会话**（方案口径）
+  if (rec.code) {
+    try {
+      clipboard.writeText(String(rec.code));
+      // 静默期：防止采集器把写回内容当成新复制再推回同步池
+      clipSuppressUntil = Date.now() + 2000;
+      const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      if (win) win.webContents.send('clipboard:sync-notice', { type: 'code', code: String(rec.code), from: appName });
+      console.log('[notif] 已把验证码写入剪贴板（来源 ' + appName + '）');
+    } catch (e) { console.warn('[notif] 写剪贴板失败:', e && e.message); }
+    return;
+  }
+  // 3) 其余通知 → 可选 AI 摘要（只填输入框，用户确认后再发；复用既有聊天链路）
+  if (notifConfig.aiSummary) {
+    try {
+      const prompt = '总结这条手机通知的要点（1-2 句）：' + String.fromCharCode(10) + '来源：' + appName + String.fromCharCode(10) + '标题：' + title + String.fromCharCode(10) + '内容：' + body;
+      sendAiRequestToChat(prompt, '通知摘要', { autosend: false });
+    } catch (e) { console.warn('[notif] AI 摘要失败:', e && e.message); }
+  }
+}
+
+async function notifRefreshConfig() {
+  try {
+    const r = await clipSyncFetch('/api/notifications/filter');
+    const d = (r && r.data) || {};
+    notifConfig = { enabled: d.enabled !== false, aiSummary: !!d.aiSummary };
+  } catch { /* 后端未起：保持当前配置 */ }
+}
+
+async function notifPollOnce() {
+  if (!clipSyncReady()) return;
+  try {
+    const r = await clipSyncFetch('/api/notifications?since=' + notifCursor + '&limit=50');
+    const list = Array.isArray(r && r.data) ? r.data : [];
+    for (const rec of list) {
+      notifCursor = Math.max(notifCursor, Number(rec.postedAt) || 0);
+      handleRemoteNotification(rec);
+    }
+  } catch { /* 后端未起 / 断网：静默，下一轮自愈 */ }
+}
+
+function scheduleDeviceChannelRetry() {
+  if (deviceWsRetryTimer) return;
+  deviceWsRetryTimer = setTimeout(() => {
+    deviceWsRetryTimer = null;
+    startDeviceChannel();
+  }, deviceWsBackoffMs);
+  deviceWsBackoffMs = Math.min(deviceWsBackoffMs * 2, 60000);
+}
+
+function startDeviceChannel() {
+  if (deviceWs || !clipSyncReady()) return;
+  const Impl = deviceWsImpl();
+  if (!Impl) { console.log('[device-ws] 无 ws 实现，通知/剪贴板走 HTTP 轮询'); return; }
+  let ws;
+  try { ws = new Impl(deviceWsUrl()); } catch (e) { scheduleDeviceChannelRetry(); return; }
+  deviceWs = ws;
+  ws.on('open', () => {
+    deviceWsBackoffMs = 2000;
+    const s = loadClipConfig().sync;
+    try {
+      ws.send(JSON.stringify({
+        t: 'hello',
+        deviceId: s.deviceId,
+        deviceName: s.deviceName,
+        platform: 'desktop',
+        capabilities: ['clipboard', 'notifications', 'transfer', 'kvm'],
+      }));
+    } catch { /* 发送失败由 close 兜底 */ }
+    console.log('[device-ws] 设备通道已连接');
+  });
+  ws.on('message', (raw) => {
+    let msg;
+    try { msg = JSON.parse(String(raw)); } catch { return; }
+    if (msg.t === 'ping') { try { ws.send(JSON.stringify({ t: 'pong', ts: msg.ts })); } catch { /* ignore */ } return; }
+    if (msg.t !== 'msg') return;
+    if (msg.ch === 'clip') { void clipSyncPullOnce(); return; }
+    if (msg.ch === 'notif') { handleRemoteNotification(msg.payload); return; }
+    if (msg.ch === 'transfer') {
+      const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+      if (win) win.webContents.send('transfer:notice', msg.payload);
+    }
+  });
+  ws.on('close', () => { deviceWs = null; scheduleDeviceChannelRetry(); });
+  ws.on('error', () => { try { ws.close(); } catch { /* ignore */ } });
+}
+
+function stopDeviceChannel() {
+  if (deviceWsRetryTimer) { clearTimeout(deviceWsRetryTimer); deviceWsRetryTimer = null; }
+  if (deviceWs) { try { deviceWs.close(); } catch { /* ignore */ } deviceWs = null; }
+}
+
+/** 启动通知接收：WS 实时 + 轮询兜底（WS 不可用时功能不消失） */
+function startNotifSync() {
+  if (notifPollTimer) return;
+  void notifRefreshConfig();
+  notifPollTimer = setInterval(() => { void notifPollOnce(); }, 3000);
+  startDeviceChannel();
+}
+function stopNotifSync() {
+  if (notifPollTimer) { clearInterval(notifPollTimer); notifPollTimer = null; }
+  stopDeviceChannel();
+}
+
+// ---- 通知设置 IPC（设置页「多设备 → 手机通知」分区消费；配置真相源在服务端）----
+
+// ---- 文件互传 IPC（2026-12-11，P1）：接收落盘 + 条目拖出发送 ----
+/** 接收的文件落盘位置：userData/transfer-received/（文件名由主进程净化，渲染层不能指定路径） */
+function transferReceivedDir() {
+  const dir = path.join(app.getPath('userData'), 'transfer-received');
+  try { fs.mkdirSync(dir, { recursive: true }); } catch { /* 已存在或权限问题：写盘时会暴露 */ }
+  return dir;
+}
+
+ipcMain.handle('transfer:save', (_e, payload) => {
+  const p = payload || {};
+  const bytes = p.bytes;
+  if (!bytes || !bytes.length) return { ok: false, error: '内容为空' };
+  // 文件名净化：只取 basename 并去掉控制字符（与剪贴板拖出同一套防护口径）
+  const raw = String(p.fileName || 'received.bin').split(/[/\\]/).pop() || 'received.bin';
+  const safe = raw.replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 120) || 'received.bin';
+  const file = path.join(transferReceivedDir(), `${Date.now()}-${safe}`);
+  try {
+    fs.writeFileSync(file, Buffer.from(bytes));
+    return { ok: true, path: file, name: safe };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || '落盘失败' };
+  }
+});
+
+/** 条目拖出发送：把已接收的文件拖到其它应用（startDrag 先例见 clipboard:panel-drag-out） */
+ipcMain.handle('transfer:drag-out', (event, filePath) => {
+  const file = String(filePath || '');
+  if (!file || !fs.existsSync(file)) return { ok: false, error: '文件不存在' };
+  try {
+    event.sender.startDrag({ file, icon: natIconSafe(file) });
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || '拖出失败' };
+  }
+});
+
+ipcMain.handle('notifications:get', async () => {
+  try {
+    const r = await clipSyncFetch('/api/notifications/filter');
+    return { ok: true, data: r.data };
+  } catch (e) { return { ok: false, error: (e && e.message) || '连接失败' }; }
+});
+
+ipcMain.handle('notifications:set', async (_e, patch) => {
+  try {
+    const r = await clipSyncFetch('/api/notifications/filter', { method: 'PUT', body: JSON.stringify(patch || {}) });
+    await notifRefreshConfig();
+    return { ok: true, data: r.data };
+  } catch (e) { return { ok: false, error: (e && e.message) || '保存失败' }; }
+});
+
+ipcMain.handle('notifications:list', async () => {
+  try {
+    const r = await clipSyncFetch('/api/notifications?since=0&limit=50');
+    return { ok: true, data: r.data };
+  } catch (e) { return { ok: false, error: (e && e.message) || '读取失败' }; }
+});
+
+ipcMain.handle('notifications:clear', async () => {
+  try {
+    const r = await clipSyncFetch('/api/notifications', { method: 'DELETE' });
+    return { ok: true, removed: r.removed };
+  } catch (e) { return { ok: false, error: (e && e.message) || '清空失败' }; }
+});
+
+// ---- 同步设置 IPC(设置页「剪贴板 → 跨设备同步」分区消费)----
+ipcMain.handle('clipboard:sync-get', () => {
+  const s = loadClipConfig().sync;
+  return { ...s, ready: clipSyncReady() };
+});
+
+ipcMain.handle('clipboard:sync-set', (_e, patch) => {
+  const cfg = loadClipConfig();
+  const p = patch || {};
+  const next = { ...cfg.sync };
+  for (const k of ['enabled', 'endpoint', 'pairToken', 'skipSensitive', 'deviceId', 'deviceName']) {
+    if (p[k] !== undefined) next[k] = p[k];
+  }
+  if (typeof next.endpoint === 'string') next.endpoint = next.endpoint.trim().replace(/\/+$/, '');
+  cfg.sync = next;
+  persistClipConfig();
+  // 开启即启动接收轮询并定位游标;关闭立即停(推送队列自然排空,不再入队)
+  if (next.enabled && clipSyncReady()) {
+    startClipSync();
+    startNotifSync();
+  } else {
+    stopClipSync();
+    stopNotifSync();
+  }
+  return { ...loadClipConfig().sync, ready: clipSyncReady() };
+});
+
+/** 从本机后端取配对令牌(桌面同机场景 UI 一键填充;对端场景由用户在对端 UI 查看) */
+ipcMain.handle('clipboard:sync-pair', async () => {
+  try {
+    const res = await fetch(clipSyncBase() + '/api/clipboard-sync/pair', { signal: AbortSignal.timeout(3000) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: (data && data.error) || ('HTTP ' + res.status) };
+    return { ok: true, token: (data.data && data.data.token) || '', upstreamPath: (data.data && data.data.upstreamPath) || '' };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || '连接失败' };
+  }
+});
+
+ipcMain.handle('clipboard:sync-reset-token', async () => {
+  try {
+    const res = await fetch(clipSyncBase() + '/api/clipboard-sync/pair/reset', { method: 'POST', signal: AbortSignal.timeout(3000) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { ok: false, error: (data && data.error) || ('HTTP ' + res.status) };
+    return { ok: true, token: (data.data && data.data.token) || '' };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || '连接失败' };
+  }
+});
+
+ipcMain.handle('clipboard:sync-clear', async () => {
+  try {
+    const res = await fetch(clipSyncBase() + '/api/clipboard-sync', { method: 'DELETE', signal: AbortSignal.timeout(5000) });
+    return { ok: res.ok };
+  } catch (e) {
+    return { ok: false, error: (e && e.message) || '连接失败' };
+  }
+});
 
 /** 面板位置:优先记忆位置(且仍在某块屏幕内),否则落在鼠标所在屏幕中央 */
 function clipPanelPosition() {
@@ -15691,6 +16166,8 @@ app.whenReady().then(() => {
   try { startClipWatcher(); } catch (e) { console.warn('[clipboard] 监听启动失败:', e && e.message); }
   try { startClipCleanup(); } catch (e) { console.warn('[clipboard] 清理任务启动失败:', e && e.message); }
   try { syncClipItemHotkeys(); } catch (e) { console.warn('[clipboard] 条目快捷键恢复失败:', e && e.message); }
+// 跨设备同步:开关开着才真正起轮询(startClipSync 内部不再判 ready,由调用方把关)
+try { if (loadClipConfig().sync.enabled && clipSyncReady()) { startClipSync(); startNotifSync(); } } catch (e) { console.warn('[clipboard-sync] 启动失败:', e && e.message); }
 });
 
 

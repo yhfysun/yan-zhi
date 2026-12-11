@@ -16,6 +16,9 @@ import '@capacitor/local-notifications';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { mobileAdapter } from './platform';
 import { resumeSmsForwardIfEnabled } from './sms-forward';
+import { resumeClipSyncIfEnabled } from './clipboard-sync';
+import { resumeNotifSyncIfEnabled } from './notifications';
+import { isTransferSupported, sendSharedAttachmentsToDesktop } from './transfer-send';
 import { registerAndroidM1NfcDriver } from './m1-nfc';
 import { createHistoryBackGuard } from './back-navigation';
 import { buildSharedDraftText, startShareInbox, type SharedInboxPayload } from './share-inbox';
@@ -54,6 +57,20 @@ async function openIncomingShare(payload: SharedInboxPayload): Promise<void> {
     await router.push('/chat');
   }
   ElMessage.success(payload.attachments.length > 0 ? '分享内容已加入聊天草稿' : '分享文字已加入聊天草稿');
+  // 方案 P1：系统分享目标增加「发送到电脑」（复用 share-inbox 的附件，分片上传到桌面节点）
+  if (payload.attachments.length > 0 && isTransferSupported()) {
+    try {
+      await ElMessageBox.confirm('要把分享的图片发送到电脑吗？', '发送到电脑', {
+        confirmButtonText: '发送',
+        cancelButtonText: '不用',
+      });
+      const r = await sendSharedAttachmentsToDesktop(payload.attachments);
+      if (r.sent > 0) ElMessage.success(`已发送 ${r.sent} 个文件到电脑`);
+      if (r.failed > 0) ElMessage.error(`${r.failed} 个发送失败：${r.lastReason || '未知原因'}`);
+    } catch {
+      /* 用户选择不发送：分享内容仍留在聊天草稿里 */
+    }
+  }
 }
 
 /**
@@ -139,6 +156,15 @@ initSchema((sql) => mobileAdapter.db.exec(sql))
     // （失败不影响使用，只影响自动转发能力）
     void resumeSmsForwardIfEnabled().catch((err) => {
       console.error('[mobile] 短信转发恢复失败（不影响使用）：', err);
+    });
+    // 剪贴板跨设备同步（2026-12-10,P0）：若用户在设置里开过，App 启动时自动恢复
+    // 采集/拉取循环（失败不影响使用，只影响同步能力）
+    void resumeClipSyncIfEnabled().catch((err) => {
+      console.error('[mobile] 剪贴板同步恢复失败（不影响使用）：', err);
+    });
+    // 手机通知镜像（2026-12-11,P1）：开关开着才起；未授权时 start 返回明确 reason，不静默失败
+    void resumeNotifSyncIfEnabled().catch((err) => {
+      console.error('[mobile] 通知镜像恢复失败（不影响使用）：', err);
     });
     void startShareInbox(openIncomingShare).catch((err) => {
       console.error('[mobile] 系统分享收件箱启动失败（不影响其他功能）：', err);

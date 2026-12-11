@@ -6899,6 +6899,87 @@ db.exec(`
 `);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_verification_code_user ON verification_code(user_id, created_at DESC)'); } catch {}
 
+// ===== 跨设备协同（设备身份 + 剪贴板同步，2026-12-10）=====
+// 鉴权与验证码中继同一套配对令牌（services/verification-codes.ts 的 app_config 存储），
+// 移动端只填一次令牌，验证码与剪贴板两个能力共用。
+//   · device：设备身份登记（hello 心跳），只用于「来源设备」展示与在线判定；
+//     不做 remote-control 那套授权码+弹窗确认（剪贴板敏感度低、频率高，弹窗确认成本大于收益）。
+//   · clipboard_sync_item：同步条目（文本/富文本/图片），newest copy wins ——
+//     同 (user_id, hash) 只刷时间不重复占坑；图片落 dataDir/clipboard-sync-assets/，库里只存文件名。
+//     本表是「同步池」不是历史权威副本：滚动保留最近 500 条，用户本地历史由采集端自管。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS device (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    platform TEXT,
+    capabilities_json TEXT DEFAULT '[]',
+    last_seen_at INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS clipboard_sync_item (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    device_name TEXT,
+    kind TEXT NOT NULL,
+    text TEXT,
+    html TEXT,
+    image_file TEXT,
+    hash TEXT NOT NULL,
+    bytes INTEGER NOT NULL DEFAULT 0,
+    source_app TEXT,
+    created_at INTEGER NOT NULL
+  );
+`);
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_device_user ON device(user_id, last_seen_at DESC)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_clip_sync_user_time ON clipboard_sync_item(user_id, created_at DESC)'); } catch {}
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_clip_sync_user_hash ON clipboard_sync_item(user_id, hash)'); } catch {}
+
+// ===== 手机通知进 AI（2026-12-11，P1）=====
+// device_notification：Android NotificationListenerService 采集的通知镜像。
+// 默认只收 IM 与验证码类包名（通知正文是隐私面最大的数据，默认必须窄）；
+// 验证码在**入库时**就提取（code 列），桌面端拿到即可直接写剪贴板，不必二次解析。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS device_notification (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    device_name TEXT,
+    package_name TEXT NOT NULL,
+    app_name TEXT,
+    title TEXT,
+    body TEXT,
+    posted_at INTEGER NOT NULL,
+    replyable INTEGER NOT NULL DEFAULT 0,
+    code TEXT,
+    created_at INTEGER NOT NULL
+  );
+`);
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_dev_notif_user_time ON device_notification(user_id, posted_at DESC)'); } catch {}
+
+// ===== 跨设备文件互传（2026-12-11，P1）=====
+// transfer_session：一次传输的元数据；分片落 dataDir/transfer/<id>/<i>.part。
+// 临时文件名由服务端生成（发送端不能指定）—— 借鉴 fx2 的硬化项。
+// 会话 30 分钟无进展自动清理；accept 校验通过后立即删分片。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS transfer_session (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    device_name TEXT,
+    file_name TEXT NOT NULL,
+    size INTEGER NOT NULL,
+    chunks INTEGER NOT NULL,
+    hash TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'offered',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+`);
+try { db.exec('CREATE INDEX IF NOT EXISTS idx_transfer_user_time ON transfer_session(user_id, created_at DESC)'); } catch {}
+
 // ===== 插件系统（plugin / plugin_storage）=====
 // 这两张表是插件系统的持久化真相源：plugin 存 manifest/启停状态，plugin_storage 存插件私有 KV
 // （ops-shell 的连接、审计记录等都落在这里）。

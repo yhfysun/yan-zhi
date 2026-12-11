@@ -77,6 +77,12 @@ import backgroundJobRoutes from './routes/background-jobs.js';
 import peersRoutes from './routes/peers.js';
 import lanRoutes from './routes/lan.js';
 import verificationCodeRoutes from './routes/verification-codes.js';
+import clipboardSyncRoutes from './routes/clipboard-sync.js';
+import notificationRoutes from './routes/notifications.js';
+import transferRoutes from './routes/transfer.js';
+import kvmRoutes from './routes/kvm.js';
+import { handleDeviceWsUpgrade } from './services/device-channel.js';
+import deviceRoutes from './routes/devices.js';
 import imRoutes from './routes/im.js';
 import kbRoutes from './routes/kb.js';
 import mcpBridgeRoutes from './mcp/index.js';
@@ -367,6 +373,10 @@ app.use(/^\/api\/im\/connectors\/[^/]+\/send$/, express.json({ limit: '32mb' }))
 // 否则 JSON.parse/JSON.stringify 会改变空白与键序，合法回调会被判成验签失败。
 app.use('/api/live/webhooks/douyin', express.raw({ type: 'application/json', limit: '1mb' }));
 app.use(express.json({ limit: '10mb' }));
+// 跨设备剪贴板同步的图片推送收 base64（原图上限 8MB，编码后约 11MB），全局 10MB 会拦掉大图。
+// 必须挂在全局 JSON 之前（body-parser 发现 req._body 已解析就跳过，顺序反了会被 10MB 先拒）。
+app.use('/api/clipboard-sync/push', express.json({ limit: '32mb' }));
+app.use('/api/notifications/ingest', express.json({ limit: '2mb' }));
 
 app.get('/api/health', (_req, res) => {
   res.json({
@@ -476,6 +486,13 @@ app.use('/api/peers', peersRoutes);
 app.use('/api/lan', lanRoutes);
 // 短信验证码中继：移动端同网收到短信后上报本节点，桌面端 UI/Agent 取用
 app.use('/api/verification-codes', verificationCodeRoutes);
+// 跨设备剪贴板同步：桌面采集 push / 移动端 push+pull / SSE 实时订阅（与验证码中继共用配对令牌）
+app.use('/api/clipboard-sync', clipboardSyncRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/transfer', transferRoutes);
+app.use('/api/kvm', kvmRoutes);
+// 跨设备协同 · 设备身份：hello 登记 + 设备列表
+app.use('/api/devices', deviceRoutes);
 app.use('/api/im', imRoutes);
 app.use('/api/datasources', datasourceRoutes);
 app.use('/api/sql-console', sqlConsoleRoutes);
@@ -872,6 +889,37 @@ httpServer.on('upgrade', (req, socket, head) => {
         try { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); } catch { /* 对端已断 */ }
         socket.destroy();
       });
+    return;
+  }
+  // 统一设备通道（2026-12-11，方案 arch-2）：clipboard / notification / transfer / kvm
+  // 四类消息共用一条长连，配对令牌 / 本机回环鉴权在 device-channel 内部完成。
+  // ★ 必须在通用 wsUpgradeAuthorized（multi JWT 闸）之前分发 —— 设备配对令牌不是 JWT，
+  //   那道闸认不了它（与 /api/runtime/v1/ws 同一理由）。
+  if ((req.url || '').startsWith('/api/device/ws')) {
+    // license 门禁与插件 WS 同口径：授权码走 ?license=（WS 带不了自定义请求头）
+    if (isLicenseGuardEnabled() && !isGuardExemptPath(req.url || '')) {
+      let query: Record<string, string> = {};
+      try {
+        query = Object.fromEntries(new URL(req.url || '', 'http://localhost').searchParams);
+      } catch { /* URL 异常 → 视为无授权码 */ }
+      const code = extractLicenseCode({ headers: req.headers, query } as never);
+      if (!code || !verifyLicenseCached(code).valid) {
+        try { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); } catch { /* 对端已断 */ }
+        socket.destroy();
+        return;
+      }
+    }
+    let handled = false;
+    try {
+      handled = handleDeviceWsUpgrade(req, socket, head);
+    } catch (e) {
+      logger.warn('[ws] 设备通道升级异常:', (e as any)?.message || e);
+    }
+    if (!handled) {
+      logger.warn('[ws] 拒绝设备通道 WS 升级（配对令牌无效且非本机回环）');
+      try { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); } catch { /* 对端已断 */ }
+      socket.destroy();
+    }
     return;
   }
   // ★ multi 模式 WS 鉴权闸（2026-11-01）：upgrade 不走 Express 中间件链，authMiddleware

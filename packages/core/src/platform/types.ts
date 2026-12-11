@@ -185,6 +185,12 @@ export interface PlatformAdapter {
     speak(text: string, lang: string): Promise<boolean>;
     stop(): Promise<void>;
   };
+  /** 剪贴板跨设备同步适配（仅移动端注入，见 ClipSyncAdapter 注释） */
+  clipboardSync?: ClipSyncAdapter;
+  /** 手机通知镜像适配（仅移动端注入，见 NotificationSyncAdapter 注释） */
+  notifications?: NotificationSyncAdapter;
+  /** 跨设备文件互传适配（仅移动端注入，见 TransferAdapter 注释） */
+  transfer?: TransferAdapter;
 }
 
 /** 短信转发适配器（Android 端实现，见 apps/mobile/src/sms-forward.ts） */
@@ -199,6 +205,110 @@ export interface SmsForwardAdapter {
   start(): Promise<{ ok: boolean; reason?: string }>;
   /** 停止监听 */
   stop(): Promise<void>;
+}
+
+/**
+ * 剪贴板跨设备同步历史条目（移动端本地缓存形态，2026-12-10 P0）。
+ * P0 移动端拉取只消费文本条目；图片/文件条目游标照样前移（桌面端消费）。
+ */
+export interface ClipSyncHistoryEntry {
+  id: string;
+  kind: 'text' | 'image' | 'other';
+  /** 文本内容（image 条目为空） */
+  text: string;
+  deviceName: string;
+  origin: 'local' | 'remote';
+  createdAt: number;
+}
+
+/**
+ * 手机通知镜像适配（仅移动端注入，2026-12-11 P1）。
+ *
+ * 为什么由外部注入：通知内容只有 Android NotificationListenerService 能拿到，
+ * WebView 无任何 API —— 与 smsForward / clipboardSync 同套路：平台差异由边缘层注入，
+ * core 与 UI 只管用（ui 不依赖 @capacitor/*）。
+ *
+ * 口径：采集与上报在 apps/mobile/src/notifications.ts；包名过滤在**服务端**
+ * （默认白名单，隐私默认窄），客户端不做第二套判断，避免两端名单漂移。
+ */
+export interface NotificationSyncAdapter {
+  /** 当前平台是否支持（仅 Android 原生壳） */
+  isSupported(): boolean;
+  /** 读取配置（endpoint / pairToken 与剪贴板同步共用同一份，配对只做一次） */
+  getConfig(): { enabled: boolean; endpoint: string; pairToken: string };
+  /** 写入配置 */
+  setConfig(cfg: { enabled?: boolean; endpoint?: string; pairToken?: string }): void;
+  /** 通知使用权状态 —— 未授权必须显性返回 reason，不静默失败 */
+  permission(): Promise<{ granted: boolean; state: 'granted' | 'denied' | 'unavailable'; reason: string }>;
+  /** 跳到系统「通知使用权」设置页（审批式引导，用户必须手动授权） */
+  openSettings(): Promise<boolean>;
+  /** 开始采集与上报；未授权时返回明确 reason */
+  start(): Promise<{ ok: boolean; reason?: string }>;
+  /** 停止采集 */
+  stop(): Promise<void>;
+  /** 最近采集到的通知（设置页展示「同步了什么」） */
+  recent(): Promise<Array<{ key: string; packageName: string; appName: string; title: string; body: string; postedAt: number; replyable: boolean }>>;
+  /** 清空本地待上报队列与原生缓存 */
+  clear(): Promise<void>;
+  /** 订阅变更（状态 / 队列变化时回调），返回退订函数 */
+  onChanged(handler: () => void): () => void;
+}
+
+/**
+ * 跨设备文件互传适配（仅移动端注入，2026-12-11 P1）。
+ *
+ * 为什么由外部注入：落盘只能走原生桥（@capacitor/filesystem 的 Directory.Data），
+ * WebView 无任意写权限 —— 与 smsForward / clipboardSync 同套路。
+ *
+ * 口径：协议与桌面互传页同一套（offer → 分片 → accept 服务端流式校验）；
+ * endpoint / pairToken 与剪贴板同步共用同一份（配对只做一次）。
+ */
+export interface TransferAdapter {
+  /** 当前平台是否支持 */
+  isSupported(): boolean;
+  /** 读取配置（与剪贴板同步共用） */
+  getConfig(): { endpoint: string; pairToken: string };
+  /** 可接收的传输列表 */
+  list(): Promise<Array<{ id: string; deviceId: string; deviceName: string; fileName: string; size: number; chunks: number; hash: string; status: string }>>;
+  /** 发送一个文件到电脑 */
+  send(fileName: string, bytes: Uint8Array): Promise<{ ok: boolean; reason?: string; sessionId?: string }>;
+  /** 接收一次传输并落 Directory.Data（校验不通过不落盘） */
+  receive(session: { id: string; fileName: string; size: number; chunks: number }): Promise<{ ok: boolean; reason?: string; path?: string; bytes?: number }>;
+  /** 取消一次传输 */
+  cancel(sessionId: string): Promise<boolean>;
+}
+
+/**
+ * 剪贴板跨设备同步适配（仅移动端注入，2026-12-10 P0）。
+ *
+ * 为什么由外部注入：系统剪贴板读/写只能走原生桥（@capacitor/clipboard，
+ * WebView 无剪贴板权限），属**平台相关能力**——与 smsForward 同套路：
+ * 差异由边缘层注入，core 只管用。UI（packages/ui）据此渲染「跨设备剪贴板」
+ * 开关与移动版历史列表，而不必依赖 @capacitor/*（ui 未依赖该包）。
+ *
+ * 口径（与桌面 main.cjs 同一份定稿）：同步池主机是桌面本机后端，
+ * endpoint 指向桌面节点；pairToken 与「短信验证码中继」共用同一份。
+ * 远端条目只进本地历史不自动写系统剪贴板，用户点条目 copyOut 才写回。
+ */
+export interface ClipSyncAdapter {
+  /** 当前平台是否支持（移动端原生壳才支持） */
+  isSupported(): boolean;
+  /** 读取配置 */
+  getConfig(): { enabled: boolean; endpoint: string; pairToken: string; skipSensitive: boolean };
+  /** 写入配置 */
+  setConfig(cfg: { enabled?: boolean; endpoint?: string; pairToken?: string; skipSensitive?: boolean }): void;
+  /** 开始前台采集与拉取循环（游标定位失败/端点不可达时返回明确 reason） */
+  start(): Promise<{ ok: boolean; reason?: string }>;
+  /** 停止循环 */
+  stop(): Promise<void>;
+  /** 本地同步历史（远端收到的 + 本机推过的） */
+  history(): Promise<ClipSyncHistoryEntry[]>;
+  /** 把文本写回系统剪贴板（用户点条目 = 手动复制；写回后不会被视为新采集） */
+  copyOut(text: string): Promise<void>;
+  /** 清空本地历史（不动服务端同步池，池的清空走桌面端设置页） */
+  clearHistory(): Promise<void>;
+  /** 历史变化订阅（可选）：返回退订函数 */
+  onChanged?(handler: () => void): () => void;
 }
 
 /** 当前平台适配器（由各端入口注入） */
