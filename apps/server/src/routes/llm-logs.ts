@@ -279,8 +279,9 @@ router.get('/trajectory', (req: Request, res: Response) => {
 
   // 工具结果索引：tool_call_id -> 结果文本（tool 消息不单独成步，回连到调用上）
   const toolResult = new Map<string, string>();
+  const toolMsgId = new Map<string, string>();
   for (const r of rows) {
-    if (r.role === 'tool' && r.tool_call_id) toolResult.set(r.tool_call_id, r.content || '');
+    if (r.role === 'tool' && r.tool_call_id) { toolResult.set(r.tool_call_id, r.content || ''); toolMsgId.set(r.tool_call_id, r.id); }
   }
 
   const steps: any[] = [];
@@ -309,11 +310,26 @@ router.get('/trajectory', (req: Request, res: Response) => {
     const calls = (Array.isArray(toolCalls) ? toolCalls : []).map((tc: any) => {
       const fn = tc.function || tc;
       const cid = tc.id || '';
+      const rawResult = cid ? toolResult.get(cid) ?? null : null;
+      // ★ 性能（2026-12-10）：真实大会话单条工具结果可达 40KB+，全量返回会吐几 MB。
+      //   列表只回预览（头 3000 + 尾 500），完整内容由前端点「查看完整结果」按需取。
+      const rlen = rawResult == null ? 0 : rawResult.length;
+      const truncated = rlen > 3500;
+      const preview = truncated
+        ? rawResult!.slice(0, 3000) + `\n\n…[已截断，共 ${rlen} 字符，点“查看完整结果”取全文]…\n` + rawResult!.slice(-500)
+        : rawResult;
+      const rawArgs = fn.arguments ?? tc.arguments ?? '';
+      const argStr = typeof rawArgs === 'string' ? rawArgs : JSON.stringify(rawArgs);
+      const argsTrunc = argStr.length > 2000;
       return {
         id: cid,
+        toolMsgId: cid ? toolMsgId.get(cid) ?? null : null,
         name: fn.name || tc.name || '工具',
-        args: fn.arguments ?? tc.arguments ?? '',
-        result: cid ? toolResult.get(cid) ?? null : null,
+        args: argsTrunc ? argStr.slice(0, 2000) + '…' : argStr,
+        argsTruncated: argsTrunc,
+        result: preview,
+        resultLen: rlen,
+        resultTruncated: truncated,
       };
     });
     steps.push({
@@ -354,6 +370,14 @@ router.get('/trajectory', (req: Request, res: Response) => {
   };
 
   res.json({ data: { conversation: conv, steps, summary } });
+});
+
+// GET /api/llm/logs/message/:id/content  按需取单条消息全文（轨迹里被截断的工具结果/参数展开时用）
+router.get('/logs/message/:id/content', (req: Request, res: Response) => {
+  const row = db.prepare('SELECT id, role, content FROM message WHERE id = ?').get(req.params.id) as
+    | { id: string; role: string; content: string | null } | undefined;
+  if (!row) { res.status(404).json({ error: '消息不存在' }); return; }
+  res.json({ data: { id: row.id, role: row.role, content: row.content ?? '' } });
 });
 
 // GET /api/llm/logs/conversations  会话级列表（轨迹视图下钻入口）

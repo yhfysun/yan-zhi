@@ -180,7 +180,7 @@
 
   <!-- 会话轨迹全屏抽屉 -->
   <el-dialog v-model="trajOpen" fullscreen :show-close="true" class="traj-dialog" append-to-body>
-    <TrajectoryView v-if="trajOpen && store.currentConvId" :conversation-id="store.currentConvId" :live="store.streaming" :refresh-signal="trajTick" @back="trajOpen = false" />
+    <TrajectoryView v-if="trajOpen && store.currentConvId" :conversation-id="store.currentConvId" :live="store.streaming" :refresh-signal="trajTick" :streaming-text="trajStreamingText" @back="trajOpen = false" />
   </el-dialog>
 </template>
 
@@ -219,6 +219,13 @@ watch(trajOpen, (open) => {
   }
 });
 watch(() => store.messagesByConv?.[store.currentConvId]?.length ?? 0, () => { if (trajOpen.value) trajTick.value++; });
+// 流式半截内容：任务运行中，把当前会话最后一条助手消息的实时正文喂给轨迹视图，显示“正在输出…”
+const trajStreamingText = computed(() => {
+  if (!store.streaming) return '';
+  const arr = store.messagesByConv?.[store.currentConvId] || [];
+  for (let i = arr.length - 1; i >= 0; i--) if (arr[i].role === 'assistant') return arr[i].content || '';
+  return '';
+});
 // 所属空间（2026-10-23）：只读展示，空间列表一般侧栏已加载；为空时这里补一次
 const convSpace = computed(() => {
   const id = currentConv.value?.spaceId;

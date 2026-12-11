@@ -84,7 +84,7 @@ describe('TrajectoryView', () => {
     const pinia = createPinia();
     setActivePinia(pinia);
     const app: App = createApp({
-      render: () => h(TrajectoryView as never, { conversationId: 'c1', live: true }),
+      render: () => h(TrajectoryView as never, { conversationId: 'c1', live: true, streamingText: '正在分析日志…' }),
     });
     app.use(pinia);
     app.use(ElementPlus);
@@ -93,7 +93,10 @@ describe('TrajectoryView', () => {
     document.body.appendChild(host);
     app.mount(host);
     await settle();
-    expect((document.body.textContent || '')).toContain('实时跟随');
+    const t = document.body.textContent || '';
+    expect(t).toContain('实时跟随');
+    expect(t).toContain('正在输出');
+    expect(t).toContain('正在分析日志');
     app.unmount();
   });
 
