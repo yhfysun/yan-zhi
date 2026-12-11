@@ -69,8 +69,32 @@ export interface BoardIssue {
   gitBranch: string | null;
   worktreePath: string | null;
   conversationId: string | null;
+  /** 任务 / 缺陷（测试打回自动生成的 Bug 单） */
+  issueType: 'task' | 'bug';
+  /** 受派人：人 + 智能体，可多人 */
+  assignees: BoardAssignee[];
+  parentIssueId: string | null;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface BoardAssignee {
+  id: string;
+  kind: 'user' | 'agent';
+  name: string;
+}
+
+export interface BoardApproval {
+  id: string;
+  issueId: string;
+  step: string;
+  status: 'pending' | 'approved' | 'rejected';
+  requestedBy: string;
+  approvers: BoardAssignee[];
+  decidedBy: string;
+  comment: string;
+  createdAt: number;
+  decidedAt: number | null;
 }
 
 export interface BoardComment {
@@ -108,6 +132,7 @@ export interface BoardIssueDetail {
   attachments: BoardAttachment[];
   comments: BoardComment[];
   activity: BoardActivity[];
+  approvals: BoardApproval[];
 }
 
 export interface BoardExportData {
@@ -310,6 +335,68 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     return result;
   }
 
+  // ── 任务分派 / 转测试 / 打回 / 审批 ──
+
+  async function loadAssignableActors(): Promise<{ users: BoardAssignee[]; agents: BoardAssignee[] }> {
+    return unwrap(api.get('/task-board/assignable'));
+  }
+
+  async function assignIssue(
+    issueId: string,
+    assignees: BoardAssignee[],
+    version?: number,
+  ): Promise<BoardIssue> {
+    const issue = await unwrap(
+      api.post<BoardIssue>(`/task-board/issues/${issueId}/assign`, { assignees, version }),
+    );
+    await patchDetail(issue);
+    return issue;
+  }
+
+  async function submitForReview(
+    issueId: string,
+    reviewer?: BoardAssignee,
+    version?: number,
+  ): Promise<BoardIssue> {
+    const issue = await unwrap(
+      api.post<BoardIssue>(`/task-board/issues/${issueId}/review`, { reviewer, version }),
+    );
+    await patchDetail(issue);
+    return issue;
+  }
+
+  async function rejectToDev(
+    issueId: string,
+    input: { reason: string; dev?: BoardAssignee; createBug?: boolean; version?: number },
+  ): Promise<{ issue: BoardIssue; bug: BoardIssue | null }> {
+    const result = await unwrap<{ issue: BoardIssue; bug: BoardIssue | null }>(
+      api.post(`/task-board/issues/${issueId}/reject`, input),
+    );
+    await patchDetail(result.issue);
+    await loadIssues();
+    return result;
+  }
+
+  async function requestApproval(
+    issueId: string,
+    input: { step: string; approvers: BoardAssignee[]; comment?: string },
+  ): Promise<BoardApproval> {
+    const approval = await unwrap<BoardApproval>(
+      api.post(`/task-board/issues/${issueId}/approvals`, input),
+    );
+    if (detail.value?.issue.id === issueId) await openIssue(issueId);
+    return approval;
+  }
+
+  async function decideApproval(
+    approvalId: string,
+    input: { approve: boolean; comment?: string },
+  ): Promise<BoardApproval> {
+    const approval = await unwrap<BoardApproval>(api.post(`/task-board/approvals/${approvalId}/decide`, input));
+    if (detail.value) await openIssue(detail.value.issue.id);
+    return approval;
+  }
+
   /** SSE：服务端任何写入都会推 change，这里去抖后刷新列表（详情一并刷新） */
   function startStream(): void {
     if (stream) return;
@@ -387,6 +474,12 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     openInNewConversation,
     exportProject,
     importProject,
+    loadAssignableActors,
+    assignIssue,
+    submitForReview,
+    rejectToDev,
+    requestApproval,
+    decideApproval,
     startStream,
     stopStream,
   };

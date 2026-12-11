@@ -11,21 +11,27 @@ import {
   acceptIssue,
   addComment,
   addRelation,
+  assignIssue,
   attachConversationFile,
   bindWorktree,
   createIssue,
   createProject,
+  decideApproval,
   deleteProject,
   detachAttachment,
   exportProject,
   getIssueDetail,
   importProject,
+  listAssignableActors,
   listConversationFiles,
   listIssues,
   listProjects,
   moveIssue,
   openIssueConversation,
   patchIssue,
+  rejectToDev,
+  requestApproval,
+  submitForReview,
   taskBoardEvents,
   updateProject,
 } from '../services/task-board.js';
@@ -222,6 +228,83 @@ router.post('/issues/:id/conversation', (req, res) => {
 });
 
 // ── 关系 / 会话产物 ─────────────────────────────────────────────────────
+
+/** 可分派的人与智能体（详情页受派人选择器） */
+router.get('/assignable', (_req, res) => {
+  try {
+    res.json(listAssignableActors());
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+/** 分派 / 转测试 / 测试打回：任务流转的三个动作，语义全在服务层 */
+router.post('/issues/:id/assign', (req, res) => {
+  try {
+    res.json(assignIssue(userIdOf(req), req.params.id, req.body?.assignees, req.body?.version));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/review', (req, res) => {
+  try {
+    res.json(
+      submitForReview(userIdOf(req), req.params.id, {
+        reviewer: req.body?.reviewer,
+        expectedVersion: req.body?.version,
+      }),
+    );
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/reject', (req, res) => {
+  try {
+    res.json(
+      rejectToDev(userIdOf(req), req.params.id, {
+        reason: req.body?.reason,
+        dev: req.body?.dev,
+        createBug: req.body?.createBug,
+        expectedVersion: req.body?.version,
+      }),
+    );
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// ── 审批（OA 地基）──────────────────────────────────────────────────────
+
+router.post('/issues/:id/approvals', (req, res) => {
+  try {
+    res.json(
+      requestApproval(userIdOf(req), req.params.id, {
+        step: req.body?.step,
+        approvers: req.body?.approvers,
+        comment: req.body?.comment,
+        requestedBy: userIdOf(req),
+      }),
+    );
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/approvals/:id/decide', (req, res) => {
+  try {
+    res.json(
+      decideApproval(userIdOf(req), req.params.id, {
+        approve: req.body?.approve,
+        comment: req.body?.comment,
+        decidedBy: userIdOf(req),
+      }),
+    );
+  } catch (error) {
+    fail(res, error);
+  }
+});
 
 router.post('/relations', (req, res) => {
   try {

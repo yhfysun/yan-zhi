@@ -5,19 +5,25 @@ import {
   acceptIssue,
   addComment,
   addRelation,
+  assignIssue,
   autoClaimCandidates,
   claimIssue,
   createIssue,
   createProject,
+  decideApproval,
   deleteProject,
   exportProject,
   findIssueByRef,
   getIssueDetail,
   importProject,
+  listApprovals,
   listIssues,
   moveIssue,
   patchIssue,
+  rejectToDev,
+  requestApproval,
   runTaskBoardAutoClaimTick,
+  submitForReview,
   updateProject,
 } from '../src/services/task-board.js';
 
@@ -259,5 +265,88 @@ describe('任务看板 · 智能体认领（api_board_issue_claim 的业务闸�
       error = caught;
     }
     expect((error as BoardError).status).toBe(409);
+  });
+});
+
+describe('任务看板 · 分派 / 转测试 / 打回 / 审批（任务分配流程）', () => {
+  it('分派：可多人、人机混合；智能体顺手写进兼容字段', () => {
+    const project = seedProject('Assign');
+    const issue = createIssue(USER, { projectId: project.id, title: '分派' });
+    const assigned = assignIssue(USER, issue.id, [
+      { id: 'u_dev', kind: 'user', name: '张开发' },
+      { id: 'agent_qa', kind: 'agent', name: '测试助手' },
+      { id: 'u_dev', kind: 'user', name: '张开发' },
+    ]);
+    expect(assigned.assignees.map((a) => `${a.kind}:${a.id}`)).toEqual(['user:u_dev', 'agent:agent_qa']);
+    expect(assigned.assigneeAgentId).toBe('agent_qa');
+    expect(assigned.version).toBe(issue.version + 1);
+    expect(getIssueDetail(USER, issue.id).activity.some((a) => a.action === 'assigned')).toBe(true);
+  });
+
+  it('转测试：只有处理中能转，转完状态为等你确认并可带上测试人', () => {
+    const project = seedProject('Review Flow');
+    const issue = createIssue(USER, { projectId: project.id, title: '转测' });
+    expect(() => submitForReview(USER, issue.id, {})).toThrowError(/只有「处理中」/);
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    const reviewed = submitForReview(USER, issue.id, {
+      reviewer: { id: 'u_qa', kind: 'user', name: '李测试' },
+    });
+    expect(reviewed.status).toBe('in_review');
+    expect(reviewed.assignees.some((a) => a.id === 'u_qa')).toBe(true);
+  });
+
+  it('测试打回：回到处理中、留打回原因，并自动开一张挂回原单的缺陷单', () => {
+    const project = seedProject('Reject Flow');
+    const issue = createIssue(USER, { projectId: project.id, title: '会被打回的需求' });
+    const assigned = assignIssue(USER, issue.id, [{ id: 'u_dev', kind: 'user', name: '张开发' }]);
+    moveIssue(USER, issue.id, 'in_progress', assigned.version);
+    const inReview = submitForReview(USER, issue.id, {});
+    const result = rejectToDev(USER, issue.id, {
+      reason: '边界值 0 时会崩，期望给出提示',
+      dev: { id: 'u_dev', kind: 'user', name: '张开发' },
+    });
+    expect(result.issue.status).toBe('in_progress');
+    expect(result.bug?.issueType).toBe('bug');
+    expect(result.bug?.parentIssueId).toBe(issue.id);
+    expect(result.bug?.title).toBe('[Bug] 会被打回的需求');
+    expect(result.bug?.assignees.map((a) => a.id)).toEqual(['u_dev']);
+    expect(getIssueDetail(USER, issue.id).comments.some((c) => c.body.includes('测试打回'))).toBe(true);
+    expect(inReview.status).toBe('in_review');
+  });
+
+  it('打回必须写原因', () => {
+    const project = seedProject('Reject Reason');
+    const issue = createIssue(USER, { projectId: project.id, title: '没原因' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    expect(() => rejectToDev(USER, issue.id, { reason: '  ' })).toThrowError(/必须写原因/);
+  });
+
+  it('审批：pending 挡住验收；通过后可验收；重复处理被拒', () => {
+    const project = seedProject('Approval');
+    const issue = createIssue(USER, { projectId: project.id, title: '要审批' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    const reviewed = submitForReview(USER, issue.id, {});
+    const approval = requestApproval(USER, issue.id, {
+      step: '上线审批',
+      approvers: [{ id: 'u_boss', kind: 'user', name: '王老板' }],
+      comment: '涉及线上配置',
+    });
+    expect(approval.status).toBe('pending');
+    expect(() => acceptIssue(USER, issue.id, reviewed.version)).toThrowError(/还有 1 条审批未处理/);
+    expect(listApprovals(issue.id)).toHaveLength(1);
+
+    const decided = decideApproval(USER, approval.id, { approve: true, comment: '同意', decidedBy: 'u_boss' });
+    expect(decided.status).toBe('approved');
+    expect(() => decideApproval(USER, approval.id, { approve: false })).toThrowError(/已经处理过/);
+
+    const accepted = acceptIssue(USER, issue.id, reviewed.version);
+    expect(accepted.status).toBe('done');
+  });
+
+  it('审批：没指定审批人被拒', () => {
+    const project = seedProject('Approval Guard');
+    const issue = createIssue(USER, { projectId: project.id, title: '没审批人' });
+    expect(() => requestApproval(USER, issue.id, { step: '审核', approvers: [] })).toThrowError(/至少要指定一个审批人/);
   });
 });

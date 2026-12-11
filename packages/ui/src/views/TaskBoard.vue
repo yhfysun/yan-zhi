@@ -75,11 +75,17 @@
               @click="openDetail(issue.id)"
             >
               <div class="tb-card-top">
-                <span class="tb-ident">{{ issue.identifier }}</span>
+                <span class="tb-ident">
+                  {{ issue.identifier }}
+                  <i v-if="issue.issueType === 'bug'" class="tb-bug">BUG</i>
+                </span>
                 <span class="tb-priority" :class="`is-${issue.priority}`">{{ BOARD_PRIORITY_LABELS[issue.priority] }}</span>
               </div>
               <div class="tb-card-title">{{ issue.title }}</div>
               <p v-if="issue.description" class="tb-card-desc">{{ issue.description }}</p>
+              <div v-if="issue.assignees.length" class="tb-card-assignees">
+                <span v-for="a in issue.assignees" :key="`${a.kind}:${a.id}`" class="tb-chip" :class="`is-${a.kind}`">{{ a.name }}</span>
+              </div>
               <div v-if="issue.labels.length || issue.conversationId || issue.worktreePath" class="tb-card-meta">
                 <span v-for="label in issue.labels" :key="label" class="tb-chip">{{ label }}</span>
                 <span v-if="issue.conversationId" class="tb-chip is-bound">已绑会话</span>
@@ -199,6 +205,12 @@
       <template v-if="store.detail">
         <div class="tb-detail-actions">
           <el-button size="small" @click="openInNewConversation">在新对话打开</el-button>
+          <el-button v-if="store.detail.issue.status === 'in_progress'" size="small" @click="onSubmitReview">
+            提交测试
+          </el-button>
+          <el-button v-if="store.detail.issue.status === 'in_review'" size="small" type="warning" plain @click="rejectDialog = true">
+            测试打回
+          </el-button>
           <el-button v-if="store.detail.issue.status === 'in_review'" size="small" type="success" @click="onAccept">
             验收通过
           </el-button>
@@ -239,6 +251,26 @@
             >
               <el-option v-for="a in agentOptions" :key="a.id" :label="a.name" :value="a.id" />
             </el-select>
+          </el-descriptions-item>
+          <el-descriptions-item label="受派人">
+            <div class="tb-assignees">
+              <span v-for="a in store.detail.issue.assignees" :key="`${a.kind}:${a.id}`" class="tb-chip" :class="`is-${a.kind}`">
+                {{ a.name }}<i v-if="a.kind === 'agent'" class="tb-chip-role">智能体</i>
+              </span>
+              <span v-if="!store.detail.issue.assignees.length" class="tb-muted">未分派</span>
+              <el-button size="small" text type="primary" @click="openAssign">分派</el-button>
+            </div>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="store.detail.issue.issueType === 'bug'" label="类型">
+            <el-tag size="small" type="danger">缺陷</el-tag>
+            <el-button
+              v-if="store.detail.issue.parentIssueId"
+              size="small"
+              text
+              @click="openDetail(store.detail!.issue.parentIssueId!)"
+            >
+              查看来源议题
+            </el-button>
           </el-descriptions-item>
           <el-descriptions-item label="排期">
             <div class="tb-date-row">
@@ -351,6 +383,29 @@
         </section>
 
         <section class="tb-section">
+          <h4>
+            审批
+            <el-button size="small" text type="primary" @click="openApproval">发起审批</el-button>
+          </h4>
+          <div v-for="ap in store.detail.approvals" :key="ap.id" class="tb-approval" :class="`is-${ap.status}`">
+            <div class="tb-approval-head">
+              <span class="tb-approval-step">{{ ap.step }}</span>
+              <el-tag size="small" :type="ap.status === 'approved' ? 'success' : ap.status === 'rejected' ? 'danger' : 'warning'">
+                {{ ap.status === 'approved' ? '已通过' : ap.status === 'rejected' ? '已驳回' : '待审批' }}
+              </el-tag>
+              <span class="tb-muted">{{ ap.approvers.map((a) => a.name).join('、') }}</span>
+            </div>
+            <div v-if="ap.comment" class="tb-muted">{{ ap.comment }}</div>
+            <div v-if="ap.status === 'pending'" class="tb-approval-actions">
+              <el-button size="small" type="success" plain @click="onDecideApproval(ap.id, true)">通过</el-button>
+              <el-button size="small" type="danger" plain @click="onDecideApproval(ap.id, false)">驳回</el-button>
+            </div>
+            <div v-else class="tb-muted">由 {{ ap.decidedBy || '—' }} 于 {{ formatTime(ap.decidedAt || 0) }} 处理</div>
+          </div>
+          <div v-if="!store.detail.approvals.length" class="tb-muted">还没有审批单</div>
+        </section>
+
+        <section class="tb-section">
           <h4>评论与验证记录</h4>
           <div v-for="c in store.detail.comments" :key="c.id" class="tb-comment" :class="`is-${c.kind}`">
             <div class="tb-comment-head">
@@ -455,6 +510,57 @@
       </template>
     </el-dialog>
 
+    <!-- 分派（人 + 智能体，可多人） -->
+    <el-dialog v-model="assignDialog" title="分派议题" width="480px">
+      <el-select v-model="assignForm.ids" multiple filterable placeholder="选择受派人（可多人）" class="tb-full">
+        <el-option-group label="人">
+          <el-option v-for="a in assignable.users" :key="`user:${a.id}`" :label="a.name" :value="`user:${a.id}`" />
+        </el-option-group>
+        <el-option-group label="智能体">
+          <el-option v-for="a in assignable.agents" :key="`agent:${a.id}`" :label="a.name" :value="`agent:${a.id}`" />
+        </el-option-group>
+      </el-select>
+      <div class="tb-muted tb-mt">受派人可以是人也可以是智能体；认领的智能体会自动加进这张清单。</div>
+      <template #footer>
+        <el-button size="small" @click="assignDialog = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitAssign">保存分派</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 测试打回 -->
+    <el-dialog v-model="rejectDialog" title="测试打回" width="520px">
+      <el-input
+        v-model="rejectForm.reason"
+        type="textarea"
+        :rows="4"
+        placeholder="看到了什么 / 期望是什么（会写进评论，并生成一张缺陷单派回开发）"
+      />
+      <el-checkbox v-model="rejectForm.createBug" class="tb-mt">同时生成缺陷单（派给同一位开发）</el-checkbox>
+      <template #footer>
+        <el-button size="small" @click="rejectDialog = false">取消</el-button>
+        <el-button size="small" type="warning" @click="submitReject">确认打回</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 发起审批（OA 地基） -->
+    <el-dialog v-model="approvalDialog" title="发起审批" width="480px">
+      <el-input v-model="approvalForm.step" placeholder="审批环节，例如：上线审批 / 预算审批" class="tb-mb" />
+      <el-select v-model="approvalForm.ids" multiple filterable placeholder="审批人（可多人）" class="tb-full">
+        <el-option-group label="人">
+          <el-option v-for="a in assignable.users" :key="`user:${a.id}`" :label="a.name" :value="`user:${a.id}`" />
+        </el-option-group>
+        <el-option-group label="智能体">
+          <el-option v-for="a in assignable.agents" :key="`agent:${a.id}`" :label="a.name" :value="`agent:${a.id}`" />
+        </el-option-group>
+      </el-select>
+      <el-input v-model="approvalForm.comment" placeholder="说明（可选）" class="tb-mt" />
+      <div class="tb-muted tb-mt">有未处理的审批时，「验收通过」会被服务端拒绝 —— 这是审批与验收的最小闭环。</div>
+      <template #footer>
+        <el-button size="small" @click="approvalDialog = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitApproval">发起</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 导入 -->
     <el-dialog v-model="importDialog" title="导入看板（生成新项目）" width="520px">
       <input type="file" accept="application/json" @change="onImportFile" />
@@ -477,6 +583,7 @@ import {
   BOARD_COLUMNS,
   BOARD_PRIORITY_LABELS,
   useTaskBoardStore,
+  type BoardAssignee,
   type BoardCommentKind,
   type BoardIssue,
   type BoardIssuePriority,
@@ -528,6 +635,15 @@ const automationForm = reactive<{ enabled: boolean; agentId: string; permissionM
 
 const importDialog = ref(false);
 const importText = ref('');
+
+// ── 分派 / 转测试 / 打回 / 审批 ──
+const assignDialog = ref(false);
+const assignForm = reactive<{ ids: string[] }>({ ids: [] });
+const rejectDialog = ref(false);
+const rejectForm = reactive({ reason: '', createBug: true });
+const approvalDialog = ref(false);
+const approvalForm = reactive<{ step: string; ids: string[]; comment: string }>({ step: '', ids: [], comment: '' });
+const assignable = ref<{ users: BoardAssignee[]; agents: BoardAssignee[] }>({ users: [], agents: [] });
 
 const commentForm = reactive<{
   kind: BoardCommentKind;
@@ -760,6 +876,121 @@ async function onAccept(): Promise<void> {
     ElMessage.success('已验收通过');
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '验收失败');
+  }
+}
+
+// ── 分派 / 转测试 / 打回 / 审批 ──
+async function loadAssignable(): Promise<void> {
+  try {
+    assignable.value = await store.loadAssignableActors();
+  } catch {
+    /* 选择器拉不到时不影响手动输入 */
+  }
+}
+
+function toActorIds(list: BoardAssignee[]): string[] {
+  return list.map((a) => `${a.kind}:${a.id}`);
+}
+
+function parseActorIds(ids: string[]): BoardAssignee[] {
+  const pool = [...assignable.value.users, ...assignable.value.agents];
+  return ids.map((raw) => {
+    const idx = raw.indexOf(':');
+    const kind: BoardAssignee['kind'] = raw.slice(0, idx) === 'agent' ? 'agent' : 'user';
+    const id = raw.slice(idx + 1);
+    const hit = pool.find((a) => a.kind === kind && a.id === id);
+    return { id, kind, name: hit?.name || id };
+  });
+}
+
+function openAssign(): void {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  assignForm.ids = toActorIds(issue.assignees);
+  void loadAssignable();
+  assignDialog.value = true;
+}
+
+async function submitAssign(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.assignIssue(issue.id, parseActorIds(assignForm.ids), issue.version);
+    assignDialog.value = false;
+    ElMessage.success('已保存分派');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '分派失败');
+  }
+}
+
+async function onSubmitReview(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.submitForReview(issue.id, undefined, issue.version);
+    ElMessage.success('已交给测试');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '转测试失败');
+  }
+}
+
+async function submitReject(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  if (!rejectForm.reason.trim()) {
+    ElMessage.warning('请写打回原因');
+    return;
+  }
+  try {
+    const dev = issue.assignees.find((a) => a.kind === 'user');
+    const result = await store.rejectToDev(issue.id, {
+      reason: rejectForm.reason,
+      dev,
+      createBug: rejectForm.createBug,
+      version: issue.version,
+    });
+    rejectDialog.value = false;
+    rejectForm.reason = '';
+    ElMessage.success(result.bug ? `已打回，并生成缺陷单 ${result.bug.identifier}` : '已打回');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '打回失败');
+  }
+}
+
+function openApproval(): void {
+  approvalForm.step = '';
+  approvalForm.ids = [];
+  approvalForm.comment = '';
+  void loadAssignable();
+  approvalDialog.value = true;
+}
+
+async function submitApproval(): Promise<void> {
+  const issue = store.detail?.issue;
+  if (!issue) return;
+  if (!approvalForm.ids.length) {
+    ElMessage.warning('至少选一个审批人');
+    return;
+  }
+  try {
+    await store.requestApproval(issue.id, {
+      step: approvalForm.step || '审批',
+      approvers: parseActorIds(approvalForm.ids),
+      comment: approvalForm.comment,
+    });
+    approvalDialog.value = false;
+    ElMessage.success('已发起审批');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '发起审批失败');
+  }
+}
+
+async function onDecideApproval(id: string, approve: boolean): Promise<void> {
+  try {
+    await store.decideApproval(id, { approve });
+    ElMessage.success(approve ? '已通过' : '已驳回');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '审批失败');
   }
 }
 
@@ -1621,6 +1852,87 @@ onBeforeUnmount(() => {
 .tb-form-row {
   display: flex;
   gap: 8px;
+}
+
+/* ===== 分派 / 缺陷 / 审批 ===== */
+.tb-bug {
+  margin-left: 6px;
+  padding: 0 4px;
+  border-radius: 4px;
+  color: var(--el-color-danger);
+  background: color-mix(in srgb, var(--el-color-danger) 12%, transparent);
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.tb-card-assignees {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tb-assignees {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.tb-chip.is-user {
+  color: var(--color-text);
+  background: var(--color-bg);
+}
+
+.tb-chip.is-agent {
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+.tb-chip-role {
+  margin-left: 4px;
+  font-size: 10px;
+  font-style: normal;
+  opacity: 0.7;
+}
+
+.tb-approval {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-border);
+  border-radius: 8px;
+}
+
+.tb-approval.is-pending {
+  border-left-color: var(--el-color-warning);
+}
+
+.tb-approval.is-approved {
+  border-left-color: var(--el-color-success);
+}
+
+.tb-approval.is-rejected {
+  border-left-color: var(--el-color-danger);
+}
+
+.tb-approval-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.tb-approval-step {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tb-approval-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
 }
 
 @media (max-width: 900px) {

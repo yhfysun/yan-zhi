@@ -63,8 +63,34 @@ export interface BoardIssue {
   gitBranch: string | null;
   worktreePath: string | null;
   conversationId: string | null;
+  /** 议题类型：普通任务 / 测试打回的缺陷 */
+  issueType: 'task' | 'bug';
+  /** 受派人（人或智能体，可多人） */
+  assignees: BoardAssignee[];
+  /** bug 来源议题（测试打回时自动填） */
+  parentIssueId: string | null;
   createdAt: number;
   updatedAt: number;
+}
+
+/** 受派人：人是 user 表的人，智能体是 agent 表里的助手 */
+export interface BoardAssignee {
+  id: string;
+  kind: 'user' | 'agent';
+  name: string;
+}
+
+export interface BoardApproval {
+  id: string;
+  issueId: string;
+  step: string;
+  status: 'pending' | 'approved' | 'rejected';
+  requestedBy: string;
+  approvers: BoardAssignee[];
+  decidedBy: string;
+  comment: string;
+  createdAt: number;
+  decidedAt: number | null;
 }
 
 export interface BoardComment {
@@ -102,6 +128,7 @@ export interface BoardIssueDetail {
   attachments: BoardAttachment[];
   comments: BoardComment[];
   activity: BoardActivity[];
+  approvals: BoardApproval[];
 }
 
 export interface ConversationFileBrief {
@@ -123,6 +150,7 @@ function ensureSchema(): void {
       key TEXT NOT NULL,
       readme TEXT NOT NULL DEFAULT '',
       automation_json TEXT NOT NULL DEFAULT '{}',
+      workflow_json TEXT NOT NULL DEFAULT '{}',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -146,11 +174,29 @@ function ensureSchema(): void {
       git_branch TEXT,
       worktree_path TEXT,
       conversation_id TEXT,
+      issue_type TEXT NOT NULL DEFAULT 'task',
+      assignees_json TEXT NOT NULL DEFAULT '[]',
+      parent_issue_id TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_board_issue_project ON board_issue(project_id);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_board_issue_number ON board_issue(project_id, number);
+
+    -- 审批单（OA 地基）：一条议题可挂多步审批，每步多人会签；先把「谁批的、什么时候、什么意见」落住
+    CREATE TABLE IF NOT EXISTS board_approval (
+      id TEXT PRIMARY KEY,
+      issue_id TEXT NOT NULL,
+      step TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      requested_by TEXT,
+      approvers_json TEXT NOT NULL DEFAULT '[]',
+      decided_by TEXT,
+      comment TEXT,
+      created_at INTEGER NOT NULL,
+      decided_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_board_approval_issue ON board_approval(issue_id);
 
     CREATE TABLE IF NOT EXISTS board_comment (
       id TEXT PRIMARY KEY,
@@ -194,6 +240,19 @@ function ensureSchema(): void {
     );
     CREATE INDEX IF NOT EXISTS idx_board_activity_issue ON board_activity(issue_id);
   `);
+  // 老库补列（CREATE TABLE IF NOT EXISTS 不会给已存在的表加列）；失败=列已存在，忽略
+  for (const sql of [
+    "ALTER TABLE board_issue ADD COLUMN issue_type TEXT NOT NULL DEFAULT 'task'",
+    "ALTER TABLE board_issue ADD COLUMN assignees_json TEXT NOT NULL DEFAULT '[]'",
+    "ALTER TABLE board_issue ADD COLUMN parent_issue_id TEXT",
+    "ALTER TABLE board_project ADD COLUMN workflow_json TEXT NOT NULL DEFAULT '{}'",
+  ]) {
+    try {
+      db.exec(sql);
+    } catch {
+      /* 列已存在 */
+    }
+  }
   schemaReady = true;
 }
 
@@ -248,6 +307,9 @@ function rowToIssue(r: any): BoardIssue {
     gitBranch: r.git_branch ?? null,
     worktreePath: r.worktree_path ?? null,
     conversationId: r.conversation_id ?? null,
+    issueType: r.issue_type === 'bug' ? 'bug' : 'task',
+    assignees: parseJson<BoardAssignee[]>(r.assignees_json, []),
+    parentIssueId: r.parent_issue_id ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -419,6 +481,9 @@ export function createIssue(
     labels?: unknown;
     startAt?: unknown;
     dueAt?: unknown;
+    issueType?: unknown;
+    assignees?: unknown;
+    parentIssueId?: unknown;
   },
 ): BoardIssue {
   ensureSchema();
@@ -436,8 +501,9 @@ export function createIssue(
   const project = requireProject(userId, projectId);
   db.prepare(
     `INSERT INTO board_issue (id, project_id, number, identifier, title, description, status, priority, assignee_agent_id,
-      labels_json, start_at, due_at, version, workspace_path, git_branch, worktree_path, conversation_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, NULL, NULL, NULL, NULL, ?, ?)`,
+      labels_json, start_at, due_at, version, workspace_path, git_branch, worktree_path, conversation_id,
+      issue_type, assignees_json, parent_issue_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?)`,
   ).run(
     id,
     projectId,
@@ -450,6 +516,9 @@ export function createIssue(
     JSON.stringify(labels),
     numOrNull(input.startAt),
     numOrNull(input.dueAt),
+    input.issueType === 'bug' ? 'bug' : 'task',
+    JSON.stringify(Array.isArray(input.assignees) ? input.assignees : []),
+    str(input.parentIssueId) || null,
     now,
     now,
   );
@@ -541,6 +610,11 @@ export function acceptIssue(userId: string, issueId: string, expected?: unknown)
   const issue = requireIssue(userId, issueId);
   if (issue.status !== 'in_review') {
     throw new BoardError(`只有「等你确认」的议题可以验收（当前状态：${issue.status}）`);
+  }
+  // 审批是验收的前置：还有 pending 就不许点完成（OA 流程的最小闭环）
+  const pending = listApprovals(issueId).filter((a) => a.status === 'pending');
+  if (pending.length) {
+    throw new BoardError(`还有 ${pending.length} 条审批未处理（${pending.map((a) => a.step).join('、')}），不能验收`);
   }
   return setStatus(userId, issueId, 'done', expected, 'accepted');
 }
@@ -685,8 +759,7 @@ export function getIssueDetail(userId: string, issueId: string): BoardIssueDetai
   ).map(rowToIssue);
   const attachments = db
     .prepare('SELECT * FROM board_attachment WHERE issue_id = ? ORDER BY created_at ASC')
-    .all(issueId) as any[];
-  const comments = (db
+    .all(issueId) as any[];  const comments = (db
     .prepare('SELECT * FROM board_comment WHERE issue_id = ? ORDER BY created_at ASC, rowid ASC')
     .all(issueId) as any[]).map(rowToComment);
   const activity = (db
@@ -705,6 +778,7 @@ export function getIssueDetail(userId: string, issueId: string): BoardIssueDetai
     })),
     comments,
     activity,
+    approvals: listApprovals(issueId),
   };
 }
 
@@ -972,6 +1046,16 @@ export function claimIssue(userId: string, issueRef: string, input: ClaimIssueIn
     fromStatus: issue.status,
     toStatus: 'in_progress',
   });
+  // 认领即「我是受派人之一」：详情页的受派人清单要能看见是谁在干
+  if (input.agentId) {
+    const current = requireIssue(userId, issue.id).assignees;
+    if (!current.some((a) => a.id === input.agentId && a.kind === 'agent')) {
+      db.prepare('UPDATE board_issue SET assignees_json = ? WHERE id = ?').run(
+        JSON.stringify([...current, { id: String(input.agentId), kind: 'agent', name: String(input.agentId) }]),
+        issue.id,
+      );
+    }
+  }
   publish(issue.projectId, issue.id);
   return requireIssue(userId, issue.id);
 }
@@ -1015,4 +1099,214 @@ export function runTaskBoardAutoClaimTick(now = Date.now()): number {
     }
   }
   return claimedCount;
+}
+
+// ── 任务分派 / 转测试 / 打回缺陷 / 审批（OA 地基）──────────────────────────
+//
+// 用户要的流程：建单 → 分给一个人或一批人 → 认领做完 → 交给测试 →
+// 测试通过 / 打回（打回自动生成缺陷单派回开发）→ 需要时走审批。
+// 这一层只做**状态与指派的事实记录**，不假装会通知人（通知留给后续 OA 批次）。
+
+export interface AssignableActor {
+  id: string;
+  kind: 'user' | 'agent';
+  name: string;
+}
+
+/** 可分派的人与智能体（详情页选择器用） */
+export function listAssignableActors(): { users: AssignableActor[]; agents: AssignableActor[] } {
+  ensureSchema();
+  const users = (db.prepare("SELECT id, username AS name FROM user ORDER BY created_at ASC LIMIT 200").all() as any[]).map(
+    (r) => ({ id: r.id, kind: 'user' as const, name: r.name || r.id }),
+  );
+  const agents = (db.prepare('SELECT id, name FROM agent ORDER BY created_at ASC LIMIT 200').all() as any[]).map((r) => ({
+    id: r.id,
+    kind: 'agent' as const,
+    name: r.name || r.id,
+  }));
+  return { users, agents };
+}
+
+/** 规整受派人入参：丢掉空 id，kind 只认 user/agent，同名去重 */
+function normalizeAssignees(input: unknown): BoardAssignee[] {
+  if (!Array.isArray(input)) return [];
+  const seen = new Set<string>();
+  const out: BoardAssignee[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const id = str(item.id).trim();
+    if (!id) continue;
+    const kind = item.kind === 'agent' ? 'agent' : 'user';
+    const key = `${kind}:${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ id, kind, name: str(item.name) || id });
+  }
+  return out;
+}
+
+/** 分派：整体替换受派人清单（可多人、人机混合） */
+export function assignIssue(
+  userId: string,
+  issueRef: string,
+  assignees: unknown,
+  expectedVersion?: unknown,
+): BoardIssue {
+  ensureSchema();
+  const issue = findIssueByRef(userId, issueRef);
+  if (!issue) throw new BoardError(`议题不存在：${issueRef}`, 404);
+  assertVersion(issue, expectedVersion);
+  const list = normalizeAssignees(assignees);
+  const firstAgent = list.find((a) => a.kind === 'agent') || null;
+  db.prepare(
+    'UPDATE board_issue SET assignees_json = ?, assignee_agent_id = ?, version = version + 1, updated_at = ? WHERE id = ?',
+  ).run(JSON.stringify(list), firstAgent ? firstAgent.id : null, Date.now(), issue.id);
+  writeActivity(issue.id, list.length ? 'assigned' : 'unassigned');
+  publish(issue.projectId, issue.id);
+  return requireIssue(userId, issue.id);
+}
+
+/** 移交测试：in_progress → in_review，可同时把测试人挂上 */
+export function submitForReview(
+  userId: string,
+  issueRef: string,
+  input: { reviewer?: unknown; expectedVersion?: unknown } = {},
+): BoardIssue {
+  ensureSchema();
+  const issue = findIssueByRef(userId, issueRef);
+  if (!issue) throw new BoardError(`议题不存在：${issueRef}`, 404);
+  assertVersion(issue, input.expectedVersion);
+  if (issue.status !== 'in_progress') {
+    throw new BoardError(`只有「处理中」的议题能转测试（当前：${issue.status}）`);
+  }
+  const reviewer = normalizeAssignees(input.reviewer ? [input.reviewer] : [])[0];
+  const assignees = reviewer && !issue.assignees.some((a) => a.id === reviewer.id && a.kind === reviewer.kind)
+    ? [...issue.assignees, reviewer]
+    : issue.assignees;
+  db.prepare(
+    "UPDATE board_issue SET status = 'in_review', assignees_json = ?, version = version + 1, updated_at = ? WHERE id = ?",
+  ).run(JSON.stringify(assignees), Date.now(), issue.id);
+  writeActivity(issue.id, 'submitted_for_review', { fromStatus: issue.status, toStatus: 'in_review' });
+  publish(issue.projectId, issue.id);
+  return requireIssue(userId, issue.id);
+}
+
+export interface RejectResult {
+  issue: BoardIssue;
+  bug: BoardIssue | null;
+}
+
+/**
+ * 测试打回：in_review → in_progress，并（默认）自动开一张缺陷单派回开发。
+ * 缺陷单挂在同一个项目下，标题带 [Bug]，parentIssueId 指回原单，方便追「这个 bug 是哪条需求引出的」。
+ */
+export function rejectToDev(
+  userId: string,
+  issueRef: string,
+  input: { reason?: unknown; dev?: unknown; createBug?: unknown; expectedVersion?: unknown } = {},
+): RejectResult {
+  ensureSchema();
+  const issue = findIssueByRef(userId, issueRef);
+  if (!issue) throw new BoardError(`议题不存在：${issueRef}`, 404);
+  assertVersion(issue, input.expectedVersion);
+  if (issue.status !== 'in_review') {
+    throw new BoardError(`只有「等你确认」的议题能打回（当前：${issue.status}）`);
+  }
+  const reason = str(input.reason).trim();
+  if (!reason) throw new BoardError('打回必须写原因（测试看到了什么、期望是什么）');
+  const dev = normalizeAssignees(input.dev ? [input.dev] : [])[0] || issue.assignees.find((a) => a.kind === 'user') || null;
+
+  db.prepare(
+    "UPDATE board_issue SET status = 'in_progress', assignees_json = ?, version = version + 1, updated_at = ? WHERE id = ?",
+  ).run(
+    JSON.stringify(dev && !issue.assignees.some((a) => a.id === dev.id && a.kind === dev.kind)
+      ? [...issue.assignees, dev]
+      : issue.assignees),
+    Date.now(),
+    issue.id,
+  );
+  writeActivity(issue.id, 'rejected_to_dev', { fromStatus: issue.status, toStatus: 'in_progress' });
+  addComment(userId, issue.id, { kind: 'requirement', body: `**测试打回**：${reason}`, authorKind: 'user' });
+
+  let bug: BoardIssue | null = null;
+  if (input.createBug !== false) {
+    bug = createIssue(userId, {
+      projectId: issue.projectId,
+      title: `[Bug] ${issue.title}`,
+      description: `来源议题：${issue.identifier}\n\n${reason}`,
+      status: 'todo',
+      priority: 'high',
+      issueType: 'bug',
+      parentIssueId: issue.id,
+      assignees: dev ? [dev] : [],
+      labels: ['bug'],
+    });
+    writeActivity(issue.id, 'bug_created');
+  }
+  publish(issue.projectId, issue.id);
+  return { issue: requireIssue(userId, issue.id), bug };
+}
+
+export function listApprovals(issueId: string): BoardApproval[] {
+  ensureSchema();
+  return (db.prepare('SELECT * FROM board_approval WHERE issue_id = ? ORDER BY created_at ASC').all(issueId) as any[]).map(
+    (r) => ({
+      id: r.id,
+      issueId: r.issue_id,
+      step: r.step,
+      status: r.status,
+      requestedBy: r.requested_by ?? '',
+      approvers: parseJson<BoardAssignee[]>(r.approvers_json, []),
+      decidedBy: r.decided_by ?? '',
+      comment: r.comment ?? '',
+      createdAt: r.created_at,
+      decidedAt: r.decided_at ?? null,
+    }),
+  );
+}
+
+/** 发起审批：一条议题可挂多步，每步指定审批人（人/智能体都行） */
+export function requestApproval(
+  userId: string,
+  issueRef: string,
+  input: { step?: unknown; approvers?: unknown; comment?: unknown; requestedBy?: unknown } = {},
+): BoardApproval {
+  ensureSchema();
+  const issue = findIssueByRef(userId, issueRef);
+  if (!issue) throw new BoardError(`议题不存在：${issueRef}`, 404);
+  const approvers = normalizeAssignees(input.approvers);
+  if (!approvers.length) throw new BoardError('审批至少要指定一个审批人');
+  const step = str(input.step).trim() || '审批';
+  const id = uuid();
+  db.prepare(
+    'INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, issue.id, step, 'pending', str(input.requestedBy) || '', JSON.stringify(approvers), '', str(input.comment), Date.now());
+  writeActivity(issue.id, 'approval_requested');
+  publish(issue.projectId, issue.id);
+  return listApprovals(issue.id).find((a) => a.id === id)!;
+}
+
+/** 审批决定：通过 / 驳回（驳回只记事实并留意见，状态流转由调用方决定） */
+export function decideApproval(
+  userId: string,
+  approvalId: string,
+  input: { approve?: unknown; comment?: unknown; decidedBy?: unknown } = {},
+): BoardApproval {
+  ensureSchema();
+  const row = db.prepare('SELECT * FROM board_approval WHERE id = ?').get(approvalId) as any;
+  if (!row) throw new BoardError('审批单不存在', 404);
+  requireIssue(userId, row.issue_id);
+  if (row.status !== 'pending') throw new BoardError(`这条审批已经处理过（${row.status}）`);
+  const approve = input.approve === true;
+  db.prepare('UPDATE board_approval SET status = ?, decided_by = ?, comment = ?, decided_at = ? WHERE id = ?').run(
+    approve ? 'approved' : 'rejected',
+    str(input.decidedBy) || 'user',
+    str(input.comment),
+    Date.now(),
+    approvalId,
+  );
+  writeActivity(row.issue_id, approve ? 'approval_approved' : 'approval_rejected');
+  publish('', row.issue_id);
+  return listApprovals(row.issue_id).find((a) => a.id === approvalId)!;
 }
