@@ -420,6 +420,11 @@
               </el-button>
               <el-button size="small" type="success" plain @click="onDecideApproval(ap.id, true)">通过</el-button>
               <el-button size="small" type="danger" plain @click="onDecideApproval(ap.id, false)">驳回</el-button>
+              <el-button size="small" text @click="openTransfer(ap.id)">转交</el-button>
+              <el-button size="small" text @click="onRemind(ap.id)">催办</el-button>
+              <el-button v-if="ap.decided.length" size="small" text type="warning" @click="onResetApproval(ap.id)">
+                重开
+              </el-button>
             </div>
             <div v-else class="tb-muted">由 {{ ap.decidedBy || '—' }} 于 {{ formatTime(ap.decidedAt || 0) }} 处理</div>
           </div>
@@ -613,30 +618,60 @@
               <el-button size="small" text type="danger" @click="removeFlowNode(index)">删除</el-button>
             </div>
 
-            <div v-if="node.type === 'condition'" class="tb-fd-row">
-              <el-select v-model="node.conditionField" size="small" class="tb-fd-sel">
-                <el-option label="优先级" value="priority" />
-                <el-option label="议题类型" value="issueType" />
-                <el-option label="标题" value="title" />
-                <el-option label="编号" value="identifier" />
-              </el-select>
-              <el-select v-model="node.conditionOp" size="small" class="tb-fd-sel-sm">
-                <el-option label="等于" value="eq" />
-                <el-option label="包含" value="contains" />
-                <el-option label="大于" value="gt" />
-                <el-option label="小于" value="lt" />
-              </el-select>
-              <el-input v-model="node.conditionValue" size="small" placeholder="urgent / bug / 关键字" class="tb-fd-val" />
-              <span class="tb-muted">命中后后面的节点才走</span>
+            <div v-if="node.type === 'condition'" class="tb-fd-branches">
+              <div v-for="(branch, bi) in node.branches" :key="branch.id" class="tb-fd-row">
+                <span class="tb-muted">如果</span>
+                <el-select v-model="branch.field" size="small" class="tb-fd-sel-sm">
+                  <el-option label="优先级" value="priority" />
+                  <el-option label="议题类型" value="issueType" />
+                  <el-option label="标题" value="title" />
+                  <el-option label="编号" value="identifier" />
+                </el-select>
+                <el-select v-model="branch.op" size="small" class="tb-fd-sel-sm">
+                  <el-option label="等于" value="eq" />
+                  <el-option label="包含" value="contains" />
+                  <el-option label="大于" value="gt" />
+                  <el-option label="小于" value="lt" />
+                </el-select>
+                <el-input v-model="branch.value" size="small" placeholder="urgent / bug" class="tb-fd-val" />
+                <span class="tb-muted">→ 跳到</span>
+                <el-select v-model="branch.target" size="small" class="tb-fd-sel" placeholder="目标节点">
+                  <el-option
+                    v-for="target in workflowForm.nodes.filter((n) => n.type !== 'condition')"
+                    :key="target.id"
+                    :label="target.name || '未命名节点'"
+                    :value="target.id"
+                  />
+                </el-select>
+                <el-button size="small" text type="danger" @click="removeBranch(index, bi)">×</el-button>
+              </div>
+              <div class="tb-fd-row">
+                <span class="tb-muted">都不命中 → 跳到</span>
+                <el-select v-model="node.elseTarget" size="small" clearable placeholder="（继续往下走）" class="tb-fd-sel">
+                  <el-option
+                    v-for="target in workflowForm.nodes.filter((n) => n.type !== 'condition')"
+                    :key="target.id"
+                    :label="target.name || '未命名节点'"
+                    :value="target.id"
+                  />
+                </el-select>
+                <el-button size="small" text @click="addBranch(index)">+ 分支</el-button>
+              </div>
             </div>
 
             <div v-else class="tb-fd-row">
-              <el-select v-model="node.ids" size="small" multiple filterable placeholder="选择人 / 智能体" class="tb-fd-people">
+              <el-select v-model="node.ids" size="small" multiple filterable placeholder="选择人 / 智能体 / 角色 / 组织" class="tb-fd-people">
                 <el-option-group label="人">
                   <el-option v-for="a in assignable.users" :key="`user:${a.id}`" :label="a.name" :value="`user:${a.id}`" />
                 </el-option-group>
                 <el-option-group label="智能体">
                   <el-option v-for="a in assignable.agents" :key="`agent:${a.id}`" :label="a.name" :value="`agent:${a.id}`" />
+                </el-option-group>
+                <el-option-group label="角色">
+                  <el-option v-for="a in assignable.roles" :key="`role:${a.id}`" :label="a.name" :value="`role:${a.id}`" />
+                </el-option-group>
+                <el-option-group label="组织（含子部门）">
+                  <el-option v-for="a in assignable.orgs" :key="`org:${a.id}`" :label="a.name" :value="`org:${a.id}`" />
                 </el-option-group>
               </el-select>
               <template v-if="node.type === 'approver'">
@@ -649,6 +684,10 @@
                   <el-option label="人工审批" value="manual" />
                   <el-option label="自动通过" value="approve" />
                   <el-option label="自动拒绝" value="reject" />
+                </el-select>
+                <el-select v-model="node.onReject" size="small" class="tb-fd-sel">
+                  <el-option label="驳回即结束" value="end" />
+                  <el-option label="驳回重启流程" value="restart" />
                 </el-select>
                 <el-select v-model="node.formId" size="small" clearable placeholder="绑定表单" class="tb-fd-sel">
                   <el-option v-for="f in workflowForm.forms" :key="f.id" :label="f.name || '未命名表单'" :value="f.id" />
@@ -665,6 +704,11 @@
         <el-button size="small" @click="addFlowNode('approver')">+ 审批人</el-button>
         <el-button size="small" @click="addFlowNode('cc')">+ 抄送人</el-button>
         <el-button size="small" @click="addFlowNode('condition')">+ 条件分支</el-button>
+        <span class="tb-muted tb-fd-rounds">
+          驳回重启最多
+          <el-input-number v-model="workflowForm.maxRounds" size="small" :min="1" :max="10" controls-position="right" />
+          轮
+        </span>
       </div>
 
       <h4 class="tb-wf-h4">表单模板</h4>
@@ -723,6 +767,29 @@
       <template #footer>
         <el-button size="small" @click="fillDialog = false">取消</el-button>
         <el-button size="small" type="primary" @click="submitFill">提交表单</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 转交审批 -->
+    <el-dialog v-model="transferDialog" title="转交审批" width="480px">
+      <el-select v-model="transferForm.ids" size="small" multiple filterable placeholder="转交给谁" class="tb-full">
+        <el-option-group label="人">
+          <el-option v-for="a in assignable.users" :key="`user:${a.id}`" :label="a.name" :value="`user:${a.id}`" />
+        </el-option-group>
+        <el-option-group label="智能体">
+          <el-option v-for="a in assignable.agents" :key="`agent:${a.id}`" :label="a.name" :value="`agent:${a.id}`" />
+        </el-option-group>
+        <el-option-group label="角色">
+          <el-option v-for="a in assignable.roles" :key="`role:${a.id}`" :label="a.name" :value="`role:${a.id}`" />
+        </el-option-group>
+        <el-option-group label="组织">
+          <el-option v-for="a in assignable.orgs" :key="`org:${a.id}`" :label="a.name" :value="`org:${a.id}`" />
+        </el-option-group>
+      </el-select>
+      <div class="tb-muted tb-mt">角色/组织会在提交时展开成具体的人；转交后原有表态记录清空。</div>
+      <template #footer>
+        <el-button size="small" @click="transferDialog = false">取消</el-button>
+        <el-button size="small" type="primary" @click="submitTransfer">转交</el-button>
       </template>
     </el-dialog>
 
@@ -834,10 +901,23 @@ const rejectDialog = ref(false);
 const rejectForm = reactive({ reason: '', createBug: true });
 const approvalDialog = ref(false);
 const approvalForm = reactive<{ step: string; ids: string[]; comment: string }>({ step: '', ids: [], comment: '' });
-const assignable = ref<{ users: BoardAssignee[]; agents: BoardAssignee[] }>({ users: [], agents: [] });
+const assignable = ref<{
+  users: BoardAssignee[];
+  agents: BoardAssignee[];
+  roles: BoardAssignee[];
+  orgs: BoardAssignee[];
+}>({ users: [], agents: [], roles: [], orgs: [] });
 
 // 审批模板（流程设计器）+ 表单
 const workflowDialog = ref(false);
+type FlowBranchDraft = {
+  id: string;
+  name: string;
+  field: string;
+  op: 'eq' | 'gt' | 'lt' | 'contains';
+  value: string;
+  target: string;
+};
 type FlowNodeDraft = {
   id: string;
   type: BoardNodeType;
@@ -846,18 +926,19 @@ type FlowNodeDraft = {
   mode: BoardApproverMode;
   auto: BoardNodeAuto;
   formId: string;
-  conditionField: string;
-  conditionOp: 'eq' | 'gt' | 'lt' | 'contains';
-  conditionValue: string;
+  onReject: 'end' | 'restart';
+  branches: FlowBranchDraft[];
+  elseTarget: string;
 };
 const workflowForm = reactive<{
+  maxRounds: number;
   nodes: FlowNodeDraft[];
   forms: Array<{
     id: string;
     name: string;
     fields: Array<{ key: string; label: string; type: BoardFormFieldType; required: boolean; options: string }>;
   }>;
-}>({ nodes: [], forms: [] });
+}>({ maxRounds: 2, nodes: [], forms: [] });
 
 const commentForm = reactive<{
   kind: BoardCommentKind;
@@ -1116,10 +1197,17 @@ function toActorIds(list: BoardAssignee[]): string[] {
 }
 
 function parseActorIds(ids: string[]): BoardAssignee[] {
-  const pool = [...assignable.value.users, ...assignable.value.agents];
+  const pool = [
+    ...assignable.value.users,
+    ...assignable.value.agents,
+    ...assignable.value.roles,
+    ...assignable.value.orgs,
+  ];
   return ids.map((raw) => {
     const idx = raw.indexOf(':');
-    const kind: BoardAssignee['kind'] = raw.slice(0, idx) === 'agent' ? 'agent' : 'user';
+    const prefix = raw.slice(0, idx);
+    const kind: BoardAssignee['kind'] =
+      prefix === 'agent' ? 'agent' : prefix === 'role' ? 'role' : prefix === 'org' ? 'org' : 'user';
     const id = raw.slice(idx + 1);
     const hit = pool.find((a) => a.kind === kind && a.id === id);
     return { id, kind, name: hit?.name || id };
@@ -1184,6 +1272,7 @@ async function submitReject(): Promise<void> {
 function openWorkflow(): void {
   const project = store.activeProject;
   if (!project) return;
+  workflowForm.maxRounds = project.workflow?.maxRounds || 2;
   workflowForm.nodes = (project.workflow?.nodes || []).map((node) => ({
     id: node.id,
     type: node.type,
@@ -1192,9 +1281,16 @@ function openWorkflow(): void {
     mode: node.mode,
     auto: node.auto,
     formId: node.formId || '',
-    conditionField: node.condition?.field || '',
-    conditionOp: node.condition?.op || 'eq',
-    conditionValue: node.condition?.value || '',
+    onReject: node.onReject === 'restart' ? 'restart' : 'end',
+    branches: (node.branches || []).map((branch) => ({
+      id: branch.id,
+      name: branch.name,
+      field: branch.field,
+      op: branch.op,
+      value: branch.value,
+      target: branch.target,
+    })),
+    elseTarget: node.elseTarget || '',
   }));
   workflowForm.forms = (project.workflow?.forms || []).map((form) => ({
     id: form.id,
@@ -1220,11 +1316,30 @@ function addFlowNode(type: BoardNodeType): void {
     mode: 'any',
     auto: 'manual',
     formId: '',
-    conditionField: 'priority',
-    conditionOp: 'eq',
-    conditionValue: 'urgent',
+    onReject: 'end',
+    branches: type === 'condition' ? [newBranch()] : [],
+    elseTarget: '',
   };
   workflowForm.nodes.push(base);
+}
+
+function newBranch(): FlowBranchDraft {
+  return {
+    id: `br_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 4)}`,
+    name: '',
+    field: 'priority',
+    op: 'eq',
+    value: '',
+    target: '',
+  };
+}
+
+function addBranch(nodeIndex: number): void {
+  workflowForm.nodes[nodeIndex].branches.push(newBranch());
+}
+
+function removeBranch(nodeIndex: number, branchIndex: number): void {
+  workflowForm.nodes[nodeIndex].branches.splice(branchIndex, 1);
 }
 
 function removeFlowNode(index: number): void {
@@ -1283,23 +1398,32 @@ async function saveWorkflow(): Promise<void> {
       mode: node.mode,
       auto: node.auto,
       ...(node.type !== 'condition' && node.formId ? { formId: node.formId } : {}),
+      ...(node.type === 'approver' && node.onReject === 'restart' ? { onReject: 'restart' as const } : {}),
       ...(node.type === 'condition'
         ? {
-            condition: {
-              field: node.conditionField.trim(),
-              op: node.conditionOp,
-              value: node.conditionValue.trim(),
-            },
+            branches: node.branches
+              .filter((branch) => branch.field && branch.value && branch.target)
+              .map((branch) => ({
+                id: branch.id,
+                name: branch.name || branch.field,
+                field: branch.field,
+                op: branch.op,
+                value: branch.value,
+                target: branch.target,
+              })),
+            ...(node.elseTarget ? { elseTarget: node.elseTarget } : {}),
           }
         : {}),
     }))
     .filter((node) =>
       node.type === 'condition'
-        ? Boolean(node.condition?.field && node.condition?.value)
+        ? (node as any).branches?.length > 0
         : node.name && (node.approvers.length || node.auto !== 'manual'),
     );
   try {
-    await store.updateProject(project.id, { workflow: { nodes, forms } });
+    await store.updateProject(project.id, {
+      workflow: { nodes, forms, maxRounds: workflowForm.maxRounds },
+    } as any);
     workflowDialog.value = false;
     ElMessage.success(`已保存 ${nodes.length} 个流程节点、${forms.length} 张表单`);
   } catch (error) {
@@ -1409,6 +1533,49 @@ async function onDecideApproval(id: string, approve: boolean): Promise<void> {
     ElMessage.success(approve ? '已通过' : '已驳回');
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '审批失败');
+  }
+}
+
+// ── 转交 / 催办 / 重开 ──
+const transferDialog = ref(false);
+const transferForm = reactive<{ approvalId: string; ids: string[] }>({ approvalId: '', ids: [] });
+
+function openTransfer(approvalId: string): void {
+  transferForm.approvalId = approvalId;
+  transferForm.ids = [];
+  void loadAssignable();
+  transferDialog.value = true;
+}
+
+async function submitTransfer(): Promise<void> {
+  if (!transferForm.ids.length) {
+    ElMessage.warning('至少选一个转交对象');
+    return;
+  }
+  try {
+    await store.transferApproval(transferForm.approvalId, parseActorIds(transferForm.ids));
+    transferDialog.value = false;
+    ElMessage.success('已转交');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '转交失败');
+  }
+}
+
+async function onRemind(approvalId: string): Promise<void> {
+  try {
+    const sent = await store.remindApproval(approvalId);
+    ElMessage.success(sent ? `已催办 ${sent} 人` : '当前审批人不是系统用户，没能发出通知');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '催办失败');
+  }
+}
+
+async function onResetApproval(approvalId: string): Promise<void> {
+  try {
+    await store.resetApproval(approvalId);
+    ElMessage.success('已重开该节点');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '重开失败');
   }
 }
 
@@ -2484,8 +2651,27 @@ onBeforeUnmount(() => {
 
 .tb-fd-add {
   display: flex;
+  align-items: center;
   gap: 8px;
   margin-top: 10px;
+}
+
+.tb-fd-branches {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.tb-fd-rounds {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.tb-fd-rounds :deep(.el-input-number) {
+  width: 92px;
 }
 
 .tb-wf-form {

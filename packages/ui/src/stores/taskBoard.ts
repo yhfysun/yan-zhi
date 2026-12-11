@@ -76,6 +76,12 @@ export interface BoardFlowNode {
   mode: BoardApproverMode;
   auto: BoardNodeAuto;
   formId?: string;
+  /** 条件节点：多分支（命中即跳转到 target 节点） */
+  branches?: BoardFlowBranch[];
+  /** 条件节点：全不命中时的兜底跳转 */
+  elseTarget?: string;
+  /** 驳回后：结束 or 重启整条流程（循环） */
+  onReject?: 'end' | 'restart';
   condition?: { field: string; op: 'eq' | 'gt' | 'lt' | 'contains'; value: string };
   autoApprove?: BoardAutoApprove;
 }
@@ -83,6 +89,8 @@ export interface BoardFlowNode {
 export interface BoardWorkflow {
   nodes: BoardFlowNode[];
   forms: BoardFormTemplate[];
+  /** 驳回重启的最大轮次 */
+  maxRounds: number;
 }
 
 export interface BoardProject {
@@ -124,10 +132,21 @@ export interface BoardIssue {
   updatedAt: number;
 }
 
+export type BoardAssigneeKind = 'user' | 'agent' | 'role' | 'org';
+
 export interface BoardAssignee {
   id: string;
-  kind: 'user' | 'agent';
+  kind: BoardAssigneeKind;
   name: string;
+}
+
+export interface BoardFlowBranch {
+  id: string;
+  name: string;
+  field: string;
+  op: 'eq' | 'gt' | 'lt' | 'contains';
+  value: string;
+  target: string;
 }
 
 export interface BoardApproval {
@@ -403,7 +422,12 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
 
   // ── 任务分派 / 转测试 / 打回 / 审批 ──
 
-  async function loadAssignableActors(): Promise<{ users: BoardAssignee[]; agents: BoardAssignee[] }> {
+  async function loadAssignableActors(): Promise<{
+    users: BoardAssignee[];
+    agents: BoardAssignee[];
+    roles: BoardAssignee[];
+    orgs: BoardAssignee[];
+  }> {
     return unwrap(api.get('/task-board/assignable'));
   }
 
@@ -469,6 +493,32 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     formData: Record<string, unknown>,
   ): Promise<BoardApproval> {
     const approval = await unwrap<BoardApproval>(api.post(`/task-board/approvals/${approvalId}/form`, { formData }));
+    if (detail.value) await openIssue(detail.value.issue.id);
+    return approval;
+  }
+
+  /** 转交：把待审的审批换人 */
+  async function transferApproval(
+    approvalId: string,
+    assignees: BoardAssignee[],
+    comment?: string,
+  ): Promise<BoardApproval> {
+    const approval = await unwrap<BoardApproval>(
+      api.post(`/task-board/approvals/${approvalId}/transfer`, { assignees, comment }),
+    );
+    if (detail.value) await openIssue(detail.value.issue.id);
+    return approval;
+  }
+
+  /** 催办：再通知一次当前审批人 */
+  async function remindApproval(approvalId: string): Promise<number> {
+    const r = await unwrap<{ sent: number }>(api.post(`/task-board/approvals/${approvalId}/remind`));
+    return r.sent;
+  }
+
+  /** 重开节点：清掉已表态记录回到待审 */
+  async function resetApproval(approvalId: string): Promise<BoardApproval> {
+    const approval = await unwrap<BoardApproval>(api.post(`/task-board/approvals/${approvalId}/reset`));
     if (detail.value) await openIssue(detail.value.issue.id);
     return approval;
   }
@@ -583,6 +633,9 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     requestApproval,
     decideApproval,
     fillApprovalForm,
+    transferApproval,
+    remindApproval,
+    resetApproval,
     notifications,
     unreadCount,
     loadNotifications,

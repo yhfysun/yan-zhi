@@ -35,9 +35,12 @@ import {
   openIssueConversation,
   patchIssue,
   rejectToDev,
+  remindApproval,
   requestApproval,
+  resetApproval,
   submitForReview,
   taskBoardEvents,
+  transferApproval,
   updateProject,
 } from '../services/task-board.js';
 
@@ -337,6 +340,30 @@ router.post('/issues/:id/approvals', (req, res) => {
 router.post('/approvals/:id/form', (req, res) => {
   try {
     res.json(fillApprovalForm(userIdOf(req), req.params.id, req.body?.formData || req.body));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/approvals/:id/remind', (req, res) => {
+  try {
+    res.json({ sent: remindApproval(userIdOf(req), req.params.id) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/approvals/:id/transfer', (req, res) => {
+  try {
+    res.json(transferApproval(userIdOf(req), req.params.id, req.body?.assignees, req.body?.comment));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/approvals/:id/reset', (req, res) => {
+  try {
+    res.json(resetApproval(userIdOf(req), req.params.id));
   } catch (error) {
     fail(res, error);
   }

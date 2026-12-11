@@ -16,6 +16,7 @@ import {
   exportProject,
   fillApprovalForm,
   findIssueByRef,
+  getFlowRound,
   getIssueDetail,
   importProject,
   listApprovals,
@@ -26,9 +27,12 @@ import {
   moveIssue,
   patchIssue,
   rejectToDev,
+  remindApproval,
   requestApproval,
+  resetApproval,
   runTaskBoardAutoClaimTick,
   submitForReview,
+  transferApproval,
   updateProject,
 } from '../src/services/task-board.js';
 
@@ -422,6 +426,143 @@ describe('任务看板 · 流程节点（参考钉钉/飞书流程设计器）',
     submitForReview(USER, urgent.id, {});
     expect(listApprovals(urgent.id)).toHaveLength(1);
     expect(listNotifications('u_cc').some((n) => n.kind === 'cc')).toBe(true);
+  });
+});
+
+describe('任务看板 · 多分支 / 循环 / 审批动作', () => {
+  it('分支跳转：命中分支会跳过中间节点', () => {
+    const project = seedProject('Branch Jump');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          { id: 'a', type: 'approver', name: '第一步', approvers: [{ id: 'u_1', kind: 'user', name: '一' }], mode: 'any', auto: 'manual' },
+          {
+            id: 'cond',
+            type: 'condition',
+            name: '紧急直接找老板',
+            approvers: [],
+            mode: 'any',
+            auto: 'manual',
+            branches: [{ id: 'b1', name: '紧急', field: 'priority', op: 'eq', value: 'urgent', target: 'c' }],
+            elseTarget: 'b',
+          },
+          { id: 'b', type: 'approver', name: '中间步骤', approvers: [{ id: 'u_2', kind: 'user', name: '二' }], mode: 'any', auto: 'manual' },
+          { id: 'c', type: 'approver', name: '老板', approvers: [{ id: 'u_3', kind: 'user', name: '三' }], mode: 'any', auto: 'manual' },
+        ],
+      } as any,
+    });
+
+    const urgent = createIssue(USER, { projectId: project.id, title: '紧急', priority: 'urgent' });
+    moveIssue(USER, urgent.id, 'in_progress', urgent.version);
+    submitForReview(USER, urgent.id, {});
+    expect(listApprovals(urgent.id).map((a) => a.step)).toEqual(['第一步', '老板']);
+
+    const normal = createIssue(USER, { projectId: project.id, title: '普通', priority: 'low' });
+    moveIssue(USER, normal.id, 'in_progress', normal.version);
+    submitForReview(USER, normal.id, {});
+    expect(listApprovals(normal.id).map((a) => a.step)).toEqual(['第一步', '中间步骤', '老板']);
+  });
+
+  it('循环：驳回重启回到全部待审（轮次 +1），超过上限后不再重启', () => {
+    const project = seedProject('Loop');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 1,
+        forms: [],
+        nodes: [
+          {
+            id: 'n1',
+            type: 'approver',
+            name: '复核',
+            approvers: [{ id: 'u_loop', kind: 'user', name: '复核人' }],
+            mode: 'any',
+            auto: 'manual',
+            onReject: 'restart',
+          },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '循环' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const [first] = listApprovals(issue.id);
+
+    const rejected = decideApproval(USER, first.id, { approve: false, comment: '再改改' });
+    expect(rejected.status).toBe('pending'); // 重启回到待审
+    expect(getFlowRound(issue.id)).toBe(1);
+
+    // 第二轮再驳回：超过 maxRounds=1 → 保持 rejected，不再重启
+    const afterRestart = listApprovals(issue.id)[0];
+    const rejected2 = decideApproval(USER, afterRestart.id, { approve: false, comment: '还是不行' });
+    expect(rejected2.status).toBe('rejected');
+    expect(getFlowRound(issue.id)).toBe(1);
+  });
+
+  it('动作：转交换人、催办发通知、重开节点回到待审', () => {
+    const project = seedProject('Actions');
+    const issue = createIssue(USER, { projectId: project.id, title: '动作' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const approval = requestApproval(USER, issue.id, {
+      step: '人工审批',
+      approvers: [{ id: 'u_old', kind: 'user', name: '原审批人' }],
+    });
+
+    const transferred = transferApproval(USER, approval.id, [{ id: 'u_new', kind: 'user', name: '新审批人' }]);
+    expect(transferred.approvers.map((a) => a.id)).toEqual(['u_new']);
+    expect(listNotifications('u_new').some((n) => n.title.includes('转交'))).toBe(true);
+
+    const sent = remindApproval(USER, approval.id);
+    expect(sent).toBe(1);
+    expect(listNotifications('u_new').some((n) => n.title.includes('催办'))).toBe(true);
+
+    const reset = resetApproval(USER, approval.id);
+    expect(reset.status).toBe('pending');
+    expect(reset.decided).toEqual([]);
+  });
+});
+
+describe('任务看板 · 组织与角色审批人', () => {
+  it('角色展开成人：user_role 里的人都会成为审批人', async () => {
+    const rbac = await import('../src/rbac.js');
+    void rbac;
+    db.prepare('INSERT OR IGNORE INTO role (id, name, created_at) VALUES (?, ?, ?)').run('r_qa', '测试组', Date.now());
+    db.prepare('INSERT OR IGNORE INTO user (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)').run(
+      'u_role_in',
+      '角色成员',
+      '!test-no-login',
+      Date.now(),
+    );
+    db.prepare('INSERT OR IGNORE INTO user_role (user_id, role_id, created_at) VALUES (?, ?, ?)').run(
+      'u_role_in',
+      'r_qa',
+      Date.now(),
+    );
+    const project = seedProject('Role Approver');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          {
+            id: 'r1',
+            type: 'approver',
+            name: '测试组审批',
+            approvers: [{ id: 'r_qa', kind: 'role', name: '测试组' }],
+            mode: 'any',
+            auto: 'manual',
+          },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '角色' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const [approval] = listApprovals(issue.id);
+    expect(approval.approvers.map((a) => a.id)).toContain('u_role_in');
+    expect(approval.approvers.every((a) => a.kind === 'user')).toBe(true);
   });
 });
 
