@@ -344,6 +344,41 @@ describe('TrajectoryView', () => {
     app.unmount();
   });
 
+  it('embedded（内嵌聊天页页签）：不渲染自带的视图切换与返回，且切会话会重新拉取', async () => {
+    document.body.innerHTML = '';
+    const { api } = await import('../api/client');
+    const getSpy = api.get as ReturnType<typeof vi.fn>;
+    const { ref: vref } = await import('vue');
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const cid = vref('c1');
+    const app: App = createApp({
+      render: () => h(TrajectoryView as never, { conversationId: cid.value, embedded: true }),
+    });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+
+    // 外层聊天页已有「对话 | 轨迹」页签，内部不能再有一套同名控件
+    expect(document.querySelector('.view-switch')).toBeFalsy();
+    const btnTexts = Array.from(document.querySelectorAll<HTMLElement>('.traj-header button')).map((b) => (b.textContent || '').trim());
+    expect(btnTexts).not.toContain('返回');
+
+    // 切会话 → 必须按新 id 重新拉取，不能停留在上一条会话
+    const before = getSpy.mock.calls.length;
+    cid.value = 'c_nodur';
+    await settle();
+    expect(getSpy.mock.calls.length).toBeGreaterThan(before);
+    const lastCall = String(getSpy.mock.calls[getSpy.mock.calls.length - 1][0]);
+    expect(lastCall).toContain('conversationId=c_nodur');
+    expect((document.querySelector('.th-title')?.textContent || '').trim()).toBe('旧会话');
+    app.unmount();
+  });
+
   it('接口失败时显式报错并可重试（不再静默显示空白轨迹）', async () => {
     document.body.innerHTML = '';
     const pinia = createPinia();

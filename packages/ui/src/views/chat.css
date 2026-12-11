@@ -3041,3 +3041,12 @@
     min-height: 44px;
   }
 }
+
+/* 聊天页「对话 | 轨迹」页签：轨迹视图内嵌在正文区（不是弹层）。
+   .traj-page 自身是 height:100%（为全屏抽屉写的），这里作为 flex 子项必须改成
+   flex:1 + min-height:0，否则它会按内容撑高、把输入框顶出可视区。 */
+.chat-column .chat-traj-embed {
+  flex: 1;
+  min-height: 0;
+  height: auto;
+}

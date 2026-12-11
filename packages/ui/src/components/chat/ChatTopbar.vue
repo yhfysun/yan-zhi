@@ -22,7 +22,7 @@
       <el-icon :size="18"><DocumentAdd /></el-icon>
     </button>
     <!-- 会话轨迹（2026-12-10）：移动端同样给完整流程入口 -->
-    <button v-if="store.currentConvId" class="mobile-chat-icon" type="button" aria-label="会话轨迹" @click="trajOpen = true">
+        <button v-if="store.currentConvId" class="mobile-chat-icon" type="button" aria-label="会话轨迹" title="会话轨迹" @click="trajDrawerOpen = true">
       <el-icon :size="18"><Share /></el-icon>
     </button>
     <button class="mobile-chat-icon" type="button" aria-label="更多" @click="openMobileNavDrawer">
@@ -116,12 +116,14 @@
         </el-button>
       </el-tooltip>
 
-      <!-- ★ 会话轨迹（2026-12-10 对标 DSH）：当前会话一键看完整执行流程（主流程 + 子智能体树 + 工具结果配对）。 -->
-      <el-tooltip v-if="!isMobile && store.currentConvId" content="查看会话轨迹（完整流程）" placement="bottom">
-        <el-button size="small" circle @click="trajOpen = true" aria-label="会话轨迹">
-          <el-icon><Share /></el-icon>
-        </el-button>
-      </el-tooltip>
+      <!-- ★ 会话轨迹（2026-12-10 对标 DSH；12-11 按两轮实反馈迭代）：
+           ① 最初是顶栏一个无文字的圆形小图标 → 用户反馈“找不到入口”；
+           ② 改成带「轨迹」文字的按钮 → 用户要的是“在聊天窗口里就地看这条会话的流程”，不是弹抽屉。
+           所以桌面端改为顶栏「对话 | 轨迹」页签，正文区随页签整体切换（内嵌视图见 Chat.vue）。 -->
+      <div v-if="!isMobile && store.currentConvId" class="chat-view-tabs" role="tablist" aria-label="会话视图">
+        <button type="button" role="tab" :class="{ on: trajTab === 'chat' }" :aria-selected="trajTab === 'chat'" @click="trajTab = 'chat'">对话</button>
+        <button type="button" role="tab" :class="{ on: trajTab === 'traj' }" :aria-selected="trajTab === 'traj'" @click="trajTab = 'traj'">轨迹</button>
+      </div>
 
       <ChatFilePanel v-if="!isMobile" />
 
@@ -178,16 +180,17 @@
     </div>
   </div>
 
-  <!-- 会话轨迹全屏抽屉 -->
-  <el-dialog v-model="trajOpen" fullscreen :show-close="true" class="traj-dialog" append-to-body>
-    <TrajectoryView v-if="trajOpen && store.currentConvId" :conversation-id="store.currentConvId" :live="store.streaming" :refresh-signal="trajTick" :streaming-text="trajStreamingText" @back="trajOpen = false" />
+  <!-- 会话轨迹全屏抽屉（仅移动端：手机顶栏放不下「对话 | 轨迹」页签，正文区也没有内嵌空间） -->
+  <el-dialog v-if="isMobile" v-model="trajDrawerOpen" fullscreen :show-close="true" class="traj-dialog" append-to-body>
+    <TrajectoryView v-if="trajDrawerOpen && store.currentConvId" :conversation-id="store.currentConvId" :live="store.streaming" :refresh-signal="trajTick" :streaming-text="trajStreamingText" @back="trajDrawerOpen = false" />
   </el-dialog>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted } from 'vue';
 import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search, Share } from '@element-plus/icons-vue';
 import TrajectoryView from '../../views/TrajectoryView.vue';
+import { useTrajectoryBridge } from '../../composables/trajectoryBridge';
 import { useChat } from '../../composables/chat/useChat';
 import { openMobileNavDrawer } from '../../composables/useMobileNavDrawer';
 import { usePlatform } from '../../composables/usePlatform';
@@ -207,25 +210,8 @@ const {
 
 const settingsStore = useSettingsStore();
 const spaceStore = useSpaceStore();
-const trajOpen = ref(false);
-// 轨迹实时跟随信号：抽屉打开时，新消息进 store 或任务结束 → 自增，驱动 TrajectoryView 事件式刷新（替代固定轮询）。
-const trajTick = ref(0);
-let trajUnsubFinish: (() => void) | null = null;
-watch(trajOpen, (open) => {
-  if (open) {
-    trajUnsubFinish = store.onTaskFinished?.((cid: string) => { if (cid === store.currentConvId) trajTick.value++; });
-  } else if (trajUnsubFinish) {
-    trajUnsubFinish(); trajUnsubFinish = null;
-  }
-});
-watch(() => store.messagesByConv?.[store.currentConvId]?.length ?? 0, () => { if (trajOpen.value) trajTick.value++; });
-// 流式半截内容：任务运行中，把当前会话最后一条助手消息的实时正文喂给轨迹视图，显示“正在输出…”
-const trajStreamingText = computed(() => {
-  if (!store.streaming) return '';
-  const arr = store.messagesByConv?.[store.currentConvId] || [];
-  for (let i = arr.length - 1; i >= 0; i--) if (arr[i].role === 'assistant') return arr[i].content || '';
-  return '';
-});
+// 轨迹接线（内嵌页签 + 移动抽屉共用）见 composables/trajectoryBridge.ts
+const { trajTab, trajDrawerOpen, trajTick, streamingText: trajStreamingText } = useTrajectoryBridge();
 // 所属空间（2026-10-23）：只读展示，空间列表一般侧栏已加载；为空时这里补一次
 const convSpace = computed(() => {
   const id = currentConv.value?.spaceId;
@@ -292,6 +278,38 @@ function openConsoleTab() {
 </script>
 
 <style scoped>
+/* 会话视图页签「对话 | 轨迹」：内嵌在聊天窗口里就地切换（不是弹层） */
+.chat-view-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 28px;
+  padding: 2px;
+  border-radius: 999px;
+  background: var(--el-fill-color-light, rgba(0, 0, 0, .05));
+  flex: none;
+}
+.chat-view-tabs button {
+  border: 0;
+  background: transparent;
+  height: 24px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: .3px;
+  line-height: 1;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  transition: color .15s ease, background .15s ease, box-shadow .15s ease;
+}
+.chat-view-tabs button:hover { color: var(--color-text); }
+.chat-view-tabs button.on {
+  background: var(--color-primary);
+  color: #fff;
+  box-shadow: 0 1px 4px rgba(124, 58, 237, .32);
+}
+[data-theme="dark"] .chat-view-tabs { background: rgba(255, 255, 255, .07); }
 .mobile-chat-topbar {
   display: flex;
   min-height: 56px;

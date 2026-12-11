@@ -3,7 +3,7 @@
     <!-- 头部 -->
     <div class="traj-header">
       <div class="th-left">
-        <el-button text :icon="Back" size="small" @click="$emit('back')">返回</el-button>
+        <el-button v-if="!embedded" text :icon="Back" size="small" @click="$emit('back')">返回</el-button>
         <div class="th-title-wrap">
           <h3 class="th-title">{{ conv?.title || '（无标题会话）' }}</h3>
           <div class="th-meta">
@@ -15,7 +15,7 @@
         </div>
       </div>
       <div class="th-right">
-        <div class="view-switch">
+        <div v-if="!embedded" class="view-switch">
           <button :class="{ on: viewMode === 'traj' }" @click="viewMode = 'traj'">轨迹</button>
           <button :class="{ on: viewMode === 'chat' }" @click="viewMode = 'chat'">对话</button>
         </div>
@@ -199,7 +199,11 @@ import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } 
 import { Back, Search, ArrowDown, Download } from '@element-plus/icons-vue';
 import { api } from '../api/client';
 
-const props = defineProps<{ conversationId: string; live?: boolean; refreshSignal?: number; streamingText?: string }>();
+const props = defineProps<{
+  conversationId: string; live?: boolean; refreshSignal?: number; streamingText?: string;
+  /** 内嵌到聊天页（外层已有「对话 | 轨迹」页签）时关掉自带的视图切换与返回，避免两套同名控件叠着 */
+  embedded?: boolean;
+}>();
 defineEmits<{ (e: 'back'): void }>();
 
 const loading = ref(false);
@@ -491,7 +495,7 @@ const tlHint = computed(() => {
 });
 const tlRange = computed(() => {
   const l = displaySteps.value;
-  if (!l.length) return { start: 0, mid: 0, end: 0 };
+  if (!l.length) return { start: 0, q1: 0, mid: 0, q3: 0, end: 0 };
   const a = l[0].createdAt;
   const last = l[l.length - 1];
   const b = (last.createdAt + (last.durationMs || 0)) || a + 1;
@@ -640,6 +644,27 @@ watch(() => props.live, (v) => {
   }
 });
 watch(() => props.refreshSignal, () => { if (props.live) scheduleRefetch(); });
+// ★ 内嵌聊天页页签时会随会话切换复用同一实例：必须重载并清掉上条会话的瞬时状态，
+//   否则会出现“切了会话但轨迹还是旧的”、搜索命中/子智能体聚焦串台。
+watch(() => props.conversationId, (v, old) => {
+  if (!v || v === old) return;
+  steps.value = [];
+  conv.value = null;
+  loadError.value = '';
+  focusSub.value = '';
+  search.value = '';
+  activeHit.value = '';
+  hitCursor = -1;
+  // expanded / subCollapsed 是 reactive 对象，不能整体赋 .value
+  Object.keys(expanded).forEach((k) => delete expanded[k]);
+  Object.keys(subCollapsed).forEach((k) => delete subCollapsed[k]);
+  summary.turns = 0; summary.calls = 0; summary.toolCalls = 0;
+  summary.totalTokens = 0; summary.promptTokens = 0; summary.completionTokens = 0;
+  summary.cachedTokens = 0; summary.subAgents = [];
+  visibleCount.value = 120;
+  dim.value = 'duration';
+  void load();
+});
 // 新步骤到达且用户本就贴底 → 自动跟随到最新
 watch(() => steps.value.length, () => { if (props.live && atBottom.value) nextTick(scrollToBottom); });
 onBeforeUnmount(() => {

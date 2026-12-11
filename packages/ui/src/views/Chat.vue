@@ -28,8 +28,20 @@
           <el-button size="small" type="primary" @click="unarchiveCurrent()">取消归档，继续对话</el-button>
         </div>
         <ChatTopbar />
-        <ChatMessageList />
+        <!-- 轨迹页签：正文区就地换成这条会话的完整执行流程（主流程 + 子智能体树 + 工具结果配对）。
+             输入框保留，用户可以边看流程边继续说；后台任务面板属于消息态，切到轨迹时收起。 -->
+        <TrajectoryView
+          v-if="trajTab === 'traj' && store.currentConvId"
+          class="chat-traj-embed"
+          embedded
+          :conversation-id="store.currentConvId"
+          :live="trajLive"
+          :refresh-signal="trajTick"
+          :streaming-text="trajStreamingText"
+        />
+        <ChatMessageList v-else />
         <BackgroundJobsPanel
+          v-if="trajTab !== 'traj'"
           :jobs="currentBackgroundJobs"
           @control="handleBackgroundJobControl"
           @continue="handleBackgroundJobContinue"
@@ -69,6 +81,8 @@ import { useMobileShell } from '../composables/useMobileShell';
 import ChatSidebar from '../components/chat/ChatSidebar.vue';
 import ChatTopbar from '../components/chat/ChatTopbar.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
+import TrajectoryView from './TrajectoryView.vue';
+import { useTrajectoryBridge } from '../composables/trajectoryBridge';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import ChatContextSidebar from '../components/chat/ChatContextSidebar.vue';
 import ChatPreviewPane from '../components/chat/ChatPreviewPane.vue';
@@ -79,6 +93,8 @@ import BackgroundJobsPanel from '../components/chat/BackgroundJobsPanel.vue';
 import { useBackgroundJobsStore } from '../stores/background-jobs';
 
 const { convCollapsed, isMobile, drawerOpen, store, contextSidebarOpen, currentConvArchived, currentConv, archiveConv } = useChat();
+// 会话轨迹：桌面在聊天窗口内以「对话 | 轨迹」页签就地呈现（接线与移动抽屉共享，见 composables/trajectoryBridge.ts）
+const { trajTab, trajTick, live: trajLive, streamingText: trajStreamingText } = useTrajectoryBridge();
 const router = useRouter();
 const mobileShell = useMobileShell();
 const sidebarCollapsed = computed(() => !mobileShell.value && !isMobile.value && convCollapsed.value);
