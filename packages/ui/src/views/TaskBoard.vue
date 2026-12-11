@@ -23,6 +23,15 @@
         <el-radio-button value="gantt">甘特</el-radio-button>
       </el-radio-group>
 
+      <div class="tb-toolbar-right">
+        <el-button size="small" :disabled="!store.activeProjectId" @click="openAutomation">自动化</el-button>
+        <el-button size="small" :disabled="!store.activeProjectId" @click="onExport">导出</el-button>
+        <el-button size="small" :disabled="!store.activeProjectId" @click="importDialog = true">导入</el-button>
+        <span class="tb-stream" :class="{ on: store.streaming }">
+          <i class="tb-stream-dot" />{{ store.streaming ? '实时已连接' : '实时未连接' }}
+        </span>
+      </div>
+
       <div class="tb-filters">
         <el-input v-model="filters.query" size="small" clearable placeholder="搜索标题 / 描述 / 编号" class="tb-search" />
         <el-select v-model="filters.status" size="small" clearable placeholder="状态" class="tb-filter">
@@ -36,15 +45,6 @@
         </el-select>
         <el-input v-model="filters.label" size="small" clearable placeholder="标签" class="tb-filter" />
         <el-button size="small" text @click="resetFilters">重置</el-button>
-      </div>
-
-      <div class="tb-toolbar-right">
-        <el-button size="small" :disabled="!store.activeProjectId" @click="openAutomation">自动化</el-button>
-        <el-button size="small" :disabled="!store.activeProjectId" @click="onExport">导出</el-button>
-        <el-button size="small" :disabled="!store.activeProjectId" @click="importDialog = true">导入</el-button>
-        <span class="tb-stream" :class="{ on: store.streaming }">
-          <i class="tb-stream-dot" />{{ store.streaming ? '实时已连接' : '实时未连接' }}
-        </span>
       </div>
     </div>
 
@@ -69,6 +69,7 @@
               v-for="issue in col.issues"
               :key="issue.id"
               class="tb-card"
+              :class="`is-${issue.priority}`"
               draggable="true"
               @dragstart="onDragStart(issue)"
               @click="openDetail(issue.id)"
@@ -78,6 +79,7 @@
                 <span class="tb-priority" :class="`is-${issue.priority}`">{{ BOARD_PRIORITY_LABELS[issue.priority] }}</span>
               </div>
               <div class="tb-card-title">{{ issue.title }}</div>
+              <p v-if="issue.description" class="tb-card-desc">{{ issue.description }}</p>
               <div v-if="issue.labels.length || issue.conversationId || issue.worktreePath" class="tb-card-meta">
                 <span v-for="label in issue.labels" :key="label" class="tb-chip">{{ label }}</span>
                 <span v-if="issue.conversationId" class="tb-chip is-bound">已绑会话</span>
@@ -231,6 +233,7 @@
               size="small"
               clearable
               filterable
+              placeholder="未分配"
               :model-value="store.detail.issue.assigneeAgentId"
               @change="(value: string) => onAssigneeChange(value)"
             >
@@ -1068,7 +1071,9 @@ onBeforeUnmount(() => {
 
 .tb-filters {
   display: flex;
-  flex: 1;
+  /* 筛选永远独占一行：工具条第一行留给「项目 + 操作 + 视图切换」，避免搜索框与
+     状态列被挤到第二行左半、重置又落在看板切换下面那种半截错位。 */
+  flex: 1 1 100%;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
@@ -1079,6 +1084,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* 靠右并与下方筛选行错开：第一行「操作 + 视图切换 + 自动化/导入导出」 */
+  margin-left: auto;
 }
 
 .tb-search {
@@ -1195,10 +1202,35 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--color-border);
+  /* 优先级色条：卡片刻意只靠一条 3px 左沿区分紧急度，不把整卡染色（避免整页花）。 */
+  border-left: 3px solid transparent;
   border-radius: 8px;
   background: var(--color-surface);
   cursor: pointer;
   transition: border-color 0.16s ease, transform 0.16s ease;
+}
+
+.tb-card.is-urgent {
+  border-left-color: var(--el-color-danger);
+}
+
+.tb-card.is-high {
+  border-left-color: var(--el-color-warning);
+}
+
+.tb-card.is-medium {
+  border-left-color: var(--color-primary);
+}
+
+.tb-card-desc {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .tb-card:hover {
