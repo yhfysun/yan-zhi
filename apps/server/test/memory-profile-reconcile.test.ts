@@ -5,6 +5,7 @@ import {
   looksContradictory,
   reconcileProfileWithHandEdits,
 } from '../src/services/memory-profile-reconcile';
+import { userEntryLines, scheduleReadReconcile } from '../src/services/space-memory';
 import { retrieveRelevantMemories } from '../src/services/memory-service';
 
 // Octop 对照优化 ⑤：手写档案 ↔ 自动记忆异步对账。
@@ -88,6 +89,68 @@ describe('手写档案对账 · 候选生成（人审闸门）⑤', () => {
       seedMemory(userId, '会话缓存过期时间默认 300 秒');
       const created = await reconcileProfileWithHandEdits(userId, 'sp_1', ['缓存过期时间调整为 600 秒'], { maxPerLine: 3 });
       expect(created, '★ 两个不同旧记忆应各自成候选').toBe(2);
+    } finally { cleanup(userId); }
+  });
+});
+
+describe('读时对账兜底 · 正文行提取 userEntryLines ⑤', () => {
+  it('跳过头部/引用/自动进展行，剥掉 `- ` 与 `[日期]` 前缀，丢弃过短行', () => {
+    const content = [
+      '# 测试空间 · 空间记忆',
+      '',
+      '> 跨会话、所有智能体共享的长期记忆。每行一条，格式：- [日期] 内容',
+      '- [2026-12-11] 日志保留期统一调整为 90 天',
+      '- 2026-12-11 15:00 任务【已完成】小说改写第 1-3 章',
+      '- ok',
+      '普通自由文本一行（磁盘直改）',
+    ].join('\n');
+    const lines = userEntryLines(content);
+    expect(lines).toContain('日志保留期统一调整为 90 天');
+    expect(lines).toContain('普通自由文本一行（磁盘直改）');
+    expect(lines.some((l) => l.startsWith('#') || l.startsWith('>'))).toBe(false);
+    expect(lines.some((l) => l.includes('任务【'))).toBe(false);
+    expect(lines.some((l) => l === 'ok')).toBe(false);
+  });
+});
+
+describe('读时对账兜底 · scheduleReadReconcile（磁盘直改 MEMORY.md）⑤', () => {
+  it('内容变化 → 触发对账生成 pending 候选；相同内容再读 → 水印跳过', async () => {
+    const userId = uid('rd');
+    const spaceId = uid('space');
+    try {
+      const memId = seedMemory(userId, '日志保留期设为 30 天');
+      const content = [
+        '# 空间记忆',
+        '> 说明行，忽略',
+        '- [2026-12-11] 日志保留期统一调整为 90 天',
+        '- 2026-12-11 16:00 任务【进行中】无关流水',
+      ].join('\n');
+
+      const first = await scheduleReadReconcile(userId, spaceId, content);
+      expect(first, '★ 读时对账应检出 1 条矛盾候选').toBe(1);
+
+      const cands = pendingSupersede(userId);
+      expect(cands.length).toBe(1);
+      expect(JSON.parse(cands[0].target_ids_json)).toContain(memId);
+      // 人工闸门：旧记忆未被停用
+      expect((db.prepare('SELECT status FROM memory WHERE id = ?').get(memId) as any).status).toBe('active');
+
+      // 相同内容再读 → 内容签名未变 → 跳过（0，不重复扫描/不叠加）
+      const second = await scheduleReadReconcile(userId, spaceId, content);
+      expect(second, '★ 相同内容应被水印跳过').toBe(0);
+      expect(pendingSupersede(userId).length).toBe(1);
+    } finally { cleanup(userId); }
+  });
+
+  it('档案里只有头部/进展行（无用户手记）→ 不对账', async () => {
+    const userId = uid('rdnone');
+    const spaceId = uid('space');
+    try {
+      seedMemory(userId, '日志保留期设为 30 天');
+      const content = '# 空间记忆\n> 说明\n- 2026-12-11 16:00 任务【已完成】改写完成';
+      const created = await scheduleReadReconcile(userId, spaceId, content);
+      expect(created).toBe(0);
+      expect(pendingSupersede(userId).length).toBe(0);
     } finally { cleanup(userId); }
   });
 });

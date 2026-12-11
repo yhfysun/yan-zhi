@@ -286,6 +286,57 @@ function maybeReconcileProfile(userId: string, spaceId: string, handLines: strin
     .catch((e) => logger.warn('[space-memory] 档案对账失败（不影响写入）:', e?.message || e));
 }
 
+/** ★ 读时对账兜底开关（磁盘直改 MEMORY.md 场景）。 */
+const PROFILE_RECONCILE_ON_READ = true;
+/** spaceId → 上次已对账的内容签名。未变化时 O(1) 跳过，变化后同一内容只触发一次。 */
+const readReconcileSig = new Map<string, string>();
+
+function quickHash(s: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return String((h2 >>> 0) * 4294967296 + (h1 >>> 0)) + '#' + s.length;
+}
+
+/** 从空间档案正文取「疑似用户手记」条目行：跳过头/引用/自动任务进展行，剥掉 `- ` 与 `[日期]` 前缀。 */
+export function userEntryLines(content: string): string[] {
+  const out: string[] = [];
+  for (const raw of String(content || '').split('\n')) {
+    const l = raw.trim();
+    if (!l || l.startsWith('#') || l.startsWith('>')) continue;
+    if (l.includes('任务【')) continue; // 系统自动记录的任务进展/收尾行，非用户意图
+    const body = l.replace(/^[-*]\s+/, '').replace(/^\[[^\]]*\]\s*/, '').trim();
+    if (body.length >= 6) out.push(body);
+  }
+  return out;
+}
+
+/**
+ * ★ Octop 对照优化 ⑤ 兜底（2026-12-11）：MEMORY.md 被用户直接在磁盘上改（绕过应用写入钩子）时，
+ *   在下一次注入读取里检出内容变化并异步补对账。内存签名保证未变化时 O(1) 跳过；
+ *   候选本身带幂等键，重复对账不会叠加。best-effort，绝不阻塞提示词组装。
+ */
+export function scheduleReadReconcile(userId: string, spaceId: string, content: string): Promise<number> {
+  if (!PROFILE_RECONCILE_ON_READ || !userId || !content) return Promise.resolve(0);
+  const sig = quickHash(content);
+  if (readReconcileSig.get(spaceId) === sig) return Promise.resolve(0);
+  readReconcileSig.set(spaceId, sig);
+  const lines = userEntryLines(content);
+  if (!lines.length) return Promise.resolve(0);
+  return import('./memory-profile-reconcile.js')
+    .then((m) => m.reconcileProfileWithHandEdits(userId, spaceId, lines))
+    .catch((e) => {
+      logger.warn('[space-memory] 读时对账失败（不影响注入）:', e?.message || e);
+      return 0;
+    });
+}
+
 /** 整体写入空间记忆文件（覆盖） */
 export async function writeSpaceMemory(
   userId: string,
@@ -384,6 +435,8 @@ export function loadSpaceMemoryForConversation(
     // 同步读（任务组装提示词是同步路径）；文件不存在或读失败都视为无空间记忆
     const content = readFileSync(getSpaceMemoryPath(space), 'utf-8');
     if (!content.trim()) return null;
+    // ★ Octop 对照优化 ⑤ 兜底：磁盘直改 MEMORY.md 也能在下一次注入读取时补对账（异步、不阻塞）。
+    scheduleReadReconcile(space.user_id, space.id, content);
     // ★ 这里**不再头部截断**（此前 `content.slice(0, INJECT_MAX_CHARS)` 会切掉最新的任务进展行，
     //   因为 MEMORY.md 是追加写、新内容在末尾）。截断统一交给 formatSpaceMemoryContext
     //   的按行优先级选取（P2-2）—— 两处各截一次必然漂移，且这处会先截错。
