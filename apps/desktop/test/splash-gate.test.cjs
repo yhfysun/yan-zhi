@@ -236,3 +236,46 @@ describe('splash：真实进度上报链路', () => {
     }
   });
 });
+
+/**
+ * 首屏闸门的两级兜底（2026-12-13 用户实报「脚本启动黑屏？啥玩意啊大哥」）。
+ *
+ * 取证（userData/logs/main-2026-12-13.log）：01:05:00 建窗 → 01:05:30「ui-ready 超时（30s），
+ * 强制显示主窗」→ 01:08:32 才「Vue 应用已挂载」。即 dev 冷启动下渲染层要现编译 1~3 分钟，
+ * 而 30s 一刀切的兜底把只有 #1e1e2e 背景的空窗亮出来、同时销毁 splash —— 用户视角就是黑屏。
+ *
+ * 钉住的不变量：
+ *   ① 兜底分两级：软提示（只改 splash 文案）→ 硬放行（才允许 show + 销毁 splash）；
+ *   ② 软提示分支里绝不能出现 mainWindow.show() / destroySplashWindow()（变异：把亮窗前移 → 必须红）；
+ *   ③ dev 硬兜底必须显著大于软提示，且不低于 180s（覆盖实测 3min 冷编译）。
+ */
+describe('首屏闸门：dev 冷编译期间不得亮空窗', () => {
+  const softIdx = mainCode.indexOf('mainSoftHintTimer = setTimeout(');
+  const hardIdx = mainCode.indexOf('mainRevealTimer = setTimeout(');
+
+  test('★ 两级定时器都在，且软提示先于硬兜底', () => {
+    assert.ok(softIdx > 0, '找不到软提示定时器 mainSoftHintTimer');
+    assert.ok(hardIdx > 0, '找不到硬兜底定时器 mainRevealTimer');
+    assert.ok(softIdx < hardIdx, '软提示必须在硬兜底之前注册');
+  });
+
+  test('★ 软提示分支只改文案，不亮窗、不销毁 splash', () => {
+    const seg = mainCode.slice(softIdx, hardIdx);
+    assert.ok(!seg.includes('mainWindow.show()'), '软提示分支亮了主窗 —— 正是本次黑屏根因');
+    assert.ok(!seg.includes('destroySplashWindow'), '软提示分支销毁了 splash —— 进度壳消失变黑窗');
+    assert.ok(seg.includes('reportBootDetail('), '软提示分支未向 splash 推送等待说明');
+  });
+
+  test('★ 硬兜底时长按 dev / 安装版分档取值', () => {
+    assert.ok(
+      mainCode.includes('mainIsDevServe ? MAIN_REVEAL_TIMEOUT_DEV_MS : MAIN_REVEAL_TIMEOUT_MS'),
+      '硬兜底未按 dev/安装版分档 —— dev 会退回 30s 一刀切',
+    );
+    const devMs = Number((MAIN.match(/MAIN_REVEAL_TIMEOUT_DEV_MS = (\d+)/) || [])[1]);
+    const prodMs = Number((MAIN.match(/MAIN_REVEAL_TIMEOUT_MS = (\d+)/) || [])[1]);
+    const softMs = Number((MAIN.match(/MAIN_REVEAL_SOFT_MS = (\d+)/) || [])[1]);
+    assert.ok(devMs >= 180000, `dev 硬兜底 ${devMs}ms 覆盖不了实测 1~3 分钟的冷编译`);
+    assert.ok(softMs > 0 && softMs < devMs, '软提示必须早于 dev 硬兜底');
+    assert.ok(prodMs > 0 && prodMs <= 60000, '安装版兜底被放宽过头（渲染层真挂时要留出口）');
+  });
+});

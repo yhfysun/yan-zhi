@@ -656,7 +656,17 @@ let splashWindow = null;
 let splashLastUpdate = null;   // splashAPI.getLastUpdate 的数据源（防错过已推送状态）
 const SPLASH_HEALTH_TIMEOUT_MS = 120000; // dev tsx 冷编译实测 60s+，30s 太紧
 // 主窗首屏闸门兜底：渲染层异常/脚本报错时永远等不到 ui-ready，超时后照旧显示，别让 splash 常驻
+// ★ 安装版：首帧是本地 dist 资源，30s 已经非常宽（真等不到就是渲染层挂了，放行留出口）。
 const MAIN_REVEAL_TIMEOUT_MS = 30000;
+// ★★ dev 硬兜底必须放宽（2026-12-13 修「脚本启动黑屏」）：
+//   apps/desktop/vite.config.ts 把 @yan-zhi/ui|core|shared 放进了 optimizeDeps.exclude，
+//   首屏整棵源码树是**浏览器请求到才现编译**的，冷启动（依赖重新预构建 + CPU 抢占）实测
+//   30s～3min：userData/logs/main-*.log 里「ui-ready 超时（30s）」与「Vue 应用已挂载」
+//   相差 2～3 分钟。30s 就放行 = 把只有 #1e1e2e 背景的空窗亮出来、还顺手销毁 splash，
+//   用户看到的就是「整窗黑屏两分钟」——与 2026-11-02 那次同型，只是这次是兜底值自己太紧。
+const MAIN_REVEAL_TIMEOUT_DEV_MS = 240000;
+// 软提示：到点只改 splash 文案（"还在编译"），**不亮空窗**。让人有反馈，又不出黑屏。
+const MAIN_REVEAL_SOFT_MS = 30000;
 // 满格那一帧：show() 后先推 100%，留给用户看一眼再销毁（仍在首屏闸门内）
 // 必须大于 splash.html 里 .bar 的 width 过渡（260ms），否则进度条还没滑到 100% 就被销毁
 const SPLASH_FINISH_HOLD_MS = 360;
@@ -2305,11 +2315,13 @@ function createWindow() {
   let mainUiReady = false;
   let mainRevealed = false;
   let mainRevealTimer = null;
+  let mainSoftHintTimer = null;
   const revealMainWindow = () => {
     if (mainRevealed || !mainWindow || mainWindow.isDestroyed()) return;
     if (!mainReadyToShow || !mainUiReady) return;
     mainRevealed = true;
     if (mainRevealTimer) { clearTimeout(mainRevealTimer); mainRevealTimer = null; }
+    if (mainSoftHintTimer) { clearTimeout(mainSoftHintTimer); mainSoftHintTimer = null; }
     // 还原上次的最大化状态（在 show 之前 maximize，避免先闪一下小窗再铺满）
     if (restoreMaximized) { try { mainWindow.maximize(); } catch { /* ignore */ } }
     mainWindow.show();
@@ -2329,13 +2341,25 @@ function createWindow() {
   };
   ipcMain.on('ui-ready', onUiReady);
   mainWindow.once('closed', () => ipcMain.off('ui-ready', onUiReady));
+  // ★ 两级兜底（2026-12-13 修「脚本启动黑屏」）：软提示只改 splash 文案，硬兜底才亮窗。
+  //   dev 的渲染层挂载要等 vite 现编译整棵源码树，30s 放行等于把空窗（黑屏）丢给用户，
+  //   所以 dev 硬兜底放宽到 4 分钟；安装版首帧本地资源，沿用 30s。
+  const mainIsDevServe = process.argv.includes('--dev') && !app.isPackaged;
+  const mainRevealHardMs = mainIsDevServe ? MAIN_REVEAL_TIMEOUT_DEV_MS : MAIN_REVEAL_TIMEOUT_MS;
+  mainSoftHintTimer = setTimeout(() => {
+    if (mainRevealed || mainUiReady) return;
+    console.warn(`[main] 渲染层 ${MAIN_REVEAL_SOFT_MS / 1000}s 仍未 ui-ready（前端在现编译），splash 继续等到 ${mainRevealHardMs / 1000}s`);
+    reportBootDetail(mainIsDevServe
+      ? '前端首次编译中，dev 冷启动可能需要 1~3 分钟…'
+      : '界面加载较慢，仍在等待渲染层就绪…');
+  }, MAIN_REVEAL_SOFT_MS);
   mainRevealTimer = setTimeout(() => {
     if (mainRevealed) return;
-    console.warn(`[main] 渲染层 ui-ready 超时（${MAIN_REVEAL_TIMEOUT_MS / 1000}s），强制显示主窗`);
+    console.warn(`[main] 渲染层 ui-ready 超时（${mainRevealHardMs / 1000}s），强制显示主窗`);
     mainReadyToShow = true;
     mainUiReady = true;
     revealMainWindow();
-  }, MAIN_REVEAL_TIMEOUT_MS);
+  }, mainRevealHardMs);
 
   // 首屏渲染完成（可能只是背景色，见上面的闸门注释）——只置标志，不直接 show
   mainWindow.once('ready-to-show', () => {

@@ -130,6 +130,16 @@ export default defineConfig({
   server: {
     port: 1420,
     strictPort: true,
+    // ★ 冷启动提速（2026-12-13 修「脚本启动黑屏」）：
+    //   vite 在改写一个模块的**静态** import 时，会对每个子请求发 warmupRequest（见
+    //   dev server 的 import 分析：`imp.d === -1 → server.warmupRequest(hmrUrl)`），
+    //   所以预热入口 HTML 就会把整棵静态依赖图在后台编译起来；路由里的动态 import 页
+    //   组件仍按需加载，不会为用不到的页面抢 CPU。
+    //   价值在时序：这段编译原本落在「主窗已亮出、渲染层还没 mount」的黑屏窗口期，
+    //   预热把它挪到后端健康检查（splash 可见）期间，用户看到进度壳而不是空窗。
+    warmup: {
+      clientFiles: ['./index.html', './src/main.ts'],
+    },
     // 本机 chokidar 监听会静默挂掉（改 packages/ui 不触发 HMR，实测 2026-09-15）：
     // 轮询兜底，保证 packages/* 源码改动一定能被看到。
     watch: {
