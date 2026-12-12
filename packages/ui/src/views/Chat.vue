@@ -50,18 +50,65 @@
           @reveal="revealBackgroundArtifact"
         />
         <ChatInputArea />
-        <!-- 轨迹统计条：贴聊天列最底部（输入框之下）。原先它画在 TrajectoryView 内部，
-             位置落在「步骤流和输入框之间」，成了页面中间的孤儿行（用户实反馈“放错位置了吧，
-             应该是最下面的状态栏”）。指标由 trajectoryBridge 外提，这里决定位置。 -->
+        <!-- 轨迹状态栏：对标 DSH——贴聊天列最底（输入框之下），分三段可点击，
+             每段点开一个向上弹出的详情浮层（会话统计 / Token 用量 / 上下文）。
+             指标由 trajectoryBridge 外提，这里只决定位置与呈现。 -->
         <div v-if="trajTab === 'traj' && trajSummary.steps" class="chat-traj-status">
-          <span v-if="trajSummary.turns">{{ trajSummary.turns }} 轮</span>
-          <span>{{ trajSummary.steps }} 步</span>
-          <span v-if="trajSummary.calls">{{ trajSummary.calls }} 次调用</span>
-          <span v-if="trajSummary.toolCalls">{{ trajSummary.toolCalls }} 工具</span>
-          <span v-if="trajSummary.tps">{{ fmtTok(trajSummary.tps) }} tok/s</span>
-          <span v-if="trajSummary.totalTokens">{{ fmtTok(trajSummary.totalTokens) }} tok</span>
-          <span v-if="trajSummary.cacheHitPct !== null">缓存命中 {{ trajSummary.cacheHitPct }}%</span>
-          <span v-if="trajSummary.subAgents">{{ trajSummary.subAgents }} 个子智能体</span>
+          <el-popover placement="top-start" :width="248" trigger="click" popper-class="traj-pop">
+            <template #reference>
+              <span class="cts-seg">
+                <span class="cts-ico">◷</span>
+                <span>{{ trajSummary.turns }} 轮 {{ trajSummary.steps }} 步</span>
+                <span v-if="trajSummary.tps" class="cts-sub">· {{ fmtTok(trajSummary.tps) }} tok/s</span>
+              </span>
+            </template>
+            <div class="cts-pop">
+              <div class="cts-pop-title">会话统计</div>
+              <div class="cts-row"><span>模型用时</span><b>{{ fmtDur(trajSummary.modelMs) }}</b></div>
+              <div class="cts-row"><span>工具调用用时</span><b>{{ fmtDur(trajSummary.toolMs) }}</b></div>
+              <div class="cts-row"><span>输出速度</span><b>{{ trajSummary.tps ? trajSummary.tps + ' tok/s' : '—' }}</b></div>
+              <div class="cts-row"><span>调用 / 工具</span><b>{{ trajSummary.calls }} / {{ trajSummary.toolCalls }}</b></div>
+              <div v-if="trajSummary.subAgents" class="cts-row"><span>子智能体</span><b>{{ trajSummary.subAgents }}</b></div>
+            </div>
+          </el-popover>
+
+          <span class="cts-div"></span>
+
+          <el-popover placement="top-start" :width="248" trigger="click" popper-class="traj-pop">
+            <template #reference>
+              <span class="cts-seg">
+                <span class="cts-ico">▦</span>
+                <span>{{ fmtTok(trajSummary.totalTokens) }} tok</span>
+                <span v-if="trajSummary.cacheHitPct !== null" class="cts-sub">· 缓存命中 {{ trajSummary.cacheHitPct }}%</span>
+              </span>
+            </template>
+            <div class="cts-pop">
+              <div class="cts-pop-title">Token 用量</div>
+              <div class="cts-row"><span>总量</span><b>{{ fmtNumFull(trajSummary.totalTokens) }}</b></div>
+              <div class="cts-row"><span>缓存命中</span><b>{{ trajSummary.cacheHitPct !== null ? trajSummary.cacheHitPct + '%' : '—' }}</b></div>
+              <div class="cts-row"><span>未缓存输入</span><b>{{ fmtNumFull(Math.max(0, trajSummary.promptTokens - trajSummary.cachedTokens)) }}</b></div>
+              <div class="cts-row"><span>缓存读取</span><b>{{ fmtNumFull(trajSummary.cachedTokens) }}</b></div>
+              <div class="cts-row"><span>输出</span><b>{{ fmtNumFull(trajSummary.completionTokens) }}</b></div>
+            </div>
+          </el-popover>
+
+          <template v-if="trajSummary.lastPromptTokens">
+            <span class="cts-div"></span>
+            <el-popover placement="top-start" :width="248" trigger="click" popper-class="traj-pop">
+              <template #reference>
+                <span class="cts-seg">
+                  <span class="cts-ico">▤</span>
+                  <span>上下文 ≈ {{ fmtTok(trajSummary.lastPromptTokens) }}</span>
+                </span>
+              </template>
+              <div class="cts-pop">
+                <div class="cts-pop-title">上下文占用</div>
+                <div class="cts-row"><span>当前上下文</span><b>≈ {{ fmtNumFull(trajSummary.lastPromptTokens) }} tok</b></div>
+                <div class="cts-row"><span>累计输入</span><b>{{ fmtNumFull(trajSummary.promptTokens) }}</b></div>
+                <div class="cts-note">百分比需模型上下文窗口长度，暂未接入</div>
+              </div>
+            </el-popover>
+          </template>
         </div>
         <!-- 办公模式 AI / 人工：右下角悬浮切换（与开发模式同一形态） -->
         <LeadToggle
@@ -118,6 +165,20 @@ function fmtTok(n: number): string {
   if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
   if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
   return String(n);
+}
+// 毫秒 → “48分21秒”式（对标 DSH 会话统计）；不足 1 分钟给秒，0 给“—”
+function fmtDur(ms: number): string {
+  if (!ms || ms < 1000) return ms ? (ms / 1000).toFixed(1) + ' 秒' : '—';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + ' 秒';
+  const m = Math.floor(s / 60);
+  const rs = s % 60;
+  if (m < 60) return `${m} 分 ${rs} 秒`;
+  const h = Math.floor(m / 60);
+  return `${h} 时 ${m % 60} 分`;
+}
+function fmtNumFull(n: number): string {
+  return (n || 0).toLocaleString('en-US');
 }
 
 // 会话文件清单：图片带 / 交付卡片都读它。现状是只在「任务结束」回调里加载，

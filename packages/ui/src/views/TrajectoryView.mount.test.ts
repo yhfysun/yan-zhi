@@ -56,7 +56,7 @@ vi.mock('../api/client', () => {
           data: {
             conversation: { id: 'c_dur', title: '耗时会话', username: 'guest', model_name: 'deepseek', platform_name: 'DS' },
             steps: dur,
-            summary: { turns: 1, calls: 30, toolCalls: 29, totalTokens: 185, promptTokens: 80, completionTokens: 105, cachedTokens: 0, subAgents: [], firstAt: 1000, lastAt: 60000 },
+            summary: { turns: 1, calls: 30, toolCalls: 29, totalTokens: 185, promptTokens: 80, completionTokens: 105, cachedTokens: 0, subAgents: [], firstAt: 1000, lastAt: 60000, modelMs: 5000, toolMs: 54000, lastPromptTokens: 42000 },
           },
         };
       }
@@ -454,7 +454,10 @@ describe('TrajectoryView', () => {
     app.mount(host);
     await settle();
     expect(document.querySelector('.th-title')).toBeFalsy();
-    expect((document.querySelector('.th-embed-label')?.textContent || '').trim()).toBe('会话轨迹');
+    // 内嵌态整行头部去掉，搜索 / 导出并进维度那一行的右端（省出一行高度）
+    expect(document.querySelector('.traj-header')).toBeFalsy();
+    expect(document.querySelector('.dim-row .th-search')).toBeTruthy();
+    expect(document.querySelector('.dim-right')).toBeTruthy();
     // 数据量够 → 泳道该出现
     expect(document.querySelector('.timeline')).toBeTruthy();
     app.unmount();
@@ -512,6 +515,11 @@ describe('TrajectoryView', () => {
     expect(trajSummary.steps).toBe(30);
     expect(trajSummary.turns).toBe(1);
     expect(trajSummary.toolCalls).toBe(29);
+    // DSH 式底栏三段详情所需指标也要外提
+    expect(trajSummary.modelMs).toBe(5000);
+    expect(trajSummary.toolMs).toBe(54000);
+    expect(trajSummary.lastPromptTokens).toBe(42000);
+    expect(trajSummary.completionTokens).toBe(105);
     app.unmount();
     // 卸载后清空，避免切回对话页残留上一条会话的数字
     expect(trajSummary.steps).toBe(0);

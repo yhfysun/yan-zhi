@@ -28,13 +28,23 @@ export const trajTick = ref(0);
 export const trajSummary = reactive<{
   turns: number; steps: number; calls: number; toolCalls: number;
   totalTokens: number; tps: number; cacheHitPct: number | null; subAgents: number;
-}>({ turns: 0, steps: 0, calls: 0, toolCalls: 0, totalTokens: 0, tps: 0, cacheHitPct: null, subAgents: 0 });
+  // 对标 DSH 底部状态栏的三段详情
+  modelMs: number; toolMs: number;
+  promptTokens: number; completionTokens: number; cachedTokens: number;
+  lastPromptTokens: number;
+}>({
+  turns: 0, steps: 0, calls: 0, toolCalls: 0, totalTokens: 0, tps: 0, cacheHitPct: null, subAgents: 0,
+  modelMs: 0, toolMs: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, lastPromptTokens: 0,
+});
 
 export function setTrajSummary(s: Partial<typeof trajSummary>) {
   Object.assign(trajSummary, s);
 }
 export function clearTrajSummary() {
-  Object.assign(trajSummary, { turns: 0, steps: 0, calls: 0, toolCalls: 0, totalTokens: 0, tps: 0, cacheHitPct: null, subAgents: 0 });
+  Object.assign(trajSummary, {
+    turns: 0, steps: 0, calls: 0, toolCalls: 0, totalTokens: 0, tps: 0, cacheHitPct: null, subAgents: 0,
+    modelMs: 0, toolMs: 0, promptTokens: 0, completionTokens: 0, cachedTokens: 0, lastPromptTokens: 0,
+  });
 }
 
 let bound = false;

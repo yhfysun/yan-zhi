@@ -94,6 +94,11 @@ describe('GET /api/llm/trajectory', () => {
     expect(s.completionTokens).toBe(90); // 50+20+20
     expect(s.cachedTokens).toBe(40);  // 30+0+10
     expect(s.subAgents).toHaveLength(1);
+    // DSH 底栏三段所需派生指标：模型用时=Σassistant 墙钟；当前上下文=最后一次 prompt_tokens；
+    // 本 mock 的 created_at 跨度(1300ms)小于模型用时(3500ms)，故工具用时钳到 0（钉住 Math.max 兜底）
+    expect(s.modelMs).toBe(3500);
+    expect(s.lastPromptTokens).toBe(20);
+    expect(s.toolMs).toBe(0);
   });
 
   it('缺 conversationId 报 400', async () => {

@@ -357,6 +357,17 @@ router.get('/trajectory', (req: Request, res: Response) => {
     cachedTokens: rows.reduce((n, r) => n + (r.cached_tokens || 0), 0),
     firstAt: rows.length ? rows[0].created_at : null,
     lastAt: rows.length ? rows[rows.length - 1].created_at : null,
+    // 会话统计（对标 DSH 底部状态栏）：模型用时=各 assistant 轮次墙钟之和；
+    // 工具用时=总墙钟-模型用时（无独立工具执行埋点，用差值近似）；
+    // 当前上下文=最后一次调用的 prompt_tokens（无模型窗口长度，故只给绝对值不给百分比）。
+    modelMs: (() => { let n = 0; for (const r of rows) if (r.role === 'assistant') n += r.duration_ms || 0; return n; })(),
+    toolMs: (() => {
+      const wall = (rows.length && rows[0].created_at && rows[rows.length - 1].created_at)
+        ? (rows[rows.length - 1].created_at - rows[0].created_at) : 0;
+      let model = 0; for (const r of rows) if (r.role === 'assistant') model += r.duration_ms || 0;
+      return Math.max(0, wall - model);
+    })(),
+    lastPromptTokens: (() => { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].role === 'assistant') return rows[i].prompt_tokens || 0; return 0; })(),
     subAgents: (() => {
       const m = new Map<string, { id: string; name: string; calls: number; tokens: number }>();
       for (const r of rows) {

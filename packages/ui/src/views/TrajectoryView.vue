@@ -629,7 +629,7 @@ const cacheHitPct = computed(() => {
 
 // 把指标外交给聊天页，由它渲染在窗口最底部（内嵌时视图自己的底栏会落到输入框上方，成了孤儿行）
 watch(
-  () => [steps.value.length, summary.turns, summary.calls, summary.toolCalls, summary.totalTokens, tps.value, cacheHitPct.value, (summary.subAgents || []).length],
+  () => [steps.value.length, summary.turns, summary.calls, summary.toolCalls, summary.totalTokens, tps.value, cacheHitPct.value, (summary.subAgents || []).length, summary.modelMs, summary.toolMs, summary.promptTokens, summary.completionTokens, summary.cachedTokens, summary.lastPromptTokens],
   () => {
     setTrajSummary({
       turns: summary.turns || 0,
@@ -640,6 +640,12 @@ watch(
       tps: tps.value,
       cacheHitPct: cacheHitPct.value,
       subAgents: (summary.subAgents || []).length,
+      modelMs: summary.modelMs || 0,
+      toolMs: summary.toolMs || 0,
+      promptTokens: summary.promptTokens || 0,
+      completionTokens: summary.completionTokens || 0,
+      cachedTokens: summary.cachedTokens || 0,
+      lastPromptTokens: summary.lastPromptTokens || 0,
     });
   },
   { immediate: true },
@@ -761,6 +767,7 @@ watch(() => props.conversationId, (v, old) => {
   summary.turns = 0; summary.calls = 0; summary.toolCalls = 0;
   summary.totalTokens = 0; summary.promptTokens = 0; summary.completionTokens = 0;
   summary.cachedTokens = 0; summary.subAgents = [];
+  summary.modelMs = 0; summary.toolMs = 0; summary.lastPromptTokens = 0;
   visibleCount.value = 120;
   dim.value = 'duration';
   void load();
