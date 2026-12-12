@@ -22,6 +22,12 @@ const FILES = [
   { id: 'f4', conversationId: 'c1', name: 'doc.docx', path: '/x/doc.docx', category: 'deliverable', mimeType: '', createdAt: 4 },
 ] as any[];
 
+async function settle(times = 6): Promise<void> {
+  for (let i = 0; i < times; i++) await nextTick();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let i = 0; i < times; i++) await nextTick();
+}
+
 async function mount(files: any[]) {
   document.body.innerHTML = '';
   openMediaViewerSpy.mockClear();
@@ -60,6 +66,25 @@ describe('ConversationImageStrip', () => {
 
   it('没有图片时整条带子不渲染', async () => {
     const { app } = await mount(FILES.slice(2));
+    expect(document.querySelector('.cis')).toBeFalsy();
+    app.unmount();
+  });
+
+  it('图片文件已不在磁盘时：不摆破图格子；全部失效则整条带子直接不渲染', async () => {
+    const { app } = await mount(FILES);
+    expect(document.querySelectorAll('.cis-cell').length).toBe(2);
+
+    // 部分失效 → 只渲染还在的，并给一句说明
+    const first = document.querySelector<HTMLImageElement>('.cis-cell img')!;
+    first.dispatchEvent(new Event('error'));
+    await settle();
+    expect(document.querySelectorAll('.cis-cell').length).toBe(1);
+    expect(document.body.textContent).toContain('1 张图片文件已不在磁盘');
+
+    // 全部失效 → 整条不渲染（不能硬留一个空框）
+    const rest = document.querySelector<HTMLImageElement>('.cis-cell img')!;
+    rest.dispatchEvent(new Event('error'));
+    await settle();
     expect(document.querySelector('.cis')).toBeFalsy();
     app.unmount();
   });

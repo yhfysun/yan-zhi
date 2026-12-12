@@ -1,5 +1,6 @@
 <template>
-  <div v-if="images.length" class="cis" :class="{ 'is-collapsed': collapsed, 'is-inline': inline }">
+  <!-- 一张都拿不出来就整条不渲染：不能因为登记过文件就硬摆一个空框（用户实反馈“没有就不要强行显示”） -->
+  <div v-if="alive.length" class="cis" :class="{ 'is-collapsed': collapsed, 'is-inline': inline }">
     <div class="cis-head">
       <span class="cis-title">{{ inline ? '本轮图片' : '会话图片' }}</span>
       <span class="cis-count">{{ images.length }}</span>
@@ -9,16 +10,15 @@
     </div>
     <div v-show="!collapsed" class="cis-strip">
       <button
-        v-for="(f, i) in visible"
+        v-for="(f, i) in shown"
         :key="f.id"
         type="button"
         class="cis-cell"
-        :class="{ on: selectedId === f.id, gone: missingFiles[f.id] }"
+        :class="{ on: selectedId === f.id }"
         :title="f.name"
         @click="pick(f)"
       >
         <img
-          v-if="!missingFiles[f.id]"
           class="cis-img"
           :src="thumbSrc(f)"
           :alt="f.name"
@@ -26,12 +26,14 @@
           draggable="false"
           @error="onThumbError(f)"
         />
-        <span v-else class="cis-gone-txt">已失效</span>
         <span class="cis-idx">{{ i + 1 }}</span>
       </button>
       <button v-if="hiddenCount > 0" type="button" class="cis-more" @click="expandedAll = true">
         +{{ hiddenCount }}
       </button>
+      <!-- 文件已被清理：收成一句说明，而不是留一排破图格子（真机实测：某会话 5 张截图的
+           磁盘文件已不存在，原先会显示 5 个只有 alt 文本的空框） -->
+      <span v-if="missingCount" class="cis-missing">{{ missingCount }} 张图片文件已不在磁盘</span>
     </div>
   </div>
 </template>
@@ -60,8 +62,11 @@ const expandedAll = ref(false);
 const selectedId = ref('');
 
 const images = computed(() => (props.files || []).filter(isImage));
-const visible = computed(() => (expandedAll.value ? images.value : images.value.slice(0, FIRST_CAP)));
-const hiddenCount = computed(() => Math.max(0, images.value.length - visible.value.length));
+/** 磁盘上还在的（加载失败一次即标记）才渲染成格子；失效的收成一句说明 */
+const alive = computed(() => images.value.filter((f: any) => !missingFiles.value[f.id]));
+const missingCount = computed(() => images.value.length - alive.value.length);
+const shown = computed(() => (expandedAll.value ? alive.value : alive.value.slice(0, FIRST_CAP)));
+const hiddenCount = computed(() => Math.max(0, alive.value.length - shown.value.length));
 
 function pick(f: ConversationFile) {
   selectedId.value = f.id;
@@ -129,8 +134,11 @@ watch(() => props.files.map((f) => f.id).join('|'), () => {
   background: rgba(15, 23, 42, .55); color: #fff; font-variant-numeric: tabular-nums;
 }
 .cis-cell.on .cis-idx { background: var(--cis-sel); color: #04231a; font-weight: 700; }
-.cis-cell.gone { display: grid; place-items: center; cursor: default; }
-.cis-gone-txt { font-size: 11px; color: var(--color-text-secondary); }
+.cis-cell.gone { display: none; }
+.cis-missing {
+  flex: none; align-self: center; font-size: 11.5px; color: var(--color-text-secondary);
+  padding: 0 10px; white-space: nowrap;
+}
 .cis-more {
   flex: none; width: 56px; height: 72px; border: 1px dashed var(--glass-border);
   border-radius: 10px; background: transparent; cursor: pointer;

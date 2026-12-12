@@ -88,11 +88,15 @@ export function useConversationFileMedia() {
       return;
     }
     // ★ file:// 回退只在"页面本身是 file:// 源"（打包版桌面端）下可行；
-    //   dev 页面是 http://localhost 源，Chromium 必然拦截 file:// 子资源
+    //   dev / Web 页面是 http 源，Chromium 必然拦截 file:// 子资源
     //   （报 "Not allowed to load local resource"，实测误导排障——多数是文件真没了）。
-    //   dev 下直接进"文件已不存在"占位，不再发起必然失败的请求。
-    if (window.location.protocol !== 'file:') return;
-    if (!isDesktopClient()) return;                  // Web 端无本地文件可读
+    //   此时直接进「文件已不存在」终态，不再发起必然失败的请求。
+    //   ⚠️ 原实现这里只是 return，并没有标记 missing —— 注释与代码不一致，
+    //      结果是 dev/Web 下破图会一直挂在界面上（交付卡片同样中招）。按注释本意补上。
+    if (window.location.protocol !== 'file:' || !isDesktopClient()) {
+      missingFiles.value = { ...missingFiles.value, [f.id]: true };
+      return;
+    }
     const raw = (f.path || '').replace(/\\/g, '/');
     if (!raw) { missingFiles.value = { ...missingFiles.value, [f.id]: true }; return; }
     const url = raw.startsWith('/') ? `file://${raw}` : `file:///${raw}`;

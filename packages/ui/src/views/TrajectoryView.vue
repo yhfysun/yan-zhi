@@ -1,24 +1,22 @@
 ﻿<template>
   <div class="traj-page" :class="{ 'is-embedded': embedded }">
-    <!-- 头部 -->
-    <div class="traj-header" :class="{ 'th-compact': embedded }">
+    <!-- 头部：仅抽屉（全屏）模式需要。内嵌时标题/用户/模型聊天顶栏已给过，
+         搜索与导出并进维度那一行 → 整行去掉，省出一行高度（用户实反馈）。 -->
+    <div v-if="!embedded" class="traj-header">
       <div class="th-left">
-        <el-button v-if="!embedded" text :icon="Back" size="small" @click="$emit('back')">返回</el-button>
-        <!-- 内嵌在聊天页时，标题与「用户 · 模型 · 平台」聊天顶栏已经显示过了，
-             这里再顶一行大标题就是纯重复（用户实反馈“这么丑”的主因之一）→ 只留一个小标签。 -->
-        <div v-if="!embedded" class="th-title-wrap">
+        <el-button text :icon="Back" size="small" @click="$emit('back')">返回</el-button>
+        <div class="th-title-wrap">
           <h3 class="th-title">{{ conv?.title || '（无标题会话）' }}</h3>
           <div class="th-meta">
+            <span v-if="live" class="live-chip">● 实时跟随</span>
             <span v-if="conv?.username">{{ conv.username }}</span>
             <span v-if="conv?.model_name">· {{ conv.model_name }}</span>
             <span v-if="conv?.platform_name">· {{ conv.platform_name }}</span>
           </div>
         </div>
-        <span v-else class="th-embed-label">会话轨迹</span>
-        <span v-if="live" class="live-chip">● 实时跟随</span>
       </div>
       <div class="th-right">
-        <div v-if="!embedded" class="view-switch">
+        <div class="view-switch">
           <button :class="{ on: viewMode === 'traj' }" @click="viewMode = 'traj'">轨迹</button>
           <button :class="{ on: viewMode === 'chat' }" @click="viewMode = 'chat'">对话</button>
         </div>
@@ -35,8 +33,9 @@
 
     <!-- 维度切换 -->
     <!-- 控件条：只在「真的有事可做」时出现。没有泳道就不给维度按钮，
-         没有子智能体就不给树形/平铺（几步的会话摆一排灰按钮很吵）。 -->
-    <div v-if="!loadError && steps.length && (hasTimeline || summary.subAgents?.length)" class="dim-row">
+         没有子智能体就不给树形/平铺（几步的会话摆一排灰按钮很吵）。
+         内嵌时右端再承担 搜索 / 导出 / 实时指示，替代被去掉的整行头部。 -->
+    <div v-if="!loadError && steps.length" class="dim-row">
       <template v-if="summary.subAgents?.length">
         <span class="dim-label">布局</span>
         <button :class="{ on: layout === 'tree' }" @click="layout = 'tree'">树形</button>
@@ -55,6 +54,17 @@
           @click="focusSubAgent(sa.id)">{{ sa.name }} ({{ sa.calls }})</button>
       </template>
       <button v-if="focusSub" class="dim-clear" @click="focusSub = ''">✕ 看全部</button>
+      <div v-if="embedded" class="dim-right">
+        <span v-if="live" class="live-chip">● 实时跟随</span>
+        <div class="th-search">
+          <el-icon><Search /></el-icon>
+          <input v-model="search" placeholder="搜索步骤…" @keyup.enter="jumpSearch(1)" />
+          <button v-if="searchHits.length" class="sh-nav" @click="jumpSearch(-1)">▲</button>
+          <button v-if="searchHits.length" class="sh-nav" @click="jumpSearch(1)">▼</button>
+          <span v-if="search" class="sh-count">{{ searchHits.length }}</span>
+        </div>
+        <el-button size="small" text :icon="Download" @click="exportMd">导出</el-button>
+      </div>
     </div>
 
     <!-- 泳道时间轴 -->
@@ -778,12 +788,6 @@ onMounted(load);
 .traj-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--glass-border); }
 .traj-header { flex: none; }
 .th-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
-/* 内嵌态：没有大标题了，头部收成一条细工具条，别在聊天页里再占一大块 */
-.th-compact { padding: 0 0 2px; margin-bottom: 8px; }
-.th-embed-label {
-  font-size: 12px; font-weight: 700; letter-spacing: .5px; color: var(--color-text-secondary);
-  padding: 3px 10px; border-radius: 999px; background: var(--el-fill-color-light, rgba(0,0,0,.05));
-}
 .th-title-wrap { min-width: 0; }
 .th-title { font-size: 17px; font-weight: 700; margin: 0; letter-spacing: .2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 480px; color: var(--color-text); }
 .th-meta { font-size: 12px; color: var(--color-text-secondary); margin-top: 2px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
@@ -810,6 +814,10 @@ onMounted(load);
 .dim-row button:hover { color: var(--color-primary); }
 .dim-row button.on { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 600; }
 .dim-row button.dis { opacity: .38; }
+/* 内嵌态并进行：搜索 / 导出靠右，与维度 tab 同一行 */
+.dim-right { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.dim-right .th-search { height: 26px; padding: 0 8px; }
+.dim-right .th-search input { width: 148px; font-size: 12px; }
 .dim-sep { width: 1px; height: 18px; background: var(--glass-border); margin: 0 4px; }
 .dim-clear { border: none !important; color: #e6a23c !important; background: transparent !important; }
 .focus-bar { font-size: 12.5px; color: var(--color-text-secondary); padding: 7px 12px; margin-bottom: 8px; border-radius: 10px; background: rgba(16,185,129,.1); border: 1px solid rgba(16,185,129,.25); }
