@@ -63,4 +63,21 @@ describe('ConversationImageStrip', () => {
     expect(document.querySelector('.cis')).toBeFalsy();
     app.unmount();
   });
+
+  it('内嵌态（挂在某轮回复末尾）：标题是「本轮图片」、不渲染收起按钮、套 is-inline 无外框样式', async () => {
+    document.body.innerHTML = '';
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const app = createApp({ render: () => h(ConversationImageStrip as never, { files: FILES, inline: true }) });
+    app.mount(host);
+    for (let i = 0; i < 6; i++) await nextTick();
+
+    const root = document.querySelector('.cis');
+    expect(root).toBeTruthy();
+    expect(root!.className).toContain('is-inline');
+    expect((document.querySelector('.cis-title')?.textContent || '').trim()).toBe('本轮图片');
+    expect(document.querySelector('.cis-toggle')).toBeFalsy();
+    expect(document.querySelectorAll('.cis-cell').length).toBe(2);
+    app.unmount();
+  });
 });

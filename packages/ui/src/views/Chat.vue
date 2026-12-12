@@ -28,8 +28,8 @@
           <el-button size="small" type="primary" @click="unarchiveCurrent()">取消归档，继续对话</el-button>
         </div>
         <ChatTopbar />
-        <!-- 会话图片总览带：只在「对话」页签显示（切到轨迹时收起，避免两条带子叠着） -->
-        <ConversationImageStrip v-if="trajTab !== 'traj'" :files="convImageFiles" />
+        <!-- 会话图片带不再放这里：它属于「会话内容」，已改为挂在产出它的那轮回复末尾
+             （见 ChatMessageList 的 imagesByRound）。放在聊天列顶部会变成横跨全宽的面板。 -->
         <!-- 轨迹页签：正文区就地换成这条会话的完整执行流程（主流程 + 子智能体树 + 工具结果配对）。
              输入框保留，用户可以边看流程边继续说；后台任务面板属于消息态，切到轨迹时收起。 -->
         <TrajectoryView
@@ -96,7 +96,6 @@ import { useMobileShell } from '../composables/useMobileShell';
 import ChatSidebar from '../components/chat/ChatSidebar.vue';
 import ChatTopbar from '../components/chat/ChatTopbar.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
-import ConversationImageStrip from '../components/chat/ConversationImageStrip.vue';
 import { useFileStore } from '../stores/file';
 import TrajectoryView from './TrajectoryView.vue';
 import { useTrajectoryBridge, trajSummary } from '../composables/trajectoryBridge';
@@ -121,11 +120,9 @@ function fmtTok(n: number): string {
   return String(n);
 }
 
-// 会话图片总览带的数据：conversation_file（后端按 user_id 过滤）。
-// 现状是只在「任务结束」回调里 loadConversationFiles，直接打开历史会话时清单可能没加载
-// → 这里按当前会话补一次幂等加载（store 内部已按 currentConvId 记录，避免重复请求）。
+// 会话文件清单：图片带 / 交付卡片都读它。现状是只在「任务结束」回调里加载，
+// 直接打开历史会话时清单可能没加载 → 这里按当前会话补一次幂等加载。
 const fileStore = useFileStore();
-const convImageFiles = computed(() => fileStore.files);
 watch(() => store.currentConvId, (id) => {
   if (id && fileStore.currentConvId !== id) void fileStore.loadConversationFiles(id);
 }, { immediate: true });

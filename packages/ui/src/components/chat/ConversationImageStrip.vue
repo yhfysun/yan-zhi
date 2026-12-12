@@ -1,9 +1,9 @@
 <template>
-  <div v-if="images.length" class="cis" :class="{ 'is-collapsed': collapsed }">
+  <div v-if="images.length" class="cis" :class="{ 'is-collapsed': collapsed, 'is-inline': inline }">
     <div class="cis-head">
-      <span class="cis-title">会话图片</span>
+      <span class="cis-title">{{ inline ? '本轮图片' : '会话图片' }}</span>
       <span class="cis-count">{{ images.length }}</span>
-      <button type="button" class="cis-toggle" @click="collapsed = !collapsed">
+      <button v-if="!inline" type="button" class="cis-toggle" @click="collapsed = !collapsed">
         {{ collapsed ? '展开' : '收起' }}
       </button>
     </div>
@@ -49,7 +49,7 @@ import { isImage, mediaOf, useConversationFileMedia } from '../../utils/conversa
  * 数据源用 conversation_file（后端按 user_id 过滤）而不是消息正文：列表下发时工具回执
  * 正文被 stripToolResultContent 掏空、点开才懒加载，靠消息拼会漏掉未展开轮次的图。
  */
-const props = defineProps<{ files: ConversationFile[] }>();
+const props = defineProps<{ files: ConversationFile[]; inline?: boolean }>();
 
 /** 首屏上限：百张图直接渲染会卡（见施工文档 R3） */
 const FIRST_CAP = 60;
@@ -89,6 +89,11 @@ watch(() => props.files.map((f) => f.id).join('|'), () => {
   background: var(--el-bg-color, #fff);
 }
 .cis.is-collapsed { padding-bottom: 10px; }
+/* 内嵌态：挂在某轮回复末尾，不再套自己的外框卡片，尺寸也收小一档 */
+.cis.is-inline { padding: 0; margin: 10px 0 0; border: 0; border-radius: 0; background: transparent; }
+.cis.is-inline .cis-cell { width: 96px; height: 62px; }
+.cis.is-inline .cis-more { width: 48px; height: 62px; }
+.cis.is-inline .cis-head { gap: 6px; }
 .cis-head { display: flex; align-items: center; gap: 8px; }
 .cis-title { font-size: 12.5px; font-weight: 600; color: var(--color-text); }
 .cis-count {

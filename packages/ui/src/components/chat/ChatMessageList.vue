@@ -538,6 +538,13 @@
                 <!-- 交付目录产物卡片：挂在整轮消息最末尾（思考过程/工具组折叠与否都不藏）。
                      生图/生视频由服务端直接落交付目录并登记，这里按消息 id 命中展示。
                      放在整轮末尾（而非原「任务结果」卡片正文内）——正文为空时也要能看到交付物。 -->
+                <!-- 本轮图片带：跟着这轮回复走（内嵌态，无外框卡片），点击放大 -->
+                <ConversationImageStrip
+                  v-if="imagesByRound[vr.ri]?.length"
+                  :files="imagesByRound[vr.ri]"
+                  inline
+                  class="msg-image-strip"
+                />
                 <DeliverableFileCard
                   v-if="deliverablesByRound[vr.ri]?.length"
                   :files="deliverablesByRound[vr.ri]"
@@ -779,7 +786,6 @@
           </span>
           </div>
       </div>
-        </div>
       <div class="inline-ask-question">{{ confirmCurrentPage.question }}</div>
       <div v-if="confirmCurrentPage.description" class="inline-ask-desc">{{ confirmCurrentPage.description }}</div>
       <div v-if="confirmMultiSelect" class="inline-ask-options">
@@ -878,6 +884,8 @@ import { transitionsFor } from '../../stores/modeTransitions';
 import PlatformConfigCard from '../PlatformConfigCard.vue';
 import SubAgentRoundView from './SubAgentRoundView.vue';
 import DeliverableFileCard from './DeliverableFileCard.vue';
+import ConversationImageStrip from './ConversationImageStrip.vue';
+import { isImage } from '../../utils/conversation-file-media';
 import DataQueryWorkbench from './DataQueryWorkbench.vue';
 // 信息图只在消息里出现 ```infographic 围栏时才加载（AntV Infographic 包体大，不进首屏）
 const InfographicBlock = defineAsyncComponent(() => import('./InfographicBlock.vue'));
@@ -1525,6 +1533,13 @@ function fileChangePathOf(tool: string, result: unknown): string | null {
  *  没有 messageId 的导出文件也按时间归轮，2026-10-27「三个交付文件只显示一个」）。 */
 const deliverablesByRound = computed<ConversationFile[][]>(() =>
   groupDeliverablesByRound(messageRounds.value, fileStore.filesByCategory.deliverable),
+);
+
+/** 本轮产出的图片（浏览器/电脑操作截图、生图结果）：与交付物同一套归组口径，
+ *  但取**全部**文件再筛图片 —— computer-use 落盘的截图未必登记成 deliverable 分类。
+ *  图片带属于「会话内容」，所以挂在轮次末尾，不是贴在聊天列顶部（用户实反馈“怎么搞到最上面了”）。 */
+const imagesByRound = computed<ConversationFile[][]>(() =>
+  groupDeliverablesByRound(messageRounds.value, fileStore.files).map((l) => l.filter(isImage)),
 );
 
 /** 智能体思考过程是否展开：
