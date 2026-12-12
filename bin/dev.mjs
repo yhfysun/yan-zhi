@@ -72,6 +72,76 @@ function resolveDevDataDir() {
 
 const DEV_DATA_DIR = resolveDevDataDir();
 
+// ---------------------------------------------------------------- 单实例锁（跨智能体，见 docs/开发启动规范.md §2/§3）
+/**
+ * 为什么需要：`dev.mjs` 启动会 freePort + killLingeringElectron 抢端口、杀桌面进程。
+ *   多个智能体会话同时起**同一份库**的 dev 栈 → 互相杀 → 窗口反复重启（“又退出了”），
+ *   且多后端并发读写同一 SQLite 抢单写者锁 → 冷启动卡到渲染层 ui-ready 超时。
+ * 键取 DATA_DIR 的哈希：同一份库 = 同一把锁（互斥）；不同 DATA_DIR = 不同锁（允许并存）。
+ * 存活判定用 pid；持有者已退出则视为陈旧锁，自动覆盖。--force / YZ_DEV_FORCE=1 可抢占。
+ */
+function instanceLockFile() {
+  const key = crypto.createHash('sha1').update(path.resolve(DEV_DATA_DIR).toLowerCase()).digest('hex').slice(0, 12);
+  return path.join(CACHE_DIR, `dev-${key}.lock`);
+}
+function pidAlive(pid) {
+  if (!pid || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e && e.code === 'EPERM'; // 存在但无权限 → 仍算存活
+  }
+}
+let lockHeldPath = null;
+function acquireInstanceLock() {
+  const file = instanceLockFile();
+  let existing = null;
+  try {
+    existing = JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch {
+    /* 无锁 / 损坏 → 视为可获取 */
+  }
+  if (existing && pidAlive(existing.pid)) {
+    const msg =
+      `检测到**另一套 dev 实例正持有同一份库**（pid=${existing.pid}，目标=${existing.instance || '?'}，` +
+      `启动于 ${existing.startedAt || '?'}）。\n` +
+      `  数据目录: ${DEV_DATA_DIR}\n` +
+      `  按规范本机同一时刻只跑一套栈（同时起会互抢端口/杀桌面进程、并发抢 SQLite 锁 → 反复重启 + 冷启动卡）。\n` +
+      `  → 复用已在跑的那套；或确需并存给本套指定独立 DATA_DIR（如 DATA_DIR=... pnpm dev:desktop）；\n` +
+      `  → 确认对方已废弃、要抢占：加 --force（或 YZ_DEV_FORCE=1）。详见 docs/开发启动规范.md`;
+    if (OPT.force) {
+      warn(`--force：抢占存活持有者 pid=${existing.pid} 的实例锁，继续启动`);
+    } else {
+      warn(msg);
+      process.exit(1);
+    }
+  } else if (existing) {
+    log(`发现陈旧实例锁（持有者 pid=${existing.pid} 已退出），覆盖`);
+  }
+  try {
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    fs.writeFileSync(
+      file,
+      JSON.stringify({ pid: process.pid, instance: appName, apiPort: DEV_API_PORT, dataDir: DEV_DATA_DIR, startedAt: new Date().toISOString() }, null, 2),
+      'utf8'
+    );
+    lockHeldPath = file;
+  } catch (e) {
+    warn(`写实例锁失败（不阻断启动）: ${e.message}`);
+  }
+}
+function releaseInstanceLock() {
+  if (!lockHeldPath) return;
+  try {
+    const cur = JSON.parse(fs.readFileSync(lockHeldPath, 'utf8'));
+    if (cur && cur.pid === process.pid) fs.rmSync(lockHeldPath, { force: true });
+  } catch {
+    /* 已删 / 读不到 → 无需处理 */
+  }
+  lockHeldPath = null;
+}
+
 const APPS = {
   desktop: { dir: 'apps/desktop', vitePort: 1420, label: 'Desktop (Electron)' },
   shell: { dir: 'apps/desktop', vitePort: 1420, label: 'Shell (remote backend)' },
@@ -97,6 +167,8 @@ const OPT = {
   kill: !flags.has('--no-kill'),
   viteOnly: flags.has('--vite-only'),
   disableGpu: flags.has('--disable-gpu'),
+  // 跨智能体单实例锁：确需抢占存活持有者时显式 --force / YZ_DEV_FORCE=1（见 docs/开发启动规范.md §2）
+  force: flags.has('--force') || process.env.YZ_DEV_FORCE === '1',
 };
 
 const log = (...a) => console.log('[dev]', ...a);
@@ -660,6 +732,7 @@ function start(name, cmd, args, cwd, env, onExit) {
 async function shutdown(code = 0) {
   if (shuttingDown) return;
   shuttingDown = true;
+  releaseInstanceLock();
   for (const { name, child } of children) {
     if (child.exitCode !== null) continue;
     const pid = child.pid;
@@ -688,6 +761,8 @@ async function shutdown(code = 0) {
 
 process.on('SIGINT', () => shutdown(0));
 process.on('SIGTERM', () => shutdown(0));
+// 兜底：异常退出 / 直接 process.exit 也要释放实例锁（正常退出走 shutdown）
+process.on('exit', () => releaseInstanceLock());
 
 async function main() {
   log(`目标: ${app.label}  分支工作区: ${ROOT}`);
@@ -699,6 +774,10 @@ async function main() {
   } catch {
     warn('无法读取 Git 版本信息，继续启动');
   }
+
+  // ★ 跨智能体单实例锁：在 syncStaleBuiltinPlugins / guardProductionPort / freePort / killLingeringElectron
+  //   这些破坏性动作之前先占锁，避免两套 dev 互抢端口、互杀桌面进程（见 docs/开发启动规范.md §2）。
+  acquireInstanceLock();
 
   if (appName === 'server') {
     await syncStaleBuiltinPlugins();
@@ -753,9 +832,9 @@ async function main() {
           YANZHI_API_PORT: String(DEV_API_PORT),
           DATA_DIR: DEV_DATA_DIR,
           YZ_DESKTOP_LOCAL_EXECUTION: '1',
-          // ★ 2026-11-02 固化：dev 默认 multi（多用户登录）。
-          //   本机库的历史数据已过户到 yanZhiPower 名下，跑单机（guest）模式会"看不到数据"。
-          //   仍可显式覆盖：YZ_AUTH_MODE=guest pnpm dev:desktop
+          // ★ 2026-12-12：单机(guest)鉴权模式已停用，dev 一律 multi（多用户登录）。
+          //   本机库的历史数据已过户到 yanZhiPower 名下，跑 guest 会"看不到数据"。
+          //   rbac.getAuthMode 默认也已翻成 multi（见 docs/开发启动规范.md §1）。
           YZ_AUTH_MODE: process.env.YZ_AUTH_MODE || 'multi',
           // 热重载标记（2026-10-09）：与 apps/server/scripts/dev.cjs / apps/desktop/main.cjs
           //   **同源**注入 —— 缺了它，孤儿任务回收会把"可续的暂停"当成"真中断"，
@@ -862,9 +941,8 @@ async function main() {
   //   这里显式传一份，保证「dev.mjs server」与「dev.mjs desktop」两条路径拿到同一个值，
   //   不会因为一个走 Electron、一个走裸 server 就落到两个不同的库上）。
   electronEnv.DATA_DIR = DEV_DATA_DIR;
-  // ★ 2026-11-02 固化：desktop 模式下后端是 main.cjs 拉起的（不走上面 app server 那段），
-  //   鉴权模式必须在这里下发，否则 dev 默认单机（guest）——而本机数据挂在账号名下，
-  //   单机模式会"看不到数据"。要回单机：YZ_AUTH_MODE=guest pnpm dev:desktop
+  // ★ 2026-12-12：desktop 模式下后端是 main.cjs 拉起的（不走上面 app server 那段），
+  //   这里下发 multi 与 rbac.getAuthMode 的新默认一致（guest 鉴权模式已停用）。
   electronEnv.YZ_AUTH_MODE = process.env.YZ_AUTH_MODE || 'multi';
   log('  env 净化: 已剥离 ELECTRON_* 变量，NODE_OPTIONS 置空');
   log(`  实例: YANZHI_DEV_INSTANCE=1, YANZHI_API_PORT=${DEV_API_PORT}（与安装版共用 yan-zhi 数据目录与端口）`);

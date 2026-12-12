@@ -4,8 +4,8 @@ setlocal enabledelayedexpansion
 title Yan-Zhi Desktop Dev
 
 set NODE_OPTIONS=
-rem 单用户模式：本机直接使用，不进入账号登录。
-set YZ_AUTH_MODE=guest
+rem 多用户模式（单机 guest 鉴权模式已停用，见 docs/开发启动规范.md §1）。
+set YZ_AUTH_MODE=multi
 set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
 set ELECTRON_CUSTOM_DIR={{ version }}
 
@@ -19,7 +19,7 @@ if errorlevel 1 (
 )
 
 echo ============================================================
-echo   Yan-Zhi Desktop (Electron, SINGLE 单用户模式) - %date% %time%
+echo   Yan-Zhi Desktop (Electron, MULTI 多用户模式) - %date% %time%
 echo   参数直通 dev.mjs：--clean 强制清缓存 / --vite-only 只起前端
 echo ============================================================
 echo.

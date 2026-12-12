@@ -173,8 +173,12 @@ export function seedRbac(): void {
 // ===== 鉴权模式 =====
 export type AuthMode = 'guest' | 'multi';
 export function getAuthMode(): AuthMode {
+  // ★ 2026-12-12 用户拍板：多用户体系是唯一方向，单机(guest)鉴权模式已停用（常出问题：
+  //   安装版/裸跑落到 guest 默认 → 免登录、数据看不到/漂移）。默认恒为 multi，与打包侧
+  //   `YZ_DEFAULT_AUTH_MODE=multi` 对齐。仅显式 `YZ_AUTH_MODE=guest` 才回落 guest
+  //   （保留给既有测试与极端 opt-in；guest 代码分支待「选项 2」彻底删除）。见 docs/开发启动规范.md §1。
   const raw = (process.env.YZ_AUTH_MODE || '').trim().toLowerCase();
-  return raw === 'multi' ? 'multi' : 'guest';
+  return raw === 'guest' ? 'guest' : 'multi';
 }
 
 // ===== 权限解析 =====

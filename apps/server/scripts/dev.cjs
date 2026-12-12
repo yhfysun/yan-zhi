@@ -145,8 +145,8 @@ const child = spawn(bin, args, {
     DATA_DIR: devDataDir,
     // 完整后端开发环境：computer-use 允许在后端本机执行；轻量壳远程后端不设此标记。
     YZ_DESKTOP_LOCAL_EXECUTION: '1',
-    // ★ 2026-11-02 固化：dev 默认 multi（多用户登录）。本机库数据挂在账号名下，
-    //   guest 单机模式会"看不到数据"；要回单机显式 YZ_AUTH_MODE=guest。
+    // ★ 2026-12-12：单机(guest)鉴权模式已停用，dev 一律 multi（多用户登录）。本机库数据挂在
+    //   yanZhiPower 账号名下，guest 会"看不到数据"。rbac.getAuthMode 默认也已翻成 multi。
     YZ_AUTH_MODE: process.env.YZ_AUTH_MODE || 'multi',
   },
 });

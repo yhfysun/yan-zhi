@@ -45,3 +45,11 @@ if (!process.env.DATA_DIR || !process.env.DATA_DIR.trim()) {
 // ★ 同时拦一道更隐晦的路径：有些模块用 `process.env.DATA_DIR ? join(DATA_DIR,x) : resolve(x)`
 //   这种「未设就落到 cwd」的写法（见 apps/server/src/index.ts / api-tool-executor.ts）。
 //   DATA_DIR 设上之后这些分支也会走临时目录，不再污染仓库。
+
+// ★ 2026-12-12：`getAuthMode()` 默认已从 guest 翻成 multi（见 rbac.ts）。既有测试此前依赖
+//   「未设 env = guest」的透传，这里在未显式指定时钉回 guest，保持用例语义不变；
+//   逐文件自行设 `YZ_AUTH_MODE='multi'/'guest'` 的（如 auth-media-query-token / sec-lab）在其
+//   模块体里覆盖本值，不受影响。guest 代码分支彻底删除（选项 2）时一并移除本钉值。
+if (!process.env.YZ_AUTH_MODE || !process.env.YZ_AUTH_MODE.trim()) {
+  process.env.YZ_AUTH_MODE = 'guest';
+}

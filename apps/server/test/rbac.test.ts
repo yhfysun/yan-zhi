@@ -199,7 +199,8 @@ describe('④ WS 升级鉴权（multi 模式远程连接必须持有效 JWT）',
   }
 
   it('guest 模式全放行', () => {
-    delete process.env.YZ_AUTH_MODE;
+    // 2026-12-12：getAuthMode 默认已翻 multi，guest 需显式 opt-in（见 rbac.ts / docs/开发启动规范.md §1）。
+    process.env.YZ_AUTH_MODE = 'guest';
     expect(wsUpgradeAuthorized(mkReq({ remote: '203.0.113.9' }))).toBe(true);
   });
 
