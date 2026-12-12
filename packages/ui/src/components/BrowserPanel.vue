@@ -21,8 +21,12 @@
     <template v-else>
     <!-- 全屏实况唤出热区：展开态 chrome 默认滑出屏幕外，鼠标碰到窗口顶缘滑入（Chrome 全屏同款） -->
     <div class="fs-hover-strip" @mouseenter="fsChromeShow" @mouseleave="fsChromeScheduleHide"></div>
-    <!-- 多标签页栏（Chrome 风格） -->
-    <div class="browser-tabbar" @mouseenter="fsChromeShow" @mouseleave="fsChromeScheduleHide">
+    <!-- 沉浸态顶缘唤出热区：标题栏默认滑走，鼠标碰窗口顶缘滑回（Chrome 全屏同款） -->
+    <div v-if="browserImmersive && !browserExpanded" class="immersive-hover-strip" @mouseenter="immersiveReveal" @mouseleave="immersiveScheduleHide"></div>
+    <!-- 多标签页栏（Chrome 风格）
+         ★ 省空间（2026-12-12）：单标签时整条 tabbar（36px）是纯冗余，隐藏它、把新建「+」并入工具栏；
+           多标签或全屏展开态（browserExpanded，fs-chrome 动画按 36px 定位 toolbar，需保留 tabbar）时正常显示。 -->
+    <div v-if="tabs.length > 1 || browserExpanded" class="browser-tabbar" @mouseenter="fsChromeShow" @mouseleave="fsChromeScheduleHide">
       <div class="tab-list">
         <div
           v-for="tab in tabs" :key="tab.id"
@@ -65,6 +69,10 @@
 
     <!-- 一体化工具栏：导航组 | 外部/引用 | 地址栏(pill) | 缩放 | 收藏/历史/密码 | 交给 AI | 全屏 | 更多 -->
     <div class="browser-toolbar" @mouseenter="fsChromeShow" @mouseleave="fsChromeScheduleHide">
+      <!-- 单标签隐藏 tabbar 后，新建标签入口并入这里（多标签时仍用 tabbar 右侧的 +） -->
+      <button v-if="tabs.length <= 1" class="nav-btn tab-new-inline" @click="newTab()" title="新建标签页">
+        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z" fill="currentColor"/></svg>
+      </button>
       <!-- 导航组：主页/后退/前进/刷新 -->
       <div class="nav-group">
         <button class="nav-btn" @click="goHome" title="主页">
@@ -83,14 +91,8 @@
 
       <span class="toolbar-sep"></span>
 
-      <button class="nav-btn external-btn" @click="openExternal" :disabled="!urlInput" title="用系统浏览器打开">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M14 3v2h3.59l-9.83 9.83 1.41 1.41L19 6.41V10h2V3h-7zM19 19H5V5h7V3H5a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7h-2v7z" fill="currentColor"/></svg>
-      </button>
-
-      <!-- 引用到对话：把当前页面 URL 作为引用 chip 加入聊天输入区 -->
-      <button class="nav-btn" @click="addQuotedUrl(currentUrl)" :disabled="!currentUrl" title="引用到任务">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
+      <!-- 「用系统浏览器打开」已收进 ⋮ 更多；「引用到任务」已收进 🤖 AI 菜单（command=quote）。
+           工具栏瘦身（2026-12-12，用户反馈头部太重/菜单太多）：低频入口不再常驻一行。 -->
 
       <!-- 地址栏 -->
       <div class="url-bar" :class="{ focused: urlFocused || omniboxOpen }">
@@ -125,43 +127,13 @@
 
       <span class="toolbar-sep"></span>
 
-      <!-- 历史入口（与「更多」菜单里等价入口共用 openHistory） -->
-      <button class="nav-btn" @click="openHistory" title="浏览历史">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 12a9 9 0 109-9 9.75 9.75 0 00-6.74 2.74L3 8"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M3 3v5h5M12 7v5l4 2"/></svg>
-      </button>
-
+      <!-- 浏览历史入口已收进 ⋮ 更多（command=history） -->
       <!-- 收藏按钮 -->
       <button class="nav-btn bookmark-btn" :class="{ active: isBookmarked }" @click="openBookmarkEditor" :title="isBookmarked ? '编辑收藏' : '收藏此页'">
         <svg viewBox="0 0 24 24" width="18" height="18"><path :fill="isBookmarked ? 'currentColor' : 'none'" d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
       </button>
 
-      <!-- 密码管理按钮 -->
-      <button class="nav-btn" @click="openPasswordManager" title="密码管理">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M7 11V7a5 5 0 0110 0v4M5 11h14a2 2 0 012 2v7a2 2 0 01-2 2H5a2 2 0 01-2-2v-7a2 2 0 012-2z"/></svg>
-      </button>
-
-      <!-- 高亮编号（2026-10-20）：页面叠加常驻「可点击元素描边 + 编号」层，实时看到 agent 操作目标 -->
-      <button v-if="isElectron" class="nav-btn highlight-btn" :class="{ active: highlightOn }" @click="toggleHighlight" :title="highlightOn ? '关闭元素编号高亮' : '高亮可点击元素并编号'">
-        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
-      </button>
-
-      <!-- 页面批注（P0，2026-10-28）：点选元素 / 框选区域 + 写评论 → 连同组件路径与截图发给模型。
-           ★ 与编号层、agent 占用互斥（全屏覆盖层叠在一起会变成两套编号）。 -->
-      <button
-        v-if="isElectron"
-        class="nav-btn annotation-btn"
-        :class="{ active: annotationActive }"
-        :disabled="annotationBlocked"
-        @click="toggleAnnotation"
-        :title="annotationBlocked
-          ? 'agent 正在操作浏览器，等它做完再批注'
-          : (annotationActive ? '关闭批注模式' : '批注：点选元素或框选区域')"
-      >
-        <svg viewBox="0 0 24 24" width="18" height="18">
-          <path d="M12 20h9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-          <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-        </svg>
-      </button>
+      <!-- 密码管理 / 元素编号高亮 / 页面批注 均已收进 ⋮ 更多（command=passwords / highlight / annotation） -->
 
       <!-- 🤖 AI 菜单（页面内对话方案 §4.5）：
            ① 页面对话 = 就地停靠对话面板（P0 新增，轻任务在这页上直接做）；
@@ -189,6 +161,11 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+
+      <!-- 沉浸浏览：隐藏应用顶栏、只留浏览器（仅独立 /browser 页；比 ⛶ 全屏更轻，工具栏/标签栏常显） -->
+      <button v-if="!isPreviewScope" class="nav-btn immersive-btn" :class="{ active: browserImmersive }" @click="toggleImmersive" :title="browserImmersive ? '退出沉浸（恢复应用顶栏）' : '沉浸：隐藏应用顶栏，只留浏览器'">
+        <svg viewBox="0 0 24 24" width="18" height="18"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M3 9h18" stroke="currentColor" stroke-width="2"/><path d="M15.5 6.5h3" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
 
       <!-- 全屏实况开关：原地放大（DOM 不动，避免 webview 重载） -->
       <button class="nav-btn expand-btn" :class="{ active: browserExpanded }" @click="toggleExpanded" :title="browserExpanded ? '收起全屏' : '全屏实况'">
@@ -992,6 +969,62 @@ function toggleExpanded() {
   }
 }
 
+// ── 沉浸浏览（2026-12-12，用户反馈 /browser 页「应用顶栏 + 浏览器工具栏」双重菜单太重）──
+// 只隐藏应用标题栏（复用 yz-browser-fs 同款全局规则），保留浏览器工具栏/标签栏常显；
+// 不进 OS 全屏、不自动滑出 chrome —— 比 ⛶ 更轻，适合边看页面边挂机。仅独立页（非 preview）生效。
+// ★ 默认开启（Chrome 同款：浏览器页不该再叠一条应用菜单栏）。用户点工具栏「沉浸」按钮可关，
+//   选择写 localStorage 记忆；关一次后保持关，不再打扰。
+const IMMERSIVE_LS_KEY = 'yz:browser:immersive';
+const browserImmersive = ref(false);
+const immersiveRevealed = ref(false);
+let immersiveRevealTimer: ReturnType<typeof setTimeout> | null = null;
+function applyImmersive(v: boolean) {
+  try {
+    document.documentElement.classList.toggle('yz-browser-immersive', v);
+    if (!v) document.documentElement.classList.remove('yz-immersive-revealed');
+  } catch { /* ignore */ }
+  if (!v) immersiveRevealed.value = false;
+  // 隐藏标题栏 → 浏览器占位变高：BrowserView 原生层 bounds 需重算（webview 走 CSS 自动回流）
+  nextTick(() => { if (isElectron && !isWebviewEngine.value) syncBrowserViewBounds(true); });
+}
+// 顶缘悬停 → 标题栏滑回；离开延迟滑走（与 fs-chrome 同款手感）
+function immersiveReveal() {
+  if (!browserImmersive.value) return;
+  if (immersiveRevealTimer) { clearTimeout(immersiveRevealTimer); immersiveRevealTimer = null; }
+  immersiveRevealed.value = true;
+  try { document.documentElement.classList.add('yz-immersive-revealed'); } catch { /* ignore */ }
+}
+function immersiveScheduleHide() {
+  if (!browserImmersive.value) return;
+  if (immersiveRevealTimer) clearTimeout(immersiveRevealTimer);
+  immersiveRevealTimer = setTimeout(() => {
+    immersiveRevealTimer = null;
+    immersiveRevealed.value = false;
+    try { document.documentElement.classList.remove('yz-immersive-revealed'); } catch { /* ignore */ }
+  }, 250);
+}
+function toggleImmersive() {
+  browserImmersive.value = !browserImmersive.value;
+  applyImmersive(browserImmersive.value);
+  try { localStorage.setItem(IMMERSIVE_LS_KEY, browserImmersive.value ? '1' : '0'); } catch { /* ignore */ }
+}
+// 独立 /browser 页挂载时应用沉浸（无记录=默认开；有记录=尊重用户选择）；
+// 卸载（离开页面）务必摘掉 html class，避免把「隐藏应用顶栏」带到其它页面。preview（聊天内嵌）不参与。
+onMounted(() => {
+  if (isPreviewScope) return;
+  let v = true; // 默认沉浸
+  try { const s = localStorage.getItem(IMMERSIVE_LS_KEY); if (s === '0') v = false; else if (s === '1') v = true; } catch { /* ignore */ }
+  browserImmersive.value = v;
+  if (v) applyImmersive(true);
+});
+onUnmounted(() => {
+  if (immersiveRevealTimer) { clearTimeout(immersiveRevealTimer); immersiveRevealTimer = null; }
+  try {
+    document.documentElement.classList.remove('yz-browser-immersive');
+    document.documentElement.classList.remove('yz-immersive-revealed');
+  } catch { /* ignore */ }
+});
+
 // ── 全屏实况只留画面（2026-11-22）──
 // 展开态把浏览器 chrome（标签栏/工具条/收藏栏）滑出屏幕外，只剩页面画面；
 // ① 鼠标碰到窗口顶缘（fs-hover-strip）或悬停 chrome 上 → 滑入（Chrome 全屏同款）；
@@ -1687,6 +1720,8 @@ async function newTab(url?: string) {
 
 async function switchTab(tabId: string) {
   hideTabCtx();
+  // 切标签：收起地址栏联想浮层，避免上一个 tab 的输入残留盖住新页面。
+  omniboxEngaged.value = false; closeOmnibox();
   if (tabId === activeTabId.value) return;
   // 保存当前标签状态
   if (activeTab.value) {
@@ -2209,7 +2244,12 @@ const omniboxItems = computed(() => {
     searchUrl: eng.url,
   });
 });
-const omniboxOpen = computed(() => omniboxEngaged.value && !omniboxClosed.value && omniboxItems.value.length > 0);
+const omniboxOpen = computed(() => omniboxEngaged.value && !omniboxClosed.value && omniboxItems.value.length > 0
+  // ★ 修复（2026-12-12 用户实报「联想浮层不消失，盖住游戏画面」）：
+  //   地址栏内容就是「当前页网址」时（导航后回写 / 重开后预填、用户没在编辑新东西）不弹联想，
+  //   否则 buildOmniboxSuggestions 会拿这个网址生成一条「用百度搜索 [当前网址]」常驻盖屏。
+  //   保留原口径（2026-10-24）：用户一旦改动输入（≠ 当前 URL）即恢复联想、点别处不收起。
+  && urlInput.value.trim() !== currentUrl.value.trim());
 function onUrlFocus() {
   urlFocused.value = true;
   omniboxEngaged.value = true;
@@ -3071,6 +3111,8 @@ function applyTitle(tid: string, title: string) {
 
 function onWebviewNavigated(tabId: string, e: any) {
   applyNavigated(tabId, e?.url || '');
+  // 导航落地：复位联想「参与」标记，下次需重新聚焦地址栏才再弹（修导航后浮层残留）。
+  if (tabId === activeTabId.value) { omniboxEngaged.value = false; closeOmnibox(); }
 }
 function onWebviewTitle(tabId: string, e: any) {
   applyTitle(tabId, e?.title || '');
@@ -3898,6 +3940,24 @@ onUnmounted(() => {
 /* 非预览 scope 展开时隐藏应用标题栏（游戏窗/浏览器页只剩页面 + 底部执行条）；
    OS 全屏（window-set-fullscreen）由 watch(browserExpanded) 同步负责 */
 :global(html.yz-browser-fs .title-bar) { display: none !important; }
+/* 沉浸浏览（2026-12-12，用户反馈 /browser 页「应用顶栏 + 浏览器工具栏」双重菜单太重）：
+   只隐藏应用标题栏、保留浏览器工具栏/标签栏常显，比 ⛶ 全屏更轻。隐藏后浏览器占位变高，
+   BrowserView 原生层 bounds 由占位 ResizeObserver 重算（见 toggleImmersive 的兜底强同步）。 */
+/* 沉浸浏览：应用标题栏收成「顶缘悬停才滑回」的浮层——默认隐藏（省 56px），鼠标碰窗口顶缘
+   滑下，可点窗口控制 / 切页 / 拖窗；离开即滑回。webview 引擎下标题栏与页面都是 DOM，
+   靠 z-index 叠放即可（标题栏远高于 .page-webview:1）。 */
+:global(html.yz-browser-immersive .title-bar) {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 2147483000;
+  transform: translateY(-100%); transition: transform 0.18s ease;
+  pointer-events: none;                 /* 隐藏态不挡页面输入 */
+}
+:global(html.yz-browser-immersive.yz-immersive-revealed .title-bar) {
+  transform: translateY(0); pointer-events: auto;
+}
+/* 顶缘唤出热区：透明细条，盖在网页之上（webview 引擎下 DOM 层级生效），碰一下就滑回标题栏 */
+.browser-shell .immersive-hover-strip {
+  position: fixed; top: 0; left: 0; right: 0; height: 10px; z-index: 2147483600;
+}
 
 /* ── 全屏实况只留画面（2026-11-22）：展开态把 chrome（标签栏/工具条）改为顶部悬浮层
    并默认滑出屏幕外，鼠标碰到窗口顶缘（fs-hover-strip）滑入，Chrome 全屏同款。
@@ -4191,7 +4251,7 @@ onUnmounted(() => {
   /* ★ 窄面板（右侧栏 ~400px）放不下时**换行**，而不是被 overflow:hidden 裁掉右缘：
      控件合计宽度远超面板时，用户会看不到「全屏 / 更多」等右侧入口。 */
   flex-wrap: wrap; row-gap: 4px;
-  padding: 8px 12px;
+  padding: 5px 10px;            /* 瘦身（2026-12-12）：8→5，配合 url/nav 降高，头部更轻 */
   background: var(--el-bg-color, #f1f3f4);
   border-bottom: 1px solid var(--el-border-color-lighter, #e0e0e0);
   flex-shrink: 0;
@@ -4199,7 +4259,7 @@ onUnmounted(() => {
 [data-theme="dark"] .browser-toolbar { background: var(--el-bg-color); }
 
 .nav-btn {
-  width: 32px; height: 32px;
+  width: 30px; height: 30px;
   display: flex; align-items: center; justify-content: center;
   border: none; background: transparent;
   border-radius: 50%; cursor: pointer;
@@ -4230,7 +4290,7 @@ onUnmounted(() => {
 
 .url-bar {
   flex: 1; display: flex; align-items: center; gap: 6px;
-  height: 36px; padding: 0 12px;
+  height: 32px; padding: 0 12px;
   background: var(--el-fill-color-light, #fff);
   border: 1px solid var(--el-border-color);
   border-radius: 999px;                 /* pill 形地址栏（spec 9.1） */
@@ -4306,13 +4366,18 @@ onUnmounted(() => {
 /* 用 background-color 而非 background 简写：简写会把 background-image 一并重置成 none，
    皮肤开启时（skin.css 里给 .browser-shell .home-page 下发了底图）会把底图清掉。
    只改这一处，视觉与原来等价。 */
-.home-page { flex: 1; min-height: 0; overflow-y: auto; padding: 40px 24px 32px; background-color: var(--el-bg-color-page, #fafafa); }
-[data-theme="dark"] .home-page { background-color: var(--el-bg-color); }
-.home-search { display: flex; flex-direction: column; align-items: center; gap: 18px; margin-bottom: 36px; }
+ /* 起始页（2026-12-12 布局重整，用户实报「很丑、布局不对」）：
+    根因——搜索框列宽 min(620) 与下方「常用网站/最近浏览」列宽 min(880) 不同，各自整页居中，
+    左边缘对不齐 → 标题探出、图标自成一组，看着散。修法：全部收进同一条居中列 --home-col，
+    并用 flex + 首尾 auto 外边距做「滚动安全的垂直居中」（内容不满时居中，超出时自动归顶可正常滚动，
+    不会裁顶）。 */
+ .home-page { flex: 1; min-height: 0; overflow-y: auto; padding: 40px 24px 32px; background-color: var(--el-bg-color-page, #fafafa); --home-col: min(720px, 92%); display: flex; flex-direction: column; align-items: center; }
+ [data-theme="dark"] .home-page { background-color: var(--el-bg-color); }
+ .home-search { display: flex; flex-direction: column; align-items: center; gap: 18px; margin-bottom: 36px; margin-top: auto; width: var(--home-col); }
 .home-logo { font-size: 34px; font-weight: 700; color: var(--el-color-primary); letter-spacing: 4px; }
 .home-search-box {
   display: flex; align-items: center; gap: 8px;
-  width: min(620px, 92%); height: 48px; padding: 0 8px 0 16px;
+  width: 100%; height: 48px; padding: 0 8px 0 16px;
   background: var(--el-bg-color, #fff); border: 1px solid var(--el-border-color, #dadce0);
   border-radius: 24px; box-shadow: 0 1px 6px rgba(0,0,0,0.08);
 }
@@ -4365,7 +4430,7 @@ onUnmounted(() => {
   .takeover-btn { width: 26px; padding: 0; justify-content: center; }
   .agent-step-panel { width: 200px; right: 8px; top: 8px; }
   /* 起始页搜索框：窄屏去掉「搜索」按钮的横向占位，回车即可提交 */
-  .home-page { padding: 24px 12px 20px; }
+  .home-page { padding: 24px 12px 20px; --home-col: 100%; }
   .home-logo { font-size: 26px; letter-spacing: 2px; }
   .home-search-box { width: 100%; height: 44px; padding: 0 6px 0 12px; }
   .home-search-input { font-size: 14px; }
@@ -4374,7 +4439,22 @@ onUnmounted(() => {
   .home-section { width: 100%; }
 }
 
-.home-section { width: min(880px, 96%); margin: 0 auto 28px; }
+.home-section {
+  width: var(--home-col); margin: 0 auto 20px;
+  /* 磨砂卡片（2026-12-12，用户实报起始页「丑」）：半透明底 + 背景模糊，压住 3D 壁纸六边形，
+     文字/图标不再与花哨背景糊在一起；透出一点壁纸保持层次，不显死板。 */
+  padding: 16px 18px 18px;
+  /* 用确定的半透明底（不依赖 --el-bg-color 自带 alpha，否则该主题下会淡到压不住壁纸）+ 背景模糊 */
+  background: rgba(255,255,255,0.62);
+  border: 1px solid rgba(0,0,0,0.06);
+  border-radius: 16px;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+[data-theme="dark"] .home-section { background: rgba(32,33,36,0.55); border-color: rgba(255,255,255,0.08); }
+/* 滚动安全垂直居中：末块底部弹性，与 .home-search 的 margin-top:auto 配合把整组内容居中，
+   内容超出视口时 auto 归零、正常从顶滚动，不裁顶。 */
+.home-page > :last-child { margin-bottom: auto; }
 .home-section-title { font-size: 14px; font-weight: 600; color: var(--el-text-color-primary, #202124); margin-bottom: 12px; display: flex; align-items: center; gap: 8px; }
 .mini-refresh { border: none; background: transparent; cursor: pointer; font-size: 14px; color: var(--el-text-color-secondary); }
 .mini-refresh:hover { color: var(--el-color-primary); }
