@@ -6,7 +6,20 @@
     </div>
 
     <el-table :data="orgTree" v-loading="loading" border row-key="id" default-expand-all>
-      <el-table-column prop="name" label="组织名称" min-width="220" />
+      <el-table-column label="组织名称" min-width="240">
+        <template #default="{ row }">
+          <span
+            class="org-name"
+            draggable="true"
+            :title="'拖到另一个组织上 = 变成它的子组织'"
+            @dragstart="onDragStart(row)"
+            @dragover.prevent
+            @drop.stop="onDrop(row)"
+          >
+            {{ row.name }}
+          </span>
+        </template>
+      </el-table-column>
       <el-table-column label="负责人" width="140">
         <template #default="{ row }">
           <span v-if="row.leader_id">{{ row.leader_name || row.leader_id }}</span>
@@ -228,6 +241,47 @@ async function move(org: OrgRow, delta: number) {
       if (reordered[i].sort_order === i) continue;
       await adminApi.updateOrg(reordered[i].id, { sortOrder: i });
     }
+    await reload();
+  } finally {
+    saving.value = false;
+  }
+}
+
+// 拖拽：把组织拖到另一个组织上 → 变成它的子组织（防环：不能拖进自己的子树）
+const draggingOrg = ref<OrgRow | null>(null);
+
+function onDragStart(org: OrgRow): void {
+  draggingOrg.value = org;
+}
+
+async function onDrop(target: OrgRow): Promise<void> {
+  const dragged = draggingOrg.value;
+  draggingOrg.value = null;
+  if (!dragged || dragged.id === target.id) return;
+  if (dragged.id === 'org_root') {
+    ElMessage.warning('根组织不能挂到其它组织下');
+    return;
+  }
+  // 防环：从 target 往上走，遇到 dragged 就说明 target 在 dragged 的子树里
+  let cursor: string | null = target.id;
+  const seen = new Set<string>();
+  while (cursor && !seen.has(cursor)) {
+    if (cursor === dragged.id) {
+      ElMessage.warning('不能把组织拖进自己的子组织');
+      return;
+    }
+    seen.add(cursor);
+    const row = orgs.value.find((o) => o.id === cursor);
+    cursor = row?.parent_id ?? null;
+  }
+  saving.value = true;
+  try {
+    const res = await adminApi.updateOrg(dragged.id, { parentId: target.id });
+    if ('error' in res) {
+      ElMessage.error((res as { error: string }).error);
+      return;
+    }
+    ElMessage.success(`「${dragged.name}」已挂到「${target.name}」下`);
     await reload();
   } finally {
     saving.value = false;

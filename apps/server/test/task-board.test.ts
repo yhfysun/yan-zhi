@@ -30,6 +30,7 @@ import {
   remindApproval,
   requestApproval,
   resetApproval,
+  runApprovalTimeoutTick,
   runTaskBoardAutoClaimTick,
   submitForReview,
   transferApproval,
@@ -717,6 +718,77 @@ describe('任务看板 · 加签 / 表单字段权限 / 连续多级上级', () 
     submitForReview(USER, issue.id, {});
     const [approval] = listApprovals(issue.id);
     expect(approval.approvers.map((a) => a.id)).toEqual(['u_c2', 'u_c3']);
+  });
+});
+
+describe('任务看板 · 审批超时处理', () => {
+  it('超时自动通过 / 自动拒绝：到点由系统裁决并记活动', () => {
+    const project = seedProject('Timeout Auto');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          {
+            id: 't1',
+            type: 'approver',
+            name: '超时自动过',
+            approvers: [{ id: 'u_t', kind: 'user', name: '超时审批人' }],
+            mode: 'any',
+            auto: 'manual',
+            timeoutHours: 1,
+            timeoutAction: 'approve',
+          },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '超时' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const approval = listApprovals(issue.id)[0];
+    expect(approval.timeoutAt).toBeGreaterThan(0);
+    // 把到点时间拨到过去，再跑一轮超时扫描
+    db.prepare('UPDATE board_approval SET timeout_at = ? WHERE id = ?').run(Date.now() - 1000, approval.id);
+    const handled = runApprovalTimeoutTick();
+    expect(handled).toBeGreaterThanOrEqual(1);
+    const after = listApprovals(issue.id)[0];
+    expect(after.status).toBe('approved');
+    expect(after.decidedBy).toBe('system');
+    expect(getIssueDetail(USER, issue.id).activity.some((a) => a.action === 'approval_timeout_approved')).toBe(true);
+  });
+
+  it('超时仅提醒：只发一次通知，不改变审批状态', () => {
+    const project = seedProject('Timeout Remind');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          {
+            id: 't2',
+            type: 'approver',
+            name: '超时提醒',
+            approvers: [{ id: 'u_t2', kind: 'user', name: '被提醒人' }],
+            mode: 'any',
+            auto: 'manual',
+            timeoutHours: 2,
+            timeoutAction: 'remind',
+          },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '提醒' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const approval = listApprovals(issue.id)[0];
+    db.prepare('UPDATE board_approval SET timeout_at = ? WHERE id = ?').run(Date.now() - 1000, approval.id);
+    const before = listNotifications('u_t2').filter((n) => n.title.includes('超时提醒')).length;
+    runApprovalTimeoutTick();
+    const afterFirst = listNotifications('u_t2').filter((n) => n.title.includes('超时提醒')).length;
+    expect(afterFirst).toBe(before + 1);
+    expect(listApprovals(issue.id)[0].status).toBe('pending');
+    runApprovalTimeoutTick();
+    expect(listNotifications('u_t2').filter((n) => n.title.includes('超时提醒')).length).toBe(afterFirst);
   });
 });
 

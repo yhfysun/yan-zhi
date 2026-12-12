@@ -392,11 +392,15 @@
             审批
             <el-button size="small" text type="primary" @click="openApproval">发起审批</el-button>
           </h4>
-          <div v-if="flowSteps.length" class="tb-flow">
-            <template v-for="(node, index) in flowSteps" :key="node.name">
-              <span class="tb-flow-node" :class="`is-${node.state}`">{{ node.name }}</span>
-              <span class="tb-flow-arrow">→</span>
+          <div v-if="flowItems.length" class="tb-flow">
+            <template v-for="(item, index) in flowItems" :key="item.key">
+              <span class="tb-flow-node" :class="[`is-${item.state}`, `is-type-${item.type}`]" :title="item.sub">
+                {{ item.label }}
+                <i v-if="item.type === 'condition'" class="tb-flow-sub">{{ item.sub }}</i>
+              </span>
+              <span v-if="index < flowItems.length - 1" class="tb-flow-arrow">→</span>
             </template>
+            <span class="tb-flow-arrow">→</span>
             <span class="tb-flow-node" :class="store.detail.issue.status === 'done' ? 'is-approved' : 'is-todo'">验收</span>
           </div>
           <div v-for="ap in store.detail.approvals" :key="ap.id" class="tb-approval" :class="`is-${ap.status}`">
@@ -737,6 +741,18 @@
                 <el-option v-for="f in fieldsOfForm(node.formId)" :key="f.key" :label="f.label" :value="f.key" />
               </el-select>
             </div>
+
+            <div v-if="node.type === 'approver'" class="tb-fd-row">
+              <span class="tb-muted">超时</span>
+              <el-input-number v-model="node.timeoutHours" size="small" :min="0" :max="720" controls-position="right" class="tb-fd-hours" />
+              <span class="tb-muted">小时 →</span>
+              <el-select v-model="node.timeoutAction" size="small" class="tb-fd-sel">
+                <el-option label="仅提醒" value="remind" />
+                <el-option label="自动通过" value="approve" />
+                <el-option label="自动拒绝" value="reject" />
+              </el-select>
+              <span class="tb-muted">0 小时 = 不限时</span>
+            </div>
           </div>
         </template>
         <div class="tb-fd-link" />
@@ -979,6 +995,8 @@ type FlowNodeDraft = {
   elseTarget: string;
   formReadFields: string[];
   formEditFields: string[];
+  timeoutHours: number;
+  timeoutAction: 'remind' | 'approve' | 'reject';
 };
 const workflowForm = reactive<{
   maxRounds: number;
@@ -1008,6 +1026,42 @@ const detailTitle = computed(() =>
 );
 
 /** 审批流程图节点：优先用已挂的审批单（真实状态），没有就用项目模板（待办态） */
+/** 流程地图：按模板节点顺序展示（含条件分支/抄送），审批状态用已挂的审批单回填 */
+interface FlowItem {
+  key: string;
+  label: string;
+  sub: string;
+  state: string;
+  type: 'approver' | 'cc' | 'condition';
+}
+const flowItems = computed<FlowItem[]>(() => {
+  const nodes = store.activeProject?.workflow?.nodes || [];
+  const approvals = store.detail?.approvals || [];
+  return nodes.map((node) => {
+    if (node.type === 'condition') {
+      const branches = (node.branches || []).map((branch) => `${branch.field}=${branch.value}`).join(' / ');
+      return {
+        key: node.id,
+        label: node.name || '条件分支',
+        sub: branches || '条件分支',
+        state: 'condition',
+        type: 'condition' as const,
+      };
+    }
+    if (node.type === 'cc') {
+      return { key: node.id, label: node.name, sub: '抄送', state: 'cc', type: 'cc' as const };
+    }
+    const approval = approvals.find((item) => item.step === node.name);
+    return {
+      key: node.id,
+      label: node.name,
+      sub: node.approvers.length ? `${node.approvers.length} 人 · ${node.mode === 'all' ? '会签' : node.mode === 'sequential' ? '依次' : '或签'}` : '',
+      state: approval ? approval.status : approvals.length ? 'skipped' : 'todo',
+      type: 'approver' as const,
+    };
+  });
+});
+
 const flowSteps = computed<Array<{ name: string; state: string }>>(() => {
   const approvals = store.detail?.approvals || [];
   if (approvals.length) return approvals.map((a) => ({ name: a.step, state: a.status }));
@@ -1015,7 +1069,6 @@ const flowSteps = computed<Array<{ name: string; state: string }>>(() => {
     .filter((node) => node.type === 'approver')
     .map((node) => ({ name: node.name, state: 'todo' }));
 });
-
 const filteredIssues = computed(() =>
   store.issues.filter((issue) => {
     if (filters.status && issue.status !== filters.status) return false;
@@ -1361,6 +1414,8 @@ function openWorkflow(): void {
     elseTarget: node.elseTarget || '',
     formReadFields: node.formReadFields || [],
     formEditFields: node.formEditFields || [],
+    timeoutHours: node.timeoutHours || 0,
+    timeoutAction: node.timeoutAction || 'remind',
   }));
   workflowForm.forms = (project.workflow?.forms || []).map((form) => ({
     id: form.id,
@@ -1391,6 +1446,8 @@ function addFlowNode(type: BoardNodeType): void {
     elseTarget: '',
     formReadFields: [],
     formEditFields: [],
+    timeoutHours: 0,
+    timeoutAction: 'remind',
   };
   workflowForm.nodes.push(base);
 }
@@ -1473,6 +1530,9 @@ async function saveWorkflow(): Promise<void> {
       ...(node.type === 'approver' && node.onReject === 'restart' ? { onReject: 'restart' as const } : {}),
       ...(node.type === 'approver' && node.formReadFields.length ? { formReadFields: node.formReadFields } : {}),
       ...(node.type === 'approver' && node.formEditFields.length ? { formEditFields: node.formEditFields } : {}),
+      ...(node.type === 'approver' && node.timeoutHours > 0
+        ? { timeoutHours: node.timeoutHours, timeoutAction: node.timeoutAction }
+        : {}),
       ...(node.type === 'condition'
         ? {
             branches: node.branches
@@ -1714,6 +1774,24 @@ async function onResetApproval(approvalId: string): Promise<void> {
     ElMessage.error(error instanceof Error ? error.message : '重开失败');
   }
 }
+
+// 桌面通知：未读数增加时（SSE 推来的分派/审批/打回）弹系统通知；浏览器/Electron 都走 Notification API
+watch(
+  () => store.unreadCount,
+  (next, prev) => {
+    if (!next || next <= (prev ?? 0)) return;
+    try {
+      if (typeof Notification === 'undefined') return;
+      if (Notification.permission === 'granted') {
+        new Notification('任务看板', { body: `有 ${next} 条未读通知（分派 / 审批 / 打回）` });
+      } else if (Notification.permission === 'default') {
+        void Notification.requestPermission();
+      }
+    } catch {
+      /* 非桌面环境静默 */
+    }
+  },
+);
 
 function startEdit(): void {
   const issue = store.detail?.issue;
@@ -2810,6 +2888,10 @@ onBeforeUnmount(() => {
   width: 92px;
 }
 
+.tb-fd-hours :deep(.el-input-number) {
+  width: 92px;
+}
+
 .tb-wf-form {
   width: 170px;
   flex: none;
@@ -2981,6 +3063,30 @@ onBeforeUnmount(() => {
 .tb-flow-node.is-pending {
   border-color: var(--el-color-warning);
   color: var(--el-color-warning);
+}
+
+.tb-flow-node.is-skipped {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+
+.tb-flow-node.is-cc {
+  border-style: dotted;
+}
+
+.tb-flow-node.is-condition {
+  border-style: dashed;
+  border-color: var(--el-color-warning);
+  color: var(--el-color-warning);
+}
+
+.tb-flow-sub {
+  display: block;
+  margin-top: 1px;
+  font-size: 10px;
+  font-style: normal;
+  line-height: 1.2;
+  opacity: 0.75;
 }
 
 .tb-flow-arrow {

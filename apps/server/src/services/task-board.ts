@@ -97,6 +97,10 @@ export interface BoardFlowNode {
   formReadFields?: string[];
   /** 表单字段权限：该节点可编辑的字段（空 = 只读） */
   formEditFields?: string[];
+  /** 超时小时数（0/空 = 不限时） */
+  timeoutHours?: number;
+  /** 超时动作：提醒 / 自动通过 / 自动拒绝 */
+  timeoutAction?: 'remind' | 'approve' | 'reject';
   /** 兼容旧字段：单条件（无分支时使用） */
   condition?: { field: string; op: 'eq' | 'gt' | 'lt' | 'contains'; value: string };
   /** 表单值自动通过规则：补填表单命中时该节点自动通过（对齐「小额免审」类场景） */
@@ -187,6 +191,10 @@ export interface BoardApproval {
   mode: BoardApproverMode;
   /** 已表态的审批人 id（会签进度） */
   decided: string[];
+  /** 超时时间戳（null = 不限时） */
+  timeoutAt: number | null;
+  /** 超时动作 */
+  timeoutAction: 'remind' | 'approve' | 'reject' | null;
   createdAt: number;
   decidedAt: number | null;
 }
@@ -308,6 +316,9 @@ function ensureSchema(): void {
       form_data_json TEXT,
       read_fields_json TEXT,
       edit_fields_json TEXT,
+      timeout_at INTEGER,
+      timeout_action TEXT,
+      timeout_done INTEGER NOT NULL DEFAULT 0,
       mode TEXT NOT NULL DEFAULT 'any',
       decided_json TEXT NOT NULL DEFAULT '[]',
       created_at INTEGER NOT NULL,
@@ -387,6 +398,9 @@ function ensureSchema(): void {
     'ALTER TABLE board_approval ADD COLUMN form_data_json TEXT',
     'ALTER TABLE board_approval ADD COLUMN read_fields_json TEXT',
     'ALTER TABLE board_approval ADD COLUMN edit_fields_json TEXT',
+    'ALTER TABLE board_approval ADD COLUMN timeout_at INTEGER',
+    'ALTER TABLE board_approval ADD COLUMN timeout_action TEXT',
+    'ALTER TABLE board_approval ADD COLUMN timeout_done INTEGER NOT NULL DEFAULT 0',
     "ALTER TABLE board_approval ADD COLUMN mode TEXT NOT NULL DEFAULT 'any'",
     "ALTER TABLE board_approval ADD COLUMN decided_json TEXT NOT NULL DEFAULT '[]'",
   ]) {
@@ -514,6 +528,14 @@ function normalizeWorkflow(input: unknown): BoardWorkflow {
           : {}),
         ...(Array.isArray(raw.formEditFields) && raw.formEditFields.length
           ? { formEditFields: (raw.formEditFields as unknown[]).map(String).filter(Boolean) }
+          : {}),
+        ...(Number(raw.timeoutHours) > 0
+          ? {
+              timeoutHours: Math.min(Number(raw.timeoutHours), 720),
+              timeoutAction: (['remind', 'approve', 'reject'].includes(str(raw.timeoutAction))
+                ? str(raw.timeoutAction)
+                : 'remind') as 'remind' | 'approve' | 'reject',
+            }
           : {}),
         ...(type === 'approver' && str(raw.onReject) === 'restart' ? { onReject: 'restart' as const } : {}),
         ...(autoRule && autoRule.enabled === true
@@ -1809,8 +1831,8 @@ export function mountWorkflowApprovals(issueId: string, workflow: BoardWorkflow)
     const autoRejected = node.auto === 'reject';
     db.prepare(
       `INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment,
-        form_id, mode, read_fields_json, edit_fields_json, decided_json, created_at, decided_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
+        form_id, mode, read_fields_json, edit_fields_json, timeout_at, timeout_action, decided_json, created_at, decided_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
     ).run(
       uuid(),
       issueId,
@@ -1824,6 +1846,8 @@ export function mountWorkflowApprovals(issueId: string, workflow: BoardWorkflow)
       node.mode,
       JSON.stringify(node.formReadFields || []),
       JSON.stringify(node.formEditFields || []),
+      node.timeoutHours ? Date.now() + node.timeoutHours * 3600_000 : null,
+      node.timeoutAction || null,
       Date.now(),
       autoApproved || autoRejected ? Date.now() : null,
     );
@@ -1981,6 +2005,8 @@ export function listApprovals(issueId: string): BoardApproval[] {
       formData: parseJson<Record<string, unknown> | null>(r.form_data_json, null),
       readFields: parseJson<string[]>(r.read_fields_json, []),
       editFields: parseJson<string[]>(r.edit_fields_json, []),
+      timeoutAt: r.timeout_at ?? null,
+      timeoutAction: r.timeout_action ?? null,
       mode: (r.mode === 'all' || r.mode === 'sequential' ? r.mode : 'any') as BoardApproverMode,
       decided: parseJson<string[]>(r.decided_json, []),
       createdAt: r.created_at,
@@ -2076,8 +2102,8 @@ export function requestApproval(
   const now = Date.now();
   db.prepare(
     `INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment,
-      form_id, form_data_json, mode, read_fields_json, edit_fields_json, decided_json, created_at, decided_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
+      form_id, form_data_json, mode, read_fields_json, edit_fields_json, timeout_at, timeout_action, decided_json, created_at, decided_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
   ).run(
     id,
     issue.id,
@@ -2092,6 +2118,8 @@ export function requestApproval(
     stepConfig?.mode || 'any',
     JSON.stringify(stepConfig?.formReadFields || []),
     JSON.stringify(stepConfig?.formEditFields || []),
+    stepConfig?.timeoutHours ? now + stepConfig.timeoutHours * 3600_000 : null,
+    stepConfig?.timeoutAction || null,
     now,
     autoApproved ? now : null,
   );
@@ -2143,6 +2171,60 @@ export function fillApprovalForm(
   writeActivity(issue.id, autoApproved ? 'approval_auto' : 'approval_form_filled');
   publish(issue.projectId, issue.id);
   return listApprovals(issue.id).find((a) => a.id === approvalId)!;
+}
+
+// ── 审批超时 ────────────────────────────────────────────────────────────
+
+/**
+ * 超时处理：到点后按节点配置执行 提醒 / 自动通过 / 自动拒绝。
+ * 提醒只发一次（timeout_done 置 1），自动裁决直接改状态并记活动；
+ * 由调度器每分钟调一次（与自动认领同一个 automation 模块）。
+ */
+export function runApprovalTimeoutTick(now = Date.now()): number {
+  ensureSchema();
+  const rows = db.prepare(
+    `SELECT * FROM board_approval
+      WHERE status = 'pending' AND timeout_at IS NOT NULL AND timeout_at <= ? AND timeout_done = 0`,
+  ).all(now) as any[];
+  let handled = 0;
+  for (const row of rows) {
+    const issue = db.prepare('SELECT * FROM board_issue WHERE id = ?').get(row.issue_id) as any;
+    if (!issue) continue;
+    const approvers = parseJson<BoardAssignee[]>(row.approvers_json, []);
+    const action = (row.timeout_action as 'remind' | 'approve' | 'reject') || 'remind';
+    if (action === 'remind') {
+      notifyAssignees(approvers, {
+        issueId: row.issue_id,
+        kind: 'approval',
+        title: `【${issue.identifier}】审批超时提醒：${row.step}`,
+        body: '这条审批已经到了约定的处理时限',
+      });
+      db.prepare('UPDATE board_approval SET timeout_done = 1 WHERE id = ?').run(row.id);
+      writeActivity(row.issue_id, 'approval_timeout_reminded');
+    } else {
+      const approved = action === 'approve';
+      db.prepare(
+        'UPDATE board_approval SET status = ?, decided_by = ?, comment = ?, decided_at = ?, timeout_done = 1 WHERE id = ?',
+      ).run(
+        approved ? 'approved' : 'rejected',
+        'system',
+        `超时自动${approved ? '通过' : '拒绝'}`,
+        now,
+        row.id,
+      );
+      writeActivity(row.issue_id, approved ? 'approval_timeout_approved' : 'approval_timeout_rejected');
+      const issueAssignees = parseJson<BoardAssignee[]>(issue.assignees_json, []);
+      notifyAssignees(issueAssignees, {
+        issueId: row.issue_id,
+        kind: 'approval_result',
+        title: `【${issue.identifier}】审批超时自动${approved ? '通过' : '拒绝'}：${row.step}`,
+        body: issue.title || '',
+      });
+      publish(issue.project_id, row.issue_id);
+    }
+    handled += 1;
+  }
+  return handled;
 }
 
 /**

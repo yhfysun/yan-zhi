@@ -86,6 +86,10 @@ export interface BoardFlowNode {
   formReadFields?: string[];
   /** 该节点可编辑表单字段（空 = 只读） */
   formEditFields?: string[];
+  /** 超时小时数（0/空 = 不限时） */
+  timeoutHours?: number;
+  /** 超时动作 */
+  timeoutAction?: 'remind' | 'approve' | 'reject';
   condition?: { field: string; op: 'eq' | 'gt' | 'lt' | 'contains'; value: string };
   autoApprove?: BoardAutoApprove;
 }
@@ -176,6 +180,9 @@ export interface BoardApproval {
   mode: BoardApproverMode;
   /** 已表态的审批人 id */
   decided: string[];
+  /** 超时时间戳（null = 不限时） */
+  timeoutAt: number | null;
+  timeoutAction: 'remind' | 'approve' | 'reject' | null;
   createdAt: number;
   decidedAt: number | null;
 }
@@ -613,6 +620,7 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
           try {
             await loadProjects();
             await loadIssues();
+            await loadUnreadCount();
             if (detail.value) await openIssue(detail.value.issue.id);
           } catch {
             /* 断线重连期间静默，下一轮事件会补上 */

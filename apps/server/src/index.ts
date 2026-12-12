@@ -159,7 +159,7 @@ import { ensureBuiltinOntologies } from './services/ontology.js';
 import stdAttributeRoutes from './routes/std-attributes.js';
 import ontologyGroupRoutes from './routes/ontology-groups.js';
 import { startScheduledTaskScheduler } from './services/scheduled-tasks.js';
-import { startTaskBoardAutoClaimScheduler } from './services/task-board-automation.js';
+import { startApprovalTimeoutScheduler, startTaskBoardAutoClaimScheduler } from './services/task-board-automation.js';
 import { startMemoryDreamingScheduler } from './services/memory-dreaming.js';
 import { startMemoryObservabilityMaintenance } from './services/memory-observability.js';
 import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
@@ -1174,6 +1174,8 @@ void migrateModelPricingUnit().then((r) => {
 startScheduledTaskScheduler();
 // 任务看板自动认领（60s 轮询）：只派「等待认领 + 无未完成阻塞 + 无 no-auto-claim 标签」的议题
 startTaskBoardAutoClaimScheduler();
+// 审批超时（60s 轮询）：到点按节点配置提醒 / 自动通过 / 自动拒绝
+startApprovalTimeoutScheduler();
 
 // 启动记忆整理（Dreaming）调度器：每日按配置时刻后台整理记忆
 startMemoryDreamingScheduler();
