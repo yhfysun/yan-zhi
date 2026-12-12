@@ -409,7 +409,7 @@
             </div>
             <div v-if="ap.comment" class="tb-muted">{{ ap.comment }}</div>
             <div v-if="ap.formData" class="tb-approval-form">
-              <div v-for="(value, key) in ap.formData" :key="key" class="tb-approval-form-row">
+              <div v-for="[key, value] in formEntries(ap)" :key="key" class="tb-approval-form-row">
                 <span class="tb-muted">{{ formFieldLabel(ap.formId, String(key)) }}</span>
                 <span>{{ String(value) }}</span>
               </div>
@@ -418,9 +418,11 @@
               <el-button v-if="ap.formId && !ap.formData" size="small" @click="openFill(ap.id, ap.formId!)">
                 填写表单
               </el-button>
+              <el-button v-if="ap.editFields.length" size="small" @click="openEditForm(ap)">改表单</el-button>
               <el-button size="small" type="success" plain @click="onDecideApproval(ap.id, true)">通过</el-button>
               <el-button size="small" type="danger" plain @click="onDecideApproval(ap.id, false)">驳回</el-button>
               <el-button size="small" text @click="openTransfer(ap.id)">转交</el-button>
+              <el-button size="small" text @click="openAddSigner(ap.id)">加签</el-button>
               <el-button size="small" text @click="onRemind(ap.id)">催办</el-button>
               <el-button v-if="ap.decided.length" size="small" text type="warning" @click="onResetApproval(ap.id)">
                 重开
@@ -689,6 +691,20 @@
                     :value="`manager:${a.id}`"
                   />
                 </el-option-group>
+                <el-option-group label="连续多级上级">
+                  <el-option
+                    v-for="a in assignable.users"
+                    :key="`managerChain:${a.id}`"
+                    :label="`${a.name}的两级上级`"
+                    :value="`managerChain:${a.id}#2`"
+                  />
+                  <el-option
+                    v-for="a in assignable.users"
+                    :key="`managerChain3:${a.id}`"
+                    :label="`${a.name}的三级上级`"
+                    :value="`managerChain:${a.id}#3`"
+                  />
+                </el-option-group>
               </el-select>
               <template v-if="node.type === 'approver'">
                 <el-select v-model="node.mode" size="small" class="tb-fd-sel">
@@ -709,6 +725,17 @@
                   <el-option v-for="f in workflowForm.forms" :key="f.id" :label="f.name || '未命名表单'" :value="f.id" />
                 </el-select>
               </template>
+            </div>
+
+            <div v-if="node.type === 'approver' && node.formId" class="tb-fd-row">
+              <span class="tb-muted">可见字段</span>
+              <el-select v-model="node.formReadFields" size="small" multiple collapse-tags placeholder="空 = 全部可见" class="tb-fd-people">
+                <el-option v-for="f in fieldsOfForm(node.formId)" :key="f.key" :label="f.label" :value="f.key" />
+              </el-select>
+              <span class="tb-muted">可编辑</span>
+              <el-select v-model="node.formEditFields" size="small" multiple collapse-tags placeholder="空 = 只读" class="tb-fd-people">
+                <el-option v-for="f in fieldsOfForm(node.formId)" :key="f.key" :label="f.label" :value="f.key" />
+              </el-select>
             </div>
           </div>
         </template>
@@ -764,7 +791,7 @@
     </el-dialog>
 
     <!-- 补填审批表单 -->
-    <el-dialog v-model="fillDialog" title="填写审批表单" width="520px">
+    <el-dialog v-model="fillDialog" :title="fillMode === 'edit' ? '修改审批表单' : '填写审批表单'" width="520px">
       <div v-for="field in fillFields" :key="field.key" class="tb-fill-row">
         <label>{{ field.label }}<i v-if="field.required" class="tb-required">*</i></label>
         <el-select v-if="field.type === 'select'" v-model="fillValues[field.key]" size="small" class="tb-full">
@@ -779,16 +806,18 @@
           :rows="field.type === 'textarea' ? 3 : undefined"
         />
       </div>
-      <div class="tb-muted">命中「自动通过」规则时，提交后这条审批会直接通过（系统代办）。</div>
+      <div class="tb-muted">
+        {{ fillMode === 'edit' ? '只列出该节点「可编辑」的字段；其余字段保持发起人填写的内容。' : '命中「自动通过」规则时，提交后这条审批会直接通过（系统代办）。' }}
+      </div>
       <template #footer>
         <el-button size="small" @click="fillDialog = false">取消</el-button>
         <el-button size="small" type="primary" @click="submitFill">提交表单</el-button>
       </template>
     </el-dialog>
 
-    <!-- 转交审批 -->
-    <el-dialog v-model="transferDialog" title="转交审批" width="480px">
-      <el-select v-model="transferForm.ids" size="small" multiple filterable placeholder="转交给谁" class="tb-full">
+    <!-- 转交 / 加签 -->
+    <el-dialog v-model="transferDialog" :title="signMode === 'add' ? '加签' : '转交审批'" width="480px">
+      <el-select v-model="transferForm.ids" size="small" multiple filterable :placeholder="signMode === 'add' ? '加给谁' : '转交给谁'" class="tb-full">
         <el-option-group label="人">
           <el-option v-for="a in assignable.users" :key="`user:${a.id}`" :label="a.name" :value="`user:${a.id}`" />
         </el-option-group>
@@ -802,10 +831,12 @@
           <el-option v-for="a in assignable.orgs" :key="`org:${a.id}`" :label="a.name" :value="`org:${a.id}`" />
         </el-option-group>
       </el-select>
-      <div class="tb-muted tb-mt">角色/组织会在提交时展开成具体的人；转交后原有表态记录清空。</div>
+      <div class="tb-muted tb-mt">
+        {{ signMode === 'add' ? '加签是在原审批人之外追加（保留已表态记录）；会签/依次审批下，新加的人也要表态。' : '角色/组织会在提交时展开成具体的人；转交后原有表态记录清空。' }}
+      </div>
       <template #footer>
         <el-button size="small" @click="transferDialog = false">取消</el-button>
-        <el-button size="small" type="primary" @click="submitTransfer">转交</el-button>
+        <el-button size="small" type="primary" @click="submitTransfer">{{ signMode === 'add' ? '加签' : '转交' }}</el-button>
       </template>
     </el-dialog>
 
@@ -851,6 +882,7 @@ import {
   BOARD_COLUMNS,
   BOARD_PRIORITY_LABELS,
   useTaskBoardStore,
+  type BoardApproval,
   type BoardAssignee,
   type BoardApproverMode,
   type BoardCommentKind,
@@ -945,6 +977,8 @@ type FlowNodeDraft = {
   onReject: 'end' | 'restart';
   branches: FlowBranchDraft[];
   elseTarget: string;
+  formReadFields: string[];
+  formEditFields: string[];
 };
 const workflowForm = reactive<{
   maxRounds: number;
@@ -1222,6 +1256,13 @@ function parseActorIds(ids: string[]): BoardAssignee[] {
   return ids.map((raw) => {
     const idx = raw.indexOf(':');
     const prefix = raw.slice(0, idx);
+    let rest = raw.slice(idx + 1);
+    let levels: number | undefined;
+    if (prefix === 'managerChain' && rest.includes('#')) {
+      const [id, levelText] = rest.split('#');
+      rest = id;
+      levels = Number(levelText) || 2;
+    }
     const kind: BoardAssignee['kind'] =
       prefix === 'agent'
         ? 'agent'
@@ -1233,10 +1274,11 @@ function parseActorIds(ids: string[]): BoardAssignee[] {
               ? 'orgLeader'
               : prefix === 'manager'
                 ? 'manager'
-                : 'user';
-    const id = raw.slice(idx + 1);
-    const hit = pool.find((a) => a.kind === kind && a.id === id);
-    return { id, kind, name: hit?.name || id };
+                : prefix === 'managerChain'
+                  ? 'managerChain'
+                  : 'user';
+    const hit = pool.find((a) => a.kind === kind && a.id === rest);
+    return { id: rest, kind, name: hit?.name || rest, ...(levels ? { levels } : {}) };
   });
 }
 
@@ -1317,6 +1359,8 @@ function openWorkflow(): void {
       target: branch.target,
     })),
     elseTarget: node.elseTarget || '',
+    formReadFields: node.formReadFields || [],
+    formEditFields: node.formEditFields || [],
   }));
   workflowForm.forms = (project.workflow?.forms || []).map((form) => ({
     id: form.id,
@@ -1345,6 +1389,8 @@ function addFlowNode(type: BoardNodeType): void {
     onReject: 'end',
     branches: type === 'condition' ? [newBranch()] : [],
     elseTarget: '',
+    formReadFields: [],
+    formEditFields: [],
   };
   workflowForm.nodes.push(base);
 }
@@ -1425,6 +1471,8 @@ async function saveWorkflow(): Promise<void> {
       auto: node.auto,
       ...(node.type !== 'condition' && node.formId ? { formId: node.formId } : {}),
       ...(node.type === 'approver' && node.onReject === 'restart' ? { onReject: 'restart' as const } : {}),
+      ...(node.type === 'approver' && node.formReadFields.length ? { formReadFields: node.formReadFields } : {}),
+      ...(node.type === 'approver' && node.formEditFields.length ? { formEditFields: node.formEditFields } : {}),
       ...(node.type === 'condition'
         ? {
             branches: node.branches
@@ -1457,11 +1505,12 @@ async function saveWorkflow(): Promise<void> {
   }
 }
 
-// ── 补填审批表单 ──
+// ── 补填 / 修改审批表单 ──
 const fillDialog = ref(false);
 const fillTarget = ref<{ approvalId: string; formId: string } | null>(null);
 const fillFields = ref<BoardFormField[]>([]);
 const fillValues = reactive<Record<string, unknown>>({});
+const fillMode = ref<'fill' | 'edit'>('fill');
 
 /** 审批卡片里把表单 key 翻成中文标签 */
 function formFieldLabel(formId: string | null, key: string): string {
@@ -1469,11 +1518,13 @@ function formFieldLabel(formId: string | null, key: string): string {
   return form?.fields.find((f) => f.key === key)?.label || key;
 }
 
-function openFill(approvalId: string, formId: string): void {  const form = store.activeProject?.workflow?.forms?.find((f) => f.id === formId);
+function openFill(approvalId: string, formId: string): void {
+  const form = store.activeProject?.workflow?.forms?.find((f) => f.id === formId);
   if (!form) {
     ElMessage.warning('找不到这张表单模板，可能已被项目管理员删除');
     return;
   }
+  fillMode.value = 'fill';
   fillTarget.value = { approvalId, formId };
   fillFields.value = form.fields;
   for (const key of Object.keys(fillValues)) delete fillValues[key];
@@ -1481,16 +1532,59 @@ function openFill(approvalId: string, formId: string): void {  const form = stor
   fillDialog.value = true;
 }
 
+/** 审批人改表单：只渲染该节点「可编辑字段」 */
+function openEditForm(approval: BoardApproval): void {
+  if (!approval.formId) return;
+  const form = store.activeProject?.workflow?.forms?.find((f) => f.id === approval.formId);
+  if (!form) {
+    ElMessage.warning('找不到这张表单模板');
+    return;
+  }
+  const editable = new Set(approval.editFields);
+  fillMode.value = 'edit';
+  fillTarget.value = { approvalId: approval.id, formId: approval.formId };
+  fillFields.value = form.fields.filter((field) => editable.has(field.key));
+  for (const key of Object.keys(fillValues)) delete fillValues[key];
+  for (const field of fillFields.value) {
+    fillValues[field.key] = approval.formData?.[field.key] ?? (field.type === 'checkbox' ? false : '');
+  }
+  fillDialog.value = true;
+}
+
 async function submitFill(): Promise<void> {
   const target = fillTarget.value;
   if (!target) return;
   try {
+    if (fillMode.value === 'edit') {
+      await store.updateApprovalForm(target.approvalId, { ...fillValues });
+      fillDialog.value = false;
+      ElMessage.success('表单已更新');
+      return;
+    }
     const approval = await store.fillApprovalForm(target.approvalId, { ...fillValues });
     fillDialog.value = false;
     ElMessage.success(approval.status === 'approved' ? '已提交，命中自动通过规则，审批已自动通过' : '已提交表单');
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '提交表单失败');
+    ElMessage.error(error instanceof Error ? error.message : fillMode.value === 'edit' ? '更新表单失败' : '提交表单失败');
   }
+}
+
+/** 审批卡片里按「可见字段」过滤展示 */
+function formEntries(approval: BoardApproval): Array<[string, unknown]> {
+  if (!approval.formData) return [];
+  const entries = Object.entries(approval.formData);
+  if (!approval.readFields.length) return entries;
+  const allowed = new Set(approval.readFields);
+  return entries.filter(([key]) => allowed.has(key));
+}
+
+/** 设计师里按表单模板列字段（给字段权限多选） */
+function fieldsOfForm(formId: string): Array<{ key: string; label: string }> {
+  const form = workflowForm.forms.find((f) => f.id === formId);
+  if (!form) return [];
+  return form.fields
+    .filter((f) => f.label.trim())
+    .map((f) => ({ key: (f.key || f.label).trim(), label: f.label.trim() }));
 }
 
 // ── 站内信 ──
@@ -1562,11 +1656,21 @@ async function onDecideApproval(id: string, approve: boolean): Promise<void> {
   }
 }
 
-// ── 转交 / 催办 / 重开 ──
+// ── 转交 / 加签 / 催办 / 重开 ──
 const transferDialog = ref(false);
 const transferForm = reactive<{ approvalId: string; ids: string[] }>({ approvalId: '', ids: [] });
+const signMode = ref<'transfer' | 'add'>('transfer');
 
 function openTransfer(approvalId: string): void {
+  signMode.value = 'transfer';
+  transferForm.approvalId = approvalId;
+  transferForm.ids = [];
+  void loadAssignable();
+  transferDialog.value = true;
+}
+
+function openAddSigner(approvalId: string): void {
+  signMode.value = 'add';
   transferForm.approvalId = approvalId;
   transferForm.ids = [];
   void loadAssignable();
@@ -1575,15 +1679,21 @@ function openTransfer(approvalId: string): void {
 
 async function submitTransfer(): Promise<void> {
   if (!transferForm.ids.length) {
-    ElMessage.warning('至少选一个转交对象');
+    ElMessage.warning(signMode.value === 'add' ? '至少选一个加签对象' : '至少选一个转交对象');
     return;
   }
   try {
-    await store.transferApproval(transferForm.approvalId, parseActorIds(transferForm.ids));
+    const actors = parseActorIds(transferForm.ids);
+    if (signMode.value === 'add') {
+      await store.addApprover(transferForm.approvalId, actors);
+      ElMessage.success('已加签');
+    } else {
+      await store.transferApproval(transferForm.approvalId, actors);
+      ElMessage.success('已转交');
+    }
     transferDialog.value = false;
-    ElMessage.success('已转交');
   } catch (error) {
-    ElMessage.error(error instanceof Error ? error.message : '转交失败');
+    ElMessage.error(error instanceof Error ? error.message : '操作失败');
   }
 }
 

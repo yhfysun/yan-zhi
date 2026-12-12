@@ -41,6 +41,8 @@ import {
   submitForReview,
   taskBoardEvents,
   transferApproval,
+  updateApprovalForm,
+  addApprover,
   updateProject,
 } from '../services/task-board.js';
 
@@ -364,6 +366,22 @@ router.post('/approvals/:id/transfer', (req, res) => {
 router.post('/approvals/:id/reset', (req, res) => {
   try {
     res.json(resetApproval(userIdOf(req), req.params.id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/approvals/:id/add-signer', (req, res) => {
+  try {
+    res.json(addApprover(userIdOf(req), req.params.id, req.body?.assignees, req.body?.comment));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.patch('/approvals/:id/form', (req, res) => {
+  try {
+    res.json(updateApprovalForm(userIdOf(req), req.params.id, req.body?.formData || req.body));
   } catch (error) {
     fail(res, error);
   }

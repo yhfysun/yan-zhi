@@ -22,8 +22,10 @@
         </template>
       </el-table-column>
       <el-table-column prop="user_count" label="成员数" width="90" />
-      <el-table-column label="操作" width="330" fixed="right">
+      <el-table-column label="操作" width="410" fixed="right">
         <template #default="{ row }">
+          <el-button link @click="move(row, -1)">↑</el-button>
+          <el-button link @click="move(row, 1)">↓</el-button>
           <el-button link type="primary" @click="openCreate(row.id)">加子组织</el-button>
           <el-button link type="primary" @click="openEdit(row)">编辑</el-button>
           <el-button link type="primary" @click="openMembers(row)">成员</el-button>
@@ -204,6 +206,28 @@ async function saveRoles() {
     if ('error' in res) { ElMessage.error((res as { error: string }).error); return; }
     ElMessage.success('已保存授权');
     rolesDialog.value = false;
+    await reload();
+  } finally {
+    saving.value = false;
+  }
+}
+
+/** 同层排序：上下移动兄弟组织，落库时按新顺序重排 sort_order（避免全是 0 时交换无效） */
+async function move(org: OrgRow, delta: number) {
+  const siblings = orgs.value
+    .filter((o) => o.parent_id === org.parent_id)
+    .sort((a, b) => a.sort_order - b.sort_order);
+  const index = siblings.findIndex((o) => o.id === org.id);
+  const target = index + delta;
+  if (target < 0 || target >= siblings.length) return;
+  const reordered = [...siblings];
+  [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+  saving.value = true;
+  try {
+    for (let i = 0; i < reordered.length; i += 1) {
+      if (reordered[i].sort_order === i) continue;
+      await adminApi.updateOrg(reordered[i].id, { sortOrder: i });
+    }
     await reload();
   } finally {
     saving.value = false;

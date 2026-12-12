@@ -93,6 +93,10 @@ export interface BoardFlowNode {
   elseTarget?: string;
   /** 驳回策略：结束 or 重启整个流程（循环），配合 workflow.maxRounds */
   onReject?: 'end' | 'restart';
+  /** 表单字段权限：该节点可见的字段（空 = 全部可见） */
+  formReadFields?: string[];
+  /** 表单字段权限：该节点可编辑的字段（空 = 只读） */
+  formEditFields?: string[];
   /** 兼容旧字段：单条件（无分支时使用） */
   condition?: { field: string; op: 'eq' | 'gt' | 'lt' | 'contains'; value: string };
   /** 表单值自动通过规则：补填表单命中时该节点自动通过（对齐「小额免审」类场景） */
@@ -153,11 +157,13 @@ export interface BoardIssue {
   updatedAt: number;
 }
 
-/** 受派人：人 / 智能体 / 角色 / 组织 / 组织负责人 / 直属上级（后四者在挂审批时展开成人） */
+/** 受派人：人 / 智能体 / 角色 / 组织 / 组织负责人 / 直属上级 / 连续多级上级 */
 export interface BoardAssignee {
   id: string;
-  kind: 'user' | 'agent' | 'role' | 'org' | 'orgLeader' | 'manager';
+  kind: 'user' | 'agent' | 'role' | 'org' | 'orgLeader' | 'manager' | 'managerChain';
   name: string;
+  /** managerChain 用：向上取几级（默认 2，上限 5） */
+  levels?: number;
 }
 
 export interface BoardApproval {
@@ -173,6 +179,10 @@ export interface BoardApproval {
   formId: string | null;
   /** 发起人填的表单数据 */
   formData: Record<string, unknown> | null;
+  /** 该节点可见的表单字段（空 = 全部） */
+  readFields: string[];
+  /** 该节点可编辑的表单字段（空 = 只读） */
+  editFields: string[];
   /** 多人审批方式：或签 / 会签 / 依次 */
   mode: BoardApproverMode;
   /** 已表态的审批人 id（会签进度） */
@@ -296,6 +306,8 @@ function ensureSchema(): void {
       comment TEXT,
       form_id TEXT,
       form_data_json TEXT,
+      read_fields_json TEXT,
+      edit_fields_json TEXT,
       mode TEXT NOT NULL DEFAULT 'any',
       decided_json TEXT NOT NULL DEFAULT '[]',
       created_at INTEGER NOT NULL,
@@ -373,6 +385,8 @@ function ensureSchema(): void {
     "ALTER TABLE board_project ADD COLUMN workflow_json TEXT NOT NULL DEFAULT '{}'",
     'ALTER TABLE board_approval ADD COLUMN form_id TEXT',
     'ALTER TABLE board_approval ADD COLUMN form_data_json TEXT',
+    'ALTER TABLE board_approval ADD COLUMN read_fields_json TEXT',
+    'ALTER TABLE board_approval ADD COLUMN edit_fields_json TEXT',
     "ALTER TABLE board_approval ADD COLUMN mode TEXT NOT NULL DEFAULT 'any'",
     "ALTER TABLE board_approval ADD COLUMN decided_json TEXT NOT NULL DEFAULT '[]'",
   ]) {
@@ -495,6 +509,12 @@ function normalizeWorkflow(input: unknown): BoardWorkflow {
             }
           : {}),
         ...(str(raw.elseTarget) ? { elseTarget: str(raw.elseTarget) } : {}),
+        ...(Array.isArray(raw.formReadFields) && raw.formReadFields.length
+          ? { formReadFields: (raw.formReadFields as unknown[]).map(String).filter(Boolean) }
+          : {}),
+        ...(Array.isArray(raw.formEditFields) && raw.formEditFields.length
+          ? { formEditFields: (raw.formEditFields as unknown[]).map(String).filter(Boolean) }
+          : {}),
         ...(type === 'approver' && str(raw.onReject) === 'restart' ? { onReject: 'restart' as const } : {}),
         ...(autoRule && autoRule.enabled === true
           ? {
@@ -1576,6 +1596,20 @@ export function resolveApprovers(assignees: BoardAssignee[]): BoardAssignee[] {
           }
           cursor = row.parent_id ?? null;
         }
+      } else if (actor.kind === 'managerChain') {
+        // 连续多级上级：沿 manager_id 逐级往上取，最多 levels 级（对齐飞书「连续多级上级」）
+        const levels = Math.min(Math.max(Number(actor.levels) || 2, 1), 5);
+        let cursor: string = actor.id;
+        const seen = new Set<string>();
+        for (let i = 0; i < levels; i += 1) {
+          const row = db.prepare('SELECT manager_id FROM user WHERE id = ?').get(cursor) as any;
+          const next = row?.manager_id as string | null;
+          if (!next || seen.has(next)) break;
+          seen.add(next);
+          const u = db.prepare('SELECT id, username FROM user WHERE id = ?').get(next) as any;
+          if (u) addUser(u.id, u.username || u.id);
+          cursor = next;
+        }
       } else if (actor.kind === 'manager') {
         // 直属上级：沿 manager_id 往上找一级（找不到就没人，由调用方跳过该节点）
         const row = db.prepare('SELECT manager_id FROM user WHERE id = ?').get(actor.id) as any;
@@ -1623,11 +1657,18 @@ function normalizeAssignees(input: unknown): BoardAssignee[] {
               ? 'orgLeader'
               : item.kind === 'manager'
                 ? 'manager'
-                : 'user';
+                : item.kind === 'managerChain'
+                  ? 'managerChain'
+                  : 'user';
     const key = `${kind}:${id}`;
     if (seen.has(key)) continue;
     seen.add(key);
-    out.push({ id, kind, name: str(item.name) || id });
+    out.push({
+      id,
+      kind,
+      name: str(item.name) || id,
+      ...(kind === 'managerChain' ? { levels: Math.min(Math.max(Number(item.levels) || 2, 1), 5) } : {}),
+    });
   }
   return out;
 }
@@ -1768,8 +1809,8 @@ export function mountWorkflowApprovals(issueId: string, workflow: BoardWorkflow)
     const autoRejected = node.auto === 'reject';
     db.prepare(
       `INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment,
-        form_id, mode, decided_json, created_at, decided_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
+        form_id, mode, read_fields_json, edit_fields_json, decided_json, created_at, decided_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
     ).run(
       uuid(),
       issueId,
@@ -1781,6 +1822,8 @@ export function mountWorkflowApprovals(issueId: string, workflow: BoardWorkflow)
       autoApproved ? '节点配置为自动通过' : autoRejected ? '节点配置为自动拒绝' : '',
       node.formId || null,
       node.mode,
+      JSON.stringify(node.formReadFields || []),
+      JSON.stringify(node.formEditFields || []),
       Date.now(),
       autoApproved || autoRejected ? Date.now() : null,
     );
@@ -1936,6 +1979,8 @@ export function listApprovals(issueId: string): BoardApproval[] {
       comment: r.comment ?? '',
       formId: r.form_id ?? null,
       formData: parseJson<Record<string, unknown> | null>(r.form_data_json, null),
+      readFields: parseJson<string[]>(r.read_fields_json, []),
+      editFields: parseJson<string[]>(r.edit_fields_json, []),
       mode: (r.mode === 'all' || r.mode === 'sequential' ? r.mode : 'any') as BoardApproverMode,
       decided: parseJson<string[]>(r.decided_json, []),
       createdAt: r.created_at,
@@ -2031,8 +2076,8 @@ export function requestApproval(
   const now = Date.now();
   db.prepare(
     `INSERT INTO board_approval (id, issue_id, step, status, requested_by, approvers_json, decided_by, comment,
-      form_id, form_data_json, mode, decided_json, created_at, decided_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
+      form_id, form_data_json, mode, read_fields_json, edit_fields_json, decided_json, created_at, decided_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', ?, ?)`,
   ).run(
     id,
     issue.id,
@@ -2045,6 +2090,8 @@ export function requestApproval(
     form ? form.id : null,
     formData ? JSON.stringify(formData) : null,
     stepConfig?.mode || 'any',
+    JSON.stringify(stepConfig?.formReadFields || []),
+    JSON.stringify(stepConfig?.formEditFields || []),
     now,
     autoApproved ? now : null,
   );
@@ -2094,6 +2141,81 @@ export function fillApprovalForm(
     approvalId,
   );
   writeActivity(issue.id, autoApproved ? 'approval_auto' : 'approval_form_filled');
+  publish(issue.projectId, issue.id);
+  return listApprovals(issue.id).find((a) => a.id === approvalId)!;
+}
+
+/**
+ * 加签：在待审的审批上追加审批人（会签/依次场景下，新加的人也要表态）。
+ * 与「转交」的区别：转交是换人（清空原表态），加签是加人（保留已表态记录）。
+ */
+export function addApprover(
+  userId: string,
+  approvalId: string,
+  assignees: unknown,
+  comment?: unknown,
+): BoardApproval {
+  ensureSchema();
+  const row = db.prepare('SELECT * FROM board_approval WHERE id = ?').get(approvalId) as any;
+  if (!row) throw new BoardError('审批单不存在', 404);
+  const issue = requireIssue(userId, row.issue_id);
+  if (row.status !== 'pending') throw new BoardError(`只有待审的审批能加签（当前：${row.status}）`);
+  const resolved = resolveApprovers(normalizeAssignees(assignees));
+  if (!resolved.length) throw new BoardError('加签至少要指定一个审批人');
+  const existing = parseJson<BoardAssignee[]>(row.approvers_json, []);
+  const merged = [...existing];
+  const known = new Set(existing.map((a) => `${a.kind}:${a.id}`));
+  const added: BoardAssignee[] = [];
+  for (const actor of resolved) {
+    const key = `${actor.kind}:${actor.id}`;
+    if (known.has(key)) continue;
+    known.add(key);
+    merged.push(actor);
+    added.push(actor);
+  }
+  if (!added.length) throw new BoardError('这些人已经在审批人里了');
+  db.prepare('UPDATE board_approval SET approvers_json = ? WHERE id = ?').run(JSON.stringify(merged), approvalId);
+  writeActivity(issue.id, 'approval_added_signer');
+  notifyAssignees(added, {
+    issueId: issue.id,
+    kind: 'approval',
+    title: `【${issue.identifier}】加签给你：${row.step}`,
+    body: str(comment) || issue.title,
+  });
+  publish(issue.projectId, issue.id);
+  return listApprovals(issue.id).find((a) => a.id === approvalId)!;
+}
+
+/**
+ * 审批人改表单：只允许改节点配置为「可编辑」的字段（formEditFields）；
+ * 没配可编辑字段 = 只读，直接报错。
+ */
+export function updateApprovalForm(
+  userId: string,
+  approvalId: string,
+  patch: unknown,
+): BoardApproval {
+  ensureSchema();
+  const row = db.prepare('SELECT * FROM board_approval WHERE id = ?').get(approvalId) as any;
+  if (!row) throw new BoardError('审批单不存在', 404);
+  const issue = requireIssue(userId, row.issue_id);
+  if (row.status !== 'pending') throw new BoardError('这条审批已经处理过，不能再改表单');
+  const project = requireProject(userId, issue.projectId);
+  const form = row.form_id ? project.workflow.forms.find((f) => f.id === row.form_id) : undefined;
+  if (!form) throw new BoardError('这条审批没有绑定表单');
+  const editFields = parseJson<string[]>(row.edit_fields_json, []);
+  if (!editFields.length) throw new BoardError('该节点表单为只读，不能修改');
+  const incoming = (patch && typeof patch === 'object' ? patch : {}) as Record<string, unknown>;
+  const merged: Record<string, unknown> = { ...(parseJson<Record<string, unknown>>(row.form_data_json, {}) || {}) };
+  for (const key of editFields) {
+    if (key in incoming) merged[key] = incoming[key];
+  }
+  const data = collectFormData(form, merged);
+  db.prepare('UPDATE board_approval SET form_data_json = ? WHERE id = ?').run(
+    data ? JSON.stringify(data) : null,
+    approvalId,
+  );
+  writeActivity(issue.id, 'approval_form_updated');
   publish(issue.projectId, issue.id);
   return listApprovals(issue.id).find((a) => a.id === approvalId)!;
 }

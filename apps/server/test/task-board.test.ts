@@ -33,6 +33,8 @@ import {
   runTaskBoardAutoClaimTick,
   submitForReview,
   transferApproval,
+  updateApprovalForm,
+  addApprover,
   updateProject,
 } from '../src/services/task-board.js';
 
@@ -610,6 +612,111 @@ describe('任务看板 · 组织负责人 / 直属上级作为审批人', () => 
     expect(approvals.map((a) => a.step)).toEqual(['部门负责人审批', '上级审批']);
     expect(approvals[0].approvers.map((a) => a.id)).toEqual(['u_leader']);
     expect(approvals[1].approvers.map((a) => a.id)).toEqual(['u_boss9']);
+  });
+});
+
+describe('任务看板 · 加签 / 表单字段权限 / 连续多级上级', () => {
+  it('加签：追加审批人且保留已表态记录；重复加签被拒', () => {
+    const project = seedProject('Add Signer');
+    const issue = createIssue(USER, { projectId: project.id, title: '加签' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const approval = requestApproval(USER, issue.id, {
+      step: '复核',
+      approvers: [
+        { id: 'u_s1', kind: 'user', name: '甲' },
+        { id: 'u_s2', kind: 'user', name: '乙' },
+      ],
+    });
+    const added = addApprover(USER, approval.id, [{ id: 'u_s3', kind: 'user', name: '丙' }]);
+    expect(added.approvers.map((a) => a.id)).toEqual(['u_s1', 'u_s2', 'u_s3']);
+    expect(listNotifications('u_s3').some((n) => n.title.includes('加签'))).toBe(true);
+    expect(() => addApprover(USER, approval.id, [{ id: 'u_s3', kind: 'user', name: '丙' }])).toThrowError(/已经在审批人里/);
+  });
+
+  it('表单字段权限：只能改节点配置为可编辑的字段，只读节点直接拒绝', () => {
+    const project = seedProject('Field Perms');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [
+          {
+            id: 'f_perm',
+            name: '变更单',
+            fields: [
+              { key: 'risk', label: '风险', type: 'text', required: true },
+              { key: 'amount', label: '变更量', type: 'number' },
+            ],
+          },
+        ],
+        nodes: [
+          {
+            id: 'p1',
+            type: 'approver',
+            name: '可编辑节点',
+            approvers: [{ id: 'u_p', kind: 'user', name: '审批人' }],
+            mode: 'any',
+            auto: 'manual',
+            formId: 'f_perm',
+            formEditFields: ['amount'],
+          },
+          {
+            id: 'p2',
+            type: 'approver',
+            name: '只读节点',
+            approvers: [{ id: 'u_q', kind: 'user', name: '只读审批人' }],
+            mode: 'any',
+            auto: 'manual',
+            formId: 'f_perm',
+          },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '字段权限' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const approvals = listApprovals(issue.id);
+    const editable = approvals.find((a) => a.step === '可编辑节点')!;
+    const readonly = approvals.find((a) => a.step === '只读节点')!;
+    expect(editable.editFields).toEqual(['amount']);
+
+    fillApprovalForm(USER, editable.id, { risk: '中', amount: 1 });
+    const updated = updateApprovalForm(USER, editable.id, { risk: '高', amount: 9 });
+    expect(updated.formData).toEqual({ risk: '中', amount: 9 });
+    expect(() => updateApprovalForm(USER, readonly.id, { amount: 2 })).toThrowError(/只读/);
+  });
+
+  it('连续多级上级：按 levels 逐级向上取人', async () => {
+    await import('../src/rbac.js');
+    const now = Date.now();
+    for (const [id, name] of [['u_c1', '一级'], ['u_c2', '二级'], ['u_c3', '三级']] as const) {
+      db.prepare('INSERT OR IGNORE INTO user (id, username, password_hash, created_at) VALUES (?,?,?,?)').run(id, name, '!test', now);
+    }
+    db.prepare('UPDATE user SET manager_id = ? WHERE id = ?').run('u_c2', 'u_c1');
+    db.prepare('UPDATE user SET manager_id = ? WHERE id = ?').run('u_c3', 'u_c2');
+
+    const project = seedProject('Manager Chain');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          {
+            id: 'mc',
+            type: 'approver',
+            name: '连续两级上级',
+            approvers: [{ id: 'u_c1', kind: 'managerChain', name: '上级链', levels: 2 }],
+            mode: 'sequential',
+            auto: 'manual',
+          },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '上级链' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const [approval] = listApprovals(issue.id);
+    expect(approval.approvers.map((a) => a.id)).toEqual(['u_c2', 'u_c3']);
   });
 });
 

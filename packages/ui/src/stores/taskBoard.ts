@@ -82,6 +82,10 @@ export interface BoardFlowNode {
   elseTarget?: string;
   /** 驳回后：结束 or 重启整条流程（循环） */
   onReject?: 'end' | 'restart';
+  /** 该节点可见表单字段（空 = 全部） */
+  formReadFields?: string[];
+  /** 该节点可编辑表单字段（空 = 只读） */
+  formEditFields?: string[];
   condition?: { field: string; op: 'eq' | 'gt' | 'lt' | 'contains'; value: string };
   autoApprove?: BoardAutoApprove;
 }
@@ -132,12 +136,14 @@ export interface BoardIssue {
   updatedAt: number;
 }
 
-export type BoardAssigneeKind = 'user' | 'agent' | 'role' | 'org' | 'orgLeader' | 'manager';
+export type BoardAssigneeKind = 'user' | 'agent' | 'role' | 'org' | 'orgLeader' | 'manager' | 'managerChain';
 
 export interface BoardAssignee {
   id: string;
   kind: BoardAssigneeKind;
   name: string;
+  /** 连续多级上级：向上取几级 */
+  levels?: number;
 }
 
 export interface BoardFlowBranch {
@@ -162,6 +168,10 @@ export interface BoardApproval {
   formId: string | null;
   /** 发起人填的表单数据 */
   formData: Record<string, unknown> | null;
+  /** 该节点可见字段（空 = 全部） */
+  readFields: string[];
+  /** 该节点可编辑字段（空 = 只读） */
+  editFields: string[];
   /** 多人审批方式 */
   mode: BoardApproverMode;
   /** 已表态的审批人 id */
@@ -516,6 +526,31 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     return r.sent;
   }
 
+  /** 加签：在待审审批上追加审批人 */
+  async function addApprover(
+    approvalId: string,
+    assignees: BoardAssignee[],
+    comment?: string,
+  ): Promise<BoardApproval> {
+    const approval = await unwrap<BoardApproval>(
+      api.post(`/task-board/approvals/${approvalId}/add-signer`, { assignees, comment }),
+    );
+    if (detail.value) await openIssue(detail.value.issue.id);
+    return approval;
+  }
+
+  /** 审批人按节点「可编辑字段」改表单 */
+  async function updateApprovalForm(
+    approvalId: string,
+    formData: Record<string, unknown>,
+  ): Promise<BoardApproval> {
+    const approval = await unwrap<BoardApproval>(
+      api.patch(`/task-board/approvals/${approvalId}/form`, { formData }),
+    );
+    if (detail.value) await openIssue(detail.value.issue.id);
+    return approval;
+  }
+
   /** 重开节点：清掉已表态记录回到待审 */
   async function resetApproval(approvalId: string): Promise<BoardApproval> {
     const approval = await unwrap<BoardApproval>(api.post(`/task-board/approvals/${approvalId}/reset`));
@@ -635,6 +670,8 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     fillApprovalForm,
     transferApproval,
     remindApproval,
+    addApprover,
+    updateApprovalForm,
     resetApproval,
     notifications,
     unreadCount,
