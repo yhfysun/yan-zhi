@@ -21,8 +21,6 @@
     <template v-else>
     <!-- 全屏实况唤出热区：展开态 chrome 默认滑出屏幕外，鼠标碰到窗口顶缘滑入（Chrome 全屏同款） -->
     <div class="fs-hover-strip" @mouseenter="fsChromeShow" @mouseleave="fsChromeScheduleHide"></div>
-    <!-- 沉浸态顶缘唤出热区：标题栏默认滑走，鼠标碰窗口顶缘滑回（Chrome 全屏同款） -->
-    <div v-if="browserImmersive && !browserExpanded" class="immersive-hover-strip" @mouseenter="immersiveReveal" @mouseleave="immersiveScheduleHide"></div>
     <!-- 多标签页栏（Chrome 风格）
          ★ 省空间（2026-12-12）：单标签时整条 tabbar（36px）是纯冗余，隐藏它、把新建「+」并入工具栏；
            多标签或全屏展开态（browserExpanded，fs-chrome 动画按 36px 定位 toolbar，需保留 tabbar）时正常显示。 -->
@@ -211,6 +209,20 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
+
+      <!-- 沉浸态常驻窗口控制（仅独立页、应用顶栏已隐藏时）：无边框窗隐藏标题栏后没了控窗入口，
+           这里直连 electronAPI，一键最小化/最大化/关闭，彻底替代此前不稳定的顶缘悬停浮层。 -->
+      <div v-if="!isPreviewScope && browserImmersive && isElectron" class="winctl-group">
+        <button class="winctl-btn" title="最小化" @click="winctlMinimize">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 12h14" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+        </button>
+        <button class="winctl-btn" title="最大化 / 还原" @click="winctlMaximize">
+          <svg viewBox="0 0 24 24" width="15" height="15"><rect x="5" y="5" width="14" height="14" rx="1.5" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+        </button>
+        <button class="winctl-btn winctl-close" title="关闭" @click="winctlClose">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
+        </button>
+      </div>
     </div>
 
     <!-- Agent 接管形态：顶部常驻步骤进度条（preview 空间、浏览器任务运行中显示）。
@@ -972,57 +984,36 @@ function toggleExpanded() {
 // ── 沉浸浏览（2026-12-12，用户反馈 /browser 页「应用顶栏 + 浏览器工具栏」双重菜单太重）──
 // 只隐藏应用标题栏（复用 yz-browser-fs 同款全局规则），保留浏览器工具栏/标签栏常显；
 // 不进 OS 全屏、不自动滑出 chrome —— 比 ⛶ 更轻，适合边看页面边挂机。仅独立页（非 preview）生效。
-// ★ 默认开启（Chrome 同款：浏览器页不该再叠一条应用菜单栏）。用户点工具栏「沉浸」按钮可关，
-//   选择写 localStorage 记忆；关一次后保持关，不再打扰。
+// ★ 默认关闭（2026-12-12 用户实报「顶栏别一进来就没了，要有按钮控制」）：进入 /browser 保留应用顶栏，
+//   点工具栏「沉浸」按钮才隐藏；隐藏后工具栏自带「最小化/最大化/关闭」接管控窗，再点按钮即还原。
+//   选择写 localStorage 记忆——开过一次保持开，关过一次保持关。
 const IMMERSIVE_LS_KEY = 'yz:browser:immersive';
 const browserImmersive = ref(false);
-const immersiveRevealed = ref(false);
-let immersiveRevealTimer: ReturnType<typeof setTimeout> | null = null;
 function applyImmersive(v: boolean) {
-  try {
-    document.documentElement.classList.toggle('yz-browser-immersive', v);
-    if (!v) document.documentElement.classList.remove('yz-immersive-revealed');
-  } catch { /* ignore */ }
-  if (!v) immersiveRevealed.value = false;
+  try { document.documentElement.classList.toggle('yz-browser-immersive', v); } catch { /* ignore */ }
   // 隐藏标题栏 → 浏览器占位变高：BrowserView 原生层 bounds 需重算（webview 走 CSS 自动回流）
   nextTick(() => { if (isElectron && !isWebviewEngine.value) syncBrowserViewBounds(true); });
-}
-// 顶缘悬停 → 标题栏滑回；离开延迟滑走（与 fs-chrome 同款手感）
-function immersiveReveal() {
-  if (!browserImmersive.value) return;
-  if (immersiveRevealTimer) { clearTimeout(immersiveRevealTimer); immersiveRevealTimer = null; }
-  immersiveRevealed.value = true;
-  try { document.documentElement.classList.add('yz-immersive-revealed'); } catch { /* ignore */ }
-}
-function immersiveScheduleHide() {
-  if (!browserImmersive.value) return;
-  if (immersiveRevealTimer) clearTimeout(immersiveRevealTimer);
-  immersiveRevealTimer = setTimeout(() => {
-    immersiveRevealTimer = null;
-    immersiveRevealed.value = false;
-    try { document.documentElement.classList.remove('yz-immersive-revealed'); } catch { /* ignore */ }
-  }, 250);
 }
 function toggleImmersive() {
   browserImmersive.value = !browserImmersive.value;
   applyImmersive(browserImmersive.value);
   try { localStorage.setItem(IMMERSIVE_LS_KEY, browserImmersive.value ? '1' : '0'); } catch { /* ignore */ }
 }
+// 沉浸态常驻窗口控制：应用顶栏 display:none 后，工具栏右缘直接控窗（替代旧悬停浮层）
+function winctlMinimize() { try { (window as any).electronAPI?.minimize?.(); } catch { /* ignore */ } }
+function winctlMaximize() { try { (window as any).electronAPI?.maximize?.(); } catch { /* ignore */ } }
+function winctlClose() { try { (window as any).electronAPI?.close?.(); } catch { /* ignore */ } }
 // 独立 /browser 页挂载时应用沉浸（无记录=默认开；有记录=尊重用户选择）；
 // 卸载（离开页面）务必摘掉 html class，避免把「隐藏应用顶栏」带到其它页面。preview（聊天内嵌）不参与。
 onMounted(() => {
   if (isPreviewScope) return;
-  let v = true; // 默认沉浸
-  try { const s = localStorage.getItem(IMMERSIVE_LS_KEY); if (s === '0') v = false; else if (s === '1') v = true; } catch { /* ignore */ }
+  let v = false; // 默认不沉浸：应用顶栏常驻，由「沉浸」按钮控制（避免一进来顶栏就消失）
+  try { const s = localStorage.getItem(IMMERSIVE_LS_KEY); if (s === '1') v = true; else if (s === '0') v = false; } catch { /* ignore */ }
   browserImmersive.value = v;
   if (v) applyImmersive(true);
 });
 onUnmounted(() => {
-  if (immersiveRevealTimer) { clearTimeout(immersiveRevealTimer); immersiveRevealTimer = null; }
-  try {
-    document.documentElement.classList.remove('yz-browser-immersive');
-    document.documentElement.classList.remove('yz-immersive-revealed');
-  } catch { /* ignore */ }
+  try { document.documentElement.classList.remove('yz-browser-immersive'); } catch { /* ignore */ }
 });
 
 // ── 全屏实况只留画面（2026-11-22）──
@@ -3943,21 +3934,28 @@ onUnmounted(() => {
 /* 沉浸浏览（2026-12-12，用户反馈 /browser 页「应用顶栏 + 浏览器工具栏」双重菜单太重）：
    只隐藏应用标题栏、保留浏览器工具栏/标签栏常显，比 ⛶ 全屏更轻。隐藏后浏览器占位变高，
    BrowserView 原生层 bounds 由占位 ResizeObserver 重算（见 toggleImmersive 的兜底强同步）。 */
-/* 沉浸浏览：应用标题栏收成「顶缘悬停才滑回」的浮层——默认隐藏（省 56px），鼠标碰窗口顶缘
-   滑下，可点窗口控制 / 切页 / 拖窗；离开即滑回。webview 引擎下标题栏与页面都是 DOM，
-   靠 z-index 叠放即可（标题栏远高于 .page-webview:1）。 */
-:global(html.yz-browser-immersive .title-bar) {
-  position: fixed; top: 0; left: 0; right: 0; z-index: 2147483000;
-  transform: translateY(-100%); transition: transform 0.18s ease;
-  pointer-events: none;                 /* 隐藏态不挡页面输入 */
-}
-:global(html.yz-browser-immersive.yz-immersive-revealed .title-bar) {
-  transform: translateY(0); pointer-events: auto;
-}
-/* 顶缘唤出热区：透明细条，盖在网页之上（webview 引擎下 DOM 层级生效），碰一下就滑回标题栏 */
-.browser-shell .immersive-hover-strip {
-  position: fixed; top: 0; left: 0; right: 0; height: 10px; z-index: 2147483600;
-}
+ /* 沉浸浏览（重做，2026-12-12 用户实报「悬停浮层不稳定、与工具栏重叠、切换困难」）：
+    应用标题栏直接 `display:none` 整块移除，而不是滑移浮层 —— 从根上杜绝与浏览器工具栏的
+    重叠，也没有 hover 触发的抖动。窗口控制 + 切页不再依赖悬停，改由工具栏常驻的
+    「最小化/最大化/关闭」+「沉浸」按钮承担（见 winctl / immersive-btn）。 */
+ :global(html.yz-browser-immersive .title-bar) { display: none !important; }
+ /* 无边框窗的唯一拖拽区原在应用标题栏；隐藏后必须把工具栏补成拖拽条，否则整窗搬不动。
+    仅沉浸态生效；所有可交互控件设 no-drag，保证点击不被拖拽吞掉。 */
+ :global(html.yz-browser-immersive .browser-toolbar) { -webkit-app-region: drag; }
+ :global(html.yz-browser-immersive .browser-toolbar button),
+ :global(html.yz-browser-immersive .browser-toolbar input),
+ :global(html.yz-browser-immersive .browser-toolbar .url-bar),
+ :global(html.yz-browser-immersive .browser-toolbar .el-dropdown),
+ :global(html.yz-browser-immersive .browser-toolbar .nav-btn) { -webkit-app-region: no-drag; }
+ /* 沉浸态窗口控制：应用顶栏隐藏后常驻工具栏右缘，直连 electronAPI，不靠悬停 */
+ .winctl-group { display: inline-flex; align-items: center; gap: 2px; margin-left: 4px; }
+ .winctl-btn {
+   width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center;
+   border: none; background: transparent; color: var(--el-text-color-regular, #5f6368);
+   border-radius: 6px; cursor: pointer; -webkit-app-region: no-drag;
+ }
+ .winctl-btn:hover { background: var(--el-fill-color-light, rgba(0,0,0,0.08)); }
+ .winctl-btn.winctl-close:hover { background: #e81123; color: #fff; }
 
 /* ── 全屏实况只留画面（2026-11-22）：展开态把 chrome（标签栏/工具条）改为顶部悬浮层
    并默认滑出屏幕外，鼠标碰到窗口顶缘（fs-hover-strip）滑入，Chrome 全屏同款。
