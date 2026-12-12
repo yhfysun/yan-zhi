@@ -263,7 +263,7 @@ describe('任务看板 · 智能体认领（api_board_issue_claim 的业务闸�
     expect(() => claimIssue(USER, dependent.id, {})).toThrowError(/前置议题未完成/);
     const moved = moveIssue(USER, blocker.id, 'done', blocker.version);
     expect(moved.status).toBe('done');
-    expect(claimIssue(USER, dependent.id, {}).status).toBe('in_progress');
+    expect(claimIssue(USER, dependent.id, { conversationId: 'conv_blocked_ok' }).status).toBe('in_progress');
   });
 
   it('认领：版本号过期给 409，避免覆盖别人的改动', () => {
@@ -492,13 +492,13 @@ describe('任务看板 · 多分支 / 循环 / 审批动作', () => {
     submitForReview(USER, issue.id, {});
     const [first] = listApprovals(issue.id);
 
-    const rejected = decideApproval(USER, first.id, { approve: false, comment: '再改改' });
+    const rejected = decideApproval(USER, first.id, { approve: false, comment: '再改改', decidedBy: 'u_loop' });
     expect(rejected.status).toBe('pending'); // 重启回到待审
     expect(getFlowRound(issue.id)).toBe(1);
 
     // 第二轮再驳回：超过 maxRounds=1 → 保持 rejected，不再重启
     const afterRestart = listApprovals(issue.id)[0];
-    const rejected2 = decideApproval(USER, afterRestart.id, { approve: false, comment: '还是不行' });
+    const rejected2 = decideApproval(USER, afterRestart.id, { approve: false, comment: '还是不行', decidedBy: 'u_loop' });
     expect(rejected2.status).toBe('rejected');
     expect(getFlowRound(issue.id)).toBe(1);
   });
@@ -789,6 +789,102 @@ describe('任务看板 · 审批超时处理', () => {
     expect(listApprovals(issue.id)[0].status).toBe('pending');
     runApprovalTimeoutTick();
     expect(listNotifications('u_t2').filter((n) => n.title.includes('超时提醒')).length).toBe(afterFirst);
+  });
+});
+
+describe('任务看板 · 认领与审批的闸门（Qoder 评审修复）', () => {
+  it('认领：已绑别的会话时，不传 conversationId 也抢不走；必须带智能体或会话', () => {
+    const project = seedProject('Claim Guard 2');
+    const issue = createIssue(USER, { projectId: project.id, title: '独占' });
+    claimIssue(USER, issue.id, { conversationId: 'conv_owner', agentId: 'agent_a' });
+    expect(() => claimIssue(USER, issue.id, { agentId: 'agent_b' })).toThrowError(/只有「等待认领」|已经绑在别的会话/);
+    const fresh = createIssue(USER, { projectId: project.id, title: '没绑定' });
+    expect(() => claimIssue(USER, fresh.id, {})).toThrowError(/需要指明智能体/);
+  });
+
+  it('验收：被驳回的审批挡住验收（自动拒绝节点也算）', () => {
+    const project = seedProject('Reject Guard');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          { id: 'r0', type: 'approver', name: '自动拒绝节点', approvers: [{ id: 'u_r0', kind: 'user', name: '甲' }], mode: 'any', auto: 'reject' },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '被拒' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    expect(() => acceptIssue(USER, issue.id)).toThrowError(/有审批被驳回/);
+  });
+
+  it('审批表态：不在清单 / 重复表态 / 依次跳人都会被拒', () => {
+    const project = seedProject('Vote Guard');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          {
+            id: 'v1',
+            type: 'approver',
+            name: '依次审批',
+            approvers: [
+              { id: 'u_v1', kind: 'user', name: '甲' },
+              { id: 'u_v2', kind: 'user', name: '乙' },
+            ],
+            mode: 'sequential',
+            auto: 'manual',
+          },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '依次' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    const [approval] = listApprovals(issue.id);
+    expect(() => decideApproval(USER, approval.id, { approve: true, decidedBy: 'u_stranger' })).toThrowError(/不在这次审批/);
+    expect(() => decideApproval(USER, approval.id, { approve: true, decidedBy: 'u_v2' })).toThrowError(/按顺序审批/);
+    decideApproval(USER, approval.id, { approve: true, decidedBy: 'u_v1' });
+    expect(() => decideApproval(USER, approval.id, { approve: true, decidedBy: 'u_v1' })).toThrowError(/已经表过态/);
+  });
+
+  it('审批人解析成空：配置错误显性报错，不静默跳过', async () => {
+    await import('../src/rbac.js');
+    db.prepare('INSERT OR IGNORE INTO role (id, name, created_at) VALUES (?, ?, ?)').run('r_empty', '空角色', Date.now());
+    const project = seedProject('Empty Resolver');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [
+          { id: 'e1', type: 'approver', name: '空角色审批', approvers: [{ id: 'r_empty', kind: 'role', name: '空角色' }], mode: 'any', auto: 'manual' },
+        ],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '空审批人' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    expect(() => submitForReview(USER, issue.id, {})).toThrowError(/没有解析出任何审批人/);
+  });
+
+  it('删项目：审批单 / 站内信 / 流程轮次一起清掉，不留孤儿行', () => {
+    const project = seedProject('Cleanup');
+    updateProject(USER, project.id, {
+      workflow: {
+        maxRounds: 2,
+        forms: [],
+        nodes: [{ id: 'c1', type: 'approver', name: '复核', approvers: [{ id: 'u_cu', kind: 'user', name: '审批人' }], mode: 'any', auto: 'manual' }],
+      } as any,
+    });
+    const issue = createIssue(USER, { projectId: project.id, title: '清理' });
+    moveIssue(USER, issue.id, 'in_progress', issue.version);
+    submitForReview(USER, issue.id, {});
+    expect(listApprovals(issue.id)).toHaveLength(1);
+    deleteProject(USER, project.id);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM board_approval WHERE issue_id = ?').get(issue.id)).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM board_notification WHERE issue_id = ?').get(issue.id)).toEqual({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM board_flow_state WHERE issue_id = ?').get(issue.id)).toEqual({ n: 0 });
   });
 });
 

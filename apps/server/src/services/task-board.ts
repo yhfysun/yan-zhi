@@ -795,6 +795,10 @@ export function deleteProject(userId: string, projectId: string): void {
       db.prepare('DELETE FROM board_attachment WHERE issue_id = ?').run(issue.id);
       db.prepare('DELETE FROM board_activity WHERE issue_id = ?').run(issue.id);
       db.prepare('DELETE FROM board_relation WHERE from_issue_id = ? OR to_issue_id = ?').run(issue.id, issue.id);
+      // 审批单 / 站内信 / 流程轮次：不清理会留孤儿行（铃铛点进去 404）
+      db.prepare('DELETE FROM board_approval WHERE issue_id = ?').run(issue.id);
+      db.prepare('DELETE FROM board_notification WHERE issue_id = ?').run(issue.id);
+      db.prepare('DELETE FROM board_flow_state WHERE issue_id = ?').run(issue.id);
     }
     db.prepare('DELETE FROM board_issue WHERE project_id = ?').run(projectId);
     db.prepare('DELETE FROM board_project WHERE id = ?').run(projectId);
@@ -962,8 +966,15 @@ export function acceptIssue(userId: string, issueId: string, expected?: unknown)
   if (issue.status !== 'in_review') {
     throw new BoardError(`只有「等你确认」的议题可以验收（当前状态：${issue.status}）`);
   }
-  // 审批是验收的前置：还有 pending 就不许点完成（OA 流程的最小闭环）
-  const pending = listApprovals(issueId).filter((a) => a.status === 'pending');
+  // 审批是验收的前置：pending 要处理完，被驳回的更要先重开/重走流程
+  const approvalList = listApprovals(issueId);
+  const rejected = approvalList.filter((a) => a.status === 'rejected');
+  if (rejected.length) {
+    throw new BoardError(
+      `有审批被驳回（${rejected.map((a) => a.step).join('、')}），先「重开」该节点或重新走流程再验收`,
+    );
+  }
+  const pending = approvalList.filter((a) => a.status === 'pending');
   if (pending.length) {
     throw new BoardError(`还有 ${pending.length} 条审批未处理（${pending.map((a) => a.step).join('、')}），不能验收`);
   }
@@ -1427,6 +1438,8 @@ export interface ClaimIssueInput {
   conversationId?: string;
   workspacePath?: string;
   expectedVersion?: number;
+  /** 人工认领：把是谁认领的记进受派人 */
+  assignee?: { id: string; kind: 'user' | 'agent'; name?: string };
 }
 
 /**
@@ -1456,35 +1469,50 @@ export function claimIssue(userId: string, issueRef: string, input: ClaimIssueIn
       `前置议题未完成，暂不能认领：${blockers.map((b) => `${b.identifier}(${b.status})`).join('、')}`,
     );
   }
-  if (issue.conversationId && input.conversationId && issue.conversationId !== input.conversationId) {
+  // 认领必须带「谁在干」：智能体 / 会话 / 认领人至少一个，否则认领等于没落地
+  if (!input.agentId && !input.conversationId && !input.assignee?.id) {
+    throw new BoardError('认领需要指明智能体（agentId）、会话（conversationId）或认领人（assignee）');
+  }
+  // 会话独占：已绑死在别的会话上时，即使调用方没传 conversationId 也不许抢
+  if (issue.conversationId && issue.conversationId !== (input.conversationId ? String(input.conversationId) : null)) {
     throw new BoardError('这条议题已经绑在别的会话上，先让那个会话放手');
   }
   const now = Date.now();
-  db.prepare(
+  // CAS：版本号作为乐观锁写进 WHERE，避免两次认领之间的竞态把状态覆盖掉
+  const result = db.prepare(
     `UPDATE board_issue SET status = 'in_progress',
        assignee_agent_id = COALESCE(?, assignee_agent_id),
        conversation_id = COALESCE(?, conversation_id),
        workspace_path = COALESCE(?, workspace_path),
        version = version + 1, updated_at = ?
-     WHERE id = ?`,
+     WHERE id = ? AND version = ?`,
   ).run(
     input.agentId ? String(input.agentId) : null,
     input.conversationId ? String(input.conversationId) : null,
     input.workspacePath ? String(input.workspacePath) : null,
     now,
     issue.id,
+    issue.version,
   );
+  if (result.changes === 0) {
+    throw new BoardError('议题已被其他人改过，请刷新后重试', 409);
+  }
   writeActivity(issue.id, 'claimed', {
     actorKind: 'agent',
     fromStatus: issue.status,
     toStatus: 'in_progress',
   });
   // 认领即「我是受派人之一」：详情页的受派人清单要能看见是谁在干
-  if (input.agentId) {
+  const claimer = input.assignee?.id
+    ? { id: String(input.assignee.id), kind: input.assignee.kind === 'agent' ? ('agent' as const) : ('user' as const), name: input.assignee.name || String(input.assignee.id) }
+    : input.agentId
+      ? { id: String(input.agentId), kind: 'agent' as const, name: String(input.agentId) }
+      : null;
+  if (claimer) {
     const current = requireIssue(userId, issue.id).assignees;
-    if (!current.some((a) => a.id === input.agentId && a.kind === 'agent')) {
+    if (!current.some((a) => a.id === claimer.id && a.kind === claimer.kind)) {
       db.prepare('UPDATE board_issue SET assignees_json = ? WHERE id = ?').run(
-        JSON.stringify([...current, { id: String(input.agentId), kind: 'agent', name: String(input.agentId) }]),
+        JSON.stringify([...current, claimer]),
         issue.id,
       );
     }
@@ -1822,10 +1850,11 @@ export function mountWorkflowApprovals(issueId: string, workflow: BoardWorkflow)
     }
 
     const resolved = resolveApprovers(node.approvers);
-    // 角色/组织展开后可能一个人都没有：记为「无人可批」并跳过，避免流程卡死
+    // 角色/组织展开后一个人都没有：配置错误必须显性报错，不能静默跳过让闸门消失
     if (!resolved.length && node.auto === 'manual') {
-      cursor += 1;
-      continue;
+      throw new BoardError(
+        `审批节点「${node.name}」没有解析出任何审批人（角色/组织可能没有成员），请先补人或改节点配置`,
+      );
     }
     const autoApproved = node.auto === 'approve';
     const autoRejected = node.auto === 'reject';
@@ -2395,6 +2424,21 @@ export function decideApproval(
   const approvers = parseJson<BoardAssignee[]>(row.approvers_json, []);
   const decided = parseJson<string[]>(row.decided_json, []);
   const who = str(input.decidedBy) || 'user';
+  // 只允许清单内的人表态：会签不能被一个人连点伪造，也不接受外部 id 冒充
+  if (!approvers.some((a) => a.id === who)) {
+    throw new BoardError('你不在这次审批的审批人清单里，不能替别人表态');
+  }
+  if (decided.includes(who)) {
+    throw new BoardError('你已经表过态了');
+  }
+  const mode = row.mode === 'all' || row.mode === 'sequential' ? row.mode : 'any';
+  if (mode === 'sequential') {
+    // 依次审批：只能由「还没表态的第一个人」操作，顺序不能跳
+    const next = approvers.find((a) => !decided.includes(a.id));
+    if (next && next.id !== who) {
+      throw new BoardError(`按顺序审批，当前应由 ${next.name || next.id} 处理`);
+    }
+  }
   const approve = input.approve === true;
   const now = Date.now();
   const comment = str(input.comment);
@@ -2419,7 +2463,6 @@ export function decideApproval(
     }
   } else {
     const next = [...new Set([...decided, who])];
-    const mode = row.mode === 'all' || row.mode === 'sequential' ? row.mode : 'any';
     const done = mode === 'any' || approvers.every((a) => next.includes(a.id));
     db.prepare(
       'UPDATE board_approval SET status = ?, decided_by = ?, comment = ?, decided_json = ?, decided_at = ? WHERE id = ?',

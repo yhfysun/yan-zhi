@@ -6,6 +6,8 @@
  */
 import { Router, Request, Response } from 'express';
 import { authMiddleware } from '../auth.js';
+import { db } from '../db.js';
+import { getUserPermissions } from '../rbac.js';
 import {
   BoardError,
   acceptIssue,
@@ -14,6 +16,7 @@ import {
   assignIssue,
   attachConversationFile,
   bindWorktree,
+  claimIssue,
   countUnreadNotifications,
   createIssue,
   createProject,
@@ -178,6 +181,23 @@ router.patch('/issues/:id', (req, res) => {
   }
 });
 
+/** 认领：人工入口（工具面走 api_board_issue_claim，这里是同一套闸门） */
+router.post('/issues/:id/claim', (req, res) => {
+  try {
+    res.json(
+      claimIssue(userIdOf(req), req.params.id, {
+        agentId: req.body?.agentId,
+        conversationId: req.body?.conversationId,
+        workspacePath: req.body?.workspacePath,
+        expectedVersion: req.body?.version,
+        assignee: req.body?.assignee,
+      }),
+    );
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
 router.post('/issues/:id/move', (req, res) => {
   try {
     res.json(moveIssue(userIdOf(req), req.params.id, req.body?.status, req.body?.version));
@@ -274,10 +294,38 @@ router.post('/notifications/read-all', (req, res) => {
 
 // ── 关系 / 会话产物 ─────────────────────────────────────────────────────
 
-/** 可分派的人与智能体（详情页受派人选择器） */
-router.get('/assignable', (_req, res) => {
+/** 可分派的人与智能体（详情页选择器）——非管理员只看到同组织的人，避免枚举全站账号 */
+router.get('/assignable', (req, res) => {
   try {
-    res.json(listAssignableActors());
+    const uid = userIdOf(req);
+    const all = listAssignableActors();
+    let permissions: string[] = [];
+    try {
+      permissions = getUserPermissions(uid);
+    } catch {
+      permissions = [];
+    }
+    if (permissions.includes('admin') || permissions.includes('admin.user.manage')) {
+      res.json(all);
+      return;
+    }
+    const myOrgs = (db.prepare('SELECT org_id FROM user_org WHERE user_id = ?').all(uid) as any[]).map(
+      (row) => row.org_id as string,
+    );
+    const peers = new Set<string>([uid]);
+    if (myOrgs.length) {
+      const marks = myOrgs.map(() => '?').join(',');
+      const rows = db
+        .prepare(`SELECT user_id FROM user_org WHERE org_id IN (${marks})`)
+        .all(...myOrgs) as any[];
+      for (const row of rows) peers.add(row.user_id);
+    }
+    res.json({
+      users: all.users.filter((u) => peers.has(u.id)),
+      agents: all.agents,
+      roles: all.roles,
+      orgs: all.orgs.filter((o) => myOrgs.includes(o.id)),
+    });
   } catch (error) {
     fail(res, error);
   }

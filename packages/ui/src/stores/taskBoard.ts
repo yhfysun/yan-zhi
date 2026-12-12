@@ -355,6 +355,22 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     return issue;
   }
 
+  /** 认领：人工入口（工具面走 api_board_issue_claim，同一套闸门） */
+  async function claimIssue(
+    issueId: string,
+    input: {
+      agentId?: string;
+      conversationId?: string;
+      workspacePath?: string;
+      version?: number;
+      assignee?: { id: string; kind: 'user' | 'agent'; name?: string };
+    },
+  ): Promise<BoardIssue> {
+    const issue = await unwrap(api.post<BoardIssue>(`/task-board/issues/${issueId}/claim`, input));
+    await patchDetail(issue);
+    return issue;
+  }
+
   async function moveIssue(issueId: string, status: BoardIssueStatus, version?: number): Promise<BoardIssue> {
     const issue = await unwrap(api.post<BoardIssue>(`/task-board/issues/${issueId}/move`, { status, version }));
     await patchDetail(issue);
@@ -658,6 +674,7 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
     deleteProject,
     createIssue,
     patchIssue,
+    claimIssue,
     moveIssue,
     acceptIssue,
     addComment,

@@ -358,3 +358,7 @@ build/game-studio/cache/
 !/docs/prototypes/learning-redesign-v2/README.md
 /game-workbench-mode-prototype.html
 /tasks/**/*-prototype.html
+
+# 截图 / 录屏产物：仓库只收源码、配置、文档（2026-12-12 Qoder 评审）
+/_shots/
+/shots-real/

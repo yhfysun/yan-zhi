@@ -210,6 +210,9 @@
       <template v-if="store.detail">
         <div class="tb-detail-actions">
           <el-button size="small" @click="openInNewConversation">在新对话打开</el-button>
+          <el-button v-if="store.detail.issue.status === 'todo'" size="small" type="primary" @click="onClaim">
+            认领
+          </el-button>
           <el-button v-if="store.detail.issue.status === 'in_progress'" size="small" @click="onSubmitReview">
             提交测试
           </el-button>
@@ -894,6 +897,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
 import { useAgentStore } from '../stores/agent';
+import { useAuthStore } from '../stores/auth';
 import {
   BOARD_COLUMNS,
   BOARD_PRIORITY_LABELS,
@@ -915,6 +919,7 @@ import {
 
 const store = useTaskBoardStore();
 const agentStore = useAgentStore();
+const authStore = useAuthStore();
 const router = useRouter();
 
 type ViewMode = 'board' | 'list' | 'dashboard' | 'gantt';
@@ -1355,8 +1360,26 @@ async function submitAssign(): Promise<void> {
   }
 }
 
-async function onSubmitReview(): Promise<void> {
+/** 人工认领：服务端要求带认领人/会话/智能体之一，这里带当前登录用户 */
+async function onClaim(): Promise<void> {
   const issue = store.detail?.issue;
+  if (!issue) return;
+  try {
+    await store.claimIssue(issue.id, {
+      version: issue.version,
+      assignee: {
+        id: authStore.user?.id || 'guest',
+        kind: 'user',
+        name: authStore.user?.username || '我',
+      },
+    });
+    ElMessage.success('已认领');
+  } catch (error) {
+    ElMessage.error(error instanceof Error ? error.message : '认领失败');
+  }
+}
+
+async function onSubmitReview(): Promise<void> {  const issue = store.detail?.issue;
   if (!issue) return;
   try {
     await store.submitForReview(issue.id, undefined, issue.version);
