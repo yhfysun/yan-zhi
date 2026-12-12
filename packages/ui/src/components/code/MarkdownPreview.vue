@@ -3,28 +3,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed } from 'vue';
-import MarkdownIt from 'markdown-it';
+import { ref, computed, watch, nextTick } from 'vue';
 import type StateBlock from 'markdown-it/lib/rules_block/state_block.mjs';
 import type Token from 'markdown-it/lib/token.mjs';
-import hljs from '../../utils/highlight';
+import { createMarkdownIt, renderMarkdownDoc, enhanceRendered } from '../../utils/markdown';
+import { flashCopied } from '../../utils/clipboard';
 
 const props = defineProps<{ content: string }>();
 const rootRef = ref<HTMLElement | null>(null);
 
-// 与对话模式 FilePreview.vue 完全一致的渲染配置，保证「统一」
-const md = new MarkdownIt({
-  html: false,
-  linkify: true,
-  breaks: true,
-  highlight(str: string, lang: string): string {
-    const code = lang && hljs.getLanguage(lang)
-      ? md.utils.escapeHtml(hljs.highlight(str, { language: lang }).value)
-      : md.utils.escapeHtml(str);
-    // 代码块右上角复制按钮（事件委托在 onContentClick 处理）
-    return `<pre class="hljs md-pre"><button class="md-copy-btn" data-code="${encodeURIComponent(str)}">复制</button><code>${code}</code></pre>`;
-  },
-});
+// 统一渲染工厂（与对话、文件预览同一管线，天然一致：任务清单 / callout / 公式 / mermaid / 锚点）
+const md = createMarkdownIt({ codeClass: 'md-pre', copyClass: 'md-copy-btn', langLabel: true, mermaid: true });
 
 // ── 受控内联音频（docs/音乐双方向重构方案-2026-11-15.md §3.5 P1）─────────────────
 // 语法（独占一行）：{{audio /api/generated/audios/xxx.m4a 试听整曲}}
@@ -53,18 +42,21 @@ md.renderer.rules.note_audio = (tokens: Token[], idx: number) => {
   return `<div class="md-audio-card"><audio controls preload="none" src="${md.utils.escapeHtml(url)}"></audio>${t}</div>`;
 };
 
-const html = computed(() => md.render(props.content || ''));
+const html = computed(() => renderMarkdownDoc(md, props.content || '').html);
+
+// 渲染落 DOM 后把 mermaid 占位升级为 SVG（幂等；无 mermaid 时是空操作）
+watch(html, async () => {
+  await nextTick();
+  void enhanceRendered(rootRef.value);
+});
 
 /** v-html 内容的事件委托：代码块复制按钮 */
 function onContentClick(e: MouseEvent) {
   const t = e.target as HTMLElement;
   const btn = t.closest('.md-copy-btn') as HTMLElement | null;
   if (!btn) return;
-  const raw = btn.getAttribute('data-code') || '';
-  navigator.clipboard.writeText(decodeURIComponent(raw)).then(() => {
-    btn.textContent = '已复制';
-    setTimeout(() => { btn.textContent = '复制'; }, 1500);
-  }).catch(() => { /* ignore */ });
+  // 统一走共享剪贴板助手：execCommand 降级 + 一致反馈（替代原裸 writeText 的静默失败）
+  flashCopied(btn, btn.getAttribute('data-code') || '');
 }
 </script>
 
@@ -72,8 +64,8 @@ function onContentClick(e: MouseEvent) {
 .md-preview {
   height: 100%;
   overflow: auto;
-  font-size: 13px;
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.75;
   padding: 12px 16px;
   background: var(--color-surface, #fff);
 }

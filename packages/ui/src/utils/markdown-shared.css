@@ -1,0 +1,62 @@
+/* 统一 Markdown 内容样式（编辑器阅读器对标优化 P1/P2，2026-12-12）。
+   由 utils/markdown.ts 静态引入 —— 任何使用 createMarkdownIt 的面（对话正文 / 文件预览 /
+   笔记预览）都会自动获得同一套「任务清单 / callout / 代码语言角标 / mermaid / 数学公式」外观，
+   从根上消除三处渲染各写各的导致的漂移。容器无关，仅针对工厂产出的语义 class。
+   安全：纯样式，不引入 html:true；[data-theme=dark] 跟随应用主题。 */
+
+/* ── GitHub 风格 callout 提示块 ───────────────────────────────── */
+.md-callout {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--el-border-color-lighter, #e5e7eb);
+  border-left: 4px solid var(--md-callout-accent, #6b7280);
+  background: var(--md-callout-bg, color-mix(in srgb, var(--md-callout-accent, #6b7280) 8%, transparent));
+  font-size: 0.95em;
+  line-height: 1.6;
+}
+.md-callout-title {
+  font-weight: 700;
+  color: var(--md-callout-accent, #6b7280);
+  margin-bottom: 4px;
+  font-size: 0.9em;
+  letter-spacing: 0.02em;
+}
+.md-callout-body > :first-child { margin-top: 0; }
+.md-callout-body > :last-child { margin-bottom: 0; }
+.md-callout-note      { --md-callout-accent: #3b82f6; }
+.md-callout-tip       { --md-callout-accent: #16a34a; }
+.md-callout-important { --md-callout-accent: #8b5cf6; }
+.md-callout-warning   { --md-callout-accent: #d97706; }
+.md-callout-caution   { --md-callout-accent: #dc2626; }
+[data-theme="dark"] .md-callout-note      { --md-callout-accent: #60a5fa; }
+[data-theme="dark"] .md-callout-tip       { --md-callout-accent: #4ade80; }
+[data-theme="dark"] .md-callout-important { --md-callout-accent: #c4b5fd; }
+[data-theme="dark"] .md-callout-warning   { --md-callout-accent: #fbbf24; }
+[data-theme="dark"] .md-callout-caution   { --md-callout-accent: #f87171; }
+
+/* ── GFM 任务清单 ────────────────────────────────────────────── */
+li.md-task { list-style: none; margin-left: -1.1em; }
+li.md-task > .md-task-check { margin-right: 8px; vertical-align: -1px; accent-color: var(--el-color-primary, #7c3aed); width: 15px; height: 15px; }
+ul:has(> li.md-task) { padding-left: 1.1em; }
+.md-task + li.md-task, li.md-task { line-height: 1.7; }
+
+/* ── 代码块语言角标（工厂默认 md-code-lang）──────────────────── */
+.md-code-lang {
+  position: absolute; top: 6px; left: 10px;
+  font-size: 10px; line-height: 1; font-family: 'Consolas', 'Monaco', monospace;
+  color: var(--el-text-color-secondary, #94a3b8);
+  text-transform: uppercase; letter-spacing: 0.06em;
+  user-select: none; pointer-events: none;
+}
+
+/* ── Mermaid 图 ──────────────────────────────────────────────── */
+.md-mermaid { margin: 12px 0; overflow: auto; text-align: center; }
+.md-mermaid[data-done="err"] { text-align: left; }
+.md-mermaid svg { max-width: 100%; height: auto; }
+.md-mermaid-fallback { opacity: 0.7; }
+
+/* ── 数学公式（KaTeX 自带样式，这里只补布局）────────────────── */
+.md-katex-block { margin: 12px 0; overflow-x: auto; overflow-y: hidden; text-align: center; }
+.md-katex-block .katex-display { margin: 0; }
+.md-katex-error { color: var(--el-color-danger, #dc2626); background: transparent; }

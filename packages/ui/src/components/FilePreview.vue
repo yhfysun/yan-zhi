@@ -12,7 +12,7 @@
       >{{ encodingLabel(detectedEncoding) }}</span>
       <span class="fp-meta-size">{{ humanSize }}<template v-if="truncated"> · 文件过大，已截断</template></span>
       <el-button class="fp-wide-only" size="small" text bg title="在文件管理器中显示此文件" @click="openContainingFolder">
-        <el-icon><FolderOpened /></el-icon>&nbsp;目录
+        <el-icon><FolderOpened /></el-icon>&nbsp;定位
       </el-button>
       <el-button class="fp-wide-only" size="small" text bg title="另存为到其他位置（默认文件名带时间戳）" @click="saveAs">
         <el-icon><Download /></el-icon>&nbsp;{{ ext === 'ydoc' ? '另存为 .ydoc' : '另存为' }}
@@ -33,11 +33,37 @@
       >
         <el-icon><Link /></el-icon>&nbsp;引用
       </el-button>
+      <!-- 文本类：复制全文到剪贴板 -->
+      <el-button
+        v-if="kind === 'text'"
+        class="fp-wide-only"
+        size="small"
+        text
+        bg
+        title="复制全文（Markdown 复制源码）"
+        @click="copyFullText"
+      >
+        <el-icon><DocumentCopy /></el-icon>&nbsp;复制
+      </el-button>
       <!-- Markdown：阅读 / 编辑 / 分屏（左源码右实时预览）三态 -->
       <div v-if="isMdText" class="fp-seg">
         <button :class="{ on: mdMode === 'read' }" @click="switchMdMode('read')">阅读</button>
         <button :class="{ on: mdMode === 'edit' }" @click="switchMdMode('edit')">编辑</button>
         <button :class="{ on: mdMode === 'split' }" @click="switchMdMode('split')">分屏</button>
+      </div>
+      <!-- Markdown 阅读工具条：大纲 + 字号 + 行宽 + 字体（阅读/分屏态） -->
+      <div v-if="isMdText && mdMode !== 'edit'" class="fp-read-tools">
+        <button v-if="mdToc.length" class="fp-tool-btn" :class="{ on: tocOpen }" title="文档大纲" @click="tocOpen = !tocOpen">
+          <el-icon :size="13"><List /></el-icon>&nbsp;大纲
+        </button>
+        <span v-if="mdToc.length" class="fp-tool-sep"></span>
+        <button class="fp-tool-btn" title="缩小字号" @click="bumpFont(-0.1)">A-</button>
+        <button class="fp-tool-btn" title="放大字号" @click="bumpFont(0.1)">A+</button>
+        <button class="fp-tool-btn" :class="{ on: reader.wide }" :title="reader.wide ? '收紧行宽（居中阅读）' : '宽松行宽（铺满面板）'" @click="toggleWide">行宽</button>
+        <button class="fp-tool-btn" :class="{ on: reader.serif }" title="切换衬线 / 无衬线字体" @click="toggleSerif">衬</button>
+        <span class="fp-tool-sep"></span>
+        <button class="fp-tool-btn" title="复制选中的文字（带格式，可粘到 Word/飞书）" @click="copySelected">复制选中</button>
+        <button class="fp-tool-btn" title="复制全文为带格式富文本" @click="copyRich">复制富文本</button>
       </div>
       <!-- CSV：表格内直接编辑（单元格改值、加行加列） -->
       <template v-if="csvCanEdit">
@@ -86,6 +112,7 @@
             <el-dropdown-item command="folder">在文件管理器中显示</el-dropdown-item>
             <el-dropdown-item command="saveas">另存为（文件名带时间戳）</el-dropdown-item>
             <el-dropdown-item v-if="kind === 'text'" command="reference">引用到对话</el-dropdown-item>
+            <el-dropdown-item v-if="kind === 'text'" command="copy">复制全文</el-dropdown-item>
             <el-dropdown-item v-if="isHtmlText" command="browser">浏览器预览</el-dropdown-item>
             <el-dropdown-item v-if="canEdit && !editing" command="edit" divided>编辑</el-dropdown-item>
           </el-dropdown-menu>
@@ -244,19 +271,19 @@
       </div>
       <!-- MD 编辑模式：整屏源码（Ctrl+S 保存） -->
       <div v-else-if="isMdText && mdMode === 'edit'" class="fp-edit-wrap">
-        <textarea v-model="editContent" class="fp-editor" spellcheck="false" @keydown="onEditorKeydown"></textarea>
+        <textarea v-model="editContent" class="fp-editor" spellcheck="false" @keydown="onEditorKeydown" @paste="onEditorPaste"></textarea>
       </div>
       <!-- MD 分屏模式：左侧源码 + 右侧实时渲染预览 -->
       <div v-else-if="isMdText && mdMode === 'split'" class="fp-split">
-        <textarea v-model="editContent" class="fp-editor" spellcheck="false" @keydown="onEditorKeydown"></textarea>
-        <div class="fp-text fp-split-preview" @click="onContentClick" v-html="renderedEditMd"></div>
+        <textarea v-model="editContent" class="fp-editor" spellcheck="false" @keydown="onEditorKeydown" @paste="onEditorPaste"></textarea>
+        <div class="fp-text fp-md-doc fp-split-preview" @click="onContentClick" v-html="renderedEditMd"></div>
       </div>
       <!-- 编辑模式：纯文本编辑（Ctrl+S 保存） -->
       <div v-else-if="editing && isYdoc && ydocEdit" class="fp-ydoc">
         <DocumentCard ref="ydocEditCardRef" :doc="ydocEdit" editable hide-actions />
       </div>
       <div v-else-if="editing" class="fp-edit-wrap">
-        <textarea v-model="editContent" class="fp-editor" spellcheck="false" @keydown="onEditorKeydown"></textarea>
+        <textarea v-model="editContent" class="fp-editor" spellcheck="false" @keydown="onEditorKeydown" @paste="onEditorPaste"></textarea>
       </div>
       <!-- .ydoc 文档：富预览（指标/表格/图表），卡片自带「下载」两种 Word 模式 -->
       <div v-else-if="ydocDoc" class="fp-ydoc">
@@ -272,8 +299,21 @@
           :title="file.name"
         ></iframe>
       </div>
-      <!-- Markdown / 纯文本（代码块带复制按钮） -->
-      <div v-else-if="kind === 'text' && isMd" class="fp-text" @click="onContentClick" v-html="renderedMd"></div>
+      <!-- Markdown / 纯文本（代码块带复制按钮，含大纲 / 阅读偏好 / callout / 公式） -->
+      <div v-else-if="kind === 'text' && isMd" class="fp-md-shell">
+        <aside v-if="tocOpen && mdToc.length" class="fp-toc">
+          <div class="fp-toc-head">
+            <span>大纲</span>
+            <button class="fp-toc-close" title="关闭" @click="tocOpen = false">×</button>
+          </div>
+          <ul class="fp-toc-list">
+            <li v-for="t in mdToc" :key="t.id" :class="'fp-toc-l' + Math.min(t.level, 4)">
+              <a @click.prevent="jumpToHeading(t.id)">{{ t.text }}</a>
+            </li>
+          </ul>
+        </aside>
+        <div class="fp-text fp-md-doc" :class="{ 'fp-measure': !reader.wide }" :style="readStyle" @click="onContentClick" v-html="renderedMd"></div>
+      </div>
       <!-- 代码 / JSON：行号列 + 高亮 -->
       <div v-else-if="kind === 'text'" class="fp-code-wrap" @click="onContentClick">
         <div class="fp-lns">{{ lineNos }}</div>
@@ -297,14 +337,15 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
-import MarkdownIt from 'markdown-it';
+import { ref, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue';
 import hljs from '../utils/highlight';
+import { createMarkdownIt, renderMarkdownDoc, enhanceRendered, type TocItem } from '../utils/markdown';
+import { copyText, flashCopied, copySelectionRich, copyElementRich } from '../utils/clipboard';
 import { parseYdoc, toYdoc } from '../utils/ydoc';
 import { stampedFileName } from '../utils/download-name';
 import type { DocumentInstance } from '../utils/document-types';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Document, Download, EditPen, FolderOpened, Link, Monitor, More } from '@element-plus/icons-vue';
+import { Document, DocumentCopy, Download, EditPen, FolderOpened, Link, Monitor, More, List } from '@element-plus/icons-vue';
 import { extractPdfPages, extractDocxHtml } from '@yan-zhi/core';
 import { decodeTextBytes, base64ToBytes, looksBinaryBytes, encodingLabel, type TextEncoding } from '@yan-zhi/shared';
 import { renderPdfToImages } from '../utils/pdf-render';
@@ -548,6 +589,7 @@ function onMoreCommand(cmd: string) {
   if (cmd === 'folder') openContainingFolder();
   else if (cmd === 'saveas') void saveAs();
   else if (cmd === 'reference') referenceCurrentFile();
+  else if (cmd === 'copy') copyFullText();
   else if (cmd === 'browser') openHtmlInBrowser();
   else if (cmd === 'edit') startEdit();
 }
@@ -578,18 +620,57 @@ async function saveAs() {
   }
 }
 
-const md = new MarkdownIt({
-  html: false,
-  linkify: true,
-  breaks: true,
-  highlight(str: string, lang: string): string {
-    const code = lang && hljs.getLanguage(lang)
-      ? hljs.highlight(str, { language: lang }).value
-      : md.utils.escapeHtml(str);
-    // 代码块右上角复制按钮（事件委托在 onContentClick 处理）
-    return `<pre class="hljs fp-pre"><button class="fp-copy-btn" data-code="${encodeURIComponent(str)}">复制</button><code>${code}</code></pre>`;
-  },
+const md = createMarkdownIt({
+  codeClass: 'fp-pre',
+  copyClass: 'fp-copy-btn',
+  langLabel: true,
+  langLabelClass: 'fp-code-lang',
+  headingIds: true,
+  idPrefix: 'fp-h',
+  mermaid: true,
 });
+
+// ===== 阅读偏好（字号 / 行宽 / 字体），持久化到本地，纯前端状态 =====
+const READER_PREF_KEY = 'yz-fp-reader-prefs';
+type ReaderPrefs = { fontScale: number; wide: boolean; serif: boolean };
+function loadReaderPrefs(): ReaderPrefs {
+  try {
+    const raw = localStorage.getItem(READER_PREF_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      return {
+        fontScale: Math.min(2, Math.max(0.8, Number(p.fontScale) || 1)),
+        wide: !!p.wide,
+        serif: !!p.serif,
+      };
+    }
+  } catch { /* 用默认 */ }
+  return { fontScale: 1, wide: false, serif: false };
+}
+const reader = ref<ReaderPrefs>(loadReaderPrefs());
+function saveReaderPrefs() {
+  try { localStorage.setItem(READER_PREF_KEY, JSON.stringify(reader.value)); } catch { /* 隐私模式忽略 */ }
+}
+function bumpFont(delta: number) {
+  reader.value.fontScale = Math.min(2, Math.max(0.8, Math.round((reader.value.fontScale + delta) * 100) / 100));
+  saveReaderPrefs();
+}
+function toggleWide() { reader.value.wide = !reader.value.wide; saveReaderPrefs(); }
+function toggleSerif() { reader.value.serif = !reader.value.serif; saveReaderPrefs(); }
+/** 阅读态容器样式：字号缩放 + 衬线切换；行宽由 .fp-reading-wrap 的 max-width 控制 */
+const readStyle = computed(() => ({
+  fontSize: `calc(14px * ${reader.value.fontScale})`,
+  fontFamily: reader.value.serif
+    ? "'Georgia', 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', serif"
+    : "'-apple-system', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif",
+}));
+
+// ===== 文档大纲（TOC）=====
+const tocOpen = ref(false);
+async function jumpToHeading(id: string) {
+  const el = rootRef.value?.querySelector('#' + CSS.escape(id));
+  el?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
 
 const ext = computed(() => props.file.name.split('.').pop()?.toLowerCase() || '');
 const isMd = computed(() => ['md', 'markdown', 'txt'].includes(ext.value) || !ext.value);
@@ -649,8 +730,17 @@ watch(
   },
   { immediate: true },
 );
-/** 分屏/编辑态的实时渲染：直接渲染编辑内容，边写边看 */
-const renderedEditMd = computed(() => md.render(editContent.value || ''));
+/** 分屏态实时渲染：源码即改即渲染（含任务清单/callout/公式/mermaid 占位） */
+const splitDoc = computed(() => (isMdText.value && mdMode.value === 'split')
+  ? renderMarkdownDoc(md, editContent.value || '')
+  : { html: '', toc: [] as TocItem[] });
+const renderedEditMd = computed(() => splitDoc.value.html);
+/** 阅读态文档：渲染 + 收集大纲（同一趟，无额外开销） */
+const readDoc = computed(() => (kind.value === 'text' && isMd.value)
+  ? renderMarkdownDoc(md, content.value)
+  : { html: '', toc: [] as TocItem[] });
+/** 当前可见文档的大纲：分屏看编辑内容，阅读看已存内容 */
+const mdToc = computed<TocItem[]>(() => (mdMode.value === 'split' ? splitDoc.value.toc : readDoc.value.toc));
 
 async function switchMdMode(m: MdViewMode) {
   if (m === mdMode.value) return;
@@ -823,7 +913,14 @@ async function fillSizeFromHead(url: string) {
   } catch { /* 拿不到就保持未知，不影响播放 */ }
 }
 
-const renderedMd = computed(() => (kind.value === 'text' && isMd.value ? md.render(content.value) : ''));
+const renderedMd = computed(() => readDoc.value.html);
+
+// mermaid 围栏渲染成占位后，内容落 DOM 再异步升级为 SVG（幂等，失败保留代码兜底）
+watch([renderedMd, renderedEditMd, tocOpen], async () => {
+  await nextTick();
+  void enhanceRendered(rootRef.value);
+  void resolveLocalImages();
+});
 
 /** 文件扩展名 → highlight.js 语言名（扩展名与语言名不同名的常见格式都要映射） */
 const CODE_LANG_ALIAS: Record<string, string> = {
@@ -1698,11 +1795,120 @@ function onContentClick(e: MouseEvent) {
   const t = e.target as HTMLElement;
   const btn = t.closest('.fp-copy-btn') as HTMLElement | null;
   if (!btn) return;
-  const raw = btn.getAttribute('data-code') || '';
-  navigator.clipboard.writeText(decodeURIComponent(raw)).then(() => {
-    btn.textContent = '已复制';
-    setTimeout(() => { btn.textContent = '复制'; }, 1500);
-  }).catch(() => { /* ignore */ });
+  flashCopied(btn, btn.getAttribute('data-code') || '');
+}
+
+/** 复制全文：md 复制源码、其它文本复制原始内容。优先当前编辑缓冲，回落到只读 content。 */
+function copyFullText() {
+  const src = (isMdText.value && mdMode.value !== 'read' && editContent.value)
+    ? editContent.value
+    : (content.value ?? '');
+  if (!src) { ElMessage.warning('内容为空，无可复制'); return; }
+  copyText(src, { toast: '已复制全文' });
+}
+
+/** 复制当前选中的渲染文本（阅读态拖选后可用）；富文本优先，粘到 Word/飞书保留格式，无选区时提示。 */
+async function copySelected() {
+  const el = rootRef.value?.querySelector('.fp-md-doc') as HTMLElement | null;
+  const ok = await copySelectionRich(el, { toast: '已复制选中内容' });
+  if (!ok) ElMessage.info('请先选中要复制的文字');
+}
+
+/** 复制整篇为带格式富文本（阅读态）：从渲染元素取 HTML，剥离复制按钮/角标装饰。 */
+async function copyRich() {
+  const el = rootRef.value?.querySelector('.fp-md-doc') as HTMLElement | null;
+  if (!el) { ElMessage.info('当前没有可复制的渲染内容'); return; }
+  const ok = await copyElementRich(el, { toast: '已复制（带格式）' });
+  if (!ok) ElMessage.warning('内容为空，无可复制');
+}
+
+/* ---------- 本地图片：预览解析 + 粘贴落盘（对标 Typora / Obsidian） ---------- */
+
+const LOCAL_IMG_RE = /\.(png|jpe?g|gif|webp|bmp|svg|avif)(\?.*)?$/i;
+function fileDir(p: string): string { const i = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')); return i >= 0 ? p.slice(0, i) : ''; }
+function pathSep(p: string): string { return p.includes('\\') ? '\\' : '/'; }
+/** 拼接绝对路径，统一用该端的目录分隔符，避免混用导致 file-stream 取不到。 */
+function joinAbsPath(dir: string, rel: string): string {
+  const sep = pathSep(dir);
+  return dir + sep + rel.replace(/^\.[\\/]+/, '').split(/[\\/]+/).filter(Boolean).join(sep);
+}
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onload = () => { const r = String(fr.result); resolve(r.slice(r.indexOf(',') + 1)); };
+    fr.onerror = () => reject(fr.error);
+    fr.readAsDataURL(blob);
+  });
+}
+
+/**
+ * 把 Markdown 正文里的“相对路径本地图片”解析成可显示地址。
+ * markdown-it 原样输出 `<img src="pic.png">`，在预览上下文里相对的是应用根而非文件目录 → 之前显示不出来。
+ * 这里以当前文件所在目录为基准，改写为后端 file-stream 地址（与视频/音频同一通道，鉴权一致）。仅 best-effort，失败不阻断。
+ */
+async function resolveLocalImages(): Promise<void> {
+  const p = props.file?.path;
+  if (!p || !isMdText.value) return;
+  const dir = fileDir(p);
+  if (!dir) return;
+  const root = rootRef.value;
+  if (!root) return;
+  for (const img of Array.from(root.querySelectorAll<HTMLImageElement>('.fp-md-doc img'))) {
+    if (img.getAttribute('data-local') === '1') continue;
+    img.setAttribute('data-local', '1');
+    const src = img.getAttribute('src') || '';
+    if (!src || /^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(src) || /^data:/i.test(src) || src.charAt(0) === '/') continue;
+    if (!LOCAL_IMG_RE.test(src)) continue;
+    let rel: string;
+    try { rel = decodeURIComponent(src); } catch { rel = src; }
+    img.src = `${API_BASE}/workspace/file-stream?path=${encodeURIComponent(joinAbsPath(dir, rel))}${mediaAuthQuery()}`;
+  }
+}
+
+/** 在光标处插入文本（textarea 选中区间被替换）。caret 在 v-model 回灌后还原。 */
+function insertAtCursor(ta: HTMLTextAreaElement | null, text: string) {
+  const cur = editContent.value || '';
+  const hasSel = !!ta && typeof ta.selectionStart === 'number';
+  const s = hasSel ? (ta as HTMLTextAreaElement).selectionStart : cur.length;
+  const en = hasSel ? (ta as HTMLTextAreaElement).selectionEnd : cur.length;
+  editContent.value = cur.slice(0, s) + text + cur.slice(en);
+  const pos = s + text.length;
+  void nextTick(() => { if (ta) { ta.value = editContent.value; ta.selectionStart = ta.selectionEnd = pos; ta.focus(); } });
+}
+
+/**
+ * Markdown 编辑器粘贴：剪贴板含图片时，落盘到 `<文件名>.assets/` 并插入相对引用；
+ * 纯文本仍走原生（textarea 天然把富文本降为纯文本，不会污染源码）。
+ * 任何前提不满足（非 md / 无路径 / 平台不支持写入）都优雅退回，绝不丢用户已选内容。
+ */
+async function onEditorPaste(e: ClipboardEvent): Promise<void> {
+  if (!isMdText.value) return;
+  const files = e.clipboardData?.files;
+  if (!files || !files.length) return;
+  const img = Array.from(files).find((f) => f.type.startsWith('image/'));
+  if (!img) return;
+  const p = props.file?.path;
+  if (!p) { ElMessage.info('请先将文件保存到磁盘，再粘贴图片'); return; }
+  const ta = document.activeElement as HTMLTextAreaElement | null;
+  try {
+    const { getPlatformAdapter } = await import('@yan-zhi/core');
+    const ad = getPlatformAdapter();
+    if (!ad.fs?.writeFileBase64 || !ad.fs?.mkdir) { ElMessage.info('当前环境不支持保存粘贴的图片'); return; }
+    const b64 = await blobToBase64(img);
+    const dir = fileDir(p); const sep = pathSep(dir);
+    const base = (p.split(/[\\/]/).pop() || 'doc').replace(/\.[^.]+$/, '') || 'doc';
+    const assetsDirName = `${base}.assets`;
+    const ext = ((img.type.split('/')[1] || 'png').replace('jpeg', 'jpg').replace(/[^a-z0-9]/gi, '')) || 'png';
+    const fname = `img-${Date.now().toString(36)}.${ext}`;
+    try { await ad.fs.mkdir(dir + sep + assetsDirName); } catch { /* 已存在或不支持，继续写 */ }
+    await ad.fs.writeFileBase64(dir + sep + assetsDirName + sep + fname, b64);
+    const link = `![${fname}](${encodeURIComponent(assetsDirName)}/${encodeURIComponent(fname)})`;
+    insertAtCursor(ta, link);
+    void nextTick(() => resolveLocalImages());
+    ElMessage.success(`图片已保存到 ${assetsDirName}/ 并插入引用`);
+  } catch {
+    ElMessage.warning('图片落盘失败，请手动将图片放入文档目录后引用');
+  }
 }
 
 watch(() => props.file?.path, () => {
@@ -1793,9 +1999,54 @@ watch(() => props.file?.path, () => {
   cursor: pointer; white-space: nowrap;
 }
 .fp-sheet-tab.active { background: var(--el-bg-color); border-color: var(--el-border-color-lighter); color: var(--el-color-primary); font-weight: 600; }
-.fp-text { font-size: 13px; line-height: 1.6; padding: 12px; }
-.fp-text :deep(pre) { background: var(--el-fill-color-dark); padding: 12px; border-radius: 6px; overflow: auto; margin: 8px 0; position: relative; }
-.fp-text :deep(code) { font-family: 'Consolas', 'Monaco', monospace; font-size: 12px; }
+.fp-text { font-size: 14px; line-height: 1.75; padding: 16px 18px; color: var(--el-text-color-primary); word-break: break-word; }
+/* 阅读宽度（measure）：宽面板下把正文收成 ~82ch 居中，长行不再刺眼；窄面板自然铺满 */
+.fp-text.fp-measure { max-width: 82ch; margin: 0 auto; }
+.fp-md-doc :deep(h1), .fp-md-doc :deep(h2), .fp-md-doc :deep(h3),
+.fp-md-doc :deep(h4), .fp-md-doc :deep(h5), .fp-md-doc :deep(h6) {
+  margin: 1.2em 0 0.5em; line-height: 1.35; font-weight: 650; scroll-margin-top: 12px;
+}
+.fp-md-doc :deep(h1) { font-size: 1.6em; padding-bottom: 0.3em; border-bottom: 1px solid var(--el-border-color-lighter); }
+.fp-md-doc :deep(h2) { font-size: 1.35em; padding-bottom: 0.25em; border-bottom: 1px solid var(--el-border-color-lighter); }
+.fp-md-doc :deep(h3) { font-size: 1.18em; }
+.fp-md-doc :deep(h4) { font-size: 1.05em; }
+.fp-md-doc :deep(p) { margin: 0.6em 0; }
+.fp-md-doc :deep(ul), .fp-md-doc :deep(ol) { margin: 0.5em 0; padding-left: 1.5em; }
+.fp-md-doc :deep(li) { margin: 0.25em 0; }
+.fp-md-doc :deep(li::marker) { color: var(--el-text-color-secondary); }
+/* 行内代码 chip（路径 / 标识符的灰底等宽小块，对齐截图观感） */
+.fp-md-doc :deep(:not(pre) > code) {
+  font-family: 'Consolas', 'Monaco', monospace; font-size: 0.88em;
+  padding: 1px 6px; border-radius: 5px;
+  background: var(--el-fill-color-light, #f1f5f9);
+  border: 1px solid var(--el-border-color-lighter, #eceef1);
+  color: var(--el-text-color-primary);
+}
+/* Markdown 表格：表头底色 + 斑马纹 + 边框 + 横滚（与 CSV 观感统一） */
+.fp-md-doc :deep(table) { border-collapse: separate; border-spacing: 0; margin: 14px 0; width: 100%; display: block; overflow-x: auto; white-space: nowrap; font-size: 0.95em; border: 1px solid var(--el-border-color, #d0d7de); border-radius: 8px; }
+.fp-md-doc :deep(thead th) { background: var(--el-fill-color, #eaeef2); }
+.fp-md-doc :deep(th), .fp-md-doc :deep(td) { border: 1px solid var(--el-border-color, #d0d7de); border-top: none; border-left: none; padding: 7px 13px; text-align: left; white-space: normal; }
+.fp-md-doc :deep(thead th:first-child), .fp-md-doc :deep(tbody td:first-child) { border-left: none; }
+.fp-md-doc :deep(thead th) { border-top: none; }
+.fp-md-doc :deep(th) { font-weight: 600; color: var(--el-text-color-primary); }
+.fp-md-doc :deep(tbody tr:nth-child(even)) { background: var(--el-fill-color-lighter, #f6f8fa); }
+.fp-md-doc :deep(tbody tr:hover) { background: color-mix(in srgb, var(--el-color-primary) 7%, transparent); }
+.fp-md-doc :deep(blockquote) {
+  margin: 10px 0; padding: 2px 14px; border-left: 3px solid var(--el-border-color, #dcdfe6);
+  color: var(--el-text-color-secondary); background: transparent;
+}
+.fp-md-doc :deep(hr) { border: none; border-top: 1px solid var(--el-border-color-lighter); margin: 16px 0; }
+.fp-md-doc :deep(a) { color: var(--el-color-primary, #7c3aed); text-decoration: none; }
+.fp-md-doc :deep(a:hover) { text-decoration: underline; }
+/* 代码块容器（阅读态 + 分屏态共用：深底、圆角、横滚） */
+.fp-text :deep(pre) { background: var(--el-fill-color-dark, #f1f5f9); padding: 12px 14px; border-radius: 8px; overflow: auto; margin: 10px 0; position: relative; }
+.fp-text :deep(pre code) { font-family: 'Consolas', 'Monaco', monospace; font-size: 12.5px; line-height: 1.55; }
+/* 代码块语言角标（工厂产出的 fp-code-lang） */
+.fp-md-doc :deep(.fp-code-lang) {
+  position: absolute; top: 6px; left: 10px; font-size: 10px; line-height: 1;
+  font-family: 'Consolas', 'Monaco', monospace; color: var(--el-text-color-secondary, #94a3b8);
+  text-transform: uppercase; letter-spacing: 0.06em; user-select: none; pointer-events: none;
+}
 /* 代码视图：行号列 + 代码同容器滚动（滚动天然同步） */
 .fp-code-wrap { display: flex; flex: 1; min-height: 0; overflow: auto; font-size: 12px; line-height: 1.6; }
 .fp-lns {
@@ -1846,6 +2097,39 @@ watch(() => props.file?.path, () => {
 }
 :deep(pre:hover .fp-copy-btn) { opacity: 1; }
 :deep(.fp-copy-btn:hover) { color: var(--el-color-primary); border-color: var(--el-color-primary); }
+/* 阅读工具条：大纲 / 字号 / 行宽 / 字体 —— 紧凑、与分段按钮同一视觉语言 */
+.fp-read-tools { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
+.fp-tool-btn {
+  border: 1px solid var(--el-border-color); background: var(--el-bg-color); cursor: pointer;
+  padding: 2px 7px; font-size: 11px; line-height: 1.5; border-radius: 5px;
+  color: var(--el-text-color-secondary); transition: color 0.12s, background 0.12s, border-color 0.12s;
+}
+.fp-tool-btn:hover { color: var(--el-color-primary); border-color: var(--el-color-primary); }
+.fp-tool-btn.on { color: #fff; background: var(--el-color-primary); border-color: var(--el-color-primary); }
+.fp-tool-sep { width: 1px; height: 14px; margin: 0 5px; background: var(--el-border-color); }
+/* 阅读外壳：为大纲浮层提供定位上下文 */
+.fp-md-shell { position: relative; flex: 1; min-height: 0; overflow: auto; }
+/* 大纲抽屉：右上角浮层，点击条目滚动定位 */
+.fp-toc {
+  position: absolute; top: 10px; right: 14px; z-index: 6; width: 220px; max-height: 62%;
+  overflow: auto; border: 1px solid var(--el-border-color); border-radius: 10px;
+  background: var(--el-bg-color, #fff); box-shadow: 0 6px 24px color-mix(in srgb, var(--color-text) 14%, transparent);
+  font-size: 12.5px;
+}
+.fp-toc-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 10px; font-weight: 600; color: var(--el-text-color-primary);
+  border-bottom: 1px solid var(--el-border-color-lighter); position: sticky; top: 0; background: var(--el-bg-color, #fff);
+}
+.fp-toc-close { border: none; background: transparent; cursor: pointer; font-size: 16px; line-height: 1; color: var(--el-text-color-secondary); }
+.fp-toc-close:hover { color: var(--el-color-danger); }
+.fp-toc-list { list-style: none; margin: 0; padding: 6px 4px; }
+.fp-toc-list a { display: block; padding: 4px 8px; border-radius: 6px; color: var(--el-text-color-regular); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fp-toc-list a:hover { background: var(--el-fill-color-light); color: var(--el-color-primary); }
+.fp-toc-l1 { padding-left: 2px; }
+.fp-toc-l2 { padding-left: 12px; }
+.fp-toc-l3 { padding-left: 24px; font-size: 12px; }
+.fp-toc-l4 { padding-left: 36px; font-size: 11.5px; color: var(--el-text-color-secondary); }
 /* 表格（CSV） */
 .fp-table-wrap { flex: 1; overflow: auto; padding: 12px; }
 /* .ydoc 富预览：卡片居中，宽屏别拉得太散 */

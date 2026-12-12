@@ -53,6 +53,7 @@
     "leaflet": "^1.9.4",
     "lucide-vue-next": "^0.460.0",
     "markdown-it": "^14.0.0",
+    "mermaid": "^12.4.1",
     "pdfjs-dist": "^4.8.69",
     "pinia": "^2.2.0",
     "qrcode": "^1.5.4",

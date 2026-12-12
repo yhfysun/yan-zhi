@@ -16,6 +16,11 @@ import { downloadStamp } from '../../utils/download-name';
 import { splitUserContent } from '../../utils/user-attachments';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownIt from 'markdown-it';
+// 对话正文复用统一渲染管线的「零依赖」表达力（任务清单 / callout），与文件预览、笔记同源，
+// 避免漂移。刻意只引 md-features（不含 katex/highlight/mermaid），尊重本文件的懒加载基线（见下）。
+import { installCallout, enhanceTaskLists } from '../../utils/md-features';
+import { copyText, flashCopied } from '../../utils/clipboard';
+import '../../utils/markdown-shared.css';
 type HighlightApi = (typeof import('../../utils/highlight'))['default'];
 let hljs: HighlightApi | null = null;
 // highlight.js 的语言定义有几十个模块，不能在应用首屏静态链路里一起加载。
@@ -1352,6 +1357,9 @@ function createChat() {  const router = useRouter();
     },
   });
 
+  // 与文件预览 / 笔记同源：支持 GitHub 风格 callout（`> [!NOTE]` 等）
+  installCallout(md);
+
   /**
    * Markdown 渲染缓存（2026-10-10，用户实报「任务一跑整个应用卡死、聊天记录滚不动」）。
    *
@@ -1376,7 +1384,7 @@ function createChat() {  const router = useRouter();
     const cacheKey = researchKey + src;
     const hit = mdCache.get(cacheKey);
     if (hit !== undefined) return hit;
-    const html = md.render(src, env);
+    const html = enhanceTaskLists(md.render(src, env));
     // LRU：Map 保插入序，超限就丢最旧的一条（而不是 clear，避免抖动时反复全丢）
     if (mdCache.size >= MD_CACHE_MAX) {
       const oldest = mdCache.keys().next().value;
@@ -1518,10 +1526,8 @@ function createChat() {  const router = useRouter();
   function handleContentClick(e: MouseEvent) {
     const t = e.target as HTMLElement;
     if (t.classList.contains('code-copy-btn')) {
-      const raw = t.getAttribute('data-code') || '';
-      navigator.clipboard.writeText(decodeURIComponent(raw)).then(() => {
-        t.textContent = '已复制'; setTimeout(() => { t.textContent = '复制'; }, 1500);
-      }).catch(() => ElMessage.error('复制失败'));
+      // 统一走共享剪贴板助手：execCommand 降级 + 一致反馈（替代原裸 writeText）
+      flashCopied(t, t.getAttribute('data-code') || '');
       return;
     }
     // 正文图片：单击即选中（Ctrl+C 复制对象），双击放大
@@ -4760,8 +4766,7 @@ ${q.text}
   }
 
   async function copyMsg(msg: Message) {
-    try { await navigator.clipboard.writeText(userPlainContent(msg).replace(/\n+$/, '')); ElMessage.success('已复制'); }
-    catch { ElMessage.error('复制失败'); }
+    await copyText(userPlainContent(msg).replace(/\n+$/, ''), { toast: '已复制', errorToast: '复制失败' });
   }
 
   /* ---------- 智能体内容导出：复制 / 下载为 .md 文件 ---------- */
@@ -4826,8 +4831,7 @@ ${q.text}
   }
 
   async function copyMdText(text: string) {
-    try { await navigator.clipboard.writeText(text.trim()); ElMessage.success('已复制 Markdown'); }
-    catch { ElMessage.error('复制失败'); }
+    await copyText(text.trim(), { toast: '已复制 Markdown', errorToast: '复制失败' });
   }
 
   function downloadMdFile(filename: string, text: string) {
