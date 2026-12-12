@@ -493,6 +493,30 @@ describe('TrajectoryView', () => {
     app.unmount();
   });
 
+  it('内嵌时统计条不再画在视图内（会夹在步骤流与输入框之间），而是外提给聊天页贴底渲染', async () => {
+    document.body.innerHTML = '';
+    const { trajSummary } = await import('../composables/trajectoryBridge');
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c_dur', embedded: true }) });
+    app.use(pinia);
+    app.use(ElementPlus);
+    for (const [name, component] of Object.entries(Icons)) app.component(name, component as never);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app.mount(host);
+    await settle();
+
+    expect(document.querySelector('.status-bar')).toBeFalsy();
+    // 指标已写入共享 bridge，聊天页据此渲染窗口最底部的状态条
+    expect(trajSummary.steps).toBe(30);
+    expect(trajSummary.turns).toBe(1);
+    expect(trajSummary.toolCalls).toBe(29);
+    app.unmount();
+    // 卸载后清空，避免切回对话页残留上一条会话的数字
+    expect(trajSummary.steps).toBe(0);
+  });
+
   it('接口失败时显式报错并可重试（不再静默显示空白轨迹）', async () => {
     document.body.innerHTML = '';
     const pinia = createPinia();

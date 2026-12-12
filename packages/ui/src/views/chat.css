@@ -3043,10 +3043,24 @@
 }
 
 /* 聊天页「对话 | 轨迹」页签：轨迹视图内嵌在正文区（不是弹层）。
-   .traj-page 自身是 height:100%（为全屏抽屉写的），这里作为 flex 子项必须改成
-   flex:1 + min-height:0，否则它会按内容撑高、把输入框顶出可视区。 */
-.chat-column .chat-traj-embed {
-  flex: 1;
-  min-height: 0;
-  height: auto;
+   高度约束由组件内部的 .traj-page.is-embedded 负责（特异性更高、同文件后置，确定性生效）；
+   这里只保证它作为 flex 子项不被压缩，且图片带 / 统计条各自固定不伸缩。 */
+.chat-column .chat-traj-embed { min-height: 0; }
+.chat-column .cis { flex: none; }
+
+/* 轨迹统计条：贴聊天列最底部（输入框之下），对齐 DSH 的位置 */
+.chat-traj-status {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0;
+  padding: 6px 12px 8px;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  border-top: 1px solid var(--glass-border);
+  font-variant-numeric: tabular-nums;
 }
+.chat-traj-status span { padding: 0 11px; border-right: 1px solid var(--glass-border); line-height: 1.5; }
+.chat-traj-status span:last-child { border-right: 0; }

@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { useChatStore } from '../stores/chat';
 
 export type TrajTab = 'chat' | 'traj';
@@ -16,6 +16,26 @@ export const trajTab = ref<TrajTab>('chat');
 export const trajDrawerOpen = ref(false);
 /** 事件式刷新信号：新消息进 store / 任务结束 → 自增，驱动 TrajectoryView 重新拉取（替代固定轮询） */
 export const trajTick = ref(0);
+
+/**
+ * 轨迹汇总指标（供聊天页在「窗口最底部」渲染状态条）。
+ *
+ * 为什么不在 TrajectoryView 内部画：内嵌时视图是聊天列里的一个 flex 子项，
+ * 它自己的底栏会落在**输入框上方**，成了页面中间的孤儿行（用户实反馈“放错位置了吧，
+ * 应该是最下面的状态栏”）。DSH 是贴在窗口最底、输入框之下，所以把指标外提到这里，
+ * 由聊天页决定渲染位置。
+ */
+export const trajSummary = reactive<{
+  turns: number; steps: number; calls: number; toolCalls: number;
+  totalTokens: number; tps: number; cacheHitPct: number | null; subAgents: number;
+}>({ turns: 0, steps: 0, calls: 0, toolCalls: 0, totalTokens: 0, tps: 0, cacheHitPct: null, subAgents: 0 });
+
+export function setTrajSummary(s: Partial<typeof trajSummary>) {
+  Object.assign(trajSummary, s);
+}
+export function clearTrajSummary() {
+  Object.assign(trajSummary, { turns: 0, steps: 0, calls: 0, toolCalls: 0, totalTokens: 0, tps: 0, cacheHitPct: null, subAgents: 0 });
+}
 
 let bound = false;
 function bindOnce() {

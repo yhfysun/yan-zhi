@@ -1,5 +1,5 @@
-<template>
-  <div class="traj-page">
+﻿<template>
+  <div class="traj-page" :class="{ 'is-embedded': embedded }">
     <!-- 头部 -->
     <div class="traj-header" :class="{ 'th-compact': embedded }">
       <div class="th-left">
@@ -205,8 +205,9 @@
 
     <button v-if="live && !atBottom" class="jump-latest" @click="scrollToBottom()">↓ 跳到最新</button>
 
-    <!-- 状态栏 -->
-    <div class="status-bar">
+    <!-- 状态栏：抽屉模式留在视图内；内嵌时由聊天页渲染到窗口最底部（输入框之下），
+         否则它会夹在步骤流和输入框之间，成了页面中间的孤儿行 -->
+    <div v-if="!embedded" class="status-bar">
       <span v-if="summary.turns">{{ summary.turns }} 轮</span>
       <span>{{ steps.length }} 步</span>
       <span v-if="summary.calls">{{ summary.calls }} 次调用</span>
@@ -226,6 +227,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Back, Search, Download } from '@element-plus/icons-vue';
+import { setTrajSummary, clearTrajSummary } from '../composables/trajectoryBridge';
 import { api } from '../api/client';
 
 const props = defineProps<{
@@ -615,6 +617,24 @@ const cacheHitPct = computed(() => {
   return Math.round((summary.cachedTokens / summary.promptTokens) * 100);
 });
 
+// 把指标外交给聊天页，由它渲染在窗口最底部（内嵌时视图自己的底栏会落到输入框上方，成了孤儿行）
+watch(
+  () => [steps.value.length, summary.turns, summary.calls, summary.toolCalls, summary.totalTokens, tps.value, cacheHitPct.value, (summary.subAgents || []).length],
+  () => {
+    setTrajSummary({
+      turns: summary.turns || 0,
+      steps: steps.value.length,
+      calls: summary.calls || 0,
+      toolCalls: summary.toolCalls || 0,
+      totalTokens: summary.totalTokens || 0,
+      tps: tps.value,
+      cacheHitPct: cacheHitPct.value,
+      subAgents: (summary.subAgents || []).length,
+    });
+  },
+  { immediate: true },
+);
+
 async function openSnapshot(msgId: string) {
   snapVisible.value = true;
   snapText.value = '加载中…';
@@ -740,6 +760,8 @@ watch(() => steps.value.length, () => { if (props.live && atBottom.value) nextTi
 onBeforeUnmount(() => {
   if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
   if (debounce) { clearTimeout(debounce); debounce = null; }
+  // 内嵌时统计条由聊天页渲染，视图卸载要清掉，避免切回对话后残留上一条会话的数字
+  clearTrajSummary();
 });
 
 onMounted(load);
@@ -754,6 +776,7 @@ onMounted(load);
 
 /* ── 头部 ── */
 .traj-header { display: flex; justify-content: space-between; align-items: center; gap: 14px; flex-wrap: wrap; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--glass-border); }
+.traj-header { flex: none; }
 .th-left { display: flex; align-items: center; gap: 10px; min-width: 0; }
 /* 内嵌态：没有大标题了，头部收成一条细工具条，别在聊天页里再占一大块 */
 .th-compact { padding: 0 0 2px; margin-bottom: 8px; }
@@ -781,6 +804,7 @@ onMounted(load);
 
 /* ── 工具条（布局/维度/子智能体） ── */
 .dim-row { display: flex; align-items: center; gap: 2px; margin-bottom: 10px; flex-wrap: wrap; border-bottom: 1px solid var(--glass-border); }
+.dim-row { flex: none; }
 .dim-label { font-size: 11.5px; font-weight: 600; color: var(--color-text-secondary); display: inline-flex; align-items: center; height: 26px; margin-right: 4px; }
 .dim-row button { display: inline-flex; align-items: center; height: 26px; line-height: 1; border: 0; border-bottom: 2px solid transparent; background: transparent; padding: 0 10px; font-size: 12.5px; font-weight: 500; cursor: pointer; color: var(--color-text-secondary); transition: color .15s ease, border-color .15s ease; }
 .dim-row button:hover { color: var(--color-primary); }
@@ -793,7 +817,8 @@ onMounted(load);
 .fb-link:hover { text-decoration: underline; }
 
 /* ── 泳道时间轴 ── */
-.timeline { border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 16px 11px; margin-bottom: 14px; background: var(--el-bg-color, #fff); box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+.timeline { border: 1px solid var(--glass-border); border-radius: 14px; padding: 14px 16px 11px; margin-bottom: 14px; background: var(--glass-bg, var(--el-bg-color, #fff)); box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+.timeline { flex: none; }
 .tl-lane { display: flex; align-items: center; gap: 12px; height: 22px; }
 .tl-lane + .tl-lane { margin-top: 4px; }
 .tl-tag { font-size: 11px; font-weight: 600; width: 54px; flex-shrink: 0; letter-spacing: .3px; display: flex; align-items: center; gap: 4px; }
@@ -805,6 +830,15 @@ onMounted(load);
 .tl-blk.model { background: linear-gradient(180deg, #a78bfa, var(--a)); }
 .tl-blk.tool { background: linear-gradient(180deg, #f59e0b, #b45309); }
 .tl-blk:hover { transform: scaleY(1.5); filter: brightness(1.1); z-index: 1; }
+.traj-page.is-embedded {
+  /* 内嵌聊天页：必须让位给同列的输入区。原 height:100% 是给全屏抽屉写的，
+     在外层用 .chat-column .chat-traj-embed 覆盖会和这条同特异性、谁赢取决于样式注入顺序
+     → 一旦 height:100% 生效，轨迹按整列高度撑开，把输入框顶出折叠线（用户看到的“不在同一图层/高度算错”）。
+     这里在组件内部用更高特异性（0,3,0）且同文件后置，确定性地赢。 */
+  height: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
 /* 时间刻度 + 说明（收在时间轴内部，保证与轨道同宽对齐） */
 .tl-ruler { display: flex; align-items: center; gap: 12px; margin-top: 7px; }
 .tl-ruler-pad { width: 54px; flex-shrink: 0; }
@@ -818,7 +852,7 @@ onMounted(load);
 
 /* ── 步骤流 ── */
 /* 两栏：左=可扫的步骤流，右=选中步的详情栏（对标 DSH，不再行内展开） */
-.tv-main { display: flex; flex: 1; min-height: 0; position: relative; }
+.tv-main { display: flex; flex: 1 1 auto; min-height: 0; overflow: hidden; position: relative; }
 .steps { flex: 1; min-width: 0; overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 1px; padding: 2px 0 10px; }
 .steps-more { text-align: center; padding: 12px; color: var(--color-primary); cursor: pointer; font-size: 13px; font-weight: 600; border-radius: 10px; }
 .steps-more:hover { background: rgba(124,58,237,.06); }
@@ -848,7 +882,7 @@ onMounted(load);
 .sh-dur { color: #92400e; }
 .sh-time { flex: none; width: 62px; text-align: right; font-size: 11px; color: var(--color-text-secondary); opacity: .7; font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* 加载失败态（不再静默留白） */
-.tv-error { margin: 26px auto; max-width: 460px; text-align: center; padding: 26px 24px; border: 1px solid var(--glass-border); border-radius: 14px; background: var(--el-bg-color, #fff); }
+.tv-error { margin: 26px auto; max-width: 460px; text-align: center; padding: 26px 24px; border: 1px solid var(--glass-border); border-radius: 14px; background: var(--glass-bg, var(--el-bg-color, #fff)); }
 .tv-error .te-title { font-size: 15px; font-weight: 700; color: var(--color-text); margin-bottom: 8px; }
 .tv-error .te-msg { font-size: 12.5px; line-height: 1.6; color: var(--color-text-secondary); margin-bottom: 16px; }
 .tv-error .te-retry { border: none; background: var(--color-primary); color: #fff; border-radius: 999px; padding: 7px 22px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
@@ -896,7 +930,7 @@ onMounted(load);
 /* ── 右侧详情栏 ── */
 .tv-detail {
   width: 384px; flex: none; display: flex; flex-direction: column; min-height: 0;
-  border-left: 1px solid var(--glass-border); background: var(--el-bg-color, #fff);
+  border-left: 1px solid var(--glass-border); background: var(--glass-bg, var(--el-bg-color, #fff));
 }
 .td-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--glass-border); }
 .td-pos { font-size: 12px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }

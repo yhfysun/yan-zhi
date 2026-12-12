@@ -50,6 +50,19 @@
           @reveal="revealBackgroundArtifact"
         />
         <ChatInputArea />
+        <!-- 轨迹统计条：贴聊天列最底部（输入框之下）。原先它画在 TrajectoryView 内部，
+             位置落在「步骤流和输入框之间」，成了页面中间的孤儿行（用户实反馈“放错位置了吧，
+             应该是最下面的状态栏”）。指标由 trajectoryBridge 外提，这里决定位置。 -->
+        <div v-if="trajTab === 'traj' && trajSummary.steps" class="chat-traj-status">
+          <span v-if="trajSummary.turns">{{ trajSummary.turns }} 轮</span>
+          <span>{{ trajSummary.steps }} 步</span>
+          <span v-if="trajSummary.calls">{{ trajSummary.calls }} 次调用</span>
+          <span v-if="trajSummary.toolCalls">{{ trajSummary.toolCalls }} 工具</span>
+          <span v-if="trajSummary.tps">{{ fmtTok(trajSummary.tps) }} tok/s</span>
+          <span v-if="trajSummary.totalTokens">{{ fmtTok(trajSummary.totalTokens) }} tok</span>
+          <span v-if="trajSummary.cacheHitPct !== null">缓存命中 {{ trajSummary.cacheHitPct }}%</span>
+          <span v-if="trajSummary.subAgents">{{ trajSummary.subAgents }} 个子智能体</span>
+        </div>
         <!-- 办公模式 AI / 人工：右下角悬浮切换（与开发模式同一形态） -->
         <LeadToggle
           :model-value="officePanel === 'manual' ? 'human' : 'ai'"
@@ -86,7 +99,7 @@ import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ConversationImageStrip from '../components/chat/ConversationImageStrip.vue';
 import { useFileStore } from '../stores/file';
 import TrajectoryView from './TrajectoryView.vue';
-import { useTrajectoryBridge } from '../composables/trajectoryBridge';
+import { useTrajectoryBridge, trajSummary } from '../composables/trajectoryBridge';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import ChatContextSidebar from '../components/chat/ChatContextSidebar.vue';
 import ChatPreviewPane from '../components/chat/ChatPreviewPane.vue';
@@ -99,6 +112,14 @@ import { useBackgroundJobsStore } from '../stores/background-jobs';
 const { convCollapsed, isMobile, drawerOpen, store, contextSidebarOpen, currentConvArchived, currentConv, archiveConv } = useChat();
 // 会话轨迹：桌面在聊天窗口内以「对话 | 轨迹」页签就地呈现（接线与移动抽屉共享，见 composables/trajectoryBridge.ts）
 const { trajTab, trajTick, live: trajLive, streamingText: trajStreamingText } = useTrajectoryBridge();
+
+/** 统计条数字缩写（与轨迹视图内部保持一致的量级） */
+function fmtTok(n: number): string {
+  if (!n) return '0';
+  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
+  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
+  return String(n);
+}
 
 // 会话图片总览带的数据：conversation_file（后端按 user_id 过滤）。
 // 现状是只在「任务结束」回调里 loadConversationFiles，直接打开历史会话时清单可能没加载
