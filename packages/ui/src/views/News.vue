@@ -22,6 +22,15 @@
         <span class="news-channel-update" :class="{ stale: feed?.stale }">{{ updateLabel }}</span>
         <button
           type="button"
+          class="news-channel-sentiment"
+          title="企业舆情：情感分类、K线快照与舆情记录"
+          @click="$router.push('/sentiment')"
+        >
+          <TrendingUp :size="17" />
+          <span>舆情</span>
+        </button>
+        <button
+          type="button"
           class="news-channel-refresh"
           :disabled="refreshing"
           :aria-label="refreshing ? '正在刷新资讯' : '刷新资讯'"
@@ -136,7 +145,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { RefreshCw } from 'lucide-vue-next';
+import { RefreshCw, TrendingUp } from 'lucide-vue-next';
 import type {
   NewsArticle,
   NewsCategory,

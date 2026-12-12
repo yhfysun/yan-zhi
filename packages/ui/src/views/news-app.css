@@ -137,8 +137,28 @@
   transform: translateX(50%);
 }
 
+.news-channel-sentiment {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.news-channel-sentiment:hover {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+}
+
 .news-category:focus-visible,
 .news-channel-refresh:focus-visible,
+.news-channel-sentiment:focus-visible,
 .news-feed-story:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;

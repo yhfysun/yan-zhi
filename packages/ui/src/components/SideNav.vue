@@ -431,6 +431,14 @@ function openNews(): void {
   void router.push('/news').catch(() => {});
 }
 
+function openSentiment(): void {
+  if (route.path.startsWith('/sentiment')) {
+    requestMobileTabRoot('sentiment');
+    return;
+  }
+  void router.push('/sentiment').catch(() => {});
+}
+
 const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
   const workRoute = activeMode.value === 'shop' || activeMode.value === 'learning'
     ? '/chat'
@@ -476,6 +484,14 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
       path: '/news',
       active: route.path.startsWith('/news'),
       run: openNews,
+    },
+    {
+      key: 'sentiment',
+      label: '舆情',
+      icon: TrendCharts,
+      kind: 'route' as const,
+      path: '/sentiment',
+      active: route.path.startsWith('/sentiment'),
     },
     {
       key: 'me',

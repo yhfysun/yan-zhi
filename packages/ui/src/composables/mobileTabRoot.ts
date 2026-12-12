@@ -1,4 +1,4 @@
-export type MobileTabRootKey = 'work' | 'notes' | 'learning' | 'news' | 'me';
+export type MobileTabRootKey = 'work' | 'notes' | 'learning' | 'news' | 'sentiment' | 'me';
 
 const MOBILE_TAB_ROOT_EVENT = 'yz:mobile-tab-root';
 

@@ -30,7 +30,8 @@
       </div>
     </template>
     <template v-else>
-      <h2 v-if="tab !== 'pet' && !(pageShell && mobileGroup)" class="page-title">设置</h2>
+      <!-- 「设置」大标题已统一去掉（用户拍板）：tab 栏本身就是页头，标题只占一行高度；
+           宠物 tab 此前就不显示标题，其余 tab 保持一致后高度也省出来了。 -->
       <!-- 二级子页内的页内子分段（仅多 tab 分组显示） -->
       <div v-if="pageShell && mobileGroup && mobileGroup.tabs.length > 1" class="mobile-sub-tabs">
         <button
@@ -454,24 +455,30 @@
           </template>
         </div>
       </el-tab-pane>
+      <!-- 模型/智能体/技能/工具在设置内嵌会高度塌陷整页空白（PageFrame 依赖路由高度），
+           改为跳转独立页面；这些能力均有专属路由，入口不丢。 -->
       <el-tab-pane v-if="!embedded || isPaneMode" label="模型服务" name="models" lazy>
-        <div class="settings-feature-pane">
-          <ModelsPanel />
+        <div class="settings-feature-pane settings-link-pane">
+          <p>模型平台与调用配额在独立页面管理（内嵌视图已下线）。</p>
+          <el-button type="primary" @click="$router.push('/models')">前往模型平台</el-button>
         </div>
       </el-tab-pane>
       <el-tab-pane v-if="!embedded || isPaneMode" label="智能体" name="agents" lazy>
-        <div class="settings-feature-pane">
-          <AgentsPanel />
+        <div class="settings-feature-pane settings-link-pane">
+          <p>智能体在独立页面管理（内嵌视图已下线）。</p>
+          <el-button type="primary" @click="$router.push('/agents')">前往智能体</el-button>
         </div>
       </el-tab-pane>
       <el-tab-pane v-if="!embedded || isPaneMode" label="技能" name="skills" lazy>
-        <div class="settings-feature-pane">
-          <LocalSkillMarketPanel />
+        <div class="settings-feature-pane settings-link-pane">
+          <p>Skill 技能在独立页面管理（内嵌视图已下线）。</p>
+          <el-button type="primary" @click="$router.push('/skills')">前往 Skill 商店</el-button>
         </div>
       </el-tab-pane>
       <el-tab-pane v-if="!embedded || isPaneMode" label="工具与连接" name="tools" lazy>
-        <div class="settings-feature-pane">
-          <ToolMarketPanel />
+        <div class="settings-feature-pane settings-link-pane">
+          <p>工具、MCP 与连接在独立页面管理（内嵌视图已下线）。</p>
+          <el-button type="primary" @click="$router.push('/tools')">前往工具与连接</el-button>
         </div>
       </el-tab-pane>
       <el-tab-pane label="皮肤" name="skin" lazy>
@@ -1138,10 +1145,6 @@ import UserHooksPanel from '../components/settings/UserHooksPanel.vue';
 import M1CardWallet from '../components/learning/M1CardWallet.vue';
 import BrowserExtensionsPanel from '../components/settings/BrowserExtensionsPanel.vue';
 
-const ModelsPanel = defineAsyncComponent(() => import('./Models.vue'));
-const AgentsPanel = defineAsyncComponent(() => import('./Agents.vue'));
-const LocalSkillMarketPanel = defineAsyncComponent(() => import('./skill-market/LocalSkillMarket.vue'));
-const ToolMarketPanel = defineAsyncComponent(() => import('./ToolMarket.vue'));
 
 const settingsStore = useSettingsStore();
 const isElectronDesktop = isElectron;
@@ -2775,13 +2778,24 @@ onMounted(async () => {
 .glass-tabs { background: var(--glass-bg); backdrop-filter: var(--glass-filter); border-radius: var(--radius-md); padding: 16px; }
 /* pane 模式（独立设置子页内嵌）：tab 头由子页导航承担，隐藏自身 tab 条 */
 .glass-tabs.is-pane :deep(.el-tabs__header) { display: none; }
-/* 设置页内嵌的管理视图：PageFrame 自己滚动，避免整页被卡片撑高后丢失工具栏。 */
+/* 设置页跳转式入口面板：内嵌管理视图已下线（整页布局嵌 tab 会高度塌陷成空白），
+   只留一句说明 + 跳独立页面的按钮。 */
 .settings-feature-pane {
   height: calc(100vh - 280px);
   min-height: 520px;
   max-height: 760px;
   overflow: hidden;
 }
+.settings-link-pane {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--text-secondary, #888);
+  font-size: 13px;
+}
+.settings-link-pane p { margin: 0; }
 .settings-feature-pane :deep(.page-frame) { height: 100%; }
 .settings-feature-pane :deep(.pf-header) { padding: 0 0 12px; }
 .settings-feature-pane :deep(.pf-toolbar) { padding: 0 0 10px; }

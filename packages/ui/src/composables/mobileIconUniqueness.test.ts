@@ -71,16 +71,16 @@ function tabBarIcons(): string[] {
   expect(i, '未找到 `const mobilePrimaryItems` 声明').toBeGreaterThan(0);
   const block = SIDE_NAV.slice(i, SIDE_NAV.indexOf(']);', i));
   const names = [...block.matchAll(/icon:\s*([A-Z][A-Za-z0-9]*)/g)].map((m) => m[1]);
-  expect(names.length, 'TabBar 应解析出 5 个图标').toBe(5);
+  expect(names.length, 'TabBar 应解析出 6 个图标').toBe(6);
   return names;
 }
 
 describe('★ 图标唯一性：常驻可见的 TabBar 图标不得与对话页同屏图标撞脸', () => {
-  it('TabBar 五项图标解析正常（5 个且互不相同）', () => {
+  it('TabBar 六项图标解析正常（6 个且互不相同）', () => {
     const icons = tabBarIcons();
-    expect(new Set(icons).size).toBe(5);
+    expect(new Set(icons).size).toBe(6);
     // 记录当前取值，方便日后 review diff 时一眼看出是否被改
-    expect(icons).toEqual(['HomeFilled', 'Notebook', 'Reading', 'Tickets', 'User']);
+    expect(icons).toEqual(['HomeFilled', 'Notebook', 'Reading', 'Tickets', 'TrendCharts', 'User']);
   });
 
   it('App.vue 移动顶栏不再放「更多」按钮（入口收口到 TabBar「我的」），也不叠加账户人形图标', () => {

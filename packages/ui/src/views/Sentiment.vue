@@ -6,6 +6,7 @@
         <p class="sentiment-sub">资讯情感分类 · 企业舆情档案 · 上市公司 K 线联动</p>
       </div>
       <div class="sentiment-actions">
+        <el-button @click="$router.push('/news')">资讯流</el-button>
         <el-button type="primary" :loading="ingesting" @click="runIngest">采集舆情</el-button>
         <el-button @click="showAdd = true">添加企业</el-button>
       </div>
