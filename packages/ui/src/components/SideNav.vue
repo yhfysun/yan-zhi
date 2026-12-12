@@ -252,7 +252,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ChatDotRound, Setting, UserFilled, User, Avatar, SwitchButton, Fold, Expand, Monitor, Collection, Moon, Sunny, HomeFilled, Promotion, DataLine, Operation, Share, Key, Cpu, Document, OfficeBuilding, Files, Reading, Notebook, Tickets } from '@element-plus/icons-vue';
+import { ChatDotRound, Setting, UserFilled, User, Avatar, SwitchButton, Fold, Expand, Monitor, Collection, Moon, Sunny, HomeFilled, Promotion, DataLine, Operation, Share, Key, Cpu, Document, OfficeBuilding, Files, Reading, Notebook, Tickets, TrendCharts } from '@element-plus/icons-vue';
 import { Code } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useSettingsStore } from '../stores/settings';
@@ -301,6 +301,7 @@ const builtinNavItems: NavItem[] = [
   { path: '/browser', label: '浏览器', tabLabel: '浏览器', icon: Monitor, kind: 'route', group: '工作台', hideOnMobile: true },
   { path: '/chat-hub', label: '消息', tabLabel: '消息', icon: Promotion, kind: 'route', group: '工作台' },
   { path: '/news', label: '资讯', tabLabel: '资讯', icon: Tickets, kind: 'route', group: '工作台' },
+  { path: '/sentiment', label: '舆情', tabLabel: '舆情', icon: TrendCharts, kind: 'route', group: '工作台' },
   { path: '/models', label: '模型平台', tabLabel: '模型', icon: Cpu, kind: 'route', group: '工作台' },
   { path: '/team', label: '团队工作台', tabLabel: '团队', icon: Cpu, kind: 'route', group: '工作台' },
   { path: '/page-assets', label: '页面资产', tabLabel: '页面资产', icon: Files, kind: 'route', group: '系统' },

@@ -296,6 +296,13 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '资讯' },
   },
   {
+    // 舆情分析：资讯情感分类 + 企业舆情档案 + 上市公司 K 线快照。
+    path: '/sentiment',
+    name: 'sentiment',
+    component: () => import('../views/Sentiment.vue'),
+    meta: { title: '舆情' },
+  },
+  {
     path: '/models',
     name: 'models',
     component: () => import('../views/Models.vue'),

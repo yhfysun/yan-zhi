@@ -98,6 +98,7 @@ import learningRoutes from './routes/learning.js';
 // 笔记（docs/笔记功能方案-2026-11-14.md）：笔记/计划/收藏/到期提醒
 import noteRoutes from './routes/notes.js';
 import newsRoutes from './routes/news.js';
+import sentimentRoutes from './routes/sentiment.js';
 import researchRoutes from './routes/research.js';
 import scheduledTaskRoutes from './routes/scheduled-tasks.js';
 import taskBoardRoutes from './routes/task-board.js';
@@ -161,6 +162,7 @@ import ontologyGroupRoutes from './routes/ontology-groups.js';
 import { startScheduledTaskScheduler } from './services/scheduled-tasks.js';
 import { startApprovalTimeoutScheduler, startTaskBoardAutoClaimScheduler } from './services/task-board-automation.js';
 import { startMemoryDreamingScheduler } from './services/memory-dreaming.js';
+import { startSentimentScheduler } from './services/sentiment-service.js';
 import { startMemoryObservabilityMaintenance } from './services/memory-observability.js';
 import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
 import { syncFeishuStreamClients } from './services/feishu-stream.js';
@@ -519,6 +521,7 @@ await mountOptionalRoute('learning-music', '/api/learning/music');
 await mountOptionalRoute('learning-zhouyi', '/api/learning/zhouyi');
 app.use('/api/notes', noteRoutes);
 app.use('/api/news', newsRoutes);
+app.use('/api/sentiment', sentimentRoutes);
 // 智造设计后端（地理编码 / 户型库 / 房间关系图），前端不直接访问第三方服务
 app.use('/api/design/geocode', designGeocodeRoutes);
 app.use('/api/design/floorplans', designFloorplanRoutes);
@@ -1180,6 +1183,8 @@ startApprovalTimeoutScheduler();
 // 启动记忆整理（Dreaming）调度器：每日按配置时刻后台整理记忆
 startMemoryDreamingScheduler();
 startMemoryObservabilityMaintenance();
+// 舆情自动采集调度器：每小时拉取财经 RSS → 分类 → 关联企业 → 同步 K 线
+startSentimentScheduler();
 
 // 企业工作节点巡检：离线状态回收 + 过期工作区停止
 try {
