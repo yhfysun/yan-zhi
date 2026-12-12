@@ -200,7 +200,7 @@ pnpm --filter @yan-zhi/server exec vitest run game-qa-timeout.test.ts game-groun
 
 后续不要把 gameRef、courseId 和 project ID 混在一个字段里。
 
-### 6. 视觉端侧验收（部分完成：web bundle 增量已记录）
+### 6. 视觉端侧验收（真实 Chromium 档位已验证；Electron Pro 真包与真机仍是边界）
 
 已完成 — web 生产构建 bundle 增量记录（`pnpm build:web`，对比基点 `fa730a55` 与 `b263af78` 的 vite 产物，单位 kB，未压缩）：
 
@@ -213,17 +213,40 @@ pnpm --filter @yan-zhi/server exec vitest run game-qa-timeout.test.ts game-groun
 
 视觉特性净增约 +20.6 kB（未压缩，仅特性 chunk）。构建本身成功，无 error/警告阻断（除既有 @vueuse/core 注解噪声）。
 
-未完成（明确边界，须真实环境/设备执行，不可在本会话冒充）：
+已完成 — 真实 Chromium 端侧验收（新增 `scripts/visual-device-acceptance.mjs`）：
 
-- Electron Pro 多账号包构建（`build:desktop:pro`）：需打包与签名链，未在本会话运行验证。
-- 真实 Chromium 桌面 / 移动低端性能验证（帧率、首帧、长列表）：需真机或对应硬件档位实测。
-- 第 2 步遗留的「320px 不横向溢出」仅做到 CSS 层面，需真实窄屏设备核验。
-- Android 端无真机时标记「未验证」，不得用浏览器模拟冒充。
+- 环境：真实 Chromium 158.0.8127.18（系统 Chrome，headless）+ 本机真实 guest 后端（`node --import tsx apps/server/src/index.ts`，`PORT=3199`、独立 `DATA_DIR`），前端为 `pnpm build:web` 产物；没有使用 mock 浏览器，也没有注入鉴权桩。
+- 档位：桌面 1440×900、桌面低端（CPU ×4 降速）、移动 390×844（CPU ×4 降速）、移动 320×568（CPU ×4 降速）。
+- 结果：四档全部通过，控制台错误 0 条。
+
+| 档位 | 模式可交互 | 热学 | 机械波 | 磁场合成 | 二次函数 | 横向溢出 |
+|---|---|---|---|---|---|---|
+| 桌面 1440×900 | 1088 ms | 60.2 fps | 60.3 fps | 60.2 fps | 60.5 fps | 0 |
+| 桌面低端（CPU ×4） | 4168 ms | 55.6 fps | 57.7 fps | 60.4 fps | 60.1 fps | 0 |
+| 移动 390×844（CPU ×4） | 3846 ms | 59.3 fps | 58.9 fps | 60.4 fps | 60.4 fps | 0 |
+| 移动 320×568（CPU ×4） | 3983 ms | 60.3 fps | 57.2 fps | 60.4 fps | 59.0 fps | 0 |
+
+- 总览列出全部 12 个场景（含 `thermal-transfer` / `mechanical-wave` / `magnetic-superposition`）。
+- document、模式容器、舞台三层 `scrollWidth - clientWidth` 均为 0；第 2 步遗留的「320px 不横向溢出」已在真实 Chromium 320×568 下核验通过。
+- 报告与截图落在 `artifacts/visual-device-acceptance/`（`report.json` + 每档总览与场景截图），按仓库规范不提交。
+
+未完成（明确边界，不得冒充）：
+
+- Electron Pro 多账号包构建：只跑通 `node scripts/package-desktop-pro.cjs --auth-mode=multi --name=pro-multi --yes --dry-run`（环境检查通过、计划打印正常）。**真实构建未执行**：当前 worktree 存在另一任务的大量未提交改动（剪贴板同步 / KVM / 任务看板等），真实打包会把这些半成品打进发行包；并且需要内置 Python 运行时下载与签名链。
+- 真实低端硬件性能：移动与低端档位是「真实 Chromium 视口 + CPU ×4 降速」，不等同真机或对应硬件档位实测。
+- Android 端：无真机，固定标记「未验证」，不用浏览器模拟冒充。
 
 验收/复测命令：
 
 ```powershell
 pnpm build:web   # 记录 dist/assets 视觉 chunk 尺寸
+
+# 起一个真实 guest 后端（独立数据目录，避免污染本机数据）
+$env:PORT = '3199'; $env:YZ_HOST = '127.0.0.1'; $env:DATA_DIR = Join-Path $env:TEMP 'yz-acceptance-data'
+node --import tsx apps/server/src/index.ts
+
+# 另一个终端：真实 Chromium 四档验收（报告写入 artifacts/visual-device-acceptance/）
+node scripts/visual-device-acceptance.mjs --api=http://127.0.0.1:3199
 ```
 
 ## 全局约束
