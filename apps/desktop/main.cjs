@@ -2617,7 +2617,8 @@ function createBrowserViewFor(tabId, entry) {
 
   const wc = bv.webContents;
   attachBrowserDebugCollectors(tabId, wc);
-  try { wc.setBackgroundThrottling(true); } catch { /* ignore */ }
+  // 保活页（游戏类）建出来就不节流，避免"切走/后台"时被冻结（与 webview 引擎 register 处同源判据）
+  try { wc.setBackgroundThrottling(!keepAliveOfTab(tabId)); } catch { /* ignore */ }
   // 扩展右键菜单（P3）：BrowserView 引擎的 guest 同样接入扩展 contextMenus
   if (extensionContextMenus) extensionContextMenus.attachToWebContents(wc);
   if (extensionScripting) extensionScripting.attachToWebContents(wc);
@@ -2799,6 +2800,7 @@ function ensureBrowserView(tabId) {
   }
   if (!mainWindow || mainWindow.isDestroyed()) return null;
   const entry = {
+    tabId,                        // 供 applyVisibility 查 keepAliveOfTab：保活页（游戏）摘除时不被节流冻结
     view: null,
     cacheClearPromise: null,
     scrollbarCssKey: null,
@@ -3048,7 +3050,8 @@ function applyVisibility(entry) {
     try { win.removeBrowserView(entry.view); } catch { /* ignore */ }
     try { win.setBrowserView(null); } catch { /* ignore */ }
     try { entry.view.setBounds({ x: 0, y: 0, width: 0, height: 0 }); } catch { /* ignore */ }
-    try { entry.view.webContents.setBackgroundThrottling(true); } catch { /* ignore */ }
+    // 摘除即节流——但保活页（游戏类）除外：切走/收起时若节流会冻结游戏循环，挂机直接报废
+    try { entry.view.webContents.setBackgroundThrottling(!(entry.tabId && keepAliveOfTab(entry.tabId))); } catch { /* ignore */ }
     // R3：摘除即静音 —— 收起右栏/切走 tab 后视频音乐不再出声（开关 MUTE_ON_DETACH）
     if (MUTE_ON_DETACH) { try { entry.view.webContents.setAudioMuted(true); } catch { /* ignore */ } }
     entry.attached = false;
