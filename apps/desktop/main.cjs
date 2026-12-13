@@ -2095,21 +2095,33 @@ async function startServer() {
         env: { ...serverEnv, ELECTRON_RUN_AS_NODE: '1' },
       });
     }
+    // ★ 防 ERR_STREAM_WRITE_AFTER_END：utilityProcess 的 stdout/stderr 可能在 'exit' 之后
+    //   仍投递缓冲块，而 exit 处理器已 logStream.end() → 再 write 会抛未捕获异常、主进程崩
+    //   （表现：后端启动即崩的机器上弹「A JavaScript error occurred in the main process」）。
+    //   统一走带守卫的写入：流已结束/销毁就丢弃迟到块。
+    const safeLogWrite = (d) => {
+      if (!logStream) return;
+      try {
+        if (logStream.writable && !logStream.writableEnded && !logStream.destroyed) logStream.write(d);
+      } catch {
+        /* 流已关闭，忽略迟到块 */
+      }
+    };
     if (logStream) {
-      serverProcess.stdout.on('data', (d) => logStream.write(d));
-      serverProcess.stderr.on('data', (d) => logStream.write(d));
+      serverProcess.stdout.on('data', safeLogWrite);
+      serverProcess.stderr.on('data', safeLogWrite);
     }
     serverProcess.on('error', (err) => {
       const detail = err instanceof Error ? (err.stack || err.message) : String(err);
       const line = `[${stamp()}] 后端进程启动失败: ${detail}\n`;
-      if (logFd !== null) fs.writeSync(logFd, line); else logStream?.write(line);
+      if (logFd !== null) fs.writeSync(logFd, line); else safeLogWrite(line);
       console.error('后端启动失败:', err);
     });
     serverProcess.on('exit', (code) => {
       const line = `\n===== [${stamp()}] 后端退出 code=${code} =====\n`;
-      if (logFd !== null) fs.writeSync(logFd, line); else logStream?.write(line);
+      if (logFd !== null) fs.writeSync(logFd, line); else safeLogWrite(line);
       serverProcess = null;
-      if (logStream) logStream.end();
+      if (logStream) { try { logStream.end(); } catch { /* 已关闭 */ } }
       scheduleBackendRestart(code, detached);
     });
     if (detached && serverProcess) {
