@@ -133,6 +133,34 @@ function verifyApk(apkPath, NEEDLES) {
 }
 
 // ─────────────────── asar（electron）───────────────────
+/**
+ * 扫描一个目录下所有 .js（递归），对每个 needle 统计命中文件数。
+ * 跳过 node_modules（体积大且不含业务种子/文案）。
+ */
+function scanDirForNeedles(rootDir, NEEDLES, hits) {
+  if (!fs.existsSync(rootDir)) return 0;
+  let scanned = 0;
+  const stack = [rootDir];
+  while (stack.length) {
+    const dir = stack.pop();
+    let ents;
+    try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    for (const e of ents) {
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        if (e.name === 'node_modules') continue;
+        stack.push(full);
+      } else if (e.isFile() && e.name.endsWith('.js')) {
+        let text;
+        try { text = fs.readFileSync(full, 'utf8'); } catch { continue; }
+        scanned++;
+        for (const n of NEEDLES) if (text.includes(n)) hits[n]++;
+      }
+    }
+  }
+  return scanned;
+}
+
 function verifyAsar(asarPath, NEEDLES) {
   const fd = fs.openSync(asarPath, 'r');
   const head = Buffer.alloc(16);
@@ -155,7 +183,7 @@ function verifyAsar(asarPath, NEEDLES) {
   const all = walk(idx, '');
   const js = all.filter((f) => /^\/dist\/assets\/.*\.js$/.test(f.path));
   console.log(`[verify] asar: ${asarPath}`);
-  console.log(`[verify] dist/assets JS: ${js.length}`);
+  console.log(`[verify] asar dist/assets JS: ${js.length}`);
 
   const hits = Object.fromEntries(NEEDLES.map((n) => [n, 0]));
   for (const f of js) {
@@ -164,6 +192,18 @@ function verifyAsar(asarPath, NEEDLES) {
     const text = b.toString('utf8');
     for (const n of NEEDLES) if (text.includes(n)) hits[n]++;
   }
+  fs.closeSync(fd);
+
+  // ★ 渲染层与内嵌后端不在 app.asar 里（asar 只装主进程代码）。
+  //   桌面正式发行把前端产物放在 resources/server/web-dist/、后端种子放在 resources/server/dist/，
+  //   必须一并扫描，否则特征串永远 0 命中 → 误报 FAIL（校验器路径假设与打包架构不符）。
+  const resourcesDir = path.dirname(asarPath); // win-unpacked/resources
+  const webDistAssets = path.join(resourcesDir, 'server', 'web-dist', 'assets');
+  const serverDist = path.join(resourcesDir, 'server', 'dist');
+  const scannedWeb = scanDirForNeedles(webDistAssets, NEEDLES, hits);
+  const scannedServer = scanDirForNeedles(serverDist, NEEDLES, hits);
+  console.log(`[verify] web-dist/assets JS: ${scannedWeb}，server/dist JS: ${scannedServer}`);
+
   console.log('[verify] 特征串命中:');
   let allOk = true;
   for (const n of NEEDLES) {
@@ -171,7 +211,6 @@ function verifyAsar(asarPath, NEEDLES) {
     if (!ok) allOk = false;
     console.log(`  ${ok ? '✓' : '✗'} ${n}  (${hits[n]} 个文件)`);
   }
-  fs.closeSync(fd);
   return allOk;
 }
 
