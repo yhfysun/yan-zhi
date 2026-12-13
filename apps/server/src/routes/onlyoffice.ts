@@ -41,9 +41,10 @@ interface OoConfig {
   serverUrl: string;      // 浏览器加载 api.js 的地址（DS 公网/本机地址），如 http://localhost:8080
   reachableHost: string;  // DS 反向访问本服务的基址，如 http://127.0.0.1:3001 或 http://host.docker.internal:3001
   jwtSecret: string;      // 与本服务↔DS 共享的签名密钥
+  dsJwt: boolean;         // 编辑器 config 是否需要签 token 给 DS 校验（复用外部 DS 时多为 false）
 }
 
-const DEFAULT_CONFIG: OoConfig = { enabled: false, serverUrl: '', reachableHost: '', jwtSecret: '' };
+const DEFAULT_CONFIG: OoConfig = { enabled: false, serverUrl: '', reachableHost: '', jwtSecret: '', dsJwt: false };
 
 function readConfig(): OoConfig {
   try {
@@ -87,6 +88,7 @@ router.post('/config', authMiddleware, (req: Request, res: Response) => {
     serverUrl: typeof body.serverUrl === 'string' ? trimSlash(body.serverUrl) : cur.serverUrl,
     reachableHost: typeof body.reachableHost === 'string' ? trimSlash(body.reachableHost) : cur.reachableHost,
     jwtSecret: typeof body.jwtSecret === 'string' && body.jwtSecret ? body.jwtSecret.trim() : cur.jwtSecret,
+    dsJwt: cur.dsJwt,
   };
   if (next.enabled) {
     if (!/^https?:\/\//i.test(next.serverUrl)) { res.status(400).json({ error: '启用需填写 DS 服务地址（http(s)://…）' }); return; }
@@ -115,6 +117,63 @@ router.get('/status', authMiddleware, async (_req: Request, res: Response) => {
   } catch (e: unknown) {
     res.json({ data: { enabled: true, ok: false, detail: `无法连接引擎：${e instanceof Error ? e.message : String(e)}` } });
   }
+});
+
+// ===== 单一开关驱动的自动配置（无损：只检测复用，不安装任何东西）=====
+// 落一次自动配置。始终保证有 jwtSecret（供我们自己的 file/callback 访问令牌用）；
+// dsJwt=false 表示「与外部 DS 不共享密钥」→ 不给编辑器 config 签 token（避免 DS 校验失败）。
+function persistAutoReady(serverUrl: string, reachableHost: string, sharedSecret = false): void {
+  const cur = readConfig();
+  const secret = cur.jwtSecret || crypto.randomBytes(24).toString('hex');
+  writeConfig({
+    enabled: true,
+    serverUrl: trimSlash(serverUrl),
+    reachableHost: trimSlash(reachableHost),
+    jwtSecret: secret,
+    dsJwt: sharedSecret,
+  });
+}
+
+// POST /enable —— 前端唯一入口。秒查复用现成 DS；没找到则起一次无损检测，前端转 /state 轮询。
+// ★ 绝不安装任何东西（不装 Docker、不静默装引擎）；needInstall 时由前端在用户确认后另行处理。
+router.post('/enable', authMiddleware, async (_req: Request, res: Response) => {
+  try {
+    const found = await detectRunningDs();
+    if (found) { persistAutoReady(found.serverUrl, found.reachableHost, false); res.json({ data: { ready: true, method: 'reuse' } }); return; }
+  } catch { /* 探测异常按“没找到”处理 */ }
+  startProvision();
+  res.json({ data: { ready: false, needInstall: true } });
+});
+
+// GET /state —— 轮询：已启用直接就绪；否则回报无损检测结果（复用 / 需要安装）。
+router.get('/state', authMiddleware, async (_req: Request, res: Response) => {
+  const cfg = readConfig();
+  if (cfg.enabled && cfg.serverUrl) {
+    res.json({ data: { ready: true, enabled: true, serverUrl: cfg.serverUrl, message: '引擎已启用' } });
+    return;
+  }
+  const st = getProvisionState();
+  if (st.done && st.method === 'reuse' && st.serverUrl && st.reachableHost) {
+    persistAutoReady(st.serverUrl, st.reachableHost, false);
+    res.json({ data: { ready: true, enabled: true, method: 'reuse', message: '已复用本机引擎' } });
+    return;
+  }
+  res.json({
+    data: {
+      ready: false,
+      enabled: false,
+      detecting: st.running,
+      needInstall: st.done && st.method === 'none',
+      message: st.message,
+    },
+  });
+});
+
+// POST /disable —— 关掉（保留 serverUrl/密钥，下次开关免重配）。
+router.post('/disable', authMiddleware, (_req: Request, res: Response) => {
+  const cur = readConfig();
+  writeConfig({ ...cur, enabled: false });
+  res.json({ data: { ready: false } });
 });
 
 // 签发编辑器配置：DS 用它 + api.js 起一个内嵌编辑器实例。
@@ -156,8 +215,8 @@ router.post('/doc-config', authMiddleware, (req: Request, res: Response) => {
     },
     type: 'desktop',
   };
-  // DS 若开启 JWT，需校验整份 config 的签名 token。
-  config.token = jwt.sign(config, cfg.jwtSecret, { expiresIn: '8h' });
+  // DS 若开启 JWT 且与我们共享密钥，需校验整份 config 的签名 token；复用外部 DS（不共享密钥）时不签，避免校验失败。
+  if (cfg.dsJwt) config.token = jwt.sign(config, cfg.jwtSecret, { expiresIn: '8h' });
 
   res.json({ data: { serverUrl: trimSlash(cfg.serverUrl), config } });
 });

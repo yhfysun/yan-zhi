@@ -34,6 +34,18 @@ export const onlyofficeApi = {
   saveConfig: (patch: OoConfigPatch) => api.post<OoConfigDto>('/office/onlyoffice/config', patch),
   getStatus: () => api.get<OoStatusDto>('/office/onlyoffice/status'),
   getDocConfig: (path: string) => api.post<OoDocConfigDto>('/office/onlyoffice/doc-config', { path }),
+  // 单一开关驱动（后端只做无损检测/复用，绝不擅自安装 Docker 或引擎）
+  enable: () => api.post<{ ready: boolean; method?: string; needInstall?: boolean }>('/office/onlyoffice/enable', {}),
+  disable: () => api.post<{ ready: boolean }>('/office/onlyoffice/disable', {}),
+  getState: () => api.get<{
+    ready: boolean;
+    enabled: boolean;
+    method?: string;
+    detecting?: boolean;
+    needInstall?: boolean;
+    message?: string;
+    serverUrl?: string;
+  }>('/office/onlyoffice/state'),
 };
 
 export type { ApiError };

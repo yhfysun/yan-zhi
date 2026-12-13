@@ -134,16 +134,25 @@
         </template>
         <el-button v-if="xlsPreviewOnly" size="small" text bg @click="openWithSystemApp">本机打开</el-button>
       </template>
-      <!-- Word（.docx）：内嵌为 docx-preview 高保真尽力还原；文本框/浮动图形非 100%，一键用本机 Word/WPS 看真实版式；
-           引擎已启用时可切 OnlyOffice 真·高保内嵌编辑（默认关，零影响现有预览） -->
+      <!-- Word（.docx）：内嵌 docx-preview 高保真尽力还原；一个开关拨开 → 自动检测/复用本机 OnlyOffice 引擎，
+           就绪后可切真·高保内嵌编辑。关态零影响现有预览；后端绝不擅自安装 Docker/引擎。 -->
       <template v-if="kind === 'word'">
         <template v-if="!ooActive">
           <span class="fp-dirty-hint">内嵌预览尽力还原，复杂排版建议本机打开</span>
-          <el-button v-if="ooCfg.enabled" size="small" text bg :loading="ooStarting" @click="ooStart">OnlyOffice 编辑</el-button>
+          <el-button v-if="ooReady" size="small" text bg :loading="ooStarting" @click="ooStart">OnlyOffice 编辑</el-button>
+          <el-switch
+            :model-value="ooReady"
+            :loading="ooDetecting"
+            size="small"
+            inline-prompt
+            active-text="高保"
+            inactive-text="高保"
+            title="OnlyOffice 高保内嵌编辑（自动检测本机引擎）"
+            @change="ooToggle"
+          />
           <el-button size="small" text bg @click="openWithSystemApp">用本机 Word/WPS 打开</el-button>
         </template>
         <el-button v-else size="small" text bg @click="ooStop">返回预览</el-button>
-        <button class="fp-more-btn" title="OnlyOffice 引擎设置" @click="ooOpenCfg"><el-icon :size="15"><Setting /></el-icon></button>
       </template>
     </div>
     <div v-if="loading" class="fp-loading">读取中...</div>
@@ -351,53 +360,11 @@
         </div>
       </div>
     </template>
-
-    <!-- OnlyOffice 引擎设置（默认关）：引擎本体需用户自装，这里只填地址 + 共享密钥 + 探测 -->
-    <el-dialog v-model="ooCfgOpen" title="OnlyOffice 引擎" width="560px" append-to-body>
-      <div class="fp-oo-cfg">
-        <el-alert
-          type="info" :closable="false" show-icon
-          title="引擎不随应用分发，需自行部署"
-          description="OnlyOffice Document Server 是独立服务（Docker / 原生）。填好地址后由应用探测，连不上则自动回退内置预览，不影响任何现有功能。" />
-        <div class="fp-oo-row">
-          <el-switch v-model="ooForm.enabled" active-text="启用 OnlyOffice 内嵌编辑" />
-        </div>
-        <div class="fp-oo-row">
-          <label>引擎服务地址 <span class="fp-oo-tip">（浏览器加载编辑器脚本的地址）</span></label>
-          <el-input v-model="ooForm.serverUrl" placeholder="http://localhost:8080" clearable />
-        </div>
-        <div class="fp-oo-row">
-          <label>本服务可达地址 <span class="fp-oo-tip">（引擎反向访问本应用，用于取文件/保存回写）</span></label>
-          <el-input v-model="ooForm.reachableHost" placeholder="http://127.0.0.1:3001 或 http://host.docker.internal:3001" clearable />
-        </div>
-        <div class="fp-oo-row">
-          <label>共享密钥 JWT Secret
-            <span v-if="ooCfg.hasJwtSecret" class="fp-oo-tip">（已设置，留空表示不修改）</span>
-          </label>
-          <el-input v-model="ooForm.jwtSecret" :placeholder="ooCfg.hasJwtSecret ? '••••••（保持不变）' : '与 Document Server 配置的密钥一致'" show-password clearable />
-        </div>
-        <div class="fp-oo-guide">
-          <div class="fp-oo-guide-title">快速部署（Docker）</div>
-          <pre class="fp-oo-code">docker run -i -t -d -p 8080:80 \
-  -e JWT_ENABLED=true \
-  -e JWT_SECRET=上面的密钥 \
-  onlyoffice/documentserver</pre>
-          <div class="fp-oo-tip">若用 host.docker.internal 作为本服务可达地址，Windows 需在 docker 里映射该主机名。</div>
-        </div>
-        <div v-if="ooStatus.checked" class="fp-oo-status" :class="ooStatus.ok ? 'is-ok' : 'is-bad'">
-          {{ ooStatus.ok ? '● 引擎在线' : '● 引擎离线：' + ooStatus.detail }}
-        </div>
-      </div>
-      <template #footer>
-        <el-button :loading="ooProbing" @click="ooProbe">检测连接</el-button>
-        <el-button type="primary" :loading="ooSaving" @click="ooSaveCfg">保存</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick, reactive } from 'vue';
+import { ref, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue';
 import hljs from '../utils/highlight';
 import { createMarkdownIt, renderMarkdownDoc, enhanceRendered, type TocItem } from '../utils/markdown';
 import { copyText, flashCopied, copySelectionRich, copyElementRich } from '../utils/clipboard';
@@ -405,7 +372,7 @@ import { parseYdoc, toYdoc } from '../utils/ydoc';
 import { stampedFileName } from '../utils/download-name';
 import type { DocumentInstance } from '../utils/document-types';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Document, DocumentCopy, Download, EditPen, FolderOpened, Link, Monitor, More, List, Setting } from '@element-plus/icons-vue';
+import { Document, DocumentCopy, Download, EditPen, FolderOpened, Link, Monitor, More, List } from '@element-plus/icons-vue';
 import { extractPdfPages, extractDocxHtml } from '@yan-zhi/core';
 import { decodeTextBytes, base64ToBytes, looksBinaryBytes, encodingLabel, type TextEncoding } from '@yan-zhi/shared';
 import { renderPdfToImages } from '../utils/pdf-render';
@@ -458,64 +425,71 @@ const docxHtml = ref('');
 const docxMount = ref<HTMLElement | null>(null);
 const docxHi = ref(false);
 
-// ===== OnlyOffice 引擎（真·高保内嵌可编辑，默认关；引擎由用户自装，不进安装包）=====
-// 关态：完全不触碰 docx-preview / mammoth，现有渲染行为零变化。
-// 开态：仅当「引擎已启用 + 健康」时，把 docx 切到 DocsAPI 内嵌编辑器；探测失败自动留原预览。
-const ooCfg = reactive({ enabled: false, serverUrl: '', reachableHost: '', hasJwtSecret: false });
-const ooForm = reactive({ enabled: false, serverUrl: '', reachableHost: '', jwtSecret: '' });
-const ooStatus = reactive({ checked: false, ok: false, detail: '' });
+// ===== OnlyOffice 引擎：一个开关，后端只做无损检测/复用，绝不擅自装 Docker 或引擎 =====
+// 关态：完全不触碰 docx-preview / mammoth，现有渲染零变化。
+// 开态：拨开关 → 后端秒查本机是否已有运行中的引擎；有则自动配好（用户不填任何字段）并显示「OnlyOffice 编辑」。
+//        没有 → 只回报「需要引擎」，绝不静默安装（安装方式待用户另行确认）。
+const ooReady = ref(false);       // 已启用且引擎可达 → 露出编辑入口
+const ooDetecting = ref(false);   // 开关进行中的检测/轮询
+const ooNeedInstall = ref(false); // 开关拨开但本机没有引擎
+const ooMsg = ref('');            // 状态文案（离线/需安装时展示）
 const ooActive = ref(false);
 const ooStarting = ref(false);
-const ooSaving = ref(false);
-const ooProbing = ref(false);
-const ooCfgOpen = ref(false);
 const ooMount = ref<HTMLElement | null>(null);
 let ooEditor: any = null;
 let ooSeq = 0;
 let ooApiLoadedFor = '';
 
-/** 静默读取引擎配置（决定工具栏是否露出「OnlyOffice 编辑」入口的开态）。 */
-async function ooLoadCfg() {
-  const r = await onlyofficeApi.getConfig();
+/** 静默读一次引擎状态（决定工具栏是否露出「OnlyOffice 编辑」入口的开态）。 */
+async function ooLoadState() {
+  const r = await onlyofficeApi.getState();
   if (!('error' in r)) {
-    ooCfg.enabled = r.data.enabled; ooCfg.serverUrl = r.data.serverUrl;
-    ooCfg.reachableHost = r.data.reachableHost; ooCfg.hasJwtSecret = r.data.hasJwtSecret;
+    ooReady.value = !!r.data.ready;
+    ooNeedInstall.value = false;
+    ooMsg.value = r.data.message || '';
   }
 }
 
-/** 服务端代理健康探测（免浏览器 CORS），结果写入 ooStatus。 */
-async function ooProbe() {
-  ooProbing.value = true;
-  try {
-    const r = await onlyofficeApi.getStatus();
-    if (!('error' in r)) { ooStatus.checked = true; ooStatus.ok = r.data.ok; ooStatus.detail = r.data.detail; }
-    else { ooStatus.checked = true; ooStatus.ok = false; ooStatus.detail = r.error; }
-  } finally { ooProbing.value = false; }
-  return ooStatus.ok;
+/** 轮询 /state 直到就绪或确认需要安装（最多 ~12s，够本机扫描端口）。 */
+async function ooPollUntilSettled(): Promise<void> {
+  for (let i = 0; i < 24; i++) {
+    const r = await onlyofficeApi.getState();
+    if (!('error' in r)) {
+      if (r.data.ready) { ooReady.value = true; ooMsg.value = '引擎已就绪'; return; }
+      if (r.data.needInstall) { ooReady.value = false; ooNeedInstall.value = true; ooMsg.value = r.data.message || '本机未检测到运行中的 OnlyOffice 引擎'; return; }
+    }
+    await new Promise((res) => setTimeout(res, 500));
+  }
+  ooNeedInstall.value = true;
+  ooMsg.value = '检测超时';
 }
 
-/** 打开设置弹层时同步一次当前配置到表单。 */
-function ooOpenCfg() {
-  ooForm.enabled = ooCfg.enabled; ooForm.serverUrl = ooCfg.serverUrl;
-  ooForm.reachableHost = ooCfg.reachableHost; ooForm.jwtSecret = '';
-  ooCfgOpen.value = true;
-  if (ooForm.enabled) void ooProbe();
-}
-
-async function ooSaveCfg() {
-  ooSaving.value = true;
+/** 唯一的开关：开=检测/复用，关=停用。全程不弹任何填写框。 */
+async function ooToggle(val: boolean) {
+  if (!val) {
+    await onlyofficeApi.disable();
+    ooReady.value = false; ooNeedInstall.value = false; ooMsg.value = '';
+    if (ooActive.value) ooDestroy();
+    return;
+  }
+  ooDetecting.value = true;
   try {
-    const r = await onlyofficeApi.saveConfig({
-      enabled: ooForm.enabled, serverUrl: ooForm.serverUrl, reachableHost: ooForm.reachableHost,
-      jwtSecret: ooForm.jwtSecret || undefined, // 空 = 保留已存密钥
-    });
-    if ('error' in r) { ElMessage.error(r.error); return; }
-    ooCfg.enabled = r.data.enabled; ooCfg.serverUrl = r.data.serverUrl;
-    ooCfg.reachableHost = r.data.reachableHost; ooCfg.hasJwtSecret = r.data.hasJwtSecret;
-    ooForm.jwtSecret = '';
-    ElMessage.success('引擎配置已保存');
-    if (ooCfg.enabled) await ooProbe();
-  } finally { ooSaving.value = false; }
+    const r = await onlyofficeApi.enable();
+    if (!('error' in r) && r.data.ready) {
+      ooReady.value = true; ooMsg.value = '引擎已就绪';
+    } else {
+      await ooPollUntilSettled();
+      if (ooNeedInstall.value) {
+        // 没找到引擎：开关回拨，给出诚实提示（不自动安装 Docker/引擎）
+        await onlyofficeApi.disable();
+        ElMessage.warning(ooMsg.value || '本机没有可用的引擎，且不会自动安装 Docker');
+      }
+    }
+  } catch (e: any) {
+    ElMessage.error('启用失败：' + (e?.message || e));
+  } finally {
+    ooDetecting.value = false;
+  }
 }
 
 /** 懒加载并注入 DS 的 api.js（同一地址只注一次）。 */
@@ -538,14 +512,11 @@ function loadOoApi(serverUrl: string): Promise<void> {
   });
 }
 
-/** 切到 OnlyOffice 内嵌编辑器：未配置→开设置；不健康→提示并开设置；成功→挂载 DocsAPI。 */
+/** 切到 OnlyOffice 内嵌编辑器（仅在 ooReady 时可点）。 */
 async function ooStart() {
   if (ooActive.value) return;
-  if (!ooCfg.enabled) { ooOpenCfg(); ElMessage.info('OnlyOffice 未启用，请先配置并安装引擎'); return; }
   ooStarting.value = true;
   try {
-    const healthy = ooStatus.checked ? ooStatus.ok : await ooProbe();
-    if (!healthy) { ElMessage.warning('引擎未在线：' + (ooStatus.detail || '请确认 OnlyOffice Document Server 已启动')); ooOpenCfg(); return; }
     const r = await onlyofficeApi.getDocConfig(props.file.path);
     if ('error' in r) { ElMessage.error((r as any).message || r.error || '获取编辑器配置失败'); return; }
     await loadOoApi(r.data.serverUrl);
@@ -1054,7 +1025,7 @@ function onGlobalKeydown(e: KeyboardEvent) {
   e.stopPropagation();
   saveEdit();
 }
-onMounted(() => { document.addEventListener('keydown', onGlobalKeydown, true); void ooLoadCfg(); });
+onMounted(() => { document.addEventListener('keydown', onGlobalKeydown, true); void ooLoadState(); });
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onGlobalKeydown, true);
   // 卸载时回收音视频 Blob URL（tab 关闭 / 组件销毁后不该继续占着整段媒体字节）
