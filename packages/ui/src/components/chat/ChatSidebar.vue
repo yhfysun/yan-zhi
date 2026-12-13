@@ -183,7 +183,7 @@
         </div>
 
         <!-- 各空间节点（顶层；父任务目录下再渲染「子目录」层级，2026-10-17） -->
-        <div v-for="sp in spaceStore.rootSpaces" :key="sp.id" class="tree-node tree-space">
+        <div v-for="sp in visibleRootSpaces" :key="sp.id" class="tree-node tree-space">
           <div
             class="tree-node-head"
             :class="{ 'tree-node-active': spaceStore.currentSpaceId === sp.id }"
@@ -219,7 +219,7 @@
                  父任务目录下的磁盘子文件夹 = 子空间（parentId 指回父空间）。
                  点行 = 选中 + 工作目录同步到子目录；+ = 在子目录下新建任务
                  （子目录已选子线就直接用，没选则弹选线框）。 -->
-            <div v-for="child in spaceStore.childSpacesOf(sp.id)" :key="child.id" class="tree-node tree-space tree-subspace">
+            <div v-for="child in visibleChildSpacesOf(sp.id)" :key="child.id" class="tree-node tree-space tree-subspace">
               <div
                 class="tree-node-head"
                 :class="{ 'tree-node-active': spaceStore.currentSpaceId === child.id }"
@@ -311,7 +311,7 @@
               <!-- 7.4 运行状态徽标：与根列表同款 -->
             </div>
             <EmptyState
-              v-if="!spaceCollapsed[sp.id] && spaceStore.childSpacesOf(sp.id).length === 0 && (!conversationsBySpace[sp.id] || conversationsBySpace[sp.id].length === 0)"
+              v-if="!spaceCollapsed[sp.id] && visibleChildSpacesOf(sp.id).length === 0 && (!conversationsBySpace[sp.id] || conversationsBySpace[sp.id].length === 0)"
               icon="📝"
               :title="search ? '无匹配' : '暂无任务'"
               :action-text="!search && !batchMode ? '新建任务' : undefined"
@@ -446,6 +446,10 @@
     <li @click="openTaskWindow(ctxMenu.conv); closeCtxMenu()">
       <el-icon><Monitor /></el-icon>独立窗口打开
     </li>
+    <!-- 设置可见模式（2026-12-13「任务跨模式」）：让本任务同时出现在多个模式的任务列表里。 -->
+    <li @click="openConvModeDialog(ctxMenu.conv); closeCtxMenu()">
+      <el-icon><Rank /></el-icon>设置可见模式
+    </li>
     <li class="has-submenu">
       <el-icon><Rank /></el-icon>移动到空间
       <el-icon class="submenu-arrow"><ArrowRight /></el-icon>
@@ -528,10 +532,33 @@
       <el-form-item label="目录">
         <div class="space-dir-row">
           <el-input v-model="spaceEditForm.dirPath" placeholder="绑定本地目录（可选）" clearable />
-          <el-button @click="dirPickerVisible = true">
+          <el-button @click="openPrimaryDirPicker">
             <el-icon><FolderOpened /></el-icon>&nbsp;浏览
           </el-button>
         </div>
+      </el-form-item>
+      <!-- 附加目录（2026-12-13「项目可添加多个目录」）：主目录之外再绑若干本地目录，
+           有效目录 = 主目录 + 下列附加目录。资源/文件面会一并纳入。 -->
+      <el-form-item label="附加目录">
+        <div class="space-extra-dirs">
+          <div v-for="(d, i) in spaceEditForm.dirs" :key="i" class="space-dir-row">
+            <el-input v-model="spaceEditForm.dirs[i]" placeholder="附加目录路径" clearable />
+            <el-button @click="openExtraDirPicker(i)">
+              <el-icon><FolderOpened /></el-icon>
+            </el-button>
+            <el-button text type="danger" @click="removeSpaceDir(i)">
+              <el-icon><Delete /></el-icon>
+            </el-button>
+          </div>
+          <el-button size="small" text :icon="Plus" @click="addSpaceDir">添加目录</el-button>
+        </div>
+      </el-form-item>
+      <!-- 可见模式（2026-12-13「目录按模式隔离，可跨模式」）：勾选该目录要在哪些模式侧栏出现。
+           默认当前模式；多选即跨模式显示。 -->
+      <el-form-item label="可见模式">
+        <el-select v-model="spaceEditForm.modes" multiple placeholder="选择该目录可见的模式" style="width: 100%">
+          <el-option v-for="m in modeOptions" :key="m.value" :label="m.label" :value="m.value" />
+        </el-select>
       </el-form-item>
       <el-form-item label="描述">
         <el-input v-model="spaceEditForm.description" type="textarea" :rows="2" placeholder="空间描述（可选）" />
@@ -578,6 +605,23 @@
       </el-form-item>
     </el-form>
   </FormDialog>
+
+  <!-- 任务「设置可见模式」（2026-12-13）：主归属模式（创建时定）之外，勾选额外可见模式。
+       取消勾选主模式无意义（任务会离开它创建的列表），故主模式在选项里默认选中且提示保留。 -->
+  <el-dialog v-model="convModeOpen" title="设置任务可见模式" width="420px" :close-on-click-modal="false" class="compact-dialog">
+    <p class="conv-mode-hint">
+      任务始终在其创建模式「{{ convModePrimaryLabel }}」可见；再勾选其它模式可让它跨模式出现在任务列表里。
+    </p>
+    <el-checkbox-group v-model="convModeSelected" class="conv-mode-group">
+      <el-checkbox v-for="m in modeOptions" :key="m.value" :value="m.value" :disabled="m.value === convModePrimary">
+        {{ m.label }}
+      </el-checkbox>
+    </el-checkbox-group>
+    <template #footer>
+      <el-button @click="convModeOpen = false">取消</el-button>
+      <el-button type="primary" @click="saveConvModes">保存</el-button>
+    </template>
+  </el-dialog>
 
   <!-- 空间目录选择器（桌面端可用原生目录选择，Web 端为内置浏览器） -->
   <WorkspaceDirDialog v-model="dirPickerVisible" :current-path="spaceEditForm.dirPath" @selected="onSpaceDirSelected" />
@@ -687,7 +731,7 @@ import type { Conversation } from '@yan-zhi/shared';
 // 来源标记的白名单常量取自 core（别在模板里写 'browser-page' 字面量）
 import { CONV_SOURCE_BROWSER_PAGE } from '@yan-zhi/core';
 import { useChat } from '../../composables/chat/useChat';
-import { activeMode, setMode } from '../../stores/mode';
+import { activeMode, setMode, allModeDefs, isModeAvailable } from '../../stores/mode';
 import { setOfficePanel } from '../../stores/officeWorkbench';
 import { useTaskRowActions } from '../../composables/useTaskRowActions';
 import { bindLongPress } from '../../composables/useLongPress';
@@ -785,6 +829,8 @@ const {
   openConvMenu, selectedConvIds, renamingId, renamingTitle, renameInputRef,
   filteredConversations, startNewChat, batchSelectAll, batchDeleteConvs,
   rootConversations, conversationsBySpace, spaceCollapsed, toggleSpaceCollapse, rootCollapsed, toggleRootCollapse,
+  // 目录按模式隔离（2026-12-13）
+  visibleRootSpaces, visibleChildSpacesOf,
   // 置顶分组（2026-10-09）
   pinnedRootConversations, unpinnedRootConversations, pinnedCollapsed, togglePinnedCollapse,
   spaceStore, openSpaceMenu, openSpaceEdit, openSpaceCreate, showSpaceEdit, spaceEditForm,
@@ -1005,12 +1051,58 @@ const isTouchShell = useMobileShell();
 
 // ===== 空间目录选择：浏览本地目录，选完自动回填路径，名称留空时以目录名带出 =====
 const dirPickerVisible = ref(false);
+// 目录选择目标：'primary' = 主目录（dirPath）；number = 附加目录 dirs 的下标（2026-12-13 多目录）
+const dirPickTarget = ref<'primary' | number>('primary');
 function onSpaceDirSelected(path: string) {
+  if (typeof dirPickTarget.value === 'number') {
+    const i = dirPickTarget.value;
+    if (i >= 0 && i < spaceEditForm.value.dirs.length) spaceEditForm.value.dirs[i] = path;
+    dirPickTarget.value = 'primary';
+    return;
+  }
   spaceEditForm.value.dirPath = path;
   if (!spaceEditForm.value.name.trim() && path) {
     const sep = path.includes('\\') ? '\\' : '/';
     const base = path.split(sep).filter(Boolean).pop() || '';
     if (base) spaceEditForm.value.name = base.replace(/[:.]$/, '');
+  }
+}
+function openPrimaryDirPicker() { dirPickTarget.value = 'primary'; dirPickerVisible.value = true; }
+function openExtraDirPicker(i: number) { dirPickTarget.value = i; dirPickerVisible.value = true; }
+function addSpaceDir() { spaceEditForm.value.dirs.push(''); }
+function removeSpaceDir(i: number) { spaceEditForm.value.dirs.splice(i, 1); }
+
+// 可见模式多选选项（2026-12-13）：运行时可用模式清单（内置 + 已启用插件模式）
+const modeOptions = computed(() =>
+  allModeDefs.value.filter((d) => isModeAvailable(d.key)).map((d) => ({ value: d.key, label: d.label })));
+
+// ── 任务「设置可见模式」（2026-12-13）──────────────────────────────────────────
+const convModeOpen = ref(false);
+const convModeId = ref('');
+const convModePrimary = ref('office');
+const convModeSelected = ref<string[]>([]);
+const convModePrimaryLabel = computed(() => modeOptions.value.find((m) => m.value === convModePrimary.value)?.label || convModePrimary.value);
+function openConvModeDialog(conv: any) {
+  if (!conv?.id) return;
+  convModeId.value = conv.id;
+  convModePrimary.value = conv.mode || 'office';
+  // 初值：主模式 ∪ 已选额外模式（去重），保证主模式始终在选中态。
+  const extra = Array.isArray(conv.modes) ? conv.modes : [];
+  convModeSelected.value = Array.from(new Set([convModePrimary.value, ...extra]));
+  convModeOpen.value = true;
+}
+async function saveConvModes() {
+  const id = convModeId.value;
+  if (!id) return;
+  // 落库只存「额外」可见模式（去掉主模式），[] → 清回仅主模式。
+  const extra = convModeSelected.value.filter((m) => m !== convModePrimary.value);
+  try {
+    await store.updateConversation(id, { modes: extra });
+    ElMessage.success('已更新任务可见模式');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '更新失败');
+  } finally {
+    convModeOpen.value = false;
   }
 }
 
@@ -1214,5 +1306,30 @@ onBeforeUnmount(() => {
 .task-tab-switched > :not(.task-panel-switch) {
   flex: 1;
   min-height: 0;
+}
+
+/* 多目录 / 多模式（2026-12-13） */
+.space-extra-dirs {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  gap: 6px;
+}
+.space-extra-dirs .space-dir-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 6px;
+}
+.conv-mode-hint {
+  margin: 0 0 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+}
+.conv-mode-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
 }
 </style>

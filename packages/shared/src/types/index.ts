@@ -194,6 +194,9 @@ export interface Conversation {
    *   插件 shop-ops 贡献独立控制台）。
    */
   mode?: 'office' | 'dev' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'shop' | 'learning' | 'visual-learning';
+  /** 额外可见模式（2026-12-13「任务也可跨模式」）：在 `mode`（主归属，创建时定、不变）之外，
+   *  让任务同时出现在这些模式的列表里。空/未设置 → 仅 `mode`。 */
+  modes?: string[];
   /**
    * 运维会话绑定的服务器连接 id（2026-10-21）。
    *
@@ -264,6 +267,12 @@ export interface Space {
   parentId?: string;
   /** 类型在该目录下的覆盖配置（confirmBatchSize 等）。JSON 字符串。 */
   taskConfigJson?: string;
+  /** 该目录可见的模式 key 数组（2026-12-13「目录按模式隔离 + 可跨模式」）。
+   *  一个目录可选多个模式 → 在这些模式的侧栏都出现。空/未设置 → 视为 ['office']。 */
+  modes?: string[];
+  /** 附加绑定的本地目录（2026-12-13「项目可添加多个目录」）。主目录仍是 dirPath；
+   *  有效目录 = 去重(dirPath + dirs)。 */
+  dirs?: string[];
   sortOrder: number;
   createdAt: number;
   updatedAt: number;

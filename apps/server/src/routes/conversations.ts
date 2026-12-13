@@ -68,8 +68,10 @@ router.get('/', (req: Request, res: Response) => {
   const params: unknown[] = [userId];
   // 非法 mode 视为「不过滤」而不是「查不到」：前端传错值时不该让用户看到空列表
   if (mode && isValidMode(mode)) {
-    conds.push(`COALESCE(NULLIF(mode, ''), 'office') = ?`);
-    params.push(mode);
+    // 主归属（mode 列）命中，**或** 多模式（modes_json 里含该 token）命中。
+    //   mode key 受 [a-z][a-z0-9-] 约束，用带引号 token 做 instr 匹配安全（不会误配子串）。
+    conds.push(`(COALESCE(NULLIF(mode, ''), 'office') = ? OR instr(COALESCE(modes_json, ''), '"' || ? || '"') > 0)`);
+    params.push(mode, mode);
   }
   // 来源过滤（2026-10-16，页面内对话的历史入口）：按 source 拉，与 mode **正交** ——
   //   历史弹窗要看的是"所有页面对话"，不能因为用户此刻待在 dev 模式就查不到那些页面对话。
@@ -161,10 +163,14 @@ router.post('/archive-all', (req: Request, res: Response) => {
 // POST /api/conversations
 router.post('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
-  const { title, platformId, modelId, agentId, spaceId, permissionMode, mode, taskType, source, sourceMeta, opsConnectionId } = req.body || {};
+  const { title, platformId, modelId, agentId, spaceId, permissionMode, mode, modes, taskType, source, sourceMeta, opsConnectionId } = req.body || {};
   if (!title) { res.status(400).json({ error: '标题为必填项' }); return; }
   const id = uuid();
   const now = Date.now();
+  // 额外可见模式（2026-12-13）：去重去空、只留合法 key；与主 mode 重复项无妨（读取侧并集）。
+  const modesJson = Array.isArray(modes)
+    ? JSON.stringify(Array.from(new Set(modes.filter((x: unknown): x is string => typeof x === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(x)))))
+    : null;
   // 未指定智能体时默认绑定 a_default_assistant，确保子智能体/工具挂载生效
   let resolvedAgentId = agentId || null;
   if (!resolvedAgentId) {
@@ -172,10 +178,11 @@ router.post('/', (req: Request, res: Response) => {
     if (def) resolvedAgentId = 'a_default_assistant';
   }
   db.prepare(
-    'INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, permission_mode, mode, task_type, title_source, source, source_meta_json, ops_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, permission_mode, mode, modes_json, task_type, title_source, source, source_meta_json, ops_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(id, userId, title, resolvedAgentId, platformId || null, modelId || null, spaceId || null, '[]', '[]', 0, normalizePermissionMode(permissionMode),
     // 归属模式：前端建会话时带上当前模式；缺省 office（与存量迁移口径一致）
     isValidMode(String(mode)) ? String(mode) : 'office',
+    modesJson,
     // 任务级任务类型（2026-10-14「父任务」层）：多任务目录里本条任务选中的子线；
     // 空 = 跟随目录（space.task_type）。父类型也允许落在会话上（选线前的占位由注入侧兜）。
     taskType ? String(taskType) : null,
@@ -223,6 +230,15 @@ router.patch('/:id', (req: Request, res: Response) => {
   if (req.body.taskType !== undefined) {
     sets.push('task_type = ?');
     vals.push(req.body.taskType ? String(req.body.taskType) : null);
+  }
+  // modes（额外可见模式，2026-12-13）：传数组即整体覆盖 modes_json；空数组 → NULL（仅主 mode）。
+  //   ★ 不改 mode 列：主归属仍是创建模式，智能体绑定等既有语义不受影响。
+  if (req.body.modes !== undefined) {
+    const cleaned = Array.isArray(req.body.modes)
+      ? Array.from(new Set((req.body.modes as unknown[]).filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(x))))
+      : [];
+    sets.push('modes_json = ?');
+    vals.push(cleaned.length ? JSON.stringify(cleaned) : null);
   }
   // ★ 标题来源收口（2026-10-11）：只要本次 PATCH 带了 title，就一律视为用户手动改名
   //   → title_source 强制置 'user'（LLM 自动生成的标题是 title_source='auto'/'llm' 行，

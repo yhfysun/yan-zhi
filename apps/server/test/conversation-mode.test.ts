@@ -18,8 +18,9 @@ import { fileURLToPath } from 'node:url';
 //   回退 sql.js WASM，接口面同构），本地/CI/移动端三种环境都能跑。
 import { openSqlite, type YzSqliteDb } from '../src/services/sqlite-driver.js';
 
-/** 与 routes/conversations.ts 里 GET / 的过滤 SQL 逐字一致的片段 */
-const MODE_FILTER = `COALESCE(NULLIF(mode, ''), 'office') = ?`;
+/** 与 routes/conversations.ts 里 GET / 的过滤 SQL 逐字一致的片段。
+ *  ★ 2026-12-13「任务跨模式」：除主归属 mode 命中外，modes_json 含该模式 token 也算命中。 */
+const MODE_FILTER = `(COALESCE(NULLIF(mode, ''), 'office') = ? OR instr(COALESCE(modes_json, ''), '"' || ? || '"') > 0)`;
 
 /**
  * 从实现源码抽取 `VALID_MODES` 白名单（而非手写第二份清单）。
@@ -52,7 +53,9 @@ async function mkDb() {
       mode TEXT,
       updated_at INTEGER NOT NULL,
       -- 生命周期三列（2026-10-16）：列表 SQL 带 lifecycle 过滤，缺列 = no such column
-      archived_at INTEGER, deleted_at INTEGER, last_activity_at INTEGER
+      archived_at INTEGER, deleted_at INTEGER, last_activity_at INTEGER,
+      -- 多模式归属（2026-12-13）：主 mode 之外额外可见模式的 JSON 数组，NULL = 仅主 mode
+      modes_json TEXT
     );
   `);
   const ins = db.prepare('INSERT INTO conversation (id, user_id, title, mode, updated_at) VALUES (?, ?, ?, ?, ?)');
@@ -85,7 +88,7 @@ function listOf(db: YzSqliteDb, userId: string, mode: string) {
     .prepare(
       `SELECT id FROM conversation WHERE user_id = ? AND ${MODE_FILTER} ORDER BY updated_at DESC`,
     )
-    .all(userId, mode) as Array<{ id: string }>;
+    .all(userId, mode, mode) as Array<{ id: string }>;
 }
 
 describe('会话按模式隔离 · 过滤 SQL 口径', () => {
@@ -161,5 +164,43 @@ describe('会话按模式隔离 · 建表与迁移约束', () => {
     db.prepare('INSERT INTO conversation (id, user_id, title, mode, updated_at) VALUES (?, ?, ?, NULL, ?)')
       .run('c_insert_null', 'guest', 'x', 999);
     expect(listOf(db, 'guest', 'office').map((r) => r.id)).toContain('c_insert_null');
+  });
+});
+
+// ★ 任务跨模式（2026-12-13 用户拍板）：会话除主归属 mode 外，可经 modes_json 同时出现在多个模式列表。
+describe('会话跨模式可见 · modes_json', () => {
+  let db: YzSqliteDb;
+  beforeEach(async () => {
+    db = await mkDb();
+    // 一条 office 主归属、额外可见 dev 的任务
+    db.prepare("INSERT INTO conversation (id, user_id, title, mode, modes_json, updated_at) VALUES ('c_x', 'guest', '跨模式任务', 'office', '[\"office\",\"dev\"]', 700)").run();
+    // 一条 wf 主归属、额外可见 office 的任务（token 子串防误配样本）
+    db.prepare("INSERT INTO conversation (id, user_id, title, mode, modes_json, updated_at) VALUES ('c_y', 'guest', 'wf跨office', 'wf', '[\"office\"]', 800)").run();
+  });
+  afterEach(() => db.close());
+
+  it('额外模式命中：office 任务在 dev 列表里可见', () => {
+    const dev = listOf(db, 'guest', 'dev').map((r) => r.id);
+    expect(dev).toContain('c_dev');   // 主归属 dev
+    expect(dev).toContain('c_x');     // modes_json 含 dev
+  });
+
+  it('主归属仍生效：office 列表含主 office 与额外 office 的行', () => {
+    const office = listOf(db, 'guest', 'office').map((r) => r.id);
+    expect(office).toContain('c_x');   // 主 office
+    expect(office).toContain('c_y');   // modes_json 含 office
+  });
+
+  it('★ token 带引号匹配，不误配子串模式（如 sec 不应命中 "office" 里的片段）', () => {
+    // modes_json 含 "office" 的行，不应出现在 sec 列表
+    const sec = listOf(db, 'guest', 'sec').map((r) => r.id);
+    expect(sec).not.toContain('c_x');
+    expect(sec).not.toContain('c_y');
+    // 且只含主归属 sec 的样本
+    expect(sec).toEqual(['c_sec']);
+  });
+
+  it('modes_json 为 NULL 的旧行不受影响（仍只按主 mode 命中）', () => {
+    expect(listOf(db, 'guest', 'rpa').map((r) => r.id)).toEqual(['c_rpa']);
   });
 });

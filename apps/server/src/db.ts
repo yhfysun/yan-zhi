@@ -1097,6 +1097,30 @@ try { db.exec("UPDATE conversation SET mode = 'office' WHERE mode = 'douyin'"); 
 // 列表查询是「按模式 + 用户」过滤并按 updated_at 排序，走复合索引
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_mode ON conversation(user_id, mode, updated_at)'); } catch {}
 
+// ── 目录/任务「多模式归属」+ 目录「多绑定」（2026-12-13 用户拍板）────────────────
+// 缺陷：space 无 mode 字段 → 侧栏把所有模式的目录都列进当前模式（小说模式混进办公目录）。
+// 方案：目录/任务都可归属**多个模式**（跨模式显示），目录还能绑**多个本地目录**。
+//   space.modes_json：目录可见模式 key 的 JSON 数组，NULL → 视为 ["office"]。
+//   space.dirs_json ：附加绑定目录的 JSON 数组（主目录仍是 dir_path）。
+//   conversation.modes_json：在 mode 之外**额外**可见的模式数组，NULL → 仅 [mode]。
+//     mode 列语义不变（仍是创建/主归属模式，智能体绑定等既有逻辑不受影响）。
+try { db.exec("ALTER TABLE space ADD COLUMN modes_json TEXT"); } catch {}
+try { db.exec("ALTER TABLE space ADD COLUMN dirs_json TEXT"); } catch {}
+try { db.exec("ALTER TABLE conversation ADD COLUMN modes_json TEXT"); } catch {}
+// 存量目录归属回填（幂等：只动 modes_json 仍为 NULL 的行）——
+//   取该目录下会话 mode 的去重并集；目录内没有会话 → ["office"]（与存量会话归属口径一致）。
+try {
+  const pending = db.prepare("SELECT id FROM space WHERE modes_json IS NULL").all() as Array<{ id: string }>;
+  const setModes = db.prepare("UPDATE space SET modes_json = ? WHERE id = ?");
+  for (const sp of pending) {
+    const rows = db.prepare(
+      "SELECT DISTINCT COALESCE(NULLIF(mode, ''), 'office') AS m FROM conversation WHERE space_id = ?",
+    ).all(sp.id) as Array<{ m: string }>;
+    const modes = rows.length ? rows.map((r) => r.m) : ['office'];
+    setModes.run(JSON.stringify(modes), sp.id);
+  }
+} catch { /* 回填失败不阻塞启动；读取侧对 NULL 有 ["office"] 兜底 */ }
+
 // ── 会话生命周期三列（2026-10-16「归档 + 回收站」，必须与 core/db/schema.ts 同步）──
 // ★ 一律用 **nullable 时间戳**而不是 0/1 布尔：既表达"是否处于该状态"又携带"何时进入"。
 //   NULL = 不在该状态。依据：

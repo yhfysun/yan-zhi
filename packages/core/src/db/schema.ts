@@ -991,6 +991,23 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
   // 迁移：space 新增 parent_id 列（2026-10-17「父任务目录」：子目录=子空间，挂在父任务目录下）。
   //   NULL = 顶层空间；服务端 sync-subdirs 负责把磁盘子文件夹收编成子空间。
   try { await execFn(`ALTER TABLE space ADD COLUMN parent_id TEXT;`); } catch { /* 列已存在 */ }
+  // 迁移：目录/任务「多模式归属」+ 目录「多绑定」（2026-12-13 用户拍板，与 server/db.ts 成对）。
+  //   space.modes_json：目录可见模式 key 的 JSON 数组，NULL/空 → 视为 ["office"]。
+  //   space.dirs_json ：附加绑定目录的 JSON 数组（主目录仍是 dir_path）。
+  //   conversation.modes_json：在 mode 之外额外可见的模式数组，NULL → 仅 [mode]。
+  try { await execFn(`ALTER TABLE space ADD COLUMN modes_json TEXT;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE space ADD COLUMN dirs_json TEXT;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE conversation ADD COLUMN modes_json TEXT;`); } catch { /* 列已存在 */ }
+  // 存量目录归属回填（幂等：只动 modes_json IS NULL 的行）——取该目录下会话 mode 去重并集，
+  //   无会话 → ["office"]。用 JSON1 的 json_group_array（better-sqlite3 默认编译进）；
+  //   万一 JSON1 不可用则退回把所有空值目录归 office（读取侧对 NULL 也有 ["office"] 兜底）。
+  try {
+    await execFn(`UPDATE space SET modes_json = COALESCE(NULLIF((SELECT json_group_array(m) FROM (
+        SELECT DISTINCT COALESCE(NULLIF(mode,''),'office') AS m FROM conversation WHERE conversation.space_id = space.id
+      )),'[]'),'["office"]') WHERE modes_json IS NULL;`);
+  } catch {
+    try { await execFn(`UPDATE space SET modes_json = '["office"]' WHERE modes_json IS NULL;`); } catch { /* 跳过 */ }
+  }
   // 迁移完成后创建引用 space_id 的索引（旧库迁移场景：旧 conversation 表无 space_id 列）
   try { await execFn(`CREATE INDEX IF NOT EXISTS idx_conversation_space ON conversation(space_id);`); } catch { /* 索引已存在 */ }
   // 迁移：message 表新增子智能体关联字段（子智能体中间过程持久化）

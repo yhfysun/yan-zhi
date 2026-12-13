@@ -19,11 +19,52 @@ function rowToSpace(r: any) {
     taskType: r.task_type ?? null,
     taskConfigJson: r.task_config_json ?? null,
     parentId: r.parent_id ?? null,
+    // 多模式归属 / 多目录（2026-12-13）：解析 JSON 列，坏值/空一律兜底。
+    modes: parseJsonArray(r.modes_json),
+    dirs: parseJsonArray(r.dirs_json),
     sortOrder: r.sort_order ?? 0,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
 }
+
+/** 解析 JSON 数组列：非数组 / 解析失败 / 空 → []。元素只保留非空字符串。 */
+function parseJsonArray(raw: unknown): string[] {
+  if (typeof raw !== 'string' || !raw.trim()) return [];
+  try {
+    const v = JSON.parse(raw);
+    if (!Array.isArray(v)) return [];
+    return v.filter((x): x is string => typeof x === 'string' && !!x.trim());
+  } catch {
+    return [];
+  }
+}
+
+/** 规范化模式数组入参：去重、去空、限制为合法 key 形态（[a-z][a-z0-9-]{1,31}）。 */
+function normalizeModes(input: unknown): string[] | null {
+  if (!Array.isArray(input)) return null;
+  const out: string[] = [];
+  for (const x of input) {
+    if (typeof x === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(x) && !out.includes(x)) out.push(x);
+  }
+  return out;
+}
+
+/** 规范化目录数组入参：去重、去空、去首尾斜杠差异后比较。 */
+function normalizeDirs(input: unknown): string[] | null {
+  if (!Array.isArray(input)) return null;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const x of input) {
+    if (typeof x !== 'string') continue;
+    const t = x.trim();
+    if (!t) continue;
+    const key = t.replace(/[\\/]+$/, '');
+    if (!seen.has(key)) { seen.add(key); out.push(t); }
+  }
+  return out;
+}
+
 
 // GET /api/spaces —— 列出当前用户的所有空间（按 sort_order 升序、updated_at 降序）
 //
@@ -40,7 +81,7 @@ router.get('/', (req: Request, res: Response) => {
 // POST /api/spaces —— 创建空间
 router.post('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
-  const { name, dirPath, description, sortOrder, parentId } = req.body || {};
+  const { name, dirPath, description, sortOrder, parentId, modes, dirs } = req.body || {};
   if (!name) { res.status(400).json({ error: '名称为必填项' }); return; }
   // parent_id（2026-10-17 父任务目录）：给了就必须合法（存在 / 不是自己 / 只允许两级）
   if (parentId) {
@@ -49,9 +90,15 @@ router.post('/', (req: Request, res: Response) => {
   }
   const id = uuid();
   const now = Date.now();
+  const modesArr = normalizeModes(modes);
+  const dirsArr = normalizeDirs(dirs);
   db.prepare(
-    'INSERT INTO space (id, user_id, name, dir_path, description, parent_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, userId, name, dirPath || null, description || null, parentId || null, sortOrder ?? 0, now, now);
+    'INSERT INTO space (id, user_id, name, dir_path, description, parent_id, sort_order, modes_json, dirs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, userId, name, dirPath || null, description || null, parentId || null, sortOrder ?? 0,
+    // 缺省归属当前由前端传；没传 → office（与存量迁移口径一致）
+    JSON.stringify(modesArr && modesArr.length ? modesArr : ['office']),
+    dirsArr && dirsArr.length ? JSON.stringify(dirsArr) : null,
+    now, now);
   // ★ 建空间时**不建资源目录**：目录骨架只在设任务类型时建（见 setSpaceTaskType）。
   //   用户明确："没有任务类型默认目录不需要建立" —— 没绑类型的空间是零散任务容器。
   const row = db.prepare('SELECT * FROM space WHERE id = ?').get(id);
@@ -91,6 +138,16 @@ router.patch('/:id', async (req: Request, res: Response) => {
   }
   if (req.body.taskConfigJson !== undefined) {
     sets.push('task_config_json = ?'); vals.push(req.body.taskConfigJson || null);
+  }
+  // modes（多模式归属，2026-12-13）：传数组即整体覆盖；空数组按 ['office'] 兜底避免目录"消失"。
+  if (req.body.modes !== undefined) {
+    const m = normalizeModes(req.body.modes);
+    sets.push('modes_json = ?'); vals.push(JSON.stringify(m && m.length ? m : ['office']));
+  }
+  // dirs（多目录，2026-12-13）：传数组即整体覆盖；空 → NULL。
+  if (req.body.dirs !== undefined) {
+    const d = normalizeDirs(req.body.dirs);
+    sets.push('dirs_json = ?'); vals.push(d && d.length ? JSON.stringify(d) : null);
   }
   if (sets.length > 0) {
     sets.push('updated_at = ?'); vals.push(Date.now());

@@ -20,10 +20,22 @@ function rowToSpace(r: any): Space {
     taskType: r.task_type ?? r.taskType ?? undefined,
     taskConfigJson: r.task_config_json ?? r.taskConfigJson ?? undefined,
     parentId: r.parent_id ?? r.parentId ?? undefined,
+    // 多模式归属 / 多目录（2026-12-13）：server 已解析成数组；本地库行是 JSON 列，这里兜底解析。
+    modes: normalizeArr(r.modes ?? r.modes_json),
+    dirs: normalizeArr(r.dirs ?? r.dirs_json),
     sortOrder: r.sort_order ?? r.sortOrder ?? 0,
     createdAt: r.created_at ?? r.createdAt,
     updatedAt: r.updated_at ?? r.updatedAt,
   };
+}
+
+/** 接受数组或 JSON 字符串，统一成去重去空的字符串数组；坏值 → []。 */
+function normalizeArr(v: unknown): string[] {
+  if (Array.isArray(v)) return v.filter((x): x is string => typeof x === 'string' && !!x.trim());
+  if (typeof v === 'string' && v.trim()) {
+    try { const p = JSON.parse(v); if (Array.isArray(p)) return p.filter((x): x is string => typeof x === 'string' && !!x.trim()); } catch { /* ignore */ }
+  }
+  return [];
 }
 
 export const useSpaceStore = defineStore('space', () => {
@@ -79,10 +91,11 @@ export const useSpaceStore = defineStore('space', () => {
     }
   }
 
-  async function createSpace(data: { name: string; dirPath?: string; description?: string; parentId?: string }): Promise<string> {
+  async function createSpace(data: { name: string; dirPath?: string; description?: string; parentId?: string; modes?: string[]; dirs?: string[] }): Promise<string> {
     if (isServerMode()) {
       const r = await api.post<any>('/spaces', {
         name: data.name, dirPath: data.dirPath, description: data.description, parentId: data.parentId,
+        modes: data.modes, dirs: data.dirs,
       });
       if ('data' in r) {
         const space = rowToSpace(r.data);
@@ -95,8 +108,11 @@ export const useSpaceStore = defineStore('space', () => {
     const id = uid('sp_');
     const now = Date.now();
     await adapter.db.exec(
-      'INSERT INTO space (id, name, dir_path, description, parent_id, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, data.name, data.dirPath || null, data.description || null, data.parentId || null, 0, now, now],
+      'INSERT INTO space (id, name, dir_path, description, parent_id, sort_order, modes_json, dirs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, data.name, data.dirPath || null, data.description || null, data.parentId || null, 0,
+        JSON.stringify(data.modes && data.modes.length ? data.modes : ['office']),
+        data.dirs && data.dirs.length ? JSON.stringify(data.dirs) : null,
+        now, now],
     );
     await loadSpaces();
     return id;
@@ -111,7 +127,7 @@ export const useSpaceStore = defineStore('space', () => {
     return createSpace({ name, dirPath });
   }
 
-  async function updateSpace(id: string, patch: { name?: string; dirPath?: string; description?: string; sortOrder?: number; taskType?: string | null; taskConfigJson?: string | null; parentId?: string | null }) {
+  async function updateSpace(id: string, patch: { name?: string; dirPath?: string; description?: string; sortOrder?: number; taskType?: string | null; taskConfigJson?: string | null; parentId?: string | null; modes?: string[]; dirs?: string[] }) {
     if (isServerMode()) {
       const body: any = {};
       if (patch.name !== undefined) body.name = patch.name;
@@ -121,6 +137,8 @@ export const useSpaceStore = defineStore('space', () => {
       if (patch.taskType !== undefined) body.taskType = patch.taskType;
       if (patch.taskConfigJson !== undefined) body.taskConfigJson = patch.taskConfigJson;
       if (patch.parentId !== undefined) body.parentId = patch.parentId;
+      if (patch.modes !== undefined) body.modes = patch.modes;
+      if (patch.dirs !== undefined) body.dirs = patch.dirs;
       if (Object.keys(body).length === 0) return;
       await api.patch(`/spaces/${id}`, body);
     } else {
@@ -132,6 +150,8 @@ export const useSpaceStore = defineStore('space', () => {
       if (patch.description !== undefined) { sets.push('description = ?'); params.push(patch.description || null); }
       if (patch.sortOrder !== undefined) { sets.push('sort_order = ?'); params.push(patch.sortOrder); }
       if (patch.parentId !== undefined) { sets.push('parent_id = ?'); params.push(patch.parentId || null); }
+      if (patch.modes !== undefined) { sets.push('modes_json = ?'); params.push(JSON.stringify(patch.modes && patch.modes.length ? patch.modes : ['office'])); }
+      if (patch.dirs !== undefined) { sets.push('dirs_json = ?'); params.push(patch.dirs && patch.dirs.length ? JSON.stringify(patch.dirs) : null); }
       if (sets.length === 0) return;
       sets.push('updated_at = ?'); params.push(Date.now());
       params.push(id);

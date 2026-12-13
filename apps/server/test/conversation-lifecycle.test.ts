@@ -88,6 +88,8 @@ function seed() {
       title_source TEXT DEFAULT 'auto',
       permission_mode TEXT DEFAULT 'readonly',
       mode TEXT DEFAULT 'office',
+      -- 多模式归属（2026-12-13）：GET 列表过滤 SQL 引用 modes_json，夹具必须带列。
+      modes_json TEXT,
       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       archived_at INTEGER, deleted_at INTEGER, last_activity_at INTEGER,
       task_plan_json TEXT,

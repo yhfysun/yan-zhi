@@ -1637,8 +1637,14 @@ function createChat() {  const router = useRouter();
     // ★ 模式隔离（2026-10-31）：任务列表只显示**当前模式**的会话。
     //   此前开发模式里会列出办公模式的会话（用户实报「切到开发，任务里还是别的模式的任务」）。
     //   旧数据没有 mode 字段 → 归 office（它们都是模式化之前建的）。
+    // ★ 2026-12-13「任务跨模式」：会话可归属多个模式（mode 主归属 + modes 额外可见），
+    //   任一命中当前模式即显示。
     const mode = activeMode.value;
-    list = list.filter((c) => ((c as { mode?: string }).mode || 'office') === mode);
+    list = list.filter((c) => {
+      const cm = (c as { mode?: string; modes?: string[] });
+      if ((cm.mode || 'office') === mode) return true;
+      return Array.isArray(cm.modes) && cm.modes.includes(mode);
+    });
     if (!search.value.trim()) return list;
     const q = search.value.trim().toLowerCase();
     return list.filter((c) => c.title.toLowerCase().includes(q));
@@ -1670,6 +1676,21 @@ function createChat() {  const router = useRouter();
     }
     return map;
   });
+
+  // ★ 目录按模式隔离（2026-12-13 用户实报「小说模式把办公目录也列进来了」）：
+  //   space 现在带 modes（可见模式数组，空 → office）。侧栏只渲染**当前模式可见**的目录。
+  //   一个目录可归属多个模式 → 在这些模式的侧栏都出现（跨模式显示）。
+  function spaceVisibleInMode(sp: { modes?: string[] }, mode: string): boolean {
+    const ms = sp.modes && sp.modes.length ? sp.modes : ['office'];
+    return ms.includes(mode);
+  }
+  /** 当前模式可见的顶层目录（替代裸 spaceStore.rootSpaces 渲染） */
+  const visibleRootSpaces = computed(() =>
+    spaceStore.rootSpaces.filter((sp) => spaceVisibleInMode(sp, activeMode.value)));
+  /** 某父目录下、当前模式可见的子目录 */
+  function visibleChildSpacesOf(parentId: string) {
+    return spaceStore.childSpacesOf(parentId).filter((sp) => spaceVisibleInMode(sp, activeMode.value));
+  }
   /** 空间折叠状态（持久化到 localStorage） */
   const SPACE_COLLAPSE_KEY = 'yz_space_collapsed';
   const spaceCollapsed = ref<Record<string, boolean>>((() => {
@@ -2029,7 +2050,7 @@ function createChat() {  const router = useRouter();
   const showSpaceEdit = ref(false);
   // taskType：目录绑定的任务类型（「目录即任务」）。空串 = 通用。
   // parentId：非空 = 本空间是父任务目录下的「子目录」（创建模式可由父目录右键预置）。
-  const spaceEditForm = ref({ id: '', name: '', dirPath: '', description: '', taskType: '', parentId: '' });
+  const spaceEditForm = ref<{ id: string; name: string; dirPath: string; description: string; taskType: string; parentId: string; modes: string[]; dirs: string[] }>({ id: '', name: '', dirPath: '', description: '', taskType: '', parentId: '', modes: [], dirs: [] });
   const spaceMenuTarget = ref<{ x: number; y: number; space: any } | null>(null);
 
   /**
@@ -2076,7 +2097,7 @@ function createChat() {  const router = useRouter();
     const sep = p.includes('/') ? '/' : '\\';
     const baseName = p.split(sep).filter(Boolean).pop() || p;
     try {
-      const id = await spaceStore.createSpace({ name: baseName, dirPath: p });
+      const id = await spaceStore.createSpace({ name: baseName, dirPath: p, modes: [activeMode.value] });
       spaceStore.selectSpace(id);
       ElMessage.success(`空间「${baseName}」已创建`);
     } catch (e: any) {
@@ -2092,6 +2113,9 @@ function createChat() {  const router = useRouter();
       description: space.description || '',
       taskType: space.taskType || '',
       parentId: space.parentId || '',
+      // 可见模式：空 → 视作 office（与读取侧兜底一致），编辑时回填成可勾选的初值
+      modes: Array.isArray(space.modes) && space.modes.length ? [...space.modes] : ['office'],
+      dirs: Array.isArray(space.dirs) ? [...space.dirs] : [],
     };
     showSpaceEdit.value = true;
   }
@@ -2099,7 +2123,8 @@ function createChat() {  const router = useRouter();
   /** 新建空间：复用空间编辑对话框，id 为空表示创建模式；
    *  传 parentId = 在父任务目录下建「子目录」（父目录右键菜单入口） */
   function openSpaceCreate(parentId?: string) {
-    spaceEditForm.value = { id: '', name: '', dirPath: '', description: '', taskType: '', parentId: parentId || '' };
+    // 默认归属当前模式（用户拍板：目录按模式隔离，新建即在当前模式可见）
+    spaceEditForm.value = { id: '', name: '', dirPath: '', description: '', taskType: '', parentId: parentId || '', modes: [activeMode.value], dirs: [] };
     showSpaceEdit.value = true;
   }
 
@@ -2110,6 +2135,9 @@ function createChat() {  const router = useRouter();
       name: form.name.trim(),
       dirPath: form.dirPath.trim() || undefined,
       description: form.description.trim() || undefined,
+      // 多模式归属 / 多目录（2026-12-13）：主目录走 dirPath，附加目录走 dirs。
+      modes: form.modes.length ? form.modes : undefined,
+      dirs: form.dirs.map((d) => d.trim()).filter(Boolean),
     };
     if (!form.id) {
       try {
@@ -5217,6 +5245,8 @@ ${q.text}
     selectedModelId, webConnectorSelection, setWebConnectorSelection, expandedReasoning, expandedTools, expandedToolGroups, collapsedToolGroups, collapsedMessages, expandedAgentProcess, expandedStepTools, activeNavRound,
     userRoundIndices, mountedSkillIds, drawerOpen, convCollapsed, sideTab, contextSidebarOpen, toggleContextSidebar, batchMode, selectedConvIds,
     rootConversations, conversationsBySpace, spaceCollapsed, toggleSpaceCollapse, rootCollapsed, toggleRootCollapse,
+    // 目录按模式隔离（2026-12-13）：侧栏渲染用可见目录，而非全量 spaceStore.rootSpaces
+    visibleRootSpaces, visibleChildSpacesOf, spaceVisibleInMode,
     // 置顶分组（2026-10-09）：让"被置顶"在长列表里看得出来（issue 缺失项 1）
     pinnedRootConversations, unpinnedRootConversations, pinnedCollapsed, togglePinnedCollapse,
     mountToolSelection, toolAliasMap, mountSearch, collapsedServers, toggleServerCollapse, filteredTools, initMountSelection, isToolMounted, toggleMountTool, isAllToolsMounted, toggleAllTools, setToolAlias,

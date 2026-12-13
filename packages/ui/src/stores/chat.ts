@@ -224,6 +224,15 @@ function rowToConv(r: any): Conversation {
     mode: (typeof r.mode === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(r.mode) && r.mode !== 'douyin'
       ? r.mode
       : 'office') as Conversation['mode'],
+    // 额外可见模式（2026-12-13「任务也可跨模式」）：解析 modes_json；坏值/空 → []（仅主 mode）。
+    modes: (() => {
+      const raw = r.modes_json ?? r.modes;
+      if (Array.isArray(raw)) return raw.filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(x));
+      if (typeof raw === 'string' && raw.trim()) {
+        try { const p = JSON.parse(raw); if (Array.isArray(p)) return p.filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(x)); } catch { /* ignore */ }
+      }
+      return [];
+    })(),
     // 运维会话 → 服务器连接（2026-10-21，会话跟着服务器走）；发布项目绑定（7b）
     // ★ 两种写法都认：server 库回蛇形，部分 IPC 通道直接回对象
     opsConnectionId: r.ops_connection_id ?? r.opsConnectionId ?? null,
@@ -2195,6 +2204,8 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
       if (patch.spaceId !== undefined) body.spaceId = patch.spaceId || null;
       // 任务级任务类型（「父任务」层）：给本条任务换一条子线；null = 清掉，回落跟随目录
       if (patch.taskType !== undefined) body.taskType = patch.taskType || null;
+      // 额外可见模式（2026-12-13「任务跨模式」）：整体覆盖 modes_json；[] = 仅主 mode。
+      if (patch.modes !== undefined) body.modes = patch.modes;
       if (Object.keys(body).length === 0) return;
       await api.patch(`/conversations/${id}`, body);
       await loadConversations();
@@ -2209,6 +2220,10 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
     if (patch.pinned !== undefined) { sets.push('pinned = ?'); params.push(patch.pinned ? 1 : 0); }
     if (patch.spaceId !== undefined) { sets.push('space_id = ?'); params.push(patch.spaceId || null); }
     if (patch.taskType !== undefined) { sets.push('task_type = ?'); params.push(patch.taskType || null); }
+    if (patch.modes !== undefined) {
+      const cleaned = Array.isArray(patch.modes) ? Array.from(new Set(patch.modes.filter((x): x is string => typeof x === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(x)))) : [];
+      sets.push('modes_json = ?'); params.push(cleaned.length ? JSON.stringify(cleaned) : null);
+    }
     if (patch.mcpServerIds !== undefined || patch._mcpDisabledTools !== undefined || patch._mcpToolAliases !== undefined) {
       const serverIds = patch.mcpServerIds ?? mountedMcpServers.value;
       const disabled = patch._mcpDisabledTools ?? mcpDisabledTools.value;
