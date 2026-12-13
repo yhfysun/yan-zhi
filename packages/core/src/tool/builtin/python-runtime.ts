@@ -5,7 +5,11 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as crypto from 'crypto';
-import { execFileSync } from 'child_process';
+// ★ 必须用「命名空间导入」而非具名导入：本模块会被打进渲染层 bundle，
+//   Vite 把 child_process 外部化为 __vite-browser-external，具名 `import { execFileSync }`
+//   会被 Rollup 判为「该 external 不导出此名」→ **构建期硬报错中断**；命名空间 + 成员访问
+//   只是告警（与上方 fs/path/os 同款）。解压逻辑只在 server(带 resourcesPath) 触发，浏览器侧是死代码。
+import * as child_process from 'child_process';
 import type { McpCallResult } from '../../mcp/client';
 import { getPlatformAdapter } from '../../platform/types';
 import { capToolOutput } from './output-cap';
@@ -55,7 +59,7 @@ function ensurePythonRuntimeHome(): string | null {
     try {
       fs.rmSync(tmp, { recursive: true, force: true });
       fs.mkdirSync(tmp, { recursive: true });
-      execFileSync('tar.exe', ['-xf', zipPath, '-C', tmp], { timeout: 10 * 60 * 1000, stdio: 'ignore' });
+      child_process.execFileSync('tar.exe', ['-xf', zipPath, '-C', tmp], { timeout: 10 * 60 * 1000, stdio: 'ignore' });
       if (!fs.existsSync(pyExeUnder(tmp))) throw new Error('解压后未找到 python.exe');
       fs.mkdirSync(home, { recursive: true });
       for (const sub of ['python', 'python-tools']) {
