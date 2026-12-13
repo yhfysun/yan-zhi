@@ -68,6 +68,28 @@ function localIpv4s(): Array<{ name: string; address: string }> {
   return out;
 }
 
+/**
+ * GET /api/devices/hello 判断是否言智节点（结构化判据，优先于首页特征）。
+ * 为什么升级：首页 HTML 特征随前端构建产物变化会漂移；hello 返回
+ * { deviceId, deviceName, platform, capabilities } 是稳定契约（方案 arch-1）。
+ * 老节点没有该端点 → 回落 looksLikeYzNode 兜底。
+ */
+async function probeYzHello(ip: string, port: number): Promise<boolean> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), 1200);
+  try {
+    const res = await fetch(`http://${ip}:${port}/api/devices/hello`, { signal: ac.signal });
+    if (!res.ok) return false;
+    const body = (await res.json()) as any;
+    const d = body?.data || body;
+    return typeof d?.deviceId === 'string' && d.deviceId.length > 0;
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** GET http://ip:port/ 取首页前几 KB 判断是否言智节点（1.5s 超时，失败视为非节点） */
 async function probeYzMarker(ip: string, port: number): Promise<boolean> {
   const ac = new AbortController();
@@ -116,7 +138,7 @@ export async function discoverLanNodes(opts?: { port?: number; timeoutMs?: numbe
 
   const nodes: LanYzNode[] = [];
   for (const ip of openIps) {
-    if (await probeYzMarker(ip, port)) {
+    if ((await probeYzHello(ip, port)) || (await probeYzMarker(ip, port))) {
       nodes.push({ ip, port, isSelf: localIps.has(ip) });
     }
   }

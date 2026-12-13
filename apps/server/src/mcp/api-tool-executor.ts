@@ -289,6 +289,24 @@ import {
   updatePageAssetDraft,
   validateStoredPageAsset,
 } from '../services/page-assets.js';
+import {
+  addComment as boardAddComment,
+  claimIssue as boardClaimIssue,
+  createIssue as boardCreateIssue,
+  getIssue as boardGetIssue,
+  getProjectReadme as boardGetProjectReadme,
+  listActivity as boardListActivity,
+  listComments as boardListComments,
+  listIssues as boardListIssues,
+  listRelations as boardListRelations,
+  moveIssue as boardMoveIssue,
+  type BoardIssueStatus,
+} from '../services/task-board.js';import {
+  attachFile as boardAttachFile,
+  bindIssueWorktree as boardBindIssueWorktree,
+  listAttachments as boardListAttachments,
+} from '../services/task-board.js';
+
 import type { QueryIntent } from '../services/ontology-compiler.js';
 import { setJsExecDataBridge, getToolRegistry, getApiToolRegistry } from '@yan-zhi/core';
 // 工具分类单一真相源（2026-10-22）：内置工具清单与 get_api_tools 共用同一套分类
@@ -483,6 +501,12 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_page_asset_validate', 'api_page_asset_activate',
   'api_page_asset_archive', 'api_page_asset_versions',
   'api_page_asset_probe', 'api_page_asset_rollback',
+  // 任务看板（议题层）：schema 在 core/api-tools/task-board.ts，执行在下方 case
+  'api_board_issue_list', 'api_board_issue_get', 'api_board_issue_create',
+  'api_board_issue_claim', 'api_board_issue_move', 'api_board_issue_comment',
+  'api_board_project_readme_get',
+  'api_board_issue_bind_worktree', 'api_board_issue_attach_file',
+
   'api_custom_tool_list', 'api_custom_tool_get', 'api_custom_tool_create', 'api_custom_tool_update', 'api_custom_tool_delete', 'api_custom_tool_toggle',
   'api_builtin_tool_list',
   // ★ 工具发现三件套：分类浏览在 tool_list（内置），
@@ -5403,6 +5427,159 @@ export async function executeApiTool(
         requireUser(userId);
         db.prepare('UPDATE mcp_tool SET enabled = ? WHERE mcp_server_id = ? AND name = ?').run(args.enabled ? 1 : 0, str(args, 'serverId'), str(args, 'toolName'));
         return ok({ updated: true });
+      }
+
+      // ── 任务看板（议题层）：闸门全部在 services/task-board.ts，这里只搬运上下文 ──
+      case 'api_board_issue_list': {
+        const uid = requireUser(userId);
+        const issues = boardListIssues(uid, {
+          projectId: str(args, 'projectId') || undefined,
+          status: str(args, 'status') || undefined,
+          priority: str(args, 'priority') || undefined,
+          label: str(args, 'label') || undefined,
+          query: str(args, 'query') || undefined,
+        });
+        return ok(issues.map((i) => ({
+          identifier: i.identifier,
+          id: i.id,
+          title: i.title,
+          status: i.status,
+          priority: i.priority,
+          labels: i.labels,
+          version: i.version,
+          projectId: i.projectId,
+          conversationId: i.conversationId,
+        })));
+      }
+      case 'api_board_issue_get': {
+        const uid = requireUser(userId);
+        const issue = boardGetIssue(uid, str(args, 'issue'));
+        if (!issue) return fail(`议题不存在：${str(args, 'issue')}（用 api_board_issue_list 查编号）`);
+        return ok({
+          issue,
+          comments: boardListComments(uid, issue.id),
+          relations: boardListRelations(uid, issue.id),
+          activity: boardListActivity(uid, issue.id),
+          attachments: boardListAttachments(uid, issue.id),
+        });
+      }
+      case 'api_board_issue_create': {
+        const uid = requireUser(userId);
+        try {
+          const issue = boardCreateIssue(uid, {
+            projectId: str(args, 'projectId'),
+            title: str(args, 'title'),
+            description: str(args, 'description') || undefined,
+            status: (str(args, 'status') || 'todo') as BoardIssueStatus,
+            priority: (str(args, 'priority') || 'medium') as any,
+            labels: Array.isArray((args as any).labels) ? ((args as any).labels as unknown[]).map(String) : undefined,
+          }, { kind: 'agent', conversationId: conversationId || null });
+          return ok({ identifier: issue.identifier, id: issue.id, status: issue.status, version: issue.version });
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
+      }
+      case 'api_board_issue_claim': {
+        const uid = requireUser(userId);
+        if (!conversationId) return fail('认领必须在会话里进行（当前调用缺少会话上下文）');
+        const conv = db.prepare('SELECT agent_id, space_id FROM conversation WHERE id = ? AND user_id = ?').get(conversationId, uid) as any;
+        if (!conv) return fail('当前会话不存在或不属于当前用户，无法认领');
+        const resolvedAgentId = agentId || (conv.agent_id ? String(conv.agent_id) : '');
+        const workspacePath = str(args, 'workspacePath') || workspaceDir || '';
+        if (!resolvedAgentId) return fail('BOARD_ISSUE_BINDING_INCOMPLETE: 当前会话没有绑定智能体，无法认领');
+        if (!workspacePath) return fail('BOARD_ISSUE_BINDING_INCOMPLETE: 当前会话没有工作目录，无法认领（请传 workspacePath）');
+        try {
+          const issue = boardClaimIssue(uid, str(args, 'issue'), (args as any).expectedVersion, {
+            conversationId,
+            agentId: resolvedAgentId,
+            workspacePath,
+            spaceId: conv.space_id ? String(conv.space_id) : null,
+          }, { kind: 'agent', conversationId });
+          return ok({ identifier: issue.identifier, status: issue.status, version: issue.version, workspacePath: issue.workspacePath });
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
+      }
+      case 'api_board_issue_move': {
+        const uid = requireUser(userId);
+        try {
+          const issue = boardMoveIssue(
+            uid,
+            str(args, 'issue'),
+            str(args, 'status') as BoardIssueStatus,
+            (args as any).expectedVersion,
+            { kind: 'agent', conversationId: conversationId || null },
+          );
+          return ok({ identifier: issue.identifier, status: issue.status, version: issue.version });
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
+      }
+      case 'api_board_issue_comment': {
+        const uid = requireUser(userId);
+        const kind = str(args, 'kind') || 'note';
+        // ★ 验证记录必须四段齐全：只写一句"已验证"看不出到底验了什么（上游踩过的坑）。
+        if (kind === 'verification') {
+          const missing = ['changes', 'verified', 'unverified', 'risks'].filter((k) => !str(args, k).trim());
+          if (missing.length) {
+            return fail(`验证记录必须写全 changes / verified / unverified / risks，缺少：${missing.join(', ')}`);
+          }
+        }
+        try {
+          const comment = boardAddComment(uid, str(args, 'issue'), {
+            kind: kind as any,
+            body: str(args, 'body'),
+            verification: kind === 'verification'
+              ? {
+                  changes: str(args, 'changes'),
+                  verified: str(args, 'verified'),
+                  unverified: str(args, 'unverified'),
+                  risks: str(args, 'risks'),
+                }
+              : undefined,
+          }, { kind: 'agent', conversationId: conversationId || null });
+          return ok({ id: comment.id, kind: comment.kind, createdAt: comment.createdAt });
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
+      }
+      case 'api_board_project_readme_get': {
+        const uid = requireUser(userId);
+        try {
+          return ok({ readme: boardGetProjectReadme(uid, str(args, 'projectId')) });
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
+      }
+
+      case 'api_board_issue_bind_worktree': {
+        const uid = requireUser(userId);
+        try {
+          const issue = await boardBindIssueWorktree(uid, str(args, 'issue'), {
+            repo: str(args, 'repo') || undefined,
+            branch: str(args, 'branch') || undefined,
+            base: str(args, 'base') || undefined,
+            path: str(args, 'path') || undefined,
+            expectedVersion: (args as any).expectedVersion,
+          });
+          return ok({
+            identifier: issue.identifier,
+            gitBranch: issue.gitBranch,
+            worktreePath: issue.worktreePath,
+            version: issue.version,
+          });
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
+      }
+      case 'api_board_issue_attach_file': {
+        const uid = requireUser(userId);
+        try {
+          const attachment = boardAttachFile(uid, str(args, 'issue'), str(args, 'fileId'));
+          return ok({ id: attachment.id, name: attachment.name, path: attachment.path, size: attachment.size });
+        } catch (e) {
+          return fail(e instanceof Error ? e.message : String(e));
+        }
       }
 
       // Page Assets

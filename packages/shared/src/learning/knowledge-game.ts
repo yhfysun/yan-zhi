@@ -9,6 +9,7 @@ export type RhythmKnowledgeTag =
   | `${RhythmKnowledgeRuleId}:follow`
   | `${RhythmKnowledgeRuleId}:violate`;
 export type KnowledgeGameId = 'sorting-dispatch' | 'rhythm-meter';
+export type KnowledgeGameRef = 'game.sorting-dispatch.v1' | 'game.rhythm-meter.v1';
 export type KnowledgeGameKind = 'sorting' | 'rhythm';
 
 export type KnowledgeGamePattern = 'nearly-sorted' | 'reversed' | 'shuffled';
@@ -47,8 +48,11 @@ export interface KnowledgeGameTransferQuestion {
 
 export interface KnowledgeGameDefinition {
   readonly id: 'sorting-dispatch';
+  readonly gameRef: KnowledgeGameRef;
   readonly kind: 'sorting';
   readonly title: string;
+  readonly subjectKey: string;
+  readonly courseId: string;
   readonly courseName: string;
   /** 归属科目 key（如 'algorithms'）；与课程登记侧的 subjectKey 对齐。 */
   readonly subjectKey?: string;
@@ -142,8 +146,11 @@ export interface RhythmKnowledgeRound {
 
 export interface RhythmKnowledgeGameDefinition {
   readonly id: 'rhythm-meter';
+  readonly gameRef: KnowledgeGameRef;
   readonly kind: 'rhythm';
   readonly title: string;
+  readonly subjectKey: string;
+  readonly courseId: string;
   readonly courseName: string;
   /** 归属科目 key（如 'music'）；与课程登记侧的 subjectKey 对齐。 */
   readonly subjectKey?: string;
@@ -251,8 +258,11 @@ const ACTIONS: readonly KnowledgeGameAction[] = [
 
 export const SORTING_KNOWLEDGE_GAME: KnowledgeGameDefinition = {
   id: 'sorting-dispatch',
+  gameRef: 'game.sorting-dispatch.v1',
   kind: 'sorting',
   title: '排序调度台',
+  subjectKey: 'algorithms',
+  courseId: 'course.algorithms.sorting-stability',
   courseName: '算法与数据结构 · 树、堆、排序与索引：归并、快排、堆排和稳定性',
   subjectKey: 'algorithms',
   courseId: 'course.algorithms.sorting',
@@ -507,6 +517,28 @@ export function knowledgeGameForCourse(
     : null;
 }
 
+/** 按稳定 gameRef 解析知识游戏，不依赖显示课程名。 */
+export function knowledgeGameByRef(gameRef: string): AnyKnowledgeGameDefinition | null {
+  if (gameRef === SORTING_KNOWLEDGE_GAME.gameRef) return SORTING_KNOWLEDGE_GAME;
+  if (gameRef === RHYTHM_KNOWLEDGE_GAME.gameRef) return RHYTHM_KNOWLEDGE_GAME;
+  return null;
+}
+
+/** 按 subjectKey + courseId 稳定绑定解析知识游戏，不依赖显示课程名。 */
+export function knowledgeGameByCourse(
+  subjectKey: string,
+  courseId: string,
+): AnyKnowledgeGameDefinition | null {
+  if (!subjectKey || !courseId) return null;
+  return SORTING_KNOWLEDGE_GAME.subjectKey === subjectKey
+    && SORTING_KNOWLEDGE_GAME.courseId === courseId
+    ? SORTING_KNOWLEDGE_GAME
+    : RHYTHM_KNOWLEDGE_GAME.subjectKey === subjectKey
+      && RHYTHM_KNOWLEDGE_GAME.courseId === courseId
+      ? RHYTHM_KNOWLEDGE_GAME
+      : null;
+}
+
 export function verifyKnowledgeGame(session: KnowledgeGameSession): KnowledgeGameVerification {
   const rules = SORTING_KNOWLEDGE_GAME.rules.map(({ id }) => {
     const round = session.rounds.find((item) => item.primaryRuleId === id);
@@ -597,8 +629,11 @@ const RHYTHM_ACTIONS: readonly RhythmKnowledgeAction[] = [
 
 export const RHYTHM_KNOWLEDGE_GAME: RhythmKnowledgeGameDefinition = {
   id: 'rhythm-meter',
+  gameRef: 'game.rhythm-meter.v1',
   kind: 'rhythm',
   title: '节拍修复台',
+  subjectKey: 'music',
+  courseId: 'course.music.rhythm-meter',
   courseName: '现代通用乐理',
   subjectKey: 'music',
   courseId: 'course.music.rhythm-meter',

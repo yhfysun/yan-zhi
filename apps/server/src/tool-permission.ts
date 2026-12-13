@@ -240,6 +240,12 @@ const WRITE_TOOLS = new Set([
   // ★ novel_tuiwen（有声小说推文视频生成，2026-10-04）同属"按用户要求生产新素材"类：
   //   输入章节 .txt + 背景视频，产物是**新建** mp4（落工作目录 output/），不改用户已有文件
   //   → 与 media_compose 同口径，**有意不登记**本清单（只读会话放行）。后人别"顺手加回去"。
+
+  // —— 任务看板（议题层）：认领 / 流转 / 评论 / 建单都写库，只读会话必须拒绝 ——
+  //   读类（api_board_issue_get / api_board_issue_list / api_board_project_readme_get）
+  //   **不进**本清单 —— 只读会话应能看议题，只是不能改（与 api_memory_* 成对口径一致）。
+  'api_board_issue_claim', 'api_board_issue_move', 'api_board_issue_comment', 'api_board_issue_create',  'api_board_issue_bind_worktree', 'api_board_issue_attach_file',
+
 ]);
 
 /**

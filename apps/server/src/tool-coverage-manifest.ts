@@ -92,6 +92,7 @@ export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = 
   'sql-console': { status: 'internal', tools: [], reason: '人工 SQL 控制台；模型取数必须走受控数据查询工具' },
   'std-attributes': { status: 'partial', tools: ['api_ontology_'], reason: '标准属性管理 UI；查询通过本体工具完成' },
   system: { status: 'internal', tools: [], reason: '系统状态与启动管理' },
+  'task-board': { status: 'tooled', tools: ['api_board_'] },
   'task-types': { status: 'tooled', tools: ['api_task_type_'] },
   'tool-marketplace-sources': { status: 'tooled', tools: ['api_marketplace_'] },
   tools: { status: 'tooled', tools: ['tool_list', 'tool_search', 'tool_detail', 'api_custom_tool_'] },

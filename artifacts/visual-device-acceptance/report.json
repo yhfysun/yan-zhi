@@ -1,0 +1,385 @@
+{
+  "generatedAt": "2026-12-12T05:37:37.600Z",
+  "base": "http://127.0.0.1:53826",
+  "servedFrom": "C:\\Users\\yhfys\\.codex\\worktrees\\subscription-codex-provider\\ai-assistant\\apps\\web\\dist",
+  "apiTarget": "http://127.0.0.1:3199",
+  "authStub": "未使用",
+  "browser": {
+    "version": "158.0.8127.18",
+    "channel": "playwright-chromium / 系统 Chrome / 系统 Edge 依次回退",
+    "headless": true
+  },
+  "host": {
+    "platform": "win32 10.0.26300",
+    "cpus": 16,
+    "cpuModel": "13th Gen Intel(R) Core(TM) i7-13620H",
+    "totalMemGb": 31.6
+  },
+  "profiles": [
+    {
+      "profile": "desktop",
+      "label": "桌面 1440×900",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "cpuThrottle": 1,
+      "ok": true,
+      "failures": [],
+      "overview": {
+        "paints": {
+          "first-paint": 128,
+          "first-contentful-paint": 808
+        },
+        "documentOverflowX": 0,
+        "containerOverflowX": 0,
+        "sceneCount": 12,
+        "sceneIds": [
+          "quadratic",
+          "kinematics",
+          "linear-transform",
+          "surface",
+          "electromagnetic-field",
+          "medical-anatomy",
+          "circuit",
+          "probability-distribution",
+          "optics",
+          "thermal-transfer",
+          "mechanical-wave",
+          "magnetic-superposition"
+        ]
+      },
+      "scenes": [
+        {
+          "sceneId": "thermal-transfer",
+          "ok": true,
+          "failures": [],
+          "switchMs": 120,
+          "fps": 60.2,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先读升温公式"
+          }
+        },
+        {
+          "sceneId": "mechanical-wave",
+          "ok": true,
+          "failures": [],
+          "switchMs": 67,
+          "fps": 60.3,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看一个完整波形"
+          }
+        },
+        {
+          "sceneId": "magnetic-superposition",
+          "ok": true,
+          "failures": [],
+          "switchMs": 148,
+          "fps": 60.2,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看单根导线的磁场"
+          }
+        },
+        {
+          "sceneId": "quadratic",
+          "ok": true,
+          "failures": [],
+          "switchMs": 305,
+          "fps": 60.5,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看图像怎么移动"
+          }
+        }
+      ],
+      "consoleErrors": [],
+      "modeReadyMs": 1088
+    },
+    {
+      "profile": "desktop-low",
+      "label": "桌面低端（CPU ×4 降速）",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "cpuThrottle": 4,
+      "ok": true,
+      "failures": [],
+      "overview": {
+        "paints": {
+          "first-paint": 116,
+          "first-contentful-paint": 2888
+        },
+        "documentOverflowX": 0,
+        "containerOverflowX": 0,
+        "sceneCount": 12,
+        "sceneIds": [
+          "quadratic",
+          "kinematics",
+          "linear-transform",
+          "surface",
+          "electromagnetic-field",
+          "medical-anatomy",
+          "circuit",
+          "probability-distribution",
+          "optics",
+          "thermal-transfer",
+          "mechanical-wave",
+          "magnetic-superposition"
+        ]
+      },
+      "scenes": [
+        {
+          "sceneId": "thermal-transfer",
+          "ok": true,
+          "failures": [],
+          "switchMs": 473,
+          "fps": 55.6,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先读升温公式"
+          }
+        },
+        {
+          "sceneId": "mechanical-wave",
+          "ok": true,
+          "failures": [],
+          "switchMs": 248,
+          "fps": 57.7,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看一个完整波形"
+          }
+        },
+        {
+          "sceneId": "magnetic-superposition",
+          "ok": true,
+          "failures": [],
+          "switchMs": 255,
+          "fps": 60.4,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看单根导线的磁场"
+          }
+        },
+        {
+          "sceneId": "quadratic",
+          "ok": true,
+          "failures": [],
+          "switchMs": 287,
+          "fps": 60.1,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看图像怎么移动"
+          }
+        }
+      ],
+      "consoleErrors": [],
+      "modeReadyMs": 4168
+    },
+    {
+      "profile": "mobile",
+      "label": "移动 390×844（CPU ×4 降速）",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "cpuThrottle": 4,
+      "ok": true,
+      "failures": [],
+      "overview": {
+        "paints": {
+          "first-paint": 80,
+          "first-contentful-paint": 2736
+        },
+        "documentOverflowX": 0,
+        "containerOverflowX": 0,
+        "sceneCount": 12,
+        "sceneIds": [
+          "quadratic",
+          "kinematics",
+          "linear-transform",
+          "surface",
+          "electromagnetic-field",
+          "medical-anatomy",
+          "circuit",
+          "probability-distribution",
+          "optics",
+          "thermal-transfer",
+          "mechanical-wave",
+          "magnetic-superposition"
+        ]
+      },
+      "scenes": [
+        {
+          "sceneId": "thermal-transfer",
+          "ok": true,
+          "failures": [],
+          "switchMs": 369,
+          "fps": 59.3,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先读升温公式"
+          }
+        },
+        {
+          "sceneId": "mechanical-wave",
+          "ok": true,
+          "failures": [],
+          "switchMs": 270,
+          "fps": 58.9,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看一个完整波形"
+          }
+        },
+        {
+          "sceneId": "magnetic-superposition",
+          "ok": true,
+          "failures": [],
+          "switchMs": 221,
+          "fps": 60.4,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看单根导线的磁场"
+          }
+        },
+        {
+          "sceneId": "quadratic",
+          "ok": true,
+          "failures": [],
+          "switchMs": 433,
+          "fps": 60.4,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看图像怎么移动"
+          }
+        }
+      ],
+      "consoleErrors": [],
+      "modeReadyMs": 3846
+    },
+    {
+      "profile": "mobile-320",
+      "label": "移动 320×568（CPU ×4 降速）",
+      "viewport": {
+        "width": 320,
+        "height": 568
+      },
+      "cpuThrottle": 4,
+      "ok": true,
+      "failures": [],
+      "overview": {
+        "paints": {
+          "first-paint": 100,
+          "first-contentful-paint": 2844
+        },
+        "documentOverflowX": 0,
+        "containerOverflowX": 0,
+        "sceneCount": 12,
+        "sceneIds": [
+          "quadratic",
+          "kinematics",
+          "linear-transform",
+          "surface",
+          "electromagnetic-field",
+          "medical-anatomy",
+          "circuit",
+          "probability-distribution",
+          "optics",
+          "thermal-transfer",
+          "mechanical-wave",
+          "magnetic-superposition"
+        ]
+      },
+      "scenes": [
+        {
+          "sceneId": "thermal-transfer",
+          "ok": true,
+          "failures": [],
+          "switchMs": 332,
+          "fps": 60.3,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先读升温公式"
+          }
+        },
+        {
+          "sceneId": "mechanical-wave",
+          "ok": true,
+          "failures": [],
+          "switchMs": 97,
+          "fps": 57.2,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看一个完整波形"
+          }
+        },
+        {
+          "sceneId": "magnetic-superposition",
+          "ok": true,
+          "failures": [],
+          "switchMs": 200,
+          "fps": 60.4,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看单根导线的磁场"
+          }
+        },
+        {
+          "sceneId": "quadratic",
+          "ok": true,
+          "failures": [],
+          "switchMs": 394,
+          "fps": 59,
+          "layout": {
+            "documentOverflowX": 0,
+            "modeOverflowX": 0,
+            "stageOverflowX": 0,
+            "stepTitle": "先看图像怎么移动"
+          }
+        }
+      ],
+      "consoleErrors": [],
+      "modeReadyMs": 3983
+    }
+  ],
+  "android": {
+    "verified": false,
+    "reason": "本机没有 Android 真机；移动档位是真实 Chromium 视口 + CPU 降速，不能冒充 Android 端验证。"
+  },
+  "ok": true
+}
