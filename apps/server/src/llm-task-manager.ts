@@ -746,6 +746,13 @@ let playwrightAvailable: boolean | null = null; // Playwright 可用性缓存（
 function emitNow(task: LlmTask, event: SSEEvent) {
   task.seq++;
   event.seq = task.seq;
+  // ★ 评测 harness 需要真实 per-step 计时（2026-12-12，见 docs/智能体评测-交接说明.md）。
+  //   给每个事件盖一个「服务端发出时刻」wall-clock。纯附加字段（SSEEvent 有 index signature），
+  //   前端 extractSsePayloads 只读已知字段、忽略未知键，对现有行为零影响。
+  //   有了它，`since=0` 补放历史事件时每条仍带**原始发出时间**，采集端不再把 ts 全塌成连接时刻，
+  //   tool:start→tool:result 的 durationMs 才为真（此前离线评测会把"跑得慢"误测成"耗时 0"）。
+  //   只在缺省时盖章，尊重任何自带 ts 的事件。勿删——删了 live 评测计时退回失真。
+  if (event.ts == null) event.ts = Date.now();
   task.events.push(event);
   // 超出上限时优先丢弃旧 chunk，保护 tool/message 等重连续跑必需事件。
   if (task.events.length > MAX_EVENTS) {

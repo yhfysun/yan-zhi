@@ -1,0 +1,6 @@
+{
+  "name": "free-ai-quota-plugin",
+  "private": true,
+  "type": "module",
+  "description": "可后装插件：免费 AI 额度助手（P0 只读目录 + 智能体查询工具），安装后由服务端插件管理器装载"
+}

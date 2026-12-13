@@ -535,8 +535,8 @@
               <span>FURNITURE LIBRARY</span>
               <strong>家具库 · 点击放置到 {{ floorLabel(state.floor) }}</strong>
               <div class="ds-sample-switch" role="group" aria-label="样例切换">
+                <button type="button" :class="{ active: activePresetName() === 'villa3f' }" @click="switchSample('villa3f')">现代别墅</button>
                 <button type="button" :class="{ active: activePresetName() === 'villa118' }" @click="switchSample('villa118')">118㎡ 三居</button>
-                <button type="button" :class="{ active: activePresetName() === 'villa3f' }" @click="switchSample('villa3f')">三层别墅</button>
                 <button type="button" :class="{ active: activePresetName() === 'courtyard' }" @click="switchSample('courtyard')">中式宅院</button>
               </div>
               <label class="ds-ai-instruction">
@@ -929,6 +929,10 @@
     <!-- AI 效果图：当前 3D 视口截图 → gpt-image-2 图生图，保留构图比例 -->
     <el-dialog v-model="aiRenderOpen" title="AI 效果图 · 线稿转照片级" width="560px" append-to-body>
       <div class="ds-render-dialog">
+        <figure class="ds-ai-sample">
+          <img src="/design-studio/samples/villa-sketch-to-render.png" alt="样例：现代别墅线稿 → 照片级效果图" />
+          <figcaption>样例 · 线稿（左）→ Banana Pro 效果图（右）</figcaption>
+        </figure>
         <p class="ds-render-note">
           用当前视口的线稿作为构图基准，交给 AI 生成照片级效果图。构图与层高比例会被保留，约需 1-3 分钟。
         </p>
@@ -957,6 +961,7 @@
       </div>
       <template #footer>
         <el-button @click="aiRenderOpen = false">关闭</el-button>
+        <el-button @click="loadSampleDemo">载入现代别墅示例</el-button>
         <el-button type="primary" :disabled="aiRenderBusy" @click="startAiRender">
           {{ aiRenderBusy ? '生成中…' : '生成效果图' }}
         </el-button>
@@ -1290,7 +1295,7 @@ function switchSample(preset: 'villa118' | 'courtyard' | 'villa3f'): void {
   state.selectedObjectId = '';
   state.roomId = preset === 'courtyard' ? 'courtyard' : 'living';
   project.title = preset === 'villa3f'
-    ? '云庐 · 三层自建房别墅'
+    ? '云庐 · 现代别墅'
     : preset === 'courtyard'
       ? '云栖 · 中式宅院'
       : '云栖 118㎡ 三居';
@@ -1299,7 +1304,7 @@ function switchSample(preset: 'villa118' | 'courtyard' | 'villa3f'): void {
   state.revision = project.revision;
   persist();
   showNotice(preset === 'villa3f'
-    ? '已切换样例：三层别墅（F1 客餐厨 / F2 卧室+阳台 / F3 卧室+露台），实拍材质已就绪'
+    ? '已切换样例：现代别墅（平屋顶 + 挑出阳台 + 屋顶露台 + 落地窗），实拍材质已就绪'
     : preset === 'courtyard'
       ? '已切换样例：中式宅院（围墙合院 + 两层正房 + 厢房），从家具库自行布置'
       : '已切换样例：118㎡ 两层三居');
@@ -1358,6 +1363,10 @@ function onPlanEdited(message: string): void {
 
 // 启动时把持久化快照写回各 store，再建立第一笔撤销基线
 onMounted(() => {
+  // 默认样例 = 现代别墅（平屋顶 + 挑出阳台 + 屋顶露台 + 落地窗），preset 不随快照持久化，
+  // 进入时显式落到现代别墅；用户后续切换样例 / 打开项目会覆盖。
+  setPreset('villa3f');
+  clearFurniture();
   restoreState({ ...state });
   pushHistory();
 });
@@ -1472,8 +1481,8 @@ const mechanicalView = computed<'drawing' | 'solid' | 'exploded'>(() => (
 ));
 
 const defaultState: WorkspaceState = {
-  projectId: 'design-yunqi-118',
-  title: '云栖 118㎡ 三居',
+  projectId: 'design-yunlu-villa',
+  title: '云庐 · 现代别墅',
   revision: 8,
   domain: 'architecture' as DesignDomain,
   viewMode: '3d' as '2d' | '3d',
@@ -1518,7 +1527,7 @@ function loadProjects(): ProjectMeta[] {
     id: defaultState.projectId,
     title: defaultState.title,
     revision: state.revision,
-    preset: 'villa118',
+    preset: 'villa3f',
     updatedAt: Date.now(),
     updatedAtLabel: '刚刚',
   }];
@@ -1548,6 +1557,17 @@ const aiRenderBusy = ref(false);
 const aiRenderPreset = ref<'modern-villa' | 'chinese-courtyard'>('modern-villa');
 const aiRenderExtra = ref('');
 const aiRenderResult = ref<DesignAiRenderResult | null>(null);
+
+/** 载入现代别墅示例：切到 3D 外观，当前视口即线稿基准，可直接复现「线稿→效果图」 */
+function loadSampleDemo(): void {
+  setPreset('villa3f');
+  state.viewMode = '3d';
+  state.presentation = 'exterior';
+  state.floor = 'floor1';
+  aiRenderPreset.value = 'modern-villa';
+  aiRenderExtra.value = '';
+  ElMessage.info('已载入现代别墅示例：当前 3D 视口即线稿基准，点「生成效果图」即可复现');
+}
 
 /** 拿当前 3D 视口截图（capturePng 返回 dataURL），交给图生图保留构图 */
 async function startAiRender(): Promise<void> {
@@ -2001,7 +2021,7 @@ function createProject(): void {
   state.floor = 'floor1';
   state.selectedObjectId = '';
   state.roomId = 'living';
-  setPreset('villa118');
+  setPreset('villa3f');
   clearFurniture();
   project.id = id;
   project.title = title;
@@ -2010,7 +2030,7 @@ function createProject(): void {
     id,
     title,
     revision: 1,
-    preset: 'villa118',
+    preset: 'villa3f',
     updatedAt: Date.now(),
     updatedAtLabel: '刚刚',
   });
@@ -3759,6 +3779,27 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-render-card {
   padding: var(--space-2);
+}
+
+.ds-ai-sample {
+  margin: 0 0 var(--space-2);
+  padding: 0;
+}
+
+.ds-ai-sample img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.ds-ai-sample figcaption {
+  margin-top: 4px;
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  text-align: center;
 }
 
 .ds-render-preview {

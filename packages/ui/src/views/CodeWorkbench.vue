@@ -146,7 +146,7 @@
     </header>
 
     <!-- ===== 主体：双形态
-         AI 模式  ：左项目/文件/会话 │ 中代码编辑器 │ 右智能体会话
+         AI 模式  ：左项目/文件/会话 │ 中智能体会话 │ 右代码编辑器（2026-12-12 修正顺序）
          编辑模式：左活动条+任务+树 │ 中编辑器        │ 右任务
          一切用 v-show 保活：切形态不重开文件、不换会话、不重连终端 ===== -->
     <div class="cp-body">
@@ -154,24 +154,8 @@
       <CodeSidebar v-show="!sideCollapsed" class="cp-side" :activity-bar="lead === 'human'" @pick-dir="showDir = true" />
       <div v-show="!sideCollapsed" class="rs-handle" :class="{ dragging: sideR.dragging.value }" @mousedown="sideR.startDrag($event, 'left')"></div>
 
-      <!-- ===== AI 模式：中栏代码编辑器 │ 右栏智能体会话 ===== -->
+      <!-- ===== AI 模式：中栏智能体会话 │ 右栏代码编辑器 ===== -->
       <template v-if="lead === 'ai'">
-        <section class="cp-ai-editor-pane" :class="{ open: editorOpen }">
-          <div class="cp-ai-editor-head">
-            <el-icon :size="13" class="cp-chat-icon"><Monitor /></el-icon>
-            <span class="cp-drawer-title">{{ code.activeFile?.name || '编辑器' }}</span>
-            <span class="cp-chat-spacer"></span>
-            <button class="cp-chat-btn" title="收起编辑器" @click="editorOpen = false">
-              <el-icon :size="12"><ArrowRight /></el-icon>
-            </button>
-          </div>
-          <div class="cp-ai-editor-body">
-            <CodeEditorArea @pick-dir="showDir = true" />
-          </div>
-        </section>
-
-        <div class="rs-handle" :class="{ dragging: aiEditorR.dragging.value }" @mousedown="aiEditorR.startDrag($event, 'left')"></div>
-
         <section class="cp-ai-main">
           <div class="cp-ai-chat">
             <div class="cp-chat-head">
@@ -186,6 +170,31 @@
               <ChatMessageList />
             </div>
             <ChatInputArea />
+          </div>
+        </section>
+
+        <!-- 2026-12-12：分隔条单击也收起编辑器（用户实报「点这个按钮没反应」——
+             他点的是分隔条而非 22px 的收起图标；分隔条原本只响应拖拽，单击无反馈）。
+             拖拽仍走 useResizable 调宽；click 时按 mousedown→click 位移判断是否单击。 -->
+        <div
+          class="rs-handle ai-editor-handle"
+          :class="{ dragging: aiEditorR.dragging.value }"
+          :title="editorOpen ? '点击收起编辑器，拖动调整宽度' : '展开编辑器'"
+          @mousedown="onEditorHandleDown"
+          @click="onEditorHandleClick"
+        ></div>
+
+        <section class="cp-ai-editor-pane" :class="{ open: editorOpen }">
+          <div class="cp-ai-editor-head">
+            <button class="cp-chat-btn" title="收起编辑器" @click="editorOpen = false">
+              <el-icon :size="12"><ArrowRight /></el-icon>
+            </button>
+            <el-icon :size="13" class="cp-chat-icon"><Monitor /></el-icon>
+            <span class="cp-drawer-title">{{ code.activeFile?.name || '编辑器' }}</span>
+            <span class="cp-chat-spacer"></span>
+          </div>
+          <div class="cp-ai-editor-body">
+            <CodeEditorArea @pick-dir="showDir = true" />
           </div>
         </section>
       </template>
@@ -307,6 +316,17 @@ const chatR = useResizable('code_chat', 420, 300, 900);
 const aiEditorR = useResizable('code_ai_editor', 520, 300, 1100);
 const sideW = sideR.width;
 const chatW = chatR.width;
+
+/** AI 编辑器分隔条：拖拽=调宽，单击=收起/展开（位移 <4px 视为单击） */
+let editorHandleDownX = 0;
+function onEditorHandleDown(event: MouseEvent): void {
+  editorHandleDownX = event.clientX;
+  aiEditorR.startDrag(event, 'right');
+}
+function onEditorHandleClick(event: MouseEvent): void {
+  if (Math.abs(event.clientX - editorHandleDownX) >= 4) return; // 拖过就不当单击
+  editorOpen.value = !editorOpen.value;
+}
 
 const showDir = ref(false);
 const chatCollapsed = ref(false);
@@ -957,10 +977,10 @@ onMounted(async () => {
 /* ===== 主体 ===== */
 .cp-body { flex: 1; min-height: 0; display: flex; overflow: hidden; }
 
-/* ===== AI 模式：三屏结构 = 左项目/文件/会话 │ 中代码编辑器 │ 右智能体会话 =====
-   与原型一致：编辑器是可拖动的主工作画布，智能体会话固定在右侧。
+/* ===== AI 模式：三屏结构 = 左项目/文件/会话 │ 中智能体会话 │ 右代码编辑器 =====
+   2026-12-12 修正：会话是主视觉居中，编辑器降为可开合的右区（与 mode.ts 约定一致）。
    用 width 过渡而非 translateX：收/展是「分栏宽度变化」，不是浮层。
-   注意：CodeSidebar / CodeEditorArea / 右栏对话 全部 v-show 保活。 */
+   注意：CodeSidebar / CodeEditorArea / 会话 全部 v-show 保活。 */
 .cp-ai-main {
   flex: 1; min-width: 0; display: flex; flex-direction: column;
   overflow: hidden;
@@ -970,7 +990,7 @@ onMounted(async () => {
 }
 .cp-ai-chat { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
-/* 中栏编辑器：收起时宽度归零，对话自动占满 */
+/* 右栏编辑器：收起时宽度归零，会话自动占满 */
 .cp-ai-editor-pane {
   flex: 0 0 var(--code-ai-editor-w, 520px);
   width: var(--code-ai-editor-w, 520px);
@@ -979,13 +999,13 @@ onMounted(async () => {
   background: var(--glass-bg, #fff);
   backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
-  border-right: 1px solid var(--glass-border, #e7e4dc);
+  border-left: 1px solid var(--glass-border, #e7e4dc);
   overflow: hidden;
   transition:
     flex-basis var(--motion-panel) var(--ease-out),
     width var(--motion-panel) var(--ease-out);
 }
-.cp-ai-editor-pane:not(.open) { flex-basis: 0; width: 0; border-right: none; }
+.cp-ai-editor-pane:not(.open) { flex-basis: 0; width: 0; border-left: none; }
 .cp-ai-editor-head {
   display: flex; align-items: center; gap: 6px;
   height: 32px; padding: 0 10px; flex-shrink: 0;

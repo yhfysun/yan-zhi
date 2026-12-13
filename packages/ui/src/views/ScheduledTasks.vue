@@ -58,19 +58,35 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { Flag, Plus, Timer } from '@element-plus/icons-vue';
 import GoalSchedulePanel from '../components/chat/GoalSchedulePanel.vue';
 import ScheduledTaskDialog from '../components/chat/ScheduledTaskDialog.vue';
 
 type PlanKind = 'scheduled' | 'goal';
 
+const route = useRoute();
+const router = useRouter();
 const activeKind = ref<PlanKind>('scheduled');
 const scheduledPanelRef = ref<InstanceType<typeof ScheduledTaskDialog> | null>(null);
 
 function openScheduledCreate(): void {
   scheduledPanelRef.value?.openCreate();
 }
+
+// 从日历「在此日新建任务」跳转过来：?create=YYYY-MM-DD → 打开新建表单并预填该日期
+onMounted(async () => {
+  const create = route.query.create;
+  if (typeof create === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(create)) {
+    activeKind.value = 'scheduled';
+    await nextTick();
+    scheduledPanelRef.value?.openCreate(undefined, create);
+    const q = { ...route.query };
+    delete q.create;
+    router.replace({ path: route.path, query: q }).catch(() => {});
+  }
+});
 </script>
 
 <style scoped>

@@ -6690,7 +6690,10 @@ function yzScriptFuseKey(script) {
   //   配方用它定位光标（见 douyin-insert-topics），不能因此被判成"清空"。
   const destructive = /deleteContents|execCommand\(\s*['"](?:delete|selectAll)|\.textContent\s*=|\.innerHTML\s*=|removeChild\s*\(|\.value\s*=\s*['"]['"]/i.test(s);
   if (!destructive) return null;
-  const literals = [...s.matchAll(/(['"`])((?:\\.|(?!\1)[^\\\n]){2,160})\1/g)].map((m) => yzFuseNormText(m[2]));
+  // ★ 与 apps/server/src/services/script-fuse.ts 同一判据，两处必须同步。
+  //   2026-12-12 修 payload 吞字：量词改 `{0,160}?`（懒），否则空串 `''`（innerHTML = ''）
+  //   会让第二个引号被当新起点、贪吃掉后续短文案，熔断从第 4 次误成第 2 次。详见服务端注释。
+  const literals = [...s.matchAll(/(['"`])((?:\\.|(?!\1)[^\\\n]){0,160}?)\1/g)].map((m) => yzFuseNormText(m[2]));
   // 选择器判定：含中文的字面量是**内容**（如 '#周报'），不是选择器。
   const isSelector = (t) => {
     if (!t) return false;

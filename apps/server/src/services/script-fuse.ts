@@ -41,7 +41,14 @@ export function scriptFuseKey(script: string): ScriptFuseKey | null {
   //   配方用它定位光标（见 douyin-insert-topics），不能因此被判成"清空"。
   const destructive = /deleteContents|execCommand\(\s*['"](?:delete|selectAll)|\.textContent\s*=|\.innerHTML\s*=|removeChild\s*\(|\.value\s*=\s*['"]['"]/i.test(s);
   if (!destructive) return null;
-  const literals = [...s.matchAll(/(['"`])((?:\\.|(?!\1)[^\\\n]){2,160})\1/g)].map((m) => normText(m[2]));
+  // ★ 2026-12-12 修 payload 吞字缺陷（评测 C4 定位）：量词必须是 `{0,160}?`（懒）。
+  //   旧写法 `{2,160}`（贪）遇到**空串字面量** `''`（如 `innerHTML = ''`）时，第一个引号
+  //   因「至少 2 字符」匹配失败被跳过，引擎把第二个引号当成新起点、一路贪吃到下一个引号，
+  //   把真正的 payload（后续 `'try 1'`）吞掉 ⇒ exact 退化成 coarse ⇒ 换文案被误判同载荷、
+  //   第 2 次就熔断（设计是第 4 次），「清空再写入」这种最常见写法被频繁误伤。
+  //   改懒匹配后：`''` 匹配成空串（下游 isPayload 的 `!!t` 自然丢弃），后续短文案正常提取。
+  //   对无空串的脚本（现有 destructive()/toolCallKey 用例）贪/懒结果完全一致，零行为变化。
+  const literals = [...s.matchAll(/(['"`])((?:\\.|(?!\1)[^\\\n]){0,160}?)\1/g)].map((m) => normText(m[2]));
   const isSelector = (t: string): boolean => {
     if (!t) return false;
     if (/[一-龥]/.test(t) && !/contenteditable|data-|aria-/i.test(t)) return false;

@@ -488,6 +488,9 @@ importers:
       docx:
         specifier: ^9.14.0
         version: 9.14.0
+      docx-preview:
+        specifier: ^0.4.1
+        version: 0.4.1
       echarts:
         specifier: ^6.1.0
         version: 6.1.0
@@ -521,6 +524,9 @@ importers:
       lucide-vue-next:
         specifier: ^0.460.0
         version: 0.460.0(vue@3.5.40(typescript@5.9.3))
+      lunar-javascript:
+        specifier: ^1.7.9
+        version: 1.7.9
       markdown-it:
         specifier: ^14.0.0
         version: 14.3.0
@@ -3471,6 +3477,9 @@ packages:
     os: [darwin]
     hasBin: true
 
+  docx-preview@0.4.1:
+    resolution: {integrity: sha512-Dv4g+LeE0swHpPvNC0lAT0YsR5Zq5pAxw7d3vHQ8EChBLgIrqqe9VPL5nVt2HBJap8bEZbXUI0TJob7kBeNU9w==}
+
   docx@9.14.0:
     resolution: {integrity: sha512-3QGcC5CUBvyYZsFPpuKy9Mv1j4BOoKjH9angjjDzrqx2GnnXH6ogt/CUVQ3gexN46yKDsl8gcOFNl0jjvlDxhg==}
     engines: {node: '>=16'}
@@ -4347,6 +4356,9 @@ packages:
     resolution: {integrity: sha512-IhM1tm3gPhc3u6RagNra4W6Oe48Mz0l3fAJzk0oSLzsRQqt3WU3XiX5ngRyjIs8fzCtvgzu7fC6Qk7XVhS00DQ==}
     peerDependencies:
       vue: '>=3.0.1'
+
+  lunar-javascript@1.7.9:
+    resolution: {integrity: sha512-WAD1fC0ksKXcdf69gNQwyLPacYP5XFZMvgESgRptihngUDFfsgIOXPSReYQjWNHxcdNWRyXBBXTOuZ3ARCNnug==}
 
   magic-string@0.30.21:
     resolution: {integrity: sha512-vd2F4YUyEXKGcLHoq+TEyCjxueSeHnFxyyjNp80yg0XV4vUhnDer/lvvlqM/arB5bXQN5K2/3oinyCRyx8T2CQ==}
@@ -8920,6 +8932,10 @@ snapshots:
       verror: 1.10.1
     optional: true
 
+  docx-preview@0.4.1:
+    dependencies:
+      jszip: 3.10.2
+
   docx@9.14.0:
     dependencies:
       '@types/node': 26.6.5
@@ -9964,6 +9980,8 @@ snapshots:
   lucide-vue-next@0.460.0(vue@3.5.40(typescript@5.9.3)):
     dependencies:
       vue: 3.5.40(typescript@5.9.3)
+
+  lunar-javascript@1.7.9: {}
 
   magic-string@0.30.21:
     dependencies:

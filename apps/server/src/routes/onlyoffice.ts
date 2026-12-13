@@ -1,0 +1,217 @@
+// OnlyOffice Document Server 对接（docx / xlsx / pptx 真·高保内嵌可编辑，2026-12-13）。
+//
+// 定位：引擎本体（OnlyOffice DS）**不进安装包**，由用户自行部署（Docker / 原生）。
+//      本文件只做「应用侧对接」：存配置、探测健康、签发编辑器配置、提供签名下载与保存回调。
+//      默认关（enabled=false）时前端完全不触碰这套，走原有 docx-preview / mammoth / OfficeDocumentView。
+//
+// 安全：
+//   · 会话类端点（/config /status /doc-config）经 authMiddleware，沿用登录身份。
+//   · DS 取文件（/file/:token）与保存回调（/callback/:token）由 OnlyOffice 服务器发起，
+//     带不了我们的 Bearer —— 改用短期签名 token 鉴权；路径仍二次校验 allowed-roots。
+//   · 下载 URL 与回调 URL 的「可达基址」是用户配的 reachableHost（DS 要能反向访问本服务）。
+//
+// 端点：
+//   GET  /api/office/onlyoffice/config      → { data: { enabled, serverUrl, reachableHost, hasJwtSecret } }
+//   POST /api/office/onlyoffice/config      → 保存 { enabled, serverUrl, jwtSecret?, reachableHost? }
+//   GET  /api/office/onlyoffice/status      → { data: { enabled, ok, detail } }  （服务端代理探测，免 CORS）
+//   POST /api/office/onlyoffice/doc-config  { path } → { data: { serverUrl, config } }
+//   GET  /api/office/onlyoffice/file/:token     → 文件流（DS 用）
+//   POST /api/office/onlyoffice/callback/:token → DS 保存回写
+import { Router, Request, Response } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import { authMiddleware } from '../auth.js';
+import { isAllowedPathForUser } from '../services/allowed-roots.js';
+import { dataDir } from '../db.js';
+import { detectRunningDs, startProvision, getProvisionState } from '../services/onlyoffice-install.js';
+
+const router = Router();
+
+const CONFIG_PATH = path.join(dataDir, 'onlyoffice.json');
+
+/** OO 支持的办公扩展名 → documentType（OO 口径：word / cell / slide） */
+const EXT_TYPE: Record<string, 'word' | 'cell' | 'slide'> = {
+  '.docx': 'word', '.xlsx': 'cell', '.xlsm': 'cell', '.pptx': 'slide',
+};
+
+interface OoConfig {
+  enabled: boolean;
+  serverUrl: string;      // 浏览器加载 api.js 的地址（DS 公网/本机地址），如 http://localhost:8080
+  reachableHost: string;  // DS 反向访问本服务的基址，如 http://127.0.0.1:3001 或 http://host.docker.internal:3001
+  jwtSecret: string;      // 与本服务↔DS 共享的签名密钥
+}
+
+const DEFAULT_CONFIG: OoConfig = { enabled: false, serverUrl: '', reachableHost: '', jwtSecret: '' };
+
+function readConfig(): OoConfig {
+  try {
+    const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
+    return { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_CONFIG };
+  }
+}
+
+function writeConfig(cfg: OoConfig): void {
+  fs.mkdirSync(dataDir, { recursive: true });
+  fs.writeFileSync(CONFIG_PATH, JSON.stringify(cfg), 'utf8');
+}
+
+/** 去掉结尾多余的 /，避免拼出 //api/... */
+function trimSlash(s: string): string {
+  return String(s || '').trim().replace(/\/+$/, '');
+}
+
+/** 文件级稳定 key：路径 + 修改时间，改过就换，逼 DS 重新拉取 */
+function docKey(p: string): string {
+  let mtime = 0;
+  try { mtime = fs.statSync(p).mtimeMs; } catch { /* ignore */ }
+  return crypto.createHash('md5').update(`${p}:${Math.round(mtime)}`).digest('hex').slice(0, 32);
+}
+
+// ===== 会话类端点（前端调用，带 Bearer）=====
+
+router.get('/config', authMiddleware, (_req: Request, res: Response) => {
+  const cfg = readConfig();
+  // 不回传明文密钥，只告诉前端是否已配置
+  res.json({ data: { enabled: cfg.enabled, serverUrl: cfg.serverUrl, reachableHost: cfg.reachableHost, hasJwtSecret: !!cfg.jwtSecret } });
+});
+
+router.post('/config', authMiddleware, (req: Request, res: Response) => {
+  const body = (req.body || {}) as Partial<OoConfig>;
+  const cur = readConfig();
+  const next: OoConfig = {
+    enabled: typeof body.enabled === 'boolean' ? body.enabled : cur.enabled,
+    serverUrl: typeof body.serverUrl === 'string' ? trimSlash(body.serverUrl) : cur.serverUrl,
+    reachableHost: typeof body.reachableHost === 'string' ? trimSlash(body.reachableHost) : cur.reachableHost,
+    jwtSecret: typeof body.jwtSecret === 'string' && body.jwtSecret ? body.jwtSecret.trim() : cur.jwtSecret,
+  };
+  if (next.enabled) {
+    if (!/^https?:\/\//i.test(next.serverUrl)) { res.status(400).json({ error: '启用需填写 DS 服务地址（http(s)://…）' }); return; }
+    if (!/^https?:\/\//i.test(next.reachableHost)) { res.status(400).json({ error: '启用需填写 DS 可访问的本服务地址（reachableHost）' }); return; }
+  }
+  try {
+    writeConfig(next);
+  } catch (e: unknown) {
+    res.status(500).json({ error: `保存配置失败：${e instanceof Error ? e.message : String(e)}` }); return;
+  }
+  res.json({ data: { enabled: next.enabled, serverUrl: next.serverUrl, reachableHost: next.reachableHost, hasJwtSecret: !!next.jwtSecret } });
+});
+
+// 服务端代理健康探测：避开浏览器直连 DS 的 CORS / 混合内容问题。
+router.get('/status', authMiddleware, async (_req: Request, res: Response) => {
+  const cfg = readConfig();
+  if (!cfg.enabled || !cfg.serverUrl) { res.json({ data: { enabled: cfg.enabled, ok: false, detail: '未启用或未配置地址' } }); return; }
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 4000);
+    // DS 标准健康端点返回纯文本 "true"
+    const r = await fetch(`${trimSlash(cfg.serverUrl)}/healthcheck`, { signal: ctl.signal }).finally(() => clearTimeout(t));
+    const text = (await r.text()).trim();
+    const ok = r.ok && (text === 'true' || text.length === 0 || r.status === 200);
+    res.json({ data: { enabled: true, ok, detail: ok ? '引擎在线' : `健康检查返回 ${r.status} ${text.slice(0, 80)}` } });
+  } catch (e: unknown) {
+    res.json({ data: { enabled: true, ok: false, detail: `无法连接引擎：${e instanceof Error ? e.message : String(e)}` } });
+  }
+});
+
+// 签发编辑器配置：DS 用它 + api.js 起一个内嵌编辑器实例。
+router.post('/doc-config', authMiddleware, (req: Request, res: Response) => {
+  const cfg = readConfig();
+  if (!cfg.enabled || !cfg.serverUrl) { res.status(400).json({ error: 'ENGINE_NOT_CONFIGURED', message: 'OnlyOffice 引擎未启用' }); return; }
+  if (!cfg.jwtSecret) { res.status(400).json({ error: 'ENGINE_NO_SECRET', message: '请先配置与引擎共享的密钥（JWT Secret）' }); return; }
+
+  const userId = req.user!.userId;
+  const username = req.user!.username || userId;
+  const p = String((req.body || {}).path || '').trim();
+  if (!p || p.length > 1000) { res.status(400).json({ error: 'path 为必填项' }); return; }
+  const ext = path.extname(p).toLowerCase();
+  const documentType = EXT_TYPE[ext];
+  if (!documentType) { res.status(400).json({ error: `不支持的格式：${ext || '未知'}` }); return; }
+  if (!isAllowedPathForUser(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
+  try { if (!fs.statSync(p).isFile()) { res.status(404).json({ error: '文件不存在' }); return; } }
+  catch { res.status(404).json({ error: '文件不存在' }); return; }
+
+  const base = trimSlash(cfg.reachableHost);
+  // 访问令牌：DS 拉文件 / 回调保存都靠它（短期、含路径与身份）。
+  const token = jwt.sign({ userId, username, path: p, mode: 'edit' }, cfg.jwtSecret, { expiresIn: '8h' });
+
+  const config: any = {
+    document: {
+      fileType: ext.replace('.', ''),
+      key: docKey(p),
+      title: path.basename(p),
+      url: `${base}/api/office/onlyoffice/file/${token}`,
+      permissions: { edit: true, download: true, comment: true },
+    },
+    documentType,
+    editorConfig: {
+      callbackUrl: `${base}/api/office/onlyoffice/callback/${token}`,
+      mode: 'edit',
+      lang: 'zh-CN',
+      user: { id: userId, name: username },
+      customization: { autosave: true, forcesave: true, compactHeader: true },
+    },
+    type: 'desktop',
+  };
+  // DS 若开启 JWT，需校验整份 config 的签名 token。
+  config.token = jwt.sign(config, cfg.jwtSecret, { expiresIn: '8h' });
+
+  res.json({ data: { serverUrl: trimSlash(cfg.serverUrl), config } });
+});
+
+// ===== DS 侧端点（无会话，token 鉴权）=====
+
+/** 校验 DS 传回的 token，返回载荷或 null。 */
+function verifyAccess(req: Request): { userId: string; path: string } | null {
+  const cfg = readConfig();
+  if (!cfg.jwtSecret) return null;
+  try {
+    const payload = jwt.verify(String(req.params.token || ''), cfg.jwtSecret) as any;
+    if (!payload?.userId || !payload?.path) return null;
+    return { userId: payload.userId, path: payload.path };
+  } catch {
+    return null;
+  }
+}
+
+// DS 拉取原始文档字节。
+router.get('/file/:token', async (req: Request, res: Response) => {
+  const v = verifyAccess(req);
+  if (!v) { res.status(401).json({ error: 'invalid token' }); return; }
+  if (!isAllowedPathForUser(v.userId, v.path)) { res.status(403).json({ error: 'forbidden path' }); return; }
+  try { if (!fs.statSync(v.path).isFile()) { res.status(404).json({ error: 'not found' }); return; } }
+  catch { res.status(404).json({ error: 'not found' }); return; }
+  res.sendFile(path.resolve(v.path), (err) => { if (err && !res.headersSent) res.status(500).json({ error: 'send failed' }); });
+});
+
+// DS 保存回调：status 2（关闭时保存）/ 6（强制保存）时，从 DS 存储下载新版并原子回写。
+router.post('/callback/:token', async (req: Request, res: Response) => {
+  const v = verifyAccess(req);
+  if (!v) { res.json({ error: 1 }); return; }
+  const { status, url } = (req.body || {}) as { status?: number; url?: string };
+  // 非保存态（编辑中/无改动关闭）：确认即可。
+  if (status !== 2 && status !== 6) { res.json({ error: 0 }); return; }
+  if (!url) { res.json({ error: 1 }); return; }
+  if (!isAllowedPathForUser(v.userId, v.path)) { res.json({ error: 1 }); return; }
+
+  try {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 30000);
+    const r = await fetch(url, { signal: ctl.signal }).finally(() => clearTimeout(t));
+    if (!r.ok) { res.json({ error: 1 }); return; }
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length) { res.json({ error: 1 }); return; }
+    // 原子写：先写同目录临时文件再 rename，避免写一半损坏原文件。
+    const tmp = `${v.path}.oo-${Date.now()}.tmp`;
+    fs.writeFileSync(tmp, buf);
+    fs.renameSync(tmp, v.path);
+    res.json({ error: 0 });
+  } catch {
+    res.json({ error: 1 });
+  }
+});
+
+export default router;

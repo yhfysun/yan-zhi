@@ -1288,7 +1288,9 @@ onMounted(async () => {
               class="ll-book-card"
               :class="{ selected: selectedCard?.id === card.id }"
             >
-              <button type="button" class="ll-book-main" @click="selectCard(card)">
+              <!-- 2026-12-12：点书封直接进阅读器（用户实报「点击书本不能直接阅读」）。
+                   此前只 selectCard 显示右侧详情，要点第二次「开始阅读」才打开，违背点书即读的直觉。 -->
+              <button type="button" class="ll-book-main" @click="openBook(card)">
                 <span class="ll-book-cover" :data-category="card.category" :data-tone="coverTone(index)" aria-hidden="true">
                   <BookMarked :size="20" />
                   <strong class="ll-book-cover-title">{{ card.title }}</strong>
@@ -1303,6 +1305,8 @@ onMounted(async () => {
               </button>
               <span class="ll-book-foot">
                 <span>{{ isOnShelf(card) ? '已在书架' : card.readingMode === 'builtin' ? '离线全文' : '应用内阅读' }}</span>
+                <!-- 书封点击改为直接阅读后，详情/加入书架入口收在这里（小字，不占主视觉） -->
+                <button type="button" class="ll-book-detail-btn" @click="selectCard(card)">详情</button>
                 <button type="button" data-read-book :disabled="!!card.learningEntry && !card.learningEntry.readable" @click="openBook(card)">
                   {{ readLabel(card) }}<ChevronRight :size="14" />
                 </button>

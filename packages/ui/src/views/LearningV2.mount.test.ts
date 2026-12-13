@@ -243,8 +243,9 @@ describe('LearningV2', () => {
     expect(view).not.toContain('lv2-ai-quick-strip');
     expect(css).toMatch(/\.lv2-ai-welcome-prompts \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/s);
     expect(css).toMatch(/\.lv2-ai-welcome \{[^}]*align-items: center;[^}]*text-align: center;/s);
-    expect(css).toMatch(/\.lv2-ai-messages :deep\(\.messages\) \{[^}]*max-width: min\(1180px, calc\(100% - 32px\)\);/s);
-    expect(css).toMatch(/\.lv2-ai-composer :deep\(\.input-area\) \{[^}]*max-width: min\(1180px, calc\(100% - 32px\)\);/s);
+    // 2026-12-12：消息列与输入区改为 1180px 居中列（旧 1180 max-width 保留，但 padding 不再钳 820）
+    expect(css).toMatch(/\.lv2-ai-messages :deep\(\.messages\) \{[^}]*padding-left: 24px;/s);
+    expect(css).toMatch(/\.lv2-ai-composer :deep\(\.input-area\) \{[^}]*padding-left: 24px;/s);
   });
 
   it('keeps the skinned AI workspace wallpaper-visible with paired glass and text', () => {
@@ -1848,5 +1849,30 @@ describe('LearningV2', () => {
     expect(host.querySelectorAll('.lv2-lesson-body .rpane')).toHaveLength(2);
     const tocCourse = host.querySelector('.lv2-lesson-toc section button') as HTMLButtonElement;
     expect(tocCourse).toBeTruthy();
+  });
+
+  it('keeps the overview workspace full-width so side panes hug the edges (no 1320px centering)', () => {
+    const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
+    const block = css.match(/\.lv2-workspace\s*\{([\s\S]*?)\}/)?.[1];
+    expect(block).toBeTruthy();
+    expect(block).toMatch(/width:\s*100%/);
+    expect(block).not.toMatch(/min\(1320px/);
+    expect(block).toMatch(/margin:\s*0(?:\s|;|$)/);
+    expect(block).not.toMatch(/margin:\s*0\s+auto/);
+  });
+
+  it('lets AI-learning messages and composer fill the middle column (no 820px chat-column clamp)', () => {
+    const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
+    const messages = css.match(/\.lv2-ai-messages :deep\(\.messages\)\s*\{([\s\S]*?)\}/)?.[1];
+    const composer = css.match(/\.lv2-ai-composer :deep\(\.input-area\)\s*\{([\s\S]*?)\}/)?.[1];
+    expect(messages).toBeTruthy();
+    expect(composer).toBeTruthy();
+    for (const block of [messages!, composer!]) {
+      // 1180px 居中列：不能是 820px 旧钳制，也不许铺满（用户两轮实报「太窄→太宽」）
+      expect(block).toMatch(/max-width:\s*min\(1180px,\s*calc\(100% - 48px\)\)/);
+      expect(block).toMatch(/margin:\s*0 auto/);
+      expect(block).toMatch(/padding-left:\s*24px/);
+      expect(block).toMatch(/padding-right:\s*24px/);
+    }
   });
 });

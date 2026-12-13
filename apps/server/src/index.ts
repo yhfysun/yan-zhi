@@ -88,6 +88,7 @@ import kbRoutes from './routes/kb.js';
 import mcpBridgeRoutes from './mcp/index.js';
 import previewRoutes from './routes/preview.js';
 import officeRoutes from './routes/office.js';
+import onlyofficeRoutes from './routes/onlyoffice.js';
 import workspaceRoutes from './routes/workspace.js';
 import memoryRoutes from './routes/memory.js';
 // 学习模式（docs/英语学习模式方案-2026-11-08.md）：档案/词书关卡/闯关/错误本/上下文注入
@@ -168,6 +169,7 @@ import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
 import { syncFeishuStreamClients } from './services/feishu-stream.js';
 import { nodeAdapter } from './node-adapter.js';
 import { db, dataDir } from './db.js';
+import { serverState } from './state.js';
 import { dedupeDuplicateModelRows, ensureModelDedupeIndex } from './services/model-dedupe.js';
 // 智造设计后端：地理编码代理、户型资源库、AI 房间关系图（2026-12-08）
 import designGeocodeRoutes from './routes/design-geocode.js';
@@ -726,6 +728,10 @@ app.use('/api/exec', execRoutes);
 app.use('/api/llm', llmLogsRoutes);
 // PDF 高保真预览通道（PyMuPDF 栅格化，作为 unpdf 文本提取的升级渲染）
 app.use('/api/preview', previewRoutes);
+// OnlyOffice 引擎对接（真·高保内嵌可编辑，默认关，用户自装 DS）：
+// ★ 必须挂在 officeRoutes **之前** —— 其 /file /callback 由 DS 服务器发起、带不了会话 Bearer，
+//   靠签名 token 鉴权；若先命中 officeRoutes 的 authMiddleware 就会被 401 挡掉。
+app.use('/api/office/onlyoffice', onlyofficeRoutes);
 // 办公三件套：docx / xlsx / pptx 的生成、结构化解析与导出（P2）
 app.use('/api/office', officeRoutes);
 // 代码模式：开发环境（Java/Maven/Python/Node/Git）配置与探测
@@ -742,6 +748,8 @@ if (!process.env.MOBILE_MODE) {
 // HOST 默认 0.0.0.0（绑定所有网卡，局域网可达）；用 YZ_HOST 可显式指定（如 127.0.0.1 仅本机）。
 const HOST = process.env.YZ_HOST || process.env.HOST || '0.0.0.0';
 const PORT_NUM = PORT;
+// 回填给 OnlyOffice 自动配置（reachableHost 需本服务真实端口，不让用户手填）
+serverState.apiPort = PORT_NUM;
 
 // 本机局域网 IP 列表（供前端「局域网访问」按钮展示）
 // ★ `webServed`（2026-10-17）：后端**是否托管了前端静态资源**。

@@ -1,0 +1,32 @@
+{
+  "id": "free-ai-quota",
+  "name": "免费额度助手",
+  "version": "0.3.0",
+  "category": "功能",
+  "description": "聚合经核验的官方免费 AI 额度渠道（免费API/网页应用/AI编程/学生创业算力券），国内直连·免绑卡·额度重置错峰监控·省钱账·一键接入并自动写入模型池，并让智能体可直接查询省钱方案。桌面/Web/移动三端应用内均有入口。",
+  "engine": "^0.1",
+  "main": "backend/index.js",
+  "ui": { "entry": "frontend/spa.mjs" },
+  "permissions": ["network", "desktop-shell"],
+  "contributes": {
+    "tools": ["query_free_quota"],
+    "routes": [
+      { "path": "/free-ai-quota", "name": "free-ai-quota", "component": "views/plugin/FreeAiQuota.vue", "meta": { "title": "AI 省钱中心" } }
+    ],
+    "sidebar": [
+      { "id": "free-ai-quota-entry", "icon": "Coin", "route": "/free-ai-quota", "label": "AI 省钱中心", "order": 40, "when": "all", "desc": "官方免费 AI 额度导航 · 省钱账 · 一键接入模型池" }
+    ],
+    "windows": [
+      {
+        "id": "catalog",
+        "label": "AI 省钱中心",
+        "entry": "frontend/index.html",
+        "placement": "normal",
+        "menu": true,
+        "icon": "Coin",
+        "rect": { "x": 120, "y": 90, "w": 1180, "h": 840 },
+        "resizable": true
+      }
+    ]
+  }
+}

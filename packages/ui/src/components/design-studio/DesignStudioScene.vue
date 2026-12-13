@@ -638,12 +638,13 @@ function pbrMaterial(options: {
     const arm = texture(options.arm, false, repeat, () => {
       material.roughnessMap = null;
       material.metalnessMap = null;
-      material.aoMap = null;
       material.needsUpdate = true;
     });
     material.roughnessMap = arm;
     material.metalnessMap = arm;
-    material.aoMap = arm;
+    // 2026-12-12：不再把 ARM 贴图挂到 aoMap。BoxGeometry 无 uv2，aoMap 采样落到
+    // 无效 UV → 屋顶这类材质被压成纯黑（对照实验：去掉 aoMap 即恢复正常红瓦）。
+    // roughness/metalness 通道照常使用 ARM 贴图，视觉细节不受影响。
   }
   return material;
 }
@@ -717,6 +718,9 @@ function buildSite(materials: {
   slab: THREE.Material;
   brick: THREE.Material;
   paving: THREE.Material;
+  asphalt: THREE.Material;
+  sage: THREE.Material;
+  oakDark: THREE.Material;
 }): void {
   disposeGroup(siteGroup);
   setGeoOffsetFromPlan();
@@ -744,7 +748,52 @@ function buildSite(materials: {
     );
     yard.receiveShadow = true;
   }
+
+  // ---- 场地美化：前院铺装 + 入户步道 + 绿篱 + 乔木 + 侧向车道（全用现有材质，零新素材）----
+  // 建筑占位 x∈[-W/2,W/2]、z∈[-D/2,D/2]；入户面（南）= -Z 方向。
+  const halfW = siteWidth / 2;
+  const halfD = siteDepth / 2;
+
+  // 前院铺装：建筑南侧一圈平台，比建筑略宽，给房子一个"落地基座"。
+  const terraceDepth = Math.max(2.4, siteDepth * 0.5);
+  const terrace = addBox(
+    siteGroup,
+    [siteWidth + 1.6, 0.06, terraceDepth],
+    [0, 0.03, -halfD - terraceDepth / 2 + 0.1],
+    materials.paving,
+  );
+  terrace.receiveShadow = true;
+
+  // 入户步道：从平台中心延伸到地块边缘，强化"大门正面"构图。
+  const walk = addBox(siteGroup, [1.6, 0.07, 6], [0, 0.035, -halfD - terraceDepth - 2.6], materials.paving);
+  walk.receiveShadow = true;
+
+  // 侧向车道：建筑东侧一条沥青带，给场地真实感与功能分区。
+  const drive = addBox(siteGroup, [2.6, 0.05, siteDepth + 4], [halfW + 2.6, 0.025, 0], materials.asphalt);
+  drive.receiveShadow = true;
+
+  // 绿篱：沿步道两侧 + 前院南缘，矮墙式几何，框出院子边界。
+  const hedge = (size: [number, number, number], pos: [number, number, number]): void => {
+    addRoundedBox(siteGroup, size, 0.12, pos, materials.sage);
+  };
+  hedge([0.5, 0.6, terraceDepth + 5], [-1.4, 0.3, -halfD - (terraceDepth + 5) / 2 + 0.1]);
+  hedge([0.5, 0.6, terraceDepth + 5], [1.4, 0.3, -halfD - (terraceDepth + 5) / 2 + 0.1]);
+  hedge([siteWidth + 1.6, 0.5, 0.5], [0, 0.25, -halfD - terraceDepth - 0.25]);
+
+  // 乔木：固定几棵分布在四角与院前，避免遮挡主立面。树干 + 球形树冠。
+  const tree = (x: number, z: number, scale = 1): void => {
+    addCylinder(siteGroup, 0.12 * scale, 0.16 * scale, 1.6 * scale, 8, [x, 0.8 * scale, z], materials.oakDark);
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.0 * scale, 16, 14), materials.sage);
+    canopy.position.set(x, 1.6 * scale + 0.7 * scale, z);
+    canopy.castShadow = true;
+    siteGroup.add(canopy);
+  };
+  tree(-halfW - 2.2, -halfD - 1.2, 1.1);
+  tree(halfW + 4.6, halfD + 1.0, 0.9);
+  tree(-halfW - 3.0, halfD + 2.4, 1.0);
+  tree(3.6, -halfD - terraceDepth - 3.4, 0.8);
 }
+
 
 function addWindow(
   parent: THREE.Object3D,
@@ -2195,7 +2244,7 @@ function buildScene(): void {
 
     const materials = buildMaterials();
     sceneMaterials = materials;
-    buildSite({ grass: materials.grass, slab: materials.slab, brick: materials.brick, paving: materials.paving });
+    buildSite({ grass: materials.grass, slab: materials.slab, brick: materials.brick, paving: materials.paving, asphalt: materials.asphalt, sage: materials.sage, oakDark: materials.oakDark });
     buildHouse(materials);
     buildWalkColliders();
     buildFurniture(materials);
@@ -2255,7 +2304,8 @@ function applyPresentation(): void {
   const multi = props.presentation === 'cutaway';
   const active = props.floor;
 
-  siteGroup.visible = !tour;
+  // 地坪/场地是建筑坐落的地面，任何视图都不应消失（此前 tour/interior 隐藏导致房子"悬空、地面没了"）。
+  siteGroup.visible = true;
   structureGroup.visible = structure;
 
   // 楼层壳 / 家具可见性以注册表为准，支持 floor4+：
@@ -2296,7 +2346,9 @@ function applyPresentation(): void {
       }
     }
     structureGroup.visible = false;
-    siteGroup.visible = false;
+    // 室内/剖切/看房保留地坪与场地（建筑坐落其上，隐藏会让房子悬空）；
+    // 仅把场地楼板降到地坪以下，避免遮挡首层室内地面。
+    siteGroup.visible = true;
   }
 
   if (structure) {

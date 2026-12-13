@@ -889,6 +889,28 @@ async function createNew(kind: 'note' | 'plan') {
   viewMode.value = 'split';
 }
 
+/**
+ * 从日历「在此日新建任务」深链进来（?plan=YYYY-MM-DD）：切到「计划」视图，
+ * 直接建一条该日的计划（默认 09:00）并进入编辑。复用 createNew 的落库 + 选中链路，
+ * 不另写一套表单，避免与计划字段（planAt/remindAt）漂移。
+ */
+async function createPlanOnDate(dateStr: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const at = new Date(y, m - 1, d, 9, 0, 0).getTime();
+  const created = unwrap<NoteItem>(await api.post('/notes/notes', {
+    title: '新计划',
+    kind: 'plan',
+    source: 'manual',
+    planAt: at,
+  }));
+  if (!created) return;
+  await loadNotes();
+  await selectNote(created);
+  editing.value = true;
+  viewMode.value = 'split';
+}
+
 // ── 主区形态三态切换 ──
 /** 有未落库改动才真写库（切查看态自动保存时避免无谓 PATCH） */
 function hasDraftChanges(): boolean {
@@ -1005,6 +1027,32 @@ watch(() => String((route.query as Record<string, unknown>).noteId || ''), (id) 
   void router.replace({ path: '/notes' });
 });
 
+// 日历「在此日新建任务」深链：?plan=YYYY-MM-DD → 计划视图 + 建该日计划
+async function handlePlanQuery(): Promise<boolean> {
+  const plan = String((route.query as Record<string, unknown>).plan || '');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(plan)) return false;
+  leftSel.value = '__plan__';
+  await loadNotes();
+  await createPlanOnDate(plan);
+  void router.replace({ path: '/notes' });
+  return true;
+}
+watch(() => String((route.query as Record<string, unknown>).plan || ''), (v) => {
+  if (v) void handlePlanQuery();
+});
+
+// 日历「管理待办/行程」深链：?view=plan → 直接落在「计划」视图
+function applyViewQuery(): boolean {
+  if (String((route.query as Record<string, unknown>).view || '') !== 'plan') return false;
+  leftSel.value = '__plan__';
+  void loadNotes();
+  void router.replace({ path: '/notes' });
+  return true;
+}
+watch(() => String((route.query as Record<string, unknown>).view || ''), (v) => {
+  if (v === 'plan') applyViewQuery();
+});
+
 onMounted(async () => {
   window.addEventListener('keydown', onGlobalKeydown);
   await Promise.all([refreshAll(), loadRecordConfig()]);
@@ -1014,6 +1062,10 @@ onMounted(async () => {
     await focusNoteById(noteId);
     void router.replace({ path: '/notes' });
   }
+  // 日历深链「在此日新建任务」：?plan=YYYY-MM-DD
+  await handlePlanQuery();
+  // 日历深链「管理待办/行程」：?view=plan
+  applyViewQuery();
   // 桌面端 electronAPI.notes.onOpenRequest（Web 端不存在，静默跳过）
   const bridge = (window as unknown as { electronAPI?: { notes?: { onOpenRequest?: (cb: (p: { noteId?: string }) => void) => () => void } } }).electronAPI?.notes;
   if (bridge?.onOpenRequest) {

@@ -59,6 +59,18 @@ export interface ModelProviderPreset {
 
 export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
   {
+    key: 'xfyun-maas',
+    name: '讯飞星辰 MaaS',
+    baseUrl: 'https://maas-api.cn-huabei-1.xf-yun.com/v2',
+    protocol: 'openai',
+    urlByProtocol: { openai: 'https://maas-api.cn-huabei-1.xf-yun.com/v2', anthropic: 'https://maas-api.cn-huabei-1.xf-yun.com/anthropic' },
+    keyUrl: 'https://maas.xfyun.cn/modelSquare',
+    brandColor: '#1B62E0',
+    iconText: '讯飞',
+    defaultModelIds: ['xopqwen36v35b', 'xopqwen35v35b'],
+    note: 'OpenAI 兼容 /v2；Anthropic 端点 /anthropic。模型需在控制台「创建应用+开通」后才出现在列表；图像理解/生图/图像分类走独立协议，非本兼容端点',
+  },
+  {
     key: 'deepseek',
     name: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com',

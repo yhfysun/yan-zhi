@@ -6,7 +6,7 @@
   人工模式不调用任何模型，右栏只保留切回 AI 的按钮。
 -->
 <template>
-  <div class="office-wb" :class="{ 'is-mobile-shell': mobileShell }" :style="{ '--wb-tree-w': treeW + 'px' }">
+  <div class="office-wb" :class="{ 'is-mobile-shell': mobileShell, 'is-editor': workSurface === 'editor' }" :style="{ '--wb-tree-w': treeW + 'px' }">
     <header v-if="mobileShell" class="office-mobile-bar">
       <button
         class="office-mobile-icon-btn"
@@ -33,6 +33,10 @@
       </div>
     </header>
 
+    <!-- 左：任务目录（任务台形态）—— 与 AI 形态 /chat 共用同一套 ChatSidebar（空间/任务目录，按当前模式过滤） -->
+    <aside v-if="!mobileShell" class="wb-nav-shell" aria-label="任务目录">
+      <ChatSidebar :show-tabs="false" :show-page-conversation-toggle="false" />
+    </aside>
     <!-- 左：文件树（移动端为覆盖式文件抽屉） -->
     <div
       ref="fileDrawerRef"
@@ -212,6 +216,32 @@
             打开任务台
           </button>
         </div>
+        <!-- ★ 文件标签栏（2026-12-13）：openTabs 里的每个已打开文件一行标签，
+             active = selectedPath，点标签切文件、× 关闭。之前状态逻辑齐全但没渲染，
+             所以只能同时开一个。 -->
+        <div v-if="openTabs.length" class="wb-file-tabs" role="tablist" aria-label="已打开文件">
+          <div
+            v-for="path in openTabs"
+            :key="path"
+            class="wb-file-tab"
+            :class="{ active: path === selectedPath }"
+            role="tab"
+            :aria-selected="path === selectedPath"
+            :title="path"
+            @click="openTab(path)"
+          >
+            <span class="wb-file-tab-name">{{ tabName(path) }}</span>
+            <button
+              type="button"
+              class="wb-file-tab-close"
+              title="关闭标签"
+              aria-label="关闭标签"
+              @click.stop="closeTab(path)"
+            >
+              <el-icon :size="12"><Close /></el-icon>
+            </button>
+          </div>
+        </div>
         <FilePreview v-if="useFilePreview" ref="editorRef" :file="{ name: fileName, path: selectedPath }" />
         <OfficeDocumentView v-else :path="selectedPath" />
       </div>
@@ -239,6 +269,7 @@ import {
   ChatDotRound, CircleCheck, Clock, Close, Document, Download, Files, FolderOpened, Grid, Link, Plus, Refresh, Warning,
 } from '@element-plus/icons-vue';
 import WorkspaceFileTree from '../../components/office/WorkspaceFileTree.vue';
+import ChatSidebar from '../../components/chat/ChatSidebar.vue';
 import OfficeDocumentView from '../../components/office/OfficeDocumentView.vue';
 import FilePreview from '../../components/FilePreview.vue';
 import LeadToggle from '../../components/workbench/LeadToggle.vue';
@@ -254,11 +285,33 @@ import { API_BASE, buildRequestHeaders } from '../../api/client';
 import { useChat } from '../../composables/chat/useChat';
 import { useMobileShell } from '../../composables/useMobileShell';
 
-const { selectedPath, rootDir, refresh, loadRoot, revealPath } = useWorkspaceFiles();
+const { selectedPath, rootDir, refresh, loadRoot, revealPath, select } = useWorkspaceFiles();
 const treeRef = ref<InstanceType<typeof WorkspaceFileTree> | null>(null);
 const fileDrawerRef = ref<HTMLElement | null>(null);
 const fileDrawerOpen = ref(false);
 const workSurface = ref<'tasks' | 'editor'>(selectedPath.value ? 'editor' : 'tasks');
+// ★ 多文件标签页（2026-12-13）：openTabs 记录已打开文件的路径（顺序 = 标签顺序），
+//   当前展示/激活的文件始终是 selectedPath（与左侧文件树高亮同源），点标签 = select(path)。
+//   这样「切标签 ↔ 选中文件」互相跟随，不会出现「编辑器显示 A、树里高亮 B」的错位。
+const openTabs = ref<string[]>(selectedPath.value ? [selectedPath.value] : []);
+function pushTab(path: string): void {
+  if (path && !openTabs.value.includes(path)) openTabs.value.push(path);
+}
+function tabName(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
+function openTab(path: string): void {
+  select(path);
+  pushTab(path);
+  workSurface.value = 'editor';
+}
+function closeTab(path: string): void {
+  const idx = openTabs.value.indexOf(path);
+  if (idx < 0) return;
+  openTabs.value.splice(idx, 1);
+  // 关掉的是当前激活文件 → 激活相邻标签；没有剩余就清空回到任务台。
+  if (selectedPath.value === path) select(openTabs.value[idx] || openTabs.value[idx - 1] || '');
+}
 const mobileShell = useMobileShell();
 let agentStore: ReturnType<typeof useAgentStore> | null = null;
 try {
@@ -324,6 +377,7 @@ onMounted(async () => {
   }
 });
 watch(selectedPath, (path) => {
+  pushTab(path);
   workSurface.value = path ? 'editor' : 'tasks';
   if (mobileShell.value) fileDrawerOpen.value = false;
 });
@@ -337,6 +391,8 @@ const fileName = computed(() => {
 });
 const fileSub = computed(() => {
   if (!selectedPath.value) return '从左侧选择或新建文档';
+  if (/\.pptx$/i.test(selectedPath.value)) return '可编辑文字 · 保存到本机';
+  if (/\.docx?$/i.test(selectedPath.value)) return 'Word 样式预览 · 本机打开可编辑';
   return useFilePreview.value ? '可直接编辑 · 自动保存' : '可编辑文字 · 保存到本机';
 });
 
@@ -425,13 +481,13 @@ function formatOfficeTaskTime(value?: number | string | null): string {
 }
 
 /**
- * 复用专门的编辑器：FilePreview 支持 md/txt/代码/xlsx/pdf/图片；
- * docx/pptx 走 OfficeDocumentView —— 结构化块 + 画布内「编辑 / 取消 / 保存」（与 PPT 一致）。
+ * 复用专门的编辑器：FilePreview 支持 md/txt/代码/xlsx/pdf/图片 + docx（mammoth 转真实 Word 样式）。
+ * 仅 pptx 仍走 OfficeDocumentView —— FilePreview 不支持幻灯片，且画布内「编辑 / 取消 / 保存」文字回写只在 PPT 需要。
  */
 const useFilePreview = computed(() => {
   const p = selectedPath.value;
   if (!p) return false;
-  return !/\.(pptx|docx)$/i.test(p);
+  return !/\.pptx$/i.test(p);
 });
 
 const isYdocFile = computed(() => /\.ydoc$/i.test(selectedPath.value));
@@ -504,6 +560,36 @@ function openLocal() {
   flex: 1;
   width: 100%;
   min-height: 0;
+}
+/* ★ 2026-12-13：人工任务台左栏加「任务目录」（与 AI 形态共用 ChatSidebar）。
+   文件树保留（桌面选文件的唯一入口），任务目录加在其左侧；文件编辑形态 / 窄屏堆叠区收起任务目录列，避免三列挤压。 */
+.wb-nav-shell {
+  flex: 0 0 260px;
+  width: 260px;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.wb-nav-shell :deep(.sidebar) {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border-right: none;
+}
+.wb-nav-shell :deep(.conv-list),
+.wb-nav-shell :deep(.conv-tree) {
+  flex: 1;
+  min-height: 0;
+}
+@media (min-width: 901px) {
+  .office-wb:not(.is-mobile-shell).is-editor .wb-nav-shell { display: none; }
+}
+@media (min-width: 901px) and (max-width: 1100px) {
+  .office-wb:not(.is-mobile-shell) .wb-nav-shell { display: none; }
 }
 .wb-main {
   flex: 1;
@@ -614,16 +700,80 @@ function openLocal() {
   background: var(--color-surface);
   color: var(--color-primary);
 }
+/* ★ 2026-12-13 文件标签栏：横向可滚，激活标签高亮，行内 × 关闭。
+   与文档编辑器顶部标签页同一交互；overflow-x auto 让多标签不挤压。 */
+.wb-file-tabs {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  gap: 2px;
+  padding: 4px 8px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-bg);
+}
+.wb-file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 200px;
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-bottom: none;
+  border-radius: 7px 7px 0 0;
+  background: var(--color-surface-hover);
+  color: var(--color-text-secondary);
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.wb-file-tab:hover {
+  color: var(--color-text);
+  background: var(--color-surface);
+}
+.wb-file-tab.active {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: 600;
+  box-shadow: inset 0 2px 0 var(--color-primary);
+}
+.wb-file-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-file-tab-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+.wb-file-tab-close:hover {
+  background: var(--color-danger);
+  color: #fff;
+}
 /* 右下角悬浮的切换按钮（LeadToggle）以画布为定位基准 */
 .wb-main { position: relative; }
 
+/* ★ 2026-12-13 布局：任务台不再整页滚动。desk 撑满剩余高度、自身不滚（overflow:hidden），
+   brief/stats 固定，grid 吃满余高，每栏列表各自滚（见 .wb-task-list）。 */
 .wb-desk {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-  padding: 22px 24px 34px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 22px 24px 20px;
 }
 .wb-desk-brief {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -655,6 +805,7 @@ function openLocal() {
   gap: 7px;
 }
 .wb-desk-stats {
+  flex: none;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   margin: 16px 0;
@@ -680,14 +831,17 @@ function openLocal() {
   white-space: nowrap;
 }
 .wb-desk-grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 258px;
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 .wb-task-board {
   display: grid;
   min-width: 0;
+  min-height: 0;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
@@ -717,13 +871,17 @@ function openLocal() {
   font-size: 10px;
 }
 .wb-task-column {
+  display: flex;
+  flex-direction: column;
   min-width: 0;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid var(--color-border);
   border-radius: 8px;
   background: color-mix(in srgb, var(--color-surface) 82%, transparent);
 }
 .wb-task-column > header {
+  flex: none;
   display: flex;
   min-height: 42px;
   align-items: center;
@@ -752,10 +910,12 @@ function openLocal() {
 }
 .wb-task-list {
   display: flex;
-  min-height: 146px;
+  flex: 1;
+  min-height: 0;
   flex-direction: column;
   gap: 6px;
   padding: 8px;
+  overflow-y: auto;
 }
 .wb-task-item {
   display: flex;
@@ -842,7 +1002,9 @@ function openLocal() {
 .wb-desk-inspector {
   display: flex;
   flex-direction: column;
+  min-height: 0;
   gap: 10px;
+  overflow-y: auto;
 }
 .wb-desk-inspector > section {
   padding: 11px;
@@ -1078,6 +1240,8 @@ function openLocal() {
     right: 0;
   }
   .office-wb.is-mobile-shell .wb-desk {
+    display: block;
+    overflow-y: auto;
     padding: 12px 10px 22px;
   }
   .office-wb.is-mobile-shell .wb-desk-brief {
@@ -1117,7 +1281,9 @@ function openLocal() {
   }
   .office-wb.is-mobile-shell .wb-task-board-empty b { font-size: 12px; }
   .office-wb.is-mobile-shell .wb-task-board-empty small { font-size: 10px; line-height: 1.45; }
-  .office-wb.is-mobile-shell .wb-task-list { min-height: 0; padding: 6px; }
+  .office-wb.is-mobile-shell .wb-task-list { min-height: 0; flex: none; overflow: visible; padding: 6px; }
+  .office-wb.is-mobile-shell .wb-task-column { height: auto; overflow: visible; }
+  .office-wb.is-mobile-shell .wb-desk-inspector { overflow: visible; }
   .office-wb.is-mobile-shell .wb-task-item { min-height: 54px; padding: 8px; }
   .office-wb.is-mobile-shell .wb-task-empty {
     min-height: 74px;

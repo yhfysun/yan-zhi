@@ -95,6 +95,7 @@ import {
   activeMode, allModeDefs, setMode, modeRoute, visibleModeDefs,
   type AppMode, type ModeDef,
 } from '../../stores/mode';
+import { officePanel } from '../../stores/officeWorkbench';
 import { isModeWindow } from '../../utils/modeWindow';
 import { usePluginStore } from '../../stores/plugin';
 import { groupModeDefs } from './mode-groups';
@@ -135,8 +136,27 @@ const currentIcon = computed(() => iconOf(currentDef.value.icon));
 /** 可见模式多于一个才渲染下拉：阉割版仅办公时整条模式入口不该出现。 */
 const hasChoice = computed(() => visibleModeDefs.value.length > 1);
 
+/** 判断当前路由是否属于指定模式（办公模式有两个路由：/chat AI 形态、/office 人工形态） */
+function isOnModeRoute(key: AppMode): boolean {
+  if (route.path === modeRoute(key)) return true;
+  if (key === 'office' && route.path === '/office') return true;
+  return false;
+}
+
+/**
+ * 办公是「一个模式、两种形态」：AI 形态 = /chat，人工形态 = /office，由 officePanel 记忆。
+ * modeRoute('office') 只会返回 baked 的 /chat，所以凡是要「进入办公」的跳转都不能直接用它——
+ * 否则上次停在办公人工形态、切走再点回来会被强制弹回 AI 形态。
+ * ★ 只认办公**自己**的 officePanel，绝不按「离开的那个模式的 lead」去改写它：
+ *   多数工作台模式（dev/learning/novel…）默认 human，若据此强行进 /office 会顶掉 AI 入口
+ *   （实测「AI 形态按钮失效」）。形态切换归办公页内的 LeadToggle 管，这里只负责落到上次那态。
+ */
+function officeRouteForForm(): '/office' | '/chat' {
+  return officePanel.value === 'manual' ? '/office' : '/chat';
+}
+
 /** 顶栏按钮选中态：当前路由就是该模式的路由（与「浏览器/消息」active 口径一致） */
-const onModeRoute = computed(() => route.path === modeRoute(activeMode.value));
+const onModeRoute = computed(() => isOnModeRoute(activeMode.value));
 
 /** 按钮 title：未在当前模式页时提示「点击进入」 */
 const triggerTitle = computed(() =>
@@ -150,6 +170,12 @@ function onSingleModeClick() {
 
 function goCurrentMode() {
   suppress();
+  // 已在当前模式的路由上（含办公人工形态 /office）→ 不重复导航
+  if (isOnModeRoute(activeMode.value)) return;
+  if (activeMode.value === 'office') {
+    void router.push(officeRouteForForm());
+    return;
+  }
   router.push(modeRoute(activeMode.value));
 }
 
@@ -187,7 +213,7 @@ const menuItems = computed<HoverMenuItem[]>(() => {
       icon: iconOf(def.icon) as HoverMenuItem['icon'],
       desc: def.desc,
     };
-    const on = route.path === modeRoute(def.key);
+    const on = isOnModeRoute(def.key);
     if (!def.pluginId) return { ...base, check: on };
     if (def.desktopOnly && isCapacitor) {
       return { ...base, desc: undefined, disabled: true, disabledReason: '仅桌面端可用' };
@@ -238,10 +264,15 @@ function onPick(item: HoverMenuItem) {
     return;
   }
   suppress(); // 先收起并屏蔽 hover，再跳（否则重渲染后鼠标仍在浮层上会立刻重开）
-  // 已在该模式页 → 不做任何事（下拉只负责「切到别的模式」）
-  if (route.path === modeRoute(key)) return;
+  // 已在该模式页（含办公人工形态 /office）→ 不做任何事（下拉只负责「切到别的模式」）
+  if (isOnModeRoute(key)) return;
   // ★ 契约（决策 10）：只做「记模式 + 跳路由」——不新建会话、不清消息、不换 spaceId
   setMode(key);
+  // 办公有两种形态，落到它上次停留的形态（officePanel），不能硬跳 modeRoute('/chat') 把人工弹成 AI。
+  if (key === 'office') {
+    router.push(officeRouteForForm());
+    return;
+  }
   router.push(modeRoute(key));
 }
 

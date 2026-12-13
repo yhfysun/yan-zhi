@@ -134,6 +134,17 @@
         </template>
         <el-button v-if="xlsPreviewOnly" size="small" text bg @click="openWithSystemApp">本机打开</el-button>
       </template>
+      <!-- Word（.docx）：内嵌为 docx-preview 高保真尽力还原；文本框/浮动图形非 100%，一键用本机 Word/WPS 看真实版式；
+           引擎已启用时可切 OnlyOffice 真·高保内嵌编辑（默认关，零影响现有预览） -->
+      <template v-if="kind === 'word'">
+        <template v-if="!ooActive">
+          <span class="fp-dirty-hint">内嵌预览尽力还原，复杂排版建议本机打开</span>
+          <el-button v-if="ooCfg.enabled" size="small" text bg :loading="ooStarting" @click="ooStart">OnlyOffice 编辑</el-button>
+          <el-button size="small" text bg @click="openWithSystemApp">用本机 Word/WPS 打开</el-button>
+        </template>
+        <el-button v-else size="small" text bg @click="ooStop">返回预览</el-button>
+        <button class="fp-more-btn" title="OnlyOffice 引擎设置" @click="ooOpenCfg"><el-icon :size="15"><Setting /></el-icon></button>
+      </template>
     </div>
     <div v-if="loading" class="fp-loading">读取中...</div>
     <div v-else-if="error" class="fp-error">{{ error }}</div>
@@ -228,9 +239,16 @@
           <div v-if="activeSheetObj?.truncated" class="fp-hint fp-table-hint">超过 500 行，仅显示前 500 行</div>
         </div>
       </template>
-      <!-- Word（.docx）：mammoth 转 HTML 内嵌渲染（标题/表格/列表/内嵌图片）；.doc 旧格式仍走降级 -->
-      <div v-else-if="kind === 'word'" class="fp-docx">
-        <div class="fp-docx-page" v-html="docxHtml"></div>
+      <!-- Word（.docx）：优先 docx-preview 高保真分页渲染（页眉页脚/脚注尾注/批注/目录，接近真实 Word）；
+           失败再退回 mammoth 语义 HTML（v-html="docxHtml"）；.doc 旧格式仍走「本机应用打开」降级 -->
+      <div v-else-if="kind === 'word'" class="fp-word-area">
+        <!-- OnlyOffice 内嵌编辑器（开态）：常驻 DOM，切换用 v-show，避免反复建/销毁 iframe -->
+        <div v-show="ooActive" ref="ooMount" class="fp-oo-mount"></div>
+        <!-- docx-preview / mammoth 预览（默认 / 关态） -->
+        <div v-show="!ooActive" class="fp-docx">
+          <div v-show="docxHi" ref="docxMount" class="fp-docx-hifi"></div>
+          <div v-if="!docxHi" class="fp-docx-page" v-html="docxHtml"></div>
+        </div>
       </div>
       <!-- CSV 表格化（首行为表头，>1000 行截断）；可切换成表格编辑 -->
       <div v-else-if="kind === 'csv'" class="fp-table-wrap">
@@ -333,11 +351,53 @@
         </div>
       </div>
     </template>
+
+    <!-- OnlyOffice 引擎设置（默认关）：引擎本体需用户自装，这里只填地址 + 共享密钥 + 探测 -->
+    <el-dialog v-model="ooCfgOpen" title="OnlyOffice 引擎" width="560px" append-to-body>
+      <div class="fp-oo-cfg">
+        <el-alert
+          type="info" :closable="false" show-icon
+          title="引擎不随应用分发，需自行部署"
+          description="OnlyOffice Document Server 是独立服务（Docker / 原生）。填好地址后由应用探测，连不上则自动回退内置预览，不影响任何现有功能。" />
+        <div class="fp-oo-row">
+          <el-switch v-model="ooForm.enabled" active-text="启用 OnlyOffice 内嵌编辑" />
+        </div>
+        <div class="fp-oo-row">
+          <label>引擎服务地址 <span class="fp-oo-tip">（浏览器加载编辑器脚本的地址）</span></label>
+          <el-input v-model="ooForm.serverUrl" placeholder="http://localhost:8080" clearable />
+        </div>
+        <div class="fp-oo-row">
+          <label>本服务可达地址 <span class="fp-oo-tip">（引擎反向访问本应用，用于取文件/保存回写）</span></label>
+          <el-input v-model="ooForm.reachableHost" placeholder="http://127.0.0.1:3001 或 http://host.docker.internal:3001" clearable />
+        </div>
+        <div class="fp-oo-row">
+          <label>共享密钥 JWT Secret
+            <span v-if="ooCfg.hasJwtSecret" class="fp-oo-tip">（已设置，留空表示不修改）</span>
+          </label>
+          <el-input v-model="ooForm.jwtSecret" :placeholder="ooCfg.hasJwtSecret ? '••••••（保持不变）' : '与 Document Server 配置的密钥一致'" show-password clearable />
+        </div>
+        <div class="fp-oo-guide">
+          <div class="fp-oo-guide-title">快速部署（Docker）</div>
+          <pre class="fp-oo-code">docker run -i -t -d -p 8080:80 \
+  -e JWT_ENABLED=true \
+  -e JWT_SECRET=上面的密钥 \
+  onlyoffice/documentserver</pre>
+          <div class="fp-oo-tip">若用 host.docker.internal 作为本服务可达地址，Windows 需在 docker 里映射该主机名。</div>
+        </div>
+        <div v-if="ooStatus.checked" class="fp-oo-status" :class="ooStatus.ok ? 'is-ok' : 'is-bad'">
+          {{ ooStatus.ok ? '● 引擎在线' : '● 引擎离线：' + ooStatus.detail }}
+        </div>
+      </div>
+      <template #footer>
+        <el-button :loading="ooProbing" @click="ooProbe">检测连接</el-button>
+        <el-button type="primary" :loading="ooSaving" @click="ooSaveCfg">保存</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick } from 'vue';
+import { ref, watch, computed, onMounted, onBeforeUnmount, defineAsyncComponent, nextTick, reactive } from 'vue';
 import hljs from '../utils/highlight';
 import { createMarkdownIt, renderMarkdownDoc, enhanceRendered, type TocItem } from '../utils/markdown';
 import { copyText, flashCopied, copySelectionRich, copyElementRich } from '../utils/clipboard';
@@ -345,7 +405,7 @@ import { parseYdoc, toYdoc } from '../utils/ydoc';
 import { stampedFileName } from '../utils/download-name';
 import type { DocumentInstance } from '../utils/document-types';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Document, DocumentCopy, Download, EditPen, FolderOpened, Link, Monitor, More, List } from '@element-plus/icons-vue';
+import { Document, DocumentCopy, Download, EditPen, FolderOpened, Link, Monitor, More, List, Setting } from '@element-plus/icons-vue';
 import { extractPdfPages, extractDocxHtml } from '@yan-zhi/core';
 import { decodeTextBytes, base64ToBytes, looksBinaryBytes, encodingLabel, type TextEncoding } from '@yan-zhi/shared';
 import { renderPdfToImages } from '../utils/pdf-render';
@@ -354,6 +414,7 @@ import { parseExcelStyled, type ExcelStyledSheet } from '../utils/excel-styled';
 import AudioPlayer from './media/AudioPlayer.vue';
 import { useChat } from '../composables/chat/useChat';
 import { API_BASE, mediaAuthQuery } from '../api/client';
+import { onlyofficeApi } from '../api/onlyoffice';
 
 const props = defineProps<{
   file: {
@@ -391,8 +452,132 @@ const videoNoAudio = ref(false);
 /** 视频播放错误（不再静默黑屏，把原因说出来） */
 const videoError = ref('');
 const kind = ref<'image' | 'video' | 'audio' | 'pdf' | 'excel' | 'text' | 'csv' | 'word' | 'binary'>('text');
-// Word（.docx）mammoth 渲染结果（净化后的 HTML）
+// Word（.docx）mammoth 渲染结果（净化后的 HTML）—— 高保真失败时的兜底
 const docxHtml = ref('');
+// 高保真：docx-preview 直接挂 DOM（分页/页眉页脚/脚注尾注/批注/目录），比 mammoth 接近真实 Word
+const docxMount = ref<HTMLElement | null>(null);
+const docxHi = ref(false);
+
+// ===== OnlyOffice 引擎（真·高保内嵌可编辑，默认关；引擎由用户自装，不进安装包）=====
+// 关态：完全不触碰 docx-preview / mammoth，现有渲染行为零变化。
+// 开态：仅当「引擎已启用 + 健康」时，把 docx 切到 DocsAPI 内嵌编辑器；探测失败自动留原预览。
+const ooCfg = reactive({ enabled: false, serverUrl: '', reachableHost: '', hasJwtSecret: false });
+const ooForm = reactive({ enabled: false, serverUrl: '', reachableHost: '', jwtSecret: '' });
+const ooStatus = reactive({ checked: false, ok: false, detail: '' });
+const ooActive = ref(false);
+const ooStarting = ref(false);
+const ooSaving = ref(false);
+const ooProbing = ref(false);
+const ooCfgOpen = ref(false);
+const ooMount = ref<HTMLElement | null>(null);
+let ooEditor: any = null;
+let ooSeq = 0;
+let ooApiLoadedFor = '';
+
+/** 静默读取引擎配置（决定工具栏是否露出「OnlyOffice 编辑」入口的开态）。 */
+async function ooLoadCfg() {
+  const r = await onlyofficeApi.getConfig();
+  if (!('error' in r)) {
+    ooCfg.enabled = r.data.enabled; ooCfg.serverUrl = r.data.serverUrl;
+    ooCfg.reachableHost = r.data.reachableHost; ooCfg.hasJwtSecret = r.data.hasJwtSecret;
+  }
+}
+
+/** 服务端代理健康探测（免浏览器 CORS），结果写入 ooStatus。 */
+async function ooProbe() {
+  ooProbing.value = true;
+  try {
+    const r = await onlyofficeApi.getStatus();
+    if (!('error' in r)) { ooStatus.checked = true; ooStatus.ok = r.data.ok; ooStatus.detail = r.data.detail; }
+    else { ooStatus.checked = true; ooStatus.ok = false; ooStatus.detail = r.error; }
+  } finally { ooProbing.value = false; }
+  return ooStatus.ok;
+}
+
+/** 打开设置弹层时同步一次当前配置到表单。 */
+function ooOpenCfg() {
+  ooForm.enabled = ooCfg.enabled; ooForm.serverUrl = ooCfg.serverUrl;
+  ooForm.reachableHost = ooCfg.reachableHost; ooForm.jwtSecret = '';
+  ooCfgOpen.value = true;
+  if (ooForm.enabled) void ooProbe();
+}
+
+async function ooSaveCfg() {
+  ooSaving.value = true;
+  try {
+    const r = await onlyofficeApi.saveConfig({
+      enabled: ooForm.enabled, serverUrl: ooForm.serverUrl, reachableHost: ooForm.reachableHost,
+      jwtSecret: ooForm.jwtSecret || undefined, // 空 = 保留已存密钥
+    });
+    if ('error' in r) { ElMessage.error(r.error); return; }
+    ooCfg.enabled = r.data.enabled; ooCfg.serverUrl = r.data.serverUrl;
+    ooCfg.reachableHost = r.data.reachableHost; ooCfg.hasJwtSecret = r.data.hasJwtSecret;
+    ooForm.jwtSecret = '';
+    ElMessage.success('引擎配置已保存');
+    if (ooCfg.enabled) await ooProbe();
+  } finally { ooSaving.value = false; }
+}
+
+/** 懒加载并注入 DS 的 api.js（同一地址只注一次）。 */
+function loadOoApi(serverUrl: string): Promise<void> {
+  if (ooApiLoadedFor === serverUrl && (window as any).DocsAPI) return Promise.resolve();
+  const src = `${serverUrl.replace(/\/+$/, '')}/web-apps/apps/api/documents/api.js`;
+  return new Promise((resolve, reject) => {
+    const exist = document.querySelector(`script[data-oo-api="${src}"]`) as HTMLScriptElement | null;
+    if (exist) {
+      if ((window as any).DocsAPI) { resolve(); return; }
+      exist.addEventListener('load', () => resolve());
+      exist.addEventListener('error', () => reject(new Error('引擎脚本加载失败')));
+      return;
+    }
+    const s = document.createElement('script');
+    s.src = src; s.async = true; s.dataset.ooApi = src;
+    s.onload = () => { ooApiLoadedFor = serverUrl; resolve(); };
+    s.onerror = () => reject(new Error('无法加载引擎脚本（地址或网络问题）'));
+    document.head.appendChild(s);
+  });
+}
+
+/** 切到 OnlyOffice 内嵌编辑器：未配置→开设置；不健康→提示并开设置；成功→挂载 DocsAPI。 */
+async function ooStart() {
+  if (ooActive.value) return;
+  if (!ooCfg.enabled) { ooOpenCfg(); ElMessage.info('OnlyOffice 未启用，请先配置并安装引擎'); return; }
+  ooStarting.value = true;
+  try {
+    const healthy = ooStatus.checked ? ooStatus.ok : await ooProbe();
+    if (!healthy) { ElMessage.warning('引擎未在线：' + (ooStatus.detail || '请确认 OnlyOffice Document Server 已启动')); ooOpenCfg(); return; }
+    const r = await onlyofficeApi.getDocConfig(props.file.path);
+    if ('error' in r) { ElMessage.error((r as any).message || r.error || '获取编辑器配置失败'); return; }
+    await loadOoApi(r.data.serverUrl);
+    await nextTick();
+    const el = ooMount.value;
+    if (!el) { ElMessage.error('编辑器容器未就绪'); return; }
+    el.innerHTML = '';
+    el.id = 'yz-oo-editor-' + (++ooSeq);
+    const DocsAPI = (window as any).DocsAPI;
+    if (!DocsAPI?.DocEditor) { ElMessage.error('引擎脚本未就绪'); return; }
+    ooEditor = new DocsAPI.DocEditor(el.id, r.data.config);
+    ooActive.value = true;
+  } catch (e: any) {
+    ElMessage.error('启动 OnlyOffice 编辑失败：' + (e?.message || e));
+  } finally {
+    ooStarting.value = false;
+  }
+}
+
+/** 退回 docx-preview 预览（保留预览 DOM，下次切回无需重渲）。编辑器实例常驻不销毁，避免反复建 iframe。 */
+function ooStop() {
+  ooActive.value = false;
+}
+
+/** 彻底回收编辑器实例（切文件 / 组件卸载时）。 */
+function ooDestroy() {
+  try { ooEditor?.destroyEditor?.(); } catch { /* ignore */ }
+  ooEditor = null;
+  if (ooMount.value) ooMount.value.innerHTML = '';
+  ooActive.value = false;
+}
+
 const byteSize = ref(0);
 const unsupportedNote = ref('');
 /** 文件修改时间（stat 可用时显示） */
@@ -869,12 +1054,13 @@ function onGlobalKeydown(e: KeyboardEvent) {
   e.stopPropagation();
   saveEdit();
 }
-onMounted(() => document.addEventListener('keydown', onGlobalKeydown, true));
+onMounted(() => { document.addEventListener('keydown', onGlobalKeydown, true); void ooLoadCfg(); });
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onGlobalKeydown, true);
   // 卸载时回收音视频 Blob URL（tab 关闭 / 组件销毁后不该继续占着整段媒体字节）
   revokeVideoSrc();
   revokeAudioSrc();
+  ooDestroy();
 });
 
 const kindBadge = computed(() => {
@@ -1548,6 +1734,9 @@ async function loadFile() {
   excelSheets.value = [];
   activeSheet.value = 0;
   docxHtml.value = '';
+  docxHi.value = false;
+  if (docxMount.value) docxMount.value.innerHTML = '';
+  ooDestroy();
   byteSize.value = 0;
   unsupportedNote.value = '';
   fileMtime.value = '';
@@ -1726,6 +1915,34 @@ async function loadFile() {
       }
       const b64 = await readFileWithFallback(adapter); // 读取失败向上抛 → 外层给出路径失效的准确提示
       byteSize.value = Math.floor(b64.length * 3 / 4);
+      // ① 高保真：docx-preview 直接渲染分页文档（页边距/页眉页脚/脚注尾注/批注/缓存目录），最接近真实 Word/WPS
+      docxHtml.value = '';
+      docxHi.value = true;
+      kind.value = 'word';
+      await nextTick();
+      let hiOk = false;
+      try {
+        const el = docxMount.value;
+        if (!el) throw new Error('no mount');
+        el.innerHTML = '';
+        const mod = await import('docx-preview');
+        await mod.renderAsync(base64ToBytes(b64), el, undefined, {
+          inWrapper: true,
+          breakPages: true,
+          renderHeaders: true,
+          renderFooters: true,
+          renderFootnotes: true,
+          renderEndnotes: true,
+          renderComments: true,
+        });
+        hiOk = el.childElementCount > 0;
+      } catch {
+        hiOk = false;
+      }
+      if (hiOk) return;
+      // ② 兜底：docx-preview 失败（异常 / 空 / 加密）→ mammoth 语义 HTML（标题/表格/列表/内嵌图片）
+      docxHi.value = false;
+      if (docxMount.value) docxMount.value.innerHTML = '';
       try {
         const html = await extractDocxHtml(b64);
         if (!html) throw new Error('文档无可提取内容（可能是空文档或加密文档）');
@@ -2180,6 +2397,25 @@ watch(() => props.file?.path, () => {
 .fp-dirty-hint { flex-shrink: 0; font-size: 12px; color: var(--el-color-warning, #e6a23c); }
 /* Word（.docx）mammoth 渲染：A4 纸感的居中页面 + 文档排版 */
 .fp-docx { flex: 1; overflow: auto; padding: 16px; background: var(--el-fill-color-light, #f5f7fa); }
+/* Word 区外层容器：预览与 OnlyOffice 编辑器二选一（v-show 切换，均常驻） */
+.fp-word-area { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.fp-word-area > .fp-docx { min-height: 0; }
+/* OnlyOffice 内嵌编辑器挂载点：撑满整区，让 DocsAPI 撑出自带工具栏 + 画布 */
+.fp-oo-mount { flex: 1; min-height: 0; width: 100%; background: var(--el-fill-color-light, #f5f7fa); }
+.fp-oo-cfg { display: flex; flex-direction: column; gap: 12px; }
+.fp-oo-row { display: flex; flex-direction: column; gap: 4px; }
+.fp-oo-row > label { font-size: 12px; color: var(--el-text-color-secondary); }
+.fp-oo-tip { font-size: 11px; color: var(--el-text-color-placeholder); }
+.fp-oo-guide { background: var(--el-fill-color-lighter, #fafafa); border: 1px solid var(--el-border-color-lighter); border-radius: 6px; padding: 8px 10px; }
+.fp-oo-guide-title { font-size: 12px; font-weight: 600; margin-bottom: 6px; }
+.fp-oo-code { margin: 0; font-family: var(--el-font-family-mono, ui-monospace, monospace); font-size: 11px; line-height: 1.5; white-space: pre; overflow-x: auto; color: var(--el-text-color-regular); }
+.fp-oo-status { font-size: 12px; }
+.fp-oo-status.is-ok { color: var(--el-color-success); }
+.fp-oo-status.is-bad { color: var(--el-color-danger); }
+/* docx-preview 高保真：让注入的 .docx-wrapper 贴合面板、页面白底带阴影，跟随外层滚动 */
+.fp-docx-hifi { min-height: 100%; }
+.fp-docx-hifi :deep(.docx-wrapper) { padding: 0; background: transparent; }
+.fp-docx-hifi :deep(.docx) { background: #fff; box-shadow: 0 1px 6px color-mix(in srgb, var(--color-text) 16%, transparent); }
 .fp-docx-page {
   max-width: 820px; margin: 0 auto; padding: 40px 48px;
   background: var(--el-bg-color, #fff); color: var(--el-text-color-primary);

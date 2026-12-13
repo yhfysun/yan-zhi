@@ -790,7 +790,7 @@ function buildSchedule(): ScheduleConfig {
   return s;
 }
 
-function openCreate(groupId?: string) {
+function openCreate(groupId?: string, presetDate?: string) {
   editingId.value = null;
   form.name = '';
   form.prompt = '';
@@ -805,6 +805,12 @@ function openCreate(groupId?: string) {
   runbookDefinition.value = null;
   runbooksError.value = '';
   resetSchedule();
+  // 从日历「在此日新建任务」进入：预选「一次性」并带入所选日期
+  if (presetDate && /^\d{4}-\d{2}-\d{2}$/.test(presetDate)) {
+    form.scheduleMode = 'cycle';
+    form.cycleType = 'once';
+    form.onceDate = presetDate;
+  }
   form.bindConversation = !!currentConv.value;
   form.agentId = agentStore.selectedId || '';
   const ag = agentStore.agents.find((a) => a.id === form.agentId);

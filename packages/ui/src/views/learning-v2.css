@@ -333,11 +333,17 @@
   flex: 1;
   overflow: hidden;
 }
+/* 2026-12-12 二调：中间栏 ~1400px，820px 太窄、铺满又太宽（用户两轮实报）。
+   收口为 1180px 居中列：关键改动是覆盖 chat.css 的 padding 公式
+   （padding: max(32px, calc((100% - 820px)/2)) 才是内容被钳到 820px 的元凶），
+   max-width 只做上限。1180 - 48 padding = 1132px 正文，宽窄适中。 */
 .lv2-ai-messages :deep(.messages) {
   width: 100%;
-  max-width: min(1180px, calc(100% - 32px));
+  max-width: min(1180px, calc(100% - 48px));
   min-height: 0;
   margin: 0 auto;
+  padding-left: 24px;
+  padding-right: 24px;
 }
 .lv2-ai-welcome {
   display: flex;
@@ -441,10 +447,13 @@
   flex: none;
   min-height: 0;
 }
+/* 与消息列同口径：1180px 居中列，覆盖 chat.css 的 820px 限宽 padding。 */
 .lv2-ai-composer :deep(.input-area) {
   width: 100%;
-  max-width: min(1180px, calc(100% - 32px));
+  max-width: min(1180px, calc(100% - 48px));
   margin: 0 auto;
+  padding-left: 24px;
+  padding-right: 24px;
 }
 /* 皮肤模式：学习 AI 工作区必须像办公页一样透出壁纸。
    2026-11-29 实报：activePage=coach 时根元素带 study-full，#eef2ef 浅实底盖住壁纸，
@@ -618,10 +627,13 @@ html[data-skin="on"] .lv2-ai-welcome-foot button {
   outline: 2px solid var(--lv2-accent);
   outline-offset: -3px;
 }
+/* 2026-12-12：学习总览工作区铺满内容区，两侧面板贴边，中间讲义吃掉空白。
+   旧值 min(1320px,100%)+margin auto 在宽窗口（实测 1920）左右各留 ~186px 空，
+   用户截图实报「左右都往两边移动了」——其实是工作区居中，两侧面板并未贴边。 */
 .lv2-workspace {
-  min-height: 0; flex: 1; display: grid; width: min(1320px, 100%);
+  min-height: 0; flex: 1; display: grid; width: 100%;
   grid-template-columns: minmax(0, 1fr) var(--lv2-study-rail-width, 216px);
-  margin: 0 auto; overflow-y: auto; overscroll-behavior: contain;
+  margin: 0; overflow-y: auto; overscroll-behavior: contain;
   background: transparent;
   transition: grid-template-columns .16s ease;
 }

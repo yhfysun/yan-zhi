@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>AI 省钱中心 · 免费额度助手</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #121722; color: #e6ecf8;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    font-size: 13px; display: flex; flex-direction: column; overflow: hidden;
+  }
+  header {
+    flex: 0 0 46px; display: flex; align-items: center; gap: 10px;
+    padding: 0 16px; -webkit-app-region: drag;
+    border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  header .t { font-size: 13.5px; font-weight: 700; }
+  header .s { font-size: 11.5px; color: #8d99ad; }
+  header .sp { flex: 1; }
+  header button { -webkit-app-region: no-drag; }
+  button {
+    border: 0; cursor: pointer; font-family: inherit; font-size: 12.5px;
+    padding: 6px 12px; border-radius: 8px; color: #cfd8e8; background: rgba(255,255,255,.09);
+  }
+  button:hover { background: rgba(255,255,255,.16); }
+
+  .savings {
+    flex: none; display: flex; flex-wrap: wrap; gap: 18px; padding: 12px 16px;
+    background: linear-gradient(135deg, rgba(79,107,255,.16), rgba(122,77,255,.10));
+    border-bottom: 1px solid rgba(255,255,255,.07);
+  }
+  .savings .cell { display: flex; flex-direction: column; gap: 3px; }
+  .savings .big { font-size: 19px; font-weight: 800; color: #cdd8ff; }
+  .savings .lab { font-size: 11px; color: #93a0b6; }
+  .savings .disc { flex-basis: 100%; font-size: 11px; color: #7d889c; line-height: 1.5; }
+
+  .schedule {
+    flex: none; display: none; gap: 10px; align-items: stretch; overflow-x: auto;
+    padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,.07);
+    background: rgba(79,107,255,.05);
+  }
+  .schedule.show { display: flex; }
+  .schedule .hint { flex: 0 0 auto; max-width: 320px; font-size: 11.5px; color: #9fb6ff; line-height: 1.5; align-self: center; }
+  .sched {
+    flex: 0 0 auto; min-width: 158px; background: #171e2b; border: 1px solid rgba(255,255,255,.08);
+    border-radius: 10px; padding: 9px 11px; display: flex; flex-direction: column; gap: 3px;
+  }
+  .sched .sn { font-size: 12.5px; font-weight: 700; }
+  .sched .sm { font-size: 11px; color: #93a0b6; }
+  .sched .sx { font-size: 10.5px; color: #6ce39f; }
+  .sched .sx.next { color: #f0b96b; }
+
+  .filters {
+    flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,.07);
+  }
+  .chip {
+    padding: 5px 12px; border-radius: 999px; cursor: pointer; font-size: 12px;
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); color: #b9c5d8;
+  }
+  .chip:hover { background: rgba(255,255,255,.11); }
+  .chip.on { background: rgba(110,140,255,.24); border-color: rgba(122,150,255,.6); color: #fff; }
+  .filters select {
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);
+    color: #e6ecf8; border-radius: 8px; padding: 5px 8px; font-size: 12px; outline: none;
+  }
+  .filters input[type=text] {
+    flex: 1; min-width: 140px; background: rgba(255,255,255,.06);
+    border: 1px solid rgba(255,255,255,.12); color: #e6ecf8; border-radius: 8px; padding: 6px 10px; outline: none; font-size: 12.5px;
+  }
+  .filters .count { font-size: 12px; color: #8d99ad; flex: none; }
+
+  main { flex: 1; overflow: auto; padding: 14px 16px 40px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+  .card {
+    background: #171e2b; border: 1px solid rgba(255,255,255,.08); border-radius: 12px;
+    padding: 13px 14px; display: flex; flex-direction: column; gap: 8px;
+  }
+  .card .name { font-size: 13.5px; font-weight: 700; }
+  .card .vendor { font-size: 11.5px; color: #8d99ad; }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+  .b { font-size: 10.5px; padding: 2px 8px; border-radius: 6px; background: rgba(255,255,255,.07); color: #b9c5d8; }
+  .b.ok { background: rgba(76,201,139,.18); color: #6ce39f; }
+  .b.warn { background: rgba(240,160,60,.18); color: #f0b96b; }
+  .b.risk { background: rgba(255,90,90,.16); color: #ff9b9b; }
+  .b.kind { background: rgba(122,150,255,.18); color: #9fb6ff; }
+  .rule { font-size: 12px; color: #cdd6e6; line-height: 1.5; }
+  .cycle { font-size: 11.5px; color: #93a0b6; }
+  .foot { display: flex; align-items: center; gap: 10px; margin-top: 2px; }
+  .foot a { color: #7ea0ff; font-size: 12px; text-decoration: none; }
+  .foot a:hover { text-decoration: underline; }
+  .foot .verified { margin-left: auto; font-size: 10.5px; color: #6d788c; }
+  .detail {
+    display: none; margin-top: 4px; padding: 10px; border-radius: 9px;
+    background: rgba(0,0,0,.28); border: 1px solid rgba(255,255,255,.08);
+  }
+  .detail.open { display: block; }
+  .detail h5 { margin: 0 0 6px; font-size: 11.5px; color: #9fb6ff; font-weight: 700; }
+  .detail pre {
+    margin: 0 0 8px; padding: 9px; border-radius: 7px; background: #0d1420; color: #cdd8e8;
+    font-family: Consolas, Menlo, monospace; font-size: 11.5px; white-space: pre-wrap; word-break: break-all; line-height: 1.5;
+  }
+  .detail ul { margin: 0 0 8px; padding-left: 18px; }
+  .detail li { font-size: 11.5px; color: #b9c5d8; line-height: 1.6; margin-bottom: 3px; }
+  .detail .tips-title { color: #f0b96b; }
+  .detail .copyrow { display: flex; gap: 8px; align-items: center; }
+  .detail button { font-size: 11.5px; padding: 4px 10px; }
+  .toggle { font-size: 11.5px; color: #7ea0ff; cursor: pointer; background: none; border: 0; padding: 0; }
+  .empty { text-align: center; color: #7d889c; padding: 60px 0; }
+  .loading { text-align: center; color: #8d99ad; padding: 60px 0; }
+</style>
+</head>
+<body>
+  <header>
+    <span class="t">AI 省钱中心</span>
+    <span class="s">官方免费 AI 额度 · 错峰监控 · 省钱账</span>
+    <span class="sp"></span>
+    <button id="btnVerify">核验渠道</button>
+    <button id="btnRefresh">刷新</button>
+    <button id="btnClose">关闭</button>
+  </header>
+
+  <div class="savings" id="savings">
+    <div class="cell"><span class="big" id="sv-count">—</span><span class="lab">收录渠道</span></div>
+    <div class="cell"><span class="big" id="sv-domestic">—</span><span class="lab">国内直连</span></div>
+    <div class="cell"><span class="big" id="sv-freeapi">—</span><span class="lab">免费 API</span></div>
+    <div class="cell"><span class="big" id="sv-personal">—</span><span class="lab">个人/月可省</span></div>
+    <div class="cell"><span class="big" id="sv-saved">¥0</span><span class="lab">已省(估算)</span></div>
+    <div class="disc" id="sv-disc"></div>
+  </div>
+
+  <div class="schedule" id="schedule"></div>
+
+  <div class="filters">
+    <span class="chip" data-f="domestic">国内直连</span>
+    <span class="chip" data-f="nocard">免绑卡</span>
+    <span class="chip" data-f="freeapi">免费 API</span>
+    <select id="kindSel">
+      <option value="">全部分类</option>
+      <option value="api">免费 API</option>
+      <option value="app">网页/本地应用</option>
+      <option value="coding">AI 编程工具</option>
+      <option value="compute">学生/创业算力券</option>
+    </select>
+    <select id="audSel">
+      <option value="">全部人群</option>
+      <option value="personal">个人</option>
+      <option value="student">学生</option>
+      <option value="startup">创业/独立开发</option>
+    </select>
+    <input id="q" type="text" placeholder="搜索名称 / 厂商 / 规则…" />
+    <span class="count" id="count"></span>
+  </div>
+
+  <main>
+    <div class="grid" id="grid"><div class="loading">加载中…</div></div>
+  </main>
+
+  <script type="module" src="./index.mjs"></script>
+</body>
+</html>

@@ -49,6 +49,22 @@
           <el-icon :size="15"><Tickets /></el-icon>
           <span>资讯</span>
         </button>
+        <button
+          class="title-nav-item"
+          :class="{ active: isActive('/notes') }"
+          type="button"
+          title="待办 · 行程"
+          aria-label="待办"
+          @click="router.push('/notes')"
+        >
+          <el-icon :size="15"><Calendar /></el-icon>
+          <span>待办</span>
+          <span
+            v-if="todoDueCount"
+            class="todo-nav-badge"
+            :title="`到期/逾期 ${todoDueCount} 条`"
+          >{{ todoDueCount > 99 ? '99+' : todoDueCount }}</span>
+        </button>
         <el-popover
           v-model:visible="moreOpen"
           :disabled="moreSuppressed"
@@ -301,7 +317,7 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   Minus, FullScreen, CopyDocument, Close, Moon, Sunny, ChatDotRound, Monitor, Setting, Collection,
   More, Cpu, Tools, Files, User, Link, Platform, MagicStick, Memo, Box, DataLine, Operation, Share, Refresh, Key,
-  Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets,
+  Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets, Calendar,
 } from '@element-plus/icons-vue';
 import { Gamepad2 } from 'lucide-vue-next';
 import { useSettingsStore } from '../stores/settings';
@@ -309,6 +325,7 @@ import { useAuthStore } from '../stores/auth';
 import { usePluginStore } from '../stores/plugin';
 import { useChatStore } from '../stores/chat';
 import { getViewAs, setViewAs } from '../api/client';
+import { api as httpApi } from '../api/client';
 import { isElectron, isCapacitor } from '../api/client';
 import { ElMessage } from 'element-plus';
 import { plainRect } from '../composables/pluginWindowHotkeys';
@@ -620,6 +637,20 @@ const NOTIFICATION_SEEN_KEY = 'yz:topbar:notifications-seen';
 const notificationSeenAt = ref(readNotificationSeenAt());
 let notificationReadTimer: ReturnType<typeof setTimeout> | null = null;
 
+// 顶栏「待办」到期红点：复用笔记到期提醒接口（/notes/reminders/due），与日历/笔记页同一数据源。
+const todoDueCount = ref(0);
+let todoDueTimer: ReturnType<typeof setInterval> | null = null;
+async function loadTodoDue(): Promise<void> {
+  try {
+    const r = await httpApi.get<{ items?: unknown[] }>('/notes/reminders/due');
+    todoDueCount.value = 'data' in r ? (r.data?.items?.length || 0) : 0;
+  } catch { /* 未登录/后端未就绪：不显示角标 */ }
+}
+// 切回本页（从笔记/日历返回）时刷新到期角标，避免等满 60s 轮询
+function onTodoVisibility(): void {
+  if (document.visibilityState === 'visible') void loadTodoDue();
+}
+
 function readNotificationSeenAt(): number {
   try {
     return Math.max(0, Number(localStorage.getItem(NOTIFICATION_SEEN_KEY)) || 0);
@@ -861,6 +892,11 @@ onMounted(async () => {
   // ⌘K / Ctrl+K 全局搜索快捷键：桌面 / Web 通用
   window.addEventListener('keydown', onCmdKKeydown);
 
+  // 待办到期角标：进页面拉一次 + 每 60s 轮询；切回本页（从笔记返回）时也刷新
+  void loadTodoDue();
+  todoDueTimer = setInterval(loadTodoDue, 60_000);
+  document.addEventListener('visibilitychange', onTodoVisibility);
+
   if (!api) return;
   try {
     // 初始化最大化状态
@@ -885,6 +921,8 @@ onUnmounted(() => {
   }
   if (moreSuppressTimer) { clearTimeout(moreSuppressTimer); moreSuppressTimer = null; }
   if (notificationReadTimer) { clearTimeout(notificationReadTimer); notificationReadTimer = null; }
+  if (todoDueTimer) { clearInterval(todoDueTimer); todoDueTimer = null; }
+  document.removeEventListener('visibilitychange', onTodoVisibility);
 });
 </script>
 
@@ -1024,6 +1062,7 @@ onUnmounted(() => {
   text-decoration: none;
   -webkit-app-region: no-drag;
   app-region: no-drag;
+  position: relative;
   transition: background 0.15s ease, color 0.15s ease;
   /* ★ 文字绝不换行：顶栏高度只有 36px，一旦折行「浏览器」会占三行把整条顶栏撑乱
      （实测 390px 宽下就是如此）。flex 子项默认 min-width:auto 会阻止收缩 → 显式 nowrap。 */
@@ -1032,6 +1071,26 @@ onUnmounted(() => {
 }
 
 .title-nav-item > span { white-space: nowrap; }
+
+/* 「待办」到期红点角标：与通知铃铛同款观感，定位在按钮右上角 */
+.title-nav-item .todo-nav-badge {
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border: 2px solid var(--glass-bg, var(--el-bg-color));
+  border-radius: 8px;
+  background: var(--el-color-danger);
+  color: #fff;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 10px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
 
 .title-nav-item:hover {
   background: var(--glass-bg-hover);

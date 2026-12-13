@@ -258,7 +258,9 @@ async function submitChangePwd() {
   if ('error' in r) { changePwdError.value = r.error; return; }
   ElMessage.success('密码已设置，欢迎回来');
   authStore.mustChangePassword = false;
-  router.replace('/chat');
+  // 同 submit：身份切换后整页重载，确保各 store 以已设密码的真实账号重新初始化。
+  window.location.hash = '#/chat';
+  window.location.reload();
 }
 
 async function submit() {
@@ -284,11 +286,15 @@ async function submit() {
     return;
   }
   if (ok) {
-    ElMessage.success(isLogin.value ? '登录成功' : '注册成功');
+    // ★ 身份已切换 → 整页重载，让所有依赖登录身份的 store（会话/智能体/模型/技能/记忆…）
+    //   以新账号重新初始化。此前内置登录只 `router.replace`（软导航，store 不重建），
+    //   会停在「登录前按 guest 回环回落拉到的旧列表」上 → 用户报「登录了却看不到自己的数据」。
+    //   与 OIDC 登录（setToken + window.location.reload）同口径。见 docs/开发启动规范.md §1。
     const redirect = typeof router.currentRoute.value.query.redirect === 'string'
       ? router.currentRoute.value.query.redirect
       : '/chat';
-    router.replace(redirect);
+    window.location.hash = '#' + redirect;
+    window.location.reload();
   }
 }
 </script>

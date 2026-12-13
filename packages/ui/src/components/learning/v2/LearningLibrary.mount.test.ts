@@ -96,6 +96,29 @@ describe('LearningLibrary', () => {
     }));
   });
 
+  it('opens a book straight from the catalog cover click, keeping details as a separate low-emphasis action', async () => {
+    const onReadBook = vi.fn();
+    const host = await mountLibrary(onReadBook);
+    const card = [...host.querySelectorAll('.ll-book-card')]
+      .find((item) => item.textContent?.includes('三国演义')) as HTMLElement;
+    expect(card).toBeTruthy();
+
+    // 点书封 = 直接阅读
+    (card.querySelector('.ll-book-main') as HTMLButtonElement).click();
+    await nextTick();
+    expect(onReadBook).toHaveBeenCalledWith(expect.objectContaining({
+      title: '三国演义',
+      readingMode: 'builtin',
+    }));
+
+    // 点「详情」= 只选中显示侧栏，不触发阅读
+    onReadBook.mockClear();
+    (card.querySelector('.ll-book-detail-btn') as HTMLButtonElement).click();
+    await nextTick();
+    expect(onReadBook).not.toHaveBeenCalled();
+    expect(card.classList.contains('selected')).toBe(true);
+  });
+
   it('opens a built-in book in the in-app reader instead of leaving the app', async () => {
     const onReadBook = vi.fn();
     const open = vi.spyOn(window, 'open').mockImplementation(() => null);

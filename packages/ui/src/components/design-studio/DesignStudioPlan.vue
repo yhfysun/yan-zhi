@@ -46,6 +46,23 @@
           <Maximize2 :size="14" />
         </button>
       </div>
+      <div class="plan-drawmode" role="group" aria-label="线稿模式">
+        <button
+          v-for="mode in DRAW_MODES"
+          :key="mode.key"
+          type="button"
+          :class="{ active: drawMode === mode.key }"
+          @click="setDrawMode(mode.key)"
+        >{{ mode.label }}</button>
+        <select
+          v-if="drawMode === 'elevation'"
+          v-model="elevationFace"
+          class="plan-face-select"
+          aria-label="立面朝向"
+        >
+          <option v-for="face in ELEVATION_FACES" :key="face" :value="face">{{ FACE_LABELS[face] }}立面</option>
+        </select>
+      </div>
     </header>
 
     <div
@@ -63,6 +80,7 @@
       <div class="plan-grid" aria-hidden="true" />
       <div class="plan-transform" :style="transformStyle">
         <svg
+          v-if="drawMode === 'plan'"
           ref="sheetRef"
           class="plan-sheet"
           :viewBox="viewBox"
@@ -442,6 +460,26 @@
             </text>
           </g>
         </svg>
+
+        <!-- 立面 / 剖面 / 轴测线稿：从墙网 + 楼层堆叠确定性推导，只读 -->
+        <svg
+          v-else-if="lineSheet"
+          class="plan-sheet line-sheet"
+          :viewBox="lineSheet.viewBox"
+          role="img"
+          :aria-label="`${floorLevel(floor)}F ${DRAW_MODES.find((m) => m.key === drawMode)?.label}线稿`"
+        >
+          <rect class="plan-paper" :x="Number(lineSheet.viewBox.split(' ')[0])" :y="Number(lineSheet.viewBox.split(' ')[1])" :width="Number(lineSheet.viewBox.split(' ')[2])" :height="Number(lineSheet.viewBox.split(' ')[3])" />
+          <g class="line-rects">
+            <rect v-for="(r, i) in lineSheet.rects" :key="`lr-${i}`" :x="r.x" :y="r.y" :width="r.w" :height="r.h" />
+          </g>
+          <g class="line-strokes">
+            <line v-for="(l, i) in lineSheet.lines" :key="`ll-${i}`" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" />
+          </g>
+          <g class="line-labels">
+            <text v-for="(t, i) in lineSheet.labels" :key="`lt-${i}`" :x="t.x" :y="t.y">{{ t.text }}</text>
+          </g>
+        </svg>
       </div>
       <div class="plan-focus-ring" aria-hidden="true" />
     </div>
@@ -493,6 +531,81 @@ import {
   roomDisplayName,
   stretchPlanToOutline,
 } from './designStudioPlanStore';
+import {
+  axonometric,
+  elevationForFace,
+  sectionAt,
+  ELEVATION_FACES,
+  type ElevationFace,
+} from './designStudioLineDrawings';
+
+/** 线稿模式：平面（可编辑）/ 立面 / 剖面 / 轴测（后三者为只读推导线稿） */
+type DrawMode = 'plan' | 'elevation' | 'section' | 'axon';
+const drawMode = ref<DrawMode>('plan');
+const elevationFace = ref<ElevationFace>('south');
+
+const DRAW_MODES: Array<{ key: DrawMode; label: string }> = [
+  { key: 'plan', label: '平面' },
+  { key: 'elevation', label: '立面' },
+  { key: 'section', label: '剖面' },
+  { key: 'axon', label: '轴测' },
+];
+
+const FACE_LABELS: Record<ElevationFace, string> = { south: '南', north: '北', east: '东', west: '西' };
+
+function setDrawMode(mode: DrawMode): void {
+  drawMode.value = mode;
+  resetView();
+}
+
+// ---------- 线稿（立面/剖面/轴测）SVG 数据：把 mm 几何（Y 向上）翻成屏幕坐标（Y 向下） ----------
+interface SvgLine { x1: number; y1: number; x2: number; y2: number }
+interface SvgRect { x: number; y: number; w: number; h: number }
+interface LineSheet {
+  viewBox: string;
+  ground?: SvgLine;
+  lines: SvgLine[];
+  rects: SvgRect[];
+  labels: Array<{ x: number; y: number; text: string }>;
+}
+
+function buildLineSheet(): LineSheet | null {
+  const flip = (y: number, total: number): number => total - y;
+  if (drawMode.value === 'elevation') {
+    const e = elevationForFace(elevationFace.value, props.floor);
+    const H = e.height;
+    const lines: SvgLine[] = e.floorLines.map((l) => ({ x1: l.x1, y1: flip(l.y1, H), x2: l.x2, y2: flip(l.y2, H) }));
+    lines.push({ x1: e.groundLine.x1, y1: flip(e.groundLine.y1, H), x2: e.groundLine.x2, y2: flip(e.groundLine.y2, H) });
+    const rects: SvgRect[] = [
+      { x: e.outline.x, y: flip(e.outline.y + e.outline.h, H), w: e.outline.w, h: e.outline.h },
+      ...e.openings.map((o) => ({ x: o.x, y: flip(o.y + o.h, H), w: o.w, h: o.h })),
+    ];
+    const labels = e.floorLabels.map((l) => ({ x: -120, y: flip(l.y, H) - 120, text: l.text }));
+    return { viewBox: `${-1600} ${-200} ${e.width + 2400} ${H + 600}`, lines, rects, labels };
+  }
+  if (drawMode.value === 'section') {
+    const s = sectionAt();
+    const H = s.height;
+    const lines: SvgLine[] = s.sideWalls.map((l) => ({ x1: l.x1, y1: flip(l.y1, H), x2: l.x2, y2: flip(l.y2, H) }));
+    lines.push({ x1: s.groundLine.x1, y1: flip(s.groundLine.y1, H), x2: s.groundLine.x2, y2: flip(s.groundLine.y2, H) });
+    const rects: SvgRect[] = [
+      ...s.slabs.map((r) => ({ x: r.x, y: flip(r.y + r.h, H), w: r.w, h: r.h })),
+      { x: s.roof.x, y: flip(s.roof.y + s.roof.h, H), w: s.roof.w, h: s.roof.h },
+    ];
+    const labels = s.levelLabels.map((l) => ({ x: s.width + 200, y: flip(l.y, H), text: l.text }));
+    return { viewBox: `${-600} ${-200} ${s.width + 3600} ${H + 600}`, lines, rects, labels };
+  }
+  if (drawMode.value === 'axon') {
+    const a = axonometric();
+    if (!a.edges.length) return null;
+    const H = a.height;
+    const lines = a.edges.map((l) => ({ x1: l.x1, y1: flip(l.y1, H), x2: l.x2, y2: flip(l.y2, H) }));
+    return { viewBox: `${-400} ${-400} ${a.width + 800} ${H + 800}`, lines, rects: [], labels: [] };
+  }
+  return null;
+}
+
+const lineSheet = computed(buildLineSheet);
 
 const props = withDefaults(defineProps<{
   floor: DesignFloor;
@@ -1345,6 +1458,66 @@ defineExpose({ resetView });
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   background: var(--color-bg);
+}
+
+.plan-drawmode {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
+}
+
+.plan-drawmode button {
+  height: 27px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.plan-drawmode button:hover,
+.plan-drawmode button:focus-visible {
+  color: var(--color-primary);
+  outline: none;
+}
+
+.plan-drawmode button.active {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.plan-face-select {
+  height: 27px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-size: 10px;
+}
+
+.line-sheet .line-rects rect {
+  fill: none;
+  stroke: var(--color-text);
+  stroke-width: 26;
+}
+
+.line-sheet .line-strokes line {
+  stroke: var(--color-text-secondary);
+  stroke-width: 12;
+}
+
+.line-sheet .line-labels text {
+  fill: var(--color-text-tertiary);
+  font-family: var(--font-mono);
+  font-size: 240px;
 }
 
 .plan-zoom button {

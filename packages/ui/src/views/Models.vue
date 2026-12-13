@@ -150,8 +150,8 @@
           </el-select>
         </el-form-item>
         <el-form-item label="API URL">
-          <el-input v-model="form.apiUrl" :disabled="editingPresetLocked" placeholder="https://api.openai.com（填到域名，不要带 /v1）" />
-          <div class="form-tip">{{ editingPresetLocked ? '目录厂商平台的协议 / API URL 来自厂商文档，不可修改（名称与 Token 可编辑）' : '填基础地址即可（火山 /api/v3、智谱 /api/paas/v4 这类带版本段的照厂商文档填）；端点路径自动拼接' }}</div>
+          <el-input v-model="form.apiUrl" :disabled="editingPresetLocked" placeholder="https://api.openai.com（照厂商文档填完整基础地址，含版本段如 /v2、/api/v3）" />
+          <div class="form-tip">{{ editingPresetLocked ? '目录厂商平台的协议 / API URL 来自厂商文档，不可修改（名称与 Token 可编辑）' : '填厂商文档给的完整基础地址即可：带版本段的（讯飞星辰 /v2、火山 /api/v3、智谱 /api/paas/v4）照文档带上，OpenAI/DeepSeek 这类无版本段就填到域名；/chat/completions 等端点尾巴由系统自动拼接，别填进来' }}</div>
         </el-form-item>
         <el-form-item label="API Key">
           <div class="apikey-list">

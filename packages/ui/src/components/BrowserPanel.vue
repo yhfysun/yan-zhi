@@ -3493,7 +3493,7 @@ function onMenuCommand(cmd: string) {
 }
 
 onMounted(async () => {
-  // ★★★ 2026-10-11 修复「pageAgent 完全失效 + 浏览器停在主页 + wc=NULL(8s 超时)」：
+  // ★★★ 2026-10-11 修复「pageAgent 完全失效 + 浏览器停在主页 + wc=NULL(8s 超时）」：
   //   `componentAlive` 是**模块级**变量（L1156），`onUnmounted` 会把它置 false，
   //   但此前 `onMounted` **没有重置回 true**。后果：组件第 2 次挂载（切会话 / 切路由 /
   //   预览面板重挂）后，所有 `aliveGuard(...)` 包装的监听器**全部短路**（`if (componentAlive)`
@@ -3737,22 +3737,27 @@ onMounted(async () => {
       chatStore.onAgentCursor(tid, x, y, label, kind);
     })));
 
-    // webview 引擎：网页就在 DOM 里，无需 bounds 同步 / 无需主进程推送导航事件
-    if (isWebviewEngine.value) return;
-
-    // ResizeObserver 监听占位 div 尺寸变化，同步 BrowserView bounds
-    browserViewResizeObserver = new ResizeObserver(() => syncBrowserViewBounds());
-    // 初始时 placeholder 可能不存在（首页状态），用 watch 在它出现时开始观察
-    if (browserViewPlaceholder.value) {
-      browserViewResizeObserver.observe(browserViewPlaceholder.value);
+    // ★★★ 2026-12-12 修复（Feedbooks 等外部书源打开停起始页的根因）：
+    //   此处原为 `if (isWebviewEngine.value) return;` —— webview 引擎直接 return，
+    //   把后面的【engine 读取 → tab 恢复(adopt/newTab) → initialUrl 导航】全部跳过。
+    //   阅读器场景（scope=learning-reader:*）主进程无存量 tab、无人广播 tabCreated，
+    //   ⇒ tabs 永远为空 ⇒ 停在起始页（聊天页靠用户手动开页掩盖了此洞）。
+    //   改为只跳过 BrowserView 专属的 bounds 同步段，核心初始化照常走。
+    if (!isWebviewEngine.value) {
+      // ResizeObserver 监听占位 div 尺寸变化，同步 BrowserView bounds
+      browserViewResizeObserver = new ResizeObserver(() => syncBrowserViewBounds());
+      // 初始时 placeholder 可能不存在（首页状态），用 watch 在它出现时开始观察
+      if (browserViewPlaceholder.value) {
+        browserViewResizeObserver.observe(browserViewPlaceholder.value);
+      }
+      // 监听 window 的 scroll 和 resize 事件（getBoundingClientRect 会随滚动变化）
+      browserViewScrollHandler = () => syncBrowserViewBounds();
+      browserViewResizeHandler = () => syncBrowserViewBounds();
+      window.addEventListener('scroll', browserViewScrollHandler, true);
+      window.addEventListener('resize', browserViewResizeHandler);
+      // 初始同步一次
+      syncBrowserViewBounds();
     }
-    // 监听 window 的 scroll 和 resize 事件（getBoundingClientRect 会随滚动变化）
-    browserViewScrollHandler = () => syncBrowserViewBounds();
-    browserViewResizeHandler = () => syncBrowserViewBounds();
-    window.addEventListener('scroll', browserViewScrollHandler, true);
-    window.addEventListener('resize', browserViewResizeHandler);
-    // 初始同步一次
-    syncBrowserViewBounds();
 
   }
   // 引擎以主进程为准（BROWSER_ENGINE_DEFAULT）：主进程是单一真相源，
@@ -3792,8 +3797,12 @@ onMounted(async () => {
     console.error('[BrowserPanel] 挂载期建 tab 失败（不影响监听器注册）：', err);
   }
   // 从路由 query 接收初始 URL（对话页点链接跳转过来），在应用内预览面板打开
+  // ★ 2026-12-12：改为挂载链内 await 直调。原 nextTick fire-and-forget 在
+  //   「tab 恢复链完成后立即卸载/重挂」的时序下会被甩掉（阅读器反复重挂实测），
+  //   initialUrl 有值却永远不导航。await 进主链保证在 tab 就绪后必执行。
   if (typeof initUrl === 'string' && /^https?:\/\//i.test(initUrl)) {
-    nextTick(() => openSite(initUrl));
+    await nextTick();
+    if (componentAlive) openSite(initUrl);
   }
   // ★ 同步/异步初始化也要隔离异常：任一抛出都会中断后面的监听器注册（同上）。
   try { fetchData(); } catch (e) { console.error('[BrowserPanel] fetchData 失败：', e); }

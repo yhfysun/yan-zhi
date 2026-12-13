@@ -545,6 +545,14 @@
   cursor: pointer;
 }
 .ll-book-foot button:disabled { opacity: .45; cursor: default; }
+/* 详情入口：书封改为点开即读后，看详情/加入书架收在这里，低强调不抢主阅读按钮。 */
+.ll-book-foot button.ll-book-detail-btn {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ll-muted);
+  font-weight: 500;
+}
+.ll-book-foot button.ll-book-detail-btn:hover { border-color: var(--ll-line); color: var(--ll-accent); }
 .ll-empty {
   display: grid;
   flex: 1;

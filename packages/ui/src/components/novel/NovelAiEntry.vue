@@ -7,6 +7,7 @@ import { useAgentStore } from '../../stores/agent';
 import { useChatStore } from '../../stores/chat';
 import ChatInputArea from '../chat/ChatInputArea.vue';
 import ChatMessageList from '../chat/ChatMessageList.vue';
+import ChatSidebar from '../chat/ChatSidebar.vue';
 
 const props = defineProps<{
   projects: StoryProject[];
@@ -68,6 +69,11 @@ function useStarter(prompt: string): void {
 
 <template>
   <section class="nai" aria-label="AI 写作入口">
+    <!-- 任务目录：与办公工作台同款 ChatSidebar（已按 activeMode 过滤，只显示小说会话），
+         让小说模式的布局与办公一致——左侧有可切换/新建/管理的任务列表。 -->
+    <aside class="nai-nav" aria-label="任务目录">
+      <ChatSidebar :show-tabs="false" :show-page-conversation-toggle="false" />
+    </aside>
     <div class="nai-main">
       <header class="nai-head">
         <span class="nai-mark"><Sparkles :size="16" /></span>
@@ -130,6 +136,29 @@ function useStarter(prompt: string): void {
   min-height: 0;
   overflow: hidden;
 }
+
+/* 左侧任务目录：与办公 AI 侧栏同款——固定宽度、右侧描边、内部 ChatSidebar 撑满。
+   窄屏（≤1100px）随右侧栏一起收起，避免三栏挤爆主列。 */
+.nai-nav {
+  display: flex;
+  width: 260px;
+  min-height: 0;
+  flex: 0 0 260px;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+.nai-nav :deep(.sidebar) {
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  flex: 1 1 0;
+  border-right: 0;
+}
+.nai-nav :deep(.sidebar-tabs) { display: none; }
+.nai-nav :deep(.conv-list) { height: 100%; min-height: 0; }
+.nai-nav :deep(.conv-tree) { min-height: 0; overflow-y: auto; }
 
 .nai-main {
   display: flex;
@@ -205,11 +234,19 @@ function useStarter(prompt: string): void {
   flex-direction: column;
 }
 
+/* ★ 2026-12-13 修复：AI 列输入框 / 欢迎卡塌缩到 min-content（文字逐字竖排）。
+   塌陷根因是上一版给 .nai-chat 的**直接 flex 子项**（.messages、.input-area）挂了
+   margin-left/right:auto —— 交叉轴上的 auto 外边距会让 flex item 放弃默认的 stretch，
+   宽度回落到 shrink-to-fit；textarea 没有内在最小宽度 → 直接压成竖排细条。
+   正解与主聊天页一致：**保持子项 stretch（不挂 auto 外边距）**，居中靠内边距完成
+   （chat.css 的 .input-area/.messages 用 `calc((100% - 820px)/2)` 留白居中，但本页
+   未必挂载 Chat.vue → chat.css 可能缺席，故这里自带同口径留白，保证自洽）。 */
 .nai-chat > :deep(*) {
-  max-width: 920px;
-  width: 100%;
-  margin-left: auto;
-  margin-right: auto;
+  align-self: stretch;
+  min-width: 0;
+  box-sizing: border-box;
+  padding-left: max(16px, calc((100% - 820px) / 2));
+  padding-right: max(16px, calc((100% - 820px) / 2));
 }
 
 .nai-side {
@@ -330,6 +367,9 @@ function useStarter(prompt: string): void {
 
 @media (max-width: 1100px) {
   .nai-side {
+    display: none;
+  }
+  .nai-nav {
     display: none;
   }
 }

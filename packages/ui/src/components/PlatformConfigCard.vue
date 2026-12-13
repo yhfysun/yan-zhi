@@ -26,7 +26,8 @@
         </el-select>
       </el-form-item>
       <el-form-item label="API URL">
-        <el-input v-model="form.apiUrl" placeholder="https://api.openai.com（填到域名，不要带 /v1）" />
+        <el-input v-model="form.apiUrl" placeholder="https://api.openai.com（照厂商文档填完整基础地址，含版本段如 /v2、/api/v3）" />
+        <div class="pcc-tip">填厂商文档给的完整基础地址即可：带版本段的（讯飞星辰 /v2、火山 /api/v3、智谱 /api/paas/v4）照文档带上，OpenAI/DeepSeek 这类无版本段就填到域名；/chat/completions 等端点尾巴由系统自动拼接，别填进来</div>
       </el-form-item>
       <el-form-item label="API Key">
         <el-input
@@ -258,4 +259,5 @@ async function save() {
 }
 .pcc-pause-range { display: flex; align-items: center; gap: 6px; }
 .pcc-pause-unit { font-size: 12px; color: var(--color-text-secondary); }
+.pcc-tip { font-size: 12px; line-height: 1.5; color: var(--color-text-secondary, #6b7280); margin-top: 4px; }
 </style>
