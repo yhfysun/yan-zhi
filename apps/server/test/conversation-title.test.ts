@@ -70,6 +70,8 @@ function createTables(): void {
       agent_id TEXT, platform_id TEXT, model_id TEXT, space_id TEXT,
       mcp_servers_json TEXT DEFAULT '[]', skill_ids_json TEXT DEFAULT '[]',
       pinned INTEGER DEFAULT 0, permission_mode TEXT, mode TEXT,
+      -- 多模式归属（2026-12-13）：POST INSERT 会写 modes_json，缺列 = no such column = 500
+      modes_json TEXT,
       task_type TEXT,
       updated_at INTEGER DEFAULT 0, created_at INTEGER DEFAULT 0,
       -- 生命周期三列（2026-10-16）：PATCH 走 writableGuard 守卫，缺列 = no such column = 500
