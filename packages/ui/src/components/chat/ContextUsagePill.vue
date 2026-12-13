@@ -17,12 +17,15 @@
       <button
         type="button"
         class="ctx-pill"
-        :class="`is-${level}`"
+        :class="[`is-${level}`, { 'has-label': showLabel }]"
         title="上下文用量（点击查看明细）"
       >
-        <!-- 2026-10-04：按用户要求改为纯图标，不占工具条长度；
-             颜色仍随用量档位变化（主色/警示/危险），点击弹明细 -->
-        <el-icon :size="15"><Coin /></el-icon>
+        <!-- 输入区工具条：纯图标不占长度；底栏态：图标 + 「上下文 NN%」，与相邻两段对齐 -->
+        <el-icon :size="showLabel ? 11 : 15"><Coin /></el-icon>
+        <template v-if="showLabel">
+          <span class="ctx-pill-text">上下文</span>
+          <b>{{ percent }}%</b>
+        </template>
       </button>
     </template>
 
@@ -79,13 +82,28 @@
         <template v-else-if="partialWindow">当前仅显示最近一屏消息，用量按已加载部分估算（服务端按全量决策压缩）</template>
         <template v-else>满额后较早历史将自动摘要压缩</template>
       </div>
+
+      <!-- 主动压缩（底栏态）：任务运行中会被服务端拒绝，compactNow 内部已给出友好提示 -->
+      <button
+        v-if="canCompact"
+        type="button"
+        class="ctx-compact-btn"
+        :disabled="compacting"
+        title="立即把较早历史摘要压缩，腾出上下文（运行中的任务会自动压缩，无需点此）"
+        @click="doCompact"
+      >
+        <el-icon v-if="compacting" class="is-loading" :size="13"><Loading /></el-icon>
+        <el-icon v-else :size="13"><Coin /></el-icon>
+        {{ compacting ? '压缩中…' : '立即压缩上下文' }}
+      </button>
     </div>
   </el-popover>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Coin } from '@element-plus/icons-vue';
+import { Coin, Loading } from '@element-plus/icons-vue';
+import { ElMessage } from 'element-plus';
 import { api } from '../../api/client';
 
 const props = withDefaults(defineProps<{
@@ -105,7 +123,30 @@ const props = withDefaults(defineProps<{
   agentId?: string;
   /** 会话还有未加载的更早历史（懒加载分页中）→ usedTokens 只覆盖已加载窗口 */
   partialWindow?: boolean;
-}>(), { compactCount: 0, conversationId: '', agentId: '', partialWindow: false });
+  /** 是否显示「立即压缩上下文」按钮（底栏态开启；输入区态靠侧栏自带按钮，这里关） */
+  enableCompact?: boolean;
+  /** 底栏态：显示「上下文 NN%」文字而非纯图标（输入区工具条保持纯图标不占长度） */
+  showLabel?: boolean;
+  /** 压缩动作：由宿主注入（复用 chatStore.compactNow）。返回 { ok, msg } 供提示 */
+  onCompact?: (() => Promise<{ ok: boolean; msg: string }>) | null;
+}>(), { compactCount: 0, conversationId: '', agentId: '', partialWindow: false, enableCompact: false, showLabel: false, onCompact: null });
+
+// ── 主动压缩上下文（底栏态）──
+const compacting = ref(false);
+const canCompact = computed(() => props.enableCompact && !!props.onCompact);
+async function doCompact() {
+  if (!props.onCompact || compacting.value) return;
+  compacting.value = true;
+  try {
+    const r = await props.onCompact();
+    ElMessage({ type: r.ok ? 'success' : 'warning', message: r.msg, duration: 3600 });
+    // 压缩会改写历史消息 → 清缓存重拉一次分段估算，让面板数字即时更新
+    lastFetchAt = 0;
+    void loadBreakdown();
+  } finally {
+    compacting.value = false;
+  }
+}
 
 // ── 分段估算（2026-10-06，WorkBuddy 同款分类）──
 interface Breakdown { system: number; tools: number; mcp: number; skill: number; messages: number }
@@ -186,6 +227,20 @@ function formatTokens(n: number): string {
   flex: 0 0 auto;
   transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
+/* 底栏态：从圆形图标按钮改成与其它两段齐平的内联条（图标+文字+百分比） */
+.ctx-pill.has-label {
+  width: auto;
+  height: auto;
+  padding: 2px 4px;
+  border-radius: 6px;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  border-color: transparent;
+}
+.ctx-pill.has-label b { font-weight: 600; font-variant-numeric: tabular-nums; }
+.ctx-pill.has-label:hover { border-color: var(--color-border, rgba(0, 0, 0, 0.1)); background: var(--color-fill-2, rgba(0, 0, 0, 0.04)); }
+.ctx-pill-text { margin-left: 1px; }
 .ctx-pill:hover {
   background: color-mix(in srgb, var(--color-primary, #c2410c) 8%, transparent);
   border-color: color-mix(in srgb, var(--color-primary, #c2410c) 36%, transparent);
@@ -312,4 +367,26 @@ function formatTokens(n: number): string {
   color: var(--color-text-secondary, #8a8f98);
 }
 .ctx-detail-hint.is-danger { color: var(--danger); }
+.ctx-compact-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+  width: 100%;
+  justify-content: center;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1));
+  background: var(--color-fill-2, rgba(0, 0, 0, 0.03));
+  color: var(--color-text, #333);
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+}
+.ctx-compact-btn:hover:not(:disabled) {
+  background: var(--el-color-primary-light-9, rgba(64, 158, 255, 0.1));
+  border-color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary, #409eff);
+}
+.ctx-compact-btn:disabled { opacity: 0.6; cursor: not-allowed; }
 </style>

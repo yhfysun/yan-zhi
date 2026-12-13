@@ -340,7 +340,7 @@
           :autosize="inputAutosize"
           class="input-textarea"
           :class="{
-            'is-collapsed': isMobileShell && !mobileExpanded,
+            'is-collapsed': collapsedOneLine,
             'is-expanded': isMobileShell && mobileExpanded,
           }"
           :placeholder="computerControlPaused ? 'AI 已暂停，请在电脑操作面板交还控制' : (ghostVisible ? '' : inputPlaceholder)"
@@ -1086,6 +1086,8 @@ import { useComputerUseStore } from '../../stores/computer-use';
 
 const props = defineProps<{
   hideAgentBar?: boolean;
+  /** 轨迹态：默认收成一行省高度，聚焦展开、离开且空则再收起（复用移动端同一套一行折叠 CSS） */
+  compact?: boolean;
 }>();
 const agentSwitchLocked = computed(() => isFixedAgentMode(activeMode.value));
 const agentBarHidden = computed(() => !!props.hideAgentBar || agentSwitchLocked.value);
@@ -1327,13 +1329,26 @@ const isMobileShell = useMobileShell();
 
 /** 是否处于「已展开」态。聚焦即展开；失焦后**有内容则保持展开**（避免边打字边收）。 */
 const mobileExpanded = ref(false);
+
+/** 轨迹（compact）态的展开标志，语义同移动端：聚焦即展开、失焦且空再收起。 */
+const compactExpanded = ref(false);
+/** 是否处于「可收起为一行」的上下文：移动端 shell 或 轨迹态。桌面普通对话态恒为 false，零影响。 */
+const collapsible = computed(() => isMobileShell.value || !!props.compact);
+/** 当前是否真的收成一行的态（决定 textarea 的 is-collapsed 类与 autosize 行数）。 */
+const collapsedOneLine = computed(
+  () => (isMobileShell.value && !mobileExpanded.value) || (!!props.compact && !compactExpanded.value),
+);
+// 每次切入轨迹态都从「一行」起步（即便上次离开时是展开的）——读流程时先腾高度，要打字点一下即开。
+watch(() => props.compact, (v) => { if (v) compactExpanded.value = false; });
 // 注：inputFocused 由 useChat 提供（上方已解构），这里复用同一个 ref，不另建。
 
 // ★ 2026-10-28：上限从 12 行收到 6 行（用户实报"输入框能长到半个屏幕"）。
 //   长内容走"自动转附件"（LONG_INPUT_THRESHOLD），不需要靠输入框硬撑高度。
 const inputAutosize = computed(() => {
-  if (!isMobileShell.value) return { minRows: 3, maxRows: 6 };
-  return mobileExpanded.value ? { minRows: 3, maxRows: 6 } : { minRows: 1, maxRows: 1 };
+  // 桌面普通态（非移动、非轨迹）恒 3 行；移动/轨迹按各自展开态在 1↔3 行之间切。
+  if (isMobileShell.value) return mobileExpanded.value ? { minRows: 3, maxRows: 6 } : { minRows: 1, maxRows: 1 };
+  if (props.compact) return compactExpanded.value ? { minRows: 3, maxRows: 6 } : { minRows: 1, maxRows: 1 };
+  return { minRows: 3, maxRows: 6 };
 });
 
 /**
@@ -1379,20 +1394,21 @@ function onDocPointerdownTrack(e: PointerEvent) {
 }
 
 function maybeCollapseMobileInput() {
-  if (!isMobileShell.value) return;
   if (String(input.value || '').trim()) return; // 有内容 → 保持展开（继续接着写）
-  mobileExpanded.value = false;
+  if (isMobileShell.value) mobileExpanded.value = false;
+  if (props.compact) compactExpanded.value = false;
 }
 
 function onInputFocus(e: FocusEvent) {
   inputFocused.value = true;
   if (isMobileShell.value) mobileExpanded.value = true;
+  if (props.compact) compactExpanded.value = true;
   // 原模板里 @focus 只置 inputFocused，这里保持等价行为（不拦截事件）
   void e;
 }
 function onInputBlur(e: FocusEvent) {
   inputFocused.value = false;
-  if (!isMobileShell.value) return;
+  if (!collapsible.value) return;
   // 下一拍判定：默认动作（焦点转移）此刻已完成，activeElement 是可靠读数
   window.setTimeout(() => {
     const inArea = lastPointerdownInArea

@@ -496,9 +496,11 @@ describe('TrajectoryView', () => {
     app.unmount();
   });
 
-  it('内嵌时统计条不再画在视图内（会夹在步骤流与输入框之间），而是外提给聊天页贴底渲染', async () => {
+  it('内嵌时视图不画自己的统计条，也不再写/清全局 summary（状态栏改由 bridge 拥有，切回对话要常驻）', async () => {
     document.body.innerHTML = '';
-    const { trajSummary } = await import('../composables/trajectoryBridge');
+    const { trajSummary, setTrajSummary } = await import('../composables/trajectoryBridge');
+    // 预置一份“聊天页已拉好”的指标，模拟底部状态栏已有数据
+    setTrajSummary({ steps: 77, turns: 3, toolCalls: 40, modelMs: 1234, toolMs: 5678, lastPromptTokens: 9999, completionTokens: 321 });
     const pinia = createPinia();
     setActivePinia(pinia);
     const app: App = createApp({ render: () => h(TrajectoryView as never, { conversationId: 'c_dur', embedded: true }) });
@@ -510,19 +512,16 @@ describe('TrajectoryView', () => {
     app.mount(host);
     await settle();
 
+    // 内嵌态：视图内部不再画 .status-bar（会夹在步骤流与输入框之间）
     expect(document.querySelector('.status-bar')).toBeFalsy();
-    // 指标已写入共享 bridge，聊天页据此渲染窗口最底部的状态条
-    expect(trajSummary.steps).toBe(30);
-    expect(trajSummary.turns).toBe(1);
-    expect(trajSummary.toolCalls).toBe(29);
-    // DSH 式底栏三段详情所需指标也要外提
-    expect(trajSummary.modelMs).toBe(5000);
-    expect(trajSummary.toolMs).toBe(54000);
-    expect(trajSummary.lastPromptTokens).toBe(42000);
-    expect(trajSummary.completionTokens).toBe(105);
+    // 关键回归：视图既不覆盖也不清空全局 summary —— 两个页签共用同一份、切回对话不丢
+    expect(trajSummary.steps).toBe(77);
+    expect(trajSummary.turns).toBe(3);
+    expect(trajSummary.modelMs).toBe(1234);
     app.unmount();
-    // 卸载后清空，避免切回对话页残留上一条会话的数字
-    expect(trajSummary.steps).toBe(0);
+    // 卸载后全局 summary 仍在（旧实现会 clearTrajSummary → 这就是“只有轨迹才显示”的根因）
+    expect(trajSummary.steps).toBe(77);
+    setTrajSummary({ steps: 0, turns: 0, toolCalls: 0, modelMs: 0, toolMs: 0, lastPromptTokens: 0, completionTokens: 0 });
   });
 
   it('接口失败时显式报错并可重试（不再静默显示空白轨迹）', async () => {

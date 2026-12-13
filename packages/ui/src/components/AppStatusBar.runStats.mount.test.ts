@@ -177,10 +177,12 @@ describe('AppStatusBar · 运行统计段', () => {
     b.app.unmount();
   });
 
-  it('源码契约：进度段先看任务计划，再看上下文占用；配色沿用 70/90 阈值', () => {
+  it('源码契约：进度段只表示任务计划完成度，无计划不退回上下文%（用户实报「轨迹旁红色100%是啥」）；完成=绿不是红', () => {
     expect(SRC).toMatch(/const planProgress = computed\(\(\) => \{[\s\S]*?chatStore\.planSteps/);
     expect(SRC).toMatch(/if \(planProgress\.value\) return Math\.min\(100, Math\.round\(\(planProgress\.value\.done \/ planProgress\.value\.total\) \* 100\)\);/);
-    expect(SRC).toMatch(/p > 90 \? 'danger' : p > 70 \? 'warn' : 'ok'/);
+    // 计划全做完=100% 该是达成（绿），不再套上下文那种「>90=危险红」阈值；无计划返回 null 不显示这段
+    expect(SRC).toMatch(/return p >= 100 \? 'done' : 'ok'/);
+    expect(SRC).not.toMatch(/p > 90 \? 'danger'/);
   });
 
   it('源码契约：运行统计来自 store 的 task:usage 落账，不在底栏另算一份账', () => {

@@ -49,68 +49,10 @@
           @continue="handleBackgroundJobContinue"
           @reveal="revealBackgroundArtifact"
         />
-        <ChatInputArea />
-        <!-- 轨迹状态栏：对标 DSH——贴聊天列最底（输入框之下），分三段可点击，
-             每段点开一个向上弹出的详情浮层（会话统计 / Token 用量 / 上下文）。
-             指标由 trajectoryBridge 按当前会话拉取，「对话」「轨迹」两个页签都常驻
-             （任何大模型任务都有轮/步/token/缓存命中，不是只有轨迹态才有）。 -->
-        <div v-if="trajSummary.steps" class="chat-traj-status">
-          <el-popover placement="top-start" :width="248" trigger="click" popper-class="traj-pop">
-            <template #reference>
-              <span class="cts-seg">
-                <span class="cts-ico">◷</span>
-                <span>{{ trajSummary.turns }} 轮 {{ trajSummary.steps }} 步</span>
-                <span v-if="trajSummary.tps" class="cts-sub">· {{ fmtTok(trajSummary.tps) }} tok/s</span>
-              </span>
-            </template>
-            <div class="cts-pop">
-              <div class="cts-pop-title">会话统计</div>
-              <div class="cts-row"><span>模型用时</span><b>{{ fmtDur(trajSummary.modelMs) }}</b></div>
-              <div class="cts-row"><span>工具调用用时</span><b>{{ fmtDur(trajSummary.toolMs) }}</b></div>
-              <div class="cts-row"><span>输出速度</span><b>{{ trajSummary.tps ? trajSummary.tps + ' tok/s' : '—' }}</b></div>
-              <div class="cts-row"><span>调用 / 工具</span><b>{{ trajSummary.calls }} / {{ trajSummary.toolCalls }}</b></div>
-              <div v-if="trajSummary.subAgents" class="cts-row"><span>子智能体</span><b>{{ trajSummary.subAgents }}</b></div>
-            </div>
-          </el-popover>
-
-          <span class="cts-div"></span>
-
-          <el-popover placement="top-start" :width="248" trigger="click" popper-class="traj-pop">
-            <template #reference>
-              <span class="cts-seg">
-                <span class="cts-ico">▦</span>
-                <span>{{ fmtTok(trajSummary.totalTokens) }} tok</span>
-                <span v-if="trajSummary.cacheHitPct !== null" class="cts-sub">· 缓存命中 {{ trajSummary.cacheHitPct }}%</span>
-              </span>
-            </template>
-            <div class="cts-pop">
-              <div class="cts-pop-title">Token 用量</div>
-              <div class="cts-row"><span>总量</span><b>{{ fmtNumFull(trajSummary.totalTokens) }}</b></div>
-              <div class="cts-row"><span>缓存命中</span><b>{{ trajSummary.cacheHitPct !== null ? trajSummary.cacheHitPct + '%' : '—' }}</b></div>
-              <div class="cts-row"><span>未缓存输入</span><b>{{ fmtNumFull(Math.max(0, trajSummary.promptTokens - trajSummary.cachedTokens)) }}</b></div>
-              <div class="cts-row"><span>缓存读取</span><b>{{ fmtNumFull(trajSummary.cachedTokens) }}</b></div>
-              <div class="cts-row"><span>输出</span><b>{{ fmtNumFull(trajSummary.completionTokens) }}</b></div>
-            </div>
-          </el-popover>
-
-          <template v-if="trajSummary.lastPromptTokens">
-            <span class="cts-div"></span>
-            <el-popover placement="top-start" :width="248" trigger="click" popper-class="traj-pop">
-              <template #reference>
-                <span class="cts-seg">
-                  <span class="cts-ico">▤</span>
-                  <span>上下文 ≈ {{ fmtTok(trajSummary.lastPromptTokens) }}</span>
-                </span>
-              </template>
-              <div class="cts-pop">
-                <div class="cts-pop-title">上下文占用</div>
-                <div class="cts-row"><span>当前上下文</span><b>≈ {{ fmtNumFull(trajSummary.lastPromptTokens) }} tok</b></div>
-                <div class="cts-row"><span>累计输入</span><b>{{ fmtNumFull(trajSummary.promptTokens) }}</b></div>
-                <div class="cts-note">百分比需模型上下文窗口长度，暂未接入</div>
-              </div>
-            </el-popover>
-          </template>
-        </div>
+        <ChatInputArea :compact="trajTab === 'traj'" />
+        <!-- 轨迹运行统计不再在此另起一条浮动栏：应用真正的状态栏是 AppStatusBar（窗口最底那条），
+             它已含 轮/步/tok·s/token/缓存命中/上下文/轨迹入口，并在无实时 usage 时回退到
+             trajectoryBridge 按会话拉的 trajSummary（历史会话也显示）。见 AppStatusBar.vue。 -->
         <!-- 办公模式 AI / 人工：右下角悬浮切换（与开发模式同一形态） -->
         <LeadToggle
           :model-value="officePanel === 'manual' ? 'human' : 'ai'"
@@ -146,7 +88,7 @@ import ChatTopbar from '../components/chat/ChatTopbar.vue';
 import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import { useFileStore } from '../stores/file';
 import TrajectoryView from './TrajectoryView.vue';
-import { useTrajectoryBridge, trajSummary } from '../composables/trajectoryBridge';
+import { useTrajectoryBridge } from '../composables/trajectoryBridge';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import ChatContextSidebar from '../components/chat/ChatContextSidebar.vue';
 import ChatPreviewPane from '../components/chat/ChatPreviewPane.vue';
@@ -159,28 +101,6 @@ import { useBackgroundJobsStore } from '../stores/background-jobs';
 const { convCollapsed, isMobile, drawerOpen, store, contextSidebarOpen, currentConvArchived, currentConv, archiveConv } = useChat();
 // 会话轨迹：桌面在聊天窗口内以「对话 | 轨迹」页签就地呈现（接线与移动抽屉共享，见 composables/trajectoryBridge.ts）
 const { trajTab, trajTick, live: trajLive, streamingText: trajStreamingText } = useTrajectoryBridge();
-
-/** 统计条数字缩写（与轨迹视图内部保持一致的量级） */
-function fmtTok(n: number): string {
-  if (!n) return '0';
-  if (n >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-  if (n >= 1e3) return (n / 1e3).toFixed(1) + 'k';
-  return String(n);
-}
-// 毫秒 → “48分21秒”式（对标 DSH 会话统计）；不足 1 分钟给秒，0 给“—”
-function fmtDur(ms: number): string {
-  if (!ms || ms < 1000) return ms ? (ms / 1000).toFixed(1) + ' 秒' : '—';
-  const s = Math.round(ms / 1000);
-  if (s < 60) return s + ' 秒';
-  const m = Math.floor(s / 60);
-  const rs = s % 60;
-  if (m < 60) return `${m} 分 ${rs} 秒`;
-  const h = Math.floor(m / 60);
-  return `${h} 时 ${m % 60} 分`;
-}
-function fmtNumFull(n: number): string {
-  return (n || 0).toLocaleString('en-US');
-}
 
 // 会话文件清单：图片带 / 交付卡片都读它。现状是只在「任务结束」回调里加载，
 // 直接打开历史会话时清单可能没加载 → 这里按当前会话补一次幂等加载。

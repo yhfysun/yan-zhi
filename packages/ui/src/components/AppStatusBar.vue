@@ -18,67 +18,88 @@
 -->
 <template>
   <footer class="app-statusbar" role="status" aria-live="polite">
-    <span class="st-item">
-      <span class="st-dot" :class="{ busy }"></span>
-      <strong>{{ pageLabel }}</strong>
-    </span>
-    <template v-if="workbenchRoute">
-      <span class="st-sep"></span>
-      <span class="st-item st-lead">工作方式 <b>{{ leadLabel }}</b></span>
-      <template v-if="territory">
+    <!-- 三区布局：左=归属信息，中=运行统计（居中），右=上下文/进度/轨迹/时钟。
+         左右各 flex:1，中区自然居中（用户实报「居中点好看点」）。 -->
+    <div class="st-left">
+      <span class="st-item">
+        <span class="st-dot" :class="{ busy }"></span>
+        <strong>{{ pageLabel }}</strong>
+      </span>
+      <template v-if="workbenchRoute">
         <span class="st-sep"></span>
-        <span class="st-item st-ctx">当前 <b>{{ currentLabel }}</b></span>
+        <span class="st-item st-lead">工作方式 <b>{{ leadLabel }}</b></span>
+        <template v-if="territory">
+          <span class="st-sep"></span>
+          <span class="st-item st-ctx">当前 <b>{{ currentLabel }}</b></span>
+        </template>
       </template>
-    </template>
-    <span v-if="modelLabel && !onChatPage" class="st-sep"></span>
-    <span v-if="modelLabel && !onChatPage" class="st-item st-model">
-      <el-icon :size="11"><Cpu /></el-icon>
-      <b>{{ modelLabel }}</b>
-    </span>
-
-    <!-- ── 运行统计（2026-12-11，对标 DeepSeek Harness）──
-         主视图只留「轮 / 步 / tok·s」+「token / 缓存命中」+「进度」三组一眼能读完的数，
-         工具次数与墙钟耗时收进 title（同 DSH 的密度）：这条栏高 26px，堆成一长串
-         反而一个都读不出来（实测截图被判"信息过载、留白节奏生硬"）。 -->
-    <template v-if="usage">
-      <span class="st-sep"></span>
-      <span class="st-item st-run" :title="stepsTitle">
-        <el-icon :size="11" :class="{ 'is-loading': busy }">
-          <Loading v-if="busy" />
-          <Odometer v-else />
-        </el-icon>
-        <b>{{ rounds }}</b> 轮<span class="st-dot-sep">·</span>
-        <b>{{ usage.calls }}</b> 步
-        <template v-if="tokPerSec !== null">
-          <span class="st-dot-sep">·</span><b>{{ tokPerSec }}</b> tok/s
-        </template>
+      <span v-if="modelLabel && !onChatPage" class="st-sep"></span>
+      <span v-if="modelLabel && !onChatPage" class="st-item st-model">
+        <el-icon :size="11"><Cpu /></el-icon>
+        <b>{{ modelLabel }}</b>
       </span>
+    </div>
 
-      <span class="st-sep st-sep-usage"></span>
-      <span class="st-item st-usage" :title="tokensTitle">
-        <b>{{ fmtTokens(totalTokens) }}</b> tok
-        <i v-if="!usage.precise" class="st-est">估算</i>
-        <template v-if="cacheHit !== null">
-          <span class="st-dot-sep">·</span>缓存命中 <b>{{ cacheHit }}%</b>
-        </template>
-      </span>
-    </template>
+    <!-- ── 运行统计（2026-12-11，对标 DeepSeek Harness；本次可点弹详情 + hover）──
+         主视图只留一眼能读完的数，点开各段看完整明细。两段都可点（用户实报
+         「左边两个 hover/点击效果没有，看详情的」）。 -->
+    <!-- 中间区固定 3 块（用户拍板）：Token 用量 / 缓存 / 上下文。每块可点弹详情；
+         上下文块详情内含「压缩上下文」按钮，用户可主动压（复用 chatStore.compactNow）。 -->
+    <div class="st-center">
+      <template v-if="hasRunStats">
+        <!-- 1. 运行：轮 / 步 / tok·s（DSH 底栏第一段）→ 点弹「会话统计」明细 -->
+        <el-popover trigger="click" placement="top" :width="262" :show-arrow="false" popper-class="st-pop" :offset="6">
+          <template #reference>
+            <span class="st-item st-clickable st-run" role="button" tabindex="0" :title="stepsTitle">
+              <el-icon :size="11"><Timer /></el-icon>
+              <b>{{ dispRounds }}</b> 轮 <b>{{ dispSteps }}</b> 步<span v-if="dispTps !== null"> · {{ dispTps }} tok/s</span>
+            </span>
+          </template>
+          <div class="st-pop-body">
+            <div class="st-pop-title">会话统计<span class="st-pop-sub">{{ statsSource }}</span></div>
+            <div class="st-pop-row"><span>轮次 · 步数</span><b>{{ dispRounds }} 轮 · {{ dispSteps }} 步</b></div>
+            <div v-for="r in runTimingRows" :key="r.label" class="st-pop-row"><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
+          </div>
+        </el-popover>
 
-    <!-- 上下文用量明细：**常驻**底栏，不随运行统计有无而消失（它反映的是"上下文还剩多少"，
-         新会话也要能看）。原先它挂在输入框工具条左下，2026-12-11 移到这里给工具条腾位置。 -->
-    <span class="st-sep"></span>
-    <ContextUsagePill
-      :used-tokens="tokenCount"
-      :limit-tokens="contextLimit"
-      :declared-window="declaredContextWindow"
-      :percent="tokenPercent"
-      :compact-count="compactCount"
-      :conversation-id="chatStore.currentConvId || ''"
-      :agent-id="agentStore.selectedId || ''"
-      :partial-window="loadedConvHasMore"
-    />
+        <span class="st-sep"></span>
 
-    <span class="st-right">
+        <!-- 2. Token 用量（DSH 第二段：总量 + 缓存命中合并）→ 点弹「Token 用量」明细 -->
+        <el-popover trigger="click" placement="top" :width="262" :show-arrow="false" popper-class="st-pop" :offset="6">
+          <template #reference>
+            <span class="st-item st-clickable st-usage" role="button" tabindex="0" :title="usageStatsTitle">
+              <el-icon :size="11"><Coin /></el-icon>
+              <b>{{ fmtTokens(dispTokens) }}</b> tok<i v-if="usage && !usage.precise" class="st-est">估算</i><span v-if="dispCache !== null"> · 缓存命中 <b>{{ dispCache }}%</b></span>
+            </span>
+          </template>
+          <div class="st-pop-body">
+            <div class="st-pop-title">Token 用量<span class="st-pop-sub">{{ statsSource }}</span></div>
+            <div v-for="r in usageDetailRows" :key="r.label" class="st-pop-row"><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
+            <div v-if="dispCache !== null" class="st-pop-div"></div>
+            <div v-for="r in cacheDetailRows" :key="r.label" class="st-pop-row"><span>{{ r.label }}</span><b>{{ r.value }}</b></div>
+          </div>
+        </el-popover>
+
+        <span class="st-sep"></span>
+      </template>
+
+      <!-- 3. 上下文（含主动压缩）：常驻，不随运行统计有无而消失 -->
+      <ContextUsagePill
+        show-label
+        enable-compact
+        :used-tokens="tokenCount"
+        :limit-tokens="contextLimit"
+        :declared-window="declaredContextWindow"
+        :percent="tokenPercent"
+        :compact-count="compactCount"
+        :conversation-id="chatStore.currentConvId || ''"
+        :agent-id="agentStore.selectedId || ''"
+        :partial-window="loadedConvHasMore"
+        :on-compact="compactCurrent"
+      />
+    </div>
+
+    <div class="st-right">
       <span v-if="progressPct !== null" class="st-item st-progress" :class="`is-${progressLevel}`" :title="progressTitle">
         <el-icon :size="11"><PieChart /></el-icon>
         <b>{{ progressPct }}%</b>
@@ -87,23 +108,23 @@
         v-if="canOpenTrajectory"
         type="button"
         class="st-item st-link"
-        title="查看本会话完整轨迹（每一步的耗时与 token）"
-        @click="openTrajectory"
+        :class="{ 'is-active': inTraj }"
+        :title="inTraj ? '返回对话视图' : '查看本会话完整轨迹（每一步的耗时与 token）'"
+        @click="toggleTrajectory"
       >
-        轨迹
-        <el-icon :size="10"><TopRight /></el-icon>
+        {{ inTraj ? '对话' : '轨迹' }}
+        <el-icon v-if="!inTraj" :size="10"><TopRight /></el-icon>
+        <el-icon v-else :size="10"><ChatDotRound /></el-icon>
       </button>
-      <span class="st-item st-clock">
-        <el-icon :size="11"><Clock /></el-icon>
-        {{ currentTime }}
-      </span>
-    </span>
+      <!-- 时钟：hover/点击弹出日历（公历/农历/节假日/宜忌/任务/今日运势）。见 CalendarPopover。 -->
+      <CalendarPopover :now="now" />
+    </div>
   </footer>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { Clock, Cpu, Loading, Odometer, PieChart, TopRight } from '@element-plus/icons-vue';
+import { ChatDotRound, Cpu, Coin, PieChart, Timer, TopRight } from '@element-plus/icons-vue';
 import { useRoute, useRouter } from 'vue-router';
 import { useSettingsStore } from '../stores/settings';
 import { useChatStore } from '../stores/chat';
@@ -115,9 +136,10 @@ import { workbenchContextOf } from '../stores/workbenchContext';
 import { officePanel } from '../stores/officeWorkbench';
 import { modeKeyOfRoute } from '../utils/modeWindow';
 import { useChat } from '../composables/chat/useChat';
-import { useTrajectoryBridge } from '../composables/trajectoryBridge';
+import { useTrajectoryBridge, trajSummary } from '../composables/trajectoryBridge';
 import { fmtDuration } from '../composables/chat/round-timing';
 import ContextUsagePill from './chat/ContextUsagePill.vue';
+import CalendarPopover from './chat/CalendarPopover.vue';
 
 const settingsStore = useSettingsStore();
 const chatStore = useChatStore();
@@ -137,10 +159,14 @@ let clockTimer: ReturnType<typeof setInterval> | null = null;
  *   useChat 是模块级单例（useChat.ts:5274），这里只是多一个读取方，不会多建一份状态。
  */
 const chat = useChat();
-const { tokenCount, contextLimit, tokenPercent, declaredContextWindow, messageRounds, loadedConvHasMore } = chat;
+const { tokenCount, contextLimit, tokenPercent, declaredContextWindow, messageRounds, loadedConvHasMore, selectedModelId } = chat;
 const compactCount = computed(() =>
   messageRounds.value.reduce((n: number, r: any) => n + (r.compactMarkers?.length || 0), 0),
 );
+/** 主动压缩当前会话上下文：复用 useChat 的 store.compactNow（含运行中拒绝的友好提示）。 */
+async function compactCurrent() {
+  return chat.store.compactNow();
+}
 
 /**
  * 底栏走秒：只在任务运行中开 1s 定时器。
@@ -203,10 +229,13 @@ const currentLabel = computed(() => {
 });
 
 const modelLabel = computed(() => {
-  const conv = chatStore.conversations.find((c) => c.id === chatStore.currentConvId);
-  const id = (conv?.modelId || settingsStore.settings.defaultModelId || '').trim();
+  // ★ 与输入框模型胶囊**同源**（useChat.selectedModelId）：此前底栏另取
+  //   `conv.modelId || defaultModelId`，而智能体绑定模型 / 会话尚未落 modelId 时
+  //   selectedModelId 走的是 agent.modelId → 同屏出现两个不同模型名（用户实报「不一致」）。
+  //   统一读 selectedModelId，杜绝「同一个数两处不一样」。
+  const id = (selectedModelId.value || '').trim();
   if (!id) return '';
-  const m = platformStore.resolveModel(id, conv?.platformId);
+  const m = platformStore.models.find((x) => x.id === id) || platformStore.resolveModel(id);
   return m ? (m.alias || m.modelId || '').trim() : '';
 });
 
@@ -259,6 +288,76 @@ const tokensTitle = computed(() => {
   return `输入 ${u.promptTokens} + 输出 ${u.completionTokens} = ${totalTokens.value} tok${u.precise ? '（provider 回传）' : '（按内容长度粗估）'}`;
 });
 
+/**
+ * ★ 打开历史会话时 runStatsByConv 没有实时 usage（那段统计只在任务跑过之后才有），
+ *   底栏就空着——用户反馈「历史会话看不到轮/步/token」。这里回退到 trajectoryBridge
+ *   按当前会话从库里拉的 trajSummary（对话/轨迹两态都常驻刷新），让同一条真状态栏
+ *   对历史会话也显示这些数。优先实时 usage（跑动中更跟手），无则用库汇总。
+ *   绝不再另起一条浮动栏——AppStatusBar 才是应用唯一的状态栏。
+ */
+const hasRunStats = computed(() => !!usage.value || trajSummary.steps > 0);
+const dispRounds = computed(() => (usage.value ? rounds.value : trajSummary.turns));
+const dispSteps = computed(() => (usage.value ? usage.value.calls : trajSummary.steps));
+const dispTps = computed(() => (usage.value ? tokPerSec.value : (trajSummary.tps || null)));
+const dispTokens = computed(() => (usage.value ? totalTokens.value : trajSummary.totalTokens));
+const dispCache = computed(() => (usage.value ? cacheHit.value : trajSummary.cacheHitPct));
+const usageStatsTitle = computed(() => {
+  if (usage.value) return tokensTitle.value;
+  const s = trajSummary;
+  return `输入 ${s.promptTokens} + 输出 ${s.completionTokens} = ${s.totalTokens} tok（库汇总）`;
+});
+
+/** 数据来源标注：跑动中=实时，历史会话=库汇总。让用户知道数从哪来（同 DSH 的诚实口径）。 */
+const statsSource = computed(() => (usage.value ? '本次运行 · 实时' : '本会话 · 库汇总'));
+
+/** Token 用量详情行（点开 Token 块）。输入/输出/总量三项；缓存与命中率单列在「缓存」块。 */
+const usageDetailRows = computed<{ label: string; value: string }[]>(() => {
+  const src = usage.value
+    ? { p: usage.value.promptTokens, c: usage.value.completionTokens, total: totalTokens.value }
+    : { p: trajSummary.promptTokens, c: trajSummary.completionTokens, total: trajSummary.totalTokens };
+  return [
+    { label: '输入', value: `${src.p.toLocaleString()} tok` },
+    { label: '输出', value: `${src.c.toLocaleString()} tok` },
+    { label: '总量', value: `${fmtTokens(src.total)} tok` },
+  ];
+});
+
+/** 运行计时行（并进 Token 块弹层下半）：调用次数与墙钟耗时。 */
+const runTimingRows = computed<{ label: string; value: string }[]>(() => {
+  if (usage.value) {
+    const u = usage.value;
+    const waitMs = Math.max(0, elapsedMs.value - u.llmMs);
+    return [
+      { label: '模型调用', value: `${u.calls} 次` },
+      { label: '工具调用', value: `${u.toolCalls} 次` },
+      { label: '模型用时', value: fmtDuration(u.llmMs) },
+      { label: '工具/等待', value: fmtDuration(waitMs) },
+      { label: '总耗时', value: fmtDuration(elapsedMs.value) },
+    ];
+  }
+  const s = trajSummary;
+  return [
+    { label: '模型调用', value: `${s.calls} 次` },
+    { label: '工具调用', value: `${s.toolCalls} 次` },
+    { label: '模型用时', value: fmtDuration(s.modelMs) },
+    { label: '工具/等待', value: fmtDuration(s.toolMs) },
+  ];
+});
+
+/** 缓存详情行（点开「缓存」块）：命中/未命中/命中率/来源。 */
+const cacheDetailRows = computed<{ label: string; value: string }[]>(() => {
+  const src = usage.value
+    ? { p: usage.value.promptTokens, k: usage.value.cachedTokens, precise: usage.value.precise }
+    : { p: trajSummary.promptTokens, k: trajSummary.cachedTokens, precise: true };
+  const miss = Math.max(0, src.p - src.k);
+  return [
+    { label: '命中缓存', value: `${src.k.toLocaleString()} tok` },
+    { label: '未命中输入', value: `${miss.toLocaleString()} tok` },
+    { label: '命中率', value: dispCache.value !== null ? `${dispCache.value}%` : '—（provider 未回传）' },
+    { label: '节省输入', value: src.k > 0 ? `≈ ${fmtTokens(src.k)} tok 复用` : '—' },
+  ];
+});
+
 /** 进度段：有任务计划按 done/total；没计划退回上下文占用（同样是"还剩多少"） */
 const planProgress = computed(() => {
   const steps = chatStore.planSteps || [];
@@ -266,19 +365,21 @@ const planProgress = computed(() => {
   return { done: steps.filter((s: any) => s.status === 'done').length, total: steps.length };
 });
 const progressPct = computed(() => {
+  // 只表示「任务计划完成度」。不再在无计划时回退成上下文占用%——那个数旁边的 ContextUsagePill
+  // 已经独立显示（还带同样的阈值配色），这里重复一份且把"计划全做完=100%"染成红色（危险阈值是给
+  // 上下文用的），反而让人看不懂（用户实报「轨迹旁边红色100%是啥玩意」）。无计划就不显示这段。
   if (planProgress.value) return Math.min(100, Math.round((planProgress.value.done / planProgress.value.total) * 100));
-  if (tokenPercent.value > 0) return Math.min(100, Math.round(tokenPercent.value));
   return null;
 });
 const progressTitle = computed(() => (
   planProgress.value
     ? `任务计划进度：${planProgress.value.done}/${planProgress.value.total} 步完成`
-    : `上下文已用 ${Math.round(tokenPercent.value)}%（点击查看分段明细）`
+    : ''
 ));
-/** 配色档位沿用上下文胶囊既定阈值：≤70 主色、70–90 警示、>90 危险 */
+/** 计划完成度配色：完成=绿（达成），进行中=主色。上下文占用那种"高=危险"的阈值不适用于进度。 */
 const progressLevel = computed(() => {
   const p = progressPct.value ?? 0;
-  return p > 90 ? 'danger' : p > 70 ? 'warn' : 'ok';
+  return p >= 100 ? 'done' : 'ok';
 });
 
 /**
@@ -293,8 +394,10 @@ const onChatPage = computed(() =>
 );
 const canOpenTrajectory = onChatPage;
 const { trajTab } = useTrajectoryBridge();
-function openTrajectory() {
-  trajTab.value = 'traj';
+// 轨迹入口做成来回切换：对话态显示「轨迹 ↗」点进轨迹；轨迹态显示「对话」点回对话。
+const inTraj = computed(() => trajTab.value === 'traj');
+function toggleTrajectory() {
+  trajTab.value = inTraj.value ? 'chat' : 'traj';
 }
 
 /** 80.1M / 1.2k 紧凑写法（DSH 口径）：>=1M 用 M，>=1k 用 k */
@@ -304,12 +407,6 @@ function fmtTokens(n: number): string {
   if (n >= 1000) return `${(n / 1000).toFixed(n >= 100_000 ? 0 : 1)}k`;
   return String(n);
 }
-
-const currentTime = computed(() => new Date(now.value).toLocaleTimeString('zh-CN', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hour12: false,
-}));
 
 onMounted(() => {
   now.value = Date.now();
@@ -349,9 +446,21 @@ onBeforeUnmount(() => {
 }
 .st-sep { width: 1px; height: 13px; background: color-mix(in srgb, var(--color-border) 76%, transparent); flex: 0 0 auto; }
 .st-dot-sep { opacity: 0.4; margin: 0 1px; }
-.st-right { margin-left: auto; display: inline-flex; align-items: center; gap: 12px; flex: 0 0 auto; }
+/* 三区：左右各 flex:1 把中区挤到正中（用户「居中点好看点」）。 */
+.st-left { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 9px; }
+.st-center { flex: 0 0 auto; display: flex; align-items: center; gap: 9px; }
+.st-right { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
 .st-model { min-width: 0; max-width: 200px; }
 .st-clock { font-variant-numeric: tabular-nums; }
+/* 可点段：hover 给可见反馈（此前两段只有原生 title、无 hover，用户实报「hover 效果没有」）。 */
+.st-clickable {
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 5px;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
+}
+.st-clickable:hover { background: color-mix(in srgb, var(--color-text) 8%, transparent); }
+.st-clickable:focus-visible { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 45%, transparent); }
 /* 运行/用量段：数字比标签亮一档但仍弱于正文。
    ★ 2026-12-11 实测截图判「统计那串太淡看不清」→ 从 text-secondary 提到 text 的 82% 混合，
      在浅色主题下对比度足够，又不至于抢过页面正文。 */
@@ -369,19 +478,20 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, currentColor 14%, transparent);
   opacity: 0.75;
 }
-.st-progress.is-warn b { color: var(--el-color-warning, #e6a23c); }
-.st-progress.is-danger b { color: var(--el-color-danger, #f56c6c); }
+.st-progress.is-done b { color: var(--el-color-success, #67c23a); }
 .st-link {
   border: 0;
-  padding: 0 2px;
+  padding: 2px 6px;
   background: none;
   color: inherit;
   font: inherit;
   cursor: pointer;
   gap: 2px;
-  transition: color 0.15s ease;
+  border-radius: 5px;
+  transition: color 0.15s ease, background 0.15s ease;
 }
-.st-link:hover { color: var(--color-primary); }
+.st-link:hover { color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 10%, transparent); }
+.st-link.is-active { color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 14%, transparent); }
 .st-dot {
   width: 6px; height: 6px; border-radius: 50%;
   background: var(--color-success);
@@ -402,4 +512,22 @@ onBeforeUnmount(() => {
   .st-model { display: none; }
   .st-sep-usage { display: none; }
 }
+</style>
+
+<!-- 弹层内容是 teleport 到 body 的，scoped 选择器够不着，故用非 scoped 块按 popper-class 命中。 -->
+<style>
+.st-pop.el-popover { padding: 10px 12px; min-width: 240px; }
+.st-pop .st-pop-body { display: flex; flex-direction: column; gap: 2px; }
+.st-pop .st-pop-title {
+  display: flex; align-items: baseline; justify-content: space-between;
+  font-size: 12px; font-weight: 650; color: var(--color-text);
+  padding-bottom: 6px; margin-bottom: 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+.st-pop .st-pop-sub { font-size: 10px; font-weight: 400; color: var(--color-text-tertiary); }
+.st-pop .st-pop-row {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; line-height: 1.9; color: var(--color-text-secondary);
+}
+.st-pop .st-pop-row b { color: var(--color-text); font-weight: 600; font-variant-numeric: tabular-nums; }
 </style>

@@ -107,6 +107,34 @@ describe('GET /api/llm/trajectory', () => {
   });
 });
 
+// ★ 底部状态栏常驻的数据源（2026-12-12）：「对话」页签不挂 TrajectoryView，靠这个轻量汇总接口
+//   按整会话聚合（不受 /trajectory 分页批次影响），两个页签共用同一份口径。
+describe('GET /api/llm/trajectory/summary', () => {
+  it('整会话聚合：steps 排除 tool 行，派生指标与 /trajectory 口径一致', async () => {
+    const res = await fetch(`${baseUrl}/api/llm/trajectory/summary?conversationId=${CONV}`);
+    expect(res.status).toBe(200);
+    const s = ((await res.json() as any).data).summary;
+    expect(s.totalMessages).toBe(5);
+    expect(s.steps).toBe(4);          // 5 行 - 1 条 tool 行
+    expect(s.turns).toBe(1);
+    expect(s.calls).toBe(3);
+    expect(s.toolCalls).toBe(1);
+    expect(s.totalTokens).toBe(170);
+    expect(s.promptTokens).toBe(80);
+    expect(s.completionTokens).toBe(90);
+    expect(s.cachedTokens).toBe(40);
+    expect(s.modelMs).toBe(3500);     // Σassistant 墙钟
+    expect(s.toolMs).toBe(0);         // 跨度<模型用时，钳到 0
+    expect(s.lastPromptTokens).toBe(20); // 最后一次 assistant 的 prompt_tokens
+    expect(s.subAgents).toBe(1);
+  });
+
+  it('缺 conversationId 报 400', async () => {
+    const res = await fetch(`${baseUrl}/api/llm/trajectory/summary`);
+    expect(res.status).toBe(400);
+  });
+});
+
 describe('GET /api/llm/logs/conversations', () => {
   it('返回会话级聚合，含目标会话', async () => {
     const res = await fetch(`${baseUrl}/api/llm/logs/conversations?limit=200`);
