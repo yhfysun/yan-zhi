@@ -247,6 +247,49 @@ interface TrajRow {
 }
 
 // GET /api/llm/trajectory?conversationId=&limit=&offset=  单会话轨迹（正序）
+// 汇总指标（对标 DSH 底部状态栏）。抽出成函数，供「完整轨迹」与「仅汇总」两条路径共用，
+// 避免对话页只想拿底栏数字时还去组装上千步 steps（含逐条 JSON.parse + 工具结果配对）。
+function buildTrajSummary(
+  rows: TrajRow[],
+  opts: { toolCalls: number; stepsCount: number; offset: number; limit: number; totalMessages: number },
+) {
+  return {
+    totalMessages: opts.totalMessages,
+    returnedSteps: opts.stepsCount,
+    offset: opts.offset,
+    limit: opts.limit,
+    turns: rows.filter((r) => r.role === 'user').length,
+    calls: rows.filter((r) => r.role === 'assistant').length,
+    toolCalls: opts.toolCalls,
+    totalTokens: rows.reduce((n, r) => n + (r.tokens || 0), 0),
+    promptTokens: rows.reduce((n, r) => n + (r.prompt_tokens || 0), 0),
+    completionTokens: rows.reduce((n, r) => n + (r.completion_tokens || 0), 0),
+    cachedTokens: rows.reduce((n, r) => n + (r.cached_tokens || 0), 0),
+    firstAt: rows.length ? rows[0].created_at : null,
+    lastAt: rows.length ? rows[rows.length - 1].created_at : null,
+    // 模型用时=各 assistant 轮次墙钟之和；工具用时=总墙钟-模型用时（无独立工具执行埋点，差值近似）；
+    // 当前上下文=最后一次调用的 prompt_tokens（无模型窗口长度，故只给绝对值不给百分比）。
+    modelMs: (() => { let n = 0; for (const r of rows) if (r.role === 'assistant') n += r.duration_ms || 0; return n; })(),
+    toolMs: (() => {
+      const wall = (rows.length && rows[0].created_at && rows[rows.length - 1].created_at)
+        ? (rows[rows.length - 1].created_at - rows[0].created_at) : 0;
+      let model = 0; for (const r of rows) if (r.role === 'assistant') model += r.duration_ms || 0;
+      return Math.max(0, wall - model);
+    })(),
+    lastPromptTokens: (() => { for (let i = rows.length - 1; i >= 0; i--) if (rows[i].role === 'assistant') return rows[i].prompt_tokens || 0; return 0; })(),
+    subAgents: (() => {
+      const m = new Map<string, { id: string; name: string; calls: number; tokens: number }>();
+      for (const r of rows) {
+        if (!r.sub_agent_id) continue;
+        const e = m.get(r.sub_agent_id) || { id: r.sub_agent_id, name: r.sub_agent_name || '子智能体', calls: 0, tokens: 0 };
+        e.calls += 1; e.tokens += r.tokens || 0;
+        m.set(r.sub_agent_id, e);
+      }
+      return Array.from(m.values());
+    })(),
+  };
+}
+
 router.get('/trajectory', (req: Request, res: Response) => {
   const conversationId = req.query.conversationId as string;
   if (!conversationId) { res.status(400).json({ error: '缺少 conversationId' }); return; }
@@ -381,6 +424,64 @@ router.get('/trajectory', (req: Request, res: Response) => {
   };
 
   res.json({ data: { conversation: conv, steps, summary } });
+});
+
+// GET /api/llm/trajectory/summary?conversationId=  仅返回整会话汇总（不含 steps）。
+// 用途：聊天页底部状态栏要在「对话」「轨迹」两个页签都常驻显示（对标 DSH：任何大模型任务都有轮/步/
+// token/缓存命中），而「对话」页签下并没有挂载 TrajectoryView，拿不到 /trajectory 的 summary。
+// 这里用 SQL 聚合整会话（不受 /trajectory 的分页批次影响），既省 payload 又是全量口径。
+router.get('/trajectory/summary', (req: Request, res: Response) => {
+  const conversationId = req.query.conversationId as string;
+  if (!conversationId) { res.status(400).json({ error: '缺少 conversationId' }); return; }
+
+  const agg = db.prepare(`
+    SELECT
+      COUNT(*) AS totalMessages,
+      SUM(CASE WHEN role = 'user' THEN 1 ELSE 0 END) AS turns,
+      SUM(CASE WHEN role = 'assistant' THEN 1 ELSE 0 END) AS calls,
+      SUM(CASE WHEN role = 'tool' THEN 1 ELSE 0 END) AS toolMsgs,
+      SUM(COALESCE(tokens, 0)) AS totalTokens,
+      SUM(COALESCE(prompt_tokens, 0)) AS promptTokens,
+      SUM(COALESCE(completion_tokens, 0)) AS completionTokens,
+      SUM(COALESCE(cached_tokens, 0)) AS cachedTokens,
+      SUM(CASE WHEN role = 'assistant' THEN COALESCE(duration_ms, 0) ELSE 0 END) AS modelMs,
+      MIN(created_at) AS firstAt,
+      MAX(created_at) AS lastAt,
+      COUNT(DISTINCT CASE WHEN sub_agent_id IS NOT NULL THEN sub_agent_id END) AS subAgents
+    FROM message WHERE conversation_id = ?
+  `).get(conversationId) as any;
+
+  const toolMsgs = agg.toolMsgs || 0;
+  const wall = (agg.firstAt && agg.lastAt) ? (agg.lastAt - agg.firstAt) : 0;
+  const lastPromptRow = db.prepare(`
+    SELECT prompt_tokens FROM message
+    WHERE conversation_id = ? AND role = 'assistant'
+    ORDER BY created_at DESC, rowid DESC LIMIT 1
+  `).get(conversationId) as { prompt_tokens: number | null } | undefined;
+
+  res.json({
+    data: {
+      conversationId,
+      summary: {
+        totalMessages: agg.totalMessages || 0,
+        // steps 口径与 /trajectory 一致：tool 行并入调用，不单独成步
+        steps: Math.max(0, (agg.totalMessages || 0) - toolMsgs),
+        turns: agg.turns || 0,
+        calls: agg.calls || 0,
+        toolCalls: toolMsgs,
+        totalTokens: agg.totalTokens || 0,
+        promptTokens: agg.promptTokens || 0,
+        completionTokens: agg.completionTokens || 0,
+        cachedTokens: agg.cachedTokens || 0,
+        modelMs: agg.modelMs || 0,
+        toolMs: Math.max(0, wall - (agg.modelMs || 0)),
+        lastPromptTokens: lastPromptRow?.prompt_tokens || 0,
+        firstAt: agg.firstAt || null,
+        lastAt: agg.lastAt || null,
+        subAgents: agg.subAgents || 0,
+      },
+    },
+  });
 });
 
 // GET /api/llm/logs/message/:id/content  按需取单条消息全文（轨迹里被截断的工具结果/参数展开时用）

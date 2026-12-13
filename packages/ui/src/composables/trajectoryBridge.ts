@@ -1,5 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { useChatStore } from '../stores/chat';
+import { api } from '../api/client';
 
 export type TrajTab = 'chat' | 'traj';
 
@@ -47,16 +48,63 @@ export function clearTrajSummary() {
   });
 }
 
+/**
+ * 拉取整会话汇总并写入 trajSummary —— 底部状态栏的唯一数据源。
+ *
+ * 为什么放在 bridge 而不是 TrajectoryView：状态栏要在「对话」「轨迹」两个页签都常驻
+ * （对标 DSH：任何大模型任务都有轮/步/token/缓存命中）。而「对话」页签下并没有挂载
+ * TrajectoryView，由视图来写指标就只能在轨迹态出现，且一卸载就被清空（用户反馈的
+ * “只有轨迹才显示”“点了轨迹回不到对话态”）。改成 bridge 按当前会话主动拉，两个页签共用同一份、口径一致。
+ */
+let summarySeq = 0;
+export async function refreshTrajSummary(convId?: string) {
+  const store = useChatStore() as any;
+  const id = convId ?? store.currentConvId;
+  if (!id) { clearTrajSummary(); return; }
+  const my = ++summarySeq;
+  try {
+    const r: any = await api.get(`/llm/trajectory/summary?conversationId=${encodeURIComponent(id)}`);
+    if (my !== summarySeq) return; // 期间又切了会话，丢弃过期响应
+    const s = r?.data?.summary;
+    if (!s || !s.steps) { clearTrajSummary(); return; }
+    const durMs = (s.firstAt && s.lastAt) ? (s.lastAt - s.firstAt) : 0;
+    const tps = durMs > 1000 && s.completionTokens > 0 ? Math.round(s.completionTokens / (durMs / 1000)) : 0;
+    const cacheHitPct = s.promptTokens ? Math.round((s.cachedTokens / s.promptTokens) * 100) : null;
+    setTrajSummary({
+      turns: s.turns || 0,
+      steps: s.steps || 0,
+      calls: s.calls || 0,
+      toolCalls: s.toolCalls || 0,
+      totalTokens: s.totalTokens || 0,
+      tps,
+      cacheHitPct,
+      subAgents: s.subAgents || 0,
+      modelMs: s.modelMs || 0,
+      toolMs: s.toolMs || 0,
+      promptTokens: s.promptTokens || 0,
+      completionTokens: s.completionTokens || 0,
+      cachedTokens: s.cachedTokens || 0,
+      lastPromptTokens: s.lastPromptTokens || 0,
+    });
+  } catch {
+    if (my === summarySeq) clearTrajSummary();
+  }
+}
+
 let bound = false;
 function bindOnce() {
   if (bound) return;
   bound = true;
   const store = useChatStore() as any;
-  const active = () => trajTab.value === 'traj' || trajDrawerOpen.value;
   store.onTaskFinished?.((cid: string) => { if (cid === store.currentConvId) trajTick.value++; });
-  watch(() => store.messagesByConv?.[store.currentConvId]?.length ?? 0, () => { if (active()) trajTick.value++; });
+  // 新消息进 store → 自增。不再限定“轨迹态才自增”：底部状态栏要在对话态也随任务实时刷新；
+  // 而重量级的 /trajectory 全量拉取只在 TrajectoryView 挂载（轨迹态）时才会响应 trajTick，互不影响。
+  watch(() => store.messagesByConv?.[store.currentConvId]?.length ?? 0, () => { trajTick.value++; });
   // 切换 / 新建会话时回到「对话」页签，别把上一条会话的轨迹留在屏幕上
   watch(() => store.currentConvId, () => { trajTab.value = 'chat'; });
+  // 底部状态栏常驻：进入会话即拉一次汇总，新消息 / 任务结束（trajTick 自增）时刷新
+  watch(() => store.currentConvId, (id) => { void refreshTrajSummary(id); }, { immediate: true });
+  watch(trajTick, () => { void refreshTrajSummary(); });
 }
 
 export function useTrajectoryBridge() {

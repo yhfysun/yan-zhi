@@ -91,6 +91,13 @@
               :style="blkStyle(b)" :title="b.tip" @click="focusStep(b.id)"></span>
           </div>
         </div>
+        <div v-if="timeline.gaps.length" class="tl-lane gap-lane">
+          <span class="tl-tag gapw">等待<i>{{ timeline.gaps.length }}</i></span>
+          <div class="tl-track">
+            <span v-for="(g, i) in timeline.gaps" :key="'g' + i" class="tl-blk gap" :class="{ wait: g.waitingUser }"
+              :style="{ left: g.left + '%', width: g.width + '%' }" :title="g.tip" @click="focusStep(g.id)"></span>
+          </div>
+        </div>
       </div>
       <!-- 时间刻度：没有刻度就只知道“这里密”，不知道“这是几点” -->
       <div class="tl-ruler">
@@ -149,6 +156,7 @@
             :style="{ marginLeft: row.depth * 18 + 'px' }"
             :class="['type-' + row.s.type, { 'sub-step': row.depth > 0, 'hit': row.s.id === activeHit, 'sel': row.s.id === selId }]"
             @click="selectStep(row.s)">
+            <span v-if="waitBefore[row.s.id]" class="step-wait" :title="'距上一步结束等待 ' + fmtDur(waitBefore[row.s.id]) + '（多为等待用户输入）'">⏳ {{ fmtDur(waitBefore[row.s.id]) }}</span>
             <span class="step-badge" :class="row.s.type">{{ typeLabel(row.s) }}</span>
             <span v-if="row.s.subAgent" class="step-sub" :title="'只看 ' + row.s.subAgent.name" @click.stop="focusSubAgent(row.s.subAgent.id)">{{ row.s.subAgent.name }}</span>
             <span class="sh-sum">{{ stepSummary(row.s) }}</span>
@@ -237,7 +245,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { Back, Search, Download } from '@element-plus/icons-vue';
-import { setTrajSummary, clearTrajSummary } from '../composables/trajectoryBridge';
 import { api } from '../api/client';
 
 const props = defineProps<{
@@ -282,6 +289,16 @@ function fmtTime(ts: number): string {
   if (!ts) return '';
   const d = new Date(ts);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
+}
+function fmtDur(ms: number): string {
+  if (!ms || ms < 1000) return ms ? (ms / 1000).toFixed(1) + ' 秒' : '—';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return s + ' 秒';
+  const m = Math.floor(s / 60);
+  const rs = s % 60;
+  if (m < 60) return rs ? `${m} 分 ${rs} 秒` : `${m} 分`;
+  const h = Math.floor(m / 60);
+  return `${h} 时 ${m % 60} 分`;
 }
 function fmtArgs(a: any): string {
   if (a == null) return '（无参数）';
@@ -494,7 +511,7 @@ function bucketizeLane(arr: any[]): { blocks: any[]; aggregated: boolean } {
 
 // 泳道时间轴：按维度（时长=时间比例；轮次/调用/子调用=序号布局）从展示步骤派生
 const timeline = computed(() => {
-  const out = { input: [] as any[], model: [] as any[], tool: [] as any[], aggregated: false, counts: { input: 0, model: 0, tool: 0 } };
+  const out = { input: [] as any[], model: [] as any[], tool: [] as any[], gaps: [] as any[], aggregated: false, counts: { input: 0, model: 0, tool: 0 } };
   const list = displaySteps.value;
   if (!list.length) return out;
   const n = list.length;
@@ -520,6 +537,7 @@ const timeline = computed(() => {
   }
   const turnCount = new Array(totalTurns).fill(0);
   turnIdx.forEach((ti) => { turnCount[ti] = (turnCount[ti] || 0) + 1; });
+  const spans: { left: number; right: number }[] = [];
   list.forEach((s, idx) => {
     let left: number, width: number;
     if (dim.value === 'duration') {
@@ -545,13 +563,34 @@ const timeline = computed(() => {
     }
     const tag = dim.value === 'sub' && s.subAgent ? ` ${s.subAgent.name}` : '';
     const blk = { id: s.id, left: Math.max(0, Math.min(99, left)), width: Math.max(0.5, Math.min(100 - left, width)), idx, tip: `${typeLabel(s)}${tag} ${fmtTime(s.createdAt)} ${stepSummary(s).slice(0, 40)}` };
+    spans[idx] = { left: blk.left, right: blk.left + blk.width };
     if (s.type === 'user') { out.input.push(blk); counts.input++; }
     else if (s.type === 'tool') { out.model.push({ ...blk }); out.tool.push(blk); counts.model++; counts.tool++; }
     else { out.model.push(blk); counts.model++; }
   });
+  // ★ 空闲时段：时长轴上「上一步结束 → 下一步开始」之间的空白要有归属，否则看着像卡死。
+  //   若空白之后紧跟一条 user 消息，即「等待用户输入」——正是用户反馈的「停这么久不知道干啥」。
+  if (dim.value === 'duration') {
+    const minGapMs = Math.max(15000, span * 0.015);
+    for (let i = 0; i < n - 1; i++) {
+      const cur = list[i], next = list[i + 1];
+      const curEnd = cur.createdAt + (cur.durationMs || 0);
+      const gapMs = next.createdAt - curEnd;
+      if (gapMs < minGapMs) continue;
+      const left = spans[i] ? spans[i].right : 0;
+      const right = spans[i + 1] ? spans[i + 1].left : 100;
+      const w = right - left;
+      if (w < 0.8) continue;
+      const waitingUser = next.type === 'user';
+      out.gaps.push({
+        id: next.id, left, width: Math.min(w, 100 - left), ms: gapMs, waitingUser,
+        tip: `${waitingUser ? '等待用户输入' : '空闲'} ${fmtDur(gapMs)}（${fmtTime(curEnd)} → ${fmtTime(next.createdAt)}）`
+      });
+    }
+  }
   const bIn = bucketizeLane(out.input); const bM = bucketizeLane(out.model); const bT = bucketizeLane(out.tool);
   return {
-    input: bIn.blocks, model: bM.blocks, tool: bT.blocks, counts,
+    input: bIn.blocks, model: bM.blocks, tool: bT.blocks, gaps: out.gaps, counts,
     aggregated: bIn.aggregated || bM.aggregated || bT.aggregated,
   };
 });
@@ -582,6 +621,17 @@ const tlRange = computed(() => {
   const last = l[l.length - 1];
   const b = (last.createdAt + (last.durationMs || 0)) || a + 1;
   return { start: a, q1: Math.round(a + (b - a) * 0.25), mid: Math.round((a + b) / 2), q3: Math.round(a + (b - a) * 0.75), end: b };
+});
+// 与维度无关：每条 user 消息距上一步结束等了多久（≥15s 才标）。让人一眼看出「停这么久是在等人」
+const waitBefore = computed(() => {
+  const map: Record<string, number> = {};
+  const l = steps.value;
+  for (let i = 1; i < l.length; i++) {
+    if (l[i].type !== 'user') continue;
+    const gap = l[i].createdAt - (l[i - 1].createdAt + (l[i - 1].durationMs || 0));
+    if (gap >= 15000) map[l[i].id] = gap;
+  }
+  return map;
 });
 function focusStep(id: string) {
   const s = steps.value.find((x) => x.id === id);
@@ -627,29 +677,10 @@ const cacheHitPct = computed(() => {
   return Math.round((summary.cachedTokens / summary.promptTokens) * 100);
 });
 
-// 把指标外交给聊天页，由它渲染在窗口最底部（内嵌时视图自己的底栏会落到输入框上方，成了孤儿行）
-watch(
-  () => [steps.value.length, summary.turns, summary.calls, summary.toolCalls, summary.totalTokens, tps.value, cacheHitPct.value, (summary.subAgents || []).length, summary.modelMs, summary.toolMs, summary.promptTokens, summary.completionTokens, summary.cachedTokens, summary.lastPromptTokens],
-  () => {
-    setTrajSummary({
-      turns: summary.turns || 0,
-      steps: steps.value.length,
-      calls: summary.calls || 0,
-      toolCalls: summary.toolCalls || 0,
-      totalTokens: summary.totalTokens || 0,
-      tps: tps.value,
-      cacheHitPct: cacheHitPct.value,
-      subAgents: (summary.subAgents || []).length,
-      modelMs: summary.modelMs || 0,
-      toolMs: summary.toolMs || 0,
-      promptTokens: summary.promptTokens || 0,
-      completionTokens: summary.completionTokens || 0,
-      cachedTokens: summary.cachedTokens || 0,
-      lastPromptTokens: summary.lastPromptTokens || 0,
-    });
-  },
-  { immediate: true },
-);
+// 注：底部状态栏的指标不再由本视图写入全局 bridge。
+// 原因：状态栏要在「对话」「轨迹」两个页签都常驻，而本视图只在轨迹态挂载、卸载即清空，
+// 会让状态栏“只有轨迹才显示、切回对话就没了”。现由 trajectoryBridge 按当前会话独立拉取（见 Chat.vue）。
+// 本视图自己的抽屉态内部底栏（!embedded 时）仍用本地 summary 渲染，互不影响。
 
 async function openSnapshot(msgId: string) {
   snapVisible.value = true;
@@ -777,8 +808,7 @@ watch(() => steps.value.length, () => { if (props.live && atBottom.value) nextTi
 onBeforeUnmount(() => {
   if (liveTimer) { clearInterval(liveTimer); liveTimer = null; }
   if (debounce) { clearTimeout(debounce); debounce = null; }
-  // 内嵌时统计条由聊天页渲染，视图卸载要清掉，避免切回对话后残留上一条会话的数字
-  clearTrajSummary();
+  // 不再 clearTrajSummary：底部状态栏现由聊天页/bridge 拥有，切回对话要保留它。
 });
 
 onMounted(load);
@@ -845,6 +875,11 @@ onMounted(load);
 .tl-blk.model { background: linear-gradient(180deg, #a78bfa, var(--a)); }
 .tl-blk.tool { background: linear-gradient(180deg, #f59e0b, #b45309); }
 .tl-blk:hover { transform: scaleY(1.5); filter: brightness(1.1); z-index: 1; }
+/* 空闲/等待泳道：把时间轴上的空白显式标出来，避免看着像卡死 */
+.tl-tag.gapw { color: #94a3b8; }
+.tl-blk.gap { background: repeating-linear-gradient(45deg, rgba(148,163,184,.28), rgba(148,163,184,.28) 4px, rgba(148,163,184,.14) 4px, rgba(148,163,184,.14) 8px); }
+.tl-blk.gap.wait { background: repeating-linear-gradient(45deg, rgba(59,130,246,.32), rgba(59,130,246,.32) 4px, rgba(59,130,246,.16) 4px, rgba(59,130,246,.16) 8px); }
+.tl-lane.gap-lane { opacity: .92; }
 .traj-page.is-embedded {
   /* 内嵌聊天页：必须让位给同列的输入区。原 height:100% 是给全屏抽屉写的，
      在外层用 .chat-column .chat-traj-embed 覆盖会和这条同特异性、谁赢取决于样式注入顺序
@@ -889,6 +924,7 @@ onMounted(load);
 .step-badge.user { background: rgba(59,130,246,.13); color: var(--u); }
 .step-badge.assistant { background: rgba(124,58,237,.12); color: var(--a); }
 .step-badge.tool { background: rgba(217,119,6,.11); color: #92400e; }
+.step-wait { flex: none; font-size: 10.5px; font-weight: 600; color: #64748b; background: rgba(100,116,139,.1); border-left: 2px solid rgba(100,116,139,.5); padding: 1px 6px; border-radius: 0 5px 5px 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .step-sub { flex: none; font-size: 11px; font-weight: 600; color: var(--s); cursor: pointer; }
 .step-sub:hover { text-decoration: underline; }
 .sh-sum { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text); font-size: 13px; }

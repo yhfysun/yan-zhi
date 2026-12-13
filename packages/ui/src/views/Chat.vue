@@ -52,8 +52,9 @@
         <ChatInputArea />
         <!-- 轨迹状态栏：对标 DSH——贴聊天列最底（输入框之下），分三段可点击，
              每段点开一个向上弹出的详情浮层（会话统计 / Token 用量 / 上下文）。
-             指标由 trajectoryBridge 外提，这里只决定位置与呈现。 -->
-        <div v-if="trajTab === 'traj' && trajSummary.steps" class="chat-traj-status">
+             指标由 trajectoryBridge 按当前会话拉取，「对话」「轨迹」两个页签都常驻
+             （任何大模型任务都有轮/步/token/缓存命中，不是只有轨迹态才有）。 -->
+        <div v-if="trajSummary.steps" class="chat-traj-status">
           <el-popover placement="top-start" :width="248" trigger="click" popper-class="traj-pop">
             <template #reference>
               <span class="cts-seg">
