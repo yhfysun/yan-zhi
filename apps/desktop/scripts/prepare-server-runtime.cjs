@@ -320,6 +320,47 @@ for (const name of ['core', 'shared']) {
   // 生产环境用 Electron Node 直接运行 apps/server/dist 的编译产物，
   // 因此把 @yan-zhi/* 的入口指到同目录的 dist，并去掉 workspace 依赖声明。
   const targetPkg = JSON.parse(fs.readFileSync(path.join(target, 'package.json'), 'utf8'));
+  const distIndexRel = `../../../dist/packages/${name}/src/index.js`;
+
+  // ★ 子路径导入（@yan-zhi/shared/page-agent、@yan-zhi/shared/code-video、@yan-zhi/core/…）
+  //   在生产靠 Node 传统解析。关键：ESM 对**无扩展名**的裸子路径（`@yan-zhi/shared/page-agent`）
+  //   不会自动补 `.js`，必须经包的 `exports` 映射；而 `exports` 的值又不允许用 `../` 逃出包目录
+  //   （这正是 main 能写 `../../../dist` 却没法直接配 exports 指向 dist 的原因）。
+  //   解法：为编译产物每个模块在**包根镜像一个「再导出」桩**（桩内部用 `../` 相对导入 dist，
+  //   文件内相对导入不受 exports 限制），再用 `exports: { ".": "./index.js", "./*": "./*.js" }`
+  //   把子路径映射到这些包内桩。曾因缺此映射导致打包后端启动即 ERR_MODULE_NOT_FOUND
+  //   （schema.js 导入 @yan-zhi/shared/page-agent），splash 卡「准备运行环境」。
+  const distSrcAbs = path.join(rootDir, 'apps', 'server', 'dist', 'packages', name, 'src');
+  const stubbed = fs.existsSync(distSrcAbs);
+  if (stubbed) {
+    const walkStubs = (dir, rel) => {
+      for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
+        if (ent.name === 'node_modules') continue;
+        const abs = path.join(dir, ent.name);
+        const relPath = rel ? `${rel}/${ent.name}` : ent.name;
+        if (ent.isDirectory()) {
+          walkStubs(abs, relPath);
+        } else if (ent.isFile() && ent.name.endsWith('.js')) {
+          const relNoExt = relPath.slice(0, -3);
+          const depth = relPath.split('/').length - 1; // 桩相对包根的目录深度
+          const targetRel = `../`.repeat(depth) + `../../../dist/packages/${name}/src/${relNoExt}.js`;
+          let body = `export * from "${targetRel}";\n`;
+          try {
+            if (/export\s+default/.test(fs.readFileSync(abs, 'utf8'))) {
+              body += `export { default } from "${targetRel}";\n`;
+            }
+          } catch {
+            /* 读不到就不转发 default */
+          }
+          const stubDir = path.join(target, rel ? relPath.slice(0, relPath.lastIndexOf('/')) : '');
+          fs.mkdirSync(stubDir, { recursive: true });
+          fs.writeFileSync(path.join(target, relPath), body);
+        }
+      }
+    };
+    walkStubs(distSrcAbs, '');
+  }
+
   fs.writeFileSync(
     path.join(target, 'package.json'),
     JSON.stringify(
@@ -328,8 +369,10 @@ for (const name of ['core', 'shared']) {
         version: targetPkg.version,
         private: true,
         type: 'module',
-        main: `../../../dist/packages/${name}/src/index.js`,
-        types: `../../../dist/packages/${name}/src/index.js`,
+        main: distIndexRel,
+        types: distIndexRel,
+        // 有桩时用 exports 把子路径映射到包内桩；无桩（异常）时退回 main 根入口。
+        ...(stubbed ? { exports: { ".": "./index.js", "./*": "./*.js" } } : {}),
       },
       null,
       2,
