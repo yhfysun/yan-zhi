@@ -930,7 +930,7 @@
     <el-dialog v-model="aiRenderOpen" title="AI 效果图 · 线稿转照片级" width="560px" append-to-body>
       <div class="ds-render-dialog">
         <figure class="ds-ai-sample">
-          <img src="/design-studio/samples/villa-sketch-to-render.png" alt="样例：现代别墅线稿 → 照片级效果图" />
+          <img :src="'/design-studio/samples/villa-sketch-to-render.png'" alt="样例：现代别墅线稿 → 照片级效果图" />
           <figcaption>样例 · 线稿（左）→ Banana Pro 效果图（右）</figcaption>
         </figure>
         <p class="ds-render-note">
