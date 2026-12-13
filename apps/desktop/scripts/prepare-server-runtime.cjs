@@ -432,7 +432,7 @@ const totalBytes = (() => {
     return;
   }
   const crypto = require('crypto');
-  const zipPath = path.join(resDir, 'python-runtime.zip');
+  const zipPath = path.join(resDir, 'python-runtime.tar');
   const jsonPath = path.join(resDir, 'python-runtime.json');
   // 打包期再挡一道冗余（与 yml filter 同口径，双保险）：bsdtar --exclude 按路径分量匹配。
   const excludes = [

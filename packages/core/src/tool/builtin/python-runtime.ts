@@ -26,7 +26,7 @@ function fileUrlToLocalPath(u: string): string {
 /**
  * Python 运行时单归档 → 用户目录解压（安装提速：安装只写 1 个 zip，首启解压一次）。
  *
- * 布局：包内 `resources/python-runtime.zip`（含 `python/` 与 `python-tools/`）+ `python-runtime.json`{stamp}。
+ * 布局：包内 `resources/python-runtime.tar`（含 `python/` 与 `python-tools/`）+ `python-runtime.json`{stamp}。
  * 解压目标 `%LOCALAPPDATA%/yan-zhi/python/<stamp>`（可写、跨升级复用；stamp 变才重解）。
  * 兼容旧布局：若包内没有归档但 `resources/python/python.exe` 直接存在（老包/dev），按原样用 resources 根。
  * 全程 try/catch：任何失败都返回 null → 上层回退系统 python，绝不因解压问题崩启动。
@@ -42,7 +42,7 @@ function ensurePythonRuntimeHome(): string | null {
   try {
     const res = (process as unknown as { resourcesPath?: string }).resourcesPath;
     if (!res) { pythonHomeCache = null; return null; }
-    const zipPath = path.join(res, 'python-runtime.zip');
+    const zipPath = path.join(res, 'python-runtime.tar');
     const jsonPath = path.join(res, 'python-runtime.json');
     // 旧布局兼容：无归档但 resources/python 直接可用 → home = resources 根
     if (!fs.existsSync(zipPath) || !fs.existsSync(jsonPath)) {

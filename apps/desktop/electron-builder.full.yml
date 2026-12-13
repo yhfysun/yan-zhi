@@ -181,8 +181,8 @@ extraResources:
   # %LOCALAPPDATA%\yan-zhi\python\<stamp>，版本戳相同则跳过重刷）。归档由
   # scripts/prepare-server-runtime.cjs 用 bsdtar 产出，已剔除运行期冗余（pyc/tests/pdb/pyi/include/h/tcl/tkinter）。
   # 运行期解析见 packages/core/src/tool/builtin/python-runtime.ts。
-  - from: resources/python-runtime.zip
-    to: python-runtime.zip
+  - from: resources/python-runtime.tar
+    to: python-runtime.tar
   - from: resources/python-runtime.json
     to: python-runtime.json
 

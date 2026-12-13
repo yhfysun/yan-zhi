@@ -143,7 +143,7 @@ function resolvePythonRuntimeHome() {
     const res = process.resourcesPath;
     if (!res) return null;
     if (fs.existsSync(path.join(res, 'python', 'python.exe'))) return res; // 旧布局
-    const zip = path.join(res, 'python-runtime.zip');
+    const zip = path.join(res, 'python-runtime.tar');
     const json = path.join(res, 'python-runtime.json');
     if (!fs.existsSync(zip) || !fs.existsSync(json)) return null;
     const stamp = String(JSON.parse(fs.readFileSync(json, 'utf8')).stamp || '').trim();
@@ -160,7 +160,7 @@ function warmupBundledPython() {
   try {
     const res = process.resourcesPath;
     if (!res) return;
-    const zip = path.join(res, 'python-runtime.zip');
+    const zip = path.join(res, 'python-runtime.tar');
     const json = path.join(res, 'python-runtime.json');
     if (!fs.existsSync(zip) || !fs.existsSync(json)) return; // 旧布局无需解压
     const home = resolvePythonRuntimeHome();
