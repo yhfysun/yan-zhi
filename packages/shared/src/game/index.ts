@@ -18,8 +18,6 @@ export interface GameProjectManifest {
   orientation: GameOrientation;
   entry: string;
   status: GameProjectStatus;
-  /** 稳定游戏引用（如 game.sorting-dispatch.v1），绑定知识游戏用；未绑定为 null */
-  gameRef: string | null;
   createdAt: number;
   updatedAt: number;
   currentRevision: number;
@@ -216,14 +214,6 @@ export function normalizeGameEntryPath(value: unknown, fallback = 'index.html'):
   return normalized;
 }
 
-/** 稳定游戏引用收敛：空白回落 null，合法值限 [a-z0-9._-]，长度 ≤64 */
-export function normalizeGameRef(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const raw = value.trim();
-  if (!raw || raw.length > 64) return null;
-  return /^[a-z0-9][a-z0-9._-]*$/.test(raw) ? raw : null;
-}
-
 /** 项目清单收敛：任何字段非法都回落安全默认，调用方拿到的永远是合法 manifest */
 export function normalizeGameManifest(input: Partial<GameProjectManifest> & Pick<GameProjectManifest, 'id'>): GameProjectManifest {
   const now = Date.now();
@@ -235,7 +225,6 @@ export function normalizeGameManifest(input: Partial<GameProjectManifest> & Pick
     orientation: oneOf(input.orientation, ['landscape', 'portrait'] as const, 'landscape'),
     entry: normalizeGameEntryPath(input.entry),
     status: oneOf(input.status, GAME_PROJECT_STATUSES, 'draft'),
-    gameRef: normalizeGameRef(input.gameRef),
     createdAt: positiveInt(input.createdAt, now),
     updatedAt: positiveInt(input.updatedAt, now),
     currentRevision: positiveInt(input.currentRevision, 0),

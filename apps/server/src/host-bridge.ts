@@ -90,7 +90,7 @@ export async function llmJson(opts: LlmJsonOptions): Promise<LlmJsonResult> {
       .get(opts.userId);
     if (!row) return { ok: false, code: 'no-model', error: '未配置可用模型' };
 
-    const messages: Array<{ role: string; content: string }> = [];
+    const messages: Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string }> = [];
     if (opts.system) messages.push({ role: 'system', content: opts.system });
     messages.push({ role: 'user', content: opts.user });
 

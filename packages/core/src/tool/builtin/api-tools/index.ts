@@ -21,7 +21,6 @@ import { registerScheduledTaskTools } from './scheduled-task';
 import { registerTaskBoardTools } from './task-board';
 import { registerSkillTools } from './skill';
 import { registerSpaceTools } from './space';
-import { registerTaskBoardTools } from './task-board';
 import { registerTaskTypeTools } from './task-type';
 import { registerGitTools } from './git';
 import { registerToolTools } from './tool';
@@ -57,7 +56,6 @@ export type ApiModuleName =
   | 'plugin'
   | 'space'
   | 'task-type'
-  | 'task-board'
   | 'verification'
   | 'data'
   | 'experience'
@@ -90,7 +88,6 @@ export const API_MODULES: ApiModuleName[] = [
   'plugin',
   'space',
   'task-type',
-  'task-board',
   'verification',
   'data',
   'experience',
@@ -139,7 +136,6 @@ export function initApiToolRegistry(): void {
   registerPluginTools(registry);
   registerSpaceTools(registry);
   registerTaskTypeTools(registry);
-  registerTaskBoardTools(registry);
   registerVerificationTools(registry);
   registerDataTools(registry);
   registerExperienceTools(registry);

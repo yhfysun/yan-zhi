@@ -69,7 +69,6 @@ import {
   recordStandaloneUsage, estimateUsageDetail,
 } from './services/usage-ledger.js';
 import { getPageAsset, preparePageAssetRun, recordPageAssetRun, resolvePageAssets } from './services/page-assets.js';
-import { buildBoardWorkflowPrompt, listIssuesByConversation, listProjectsBySpace } from './services/task-board.js';
 import {
   resolveExperienceBase, resolveSkillDraftsDir, appendExperienceEntry, buildExperienceContextForConversation,
   listExperienceSummaries, type ExperienceKind,
@@ -9705,21 +9704,7 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
 
       // 页面资产维护工具对 prompt-mode 模型同样可见。原生 tools 模型走
       // buildToolsForBackend 的同一组常量；这里只是把同一能力投影成文本。
-      // 任务看板工具（提示词模式的文本投影）：与原生 tools 同一组常量、同一套条件暴露
-      if (shouldExposeBoardTools(userId, opts?.conversationId)) {
-        for (const name of BOARD_ALWAYS_API_TOOLS) {
-          if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
-          for (const tools of getApiToolRegistry().values()) {
-            const def = tools.find((tool) => tool.name === name);
-            if (def) {
-              toolLines.push(`- \`${name}\`: ${def.description}${formatSchemaParams(def.inputSchema)}`);
-              break;
-            }
-          }
-        }
-      }
-
-for (const name of PAGE_ASSET_ALWAYS_API_TOOLS) {
+      for (const name of PAGE_ASSET_ALWAYS_API_TOOLS) {
         if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
         for (const tools of getApiToolRegistry().values()) {
           const def = tools.find((tool) => tool.name === name);
@@ -10223,15 +10208,6 @@ for (const name of PAGE_ASSET_ALWAYS_API_TOOLS) {
   //   ★ 副作用补救：若确实需要时间感知，应放在**首条 user 消息**（不参与前缀缓存），
   //     而不是 system prompt 尾部。当前没有这种需求，故不引入。
 
-  // 任务看板「议题工作流」（Skill 约定的对应物）：只有会话绑定了议题才注入，
-  // 不改智能体全局提示词，也不给无关会话加上下文。
-  if (opts?.conversationId) {
-    try {
-      const boardPrompt = buildBoardWorkflowPrompt(userId, opts.conversationId);
-      if (boardPrompt) parts.push(boardPrompt);
-    } catch { /* 看板表未就绪不阻塞主链路 */ }
-  }
-
   return parts.join('\n\n');
 }
 
@@ -10461,30 +10437,6 @@ const PAGE_ASSET_ALWAYS_API_TOOLS = [
   'api_page_asset_archive', 'api_page_asset_versions',
   'api_page_asset_probe', 'api_page_asset_rollback',
 ];
-
-/**
- * 任务看板工具（议题层）。
- * ★ 与页面资产不同：看板工具**不做全局暴露**，只在「会话绑定了议题」或
- *   「会话所在空间下有看板项目」时才给 —— 否则每个智能体的上下文都要多背 7 个工具，
- *   还可能乱建单。真正的写入仍由 tool-permission 的 WRITE_TOOLS 与服务端闸门约束。
- */
-const BOARD_ALWAYS_API_TOOLS = [
-  'api_board_issue_list', 'api_board_issue_get', 'api_board_issue_create',
-  'api_board_issue_claim', 'api_board_issue_move', 'api_board_issue_comment',
-  'api_board_project_readme_get',
-];
-
-function shouldExposeBoardTools(userId: string, conversationId?: string | null): boolean {
-  if (!conversationId) return false;
-  try {
-    if (listIssuesByConversation(userId, conversationId).length > 0) return true;
-    const conv = db.prepare('SELECT space_id FROM conversation WHERE id = ? AND user_id = ?').get(conversationId, userId) as any;
-    if (conv?.space_id) return listProjectsBySpace(userId, String(conv.space_id)).length > 0;
-    return false;
-  } catch {
-    return false; // 看板表未就绪不能拖垮主链路
-  }
-}
 
 export function buildToolsForBackend(agentId: string | null, userId: string, opts?: {
   conversationId?: string | null;
@@ -10726,7 +10678,6 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     ...new Set([
       ...(mountedApiTools.length ? mountedApiTools : alwaysApiTools),
       ...PAGE_ASSET_ALWAYS_API_TOOLS,
-      ...(shouldExposeBoardTools(userId, opts?.conversationId) ? BOARD_ALWAYS_API_TOOLS : []),
     ]),
   ];
   for (const tName of apiToolNames) {

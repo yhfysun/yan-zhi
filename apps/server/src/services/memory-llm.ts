@@ -31,7 +31,7 @@ export function findDefaultModel(userId: string): any | null {
 export async function callModel(model: any, messages: Array<{ role: string; content: string }>): Promise<string> {
   const { content } = await chatViaRow(
     model,
-    messages,
+    messages as Array<{ role: 'system' | 'user' | 'assistant' | 'tool'; content: string }>,
     { maxTokens: model.protocol === 'anthropic' ? 2048 : undefined },
   );
   return content;
