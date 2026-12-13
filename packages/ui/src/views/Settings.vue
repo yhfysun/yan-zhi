@@ -340,9 +340,32 @@
           <!-- 超级剪贴板（2026-10-29）：独立卡片 + 分组，别和上面的全局快捷键挤成一条长清单；
                采集开关 / 敏感跳过 / 上限 / 保留时长直接写主进程配置（clipboard-config.json），
                面板小窗与采集器读同一份，不经过 settings store 二次同步。 -->
-          <template v-if="canClipboard">
+          <template v-if="canClipboard || clipSyncMobileSupported">
             <div class="settings-subhead clip-subhead">剪贴板</div>
-            <div class="clip-section">
+            <!-- 移动端（Capacitor）：没有采集面板，只做跨设备同步（采集/拉取由原生壳前台循环完成，
+                 能力经 PlatformAdapter.clipboardSync 注入，与 smsForward 同套路）。 -->
+            <div v-if="!canClipboard" class="clip-section">
+              <div v-if="!clipSyncMobileSupported" class="clip-hint" style="padding: 8px 0">当前环境不支持剪贴板同步</div>
+              <template v-else>
+                <SettingRow label="跨设备同步" tip="开启后，手机上复制的内容会推送到桌面端历史；电脑端复制的内容出现在「跨设备剪贴板」列表里，点条目才会复制到手机" tip-after>
+                  <el-switch v-model="clipSyncMobileOn" :loading="clipSyncMobileBusy" @change="onClipSyncMobileToggle" />
+                </SettingRow>
+                <SettingRow label="同步端点" tip="桌面节点地址（与短信验证码上报地址同一台主机）；开启前必须填写">
+                  <el-input v-model="clipSyncMobileEndpoint" placeholder="http://电脑IP:端口" style="width: 240px" @change="saveClipSyncMobileEndpoint" />
+                </SettingRow>
+                <SettingRow label="配对令牌" tip="与「短信验证码转发」共用同一份令牌（桌面端「短信验证码」页可查看）">
+                  <el-input v-model="clipSyncMobileToken" placeholder="从桌面端设置页复制" show-password style="width: 200px" @change="saveClipSyncMobileToken" />
+                </SettingRow>
+                <SettingRow label="跳过敏感内容" tip="密码、私钥、API Key、JWT 等识别到时不推送" tip-after>
+                  <el-switch v-model="clipSyncMobileSkip" @change="saveClipSyncMobileSkip" />
+                </SettingRow>
+                <div class="clip-actions">
+                  <el-button size="small" type="primary" plain @click="openClipSyncMobile">跨设备剪贴板</el-button>
+                  <span class="clip-hint">{{ clipSyncMobileHint }}</span>
+                </div>
+              </template>
+            </div>
+            <div v-else class="clip-section">
               <SettingRow label="召唤快捷键" tip="全局生效，任意应用内可唤出面板；与截图 / AI 急停冲突时会提示" tip-after>
                 <el-input
                   :model-value="clipAccelDisplay"
@@ -394,6 +417,34 @@
                   <el-option :value="90" label="90 天" />
                 </el-select>
               </SettingRow>
+
+              <div class="clip-divider" aria-hidden="true"></div>
+
+              <!-- 跨设备同步（2026-12-10,P0）：与验证码中继共用同一份配对令牌；开启会把
+                   本地剪贴板送出本机，所以默认关闭且必须显式选择。远端条目只进历史面板
+                   不自动改写本机剪贴板 —— 用户手动粘贴才写回。 -->
+              <SettingRow label="跨设备同步" tip="开启后，与本机后端配对的其它设备（如手机）复制的内容会出现在历史面板里；远端条目不自动改写本机剪贴板" tip-after>
+                <el-switch v-model="clipSyncEnabled" @change="saveClipSyncEnabled" />
+              </SettingRow>
+              <template v-if="clipSyncEnabled">
+                <SettingRow label="同步端点" tip="默认使用本机后端；手机与电脑共用同一后端时留空即可，指向对端节点时填 http://IP:端口">
+                  <el-input v-model="clipSyncEndpoint" placeholder="留空 = 本机后端" style="width: 240px" @change="saveClipSyncEndpoint" />
+                </SettingRow>
+                <SettingRow label="配对令牌" tip="与「手机验证码中继」共用同一份令牌，两端一致才能互通">
+                  <div class="clip-btn-row">
+                    <el-input v-model="clipSyncPairToken" placeholder="从对端设置页复制" show-password style="width: 200px" @change="saveClipSyncToken" />
+                    <el-button size="small" @click="fillClipSyncToken">一键填充</el-button>
+                  </div>
+                </SettingRow>
+                <SettingRow label="跳过敏感内容" tip="同步推送同样跳过密码、私钥、API Key 等敏感内容" tip-after>
+                  <el-switch v-model="clipSyncSkipSensitive" @change="saveClipSyncSkip" />
+                </SettingRow>
+                <div class="clip-actions">
+                  <span class="clip-hint">{{ clipSyncStatusText }}</span>
+                  <el-button size="small" plain @click="clearClipSyncPool">清空同步池</el-button>
+                  <el-button size="small" plain @click="resetClipSyncToken">重置令牌</el-button>
+                </div>
+              </template>
 
               <div class="clip-actions">
                 <el-button size="small" type="primary" plain @click="openClipPanel">打开剪贴板面板</el-button>
@@ -1770,6 +1821,184 @@ async function saveClipRetention() {
   const days = Number(clipRetentionDays.value) || 0;
   await patchClipConfig({ retentionDays: days });
   ElMessage.success(days > 0 ? `超过 ${days} 天的非置顶记录会被清理` : '已设为永久保留，不再自动清理');
+}
+
+// ===== 剪贴板跨设备同步（2026-12-10,P0）：开关/端点/令牌走 clipboardSync IPC =====
+// 与本地采集配置分离：sync 默认关闭；ready = 开关 + 令牌 + deviceId 齐备（主进程判定）。
+const clipSyncEnabled = ref(false);
+const clipSyncEndpoint = ref('');
+const clipSyncPairToken = ref('');
+const clipSyncSkipSensitive = ref(true);
+const clipSyncReady = ref(false);
+
+function syncApi() { return (window as any).electronAPI?.clipboardSync; }
+
+async function loadClipSyncConfig() {
+  const api = syncApi();
+  if (!api) return;
+  const s = await api.get().catch(() => null);
+  if (!s) return;
+  clipSyncEnabled.value = s.enabled === true;
+  clipSyncEndpoint.value = String(s.endpoint || '');
+  clipSyncPairToken.value = String(s.pairToken || '');
+  clipSyncSkipSensitive.value = s.skipSensitive !== false;
+  clipSyncReady.value = s.ready === true;
+}
+if (canClipboard) void loadClipSyncConfig();
+
+const clipSyncStatusText = computed(() =>
+  clipSyncReady.value
+    ? '同步已就绪：两端复制的内容会出现在彼此的历史面板里'
+    : '尚未就绪：确认对端服务已启动、配对令牌一致后重新开关一次',
+);
+
+async function saveClipSyncEnabled() {
+  const api = syncApi();
+  if (!api) return;
+  const r = await api.set({ enabled: clipSyncEnabled.value }).catch(() => null);
+  if (r) clipSyncReady.value = r.ready === true;
+  ElMessage.success(clipSyncEnabled.value ? '跨设备同步已开启' : '跨设备同步已关闭');
+}
+async function saveClipSyncEndpoint() {
+  const api = syncApi();
+  if (!api) return;
+  await api.set({ endpoint: clipSyncEndpoint.value.trim() }).catch(() => null);
+}
+async function saveClipSyncToken() {
+  const api = syncApi();
+  if (!api) return;
+  const r = await api.set({ pairToken: clipSyncPairToken.value.trim() }).catch(() => null);
+  if (r) clipSyncReady.value = r.ready === true;
+}
+async function saveClipSyncSkip() {
+  const api = syncApi();
+  if (!api) return;
+  await api.set({ skipSensitive: clipSyncSkipSensitive.value }).catch(() => null);
+}
+
+// ===== 移动端：跨设备剪贴板同步（能力经 PlatformAdapter.clipboardSync 注入，ui 不直接依赖 @capacitor）=====
+const clipSyncMobileSupported = ref(false);
+const clipSyncMobileOn = ref(false);
+const clipSyncMobileBusy = ref(false);
+const clipSyncMobileEndpoint = ref('');
+const clipSyncMobileToken = ref('');
+const clipSyncMobileSkip = ref(true);
+
+/** 惰性取适配器：core 动态导入（与上方 smsAdapter 同套路） */
+async function clipSyncMobileAdapter() {
+  const mod = await import('@yan-zhi/core');
+  return mod.getPlatformAdapter().clipboardSync ?? null;
+}
+function readMobileApiBase(): string {
+  try { return localStorage.getItem('mobile_api_base') || ''; } catch { return ''; }
+}
+onMounted(async () => {
+  const a = await clipSyncMobileAdapter();
+  if (!a?.isSupported?.()) return;
+  clipSyncMobileSupported.value = true;
+  const cfg = a.getConfig();
+  clipSyncMobileOn.value = cfg.enabled;
+  // 端点预填 mobile_api_base：远程模式它指向桌面节点（正确）；内嵌模式指向手机自己
+  // （无意义），为空时用户必须手填 —— 与短信转发的 upstream 同一处理哲学
+  clipSyncMobileEndpoint.value = cfg.endpoint || readMobileApiBase();
+  clipSyncMobileToken.value = cfg.pairToken;
+  clipSyncMobileSkip.value = cfg.skipSensitive;
+});
+const clipSyncMobileHint = computed(() =>
+  clipSyncMobileOn.value
+    ? '同步中：手机与电脑的复制内容会出现在彼此的列表里'
+    : '未开启：需先填桌面节点地址与配对令牌',
+);
+async function saveClipSyncMobileEndpoint() {
+  const a = await clipSyncMobileAdapter();
+  if (!a) return;
+  a.setConfig({ endpoint: clipSyncMobileEndpoint.value.trim() });
+}
+async function saveClipSyncMobileToken() {
+  const a = await clipSyncMobileAdapter();
+  if (!a) return;
+  a.setConfig({ pairToken: clipSyncMobileToken.value.trim() });
+}
+async function saveClipSyncMobileSkip() {
+  const a = await clipSyncMobileAdapter();
+  if (!a) return;
+  a.setConfig({ skipSensitive: clipSyncMobileSkip.value });
+}
+async function onClipSyncMobileToggle(v: boolean) {
+  const a = await clipSyncMobileAdapter();
+  if (!a) return;
+  clipSyncMobileBusy.value = true;
+  try {
+    if (!v) {
+      a.setConfig({ enabled: false });
+      await a.stop();
+      ElMessage.success('跨设备同步已关闭');
+      return;
+    }
+    // 开启前确保端点/令牌已填，否则同步无意义（与短信转发开关同一处理哲学）
+    if (!clipSyncMobileEndpoint.value.trim() || !clipSyncMobileToken.value.trim()) {
+      clipSyncMobileOn.value = false;
+      ElMessage.warning('请先填写同步端点与配对令牌（桌面端「短信验证码」页可复制）');
+      return;
+    }
+    a.setConfig({ endpoint: clipSyncMobileEndpoint.value.trim(), pairToken: clipSyncMobileToken.value.trim() });
+    const r = await a.start();
+    if (!r.ok) {
+      clipSyncMobileOn.value = false;
+      a.setConfig({ enabled: false });
+      ElMessage.error(r.reason || '开启失败');
+      return;
+    }
+    a.setConfig({ enabled: true });
+    ElMessage.success('跨设备同步已开启');
+  } finally {
+    clipSyncMobileBusy.value = false;
+  }
+}
+function openClipSyncMobile() {
+  void router.push('/clip-sync');
+}
+/** 一键填充：从同步端点拉配对令牌（桌面同机场景 = 本机后端） */
+async function fillClipSyncToken() {
+  const api = syncApi();
+  if (!api) return;
+  const r = await api.pair().catch(() => null);
+  if (!r || r.ok === false) {
+    ElMessage.error((r && r.error) || '获取配对令牌失败，请确认后端已启动');
+    return;
+  }
+  clipSyncPairToken.value = String(r.token || '');
+  const s = await api.set({ pairToken: clipSyncPairToken.value }).catch(() => null);
+  if (s) clipSyncReady.value = s.ready === true;
+  ElMessage.success('配对令牌已填充');
+}
+/** 重置令牌：两端都要同步更新，旧令牌立即失效 */
+async function resetClipSyncToken() {
+  const api = syncApi();
+  if (!api) return;
+  try {
+    await ElMessageBox.confirm('重置后旧令牌立即失效，所有配对设备（含手机）都要重新填入新令牌。确定重置？', '重置配对令牌', { type: 'warning' });
+  } catch { return; }
+  const r = await api.resetToken().catch(() => null);
+  if (!r || r.ok === false) {
+    ElMessage.error((r && r.error) || '重置失败，请确认后端已启动');
+    return;
+  }
+  clipSyncPairToken.value = String(r.token || '');
+  const s = await api.set({ pairToken: clipSyncPairToken.value }).catch(() => null);
+  if (s) clipSyncReady.value = s.ready === true;
+  ElMessage.success('配对令牌已重置，请把新令牌填到其它设备');
+}
+/** 清空同步池：只删服务端同步历史，本地剪贴板历史不受影响 */
+async function clearClipSyncPool() {
+  const api = syncApi();
+  if (!api) return;
+  try {
+    await ElMessageBox.confirm('清空后所有设备的同步历史都会删除，本地历史不受影响。确定清空？', '清空同步池', { type: 'warning' });
+  } catch { return; }
+  const r = await api.clear().catch(() => null);
+  if (r && r.ok === false) { ElMessage.error(r.error || '清空失败'); return; }
+  ElMessage.success('同步池已清空');
 }
 
 

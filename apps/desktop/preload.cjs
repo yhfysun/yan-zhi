@@ -535,6 +535,24 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
   },
 
+  // 跨设备同步(2026-12-10,P0):设置页「剪贴板 → 跨设备同步」分区消费
+  clipboardSync: {
+    get: () => ipcRenderer.invoke('clipboard:sync-get'),
+    // patch: { enabled, endpoint, pairToken, skipSensitive, deviceId, deviceName }
+    set: (patch) => ipcRenderer.invoke('clipboard:sync-set', patch || {}),
+    // 从本机后端取配对令牌(一键填充);对端场景由用户在对端 UI 查看后手动粘贴
+    pair: () => ipcRenderer.invoke('clipboard:sync-pair'),
+    resetToken: () => ipcRenderer.invoke('clipboard:sync-reset-token'),
+    clear: () => ipcRenderer.invoke('clipboard:sync-clear'),
+  },
+
+
+  // 跨设备文件互传(2026-12-11,P1):互传页消费(接收落盘 + 条目拖出发送)
+  transfer: {
+    // bytes: Uint8Array(IPC 结构化克隆可直接传)
+    save: (fileName, bytes) => ipcRenderer.invoke('transfer:save', { fileName, bytes }),
+    dragOut: (filePath) => ipcRenderer.invoke('transfer:drag-out', filePath),
+  },
   // Shell
   shell: {
     exec: (command, args, options) => ipcRenderer.invoke('shell:exec', command, args, options),

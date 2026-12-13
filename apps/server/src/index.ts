@@ -73,6 +73,12 @@ import backgroundJobRoutes from './routes/background-jobs.js';
 import peersRoutes from './routes/peers.js';
 import lanRoutes from './routes/lan.js';
 import verificationCodeRoutes from './routes/verification-codes.js';
+import clipboardSyncRoutes from './routes/clipboard-sync.js';
+import notificationRoutes from './routes/notifications.js';
+import transferRoutes from './routes/transfer.js';
+import kvmRoutes from './routes/kvm.js';
+import { handleDeviceWsUpgrade } from './services/device-channel.js';
+import deviceRoutes from './routes/devices.js';
 import imRoutes from './routes/im.js';
 import kbRoutes from './routes/kb.js';
 import mcpBridgeRoutes from './mcp/index.js';
@@ -98,6 +104,7 @@ import goalGovernanceRoutes from './routes/goal-governance.js';
 // 挂在与 /api/browser 同级的独立路径：移动端 /api/browser 被 501 拦住，指令库不该被连坐。
 import pageCommandRoutes from './routes/page-commands.js';
 import pageAssetRoutes from './routes/page-assets.js';
+import taskBoardRoutes from './routes/task-board.js';
 import userHookRoutes from './routes/user-hooks.js';
 import ollamaMarketRoutes from './routes/ollama-market.js';
 import ttsPackRoutes from './routes/tts-packs.js';
@@ -156,6 +163,8 @@ import { ensureBuiltinOntologies } from './services/ontology.js';
 import stdAttributeRoutes from './routes/std-attributes.js';
 import ontologyGroupRoutes from './routes/ontology-groups.js';
 import { startScheduledTaskScheduler } from './services/scheduled-tasks.js';
+import { startTaskBoardAutoClaimScheduler } from './services/task-board-automation.js';
+
 import { startMemoryDreamingScheduler } from './services/memory-dreaming.js';
 import { startMemoryObservabilityMaintenance } from './services/memory-observability.js';
 import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
@@ -336,6 +345,10 @@ app.use('/api/workspace/upload', express.json({ limit: '64mb' }));
 app.use('/api/plugin/clip-mode/3d/renders', express.json({ limit: '96mb' }));
 // IM 附件允许浏览器以 base64 发送；20MB 原文件编码后约 27MB，仍由 IM 服务层复核真实字节数。
 app.use(/^\/api\/im\/connectors\/[^/]+\/send$/, express.json({ limit: '32mb' }));
+// 跨设备剪贴板同步的图片推送收 base64（原图上限 8MB，编码后约 11MB），全局 10MB 会拦掉大图。
+// 必须挂在全局 JSON 之前（body-parser 发现 req._body 已解析就跳过，顺序反了会被 10MB 先拒）。
+app.use('/api/clipboard-sync/push', express.json({ limit: '32mb' }));
+app.use('/api/notifications/ingest', express.json({ limit: '2mb' }));
 // 抖音直播回调签名覆盖“原始 body”；必须先于全局 JSON 解析保留字节，
 // 否则 JSON.parse/JSON.stringify 会改变空白与键序，合法回调会被判成验签失败。
 app.use('/api/live/webhooks/douyin', express.raw({ type: 'application/json', limit: '1mb' }));
@@ -448,6 +461,13 @@ app.use('/api/peers', peersRoutes);
 app.use('/api/lan', lanRoutes);
 // 短信验证码中继：移动端同网收到短信后上报本节点，桌面端 UI/Agent 取用
 app.use('/api/verification-codes', verificationCodeRoutes);
+// 跨设备剪贴板同步：桌面采集 push / 移动端 push+pull / SSE 实时订阅（与验证码中继共用配对令牌）
+app.use('/api/clipboard-sync', clipboardSyncRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/transfer', transferRoutes);
+app.use('/api/kvm', kvmRoutes);
+// 跨设备协同 · 设备身份：hello 登记 + 设备列表
+app.use('/api/devices', deviceRoutes);
 app.use('/api/im', imRoutes);
 app.use('/api/datasources', datasourceRoutes);
 app.use('/api/sql-console', sqlConsoleRoutes);
@@ -476,6 +496,8 @@ app.use('/api/notes', noteRoutes);
 app.use('/api/news', newsRoutes);
 app.use('/api/research', researchRoutes);
 app.use('/api/scheduled-tasks', scheduledTaskRoutes);
+// 任务看板（议题层）：跨会话的项目层，鉴权在路由内（authMiddleware）。
+app.use('/api/task-board', taskBoardRoutes);
 app.use('/api/llm/goal-schedules', goalScheduleRoutes);
 app.use('/api/llm/goal-governance', goalGovernanceRoutes);
 // 系统信息：当前数据目录 / 实例类型（dev 还是安装版）
@@ -836,6 +858,37 @@ httpServer.on('upgrade', (req, socket, head) => {
       });
     return;
   }
+  // 统一设备通道（2026-12-11，方案 arch-2）：clipboard / notification / transfer / kvm
+  // 四类消息共用一条长连，配对令牌 / 本机回环鉴权在 device-channel 内部完成。
+  // ★ 必须在通用 wsUpgradeAuthorized（multi JWT 闸）之前分发 —— 设备配对令牌不是 JWT，
+  //   那道闸认不了它（与 /api/runtime/v1/ws 同一理由）。
+  if ((req.url || '').startsWith('/api/device/ws')) {
+    // license 门禁与插件 WS 同口径：授权码走 ?license=（WS 带不了自定义请求头）
+    if (isLicenseGuardEnabled() && !isGuardExemptPath(req.url || '')) {
+      let query: Record<string, string> = {};
+      try {
+        query = Object.fromEntries(new URL(req.url || '', 'http://localhost').searchParams);
+      } catch { /* URL 异常 → 视为无授权码 */ }
+      const code = extractLicenseCode({ headers: req.headers, query } as never);
+      if (!code || !verifyLicenseCached(code).valid) {
+        try { socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n'); } catch { /* 对端已断 */ }
+        socket.destroy();
+        return;
+      }
+    }
+    let handled = false;
+    try {
+      handled = handleDeviceWsUpgrade(req, socket, head);
+    } catch (e) {
+      logger.warn('[ws] 设备通道升级异常:', (e as any)?.message || e);
+    }
+    if (!handled) {
+      logger.warn('[ws] 拒绝设备通道 WS 升级（配对令牌无效且非本机回环）');
+      try { socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n'); } catch { /* 对端已断 */ }
+      socket.destroy();
+    }
+    return;
+  }
   // ★ multi 模式 WS 鉴权闸（2026-11-01）：upgrade 不走 Express 中间件链，authMiddleware
   //   对它无效 —— 不挡就是给远程客户端开了无鉴权 WS 后门（聊天流/运维终端）。
   //   guest 模式恒放行（本机桌面行为不变）。
@@ -1086,6 +1139,9 @@ void migrateModelPricingUnit().then((r) => {
 
 // 启动对话定时任务调度器（内部有 guard，只会启动一次）
 startScheduledTaskScheduler();
+// 任务看板自动认领（60s 轮询）：只派「等待认领 + 无前置阻塞 + 无 no-auto-claim 标签」的议题
+startTaskBoardAutoClaimScheduler();
+
 
 // 启动记忆整理（Dreaming）调度器：每日按配置时刻后台整理记忆
 startMemoryDreamingScheduler();

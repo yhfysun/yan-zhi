@@ -176,10 +176,54 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '定时任务' },
   },
   {
+    // 任务看板（议题层）：整页宽度，**刻意不进** App.vue / WebTopBar.vue 的 office 侧栏白名单
+    // —— 看板要完整宽度，且那两个数组有测试按字面量断言，改了会连带打破既有断言。
+    path: '/task-board',
+    name: 'task-board',
+    component: () => import('../views/TaskBoard.vue'),
+    // webNoTopbarOffset：Web 顶栏已在文档流占位，主区不要再让一次 --titlebar-h（否则顶部多 56px 空白带）
+    meta: { title: '任务看板', webNoTopbarOffset: true },
+  },
+  {
     path: '/phone-use',
     name: 'phone-use',
     component: () => import('../views/PhoneUseSettings.vue'),
     meta: { title: '手机操作', mobileSettingsChild: true },
+  },
+  {
+    // 跨设备剪贴板（2026-12-10,P0）：移动端同步历史列表；从设置「剪贴板」分区进入
+    path: '/clip-sync',
+    name: 'clip-sync',
+    component: () => import('../views/ClipSyncMobile.vue'),
+    meta: { title: '跨设备剪贴板', mobileSettingsChild: true },
+  },
+  {
+    // 多设备协同中心（2026-12-11）：设备列表 / KVM 布局画布 / 通知过滤 / 互传入口
+    path: '/multi-device',
+    name: 'multi-device',
+    component: () => import('../views/MultiDevice.vue'),
+    meta: { title: '多设备协同' },
+  },
+  {
+    // 跨设备文件互传（2026-12-11，P1）：独立页，不放进 /remote（避免与远控「会话独占」语义纠缠）
+    path: '/transfer',
+    name: 'transfer',
+    component: () => import('../views/Transfer.vue'),
+    meta: { title: '文件互传' },
+  },
+  {
+    // 移动版文件互传（2026-12-11，P1）：发送到电脑 / 接收落 Directory.Data
+    path: '/transfer-mobile',
+    name: 'transfer-mobile',
+    component: () => import('../views/TransferMobile.vue'),
+    meta: { title: '文件互传', mobileSettingsChild: true },
+  },
+  {
+    // 移动版通知同步（2026-12-11，P1）：权限状态显性化 + 去系统设置授权入口
+    path: '/notif-sync',
+    name: 'notif-sync',
+    component: () => import('../views/NotifSyncMobile.vue'),
+    meta: { title: '手机通知同步', mobileSettingsChild: true },
   },
   {
     path: '/pet-settings',

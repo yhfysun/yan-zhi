@@ -148,6 +148,47 @@ public class RcAgent
   const uint KEYEVENTF_KEYUP = 0x0002;
   const uint KEYEVENTF_UNICODE = 0x0004;
   const uint INPUT_KEYBOARD = 1;
+  // ---- KVM：边缘检测与输入捕获（2026-12-11，P2）----
+  // 低层钩子必须装在**有消息泵的线程**上：主循环阻塞在 Console.ReadLine()，
+  // 所以另起一个 STA 线程装钩子 + 跑 GetMessage 循环（钩子回调才会被投递）。
+  [DllImport("user32.dll")] public static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+  [DllImport("user32.dll")] public static extern bool UnhookWindowsHookEx(IntPtr hhk);
+  [DllImport("user32.dll")] public static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern int GetMessage(out MSG msg, IntPtr hWnd, uint min, uint max);
+  [DllImport("user32.dll")] public static extern bool TranslateMessage(ref MSG msg);
+  [DllImport("user32.dll")] public static extern IntPtr DispatchMessage(ref MSG msg);
+  [DllImport("kernel32.dll")] public static extern IntPtr GetModuleHandle(string name);
+  [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+  public delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+  [StructLayout(LayoutKind.Sequential)] public struct MSG { public IntPtr hwnd; public uint message; public IntPtr wParam; public IntPtr lParam; public uint time; public POINT pt; }
+  [StructLayout(LayoutKind.Sequential)] public struct MSLLHOOKSTRUCT { public POINT pt; public uint mouseData; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+  [StructLayout(LayoutKind.Sequential)] public struct KBDLLHOOKSTRUCT { public uint vkCode; public uint scanCode; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+
+  const int WH_MOUSE_LL = 14;
+  const int WH_KEYBOARD_LL = 13;
+  const int WM_MOUSEMOVE = 0x0200;
+  const int WM_LBUTTONDOWN = 0x0201;
+  const int WM_LBUTTONUP = 0x0202;
+  const int WM_RBUTTONDOWN = 0x0204;
+  const int WM_RBUTTONUP = 0x0205;
+  const int WM_MBUTTONDOWN = 0x0207;
+  const int WM_MBUTTONUP = 0x0208;
+  const int WM_KEYDOWN = 0x0100;
+  const int WM_KEYUP = 0x0101;
+  const int WM_SYSKEYDOWN = 0x0104;
+  const int WM_SYSKEYUP = 0x0105;
+
+  static IntPtr mouseHook = IntPtr.Zero;
+  static IntPtr kbdHook = IntPtr.Zero;
+  static HookProc mouseProc;
+  static HookProc kbdProc;
+  static Thread hookThread = null;
+  static volatile bool edgeWatching = false;
+  static volatile bool capturing = false;
+  // 事件序号（协议：移动带绝对坐标；点击/按键 fence 到其之前的移动序号）
+  static long kvmSeq = 0;
+  static long lastMoveSeq = 0;
+
 
   static JavaScriptSerializer js = new JavaScriptSerializer();
   static object outLock = new object();
@@ -236,6 +277,14 @@ public class RcAgent
     if (op == "type") { DoType(m, id); return; }
     if (op == "frame") { CaptureOnce(GetDouble(m, "scale", frameScalePct / 100.0), (int)GetDouble(m, "quality", frameQuality), id, GetInt(m, "mon", -1)); return; }
     if (op == "stream") { ApplyStream(m); EmitEvent(Ok(id)); return; }
+    // KVM 按键注入：单键 down/up（DoKey 是一次性按下+释放，不满足按序 exactly-once）
+    if (op == "vk") { DoVk(m, id); return; }
+
+    // KVM（2026-12-11，P2）：边缘检测只发 move；捕获发 move + click + key
+    if (op == "edge-watch") { SetEdgeWatch(m.ContainsKey("on") ? GetBool(m, "on") : true); EmitEvent(Ok(id)); return; }
+    if (op == "capture-start") { SetCapture(true); EmitEvent(Ok(id)); return; }
+    if (op == "capture-stop") { SetCapture(false); EmitEvent(Ok(id)); return; }
+
     EmitEvent(Err(id, "unknown op: " + op));
   }
 
@@ -410,7 +459,18 @@ public class RcAgent
     throw new ArgumentException("unsupported key: " + k);
   }
 
-  static void DoKey(Dictionary<string, object> m, int id)
+  
+  // ---- KVM 按键注入（单键 down/up，按序 exactly-once 的前提）----
+  static void DoVk(Dictionary<string, object> m, int id)
+  {
+    int vk = GetInt(m, "vk", 0);
+    if (vk <= 0 || vk > 255) { EmitEvent(Err(id, "vk 非法（1-255）")); return; }
+    bool down = m.ContainsKey("down") ? GetBool(m, "down") : true;
+    keybd_event((byte)vk, 0, down ? 0 : KEYEVENTF_KEYUP, UIntPtr.Zero);
+    EmitEvent(Ok(id));
+  }
+
+static void DoKey(Dictionary<string, object> m, int id)
   {
     object ko;
     m.TryGetValue("keys", out ko);
@@ -596,7 +656,115 @@ public class RcAgent
     return ev;
   }
 
-  static Dictionary<string, object> Ok(int id)
+  
+  // ---- KVM 实现（2026-12-11，P2）----
+  static void EnsureHookThread()
+  {
+    if (hookThread != null) return;
+    hookThread = new Thread(new ThreadStart(HookThreadMain));
+    hookThread.IsBackground = true;
+    try { hookThread.SetApartmentState(ApartmentState.STA); } catch { }
+    hookThread.Start();
+  }
+
+  static void HookThreadMain()
+  {
+    mouseProc = new HookProc(MouseHookProc);
+    kbdProc = new HookProc(KbdHookProc);
+    IntPtr hMod = GetModuleHandle(null);
+    mouseHook = SetWindowsHookEx(WH_MOUSE_LL, mouseProc, hMod, 0);
+    kbdHook = SetWindowsHookEx(WH_KEYBOARD_LL, kbdProc, hMod, 0);
+    if (mouseHook == IntPtr.Zero && kbdHook == IntPtr.Zero)
+    {
+      EmitEvent(Err(-1, "kvm: SetWindowsHookEx failed"));
+      return;
+    }
+    MSG msg;
+    while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+    {
+      TranslateMessage(ref msg);
+      DispatchMessage(ref msg);
+    }
+    if (mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(mouseHook); mouseHook = IntPtr.Zero; }
+    if (kbdHook != IntPtr.Zero) { UnhookWindowsHookEx(kbdHook); kbdHook = IntPtr.Zero; }
+  }
+
+  static IntPtr MouseHookProc(int nCode, IntPtr wParam, IntPtr lParam)
+  {
+    if (nCode >= 0 && (edgeWatching || capturing))
+    {
+      MSLLHOOKSTRUCT data = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
+      int msg = (int)wParam;
+      long seq = Interlocked.Increment(ref kvmSeq);
+      if (msg == WM_MOUSEMOVE)
+      {
+        lastMoveSeq = seq;
+        // 绝对坐标累计值：丢包不丢位置，下一个包直接收敛
+        EmitKvm("move", data.pt.X, data.pt.Y, seq, 0, "", false);
+      }
+      else if (capturing)
+      {
+        string button = "";
+        bool down = false;
+        if (msg == WM_LBUTTONDOWN) { button = "left"; down = true; }
+        else if (msg == WM_LBUTTONUP) { button = "left"; down = false; }
+        else if (msg == WM_RBUTTONDOWN) { button = "right"; down = true; }
+        else if (msg == WM_RBUTTONUP) { button = "right"; down = false; }
+        else if (msg == WM_MBUTTONDOWN) { button = "middle"; down = true; }
+        else if (msg == WM_MBUTTONUP) { button = "middle"; down = false; }
+        if (button.Length > 0) EmitKvm("click", data.pt.X, data.pt.Y, seq, lastMoveSeq, button, down);
+      }
+    }
+    return CallNextHookEx(mouseHook, nCode, wParam, lParam);
+  }
+
+  static IntPtr KbdHookProc(int nCode, IntPtr wParam, IntPtr lParam)
+  {
+    if (nCode >= 0 && capturing)
+    {
+      KBDLLHOOKSTRUCT data = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
+      int msg = (int)wParam;
+      bool down = (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN);
+      bool up = (msg == WM_KEYUP || msg == WM_SYSKEYUP);
+      if (down || up)
+      {
+        long seq = Interlocked.Increment(ref kvmSeq);
+        EmitKvm("key", 0, 0, seq, lastMoveSeq, "VK_" + data.vkCode.ToString("X2"), down);
+      }
+    }
+    return CallNextHookEx(kbdHook, nCode, wParam, lParam);
+  }
+
+  static void EmitKvm(string t, int x, int y, long seq, long fence, string extra, bool down)
+  {
+    Dictionary<string, object> d = new Dictionary<string, object>();
+    d["i"] = 0;
+    d["ok"] = true;
+    d["kvm"] = t;
+    d["x"] = x;
+    d["y"] = y;
+    d["seq"] = seq;
+    d["fence"] = fence;
+    if (t == "click") d["button"] = extra;
+    if (t == "key") d["code"] = extra;
+    if (t != "move") d["down"] = down;
+    EmitEvent(d);
+  }
+
+  static void SetEdgeWatch(bool on)
+  {
+    if (on) EnsureHookThread();
+    edgeWatching = on;
+  }
+
+  static void SetCapture(bool on)
+  {
+    if (on) EnsureHookThread();
+    capturing = on;
+    if (!on) edgeWatching = false;
+  }
+
+static Dictionary<string, object> Ok(int id)
   {
     Dictionary<string, object> d = new Dictionary<string, object>();
     d["i"] = id; d["ok"] = true;

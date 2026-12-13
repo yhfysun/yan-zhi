@@ -252,7 +252,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ChatDotRound, Setting, UserFilled, User, Avatar, SwitchButton, Fold, Expand, Monitor, Collection, Moon, Sunny, HomeFilled, Promotion, DataLine, Operation, Share, Key, Cpu, Document, OfficeBuilding, Files, Reading, Notebook, Tickets } from '@element-plus/icons-vue';
+import { ChatDotRound, Setting, UserFilled, User, Avatar, SwitchButton, Fold, Expand, Monitor, Collection, Moon, Sunny, HomeFilled, Promotion, DataLine, Operation, Share, Key, Cpu, Document, OfficeBuilding, Files, Reading, Notebook, Tickets, FolderChecked } from '@element-plus/icons-vue';
 import { Code } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useSettingsStore } from '../stores/settings';
@@ -475,6 +475,16 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
       path: '/news',
       active: route.path.startsWith('/news'),
       run: openNews,
+    },
+    {
+      // 任务看板（议题层）移动端常驻入口。TabBar 原本收敛在 5 项，这里加第 6 项：
+      // 标签只有两个字、flex:1 等分，不会挤压其它项（看板是跨会话的项目层，值得常驻）。
+      key: 'board',
+      label: '看板',
+      icon: FolderChecked,
+      kind: 'route',
+      path: '/task-board',
+      active: route.path.startsWith('/task-board'),
     },
     {
       key: 'me',

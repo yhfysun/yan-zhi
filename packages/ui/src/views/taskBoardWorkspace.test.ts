@@ -1,0 +1,43 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+function read(relativePath: string): string {
+  return readFileSync(resolve(__dirname, relativePath), 'utf8');
+}
+
+describe('任务看板（议题层）接线', () => {
+  const router = read('../router/index.ts');
+  const sidebar = read('../components/chat/ChatSidebar.vue');
+  const app = read('../App.vue');
+  const topbar = read('../components/WebTopBar.vue');
+  const store = read('../stores/taskBoard.ts');
+  const view = read('./TaskBoard.vue');
+
+  it('有独立路由与页面', () => {
+    expect(router).toContain("path: '/task-board'");
+    expect(router).toContain("component: () => import('../views/TaskBoard.vue')");
+  });
+
+  it('侧栏有入口', () => {
+    expect(sidebar).toContain("void router.push('/task-board')");
+    expect(sidebar).toContain('@click="openTaskBoard"');
+  });
+
+  it('不进 office 侧栏白名单（看板要整页宽度，且那两个数组有字面量断言）', () => {
+    expect(app).not.toContain('/task-board');
+    expect(topbar).not.toContain('/task-board');
+  });
+
+  it('store 带乐观锁与 409 处理', () => {
+    expect(store).toContain('expectedVersion');
+    expect(store).toContain('409');
+    expect(store).toContain('/task-board/stream');
+  });
+
+  it('页面提供验收闸门与在新对话打开', () => {
+    expect(view).toContain('验收通过');
+    expect(view).toContain('在新对话打开');
+    expect(view).toContain('in_review');
+  });
+});

@@ -18,6 +18,9 @@
       <button class="sb-tab" type="button" title="在中间工作区打开发布队列" @click="openPublishQueue">
         <el-icon><Promotion /></el-icon> <span class="sb-label">发布</span><span class="sb-label-short">发布</span>
       </button>
+      <button class="sb-tab" type="button" title="打开任务看板（议题层）" @click="openTaskBoard">
+        <el-icon><FolderChecked /></el-icon> <span class="sb-label">看板</span><span class="sb-label-short">看板</span>
+      </button>
       <button
         class="sidebar-collapse-btn"
         type="button"
@@ -720,6 +723,11 @@ function openScheduledTasks(): void {
 function openPublishQueue(): void {
   sideTab.value = 'chat';
   void router.push('/publish-queue');
+}
+
+function openTaskBoard(): void {
+  sideTab.value = 'chat';
+  void router.push('/task-board');
 }
 
 /** 移动端抽屉与桌面折叠态是两套状态，同一个人口必须按当前外壳分派。 */

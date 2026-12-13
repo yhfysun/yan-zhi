@@ -62,7 +62,7 @@
                  这两个常驻按钮只占空间没有独立价值（聊天页 ChatTopbar 的「更多」保留）。 -->
           </div>
         </header>
-        <main class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls, 'is-office-ai-shell': officeAiShellActive }">
+        <main class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls, 'is-office-ai-shell': officeAiShellActive, 'no-web-topbar-offset': route.meta?.webNoTopbarOffset === true }">
           <router-view v-slot="{ Component }">
             <!-- ★★ 2026-10-16 页面切换**不再用 `<transition>`**（用户实报「切模式黑屏、无任何报错」
                  ＋「切换有点慢」）。原因：`mode="out-in"` 把"旧视图可以退场了"这件事交给 Vue 的
@@ -994,6 +994,13 @@ html.yz-learning-study .main-content.no-shell-topbar {
   margin-left: 0;                 /* web 端 SideNav 已退役（导航上移 WebTopBar），主区全宽 */
   padding-right: 0;
   padding-top: var(--titlebar-h);
+}
+/* 自带整页骨架的路由（meta.webNoTopbarOffset，如任务看板页）：WebTopBar 是
+   position:relative、在 .web-root 文档流里已经占掉 56px，主区再让一次 --titlebar-h
+   就会在顶部多出一条 56px 空白带（学习模式早已为同一原因单独取消，见下方规则）。
+   新增整页路由请带 meta.webNoTopbarOffset，别再各自写负 margin。 */
+.platform-web .main-content.no-web-topbar-offset {
+  padding-top: 0;
 }
 /* 学习页的 WebTopBar 已在 .web-root 的正常文档流中占位；这里再让一次会形成
    56px 宽的空白带（900–1240px 学习总览实测）。只取消学习模式下的重复留白。 */

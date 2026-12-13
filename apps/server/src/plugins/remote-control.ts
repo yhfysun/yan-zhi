@@ -437,6 +437,37 @@ const inputState = (s: RcSession): Record<string, unknown> => ({
   viewOnly: s.viewOnly,
 });
 
+// ===== 设备令牌校验出口（供 KVM 等高敏感能力复用同一套配对模型）=====
+// 为什么单独导出：KVM 键鼠注入能直接操作被控端桌面，属**高敏感**能力，必须走
+// remote-control 已验证的「授权码 → 被控端弹窗确认 → 信任此设备」模型，
+// 而不是与剪贴板 / 通知 / 互传共用的静态配对令牌。
+// （分级鉴权，2026-12-12 用户决策：低敏感保持令牌，高敏感走弹窗确认 + 信任白名单。）
+type RcWhitelistEntry = {
+  deviceId: string;
+  deviceToken: string;
+  name: string;
+  addedAt: number;
+  lastUsedAt?: number;
+};
+
+let rcWhitelistLookup: ((token: string) => RcWhitelistEntry | null) | null = null;
+
+/** 校验一个 remote-control 信任白名单设备令牌；插件未启用 / 未激活时恒 null（调用方必须拒绝）。 */
+export function verifyRcDeviceToken(token: string): RcWhitelistEntry | null {
+  const t = String(token || '').trim();
+  if (!t || !rcWhitelistLookup) return null;
+  try {
+    return rcWhitelistLookup(t);
+  } catch {
+    return null;
+  }
+}
+
+/** KVM 等高敏感能力据此判断 remote-control 是否就绪（未启用则跨设备 KVM 不可用）。 */
+export function isRemoteControlReady(): boolean {
+  return !!rcWhitelistLookup;
+}
+
 export const remoteControlModule: PluginModule = {
   activate: (ctx) => {
     const cfg = (ctx.config || {}) as Record<string, unknown>;
@@ -454,6 +485,14 @@ export const remoteControlModule: PluginModule = {
     type Storage = PluginContext['storage'];
     const storage: Storage = ctx.storage;
     const whitelisted = new Map<string, WhitelistEntry>();
+    // 注册白名单查询出口：模块级 verifyRcDeviceToken 靠它（KVM 高敏感鉴权复用同一套信任白名单）
+    rcWhitelistLookup = (token: string) => {
+      for (const w of whitelisted.values()) {
+        if (w && w.deviceToken === token) return w as unknown as RcWhitelistEntry;
+      }
+      return null;
+    };
+
     const hostKey = crypto.randomUUID().replace(/-/g, '');
     let storedCode: StoredPairCode = { mode: 'temp', current: generatePairCode(), updatedAt: Date.now() };
 
