@@ -40,11 +40,24 @@ export interface ChartInlineData {
   series: Array<{ name: string; values: number[] }>;
 }
 
+/** 段落级排版（从 Word 导入 / 用户调整时保留；缺省走渲染层默认） */
+export interface SectionStyle {
+  align?: 'left' | 'center' | 'right' | 'justify';
+  /** 首行/整体左缩进，磅 */
+  indent?: number;
+  /** 段前距，磅 */
+  before?: number;
+  /** 段后距，磅 */
+  after?: number;
+  /** 行距倍数 */
+  line?: number;
+}
+
 export type DocumentSection =
-  | { kind: 'heading'; level: 1 | 2 | 3; text: string; html?: string }
-  | { kind: 'paragraph'; text: string; html?: string }
-  | { kind: 'bullets'; items: string[]; caption?: string }
-  | { kind: 'ordered'; items: string[]; caption?: string }
+  | { kind: 'heading'; level: 1 | 2 | 3; text: string; html?: string; style?: SectionStyle }
+  | { kind: 'paragraph'; text: string; html?: string; style?: SectionStyle }
+  | { kind: 'bullets'; items: string[]; caption?: string; style?: SectionStyle }
+  | { kind: 'ordered'; items: string[]; caption?: string; style?: SectionStyle }
   | { kind: 'metrics'; items: DocumentMetric[] }
   | {
       kind: 'table';

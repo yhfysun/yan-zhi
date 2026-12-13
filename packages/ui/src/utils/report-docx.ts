@@ -9,6 +9,7 @@ import {
   Document,
   HeadingLevel,
   ImageRun,
+  LineRuleType,
   Packer,
   PageBreak,
   Paragraph,
@@ -19,14 +20,14 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import type { DocumentMetric } from './document-types';
+import type { DocumentMetric, SectionStyle } from './document-types';
 import { injectNativeCharts, type NativeChartData } from './docx-native-chart';
 import { richHtmlToRuns, plainToRichHtml } from './rich-text';
 
 export type DocxBlock =
-  | { type: 'heading'; level: 1 | 2 | 3; text: string; html?: string }
-  | { type: 'paragraph'; text: string; html?: string }
-  | { type: 'list'; ordered: boolean; items: Array<{ text?: string; html?: string }>; caption?: string }
+  | { type: 'heading'; level: 1 | 2 | 3; text: string; html?: string; style?: SectionStyle }
+  | { type: 'paragraph'; text: string; html?: string; style?: SectionStyle }
+  | { type: 'list'; ordered: boolean; items: Array<{ text?: string; html?: string }>; caption?: string; style?: SectionStyle }
   | { type: 'code'; text: string; lang?: string }
   | { type: 'metrics'; items: DocumentMetric[] }
   | { type: 'table'; columns: string[]; rows: Array<Array<string | number | null>>; caption?: string }
@@ -35,7 +36,7 @@ export type DocxBlock =
   | { type: 'nativeChart'; marker: string; data: NativeChartData; caption?: string }
   | { type: 'pageBreak' };
 
-/** 行内富文本 → TextRun 序列（b/i/u 与换行） */
+/** 行内富文本 → TextRun 序列（b/i/u/s 与换行 + 逐字颜色/字号/字体） */
 function richRuns(
   text: string,
   html: string | undefined,
@@ -48,11 +49,15 @@ function richRuns(
     ? new TextRun({ break: 1 })
     : new TextRun({
         text: r.text,
-        ...(opts.size ? { size: opts.size } : {}),
+        // 逐字字号优先于整段默认；docx 用半磅
+        ...(r.size ? { size: Math.round(r.size * 2) } : opts.size ? { size: opts.size } : {}),
         ...(opts.bold || r.bold ? { bold: true } : {}),
         ...(r.italic ? { italics: true } : {}),
         ...(r.underline ? { underline: {} } : {}),
-        ...(opts.color ? { color: opts.color } : {}),
+        ...(r.strike ? { strike: true } : {}),
+        ...(r.font ? { font: r.font } : {}),
+        // 逐字颜色优先，回落到整段默认色；docx 用不带 # 的十六进制
+        ...(r.color ? { color: r.color.replace('#', '') } : opts.color ? { color: opts.color } : {}),
       })));
 }
 
@@ -186,6 +191,22 @@ function headingLevel(level: 1 | 2 | 3) {
   return level === 1 ? HeadingLevel.HEADING_1 : level === 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_3;
 }
 
+const ALIGN_MAP: Record<string, (typeof AlignmentType)[keyof typeof AlignmentType]> = {
+  left: AlignmentType.LEFT, center: AlignmentType.CENTER, right: AlignmentType.RIGHT, justify: AlignmentType.JUSTIFIED,
+};
+
+/** 把段落级 style 叠加到一个 Paragraph 选项对象上（对齐 / 段前后距 / 行距 / 缩进），未设置的字段不动 */
+function applyBlockStyle(target: { alignment?: (typeof AlignmentType)[keyof typeof AlignmentType]; spacing?: Record<string, unknown>; indent?: Record<string, unknown> }, style?: SectionStyle): void {
+  if (!style) return;
+  if (style.align && ALIGN_MAP[style.align]) target.alignment = ALIGN_MAP[style.align];
+  const spacing: Record<string, unknown> = { ...(target.spacing as Record<string, unknown> | undefined) };
+  if (style.before != null) spacing.before = Math.round(style.before * 20);
+  if (style.after != null) spacing.after = Math.round(style.after * 20);
+  if (style.line != null) { spacing.line = Math.round(style.line * 240); spacing.lineRule = LineRuleType.AUTO; }
+  if (Object.keys(spacing).length) target.spacing = spacing;
+  if (style.indent != null && style.indent > 0) target.indent = { ...(target.indent as Record<string, unknown> | undefined), left: Math.round(style.indent * 20) };
+}
+
 /** 代码块：等宽字体 + 浅底，按行硬换行（Word 不会自动续行缩进） */
 function codeParagraph(text: string): Paragraph {
   const lines = String(text || '').replace(/\s+$/, '').split('\n');
@@ -227,26 +248,29 @@ export async function buildReportDocx(input: ReportDocxInput): Promise<Blob> {
 
   for (const block of input.blocks || []) {
     if (block.type === 'heading') {
-      children.push(new Paragraph({ heading: headingLevel(block.level), children: richRuns(block.text, block.html) }));
+      const opts: { heading: (typeof HeadingLevel)[keyof typeof HeadingLevel]; children: TextRun[]; alignment?: (typeof AlignmentType)[keyof typeof AlignmentType]; spacing?: Record<string, unknown>; indent?: Record<string, unknown> } = { heading: headingLevel(block.level), children: richRuns(block.text, block.html) };
+      applyBlockStyle(opts, block.style);
+      children.push(new Paragraph(opts));
       continue;
     }
     if (block.type === 'paragraph') {
-      children.push(new Paragraph({
-        spacing: { after: 120, line: 320 },
-        children: richRuns(block.text, block.html, { size: 21 }),
-      }));
+      const opts: { spacing: Record<string, unknown>; children: TextRun[]; alignment?: (typeof AlignmentType)[keyof typeof AlignmentType]; indent?: Record<string, unknown> } = { spacing: { after: 120, line: 320 }, children: richRuns(block.text, block.html, { size: 21 }) };
+      applyBlockStyle(opts, block.style);
+      children.push(new Paragraph(opts));
       continue;
     }
     if (block.type === 'list') {
       (block.items || []).forEach((item, idx) => {
-        children.push(new Paragraph({
+        const opts: { spacing: Record<string, unknown>; indent: Record<string, unknown>; children: TextRun[]; alignment?: (typeof AlignmentType)[keyof typeof AlignmentType] } = {
           spacing: { before: 40, after: 40, line: 300 },
           indent: { left: 360 },
           children: [
             new TextRun({ text: block.ordered ? `${idx + 1}. ` : '• ', size: 21 }),
             ...richRuns(item.text || '', item.html, { size: 21 }),
           ],
-        }));
+        };
+        applyBlockStyle(opts, block.style);
+        children.push(new Paragraph(opts));
       });
       const cap = captionParagraph(block.caption);
       if (cap) children.push(cap);

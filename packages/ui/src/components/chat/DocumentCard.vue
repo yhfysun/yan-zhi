@@ -108,6 +108,7 @@
           v-if="s.kind === 'heading'"
           class="doc-h"
           :class="['doc-h' + s.level, { 'doc-editable': editable }]"
+          :style="sectionStyle(s)"
           :contenteditable="editable"
           @focus="activeIndex = i"
           @blur="onSectionBlur(i, $event)"
@@ -118,6 +119,7 @@
           v-else-if="s.kind === 'paragraph'"
           class="doc-p"
           :class="{ 'doc-editable': editable }"
+          :style="sectionStyle(s)"
           :contenteditable="editable"
           @focus="activeIndex = i"
           @blur="onSectionBlur(i, $event)"
@@ -128,6 +130,7 @@
           :is="s.kind === 'ordered' ? 'ol' : 'ul'"
           v-else-if="s.kind === 'bullets' || s.kind === 'ordered'"
           class="doc-list"
+          :style="sectionStyle(s)"
         >
           <li v-for="(it, ii) in s.items" :key="ii">
             <span
@@ -341,6 +344,18 @@ function itemHtml(it: string): string {
   const s = String(it || '');
   return /<\/?[a-z]/i.test(s) ? sanitizeRichHtml(s) : plainToRichHtml(s);
 }
+/** 段落级 style → 内联 CSS（pt≈px*0.75 反算，pt→px 乘 1.333） */
+function sectionStyle(s: any): Record<string, string> {
+  const st = s?.style;
+  const out: Record<string, string> = {};
+  if (!st) return out;
+  if (st.align) out.textAlign = st.align;
+  if (st.indent) out.paddingLeft = `${(st.indent * 1.333).toFixed(1)}px`;
+  if (st.before) out.marginTop = `${(st.before * 1.333).toFixed(1)}px`;
+  if (st.after) out.marginBottom = `${(st.after * 1.333).toFixed(1)}px`;
+  if (st.line) out.lineHeight = String(st.line);
+  return out;
+}
 
 function srcSections(): any[] {
   return props.doc.sections as any[];
@@ -404,7 +419,7 @@ function formatHeading(level: 1 | 2 | 3): void {
   const s = list[i];
   if (!s) return;
   if (s.kind === 'heading' || s.kind === 'paragraph') {
-    list[i] = { kind: 'heading', level, text: s.text || '', ...(s.html ? { html: s.html } : {}) };
+    list[i] = { kind: 'heading', level, text: s.text || '', ...(s.html ? { html: s.html } : {}), ...(s.style ? { style: s.style } : {}) };
   } else list.splice(i + 1, 0, { kind: 'heading', level, text: '新标题' });
 }
 function formatParagraph(): void {
@@ -413,7 +428,7 @@ function formatParagraph(): void {
   const s = list[i];
   if (!s) return;
   if (s.kind === 'heading' || s.kind === 'paragraph') {
-    list[i] = { kind: 'paragraph', text: s.text || '', ...(s.html ? { html: s.html } : {}) };
+    list[i] = { kind: 'paragraph', text: s.text || '', ...(s.html ? { html: s.html } : {}), ...(s.style ? { style: s.style } : {}) };
   } else list.splice(i + 1, 0, { kind: 'paragraph', text: '' });
 }
 /** 段落 → 有序/无序列表（再点一次换另一种） */
@@ -656,14 +671,15 @@ async function buildDocxBlob(mode: WordExportMode): Promise<Blob> {
   const blocks: DocxBlock[] = [];
   for (let i = 0; i < doc.sections.length; i++) {
     const s = doc.sections[i];
-    if (s.kind === 'heading') { blocks.push({ type: 'heading', level: s.level, text: s.text, ...(s.html ? { html: s.html } : {}) }); continue; }
-    if (s.kind === 'paragraph') { blocks.push({ type: 'paragraph', text: s.text, ...(s.html ? { html: s.html } : {}) }); continue; }
+    if (s.kind === 'heading') { blocks.push({ type: 'heading', level: s.level, text: s.text, ...(s.html ? { html: s.html } : {}), ...(s.style ? { style: s.style } : {}) }); continue; }
+    if (s.kind === 'paragraph') { blocks.push({ type: 'paragraph', text: s.text, ...(s.html ? { html: s.html } : {}), ...(s.style ? { style: s.style } : {}) }); continue; }
     if (s.kind === 'bullets' || s.kind === 'ordered') {
       blocks.push({
         type: 'list',
         ordered: s.kind === 'ordered',
         items: s.items.map((it) => (/<\/?[a-z]/i.test(it) ? { html: it } : { text: it })),
         ...(s.caption ? { caption: s.caption } : {}),
+        ...(s.style ? { style: s.style } : {}),
       });
       continue;
     }

@@ -8,7 +8,7 @@ import type { DocumentInstance, DocumentSection } from './document-types';
 
 export const YDOC_VERSION = 1;
 export const YDOC_EXT = '.ydoc';
-export const MAX_YDOC_SECTIONS = 60;
+export const MAX_YDOC_SECTIONS = 240;
 
 export interface YdocFile extends DocumentInstance {
   version: number;

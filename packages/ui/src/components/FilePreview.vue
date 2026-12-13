@@ -137,8 +137,22 @@
       <!-- Word（.docx）：内嵌 docx-preview 高保真尽力还原；一个开关拨开 → 自动检测/复用本机 OnlyOffice 引擎，
            就绪后可切真·高保内嵌编辑。关态零影响现有预览；后端绝不擅自安装 Docker/引擎。 -->
       <template v-if="kind === 'word'">
-        <template v-if="!ooActive">
-          <span class="fp-dirty-hint">内嵌预览尽力还原，复杂排版建议本机打开</span>
+        <!-- 内置编辑态：导入后的 .ydoc 副本，改文本/样式，导出 Word 或另存 .ydoc（原 .docx 不变） -->
+        <template v-if="docxEdit">
+          <span class="fp-dirty-hint">内置可编辑 · 重排式（原 .docx 不被修改）</span>
+          <el-button size="small" text bg @click="exportYdocWord('native')">导出 Word</el-button>
+          <el-button size="small" :disabled="saving" @click="cancelDocxEdit">返回预览</el-button>
+          <el-button size="small" type="primary" :loading="saving" @click="saveDocxYdoc">存为可编辑文档</el-button>
+        </template>
+        <template v-else-if="!ooActive">
+          <span class="fp-dirty-hint">{{ docxPdfActive ? '本机 Word/WPS 渲染，版式真实' : '内嵌预览尽力还原，复杂排版建议本机打开' }}</span>
+          <el-button v-if="docxPdfActive" size="small" text bg @click="exitDocxPdf">返回内置预览</el-button>
+          <el-button v-else size="small" text bg :loading="docxPdfBusy" title="用本机 Word/WPS 转 PDF 显示真版式（只读）" @click="showDocxPdf">
+            <el-icon><Document /></el-icon>&nbsp;Word 真版式
+          </el-button>
+          <el-button size="small" text bg :loading="docxConverting" title="转为内置可编辑文档（保留颜色/字号/对齐；设计型排版会重排）" @click="startDocxEdit">
+            <el-icon><EditPen /></el-icon>&nbsp;转为可编辑
+          </el-button>
           <el-button v-if="ooReady" size="small" text bg :loading="ooStarting" @click="ooStart">OnlyOffice 编辑</el-button>
           <el-switch
             :model-value="ooReady"
@@ -251,13 +265,27 @@
       <!-- Word（.docx）：优先 docx-preview 高保真分页渲染（页眉页脚/脚注尾注/批注/目录，接近真实 Word）；
            失败再退回 mammoth 语义 HTML（v-html="docxHtml"）；.doc 旧格式仍走「本机应用打开」降级 -->
       <div v-else-if="kind === 'word'" class="fp-word-area">
+        <!-- 内置可编辑（docx 导入为 .ydoc 副本）：DocumentCard 富编辑，样式经 sanitize 白名单保颜色/字号/对齐 -->
+        <div v-if="docxEdit" class="fp-ydoc">
+          <DocumentCard ref="docxEditCardRef" :doc="docxEdit" editable hide-actions />
+        </div>
+        <template v-else>
         <!-- OnlyOffice 内嵌编辑器（开态）：常驻 DOM，切换用 v-show，避免反复建/销毁 iframe -->
         <div v-show="ooActive" ref="ooMount" class="fp-oo-mount"></div>
-        <!-- docx-preview / mammoth 预览（默认 / 关态） -->
-        <div v-show="!ooActive" class="fp-docx">
+        <!-- docx-preview / mammoth 预览（默认 / 关态）：常驻 DOM，切走再回不空白 -->
+        <div v-show="!ooActive && !docxPdfActive" class="fp-docx">
           <div v-show="docxHi" ref="docxMount" class="fp-docx-hifi"></div>
           <div v-if="!docxHi" class="fp-docx-page" v-html="docxHtml"></div>
         </div>
+        <!-- Word 真版式：本机 Word/WPS 转 PDF 后 pdfjs 渲染的页面图（只读） -->
+        <div v-if="docxPdfActive" class="fp-docx fp-pdf-pages">
+          <div v-for="(img, i) in docxPdfImages" :key="'dp' + i" class="fp-pdf-page">
+            <div class="fp-pdf-page-tag">第 {{ i + 1 }} / {{ docxPdfTotal }} 页</div>
+            <img :src="'data:image/png;base64,' + img" :alt="'第 ' + (i + 1) + ' 页'" class="fp-pdf-page-img" />
+          </div>
+          <div v-if="docxPdfNote" class="fp-pdf-note">{{ docxPdfNote }}</div>
+        </div>
+        </template>
       </div>
       <!-- CSV 表格化（首行为表头，>1000 行截断）；可切换成表格编辑 -->
       <div v-else-if="kind === 'csv'" class="fp-table-wrap">
@@ -424,6 +452,17 @@ const docxHtml = ref('');
 // 高保真：docx-preview 直接挂 DOM（分页/页眉页脚/脚注尾注/批注/目录），比 mammoth 接近真实 Word
 const docxMount = ref<HTMLElement | null>(null);
 const docxHi = ref(false);
+// docx → 内置可编辑格式（.ydoc）：缓存字节 + 编辑副本（编辑不落回原 .docx，另存 companion .ydoc）
+const docxBytes = ref<Uint8Array | null>(null);
+const docxEdit = ref<DocumentInstance | null>(null);
+const docxEditCardRef = ref<any>(null);
+const docxConverting = ref(false);
+// Word 真版式预览：本机 Word/WPS 无头转 PDF（后端缓存）→ 内置 pdfjs 渲染，版式 100% 真（只读）
+const docxPdfActive = ref(false);
+const docxPdfBusy = ref(false);
+const docxPdfImages = ref<string[]>([]);
+const docxPdfTotal = ref(0);
+const docxPdfNote = ref('');
 
 // ===== OnlyOffice 引擎：一个开关，后端只做无损检测/复用，绝不擅自装 Docker 或引擎 =====
 // 关态：完全不触碰 docx-preview / mammoth，现有渲染零变化。
@@ -845,9 +884,92 @@ const ydocEdit = ref<DocumentInstance | null>(null);
 const ydocCardRef = ref<any>(null);
 const ydocEditCardRef = ref<any>(null);
 function exportYdocWord(mode: 'native' | 'image' = 'native') {
-  const card = editing.value ? ydocEditCardRef.value : ydocCardRef.value;
+  const card = docxEdit.value ? docxEditCardRef.value : (editing.value ? ydocEditCardRef.value : ydocCardRef.value);
   void card?.exportWord?.(mode);
 }
+
+// ===== Word(.docx) → 内置 .ydoc 可编辑（导入保留颜色/字号/字体/对齐/缩进；编辑不落回原 docx）=====
+async function startDocxEdit() {
+  if (docxConverting.value) return;
+  const bytes = docxBytes.value;
+  if (!bytes || !bytes.length) { ElMessage.error('文档字节未就绪，请重新打开预览'); return; }
+  docxConverting.value = true;
+  try {
+    const { convertDocxToYdoc } = await import('../utils/docx-to-ydoc');
+    const base = (props.file.name || '导入的文档').replace(/\.docx$/i, '');
+    const r = await convertDocxToYdoc(bytes, base);
+    if (!r.ok) { ElMessage.error('转换失败：' + r.error); return; }
+    docxEdit.value = r.doc;
+    if (r.truncated) ElMessage.warning('段落较多，已导入前 240 段');
+    else ElMessage.success('已转为可编辑（重排式，设计型版式会重排）');
+  } catch (e: any) {
+    ElMessage.error('转换失败：' + (e?.message || e));
+  } finally {
+    docxConverting.value = false;
+  }
+}
+function cancelDocxEdit() {
+  docxEdit.value = null;
+}
+/** Word 真版式：调后端用本机 Word/WPS 转 PDF（缓存），再用 pdfjs 渲染成页面图 */
+async function showDocxPdf() {
+  if (docxPdfBusy.value) return;
+  if (docxPdfImages.value.length) { docxPdfActive.value = true; return; }
+  docxPdfBusy.value = true;
+  try {
+    const { api } = await import('../api/client');
+    const r = await api.get<{ base64: string }>(`/office/docx-pdf?path=${encodeURIComponent(props.file.path)}`);
+    if (!r || !('data' in r)) {
+      const err = r as unknown as { error?: string; status?: number };
+      if (err?.status === 424) ElMessage.warning('未检测到本机 Word/WPS，无法生成真版式预览');
+      else ElMessage.error('真版式预览失败：' + (err?.error || '未知错误'));
+      return;
+    }
+    const b64 = r.data.base64;
+    if (!b64) { ElMessage.error('转换结果为空'); return; }
+    const { renderPdfToImages } = await import('../utils/pdf-render');
+    const res = await renderPdfToImages(b64, { maxPages: 40, scale: 1.7 });
+    docxPdfImages.value = res.images;
+    docxPdfTotal.value = res.total;
+    docxPdfNote.value = res.rendered < res.total ? `仅渲染前 ${res.rendered} / ${res.total} 页` : '';
+    docxPdfActive.value = true;
+  } catch (e: any) {
+    ElMessage.error('真版式预览失败：' + (e?.message || e));
+  } finally {
+    docxPdfBusy.value = false;
+  }
+}
+function exitDocxPdf() {
+  docxPdfActive.value = false;
+}
+/** 另存为同目录 companion .ydoc（不覆盖原 .docx）。web/无写盘能力时退回下载。*/
+async function saveDocxYdoc() {
+  if (!docxEdit.value) return;
+  saving.value = true;
+  try {
+    const { getPlatformAdapter } = await import('@yan-zhi/core');
+    const text = toYdoc(docxEdit.value);
+    const target = props.file.path.replace(/\.docx$/i, '') + '.ydoc';
+    await getPlatformAdapter().fs.writeFile(target, text);
+    ElMessage.success('已存为可编辑文档：' + target.split(/[\\/]/).pop());
+  } catch (e: any) {
+    // 退回：浏览器下载一份 .ydoc
+    try {
+      const blob = new Blob([toYdoc(docxEdit.value)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = (props.file.name || 'document').replace(/\.docx$/i, '') + '.ydoc';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      ElMessage.success('当前环境不支持直接写盘，已下载 .ydoc');
+    } catch (e2: any) {
+      ElMessage.error('保存失败：' + (e?.message || e));
+    }
+  } finally {
+    saving.value = false;
+  }
+}
+
 defineExpose({ exportYdocWord });
 
 // ===== 编辑模式（仅限未截断的文本类文件）=====
@@ -1707,6 +1829,12 @@ async function loadFile() {
   docxHtml.value = '';
   docxHi.value = false;
   if (docxMount.value) docxMount.value.innerHTML = '';
+  docxBytes.value = null;
+  docxEdit.value = null;
+  docxPdfActive.value = false;
+  docxPdfImages.value = [];
+  docxPdfTotal.value = 0;
+  docxPdfNote.value = '';
   ooDestroy();
   byteSize.value = 0;
   unsupportedNote.value = '';
@@ -1886,6 +2014,7 @@ async function loadFile() {
       }
       const b64 = await readFileWithFallback(adapter); // 读取失败向上抛 → 外层给出路径失效的准确提示
       byteSize.value = Math.floor(b64.length * 3 / 4);
+      docxBytes.value = base64ToBytes(b64); // 缓存原始字节：点「转为可编辑」时直接转 ydoc，不再二次读盘
       // ① 高保真：docx-preview 直接渲染分页文档（页边距/页眉页脚/脚注尾注/批注/缓存目录），最接近真实 Word/WPS
       docxHtml.value = '';
       docxHi.value = true;

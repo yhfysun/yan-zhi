@@ -14,10 +14,13 @@ import { Router, Request, Response } from 'express';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { authMiddleware } from '../auth.js';
 import { getPythonScript, runPythonScript } from '@yan-zhi/core';
 import { isAllowedPathForUser } from '../services/allowed-roots.js';
 import { serverState } from '../state.js';
+import { dataDir } from '../db.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -192,6 +195,93 @@ router.get('/export', (req: Request, res: Response) => {  const userId = req.use
     res.status(404).json({ error: '文件不存在' }); return;
   }
   res.download(p, path.basename(p));
+});
+
+// ── Word(.docx) → PDF：用本机已装的 Word/WPS（COM）无头导出，版式 100% 真实 ──
+// 只读预览用；结果按「路径+修改时间+大小」缓存到 <dataDir>/office-pdf-cache，秒开复用。
+// 仅 Windows；未装 Word/WPS（COM 不可用）返回 424，前端回退内置预览 / 本机打开。
+function psQuote(s: string): string { return s.replace(/'/g, "''"); }
+function psEncode(script: string): string { return Buffer.from(script, 'utf16le').toString('base64'); }
+
+function buildPdfScript(src: string, dst: string): string {
+  return [
+    "$ErrorActionPreference='Stop'",
+    `$src='${psQuote(src)}'`,
+    `$dst='${psQuote(dst)}'`,
+    "$app=$null",
+    "foreach($p in @('Word.Application','KWPS.Application','wps.Application','Kwps.Application')){ try{ $app=New-Object -ComObject $p; break }catch{} }",
+    "if($null -eq $app){ Write-Error 'NO_OFFICE_COM'; exit 2 }",
+    "try{ $app.Visible=$false }catch{}",
+    "try{ $app.DisplayAlerts=0 }catch{}",
+    "$doc=$app.Documents.Open($src,$false,$true)",
+    "try{ $doc.ExportAsFixedFormat($dst,17) }catch{ $doc.SaveAs2($dst,17) }",
+    "$doc.Close($false)",
+    "$app.Quit()",
+    "try{ [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($doc) }catch{}",
+    "try{ [void][System.Runtime.InteropServices.Marshal]::ReleaseComObject($app) }catch{}",
+    "Write-Output 'YZ_OK'",
+  ].join('\n');
+}
+
+/** 同一目标并发去重：多个请求命中同一转换时共享一次执行 */
+const pdfInflight = new Map<string, Promise<void>>();
+
+function convertDocxToPdf(src: string, dst: string): Promise<void> {
+  const existing = pdfInflight.get(dst);
+  if (existing) return existing;
+  const job = new Promise<void>((resolve, reject) => {
+    if (process.platform !== 'win32') { reject(new Error('仅 Windows 支持本机 Word/WPS 转换')); return; }
+    const tmp = dst + '.tmp';
+    const script = buildPdfScript(src, tmp);
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', psEncode(script)], { windowsHide: true });
+    let out = '';
+    let err = '';
+    let killed = false;
+    const to = setTimeout(() => { killed = true; try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 90000);
+    child.stdout.on('data', (d) => { out += String(d); });
+    child.stderr.on('data', (d) => { err += String(d); });
+    child.on('error', (e) => { clearTimeout(to); try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ } reject(e); });
+    child.on('close', (code) => {
+      clearTimeout(to);
+      if (killed) { try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ } reject(new Error('转换超时（Word/WPS 无响应）')); return; }
+      if (code === 0 && out.includes('YZ_OK') && fs.existsSync(tmp)) {
+        try { fs.renameSync(tmp, dst); resolve(); return; }
+        catch (e) { try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ } reject(e instanceof Error ? e : new Error(String(e))); return; }
+      }
+      try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+      reject(new Error((err || out || `powershell exit ${code}`).slice(0, 400)));
+    });
+  });
+  pdfInflight.set(dst, job);
+  job.finally(() => pdfInflight.delete(dst));
+  return job;
+}
+
+router.get('/docx-pdf', async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const p = String(req.query.path || '').trim();
+  if (!p || p.length > 1000) { res.status(400).json({ error: 'path 为必填项' }); return; }
+  if (!isAllowedPathForUser(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
+  if (path.extname(p).toLowerCase() !== '.docx') { res.status(400).json({ error: '仅支持 .docx' }); return; }
+  if (process.platform !== 'win32') { res.status(501).json({ error: '仅 Windows 支持本机 Word/WPS 转 PDF 预览' }); return; }
+  let st: fs.Stats;
+  try { st = fs.statSync(p); if (!st.isFile()) throw new Error('not-file'); }
+  catch { res.status(404).json({ error: '文件不存在' }); return; }
+
+  const cacheDir = path.join(dataDir, 'office-pdf-cache');
+  try { fs.mkdirSync(cacheDir, { recursive: true }); } catch { /* ignore */ }
+  const key = crypto.createHash('sha1').update(`${p}|${st.mtimeMs}|${st.size}`).digest('hex');
+  const pdf = path.join(cacheDir, `${key}.pdf`);
+
+  try {
+    if (!fs.existsSync(pdf)) await convertDocxToPdf(p, pdf);
+    const b64 = fs.readFileSync(pdf).toString('base64');
+    res.json({ data: { base64: b64 } });
+  } catch (e: unknown) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const noCom = /NO_OFFICE_COM|Cannot create|无法创建|0x80040154|__ComObject|Class not registered|服务器上没有/i.test(msg);
+    res.status(noCom ? 424 : 500).json({ error: noCom ? '未检测到本机 Word/WPS（COM 不可用）' : `转换失败：${msg.slice(0, 300)}` });
+  }
 });
 
 export default router;
