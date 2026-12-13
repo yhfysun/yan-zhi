@@ -110,7 +110,8 @@ describe('computer-use manifest 与实现一致性', () => {
   });
 
   it('会话升级有显式版本和回退开关', () => {
-    expect(src).toMatch(/version:\s*'0\.2\.0'/);
+    // 主线持续迭代（0.2.0 → 0.3.0…）：只锁「显式 semver 版本」不锁具体值
+    expect(src).toMatch(/version:\s*'\d+\.\d+\.\d+'/);
     expect(src).toMatch(/sessionV2:\s*\{[^}]*default:\s*true/s);
   });
 });

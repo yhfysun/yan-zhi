@@ -90,12 +90,17 @@ describe('插件目录互导 lint', () => {
   });
 
   it('目录只能引用本插件 owner 的根级模块', () => {
+    // 根级共享模块白名单：computer-use / 远程控制线的公共底座（computer-ui、
+    // computer-control-session、remote-control-agent），computer-backends、game-pilot
+    // 等辅助目录按现有设计引用它们（打包时按需复制，与 ops-shell → cicd-pipeline 同口径）。
+    const ROOT_SHARED_MODULES = new Set(['computer-ui', 'computer-control-session', 'remote-control-agent']);
     const violations = edges.filter(({ from, target }) => {
       if (target.startsWith('..')) return false; // 宿主模块
       const fromDir = from.split('/')[0];
       if (target.includes('/')) return false; // 只查 plugins/ 根下的文件（如 ./foo.js → foo.ts）
-      const owner = ownerOf(fromDir);
       const base = target.replace(/(\.js|\.ts)$/, '').replace(/\/index$/, '');
+      if (ROOT_SHARED_MODULES.has(base)) return false;
+      const owner = ownerOf(fromDir);
       return base !== owner && !base.startsWith(`${owner}-`);
     });
     expect(

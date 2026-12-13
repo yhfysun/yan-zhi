@@ -34,8 +34,13 @@ describe('visual learning top-level mode', () => {
       modeKey: 'visual-learning',
       route: '/visual-learning',
     });
-    expect(MOBILE.modes).toContain('visual-learning');
-    expect(MOBILE.plugins).toContain('visual-learning-mode');
+    // mobile.catalog v2 起是 profiles 结构：视觉学习在 default 与 learning 两个发行档
+    const mobileProfileModes = Object.values(MOBILE.profiles)
+      .flatMap((profile: { modes?: string[] }) => profile.modes ?? []);
+    expect(mobileProfileModes).toContain('visual-learning');
+    const mobileProfilePlugins = Object.values(MOBILE.profiles)
+      .flatMap((profile: { plugins?: string[] }) => profile.plugins ?? []);
+    expect(mobileProfilePlugins).toContain('visual-learning-mode');
     expect(LICENSE).toContain("'visual-learning'");
   });
 });

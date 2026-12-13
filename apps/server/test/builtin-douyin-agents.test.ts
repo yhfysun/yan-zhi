@@ -53,6 +53,8 @@ const KNOWN_TOOL_NAMES = new Set([
   'api_tool_ocr',
   // AI 媒体生成（api-tool-executor 的 SUPPORTED_API_TOOLS，短剧导演同款挂载）
   'api_image_generate', 'api_video_generate', 'api_video_status',
+  // 订阅账号生图（gpt-image-2，2026-12 主线挂载：图文带货封面备用通道）
+  'api_codex_image_generate',
 ]);
 
 describe('抖音运营助手 · id 与场景卡绑定契约', () => {

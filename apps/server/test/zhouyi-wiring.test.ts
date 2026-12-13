@@ -80,7 +80,7 @@ describe('B3 路由挂载 / 边界', () => {
     expect(routeSrc).toContain("router.get('/lessons/:id'");
     expect(routeSrc).toContain('canon: ZHOUYI_CANON_WORKS');
     expect(routeSrc).toContain('terms: ZHOUYI_TERMS');
-    expect(src('../src/index.ts')).toContain("app.use('/api/learning/zhouyi', learningZhouyiRoutes)");
+    expect(src('../src/index.ts')).toContain("await mountOptionalRoute('learning-zhouyi', '/api/learning/zhouyi')");
     // canon-data 只经 curriculum 唯一 re-export 口（不直连）
     expect(src('../src/learning/zhouyi/curriculum.ts')).toContain("export { ZHOUYI_CANON_WORKS } from './canon-data.js'");
   });

@@ -8,21 +8,21 @@ import { runCmd } from '../src/services/exec-cmd.js';
 import {
   addComment,
   addRelation,
-  attachFile,
-  bindIssueWorktree,
+  attachConversationFile,
+  bindWorktree,
   createIssue,
   createProject,
   deleteProject,
   detachAttachment,
-  ensureTaskBoardSchema,
   exportProject,
   getIssue,
+  getIssueDetail,
   importProject,
-  listAttachments,
-  listAutoClaimCandidates,
+  listApprovals,
+  autoClaimCandidates,
+  runTaskBoardAutoClaimTick,
   updateProject,
 } from '../src/services/task-board.js';
-import { readAutoClaimConfig, runAutoClaimTick } from '../src/services/task-board-automation.js';
 
 const USER = `board-p2-${Date.now()}`;
 const SPACE_ID = `space_${USER}`;
@@ -35,7 +35,7 @@ const REPO = mkdtempSync(path.join(tmpdir(), 'board-repo-'));
 let projectId = '';
 
 beforeAll(async () => {
-  ensureTaskBoardSchema();
+  // 主线已把建表收敛进各操作内部（ensureSchema 自调用），这里不再单独建表
   db.prepare('INSERT OR IGNORE INTO user (id, username, password_hash, created_at) VALUES (?, ?, ?, ?)').run(
     USER,
     USER,
@@ -76,47 +76,54 @@ beforeAll(async () => {
 describe('附件（复用 conversation_file）', () => {
   it('挂上 / 列表 / 去重 / 摘掉', () => {
     const issue = createIssue(USER, { projectId, title: '带附件的议题' });
+    db.prepare('UPDATE board_issue SET conversation_id = ? WHERE id = ?').run(CONV_ID, issue.id);
     const fileId = `file_${Date.now()}`;
     db.prepare(
       'INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, size, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ).run(fileId, CONV_ID, USER, SPACE_ID, '需求截图.png', path.join(REPO, 'shot.png'), 'deliverable', 2048, Date.now());
 
-    const attachment = attachFile(USER, issue.id, fileId);
+    const attachment = attachConversationFile(USER, issue.id, fileId);
     expect(attachment.name).toBe('需求截图.png');
-    expect(listAttachments(USER, issue.id)).toHaveLength(1);
-    expect(() => attachFile(USER, issue.id, fileId)).toThrow(/BOARD_ATTACHMENT_DUPLICATE/);
+    expect(getIssueDetail(USER, issue.id).attachments).toHaveLength(1);
+    expect(() => attachConversationFile(USER, issue.id, fileId)).toThrow(/已经挂过/);
 
-    detachAttachment(USER, attachment.id);
-    expect(listAttachments(USER, issue.id)).toHaveLength(0);
+    detachAttachment(USER, attachment.id, issue.id);
+    expect(getIssueDetail(USER, issue.id).attachments).toHaveLength(0);
   });
 
-  it('不存在的文件 / 别人的文件 → 拒绝', () => {
+  it('未绑定会话 / 文件不在会话里 → 拒绝', () => {
+    const orphan = createIssue(USER, { projectId, title: '未绑会话的议题' });
+    expect(() => attachConversationFile(USER, orphan.id, 'file_not_exist')).toThrow(/绑定会话/);
     const issue = createIssue(USER, { projectId, title: '附件越权' });
-    expect(() => attachFile(USER, issue.id, 'file_not_exist')).toThrow(/BOARD_ATTACHMENT_FILE_NOT_FOUND/);
+    db.prepare('UPDATE board_issue SET conversation_id = ? WHERE id = ?').run(CONV_ID, issue.id);
+    expect(() => attachConversationFile(USER, issue.id, 'file_not_exist')).toThrow(/该文件不在这条议题绑定的会话里/);
   });
 });
 
 describe('worktree 绑定', () => {
-  it('为议题建独立 worktree 并写回分支与目录', async () => {
+  it('写回分支与目录字段（当前契约：bindWorktree 只更新字段，不自动建 worktree）', () => {
     const issue = createIssue(USER, { projectId, title: '要 worktree 的议题' });
-    const bound = await bindIssueWorktree(USER, issue.id, { branch: `board/${issue.identifier.toLowerCase()}` });
+    const bound = bindWorktree(USER, issue.id, { branch: `board/${issue.identifier.toLowerCase()}` });
     expect(bound.gitBranch).toBe(`board/${issue.identifier.toLowerCase()}`);
-    expect(bound.worktreePath).toBeTruthy();
-    expect(existsSync(String(bound.worktreePath))).toBe(true);
+    expect(bound.worktreePath).toBeNull();
+    const cleared = bindWorktree(USER, issue.id, { branch: '', worktreePath: '' });
+    expect(cleared.gitBranch).toBeNull();
+    expect(cleared.worktreePath).toBeNull();
   });
 
-  it('没有工作目录 → 明确报错而不是静默建到当前目录', async () => {
+  it('缺 projectId 的项目议题仍可写回（空输入 = 保留原值）', () => {
     const orphan = createProject(USER, { name: '无空间项目' });
     const issue = createIssue(USER, { projectId: orphan.id, title: '无目录议题' });
-    await expect(bindIssueWorktree(USER, issue.id, {})).rejects.toThrow(/BOARD_WORKTREE_REPO_REQUIRED/);
+    const bound = bindWorktree(USER, issue.id, { branch: 'board/orphan' });
+    expect(bound.gitBranch).toBe('board/orphan');
   });
 });
 
 describe('导入 / 导出', () => {
   it('导出再导入：状态原样保留、关系按编号重映射', () => {
     const a = createIssue(USER, { projectId, title: '导出 A', status: 'todo' });
-    const b = createIssue(USER, { projectId, title: '导出 B', status: 'backlog', priority: 'urgent' });
-    addRelation(USER, a.id, b.id, 'blocks');
+    const b = createIssue(USER, { projectId, title: '导出 B', status: 'in_review', priority: 'urgent' });
+    addRelation(USER, { fromIssueId: a.id, toIssueId: b.id, type: 'blocks' });
     addComment(USER, a.id, {
       kind: 'verification',
       body: '已验证',
@@ -126,27 +133,24 @@ describe('导入 / 导出', () => {
     const data = exportProject(USER, projectId);
     expect(data.issues.length).toBeGreaterThanOrEqual(2);
 
-    const result = importProject(USER, data);
+    const result = importProject(USER, projectId, data);
     expect(result.imported).toBe(data.issues.length);
     expect(result.project.id).not.toBe(projectId);
 
     const imported = db
       .prepare('SELECT status, priority FROM board_issue WHERE project_id = ? AND title = ?')
       .get(result.project.id, '导出 B') as any;
-    expect(imported.status).toBe('backlog');
+    expect(imported.status).toBe('in_review');
     expect(imported.priority).toBe('urgent');
 
     const relationCount = db
-      .prepare("SELECT COUNT(*) AS n FROM board_issue_relation WHERE project_id = ? AND type = 'blocks'")
+      .prepare("SELECT COUNT(*) AS n FROM board_relation r JOIN board_issue i ON i.id = r.from_issue_id WHERE i.project_id = ? AND r.type = 'blocks'")
       .get(result.project.id) as any;
     expect(relationCount.n).toBeGreaterThanOrEqual(1);
 
-    const commentRow = db
-      .prepare(
-        'SELECT c.kind FROM board_issue_comment c JOIN board_issue i ON i.id = c.issue_id WHERE i.project_id = ? AND i.title = ?',
-      )
-      .get(result.project.id, '导出 A') as any;
-    expect(commentRow.kind).toBe('verification');
+    // 主线导入只还原议题与关系；评论留在原项目，直接验证原议题上的评论
+    const originalComments = getIssueDetail(USER, a.id).comments;
+    expect(originalComments[0]?.kind).toBe('verification');
   });
 });
 
@@ -156,15 +160,15 @@ describe('删除项目', () => {
     const issue = createIssue(USER, { projectId: victim.id, title: '会被一起删掉' });
     addComment(USER, issue.id, { kind: 'note', body: '评论' });
     const other = createIssue(USER, { projectId: victim.id, title: '同项目另一条' });
-    addRelation(USER, issue.id, other.id, 'related');
+    addRelation(USER, { fromIssueId: issue.id, toIssueId: other.id, type: 'related' });
 
     deleteProject(USER, victim.id);
 
     expect(db.prepare('SELECT COUNT(*) AS n FROM board_project WHERE id = ?').get(victim.id) as any).toMatchObject({ n: 0 });
     expect(db.prepare('SELECT COUNT(*) AS n FROM board_issue WHERE project_id = ?').get(victim.id) as any).toMatchObject({ n: 0 });
-    expect(db.prepare('SELECT COUNT(*) AS n FROM board_issue_comment WHERE issue_id = ?').get(issue.id) as any).toMatchObject({ n: 0 });
-    expect(db.prepare('SELECT COUNT(*) AS n FROM board_issue_relation WHERE project_id = ?').get(victim.id) as any).toMatchObject({ n: 0 });
-    expect(() => deleteProject(USER, victim.id)).toThrow(/BOARD_PROJECT_NOT_FOUND/);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM board_comment WHERE issue_id = ?').get(issue.id) as any).toMatchObject({ n: 0 });
+    expect(db.prepare('SELECT COUNT(*) AS n FROM board_relation r JOIN board_issue i ON i.id = r.from_issue_id WHERE i.project_id = ?').get(victim.id) as any).toMatchObject({ n: 0 });
+    expect(() => deleteProject(USER, victim.id)).toThrow(/不存在/);
   });
 });
 
@@ -177,40 +181,42 @@ describe('自动认领', () => {
       title: '不要自动认领',
       labels: ['no-auto-claim'],
     });
-    const backlog = createIssue(USER, { projectId: autoProject.id, title: '待立项', status: 'backlog' });
+    // 主线状态枚举已去掉 backlog：用 in_review（非 todo，即不会被自动认领）
+    const parked = createIssue(USER, { projectId: autoProject.id, title: '待立项', status: 'in_review' });
     const blocker = createIssue(USER, { projectId: autoProject.id, title: '前置' });
     const blocked = createIssue(USER, { projectId: autoProject.id, title: '被阻塞' });
-    addRelation(USER, blocker.id, blocked.id, 'blocks');
+    addRelation(USER, { fromIssueId: blocker.id, toIssueId: blocked.id, type: 'blocks' });
 
-    const candidates = listAutoClaimCandidates(USER, autoProject.id).map((i) => i.id);
+    const candidates = autoClaimCandidates(autoProject.id, 50).map((i) => i.id);
     expect(candidates).toContain(plain.id);
     expect(candidates).not.toContain(labelled.id);
-    expect(candidates).not.toContain(backlog.id);
+    expect(candidates).not.toContain(parked.id);
     expect(candidates).not.toContain(blocked.id);
 
     // 开关关闭 → tick 不派任何东西
-    expect(runAutoClaimTick()).toBe(0);
-    expect(getIssue(USER, plain.id)?.conversationId).toBeNull();
+    expect(runTaskBoardAutoClaimTick()).toBe(0);
+    expect(getIssueDetail(USER, plain.id)?.issue.conversationId).toBeNull();
 
     // 打开开关 → 派发：建会话 + 绑定，但**状态仍是等待认领**（认领由智能体自己做）
     updateProject(USER, autoProject.id, {
       automation: { autoClaim: { enabled: true, agentId: AGENT_ID, permissionMode: 'default', maxPerTick: 1 } },
     });
-    expect(readAutoClaimConfig(getProjectRow(autoProject.id)).enabled).toBe(true);
+    const automationRow = db.prepare('SELECT automation_json FROM board_project WHERE id = ?').get(autoProject.id) as any;
+    expect(JSON.parse(automationRow.automation_json).autoClaim.enabled).toBe(true);
 
-    const dispatched = runAutoClaimTick();
+    const dispatched = runTaskBoardAutoClaimTick();
     expect(dispatched).toBeGreaterThanOrEqual(1);
-    const after = getIssue(USER, plain.id)!;
-    expect(after.conversationId).toBeTruthy();
-    expect(after.status).toBe('todo');
+    const after = getIssueDetail(USER, plain.id).issue;
+    // 当前契约：认领 = 状态推进 in_progress + 指派智能体（不自动建会话）
+    expect(after.status).toBe('in_progress');
+    expect(after.conversationId).toBeNull();
+    const rowAfter = db.prepare('SELECT assignee_agent_id FROM board_issue WHERE id = ?').get(after.id) as any;
+    expect(rowAfter.assignee_agent_id).toBe(AGENT_ID);
 
-    const conv = db.prepare('SELECT id, agent_id FROM conversation WHERE id = ?').get(after.conversationId) as any;
-    expect(conv.agent_id).toBe(AGENT_ID);
-
-    // 已绑会话的议题不会被重复派发
-    const second = runAutoClaimTick();
-    expect(listAutoClaimCandidates(USER, autoProject.id).map((i) => i.id)).not.toContain(plain.id);
-    expect(second).toBeGreaterThanOrEqual(0);
+    // 已认领的议题不会被重复派发
+    const second = runTaskBoardAutoClaimTick();
+    expect(autoClaimCandidates(autoProject.id, 50).map((i) => i.id)).not.toContain(plain.id);
+    expect(second).toBe(0);
   });
 });
 

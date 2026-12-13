@@ -12,6 +12,7 @@ import {
   SUBJECT_COACH_AGENT_ID,
   LEARNING_AGENT_BUILTIN_TOOLS,
   LEARNING_RESEARCH_TOOL_IDS,
+  LEARNING_MODEL_TOOL_IDS,
   LEARNING_AGENT_SYSTEM_PROMPT,
   CULTURE_COACH_SYSTEM_PROMPT,
   MUSIC_COACH_SYSTEM_PROMPT,
@@ -78,6 +79,7 @@ describe('全科学习陪练 · 22 科通用入口', () => {
     expect(JSON.parse(String(def?.builtin_tool_ids))).toEqual([
       ...LEARNING_AGENT_BUILTIN_TOOLS,
       ...LEARNING_RESEARCH_TOOL_IDS,
+      ...LEARNING_MODEL_TOOL_IDS,
     ]);
     expect(def?.force_sync).toBe(true);
     expect(String(def?.system_prompt)).toContain(LEARNING_PROMPT_CONTEXT_MARK);

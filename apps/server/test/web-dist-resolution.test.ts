@@ -70,12 +70,23 @@ describe('前端静态资源解析（2026-10-11 根治 dev 被旧快照冒充）
   });
 
   it('★★ main.cjs：dev 分支不得注入 WEB_DIST，生产分支必须保留', () => {
-    // 统计 WEB_DIST 赋值点：只应剩生产分支那一处
-    const assigns = MAIN_SRC.match(/WEB_DIST:\s*path\.join\(/g) || [];
-    expect(assigns.length, '★ main.cjs 中 WEB_DIST 注入点数量异常（预期仅生产分支 1 处）')
-      .toBe(1);
-    expect(MAIN_SRC, '★ 生产分支的 WEB_DIST 注入丢失 —— 安装版局域网访问会失效')
-      .toContain("WEB_DIST: path.join(process.resourcesPath, 'server', 'web-dist')");
+    // 主线把解析逻辑抽进 web-dist.cjs（resolveWebDistDir），main.cjs 只保留
+    // 单个注入点（WEB_DIST: WEB_DIST_DIR）。两类合法形态都认：旧字面量与新委托。
+    const literalAssigns = MAIN_SRC.match(/WEB_DIST:\s*path\.join\(/g) || [];
+    const delegatedAssigns = MAIN_SRC.match(/WEB_DIST:\s*WEB_DIST_DIR\b/g) || [];
+    expect(
+      literalAssigns.length + delegatedAssigns.length,
+      '★ main.cjs 中 WEB_DIST 注入点数量异常（预期仅生产分支 1 处）',
+    ).toBe(1);
+    if (literalAssigns.length === 0) {
+      // 新形态：生产路径解析必须落在 web-dist.cjs 的 packaged 分支里
+      const WEB_DIST_SRC = readFileSync(resolve(__dirname, '..', '..', 'desktop', 'web-dist.cjs'), 'utf8');
+      expect(WEB_DIST_SRC, '★ web-dist.cjs 丢失生产 resources/server/web-dist 解析 —— 安装版局域网访问会失效')
+        .toContain("path.join(resourcesPath, 'server', 'web-dist')");
+    } else {
+      expect(MAIN_SRC, '★ 生产分支的 WEB_DIST 注入丢失 —— 安装版局域网访问会失效')
+        .toContain("WEB_DIST: path.join(process.resourcesPath, 'server', 'web-dist')");
+    }
     // dev 分支那个从未存在的 apps/web/dist 相对路径不得再出现
     expect(MAIN_SRC, "★ dev 分支仍在注入 apps/web/dist（该目录从不存在的死路径）")
       .not.toMatch(/WEB_DIST:\s*path\.join\(\s*__dirname\s*,\s*'\.\.'\s*,\s*'\.\.'\s*,\s*'apps'\s*,\s*'web'\s*,\s*'dist'\s*\)/);
