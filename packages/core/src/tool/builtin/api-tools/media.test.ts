@@ -11,7 +11,11 @@ describe('media API tools · drama production', () => {
   it('exposes the shared drama_project state and output recording contract', () => {
     const tool = toolsOf().find((item) => item.name === 'drama_project');
     expect(tool).toBeTruthy();
-    expect(tool.inputSchema.properties.op.enum).toEqual(['get', 'save', 'patch_shot', 'record_output', 'link_clip']);
+    expect(tool.inputSchema.properties.op.enum.slice(0, 5))
+      .toEqual(['get', 'save', 'patch_shot', 'record_output', 'link_clip']);
+    // P2 起扩了受控 op（外部渲染/确认单/批量队列等），向后兼容保留前 5 个
+    expect(tool.inputSchema.properties.op.enum).toContain('external_render_submit');
+    expect(tool.inputSchema.properties.op.enum).toContain('batch_queue');
     expect(tool.inputSchema.properties.output.properties.kind.enum).toEqual(['image', 'video', 'audio', 'subtitle', 'final']);
     expect(tool.inputSchema.properties.clipProjectId).toBeTruthy();
   });

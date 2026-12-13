@@ -22,6 +22,10 @@ export * from './learning/visual-learning-scenes';
 export * from './learning/visual-mode-packages';
 // 视觉学习 · 参数化教学模型（ygeo 内核按 sceneId 现场生成）
 export * from './learning/visual-learning-models';
+// 视觉学习 · 热学/机械波/磁场合成场景模型（ThermalStage 等的数据契约）
+export * from './learning/physics-stage-models';
+// UI 直接引用的内核资产类型（geometry 主体经 ygeo 命名空间导出）
+export type { KernelAsset, KernelAssetFacts } from './geometry/asset';
 
 // 内置模型价格参考表（纯数据，与厂商目录同层）
 // ★ P0 必备：没有价格数据 ⇒ 费用恒 ¥0 ⇒ 阈值永不触发（见 model-pricing-presets.ts 文件头）

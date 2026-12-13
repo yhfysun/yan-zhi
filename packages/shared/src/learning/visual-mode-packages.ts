@@ -21,12 +21,73 @@ export const CUSTOM_VISUAL_MODE_ICONS = [
 
 export type CustomVisualModeIcon = typeof CUSTOM_VISUAL_MODE_ICONS[number];
 
+/**
+ * 作者台知识游戏白名单（数据先行：只有列在这里的游戏才会出现在作者台选择器，
+ * 未登记引用在归一化时静默过滤，不执行任何导入包内容）。
+ */
+export const CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES = [
+  {
+    gameRef: 'game.sorting-dispatch.v1',
+    name: '排序分派挑战',
+    description: '按优先级排序并分派任务，练稳定排序思想',
+  },
+] as const;
+
+export type CustomVisualModeGameRef = typeof CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES[number]['gameRef'];
+
+const GAME_REFS = new Set<string>(
+  CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES.map((game) => game.gameRef),
+);
+
+/** 模式内的活动条目：白名单场景或白名单知识游戏 */
+export type CustomVisualModeActivity =
+  | { activityId: string; kind: 'scene'; sceneId: VisualLearningSceneId }
+  | { activityId: string; kind: 'knowledge-game'; gameRef: CustomVisualModeGameRef };
+
+function normalizeActivities(source: unknown, sceneIds: VisualLearningSceneId[]): CustomVisualModeActivity[] {
+  const validScenes = new Set(sceneIds);
+  const fromSource: CustomVisualModeActivity[] = [];
+  if (Array.isArray(source)) {
+    for (const item of source) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const record = item as Record<string, unknown>;
+      if (record.kind === 'scene') {
+        const sceneId = record.sceneId;
+        if (typeof sceneId !== 'string' || !validScenes.has(sceneId as VisualLearningSceneId)) continue;
+        fromSource.push({
+          activityId: `scene.${sceneId}`,
+          kind: 'scene',
+          sceneId: sceneId as VisualLearningSceneId,
+        });
+        continue;
+      }
+      if (record.kind === 'knowledge-game') {
+        const gameRef = record.gameRef;
+        if (typeof gameRef !== 'string' || !GAME_REFS.has(gameRef)) continue;
+        fromSource.push({
+          activityId: gameRef,
+          kind: 'knowledge-game',
+          gameRef: gameRef as CustomVisualModeGameRef,
+        });
+      }
+    }
+  }
+  if (fromSource.length) return fromSource;
+  // 旧版包只存 sceneIds：按存储顺序派生场景活动列表
+  return sceneIds.map((sceneId) => ({
+    activityId: `scene.${sceneId}`,
+    kind: 'scene' as const,
+    sceneId,
+  }));
+}
+
 export type CustomVisualMode = {
   id: string;
   name: string;
   icon: CustomVisualModeIcon;
   description: string;
   sceneIds: VisualLearningSceneId[];
+  activities: CustomVisualModeActivity[];
   createdAt: number;
   updatedAt: number;
 };
@@ -103,6 +164,7 @@ export function normalizeCustomVisualMode(
     return { ok: false, error: '至少选择一个有效场景' };
   }
   const createdAt = normalizeTimestamp(source.createdAt, now);
+  const activities = normalizeActivities(source.activities, sceneIds);
   return {
     ok: true,
     mode: {
@@ -111,6 +173,7 @@ export function normalizeCustomVisualMode(
       icon: iconValue,
       description,
       sceneIds,
+      activities,
       createdAt,
       updatedAt: normalizeTimestamp(source.updatedAt, createdAt),
     },

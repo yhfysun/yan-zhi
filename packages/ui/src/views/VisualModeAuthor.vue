@@ -26,6 +26,7 @@ import {
 } from '@element-plus/icons-vue';
 import {
   CUSTOM_VISUAL_MODE_ICONS,
+  CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES,
   VISUAL_LEARNING_SCENES,
   buildCustomVisualModePackage,
   createCustomVisualModeId,
@@ -33,6 +34,8 @@ import {
   parseCustomVisualModePackage,
   visualLearningSceneKindLabel as sceneKindLabel,
   type CustomVisualMode,
+  type CustomVisualModeActivity,
+  type CustomVisualModeGameRef,
   type CustomVisualModeIcon,
   type VisualLearningSceneId,
   type VisualLearningSubject,
@@ -91,6 +94,55 @@ const selectedScenes = computed(() => {
   return VISUAL_LEARNING_SCENES.filter((scene) => selected.has(scene.id));
 });
 
+const sceneTitleById = new Map(
+  VISUAL_LEARNING_SCENES.map((scene) => [scene.id, scene.title]),
+);
+function activityLabel(activity: CustomVisualModeActivity): string {
+  if (activity.kind === 'scene') return sceneTitleById.get(activity.sceneId) || activity.sceneId;
+  const game = CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES.find((item) => item.gameRef === activity.gameRef);
+  return game ? game.name : activity.gameRef;
+}
+
+function setDraftActivities(activities: CustomVisualModeActivity[]): void {
+  draft.activities = activities;
+  draft.sceneIds = activities
+    .flatMap((activity) => activity.kind === 'scene' ? [activity.sceneId as VisualLearningSceneId] : []);
+}
+
+function moveActivity(activityId: string, offset: -1 | 1): void {
+  const index = draft.activities.findIndex((activity) => activity.activityId === activityId);
+  const target = index + offset;
+  if (index < 0 || target < 0 || target >= draft.activities.length) return;
+  const next = [...draft.activities];
+  [next[index], next[target]] = [next[target], next[index]];
+  setDraftActivities(next);
+  error.value = '';
+}
+
+function removeActivity(activityId: string): void {
+  if (draft.activities.length <= 1) {
+    error.value = '至少需要保留一个活动';
+    message.value = '';
+    return;
+  }
+  setDraftActivities(draft.activities.filter((activity) => activity.activityId !== activityId));
+  error.value = '';
+}
+
+function toggleGame(gameRef: CustomVisualModeGameRef, event: Event): void {
+  const checked = (event.target as HTMLInputElement).checked;
+  if (checked) {
+    if (draft.activities.some((activity) => activity.activityId === gameRef)) return;
+    setDraftActivities([
+      ...draft.activities,
+      { activityId: gameRef, kind: 'knowledge-game', gameRef },
+    ]);
+  } else {
+    setDraftActivities(draft.activities.filter((activity) => activity.activityId !== gameRef));
+  }
+  error.value = '';
+}
+
 function createDraft(): CustomVisualMode {
   const now = Date.now();
   return {
@@ -99,6 +151,11 @@ function createDraft(): CustomVisualMode {
     icon: 'DataAnalysis',
     description: '从白名单场景中组合自己的学习工作区。',
     sceneIds: ['quadratic', 'kinematics'],
+    activities: (['quadratic', 'kinematics'] as const).map((sceneId) => ({
+      activityId: `scene.${sceneId}`,
+      kind: 'scene' as const,
+      sceneId,
+    })),
     createdAt: now,
     updatedAt: now,
   };
@@ -108,6 +165,7 @@ function replaceDraft(mode: CustomVisualMode): void {
   Object.assign(draft, {
     ...mode,
     sceneIds: [...mode.sceneIds],
+    activities: mode.activities.map((activity) => ({ ...activity })),
   });
   selectedId.value = mode.id;
   deleteArmed.value = false;
@@ -128,13 +186,19 @@ function selectMode(id: string): void {
 
 function toggleScene(sceneId: VisualLearningSceneId): void {
   const selected = draft.sceneIds.includes(sceneId);
-  if (selected && draft.sceneIds.length === 1) {
+  if (selected && draft.activities.length === 1) {
     error.value = '自定义模式至少需要保留一个场景';
     return;
   }
-  draft.sceneIds = selected
-    ? draft.sceneIds.filter((id) => id !== sceneId)
-    : [...draft.sceneIds, sceneId];
+  if (selected) {
+    setDraftActivities(draft.activities.filter((activity) =>
+      !(activity.kind === 'scene' && activity.sceneId === sceneId)));
+  } else {
+    setDraftActivities([
+      ...draft.activities,
+      { activityId: `scene.${sceneId}`, kind: 'scene', sceneId },
+    ]);
+  }
   error.value = '';
 }
 
@@ -358,6 +422,74 @@ onMounted(() => {
                 </span>
               </label>
             </section>
+          </div>
+        </div>
+
+        <div class="visual-author-section">
+          <header>
+            <div>
+              <span>活动编排</span>
+              <h2>调整模式内活动顺序</h2>
+            </div>
+            <small>{{ draft.activities.length }} 个活动</small>
+          </header>
+          <ul class="visual-author-activities">
+            <li
+              v-for="(activity, index) in draft.activities"
+              :key="activity.activityId"
+              :data-activity-id="activity.activityId"
+            >
+              <span class="visual-author-activity-kind">
+                {{ activity.kind === 'scene' ? '场景' : '知识游戏' }}
+              </span>
+              <b>{{ activityLabel(activity) }}</b>
+              <span class="visual-author-activity-actions">
+                <button
+                  type="button"
+                  :data-activity-up="activity.activityId"
+                  :disabled="index === 0"
+                  aria-label="上移活动"
+                  @click="moveActivity(activity.activityId, -1)"
+                >↑</button>
+                <button
+                  type="button"
+                  :data-activity-down="activity.activityId"
+                  :disabled="index === draft.activities.length - 1"
+                  aria-label="下移活动"
+                  @click="moveActivity(activity.activityId, 1)"
+                >↓</button>
+                <button
+                  type="button"
+                  :data-activity-remove="activity.activityId"
+                  aria-label="移除活动"
+                  @click="removeActivity(activity.activityId)"
+                >移除</button>
+              </span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="visual-author-section">
+          <header>
+            <div>
+              <span>知识游戏</span>
+              <h2>把白名单内的知识游戏加入模式</h2>
+            </div>
+            <small>仅内置白名单</small>
+          </header>
+          <div class="visual-author-games">
+            <label v-for="game in CUSTOM_VISUAL_MODE_KNOWLEDGE_GAMES" :key="game.gameRef">
+              <input
+                type="checkbox"
+                :checked="draft.activities.some((activity) =>
+                  activity.kind === 'knowledge-game' && activity.gameRef === game.gameRef)"
+                @change="toggleGame(game.gameRef, $event)"
+              />
+              <span>
+                <b>{{ game.name }}</b>
+                <small>{{ game.description }}</small>
+              </span>
+            </label>
           </div>
         </div>
 

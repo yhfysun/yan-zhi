@@ -14,9 +14,11 @@ import {
   Pause,
   Play,
   Presentation,
+  Ruler,
   RotateCcw,
   Settings2,
   Sparkles,
+  Triangle,
   X,
   Zap,
 } from 'lucide-vue-next';
@@ -33,6 +35,7 @@ import {
   type SurfaceParameters,
   type VisualLearningSceneId,
   type VisualLearningSubject,
+  type CustomVisualModeActivity,
 } from '@yan-zhi/shared';
 import QuadraticStage from './QuadraticStage.vue';
 import KinematicsStage from './KinematicsStage.vue';
@@ -53,6 +56,7 @@ const props = withDefaults(defineProps<{
   initialSceneId?: VisualLearningSceneId;
   contextCourse?: string;
   sceneIds?: readonly VisualLearningSceneId[];
+  activities?: readonly CustomVisualModeActivity[];
   modeTitle?: string;
   modeDescription?: string;
   profileMode?: boolean;
@@ -63,6 +67,7 @@ const props = withDefaults(defineProps<{
   initialSceneId: undefined,
   contextCourse: '',
   sceneIds: () => [],
+  activities: () => [],
   modeTitle: '',
   modeDescription: '',
   profileMode: false,
@@ -157,15 +162,21 @@ const sceneSubjects = computed(() => [
   '全部' as const,
   ...ALL_SUBJECTS.filter((subject) => effectiveSubjects.value.includes(subject)),
 ]);
-const profileSceneIds = computed(() =>
-  [...new Set(props.sceneIds.filter((id) =>
-    VISUAL_LEARNING_SCENES.some((scene) => scene.id === id),
-  ))],
-);
+const profileSceneIds = computed(() => {
+  // 作者台活动顺序优先：场景活动按编排顺序渲染，游戏活动不产生场景页
+  const fromActivities = props.activities
+    .flatMap((activity) => activity.kind === 'scene' ? [activity.sceneId] : [])
+    .filter((id) => VISUAL_LEARNING_SCENES.some((scene) => scene.id === id));
+  const ids = fromActivities.length ? fromActivities : props.sceneIds;
+  return [...new Set(ids)];
+});
 const profileMode = computed(() => props.profileMode || profileSceneIds.value.length > 0);
 const profileScenes = computed(() => {
-  const selected = new Set(profileSceneIds.value);
-  return VISUAL_LEARNING_SCENES.filter((scene) => selected.has(scene.id));
+  const sceneById = new Map(VISUAL_LEARNING_SCENES.map((scene) => [scene.id, scene]));
+  return profileSceneIds.value.flatMap((id) => {
+    const scene = sceneById.get(id);
+    return scene ? [scene] : [];
+  });
 });
 const effectiveSubjects = computed<VisualSubject[]>(() => {
   if (profileMode.value) {
@@ -202,6 +213,8 @@ const SCENE_ICONS = {
   circuit: Zap,
   'probability-distribution': Activity,
   optics: Sparkles,
+  'mechanical-fit': Ruler,
+  'prism-geometry': Triangle,
 } as const;
 
 function readCompletedScenes(): VisualLearningSceneId[] {

@@ -11,7 +11,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 const clipboardRead = vi.fn(async () => ({ value: '', type: 'text' as string }));
-const clipboardWrite = vi.fn(async (_options?: { string?: string }) => undefined);
+const clipboardWrite = vi.fn(async (_options?: unknown) => undefined);
 const appListeners: Array<(s: unknown) => void> = [];
 
 vi.mock('@capacitor/core', () => ({
