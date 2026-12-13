@@ -152,6 +152,12 @@ export function resolveWorkspacePythonScript(rel: string, workspaceDir?: string)
 export function withUtf8Output(env: Record<string, string>): Record<string, string> {
   env.PYTHONIOENCODING = env.PYTHONIOENCODING || 'utf-8';
   env.PYTHONUTF8 = env.PYTHONUTF8 || '1';
+  // ★ 打包瘦身配套：把字节码缓存重定向到可写临时目录（Python 3.8+ 的 PYTHONPYCACHEPREFIX）。
+  //   安装包已剔除 `__pycache__`/`*.pyc`（省 ~5000 文件 → NSIS 安装更快、包更小）；Program Files
+  //   只读，Python 就地写 .pyc 会失败并每次重编拖慢启动，故统一落到临时可写缓存、跨进程复用。
+  if (!env.PYTHONPYCACHEPREFIX) {
+    try { env.PYTHONPYCACHEPREFIX = path.join(os.tmpdir(), 'yanzhi-pycache'); } catch { /* 拿不到就不设 */ }
+  }
   return env;
 }
 
