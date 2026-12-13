@@ -419,4 +419,51 @@ const totalBytes = (() => {
   return sum;
 })();
 
+// ── Python 运行时打成单归档（安装阶段只写 1 个文件 → 安装提速；首启解压到用户目录，版本戳跳过重刷）──
+// 归档内容 = 已按 yml filter 剔除过冗余的 resources/python + resources/python-tools。
+// 这里用 bsdtar（Win10+ 自带 tar.exe）产 zip；stamp = zip 内容 sha256 前 16 位，写进 python-runtime.json。
+// 运行期解析见 packages/core/src/tool/builtin/python-runtime.ts。
+;(function packagePythonRuntimeArchive() {
+  const resDir = path.join(desktopDir, 'resources');
+  const pyDir = path.join(resDir, 'python');
+  const toolsDir = path.join(resDir, 'python-tools');
+  if (!fs.existsSync(pyDir)) {
+    console.log('[prepare-server-runtime] 无 resources/python，跳过 Python 归档');
+    return;
+  }
+  const crypto = require('crypto');
+  const zipPath = path.join(resDir, 'python-runtime.zip');
+  const jsonPath = path.join(resDir, 'python-runtime.json');
+  // 打包期再挡一道冗余（与 yml filter 同口径，双保险）：bsdtar --exclude 按路径分量匹配。
+  const excludes = [
+    '--exclude', '*__pycache__*', '--exclude', '*.pyc', '--exclude', '*.pyo',
+    '--exclude', '*/tests', '--exclude', '*/tests/*', '--exclude', '*.pdb',
+    '--exclude', '*.pyi', '--exclude', '*/include', '--exclude', '*/include/*',
+    '--exclude', '*.h', '--exclude', '*/tcl', '--exclude', '*/tcl/*',
+    '--exclude', '*/tkinter', '--exclude', '*/tkinter/*', '--exclude', '*_tkinter.pyd',
+  ];
+  const members = ['python'];
+  if (fs.existsSync(toolsDir)) members.push('python-tools');
+  try { fs.rmSync(zipPath, { force: true }); } catch { /* 首次 */ }
+  try {
+    execFileSync('tar.exe', ['-acf', zipPath, '-C', resDir, ...excludes, ...members], {
+      stdio: 'inherit',
+      timeout: 15 * 60 * 1000,
+    });
+  } catch (err) {
+    throw new Error(
+      `[prepare-server-runtime] Python 归档失败（tar.exe）：${err && err.message}\n` +
+        '请确认系统自带 tar.exe（Win10 1803+）。',
+    );
+  }
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(zipPath)).digest('hex');
+  fs.writeFileSync(
+    jsonPath,
+    JSON.stringify({ stamp: hash.slice(0, 16), createdAt: new Date().toISOString() }, null, 2),
+  );
+  console.log(
+    `[prepare-server-runtime] Python 归档: ${(fs.statSync(zipPath).size / 1048576).toFixed(1)}MB stamp=${hash.slice(0, 16)}`,
+  );
+})();
+
 console.log(`[prepare-server-runtime] OK: ${(totalBytes / 1024 / 1024).toFixed(1)} MB`);

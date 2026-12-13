@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as crypto from 'crypto';
+import { execFileSync } from 'child_process';
 import type { McpCallResult } from '../../mcp/client';
 import { getPlatformAdapter } from '../../platform/types';
 import { capToolOutput } from './output-cap';
@@ -18,14 +19,77 @@ function fileUrlToLocalPath(u: string): string {
   return /^\/[A-Za-z]:/.test(p) ? p.slice(1) : p;
 }
 
-/** 取打包的 Python 解释器路径（仅打包环境有效） */
-export function getBundledPythonPath(): string | null {
+/**
+ * Python 运行时单归档 → 用户目录解压（安装提速：安装只写 1 个 zip，首启解压一次）。
+ *
+ * 布局：包内 `resources/python-runtime.zip`（含 `python/` 与 `python-tools/`）+ `python-runtime.json`{stamp}。
+ * 解压目标 `%LOCALAPPDATA%/yan-zhi/python/<stamp>`（可写、跨升级复用；stamp 变才重解）。
+ * 兼容旧布局：若包内没有归档但 `resources/python/python.exe` 直接存在（老包/dev），按原样用 resources 根。
+ * 全程 try/catch：任何失败都返回 null → 上层回退系统 python，绝不因解压问题崩启动。
+ */
+let pythonHomeCache: string | null | undefined;
+function pyExeUnder(root: string): string {
+  return process.platform === 'win32'
+    ? path.join(root, 'python', 'python.exe')
+    : path.join(root, 'python', 'bin', 'python3');
+}
+function ensurePythonRuntimeHome(): string | null {
+  if (pythonHomeCache !== undefined) return pythonHomeCache;
   try {
     const res = (process as unknown as { resourcesPath?: string }).resourcesPath;
-    if (!res) return null;
-    const p = process.platform === 'win32'
-      ? path.join(res, 'python', 'python.exe')
-      : path.join(res, 'python', 'bin', 'python3');
+    if (!res) { pythonHomeCache = null; return null; }
+    const zipPath = path.join(res, 'python-runtime.zip');
+    const jsonPath = path.join(res, 'python-runtime.json');
+    // 旧布局兼容：无归档但 resources/python 直接可用 → home = resources 根
+    if (!fs.existsSync(zipPath) || !fs.existsSync(jsonPath)) {
+      pythonHomeCache = fs.existsSync(pyExeUnder(res)) ? res : null;
+      return pythonHomeCache;
+    }
+    const stamp = String(JSON.parse(fs.readFileSync(jsonPath, 'utf8')).stamp || '').trim();
+    if (!stamp) { pythonHomeCache = null; return null; }
+    const base = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'yan-zhi', 'python');
+    const home = path.join(base, stamp);
+    if (fs.existsSync(pyExeUnder(home))) { pythonHomeCache = home; return home; }
+    // 解压到临时目录再原子移入（并发/中断安全）
+    const tmp = path.join(base, `.tmp-${stamp}-${process.pid}`);
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      fs.mkdirSync(tmp, { recursive: true });
+      execFileSync('tar.exe', ['-xf', zipPath, '-C', tmp], { timeout: 10 * 60 * 1000, stdio: 'ignore' });
+      if (!fs.existsSync(pyExeUnder(tmp))) throw new Error('解压后未找到 python.exe');
+      fs.mkdirSync(home, { recursive: true });
+      for (const sub of ['python', 'python-tools']) {
+        const from = path.join(tmp, sub);
+        if (!fs.existsSync(from)) continue;
+        const to = path.join(home, sub);
+        try { fs.renameSync(from, to); } catch { fs.cpSync(from, to, { recursive: true }); }
+      }
+      fs.rmSync(tmp, { recursive: true, force: true });
+      pythonHomeCache = home;
+      return home;
+    } catch (err) {
+      try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 忽略 */ }
+      console.warn('[python-runtime] 解压内置 Python 归档失败，回退系统 python:', err && (err as Error).message);
+      pythonHomeCache = fs.existsSync(pyExeUnder(res)) ? res : null;
+      return pythonHomeCache;
+    }
+  } catch {
+    pythonHomeCache = null;
+    return null;
+  }
+}
+
+/** 后台预热：应用/服务启动时调用，让首启解压与用户操作重叠，避免首次 python 工具调用卡顿。 */
+export function warmupBundledPythonRuntime(): void {
+  try { ensurePythonRuntimeHome(); } catch { /* 预热失败无妨，运行期会再试 */ }
+}
+
+/** 取打包的 Python 解释器路径（仅打包环境有效；优先单归档解压到用户目录的那份） */
+export function getBundledPythonPath(): string | null {
+  try {
+    const home = ensurePythonRuntimeHome();
+    if (!home) return null;
+    const p = pyExeUnder(home);
     return fs.existsSync(p) ? p : null;
   } catch {
     return null;
@@ -46,6 +110,12 @@ function hasEntries(dir: string): boolean {
  *  dev: 编译产物同级（dist/tool/builtin/python-scripts），仓库源码未拷贝时回退 src 同级目录 */
 export function getPythonToolsDir(): string | null {
   try {
+    // 优先单归档解压到用户目录的 python-tools（与 getBundledPythonPath 同源）
+    const home = ensurePythonRuntimeHome();
+    if (home) {
+      const fromHome = path.join(home, 'python-tools');
+      if (fs.existsSync(fromHome) && hasEntries(fromHome)) return fromHome;
+    }
     const res = (process as unknown as { resourcesPath?: string }).resourcesPath;
     if (res) {
       const prod = path.join(res, 'python-tools');

@@ -177,33 +177,14 @@ extraResources:
   # tasks/game-studio-self-developed/plan.md）。参考源码仅保留在 build/game-studio/git-source，
   # 属调研资料，不进发行包。
 
-  # 内置 Python 运行时（python-build-standalone，离线可用）—— 由 scripts/build-python-runtime.mjs 生成
-  - from: resources/python
-    to: python
-    # ★ 打包瘦身（运行期用不到的纯冗余，剔除不影响 python 功能；dev 源码树不动）：
-    #   tests/ 测试套件、*.pdb 调试符号、*.pyi 类型桩、include/ 与 *.h C 头文件。
-    #   实测省 ~120MB / ~4600 文件 → NSIS 逐文件写入骤减、安装更快、包更小。
-    filter:
-      - "**/*"
-      - "!**/tests/**"
-      - "!**/__pycache__/**"
-      - "!**/*.pyc"
-      - "!**/*.pdb"
-      - "!**/*.pyi"
-      - "!**/include/**"
-      - "!**/*.h"
-  # 随包 Python 脚本（doyz / security / pdf_preview）+ 预烤依赖（同目录 site-packages）
-  - from: resources/python-tools
-    to: python-tools
-    filter:
-      - "**/*"
-      - "!**/tests/**"
-      - "!**/__pycache__/**"
-      - "!**/*.pyc"
-      - "!**/*.pdb"
-      - "!**/*.pyi"
-      - "!**/include/**"
-      - "!**/*.h"
+  # 内置 Python 运行时：打成**单归档**（安装阶段只写 1 个文件 → 安装提速；首启解压到用户目录
+  # %LOCALAPPDATA%\yan-zhi\python\<stamp>，版本戳相同则跳过重刷）。归档由
+  # scripts/prepare-server-runtime.cjs 用 bsdtar 产出，已剔除运行期冗余（pyc/tests/pdb/pyi/include/h/tcl/tkinter）。
+  # 运行期解析见 packages/core/src/tool/builtin/python-runtime.ts。
+  - from: resources/python-runtime.zip
+    to: python-runtime.zip
+  - from: resources/python-runtime.json
+    to: python-runtime.json
 
   # 注：ffmpeg 不随包。改为运行时按平台从官方静态构建源下载到数据目录（<dataDir>/ffmpeg），
   # 由 api_tool_executor 的 media_install_ffmpeg 触发。理由：随包要为每个平台预置二进制

@@ -135,9 +135,60 @@ const APP_BUILD_ID = (() => {
     return inst.makeServerBuildId(app.getVersion(), 0, 0);
   }
 })();
-const BUNDLED_EDGE_TTS = app.isPackaged
-  ? path.join(process.resourcesPath, 'python', 'Scripts', 'edge-tts.exe')
-  : path.join(__dirname, 'resources', 'python', 'Scripts', 'edge-tts.exe');
+// Python 运行时单归档解压到用户目录（与 packages/core python-runtime.ts 同口径：
+// %LOCALAPPDATA%/yan-zhi/python/<stamp>）。stamp 取自 resources/python-runtime.json。
+// 旧布局（resources/python 直接存在）时退回 resources 根。
+function resolvePythonRuntimeHome() {
+  try {
+    const res = process.resourcesPath;
+    if (!res) return null;
+    if (fs.existsSync(path.join(res, 'python', 'python.exe'))) return res; // 旧布局
+    const zip = path.join(res, 'python-runtime.zip');
+    const json = path.join(res, 'python-runtime.json');
+    if (!fs.existsSync(zip) || !fs.existsSync(json)) return null;
+    const stamp = String(JSON.parse(fs.readFileSync(json, 'utf8')).stamp || '').trim();
+    if (!stamp) return null;
+    const base = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'yan-zhi', 'python');
+    return path.join(base, stamp);
+  } catch {
+    return null;
+  }
+}
+// 后台预热：把归档解压到用户目录，与启动/用户操作重叠，避免首次 python 工具调用卡顿。
+// 幂等（已解压则秒退）；失败无妨，python-runtime.ts 运行期会再 ensure。
+function warmupBundledPython() {
+  try {
+    const res = process.resourcesPath;
+    if (!res) return;
+    const zip = path.join(res, 'python-runtime.zip');
+    const json = path.join(res, 'python-runtime.json');
+    if (!fs.existsSync(zip) || !fs.existsSync(json)) return; // 旧布局无需解压
+    const home = resolvePythonRuntimeHome();
+    if (!home || fs.existsSync(path.join(home, 'python', 'python.exe'))) return;
+    const base = path.dirname(home);
+    const tmp = path.join(base, `.tmp-${Date.now()}-${process.pid}`);
+    fs.mkdirSync(tmp, { recursive: true });
+    const { execFile } = require('child_process');
+    execFile('tar.exe', ['-xf', zip, '-C', tmp], { timeout: 10 * 60 * 1000 }, (err) => {
+      try {
+        if (err || !fs.existsSync(path.join(tmp, 'python', 'python.exe'))) { fs.rmSync(tmp, { recursive: true, force: true }); return; }
+        fs.mkdirSync(home, { recursive: true });
+        for (const sub of ['python', 'python-tools']) {
+          const from = path.join(tmp, sub);
+          if (!fs.existsSync(from)) continue;
+          const to = path.join(home, sub);
+          try { fs.renameSync(from, to); } catch { fs.cpSync(from, to, { recursive: true }); }
+        }
+        fs.rmSync(tmp, { recursive: true, force: true });
+      } catch { /* 预热失败无妨 */ }
+    });
+  } catch { /* 忽略 */ }
+}
+const BUNDLED_EDGE_TTS = (() => {
+  if (!app.isPackaged) return path.join(__dirname, 'resources', 'python', 'Scripts', 'edge-tts.exe');
+  const home = resolvePythonRuntimeHome();
+  return home ? path.join(home, 'python', 'Scripts', 'edge-tts.exe') : path.join(process.resourcesPath, 'python', 'Scripts', 'edge-tts.exe');
+})();
 function serverIdentityEnv() {
   return {
     YZ_APP_BUILD_ID: APP_BUILD_ID,
@@ -17857,6 +17908,7 @@ app.whenReady().then(async () => {
   //   静默退回 SSE 委托（不报错，但直连没生效）。顺序错了是**静默失效**，故显式注释钉住。
   //   ★ 必须 **await**：`server.listen()` 是异步的，不等就取 envForServer() 会拿到空 url/token
   //     （真跑测试实测抓到的缺陷）→ 同样是静默失效。
+  warmupBundledPython(); // 后台解压内置 Python 归档到用户目录，与启动重叠，避免首次 python 工具卡顿
   await browserBridge.start();
   await startComputerControlBridgeRuntime();
   await startLocalCapabilitiesRuntime();
