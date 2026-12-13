@@ -381,6 +381,57 @@ function escapeHtml(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+/* ---------------- 自定义下拉（替代原生 select，统一暗色样式） ---------------- */
+function closeAllDropdowns() {
+  document.querySelectorAll('.sel').forEach((r) => {
+    const m = r.querySelector('.sel-menu');
+    const b = r.querySelector('.sel-btn');
+    if (m) m.classList.remove('open');
+    if (b) b.setAttribute('aria-expanded', 'false');
+  });
+}
+
+function initDropdown(root) {
+  const btn = root.querySelector('.sel-btn');
+  const label = root.querySelector('.sel-label');
+  const menu = root.querySelector('.sel-menu');
+  if (!btn || !menu) return;
+  const opts = Array.from(menu.querySelectorAll('.sel-opt'));
+  const sync = (v) => {
+    root.value = v;
+    const sel = opts.find((o) => o.dataset.value === v) || opts[0];
+    if (sel) {
+      label.textContent = sel.textContent;
+      opts.forEach((o) => {
+        o.classList.toggle('on', o === sel);
+        o.setAttribute('aria-selected', o === sel ? 'true' : 'false');
+      });
+    }
+    btn.setAttribute('aria-expanded', 'false');
+    menu.classList.remove('open');
+  };
+  sync(root.dataset.value != null ? root.dataset.value : (opts[0] && opts[0].dataset.value) || '');
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const willOpen = !menu.classList.contains('open');
+    closeAllDropdowns();
+    if (willOpen) { menu.classList.add('open'); btn.setAttribute('aria-expanded', 'true'); }
+  });
+  opts.forEach((o) => o.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const v = o.dataset.value;
+    const changed = v !== root.value;
+    sync(v);
+    if (changed) root.dispatchEvent(new Event('change', { bubbles: true }));
+  }));
+}
+
+function initDropdowns() {
+  document.querySelectorAll('.sel').forEach(initDropdown);
+  document.addEventListener('click', closeAllDropdowns);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeAllDropdowns(); });
+}
+
 /* ---------------- 交互绑定 ---------------- */
 function bindFilters() {
   document.querySelectorAll('.chip[data-f]').forEach((chip) => {
@@ -436,5 +487,6 @@ async function boot() {
   await loadChannels();
 }
 
+initDropdowns();
 bindFilters();
 boot();

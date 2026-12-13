@@ -6,6 +6,7 @@
 <title>AI 省钱中心 · 免费额度助手</title>
 <style>
   * { box-sizing: border-box; }
+  :root { color-scheme: dark; }
   html, body { margin: 0; height: 100%; }
   body {
     background: #121722; color: #e6ecf8;
@@ -56,6 +57,7 @@
   .filters {
     flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     padding: 10px 16px; border-bottom: 1px solid rgba(255,255,255,.07);
+    position: relative; z-index: 20;
   }
   .chip {
     padding: 5px 12px; border-radius: 999px; cursor: pointer; font-size: 12px;
@@ -63,10 +65,32 @@
   }
   .chip:hover { background: rgba(255,255,255,.11); }
   .chip.on { background: rgba(110,140,255,.24); border-color: rgba(122,150,255,.6); color: #fff; }
-  .filters select {
+  /* 自定义下拉：与暗色卡片/chip 统一，替代原生 select（原生弹层走系统浅色，看不清） */
+  .sel { position: relative; display: inline-flex; }
+  .sel-btn {
+    display: inline-flex; align-items: center; gap: 8px; text-align: left;
     background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12);
-    color: #e6ecf8; border-radius: 8px; padding: 5px 8px; font-size: 12px; outline: none;
+    color: #e6ecf8; border-radius: 8px; padding: 5px 10px; font-size: 12px; cursor: pointer;
+    min-width: 108px; justify-content: space-between;
   }
+  .sel-btn:hover { background: rgba(255,255,255,.11); }
+  .sel-btn .sel-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sel-caret { font-size: 9px; color: #8d99ad; transition: transform .15s ease; flex: none; }
+  .sel-btn[aria-expanded="true"] { background: rgba(255,255,255,.14); border-color: rgba(122,150,255,.5); }
+  .sel-btn[aria-expanded="true"] .sel-caret { transform: rotate(180deg); color: #9fb6ff; }
+  .sel-menu {
+    position: absolute; top: calc(100% + 6px); left: 0; z-index: 50;
+    display: none; flex-direction: column; gap: 2px; min-width: 100%;
+    background: #171e2b; border: 1px solid rgba(255,255,255,.14); border-radius: 10px;
+    padding: 5px; box-shadow: 0 12px 34px rgba(0,0,0,.55); max-height: 280px; overflow: auto;
+  }
+  .sel-menu.open { display: flex; }
+  .sel-opt {
+    padding: 7px 10px; border-radius: 7px; font-size: 12.5px; color: #cdd6e6;
+    cursor: pointer; white-space: nowrap;
+  }
+  .sel-opt:hover { background: rgba(255,255,255,.10); color: #fff; }
+  .sel-opt.on { background: rgba(110,140,255,.24); color: #fff; font-weight: 600; }
   .filters input[type=text] {
     flex: 1; min-width: 140px; background: rgba(255,255,255,.06);
     border: 1px solid rgba(255,255,255,.12); color: #e6ecf8; border-radius: 8px; padding: 6px 10px; outline: none; font-size: 12.5px;
@@ -108,6 +132,11 @@
   .detail .tips-title { color: #f0b96b; }
   .detail .copyrow { display: flex; gap: 8px; align-items: center; }
   .detail button { font-size: 11.5px; padding: 4px 10px; }
+  .detail input.keyin {
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.14);
+    color: #e6ecf8; border-radius: 8px; padding: 6px 10px; font-size: 12px; outline: none;
+  }
+  .detail input.keyin:focus { border-color: rgba(122,150,255,.6); background: rgba(255,255,255,.09); }
   .toggle { font-size: 11.5px; color: #7ea0ff; cursor: pointer; background: none; border: 0; padding: 0; }
   .empty { text-align: center; color: #7d889c; padding: 60px 0; }
   .loading { text-align: center; color: #8d99ad; padding: 60px 0; }
@@ -138,19 +167,29 @@
     <span class="chip" data-f="domestic">国内直连</span>
     <span class="chip" data-f="nocard">免绑卡</span>
     <span class="chip" data-f="freeapi">免费 API</span>
-    <select id="kindSel">
-      <option value="">全部分类</option>
-      <option value="api">免费 API</option>
-      <option value="app">网页/本地应用</option>
-      <option value="coding">AI 编程工具</option>
-      <option value="compute">学生/创业算力券</option>
-    </select>
-    <select id="audSel">
-      <option value="">全部人群</option>
-      <option value="personal">个人</option>
-      <option value="student">学生</option>
-      <option value="startup">创业/独立开发</option>
-    </select>
+    <div class="sel" id="kindSel" data-value="">
+      <button class="sel-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
+        <span class="sel-label">全部分类</span><span class="sel-caret">▾</span>
+      </button>
+      <div class="sel-menu" role="listbox">
+        <div class="sel-opt" role="option" data-value="">全部分类</div>
+        <div class="sel-opt" role="option" data-value="api">免费 API</div>
+        <div class="sel-opt" role="option" data-value="app">网页/本地应用</div>
+        <div class="sel-opt" role="option" data-value="coding">AI 编程工具</div>
+        <div class="sel-opt" role="option" data-value="compute">学生/创业算力券</div>
+      </div>
+    </div>
+    <div class="sel" id="audSel" data-value="">
+      <button class="sel-btn" type="button" aria-haspopup="listbox" aria-expanded="false">
+        <span class="sel-label">全部人群</span><span class="sel-caret">▾</span>
+      </button>
+      <div class="sel-menu" role="listbox">
+        <div class="sel-opt" role="option" data-value="">全部人群</div>
+        <div class="sel-opt" role="option" data-value="personal">个人</div>
+        <div class="sel-opt" role="option" data-value="student">学生</div>
+        <div class="sel-opt" role="option" data-value="startup">创业/独立开发</div>
+      </div>
+    </div>
     <input id="q" type="text" placeholder="搜索名称 / 厂商 / 规则…" />
     <span class="count" id="count"></span>
   </div>
