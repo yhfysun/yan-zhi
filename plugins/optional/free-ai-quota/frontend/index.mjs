@@ -16,6 +16,28 @@ function authHeaders(extra) {
   return h;
 }
 
+// 权威端点来源：应用自己的厂商目录 /api/platforms/catalog（MODEL_PROVIDER_PRESETS）。
+// 渠道带 providerKey 时，写入模型池用目录里的 baseUrl，插件里那份 BASE_URL 仅作离线/草案兜底，避免两处漂移。
+let _catalog = null;
+async function providerCatalog() {
+  if (_catalog) return _catalog;
+  try {
+    const r = await fetch(API_BASE + '/platforms/catalog', { headers: authHeaders() });
+    const j = await r.json().catch(() => ({}));
+    const list = (j && j.data) || [];
+    _catalog = {};
+    for (const p of list) if (p && p.key) _catalog[p.key] = p;
+  } catch { _catalog = {}; }
+  return _catalog;
+}
+async function authoritativeBaseUrl(c) {
+  if (!c || !c.providerKey) return '';
+  const cat = await providerCatalog();
+  const p = cat[c.providerKey];
+  if (!p) return '';
+  return (p.urlByProtocol && p.urlByProtocol.openai) || p.baseUrl || '';
+}
+
 const KIND_LABEL = { api: '免费API', app: '网页/本地', coding: '编程工具', compute: '算力券' };
 
 const S = {
@@ -236,6 +258,7 @@ async function bindApply(box, c) {
   btn.addEventListener('click', async () => {
     const key = (keyEl.value || '').trim();
     const tpl = parseTemplate(c.configTemplate);
+    const finalApiUrl = (await authoritativeBaseUrl(c)) || tpl.baseUrl || '';
     const realKey = key && !/^[<＜]|占位|placeholder|你的|YOUR/i.test(key) && key.length >= 8;
     if (!realKey) {
       badge.style.color = '#f0b96b';
@@ -259,7 +282,7 @@ async function bindApply(box, c) {
         body: JSON.stringify({
           apiFormat: 'openai',
           displayName: c.vendor + ' · ' + c.name,
-          apiUrl: tpl.baseUrl || '',
+          apiUrl: finalApiUrl,
           modelId: tpl.model || '',
           apiKey: key,
         }),

@@ -24,7 +24,7 @@
 //   verifiedAt: string     核验日期（YYYY-MM）
 //   status: 'active'|'expired'
 
-export const SEED_VERSION = 1;
+export const SEED_VERSION = 3;
 
 export const DEFAULT_DISCLAIMER =
   '免费额度规则变动频繁，本目录所有数值仅供参考，务必以各厂商官方页面为准；建议启用定时巡检（P3）自动核对。';
@@ -33,6 +33,7 @@ export const SEED_CHANNELS = [
   // ===== 国内直连 · 免费 API（零门槛主力）=====
   {
     id: 'zhipu-glm-flash',
+    providerKey: 'zhipu-bigmodel',
     name: '智谱 GLM-Flash',
     vendor: '智谱 AI / 开放平台',
     officialUrl: 'https://open.bigmodel.cn/',
@@ -75,6 +76,7 @@ export const SEED_CHANNELS = [
   },
   {
     id: 'aliyun-bailian',
+    providerKey: 'aliyun-bailian',
     name: '阿里云百炼',
     vendor: '阿里云',
     officialUrl: 'https://bailian.console.aliyun.com/',
@@ -100,6 +102,7 @@ export const SEED_CHANNELS = [
   },
   {
     id: 'hunyuan-lite',
+    providerKey: 'hunyuan-cloud',
     name: '腾讯混元 Hunyuan-Lite',
     vendor: '腾讯云',
     officialUrl: 'https://cloud.tencent.com/product/hunyuan',
@@ -111,7 +114,7 @@ export const SEED_CHANNELS = [
     resetCycle: '长期有效（限流以控制台为准）',
     audience: ['personal'],
     configTemplate:
-      'BASE_URL=<腾讯云混元 API 端点，见控制台>\nMODEL=hunyuan-lite\nSECRET_ID=<SecretId>\nSECRET_KEY=<SecretKey>',
+      'BASE_URL=https://api.hunyuan.cloud.tencent.com/v1\nMODEL=hunyuan-lite\nAPI_KEY=<你的混元APIKey>',
     testCmd: '',
     tips: ['需在腾讯云控制台开通并获取密钥；Lite 版长期免费，其它规格按量计费。'],
     risk: null,
@@ -120,26 +123,34 @@ export const SEED_CHANNELS = [
   },
   {
     id: 'spark-lite',
-    name: '讯飞星火 Spark Lite',
+    providerKey: 'xfyun-maas',
+    name: '讯飞星辰 MaaS（星火 X2.6）',
     vendor: '科大讯飞',
-    officialUrl: 'https://www.xfyun.cn/doc/spark/Spark%20Lite.html',
+    officialUrl: 'https://www.xfyun.cn/',
     kind: 'api',
     domesticDirect: true,
     needCard: false,
     freeApi: true,
-    quotaRule: 'Spark Lite 长期免费，支持 WebSocket/HTTP 调用。',
+    quotaRule: '讯飞星辰 MaaS · 星火 X2.6，OpenAI 兼容 /v2；免费额度以控制台为准。',
     resetCycle: '长期有效',
     audience: ['personal', 'student'],
     configTemplate:
-      'MODEL=Lite\nAPP_ID=<星火APPID>\nAPI_KEY=<星火APAKE>\nAPI_SECRET=<星火APISECRET>',
-    testCmd: '',
-    tips: ['在讯飞开放平台创建应用获取 APPID/APIKey/APISecret；Lite 免费，其它档位有额度上限。'],
+      'BASE_URL=https://maas-api.cn-huabei-1.xf-yun.com/v2\nMODEL=spark-x2.6-4b\nAPI_KEY=<你的星辰MaaS APIKey>',
+    testCmd:
+      'curl $BASE_URL/chat/completions -H "Authorization: Bearer $API_KEY" -H "Content-Type: application/json" -d \'{"model":"spark-x2.6-4b","messages":[{"role":"user","content":"你好"}]}\'',
+    tips: [
+      '接入点是「讯飞星辰 MaaS」：Base URL https://maas-api.cn-huabei-1.xf-yun.com/v2（结尾带 /v2），Bearer 用 MaaS 控制台生成的 APIKey（ak- 开头那种），不是 APPID。',
+      '模型 ID 用你已开通的，如 spark-x2.6-4b / spark-x2.6-1.7b（目录默认还有 xopqwen36v35b 等）；未开通的模型会报无权限。',
+      'X2.6 是推理模型，会先出 reasoning_content 再出 content；max_tokens 要给够（建议 ≥512），否则 content 会被截空（finish_reason=length）。',
+      '应用内已内置「讯飞星辰 MaaS」平台（preset xfyun-maas），可直接用；本条用于把免费额度写进你自己的模型池。',
+    ],
     risk: null,
     verifiedAt: '2026-12',
     status: 'active',
   },
   {
     id: 'volc-ark',
+    providerKey: 'volces-ark',
     name: '火山方舟（豆包）',
     vendor: '字节·火山引擎',
     officialUrl: 'https://www.volcengine.com/product/ark',
@@ -174,7 +185,7 @@ export const SEED_CHANNELS = [
     resetCycle: '按分钟/天滚动限流',
     audience: ['personal'],
     configTemplate:
-      'BASE_URL=https://generativelanguage.googleapis.com/v1beta\nMODEL=gemini-flash-latest\nAPI_KEY=<AI Studio API Key>',
+      'BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai\nMODEL=gemini-flash-latest\nAPI_KEY=<AI Studio API Key>',
     testCmd: '',
     tips: ['免费层可能将请求用于模型改进——个人练手可接受，公司商业源码切勿上传。'],
     risk: '免费请求可能用于模型改进，勿传商业源码',
@@ -183,6 +194,7 @@ export const SEED_CHANNELS = [
   },
   {
     id: 'openrouter-free',
+    providerKey: 'openrouter',
     name: 'OpenRouter 免费模型',
     vendor: 'OpenRouter',
     officialUrl: 'https://openrouter.ai/',
