@@ -69,7 +69,9 @@
             <el-button size="small" link @click="activeCompany && syncKlineFor(activeCompany)">同步最新</el-button>
           </div>
           <div ref="klineChartEl" class="sentiment-kline-chart"></div>
-          <div class="sentiment-kline-range">{{ klineRangeText }}（滚轮缩放 / 拖拽平移 / 悬停十字光标查看详情）</div>
+          <div class="sentiment-kline-range">
+            {{ klineRangeText }}（{{ isTouch ? '拖动平移 / 双指缩放查看详情' : '滚轮缩放 / 拖拽平移 / 悬停十字光标查看详情' }}）
+          </div>
         </div>
 
         <div class="sentiment-news-list">
@@ -88,7 +90,7 @@
       </main>
     </div>
 
-    <el-dialog v-model="showAdd" title="添加企业" width="420px">
+    <el-dialog v-model="showAdd" title="添加企业" :width="dialogWidth">
       <el-form label-width="90px">
         <el-form-item label="企业名称"><el-input v-model="addForm.name" placeholder="如：贵州茅台" /></el-form-item>
         <el-form-item label="股票代码"><el-input v-model="addForm.stockCode" placeholder="可选，如 sh600519 / hk00700 / usAAPL" /></el-form-item>
@@ -134,6 +136,13 @@ const showAdd = ref(false);
 const addForm = ref({ name: '', stockCode: '', aliases: '' });
 
 const activeCompany = computed(() => companies.value.find((c) => c.id === activeCompanyId.value) || null);
+
+// 移动端弹窗太宽会顶满屏幕边框，收窄到视口内
+const dialogWidth = computed(() => (window.innerWidth <= 768 ? '92vw' : '420px'));
+
+// 触屏设备：K 线提示文案换成手势说法
+const isTouch = typeof window !== 'undefined'
+  && (window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window);
 
 // ---------- klinecharts 专业 K 线（v10：数据经 dataLoader 提供） ----------
 const klineChartEl = ref<HTMLDivElement | null>(null);
@@ -330,8 +339,87 @@ onMounted(async () => {
 .sentiment-news-title:hover { color: var(--el-color-primary, #409eff); }
 .sentiment-news-meta { font-size: 12px; color: var(--text-secondary, #999); margin-top: 4px; }
 
+/* ===== 移动端适配（≤768px）：企业档案改横向滑动 chips，头部按钮换行，留白收紧 ===== */
 @media (max-width: 768px) {
-  .sentiment-body { flex-direction: column; }
-  .sentiment-sidebar { width: 100%; border-right: none; padding-right: 0; max-height: 160px; }
+  .sentiment-header {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 12px 14px 6px;
+  }
+  .sentiment-header h2 { font-size: 17px; }
+  .sentiment-sub { font-size: 12px; }
+  .sentiment-actions { display: flex; gap: 8px; }
+  .sentiment-actions .el-button { flex: 1; margin: 0; padding: 0 8px; }
+
+  .sentiment-body { flex-direction: column; padding: 6px 14px 16px; gap: 10px; }
+
+  /* 企业档案：竖列表 → 横向滑动的紧凑 chips，选中态高亮，占一行高度；
+     吸顶跟随滚动，长列表浏览舆情时随时可切换企业 */
+  .sentiment-sidebar {
+    width: 100%;
+    border-right: none;
+    padding-right: 0;
+    overflow: visible;
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--bg-color, var(--el-bg-color, #fff));
+    margin: -2px -2px 0;
+    padding: 2px;
+  }
+  .sentiment-panel-title { font-size: 13px; margin-bottom: 6px; }
+  .sentiment-company-list {
+    flex-direction: row;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scroll-snap-type: x proximity;
+    gap: 8px;
+    padding-bottom: 4px;
+  }
+  .sentiment-company-item {
+    flex: 0 0 auto;
+    scroll-snap-align: start;
+    padding: 6px 12px;
+    border: 1px solid var(--border-color, #e5e5e5);
+    border-radius: 999px;
+    min-width: 84px;
+    text-align: center;
+  }
+  .sentiment-company-item.active {
+    background: var(--el-color-primary-light-9, #ecf5ff);
+    border-color: var(--el-color-primary-light-7, #d9ecff);
+  }
+  .sentiment-company-name { justify-content: center; font-size: 13px; }
+  .sentiment-company-counts { justify-content: center; gap: 6px; }
+  .sentiment-company-counts span { margin: 0; }
+  .sentiment-empty { padding: 10px 0; text-align: left; }
+
+  /* 主区：筛选条允许换行，计数收紧 */
+  .sentiment-summary-bar { flex-wrap: wrap; gap: 8px; }
+  .sentiment-summary-counts { gap: 8px; font-size: 12px; flex-wrap: wrap; }
+  .sentiment-trend-bars { height: 64px; }
+  .sentiment-trend-col { gap: 1px; }
+  .bar { border-radius: 1px; }
+
+  /* K 线卡片：高度压到适合手机竖屏，卡片留白收紧 */
+  .sentiment-kline-card { padding: 10px; }
+  .sentiment-kline-chart { height: 260px; }
+  .sentiment-kline-range { margin-top: 4px; }
+
+  .sentiment-news-item { padding: 10px; }
+  .sentiment-news-head { align-items: flex-start; }
+  .sentiment-news-title { font-size: 13.5px; line-height: 1.45; word-break: break-word; }
+  .sentiment-news-list { gap: 8px; }
+
+  /* 触屏底部安全区：避免内容被手势条/底部导航遮住 */
+  .sentiment-body { padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px)); }
+}
+
+/* 超窄屏（≤420px）：头部动作按钮收紧为紧凑小按钮，副标题隐藏省高度 */
+@media (max-width: 420px) {
+  .sentiment-header h2 { font-size: 16px; }
+  .sentiment-sub { display: none; }
+  .sentiment-actions .el-button { font-size: 12px; padding: 0 6px; }
 }
 </style>
