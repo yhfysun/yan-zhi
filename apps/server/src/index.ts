@@ -73,6 +73,7 @@ import skillMarketplaceRoutes from './routes/skill-marketplace-sources.js';
 import agentMarketplaceRoutes from './routes/agent-marketplace-sources.js';
 import marketplaceRoutes from './routes/marketplace.js';
 import browserRoutes from './routes/browser.js';
+import pageGameRoutes from './routes/page-game.js';
 import backgroundJobRoutes from './routes/background-jobs.js';
 import peersRoutes from './routes/peers.js';
 import lanRoutes from './routes/lan.js';
@@ -485,6 +486,8 @@ app.use('/api/marketplace', marketplaceRoutes);
 // 放 501 分支之外 —— 指令只是"一条预设消息"，网页端/桌面端都要能读写。
 app.use('/api/page-commands', pageCommandRoutes);
 app.use('/api/page-assets', pageAssetRoutes);
+// 网页游戏分析（2026-12-13）：分析游戏 / 阵容建议，纯分析不改页面，桌面/网页端都能用
+app.use('/api/page-game', pageGameRoutes);
 app.use('/api/peers', peersRoutes);
 // 局域网节点发现：扫本机私网 /24 上的其他言智节点（移动端「设为后端」/ 商城源地址来源）
 app.use('/api/lan', lanRoutes);

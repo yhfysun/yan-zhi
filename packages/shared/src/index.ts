@@ -64,6 +64,7 @@ export * from './career';
 
 // 游戏工作室：工程清单、版本、证据链、素材许可与模板登记（plan.md §3.3 契约）。
 export * from './game/index';
+export * from './game/page-game-analysis';
 // 游戏工作室 · 3D 资产生产（ygeo 内核）
 export * from './game/kernel-assets';
 

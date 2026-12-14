@@ -11,6 +11,7 @@
   ★ 不做轮询：每次交互才发一次请求，避免空烧 IPC 与脚本预算。
 -->
 <template>
+  <div class="game-control-root">
   <div class="game-bar">
     <span class="dot" :class="dotClass"></span>
     <span class="state">{{ stateText }}</span>
@@ -36,16 +37,30 @@
             :disabled="busy || handoffBusy"
             :title="handoffOn ? '结束代玩，页面保持打开' : '把当前页交给页面对话智能体就地代玩'"
             @click="toggleHandoff">{{ handoffOn ? '收回代玩' : '交给智能体代玩' }}</button>
+    <!-- 游戏分析（2026-12-13）：分析游戏 / 阵容搭配 / 挂机配方骨架，只读不改页面 -->
+    <button v-if="isGame" class="gb-btn gb-btn--analyze" :class="{ on: analysisOpen }"
+            title="分析这个游戏：类型 / 核心循环 / 阵容 / 挂机配方"
+            @click="analysisOpen = !analysisOpen">{{ analysisOpen ? '收起分析' : '分析游戏' }}</button>
     <button class="gb-stop" :disabled="busy" @click="panic">急停 Esc</button>
+  </div>
+  <!-- 分析面板：贴在执行条上方，独立滚动，不挡游戏主体 -->
+  <GameAnalysisPanel
+    v-if="isGame && analysisOpen"
+    :tab-id="currentTabId"
+    :url="currentUrl"
+    :scope="scope"
+    @close="analysisOpen = false"
+  />
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { parseKeySequence } from '../../utils/gamePlan';
 // ★ 命名区分：局部 api = electronAPI.browserView（IPC 桥）；apiClient = 服务端 HTTP 客户端
 import { api as apiClient } from '../../api/client';
 import { usePageChatStore } from '../../stores/page-chat';
+import GameAnalysisPanel from './GameAnalysisPanel.vue';
 
 /** 游戏窗传 'game'，主窗口 /browser 传 'page' —— 两边 tab 空间不能串 */
 const props = withDefaults(defineProps<{ scope?: string }>(), { scope: 'page' });
@@ -87,7 +102,21 @@ const handoffBusy = ref(false);
 const handoffTabId = ref('');
 let offHandoff: (() => void) | undefined;
 
+// 游戏分析面板：当前 tab / url（打开面板时才取，避免无谓 IPC）
+const analysisOpen = ref(false);
+const currentTabId = ref('');
+const currentUrl = ref('');
+async function openAnalysis(): Promise<void> {
+  const id = await activeTabId();
+  currentTabId.value = id == null ? '' : String(id);
+  if (id != null) {
+    try { currentUrl.value = String(await api?.getUrl?.(id) || ''); } catch { currentUrl.value = ''; }
+  }
+}
+
 const dotClass = computed(() => (busy.value ? 'busy' : hasError.value ? 'err' : 'ok'));
+
+watch(analysisOpen, (on) => { if (on) void openAnalysis(); });
 
 async function activeTabId(): Promise<string | number | null> {
   try {
@@ -305,6 +334,7 @@ async function togglePin() {
 </script>
 
 <style scoped>
+.game-control-root { display: flex; flex-direction: column; flex: none; min-height: 0; }
 .game-bar {
   display: flex; align-items: center; gap: 8px;
   padding: 6px 12px;
@@ -344,6 +374,9 @@ async function togglePin() {
 .gb-btn--handoff { border-color: #3a4a66; background: #101826; color: #9db7e0; }
 .gb-btn--handoff:hover:not(:disabled) { background: #152133; }
 .gb-btn--handoff.on { border-color: #7a5a2a; background: #2a2012; color: #e8c07a; }
+.gb-btn--analyze { border-color: #35566e; background: #101c26; color: #8fc4e8; }
+.gb-btn--analyze:hover:not(:disabled) { background: #152533; }
+.gb-btn--analyze.on { border-color: #6a4a8a; background: #20152a; color: #c9a0e8; }
 .gb-stop { border-color: #5c2b2b; background: #2a1618; color: #ff8d80; }
 .gb-stop:hover:not(:disabled) { background: #3a1c1e; }
 </style>
