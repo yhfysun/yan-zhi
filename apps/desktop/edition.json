@@ -4,7 +4,9 @@
   "label": "高级版",
   "modes": [
     "office",
+    "live",
     "dev",
+    "embedded",
     "ops",
     "sec",
     "wf",
@@ -22,12 +24,14 @@
   "plugins": [
     "office-core",
     "dev-mode",
+    "embedded-mode",
     "wf-mode",
     "rpa-mode",
     "learning-mode",
     "visual-learning-mode",
     "career-mode",
     "game-studio",
+    "game-pilot",
     "clip-mode",
     "director-mode",
     "design-studio",
@@ -41,10 +45,12 @@
     "computer-use",
     "remote-control",
     "android-mirror",
-    "skins",
-    "desktop-manager"
+    "skins"
   ],
-  "pluginsExcluded": [],
+  "pluginsExcluded": [
+    "desktop-manager",
+    "free-ai-quota"
+  ],
   "pets": [
     "boba",
     "tiko",
@@ -60,6 +66,6 @@
     "shino",
     "sakurada"
   ],
-  "artifactSuffix": "-pro-office-dev-ops-sec-wf-rpa-clip-director-design-studio-novel-shop-learning-visual-learning-career-game-studio",
+  "artifactSuffix": "-pro",
   "authMode": "multi"
 }

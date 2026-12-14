@@ -185,6 +185,15 @@ extraResources:
     to: python-runtime.tar
   - from: resources/python-runtime.json
     to: python-runtime.json
+  # ★ 随包 Python 脚本（doyz/security/pdf_preview/_bg/run_job 等，仅 ~0.4MB）始终单独进包：
+  #   YZ_BUNDLE_PYTHON=0 时解释器走网络按需装，但这些脚本无法从公共镜像取——不随包的话
+  #   pdf 预览/安全扫描/后台作业会缺件。运行期 getPythonToolsDir 直接命中 resources/python-tools。
+  - from: resources/python-tools
+    to: python-tools
+    filter:
+      - '**/*'
+      - '!**/__pycache__/**'
+      - '!**/*.pyc'
 
   # 注：ffmpeg 不随包。改为运行时按平台从官方静态构建源下载到数据目录（<dataDir>/ffmpeg），
   # 由 api_tool_executor 的 media_install_ffmpeg 触发。理由：随包要为每个平台预置二进制

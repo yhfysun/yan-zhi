@@ -142,6 +142,36 @@ export const FFMPEG_SOURCES: readonly DownloadSource[] = [
 ];
 
 // ═══════════════════════════════════════════════════════════════════
+// Python 独立解释器（python-build-standalone，install_only 构建）
+//   与打包脚本 scripts/build-python-runtime.mjs 同源同版本：npmmirror 二进制目录
+//   国内优先（实测可达），GitHub Release 兜底。{file} 由调用方按平台填入
+//   （文件名里的 `+` 必须编码为 %2B，否则 npmmirror 当空格 → 404）。
+//   ★ 只负责"解释器本体"；依赖(numpy/cv2/…)由运行期 pip 从 PIP_SOURCES 装。
+// ═══════════════════════════════════════════════════════════════════
+export const PYTHON_STANDALONE_VERSION = '20240726';
+export const PYTHON_STANDALONE_PY_VER = '3.11.9';
+export const PYTHON_STANDALONE_SOURCES: readonly DownloadSource[] = [
+  {
+    id: 'npmmirror',
+    label: 'npmmirror 二进制镜像（国内）',
+    region: 'cn',
+    url: `https://registry.npmmirror.com/-/binary/python-build-standalone/${PYTHON_STANDALONE_VERSION}/{file}`,
+  },
+  {
+    id: 'gh-proxy',
+    label: 'gh-proxy 加速（国内）',
+    region: 'cn',
+    url: `https://gh-proxy.com/https://github.com/indygreg/python-build-standalone/releases/download/${PYTHON_STANDALONE_VERSION}/{file}`,
+  },
+  {
+    id: 'github',
+    label: 'GitHub（国外）',
+    region: 'global',
+    url: `https://github.com/indygreg/python-build-standalone/releases/download/${PYTHON_STANDALONE_VERSION}/{file}`,
+  },
+];
+
+// ═══════════════════════════════════════════════════════════════════
 // 体积常量（确认卡展示 + 守门测试断言用；改体积这里改一处）
 // ═══════════════════════════════════════════════════════════════════
 export const MB = 1024 * 1024;
@@ -157,6 +187,9 @@ export const RESOURCE_BYTES = {
   diffsinger: 400 * MB,
   acestep: 8900 * MB,
   'tts-pack': 31 * MB,
+  // Python 按需装：解释器 tar.gz(~35MB) + 钉死依赖 wheel(numpy/cv2/onnxruntime/pymupdf/…)
+  // 从 PyPI 镜像下载合计约 300MB（确认卡展示 + >50MB 必确认门槛）。
+  python: 320 * MB,
 } as const;
 
 /** 人类可读体积（确认卡用）。 */
@@ -178,4 +211,5 @@ export const DOWNLOAD_SOURCES_FOR_TEST = {
   pip: PIP_SOURCES,
   torchWheel: TORCH_WHEEL_SOURCES,
   ffmpeg: FFMPEG_SOURCES,
+  pythonStandalone: PYTHON_STANDALONE_SOURCES,
 } as const;

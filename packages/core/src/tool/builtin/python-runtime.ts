@@ -37,23 +37,54 @@ function pyExeUnder(root: string): string {
     ? path.join(root, 'python', 'python.exe')
     : path.join(root, 'python', 'bin', 'python3');
 }
-function ensurePythonRuntimeHome(): string | null {
-  if (pythonHomeCache !== undefined) return pythonHomeCache;
+
+/** 按需装 Python 的落盘基目录：%LOCALAPPDATA%/yan-zhi/python（可写、跨升级复用）。 */
+export function pythonRuntimeHomeBase(): string {
+  return path.join(
+    process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+    'yan-zhi',
+    'python',
+  );
+}
+/** 供安装器复用：给定 home 返回解释器绝对路径。 */
+export function pythonExeUnder(root: string): string {
+  return pyExeUnder(root);
+}
+
+/** 读取按需装好的那份（marker: %LOCALAPPDATA%/yan-zhi/python/ondemand.json → {home}）。 */
+function onDemandPythonHome(): string | null {
+  try {
+    const base = pythonRuntimeHomeBase();
+    const marker = path.join(base, 'ondemand.json');
+    if (!fs.existsSync(marker)) return null;
+    const j = JSON.parse(fs.readFileSync(marker, 'utf8')) as { home?: string };
+    const home = typeof j?.home === 'string' ? j.home.trim() : '';
+    if (home && fs.existsSync(pyExeUnder(home))) return home;
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析**内置单归档**解压后的 home（不含按需那份；纯逻辑，不改缓存）。
+ * 全程 try/catch：任何失败返回 null → 上层回退，绝不因解压问题崩启动。
+ */
+function resolveBundledHome(): string | null {
   try {
     const res = (process as unknown as { resourcesPath?: string }).resourcesPath;
-    if (!res) { pythonHomeCache = null; return null; }
+    if (!res) return null;
     const zipPath = path.join(res, 'python-runtime.tar');
     const jsonPath = path.join(res, 'python-runtime.json');
     // 旧布局兼容：无归档但 resources/python 直接可用 → home = resources 根
     if (!fs.existsSync(zipPath) || !fs.existsSync(jsonPath)) {
-      pythonHomeCache = fs.existsSync(pyExeUnder(res)) ? res : null;
-      return pythonHomeCache;
+      return fs.existsSync(pyExeUnder(res)) ? res : null;
     }
     const stamp = String(JSON.parse(fs.readFileSync(jsonPath, 'utf8')).stamp || '').trim();
-    if (!stamp) { pythonHomeCache = null; return null; }
-    const base = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'yan-zhi', 'python');
+    if (!stamp) return null; // YZ_BUNDLE_PYTHON=0 → 空 stamp → 未内置
+    const base = pythonRuntimeHomeBase();
     const home = path.join(base, stamp);
-    if (fs.existsSync(pyExeUnder(home))) { pythonHomeCache = home; return home; }
+    if (fs.existsSync(pyExeUnder(home))) return home;
     // 解压到临时目录再原子移入（并发/中断安全）
     const tmp = path.join(base, `.tmp-${stamp}-${process.pid}`);
     try {
@@ -69,18 +100,32 @@ function ensurePythonRuntimeHome(): string | null {
         try { fs.renameSync(from, to); } catch { fs.cpSync(from, to, { recursive: true }); }
       }
       fs.rmSync(tmp, { recursive: true, force: true });
-      pythonHomeCache = home;
       return home;
     } catch (err) {
       try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* 忽略 */ }
-      console.warn('[python-runtime] 解压内置 Python 归档失败，回退系统 python:', err && (err as Error).message);
-      pythonHomeCache = fs.existsSync(pyExeUnder(res)) ? res : null;
-      return pythonHomeCache;
+      console.warn('[python-runtime] 解压内置 Python 归档失败，回退：', err && (err as Error).message);
+      return fs.existsSync(pyExeUnder(res)) ? res : null;
     }
   } catch {
-    pythonHomeCache = null;
     return null;
   }
+}
+
+/**
+ * Python 运行时 home：内置单归档优先，其次按需网络装好的那份。
+ * ★ 按需那份即便在 server 子进程（resourcesPath 为 undefined）也必须能命中，
+ *   故 resolveBundledHome 早退后仍要查 onDemandPythonHome。
+ * 进程内缓存；安装/卸载后调 resetPythonRuntimeHomeCache 失效（否则新装的发现不到）。
+ */
+function ensurePythonRuntimeHome(): string | null {
+  if (pythonHomeCache !== undefined) return pythonHomeCache;
+  pythonHomeCache = resolveBundledHome() || onDemandPythonHome();
+  return pythonHomeCache;
+}
+
+/** 清缓存：按需装好 / 卸载 Python 运行时后调用，让 findPython 重新发现。 */
+export function resetPythonRuntimeHomeCache(): void {
+  pythonHomeCache = undefined;
 }
 
 /** 后台预热：应用/服务启动时调用，让首启解压与用户操作重叠，避免首次 python 工具调用卡顿。 */
@@ -88,7 +133,7 @@ export function warmupBundledPythonRuntime(): void {
   try { ensurePythonRuntimeHome(); } catch { /* 预热失败无妨，运行期会再试 */ }
 }
 
-/** 取打包的 Python 解释器路径（仅打包环境有效；优先单归档解压到用户目录的那份） */
+/** 取可用 Python 运行时 home 里的解释器路径（内置归档 / 按需装 两份都覆盖；都没有→null）。 */
 export function getBundledPythonPath(): string | null {
   try {
     const home = ensurePythonRuntimeHome();
@@ -312,7 +357,10 @@ export async function findPython(): Promise<string> {
       /* try next */
     }
   }
-  throw new Error('未找到 Python。打包环境应自带；开发/服务端环境请先安装 Python 3。');
+  throw new Error(
+    '未找到可用的 Python。可调用 install_resource({ resource: "python", action: "install" }) 一键按需安装' +
+      '（约 320MB，国内镜像，会先弹确认卡）；或在「设置 → 本地运行环境」下载，或安装系统 Python 3 并加入 PATH。',
+  );
 }
 
 /** 执行一段内嵌 Python 代码（用户自定义工具用）。

@@ -26,6 +26,7 @@ import {
   cnFirst,
   FFMPEG_SOURCES,
   GITHUB_RELEASE_SOURCES,
+  PYTHON_STANDALONE_SOURCES,
   type DownloadSource,
 } from '@yan-zhi/shared';
 import { resolveFfmpeg, installFfmpeg } from '../mcp/ffmpeg-runtime.js';
@@ -38,6 +39,9 @@ import { singingRoot } from './music-sing-diffsinger.js';
 import { installAcestepRuntime, acestepRootDir } from './music-acestep-install.js';
 import { acestepStatus } from './music-acestep.js';
 import { HF_MODEL_SOURCES } from '@yan-zhi/shared';
+// Python 按需装（2026-12-14）：解释器 npmmirror + 依赖 清华/阿里，见 services/python-ondemand.ts
+import { installPythonOnDemand, isPythonInstalledOnDemand, pythonOnDemandStamp } from './python-ondemand.js';
+import { pythonRuntimeHomeBase, getBundledPythonPath } from '@yan-zhi/core';
 
 /** 进度回调：文案 + 0~100（渠道 A 用于进度条，渠道 B 用于工具返回）。 */
 export type ProgressFn = (message: string, progress?: number) => void;
@@ -278,6 +282,37 @@ const acestepInstaller: Installer = {
 };
 
 /**
+ * Python 运行时（按需网络装，2026-12-14）。
+ *
+ * ★ 与 ffmpeg 同构：不随包（YZ_BUNDLE_PYTHON=0 时），首次需要 Python 能力才装。
+ *   走「解释器 npmmirror + 依赖 清华/阿里」公共国内镜像，**无需自建服务器**。
+ *   就绪后 python-runtime.ts 的发现逻辑自动用它（见 @yan-zhi/core 的 ensurePythonRuntimeHome）。
+ *   isInstalled 同时认「内置归档那份」和「按需装那份」——内嵌版里也显示已就绪，不误导。
+ */
+const pythonInstaller: Installer = {
+  id: 'python',
+  title: 'Python 运行环境',
+  purpose: '离线跑代码 / 图像识别(OCR) / 表格与 Office 处理 / PDF 解析等工具的运行底座（numpy·cv2·onnxruntime·pandas·PyMuPDF…）',
+  bytes: () => RESOURCE_BYTES.python,
+  sources: () => cnFirst(PYTHON_STANDALONE_SOURCES),
+  targetDir: () => path.join(pythonRuntimeHomeBase(), pythonOnDemandStamp()),
+  eta: () => '约 5~15 分钟（解释器 ~35MB + 依赖 ~280MB，取决于带宽）',
+  async isInstalled() {
+    try { if (getBundledPythonPath()) return true; } catch { /* 内置探测失败不阻断 */ }
+    return isPythonInstalledOnDemand();
+  },
+  async install(_variant, onProgress) {
+    const r = await installPythonOnDemand((msg) => onProgress(msg));
+    return { ok: r.ok, error: r.ok ? undefined : r.error, path: r.path };
+  },
+  progress: () => null,
+  manualHint: () => ({
+    dir: path.join(pythonRuntimeHomeBase(), pythonOnDemandStamp()),
+    text: '下载失败时：可从 npmmirror 的 python-build-standalone 目录手动下载 cpython-3.11.9 install_only 包，解压后把 python/ 放到该目录（或安装系统 Python 并加入 PATH，应用会自动回退使用）',
+  }),
+};
+
+/**
  * ★ 注册表。key 即工具参数 `resource`。
  */
 export const INSTALLERS: Record<string, Installer> = {
@@ -287,6 +322,7 @@ export const INSTALLERS: Record<string, Installer> = {
   diffsinger: diffsingerInstaller,
   'tts-pack': ttsPackInstaller,
   acestep: acestepInstaller,
+  python: pythonInstaller,
 };
 
 /** 列资源清单（通道 A 的清单面板 + 通道 B 的 action=list 共用）。 */
