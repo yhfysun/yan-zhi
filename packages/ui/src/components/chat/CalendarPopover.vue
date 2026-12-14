@@ -91,7 +91,7 @@
       <!-- ④ 当日计划 / 任务联动（hover 预览 / 点击选中） -->
       <div class="cal-tasks">
         <div class="cal-tasks-head">
-          <span>{{ previewDateText }} · {{ previewTotal ? `${previewTotal} 项安排` : '暂无安排' }}</span>
+          <span>{{ previewDateText }}<span class="cal-rel">（{{ previewRelativeText }}）</span> · {{ previewTotal ? `${previewTotal} 项安排` : '暂无安排' }}</span>
           <button type="button" class="cal-link" @click.stop="ctxCreate(previewKey)">＋ 新建</button>
           <button type="button" class="cal-link" @click.stop="goTasks">管理 ›</button>
         </div>
@@ -253,6 +253,19 @@ const previewTotal = computed(() => previewPlans.value.length + previewScheduled
 const previewDateText = computed(() => {
   const [, m, d] = previewKey.value.split('-').map(Number);
   return `${m}月${d}日`;
+});
+// 相对今天的友好提示：今天/明天/后天/昨天/前天，超出则「N 天后 / N 天前」。
+const previewRelativeText = computed(() => {
+  const [y, m, d] = previewKey.value.split('-').map(Number);
+  const target = new Date(y, m - 1, d).getTime();
+  const base = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const diff = Math.round((target - base) / 86400000);
+  if (diff === 0) return '今天';
+  if (diff === 1) return '明天';
+  if (diff === 2) return '后天';
+  if (diff === -1) return '昨天';
+  if (diff === -2) return '前天';
+  return diff > 0 ? `${diff} 天后` : `${-diff} 天前`;
 });
 
 // 选中日的农历/宜忌/节日
@@ -423,6 +436,7 @@ function goScheduled() {
 .cal-tasks { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.08)); }
 .cal-tasks-head { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary, #8a8f98); }
 .cal-tasks-head > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-rel { color: var(--el-color-primary, #409eff); font-weight: 500; }
 .cal-link { border: none; background: transparent; cursor: pointer; color: var(--el-color-primary, #409eff); font-size: 11.5px; padding: 0; }
 .cal-task-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .cal-task-dot { width: 5px; height: 5px; border-radius: 50%; flex: 0 0 auto; }
