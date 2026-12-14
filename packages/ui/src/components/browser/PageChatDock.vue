@@ -14,9 +14,18 @@
 <template>
   <div
     class="page-chat-dock"
+    :class="{ 'is-resizing': resizing }"
+    :style="{ width: panelWidth + 'px' }"
     data-yz-annotate-id="browser-page-chat"
     data-yz-annotate-label="页面对话"
   >
+    <!-- 左边缘拖拽手柄：320–560px，双击复位（2026-12-13 用户「不能拖动变宽」） -->
+    <div
+      class="pcd-resizer"
+      title="拖动调整宽度 · 双击复位"
+      @mousedown.stop.prevent="startResize"
+      @dblclick.stop.prevent="resetWidth"
+    ></div>
     <!-- 头部：归属 + 历史/技能 + 指令入口 + 清空/收起 -->
     <div class="pcd-head">
       <span class="pcd-title">💬 页面对话</span>
@@ -36,7 +45,8 @@
           :disabled="!distillMessages.length" @click="distillVisible = true"
         >✨ 技能</button>
         <button class="pcd-icon-btn" title="页面指令" @click="$emit('manage')">指令</button>
-        <button class="pcd-icon-btn" :disabled="!state.messages.length" title="清空本页对话" @click="onClear">清空</button>
+        <button class="pcd-icon-btn" title="新建对话（旧的保留在历史里）" @click="onNew">＋新建</button>
+        <button class="pcd-icon-btn" :disabled="!state.messages.length" title="清空本页对话并断开上下文（不可撤销）" @click="onClear">清空</button>
         <button class="pcd-icon-btn" title="收起面板" @click="$emit('close')"><el-icon :size="14"><Close /></el-icon></button>
       </div>
     </div>
@@ -69,10 +79,16 @@
         <!-- 错误/提示泡可折叠（2026-11-15 用户「聊天页面UI真的需要优化」）：
              授权指引/委派失败这类长说明只露首行，点开再看 —— 不再整屏刷错误 */
         -->
-        <details v-if="m.error" class="pcd-note">
-          <summary>{{ firstLine(m.content) }}</summary>
-          <div v-html="renderMarkdown(m.content)"></div>
-        </details>
+        <div v-if="m.error" class="pcd-note" :class="`is-${m.errorKind || 'error'}`">
+          <div class="pcd-note-line" v-html="renderMarkdown(firstLine(m.content))"></div>
+          <div v-if="m.content !== firstLine(m.content)" class="pcd-note-more" v-html="renderMarkdown(m.content)"></div>
+          <div v-if="m.errorKind === 'interrupted'" class="pcd-note-actions">
+            <button class="pcd-note-act" @click="onSend()">重试上一条</button>
+          </div>
+          <div v-else-if="m.errorKind === 'error'" class="pcd-note-actions">
+            <button class="pcd-note-act" @click="onNew">新建对话</button>
+          </div>
+        </div>
         <div v-else class="pcd-bubble" :class="{ 'is-clamped': isClamped(m) }">
           <div v-html="renderAssistantMarkdown(m.content)"></div>
           <button v-if="isClampable(m)" class="pcd-expand" @click="toggleExpand(m.id)">
@@ -171,7 +187,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ArrowDown, Close, Cpu, Search } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { usePageChatStore } from '../../stores/page-chat';
@@ -261,6 +277,52 @@ onMounted(async () => {
       await platformStore.loadModels();
     }
   } catch { /* 取不到模型清单就不显示可选项，选择器仍可见 */ }
+});
+
+// ===== 面板可拖宽（2026-12-13）=====
+// 对标 Cursor / Edge Copilot / 若道：拖左边缘 320–560px，写入 localStorage，双击复位。
+const PANEL_MIN = 320;
+const PANEL_MAX = 560;
+const PANEL_DEFAULT = 340;
+const PANEL_STORAGE_KEY = 'yz.browser.pageChatWidth';
+const panelWidth = ref(PANEL_DEFAULT);
+const resizing = ref(false);
+let resizeStartX = 0;
+let resizeStartWidth = 0;
+
+function startResize(e: MouseEvent): void {
+  resizing.value = true;
+  resizeStartX = e.clientX;
+  resizeStartWidth = panelWidth.value;
+  window.addEventListener('mousemove', onResize);
+  window.addEventListener('mouseup', stopResize);
+}
+function onResize(e: MouseEvent): void {
+  if (!resizing.value) return;
+  // 面板在右、向左拖 = 变宽 ⇒ delta 取反
+  const next = resizeStartWidth - (e.clientX - resizeStartX);
+  panelWidth.value = Math.min(PANEL_MAX, Math.max(PANEL_MIN, next));
+}
+function stopResize(): void {
+  if (!resizing.value) return;
+  resizing.value = false;
+  window.removeEventListener('mousemove', onResize);
+  window.removeEventListener('mouseup', stopResize);
+  try { localStorage.setItem(PANEL_STORAGE_KEY, String(panelWidth.value)); } catch { /* 无痕模式等忽略 */ }
+}
+function resetWidth(): void {
+  panelWidth.value = PANEL_DEFAULT;
+  try { localStorage.setItem(PANEL_STORAGE_KEY, String(PANEL_DEFAULT)); } catch { /* ignore */ }
+}
+onMounted(() => {
+  try {
+    const saved = Number(localStorage.getItem(PANEL_STORAGE_KEY));
+    if (Number.isFinite(saved) && saved >= PANEL_MIN && saved <= PANEL_MAX) panelWidth.value = saved;
+  } catch { /* ignore */ }
+});
+onBeforeUnmount(() => {
+  window.removeEventListener('mousemove', onResize);
+  window.removeEventListener('mouseup', stopResize);
 });
 
 const draft = ref('');
@@ -513,7 +575,26 @@ async function confirmScript(c: PageCommand, script: string, vars: PageCommandVa
 }
 
 function onStop() { void pageChat.stop(props.tabId); }
-function onClear() { pageChat.clearTab(props.tabId); scrollToBottom(); }
+/** 新建对话：断旧开新，旧会话进历史。无需确认（不丢数据）。 */
+function onNew() {
+  pageChat.newConversation(props.tabId);
+  followBottom.value = true;
+  scrollToBottom();
+  ElMessage.success('已新建对话，之前的对话仍可在「历史」里找到');
+}
+/** 清空：断开上下文且不可撤销 —— 与「新建」分开（chatcraft 把两者合一曾致用户丢数据投诉）。 */
+async function onClear() {
+  try {
+    await ElMessageBox.confirm(
+      '将清空当前对话并断开上下文，下一次发言会开启一个全新会话。此操作不可撤销；旧对话仍可在「历史」里找到。',
+      '清空对话',
+      { confirmButtonText: '清空', cancelButtonText: '取消', type: 'warning' },
+    );
+  } catch { return; }
+  pageChat.clearTab(props.tabId, true);
+  followBottom.value = true;
+  scrollToBottom();
+}
 
 /**
  * 当前页地址 / 标签数变化：跟到底部 + **执行期间漂移就明说**（P0.1）。
@@ -559,10 +640,20 @@ watch(() => props.tabCount, (now) => {
 
 <style scoped>
 .page-chat-dock {
-  width: 340px; flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
+  position: relative;
+  flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
   border-left: 1px solid var(--el-border-color, #dcdfe6);
   background: var(--el-bg-color, #fff);
 }
+/* 拖拽手柄：贴左边缘 5px 宽，hover 出强调色；拖拽时禁止选中文字 */
+.pcd-resizer {
+  position: absolute; left: -3px; top: 0; bottom: 0; width: 6px;
+  cursor: col-resize; z-index: 5;
+}
+.pcd-resizer:hover, .page-chat-dock.is-resizing .pcd-resizer {
+  background: var(--el-color-primary-light-5, #a0cfff);
+}
+.page-chat-dock.is-resizing { user-select: none; }
 .pcd-head {
   display: flex; align-items: center; gap: 8px; padding: 6px 8px;
   border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
@@ -614,10 +705,14 @@ watch(() => props.tabCount, (now) => {
 .pcd-msg.is-assistant .pcd-bubble :deep(th),
 .pcd-msg.is-assistant .pcd-bubble :deep(td) { border: 1px solid var(--el-border-color-lighter, #ebeef5); padding: 2px 6px; }
 .pcd-note { font-size: 12px; color: var(--el-color-warning, #e6a23c); background: var(--el-color-warning-light-9, #fdf6ec); padding: 6px 10px; border-radius: 8px; }
-.pcd-note summary { cursor: pointer; list-style: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcd-note summary::-webkit-details-marker { display: none; }
-.pcd-note summary::before { content: '⚠ '; }
-.pcd-note[open] summary { border-bottom: 1px dashed var(--el-color-warning-light-5, #f0d8a8); padding-bottom: 4px; margin-bottom: 4px; }
+/* 错误三态：主动停止不画红框（弱化），中断/业务错保留强调色 */
+.pcd-note.is-stopped { color: var(--el-text-color-secondary, #909399); background: var(--el-fill-color-light, #f5f7fa); }
+.pcd-note.is-interrupted { color: var(--el-color-info, #909399); background: var(--el-color-info-light-9, #f4f4f5); }
+.pcd-note-line { overflow: hidden; text-overflow: ellipsis; }
+.pcd-note-more { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--el-color-warning-light-5, #f0d8a8); max-height: 140px; overflow-y: auto; }
+.pcd-note-actions { margin-top: 5px; display: flex; gap: 10px; }
+.pcd-note-act { border: none; background: transparent; padding: 0; color: var(--el-color-primary, #409eff); font-size: 11px; cursor: pointer; }
+.pcd-note-act:hover { text-decoration: underline; }
 .pcd-bubble.is-clamped { max-height: 280px; overflow: hidden; position: relative; }
 .pcd-bubble.is-clamped::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 32px; background: linear-gradient(transparent, var(--el-fill-color-light, #f5f7fa)); pointer-events: none; }
 .pcd-expand { align-self: flex-start; border: none; background: transparent; color: var(--el-color-primary, #409eff); font-size: 11px; cursor: pointer; padding: 2px 0; }

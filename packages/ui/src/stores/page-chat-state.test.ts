@@ -9,8 +9,39 @@
 import { describe, it, expect } from 'vitest';
 import {
   addErrorNote, addMessage, addUserEcho, applyTaskEvent, createChatState, createPageChatRegistry,
-  replaceMessagesFromServer, resetChatState, streamingMessage,
+  replaceMessagesFromServer, resetChatState, streamingMessage, classifyError, humanizeError,
 } from './page-chat-state';
+
+describe('★ 错误三态分类（2026-12-13 用户「错误提示要分清楚」）', () => {
+  it('主动停止 → stopped（不画红框）', () => {
+    expect(classifyError('已停止本次执行。')).toBe('stopped');
+  });
+
+  it('token 溢出 → error，且给人话提示（不铺 JSON、不说"模型不支持工具"）', () => {
+    const raw = '任务失败：LLM 请求失败: 400 context length exceeded';
+    expect(classifyError(raw)).toBe('error');
+    const human = humanizeError(raw);
+    expect(human).toContain('超过了模型能吃下的上限');
+    expect(human).not.toContain('context length exceeded');
+  });
+
+  it('网络类 → interrupted', () => {
+    expect(classifyError('SSE 连接失败')).toBe('interrupted');
+    expect(classifyError('fetch failed')).toBe('interrupted');
+  });
+
+  it('其它业务错 → error', () => {
+    expect(classifyError('⚠️ 权限不足')).toBe('error');
+  });
+
+  it('addErrorNote 自动带上 errorKind', () => {
+    const s = createChatState('t');
+    addErrorNote(s, '已停止本次执行。');
+    expect(s.messages[0].errorKind).toBe('stopped');
+    addErrorNote(s, 'SSE 连接失败');
+    expect(s.messages[1].errorKind).toBe('interrupted');
+  });
+});
 
 describe('★ 按 tab 隔离（切 tab 不串内容）', () => {
   it('两个 tab 各自独立：消息互不可见，注册表按 tabId 取', () => {

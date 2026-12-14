@@ -24,7 +24,7 @@ import { CONV_SOURCE_BROWSER_PAGE, type ConversationSourceMeta } from '@yan-zhi/
 import { toSessions, type PageChatSession } from '../utils/pageChatHistory';
 import {
   addErrorNote, addMessage, addUserEcho, applyTaskEvent, createChatState, replaceMessagesFromServer,
-  resetChatState, type PageChatState,
+  resetChatState, humanizeError, type PageChatState,
 } from './page-chat-state';
 
 /** page 空间自建会话用的智能体：内置「浏览器操作助手」（apps/server/src/db.ts:2209） */
@@ -98,12 +98,28 @@ export const usePageChatStore = defineStore('page-chat', () => {
     });
   }
 
-  /** 用户手动清空当前页对话（会话绑定保留，下一次继续用它） */
-  function clearTab(tabId: string): void {
+  /**
+   * 用户手动清空当前页对话。
+   * ★ 2026-12-13 修正「清空按钮没用」：默认 detach=true —— 清屏**同时断开会话绑定**，
+   *   下一次发送走新建，服务端历史不再被拉回（旧实现只清屏、保留 conversationId，
+   *   下次 send 复用同一会话 + 收尾 refreshFromServer 又把全部历史拉回来 ⇒ "清空没用"）。
+   * @param detach true=断上下文开新线程（默认）；false=仅清屏保留会话（兼容调用方）
+   */
+  function clearTab(tabId: string, detach = true): void {
     const s = states.value[tabId];
     if (!s) return;
     if (s.streaming) { aborts.get(tabId)?.abort(); aborts.delete(tabId); }
     resetChatState(s);
+    if (detach) {
+      s.conversationId = '';
+      s.ownConversation = false;
+      s.pinnedTabId = '';
+    }
+  }
+
+  /** 新建对话 = 断旧开新（旧会话仍留在历史里可回溯）。语义对齐 Cursor 的 New Thread。 */
+  function newConversation(tabId: string): void {
+    clearTab(tabId, true);
   }
 
   /**
@@ -328,9 +344,10 @@ export const usePageChatStore = defineStore('page-chat', () => {
       return { ok: true };
     } catch (e: any) {
       if (e?.name === 'AbortError') {
-        addErrorNote(state, '已停止本次执行。');
+        addErrorNote(state, '已停止本次执行。', 'stopped');
       } else {
-        addErrorNote(state, `⚠️ ${e?.message || e}`);
+        const raw = String(e?.message || e);
+        addErrorNote(state, `⚠️ ${humanizeError(raw)}`);
       }
       return { ok: false, msg: e?.message || String(e) };
     } finally {
@@ -396,7 +413,7 @@ export const usePageChatStore = defineStore('page-chat', () => {
   }
 
   return {
-    states, stateOf, hasChat, isStreaming, dropTab, dropAll, clearTab, stop, stopTabs, note, send,
+    states, stateOf, hasChat, isStreaming, dropTab, dropAll, clearTab, newConversation, stop, stopTabs, note, send,
     ensureOwnConversation,
     modelOverride, setModelOverride,
     listSessions, openSession, deleteSession,

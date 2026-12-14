@@ -22,6 +22,12 @@ export interface PageChatMessage {
   streaming?: boolean;
   /** 本地提示气泡（如"该会话正在执行任务"、"已停止"），UI 单独配色 */
   error?: boolean;
+  /**
+   * 错误三态（2026-12-13 用户「错误提示要分清楚」）：
+   *   stopped = 用户主动停止（不画红框）；interrupted = 网络中断/重试；error = 业务报错（4xx 等）。
+   *   缺省（undefined）= 老数据的普通 note， UI 按 error 处理。
+   */
+  errorKind?: 'stopped' | 'interrupted' | 'error';
 }
 
 /** 一个 tab 的页面内对话状态 */
@@ -151,9 +157,33 @@ export function addUserEcho(state: PageChatState, text: string): PageChatMessage
   return msg;
 }
 
+/**
+ * 错误三态分类（纯函数，可单测）。判据优先级：主动停止 > token 溢出 > 网络中断 > 业务错。
+ * ★ token 溢出单独给出人话提示（不铺 JSON、不说"模型不支持工具"）——2026-12-13 修正误判。
+ */
+export function classifyError(text: string): 'stopped' | 'interrupted' | 'error' {
+  const t = String(text || '');
+  if (/已停止|已中止|aborted/i.test(t)) return 'stopped';
+  if (/上下文过长|context.{0,20}(length|token)|too many tokens|token.{0,10}limit|maximum context/i.test(t)) return 'error';
+  if (/网络|SSE 连接失败|fetch failed|network|ECONNRESET|断流|中断|重试中/i.test(t)) return 'interrupted';
+  return 'error';
+}
+
+/** 把上游原始错误文本折成人话（token 溢出类专用，不铺 JSON）。 */
+export function humanizeError(text: string): string {
+  const t = String(text || '');
+  if (/上下文过长|context.{0,20}(length|token)|too many tokens|token.{0,10}limit|maximum context|code.{0,5}10005/i.test(t)) {
+    return '这次输入的内容超过了模型能吃下的上限，系统已按实测窗口自动收紧。可以点「新建对话」从头再来，或在模型选择里换一个上下文更大的模型。';
+  }
+  return t;
+}
+
 /** 本地提示气泡（不参与流式） */
-export function addErrorNote(state: PageChatState, text: string): PageChatMessage {
-  const msg: PageChatMessage = { id: localId('local-note'), role: 'assistant', content: text, createdAt: Date.now(), error: true };
+export function addErrorNote(state: PageChatState, text: string, kind?: PageChatMessage['errorKind']): PageChatMessage {
+  const msg: PageChatMessage = {
+    id: localId('local-note'), role: 'assistant', content: text, createdAt: Date.now(),
+    error: true, errorKind: kind || classifyError(text),
+  };
   addMessage(state, msg);
   state.lastError = text;
   return msg;
@@ -206,8 +236,11 @@ export function applyTaskEvent(state: PageChatState, event: any): boolean {
     for (const m of state.messages) m.streaming = false;
     state.streaming = false;
     state.taskId = '';
-    if (type === 'task:error' && event.error) addErrorNote(state, `⚠️ ${event.error}`);
-    if (type === 'task:aborted') addErrorNote(state, '已停止本次执行。');
+    if (type === 'task:error' && event.error) {
+      const raw = String(event.error);
+      addErrorNote(state, `⚠️ ${humanizeError(raw)}`, classifyError(raw));
+    }
+    if (type === 'task:aborted') addErrorNote(state, '已停止本次执行。', 'stopped');
     return false;
   }
   return true;
