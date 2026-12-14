@@ -74,7 +74,8 @@ describe('截图交互① 工具条折叠菜单', () => {
   });
   it('点击处理：折叠触发优先互斥展开，动作/选色后收起，色点同步当前颜色', () => {
     expect(page).toMatch(/var fly = e\.target\.closest\('\.tb-fly'\);/);
-    expect(page).toMatch(/if \(fly && fly\._pop\) \{/);
+    expect(page).toMatch(/var inPop = e\.target\.closest\('\.tb-pop'\);/);
+    expect(page).toMatch(/if \(fly && fly\._pop && !inPop\) \{/);
     expect(page).toMatch(/closeFlyouts\(\);[\s\S]{0,80}fly\.classList\.add\('active'\); fly\._pop\.style\.display = 'block';/);
     expect(page).toMatch(/if \(colorTrigDot\) colorTrigDot\.style\.background = color;/);
     expect(page).toMatch(/closeFlyouts\(\); \/\/ 选完动作\/颜色后收起展开的菜单/);

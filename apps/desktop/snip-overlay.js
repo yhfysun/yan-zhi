@@ -371,9 +371,11 @@
     });
     toolbar.addEventListener('contextmenu', function (e) { e.preventDefault(); });
     toolbar.addEventListener('click', function (e) {
-      // 折叠菜单触发按钮：互斥展开/收起（优先，不作为命令处理）
+      // 折叠菜单：只有点在「触发按钮本身」（不在下拉面板 .tb-pop 内）才切换展开/收起；
+      // 点在面板里的菜单项 → 落到下面的命令派发（否则点项会被当成点触发、只收起菜单，命令不执行）。
+      var inPop = e.target.closest('.tb-pop');
       var fly = e.target.closest('.tb-fly');
-      if (fly && fly._pop) {
+      if (fly && fly._pop && !inPop) {
         var wasOpen = fly._pop.style.display !== 'none';
         closeFlyouts();
         if (!wasOpen) { fly.classList.add('active'); fly._pop.style.display = 'block'; }
