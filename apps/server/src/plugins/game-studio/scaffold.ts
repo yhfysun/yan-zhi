@@ -218,7 +218,33 @@ window.__yzGameTestHooks = {
 
 验证会在同一组固定 seed 上分别运行正确策略和每条 skill 规则的误区策略。只有正确策略执行了 follow、误区策略执行了 violate，且正确策略得分显著更高时，groundTruth 才通过。报告写入 \`evidence/ground-truth/report.json\`。
 
+除“得分更高”外，正确策略与误区策略的**最终胜负结局必须不同**（如遵守时 \`won\`、违反后 \`lost\`）。若只是掉分却不改变结局，说明该规则并非决定胜负的关键，会判为 \`GROUND_TRUTH_RULE_NOT_DECISIVE\)，需要让这条规则真正参与胜负判定。
+
 自动验证只能证明规则影响结果，不能替代真人试玩和学习迁移测试。
+
+## 人机共用训练环境（可选）：design/env.json
+
+想让游戏同时成为 AI Agent 的训练/评测环境（对标 Game-Anything 的 ga.json + ga arena），额外创建 \`design/env.json\`：
+
+\`\`\`json
+{
+  "version": 1,
+  "goal": "Agent 用同一套规则训练时应改善的可观察决策",
+  "actionSpace": [{ "id": 0 }, { "id": 1 }, { "id": 2 }],
+  "observationFields": ["score", "status"],
+  "difficultyTiers": [
+    { "id": "train", "seeds": [42, 143, 244] },
+    { "id": "heldout", "seeds": [900, 901] }
+  ],
+  "split": { "train": ["train"], "heldout": ["heldout"] },
+  "deterministic": true
+}
+\`\`\`
+
+- \`actionSpace[].id\` 是传给 \`step()\` 的值（数值输入模板用 0/1/2…）。
+- 擂台（game_project_arena）用 random / greedy / informed 三种策略在无头环境跑同一份规则：只有当 **informed 在留出档 (heldout) 上明显胜过基线**（净胜率差 ≥ 0.15）才判定“这套规则真的在奖励知识”（\`ARENA_NOT_TRAINABLE\` 抓出随机也能赢的环境）；并给出 informed 胜率落在 20–80% 的有效难度档（\`ga window\` 等价）。
+- 若游戏用字符串动作，需保证这些动作可被 \`step()\` 稳定接受；informed 策略依赖 \`nextAction\` 钩子，缺失时擂台如实返回 pending，不冒充通过。
+- 上架策展目录（对标 GameHub）需中英双语：用 GET /localization 检测，缺 en 会给 \`L10N_EN_MISSING\`。
 `;
 
 /** 生成空白 Canvas 2D 工程的全部初始文件（作为 revision 1 提交） */

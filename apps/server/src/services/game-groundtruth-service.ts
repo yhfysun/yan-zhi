@@ -67,6 +67,14 @@ function unique(values: string[]): string[] {
   return [...new Set(values.filter(Boolean))].sort();
 }
 
+/** 归一化终局分类，只区分胜 / 负 / 其它，避免同义措辞被误判为“结局改变”。 */
+function outcomeClass(status: string): string {
+  const key = String(status || '').toLowerCase();
+  if (key === 'won' || key === 'win' || key === 'success' || key === 'pass' || key === 'cleared') return 'won';
+  if (key === 'lost' || key === 'lose' || key === 'fail' || key === 'failed' || key === 'dead' || key === 'gameover' || key === 'game_over') return 'lost';
+  return key || 'unknown';
+}
+
 function policyScript(seed: number, strategy: 'informed' | 'misconception', ruleId?: string): string {
   return `
     (() => {
@@ -215,6 +223,16 @@ async function runGroundTruthLocked(input: RunGroundTruthInput, qa: QaRun): Prom
         const gapRatio = (informedScore - misconceptionScore) / Math.max(1, Math.abs(informedScore));
         const informedTags = unique(informedRuns.flatMap((run) => run.tags || []));
         const misconceptionTags = unique(misconceptionRuns.flatMap((run) => run.tags || []));
+        const informedStatuses = informedRuns.map((run) => String(run.status || 'unknown'));
+        const misconceptionStatuses = misconceptionRuns.map((run) => String(run.status || 'unknown'));
+        // “决定性”要求违反规则的结局与遵守时不同（对齐 Game-Anything：删掉决定性规则，结局必须变）。
+        // 用胜负分类比较，避免同一结局的措辞差异被误判。
+        const decisive = informedStatuses.some((status, index) =>
+          outcomeClass(status) !== outcomeClass(misconceptionStatuses[index] ?? 'unknown'),
+        );
+        const coverageMissing = !informedTags.includes(`${rule.id}:follow`)
+          || !misconceptionTags.includes(`${rule.id}:violate`);
+        const gapOk = gapRatio >= MIN_GAP_RATIO;
         const ruleDiagnostics: string[] = [];
 
         if (!informedTags.includes(`${rule.id}:follow`)) {
@@ -223,19 +241,23 @@ async function runGroundTruthLocked(input: RunGroundTruthInput, qa: QaRun): Prom
         if (!misconceptionTags.includes(`${rule.id}:violate`)) {
           ruleDiagnostics.push(`误区策略没有执行 ${rule.id}:violate`);
         }
-        if (gapRatio < MIN_GAP_RATIO) {
+        if (!gapOk) {
           ruleDiagnostics.push(
             `误区策略得分 ${misconceptionScore.toFixed(1)}，正确策略 ${informedScore.toFixed(1)}，差距不足 ${Math.round(MIN_GAP_RATIO * 100)}%`,
+          );
+        } else if (!decisive) {
+          ruleDiagnostics.push(
+            `违反该规则后胜负结局没有改变（informed=${informedStatuses.join('/') || '—'} vs 误区=${misconceptionStatuses.join('/') || '—'}），该规则只是装饰`,
           );
         }
         const ruleOk = ruleDiagnostics.length === 0;
         if (!ruleOk) {
-          diagnostics.push({
-            code: ruleDiagnostics.some((item) => item.includes('没有执行'))
-              ? 'GROUND_TRUTH_COVERAGE_MISSING'
-              : 'GROUND_TRUTH_NO_ADVANTAGE',
-            message: `${rule.id}：${ruleDiagnostics.join('；')}`,
-          });
+          const code = coverageMissing
+            ? 'GROUND_TRUTH_COVERAGE_MISSING'
+            : !gapOk
+              ? 'GROUND_TRUTH_NO_ADVANTAGE'
+              : 'GROUND_TRUTH_RULE_NOT_DECISIVE';
+          diagnostics.push({ code, message: `${rule.id}：${ruleDiagnostics.join('；')}` });
         }
         reportRules.push({
           ruleId: rule.id,
@@ -246,6 +268,9 @@ async function runGroundTruthLocked(input: RunGroundTruthInput, qa: QaRun): Prom
           gapRatio,
           informedTags,
           misconceptionTags,
+          informedStatuses,
+          misconceptionStatuses,
+          decisive,
           diagnostics: ruleDiagnostics,
         });
       }

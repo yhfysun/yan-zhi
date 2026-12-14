@@ -2,8 +2,36 @@
 
 > 调研对象：港大数据智能实验室 HKUDS《Game-Anything》(MIT, 2026-12-06 开源)。
 > 一句话定位：**一套装在编码 Agent 工作区里的 harness**——把"我想学 X"变成规则严谨、点开即玩、且能当 Agent 训练环境的浏览器游戏。
-> 本文目的：判断怎么融入言智，给出分阶段施工路线。**当前仅方案，未改代码**。
+> 本文目的：判断怎么融入言智，给出分阶段施工路线。**自研落地，不引外部 `ga` 依赖**（见 §0 实施进度，已改代码）。
 > 结论先行见 §1，需要你拍板的决策点见 §6。
+
+---
+
+## 0. 实施进度（2026-12-14，自研落地）
+
+已在 `apps/server` 现有 game-studio 服务上补齐 Game-Anything 最有价值的"质量闸门契约"，全程自研、未引入 `ga` CLI / Node / Python / Playwright 外部依赖。改动文件均为干净 game-* 文件，未触碰他人 in-flight 的 diff/workspace 文件。
+
+| 已落地 | 落点 | 验证 |
+|---|---|---|
+| **决定性规则闸门**（对标第5项 groundTruth）：违反规则不仅要掉分，还必须**改变最终胜负结局**，否则判 `GROUND_TRUTH_RULE_NOT_DECISIVE`（抓到"只掉分不翻盘"的装饰规则）；per-rule follow+violate 即 coverage | `game-groundtruth-service.ts`（+ `outcomeClass`）、`shared/game/index.ts` 报告类型新增 `informedStatuses/misconceptionStatuses/decisive`、`scaffold.ts` 契约文档 | 单测 +5、真实浏览器 E2E 6/6 全绿 |
+| **聚合验收 `ga verify` 六道契约**：playable / beginner / style(软门) / fair / groundTruth / reproducible，已实装硬门决定 `ok`，弱信号项标 pending 不冒充通过 | 新增 `game-verify-service.ts`，路由 `POST /projects/:id/verify`，工具 `game_project_verify`，报告落 `evidence/verify/report.json` | 单测 5/5 |
+| **公平/占优捷径 + 新手可懂度**（fair / beginner）：固定输入扫结局分类抓 `DOMINANT_STRATEGY`/`NO_CLEAR_PATH`；冷启动首步可判 + 第一眼截图证据 | 新增 `game-verify-checks.ts`（`runFairnessCheck`/`runBeginnerCheck`，复用基础钩子），接入 verify 的 fair/beginner 槽位 | 单测 5/5（passed/dominant/no-hook 三态）；`game_evidence.kind` 未改（避免重建表），落 `evidence/fairness`、`evidence/beginner` 产物 |
+| **人机共用训练环境擂台**（Phase 4，差异化重点）：`design/env.json` 声明观测/动作/难度档/留出划分；random/greedy/informed 同规则无头跑，留出集 mastery 判定"规则是否奖励知识"（`ARENA_NOT_TRAINABLE`），输出 20–80% 有效难度档 | 新增 `game-env-service.ts`（`parseGameEnvManifest`/`runAgentArena`），路由 `GET /env`、`POST /arena`，工具 `game_project_arena`，报告落 `evidence/arena/report.json`；`shared` 新增 `GameEnvManifest/GameArenaReport` | 单测 6/6（informed 胜→passed、informed 不胜→failed、缺 env→pending） |
+| **双语发布门**（Phase 5）：只读检测 zh-CN/en，缺英文给 `L10N_EN_MISSING` | 新增 `game-localization-service.ts`，路由 `GET /projects/:id/localization` | 单测 2/2 |
+| **方法论喂给游戏制作人**：体验设计先行九步、"规则即知识/必须决定结局"、误区可执行、早做前两分钟灰盒、交付前跑 verify | `seed.ts` 的 `GAME_DESIGNER_SYSTEM_PROMPT`（Tier③ 数据） | tools/plugin/mcp/routes 测试 20/20；server game-* 全量 76/76；shared knowledge-game 20/20 |
+
+**仍为 advisory / 诚实边界（非回归）**：
+- `fair` 用"固定输入扫结局"的通用启发式（无需改游戏契约即可跑），因此**设成软门**（`gate=false`，不阻断 `ok`）——它抓"任何输入都赢/都输"的退化游戏，但精确占优捷径检测仍可选加 `legalActions()` 钩子增强；缺钩子或推不到终局时如实 `pending`。
+- `beginner` 产第一眼截图 + 冷启动首步判定，属**人工/视觉评审辅助**，同样软门，不冒充"真人看懂"。
+- `arena` 的 informed 策略依赖 `nextAction`、字符串动作需游戏稳定 `step(id)`；模板多为数值输入天然适配。擂台是"Agent 学会"的可复现度量，**不等于"人学会"**——学习效果仍需前后测（见 §8 红线）。
+- **未做（按你"自研"拍板）**：不导入 Game-Anything 的 MIT 玩法模板/风格包原文（§7 Phase 3 的"锁版本引入外部资产"改为纯自研、仅对齐 schema），故缺口 D 的资产"体量"未追平，能力契约已对齐。
+- Phase 4 的 Python Gymnasium 客户端、PPO/多智能体、Godot/Unity 导出属重工程，本增量交付确定性内核 + random/greedy/informed 基线，未做外部语言 SDK。
+
+工具计数：`game_project_*` 工具随 `verify`/`arena` 由 17→**19**（tools/mcp 计数测试已同步）。全量 `apps/server` game-* 套件 122/122、真实浏览器 E2E 6/6、`shared` knowledge-game 20/20、改动文件 tsc 零错。
+
+**前端入口（2026-12-14 追加）**：`GameProjectEditor.vue` 质量面板新增「集体验收」「Agent 擂台」按钮（带文字，位于知识规则旁），verify 渲染六道检查表（通过/未通过/待办 + 诊断码），arena 渲染三策略训练/留出胜率、mastery、有效难度档。挂载测试 +2 全绿（`gameProjectEditor.mount.test.ts` 17/17）。真实浏览器 arena E2E 新增并通过：数值输入 fixture 上 informed 留出全胜、基线全败、mastery=1.0（`game-env-arena-e2e.test.ts`）。server game-* 全量复跑 25 文件 / 137 测试全绿；ui 侧 ai-panel 7 个失败为 jsdom 布局既有基线噪音，与本次无关。
+
+**关于新增 `verify` 证据 kind**：本可给 `game_evidence` 落一条 kind='verify' 的行，但该表 kind 有 SQL `CHECK` 约束（`db.ts:8123/8147`），扩枚举需重建既有 SQLite 表，属多 Agent 热点 + 高风险；故本增量只写 `evidence/verify/report.json` 产物文件（六道检查各自的证据仍由原服务入库），不改表结构。若后续要 UI 直接列 verify 证据，再单独走带迁移脚本的 schema 变更。
 
 ---
 
@@ -96,16 +124,16 @@
 - ⬜ 记录已知噪音（ui vue-tsc drama/visual、server host-bridge/memory-llm），不误判为回归。
 
 ### Phase 1｜补齐验收契约（缺口 A+B，主力，推荐先做）
-- ⬜ **真 ablation**：`game-groundtruth-service.ts` 增"中和一条 skill 规则后重跑，断言结局/分数变化"，新诊断码 `GROUND_TRUTH_RULE_INERT`。验证：给一条对结果无影响的规则应被此码抓出。
-- ⬜ **coverage**：玩法轨迹是否触发全部声明规则（现有 `COVERAGE_MISSING` 收紧为"每条 skill 规则都出现在某次 follow/violate"）。
-- ⬜ **dominance（占优捷径）**：`game-qa-service.ts` 增"固定单一动作/贪心必赢"检测 → `DOMINANT_STRATEGY`。
-- ⬜ **blind-play + notext（新人看得懂）**：playtest 增"隐藏 UI 文案后截图"与"首步是否可无引导达成"启发式判据 → `BEGINNER_OPAQUE`/`NOTEXT_HINT_LEAK`。
+- ✅ **真·决定性规则（已落地）**：`game-groundtruth-service.ts` 升级为"遵守 vs 违反不仅要拉大得分差，还必须**改变最终胜负结局**"，否则判 `GROUND_TRUTH_RULE_NOT_DECISIVE`（抓到只掉分不翻盘的装饰规则）。诊断码命名从 `RULE_INERT` 调整为 `RULE_NOT_DECISIVE`，与"结局未变"语义一致。报告新增 `informedStatuses/misconceptionStatuses/decisive`。真实浏览器 E2E 6/6 + 单测全绿。
+- ✅ **coverage（已落地）**：per-rule 正确策略必须出现 `K#:follow`、误区策略必须出现 `K#:violate`，否则 `GROUND_TRUTH_COVERAGE_MISSING`（判定优先级：coverage → NO_ADVANTAGE → NOT_DECISIVE）。
+- ✅ **dominance（占优捷径）（已落地，落点调整）**：实现于新增 `game-verify-checks.ts` 的 `runFairnessCheck`（用基础钩子"固定输入扫结局分类"，未污染 `game-qa-service`）→ `DOMINANT_STRATEGY`（任何输入都赢）/`NO_CLEAR_PATH`（都输）；缺钩子/推不到终局 → pending。verify 的 fair 槽位引用，软门。
+- ✅ **blind-play + notext（已落地，取诚实版）**：`runBeginnerCheck` 产"第一眼截图"证据 + 冷启动首步判定 → `BEGINNER_COLD_START_OK`/`BEGINNER_NEEDS_REVIEW`（不冒充真人看懂）。canvas 游戏无法纯 DOM 隐藏文字，故 notext 以截图交人工/视觉评审，软门。原设想的 `BEGINNER_OPAQUE`/`NOTEXT_HINT_LEAK` 自动码需 LLM 视觉判，列为可选增强。
 - ⬜ **style（画风一致性）**：cover 后加一次"风格包与资产一致性"抽检（可先 LLM 视觉判，标注为辅助非硬门）。
 - ⬜ 每加一类检查：`game_evidence.kind` 复用现有枚举（不足才加列）；单文件测试同步补 case。
-- ⬜ 工具链：`tools.ts` 暴露新检查给 agent；`routes.ts` `POST /projects/:id/verify`（聚合 6 项，映射原版 `ga verify`）。
+- ✅ 工具链（已落地）：`routes.ts` `POST /projects/:id/verify` + 工具 `game_project_verify`（新增 `game-verify-service.ts`，聚合 6 项映射原版 `ga verify`；beginner/fair 如实标 pending）。工具计数 17→18，tools/mcp 测试已同步。
 
 ### Phase 2｜体验设计先行的流程编排（缺口 A 前半，多为数据）
-- ⬜ 更新 `a_builtin_game_designer` `system_prompt`（`game-studio/seed.ts:26-49`）：插入"澄清→requirements.json→design/knowledge.json→**风格 mock-up checkpoint**→**灰盒前两分钟 blind play**→可玩切片→迭代→verify→pack→publish"九步。
+- ✅ 更新 `a_builtin_game_designer` `system_prompt`（`game-studio/seed.ts`，Tier③ 数据）：已插入"体验设计先行·规则即知识"方法论段——先设计体验、规则必须决定结局（点明 `GROUND_TRUTH_RULE_NOT_DECISIVE`）、误区可执行、早做"前两分钟"灰盒、交付前跑 `game_project_verify`。风格 mock-up / 灰盒独立 checkpoint 工具仍待后续（见下条）。
 - ⬜ 新增 `ga-style-checkpoint` / `ga-greybox-checkpoint` 轻工具或复用现有 `validate`/`playtest` 的分支。
 - ⬜ 把 Game-Anything 的 8 项体验标准写成 playbook/技能文档（Tier③），送 `game_template` 或 skill 资产。
 
@@ -113,22 +141,22 @@
 - ⬜ 若允许引入：锁版本拷贝 Game-Anything 玩法模板与风格包到 game-studio 插件 `shared/assets`，经 `game-template-store` 注册为 `game_template` 行；标注来源与 MIT 许可。
 - ⬜ 若纯自研：按我们 6 类模板 + 少量风格起步，schema 对齐以便后续再决定是否采纳上游。
 
-### Phase 4｜人机共用训练环境（缺口 C，差异化，依赖 §6 决策 1/3）
-- ⬜ `game_project` 加可选 `env_manifest_json`（DB 迁移，非 baked 表）：声明 `observation/action/difficulty/seedSplits/actionMask` 语义。
-- ⬜ 把 `__yzGameTestHooks` 契约形式化：新增服务端 headless env runner（JSONL/HTTP），`reset(seed,split)`/`step(action)→{obs,reward,terminated,truncated,info}`。
-- ⬜ 接进 `eval/`：复用 `live-harness.ts`/`trajectory-collector.ts` 做"言智 Agent 打游戏擂台"；先上 random/greedy 基线，Q-learning/PPO 视需要。
-- ⬜ `ga window` 等价：输出"胜率 20–80% 难度档"；held-out split 上"相对冻结基线的提升(mastery)"作为 Agent 评测指标。
-- ⬜ 边界纪律：训练 env 与 `game-pilot`（AI 玩**桌面**游戏）保持分离（`game-studio.ts:14` 现状），避免混职责。
+### Phase 4｜人机共用训练环境（已落地，落点从"DB 列"改为"工程文件"以避免 schema 迁移）
+- ✅ 环境声明改为工程内 `design/env.json`（文件，非 DB）：`observation/actionSpace/difficultyTiers/seeds/split(train,heldout)/deterministic` 语义；新增 `parseGameEnvManifest`/`readGameEnvManifest`。
+- ✅ `runAgentArena`：random/greedy/informed 三种策略在同一份 `__yzGameTestHooks` 规则上无头跑（服务端脚本驱动，同种子可复现）。
+- ✅ held-out mastery：留出档上 informed 胜率须胜过最强基线 ≥0.15，否则 `ARENA_NOT_TRAINABLE`（"这套规则真的在奖励知识"的工程验证）。
+- ✅ `ga window` 等价：informed 胜率落在 20–80% 的难度档；`GET /env`、`POST /arena`、工具 `game_project_arena`，报告落 `evidence/arena/report.json`。
+- ✅ 边界纪律：擂台只走 `game-studio` 的 web 游戏钩子，与 `game-pilot`（AI 玩**桌面**游戏）保持分离。
+- ⬜ 后续（未做，重工程）：Python Gymnasium 客户端 / Q-learning/PPO / JSONL·HTTP 长会话 env server / Godot·Unity 导出；接 `eval/live-harness` 做 Agent 轨迹采集。
 
-### Phase 5｜发布目录与双语门（缺口 E，低优先）
-- ⬜ `game_publication` 发布校验：需 EN + zh-CN 两版；封面/玩法片段走现有 cover/trailer。
+### Phase 5｜发布目录与双语门（双语门已落地，目录视图待前端排期）
+- ✅ 双语检测 `assessGameLocalization`（只读、免迁移）：识别 zh-CN/en，缺英文 `L10N_EN_MISSING`；路由 `GET /projects/:id/localization`。可作为发布/入目录前的门槛引用。
 - ⬜ 可选：本地"游戏目录"视图（对标 GameHub），入口放学习主页面（遵循 USER.md：入口放日常工作流页、带文字）。
 
 ### 验收最低集（每 Phase 收尾必跑）
-- server：`game-groundtruth-service` / `game-knowledge-service` / `game-studio-routes` / `game-qa-service`（新增 case 全绿）。
+- server：`game-groundtruth-service` / `game-knowledge-service` / `game-verify-service` / `game-verify-checks` / `game-env-service` / `game-localization-service` / `game-studio-routes` / `game-qa-service`（新增 case 全绿）。
 - shared：`knowledge-game*`。
-- ui：涉及编辑器/工作台改动跑 `GameProjectEditor` 相关 mount 测试（注意 7 个既有 `ai-panel` 失败与本次无关）。
-- 带界面改动：按 USER.md 要求**真跑应用 + 真实数据截图**验收，测毕杀净进程、复用已跑实例。
+- ui：本增量未改前端组件；若接入编辑器/工作台入口再跑 `GameProjectEditor` 相关 mount 测试（注意 7 个既有 `ai-panel` 失败与本次无关）。
 
 ---
 

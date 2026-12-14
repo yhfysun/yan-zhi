@@ -188,6 +188,8 @@
             <div class="gs-qa-toolbar">
               <el-button size="small" :loading="qaRunning === 'validate'" :disabled="!!qaRunning" @click="runQa('validate')">静态校验</el-button>
               <el-button size="small" :loading="qaRunning === 'groundTruth'" :disabled="!!qaRunning" @click="runQa('groundTruth')">知识规则</el-button>
+              <el-button size="small" :loading="aggregateRunning === 'verify'" :disabled="!!qaRunning || !!aggregateRunning" @click="runAggregateCheck('verify')">集体验收</el-button>
+              <el-button size="small" :loading="aggregateRunning === 'arena'" :disabled="!!qaRunning || !!aggregateRunning" @click="runAggregateCheck('arena')">Agent 擂台</el-button>
               <el-button size="small" :loading="qaRunning === 'playtest'" :disabled="!!qaRunning" @click="runQa('playtest')">无头试玩</el-button>
               <el-button size="small" :loading="qaRunning === 'simulate'" :disabled="!!qaRunning" @click="runQa('simulate')">仿真</el-button>
               <el-button size="small" :loading="qaRunning === 'cover'" :disabled="!!qaRunning" @click="runQa('cover')">封面</el-button>
@@ -198,6 +200,29 @@
               <el-button v-else size="small" type="warning" @click="toggleShare(false)">停止分享</el-button>
             </div>
             <div v-if="exportInfo" class="gs-share-info">已导出：{{ exportInfo }}</div>
+            <!-- 集体验收（ga verify 六道）与 Agent 擂台（人机共用训练环境）结果 -->
+            <div v-if="verifyReport" class="gs-aggregate-report" role="group" aria-label="集体验收结果">
+              <div class="gs-aggregate-head">
+                <strong>六道验收：{{ verifyReport.ok ? '硬门全部通过' : '有硬门未通过' }}</strong>
+              </div>
+              <div v-for="c in verifyReport.checks" :key="c.id" class="gs-aggregate-row" :class="`is-${c.status}`">
+                <span class="gs-evidence-kind">{{ c.label }}</span>
+                <span class="gs-evidence-status">{{ c.status === 'passed' ? '通过' : c.status === 'failed' ? '未通过' : '待办' }}</span>
+                <span v-if="c.diagnostics[0]" class="gs-evidence-diag">{{ c.diagnostics[0].code }}</span>
+              </div>
+            </div>
+            <div v-if="arenaReport" class="gs-aggregate-report" role="group" aria-label="Agent 擂台结果">
+              <div class="gs-aggregate-head">
+                <strong>擂台：{{ arenaReport.status === 'passed' ? '规则在奖励知识（mastery ' + arenaReport.mastery.toFixed(2) + '）' : arenaReport.status === 'pending' ? '待补 env.json / nextAction' : '留出集上未胜过基线（mastery ' + arenaReport.mastery.toFixed(2) + '）' }}</strong>
+              </div>
+              <div v-for="p in arenaReport.policies" :key="p.policy" class="gs-aggregate-row">
+                <span class="gs-evidence-kind">{{ p.policy }}</span>
+                <span>训练 {{ Math.round(p.trainWinRate * 100) }}%</span>
+                <span>留出 {{ Math.round(p.heldoutWinRate * 100) }}%</span>
+              </div>
+              <div v-if="arenaReport.difficultyWindow.length" class="gs-share-info">有效难度档（胜率20–80%）：{{ arenaReport.difficultyWindow.join('、') }}</div>
+              <div v-if="arenaReport.diagnostics[0]" class="gs-evidence-diag">{{ arenaReport.diagnostics[0].message }}</div>
+            </div>
             <!-- AI 试玩员：绑定真实游戏窗口按目标自动试玩，结果写回 game_evidence -->
             <GamePilotPanel :project-id="props.project.id" :revision="revision" />
             <div v-if="shareUrl" class="gs-share-info">
@@ -921,6 +946,63 @@ async function runQa(kind: string): Promise<void> {
   }
 }
 
+// 集体验收（POST /verify）与 Agent 擂台（POST /arena）：返回结构不是 GameEvidence，独立展示。
+interface AggregateDiagnostic { code: string; message: string }
+interface VerifyCheckView { id: string; label: string; status: string; diagnostics: AggregateDiagnostic[] }
+interface VerifyReportView { ok: boolean; checks: VerifyCheckView[] }
+interface ArenaPolicyView { policy: string; trainWinRate: number; heldoutWinRate: number }
+interface ArenaReportView {
+  status: string;
+  mastery: number;
+  masteryConfirmed: boolean;
+  difficultyWindow: string[];
+  policies: ArenaPolicyView[];
+  diagnostics: AggregateDiagnostic[];
+}
+
+const aggregateRunning = ref('');
+const verifyReport = ref<VerifyReportView | null>(null);
+const arenaReport = ref<ArenaReportView | null>(null);
+
+async function runAggregateCheck(kind: 'verify' | 'arena'): Promise<void> {
+  if (aggregateRunning.value || qaRunning.value) return;
+  if (anyDirty.value) {
+    ElMessage.warning('有未保存修改，先保存再跑验收');
+    return;
+  }
+  aggregateRunning.value = kind;
+  try {
+    if (kind === 'verify') {
+      const result = await api.post<VerifyReportView>(
+        `/plugin/game-studio/projects/${props.project.id}/verify`, {},
+      );
+      if ('data' in result && result.data?.checks) {
+        verifyReport.value = result.data;
+        if (result.data.ok) ElMessage.success('集体验收：已实装硬门全部通过');
+        else ElMessage.warning('集体验收：有硬门未通过，明细见下方六道表');
+      } else {
+        ElMessage.error(apiError(result) || '集体验收执行失败');
+      }
+    } else {
+      const result = await api.post<ArenaReportView>(
+        `/plugin/game-studio/projects/${props.project.id}/arena`, {},
+      );
+      if ('data' in result && result.data?.status) {
+        arenaReport.value = result.data;
+        if (result.data.status === 'passed') ElMessage.success('擂台：informed 在留出集显著胜过基线');
+        else if (result.data.status === 'pending') ElMessage.info(`擂台暂缓：${result.data.diagnostics[0]?.message || '需补 design/env.json 或 nextAction 钩子'}`);
+        else ElMessage.warning('擂台：留出集未胜过基线，规则可能没有奖励知识');
+      } else {
+        ElMessage.error(apiError(result) || '擂台执行失败');
+      }
+    }
+  } catch (error) {
+    ElMessage.error((error as Error)?.message || '验收执行失败');
+  } finally {
+    aggregateRunning.value = '';
+  }
+}
+
 // 取消当前运行中的 QA 任务；在飞的 runQa 请求会拿到 cancelled 证据并复位状态。
 async function cancelQa(): Promise<void> {
   if (!qaRunning.value) return;
@@ -1499,6 +1581,12 @@ function onCompactMediaChange(event: MediaQueryListEvent): void {
 .gs-qa-summary strong { color: var(--gs-editor-text); }
 .gs-qa-spacer { flex: 1; }
 .gs-evidence-list { max-height: 110px; overflow: auto; font-size: 11px; }
+.gs-aggregate-report { margin: 6px 12px; padding: 6px 0; border-top: 1px dashed rgba(15, 158, 143, 0.35); font-size: 11px; }
+.gs-aggregate-head { padding: 0 0 4px 2px; }
+.gs-aggregate-row { display: flex; align-items: center; gap: 10px; padding: 2px 2px; }
+.gs-aggregate-row.is-passed .gs-evidence-status { color: #0f966e; }
+.gs-aggregate-row.is-failed .gs-evidence-status { color: var(--el-color-danger); }
+.gs-aggregate-row.is-pending .gs-evidence-status { color: var(--el-color-info); }
 .gs-evidence-row { display: flex; align-items: center; gap: 10px; padding: 3px 12px; }
 .gs-evidence-kind { color: var(--el-text-color-primary); flex: none; }
 .gs-evidence-row.is-passed .gs-evidence-status { color: #0f966e; }

@@ -27,6 +27,9 @@ import {
 import type { GameProjectManifest, GameTemplateProvenance } from '@yan-zhi/shared';
 import { validateAndRecordGameProject } from '../../services/game-validator.js';
 import { runGroundTruth } from '../../services/game-groundtruth-service.js';
+import { runGameVerification } from '../../services/game-verify-service.js';
+import { runAgentArena, readGameEnvManifest } from '../../services/game-env-service.js';
+import { assessGameLocalization } from '../../services/game-localization-service.js';
 import { runPlaytest, runSimulation, captureCover, recordTrailer } from '../../services/game-qa-service.js';
 import { exportGamePackage } from '../../services/game-export-service.js';
 import { detectExternalEngines, buildExternalGame } from '../../services/game-external-engine.js';
@@ -211,6 +214,50 @@ export function createGameStudioRouter(): Router {
       if (!projectId) return;
       const body = (req.body || {}) as { seed?: number };
       res.json(await runGroundTruth({ projectId, seed: body.seed }));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  // ===== 聚合验收（对标 ga verify）：一次跑六道检查并产出可审计报告 =====
+  router.post('/projects/:id/verify', async (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      const body = (req.body || {}) as { seed?: number };
+      res.json(await runGameVerification({ projectId, seed: body.seed }));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  // ===== 人机共用训练环境：校验 design/env.json 声明 + 跑 Agent 擂台（random/greedy/informed + heldout mastery）=====
+  router.get('/projects/:id/env', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json({ manifest: readGameEnvManifest(projectId) });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:id/arena', async (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json(await runAgentArena({ projectId }));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  // ===== 双语发布门（只读检测：zh-CN / en）=====
+  router.get('/projects/:id/localization', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json(assessGameLocalization(projectId));
     } catch (error) {
       sendStoreError(res, error);
     }

@@ -26,6 +26,8 @@ import {
   recordTrailer,
 } from '../../services/game-qa-service.js';
 import { runGroundTruth } from '../../services/game-groundtruth-service.js';
+import { runGameVerification } from '../../services/game-verify-service.js';
+import { runAgentArena } from '../../services/game-env-service.js';
 import { createBlankCanvas2DScaffold } from './scaffold.js';
 import { listGameTemplates, getGameTemplate } from '../../services/game-project-store.js';
 import { listTemplateFiles, readTemplateFile } from '../../services/game-template-store.js';
@@ -293,6 +295,51 @@ export function registerGameProjectTools(ctx: PluginContext): void {
         return textResult(await runGroundTruth({
           projectId: String(args.projectId),
           seed: args.seed === undefined ? undefined : Number(args.seed),
+        }));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_project_verify',
+    description: '聚合验收（对标 ga verify）：一次跑六道检查——能玩(playtest+静态)、新人看得懂(beginner·可 pending)、好看(cover 软门)、公平(fairness·可 pending)、规则决定结果(groundTruth)、可复现(simulate)。报告写入 evidence/verify/report.json。只有已实装硬门决定通过，pending 项不冒充通过',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        seed: { type: 'number', description: '基础种子，透传给 groundTruth/simulate' },
+      },
+      required: ['projectId'],
+    },
+    execute: async (args) => {
+      try {
+        return textResult(await runGameVerification({
+          projectId: String(args.projectId),
+          seed: args.seed === undefined ? undefined : Number(args.seed),
+        }));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_project_arena',
+    description: '运行人机共用训练环境擂台：加载 design/env.json 声明，以 random/greedy/informed 三种策略无头驱动游戏，计算留出集 mastery（informed 须显著胜过基线）和 20–80% 有效难度区间，报告落 evidence/arena/report.json',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        seed: { type: 'number', description: '基础种子；env manifest 内已声明分档 seeds，此字段为覆盖用' },
+      },
+      required: ['projectId'],
+    },
+    execute: async (args) => {
+      try {
+        return textResult(await runAgentArena({
+          projectId: String(args.projectId),
         }));
       } catch (error) {
         return errorResult(error);

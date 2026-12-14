@@ -144,4 +144,23 @@ describe('runGroundTruth', () => {
     expect(evidence.diagnostics.some((item) => item.code === 'GROUND_TRUTH_NO_ADVANTAGE')).toBe(true);
     deleteGameProject(projectId);
   });
+
+  it('fails when a misconception lowers score but never flips the outcome (decorative rule)', async () => {
+    const projectId = seedProject(true);
+    const evidence = await runGroundTruth({
+      projectId,
+      seeds: [31],
+      launcher: mockLauncher([
+        { hooks: true, nextAction: true, actionTags: true },
+        { score: 90, status: 'won', tags: ['K1:follow', 'K2:follow'] },
+        { score: 60, status: 'won', tags: ['K1:violate'] },
+        { score: 60, status: 'won', tags: ['K2:violate'] },
+      ]),
+    });
+
+    expect(evidence.status).toBe('failed');
+    expect(evidence.diagnostics.some((item) => item.code === 'GROUND_TRUTH_RULE_NOT_DECISIVE')).toBe(true);
+    expect(evidence.diagnostics.some((item) => item.code === 'GROUND_TRUTH_NO_ADVANTAGE')).toBe(false);
+    deleteGameProject(projectId);
+  });
 });

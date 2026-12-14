@@ -382,4 +382,65 @@ describe('GameProjectEditor 质量与证据面板', () => {
     const el = await mountEditor();
     expect(el.textContent).toContain('还没有质量证据');
   });
+
+  it('点击集体验收调用 POST verify 并渲染六道检查表', async () => {
+    mockedApi.post.mockResolvedValue({
+      data: {
+        ok: true,
+        checks: [
+          { id: 'playable', label: '能打开、能玩', status: 'passed', diagnostics: [] },
+          { id: 'beginner', label: '新人知道该做什么', status: 'pending', diagnostics: [{ code: 'BEGINNER_NEEDS_REVIEW', message: '见第一眼截图' }] },
+          { id: 'style', label: '在选定风格下好看', status: 'passed', diagnostics: [] },
+          { id: 'fair', label: '好玩且公平（无占优捷径）', status: 'passed', diagnostics: [] },
+          { id: 'groundTruth', label: '领域规则决定结果', status: 'passed', diagnostics: [] },
+          { id: 'reproducible', label: '可复现、Agent 可训练', status: 'passed', diagnostics: [] },
+        ],
+      },
+    });
+    const el = await mountEditor();
+    const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === '集体验收') as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    btn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      `/plugin/game-studio/projects/${PROJECT.id}/verify`,
+      {},
+    );
+    expect(el.textContent).toContain('六道验收：硬门全部通过');
+    expect(el.textContent).toContain('领域规则决定结果');
+    expect(el.textContent).toContain('待办');
+  });
+
+  it('点击 Agent 擂台调用 POST arena 并渲染留出集 mastery', async () => {
+    mockedApi.post.mockResolvedValue({
+      data: {
+        version: 1,
+        status: 'passed',
+        mastery: 0.8,
+        masteryConfirmed: true,
+        difficultyWindow: ['mid'],
+        policies: [
+          { policy: 'random', trainWinRate: 0.1, heldoutWinRate: 0 },
+          { policy: 'greedy', trainWinRate: 0.2, heldoutWinRate: 0 },
+          { policy: 'informed', trainWinRate: 1, heldoutWinRate: 0.8 },
+        ],
+        diagnostics: [],
+      },
+    });
+    const el = await mountEditor();
+    const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Agent 擂台') as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    btn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      `/plugin/game-studio/projects/${PROJECT.id}/arena`,
+      {},
+    );
+    expect(el.textContent).toContain('规则在奖励知识');
+    expect(el.textContent).toContain('informed');
+    expect(el.textContent).toContain('留出 80%');
+    expect(el.textContent).toContain('有效难度档');
+  });
 });

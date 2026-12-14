@@ -95,6 +95,12 @@ export interface GameGroundTruthRuleResult {
   gapRatio: number;
   informedTags: string[];
   misconceptionTags: string[];
+  /** informed 策略在各 seed 的终局（'won' / 'lost' …），用于判定规则是否“决定结局” */
+  informedStatuses?: string[];
+  /** 误区策略在各 seed 的终局；与 informedStatuses 全等说明违反规则不改变胜负（规则是装饰） */
+  misconceptionStatuses?: string[];
+  /** 违反该规则是否改变了可观察结局（对齐 Game-Anything groundTruth “删规则结局必须变”） */
+  decisive?: boolean;
   diagnostics: string[];
 }
 
@@ -106,6 +112,57 @@ export interface GameGroundTruthReport {
   generatedAt: number;
   ok: boolean;
   rules: GameGroundTruthRuleResult[];
+}
+
+// ===== 人机共用训练环境（对标 Game-Anything 的 ga.json / Gymnasium 环境契约）=====
+// 纯声明类型，存于工程内 design/env.json（文件，非 DB，避免 schema 迁移）。
+
+export interface GameEnvAction {
+  /** 传给 step() 的动作值（数值输入模板用 0/1/2…，字符串模板用动作 id） */
+  id: string | number;
+  label?: string;
+}
+
+export interface GameEnvTier {
+  id: string;
+  seeds: number[];
+}
+
+export interface GameEnvManifest {
+  version: 1;
+  goal: string;
+  actionSpace: GameEnvAction[];
+  /** 可观察字段名（供 Agent 侧观测对齐） */
+  observationFields?: string[];
+  /** 难度分档，每档一组固定种子 */
+  difficultyTiers: GameEnvTier[];
+  /** 训练/留出划分：按 tier id；留出档用于测泛化 */
+  split?: { train: string[]; heldout: string[] };
+  /** 同种子同动作序列是否可复现 */
+  deterministic?: boolean;
+}
+
+export interface GameArenaPolicyResult {
+  policy: 'random' | 'greedy' | 'informed';
+  trainWinRate: number;
+  heldoutWinRate: number;
+  episodes: number;
+}
+
+export interface GameArenaReport {
+  version: 1;
+  projectId: string;
+  revision: number;
+  generatedAt: number;
+  status: 'passed' | 'failed' | 'pending';
+  /** 留出集上 informed 相对最强基线的净胜率差（mastery 代理） */
+  mastery: number;
+  /** 留出集上 informed 相对最强基线是否显著更强 */
+  masteryConfirmed: boolean;
+  /** informed 胜率落在 20–80% 的难度档（有效训练区间） */
+  difficultyWindow: string[];
+  policies: GameArenaPolicyResult[];
+  diagnostics: GameEvidenceDiagnostic[];
 }
 
 export interface GameAssetProvenance {

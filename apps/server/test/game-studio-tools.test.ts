@@ -1,5 +1,5 @@
 // 游戏制作人工具面测试（plan.md Task 5.1 验收）
-// 验证：17 个工具全部注册、读写走真实服务、乐观锁冲突以 isError 返回结构化错误、
+// 验证：19 个工具全部注册、读写走真实服务、乐观锁冲突以 isError 返回结构化错误、
 //       validate 产出证据、Remix 与删除链路完整。
 // playtest/simulate/cover/trailer 的编排逻辑已在 game-qa-service.test.ts 用 mock launcher 覆盖，
 // 此处不重复（工具层只验证注册与参数透传契约）。
@@ -35,18 +35,18 @@ const TEMPLATE_FILES = [
 ];
 
 describe('game 工具面（Task 5.1）', () => {
-  it('17 个工具全部注册', () => {
+  it('19 个工具全部注册', () => {
     const expected = [
       'game_project_list', 'game_project_get', 'game_project_read_file',
       'game_project_create', 'game_project_write_files',
       'game_template_list', 'game_template_remix',
-      'game_project_validate', 'game_project_ground_truth', 'game_project_playtest', 'game_project_simulate',
+      'game_project_validate', 'game_project_ground_truth', 'game_project_verify', 'game_project_arena', 'game_project_playtest', 'game_project_simulate',
       'game_project_capture_cover', 'game_project_record_trailer', 'game_project_export', 'game_project_build', 'external_engines_detect', 'game_project_delete',
     ];
     for (const name of expected) {
       expect(registered.has(name), `缺少工具 ${name}`).toBe(true);
     }
-    expect(registered.size).toBe(expected.length); // 17 个工具
+    expect(registered.size).toBe(expected.length); // 19 个工具
   });
 
   it('创建 → 读取 → 写版本 → 冲突 → 修复 → 删除 全链路', async () => {

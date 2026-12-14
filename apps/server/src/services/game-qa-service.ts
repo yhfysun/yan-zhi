@@ -126,7 +126,7 @@ export const realPlaywrightLauncher: PlaytestLauncher = {
 // 无头 Chromium 与 FFmpeg 都是重资源；同一工程并发跑两个 QA 任务会导致预览/录制互相污染。
 // 锁同时是 QA job 注册表：运行中的任务可查询、可取消，超时或取消后必须释放锁。
 
-export type QaJobKind = 'playtest' | 'simulate' | 'groundTruth' | 'cover' | 'trailer';
+export type QaJobKind = 'playtest' | 'simulate' | 'groundTruth' | 'cover' | 'trailer' | 'fairness' | 'beginner' | 'arena';
 
 /** 硬超时（毫秒）。浏览器启动、跳转、hook 探测、单次 evaluate 与整次任务都纳入。 */
 export const QA_TIMEOUTS = {
@@ -199,6 +199,9 @@ const QA_KIND_PREFIX: Record<QaJobKind, string> = {
   groundTruth: 'GROUND_TRUTH',
   cover: 'COVER',
   trailer: 'TRAILER',
+  fairness: 'FAIRNESS',
+  beginner: 'BEGINNER',
+  arena: 'ARENA',
 };
 
 const qaJobs = new Map<string, QaJobEntry>();
