@@ -348,7 +348,7 @@
     // 识别 / 翻译收进「识别 ▾」
     makeFly('tb-ocrfly', '文字识别 / 翻译', '识别', function (pop) {
       pop.appendChild(tbtn('ocr', '识别文字 (OCR)'));
-      pop.appendChild(tbtn('ocrTrans', '识别并翻译'));
+      pop.appendChild(tbtn('ocrTrans', '翻译'));
     });
     // 保存 / 贴图 / 录屏收进「更多 ▾」
     makeFly('tb-morefly', '更多：保存 / 贴图 / 录屏', '更多', function (pop) {
@@ -620,13 +620,13 @@
     return { x: sel.offsetLeft, y: sel.offsetTop, width: sel.offsetWidth, height: sel.offsetHeight };
   }
 
-  /** OCR：识别文字 / 识别并翻译（翻译结果进当前会话） */
+  /** OCR：识别文字 / 翻译（翻译=就地图片翻译，结果覆盖在选区图层上，不进会话） */
   function runOcr(translate) {
     if (editing) commitTextEdit();
     if (!valid()) return;
     if (!window.snipAPI.ocr) { showTip('当前版本不支持 OCR', 2400); return; }
     hideHover();
-    showLoading(translate ? '正在识别并翻译…' : '正在识别文字…');
+    showLoading(translate ? '正在翻译…' : '正在识别文字…');
     window.snipAPI.ocr(selRect(), !!translate);
     // 看门狗：主进程侧会话已结束/异常时也要给用户结尾，不能一直停在"正在识别…"。
     // ★ P0-2（2026-12-14）：口径必须比主进程慢。此前页面 20s 就报「OCR 超时」，

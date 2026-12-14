@@ -38,7 +38,7 @@ describe('截图交互② OCR 加载动画', () => {
   it('页面有 showLoading/hideLoading，runOcr 进入时显示、结果/超时/重置时收起', () => {
     expect(page).toMatch(/function showLoading\(text\) \{/);
     expect(page).toMatch(/function hideLoading\(\) \{/);
-    expect(page).toMatch(/showLoading\(translate \? '正在识别并翻译…' : '正在识别文字…'\);/);
+    expect(page).toMatch(/showLoading\(translate \? '正在翻译…' : '正在识别文字…'\);/);
     // 结果回发收起
     expect(page).toMatch(/window\.snipAPI\.onOcrResult\(function \(r\) \{[\s\S]{0,200}hideLoading\(\);/);
     // 看门狗超时收起
@@ -62,7 +62,7 @@ describe('截图交互① 工具条折叠菜单', () => {
     expect(page).toMatch(/makeFly\('tb-morefly', '更多：保存 \/ 贴图 \/ 录屏', '更多'/);
     // 菜单项文本命令
     expect(page).toMatch(/tbtn\('ocr', '识别文字 \(OCR\)'\)/);
-    expect(page).toMatch(/tbtn\('ocrTrans', '识别并翻译'\)/);
+    expect(page).toMatch(/tbtn\('ocrTrans', '翻译'\)/);
     expect(page).toMatch(/tbtn\('save', '保存到本地'\)/);
     expect(page).toMatch(/tbtn\('pin', '贴图 \(P\) · 钉到屏幕'\)/);
     expect(page).toMatch(/tbtn\('record', '录屏 \(G\) · 就地把选区录成视频'\)/);
