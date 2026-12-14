@@ -423,17 +423,33 @@ const totalBytes = (() => {
 // 归档内容 = 已按 yml filter 剔除过冗余的 resources/python + resources/python-tools。
 // 这里用 bsdtar（Win10+ 自带 tar.exe）产 zip；stamp = zip 内容 sha256 前 16 位，写进 python-runtime.json。
 // 运行期解析见 packages/core/src/tool/builtin/python-runtime.ts。
+//
+// ★ YZ_BUNDLE_PYTHON=0（默认 1）：**不把 Python 打进安装包**（所有插件照常保留，只是 Python 那块不随包）。
+//   产一个 0 字节占位 tar + `stamp:""` 的 json（extraResources 的 from: 需要文件存在，否则 electron-builder 报错），
+//   运行期 ensurePythonRuntimeHome 见空 stamp 直接判"未内置"→ 回退系统 Python / 未来按需下载。体积立省 Python(~190MB)。
 ;(function packagePythonRuntimeArchive() {
   const resDir = path.join(desktopDir, 'resources');
   const pyDir = path.join(resDir, 'python');
   const toolsDir = path.join(resDir, 'python-tools');
+  const zipPath = path.join(resDir, 'python-runtime.tar');
+  const jsonPath = path.join(resDir, 'python-runtime.json');
+  const bundlePython = String(process.env.YZ_BUNDLE_PYTHON || '1').trim() !== '0';
+  if (!bundlePython) {
+    try { fs.rmSync(zipPath, { force: true }); } catch { /* 首次 */ }
+    // 0 字节占位：满足 extraResources from: 对文件存在性的要求；空内容 → 运行期 stamp 为空 → 判未内置。
+    fs.writeFileSync(zipPath, '');
+    fs.writeFileSync(
+      jsonPath,
+      JSON.stringify({ stamp: '', bundled: false, createdAt: new Date().toISOString() }, null, 2),
+    );
+    console.log('[prepare-server-runtime] YZ_BUNDLE_PYTHON=0 → Python 不随包（占位空归档），运行期回退系统 Python / 按需下载');
+    return;
+  }
   if (!fs.existsSync(pyDir)) {
     console.log('[prepare-server-runtime] 无 resources/python，跳过 Python 归档');
     return;
   }
   const crypto = require('crypto');
-  const zipPath = path.join(resDir, 'python-runtime.tar');
-  const jsonPath = path.join(resDir, 'python-runtime.json');
   // 打包期再挡一道冗余（与 yml filter 同口径，双保险）：bsdtar --exclude 按路径分量匹配。
   const excludes = [
     '--exclude', '*__pycache__*', '--exclude', '*.pyc', '--exclude', '*.pyo',
