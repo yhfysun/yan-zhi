@@ -2025,9 +2025,9 @@ function loadFurnitureModels(): void {
 
 function buildEnvironment(): void {
   if (!scene) return;
-  const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x786b55, 1.15);
+  const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x786b55, 0.7);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffefd8, 2.65);
+  const sun = new THREE.DirectionalLight(0xffefd8, 1.7);
   sun.position.set(-9, 15, 8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(props.quality === 'photo' ? 2048 : 1024, props.quality === 'photo' ? 2048 : 1024);
@@ -2038,13 +2038,13 @@ function buildEnvironment(): void {
   sun.shadow.camera.top = 18;
   sun.shadow.camera.bottom = -18;
   scene.add(sun);
-  const fill = new THREE.DirectionalLight(0xbcd7ff, 0.72);
+  const fill = new THREE.DirectionalLight(0xbcd7ff, 0.5);
   fill.position.set(8, 7, -8);
   scene.add(fill);
-  const warm = new THREE.PointLight(0xffc98b, 5.2, 6.5, 2);
+  const warm = new THREE.PointLight(0xffc98b, 2.4, 6.5, 2);
   warm.position.set(-2.5, 2.6, 1.2);
   scene.add(warm);
-  const kitchen = new THREE.PointLight(0xffd0a0, 4.5, 5.5, 2);
+  const kitchen = new THREE.PointLight(0xffd0a0, 2.0, 5.5, 2);
   kitchen.position.set(3.2, 2.25, -1.8);
   scene.add(kitchen);
 }
@@ -2216,7 +2216,7 @@ function buildScene(): void {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, props.quality === 'photo' ? 2 : 1.5));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = props.quality === 'realtime' ? 0.96 : 1.02;
+    renderer.toneMappingExposure = props.quality === 'realtime' ? 0.82 : 0.88;
     renderer.shadowMap.enabled = props.quality !== 'realtime';
     renderer.shadowMap.type = props.quality === 'photo' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
@@ -2263,7 +2263,8 @@ function buildScene(): void {
         if (!scene || disposed) return;
         hdr.mapping = THREE.EquirectangularReflectionMapping;
         scene.environment = hdr;
-        scene.environmentIntensity = props.quality === 'photo' ? 1.45 : 1.2;
+        // ★ 天空 HDRI 本身高亮，此前 1.2~1.45 叠加强平行光导致「过曝离谱」；降到常规建筑可视化区间。
+        scene.environmentIntensity = props.quality === 'photo' ? 0.9 : 0.75;
         // 实拍 HDRI 天空背景：比纯色渐变真实得多；虚化避免抢房子细节
         scene.background = hdr;
         scene.backgroundBlurriness = 0.34;

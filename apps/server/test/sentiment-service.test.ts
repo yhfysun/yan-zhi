@@ -1,6 +1,8 @@
 // 舆情服务回归：规则分类的置信度边界 + 表结构幂等 + 企业 CRUD 幂等。
 // 注意：sentiment-service 顶层会拉起 SQLite（与 agens-platform.test.ts 同款），仅本仓库内可跑。
 import { describe, it, expect } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   classifyByRule,
   createCompany,
@@ -50,5 +52,25 @@ describe('舆情 · 企业档案 CRUD', () => {
     const names = listCompanies().map((x) => x.name);
     expect(names).toContain('__测试企业丙__');
     expect(deleteCompany(c.id)).toBe(true);
+  });
+});
+
+describe('舆情 · SQL 列/值数一致（防「13 values for 12 columns」整条采集崩）', () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../src/services/sentiment-service.ts'), 'utf8');
+  // 取每个 INSERT INTO <table> ( ... ) VALUES ( ... ) 的列段与值段，按顶层逗号计数
+  const insertRe = /INSERT\s+INTO\s+(\w+)\s*\(([^)]*)\)\s*VALUES\s*\(([^)]*)\)/gi;
+  let m: RegExpExecArray | null;
+  let checked = 0;
+  while ((m = insertRe.exec(src))) {
+    const table = m[1];
+    const cols = m[2].split(',').map((s) => s.trim()).filter(Boolean).length;
+    const vals = m[3].split(',').map((s) => s.trim()).filter(Boolean).length;
+    it(`${table}：列数(${cols}) == 值数(${vals})`, () => {
+      expect(vals).toBe(cols);
+    });
+    checked += 1;
+  }
+  it('至少校验到 sentiment_news 等插入语句', () => {
+    expect(checked).toBeGreaterThanOrEqual(4);
   });
 });

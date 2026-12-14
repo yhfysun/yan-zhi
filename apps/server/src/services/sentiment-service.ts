@@ -318,7 +318,7 @@ export async function ingestSentimentNews(): Promise<IngestSummary> {
     const id = hashUrl(item.url);
     const inserted = db.prepare(
       `INSERT INTO sentiment_news (id, url, title, summary, source, category, published_at, sentiment, score, method, companies_json, fetched_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'neutral', 0, 'rule', '[]', 0, ?)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 'neutral', 0, 'rule', '[]', ?)
        ON CONFLICT(url) DO NOTHING`,
     ).run(id, item.url, item.title, item.summary, item.source, item.category, item.publishedAt, Date.now());
     if (!inserted.changes) continue;
