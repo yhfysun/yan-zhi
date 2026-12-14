@@ -184,6 +184,14 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '任务看板' },
   },
   {
+    // 对比中心（2026-12-14）：A/B(/C) 来源 → 目录条目 / 文本并排 / 图片 / 表格 / 三路合并。
+    // 独立功能页（非模式）：不参与模式授权裁剪；后端 API 见 apps/server/src/routes/diff.ts。
+    path: '/diff',
+    name: 'diff-hub',
+    component: () => import('../views/DiffHub.vue'),
+    meta: { title: '对比中心' },
+  },
+  {
     path: '/phone-use',
     name: 'phone-use',
     component: () => import('../views/PhoneUseSettings.vue'),

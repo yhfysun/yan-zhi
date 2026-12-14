@@ -300,6 +300,7 @@ const builtinNavItems: NavItem[] = [
   { path: '/code', label: '代码', tabLabel: '代码', icon: Code, kind: 'route', group: '工作台', hideOnMobile: true, mode: 'dev' },
   { path: '/browser', label: '浏览器', tabLabel: '浏览器', icon: Monitor, kind: 'route', group: '工作台', hideOnMobile: true },
   { path: '/chat-hub', label: '消息', tabLabel: '消息', icon: Promotion, kind: 'route', group: '工作台' },
+  { path: '/diff', label: '对比', tabLabel: '对比', icon: Files, kind: 'route', group: '工作台', hideOnMobile: true },
   { path: '/news', label: '资讯', tabLabel: '资讯', icon: Tickets, kind: 'route', group: '工作台' },
   { path: '/sentiment', label: '舆情', tabLabel: '舆情', icon: TrendCharts, kind: 'route', group: '工作台' },
   { path: '/models', label: '模型平台', tabLabel: '模型', icon: Cpu, kind: 'route', group: '工作台' },

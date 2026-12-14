@@ -14,6 +14,8 @@ import { registerLearningTools } from '../learning/tools.js';
 import { registerNotesTools } from '../notes/tools.js';
 import { registerNewsTools } from '../news/tools.js';
 import { registerResearchTools } from '../research/tools.js';
+// 对比中心（diff hub）：diff_paths 只读对比工具（计算在 diff-compare/hunk-apply，工具层只做摘要与体积闸）
+import { registerDiffTools } from '../services/diff-tools.js';
 
 const router = Router();
 
@@ -65,6 +67,8 @@ export function ensureToolsInitialized(): void {
   registerNewsTools(registry);
   // 联网调研：言智内置只读连接器，模型只能调用 research_* 工具。
   registerResearchTools(registry);
+  // 对比中心：diff_paths（只读；目录/文本/三路摘要，绝不写盘）
+  registerDiffTools(registry);
 }
 
 interface JsonRpcRequest {

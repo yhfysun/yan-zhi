@@ -13,6 +13,8 @@ import { diffStatLines } from '../services/hunk-apply.js';
 import { decodeTextBytes, decodeTextBytesAs, encodeTextBytes, resolveEncodingName, encodingLabel, looksBinaryBytes, type TextEncoding } from '@yan-zhi/shared';
 import { getPlatformAdapter } from '@yan-zhi/core';
 import { listExecutionCheckpoints } from '../services/execution-checkpoints.js';
+// 目录遍历口径单点（对比中心复用同一份忽略表/深度上限，避免两处漂移）
+import { TREE_IGNORED, TREE_MAX_DEPTH, TREE_PAGE_MAX } from '../services/workspace-tree.js';
 
 const router = Router();
 
@@ -32,12 +34,6 @@ router.get('/dir', (_req, res) => {
 //  - recursive=1（默认）：返回 dir 下相对路径的扁平 entries（DFS 全量递归），分页供兼容旧调用
 //  - recursive=0：仅列出 sub（相对 dir 的子目录路径，''=根）的【直接子项】，前端按需逐级懒加载
 // 忽略常见非源码目录；深度限制防超大目录拖垮响应；offset/limit 分页。
-const TREE_IGNORED = new Set([
-  'node_modules', '.git', '.svn', '.hg', 'dist', 'build', 'out', '.next', '.nuxt',
-  '__pycache__', '.venv', 'venv', '.idea', '.vscode', '.gradle', 'target', 'coverage',
-]);
-const TREE_PAGE_MAX = 5000;
-const TREE_MAX_DEPTH = 12;
 
 router.get('/tree', (req, res) => {
   const dir = typeof req.query.dir === 'string' ? req.query.dir.trim() : '';
@@ -755,6 +751,108 @@ router.get('/changes/summary', (req, res) => {
   }
 
   res.json({ items, totalFiles: items.length, totalWrites: rows.length, totalAdded, totalDeleted });
+});
+
+// GET /api/workspace/changes/task/:taskId/diff —— 整任务级「可渲染」diff（P2 主线补丁）
+//
+// ★ 与 /changes/summary 的分工（两者不合并）：
+//   · /changes/summary 只给**统计**（文件数 / 写入次数 / ±行数），正文一律不出 —— 列表页用它，
+//     避免把几十个文件的全文塞进一次响应；
+//   · 本端点给**完整 before/after 文本**（用户方案里「任务跑完后整体 review」的素材），
+//     行数用 diffStatLines 现算。前端一次请求就能渲染整任务 diff，不必逐文件调
+//     /changes/content（那是 N 次串行请求，长任务下会把浏览器拖住）。
+// ★ 快照口径：按路径取**最新**一条 pending — 同一文件被多次编辑时，最后态才是 review 对象；
+//   与 /changes/summary 的按路径聚合口径一致。`.yan-zhi` 产物目录是智能体自己的草稿，不算用户改动。
+// ★ 体积护栏（用户方案 5.7）：单文件 before/after 任一 > 1MB → 只给 {path, changeId, sizeTooLarge:true}
+//   （前端按需再走 /changes/content）；累计正文 > 48MB 就停止返回剩余文件并置 truncated，
+//   防止一次任务改了几百个大文件时把响应/内存撑爆。
+const TASK_DIFF_FILE_MAX_BYTES = 1024 * 1024;
+const TASK_DIFF_TOTAL_MAX_BYTES = 48 * 1024 * 1024;
+const TASK_DIFF_MAX_FILES = 500;
+
+router.get('/changes/task/:taskId/diff', (req, res) => {
+  const taskId = String(req.params.taskId || '').trim();
+  if (!taskId) return res.status(400).json({ error: '缺少 taskId' });
+  const norm = (s: string) => String(s || '').split('\\').join('/').replace(/\/+$/, '');
+
+  // 先只取 id+path 做去重，避免一次性把所有正文读进内存（正文在下面按需逐条取）
+  let rows: Array<{ id: string; path: string }> = [];
+  try {
+    rows = db
+      .prepare("SELECT id, path FROM file_change WHERE task_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000")
+      .all(taskId) as Array<{ id: string; path: string }>;
+  } catch {
+    rows = [];
+  }
+
+  const byPath = new Map<string, { id: string; path: string }>();
+  let truncated = rows.length >= 2000;
+  for (const r of rows) {
+    const key = norm(r.path);
+    if (!key) continue;
+    if (/[\\/]\.yan-zhi[\\/]/.test(String(r.path || ''))) continue;
+    if (byPath.has(key)) continue;
+    if (byPath.size >= TASK_DIFF_MAX_FILES) {
+      truncated = true;
+      break;
+    }
+    byPath.set(key, r);
+  }
+
+  const items: Array<Record<string, unknown>> = [];
+  let totalAdded = 0;
+  let totalDeleted = 0;
+  let includedBytes = 0;
+  let contentStmt: any = null;
+  try {
+    contentStmt = db.prepare('SELECT before_content, after_content FROM file_change WHERE id = ?');
+  } catch {
+    contentStmt = null;
+  }
+
+  for (const r of byPath.values()) {
+    let row: { before_content?: string | null; after_content?: string | null } | undefined;
+    try {
+      row = contentStmt?.get(r.id) as { before_content?: string | null; after_content?: string | null } | undefined;
+    } catch {
+      row = undefined;
+    }
+    if (!row) continue;
+    // before 为 NULL = 新建文件（从 '' 起算，对齐 git / /changes/summary 的口径）
+    const beforeText = row.before_content ?? '';
+    const afterText = row.after_content ?? '';
+    const beforeBytes = Buffer.byteLength(beforeText, 'utf8');
+    const afterBytes = Buffer.byteLength(afterText, 'utf8');
+    if (beforeBytes > TASK_DIFF_FILE_MAX_BYTES || afterBytes > TASK_DIFF_FILE_MAX_BYTES) {
+      items.push({ path: r.path, changeId: r.id, sizeTooLarge: true });
+      continue;
+    }
+    if (includedBytes + beforeBytes + afterBytes > TASK_DIFF_TOTAL_MAX_BYTES) {
+      truncated = true;
+      continue;
+    }
+    includedBytes += beforeBytes + afterBytes;
+    const stat = diffStatLines(beforeText, afterText);
+    items.push({
+      path: r.path,
+      changeId: r.id,
+      status: row.before_content == null ? 'added' : row.after_content == null ? 'deleted' : 'modified',
+      before: beforeText,
+      after: afterText,
+      added: stat.added,
+      deleted: stat.deleted,
+      truncated: stat.truncated,
+    });
+    totalAdded += stat.added;
+    totalDeleted += stat.deleted;
+  }
+
+  res.json({
+    taskId,
+    items,
+    summary: { files: byPath.size, added: totalAdded, deleted: totalDeleted },
+    truncated,
+  });
 });
 
 /** 同路径的所有 pending 记录统一置为某状态（回退/应用是文件级操作，历史链一并收口） */function markChange(id: string, status: string): any {

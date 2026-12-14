@@ -47,6 +47,8 @@ import {
 } from './services/memory-service.js';
 import { submitMemoryCandidates } from './services/memory-candidates.js';
 import { captureMemoryExperience } from './services/memory-experience.js';
+// 脚本类工具改盘观察（只报不改）：给"AI 改了哪些文件"补上最后一块可见性
+import { observeScriptChanges, snapshotWorkspaceIndex } from './services/cmd-change-observer.js';
 import {
   claimMemoryExtractJob,
   completeMemoryExtractJob,
@@ -84,6 +86,7 @@ import { getSceneCard, renderScenePrompt } from './learning/curriculum.js';
 import { setLearningToolUser, setLearningToolSubject } from './learning/tools.js';
 import { setNoteToolUser, NOTE_TOOL_NAMES } from './notes/tools.js';
 import { NEWS_TOOL_NAMES } from './news/tools.js';
+import { DIFF_TOOL_NAMES } from './services/diff-tools.js';
 import { extractLearningErrorsFromTask } from './learning/extract.js';
 import { decideAgentRoute, recordAgentRouteDecision } from './services/agent-router.js';
 import { loadBrowserFieldContext } from './services/browser-field.js';
@@ -479,6 +482,16 @@ export const DANGEROUS_TOOLS = new Set([
   'tcp_send', 'udp_send',
   'browser_run_page_operation',
 ]);
+
+/**
+ * 会**间接改盘**的脚本类工具（2026-12-14）。
+ *
+ * 与 DANGEROUS_TOOLS 分开维护：危险清单是"要用户确认"的口径（含发布/安装/发包），
+ * 观察清单只关心"可能改文件"，两者目的不同，混用会让任一侧的增补都变得不安全。
+ * 观察结果只拼进工具结果文本（模型与用户都能看到），**不写 file_change、不给回退入口** ——
+ * 原因见 services/cmd-change-observer.ts 顶部注释（脚本改盘没有可回退的基线）。
+ */
+export const SCRIPT_MUTATING_TOOLS = new Set(['cmd_exec', 'python_exec', 'js_exec']);
 
 /** 危险工具判定（供执行器与测试共用）：外部 IM 发送类 API 同样按危险处理。 */
 export function isDangerousTool(name: string): boolean {
@@ -7039,6 +7052,11 @@ async function executeTool(
         ? (args as any).wakePolicy
         : 'resume',
     });
+    // 脚本类工具改盘观察（只报不改）：执行前打一份 size/mtime 轻量索引。
+    // ★ 只对 SCRIPT_MUTATING_TOOLS 生效 —— 文件工具会自带 before/after 快照，再打索引纯属白跑。
+    const cmdIndexBefore = task.workspaceDir && SCRIPT_MUTATING_TOOLS.has(toolName)
+      ? snapshotWorkspaceIndex(task.workspaceDir)
+      : null;
     const r = await registry.execute(toolName, args, toolCtx);
     let text = typeof r === 'string' ? r : (r.content?.map((c: any) => c.text || '').join('') || JSON.stringify(r));
     // ★ C 线（2026-10-21）：连续失败提醒 —— A 线（同参重复）/B 线（严格连续同工具）都抓不到
@@ -7089,6 +7107,12 @@ async function executeTool(
             .run('fc_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8), task.userId, task.conversationId, task.id, snapPath, before, after, toolName, 'pending', task.step, Date.now());
         } catch { /* 快照失败不影响工具结果 */ }
       }
+    }
+    // 脚本改盘观察 → 在工具结果尾部附"改了哪些文件"。模型据此自查有没有跑偏，
+    // 用户也能在聊天流里直接看到（这类改动**没有** before 基线，所以不进"应用/回退"名单）。
+    if (cmdIndexBefore) {
+      const observed = observeScriptChanges(cmdIndexBefore, task.workspaceDir);
+      if (observed) text = `${text}${observed}`;
     }
     // ★ 编辑后自动诊断（P0 反馈闭环）：代码文件被成功改写 → 静态诊断结果附加到工具结果尾部，
     //   模型当场看到类型/语法错误并自修（详见 maybeAutoDiagnose 注释）。
@@ -9725,6 +9749,13 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
           const t = registry.get(name);
           if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
         }
+        // 对比中心 diff_paths：与 buildToolsForBackend 的广播段同口径 —— 挂了却没进提示词，
+        // 文本模式模型看不到 = 白挂。
+        for (const name of DIFF_TOOL_NAMES) {
+          if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
+          const t = registry.get(name);
+          if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
+        }
       }
 
       // 页面资产维护工具对 prompt-mode 模型同样可见。原生 tools 模型走
@@ -10596,6 +10627,18 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
       });
     }
     for (const name of NEWS_TOOL_NAMES) {
+      if (seen.has(name) || !registry.has(name)) continue;
+      const def = registry.get(name)!;
+      seen.add(name);
+      tools.push({
+        type: 'function',
+        function: { name, description: def.description, parameters: def.inputSchema },
+      });
+    }
+    // 对比中心 diff_paths（2026-12-14）：只读、与编码/审阅强相关。存量智能体的
+    // builtin_tool_ids 改不动，逐个补必然漏 —— 与笔记/资讯同一「无条件广播」范式；
+    // pageAgent 不聊天，挂上是纯噪音，故排除。
+    for (const name of DIFF_TOOL_NAMES) {
       if (seen.has(name) || !registry.has(name)) continue;
       const def = registry.get(name)!;
       seen.add(name);

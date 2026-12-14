@@ -8569,3 +8569,41 @@ export function loadEffectiveTaskTypes(): TaskTypeSpec[] {
   }
   return out;
 }
+
+// ===== 对比中心 · 对比会话（2026-12-14，追加式建表，不动既有表）=====
+//
+// ★ 为什么落库：对比中心此前是「一次性视图」—— 关掉就会话消失，用户的 A/B 选型
+//   （哪两个目录、带了哪些忽略规则、三路对比的 C 侧是谁）全部要重新挑一遍。
+//   而「重新对比」正是最高频动作（改完代码回来看差异），于是把它变成**一行历史**：
+//   options/a_root/b_root 都存下来，前端一键重放即可，不必猜用户上次在看什么。
+//
+// ★ 为什么不复用 file_change：file_change 是「模型写文件的快照」（path+前后正文），
+//   语义是"待审的改动"；对比会话是「用户的一次查询」，正文从不入库（目录可能上万条）。
+//   两者唯一共同点只是"跟 diff 有关"，混表会让 file_change 的状态机（pending/applied）
+//   被历史记录污染。
+//
+// ★ 用户隔离：user_id 一律 req.user?.userId ?? 'guest'；读写都必须带 user_id 过滤
+//   （跨用户查询按 404 处理，不泄露"这行存在但不属于你"）。
+//
+// ★ 为什么 options_json/summary_json 存字符串：前端要的永远是解析后的对象，
+//   由路由层统一 JSON.parse（解析失败必须降级为 null，不能把字符串丢给前端）。
+//
+// ★ 为什么要有 created_at DESC 索引：列表永远是「最近 N 条」，且写入后要按最老删除
+//   做 200 条封顶 —— 两条 SQL 都吃这个索引。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS diff_session (
+    id TEXT PRIMARY KEY,          -- 'ds_<ts36><rand>'
+    user_id TEXT,                 -- req.user?.userId ?? 'guest'
+    kind TEXT NOT NULL,           -- 'text' | 'dir' | 'threeway'
+    a_ref TEXT NOT NULL,          -- A 侧引用（JSON 化；文本过大的引用会省略正文）
+    b_ref TEXT NOT NULL,
+    c_ref TEXT,                   -- 仅三路对比有值
+    options_json TEXT,            -- CompareOptions 原样
+    summary_json TEXT,            -- 目录 {added,removed,modified,unchanged,total} / 文本 {added,deleted,truncated}
+    a_root TEXT,                  -- 目录模式的 A 侧绝对路径（「重新对比」用）
+    b_root TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_diff_session_created ON diff_session(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_diff_session_user_created ON diff_session(user_id, created_at DESC);
+`);

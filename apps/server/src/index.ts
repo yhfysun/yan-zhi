@@ -43,6 +43,8 @@ import messageRoutes from './routes/messages.js';
 import spaceRoutes from './routes/spaces.js';
 import fileRoutes from './routes/files.js';
 import workspaceFileRoutes from './routes/workspace-files.js';
+// 对比中心（文件/目录/三路/图片/表格比对 + hunk 级合并写回）
+import diffRoutes from './routes/diff.js';
 import { resolveArtifactDirFor, findArtifactFileInDirs, findArtifactFileAcrossRoots, resolveRegisteredFilePath, backfillRelativeArtifactPaths, backfillWindowsPathSeparators } from './services/artifact-dir.js';
 import { migrateModelPricingUnit } from './services/pricing-unit-migration.js';
 import { downloadMediaBinary } from './services/media-fetch.js';
@@ -434,6 +436,7 @@ app.use('/api/background-jobs', backgroundJobRoutes);
 // 剪辑接口已随 clip-mode 插件挂载：/api/plugin/clip-mode/*（mode-pluginization P4）
 app.use('/api/conversations', fileRoutes);
 app.use('/api/workspace', workspaceFileRoutes);
+app.use('/api/diff', diffRoutes);
 app.use('/api/messages', messageRoutes);
 app.use('/api/spaces', spaceRoutes);
 // 发布队列：模型入队的内容在这里人工确认（2026-10-17 合规设计）
