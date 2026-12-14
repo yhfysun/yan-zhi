@@ -22,7 +22,8 @@ import {
   type ExecutionReceipt,
 } from '@yan-zhi/shared';
 import { LlmClient, getToolRegistry, getApiToolRegistry, canonicalToolName, ContextWindow, adviceForTruncatedArgs, runCodeDiagnostics, invalidateDiagnosticsCache, resolveToolPath, setBrowserToolConversationId, setBrowserToolWorkspaceDir, setBrowserToolJobContext, DEFAULT_SKIP_DIRS, BrowserRunRecipeTool, type SummaryCache } from '@yan-zhi/core';
-import { db, MESSAGE_LIST_COLS, getLatestMessageSummary, loadEffectiveTaskTypes } from './db.js';
+import { db, MESSAGE_LIST_COLS, getLatestMessageSummary, loadEffectiveTaskTypes, recordTokenSuccess, recordTokenOverflow } from './db.js';
+import { isTokenOverflowError } from '@yan-zhi/shared';
 import { WEB_CONNECTOR_AGENT_ID } from './builtin-web-agents.js';
 import { resolvePool, resolveFailoverChain, resolveFirstModel, selectSubAgentModelIdPriority, SLOTS, type Slot } from './services/model-pools.js';
 import { shouldRetryStatus, TOKEN_DEAD_PLATFORM_IDS_SQL } from './services/token-pool.js';
@@ -4480,6 +4481,11 @@ async function runReActLoop(task: LlmTask, params: {
         // ★ 不能是布尔量 —— 那会让长任务第一批量之后就再也不抢救（见 beforeCompress 注释）。
         let flushedBatch = -1;
         const sumLlm = resolveMemoryExtractLlm(task) || { platform, model };
+        // ★ 动态实测窗口（2026-12-13）：把平台/模型 id 传给压缩出口，令预算 = min(策略, 实测)。
+        //   endpoint 取平台 API URL（同一模型走不同网关时窗口可能不同）。
+        const runtimeBudgetSource: { value: string; policyBudget: number; runtimeBudget: number; finalBudget: number } = {
+          value: 'policy', policyBudget: 0, runtimeBudget: 0, finalBudget: 0,
+        };
         const ctxView = await buildContextView({
           conversationId: convId,
           userId,
@@ -4487,6 +4493,10 @@ async function runReActLoop(task: LlmTask, params: {
             .filter(m => m.content || m.toolCalls || m.role === 'tool' || (m as any).reasoningContent),
           model,
           maxTokens: effectiveOptions().maxTokens,
+          platformId: platform.id,
+          modelId: model.id,
+          endpoint: String((platform as any).apiUrl || ''),
+          budgetSource: runtimeBudgetSource,
           keepRecent: 6,
           keepFirst: 2,
           summaryCache: task.summaryCache ||= { ids: [], summary: '' },
@@ -4656,6 +4666,10 @@ async function runReActLoop(task: LlmTask, params: {
 
         // 把「消费一个流」抽成局部函数：正常路径与**断流重试**路径共用同一段累加逻辑
         // （重复写两遍必然漂移 —— 本项目已有多次"平行实现行为漂移"教训）。
+        // 闭包内 TS 不跟踪外层 `if (!platform || !model) return` 的窄化，显式钉住非空快照
+        const runtimePlatformId = platform.id;
+        const runtimeModelId = model.id;
+        const runtimeEndpoint = String((platform as any).apiUrl || '');
         const consumeStream = async (opts: Parameters<typeof client.chatStream>[1], msgs: any[] = llmMessages) => {
           for await (const chunk of client.chatStream(msgs, opts)) {
             if (chunk.finishReason) streamFinish = chunk.finishReason;
@@ -4665,6 +4679,11 @@ async function runReActLoop(task: LlmTask, params: {
               roundPromptTokens = chunk.usage.promptTokens || 0;
               roundCompletionTokens = chunk.usage.completionTokens || 0;
               roundCachedTokens = chunk.usage.cachedTokens || 0;
+              // ★ 动态实测窗口：成功请求的真实 prompt_tokens 是"这个端点能吃下多少"的硬证据，
+              //   落库后压缩预算按实测收紧。记账失败静默（旁路，不影响主链路）。
+              if (roundPromptTokens > 0) {
+                recordTokenSuccess(runtimePlatformId, runtimeModelId, roundPromptTokens, runtimeEndpoint);
+              }
               // ★ D1 可观测（2026-10-09）：缓存命中的 token 数落日志 —— 先能看见才谈优化。
               //   判据：**同会话连续两轮，第二轮 cachedTokens 应 > 0**；恒为 0 说明前缀不稳定
               //   （最常见原因就是 system prompt 里的动态内容，如已被移除的尾部时间戳）。
@@ -4719,6 +4738,12 @@ async function runReActLoop(task: LlmTask, params: {
           await consumeStream(streamOpts);
         } catch (e: any) {
           if (isAbortError(e)) throw e;
+          // ★ 动态实测窗口：400 且判定为 token 溢出时，用本次估算输入记一条 overflow 样本。
+          //   ★ 只用 code + 报文判据（isTokenOverflowError 拒绝纯 code:10005 误判），
+          //     估算输入取 ctxView.tokens（已含页面上下文 + 工具回执），不含 tool schema（略偏低，安全方向）。
+          if (isTokenOverflowError(Number(e?.status) || 0, String(e?.code || ''), String(e?.message || ''))) {
+            recordTokenOverflow(runtimePlatformId, runtimeModelId, ctxView.tokens, runtimeEndpoint);
+          }
           // 重试不带 tools
           if (/does not support tools|not support.*tool/i.test(e?.message || '') && tools.length > 0) {
             // 追加文本模式工具调用格式说明后重试

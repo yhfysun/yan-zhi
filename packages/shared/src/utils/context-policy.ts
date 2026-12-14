@@ -128,3 +128,145 @@ export function contextUsagePercent(usedTokens: number, declaredWindow: number):
   if (!Number.isFinite(usedTokens) || usedTokens <= 0 || limit <= 0) return 0;
   return Math.min(100, Math.round((usedTokens / limit) * 100));
 }
+
+/**
+ * ═══ 动态实测窗口（2026-12-13）═══
+ *
+ * 问题：标称窗口是用户填的声明（可能虚高到 1M），`effectiveContextLimit` 的固定 ×25%
+ *   仍是基于"标称可信"的假设。真实端点（尤其中转网关 / 小模型）上限可能远小于此 ——
+ *   上游在输入远未到策略预算时就抛 400 `code:10005 invalid request`。
+ *
+ * 解法：**用任务实测收敛真实窗口**，三层取 min：
+ *   ① 标称 declaredWindow       （用户填 / 平台推断，可能虚高）
+ *   ② 策略预算 = ×25%（本文件既有，保留）
+ *   ③ 实测窗口 runtimeWindow    （400 反推 / 成功 usage 夹逼 / 主动探针，落库复用）
+ *   最终预算 = min(②, ③)；③ 缺省时不约束（退回 ②）。
+ *
+ * ★ 只收紧不放宽：实测值永远 ≤ 标称；overflow 样本带安全系数，避免卡在临界点反复 400。
+ */
+export const RUNTIME_WINDOW_SAFETY = 0.7;
+/** 实测窗口的最低可用预算（比 16K 策略下限更激进：真小的端点就该按小的算） */
+export const RUNTIME_WINDOW_FLOOR = 1024;
+
+export interface RuntimeWindowSample {
+  /** 触发上游 token 溢出的估算输入 token（失败样本 → 硬上界） */
+  overflowAt?: number | null;
+  /** 成功请求里观测到的最大 prompt_tokens（成功样本 → 软下界） */
+  maxSuccessTokens?: number | null;
+  /** 主动探针探测到的最大成功档（可选，与 maxSuccessTokens 取大） */
+  probedWindow?: number | null;
+}
+
+export interface WindowBudget {
+  /** 策略预算（标称 ×25%，带下限） */
+  policyBudget: number;
+  /** 实测窗口给出的预算（无实测 = Infinity 不约束） */
+  runtimeBudget: number;
+  /** 最终预算 = min(策略, 实测)，带 RUNTIME_WINDOW_FLOOR 下限 */
+  finalBudget: number;
+  /** 预算由哪层决定（UI 展示 + 审计用） */
+  source: 'policy' | 'runtime-success' | 'runtime-overflow' | 'runtime-probe';
+}
+
+function positive(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+/**
+ * 计算最终上下文预算：策略预算与实测窗口取 min。
+ *
+ * 判据（钉死在 runtime-window.test.ts）：
+ *   · 无实测 → finalBudget = policyBudget，source='policy'（完全兼容既有行为）
+ *   · 只有成功样本 → runtimeBudget = maxSuccess（不放宽），source='runtime-success'
+ *   · 只有溢出样本 → runtimeBudget = overflowAt × 0.7（安全系数），source='runtime-overflow'
+ *   · 两者都有 → 用成功样本兜底防止 overflow×0.7 反而小于已成功过的量（夹逼）
+ *   · 有探针 → 与成功样本取大
+ *   · 实测值再小也不低于 RUNTIME_WINDOW_FLOOR；且永不超过 policyBudget
+ */
+export function resolveWindowBudget(
+  declaredWindow: number,
+  sample?: RuntimeWindowSample | null,
+): WindowBudget {
+  const policyBudget = effectiveContextLimit(declaredWindow);
+  const overflow = positive(sample?.overflowAt);
+  const successSample = positive(sample?.maxSuccessTokens);
+  const probed = positive(sample?.probedWindow);
+  // 成功类样本取大：usage 实测与主动探针都证明"这个量能过"
+  const success = Math.max(successSample, probed);
+  const successSource: WindowBudget['source'] = probed > successSample ? 'runtime-probe' : 'runtime-success';
+
+  let runtimeBudget = Infinity;
+  let source: WindowBudget['source'] = 'policy';
+  if (overflow && success) {
+    const safeOverflow = overflow * RUNTIME_WINDOW_SAFETY;
+    // 夹逼：实测能过的量不能被"溢出×系数"压到以下（否则等于既成功过又判超，矛盾）
+    runtimeBudget = Math.max(success, safeOverflow);
+    source = success >= safeOverflow ? successSource : 'runtime-overflow';
+  } else if (overflow) {
+    runtimeBudget = overflow * RUNTIME_WINDOW_SAFETY;
+    source = 'runtime-overflow';
+  } else if (success) {
+    runtimeBudget = success;
+    source = successSource;
+  }
+
+  const finalBudget = Math.max(
+    Math.min(RUNTIME_WINDOW_FLOOR, policyBudget),
+    Math.min(policyBudget, runtimeBudget),
+  );
+  return { policyBudget, runtimeBudget, finalBudget, source };
+}
+
+/**
+ * 与 resolveWindowBudget 同语义，但**输入已经是策略预算**（不再做 ×25% 换算）。
+ * 供 context-view 使用：它手里的 `effectiveWindowOf()` 结果已是策略预算，
+ *   再走 resolveWindowBudget 会被二次折扣（这正是本仓库反复栽的"串联两个保守兜底"）。
+ */
+export function resolveWindowBudgetFromPolicy(
+  policyBudget: number,
+  sample?: RuntimeWindowSample | null,
+): WindowBudget {
+  const policy = Number.isFinite(policyBudget) && policyBudget > 0 ? policyBudget : EFFECTIVE_CONTEXT_FLOOR;
+  const overflow = positive(sample?.overflowAt);
+  const successSample = positive(sample?.maxSuccessTokens);
+  const probed = positive(sample?.probedWindow);
+  const success = Math.max(successSample, probed);
+  const successSource: WindowBudget['source'] = probed > successSample ? 'runtime-probe' : 'runtime-success';
+
+  let runtimeBudget = Infinity;
+  let source: WindowBudget['source'] = 'policy';
+  if (overflow && success) {
+    const safeOverflow = overflow * RUNTIME_WINDOW_SAFETY;
+    runtimeBudget = Math.max(success, safeOverflow);
+    source = success >= safeOverflow ? successSource : 'runtime-overflow';
+  } else if (overflow) {
+    runtimeBudget = overflow * RUNTIME_WINDOW_SAFETY;
+    source = 'runtime-overflow';
+  } else if (success) {
+    runtimeBudget = success;
+    source = successSource;
+  }
+
+  const finalBudget = Math.max(
+    Math.min(RUNTIME_WINDOW_FLOOR, policy),
+    Math.min(policy, runtimeBudget),
+  );
+  return { policyBudget: policy, runtimeBudget, finalBudget, source };
+}
+
+/**
+ * 判断一段上游 4xx 响应是否"疑似 token 溢出"（用于 400 时记录实测样本 + 裁剪重试）。
+ *
+ * ★ 关键判据（防误判，吸取 code 10005 上一轮误判工具协议的教训）：
+ *   · code=10005 是讯飞的**泛化 invalid request**，单看它不算溢出证据；
+ *     必须同时命中 context/length/token/limit 等字样才计入。
+ *   · 通用 OpenAI 系文案：context_length_exceeded / maximum context length / token limit 等。
+ * ★ 宁可漏判（这次没记样本，下次靠 usage 或探针补）也不误判（把工具协议错当窗口小，白压上下文）。
+ */
+export function isTokenOverflowError(status: number, code: string, text: string): boolean {
+  if (status !== 400) return false;
+  const lower = `${code} ${String(text || '')}`.toLowerCase();
+  const hasTokenHint = /context[_ -]?length|max(imum)?[_ -]?context|token[_ -]?limit|too many tokens|exceed.{0,20}token|input.{0,20}too long|length.{0,20}exceed|上下文.{0,10}(过长|超限)/i.test(lower);
+  return hasTokenHint;
+}

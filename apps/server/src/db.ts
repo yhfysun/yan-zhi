@@ -216,6 +216,102 @@ export function insertMessageSummary(params: {
   return id;
 }
 
+// ═══ 动态实测窗口（2026-12-13）═══════════════════════════════════════════
+// 读写 `model_runtime_window`：跨会话复用"这个模型端点到底能吃多少 token"的实测结论。
+// 判据细节见 @yan-zhi/shared 的 resolveWindowBudget / isTokenOverflowError。
+
+export interface RuntimeWindowRow {
+  platformId: string;
+  modelId: string;
+  endpoint: string;
+  overflowAt: number | null;
+  maxSuccessTokens: number | null;
+  overflowHits: number;
+  successHits: number;
+  probedAt: number | null;
+  probeStatus: string;
+  updatedAt: number;
+}
+
+function rowToRuntimeWindow(row: any): RuntimeWindowRow {
+  return {
+    platformId: row.platform_id || '',
+    modelId: row.model_id || '',
+    endpoint: row.endpoint || '',
+    overflowAt: row.overflow_at ?? null,
+    maxSuccessTokens: row.max_success_tokens ?? null,
+    overflowHits: row.overflow_hits || 0,
+    successHits: row.success_hits || 0,
+    probedAt: row.probed_at ?? null,
+    probeStatus: row.probe_status || '',
+    updatedAt: row.updated_at || 0,
+  };
+}
+
+/** 读某模型端点的实测窗口样本；没有记录返回 null（调用方退回纯策略预算）。 */
+export function getRuntimeWindow(platformId: string, modelId: string, endpoint = ''): RuntimeWindowRow | null {
+  try {
+    const row = db
+      .prepare('SELECT * FROM model_runtime_window WHERE platform_id = ? AND model_id = ? AND endpoint = ?')
+      .get(platformId, modelId, endpoint) as any;
+    return row ? rowToRuntimeWindow(row) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 记录一次 token 溢出样本（400 且判定为 token 溢出时调用）。
+ * ★ 只收紧：`overflow_at` 取**历史最小值**（多次溢出以最保守边界为准），计数累加。
+ */
+export function recordTokenOverflow(platformId: string, modelId: string, estimatedTokens: number, endpoint = ''): void {
+  if (!Number.isFinite(estimatedTokens) || estimatedTokens <= 0) return;
+  try {
+    db.prepare(`
+      INSERT INTO model_runtime_window (platform_id, model_id, endpoint, overflow_at, overflow_hits, updated_at)
+      VALUES (?, ?, ?, ?, 1, ?)
+      ON CONFLICT(platform_id, model_id, endpoint) DO UPDATE SET
+        overflow_at = CASE WHEN overflow_at IS NULL OR excluded.overflow_at < overflow_at THEN excluded.overflow_at ELSE overflow_at END,
+        overflow_hits = overflow_hits + 1,
+        updated_at = excluded.updated_at
+    `).run(platformId, modelId, endpoint, Math.round(estimatedTokens), Date.now());
+  } catch { /* 记账失败不影响主链路 */ }
+}
+
+/**
+ * 记录一次成功请求的 prompt_tokens（从 usage 回传）。
+ * ★ 夹逼下界：`max_success_tokens` 取**历史最大值**。
+ */
+export function recordTokenSuccess(platformId: string, modelId: string, promptTokens: number, endpoint = ''): void {
+  if (!Number.isFinite(promptTokens) || promptTokens <= 0) return;
+  try {
+    db.prepare(`
+      INSERT INTO model_runtime_window (platform_id, model_id, endpoint, max_success_tokens, success_hits, updated_at)
+      VALUES (?, ?, ?, ?, 1, ?)
+      ON CONFLICT(platform_id, model_id, endpoint) DO UPDATE SET
+        max_success_tokens = CASE WHEN max_success_tokens IS NULL OR excluded.max_success_tokens > max_success_tokens THEN excluded.max_success_tokens ELSE max_success_tokens END,
+        success_hits = success_hits + 1,
+        updated_at = excluded.updated_at
+    `).run(platformId, modelId, endpoint, Math.round(promptTokens), Date.now());
+  } catch { /* 记账失败不影响主链路 */ }
+}
+
+/** 主动探针结果落库（探测出的最大成功档 + 状态）。 */
+export function recordProbeResult(platformId: string, modelId: string, probedWindow: number, status: string, endpoint = ''): void {
+  if (!Number.isFinite(probedWindow) || probedWindow <= 0) return;
+  try {
+    db.prepare(`
+      INSERT INTO model_runtime_window (platform_id, model_id, endpoint, max_success_tokens, probed_at, probe_status, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(platform_id, model_id, endpoint) DO UPDATE SET
+        max_success_tokens = CASE WHEN max_success_tokens IS NULL OR excluded.max_success_tokens > max_success_tokens THEN excluded.max_success_tokens ELSE max_success_tokens END,
+        probed_at = excluded.probed_at,
+        probe_status = excluded.probe_status,
+        updated_at = excluded.updated_at
+    `).run(platformId, modelId, endpoint, Math.round(probedWindow), Date.now(), String(status || 'ok'), Date.now());
+  } catch { /* 记账失败不影响主链路 */ }
+}
+
 /**
  * 删除某会话**指定 id 之后**（含该条）的所有摘要。
  *
@@ -554,6 +650,22 @@ db.exec(`
     summary TEXT NOT NULL,
     tokens INTEGER DEFAULT 0,
     created_at INTEGER NOT NULL
+  );
+
+  -- 动态实测窗口（2026-12-13）：按 (platform, model, endpoint) 记录真实 token 边界。
+  -- overflow_at = 触发上游 token 溢出的最小估算输入（只收紧）；max_success_tokens = 成功过的最大 prompt_tokens（夹逼下界）。
+  CREATE TABLE IF NOT EXISTS model_runtime_window (
+    platform_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    endpoint TEXT NOT NULL DEFAULT '',
+    overflow_at INTEGER,
+    max_success_tokens INTEGER,
+    overflow_hits INTEGER DEFAULT 0,
+    success_hits INTEGER DEFAULT 0,
+    probed_at INTEGER,
+    probe_status TEXT DEFAULT '',
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (platform_id, model_id, endpoint)
   );
 
   -- 智能体（商城发布用：远程节点通过 /marketplace/agents/publish 把本地 agent 快照 upsert 到此表）

@@ -21,9 +21,9 @@
  * ═══════════════════════════════════════════════════════════════════════════
  */
 import type { Message, Model } from '@yan-zhi/shared';
-import { effectiveContextLimit, MAX_SESSION_MESSAGES } from '@yan-zhi/shared';
+import { effectiveContextLimit, resolveWindowBudgetFromPolicy, MAX_SESSION_MESSAGES } from '@yan-zhi/shared';
 import { ContextWindow, enforceBudget, isCoveredPrefix, isSyntheticMessageId, capStaleToolResults, type SummaryCache } from '@yan-zhi/core';
-import { getLatestMessageSummary, insertMessageSummary } from '../db.js';
+import { getLatestMessageSummary, insertMessageSummary, getRuntimeWindow } from '../db.js';
 // constants.ts 是**零依赖模块**（它自己的注释就写明"必须能被任意模块安全引入"），
 // 因此这里直接静态引用，不需要延迟注入 —— 窗口解析口径必须只有一处。
 import { resolveContextWindow, SAFE_CONTEXT_WINDOW } from '../constants.js';
@@ -123,6 +123,16 @@ export interface BuildContextViewOpts {
   model: Model;
   /** 输出预留用的 maxTokens */
   maxTokens?: number;
+  /**
+   * ★ 动态实测窗口（2026-12-13）：平台/模型 id，用于读 `model_runtime_window` 的实测样本。
+   *   传了才会把压缩目标收紧到 min(策略预算, 实测窗口)；不传则完全兼容既有行为（纯策略）。
+   *   endpoint 用于区分同模型不同网关端点（省略 = 默认端点）。
+   */
+  platformId?: string;
+  modelId?: string;
+  endpoint?: string;
+  /** 预算决策来源（回传给 UI / 审计）；调用方可传对象接收 */
+  budgetSource?: { value: string; policyBudget: number; runtimeBudget: number; finalBudget: number };
   keepRecent: number;
   /** 头部保留条数（首轮任务目标不该被摘要吃掉；0 = 历史行为"只留尾部"） */
   keepFirst?: number;
@@ -160,6 +170,7 @@ export async function buildContextView(opts: BuildContextViewOpts): Promise<Cont
     conversationId, userId, rawMessages, model,
     keepRecent, keepFirst = 0, summaryCache, setSummaryModel,
     beforeCompress, maxTokens, persist = true, forceCompress = false,
+    platformId, modelId, endpoint = '', budgetSource,
   } = opts;
 
   // ★★★ 压缩**目标** vs **硬上限**（2026-10-02 修"过度压缩"，两个数别混）：
@@ -169,7 +180,27 @@ export async function buildContextView(opts: BuildContextViewOpts): Promise<Cont
   //   （见 core 构造器注释 —— 预算路径不叠系数），所以传进去的数就是触发阈值本身。
   //   若再扣一次输出预留，1M 模型会被压到 124K（只用到标称 12%）→ **白扔一半有效窗口**。
   //   ★ 判据：**"该用多少"与"绝不能超"是两个数**；把后者当前者 = 过度保守。
-  const target = effectiveWindowOf(model.contextWindow);
+  const policyTarget = effectiveWindowOf(model.contextWindow);
+  // ★ 动态实测窗口（2026-12-13）：取 min(策略预算, 实测窗口×安全系数)。
+  //   没传 platformId/modelId 或没有实测样本时，resolveWindowBudget 退回纯策略预算 → 行为不变。
+  //   只收紧不放宽：实测值永远 ≤ 策略预算（见 shared.resolveWindowBudget）。
+  let budget = resolveWindowBudgetFromPolicy(policyTarget, null);
+  if (platformId && modelId) {
+    const row = getRuntimeWindow(platformId, modelId, endpoint);
+    budget = row
+      ? resolveWindowBudgetFromPolicy(policyTarget, {
+          overflowAt: row.overflowAt,
+          maxSuccessTokens: row.maxSuccessTokens,
+        })
+      : resolveWindowBudgetFromPolicy(policyTarget, null);
+  }
+  if (budgetSource) {
+    budgetSource.value = budget.source;
+    budgetSource.policyBudget = budget.policyBudget;
+    budgetSource.runtimeBudget = budget.runtimeBudget;
+    budgetSource.finalBudget = budget.finalBudget;
+  }
+  const target = Math.min(policyTarget, budget.finalBudget);
   const reserve = resolveOutputReserve(maxTokens);
   // ★★★ 极小窗口防御（2026-10-02 实测踩到）：当 `target ≤ reserve`（如测试用 800 窗口、
   //   或被限流的 2K 端点）时，`target − reserve` 会塌成 0/负数 → hardCap=1 →

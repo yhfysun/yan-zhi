@@ -7,7 +7,8 @@ import {
   normalizeProtocol,
 } from '@yan-zhi/shared';
 import { authMiddleware } from '../auth.js';
-import { db } from '../db.js';
+import { db, getRuntimeWindow } from '../db.js';
+import { resolveWindowBudgetFromPolicy, effectiveContextLimit } from '@yan-zhi/shared';
 import { platformReadableCond, SHARED_PLATFORM_IN_SQL, canPublishShared } from '../services/platform-share.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 
@@ -578,6 +579,35 @@ router.get('/all-models', (req: Request, res: Response) => {
     AND platform_id NOT IN (SELECT id FROM platform WHERE protocol = 'web-session')
     ORDER BY platform_id, is_default DESC`).all(userId(req), userId(req), userId(req), userId(req), userId(req));
   res.json({ data: rows.map(rowToM) });
+});
+
+// GET /models/:mid/runtime-window —— 动态实测窗口（2026-12-13）。
+// 返回实测样本 + 三层预算（标称/策略/最终），供模型面板展示"这个端点真实能吃多少"。
+router.get('/models/:mid/runtime-window', (req: Request, res: Response) => {
+  const mid = req.params.mid;
+  const m = db.prepare('SELECT * FROM model WHERE id = ?').get(mid) as any;
+  if (!m) { res.status(404).json({ error: '模型不存在' }); return; }
+  const platform = db.prepare('SELECT api_url FROM platform WHERE id = ?').get(m.platform_id) as any;
+  const endpoint = String(platform?.api_url || '');
+  const row = getRuntimeWindow(m.platform_id, m.model_id, endpoint);
+  const policyBudget = effectiveContextLimit(Number(m.context_window) || 0);
+  const budget = resolveWindowBudgetFromPolicy(policyBudget, row ? {
+    overflowAt: row.overflowAt,
+    maxSuccessTokens: row.maxSuccessTokens,
+  } : null);
+  res.json({
+    data: {
+      declaredWindow: m.context_window,
+      policyBudget: budget.policyBudget,
+      runtimeBudget: Number.isFinite(budget.runtimeBudget) ? budget.runtimeBudget : null,
+      finalBudget: budget.finalBudget,
+      source: row ? budget.source : 'policy',
+      overflowAt: row?.overflowAt ?? null,
+      maxSuccessTokens: row?.maxSuccessTokens ?? null,
+      overflowHits: row?.overflowHits ?? 0,
+      successHits: row?.successHits ?? 0,
+    },
+  });
 });
 
 // POST /models/:mid/share —— 单模型共享开关（私有平台里挑几个模型授权大家用）。

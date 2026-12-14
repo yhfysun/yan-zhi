@@ -965,6 +965,7 @@
                 <ModelContextPanel
                   :name="ctxPanelModel.alias || ctxPanelModel.modelId"
                   :context-window="ctxPanelModel.contextWindow"
+                  :model-id="ctxPanelModel.id"
                   @change="onCtxWindowChange"
                 />
               </div>
