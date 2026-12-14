@@ -291,6 +291,15 @@
           <SettingRow v-if="canScreenshot" label="截图隐藏本应用">
             <el-switch v-model="screenshotHideApp" />
           </SettingRow>
+          <!-- 桌面端专属：失焦自动取消（P0-4，2026-12-14）。
+               关掉后框选窗被系统通知/输入法候选抢焦点也不会丢整轮框选与标注。 -->
+          <SettingRow
+            v-if="canScreenshot"
+            label="截图失焦自动取消"
+            tip="关闭后，切到别的应用也不会丢掉已框选的选区和标注"
+          >
+            <el-switch v-model="screenshotBlurCancel" />
+          </SettingRow>
           <!-- 桌面端专属：AI 急停全局快捷键（computer-use 唯一安全阀）。
                ★ 不可禁用（安全阀不可拆，用户拍板 2026-10-17）：只允许换键 / 恢复默认；
                主进程启动已按默认键注册（无真空期），这里改完即重注册 + 落 settings。 -->
@@ -1604,6 +1613,12 @@ const shotAccelDisplay = computed(() =>
 const screenshotHideApp = computed({
   get: () => settingsStore.settings.screenshotHideApp !== false,
   set: (v: boolean) => { void settingsStore.update({ screenshotHideApp: v }); },
+});
+
+// P0-4（2026-12-14）：失焦是否自动取消截图。默认开（与历史一致），关掉只保留 5 分钟兜底。
+const screenshotBlurCancel = computed({
+  get: () => settingsStore.settings.screenshotBlurCancel !== false,
+  set: (v: boolean) => { void settingsStore.update({ screenshotBlurCancel: v }); },
 });
 
 /** KeyboardEvent.key → Electron accelerator 名 */

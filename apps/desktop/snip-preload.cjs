@@ -12,8 +12,19 @@ contextBridge.exposeInMainWorld('snipAPI', {
   ready: () => ipcRenderer.send('snip:ready'),
   // 重新枚举可见窗口（hover 窗口识别）
   listWindows: () => ipcRenderer.invoke('snip:list-windows'),
+  // ★ P3-1 控件级元素吸附：按需取光标命中的 UI 元素矩形（Alt+单击 / Tab）。
+  //   返回逻辑像素 { x, y, width, height } 或 null（不可用/未命中）。
+  elementAt: (pt) => ipcRenderer.invoke('snip:element-at', pt),
   // 确认选区（逻辑像素 { x, y, width, height }）：主进程抓干净帧回发 snip:compose
   confirm: (rect) => ipcRenderer.send('snip:confirm', rect),
+  // ★ P1 贴图：把当前选区（含标注）钉到屏幕。走同一套合成管线（action='pin'），
+  //   框选窗不结算、保留可继续编辑；结果经 snip:save-result 回发（{ ok, pinned:true }）。
+  pin: (rect) => ipcRenderer.send('snip:pin-request', rect),
+  // ★ P2-1 就地录屏：复用当前选区直接开录（不再另起一次框选）。
+  //   主进程用 region 结果结算本轮会话（{ mode:'region', rect, display }），渲染层据此启动录屏。
+  record: (rect) => ipcRenderer.send('snip:record-request', rect),
+  // ★ P2-1 仅复制到剪贴板（Shift+C）：合成成品图后写剪贴板并结束会话，不往输入框塞附件。
+  copy: (rect) => ipcRenderer.send('snip:copy-request', rect),
   // 保存到本地（rect 可选，缺省全屏）
   save: (rect) => ipcRenderer.send('snip:save-request', rect),
   // 取消截图
@@ -31,4 +42,6 @@ contextBridge.exposeInMainWorld('snipAPI', {
   // 识别结果面板上的两个动作：复制文字 / 交给 AI 翻译（结果在会话里）
   copyText: (text) => ipcRenderer.send('snip:copy-text', String(text || '')),
   translateText: (text) => ipcRenderer.send('snip:translate-text', String(text || '')),
+  // ★ P3-3：打开二维码解出的链接（主进程仅放行 http/https，交 shell.openExternal）
+  openUrl: (url) => ipcRenderer.send('snip:open-url', String(url || '')),
 });

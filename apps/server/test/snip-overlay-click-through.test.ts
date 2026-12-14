@@ -133,11 +133,18 @@ describe('截图主进程：会话退出路径必须可诊断', () => {
   it('★ blur 分支必须记录 elapsed 并保留 armedAt 保护期', () => {
     const idx = main.indexOf("overlay.on('blur'");
     expect(idx).toBeGreaterThan(-1);
-    const segment = main.slice(idx, idx + 900);
+    // ★ 2026-12-14（截图 P0-4）：blur 不再「立即」finishSnip —— 改为延迟复查焦点后才取消
+    //   （系统通知 / 输入法候选抢一下焦点就吞掉整轮框选，是「截图时好时坏」的主因）。
+    //   窗口因此变长；这里断言的是「必须有留痕 + 最终仍会取消」，不是「同步立即取消」。
+    //   blur→延迟复查→取消 的完整不变量见 snip-p0-hardening.test.ts。
+    const segment = main.slice(idx, idx + 1800);
     expect(segment).toContain('snipLog(');
     expect(segment).toContain('elapsed');
     expect(segment).toMatch(/armedAt/);
     expect(segment).toContain('500');
-    expect(segment).toContain('finishSnip(');
+    const timeoutAt = segment.indexOf('setTimeout(');
+    expect(timeoutAt, '取消前应延迟复查焦点').toBeGreaterThan(-1);
+    const finishAt = segment.indexOf('finishSnip(');
+    expect(finishAt, 'blur 分支最终仍要结算会话，不能让框选窗悬着').toBeGreaterThan(timeoutAt);
   });
 });

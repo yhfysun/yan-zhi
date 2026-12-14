@@ -22,6 +22,15 @@ export interface OcrLine {
   score: number;
 }
 
+/** 二维码命中（对标 PixPin「识别二维码」）：text 为解码内容，可选检测框（限边图像素坐标） */
+export interface OcrQr {
+  text: string;
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
+}
+
 export interface OcrResult {
   text: string;
   /** 0~100（与历史 tesseract 口径一致；RapidOCR 的 0~1 均值已乘 100） */
@@ -30,6 +39,8 @@ export interface OcrResult {
   lines?: OcrLine[];
   /** 视觉行（每行若干单元格）；表格截图靠它保住列关系，纯文字截图每行只有一格 */
   rows?: { text: string; score: number }[][];
+  /** 图中解出的二维码（RapidOCR 路径用 cv2 内置检测器；无则为空/未定义） */
+  qr?: OcrQr[];
   /** 走了 tesseract 时，说明 RapidOCR 为什么没用上（排查用，不回显给模型） */
   fallbackReason?: string;
 }
@@ -63,6 +74,8 @@ interface RapidOcrOutput {
   confidence: number;
   /** 视觉行（每行若干单元格），用于还原表格列关系 */
   rows: { text: string; score: number }[][];
+  /** 图中解出的二维码（cv2 QRCodeDetector） */
+  qr: OcrQr[];
 }
 
 /**
@@ -97,6 +110,7 @@ async function ocrWithRapidOcr(buffer: Buffer): Promise<RapidOcrOutput> {
       avg_score?: number;
       lines?: OcrLine[];
       rows?: { text: string; score: number }[][];
+      qr?: OcrQr[];
     };
     try {
       parsed = JSON.parse(last);
@@ -109,10 +123,12 @@ async function ocrWithRapidOcr(buffer: Buffer): Promise<RapidOcrOutput> {
     //   （2026-10-27 实测：4000x3000 的图整整卡了 5 分钟没返回）。
     const rows = Array.isArray(parsed.rows) ? parsed.rows : [];
     const table = tableSection(rows);
+    const qr = (Array.isArray(parsed.qr) ? parsed.qr : []).filter((q) => q && String(q.text || '').trim());
     return {
       text: String(parsed.text || '') + (table || ''),
       lines: Array.isArray(parsed.lines) ? parsed.lines : [],
       rows,
+      qr,
       confidence: Math.round(Number(parsed.avg_score || 0) * SCORE_TO_PERCENT * 100) / 100,
     };
   } finally {
@@ -150,7 +166,7 @@ export async function runOcr(buffer: Buffer, opts: { lang?: string } = {}): Prom
   if (!rapidocrDisabled) {
     try {
       const r = await ocrWithRapidOcr(buffer);
-      return { text: r.text, confidence: r.confidence, provider: 'rapidocr', lines: r.lines, rows: r.rows };
+      return { text: r.text, confidence: r.confidence, provider: 'rapidocr', lines: r.lines, rows: r.rows, qr: r.qr };
     } catch (e: unknown) {
       fallbackReason = e instanceof Error ? e.message : String(e);
       if (ENV_LEVEL_ERRORS.some((re) => re.test(fallbackReason as string))) {

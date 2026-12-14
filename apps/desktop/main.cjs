@@ -155,8 +155,9 @@ const APP_BUILD_ID = (() => {
     return inst.makeServerBuildId(app.getVersion(), 0, 0);
   }
 })();
-// Python 运行时单归档解压到用户目录（与 packages/core python-runtime.ts 同口径：
-// %LOCALAPPDATA%/yan-zhi/python/<stamp>）。stamp 取自 resources/python-runtime.json。
+// Python 运行时单归档解压到用户目录（与 packages/core python-runtime.ts 同口径；
+// 新版按包身份隔离，旧全模式包仍为 %LOCALAPPDATA%/yan-zhi/python/<stamp>）。
+// stamp 取自 resources/python-runtime.json。
 // 旧布局（resources/python 直接存在）时退回 resources 根。
 function resolvePythonRuntimeHome() {
   try {
@@ -12919,6 +12920,83 @@ async function ensureGdiCapExe() {
   return ensureHelperExe('yan-zhi-screencap-v2', GDI_CAP_CS);
 }
 
+// ★ P3-1（2026-12-14）控件级元素吸附（对标 PixPin 单击选中按钮/文本块而非整窗）。
+//   单独一个 helper、单独重编，不碰稳定的抓屏/窗口枚举路径：UIA 不可用或编译失败时
+//   ensureUiCapExe() 返回 null，元素吸附整体降级为窗口吸附（现有行为），零回归风险。
+//   用 System.Windows.Automation（UIAutomationClient/Types + WindowsBase）；FromPoint 只取
+//   光标命中元素及其祖先链（O(深度)），**不**遍历整窗 UIA 树——避免在复杂页面上卡住框选。
+const UIA_CS = `
+using System;
+using System.Windows;
+using System.Windows.Automation;
+using System.Runtime.InteropServices;
+using System.Text;
+
+static class UiaProbe {
+  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  static string Esc(string s) {
+    var sb = new StringBuilder();
+    foreach (char ch in (s ?? "")) {
+      if (ch == (char)92) { sb.Append((char)92); sb.Append((char)92); }
+      else if (ch == (char)34) { sb.Append((char)92); sb.Append((char)34); }
+      else if (ch < (char)32) { sb.Append((char)32); }
+      else sb.Append(ch);
+    }
+    return sb.ToString();
+  }
+  static int Main(string[] args) {
+    // 与抓屏 helper 同口径的 DPI 感知：PER_MONITOR_AWARE_V2，让 BoundingRectangle 返回物理像素
+    try { SetProcessDpiAwarenessContext((IntPtr)(-4)); } catch {}
+    try { SetProcessDPIAware(); } catch {}
+    try {
+      if (args.Length >= 3 && args[0] == "--point") {
+        int px = int.Parse(args[1]);
+        int py = int.Parse(args[2]);
+        AutomationElement cur = AutomationElement.FromPoint(new Point(px, py));
+        var sb = new StringBuilder("[");
+        int depth = 0; bool first = true;
+        while (cur != null && depth < 16) {
+          try {
+            Rect r = cur.Current.BoundingRectangle;
+            if (!r.IsEmpty && r.Width > 0 && r.Height > 0) {
+              string name = ""; try { name = cur.Current.Name ?? ""; } catch {}
+              string ct = ""; try { if (cur.Current.ControlType != null) ct = cur.Current.ControlType.ProgrammaticName; } catch {}
+              if (!first) sb.Append((char)44); first = false;
+              sb.Append((char)123);
+              sb.Append((char)34).Append("x").Append((char)34).Append((char)58).Append((int)r.X).Append((char)44);
+              sb.Append((char)34).Append("y").Append((char)34).Append((char)58).Append((int)r.Y).Append((char)44);
+              sb.Append((char)34).Append("width").Append((char)34).Append((char)58).Append((int)r.Width).Append((char)44);
+              sb.Append((char)34).Append("height").Append((char)34).Append((char)58).Append((int)r.Height).Append((char)44);
+              sb.Append((char)34).Append("name").Append((char)34).Append((char)58).Append((char)34).Append(Esc(name)).Append((char)34).Append((char)44);
+              sb.Append((char)34).Append("type").Append((char)34).Append((char)58).Append((char)34).Append(Esc(ct)).Append((char)34).Append((char)44);
+              sb.Append((char)34).Append("depth").Append((char)34).Append((char)58).Append(depth);
+              sb.Append((char)125);
+            }
+          } catch {}
+          try { cur = TreeWalker.ControlViewWalker.GetParent(cur); } catch { cur = null; }
+          depth++;
+        }
+        sb.Append(']');
+        Console.WriteLine(sb.ToString());
+        return 0;
+      }
+      Console.Error.WriteLine("usage: --point x y");
+      return 2;
+    } catch (Exception e) {
+      Console.Error.WriteLine(e.Message);
+      return 1;
+    }
+  }
+}
+`;
+async function ensureUiCapExe() {
+  return ensureHelperExe('yan-zhi-uia-v1', UIA_CS, {
+    refs: ['/r:UIAutomationClient.dll', '/r:UIAutomationTypes.dll', '/r:WindowsBase.dll'],
+  });
+}
+
+
 /** 把主进程的窗口枚举 JSON 行解析成对象数组（容错：解析失败返回 []） */
 function parseWindowListLine(line) {
   try {
@@ -13033,6 +13111,13 @@ function finishSnip(result) {
     if (s.win && !s.win.isDestroyed() && !s.win.isVisible()) {
       if (s.hotkey && s.hotkey.wasFocused === false) s.win.showInactive();
       else s.win.show();
+    }
+  } catch {}
+  // ★ 2026-12-14：恢复截图时被我们一并隐藏的宠物 / 剪贴板面板（showInactive 不抢焦点）。
+  //   只恢复本次记下的窗，用户本来就关着的不会被弹出。
+  try {
+    if (Array.isArray(s.extraHidden)) {
+      for (const w of s.extraHidden) { try { if (w && !w.isDestroyed() && !w.isVisible()) w.showInactive(); } catch { /* noop */ } }
     }
   } catch {}
   try { s.resolve(result); } catch {}
@@ -13981,13 +14066,15 @@ app.whenReady().then(() => {
   setInterval(() => { void pollPluginReminders(); void pollNoteReminders(); }, REMINDER_POLL_MS);
 });
 
-/* ---------------- 笔记到期提醒（docs/笔记功能方案-2026-11-14.md §4） ---------------- */
+/* ---------------- 聚合到期提醒（笔记/任务/随手记三源合一，docs/笔记任务随手记三分离方案-2026-12-14.md §5.4） ---------------- */
 //
-// 照插件提醒轮询同款 drain 范式：POST /api/notes/reminders/drain 取走即标记（服务端单事务，
-// 天然幂等绝不重复）。宠物气泡优先 → 系统通知降级；点击通知打开 /notes 并定位该条。
-function deliverNoteReminder(item) {
+// 照插件提醒轮询同款 drain 范式：POST /api/reminders/drain 取走即标记（服务端聚合三源、单事务，
+// 天然幂等绝不重复）。宠物气泡优先 → 系统通知降级；点击通知按 feature 跳效率中心对应段并定位。
+function deliverUnifiedReminder(item) {
   const text = String((item && item.text) || '').replace(/\s+/g, ' ').trim().slice(0, 200);
-  const noteId = String((item && item.id) || '');
+  const refId = String((item && item.id) || '');
+  const feature = ['note', 'task', 'ledger'].includes(item && item.feature) ? item.feature : 'note';
+  const title = feature === 'task' ? '任务提醒' : feature === 'ledger' ? '记账提醒' : '笔记提醒';
   if (!text) return;
   if (petWindow && !petWindow.isDestroyed()) {
     try {
@@ -13998,14 +14085,15 @@ function deliverNoteReminder(item) {
   }
   try {
     if (!Notification.isSupported()) return;
-    const n = new Notification({ title: '笔记提醒', body: text, silent: false });
+    const n = new Notification({ title, body: text, silent: false });
     n.on('click', () => {
       try {
         if (!mainWindow || mainWindow.isDestroyed()) return;
         if (mainWindow.isMinimized()) mainWindow.restore();
         mainWindow.show();
         mainWindow.focus();
-        mainWindow.webContents.send('notes:open', { noteId });
+        // 复用 notes:open 通道，payload 带 feature 供前端分流（preload 原样透传）
+        mainWindow.webContents.send('notes:open', { noteId: refId, feature });
       } catch {}
     });
     n.show();
@@ -14019,18 +14107,18 @@ async function pollNoteReminders() {
   try {
     let items = [];
     try {
-      // 与插件 drain 同款：本机回环 fetch 无 JWT（服务端该端点仅放行 127.0.0.1）
-      const r = await fetch(API_ORIGIN + '/api/notes/reminders/drain', {
+      // 聚合三源 drain：与插件 drain 同款，本机回环 fetch 无 JWT（服务端该端点仅放行 127.0.0.1）
+      const r = await fetch(API_ORIGIN + '/api/reminders/drain', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: '{}',
       });
       if (r.ok) {
         const j = await r.json();
-        items = (j && j.data && j.data.items) || [];
+        items = (j && (j.items || (j.data && j.data.items))) || [];
       }
     } catch { /* 服务端未起/旧版本无此端点：静默跳过 */ }
-    for (const it of items) deliverNoteReminder(it);
+    for (const it of items) deliverUnifiedReminder(it);
   } finally {
     noteReminderPolling = false;
   }
@@ -14197,6 +14285,8 @@ let gLastBasePath = null;
 ipcMain.handle('screenshot:capture', async (e, opts) => {
   // hideApp 由渲染层按设置传入；缺省/旧渲染层一律按隐藏处理（兼容行为不变）
   const hideApp = !(opts && opts.hideApp === false);
+  // ★ P0-4（2026-12-14）：失焦是否自动取消。缺省/旧渲染层一律按「取消」处理（与历史行为一致）。
+  const blurCancel = !(opts && opts.blurCancel === false);
   // ★ 2026-10-26：选区录屏复用同一套框选遮罩，只取矩形 + 显示器信息，不做截图合成。
   const regionOnly = !!(opts && opts.mode === 'region');
   snipLog('capture start, hideApp=' + hideApp);
@@ -14214,9 +14304,30 @@ ipcMain.handle('screenshot:capture', async (e, opts) => {
     const overlayP = getOverlayWindow();
     const targetDisplay = electronScreen.getDisplayNearestPoint(electronScreen.getCursorScreenPoint());
 
-    // 1. 隐藏主窗口（可关）。30ms 足够 DWM 把窗口摘掉。
-    if (win && hideApp) win.hide();
-    await sleepMs(30);
+    // 1. 隐藏主窗口（可关）。
+    //    ★ 修复（2026-12-14 用户实报）：原来固定 `sleepMs(30)` 后立刻抓冻结帧，但 win.hide()
+    //    是异步的、DWM 把窗口从合成树摘掉需要时间，慢机器/带动画时 30ms 根本没摘干净 →
+    //    冻结帧里仍含本应用，用户看到「自己应用变成半透明」，且遮罩挡住的就是本应用，
+    //    根本截不到别的软件。改为等窗口真正派发 'hide' 事件（带 250ms 兜底超时）后再补
+    //    一点 DWM 余量，然后才抓帧。hideApp=false 时维持原轻量等待。
+    //    ★ 同时隐藏其它可见的本应用窗（宠物伴星 / 剪贴板面板），否则它们同样会留在帧里挡画面。
+    //    只记录「本次确实由我们隐藏」的窗，收尾时精确恢复，绝不擅自显示用户本来就关着的窗。
+    let extraHidden = [];
+    if (hideApp) {
+      try { if (win) win.hide(); } catch { /* noop */ }
+      for (const w of [petWindow, clipPanelWindow]) {
+        try { if (w && !w.isDestroyed() && w.isVisible()) { w.hide(); extraHidden.push(w); } } catch { /* noop */ }
+      }
+      await new Promise((resolve) => {
+        let done = false;
+        const fin = () => { if (done) return; done = true; try { if (win) win.removeListener('hide', fin); } catch { /* noop */ } resolve(); };
+        try { if (win) win.once('hide', fin); else fin(); } catch { fin(); }
+        setTimeout(fin, 250);
+      });
+      await sleepMs(80); // 窗口已 hide，再给 DWM 一帧余量彻底摘掉，避免残影入帧
+    } else {
+      await sleepMs(30);
+    }
 
     // 1.5 ★ 2026-10-24：亮出遮罩前先冻结一帧（对齐微信截图）。
     //   遮罩一出现就会抢走鼠标/焦点，页面上的 hover 弹窗、下拉、输入法候选随即消失 ——
@@ -14249,7 +14360,7 @@ ipcMain.handle('screenshot:capture', async (e, opts) => {
     overlay.setAlwaysOnTop(true, 'screen-saver');
     let resolveFn;
     const p = new Promise((resolve) => { resolveFn = resolve; });
-    snipSession = { sender: e.sender, win, display: targetDisplay, overlay, settled: false, armedAt: Date.now(), busy: false, resolve: resolveFn, hotkey: hotkeyCtx, baseImage, basePath, regionOnly };
+    snipSession = { sender: e.sender, win, display: targetDisplay, overlay, settled: false, armedAt: Date.now(), busy: false, resolve: resolveFn, hotkey: hotkeyCtx, baseImage, basePath, regionOnly, blurCancel, extraHidden };
     // 焦点离开框选窗（用户切到别的软件/点了别的地方）即自动取消——对齐微信截图。
     // busy（合成/保存对话框进行中，窗口主动 hide）期间不取消。
     // armedAt 保护：窗口刚 show 的头 500ms 内系统可能先派发一次 blur，忽略以免尚未开始就被关掉。
@@ -14262,7 +14373,26 @@ ipcMain.handle('screenshot:capture', async (e, opts) => {
       // 故障链的必经点：穿透时 elapsed 通常远大于 500ms（用户是看清界面后才点的），
       // 据此可与「刚 show 就被系统抢焦点」的正常情况区分开。
       snipLog('overlay blur, elapsed=' + elapsed + 'ms' + (guarded ? ' (armed guard, ignored)' : ''));
-      if (s && !s.busy && !guarded) finishSnip({ ok: false, cancelled: true });
+      if (!s || s.busy || guarded) return;
+      // ★ P0-4（2026-12-14）：blur **不再立即**取消会话。
+      //   系统通知、输入法候选、误点托盘、Alt+Tab 都会派发一次 blur，旧逻辑直接吞掉
+      //   整轮框选 + 已画标注（且静默）—— 这是「截图时好时坏」的主要来源。
+      //   改为延迟 180ms 复查焦点：期间焦点回来（含 webContents 级）就当误报；
+      //   用户也可在设置里关掉「失焦自动取消」，此时只保留下面的 5 分钟兜底。
+      if (s.blurCancel === false) { snipLog('blur ignored (失焦自动取消=关闭)'); return; }
+      const target = s;
+      setTimeout(() => {
+        const s2 = snipSession;
+        if (!s2 || s2 !== target || s2.settled || s2.busy) return;
+        let focused = true; // 探测异常时**不**取消：宁可留窗，也不丢用户的框选与标注
+        try {
+          const ov = target.overlay;
+          focused = !!ov && !ov.isDestroyed() && (ov.isFocused() || ov.webContents.isFocused());
+        } catch { focused = true; }
+        if (focused) { snipLog('blur recovered (focus back), session kept'); return; }
+        snipLog('blur confirmed, cancel session');
+        finishSnip({ ok: false, cancelled: true });
+      }, 180);
     });
     // 终极兜底：极端情况下（进程收不到 closed/blur、用户跑开不回来）也能在 5 分钟后自愈，
     // 保证 snipSession 不会永久占位。
@@ -14273,7 +14403,11 @@ ipcMain.handle('screenshot:capture', async (e, opts) => {
     // 冻结帧先下发（无则空串 → 回落实时背景），页面把它铺成遮罩背景。
     let baseUrl = '';
     try { baseUrl = basePath ? 'file:///' + encodeURI(basePath.replace(/\\/g, '/')) : ''; } catch { baseUrl = ''; }
-    try { overlay.webContents.send('snip:freeze', { frameUrl: baseUrl }); } catch {}
+    // ★ P0-8（2026-12-14）：冻结帧抓不到时以前**完全静默**降级成实时背景 ——
+    //   框选看到的是实时屏幕，成品却按确认那一刻抓帧，动画/倒计时/弹窗会错位，
+    //   用户只表现为「截出来和我框到的不一样」。现在落日志计数，并让页面明确提示。
+    if (!baseUrl) snipLog('WARN freeze frame unavailable, live background fallback');
+    try { overlay.webContents.send('snip:freeze', { frameUrl: baseUrl, frozen: !!baseUrl }); } catch {}
     overlay.webContents.send('snip:new-session');
     await new Promise((resolve) => {
       const s0 = snipSession;
@@ -14368,6 +14502,43 @@ ipcMain.handle('snip:list-windows', async (e) => {
   }
 });
 
+// ★ P3-1（2026-12-14）控件级元素吸附：取光标命中的 UI 元素矩形（对标 PixPin 选中按钮/文本块）。
+//   pt = 框选窗逻辑像素 {x,y}。仅**按需**调用（Alt+单击 / Tab），不在 mousemove 里跑，避免原生
+//   进程反复起停拖慢框选。整条路径 fail-open：helper 不可用 / UIA 未命中 / 超时 → 返回 null，
+//   渲染层据此回落到窗口吸附。物理↔逻辑换算与 list-windows 同口径。
+ipcMain.handle('snip:element-at', async (e, pt) => {
+  const s = snipSession;
+  if (!s || !s.overlay || e.sender !== s.overlay.webContents) return null;
+  if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) return null;
+  try {
+    const exe = await ensureUiCapExe();
+    if (!exe) { snipLog('element-at: UIA helper unavailable'); return null; }
+    const sf = s.display.scaleFactor || 1;
+    const b = s.display.bounds;
+    const physX = Math.round((pt.x + b.x) * sf);
+    const physY = Math.round((pt.y + b.y) * sf);
+    const stdout = await new Promise((resolve, reject) => {
+      execFile(exe, ['--point', String(physX), String(physY)], { timeout: 1500, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, so) => (err ? reject(err) : resolve(String(so || ''))));
+    });
+    const line = stdout.split(/\r?\n/).filter(Boolean).pop() || '';
+    const physRects = snipSnap.parseElementLine(line);
+    if (!physRects.length) return null;
+    // 物理→逻辑（减显示器物理原点再除 scale），与窗口矩形换算一致
+    const logical = physRects.map((r) => ({
+      x: (r.x - b.x * sf) / sf, y: (r.y - b.y * sf) / sf,
+      width: r.width / sf, height: r.height / sf, name: r.name, type: r.type, depth: r.depth,
+    }));
+    const best = snipSnap.pickBestElement(logical, { minSide: 10, maxAreaFrac: 0.9 });
+    if (!best) return null;
+    const clipped = snipSnap.clipToScreen(best, s.display.size.width, s.display.size.height);
+    if (!clipped) return null;
+    return { ...clipped, name: best.name, type: best.type };
+  } catch (err) {
+    snipLog('WARN element-at failed:', err?.message || err);
+    return null;
+  }
+});
+
 // 页面状态重置完成 → 主进程亮窗（透明遮罩无图可等，重置 <10ms）。
 // 附带一次补抢焦点：个别 Windows 环境下 show 后焦点会被系统收回，键盘 Esc/Enter 才能生效
 ipcMain.on('snip:ready', (e) => {
@@ -14387,7 +14558,16 @@ function requestCompose(s, action, rect) {
   s.busy = true;               // hide 窗口会触发 blur，busy 期间 blur 不取消会话
   s.pendingAction = action;
   s.pendingRect = rect;
-  try { s.overlay.hide(); } catch {}
+  // ★ P0-1（2026-12-14）：降级/重试是**每一次合成**的局部状态。不在此复位的话，上一轮 OCR 超时留下的
+  //   composeDegraded 会让下一轮已经成功的 confirm 也被标成「标注丢失」（假告警）。
+  s.composeDegraded = false;
+  s.composeRetried = false;
+  // ★ 修复（2026-12-14 用户实报）：OCR/翻译此前也走 overlay.hide()，整块遮罩连选区一起消失，
+  //   用户以为「框没了」，而且加载提示在被藏掉的遮罩上 → 看不到任何反馈，只能干等。
+  //   合成用的是「亮窗前已抓好的冻结帧」(s.baseImage)，本就不需要靠隐藏窗口取干净帧。
+  //   ⇒ OCR 且有冻结帧时保持遮罩可见（选区在、页面可显示加载动画）；其余动作维持原 hide 行为。
+  var keepVisibleForOcr = (action === 'ocr' && s.baseImage && !s.baseImage.isEmpty());
+  if (!keepVisibleForOcr) { try { s.overlay.hide(); } catch {} }
   setTimeout(async () => {
     try {
       // ★ 2026-10-24：优先用亮窗前的冻结帧 —— 遮罩出现后实时屏幕已经被遮罩/焦点变化污染
@@ -14420,12 +14600,32 @@ function requestCompose(s, action, rect) {
       const cw = clamp(Math.round(rect.width * ratio), 1, size.width - cx);
       const ch = clamp(Math.round(rect.height * ratio), 1, size.height - cy);
       s.cropRect = { x: cx, y: cy, w: cw, h: ch };
-      s.composeTimer = setTimeout(() => {
-        // 页面合成超时兜底：直接交无标注裁剪图
-        snipLog('WARN compose timeout, fallback to raw crop');
+      // ★ P0-1（2026-12-14）：合成超时 2s → 6s，并且**先重试一次**再兜底。
+      //   旧口径下 4K 屏整屏 PNG 走 file:// 加载 + toDataURL + IPC 回传，2s 经常不够；
+      //   而兜底是「直接交无标注裁剪图且不报错」—— 用户画的标注静默消失，
+      //   这是「截图会丢东西」观感的第一来源。现在超时先重发一次合成请求，
+      //   仍失败才降级，并且把降级事实随结果一起回传（前端必须可见）。
+      const retryPayload = {
+        action,
+        frameUrl: 'file:///' + encodeURI(framePath.replace(/\\/g, '/')),
+        x: cx, y: cy, w: cw, h: ch,
+      };
+      const onComposeTimeout = () => {
+        const s2 = snipSession;
+        if (!s2 || s2 !== s || s2.settled) return;
+        if (!s.composeRetried) {
+          s.composeRetried = true;
+          snipLog('WARN compose timeout, retry once');
+          try { s.overlay.webContents.send('snip:compose', retryPayload); } catch {}
+          s.composeTimer = setTimeout(onComposeTimeout, 6000);
+          return;
+        }
+        snipLog('WARN compose timeout after retry, fallback to raw crop (annotations lost)');
+        s.composeDegraded = true;
         const c = cap.image.crop({ x: cx, y: cy, width: cw, height: ch });
         onComposed(s, action, c.toDataURL());
-      }, 2000);
+      };
+      s.composeTimer = setTimeout(onComposeTimeout, 6000);
       s.composeImage = cap.image;
       try {
         s.overlay.webContents.send('snip:compose', {
@@ -14449,8 +14649,13 @@ function requestCompose(s, action, rect) {
 /** 成品图就绪：confirm 结算会话；save 弹保存框后恢复框选窗继续编辑；ocr 识别文字 */
 function onComposed(s, action, dataUrl) {
   try { if (s.composeTimer) { clearTimeout(s.composeTimer); s.composeTimer = null; } } catch {}
+  // ★ P0-1（2026-12-14）：合成降级（超时后重发仍失败）时，交出去的是**无标注**裁剪图。
+  //   这条事实必须让前端可见，不能再像以前那样静默。
+  const lostWarning = s.composeDegraded
+    ? '标注未能写入（画面合成超时），本次交出的图片不含标注，请重新标注后再确认'
+    : undefined;
   if (action === 'confirm') {
-    finishSnip({ ok: true, dataUrl, width: s.cropRect.w, height: s.cropRect.h });
+    finishSnip({ ok: true, dataUrl, width: s.cropRect.w, height: s.cropRect.h, warning: lostWarning });
     return;
   }
   if (action === 'ocr') {
@@ -14477,8 +14682,38 @@ function onComposed(s, action, dataUrl) {
       }
       s.busy = false;
       try { s.overlay.show(); s.overlay.focus(); } catch {}
-      try { s.overlay.webContents.send('snip:ocr-result', { ok: true, text: r.text, provider: r.provider }); } catch {}
+      try { s.overlay.webContents.send('snip:ocr-result', { ok: true, text: r.text, provider: r.provider, table: r.table || '', qr: r.qr || [], warning: lostWarning }); } catch {}
     })();
+    return;
+  }
+  // ★ P1 贴图（2026-12-14）：把带标注的成品图钉成独立置顶窗，框选窗不结算、恢复后可继续编辑。
+  if (action === 'pin') {
+    let result;
+    try {
+      const p = savePinTempPng(dataUrl);
+      const sf = s.display.scaleFactor || 1;
+      const logical = pinGeom.initialLogicalSize({ width: s.cropRect.w / sf, height: s.cropRect.h / sf });
+      let workArea;
+      try { workArea = electronScreen.getDisplayMatching(s.display.bounds).workArea; } catch { workArea = null; }
+      createPinWindow(p, logical, workArea);
+      result = { ok: true, pinned: true, warning: lostWarning };
+      snipLog('pinned ' + logical.width + 'x' + logical.height);
+    } catch (err) {
+      result = { ok: false, error: '贴图失败：' + (err?.message || err) };
+    }
+    s.busy = false;
+    try { s.overlay.webContents.send('snip:save-result', result); } catch {}
+    try { s.overlay.show(); s.overlay.focus(); } catch {}
+    return;
+  }
+  // ★ P2-1 仅复制到剪贴板（Shift+C）：写图入剪贴板后结束会话，渲染层不再往输入框塞附件。
+  if (action === 'copy') {
+    let copied = false;
+    try {
+      const img = nativeImage.createFromDataURL(dataUrl);
+      if (img && !img.isEmpty()) { clipboard.writeImage(img); copied = true; }
+    } catch (err) { snipLog('WARN copy clipboard failed: ' + (err?.message || err)); }
+    finishSnip({ ok: true, mode: 'clipboard', copied, width: s.cropRect.w, height: s.cropRect.h, warning: lostWarning });
     return;
   }
   (async () => {
@@ -14498,7 +14733,7 @@ function onComposed(s, action, dataUrl) {
       else {
         await fsp.writeFile(r.filePath, Buffer.from(dataUrl.replace(/^data:image\/png;base64,/, ''), 'base64'));
         snipLog('saved to', r.filePath);
-        result = { ok: true, path: r.filePath };
+        result = { ok: true, path: r.filePath, warning: lostWarning };
       }
       s.busy = false;
       try { s.overlay.webContents.send('snip:save-result', result); } catch {}
@@ -14550,6 +14785,53 @@ ipcMain.on('snip:save-request', (e, rect) => {
   requestCompose(s, 'save', r);
 });
 
+// ★ P1 贴图（2026-12-14）：把当前选区（含标注）钉到屏幕。走同一套合成管线（action='pin'），
+//   框选窗不结算、贴图后恢复显示以便继续编辑（与 save 同构）。结果经 snip:save-result 回发。
+ipcMain.on('snip:pin-request', (e, rect) => {
+  const s = snipSession;
+  if (!s || !s.overlay || e.sender !== s.overlay.webContents) {
+    try { e.sender.send('snip:save-result', { ok: false, error: '截图会话已结束，请重新截图后再贴图' }); } catch { /* 窗口已销毁 */ }
+    return;
+  }
+  if (s.regionOnly) return;   // 选区录屏没有"贴图"语义
+  const r = rect && rect.width > 0 && rect.height > 0
+    ? rect
+    : { x: 0, y: 0, width: s.display.size.width, height: s.display.size.height };
+  requestCompose(s, 'pin', r);
+});
+
+// ★ P2-1 就地录屏（2026-12-14）：用当前选区直接开录，不另起一次框选。
+//   以与 snip:confirm 的 region 分支**完全相同**的结果形态结算会话，渲染层拿到
+//   { mode:'region', rect, display } 即可直接喂给 region 录屏管线。
+ipcMain.on('snip:record-request', (e, rect) => {
+  const s = snipSession;
+  if (!s || !s.overlay || e.sender !== s.overlay.webContents) return;
+  if (s.regionOnly) return;
+  if (!rect || !(rect.width > 0) || !(rect.height > 0)) return;
+  finishSnip({
+    ok: true,
+    mode: 'region',
+    rect,
+    display: {
+      id: String(s.display.id),
+      bounds: s.display.bounds,
+      scaleFactor: s.display.scaleFactor,
+    },
+    fromSnip: true,
+  });
+});
+
+// ★ P2-1 仅复制到剪贴板（Shift+C）：走合成管线拿成品图，onComposed 的 copy 分支写剪贴板并结束。
+ipcMain.on('snip:copy-request', (e, rect) => {
+  const s = snipSession;
+  if (!s || !s.overlay || e.sender !== s.overlay.webContents) return;
+  if (s.regionOnly) return;
+  const r = rect && rect.width > 0 && rect.height > 0
+    ? rect
+    : { x: 0, y: 0, width: s.display.size.width, height: s.display.size.height };
+  requestCompose(s, 'copy', r);
+});
+
 // 截图 OCR（2026-10-29）：识别文字 / 识别并翻译。
 // 与 confirm/save 共用合成管线（拿到"带标注的选区图"），再做 OCR：
 //   · 只识别 → 结果回框选窗展示（可复制/翻译）
@@ -14583,6 +14865,15 @@ ipcMain.on('snip:translate-text', (_e, text) => {
   const label = isZh ? '翻译成英文' : '翻译成中文';
   sendAiRequestToChat(`${label}，只输出译文：\n\n${t}`, label);
   finishSnip({ ok: true, mode: 'ocr' });
+});
+
+// ★ P3-3（2026-12-14）：打开二维码解出的链接。复用全局 isSafeExternalUrl 白名单（仅 http/https），
+//   非白名单一律拒绝——截图内容不可信，不能让一个二维码把 file:// 或自定义协议丢给系统。
+ipcMain.on('snip:open-url', (_e, url) => {
+  const u = String(url || '').trim();
+  if (!u) return;
+  if (!isSafeExternalUrl(u)) { console.log('[snip] open-url 拒绝非 http(s) 协议:', u); return; }
+  try { shell.openExternal(u); } catch (err) { console.warn('[snip] open-url 失败:', (err && err.message) || err); }
 });
 
 // 页面合成完成回传
@@ -14719,6 +15010,209 @@ ipcMain.handle('shortcut:getScreenshot', () => ({ accelerator: shotHotkey.curren
 ipcMain.handle('shortcut:setScreenshot', (_e, accel) => setScreenshotHotkey(accel));
 ipcMain.handle('shortcut:getPanic', () => ({ accelerator: panicHotkey.current || DEFAULT_PANIC_ACCEL }));
 ipcMain.handle('shortcut:setPanic', (_e, accel) => setPanicHotkey(accel));
+
+// ============================================================
+// 贴图（钉屏）(2026-12-14, P1)  —— 对标 PixPin「贴图」
+// ------------------------------------------------------------
+// 把一张截图钉成独立置顶小窗：可拖动（顶部工具条）/ 滚轮缩放 / Shift 滚轮透明 /
+// 原生右键（复制·另存·问 AI·关闭）。关掉截图流程后仍留在屏幕上作参照，可多张并存。
+// 几何与状态计算走 ./pin-geom.cjs（纯函数，可单测）。
+// 交互可靠性的关键取舍见 snip-pin.html：整窗**不**用 CSS drag 区（会吞掉滚轮/右键），
+// 只让顶部细工具条当拖拽把手，右键菜单用 webContents 的 context-menu 事件弹原生 Menu。
+// ============================================================
+const pinGeom = require('./pin-geom.cjs');
+// ★ P3-1 控件级元素吸附的纯逻辑（解析/选优/坐标换算），单测见 apps/server/test/snip-p3-snap.test.ts
+const snipSnap = require('./snip-snap.cjs');
+const PIN_DEFAULT_ACCEL = 'Control+Alt+2';
+const pinHotkey = { current: null };
+const pinWindows = new Set();
+/** webContents.id -> BrowserWindow：渲染层 IPC 反查发起窗（每个贴图是独立窗） */
+const pinWinBySender = new Map();
+
+function pinToast(win, text) {
+  try { if (win && !win.isDestroyed()) win.webContents.send('pin:toast', String(text || '')); } catch { /* 窗已关 */ }
+}
+
+/** 把合成好的 dataUrl 落一张临时 PNG，供贴图窗按 file:// 显示。返回绝对路径。 */
+function savePinTempPng(dataUrl) {
+  const b64 = String(dataUrl || '').replace(/^data:image\/png;base64,/, '');
+  const p = path.join(app.getPath('temp'), 'yz-pin-' + Date.now() + '-' + Math.floor(Math.random() * 1e4) + '.png');
+  fs.writeFileSync(p, Buffer.from(b64, 'base64'));
+  return p;
+}
+
+/** 建一个贴图窗。imagePath=本地 PNG；logical=初始逻辑尺寸；workArea=目标屏工作区 */
+function createPinWindow(imagePath, logical, workArea) {
+  const size = {
+    width: pinGeom.clamp(Math.round((logical && logical.width) || 0), pinGeom.MIN_LOGICAL, pinGeom.MAX_LOGICAL),
+    height: pinGeom.clamp(Math.round((logical && logical.height) || 0), pinGeom.MIN_LOGICAL, pinGeom.MAX_LOGICAL),
+  };
+  const wa = workArea || (electronScreen.getPrimaryDisplay().workArea);
+  const b = pinGeom.boundsFromCenter({ x: wa.x + wa.width / 2, y: wa.y + wa.height / 2 }, size, wa);
+  const win = new BrowserWindow({
+    x: b.x, y: b.y, width: b.width, height: b.height,
+    frame: false, transparent: true, backgroundColor: '#00000000',
+    show: false, resizable: false, movable: true, minimizable: false,
+    maximizable: false, fullscreenable: false, skipTaskbar: true,
+    alwaysOnTop: true, hasShadow: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'snip-pin-preload.cjs'),
+      nodeIntegration: false, contextIsolation: true, backgroundThrottling: false,
+    },
+  });
+  win._pin = { imagePath, base: size, scale: 1, opacity: 1 };
+  pinWindows.add(win);
+  pinWinBySender.set(win.webContents.id, win);
+
+  // 排障 / 崩溃 / 关闭：从登记表摘除，并回收我们自建的临时 PNG（只删 temp 下的 yz-pin-*）
+  win.webContents.on('render-process-gone', () => { try { win.close(); } catch { /* noop */ } });
+  win.on('closed', () => {
+    pinWindows.delete(win);
+    try { pinWinBySender.delete(win.webContents && win.webContents.id); } catch { /* noop */ }
+    try {
+      const st = win._pin;
+      if (st && st.imagePath && st.imagePath.indexOf(app.getPath('temp')) === 0 && /yz-pin-/.test(st.imagePath)) {
+        fs.unlinkSync(st.imagePath);
+      }
+    } catch { /* 删不掉无所谓，temp 目录系统会清 */ }
+  });
+
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.webContents.on('context-menu', (_ev, params) => { showPinContextMenu(win, params); });
+  win.once('ready-to-show', () => {
+    // showInactive：贴图是参照物，出现时不该抢走用户正在输入的应用的焦点
+    try { win.showInactive(); } catch { try { win.show(); } catch { /* noop */ } }
+    const st = win._pin || {};
+    let url = '';
+    try { url = 'file:///' + encodeURI(String(st.imagePath || '').replace(/\\/g, '/')); } catch { url = ''; }
+    try { win.webContents.send('pin:image', { url, w: st.base && st.base.width, h: st.base && st.base.height }); } catch { /* noop */ }
+    try { win.setOpacity(st.opacity || 1); } catch { /* noop */ }
+  });
+  win.loadFile(path.join(__dirname, 'snip-pin.html'));
+  return win;
+}
+
+function getPinWinFromSender(sender) {
+  try { return pinWinBySender.get(sender && sender.id) || null; } catch { return null; }
+}
+
+/** 缩放：以窗口当前中心为锚，按新比例重设尺寸并钳到所在屏（视觉锚点稳定，不会越缩越偏） */
+function applyPinScale(win, dir) {
+  const st = win && win._pin;
+  if (!st) return;
+  const ns = pinGeom.nextScale(st.scale, dir);
+  if (!ns.applied) { pinToast(win, Math.round(st.scale * 100) + '%'); return; }
+  st.scale = ns.scale;
+  const cur = win.getBounds();
+  const center = { x: cur.x + cur.width / 2, y: cur.y + cur.height / 2 };
+  const size = pinGeom.sizeAtScale(st.base, st.scale);
+  let wa;
+  try { wa = electronScreen.getDisplayMatching(cur).workArea; } catch { wa = cur; }
+  const b = pinGeom.boundsFromCenter(center, size, wa);
+  try { win.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height }); } catch { /* noop */ }
+  pinToast(win, Math.round(st.scale * 100) + '%');
+}
+
+function applyPinOpacity(win, delta) {
+  const st = win && win._pin;
+  if (!st) return;
+  st.opacity = pinGeom.nextOpacity(st.opacity, delta);
+  try { win.setOpacity(st.opacity); } catch { /* noop */ }
+  pinToast(win, '不透明度 ' + Math.round(st.opacity * 100) + '%');
+}
+
+function pinCopyImage(win) {
+  const st = win && win._pin;
+  if (!st) return;
+  try {
+    const img = nativeImage.createFromPath(st.imagePath);
+    if (img && !img.isEmpty()) { clipboard.writeImage(img); pinToast(win, '已复制到剪贴板'); }
+    else pinToast(win, '复制失败：图片不可读');
+  } catch (e) { pinToast(win, '复制失败：' + ((e && e.message) || e)); }
+}
+
+async function pinSaveImage(win) {
+  const st = win && win._pin;
+  if (!st) return;
+  try {
+    let pictures = '';
+    try { pictures = app.getPath('pictures'); } catch { pictures = app.getPath('userData'); }
+    const r = await dialog.showSaveDialog({
+      title: '保存贴图',
+      defaultPath: path.join(pictures || app.getPath('userData'), path.basename(st.imagePath)),
+      filters: [{ name: 'PNG 图片', extensions: ['png'] }],
+    });
+    if (r.canceled || !r.filePath) return;
+    const buf = await fsp.readFile(st.imagePath);
+    await fsp.writeFile(r.filePath, buf);
+    pinToast(win, '已保存：' + r.filePath);
+  } catch (e) { pinToast(win, '保存失败：' + ((e && e.message) || e)); }
+}
+
+/** 问 AI：把这张贴图作为附件带进主窗口会话（复用 ChatInputArea 的 addFiles 通道） */
+function pinAskAi(win) {
+  const st = win && win._pin;
+  if (!st) return;
+  try {
+    const img = nativeImage.createFromPath(st.imagePath);
+    if (!img || img.isEmpty()) { pinToast(win, '图片不可读'); return; }
+    const mw = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    if (!mw) { pinToast(win, '主窗口未就绪'); return; }
+    try { if (mw.isMinimized()) mw.restore(); if (!mw.isVisible()) mw.show(); mw.focus(); } catch { /* noop */ }
+    try { mw.webContents.send('screenshot:pin-to-chat', { dataUrl: img.toDataURL() }); } catch { /* noop */ }
+    pinToast(win, '已带入会话，可追问');
+  } catch (e) { pinToast(win, '问 AI 失败：' + ((e && e.message) || e)); }
+}
+
+function closeAllPins() {
+  for (const w of Array.from(pinWindows)) { try { if (!w.isDestroyed()) w.close(); } catch { /* noop */ } }
+}
+
+function showPinContextMenu(win, params) {
+  if (!win || win.isDestroyed()) return;
+  const template = [
+    { label: '复制图片', click: () => pinCopyImage(win) },
+    { label: '另存为 PNG…', click: () => { void pinSaveImage(win); } },
+    { label: '问 AI（带入会话）', click: () => pinAskAi(win) },
+    { type: 'separator' },
+    { label: '关闭本张贴图', click: () => { try { win.close(); } catch { /* noop */ } } },
+    { label: '关闭全部贴图（共 ' + pinWindows.size + ' 张）', click: () => closeAllPins() },
+  ];
+  try {
+    const menu = Menu.buildFromTemplate(template);
+    menu.popup({ window: win, x: Math.max(0, params && params.x || 0), y: Math.max(0, params && params.y || 0) });
+  } catch { /* 弹菜单失败不影响窗体本身 */ }
+}
+
+// 渲染层（贴图窗）→ 主进程：缩放 / 透明度 / 关闭
+ipcMain.on('pin:scale', (e, dir) => { const w = getPinWinFromSender(e.sender); if (w) applyPinScale(w, dir > 0 ? 1 : -1); });
+ipcMain.on('pin:opacity', (e, delta) => { const w = getPinWinFromSender(e.sender); if (w) applyPinOpacity(w, delta > 0 ? 1 : -1); });
+ipcMain.on('pin:close', (e) => { const w = getPinWinFromSender(e.sender); if (w) { try { w.close(); } catch { /* noop */ } } });
+
+/** 全局热键：把当前剪贴板里的图片钉成贴图（用户从任意应用复制了图 → 一键钉屏） */
+function pinClipboardImage() {
+  try {
+    const img = clipboard.readImage();
+    if (!img || img.isEmpty()) {
+      try { new Notification({ title: '贴图', body: '剪贴板里没有图片，先复制一张图片再按此热键' }).show(); } catch { /* noop */ }
+      return;
+    }
+    const p = path.join(app.getPath('temp'), 'yz-pin-clip-' + Date.now() + '.png');
+    fs.writeFileSync(p, img.toPNG());
+    const sz = img.getSize();
+    const sf = (() => { try { return electronScreen.getPrimaryDisplay().scaleFactor || 1; } catch { return 1; } })();
+    createPinWindow(p, { width: Math.round((sz.width || 480) / sf), height: Math.round((sz.height || 320) / sf) }, null);
+  } catch (e) {
+    console.warn('[pin] 剪贴板贴图失败:', (e && e.message) || e);
+  }
+}
+
+function setPinHotkey(accel) {
+  // 允许禁用（空串），与截图热键同口径
+  return setGlobalHotkey(pinHotkey, accel, () => pinClipboardImage(), '贴图');
+}
+ipcMain.handle('shortcut:getPin', () => ({ accelerator: pinHotkey.current || '' }));
+ipcMain.handle('shortcut:setPin', (_e, accel) => setPinHotkey(accel));
 
 // ============================================================
 // 超级剪贴板(2026-10-29,P0)
@@ -14980,6 +15474,7 @@ function clipHotkeyConflict(accel, selfId) {
   const low = accel.toLowerCase();
   const reserved = [
     { name: '截图', accel: shotHotkey.current },
+    { name: '贴图', accel: pinHotkey.current },
     { name: 'AI 急停', accel: panicHotkey.current },
     { name: '剪贴板召唤', accel: clipHotkey.current },
   ];
@@ -16097,7 +16592,46 @@ async function ocrImageDataUrl(dataUrl) {
   }
   const d = j.data || {};
   console.log('[clipboard][ocr] 完成，provider=', d.provider || '-', 'chars=', String(d.text || '').length);
-  return { ok: true, text: String(d.text || ''), provider: d.provider || '' };
+  // ★ P0-3（2026-12-14）：服务端 RapidOCR 已经算好的表格结构（rows）此前被整个丢掉。
+  //   PixPin 收费的「表格识别」我们零算法成本即可追平 —— 这里把它转成 Markdown 表透给面板。
+  let text = String(d.text || '');
+  // 服务端会把表格结构拼进正文尾部（给模型看），面板正文里这段是噪声，摘掉。
+  const tagAt = text.indexOf('\n\n[表格结构：');
+  if (tagAt >= 0) text = text.slice(0, tagAt);
+  const table = ocrRowsToMarkdown(d.rows);
+  // ★ P3-3（2026-12-14）：服务端已用 cv2 内置 QRCodeDetector 解出二维码（零新依赖），
+  //   这里规整成 [{ text }] 交面板展示 / 一键打开 / 复制（对标 PixPin「识别二维码」）。
+  const qr = (Array.isArray(d.qr) ? d.qr : [])
+    .map((q) => String((q && q.text) || '').trim())
+    .filter(Boolean)
+    .map((text) => ({ text }));
+  return { ok: true, text, provider: d.provider || '', table, qr };
+}
+
+/**
+ * OCR 的 rows（[[{text,score},…],…]）→ Markdown 表格。
+ * 只在「确实像表格」时才成表：列数≥2、含≥2 列的行占比≥40%，否则返回空串（交回普通文本）。
+ * 短行补空列，竖线转义，避免撑破 Markdown 结构。
+ */
+function ocrRowsToMarkdown(rows) {
+  try {
+    if (!Array.isArray(rows) || rows.length < 2) return '';
+    const grid = rows.map((r) => (Array.isArray(r) ? r.map((c) => String((c && c.text) || '').trim()) : []));
+    const cols = grid.reduce((m, r) => Math.max(m, r.length), 0);
+    const multi = grid.filter((r) => r.length >= 2).length;
+    if (cols < 2 || multi < 2 || multi / grid.length < 0.4) return '';
+    const pad = (cells) => {
+      const a = cells.slice();
+      while (a.length < cols) a.push('');
+      return a.map((c) => c.replace(/\|/g, '\\|'));
+    };
+    const head = pad(grid[0]);
+    const lines = ['| ' + head.join(' | ') + ' |', '| ' + head.map(() => '---').join(' | ') + ' |'];
+    for (let i = 1; i < grid.length; i++) lines.push('| ' + pad(grid[i]).join(' | ') + ' |');
+    return lines.join('\n');
+  } catch {
+    return '';
+  }
 }
 
 /** 把一句 AI 请求交给主窗口聊天(切到会话由渲染层负责):面板 AI 与截图翻译共用。
@@ -17965,6 +18499,10 @@ app.whenReady().then(async () => {
   // 截图热键：先按内置默认值占坑；渲染层读到本地设置后会用保存过的组合重注册一次
   // （默认组合被占用时静默降级为"未注册"，由设置页显示冲突让用户改）
   setScreenshotHotkey(DEFAULT_SHOT_ACCEL);
+
+  // ★ P1 贴图热键（2026-12-14）：把剪贴板里的图一键钉屏。默认 Control+Alt+2，
+  //   渲染层读到本地设置后会用保存过的组合重注册一次（与截图热键同口径）。
+  setPinHotkey(PIN_DEFAULT_ACCEL);
 
   // 剪贴板召唤键：读主进程自持配置（clipboard-config.json）里的保存值，
   // 没存过就用默认 Control+Alt+V；被占用时 register 失败只记日志，设置页可见并可换键。

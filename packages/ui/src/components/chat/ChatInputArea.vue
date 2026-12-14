@@ -1608,9 +1608,29 @@ async function startScreenshot(fromHotkey = false) {
     // 这里让未升级的主进程也能被复用，避免「已有截图会话进行中」把用户卡死）
     try { await (window as any).electronAPI.screenshot.cancel(); } catch { /* 旧主进程无此接口，忽略 */ }
     // 截图时是否隐藏本应用窗口：设置页可关（用户想截自己界面里的内容）
-    const hideApp = useSettingsStore().settings.screenshotHideApp !== false;
-    const res = await (window as any).electronAPI.screenshot.capture({ hideApp });
+    const shotSettings = useSettingsStore().settings;
+    const hideApp = shotSettings.screenshotHideApp !== false;
+    // P0-4（2026-12-14）：失焦是否自动取消。关掉后系统通知 / 输入法候选抢焦点
+    // 不再静默丢掉整轮框选与已画标注（主进程默认按「取消」兼容旧值）。
+    const blurCancel = shotSettings.screenshotBlurCancel !== false;
+    const res = await (window as any).electronAPI.screenshot.capture({ hideApp, blurCancel });
+    // ★ P2-1 就地录屏（G）：选区已在遮罩里框好，直接用这个矩形开录，不再二次框选。
+    if (res?.ok && res.mode === 'region' && res.rect) {
+      const r = await screenRecorder.start({ rect: res.rect, display: res.display });
+      if (r.ok) ElMessage.success('开始录制选区（上限 10 分钟）');
+      else if (r.error) ElMessage.warning('录屏未开始：' + r.error);
+      return;
+    }
+    // ★ P2-1 仅复制到剪贴板（Shift+C）：图已写入剪贴板，结束即可，不塞附件。
+    if (res?.ok && res.mode === 'clipboard') {
+      if (res.warning) ElMessage.warning(String(res.warning));
+      ElMessage.success(res.copied ? '已复制到剪贴板，可直接粘贴' : '截图完成，但剪贴板写入失败');
+      return;
+    }
     if (res?.ok && res.dataUrl) {
+      // ★ P0-1：合成超时降级时主进程带 warning —— 标注其实没写进这张图，
+      //   以前是静默的（用户以为截好了），现在必须显式告知。
+      if (res.warning) ElMessage.warning(String(res.warning));
       // ★ 2026-10-24：确认后一律写系统剪贴板 —— 截图最常见的去向是"粘到别的应用"，
       //   此前只塞进聊天输入框，用户在 Excel/钉钉里 Ctrl+V 自然什么都粘不出来。
       let copied = false;
@@ -2930,7 +2950,12 @@ onMounted(() => {
     if (!w.__yzShotHotkeyBound) {
       w.__yzShotHotkeyBound = true;
       w.electronAPI.screenshot.onHotkey(() => { void startScreenshot(true); });
+      // ★ P1 贴图（2026-12-14）：贴图窗右键「问 AI」把图带回会话 → 直接塞进输入框附件。
+      if (typeof w.electronAPI.screenshot.onPinToChat === 'function') {
+        w.electronAPI.screenshot.onPinToChat((info: any) => { attachPinnedImage(info?.dataUrl); });
+      }
       void syncScreenshotHotkey();
+      void syncPinHotkey();
     }
   }
   // AI 急停热键：主进程启动已按默认键注册（无真空期），这里只把用户改过的组合覆盖上去。
@@ -2969,6 +2994,34 @@ async function syncScreenshotHotkey() {
     if ((cur?.accelerator || '') === wanted) return;
     const r = await api.setAccelerator(wanted);
     if (r && r.ok === false && r.error) console.warn('[截图快捷键]', r.error);
+  } catch {
+    /* 热键同步失败不阻断界面 */
+  }
+}
+
+/** ★ P1 贴图「问 AI」：把贴图窗带回的 dataUrl 作为附件塞进输入框，用户可直接追问。 */
+function attachPinnedImage(dataUrl?: string) {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) return;
+  try {
+    const blob = dataUrlToBlob(dataUrl);
+    const ts = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const name = `贴图_${ts.getFullYear()}${pad(ts.getMonth() + 1)}${pad(ts.getDate())}_${pad(ts.getHours())}${pad(ts.getMinutes())}${pad(ts.getSeconds())}.png`;
+    addFiles([new File([blob], name, { type: 'image/png' })]);
+    inputRef.value?.focus();
+  } catch { /* 附件失败不打断，用户仍可手动粘贴 */ }
+}
+
+/** 贴图热键 sync：与截图键同模式（先读再比对，避免每次挂载都重注册抖动）。 */
+async function syncPinHotkey() {
+  try {
+    const api = (window as any).electronAPI?.screenshot;
+    if (!api || typeof api.getPinAccelerator !== 'function') return;
+    const wanted = String(useSettingsStore().settings.screenshotPinAccelerator ?? 'Control+Alt+2');
+    const cur = await api.getPinAccelerator();
+    if ((cur?.accelerator || '') === wanted) return;
+    const r = await api.setPinAccelerator(wanted);
+    if (r && r.ok === false && r.error) console.warn('[贴图快捷键]', r.error);
   } catch {
     /* 热键同步失败不阻断界面 */
   }

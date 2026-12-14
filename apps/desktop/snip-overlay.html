@@ -40,6 +40,26 @@
   .tb-btn.active { background: #3b82f6; color: #fff; }
   .tb-btn svg { width: 17px; height: 17px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
   .tb-sep { width: 1px; height: 18px; background: rgba(255,255,255,0.14); margin: 0 5px; }
+  /* 工具条拖拽把手：点阵图标，按住可把整条拖走（避免挡住要截/标的内容） */
+  .tb-grip { width: 16px; height: 30px; display: inline-flex; align-items: center; justify-content: center; cursor: grab; color: #71717a; flex: 0 0 auto; }
+  .tb-grip:hover { color: #d4d4d8; }
+  .tb-grip:active { cursor: grabbing; }
+  .tb-grip svg { width: 14px; height: 14px; fill: currentColor; }
+  /* 折叠菜单：触发按钮 + 下拉面板 */
+  .tb-fly { width: auto; min-width: 30px; padding: 0 8px; gap: 4px; font: 12px/1 -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif; position: relative; }
+  .tb-flylabel { color: #d4d4d8; }
+  .tb-fly .tb-caret { color: #71717a; font-size: 9px; margin-left: 1px; }
+  .tb-fly.active { background: #3b82f6; }
+  .tb-fly.active .tb-flylabel, .tb-fly.active .tb-caret { color: #fff; }
+  .tb-colorcur { width: 14px; height: 14px; border-radius: 50%; border: 1.5px solid rgba(255,255,255,0.85); display: inline-block; }
+  .tb-pop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 40; display: none; flex-direction: column; gap: 2px; background: rgba(24,24,27,0.97); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 6px; box-shadow: 0 8px 24px rgba(0,0,0,0.4); min-width: 120px; }
+  .tb-colorfly .tb-pop { flex-direction: row; flex-wrap: wrap; width: 132px; min-width: 0; }
+  .tb-pop .tb-item { display: flex; align-items: center; gap: 8px; border: none; background: transparent; color: #e5e7eb; font: 12.5px/1.5 -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif; padding: 7px 10px; border-radius: 6px; cursor: pointer; text-align: left; white-space: nowrap; }
+  .tb-pop .tb-item:hover { background: rgba(255,255,255,0.12); color: #fff; }
+  /* OCR 加载动画：选区中央旋转环，识别期间遮罩不再隐藏，给用户可见反馈 */
+  #ocrLoading { position: absolute; z-index: 30; transform: translate(-50%,-50%); display: none; align-items: center; gap: 10px; background: rgba(24,24,27,0.92); color: #e5e7eb; font: 13px/1 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif; padding: 12px 16px; border-radius: 10px; pointer-events: none; box-shadow: 0 6px 20px rgba(0,0,0,0.35); }
+  #ocrLoading .ocrl-ring { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,0.25); border-top-color: #60a5fa; animation: ocrlspin 0.8s linear infinite; }
+  @keyframes ocrlspin { to { transform: rotate(360deg); } }
   .tb-color { width: 16px; height: 16px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; margin: 0 2px; }
   .tb-color.active { border-color: #fff; box-shadow: 0 0 0 1.5px rgba(24,24,27,0.95); }
   /* 文字标注编辑框 */
@@ -90,6 +110,11 @@
     border-radius: 7px; padding: 5px 12px; font-size: 12px; cursor: pointer;
   }
   .ocr-btn:hover { background: rgba(59,130,246,0.25); border-color: #3b82f6; color: #fff; }
+  /* P3-3 二维码区块（识别结果面板内）：逐条列出解码内容，可复制/打开 */
+  .ocr-qr { margin-top: 8px; padding: 8px 10px; background: rgba(59,130,246,0.10); border: 1px solid rgba(59,130,246,0.30); border-radius: 7px; }
+  .ocr-qr-cap { font-weight: 600; color: #93c5fd; margin-bottom: 6px; }
+  .ocr-qr-row { display: flex; align-items: center; gap: 6px; margin: 4px 0; }
+  .ocr-qr-val { flex: 1; min-width: 0; font: 12px/1.4 'Consolas','Menlo',monospace; color: #e5e7eb; background: rgba(0,0,0,0.25); border-radius: 5px; padding: 4px 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
@@ -100,7 +125,7 @@
 <div id="winHi"></div>
 <div id="winTitle"></div>
 <div id="badge"></div>
-<div id="hint">移动到窗口上自动识别 · <b>单击</b>选中整窗或拖拽框选 · 选区内<b>拖动</b>调整位置 · <b>双击 / Enter</b> 确认 · <b>Esc / 右键</b> 取消</div>
+<div id="hint">移动到窗口上自动识别 · <b>单击</b>选中整窗或拖拽框选 · <b>Alt+单击 / Tab</b> 吸附控件 · 选区内<b>拖动</b>调整位置 · <b>双击 / Enter</b> 确认 · <b>Esc / 右键</b> 取消</div>
 <div id="toolbar"></div>
 <input id="textEdit" spellcheck="false" />
 <script src="snip-overlay.js"></script>

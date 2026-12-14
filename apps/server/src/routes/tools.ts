@@ -283,7 +283,7 @@ router.post('/ocr', async (req: Request, res: Response) => {
       return;
     }
     const r = await runOcr(buffer, { lang });
-    res.json({ data: { text: r.text, confidence: r.confidence, provider: r.provider, rows: r.rows } });
+    res.json({ data: { text: r.text, confidence: r.confidence, provider: r.provider, rows: r.rows, qr: r.qr } });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'OCR 识别失败' });
   }

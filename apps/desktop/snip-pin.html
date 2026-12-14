@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>贴图</title>
+<style>
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; user-select: none; }
+  /* 关键：整窗**不是** drag 区。若把图片铺成 -webkit-app-region: drag，Windows 上
+     滚轮 / contextmenu / dblclick 会被窗口拖拽吞掉（拖拽区不派发鼠标事件给页面），
+     缩放和右键就失效。这里只用顶部细工具条做拖拽把手，图片区保持可交互。 */
+  #img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; object-fit: fill;
+         -webkit-app-region: no-drag; }
+  /* 细边框：让贴图像 PixPin 一样在任意背景上都能看清边界 */
+  #frame { position: absolute; inset: 0; border: 1px solid rgba(59,130,246,0.9); box-sizing: border-box;
+           pointer-events: none; box-shadow: 0 4px 18px rgba(0,0,0,0.28); }
+  /* 悬停才浮现的顶部工具条：整条是拖拽把手（按住即移动窗口），关闭按钮单独标 no-drag */
+  #bar {
+    position: absolute; top: 0; left: 0; right: 0; height: 24px; z-index: 6; display: none;
+    -webkit-app-region: drag;
+    background: linear-gradient(180deg, rgba(24,24,27,0.86), rgba(24,24,27,0.0));
+    align-items: center; justify-content: flex-end; gap: 2px; padding: 0 4px; box-sizing: border-box;
+  }
+  body:hover #bar { display: flex; }
+  #bar .lbl { -webkit-app-region: no-drag; color: #d4d4d8; font: 11px/1 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif;
+              margin-right: auto; padding-left: 4px; opacity: .8; }
+  #bar button {
+    -webkit-app-region: no-drag; width: 20px; height: 20px; border: none; border-radius: 5px;
+    background: transparent; color: #e5e7eb; cursor: pointer; font: 600 14px/1 -apple-system,'Segoe UI',sans-serif;
+    display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  }
+  #bar button:hover { background: rgba(255,255,255,0.16); color: #fff; }
+  #bar button.x:hover { background: #ef4444; }
+  /* 轻提示 */
+  #toast { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 9;
+           background: rgba(24,24,27,0.92); color: #fff; font: 12px/1.4 -apple-system,'Segoe UI','Microsoft YaHei',sans-serif;
+           padding: 6px 12px; border-radius: 8px; pointer-events: none; max-width: 90%; white-space: nowrap;
+           overflow: hidden; text-overflow: ellipsis; display: none; }
+</style>
+</head>
+<body>
+  <img id="img" alt="" draggable="false" />
+  <div id="frame"></div>
+  <div id="bar">
+    <span class="lbl">滚轮缩放 · Shift 滚轮透明 · 右键菜单 · 双击关闭</span>
+    <button class="x" id="close" title="关闭 (双击)">×</button>
+  </div>
+  <div id="toast"></div>
+  <script src="snip-pin.js"></script>
+</body>
+</html>

@@ -439,6 +439,8 @@ export interface AppSettings {
    * 注意：真正注册在主进程，这里存的是"用户想要的值"，启动时由设置页/输入框同步给主进程。
    */
   screenshotAccelerator: string;
+  /** ★ P1 贴图（2026-12-14）：把剪贴板图片一键钉屏的全局热键（空串=禁用）。 */
+  screenshotPinAccelerator: string;
   /**
    * 插件窗口全局快捷键的用户覆盖：`插件id/窗口id` → accelerator 串。
    * 清单 contributes.windows[].accelerator 是默认值；这里只在用户改过/禁用过时才有键，
@@ -450,6 +452,14 @@ export interface AppSettings {
    * 想截自己界面里的内容时关掉它；仅桌面端生效。
    */
   screenshotHideApp: boolean;
+  /**
+   * 框选窗失焦时是否自动取消截图（对齐微信截图默认开启）。
+   * ★ P0-4（2026-12-14）：开启时主进程也不再「一 blur 就取消」，而是延迟复查焦点，
+   *   避免系统通知 / 输入法候选把整轮框选 + 标注静默吃掉；
+   *   关掉它则完全不因失焦取消（只有 5 分钟兜底），适合需要边截图边查其它窗的人。
+   * 仅桌面端生效。
+   */
+  screenshotBlurCancel: boolean;
   /**
    * AI 急停全局快捷键（computer-use 高危工具唯一安全阀，POST /api/plugin/computer-use/panic）。
    * ★ 不可禁用（安全阀不可拆）：只允许换键 / 恢复默认；主进程启动时兜底注册此默认键，
@@ -511,7 +521,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   graphExtractModelId: '',
   layout: 'default',
   screenshotAccelerator: 'Control+Alt+A',
+  screenshotPinAccelerator: 'Control+Alt+2',
   screenshotHideApp: true,
+  screenshotBlurCancel: true,
   pluginHotkeys: {},
   panicAccelerator: 'Control+Alt+Escape',
   sendKeyMode: 'enter',

@@ -102,6 +102,52 @@ def group_rows(items):
     ]
 
 
+def detect_qr(img):
+    """用 OpenCV 内置二维码检测器解出图中的二维码（对标 PixPin「识别二维码」，零额外依赖）。
+
+    ★ 为什么复用 cv2：ocr_rapid.py 本就用 cv2 读图（见 load_bounded_image），
+      OpenCV 自带 QRCodeDetector，无需再装 pyzbar/zxing（后者要原生 zbar dll，离线包没有）。
+    ★ fail-open：任何解码异常都当「没有二维码」返回 []，绝不影响主 OCR 结果。
+    ★ 多码优先：detectAndDecodeMulti 一次拿全；老/异常版本回退单码 detectAndDecode。
+    坐标基于**送入的（可能已限边的）图**，换算到原图由上层按需处理；这里给的是检测框外接矩形。
+    """
+    try:
+        import cv2
+
+        det = cv2.QRCodeDetector()
+        # 多码
+        try:
+            ok, texts, points, _ = det.detectAndDecodeMulti(img)
+            if ok and texts is not None:
+                out = []
+                pts = points if points is not None else []
+                for i, t in enumerate(texts):
+                    t = (t or "").strip()
+                    if not t:
+                        continue
+                    rect = {}
+                    if i < len(pts):
+                        xs = [float(p[0]) for p in pts[i]]
+                        ys = [float(p[1]) for p in pts[i]]
+                        rect = {"x": round(min(xs), 1), "y": round(min(ys), 1),
+                                "w": round(max(xs) - min(xs), 1), "h": round(max(ys) - min(ys), 1)}
+                    out.append(dict({"text": t}, **rect))
+                if out:
+                    return out
+        except Exception:  # noqa: BLE001 —— 版本没实现 multi 属正常，转单码
+            pass
+        # 单码兜底
+        try:
+            data, _pts, _ = det.detectAndDecode(img)
+            if data and str(data).strip():
+                return [{"text": str(data).strip()}]
+        except Exception:  # noqa: BLE001
+            pass
+        return []
+    except Exception:  # noqa: BLE001 —— QR 失败绝不拖垮文字识别
+        return []
+
+
 def load_bounded_image(path):
     """读图并把长边限制在 OCR_MAX_EDGE 以内，返回 (BGR ndarray, 缩放说明或 None)。
 
@@ -148,6 +194,7 @@ def main():
         return 4
 
     items = [i for i in normalize(out) if i[0] and i[0].strip()]
+    qr = detect_qr(img)
     emit(
         {
             "ok": True,
@@ -160,6 +207,7 @@ def main():
                 for i in items
             ],
             "rows": group_rows(items),
+            "qr": qr,
             "resized": resized_note,
         }
     )

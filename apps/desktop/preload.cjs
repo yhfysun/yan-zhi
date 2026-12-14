@@ -469,6 +469,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
     getAccelerator: () => ipcRenderer.invoke('shortcut:getScreenshot'),
     // 设置热键，返回 { ok, accelerator, error? }（被占用时 ok=false 并给出原因）
     setAccelerator: (accel) => ipcRenderer.invoke('shortcut:setScreenshot', accel),
+    // ★ P1 贴图（2026-12-14）：贴图全局热键（把剪贴板图钉屏），读写同截图口径
+    getPinAccelerator: () => ipcRenderer.invoke('shortcut:getPin'),
+    setPinAccelerator: (accel) => ipcRenderer.invoke('shortcut:setPin', accel),
+    // 贴图窗右键「问 AI」：主进程把该图 dataUrl 送回，渲染层塞进会话输入框
+    onPinToChat: (callback) => {
+      ipcRenderer.on('screenshot:pin-to-chat', (_e, info) => callback(info || {}));
+    },
   },
 
   // AI 急停全局热键（computer-use 唯一安全阀）：★ 不可禁用，主进程对空值回退默认键

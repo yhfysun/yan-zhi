@@ -19,14 +19,17 @@ export const useScreenRecorderStore = defineStore('screen-recorder', () => {
   const starting = ref(false);
   const isRecording = computed(() => !!active.value);
 
-  async function start(): Promise<{ ok: boolean; error?: string }> {
+  async function start(preSel?: { rect?: RegionRect; display?: RegionDisplay }): Promise<{ ok: boolean; error?: string }> {
     const api = (window as any).electronAPI;
     if (!api?.screenshot?.capture || !api?.screenRecord?.saveBlob) {
       return { ok: false, error: '当前环境不支持录屏（仅桌面端）' };
     }
-    // 1) 复用截图遮罩框选区域（region 模式只回矩形，不做截图合成）
-    let sel: any = null;
-    try { sel = await api.screenshot.capture({ hideApp: false, mode: 'region' }); } catch (e: any) { return { ok: false, error: e?.message || String(e) }; }
+    // 1) 复用截图遮罩框选区域（region 模式只回矩形，不做截图合成）。
+    //    ★ P2-1（2026-12-14）：若调用方（就地 G）已给出选区，直接用它，不再另起一次框选。
+    let sel: any = preSel && preSel.rect ? { ok: true, rect: preSel.rect, display: preSel.display } : null;
+    if (!sel) {
+      try { sel = await api.screenshot.capture({ hideApp: false, mode: 'region' }); } catch (e: any) { return { ok: false, error: e?.message || String(e) }; }
+    }
     if (!sel?.ok || !sel.rect) {
       // 用户取消（无 error）→ 静默
       return { ok: false, error: sel?.error || '' };
