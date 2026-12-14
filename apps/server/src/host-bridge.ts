@@ -20,6 +20,7 @@ import {
   db, dataDir, hasSqliteVec, clearMessageSummaries,
   getLatestMessageSummary, insertMessageSummary,
   loadEffectiveTaskTypes, MESSAGE_LIST_COLS,
+  getRuntimeWindow, recordTokenSuccess, recordTokenOverflow,
 } from './db.js';
 import { createLogger } from './services/logger.js';
 import { pushPluginAudit } from './services/plugin-audit.js';
@@ -121,6 +122,7 @@ export {
   db, dataDir, hasSqliteVec, clearMessageSummaries,
   getLatestMessageSummary, insertMessageSummary,
   loadEffectiveTaskTypes, MESSAGE_LIST_COLS,
+  getRuntimeWindow, recordTokenSuccess, recordTokenOverflow,
   createLogger, pushPluginAudit, encrypt, decrypt, gitService,
   runCmd, lookupOnPath, tarPathArg, serverState,
   authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
@@ -147,6 +149,7 @@ export function injectServerHostBridge(): void {
     db, dataDir, hasSqliteVec, clearMessageSummaries,
     getLatestMessageSummary, insertMessageSummary,
     loadEffectiveTaskTypes, MESSAGE_LIST_COLS,
+    getRuntimeWindow, recordTokenSuccess, recordTokenOverflow,
     createLogger, pushPluginAudit, encrypt, decrypt, gitService,
     runCmd, lookupOnPath, tarPathArg, serverState,
     authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,

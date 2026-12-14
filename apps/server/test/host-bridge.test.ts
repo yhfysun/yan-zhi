@@ -26,11 +26,11 @@ const EXPECTED_EXPORTS = [
   'COMMAND_TOOLS', 'allowedRootsFor', 'authorizeCommand', 'authorizeDangerTool', 'authorizeDir',
   'checkDangerousCommand', 'checkPathAccess', 'clearAuthorization', 'clearMessageSummaries',
   'collectPathArgs', 'commandExecutionScope', 'createLogger', 'dataDir', 'db', 'decrypt',
-  'encrypt', 'getAuthorizedDirs', 'getLatestMessageSummary', 'gitService', 'hasSqliteVec',
+  'encrypt', 'getAuthorizedDirs', 'getLatestMessageSummary', 'getRuntimeWindow', 'gitService', 'hasSqliteVec',
   'insertMessageSummary', 'isCommandAuthorized', 'isDangerToolAuthorized', 'isWithinRoot',
   'llmJson', 'extractJson', 'listReadContracts', 'runReadContract',
   'loadEffectiveTaskTypes', 'lookupOnPath', 'MESSAGE_LIST_COLS', 'normalizeForCompare',
-  'pushPluginAudit', 'resetAllAuthorizations', 'runCmd', 'serverState', 'summarizeCommandArgs',
+  'pushPluginAudit', 'recordTokenOverflow', 'recordTokenSuccess', 'resetAllAuthorizations', 'runCmd', 'serverState', 'summarizeCommandArgs',
   'tarPathArg', 'buildSpawnEnv', 'loadDevEnv', 'resolveToolExe',
   'ensureConnected', 'disconnectServer', 'isConnected',
 ].sort();
