@@ -164,6 +164,26 @@ const SHELL_VIEWS = {
   },
 };
 
+/** 视觉学习模式的外壳视图（自定义视觉工作台 + 作者台）。
+ *
+ * 这两条路由此前在 router/index.ts 里无条件动态 import，导致未选 visual-learning
+ * 的包仍会产出 CustomVisualLearningWorkbench/VisualModeAuthor chunk。改由生成表控制，
+ * 未选时源码里不出现 import 表达式，Rollup 才能真正裁掉。
+ */
+const CUSTOM_VISUAL_VIEWS = {
+  workbench: 'views/CustomVisualLearningWorkbench.vue',
+  author: 'views/VisualModeAuthor.vue',
+};
+
+function renderCustomVisualLoaders(modes) {
+  if (!modes.includes('visual-learning')) {
+    return '{ workbench: null, author: null }';
+  }
+  const lines = Object.entries(CUSTOM_VISUAL_VIEWS)
+    .map(([slot, rel]) => `  ${slot}: () => import('../${rel}'),`);
+  return `{\n${lines.join('\n')}\n}`;
+}
+
 /** 按选择集渲染外壳视图表；pluginSelectionIds = null 表示全量（restore/未裁剪）。 */
 function renderShellLoaders(pluginSelectionIds) {
   const selected = pluginSelectionIds === null ? null : new Set(pluginSelectionIds);
@@ -221,6 +241,9 @@ ${pluginLoaderLines.join('\n')}
 
 /** 插件归属的"外壳视图"（App.vue / router 直接用）；未选的插件在生成表里就没有这一段。 */
 export const SHELL_VIEW_LOADERS: Record<string, Record<string, () => Promise<unknown>>> = ${renderShellLoaders(pluginSelectionIds)};
+
+/** 视觉学习专属路由；未选 visual-learning 时所有 loader 为 null（源码层无 import）。 */
+export const CUSTOM_VISUAL_VIEW_LOADERS: Record<string, (() => Promise<unknown>) | null> = ${renderCustomVisualLoaders(modes)};
 `;
 }
 
@@ -278,7 +301,9 @@ module.exports = {
   matchViewPattern,
   isExcludedView,
   SHELL_VIEWS,
+  CUSTOM_VISUAL_VIEWS,
   renderShellLoaders,
+  renderCustomVisualLoaders,
   collectPluginViewFiles,
   renderGenerated,
   buildManifest,

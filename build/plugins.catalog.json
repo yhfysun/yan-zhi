@@ -145,6 +145,9 @@
       "icon": "VideoPlay",
       "route": "/game-studio",
       "desktopOnly": true,
+      "requires": [
+        "game-pilot"
+      ],
       "backendEntry": "apps/server/src/plugins/game-studio.ts",
       "manifestExport": "gameStudioManifest",
       "frontendViews": [
@@ -274,6 +277,9 @@
       "icon": "Lock",
       "route": "/sec",
       "desktopOnly": true,
+      "requires": [
+        "ops-shell"
+      ],
       "backendEntry": "apps/server/src/plugins/sec-lab.ts",
       "manifestExport": "secLabManifest",
       "frontendViews": [

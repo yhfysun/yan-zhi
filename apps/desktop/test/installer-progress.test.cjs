@@ -64,9 +64,10 @@ describe('Windows 安装器进度页', () => {
   test('★ 覆盖安装前杀掉旧版主程序与 detached 后端', () => {
     assert.match(
       INSTALLER,
-      /!macro customCheckAppRunning[\s\S]*?taskkill \/F \/T \/IM "yan-zhi\.exe"[\s\S]*?Sleep 1200/,
-      '升级前必须结束 yan-zhi.exe，否则旧后端会继续占用 3001',
+      /!macro customCheckAppRunning[\s\S]*?taskkill \/F \/T \/IM "\$\{PRODUCT_FILENAME\}\.exe"[\s\S]*?Sleep 1200/,
+      '升级前必须按当前包的 PRODUCT_FILENAME 结束主程序，不能写死 yan-zhi.exe',
     );
+    assert.doesNotMatch(INSTALLER, /\/IM "yan-zhi\.exe"/, '模式专包不能误杀全模式包/其它模式包');
   });
 
   test('解压完成与收尾阶段都更新状态行', () => {

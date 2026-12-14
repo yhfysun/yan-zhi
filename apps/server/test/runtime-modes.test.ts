@@ -56,4 +56,21 @@ describe('runtime-modes', () => {
     expect(evict).toBeGreaterThan(init);
     expect(refresh).toBeGreaterThan(evict);
   });
+
+  it('未随包的 computer-use 不阻断后续插件初始化', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const src = fs.readFileSync(path.resolve(here, '..', 'src', 'index.ts'), 'utf8');
+    const at = src.indexOf("if (process.env.YZ_DESKTOP_LOCAL_EXECUTION === '1')");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const block = src.slice(at, at + 900);
+    expect(block).toContain("const plugin = mgr.get('computer-use')");
+    expect(block).toContain('if (!plugin)');
+    expect(block).toContain("跳过本机执行配置");
+  });
+
+  it('computer-use 与 remote-control 均未随包时不注册无关的 desktop-capability', () => {
+    const here = path.dirname(fileURLToPath(import.meta.url));
+    const src = fs.readFileSync(path.resolve(here, '..', 'src', 'index.ts'), 'utf8');
+    expect(src).toContain("const keepsDesktopCapability = !excludedPlugins.has('computer-use') || !excludedPlugins.has('remote-control');");
+  });
 });

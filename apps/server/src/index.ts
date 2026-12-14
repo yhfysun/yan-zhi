@@ -1300,19 +1300,31 @@ try {
       // Electron 环境变量，仅靠 process.env 会把完整桌面误判成轻量壳。
       if (process.env.YZ_DESKTOP_LOCAL_EXECUTION === '1') {
         const plugin = mgr.get('computer-use');
-        const wasEnabled = plugin?.state === 'enabled';
-        if (wasEnabled) await mgr.disable('computer-use');
-        await mgr.setConfig('computer-use', {
-          ...(plugin?.config || {}),
-          localExecution: true,
-        });
-        if (wasEnabled) await mgr.enable('computer-use');
+        if (!plugin) {
+          // 精简包可能按 --plugins 明确排除了 computer-use；此时没有配置对象可写，
+          // 不能 throw 中断后续插件（ops-shell 等）的注册。
+          logger.info('[plugin] computer-use 未包含在本次构建 → 跳过本机执行配置');
+        } else {
+          const wasEnabled = plugin?.state === 'enabled';
+          if (wasEnabled) await mgr.disable('computer-use');
+          await mgr.setConfig('computer-use', {
+            ...(plugin?.config || {}),
+            localExecution: true,
+          });
+          if (wasEnabled) await mgr.enable('computer-use');
+        }
       }
-      // 轻量壳执行桥：浏览器/电脑使用工具必须回到壳所在机器；无连接时明确失败。
-      await registerPkgOrSource('desktop-capability', async () => {
-        const { desktopCapabilityManifest, desktopCapabilityModule } = await import('./plugins/desktop-capability.js');
-        await mgr.registerBuiltin(desktopCapabilityManifest, desktopCapabilityModule, true);
-      });
+      // 轻量壳执行桥：仅当本次构建仍包含 computer-use / remote-control 时才需要。
+      // 运维专包两者都裁掉时不再多注册一个无关插件（/api/plugins 只留运维闭包）。
+      const keepsDesktopCapability = !excludedPlugins.has('computer-use') || !excludedPlugins.has('remote-control');
+      if (keepsDesktopCapability) {
+        await registerPkgOrSource('desktop-capability', async () => {
+          const { desktopCapabilityManifest, desktopCapabilityModule } = await import('./plugins/desktop-capability.js');
+          await mgr.registerBuiltin(desktopCapabilityManifest, desktopCapabilityModule, true);
+        });
+      } else {
+        logger.info('[plugin] computer-use / remote-control 均未包含 → 跳过 desktop-capability 注册');
+      }
     }
     // remote-control（2026-10-25 起移动端同样注册）：手机是「控制端」的重要形态 ——
     // 看并操作桌面机只依赖 WS 信令 + REST（activate 期零桌面专属动作；C# 代理与剪贴板

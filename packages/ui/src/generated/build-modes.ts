@@ -96,3 +96,9 @@ export const SHELL_VIEW_LOADERS: Record<string, Record<string, () => Promise<unk
     page: () => import('../views/RemoteControl.vue'),
   },
 };
+
+/** 视觉学习专属路由；未选 visual-learning 时所有 loader 为 null（源码层无 import）。 */
+export const CUSTOM_VISUAL_VIEW_LOADERS: Record<string, (() => Promise<unknown>) | null> = {
+  workbench: () => import('../views/CustomVisualLearningWorkbench.vue'),
+  author: () => import('../views/VisualModeAuthor.vue'),
+};

@@ -16,6 +16,8 @@ const path = require('path');
 
 const {
   ALL_EDITIONS,
+  DEFAULT_PRESET_LICENSE_EDITION,
+  resolvePresetLicenseEdition,
   EDITION_CONFIG,
   DEFAULT_RELEASE_ROOT,
   APP_OUT_DIRS,
@@ -77,6 +79,23 @@ describe('档位配置表', () => {
 
   test('统一产物根目录为 dist-release（所有打包脚本共用此约定）', () => {
     assert.strictEqual(DEFAULT_RELEASE_ROOT, 'dist-release');
+  });
+});
+
+describe('resolvePresetLicenseEdition - 预置授权码档位', () => {
+  test('默认保持既有口径：pro 构建档携带 basic 预置码', () => {
+    assert.strictEqual(DEFAULT_PRESET_LICENSE_EDITION.pro, 'basic');
+    assert.strictEqual(resolvePresetLicenseEdition('pro'), 'basic');
+  });
+
+  test('显式环境覆盖可给定向运维包携带 pro 预置码', () => {
+    assert.strictEqual(resolvePresetLicenseEdition('pro', 'PRO'), 'pro');
+    assert.strictEqual(resolvePresetLicenseEdition('basic', 'lite'), 'lite');
+  });
+
+  test('非法覆盖与未知构建档必须报错，不能静默生成错档包', () => {
+    assert.throws(() => resolvePresetLicenseEdition('pro', 'ultimate'), /非法/);
+    assert.throws(() => resolvePresetLicenseEdition('ops', 'pro'), /未知构建档/);
   });
 });
 

@@ -21,8 +21,12 @@ import mysql from 'mysql2/promise';
 import pg from 'pg';
 import type { ClientChannel, ConnectConfig, SFTPWrapper } from 'ssh2';
 // ★ 宿主能力走宿主桥（mode-pluginization P3）：宿主单例禁止复制进插件包。
-import { encrypt, decrypt, pushPluginAudit, createLogger, db } from '../host-bridge.js';
+import {
+  encrypt, decrypt, pushPluginAudit, createLogger, db,
+  getLlmTask, subscribeLlmTask,
+} from '../host-bridge.js';
 import { guard, capOutput, isDangerous, isReadonly, isProductionTag, resolveSilent, type SilentCapability, type SilentFlags } from './ops-shell-guard.js';
+export { isProductionTag };
 import {
   pruneApprovals, capApprovals, takeApproval, hasPending, makeRequest, pendingMessage, rejectedMessage, approvalId,
   type ApprovalRequest, type ApprovalKind,
@@ -49,7 +53,7 @@ import {
 } from './ops-runbook.js';
 import { createOpsRunbookStore } from './ops-runbook-store.js';
 import { analyzeUnattendedRunbook, prepareUnattendedRunbook } from './ops-runbook-schedule.js';
-import { isPluginGranted, pluginAclBypassed } from '../plugin-acl.js';
+import { isPluginGranted, pluginAclBypassed } from '../host-bridge.js';
 const logger = createLogger('ops-shell');
 
 export const OPS_SHELL_ID = 'ops-shell';
@@ -4581,8 +4585,8 @@ const opsShellModule: PluginModule = {
       });
 
       // 后台 AI 任务（P2）：把前端经 /llm/tasks 建好的任务挂进任务中心。
-      // ★ 动态 import llm-task-manager：该模块会连带加载 db（better-sqlite3），
-      //   静态 import 会让所有 ops-shell 单测在 ABI 不匹配的环境里直接挂掉。
+      // 任务管理器属于宿主能力，经 host-bridge 取唯一实例；插件包不得内联
+      // llm-task-manager 及其整张 db/记忆/模型依赖图。
       r.post('/jobs/agent', async (req: unknown, res: unknown) => {
         const body = (req as { body: Record<string, unknown> }).body || {};
         const taskId = String(body.taskId || '').trim();
@@ -4592,14 +4596,13 @@ const opsShellModule: PluginModule = {
         for (const [existingId, j] of sftpJobs) {
           if (j.kind === 'agent' && j.taskId === taskId) { json(res, { data: { jobId: existingId } }); return; }
         }
-        let mod: typeof import('../llm-task-manager.js');
+        let task;
         try {
-          mod = await import('../llm-task-manager.js');
+          task = await getLlmTask(taskId);
         } catch (e) {
           fail(res, 500, `任务中心不可用：${(e as Error).message}`);
           return;
         }
-        const task = mod.getTask(taskId);
         if (!task) { fail(res, 404, '任务不存在（可能已结束）'); return; }
 
         const jobId = newJob('agent', label, { totalCount: 1 });
@@ -4615,7 +4618,7 @@ const opsShellModule: PluginModule = {
           if (cur) cur.resultText = (cur.resultText || cur.progressText || '').slice(-4000);
           finishJob(jobId, state, error);
         };
-        unsub = mod.subscribe(taskId, 0, (ev: any) => {
+        unsub = await subscribeLlmTask(taskId, 0, (ev: any) => {
           const cur = sftpJobs.get(jobId);
           if (!cur || finished) return;
           if (ev.type === 'chunk' && typeof ev.content === 'string' && ev.content) {

@@ -30,7 +30,6 @@ import type {
 //   随包内复制一份（cicd 的发布流水线用自己的连接实例，与 ops-shell 运行页的池独立，
 //   凭据同源自 plugin_storage，功能不受影响；见 tasks.md P3 记录）。
 import { runCmd } from '../host-bridge.js';
-import { isProductionTag } from './ops-shell-guard.js';
 import { existsSync, statSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve, basename, dirname, relative } from 'node:path';
 import {
@@ -42,6 +41,7 @@ import {
   ensureRemoteDir,
   backupRemoteName,
   collectLocalFiles,
+  isProductionTag,
   requestManualApproval,
   consumeManualApproval,
   auditOpsEvent,

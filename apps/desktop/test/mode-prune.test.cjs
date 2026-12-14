@@ -112,6 +112,17 @@ test('外壳视图（RemoteControlHost / /remote）随插件选择集裁剪', ()
   assert.match(trim, /SHELL_VIEW_LOADERS/);
 });
 
+test('自定义视觉学习路由随 visual-learning 模式裁剪（源码层不留动态 import）', () => {
+  const off = renderGenerated({ catalog, modes: ['ops'], pluginViews: [] });
+  assert.doesNotMatch(off, /CustomVisualLearningWorkbench/);
+  assert.doesNotMatch(off, /VisualModeAuthor/);
+  assert.match(off, /CUSTOM_VISUAL_VIEW_LOADERS[\s\S]*workbench: null, author: null/);
+
+  const on = renderGenerated({ catalog, modes: ['visual-learning'], pluginViews: [] });
+  assert.match(on, /CustomVisualLearningWorkbench\.vue/);
+  assert.match(on, /VisualModeAuthor\.vue/);
+});
+
 test('构建清单记录排除项与标记串', () => {
   const manifest = buildManifest({ catalog, modes: ['office', 'dev'], edition: 'basic', now: new Date('2026-10-23T03:00:00Z') });
   assert.deepEqual(manifest.modes, ['office', 'dev']);
@@ -178,6 +189,18 @@ test('单档构建必须先按 edition 生成模式表，再执行 vite build', 
     assert.ok(verify > vite, `${scriptName} 必须在 vite build 后执行 verify-mode-prune.cjs`);
     assert.ok(prepare < vite, `${scriptName} 的档位模式表生成必须在 vite build 之前`);
   }
+});
+
+test('模式专包不含 office 时，默认模式回落到本包已编译模式而不是不存在的 office', () => {
+  const src = fs.readFileSync(
+    path.resolve(__dirname, '..', '..', '..', 'packages', 'ui', 'src', 'stores', 'mode.ts'),
+    'utf8',
+  );
+  assert.match(src, /function builtFallbackMode\(\): AppMode/);
+  assert.match(src, /if \(BUILD_MODES\.includes\('office'\)\) return 'office'/);
+  assert.match(src, /MODE_DEFS\[0\]\?\.key/);
+  assert.match(src, /return builtFallbackMode\(\);/);
+  assert.match(src, /if \(!isModeBuilt\(activeMode\.value\)\)/, '运行时模式集合到达后也要修正无 office 的初值');
 });
 
 test('prepare-edition-build 会同时校验 edition.json 与生成表一致', () => {

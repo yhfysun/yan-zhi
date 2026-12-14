@@ -13,6 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { applyFuses } = require('./scripts/apply-fuses.cjs');
+const { verifyPackagedPlugins } = require('./scripts/lib/plugin-artifact-check.cjs');
 
 /** resources 目录：Windows/Linux 在 appOutDir/resources，macOS 在 .app/Contents/Resources。 */
 function resolveResourcesDir(appOutDir, platform) {
@@ -81,6 +82,24 @@ module.exports = async function afterPack(context) {
       throw new Error(`[after-pack] 后端仍残留 sourcemap（${left.length} 个），拒绝出包：${left[0]}`);
     }
     console.log(`[after-pack] 已清理后端开发产物 ${removed} 个文件`);
+  }
+
+  let editionConfig = null;
+  try {
+    editionConfig = JSON.parse(fs.readFileSync(path.join(__dirname, 'edition.json'), 'utf8'));
+  } catch { /* 旧链路没有 edition.json 时不加新断言 */ }
+  if (editionConfig?.identity?.modePackage) {
+    const pluginCatalog = JSON.parse(
+      fs.readFileSync(path.join(__dirname, '..', '..', 'build', 'plugins.catalog.json'), 'utf8'),
+    );
+    const checked = verifyPackagedPlugins({ resourcesDir, editionConfig, pluginCatalog });
+    if (checked.problems.length) {
+      throw new Error(`[after-pack] 插件产物不符合模式包选择集：\n  - ${checked.problems.join('\n  - ')}`);
+    }
+    console.log(
+      `[after-pack] 插件产物校验通过：${checked.actual.length} 个目录 = 期望 ${checked.expected.length} 个，` +
+        '无重复插件、无重复前端副本',
+    );
   }
 
   await applyFuses({ appOutDir: context.appOutDir, platform });

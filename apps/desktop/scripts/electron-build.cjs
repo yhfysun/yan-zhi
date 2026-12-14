@@ -170,6 +170,14 @@ const BUILTIN_PLUGINS_DIR = path.join(repoRoot, 'apps', 'server', 'plugins', 'bu
 const { loadCatalog, loadOptionalPlugins } = require('./lib/plugin-build-selection.cjs');
 const { stageOptionalPlugins, removeStagedOptional } = require('./lib/optional-plugin-stage.cjs');
 const { stagePythonRuntime, restorePythonRuntime } = require('./lib/python-runtime-stage.cjs');
+const { stageAssets: stageSlimAssets, restoreAssets: restoreSlimAssets } = require(path.join(repoRoot, 'scripts', 'lib', 'slim-assets.cjs'));
+const { buildIdentityArgs } = require(path.join(repoRoot, 'scripts', 'lib', 'mode-package.cjs'));
+
+let EDITION_CONFIG = null;
+try {
+  EDITION_CONFIG = JSON.parse(fs.readFileSync(path.join(desktopDir, 'edition.json'), 'utf8'));
+} catch { /* 未跑 set-edition 的旧链路按历史身份构建 */ }
+const IDENTITY_ARGS = buildIdentityArgs(EDITION_CONFIG?.identity);
 
 /** 本次打包的插件选择集（逗号分隔 id）；null = 全量（不裁剪）。
  *
@@ -219,9 +227,9 @@ if (!process.env.YZ_SKIP_PLUGIN_BUILD) {
   const buildArgs = [
     path.join(desktopDir, 'scripts', 'build-plugins.mjs'),
     PLUGINS_CSV ? `--plugins=${PLUGINS_CSV}` : '--all',
-    '--with-frontend',
     '--out=' + BUILTIN_PLUGINS_DIR,
   ];
+  if (process.env.YZ_SKIP_PLUGIN_FRONTEND !== '1') buildArgs.push('--with-frontend');
   const r = spawnSync(process.execPath, buildArgs, { stdio: 'inherit' });
   if (r.status !== 0) {
     console.error('[electron-build] 内置插件包构建失败（build-plugins.mjs）');
@@ -247,6 +255,36 @@ if (!PYTHON_STAGE_MANAGED_BY_PARENT) {
       console.error(`[electron-build] ✗ 恢复 Python 运行时失败（${e.message}），见 resources/.prune-hold/`);
     }
   });
+}
+
+// ★ 皮肤壁纸资源只属于 skins 插件。显式插件选择集不含 skins 时把 20MB 的
+//   apps/server/assets/plugin-assets move-to-hold，避免 extraResources 整目录随包；
+//   打包退出时恢复，开发工作区不受影响。
+let pluginAssetsStaged = false;
+function restorePluginAssets() {
+  if (!pluginAssetsStaged) return;
+  pluginAssetsStaged = false;
+  const r = restoreSlimAssets({ log: (m) => console.log(`[electron-build] ${m}`) });
+  if (r.failed.length) {
+    console.error(`[electron-build] ✗ 恢复 plugin-assets 失败（${r.failed.length} 项）；请检查 tmp/slim-assets-hold`);
+  }
+}
+process.on('exit', restorePluginAssets);
+if (process.env.YZ_SKIP_PLUGIN_ASSETS_STAGE !== '1') {
+  const pluginIds = PLUGINS_CSV ? PLUGINS_CSV.split(',') : null;
+  const keepPluginAssets = !pluginIds || pluginIds.includes('skins');
+  if (!keepPluginAssets) {
+    try {
+      stageSlimAssets({
+        stage: [{ id: 'plugin-assets', path: 'apps/server/assets/plugin-assets' }],
+        log: (m) => console.log(`[electron-build] ${m}`),
+      });
+      pluginAssetsStaged = true;
+    } catch (e) {
+      console.error(`[electron-build] 插件皮肤资源暂存失败: ${e.message}`);
+      process.exit(1);
+    }
+  }
 }
 
 // 游戏工作室运行时已停止随包（自研改造，见 tasks/game-studio-self-developed/plan.md），
@@ -315,7 +353,7 @@ if (!process.env.YZ_SKIP_PLUGIN_PRUNE) {
   );
 }
 
-const args = [...eb.argv, '--config', config, ...extraArgs, '--publish', 'never'];
+const args = [...eb.argv, '--config', config, ...IDENTITY_ARGS, ...extraArgs, '--publish', 'never'];
 const child = spawn(eb.cmd, args, {
   stdio: 'inherit',
   env,

@@ -55,6 +55,7 @@ const {
   clearAppOutDirs,
   parseEditionsArgv,
   outDirForEdition,
+  outDirForPackageTarget,
   resolvePkgVersion,
   resolvePnpm,
 } = require('./lib/pack-helpers.cjs');
@@ -91,6 +92,8 @@ const {
 } = require(path.join(desktopDir, 'scripts', 'lib', 'plugin-build-selection.cjs'));
 const { stageOptionalPlugins, removeStagedOptional } = require(path.join(desktopDir, 'scripts', 'lib', 'optional-plugin-stage.cjs'));
 const { stagePythonRuntime, restorePythonRuntime } = require(path.join(desktopDir, 'scripts', 'lib', 'python-runtime-stage.cjs'));
+const { pruneDistAssets, verifyDistPruned } = require(path.join(repoRoot, 'scripts', 'lib', 'slim-assets.cjs'));
+const { frontendPluginSelectionForPackage } = require(path.join(repoRoot, 'scripts', 'lib', 'mode-package.cjs'));
 // ★ 宠物资源选择集（--pets）：与插件/模式正交，环境变量原样透传给 vite（apps/desktop/vite.config.ts
 //   按它替换 pet-assets 模块并删 dist/vrm 未选项）。这里只做**早失败**校验 + 打印。
 const { loadPetCatalog, resolvePetSelection } = require(path.join(repoRoot, 'scripts', 'lib', 'pet-selection.cjs'));
@@ -265,6 +268,8 @@ function preflight(keepPython = true) {
  * 一次构建多档时 `--name` 追加档位名，否则三档会抢同一个文件名。
  */
 function suffixFor(edition) {
+  const packageMode = String(process.env.YZ_PACKAGE_MODE || '').trim();
+  if (packageMode) return `-${packageMode}`;
   const customName = process.env.YZ_ARTIFACT_NAME
     ? (editions.length > 1 ? `${process.env.YZ_ARTIFACT_NAME}-${edition}` : process.env.YZ_ARTIFACT_NAME)
     : null;
@@ -276,6 +281,14 @@ function suffixFor(edition) {
 }
 
 function outDirFor(edition) {
+  const packageMode = String(process.env.YZ_PACKAGE_MODE || '').trim();
+  if (packageMode) {
+    return outDirForPackageTarget(packageMode, {
+      repoRoot,
+      version: DESKTOP_VERSION,
+      outRoot: OUT_ROOT,
+    });
+  }
   // 目录只按档位分（dist-release/desktop/<档>/<版本>/），不同模式/命名的区分靠**安装包名**，
   // 不再为每个后缀建一个目录 —— 产物集中在一处，用户找包更省事。
   return outDirForEdition(edition, { repoRoot, version: DESKTOP_VERSION, outRoot: OUT_ROOT });
@@ -336,6 +349,39 @@ function resolveBuildModesCsv() {
 }
 
 const BUILD_MODES_CSV = resolveBuildModesCsv();
+const SELECTED_BUILD_MODES = new Set(BUILD_MODES_CSV.split(',').map((s) => s.trim()).filter(Boolean));
+const FRONTEND_PLUGIN_SELECTION = frontendPluginSelectionForPackage({
+  target: String(process.env.YZ_PACKAGE_MODE || '').trim() || null,
+  modes: BUILD_MODES_CSV.split(','),
+  plugins: BUILD_PLUGINS_UNION,
+  modesCatalog: MODES_CATALOG,
+  pluginCatalog: PLUGIN_CATALOG,
+});
+
+/** 只属于单一模式的大体积 publicDir 资源；未选对应模式时从 dist 剪除。 */
+const MODE_PUBLIC_ASSETS = [
+  { id: 'design-studio', public: 'design-studio', modes: ['design-studio'] },
+  { id: 'visual-learning', public: 'visual-learning', modes: ['visual-learning'] },
+  { id: 'phonics-audio', public: 'phonics-audio', modes: ['learning'] },
+];
+
+function pruneUnselectedModePublicAssets() {
+  const assets = MODE_PUBLIC_ASSETS.filter((a) => !a.modes.some((m) => SELECTED_BUILD_MODES.has(m)));
+  if (!assets.length) return;
+  const distDir = path.join(desktopDir, 'dist');
+  const pruned = pruneDistAssets({
+    distDirs: [distDir],
+    assets,
+    log: (m) => console.log(`[build-all] ${m}`),
+  });
+  const leftover = verifyDistPruned({ distDirs: [distDir], assets });
+  if (leftover.length) {
+    throw new Error(`未选模式静态资源仍在前端产物: ${leftover.join(', ')}`);
+  }
+  console.log(
+    `[build-all] 已剪除未选模式静态资源 ${pruned.removed.length} 项（${(pruned.bytes / 1048576).toFixed(1)} MB）`,
+  );
+}
 
 /** 某档的插件选择集：显式选择（本次所有档同一份）> 该档预设。 */
 function pluginsCsvFor(edition) {
@@ -413,11 +459,13 @@ if (OPTIONAL_PLUGINS.length) {
 }
 preflight(KEEP_PYTHON);
 // ★ 先写前端生成表：路由/插件视图表只包含选中模式与选中插件，vite 才不会产出未选部分的 chunk。
-run(process.execPath, [
+const selectModeArgs = [
   path.join(repoRoot, 'scripts', 'select-modes.cjs'),
   `--modes=${BUILD_MODES_CSV}`,
-  `--plugins=${BUILD_PLUGINS_UNION.join(',')}`,
-]);
+  `--plugins=${(FRONTEND_PLUGIN_SELECTION.ids || BUILD_PLUGINS_UNION).join(',')}`,
+];
+if (FRONTEND_PLUGIN_SELECTION.exact) selectModeArgs.push('--exact-plugins');
+run(process.execPath, selectModeArgs);
 // ★ 不裸 spawn 'pnpm'：本机三套 node 都只有 corepack、没有独立 pnpm（where pnpm 为空），
 //   裸调报「'pnpm' 不是内部或外部命令」。解析逻辑收口在 pack-helpers.resolvePnpm。
 const pnpm = resolvePnpm(['--filter', '@yan-zhi/server', 'build']);
@@ -425,17 +473,19 @@ console.log(`[build-all] pnpm 启动方式: ${pnpm.via}`);
 run(pnpm.cmd, pnpm.argv, pnpm.extraEnv);
 // 直接用包内 vite 可执行文件：不依赖 shell PATH，也不会像 npx 那样在受限网络下回源探测。
 run(process.execPath, [path.join(desktopDir, 'node_modules', 'vite', 'bin', 'vite.js'), 'build']);
+pruneUnselectedModePublicAssets();
 // ★ 泄漏断言必须在 electron-builder 之前：裁剪被破坏时立刻失败，
 //   而不是打出一个「名字精简、内容全量」的包。
 run(process.execPath, [path.join(repoRoot, 'scripts', 'verify-mode-prune.cjs')]);
 // ★ 内置插件包（mode-pluginization P1/P5）：把选择集里的插件构建成 plugins/builtin/<id>/
 //   （只构建选中；未选目录**不删**，下面 prune 移到 .prune-hold/ 再交给 electron-builder）。
-run(process.execPath, [
+const pluginBuildArgs = [
   path.join(desktopDir, 'scripts', 'build-plugins.mjs'),
   `--plugins=${BUILD_PLUGINS_UNION.join(',')}`,
-  '--with-frontend',
-  '--out=' + BUILTIN_PLUGINS_DIR,
-]);
+];
+if (process.env.YZ_SKIP_PLUGIN_FRONTEND !== '1') pluginBuildArgs.push('--with-frontend');
+pluginBuildArgs.push('--out=' + BUILTIN_PLUGINS_DIR);
+run(process.execPath, pluginBuildArgs);
 // ★ 可选插件（plugins/optional/*，点名才带）：打包前原样拷进 builtin，与内置插件同一条裁剪/拷贝链路。
 //   未选的旧副本在这里被清掉；本次拷进去的 id 记下来，打完（含崩溃）删掉。
 const optionalStage = stageOptionalPlugins({

@@ -19,7 +19,9 @@
   ; 升级安装前强制结束言智主进程与它拉起的后端进程。
   ; 后端可能继承 detached 模式继续占用 3001；只覆盖安装而不结束它，新版前端会接到旧后端。
   !macro customCheckAppRunning
-    nsExec::ExecToLog 'taskkill /F /T /IM "yan-zhi.exe"'
+    ; 每个模式专包的 PRODUCT_FILENAME 不同（yan-zhi-ops / yan-zhi-dev…）；
+    ; 只结束当前包自己的主程序，绝不误杀并排安装的其它模式包。
+    nsExec::ExecToLog 'taskkill /F /T /IM "${PRODUCT_FILENAME}.exe"'
     Sleep 1200
   !macroend
 

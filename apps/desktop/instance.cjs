@@ -45,6 +45,77 @@ const DEFAULT_USERDATA_NAME = 'yan-zhi';
  */
 const DEV_USERDATA_NAME = DEFAULT_USERDATA_NAME;
 
+/** 历史全模式包身份（也用于 dev）。模式专包由 edition.json.identity 覆盖。 */
+const LEGACY_APP_IDENTITY = Object.freeze({
+  target: 'all',
+  mode: null,
+  label: '全模式',
+  displayName: '言智',
+  productName: 'yan-zhi',
+  appId: 'com.yanzhi.desktop',
+  guid: null,
+  executableName: 'yan-zhi',
+  userDataName: DEFAULT_USERDATA_NAME,
+  sharedDataName: DEFAULT_USERDATA_NAME,
+  apiPort: DEFAULT_API_PORT,
+  shortcutName: '言智',
+  firewallRuleName: 'yan-zhi-backend',
+  modePackage: false,
+  allowLegacyMigration: true,
+  skipPluginFrontend: false,
+});
+
+function safeIdentityToken(value, fallback) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return /^[a-zA-Z0-9][a-zA-Z0-9._-]{1,79}$/.test(raw) ? raw : fallback;
+}
+
+function safeDataDirName(value, fallback) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  return /^[a-zA-Z0-9][a-zA-Z0-9-]{1,63}$/.test(raw) ? raw : fallback;
+}
+
+/**
+ * 解析当前包的应用身份。
+ *
+ * 只有打包版读取 edition.json.identity；dev 恒用历史身份 yan-zhi，与开发数据共用口径。
+ * 对损坏的身份做白名单回落，避免坏 JSON 把 userData 路径带到任意目录。
+ */
+function resolveAppIdentity({ isDev = false, editionConfig = null } = {}) {
+  if (isDev || !editionConfig || !editionConfig.identity || typeof editionConfig.identity !== 'object') {
+    return { ...LEGACY_APP_IDENTITY };
+  }
+  const raw = editionConfig.identity;
+  const explicitPort = Number(raw.apiPort);
+  const modePackage = raw.modePackage === true;
+  const userDataNameSafe = safeDataDirName(raw.userDataName, LEGACY_APP_IDENTITY.userDataName);
+  const sharedDataNameSafe = safeDataDirName(raw.sharedDataName, userDataNameSafe);
+  return {
+    target: safeIdentityToken(raw.target, 'all'),
+    mode: typeof raw.mode === 'string' && raw.mode.trim() ? safeIdentityToken(raw.mode, null) : null,
+    label: typeof raw.label === 'string' && raw.label.trim() ? raw.label.trim() : LEGACY_APP_IDENTITY.label,
+    displayName: typeof raw.displayName === 'string' && raw.displayName.trim()
+      ? raw.displayName.trim()
+      : LEGACY_APP_IDENTITY.displayName,
+    productName: safeIdentityToken(raw.productName, LEGACY_APP_IDENTITY.productName),
+    appId: safeIdentityToken(raw.appId, LEGACY_APP_IDENTITY.appId),
+    guid: safeIdentityToken(raw.guid, LEGACY_APP_IDENTITY.guid),
+    executableName: safeIdentityToken(raw.executableName, LEGACY_APP_IDENTITY.executableName),
+    userDataName: userDataNameSafe,
+    sharedDataName: sharedDataNameSafe,
+    apiPort: Number.isInteger(explicitPort) && explicitPort >= 1 && explicitPort <= 65535
+      ? explicitPort
+      : LEGACY_APP_IDENTITY.apiPort,
+    shortcutName: typeof raw.shortcutName === 'string' && raw.shortcutName.trim()
+      ? raw.shortcutName.trim()
+      : LEGACY_APP_IDENTITY.shortcutName,
+    firewallRuleName: safeIdentityToken(raw.firewallRuleName, LEGACY_APP_IDENTITY.firewallRuleName),
+    modePackage,
+    allowLegacyMigration: modePackage ? raw.allowLegacyMigration !== false : true,
+    skipPluginFrontend: raw.skipPluginFrontend === true,
+  };
+}
+
 /**
  * 解析 API 端口。
  *
@@ -55,9 +126,13 @@ const DEV_USERDATA_NAME = DEFAULT_USERDATA_NAME;
  * 非法值（非数字 / 越界）一律**回落默认**而非透传 —— 写错端口不能变成"监听随机端口"
  * 这种更难查的故障（与 YZ_INSTALL_SILENT_MAX_MB 的处理口径一致）。
  */
-function resolveApiPort(env) {
+function resolveApiPort(env, opts = {}) {
   const e = env || {};
-  const fallback = e.YANZHI_DEV_INSTANCE ? DEV_API_PORT : DEFAULT_API_PORT;
+  const explicitDefault = Number(opts.defaultPort);
+  const productionDefault = Number.isInteger(explicitDefault) && explicitDefault >= 1 && explicitDefault <= 65535
+    ? explicitDefault
+    : DEFAULT_API_PORT;
+  const fallback = e.YANZHI_DEV_INSTANCE ? DEV_API_PORT : productionDefault;
   const raw = e.YANZHI_API_PORT;
   if (raw === undefined || raw === null || String(raw).trim() === '') return fallback;
   const n = Number(String(raw).trim());
@@ -110,17 +185,19 @@ function sharedDataName() {
  *   （cpSync 递归自我拷贝，轻则报错重则撑爆磁盘）。判据用「路径是否相同」而非 isDev，
  *   避免将来再有人改名时重新踩坑。
  */
-function resolveUserDataDirs(appDataPath, isDev) {
-  const name = userDataName(isDev);
+function resolveUserDataDirs(appDataPath, isDev, identity = null) {
+  const effectiveIdentity = !isDev && identity && typeof identity === 'object' ? identity : null;
+  const name = effectiveIdentity?.userDataName || userDataName(isDev);
   const userData = path.join(appDataPath, name);
-  const shared = path.join(appDataPath, sharedDataName());
+  const shared = path.join(appDataPath, effectiveIdentity?.sharedDataName || sharedDataName());
   const seedCandidate = path.join(appDataPath, DEFAULT_USERDATA_NAME);
+  const allowSeed = !effectiveIdentity || effectiveIdentity.allowLegacyMigration !== false;
   return {
     userData,
-    /** 大文件缓存目录（models/bin）：固定指向生产目录，两实例共用 */
+    /** 大文件缓存目录（models/bin）：dev 与全模式包共用 yan-zhi；模式专包按身份隔离 */
     shared,
     /** 是否需要从生产目录引导复制 —— 仅当自身目录与生产目录**不同**时才有意义 */
-    seedFrom: userData === seedCandidate ? null : seedCandidate,
+    seedFrom: allowSeed && userData !== seedCandidate ? seedCandidate : null,
   };
 }
 
@@ -146,10 +223,21 @@ function isCompatibleServerHealth(health, expectedBuildId) {
  * 只允许清理言智安装目录里的 yan-zhi.exe，或本仓 dev 的 node/electron 后端；
  * 不认识的进程绝不杀，避免误伤用户其它服务。
  */
-function looksLikeYanzhiServerProcess(info) {
+function looksLikeYanzhiServerProcess(info, options = {}) {
   const name = String(info && info.name || '').toLowerCase();
   const cmd = String(info && info.commandLine || '');
-  if (name === 'yan-zhi.exe') {
+  const expectedNames = new Set();
+  const configuredExeNames = Array.isArray(options.executableNames) && options.executableNames.length
+    ? options.executableNames
+    : ['yan-zhi'];
+  for (const exe of configuredExeNames) {
+    const base = String(exe || '').trim().toLowerCase().replace(/\.exe$/, '');
+    if (base) {
+      expectedNames.add(base);
+      expectedNames.add(`${base}.exe`);
+    }
+  }
+  if (expectedNames.has(name)) {
     return /resources[\\/]+server[\\/]+dist[\\/]+apps[\\/]+server[\\/]+src[\\/]+index\.js/i.test(cmd)
       || /yan-zhi/i.test(cmd);
   }
@@ -165,6 +253,8 @@ module.exports = {
   DEV_API_PORT,
   DEFAULT_USERDATA_NAME,
   DEV_USERDATA_NAME,
+  LEGACY_APP_IDENTITY,
+  resolveAppIdentity,
   resolveApiPort,
   isDevInstance,
   userDataName,

@@ -79,6 +79,12 @@ export interface ModeDef {
  */
 export const MODE_DEFS: ModeDef[] = BUILD_MODE_DEFS as unknown as ModeDef[];
 
+/** 单模式包的默认落点：有 office 用 office，否则用本包唯一/第一个编译进来的模式。 */
+function builtFallbackMode(): AppMode {
+  if (BUILD_MODES.includes('office')) return 'office';
+  return (MODE_DEFS[0]?.key as AppMode | undefined) || 'office';
+}
+
 /**
  * 运行时插件贡献的模式定义（P4：模式插件运行时装载）。
  *
@@ -119,7 +125,7 @@ export function setRuntimeModeDefs(defs: ModeDef[]): string[] {
     pendingRuntimeMode = null;
   }
   // 当前模式若已不存在（插件被卸载/停用），回落到第一个可用模式，避免停在空壳上
-  if (activeMode.value !== 'office' && !isModeBuilt(activeMode.value)) {
+  if (!isModeBuilt(activeMode.value)) {
     activeMode.value = firstAvailableMode();
   }
   return next.map((d) => d.key);
@@ -287,9 +293,9 @@ function readStoredMode(): AppMode {
         return 'dev';
       }
     }
-    return 'office';
+    return builtFallbackMode();
   } catch {
-    return 'office';
+    return builtFallbackMode();
   }
 }
 

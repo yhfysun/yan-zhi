@@ -14,9 +14,35 @@
  */
 const fsDefault = require('fs');
 const path = require('path');
+const { modePackageOutDir } = require('../../../../scripts/lib/mode-package.cjs');
 
 /** 三档全集，顺序即默认构建顺序。 */
 const ALL_EDITIONS = ['lite', 'basic', 'pro'];
+
+/** 各构建档默认携带的预置授权码档位。pro 默认带 basic 码是既有产品口径。 */
+const DEFAULT_PRESET_LICENSE_EDITION = {
+  lite: 'lite',
+  basic: 'basic',
+  pro: 'basic',
+};
+
+/**
+ * 解析随包预置码档位。
+ *
+ * 默认规则保持不变（pro 构建档默认带 basic 预置码）；只有定向包/测试包显式传
+ * YZ_DEFAULT_LICENSE_EDITION 时才覆盖。非法覆盖必须报错，不能静默回落到基础码。
+ */
+function resolvePresetLicenseEdition(edition, override) {
+  if (!ALL_EDITIONS.includes(edition)) {
+    throw new Error(`未知构建档: ${edition}（可选: ${ALL_EDITIONS.join(' / ')}）`);
+  }
+  const raw = String(override ?? '').trim().toLowerCase();
+  if (!raw) return DEFAULT_PRESET_LICENSE_EDITION[edition];
+  if (!ALL_EDITIONS.includes(raw)) {
+    throw new Error(`YZ_DEFAULT_LICENSE_EDITION 非法: ${override}（可选: ${ALL_EDITIONS.join(' / ')}）`);
+  }
+  return raw;
+}
 
 /** 各档对应的 electron-builder 配置（lite 与 full 目前内容等价，保留映射以便日后分叉）。 */
 const EDITION_CONFIG = {
@@ -194,6 +220,11 @@ function parseEditionsArgv(argv) {
 /** 桌面某档的输出目录（绝对路径）：dist-release/desktop/<档>/<版本>/。 */
 function outDirForEdition(edition, { repoRoot, version, outRoot = DEFAULT_RELEASE_ROOT } = {}) {
   return path.resolve(repoRoot, outRoot, 'desktop', edition, version || '0.0.0');
+}
+
+/** 桌面模式专包/全模式包输出目录：dist-release/desktop/<mode|all>/<版本>/。 */
+function outDirForPackageTarget(target, { repoRoot, version, outRoot = DEFAULT_RELEASE_ROOT } = {}) {
+  return modePackageOutDir(target, { repoRoot, version, outRoot });
 }
 
 /** 安卓 APK 的输出目录（绝对路径）：dist-release/android/<版本>/。 */
@@ -387,6 +418,8 @@ function resolvePnpm(argv, { exists = (p) => fsDefault.existsSync(p), execPath =
 
 module.exports = {
   ALL_EDITIONS,
+  DEFAULT_PRESET_LICENSE_EDITION,
+  resolvePresetLicenseEdition,
   EDITION_CONFIG,
   EDITION_LABEL,
   DEFAULT_RELEASE_ROOT,
@@ -401,6 +434,7 @@ module.exports = {
   clearAppOutDirs,
   parseEditionsArgv,
   outDirForEdition,
+  outDirForPackageTarget,
   androidOutDir,
   pruneOldReleases,
   androidToolchainCandidates,

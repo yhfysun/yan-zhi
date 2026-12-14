@@ -31,6 +31,7 @@ import { gitService } from './services/git.js';
 import * as pathGuard from './services/path-guard.js';
 import { runCmd, lookupOnPath, tarPathArg } from './services/exec-cmd.js';
 import { serverState } from './state.js';
+import { isPluginGranted, pluginAclBypassed } from './plugin-acl.js';
 // P5 前置（P4 实装）：插件运行时补种（场景/智能体）走宿主种子写入器
 import { applyBuiltinSeed } from './db.js';
 // ★ 2026-10-26 P4（clip-mode 包化）：剪辑路由要用宿主的三样东西 ——
@@ -46,6 +47,27 @@ import { ensureConnected, disconnectServer, isConnected } from './mcp/client-man
 
 /** 桥面版本：插件包 manifest.engine 与它比对；不兼容字段变更时递增 */
 export const HOST_BRIDGE_VERSION = 1;
+
+/**
+ * 运维插件后台任务视图的窄桥面。
+ *
+ * 必须延迟 import：llm-task-manager 的依赖图会间接回到 scheduled-tasks → ops-shell，
+ * 在 host-bridge 顶层静态引入会形成初始化环（createLogger 尚未赋值的 TDZ 故障）。
+ * 插件包构建时这两个函数会被 host shim 替换，不会把任务管理器整图打进插件。
+ */
+export async function getLlmTask(taskId: string): Promise<any> {
+  const mod = await import('./llm-task-manager.js');
+  return mod.getTask(taskId);
+}
+
+export async function subscribeLlmTask(
+  taskId: string,
+  since: number,
+  onEvent: (event: any) => void,
+): Promise<() => void> {
+  const mod = await import('./llm-task-manager.js');
+  return mod.subscribe(taskId, since, onEvent);
+}
 
 // ---------------------------------------------------------------------------
 // 通用 LLM JSON 调用（插件用）—— 只做「用默认模型跑一次、尽量取出 JSON」这一件事。
@@ -126,6 +148,7 @@ export {
   createLogger, pushPluginAudit, encrypt, decrypt, gitService,
   runCmd, lookupOnPath, tarPathArg, serverState,
   authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
+  isPluginGranted, pluginAclBypassed,
   listReadContracts, runReadContract,
   buildSpawnEnv, loadDevEnv, resolveToolExe,
   ensureConnected, disconnectServer, isConnected,
@@ -153,10 +176,12 @@ export function injectServerHostBridge(): void {
     createLogger, pushPluginAudit, encrypt, decrypt, gitService,
     runCmd, lookupOnPath, tarPathArg, serverState,
     authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
+    isPluginGranted, pluginAclBypassed,
     llmJson, extractJson,
     listReadContracts, runReadContract,
     buildSpawnEnv, loadDevEnv, resolveToolExe,
     ensureConnected, disconnectServer, isConnected,
+    getLlmTask, subscribeLlmTask,
     ...pathGuard,
   };
 }

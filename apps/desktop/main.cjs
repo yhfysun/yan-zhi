@@ -10,6 +10,27 @@ const { resolveWebDistDir } = require('./web-dist.cjs');
 // 实例配置单一真相源：端口 / userData / 共享目录一律从这里取，禁止在本文件再硬编码。
 // 目的见 instance.cjs 顶部注释（dev 与安装版的运行期隔离）。
 const inst = require('./instance.cjs');
+/** 是否开发实例（由 dev 编排器注入 YANZHI_DEV_INSTANCE=1） */
+const IS_DEV_INSTANCE = inst.isDevInstance(process.env);
+/**
+ * 模式专包身份：模式专包把 productName/appId/端口/userData 固化进 edition.json.identity。
+ * 必须在 app ready、API_PORT 与 userData 迁移之前读取，否则端口/目录会先落到历史身份。
+ * dev 与存量 lite/basic/pro 包没有 identity 字段，统一回落 yan-zhi。
+ */
+function readPackagedEditionConfig() {
+  if (!app.isPackaged) return null;
+  try {
+    return JSON.parse(fs.readFileSync(path.join(__dirname, 'edition.json'), 'utf8'));
+  } catch {
+    return null;
+  }
+}
+const PACKAGED_EDITION_CONFIG = readPackagedEditionConfig();
+const APP_IDENTITY = inst.resolveAppIdentity({
+  isDev: IS_DEV_INSTANCE,
+  editionConfig: PACKAGED_EDITION_CONFIG,
+});
+try { app.setName(APP_IDENTITY.productName); } catch { /* Electron 版本兼容 */ }
 // 启动加载壳的进度计算（纯函数，有单测）：六阶段加权 + 阶段内衰减，绝不倒退/提前满格。
 const { createBootProgress } = require('./splash-progress.cjs');
 // ★ 外链协议白名单（纯函数模块，有单测）—— 必须在**顶部** require：
@@ -116,15 +137,14 @@ const EXTENSIONS_MODE = (() => {
 })();
 const EXTENSIONS_ENABLED = EXTENSIONS_MODE !== 'off';
 
-/** 是否开发实例（由 dev 编排器注入 YANZHI_DEV_INSTANCE=1） */
-const IS_DEV_INSTANCE = inst.isDevInstance(process.env);
 /**
  * 本实例后端监听端口。
  * ★ 2026-10-10 起：开发实例与安装版**同端口 3001**（用户诉求：dev 直接测真实数据）。
  *   两实例不能同时运行；临时并存可用 YANZHI_API_PORT 覆盖。
+ * ★ 模式专包使用各自的稳定端口（3101+），因此不同模式专包/全模式包可并排运行。
  * 渲染层通过 preload 暴露的 electronAPI.apiPort 取同一个值。
  */
-const API_PORT = inst.resolveApiPort(process.env);
+const API_PORT = inst.resolveApiPort(process.env, { defaultPort: APP_IDENTITY.apiPort });
 const API_ORIGIN = 'http://127.0.0.1:' + API_PORT;
 /** 当前安装包构建身份。后端健康接口回传它，主进程只复用完全同构建的 3001 后端。 */
 const APP_BUILD_ID = (() => {
@@ -148,7 +168,11 @@ function resolvePythonRuntimeHome() {
     if (!fs.existsSync(zip) || !fs.existsSync(json)) return null;
     const stamp = String(JSON.parse(fs.readFileSync(json, 'utf8')).stamp || '').trim();
     if (!stamp) return null;
-    const base = path.join(process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'), 'yan-zhi', 'python');
+    const base = path.join(
+      process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local'),
+      APP_IDENTITY.userDataName,
+      'python',
+    );
     return path.join(base, stamp);
   } catch {
     return null;
@@ -426,7 +450,7 @@ ipcMain.handle('local-capabilities:rotate-code', async () => {
 // 完整版当共享主机：multi 多用户 + 导出轻量壳给同事（后端地址烘焙本机内网 IP）。
 // 方案见 docs/安装版导出壳安装包-方案-2026-11-08.md。
 
-const FIREWALL_RULE_NAME = 'yan-zhi-backend';
+const FIREWALL_RULE_NAME = APP_IDENTITY.firewallRuleName;
 
 function execFileText(cmd, args, timeoutMs = 15000) {
   return new Promise((resolve) => {
@@ -625,14 +649,14 @@ ipcMain.handle('desktop-capability:stop', async () => {
 // ============================================================
 (function migrateUserDataDir() {
   const appData = app.getPath('appData');
-  const dirs = inst.resolveUserDataDirs(appData, IS_DEV_INSTANCE);
+  const dirs = inst.resolveUserDataDirs(appData, IS_DEV_INSTANCE, APP_IDENTITY);
   const userDataRoot = dirs.userData;
   const legacyCandidates = [
     path.join(appData, '言智'),                 // 0.1.x（productName=言智）
     path.join(appData, '@yan-zhi', 'desktop'), // 更早（包名 fallback）
     path.join(appData, '@yan-zhidesktop'),     // 更早变体
   ];
-  if (!fs.existsSync(userDataRoot)) {
+  if (APP_IDENTITY.allowLegacyMigration && !fs.existsSync(userDataRoot)) {
     const legacy = legacyCandidates.find((p) => fs.existsSync(p));
     if (legacy) {
       // 同盘 rename 瞬时完成；失败（跨盘/占用）退化为递归复制
@@ -675,7 +699,10 @@ ipcMain.handle('desktop-capability:stop', async () => {
   //   ★ 见 main-log.cjs 顶部注释：此前主进程 50 处 console 只进终端，devtools 一关就什么线索都没有，
   //     是"应用不打印日志、排障只能靠猜"的直接原因。
   try { require('./main-log.cjs').installMainLogger(userDataRoot); } catch (e) { console.warn('[main-log] 安装失败:', e && e.message); }
-  console.log(`[实例] ${IS_DEV_INSTANCE ? '开发' : '生产'}实例 | userData=${userDataRoot} | 端口=${API_PORT}`);
+  console.log(
+    `[实例] ${IS_DEV_INSTANCE ? '开发' : '生产'}实例 | 身份=${APP_IDENTITY.appId}` +
+      ` | userData=${userDataRoot} | 端口=${API_PORT}`,
+  );
 })();
 
 /**
@@ -684,7 +711,7 @@ ipcMain.handle('desktop-capability:stop', async () => {
  * 仅当共享目录与自身 userData 不同（即开发实例）时才有意义；否则直接用 userData。
  */
 function sharedDataDir(sub) {
-  const dirs = inst.resolveUserDataDirs(app.getPath('appData'), IS_DEV_INSTANCE);
+  const dirs = inst.resolveUserDataDirs(app.getPath('appData'), IS_DEV_INSTANCE, APP_IDENTITY);
   const base = dirs.shared === dirs.userData ? app.getPath('userData') : dirs.shared;
   const p = sub ? path.join(base, sub) : base;
   try { fs.mkdirSync(p, { recursive: true }); } catch { /* ignore */ }
@@ -778,6 +805,7 @@ function createSplashWindow() {
       spellcheck: false,
     },
   });
+  try { splashWindow.setTitle(APP_IDENTITY.displayName); } catch { /* ignore */ }
   void splashWindow.loadFile(path.join(__dirname, 'splash.html'));
   // 立即重放最新状态，修掉「前 3 秒只有默认文案」的静默期。
   // startServer() 在本函数之前已打点，splash 打开就能看到真实阶段而不是空转圈；
@@ -1720,12 +1748,11 @@ function readEditionEnv() {
     return { YZ_EDITION: 'pro', YZ_DEFAULT_EDITION: 'pro' };
   }
   try {
-    const p = path.join(__dirname, 'edition.json');
-    if (!fs.existsSync(p)) {
+    const cfg = PACKAGED_EDITION_CONFIG;
+    if (!cfg) {
       console.warn('[版本档] 未找到 edition.json，后端将使用默认档（basic）');
       return {};
     }
-    const cfg = JSON.parse(fs.readFileSync(p, 'utf8'));
     if (!cfg || typeof cfg.edition !== 'string') return {};
     editionDefaultAuthMode = cfg.authMode === 'multi' ? 'multi' : 'guest';
     const env = { YZ_EDITION: cfg.edition };
@@ -1893,7 +1920,7 @@ async function stopIncompatibleServer() {
     const firstSpace = text.search(/\s/);
     info = { name: firstSpace >= 0 ? text.slice(0, firstSpace) : text, commandLine: text };
   }
-  if (!inst.looksLikeYanzhiServerProcess(info)) {
+  if (!inst.looksLikeYanzhiServerProcess(info, { executableNames: [APP_IDENTITY.executableName] })) {
     console.warn(`[后端] ${API_PORT} 端口被非言智进程占用（pid=${pid}），拒绝误杀`);
     return false;
   }
@@ -2218,10 +2245,10 @@ function applyWindowIcon(win) {
       appIconPath: iconPath,
       appIconIndex: 0,
       ...(app.isPackaged
-        ? { relaunchCommand: process.execPath, relaunchDisplayName: '言智' }
+        ? { relaunchCommand: process.execPath, relaunchDisplayName: APP_IDENTITY.displayName }
         : {
             relaunchCommand: `"${process.execPath}" "${app.getAppPath()}" --dev`,
-            relaunchDisplayName: '言智 Dev',
+            relaunchDisplayName: `${APP_IDENTITY.displayName} Dev`,
           }),
     });
   } catch (e) {
@@ -2297,6 +2324,7 @@ function createWindow() {
   const restoreMaximized = !!(useSavedWin && savedWin.maximized);
   mainWindow = new BrowserWindow({
     icon: getAppIconPath(),
+    title: APP_IDENTITY.displayName,
     width: useSavedWin ? Number(savedWin.width) : 1280,
     height: useSavedWin ? Number(savedWin.height) : 840,
     ...(useSavedWin ? { x: Number(savedWin.x), y: Number(savedWin.y) } : {}),
@@ -16272,7 +16300,7 @@ try { if (loadClipConfig().sync.enabled && clipSyncReady()) { startClipSync(); s
 //   只做前两项时 Windows 仍会回退到 electron.exe 的原子图标；app ready 后先确保
 //   “言智 Dev”快捷方式携带同一个 AUMID 和品牌 icon，再注册应用身份。
 const WINDOWS_APP_USER_MODEL_ID = app.isPackaged
-  ? 'com.yanzhi.desktop'
+  ? APP_IDENTITY.appId
   : DEV_APP_USER_MODEL_ID;
 
 // CDP 统一架构：开启远程调试端口，后端 Playwright 通过 CDP 连接到 Electron BrowserView，
@@ -17246,7 +17274,9 @@ app.whenReady().then(async () => {
       }
     } catch { /* ignore */ }
     try {
-      const base = IS_DEV_INSTANCE ? `言智（开发实例 · 端口 ${API_PORT}）` : '言智';
+      const base = IS_DEV_INSTANCE
+        ? `${APP_IDENTITY.displayName}（开发实例 · 端口 ${API_PORT}）`
+        : APP_IDENTITY.displayName;
       tray?.setToolTip(next.active ? `${base} · 远控中（${next.device || '未知设备'}）` : base);
     } catch { /* 托盘未就绪 */ }
     refreshTrayMenu();
@@ -18051,7 +18081,11 @@ app.whenReady().then(async () => {
     if (!fs.existsSync(iconPath)) return;
     tray = new Tray(iconPath);
     // 托盘提示带实例标识 —— 两个实例可同时运行，不能让用户分不清哪个是哪个
-    tray.setToolTip(IS_DEV_INSTANCE ? `言智（开发实例 · 端口 ${API_PORT}）` : '言智');
+    tray.setToolTip(
+      IS_DEV_INSTANCE
+        ? `${APP_IDENTITY.displayName}（开发实例 · 端口 ${API_PORT}）`
+        : APP_IDENTITY.displayName,
+    );
     const updateTrayMenu = () => {
       // 后台停靠时窗口 isVisible 仍为 true（只是移出了屏幕），不能按 isVisible 判"已显示"
       const showing = !!mainWindow && !dockedOffscreen && mainWindow.isVisible();

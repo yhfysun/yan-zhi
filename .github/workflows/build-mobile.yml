@@ -16,34 +16,24 @@ name: 构建移动端
 #   而不是在 workflow 里再手写一遍 —— 本地怎么打、CI 就怎么打，避免两套口径漂移。
 
 on:
-  push:
-    branches: [master, dev0.1, dev0.1-mobile]
-    paths:
-      # 只有碰了移动端（或它依赖的后端/共享包）才跑，避免每个桌面提交都烧 20 分钟
-      - 'apps/mobile/**'
-      - 'apps/server/**'
-      - 'packages/core/**'
-      - 'packages/shared/**'
-      - 'packages/ui/**'
-      - 'scripts/package.cjs'
-      - 'scripts/package-android.cjs'
-      - 'scripts/lib/mobile-build-profile.cjs'
-      - 'scripts/select-modes.cjs'
-      - 'build/mobile.catalog.json'
-      - 'build/modes.catalog.json'
-      - 'build/plugins.catalog.json'
-      - 'apps/mobile/scripts/build-android-slim.cjs'
-      - 'apps/mobile/scripts/build-mobile-server.cjs'
-      - 'apps/mobile/scripts/assemble-debug.cjs'
-      - 'apps/mobile/scripts/assemble-release.cjs'
-      - 'apps/mobile/scripts/apply-native-release.cjs'
-      - 'apps/mobile/scripts/copy-apk.cjs'
-      - 'assets/icons/**'
-      - '.github/workflows/build-mobile.yml'
   workflow_dispatch:
+    inputs:
+      platform:
+        description: '手动构建平台'
+        required: true
+        default: all
+        type: choice
+        options:
+          - all
+          - android
+          - ios
+  push:
+    tags:
+      - 'v*'
 
 jobs:
   build-android:
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: ubuntu-latest
     # ★ 输出目录口径与本地一致：
     #   dist-release/android/<版本>/yan-zhi-<版本>-arm64-v8a.apk
@@ -58,7 +48,7 @@ jobs:
     env:
       # 内嵌后端 npm install 走官方源即可（CI 直连网络，不需要国内镜像）
       YZ_SKIP_MOBILE_NPM: '0'
-      NODE_OPTIONS: '--max-old-space-size=4096'
+      NODE_OPTIONS: '--max-old-space-size=8192'
     steps:
       - uses: actions/checkout@v7
 
@@ -228,9 +218,10 @@ jobs:
           if-no-files-found: error
 
   build-ios:
+    if: github.event_name == 'push' || inputs.platform == 'all' || inputs.platform == 'ios'
     runs-on: macos-latest
     env:
-      NODE_OPTIONS: '--max-old-space-size=4096'
+      NODE_OPTIONS: '--max-old-space-size=8192'
       CI: '1'
     steps:
       - uses: actions/checkout@v7

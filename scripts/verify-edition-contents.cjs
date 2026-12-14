@@ -70,30 +70,41 @@ function selectionFor({ opts, catalog, optional, edition }) {
   return resolveSelection({ catalog, optional, editions: [edition] });
 }
 
-/** 找到某档的 win-unpacked 目录（多版本时取最新目录）。 */
-function findUnpackedDir(root, edition) {
+/** 找到某档打包后的 resources 目录（多版本取最新；兼容 Windows win-unpacked 与 macOS .app）。 */
+function findResourcesDir(root, edition) {
   const edDir = path.join(root, edition);
   if (!fs.existsSync(edDir)) return null;
   const versions = fs
     .readdirSync(edDir, { withFileTypes: true })
-    .filter((d) => d.isDirectory() && fs.existsSync(path.join(edDir, d.name, 'win-unpacked')))
+    .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
-  if (!versions.length) return null;
-  return path.join(edDir, versions[versions.length - 1], 'win-unpacked');
+  for (const version of versions.reverse()) {
+    const versionDir = path.join(edDir, version);
+    const winResources = path.join(versionDir, 'win-unpacked', 'resources');
+    if (fs.existsSync(winResources)) return winResources;
+    const linuxResources = path.join(versionDir, 'linux-unpacked', 'resources');
+    if (fs.existsSync(linuxResources)) return linuxResources;
+    for (const entry of fs.readdirSync(versionDir, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !entry.name.endsWith('.app')) continue;
+      const macResources = path.join(versionDir, entry.name, 'Contents', 'Resources');
+      if (fs.existsSync(macResources)) return macResources;
+    }
+  }
+  return null;
 }
 
 function checkEdition({ catalog, optional, opts, edition }) {
   const problems = [];
   const root = opts.root;
   const source = opts.source;
-  const unpacked = findUnpackedDir(root, edition);
-  if (!unpacked) {
-    return { edition, problems: [`找不到产物目录（${path.relative(ROOT, path.join(root, edition))}/<版本>/win-unpacked/…）`], expected: [], actual: [] };
+  const resourcesDir = findResourcesDir(root, edition);
+  if (!resourcesDir) {
+    return { edition, problems: [`找不到产物目录（${path.relative(ROOT, path.join(root, edition))}/<版本>/win-unpacked 或 *.app）`], expected: [], actual: [] };
   }
   // ★ builtin 目录可能整个不存在：只选基座（office-core 无独立包）时，electron-builder
   //   不拷贝空目录 —— 这不是缺件，按「0 个插件目录」处理，期望清单非空时才报错。
-  const builtinDir = path.join(unpacked, 'resources', 'server', 'dist', 'plugins', 'builtin');
+  const builtinDir = path.join(resourcesDir, 'server', 'dist', 'plugins', 'builtin');
   const hasBuiltin = fs.existsSync(builtinDir);
 
   const selection = selectionFor({ opts, catalog, optional, edition });

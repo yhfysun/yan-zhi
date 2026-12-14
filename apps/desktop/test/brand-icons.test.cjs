@@ -64,8 +64,8 @@ test('Windows taskbar uses the native BMP ICO in dev and packaged builds', () =>
   assert.match(main, /ensureDevTaskbarShortcut\(\{/, 'dev must provision the taskbar shell identity');
   assert.match(
     main,
-    /app\.isPackaged\s*\?\s*'com\.yanzhi\.desktop'\s*:\s*DEV_APP_USER_MODEL_ID/,
-    'dev must use its dedicated AUMID',
+    /app\.isPackaged\s*\?\s*APP_IDENTITY\.appId\s*:\s*DEV_APP_USER_MODEL_ID/,
+    'packaged builds must use their per-package AUMID and dev keeps its dedicated AUMID',
   );
   assert.match(
     main,

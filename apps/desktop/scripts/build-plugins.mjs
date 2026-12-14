@@ -147,6 +147,7 @@ function hostBridgeRewritePlugin(shimPath) {
     'services/plugin-audit', 'services/logger', 'services/git', 'services/path-guard', 'services/exec-cmd',
     'services/artifact-dir',
     'utils/crypto',
+    'plugin-acl',
     'host-bridge',
   ].map((rel) => path.join(SERVER_SRC, ...rel.split('/')).replace(/\.(js|ts)$/, '').replace(/\\/g, '/'));
   const HOST_SET = new Set(HOST_MODULES);
@@ -279,6 +280,67 @@ function writeManifest(pkgDir, id, manifestValue) {
  *    必须在 external 里按**原始 specifier**显式声明（external 先于路径解析生效）。 */
 const WORKSPACE_PACKAGES = ['@yan-zhi/core', '@yan-zhi/shared', '@yan-zhi/ui'];
 
+function normalizePluginModulePath(file) {
+  return path.resolve(file).replace(/\\/g, '/').replace(/\.(?:[cm]?ts|js)$/, '');
+}
+
+/**
+ * 相对 import 如果指向另一个**本次也会构建**的插件入口，返回那个插件 id。
+ *
+ * 为什么必须外置：ops-shell 与 cicd-pipeline 存在真实互相引用
+ * （ops-shell 动态取 detectProject，cicd 复用 ops-shell 的 SSH/SFTP 助手）。
+ * esbuild 默认会把对方整份入口打包进来，两个插件各复制一份完整实现，体积翻倍。
+ * 运行期按 `<plugins>/builtin/<id>/backend/index.js` 解析，同一文件由 Node ESM
+ * 缓存复用，因此只保留一份代码且模块内状态（连接池/审批队列）仍是同一个实例。
+ */
+export function crossPluginRuntimeTarget({ importer, specifier, catalog, currentId, selectedIds }) {
+  if (!importer || typeof specifier !== 'string' || !specifier.startsWith('.')) return null;
+  const target = normalizePluginModulePath(path.resolve(path.dirname(importer), specifier));
+  for (const [id, entry] of Object.entries(catalog?.plugins || {})) {
+    if (id === currentId || !entry?.backendEntry) continue;
+    if (selectedIds && !selectedIds.has(id)) continue;
+    if (normalizePluginModulePath(path.resolve(REPO_ROOT, entry.backendEntry)) === target) return id;
+  }
+  return null;
+}
+
+function crossPluginExternalPlugin({ catalog, currentId, selectedIds }) {
+  return {
+    name: 'yz-cross-plugin-external',
+    setup(build) {
+      build.onResolve({ filter: /^\./ }, (args) => {
+        const targetId = crossPluginRuntimeTarget({
+          importer: args.importer,
+          specifier: args.path,
+          catalog,
+          currentId,
+          selectedIds,
+        });
+        if (!targetId) return null;
+        return { path: `../../${targetId}/backend/index.js`, external: true };
+      });
+    },
+  };
+}
+
+/** 构建期硬闸：一个插件包不得把另一个已选插件的入口/清单再打包一份。 */
+function assertNoBundledOtherPlugins(outfile, { catalog, currentId, selectedIds }) {
+  const src = fs.readFileSync(outfile, 'utf8');
+  const hits = Object.entries(catalog?.plugins || {})
+    .filter(([id, entry]) => (
+      id !== currentId
+      && entry?.manifestExport
+      && (!selectedIds || selectedIds.has(id))
+      && src.includes(entry.manifestExport)
+    ))
+    .map(([id]) => id);
+  if (!hits.length) return;
+  throw new Error(
+    `[build-plugins] ${currentId}：检测到其他插件被整包内联（${hits.join(', ')}）—— ` +
+      '会生成重复插件代码，请检查跨插件 import 是否应走运行期外置。',
+  );
+}
+
 /** 构建期硬闸：产物里出现内联的工作区源码即失败 —— 运行期静默多实例比构建期报错贵得多。 */
 function assertNoBundledWorkspaceSources(outfile) {
   const src = fs.readFileSync(outfile, 'utf8');
@@ -297,14 +359,16 @@ function assertNoBundledWorkspaceSources(outfile) {
  *  ★ 入口包装：插件源文件是"清单 + 模块"的具名导出（gitExplorerModule 等），
  *    而装载器约定 default 导出 PluginModule —— 打包时套一层薄入口自动挑出
  *    含 activate 的导出作为 default（无 activate 的声明式插件回落 default/命名空间）。 */
-async function buildBackend(absBackendEntry, pkgDir, serverShimPath, tmpDir) {
+async function buildBackend(absBackendEntry, pkgDir, serverShimPath, tmpDir, { catalog, currentId, selectedIds }) {
   const esbuild = require('esbuild');
   const outfile = path.join(pkgDir, 'backend', 'index.js');
   fs.mkdirSync(path.dirname(outfile), { recursive: true });
   const wrapper = path.join(tmpDir, `__backend-entry-${path.basename(pkgDir)}-${Date.now()}.mjs`);
+  const entrySpecifier = JSON.stringify(absBackendEntry.replace(/\\/g, '/'));
   fs.writeFileSync(
     wrapper,
-    `import * as __m from ${JSON.stringify(absBackendEntry.replace(/\\/g, '/'))};\n` +
+    `import * as __m from ${entrySpecifier};\n` +
+      `export * from ${entrySpecifier};\n` +
       `const __pick = Object.values(__m).find((v) => v && typeof v.activate === 'function');\n` +
       `export default __pick ?? Reflect.get(__m, 'default') ?? __m;\n`,
     'utf8',
@@ -321,7 +385,10 @@ async function buildBackend(absBackendEntry, pkgDir, serverShimPath, tmpDir) {
       // ★ 工作区包按原始 specifier 外部化（见 WORKSPACE_PACKAGES 注释：paths 会让
       //   packages:'external' 失效，必须显式声明，否则插件里会多出一份 core 单例）
       external: [...WORKSPACE_PACKAGES],
-      plugins: [hostBridgeRewritePlugin(serverShimPath)],
+      plugins: [
+        crossPluginExternalPlugin({ catalog, currentId, selectedIds }),
+        hostBridgeRewritePlugin(serverShimPath),
+      ],
       sourcemap: false,
       minify: false,
       legalComments: 'none',
@@ -331,6 +398,7 @@ async function buildBackend(absBackendEntry, pkgDir, serverShimPath, tmpDir) {
     fs.rmSync(wrapper, { force: true });
   }
   assertNoBundledWorkspaceSources(outfile);
+  assertNoBundledOtherPlugins(outfile, { catalog, currentId, selectedIds });
   return outfile;
 }
 
@@ -530,7 +598,11 @@ async function buildOne(catalog, id, opts, serverShimPath) {
       fs.writeFileSync(outfile, '// 声明式插件：contributes 全在 manifest.json，入口为空实现\nexport default { async activate() {} };\n', 'utf8');
       summary.backend = outfile;
     } else {
-      summary.backend = await buildBackend(absBackendEntry, pkgDir, serverShimPath, opts.tmp);
+      summary.backend = await buildBackend(absBackendEntry, pkgDir, serverShimPath, opts.tmp, {
+        catalog,
+        currentId: id,
+        selectedIds: opts.selectedIds,
+      });
     }
   } else if (entry.backendEntry) {
     throw new Error(`插件 ${id} 缺 manifestExport（catalog 需声明 manifest 常量导出名）`);
@@ -650,8 +722,9 @@ export async function main(argv = process.argv.slice(2)) {
       }
     }
     const results = [];
+    const selectedIds = new Set(ids);
     for (const id of ids) {
-      results.push(await buildOne(catalog, id, args, serverShimPath));
+      results.push(await buildOne(catalog, id, { ...args, selectedIds }, serverShimPath));
     }
     if (selection) {
       const file = writeSelectionFile(selection, args.out);

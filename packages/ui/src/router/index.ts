@@ -4,7 +4,11 @@ import { useLicenseStore } from '../stores/license';
 import { usePluginStore } from '../stores/plugin';
 import { resolvePluginComponent } from '../plugin-component-registry';
 import { loadPluginView } from '../plugin-runtime';
-import { MODE_VIEW_LOADERS, SHELL_VIEW_LOADERS } from '../generated/build-modes';
+import {
+  CUSTOM_VISUAL_VIEW_LOADERS,
+  MODE_VIEW_LOADERS,
+  SHELL_VIEW_LOADERS,
+} from '../generated/build-modes';
 import { isCapacitor } from '../api/client';
 import { useAuthStore } from '../stores/auth';
 import { activeMode, modeRoute, visibleModeDefs, isModeAvailable, setMode, type AppMode } from '../stores/mode';
@@ -99,18 +103,22 @@ const routes: RouteRecordRaw[] = [
     component: () => import('../views/Home.vue'),
     meta: { title: '首页' },
   },
-  {
-    path: `${CUSTOM_VISUAL_MODE_ROUTE_PREFIX}/:modeKey`,
-    name: 'custom-visual-learning',
-    component: () => import('../views/CustomVisualLearningWorkbench.vue'),
-    meta: { title: '自定义视觉模式', mobilePageShell: true },
-  },
-  {
-    path: '/visual-mode-author',
-    name: 'visual-mode-author',
-    component: () => import('../views/VisualModeAuthor.vue'),
-    meta: { title: '视觉模式作者台', mobilePageShell: true },
-  },
+  ...(CUSTOM_VISUAL_VIEW_LOADERS.workbench
+    ? [{
+        path: `${CUSTOM_VISUAL_MODE_ROUTE_PREFIX}/:modeKey`,
+        name: 'custom-visual-learning',
+        component: CUSTOM_VISUAL_VIEW_LOADERS.workbench,
+        meta: { title: '自定义视觉模式', mobilePageShell: true },
+      } as RouteRecordRaw]
+    : []),
+  ...(CUSTOM_VISUAL_VIEW_LOADERS.author
+    ? [{
+        path: '/visual-mode-author',
+        name: 'visual-mode-author',
+        component: CUSTOM_VISUAL_VIEW_LOADERS.author,
+        meta: { title: '视觉模式作者台', mobilePageShell: true },
+      } as RouteRecordRaw]
+    : []),
   {
     path: '/license',
     name: 'license',

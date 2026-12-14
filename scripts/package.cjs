@@ -53,6 +53,12 @@
  *                                  # 使用独立构建标识，输出目录为
  *                                  # dist-release/desktop/办公测试/<版本>/；
  *                                  # 安装包文件名固定为 yan-zhi-Setup-<版本>-x64.exe。
+ *   pnpm package:desktop:mode --mode=ops
+ *                                  # 模式专包：独立应用身份 yan-zhi-ops，只含 ops 插件闭包；
+ *                                  # 输出 dist-release/desktop/ops/<版本>/，与其它模式互不覆盖。
+ *   pnpm package:desktop:mode --mode=all
+ *                                  # 全模式包（沿用 yan-zhi 身份），输出到 dist-release/desktop/all/。
+ *   pnpm package:desktop:modes     # 本机顺序产出全部模式专包 + 全模式包。
  *   node scripts/package.cjs --pick-modes
  *                                  # 兼容参数：交互式运行时本就会弹模式选择；
  *                                  # 该参数保留给"想显式声明"的脚本调用。
@@ -109,6 +115,7 @@ const {
   DEFAULT_RELEASE_ROOT,
   androidOutDir,
   outDirForEdition,
+  outDirForPackageTarget,
   resolvePkgVersion,
   pruneOldReleases,
   resolvePnpm,
@@ -134,9 +141,15 @@ let ANDROID_OUT_DIR = null;
 /** 按给定的产物根重算全部产物路径 */
 function computePaths(outRoot) {
   RELEASE_ROOT = outRoot;
+  const packageMode = String(process.env.YZ_PACKAGE_MODE || '').trim();
   OUTPUT_DIRS = Object.fromEntries(ALL_DESKTOP_TARGETS.map((e) => [
     e,
-    path.relative(ROOT, outDirForEdition(e, { repoRoot: ROOT, version: DESKTOP_VERSION, outRoot })),
+    path.relative(
+      ROOT,
+      packageMode && e !== SHELL_EDITION
+        ? outDirForPackageTarget(packageMode, { repoRoot: ROOT, version: DESKTOP_VERSION, outRoot })
+        : outDirForEdition(e, { repoRoot: ROOT, version: DESKTOP_VERSION, outRoot }),
+    ),
   ]));
   ANDROID_OUT_DIR = path.relative(ROOT, androidOutDir({
     repoRoot: ROOT,
@@ -278,6 +291,29 @@ if (MODES_FLAG !== null) {
   }
 }
 
+// ── 界面/授权可见模式（--visible-modes=ops）──
+// 与 --plugins 组合时，插件照选择集裁剪，但前端与运行期只编/放行这里的模式。
+// 用途：如“只带 office-core + ops-shell 的依赖闭包，但界面只暴露 ops”。
+const VISIBLE_MODES_FLAG = (() => {
+  const hit = argv.find((a) => a.startsWith('--visible-modes='));
+  if (hit) return hit.slice('--visible-modes='.length);
+  const i = argv.indexOf('--visible-modes');
+  return i >= 0 ? argv[i + 1] : null;
+})();
+let VISIBLE_MODES = null;
+if (VISIBLE_MODES_FLAG !== null) {
+  try {
+    VISIBLE_MODES = resolveBuildModes({
+      catalog: readModeCatalog(),
+      modes: parseModesFlag(VISIBLE_MODES_FLAG),
+      edition: null,
+    });
+  } catch (e) {
+    console.error(`\x1b[31m[ERROR]\x1b[0m --visible-modes 非法: ${e.message}`);
+    process.exit(1);
+  }
+}
+
 // ── 插件多选（--plugins=office-core,skins / --plugins=mode / --plugins=all）──
 // P5：后端插件包与前端模式一起按选择集裁剪（office 恒在、requires 自动闭包）。
 // 优先级：显式 --plugins > --modes（两者同时给出时以 --plugins 为准并提示）。
@@ -331,6 +367,35 @@ if (PLUGINS_FLAG !== null) {
     };
   } catch (e) {
     console.error(`\x1b[31m[ERROR]\x1b[0m --modes 到插件的映射失败: ${e.message}`);
+    process.exit(1);
+  }
+}
+
+if (VISIBLE_MODES) {
+  if (!PLUGIN_SELECTION) {
+    console.error('\x1b[31m[ERROR]\x1b[0m --visible-modes 需要同时给 --plugins（否则插件仍按全量/档位预设打包）');
+    process.exit(1);
+  }
+  try {
+    const pluginCatalog = loadPluginCatalog();
+    const modesCatalog = loadPluginModesCatalog();
+    const requestedPlugins = VISIBLE_MODES.map((modeKey) => {
+      const def = modesCatalog.modes?.[modeKey];
+      if (!def) throw new Error(`未知模式: ${modeKey}`);
+      return def.pluginId || null;
+    }).filter(Boolean);
+    // live / office 没有独立模式插件（office-core 是基座）；不能把无插件模式当成错误。
+    const needed = requestedPlugins.length
+      ? resolvePluginSelection({ catalog: pluginCatalog, plugins: requestedPlugins.join(',') })
+      : { ids: [OFFICE_ID] };
+    const selected = new Set(PLUGIN_SELECTION.ids);
+    const missing = needed.ids.filter((id) => !selected.has(id));
+    if (missing.length) {
+      throw new Error(`可见模式所需插件未选: ${missing.join(', ')}`);
+    }
+    BUILD_MODES = VISIBLE_MODES;
+  } catch (e) {
+    console.error(`\x1b[31m[ERROR]\x1b[0m --visible-modes 与 --plugins 不一致: ${e.message}`);
     process.exit(1);
   }
 }
@@ -468,6 +533,8 @@ if (flags.has('--help') || flags.has('-h')) {
                      office-core 恒在，requires 自动勾选；模式由选中插件推导
                      none = 只留基座 office-core（其余全裁）
                      可选插件（plugins/optional/*）点名才带，如 desktop-manager
+  --visible-modes=<m,csv>
+                     与 --plugins 配合：插件照选择集裁剪，界面与授权只开放这些模式
   --pets=<p,csv>     宠物资源（与插件正交）：all / none / 具体 id（2D 包与 3D 模型）
 
 其他:
@@ -646,7 +713,7 @@ function copyDeliverablesBack() {
   const fromRoot = path.join(ROOT, FRESH_ROOT_USED);
   const toRoot = path.join(ROOT, DEFAULT_RELEASE_ROOT);
   if (!fs.existsSync(fromRoot)) return;
-  const KEEP = /\.(exe|blockmap)$/i;
+  const KEEP = /\.(exe|blockmap|dmg|zip|AppImage)$/i;
   let copied = 0;
   const walk = (dir, rel) => {
     for (const name of fs.readdirSync(dir)) {
@@ -1222,7 +1289,7 @@ function moveOutDirContents(edition) {
     info(c.dim(`skip   ${dirName}（不存在）`));
     return;
   }
-  const KEEP = /\.(exe|blockmap)$/i;
+  const KEEP = /\.(exe|blockmap|dmg|zip|AppImage)$/i;
   const entries = fs.readdirSync(dir).filter((n) => !KEEP.test(n) && !/^builder-.*\.yml$/i.test(n));
   if (!entries.length) {
     info(c.dim(`skip   ${dirName}（只有交付物）`));
@@ -1562,6 +1629,26 @@ function buildAndroid() {
 }
 
 // ─────────────────────── 产物校验 ───────────────────────
+/** 找 electron-builder 在主平台产物里的 app.asar（Windows / macOS .app / Linux）。 */
+function findAppAsar(outDir) {
+  const direct = [
+    path.join(outDir, 'win-unpacked', 'resources', 'app.asar'),
+    path.join(outDir, 'linux-unpacked', 'resources', 'app.asar'),
+  ];
+  for (const p of direct) if (fs.existsSync(p)) return p;
+  if (!fs.existsSync(outDir)) return null;
+  for (const entry of fs.readdirSync(outDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || !entry.name.startsWith('mac')) continue;
+    const macDir = path.join(outDir, entry.name);
+    for (const app of fs.readdirSync(macDir, { withFileTypes: true })) {
+      if (!app.isDirectory() || !app.name.endsWith('.app')) continue;
+      const p = path.join(macDir, app.name, 'Contents', 'Resources', 'app.asar');
+      if (fs.existsSync(p)) return p;
+    }
+  }
+  return null;
+}
+
 function verifyAll(targets) {
   step('产物校验');
   const verifier = path.join('scripts', 'verify-package-artifacts.cjs');
@@ -1570,8 +1657,9 @@ function verifyAll(targets) {
   for (const e of targets.desktop) {
     // ★ 必须走 OUTPUT_DIRS（与"写到哪"同源，定义见文件头部），不能硬编码 ——
     //   否则用 YZ_ALL_OUT_DIR 换产物根时，产物明明已生成却报"缺 asar"。
-    const asar = path.join(ROOT, OUTPUT_DIRS[e], 'win-unpacked', 'resources', 'app.asar');
-    if (!fs.existsSync(asar)) { fail(`缺 asar: ${asar}`); allOk = false; continue; }
+    const outDir = path.join(ROOT, OUTPUT_DIRS[e]);
+    const asar = findAppAsar(outDir);
+    if (!asar) { fail(`缺 asar: ${outDir}（未找到 win-unpacked / *.app）`); allOk = false; continue; }
     try {
       run(process.execPath, [verifier, 'asar', asar]);
       ok(`桌面 ${e} 校验通过`);
@@ -1603,7 +1691,9 @@ function listArtifacts(targets) {
     const dir = path.join(ROOT, OUTPUT_DIRS[e]);
     if (!fs.existsSync(dir)) continue;
     for (const f of fs.readdirSync(dir)) {
-      if (f.endsWith('.exe') && !f.includes('uninstall')) list.push([`桌面 ${e}（${EDITION_LABEL[e]}）`, path.join(dir, f)]);
+      if (/\.(exe|dmg|zip|AppImage)$/i.test(f) && !f.includes('uninstall')) {
+        list.push([`桌面 ${e}（${EDITION_LABEL[e]}）`, path.join(dir, f)]);
+      }
     }
   }
   if (targets.android) {

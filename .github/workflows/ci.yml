@@ -2,9 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [master, dev0.1, dev0.1-mobile]
+    # 开发分支普通 push 不跑 15 分钟重测；PR、合入 master 或手动才跑。
+    branches: [master]
   pull_request:
     branches: [master, dev0.1, dev0.1-mobile]
+  workflow_dispatch:
 
 jobs:
   quality:

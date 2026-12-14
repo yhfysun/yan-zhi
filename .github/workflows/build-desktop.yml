@@ -1,32 +1,85 @@
 name: 构建桌面应用
 
 on:
-  push:
-    branches: [master, dev0.1, dev0.1-mobile]
   workflow_dispatch:
+    inputs:
+      target:
+        description: 'full=全模式包；all-packages=17模式专包+全模式包；其它=单个模式专包'
+        required: true
+        default: full
+        type: choice
+        options:
+          - full
+          - all-packages
+          - office
+          - live
+          - dev
+          - embedded
+          - ops
+          - sec
+          - wf
+          - rpa
+          - clip
+          - director
+          - design-studio
+          - novel
+          - shop
+          - learning
+          - visual-learning
+          - career
+          - game-studio
+  push:
+    tags:
+      - 'v*'
 
-# 同一分支连续提交时排队执行、不取消已在跑的那轮（产物要保留）：
-# 6 个 job × 十几分钟一轮，连推几次会让几十个 job 抢 runner，排队到超时。
+# 同一分支连续提交时排队执行、不取消已在跑的那轮（产物要保留）。
 concurrency:
   group: desktop-build-${{ github.ref }}
   cancel-in-progress: false
 
-# 发行矩阵：lite / basic / pro 三档 × Windows + macOS 两平台 = 6 个包。
-# 每档独立 job（matrix），产物按档位目录隔离，artifact 也按档位命名，
-# 避免三档安装包同名（artifactName 固定为 yan-zhi-Setup-<version>-<arch>）互相覆盖。
+# 发行矩阵：手动选目标，或 v* 标签发全套（17 个模式专包 + 1 个全模式包）。
+# 每个 job 只打一个 target；模式专包用独立 productName/appId/GUID/userData/端口，
+# 可并排安装运行、互不覆盖；all 是全模式包（沿用历史 yan-zhi 身份，可升级旧版）。
 # 全部固定多租户：YZ_DEFAULT_AUTH_MODE=multi + Windows 显式 --auth-mode=multi，
 # 不再产出 guest 包（本地开发要 guest 用命令行显式传参）。
 
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.targets.outputs.matrix }}
+    steps:
+      - name: 解析构建目标
+        id: targets
+        shell: bash
+        run: |
+          TARGET="${{ inputs.target }}"
+          if [ -z "$TARGET" ]; then TARGET="all-packages"; fi
+          ALL_TARGETS="office live dev embedded ops sec wf rpa clip director design-studio novel shop learning visual-learning career game-studio all"
+          case "$TARGET" in
+            all-packages) TARGETS="$ALL_TARGETS" ;;
+            full) TARGETS="all" ;;
+            office|live|dev|embedded|ops|sec|wf|rpa|clip|director|design-studio|novel|shop|learning|visual-learning|career|game-studio)
+              TARGETS="$TARGET"
+              ;;
+            *)
+              echo "::error::未知构建目标: $TARGET"
+              exit 1
+              ;;
+          esac
+          MATRIX=$(printf '%s\n' $TARGETS | jq -R . | jq -s -c '{target: .}')
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "本次构建矩阵: $MATRIX"
+
   build-macos:
+    needs: prepare
     runs-on: macos-latest
     strategy:
       fail-fast: false
-      matrix:
-        edition: [lite, basic, pro]
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     # 受限网络：可用仓库 Secrets 覆盖下载源 / pip 源（与本地 build-python-runtime.mjs 约定一致）
     env:
-      NODE_OPTIONS: '--max-old-space-size=4096'
+      NODE_OPTIONS: '--max-old-space-size=8192'
       YZ_PYTHON_STANDALONE_MIRROR: ${{ secrets.YZ_PYTHON_STANDALONE_MIRROR }}
       YZ_PIP_INDEX_URL: ${{ secrets.YZ_PIP_INDEX_URL || 'https://pypi.org/simple' }}
       YZ_DEFAULT_AUTH_MODE: multi
@@ -68,30 +121,30 @@ jobs:
           chmod +x scripts/gen-license.mjs
           echo "已还原签发私钥与签发脚本，打包时将现签预置码"
 
-      - name: 构建 macOS ${{ matrix.edition }} 档（多租户）
-        run: pnpm --filter @yan-zhi/desktop electron:build:${{ matrix.edition }}
+      - name: 构建 macOS ${{ matrix.target }} 模式包（多租户）
+        run: pnpm package:desktop:mode --mode=${{ matrix.target }} --auth-mode=multi --yes
 
       - name: 列出构建产物（诊断用）
         run: |
           echo "=== dist-release 树 ==="; find dist-release -type f 2>/dev/null || echo "(空)"
 
-      - name: 上传 macOS DMG（${{ matrix.edition }}）
+      - name: 上传 macOS DMG（${{ matrix.target }}）
         uses: actions/upload-artifact@v7
         with:
-          name: macOS-${{ matrix.edition }}-DMG
-          # 统一产物树：dist-release/desktop/<档>/<版本>/（见 apps/desktop/scripts/lib/pack-helpers.cjs）
-          path: dist-release/desktop/${{ matrix.edition }}/*/*.dmg
+          name: macOS-${{ matrix.target }}-DMG
+          # 统一产物树：dist-release/desktop/<mode|all>/<版本>/
+          path: dist-release/desktop/${{ matrix.target }}/*/*.dmg
           if-no-files-found: error
 
   build-windows:
+    needs: prepare
     runs-on: windows-latest
     strategy:
       fail-fast: false
-      matrix:
-        edition: [lite, basic, pro]
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      NODE_OPTIONS: '--max-old-space-size=4096'
+      NODE_OPTIONS: '--max-old-space-size=8192'
       # 受限网络：可用仓库 Secrets 覆盖下载源 / pip 源（与本地 build-python-runtime.mjs 约定一致）
       YZ_PYTHON_STANDALONE_MIRROR: ${{ secrets.YZ_PYTHON_STANDALONE_MIRROR }}
       YZ_PIP_INDEX_URL: ${{ secrets.YZ_PIP_INDEX_URL || 'https://pypi.org/simple' }}
@@ -130,10 +183,9 @@ jobs:
           chmod +x scripts/gen-license.mjs
           echo "已还原签发私钥与签发脚本，打包时将现签预置码"
 
-      # 每档独立 job：package-desktop-<edition>.cjs 转发到 package.cjs 的 desktop:<edition>，
-      # 产物落在 dist-release/desktop/<edition>/<version>/，与其它档位互不覆盖。
-      - name: 构建 Windows ${{ matrix.edition }} 档（多租户）
-        run: pnpm package:desktop:${{ matrix.edition }} --auth-mode=multi --yes
+      # 每个 job 只打一个 target：模式专包/全模式包分别落 dist-release/desktop/<target>/<version>/。
+      - name: 构建 Windows ${{ matrix.target }} 模式包（多租户）
+        run: pnpm package:desktop:mode --mode=${{ matrix.target }} --auth-mode=multi --yes
 
       - name: 列出构建产物（诊断用）
         shell: pwsh
@@ -141,10 +193,10 @@ jobs:
           Write-Output "=== dist-release 树 ==="
           Get-ChildItem -Path dist-release -Recurse -File -ErrorAction SilentlyContinue | Select-Object FullName,Length | Format-Table -AutoSize
 
-      - name: 上传 NSIS 安装包（${{ matrix.edition }}）
+      - name: 上传 NSIS 安装包（${{ matrix.target }}）
         uses: actions/upload-artifact@v7
         with:
-          name: Windows-${{ matrix.edition }}-Installer
-          # 统一产物树：dist-release/desktop/<档>/<版本>/（见 apps/desktop/scripts/lib/pack-helpers.cjs）
-          path: dist-release/desktop/${{ matrix.edition }}/*/*.exe
+          name: Windows-${{ matrix.target }}-Installer
+          # 统一产物树：dist-release/desktop/<mode|all>/<版本>/
+          path: dist-release/desktop/${{ matrix.target }}/*/*.exe
           if-no-files-found: error

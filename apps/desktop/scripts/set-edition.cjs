@@ -19,26 +19,19 @@
 const fs = require('fs');
 const path = require('path');
 const { readCatalog, parseModesArg, resolveModes } = require('../../../scripts/lib/mode-build.cjs');
-const { artifactSuffixFor } = require('./lib/pack-helpers.cjs');
+const { resolveModePackagePlan } = require('../../../scripts/lib/mode-package.cjs');
+const { artifactSuffixFor, resolvePresetLicenseEdition } = require('./lib/pack-helpers.cjs');
 const {
   loadCatalog: loadPluginCatalog,
   loadModesCatalog,
+  loadOptionalPlugins,
   resolveSelection,
   resolveBuildModes,
+  selectionFromEnv,
 } = require('./lib/plugin-build-selection.cjs');
 const { loadPetCatalog, resolvePetSelection } = require('../../../scripts/lib/pet-selection.cjs');
 
 const EDITIONS = ['lite', 'basic', 'pro'];
-
-/** 各档默认携带的**预置授权码档位**。
- *
- *  ★ 注意与构建档不是同一个值：用户拍板「高级版全量包默认携带基础版授权码」，
- *    所以 pro 构建档带 basic 码 —— 开箱三模式，要用全量需换 pro 码。 */
-const DEFAULT_EDITION = {
-  lite: 'lite',
-  basic: 'basic',
-  pro: 'basic',
-};
 
 const LABEL = {
   lite: '阉割版',
@@ -59,20 +52,65 @@ if (!EDITIONS.includes(edition)) {
   process.exit(1);
 }
 
+let defaultEdition;
+try {
+  defaultEdition = resolvePresetLicenseEdition(edition, process.env.YZ_DEFAULT_LICENSE_EDITION);
+} catch (e) {
+  console.error(`[set-edition] ${e.message}`);
+  process.exit(1);
+}
+
 // ★ 构建内容插件（P5）：YZ_BUILD_PLUGINS（package --plugins / --modes 映射、build-all 逐档下发）
 //   优先；否则三维解读 catalog.editionPresets[档位]。写进 edition.json 后两条链路消费：
 //     · main.cjs → YZ_BUILD_PLUGINS / YZ_BUILD_PLUGINS_EXCLUDED 传给后端（未选插件不注册）；
 //     · 打包脚本据此 prune 内置插件目录（未选不进包）。
 const pluginCatalog = loadPluginCatalog();
 const modesCatalog = loadModesCatalog();
+const optionalPlugins = loadOptionalPlugins();
+const packageModeTarget = String(process.env.YZ_PACKAGE_MODE || '').trim();
+let modePackagePlan = null;
+if (packageModeTarget) {
+  try {
+    modePackagePlan = resolveModePackagePlan({
+      target: packageModeTarget,
+      modesCatalog: { modes: modesCatalog.modes || {} },
+      pluginCatalog,
+      optionalPlugins,
+      resolveSelection,
+    });
+  } catch (e) {
+    console.error(`[set-edition] 模式包身份非法: ${e.message}`);
+    process.exit(1);
+  }
+  const envSelection = selectionFromEnv();
+  const sameSet = (a, b) => a.length === b.length && a.every((v) => b.includes(v));
+  if (envSelection.plugins && !sameSet(envSelection.plugins, modePackagePlan.plugins)) {
+    console.error(
+      `[set-edition] YZ_BUILD_PLUGINS 与模式包计划不一致：` +
+        `收到 ${envSelection.plugins.join(',')}，期望 ${modePackagePlan.plugins.join(',')}`,
+    );
+    process.exit(1);
+  }
+  if (envSelection.modes && !sameSet(envSelection.modes, modePackagePlan.modes)) {
+    console.error(
+      `[set-edition] YZ_BUILD_MODES 与模式包计划不一致：` +
+        `收到 ${envSelection.modes.join(',')}，期望 ${modePackagePlan.modes.join(',')}`,
+    );
+    process.exit(1);
+  }
+}
 let pluginSelection;
-try {
-  pluginSelection = process.env.YZ_BUILD_PLUGINS
-    ? resolveSelection({ catalog: pluginCatalog, plugins: process.env.YZ_BUILD_PLUGINS })
-    : resolveSelection({ catalog: pluginCatalog, editions: [edition] });
-} catch (e) {
-  console.error(`[set-edition] 插件选择集非法: ${e.message}`);
-  process.exit(1);
+if (modePackagePlan) {
+  pluginSelection = modePackagePlan.pluginSelection;
+} else {
+  try {
+    pluginSelection = process.env.YZ_BUILD_PLUGINS
+      ? resolveSelection({ catalog: pluginCatalog, plugins: process.env.YZ_BUILD_PLUGINS })
+      : resolveSelection({ catalog: pluginCatalog, editions: [edition] });
+  } catch (e) {
+    console.error(`[set-edition] 插件选择集非法: ${e.message}`);
+    process.exit(1);
+  }
 }
 
 // ★ 构建内容模式：插件贡献模式 ∪ 档位预设模式。
@@ -83,7 +121,9 @@ try {
 const modesCatalogForResolve = readCatalog();
 let buildModes;
 const explicitModes = parseModesArg(process.env.YZ_BUILD_MODES);
-if (explicitModes) {
+if (modePackagePlan) {
+  buildModes = modePackagePlan.modes;
+} else if (explicitModes) {
   try {
     resolveModes({ catalog: modesCatalogForResolve, modes: explicitModes });
   } catch (e) {
@@ -91,24 +131,28 @@ if (explicitModes) {
     process.exit(1);
   }
 }
-buildModes = resolveBuildModes({
-  pluginsCatalog: pluginCatalog,
-  pluginIds: pluginSelection.ids,
-  editions: [edition],
-  modesCatalog,
-  explicitModes,
-});
+if (!buildModes) {
+  buildModes = resolveBuildModes({
+    pluginsCatalog: pluginCatalog,
+    pluginIds: pluginSelection.ids,
+    editions: [edition],
+    modesCatalog,
+    explicitModes,
+  });
+}
 if (!buildModes.length) {
   console.error('[set-edition] 构建模式为空：选中插件里没有任何模式插件（至少要有 office-core）');
   process.exit(1);
 }
 // 自定义模式时后缀带模式短码，避免同一档位不同模式组合的安装包互相覆盖；
 // YZ_ARTIFACT_SUFFIX（package.cjs --name 透传）优先级最高，原样作为后缀。
-const customSuffix = artifactSuffixFor({
+const customSuffix = modePackagePlan
+  ? `-${modePackagePlan.target}`
+  : artifactSuffixFor({
   edition,
   modes: process.env.YZ_BUILD_MODES || process.env.YZ_BUILD_PLUGINS ? buildModes : null,
   override: process.env.YZ_ARTIFACT_SUFFIX,
-});
+  });
 
 // ★ 宠物资源选择集（--pets，与插件维度正交）：YZ_BUILD_PETS（package.cjs / build-all 下发）
 //   原样留痕；不传 = 全量（与历史包一致）。main.cjs 读 edition.json.pets 决定宠物入口是否可用，
@@ -128,7 +172,7 @@ const outPath = path.join(__dirname, '..', 'edition.json');
 const payload = {
   edition,
   /** 预置授权码档位（可被 YZ_DEFAULT_LICENSE 整码覆盖，见 apps/server/src/license.ts）。 */
-  defaultEdition: DEFAULT_EDITION[edition],
+  defaultEdition,
   label: LABEL[edition],
   /** 本次构建物理包含的模式（决定包里有哪些代码）。 */
   modes: buildModes,
@@ -141,6 +185,8 @@ const payload = {
   artifactSuffix: customSuffix,
   /** 发行版默认鉴权模式；multi 发行包固定多用户，普通包可由 host-config 覆盖。 */
   authMode: AUTH_MODE,
+  /** 模式专包的应用身份；主进程、electron-builder 与安装器都消费这一份。 */
+  ...(modePackagePlan ? { identity: modePackagePlan.identity } : {}),
 };
 
 fs.writeFileSync(outPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
@@ -155,6 +201,12 @@ console.log(
   `[set-edition] 宠物: ${petSelection.ids.length ? petSelection.ids.join(', ') : '(无 —— 入口降级隐藏)'}` +
     (petSelection.excluded.length ? `，排除 ${petSelection.excluded.join(', ')}` : ''),
 );
-console.log(`[set-edition] 预置码档: ${DEFAULT_EDITION[edition]}`);
+console.log(`[set-edition] 预置码档: ${defaultEdition}`);
 console.log(`[set-edition] 默认鉴权模式: ${AUTH_MODE}`);
 console.log(`[set-edition] 产物后缀: ${customSuffix}`);
+if (modePackagePlan) {
+  console.log(
+    `[set-edition] 模式包身份: ${modePackagePlan.identity.productName} / ${modePackagePlan.identity.appId}` +
+      ` / 端口 ${modePackagePlan.identity.apiPort} / userData=${modePackagePlan.identity.userDataName}`,
+  );
+}

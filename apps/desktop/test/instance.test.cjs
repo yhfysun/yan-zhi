@@ -63,6 +63,88 @@ describe('端口解析：开发与生产同端口（2026-10-10 共用一套库�
     assert.strictEqual(inst.resolveApiPort({ YANZHI_API_PORT: '1' }), 1);
     assert.strictEqual(inst.resolveApiPort({ YANZHI_API_PORT: '65535' }), 65535);
   });
+
+  test('模式专包可用独立默认端口；显式 YANZHI_API_PORT 仍优先', () => {
+    assert.strictEqual(inst.resolveApiPort({}, { defaultPort: 3105 }), 3105);
+    assert.strictEqual(inst.resolveApiPort({ YANZHI_API_PORT: '4999' }, { defaultPort: 3105 }), 4999);
+    assert.strictEqual(inst.resolveApiPort({ YANZHI_DEV_INSTANCE: '1' }, { defaultPort: 3105 }), 3001);
+  });
+});
+
+describe('模式专包应用身份：与全模式包/其它模式包隔离', () => {
+  const MODE_IDENTITY = {
+    target: 'ops',
+    mode: 'ops',
+    label: '运维模式',
+    displayName: '言智·运维',
+    productName: 'yan-zhi-ops',
+    appId: 'com.yanzhi.desktop.mode.ops',
+    guid: '11111111-2222-5333-8444-555555555555',
+    executableName: 'yan-zhi-ops',
+    userDataName: 'yan-zhi-ops',
+    sharedDataName: 'yan-zhi-ops',
+    apiPort: 3105,
+    shortcutName: '言智·运维',
+    firewallRuleName: 'yan-zhi-backend-ops',
+    modePackage: true,
+    allowLegacyMigration: false,
+    skipPluginFrontend: true,
+  };
+  const cfg = { identity: MODE_IDENTITY };
+
+  test('打包版读取 edition.json.identity；dev 恒忽略并保持 yan-zhi', () => {
+    const prod = inst.resolveAppIdentity({ isDev: false, editionConfig: cfg });
+    assert.strictEqual(prod.appId, 'com.yanzhi.desktop.mode.ops');
+    assert.strictEqual(prod.userDataName, 'yan-zhi-ops');
+    assert.strictEqual(prod.apiPort, 3105);
+    assert.strictEqual(prod.allowLegacyMigration, false);
+    const dev = inst.resolveAppIdentity({ isDev: true, editionConfig: cfg });
+    assert.strictEqual(dev.appId, 'com.yanzhi.desktop');
+    assert.strictEqual(dev.userDataName, 'yan-zhi');
+    assert.strictEqual(dev.apiPort, 3001);
+  });
+
+  test('损坏的 userData 名不会造成路径穿越', () => {
+    const got = inst.resolveAppIdentity({
+      isDev: false,
+      editionConfig: { identity: { ...MODE_IDENTITY, userDataName: '../../evil' } },
+    });
+    assert.strictEqual(got.userDataName, 'yan-zhi');
+  });
+
+  test('模式专包 userData / shared 都按身份隔离，且不从全模式包复制数据', () => {
+    const d = inst.resolveUserDataDirs('C:\\Fake\\Roaming', false, MODE_IDENTITY);
+    assert.strictEqual(d.userData, path.join('C:\\Fake\\Roaming', 'yan-zhi-ops'));
+    assert.strictEqual(d.shared, path.join('C:\\Fake\\Roaming', 'yan-zhi-ops'));
+    assert.strictEqual(d.seedFrom, null);
+  });
+
+  test('端口清理只认当前包 exe，不误杀其它模式专包', () => {
+    const opsInfo = {
+      name: 'yan-zhi-ops.exe',
+      commandLine: '"C:\\Program Files\\yan-zhi-ops\\yan-zhi-ops.exe" resources/server/dist/apps/server/src/index.js',
+    };
+    const devInfo = {
+      name: 'yan-zhi-dev.exe',
+      commandLine: '"C:\\Program Files\\yan-zhi-dev\\yan-zhi-dev.exe" resources/server/dist/apps/server/src/index.js',
+    };
+    assert.strictEqual(
+      inst.looksLikeYanzhiServerProcess(opsInfo, { executableNames: ['yan-zhi-ops'] }),
+      true,
+    );
+    assert.strictEqual(
+      inst.looksLikeYanzhiServerProcess(devInfo, { executableNames: ['yan-zhi-ops'] }),
+      false,
+    );
+    assert.strictEqual(
+      inst.looksLikeYanzhiServerProcess({
+        name: 'yan-zhi.exe',
+        commandLine: '"C:\\Program Files\\yan-zhi\\yan-zhi.exe" resources/server/dist/apps/server/src/index.js',
+      }, { executableNames: ['yan-zhi-ops'] }),
+      false,
+      '模式专包不能把全模式包的 yan-zhi.exe 当自己',
+    );
+  });
 });
 
 describe('实例判定：判据是显式环境变量而非 app.isPackaged', () => {
