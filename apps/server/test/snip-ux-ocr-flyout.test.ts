@@ -20,6 +20,10 @@ const ROOT = path.resolve(__dirname, '../../..');
 const main = fs.readFileSync(path.join(ROOT, 'apps/desktop/main.cjs'), 'utf8');
 const page = fs.readFileSync(path.join(ROOT, 'apps/desktop/snip-overlay.js'), 'utf8');
 const html = fs.readFileSync(path.join(ROOT, 'apps/desktop/snip-overlay.html'), 'utf8');
+const py = fs.readFileSync(path.join(ROOT, 'packages/core/src/tool/builtin/python-scripts/ocr_rapid.py'), 'utf8');
+const ocrSvc = fs.readFileSync(path.join(ROOT, 'apps/server/src/services/ocr.ts'), 'utf8');
+const ocrRoute = fs.readFileSync(path.join(ROOT, 'apps/server/src/routes/tools.ts'), 'utf8');
+const preload = fs.readFileSync(path.join(ROOT, 'apps/desktop/snip-preload.cjs'), 'utf8');
 
 describe('截图交互① OCR/翻译不再隐藏遮罩（选区不消失）', () => {
   it('requestCompose 仅在非「有冻结帧的 OCR」时才 overlay.hide()', () => {
@@ -81,5 +85,50 @@ describe('截图交互① 工具条折叠菜单', () => {
     expect(html).toMatch(/\.tb-fly \{/);
     expect(html).toMatch(/\.tb-pop \{[\s\S]*position: absolute;[\s\S]*\}/);
     expect(html).toMatch(/\.tb-pop \.tb-item \{/);
+  });
+});
+
+describe('截图交互③ 图片翻译（拿图找大模型翻译 + 就地覆盖图层，对标微信，不再进会话）', () => {
+  it('python：每行带外接框 w,h，并输出限边图尺寸 img_w/img_h', () => {
+    expect(py).toMatch(/"img_w": int\(iw\)/);
+    expect(py).toMatch(/"img_h": int\(ih\)/);
+    expect(py).toMatch(/"w": round\(i\[4\] - i\[2\], 1\), "h": round\(i\[5\] - i\[3\], 1\)/);
+  });
+  it('server ocr.ts：OcrLine 带 x,y,w,h，结果带 imgW/imgH', () => {
+    expect(ocrSvc).toMatch(/export interface OcrLine \{[\s\S]*x\?: number;[\s\S]*y\?: number;[\s\S]*w\?: number;[\s\S]*h\?: number;/);
+    expect(ocrSvc).toMatch(/imgW: Number\(parsed\.img_w \|\| 0\)/);
+    expect(ocrSvc).toMatch(/imgH: Number\(parsed\.img_h \|\| 0\)/);
+  });
+  it('server tools.ts：/ocr 透出 lines/img 尺寸；新增 /translate-lines 端点（一次性 LLM，失败逐行兜底）', () => {
+    expect(ocrRoute).toMatch(/router\.post\('\/ocr'[\s\S]*lines: r\.lines, imgW: r\.imgW, imgH: r\.imgH/);
+    expect(ocrRoute).toMatch(/router\.post\('\/translate-lines'/);
+    expect(ocrRoute).toMatch(/loadModelRow\(userId/);
+    expect(ocrRoute).toMatch(/chatViaRow\(model, \[\{ role: 'user', content: prompt \}\]/);
+    expect(ocrRoute).toMatch(/function parseJsonStringArray\(content: string, fallback: string\[\]\)/);
+    expect(ocrRoute).toMatch(/return fallback\.slice\(\);/);
+  });
+  it('desktop：ocrImageDataUrl 归一化 lines(nx/ny/nw/nh)；翻译分支就地回传，不再 sendAiRequestToChat/finishSnip', () => {
+    expect(main).toMatch(/nx: imgW \? Math\.max\(0, Number\(l\.x \|\| 0\) \/ imgW\)/);
+    expect(main).toMatch(/return \{ ok: true, text, provider: d\.provider \|\| '', table, qr, lines \}/);
+    expect(main).toMatch(/async function translateLinesViaApi\(texts, target\)/);
+    // 翻译分支：调用 translateLinesViaApi 并 send translated
+    expect(main).toMatch(/const translations = await translateLinesViaApi\(texts, 'auto'\);/);
+    expect(main).toMatch(/snip:ocr-result[\s\S]{0,220}translated,/);
+    // 不再走会话/关窗
+    expect(main).not.toMatch(/sendAiRequestToChat\(`\$\{label\}，只输出译文/);
+    expect(main).not.toMatch(/finishSnip\(\{ ok: true, mode: 'ocr' \}\);/);
+  });
+  it('desktop：面板翻译就地回传 snip:translate-result', () => {
+    expect(main).toMatch(/ipcMain\.on\('snip:translate-text', async \(_e, text\) => \{/);
+    expect(main).toMatch(/_e\.sender\.send\('snip:translate-result'/);
+    expect(preload).toMatch(/onTranslateResult: \(callback\) => \{ ipcRenderer\.on\('snip:translate-result'/);
+  });
+  it('overlay：renderTranslation 覆盖绘制（采样背景+绘制译文），onOcrResult 命中 translated 走覆盖，resetSession 清除', () => {
+    expect(page).toMatch(/function renderTranslation\(translated\) \{/);
+    expect(page).toMatch(/function clearTranslation\(\) \{/);
+    expect(page).toMatch(/sctx\.drawImage\(freezeEl, fx \+ lx \* ratio, fy \+ ly \* ratio/);
+    expect(page).toMatch(/var translated = Array\.isArray\(r\.translated\)[\s\S]{0,200}renderTranslation\(translated\);/);
+    expect(page).toMatch(/hideLoading\(\); closeFlyouts\(\); clearTranslation\(\);/);
+    expect(html).toMatch(/#transLayer \{[\s\S]*z-index: 5;[\s\S]*pointer-events: none;/);
   });
 });

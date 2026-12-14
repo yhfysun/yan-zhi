@@ -48,7 +48,7 @@ describe('P3-3 二维码识别 · 服务端透出', () => {
     // 过滤空 text 的命中，规整成 [{text}]
     expect(ocrSvc).toMatch(/Array\.isArray\(parsed\.qr\)[\s\S]{0,120}String\(q\.text \|\| ''\)\.trim\(\)/);
     expect(ocrSvc).toMatch(/return \{ text: r\.text, confidence: r\.confidence, provider: 'rapidocr', lines: r\.lines, rows: r\.rows, qr: r\.qr \}/);
-    expect(ocrRoute).toMatch(/qr: r\.qr \}/);
+    expect(ocrRoute).toMatch(/qr: r\.qr, lines: r\.lines, imgW: r\.imgW, imgH: r\.imgH \}/);
   });
 });
 
@@ -56,13 +56,13 @@ describe('P3-3 二维码识别 · 桌面合成与面板', () => {
   it('ocrImageDataUrl 规整 qr（trim + 去空）并随结果返回', () => {
     expect(main).toMatch(/Array\.isArray\(d\.qr\)/);
     expect(main).toMatch(/\.map\(\(text\) => \(\{ text \}\)\)/);
-    expect(main).toMatch(/return \{ ok: true, text, provider: d\.provider \|\| '', table, qr \}/);
+    expect(main).toMatch(/return \{ ok: true, text, provider: d\.provider \|\| '', table, qr, lines \}/);
   });
   it('snip:ocr-result 把 qr 下发到框选窗', () => {
     expect(main).toMatch(/snip:ocr-result[\s\S]{0,160}qr: r\.qr \|\| \[\]/);
   });
   it('面板识别到二维码时列出内容并给「复制」，http(s) 才给「打开」', () => {
-    expect(overlay).toMatch(/function showOcrPanel\(text, table, qr\) \{/);
+    expect(overlay).toMatch(/function showOcrPanel\(text, table, qr, translated\) \{/);
     expect(overlay).toContain("cap.textContent = '二维码 '");
     expect(overlay).toMatch(/window\.snipAPI\.copyText\(t\)/);
     expect(overlay).toMatch(/test\(t\) && window\.snipAPI\.openUrl/);

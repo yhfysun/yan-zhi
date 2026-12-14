@@ -195,6 +195,7 @@ def main():
 
     items = [i for i in normalize(out) if i[0] and i[0].strip()]
     qr = detect_qr(img)
+    ih, iw = img.shape[:2]
     emit(
         {
             "ok": True,
@@ -202,8 +203,13 @@ def main():
             "flavor": flavor,
             "text": "\n".join(i[0] for i in items),
             "avg_score": round(sum(i[1] for i in items) / len(items), 4) if items else 0.0,
+            # 每行外接框（限边图像素坐标）：x,y=左上角，w,h=宽高。上层据此把译文覆盖回原位置。
+            "img_w": int(iw),
+            "img_h": int(ih),
             "lines": [
-                {"text": i[0], "score": round(i[1], 4), "x": round(i[2], 1), "y": round(i[3], 1)}
+                {"text": i[0], "score": round(i[1], 4),
+                 "x": round(i[2], 1), "y": round(i[3], 1),
+                 "w": round(i[4] - i[2], 1), "h": round(i[5] - i[3], 1)}
                 for i in items
             ],
             "rows": group_rows(items),

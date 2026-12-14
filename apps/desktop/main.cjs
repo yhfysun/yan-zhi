@@ -14670,14 +14670,34 @@ function onComposed(s, action, dataUrl) {
         return;
       }
       if (translate) {
-        const text = String(r.text || '').trim();
-        if (text) {
-          const isZh = /[一-龥]/.test(text);
-          const label = isZh ? '翻译成英文' : '翻译成中文';
-          sendAiRequestToChat(`${label}，只输出译文：\n\n${text}`, label);
+        // ★ 图片翻译（2026-12-14，对标微信）：不再丢进会话，而是逐行翻译后回传遮罩，
+        //   在选区上「采样背景 + 绘制译文」覆盖原文；遮罩保持可见，用户可继续复制/保存/贴图。
+        const lines = Array.isArray(r.lines) ? r.lines : [];
+        const texts = lines.map((l) => String(l.text || ''));
+        s.busy = false;
+        try { s.overlay.show(); s.overlay.focus(); } catch {}
+        if (texts.length) {
+          const translations = await translateLinesViaApi(texts, 'auto');
+          if (translations && translations.length === texts.length) {
+            const translated = lines.map((l, i) => ({
+              text: String(l.text || ''),
+              translation: String(translations[i] || ''),
+              nx: l.nx, ny: l.ny, nw: l.nw, nh: l.nh,
+            }));
+            try { s.overlay.webContents.send('snip:ocr-result', { ok: true, text: r.text, provider: r.provider, table: r.table || '', qr: r.qr || [], translated, warning: lostWarning }); } catch {}
+            return;
+          }
         }
-        // 翻译结果在会话里看:关掉框选窗(不写剪贴板,避免把图片盖掉用户原有内容)
-        finishSnip({ ok: true, mode: 'ocr' });
+        // 兜底：没有逐行框 / 翻译接口失败 → 整段翻译，面板给双语（不做图层定位）
+        const whole = await translateLinesViaApi([String(r.text || '').trim()], 'auto');
+        const t = whole && whole[0] ? String(whole[0]) : '';
+        try {
+          s.overlay.webContents.send('snip:ocr-result', {
+            ok: true, text: r.text, provider: r.provider, table: r.table || '', qr: r.qr || [],
+            translated: t ? [{ text: String(r.text || '').trim(), translation: t }] : undefined,
+            warning: lostWarning,
+          });
+        } catch {}
         return;
       }
       s.busy = false;
@@ -14858,13 +14878,14 @@ ipcMain.on('snip:ocr-request', (e, payload) => {
 ipcMain.on('snip:copy-text', async (_e, text) => {
   try { await clipboard.writeText(String(text || '')); } catch (e) { console.warn('[snip] 复制 OCR 文字失败:', e && e.message); }
 });
-ipcMain.on('snip:translate-text', (_e, text) => {
+ipcMain.on('snip:translate-text', async (_e, text) => {
   const t = String(text || '').trim();
   if (!t) return;
-  const isZh = /[一-龥]/.test(t);
-  const label = isZh ? '翻译成英文' : '翻译成中文';
-  sendAiRequestToChat(`${label}，只输出译文：\n\n${t}`, label);
-  finishSnip({ ok: true, mode: 'ocr' });
+  // ★ 图片翻译（2026-12-14，对标微信）：面板「翻译」不再丢进会话，而是就地翻译回传遮罩展示。
+  try { _e.sender.send('snip:translate-result', { ok: true, pending: true, text: t }); } catch {}
+  const res = await translateLinesViaApi([t], 'auto');
+  const translation = res && res[0] ? String(res[0]) : '';
+  try { _e.sender.send('snip:translate-result', { ok: !!translation, text: t, translation }); } catch {}
 });
 
 // ★ P3-3（2026-12-14）：打开二维码解出的链接。复用全局 isSafeExternalUrl 白名单（仅 http/https），
@@ -16605,7 +16626,29 @@ async function ocrImageDataUrl(dataUrl) {
     .map((q) => String((q && q.text) || '').trim())
     .filter(Boolean)
     .map((text) => ({ text }));
-  return { ok: true, text, provider: d.provider || '', table, qr };
+  // ★ 图片翻译（2026-12-14）：把每行外接框归一化到 0~1（除以限边图尺寸）。
+  //   归一化后与「桌面缩到1600 + python限边2560 + 设备DPI」全部无关，遮罩层只需 ×选区逻辑尺寸即可定位。
+  const imgW = Number(d.imgW || 0);
+  const imgH = Number(d.imgH || 0);
+  const lines = (Array.isArray(d.lines) ? d.lines : [])
+    .filter((l) => l && String(l.text || '').trim())
+    .map((l) => ({
+      text: String(l.text),
+      nx: imgW ? Math.max(0, Number(l.x || 0) / imgW) : 0,
+      ny: imgH ? Math.max(0, Number(l.y || 0) / imgH) : 0,
+      nw: imgW ? Math.max(0, Number(l.w || 0) / imgW) : 0,
+      nh: imgH ? Math.max(0, Number(l.h || 0) / imgH) : 0,
+    }));
+  return { ok: true, text, provider: d.provider || '', table, qr, lines };
+}
+
+/** 图片翻译：把逐行文本交给服务端一次性翻译，返回等长译文数组（失败返回 null，交调用方兜底） */
+async function translateLinesViaApi(texts, target) {
+  try {
+    const j = await httpPostJson(API_ORIGIN + '/api/tools/translate-lines', { texts, target: target || 'auto' }, 30000);
+    if (j && j.data && Array.isArray(j.data.translations)) return j.data.translations;
+    return null;
+  } catch { return null; }
 }
 
 /**

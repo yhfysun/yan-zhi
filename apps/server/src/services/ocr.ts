@@ -20,6 +20,11 @@ export type OcrProvider = 'rapidocr' | 'tesseract';
 export interface OcrLine {
   text: string;
   score: number;
+  // 限边图像素坐标下的外接框（左上角 + 宽高）。供「图片翻译」把译文覆盖回原位。
+  x?: number;
+  y?: number;
+  w?: number;
+  h?: number;
 }
 
 /** 二维码命中（对标 PixPin「识别二维码」）：text 为解码内容，可选检测框（限边图像素坐标） */
@@ -37,6 +42,9 @@ export interface OcrResult {
   confidence?: number;
   provider: OcrProvider;
   lines?: OcrLine[];
+  /** lines 坐标所处的（限边后）图像尺寸，供上层归一化到 0~1，消除缩放/DPI 映射歧义 */
+  imgW?: number;
+  imgH?: number;
   /** 视觉行（每行若干单元格）；表格截图靠它保住列关系，纯文字截图每行只有一格 */
   rows?: { text: string; score: number }[][];
   /** 图中解出的二维码（RapidOCR 路径用 cv2 内置检测器；无则为空/未定义） */
@@ -71,6 +79,8 @@ async function resolveOcrPython(): Promise<string> {
 interface RapidOcrOutput {
   text: string;
   lines: OcrLine[];
+  imgW?: number;
+  imgH?: number;
   confidence: number;
   /** 视觉行（每行若干单元格），用于还原表格列关系 */
   rows: { text: string; score: number }[][];
@@ -109,6 +119,8 @@ async function ocrWithRapidOcr(buffer: Buffer): Promise<RapidOcrOutput> {
       text?: string;
       avg_score?: number;
       lines?: OcrLine[];
+      img_w?: number;
+      img_h?: number;
       rows?: { text: string; score: number }[][];
       qr?: OcrQr[];
     };
@@ -127,6 +139,8 @@ async function ocrWithRapidOcr(buffer: Buffer): Promise<RapidOcrOutput> {
     return {
       text: String(parsed.text || '') + (table || ''),
       lines: Array.isArray(parsed.lines) ? parsed.lines : [],
+      imgW: Number(parsed.img_w || 0) || undefined,
+      imgH: Number(parsed.img_h || 0) || undefined,
       rows,
       qr,
       confidence: Math.round(Number(parsed.avg_score || 0) * SCORE_TO_PERCENT * 100) / 100,

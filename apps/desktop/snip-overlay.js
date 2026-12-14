@@ -643,29 +643,104 @@
 
   /** 识别结果面板：可编辑、复制、直接翻译；识别到表格时多一个「复制为表格」（P0-3）；
    *  识别到二维码时列出内容并给「复制 / 打开」（P3-3，对标 PixPin）。 */
-  function showOcrPanel(text, table, qr) {
+  // ===== 图片翻译：图层覆盖绘制（2026-12-14，对标微信「翻译」就地覆盖）=====
+  function ensureTransLayer() {
+    var c = document.getElementById('transLayer');
+    if (!c) { c = document.createElement('canvas'); c.id = 'transLayer'; document.body.appendChild(c); }
+    return c;
+  }
+  function clearTranslation() {
+    var c = document.getElementById('transLayer');
+    if (!c) return;
+    c.style.display = 'none';
+    try { var x = c.getContext('2d'); if (x) x.clearRect(0, 0, c.width, c.height); } catch {}
+  }
+  function roundRect(ctx, x, y, w, h, r) {
+    if (typeof ctx.roundRect === 'function') { ctx.beginPath(); ctx.roundRect(x, y, w, h, r); return; }
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  /** translated: [{text, translation, nx, ny, nw, nh}]（nx..nh 为选区内归一化框，缺则整段贴顶部） */
+  function renderTranslation(translated) {
+    if (!valid() || !Array.isArray(translated) || !translated.length) return;
+    var c = ensureTransLayer();
+    var W = sel.offsetWidth, H = sel.offsetHeight, ratio = R();
+    c.width = Math.max(1, Math.round(W * ratio)); c.height = Math.max(1, Math.round(H * ratio));
+    c.style.width = W + 'px'; c.style.height = H + 'px';
+    c.style.left = sel.offsetLeft + 'px'; c.style.top = sel.offsetTop + 'px';
+    c.style.display = 'block';
+    var ctx = c.getContext('2d'); ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    var samp = document.createElement('canvas'); samp.width = 1; samp.height = 1;
+    var sctx = samp.getContext('2d', { willReadFrequently: true });
+    var fx = sel.offsetLeft * ratio, fy = sel.offsetTop * ratio;
+    translated.forEach(function (it) {
+      var tr = String((it && it.translation) || '').trim(); if (!tr) return;
+      var hasBox = it.nw > 0 && it.nh > 0;
+      var lx, ly, lw, lh;
+      if (hasBox) { lx = it.nx * W; ly = it.ny * H; lw = Math.max(24, it.nw * W); lh = Math.max(12, it.nh * H); }
+      else { lx = 8; ly = 8; lw = Math.max(60, W - 16); lh = Math.min(Math.max(24, H - 16), 44); }
+      var bg = 'rgba(255,255,255,0.95)', fg = '#111';
+      if (hasBox && freezeEl && freezeEl.complete && freezeEl.naturalWidth) {
+        try {
+          sctx.clearRect(0, 0, 1, 1);
+          sctx.drawImage(freezeEl, fx + lx * ratio, fy + ly * ratio, Math.max(1, lw * ratio), Math.max(1, lh * ratio), 0, 0, 1, 1);
+          var d = sctx.getImageData(0, 0, 1, 1).data;
+          var lum = d[0] * 0.299 + d[1] * 0.587 + d[2] * 0.114;
+          bg = 'rgb(' + d[0] + ',' + d[1] + ',' + d[2] + ')';
+          fg = lum > 140 ? '#111' : '#fff';
+        } catch (e) { /* 采样失败用默认白底深字 */ }
+      }
+      var pad = 2;
+      ctx.fillStyle = bg; roundRect(ctx, lx - pad, ly - pad, lw + pad * 2, lh + pad * 2, 3); ctx.fill();
+      var fs = Math.max(11, Math.min(lh * 0.82, 26));
+      ctx.fillStyle = fg; ctx.textBaseline = 'middle';
+      ctx.font = fs + 'px -apple-system,"Segoe UI","Microsoft YaHei",sans-serif';
+      while (ctx.measureText(tr).width > lw && fs > 8) { fs -= 1; ctx.font = fs + 'px -apple-system,"Segoe UI","Microsoft YaHei",sans-serif'; }
+      ctx.fillText(tr, lx, ly + lh / 2, lw);
+    });
+  }
+
+  function showOcrPanel(text, table, qr, translated) {
     var old = document.getElementById('ocrPanel');
     if (old) old.remove();
     var p = document.createElement('div');
     p.id = 'ocrPanel';
     var head = document.createElement('div'); head.className = 'ocr-head';
-    var title = document.createElement('span'); title.textContent = '识别结果';
+    var title = document.createElement('span'); title.textContent = translated && translated.length ? '图片翻译' : '识别结果';
     var close = document.createElement('button'); close.className = 'ocr-x'; close.textContent = '×'; close.title = '关闭';
     close.onclick = function () { p.remove(); };
     head.appendChild(title); head.appendChild(close);
     var ta = document.createElement('textarea'); ta.value = text; ta.spellcheck = false;
+    // ★ 图片翻译：译文区（图层覆盖的同时，给一份可复制的纯文本）
+    var transTa = document.createElement('textarea'); transTa.id = 'ocrTransTa'; transTa.spellcheck = false; transTa.placeholder = '译文';
+    var transWrap = document.createElement('div'); transWrap.className = 'ocr-trans';
+    if (Array.isArray(translated) && translated.length) {
+      transTa.value = translated.map(function (it) { return String(it.translation || '').trim(); }).filter(Boolean).join('\n');
+      transWrap.appendChild(transTa);
+    } else {
+      transWrap.style.display = 'none';
+    }
     var bar = document.createElement('div'); bar.className = 'ocr-bar';
     function mk(label, fn) { var b = document.createElement('button'); b.className = 'ocr-btn'; b.textContent = label; b.onclick = fn; return b; }
     bar.appendChild(mk('复制文字', function () { window.snipAPI.copyText(ta.value); showTip('已复制识别文字', 1800); }));
+    if (transWrap.style.display !== 'none') {
+      bar.appendChild(mk('复制译文', function () { window.snipAPI.copyText(transTa.value); showTip('已复制译文', 1800); }));
+    }
     if (table) {
       bar.appendChild(mk('复制为表格', function () {
         window.snipAPI.copyText(table);
         showTip('已复制为 Markdown 表格', 1800);
       }));
     }
-    bar.appendChild(mk('翻译', function () { window.snipAPI.translateText(ta.value); }));
+    bar.appendChild(mk('翻译', function () {
+      showTip('正在翻译…', 30000);
+      transWrap.style.display = 'block'; transTa.value = '正在翻译…';
+      window.snipAPI.translateText(ta.value);
+    }));
     bar.appendChild(mk('关闭', function () { p.remove(); }));
-    p.appendChild(head); p.appendChild(ta);
+    p.appendChild(head); p.appendChild(ta); p.appendChild(transWrap);
     // ★ P3-3：二维码区块。逐条列出解码内容，给「复制 / 打开」。非 http(s) 隐藏「打开」。
     var qrList = Array.isArray(qr) ? qr.filter(function (q) { return q && String(q.text || '').trim(); }) : [];
     if (qrList.length) {
@@ -1074,7 +1149,7 @@
     if (winTitle) winTitle.style.display = 'none';
     textEdit.style.display = 'none';
     document.body.style.cursor = '';
-    hideLoading(); closeFlyouts(); // 新会话：清掉上一轮可能残留的加载动画/展开的折叠菜单
+    hideLoading(); closeFlyouts(); clearTranslation(); // 新会话：清掉残留的加载动画/折叠菜单/翻译覆盖层
     ink.style.transform = ''; ink.style.transformOrigin = '';
     syncCanvas();
     refreshWindows();
@@ -1274,7 +1349,24 @@
     if (r.warning) showTip(r.warning, 4200);
     var text = String(r.text || '').trim();
     var qrList = Array.isArray(r.qr) ? r.qr.filter(function (q) { return q && String(q.text || '').trim(); }) : [];
+    // ★ 图片翻译：有逐行译文 → 在选区上就地覆盖 + 双语面板
+    var translated = Array.isArray(r.translated) ? r.translated.filter(function (t) { return t && String(t.translation || '').trim(); }) : [];
+    if (translated.length) {
+      renderTranslation(translated);
+      showOcrPanel(text, String(r.table || ''), qrList, translated);
+      showTip('已就地翻译（可点选区外复制/贴图）', 2600);
+      return;
+    }
     if (!text && !qrList.length) { showTip('没有识别到文字或二维码', 2400); return; }
     showOcrPanel(text, String(r.table || ''), qrList);
+  });
+
+  // 面板「翻译」就地回传：把译文写进面板译文区（不再进会话）
+  if (window.snipAPI.onTranslateResult) window.snipAPI.onTranslateResult(function (r) {
+    var transTa = document.getElementById('ocrTransTa');
+    if (!r || !transTa) return;
+    if (r.pending) { transTa.value = '正在翻译…'; return; }
+    var wrap = transTa.parentNode; if (wrap) wrap.style.display = 'block';
+    transTa.value = r.ok ? String(r.translation || '') : ('翻译失败：' + ((r && r.error) || '模型不可用'));
   });
 })();

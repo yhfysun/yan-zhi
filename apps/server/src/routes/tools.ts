@@ -7,6 +7,8 @@ import { getToolRegistry, getApiToolRegistry } from '@yan-zhi/core';
 import { createLogger } from '../services/logger.js';
 import { normalizePermissionMode, checkToolPermission } from '../tool-permission.js';
 import { runOcr } from '../services/ocr.js';
+import { loadModelRow } from '../services/model-row.js';
+import { chatViaRow } from '../services/llm-call.js';
 import { canPublishShared } from '../services/platform-share.js';
 
 const logger = createLogger('tools');
@@ -283,10 +285,57 @@ router.post('/ocr', async (req: Request, res: Response) => {
       return;
     }
     const r = await runOcr(buffer, { lang });
-    res.json({ data: { text: r.text, confidence: r.confidence, provider: r.provider, rows: r.rows, qr: r.qr } });
+    res.json({ data: { text: r.text, confidence: r.confidence, provider: r.provider, rows: r.rows, qr: r.qr, lines: r.lines, imgW: r.imgW, imgH: r.imgH } });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'OCR 识别失败' });
   }
 });
+
+// POST /api/tools/translate-lines — 图片翻译：把 OCR 逐行文本一次性交给大模型翻译，按序返回译文。
+// body: { texts: string[], target?: 'auto'|'zh'|'en'|..., platformId?, modelId? }
+// 返回 { data: { translations: string[] } }（与入参等长；失败/缺项以原文兜底，绝不整体失败）。
+router.post('/translate-lines', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    const texts: string[] = Array.isArray(req.body?.texts) ? (req.body.texts as any[]).map((t: any) => String(t ?? '')) : [];
+    if (!texts.length) { res.json({ data: { translations: [] } }); return; }
+    const target = String(req.body?.target || 'auto');
+    const model = loadModelRow(userId, req.body?.platformId, req.body?.modelId);
+    if (!model) { res.status(400).json({ error: '未配置可用的翻译模型' }); return; }
+    const targetDesc = target === 'auto' || !target
+      ? '中文（若原文已是中文则译为英文）'
+      : ({ zh: '中文', en: '英文', ja: '日文', ko: '韩文', fr: '法文', de: '德文', es: '西班牙文', ru: '俄文' } as Record<string, string>)[target] || target;
+    const numbered = texts.map((t, i) => `${i}. ${t}`).join('\n');
+    const prompt =
+      `你是图片文字翻译器。把下面每一行独立翻译成${targetDesc}，保持数字、单位、链接、专有名词原样，` +
+      `不要合并行、不要解释、不要增删条目。只输出 JSON 字符串数组，长度必须与行数一致、顺序一一对应。\n\n` +
+      `${numbered}\n\n示例输出格式：["译文0","译文1"]`;
+    const { content } = await chatViaRow(model, [{ role: 'user', content: prompt }], { maxTokens: 2000 });
+    const translations = parseJsonStringArray(content, texts);
+    res.json({ data: { translations } });
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || '翻译失败' });
+  }
+});
+
+/** 从模型回复里稳健抽出字符串数组；抽不出就逐行回落原文（绝不整体失败） */
+function parseJsonStringArray(content: string, fallback: string[]): string[] {
+  const raw = String(content || '');
+  const start = raw.indexOf('[');
+  const end = raw.lastIndexOf(']');
+  if (start >= 0 && end > start) {
+    try {
+      const arr = JSON.parse(raw.slice(start, end + 1));
+      if (Array.isArray(arr)) {
+        return fallback.map((orig, i) => {
+          const v = arr[i];
+          const s = Array.isArray(v) ? v.join(' ') : (v == null ? '' : String(v));
+          return s.trim() || orig;
+        });
+      }
+    } catch { /* 落到兜底 */ }
+  }
+  return fallback.slice();
+}
 
 export default router;

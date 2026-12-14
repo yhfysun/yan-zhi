@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('snipAPI', {
   // 识别结果面板上的两个动作：复制文字 / 交给 AI 翻译（结果在会话里）
   copyText: (text) => ipcRenderer.send('snip:copy-text', String(text || '')),
   translateText: (text) => ipcRenderer.send('snip:translate-text', String(text || '')),
+  // ★ 图片翻译：面板「翻译」就地回传译文（不再进会话）
+  onTranslateResult: (callback) => { ipcRenderer.on('snip:translate-result', (_e, r) => callback(r || {})); },
   // ★ P3-3：打开二维码解出的链接（主进程仅放行 http/https，交 shell.openExternal）
   openUrl: (url) => ipcRenderer.send('snip:open-url', String(url || '')),
 });
