@@ -149,6 +149,7 @@ import llmLogsRoutes from './routes/llm-logs.js';
 // 模型候选池三层配置（model-candidate-pools）：global/platform/agent 读写集中一处
 import modelPoolRoutes from './routes/model-pools.js';
 import costBudgetRoutes from './routes/cost-budget.js';
+import hooksRoutes from './routes/hooks.js';
 import reviewerSettingsRoutes from './routes/reviewer-settings.js';
 import kbWorkbenchRoutes from './routes/kb-workbench.js';
 // 知识工作台三角色 LLM 执行器（编纂员/问答员/审计员 —— 直调 LlmClient，不走 agent 运行时）
@@ -453,6 +454,8 @@ app.use('/api/subscriptions', subscriptionRoutes);
 app.use('/api/model-pools', modelPoolRoutes);
 // 费用预算配置 + 会话账单（2026-10-17 任务费用核算与阈值）
 app.use('/api/cost-budget', costBudgetRoutes);
+// 入站 webhook + 事件总线（2026-12-15 §4.4）：外部事件唤醒 Agent，复用 goal_trigger 幂等
+app.use('/api/hooks', hooksRoutes);
 // 独立审查设置（2026-12-05）：审查门禁开关（默认关=不强制）+ 审查员模型表单配置
 app.use('/api/reviewer-settings', reviewerSettingsRoutes);
 // 知识工作台（2026-12-05 · 三栏改造）：收录/收件箱/编译提案/带出处问答/健康审计
