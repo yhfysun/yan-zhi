@@ -89,6 +89,7 @@ import { setLearningToolUser, setLearningToolSubject } from './learning/tools.js
 import { setNoteToolUser, NOTE_TOOL_NAMES } from './notes/tools.js';
 import { NEWS_TOOL_NAMES } from './news/tools.js';
 import { DIFF_TOOL_NAMES } from './services/diff-tools.js';
+import { setOfficeToolUser, OFFICE_TOOL_NAMES } from './office/tools.js';
 import { extractLearningErrorsFromTask } from './learning/extract.js';
 import { decideAgentRoute, recordAgentRouteDecision } from './services/agent-router.js';
 import { loadBrowserFieldContext } from './services/browser-field.js';
@@ -186,6 +187,7 @@ import {
 } from './services/workflow-tool-registry.js';
 import { promises as fsp } from 'node:fs';
 import { buildTaskSnapshot, atomicWriteJson, snapshotFileName, type TaskSnapshotInput } from './services/task-snapshot.js';
+import { claimTaskLease, renewTaskLease, releaseTaskLease, isLeaseEnabled } from './services/task-lease-store.js';
 // 运行时生成子智能体（AOrchestra 对齐）：四元组归一化 / 工具三重裁剪 / 预算闸 / 提示词渲染
 import {
   normalizeSubAgentSpec, resolveSpecTools, renderSpecSystemPrompt, checkSpawnBudget,
@@ -1806,6 +1808,8 @@ export function createTask(params: {
     backgroundSubAgents: new Map<string, BackgroundSubAgentInfo>(),
   };
   tasks.set(taskId, task);
+  // 执行租约（§4.4，默认关 YZ_TASK_LEASE=1 才生效）：本进程认领，心跳续租，终态释放。
+  if (isLeaseEnabled()) claimTaskLease(db, taskId);
   // ★★★ 运行中任务必须落库（2026-10-07 修）：此前 llm_task 只有 UPDATE/UPSERT 收尾写入，
   //   createTask 从不 INSERT → 进程被重启（dev 退出、覆盖率 --force-exit 等）时，
   //   「启动回收孤儿任务」（markOrphanTasksInterrupted）查 llm_task 恒为空 → 任务静默消失、
@@ -3505,6 +3509,12 @@ function persistTaskStatus(task: LlmTask): void {
   try {
     db.prepare('UPDATE llm_task SET status = ?, step = ?, error = ?, updated_at = ? WHERE id = ?')
       .run(task.status, task.step || 0, task.error || null, Date.now(), task.id);
+    // 租约（默认关时函数内部直接 no-op）：活跃态续租、终态释放。
+    if (isLeaseEnabled()) {
+      const st = task.status as string;
+      if (st === 'running' || st === 'waiting_tool' || st === 'paused') renewTaskLease(db, task.id);
+      else releaseTaskLease(db, task.id);
+    }
   } catch { /* 落库失败不阻塞 */ }
 }
 
@@ -3520,6 +3530,8 @@ export function touchTaskRow(taskId: string, step: number, now: number = Date.no
       .run(Math.max(0, Math.floor(step) || 0), now, now, taskId);
     const task = tasks.get(taskId);
     if (task) task.heartbeatAt = now;
+    // 租约随活动续期（默认关 no-op）：长任务不因状态不变而让租约过期被别的实例抢走。
+    if (isLeaseEnabled()) renewTaskLease(db, taskId, now);
     return Number(info?.changes || 0) > 0;
   } catch {
     return false;
@@ -3865,8 +3877,8 @@ export function autoResumeResumableTasks(opts: { maxN?: number } = {}): number {
   let resumed = 0;
   try {
     const rows = db.prepare(
-      "SELECT id, conversation_id, user_id, params_json FROM llm_task WHERE status = 'resumable' AND (goal_id IS NULL) ORDER BY updated_at DESC",
-    ).all() as Array<{ id: string; conversation_id: string; user_id: string; params_json: string | null }>;
+      "SELECT id, conversation_id, user_id, params_json FROM llm_task WHERE status = 'resumable' AND (goal_id IS NULL) AND (lease_owner IS NULL OR lease_until IS NULL OR lease_until < ?) ORDER BY updated_at DESC",
+    ).all(Date.now()) as Array<{ id: string; conversation_id: string; user_id: string; params_json: string | null }>;
     for (const r of rows) {
       if (resumed >= maxN) break;
       if (!r.conversation_id) continue;
@@ -6546,7 +6558,9 @@ async function executeTool(
         setBrowserToolConversationId(task.conversationId);
         setLearningToolUser(task.userId);
         setLearningToolSubject(learningSubjectOfAgentId(task.agentId));
-        setNoteToolUser(task.userId);
+    setNoteToolUser(task.userId);
+    setOfficeToolUser(task.userId);
+        setOfficeToolUser(task.userId);
         setBrowserToolWorkspaceDir(task.workspaceDir || '');
         recipeResult = await new BrowserRunRecipeTool().execute(recipeArgs, {
           conversationId: task.conversationId,
@@ -9880,6 +9894,12 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
           const t = registry.get(name);
           if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
         }
+        // 办公·邮件/通讯录 agent 工具（2026-12-15）：同广播范式，pageAgent 除外
+        for (const name of OFFICE_TOOL_NAMES) {
+          if (toolLines.some((line) => line.startsWith(`- \`${name}\``))) continue;
+          const t = registry.get(name);
+          if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
+        }
       }
 
       // 页面资产维护工具对 prompt-mode 模型同样可见。原生 tools 模型走
@@ -10763,6 +10783,17 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     // builtin_tool_ids 改不动，逐个补必然漏 —— 与笔记/资讯同一「无条件广播」范式；
     // pageAgent 不聊天，挂上是纯噪音，故排除。
     for (const name of DIFF_TOOL_NAMES) {
+      if (seen.has(name) || !registry.has(name)) continue;
+      const def = registry.get(name)!;
+      seen.add(name);
+      tools.push({
+        type: 'function',
+        function: { name, description: def.description, parameters: def.inputSchema },
+      });
+    }
+    // 办公·邮件/通讯录 agent 工具（2026-12-15）：与笔记/资讯同一「无条件广播」范式；
+    // pageAgent 不聊天故排除。写/发/退订类由工具内部 confirm 闸门守「不可逆动作必人审」。
+    for (const name of OFFICE_TOOL_NAMES) {
       if (seen.has(name) || !registry.has(name)) continue;
       const def = registry.get(name)!;
       seen.add(name);
