@@ -307,6 +307,9 @@ function friendlyHttpError(status: number, raw?: unknown): string {
     return '当前操作没有权限，请检查登录状态和授权范围。';
   }
   if (status >= 500) {
+    // 后端 5xx 通常会带具体原因（如 SQL/校验异常文本），优先透出真实信息，
+    // 否则一律泛化成「服务暂时不可用」会让用户和排障者都看不到根因。
+    if (text && !/^HTTP\s*\d+/i.test(text)) return text;
     return '服务暂时不可用，请稍后重试；如果持续失败，请查看后端日志。';
   }
   return text && !/^HTTP\s*\d+/i.test(text) ? text : `请求失败（${status}）`;
