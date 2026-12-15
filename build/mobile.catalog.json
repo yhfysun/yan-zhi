@@ -15,30 +15,33 @@
     "requiredPlugins": ["office-core"],
     "requireSkins": true,
     "requireRemoteControl": true,
-    "forbiddenPlugins": ["git-explorer", "cicd-pipeline", "java-suite"]
+    "forbiddenPlugins": [
+      "git-explorer",
+      "cicd-pipeline",
+      "java-suite",
+      "computer-use",
+      "android-mirror",
+      "ops-shell",
+      "sec-lab",
+      "shop-ops"
+    ]
   },
   "profiles": {
     "default": {
       "label": "正式发行（六模式）",
-      "desc": "办公 + 小说 + 店铺 + 运维 + 安全 + 智造设计 + 学习 + 视觉学习 + 求职",
+      "desc": "办公 + 智造设计 + 小说 + 学习 + 视觉学习 + 求职；桌面专属的店铺/运维/安全不进入手机包",
       "modes": [
         "office",
-        "novel",
-        "shop",
-        "ops",
-        "sec",
         "design-studio",
+        "novel",
         "learning",
         "visual-learning",
         "career"
       ],
       "plugins": [
         "office-core",
-        "novel-studio",
-        "shop-ops",
-        "ops-shell",
-        "sec-lab",
         "design-studio",
+        "novel-studio",
         "learning-mode",
         "visual-learning-mode",
         "career-mode",

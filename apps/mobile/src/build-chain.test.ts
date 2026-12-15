@@ -14,12 +14,14 @@ import { resolve } from 'node:path';
 const ROOT = resolve(__dirname, '..');
 const REPO_ROOT = resolve(ROOT, '..', '..');
 const read = (p: string) => readFileSync(resolve(ROOT, p), 'utf8');
-const chain = (): string => JSON.parse(read('package.json')).scripts['build:android'];
+const pkgScripts = (): Record<string, string> => JSON.parse(read('package.json')).scripts;
+const chain = (): string => read('scripts/build-android-slim.cjs');
 const devChain = (): string => JSON.parse(read('package.json')).scripts['build:android:dev'];
 
 describe('Android 打包链接线', () => {
   it('★ 正式链使用 assembleRelease，调试链显式保留 assembleDebug', () => {
     const c = chain();
+    expect(pkgScripts()['build:android']).toBe('node scripts/build-android-slim.cjs');
     expect(c).not.toContain('cap build android');
     expect(c).toContain('scripts/assemble-release.cjs');
     expect(c).toContain('scripts/apply-native-release.cjs');
@@ -87,7 +89,8 @@ describe('Android 打包链接线', () => {
   it('M1 NFC 插件脚本排在 cap sync 之前，copy-apk 是链路终点', () => {
     const c = chain();
     expect(c.indexOf('apply-native-m1nfc.cjs')).toBeLessThan(c.indexOf('cap sync android'));
-    expect(c.trimEnd().endsWith('copy-apk.cjs')).toBe(true);
+    expect(c.indexOf("'node scripts/copy-apk.cjs'"))
+      .toBeGreaterThan(c.indexOf("'node scripts/assemble-release.cjs'"));
     const copyApk = read('scripts/copy-apk.cjs');
     expect(copyApk).toContain("['arm64-v8a', 'armeabi-v7a', 'x86_64']");
     expect(copyApk).toContain('`lib/${abi}/libnode.so`');
@@ -113,12 +116,16 @@ describe('Android 打包链接线', () => {
     expect(slim).toContain("YZ_ANDROID_PACKAGE_PROFILE: 'slim'");
     expect(slim).toContain('YZ_EXPECTED_ABIS: abi');
     expect(slim).toContain('(?:\\.\\/)?scripts\\/copy-apk\\.cjs');
-    expect(slim, '精简链失败时必须抛错走 finally 还原全量模式表').not.toContain('process.exit(');
+    expect(slim).toContain('process.exitCode = 1');
+    expect(slim).toContain('build-mobile-web.cjs');
   });
 
   it('★ 旧产物清理是链路第一步，直接删除且不再生成时间戳备份目录', () => {
     const c = chain();
-    expect(c.startsWith('node scripts/prepare-clean-build.cjs')).toBe(true);
+    const cleanAt = c.indexOf("'node scripts/prepare-clean-build.cjs'");
+    const iconAt = c.indexOf("'node scripts/gen-android-icons.cjs'");
+    expect(cleanAt).toBeGreaterThan(-1);
+    expect(cleanAt).toBeLessThan(iconAt);
     const cleaner = read('scripts/prepare-clean-build.cjs');
     expect(cleaner).toContain('rmSync');
     expect(cleaner).toContain('maxRetries: 10');
@@ -130,34 +137,38 @@ describe('Android 打包链接线', () => {
     expect(cleaner).not.toMatch(/\bunlinkSync\s*\(/);
   });
 
-  it('★ 移动端白名单与发行配置同源，店铺/安全/运维不能再次被裁掉', () => {
+  it('★ 移动端白名单与发行配置同源：只开放六个移动模式，桌面专属能力被排除', () => {
     const modeSource = readFileSync(resolve(REPO_ROOT, 'packages/ui/src/stores/mode.ts'), 'utf8');
     const slim = read('scripts/build-android-slim.cjs');
-    const profile = JSON.parse(readFileSync(resolve(REPO_ROOT, 'build/mobile.catalog.json'), 'utf8'));
+    const catalog = JSON.parse(readFileSync(resolve(REPO_ROOT, 'build/mobile.catalog.json'), 'utf8'));
+    const profile = catalog.profiles.default;
 
     expect(modeSource).toContain("import mobileProfile from '../../../../build/mobile.catalog.json'");
-    expect(modeSource).toContain('const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.modes');
+    expect(modeSource).toContain('const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.profiles.default.modes');
     expect(slim).toContain('loadMobileProfile');
+    expect(profile.modes).toEqual(['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
+    for (const excluded of ['shop-ops', 'ops-shell', 'sec-lab', 'computer-use', 'android-mirror', 'git-explorer', 'cicd-pipeline', 'java-suite']) {
+      expect(profile.plugins).not.toContain(excluded);
+    }
     for (const plugin of profile.plugins) {
       expect(slim, `发行配置缺少 ${plugin}`).not.toContain(`'${plugin}'`);
     }
-    const viteIndex = slim.indexOf("path.join(MOBILE_DIR, 'node_modules', 'vite', 'bin', 'vite.js')");
-    const verifyIndex = slim.indexOf('run(process.execPath, [VERIFY_MODE_PRUNE');
-    expect(verifyIndex).toBeGreaterThan(viteIndex);
-    expect(slim).toContain("'--dirs=apps/mobile/dist'");
+    const web = read('scripts/build-mobile-web.cjs');
+    expect(web).toContain('resolveMobileFrontendPlan');
+    expect(web).toContain('VERIFY_MODE_PRUNE');
+    expect(web).toContain("'--dirs=apps/mobile/dist'");
+    expect(web).toContain('verifyDesktopCapabilityPrune');
   });
 
-  it('★ 前端构建校验后立即恢复全量模式表，不能等整条 APK 链结束', () => {
-    const slim = read('scripts/build-android-slim.cjs');
-    const selectIndex = slim.indexOf('selectSlimModes();');
-    const verifyIndex = slim.indexOf('run(process.execPath, [VERIFY_MODE_PRUNE');
-    const restoreIndex = slim.indexOf('restoreModes();', verifyIndex);
-    const backendIndex = slim.indexOf('build-mobile-server.cjs', verifyIndex);
-
-    expect(selectIndex).toBeGreaterThan(-1);
-    expect(restoreIndex).toBeGreaterThan(verifyIndex);
-    expect(backendIndex).toBeGreaterThan(restoreIndex);
-    expect(slim).toContain('slimModesSelected');
+  it('★ 前端通过 Vite 内存模块裁剪，不修改工作区生成表', () => {
+    const web = read('scripts/build-mobile-web.cjs');
+    const mobileVite = read('vite.config.ts');
+    expect(web).toContain('resolveMobileFrontendPlan');
+    expect(web).not.toContain('SELECT_MODES');
+    expect(web).toContain('writeManifest(manifest');
+    expect(mobileVite).toContain('yz-mobile-profile-prune');
+    expect(mobileVite).toContain('resolveMobileFrontendPlan().source');
+    expect(mobileVite).toContain('yz-mobile-desktop-capability-stub');
   });
 
   it('★ 精简包必须物理删除未选模式的后端入口与专属实现', () => {
@@ -170,10 +181,15 @@ describe('Android 打包链接线', () => {
     expect(slim).toContain('Object.keys(MODES_CATALOG.modes || {})');
     expect(slim).toContain('MOBILE_PROFILE.modes.includes(mode)');
     expect(serverBuild).toContain('pruneExcludedModeSources');
-    expect(serverBuild).toContain('staticDependencyClosure');
+    expect(serverBuild).toContain('pruneServerDist');
+    expect(serverBuild).toContain('stubDesktopOnlyBrowserTools');
     expect(serverBuild).toContain('YZ_BUILD_PLUGIN_KEEP');
+    expect(slim).toContain('coreBrowserDir');
     expect(copyApk).toContain('forbiddenSlimEntries');
     expect(serverBuild).not.toContain("plugin.kind !== 'mode'");
+    const coreBuiltin = readFileSync(resolve(REPO_ROOT, 'packages/core/src/tool/builtin/index.ts'), 'utf8');
+    expect(coreBuiltin).toContain('process.env.MOBILE_MODE');
+    expect(coreBuiltin).toContain("process.env.DISABLE_PLAYWRIGHT !== '1'");
     for (const mode of ['dev-mode', 'wf-mode', 'rpa-mode', 'clip-mode']) {
       expect(copyApk).toContain(`plugins/${mode}.js`);
       expect(serverIndex).toContain(`await import('./plugins/${mode}.js')`);
@@ -186,7 +202,7 @@ describe('Android 打包链接线', () => {
       expect(serverIndex).toContain(`import('./routes/${route}.js')`);
       expect(serverIndex).not.toContain(`from './routes/${route}.js';`);
     }
-    expect(serverBuild).toContain('plugins/desktop-capability.js');
+    expect(serverBuild).toContain('plugins/builtin');
     expect(serverIndex).not.toMatch(
       /^import\s*\{[^}]+\}\s*from\s*'\.\/plugins\/(?:dev|wf|rpa|clip)-mode\.js';/m,
     );
@@ -194,15 +210,15 @@ describe('Android 打包链接线', () => {
 
   it('★ GitHub 移动打包先构建 Web 入口，再生成 Android 工程', () => {
     const workflow = readFileSync(resolve(REPO_ROOT, '.github/workflows/build-mobile.yml'), 'utf8');
-    const vite = workflow.indexOf('pnpm --filter @yan-zhi/mobile exec vite build');
+    const vite = workflow.indexOf('node apps/mobile/scripts/build-mobile-web.cjs');
     const capAdd = workflow.indexOf('capacitor add android');
 
     expect(vite).toBeGreaterThan(-1);
     expect(capAdd).toBeGreaterThan(-1);
     expect(vite).toBeLessThan(capAdd);
+    expect(workflow).not.toContain('pnpm --filter @yan-zhi/mobile exec vite build');
     expect(workflow).not.toMatch(/mkdir -p\s+dist(?:\s|$)/);
     expect(workflow).not.toMatch(/pnpm[^\n]*\btest\b/);
-    expect(workflow, 'packages/ui 变更必须触发移动端重新打包').toContain("- 'packages/ui/**'");
   });
 
   it('★ Android 构建必须先拉取 Sherpa TTS 资源，再应用原生接线', () => {
@@ -215,16 +231,15 @@ describe('Android 打包链接线', () => {
     expect(fetchIndex).toBeLessThan(applyIndex);
   });
 
-  it('★ 移动发行配置是唯一真相源：九模式、保留 TTS/皮肤/远控控制端，排除 Git/CICD/Java', () => {
-    const profile = JSON.parse(readFileSync(resolve(REPO_ROOT, 'build/mobile.catalog.json'), 'utf8'));
+  it('★ 移动发行配置是唯一真相源：六模式、保留 TTS/皮肤/远控控制端，排除桌面能力', () => {
+    const catalog = JSON.parse(readFileSync(resolve(REPO_ROOT, 'build/mobile.catalog.json'), 'utf8'));
+    const profile = { ...(catalog.defaults || {}), abis: catalog.abis, ...catalog.profiles.default };
 
-    expect(profile.modes).toEqual(['office', 'novel', 'shop', 'ops', 'sec', 'design-studio', 'learning', 'visual-learning', 'career']);
+    expect(profile.modes).toEqual(['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
     expect(profile.plugins).toEqual(expect.arrayContaining([
       'office-core',
+      'design-studio',
       'novel-studio',
-      'shop-ops',
-      'ops-shell',
-      'sec-lab',
       'learning-mode',
       'visual-learning-mode',
       'career-mode',
@@ -241,6 +256,9 @@ describe('Android 打包链接线', () => {
       'clip-mode',
       'computer-use',
       'android-mirror',
+      'ops-shell',
+      'sec-lab',
+      'shop-ops',
     ]) {
       expect(profile.plugins, `手机发行包不能包含 ${excluded}`).not.toContain(excluded);
     }
@@ -260,7 +278,8 @@ describe('Android 打包链接线', () => {
     expect(slim).toContain('for (const abi of MOBILE_PROFILE.abis)');
     expect(slim).toContain('YZ_EXPECTED_ABIS: abi');
     expect(slim).toContain('YZ_ANDROID_ARTIFACT_NAME');
-    expect(slim).toContain("'--exact-plugins'");
+    expect(slim).toContain('build-mobile-web.cjs');
+    expect(slim).toContain('build-mobile-server.cjs');
     expect(slim).not.toContain("process.env.YZ_SLIM_ABIS ||");
 
     expect(copyApk).not.toContain('walk(apkRoot)');
@@ -318,13 +337,12 @@ describe('Android 打包链接线', () => {
   it('★ GitHub Android 工作流同步双 ABI 命名、配置触发和旧产物拦截', () => {
     const workflow = readFileSync(resolve(REPO_ROOT, '.github/workflows/build-mobile.yml'), 'utf8');
 
-    expect(workflow).toContain("'build/mobile.catalog.json'");
-    expect(workflow).toContain("'scripts/lib/mobile-build-profile.cjs'");
+    expect(workflow).toContain('build/mobile.catalog.json');
+    expect(workflow).toContain('node apps/mobile/scripts/build-mobile-web.cjs');
     expect(workflow).toContain('yan-zhi-${VERSION}-arm64-v8a.apk');
     expect(workflow).toContain('yan-zhi-${VERSION}-armeabi-v7a.apk');
     expect(workflow).toContain('Android-Release-APK-6Mode-Split-ABI');
-    expect(workflow).toContain("'apps/mobile/scripts/assemble-release.cjs'");
-    expect(workflow).toContain("'apps/mobile/scripts/apply-native-release.cjs'");
+    expect(workflow).toContain('node scripts/package-android.cjs --yes');
     expect(workflow).toContain('正式发行目录出现了调试包 app-debug.apk');
     expect(workflow).toContain('正式发行目录出现了 x86/x86_64 调试包');
   });

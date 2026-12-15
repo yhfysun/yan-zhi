@@ -1,5 +1,5 @@
 /**
- * Android 正式发行构建（办公 + 店铺 + 运维 + 安全 + 学习）。
+ * Android 正式发行构建（办公 + 智造设计 + 小说 + 学习 + 视觉学习 + 求职）。
  *
  * 目标（2026-11-16 用户诉求）：
  *   移动端 APK 约 500MB，用户要求只保留移动端实际开放的六个模式，
@@ -23,10 +23,12 @@
  * ★ 配置与约束：
  *   - 唯一真相源是 build/mobile.catalog.json；本脚本不再维护第二份模式/插件/ABI 清单。
  *   - 手机固定六模式，保留离线 TTS、皮肤库、远程控制控制端。
- *   - Git、CICD、Java 套件、桌宠和第三方插件安装均不属于手机正式能力。
+ *   - 店铺/运维/安全、Git、CICD、Java 套件、电脑操控、浏览器自动化/扩展、
+ *     安卓远控、桌宠和第三方插件安装均不属于手机正式能力。
  *   - 每个 ABI 单独 Gradle assembleRelease 出包，copy-apk 只复制本次声明的
  *     app-release.apk 并重命名。
- *   - 移动 Vite 构建结束后立即 --restore，finally 再兜底，避免污染桌面开发。
+ *   - 前端/内嵌后端均委托 build-mobile-web / build-mobile-server，在各自进程中按 profile 裁剪，
+ *     不修改源码生成表，可与桌面开发并存。
  *
  * 用法：
  *   node scripts/build-android-slim.cjs            # 构建正式双 ABI 发行包（default profile）
@@ -48,11 +50,6 @@ const {
 
 const MOBILE_DIR = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(MOBILE_DIR, '..', '..');
-const {
-  loadAssetCatalog,
-  resolveAssetPlan,
-  pruneDistAssets,
-} = require('../../../scripts/lib/slim-assets.cjs');
 
 // ── slim 打包参数（slim packaging）──
 function parseArgs(argv) {
@@ -110,62 +107,6 @@ function run(cmd, args, opts = {}) {
   if (r.status !== 0) {
     throw new Error(`命令失败(exit=${r.status}): ${cmd} ${args.join(' ')}`);
   }
-}
-
-const SELECT_MODES = path.join(REPO_ROOT, 'scripts', 'select-modes.cjs');
-const SELECT_BACKEND_ROUTES = path.join(REPO_ROOT, 'scripts', 'select-backend-routes.cjs');
-const VERIFY_MODE_PRUNE = path.join(REPO_ROOT, 'scripts', 'verify-mode-prune.cjs');
-let slimModesSelected = false;
-// ★ 后端路由生成表的生命周期与前端**不同**：前端 vite build 完就还原（gradle 期间不能让
-//   桌面 dev 的 Vite 监听到裁剪表），但后端在 build-mobile-server.cjs 里才**从零重编**
-//   server —— 那时路由表必须仍是裁剪态，否则未选路由会被编回产物。
-let backendRoutesSelected = false;
-
-/** 生成只含本次 profile 模式的前端模式表（物理裁剪前端 chunk）。 */
-function selectSlimModes() {
-  log(`profile=${MOBILE_PROFILE.name} 模式: ${MOBILE_PROFILE.modes.join(', ')}（前端 chunk 物理裁剪）`);
-  run(process.execPath, [
-    SELECT_MODES,
-    `--modes=${MOBILE_PROFILE.modes.join(',')}`,
-    `--plugins=${MOBILE_PLUGINS.join(',')}`,
-    '--exact-plugins',
-  ]);
-  // ★ 后端路由生成表必须同步（与前端同源）：未选路由的 loader 表达式不存在 → 可物理删除
-  run(process.execPath, [
-    SELECT_BACKEND_ROUTES,
-    `--modes=${MOBILE_PROFILE.modes.join(',')}`,
-  ]);
-  backendRoutesSelected = true;
-  slimModesSelected = true;
-}
-
-/** 只还原**前端**模式表（vite build 结束后立即调）。 */
-function restoreFrontendModes() {
-  if (!slimModesSelected) return;
-  log('还原全量前端模式表（--restore）');
-  run(process.execPath, [SELECT_MODES, '--restore']);
-  slimModesSelected = false;
-}
-
-/** 还原后端路由生成表（只在整条链结束/异常时调）。 */
-function restoreBackendRoutes() {
-  if (!backendRoutesSelected) return;
-  log('还原全量后端路由表（--restore）');
-  run(process.execPath, [SELECT_BACKEND_ROUTES, '--restore']);
-  backendRoutesSelected = false;
-}
-
-/**
- * 还原全量生成表（整条链结束/异常兜底）。
- *
- * ★ 前端 Vite 构建结束后立即调 restoreFrontendModes（不能在整条 APK 链跑完才恢复：
- *   Gradle/原生构建可能持续几分钟，期间桌面 dev 的 Vite 会监听到生成表变化并热更新，
- *   dev/wf/rpa/clip 路由会当场消失）。
- *   后端路由表则必须保持裁剪态直到 build-mobile-server 重编完 server（见 backendRoutesSelected）。
- */
-function restoreModes() {
-  restoreFrontendModes();
-  restoreBackendRoutes();
 }
 
 /**
@@ -241,6 +182,7 @@ function verifySlimBackend() {
 
   const forbidden = [
     /[\\/]routes[\\/]clip\.js(?:\.map)?$/i,
+    /[\\/]routes[\\/]browser\.js(?:\.map)?$/i,
   ];
   // ★ 后端路由 gate：未选路由的编译模块也必须不在产物（select-backend-routes 生成表）
   const backendManifestFile = path.join(REPO_ROOT, 'build', 'build-backend-manifest.json');
@@ -273,6 +215,24 @@ function verifySlimBackend() {
   }
 
   const nodeRoot = path.join(MOBILE_DIR, 'dist', 'nodejs');
+  // 浏览器自动化是桌面专属能力：移动内嵌后端只允许保留一个最小空壳 index.js，
+  // 真正的工具实现（BrowserNavigateTool / recipes.js 等）不能进入 APK。
+  const coreBrowserDir = path.join(
+    nodeRoot, 'dist', 'packages', 'core', 'src', 'tool', 'builtin', 'browser',
+  );
+  if (fs.existsSync(coreBrowserDir)) {
+    for (const name of fs.readdirSync(coreBrowserDir)) {
+      if (name === 'index.js') continue;
+      leaked.push(path.relative(MOBILE_DIR, path.join(coreBrowserDir, name)));
+    }
+    const browserStub = path.join(coreBrowserDir, 'index.js');
+    if (fs.existsSync(browserStub)) {
+      const code = fs.readFileSync(browserStub, 'utf8');
+      if (/\bclass\s+Browser(?:Navigate|Click|Type)Tool\b/.test(code)) {
+        leaked.push(path.relative(MOBILE_DIR, browserStub));
+      }
+    }
+  }
   const mobileArtifacts = [];
   const walkArtifacts = (dir) => {
     if (!fs.existsSync(dir)) return;
@@ -296,56 +256,52 @@ function verifySlimBackend() {
   log('后端裁剪校验通过：未选模式/插件、重复插件前端与 sourcemap 均未进入移动产物');
 }
 
-/** 移动端各构建步骤（顺序照搬 package.json 的 build:android，只在需要处插入裁剪）。 */
+/** 移动端正式发行步骤：与本地手工链路一致，Web/后端分别由统一 profile 入口裁剪。 */
 function buildAll() {
-  const pkg = path.join(MOBILE_DIR, 'package.json');
-  const scripts = JSON.parse(fs.readFileSync(pkg, 'utf8')).scripts;
-  const chain = scripts['build:android'];
-  // build:android 是一条以 && 串起来的长命令，这里按 && 拆开逐步执行，
-  // 以便在 vite build 之前插入 select-modes、在最后插入 --restore。
-  const steps = chain.split('&&').map((s) => s.trim()).filter(Boolean);
+  const steps = [
+    'node scripts/prepare-clean-build.cjs',
+    'node scripts/gen-android-icons.cjs',
+    'node scripts/build-mobile-web.cjs',
+    'node scripts/build-mobile-server.cjs',
+    'node scripts/apply-native-sms.cjs',
+    'node scripts/apply-native-notifications.cjs',
+    'node scripts/apply-native-storage.cjs',
+    'node scripts/apply-native-permissions.cjs',
+    'node scripts/apply-native-immersive.cjs',
+    'node scripts/apply-native-m1nfc.cjs',
+    'node scripts/apply-native-share.cjs',
+    'node scripts/apply-native-phone-use.cjs',
+    'node scripts/apply-native-tts.cjs',
+    'node scripts/fetch-sherpa.cjs',
+    'node scripts/apply-native-sherpa.cjs',
+    'cap sync android',
+    'node scripts/apply-native-system-bars.cjs',
+    'node scripts/apply-native-nodejs-shortpath.cjs',
+    'node scripts/apply-native-signing.cjs',
+    'node scripts/apply-native-release.cjs',
+    'node scripts/assemble-release.cjs',
+    'node scripts/copy-apk.cjs',
+  ];
+  const profileEnv = {
+    YZ_MOBILE_PROFILE: MOBILE_PROFILE.name,
+    YZ_MOBILE_MODES: MOBILE_PROFILE.modes.join(','),
+    YZ_MOBILE_PLUGINS: MOBILE_PLUGINS.join(','),
+  };
+
   for (const step of steps) {
-    if (/^vite build/.test(step)) {
-      // 前端裁剪必须发生在 vite build 之前（生成表是 Rollup 的输入）
-      selectSlimModes();
-      try {
-        log('执行:', step);
-        run(process.execPath, [path.join(MOBILE_DIR, 'node_modules', 'vite', 'bin', 'vite.js'), 'build'], { cwd: MOBILE_DIR });
-        log('校验未选模式未进入移动端产物');
-        run(process.execPath, [VERIFY_MODE_PRUNE, '--dirs=apps/mobile/dist']);
-        // ★ publicDir 资源：构建后从 dist 剪除（不动源码 —— dev Vite 持有 public 句柄时
-        //   move-to-hold 会持续 EPERM；剪 dist 既不受句柄影响也不可能损坏工作区）
-        const plan = resolveAssetPlan({
-          catalog: loadAssetCatalog(),
-          modes: MOBILE_PROFILE.modes,
-          plugins: MOBILE_PLUGINS,
-          flags: {},
-        });
-        if (plan.distPrune.length) {
-          const pruned = pruneDistAssets({
-            distDirs: [path.join(MOBILE_DIR, 'dist')],
-            assets: plan.distPrune,
-            log: (m) => log(m),
-          });
-          log(`已从 apps/mobile/dist 剪除 ${pruned.removed.length} 个未选 public 资源（${(pruned.bytes / 1048576).toFixed(1)} MB）`);
-        }
-      } finally {
-        // 后续后端/原生/APK 步骤不再读取**前端**模式表，立即恢复，避免污染桌面 dev。
-        // ★ 后端路由表**不**在这里还原：build-mobile-server 会从零重编 server，那时必须仍是裁剪态。
-        restoreFrontendModes();
-      }
+    if (/^node scripts\/build-mobile-web\.cjs$/.test(step)) {
+      log('执行:', step);
+      run(process.execPath, [path.join(__dirname, 'build-mobile-web.cjs')], {
+        cwd: MOBILE_DIR,
+        env: profileEnv,
+      });
       continue;
     }
-    if (/^node scripts\/build-mobile-server\.cjs/.test(step)) {
+    if (/^node scripts\/build-mobile-server\.cjs$/.test(step)) {
       log('执行:', step);
       run(process.execPath, [path.join(__dirname, 'build-mobile-server.cjs')], {
         cwd: MOBILE_DIR,
-        // 后端裁剪：未选插件不随包 + 内嵌后端跳过注册
-        env: {
-          YZ_BUILD_PLUGIN_KEEP: MOBILE_PLUGINS.join(','),
-          YZ_BUILD_MODES: MOBILE_PROFILE.modes.join(','),
-          YZ_MOBILE_STRIP_BUILTIN_FRONTENDS: '1',
-        },
+        env: profileEnv,
       });
       verifySlimBackend();
       continue;
@@ -391,7 +347,7 @@ function buildAll() {
       log('跳过链尾 copy-apk：ABI 循环内已按单架构分别复制');
       continue;
     }
-    // 其余步骤（icons / apply-native-* / cap sync / shortpath）原样执行
+    // 其余步骤（icons / apply-native-* / cap sync / shortpath）原样执行。
     const m = step.match(/^node\s+(.+)$/);
     if (m) {
       const scriptPath = path.resolve(MOBILE_DIR, m[1].trim());
@@ -449,10 +405,4 @@ try {
 } catch (e) {
   console.error('[build-android-slim][ERROR]', e && e.message ? e.message : e);
   process.exitCode = 1;
-} finally {
-  // 无论成败都必须还原生成文件；正常情况下前端表已提前恢复，这里对两张表都做兜底。
-  try { restoreModes(); } catch (e) {
-    console.error('[build-android-slim] 还原模式表失败:', e);
-    process.exitCode = 1;
-  }
 }

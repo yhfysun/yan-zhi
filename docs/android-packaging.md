@@ -269,19 +269,19 @@ Select-String -Path apps\mobile\dist\assets\News-*.js -Pattern '#1098ad','虚拟
 
 `build/mobile.catalog.json` 当前固定：
 
-- 模式：`office / novel / shop / ops / sec / learning`。
-- 插件：`office-core / novel-studio / shop-ops / ops-shell / sec-lab / learning-mode / remote-control / skins`。
-- 明确不含：`git-explorer / cicd-pipeline / java-suite / dev-mode / wf-mode / rpa-mode / clip-mode / computer-use / android-mirror`。
+- 模式：`office / design-studio / novel / learning / visual-learning / career`。
+- 插件：`office-core / design-studio / novel-studio / learning-mode / visual-learning-mode / career-mode / remote-control / skins`。
+- 明确不含：`git-explorer / cicd-pipeline / java-suite / dev-mode / wf-mode / rpa-mode / clip-mode / embedded-mode / director-mode / game-studio / ops-shell / sec-lab / shop-ops / computer-use / android-mirror`。
 - 保留：离线 TTS、皮肤库、远程控制“手机作为控制端”。
 - 不含：桌面桌宠素材、桌面桌宠路由、Git 路由/插件、第三方 `.yzp` 安装能力。
 
-移动运维只保留基础工作台，不因桌面插件的 `requires` 自动把 CICD/Java 带回包内。
+店铺/运维/安全本身是桌面专属模式，不因桌面插件的 `requires` 自动把 CICD/Java 带回包内。
 这个例外由 `--exact-plugins` 明确表达，不能用环境变量临时改清单。
 
 `pnpm package:android` 期望关键日志：
 
 ```text
-选择模式: office, novel, shop, ops, sec, learning
+选择模式: office, design-studio, novel, learning, visual-learning, career
 执行: node scripts/assemble-release.cjs（ABI=arm64-v8a）
 执行: node scripts/assemble-release.cjs（ABI=armeabi-v7a）
 后端裁剪校验通过
@@ -291,7 +291,7 @@ Select-String -Path apps\mobile\dist\assets\News-*.js -Pattern '#1098ad','虚拟
 ```
 
 如果出现 `x86`、`universal`、`app-debug.apk`、`application-debuggable`、
-Git/CICD/Java 插件目录、
+Git/CICD/Java/电脑操控/浏览器自动化组件、
 桌宠 spritesheet 或重复的插件 `frontend/`，视为打包失败，不允许分发。
 
 GitHub 的 `.github/workflows/build-mobile.yml` 复用同一入口，并额外断言：

@@ -1,5 +1,6 @@
 <template>
   <PageFrame
+    compact
     :title="frameTitle"
     :subtitle="frameSubtitle"
     :scroll="currentView !== 'local-agents'"

@@ -44,6 +44,7 @@ export const MODE_VIEW_LOADERS: Record<string, () => Promise<unknown>> = {
 };
 
 export const PLUGIN_VIEW_LOADERS: Record<string, () => Promise<unknown>> = {
+  "components/embedded/EmbeddedHardwarePanel.vue": () => import('../components/embedded/EmbeddedHardwarePanel.vue'),
   "views/AutomationWorkbench.vue": () => import('../views/AutomationWorkbench.vue'),
   "views/CareerWorkbench.vue": () => import('../views/CareerWorkbench.vue'),
   "views/ClipWorkbench.vue": () => import('../views/ClipWorkbench.vue'),

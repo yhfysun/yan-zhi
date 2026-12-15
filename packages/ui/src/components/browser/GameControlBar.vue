@@ -1,62 +1,120 @@
 <!--
-  游戏执行条（P2，2026-10-29）
+  AI 代玩控制条。
 
-  为什么是"条"而不是面板：游戏主体要占满画面，任何常驻大面板都会挡操作。
-  这条贴在浏览器视图下沿，做四件事：
-    · 读状态：调 browser_observe（引擎/场景/可交互节点），压成一行
-    · 一键开跑：按键序列 + 轮数 → browser_run_loop，一次调用跑完整段
-    · 置顶：默认关（切到别的应用不该一直挡在前面）
-    · 急停：发一次 Esc —— 主进程 run_loop 收到即中止并释放按键
-
-  ★ 不做轮询：每次交互才发一次请求，避免空烧 IPC 与脚本预算。
+  只呈现用户主流程：
+    · 让 AI 代玩 / 打开页面对话 / 收回；
+    · 分析游戏；
+    · 置顶窗口；
+    · 急停（始终可用）。
+  读状态、关弹窗、按键序列与手动循环属于开发调试能力，不进入用户界面。
 -->
 <template>
-  <div class="game-control-root">
-  <div class="game-bar">
-    <span class="dot" :class="dotClass"></span>
-    <span class="state">{{ stateText }}</span>
+  <div v-if="isGame" class="game-control-root">
+    <div class="game-bar">
+      <div class="gc-status" :title="statusDetail">
+        <span class="gc-status-icon" :class="statusTone">
+          <Bot :size="16" />
+        </span>
+        <div class="gc-status-copy">
+          <span class="gc-status-title">{{ statusTitle }}</span>
+          <span class="gc-status-detail">{{ statusDetail }}</span>
+        </div>
+      </div>
 
-    <button class="gb-btn" :disabled="busy" @click="readState">读状态</button>
-    <button class="gb-btn" :disabled="busy" title="关闭遮挡弹窗"
-            @click="dismissPopups">关弹窗</button>
-    <span class="readout" :title="readout">{{ readout }}</span>
+      <div class="gc-actions">
+        <template v-if="isGame">
+          <template v-if="handoffOn">
+            <button
+              class="gc-primary"
+              type="button"
+              title="打开右侧页面对话"
+              @click="openPageChat"
+            >
+              <MessageCircle :size="15" />
+              <span>打开对话</span>
+            </button>
+            <button
+              class="gc-btn"
+              type="button"
+              title="结束代玩，页面保持打开"
+              :disabled="handoffBusy"
+              @click="toggleHandoff"
+            >
+              <Power :size="14" />
+              <span>收回</span>
+            </button>
+          </template>
+          <button
+            v-else
+            class="gc-primary"
+            type="button"
+            title="把当前页面交给页面对话 AI 就地代玩"
+            :disabled="handoffBusy"
+            @click="toggleHandoff"
+          >
+            <Sparkles :size="15" />
+            <span>{{ handoffBusy ? '正在连接…' : '让 AI 代玩' }}</span>
+          </button>
 
-    <span class="spacer"></span>
+          <button
+            class="gc-btn gc-btn--analysis"
+            type="button"
+            :class="{ active: analysisOpen }"
+            :disabled="handoffBusy"
+            :aria-expanded="analysisOpen"
+            title="分析当前游戏并生成玩法/挂机思路"
+            @click="toggleAnalysis"
+          >
+            <ScanSearch :size="15" />
+            <span>{{ analysisOpen ? '收起分析' : '分析游戏' }}</span>
+          </button>
 
-    <input v-model="seq" class="gb-input gb-input--seq" spellcheck="false"
-           title="按键序列：Down, Space*800, Right+Up*600"
-           placeholder="Down,Left" />
-    <input v-model.number="rounds" class="gb-input gb-input--num" type="number" min="1" max="200"
-           title="轮数" />
-    <button class="gb-btn gb-btn--go" :disabled="busy" @click="runPlan">开跑</button>
+          <button
+            class="gc-icon-btn"
+            type="button"
+            :class="{ active: pinned }"
+            :disabled="!cw"
+            :aria-label="pinned ? '取消置顶窗口' : '置顶窗口'"
+            :title="pinned ? '取消置顶窗口' : '置顶窗口'"
+            @click="togglePin"
+          >
+            <component :is="pinned ? PinOff : Pin" :size="15" />
+          </button>
+        </template>
 
-    <button class="gb-btn" :disabled="!cw || busy" :title="pinned ? '取消置顶，别挡住其它应用' : '置顶，切到别的应用也不被遮住'"
-            @click="togglePin">{{ pinned ? '取消置顶' : '置顶' }}</button>
-    <!-- 显式移交（仅游戏窗）：把这一页交给智能体代玩，agent 才操作得到它 -->
-    <button v-if="isGame" class="gb-btn gb-btn--handoff" :class="{ on: handoffOn }"
-            :disabled="busy || handoffBusy"
-            :title="handoffOn ? '结束代玩，页面保持打开' : '把当前页交给页面对话智能体就地代玩'"
-            @click="toggleHandoff">{{ handoffOn ? '收回代玩' : '交给智能体代玩' }}</button>
-    <!-- 游戏分析（2026-12-13）：分析游戏 / 阵容搭配 / 挂机配方骨架，只读不改页面 -->
-    <button v-if="isGame" class="gb-btn gb-btn--analyze" :class="{ on: analysisOpen }"
-            title="分析这个游戏：类型 / 核心循环 / 阵容 / 挂机配方"
-            @click="analysisOpen = !analysisOpen">{{ analysisOpen ? '收起分析' : '分析游戏' }}</button>
-    <button class="gb-stop" :disabled="busy" @click="panic">急停 Esc</button>
-  </div>
-  <!-- 分析面板：贴在执行条上方，独立滚动，不挡游戏主体 -->
-  <GameAnalysisPanel
-    v-if="isGame && analysisOpen"
-    :tab-id="currentTabId"
-    :url="currentUrl"
-    :scope="scope"
-    @close="analysisOpen = false"
-  />
+        <button
+          class="gc-stop"
+          type="button"
+          :disabled="panicBusy"
+          title="停止 AI 代玩并发送 Esc（全局急停 Ctrl+Alt+Esc）"
+          @click="panic"
+        >
+          <Square :size="12" fill="currentColor" />
+          <span>急停</span>
+          <kbd>Esc</kbd>
+        </button>
+      </div>
+    </div>
+
+    <div v-if="analysisOpen" class="gc-analysis-layer">
+      <GameAnalysisPanel
+        :tab-id="currentTabId"
+        :url="currentUrl"
+        :title="currentTitle"
+        :scope="scope"
+        @close="analysisOpen = false"
+        @handoff="onAnalysisHandoff"
+      />
+
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { parseKeySequence } from '../../utils/gamePlan';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import {
+  Bot, MessageCircle, Pin, PinOff, Power, ScanSearch, Sparkles, Square,
+} from 'lucide-vue-next';
 // ★ 命名区分：局部 api = electronAPI.browserView（IPC 桥）；apiClient = 服务端 HTTP 客户端
 import { api as apiClient } from '../../api/client';
 import { usePageChatStore } from '../../stores/page-chat';
@@ -67,254 +125,228 @@ const props = withDefaults(defineProps<{ scope?: string }>(), { scope: 'page' })
 const isGame = computed(() => props.scope === 'game');
 const wantScope = computed(() => (props.scope === 'game' ? 'game' : 'page'));
 
-interface ObserveResult {
-  engines?: string[];
-  canvases?: Array<{ p?: string; w?: number; h?: number }>;
-  nodes?: { scene?: string; visited?: number; interactives?: unknown[] } | null;
-  grid?: string[] | null;
-  notes?: string[];
-  error?: string;
-}
-
-interface LoopResult {
-  steps?: number;
-  rounds?: number;
-  elapsedMs?: number;
-  aborted?: string | null;
-  results?: Record<string, unknown>;
-  error?: string;
-}
-
 const api = (window as any).electronAPI?.browserView;
 const cw = (window as any).electronAPI?.childWindow;
 const pageChat = usePageChatStore();
-const busy = ref(false);
+const panicBusy = ref(false);
 const pinned = ref(false);
-const stateText = ref('未读取');
-const readout = ref('点「读状态」看引擎与场景（不截图）');
+const stateText = ref('准备就绪');
+const readout = ref('分析当前游戏，或直接让 AI 代玩');
 const hasError = ref(false);
-/** 按键序列（语法见 title 与 parseKeySequence） */
-const seq = ref('Down,Left');
-const rounds = ref(10);
-/** 显式移交状态（主进程是唯一真相源，广播驱动） */
 const handoffOn = ref(false);
 const handoffBusy = ref(false);
 const handoffTabId = ref('');
 let offHandoff: (() => void) | undefined;
 
-// 游戏分析面板：当前 tab / url（打开面板时才取，避免无谓 IPC）
 const analysisOpen = ref(false);
 const currentTabId = ref('');
 const currentUrl = ref('');
-async function openAnalysis(): Promise<void> {
-  const id = await activeTabId();
-  currentTabId.value = id == null ? '' : String(id);
-  if (id != null) {
-    try { currentUrl.value = String(await api?.getUrl?.(id) || ''); } catch { currentUrl.value = ''; }
+const currentTitle = ref('');
+
+const statusTone = computed(() => {
+  if (hasError.value) return 'error';
+  if (handoffBusy.value || panicBusy.value) return 'busy';
+  if (handoffOn.value) return 'active';
+  return 'ready';
+});
+
+const statusTitle = computed(() => {
+  if (panicBusy.value) return '正在急停';
+  if (handoffBusy.value) return '正在连接 AI';
+  if (handoffOn.value) return 'AI 已接管当前页面';
+  if (hasError.value) return stateText.value || '需要处理';
+  return stateText.value || '准备就绪';
+});
+
+const statusDetail = computed(() => {
+  if (panicBusy.value) return '正在释放按键并中止当前页面任务';
+  if (handoffBusy.value) return '正在创建本页专属会话';
+  if (handoffOn.value) {
+    const streaming = !!currentTabId.value && pageChat.isStreaming(currentTabId.value);
+    return streaming ? '正在执行你的指令，可在右侧对话查看进度' : '在右侧对话中描述下一步，或打开对话';
   }
-}
-
-const dotClass = computed(() => (busy.value ? 'busy' : hasError.value ? 'err' : 'ok'));
-
-watch(analysisOpen, (on) => { if (on) void openAnalysis(); });
+  if (hasError.value) return readout.value || stateText.value;
+  if (analysisOpen.value) return '查看分析结果，或直接交给 AI 继续操作';
+  return readout.value || '分析当前游戏，或直接让 AI 代玩';
+});
 
 async function activeTabId(): Promise<string | number | null> {
   try {
     const r = await api.ensureActiveTab(wantScope.value);
-    // ★ 主进程的 ensureActiveTab 可能直接返回 tabId 字符串（'tab-1'），也可能返回对象 ——
-    //   只认 r.tabId 会让这里恒为 null（实测：执行条一直显示"还没有打开页面"）。
     if (typeof r === 'string' || typeof r === 'number') return r;
     return (r && (r.tabId ?? r.id)) ?? null;
   } catch { return null; }
 }
 
-async function readState() {
-  if (!api) return;
-  busy.value = true;
+async function syncActiveContext(force = false): Promise<string | number | null> {
+  if (!api) return null;
+  const id = await activeTabId();
+  if (id == null) {
+    currentTabId.value = '';
+    currentUrl.value = '';
+    currentTitle.value = '';
+    return null;
+  }
+  const key = String(id);
+  currentTabId.value = key;
+  if (force || !currentUrl.value) {
+    try { currentUrl.value = String(await api.getUrl?.(id) || ''); } catch { currentUrl.value = ''; }
+    try { currentTitle.value = String((await api.action(id, 'get_page_info', {}))?.title || ''); } catch { currentTitle.value = ''; }
+  }
+  return id;
+}
+
+async function toggleAnalysis(): Promise<void> {
+  if (analysisOpen.value) { analysisOpen.value = false; return; }
+  const id = await syncActiveContext(true);
+  if (id == null) {
+    stateText.value = '还没有打开页面';
+    readout.value = '先在上方地址栏打开一个网页游戏';
+    hasError.value = true;
+    return;
+  }
+  hasError.value = false;
+  analysisOpen.value = true;
+}
+
+/** 急停始终可用：同时中止右侧页面对话任务、发送 Esc，让 run_loop 在下一 guard 释放按键。 */
+async function panic(): Promise<void> {
+  if (!api || panicBusy.value) return;
+  panicBusy.value = true;
   hasError.value = false;
   try {
     const id = await activeTabId();
-    if (id == null) { stateText.value = '还没有打开页面'; readout.value = '先在上方地址栏输入网址，再点「读状态」'; hasError.value = true; return; }
-    const r: ObserveResult = await api.action(id, 'observe', {});
-    if (r?.error) { stateText.value = '读取失败'; readout.value = r.error.slice(0, 120); hasError.value = true; return; }
-    const engine = (r.engines && r.engines[0]) || '无引擎特征';
-    const scene = r.nodes?.scene ? `场景 ${r.nodes.scene}` : '无场景信息';
-    const nodes = r.nodes?.interactives ? `可交互 ${r.nodes.interactives.length}` : '';
-    const cv = r.canvases && r.canvases[0] ? `画布 ${r.canvases[0].w}×${r.canvases[0].h}` : '';
-    stateText.value = `${engine} · ${scene}`;
-    readout.value = [cv, nodes, r.grid ? '有网格' : '无网格'].filter(Boolean).join(' · ') || '（空）';
-  } catch (e: any) {
-    stateText.value = '读取异常';
-    readout.value = String(e?.message || e).slice(0, 120);
-    hasError.value = true;
-  } finally {
-    busy.value = false;
-  }
-}
-
-/**
- * 关弹窗：礼包/公告/充值弹窗会挡住画面、吞掉按键。
- * 主进程只点「关闭/知道了/跳过/稍后/取消/×」这类小按钮，不会点领取/购买。
- */
-async function dismissPopups(): Promise<number> {
-  if (!api) return 0;
-  try {
-    const id = await activeTabId();
-    if (id == null) return 0;
-    const r = await api.action(id, 'dismiss_overlays', {});
-    const n = Number(r && r.closed) || 0;
-    readout.value = n ? `已关闭 ${n} 个弹窗：${(r.closed_labels || []).join(' / ')}` : '没有找到可关闭的弹窗';
-    return n;
-  } catch (e: any) {
-    readout.value = String(e?.message || e).slice(0, 120);
-    return 0;
-  }
-}
-
-/**
- * 一键开跑：把「按键序列 + 轮数」变成一次 run_loop 调用。
- * 一次调用跑完整段是硬要求 —— 逐步调用每步都有 IPC 往返与页面稳定等待，
- * 而 run_script 同页 22 次就熔断，一局游戏撑不过十几步。
- */
-async function runPlan() {
-  if (!api) return;
-  const parsed = parseKeySequence(seq.value);
-  if (parsed.error) { stateText.value = '无法开跑'; readout.value = parsed.error; hasError.value = true; return; }
-  const n = Math.min(Math.max(Number(rounds.value) || 1, 1), 200);
-  const perRound = parsed.steps.reduce((s, st) => s + (st.type === 'hold' ? Math.max(0, st.ms || 0) : 120), 0) + 120;
-  const maxSeconds = Math.min(300, Math.max(5, Math.ceil((n * perRound) / 1000) + 5));
-
-  busy.value = true;
-  hasError.value = false;
-  stateText.value = `运行中 · ${n} 轮`;
-  readout.value = `${parsed.steps.length} 个动作/轮`;
-  try {
-    const id = await activeTabId();
-    if (id == null) { stateText.value = '还没有打开页面'; readout.value = '先在上方地址栏输入网址'; hasError.value = true; return; }
-    // 开跑前先关弹窗（主进程 run_loop 也会做一次；这里显式调一次是为了在 UI 上给回执）
-    let closed = 0;
-    try { const d = await api.action(id, 'dismiss_overlays', {}); closed = Number(d && d.closed) || 0; } catch { /* 不阻断开跑 */ }
-    if (closed) readout.value = `已关 ${closed} 个弹窗 · ${parsed.steps.length} 个动作/轮`;
-    const r: LoopResult = await api.action(id, 'run_loop', {
-      steps: parsed.steps,
-      rounds: n,
-      maxSeconds,
-    });
-    if (r?.error) { stateText.value = '开跑失败'; readout.value = r.error.slice(0, 120); hasError.value = true; return; }
-    const why = r.aborted ? ` · 停止于 ${r.aborted}` : '';
-    stateText.value = `完成 ${r.steps ?? 0} 步${why}`;
-    const res = r.results && Object.keys(r.results).length
-      ? ' · ' + JSON.stringify(r.results).slice(0, 90)
-      : '';
-    readout.value = `${r.elapsedMs ?? 0}ms${res}`;
-  } catch (e: any) {
-    stateText.value = '开跑异常';
-    readout.value = String(e?.message || e).slice(0, 120);
-    hasError.value = true;
-  } finally {
-    busy.value = false;
-  }
-}
-
-/**
- * 急停：向页面发一次真实 Esc。
- * 主进程 run_loop 监听 before-input-event，收到 Esc 即置 panic 位 →
- * 循环在下一个 guard 处退出，并在 finally 里释放所有还按着的键。
- */
-async function panic() {
-  if (!api) return;
-  busy.value = true;
-  try {
-    const id = await activeTabId();
-    if (id == null) { stateText.value = '还没有打开页面'; hasError.value = true; return; }
+    if (id == null) {
+      stateText.value = '还没有打开页面';
+      readout.value = '当前没有可停止的页面任务';
+      hasError.value = true;
+      return;
+    }
+    const key = String(id);
+    currentTabId.value = key;
+    if (pageChat.isStreaming(key)) void pageChat.stop(key);
     await api.action(id, 'press', { key: 'Escape', fast: true });
-    stateText.value = '已发急停（Esc）';
-    readout.value = '进行中的 run_loop 会立即中止并释放按键';
+    if (handoffOn.value) {
+      try {
+        await api.handoffRelease?.({
+          tabId: handoffTabId.value || key,
+          reason: 'panic',
+        });
+      } catch { /* 急停优先：释放失败不阻塞本地收口 */ }
+      handoffOn.value = false;
+      handoffTabId.value = '';
+    }
+    analysisOpen.value = false;
+    stateText.value = '已急停';
+    readout.value = '已停止页面对话任务、收回代玩，并发送 Esc 中止页面动作';
   } catch (e: any) {
     stateText.value = '急停失败';
     readout.value = String(e?.message || e).slice(0, 120);
     hasError.value = true;
   } finally {
-    busy.value = false;
+    panicBusy.value = false;
   }
 }
 
-onMounted(async () => {
-  if (!api) { stateText.value = '仅桌面端可用'; hasError.value = true; return; }
-  try { pinned.value = !!(await cw?.isAlwaysOnTop?.()); } catch { /* 老版本主进程无此接口 */ }
-  // 移交状态：先拉一次（可能在本组件挂载前就开始代玩了），再订阅广播
-  try {
-    const st = await api.getHandoff?.();
-    if (st && st.on) { handoffOn.value = true; handoffTabId.value = String(st.tabId || ''); }
-  } catch { /* 老版本主进程无此接口 */ }
-  try {
-    offHandoff = api.onHandoff?.((p: any) => {
-      handoffOn.value = !!(p && p.on);
-      handoffTabId.value = String((p && p.tabId) || '');
-    });
-  } catch { /* ignore */ }
-});
+async function openPageChat(): Promise<void> {
+  let id = currentTabId.value || handoffTabId.value;
+  if (!id) {
+    const active = await activeTabId();
+    id = active == null ? '' : String(active);
+  }
+  if (id) pageChat.requestDockOpen(id);
+}
 
-onBeforeUnmount(() => { try { offHandoff?.(); } catch { /* ignore */ } });
+async function onAnalysisHandoff(): Promise<void> {
+  analysisOpen.value = false;
+  if (handoffOn.value) await openPageChat();
+  else await toggleHandoff();
+}
 
 /**
- * 显式移交：把游戏窗当前这一页交给**本窗「页面对话」的会话**代玩。
- *
- * ★★ 语义修正（2026-11-15 用户拍板「游戏模式就是进游戏页让 AI 代玩，不该跑回聊天页」）：
- *   旧实现回落"主窗最近会话"，主窗没选会话就死路（「请先在主窗口打开一个会话」）——
- *   用户得专门跑到主窗聊天页，违背游戏模式的产品形态。现在移交目标 = 本 tab 的
- *   页面对话会话（没有就现建），用户在旁边面板直接发指令，agent 就地代玩。
- *   ★ 会话顺手升到 default 档：代玩 = 用户明确要 AI 动手，老会话若是 readonly 档
- *   （本修复之前建的全会话都是）点啥都被拒，移交等于白交。
+ * 显式移交：把游戏窗当前这一页交给本 tab 的页面对话会话。
+ * 成功后会主动打开右侧面板并写入一条引导，用户无需再猜下一步去哪里。
  */
-async function toggleHandoff() {
+async function toggleHandoff(): Promise<void> {
   if (!api) return;
   handoffBusy.value = true;
   hasError.value = false;
   try {
     if (handoffOn.value) {
+      const key = handoffTabId.value || currentTabId.value;
+      if (key && pageChat.isStreaming(key)) await pageChat.stop(key);
       const r = await api.handoffRelease?.({ tabId: handoffTabId.value || undefined, reason: 'user' });
       if (r && r.ok === false) {
         stateText.value = '收回失败';
         readout.value = String(r.error || '').slice(0, 120);
         hasError.value = true;
-      } else {
-        stateText.value = '已收回代玩';
-        readout.value = '智能体不再操作这一页；页面保持打开';
-      }
-    } else {
-      const id = await activeTabId();
-      if (id == null) {
-        stateText.value = '还没有打开页面';
-        readout.value = '先在上方地址栏输入网址，再点「交给智能体代玩」';
-        hasError.value = true;
         return;
       }
-      // ① 目标会话：本 tab 的页面对话会话（没有就现建；url/title 现取，历史入口要认得出是哪一页）
-      let convId = '';
-      try {
-        let url = ''; let title = '';
-        try { url = String(await api.getUrl?.(id) || ''); } catch { /* 取不到就按无名页建 */ }
-        try { title = String((await api.action(id, 'get_page_info', {}))?.title || ''); } catch { /* 同上 */ }
-        convId = await pageChat.ensureOwnConversation(String(id), { url, title });
-      } catch (e: any) {
-        stateText.value = '移交失败';
-        readout.value = `创建代玩会话失败：${String(e?.message || e).slice(0, 90)}`;
-        hasError.value = true;
-        return;
-      }
-      // ② 代玩 = 明确要 AI 动手：会话权限升到 default（幂等；老 readonly 会话不升就是白交）
-      try { await apiClient.patch(`/conversations/${encodeURIComponent(convId)}`, { permissionMode: 'default' }); } catch { /* 失败不阻断，后端闸门兜底 */ }
-      const r = await api.handoff?.({ tabId: id, convId });
-      if (!r || r.ok === false) {
-        stateText.value = '移交失败';
-        readout.value = String((r && r.error) || '未知原因').slice(0, 120);
-        hasError.value = true;
-      } else {
-        stateText.value = '已交给智能体';
-        readout.value = '在右侧「页面对话」发指令即可代玩；结束后点「收回代玩」';
-      }
+      handoffOn.value = false;
+      handoffTabId.value = '';
+      stateText.value = '已收回代玩';
+      readout.value = '智能体不再操作这一页；页面保持打开';
+      return;
     }
+
+    const id = await syncActiveContext(true);
+    if (id == null) {
+      stateText.value = '还没有打开页面';
+      readout.value = '先在上方地址栏打开一个网页游戏，再点「让 AI 代玩」';
+      hasError.value = true;
+      return;
+    }
+    const key = String(id);
+
+    // 移交前自动清理遮挡弹窗（主进程只点关闭/知道了/跳过/稍后，不碰领取/购买）。
+    let autoClosed = 0;
+    try {
+      const d = await api.action(id, 'dismiss_overlays', {});
+      autoClosed = Number(d && d.closed) || 0;
+    } catch { /* 清理失败不阻断移交，AI 仍可在页面内处理 */ }
+
+    let convId = '';
+    try {
+      convId = await pageChat.ensureOwnConversation(key, {
+        url: currentUrl.value,
+        title: currentTitle.value,
+      });
+    } catch (e: any) {
+      stateText.value = '移交失败';
+      readout.value = `创建代玩会话失败：${String(e?.message || e).slice(0, 90)}`;
+      hasError.value = true;
+      return;
+    }
+
+    try {
+      await apiClient.patch(`/conversations/${encodeURIComponent(convId)}`, { permissionMode: 'default' });
+    } catch { /* 失败不阻断，后端闸门兜底 */ }
+
+    const r = await api.handoff?.({ tabId: id, convId });
+    if (!r || r.ok === false) {
+      stateText.value = '移交失败';
+      readout.value = String((r && r.error) || '未知原因').slice(0, 120);
+      hasError.value = true;
+      return;
+    }
+
+    handoffOn.value = true;
+    handoffTabId.value = key;
+    currentTabId.value = key;
+    analysisOpen.value = false;
+    stateText.value = '已交给智能体';
+    readout.value = '在右侧页面对话中发出指令即可代玩；结束后点「收回」';
+    // 反复收回/移交不重复往对话里塞同一段引导；只在当前会话还没有接管提示时写一次。
+    const hasGuide = pageChat.stateOf(key).messages.some((m) => m.content.includes('AI 已接管当前页面'));
+    if (!hasGuide) {
+      pageChat.note(
+        key,
+        autoClosed
+          ? `已自动清理 ${autoClosed} 个遮挡弹窗，AI 已接管当前页面。直接告诉它要做什么，例如「先查看当前关卡和资源，再继续玩」。`
+          : 'AI 已接管当前页面。直接告诉它要做什么，例如「先查看当前关卡和资源，再继续玩」或「完成当前每日任务」。',
+      );
+    }
+    pageChat.requestDockOpen(key);
   } catch (e: any) {
     stateText.value = '移交异常';
     readout.value = String(e?.message || e).slice(0, 120);
@@ -324,59 +356,248 @@ async function toggleHandoff() {
   }
 }
 
-/** 置顶开关：默认关——切到别的应用时不该一直挡在前面 */
-async function togglePin() {
+async function togglePin(): Promise<void> {
   try {
     const r = await cw?.setAlwaysOnTop?.(!pinned.value);
     if (r && r.ok) pinned.value = !!r.on;
-  } catch { /* 静默：置顶是增强能力，失败不影响读状态/急停 */ }
+  } catch { /* 置顶失败不影响主流程 */ }
 }
+
+onMounted(async () => {
+  if (!api) {
+    stateText.value = '仅桌面端可用';
+    hasError.value = true;
+    return;
+  }
+  try { pinned.value = !!(await cw?.isAlwaysOnTop?.()); } catch { /* 老版本主进程无此接口 */ }
+  try {
+    const st = await api.getHandoff?.();
+    if (st && st.on) {
+      handoffOn.value = true;
+      handoffTabId.value = String(st.tabId || '');
+      currentTabId.value = handoffTabId.value;
+    }
+  } catch { /* 老版本主进程无此接口 */ }
+  try {
+    offHandoff = api.onHandoff?.((p: any) => {
+      const wasOn = handoffOn.value;
+      handoffOn.value = !!(p && p.on);
+      handoffTabId.value = String((p && p.tabId) || '');
+      if (p && p.tabId) currentTabId.value = String(p.tabId);
+      if (wasOn && !handoffOn.value && p?.reason === 'task-finished') {
+        stateText.value = '代玩任务已完成';
+        readout.value = '页面保持打开，可继续手动操作或再次让 AI 代玩';
+      }
+    });
+  } catch { /* ignore */ }
+  void syncActiveContext();
+});
+
+onBeforeUnmount(() => { try { offHandoff?.(); } catch { /* ignore */ } });
 </script>
 
 <style scoped>
-.game-control-root { display: flex; flex-direction: column; flex: none; min-height: 0; }
-.game-bar {
-  display: flex; align-items: center; gap: 8px;
-  padding: 6px 12px;
-  background: var(--yz-bar-bg, #0f151e);
-  border-top: 1px solid var(--yz-line, #202936);
-  font-size: 11.5px; color: var(--yz-text-2, #cdd6e2);
+.game-control-root {
+  position: relative;
   flex: none;
+  min-height: 0;
+  container-type: inline-size;
+  container-name: game-control;
 }
-.dot { width: 7px; height: 7px; border-radius: 50%; background: #4a5666; flex: none; }
-.dot.ok { background: #35c98a; }
-.dot.busy { background: #e8a33a; animation: gb-pulse 1s infinite; }
-.dot.err { background: #ff8d80; }
-@keyframes gb-pulse { 50% { opacity: .45; } }
-.state { font-weight: 600; white-space: nowrap; }
-.readout {
-  color: var(--yz-text-3, #8a97ab); overflow: hidden; text-overflow: ellipsis;
-  white-space: nowrap; max-width: 34vw; font-family: ui-monospace, Consolas, monospace;
+.game-bar {
+  min-height: 58px;
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--skin-surface-raised, var(--color-surface, #fff));
+  border-top: 1px solid color-mix(in srgb, var(--color-text, #1a1d24) 11%, transparent);
+  box-shadow: 0 -4px 18px color-mix(in srgb, var(--color-text, #1a1d24) 7%, transparent);
+  color: var(--color-text, #1a1d24);
 }
-.spacer { flex: 1; }
-.gb-input {
-  background: var(--yz-input-bg, #0b1017); border: 1px solid var(--yz-line, #232b37);
-  color: var(--yz-text-2, #cdd6e2); font-size: 11.5px; padding: 4px 8px; border-radius: 6px;
-  font-family: ui-monospace, Consolas, monospace; height: 26px;
+.gc-status {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
 }
-.gb-input:focus { outline: none; border-color: #3a4a66; }
-.gb-input--seq { width: 132px; }
-.gb-input--num { width: 56px; text-align: center; }
-.gb-btn, .gb-stop {
-  border: 1px solid var(--yz-line, #232b37); background: var(--yz-btn-bg, #12161d);
-  color: var(--yz-text-2, #cdd6e2); font-size: 11.5px; padding: 4px 10px;
-  border-radius: 6px; cursor: pointer; font-family: inherit; white-space: nowrap;
+.gc-status-icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-text, #1a1d24) 6%, transparent);
+  color: var(--color-text-secondary, #5a6272);
+  transition: background var(--motion-base, 180ms) ease, color var(--motion-base, 180ms) ease;
 }
-.gb-btn:hover { background: #1b2230; }
-.gb-btn:disabled, .gb-stop:disabled { opacity: .5; cursor: default; }
-.gb-btn--go { border-color: #2f6e55; background: #0e1b17; color: #7fd4a8; }
-.gb-btn--go:hover:not(:disabled) { background: #12241e; }
-.gb-btn--handoff { border-color: #3a4a66; background: #101826; color: #9db7e0; }
-.gb-btn--handoff:hover:not(:disabled) { background: #152133; }
-.gb-btn--handoff.on { border-color: #7a5a2a; background: #2a2012; color: #e8c07a; }
-.gb-btn--analyze { border-color: #35566e; background: #101c26; color: #8fc4e8; }
-.gb-btn--analyze:hover:not(:disabled) { background: #152533; }
-.gb-btn--analyze.on { border-color: #6a4a8a; background: #20152a; color: #c9a0e8; }
-.gb-stop { border-color: #5c2b2b; background: #2a1618; color: #ff8d80; }
-.gb-stop:hover:not(:disabled) { background: #3a1c1e; }
+.gc-status-icon.ready { color: var(--color-success, #2e7d5b); background: color-mix(in srgb, var(--color-success, #2e7d5b) 10%, transparent); }
+.gc-status-icon.active { color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 12%, transparent); }
+.gc-status-icon.busy { color: var(--color-warning); background: color-mix(in srgb, var(--color-warning) 12%, transparent); }
+.gc-status-icon.error { color: var(--color-danger); background: color-mix(in srgb, var(--color-danger) 11%, transparent); }
+.gc-status-icon.busy svg { animation: gc-pulse 1.2s ease-in-out infinite; }
+.gc-status-copy {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.gc-status-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text, #1a1d24);
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.gc-status-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-secondary, #5a6272);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.gc-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.gc-primary,
+.gc-btn,
+.gc-icon-btn,
+.gc-stop {
+  height: 32px;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition:
+    background var(--motion-fast, 120ms) ease,
+    border-color var(--motion-fast, 120ms) ease,
+    color var(--motion-fast, 120ms) ease;
+}
+.gc-primary {
+  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 11%, var(--skin-surface-raised, #fff));
+  color: var(--color-primary);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.gc-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-primary) 17%, var(--skin-surface-raised, #fff));
+}
+.gc-btn {
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid color-mix(in srgb, var(--color-text, #1a1d24) 11%, transparent);
+  background: transparent;
+  color: var(--color-text-secondary, #5a6272);
+  white-space: nowrap;
+}
+.gc-btn:hover:not(:disabled),
+.gc-icon-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-text, #1a1d24) 6%, transparent);
+  color: var(--color-text, #1a1d24);
+}
+.gc-btn.active,
+.gc-icon-btn.active {
+  border-color: color-mix(in srgb, var(--color-primary) 32%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  color: var(--color-primary);
+}
+.gc-icon-btn {
+  width: 32px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid color-mix(in srgb, var(--color-text, #1a1d24) 11%, transparent);
+  background: transparent;
+  color: var(--color-text-secondary, #5a6272);
+}
+.gc-stop {
+  padding: 0 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 32%, transparent);
+  background: color-mix(in srgb, var(--color-danger) 8%, var(--skin-surface-raised, #fff));
+  color: var(--color-danger);
+  font-weight: 650;
+  white-space: nowrap;
+}
+.gc-stop:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-danger) 15%, var(--skin-surface-raised, #fff));
+}
+.gc-stop kbd {
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 26%, transparent);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--color-danger) 6%, transparent);
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 10px;
+  line-height: 1.35;
+}
+.gc-primary:disabled,
+.gc-btn:disabled,
+.gc-icon-btn:disabled,
+.gc-stop:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+.gc-primary:focus-visible,
+.gc-btn:focus-visible,
+.gc-icon-btn:focus-visible,
+.gc-stop:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--color-primary) 58%, transparent);
+  outline-offset: 2px;
+}
+
+.gc-analysis-layer {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 8px);
+  z-index: 300;
+  width: min(470px, calc(100vw - 24px));
+  max-height: min(560px, calc(100vh - 84px));
+}
+.gc-analysis-layer > * {
+  min-height: 0;
+}
+@keyframes gc-pulse {
+  50% { opacity: 0.42; }
+}
+
+@container game-control (max-width: 760px) {
+  .gc-status-detail { display: none; }
+  .gc-btn--analysis span { display: none; }
+  .gc-btn--analysis { width: 32px; padding: 0; }
+}
+@container game-control (max-width: 600px) {
+  .game-bar { padding-inline: 9px; gap: 8px; }
+  .gc-status-icon { display: none; }
+  .gc-status-title { font-size: 12px; }
+  .gc-stop kbd { display: none; }
+}
+@container game-control (max-width: 480px) {
+  .gc-status-copy { display: none; }
+  .gc-primary { width: 34px; padding: 0; }
+  .gc-primary span { display: none; }
+  .gc-btn span { display: none; }
+  .gc-btn { width: 32px; padding: 0; }
+  .gc-stop span { display: none; }
+  .gc-stop { width: 32px; padding: 0; }
+}
 </style>

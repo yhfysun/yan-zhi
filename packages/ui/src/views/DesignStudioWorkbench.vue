@@ -401,6 +401,26 @@
             >
               <Sparkles :size="14" />{{ state.domain === 'mechanical' ? 'AI 工程师' : 'AI 设计师' }}
             </button>
+            <button
+              v-if="isBuildingDomain && state.viewMode === '2d'"
+              type="button"
+              role="tab"
+              :aria-selected="rightTab === 'quality'"
+              :class="{ active: rightTab === 'quality' }"
+              @click="rightTab = 'quality'"
+            >
+              <ShieldCheck :size="14" />质量复核
+            </button>
+            <button
+              v-if="isBuildingDomain"
+              type="button"
+              role="tab"
+              :aria-selected="rightTab === 'assets'"
+              :class="{ active: rightTab === 'assets' }"
+              @click="rightTab = 'assets'"
+            >
+              <Images :size="14" />素材
+            </button>
           </div>
           <button type="button" title="收起检查器" aria-label="收起检查器" @click="rightOpen = false">
             <PanelRightClose :size="15" />
@@ -678,6 +698,14 @@
               <strong>HDRI · PBR · GLTF</strong>
             </div>
           </section>
+        </div>
+
+        <div v-else-if="rightTab === 'quality'" class="ds-inspector">
+          <DesignStudioQuality @focus="onQualityFocus" />
+        </div>
+
+        <div v-else-if="rightTab === 'assets'" class="ds-inspector">
+          <DesignStudioAssets />
         </div>
 
         <DesignStudioAssistant
@@ -973,7 +1001,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
   Aperture,
   Box,
@@ -997,6 +1025,7 @@ import {
   LayoutDashboard,
   Map,
   Maximize2,
+  Images,
   MousePointer2,
   PanelLeft,
   PanelLeftClose,
@@ -1006,6 +1035,7 @@ import {
   RotateCcw,
   Ruler,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Sofa,
   Sparkles,
@@ -1114,6 +1144,8 @@ import DesignStudioScene from '../components/design-studio/DesignStudioScene.vue
 import MechanicalDrawing from '../components/design-studio/MechanicalDrawing.vue';
 import DesignStudioSitePanel from '../components/design-studio/DesignStudioSitePanel.vue';
 import DesignStudioPlanMatcher from '../components/design-studio/DesignStudioPlanMatcher.vue';
+import DesignStudioQuality from '../components/design-studio/DesignStudioQuality.vue';
+import DesignStudioAssets from '../components/design-studio/DesignStudioAssets.vue';
 import type { DesignFloorplanRecord } from '@yan-zhi/shared';
 import { RESOLUTION_PRESETS } from '../components/design-studio/offlineRender';
 
@@ -1136,6 +1168,7 @@ type SceneExpose = {
 
 type PlanExpose = {
   resetView: () => void;
+  focusTarget: (kind: 'wall' | 'opening', id: string) => void;
 };
 
 type WorkspaceState = {
@@ -1192,6 +1225,22 @@ function onPicked(kind: 'wall' | 'opening' | 'furniture' | 'room', id: string): 
   state.selectedObjectId = id;
   rightOpen.value = true;
   persist();
+}
+
+/** 质量复核「定位」→ 切到对应楼层、选中对象、跳回编辑器高亮那面墙 / 那个门窗 */
+async function onQualityFocus(payload: { floor: string; target: { type: 'wall' | 'opening'; id: string } }): Promise<void> {
+  const { floor, target } = payload;
+  if (allPlanFloors().includes(floor as never) && state.floor !== floor) {
+    setFloor(floor as never);
+  }
+  if (state.viewMode !== '2d') setViewMode('2d');
+  state.selectedObjectId = target.id;
+  rightTab.value = 'inspector';
+  rightOpen.value = true;
+  persist();
+  await nextTick();
+  const activePlan = lead.value === 'ai' ? aiPlanRef.value : planRef.value;
+  activePlan?.focusTarget(target.type, target.id);
 }
 
 /** 双击进入编辑模式 */
@@ -1698,7 +1747,7 @@ function downloadRender(job: RenderJob): void {
 }
 const leftOpen = ref(false);
 const rightOpen = ref(false);
-const rightTab = ref<'inspector' | 'assistant'>('inspector');
+const rightTab = ref<'inspector' | 'assistant' | 'quality' | 'assets'>('inspector');
 const treeSearch = ref('');
 const collapsedSections = ref(new Set<string>());
 const proposalDismissed = ref(false);

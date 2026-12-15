@@ -189,6 +189,9 @@ vi.mock('../src/db.js', () => ({
   getLatestMessageSummary: () => null,
   insertMessageSummary: () => "sum_test",
   hasSqliteVec: false,
+  getRuntimeWindow: () => null,
+  recordTokenSuccess: () => {},
+  recordTokenOverflow: () => {},
 }));
 vi.mock('@yan-zhi/core', () => ({
   // 2026-12-05：artifact-hooks 在模块加载期建 conversation_file 级联触发器，
@@ -295,7 +298,7 @@ describe('记忆注入（端到端）', () => {
     const unsub = subscribe(taskId, () => {});
     const result = await waitForTaskDone(taskId);
     unsub();
-    expect(result.status).toBe('completed');
+    expect(result.status, result.error).toBe('completed');
 
     // system prompt 出现「相关记忆」段，且包含相关记忆、不包含无关记忆
     const sys = hoisted.capturedSystemPrompts[0] || '';
@@ -337,7 +340,7 @@ describe('记忆注入（端到端）', () => {
     const unsub = subscribe(taskId, () => {});
     const result = await waitForTaskDone(taskId);
     unsub();
-    expect(result.status).toBe('completed');
+    expect(result.status, result.error).toBe('completed');
 
     const sys = hoisted.capturedSystemPrompts[0] || '';
     expect(sys).not.toContain('## 相关记忆');
@@ -399,7 +402,7 @@ describe('记忆注入（端到端）', () => {
     const unsub = subscribe(taskId, () => {});
     const result = await waitForTaskDone(taskId);
     unsub();
-    expect(result.status).toBe('completed');
+    expect(result.status, result.error).toBe('completed');
 
     const sys = hoisted.capturedSystemPrompts[0] || '';
     expect(sys).not.toContain('## 相关记忆');

@@ -13,9 +13,10 @@ import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../auth.js';
 import {
   getCostBudgetConfig, getConversationUsage, summarizeByModel, summarizeBySource, listUsageEvents,
+  getTaskBudgetConfig,
 } from '../services/usage-ledger.js';
 import { db } from '../db.js';
-import type { CostBudgetConfig } from '@yan-zhi/shared';
+import type { CostBudgetConfig, TaskBudgetConfig } from '@yan-zhi/shared';
 
 const router = Router();
 router.use(authMiddleware);
@@ -49,6 +50,27 @@ router.put('/', (req: Request, res: Response) => {
   db.prepare(
     'INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
   ).run('cost_budget', JSON.stringify(cfg), Date.now());
+  res.json({ data: cfg });
+});
+
+// ── 任务预算（2026-12-15）：就一个金额 ¥，全局默认层，默认 0=不自动停 ──
+function sanitizeTaskBudget(input: unknown): TaskBudgetConfig {
+  const d = getTaskBudgetConfig();
+  const n = Number((input as any)?.maxCostCny);
+  return { maxCostCny: Number.isFinite(n) ? Math.min(1e9, Math.max(0, n)) : d.maxCostCny };
+}
+
+// GET /api/cost-budget/task-budget —— 全局任务预算配置
+router.get('/task-budget', (_req: Request, res: Response) => {
+  res.json({ data: getTaskBudgetConfig() });
+});
+
+// PUT /api/cost-budget/task-budget —— 保存（判定前现读，改了下轮即生效）
+router.put('/task-budget', (req: Request, res: Response) => {
+  const cfg = sanitizeTaskBudget(req.body);
+  db.prepare(
+    'INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at',
+  ).run('task_budget', JSON.stringify(cfg), Date.now());
   res.json({ data: cfg });
 });
 

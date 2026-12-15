@@ -417,11 +417,11 @@ function openCurrentWork(): void {
 }
 
 function openNotes(): void {
-  if (route.path.startsWith('/notes')) {
-    requestMobileTabRoot('notes');
+  if (route.path.startsWith('/efficiency') || route.path.startsWith('/notes')) {
+    requestMobileTabRoot('efficiency');
     return;
   }
-  void router.push('/notes').catch(() => {});
+  void router.push('/efficiency').catch(() => {});
 }
 
 function openNews(): void {
@@ -462,11 +462,11 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
     },
     {
       key: 'notes',
-      label: '笔记',
+      label: '效率',
       icon: Notebook,
       kind: 'action',
-      path: '/notes',
-      active: route.path.startsWith('/notes'),
+      path: '/efficiency',
+      active: route.path.startsWith('/efficiency') || route.path.startsWith('/notes'),
       run: openNotes,
     },
     ...(learningVisible ? [{

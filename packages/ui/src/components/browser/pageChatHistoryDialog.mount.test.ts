@@ -217,11 +217,25 @@ describe('★ P3-5：打开 / 删除（真挂载）', () => {
 describe('★ 面板入口：历史 / 技能（PageChatDock 源码契约）', () => {
   const DOCK = readFileSync(resolve(__dirname, 'PageChatDock.vue'), 'utf8');
 
-  it('头部有「历史」「技能」两个入口，且都挂上了对应弹窗', () => {
-    expect(DOCK).toContain('🕘 历史');
-    expect(DOCK).toContain('✨ 技能');
+  it('头部保留历史入口，低频操作收进更多菜单，且都挂上了对应弹窗', () => {
+    expect(DOCK).toContain('title="历史页面会话"');
+    expect(DOCK).toContain('<Clock />');
+    expect(DOCK).toContain('command="distill"');
+    expect(DOCK).toContain('command="commands"');
+    expect(DOCK).toContain('command="clear"');
+    expect(DOCK).toContain('<MagicStick />');
     expect(DOCK, '★ 历史弹窗没挂载 ⇒ 按钮点了没反应').toContain('<PageChatHistoryDialog');
     expect(DOCK, '★ 蒸馏弹窗没挂载 ⇒「总结成 skill」按钮点了没反应').toContain('<DistillDialog');
+  });
+
+  it('面板头部不再堆满文字按钮，输入区使用独立模型按钮避免 320px 溢出', () => {
+    expect(DOCK).toContain('pcd-new-btn');
+    expect(DOCK).not.toContain('🕘 历史');
+    expect(DOCK).not.toContain('✨ 技能');
+    expect(DOCK).toContain('class="pcd-composer"');
+    expect(DOCK).toContain('class="pcd-model-btn"');
+    expect(DOCK).not.toContain('pcd-hint');
+    expect(DOCK).toContain("PANEL_DEFAULT = 380");
   });
 
   it('★ 蒸馏素材走 distillMessagesOf（过滤掉"已停止"这类本地面板提示）', () => {

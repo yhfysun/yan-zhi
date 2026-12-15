@@ -110,6 +110,7 @@ const mobileDetailCategoryId = ref('');
 const mobileDetailError = ref('');
 
 // 视图：__all__ / __starred__ / __plan__ / __none__（未分类）/ 分类 id
+const SHOW_PLAN_VIEW = false; // 已迁移到效率中心「任务」段；P2 删除视图代码
 const leftSel = ref<string>('__all__');
 const q = ref('');
 const sort = ref<'updated' | 'created' | 'plan'>('updated');
@@ -1148,7 +1149,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
         <button type="button" :class="{ active: leftSel === '__starred__' }" @click="selectLeft('__starred__')">
           <Star :size="15" /><span>收藏</span>
         </button>
-        <button type="button" :class="{ active: leftSel === '__plan__' }" @click="selectLeft('__plan__')">
+        <button v-if="SHOW_PLAN_VIEW" type="button" :class="{ active: leftSel === '__plan__' }" @click="selectLeft('__plan__')">
           <CalendarDays :size="15" /><span>计划</span>
         </button>
       </nav>
@@ -1400,7 +1401,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
         <div class="np-empty-actions">
           <button class="np-primary" @click="createNew('note')"><Plus :size="15" />记笔记</button>
           <button class="np-mini" :disabled="recordingState !== 'idle'" @click="startNoteRecording"><Mic :size="15" />录音速记</button>
-          <button class="np-mini" @click="createNew('plan')"><CalendarDays :size="15" />建计划</button>
+          <button v-if="SHOW_PLAN_VIEW" class="np-mini" @click="createNew('plan')"><CalendarDays :size="15" />建计划</button>
         </div>
       </div>
     </section>

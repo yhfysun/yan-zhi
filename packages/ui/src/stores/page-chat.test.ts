@@ -271,3 +271,14 @@ describe('★ P3-6 目标页锁定：任务期间钉住那一页，收尾解锁'
     expect(store.stateOf('tab-1').pinnedTabId).toBe('');
   });
 });
+
+describe('★ 游戏窗请求打开页面对话', () => {
+  it('每次 requestDockOpen 递增序号并记录目标 tab，供 BrowserPanel 即时响应', () => {
+    const store = usePageChatStore();
+    const before = store.dockOpenRequest.seq;
+    store.requestDockOpen('tab-game-1');
+    expect(store.dockOpenRequest).toEqual({ tabId: 'tab-game-1', seq: before + 1 });
+    store.requestDockOpen('tab-game-2');
+    expect(store.dockOpenRequest).toEqual({ tabId: 'tab-game-2', seq: before + 2 });
+  });
+});

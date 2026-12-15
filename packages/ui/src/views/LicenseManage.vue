@@ -15,7 +15,7 @@
   布局（2026-11-02，P1-2）：左侧分组列表 + 右侧详情容器，宽屏可拖拽；窄屏列表横向排列。
 -->
 <template>
-  <PageFrame title="授权管理" subtitle="查看当前授权状态，或更换授权码" :scroll="false" :pad="false">
+  <PageFrame compact title="授权管理" subtitle="查看当前授权状态，或更换授权码" :scroll="false" :pad="false">
     <div class="lic-body">
       <aside class="lic-nav" :style="{ width: wide ? navW + 'px' : '' }">
         <button

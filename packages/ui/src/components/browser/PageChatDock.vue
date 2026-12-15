@@ -12,76 +12,151 @@
        browser_navigate 原地建绑定），见 utils/pageContext.ts 的 buildPageTaskPrompt。
 -->
 <template>
-  <div
+  <aside
     class="page-chat-dock"
     :class="{ 'is-resizing': resizing }"
     :style="{ width: panelWidth + 'px' }"
     data-yz-annotate-id="browser-page-chat"
     data-yz-annotate-label="页面对话"
+    aria-label="页面对话"
   >
-    <!-- 左边缘拖拽手柄：320–560px，双击复位（2026-12-13 用户「不能拖动变宽」） -->
     <div
       class="pcd-resizer"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="调整页面对话宽度"
       title="拖动调整宽度 · 双击复位"
       @mousedown.stop.prevent="startResize"
       @dblclick.stop.prevent="resetWidth"
     ></div>
-    <!-- 头部：归属 + 历史/技能 + 指令入口 + 清空/收起 -->
-    <div class="pcd-head">
-      <span class="pcd-title">💬 页面对话</span>
-      <span class="pcd-scope" :title="scopeHint">{{ isOwnConv ? '本页专属会话' : '当前会话' }}</span>
-      <!-- 按钮组单独成容器并允许换行：面板只有 340px 宽，按钮多了之后
-           "一个 flex:1 的 spacer + 一堆按钮" 会把按钮挤成竖排或直接溢出 -->
-      <div class="pcd-head-actions">
-        <!-- P3-4 自愈：脚本刚跑失败才出现（只出文本、不自动执行、不改指令库） -->
-        <button
-          v-if="state.repairHint" class="pcd-icon-btn repair"
-          title="让 AI 给出修正版脚本"
-          :disabled="state.streaming || convBusy" @click="onRepairScript"
-        >🛠 修复脚本</button>
-        <button class="pcd-icon-btn" title="历史页面会话" @click="historyVisible = true">🕘 历史</button>
-        <button
-          class="pcd-icon-btn" title="蒸馏为 Skill"
-          :disabled="!distillMessages.length" @click="distillVisible = true"
-        >✨ 技能</button>
-        <button class="pcd-icon-btn" title="页面指令" @click="$emit('manage')">指令</button>
-        <button class="pcd-icon-btn" title="新建对话（旧的保留在历史里）" @click="onNew">＋新建</button>
-        <button class="pcd-icon-btn" :disabled="!state.messages.length" title="清空本页对话并断开上下文（不可撤销）" @click="onClear">清空</button>
-        <button class="pcd-icon-btn" title="收起面板" @click="$emit('close')"><el-icon :size="14"><Close /></el-icon></button>
-      </div>
-    </div>
 
-    <!-- 消息流 -->
+    <header class="pcd-head">
+      <div class="pcd-head-main">
+        <span class="pcd-avatar" aria-hidden="true">
+          <el-icon :size="15"><ChatDotRound /></el-icon>
+        </span>
+        <div class="pcd-heading">
+          <div class="pcd-title">页面对话</div>
+          <div class="pcd-subtitle" :title="scopeHint">
+            <span class="pcd-status-dot" :class="{ busy: state.streaming }"></span>
+            <span class="pcd-subtitle-text">{{ contextLabel }}</span>
+          </div>
+        </div>
+      </div>
+      <div class="pcd-head-actions">
+        <button
+          class="pcd-new-btn"
+          type="button"
+          title="新建对话（旧的保留在历史里）"
+          @click="onNew"
+        >
+          <el-icon :size="13"><Plus /></el-icon>
+          <span>新建</span>
+        </button>
+        <button
+          class="pcd-icon-btn"
+          type="button"
+          title="历史页面会话"
+          aria-label="历史页面会话"
+          @click="historyVisible = true"
+        >
+          <el-icon :size="15"><Clock /></el-icon>
+        </button>
+        <el-dropdown
+          trigger="click"
+          placement="bottom-end"
+          popper-class="pcd-more-popper"
+          @command="onMoreCommand"
+        >
+          <button class="pcd-icon-btn" type="button" title="更多操作" aria-label="更多操作">
+            <el-icon :size="15"><MoreFilled /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="commands">
+                <el-icon><Setting /></el-icon>页面指令
+              </el-dropdown-item>
+              <el-dropdown-item command="distill" :disabled="!distillMessages.length">
+                <el-icon><MagicStick /></el-icon>总结为技能
+              </el-dropdown-item>
+              <el-dropdown-item
+                command="clear"
+                divided
+                :disabled="!state.messages.length"
+              >
+                <el-icon><Delete /></el-icon>清空对话
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <button
+          class="pcd-icon-btn"
+          type="button"
+          title="收起面板"
+          aria-label="收起面板"
+          @click="$emit('close')"
+        >
+          <el-icon :size="15"><Close /></el-icon>
+        </button>
+      </div>
+    </header>
+
     <div ref="listRef" class="pcd-list" @scroll="onListScroll">
+      <div v-if="state.repairHint" class="pcd-repair">
+        <span>上一条脚本执行失败，可以让 AI 给出修正版。</span>
+        <button
+          type="button"
+          :disabled="state.streaming || convBusy"
+          @click="onRepairScript"
+        >
+          <el-icon :size="13"><MagicStick /></el-icon>
+          修复脚本
+        </button>
+      </div>
+
       <div v-if="!state.messages.length" class="pcd-empty">
-        <p class="pcd-empty-title">就这个页面聊点什么</p>
-        <p class="pcd-empty-sub">问答 / 点击 / 填写这类轻任务在这里就地做；跨页操作、数据分析请走工具栏「移交给主智能体」。</p>
-        <template v-if="matchedCmds.length">
+        <div class="pcd-empty-icon" aria-hidden="true">
+          <el-icon :size="22"><ChatDotRound /></el-icon>
+        </div>
+        <p class="pcd-empty-title">问问这一页</p>
+        <p class="pcd-empty-sub">总结内容、查找信息，或直接让它操作当前页面。</p>
+        <div v-if="matchedCmds.length" class="pcd-command-block">
+          <div class="pcd-command-label">可用指令</div>
           <div class="pcd-chips">
             <button
-              v-for="c in matchedCmds" :key="c.pageCommandId" class="pcd-chip" type="button"
+              v-for="c in matchedCmds"
+              :key="c.pageCommandId"
+              class="pcd-chip"
+              type="button"
               :class="{ 'is-script': c.pageKind === 'script' }"
               :title="chipTitle(c)"
-              :disabled="state.streaming || convBusy" @click="runDef(c)"
-            >{{ c.pageKind === 'script' ? '⚙ ' : '' }}{{ c.name }}</button>
+              :disabled="state.streaming || convBusy"
+              @click="runDef(c)"
+            >
+              <span class="pcd-chip-name">{{ c.name }}</span>
+              <span v-if="c.pageKind === 'script'" class="pcd-chip-kind">脚本</span>
+            </button>
           </div>
-        </template>
-        <template v-else>
-          <p class="pcd-empty-sub">当前页面暂无匹配指令。</p>
-          <button class="pcd-chip" type="button" @click="$emit('manage')">新建指令</button>
-        </template>
-        <p v-if="cmdsStore.warning" class="pcd-warn">⚠️ {{ cmdsStore.warning }}</p>
+        </div>
+        <div v-else class="pcd-no-command">
+          <span>当前页面暂无匹配指令</span>
+          <button type="button" @click="$emit('manage')">新建指令</button>
+        </div>
+        <p v-if="cmdsStore.warning" class="pcd-warn">{{ cmdsStore.warning }}</p>
       </div>
+
       <div
-        v-for="m in state.messages" :key="m.id"
-        class="pcd-msg" :class="[m.role === 'user' ? 'is-user' : 'is-assistant', { 'is-note': m.error }]"
+        v-for="m in state.messages"
+        :key="m.id"
+        class="pcd-msg"
+        :class="[m.role === 'user' ? 'is-user' : 'is-assistant', { 'is-note': m.error }]"
       >
-        <!-- 错误/提示泡可折叠（2026-11-15 用户「聊天页面UI真的需要优化」）：
-             授权指引/委派失败这类长说明只露首行，点开再看 —— 不再整屏刷错误 */
-        -->
         <div v-if="m.error" class="pcd-note" :class="`is-${m.errorKind || 'error'}`">
           <div class="pcd-note-line" v-html="renderMarkdown(firstLine(m.content))"></div>
-          <div v-if="m.content !== firstLine(m.content)" class="pcd-note-more" v-html="renderMarkdown(m.content)"></div>
+          <details v-if="m.content !== firstLine(m.content)" class="pcd-note-more">
+            <summary>查看详情</summary>
+            <div v-html="renderMarkdown(m.content)"></div>
+          </details>
           <div v-if="m.errorKind === 'interrupted'" class="pcd-note-actions">
             <button class="pcd-note-act" @click="onSend()">重试上一条</button>
           </div>
@@ -99,9 +174,8 @@
       </div>
     </div>
 
-    <!-- 工具活动条（2026-11-15 用户「工具调用参考聊天模式」）：与主对话浏览器步骤条同款，
-         名称+人话+状态的小字流水，不把工具调用灌进消息流 -->
     <div v-if="state.tools.length" class="pcd-tools">
+      <div class="pcd-tools-head">页面操作</div>
       <div v-for="(t, i) in state.tools" :key="i" class="pcd-tool">
         <span class="pcd-tool-dot" :class="t.status"></span>
         <span class="pcd-tool-label" :title="t.name">{{ t.label }}</span>
@@ -109,30 +183,26 @@
       </div>
     </div>
 
-    <!-- 输入区 -->
-    <div class="pcd-input-row">
+    <div class="pcd-composer">
       <textarea
         v-model="draft"
         class="pcd-input"
         rows="2"
-        :disabled="state.streaming"
+        :disabled="state.streaming || convBusy"
         :placeholder="inputPlaceholder"
         @keydown.enter.exact.prevent="onSend()"
       ></textarea>
-      <!-- 模型切换（2026-11-15）：与办公聊天输入框**同款同位** —— 底部工具条上、发送键旁
-           （第一版独立占一行被用户打回「UI还是不对」）。形态 = 胶囊按钮 + 搜索 + 平台分组弹层，
-           modelGroups 复用 useChat 那份（同一实现，不另写一套） -->
-      <div class="pcd-actions">
+      <div class="pcd-composer-foot">
         <el-popover
           v-model:visible="modelPopOpen"
           placement="top-start" :width="260" trigger="click" :show-arrow="false"
-          popper-class="model-select-popper"
+          popper-class="model-select-popper pcd-model-popper"
         >
           <template #reference>
-            <button type="button" class="model-select-btn" :title="`模型：${currentModelName}`">
-              <el-icon :size="13"><Cpu /></el-icon>
-              <span class="model-select-name">{{ currentModelName }}</span>
-              <el-icon :size="11"><ArrowDown /></el-icon>
+            <button type="button" class="pcd-model-btn" :title="`模型：${currentModelName}`">
+              <el-icon :size="14"><Cpu /></el-icon>
+              <span class="pcd-model-name">{{ currentModelName }}</span>
+              <el-icon class="pcd-model-caret" :size="11"><ArrowDown /></el-icon>
             </button>
           </template>
           <div class="pop-select-list pop-select-models">
@@ -161,12 +231,27 @@
             </div>
           </div>
         </el-popover>
-        <span class="pcd-hint">Enter 发送 · Shift+Enter 换行</span>
-        <button v-if="state.streaming" class="pcd-btn stop" @click="onStop">■ 停止</button>
         <button
-          v-else class="pcd-btn send"
-          :disabled="!draft.trim() || convBusy" @click="onSend()"
-        >发送</button>
+          v-if="state.streaming"
+          class="pcd-send stop"
+          type="button"
+          title="停止生成"
+          @click="onStop"
+        >
+          <el-icon :size="13"><VideoPause /></el-icon>
+          <span>停止</span>
+        </button>
+        <button
+          v-else
+          class="pcd-send"
+          type="button"
+          title="发送"
+          :disabled="!draft.trim() || convBusy"
+          @click="onSend()"
+        >
+          <el-icon :size="13"><Promotion /></el-icon>
+          <span>发送</span>
+        </button>
       </div>
     </div>
 
@@ -183,12 +268,15 @@
          ★ 只喂**真正的对话**（distillMessagesOf 丢掉"已停止/漂移告警"这类本地面板提示），
            否则用户存出来的技能里会多出一条莫名其妙的运维步骤。 -->
     <DistillDialog v-model:visible="distillVisible" :messages="distillMessages" />
-  </div>
+  </aside>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowDown, Close, Cpu, Search } from '@element-plus/icons-vue';
+import {
+  ArrowDown, ChatDotRound, Clock, Close, Cpu, Delete, MagicStick, MoreFilled,
+  Plus, Promotion, Search, Setting, VideoPause,
+} from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { usePageChatStore } from '../../stores/page-chat';
 import { usePageCommandsStore } from '../../stores/page-commands';
@@ -283,8 +371,8 @@ onMounted(async () => {
 // 对标 Cursor / Edge Copilot / 若道：拖左边缘 320–560px，写入 localStorage，双击复位。
 const PANEL_MIN = 320;
 const PANEL_MAX = 560;
-const PANEL_DEFAULT = 340;
-const PANEL_STORAGE_KEY = 'yz.browser.pageChatWidth';
+const PANEL_DEFAULT = 380;
+const PANEL_STORAGE_KEY = 'yz.browser.pageChatWidth.v2';
 const panelWidth = ref(PANEL_DEFAULT);
 const resizing = ref(false);
 let resizeStartX = 0;
@@ -360,11 +448,16 @@ const convBusy = computed(() =>
   !isOwnConv.value && !!props.convId && chatStore.isConvStreaming(props.convId),
 );
 const scopeHint = computed(() => (isOwnConv.value
-  ? '这页的对话落在它自己的会话里，关闭标签页即清除'
-  : '这页的对话落在当前会话里（能直接操作这一页）'));
+  ? '本页独立会话，历史可在「历史」中回看'
+  : '复用当前会话，操作会作用于当前页面'));
+const contextLabel = computed(() => {
+  const host = hostOf(props.url || '');
+  const scope = isOwnConv.value ? '本页专属' : '当前会话';
+  return host ? `${host} · ${scope}` : scope;
+});
 const inputPlaceholder = computed(() => (convBusy.value
   ? '当前会话正在执行任务，等它结束再问'
-  : '问这一页的内容，或让它在这一页上做点什么…'));
+  : '问这一页，或让它帮你操作…'));
 
 /** 当前页命中的页面指令（P1）：站点专属在前、全局在后；一条都没有时给"新建指令"。
  *  ★ 2026-10-16 起经**命令总线**取（`CommandDef` 形态，`kind:'page'`）——
@@ -575,6 +668,11 @@ async function confirmScript(c: PageCommand, script: string, vars: PageCommandVa
 }
 
 function onStop() { void pageChat.stop(props.tabId); }
+function onMoreCommand(command: string): void {
+  if (command === 'commands') emit('manage');
+  else if (command === 'distill' && distillMessages.value.length) distillVisible.value = true;
+  else if (command === 'clear') void onClear();
+}
 /** 新建对话：断旧开新，旧会话进历史。无需确认（不丢数据）。 */
 function onNew() {
   pageChat.newConversation(props.tabId);
@@ -640,122 +738,597 @@ watch(() => props.tabCount, (now) => {
 
 <style scoped>
 .page-chat-dock {
+  --pcd-surface: var(--skin-surface-raised, var(--color-surface, #fff));
+  --pcd-surface-soft: color-mix(in srgb, var(--pcd-surface) 88%, var(--color-bg, #f7f8fa));
+  --pcd-ink: var(--color-text, #1a1d24);
+  --pcd-muted: var(--color-text-secondary, #5a6272);
+  --pcd-faint: var(--color-text-tertiary, #8b93a3);
+  --pcd-border: color-mix(in srgb, var(--pcd-ink) 11%, transparent);
+  --pcd-border-soft: color-mix(in srgb, var(--pcd-ink) 7%, transparent);
+  --pcd-hover: color-mix(in srgb, var(--pcd-ink) 6%, transparent);
   position: relative;
-  flex-shrink: 0; display: flex; flex-direction: column; min-height: 0;
-  border-left: 1px solid var(--el-border-color, #dcdfe6);
-  background: var(--el-bg-color, #fff);
+  flex: 0 0 auto;
+  max-width: min(100%, 560px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--pcd-border);
+  background: var(--pcd-surface);
+  color: var(--pcd-ink);
 }
-/* 拖拽手柄：贴左边缘 5px 宽，hover 出强调色；拖拽时禁止选中文字 */
 .pcd-resizer {
-  position: absolute; left: -3px; top: 0; bottom: 0; width: 6px;
-  cursor: col-resize; z-index: 5;
+  position: absolute;
+  left: -4px;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 5;
 }
-.pcd-resizer:hover, .page-chat-dock.is-resizing .pcd-resizer {
-  background: var(--el-color-primary-light-5, #a0cfff);
+.pcd-resizer::after {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 2px;
+  height: 36px;
+  border-radius: 999px;
+  background: var(--pcd-border-soft);
+  transform: translateY(-50%);
+  transition: background var(--motion-fast, 120ms) ease, height var(--motion-fast, 120ms) ease;
+}
+.pcd-resizer:hover::after,
+.page-chat-dock.is-resizing .pcd-resizer::after {
+  height: 52px;
+  background: var(--color-primary);
 }
 .page-chat-dock.is-resizing { user-select: none; }
+
 .pcd-head {
-  display: flex; align-items: center; gap: 8px; padding: 6px 8px;
-  border-bottom: 1px solid var(--el-border-color-lighter, #ebeef5);
-  font-size: 13px; flex-shrink: 0;
+  flex: none;
+  min-height: 60px;
+  padding: 10px 10px 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--pcd-border-soft);
+  background: var(--pcd-surface);
 }
-.pcd-title { font-weight: 600; color: var(--el-text-color-primary, #303133); flex-shrink: 0; }
-.pcd-scope { font-size: 11px; color: var(--el-text-color-secondary, #909399); flex-shrink: 0; }
-/* 按钮组：占满剩余宽度、靠右、放不下就换行
-   （340px 的面板里要放 6 个入口，"flex:1 的 spacer + 一排按钮"会把按钮挤到溢出的解法） */
+.pcd-head-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pcd-avatar {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-primary) 11%, var(--pcd-surface));
+  color: var(--color-primary);
+}
+.pcd-heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.pcd-title {
+  font-size: 13px;
+  line-height: 1.35;
+  font-weight: 650;
+  color: var(--pcd-ink);
+}
+.pcd-subtitle {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--pcd-muted);
+}
+.pcd-subtitle-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pcd-status-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--color-success, #2e7d5b);
+}
+.pcd-status-dot.busy {
+  background: var(--color-primary);
+  animation: pcd-pulse 1.1s ease-in-out infinite;
+}
 .pcd-head-actions {
-  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end;
-  flex-wrap: wrap; gap: 2px 4px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pcd-new-btn,
+.pcd-icon-btn {
+  height: 28px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background var(--motion-fast, 120ms) ease, color var(--motion-fast, 120ms) ease;
+}
+.pcd-new-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 25%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 9%, var(--pcd-surface));
+  color: var(--color-primary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.pcd-new-btn:hover {
+  background: color-mix(in srgb, var(--color-primary) 15%, var(--pcd-surface));
 }
 .pcd-icon-btn {
-  border: none; background: transparent; cursor: pointer; font-size: 12px; white-space: nowrap;
-  color: var(--el-text-color-secondary, #909399); padding: 2px 4px; border-radius: 4px;
+  width: 28px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  background: transparent;
+  color: var(--pcd-muted);
 }
-.pcd-icon-btn:hover:not(:disabled) { background: var(--el-fill-color-light, #f5f7fa); color: var(--el-color-primary); }
-.pcd-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-.pcd-icon-btn.repair { color: var(--el-color-warning, #e6a23c); }
+.pcd-icon-btn:hover { background: var(--pcd-hover); color: var(--pcd-ink); }
 
-.pcd-list { flex: 1; min-height: 0; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
-.pcd-empty { color: var(--el-text-color-secondary, #909399); font-size: 12px; line-height: 1.6; }
-.pcd-empty-title { font-size: 13px; font-weight: 600; color: var(--el-text-color-primary, #303133); margin: 0 0 4px; }
-.pcd-empty-sub { margin: 0 0 10px; }
-.pcd-warn { margin: 8px 0 0; color: var(--el-color-warning, #e6a23c); }
-.pcd-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pcd-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--pcd-border) transparent;
+}
+
+.pcd-repair {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 26%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-warning) 8%, var(--pcd-surface));
+  color: var(--pcd-ink);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.pcd-repair > span { flex: 1; min-width: 0; }
+.pcd-repair button,
+.pcd-no-command button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-primary) 8%, var(--pcd-surface));
+  color: var(--color-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.pcd-repair button:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.pcd-empty {
+  margin: auto 0;
+  padding: 8px 4px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.pcd-empty-icon {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--pcd-surface));
+  color: var(--color-primary);
+}
+.pcd-empty-title {
+  margin: 12px 0 4px;
+  color: var(--pcd-ink);
+  font-size: 15px;
+  font-weight: 650;
+}
+.pcd-empty-sub {
+  max-width: 260px;
+  margin: 0 0 16px;
+  color: var(--pcd-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.pcd-command-block {
+  width: 100%;
+  text-align: left;
+}
+.pcd-command-label {
+  margin-bottom: 7px;
+  color: var(--pcd-faint);
+  font-size: 11px;
+  font-weight: 600;
+}
+.pcd-chips {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
 .pcd-chip {
-  border: 1px solid var(--el-border-color, #dcdfe6); background: var(--el-bg-color, #fff);
-  color: var(--el-text-color-regular, #606266); border-radius: 12px; padding: 3px 10px;
-  font-size: 12px; cursor: pointer;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--pcd-border-soft);
+  border-radius: 8px;
+  background: var(--pcd-surface-soft);
+  color: var(--pcd-ink);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--motion-fast, 120ms) ease, background var(--motion-fast, 120ms) ease;
 }
-.pcd-chip:hover:not(:disabled) { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+.pcd-chip:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--color-primary) 34%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 7%, var(--pcd-surface));
+  color: var(--color-primary);
+}
 .pcd-chip:disabled { opacity: 0.5; cursor: not-allowed; }
-/* 脚本型：虚线边框 + ⚙ 前缀，一眼区分"点下去会弹确认并在这页跑脚本" */
 .pcd-chip.is-script { border-style: dashed; }
+.pcd-chip-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pcd-chip-kind {
+  margin-left: auto;
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  color: var(--color-warning);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.pcd-no-command {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--pcd-border-soft);
+  border-radius: 8px;
+  background: var(--pcd-surface-soft);
+  color: var(--pcd-muted);
+  font-size: 12px;
+  text-align: left;
+}
+.pcd-warn {
+  margin: 10px 0 0;
+  color: var(--color-warning);
+  font-size: 11px;
+  line-height: 1.5;
+}
 
-.pcd-msg { display: flex; flex-direction: column; }
+.pcd-msg {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .pcd-msg.is-user { align-items: flex-end; }
 .pcd-bubble {
-  max-width: 100%; font-size: 13px; line-height: 1.7; padding: 6px 10px; border-radius: 8px;
-  background: var(--el-fill-color-light, #f5f7fa); color: var(--el-text-color-primary, #303133);
-  word-break: break-word; overflow-wrap: anywhere;
+  max-width: 100%;
+  padding: 8px 11px;
+  border: 1px solid var(--pcd-border-soft);
+  border-radius: 2px 8px 8px 8px;
+  background: var(--pcd-surface-soft);
+  color: var(--pcd-ink);
+  font-size: 13px;
+  line-height: 1.64;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
-.pcd-msg.is-user .pcd-bubble { background: var(--el-color-primary-light-9, #ecf5ff); }
-.pcd-msg.is-assistant .pcd-bubble :deep(p) { margin: 0 0 6px; }
-.pcd-msg.is-assistant .pcd-bubble :deep(pre) { margin: 6px 0; overflow-x: auto; font-size: 12px; }
-.pcd-msg.is-assistant .pcd-bubble :deep(table) { border-collapse: collapse; font-size: 12px; }
+.pcd-msg.is-user .pcd-bubble {
+  max-width: 88%;
+  border-color: transparent;
+  border-radius: 8px 8px 2px 8px;
+  background: var(--color-primary);
+  color: var(--skin-on-primary, #fff);
+}
+.pcd-msg.is-assistant .pcd-bubble :deep(p) { margin: 0 0 8px; }
+.pcd-msg.is-assistant .pcd-bubble :deep(p:last-child) { margin-bottom: 0; }
+.pcd-msg.is-assistant .pcd-bubble :deep(ul),
+.pcd-msg.is-assistant .pcd-bubble :deep(ol) { margin: 4px 0 8px; padding-left: 18px; }
+.pcd-msg.is-assistant .pcd-bubble :deep(li) { margin: 2px 0; }
+.pcd-msg.is-assistant .pcd-bubble :deep(pre) {
+  margin: 8px 0;
+  padding: 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--pcd-ink) 6%, var(--pcd-surface));
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.pcd-msg.is-assistant .pcd-bubble :deep(code) {
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 12px;
+}
+.pcd-msg.is-assistant .pcd-bubble :deep(table) {
+  width: 100%;
+  margin: 8px 0;
+  border-collapse: collapse;
+  font-size: 12px;
+}
 .pcd-msg.is-assistant .pcd-bubble :deep(th),
-.pcd-msg.is-assistant .pcd-bubble :deep(td) { border: 1px solid var(--el-border-color-lighter, #ebeef5); padding: 2px 6px; }
-.pcd-note { font-size: 12px; color: var(--el-color-warning, #e6a23c); background: var(--el-color-warning-light-9, #fdf6ec); padding: 6px 10px; border-radius: 8px; }
-/* 错误三态：主动停止不画红框（弱化），中断/业务错保留强调色 */
-.pcd-note.is-stopped { color: var(--el-text-color-secondary, #909399); background: var(--el-fill-color-light, #f5f7fa); }
-.pcd-note.is-interrupted { color: var(--el-color-info, #909399); background: var(--el-color-info-light-9, #f4f4f5); }
+.pcd-msg.is-assistant .pcd-bubble :deep(td) {
+  padding: 4px 6px;
+  border: 1px solid var(--pcd-border);
+}
+.pcd-msg.is-assistant .pcd-bubble :deep(a) {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+.pcd-msg.is-assistant .pcd-bubble :deep(a:hover) { text-decoration: underline; }
+
+.pcd-note {
+  max-width: 100%;
+  padding: 9px 10px;
+  border: 1px solid color-mix(in srgb, var(--color-danger) 25%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-danger) 7%, var(--pcd-surface));
+  color: var(--pcd-ink);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.pcd-note.is-stopped {
+  border-color: var(--pcd-border-soft);
+  background: var(--pcd-surface-soft);
+  color: var(--pcd-muted);
+}
+.pcd-note.is-interrupted {
+  border-color: color-mix(in srgb, var(--color-primary) 22%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 6%, var(--pcd-surface));
+}
 .pcd-note-line { overflow: hidden; text-overflow: ellipsis; }
-.pcd-note-more { margin-top: 4px; padding-top: 4px; border-top: 1px dashed var(--el-color-warning-light-5, #f0d8a8); max-height: 140px; overflow-y: auto; }
-.pcd-note-actions { margin-top: 5px; display: flex; gap: 10px; }
-.pcd-note-act { border: none; background: transparent; padding: 0; color: var(--el-color-primary, #409eff); font-size: 11px; cursor: pointer; }
+.pcd-note-more {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed var(--pcd-border);
+  max-height: 160px;
+  overflow-y: auto;
+}
+.pcd-note-more summary {
+  margin-bottom: 4px;
+  color: var(--pcd-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+.pcd-note-actions {
+  margin-top: 7px;
+  display: flex;
+  gap: 10px;
+}
+.pcd-note-act {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
 .pcd-note-act:hover { text-decoration: underline; }
-.pcd-bubble.is-clamped { max-height: 280px; overflow: hidden; position: relative; }
-.pcd-bubble.is-clamped::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 32px; background: linear-gradient(transparent, var(--el-fill-color-light, #f5f7fa)); pointer-events: none; }
-.pcd-expand { align-self: flex-start; border: none; background: transparent; color: var(--el-color-primary, #409eff); font-size: 11px; cursor: pointer; padding: 2px 0; }
-.pcd-cursor { color: var(--el-color-primary); animation: pcd-blink 1s steps(2, start) infinite; }
+.pcd-bubble.is-clamped {
+  max-height: 280px;
+  overflow: hidden;
+  position: relative;
+}
+.pcd-bubble.is-clamped::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36px;
+  background: linear-gradient(transparent, var(--pcd-surface-soft));
+  pointer-events: none;
+}
+.pcd-expand {
+  align-self: flex-start;
+  padding: 4px 0 0;
+  border: none;
+  background: transparent;
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.pcd-cursor {
+  color: var(--color-primary);
+  animation: pcd-blink 1s steps(2, start) infinite;
+}
 @keyframes pcd-blink { to { visibility: hidden; } }
+@keyframes pcd-pulse { 50% { opacity: 0.4; } }
 
-/* 工具活动条：弱化小字，一眼看出 agent 正在动哪块（与主对话步骤条同语义） */
 .pcd-tools {
-  flex-shrink: 0; max-height: 108px; overflow-y: auto;
-  border-top: 1px solid var(--el-border-color-lighter, #ebeef5);
-  padding: 4px 10px; display: flex; flex-direction: column; gap: 2px;
+  flex: none;
+  max-height: 112px;
+  margin: 0 10px 8px;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border: 1px solid var(--pcd-border-soft);
+  border-radius: 8px;
+  background: var(--pcd-surface-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
-.pcd-tool { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--el-text-color-secondary, #909399); min-width: 0; }
-.pcd-tool-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--el-text-color-placeholder, #c0c4cc); flex: none; }
-.pcd-tool-dot.running { background: var(--el-color-primary); animation: pcd-blink 1s steps(2, start) infinite; }
-.pcd-tool-dot.done { background: var(--el-color-success, #67c23a); }
-.pcd-tool-dot.timeout { background: var(--el-color-warning, #e6a23c); }
+.pcd-tools-head {
+  color: var(--pcd-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.pcd-tool {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--pcd-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+.pcd-tool-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--pcd-faint);
+}
+.pcd-tool-dot.running { background: var(--color-primary); animation: pcd-pulse 1.1s ease-in-out infinite; }
+.pcd-tool-dot.done { background: var(--color-success); }
+.pcd-tool-dot.timeout { background: var(--color-warning); }
 .pcd-tool-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pcd-tool-warn { color: var(--el-color-warning, #e6a23c); flex: none; }
+.pcd-tool-warn { flex: none; color: var(--color-warning); }
 
-.pcd-input-row { flex-shrink: 0; border-top: 1px solid var(--el-border-color-lighter, #ebeef5); padding: 8px; }
+.pcd-composer {
+  flex: none;
+  margin: 0 10px 10px;
+  overflow: hidden;
+  border: 1px solid var(--pcd-border);
+  border-radius: 8px;
+  background: var(--pcd-surface);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--motion-fast, 120ms) ease, box-shadow var(--motion-fast, 120ms) ease;
+}
+.pcd-composer:focus-within {
+  border-color: color-mix(in srgb, var(--color-primary) 58%, var(--pcd-border));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 10%, transparent), var(--shadow-sm);
+}
 .pcd-input {
-  width: 100%; resize: none; box-sizing: border-box; font-size: 13px; line-height: 1.5;
-  border: 1px solid var(--el-border-color, #dcdfe6); border-radius: 6px; padding: 6px 8px;
-  background: var(--el-bg-color, #fff); color: var(--el-text-color-primary, #303133); outline: none;
+  display: block;
+  width: 100%;
+  min-height: 58px;
+  max-height: 140px;
+  padding: 10px 11px 4px;
+  border: 0;
+  outline: none;
+  resize: none;
+  box-sizing: border-box;
+  background: transparent;
+  color: var(--pcd-ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.55;
 }
-.pcd-input:focus { border-color: var(--el-color-primary); }
-/* 模型胶囊进 actions 行（同办公聊天：工具条右侧、发送键旁），不再独立占行 */
-.pcd-actions { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-.pcd-actions .model-select-btn { flex-shrink: 0; }
-.pcd-actions .model-select-name { max-width: 110px; }
-.pcd-hint { flex: 1; font-size: 11px; color: var(--el-text-color-placeholder, #a8abb2); text-align: right; }
-.pcd-btn {
-  border: none; border-radius: 6px; padding: 4px 12px; font-size: 12px; cursor: pointer;
-  background: var(--el-color-primary); color: #fff;
+.pcd-input::placeholder { color: var(--pcd-faint); }
+.pcd-input:disabled { opacity: 0.7; cursor: not-allowed; }
+.pcd-composer-foot {
+  min-width: 0;
+  padding: 4px 8px 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.pcd-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.pcd-btn.stop { background: var(--el-color-warning, #e6a23c); }
+.pcd-model-btn {
+  min-width: 0;
+  max-width: 210px;
+  height: 28px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--pcd-border-soft);
+  border-radius: 8px;
+  background: var(--pcd-surface-soft);
+  color: var(--pcd-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.pcd-model-btn:hover {
+  border-color: var(--pcd-border);
+  color: var(--pcd-ink);
+}
+.pcd-model-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pcd-model-caret { flex: none; }
+.pcd-send {
+  flex: none;
+  height: 28px;
+  margin-left: auto;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  border-radius: 8px;
+  background: var(--color-primary);
+  color: var(--skin-on-primary, #fff);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: opacity var(--motion-fast, 120ms) ease;
+}
+.pcd-send:hover:not(:disabled) { opacity: 0.9; }
+.pcd-send:disabled {
+  background: color-mix(in srgb, var(--pcd-muted) 20%, var(--pcd-surface));
+  color: var(--pcd-faint);
+  cursor: not-allowed;
+}
+.pcd-send.stop { background: var(--color-danger); }
 </style>
 
 <!-- 模型弹层样式：与 views/chat.css 同名同款（popper 挂 body，必须非 scoped；
      抽共享组件前先保持双份一致，改这边要同步 chat.css） -->
 <style>
+.pcd-more-popper .el-dropdown-menu__item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 132px;
+  font-size: 13px;
+}
+.pcd-more-popper .el-dropdown-menu__item .el-icon {
+  color: var(--color-text-secondary);
+}
+.pcd-more-popper .el-dropdown-menu__item:not(.is-disabled):focus {
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 9%, transparent);
+}
 .model-select-popper .pop-select-list { max-height: 260px; overflow-y: auto; }
 .model-select-popper .pop-select-label { font-size: 11px; font-weight: 600; color: var(--color-text-secondary); text-transform: uppercase; padding: 4px 12px 2px; }
 .model-select-popper .pop-select-item {

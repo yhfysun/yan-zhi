@@ -54,7 +54,9 @@ import { markOrphanWorkflowRunsInterrupted } from './workflow-runner.js';
 import { markOrphanPlanItemsInterrupted } from './services/plan-runner.js';
 import { syncWorkflowTools } from './services/workflow-tool-registry.js';
 import { registerAutomationTools } from './services/automation-tools.js';
-import { emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDeliveries } from './llm-task-manager.js';
+import { emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDeliveries, flushRunningTaskSnapshots, autoResumeResumableTasks } from './llm-task-manager.js';
+import { readSystemPressure, classifyPressure, initialPressureState, DEFAULT_PRESSURE_THRESHOLDS, type PressureState } from './services/system-pressure.js';
+import { checkpointWal } from './services/task-snapshot.js';
 import agentRoutes from './routes/agents.js';
 import sceneConfigRoutes from './routes/scene-configs.js';
 // 任务类型配置（2026-10-14）：动态创建任务类型 = 流程 + 智能体 + skill 挂载 + 父任务
@@ -74,7 +76,6 @@ import toolMarketplaceRoutes from './routes/tool-marketplace-sources.js';
 import skillMarketplaceRoutes from './routes/skill-marketplace-sources.js';
 import agentMarketplaceRoutes from './routes/agent-marketplace-sources.js';
 import marketplaceRoutes from './routes/marketplace.js';
-import browserRoutes from './routes/browser.js';
 import pageGameRoutes from './routes/page-game.js';
 import backgroundJobRoutes from './routes/background-jobs.js';
 import peersRoutes from './routes/peers.js';
@@ -101,6 +102,11 @@ import learningRoutes from './routes/learning.js';
 // 传统文化 / 音乐 / 周易：仅学习模式内消费，已改为选择集 gate + 动态 import。
 // 笔记（docs/笔记功能方案-2026-11-14.md）：笔记/计划/收藏/到期提醒
 import noteRoutes from './routes/notes.js';
+import ledgerRoutes from './routes/ledger.js';
+import calendarRoutes from './routes/calendar.js';
+import contactsRoutes from './routes/contacts.js';
+import mailRoutes from './routes/mail.js';
+import reminderRoutes from './routes/reminders.js';
 import newsRoutes from './routes/news.js';
 import sentimentRoutes from './routes/sentiment.js';
 import researchRoutes from './routes/research.js';
@@ -178,6 +184,7 @@ import { dedupeDuplicateModelRows, ensureModelDedupeIndex } from './services/mod
 import designGeocodeRoutes from './routes/design-geocode.js';
 import designFloorplanRoutes from './routes/design-floorplans.js';
 import designRemoteFloorplanRoutes from './routes/design-remote-floorplans.js';
+import designAssetsRoutes from './routes/design-assets.js';
 import designRoomGraphRoutes from './routes/design-room-graph.js';
 import designPartRoutes from './routes/design-part.js';
 import designAiRenderRoutes from './routes/design-ai-render.js';
@@ -483,6 +490,8 @@ app.use('/api/marketplace', marketplaceRoutes);
     // 移动端：playwright 浏览器自动化不可用，返回 501 避免运行时崩溃
     app.use('/api/browser', (_req, res) => res.status(501).json({ error: '浏览器自动化在移动端不可用' }));
   } else {
+    // 浏览器自动化路由按需加载：移动端构建不依赖 Playwright，物理裁剪时可以整组删除。
+    const { default: browserRoutes } = await import('./routes/browser.js');
     app.use('/api/browser', browserRoutes);
   }
 // 浏览器「页面指令」（页面内对话方案 §5 P1）：站点匹配 + 任务描述的指令库。
@@ -528,12 +537,18 @@ await mountOptionalRoute('learning-culture', '/api/learning/culture');
 await mountOptionalRoute('learning-music', '/api/learning/music');
 await mountOptionalRoute('learning-zhouyi', '/api/learning/zhouyi');
 app.use('/api/notes', noteRoutes);
+app.use('/api/ledger', ledgerRoutes);
+app.use('/api/calendar', calendarRoutes);
+app.use('/api/contacts', contactsRoutes);
+app.use('/api/mail', mailRoutes);
+app.use('/api/reminders', reminderRoutes);
 app.use('/api/news', newsRoutes);
 app.use('/api/sentiment', sentimentRoutes);
 // 智造设计后端（地理编码 / 户型库 / 房间关系图），前端不直接访问第三方服务
 app.use('/api/design/geocode', designGeocodeRoutes);
 app.use('/api/design/floorplans', designFloorplanRoutes);
 app.use('/api/design/remote-floorplans', designRemoteFloorplanRoutes);
+app.use('/api/design/assets', designAssetsRoutes);
 app.use('/api/design/room-graph', designRoomGraphRoutes);
 // 智造设计 · 零件：propose 只读提案，accept 才写 revision（用户明确确认）
 app.use('/api/design/part', designPartRoutes);
@@ -846,7 +861,47 @@ registerKbAgentExecutors();
 
 const httpServer = app.listen(PORT_NUM, HOST, () => {
   logger.info(`后端已启动: http://${HOST === '0.0.0.0' ? '<局域网可达>' : HOST}:${PORT_NUM}`);
+  startPressureGuardian();
 });
+
+/**
+ * 卡死预判哨兵（2026-12-15）：秒级采样内存/CPU，进入 critical 前把在跑任务落盘（WAL 收缩 + 快照）。
+ * ★ 全程旁路、异常吞掉、interval.unref() 不阻止退出。默认关，需 YZ_PRESSURE_GUARD=1 显式开启
+ *   （避免在无 DATA_DIR 或受限环境下产生意外 IO）。对瞬间断电无效——那是 §4.4 续跑的地盘。
+ */
+function startPressureGuardian(): void {
+  if (process.env.YZ_PRESSURE_GUARD !== '1') return;
+  const snapDir = path.join(dataDir, 'task-snapshots');
+  let state: PressureState = initialPressureState();
+  let prevCpu = { idle: 0, total: 0 };
+  const timer = setInterval(async () => {
+    try {
+      const sample = readSystemPressure(prevCpu);
+      // 存累计 tick 供下次算 CPU%
+      let idle = 0, total = 0;
+      for (const c of os.cpus()) { idle += c.times.idle; total += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq; }
+      prevCpu = { idle, total };
+      const { level, state: next } = classifyPressure(sample, state, DEFAULT_PRESSURE_THRESHOLDS);
+      const escalated = level !== state.level;
+      state = next;
+      if (level === 'critical' && escalated) {
+        await fspMkdir(snapDir);
+        checkpointWal(db as any);
+        const n = await flushRunningTaskSnapshots(snapDir);
+        logger.warn(`[pressure-guardian] 内存/CPU 临界(可用内存${(sample.memFreeRatio * 100).toFixed(1)}%,CPU${sample.cpuPct.toFixed(0)}%) → 已刷 ${n} 个任务快照 + WAL checkpoint`);
+      } else if (level === 'warn' && escalated) {
+        logger.warn(`[pressure-guardian] 资源偏紧(可用内存${(sample.memFreeRatio * 100).toFixed(1)}%)，注意`);
+      }
+    } catch (e: any) {
+      // 旁路：采样/落盘失败绝不影响主链路
+      logger.warn('[pressure-guardian] 采样异常(忽略):', e?.message || e);
+    }
+  }, 3000);
+  timer.unref?.();
+}
+async function fspMkdir(dir: string): Promise<void> {
+  try { const fsp = await import('node:fs/promises'); await fsp.mkdir(dir, { recursive: true }); } catch { /* ignore */ }
+}
 
 /**
  * 端口占用（EADDRINUSE）必须给出**可行动**的提示，而不是抛 Unhandled error 崩进程。
@@ -1009,6 +1064,11 @@ try {
   if (orphanTasks || orphanRuns || orphanPlans) logger.info(`[cleanup] 已回收遗留任务 ${orphanTasks} 条、遗留工作流运行 ${orphanRuns} 条、遗留计划项 ${orphanPlans} 条`);
   resumeWorkflowDeliveries();
 } catch (e) { logger.warn('[cleanup] 遗留运行回收/补投失败:', e); }
+// 自动续跑热重载遗留的 resumable 任务（默认关，需 YZ_AUTORESUME_RESUMABLE=1；生产 interrupted 不自动重放）
+try {
+  const resumed = autoResumeResumableTasks();
+  if (resumed) logger.info(`[resume] 自动续跑热重载中断的任务 ${resumed} 条`);
+} catch (e) { logger.warn('[resume] 自动续跑异常:', e); }
 
 // 统一后台长任务恢复：重挂仍在运行的 Python/命令作业；浏览器下载因进程内句柄丢失收敛为 stalled。
 // 之后补投数据库中尚未交付的终态事件，保证服务在终态回调落地后崩溃也能在下次启动续上。

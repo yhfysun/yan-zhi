@@ -209,6 +209,9 @@ vi.mock('../src/db.js', () => ({
   getLatestMessageSummary: () => null,
   insertMessageSummary: () => "sum_test",
   hasSqliteVec: false,
+  getRuntimeWindow: () => null,
+  recordTokenSuccess: () => {},
+  recordTokenOverflow: () => {},
 }));
 vi.mock('@yan-zhi/core', () => ({
   // 2026-12-05：artifact-hooks 在模块加载期建 conversation_file 级联触发器，
@@ -350,7 +353,7 @@ describe('ReActLoopHistoryReplay', () => {
     const result = await waitForTaskDone(taskId);
     unsubscribe();
 
-    expect(result.status).toBe('completed');
+    expect(result.status, result.error).toBe('completed');
     expect(events.some(e => e.type === 'task:completed')).toBe(true);
     expect(events.some(e => e.type === 'task:error')).toBe(false);
 
@@ -384,8 +387,9 @@ describe('ReActLoopHistoryReplay', () => {
 
     const taskId = createTask({ conversationId: convId, userId: USER_ID, platformId: PLATFORM_ID, modelId: MODEL_ID, userContent: '状态栏用量', agentId: AGENT_ID });
     const { events, unsubscribe } = collectEvents(taskId);
-    await waitForTaskDone(taskId);
+    const result = await waitForTaskDone(taskId);
     unsubscribe();
+    expect(result.status, result.error).toBe('completed');
 
     const usage = events.filter(e => e.type === 'task:usage');
     expect(usage.length, '★ 一轮都没下发 task:usage → 底部状态栏永远空态').toBeGreaterThanOrEqual(2);
@@ -443,7 +447,7 @@ describe('ReActLoopHistoryReplay', () => {
     const result = await waitForTaskDone(taskId);
     unsubscribe();
 
-    expect(result.status).toBe('completed');
+    expect(result.status, result.error).toBe('completed');
     expect(events.some(e => e.type === 'task:completed')).toBe(true);
     expect(events.some(e => e.type === 'task:error')).toBe(false);
 
@@ -664,7 +668,7 @@ describe('ReActLoopHistoryReplay', () => {
     unsubscribe();
 
     // 任务完成（不是直接空回复 task:completed）
-    expect(result.status).toBe('completed');
+    expect(result.status, result.error).toBe('completed');
     expect(events.some(e => e.type === 'task:completed')).toBe(true);
     expect(events.some(e => e.type === 'task:error')).toBe(false);
 

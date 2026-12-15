@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { db, hasSqliteVec } from '../db.js';
 import { embedText, ollamaChat } from './ollama-embed.js';
 import { DEFAULT_CONTEXT_WINDOW } from '../constants.js';
-import { LlmClient } from '@yan-zhi/core';
+import { LlmClient, convertDocumentBytesToMarkdown } from '@yan-zhi/core';
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
+import { segmentTokens, rankChunksByTokens } from './kb-tokenize.js';
 
 function now() {
   return Date.now();
@@ -176,16 +177,61 @@ export function listKnowledgeDocs(userId: string, baseId: string) {
   return (rows as any[]).map(rowToDoc);
 }
 
+// 上传文档解析：二进制办公格式走 core 的 file-to-markdown 管道（离线），纯文本按 UTF-8 解码。
+// 修复「docx/pdf/xlsx 用 file.text() 读成乱码」——入库前先转成干净文本再切分。
+const OFFICE_EXTS = new Set(['docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'pdf']);
+
+async function decodeUploadedDoc(
+  b64: string,
+  filename?: string,
+  mime?: string,
+): Promise<{ text: string; meta: Record<string, unknown> }> {
+  const ext = (filename?.split('.').pop() || '').toLowerCase();
+  const looksOffice = OFFICE_EXTS.has(ext)
+    || (!ext && /officedocument|msword|ms-excel|powerpoint|application\/pdf/i.test(mime || ''));
+  if (looksOffice) {
+    try {
+      const md = await convertDocumentBytesToMarkdown(b64, ext || 'pdf');
+      if (!md || !md.trim()) throw new Error('未提取到文本（可能是扫描件，需 OCR）');
+      return { text: md, meta: { parser: `file-to-markdown:${ext || 'pdf'}`, parse_status: 'ok', mime: mime || null, filename: filename || null } };
+    } catch (e: unknown) {
+      const msg = e instanceof Error ? e.message : String(e);
+      throw new Error(`文档解析失败（${ext || 'office'}）：${msg}`);
+    }
+  }
+  const text = Buffer.from(b64, 'base64').toString('utf8');
+  return { text, meta: { parser: 'utf8', parse_status: 'ok', mime: mime || null, filename: filename || null } };
+}
+
 export async function addKnowledgeDoc(
   userId: string,
   baseId: string,
-  input: { name: string; content?: string; sourcePath?: string; metadata?: Record<string, unknown> },
+  input: {
+    name: string;
+    content?: string;
+    sourcePath?: string;
+    metadata?: Record<string, unknown>;
+    fileBase64?: string;
+    filename?: string;
+    mime?: string;
+  },
 ) {
   const base = getKnowledgeBase(userId, baseId);
   if (!canWriteBase(userId, base)) throw new Error('无权向该知识库添加文档');
   if (!input.name) throw new Error('文档名称为必填项');
-  if (!input.content && !input.sourcePath) throw new Error('content 或 sourcePath 至少提供一个');
-  const content = input.content || (input.sourcePath ? await readFile(input.sourcePath, 'utf8') : '');
+  if (!input.content && !input.sourcePath && !input.fileBase64) throw new Error('content / sourcePath / 上传文件 至少提供一个');
+
+  let content = input.content || '';
+  let parseMeta: Record<string, unknown> = {};
+  if (!content && input.fileBase64) {
+    const decoded = await decodeUploadedDoc(input.fileBase64, input.filename, input.mime);
+    content = decoded.text;
+    parseMeta = decoded.meta;
+  } else if (!content && input.sourcePath) {
+    content = await readFile(input.sourcePath, 'utf8');
+  }
+  const metadataJson = JSON.stringify({ ...(input.metadata || {}), ...parseMeta });
+
   const id = uuid();
   const ts = now();
   db.prepare(
@@ -199,7 +245,7 @@ export async function addKnowledgeDoc(
     input.name,
     content || null,
     input.sourcePath || null,
-    JSON.stringify(input.metadata || {}),
+    metadataJson,
     ts,
     ts,
   );
@@ -448,43 +494,64 @@ export function listKnowledgeChunks(userId: string, baseId: string, docId?: stri
   return (rows as any[]).map((r) => ({ ...rowToChunk(r), docName: r.doc_name || '' }));
 }
 
-export function searchKnowledgeBase(userId: string, baseId: string, query: string, topK = 5) {
+/** 转义 LIKE 通配符，避免用户词里的 % _ 变成通配。 */
+function likeEscape(s: string): string {
+  return s.replace(/[\\%_]/g, (c) => '\\' + c);
+}
+
+/**
+ * 关键词候选粗筛：把 query 切成的项做 OR `LIKE`（DB 只负责「含任一项」的召回），
+ * 精排交给纯函数 `rankChunksByTokens`。分词为空时退回整串子串（保持旧行为兜底）。
+ * @param selectCols SELECT 列，如 `*` 或 `c.*, b.name AS base_name, ...`
+ * @param fromWhere  FROM 到 WHERE 的前缀（含 JOIN/WHERE，但以可追加 ` AND (...)` 的形态结尾）
+ */
+function keywordCandidateRows(
+  selectCols: string, fromWhere: string, baseArgs: unknown[], query: string, cap: number, column = 'content',
+): any[] {
+  const tokens = segmentTokens(query);
+  const terms = tokens.length ? tokens : [query];
+  const likes = terms.map(() => `${column} LIKE ? ESCAPE '\\'`).join(' OR ');
+  const args = [...baseArgs, ...terms.map((t) => `%${likeEscape(t)}%`), cap];
+  return db.prepare(`SELECT ${selectCols} FROM ${fromWhere} AND (${likes}) LIMIT ?`).all(...args) as any[];
+}
+
+export function searchKnowledgeBase(
+  userId: string, baseId: string, query: string, topK = 5,
+  opts: { minScore?: number } = {},
+) {
   const base = getKnowledgeBase(userId, baseId); // 已校验读权限
   if (!query) throw new Error('query 为必填项');
   const limit = Math.min(Math.max(Number(topK) || 5, 1), 50);
-  const q = `%${query}%`;
-  const rows = db.prepare(
-    `SELECT * FROM knowledge_chunk
-     WHERE base_id = ? AND content LIKE ?
-     ORDER BY
-       CASE WHEN content LIKE ? THEN 0 ELSE 1 END,
-       length(content) ASC
-     LIMIT ?`,
-  ).all(base.id, q, q, limit);
-  return (rows as any[]).map(rowToChunk);
+  // 候选池放大，给精排留余地；再按分词命中数排序
+  const candidate = keywordCandidateRows('*', 'knowledge_chunk WHERE base_id = ?', [base.id], query, Math.max(limit * 8, 80));
+  const ranked = rankChunksByTokens(candidate, query, { minScore: opts.minScore ?? 0, topK: limit });
+  return ranked.map((x) => rowToChunk(x.item));
 }
 
 /**
  * 跨该用户可见的所有知识库检索（prompt 命中注入 + 知识查询工具共用）：
  * 登录用户=自己的+public；guest=仅 public。返回携带 库/文档 归属，便于多跳与图谱。
  */
-export function searchAllKnowledgeBases(userId: string, query: string, topK = 5) {
+export function searchAllKnowledgeBases(
+  userId: string, query: string, topK = 5, opts: { minScore?: number } = {},
+) {
   if (!query) throw new Error('query 为必填项');
   const limit = Math.min(Math.max(Number(topK) || 5, 1), 30);
-  const q = `%${query}%`;
-  const sql = `SELECT c.*, b.name AS base_name, b.user_id AS owner_id, d.name AS doc_name
-     FROM knowledge_chunk c
+  const visWhere = userId === 'guest' ? "b.visibility = 'public'" : "(b.user_id = ? OR b.visibility = 'public')";
+  const baseArgs: unknown[] = userId === 'guest' ? [] : [userId];
+  const fromWhere = `knowledge_chunk c
      JOIN knowledge_base b ON b.id = c.base_id
      LEFT JOIN knowledge_doc d ON d.id = c.doc_id
-     WHERE ${userId === 'guest' ? "b.visibility = 'public'" : "(b.user_id = ? OR b.visibility = 'public')"}
-     AND c.content LIKE ?
-     ORDER BY CASE WHEN c.content LIKE ? THEN 0 ELSE 1 END, length(c.content) ASC
-     LIMIT ?`;
-  const args: unknown[] = userId === 'guest' ? [q, q, limit] : [userId, q, q, limit];
-  const rows = db.prepare(sql).all(...args);
-  return (rows as any[]).map((r) => ({
-    ...rowToChunk(r), baseName: r.base_name, docName: r.doc_name || '', docId: r.doc_id, baseId: r.base_id,
-  }));
+     WHERE ${visWhere}`;
+  const candidate = keywordCandidateRows(
+    'c.*, b.name AS base_name, b.user_id AS owner_id, d.name AS doc_name',
+    fromWhere, baseArgs, query, Math.max(limit * 8, 80), 'c.content',
+  );
+  const ranked = rankChunksByTokens(candidate, query, { minScore: opts.minScore ?? 0, topK: limit });
+  return ranked.map((x) => {
+    const r = x.item as any;
+    return { ...rowToChunk(r), baseName: r.base_name, docName: r.doc_name || '', docId: r.doc_id, baseId: r.base_id };
+  });
 }
 
 // ── 向量检索：生成 query embedding → 拉取有 embedding 的 chunk → JS 端余弦相似度排序 ──
@@ -934,40 +1001,69 @@ export async function extractEntityGraph(
   return { ok: true, processed };
 }
 
-/** 把融合后的图谱写入 DB（本库先清空实体/关系/切片关联再落库，保证一致性）。 */
-function applyFusedGraphToDb(baseId: string, fused: { entities: any[]; relations: any[] }, chunkId?: string, chunkEntities?: string[]) {
+/** 一次性重建实体↔切片关联（修复历史遗留 / 增量异常）：不跑 LLM，按现有实体名在分片文本中的包含关系重连整库。 */
+export function reconcileEntityLinks(userId: string, baseId: string): { entities: number; links: number } {
+  const base = getKnowledgeBase(userId, baseId);
+  applyFusedGraphToDb(base.id, graphSnapshot(base.id));
+  const entities = (db.prepare('SELECT COUNT(*) AS c FROM kb_entity WHERE base_id = ?').get(base.id) as any).c;
+  const links = (db.prepare('SELECT COUNT(*) AS c FROM kb_entity_chunk WHERE base_id = ?').get(base.id) as any).c;
+  return { entities, links };
+}
+
+/** 把融合后的图谱写入 DB（增量安全版）：
+ *  - 实体按 (base_id, name) 幂等 upsert，保持 id 稳定，避免旧分片的实体↔切片关联因 id 重生成而悬空；
+ *  - 关系按累积 fused 幂等重建（fused 含历史，先删后插去重，不影响切片关联表）；
+ *  - 实体↔切片关联：增量模式只重建「当前分片」的 link，保留其它分片（修此前整库 DELETE 导致的旧关联丢失）；
+ *    全量模式（无 chunkId）才清空整库 link 后按文本包含重建。 */
+export function applyFusedGraphToDb(baseId: string, fused: { entities: any[]; relations: any[] }, chunkId?: string, chunkEntities?: string[]) {
   const ts = now();
   const names = new Set<string>();
-  db.prepare('DELETE FROM kb_relation WHERE base_id = ?').run(baseId);
-  db.prepare('DELETE FROM kb_entity_chunk WHERE base_id = ?').run(baseId);
-  db.prepare('DELETE FROM kb_entity WHERE base_id = ?').run(baseId);
-  const insEnt = db.prepare('INSERT OR REPLACE INTO kb_entity (id, base_id, name, description, updated_at) VALUES (?, ?, ?, ?, ?)');
   const idByName = new Map<string, string>();
+
+  const getEnt = db.prepare('SELECT id, description FROM kb_entity WHERE base_id = ? AND name = ?');
+  const updEnt = db.prepare('UPDATE kb_entity SET description = ?, updated_at = ? WHERE id = ?');
+  const insEnt = db.prepare('INSERT INTO kb_entity (id, base_id, name, description, updated_at) VALUES (?, ?, ?, ?, ?)');
   for (const e of fused.entities) {
-    const id = uuid();
-    idByName.set(e.name, id);
     names.add(e.name);
-    insEnt.run(id, baseId, e.name, e.description || null, ts);
+    const existing = getEnt.get(baseId, e.name) as { id: string; description: string | null } | undefined;
+    if (existing) {
+      idByName.set(e.name, existing.id);
+      // 仅当模型给出新描述时更新，避免省略字段把已有描述清空
+      if (e.description && e.description !== existing.description) updEnt.run(e.description, ts, existing.id);
+    } else {
+      const id = uuid();
+      idByName.set(e.name, id);
+      insEnt.run(id, baseId, e.name, e.description || null, ts);
+    }
   }
+
   const insRel = db.prepare('INSERT INTO kb_relation (id, base_id, source, target, relation, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const relKeys = new Set<string>();
+  const relRows: Array<[string, string, string, string, string]> = [];
   for (const r of fused.relations) {
     if (!names.has(r.source) || !names.has(r.target)) continue;
-    insRel.run(uuid(), baseId, r.source, r.target, r.relation, ts);
+    const key = `${r.source}\u0000${r.target}\u0000${r.relation}`;
+    if (relKeys.has(key)) continue;
+    relKeys.add(key);
+    relRows.push([uuid(), baseId, r.source, r.target, r.relation]);
   }
-  // 切片关联：本 chunk → 这些实体
-  if (chunkId && chunkEntities) {
-    const self = db.prepare('SELECT id FROM kb_entity WHERE base_id = ?').all(baseId) as any[];
-    const byName = new Map(self.map((e) => [e.name, e.id]));
-    const insLink = db.prepare('INSERT OR IGNORE INTO kb_entity_chunk (entity_id, chunk_id, base_id) VALUES (?, ?, ?)');
-    for (const name of chunkEntities) {
-      const eid = byName.get(name);
+  // 关系整库重建（fused 累积，含全部历史关系），不影响 entity_chunk
+  db.prepare('DELETE FROM kb_relation WHERE base_id = ?').run(baseId);
+  for (const [id, b, s, t, rel] of relRows) insRel.run(id, b, s, t, rel, ts);
+
+  const insLink = db.prepare('INSERT OR IGNORE INTO kb_entity_chunk (entity_id, chunk_id, base_id) VALUES (?, ?, ?)');
+  if (chunkId) {
+    // 增量：只重建当前分片的 link，保留其它分片
+    db.prepare('DELETE FROM kb_entity_chunk WHERE base_id = ? AND chunk_id = ?').run(baseId, chunkId);
+    for (const name of chunkEntities ?? []) {
+      const eid = idByName.get(name);
       if (eid) insLink.run(eid, chunkId, baseId);
     }
   } else {
-    // 全量重建：按实体清单把本库所有分片里「提到该实体名」的切片关联上（简单文本包含匹配兜底）
+    // 全量重建：清空后按实体名在分片文本中的包含关系重连
+    db.prepare('DELETE FROM kb_entity_chunk WHERE base_id = ?').run(baseId);
     const ents = db.prepare('SELECT id, name FROM kb_entity WHERE base_id = ?').all(baseId) as any[];
     const chunks = db.prepare('SELECT id, content FROM knowledge_chunk WHERE base_id = ?').all(baseId) as any[];
-    const insLink = db.prepare('INSERT OR IGNORE INTO kb_entity_chunk (entity_id, chunk_id, base_id) VALUES (?, ?, ?)');
     for (const ent of ents) {
       for (const c of chunks) {
         if ((c.content || '').includes(ent.name)) insLink.run(ent.id, c.id, baseId);

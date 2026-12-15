@@ -660,6 +660,14 @@
                       </div>
                       <el-switch v-model="store.goalMode" size="small" @click.stop />
                     </div>
+                    <div class="plus-menu-item" @click.stop>
+                      <span class="plus-menu-ic"><el-icon><Coin /></el-icon></span>
+                      <div class="plus-menu-info">
+                        <div class="plus-menu-label">任务预算（本会话）</div>
+                        <div class="plus-menu-desc">填金额=累计花费到点自动停；0=不停（跟随全局）</div>
+                      </div>
+                      <el-input-number v-model="sessionBudget" :min="0" :max="1000000" :precision="2" :step="1" size="small" style="width:130px" controls-position="right" @click.stop />
+                    </div>
                     <template v-if="store.goalMode && store.goalTemplates.length">
                       <div class="plus-menu-divider">目标模板</div>
                       <div
@@ -1075,6 +1083,7 @@ import PlanStepDetailDialog from './PlanStepDetailDialog.vue';
 import { fmtDuration, planStepBusyMs, slowestPlanSteps } from '../../composables/chat/round-timing';
 import { useCodeStore } from '../../stores/code';
 import { useSettingsStore, usePlatformStore, useModelPoolStore } from '../../stores';
+import { useTaskBudgetStore } from '../../stores/taskBudget';
 import { poolModelsOf } from '../../utils/model-pools';
 import { useScreenRecorderStore } from '../../stores/screen-recorder';
 import { formatContextWindow } from '../../utils/context-window';
@@ -1117,6 +1126,13 @@ const {
 } = useChat();
 const computerUseStore = useComputerUseStore();
 const computerControlPaused = computed(() => computerUseStore.isPaused(store.currentConvId || ''));
+// 任务预算（¥）：会话级临时覆盖，留空/0=跟随全局。发送时随 params.taskBudget 下发。
+const taskBudgetStore = useTaskBudgetStore();
+void taskBudgetStore.loadGlobal();
+const sessionBudget = computed({
+  get: () => taskBudgetStore.effectiveSessionBudget(store.currentConvId || undefined),
+  set: (v: number) => taskBudgetStore.setSessionBudget(store.currentConvId || undefined, v),
+});
 
 /** 当前会话已发生的自动压缩次数（消息流里的 compact_boundary 标记数），供胶囊明细展示 */
 const compactCount = computed(() =>

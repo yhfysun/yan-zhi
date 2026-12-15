@@ -225,8 +225,11 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   // 代码渲染视频（与 api_video_generate 大模型直出并列的第二种模式）
   registry.register(new CodeVideoRenderTool());
   // 浏览器自动化工具集（E3）
-  for (const ToolClass of BrowserToolClasses) {
-    registry.register(new ToolClass());
+  // 手机没有桌面浏览器面板/Playwright，移动端不注册；否则模型会看到一组必失败的工具。
+  if (!process.env.MOBILE_MODE && process.env.DISABLE_PLAYWRIGHT !== '1') {
+    for (const ToolClass of BrowserToolClasses) {
+      registry.register(new ToolClass());
+    }
   }
   // 子智能体委派工具（E7）
   registry.register(new CallAgentTool());

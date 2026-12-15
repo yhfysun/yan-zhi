@@ -24,6 +24,7 @@ import {
 import { LlmClient, getToolRegistry, getApiToolRegistry, canonicalToolName, ContextWindow, adviceForTruncatedArgs, runCodeDiagnostics, invalidateDiagnosticsCache, resolveToolPath, setBrowserToolConversationId, setBrowserToolWorkspaceDir, setBrowserToolJobContext, DEFAULT_SKIP_DIRS, BrowserRunRecipeTool, type SummaryCache } from '@yan-zhi/core';
 import { db, MESSAGE_LIST_COLS, getLatestMessageSummary, loadEffectiveTaskTypes, recordTokenSuccess, recordTokenOverflow } from './db.js';
 import { isTokenOverflowError } from '@yan-zhi/shared';
+import { resolveTaskBudget, shouldAutoStop, type TaskBudgetConfig } from '@yan-zhi/shared';
 import { WEB_CONNECTOR_AGENT_ID } from './builtin-web-agents.js';
 import { resolvePool, resolveFailoverChain, resolveFirstModel, selectSubAgentModelIdPriority, SLOTS, type Slot } from './services/model-pools.js';
 import { shouldRetryStatus, TOKEN_DEAD_PLATFORM_IDS_SQL } from './services/token-pool.js';
@@ -69,6 +70,7 @@ import { loadSpaceMemoryForConversation, formatSpaceMemoryContext, appendTaskDec
 // 费用账本（2026-10-17）：会话级累计 + 逐次明细的唯一写入口；阈值**只提醒不停**（D4）
 import {
   recordUsage, getConversationUsage, checkAndSaveNotice, getCostBudgetConfig, summarizeByModel, resolveModelPricing,
+  getTaskBudgetConfig,
   recordStandaloneUsage, estimateUsageDetail,
 } from './services/usage-ledger.js';
 import { getPageAsset, preparePageAssetRun, recordPageAssetRun, resolvePageAssets } from './services/page-assets.js';
@@ -183,6 +185,7 @@ import {
   isWorkflowToolName, workflowAgentIdOfTool,
 } from './services/workflow-tool-registry.js';
 import { promises as fsp } from 'node:fs';
+import { buildTaskSnapshot, atomicWriteJson, snapshotFileName, type TaskSnapshotInput } from './services/task-snapshot.js';
 // 运行时生成子智能体（AOrchestra 对齐）：四元组归一化 / 工具三重裁剪 / 预算闸 / 提示词渲染
 import {
   normalizeSubAgentSpec, resolveSpecTools, renderSpecSystemPrompt, checkSpawnBudget,
@@ -564,6 +567,8 @@ interface LlmTask {
   heartbeatAt?: number;
   /** 创建任务时的显式参数快照，供重启恢复与审计。 */
   maxSteps?: number;
+  /** 任务预算自动停（会话/智能体级覆盖；持久化进 params_json 供重启续跑重放）。 */
+  taskBudget?: Partial<TaskBudgetConfig>;
   modeFlags?: { thinking?: boolean; plan?: boolean; answerOnly?: boolean; goal?: boolean };
   webConnector?: {
     connectorId: string;
@@ -1539,6 +1544,34 @@ export function hasActiveUserTasks(): boolean {
 }
 
 /**
+ * 卡死预判兜底（2026-12-15）：把当前所有 running/waiting_tool 任务各写一份断点快照到 dir。
+ * ★ 只读遍历，不改任何任务状态/控制流 ⇒ 旁路安全；写盘失败逐个吞掉，绝不抛出拖垮调用方。
+ * 供系统压力采样器在 critical 档调用（配合 wal_checkpoint 把丢失窗口压到最小）。返回写入条数。
+ */
+export async function flushRunningTaskSnapshots(dir: string): Promise<number> {
+  let n = 0;
+  for (const t of tasks.values()) {
+    if (t.status !== 'running' && (t.status as string) !== 'waiting_tool') continue;
+    try {
+      const plan = loadTaskPlan(t.conversationId);
+      const input: TaskSnapshotInput = {
+        taskId: t.id,
+        conversationId: t.conversationId,
+        userId: t.userId,
+        status: t.status,
+        step: t.step ?? 0,
+        totalTokens: t.totalTokens ?? 0,
+        capturedAt: Date.now(),
+        plan: plan ? { title: plan.title, steps: plan.steps.map((s, i) => ({ index: i, status: s.status, title: s.title })) } : undefined,
+      };
+      await atomicWriteJson(path.join(dir, snapshotFileName(t.id)), buildTaskSnapshot(input));
+      n++;
+    } catch { /* 单条写失败不影响其它 */ }
+  }
+  return n;
+}
+
+/**
  * ★★★ 按会话解析空间工作目录（2026-10-12 修「串工作目录」）。
  *
  * 为什么需要：workspaceDir 此前的取值链是「前端下发 > serverState 全局兜底」，**从不查
@@ -1645,6 +1678,8 @@ export function createTask(params: {
   memoryExtractPlatformId?: string;
   memoryExtractModelId?: string;
   ontologyIds?: string[];
+  /** 任务预算自动停（会话级覆盖，2026-12-15 开关化）；未下发则回落 agent.config_json > 全局 > 默认(off) */
+  taskBudget?: Partial<TaskBudgetConfig>;
   /** 前端显式下发的工作目录：优先于全局 serverState.workspaceDir 注入 system prompt */
   workspaceDir?: string;
   /**
@@ -1728,6 +1763,7 @@ export function createTask(params: {
     goalBatchId: params.goalBatchId,
     heartbeatAt: Date.now(),
     maxSteps: params.maxSteps,
+    taskBudget: params.taskBudget,
     modeFlags: params.modeFlags,
     webConnector: params.webConnector,
     offlinePolicy: params.offlinePolicy,
@@ -3448,6 +3484,7 @@ function persistTaskRow(task: LlmTask): void {
       ontologyIds: task.ontologyIds || [],
       toolEnv: task.toolEnv || {},
       maxSteps: task.maxSteps ?? null,
+      taskBudget: task.taskBudget ?? null,
       modeFlags: task.modeFlags || {},
     };
     db.prepare(
@@ -3810,6 +3847,71 @@ export function isResumableTask(taskId: string): boolean {
   } catch { return false; }
 }
 
+/**
+ * 自动续跑（2026-12-15 §4.4）：启动时把**热重载产生的 resumable 任务**自动"替用户发一句继续"，
+ * 复用 createTask 重放已入库的会话历史 + 计划，从断点接着跑。
+ *
+ * ★ 安全边界（务必守住，否则会酿成生产事故）：
+ * - **只认 status='resumable'**（=开发热重载，进度/产物都在，重放安全）；生产崩溃是 'interrupted'，
+ *   可能含已触发未确认的副作用（发消息/下单/写文件），**绝不自动重放**，仍由用户手动决定。
+ * - **默认关**：需显式 `YZ_AUTORESUME_RESUMABLE=1`；未设 = 完全跳过，零行为变化。
+ * - 有界：单次启动最多续 `maxN` 个，跳过 goal 任务（由 Goal Runner 租约负责）。
+ * - 若该会话已有新的运行中任务则跳过（避免同会话并发双跑）。
+ * 返回已重新派发的任务数。
+ */
+export function autoResumeResumableTasks(opts: { maxN?: number } = {}): number {
+  if (process.env.YZ_AUTORESUME_RESUMABLE !== '1') return 0;
+  const maxN = Math.max(0, opts.maxN ?? 5);
+  let resumed = 0;
+  try {
+    const rows = db.prepare(
+      "SELECT id, conversation_id, user_id, params_json FROM llm_task WHERE status = 'resumable' AND (goal_id IS NULL) ORDER BY updated_at DESC",
+    ).all() as Array<{ id: string; conversation_id: string; user_id: string; params_json: string | null }>;
+    for (const r of rows) {
+      if (resumed >= maxN) break;
+      if (!r.conversation_id) continue;
+      // 同会话已有活跃任务 → 跳过（防双跑）
+      const busy = tasksValueForConversation(r.conversation_id);
+      if (busy) continue;
+      let p: any;
+      try { p = r.params_json ? JSON.parse(r.params_json) : null; } catch { p = null; }
+      if (!p?.platformId || !p?.modelId) continue;
+      try {
+        createTask({
+          conversationId: r.conversation_id,
+          userId: r.user_id,
+          platformId: p.platformId,
+          modelId: p.modelId,
+          userContent: '（系统：检测到上次开发热重载中断，请从中断处继续完成任务。）',
+          agentId: p.agentId ?? null,
+          includeUiTools: !!p.includeUiTools,
+          options: undefined,
+          modeFlags: p.modeFlags,
+          maxSteps: p.maxSteps ?? undefined,
+          taskBudget: p.taskBudget ?? undefined,
+          memoryExtractPlatformId: p.memoryExtractPlatformId || undefined,
+          memoryExtractModelId: p.memoryExtractModelId || undefined,
+          ontologyIds: Array.isArray(p.ontologyIds) ? p.ontologyIds : undefined,
+          workspaceDir: p.workspaceDir || undefined,
+          pathGuard: (p.pathGuard === 'strict' || p.pathGuard === 'off' || p.pathGuard === 'ask') ? p.pathGuard : undefined,
+          origin: p.origin || 'chat',
+        });
+        db.prepare("UPDATE llm_task SET status = 'running', updated_at = ? WHERE id = ?").run(Date.now(), r.id);
+        resumed++;
+      } catch { /* 单条续跑失败不影响其它 */ }
+    }
+  } catch { /* llm_task 不存在等：跳过 */ }
+  return resumed;
+}
+
+/** 该会话内存里是否已有 running/waiting 任务（防同会话双跑）。 */
+function tasksValueForConversation(conversationId: string): boolean {
+  for (const t of tasks.values()) {
+    if (t.conversationId === conversationId && (t.status === 'running' || (t.status as string) === 'waiting_tool')) return true;
+  }
+  return false;
+}
+
 /** 从 DB 查 llm_task 行（任务不在内存时，前端仍能查到"已中断"而不是 404） */
 export function getTaskRow(taskId: string): any | undefined {
   try {
@@ -3920,14 +4022,14 @@ async function runReActLoop(task: LlmTask, params: {
     if (!params.agentId) return { temperature: undefined as number | undefined, maxTokens: undefined as number | undefined,
       topP: undefined as number | undefined, frequencyPenalty: undefined as number | undefined,
       presencePenalty: undefined as number | undefined, reasoningEffort: undefined as string | undefined,
-      maxReActSteps: undefined as number | undefined };
+      maxReActSteps: undefined as number | undefined, taskBudget: undefined as Partial<TaskBudgetConfig> | undefined };
     try {
       // 参数列 + config_json 一次读全（reasoningEffort / maxReActSteps 在 config_json 里）
       const row = db.prepare(
         'SELECT temperature, max_tokens, top_p, frequency_penalty, presence_penalty, config_json FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)',
       ).get(params.agentId, userId) as any;
       if (!row) return { temperature: undefined, maxTokens: undefined, topP: undefined,
-        frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined };
+        frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined, taskBudget: undefined as Partial<TaskBudgetConfig> | undefined };
       const cfg = (() => { try { return JSON.parse(row.config_json || '{}'); } catch { return {}; } })();
       return {
         temperature: typeof row.temperature === 'number' ? row.temperature : undefined,
@@ -3937,9 +4039,10 @@ async function runReActLoop(task: LlmTask, params: {
         presencePenalty: typeof row.presence_penalty === 'number' ? row.presence_penalty : undefined,
         reasoningEffort: typeof cfg?.reasoningEffort === 'string' ? cfg.reasoningEffort : undefined,
         maxReActSteps: typeof cfg?.maxReActSteps === 'number' && cfg.maxReActSteps > 0 ? cfg.maxReActSteps : undefined,
+        taskBudget: (cfg?.taskBudget && typeof cfg.taskBudget === 'object') ? cfg.taskBudget as Partial<TaskBudgetConfig> : undefined,
       };
     } catch { /* 读库失败按显式传入值 */ return { temperature: undefined, maxTokens: undefined, topP: undefined,
-      frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined }; }
+      frequencyPenalty: undefined, presencePenalty: undefined, reasoningEffort: undefined, maxReActSteps: undefined, taskBudget: undefined as Partial<TaskBudgetConfig> | undefined }; }
   };
 
   /** 合并出一轮的生效参数：显式传入 > 智能体现值 */
@@ -3963,6 +4066,13 @@ async function runReActLoop(task: LlmTask, params: {
     //   上限仍是 500（见 clampMaxSteps），这里只是把"未配置时"的默认抬到上限。
     return params.maxSteps || live || DEFAULT_MAX_REACT_STEPS;
   };
+  /** 任务预算自动停配置：会话按钮(params.taskBudget) > 智能体 config.taskBudget > 全局 > 默认(off)。
+   *  ★ 每轮现读，切换/改设置下轮即生效（照 getCostBudgetConfig 现读范式）；默认全关 ⇒ 行为零变化。 */
+  const liveTaskBudget = (): TaskBudgetConfig => resolveTaskBudget({
+    session: (params as { taskBudget?: Partial<TaskBudgetConfig> }).taskBudget,
+    task: readLiveParams().taskBudget,
+    global: getTaskBudgetConfig(),
+  });
   // 当前轮的助手占位消息 id：LLM 调用失败（429/超时/网络错误等）时把错误写进该占位消息落库，
   // 否则刷新后占位消息内容为空，用户看不到"调用失败"的痕迹。
   let activeAssistantMsgId: string | null = null;
@@ -4465,6 +4575,9 @@ async function runReActLoop(task: LlmTask, params: {
     //   出厂默认 0 ⇒ 本标记永远是 null。★ 2026-10-18：原 P1-9 预算闸（token/墙钟触达自动停）
     //   已按用户决策退役 ——「不要程序自动停」，停语义只剩这一处（自填才启用）。
     let costHardStop: { used: number; limit: number } | null = null;
+    // ★ 任务预算自动停触达（2026-12-15 开关化）：默认 autoStop=false ⇒ 永为 null，行为零变化；
+    //   仅当用户开启自动停且某阈值命中时置位 → 走停止路径（比照 costHardStop 的接法）。
+    let taskBudgetStop: { reason: string } | null = null;
     // 累计已消耗步数（跨自动接力批次），用于 step 事件与日志的连续计数
     let emittedStep = 0;
     // ★ 循环闸门硬停标记（2026-10-10）：同一工具被反复拦截达阈值 → 置位 → 跳出内层循环走收尾
@@ -5267,6 +5380,14 @@ async function runReActLoop(task: LlmTask, params: {
           break;
         }
 
+        // ── 轮末任务预算（¥ 金额）自动停（2026-12-15；默认 0 ⇒ stop 恒 false，零回归）──
+        const tbVerdict = shouldAutoStop(liveTaskBudget(), getConversationUsage(task.conversationId)?.costCny || 0);
+        if (tbVerdict.stop) {
+          taskBudgetStop = { reason: tbVerdict.reason || '任务预算触达，已停止。' };
+          logger.warn(`[llm-task] 任务预算自动停: conv=${task.conversationId} ${taskBudgetStop.reason}`);
+          break;
+        }
+
         // 继续下一轮 ReAct
         emittedStep++;
       }
@@ -5288,6 +5409,9 @@ async function runReActLoop(task: LlmTask, params: {
         // ★ D4 唯一例外：费用硬停（用户自填 hardStopCny，出厂默认 0 = 永不触发）。
         //   措辞必须点明"这是你自己设的上限"—— 默认配置下用户永远看不到这句。
         ? `已达到费用硬停上限（本会话累计约 ¥${costHardStop.used.toFixed(2)} / 上限 ¥${costHardStop.limit.toFixed(2)}），任务已停止。如需继续：调高「设置 → 费用预算 → 硬停上限」后把任务要求再发一次；设为 0 表示永不停（只提醒）。`
+        : taskBudgetStop
+        // ★ 任务预算自动停（开关化）：仅用户开启自动停且阈值命中时出现；默认关 ⇒ 永不见此句。
+        ? `${taskBudgetStop.reason} 如需继续：关闭本次任务的「自动停」或调高预算上限。`
         : `已达到最大循环数（${budgetReached}），请检查任务是否需要拆分或调高工具配置。`;
       let summaryText = '';
       if (isWebSessionProtocol(platform.protocol)) {
@@ -5349,7 +5473,7 @@ async function runReActLoop(task: LlmTask, params: {
         //   token/墙钟只做可观测，不再参与停/续判定。
         //   防失控兜底不变：autoContinueHardCap(30 批) + 停滞判定 + 4h 总时长硬顶 + 2h 回收看门狗。
         //   费用硬停（costHardStop）是唯一例外：它本来就是用户自设的"到此为止"，不接力。
-        if (expectedContinue && !aborted && !degenerate && !costHardStop) {
+        if (expectedContinue && !aborted && !degenerate && !costHardStop && !taskBudgetStop) {
           continuationCount++;
           // ★★★ 总时长失控闸（2026-10-09）：弹性墙钟（每批一份）之后，批次数不足以兜底 ——
           //   计划已被清空的会话里停滞闸会失效（noPlanTracked 恒真），只剩 30 批 × 15 分钟 = 最坏 7.5h。

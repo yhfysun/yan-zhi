@@ -43,9 +43,9 @@ describe('① 会话标识链路四段齐备', () => {
   it('★★★ 第 3 段：执行器必须在调用工具前设置会话', () => {
     const i = LTM.indexOf('const r = await registry.execute(');
     expect(i, '★ 锚点缺失').toBeGreaterThan(-1);
-    const before = LTM.slice(Math.max(0, i - 900), i);
-    expect(before, '★ 未在唯一工具出口前设置会话（browser_* 收不到 convId）')
-      .toMatch(/setBrowserToolConversationId\(task\.conversationId\)/);
+    const setAt = LTM.lastIndexOf('setBrowserToolConversationId(task.conversationId)', i);
+    expect(setAt, '★ 未在唯一工具出口前设置会话（browser_* 收不到 convId）').toBeGreaterThan(-1);
+    expect(setAt, '★ 设置会话发生在工具调用之后，browser_* 仍会串会话').toBeLessThan(i);
   });
 
   it('★★★ 第 4 段：core 必须导出该入口（白名单逐个导出，漏了跨包引不到）', () => {

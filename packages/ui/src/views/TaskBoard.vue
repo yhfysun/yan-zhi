@@ -511,6 +511,10 @@
     <el-dialog v-model="issueDialog" title="新建议题" width="520px">
       <el-input v-model="issueForm.title" placeholder="标题" class="tb-mb" />
       <el-input v-model="issueForm.description" type="textarea" :rows="6" placeholder="需求与验收条件（写清怎么算做完）" class="tb-mb" />
+      <div class="tb-voice-row">
+        <VoiceInputButton @text="onVoiceIssue" />
+        <span class="tb-voice-tip">点「语音」说完自动写进描述</span>
+      </div>
       <div class="tb-form-row">
         <el-select v-model="issueForm.status" size="small" class="tb-filter">
           <el-option label="待立项" value="backlog" />
@@ -896,6 +900,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
+import VoiceInputButton from '../components/common/VoiceInputButton.vue';
 import { useAgentStore } from '../stores/agent';
 import { useAuthStore } from '../stores/auth';
 import {
@@ -1937,6 +1942,20 @@ async function submitProject(): Promise<void> {
   }
 }
 
+function onVoiceIssue(text: string): void {
+  const t = text.trim();
+  if (!t) return;
+  if (!issueForm.title.trim()) {
+    // 标题空 → 取首句做标题，其余进描述
+    const first = t.split(/[。！？!?\n]/)[0].slice(0, 40);
+    issueForm.title = first;
+    const rest = t.slice(first.length).trim();
+    if (rest) issueForm.description = (issueForm.description ? issueForm.description + '\n' : '') + rest;
+  } else {
+    issueForm.description = (issueForm.description ? issueForm.description + '\n' : '') + t;
+  }
+}
+
 async function submitIssue(): Promise<void> {
   if (!store.activeProjectId) return;
   if (!issueForm.title.trim()) {
@@ -2679,6 +2698,16 @@ onBeforeUnmount(() => {
 .tb-form-row {
   display: flex;
   gap: 8px;
+}
+.tb-voice-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.tb-voice-tip {
+  font-size: 12px;
+  color: var(--color-text-tertiary, #8b97ab);
 }
 
 /* ===== 分派 / 缺陷 / 审批 ===== */

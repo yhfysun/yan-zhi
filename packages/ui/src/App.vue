@@ -579,12 +579,19 @@ onMounted(async () => {
   });
   void browserViewBridge?.markDownloadDirUiReady?.();
 
-  // 笔记提醒通知点击（docs/笔记功能方案-2026-11-14.md §4）：主窗跳 /notes 并定位该条
+  // 提醒通知点击：按 feature 分流到效率中心对应段（笔记/任务/随手记）
   {
-    const bridge = (window as unknown as { electronAPI?: { notes?: { onOpenRequest?: (cb: (p: { noteId?: string }) => void) => () => void } } }).electronAPI?.notes;
+    const bridge = (window as unknown as { electronAPI?: { notes?: { onOpenRequest?: (cb: (p: { noteId?: string; feature?: string }) => void) => () => void } } }).electronAPI?.notes;
     if (bridge?.onOpenRequest) {
       bridge.onOpenRequest((p) => {
-        void appRouter.push({ path: '/notes', query: p?.noteId ? { noteId: String(p.noteId) } : undefined });
+        const feature = p?.feature;
+        if (feature === 'task') {
+          void appRouter.push({ path: '/efficiency', query: { tab: 'tasks' } });
+        } else if (feature === 'ledger') {
+          void appRouter.push({ path: '/efficiency', query: { tab: 'ledger' } });
+        } else {
+          void appRouter.push({ path: '/efficiency', query: p?.noteId ? { tab: 'notes', noteId: String(p.noteId) } : { tab: 'notes' } });
+        }
       });
     }
   }
@@ -832,6 +839,9 @@ const ROUTE_TITLES: Record<string, string> = {
   'game-studio': '游戏工作室',
   'pet-settings': '宠物设置',
   notes: '笔记',
+  efficiency: '效率',
+  contacts: '通讯录',
+  mail: '邮件',
   news: '资讯',
   settings: '设置',
   login: '登录',

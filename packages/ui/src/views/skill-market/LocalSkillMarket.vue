@@ -1,5 +1,5 @@
 <template>
-  <PageFrame title="本地商城" subtitle="内置 Skill 与自定义 Skill" :scroll="false" :pad="false">
+  <PageFrame compact title="本地商城" subtitle="内置 Skill 与自定义 Skill" :scroll="false" :pad="false">
     <template #back>
       <el-button text @click="$router.push('/skills')"><el-icon><ArrowLeft /></el-icon> 商城首页</el-button>
     </template>

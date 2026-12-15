@@ -1,5 +1,5 @@
 <template>
-  <PageFrame title="工具与连接" subtitle="内置工具、联网调研、自定义工具、MCP 服务与远程工具商城" :scroll="false" :pad="false">
+  <PageFrame compact title="工具与连接" subtitle="内置工具、联网调研、自定义工具、MCP 服务与远程工具商城" :scroll="false" :pad="false">
     <div class="tools-body">
       <div class="tools-main">
     <!-- 五 tab：内置工具 / 联网调研 / 自定义工具 / MCP 服务 / 远程工具商城 -->
@@ -837,10 +837,40 @@ async function installTool(item: any) {
   z-index: 20;
   margin-bottom: 14px;
   padding-top: 2px;
-  background: var(--color-bg);
+  /* ★ 吸顶条在皮肤模式下必须透出壁纸：--color-bg 是实色 #F7F8FA，顶在毛玻璃页面上
+     就是一条突兀的白块。用吸顶小背板专用 token（半透明），普通模式没有该 token
+     自动回退到实色。 */
+  background: var(--glass-bg-panel-sm, var(--color-bg));
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
 }
 /* Element Plus 默认给内容区 overflow:hidden，会让 pane 内的 sticky 工具条失效 */
 .tl-tabs :deep(.el-tabs__content) { overflow: visible; }
+/* 分段胶囊 tab：去掉默认下划线，选中项填色圆角，紧凑不占高 */
+.tl-tabs :deep(.el-tabs__nav) {
+  display: flex; align-items: center;
+  border: none; background: rgba(128,128,128,.12); border-radius: 12px; padding: 4px; gap: 2px;
+}
+.tl-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
+.tl-tabs :deep(.el-tabs__active-bar) { display: none; }
+/* ★ tab 文字必须双向居中：Element Plus 默认给 item 设 line-height:40px + inline-block，
+   在自定义胶囊里基线不齐（用户实报「边上的按钮字都不居中」）。改为固定高度 + flex 居中，
+   左右/上下都对准，选中态胶囊与未选中项同一基线。 */
+.tl-tabs :deep(.el-tabs__item) {
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 30px; line-height: 1; padding: 0 15px; margin: 0;
+  border: none; border-radius: 9px; box-sizing: border-box;
+  color: var(--color-text); font-weight: 500; white-space: nowrap;
+  transition: background .15s, color .15s;
+}
+/* ★ 两端的 tab 必须和中间一样居中：Element Plus 内置
+   `.el-tabs--top > .el-tabs__header .el-tabs__item:nth-child(2) { padding-left:0 }`
+   （首项）与末项 padding-right:0 的特异度高于上面那条通用规则，会把两端的字贴边，
+   中间几个却正常（用户实报原话）。这里用同级结构 + 更高特异度补回，CDP 实测生效。 */
+:deep(.tl-tabs.el-tabs--top > .el-tabs__header .el-tabs__item:nth-child(2)) { padding-left: 15px !important; }
+:deep(.tl-tabs .el-tabs__item:last-child) { padding-right: 15px !important; }
+.tl-tabs :deep(.el-tabs__item:hover) { color: var(--color-primary, #4f6bff); background: rgba(128,128,128,.10); }
+.tl-tabs :deep(.el-tabs__item.is-active) { color: #fff; background: var(--color-primary, #4f6bff); }
 
 /* ---- tab 顶部工具栏（左搜索 / 右操作：搜索框与 actions 均由 SearchToolbar 提供） ---- */
 .tab-toolbar {
@@ -850,12 +880,51 @@ async function installTool(item: any) {
   top: 43px;
   z-index: 15;
   padding: 6px 0;
-  background: var(--color-bg);
+  /* 与 tab header 同口径：吸顶时透出壁纸，不留实色白条 */
+  background: var(--glass-bg-panel-sm, var(--color-bg));
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
+  border-radius: 8px;
 }
 .tab-toolbar-inline { margin-bottom: 14px; }
 /* 分类筛选下拉宽度由 .yz-cat-select 统一给定（styles/surface.css） */
 
+/* ---- 搜索/标签的实色白 → 通透玻璃（2026-12-15 用户实报「白底很丑」） ----
+   皮肤下页面主体透壁纸，但这两个共享组件的默认色是实色白：
+   ① SearchToolbar 的「共 N 个」el-tag effect=plain → rgb(252,252,253)；
+   ② 下拉 .el-select__wrapper → rgb(231,234,240) 亮边。
+   在本页作用域内改玻璃底 + 弱化边框，不删皮肤贴图、不动共享组件（其它页不受影响）。 */
+.tab-toolbar :deep(.el-tag--plain) {
+  background-color: var(--glass-bg-panel-sm, var(--el-bg-color, #fff));
+  border-color: var(--glass-border, var(--el-border-color-light));
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
+}
+:deep(.tab-toolbar .yz-cat-select .el-select__wrapper) {
+  background-color: var(--glass-bg-panel-sm, var(--el-fill-color-blank, #fff));
+  box-shadow: 0 0 0 1px var(--glass-border, var(--el-border-color-light)) inset;
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
+}
+/* 搜索框：与吸顶背板同档（0.16），边框走皮肤玻璃边，避免亮白描边 */
+:deep(.tab-toolbar .st-input) {
+  background-color: var(--glass-bg-panel-sm, var(--glass-bg, var(--el-fill-color-blank, #fff)));
+  border-color: var(--glass-border, var(--el-border-color-light));
+}
+
 /* ---- 分区 ---- */
+/* 分类标签：皮肤下发的 cat-tag 贴图是不透明的，盖在毛玻璃页面上就是一枚白胶囊
+   （用户实报「很丑」的那个「文件读写 / 办公文档」）。本页改用通透玻璃底，
+   保留原有圆角/文字，不删贴图变量本身（Agents 等其它页仍按皮肤设计走）。 */
+.tools-main :deep(.cc-tag) {
+  background-image: none;
+  background-color: var(--glass-bg-panel-sm, transparent);
+  border: 1px solid var(--glass-border, var(--color-border-light));
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
+}
+.tools-main :deep(.cc-tag:hover) { border-color: var(--color-primary); }
+
 .section { margin-bottom: 32px; }
 
 .subsection-title {

@@ -72,6 +72,7 @@ const forbiddenSlimEntries = [
   'assets/public/nodejs/dist/apps/server/src/plugins/rpa-mode.js',
   'assets/public/nodejs/dist/apps/server/src/plugins/clip-mode.js',
   'assets/public/nodejs/dist/apps/server/src/routes/clip.js',
+  'assets/public/nodejs/dist/apps/server/src/routes/browser.js',
   'assets/public/nodejs/dist/plugins/builtin/dev-mode/',
   'assets/public/nodejs/dist/plugins/builtin/wf-mode/',
   'assets/public/nodejs/dist/plugins/builtin/rpa-mode/',

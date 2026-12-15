@@ -6918,6 +6918,9 @@ try { db.exec('ALTER TABLE note ADD COLUMN occurred_at INTEGER'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_note_occurred ON note(user_id, occurred_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_note_template ON note(user_id, template_id, updated_at DESC)'); } catch {}
 
+// ===== 任务（独立待办，从笔记解耦） =====
+// 任务已统一收敛到「任务看板」(board_issue)，旧 todo 模块已下线，不再建表。
+
 // ===== 对话定时任务 =====
 db.exec(`
   CREATE TABLE IF NOT EXISTS scheduled_task (
@@ -7314,6 +7317,9 @@ db.exec(`
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_llm_task_user ON llm_task(user_id, status, updated_at DESC)'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_llm_task_conv ON llm_task(conversation_id, status)'); } catch {}
 try { db.exec('ALTER TABLE llm_task ADD COLUMN goal_id TEXT'); } catch {}
+// 执行租约（2026-12-15 §4.4 骨架）：同一任务同一时刻只被一个执行者持有，过期可被接管。
+try { db.exec('ALTER TABLE llm_task ADD COLUMN lease_owner TEXT'); } catch {}
+try { db.exec('ALTER TABLE llm_task ADD COLUMN lease_until INTEGER'); } catch {}
 try { db.exec('ALTER TABLE llm_task ADD COLUMN goal_batch_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE llm_task ADD COLUMN heartbeat_at INTEGER'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_llm_task_goal ON llm_task(goal_id, goal_batch_id)'); } catch {}

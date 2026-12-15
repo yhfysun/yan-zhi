@@ -200,6 +200,22 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '对比中心' },
   },
   {
+    // 通讯录（核心模块 2026-12-15）：联系人 CRUD + 名片/二维码/vCard 文本识别。
+    // 后端 API 见 apps/server/src/routes/contacts.ts（/api/contacts）。
+    path: '/contacts',
+    name: 'contacts',
+    component: () => import('../views/Contacts.vue'),
+    meta: { title: '通讯录' },
+  },
+  {
+    // 邮件（核心模块 2026-12-15）：IMAP 收 + 解析 + 一键退订 + 快捷回复（SMTP 发送）。
+    // 后端 API 见 apps/server/src/routes/mail.ts（/api/mail）。同步/发送需真实账号与网络。
+    path: '/mail',
+    name: 'mail',
+    component: () => import('../views/Mail.vue'),
+    meta: { title: '邮件' },
+  },
+  {
     path: '/phone-use',
     name: 'phone-use',
     component: () => import('../views/PhoneUseSettings.vue'),
@@ -296,12 +312,16 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '知识库', guest: true },
   },
   {
-    // 笔记（docs/笔记功能方案-2026-11-14.md）：独立功能页（非模式，不参与构建裁剪）
-    // 笔记+计划+收藏三位一体；桌面提醒通知点击带 query.noteId 定位
+    // 效率中心：笔记 / 任务 / 随手记 三段（docs/笔记任务随手记三分离方案-2026-12-14.md）
+    path: '/efficiency',
+    name: 'efficiency',
+    component: () => import('../views/Efficiency.vue'),
+    meta: { title: '效率' },
+  },
+  {
+    // 笔记旧路由 → 重定向到效率中心（保留 query 参数如 noteId）
     path: '/notes',
-    name: 'notes',
-    component: () => import('../views/Notes.vue'),
-    meta: { title: '笔记' },
+    redirect: (to: { query: Record<string, unknown> }) => ({ path: '/efficiency', query: { ...to.query, tab: 'notes' } }),
   },
   {
     // 资讯中心：公开 RSS 聚合 + 应用内正文 + 证券行情。

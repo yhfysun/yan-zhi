@@ -158,10 +158,11 @@ import { Clock } from '@element-plus/icons-vue';
 import { Solar } from 'lunar-javascript';
 import { useScheduledTaskStore } from '../../stores/scheduledTask';
 import { api } from '../../api/client';
+import { WEEKDAYS, dayKeyOf, dayMeta, constellationOf, relativeText, buildMonthCells } from '../calendar/calendar-core';
+import type { Mark } from '../calendar/calendar-core';
 
 const props = defineProps<{ now: number }>();
 
-const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 const KEY = 'yz_calendar_birthday';
 const router = useRouter();
 const taskStore = useScheduledTaskStore();
@@ -171,8 +172,7 @@ const calRef = ref<HTMLElement | null>(null);
 const clockText = computed(() => new Date(props.now).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false }));
 
 const today = new Date(props.now);
-const pad = (n: number) => String(n).padStart(2, '0');
-const keyOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const keyOf = (d: Date) => dayKeyOf(d);
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
 const todayKey = keyOf(today);
 
@@ -205,12 +205,6 @@ function shiftMonth(delta: number) {
 }
 function selectDay(key: string) { selKey.value = key; }
 const viewTitle = computed(() => `${view.value.y} 年 ${view.value.m + 1} 月`);
-
-// 星座（lunar-javascript 无此字段，按标准公历区间计算）
-function constellationOf(m: number, d: number): string {
-  const arr: [number, string][] = [[19, '摩羯'], [18, '水瓶'], [20, '双鱼'], [19, '白羊'], [20, '金牛'], [21, '双子'], [22, '巨蟹'], [22, '狮子'], [22, '处女'], [22, '天秤'], [21, '天蝎'], [21, '射手'], [21, '摩羯']];
-  return arr[m - 1][1] + '座';
-}
 
 // 个人计划（笔记 kind=plan）：主数据源
 const plans = ref<any[]>([]);
@@ -254,77 +248,23 @@ const previewDateText = computed(() => {
   const [, m, d] = previewKey.value.split('-').map(Number);
   return `${m}月${d}日`;
 });
-// 相对今天的友好提示：今天/明天/后天/昨天/前天，超出则「N 天后 / N 天前」。
-const previewRelativeText = computed(() => {
-  const [y, m, d] = previewKey.value.split('-').map(Number);
-  const target = new Date(y, m - 1, d).getTime();
-  const base = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
-  const diff = Math.round((target - base) / 86400000);
-  if (diff === 0) return '今天';
-  if (diff === 1) return '明天';
-  if (diff === 2) return '后天';
-  if (diff === -1) return '昨天';
-  if (diff === -2) return '前天';
-  return diff > 0 ? `${diff} 天后` : `${-diff} 天前`;
-});
+// 相对今天的友好提示：复用内核
+const previewRelativeText = computed(() => relativeText(previewKey.value, props.now));
 
-// 选中日的农历/宜忌/节日
+// 选中日的农历/宜忌/节日（复用内核 dayMeta）
 const sel = computed(() => {
-  const [sy, sm, sd] = selKey.value.split('-').map(Number);
-  const s = Solar.fromYmd(sy, sm, sd);
-  const lu = s.getLunar();
-  const festivals = [...s.getFestivals(), ...lu.getFestivals()];
-  return {
-    md: [sm, sd] as [number, number],
-    solarText: `${sy}年${sm}月${sd}日`,
-    weekText: '星期' + WEEKDAYS[new Date(sy, sm - 1, sd).getDay()],
-    lunarText: `${lu.getYearInChinese()}年 ${lu.getMonthInChinese()}月${lu.getDayInChinese()}`,
-    ganZhiText: `${lu.getYearInGanZhi()}年 ${lu.getDayInGanZhi()}日`,
-    shengXiao: lu.getYearShengXiao(),
-    jieQi: lu.getJieQi() || '',
-    festivals,
-    yi: lu.getDayYi(),
-    ji: lu.getDayJi(),
-  };
+  const [, sm, sd] = selKey.value.split('-').map(Number);
+  return { ...dayMeta(selKey.value), md: [sm, sd] as [number, number] };
 });
 
-// 月历网格（日首，6 行）。每格标注：节日(红) > 节气(绿) > 农历(灰)，并带计划/任务点与悬浮提示。
-const grid = computed(() => {
-  const { y, m } = view.value;
-  const first = new Date(y, m, 1);
-  const start = first.getDay();
-  const days = new Date(y, m + 1, 0).getDate();
-  type Cell = { key: string; day: number; m: number; inMonth: boolean; isToday: boolean; hasPlan: boolean; hasTask: boolean; lunarLabel: string; labelClass: string; titleText: string };
-  const cells: Cell[] = [];
-  const outCell = (d: Date): Cell => ({
-    key: keyOf(d), day: d.getDate(), m: d.getMonth() + 1, inMonth: false, isToday: false, hasPlan: false, hasTask: false, lunarLabel: '', labelClass: '', titleText: '',
-  });
-  for (let i = 0; i < start; i++) cells.push(outCell(new Date(y, m, i - start + 1)));
-  for (let dd = 1; dd <= days; dd++) {
-    const d = new Date(y, m, dd);
-    const k = keyOf(d);
-    const s = Solar.fromYmd(y, m + 1, dd);
-    const lu = s.getLunar();
-    const fest = [...s.getFestivals(), ...lu.getFestivals()];
-    const jq = lu.getJieQi();
-    const cn = lu.getDayInChinese();
-    const lunarShort = cn === '初一' ? lu.getMonthInChinese() + '月' : cn;
-    let lunarLabel = lunarShort;
-    let labelClass = 'is-lunar';
-    if (fest.length) { lunarLabel = fest[0]; labelClass = 'is-fest'; }
-    else if (jq) { lunarLabel = jq; labelClass = 'is-jieqi'; }
-    const dayPlans = plansByDay.value.get(k) || [];
-    const dayTasks = scheduledByDay.value.get(k) || [];
-    const titleParts = [`${m + 1}月${dd}日 农历${lunarShort}`];
-    if (fest.length) titleParts.push(fest.join(' '));
-    if (jq) titleParts.push(jq);
-    if (dayPlans.length) titleParts.push('计划：' + dayPlans.map((p) => `${p.timeText} ${p.name}`).join('、'));
-    if (dayTasks.length) titleParts.push('定时任务：' + dayTasks.map((t) => `${t.timeText} ${t.name}`).join('、'));
-    cells.push({ key: k, day: dd, m: m + 1, inMonth: true, isToday: k === todayKey, hasPlan: dayPlans.length > 0, hasTask: dayTasks.length > 0, lunarLabel, labelClass, titleText: titleParts.join(' · ') });
-  }
-  while (cells.length % 7 !== 0) cells.push(outCell(new Date(y, m + 1, cells.length - start - days + 1)));
-  return cells;
+// 月历网格：复用内核 buildMonthCells，角标来自计划/任务聚合
+const marksByDay = computed(() => {
+  const map = new Map<string, Mark>();
+  for (const [k, arr] of plansByDay.value) if (arr.length) map.set(k, { ...(map.get(k) || {}), hasPlan: true, planText: arr.map((x) => `${x.timeText} ${x.name}`).join('、').slice(0, 60) });
+  for (const [k, arr] of scheduledByDay.value) if (arr.length) map.set(k, { ...(map.get(k) || {}), hasTask: true, taskText: arr.map((x) => `${x.timeText} ${x.name}`).join('、').slice(0, 60) });
+  return map;
 });
+const grid = computed(() => buildMonthCells(view.value.y, view.value.m, todayKey, marksByDay.value));
 
 // 右键菜单
 const ctx = reactive({ visible: false, x: 0, y: 0, key: '', dateText: '' });
@@ -347,9 +287,9 @@ function onCellContext(e: MouseEvent, cell: { inMonth: boolean; key: string; m: 
 function ctxCreate(key: string) {
   ctx.visible = false;
   popoverRef.value?.hide?.();
-  // 新建走笔记「计划」：深链 ?plan= 预填日期
-  router.push({ path: '/notes', query: { plan: key } })
-    .catch(() => ElMessage.info('请在主界面打开「笔记 → 计划」'));
+  // 新建走效率中心「任务」段（原笔记计划已迁出）
+  router.push({ path: '/efficiency', query: { tab: 'tasks' } })
+    .catch(() => ElMessage.info('请在主界面打开「效率 → 任务」'));
 }
 
 // 运势：由 (生日 + 今日) 稳定哈希推导，纯娱乐，绝不宣称预测
@@ -384,7 +324,7 @@ function onOpen() {
 function goTasks() {
   ctx.visible = false;
   popoverRef.value?.hide?.();
-  router.push({ path: '/notes', query: { view: 'plan' } }).catch(() => ElMessage.info('请在主界面打开「笔记 → 计划」'));
+  router.push({ path: '/efficiency', query: { tab: 'tasks' } }).catch(() => ElMessage.info('请在主界面打开「效率 → 任务」'));
 }
 function goScheduled() {
   ctx.visible = false;
@@ -394,8 +334,9 @@ function goScheduled() {
 </script>
 
 <style scoped>
-.st-clock { gap: 4px; }
-.st-clock b { font-variant-numeric: tabular-nums; font-weight: 500; }
+.st-clock { display: inline-flex; align-items: center; gap: 4px; line-height: 1; vertical-align: middle; }
+.st-clock :deep(.el-icon) { display: inline-flex; align-items: center; }
+.st-clock b { font-variant-numeric: tabular-nums; font-weight: 500; line-height: 1; }
 .cal { position: relative; font-size: 12px; color: var(--color-text, #1f2328); }
 .cal-head { padding-bottom: 8px; border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.06)); }
 .cal-date-line { display: flex; align-items: baseline; gap: 8px; }

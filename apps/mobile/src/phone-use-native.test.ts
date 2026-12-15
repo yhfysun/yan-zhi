@@ -83,7 +83,8 @@ describe('Android 手机操作原生接线', () => {
 
   it('普通和正式 Android 构建链都会铺设手机操作能力', () => {
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.scripts['build:android']).toContain('apply-native-phone-use.cjs');
+    expect(pkg.scripts['build:android']).toBe('node scripts/build-android-slim.cjs');
+    expect(read('scripts/build-android-slim.cjs')).toContain('apply-native-phone-use.cjs');
     expect(pkg.scripts['build:android:dev']).toContain('apply-native-phone-use.cjs');
     expect(pkg.scripts['build:android:release']).toContain('build-android-slim.cjs');
   });

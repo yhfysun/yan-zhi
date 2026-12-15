@@ -66,7 +66,8 @@ describe('安装脚本 · 幂等接入', () => {
 
   it('普通与 dev 构建链都会铺设通知插件', () => {
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.scripts['build:android']).toContain('apply-native-notifications.cjs');
+    expect(pkg.scripts['build:android']).toBe('node scripts/build-android-slim.cjs');
+    expect(read('scripts/build-android-slim.cjs')).toContain('apply-native-notifications.cjs');
     expect(pkg.scripts['build:android:dev']).toContain('apply-native-notifications.cjs');
     expect(pkg.scripts['native:notifications']).toContain('apply-native-notifications.cjs');
   });

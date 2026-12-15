@@ -1,5 +1,6 @@
 // @yan-zhi/core - 业务核心逻辑（平台无关）
 export * from './platform/types';
+export { convertDocumentBytesToMarkdown } from './tool/builtin/file-to-markdown';
 export * from './llm/client';
 export * from './llm/stream';
 export * from './llm/responses';

@@ -441,6 +441,31 @@ async function killLingeringElectron() {
   }
 }
 
+/** 统计仍存活的「本项目」electron.exe 进程数（命令行含 apps/desktop / --dev / 仓库根）。 */
+function countProjectElectron() {
+  const rootPattern = ROOT.replace(/\\/g, '\\\\');
+  const cmd = IS_WIN
+    ? `(Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'electron.exe') -and ($_.CommandLine -match 'apps.DEdesktop|--dev|${rootPattern}') }).Count`
+    : `ps aux | grep -E 'electron.*apps/desktop|electron.*--dev' | grep -v grep | wc -l`;
+  const out = capture(IS_WIN ? 'powershell' : 'bash', IS_WIN ? ['-NoProfile', '-Command', cmd] : ['-c', cmd]);
+  const n = parseInt((out || '').trim(), 10);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * 轮询等待本项目 electron.exe 进程清零（确保 GPU 崩溃残留的孤儿进程已释放 userData 单实例锁句柄）。
+ * 超时不致命：返回剩余计数，由调用方决定是否继续。
+ */
+async function waitNoElectron(timeoutMs = 8000) {
+  const started = Date.now();
+  for (;;) {
+    const n = countProjectElectron();
+    if (n <= 0) return 0;
+    if (Date.now() - started > timeoutMs) return n;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+}
+
 function waitForPort(port, timeoutMs = 90000) {
   const started = Date.now();
   return new Promise((resolve, reject) => {
@@ -963,22 +988,30 @@ async function main() {
       if (!gpuRetry && (code === 2147483651 || code === 3221225477)) {
         gpuRetry = true;
         warn('GPU 进程不可用（受限环境 / 无显卡 / 远程桌面常见），自动改用软件渲染重试...');
-        freePort(DEV_API_PORT, 'backend').then(() =>
-          setTimeout(
-            () =>
-              launchElectron([
-                '--disable-gpu',
-                '--disable-gpu-sandbox',
-                '--no-sandbox',
-                // ★ 2026-10-11：删掉 `--disable-software-rasterizer`（ee33a91 误引入）。
-                //   它与 `--disable-gpu` 自相矛盾：GPU 禁用后软件渲染唯一靠
-                //   SwiftShader 光栅化，再禁它 = 无任何渲染管线 → 窗口首帧永不
-                //   出来 → 主进程假死（Not Responding + CDP/bridge 全部超时）。
-                //   实测环境：远程桌面 GPU 进程连崩 0xC0000005 必触发本降级路径。
-              ]),
-            1500
-          )
-        );
+        // ★★★ 关键修复（2026-12-14）：GPU 崩溃后主进程虽以 0xC0000005 退出，但其**子进程**
+        //   （内嵌后端 utilityProcess / 孤儿 electron.exe）可能仍持有 userData 的**单实例锁句柄**。
+        //   旧实现只 freePort(3001) + 干等 1.5s 就重启 → 第二个实例 requestSingleInstanceLock()
+        //   抢不到锁 → app.quit() → code=0「秒退黑屏」。这里先按命令行特征**杀干净残留 electron**
+        //   （含孤儿），再轮询确认无 electron.exe 后才重启，确保锁句柄已释放。
+        (async () => {
+          await killLingeringElectron();
+          await freePort(DEV_API_PORT, 'backend');
+          const left = await waitNoElectron(8000);
+          if (left > 0) warn(`仍有 ${left} 个残留 electron 进程未退出，继续尝试重启（可能仍抢不到单实例锁）`);
+          launchElectron([
+            '--disable-gpu',
+            '--disable-gpu-sandbox',
+            '--no-sandbox',
+            // ★ 2026-10-11：删掉 `--disable-software-rasterizer`（ee33a91 误引入）。
+            //   它与 `--disable-gpu` 自相矛盾：GPU 禁用后软件渲染唯一靠
+            //   SwiftShader 光栅化，再禁它 = 无任何渲染管线 → 窗口首帧永不
+            //   出来 → 主进程假死（Not Responding + CDP/bridge 全部超时）。
+            //   实测环境：远程桌面 GPU 进程连崩 0xC0000005 必触发本降级路径。
+          ]);
+        })().catch((e) => {
+          warn(`软件渲染重试失败: ${e?.message || e}`);
+          shutdown(1);
+        });
         return 'handled';
       }
       return undefined;

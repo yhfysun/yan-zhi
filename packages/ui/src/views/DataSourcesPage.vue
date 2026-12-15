@@ -1,5 +1,6 @@
 <template>
   <PageFrame
+    compact
     title="数据源"
     subtitle="连接外部数据库与内置项目库，作为本体（text2sql）与 SQL 控制台的数据面"
     class="dw-root"

@@ -1330,12 +1330,24 @@ function chooseRoom(roomId: string): void {
 
 watch(() => props.floor, resetView);
 
+/**
+ * 外部定位（质量复核 → 编辑器跳转）：选中某面墙 / 某个门窗并高亮。
+ * 视图已 fit 整层，高亮叠加层不依赖 tool，故直接设置 selected 即可。
+ */
+function focusTarget(kind: 'wall' | 'opening', id: string): void {
+  const exists = kind === 'wall'
+    ? planWalls(props.floor).some((item) => item.id === id)
+    : planOpenings(props.floor).some((item) => item.id === id);
+  if (!exists) return;
+  selected.value = { kind, id };
+}
+
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', onWindowOutlineResizeMove);
   window.removeEventListener('pointerup', onWindowOutlineResizeUp);
 });
 
-defineExpose({ resetView });
+defineExpose({ resetView, focusTarget });
 </script>
 
 <style scoped>

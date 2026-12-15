@@ -1,7 +1,7 @@
 // 移动端模式白名单（stores/mode.ts 的 isModeAvailable 平台维度）—— 回归测试。
 //
-// 背景（2026-12-07 调整）：手机开放「办公、智造设计、小说、店铺、运维、安全、学习、视觉学习、求职」九个模式；
-// 开发/工作流/自动化/剪辑仍保留桌面入口，不进入移动一级模式。
+// 背景（2026-12-15 收敛）：手机只开放「办公、智造设计、小说、学习、视觉学习、求职」六个模式；
+// 店铺/运维/安全为 desktopOnly，其余桌面重工作台不进入移动发行包。
 //
 // 钉住的契约：
 //   1) isCapacitor（原生壳）下：白名单外模式一律不可见/不可用 ——
@@ -26,7 +26,7 @@ type ModeModule = typeof import('./mode');
 
 const ALL = MODE_DEFS.map((d) => d.key);
 // 白名单模式必须真的存在于构建期清单里：清单改名/删模式时这里第一时间变红
-const MOBILE_ALLOWED = ALL.filter((k) => ['office', 'novel', 'shop', 'ops', 'sec', 'design-studio', 'learning', 'visual-learning', 'career'].includes(k));
+const MOBILE_ALLOWED = ALL.filter((k) => ['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career'].includes(k));
 
 const REAL_WINDOW = globalThis.window; // 原始 window 引用（测试间恢复，避免污染泄漏）
 
@@ -43,22 +43,22 @@ async function freshModule(
 }
 
 describe('移动端模式白名单（isCapacitor）', () => {
-  it('★ 白名单模式存在性卫兵：九个移动模式必须在构建期清单里（清单漂移即红）', () => {
-    expect(MOBILE_ALLOWED).toEqual(['office', 'ops', 'sec', 'design-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career']);
+  it('★ 白名单模式存在性卫兵：六个移动模式必须在构建期清单里（清单漂移即红）', () => {
+    expect(MOBILE_ALLOWED).toEqual(['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career']);
   });
 
-  it('原生壳下只显示九个移动模式，桌面重工作台不可见', async () => {
+  it('原生壳下只显示六个移动模式，桌面重工作台不可见', async () => {
     const m = await freshModule(true);
     m.setLicensedModes(null); // 未拿到授权：桌面全可见，移动端仍收敛
     const keys = m.visibleModeDefs.value.map((d) => d.key);
     expect(keys).toEqual(MOBILE_ALLOWED);
     expect(m.isModeAvailable('dev')).toBe(false);
     expect(m.isModeAvailable('office')).toBe(true);
-    expect(m.isModeAvailable('ops')).toBe(true);
-    expect(m.isModeAvailable('sec')).toBe(true);
+    expect(m.isModeAvailable('ops')).toBe(false);
+    expect(m.isModeAvailable('sec')).toBe(false);
     expect(m.isModeAvailable('design-studio')).toBe(true);
     expect(m.isModeAvailable('novel')).toBe(true);
-    expect(m.isModeAvailable('shop')).toBe(true);
+    expect(m.isModeAvailable('shop')).toBe(false);
     expect(m.isModeAvailable('learning')).toBe(true);
     expect(m.isModeAvailable('visual-learning')).toBe(true);
     expect(m.isModeAvailable('career')).toBe(true);

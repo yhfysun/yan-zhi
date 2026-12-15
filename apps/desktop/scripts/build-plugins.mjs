@@ -108,6 +108,7 @@ function parseArgs(argv) {
   const args = {
     out: path.join(REPO_ROOT, 'apps', 'server', 'plugins', 'build'),
     withFrontend: false,
+    noAssets: false,
     ids: [],
     plugins: null,
     modes: null,
@@ -117,6 +118,7 @@ function parseArgs(argv) {
     else if (a === '--all') args.all = true;
     else if (a.startsWith('--out=')) args.out = path.resolve(a.slice(6));
     else if (a === '--with-frontend') args.withFrontend = true;
+    else if (a === '--no-assets') args.noAssets = true;
     else if (a.startsWith('--plugins=')) args.plugins = a.slice('--plugins='.length);
     else if (a.startsWith('--modes=')) args.modes = a.slice('--modes='.length);
     else if (a === '--help' || a === '-h') args.help = true;
@@ -466,11 +468,12 @@ async function buildFrontend(entry, pkgDir, tempDir) {
       // ★ 扩展名优先 .ts：工作区源码目录里残留过编译产物（packages/shared/src/*.js），
       //   Vite 默认把 .js 排在 .ts 前面 —— 命中陈旧 .js 会让新导出（如 findProviderPreset）消失。
       extensions: ['.mjs', '.ts', '.tsx', '.js', '.jsx', '.json'],
-      alias: {
-        '@yan-zhi/ui': path.join(REPO_ROOT, 'packages', 'ui', 'src'),
-        '@yan-zhi/core': path.join(REPO_ROOT, 'packages', 'core', 'src'),
-        '@yan-zhi/shared': path.join(REPO_ROOT, 'packages', 'shared', 'src'),
-      },
+      alias: [
+        { find: /^@yan-zhi\/core$/, replacement: path.join(REPO_ROOT, 'packages', 'core', 'src', 'browser.ts') },
+        { find: '@yan-zhi/core', replacement: path.join(REPO_ROOT, 'packages', 'core', 'src') },
+        { find: '@yan-zhi/ui', replacement: path.join(REPO_ROOT, 'packages', 'ui', 'src') },
+        { find: '@yan-zhi/shared', replacement: path.join(REPO_ROOT, 'packages', 'shared', 'src') },
+      ],
     },
     build: {
       // ★ lib 模式（此前未配 lib，vite 会去找 index.html → 构建直接失败）
@@ -616,7 +619,7 @@ async function buildOne(catalog, id, opts, serverShimPath) {
     summary.frontend = await buildFrontend(entry, pkgDir, opts.tmp);
   }
 
-  if (entry.assetsDir) {
+  if (entry.assetsDir && !opts.noAssets) {
     const srcAssets = path.join(REPO_ROOT, entry.assetsDir);
     const dst = path.join(pkgDir, 'assets');
     if (fs.existsSync(srcAssets)) {
@@ -697,7 +700,7 @@ export async function main(argv = process.argv.slice(2)) {
   if (args.help) {
     console.log(
       '用法: node scripts/build-plugins.mjs --id=<id> | --all | --plugins=<csv|all|mode|feature|skins> ' +
-        '[--modes=<mode,csv>] [--out=<dir>] [--with-frontend]',
+        '[--modes=<mode,csv>] [--out=<dir>] [--with-frontend] [--no-assets]',
     );
     return;
   }

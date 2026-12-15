@@ -1,0 +1,6 @@
+{
+  "name": "personal-ledger-plugin",
+  "private": true,
+  "type": "module",
+  "description": "离线个人记账插件：可后装（plugins/optional），打包时按选择集原样拷进 builtin，安卓随包可用；仅依赖 node 内置与相对 import，零 npm 依赖、零联网"
+}

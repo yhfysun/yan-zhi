@@ -5,6 +5,8 @@
     "rootDir": "../..",
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "allowJs": true,
+    "checkJs": false,
     "target": "ES2022",
     "esModuleInterop": true,
     "skipLibCheck": true,

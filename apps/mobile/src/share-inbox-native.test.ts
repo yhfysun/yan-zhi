@@ -39,10 +39,11 @@ describe('Android 系统分享原生接线', () => {
 
   it('普通与正式 Android 构建链都会铺设分享插件', () => {
     const pkg = JSON.parse(read('package.json'));
-    expect(pkg.scripts['build:android']).toContain('apply-native-share.cjs');
+    expect(pkg.scripts['build:android']).toBe('node scripts/build-android-slim.cjs');
+    expect(read('scripts/build-android-slim.cjs')).toContain('apply-native-share.cjs');
     expect(pkg.scripts['build:android:dev']).toContain('apply-native-share.cjs');
     expect(pkg.scripts['build:android:release']).toContain('build-android-slim.cjs');
-    expect(read('scripts/build-android-slim.cjs')).toContain("scripts['build:android']");
+    expect(read('scripts/build-android-slim.cjs')).toContain("'node scripts/apply-native-share.cjs'");
   });
 
   it('应用启动后把原生分享转成聊天草稿并跳到对话页', () => {

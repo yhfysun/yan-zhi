@@ -324,7 +324,8 @@ describe('TrajectoryView', () => {
     }
 
     // 切「轮次」→ 同一条泳道内 left 互不相同（不叠块）。
-    // 注意：工具步会同时进「模型」与「工具」两条泳道，跨泳道同位是正常的，必须逐泳道看。
+    // 2026-12-14 起：每个类型只进自己的泳道（工具步不再重复进「模型」泳道），
+    // 且每条泳道做过消叠排版，块首尾相接拼成一条不重叠的线。
     const turnBtn = btnByText('轮次');
     expect(turnBtn).toBeTruthy();
     turnBtn!.click();
@@ -379,8 +380,8 @@ describe('TrajectoryView', () => {
     expect(Math.max(...counts)).toBeLessThanOrEqual(140); // 聚合上限
     const text = document.body.textContent || '';
     expect(text).toContain('按密度聚合');
-    // 聚合块的透明度应随密度变化（不是全部一样）
-    const ops = Array.from(document.querySelectorAll<HTMLElement>('.tl-lane:nth-child(2) .tl-blk'))
+    // 聚合块的透明度应随密度变化（不是全部一样）。逐泳道查：哪个泳道聚合看数据构成
+    const ops = Array.from(document.querySelectorAll<HTMLElement>('.tl-lane .tl-blk'))
       .map((e) => e.style.opacity).filter(Boolean);
     expect(new Set(ops).size).toBeGreaterThan(1);
     app.unmount();

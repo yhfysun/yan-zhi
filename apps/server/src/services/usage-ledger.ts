@@ -34,6 +34,8 @@ import {
   resolvePresetPricing,
   maybeNoticeCost,
   DEFAULT_COST_BUDGET,
+  DEFAULT_TASK_BUDGET,
+  type TaskBudgetConfig,
   estimateTokens,
   isMissingUsage,
   type TokenUsageDetail,
@@ -317,6 +319,20 @@ export function getCostBudgetConfig(): CostBudgetConfig {
     // 表未建 / JSON 坏 ⇒ 回落默认（默认 hardStopCny=0 ⇒ 永不停，符合 D4）
   }
   return { ...DEFAULT_COST_BUDGET };
+}
+
+/** 读取全局任务预算自动停配置（`app_config` key `task_budget`），缺失回落默认（默认不自动停） */
+export function getTaskBudgetConfig(): TaskBudgetConfig {
+  try {
+    const row = db.prepare("SELECT value FROM app_config WHERE key = 'task_budget'").get() as any;
+    if (row?.value) {
+      const v = typeof row.value === 'string' ? JSON.parse(row.value) : row.value;
+      return { ...DEFAULT_TASK_BUDGET, ...(v || {}) };
+    }
+  } catch {
+    // 表未建 / JSON 坏 ⇒ 回落默认（autoStop=false ⇒ 不自动停）
+  }
+  return { ...DEFAULT_TASK_BUDGET };
 }
 
 /** 汇总明细（供"花费构成"展示） */

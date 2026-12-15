@@ -1,5 +1,6 @@
 <template>
   <PageFrame
+    compact
     title="模型平台管理"
     subtitle="平台、模型与调用配额；内置平台/模型只读，自定义项随平台管理。"
     :scroll="false"

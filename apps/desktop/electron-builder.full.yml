@@ -34,6 +34,8 @@ files:
   - preload.cjs
   - browser-preload.cjs
   - snip-preload.cjs
+  - pin-geom.cjs
+  - snip-snap.cjs
   - snip-overlay.html
   - snip-overlay.js
   # 电脑控制会话 overlay + 本机能力桥：main.cjs 顶层 require，且 overlay 页面通过绝对路径加载。

@@ -86,6 +86,7 @@ export * from './design-ontology/design-floorplan-library';
 export * from './design-ontology/design-floorplan-matching';
 export * from './design-ontology/design-floorplan-remote';
 export * from './design-ontology/design-floorplan-svg';
+export * from './design-ontology/design-asset-sites';
 export * from './design-ontology/design-plan-solver';
 // 智造设计 · 零件/装配语义对象与模型驱动入口（机械域从硬编码演示升级成真几何）。
 // ★ 导出名带 Design 前缀，避免与其它模块经 export * 静默覆盖。

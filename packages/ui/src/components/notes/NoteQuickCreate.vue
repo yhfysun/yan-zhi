@@ -73,6 +73,8 @@ const KIND_LABEL: Record<NoteTemplateKind, string> = {
   task: '计划',
   custom: '自定义',
 };
+// 已迁移到效率中心（任务/随手记）的模板类型，不在笔记快捷创建中展示
+const MIGRATED_KINDS: Set<string> = new Set(['expense', 'income', 'purchase', 'sale', 'time', 'task']);
 
 const selectedId = ref('');
 const query = ref('');
@@ -105,6 +107,7 @@ const pickerTemplates = computed(() => {
   const keyword = query.value.trim().toLowerCase();
   const recentRank = new Map(recentIds.value.map((id, index) => [id, index]));
   return [...props.templates]
+    .filter((template) => !MIGRATED_KINDS.has(template.kind))
     .filter((template) => !keyword || [
       template.name,
       template.description,

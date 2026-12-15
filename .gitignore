@@ -168,10 +168,11 @@ nul
 *.bak
 
 # 内嵌后端工程（apps/mobile/nodejs）：package.json 是源码要入库；
-# dist / node_modules / index.js（构建脚本生成）不入库
+# dist / node_modules / index.js / prune-report.json（构建脚本生成）不入库
 apps/mobile/nodejs/dist/
 apps/mobile/nodejs/node_modules/
 apps/mobile/nodejs/index.js
+apps/mobile/nodejs/prune-report.json
 
 # 内置离线 TTS 二进制（sherpa-onnx AAR + piper 英语模型，scripts/fetch-sherpa.cjs 下载，
 # 二进制 ~50MB 不入库；SherpaTts.java 等源码照常入库）
@@ -330,10 +331,7 @@ build/game-studio/cache/
 
 # 1. 构建产物与报告（由 scripts/prune-backend.cjs、select-backend-routes.cjs、lib/slim-assets.cjs 写出）
 /build/backend-prune-report*.json
-/build/backend-routes.catalog.json
 /build/build-backend-manifest.json
-/build/slim-assets.json
-/build/slim-profiles.json
 *.tsbuildinfo
 
 # 2. IDE 运行时输入图（Qoder 客户端临时目录）

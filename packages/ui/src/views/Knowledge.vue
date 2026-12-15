@@ -187,7 +187,7 @@
       <el-form label-width="80px">
         <el-form-item label="名称"><el-input v-model="docForm.name" placeholder="文档名称" /></el-form-item>
         <el-form-item label="上传文件">
-          <input ref="docFileInputRef" type="file" accept=".txt,.md,.json,.csv,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.log,.doc,.docx" style="display:none" @change="onDocFilePicked" />
+          <input ref="docFileInputRef" type="file" accept=".txt,.md,.json,.csv,.py,.js,.ts,.html,.css,.xml,.yaml,.yml,.log,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.pdf" style="display:none" @change="onDocFilePicked" />
           <div style="display:flex;align-items:center;gap:8px;width:100%">
             <el-button size="small" :icon="Folder" @click="docFileInputRef?.click()">选择文件</el-button>
             <span v-if="docFileName" class="form-tip">{{ docFileName }}（已读取内容，会自动切分）</span>
@@ -332,6 +332,9 @@ const docForm = ref({ name: '', content: '', sourcePath: '' });
 // 上传文件选择
 const docFileInputRef = ref<HTMLInputElement | null>(null);
 const docFileName = ref('');
+// 二进制办公文档（docx/pdf/xlsx…）以 base64 上传、由服务端 file-to-markdown 解析；文本仍前端读取
+const docFileBase64 = ref('');
+const docFileMime = ref('');
 
 // ── 重新向量化（右击触发：库=按库；文档=按文档；不传=全量兜底）──
 const revectorizing = ref(false);
@@ -485,10 +488,27 @@ async function onDocFilePicked(e: Event) {
   if (!file) return;
   docFileName.value = file.name;
   if (!docForm.value.name) docForm.value.name = file.name;
+  const ext = (file.name.split('.').pop() || '').toLowerCase();
+  const isBinaryOffice = ['docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'pdf'].includes(ext);
+  docFileBase64.value = '';
+  docFileMime.value = file.type || '';
   try {
-    const text = await file.text();
-    docForm.value.content = text;
-  } catch { ElMessage.error('读取文件失败（可能不是文本文件）'); }
+    if (isBinaryOffice) {
+      // 交给服务端解析，避免前端 file.text() 把二进制读成乱码
+      const buf = await file.arrayBuffer();
+      let binary = '';
+      const bytes = new Uint8Array(buf);
+      const chunk = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+      }
+      docFileBase64.value = btoa(binary);
+      ElMessage.info('二进制文档将由服务端解析为文本后入库');
+    } else {
+      const text = await file.text();
+      docForm.value.content = text;
+    }
+  } catch { ElMessage.error('读取文件失败'); }
 }
 // 内置「应用使用说明」：作为普通公开知识库（id 固定），与用户库一致支持文档/切片/图谱；不提供发布/私有（始终公开）。
 const BUILTIN_GUIDE_ID = 'builtin-app-guide';
@@ -771,6 +791,8 @@ async function removeBase() {
 function openAddDoc() {
   docForm.value = { name: '', content: '', sourcePath: '' };
   docFileName.value = '';
+  docFileBase64.value = '';
+  docFileMime.value = '';
   showDocDialog.value = true;
 }
 
@@ -780,8 +802,8 @@ async function saveDoc() {
     ElMessage.warning('请输入文档名称');
     return;
   }
-  if (!docForm.value.content.trim() && !docForm.value.sourcePath.trim()) {
-    ElMessage.warning('请填写内容或来源路径');
+  if (!docForm.value.content.trim() && !docForm.value.sourcePath.trim() && !docFileBase64.value) {
+    ElMessage.warning('请填写内容、来源路径，或选择文件');
     return;
   }
   savingDoc.value = true;
@@ -791,6 +813,9 @@ async function saveDoc() {
       name: docForm.value.name,
       content: docForm.value.content || undefined,
       sourcePath: docForm.value.sourcePath || undefined,
+      fileBase64: docFileBase64.value || undefined,
+      filename: docFileName.value || undefined,
+      mime: docFileMime.value || undefined,
     });
     chunkCount = r.chunkCount || 0;
   } else {
@@ -798,6 +823,9 @@ async function saveDoc() {
       name: docForm.value.name,
       content: docForm.value.content || undefined,
       sourcePath: docForm.value.sourcePath || undefined,
+      fileBase64: docFileBase64.value || undefined,
+      filename: docFileName.value || undefined,
+      mime: docFileMime.value || undefined,
     });
     if ('error' in res) {
       savingDoc.value = false;

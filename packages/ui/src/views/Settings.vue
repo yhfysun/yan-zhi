@@ -32,6 +32,13 @@
     <template v-else>
       <!-- 「设置」大标题已统一去掉（用户拍板）：tab 栏本身就是页头，标题只占一行高度；
            宠物 tab 此前就不显示标题，其余 tab 保持一致后高度也省出来了。 -->
+      <!-- 功能入口九宫格：移动端从「我」页直达通讯录/邮件等（这些不在底部 TabBar） -->
+      <div class="yz-quick-grid">
+        <button v-for="q in quickLinks" :key="q.path" class="yz-quick" @click="$router.push(q.path)">
+          <span class="yz-quick-t">{{ q.label }}</span>
+          <span class="yz-quick-d">{{ q.desc }}</span>
+        </button>
+      </div>
       <!-- 二级子页内的页内子分段（仅多 tab 分组显示） -->
       <div v-if="pageShell && mobileGroup && mobileGroup.tabs.length > 1" class="mobile-sub-tabs">
         <button
@@ -226,6 +233,15 @@
           <SettingRow label=" ">
             <el-button size="small" type="primary" :loading="costSaving" @click="saveCostBudget">保存费用预算</el-button>
             <span class="cost-saved-hint">{{ costSavedHint }}</span>
+          </SettingRow>
+          <!-- 任务预算（2026-12-15）：就一个金额 ¥。填了 = 累计花费到该值自动停；0/留空 = 不停（同旧「只提醒不停」）。-->
+          <div class="settings-subhead">任务预算</div>
+          <SettingRow label="任务费用预算（元，0 = 不自动停）" tip="填个金额：某任务累计花费到达就自动停止接力；留 0 = 只提醒不停（默认）。会话里可临时改，会话优先" tip-after>
+            <el-input-number v-model="tbForm.maxCostCny" :min="0" :max="1000000" :precision="2" :step="1" style="width: 160px" />
+          </SettingRow>
+          <SettingRow label=" ">
+            <el-button size="small" type="primary" :loading="tbSaving" @click="saveTaskBudget">保存任务预算</el-button>
+            <span class="cost-saved-hint">{{ tbSavedHint }}</span>
           </SettingRow>
           <!-- 独立审查（2026-12-05 · Agent 工程闭环）：只读审查员，按需触发不强制。
                审查门禁默认关：编码任务完成后不会自动跑审查，开启后编排在「完成」前多一步独立复核。 -->
@@ -466,25 +482,27 @@
       </el-tab-pane>
       <!-- 模型/智能体/技能/工具在设置内嵌会高度塌陷整页空白（PageFrame 依赖路由高度），
            改为跳转独立页面；这些能力均有专属路由，入口不丢。 -->
-      <el-tab-pane v-if="!embedded || isPaneMode" label="模型服务" name="models" lazy>
+      <!-- 模型/智能体/技能/工具均有独立路由（顶栏「更多」+ 侧栏「工作台」可达）。
+           桌面端不再在设置里放这 4 个「前往」tab（纯占位）；仅移动端 pane 模式保留（移动端它们是入口）。 -->
+      <el-tab-pane v-if="isPaneMode" label="模型服务" name="models" lazy>
         <div class="settings-feature-pane settings-link-pane">
           <p>模型平台与调用配额在独立页面管理（内嵌视图已下线）。</p>
           <el-button type="primary" @click="$router.push('/models')">前往模型平台</el-button>
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="!embedded || isPaneMode" label="智能体" name="agents" lazy>
+      <el-tab-pane v-if="isPaneMode" label="智能体" name="agents" lazy>
         <div class="settings-feature-pane settings-link-pane">
           <p>智能体在独立页面管理（内嵌视图已下线）。</p>
           <el-button type="primary" @click="$router.push('/agents')">前往智能体</el-button>
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="!embedded || isPaneMode" label="技能" name="skills" lazy>
+      <el-tab-pane v-if="isPaneMode" label="技能" name="skills" lazy>
         <div class="settings-feature-pane settings-link-pane">
           <p>Skill 技能在独立页面管理（内嵌视图已下线）。</p>
           <el-button type="primary" @click="$router.push('/skills')">前往 Skill 商店</el-button>
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="!embedded || isPaneMode" label="工具与连接" name="tools" lazy>
+      <el-tab-pane v-if="isPaneMode" label="工具与连接" name="tools" lazy>
         <div class="settings-feature-pane settings-link-pane">
           <p>工具、MCP 与连接在独立页面管理（内嵌视图已下线）。</p>
           <el-button type="primary" @click="$router.push('/tools')">前往工具与连接</el-button>
@@ -1119,7 +1137,7 @@ import {
 } from '../utils/model-pools';
 import type { ModelPools } from '@yan-zhi/shared';
 import { parseNetworkIpResponse, pickDefaultLanIp, sortLanIps, isVirtualNic } from '../utils/lanIp';
-import { useSettingsStore, usePlatformStore, useModelPoolStore, useCostStore } from '../stores';
+import { useSettingsStore, usePlatformStore, useModelPoolStore, useCostStore, useTaskBudgetStore } from '../stores';
 import { usePetStore, PET_SLOT_DEFS, PET_SLOT_DEFAULTS, setPetSlot } from '../stores/pet';
 import { loadUserPacks, packAspectOf } from '../components/pet/user-packs';
 import PetPackPicker from '../components/pet/PetPackPicker.vue';
@@ -1165,6 +1183,14 @@ const modelPoolStore = useModelPoolStore();
 const pluginStore = usePluginStore();
 const toolsStore = useToolsStore();
 const vcode = useVerificationStore();
+const quickLinks = [
+  { path: '/contacts', label: '通讯录', desc: '联系人 · 扫码识图' },
+  { path: '/mail', label: '邮件', desc: '收信 · 一键退订' },
+  { path: '/efficiency', label: '效率', desc: '笔记 · 任务 · 随手记' },
+  { path: '/task-board', label: '任务看板', desc: '项目 · 议题 · 甘特' },
+  { path: '/knowledge', label: '知识库', desc: '文档与条目' },
+  { path: '/memory', label: '记忆管理', desc: 'AI 长期记忆' },
+];
 const tab = ref('general');
 // 深链：/settings?pane=lan 直达某分区（插件管理「授权码」等外部入口跳转用）。
 // 仅 /settings 独立路由页生效 —— embedded / pane 模式由宿主显式传 prop，不吃 query。
@@ -1541,6 +1567,25 @@ async function saveCostBudget() {
   const ok = await costStore.saveBudget(costForm.value);
   costSaving.value = false;
   costSavedHint.value = ok ? '已保存，下一轮判定即生效' : '保存失败，请重试';
+}
+
+// ── 任务预算（2026-12-15）：就一个金额 ¥，全局默认。0/留空 = 不自动停（同旧「费用只提醒不停」）。──
+const taskBudgetStore = useTaskBudgetStore();
+const tbSaving = ref(false);
+const tbSavedHint = ref('');
+const tbForm = ref({ maxCostCny: 0 });
+
+async function loadTaskBudget() {
+  await taskBudgetStore.loadGlobal();
+  const b = taskBudgetStore.globalConfig;
+  if (b) tbForm.value = { maxCostCny: b.maxCostCny };
+}
+async function saveTaskBudget() {
+  tbSaving.value = true;
+  tbSavedHint.value = '';
+  const ok = await taskBudgetStore.saveGlobal(tbForm.value);
+  tbSaving.value = false;
+  tbSavedHint.value = ok ? '已保存，下一轮判定即生效' : '保存失败，请重试';
 }
 const memoryExtractPlatformId = ref('');
 const memoryExtractModelId = ref('');
@@ -2071,6 +2116,7 @@ onMounted(async () => {
   await platformStore.loadPlatforms();
   // 费用预算：与其它设置独立加载（失败不阻塞设置页其它块）
   void loadCostBudget();
+  void loadTaskBudget();
   // 独立审查设置：同样独立加载（失败保持默认：开关关、模型空）
   void loadReviewerSettings();
   // 全局候选池：platformStore.loadPlatforms 只拉平台列表不带模型；候选池要跨所有平台选，
@@ -2778,6 +2824,12 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+/* 功能入口九宫格（移动端「我」页直达核心功能） */
+.yz-quick-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+.yz-quick { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; border: 1px solid var(--el-border-color-lighter); background: var(--el-bg-color-overlay); border-radius: 12px; padding: 12px 14px; cursor: pointer; transition: border-color .15s, transform .15s; min-height: 56px; }
+.yz-quick:hover { border-color: var(--el-color-primary-light-5); transform: translateY(-1px); }
+.yz-quick-t { font-weight: 600; font-size: 14px; color: var(--el-text-color-primary); }
+.yz-quick-d { font-size: 12px; color: var(--el-text-color-secondary); line-height: 1.3; }
 /* 全局模型候选池 */
 .pool-global-grid { display: flex; flex-direction: column; gap: 6px; width: 460px; max-width: 100%; }
 .pool-global-row { display: flex; align-items: center; gap: 8px; }
@@ -2790,7 +2842,15 @@ onMounted(async () => {
 
 /* .page / .page-title come from App.vue global */
 .page-title { margin-bottom: 24px; }
-.glass-tabs { background: var(--glass-bg); backdrop-filter: var(--glass-filter); border-radius: var(--radius-md); padding: 16px; }
+.glass-tabs { background: var(--glass-bg); backdrop-filter: var(--glass-filter); border-radius: var(--radius-md); padding: 12px 16px 16px; }
+/* 分段胶囊 tab：去默认下划线，选中填色圆角，紧凑省高 */
+.glass-tabs :deep(.el-tabs__nav) { border: none; background: rgba(128,128,128,.10); border-radius: 12px; padding: 4px; gap: 2px; }
+.glass-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
+.glass-tabs :deep(.el-tabs__active-bar) { display: none; }
+.glass-tabs :deep(.el-tabs__header) { margin-bottom: 14px; }
+.glass-tabs :deep(.el-tabs__item) { border: none; height: auto; line-height: 1.2; padding: 7px 14px; border-radius: 9px; color: var(--color-text, #1c1f20); font-weight: 500; transition: background .15s, color .15s; }
+.glass-tabs :deep(.el-tabs__item:hover) { color: var(--color-primary, #4f6bff); background: rgba(128,128,128,.10); }
+.glass-tabs :deep(.el-tabs__item.is-active) { color: #fff; background: var(--color-primary, #4f6bff); }
 /* pane 模式（独立设置子页内嵌）：tab 头由子页导航承担，隐藏自身 tab 条 */
 .glass-tabs.is-pane :deep(.el-tabs__header) { display: none; }
 /* 设置页跳转式入口面板：内嵌管理视图已下线（整页布局嵌 tab 会高度塌陷成空白），

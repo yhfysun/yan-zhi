@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>随手记 · 设置</title>
+<style>
+  * { box-sizing: border-box; }
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #141a26; color: #e6ecf8; font-size: 13px; overflow: hidden;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header { flex: 0 0 44px; display: flex; align-items: center; gap: 10px; padding: 0 14px; -webkit-app-region: drag; border-bottom: 1px solid rgba(255,255,255,.08); }
+  header .t { font-size: 13px; font-weight: 600; }
+  header .sp { flex: 1; }
+  header button, main { -webkit-app-region: no-drag; }
+  button { border: 0; cursor: pointer; font-family: inherit; font-size: 12.5px; padding: 6px 12px; border-radius: 8px; color: #cfd8e8; background: rgba(255,255,255,.09); }
+  button:hover { background: rgba(255,255,255,.16); }
+  button.primary { background: linear-gradient(135deg,#4f6bff,#7a4dff); color: #fff; }
+  button.danger { background: rgba(255,90,90,.16); color: #ff9b9b; }
+  button.mini { padding: 3px 8px; font-size: 11.5px; border-radius: 6px; }
+  main { flex: 1; overflow: auto; padding: 14px 16px 30px; }
+  section { margin-bottom: 20px; }
+  section > h3 { margin: 0 0 4px; font-size: 12.5px; color: #9aa6ba; font-weight: 600; }
+  section > .sub { font-size: 11.5px; color: #6d788c; margin: 0 0 10px; line-height: 1.6; }
+  .row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+  .row > label { width: 120px; color: #b9c5d8; flex: none; }
+  input[type=text], input[type=number], select, textarea {
+    background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.12); color: #e6ecf8;
+    border-radius: 8px; padding: 7px 10px; font-family: inherit; font-size: 12.5px; outline: none;
+  }
+  input:focus, select:focus, textarea:focus { border-color: rgba(110,140,255,.6); }
+  textarea { width: 100%; min-height: 108px; resize: vertical; line-height: 1.5; font-family: ui-monospace, Consolas, monospace; }
+  .hint { font-size: 11.5px; color: #7d889c; line-height: 1.7; }
+  .list { border: 1px solid rgba(255,255,255,.08); border-radius: 10px; overflow: hidden; }
+  .item { display: flex; align-items: center; gap: 9px; padding: 8px 11px; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .item:last-child { border-bottom: 0; }
+  .item .dot { width: 10px; height: 10px; border-radius: 3px; flex: none; border: 0; padding: 0; background: none; cursor: pointer; }
+  .item .n { flex: none; width: 92px; }
+  .item .k { flex: 1; min-width: 60px; color: #8d99ad; font-size: 11.5px; }
+  .item input.n { width: 92px; }
+  .status { font-size: 12px; color: #7ef0b0; }
+  .status.err { color: #ff9b9b; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+  .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); background: #1b2230; border: 1px solid rgba(255,255,255,.14); padding: 9px 16px; border-radius: 10px; font-size: 12.5px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 90; }
+  .toast.show { opacity: 1; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill,minmax(190px,1fr)); gap: 8px; }
+  .bitem { display: flex; align-items: center; gap: 7px; background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.08); border-radius: 9px; padding: 6px 9px; }
+  .bitem span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bitem input { width: 74px; }
+  .card { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.08); border-radius: 12px; padding: 12px; }
+
+  /* 窄屏（实测 360px 有按钮冲出右缘、分类行控件挤成错位）*/
+  @media (max-width: 760px) {
+    .row { gap: 8px; }
+    .row > label { width: 100%; }
+    .bar { flex-wrap: wrap; }
+    .item { flex-wrap: wrap; }
+    .item input[type=text], .item .n { width: 96px; min-width: 0; flex: none; }
+    .item input.k { flex: 1 1 140px; min-width: 0; }
+    .grid { grid-template-columns: repeat(auto-fill,minmax(150px,1fr)); }
+    button.mini { min-height: 30px; }
+    textarea { min-width: 0; }
+    #impFile { max-width: 100%; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <span class="t">随手记 · 设置</span>
+    <span class="sp"></span>
+    <button id="btnPanel">记账面板</button>
+    <button id="btnClose">关闭</button>
+  </header>
+  <main>
+    <section>
+      <h3>数据与隐私</h3>
+      <p class="sub">
+        全部记录只存在这台设备的本地隔离存储里（<code>ctx.storage</code>），<b>不联网、不上传、不调用大模型、不产生任何费用</b>。
+        换机请用下面的 CSV / JSON 导出再导入。删除默认可撤销。
+      </p>
+      <div class="row"><button class="primary" id="expCsv">导出 CSV</button><button id="expJson">导出 JSON 备份</button><span class="status" id="stat1"></span></div>
+    </section>
+
+    <section>
+      <h3>导入账单</h3>
+      <p class="sub">支持两类：① 随手记自己导出的 CSV/JSON；② 微信/支付宝账单里「日期,类型,金额,分类,账户,备注」形态的表。先预览再入账，重复行自动跳过。</p>
+      <textarea id="impText" placeholder="把账单内容粘贴到这里，或选文件…&#10;例：2026-12-01,支出,35,餐饮,微信零钱,午饭"></textarea>
+      <div class="bar">
+        <input type="file" id="impFile" accept=".csv,.json,.txt" style="background:transparent;border:0;color:#8d99ad;font-size:12px" />
+        <button id="impPreview">预览</button>
+        <button class="primary" id="impCommit" disabled>确认导入</button>
+        <span class="status" id="stat2"></span>
+      </div>
+      <p class="hint" id="impInfo"></p>
+    </section>
+
+    <section>
+      <h3>分类</h3>
+      <p class="sub">关键词用于「本地规则识别」：说「打车 30」能自动归到交通，就靠这里的关键词命中。</p>
+      <div class="list" id="catList"></div>
+      <div class="bar">
+        <input type="text" id="newCat" placeholder="新分类名" style="width:130px" />
+        <select id="newCatKind"><option value="expense">支出</option><option value="income">收入</option></select>
+        <button id="addCat">+ 添加</button>
+        <button id="saveCat">保存分类</button>
+        <span class="status" id="stat3"></span>
+      </div>
+    </section>
+
+    <section>
+      <h3>账户</h3>
+      <p class="sub">初始余额用于算「现在一共剩多少」；之后的收支/转账会自动累计。</p>
+      <div class="list" id="accList"></div>
+      <div class="bar">
+        <input type="text" id="newAcc" placeholder="新账户名" style="width:130px" />
+        <button id="addAcc">+ 添加</button>
+        <button id="saveAcc">保存账户</button>
+        <span class="status" id="stat4"></span>
+      </div>
+    </section>
+
+    <section>
+      <h3>预算</h3>
+      <p class="sub">按月设置；超支或接近阈值时会通过提醒通道提示一次（同一条不重复弹）。</p>
+      <div class="grid" id="budgetGrid"></div>
+      <div class="bar"><button id="saveBudget">保存预算</button><span class="status" id="stat5"></span></div>
+    </section>
+
+    <section>
+      <h3>提醒</h3>
+      <div class="row">
+        <label>预算预警阈值</label>
+        <input type="number" id="budgetWarn" min="0.1" max="2" step="0.05" style="width:92px" />
+        <span class="hint">达 80% 就提醒（填 0.8）</span>
+      </div>
+      <div class="row">
+        <label>连续没记账</label>
+        <input type="number" id="staleDays" min="1" max="365" style="width:92px" />
+        <span class="hint">天后提醒一次</span>
+      </div>
+      <div class="row">
+        <label>月度复盘</label>
+        <select id="monthlyReview" style="width:110px"><option value="1">开启</option><option value="0">关闭</option></select>
+        <span class="hint">每月月初推一条上月收支小结</span>
+      </div>
+      <div class="bar"><button id="saveSettings">保存设置</button><span class="status" id="stat6"></span></div>
+    </section>
+
+    <section>
+      <h3>危险区</h3>
+      <div class="card">
+        <div class="row">
+          <button id="purge">清空回收站</button>
+          <button class="danger" id="resetAll">删除全部账本</button>
+          <span class="hint" id="stat7"></span>
+        </div>
+        <p class="hint">「删除全部账本」会要求你手动输入 <b>DELETE</b> 确认，且不可撤销——请先导出备份。</p>
+      </div>
+    </section>
+  </main>
+  <div class="toast" id="toast"></div>
+  <script type="module" src="./settings.mjs"></script>
+</body>
+</html>

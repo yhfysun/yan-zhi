@@ -1,8 +1,8 @@
 <template>
   <div class="browser-page">
     <BrowserPanel :scope="scope" />
-    <!-- 游戏执行条（P2）：桌面端才有（Web 端没有 browserView IPC）。 -->
-    <GameControlBar v-if="isElectron" :scope="scope" />
+    <!-- 游戏执行条只属于独立游戏窗；普通 /browser 不显示调试条。 -->
+    <GameControlBar v-if="isElectron && scope === 'game'" :scope="scope" />
   </div>
 </template>
 

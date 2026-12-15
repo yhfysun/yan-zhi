@@ -55,6 +55,18 @@ export const usePageChatStore = defineStore('page-chat', () => {
   const states = ref<Record<string, PageChatState>>({});
   /** 每个 tab 在跑任务的 AbortController（关 tab / 卸载 / 用户点停止都能收口） */
   const aborts = new Map<string, AbortController>();
+  /**
+   * 请求 BrowserPanel 打开页面对话面板（game 窗口执行条与面板是兄弟组件）。
+   * 每次递增 seq，BrowserPanel watch 后直接 setPageChatOpen(true)，不依赖 localStorage 事件。
+   */
+  const dockOpenRequest = ref<{ tabId: string; seq: number }>({ tabId: '', seq: 0 });
+
+  function requestDockOpen(tabId = ''): void {
+    dockOpenRequest.value = {
+      tabId: String(tabId || ''),
+      seq: dockOpenRequest.value.seq + 1,
+    };
+  }
 
   function stateOf(tabId: string): PageChatState {
     if (!tabId) throw new Error('pageChat: tabId 必填');
@@ -415,6 +427,7 @@ export const usePageChatStore = defineStore('page-chat', () => {
   return {
     states, stateOf, hasChat, isStreaming, dropTab, dropAll, clearTab, newConversation, stop, stopTabs, note, send,
     ensureOwnConversation,
+    dockOpenRequest, requestDockOpen,
     modelOverride, setModelOverride,
     listSessions, openSession, deleteSession,
   };

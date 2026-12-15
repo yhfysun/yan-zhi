@@ -204,20 +204,7 @@ export class FileToMarkdownTool implements BuiltInTool {
 
     try {
       const b64 = await fs.readFileBase64(path);
-      let md: string;
-      if (DOCX_EXTS.includes(ext)) {
-        md = htmlToMarkdown(await extractDocxHtml(b64));
-      } else if (EXCEL_EXTS.includes(ext)) {
-        md = await excelToMarkdown(b64);
-      } else if (PPTX_EXTS.includes(ext)) {
-        md = await pptxToMarkdown(b64);
-      } else if (HTML_EXTS.includes(ext)) {
-        md = htmlFileToMarkdown(b64);
-      } else if (DELIMITED_EXTS.includes(ext)) {
-        md = delimitedToMarkdown(b64, ext === 'tsv' ? '\t' : ',');
-      } else {
-        md = await pdfToMarkdown(b64);
-      }
+      const md = await convertDocumentBytesToMarkdown(b64, ext);
       if (!md || !md.trim()) {
         return toolError('Error: 文档内容为空或无法提取（可能是扫描件）。');
       }
@@ -233,4 +220,21 @@ export class FileToMarkdownTool implements BuiltInTool {
       return toolError(`Error converting document: ${msg}`);
     }
   }
+}
+
+/**
+ * 办公文档字节（base64）→ Markdown 的纯函数分派（离线，无文件系统）。
+ * 供 FileToMarkdownTool 与服务端知识库入库管道共用，保证「一条真相链」。
+ * 不支持的格式/旧格式抛 Error（消息可读）。
+ */
+export async function convertDocumentBytesToMarkdown(b64: string, extRaw: string): Promise<string> {
+  const ext = extRaw.toLowerCase().replace(/^\./, '').trim();
+  if (LEGACY_EXTS.includes(ext)) throw new Error(`不支持旧格式 .${ext}，请另存为新格式后再转换`);
+  if (DOCX_EXTS.includes(ext)) return htmlToMarkdown(await extractDocxHtml(b64));
+  if (EXCEL_EXTS.includes(ext)) return excelToMarkdown(b64);
+  if (PPTX_EXTS.includes(ext)) return pptxToMarkdown(b64);
+  if (HTML_EXTS.includes(ext)) return htmlFileToMarkdown(b64);
+  if (DELIMITED_EXTS.includes(ext)) return delimitedToMarkdown(b64, ext === 'tsv' ? '\t' : ',');
+  if (PDF_EXTS.includes(ext)) return pdfToMarkdown(b64);
+  throw new Error(`不支持的格式 .${ext}（支持 docx/xlsx/xls/pptx/pdf/html/csv/tsv）`);
 }

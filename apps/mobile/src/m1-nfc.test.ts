@@ -33,7 +33,8 @@ describe('平台降级', () => {
 describe('原生插件接线契约', () => {
   it('构建链包含 M1 NFC 幂等脚本，且排在 cap sync 之前', () => {
     const pkg = JSON.parse(read('package.json'));
-    const chain: string = pkg.scripts['build:android'];
+    expect(pkg.scripts['build:android']).toBe('node scripts/build-android-slim.cjs');
+    const chain: string = read('scripts/build-android-slim.cjs');
     expect(chain).toContain('apply-native-m1nfc.cjs');
     expect(chain.indexOf('apply-native-m1nfc.cjs')).toBeLessThan(chain.indexOf('cap sync android'));
   });

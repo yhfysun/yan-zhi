@@ -23,6 +23,7 @@ export default defineConfig({
       // 导入，避免字符串前缀劫持 three/addons/*（真身在 examples/jsm）。
       { find: /^three$/, replacement: resolve(__dirname, '../../packages/ui/node_modules/three') },
       { find: '@yan-zhi/ui', replacement: resolve(__dirname, '../../packages/ui/src') },
+      { find: /^@yan-zhi\/core$/, replacement: resolve(__dirname, '../../packages/core/src/browser.ts') },
       { find: '@yan-zhi/core', replacement: resolve(__dirname, '../../packages/core/src') },
       { find: '@yan-zhi/shared', replacement: resolve(__dirname, '../../packages/shared/src') },
     ],

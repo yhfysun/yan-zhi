@@ -1,14 +1,14 @@
 <template>
   <div class="sentiment-page">
     <header class="sentiment-header">
-      <div>
+      <div class="sentiment-heading">
         <h2>舆情分析</h2>
-        <p class="sentiment-sub">资讯情感分类 · 企业舆情档案 · 上市公司 K 线联动</p>
+        <span class="sentiment-sub">资讯情感 · 企业档案 · K 线联动</span>
       </div>
       <div class="sentiment-actions">
-        <el-button @click="$router.push('/news')">资讯流</el-button>
-        <el-button type="primary" :loading="ingesting" @click="runIngest">采集舆情</el-button>
-        <el-button @click="showAdd = true">添加企业</el-button>
+        <el-button size="small" @click="$router.push('/news')">资讯流</el-button>
+        <el-button size="small" type="primary" :loading="ingesting" @click="runIngest">采集舆情</el-button>
+        <el-button size="small" @click="showAdd = true">添加企业</el-button>
       </div>
     </header>
 
@@ -38,55 +38,79 @@
 
       <!-- 右：舆情流 + 趋势 + K 线 -->
       <main class="sentiment-main">
-        <div class="sentiment-summary-bar">
-          <el-radio-group v-model="filterSentiment" size="small" @change="reloadRecords">
-            <el-radio-button value="">全部</el-radio-button>
-            <el-radio-button value="positive">积极</el-radio-button>
-            <el-radio-button value="neutral">中性</el-radio-button>
-            <el-radio-button value="negative">消极</el-radio-button>
-          </el-radio-group>
-          <div class="sentiment-summary-counts">
-            <span>积极 {{ counts.positive }}</span>
-            <span>中性 {{ counts.neutral }}</span>
-            <span>消极 {{ counts.negative }}</span>
-          </div>
-        </div>
+        <el-tabs v-model="activeTab" class="sentiment-tabs">
+          <el-tab-pane label="资讯列表" name="list">
+            <div class="sentiment-list-pane">
+              <div class="sentiment-summary-bar">
+                <div class="sentiment-filter">
+                  <span class="sentiment-filter-label">情绪</span>
+                  <el-radio-group v-model="filterSentiment" size="small" @change="reloadRecords">
+                    <el-radio-button value="">全部</el-radio-button>
+                    <el-radio-button value="positive">积极</el-radio-button>
+                    <el-radio-button value="neutral">中性</el-radio-button>
+                    <el-radio-button value="negative">消极</el-radio-button>
+                  </el-radio-group>
+                </div>
+                <div class="sentiment-summary-counts">
+                  <span>积极 <b class="cnt-pos">{{ counts.positive || 0 }}</b></span>
+                  <span>中性 <b>{{ counts.neutral || 0 }}</b></span>
+                  <span>消极 <b class="cnt-neg">{{ counts.negative || 0 }}</b></span>
+                </div>
+              </div>
 
-        <div v-if="trend.length" class="sentiment-trend">
-          <div class="sentiment-panel-title">情绪趋势（近 30 天）</div>
-          <div class="sentiment-trend-bars">
-            <div v-for="point in trend" :key="point.date" class="sentiment-trend-col" :title="`${point.date}：积极${point.positive} 中性${point.neutral} 消极${point.negative}`">
-              <div class="bar bar-pos" :style="{ height: barHeight(point.positive) }"></div>
-              <div class="bar bar-neu" :style="{ height: barHeight(point.neutral) }"></div>
-              <div class="bar bar-neg" :style="{ height: barHeight(point.negative) }"></div>
+              <div class="sentiment-news-list">
+                <article v-for="item in records" :key="item.id" class="sentiment-news-item">
+                  <div class="sentiment-news-head">
+                    <el-tag :type="sentimentTagType(item.sentiment)" size="small" effect="light">{{ sentimentLabel(item.sentiment) }}</el-tag>
+                    <a :href="item.url" class="sentiment-news-title" @click.prevent="openArticle(item)">{{ item.title }}</a>
+                    <span class="sentiment-saved">已入库</span>
+                  </div>
+                  <p v-if="item.summary" class="sentiment-news-summary">{{ item.summary }}</p>
+                  <div class="sentiment-news-meta">
+                    {{ item.source }} · {{ formatTime(item.published_at) }}
+                    <template v-if="item.companies.length"> · {{ item.companies.join('、') }}</template>
+                  </div>
+                </article>
+                <div v-if="!records.length" class="sentiment-empty">暂无舆情记录，点击"采集舆情"开始。</div>
+              </div>
             </div>
-          </div>
-        </div>
+          </el-tab-pane>
 
-        <div v-show="activeCompany?.is_listed" class="sentiment-kline-card">
-          <div class="sentiment-panel-title">
-            {{ activeCompany?.name }} K 线快照（已落库）
-            <el-button size="small" link @click="activeCompany && syncKlineFor(activeCompany)">同步最新</el-button>
-          </div>
-          <div ref="klineChartEl" class="sentiment-kline-chart"></div>
-          <div class="sentiment-kline-range">
-            {{ klineRangeText }}（{{ isTouch ? '拖动平移 / 双指缩放查看详情' : '滚轮缩放 / 拖拽平移 / 悬停十字光标查看详情' }}）
-          </div>
-        </div>
+          <el-tab-pane label="数据图表" name="charts" lazy>
+            <div class="sentiment-charts-pane">
+              <section class="sentiment-chart-card">
+                <div class="sentiment-panel-title">
+                  情绪趋势（近 30 天）
+                  <span class="sentiment-chart-tip">悬停查看每日明细 · 滚轮 / 拖拽缩放</span>
+                </div>
+                <div ref="trendChartEl" class="sentiment-chart sentiment-chart-trend"></div>
+                <div v-if="!trend.length" class="sentiment-chart-empty">暂无趋势数据，先点「采集舆情」</div>
+              </section>
 
-        <div class="sentiment-news-list">
-          <div v-for="item in records" :key="item.id" class="sentiment-news-item">
-            <div class="sentiment-news-head">
-              <el-tag :type="sentimentTagType(item.sentiment)" size="small" effect="light">{{ sentimentLabel(item.sentiment) }}</el-tag>
-              <a :href="item.url" target="_blank" rel="noopener" class="sentiment-news-title">{{ item.title }}</a>
+              <div class="sentiment-chart-grid">
+                <section class="sentiment-chart-card">
+                  <div class="sentiment-panel-title">情绪占比</div>
+                  <div ref="distChartEl" class="sentiment-chart sentiment-chart-pie"></div>
+                </section>
+                <section class="sentiment-chart-card">
+                  <div class="sentiment-panel-title">积极倾向走势</div>
+                  <div ref="rateChartEl" class="sentiment-chart sentiment-chart-rate"></div>
+                </section>
+              </div>
+
+              <section v-if="activeCompany?.is_listed" class="sentiment-kline-card">
+                <div class="sentiment-panel-title">
+                  {{ activeCompany?.name }} K 线快照（已落库）
+                  <el-button size="small" link @click="activeCompany && syncKlineFor(activeCompany)">同步最新</el-button>
+                </div>
+                <div ref="klineChartEl" class="sentiment-kline-chart"></div>
+                <div class="sentiment-kline-range">
+                  {{ klineRangeText }}（{{ isTouch ? '拖动平移 / 双指缩放查看详情' : '滚轮缩放 / 拖拽平移 / 悬停十字光标查看详情' }}）
+                </div>
+              </section>
             </div>
-            <div class="sentiment-news-meta">
-              {{ item.source }} · {{ formatTime(item.published_at) }}
-              <template v-if="item.companies.length"> · {{ item.companies.join('、') }}</template>
-            </div>
-          </div>
-          <div v-if="!records.length" class="sentiment-empty">暂无舆情记录，点击"采集舆情"开始。</div>
-        </div>
+          </el-tab-pane>
+        </el-tabs>
       </main>
     </div>
 
@@ -108,7 +132,29 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ElMessage } from 'element-plus';
 import { init, dispose, type Chart } from 'klinecharts';
+import { use, init as initEChart, dispose as disposeEChart, type EChartsType } from 'echarts/core';
+import type { EChartsOption } from 'echarts';
+import { BarChart, LineChart, PieChart } from 'echarts/charts';
+import {
+  DataZoomComponent, GraphicComponent, GridComponent,
+  LegendComponent, MarkLineComponent, TooltipComponent,
+} from 'echarts/components';
+import { CanvasRenderer } from 'echarts/renderers';
 import { api } from '../api/client';
+import { useChatStore } from '../stores/chat';
+import { usePlatform } from '../composables/usePlatform';
+import {
+  buildSentimentDistributionOption,
+  buildSentimentRateOption,
+  buildSentimentTrendOption,
+  type SentimentCounts,
+  type SentimentTrendPoint,
+} from './sentiment-chart-options';
+
+use([
+  BarChart, LineChart, PieChart, GridComponent, TooltipComponent,
+  LegendComponent, DataZoomComponent, GraphicComponent, MarkLineComponent, CanvasRenderer,
+]);
 
 interface SentimentLabelT { sentiment: string; score: number; method: string; }
 interface Company {
@@ -121,15 +167,16 @@ interface NewsRecord extends SentimentLabelT {
   published_at: number; companies: string[];
 }
 interface KlineBar { date: string; open: number; high: number; low: number; close: number; volume: number; }
-interface TrendPoint { date: string; positive: number; neutral: number; negative: number; }
+type TrendPoint = SentimentTrendPoint;
 
 const companies = ref<Company[]>([]);
 const records = ref<NewsRecord[]>([]);
-const counts = ref<Record<string, number>>({ positive: 0, neutral: 0, negative: 0 });
+const counts = ref<SentimentCounts>({ positive: 0, neutral: 0, negative: 0 });
 const trend = ref<TrendPoint[]>([]);
 const kline = ref<KlineBar[]>([]);
 const activeCompanyId = ref('');
 const filterSentiment = ref('');
+const activeTab = ref<'list' | 'charts'>('list');
 const ingesting = ref(false);
 const adding = ref(false);
 const showAdd = ref(false);
@@ -189,21 +236,96 @@ function destroyChart() {
   chartBoundEl = null;
 }
 
-watch(kline, async () => {
+async function updateKline() {
   await nextTick();
   const c = ensureChart();
   if (!c) return;
   klineBars.splice(0, klineBars.length, ...kline.value);
   c.resetData();
-});
+}
 
-onBeforeUnmount(destroyChart);
+watch(kline, () => { void updateKline(); });
+
+// ---------- ECharts 三图：只在「数据图表」tab 渲染（lazy pane 首次切到才有 DOM） ----------
+const trendChartEl = ref<HTMLDivElement | null>(null);
+const distChartEl = ref<HTMLDivElement | null>(null);
+const rateChartEl = ref<HTMLDivElement | null>(null);
+interface ChartSlot { el: HTMLDivElement | null; inst: EChartsType | null; }
+const trendSlot: ChartSlot = { el: null, inst: null };
+const distSlot: ChartSlot = { el: null, inst: null };
+const rateSlot: ChartSlot = { el: null, inst: null };
+let chartObserver: ResizeObserver | null = null;
+
+/** 项目深色主题由 data-theme 属性驱动；echarts 是 canvas，读不到 CSS 变量，这里显式给一套色。 */
+function isDarkTheme(): boolean {
+  return document.documentElement.getAttribute('data-theme') === 'dark';
+}
+
+function ensureEChart(slot: ChartSlot, el: HTMLDivElement | null): EChartsType | null {
+  if (!el) return null;
+  if (slot.inst && slot.el === el) return slot.inst;
+  if (slot.inst && slot.el !== el) { disposeEChart(slot.inst); slot.inst = null; }
+  slot.inst = initEChart(el);
+  slot.el = el;
+  return slot.inst;
+}
+
+function renderCharts() {
+  if (activeTab.value !== 'charts') return;
+  void nextTick(() => {
+    const dark = isDarkTheme();
+    const configs: Array<[ChartSlot, HTMLDivElement | null, EChartsOption]> = [
+      [trendSlot, trendChartEl.value, buildSentimentTrendOption(trend.value, dark)],
+      [distSlot, distChartEl.value, buildSentimentDistributionOption(counts.value, dark)],
+      [rateSlot, rateChartEl.value, buildSentimentRateOption(trend.value, dark)],
+    ];
+    for (const [slot, el, option] of configs) {
+      const c = ensureEChart(slot, el);
+      c?.setOption(option, { notMerge: true });
+    }
+    if (!chartObserver && typeof ResizeObserver !== 'undefined') {
+      chartObserver = new ResizeObserver(() => {
+        trendSlot.inst?.resize(); distSlot.inst?.resize(); rateSlot.inst?.resize();
+      });
+      for (const el of [trendChartEl.value, distChartEl.value, rateChartEl.value]) {
+        if (el) chartObserver.observe(el);
+      }
+    }
+    void updateKline();
+  });
+}
+
+function destroyCharts() {
+  chartObserver?.disconnect();
+  chartObserver = null;
+  for (const slot of [trendSlot, distSlot, rateSlot]) {
+    if (slot.inst) { disposeEChart(slot.inst); slot.inst = null; }
+    slot.el = null;
+  }
+}
+
+watch([activeTab, trend, counts], renderCharts);
+onBeforeUnmount(() => { destroyCharts(); destroyChart(); });
 
 const klineRangeText = computed(() =>
   kline.value.length ? `${kline.value[0].date} ~ ${kline.value[kline.value.length - 1].date}（${kline.value.length} 根）` : '暂无数据');
 
-const maxTrend = computed(() => Math.max(1, ...trend.value.map((p) => p.positive + p.neutral + p.negative)));
-const barHeight = (n: number) => `${(n / maxTrend.value) * 100}%`;
+const chatStore = useChatStore();
+const { supportsBrowser } = usePlatform();
+
+/**
+ * 文章点击：优先走应用内浏览器 tab（与聊天引用胶囊同一条入口），
+ * 只有当前环境没有内置浏览器 / 打开失败才回落系统浏览器。
+ * 保留 <a href> 供右键复制网址，click.prevent 拦掉默认外跳。
+ */
+async function openArticle(item: NewsRecord) {
+  const url = /^https?:\/\//i.test(item.url) ? item.url : `https://${item.url}`;
+  if (supportsBrowser) {
+    const ok = await chatStore.openBrowserUrl(url, item.title);
+    if (ok) return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
+}
 
 function sentimentLabel(s: string) {
   return s === 'positive' ? '积极' : s === 'negative' ? '消极' : '中性';
@@ -229,7 +351,7 @@ async function loadCompanies() {
 async function loadCountsAndTrend() {
   const cid = activeCompanyId.value || undefined;
   const query = cid ? `?companyId=${encodeURIComponent(cid)}` : '';
-  const result = dataOrThrow(await api.get<{ trend: TrendPoint[]; counts: Record<string, number> }>(`/sentiment/trend${query}`));
+  const result = dataOrThrow(await api.get<{ trend: TrendPoint[]; counts: SentimentCounts }>(`/sentiment/trend${query}`));
   trend.value = result?.trend || [];
   counts.value = result?.counts || { positive: 0, neutral: 0, negative: 0 };
 }
@@ -305,12 +427,19 @@ onMounted(async () => {
 
 <style scoped>
 .sentiment-page { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-.sentiment-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 20px 8px; }
-.sentiment-header h2 { margin: 0; font-size: 20px; }
-.sentiment-sub { margin: 4px 0 0; color: var(--text-secondary, #888); font-size: 13px; }
+.sentiment-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 16px 6px; }
+.sentiment-heading { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.sentiment-header h2 { margin: 0; font-size: 16px; white-space: nowrap; }
+.sentiment-sub { color: var(--text-secondary, #888); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sentiment-actions { flex: none; display: flex; gap: 6px; }
 .sentiment-body { display: flex; flex: 1; min-height: 0; gap: 12px; padding: 8px 20px 20px; }
 .sentiment-sidebar { width: 220px; flex-shrink: 0; border-right: 1px solid var(--border-color, #e5e5e5); padding-right: 12px; overflow-y: auto; }
-.sentiment-main { flex: 1; min-width: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 14px; }
+.sentiment-main { flex: 1; min-width: 0; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+.sentiment-tabs { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.sentiment-tabs :deep(.el-tabs__header) { flex: none; margin: 0 0 10px; }
+.sentiment-tabs :deep(.el-tabs__content) { flex: 1; min-height: 0; overflow-y: auto; }
+.sentiment-tabs :deep(.el-tab-pane) { height: 100%; }
+.sentiment-list-pane, .sentiment-charts-pane { display: flex; flex-direction: column; gap: 14px; padding-bottom: 8px; }
 .sentiment-panel-title { font-size: 14px; font-weight: 600; margin-bottom: 8px; }
 .sentiment-company-list { display: flex; flex-direction: column; gap: 6px; }
 .sentiment-company-item { padding: 8px 10px; border-radius: 8px; cursor: pointer; border: 1px solid transparent; }
@@ -323,34 +452,40 @@ onMounted(async () => {
 .sentiment-empty { color: var(--text-secondary, #999); font-size: 13px; padding: 16px 0; text-align: center; }
 .sentiment-summary-bar { display: flex; align-items: center; justify-content: space-between; }
 .sentiment-summary-counts { font-size: 13px; color: var(--text-secondary, #888); display: flex; gap: 12px; }
-.sentiment-trend-bars { display: flex; align-items: flex-end; gap: 3px; height: 90px; }
-.sentiment-trend-col { display: flex; flex-direction: column; justify-content: flex-end; flex: 1; height: 100%; gap: 1px; }
-.bar { border-radius: 1px; min-height: 1px; }
-.bar-pos { background: var(--el-color-success-light-5, #b3e19d); }
-.bar-neu { background: var(--el-info-color-light-5, #c8c9cc); }
-.bar-neg { background: var(--el-color-danger-light-5, #fab6b6); }
-.sentiment-kline-card { border: 1px solid var(--border-color, #e5e5e5); border-radius: 10px; padding: 12px; }
+.sentiment-filter { display: flex; align-items: center; gap: 8px; }
+.sentiment-filter-label { font-size: 13px; color: var(--text-secondary, #888); }
+.sentiment-summary-counts b { font-weight: 700; }
+.sentiment-chart-card { border: 1px solid var(--border-color, #e5e5e5); border-radius: 10px; padding: 12px 14px; background: var(--el-bg-color, #fff); }
+.sentiment-chart-tip { float: right; font-size: 11px; font-weight: 400; color: var(--text-secondary, #999); }
+.sentiment-chart { width: 100%; }
+.sentiment-chart-trend { height: 320px; }
+.sentiment-chart-grid { display: grid; grid-template-columns: minmax(280px, 0.9fr) minmax(340px, 1.1fr); gap: 14px; }
+.sentiment-chart-pie, .sentiment-chart-rate { height: 270px; }
+.sentiment-chart-empty { height: 100%; display: grid; place-items: center; font-size: 13px; color: var(--text-secondary, #999); }
+.sentiment-kline-card { border: 1px solid var(--border-color, #e5e5e5); border-radius: 10px; padding: 12px; background: var(--el-bg-color, #fff); }
 .sentiment-kline-chart { width: 100%; height: 360px; }
 .sentiment-kline-range { font-size: 12px; color: var(--text-secondary, #999); margin-top: 6px; }
 .sentiment-news-list { display: flex; flex-direction: column; gap: 10px; }
-.sentiment-news-item { padding: 10px 12px; border: 1px solid var(--border-color, #eee); border-radius: 10px; }
+.sentiment-news-item { padding: 10px 12px; border: 1px solid var(--border-color, #eee); border-radius: 10px; background: var(--el-bg-color, #fff); }
 .sentiment-news-head { display: flex; align-items: center; gap: 8px; }
-.sentiment-news-title { color: inherit; text-decoration: none; font-size: 14px; font-weight: 500; }
+.sentiment-news-title { flex: 1; min-width: 0; color: inherit; text-decoration: none; font-size: 14px; font-weight: 500; }
 .sentiment-news-title:hover { color: var(--el-color-primary, #409eff); }
+.sentiment-saved { flex: none; font-size: 11px; color: var(--el-color-success, #67c23a); background: var(--el-color-success-light-9, #f0f9eb); border-radius: 999px; padding: 1px 7px; }
+.sentiment-news-summary { margin: 6px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--text-secondary, #888); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sentiment-news-meta { font-size: 12px; color: var(--text-secondary, #999); margin-top: 4px; }
 
 /* ===== 移动端适配（≤768px）：企业档案改横向滑动 chips，头部按钮换行，留白收紧 ===== */
 @media (max-width: 768px) {
   .sentiment-header {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 10px;
-    padding: 12px 14px 6px;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 8px 12px 4px;
   }
-  .sentiment-header h2 { font-size: 17px; }
-  .sentiment-sub { font-size: 12px; }
-  .sentiment-actions { display: flex; gap: 8px; }
-  .sentiment-actions .el-button { flex: 1; margin: 0; padding: 0 8px; }
+  .sentiment-heading { flex: 1 1 100%; }
+  .sentiment-header h2 { font-size: 15px; }
+  .sentiment-sub { font-size: 11px; }
+  .sentiment-actions { display: flex; gap: 6px; width: 100%; }
+  .sentiment-actions .el-button { flex: 1; margin: 0; padding: 0 6px; }
 
   .sentiment-body { flex-direction: column; padding: 6px 14px 16px; gap: 10px; }
 
@@ -398,9 +533,10 @@ onMounted(async () => {
   /* 主区：筛选条允许换行，计数收紧 */
   .sentiment-summary-bar { flex-wrap: wrap; gap: 8px; }
   .sentiment-summary-counts { gap: 8px; font-size: 12px; flex-wrap: wrap; }
-  .sentiment-trend-bars { height: 64px; }
-  .sentiment-trend-col { gap: 1px; }
-  .bar { border-radius: 1px; }
+  .sentiment-chart-grid { grid-template-columns: 1fr; }
+  .sentiment-chart-trend { height: 300px; }
+  .sentiment-chart-pie, .sentiment-chart-rate { height: 260px; }
+  .sentiment-chart-tip { display: none; }
 
   /* K 线卡片：高度压到适合手机竖屏，卡片留白收紧 */
   .sentiment-kline-card { padding: 10px; }
@@ -418,7 +554,7 @@ onMounted(async () => {
 
 /* 超窄屏（≤420px）：头部动作按钮收紧为紧凑小按钮，副标题隐藏省高度 */
 @media (max-width: 420px) {
-  .sentiment-header h2 { font-size: 16px; }
+  .sentiment-header h2 { font-size: 15px; }
   .sentiment-sub { display: none; }
   .sentiment-actions .el-button { font-size: 12px; padding: 0 6px; }
 }

@@ -1,0 +1,51 @@
+{
+  "id": "personal-ledger",
+  "name": "随手记",
+  "version": "0.1.0",
+  "category": "功能",
+  "description": "离线个人记账：手录/规则解析收支转账、本地报表、预算提醒；核心零大模型、零联网、零额外费用，对话/识图仅为联网增强",
+  "engine": "^0.1",
+  "main": "backend/index.js",
+  "permissions": [],
+  "contributes": {
+    "tools": [
+      "ledger_add",
+      "ledger_list",
+      "ledger_query",
+      "ledger_report",
+      "ledger_update",
+      "ledger_delete",
+      "ledger_restore"
+    ],
+    "backendRoutes": ["/api/plugin/personal-ledger"],
+    "windows": [
+      {
+        "id": "panel",
+        "label": "记账面板",
+        "entry": "frontend/panel.html",
+        "placement": "normal",
+        "menu": true,
+        "icon": "Coin",
+        "rect": { "x": 240, "y": 120, "w": 920, "h": 720 },
+        "resizable": true,
+        "accelerator": "Control+Alt+R"
+      },
+      {
+        "id": "settings",
+        "label": "随手记设置",
+        "entry": "frontend/settings.html",
+        "placement": "normal",
+        "menu": false,
+        "rect": { "x": 280, "y": 140, "w": 640, "h": 700 },
+        "resizable": true
+      }
+    ],
+    "commands": [
+      { "id": "ledger.quickAdd", "title": "快速记一笔", "category": "随手记" }
+    ],
+    "settingsTabs": [
+      { "id": "personal-ledger", "label": "随手记", "entry": "frontend/settings.html" }
+    ],
+    "reminders": { "path": "reminders/drain" }
+  }
+}

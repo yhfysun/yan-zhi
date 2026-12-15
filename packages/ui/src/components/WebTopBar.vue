@@ -51,14 +51,14 @@
         </button>
         <button
           class="title-nav-item"
-          :class="{ active: isActive('/notes') }"
+          :class="{ active: isActive('/efficiency') }"
           type="button"
-          title="待办 · 行程"
-          aria-label="待办"
-          @click="router.push('/notes')"
+          title="效率 · 笔记 / 任务 / 随手记"
+          aria-label="效率"
+          @click="router.push('/efficiency')"
         >
-          <el-icon :size="15"><Calendar /></el-icon>
-          <span>待办</span>
+          <el-icon :size="15"><Notebook /></el-icon>
+          <span>效率</span>
           <span
             v-if="todoDueCount"
             class="todo-nav-badge"
@@ -244,6 +244,14 @@
               <el-icon><Setting /></el-icon>
               <span>设置</span>
             </el-dropdown-item>
+            <el-dropdown-item command="/contacts">
+              <el-icon><Postcard /></el-icon>
+              <span>通讯录</span>
+            </el-dropdown-item>
+            <el-dropdown-item command="/mail">
+              <el-icon><Message /></el-icon>
+              <span>邮件</span>
+            </el-dropdown-item>
             <el-dropdown-item command="/memory">
               <el-icon><Collection /></el-icon>
               <span>记忆管理</span>
@@ -269,6 +277,14 @@
             <el-dropdown-item command="/settings">
               <el-icon><Setting /></el-icon>
               <span>设置</span>
+            </el-dropdown-item>
+            <el-dropdown-item command="/contacts">
+              <el-icon><Postcard /></el-icon>
+              <span>通讯录</span>
+            </el-dropdown-item>
+            <el-dropdown-item command="/mail">
+              <el-icon><Message /></el-icon>
+              <span>邮件</span>
             </el-dropdown-item>
             <el-dropdown-item command="/memory">
               <el-icon><Collection /></el-icon>
@@ -317,7 +333,7 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   Minus, FullScreen, CopyDocument, Close, Moon, Sunny, ChatDotRound, Monitor, Setting, Collection,
   More, Cpu, Tools, Files, User, Link, Platform, MagicStick, Memo, Box, DataLine, Operation, Share, Refresh, Key,
-  Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets, Calendar,
+  Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets, Postcard, Message,
 } from '@element-plus/icons-vue';
 import { Gamepad2 } from 'lucide-vue-next';
 import { useSettingsStore } from '../stores/settings';
@@ -552,7 +568,6 @@ const moreItems = computed<HoverMenuItem[]>(() => [
     icon: DataLine,
     children: [
       { key: 'knowledge', label: '知识库', icon: Collection, path: '/knowledge', desc: '文档与知识条目' },
-      { key: 'notes', label: '笔记', icon: Notebook, path: '/notes', desc: '笔记 · 计划 · 收藏' },
       { key: 'data-sources', label: '数据源', icon: DataLine, path: '/data-sources', desc: '数据库连接管理' },
       { key: 'ontologies', label: '本体管理', icon: Share, path: '/ontologies', desc: '数据本体建模' },
       { key: 'sql-console', label: 'SQL 控制台', icon: Operation, path: '/sql-console', desc: '查询与探索' },
@@ -637,13 +652,14 @@ const NOTIFICATION_SEEN_KEY = 'yz:topbar:notifications-seen';
 const notificationSeenAt = ref(readNotificationSeenAt());
 let notificationReadTimer: ReturnType<typeof setTimeout> | null = null;
 
-// 顶栏「待办」到期红点：复用笔记到期提醒接口（/notes/reminders/due），与日历/笔记页同一数据源。
+// 顶栏「效率」到期红点：走聚合提醒接口 /api/reminders/due（笔记+任务+随手记三源合一）。
 const todoDueCount = ref(0);
 let todoDueTimer: ReturnType<typeof setInterval> | null = null;
 async function loadTodoDue(): Promise<void> {
   try {
-    const r = await httpApi.get<{ items?: unknown[] }>('/notes/reminders/due');
-    todoDueCount.value = 'data' in r ? (r.data?.items?.length || 0) : 0;
+    const r = await httpApi.get<{ items?: unknown[] }>('/reminders/due');
+    const items = 'data' in r ? (r.data?.items || []) : ((r as any).items || []);
+    todoDueCount.value = Array.isArray(items) ? items.length : 0;
   } catch { /* 未登录/后端未就绪：不显示角标 */ }
 }
 // 切回本页（从笔记/日历返回）时刷新到期角标，避免等满 60s 轮询

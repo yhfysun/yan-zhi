@@ -45,8 +45,11 @@
       "desktopOnly": true,
       "entry": "views/EmbeddedWorkbench.vue",
       "pluginId": "embedded-mode",
-      "views": ["views/EmbeddedWorkbench.vue", "components/embedded/**"],
-      "markers": ["EmbeddedWorkbench", "EmbeddedSerialPanel"]
+      "views": [
+        "views/EmbeddedWorkbench.vue",
+        "components/embedded/EmbeddedHardwarePanel.vue"
+      ],
+      "markers": ["EmbeddedWorkbench", "EmbeddedHardwarePanel"]
     },
     "ops": {
       "label": "运维模式",

@@ -95,9 +95,10 @@ jobs:
           printf '%s' "$ANDROID_SIGNING_PROPERTIES_BASE64" | base64 --decode > apps/mobile/signing/keystore.properties
 
       # Cap add 会在生成工程时同步一次 Web 资源；dist 不存在或为空时 Capacitor 直接失败。
-      # 先产出真实 index.html，再生成 Android 工程。后面 package.cjs 仍会重新 build 最新产物。
+      # 必须走统一的 build-mobile-web：它会按 build/mobile.catalog.json 物理裁剪模式/插件；
+      # 直接 vite build 会绕过 profile，打出全量前端并在 CI OOM。
       - name: 预构建移动端 Web 入口
-        run: pnpm --filter @yan-zhi/mobile exec vite build
+        run: node apps/mobile/scripts/build-mobile-web.cjs
 
       # ★★ 生成 Android 原生工程（干净 runner 上不存在，因为 apps/mobile/android/ 被 gitignore）
       #   ★ 模板来自 @capacitor/cli 包内的 assets/android-template.tar.gz（随 npm 包本地分发），
@@ -168,16 +169,18 @@ jobs:
           fi
 
           node - <<'NODE'
-          const profile = require('./build/mobile.catalog.json');
-          const expected = ['office', 'novel', 'shop', 'ops', 'sec', 'learning'];
+          const catalog = require('./build/mobile.catalog.json');
+          const rawProfile = catalog.profiles?.default || catalog;
+          const profile = { ...(catalog.defaults || {}), ...rawProfile };
+          const expected = ['office', 'design-studio', 'novel', 'learning', 'visual-learning', 'career'];
           if (JSON.stringify(profile.modes) !== JSON.stringify(expected)) {
-            throw new Error(`移动模式必须固定为 ${expected.join(',')}，实际 ${profile.modes.join(',')}`);
+            throw new Error(`移动默认模式必须固定为 ${expected.join(',')}，实际 ${profile.modes?.join(',')}`);
           }
-          for (const id of ['git-explorer', 'cicd-pipeline', 'java-suite']) {
-            if (profile.plugins.includes(id)) throw new Error(`手机发行插件不能包含 ${id}`);
+          for (const id of ['git-explorer', 'cicd-pipeline', 'java-suite', 'computer-use', 'android-mirror', 'ops-shell', 'sec-lab', 'shop-ops']) {
+            if (profile.plugins?.includes(id)) throw new Error(`手机发行插件不能包含 ${id}`);
           }
-          for (const id of ['novel-studio', 'learning-mode', 'remote-control', 'skins']) {
-            if (!profile.plugins.includes(id)) throw new Error(`手机发行插件必须包含 ${id}`);
+          for (const id of ['office-core', 'design-studio', 'novel-studio', 'learning-mode', 'visual-learning-mode', 'career-mode', 'remote-control', 'skins']) {
+            if (!profile.plugins?.includes(id)) throw new Error(`手机发行插件必须包含 ${id}`);
           }
           if (profile.keepOfflineTts !== true || profile.keepSkins !== true) {
             throw new Error('手机发行必须保留离线 TTS 与皮肤库');
@@ -242,11 +245,8 @@ jobs:
       - name: 安装依赖
         run: pnpm install
 
-      - name: 构建服务端编译产物
-        run: pnpm --filter @yan-zhi/server build
-
       - name: 构建移动端 Web 入口
-        run: pnpm --filter @yan-zhi/mobile exec vite build
+        run: node apps/mobile/scripts/build-mobile-web.cjs
 
       - name: 生成 iOS 工程
         working-directory: apps/mobile

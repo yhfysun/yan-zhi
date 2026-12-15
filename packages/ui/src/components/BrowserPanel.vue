@@ -1920,6 +1920,12 @@ function setPageChatOpen(v: boolean) {
   if (v) nextTick(() => syncBrowserViewBounds(true));
   else hideTabCtx();
 }
+// 游戏窗口执行条需要把「AI 已接管」即时反馈到页面面板：执行条与 BrowserPanel 是兄弟组件，
+// 经 page-chat store 的递增请求触发；只在请求目标就是当前 tab（或未指定 tab）时打开。
+watch(() => pageChat.dockOpenRequest.seq, () => {
+  const target = pageChat.dockOpenRequest.tabId;
+  if (!target || target === activeTabId.value) setPageChatOpen(true);
+});
 /**
  * 页面对话的会话归属（方案 §4.6 的落地）：
  * - preview 空间（对话右栏）：**共用当前会话** —— 那页归本会话所有（或就是它的可见页），

@@ -113,6 +113,7 @@ export default defineConfig({
     alias: [
       { find: /^three$/, replacement: resolve(__dirname, '../../packages/ui/node_modules/three') },
       { find: '@yan-zhi/ui', replacement: resolve(__dirname, '../../packages/ui/src') },
+      { find: /^@yan-zhi\/core$/, replacement: resolve(__dirname, '../../packages/core/src/browser.ts') },
       { find: '@yan-zhi/core', replacement: resolve(__dirname, '../../packages/core/src') },
       { find: '@yan-zhi/shared', replacement: resolve(__dirname, '../../packages/shared/src') },
     ],
@@ -144,13 +145,24 @@ export default defineConfig({
     // 轮询兜底，保证 packages/* 源码改动一定能被看到。
     watch: {
       usePolling: true,
-      interval: 500,
+      // ★ 2026-12-14：500ms 在 Windows 上会让 4 个文件轮询线程常驻打满约 2 个核
+      //   （实测 Vite 空载 5 秒吃 ~9.5 CPU 秒，页面并不发请求）；阈值来自大量源模块 +
+      //   并发 agent 写入。保留轮询兜底，但降到 2 秒一次，HMR 延迟仍在可接受范围。
+      //   需要更快反馈可显式设 YZ_VITE_POLL_INTERVAL_MS=500。
+      interval: Math.max(500, Number(process.env.YZ_VITE_POLL_INTERVAL_MS) || 2000),
       // 轮询是整棵树扫描：把不参与 HMR 的大目录排除，冷启动扫描量与常驻 CPU 都会降。
       ignored: [
         '**/node_modules/**',
         '**/dist/**',
         '**/dist-release/**',
         '**/release/**',
+        '**/build/**',
+        '**/resources/**',
+        '**/scripts/**',
+        '**/test/**',
+        '**/tests/**',
+        '**/*.test.*',
+        '**/*.spec.*',
         '**/logs/**',
         '**/tmp/**',
         '**/.workbuddy/**',

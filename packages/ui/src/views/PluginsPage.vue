@@ -1,5 +1,5 @@
 <template>
-  <PageFrame title="插件管理" subtitle="已安装插件的启停、配置与卸载" :scroll="false" :pad="false">
+  <PageFrame compact title="插件管理" subtitle="已安装插件的启停、配置与卸载" :scroll="false" :pad="false">
     <PluginManager />
   </PageFrame>
 </template>

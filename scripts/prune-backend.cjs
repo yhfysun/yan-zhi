@@ -271,6 +271,9 @@ function main() {
     excludedRoots,
     dynamicSkipFiles,
     extraRemovePatterns,
+    // 浏览器路由在 index.ts 中改为动态按需加载（让移动端可物理删除）；
+    // 桌面精简包仍必须保留基座浏览器能力。
+    alwaysKeep: new Set(['routes/browser.js']),
     dryRun,
     failOnLeak: opts.failOnLeak,
     log,

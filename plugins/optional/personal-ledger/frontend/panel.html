@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>随手记</title>
+<style>
+  * { box-sizing: border-box; }
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    background: #141a26; color: #e6ecf8; font-size: 13px; overflow: hidden;
+    font-family: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+    display: flex; flex-direction: column;
+  }
+  header {
+    flex: 0 0 46px; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+    -webkit-app-region: drag; border-bottom: 1px solid rgba(255,255,255,.08);
+  }
+  header .brand { font-size: 13.5px; font-weight: 700; letter-spacing: .3px; display: flex; align-items: center; gap: 6px; margin-right: 4px; white-space: nowrap; flex: none; }
+  header .brand svg { width: 15px; height: 15px; }
+  header .sp { flex: 1; }
+  header button, .mno-drag { -webkit-app-region: no-drag; }
+  .badge {
+    font-size: 11px; color: #7ef0b0; background: rgba(22,163,74,.16);
+    border: 1px solid rgba(22,163,74,.35); padding: 2px 7px; border-radius: 20px; white-space: nowrap;
+  }
+  button {
+    border: 0; cursor: pointer; font-family: inherit; font-size: 12.5px;
+    padding: 6px 11px; border-radius: 8px; color: #cfd8e8; background: rgba(255,255,255,.09);
+  }
+  button:hover { background: rgba(255,255,255,.16); }
+  button.primary { background: linear-gradient(135deg,#4f6bff,#7a4dff); color: #fff; }
+  button.ghost { background: transparent; border: 1px solid rgba(255,255,255,.14); }
+  button.danger { background: rgba(255,90,90,.16); color: #ff9b9b; }
+  button.mini { padding: 4px 8px; font-size: 11.5px; border-radius: 6px; }
+  button:disabled { opacity: .45; cursor: default; }
+
+  .monthnav { display: flex; align-items: center; gap: 4px; flex: none; }
+  .monthnav .cur { min-width: 84px; text-align: center; font-weight: 600; font-size: 12.5px; white-space: nowrap; }
+  header button { white-space: nowrap; flex: none; }
+
+  main { flex: 1; overflow: auto; padding: 12px 14px 28px; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button.on { background: rgba(122,150,255,.22); color: #fff; }
+
+  /* KPI */
+  .kpis { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; margin-bottom: 10px; }
+  .kpi { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.08); border-radius: 11px; padding: 8px 11px; min-width: 0; }
+  .kpi .k { font-size: 11.5px; color: #8d99ad; }
+  .kpi .v { font-size: 18px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpi .v .u { font-size: 11px; font-weight: 500; color: #8d99ad; margin-left: 2px; }
+  .kpi .v.exp { color: #ffa86b; } .kpi .v.inc { color: #6ee7a8; } .kpi .v.neg { color: #ff9b9b; }
+  .kpi .s { margin-top: 5px; height: 22px; display: flex; align-items: center; }
+
+  /* 快速记账 */
+  .qa { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.08); border-radius: 11px; padding: 10px 11px; margin-bottom: 10px; }
+  .qa .line { display: flex; gap: 8px; }
+  .qa input[type=text] {
+    flex: 1; background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.13); color: #e6ecf8;
+    border-radius: 9px; padding: 9px 11px; font: inherit; outline: none;
+  }
+  .qa input[type=text]:focus { border-color: rgba(110,140,255,.6); }
+  .qa .tip { font-size: 11.5px; color: #7d889c; margin-top: 7px; line-height: 1.6; }
+  .prev { margin-top: 10px; border-top: 1px dashed rgba(255,255,255,.12); padding-top: 10px; display: none; }
+  .prev.show { display: block; }
+  .prev .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(112px,1fr)); gap: 8px; }
+  .fld { display: flex; flex-direction: column; gap: 4px; }
+  .fld label { font-size: 11px; color: #8d99ad; }
+  .fld input, .fld select {
+    background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.13); color: #e6ecf8;
+    border-radius: 7px; padding: 6px 8px; font: inherit; font-size: 12.5px; outline: none; width: 100%;
+  }
+  .prev .bar { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
+  .warnchip { font-size: 11.5px; color: #ffc98b; background: rgba(249,115,22,.14); border-radius: 6px; padding: 3px 7px; }
+
+  /* 卡片 & 图表 */
+  .grid2 { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  .card { background: rgba(255,255,255,.045); border: 1px solid rgba(255,255,255,.08); border-radius: 11px; padding: 10px 11px; margin-bottom: 10px; }
+  .card h3 { margin: 0 0 8px; font-size: 12.5px; color: #a6b2c6; font-weight: 600; display: flex; align-items: center; gap: 8px; }
+  .card h3 .sp { flex: 1; }
+  .card h3 em { font-style: normal; font-size: 11px; color: #6d788c; }
+  svg.chart-w { width: 100%; height: auto; display: block; }
+  .ax { font-size: 9.5px; fill: #93a0b6; text-anchor: middle; }
+  .ax-y { fill: #8593aa; text-anchor: start; }
+  .gl { stroke: rgba(255,255,255,.07); stroke-width: 1; }
+  .ax-line { stroke: rgba(255,255,255,.16); stroke-width: 1; }
+  .chart-empty { color: #8b97ab; font-size: 12px; text-align: center; padding: 20px 0; }
+  .scrollx { overflow-x: auto; }
+  .scrollx svg { min-width: 320px; }
+  .hint { font-size: 11px; color: #8b97ab; margin-top: 6px; }
+
+  .donut-wrap { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .donut { width: 124px; height: 124px; flex: none; }
+  .donut .dt { font-size: 9.5px; fill: #8d99ad; text-anchor: middle; }
+  .donut .dv { font-size: 16px; font-weight: 700; fill: #e6ecf8; text-anchor: middle; }
+  .legend { flex: 1; min-width: 0; }
+  /* 图例改成网格：金额/百分比各占定宽列，右侧形成一条对齐参考线（原来悬在中间对不齐） */
+  .lg { display: grid; grid-template-columns: 8px minmax(0,1fr) auto 44px; align-items: center; gap: 7px; padding: 3px 0; font-size: 12px; }
+  .lg i { width: 8px; height: 8px; border-radius: 50%; }
+  .lg .ln { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lg .lv { color: #cfd8e8; font-variant-numeric: tabular-nums; margin-left: 6px; }
+  .lg .lp { color: #93a0b6; width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+
+  .hb-list { display: flex; flex-direction: column; gap: 8px; }
+  /* 预算双列铺开：单列 5 条会把卡片顶到首屏之外（截图实测） */
+  .bg-list { display: grid; grid-template-columns: repeat(auto-fill,minmax(210px,1fr)); gap: 8px 14px; }
+  .hb { display: grid; grid-template-columns: 84px 1fr 68px; gap: 8px; align-items: center; font-size: 12px; }
+  .hb .hn { color: #b9c5d8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .hb .ht { height: 8px; background: rgba(255,255,255,.07); border-radius: 5px; overflow: hidden; }
+  .hb .ht i { display: block; height: 100%; border-radius: 5px; }
+  .hb .hv { text-align: right; font-variant-numeric: tabular-nums; color: #cfd8e8; }
+  .hb .hv.neg { color: #ff9b9b; }
+  .bgh { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .bgh .bgv { color: #9aa6ba; font-variant-numeric: tabular-nums; }
+  .bgt { height: 7px; background: rgba(255,255,255,.07); border-radius: 5px; overflow: hidden; }
+  .bgt i { display: block; height: 100%; background: #4f6bff; border-radius: 5px; }
+  .bgt i.warn { background: #f59e0b; } .bgt i.over { background: #ef4444; }
+  .spark { width: 96px; height: 22px; }
+
+  /* 明细 */
+  .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
+  .chips { display: flex; gap: 4px; }
+  .chip { font-size: 11.5px; padding: 4px 9px; border-radius: 20px; background: rgba(255,255,255,.07); color: #9aa6ba; cursor: pointer; border: 1px solid transparent; }
+  .chip.on { background: rgba(122,150,255,.2); color: #fff; border-color: rgba(122,150,255,.4); }
+  .filters input[type=text], .filters select {
+    background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.13); color: #e6ecf8;
+    border-radius: 8px; padding: 6px 9px; font: inherit; font-size: 12.5px; outline: none;
+  }
+  .rows { display: flex; flex-direction: column; }
+  .day { font-size: 11.5px; color: #7d889c; padding: 8px 2px 4px; display: flex; justify-content: space-between; }
+  .rec { display: grid; grid-template-columns: 24px 1fr auto; gap: 9px; align-items: center; padding: 8px 2px; border-bottom: 1px solid rgba(255,255,255,.055); cursor: pointer; }
+  .rec:hover { background: rgba(255,255,255,.04); }
+  .rec .ic { width: 24px; height: 24px; border-radius: 7px; display: grid; place-items: center; font-size: 11px; color: #0d1420; font-weight: 700; }
+  .rec .mid { min-width: 0; }
+  .rec .t1 { font-size: 12.8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .rec .t2 { font-size: 11px; color: #7d889c; margin-top: 2px; }
+  .rec .amt { font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .rec .amt.exp { color: #ffa86b; } .rec .amt.inc { color: #6ee7a8; } .rec .amt.tr { color: #8fb4ff; }
+  .rec.deleted { opacity: .5; }
+  .empty { text-align: center; color: #6d788c; padding: 40px 0; font-size: 12.5px; line-height: 1.9; }
+
+  .status { font-size: 12px; color: #7ef0b0; }
+  .status.err { color: #ff9b9b; }
+  .toast {
+    position: fixed; left: 50%; bottom: 26px; transform: translateX(-50%);
+    background: #1b2230; border: 1px solid rgba(255,255,255,.14); color: #e6ecf8;
+    padding: 9px 16px; border-radius: 10px; font-size: 12.5px; opacity: 0; pointer-events: none;
+    transition: opacity .2s; z-index: 80; max-width: 84%;
+  }
+  .toast.show { opacity: 1; }
+  .mask { position: fixed; inset: 0; background: rgba(6,9,14,.6); display: none; place-items: center; z-index: 60; }
+  .mask.show { display: grid; }
+  .dialog { width: min(420px, 92vw); background: #171e2b; border: 1px solid rgba(255,255,255,.12); border-radius: 14px; padding: 16px 18px; }
+  .dialog h4 { margin: 0 0 12px; font-size: 14px; }
+  .dialog .fld { margin-bottom: 9px; }
+  .dialog .bar { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; }
+  .tabpane { display: none; } .tabpane.on { display: block; }
+
+  @media (max-width: 760px) {
+    .kpis { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    .grid2 { grid-template-columns: 1fr; }
+    header .hide-s { display: none; }
+    .hb { grid-template-columns: 72px 1fr 60px; }
+    /* 实测 320px 下卡片右缘冲到 358px：grid 子项默认 min-width:auto 会被内容撑破，必须显式归零 */
+    .card, .grid2 > * { min-width: 0; }
+    .donut-wrap { flex-direction: column; align-items: stretch; }
+    .donut { align-self: center; }
+    .legend { min-width: 0; }
+    /* 触摸目标：原先 .mini 只有 21~25px 高，手机上按不准 */
+    button.mini { min-height: 30px; padding: 6px 10px; }
+    .chip { padding: 7px 11px; }
+    .qa .line { flex-wrap: wrap; }
+    .qa .line input[type=text] { min-width: 0; }
+    /* 320px：顶栏挤到让标题竖排换行（实测事故）——收 gap、缩月份宽，保证单行 */
+    header { gap: 6px; padding: 0 8px; }
+    .monthnav .cur { min-width: 72px; font-size: 12px; }
+    header button { padding: 5px 7px; }
+    /* 标题宁可省略也不许撑出横向滚动；「本月」在极窄屏退掉（◀▶ 可替代） */
+    header .brand { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+    header #mThis { display: none; }
+  }
+</style>
+</head>
+<body>
+  <header>
+    <span class="brand">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#6ee7a8" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v10M9.5 9.5h5M9.5 14h5"/></svg>
+      随手记
+    </span>
+    <span class="badge hide-s">离线可用 · 不调模型</span>
+    <span class="sp"></span>
+    <div class="monthnav mno-drag">
+      <button class="mini ghost" id="mPrev" title="上个月">◀</button>
+      <span class="cur" id="mLabel">—</span>
+      <button class="mini ghost" id="mNext" title="下个月">▶</button>
+      <button class="mini ghost" id="mThis">本月</button>
+    </div>
+    <button class="mini ghost hide-s" id="btnExport" title="导出 CSV / JSON">导出</button>
+    <button class="mini ghost" id="btnSettings">设置</button>
+    <button class="mini" id="btnClose">关闭</button>
+  </header>
+
+  <main>
+    <div class="tabs">
+      <button class="on" data-tab="over">概览</button>
+      <button data-tab="list">明细</button>
+    </div>
+
+    <!-- 概览 -->
+    <div class="tabpane on" id="pane-over">
+      <div class="kpis">
+        <div class="kpi"><div class="k">支出</div><div class="v exp" id="kExp">0.00</div><div class="s" id="kExpSpark"></div></div>
+        <div class="kpi"><div class="k">收入</div><div class="v inc" id="kInc">0.00</div><div class="s" id="kIncSpark"></div></div>
+        <div class="kpi"><div class="k">结余</div><div class="v" id="kNet">0.00</div><div class="s hint" id="kNetHint">—</div></div>
+        <div class="kpi"><div class="k">笔数</div><div class="v" id="kCnt">0</div><div class="s hint" id="kCntHint">—</div></div>
+      </div>
+
+      <div class="qa">
+        <div class="line">
+          <input type="text" id="qaText" placeholder="说人话记一笔：午饭35 ／ 昨天工资8000 ／ 给妈转了1000" autocomplete="off" />
+          <button id="qaBtn" class="primary">记</button>
+        </div>
+        <div class="tip">
+          本地规则识别，<b>断网也能用、不花一分钱</b>；识别不全时下面会列出要补的字段。
+          也能直接在对话里说「帮我记今天午饭35」。
+        </div>
+        <div class="prev" id="qaPrev">
+          <div class="grid">
+            <div class="fld"><label>类型</label>
+              <select id="pType"><option value="expense">支出</option><option value="income">收入</option><option value="transfer">转账</option></select></div>
+            <div class="fld"><label>金额（元）</label><input type="text" id="pAmount" placeholder="35" /></div>
+            <div class="fld"><label>分类</label><select id="pCategory"></select></div>
+            <div class="fld"><label>账户</label><select id="pAccount"></select></div>
+            <div class="fld" id="pToWrap" style="display:none"><label>对方账户</label><select id="pToAccount"></select></div>
+            <div class="fld"><label>日期</label><input type="date" id="pDate" /></div>
+            <div class="fld" style="grid-column:1/-1"><label>备注</label><input type="text" id="pNote" /></div>
+          </div>
+          <div class="bar">
+            <button class="primary" id="pSave">确认入账</button>
+            <button class="ghost" id="pCancel">取消</button>
+            <span class="warnchip" id="pMissing" style="display:none"></span>
+            <span class="sp" style="flex:1"></span>
+            <span class="status" id="qaStatus"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid2">
+        <div class="card"><h3>支出分类<em id="catTotal"></em><span class="sp"></span></h3><div id="chCat"></div></div>
+        <div class="card"><h3>每日收支</h3><div id="chDaily"></div></div>
+        <div class="card"><h3>近 6 月趋势</h3><div id="chMonthly"></div></div>
+        <div class="card"><h3>账户余额<span class="sp"></span><em>元</em></h3><div id="chBal"></div></div>
+      </div>
+      <div class="card"><h3>预算执行<span class="sp"></span><button class="mini ghost" id="btnBudget">设置预算</button></h3><div id="chBudget"></div></div>
+    </div>
+
+    <!-- 明细 -->
+    <div class="tabpane" id="pane-list">
+      <div class="card">
+        <div class="filters">
+          <div class="chips" id="typeChips">
+            <span class="chip on" data-type="">全部</span>
+            <span class="chip" data-type="expense">支出</span>
+            <span class="chip" data-type="income">收入</span>
+            <span class="chip" data-type="transfer">转账</span>
+          </div>
+          <select id="fCategory"><option value="">全部分类</option></select>
+          <select id="fAccount"><option value="">全部账户</option></select>
+          <input type="text" id="fQ" placeholder="搜备注/分类…" style="width:130px" />
+          <button class="mini ghost" id="fReset">重置</button>
+          <span class="sp" style="flex:1"></span>
+          <span class="hint" id="listCount"></span>
+        </div>
+        <div class="rows" id="rows"></div>
+        <div class="hint" style="margin-top:10px">
+          点一行可改可删（删除可撤销）。回收站 <b id="trashN">0</b> 笔
+          <button class="mini ghost" id="btnTrash">查看/恢复</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <div class="mask" id="editMask">
+    <div class="dialog">
+      <h4 id="editTitle">编辑记录</h4>
+      <div class="grid" style="display:grid;grid-template-columns:1fr 1fr;gap:9px">
+        <div class="fld"><label>类型</label><select id="eType"><option value="expense">支出</option><option value="income">收入</option><option value="transfer">转账</option></select></div>
+        <div class="fld"><label>金额（元）</label><input type="text" id="eAmount" /></div>
+        <div class="fld"><label>分类</label><select id="eCategory"></select></div>
+        <div class="fld"><label>账户</label><select id="eAccount"></select></div>
+        <div class="fld" id="eToWrap" style="display:none"><label>对方账户</label><select id="eToAccount"></select></div>
+        <div class="fld"><label>日期</label><input type="date" id="eDate" /></div>
+        <div class="fld" style="grid-column:1/-1"><label>备注</label><input type="text" id="eNote" /></div>
+      </div>
+      <div class="bar">
+        <button class="danger" id="eDelete">删除</button>
+        <button class="ghost" id="eCancel">取消</button>
+        <button class="primary" id="eSave">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+  <script type="module" src="./panel.mjs"></script>
+</body>
+</html>

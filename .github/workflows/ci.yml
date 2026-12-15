@@ -41,6 +41,18 @@ jobs:
       - name: 安装依赖
         run: pnpm install
 
+      - name: 安装测试运行时（Chromium / ffmpeg）
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          pnpm --filter @yan-zhi/server exec playwright install --with-deps chromium
+          CHROME_PATH="$(find "$HOME/.cache/ms-playwright" -type f \( -path '*/chrome-linux/chrome' -o -path '*/chrome-linux64/chrome' \) | sort | tail -1)"
+          test -x "$CHROME_PATH"
+          echo "YZ_CHROME_PATH=$CHROME_PATH" >> "$GITHUB_ENV"
+          ffmpeg -version | head -1
+          "$CHROME_PATH" --version
+
       - name: 类型检查（typecheck）
         run: pnpm typecheck
 

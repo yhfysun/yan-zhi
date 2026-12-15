@@ -37,6 +37,8 @@ files:
   - preload.cjs
   - browser-preload.cjs
   - snip-preload.cjs
+  - pin-geom.cjs
+  - snip-snap.cjs
   - snip-overlay.html
   - snip-overlay.js
   - computer-control-overlay.cjs

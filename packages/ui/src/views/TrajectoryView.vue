@@ -565,9 +565,28 @@ const timeline = computed(() => {
     const blk = { id: s.id, left: Math.max(0, Math.min(99, left)), width: Math.max(0.5, Math.min(100 - left, width)), idx, tip: `${typeLabel(s)}${tag} ${fmtTime(s.createdAt)} ${stepSummary(s).slice(0, 40)}` };
     spans[idx] = { left: blk.left, right: blk.left + blk.width };
     if (s.type === 'user') { out.input.push(blk); counts.input++; }
-    else if (s.type === 'tool') { out.model.push({ ...blk }); out.tool.push(blk); counts.model++; counts.tool++; }
+    else if (s.type === 'tool') { out.tool.push(blk); counts.tool++; }
     else { out.model.push(blk); counts.model++; }
   });
+  // ★ 同泳道消叠（2026-12-14 用户实测截图：块叠在一起糊成一坨）。时长维度按绝对时间布局，
+  //   相邻步 createdAt 可能相等（工具回执与助手消息同秒落库），钳宽下限会让多块叠在同一
+  //   left 上。此前还把工具步同时塞进「模型」泳道，同泳道混色叠加更乱。修法：
+  //   ① 每个类型只进自己的泳道；② 逐泳道按 left 单调推进，碰撞者右移首尾相接——
+  //   保证每条泳道的块拼成一条不重叠的线。若排完超出 100%，等比压缩回轨道内。
+  function deoverlapLane(arr: any[]) {
+    if (!arr.length) return;
+    arr.sort((a, b) => a.left - b.left);
+    let cursor = 0;
+    for (const b of arr) {
+      if (b.left < cursor) b.left = cursor;
+      cursor = b.left + b.width;
+    }
+    if (cursor > 100) {
+      const k = 100 / cursor;
+      for (const b of arr) { b.left = b.left * k; b.width = Math.max(0.3, b.width * k); }
+    }
+  }
+  deoverlapLane(out.input); deoverlapLane(out.model); deoverlapLane(out.tool);
   // ★ 空闲时段：时长轴上「上一步结束 → 下一步开始」之间的空白要有归属，否则看着像卡死。
   //   若空白之后紧跟一条 user 消息，即「等待用户输入」——正是用户反馈的「停这么久不知道干啥」。
   if (dim.value === 'duration') {

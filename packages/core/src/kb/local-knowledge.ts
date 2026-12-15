@@ -124,10 +124,14 @@ export async function localDeleteBase(id: string) {
 export async function localListDocs(baseId: string): Promise<KbDocRow[]> {
   return (await db().query<KbDocRow>('SELECT * FROM knowledge_doc WHERE base_id = ? ORDER BY created_at DESC', [baseId])).map((r) => ({ ...r, metadata: fromJson(r.metadata_json, {}) }));
 }
-export async function localAddDoc(baseId: string, input: { name: string; content?: string; sourcePath?: string; metadata?: Record<string, unknown> }) {
+export async function localAddDoc(baseId: string, input: { name: string; content?: string; sourcePath?: string; metadata?: Record<string, unknown>; fileBase64?: string; filename?: string; mime?: string }) {
   if (!input.name) throw new Error('文档名称为必填项');
-  if (!input.content && !input.sourcePath) throw new Error('content 或 sourcePath 至少提供一个');
-  const content = input.content || (input.sourcePath ? await getPlatformAdapter().fs.readFile(input.sourcePath) : '');
+  if (!input.content && !input.sourcePath && !input.fileBase64) throw new Error('content / sourcePath / 上传文件 至少提供一个');
+  // 本地（sql.js）路径无后端 file-to-markdown 管道：office 仅能尽力按 utf8 解码；纯文本/已知文本正常。
+  const localDecode = (b64: string): string => { try { return atob(b64); } catch { return ''; } };
+  const content = input.content
+    || (input.sourcePath ? await getPlatformAdapter().fs.readFile(input.sourcePath) : '')
+    || (input.fileBase64 ? localDecode(input.fileBase64) : '');
   const id = uid(); const ts = now();
   await db().exec(
     'INSERT INTO knowledge_doc (id, base_id, name, content, source_path, metadata_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',

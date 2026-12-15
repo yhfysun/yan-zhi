@@ -1,0 +1,218 @@
+// 随手记（个人账本）· 核心模块服务
+// 复用已从插件移植过来、且带完整测试的纯 JS 领域逻辑（./model.js / ./parse.js），
+// 只把「持久化」从插件的 ctx.storage 换成本进程的 SQLite 表 ledger_state（每 uid 一条 JSON blob）。
+// 设计口径与插件版一致：金额一律内部整数「分」，报表由 buildReport 统一产出，前后端不分叉。
+import { db } from '../db.js';
+import {
+  defaultState, normalizeRecord, tidyRecord, buildReport, reportDigest,
+  filterRecords, sortRecords, accountBalances, normalizeBudgets,
+  dueReminders, fromCents,
+  SCHEMA_VERSION, DEFAULT_CATEGORIES, DEFAULT_ACCOUNTS, BASE_CURRENCY,
+} from './model.js';
+import { parseOne, parseMulti } from './parse.js';
+
+const MAX_RECORDS = 20000;
+
+interface LedgerState {
+  schema: number;
+  records: any[];
+  categories: any[];
+  accounts: any[];
+  budgets: Record<string, unknown>;
+  settings: Record<string, unknown>;
+  remindLog: string[];
+  rev: number;
+  updatedAt: number;
+}
+
+let ready = false;
+function ensureTable(): void {
+  if (ready) return;
+  db.exec(`CREATE TABLE IF NOT EXISTS ledger_state (
+    uid TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    rev INTEGER NOT NULL DEFAULT 0,
+    updated INTEGER NOT NULL DEFAULT 0
+  )`);
+  ready = true;
+}
+
+function normCategory(c: any) {
+  if (!c || typeof c !== 'object' || !c.name) return null;
+  return { name: String(c.name).slice(0, 24), icon: String(c.icon || '').slice(0, 8), color: String(c.color || '#64748b').slice(0, 16) };
+}
+function normAccount(a: any) {
+  if (!a || typeof a !== 'object' || !a.name) return null;
+  return { name: String(a.name).slice(0, 24), kind: String(a.kind || 'other').slice(0, 16), initial: a.initial === undefined ? 0 : Number(a.initial) || 0 };
+}
+function uniqBy(arr: any[], key: string) {
+  const seen = new Set(); const out: any[] = [];
+  for (const x of arr) { if (!x || seen.has(x[key])) continue; seen.add(x[key]); out.push(x); }
+  return out;
+}
+function mergeDefaults(cur: any[], defs: any[]) {
+  const out = cur.slice();
+  for (const d of defs) if (!out.some((x) => x.name === d.name)) out.push({ ...d });
+  return out;
+}
+
+function hydrate(raw: any): LedgerState {
+  const base = defaultState() as LedgerState;
+  if (!raw || typeof raw !== 'object') return base;
+  const st: LedgerState = { ...base, ...raw };
+  st.categories = uniqBy((Array.isArray(raw.categories) ? raw.categories : []).map(normCategory).filter(Boolean), 'name');
+  st.accounts = uniqBy((Array.isArray(raw.accounts) ? raw.accounts : []).map(normAccount).filter(Boolean), 'name');
+  if (!st.categories.length) st.categories = DEFAULT_CATEGORIES.map((c: any) => ({ ...c }));
+  if (!st.accounts.length) st.accounts = DEFAULT_ACCOUNTS.map((a: any) => ({ ...a }));
+  st.budgets = normalizeBudgets(raw.budgets) as Record<string, unknown>;
+  st.settings = Object.assign({ budgetWarn: 0.8, staleDays: 5, monthlyReview: true, currency: BASE_CURRENCY }, raw.settings || {});
+  st.remindLog = Array.isArray(raw.remindLog) ? raw.remindLog.map(String).slice(-500) : [];
+  st.records = Array.isArray(raw.records) ? raw.records.map(tidyRecord).filter(Boolean) : [];
+  if (st.schema !== SCHEMA_VERSION) {
+    st.categories = mergeDefaults(st.categories, DEFAULT_CATEGORIES);
+    st.accounts = mergeDefaults(st.accounts, DEFAULT_ACCOUNTS);
+    st.schema = SCHEMA_VERSION;
+  }
+  st.rev = Number(raw.rev) || 0;
+  return st;
+}
+
+function load(uid: string): LedgerState {
+  ensureTable();
+  const row = db.prepare('SELECT data, rev, updated FROM ledger_state WHERE uid = ?').get(uid) as { data: string; rev: number; updated: number } | undefined;
+  if (!row) return defaultState() as LedgerState;
+  let parsed: any = {};
+  try { parsed = JSON.parse(row.data); } catch { parsed = {}; }
+  const st = hydrate(parsed);
+  st.rev = Number(row.rev) || st.rev || 0;
+  st.updatedAt = Number(row.updated) || st.updatedAt || 0;
+  return st;
+}
+
+function persist(uid: string, st: LedgerState): void {
+  ensureTable();
+  st.rev = (Number(st.rev) || 0) + 1;
+  st.updatedAt = Date.now();
+  db.prepare(`INSERT INTO ledger_state (uid, data, rev, updated) VALUES (?, ?, ?, ?)
+    ON CONFLICT(uid) DO UPDATE SET data = excluded.data, rev = excluded.rev, updated = excluded.updated`)
+    .run(uid, JSON.stringify({ ...st, records: st.records.map(tidyRecord).filter(Boolean) }), st.rev, st.updatedAt);
+}
+
+/** 领域操作 —— 路由与（未来）agent 工具共用同一套，口径不分叉 */
+export const ledgerService = {
+  getState(uid: string) {
+    const st = load(uid);
+    return { ...st, records: undefined, count: st.records.length };
+  },
+  records(uid: string, filter: Record<string, unknown> = {}) {
+    const st = load(uid);
+    const rows = sortRecords(filterRecords(st.records, filter as any), (filter.order as any) || 'desc');
+    return { items: rows, rev: st.rev };
+  },
+  add(uid: string, raw: any) {
+    const st = load(uid);
+    if (st.records.length >= MAX_RECORDS) return { ok: false, error: `账本已达 ${MAX_RECORDS} 条上限` };
+    const v = normalizeRecord(raw, { categories: st.categories, accounts: st.accounts, now: Date.now() });
+    if (!v.ok) return v;
+    st.records.push(v.record);
+    persist(uid, st);
+    return { ok: true, record: v.record, warnings: v.warnings, total: st.records.length };
+  },
+  addMany(uid: string, raws: any[]) {
+    const st = load(uid);
+    const added: any[] = []; const errors: any[] = [];
+    for (let i = 0; i < (raws || []).length; i++) {
+      const v = normalizeRecord(raws[i], { categories: st.categories, accounts: st.accounts, now: Date.now() });
+      if (v.ok) added.push(v.record); else errors.push({ index: i, error: v.error });
+    }
+    if (added.length) { st.records.push(...added); persist(uid, st); }
+    return { ok: added.length > 0, added, errors };
+  },
+  patch(uid: string, id: string, patch: any) {
+    const st = load(uid);
+    const rec = st.records.find((r) => r.id === id && !r.deleted);
+    if (!rec) return { ok: false, error: '记录不存在' };
+    const body: any = { ...rec, ...patch, id: rec.id, createdAt: rec.createdAt };
+    if (patch.amount === undefined && patch.cents !== undefined) body.amount = (Number(patch.cents) || 0) / 100;
+    delete body.cents;
+    const v = normalizeRecord(body, { categories: st.categories, accounts: st.accounts });
+    if (!v.ok) return v;
+    st.records[st.records.findIndex((r) => r.id === id)] = v.record;
+    persist(uid, st);
+    return { ok: true, record: v.record, warnings: v.warnings };
+  },
+  remove(uid: string, id: string) {
+    const st = load(uid);
+    const rec = st.records.find((r) => r.id === id && !r.deleted);
+    if (!rec) return { ok: false, error: '记录不存在' };
+    rec.deleted = 1; rec.deletedAt = Date.now();
+    persist(uid, st);
+    return { ok: true };
+  },
+  restore(uid: string, id: string) {
+    const st = load(uid);
+    const rec = st.records.find((r) => r.id === id);
+    if (!rec) return { ok: false, error: '记录不存在' };
+    rec.deleted = 0; delete rec.deletedAt;
+    persist(uid, st);
+    return { ok: true };
+  },
+  trash(uid: string) {
+    const st = load(uid);
+    return { items: st.records.filter((r) => r.deleted) };
+  },
+  purge(uid: string) {
+    const st = load(uid);
+    const before = st.records.length;
+    st.records = st.records.filter((r) => !r.deleted);
+    persist(uid, st);
+    return { ok: true, purged: before - st.records.length };
+  },
+  report(uid: string, opts: Record<string, unknown> = {}) {
+    const st = load(uid);
+    const rep = buildReport(st.records, st, opts as any);
+    return { report: rep, digest: reportDigest(rep), rev: st.rev };
+  },
+  balances(uid: string) {
+    const st = load(uid);
+    return { items: accountBalances(st.records, st.accounts) };
+  },
+  setCategories(uid: string, list: any[]) {
+    const st = load(uid);
+    st.categories = uniqBy((Array.isArray(list) ? list : []).map(normCategory).filter(Boolean), 'name');
+    persist(uid, st);
+    return { ok: true, categories: st.categories };
+  },
+  setAccounts(uid: string, list: any[]) {
+    const st = load(uid);
+    st.accounts = uniqBy((Array.isArray(list) ? list : []).map(normAccount).filter(Boolean), 'name');
+    persist(uid, st);
+    return { ok: true, accounts: st.accounts };
+  },
+  setBudgets(uid: string, b: any) {
+    const st = load(uid);
+    st.budgets = normalizeBudgets(b) as Record<string, unknown>;
+    persist(uid, st);
+    return { ok: true, budgets: st.budgets };
+  },
+  setSettings(uid: string, s: any) {
+    const st = load(uid);
+    st.settings = Object.assign({}, st.settings, s || {});
+    persist(uid, st);
+    return { ok: true, settings: st.settings };
+  },
+  parse(uid: string, text: string) {
+    const st = load(uid);
+    const opts = { categories: st.categories, accounts: st.accounts, now: Date.now() };
+    const multi = parseMulti(text, opts) as any;
+    if (multi && multi.length > 1) return { items: multi };
+    return { items: [parseOne(text, opts)].filter(Boolean) };
+  },
+  dueReminders(uid: string, now: number) {
+    const st = load(uid);
+    return dueReminders(st, now);
+  },
+  yuan(cents: number) { return fromCents(cents); },
+};
+
+export type { LedgerState };
