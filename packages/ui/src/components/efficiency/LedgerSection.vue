@@ -197,11 +197,17 @@ onMounted(load);
 .seg { display: flex; gap: 4px; }
 .chip { font-size: 12px; padding: 6px 12px; border-radius: 20px; background: rgba(255,255,255,.07); color: #9aa6ba; cursor: pointer; border: 1px solid transparent; }
 .chip.on { background: rgba(122,150,255,.22); color: #fff; border-color: rgba(122,150,255,.4); }
+/* 明细筛选（全部/支出/收入/转账）：此前模板用了 .lfilters/.lchip 却没写样式 → 退化成浏览器默认浅灰按钮。补齐成与 .chip 同款的深色胶囊 */
+.lfilters { display: inline-flex; gap: 4px; align-items: center; }
+.lchip { font-size: 12px; padding: 4px 11px; border-radius: 20px; background: rgba(255,255,255,.07); color: #9aa6ba; cursor: pointer; border: 1px solid transparent; font: inherit; line-height: 1.4; }
+.lchip:hover { color: #cfd8e8; background: rgba(255,255,255,.12); }
+.lchip.on { background: rgba(122,150,255,.22); color: #fff; border-color: rgba(122,150,255,.4); }
 .amt { width: 90px; } .sel-es { width: 112px; } .note { flex: 1; min-width: 90px; }
 .amt, .note { background: rgba(0,0,0,.22); border: 1px solid rgba(255,255,255,.13); color: #e6ecf8; border-radius: 8px; padding: 7px 9px; font: inherit; outline: none; }
 .btn { border: none; border-radius: 8px; padding: 8px 14px; font: inherit; font-size: 12.5px; cursor: pointer; }
 .btn.primary { background: #4f6bff; color: #fff; } .btn.primary:disabled { opacity: .5; cursor: default; }
-.btn.ghost { background: rgba(255,255,255,.08); color: #cfd8e8; }
+.btn.ghost { background: rgba(255,255,255,.10); color: #e6ecf8; border: 1px solid rgba(255,255,255,.16); }
+.btn.ghost:disabled { opacity: .45; }
 .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 /* 一屏优先：图表卡片收紧、svg 限高，超出留内部空间 */
 .grid2 .card { margin-bottom: 0; padding: 8px 11px 9px; }

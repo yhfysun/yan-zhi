@@ -91,11 +91,11 @@ onBeforeUnmount(() => { try { if (rec?.state === 'recording') rec.stop(); } catc
 <style scoped>
 .voice-btn {
   display: inline-flex; align-items: center; gap: 4px;
-  border: 1px solid var(--el-border-color, rgba(255,255,255,.16)); background: transparent;
-  color: var(--color-text-secondary, #98a2b3); border-radius: 8px; padding: 5px 10px;
+  border: 1px solid var(--el-border-color, rgba(255,255,255,.18)); background: rgba(255,255,255,.06);
+  color: var(--color-text, #cfd8e8); border-radius: 8px; padding: 5px 10px;
   font: inherit; font-size: 12.5px; cursor: pointer; transition: background .15s, color .15s, border-color .15s;
 }
-.voice-btn:hover { color: var(--color-text, #e6ecf8); background: rgba(128,128,128,.10); }
+.voice-btn:hover { color: var(--color-text, #e6ecf8); background: rgba(128,128,128,.16); }
 .voice-btn.rec { color: #fff; background: #ef4444; border-color: #ef4444; animation: vpulse 1.1s infinite; }
 .voice-btn.busy { opacity: .7; cursor: default; }
 @keyframes vpulse { 0%,100% { box-shadow: 0 0 0 0 rgba(239,68,68,.4);} 50% { box-shadow: 0 0 0 5px rgba(239,68,68,0);} }
