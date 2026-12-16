@@ -1,7 +1,12 @@
 // 邮件核心服务：mail_account / mail_message 关系表（按 uid 隔离）；密码加密落库；IMAP 同步 + 解析复用 ./model.js
 import { db } from '../db.js';
 import { encrypt, decrypt } from '../utils/crypto.js';
-import { parseMessage, quickRepliesFor, detectNeedsReply, classifySyncError, bucketOf, buildDigest } from './model.js';
+import { parseMessage, quickRepliesFor, detectNeedsReply, classifySyncError, bucketOf, buildDigest, buildDraftPrompt, buildStyleDraftPrompt, sanitizeEmailHtml } from './model.js';
+
+// 去掉 HTML 标签取纯文本（发信 text 兜底）
+function htmlToPlain(h: string) {
+  return String(h || '').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|div|li|tr|h[1-6])>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/\n{3,}/g, '\n\n').trim();
+}
 
 const MAX_ACCT = 20;
 const MAX_MSG = 5000;
@@ -59,6 +64,7 @@ function ensureDedup(): void {
     }
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_mail_msg_bucket ON mail_message(uid, bucket)');
+  if (!cols.includes('html')) db.exec(`ALTER TABLE mail_message ADD COLUMN html TEXT NOT NULL DEFAULT ''`);
 }
 
 function genId(p: string): string { return p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
@@ -68,7 +74,7 @@ function acctPub(r: any) {
 }
 function msgPub(r: any, full = false) {
   const o: any = { id: r.id, accountId: r.account_id, messageId: r.message_id, seen: !!r.seen, unsub: { has: !!r.flag_unsub, oneClick: !!r.oneclick, http: r.unsub_url, mailto: r.unsub_mailto, done: !!r.unsub_done }, category: r.category, verifyCode: r.verify_code, fromEmail: r.from_email, fromName: r.from_name, to: j(r.to_emails, []), subject: r.subject, snippet: r.snippet, dateTs: r.date_ts, inReplyTo: r.in_reply_to, needsReply: !!r.needs_reply, bucket: r.bucket || '' };
-  if (full) o.body = r.body;
+  if (full) { o.body = r.body; o.htmlSafe = r.html ? sanitizeEmailHtml(r.html) : ''; }
   return o;
 }
 function dedupKey(accountId: string, m: any): string {
@@ -159,12 +165,12 @@ export const mailService = {
           if (seen) continue;
           const now = Date.now();
           const bucket = bucketOf({ category: norm.category, needsReply: norm.needsReply, unsub: norm.unsub, dateTs: norm.dateTs, fromEmail: norm.fromEmail, subject: norm.subject, body: String(parsed.text || '') }, now);
-          db.prepare(`INSERT INTO mail_message (id,uid,account_id,message_id,seen,flag_unsub,oneclick,unsub_url,unsub_mailto,category,verify_code,from_email,from_name,to_emails,subject,snippet,date_ts,in_reply_to,body,dedup,needs_reply,bucket,created)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          db.prepare(`INSERT INTO mail_message (id,uid,account_id,message_id,seen,flag_unsub,oneclick,unsub_url,unsub_mailto,category,verify_code,from_email,from_name,to_emails,subject,snippet,date_ts,in_reply_to,body,dedup,needs_reply,bucket,html,created)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
             genId('mm'), uid, accountId, norm.messageId, 0, norm.unsub.has ? 1 : 0, norm.unsub.oneClick ? 1 : 0,
             norm.unsub.http, norm.unsub.mailto, norm.category, norm.verifyCode, norm.fromEmail, norm.fromName,
             JSON.stringify(norm.to), norm.subject, norm.snippet, norm.dateTs, norm.inReplyTo,
-            String(parsed.text || '').slice(0, 20000), dk, norm.needsReply ? 1 : 0, bucket, now,
+            String(parsed.text || '').slice(0, 20000), dk, norm.needsReply ? 1 : 0, bucket, String(parsed.html || '').slice(0, 200000), now,
           );
           added++;
           if (added >= MAX_MSG) break;
@@ -179,6 +185,134 @@ export const mailService = {
     } finally {
       try { await client.logout(); } catch { /* ignore */ }
     }
+  },
+
+  // 收件人候选：合并「通讯录邮箱」+「历史收发件地址」，按最近/频次排序，供写信自动补全
+  async recipients(uid: string, q = '') {
+    ensure(); ensureDedup();
+    const map: Record<string, { email: string; name: string; lastTs: number; count: number; fromContact: boolean }> = {};
+    const bump = (email: string, name: string, ts: number, contact: boolean) => {
+      const e = String(email || '').trim().toLowerCase();
+      if (!e || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) return;
+      const cur = map[e] || { email: e, name: '', lastTs: 0, count: 0, fromContact: false };
+      cur.count++; if (ts > cur.lastTs) cur.lastTs = ts;
+      if (name && !cur.name) cur.name = String(name).trim();
+      if (contact) cur.fromContact = true;
+      map[e] = cur;
+    };
+    // 历史收发件
+    const rows = db.prepare('SELECT from_email, from_name, to_emails, date_ts FROM mail_message WHERE uid=? ORDER BY date_ts DESC LIMIT 800').all(uid) as any[];
+    for (const r of rows) {
+      bump(r.from_email, r.from_name, r.date_ts, false);
+      try { for (const t of JSON.parse(r.to_emails || '[]')) bump(typeof t === 'string' ? t : t?.address, typeof t === 'string' ? '' : t?.name, r.date_ts, false); } catch { /* ignore */ }
+    }
+    // 通讯录
+    try {
+      const { contactsService } = await import('../contacts/service.js');
+      for (const c of (contactsService.list(uid).items || [])) {
+        const ts = c.updatedAt || c.createdAt || 0;
+        for (const e of (c.emails || [])) bump(e, c.name, ts, true);
+      }
+    } catch { /* 通讯录不可用不影响 */ }
+    let list = Object.values(map);
+    if (q) { const k = q.toLowerCase(); list = list.filter((x) => x.email.includes(k) || (x.name || '').toLowerCase().includes(k)); }
+    list.sort((a, b) => (b.fromContact ? 1 : 0) - (a.fromContact ? 1 : 0) || b.lastTs - a.lastTs || b.count - a.count);
+    return { ok: true, items: list.slice(0, 60) };
+  },
+
+  // 写新邮件 / 通用发送：SMTP 发一封（富文本 html + 纯文本 text 兜底）
+  async send(uid: string, opts: { accountId?: string; to: string; cc?: string; subject?: string; html?: string; text?: string }) {
+    ensure(); ensureDedup();
+    const to = String(opts.to || '').trim();
+    if (!to) return { ok: false, error: '收件人不能为空' };
+    if (!/^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+([,;][^@\s,;]+@[^@\s,;]+\.[^@\s,;]+)*$/.test(to.replace(/\s/g, ''))) return { ok: false, error: '收件地址格式不对（多个用逗号分隔）' };
+    // 选账号：指定优先，否则第一个配了 SMTP 的
+    let acct: any = opts.accountId ? this.getAccountRaw(uid, opts.accountId) : null;
+    if (!acct) acct = (db.prepare('SELECT * FROM mail_account WHERE uid=? AND smtp_host<>"" ORDER BY created ASC').all(uid) as any[])[0] || null;
+    if (!acct) return { ok: false, error: '还没有可用的发信账号，请先添加邮箱账号' };
+    if (!acct.smtp_host) return { ok: false, error: '该账号未配置 SMTP 服务器，无法发送' };
+    let pass = '';
+    try { pass = decrypt(acct.secret_enc); } catch { return { ok: false, error: '密码解密失败，请重新授权该账号' }; }
+    try {
+      const nodemailer = await import('nodemailer');
+      const create = nodemailer.createTransport || (nodemailer as any).default?.createTransport;
+      const transporter = create({ host: acct.smtp_host, port: acct.smtp_port, secure: !!acct.smtp_tls, auth: { user: acct.user, pass } });
+      const html = String(opts.html || '');
+      const text = String(opts.text || htmlToPlain(html));
+      const info: any = await transporter.sendMail({ from: acct.email, to, ...(opts.cc ? { cc: String(opts.cc) } : {}), subject: String(opts.subject || ''), text, ...(html ? { html } : {}) });
+      // 发件箱留档（本地，便于"我发出未回"跟进）：直接写进 mail_message
+      try {
+        const now = Date.now();
+        db.prepare(`INSERT INTO mail_message (id,uid,account_id,message_id,seen,flag_unsub,oneclick,unsub_url,unsub_mailto,category,verify_code,from_email,from_name,to_emails,subject,snippet,date_ts,in_reply_to,body,dedup,needs_reply,bucket,html,created)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+          genId('mm'), uid, acct.id, info?.messageId || '', 1, 0, 0, '', '', 'personal', '', acct.email, acct.email,
+          to, String(opts.subject || ''), text.slice(0, 160), now, '', text.slice(0, 20000), 'sent:' + genId('s'), 0, 'fyi', html.slice(0, 200000), now,
+        );
+      } catch { /* 留档失败不影响发送结果 */ }
+      return { ok: true, messageId: (info && info.messageId) || '' };
+    } catch (e: any) {
+      const cls = classifySyncError(acct.smtp_host, String(e?.message || e));
+      return { ok: false, error: '发送失败：' + String(e?.message || e).slice(0, 160), reason: cls.kind, needsCode: cls.needsCode, likelyWrongPassword: cls.likelyWrongPassword };
+    }
+  },
+
+  // 从邮箱指定文件夹（默认草稿箱）导入模板：拉最近 N 封，主题当模板名、正文当模板内容
+  async syncTemplates(uid: string, accountId: string, folder = 'Drafts', limit = 30) {
+    ensure(); ensureDedup();
+    const acct = this.getAccountRaw(uid, accountId);
+    if (!acct) return { ok: false, error: '账号不存在' };
+    let pass = '';
+    try { pass = decrypt(acct.secret_enc); } catch { return { ok: false, error: '密码解密失败，请重新授权该账号' }; }
+    const { ImapFlow } = await import('imapflow');
+    const { simpleParser } = await import('mailparser');
+    const client = new ImapFlow({ host: acct.imap_host, port: acct.imap_port, secure: !!acct.imap_tls, auth: { user: acct.user, pass }, logger: false as any });
+    try {
+      await client.connect();
+      // 兼容不同服务商草稿箱名：先试传入，再试常见别名
+      const cands = [folder, 'Drafts', '[Gmail]/Drafts', '&gUZelA-'];
+      let opened = false; let used = '';
+      for (const f of cands) { try { await client.mailboxOpen(f); opened = true; used = f; break; } catch { /* next */ } }
+      if (!opened) return { ok: false, error: '找不到草稿文件夹（可手动指定文件夹名）' };
+      const exists = Number((client.mailbox as any)?.exists || 0);
+      const out: { name: string; html: string; folder: string }[] = [];
+      if (exists > 0) {
+        const from = Math.max(1, exists - Math.min(limit, 100) + 1);
+        for await (const msg of client.fetch(`${from}:${exists}`, { source: true })) {
+          if (!msg || !(msg as any).source) continue;
+          let parsed: any; try { parsed = await simpleParser((msg as any).source); } catch { continue; }
+          const subject = String(parsed.subject || '').trim();
+          const html = String(parsed.html || (parsed.text ? `<p>${String(parsed.text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/\n/g, '<br>')}</p>` : ''));
+          if (!html.replace(/<[^>]+>/g, '').trim()) continue;
+          out.push({ name: (subject || ('草稿模板 ' + (out.length + 1))).slice(0, 40), html: html.slice(0, 100000), folder: used });
+          if (out.length >= limit) break;
+        }
+      }
+      return { ok: true, templates: out, folder: used, total: exists };
+    } catch (e: any) {
+      const cls = classifySyncError(acct.imap_host, String(e?.message || e));
+      return { ok: false, error: '导入失败：' + String(e?.message || e).slice(0, 160), reason: cls.kind, needsCode: cls.needsCode };
+    } finally { try { await client.logout(); } catch { /* ignore */ } }
+  },
+
+  // 历史收发地址（收件人自动补全）：聚合 mail_message 的发件人 + 收件人，按往来次数/最近时间排序
+  recipientHistory(uid: string) {
+    ensure();
+    const rows = db.prepare('SELECT from_email, from_name, to_emails, date_ts FROM mail_message WHERE uid=? ORDER BY date_ts DESC LIMIT 2000').all(uid) as any[];
+    const map = new Map<string, { email: string; name: string; count: number; lastTs: number }>();
+    const add = (email: unknown, name: unknown, ts: number) => {
+      const k = String(email || '').trim().toLowerCase();
+      if (!k || !k.includes('@')) return;
+      const cur = map.get(k);
+      if (cur) { cur.count += 1; if (!cur.name && name) cur.name = String(name); } else {
+        map.set(k, { email: k, name: String(name || ''), count: 1, lastTs: Number(ts) || 0 });
+      }
+    };
+    for (const r of rows) {
+      add(r.from_email, r.from_name, r.date_ts);
+      let tos: any = []; try { tos = JSON.parse(r.to_emails || '[]'); } catch { /* ignore */ }
+      if (Array.isArray(tos)) for (const t of tos) add(typeof t === 'string' ? t : t && t.address, typeof t === 'string' ? '' : t && t.name, r.date_ts);
+    }
+    return [...map.values()].sort((a, b) => (b.lastTs - a.lastTs) || (b.count - a.count)).slice(0, 300);
   },
 
   listMessages(uid: string, f: { accountIds?: string[]; category?: string; seen?: string; q?: string } = {}) {
@@ -237,7 +371,7 @@ export const mailService = {
   },
 
   // 快捷回复：走该账号的 SMTP 发送 Re: 回复（需真实 SMTP 配置 + 网络）。
-  async sendReply(uid: string, messageId: string, text: string, toAll = false) {
+  async sendReply(uid: string, messageId: string, text: string, toAll = false, html = '') {
     ensure(); ensureDedup();
     const msg = db.prepare('SELECT * FROM mail_message WHERE uid=? AND id=?').get(uid, messageId) as any;
     if (!msg) return { ok: false, error: '邮件不存在' };
@@ -255,12 +389,64 @@ export const mailService = {
       const subject = msg.subject.startsWith('Re:') ? msg.subject : 'Re: ' + msg.subject;
       const info = await transporter.sendMail({
         from: acct.email, to: toAll && msg.to_emails ? `${msg.from_email},${JSON.parse(msg.to_emails || '[]').join(',')}` : msg.from_email,
-        subject, text: String(text || ''),
+        subject, text: String(text || ''), ...(html ? { html: String(html) } : {}),
         headers: msg.message_id ? { 'In-Reply-To': `<${msg.message_id}>`, References: `<${msg.message_id}>` } : undefined,
       });
       return { ok: true, messageId: (info && info.messageId) || '' };
     } catch (e: any) {
       return { ok: false, error: '发送失败：' + String(e?.message || e).slice(0, 160) };
+    }
+  },
+
+  // AI 起草回复（draft-from-context）：模型优先，无模型/失败回落模板
+  async composeDraft(uid: string, messageId: string, tone = '') {
+    ensure(); ensureDedup();
+    const r = db.prepare('SELECT * FROM mail_message WHERE uid=? AND id=?').get(uid, messageId) as any;
+    if (!r) return { ok: false, error: '邮件不存在' };
+    const fallback = (quickRepliesFor(r.category, { name: r.from_name, email: r.from_email }) || []).map((x: any) => x.text);
+    const template = fallback[0] || '收到，谢谢，我稍后详细回复你。';
+    try {
+      const { resolveGatewayModel } = await import('../services/gateway-model-resolver.js');
+      const resolved: any = resolveGatewayModel(db as any, uid, 'auto', ['*'], 'chat');
+      if (!resolved || resolved.error) return { ok: true, draft: template, source: 'template', alternatives: fallback };
+      const { LlmClient } = await import('@yan-zhi/core');
+      const client = new LlmClient(resolved.platform, resolved.model);
+      const msgs = buildDraftPrompt({ fromName: r.from_name, fromEmail: r.from_email, subject: r.subject, body: r.body, snippet: r.snippet }, tone);
+      // 模型不可达/超时不能拖住 UI：给 LLM 调用套 12s 护栏，超时即回落模板
+      const resp: any = await Promise.race([
+        client.chat(msgs as any, {}),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('draft-llm-timeout')), 12000)),
+      ]);
+      const text = String(resp?.delta?.content || '').trim();
+      if (!text) return { ok: true, draft: template, source: 'template', alternatives: fallback };
+      return { ok: true, draft: text, source: 'ai', alternatives: fallback };
+    } catch {
+      return { ok: true, draft: template, source: 'template', alternatives: fallback };
+    }
+  },
+
+  // AI 写新邮件·学我历史发件风格：先取本地发件留档作 few-shot，再调模型；无范例/无模型/超时 → 回落模板（source 标明）
+  async composeNewStyle(uid: string, opts: { topic?: string; toName?: string; tone?: string } = {}) {
+    ensure(); ensureDedup();
+    const examples = (db.prepare("SELECT subject, body FROM mail_message WHERE uid=? AND dedup LIKE 'sent:%' AND body<>'' ORDER BY date_ts DESC LIMIT 6").all(uid) as any[])
+      .map((r) => ({ subject: r.subject, body: r.body }));
+    const template = examples.length ? '' : '您好：\n\n关于[主题]，[正文]。\n\n此致\n[署名]';
+    try {
+      const { resolveGatewayModel } = await import('../services/gateway-model-resolver.js');
+      const resolved: any = resolveGatewayModel(db as any, uid, 'auto', ['*'], 'chat');
+      if (!resolved || resolved.error) return { ok: true, draft: template, source: 'template', hasExamples: examples.length };
+      const { LlmClient } = await import('@yan-zhi/core');
+      const client = new LlmClient(resolved.platform, resolved.model);
+      const msgs = buildStyleDraftPrompt({ examples: examples as any, topic: opts.topic, toName: opts.toName, tone: opts.tone });
+      const resp: any = await Promise.race([
+        client.chat(msgs as any, {}),
+        new Promise((_, rej) => setTimeout(() => rej(new Error('style-llm-timeout')), 14000)),
+      ]);
+      const text = String(resp?.delta?.content || '').trim();
+      if (!text) return { ok: true, draft: template, source: 'template', hasExamples: examples.length };
+      return { ok: true, draft: text, source: 'ai', hasExamples: examples.length, exampleCount: examples.length };
+    } catch {
+      return { ok: true, draft: template, source: 'template', hasExamples: examples.length };
     }
   },
 

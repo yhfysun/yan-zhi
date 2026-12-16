@@ -23,6 +23,15 @@ dist/
 !docs/prototypes/learning-redesign-v2/prototype-render.js
 !docs/prototypes/app-v3/desktop.js
 !docs/prototypes/app-v3/mobile.js
+# 同理：核心模块的「领域内核」是纯 JS 源码（离线零依赖，被 service.ts 直接 import），
+# 上面的 *.js 本意只是忽略构建产物，这里显式放行 —— 否则源码只在本机存在，别人拉下来必然 MODULE_NOT_FOUND。
+!apps/server/src/calendar/model.js
+!apps/server/src/contacts/parse.js
+!apps/server/src/ledger/model.js
+!apps/server/src/ledger/parse.js
+!apps/server/src/mail/model.js
+!packages/ui/src/components/efficiency/ledger/charts.js
+!packages/ui/src/components/efficiency/ledger/charts.d.ts
 docs/prototypes/**/.qa*
 
 

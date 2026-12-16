@@ -16,6 +16,7 @@ import { registerNewsTools } from '../news/tools.js';
 import { registerResearchTools } from '../research/tools.js';
 // 对比中心（diff hub）：diff_paths 只读对比工具（计算在 diff-compare/hunk-apply，工具层只做摘要与体积闸）
 import { registerDiffTools } from '../services/diff-tools.js';
+import { registerOfficeTools } from '../office/tools.js';
 
 const router = Router();
 
@@ -69,6 +70,8 @@ export function ensureToolsInitialized(): void {
   registerResearchTools(registry);
   // 对比中心：diff_paths（只读；目录/文本/三路摘要，绝不写盘）
   registerDiffTools(registry);
+  // 办公·邮件/通讯录 agent 工具（2026-12-15）：让聊天/办公模式智能体可查邮件、起草、（确认后）发送/退订、读写联系人
+  registerOfficeTools(registry);
 }
 
 interface JsonRpcRequest {

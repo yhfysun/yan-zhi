@@ -53,3 +53,23 @@ test('encrypt/decrypt 往返（机器绑定主密钥）', () => {
   assert.notEqual(c, 'hello-密码-123');
   assert.equal(decrypt(c), 'hello-密码-123');
 });
+
+test('recipientHistory：聚合收发地址、大小写归一、按最近排序', async () => {
+  const { db } = await import('../db.js');
+  mailService.listMessages(UID); // 预热建表：触发 ensureDedup 补 dedup 列
+  const ins = db.prepare(`INSERT INTO mail_message (id,uid,account_id,message_id,from_email,from_name,to_emails,date_ts,created,dedup)
+    VALUES (?,?,?,?,?,?,?,?,?,?)`);
+  const t = Date.now();
+  ins.run('m1', UID, 'acct-t', 'i1', 'alice@a.com', 'Alice', JSON.stringify(['me@x.com']), t - 2000, t, 'd1');
+  ins.run('m2', UID, 'acct-t', 'i2', 'bob@b.com', '', JSON.stringify(['me@x.com', 'carol@c.com']), t - 1000, t, 'd2');
+  ins.run('m3', UID, 'acct-t', 'i3', 'Me@X.com ', '我', JSON.stringify(['alice@a.com']), t, t, 'd3');
+  const list = mailService.recipientHistory(UID);
+  const byEmail = Object.fromEntries(list.map((h) => [h.email, h]));
+  assert.equal(byEmail['me@x.com'].count, 3, '收2+发1=3');
+  assert.equal(byEmail['me@x.com'].name, '我', '发件名应被采集');
+  assert.equal(byEmail['alice@a.com'].count, 2);
+  assert.equal(byEmail['carol@c.com'].count, 1);
+  assert.equal(list[0].email, 'me@x.com', '最近活跃排最前');
+  // 隔离性：别的 uid 看不到
+  assert.equal(mailService.recipientHistory('other-uid').length, 0);
+});

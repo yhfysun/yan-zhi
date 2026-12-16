@@ -41,7 +41,8 @@
           <div v-for="p in c.phones" :key="'p'+p" class="ct-line"><el-icon><Cellphone /></el-icon>{{ p }}</div>
           <div v-for="e in c.emails" :key="'e'+e" class="ct-line"><el-icon><Message /></el-icon>{{ e }}</div>
           <div v-if="c.wechat" class="ct-line"><el-icon><ChatDotRound /></el-icon>微信 {{ c.wechat }}</div>
-          <div v-if="c.qq" class="ct-line"><el-icon><Postcard /></el-icon>QQ {{ c.qq }}</div>
+              <div v-if="c.qq" class="ct-line"><el-icon><Postcard /></el-icon>QQ {{ c.qq }}</div>
+              <div v-if="c.address" class="ct-line"><el-icon><Location /></el-icon>{{ c.address }}</div>
         </div>
         <div v-if="c.tags.length" class="ct-tags">
           <el-tag v-for="t in c.tags" :key="t" size="small" effect="plain" round>{{ t }}</el-tag>
@@ -74,9 +75,12 @@
         <el-form-item label="公司">
           <el-input v-model="form.company" maxlength="60" />
         </el-form-item>
-        <el-form-item label="职位">
-          <el-input v-model="form.title" maxlength="40" />
-        </el-form-item>
+          <el-form-item label="职位">
+            <el-input v-model="form.title" maxlength="40" />
+          </el-form-item>
+          <el-form-item label="地址">
+            <el-input v-model="form.address" placeholder="办公/联系地址" maxlength="120" />
+          </el-form-item>
         <el-form-item label="标签">
           <el-select v-model="form.tags" multiple filterable allow-create default-first-option :reserve-keyword="false" placeholder="输入后回车添加" class="ct-w">
             <el-option v-for="t in form.tags" :key="t" :label="t" :value="t" />
@@ -123,14 +127,14 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus, Search, Edit, Delete, Postcard, Cellphone, Message, ChatDotRound, MagicStick, Camera } from '@element-plus/icons-vue';
+import { Plus, Search, Edit, Delete, Postcard, Cellphone, Message, ChatDotRound, MagicStick, Camera, Location } from '@element-plus/icons-vue';
 import PageFrame from '../components/common/PageFrame.vue';
 import ContactScan from '../components/contacts/ContactScan.vue';
 import { api } from '../api/client';
 
 interface Contact {
   id: string; name: string; phones: string[]; emails: string[];
-  wechat: string; qq: string; company: string; title: string;
+  wechat: string; qq: string; company: string; title: string; address: string;
   tags: string[]; note: string;
 }
 
@@ -171,7 +175,7 @@ function joinList(arr: any): string {
 // ===== 新建 / 编辑 =====
 const formVisible = ref(false);
 const saving = ref(false);
-const emptyForm = (): Contact & { created?: number } => ({ id: '', name: '', phones: [], emails: [], wechat: '', qq: '', company: '', title: '', tags: [], note: '' });
+const emptyForm = (): Contact & { created?: number } => ({ id: '', name: '', phones: [], emails: [], wechat: '', qq: '', company: '', title: '', address: '', tags: [], note: '' });
 const form = reactive<Contact & { created?: number }>(emptyForm());
 
 function openCreate() {

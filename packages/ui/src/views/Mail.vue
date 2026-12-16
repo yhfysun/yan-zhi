@@ -1,8 +1,9 @@
 <template>
   <PageFrame compact title="邮件" :scroll="false">
     <template #actions>
+      <el-button type="primary" :icon="EditPen" @click="openCompose">写新邮件</el-button>
       <el-button :icon="Setting" @click="manageVisible = true">管理账号</el-button>
-      <el-button type="primary" :icon="Refresh" :loading="syncing" :disabled="!accounts.length" @click="doSync">同步</el-button>
+      <el-button type="primary" plain :icon="Refresh" :loading="syncing" :disabled="!accounts.length" @click="doSync">同步</el-button>
     </template>
 
     <template #toolbar>
@@ -12,14 +13,21 @@
           <el-option v-for="a in accounts" :key="a.id" :label="a.label || a.email" :value="a.id" />
         </el-select>
         <div class="ml-seg">
-          <button v-for="c in CATS" :key="c.k" :class="['ml-seg-btn', { on: category === c.k }]" @click="setCat(c.k)">{{ c.label }}</button>
+          <button v-for="c in CATS" :key="c.k" :class="['ml-seg-btn', { on: category === c.k, warn: c.k === 'suspicious' && catCount('suspicious') > 0 }]" @click="setCat(c.k)">{{ c.label }}<span v-if="catCount(c.k)" class="ml-seg-n">{{ catCount(c.k) }}</span></button>
         </div>
         <el-input v-model="query" class="ml-search" placeholder="搜索发件人 / 主题 / 内容…" :prefix-icon="Search" clearable @input="loadMessages" />
         <span class="ml-meta">{{ metaText }}</span>
       </div>
     </template>
 
-    <div class="ml-body">
+    <div class="ml-wrap">
+      <div v-if="digest.sentence && accounts.length" class="ml-digest">
+        <span class="ml-digest-ic">🤖</span>
+        <span class="ml-digest-txt">{{ digest.sentence }}</span>
+        <button v-if="catCount('reply')" class="ml-digest-cta" @click="setCat('reply')">去回复 {{ catCount('reply') }}</button>
+        <button v-if="catCount('suspicious')" class="ml-digest-cta warn" @click="setCat('suspicious')">看可疑 {{ catCount('suspicious') }}</button>
+      </div>
+      <div class="ml-body">
       <!-- 左：列表 -->
       <div class="ml-list">
         <el-empty v-if="!accounts.length" :description="noAcctText" :image-size="70">
@@ -45,7 +53,8 @@
               <div class="ml-subj">{{ m.subject }}</div>
               <div class="ml-snip">{{ m.snippet }}</div>
               <div class="ml-badges">
-                <el-tag v-if="m.needsReply" size="small" type="warning" effect="light">需回复</el-tag>
+                <el-tag v-if="m.bucket === 'suspicious'" size="small" type="danger" effect="dark">⚠ 需复核</el-tag>
+                <el-tag v-else-if="m.needsReply" size="small" type="warning" effect="light">需回复</el-tag>
                 <el-tag v-if="m.unsub && m.unsub.done" size="small" type="success" effect="plain">已退订</el-tag>
                 <el-tag v-else-if="m.unsub && m.unsub.has" size="small" :type="m.unsub.oneClick ? 'success' : 'info'" effect="plain">{{ m.unsub.oneClick ? '可一键退订' : '可退订' }}</el-tag>
                 <el-tag v-if="m.category === 'verification' && m.verifyCode" size="small" type="danger" effect="plain">验证码 {{ m.verifyCode }}</el-tag>
@@ -76,25 +85,30 @@
             <el-button size="small" plain @click="toggleSeen">{{ cur.seen ? '标为未读' : '标为已读' }}</el-button>
           </div>
 
-          <pre class="ml-d-body">{{ cur.body || cur.snippet }}</pre>
+          <div v-if="cur.htmlSafe" class="ml-d-html" v-html="cur.htmlSafe"></div>
+          <pre v-else class="ml-d-body">{{ cur.body || cur.snippet }}</pre>
 
-          <div v-if="cur.quickReplies && cur.quickReplies.length" class="ml-reply">
-            <div class="ml-reply-tips">{{ cur.needsReply ? '这封可能需要你回复 · 快捷回复' : '快捷回复' }}</div>
-            <div class="ml-reply-chips">
+          <div class="ml-reply">
+            <div class="ml-reply-tips">
+              <span>{{ cur.needsReply ? '这封可能需要你回复' : '回复这封邮件' }}</span>
+              <el-button size="small" type="primary" plain :loading="drafting" @click="aiDraft">✨ AI 按口吻起草</el-button>
+            </div>
+            <div v-if="cur.quickReplies && cur.quickReplies.length" class="ml-reply-chips">
               <el-button v-for="(q, i) in cur.quickReplies" :key="i" size="small" round @click="pickReply(q.text)">{{ q.label }}</el-button>
             </div>
-            <el-input v-model="replyText" type="textarea" :rows="3" placeholder="编辑回复内容后发送…" />
+            <RichCompose v-model="replyHtml" placeholder="编辑回复内容，可加粗/列表/链接/公司 Logo 与模板…" />
             <div class="ml-reply-foot">
               <el-checkbox v-model="replyToAll">回复全部</el-checkbox>
-              <el-button type="primary" size="small" :loading="replying" :disabled="!replyText.trim()" @click="doReply">发送回复</el-button>
+              <el-button type="primary" size="small" :loading="replying" :disabled="!replyHasText" @click="doReply">发送回复</el-button>
             </div>
           </div>
         </template>
       </div>
     </div>
+    </div>
 
     <!-- 管理账号 -->
-    <el-dialog v-model="manageVisible" title="邮箱账号管理" width="540px" append-to-body>
+    <el-dialog v-model="manageVisible" class="tm-solid-dialog" title="邮箱账号管理" width="540px" append-to-body>
       <div v-if="!accounts.length" class="ml-mgmt-empty">还没有邮箱账号</div>
       <div v-for="a in accounts" :key="a.id" class="ml-mgmt-row">
         <i :class="['ml-adot', a.status === 'ok' ? 'ok' : a.status === 'error' ? 'bad' : 'wait']"></i>
@@ -111,7 +125,7 @@
     </el-dialog>
 
     <!-- 添加账号 -->
-    <el-dialog v-model="addVisible" title="添加邮箱账号" width="560px" append-to-body>
+    <el-dialog v-model="addVisible" class="tm-solid-dialog" title="添加邮箱账号" width="560px" append-to-body>
       <el-form label-width="96px" class="ml-form">
         <el-form-item label="邮箱类型">
           <el-select v-model="provider" class="ml-w" placeholder="选择常见邮箱自动填服务器" @change="applyProvider">
@@ -140,27 +154,66 @@
         <el-button type="primary" :loading="adding" @click="submitAccount">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 写新邮件 -->
+    <el-dialog v-model="composeVisible" class="tm-solid-dialog" title="写新邮件" width="min(760px, 94vw)" top="6vh" :close-on-click-modal="false" append-to-body>
+      <div class="ml-cp">
+        <div class="ml-cp-row">
+          <span>发件</span>
+          <el-select v-model="composeFrom" placeholder="选择发信账号" size="small" class="ml-w">
+            <el-option v-for="a in accounts" :key="a.id" :label="(a.label || a.email)" :value="a.id" />
+          </el-select>
+        </div>
+          <div class="ml-cp-row"><span>收件人</span>
+            <el-select v-model="composeToArr" multiple filterable allow-create default-first-option :reserve-keyword="false" size="small" class="ml-cp-sel" placeholder="选联系人或输入邮箱，可多选">
+              <el-option v-for="p in recipientOptions" :key="p.email" :value="p.email" :label="p.label">
+                <div class="ml-op"><span class="ml-op-n">{{ p.name || p.email }}</span><span class="ml-op-e">{{ p.email }}</span><span v-if="p.contact" class="ml-op-t">通讯录</span><span v-else-if="p.count" class="ml-op-t">往来 {{ p.count }}</span></div>
+              </el-option>
+            </el-select>
+          </div>
+          <div class="ml-cp-row"><span>抄送</span>
+            <el-select v-model="composeCcArr" multiple filterable allow-create default-first-option :reserve-keyword="false" size="small" class="ml-cp-sel" placeholder="选填">
+              <el-option v-for="p in recipientOptions" :key="p.email" :value="p.email" :label="p.label" />
+            </el-select>
+          </div>
+        <div class="ml-cp-row"><span>主题</span><input v-model="composeSubject" class="ml-cp-in" placeholder="邮件主题（AI 起草也用它当要点）" /></div>
+        <div class="ml-cp-ai">
+          <el-button size="small" type="primary" plain :loading="styling" @click="aiStyleDraft">✨ AI 起草（学我历史发件风格）</el-button>
+          <input v-model="composeTone" class="ml-cp-tone" placeholder="语气（选填：正式/亲切/简洁…）" />
+          <span class="ml-cp-hint">会参考你已发送过的邮件来模仿你的写法</span>
+        </div>
+        <RichCompose ref="composeEd" v-model="composeHtml" placeholder="正文（可全屏、加 Logo / 模板）…" />
+      </div>
+      <template #footer>
+        <el-button :loading="importing" size="small" plain @click="importTemplates">从草稿箱导入模板</el-button>
+        <span class="ml-cp-sp"></span>
+        <el-button size="small" @click="composeVisible = false">取消</el-button>
+        <el-button type="primary" size="small" :loading="sending" :disabled="!canSend" @click="sendCompose">发送</el-button>
+      </template>
+    </el-dialog>
   </PageFrame>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus, Refresh, Search, Setting, Position } from '@element-plus/icons-vue';
+import { Plus, Refresh, Search, Setting, Position, EditPen } from '@element-plus/icons-vue';
 import PageFrame from '../components/common/PageFrame.vue';
-import { api } from '../api/client';
+import RichCompose from '../components/common/RichCompose.vue';
+import { api, isElectron } from '../api/client';
+import { useRouter } from 'vue-router';
 
-interface Msg { id: string; accountId?: string; seen: boolean; subject: string; snippet: string; fromName: string; fromEmail: string; dateTs: number; category: string; verifyCode?: string; needsReply?: boolean; unsub: { has: boolean; oneClick: boolean; http?: string; mailto?: string; done?: boolean }; body?: string; quickReplies?: { label: string; text: string }[] }
+interface Msg { id: string; accountId?: string; seen: boolean; subject: string; snippet: string; fromName: string; fromEmail: string; dateTs: number; category: string; verifyCode?: string; needsReply?: boolean; bucket?: string; htmlSafe?: string; unsub: { has: boolean; oneClick: boolean; http?: string; mailto?: string; done?: boolean }; body?: string; quickReplies?: { label: string; text: string }[] }
 
+// Copilot 决策队列：按「要不要我做、多急」分桶，而非按邮件类型
 const CATS = [
   { k: 'all', label: '全部' },
+  { k: 'reply', label: '需回复' },
+  { k: 'followup', label: '需跟进' },
+  { k: 'suspicious', label: '需复核' },
+  { k: 'clean', label: '可清理' },
+  { k: 'fyi', label: '仅知悉' },
   { k: 'unread', label: '未读' },
-  { k: 'needsReply', label: '需回复' },
-  { k: 'newsletter', label: '订阅' },
-  { k: 'transaction', label: '账单' },
-  { k: 'verification', label: '验证码' },
-  { k: 'personal', label: '往来' },
-  { k: 'unsubable', label: '可退订' },
 ];
 
 const accounts = ref<any[]>([]);
@@ -177,12 +230,17 @@ const cur = ref<Msg | null>(null);
 const syncing = ref(false);
 const adding = ref(false);
 const replying = ref(false);
+const drafting = ref(false);
 const unsubLoading = ref(false);
 const batchLoading = ref(false);
 const manageVisible = ref(false);
-const replyText = ref('');
+const replyHtml = ref('');
+function textToHtml(t: string) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').split(/\n{2,}/).map((p) => '<p>' + p.replace(/\n/g, '<br>') + '</p>').join(''); }
+function htmlToText(h: string) { const d = document.createElement('div'); d.innerHTML = h || ''; return (d.textContent || '').replace(/\n+$/, '').trim(); }
+const replyHasText = computed(() => htmlToText(replyHtml.value).length > 0);
 const replyToAll = ref(false);
 const stats = reactive({ total: 0, unread: 0, unsubable: 0, needsReply: 0, accounts: 0 });
+const digest = reactive<{ sentence: string; counts: Record<string, number>; buckets: Record<string, Msg[]> }>({ sentence: '', counts: {}, buckets: {} });
 
 const selected = ref<Set<string>>(new Set());
 const allSelected = computed(() => messages.value.length > 0 && messages.value.every((m) => selected.value.has(m.id)));
@@ -191,7 +249,8 @@ function toggleAll() { selected.value = allSelected.value ? new Set() : new Set(
 
 const noAcctText = computed(() => '还没有邮箱账号，添加后可同步收件箱');
 const emptyMsgText = computed(() => (query.value || category.value !== 'all' || selAccts.value.length ? '没有符合条件的邮件' : '收件箱是空的，点右上角同步'));
-const metaText = computed(() => `共 ${stats.total} 封 · 未读 ${stats.unread} · 需回复 ${stats.needsReply} · 可退订 ${stats.unsubable}`);
+const metaText = computed(() => digest.sentence || `共 ${stats.total} 封 · 未读 ${stats.unread}`);
+function catCount(k: string): number { return k === 'all' ? (stats.total || 0) : (digest.counts[k] || 0); }
 
 function isErr(r: any): boolean { return !!(r && r.error); }
 
@@ -205,6 +264,7 @@ function fmtTime(ts: number): string {
 }
 
 async function loadStats() { const r = await api.get('/mail/stats'); if (!isErr(r)) Object.assign(stats, (r as any).data); }
+async function loadDigest() { const r = await api.get('/mail/digest'); if (!isErr(r)) { const d = (r as any).data; digest.sentence = d.sentence; digest.counts = d.counts; digest.buckets = d.buckets; } }
 async function loadAccounts() { const r = await api.get('/mail/accounts'); if (!isErr(r)) accounts.value = (r as any).data.items || []; }
 async function loadMessages() {
   const seen = category.value === 'unread' ? '0' : '';
@@ -215,7 +275,7 @@ async function loadMessages() {
   const r = await api.get(u);
   if (!isErr(r)) messages.value = (r as any).data.items || [];
 }
-async function reloadAll() { await Promise.all([loadAccounts(), loadMessages(), loadStats()]); }
+async function reloadAll() { await Promise.all([loadAccounts(), loadMessages(), loadStats(), loadDigest()]); }
 
 function setCat(k: string) { category.value = k; selected.value = new Set(); loadMessages(); }
 
@@ -282,30 +342,19 @@ const PRESETS: Array<{ k: string; label: string; imapHost?: string; imapPort?: n
 const providerHint = computed(() => (PRESETS.find((x) => x.k === provider.value) || {}).hint || '');
 const curProvider = computed(() => PRESETS.find((x) => x.k === provider.value) || null);
 const codeLabel = computed(() => curProvider.value?.codeLabel || '密码/授权码');
+const router = useRouter();
 function openExternal(url: string) {
+  // 优先在应用内浏览器打开：会话持久（persist:browser-view），用户用账号密码登录后
+  // 直接照步骤在设置页生成授权码，无需切到系统浏览器、也不用重新登录。
+  if (isElectron && /^https?:\/\//i.test(url)) {
+    router.push('/browser?url=' + encodeURIComponent(url));
+    ElMessage.success('已在应用内浏览器打开，登录后按步骤获取授权码');
+    return;
+  }
   const w = window as any;
   if (w.electronAPI?.shell?.openExternal) { w.electronAPI.shell.openExternal(url); ElMessage.success('已在系统浏览器打开'); }
   else if (w.open) { w.open(url, '_blank', 'noopener,noreferrer'); ElMessage.success('已在新标签页打开'); }
   else ElMessage.warning('无法自动打开，请手动访问：' + url);
-}
-
-// —— 授权码引导面板：应用内浏览器(共享登录会话) + 分步任务清单，避免来回切面板 ——
-const guideVisible = ref(false);
-const guideUrl = ref('');
-const guideTitle = ref('');
-const guideSteps = ref<Array<{ text: string; done: boolean }>>([]);
-function openGuide(k?: string) {
-  const pr = PRESETS.find((x) => x.k === (k || provider.value));
-  if (!pr || !pr.codeUrl) { if (pr && pr.codeUrl) openExternal(pr.codeUrl); return; }
-  guideUrl.value = pr.codeUrl;
-  guideTitle.value = pr.label;
-  guideSteps.value = (pr.codeSteps || []).map((t) => ({ text: t, done: false }));
-  guideVisible.value = true;
-}
-function guideDone() {
-  guideVisible.value = false;
-  // 回到添加弹窗并聚焦密码框
-  setTimeout(() => { const el = document.querySelector<HTMLInputElement>('.ml-form input[type=password]'); if (el) el.focus(); }, 60);
 }
 const acct = reactive({ email: '', label: '', imapHost: '', imapPort: 993, user: '', password: '', smtpHost: '', smtpPort: 465 });
 function applyProvider(k: string) {
@@ -347,14 +396,86 @@ async function removeAcct(id: string) {
   if (!isErr(r)) { selAccts.value = selAccts.value.filter((x) => x !== id); ElMessage.success('已移除'); await reloadAll(); } else ElMessage.error((r as any).error);
 }
 
-function pickReply(text: string) { replyText.value = text; }
+function pickReply(text: string) { replyHtml.value = textToHtml(text); }
+
+// —— 写新邮件 ——
+const composeVisible = ref(false);
+const composeEd = ref<any>(null);
+const composeFrom = ref('');
+const composeToArr = ref<string[]>([]);
+const composeCcArr = ref<string[]>([]);
+const recipients = ref<any[]>([]);
+let recipientsLoaded = false;
+async function loadRecipients() {
+  if (recipientsLoaded) return;
+  try { const r = await api.get('/mail/recipients'); const items = ((r as any).data && (r as any).data.items) || []; recipients.value = items; recipientsLoaded = true; } catch { /* 拉不到不影响手输 */ }
+}
+const recipientOptions = computed(() => recipients.value.map((p: any) => ({
+  email: p.email, name: p.name, contact: !!p.contact, count: p.count || 0,
+  label: p.name ? p.name + ' <' + p.email + '>' : p.email,
+})));
+const composeSubject = ref('');
+const composeHtml = ref('');
+const sending = ref(false);
+const importing = ref(false);
+const styling = ref(false);
+const composeTone = ref('');
+async function aiStyleDraft() {
+  styling.value = true;
+  try {
+    const toName = composeToArr.value.map((e) => { const hit = recipients.value.find((r: any) => r.email === e); return (hit && hit.name) || e; }).join(', ');
+    const r = await api.post('/mail/compose-style', { topic: composeSubject.value, toName, tone: composeTone.value });
+    const d = (r as any).data || {};
+    if (r && (r as any).ok && d.draft) { composeEd.value?.insertHtml(textToHtml(d.draft)); ElMessage.success(d.source === 'ai' ? (d.exampleCount ? `已学你 ${d.exampleCount} 封历史邮件起草，可编辑后发送` : '已按风格起草，可编辑后发送') : '已填入模板（先发送过邮件后，AI 会学你的写法）'); }
+    else ElMessage.error(d.error || (r as any).error || '起草失败');
+  } finally { styling.value = false; }
+}
+const canSend = computed(() => composeToArr.value.some((e) => String(e).includes('@')) && (htmlToText(composeHtml.value).length > 0 || composeSubject.value.trim().length > 0));
+function openCompose() { if (!accounts.value.length) { ElMessage.warning('请先添加邮箱账号'); return; } loadRecipients(); composeFrom.value = composeFrom.value || (accounts.value[0] && accounts.value[0].id) || ''; composeVisible.value = true; }
+async function sendCompose() {
+  sending.value = true;
+  try {
+    const r = await api.post('/mail/send', { accountId: composeFrom.value, to: composeToArr.value.filter((e) => String(e).includes('@')).join(', '), cc: composeCcArr.value.filter((e) => String(e).includes('@')).join(', '), subject: composeSubject.value, html: composeHtml.value });
+    const d = (r as any).data || {};
+    if (r && (r as any).ok) { ElMessage.success('已发送'); composeVisible.value = false; composeToArr.value = []; composeCcArr.value = []; composeSubject.value = ''; composeHtml.value = ''; composeEd.value?.clear(); recipientsLoaded = false; loadRecipients(); }
+    else ElMessage.error(d.error || (r as any).error || '发送失败');
+  } finally { sending.value = false; }
+}
+async function importTemplates() {
+  const id = composeFrom.value || (accounts.value[0] && accounts.value[0].id);
+  if (!id) { ElMessage.warning('先选一个发信账号'); return; }
+  importing.value = true;
+  try {
+    const r = await api.post('/mail/accounts/' + id + '/templates/import', { folder: 'Drafts', limit: 30 });
+    const d = (r as any).data || {};
+    if (r && (r as any).ok && Array.isArray(d.templates)) {
+      if (!d.templates.length) { ElMessage.info('草稿箱里没找到可导入的模板'); return; }
+      const cur = JSON.parse(localStorage.getItem('yz_mail_custom_tpl') || '[]');
+      const base = Array.isArray(cur) ? cur : [];
+      for (const t of d.templates) { if (!base.some((x: any) => x.name === t.name)) base.push({ name: t.name, html: t.html }); }
+      localStorage.setItem('yz_mail_custom_tpl', JSON.stringify(base.slice(0, 60)));
+      composeEd.value?.reload();
+      ElMessage.success(`已导入 ${d.templates.length} 个模板（在「模板 ▾ → 我的模板」），文件夹：${d.folder}`);
+    } else ElMessage.error(d.error || (r as any).error || '导入失败');
+  } finally { importing.value = false; }
+}
+async function aiDraft() {
+  if (!cur.value) return;
+  drafting.value = true;
+  try {
+    const r = await api.post('/mail/messages/' + cur.value.id + '/draft', {});
+    const d = (r as any).data || {};
+    if (d.draft) { replyHtml.value = textToHtml(d.draft); ElMessage.success(d.source === 'ai' ? '已按口吻起草，可编辑后发送' : '已填入建议草稿'); }
+    else ElMessage.error(d.error || '起草失败');
+  } finally { drafting.value = false; }
+}
 async function doReply() {
   if (!cur.value) return;
   replying.value = true;
   try {
-    const r = await api.post('/mail/messages/' + cur.value.id + '/reply', { text: replyText.value, toAll: replyToAll.value });
+    const r = await api.post('/mail/messages/' + cur.value.id + '/reply', { html: replyHtml.value, text: htmlToText(replyHtml.value), toAll: replyToAll.value });
     const d = (r as any).data || {};
-    if (r && (r as any).ok) { ElMessage.success('已发送'); replyText.value = ''; }
+    if (r && (r as any).ok) { ElMessage.success('已发送'); replyHtml.value = ''; }
     else ElMessage.error(d.error || (r as any).error || '发送失败');
   } finally { replying.value = false; }
 }
@@ -402,6 +523,15 @@ onMounted(reloadAll);
 
 <style scoped>
 .ml-toolbar { display: flex; align-items: center; gap: 12px; width: 100%; flex-wrap: wrap; }
+.ml-wrap { display: flex; flex-direction: column; height: 100%; min-height: 0; gap: 10px; }
+.ml-digest { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--el-color-primary-light-9); border: 1px solid var(--el-color-primary-light-7); font-size: 13.5px; }
+.ml-digest-ic { font-size: 16px; }
+.ml-digest-txt { color: var(--el-text-color-primary); line-height: 1.5; }
+.ml-digest-cta { margin-left: 8px; border: 1px solid var(--el-color-primary); background: var(--el-color-primary); color: #fff; border-radius: 8px; padding: 4px 12px; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.ml-digest-cta.warn { border-color: var(--el-color-danger); background: var(--el-color-danger); }
+.ml-seg-n { margin-left: 5px; font-size: 11px; opacity: .85; }
+.ml-seg-btn.warn:not(.on) { color: var(--el-color-danger); }
+.ml-seg-btn.warn.on { background: var(--el-color-danger); }
 .ml-acct-sel { width: 200px; flex: 0 0 auto; }
 .ml-search { max-width: 280px; flex: 1 1 200px; }
 .ml-meta { color: var(--el-text-color-secondary); font-size: 13px; white-space: nowrap; margin-left: auto; }
@@ -410,7 +540,7 @@ onMounted(reloadAll);
 .ml-seg-btn:hover { color: var(--el-text-color-primary); }
 .ml-seg-btn.on { background: var(--el-color-primary); color: #fff; }
 
-.ml-body { display: flex; gap: 0; height: 100%; min-height: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 12px; overflow: hidden; background: var(--el-bg-color); }
+.ml-body { display: flex; gap: 0; flex: 1; min-height: 0; border: 1px solid var(--el-border-color-lighter); border-radius: 12px; overflow: hidden; background: var(--el-bg-color); }
 .ml-list { width: 380px; flex: 0 0 auto; overflow-y: auto; border-right: 1px solid var(--el-border-color-lighter); display: flex; flex-direction: column; }
 .ml-selbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--el-bg-color); border-bottom: 1px solid var(--el-border-color-lighter); font-size: 12.5px; color: var(--el-text-color-secondary); }
 .ml-selall { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
@@ -441,8 +571,34 @@ onMounted(reloadAll);
 .ml-code b { font-size: 18px; letter-spacing: 1px; }
 .ml-d-acts { margin-top: 14px; display: flex; gap: 8px; flex-wrap: wrap; }
 .ml-d-body { margin-top: 14px; white-space: pre-wrap; word-break: break-word; font-family: inherit; font-size: 14px; line-height: 1.6; color: var(--el-text-color-primary); }
+.ml-d-html { margin-top: 14px; font-size: 14px; line-height: 1.7; color: var(--el-text-color-primary); word-break: break-word; }
+.ml-d-html :deep(p) { margin: 0 0 10px; }
+.ml-d-html :deep(a) { color: var(--el-color-primary); text-decoration: none; word-break: break-all; }
+.ml-d-html :deep(a:hover) { text-decoration: underline; }
+.ml-d-html :deep(img) { max-width: 100%; height: auto; border-radius: 6px; margin: 4px 0; }
+.ml-d-html :deep(table) { border-collapse: collapse; max-width: 100%; }
+.ml-d-html :deep(td), .ml-d-html :deep(th) { border: 1px solid var(--el-border-color-lighter); padding: 4px 8px; }
+.ml-d-html :deep(h1), .ml-d-html :deep(h2), .ml-d-html :deep(h3) { margin: 12px 0 8px; font-size: 16px; font-weight: 700; }
+.ml-d-html :deep(ul), .ml-d-html :deep(ol) { margin: 0 0 10px; padding-left: 22px; }
+.ml-d-html :deep(blockquote) { margin: 8px 0; padding-left: 12px; border-left: 3px solid var(--el-border-color); color: var(--el-text-color-secondary); }
+.ml-d-html :deep(hr) { border: 0; border-top: 1px solid var(--el-border-color-lighter); margin: 12px 0; }
 .ml-reply { margin-top: 18px; border-top: 1px solid var(--el-border-color-lighter); padding-top: 14px; }
-.ml-reply-tips { font-size: 13px; color: var(--el-text-color-secondary); margin-bottom: 8px; }
+.ml-cp { display: flex; flex-direction: column; gap: 10px; }
+.ml-cp-row { display: flex; align-items: center; gap: 10px; }
+.ml-cp-row > span { width: 56px; flex: none; font-size: 13px; color: var(--el-text-color-secondary); }
+.ml-cp-in { flex: 1; border: 1px solid var(--el-border-color); border-radius: 6px; padding: 7px 10px; font-size: 14px; background: var(--color-bg, #ffffff); color: var(--el-text-color-primary); outline: none; }
+.ml-cp-sel { flex: 1; min-width: 0; }
+.ml-op { display: flex; align-items: center; gap: 8px; }
+.ml-op-n { font-size: 13px; color: var(--el-text-color-primary); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ml-op-e { font-size: 12px; color: var(--el-text-color-secondary); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ml-op-t { font-size: 11px; padding: 1px 6px; border-radius: 8px; background: var(--color-bg, #f2f3f5); color: var(--el-text-color-regular); flex: none; }
+.ml-cp-in:focus { border-color: var(--el-color-primary); }
+.ml-cp-sp { flex: 1; }
+.ml-cp-ai { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 2px 0 2px 66px; }
+.ml-cp-tone { flex: 1; min-width: 140px; border: 1px solid var(--el-border-color); border-radius: 6px; padding: 6px 10px; font-size: 13px; background: var(--color-bg, #ffffff); color: var(--el-text-color-primary); outline: none; }
+.ml-cp-tone:focus { border-color: var(--el-color-primary); }
+.ml-cp-hint { font-size: 12px; color: var(--el-text-color-secondary); }
+.ml-reply-tips { font-size: 13px; color: var(--el-text-color-secondary); margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ml-reply-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .ml-reply-foot { margin-top: 10px; display: flex; align-items: center; justify-content: space-between; }
 

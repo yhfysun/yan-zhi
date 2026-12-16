@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+﻿import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseMessage, parseListUnsubscribe, stripHtml, quickRepliesFor, canOneClickUnsub, findUnsubLinkInHtml, detectNeedsReply, classifySyncError, detectSuspicious, bucketOf, buildDigest } from './model.js';
+import { parseMessage, parseListUnsubscribe, stripHtml, quickRepliesFor, canOneClickUnsub, findUnsubLinkInHtml, detectNeedsReply, classifySyncError, detectSuspicious, buildDraftPrompt, buildStyleDraftPrompt, bucketOf, buildDigest, sanitizeEmailHtml } from './model.js';
 
 function hdrs(o) { return o; }
 
@@ -168,4 +168,58 @@ test('buildDigest: 各桶计数拼句', () => {
 });
 test('buildDigest: 空收件箱', () => {
   assert.ok(buildDigest({ total: 0 }).sentence.includes('暂无'));
+});
+
+// —— buildDraftPrompt ——
+test('buildDraftPrompt: 含来信主题/正文 + system 禁编造', () => {
+  const m = buildDraftPrompt({ fromName: '张三', fromEmail: 'z@a.com', subject: '排期确认', body: '下周二可以吗' }, '更正式');
+  assert.equal(m.length, 2); assert.equal(m[0].role, 'system'); assert.equal(m[1].role, 'user');
+  assert.ok(m[0].content.includes('绝不编造')); assert.ok(m[0].content.includes('更正式'));
+  assert.ok(m[1].content.includes('排期确认')); assert.ok(m[1].content.includes('下周二可以吗'));
+});
+
+// —— sanitizeEmailHtml 安全 ——
+test('sanitize: 剥离 script 及其内容', () => {
+  const h = sanitizeEmailHtml('<p>hi</p><script>alert(1)</script>');
+  assert.ok(!/script|alert/i.test(h)); assert.ok(h.includes('hi'));
+});
+test('sanitize: img onerror 事件被去除', () => {
+  const h = sanitizeEmailHtml('<img src="https://x/a.png" onerror="alert(1)">');
+  assert.ok(!/onerror/i.test(h)); assert.ok(/src="https:\/\/x\/a.png"/.test(h));
+});
+test('sanitize: javascript: 链接被丢(降级为文本)', () => {
+  const h = sanitizeEmailHtml('<a href="javascript:alert(1)">点我</a>');
+  assert.ok(!/javascript:/i.test(h)); assert.ok(h.includes('点我'));
+});
+test('sanitize: data: 图片被丢', () => {
+  const h = sanitizeEmailHtml('<img src="data:image/svg+xml,<svg onload=alert(1)>">');
+  assert.ok(!/data:/i.test(h));
+});
+test('sanitize: 保留正常段落/链接/表格/图片', () => {
+  const h = sanitizeEmailHtml('<table><tr><td>a</td></tr></table><p>正文 <a href="https://ok.com">链</a> <img src="https://i.com/x.png"></p>');
+  assert.ok(h.includes('<table>') && h.includes('<td>') && h.includes('href="https://ok.com"') && h.includes('src="https://i.com/x.png"'));
+  assert.ok(/rel="[^"]*noopener/.test(h));
+});
+test('sanitize: style 白名单(留 color 去 url/behavior)', () => {
+  const h = sanitizeEmailHtml('<span style="color:red;background:url(x)">t</span>');
+  assert.ok(/color:red/.test(h)); assert.ok(!/url\(/i.test(h));
+});
+test('sanitize: 剥离 DOCTYPE 声明，不显示成正文', () => {
+  const h = sanitizeEmailHtml('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><html><body><p>正文</p></body></html>');
+  assert.ok(!/DOCTYPE/i.test(h), '不应残留 DOCTYPE');
+  assert.ok(!/html|body/i.test(h.replace(/<[^>]*>/g, '')), '标签外不应有 html/body 文字');
+  assert.ok(/>正文</.test(h), '正文应保留');
+});
+test('buildStyleDraftPrompt: 把历史发件作为范例注入 prompt', () => {
+  const msgs = buildStyleDraftPrompt({ examples: [{ subject: '催款', body: '王总您好，烦请于本周五前付款，谢谢。' }, { subject: '会议', body: '李工好，下周一下午2点开会，请确认。' }], topic: '提醒对账', tone: '礼貌' });
+  const sys = msgs.find((m) => m.role === 'system').content;
+  const usr = msgs.find((m) => m.role === 'user').content;
+  assert.ok(/历史邮件/.test(sys) && /范例1/.test(usr) && /催款/.test(usr), '应嵌入历史范例');
+  assert.ok(/提醒对账/.test(usr), '应带入主题/要点');
+  assert.ok(/礼貌/.test(sys), '语气应进 system');
+});
+test('buildStyleDraftPrompt: 无范例也不报错、仍能起草', () => {
+  const msgs = buildStyleDraftPrompt({ examples: [], topic: '报价' });
+  assert.equal(msgs.length, 2);
+  assert.ok(/报价/.test(msgs.find((m) => m.role === 'user').content));
 });
