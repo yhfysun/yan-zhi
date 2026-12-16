@@ -101,6 +101,7 @@ import { setOfficeToolUser, OFFICE_TOOL_NAMES } from './office/tools.js';
 import { extractLearningErrorsFromTask } from './learning/extract.js';
 import { decideAgentRoute, recordAgentRouteDecision } from './services/agent-router.js';
 import {
+  addConversationTeamMember,
   decideModeTeamRoute,
   getModeTeamView,
   listModeTeamAgentIds,
@@ -6139,6 +6140,7 @@ const ALWAYS_ALLOWED_BUILTINS = new Set([
   // buildToolsForBackend 无条件暴露的两条委派入口（不依赖挂载）
   'call_agent', 'list_sub_agents', 'team_list', 'agent_search',
   'team_blackboard_read', 'team_blackboard_write', 'team_connect',
+  'build_team',
   'create_plugin_draft',
   // 后台作业状态轮询（只读，与 python_exec background=true 配套；见 buildToolsForBackend 同款暴露条件）
   'job_status', 'job_control',
@@ -7034,6 +7036,105 @@ async function executeTool(
     } catch (error) {
       return `连接智能体失败：${(error as Error)?.message || String(error)}`;
     }
+  }
+
+  // build_team → 「一句话建群」：成建制交付一支**可复用**团队。
+  //   命中系统里现成的对口智能体就复用，缺的角色在 agent 表里持久新建一个专职角色，
+  //   再全部加入当前会话团队。与 team_connect（只拉已有的、不新建）、
+  //   spawn_subagent（用完即弃、不落库）的区别就在「持久新建 + 成建制」。
+  //   人设走模板拼接而非同步调模型：避免网关不可达时吊住主循环（本仓已踩过的超时坑）。
+  if (toolName === 'build_team') {
+    const purpose = String(args?.purpose || '').trim();
+    const rawMembers = Array.isArray(args?.members) ? args.members : [];
+    if (!purpose) return 'build_team 的 purpose 为必填项，请说明这支团队要共同完成的目标。';
+    if (!rawMembers.length) return 'build_team 至少需要一个成员：members 里给 [{ role, duty? }]，例如 [{"role":"营销经理","duty":"负责上市期的投放与内容"}]。';
+    if (!task.conversationId) return 'build_team 需要绑定会话（当前任务无会话），请在会话里发起建群。';
+    const mode = resolveConversationMode(task.conversationId) || 'office';
+    const reuseExisting = args?.reuseExisting !== false;
+    const teamName = String(args?.teamName || '').trim() || purpose.slice(0, 12);
+    const capped = rawMembers.slice(0, 8);
+
+    const isRoutableAgent = (id: string): boolean =>
+      !!db.prepare('SELECT 1 AS ok FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(id, task.userId);
+
+    const rows: string[] = [];
+    let added = 0;
+    for (const m of capped) {
+      const role = String((m && m.role) || '').trim();
+      const duty = String((m && m.duty) || '').trim();
+      const wantId = String((m && m.agentId) || '').trim();
+      if (!role) { rows.push('- （跳过：该成员缺少 role）'); continue; }
+
+      let agentId = '';
+      let origin = '';
+      let name = role;
+
+      // ① 显式指定且当前用户可见 → 直接复用
+      if (wantId && isRoutableAgent(wantId)) {
+        agentId = wantId; origin = '指定复用';
+        const nm = (db.prepare('SELECT name FROM agent WHERE id = ?').get(wantId) as any)?.name;
+        if (nm) name = String(nm);
+      }
+
+      // ② 搜系统现成对口专家：仅当名字/职责与角色强相关才复用，避免误伤
+      if (!agentId && reuseExisting) {
+        const cands = searchModeAgents({
+          userId: task.userId,
+          query: `${role} ${duty}`.trim(),
+          mode,
+          conversationId: task.conversationId,
+          limit: 3,
+        });
+        const hit = cands.find((c) => {
+          const cn = String(c.name || '');
+          const cr = String(c.roleLabel || '');
+          return (cn && (cn.includes(role) || role.includes(cn))) || (cr && (cr.includes(role) || role.includes(cr)));
+        });
+        if (hit) { agentId = hit.id; origin = '复用现成'; name = hit.name; }
+      }
+
+      // ③ 都没有 → 在 agent 表持久新建一个专职角色（模板人设，零网络）
+      if (!agentId) {
+        agentId = `team_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+        const sysPrompt =
+          `你是「${role}」，团队「${teamName}」的成员，团队目标是：${purpose}。`
+          + (duty ? `\n你的职责与边界：${duty}。` : '')
+          + '\n只在你负责的范围内产出专业、可执行的结果；超出职责的部分交回主智能体协调，不要越权替别的角色拍板。';
+        const now = Date.now();
+        db.prepare(
+          `INSERT INTO agent (id, user_id, name, description, system_prompt, agent_kind, type, category, is_public, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'sub', 'harness', ?, 0, ?, ?)`,
+        ).run(
+          agentId, task.userId, role,
+          (duty || purpose).slice(0, 200),
+          sysPrompt, role.slice(0, 40), now, now,
+        );
+        origin = '新建专职';
+      }
+
+      // 拉进当前会话团队（写 conversation_team_member，团队成员视图与 call_agent 都据此生效）
+      try {
+        addConversationTeamMember(task.userId, task.conversationId, agentId, role);
+        task.discoveredAgents ||= new Set<string>();
+        task.discoveredAgents.add(agentId);
+        emit(task, {
+          type: 'team:link',
+          link: { conversationId: task.conversationId, targetAgentId: agentId, targetName: name, accessMode: 'interactive' },
+        });
+        added++;
+        rows.push(`- ${origin} **${name}**（角色：${role}，id: \`${agentId}\`）已加入团队`);
+      } catch (error) {
+        rows.push(`- ⚠️ ${role}：加入会话团队失败（${(error as Error)?.message || String(error)}）`);
+      }
+    }
+
+    if (!added) return `团队「${teamName}」未能组建，没有任何成员成功加入。请检查角色描述后重试，或改用 team_connect 手动拉取已有专家。`;
+    return [
+      `已为「${purpose}」组建团队「${teamName}」，${added} 名成员已加入当前会话团队：`,
+      ...rows,
+      '',
+      '现在可用 call_agent { agentId, input } 逐个委派；需要并行或依赖接力时用 plan_tasks 编排。标「新建专职」的成员已持久保存在智能体库，下次可在「智能体」里看到并复用。',
+    ].join('\n');
   }
 
   // agent_search → 搜索当前用户可见的全部可调度智能体，并为本次任务授予命中项调用权
@@ -10115,9 +10216,13 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       // 模型也要知道这些工具存在。★ 权限感知（2026-10-09）：plan_tasks/reassign_task 是委派类，
       // 只读会话会被裁掉 —— 此处的文本清单也必须同步（否则提示词模式模型看到"可用"却调不动）。
       // get_plan_status 是纯读，只读会话仍可用。
+      // ★ team_connect 必须同步进文本清单（2026-12-16）：原生 tools 侧它在「团队协作」段广播
+      //   （见 buildToolsForBackend），此前只在那一处 → 文本模式模型知道有团队、却想不到能把
+      //   专家/刚造的智能体拉进当前会话 = 「一句话建群」在文本模型上必然缺一步。
+      //   它与 plan_tasks/reassign_task 同属委派/写类，只读会话同样不给。
       const orchestrationTools = opts?.canDelegate === false
         ? ['team_list', 'agent_search', 'get_plan_status']
-        : ['team_list', 'agent_search', 'list_sub_agents', 'route_agent', 'plan_tasks', 'get_plan_status', 'reassign_task'];
+        : ['team_list', 'agent_search', 'build_team', 'list_sub_agents', 'route_agent', 'team_connect', 'plan_tasks', 'get_plan_status', 'reassign_task'];
       for (const name of orchestrationTools) {
         const t = registry.get(name);
         if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
@@ -10646,7 +10751,13 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
         '',
         '**共同点（关键）**：无论走哪条路，子智能体产出的大文件**都不会回到你的上下文** —— 只回报「结论摘要 + 文件路径」。你据此推进即可，需要细节时用 `file_read` 按路径读。',
         '**怎么选**：步骤少 / 要亲手调度 / 边走边看 → `call_agent`（记得同轮并发）；步骤多 / 依赖复杂 / 要自动重试重派 → `plan_tasks`。',
-        '**找执行者**：先看当前模式团队（`team_list` / `list_sub_agents`）；团队里没有合适角色时用 `agent_search` 搜索系统内可见专家；仍缺再 `spawn_subagent` 现场定制。',
+        '**找执行者**：先看当前模式团队（`team_list` / `list_sub_agents`）；团队里没有合适角色时用 `agent_search` / `api_agent_list` 搜索系统内可见专家；临时缺一个执行位用 `spawn_subagent` 现场定制。',
+        '**用户要的是"一个团队/一个工作群"时（长期协作，不是这一次干活）**，按这条链交付，别让用户自己去面板里一个个建：',
+        '1. 逐个角色先查现成的（`agent_search`，命中就复用，不要重复造）；',
+        '2. 没有的角色用 `api_agent_create` 造：`name` 用岗位名、`description` 写清擅长什么、**`systemPrompt` 你必须自己写实**（岗位职责、边界、交付形态、与该岗位匹配的专业方法论，不要留"你是一个助手"这种空话）；可顺带传 `skillIds` / `builtinToolIds` 把能力挂好；',
+        '3. 造好 / 选好的成员用 `team_connect({targetAgentId, accessMode:"interactive"})` 拉进当前会话团队；',
+        '4. 向用户回报「团队名单 + 各自职责」，并问一句要不要把反复做的流程配成循环（`plan_tasks` / 工作流）。',
+        '★ 建团队是低危可回退动作（随时可删），不需要逐条确认；但把成果**发到群/外部**仍须用户点头。',
       ].join('\n'),
     );
   } else {
@@ -11098,6 +11209,7 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
       'team_blackboard_read',
       'team_blackboard_write',
       'team_connect',
+      'build_team',
       'create_plugin_draft',
     ]) {
       if (seen.has(name) || !registry.has(name)) continue;

@@ -66,6 +66,7 @@ export {
 export { CallAgentTool } from './call-agent';
 export { RouteAgentTool } from './route-agent';
 export { AgentSearchTool } from './agent-search';
+export { BuildTeamTool } from './build-team';
 export { TeamListTool } from './team-list';
 export {
   TeamBlackboardReadTool,
@@ -150,6 +151,7 @@ import { BrowserToolClasses } from './browser';
 import { CallAgentTool } from './call-agent';
 import { RouteAgentTool } from './route-agent';
 import { AgentSearchTool } from './agent-search';
+import { BuildTeamTool } from './build-team';
 import { TeamListTool } from './team-list';
 import {
   TeamBlackboardReadTool,
@@ -249,6 +251,8 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   registry.register(new CallAgentTool());
   registry.register(new RouteAgentTool());
   registry.register(new AgentSearchTool());
+  // 「一句话建群」：成建制交付一支可复用团队（命中复用 / 缺则持久新建 / 全部拉进当前会话）
+  registry.register(new BuildTeamTool());
   registry.register(new TeamListTool());
   registry.register(new TeamBlackboardReadTool());
   registry.register(new TeamBlackboardWriteTool());
