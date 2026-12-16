@@ -79,7 +79,10 @@ export function dailyBars(el, days, opts = {}) {
     const y = (H - PAD_B - (H - PAD_B - PAD_T) * f).toFixed(1);
     return `<line x1="0" y1="${y}" x2="${W}" y2="${y}" class="gl"/><text x="2" y="${y}" dy="3.2" class="ax ax-y">${fmt(max * f)}</text>`;
   }).join('');
-  mount(el, `<div class="scrollx"><svg viewBox="0 0 ${W} ${H}" class="chart-w" preserveAspectRatio="none">${grid}
+  // 不要 preserveAspectRatio="none"：CSS 把 .chart-w 固定成 height:118px + width:100%，
+  // 而 viewBox 是 W×126，none 会让整张图（含刻度文字）按容器尺寸非等比硬拉伸 → 卡片越宽、
+  // 「60.31」这类 Y 轴数字被横向拉扁变形。去掉后恢复默认等比缩放，文字不再变形。
+  mount(el, `<div class="scrollx"><svg viewBox="0 0 ${W} ${H}" class="chart-w">${grid}
     <line x1="0" y1="${H - PAD_B}" x2="${W}" y2="${H - PAD_B}" class="ax-line"/>${g}</svg></div>
     <div class="hint">橙＝支出 绿＝收入 · 纵轴单位元</div>`);
 }
