@@ -163,6 +163,18 @@
 
     <el-dialog v-model="showAdd" title="新增 MCP 服务" width="560px" :close-on-click-modal="false" @close="cancelDialog">
       <el-form label-width="100px">
+        <el-form-item label="快速预置">
+          <div class="preset-row">
+            <el-tooltip v-for="p in MCP_PRESETS" :key="p.key" :content="p.desc" placement="top">
+              <el-button
+                size="small"
+                :disabled="p.transport === 'stdio' && !store.isStdioSupported()"
+                @click="applyPreset(p)"
+              >{{ p.label }}</el-button>
+            </el-tooltip>
+            <span class="form-tip">点一下自动填好命令与参数，可继续编辑。</span>
+          </div>
+        </el-form-item>
         <el-form-item label="名称">
           <el-input v-model="form.name" placeholder="如：filesystem" />
         </el-form-item>
@@ -480,6 +492,43 @@ const form = ref({
 const argsText = ref('');
 const envText = ref('');
 const headersText = ref('');
+
+// 预置连接器：一键填充「新增 MCP」表单，复用既有 precheck→save→connect 流程。
+// ★ 只描述连接层，不写死任何模型名/价格；command 走 npx 自动拉包型启动器，
+//   **不打进安装包**——首次连接时才把包拉到 npx 缓存（runtime-installer 已识别 npx/pnpm 为 autoPull）。
+// ★ stdio 仅在 Electron 桌面端可用；isStdioSupported() 为假时预置按钮自动禁用（与表单一致）。
+interface McpPreset {
+  key: string; label: string; desc: string;
+  name: string; transport: McpTransport; command: string; args: string[]; env?: Record<string, string>;
+}
+const MCP_PRESETS: McpPreset[] = [
+  {
+    key: 'codegraph',
+    label: 'CodeGraph 代码图谱',
+    desc: '多语言/超大仓的代码关系图谱（本地 SQLite，源码不出网；默认已关遥测）。支持 TS/JS/Java/Go/Python/Rust/C#/Swift 等 20+ 语言，**不含 Godot GDScript 等冷门语言**——冷门语言项目仍用内置工具。启用后在项目根跑 codegraph init 建图；MCP 默认暴露 codegraph_explore，智能体调用时传 projectPath=项目根。首次连接 npx 自动拉包，不打进安装包。',
+    name: 'CodeGraph',
+    transport: 'stdio',
+    command: 'npx',
+    args: ['-y', '@colbymchenry/codegraph', 'serve', '--mcp'],
+    env: { CODEGRAPH_TELEMETRY: '0' },
+  },
+];
+
+function applyPreset(p: McpPreset) {
+  if (p.transport === 'stdio' && !store.isStdioSupported()) {
+    ElMessage.warning('stdio 仅在 Electron 桌面端可用'); return;
+  }
+  resetForm();
+  form.value.name = p.name;
+  form.value.transport = p.transport;
+  form.value.command = p.command;
+  argsText.value = p.args.join('\n');
+  if (p.env) envText.value = Object.entries(p.env).map(([k, v]) => `${k}=${v}`).join('\n');
+  showAdd.value = true;
+  if (p.transport === 'stdio') {
+    setStatus('已填充预置配置：点「测试连接」会先做依赖预检（npx 首次连接会自动拉包，请稍候）', 'ok');
+  }
+}
 
 const testingForm = ref(false);
 const saving = ref(false);
@@ -941,6 +990,8 @@ async function del(id: string) {
 
 .form-tip { font-size: var(--font-size-xs); color: var(--color-text-secondary); margin-top: 4px; line-height: 1.5; }
 .form-tip-warn { color: #f59e0b; }
+.preset-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.preset-row .form-tip { width: 100%; margin-top: 2px; }
 
 .dialog-actions-bar {
   display: flex; align-items: center; gap: 8px;

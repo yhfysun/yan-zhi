@@ -158,6 +158,28 @@
             <el-icon class="git-arrow"><CaretRight v-if="!sections.changes" /><CaretBottom v-else /></el-icon>
             <span class="git-section-title">变更</span>
             <em class="git-badge">{{ changedFiles.length }}</em>
+            <button
+              class="git-cg-btn" :class="{ 'is-on': cgAffectedResult }"
+              :disabled="cgAffectedRunning || !changedFiles.length"
+              title="用代码图谱算出本次改动牵连到哪些测试（需该项目已建图）"
+              @click.stop="doCodegraphAffected"
+            >{{ cgAffectedRunning ? '测算中…' : '受牵连测试' }}</button>
+          </div>
+          <div v-if="cgAffectedResult" class="git-cg-result" @click.stop>
+            <template v-if="cgAffectedResult.ok">
+              <div class="git-cg-result-hd">
+                <span>受牵连测试 <b>{{ cgAffectedResult.count }}</b> 个</span>
+                <button class="git-cg-close" @click="cgAffectedResult = null">收起</button>
+              </div>
+              <div v-if="!cgAffectedResult.count" class="git-cg-empty">没有命中测试文件（改动可能不涉及被测代码，或图谱未覆盖）。</div>
+              <div v-else class="git-cg-files">
+                <div v-for="p in cgAffectedResult.paths" :key="'cg'+p" class="git-cg-file" :title="p">{{ p }}</div>
+              </div>
+            </template>
+            <div v-else class="git-cg-empty">
+              {{ cgAffectedResult.inactive ? '该项目尚未建图或语言不支持 CodeGraph——可在代码工作台「代码图谱」里建图。' : (cgAffectedResult.error || '测算失败') }}
+              <button class="git-cg-close" @click="cgAffectedResult = null">知道了</button>
+            </div>
           </div>
           <div v-show="sections.changes" class="git-section-body">
             <!-- 冲突 -->
@@ -529,6 +551,7 @@ import { useSettingsStore } from '../../stores/settings';
 import { useCodeStore } from '../../stores/code';
 import { usePlatformStore } from '../../stores/platform';
 import { LlmClient } from '@yan-zhi/core';
+import { api } from '../../api/client';
 import GitDiffViewer from './GitDiffViewer.vue';
 import MarkdownPreview from '../code/MarkdownPreview.vue';
 import GitCommitDialog from '../git/GitCommitDialog.vue';
@@ -597,6 +620,9 @@ const workspace = computed(() => resolveGitRepoSource({
 }));
 const repo = ref('');
 const activeRepo = ref('');
+// —— CodeGraph「受牵连测试」测算（B2）——
+const cgAffectedRunning = ref(false);
+const cgAffectedResult = ref<null | { ok: boolean; count: number; paths: string[]; error?: string; inactive?: boolean }>(null);
 /**
  * 当前活动仓库是不是 Git 仓库（探针结果）。
  * `false` = 后端明确回答"不是仓库" → 整块操作区收起来，换成一句说明 + 一个「初始化仓库」；
@@ -686,6 +712,30 @@ const conflictFiles = computed<string[]>(() => {
   if (!st?.files) return [];
   return st.files.filter((f) => UNMERGED_CODES.has((f.index || ' ') + (f.working_dir || ' '))).map((f) => f.path);
 });
+
+async function doCodegraphAffected() {
+  const dir = activeRepo.value || repo.value;
+  const files = changedFiles.value.map((f) => f.path);
+  if (!dir || !files.length) return;
+  cgAffectedRunning.value = true;
+  cgAffectedResult.value = null;
+  try {
+    const r: any = await api.post('/codegraph/affected', { dir, files });
+    const cg = r?.data ?? r; // 后端：{ data: CgResult }，CgResult = { ok, data:{paths}, inactive?, error? }
+    const inner = cg?.data ?? cg;
+    if (cg?.ok && Array.isArray(inner?.paths)) {
+      cgAffectedResult.value = { ok: true, count: inner.paths.length, paths: inner.paths };
+    } else if (cg?.inactive) {
+      cgAffectedResult.value = { ok: false, count: 0, paths: [], inactive: true };
+    } else {
+      cgAffectedResult.value = { ok: false, count: 0, paths: [], error: cg?.error || '测算失败：需桌面端且后端已加载 /api/codegraph' };
+    }
+  } catch (e: any) {
+    cgAffectedResult.value = { ok: false, count: 0, paths: [], error: e?.message || '请求失败（后端需重启以加载 /api/codegraph 路由）' };
+  } finally {
+    cgAffectedRunning.value = false;
+  }
+}
 const logEntries = computed(() => {
   const lg = gitStore.log as { all?: Array<{ hash: string; date: string; message: string; author_name: string; author_email?: string }> } | null;
   return lg?.all || [];
@@ -1734,6 +1784,21 @@ onUnmounted(() => { document.removeEventListener('click', onDocClick); });
 .git-section-title { flex-shrink: 0; }
 .git-badge { font-style: normal; font-size: 10px; font-weight: 700; min-width: 16px; text-align: center; border-radius: 8px; padding: 0 5px; line-height: 15px; background: var(--color-border, color-mix(in srgb, var(--color-text) 10%, transparent)); color: var(--color-text-secondary, #666); }
 .git-section-body { padding-bottom: 4px; }
+
+/* ===== CodeGraph 受牵连测试 ===== */
+.git-cg-btn { margin-left: auto; font-size: 11px; line-height: 18px; padding: 0 8px; border-radius: 9px; border: 1px solid var(--color-border, color-mix(in srgb, var(--color-text) 14%, transparent)); background: transparent; color: var(--color-text-secondary, #666); cursor: pointer; }
+.git-cg-btn:hover:not(:disabled) { color: var(--color-primary, #409eff); border-color: var(--color-primary, #409eff); }
+.git-cg-btn.is-on { color: var(--color-primary, #409eff); border-color: var(--color-primary, #409eff); }
+.git-cg-btn:disabled { opacity: .5; cursor: not-allowed; }
+.git-cg-result { margin: 2px 8px 6px; padding: 6px 8px; border-radius: 6px; background: var(--color-surface, color-mix(in srgb, var(--color-text) 4%, transparent)); font-size: 12px; }
+.git-cg-result-hd { display: flex; align-items: center; justify-content: space-between; margin-bottom: 4px; color: var(--color-text-secondary, #888); }
+.git-cg-result-hd b { color: var(--color-primary, #409eff); }
+.git-cg-close { border: none; background: transparent; color: var(--color-text-secondary, #888); cursor: pointer; font-size: 11px; }
+.git-cg-close:hover { color: var(--color-text, #333); }
+.git-cg-empty { color: var(--color-text-secondary, #888); line-height: 1.5; }
+.git-cg-files { display: flex; flex-direction: column; gap: 1px; max-height: 220px; overflow: auto; }
+.git-cg-file { font-family: var(--font-mono, monospace); font-size: 11px; padding: 1px 4px; border-radius: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--color-text, #333); }
+.git-cg-file:hover { background: var(--color-surface-hover, color-mix(in srgb, var(--color-text) 6%, transparent)); }
 
 /* ===== 分组 ===== */
 .git-group + .git-group { margin-top: 2px; }

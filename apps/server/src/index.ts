@@ -743,6 +743,8 @@ app.get('/api/media/proxy', async (req, res) => {
 if (!process.env.MOBILE_MODE) {
   const { default: gitRoutes } = await import('./routes/git.js');
   app.use('/api/git', gitRoutes);
+  const { default: codegraphRoutes } = await import('./routes/codegraph.js');
+  app.use('/api/codegraph', codegraphRoutes);
 }
 app.use('/api/llm', llmProxyRoutes);
 app.use('/api/llm', llmTaskRoutes);

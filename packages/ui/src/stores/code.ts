@@ -5,7 +5,7 @@ import { ref, computed, watch, nextTick } from 'vue';
 import { api } from '../api/client';
 import { useSettingsStore } from './settings';
 
-export type SidebarView = 'explorer' | 'search' | 'git' | 'run' | 'plugins' | 'review';
+export type SidebarView = 'explorer' | 'search' | 'git' | 'run' | 'plugins' | 'review' | 'graph';
 
 export interface OpenFile {
   path: string;

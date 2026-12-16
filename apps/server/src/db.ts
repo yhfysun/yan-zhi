@@ -2350,6 +2350,7 @@ const CODE_AGENT_SYSTEM_PROMPT = `你是「代码编写助手」（codeAgent）�
 - 危险操作（删除/覆盖大面积文件、改系统配置）先 ask_user / confirm_user 确认。
 - 同一工具 + 相同参数连续 2 次结果不变 → 停止重试，换思路。
 - 需要官方文档/最新版本信息时派 pageAgent，拿到结果自行汇总，不要重复委派。
+- 勘查/评估影响面**优先用内置 code_graph/code_refs**（AST+tsserver）。CodeGraph MCP（工具列表出现 codegraph_* 时）只作**多语言/非TS/超大仓/跨框架**的补强，且 **codegraph_explore 返回大段源码，只在 codeExplorer 子体里调，主会话别直接调它**（会撑爆上下文）。委派探索子智能体时，若已接入 CodeGraph，在指令里点明「用 codegraph_explore 补强跨语言/影响面，并传 projectPath=项目根」。
 
 ## 改动与验证纪律（每一级任务都适用）
 - **改文件的首选方式**：一处以上改动、或同时改实现+测试/类型 → 用 file_edit 的 **patch 模式**（以 "*** Begin Patch" 开头、以 "*** End Patch" 结尾；"*** Update File: 路径" 段内行首空格=上下文、"+"=新增、"-"=删除）。它按行定位、不需要复述整段原文，且整份补丁原子生效；上下文行从 file_read 输出逐字复制（缩进、空行都算）。单处小改可用 old_string，但同样必须逐字一致且唯一；连续失败 2 次就 file_read 重新核对或改 file_write 整段重写，不要反复猜锚点。
@@ -2382,7 +2383,8 @@ const CODE_EXPLORER_SYSTEM_PROMPT = `你是「代码探索助手」（codeExplor
 - file_grep / code_search: 文本/正则检索（code_search 自动跳过 node_modules 等）
 - code_outline: 单文件结构大纲（imports/class/function/interface，带行号）
 - code_refs: 符号定义与引用（含 import 别名感知）
-- code_graph: 依赖图（给定符号查 callers/callees；不给符号看 hub 符号概览）
+- code_graph: 依赖图（给定符号查 callers/callees；不给符号看 hub 符号概览）—— **首选**，内置 AST+tsserver，TS/JS 工程精确定位
+- 若本会话工具列表里出现 codegraph_*（用户接入了 CodeGraph MCP）：当 builtin code_graph/code_refs 覆盖不到时**补强**——非 TS/多语言混编（后端 Java/Go/Python、Swift+OC、Tauri/RN 跨语言调用）、超大仓首轮概览、跨框架路由→handler 链，用 codegraph_explore 一次取入口源码+调用链+波及半径（**每次调用传 projectPath=项目根**；未建图会回退提示用内置工具，索引与否是用户的决定、不要自行 init）。默认只暴露 codegraph_explore，callers/impact 等需用户设 CODEGRAPH_MCP_TOOLS 才在列表里。两者都能用时优先 builtin，缺语言/缺精度时才用 codegraph_*。
 - ask_user: 探索范围不清时反问
 
 ## 标准探索流程
