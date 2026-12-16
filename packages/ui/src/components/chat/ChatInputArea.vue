@@ -511,16 +511,17 @@
             :agent-id="agentStore.selectedId || ''"
             :partial-window="loadedConvHasMore"
           />
-          <!-- 学习模式语音输入：录音 → whisper 本地转写 → 填入输入框（不发消息，用户可先改） -->
+          <!-- 语音输入：录音 → /learning/voice(whisper，无 expected 时自动判语种) → 追加到输入框（不发消息，用户可先改）。
+               学习模式保留带文字的胶囊；其它模式渲染成麦克风图标按钮（对齐工具条其它圆钮）。 -->
           <button
-            v-if="activeMode === 'learning'"
-            class="voice-input-btn" :class="{ recording: voiceRecording }"
+            class="voice-input-btn"
+            :class="{ recording: voiceRecording, 'is-icon': activeMode !== 'learning' }"
             :disabled="voiceBusy" type="button"
-            :title="voiceBusy ? '识别中…' : voiceRecording ? '停止录音' : '语音输入（英语）'"
+            :title="voiceBusy ? '识别中…' : voiceRecording ? '停止录音' : (activeMode === 'learning' ? '语音输入（英语）' : '语音输入')"
             @click="toggleVoiceInput"
           >
             <el-icon :size="16"><Microphone /></el-icon>
-            <span>{{ voiceBusy ? '识别中' : voiceRecording ? '停止' : '语音' }}</span>
+            <span v-if="activeMode === 'learning'">{{ voiceBusy ? '识别中' : voiceRecording ? '停止' : '语音' }}</span>
           </button>
           <el-popover v-model:visible="plusOpen" placement="top-start" :width="264" trigger="click" :show-arrow="false" popper-class="plus-menu-popper">
             <template #reference>
@@ -1256,8 +1257,8 @@ function endQueueDrag() {
 const isCodeMode = useCodeStore().codeModeActive;
 const inputTooLong = computed(() => input.value.length > LONG_INPUT_THRESHOLD);
 
-// ── 学习模式语音输入（P0 尾巴）：录音 → /learning/voice(whisper EN) → 追加到输入框 ──
-// 只在学习模式显示；转写结果先填入输入框由用户确认，不自动发送（避免半句被发出去）。
+// ── 语音输入（全模式）：录音 → /learning/voice(whisper，无 expected 自动判语种) → 追加到输入框 ──
+// 转写结果先填入输入框由用户确认，不自动发送（避免半句被发出去）。
 const voiceBusy = ref(false);
 const voiceRecording = ref(false);
 let voiceRecorder: MediaRecorder | null = null;
@@ -3768,7 +3769,7 @@ onBeforeUnmount(() => {
 </style>
 
 <style scoped>
-/* 学习模式语音输入按钮（只在该模式渲染，不挤占其他模式工具条） */
+/* 语音输入按钮：学习模式带文字胶囊，其它模式用 is-icon 圆形图标钮 */
 .voice-input-btn {
   display: inline-flex;
   align-items: center;
@@ -3781,6 +3782,14 @@ onBeforeUnmount(() => {
   font-size: 12px;
   cursor: pointer;
   white-space: nowrap;
+}
+.voice-input-btn.is-icon {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 50%;
+  font-size: 0;
 }
 .voice-input-btn:hover { color: var(--color-primary, #3370ff); border-color: var(--color-primary, #3370ff); }
 .voice-input-btn.recording { color: #d4380d; border-color: #d4380d; background: #fff4ef; }
