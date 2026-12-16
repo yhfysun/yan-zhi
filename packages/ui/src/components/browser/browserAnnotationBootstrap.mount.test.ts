@@ -1,4 +1,4 @@
-// @vitest-environment jsdom
+﻿// @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -133,3 +133,107 @@ describe('Codex-style browser annotation bootstrap', () => {
     expect(items[0].anchor.text.suffix).toContain('三个概念');
   });
 });
+
+describe('browser annotation bootstrap · 样式微调模式', () => {
+  it('点选元素打开样式面板，改属性实时生效，保存后 take() 带属性变更清单', () => {
+    document.body.innerHTML = `
+      <button id="btn" style="color: rgb(0, 0, 0); border-radius: 0px;">按钮</button>
+    `;
+    const button = document.getElementById('btn') as HTMLButtonElement;
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      value: () => [button],
+    });
+    const boot = annotationBootstrap();
+    boot({ mode: 'style', items: [] });
+    expect((window as any).__yzAnnotation.getMode()).toBe('style');
+
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 2, clientY: 2 }));
+    const host = document.getElementById('__yz_annotation_host') as HTMLElement;
+    const sty = host.shadowRoot?.querySelector('.sty') as HTMLElement;
+    expect(sty.classList.contains('on')).toBe(true);
+
+    const colorInput = sty.querySelector('input[data-sty="color"]') as HTMLInputElement;
+    colorInput.value = '#ff0000';
+    colorInput.dispatchEvent(new Event('input', { bubbles: true }));
+    // 实时预览：inline style 已生效
+    expect(button.style.getPropertyValue('color')).toContain('255');
+
+    const radius = sty.querySelector('input[data-sty="border-radius"]') as HTMLInputElement;
+    radius.value = '12';
+    radius.dispatchEvent(new Event('input', { bubbles: true }));
+
+    const saveBtn = sty.querySelector('[data-sty-act="save"]') as HTMLButtonElement;
+    saveBtn.click();
+    const taken = (window as any).__yzAnnotation.take() as any[];
+    expect(taken.length).toBe(1);
+    const edits = taken[0].styleEdits;
+    expect(Array.isArray(edits)).toBe(true);
+    expect(edits.length).toBe(2);
+    expect(edits[0].prop).toBe('color');
+    expect(edits[0].before).toContain('rgb(0, 0, 0)');
+    expect(edits[0].after).toBe('#ff0000');
+    expect(edits[1].prop).toBe('border-radius');
+    expect(edits[1].after).toBe('12px');
+    // 保存后保留预览样式（用户看到的效果即确认效果）
+    expect(button.style.getPropertyValue('color')).not.toBe('');
+  });
+
+  it('页内提示气泡 + 按住空格临时穿透操作网页（对标 Codex）', () => {
+    document.body.innerHTML = '<button id="b3">按钮</button>';
+    const button = document.getElementById('b3') as HTMLButtonElement;
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      value: () => [button],
+    });
+    const boot = annotationBootstrap();
+    boot({ mode: 'element', items: [] });
+    const host = document.getElementById('__yz_annotation_host') as HTMLElement;
+    const tip = host.shadowRoot?.querySelector('.tip') as HTMLElement;
+    // 开启即出现页内提示，且提示「空格」键位
+    expect(tip.classList.contains('on')).toBe(true);
+    expect(tip.querySelector('kbd')?.textContent).toContain('空格');
+
+    // 按住空格 → 临时穿透：此时点选元素不应弹出批注评论框
+    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Space', key: ' ', bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 2, clientY: 2 }));
+    const cmp = host.shadowRoot?.querySelector('.cmp') as HTMLElement;
+    expect(cmp.classList.contains('on')).toBe(false);
+    // 空格穿透不拦截事件：mousedown 未被 preventDefault
+    const ev = new MouseEvent('mousedown', { bubbles: true, cancelable: true, clientX: 2, clientY: 2 });
+    document.dispatchEvent(ev);
+    expect(ev.defaultPrevented).toBe(false);
+
+    // 松开空格 → 恢复批注：再点选即弹出评论框
+    document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Space', key: ' ', bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 2, clientY: 2 }));
+    expect(cmp.classList.contains('on')).toBe(true);
+  });
+
+  it('取消时不保留 inline 样式', () => {
+    document.body.innerHTML = `
+      <button id="btn2">按钮</button>
+    `;
+    const button = document.getElementById('btn2') as HTMLButtonElement;
+    Object.defineProperty(document, 'elementsFromPoint', {
+      configurable: true,
+      value: () => [button],
+    });
+    annotationBootstrap()({ mode: 'style', items: [] });
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 2, clientY: 2 }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, clientX: 2, clientY: 2 }));
+    const host = document.getElementById('__yz_annotation_host') as HTMLElement;
+    const sty = host.shadowRoot?.querySelector('.sty') as HTMLElement;
+    const colorInput = sty.querySelector('input[data-sty="color"]') as HTMLInputElement;
+    colorInput.value = '#00ff00';
+    colorInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(button.style.getPropertyValue('color')).not.toBe('');
+    (sty.querySelector('[data-sty-act="cancel"]') as HTMLButtonElement).click();
+    expect(button.style.getPropertyValue('color')).toBe('');
+    expect((window as any).__yzAnnotation.take().length).toBe(0);
+  });
+});
+

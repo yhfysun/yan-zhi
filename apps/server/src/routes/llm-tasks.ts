@@ -35,6 +35,7 @@ import {
   listGoalEvents,
 } from '../services/goal-store.js';
 import { buildGoalAudit, renderGoalAuditMarkdown } from '../services/goal-audit.js';
+import { buildExecutionGraph } from '../services/execution-graph.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -574,6 +575,49 @@ router.post('/tasks/inject', (req: Request, res: Response) => {
   res.json({ data: { status: result.status, msgId: result.msgId, duplicate: !!result.duplicate } });
 });
 
+// POST /api/llm/tasks/btw  顺带问一句（/btw，WorkBuddy 对标，2026-12-15）
+// 任务运行中用户想问个不相关的小问题：一次性 LLM 问答（带任务现场快照），
+// 不落库、不建任务、不动主循环 —— 答案只回给前端弹层展示。
+router.post('/tasks/btw', async (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const { conversationId, question } = req.body || {};
+  if (!conversationId || typeof question !== 'string' || !question.trim()) {
+    res.status(400).json({ error: '缺少 conversationId/question' });
+    return;
+  }
+  const conv = db.prepare('SELECT * FROM conversation WHERE id = ? AND user_id = ? AND deleted_at IS NULL').get(String(conversationId), userId) as any;
+  if (!conv) { res.status(404).json({ error: '会话不存在' }); return; }
+  const platform = conv.platform_id || null;
+  const model = conv.model_id || null;
+  if (!platform || !model) {
+    res.status(400).json({ error: '该会话未绑定模型，无法侧问' });
+    return;
+  }
+  // 现场快照：最近 40 条消息（角色 + 内容截断），让侧问能理解上下文但不占任务上下文
+  const rows = db.prepare('SELECT role, content FROM message WHERE conversation_id = ? ORDER BY created_at DESC LIMIT 40').all(String(conversationId)) as any[];
+  const transcript = rows.reverse()
+    .map((r) => `${r.role}: ${String(r.content || '').slice(0, 600)}`)
+    .join('\n')
+    .slice(-12000);
+  try {
+    const { LlmClient } = await import('@yan-zhi/core');
+    const client = new LlmClient(platform, model);
+    const chunk = await client.chat([
+      {
+        id: 'btw-sys', conversationId: '', role: 'system', createdAt: Date.now(),
+        content: '用户正在另一个任务里，托你「顺带问」一个问题。直接、简短地回答（不超过 300 字）；不要替用户继续执行任务，也不要反问多条问题。与任务无关的问题照常回答。',
+      },
+      {
+        id: 'btw-user', conversationId: '', role: 'user', createdAt: Date.now(),
+        content: `【任务现场（仅供理解上下文）】\n${transcript || '（无历史）'}\n\n【顺带问】${String(question).trim()}`,
+      },
+    ], { maxTokens: 800 });
+    res.json({ data: { answer: String(chunk.delta?.content || '').trim() } });
+  } catch (e: any) {
+    res.status(502).json({ error: e?.message || '侧问失败' });
+  }
+});
+
 // POST /api/llm/tasks/:id/tool-result  前端提交工具执行结果
 router.post('/tasks/:id/tool-result', (req: Request, res: Response) => {
   const taskId = req.params.id;
@@ -594,6 +638,49 @@ router.get('/tasks/active', (req: Request, res: Response) => {
   res.json({ data: active });
 });
 
+router.get('/overview', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const activeRaw = getActiveTasks(userId);
+  const conversationInfo = (conversationId: string) => {
+    try {
+      return db.prepare(
+        `SELECT c.id, c.title, c.mode, c.space_id, s.name AS space_name
+           FROM conversation c
+           LEFT JOIN space s ON s.id = c.space_id
+          WHERE c.id = ? AND c.user_id = ?`,
+      ).get(conversationId, userId) as any;
+    } catch {
+      return null;
+    }
+  };
+  const active = activeRaw.map((task) => {
+    const conv = conversationInfo(String(task.conversationId || ''));
+    return {
+      ...task,
+      title: conv?.title || '未命名任务',
+      mode: conv?.mode || 'office',
+      spaceId: conv?.space_id || null,
+      spaceName: conv?.space_name || '未归类',
+    };
+  });
+  let recent: any[] = [];
+  try {
+    recent = db.prepare(
+      `SELECT t.id, t.conversation_id AS conversationId, t.status, t.step, t.error,
+              t.created_at AS createdAt, t.updated_at AS updatedAt,
+              c.title, c.mode, c.space_id AS spaceId, s.name AS spaceName
+         FROM llm_task t
+         JOIN conversation c ON c.id = t.conversation_id
+         LEFT JOIN space s ON s.id = c.space_id
+        WHERE t.user_id = ? AND c.user_id = ?
+        ORDER BY t.updated_at DESC LIMIT 30`,
+    ).all(userId, userId) as any[];
+  } catch {
+    recent = [];
+  }
+  res.json({ data: { active, recent } });
+});
+
 router.get('/conversations/:id/task-status', (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const live = getActiveTasks(userId, req.params.id)[0];
@@ -603,6 +690,31 @@ router.get('/conversations/:id/task-status', (req: Request, res: Response) => {
   }
   const row = getLatestTaskRowForConversation(req.params.id, userId);
   res.json({ data: row || null });
+});
+
+router.get('/conversations/:id/execution-graph', (req: Request, res: Response) => {
+  try {
+    res.json({
+      data: buildExecutionGraph(req.user!.userId, String(req.params.id || '')),
+    });
+  } catch (error) {
+    res.status(404).json({ error: (error as Error)?.message || String(error) });
+  }
+});
+
+router.get('/tasks/:id/execution-graph', (req: Request, res: Response) => {
+  try {
+    const row = getTaskRow(String(req.params.id || ''));
+    if (!row) {
+      res.status(404).json({ error: '任务不存在' });
+      return;
+    }
+    res.json({
+      data: buildExecutionGraph(req.user!.userId, String(row.conversation_id || '')),
+    });
+  } catch (error) {
+    res.status(400).json({ error: (error as Error)?.message || String(error) });
+  }
 });
 
 // GET /api/llm/tasks/:id  获取任务状态

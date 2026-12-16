@@ -78,9 +78,12 @@ function browserStoreSetup() {
   const annotations = ref<BrowserAnnotation[]>([]);
   /** 批注模式是否开启（决定工具栏按钮态与底部队列是否显示） */
   const annotationActive = ref(false);
+  /** 样式微调外部请求（2026-12-15）：dev 右栏头部/办公右栏 tab 条的一级按钮点击后 +1，
+   *  BrowserPanel watch 到递增即直开样式批注模式（面板托管在 App 根层，跨组件只能走共享状态）。 */
+  const styleTweakRequest = ref(0);
   return {
     tabs, activeTabId, urlInput, history, histIndex, pageZoom,
-    electronCanBack, electronCanForward, loading, annotations, annotationActive,
+    electronCanBack, electronCanForward, loading, annotations, annotationActive, styleTweakRequest,
   };
 }
 

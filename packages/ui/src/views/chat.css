@@ -1052,15 +1052,13 @@
 /* 收起态外壳同步收紧：整条输入区高度 = textarea(约 32px) + 外壳内边距 + 边框 ≈ 38px。
    只压 textarea 不压外壳的话，6px 外壳内边距会重新把高度顶回去（改一处漏一处）。 */
 .input-area.is-mobile-collapsed .input-box { padding: 3px; }
+/* ★ 2026-12-15：智能体选择器从输入框顶部整行挪到下方工具条内——去掉贴顶 padding，
+   作为工具条内一段 inline 区。min-width:0 + 子项可收缩，窄屏不撑破工具条。 */
 .input-agent-bar {
-  display: flex; align-items: center; gap: 4px;
-  padding: 6px 10px 0;
-  /* min-width:0 + 允许子项收缩：窄屏时智能体名/场景 chip 走省略号，
-     而非把整行撑出 .input-box（曾溢出 33px 压到右侧面板上） */
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 0; flex-shrink: 0;
   min-width: 0;
 }
-.agent-edit-btn { color: var(--color-text); background: color-mix(in srgb, var(--color-primary) 8%, transparent); border-color: color-mix(in srgb, var(--color-primary) 20%, transparent); }
-.agent-edit-btn:hover { color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 16%, transparent); border-color: color-mix(in srgb, var(--color-primary) 38%, transparent); }
 
 /* ===== 截图按钮（对齐微信：主体点击即框选 + 右侧下拉箭头 = 隐藏窗口开关/快捷键设置） ===== */
 .shot-btn-group { display: inline-flex; align-items: stretch; position: relative; }
@@ -2005,12 +2003,10 @@
     background: var(--glass-bg);
   }
   .input-box { border-radius: 12px; }
-  /* ★ 移动端智能体切换移到输入框上方（用户拍板「智能体切换放到输入框上面区域」）。
-     桌面端这一条是常驻的（含智能体 + 编辑 + 场景 chip），移动端此前整条 display:none，
-     改为**保留智能体与编辑、隐藏场景 chip 的额外留白**，让工具条少一个按钮。 */
-  .input-agent-bar { display: flex; padding: 8px 10px 0; }
+  /* ★ 2026-12-15：智能体已并入下方工具条（全端一致），移动端不再有顶部整行。
+     去掉原贴顶 padding，保持 inline 段；编辑齿轮已移除。 */
+  .input-agent-bar { display: inline-flex; padding: 0; }
   .input-agent-bar .agent-trigger { max-width: 150px; }
-  .input-agent-bar .el-button.is-circle { width: 28px; height: 28px; }
   .input-textarea .el-textarea__inner { font-size: 15px; padding: 8px 8px; }
   .input-toolbar { padding: 4px 6px; gap: 3px; }
   .toolbar-left { display: flex; align-items: center; gap: 3px; }
@@ -2419,11 +2415,22 @@
 .model-select-btn:hover { border-color: var(--color-primary); }
 .model-select-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-select-btn { flex-shrink: 0; }
-/* 会话权限下拉：readonly 时整钮转警示橙，提醒当前会话处于受限模式 */
+/* 会话权限下拉：三档颜色区分（2026-12-15 去文字后颜色是唯一档位线索）
+   readonly 橙（受限）/ default 蓝（标准）/ all 红（全放行不确认）*/
 .perm-select-btn { max-width: 150px; }
+/* 纯图标档：圆形、居中、取消文字间距 */
+.perm-select-btn.perm-icon-only {
+  width: 30px; height: 30px; padding: 0;
+  justify-content: center; gap: 0;
+  border-radius: 50%;
+}
 .perm-select-btn.perm-readonly { color: #b45309; border-color: rgba(245, 158, 11, 0.45); }
 .perm-select-btn.perm-readonly:hover { border-color: #f59e0b; }
 [data-theme="dark"] .perm-select-btn.perm-readonly { color: #fbbf24; }
+.perm-select-btn.perm-default { color: var(--color-primary, #409eff); border-color: color-mix(in srgb, var(--color-primary, #409eff) 45%, transparent); }
+.perm-select-btn.perm-default:hover { border-color: var(--color-primary, #409eff); }
+.perm-select-btn.perm-all { color: #f56c6c; border-color: rgba(245, 108, 108, 0.5); }
+.perm-select-btn.perm-all:hover { border-color: #f56c6c; }
 .pop-perm-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .pop-perm-desc { font-size: 11px; color: var(--color-text-secondary); font-weight: 400; }
 .pop-perm-check { color: var(--color-primary); flex-shrink: 0; }
@@ -2691,7 +2698,8 @@
   box-shadow: 0 0 0 3px var(--color-primary-ring), var(--shadow-1);
 }
 .input-textarea .el-textarea__inner { padding: 10px 12px; }
-.input-agent-bar { padding: 4px 6px 0; }
+/* 智能体已并入工具条，不再贴顶（2026-12-15） */
+.input-agent-bar { padding: 0; }
 
 /* ── 滚动条：6px 细条 + 透明轨道，只在 hover 时显形 ── */
 .messages::-webkit-scrollbar,

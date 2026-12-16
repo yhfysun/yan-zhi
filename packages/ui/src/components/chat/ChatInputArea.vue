@@ -1,6 +1,7 @@
 <template>
   <div
     ref="inputAreaEl"
+    data-yz-id="chat-input-area"
     class="input-area"
     :class="{
       'is-mobile-collapsed': isMobileShell && !mobileExpanded,
@@ -181,38 +182,6 @@
 
     <div class="input-box" :class="{ focused: inputFocused, 'is-dragover': dragOver }">
 
-      <div v-if="!props.hideAgentBar" class="input-agent-bar">
-        <template v-if="!agentBarHidden">
-          <!-- 智能体选择器（openspec 8b）：按模式分组 + 搜索 + 折叠记忆 -->
-          <AgentPicker @select="onAgentSwitch" />
-          <WebConnectorPicker
-            v-if="agentStore.selectedId === 'a_builtin_web_connector_agent'"
-            @change="setWebConnectorSelection"
-          />
-          <el-tooltip content="编辑当前智能体" placement="top">
-            <el-button size="small" circle class="agent-edit-btn" @click="openEditAgent(agentStore.selectedAgent)">
-              <el-icon><Tools /></el-icon>
-            </el-button>
-          </el-tooltip>
-        </template>
-        <!-- 固定主智能体的模式仍然显示模式团队入口；团队不替代主智能体负责人。 -->
-        <ModeTeamPicker
-          @delegate="onTeamDelegate"
-          @use-tool="onTeamUseTool"
-        />
-        <!-- 场景标识（新会话草稿态显示，随首条消息注入场景提示词后不再出现） -->
-        <div
-          v-if="!agentBarHidden && currentScene && !store.currentConvId"
-          class="scene-chip"
-          :style="{ '--scene-color': currentScene.color }"
-          :title="currentScene.desc"
-        >
-          <el-icon :size="12"><component :is="currentScene.icon" /></el-icon>
-          <span class="scene-chip-label">{{ currentScene.label }}</span>
-          <el-icon class="scene-chip-close" :size="10" @click="clearScene"><Close /></el-icon>
-        </div>
-      </div>
-
       <!-- 7.3 任务运行中：输入区上方常驻一行运行指示 + 停止按钮。
            步骤数来自 task_plan/task_step 登记的任务计划（有就显示 步骤 x/y，没有就转圈+文案）。
            ★ 有计划时点击该行可展开/收缩「主任务步骤详情」（与浏览器预览里的 pageAgent 步骤悬浮卡是两回事）。
@@ -233,6 +202,22 @@
         <button type="button" class="run-stop-btn" title="停止任务" @click.stop="stopChat">
           <span class="run-stop-square" aria-hidden="true"></span>停止
         </button>
+        <!-- 顺便问（/btw，WorkBuddy 对标）：任务运行中问个不相干的小问题，不打断、不占任务上下文 -->
+        <button type="button" class="run-stop-btn btw-btn" title="顺带问一句，不打断当前任务" @click.stop="btwOpen = !btwOpen">
+          顺便问
+        </button>
+      </div>
+      <div v-if="store.streaming && btwOpen" class="btw-panel" @click.stop>
+        <div class="btw-row">
+          <input
+            v-model="btwQuestion"
+            class="btw-input"
+            placeholder="顺带问一句（不进入任务，也不打断它）"
+            @keyup.enter="askBtw"
+          />
+          <button type="button" class="btw-send" :disabled="btwBusy || !btwQuestion.trim()" @click="askBtw">{{ btwBusy ? '…' : '问' }}</button>
+        </div>
+        <div v-if="btwAnswer" class="btw-answer">{{ btwAnswer }}</div>
       </div>
       <!-- 运行进度条：登记了任务计划按 步骤x/y 填充；没计划走不定态流动条（表示"在跑，但无步骤可量"） -->
       <div v-if="store.streaming && !store.currentGoal" class="run-progress" :class="{ indeterminate: planTotal === 0 }" aria-hidden="true">
@@ -322,7 +307,7 @@
       <!-- ★ 移动端「默认小、点击变大」（用户拍板：默认 1 行，点击展开）：
            收起态给容器挂 `is-collapsed`，由 CSS 把 textarea 压成**恰好一行**
            （`.input-textarea .el-textarea__inner { height: 行高 + 内边距 }`），
-           聚焦后去掉该类 → textarea 回到 autosize 的 3~12 行。
+           聚焦后去掉该类 → textarea 回到 autosize 配置的行数（移动展开态 3~6 行）。
            ⚠️ 为什么不靠 autosize 的 minRows=1：Element Plus 算高度时用
            `value || placeholder`，本输入框 placeholder 较长（"输入消息，Enter 发送…"）
            → **placeholder 把 1 行顶成 2 行**，minRows 形同虚设（实测 taHeight 恒 40px）。
@@ -481,6 +466,34 @@
 
       <div class="input-toolbar">
         <div class="toolbar-left">
+          <!-- ★ 智能体选择器 + 场景标识：2026-12-15 从输入框上方整行挪到工具条内，
+               省掉一整行高度（用户实报「高度太高，智能体放下面选」）。编辑齿轮按用户要求移除。
+               v-if 语义原样保留；WebConnector/场景 chip 仍按条件出现。 -->
+          <div v-if="!props.hideAgentBar" class="input-agent-bar">
+            <template v-if="!agentBarHidden">
+              <AgentPicker @select="onAgentSwitch" />
+              <WebConnectorPicker
+                v-if="agentStore.selectedId === 'a_builtin_web_connector_agent'"
+                @change="setWebConnectorSelection"
+              />
+            </template>
+            <ModeTeamPicker
+              @delegate="onTeamDelegate"
+              @use-tool="onTeamUseTool"
+            />
+            <!-- 场景标识（新会话草稿态显示，随首条消息注入场景提示词后不再出现） -->
+            <div
+              v-if="!agentBarHidden && currentScene && !store.currentConvId"
+              class="scene-chip"
+              :style="{ '--scene-color': currentScene.color }"
+              :title="currentScene.desc"
+            >
+              <el-icon :size="12"><component :is="currentScene.icon" /></el-icon>
+              <span class="scene-chip-label">{{ currentScene.label }}</span>
+              <el-icon class="scene-chip-close" :size="10" @click="clearScene"><Close /></el-icon>
+            </div>
+          </div>
+
           <!-- 上下文用量胶囊（2026-12-11 分工调整）：
                · 桌面/Web → 移到**应用底部状态栏**（AppStatusBar），与运行统计并排，工具条不再挂它；
                · 移动端 → 仍留在工具条左下（移动端不渲染底部状态栏，TabBar 占了那一条）。
@@ -518,10 +531,10 @@
             <div class="plus-menu-wrap" :class="{ 'is-mobile-shell': isMobileShell }" @mouseleave="scheduleCloseSub">
               <div class="plus-menu">
                 <!-- ★★ 原第一项「助手」（hover 展开助手列表 + 点击切换）已删除：
-                     它与**输入框上方**的 `.input-agent-bar` 智能体下拉是同一个动作
+                     它与工具条里的 `.input-agent-bar` 智能体下拉是同一个动作
                      （都调 agentStore.select / onAgentSwitch），属于"同一动作两个入口"。
-                     用户 2026-08-21 拍板的口径是「智能体切换移到输入框上方」，
-                     所以保留上方下拉、去掉这里这份（2026-09-21 复核确认冗余）。 -->
+                     2026-12-15 智能体选择器已从输入框上方整行挪到**下方工具条**，
+                     这里仍不重复放（2026-09-21 复核确认冗余）。 -->
                 <div class="plus-menu-item" :class="{ 'has-sub-open': hoverSub === 'skills' }" @mouseenter="openSubHover('skills', $event)" @click="openSub('skills', $event)">
                   <span class="plus-menu-ic"><el-icon><Files /></el-icon></span>
                   <div class="plus-menu-info">
@@ -616,7 +629,7 @@
                         :key="s.id"
                         class="plus-menu-item"
                         :class="{ 'is-active': mountedSkillIds.includes(s.id) }"
-                        @click="toggleSkillMount(s.id)"
+                        @click="toggleSkillMountLive(s.id)"
                       >
                         <span class="plus-menu-ic"><el-icon><Files /></el-icon></span>
                         <div class="plus-menu-info">
@@ -843,12 +856,20 @@
           <!-- 会话级工具权限：选择值持久化到 conversation.permission_mode，后端按此裁剪/拦截写类工具 -->
           <el-popover placement="top-end" :width="250" trigger="click" :show-arrow="false">
             <template #reference>
-              <!-- 注意：tooltip 不能套在 button 外层——会吃掉事件导致 popover 点不开。
-                   同模型下拉的坑，见下方 model-select-btn 注释。改用 title 属性。 -->
-              <button type="button" class="model-select-btn perm-select-btn" :class="{ 'perm-readonly': store.permissionMode === 'readonly' }" title="工具权限：限制智能体能执行的操作范围">
-                <el-icon :size="13"><Lock /></el-icon>
-                <span class="model-select-name">{{ permissionLabel }}</span>
-                <el-icon :size="11"><ArrowDown /></el-icon>
+              <!-- ★ 2026-12-15：去掉常显文字，只留锁图标 + 三档颜色区分，
+                   hover 用 title 显示完整档位名+说明（用户实报「权限的字不用这么长，用颜色区分 hover 显示」）。
+                   ★ tooltip 不能套在 button 外层——会吃掉事件导致 popover 点不开（源码既有坑），故用 title。 -->
+              <button
+                type="button"
+                class="model-select-btn perm-select-btn perm-icon-only"
+                :class="{
+                  'perm-readonly': store.permissionMode === 'readonly',
+                  'perm-default': store.permissionMode === 'default',
+                  'perm-all': store.permissionMode === 'all',
+                }"
+                :title="`工具权限：${permissionLabel} —— ${PERMISSION_OPTIONS.find((p) => p.value === store.permissionMode)?.desc || ''}`"
+              >
+                <el-icon :size="15"><Lock /></el-icon>
               </button>
             </template>
             <div class="pop-select-list">
@@ -1074,7 +1095,7 @@ import {
 import {
   FolderOpened, ArrowDown, ArrowRight, Connection, Files, UploadFilled, User, EditPen, Cpu, Setting, Plus, Camera,
   Promotion, Close, Lock, Check, Picture, Document, Tickets, Box, VideoCamera, VideoPause, Headset, Memo, ChatDotRound,
-  Operation, Search, Link, Delete, Clock, Tools, Coin, DocumentAdd, Aim, FolderAdd, CopyDocument, DocumentCopy, Loading, CaretRight, Odometer, Star, View, Download, Microphone,
+  Operation, Search, Link, Delete, Clock, Coin, DocumentAdd, Aim, FolderAdd, CopyDocument, DocumentCopy, Loading, CaretRight, Odometer, Star, View, Download, Microphone,
 } from '@element-plus/icons-vue';
 import { activeMode, isFixedAgentMode } from '../../stores/mode';
 import { useChat } from '../../composables/chat/useChat';
@@ -1111,8 +1132,8 @@ const agentSwitchBlocked = computed(() => agentBarHidden.value);
 
 const {
   inputFocused, workspaceDir, hasWorkspaceDir, clearWorkspaceDir, showWorkspaceDir, showMount, store, showSkills, mountedSkillIds,
-  skillStore, skillSearch, filteredSkillStore, toggleSkillMount,
-  triggerFileUpload, input, inputRef, send, sending, agentStore, onAgentSwitch, openEditAgent, modelGroups,
+  skillStore, skillSearch, filteredSkillStore, toggleSkillMountLive,
+  triggerFileUpload, input, inputRef, send, sending, agentStore, onAgentSwitch, modelGroups,
   webConnectorSelection, setWebConnectorSelection,
   currentScene, clearScene,
   selectedModelId, onModelChange, openPlatformConfig, startNewChat, uploadedFiles, stopChat,
@@ -1142,6 +1163,27 @@ function onTeamUseTool(name: string): void {
   const prefix = input.value.trim() ? `${input.value.trim()}\n\n` : '';
   input.value = `${prefix}请使用工具 \`${name}\` 完成：`;
   void nextTick(() => inputRef.value?.focus?.());
+}
+
+// 顺便问（/btw）：独立小问答，不落库不打断；任务收尾后弹层自然消失（面板只在 streaming 时渲染）
+const btwOpen = ref(false);
+const btwQuestion = ref('');
+const btwAnswer = ref('');
+const btwBusy = ref(false);
+async function askBtw() {
+  const cid = store.currentConvId;
+  const q = btwQuestion.value.trim();
+  if (!cid || !q || btwBusy.value) return;
+  btwBusy.value = true;
+  btwAnswer.value = '';
+  try {
+    const r = await api.post<{ answer: string }>('/llm/tasks/btw', { conversationId: cid, question: q });
+    btwAnswer.value = String((r as any)?.data?.answer || '') || '（空回答）';
+  } catch (e: any) {
+    ElMessage.error(e?.message || '侧问失败');
+  } finally {
+    btwBusy.value = false;
+  }
 }
 const computerControlPaused = computed(() => computerUseStore.isPaused(store.currentConvId || ''));
 // 任务预算（¥）：会话级临时覆盖，留空/0=跟随全局。发送时随 params.taskBudget 下发。
@@ -1379,11 +1421,14 @@ watch(() => props.compact, (v) => { if (v) compactExpanded.value = false; });
 
 // ★ 2026-10-28：上限从 12 行收到 6 行（用户实报"输入框能长到半个屏幕"）。
 //   长内容走"自动转附件"（LONG_INPUT_THRESHOLD），不需要靠输入框硬撑高度。
+// ★ 2026-12-15：桌面默认行数 3→2（用户「还能再矮点」）。原因：placeholder 至少占 2 行
+//   （见上方 textarea 注释：minRows=1 实测被 placeholder 顶成 40px），所以 2 行是"看着不空又不浪费"的
+//   最矮稳态；聚焦输入长文本仍 autosize 到 6 行，不影响书写。移动/轨迹展开态保持 3 行不变。
 const inputAutosize = computed(() => {
-  // 桌面普通态（非移动、非轨迹）恒 3 行；移动/轨迹按各自展开态在 1↔3 行之间切。
+  // 桌面普通态（非移动、非轨迹）恒 2 行；移动/轨迹按各自展开态在 1↔3 行之间切。
   if (isMobileShell.value) return mobileExpanded.value ? { minRows: 3, maxRows: 6 } : { minRows: 1, maxRows: 1 };
   if (props.compact) return compactExpanded.value ? { minRows: 3, maxRows: 6 } : { minRows: 1, maxRows: 1 };
-  return { minRows: 3, maxRows: 6 };
+  return { minRows: 2, maxRows: 6 };
 });
 
 /**
@@ -3305,6 +3350,33 @@ onBeforeUnmount(() => {
 .run-stop-btn:hover { filter: brightness(0.92); }
 .run-stop-square { width: 7px; height: 7px; border-radius: 1px; background: currentColor; }
 .run-elapsed { font-variant-numeric: tabular-nums; color: var(--color-text); }
+
+/* 顺便问（/btw）：中性色按钮（不用危险红）+ 独立弹层 */
+.btw-btn { background: var(--color-surface-raised, rgba(255, 255, 255, 0.12)); color: var(--color-text); }
+.btw-panel {
+  margin-top: 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  background: var(--color-surface);
+}
+.btw-row { display: flex; gap: 8px; align-items: center; }
+.btw-input {
+  flex: 1; min-width: 0; height: 28px; padding: 0 10px;
+  border: 1px solid var(--color-border); border-radius: 8px;
+  background: transparent; color: var(--color-text); font-size: var(--font-size-sm);
+  outline: none;
+}
+.btw-input:focus { border-color: var(--color-primary); }
+.btw-send {
+  height: 28px; padding: 0 14px; border: none; border-radius: 8px;
+  background: var(--color-primary); color: #fff; font-weight: 600; cursor: pointer;
+}
+.btw-send:disabled { opacity: 0.5; cursor: default; }
+.btw-answer {
+  margin-top: 8px; font-size: var(--font-size-sm); line-height: 1.6;
+  color: var(--color-text); white-space: pre-wrap; word-break: break-word;
+}
 
 /* 运行进度条：紧贴运行指示行下方，3px 细条（对齐设计稿「气泡 hover 操作 + 状态」卡）。
    有任务计划 → 按 步骤x/y 填充；无计划 → indeterminate 流动条（在跑但无步骤可量）。 */

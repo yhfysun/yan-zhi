@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// 舆情页真实挂载守门测试：两 tab / 文章走应用内浏览器 / 摘要已入库 / 图表带坐标轴。
+// 舆情页真实挂载守门测试：两 tab / 文章走应用内正文阅读器 / 摘要已入库 / 图表带坐标轴。
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { createApp, h, nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
@@ -44,11 +44,25 @@ const RECORDS = [{
   published_at: Date.now(), companies: [],
   sentiment: 'positive', score: 1, method: 'rule',
 }];
+const ARTICLE = {
+  item: {
+    id: 'n1', title: '测试文章', summary: '这是一段已入库的摘要内容', source: '中国新闻网',
+    category: 'finance' as const, categoryLabel: '舆情',
+    publishedAt: RECORDS[0].published_at, url: RECORDS[0].url,
+  },
+  blocks: [{ type: 'paragraph' as const, text: '这是提取后的正文段落。' }],
+  coverImage: '',
+  contentStatus: 'full' as const,
+  fetchedAt: Date.now(),
+  copyrightNote: '',
+};
 
 beforeEach(() => {
   document.body.innerHTML = '';
   vi.restoreAllMocks();
   vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+    // ★ /news/article 必须排在 /news 之前：舆情正文提取复用资讯流同一路由
+    if (url.includes('/news/article')) return { data: ARTICLE };
     if (url.includes('/companies')) return { data: [] };
     if (url.includes('/trend')) return { data: { trend: POINTS, counts: COUNTS } };
     if (url.includes('/news')) return { data: RECORDS };
@@ -94,7 +108,7 @@ describe('舆情分析页（真实挂载）', () => {
     app.unmount();
   });
 
-  it('★ 文章点击走应用内浏览器，不再 target=_blank 拉起系统浏览器', async () => {
+  it('★ 文章点击走应用内正文阅读，不再借道聊天预览窗拽走视图', async () => {
     const { app, host } = await mountPage();
     const link = host.querySelector('.sentiment-news-title') as HTMLAnchorElement | null;
     expect(link).toBeTruthy();
@@ -103,9 +117,18 @@ describe('舆情分析页（真实挂载）', () => {
     const openSpy = vi.spyOn(window, 'open').mockImplementation(() => null);
     link!.click();
     await settle();
-    expect(openBrowserUrlMock).toHaveBeenCalledTimes(1);
-    expect(openBrowserUrlMock).toHaveBeenCalledWith(RECORDS[0].url, RECORDS[0].title);
+    // 旧路径（openBrowserUrl → 聊天预览窗，会把用户拽进办公会话）必须保持禁用
+    expect(openBrowserUrlMock).not.toHaveBeenCalled();
     expect(openSpy).not.toHaveBeenCalled();
+    // 阅读器覆盖层挂在 body（Teleport），显示提取后的正文标题与段落
+    const overlay = document.querySelector('.sentiment-reader-overlay');
+    expect(overlay).toBeTruthy();
+    expect(document.querySelector('#news-reader-title')?.textContent).toContain('测试文章');
+    expect(document.querySelector('.news-reader-body')?.textContent).toContain('提取后的正文段落');
+    // 「返回资讯」关闭覆盖层，回到舆情列表
+    (overlay!.querySelector('.news-reader-back') as HTMLButtonElement).click();
+    await settle();
+    expect(document.querySelector('.sentiment-reader-overlay')).toBeNull();
     app.unmount();
   });
 

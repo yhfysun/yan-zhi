@@ -35,6 +35,7 @@ export const embeddedModeManifest: PluginManifest = {
       desc: '板卡 · 编译烧录 · 串口调试 · 协议曲线 · 实验证据',
       route: '/embedded',
       desktopOnly: true,
+      fallbackAgent: 'a_builtin_code_agent',
       chatPlacement: 'side',
     },
     routes: [

@@ -67,6 +67,11 @@ export { CallAgentTool } from './call-agent';
 export { RouteAgentTool } from './route-agent';
 export { AgentSearchTool } from './agent-search';
 export { TeamListTool } from './team-list';
+export {
+  TeamBlackboardReadTool,
+  TeamBlackboardWriteTool,
+  TeamConnectTool,
+} from './team-collaboration';
 export { ListSubAgentsTool } from './list-sub-agents';
 export { GetSubTaskDetailTool } from './get-sub-task-detail';
 export { SpawnSubAgentTool } from './spawn-sub-agent';
@@ -146,6 +151,11 @@ import { CallAgentTool } from './call-agent';
 import { RouteAgentTool } from './route-agent';
 import { AgentSearchTool } from './agent-search';
 import { TeamListTool } from './team-list';
+import {
+  TeamBlackboardReadTool,
+  TeamBlackboardWriteTool,
+  TeamConnectTool,
+} from './team-collaboration';
 import { ListSubAgentsTool } from './list-sub-agents';
 import { GetSubTaskDetailTool } from './get-sub-task-detail';
 import { SpawnSubAgentTool } from './spawn-sub-agent';
@@ -240,6 +250,9 @@ export function registerBuiltInTools(registry: ToolRegistry): void {
   registry.register(new RouteAgentTool());
   registry.register(new AgentSearchTool());
   registry.register(new TeamListTool());
+  registry.register(new TeamBlackboardReadTool());
+  registry.register(new TeamBlackboardWriteTool());
+  registry.register(new TeamConnectTool());
   // 子智能体列表查询工具（E7b）—— 让 LLM 动态发现可用子智能体及其 ID
   registry.register(new ListSubAgentsTool());
   // 子任务执行详情查询（2026-10-09）：编排者分析子智能体失败原因用；实际执行由 server executeTool 拦截

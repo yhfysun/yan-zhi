@@ -90,6 +90,7 @@ const commands: PaletteItem[] = [
   { id: 'switch-project', label: '切换项目目录…', icon: FolderOpened, run: () => openProjectSwitcher() },
   { id: 'open-project', label: '打开新项目…', hint: '选择电脑目录', icon: FolderOpened, run: () => emit('open-new') },
   { id: 'settings-env', label: '打开设置：开发环境', icon: Setting, run: () => setView('run') },
+  { id: 'designer-eye', label: '圈选界面元素改进（本应用）', icon: Aim, run: () => window.dispatchEvent(new Event('yz:open-designer-eye')) },
 ];
 
 const filteredCommands = computed<PaletteItem[]>(() => {

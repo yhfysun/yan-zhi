@@ -39,6 +39,28 @@
           <span class="trw-status-meta" :title="updatedAtText">{{ updatedAtText }}</span>
         </div>
 
+        <div class="trw-tabs" role="tablist" aria-label="任务视图">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="viewMode === 'messages'"
+            :class="{ active: viewMode === 'messages' }"
+            @click="viewMode = 'messages'"
+          >
+            执行记录
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="viewMode === 'graph'"
+            :class="{ active: viewMode === 'graph' }"
+            @click="viewMode = 'graph'"
+          >
+            执行图谱
+          </button>
+        </div>
+
+        <template v-if="viewMode === 'messages'">
         <!-- 任务计划进度（有计划时展示，与主窗口 task_plan 同源） -->
         <div v-if="plan" class="trw-plan">
           <div class="trw-plan-title">{{ plan.title || '任务计划' }}</div>
@@ -69,6 +91,8 @@
             <div class="trw-msg-bubble">{{ m.content }}</div>
           </div>
         </div>
+        </template>
+        <ExecutionGraphPanel v-else :conversation-id="convId" />
       </template>
     </div>
   </ChildWindowFrame>
@@ -84,6 +108,7 @@ import {
 import ChildWindowFrame from '../components/workbench/ChildWindowFrame.vue';
 import { closeSelfWindow, isChildWindowContext } from '../utils/childWindow';
 import { api } from '../api/client';
+import ExecutionGraphPanel from '../components/chat/ExecutionGraphPanel.vue';
 
 interface PlanStep { title: string; description?: string; status?: string }
 interface Plan { title?: string; steps: PlanStep[] }
@@ -101,6 +126,7 @@ const plan = ref<Plan | null>(null);
 const messages = ref<TrwMsg[]>([]);
 const loadError = ref('');
 const msgListRef = ref<HTMLElement | null>(null);
+const viewMode = ref<'messages' | 'graph'>('messages');
 
 const STATUS_LABELS: Record<string, string> = {
   running: '执行中',
@@ -270,6 +296,38 @@ onBeforeUnmount(stopPoll);
 .trw-status-label { color: var(--el-text-color-primary, #1e293b); }
 .trw-status-meta { font-size: 11.5px; opacity: 0.85; }
 .trw-spacer { flex: 1; }
+
+.trw-tabs {
+  flex-shrink: 0;
+  display: flex;
+  gap: 2px;
+  padding: 5px 12px 0;
+  border-bottom: 1px solid var(--glass-border, color-mix(in srgb, var(--color-text) 8%, transparent));
+}
+.trw-tabs button {
+  position: relative;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  color: var(--el-text-color-secondary, #64748b);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.trw-tabs button.active {
+  color: var(--el-color-primary, #d84a2b);
+  font-weight: 600;
+}
+.trw-tabs button.active::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 0;
+  height: 2px;
+  border-radius: 1px 1px 0 0;
+  background: var(--el-color-primary, #d84a2b);
+}
 
 /* ===== 任务计划 ===== */
 .trw-plan {

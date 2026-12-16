@@ -91,6 +91,11 @@ export function formatAnnotationBlock(
       // 组件路径只有 dev 构建能反查（Vue 的 __file 仅 dev 注入）—— 没有就整行省略，不留空字段
       if (a.componentFile) lines.push(`    组件：${a.componentFile}`);
       if (a.selector) lines.push(`    选择器：${a.selector}`);
+      // 样式微调（2026-12-15）：用户在页面里实时调过、确认过效果的属性变更，必须原样落源码
+      if (a.styleEdits?.length) {
+        lines.push('    属性变更（改前 → 改后，用户已在页面上实时预览确认）：');
+        a.styleEdits.forEach((se) => lines.push(`      - ${se.prop}: ${se.before} → ${se.after}`));
+      }
     }
     lines.push(`    评论：${a.comment}`);
     if (a.additionalAnchors?.length) {
@@ -108,6 +113,11 @@ export function formatAnnotationBlock(
   if (fullPage) {
     lines.push('');
     lines.push(`${ARCHIVE_PREFIX} ${fullPage}`);
+  }
+
+  if (items.some((it) => it.styleEdits?.length)) {
+    lines.push('');
+    lines.push('处理要求：上面带「属性变更」的批注请把变更落到源码（组件文件内对应样式或内联 style），不要只改运行时 inline style；有组件路径优先按组件路径定位。');
   }
 
   return lines.join('\n');

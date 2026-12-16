@@ -37,7 +37,7 @@ describe('DramaWorkbench dual-mode contract', () => {
   it('closes stale agent editing when switching modes', () => {
     expect(USE_CHAT).toMatch(/watch\(activeMode,[\s\S]{0,220}showAgentEdit\.value = false/);
     expect(USE_CHAT).toMatch(/watch\(activeMode,[\s\S]{0,260}editingAgent\.value = null/);
-    expect(USE_CHAT).toContain('if (syncConv && isFixedAgentMode(activeMode.value))');
+    expect(USE_CHAT).toContain('!fromModePreset && isFixedAgentMode(activeMode.value)');
   });
 
   it('starts production in the director workspace instead of navigating to chat-detail', () => {

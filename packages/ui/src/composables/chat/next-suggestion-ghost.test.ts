@@ -30,7 +30,10 @@ describe('ghost 显示判据', () => {
   });
 
   it('★ 有 ghost 时 placeholder 让位', () => {
-    expect(INPUT).toMatch(/:placeholder="ghostVisible \? '' : inputPlaceholder"/);
+    // 占位符后来叠了「AI 已暂停」前置态（computerControlPaused 三元），契约不变：
+    // 无论哪层前置态，有 ghost 时 placeholder 都必须让位为空串
+    expect(INPUT).toMatch(/ghostVisible \? '' : inputPlaceholder/);
+    expect(INPUT).not.toMatch(/:placeholder="inputPlaceholder"/);
   });
 });
 

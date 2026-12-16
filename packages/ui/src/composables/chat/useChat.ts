@@ -191,20 +191,79 @@ function createChat() {  const router = useRouter();
   const askMultiSelect = computed(
     () => !!store.pendingQuestion?.multiSelect && !!store.pendingQuestion?.options?.length,
   );
+  // ★ 候选问题交互优化（2026-12-15）：
+  //   ① 多选按**点选顺序**作答（顺序即优先级，提交时按此序 join）；
+  //   ② 已选 chip 可就地改字（提交改后文本）与 ↑↓ 调序、× 取消；
+  //   ③ 选项超过 ASK_COLLAPSE_AFTER 个默认折叠，展开后可收回。
+  const ASK_COLLAPSE_AFTER = 6;
+  const askOrder = ref<number[]>([]);                 // 点选顺序（存选项下标）
+  const askEdited = ref<Record<number, string>>({});  // 就地改字后的文本
+  const askCollapseOpen = ref(false);
+  const askEditIdx = ref(-1);                         // 正在编辑的选项下标（-1 无）
+  const askEditText = ref('');
+  const askOptions = computed(() => store.pendingQuestion?.options || []);
+  const askOverflow = computed(() => askOptions.value.length > ASK_COLLAPSE_AFTER);
+  const askVisibleOptions = computed(() =>
+    !askOverflow.value || askCollapseOpen.value
+      ? askOptions.value.map((opt, i) => ({ opt, i }))
+      : askOptions.value.slice(0, ASK_COLLAPSE_AFTER).map((opt, i) => ({ opt, i })),
+  );
+  // 已选（按点选顺序、剔除已取消的），文字取编辑后版本
+  const askSelectedItems = computed(() =>
+    askOrder.value
+      .filter((i) => askChecked.value[i] && i < askOptions.value.length)
+      .map((i) => ({ idx: i, text: askEdited.value[i] ?? askOptions.value[i] })),
+  );
+  function toggleAskOption(i: number) {
+    if (askChecked.value[i]) {
+      askChecked.value[i] = false;
+      askOrder.value = askOrder.value.filter((x) => x !== i);
+    } else {
+      askChecked.value[i] = true;
+      askOrder.value.push(i);
+    }
+  }
+  function moveAskChip(pos: number, dir: -1 | 1) {
+    const j = pos + dir;
+    if (j < 0 || j >= askOrder.value.length) return;
+    const arr = [...askOrder.value];
+    [arr[pos], arr[j]] = [arr[j], arr[pos]];
+    askOrder.value = arr;
+  }
+  function startAskEdit(idx: number) {
+    askEditIdx.value = idx;
+    askEditText.value = askEdited.value[idx] ?? askOptions.value[idx] ?? '';
+  }
+  function saveAskEdit() {
+    if (askEditIdx.value >= 0) {
+      const t = askEditText.value.trim();
+      if (t) askEdited.value[askEditIdx.value] = t;
+    }
+    askEditIdx.value = -1;
+    askEditText.value = '';
+  }
+  function cancelAskEdit() {
+    askEditIdx.value = -1;
+    askEditText.value = '';
+  }
   function resetAskForm() {
     askText.value = '';
     askSupplement.value = '';
     askSingle.value = '';
     askChecked.value = [];
     askShowText.value = false;
+    askOrder.value = [];
+    askEdited.value = {};
+    askCollapseOpen.value = false;
+    cancelAskEdit();
   }
   function onAskSubmit() {
     const q = store.pendingQuestion;
     if (!q) return;
     let answer = '';
     if (askMultiSelect.value) {
-      const sel = (q.options || []).filter((_, i) => askChecked.value[i]);
-      answer = sel.join('、');
+      // ★ 按用户点选/调整后的顺序 join（顺序即优先级），文字取就地编辑后的版本
+      answer = askSelectedItems.value.map((it) => it.text).join('、');
     } else if (q.options?.length) {
       answer = askSingle.value;
     }
@@ -2657,9 +2716,13 @@ async function healStalePlatform() {
 
   /** syncConv=false：只切选中智能体+模型，不回写当前会话（模式切换恢复用——
    *  此刻 currentConvId 还是旧模式的会话，回写会把新模式智能体绑到旧会话上，
-   *  造成「助手随模式切换串会话」）。 */
-  function onAgentSwitch(id: string, syncConv = true) {
-    if (syncConv && isFixedAgentMode(activeMode.value)) {
+   *  造成「助手随模式切换串会话」）。
+   *  fromModePreset=true：来自**该模式自己预设**的程序化切换（开发模式任务模板卡、
+   *  任务类型专属智能体等）。固定角色模式挡的是「用户在输入区随手换人」，挡不住
+   *  模式自己设计好的角色卡——2026-12-15 实测：dev 模式点「读懂项目」等卡片
+   *  被这条闸拦死，弹「已绑定固定助手」，模式内卡片全不可用。 */
+  function onAgentSwitch(id: string, syncConv = true, fromModePreset = false) {
+    if (syncConv && !fromModePreset && isFixedAgentMode(activeMode.value)) {
       ElMessage.info('当前工作台已绑定固定助手，不能切换智能体');
       return;
     }
@@ -2726,7 +2789,8 @@ async function healStalePlatform() {
       ElMessage.warning(`任务模式「${spec.label}」的专属智能体未安装（${target}），已沿用当前智能体`);
       return false;
     }
-    onAgentSwitch(target);
+    // 任务类型的专属智能体 = 业务设计好的预设，不算「用户随手换人」，固定角色模式也放行
+    onAgentSwitch(target, true, true);
     if (!store.currentConvId) syncMountsToAgent(target);
     return true;
   }
@@ -4959,6 +5023,26 @@ ${q.text}
 
   async function delMsg(msg: Message) { await store.deleteMessage(msg.id); }
 
+  // 从任意轮分叉出新会话（WorkBuddy Fork 对标，2026-12-15）：沿用本会话配置与截至该条消息（含）的上下文，
+  // 分叉出的新会话独立推进，可与原会话并排比较两种方案。
+  async function forkFrom(msg: Message) {
+    const cid = store.currentConvId;
+    if (!cid || !msg?.id) return;
+    try {
+      const r = await api.post<{ conversation: { id: string }; copiedMessages: number }>(
+        `/conversations/${cid}/fork`,
+        { fromMessageId: msg.id },
+      );
+      const newId = String((r as any)?.data?.conversation?.id || '');
+      if (!newId) throw new Error('服务端未返回新会话');
+      await store.loadConversations();
+      await selectConv(newId);
+      ElMessage.success(`已分叉为新会话（沿用 ${(r as any).data.copiedMessages} 条消息）`);
+    } catch (e: any) {
+      ElMessage.error(e?.message || '分叉失败');
+    }
+  }
+
   function openConvMenu(e: MouseEvent, conv: Conversation) {
     // 2026-10-24：再次右击同一会话 = 收起（toggle，与任务列表 / 运维资源树同规则）。
     // 判据 = 菜单已开且目标就是这一条；文档 mousedown 已排除右键，不会被提前关掉。
@@ -5223,10 +5307,41 @@ ${q.text}
     }
     showMount.value = false;
   }
-  async function saveSkills() {
-    if (store.currentConvId) {
-      await store.updateConversation(store.currentConvId, { skillIds: [...mountedSkillIds.value] });
+  async function persistMountedSkills(addedIds: string[] = []) {
+    const cid = store.currentConvId;
+    if (!cid) return;
+    const ids = [...mountedSkillIds.value];
+    await store.updateConversation(cid, { skillIds: ids });
+    if (!addedIds.length || !store.isConvStreaming(cid)) return;
+    const res = await api.post<{ status: string; duplicate?: boolean }>(
+      `/runtime-context/conversations/${encodeURIComponent(cid)}/updates`,
+      { action: 'append-skills', skillIds: addedIds },
+    );
+    if ('error' in res) {
+      ElMessage.warning(`Skill 已挂载，但未能热追加到当前任务：${res.error}`);
+      return;
     }
+    if (res.data?.status === 'queued') {
+      ElMessage.success(res.data.duplicate
+        ? '追加的 Skill 已在下一步队列中'
+        : `已追加 ${addedIds.length} 个 Skill，下一步生效`);
+    }
+  }
+
+  async function toggleSkillMountLive(id: string) {
+    const added = !mountedSkillIds.value.includes(id);
+    toggleSkillMount(id);
+    await persistMountedSkills(added ? [id] : []);
+  }
+
+  async function saveSkills() {
+    const cid = store.currentConvId;
+    const before = cid
+      ? (store.conversations.find((conv) => conv.id === cid)?.skillIds || [])
+      : [];
+    const after = [...mountedSkillIds.value];
+    const added = after.filter((id) => !before.includes(id));
+    await persistMountedSkills(added);
     showSkills.value = false;
   }
 
@@ -5234,6 +5349,8 @@ ${q.text}
     store, platformStore, mcpStore, skillStore, agentStore, authStore, spaceStore, fileStore, distillStore, isMobile,
     showDistill, distillMessages, distillUserMsg, distillAssistantMsg,
     askText, askSupplement, askSingle, askChecked, askShowText, askDialogVisible, askMultiSelect, resetAskForm, onAskSubmit, onAskSkip, onAskDialogClose,
+    askOptions, askOverflow, askCollapseOpen, askVisibleOptions, askSelectedItems, askEditIdx, askEditText,
+    toggleAskOption, moveAskChip, startAskEdit, saveAskEdit, cancelAskEdit, ASK_COLLAPSE_AFTER,
     confirmText, confirmSingle, confirmChecked, confirmShowText, confirmSupplement, confirmSupplementOpen, confirmDialogVisible, confirmCurrentPage, confirmMultiSelect, resetConfirmForm, onConfirmNext, onConfirmPrev, onConfirmSkip, onConfirmDialogClose,
     platformConfigSaving, manualPlatformConfigVisible, platformConfigEditId, platformConfigForm, platformConfigDialogVisible, resetPlatformConfigForm, openPlatformConfig, onPlatformConfigSubmit, onPlatformConfigCancel, onPlatformConfigClose,
     input, inputFocused, inputRef, fileInputRef, uploadedFiles,
@@ -5290,7 +5407,7 @@ ${q.text}
     toolResultIndex, getToolResultUncached,
     isToolResultDone, requestToolResult, openToolItem,
     roundMetaOf, roundDetailsLoaded, requestRoundDetails, requestSubAgentDetails,
-    copyMsg, editMsg, quoteMsg, delMsg, openConvMenu, closeCtxMenu, togglePin, startRename, commitRename, deleteConv, toggleConvSelect, batchSelectAll, batchDeleteConvs,
+    copyMsg, editMsg, quoteMsg, delMsg, forkFrom, openConvMenu, closeCtxMenu, togglePin, startRename, commitRename, deleteConv, toggleConvSelect, batchSelectAll, batchDeleteConvs,
     // 会话生命周期（2026-10-16 归档 + 回收站）
     archiveConv, restoreConv, purgeConv, loadLifecycleLists, archivedConversations, trashedConversations,
     archiveAllInSpace,
@@ -5301,7 +5418,7 @@ ${q.text}
     quotedUrls, pinnedQuotedUrls, allQuotedUrls, addQuotedUrl, removeQuotedUrl, toggleUrlPin,
     quotedMessages, removeQuotedMessage, toggleQuotePin, LONG_INPUT_THRESHOLD,
     sceneMode, currentScene, sceneSkillCount, setScene, clearScene,
-    saveMountToDb, saveMount, saveSkills,
+    saveMountToDb, saveMount, saveSkills, toggleSkillMountLive,
   };
 }
 

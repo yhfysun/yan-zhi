@@ -32,6 +32,9 @@
         <el-button v-if="pluginStore.canInstall" @click="onOpenTemplate">
           <el-icon style="margin-right: 5px"><Document /></el-icon>开发模板
         </el-button>
+        <el-button v-if="pluginStore.canInstall" @click="openAiExtensionBuilder">
+          <el-icon style="margin-right: 5px"><MagicStick /></el-icon>AI 生成扩展
+        </el-button>
         <el-button v-if="pluginStore.canInstall" type="primary" @click="onInstall">
           <el-icon style="margin-right: 5px"><Upload /></el-icon>安装插件 (.yzp)
         </el-button>
@@ -380,7 +383,7 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Search, Document, Upload, Box, Collection, UploadFilled, Share, Mouse, Close } from '@element-plus/icons-vue';
+import { Search, Document, Upload, Box, Collection, UploadFilled, Share, Mouse, Close, MagicStick } from '@element-plus/icons-vue';
 import { useResizable } from '../../composables/useResizable';
 import { usePluginStore, type PluginInfo } from '../../stores/plugin';
 import { plainRect } from '../../composables/pluginWindowHotkeys';
@@ -388,6 +391,7 @@ import { api } from '../../api/client';
 import type { PluginManifest, PluginWindowContribution } from '@yan-zhi/core';
 
 import { useAuthStore } from '../../stores/auth';
+import { useChatStore } from '../../stores/chat';
 import ResourceAclDialog from '../common/ResourceAclDialog.vue';
 import ComputerUseStatusPanel from '../computer-use/ComputerUseStatusPanel.vue';
 
@@ -397,6 +401,7 @@ const aclVisible = ref(false);
 const aclTarget = ref<{ id: string; name: string } | null>(null);
 const canManagePlugins = computed(() => authStore.hasPermission('admin.permission.manage'));
 const pluginStore = usePluginStore();
+const chatStore = useChatStore();
 const router = useRouter();
 const keyword = ref('');
 const configOpen = ref(false);
@@ -404,6 +409,18 @@ const configText = ref('');
 const configPlugin = ref<PluginInfo | null>(null);
 const detailOpen = ref(false);
 const detailContent = ref('');
+
+function openAiExtensionBuilder() {
+  chatStore.pendingPrefill = [
+    '请为言智设计并生成一个插件扩展。',
+    '先判断现有工具、Skill 或工作流是否已经能满足；若必须新增，再明确插件目标、入口和权限，调用 create_plugin_draft 写入隔离草稿。',
+    '草稿不能自动启用，完成后说明我在「插件管理」中该如何审核和安装。',
+    '',
+    '扩展需求：',
+  ].join('\n');
+  chatStore.petAutoSend = false;
+  void router.push('/chat');
+}
 
 // 安装向导状态
 const installOpen = ref(false);

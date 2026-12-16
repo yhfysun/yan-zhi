@@ -27,7 +27,7 @@ import {
 const DRAIN_INTERVAL_MS = 120;
 
 type Notify = (text: string) => void;
-export type BrowserAnnotationMode = 'element' | 'text';
+export type BrowserAnnotationMode = 'element' | 'text' | 'style';
 
 function browserApi(): any {
   return typeof window !== 'undefined' ? (window as any).electronAPI?.browserView : null;
@@ -85,6 +85,13 @@ export function useBrowserAnnotation(scope: string, notify?: Notify) {
             }
           : { x: 0, y: 0, w: 0, h: 0 },
         comment: String(it.comment).trim(),
+        styleEdits: Array.isArray(it.styleEdits) && it.styleEdits.length
+          ? it.styleEdits.map((se: any) => ({
+              prop: String(se?.prop || ''),
+              before: String(se?.before ?? ''),
+              after: String(se?.after ?? ''),
+            })).filter((se: any) => se.prop)
+          : undefined,
         pageUrl: String(it.pageUrl || ''),
         createdAt: Number(it.createdAt) || Date.now(),
         updatedAt: Number(it.updatedAt) || Date.now(),

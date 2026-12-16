@@ -1,7 +1,14 @@
 <template>
   <div class="csb-bar">
-    <!-- 左侧：Git 分支 + 改动数 -->
+    <!-- 左侧：项目切换 + Git 分支 + 改动数 -->
     <div class="csb-left">
+      <!-- 项目切换（2026-12-16）：顶栏删除后这里成为主入口。走 WorkspaceDirDialog（emit pick-dir）
+           这条活路，不用 openProjectSwitcher——那个下拉的渲染宿主随顶栏一起删了，已是死开关。 -->
+      <button class="csb-seg csb-proj" :title="code.projectDir ? '切换项目目录' : '选择项目目录'" @click="emit('pick-dir')">
+        <el-icon :size="12"><FolderOpened /></el-icon>
+        <span class="csb-proj-name">{{ code.projectName || '未选择项目' }}</span>
+        <el-icon :size="10"><ArrowDown /></el-icon>
+      </button>
       <button v-if="gitBranch" class="csb-seg" title="源代码管理" @click="goGit">
         <el-icon :size="12"><Share /></el-icon>
         <span class="csb-branch">{{ gitBranch }}</span>
@@ -10,8 +17,17 @@
       <span v-else class="csb-seg muted">未纳入 Git</span>
     </div>
 
-    <!-- 右侧：语言 / 光标 / 编码 / 换行 / 断点 / 脏标记 -->
+    <!-- 右侧：token / 语言 / 光标 / 编码 / 换行 / 断点 / 脏标记 -->
     <div class="csb-right">
+      <!-- token 用量（2026-12-16）：dev 模式下 AppStatusBar 不渲染（App.vue:274 排除 dev），
+           这里复用 useChat 单例的上下文占用口径补上，与办公模式同源、不另起账。 -->
+      <span
+        v-if="tokenShown"
+        class="csb-seg csb-token"
+        :title="`上下文占用 ${tokenCount} / ${contextLimit} tokens（${tokenPercent}%）`"
+      >
+        <el-icon :size="11"><Coin /></el-icon>{{ fmtTokens(tokenCount) }} tok · {{ tokenPercent }}%
+      </span>
       <span v-if="active" class="csb-seg">{{ langLabel(active.name) }}</span>
       <span v-if="active" class="csb-seg">Ln {{ cursor.line }}, Col {{ cursor.col }}</span>
       <span v-if="active" class="csb-seg">空格: 2</span>
@@ -56,8 +72,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Share, VideoPlay, ArrowUp } from '@element-plus/icons-vue';
+import { Share, VideoPlay, ArrowUp, FolderOpened, ArrowDown, Coin } from '@element-plus/icons-vue';
 import { useCodeStore } from '../../stores/code';
+import { useChat } from '../../composables/chat/useChat';
 import { langLabel } from './codeLang';
 import { SUPPORTED_ENCODINGS, encodingLabel } from '@yan-zhi/shared';
 
@@ -66,7 +83,17 @@ const props = withDefaults(defineProps<{
   gitDirty?: number;
 }>(), { gitBranch: null, gitDirty: 0 });
 
+const emit = defineEmits<{ 'pick-dir': [] }>();
+
 const code = useCodeStore();
+// token 复用 useChat 模块级单例（与 AppStatusBar 同一来源）；dev 模式也是同一会话状态。
+const { tokenCount, contextLimit, tokenPercent } = useChat();
+const tokenShown = computed(() => !!tokenCount.value && tokenCount.value > 0);
+function fmtTokens(n: number): string {
+  if (!n) return '0';
+  if (n >= 1000) return (n / 1000).toFixed(n >= 10000 ? 0 : 1) + 'k';
+  return String(n);
+}
 const active = computed(() => code.activeFile);
 const cursor = computed(() => code.editorCursor);
 const isDirty = computed(() => !!active.value && active.value.content !== active.value.original);
@@ -153,4 +180,9 @@ button.csb-seg:hover { background: var(--glass-bg-hover, #e7e4dc); color: var(--
 .csb-seg.dirty { color: var(--color-warning, #b45309); font-weight: 600; }
 .csb-cur { color: var(--color-text-secondary, #6b6b66); font-size: 11px; }
 .csb-group { font-size: 11px; opacity: 0.6; cursor: default; }
+/* 项目切换：项目名过长时截断，避免挤占状态栏 */
+.csb-proj-name { max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; color: var(--color-text, #1a1a1a); }
+/* token 用量：信息类，比正文暗一档 */
+.csb-token { color: var(--color-text-secondary, #6b6b66); }
+.csb-token b { font-weight: 600; }
 </style>

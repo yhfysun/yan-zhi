@@ -8,9 +8,9 @@
 
 CodeGraph 解决的是**我们编程 agent 现在最真实、最烧钱的痛点**：在陌生/中大型仓库里靠 `grep → 读文件 → 猜路径` 反复打转。实测「工具调用 −88%、token −62%、端到端 +53%」。
 
-**关键事实**：本仓库根目录已有 `.codegraph/codegraph.db`，但它在 `.gitignore` 里、是**我们开发言智时用的外部工具产物**，**不是言智产品自带的代码智能**。也就是说——我们团队已经在用 CodeGraph 给言智写代码，但言智自己的编程 agent 没有这颗「代码大脑」。
+**关键事实（2026-12-15 落地时二次核对，修正首稿）**：言智**已经有**一套内置代码智能，不是我首稿说的"没有代码大脑"——编码 agent 挂着 `code_search`/`code_outline`/`code_refs`/`code_graph`（符号→callers/callees，否则 hub 概览），由 **AST + `tsserver` LSP 层**（`services/lsp-manager.ts` P2-5）驱动，TS/JS 工程定位已经很强。
 
-因此融入路径很清晰：**不自研 tree-sitter 图谱**（成本极高、且已 MIT 开源），而是把 CodeGraph 作为**内置 MCP 服务**接进来，让言智的编码 agent / 代码工作台直接用它的 `explore / callers / impact / affected`。
+所以 CodeGraph 的定位从「补缺口」**降级为「增强」**：它的边际价值只在内置覆盖不到的地方——**非 TS / 多语言混编 / 超大仓首轮概览 / 跨框架路由→handler 链 / 纯本地跨语言图谱**。路径据此调整为「**内置 `code_graph` 为主，CodeGraph MCP 为可选补强**」，默认关闭、用户一键启用、不打进安装包。
 
 ## 1. 这篇文章到底讲了什么
 
@@ -28,14 +28,18 @@ CodeGraph 是一个纯终端 + MCP 的代码智能层，动手改代码前先把
 
 | CodeGraph 能力 | 言智现状 | 判定 |
 |---|---|---|
-| 给编码 agent 喂「查图代替翻文件」 | 编程 agent 找代码走 `COMMON_FILE_TOOLS_BASE = file_list/file_read/…` + `tool_search`（关键词搜索）+ git `file_tree`（`builtin-task-tool-sets.ts:18`）。**无符号/调用图** | ❌ **真缺，价值最高** |
+| 给编码 agent 喂「查图代替翻文件」 | **已有内置**：`code_search`/`code_outline`/`code_refs`/`code_graph`（callers/callees/hub），AST + `tsserver` LSP（`services/lsp-manager.ts`）；编码/探索 agent 已强提示"优先 code_graph、禁止凭空猜"。CodeGraph 仅在**非 TS/多语言/超大仓/跨框架路由**上作增强 | 🟡 **已具备，非缺口** |
 | 「先查调用关系与影响半径再动手」 | 已写进委派契约：架构师要求子体回「勘查结论：相关文件与 `文件:行号`、可复用的基建及其接法」（`builtin-task-mode-agents.ts:2368`）——**但全靠子体自己 grep 硬啃**，慢且费额度 | 🟡 **流程对、手段弱** |
 | MCP 挂载 | `routes/mcp.ts` + `src/mcp/` 已支持 stdio(桌面)/SSE/Streamable HTTP；MCP 管理是「✅ 已完成」 | ✅ **接入通道现成** |
 | 跨供应商/省额度心智 | `usage-ledger` + `cost-budget`；`免费AI额度助手` 方案同源 | ✅ 正好叠加收益 |
 | Workcell 并行编码（接 Orca） | `workcell-manager.ts` 已按仓库并行多 Workcell | 🟡 图谱可按仓库/Workcell 复用 |
 | 本地、源码不出网（企业内网） | 言智数据分层本就「本机文件默认本地存储」，离线随包（python-build-standalone 同类先例） | ✅ 理念一致 |
 
-**结论**：接入通道（MCP）、痛点场景（委派勘查 / 代码工作台 / 并行 agent 省额度）、产品理念（本地不出网）**全部对齐**，缺的只是「把图谱能力作为一等公民接进编码 agent」。
+**结论（修正）**：接入通道（MCP）、产品理念（本地不出网）对齐；但「查代码」的核心能力**内置 code_graph/tsserver 已具备**。CodeGraph 是**面向非 TS/多语言/超大仓的可选增强层**，不是从零补缺。落地见 §4 与「落地状态」。
+
+> **落地状态（2026-12-15）**：V1 第一步已做——① MCP 面板新增 `CodeGraph` **一键预置**（填好 `npx -y @colbymchenry/codegraph serve --mcp` + `CODEGRAPH_TELEMETRY=0`，复用既有 precheck→save→connect；stdio 仅桌面端、默认关闭，**不打进安装包**），文件 `packages/ui/src/components/McpPanel.vue`；② `a_builtin_code_agent` / `a_builtin_code_explorer` 提示各加一条**「内置 code_graph 优先、codegraph_explore 只在子体调、projectPath 传项目根」**（`db.ts`，二者 force_sync 重启生效）。
+>
+> **A2 实测结论（重要，改 B 的范围）**：`npx @colbymchenry/codegraph version`=1.6.7，CLI 在 Windows 自包含运行、init 3.7s 跑通。但用户当前加入的开发项目 `yanxian` 是 **Godot（`.gd` GDScript + `.tscn`/`.uid`）**——CodeGraph 明确报 *"No supported source files found … none in a language CodeGraph indexes"*，0 节点、对该项目**完全无效**（内置 AST/tsserver 同样不覆盖 GDScript）。→ CodeGraph 的真实适用面是 TS/JS/Java/Go/Python/Rust/C# 等 20+ 主流语言；**冷门语言项目就该用内置文件工具，别接 CodeGraph**。故 B（/code 一键建图）必须先做**语言/索引非空判定**再启用，否则对 Godot 这类项目会建出空图误导用户。
 
 ## 3. 融入设计（分两期，先低成本验证）
 

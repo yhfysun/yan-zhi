@@ -25,9 +25,11 @@ describe('ChatInputArea · 轨迹态输入折叠', () => {
     expect(SRC).toMatch(/'is-collapsed':\s*collapsedOneLine/);
   });
 
-  it('autosize：轨迹收起态压到 1 行、展开回 3–6；桌面非移动非轨迹仍是 3 行', () => {
+  it('autosize：轨迹收起态压到 1 行、展开回 3–6；桌面非移动非轨迹 2026-12-15 起压到 2 行', () => {
     expect(SRC).toMatch(/if \(props\.compact\) return compactExpanded\.value \? \{ minRows: 3, maxRows: 6 \} : \{ minRows: 1, maxRows: 1 \};/);
-    expect(SRC).toMatch(/return \{ minRows: 3, maxRows: 6 \};/);
+    // 桌面默认 3→2 行（用户「还能再矮点」）；placeholder 至少占 2 行，2 行是最矮稳态
+    expect(SRC).toMatch(/return \{ minRows: 2, maxRows: 6 \};/);
+    expect(SRC).not.toMatch(/return \{ minRows: 3, maxRows: 6 \};/);
   });
 
   it('聚焦即展开、失焦且空则再收起（复用同一套「点在区外才收」的可靠判定，门从 isMobileShell 放宽到 collapsible）', () => {

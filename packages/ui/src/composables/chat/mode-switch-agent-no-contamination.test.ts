@@ -35,7 +35,14 @@ function fnBody(src: string, signature: string): string {
 
 describe('模式切换 · 助手不得回写进旧模式会话', () => {
   it('onAgentSwitch 带 syncConv 参数且默认 true（手动换助手回写行为不变）', () => {
-    expect(USE_CHAT).toMatch(/function onAgentSwitch\(id: string, syncConv = true\)/);
+    // 第三参 fromModePreset：模式自带预设（dev 任务卡/任务类型专属智能体）放行固定角色模式，
+    // 用户手动换人仍被挡 —— 见 2026-12-15 dev 卡片被「固定助手」闸拦死的修复
+    expect(USE_CHAT).toMatch(/function onAgentSwitch\(id: string, syncConv = true, fromModePreset = false\)/);
+  });
+
+  it('固定角色模式的闸只挡手动换人（fromModePreset 放行模式预设）', () => {
+    const body = fnBody(USE_CHAT, 'function onAgentSwitch(');
+    expect(body).toMatch(/syncConv && !fromModePreset && isFixedAgentMode/);
   });
 
   it('会话回写被 syncConv 守卫（否则参数是摆设）', () => {

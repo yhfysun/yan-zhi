@@ -1,5 +1,5 @@
 <template>
-  <div class="app-shell" :data-mode="activeMode" :class="{ 'platform-desktop': isDesktop, 'platform-web': isWeb, 'platform-mobile': mobileShellAsRoot, 'nav-collapsed': collapsed, 'is-electron': isElectron, 'is-bare': isBareRoute, 'has-statusbar': showStatusBar, 'is-learning': activeMode === 'learning', 'is-mobile-settings-child': isMobileSettingsChild }">
+  <div class="app-shell" data-yz-id="app-shell" :data-mode="activeMode" :class="{ 'platform-desktop': isDesktop, 'platform-web': isWeb, 'platform-mobile': mobileShellAsRoot, 'nav-collapsed': collapsed, 'is-electron': isElectron, 'is-bare': isBareRoute, 'has-statusbar': showStatusBar, 'is-learning': activeMode === 'learning', 'is-mobile-settings-child': isMobileSettingsChild }">
 
     <!-- 独立子窗口（如差异窗口）：不套任何应用外壳，整窗交由页面自绘标题栏 -->
     <template v-if="isBareRoute">
@@ -62,7 +62,7 @@
                  这两个常驻按钮只占空间没有独立价值（聊天页 ChatTopbar 的「更多」保留）。 -->
           </div>
         </header>
-        <main class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls, 'is-office-ai-shell': officeAiShellActive }">
+        <main data-yz-id="app-main-content" class="main-content" :class="{ 'is-chat': route.name === 'chat', 'no-shell-topbar': isShellPage || hidesMobileWorkspaceControls, 'is-office-ai-shell': officeAiShellActive }">
           <router-view v-slot="{ Component }">
             <!-- ★★ 2026-10-16 页面切换**不再用 `<transition>`**（用户实报「切模式黑屏、无任何报错」
                  ＋「切换有点慢」）。原因：`mode="out-in"` 把"旧视图可以退场了"这件事交给 Vue 的
@@ -108,6 +108,7 @@
 
     <!-- 独立子窗口：无应用抽屉（设置浮层属于主窗口的导航体验） -->
     <SettingsDrawer v-if="!isBareRoute" />
+    <DesignerEyeOverlay v-if="!isBareRoute" />
 
     <!-- 桌面设置统一使用 /settings 独立页。旧 SettingsDialog 已移除，禁止恢复第二套设置布局。 -->
 
@@ -222,6 +223,7 @@ const OfficeAiSidebar = defineAsyncComponent(() => import('./components/office/O
 const SettingsDrawer = defineAsyncComponent(() => import('./components/SettingsDrawer.vue'));
 const MobileNavDrawer = defineAsyncComponent(() => import('./components/MobileNavDrawer.vue'));
 const BrowserPanel = defineAsyncComponent(() => import('./components/BrowserPanel.vue'));
+const DesignerEyeOverlay = defineAsyncComponent(() => import('./components/self-evolution/DesignerEyeOverlay.vue'));
 
 type ChatComposable = ReturnType<(typeof import('./composables/chat/useChat'))['useChat']>;
 let chatComposablePromise: Promise<ChatComposable> | null = null;
@@ -269,9 +271,11 @@ const isElectron = typeof window !== 'undefined' && !!(window as any).electronAP
  * 若再套一层 SideNav / 顶栏就会出现「窗口里还有一整套应用导航」的错位。
  */
 const isBareRoute = computed(() => route.meta?.bare === true);
-/** 全局状态栏显隐：开发模式工作台自带状态栏，避免两条叠在一起 */
+/** 全局状态栏显隐（2026-12-16 统一）：所有模式共用同一条 AppStatusBar —— dev 不再另起 CodeStatusBar，
+ *  其专属信息（项目切换 / git 分支）作为 AppStatusBar 的 dev 追加段呈现。这样时间、轮步、token、
+ *  上下文、模型各模式一致，不会再出现「dev 底部没时间没 token」的不同步。 */
 const showStatusBar = computed(() =>
-  !isBareRoute.value && !mobileShellAsRoot.value && activeMode.value !== 'dev' && route.path !== '/code',
+  !isBareRoute.value && !mobileShellAsRoot.value,
 );
 
 /**

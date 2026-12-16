@@ -125,6 +125,26 @@
         <el-button type="primary" :loading="adding" @click="submitAdd">保存</el-button>
       </template>
     </el-dialog>
+
+    <!-- 应用内正文阅读：复用资讯流的阅读器与正文提取，覆盖层停留在舆情页，
+         不再借道聊天预览窗（旧路径会把用户拽进无关的办公会话） -->
+    <Teleport to="body">
+      <section
+        v-if="readerItem"
+        class="sentiment-reader-overlay"
+        role="dialog"
+        :aria-label="`阅读：${readerItem.title}`"
+      >
+        <NewsArticleReader
+          :item="readerItem"
+          :article="article"
+          :loading="articleLoading"
+          :error="articleError"
+          @close="closeReader"
+          @retry="readerItem && openReader(readerItem, true)"
+        />
+      </section>
+    </Teleport>
   </div>
 </template>
 
@@ -141,8 +161,8 @@ import {
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
 import { api } from '../api/client';
-import { useChatStore } from '../stores/chat';
-import { usePlatform } from '../composables/usePlatform';
+import NewsArticleReader from '../components/news/NewsArticleReader.vue';
+import type { NewsArticle, NewsItem } from '@yan-zhi/shared';
 import {
   buildSentimentDistributionOption,
   buildSentimentRateOption,
@@ -310,21 +330,62 @@ onBeforeUnmount(() => { destroyCharts(); destroyChart(); });
 const klineRangeText = computed(() =>
   kline.value.length ? `${kline.value[0].date} ~ ${kline.value[kline.value.length - 1].date}（${kline.value.length} 根）` : '暂无数据');
 
-const chatStore = useChatStore();
-const { supportsBrowser } = usePlatform();
-
 /**
- * 文章点击：优先走应用内浏览器 tab（与聊天引用胶囊同一条入口），
- * 只有当前环境没有内置浏览器 / 打开失败才回落系统浏览器。
+ * 文章点击：应用内正文阅读（复用资讯流同一条 /news/article 提取链路 + NewsArticleReader）。
+ * ★ 2026-12-15 改版：不再走 chatStore.openBrowserUrl（聊天预览窗入口）——
+ *   那条路在舆情页会把整个视图拽进当前办公会话（用户实报「点新闻跳到查邮箱的会话」）。
  * 保留 <a href> 供右键复制网址，click.prevent 拦掉默认外跳。
  */
-async function openArticle(item: NewsRecord) {
+const readerItem = ref<NewsItem | null>(null);
+const article = ref<NewsArticle | null>(null);
+const articleLoading = ref(false);
+const articleError = ref('');
+const articleCache = new Map<string, NewsArticle>();
+let articleRequestId = 0;
+
+function openArticle(item: NewsRecord) {
   const url = /^https?:\/\//i.test(item.url) ? item.url : `https://${item.url}`;
-  if (supportsBrowser) {
-    const ok = await chatStore.openBrowserUrl(url, item.title);
-    if (ok) return;
+  readerItem.value = {
+    id: item.id, title: item.title, summary: item.summary, source: item.source,
+    category: 'finance', categoryLabel: '舆情',
+    publishedAt: item.published_at, url,
+  };
+  void openReader(readerItem.value);
+}
+
+async function openReader(item: NewsItem, force = false) {
+  const requestId = ++articleRequestId;
+  if (!force && articleCache.has(item.url)) {
+    article.value = articleCache.get(item.url)!;
+    articleError.value = '';
+    articleLoading.value = false;
+    return;
   }
-  window.open(url, '_blank', 'noopener,noreferrer');
+  article.value = null;
+  articleError.value = '';
+  articleLoading.value = true;
+  try {
+    const result = await api.get<NewsArticle>(
+      `/news/article?url=${encodeURIComponent(item.url)}${force ? '&refresh=1' : ''}`,
+    );
+    if (requestId !== articleRequestId) return;
+    const next = dataOrThrow(result as ApiResult<NewsArticle>);
+    articleCache.set(item.url, next);
+    article.value = next;
+  } catch (error) {
+    if (requestId !== articleRequestId) return;
+    articleError.value = error instanceof Error ? error.message : '正文加载失败';
+  } finally {
+    if (requestId === articleRequestId) articleLoading.value = false;
+  }
+}
+
+function closeReader() {
+  articleRequestId++;
+  readerItem.value = null;
+  article.value = null;
+  articleError.value = '';
+  articleLoading.value = false;
 }
 
 function sentimentLabel(s: string) {
@@ -558,4 +619,16 @@ onMounted(async () => {
   .sentiment-sub { display: none; }
   .sentiment-actions .el-button { font-size: 12px; padding: 0 6px; }
 }
+
+/* ===== 应用内正文阅读覆盖层（Teleport 到 body）：与资讯流移动端阅读器同款定位 ===== */
+.sentiment-reader-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  overflow: hidden;
+  background: var(--color-surface);
+}
 </style>
+
+<!-- NewsArticleReader 的排版样式在 news-app.css（News.vue 同款全局引入，Vite 按模块去重） -->
+<style src="./news-app.css"></style>

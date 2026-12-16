@@ -70,6 +70,7 @@
           />
           <div class="msg-actions" :class="{ 'is-open': actionsShown(vr.round.user.id) }">
             <el-tooltip content="复制" placement="top"><el-button text size="small" circle @click="copyMsg(vr.round.user)"><el-icon><CopyDocument /></el-icon></el-button></el-tooltip>
+            <el-tooltip content="从此分叉新会话（沿用到这里为止的上下文）" placement="top"><el-button text size="small" circle @click="forkFrom(vr.round.user)"><el-icon><Share /></el-icon></el-button></el-tooltip>
             <el-tooltip content="引用" placement="top"><el-button text size="small" circle @click="quoteMsg(vr.round.user)"><el-icon><Link /></el-icon></el-button></el-tooltip>
             <el-tooltip content="编辑" placement="top"><el-button text size="small" circle @click="editMsg(vr.round.user)"><el-icon><EditPen /></el-icon></el-button></el-tooltip>
             <el-tooltip content="蒸馏为 Skill" placement="top"><el-button text size="small" circle @click="distillUserMsg(vr.round.user)"><el-icon><Files /></el-icon></el-button></el-tooltip>
@@ -664,7 +665,35 @@
     <div class="inline-ask-body">
       <div class="inline-ask-question">{{ store.pendingQuestion.question }}</div>
       <div v-if="askMultiSelect" class="inline-ask-options">
-        <el-checkbox v-for="(opt, i) in store.pendingQuestion.options" :key="i" v-model="askChecked[i]">{{ opt }}</el-checkbox>
+        <!-- 已选顺序条：序号 = 点选顺序 = 提交优先级；双击改字、↑↓ 调序、× 取消 -->
+        <div v-if="askSelectedItems.length" class="inline-ask-selected">
+          <span v-for="(it, pos) in askSelectedItems" :key="it.idx" class="inline-ask-chip" :title="'双击改字，提交顺序即优先级'">
+            <span class="inline-ask-chip-pos">{{ pos + 1 }}</span>
+            <template v-if="askEditIdx === it.idx">
+              <input
+                v-model="askEditText"
+                class="inline-ask-chip-edit"
+                :ref="(el) => { if (el) (el as HTMLInputElement).focus() }"
+                @keyup.enter="saveAskEdit"
+                @keyup.esc="cancelAskEdit"
+                @blur="saveAskEdit"
+              />
+            </template>
+            <span v-else class="inline-ask-chip-text" @dblclick="startAskEdit(it.idx)">{{ it.text }}</span>
+            <button type="button" class="inline-ask-chip-btn" :disabled="pos === 0" title="上移" @click="moveAskChip(pos, -1)">↑</button>
+            <button type="button" class="inline-ask-chip-btn" :disabled="pos === askSelectedItems.length - 1" title="下移" @click="moveAskChip(pos, 1)">↓</button>
+            <button type="button" class="inline-ask-chip-btn" title="取消选择" @click="toggleAskOption(it.idx)">×</button>
+          </span>
+        </div>
+        <el-checkbox
+          v-for="it in askVisibleOptions"
+          :key="it.i"
+          :model-value="!!askChecked[it.i]"
+          @change="toggleAskOption(it.i)"
+        >{{ it.opt }}</el-checkbox>
+        <button v-if="askOverflow" type="button" class="inline-ask-toggle" @click="askCollapseOpen = !askCollapseOpen">
+          {{ askCollapseOpen ? '收起' : `展开全部 ${askOptions.length} 项` }}
+        </button>
       </div>
       <div v-else-if="store.pendingQuestion.options?.length" class="inline-ask-options">
         <button v-for="(opt, i) in store.pendingQuestion.options" :key="i" type="button" class="inline-ask-opt" :class="{ 'is-active': askSingle === opt }" @click="askSingle = opt">{{ opt }}</button>
@@ -862,7 +891,7 @@
 <script setup lang="ts">
 import {
   ChatDotRound, CaretRight, CaretBottom, ArrowDown, ArrowRight, Loading, CircleCheck,
-  CircleClose, CopyDocument, EditPen, Files, Delete, View, Fold, Refresh, Link, Download,
+  CircleClose, CopyDocument, EditPen, Files, Delete, View, Fold, Refresh, Link, Download, Share,
   Grid, Document, Connection, ChatLineSquare, Lock, WarningFilled, Timer, Reading,
 } from '@element-plus/icons-vue';
 import { ref, reactive, watch, nextTick, computed, onMounted, onBeforeUnmount, defineAsyncComponent } from 'vue';
@@ -938,7 +967,7 @@ import { firstLocalPath } from '../../utils/file-open';
 const {
   store, platformStore, fileStore, messagesRef, messageRounds, visibleRounds, ensureRoundVisible, formatTime, collapsedMessages, toggleMsgCollapse,
   renderMarkdown, renderAssistantMarkdown, handleContentClick, handleContentDblClick, handleContentContextMenu,
-  copyMsg, editMsg, quoteMsg, distillUserMsg, delMsg,
+  copyMsg, editMsg, quoteMsg, distillUserMsg, delMsg, forkFrom,
   openSnapshotDialog, isLastRoundStreaming, getStreamingStep, parseConfigCard, getEditPlatform,
   getEditReason, onConfigSaved, expandedReasoning, toggleReasoning, expandedAgentProcess,
   toggleAgentProcess, expandedStepTools, toggleStepTools, getStepToolGroupClass, isStepToolsRunning,
@@ -953,6 +982,8 @@ const {
   userRoundIndices, activeNavRound, scrollToRound,
   historyLoading,
   askMultiSelect, askChecked, askSingle, askShowText, askText, askSupplement, onAskSubmit, onAskSkip,
+  askOptions, askOverflow, askCollapseOpen, askVisibleOptions, askSelectedItems, askEditIdx, askEditText,
+  toggleAskOption, moveAskChip, startAskEdit, saveAskEdit, cancelAskEdit,
   confirmCurrentPage, confirmMultiSelect, confirmChecked, confirmSingle, confirmShowText,
   confirmText, confirmSupplement, confirmSupplementOpen, onConfirmSkip, onConfirmPrev, onConfirmNext,
   costStore, startContinuedConversation, researchSources, openResearchTab, openResearchSource,
@@ -1437,7 +1468,7 @@ function pickDevTpl(key: string) {
   devTplKey.value = picked.key;
 
   if (picked.agentId && agentStore.agents.some((a) => a.id === picked.agentId)) {
-    if (agentStore.selectedId !== picked.agentId) onAgentSwitch(picked.agentId);
+    if (agentStore.selectedId !== picked.agentId) onAgentSwitch(picked.agentId, true, true);
   }
   if (store.currentConvId) return; // 已有会话：挂载归该会话所有，模板不改
   const valid = picked.skillIds.filter((id) => skillStore.skills.some((s) => s.id === id));
@@ -2220,6 +2251,24 @@ watch(activeNavRound, () => {
 .inline-ask-opt:hover { border-color: var(--color-primary); color: var(--color-primary); }
 .inline-ask-opt.is-active { border-color: var(--color-primary); background: var(--color-primary); color: #fff; }
 .inline-ask-opt-text { font-style: italic; }
+/* 候选问题交互优化（2026-12-15）：已选顺序 chip、就地改字、折叠开关 */
+.inline-ask-selected { display: flex; flex-wrap: wrap; gap: 6px; width: 100%; }
+.inline-ask-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 2px 6px; border-radius: 12px; font-size: 12px;
+  background: var(--color-primary-bg, rgba(64,128,255,.12));
+  border: 1px solid var(--color-primary);
+  color: var(--color-primary);
+}
+.inline-ask-chip-pos { font-weight: 600; opacity: .75; min-width: 14px; text-align: center; }
+.inline-ask-chip-text { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: text; }
+.inline-ask-chip-edit { width: 180px; font-size: 12px; border: none; outline: none; background: transparent; color: inherit; border-bottom: 1px dashed currentColor; }
+.inline-ask-chip-btn {
+  border: none; background: transparent; color: inherit; cursor: pointer;
+  font-size: 12px; line-height: 1; padding: 0 2px; opacity: .65;
+}
+.inline-ask-chip-btn:hover:not(:disabled) { opacity: 1; }
+.inline-ask-chip-btn:disabled { opacity: .25; cursor: default; }
 .inline-ask-supplement { margin-top: 4px; }
 .inline-ask-toggle { align-self: flex-start; padding: 2px 8px; border: none; background: transparent; color: var(--color-text-secondary, #888); font-size: 12px; cursor: pointer; border-radius: 6px; transition: all .15s; }
 .inline-ask-toggle:hover { color: var(--color-primary); background: color-mix(in srgb, var(--color-primary) 8%, transparent); }

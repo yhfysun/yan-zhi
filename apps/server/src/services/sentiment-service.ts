@@ -460,7 +460,9 @@ export function sentimentCounts(companyId?: string): Record<SentimentLabel, numb
   const base: Record<SentimentLabel, number> = { positive: 0, neutral: 0, negative: 0 };
   if (companyId) {
     const row = db.prepare(
-      `SELECT sentiment, COUNT(*) AS cnt FROM sentiment_record r
+      // ★ n. 必须限定：sentiment_record 与 sentiment_news 都有 sentiment 列，
+      //   裸写 SELECT sentiment 报 ambiguous column name（2026-12-15 添加企业实报）。
+      `SELECT n.sentiment, COUNT(*) AS cnt FROM sentiment_record r
        JOIN sentiment_news n ON n.id = r.news_id WHERE r.company_id = ? GROUP BY n.sentiment`,
     ).all(companyId) as any[];
     for (const r of row) base[r.sentiment as SentimentLabel] = r.cnt;

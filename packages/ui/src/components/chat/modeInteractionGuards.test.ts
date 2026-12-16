@@ -16,11 +16,12 @@ const useChatSource = readFileSync(
 );
 
 describe('固定角色工作台的聊天交互保护', () => {
-  it('固定助手直接隐藏整条智能体选择与编辑栏', () => {
+  it('固定助手隐藏主智能体切换器，但保留模式团队入口', () => {
     expect(inputSource).toContain('computed(() => !!props.hideAgentBar || agentSwitchLocked.value)');
     expect(inputSource).not.toContain('agent-locked-badge');
     expect(inputSource).toContain('<AgentPicker @select="onAgentSwitch" />');
     expect(inputSource).toContain('v-if="!agentBarHidden"');
+    expect(inputSource).toContain('<ModeTeamPicker');
   });
 
   it('AgentPicker 通过统一入口切换，并在模式变化时关闭旧弹层', () => {

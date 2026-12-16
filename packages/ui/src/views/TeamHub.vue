@@ -34,6 +34,35 @@
 
     <section class="team-panel">
       <div class="panel-head">
+        <h3>Agent 运行地图</h3>
+        <span>{{ activeAgentCount }} 运行中 · 按项目聚合</span>
+      </div>
+      <div v-if="!agentGroups.length" class="agent-map-empty">当前没有正在运行或最近执行的 Agent 任务</div>
+      <div v-else class="agent-map">
+        <button
+          v-for="group in agentGroups"
+          :key="group.key"
+          type="button"
+          class="agent-group"
+          :title="`${group.spaceName} · ${group.tasks.length} 个任务`"
+          @click="openAgentTask(group.tasks[0])"
+        >
+          <header>
+            <strong>{{ group.spaceName }}</strong>
+            <span>{{ group.active }} 运行 / {{ group.tasks.length }}</span>
+          </header>
+          <div class="agent-group-list">
+            <span v-for="task in group.tasks.slice(0, 6)" :key="task.id" class="agent-chip" :class="`is-${task.status}`">
+              <i></i>{{ task.title || task.conversationId.slice(0, 8) }}
+            </span>
+            <span v-if="group.tasks.length > 6" class="agent-more">+{{ group.tasks.length - 6 }}</span>
+          </div>
+        </button>
+      </div>
+    </section>
+
+    <section class="team-panel">
+      <div class="panel-head">
         <h3>团队资源</h3>
         <span>与个人资源分开显示</span>
       </div>
@@ -160,12 +189,14 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Refresh } from '@element-plus/icons-vue';
 import { enterpriseApi, type DesignResource, type RuntimeNode, type RuntimeTask, type RuntimeWorkspace, type TeamResourceCatalog } from '../api/enterprise';
-import { API_BASE, getToken } from '../api/client';
+import { API_BASE, api, getToken } from '../api/client';
 
 const loading = ref(false);
+const router = useRouter();
 const saving = ref(false);
 const resources = ref<TeamResourceCatalog | null>(null);
 const designResources = ref<DesignResource[]>([]);
@@ -173,6 +204,7 @@ const quota = ref<any>(null);
 const nodes = ref<RuntimeNode[]>([]);
 const tasks = ref<RuntimeTask[]>([]);
 const workspaces = ref<RuntimeWorkspace[]>([]);
+const agentOverview = ref<{ active: any[]; recent: any[] }>({ active: [], recent: [] });
 const taskDialog = ref(false);
 const workspaceDialog = ref(false);
 const eventsDrawer = ref(false);
@@ -191,6 +223,32 @@ const totalResources = computed(() => {
 const onlineNodes = computed(() => nodes.value.filter((n) => n.status === 'online').length);
 const activeWorkspaces = computed(() => workspaces.value.filter((w) => !['stopped', 'failed'].includes(w.status)).length);
 const onlineNodeOptions = computed(() => nodes.value.filter((n) => n.status === 'online'));
+const activeAgentCount = computed(() => agentOverview.value.active.length);
+const agentGroups = computed(() => {
+  const map = new Map<string, any>();
+  const all = [
+    ...agentOverview.value.active,
+    ...agentOverview.value.recent.filter((row) => row.status !== 'completed').slice(0, 20),
+  ];
+  const seen = new Set<string>();
+  for (const task of all) {
+    if (!task?.id || seen.has(task.id)) continue;
+    seen.add(task.id);
+    const key = String(task.spaceId || '__ungrouped__');
+    if (!map.has(key)) {
+      map.set(key, {
+        key,
+        spaceName: task.spaceName || '未归类',
+        tasks: [],
+        active: 0,
+      });
+    }
+    const group = map.get(key);
+    group.tasks.push(task);
+    if (task.status === 'running' || task.status === 'paused') group.active += 1;
+  }
+  return Array.from(map.values()).sort((a, b) => b.active - a.active || b.tasks.length - a.tasks.length);
+});
 const resourceCards = computed(() => [
   { key: 'models', label: '模型', items: resources.value?.models || [] },
   { key: 'skills', label: 'Skill', items: resources.value?.skills || [] },
@@ -210,13 +268,14 @@ function nodeName(id: string) {
 async function reload() {
   loading.value = true;
   try {
-    const [r, d, q, n, t, w] = await Promise.all([
+    const [r, d, q, n, t, w, overview] = await Promise.all([
       enterpriseApi.myResources(),
       enterpriseApi.myDesignResources(),
       enterpriseApi.myQuota(),
       enterpriseApi.myNodes(),
       enterpriseApi.myTasks(),
       enterpriseApi.myWorkspaces(),
+      api.get<{ active: any[]; recent: any[] }>('/llm/overview'),
     ]);
     resources.value = r;
     designResources.value = d || [];
@@ -224,9 +283,19 @@ async function reload() {
     nodes.value = n || [];
     tasks.value = t || [];
     workspaces.value = w || [];
+    if (overview && !('error' in overview)) {
+      agentOverview.value = overview.data || { active: [], recent: [] };
+    } else {
+      agentOverview.value = { active: [], recent: [] };
+    }
   } finally {
     loading.value = false;
   }
+}
+
+function openAgentTask(task: any): void {
+  if (!task?.conversationId) return;
+  void router.push({ name: 'task-window', params: { convId: task.conversationId } });
 }
 
 function openTask() {
@@ -306,6 +375,20 @@ onMounted(reload);
 .resource-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .resource-chips span { display: inline-flex; gap: 8px; align-items: center; padding: 6px 10px; border: 1px solid var(--color-border); border-radius: 6px; font-size: 12px; }
 .resource-chips em { font-style: normal; color: var(--color-primary); font-weight: 700; }
+.agent-map-empty { margin-top: 12px; color: var(--color-text-secondary); font-size: 12px; }
+.agent-map { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 12px; }
+.agent-group { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--color-border); border-radius: 7px; background: var(--color-bg); color: inherit; text-align: left; cursor: pointer; }
+.agent-group:hover { border-color: var(--color-primary); }
+.agent-group header { display: flex; justify-content: space-between; gap: 8px; }
+.agent-group header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.agent-group header span { flex-shrink: 0; color: var(--color-text-secondary); font-size: 10.5px; }
+.agent-group-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.agent-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 6px; border-radius: 999px; background: var(--color-surface-hover); color: var(--color-text-secondary); font-size: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-chip i { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: #94a3b8; }
+.agent-chip.is-running i { background: #16a34a; }
+.agent-chip.is-paused i { background: #d97706; }
+.agent-chip.is-failed i { background: #dc2626; }
+.agent-more { color: var(--color-text-tertiary); font-size: 10px; align-self: center; }
 .hint { margin-left: 8px; color: var(--color-text-secondary); font-size: 12px; }
 .event-list { display: flex; flex-direction: column; gap: 8px; }
 .event-row { display: grid; grid-template-columns: 44px 100px minmax(0, 1fr); gap: 8px; padding: 8px; border: 1px solid var(--color-border); border-radius: 6px; }

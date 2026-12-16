@@ -19,8 +19,11 @@
 /** 浏览器页面对话 */
 export const CONV_SOURCE_BROWSER_PAGE = 'browser-page';
 
+/** 分叉会话（2026-12-15）：从任意轮分叉出的新对话；source_meta.forkedFrom 指向原会话 */
+export const CONV_SOURCE_FORK = 'fork';
+
 /** 合法来源白名单。扩展时**必须**同时想清楚：主列表要不要过滤它、谁来管理它。 */
-export const CONVERSATION_SOURCES: readonly string[] = [CONV_SOURCE_BROWSER_PAGE];
+export const CONVERSATION_SOURCES: readonly string[] = [CONV_SOURCE_BROWSER_PAGE, CONV_SOURCE_FORK];
 
 /**
  * 规范化写入值：白名单外一律 null（**不抛错**）。
@@ -67,6 +70,8 @@ export const CONV_SOURCE_META_FIELD_MAX = 2048;
 export interface ConversationSourceMeta {
   /** 建会话时所在页面的地址 */
   url?: string;
+  /** 分叉会话的原会话 id（source='fork' 时必有） */
+  forkedFrom?: string;
   /** 该地址的 host（列表里做"只看本站"过滤用；不存的话每行都要现解析） */
   host?: string;
   /** 归属空间：'page' = /browser 独立页；'preview' = 对话右栏；'shop-project' = 店铺任务 */
@@ -101,6 +106,7 @@ export function normalizeSourceMeta(v: unknown): string | null {
     'url',
     'host',
     'scope',
+    'forkedFrom',
     'shopProjectId',
     'dramaProjectId',
     'dramaEpisodeId',

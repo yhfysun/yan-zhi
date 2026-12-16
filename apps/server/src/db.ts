@@ -996,6 +996,75 @@ CREATE INDEX IF NOT EXISTS idx_space_user ON space(user_id);
   CREATE INDEX IF NOT EXISTS idx_conversation_team_member_user
     ON conversation_team_member(user_id, conversation_id, created_at DESC);
 
+  -- 项目级固定团队：跨会话复用同一项目（space）的专家配置。
+  CREATE TABLE IF NOT EXISTS space_team_member (
+    space_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    role_label TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (space_id, agent_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_space_team_member_user
+    ON space_team_member(user_id, space_id, created_at DESC);
+
+  -- 会话内临时连线：read_only 只读取共享黑板/任务背景；interactive 可双向协作。
+  CREATE TABLE IF NOT EXISTS conversation_agent_link (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    source_agent_id TEXT NOT NULL,
+    target_agent_id TEXT NOT NULL,
+    access_mode TEXT NOT NULL DEFAULT 'interactive',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    UNIQUE(conversation_id, source_agent_id, target_agent_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_conversation_agent_link_conv
+    ON conversation_agent_link(conversation_id, created_at DESC);
+
+  -- 团队共享黑板：主智能体和子智能体围绕同一任务写入事实、问题、决策、产物与结论。
+  CREATE TABLE IF NOT EXISTS team_blackboard_entry (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    conversation_id TEXT NOT NULL,
+    task_id TEXT,
+    author_agent_id TEXT,
+    author_name TEXT,
+    kind TEXT NOT NULL DEFAULT 'note',
+    content TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_team_blackboard_conv
+    ON team_blackboard_entry(conversation_id, created_at ASC);
+
+  -- 自迭代提案：从圈选/文字需求一直追踪到隔离工作区、任务、验证和人工应用。
+  CREATE TABLE IF NOT EXISTS self_evolution_proposal (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'ui',
+    status TEXT NOT NULL DEFAULT 'draft',
+    title TEXT,
+    requirement TEXT NOT NULL,
+    source_root TEXT,
+    snapshot_json TEXT NOT NULL DEFAULT '{}',
+    candidates_json TEXT NOT NULL DEFAULT '[]',
+    prompt TEXT,
+    workcell_id TEXT,
+    space_id TEXT,
+    conversation_id TEXT,
+    task_id TEXT,
+    verification_json TEXT NOT NULL DEFAULT '{}',
+    diff_text TEXT,
+    error TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_self_evolution_proposal_user
+    ON self_evolution_proposal(user_id, updated_at DESC);
+
   -- 浏览器/桌面/代码工具的统一执行检查点。保存回执与前后 revision，供任务详情和审计读取。
   CREATE TABLE IF NOT EXISTS execution_checkpoint (
     id TEXT PRIMARY KEY,

@@ -883,12 +883,24 @@ export interface BrowserAnnotation {
   additionalAnchors?: BrowserAnnotationAnchor[];
   /** 用户写的评论 */
   comment: string;
+  /** 样式微调批注（styleAdjust）带来的属性变更清单：改前 → 改后，交给模型落到源码 */
+  styleEdits?: BrowserAnnotationStyleEdit[];
   /** 批注时的页面地址 */
   pageUrl: string;
   createdAt: number;
   updatedAt?: number;
   /** 单条批注截图（裁剪图）；整页截图仍由消息级字段携带。 */
   screenshotPath?: string;
+}
+
+/** 样式微调（Codex Adjust 对标）单条属性变更 */
+export interface BrowserAnnotationStyleEdit {
+  /** CSS 属性名，如 color / border-radius */
+  prop: string;
+  /** 改前 computed 值（无则 "(无)"） */
+  before: string;
+  /** 改后值（页面内实时预览确认过的） */
+  after: string;
 }
 
 /** 目标模式：跨批次、跨重启持续执行的目标状态。 */

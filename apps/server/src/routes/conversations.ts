@@ -17,7 +17,7 @@ import { buildSystemPromptForBackend, buildToolsForBackend, setRunningTaskPermis
 import { estimateTokens } from '@yan-zhi/shared';
 import { isRuntimeMode } from '../plugins/runtime-modes.js';
 // 会话来源标记：白名单与规范化只有 core 一处实现（写入与过滤共用，免得上游各自写字面量）
-import { normalizeConversationSource, normalizeSourceMeta, sourceFilterClause, excludeSourceClause, CONV_SOURCE_BROWSER_PAGE } from '@yan-zhi/core';
+import { normalizeConversationSource, normalizeSourceMeta, sourceFilterClause, excludeSourceClause, CONV_SOURCE_BROWSER_PAGE, CONV_SOURCE_FORK } from '@yan-zhi/core';
 
 const router = Router();
 router.use(authMiddleware);
@@ -197,6 +197,54 @@ router.post('/', (req: Request, res: Response) => {
     now, now);
   const row = db.prepare('SELECT * FROM conversation WHERE id = ?').get(id);
   res.json({ data: row });
+});
+
+// POST /api/conversations/:id/fork —— 从任意轮分叉出新会话（WorkBuddy Fork 对标，2026-12-15）
+// 沿用原会话的配置（智能体/模型/空间/挂载），消息复制到 fromMessageId（含）；不传 = 全量复制。
+// provider_state_json 不复制：那是上个 provider 会话的私有状态，跨对话续用必然错乱。
+router.post('/:id/fork', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const cid = req.params.id;
+  const src = db.prepare('SELECT * FROM conversation WHERE id = ? AND user_id = ?').get(cid, userId) as any;
+  if (!src) { res.status(404).json({ error: '会话不存在' }); return; }
+
+  const { fromMessageId } = req.body || {};
+  const msgs = db.prepare('SELECT * FROM message WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC').all(cid) as any[];
+  let upto = msgs.length;
+  if (fromMessageId) {
+    const idx = msgs.findIndex((m) => m.id === fromMessageId);
+    if (idx < 0) { res.status(400).json({ error: '分叉点消息不存在或不属于该会话' }); return; }
+    upto = idx + 1;
+  }
+
+  const newId = uuid();
+  const now = Date.now();
+  const metaJson = normalizeSourceMeta({ forkedFrom: cid });
+  db.prepare(
+    'INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, system_prompt, pinned, permission_mode, mode, modes_json, task_type, title_source, source, source_meta_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(
+    newId, userId,
+    `${src.title || '未命名会话'}（分叉）`,
+    src.agent_id || null, src.platform_id || null, src.model_id || null, src.space_id || null,
+    src.mcp_servers_json || '[]', src.skill_ids_json || '[]', src.system_prompt || null,
+    0, src.permission_mode || null, src.mode || 'office', src.modes_json || null, src.task_type || null,
+    'auto', CONV_SOURCE_FORK, metaJson, now, now,
+  );
+
+  const copyMsg = db.prepare(
+    'INSERT INTO message (id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, system_prompt_snapshot, tokens, data_view_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  );
+  const tx = db.transaction(() => {
+    for (let i = 0; i < upto; i++) {
+      const m = msgs[i];
+      copyMsg.run(uuid(), newId, m.user_id, m.role, m.content, m.tool_calls_json || null, m.tool_call_id || null,
+        m.reasoning_content || null, m.system_prompt_snapshot || null, m.tokens || 0, m.data_view_json || null, m.created_at);
+    }
+  });
+  tx();
+
+  const row = db.prepare('SELECT * FROM conversation WHERE id = ?').get(newId);
+  res.json({ data: { conversation: row, copiedMessages: upto } });
 });
 
 // PATCH /api/conversations/:id

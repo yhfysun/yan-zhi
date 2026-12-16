@@ -75,6 +75,14 @@ import {
 } from './services/usage-ledger.js';
 import { getPageAsset, preparePageAssetRun, recordPageAssetRun, resolvePageAssets } from './services/page-assets.js';
 import {
+  drainRuntimeContextUpdates,
+  formatRuntimeContextUpdates,
+  pushRuntimeContextUpdate,
+  type RuntimeContextQueueResult,
+  type RuntimeContextUpdate,
+  type RuntimeContextUpdateKind,
+} from './services/runtime-context.js';
+import {
   resolveExperienceBase, resolveSkillDraftsDir, appendExperienceEntry, buildExperienceContextForConversation,
   listExperienceSummaries, type ExperienceKind,
 } from './services/experience.js';
@@ -98,6 +106,12 @@ import {
   listModeTeamAgentIds,
   searchModeAgents,
 } from './services/mode-team-service.js';
+import {
+  connectConversationAgents,
+  formatBlackboardContext,
+  listBlackboardEntries,
+  writeBlackboardEntry,
+} from './services/team-collaboration.js';
 import { loadBrowserFieldContext } from './services/browser-field.js';
 import { proposeSkillDraft, skillDraftNotifyText } from './services/skill-distill.js';
 import { insertSkillDraft } from './services/skill-draft-store.js';
@@ -626,6 +640,11 @@ interface LlmTask {
    *  非空即表示还有未消费的用户输入：本轮模型即便不再调工具，也不能直接 finish，
    *  必须再跑一轮把这些消息带进上下文。 */
   pendingInjects: string[];
+  /** 运行中追加的系统上下文（强调 Skill/记忆、热挂 Skill）。
+   *  与 pendingInjects 分开：不伪装成用户消息、不写入聊天历史，在下一步组装 LLM 请求时一次性注入。 */
+  runtimeContextUpdates: RuntimeContextUpdate[];
+  /** 本任务内已处理过的上下文更新幂等键（与 runtimeContextUpdates 配对，随任务回收）。 */
+  runtimeContextKeys: Set<string>;
   /**
    * 注入幂等记账：前端队列条目 id（clientMsgId）→ 本任务内该条注入产生的真实消息 id。
    *
@@ -1797,6 +1816,8 @@ export function createTask(params: {
     pathGuard: (params.pathGuard === 'strict' || params.pathGuard === 'off') ? params.pathGuard : 'ask',
     toolEnv: params.toolEnv,
     pendingInjects: [],
+    runtimeContextUpdates: [],
+    runtimeContextKeys: new Set<string>(),
     injectedByClientId: new Map<string, string>(),
     pendingBackgroundResults: [],
     // 运行时生成子智能体的预算闸：智能体可配 maxSpawnPerTask（0 = 关闭该能力）
@@ -2317,6 +2338,52 @@ export function injectUserMessage(conversationId: string, content: string, userI
   target.pendingInjects.push(msgId);
   if (key) target.injectedByClientId.set(key, msgId);
   return { status: 'injected', msgId };
+}
+
+export interface EnqueueRuntimeContextInput {
+  kind: RuntimeContextUpdateKind;
+  content: string;
+  label?: string;
+  clientId?: string;
+}
+
+/**
+ * 向运行中的任务追加一条系统上下文更新。
+ *
+ * 与 injectUserMessage 的边界：
+ * - 用户补发要求 → injectUserMessage，作为用户消息落库并显示在聊天中；
+ * - 用户强调记忆/规则、追加 Skill → 这里，只在下一模型步注入系统上下文，不污染聊天记录。
+ */
+export function enqueueRuntimeContextUpdate(
+  conversationId: string,
+  userId: string,
+  input: EnqueueRuntimeContextInput,
+): RuntimeContextQueueResult {
+  let target: LlmTask | undefined;
+  for (const task of tasks.values()) {
+    if (
+      task.conversationId === conversationId
+      && (task.status === 'running' || task.status === 'paused')
+      && task.userId === userId
+    ) {
+      target = task;
+      break;
+    }
+  }
+  if (!target) return { status: 'no-task' };
+  const pushed = pushRuntimeContextUpdate(
+    { updates: target.runtimeContextUpdates, keys: target.runtimeContextKeys },
+    input,
+  );
+  if (pushed.update && !pushed.result.duplicate) {
+    emit(target, {
+      type: 'context:update-queued',
+      updateId: pushed.update.id,
+      kind: pushed.update.kind,
+      label: pushed.update.label || '',
+    });
+  }
+  return pushed.result;
 }
 
 /**
@@ -4705,6 +4772,24 @@ async function runReActLoop(task: LlmTask, params: {
             createdAt: 0,
           });
         }
+        const runtimeUpdates = drainRuntimeContextUpdates({
+          updates: task.runtimeContextUpdates,
+          keys: task.runtimeContextKeys,
+        });
+        if (runtimeUpdates.length) {
+          llmMessages.push({
+            id: `runtime-context-${runtimeUpdates[0].id}`,
+            conversationId: '',
+            role: 'system',
+            content: formatRuntimeContextUpdates(runtimeUpdates),
+            createdAt: Date.now(),
+          });
+          emit(task, {
+            type: 'context:update-applied',
+            updateIds: runtimeUpdates.map((item) => item.id),
+            kinds: runtimeUpdates.map((item) => item.kind),
+          });
+        }
         llmMessages.push(...messagesToSend.map(m => ({
           id: m.id, conversationId: '', role: m.role,
           content: m.content, toolCalls: m.toolCalls,
@@ -5148,6 +5233,10 @@ async function runReActLoop(task: LlmTask, params: {
           // 消息已由 injectUserMessage 落库，下一轮 loadMessages(convId) 自然带上，这里只清标记并续循环。
           if (task.pendingInjects.length > 0) {
             task.pendingInjects = [];
+            continue;
+          }
+          // 运行中强调记忆/规则或热挂 Skill：下个模型步会注入系统上下文，不能现在 finish。
+          if (task.runtimeContextUpdates.length > 0) {
             continue;
           }
           // ★★★ 后台子智能体仍在跑 → 不能在此 finish（2026-10-09，用户实测缺陷修复）。
@@ -6049,6 +6138,8 @@ const ALWAYS_ALLOWED_BUILTINS = new Set([
   'design_asset_sites',
   // buildToolsForBackend 无条件暴露的两条委派入口（不依赖挂载）
   'call_agent', 'list_sub_agents', 'team_list', 'agent_search',
+  'team_blackboard_read', 'team_blackboard_write', 'team_connect',
+  'create_plugin_draft',
   // 后台作业状态轮询（只读，与 python_exec background=true 配套；见 buildToolsForBackend 同款暴露条件）
   'job_status', 'job_control',
   ...INTERACTIVE_TOOLS,
@@ -6569,8 +6660,7 @@ async function executeTool(
         setBrowserToolConversationId(task.conversationId);
         setLearningToolUser(task.userId);
         setLearningToolSubject(learningSubjectOfAgentId(task.agentId));
-    setNoteToolUser(task.userId);
-    setOfficeToolUser(task.userId);
+        setNoteToolUser(task.userId);
         setOfficeToolUser(task.userId);
         setBrowserToolWorkspaceDir(task.workspaceDir || '');
         recipeResult = await new BrowserRunRecipeTool().execute(recipeArgs, {
@@ -6874,12 +6964,76 @@ async function executeTool(
       ...team.members.map((member) => {
         const tag = member.source === 'conversation'
           ? '本次加入'
-          : (member.source === 'user-default' ? '我的默认' : '模式默认');
+          : (member.source === 'project'
+            ? '项目固定'
+            : (member.source === 'user-default' ? '我的默认' : '模式默认'));
         return `- ${member.roleLabel}：**${member.name}** (id: \`${member.agentId}\`，${tag}) — ${member.summary}`;
       }),
       team.count ? '主智能体可直接用 call_agent 委派团队成员；缺合适角色时用 agent_search 搜索系统专家。' : '当前没有额外团队成员；可用 agent_search 搜索系统专家。',
     ];
     return lines.join('\n');
+  }
+
+  // 团队共享黑板：同一会话的主智能体与子智能体共享事实、问题、决定、产物和结果。
+  if (toolName === 'team_blackboard_read') {
+    const query = String(args?.query || '').trim().toLowerCase();
+    const entries = listBlackboardEntries(task.userId, task.conversationId, {
+      limit: Math.min(Math.max(Number(args?.limit) || 60, 1), 200),
+      since: Number(args?.since) || 0,
+    }).filter((entry) => !query || `${entry.kind} ${entry.authorName} ${entry.content}`.toLowerCase().includes(query));
+    if (!entries.length) return query ? `共享黑板中没有包含「${args?.query}」的条目。` : '当前会话的共享黑板为空。';
+    return [
+      `团队共享黑板（${entries.length} 条）：`,
+      ...entries.map((entry) => {
+        const time = new Date(entry.createdAt).toISOString().slice(11, 19);
+        const meta = Object.keys(entry.metadata || {}).length ? ` metadata=${JSON.stringify(entry.metadata)}` : '';
+        return `- [${time}] [${entry.kind}] ${entry.authorName}: ${entry.content}${meta}`;
+      }),
+    ].join('\n');
+  }
+
+  if (toolName === 'team_blackboard_write') {
+    const content = String(args?.content || '').trim();
+    if (!content) return 'team_blackboard_write 的 content 为必填项。';
+    try {
+      const entry = writeBlackboardEntry({
+        userId: task.userId,
+        conversationId: task.conversationId,
+        taskId: task.id,
+        authorAgentId: executingAgentId || task.agentId || 'main',
+        kind: String(args?.kind || 'note'),
+        content,
+        metadata: args?.metadata && typeof args.metadata === 'object' ? args.metadata as Record<string, unknown> : {},
+      });
+      emit(task, { type: 'team:blackboard', entry });
+      return `已写入团队共享黑板：${entry.id}（${entry.kind}）`;
+    } catch (error) {
+      return `写入共享黑板失败：${(error as Error)?.message || String(error)}`;
+    }
+  }
+
+  if (toolName === 'team_connect') {
+    const targetAgentId = String(args?.targetAgentId || args?.agentId || '').trim();
+    if (!targetAgentId) return 'team_connect 的 targetAgentId 为必填项。';
+    try {
+      const link = connectConversationAgents({
+        userId: task.userId,
+        conversationId: task.conversationId,
+        sourceAgentId: executingAgentId || task.agentId || 'main',
+        targetAgentId,
+        accessMode: String(args?.accessMode || 'interactive'),
+      });
+      if (link.accessMode === 'interactive') {
+        task.discoveredAgents ||= new Set<string>();
+        task.discoveredAgents.add(targetAgentId);
+        emit(task, { type: 'team:link', link });
+        return `已连接 ${link.targetName}（${targetAgentId}，可双向协作），并加入当前会话团队。现在可用 call_agent 委派。`;
+      }
+      emit(task, { type: 'team:link', link });
+      return `已连接 ${link.targetName}（${targetAgentId}，只读参考）。只读连线不会把对方加入可调用团队。`;
+    } catch (error) {
+      return `连接智能体失败：${(error as Error)?.message || String(error)}`;
+    }
   }
 
   // agent_search → 搜索当前用户可见的全部可调度智能体，并为本次任务授予命中项调用权
@@ -7260,6 +7414,8 @@ async function executeTool(
     setLearningToolSubject(learningSubjectOfAgentId(task.agentId));
     // 笔记四件套的用户态同源透传（docs/笔记功能方案-2026-11-14.md §3）：与学习工具同款解法
     setNoteToolUser(task.userId);
+    // 办公·邮件/通讯录工具的用户态同源透传（2026-12-15）：同款解法，按 uid 隔离
+    setOfficeToolUser(task.userId);
     // 工作目录同源透传（2026-10-26）：Playwright 链路的「导出/下载」据此落进
     // <工作目录>/downloads/，模型才能用文件工具直接读到导出的 Excel。
     setBrowserToolWorkspaceDir(task.workspaceDir);
@@ -8236,10 +8392,14 @@ async function runSubAgentImpl(
   const agentId = args.agentId || (args as any).agent_id || (args as any).id;
   // input 允许是对象（多入参工作流的推荐用法）；harness 分支一律按文本处理
   const rawInput = args.input || (args as any).sub_task || (args as any).task || (args as any).query;
-  const input = typeof rawInput === 'string' ? rawInput : rawInput ? JSON.stringify(rawInput) : '';
+  let input = typeof rawInput === 'string' ? rawInput : rawInput ? JSON.stringify(rawInput) : '';
   if (!agentId) return 'agentId 为必填项。请先调用 list_sub_agents 工具查看可用子智能体及其 ID，然后在 call_agent 的 arguments 中传入 agentId（如 "a_builtin_page_agent"）和 input（任务描述）参数。';
   if (!input) return 'input 为必填项。请在 call_agent 的 arguments 中传入 input 参数（描述要让子智能体执行的任务），例如 {"agentId":"a_builtin_page_agent","input":"打开网站并执行操作"}';
   if (depth >= 1) return '子智能体不能再调用子智能体（深度仅允许 1 层）';
+  {
+    const boardContext = formatBlackboardContext(task.conversationId, 24);
+    if (boardContext) input += '\n\n---\n' + boardContext;
+  }
 
   // 别名兜底（SUBAGENT_ALIASES 为模块级唯一实现 —— isBrowserCapableSubAgent 同源共用）
   const resolvedId = SUBAGENT_ALIASES[agentId] || agentId;
@@ -10501,6 +10661,22 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
     );
   }
 
+  // 团队共享黑板：主智能体每轮构建提示词时带走当前会话关键记录；
+  // 子智能体在 runSubAgentImpl 中也会收到同一份黑板上下文。
+  {
+    const boardContext = formatBlackboardContext(opts?.conversationId || '', 24);
+    if (boardContext) parts.push('---\n' + boardContext);
+  }
+
+  // 自孵化扩展：现有功能装不下时，可生成隔离插件草稿；草稿永远不直接运行，必须人工在插件管理页审核启用。
+  parts.push([
+    '---',
+    '## 自孵化扩展',
+    '当用户的扩展需求无法由现有模式解决、且适合做成独立工具/页面/模式时，可以用 `create_plugin_draft` 生成 `.yzp` 隔离草稿。',
+    '草稿写入 `plugins/drafts`，不会自动运行或启用；完成后明确告诉用户到「插件管理」审核代码与权限，再人工通过。',
+    '能用现有 Skill、工具或工作流完成的，不另造插件。',
+  ].join('\n'));
+
   // ★★★ 2026-10-09 删（D1，成本修复，重要）：
   //   此前这里 `parts.push('---\n当前时间：' + new Date().toLocaleString('zh-CN'))`。
   //   它拼接在 system prompt 的**最尾部**，且**每次构建必变**（精确到秒的本地时间字符串）。
@@ -10908,6 +11084,22 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     // 办公·邮件/通讯录 agent 工具（2026-12-15）：与笔记/资讯同一「无条件广播」范式；
     // pageAgent 不聊天故排除。写/发/退订类由工具内部 confirm 闸门守「不可逆动作必人审」。
     for (const name of OFFICE_TOOL_NAMES) {
+      if (seen.has(name) || !registry.has(name)) continue;
+      const def = registry.get(name)!;
+      seen.add(name);
+      tools.push({
+        type: 'function',
+        function: { name, description: def.description, parameters: def.inputSchema },
+      });
+    }
+    // 团队协作 + 自孵化扩展：所有对话型智能体都可读取共享黑板、写回关键结论、
+    // 临时连接专家或创建隔离插件草稿（草稿仍必须在插件管理页人工审核后启用）。
+    for (const name of [
+      'team_blackboard_read',
+      'team_blackboard_write',
+      'team_connect',
+      'create_plugin_draft',
+    ]) {
       if (seen.has(name) || !registry.has(name)) continue;
       const def = registry.get(name)!;
       seen.add(name);

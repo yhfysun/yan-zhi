@@ -1,4 +1,4 @@
-const { app, BrowserWindow, BrowserView, webContents, dialog, ipcMain, Menu, session, shell, clipboard, Tray, globalShortcut, desktopCapturer, nativeImage, Notification, screen: electronScreen, safeStorage, protocol, net, powerSaveBlocker, utilityProcess } = require('electron');
+﻿const { app, BrowserWindow, BrowserView, webContents, dialog, ipcMain, Menu, session, shell, clipboard, Tray, globalShortcut, desktopCapturer, nativeImage, Notification, screen: electronScreen, safeStorage, protocol, net, powerSaveBlocker, utilityProcess } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
@@ -7687,8 +7687,9 @@ function yzAnnotationBootstrap(config) {
   var pending = null;
   var drag = null;
   var modeActive = true;
-  var mode = config.mode === 'text' ? 'text' : 'element';
+  var mode = config.mode === 'text' ? 'text' : (config.mode === 'style' ? 'style' : 'element');
   var raf = 0;
+  var paused = false;   // 空格按住 = 临时穿透操作网页（Codex 同款，2026-12-16）
   var prevCursor = '';
   var wiredDocs = [];
   var docObserver = null;
@@ -7733,7 +7734,43 @@ function yzAnnotationBootstrap(config) {
     + '.cmp .btn{font-size:11px;padding:5px 12px;border-radius:7px;cursor:pointer;'
     + 'background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);color:#cfd9e6}'
     + '.cmp .btn.primary{background:#f97316;border-color:#f97316;color:#fff;font-weight:600}'
+    // 样式微调面板（Codex Adjust 对标，2026-12-15）：点选元素 → 改属性实时预览 → 保存带属性变更清单
+    + '.sty{position:fixed;display:none;width:300px;background:#10161f;color:#e7edf6;'
+    + 'border:1px solid rgba(249,115,22,.45);border-radius:12px;padding:11px;'
+    + 'box-shadow:0 18px 44px rgba(0,0,0,.6);pointer-events:auto;z-index:2147483647}'
+    + '.sty.on{display:block}'
+    + '.sty .tgt{font:500 10.5px/1.5 ui-monospace,Consolas,monospace;color:#ffb27a;'
+    + 'background:rgba(249,115,22,.1);border:1px solid rgba(249,115,22,.24);'
+    + 'padding:5px 8px;border-radius:7px;margin-bottom:8px;word-break:break-all}'
+    + '.sty .row{display:flex;align-items:center;gap:8px;margin-bottom:7px;font-size:12px}'
+    + '.sty .row label{flex:0 0 62px;color:#9fb0c3}'
+    + '.sty .row input[type=color]{width:34px;height:24px;padding:0;border:1px solid rgba(255,255,255,.12);'
+    + 'border-radius:6px;background:rgba(0,0,0,.35);cursor:pointer}'
+    + '.sty .row input[type=number],.sty .row input[type=range]{flex:1;min-width:0}'
+    + '.sty .row input[type=number]{width:64px;flex:none;background:rgba(0,0,0,.35);border:1px solid rgba(255,255,255,.09);'
+    + 'color:#e7edf6;border-radius:6px;padding:3px 6px;font-size:12px;outline:none}'
+    + '.sty .row .val{flex:0 0 42px;text-align:right;font:500 11px ui-monospace,Consolas,monospace;color:#8fa3ba}'
+    + '.sty textarea{width:100%;resize:none;border-radius:8px;background:rgba(0,0,0,.35);'
+    + 'border:1px solid rgba(255,255,255,.09);color:#e7edf6;font-family:ui-monospace,Consolas,monospace;'
+    + 'font-size:11.5px;line-height:1.5;padding:6px 8px;outline:none}'
+    + '.sty textarea:focus{border-color:rgba(249,115,22,.5)}'
+    + '.sty .hint{font-size:10px;color:#6b7a8e;margin-top:4px}'
+    + '.sty .foot{display:flex;align-items:center;gap:6px;margin-top:8px}'
+    + '.sty .grow{flex:1}'
+    + '.sty .btn{font-size:11px;padding:5px 12px;border-radius:7px;cursor:pointer;'
+    + 'background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.09);color:#cfd9e6}'
+    + '.sty .btn.primary{background:#f97316;border-color:#f97316;color:#fff;font-weight:600}'
+    // 页内浮动提示（对标 Codex：提示在页面里，不占宿主侧拉）
+    + '.tip{position:fixed;top:16px;left:50%;transform:translateX(-50%);display:none;max-width:80vw;'
+    + 'background:rgba(16,22,31,.94);color:#e7edf6;font:500 12.5px/1.5 -apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;'
+    + 'padding:9px 16px;border-radius:11px;border:1px solid rgba(249,115,22,.4);box-shadow:0 10px 30px rgba(0,0,0,.45);'
+    + 'pointer-events:none;z-index:2147483647;text-align:center;backdrop-filter:blur(8px)}'
+    + '.tip.on{display:block;animation:yztipin .18s ease}'
+    + '.tip kbd{font:700 11px ui-monospace,Consolas,monospace;background:rgba(249,115,22,.18);color:#ffb27a;'
+    + 'border:1px solid rgba(249,115,22,.4);border-radius:5px;padding:1px 6px;margin:0 2px}'
+    + '@keyframes yztipin{from{opacity:0;transform:translate(-50%,-6px)}to{opacity:1;transform:translate(-50%,0)}}'
     + '</style>'
+    + '<div class="tip"></div>'
     + '<div class="marks"></div>'
     + '<div class="hoverbox"></div>'
     + '<div class="label"></div>'
@@ -7741,25 +7778,49 @@ function yzAnnotationBootstrap(config) {
     + '<div class="cmp">'
     + '  <div class="tgt"></div>'
     + '  <textarea spellcheck="false" placeholder="描述问题和想要的结果……"></textarea>'
-    + '  <div class="foot"><span class="hint">Enter 保存 · Esc 取消</span>'
+    + '  <div class="foot"><span class="hint">Enter 保存 · Esc 取消 · 齿轮=直接调样式</span>'
     + '    <span class="grow"></span>'
+    + '    <button class="btn" data-act="tosty" title="不用打字，直接调这个元素的样式（实时预览）">⚙ 调样式</button>'
     + '    <button class="btn" data-act="cancel">取消</button>'
     + '    <button class="btn primary" data-act="save">保存</button>'
     + '  </div>'
+    + '</div>'
+    + '<div class="sty">'
+    + '  <div class="tgt"></div>'
+    + '  <div class="row"><label>文字颜色</label><input type="color" data-sty="color"><span class="val"></span></div>'
+    + '  <div class="row"><label>背景色</label><input type="color" data-sty="background-color"><span class="val"></span></div>'
+    + '  <div class="row"><label>字号</label><input type="number" min="8" max="96" data-sty="font-size" data-unit="px"><span class="val">px</span></div>'
+    + '  <div class="row"><label>圆角</label><input type="range" min="0" max="32" data-sty="border-radius" data-unit="px"><span class="val">px</span></div>'
+    + '  <div class="row"><label>内边距</label><input type="number" min="0" max="96" data-sty="padding" data-unit="px"><span class="val">px</span></div>'
+    + '  <div class="row"><label>透明度</label><input type="range" min="0" max="1" step="0.05" data-sty="opacity"><span class="val"></span></div>'
+    + '  <textarea class="sty-extra" spellcheck="false" placeholder="其他 CSS 声明，如 font-weight: 600;"></textarea>'
+    + '  <textarea class="sty-note" spellcheck="false" placeholder="想顺便说明什么？（可空）"></textarea>'
+    + '  <div class="hint">改动实时预览；保存时把「改前 → 改后」清单一起交给智能体落到源码</div>'
+    + '  <div class="foot">'
+    + '    <button class="btn" data-sty-act="reset">重置</button>'
+    + '    <span class="grow"></span>'
+    + '    <button class="btn" data-sty-act="cancel">取消</button>'
+    + '    <button class="btn primary" data-sty-act="save">保存</button>'
+    + '  </div>'
     + '</div>';
 
+  var tipEl = shadow.querySelector('.tip');
   var marksEl = shadow.querySelector('.marks');
   var hoverEl = shadow.querySelector('.hoverbox');
   var labelEl = shadow.querySelector('.label');
   var selEl = shadow.querySelector('.selrect');
   var cmpEl = shadow.querySelector('.cmp');
   var tgtEl = shadow.querySelector('.tgt');
-  var taEl = shadow.querySelector('textarea');
+  var taEl = shadow.querySelector('.cmp textarea');
+  var styEl = shadow.querySelector('.sty');
+  var styTgtEl = shadow.querySelector('.sty .tgt');
+  var styExtraEl = shadow.querySelector('.sty .sty-extra');
+  var styNoteEl = shadow.querySelector('.sty .sty-note');
 
   /* ---------- 工具 ---------- */
   function inComposer(e) {
     var path = (e.composedPath && e.composedPath()) || [];
-    return path.indexOf(cmpEl) !== -1;
+    return path.indexOf(cmpEl) !== -1 || path.indexOf(styEl) !== -1;
   }
 
   function isOurs(el) {
@@ -8228,6 +8289,9 @@ function yzAnnotationBootstrap(config) {
     cmpEl.style.left = cx + 'px';
     cmpEl.style.top = cy + 'px';
     taEl.value = '';
+    // 「⚙ 调样式」只对具体元素有意义（区域/文本选区没有 DOM 可调）
+    var tostyBtn = cmpEl.querySelector('[data-act="tosty"]');
+    if (tostyBtn) tostyBtn.style.display = (sel.type === 'element') ? '' : 'none';
     clearHover();
     setTimeout(function () { try { taEl.focus(); } catch (e) { /* ignore */ } }, 0);
   }
@@ -8273,7 +8337,221 @@ function yzAnnotationBootstrap(config) {
     paint();
   }
 
+  /* ---------- 样式微调（Codex Adjust 对标，2026-12-15） ---------- */
+  // styPending: 同 openComposer 的选择对象；styEdits: [{prop, before, after}]（重复改同一属性只留最后值）
+  var styPending = null;
+  var styEdits = [];
+  var styApplied = {};   // prop -> true（本面板改过的属性，重置时逐个 removeProperty）
+
+  function cssOf(el, prop) {
+    try { return getComputedStyle(el).getPropertyValue(prop) || ''; } catch (e) { return ''; }
+  }
+
+  function styHexToInput(v) {
+    var m = String(v || '').match(/rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+    if (!m) return '';
+    function h(x) { return ('0' + Number(x).toString(16)).slice(-2); }
+    return '#' + h(m[1]) + h(m[2]) + h(m[3]);
+  }
+
+  function pxNum(v) {
+    var m = String(v || '').match(/([\d.]+)/);
+    return m ? Math.round(parseFloat(m[1])) : '';
+  }
+
+  function styApplyProp(prop, value) {
+    var el = styPending && styPending.el;
+    if (!el || !prop) return;
+    var prev = styEdits.filter(function (x) { return x.prop === prop; })[0];
+    if (!prev) {
+      styEdits.push({ prop: prop, before: cssOf(el, prop) || '(无)', after: String(value) });
+      styApplied[prop] = true;
+    } else {
+      prev.after = String(value);
+    }
+    try { el.style.setProperty(prop, value, 'important'); } catch (e2) { /* ignore */ }
+  }
+
+  function styReset() {
+    var el = styPending && styPending.el;
+    if (el) {
+      for (var p in styApplied) {
+        try { el.style.removeProperty(p); } catch (e) {}
+      }
+    }
+    styApplied = {};
+    styEdits = [];
+    styFillControls();
+  }
+
+  function styFillControls() {
+    var el = styPending && styPending.el;
+    var rows = styEl.querySelectorAll('input[data-sty]');
+    for (var i = 0; i < rows.length; i++) {
+      var input = rows[i];
+      var prop = input.getAttribute('data-sty');
+      var unit = input.getAttribute('data-unit') || '';
+      if (!el) { input.value = ''; continue; }
+      var cur = cssOf(el, prop);
+      if (input.type === 'color') {
+        input.value = styHexToInput(cur) || '#000000';
+      } else if (input.type === 'range' || input.type === 'number') {
+        input.value = String(pxNum(cur) || 0);
+      } else {
+        input.value = cur;
+      }
+      var valSpan = input.parentElement ? input.parentElement.querySelector('.val') : null;
+      if (valSpan) {
+        var shown = input.type === 'color' ? (cur || '默认') : (input.value + (unit || (input.getAttribute('data-sty') === 'opacity' ? '' : 'px')));
+        valSpan.textContent = shown;
+      }
+    }
+  }
+
+  function styOpen(sel) {
+    styPending = sel;
+    styEdits = [];
+    styApplied = {};
+    styTgtEl.textContent = sel.componentFile
+      ? sel.componentFile + ' — ' + sel.label
+      : sel.label;
+    styExtraEl.value = '';
+    styNoteEl.value = '';
+    styFillControls();
+    var cx = Math.min(Math.max(8, sel.rect.x), Math.max(8, window.innerWidth - 312));
+    var cy = sel.rect.y + sel.rect.h + 8;
+    if (cy + 260 > window.innerHeight) cy = Math.max(8, sel.rect.y - 260);
+    styEl.style.left = cx + 'px';
+    styEl.style.top = cy + 'px';
+    styEl.classList.add('on');
+    clearHover();
+  }
+
+  function styClose(keepStyles) {
+    if (!keepStyles && styPending && styPending.el) {
+      for (var p in styApplied) {
+        try { styPending.el.style.removeProperty(p); } catch (e) {}
+      }
+    }
+    styEl.classList.remove('on');
+    styPending = null;
+    styEdits = [];
+    styApplied = {};
+    paint();
+  }
+
+  function stySave() {
+    if (!styPending) return;
+    // 额外声明：逐条 prop: value 应用（也计入变更清单）
+    var extra = styExtraEl.value.trim();
+    if (extra) {
+      var parts = extra.split(';');
+      for (var i = 0; i < parts.length; i++) {
+        var seg = parts[i].trim();
+        if (!seg) continue;
+        var m = seg.match(/^([A-Za-z-]+)\s*:\s*(.+)$/);
+        if (m) styApplyProp(m[1].toLowerCase(), m[2].trim());
+      }
+    }
+    if (!styEdits.length && !styNoteEl.value.trim()) return;
+    var s = styPending;
+    var edits = [];
+    for (var j = 0; j < styEdits.length; j++) {
+      edits.push({ prop: styEdits[j].prop, before: styEdits[j].before, after: styEdits[j].after });
+    }
+    var note = styNoteEl.value.trim();
+    var rec = {
+      id: 'anno-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+      type: 'element',
+      label: s.label,
+      selector: s.selector || '',
+      componentFile: s.componentFile || '',
+      componentName: s.componentName || '',
+      rect: s.rect,
+      anchor: s.anchor || null,
+      additionalAnchors: [],
+      comment: note || '样式微调（按下方属性变更落到源码）',
+      styleEdits: edits,
+      pageUrl: location.href,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    items.push({
+      rec: rec,
+      el: s.el || null,
+      docX: s.rect.x + window.scrollX,
+      docY: s.rect.y + window.scrollY,
+      w: s.rect.w,
+      h: s.rect.h,
+      sent: false,
+    });
+    // 保留预览样式（用户看到了才确认的），close 不撤销
+    styClose(true);
+    paint();
+  }
+
+  styEl.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!styPending || !t || !t.getAttribute) return;
+    var prop = t.getAttribute('data-sty');
+    if (!prop) return;
+    var unit = t.getAttribute('data-unit') || '';
+    var v = t.value;
+    if (t.type === 'number' || t.type === 'range') v = (parseFloat(v) || 0) + (unit || '');
+    styApplyProp(prop, v);
+    var valSpan = t.parentElement ? t.parentElement.querySelector('.val') : null;
+    if (valSpan) {
+      var shown = t.type === 'color' ? v : (parseFloat(t.value) || 0) + (unit || (prop === 'opacity' ? '' : 'px'));
+      valSpan.textContent = shown;
+    }
+  });
+
+  styEl.addEventListener('click', function (e) {
+    var node = e.target;
+    var act = node && node.getAttribute ? node.getAttribute('data-sty-act') : null;
+    e.stopPropagation();
+    if (act === 'save') stySave();
+    else if (act === 'reset') styReset();
+    else if (act === 'cancel') styClose(false);
+  });
+
+  styEl.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target && e.target.tagName === 'TEXTAREA' && !e.shiftKey) {
+      e.preventDefault();
+      stySave();
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      styClose(false);
+    }
+  });
+
   /* ---------- 事件 ---------- */
+  /* ---------- 页内提示气泡 + 空格临时穿透 ---------- */
+  var tipTimer = 0;
+  function tipText() {
+    if (mode === 'text') return '选中文字即可批注 · 按住 <kbd>空格</kbd> 暂时操作网页';
+    if (mode === 'style') return '点击任意元素直接调样式（实时预览）· 按住 <kbd>空格</kbd> 暂时操作网页';
+    return '点击任意位置添加批注 · 拖动框选区域 · 按住 <kbd>空格</kbd> 暂时操作网页';
+  }
+  function showTip() {
+    if (!tipEl) return;
+    tipEl.innerHTML = tipText();
+    tipEl.classList.add('on');
+    if (tipTimer) { clearTimeout(tipTimer); }
+    tipTimer = setTimeout(function () { tipEl.classList.remove('on'); }, 6000);
+  }
+  function hideTip() { if (tipEl) tipEl.classList.remove('on'); }
+  function setPaused(p) {
+    if (paused === p) return;
+    paused = p;
+    drag = null;
+    selEl.style.display = 'none';
+    clearHover();
+    try { document.documentElement.style.cursor = p ? '' : (mode === 'text' ? 'text' : 'crosshair'); } catch (e) {}
+    if (p) hideTip(); else showTip();
+  }
+
   function eventPoint(e) {
     var x = Number(e.clientX) || 0;
     var y = Number(e.clientY) || 0;
@@ -8292,7 +8570,7 @@ function yzAnnotationBootstrap(config) {
   }
 
   function onMouseMove(e) {
-    if (!modeActive || inComposer(e)) return;
+    if (!modeActive || paused || inComposer(e)) return;
     var p = eventPoint(e);
     if (drag) {
       var dw = Math.abs(p.x - drag.sx);
@@ -8309,27 +8587,27 @@ function yzAnnotationBootstrap(config) {
       return;
     }
     if (mode === 'text') { clearHover(); return; }
-    if (pending) return;
+    if (pending || styPending) return;
     var el = hitAt(p.x, p.y);
     if (!el) { clearHover(); return; }
     showHover(el);
   }
 
   function onMouseDown(e) {
-    if (!modeActive || inComposer(e)) return;
+    if (!modeActive || paused || inComposer(e)) return;
     if (mode === 'text') {
       drag = null;
       return;
     }
     e.preventDefault();
     e.stopPropagation();
-    if (pending) return;
+    if (pending || styPending) return;
     var p = eventPoint(e);
     drag = { sx: p.x, sy: p.y, moved: false, shift: !!e.shiftKey };
   }
 
   function onMouseUp(e) {
-    if (!modeActive || inComposer(e)) return;
+    if (!modeActive || paused || inComposer(e)) return;
     if (mode === 'text') {
       setTimeout(function () {
         var snapshot = selectionSnapshot(window, 0);
@@ -8346,6 +8624,8 @@ function yzAnnotationBootstrap(config) {
     selEl.style.display = 'none';
 
     if (d.moved) {
+      // 样式微调只认具体元素，框选无意义
+      if (mode === 'style') return;
       var x = Math.min(d.sx, p.x);
       var y = Math.min(d.sy, p.y);
       var w = Math.abs(p.x - d.sx);
@@ -8374,7 +8654,7 @@ function yzAnnotationBootstrap(config) {
       return;
     }
     var c = compOf(target);
-    openComposer({
+    var selObj = {
       type: 'element',
       el: target,
       label: labelOf(target),
@@ -8384,17 +8664,20 @@ function yzAnnotationBootstrap(config) {
       rect: anchor.rect,
       anchor: anchor,
       additionalAnchors: multiAnchors.map(function (x) { return x.anchor; }),
-    });
+    };
+    // 样式微调模式：点选即开属性面板（不走评论框）
+    if (mode === 'style') { styOpen(selObj); return; }
+    openComposer(selObj);
   }
 
   function onClick(e) {
-    if (!modeActive || inComposer(e)) return;
+    if (!modeActive || paused || inComposer(e)) return;
     e.preventDefault();
     e.stopPropagation();
   }
 
   function onSelectStart(e) {
-    if (inComposer(e)) return;
+    if (paused || inComposer(e)) return;
     if (mode === 'text') return;
     e.preventDefault();
   }
@@ -8404,9 +8687,29 @@ function yzAnnotationBootstrap(config) {
     raf = requestAnimationFrame(function () { raf = 0; paint(); });
   }
 
+  function isEditableTarget(el) {
+    if (!el || !el.tagName) return false;
+    var t = el.tagName.toLowerCase();
+    return t === 'input' || t === 'textarea' || t === 'select' || el.isContentEditable === true;
+  }
+
   function onKeyDown(e) {
-    if (!pending) return;
-    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer(); }
+    // 评论框打开时：Esc 关闭，其余键（含空格打字）正常走 textarea
+    if (pending) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeComposer(); }
+      return;
+    }
+    if (!modeActive || styPending) return;
+    // 按住空格 = 临时穿透，让页面自己响应滚动/点击（对标 Codex）
+    if ((e.code === 'Space' || e.key === ' ') && !paused && !isEditableTarget(e.target)) {
+      setPaused(true);
+      return; // 不拦截：页面正常收到空格
+    }
+    if (e.key === 'Escape') { hideTip(); }
+  }
+
+  function onKeyUp(e) {
+    if (paused && (e.code === 'Space' || e.key === ' ')) setPaused(false);
   }
 
   taEl.addEventListener('keydown', function (e) {
@@ -8425,6 +8728,15 @@ function yzAnnotationBootstrap(config) {
     e.stopPropagation();
     if (act === 'save') saveComposer();
     else if (act === 'cancel') closeComposer();
+    else if (act === 'tosty') {
+      // Codex 同款「批注时顺手调样式」：把当前选中的元素直接带进样式面板（实时预览）
+      if (pending && pending.type === 'element' && pending.el) {
+        var s = pending;
+        pending = null;
+        cmpEl.classList.remove('on');
+        styOpen(s);
+      }
+    }
   });
 
   /* ---------- 收集器（主进程轮询 drain） ---------- */
@@ -8460,12 +8772,15 @@ function yzAnnotationBootstrap(config) {
   }
 
   function setMode(nextMode) {
-    mode = nextMode === 'text' ? 'text' : 'element';
+    mode = nextMode === 'text' ? 'text' : (nextMode === 'style' ? 'style' : 'element');
     drag = null;
+    paused = false;
     selEl.style.display = 'none';
     clearHover();
     if (pending) closeComposer();
+    if (styEl.classList.contains('on')) styClose(false);
     try { document.documentElement.style.cursor = mode === 'text' ? 'text' : 'crosshair'; } catch (e) {}
+    showTip();
     return { ok: true, mode: mode };
   }
 
@@ -8538,6 +8853,7 @@ function yzAnnotationBootstrap(config) {
         wiredDocs[i].removeEventListener('click', onClick, true);
         wiredDocs[i].removeEventListener('selectstart', onSelectStart, true);
         wiredDocs[i].removeEventListener('keydown', onKeyDown, true);
+        wiredDocs[i].removeEventListener('keyup', onKeyUp, true);
       } catch (e) {}
     }
     if (docObserver) { try { docObserver.disconnect(); } catch (e2) {} }
@@ -8554,6 +8870,7 @@ function yzAnnotationBootstrap(config) {
     doc.addEventListener('click', onClick, true);
     doc.addEventListener('selectstart', onSelectStart, true);
     doc.addEventListener('keydown', onKeyDown, true);
+    doc.addEventListener('keyup', onKeyUp, true);
     var frames = [];
     try { frames = doc.querySelectorAll('iframe'); } catch (e) {}
     for (var i = 0; i < frames.length; i++) {
@@ -8574,6 +8891,7 @@ function yzAnnotationBootstrap(config) {
     docObserver.observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) {}
   try { document.documentElement.style.cursor = mode === 'text' ? 'text' : 'crosshair'; } catch (e) { /* ignore */ }
+  showTip();
 
   host.__yzTeardown = teardown;
   document.documentElement.appendChild(host);
@@ -11979,7 +12297,7 @@ async function runBrowserAction(convId, tabId, action, args, flow) {
         }
         const injected = await wc.executeJavaScript(
           `(${yzAnnotationBootstrap.toString()})(${JSON.stringify({
-            mode: args.mode === 'text' ? 'text' : 'element',
+            mode: args.mode === 'text' ? 'text' : (args.mode === 'style' ? 'style' : 'element'),
             items: Array.isArray(args.items) ? args.items : [],
           })})`,
         );
@@ -11990,7 +12308,7 @@ async function runBrowserAction(convId, tabId, action, args, flow) {
         if (!wc) return { error: '浏览器未就绪（无 webContents）' };
         return await wc.executeJavaScript(`(function(){
           if(!window.__yzAnnotation||!window.__yzAnnotation.setMode)return{error:'批注模式尚未开启'};
-          return window.__yzAnnotation.setMode(${JSON.stringify(args.mode === 'text' ? 'text' : 'element')});
+          return window.__yzAnnotation.setMode(${JSON.stringify(args.mode === 'text' ? 'text' : (args.mode === 'style' ? 'style' : 'element'))});
         })()`);
       }
       case 'annotation_remove': {
@@ -19544,4 +19862,6 @@ function restoreIconsSync(reason) {
 
 app.on('before-quit', () => restoreIconsSync('before-quit'));
 app.on('will-quit', () => restoreIconsSync('will-quit'));
+
+
 

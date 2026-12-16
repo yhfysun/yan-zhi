@@ -20,6 +20,8 @@
         ><Close /></el-icon>
       </div>
       <div class="right-panel-tab-actions">
+        <!-- 样式微调入口已收拢（2026-12-16 对齐 Codex）：不再放独立 ⚙ 按钮，
+             调样式统一走浏览器批注 → 选中元素后评论框的「⚙ 调样式」齿轮。 -->
         <!-- ★ 用 Minus 而非 Close：Close 在本组件里已经是"关闭单个 tab"的语义，
              同一行再放一个 Close 当"收起面板"，图标同形、语义不同 →
              用户按 svg 指纹看到的是"两个一样的 ×"（2026-09-21 实测 2 处重复）。 -->
@@ -140,6 +142,7 @@ import { useDashboardStore } from '../../stores/dashboard';
 import type { PreviewTab } from '../../stores/chat';
 import FilePreview from '../FilePreview.vue';
 import { useBrowserRuntimeStore } from '../../stores/browser-runtime';
+import { useBrowserStore } from '../../stores/browser';
 import ChatGitPanel from './ChatGitPanel.vue';
 import ChatConsolePanel from './ChatConsolePanel.vue';
 import DataQueryWorkbench from './DataQueryWorkbench.vue';
@@ -157,6 +160,7 @@ const settingsStore = useSettingsStore();
 const spaceStore = useSpaceStore();
 const dashStore = useDashboardStore();
 const browserRuntimeStore = useBrowserRuntimeStore();
+const browserPreviewStore = useBrowserStore('preview');
 
 /**
  * 有没有「图」可上板：会话里出现过数据看板（dataView）或智能体出的 .ydash 卡片，
@@ -270,6 +274,11 @@ function openFileEntry() {
 }
 function openBrowserEntry() {
   store.openTab({ kind: 'browser', name: '浏览器', url: '' });
+}
+/** ⚙ 样式微调一键直达（2026-12-15）：面板在 App 根层 → browser store 递增信号，BrowserPanel 自己开样式批注 */
+function openStyleTweak() {
+  const s = browserPreviewStore as unknown as { styleTweakRequest: number };
+  s.styleTweakRequest = (s.styleTweakRequest || 0) + 1;
 }
 function openGitEntry() {
   store.openTab({ kind: 'git', name: repoName.value, repoPath: gitRepoDir.value });

@@ -8,6 +8,7 @@ import {
   createCompany,
   listCompanies,
   deleteCompany,
+  sentimentCounts,
 } from '../src/services/sentiment-service';
 
 describe('舆情 · 规则分类', () => {
@@ -51,6 +52,16 @@ describe('舆情 · 企业档案 CRUD', () => {
     const c = await createCompany({ name: '__测试企业丙__', aliases: ['测试丙'] });
     const names = listCompanies().map((x) => x.name);
     expect(names).toContain('__测试企业丙__');
+    expect(deleteCompany(c.id)).toBe(true);
+  });
+
+  it('★ 关联计数 JOIN 两表同名列必须限定表名（回归：ambiguous column name: sentiment）', async () => {
+    const c = await createCompany({ name: '__测试企业丁__' });
+    // sentimentCounts(c.id) 走 sentiment_record × sentiment_news JOIN（两表都有 sentiment 列）。
+    // 空表同样经过 SQL 解析 —— 旧写法（裸 SELECT sentiment）在这里直接抛 ambiguous column name，
+    // 正是「添加企业」报错的根因。
+    const counts = sentimentCounts(c.id);
+    expect(counts).toEqual({ positive: 0, neutral: 0, negative: 0 });
     expect(deleteCompany(c.id)).toBe(true);
   });
 });

@@ -185,6 +185,18 @@
         <span v-if="action.badgeText" class="ext-action-badge" :style="{ background: action.badgeColor }">{{ action.badgeText }}</span>
       </button>
 
+      <!-- 批注唯一一级入口（2026-12-16 对齐 Codex：只留批注一个入口）。
+           进去后底部条切「元素/文字」；调样式在选中元素后的评论框「⚙ 调样式」齿轮里（Codex 同款，不再是独立模式）。 -->
+      <button
+        v-if="isElectron"
+        class="nav-btn annotation-btn"
+        :class="{ active: annotationActive, disabled: annotationBlocked }"
+        title="批注：点选元素/框选写评论，评论框齿轮可直接调样式（再点退出）"
+        @click="toggleAnnotation"
+      >
+        <svg viewBox="0 0 24 24" width="18" height="18"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17v3z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M13.5 6.5l3 3"/></svg>
+      </button>
+
       <!-- 更多菜单 ⋮ -->
       <el-dropdown trigger="click" @visible-change="onMoreMenuVisible" @command="onMenuCommand">
         <button class="nav-btn" title="更多工具">
@@ -445,7 +457,7 @@
           <span class="anno-dock-txt">条批注待发送</span>
         </template>
         <span v-else class="anno-dock-txt">
-          {{ annotationMode === 'text' ? '选中文字后写批注' : '点选元素、Shift 多选或拖拽框选' }}
+          {{ annotationMode === 'text' ? '选中文字后写批注' : annotationMode === 'style' ? '点选元素后直接调样式，实时预览' : '点选元素、Shift 多选或拖拽框选' }}
         </span>
         <span class="anno-dock-grow"></span>
         <button
@@ -1396,14 +1408,16 @@ async function toggleAnnotation() {
   }
   if (annotationActive.value) {
     await annotation.stop();
-    annotationPanelOpen.value = true;
+    // 退出时只有真有批注才展开列表；样式模式弹侧拉会挤占页面（2026-12-16 用户实报）
+    if (currentAnnotations.value.length && annotationMode.value !== 'style') annotationPanelOpen.value = true;
     return;
   }
   // 和编号层互斥：两套全屏覆盖层叠在一起会变成两套编号
   if (highlightOn.value) await applyHighlight(false, true);
   const r = await annotation.start(tabId, currentUrl.value, annotationMode.value);
+  // 开启只留底部细条 + 页内提示，不自动弹宿主侧拉（2026-12-16 用户实报「页面不够用」）；
+  // 列表按需点「管理」才展开
   if (!r.ok) ElMessage.warning(r.error || '批注模式开启失败');
-  else annotationPanelOpen.value = true;
 }
 
 function clearAnnotations() {
@@ -1439,9 +1453,40 @@ async function focusAnnotation(item: any) {
   if (!r.ok) ElMessage.warning(r.error || '当前页面已找不到这条批注');
 }
 
-async function setAnnotationMode(nextMode: 'element' | 'text') {
+async function setAnnotationMode(nextMode: 'element' | 'text' | 'style') {
   await annotation.setMode(nextMode);
-  annotationPanelOpen.value = true;
+  // 切到样式微调时收起侧拉，视口留给页面内的样式面板
+  annotationPanelOpen.value = nextMode !== 'style';
+}
+
+// dev 右栏头部 / 办公右栏 tab 条的「样式微调」一级按钮（2026-12-15）：
+// 面板托管在 App 根层、宿主组件够不到这里的函数 → 走 store 信号：递增即直开样式批注
+watch(() => (browserStore as any).styleTweakRequest, (nv, ov) => {
+  if (typeof nv === 'number' && typeof ov === 'number' && nv > ov && activeTabId.value) {
+    void startAnnotationMode('style');
+  }
+});
+
+/** 指定模式开启批注（⋮ 菜单样式项 / store 信号用）；同模式再触发 = 退出 */
+async function startAnnotationMode(mode: 'element' | 'text' | 'style') {
+  if (annotationBlocked.value) {
+    ElMessage.warning('agent 正在操作浏览器，等它做完再批注');
+    return;
+  }
+  if (!activeTabId.value) {
+    ElMessage.warning('请先打开一个网页');
+    return;
+  }
+  if (annotationActive.value && annotationMode.value === mode) {
+    await toggleAnnotation(); // 走 stop 分支
+    return;
+  }
+  if (annotationActive.value) {
+    await setAnnotationMode(mode);
+    return;
+  }
+  annotationMode.value = mode; // toggleAnnotation.start 用 annotationMode.value
+  await toggleAnnotation();
 }
 
 async function prepareAnnotationBlock(items: any[]): Promise<string> {
@@ -3495,6 +3540,7 @@ function onMenuCommand(cmd: string) {
   else if (cmd === 'bookmark') openBookmarkEditor();
   else if (cmd === 'highlight') toggleHighlight();
   else if (cmd === 'annotation') toggleAnnotation();
+  else if (cmd === 'annotStyle') startAnnotationMode('style');
   else if (cmd === 'external') openExternal();
 }
 

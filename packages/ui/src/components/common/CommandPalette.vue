@@ -52,10 +52,11 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ArrowRight, ChatDotRound, Folder, Search, Plus, Setting, Fold, Expand, Switch } from '@element-plus/icons-vue';
+import { ArrowRight, ChatDotRound, ChatLineSquare, Folder, Search, Plus, Setting, Fold, Expand, Switch } from '@element-plus/icons-vue';
 import { useChatStore, useSpaceStore } from '../../stores';
 import { useChat } from '../../composables/chat/useChat';
 import { activeMode, setMode, modeRoute, visibleModeDefs } from '../../stores/mode';
+import { api } from '../../api/client';
 
 const props = defineProps<{ visible: boolean }>();
 const emit = defineEmits<{ (e: 'update:visible', v: boolean): void }>();
@@ -89,7 +90,26 @@ watch(
   },
 );
 
-interface PaletteItem { key: string; type: 'task' | 'space' | 'command'; title: string; desc: string; icon: Component }
+interface CrossSessionHit {
+  conversationId: string;
+  conversationTitle: string;
+  mode: string;
+  spaceId: string | null;
+  spaceName: string | null;
+  messageId: string;
+  role: string;
+  snippet: string;
+  createdAt: number;
+}
+
+interface PaletteItem {
+  key: string;
+  type: 'task' | 'space' | 'command' | 'message';
+  title: string;
+  desc: string;
+  icon: Component;
+  meta?: { conversationId: string; mode: string };
+}
 
 /**
  * 命令条目（2026-11-02）：面板不只搜任务/空间，也是全局动作入口。
@@ -146,12 +166,58 @@ const spaceItems = computed<PaletteItem[]>(() => {
     }));
 });
 
-const flatResults = computed<PaletteItem[]>(() => [...commandItems.value, ...taskItems.value, ...spaceItems.value]);
+const messageItems = ref<PaletteItem[]>([]);
+let messageSearchTimer: ReturnType<typeof setTimeout> | undefined;
+let messageSearchSeq = 0;
+
+async function searchMessages(raw: string) {
+  const q = raw.trim();
+  const seq = ++messageSearchSeq;
+  if (q.length < 2) {
+    messageItems.value = [];
+    return;
+  }
+  const r = await api.get<CrossSessionHit[]>(
+    `/cross-session-search?q=${encodeURIComponent(q)}&limit=30`,
+  );
+  if (seq !== messageSearchSeq) return;
+  if ('error' in r) {
+    messageItems.value = [];
+    return;
+  }
+  messageItems.value = (r.data || []).slice(0, 12).map((hit) => ({
+    key: `message:${hit.conversationId}:${hit.messageId}`,
+    type: 'message' as const,
+    title: hit.conversationTitle || '未命名任务',
+    desc: `${hit.role === 'assistant' ? '回复' : '提问'}：${hit.snippet}`,
+    icon: ChatLineSquare,
+    meta: { conversationId: hit.conversationId, mode: hit.mode || 'office' },
+  }));
+}
+
+watch(query, (value) => {
+  if (messageSearchTimer) clearTimeout(messageSearchTimer);
+  const q = value.trim();
+  if (q.length < 2) {
+    messageSearchSeq++;
+    messageItems.value = [];
+    return;
+  }
+  messageSearchTimer = setTimeout(() => { void searchMessages(q); }, 180);
+});
+
+const flatResults = computed<PaletteItem[]>(() => [
+  ...commandItems.value,
+  ...taskItems.value,
+  ...messageItems.value,
+  ...spaceItems.value,
+]);
 
 const groupedResults = computed(() => {
   const groups: Array<{ key: string; label: string; items: PaletteItem[] }> = [];
   if (commandItems.value.length) groups.push({ key: 'commands', label: '命令', items: commandItems.value });
   if (taskItems.value.length) groups.push({ key: 'tasks', label: '任务', items: taskItems.value });
+  if (messageItems.value.length) groups.push({ key: 'messages', label: '消息', items: messageItems.value });
   if (spaceItems.value.length) groups.push({ key: 'spaces', label: '空间', items: spaceItems.value });
   return groups;
 });
@@ -206,7 +272,7 @@ function runCommand(key: string) {
   }
 }
 
-function choose(item: PaletteItem) {
+async function choose(item: PaletteItem) {
   close();
   if (item.type === 'command') {
     runCommand(item.key);
@@ -215,7 +281,14 @@ function choose(item: PaletteItem) {
   if (item.type === 'task') {
     // 任务 → 激活该会话（useChat 单例在 App 启动时已创建，与 WebTopBar「新任务」同一惰性口径）
     if (!onWorkbenchPage()) void router.push('/chat');
-    void useChat().selectConv(item.key.slice('task:'.length));
+    await useChat().selectConv(item.key.slice('task:'.length));
+  } else if (item.type === 'message' && item.meta) {
+    if (!onWorkbenchPage()) await router.push('/chat');
+    setMode(item.meta.mode);
+    await router.push(modeRoute(item.meta.mode));
+    await new Promise((resolve) => window.setTimeout(resolve, 80));
+    await chatStore.loadConversations();
+    await useChat().selectConv(item.meta.conversationId);
   } else if (item.type === 'space') {
     // 空间 → 切空间（含目录同步）并回任务页看该空间下的任务
     void useChat().selectSpaceAndSyncDir(item.key.slice('space:'.length));
@@ -249,6 +322,16 @@ watch(
   (v) => {
     if (v) window.addEventListener('keydown', onGlobalKeydown);
     else window.removeEventListener('keydown', onGlobalKeydown);
+  },
+);
+
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible && messageSearchTimer) {
+      clearTimeout(messageSearchTimer);
+      messageSearchTimer = undefined;
+    }
   },
 );
 </script>

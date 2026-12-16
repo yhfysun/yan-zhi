@@ -35,7 +35,7 @@
       </div>
 
       <template v-else>
-        <button class="exp-root" :title="code.projectDir ? '点击切换项目目录' : '点击选择项目目录'" @click.stop="openProjectSwitcher">
+        <button class="exp-root" :title="code.projectDir ? '点击切换项目目录' : '点击选择项目目录'" @click.stop="emit('pick-dir')">
           <el-icon :size="12"><FolderOpened /></el-icon>
           <span class="exp-root-name">{{ code.projectName }}</span>
           <span class="exp-root-path">{{ code.projectDir }}</span>
@@ -181,7 +181,6 @@ import { useFileStore } from '../../../stores/file';
 import { useChatStore } from '../../../stores/chat';
 import { api } from '../../../api/client';
 import { fileMeta } from '../fileMeta';
-import { openProjectSwitcher } from '../../../composables/useProjectSwitcher';
 // 移动端：文件树没有右键，长按行 = 右键，长按空白 = 空白区菜单
 import { bindLongPress } from '../../../composables/useLongPress';
 
@@ -567,20 +566,24 @@ watch(() => code.explorerCommand, (c) => {
 .spin { animation: exp-spin 0.9s linear infinite; }
 @keyframes exp-spin { to { transform: rotate(360deg); } }
 
+/* 项目切换器（2026-12-16 按钮化）：删掉开发模式顶栏后，这里是唯一的项目切换入口，
+   给它常驻淡底 + 描边，让它一眼是「可点的切换按钮」而不是纯标签 */
 .exp-root {
   display: flex; align-items: center; gap: 5px;
-  padding: 6px 10px; flex-shrink: 0; width: 100%;
-  border: none; border-radius: 7px; background: transparent;
+  padding: 6px 9px; flex-shrink: 0; width: 100%;
+  margin: 2px 0 4px; box-sizing: border-box;
+  border: 1px solid var(--glass-border, #e7e4dc); border-radius: 8px;
+  background: var(--glass-bg, #fff);
   font-size: 11px; color: var(--color-text-tertiary, #9c9b94);
   font-family: inherit; text-align: left; cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
 }
-.exp-root:hover { background: var(--glass-bg-hover, #f1efe9); color: var(--color-text-secondary, #6b6b66); }
+.exp-root:hover { background: var(--glass-bg-hover, #f1efe9); border-color: var(--color-primary, #4080ff); color: var(--color-text-secondary, #6b6b66); }
 .exp-root-name {
   font-size: 12px; font-weight: 700; color: var(--color-text, #1a1a1a); flex-shrink: 0;
 }
 .exp-root-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
-.exp-root-caret { flex-shrink: 0; opacity: 0.5; }
+.exp-root-caret { flex-shrink: 0; opacity: 0.65; }
 
 .exp-filter { flex-shrink: 0; padding: 0 8px 6px; }
 

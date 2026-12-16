@@ -102,6 +102,20 @@ function loadUserTeamRows(userId: string, mode: string): StoredTeamRow[] {
   }
 }
 
+function loadSpaceTeamRows(userId: string, spaceId: string): StoredTeamRow[] {
+  if (!spaceId) return [];
+  try {
+    return db.prepare(
+      `SELECT agent_id, role_label
+         FROM space_team_member
+        WHERE user_id = ? AND space_id = ?
+        ORDER BY created_at ASC`,
+    ).all(userId, spaceId) as StoredTeamRow[];
+  } catch {
+    return [];
+  }
+}
+
 function loadConversationTeamRows(userId: string, conversationId: string): StoredTeamRow[] {
   if (!conversationId) return [];
   try {
@@ -120,17 +134,24 @@ function conversationContext(userId: string, conversationId: string): {
   id: string;
   mode: string;
   agentId: string;
+  spaceId: string;
 } | null {
   if (!conversationId) return null;
   try {
     const row = db.prepare(
-      'SELECT id, mode, agent_id FROM conversation WHERE id = ? AND user_id = ?',
-    ).get(conversationId, userId) as { id: string; mode?: string | null; agent_id?: string | null } | undefined;
+      'SELECT id, mode, agent_id, space_id FROM conversation WHERE id = ? AND user_id = ?',
+    ).get(conversationId, userId) as {
+      id: string;
+      mode?: string | null;
+      agent_id?: string | null;
+      space_id?: string | null;
+    } | undefined;
     if (!row) return null;
     return {
       id: String(row.id),
       mode: String(row.mode || FALLBACK_MODE),
       agentId: String(row.agent_id || ''),
+      spaceId: String(row.space_id || ''),
     };
   } catch {
     return null;
@@ -223,6 +244,7 @@ export function getModeTeamView(
     || BUILTIN_MODE_TEAMS[FALLBACK_MODE].primaryAgentId;
   const builtinRoles = definition?.members?.length ? definition.members : fallbackSharedRoles();
   const userRows = loadUserTeamRows(userId, mode);
+  const projectRows = loadSpaceTeamRows(userId, conv?.spaceId || '');
   const conversationRows = loadConversationTeamRows(userId, conversationId);
   const conversationIds = new Set(conversationRows.map((row) => row.agent_id));
   const members: ModeTeamMemberView[] = [];
@@ -258,6 +280,23 @@ export function getModeTeamView(
       'user-default',
       conversationIds.has(agentId),
       defaultRoleContract(String(stored.role_label || row.category || '模式专家'), String(row.description || '')),
+    ));
+  }
+
+  for (const stored of projectRows) {
+    const agentId = String(stored.agent_id || '');
+    if (!agentId || seen.has(agentId)) continue;
+    const row = agents.get(agentId);
+    if (!isRoutableAgent(row)) continue;
+    seen.add(agentId);
+    members.push(toTeamMember(
+      row,
+      mode,
+      String(stored.role_label || row.category || '项目专家'),
+      String(row.description || ''),
+      'project',
+      conversationIds.has(agentId),
+      defaultRoleContract(String(stored.role_label || row.category || '项目专家'), String(row.description || '')),
     ));
   }
 
@@ -468,6 +507,34 @@ export function removeConversationTeamMember(
   const result = db.prepare(
     'DELETE FROM conversation_team_member WHERE user_id = ? AND conversation_id = ? AND agent_id = ?',
   ).run(userId, conversationId, agentId);
+  return Number((result as { changes?: number }).changes || 0) > 0;
+}
+
+export function addSpaceTeamMember(
+  userId: string,
+  spaceId: string,
+  agentId: string,
+  roleLabel = '',
+): boolean {
+  const space = db.prepare('SELECT id FROM space WHERE id = ? AND user_id = ?').get(spaceId, userId);
+  if (!space) throw new Error('项目空间不存在或不属于当前用户');
+  const row = assertVisibleRoutableAgent(userId, agentId);
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO space_team_member
+       (space_id, agent_id, user_id, role_label, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(space_id, agent_id) DO UPDATE SET
+       role_label = excluded.role_label,
+       updated_at = excluded.updated_at`,
+  ).run(spaceId, agentId, userId, roleLabel || row.category || '项目专家', now, now);
+  return true;
+}
+
+export function removeSpaceTeamMember(userId: string, spaceId: string, agentId: string): boolean {
+  const result = db.prepare(
+    'DELETE FROM space_team_member WHERE user_id = ? AND space_id = ? AND agent_id = ?',
+  ).run(userId, spaceId, agentId);
   return Number((result as { changes?: number }).changes || 0) > 0;
 }
 

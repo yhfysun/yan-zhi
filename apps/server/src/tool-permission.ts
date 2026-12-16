@@ -93,6 +93,8 @@ const WRITE_TOOLS = new Set([
   'api_im_connector_delete', 'api_im_connector_test',
   // —— 配置变更 ——
   'configure_model_platform',
+  // —— 团队协作与自孵化扩展：写共享黑板、建立连线、创建隔离草稿均有持久副作用 ——
+  'team_blackboard_write', 'team_connect', 'create_plugin_draft',
   // —— 空间任务模式：会改空间配置 + 建磁盘目录（写副作用）——
   // ★ 必须列进写清单：它既改库（space.task_type）又**在用户磁盘上建目录**，
   //   只读会话里放行等于绕过了"不许写"的约束。

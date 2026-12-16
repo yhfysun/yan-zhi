@@ -15,9 +15,15 @@
     @show="onShow"
   >
     <template #reference>
-      <div class="agent-trigger" @click.stop>
+      <!-- ★ 2026-12-15：默认只显图标，名字 hover 浮层出（用户实报「默认就展示个图标，hover 出现文字就行」）。
+           名字用 absolute 浮层，不占工具条宽度；title 兜底无障碍。 -->
+      <div
+        class="agent-trigger"
+        :title="agentStore.selectedAgent?.name || '选择智能体'"
+        @click.stop
+      >
         <span class="agent-trigger-avatar">
-          <AgentAvatar :id="agentStore.selectedAgent?.id" :name="agentStore.selectedAgent?.name" :avatar="agentStore.selectedAgent?.avatar" :icon-size="14" />
+          <AgentAvatar :id="agentStore.selectedAgent?.id" :name="agentStore.selectedAgent?.name" :avatar="agentStore.selectedAgent?.avatar" :icon-size="17" />
         </span>
         <span class="agent-trigger-name">{{ agentStore.selectedAgent?.name || '选择智能体' }}</span>
         <el-icon class="agent-trigger-caret"><ArrowDown /></el-icon>
@@ -162,6 +168,34 @@ watch(activeMode, () => {
 </script>
 
 <style scoped>
+/* ★ 触发区默认只显图标：名字收进 absolute 浮层，hover 才出现（2026-12-15）。
+   scoped 属性选择器特异度高于 chat.css 的全局同名类，这里直接覆盖。 */
+.agent-trigger {
+  position: relative;
+  gap: 4px;
+  padding: 3px 5px;
+  max-width: none;
+}
+.agent-trigger-avatar { width: 24px; height: 24px; }
+.agent-trigger-caret { font-size: 11px; }
+.agent-trigger-name {
+  position: absolute;
+  left: 50%; bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  z-index: 30;
+  max-width: 180px;
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--el-popper-bg-color, var(--glass-bg-panel-sm, #fff));
+  border: 1px solid var(--glass-border, var(--el-border-color-light));
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  font-size: 12px; font-weight: 500; white-space: nowrap;
+  pointer-events: none;
+  opacity: 0; visibility: hidden;
+  transition: opacity 0.12s ease;
+}
+.agent-trigger:hover .agent-trigger-name { opacity: 1; visibility: visible; }
+
 .ap { display: flex; flex-direction: column; gap: 8px; max-height: 420px; }
 .ap-auto {
   display: flex; align-items: center; gap: 8px; width: 100%;

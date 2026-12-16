@@ -68,6 +68,16 @@
             <div v-for="row in detail.memories" :key="row.id" class="map-memory">
               <span class="map-memory-kind">{{ memoryKindLabel(row.kind) }}</span>
               <span class="map-memory-content">{{ row.content }}</span>
+              <button
+                type="button"
+                class="map-emphasize"
+                :disabled="!activeConversationId"
+                :title="activeConversationId ? '强调到当前任务' : '先在任务中打开一个会话'"
+                aria-label="强调到当前任务"
+                @click="emphasizeMemory(row.id)"
+              >
+                <BellRing :size="13" />
+              </button>
             </div>
             <div v-if="!detail.memories.length" class="map-empty-line">该主题下暂无生效记忆</div>
           </div>
@@ -91,9 +101,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ElMessage } from 'element-plus';
-import { RefreshCw, Search } from 'lucide-vue-next';
+import { BellRing, RefreshCw, Search } from 'lucide-vue-next';
 import { api } from '../../api/client';
 import { memoryKindLabel, memoryNodeKindLabel } from './memory-utils';
+import { useChatStore } from '../../stores/chat';
 
 interface MapNode {
   id: string;
@@ -119,6 +130,9 @@ interface RecallTrace {
 }
 
 const pathFilter = ref('');
+let chatStore: ReturnType<typeof useChatStore> | null = null;
+try { chatStore = useChatStore(); } catch { /* 独立挂载测试没有 Pinia */ }
+const activeConversationId = computed(() => chatStore?.currentConvId || '');
 const traceId = ref('');
 const nodes = ref<MapNode[]>([]);
 const traces = ref<RecallTrace[]>([]);
@@ -168,6 +182,27 @@ async function rebuildSummary(): Promise<void> {
   } finally {
     rebuilding.value = false;
   }
+}
+
+async function emphasizeMemory(memoryId: string): Promise<void> {
+  const conversationId = activeConversationId.value;
+  if (!conversationId) {
+    ElMessage.info('先在运行中的任务里打开一个会话');
+    return;
+  }
+  const res = await api.post<{ status: string; duplicate?: boolean }>(
+    `/runtime-context/conversations/${encodeURIComponent(conversationId)}/updates`,
+    { action: 'emphasize-memory', memoryId },
+  );
+  if ('error' in res) {
+    ElMessage.error(res.error);
+    return;
+  }
+  if (res.data?.status !== 'queued') {
+    ElMessage.info('当前没有运行中的任务，无法强调');
+    return;
+  }
+  ElMessage.success(res.data.duplicate ? '这条记忆已在下一步队列中' : '已强调，下一步生效');
 }
 
 async function loadTraces(): Promise<void> {
@@ -322,6 +357,24 @@ onMounted(reload);
 .map-memory:last-child { border-bottom: 0; }
 .map-memory-kind { flex: 0 0 36px; color: var(--text-secondary); font-size: 12px; }
 .map-memory-content { flex: 1; line-height: 1.5; }
+.map-emphasize {
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  display: inline-grid;
+  place-items: center;
+  margin: -2px -2px -2px 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.map-emphasize:hover:not(:disabled) {
+  color: var(--el-color-primary);
+  background: var(--el-fill-color-light);
+}
+.map-emphasize:disabled { opacity: 0.4; cursor: not-allowed; }
 
 .map-trace-detail { margin-top: 8px; }
 .map-trace-head {

@@ -25,7 +25,7 @@ export interface ModeTeamDefinition {
   members: readonly ModeTeamRoleDefinition[];
 }
 
-export type ModeTeamMemberSource = 'builtin' | 'user-default' | 'conversation';
+export type ModeTeamMemberSource = 'builtin' | 'project' | 'user-default' | 'conversation';
 
 export interface ModeTeamMemberView {
   agentId: string;

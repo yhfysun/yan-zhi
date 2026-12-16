@@ -17,7 +17,7 @@
     前端只读不算账；provider 没回 usage 时后端标 `precise:false` → 这里显示「估算」角标。
 -->
 <template>
-  <footer class="app-statusbar" role="status" aria-live="polite">
+  <footer class="app-statusbar" data-yz-id="app-statusbar" role="status" aria-live="polite">
     <!-- 三区布局：左=归属信息，中=运行统计（居中），右=上下文/进度/轨迹/时钟。
          左右各 flex:1，中区自然居中（用户实报「居中点好看点」）。 -->
     <div class="st-left">
@@ -30,7 +30,24 @@
         <span class="st-item st-lead">工作方式 <b>{{ leadLabel }}</b></span>
         <template v-if="territory">
           <span class="st-sep"></span>
-          <span class="st-item st-ctx">当前 <b>{{ currentLabel }}</b></span>
+          <!-- dev：「当前」即项目目录 → 点击展开下拉，列出当前模式所有目录直接切换；
+               「打开新目录…」才弹文件浏览器（2026-12-16）。切换走 codeStore.setProjectDir，
+               CodeWorkbench 的 watch(projectDir) 自动同步 space / 恢复任务。 -->
+          <el-dropdown v-if="activeMode === 'dev'" trigger="click" class="st-ctx-dd" @command="onProjCommand">
+            <span class="st-item st-ctx st-clickable" role="button" tabindex="0" title="点击切换项目目录">当前 <b>{{ currentLabel }}</b><el-icon class="st-caret" :size="10"><ArrowDown /></el-icon></span>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item v-for="d in recentDirs" :key="d" :command="d">
+                  <span style="font-weight:600">{{ basenameOf(d) }}</span>
+                  <span :title="d" style="margin-left:8px;font-size:11px;opacity:.5">{{ d }}</span>
+                </el-dropdown-item>
+                <el-dropdown-item divided command="__new__">
+                  <el-icon><FolderOpened /></el-icon> 打开新目录…
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <span v-else class="st-item st-ctx">当前 <b>{{ currentLabel }}</b></span>
         </template>
       </template>
       <span v-if="modelLabel && !onChatPage" class="st-sep"></span>
@@ -38,6 +55,40 @@
         <el-icon :size="11"><Cpu /></el-icon>
         <b>{{ modelLabel }}</b>
       </span>
+      <!-- dev 专属：git 分支 → 点击就地弹出管理（IDEA 风格：切分支 + 拉取/推送/新建），
+           不再跳侧栏；复杂操作（冲突/合并/变基）兜底到完整源代码管理面板。 -->
+      <template v-if="activeMode === 'dev' && gitBranch">
+        <span class="st-sep"></span>
+        <el-popover v-model:visible="gitPopVisible" placement="top-end" trigger="click" :width="300" popper-class="st-git-pop" @show="loadGitPop">
+          <template #reference>
+            <span class="st-item st-clickable" role="button" tabindex="0" title="Git 分支管理">
+              <el-icon :size="11"><Share /></el-icon>
+              <b>{{ gitBranch }}</b><i v-if="gitDirty" class="st-git-dirty">{{ gitDirty }}</i>
+              <el-icon class="st-caret" :size="10"><ArrowDown /></el-icon>
+            </span>
+          </template>
+          <div class="stg-head">
+            <el-icon :size="12"><Share /></el-icon><b>{{ gitBranch }}</b>
+            <span v-if="aheadBehind && (aheadBehind.ahead || aheadBehind.behind)" class="stg-ab">↑{{ aheadBehind.ahead }} ↓{{ aheadBehind.behind }}</span>
+            <span class="stg-dirty" v-if="gitDirty">{{ gitDirty }} 改动</span>
+          </div>
+          <div class="stg-ops">
+            <button class="stg-op" @click="doPull">拉取</button>
+            <button class="stg-op" @click="doPush">推送</button>
+            <button class="stg-op" @click="doNewBranch">新建分支</button>
+          </div>
+          <div class="stg-div"></div>
+          <div class="stg-sec">切换分支</div>
+          <div class="stg-brs">
+            <button v-for="b in localBranches" :key="b" class="stg-br" :class="{ cur: b === gitBranch }" @click="doCheckout(b)">
+              <el-icon v-if="b === gitBranch"><Check /></el-icon><span>{{ b }}</span>
+            </button>
+            <div v-if="!localBranches.length" class="stg-empty">加载中…</div>
+          </div>
+          <div class="stg-div"></div>
+          <button class="stg-more" @click="goGitPanel(); gitPopVisible = false">打开完整源代码管理 →</button>
+        </el-popover>
+      </template>
     </div>
 
     <!-- ── 运行统计（2026-12-11，对标 DeepSeek Harness；本次可点弹详情 + hover）──
@@ -100,6 +151,15 @@
     </div>
 
     <div class="st-right">
+      <button
+        type="button"
+        class="st-item st-link"
+        title="圈选界面元素并让开发助手修改（Ctrl+Shift+E）"
+        aria-label="界面改进"
+        @click="openDesignerEye"
+      >
+        <ScanSearch :size="12" />
+      </button>
       <span v-if="progressPct !== null" class="st-item st-progress" :class="`is-${progressLevel}`" :title="progressTitle">
         <el-icon :size="11"><PieChart /></el-icon>
         <b>{{ progressPct }}%</b>
@@ -124,7 +184,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ChatDotRound, Cpu, Coin, PieChart, Timer, TopRight } from '@element-plus/icons-vue';
+import { ChatDotRound, Cpu, Coin, PieChart, Timer, TopRight, ArrowDown, Share, FolderOpened, Check } from '@element-plus/icons-vue';
+import { ScanSearch } from 'lucide-vue-next';
+import { ElMessage, ElMessageBox } from 'element-plus';
 import { useRoute, useRouter } from 'vue-router';
 import { useSettingsStore } from '../stores/settings';
 import { useChatStore } from '../stores/chat';
@@ -132,6 +194,8 @@ import { usePlatformStore } from '../stores/platform';
 import { useAgentStore } from '../stores/agent';
 import { activeLead, activeMode, modeDefOf, type AppMode } from '../stores/mode';
 import { useCodeStore } from '../stores/code';
+import { useGitStore, probeGitRepo, shouldSkipGitRead } from '../stores/git';
+import { openProjectSwitcher } from '../composables/useProjectSwitcher';
 import { workbenchContextOf } from '../stores/workbenchContext';
 import { officePanel } from '../stores/officeWorkbench';
 import { modeKeyOfRoute } from '../utils/modeWindow';
@@ -146,10 +210,98 @@ const chatStore = useChatStore();
 const platformStore = usePlatformStore();
 const codeStore = useCodeStore();
 const agentStore = useAgentStore();
+// ── dev 状态栏 git 段（2026-12-16 统一状态栏）：读 gitStore.status 单一源，与侧栏源码管理面板同步 ──
+const gitStore = useGitStore();
+const gitBranch = computed(() => String((gitStore.status as Record<string, unknown> | null)?.current || ''));
+const gitDirty = computed(() => {
+  const files = (gitStore.status as Record<string, unknown> | null)?.files;
+  return Array.isArray(files) ? files.length : 0;
+});
+async function refreshGit() {
+  const dir = codeStore.projectDir;
+  if (activeMode.value !== 'dev' || !dir) return;
+  const probe = await probeGitRepo(dir);
+  if (shouldSkipGitRead(probe)) return;
+  await gitStore.fetchStatus(dir);
+}
+function goGitPanel() { codeStore.sidebarView = 'git'; }
+// ── dev 状态栏 git 管理 popup（IDEA 风格：就地切分支 / 拉取 / 推送 / 新建）──
+const gitPopVisible = ref(false);
+const aheadBehind = ref<{ ahead: number; behind: number } | null>(null);
+const localBranches = computed(() => (gitStore.branches || []).filter((b: string) => !b.startsWith('remotes/') && !b.startsWith('origin/')));
+async function loadGitPop() {
+  const dir = codeStore.projectDir;
+  if (!dir) return;
+  try { await gitStore.fetchBranches(dir); } catch { /* ignore */ }
+  try { aheadBehind.value = await gitStore.fetchAheadBehind(dir, gitBranch.value || undefined); } catch { aheadBehind.value = null; }
+}
+async function doCheckout(b: string) {
+  const dir = codeStore.projectDir;
+  if (!dir || b === gitBranch.value) return;
+  const r: any = await gitStore.checkout(dir, b, 'smart');
+  if (r?.error) { ElMessage.error('切换失败：' + r.error); return; }
+  const res = r?.data ?? r;
+  if (res && Array.isArray(res.conflicts) && res.conflicts.length) {
+    ElMessage.warning('有冲突，请在源代码管理面板处理');
+    goGitPanel(); gitPopVisible.value = false; return;
+  }
+  ElMessage.success('已切换到 ' + b);
+  await refreshGit(); await loadGitPop();
+}
+async function doPull() {
+  const dir = codeStore.projectDir; if (!dir) return;
+  const r: any = await gitStore.pull(dir);
+  ElMessage[r?.error ? 'error' : 'success'](r?.error ? '拉取失败：' + r.error : '已拉取');
+  await refreshGit();
+}
+async function doPush() {
+  const dir = codeStore.projectDir; if (!dir) return;
+  const r: any = await gitStore.push(dir);
+  ElMessage[r?.error ? 'error' : 'success'](r?.error ? '推送失败：' + r.error : '已推送');
+  await refreshGit();
+}
+async function doNewBranch() {
+  const dir = codeStore.projectDir; if (!dir) return;
+  try {
+    const { value } = await ElMessageBox.prompt('新分支名（基于当前分支创建并切换）', '新建分支', { confirmButtonText: '创建', inputPattern: /\S+/, inputErrorMessage: '名称不能为空' });
+    if (!value) return;
+    const r: any = await gitStore.createBranch(dir, value.trim());
+    if (r?.error) ElMessage.error('创建失败：' + r.error);
+    else { ElMessage.success('已创建 ' + value.trim()); await loadGitPop(); await refreshGit(); }
+  } catch { /* 取消 */ }
+}
+// dev「当前」下拉：列出当前模式所有目录（最近使用 + 当前项目去重），点选即切换。
+const recentDirs = computed(() => {
+  const list = (settingsStore.settings.recentWorkspaceDirs || []).filter(Boolean);
+  const set = new Set<string>(list);
+  if (codeStore.projectDir) set.add(codeStore.projectDir);
+  return Array.from(set);
+});
+function basenameOf(p: string): string {
+  const clean = p.replace(/[\\/]+$/, '');
+  return clean.split(/[\\/]/).filter(Boolean).pop() || clean;
+}
+function switchToDir(dir: string) {
+  if (dir && dir !== codeStore.projectDir) codeStore.setProjectDir(dir);
+  const list = (settingsStore.settings.recentWorkspaceDirs || []).filter((d: string) => d && d !== dir);
+  list.unshift(dir);
+  void settingsStore.update({ recentWorkspaceDirs: list.slice(0, 8) });
+}
+function onProjCommand(cmd: string) {
+  if (cmd === '__new__') { openProjectSwitcher(); return; }
+  switchToDir(cmd);
+}
+watch(() => codeStore.projectDir, () => { void refreshGit(); });
+watch(() => gitStore.statusVersion, () => { void refreshGit(); });
+onMounted(() => { void refreshGit(); });
 const route = useRoute();
 const router = useRouter();
 const now = ref(Date.now());
 let clockTimer: ReturnType<typeof setInterval> | null = null;
+
+function openDesignerEye() {
+  window.dispatchEvent(new Event('yz:open-designer-eye'));
+}
 
 /**
  * 上下文用量与轮次直接复用 useChat 的既有口径（tokenCount/tokenPercent/messageRounds）。
@@ -469,6 +621,12 @@ onBeforeUnmount(() => {
   font-weight: 650;
 }
 .st-run .el-icon { opacity: 0.8; }
+.st-git-dirty {
+  font-style: normal; margin-left: 4px; padding: 0 5px; border-radius: 8px;
+  background: var(--color-primary, #c2410c); color: #fff; font-size: 10px; font-weight: 700;
+}
+.st-caret { margin-left: 3px; opacity: 0.55; vertical-align: middle; }
+.st-ctx-dd { display: inline-flex; align-items: center; vertical-align: middle; }
 .st-est {
   font-style: normal;
   font-size: 9px;
@@ -530,4 +688,22 @@ onBeforeUnmount(() => {
   font-size: 12px; line-height: 1.9; color: var(--color-text-secondary);
 }
 .st-pop .st-pop-row b { color: var(--color-text); font-weight: 600; font-variant-numeric: tabular-nums; }
+/* dev git 管理 popup（IDEA 风格）——内容 teleport 到 body，须非 scoped */
+.st-git-pop { padding: 10px 12px !important; }
+.st-git-pop .stg-head { display: flex; align-items: center; gap: 6px; font-size: 12.5px; padding-bottom: 8px; }
+.st-git-pop .stg-head b { font-weight: 650; }
+.st-git-pop .stg-ab { color: var(--color-primary, #3b82f6); font-size: 11px; font-variant-numeric: tabular-nums; }
+.st-git-pop .stg-dirty { margin-left: auto; color: var(--color-primary, #c2410c); font-size: 11px; }
+.st-git-pop .stg-ops { display: flex; gap: 6px; }
+.st-git-pop .stg-op { flex: 1; height: 27px; border: 1px solid var(--color-border, #d9d9d9); border-radius: 6px; background: transparent; cursor: pointer; font-size: 11.5px; color: var(--color-text, #1a1a1a); }
+.st-git-pop .stg-op:hover { background: var(--glass-bg-hover, #f1efe9); }
+.st-git-pop .stg-div { height: 1px; background: var(--glass-border, #e7e4dc); margin: 9px 0; }
+.st-git-pop .stg-sec { font-size: 11px; color: var(--color-text-secondary, #888); margin-bottom: 4px; }
+.st-git-pop .stg-brs { max-height: 220px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+.st-git-pop .stg-br { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border: none; border-radius: 6px; background: transparent; cursor: pointer; font-size: 12px; text-align: left; color: var(--color-text, #1a1a1a); }
+.st-git-pop .stg-br:hover { background: var(--glass-bg-hover, #f1efe9); }
+.st-git-pop .stg-br.cur { color: var(--color-primary, #c2410c); font-weight: 600; }
+.st-git-pop .stg-empty { font-size: 11px; color: var(--color-text-tertiary, #999); padding: 6px; }
+.st-git-pop .stg-more { width: 100%; border: none; background: transparent; cursor: pointer; font-size: 11.5px; color: var(--color-text-secondary, #666); text-align: left; padding: 4px 2px; }
+.st-git-pop .stg-more:hover { color: var(--color-primary, #c2410c); }
 </style>

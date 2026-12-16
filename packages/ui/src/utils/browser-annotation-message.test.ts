@@ -102,3 +102,26 @@ describe('formatAnnotationBlock', () => {
     expect(text.indexOf('[1]')).toBeLessThan(text.indexOf('[2]'));
   });
 });
+
+describe('formatAnnotationBlock · 样式微调', () => {
+  it('带 styleEdits 时逐条列出「改前 → 改后」并附落源码要求', () => {
+    const text = formatAnnotationBlock([anno({
+      comment: '样式微调（按下方属性变更落到源码）',
+      styleEdits: [
+        { prop: 'color', before: 'rgb(231, 237, 246)', after: '#ff0000' },
+        { prop: 'border-radius', before: '0px', after: '12px' },
+      ],
+    })]);
+    expect(text).toContain('属性变更（改前 → 改后');
+    expect(text).toContain('- color: rgb(231, 237, 246) → #ff0000');
+    expect(text).toContain('- border-radius: 0px → 12px');
+    expect(text).toContain('落到源码');
+    expect(text).toContain('不要只改运行时 inline style');
+  });
+
+  it('没有 styleEdits 时不出现落源码要求（普通批注措辞不变）', () => {
+    const text = formatAnnotationBlock([anno()]);
+    expect(text).not.toContain('属性变更');
+    expect(text).not.toContain('落到源码');
+  });
+});

@@ -1,149 +1,8 @@
 <template>
-  <div class="code-page" :class="`is-lead-${lead}`" :style="{ '--code-side-w': sideW + 'px', '--code-chat-w': chatW + 'px', '--code-ai-editor-w': aiEditorR.width.value + 'px' }">
-    <!-- ===== 顶栏：项目 / 环境 / 返回任务 ===== -->
-    <header class="cp-top">
-      <div class="cp-top-left">
-        <span class="cp-mode-badge" title="开发模式（切换请用顶栏模式下拉）">
-          <el-icon :size="13"><Monitor /></el-icon>开发模式
-        </span>
-        <span class="cp-title">当前项目</span>
-        <button class="cp-proj" :class="{ open: projDropdownOpen }" :title="code.projectDir || '点击切换项目目录'" @click.stop="toggleProjDropdown">
-          <el-icon :size="12"><FolderOpened /></el-icon>
-          <span class="cp-proj-name">{{ code.projectName || '选择项目目录' }}</span>
-          <el-icon :size="10" class="cp-proj-caret"><ArrowDown /></el-icon>
-        </button>
-        <Teleport to="body">
-          <div v-if="projDropdownOpen" class="cp-task-dropdown cp-proj-dropdown" :style="projDropdownStyle" @click.stop>
-            <div class="cp-task-section">项目目录</div>
-            <div v-for="d in recentDirs" :key="d" class="cp-task-item" :class="{ active: d === code.projectDir }" :title="d" @click="selectProject(d)">
-              <el-icon :size="12"><FolderOpened /></el-icon>
-              <span class="cp-task-item-label">{{ basename(d) }}</span>
-              <el-icon v-if="d === code.projectDir" :size="12" class="cp-task-check"><Check /></el-icon>
-            </div>
-            <div v-if="!recentDirs.length" class="cp-task-empty">暂无最近项目</div>
-            <div class="cp-task-divider"></div>
-            <div class="cp-task-item cp-task-action" @click="onOpenNewProject">
-              <el-icon :size="12"><FolderAdd /></el-icon>
-              <span class="cp-task-item-label">打开新项目…</span>
-            </div>
-          </div>
-        </Teleport>
-      </div>
-
-      <div class="cp-top-right">
-        <!-- IDEA 风格 Git 区：分支切换 + Commit + 推送/拉取 -->
-        <div v-if="code.projectDir" class="cp-git">
-          <!-- 非 Git 仓库：整块换成一个「初始化仓库」。分支/提交/同步在这里全无意义，
-               点下去每条都会打后端并 400（`not a git repository`）—— 与其逐按钮 disable，
-               不如直接换掉，顺便把根因写给用户看。 -->
-          <button
-            v-if="gitIsRepo === false"
-            class="cp-git-init"
-            :disabled="gitBusy"
-            title="该目录还不是 Git 仓库，点此初始化"
-            @click.stop="onGitInit"
-          >
-            <el-icon :size="12"><Plus /></el-icon>
-            <span class="cp-git-init-label">初始化仓库</span>
-          </button>
-          <button v-else class="cp-git-branch" :title="gitBranch || '非 Git 仓库'" @click.stop="toggleGitBranch">
-            <el-icon :size="12"><Share /></el-icon>
-            <span class="cp-git-branch-name">{{ gitBranch || 'no-git' }}</span>
-            <span v-if="gitDirty" class="cp-git-dirty" :title="`${gitDirty} 处改动`">{{ gitDirty }}</span>
-            <el-icon :size="10" class="cp-git-caret"><ArrowDown /></el-icon>
-          </button>
-          <!-- 冲突入口：仅在存在未解决冲突时出现 -->
-          <button
-            v-if="gitIsRepo !== false && gitConflicts.length"
-            class="cp-git-act is-conflict"
-            :title="`${gitConflicts.length} 个冲突文件待解决`"
-            @click="openConflictResolver(gitConflicts)"
-          >
-            <el-icon :size="14"><WarningFilled /></el-icon>
-            <span class="cp-git-badge danger">{{ gitConflicts.length }}</span>
-          </button>
-          <!-- 提交：图标 + 改动数徽标，点击打开提交弹窗 -->
-          <button v-if="gitIsRepo !== false" class="cp-git-act" :class="{ 'is-on': commitOpen }" :disabled="!gitBranch" title="提交（Ctrl+K）" @click="openGitCommit">
-            <el-icon :size="14"><Check /></el-icon>
-            <span v-if="gitDirty" class="cp-git-badge">{{ gitDirty }}</span>
-          </button>
-          <!-- 同步：拉取 / 推送 / 获取，收进一个图标下拉 -->
-          <button v-if="gitIsRepo !== false" class="cp-git-act" :class="{ 'is-on': gitSyncDropdown }" :disabled="!gitBranch || gitBusy" title="同步：拉取 / 推送" @click.stop="toggleGitSync">
-            <el-icon :size="14"><Refresh /></el-icon>
-            <span v-if="gitAhead || gitBehind" class="cp-git-badge blue">{{ gitAhead || gitBehind }}</span>
-          </button>
-          <Teleport to="body">
-            <div v-if="gitBranchDropdown" class="cp-task-dropdown cp-git-branch-dropdown" :style="gitBranchDropdownStyle" @click.stop>
-              <div class="cp-task-section">本地分支</div>
-              <div
-                v-for="b in gitLocalBranches"
-                :key="'gb' + b"
-                class="cp-task-item"
-                :class="{ active: b === gitBranch }"
-                @click="checkoutGitBranch(b)"
-              >
-                <el-icon :size="12"><Check v-if="b === gitBranch" /><Share v-else /></el-icon>
-                <span class="cp-task-item-label">{{ b }}</span>
-              </div>
-              <div v-if="!gitLocalBranches.length" class="cp-task-empty">无本地分支</div>
-              <div class="cp-task-divider"></div>
-              <div class="cp-task-item cp-task-action" @click="onCreateBranch">
-                <el-icon :size="12"><Plus /></el-icon>
-                <span class="cp-task-item-label">新建分支…</span>
-              </div>
-            </div>
-          </Teleport>
-          <Teleport to="body">
-            <div v-if="gitSyncDropdown" class="cp-task-dropdown cp-git-sync-dropdown" :style="gitSyncDropdownStyle" @click.stop>
-              <div class="cp-task-section">同步</div>
-              <div class="cp-task-item" @click="doGitPull">
-                <el-icon :size="12"><Download /></el-icon>
-                <span class="cp-task-item-label">拉取（更新项目）</span>
-                <span v-if="gitBehind" class="cp-task-badge">↓{{ gitBehind }}</span>
-              </div>
-              <div class="cp-task-item" @click="doGitPush">
-                <el-icon :size="12"><Upload /></el-icon>
-                <span class="cp-task-item-label">推送</span>
-                <span v-if="gitAhead" class="cp-task-badge">↑{{ gitAhead }}</span>
-              </div>
-              <div class="cp-task-divider"></div>
-              <div class="cp-task-item" @click="doGitFetch">
-                <el-icon :size="12"><Refresh /></el-icon>
-                <span class="cp-task-item-label">获取远程更新（不合并）</span>
-              </div>
-              <div class="cp-task-divider"></div>
-              <!-- 远程地址：此前在顶栏也看不到自己推的是哪个仓库（用户实报缺口） -->
-              <div class="cp-task-item" @click="openGitRemotes">
-                <el-icon :size="12"><Link /></el-icon>
-                <span class="cp-task-item-label">远程仓库地址…</span>
-              </div>
-            </div>
-          </Teleport>
-        </div>
-
-        <div class="cp-env">
-          <!-- AI 模式：右侧按钮 = 编辑器开/关；编辑模式：= 任务栏开/关（现状） -->
-          <button
-            v-if="lead === 'ai'"
-            class="cp-env-set"
-            :class="{ active: editorOpen }"
-            :title="editorOpen ? '收起编辑器' : '打开编辑器'"
-            @click="editorOpen = !editorOpen"
-          >
-            <el-icon :size="12"><Monitor /></el-icon>编辑
-          </button>
-          <button
-            v-else
-            class="cp-env-set"
-            :class="{ active: !chatCollapsed }"
-            :title="chatCollapsed ? '打开任务' : '收起任务'"
-            @click="toggleChat"
-          >
-            <el-icon :size="12"><ChatDotRound /></el-icon>任务
-          </button>
-        </div>
-      </div>
-    </header>
+  <div class="code-page" data-yz-id="code-workbench" :class="`is-lead-${lead}`" :style="{ '--code-side-w': sideW + 'px', '--code-chat-w': chatW + 'px', '--code-ai-editor-w': aiEditorR.width.value + 'px' }">
+    <!-- 顶栏（开发模式徽标 / 项目切换 / Git 快捷 / 编辑·任务切换）已整行移除（2026-12-16）：
+         与全局顶栏、侧栏资源管理器（项目切换）、源代码管理面板（Git）、各面板头部收起按钮全部重复，
+         且白占 42px 垂直空间。相关脚本状态/函数保留，继续驱动侧栏 Git 与项目绑定。 -->
 
     <!-- ===== 主体：双形态
          AI 模式  ：左项目/文件/会话 │ 中智能体会话 │ 右代码编辑器（2026-12-12 修正顺序）
@@ -162,8 +21,8 @@
               <el-icon :size="13" class="cp-chat-icon"><ChatDotRound /></el-icon>
               <span class="cp-chat-title">{{ currentConvTitle }}</span>
               <span class="cp-chat-spacer"></span>
-              <button class="cp-chat-btn" title="新建任务" @click="newTask">
-                <el-icon :size="12"><EditPen /></el-icon>
+              <button class="cp-chat-btn" title="打开右侧栏（浏览器预览）" @click="openRightPane">
+                <el-icon :size="12"><Expand /></el-icon>
               </button>
             </div>
             <div class="cp-chat-msgs">
@@ -189,12 +48,53 @@
             <button class="cp-chat-btn" title="收起编辑器" @click="editorOpen = false">
               <el-icon :size="12"><ArrowRight /></el-icon>
             </button>
-            <el-icon :size="13" class="cp-chat-icon"><Monitor /></el-icon>
-            <span class="cp-drawer-title">{{ code.activeFile?.name || '编辑器' }}</span>
+            <!-- 右栏二选一（2026-12-15）：编辑器 ↔ 浏览器预览互斥，一个面板两用 ——
+                 样式微调/网页预览不再没有容身之处，点文件自动切回编辑器，任务开预览自动切到浏览器 -->
+            <button
+              v-if="supportsBrowser"
+              class="cp-pane-tab"
+              :class="{ active: rightPane === 'browser' }"
+              title="浏览器预览（常驻工位，可在此输地址访问 / 开批注 / 样式微调）"
+              @click="rightPane = 'browser'"
+            ><el-icon :size="12"><View /></el-icon>预览</button>
+            <button
+              v-if="supportsBrowser"
+              class="cp-pane-tab"
+              :class="{ active: rightPane === 'editor' }"
+              title="代码编辑器"
+              @click="rightPane = 'editor'"
+            ><el-icon :size="12"><Monitor /></el-icon>编辑器</button>
+            <!-- 只留「编辑器|预览」两个 tab（2026-12-16 收拢，对齐办公模式右栏 tab 条）：
+                 删掉回退标题 span——无打开文件时它也写「编辑器」，和左边 tab 撞成三个词（用户实报「怪异」）；
+                 当前文件名由编辑器自身内部的 tab 栏显示，头部不再重复 -->
             <span class="cp-chat-spacer"></span>
           </div>
-          <div class="cp-ai-editor-body">
+          <!-- 编辑器面板（v-show 保活：切预览不丢文件/光标） -->
+          <div v-show="rightPane === 'editor'" class="cp-ai-editor-body">
             <CodeEditorArea @pick-dir="showDir = true" />
+          </div>
+          <!-- 浏览器预览：占位矩形同步给 App 根层常驻 BrowserPanel（与办公右栏同一机制，不挂第二份 webview） -->
+          <div v-show="rightPane === 'browser'" class="cp-ai-editor-body cp-browser-slot-wrap">
+            <div
+              v-if="browserSlotVisible"
+              ref="browserSlotEl"
+              class="cp-browser-slot"
+            ></div>
+            <div v-else class="cp-browser-empty">
+              <el-icon :size="34" class="cp-browser-empty-icon"><View /></el-icon>
+              <p class="cp-browser-empty-title">浏览器预览</p>
+              <p class="cp-browser-empty-sub">输入网址直接访问，或等任务产出网页后自动出现；预览里可批注 / 样式微调</p>
+              <div class="cp-browser-empty-actions">
+                <input
+                  v-model="browserUrlInput"
+                  class="cp-browser-url"
+                  placeholder="输入网址，回车访问…"
+                  @keyup.enter="openBrowserHere(browserUrlInput.trim() || undefined)"
+                />
+                <button class="cp-browser-open" @click="openBrowserHere(browserUrlInput.trim() || undefined)">访问</button>
+                <button v-if="lastPreviewUrl" class="cp-browser-open ghost" @click="openBrowserHere(lastPreviewUrl)">上次预览</button>
+              </div>
+            </div>
           </div>
         </section>
       </template>
@@ -240,7 +140,8 @@
     <LeadToggle :model-value="lead" mode="dev" @update:model-value="onLeadChange" />
 
     <!-- ===== 底部状态栏（贯通整窗）===== -->
-    <CodeStatusBar :git-branch="gitBranch" :git-dirty="gitDirty" />
+    <!-- 底部状态栏统一为全局 AppStatusBar（2026-12-16）：dev 不再挂 CodeStatusBar，
+         项目切换 / git 分支已并入 AppStatusBar 的 dev 追加段，时间/token/轮步与办公一致。 -->
 
     <!-- ===== 命令面板（Ctrl+Shift+P / Ctrl+P）===== -->
     <CodeCommandPalette v-model="paletteOpen" @open-new="onOpenNewProject" />
@@ -269,8 +170,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue';
-import { FolderOpened, ArrowDown, ArrowRight, ChatDotRound, EditPen, FolderAdd, Check, Share, Download, Upload, Refresh, WarningFilled, Plus, Monitor, Close, Link } from '@element-plus/icons-vue';
+import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
+import { FolderOpened, ArrowDown, ArrowRight, ChatDotRound, EditPen, FolderAdd, Check, Share, Download, Upload, Refresh, WarningFilled, Plus, Monitor, Close, Link, View, MagicStick, Expand } from '@element-plus/icons-vue';
+import { PanelRight } from 'lucide-vue-next';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useCodeStore, setCodeModeActive } from '../stores/code';
 import { activeMode, leadOf, setLead, type LeadMode } from '../stores/mode';
@@ -282,11 +184,14 @@ import { createRefreshGate } from '../utils/refreshGate';
 import { useChat } from '../composables/chat/useChat';
 import { clampMenuPos } from '../utils/menuPosition';
 import { useResizable } from '../composables/useResizable';
+import { useBrowserRuntimeStore } from '../stores/browser-runtime';
+import { useBrowserStore } from '../stores/browser';
+import { usePlatform } from '../composables/usePlatform';
 import { api } from '../api/client';
 import { useSettingsStore } from '../stores/settings';
 import CodeSidebar from '../components/code/CodeSidebar.vue';
 import CodeEditorArea from '../components/code/CodeEditorArea.vue';
-import CodeStatusBar from '../components/code/CodeStatusBar.vue';
+import { projectSwitcherOpen, closeProjectSwitcher } from '../composables/useProjectSwitcher';
 import CodeCommandPalette from '../components/code/CodeCommandPalette.vue';
 import LeadToggle from '../components/workbench/LeadToggle.vue';
 import WorkspaceDirDialog from '../components/WorkspaceDirDialog.vue';
@@ -317,6 +222,90 @@ const aiEditorR = useResizable('code_ai_editor', 520, 300, 1100);
 const sideW = sideR.width;
 const chatW = chatR.width;
 
+// ===== 右栏「编辑器 ↔ 浏览器预览」互斥切换（2026-12-15）=====
+// 与办公右栏同一机制：占位矩形同步给 App 根层常驻 BrowserPanel，不挂第二份 webview。
+const browserRuntime = useBrowserRuntimeStore();
+const { supportsBrowser } = usePlatform();
+// 参考 Codex 布局（2026-12-16）：AI 模式右栏默认工位 = 浏览器预览（常驻，随时在它的 omnibox 输地址访问），
+// 编辑器退为同级可切 tab。点文件/任务改码会自动切回编辑器（见下方 watch），不丢 IDE 能力。
+const rightPane = ref<'editor' | 'browser'>('browser');
+const browserUrlInput = ref('');
+const browserSlotEl = ref<HTMLElement | null>(null);
+const activeBrowserTab = computed(
+  () => chatStore.previewTabs.find((t) => t.kind === 'browser' && t.id === chatStore.activeTabId) || null,
+);
+const browserSlotVisible = computed(
+  () => rightPane.value === 'browser' && supportsBrowser && !!activeBrowserTab.value,
+);
+let browserSlotRO: ResizeObserver | null = null;
+async function syncBrowserSlot() {
+  if (!browserSlotVisible.value) {
+    browserRuntime.hide();
+    return;
+  }
+  await nextTick();
+  if (!browserRuntime.showFor(browserSlotEl.value)) browserRuntime.hide();
+}
+watch([browserSlotVisible, browserSlotEl], async ([vis]) => {
+  await syncBrowserSlot();
+  browserSlotRO?.disconnect();
+  browserSlotRO = null;
+  if (vis && browserSlotEl.value && typeof ResizeObserver !== 'undefined') {
+    browserSlotRO = new ResizeObserver(() => { void syncBrowserSlot(); });
+    browserSlotRO.observe(browserSlotEl.value);
+  }
+});
+watch(rightPane, (v) => {
+  if (v !== 'browser') browserRuntime.hide();
+});
+onBeforeUnmount(() => {
+  browserSlotRO?.disconnect();
+  browserSlotRO = null;
+  browserRuntime.hide();
+});
+function openBrowserHere(url?: string) {
+  const u = url || 'about:blank';
+  chatStore.openTab({ kind: 'browser', name: '浏览器', url: u });
+  chatStore.activeTabId = chatStore.previewTabs[chatStore.previewTabs.length - 1]?.id || chatStore.activeTabId;
+  rightPane.value = 'browser';
+}
+
+/** 一键样式微调（Codex 同款路径）：切到预览 + 确保有页面 + 直开样式批注。
+ *  面板在 App 根层，函数够不到 → 走 browser store 的递增信号让 BrowserPanel 自己开。 */
+const previewBrowserStore = useBrowserStore('preview');
+async function openStyleTweak() {
+  editorOpen.value = true;
+  if (!chatStore.previewTabs.some((t) => t.kind === 'browser')) {
+    chatStore.openTab({ kind: 'browser', name: '浏览器', url: 'about:blank' });
+    chatStore.activeTabId = chatStore.previewTabs[chatStore.previewTabs.length - 1]?.id || chatStore.activeTabId;
+  }
+  rightPane.value = 'browser';
+  await nextTick();
+  (previewBrowserStore as any).styleTweakRequest = ((previewBrowserStore as any).styleTweakRequest || 0) + 1;
+}
+/** 最近一次有地址的预览 tab（「打开上次预览」入口） */
+const lastPreviewUrl = computed(() => {
+  for (let i = chatStore.previewTabs.length - 1; i >= 0; i--) {
+    const t = chatStore.previewTabs[i];
+    if (t.kind === 'browser' && t.url) return t.url;
+  }
+  return '';
+});
+// 任务/对话新开网页预览 → 自动切到浏览器面板（用户不用自己找）
+watch(
+  () => chatStore.previewTabs.filter((t) => t.kind === 'browser').map((t) => t.id).join('\u0000'),
+  (nv, ov) => {
+    if (nv && nv !== ov) rightPane.value = 'browser';
+  },
+);
+// 点文件/任务修改卡定位源码 → 自动切回编辑器
+watch(
+  () => code.activeFile?.path || '',
+  (p) => {
+    if (p) rightPane.value = 'editor';
+  },
+);
+
 /** AI 编辑器分隔条：拖拽=调宽，单击=收起/展开（位移 <4px 视为单击） */
 let editorHandleDownX = 0;
 function onEditorHandleDown(event: MouseEvent): void {
@@ -329,6 +318,9 @@ function onEditorHandleClick(event: MouseEvent): void {
 }
 
 const showDir = ref(false);
+// openProjectSwitcher 死开关修复（2026-12-16）：顶栏删除后它的下拉宿主没了，命令面板/外部调用
+// 设 projectSwitcherOpen=true 却无人渲染。这里把它接到现成的 WorkspaceDirDialog，一处恢复所有调用方。
+watch(projectSwitcherOpen, (v) => { if (v) { showDir.value = true; closeProjectSwitcher(); } });
 const chatCollapsed = ref(false);
 const sideCollapsed = ref(false);
 const paletteOpen = ref(false);
@@ -346,6 +338,9 @@ watch(editorOpen, (v) => localStorage.setItem('yz:code:editorOpen', v ? '1' : '0
 function onLeadChange(v: LeadMode) {
   setLead(activeMode.value, v);
 }
+
+/** 右上角「打开右侧栏」：展开右栏并切到浏览器预览（新建任务已收敛到输入框直接输入） */
+function openRightPane() { editorOpen.value = true; rightPane.value = 'browser'; }
 
 /**
  * 点文件 → 自动展开 AI 模式右栏编辑器（决策 5a.1「点文件时自动展开」）。
@@ -430,9 +425,17 @@ watch(projDropdownOpen, (open) => {
 onBeforeUnmount(() => document.removeEventListener('click', onDocClickClose));
 
 // 命令面板快捷键：Ctrl/Cmd+P（快速打开）与 Ctrl/Cmd+Shift+P（命令）
+// Ctrl/Cmd+Shift+B：右栏切到浏览器预览（对齐 Codex 内置浏览器快捷键）
 function onGlobalKeydown(e: KeyboardEvent) {
   const mod = e.ctrlKey || e.metaKey;
-  if (!mod || e.altKey) return;
+  if (!mod) return;
+  if (e.shiftKey && e.altKey === false && e.key.toLowerCase() === 'b') {
+    e.preventDefault();
+    editorOpen.value = true;
+    rightPane.value = 'browser';
+    return;
+  }
+  if (e.altKey) return;
   if (e.key.toLowerCase() !== 'p') return;
   e.preventDefault();
   paletteOpen.value = !paletteOpen.value;
@@ -1017,6 +1020,46 @@ onMounted(async () => {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cp-ai-editor-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+/* 右栏「编辑器 ↔ 预览」互斥切换 tab（2026-12-15） */
+.cp-pane-tab {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 22px; padding: 0 8px; margin-left: 2px;
+  border: none; border-radius: 6px; cursor: pointer;
+  background: transparent; color: var(--color-text-secondary, #6b7280);
+  font-size: 11.5px; font-weight: 600;
+}
+.cp-pane-tab:hover { background: var(--color-surface-raised, rgba(0, 0, 0, 0.05)); color: var(--color-text, #1a1a1a); }
+.cp-pane-tab.active { background: var(--color-primary-bg, rgba(64, 128, 255, 0.12)); color: var(--color-primary, #4080ff); }
+/* 样式微调：右侧 22px 图标按钮（2026-12-16 从文字 tab 收拢为图标，去拥挤） */
+.cp-pane-style-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; margin-left: 6px; padding: 0;
+  border: none; border-radius: 6px; cursor: pointer;
+  background: transparent; color: var(--color-text-secondary, #6b7280);
+}
+.cp-pane-style-btn:hover { background: rgba(249, 115, 22, 0.12); color: #f97316; }
+/* 浏览器预览占位：矩形由 browser-runtime store 同步给 App 根层宿主 */
+.cp-browser-slot-wrap { position: relative; }
+.cp-browser-slot { flex: 1; width: 100%; height: 100%; }
+.cp-browser-empty {
+  flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; padding: 24px; text-align: center;
+}
+.cp-browser-empty-icon { color: var(--color-text-secondary, #8a8f98); }
+.cp-browser-empty-title { font-size: 14px; font-weight: 600; color: var(--color-text, #1a1a1a); margin: 0; }
+.cp-browser-empty-sub { font-size: 12px; color: var(--color-text-secondary, #8a8f98); margin: 0; max-width: 300px; line-height: 1.6; }
+.cp-browser-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.cp-browser-url {
+  flex: 1 1 160px; min-width: 0; height: 30px; padding: 0 10px;
+  border: 1px solid var(--color-border, #d9d9d9); border-radius: 8px;
+  background: var(--color-surface, #fff); color: var(--color-text, #1a1a1a); font-size: 12.5px;
+}
+.cp-browser-url:focus { outline: none; border-color: var(--color-primary, #4080ff); }
+.cp-browser-open {
+  height: 30px; padding: 0 16px; border: none; border-radius: 8px; cursor: pointer;
+  background: var(--color-primary, #4080ff); color: #fff; font-weight: 600; font-size: 12.5px;
+}
+.cp-browser-open.ghost { background: transparent; border: 1px solid var(--color-border, #d9d9d9); color: var(--color-text, #1a1a1a); font-weight: 500; }
 .cp-drawer-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 
 .cp-side {

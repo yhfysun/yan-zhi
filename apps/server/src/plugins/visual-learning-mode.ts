@@ -20,6 +20,7 @@ export const visualLearningModeManifest: PluginManifest = {
       label: '视觉学习模式',
       icon: 'DataAnalysis',
       route: '/visual-learning',
+      fallbackAgent: 'a_default_assistant',
       chatPlacement: 'side',
     },
     routes: [

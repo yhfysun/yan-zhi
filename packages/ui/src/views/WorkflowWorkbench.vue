@@ -385,7 +385,7 @@ function ensureFixedAgent() {
   // 该内置智能体尚未 seed（旧库/未升级）时不动，避免把会话绑到不存在的 id
   if (!agentStore.agents.some((a: { id: string }) => a.id === FIXED_AGENT_ID)) return;
   if (agentStore.selectedId === FIXED_AGENT_ID) return;
-  chat.onAgentSwitch(FIXED_AGENT_ID);
+  chat.onAgentSwitch(FIXED_AGENT_ID, true, true);
 }
 
 const keyword = ref('');

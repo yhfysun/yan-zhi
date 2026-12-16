@@ -1,5 +1,5 @@
 <template>
-  <aside class="sidebar">
+  <aside class="sidebar" data-yz-id="chat-sidebar">
     <div v-if="showTabs" class="sidebar-tabs">
       <div class="sb-tab" :class="{ active: sideTab === 'chat' }" title="任务" @click="sideTab = 'chat'">
         <el-icon><ChatDotRound /></el-icon> <span class="sb-label">任务</span><span class="sb-label-short">任务</span>
@@ -672,7 +672,9 @@
   <Teleport to="body">
 <ul v-if="spaceMenuTarget && !isTouchShell" ref="spaceMenuEl" class="ctx-menu" :style="{ top: spaceMenuTarget.y + 'px', left: spaceMenuTarget.x + 'px' }" @click.stop>
     <li @click="openSpaceEdit(spaceMenuTarget.space); closeSpaceMenu()">
-      <el-icon><EditPen /></el-icon>{{ spaceMenuTarget.space.taskType ? '更改任务模式' : '设置任务模式' }}
+      <!-- ★ 2026-12-15 文案修正：本项打开的是「编辑空间」对话框（名称/目录/可见模式/描述/任务类型多项），
+           旧文案名不副实（用户实报）。 -->
+      <el-icon><EditPen /></el-icon>编辑空间
     </li>
     <!-- 父任务目录专属（2026-10-17）：同步/新建子目录，管理「一个目录管多任务」的层级 -->
     <li v-if="isParentTaskType(spaceMenuTarget.space.taskType)" @click="syncSpaceSubdirsAction(spaceMenuTarget.space); closeSpaceMenu()">
@@ -962,7 +964,8 @@ const spaceSheetActions = computed<ActionSheetAction[]>(() => {
   const sp = spaceMenuTarget.value?.space;
   if (!sp) return [];
   const list: ActionSheetAction[] = [
-    { key: 'mode', label: sp.taskType ? '更改任务模式' : '设置任务模式' },
+    // 2026-12-15 文案修正：同桌面右键菜单，本项打开「编辑空间」对话框，旧文案名不副实
+    { key: 'mode', label: '编辑空间' },
   ];
   if (isParentTaskType(sp.taskType)) {
     list.push({ key: 'sync-subdirs', label: '同步子目录' });

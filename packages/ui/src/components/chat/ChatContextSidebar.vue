@@ -1,5 +1,5 @@
 <template>
-  <aside class="context-sidebar" :class="{ open: contextSidebarOpen }" aria-label="任务上下文栏">
+  <aside class="context-sidebar" data-yz-id="chat-context-sidebar" :class="{ open: contextSidebarOpen }" aria-label="任务上下文栏">
     <header class="context-sidebar-header">
       <div class="context-sidebar-title">上下文</div>
       <el-button size="small" circle @click="toggleContextSidebar" aria-label="关闭上下文栏">
@@ -8,6 +8,34 @@
     </header>
 
     <div class="context-sidebar-body">
+      <section class="context-section">
+        <div class="context-section-heading">
+          <el-icon><Collection /></el-icon>
+          <span>项目上下文</span>
+          <span v-if="contextPreview" class="ctx-token-badge">≈{{ contextPreview.estimatedTokens }} tok</span>
+        </div>
+        <div v-if="contextLoading" class="context-empty">正在读取项目上下文…</div>
+        <div v-else-if="!contextPreview" class="context-empty">切到会话后展示当前项目生效上下文</div>
+        <div v-else-if="!contextPreview.space" class="context-empty">当前会话未绑定项目空间</div>
+        <template v-else>
+          <div class="ctx-count-row">
+            <span>规则 {{ contextPreview.counts.rule }}</span>
+            <span>Skill {{ contextPreview.counts.skill }}</span>
+            <span>记忆 {{ contextPreview.counts.memory }}</span>
+            <span>团队 {{ contextPreview.counts.team }}</span>
+          </div>
+          <div class="context-item-list">
+            <div v-for="item in contextPreview.items.slice(0, 8)" :key="item.id" class="context-item ctx-preview-item" :title="item.summary">
+              <span class="ctx-type-dot" :class="`is-${item.type}`"></span>
+              <div class="context-item-copy">
+                <span class="context-item-name">{{ item.title }}</span>
+                <span class="context-item-desc">{{ contextTypeLabel(item.type) }} · {{ item.source }} · ≈{{ item.estimatedTokens }} tok</span>
+              </div>
+            </div>
+          </div>
+        </template>
+      </section>
+
       <section class="context-section">
         <div class="context-section-heading">
           <el-icon><Collection /></el-icon>
@@ -26,6 +54,15 @@
         <div class="context-section-heading">
           <el-icon><Files /></el-icon>
           <span>已挂载 Skill</span>
+          <button
+            type="button"
+            class="ctx-head-action"
+            title="追加 Skill"
+            aria-label="追加 Skill"
+            @click="showSkills = true"
+          >
+            <Plus :size="13" />
+          </button>
         </div>
         <div v-if="mountedSkills.length === 0" class="context-empty">暂无已挂载 Skill</div>
         <div v-else class="context-item-list">
@@ -35,7 +72,43 @@
               <span class="context-item-name">{{ skill.name }}</span>
               <span class="context-item-desc">{{ skill.description }}</span>
             </div>
+            <button
+              v-if="taskRunning"
+              type="button"
+              class="ctx-item-action"
+              :class="{ 'is-done': emphasizedSkillIds.has(skill.id) }"
+              title="强调到当前任务"
+              aria-label="强调到当前任务"
+              @click="emphasizeSkill(skill.id)"
+            >
+              <BellRing :size="13" />
+            </button>
           </div>
+        </div>
+      </section>
+
+      <section v-if="taskRunning" class="context-section">
+        <div class="context-section-heading">
+          <BellRing :size="12" class="ctx-section-icon" />
+          <span>强调约束</span>
+        </div>
+        <div class="ctx-emphasis-row">
+          <input
+            v-model="emphasisText"
+            type="text"
+            placeholder="输入规则或记忆重点"
+            @keyup.enter="emphasizeTextContent"
+          />
+          <button
+            type="button"
+            class="ctx-head-action"
+            :disabled="!emphasisText.trim() || emphasizing"
+            title="下一步生效"
+            aria-label="强调约束"
+            @click="emphasizeTextContent"
+          >
+            <ArrowRight :size="13" />
+          </button>
         </div>
       </section>
 
@@ -92,6 +165,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { Close, Collection, Connection, Files, MagicStick } from '@element-plus/icons-vue';
+import { ArrowRight, BellRing, Plus } from 'lucide-vue-next';
 import { ElMessage } from 'element-plus';
 import { useChat } from '../../composables/chat/useChat';
 import type { Skill } from '../../stores/skill';
@@ -104,6 +178,7 @@ const {
   mcpStore,
   mountedSkillIds,
   skillStore,
+  showSkills,
 } = useChat();
 
 const mountedKnowledge = computed<Array<{ id: string; name: string }>>(() => []);
@@ -133,6 +208,66 @@ const compacting = ref(false);
 const currentConvId = computed(() => store.currentConvId);
 /** 任务运行中不提供手动压缩（与服务端的 409 防护同源，避免无谓请求） */
 const canCompact = computed(() => !!currentConvId.value && !store.isConvStreaming(currentConvId.value));
+const taskRunning = computed(() => !!currentConvId.value && store.isConvStreaming(currentConvId.value));
+const emphasizedSkillIds = ref<Set<string>>(new Set());
+const emphasisText = ref('');
+const emphasizing = ref(false);
+interface ContextPreviewItem {
+  id: string;
+  type: 'rule' | 'skill' | 'memory' | 'team';
+  title: string;
+  source: string;
+  summary: string;
+  estimatedTokens: number;
+}
+interface ContextPreview {
+  conversationId: string;
+  space: { id: string; name: string; dirs: string[] } | null;
+  items: ContextPreviewItem[];
+  counts: { rule: number; skill: number; memory: number; team: number };
+  estimatedTokens: number;
+}
+const contextPreview = ref<ContextPreview | null>(null);
+const contextLoading = ref(false);
+
+async function postContextUpdate(payload: Record<string, unknown>) {
+  const cid = currentConvId.value;
+  if (!cid) return null;
+  const res = await api.post<{ status: string; updateId?: string; duplicate?: boolean }>(
+    `/runtime-context/conversations/${encodeURIComponent(cid)}/updates`,
+    payload,
+  );
+  if ('error' in res) {
+    ElMessage.error(res.error);
+    return null;
+  }
+  return res.data;
+}
+
+async function emphasizeSkill(skillId: string) {
+  if (!taskRunning.value) {
+    ElMessage.info('当前没有运行中的任务');
+    return;
+  }
+  const data = await postContextUpdate({ action: 'emphasize-skill', skillId });
+  if (data?.status !== 'queued') return;
+  emphasizedSkillIds.value = new Set([...emphasizedSkillIds.value, skillId]);
+  ElMessage.success(data.duplicate ? '这个强调已在下一步队列中' : '已强调，下一步生效');
+}
+
+async function emphasizeTextContent() {
+  const content = emphasisText.value.trim();
+  if (!content || !taskRunning.value || emphasizing.value) return;
+  emphasizing.value = true;
+  try {
+    const data = await postContextUpdate({ action: 'emphasize-text', content });
+    if (data?.status !== 'queued') return;
+    emphasisText.value = '';
+    ElMessage.success(data.duplicate ? '这条约束已在下一步队列中' : '已强调，下一步生效');
+  } finally {
+    emphasizing.value = false;
+  }
+}
 
 async function loadSummaries() {
   const cid = currentConvId.value;
@@ -141,6 +276,30 @@ async function loadSummaries() {
     const r = await api.get<any>(`/conversations/${encodeURIComponent(cid)}/summaries`);
     summaries.value = Array.isArray((r as any)?.items) ? (r as any).items : [];
   } catch { summaries.value = []; }
+}
+
+async function loadContextPreview() {
+  const cid = currentConvId.value;
+  if (!cid) {
+    contextPreview.value = null;
+    return;
+  }
+  contextLoading.value = true;
+  try {
+    const res = await api.get<ContextPreview>(`/context-preview/conversations/${encodeURIComponent(cid)}`);
+    if ('error' in res) {
+      contextPreview.value = null;
+      return;
+    }
+    contextPreview.value = res.data;
+  } finally {
+    contextLoading.value = false;
+  }
+}
+
+function contextTypeLabel(type: string): string {
+  const labels: Record<string, string> = { rule: '规则', skill: 'Skill', memory: '记忆', team: '团队' };
+  return labels[type] || type;
 }
 
 async function onCompact() {
@@ -165,7 +324,11 @@ function fmtTime(ts: number): string {
 
 // 切会话 / 侧栏打开时刷新一次（数据量小，直接拉）
 watch([currentConvId, () => contextSidebarOpen.value], ([cid, open]) => {
-  if (open && cid) void loadSummaries();
+  emphasizedSkillIds.value = new Set();
+  if (open && cid) {
+    void loadSummaries();
+    void loadContextPreview();
+  }
 }, { immediate: true });
 </script>
 
@@ -239,6 +402,118 @@ watch([currentConvId, () => contextSidebarOpen.value], ([cid, open]) => {
   color: var(--el-color-primary, #7c3aed);
 }
 
+.ctx-section-icon {
+  color: var(--el-color-primary, #7c3aed);
+}
+
+.ctx-token-badge {
+  margin-left: auto;
+  color: var(--el-text-color-tertiary, #94a3b8);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.ctx-count-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 8px;
+}
+
+.ctx-count-row span {
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--el-fill-color-light, #f5f7fa);
+  color: var(--el-text-color-secondary, #64748b);
+  font-size: 10px;
+}
+
+.ctx-preview-item {
+  padding: 7px 8px;
+}
+
+.ctx-type-dot {
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+  margin-top: 4px;
+  border-radius: 50%;
+  background: #94a3b8;
+}
+
+.ctx-type-dot.is-rule { background: #d97706; }
+.ctx-type-dot.is-skill { background: #7c3aed; }
+.ctx-type-dot.is-memory { background: #2563eb; }
+.ctx-type-dot.is-team { background: #16a34a; }
+
+.ctx-head-action,
+.ctx-item-action {
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--el-text-color-secondary, #64748b);
+  cursor: pointer;
+}
+
+.ctx-head-action {
+  width: 24px;
+  height: 24px;
+  margin-left: auto;
+}
+
+.ctx-head-action:hover:not(:disabled),
+.ctx-item-action:hover:not(:disabled) {
+  background: var(--el-fill-color, #f0f2f5);
+  color: var(--el-color-primary, #7c3aed);
+}
+
+.ctx-head-action:disabled,
+.ctx-item-action:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.ctx-item-action {
+  width: 25px;
+  height: 25px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.ctx-item-action.is-done {
+  color: var(--el-color-primary, #7c3aed);
+  background: color-mix(in srgb, var(--el-color-primary, #7c3aed) 10%, transparent);
+}
+
+.ctx-emphasis-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ctx-emphasis-row input {
+  min-width: 0;
+  flex: 1;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--el-border-color, #d8dee7);
+  border-radius: 6px;
+  outline: none;
+  background: var(--el-fill-color-blank, #ffffff);
+  color: inherit;
+  font-size: 12px;
+}
+
+.ctx-emphasis-row input:focus {
+  border-color: var(--el-color-primary, #7c3aed);
+}
+
+.ctx-emphasis-row input:disabled {
+  opacity: 0.55;
+}
+
 /* ★ 上下文压缩区块（D3-转）：按钮靠右、提示行与列表复用既有样式 */
 .ctx-compact-btn {
   margin-left: auto;
@@ -277,6 +552,7 @@ watch([currentConvId, () => contextSidebarOpen.value], ([cid, open]) => {
 
 .context-item-copy {
   min-width: 0;
+  flex: 1;
   display: flex;
   flex-direction: column;
   gap: 2px;
