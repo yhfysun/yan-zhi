@@ -3241,7 +3241,7 @@ onBeforeUnmount(() => {
   gap: 8px;
   padding: 10px 12px;
   font-size: 14px;
-  line-height: 1.6;
+  line-height: 22px;
   /* 穿透：点「建议文字」等同于点输入框（聚焦），不会误触发 */
   pointer-events: none;
   overflow: hidden;

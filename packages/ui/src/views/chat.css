@@ -990,7 +990,7 @@
 .input-textarea .el-textarea__inner {
   border: none; background: transparent; box-shadow: none !important;
   color: var(--color-text, #333); caret-color: var(--color-text, #333);
-  padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 1.6; resize: none;
+  padding: 10px 12px; border-radius: 12px; font-size: 14px; line-height: 22px; resize: none;
   word-break: normal; overflow-wrap: break-word;
 }
 .input-textarea .el-textarea__inner::placeholder { color: var(--color-text-secondary, #999); opacity: 0.8; }
@@ -1025,7 +1025,7 @@
 /* 展开态：行高跟随收起态口径（否则点开时文字会"跳"一下） */
 .input-textarea.is-expanded .el-textarea__inner {
   /* 3 行：行高 ×3 + 内边距。不做 max-height 限制，让 autosize 继续长 */
-  height: calc(1.6em * 3 + 20px) !important;
+  height: calc(22px * 3 + 20px) !important;
 }
 
 /* ★★ 移动端输入框「未激活」态：整条输入区只留那一行输入框
@@ -3036,7 +3036,7 @@
     margin-top: 2px;
   }
   .input-area.is-mobile-running .input-textarea.is-expanded .el-textarea__inner {
-    height: calc(1.6em * 2 + 12px) !important;
+    height: calc(22px * 2 + 12px) !important;
     padding-top: 6px !important;
     padding-bottom: 6px !important;
   }
