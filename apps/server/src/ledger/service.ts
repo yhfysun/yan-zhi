@@ -10,6 +10,7 @@ import {
   SCHEMA_VERSION, DEFAULT_CATEGORIES, DEFAULT_ACCOUNTS, BASE_CURRENCY,
 } from './model.js';
 import { parseOne, parseMulti } from './parse.js';
+import { parseBill, draftToRaw } from './import.js';
 
 const MAX_RECORDS = 20000;
 
@@ -209,6 +210,54 @@ export const ledgerService = {
     const multi = parseMulti(text, opts) as any;
     if (multi && multi.length > 1) return { items: multi };
     return { items: [parseOne(text, opts)].filter(Boolean) };
+  },
+  // 账单导入 · 预览：解析 CSV 文本为草稿（含自动分类/账户猜测 + 与现有记录的去重预判），不落库。
+  importPreview(uid: string, input: { text?: string; platform?: string; columnMap?: Record<string, string> } = {}) {
+    const st = load(uid);
+    const r = parseBill(String(input.text || ''), {
+      platform: input.platform, columnMap: input.columnMap || {},
+      categories: st.categories, accounts: st.accounts,
+    });
+    if (!r.ok) return r;
+    const existing = new Set(st.records.map((x) => x.id));
+    const seen = new Set<string>();
+    const records = (r.records || []).filter((d: any) => {
+      if (existing.has(d.key) || seen.has(d.key)) return false; // 已入库或本文件内重复
+      seen.add(d.key);
+      return true;
+    });
+    const dup = (r.records || []).length - records.length;
+    return {
+      ok: true,
+      detectedPlatform: r.detectedPlatform,
+      headers: r.headers,
+      records,
+      skipped: r.skipped,
+      dupSkipped: dup,
+      totalParsed: (r.records || []).length,
+    };
+  },
+  // 账单导入 · 落库：接收（用户可能改过分类的）草稿，按 key 二次去重后批量写入。
+  importCommit(uid: string, items: any[] = []) {
+    const st = load(uid);
+    const existing = new Set(st.records.map((x) => x.id));
+    const raws: any[] = [];
+    let dup = 0;
+    for (const d of items) {
+      const key = d.key || d.id;
+      if (!key) continue;
+      if (existing.has(key)) { dup++; continue; }
+      existing.add(key);
+      raws.push(draftToRaw({ ...d, key }));
+    }
+    const added: any[] = [];
+    const errors: any[] = [];
+    for (let i = 0; i < raws.length; i++) {
+      const v = normalizeRecord(raws[i], { categories: st.categories, accounts: st.accounts, now: Date.now() });
+      if (v.ok) added.push(v.record); else errors.push({ index: i, error: v.error });
+    }
+    if (added.length) { st.records.push(...added); persist(uid, st); }
+    return { ok: true, added: added.length, dupSkipped: dup, errors, total: st.records.filter((r) => !r.deleted).length };
   },
   dueReminders(uid: string, now: number) {
     const st = load(uid);

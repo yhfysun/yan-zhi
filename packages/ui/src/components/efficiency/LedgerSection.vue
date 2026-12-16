@@ -7,6 +7,8 @@
     <div class="vswitch">
       <button :class="['vbtn', view === 'overview' ? 'on' : '']" @click="view = 'overview'">概览</button>
       <button :class="['vbtn', view === 'detail' ? 'on' : '']" @click="view = 'detail'">明细<span class="vbadge">{{ count }}</span></button>
+      <button class="vbtn imp" @click="pickBillFile">导入账单</button>
+      <input ref="billFileRef" type="file" accept=".csv,.txt,text/csv" style="display:none" @change="onBillFile" />
     </div>
 
     <!-- KPI -->
@@ -77,6 +79,59 @@
         <div v-if="!shownRecords.length" class="empty">{{ records.length ? '该类型暂无记录' : '还没有记录，先记一笔吧。' }}</div>
       </div>
     </section>
+
+    <!-- 账单导入预览：解析结果可逐条改分类/收支，确认后入库（按交易单号去重） -->
+    <div v-if="impOpen" class="imp-mask" @click.self="closeImport">
+      <div class="imp-panel" role="dialog" aria-modal="true" aria-label="账单导入预览">
+        <div class="imp-head">
+          <strong>导入账单</strong>
+          <span class="imp-sub">{{ impSummary }}</span>
+          <button class="imp-x" @click="closeImport">×</button>
+        </div>
+        <div v-if="impBusy" class="imp-busy">解析中…</div>
+        <div v-else-if="impError" class="imp-err">
+          {{ impError }}
+          <div v-if="impHeaders.length" class="imp-map">
+            <p>手动指定列（用于美团/淘宝等非标准账单）：</p>
+            <div class="imp-map-grid">
+              <label v-for="f in MAP_FIELDS" :key="f.k">
+                {{ f.label }}
+                <select v-model="impColumnMap[f.k]">
+                  <option value="">（不映射）</option>
+                  <option v-for="(h, i) in impHeaders" :key="i" :value="h">{{ h }}</option>
+                </select>
+              </label>
+            </div>
+            <button class="btn primary" @click="rePreview">按此重新解析</button>
+          </div>
+        </div>
+        <div v-else class="imp-body">
+          <div class="imp-thead"><span>日期</span><span>说明</span><span>收支</span><span>金额</span><span>分类</span><span>账户</span><span></span></div>
+          <div class="imp-rows">
+            <div v-for="(r, i) in impRows" :key="r.key" class="imp-row">
+              <span class="imp-day">{{ r.day }}</span>
+              <span class="imp-note" :title="r.note">{{ r.note }}</span>
+              <select v-model="r.type" class="imp-type">
+                <option value="expense">支出</option>
+                <option value="income">收入</option>
+              </select>
+              <span class="imp-amt">{{ (r.cents / 100).toFixed(2) }}</span>
+              <input v-model="r.category" class="imp-cat" list="imp-cats" placeholder="分类" />
+              <input v-model="r.account" class="imp-acc" list="imp-accs" placeholder="账户" />
+              <button class="imp-del" title="不导入这笔" @click="impRows.splice(i, 1)">×</button>
+            </div>
+          </div>
+          <datalist id="imp-cats"><option v-for="c in categories" :key="c.name" :value="c.name" /></datalist>
+          <datalist id="imp-accs"><option v-for="a in accounts" :key="a.name" :value="a.name" /></datalist>
+        </div>
+        <div class="imp-foot">
+          <button class="btn ghost" @click="closeImport">取消</button>
+          <button class="btn primary" :disabled="!impRows.length || impCommitting" @click="commitImport">
+            {{ impCommitting ? '导入中…' : `确认导入 ${impRows.length} 笔` }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -158,6 +213,98 @@ async function remove(id: string) {
   if (r?.ok) { flash('已删除'); await load(); } else flash('删除失败', true);
 }
 
+// ── 账单导入（支付宝/微信/通用 CSV）：选文件→解码→预览可改→确认入库 ──
+const billFileRef = ref<HTMLInputElement>();
+const impOpen = ref(false);
+const impBusy = ref(false);
+const impCommitting = ref(false);
+const impError = ref('');
+const impRows = ref<any[]>([]);
+const impHeaders = ref<string[]>([]);
+const impColumnMap = reactive<Record<string, string>>({});
+const impMeta = reactive({ skipped: 0, dup: 0, platform: '' });
+const MAP_FIELDS = [
+  { k: 'time', label: '时间列' }, { k: 'amount', label: '金额列' }, { k: 'direction', label: '收/支列' },
+  { k: 'counterparty', label: '交易对方' }, { k: 'product', label: '商品说明' }, { k: 'fileCategory', label: '分类列' },
+  { k: 'payMethod', label: '支付方式' }, { k: 'txnId', label: '交易单号' },
+];
+const impSummary = computed(() => {
+  if (impError.value) return '';
+  const parts: string[] = [];
+  if (impMeta.platform) parts.push(impMeta.platform === 'alipay' ? '支付宝' : impMeta.platform === 'wechat' ? '微信' : '通用');
+  parts.push(`${impRows.value.length} 笔可导入`);
+  if (impMeta.dup) parts.push(`跳过重复 ${impMeta.dup}`);
+  if (impMeta.skipped) parts.push(`忽略非收支 ${impMeta.skipped}`);
+  return parts.join(' · ');
+});
+
+function pickBillFile() { billFileRef.value?.click(); }
+
+// 浏览器解码：先 UTF-8，出现替换符(乱码)再回退 GBK（支付宝/微信偶发 GBK）。
+async function decodeBill(buf: ArrayBuffer): Promise<string> {
+  const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(buf);
+  if (!utf8.includes('\uFFFD')) return utf8.replace(/^\uFEFF/, '');
+  try { return new TextDecoder('gbk').decode(buf); } catch { return utf8.replace(/^\uFFFD/g, ''); }
+}
+
+async function onBillFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  impOpen.value = true; impBusy.value = true; impError.value = ''; impRows.value = [];
+  impHeaders.value = []; Object.keys(impColumnMap).forEach((k) => delete impColumnMap[k]);
+  try {
+    const text = await decodeBill(await file.arrayBuffer());
+    await runPreview(text);
+  } catch (err) {
+    impError.value = '读取文件失败：' + (err instanceof Error ? err.message : String(err));
+  } finally {
+    impBusy.value = false;
+    input.value = '';
+  }
+}
+
+// 预览结果暂存原始文本，供「手动指定列」后重解析复用。
+let impRawText = '';
+async function runPreview(text?: string) {
+  if (text !== undefined) impRawText = text;
+  impBusy.value = true; impError.value = '';
+  try {
+    const r: any = await api.post('/ledger/import/preview', { text: impRawText, columnMap: impColumnMap });
+    const d = r?.data || {};
+    if (d.ok) {
+      impRows.value = d.records || [];
+      impMeta.skipped = (d.skipped || []).length;
+      impMeta.dup = d.dupSkipped || 0;
+      impMeta.platform = d.detectedPlatform || '';
+      impHeaders.value = d.headers || [];
+      if (!impRows.value.length) impError.value = '没解析出可导入的记录（可能都是非收支，或列没对上）';
+    } else {
+      impHeaders.value = d.headers || [];
+      impError.value = d.error || '解析失败';
+    }
+  } catch (e) {
+    impError.value = '解析失败：' + (e instanceof Error ? e.message : String(e));
+  } finally { impBusy.value = false; }
+}
+
+async function rePreview() { await runPreview(); }
+function closeImport() { impOpen.value = false; impRows.value = []; impError.value = ''; }
+
+async function commitImport() {
+  if (!impRows.value.length) return;
+  impCommitting.value = true;
+  try {
+    const r: any = await api.post('/ledger/import/commit', { items: impRows.value });
+    const d = r?.data || {};
+    flash(`已导入 ${d.added || 0} 笔${d.dupSkipped ? `，跳过重复 ${d.dupSkipped}` : ''}`);
+    closeImport();
+    await load();
+  } catch (e) {
+    flash('导入失败：' + (e instanceof Error ? e.message : String(e)), true);
+  } finally { impCommitting.value = false; }
+}
+
 onMounted(load);
 </script>
 
@@ -228,6 +375,33 @@ onMounted(load);
 .rec .amt.exp { color: #ffa86b; } .rec .amt.inc { color: #6ee7a8; } .rec .amt.tr { color: #8fb4ff; }
 .del { background: transparent; border: none; color: #6d788c; cursor: pointer; font-size: 16px; } .del:hover { color: #ff9b9b; }
 .empty { text-align: center; color: #6d788c; padding: 26px 0; }
+/* 账单导入 */
+.vbtn.imp { color: #8fb4ff; margin-left: 6px; }
+.vbtn.imp:hover { background: rgba(122,150,255,.14); color: #cfe0ff; }
+.imp-mask { position: fixed; inset: 0; z-index: 8200; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.5); }
+.imp-panel { width: min(760px, calc(100vw - 28px)); max-height: 84vh; display: flex; flex-direction: column; background: #141a26; color: #e6ecf8; border: 1px solid rgba(255,255,255,.1); border-radius: 14px; overflow: hidden; box-shadow: 0 24px 70px rgba(0,0,0,.5); }
+.imp-head { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.imp-sub { font-size: 12px; color: #93a0b6; }
+.imp-x { margin-left: auto; border: none; background: transparent; color: #93a0b6; font-size: 20px; cursor: pointer; line-height: 1; }
+.imp-busy, .imp-err { padding: 22px 16px; font-size: 13px; color: #93a0b6; }
+.imp-err { color: #ff9b9b; }
+.imp-map { margin-top: 12px; color: #cfd8e8; }
+.imp-map-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; margin: 8px 0 12px; }
+.imp-map-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #93a0b6; }
+.imp-map-grid select { background: rgba(0,0,0,.22); color: #e6ecf8; border: 1px solid rgba(255,255,255,.13); border-radius: 7px; padding: 5px 7px; }
+.imp-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.imp-thead, .imp-row { display: grid; grid-template-columns: 84px 1fr 66px 74px 92px 92px 26px; gap: 8px; align-items: center; padding: 7px 14px; }
+.imp-thead { font-size: 11.5px; color: #8b97ab; border-bottom: 1px solid rgba(255,255,255,.08); }
+.imp-rows { flex: 1; min-height: 0; overflow-y: auto; }
+.imp-row { border-bottom: 1px solid rgba(255,255,255,.05); font-size: 12.5px; }
+.imp-day { color: #93a0b6; font-variant-numeric: tabular-nums; }
+.imp-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.imp-amt { text-align: right; font-variant-numeric: tabular-nums; }
+.imp-type, .imp-cat, .imp-acc { background: rgba(0,0,0,.22); color: #e6ecf8; border: 1px solid rgba(255,255,255,.13); border-radius: 6px; padding: 4px 6px; font-size: 12px; width: 100%; box-sizing: border-box; }
+.imp-del { border: none; background: transparent; color: #6d788c; cursor: pointer; font-size: 16px; }
+.imp-del:hover { color: #ff9b9b; }
+.imp-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 14px; border-top: 1px solid rgba(255,255,255,.08); }
+@media (max-width: 760px) { .imp-thead, .imp-row { grid-template-columns: 64px 1fr 60px 66px 80px 80px 24px; } }
 @media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid2 { grid-template-columns: 1fr; } }
 </style>
 

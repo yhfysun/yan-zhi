@@ -39,4 +39,9 @@ router.put('/settings', (req, res) => res.json(ledgerService.setSettings(uid(req
 
 router.post('/parse', (req, res) => res.json({ ok: true, data: ledgerService.parse(uid(req), String(req.body?.text || '')) }));
 
+// 账单导入：先解析预览（不落库），确认后再提交。text 由前端解码（utf-8→gbk 兜底）后传入。
+// 统一包成 {ok,data}，避免解析失败的 error 字段被客户端 apiFetch 当成 HTTP 错误吞掉 headers/needsMapping。
+router.post('/import/preview', (req, res) => res.json({ ok: true, data: ledgerService.importPreview(uid(req), { text: req.body?.text, platform: req.body?.platform, columnMap: req.body?.columnMap }) }));
+router.post('/import/commit', (req, res) => res.json({ ok: true, data: ledgerService.importCommit(uid(req), Array.isArray(req.body?.items) ? req.body.items : []) }));
+
 export default router;
