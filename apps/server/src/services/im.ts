@@ -1974,7 +1974,9 @@ export async function handleImInbound(
     externalId: parsed.messageId,
     text,
     senderId: parsed.openId,
-    fromUser: parsed.openId,
+    // 群聊共享会话：用 chatId 作归并键（对齐钉钉用 openConversationId），
+    // 否则同群每个成员各占一条会话、彼此看不到上下文。单聊仍回 openId。
+    fromUser: parsed.chatType === 'group' && parsed.chatId ? parsed.chatId : parsed.openId,
     toUser: parsed.chatId,
     isGroup: parsed.chatType === 'group',
     mentioned: parsed.mentioned,

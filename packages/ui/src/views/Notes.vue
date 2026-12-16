@@ -170,6 +170,21 @@ const transcriptionSetupRunning = ref(false);
 const needsTranscriptionSetup = computed(() => (
   /whisper|ffmpeg|语音转写|尚未安装|未就绪/i.test(recordingError.value)
 ));
+
+// ── 「挂断即开工」（Teamily 对标 P0-2）：录音转写存进笔记后自动做的事 ──
+// 默认「出纪要」——在一条独立新会话里后台跑结构化纪要+待办，不劫持当前聊天。
+type HangupAction = 'off' | 'summary';
+const HANGUP_ACTION_KEY = 'yz_note_hangup_action';
+const hangupAction = ref<HangupAction>('summary');
+try {
+  if (localStorage.getItem(HANGUP_ACTION_KEY) === 'off') hangupAction.value = 'off';
+} catch { /* 隐私模式等场景忽略，回落默认 */ }
+function setHangupAction(v: HangupAction): void {
+  hangupAction.value = v;
+  try { localStorage.setItem(HANGUP_ACTION_KEY, v); } catch { /* 忽略 */ }
+}
+const hangupNotice = ref('');
+
 const NOTE_RECORDING_MAX_MS = 2 * 60 * 60 * 1000;
 const TRANSCRIBE_SEGMENT_MS = 20 * 1000;
 let noteFullRecorder: MediaRecorder | null = null;
@@ -515,6 +530,11 @@ async function saveRecordingToNote(): Promise<void> {
       const fragment = `{{audio ${recordingFinalAudioUrl.value} 会议录音 ${duration}}}`;
       draft.value.content = [draft.value.content.trim(), fragment].filter(Boolean).join('\n\n');
     }
+    // 快照转写/标题：cleanupNoteRecording() 会把 liveTranscript 清空，必须在保存前取值。
+    const firedTranscript = liveTranscript.value.trim();
+    const firedTitle = String(draft.value.title || '').trim() || '会议记录';
+    const firedAudio = recordingFinalAudioUrl.value || '';
+    const shouldFollowup = hangupAction.value === 'summary' && !!firedTranscript;
     await saveDraft();
     if (isMobileShell.value && draft.value) {
       mobileFilter.value = 'all';
@@ -524,9 +544,36 @@ async function saveRecordingToNote(): Promise<void> {
     }
     recordingState.value = 'idle';
     cleanupNoteRecording();
+    if (shouldFollowup) void runMeetingFollowup(firedTranscript, firedTitle, firedAudio);
   } catch (error) {
     recordingState.value = 'review';
     recordingError.value = error instanceof Error ? error.message : String(error);
+  }
+}
+
+// 挂断即开工：后台派发纪要任务，不阻塞保存、不切换当前会话。
+// api.post 返回 {data} 或 {error}，不抛异常——用仓库既有的 responseError/unwrap 归一。
+async function runMeetingFollowup(transcript: string, title: string, audioUrl: string): Promise<void> {
+  hangupNotice.value = '正在生成会议纪要…';
+  try {
+    const response = await api.post<{ conversationId?: string; title?: string }>(
+      '/notes/meeting-followup',
+      { transcript, title, audioUrl },
+    );
+    const error = responseError(response);
+    if (error) {
+      hangupNotice.value = `纪要任务派发失败：${error}`;
+    } else {
+      const data = unwrap<{ conversationId?: string; title?: string }>(response);
+      hangupNotice.value = data?.conversationId
+        ? `已建「${data.title || '会议纪要'}」，可在会话列表查看`
+        : '';
+    }
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    hangupNotice.value = `纪要任务派发失败：${msg}`;
+  } finally {
+    setTimeout(() => { hangupNotice.value = ''; }, 8000);
   }
 }
 
@@ -1439,6 +1486,13 @@ const isGuest = computed(() => !auth.isLoggedIn);
           <button type="button" class="nr-stop" @click="stopNoteRecording"><Square :size="13" />停止</button>
         </template>
         <template v-else-if="recordingState === 'review'">
+          <label class="nr-hangup" title="保存录音后自动做什么">
+            挂断后
+            <select :value="hangupAction" @change="setHangupAction(($event.target as HTMLSelectElement).value as HangupAction)">
+              <option value="summary">出纪要</option>
+              <option value="off">不做</option>
+            </select>
+          </label>
           <button type="button" class="nr-ghost" @click="startNoteRecording"><RotateCcw :size="14" />重录</button>
           <button v-if="needsTranscriptionSetup" type="button" class="nr-ghost" :disabled="transcriptionSetupRunning" @click="setupTranscriptionEngine">
             <LoaderCircle v-if="transcriptionSetupRunning" :size="14" class="nr-spin" />
@@ -1467,6 +1521,8 @@ const isGuest = computed(() => !auth.isLoggedIn);
       </div>
     </section>
   </Transition>
+
+  <div v-if="hangupNotice" class="nr-hangup-notice" role="status" aria-live="polite">{{ hangupNotice }}</div>
 
   <Transition name="nmd">
     <div v-if="isMobileShell && mobileDetailOpen && mobileDetailNote" class="nmd-mask" @click.self="closeMobileNote">
@@ -2799,6 +2855,39 @@ const isGuest = computed(() => !auth.isLoggedIn);
   border: 1px solid var(--np-accent);
   background: var(--np-accent);
   color: #fff;
+}
+
+.nr-hangup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--np-muted);
+}
+
+.nr-hangup select {
+  padding: 3px 6px;
+  border: 1px solid var(--np-line);
+  border-radius: 6px;
+  background: var(--np-paper);
+  color: var(--np-ink);
+  font-size: 12px;
+}
+
+.nr-hangup-notice {
+  position: fixed;
+  left: 50%;
+  bottom: calc(110px + env(safe-area-inset-bottom, 0px));
+  z-index: 7200;
+  max-width: min(860px, calc(100vw - 32px));
+  padding: 7px 14px;
+  transform: translateX(-50%);
+  border: 1px solid var(--np-line);
+  border-radius: 8px;
+  background: var(--np-paper);
+  color: var(--np-ink);
+  font-size: 13px;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--np-ink) 18%, transparent);
 }
 
 .nr-actions .nr-close {

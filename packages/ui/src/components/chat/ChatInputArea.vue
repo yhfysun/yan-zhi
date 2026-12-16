@@ -574,6 +574,10 @@
                   <span class="plus-menu-ic"><el-icon><UploadFilled /></el-icon></span>
                   <div class="plus-menu-info"><div class="plus-menu-label">上传文件</div></div>
                 </div>
+                <div class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(openCameraCapture)">
+                  <span class="plus-menu-ic"><el-icon><VideoCamera /></el-icon></span>
+                  <div class="plus-menu-info"><div class="plus-menu-label">摄像头拍一张</div></div>
+                </div>
                 <div class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(() => { showWorkspaceDir = true; })">
                   <span class="plus-menu-ic"><el-icon><FolderOpened /></el-icon></span>
                   <div class="plus-menu-info">
@@ -1077,6 +1081,27 @@
 
   <!-- 计划步骤运行详情（2026-10-23）：点击运行指示行里的任一步骤打开 -->
   <PlanStepDetailDialog ref="planStepDialogRef" :conv-id="store.currentConvId" />
+
+  <!-- 「摄像头拍一张」（Teamily 对标 P0-3）：预览一帧→作为图片附件塞进输入框，
+       挂图链路复用 attachPinnedImage。前置优先（自拍/看东西给 AI 一眼），桌面失败回落默认。 -->
+  <Teleport to="body">
+    <div v-if="cameraOpen" class="cam-mask" @click.self="closeCameraCapture">
+      <div class="cam-panel" role="dialog" aria-modal="true" aria-label="摄像头拍一张">
+        <div class="cam-head">
+          <span>摄像头拍一张</span>
+          <button type="button" class="cam-x" aria-label="关闭" @click="closeCameraCapture"><el-icon><Close /></el-icon></button>
+        </div>
+        <div class="cam-stage">
+          <video v-show="!cameraError" ref="cameraVideoRef" class="cam-video" playsinline muted autoplay></video>
+          <p v-if="cameraError" class="cam-err">{{ cameraError }}</p>
+        </div>
+        <div class="cam-actions">
+          <button type="button" class="cam-cancel" @click="closeCameraCapture">取消</button>
+          <button type="button" class="cam-shoot" :disabled="!!cameraError" @click="captureCameraFrame"><el-icon><Camera /></el-icon>拍照</button>
+        </div>
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <script setup lang="ts">
@@ -3091,6 +3116,78 @@ function attachPinnedImage(dataUrl?: string) {
   } catch { /* 附件失败不打断，用户仍可手动粘贴 */ }
 }
 
+// ── 「摄像头拍一张」（Teamily 对标 P0-3）：抓一帧塞进附件，不做视频流。 ──
+const cameraOpen = ref(false);
+const cameraError = ref('');
+const cameraVideoRef = ref<HTMLVideoElement | null>(null);
+let cameraStream: MediaStream | null = null;
+
+function stopCameraStream() {
+  if (cameraStream) {
+    for (const track of cameraStream.getTracks()) { try { track.stop(); } catch { /* ignore */ } }
+    cameraStream = null;
+  }
+}
+
+async function openCameraCapture() {
+  cameraError.value = '';
+  cameraOpen.value = true;
+  await nextTick();
+  const md = navigator.mediaDevices;
+  if (!md?.getUserMedia) { cameraError.value = '当前环境不支持摄像头，可改用「上传文件」'; return; }
+  try {
+    // 前置优先（自拍/把手边实物给 AI 看一眼）；桌面多为后置或唯一摄像头，失败回落默认设备。
+    let stream: MediaStream;
+    try {
+      stream = await md.getUserMedia({ video: { facingMode: 'user', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    } catch {
+      stream = await md.getUserMedia({ video: true, audio: false });
+    }
+    if (!cameraOpen.value) { stream.getTracks().forEach((t) => { try { t.stop(); } catch { /* ignore */ } }); return; }
+    cameraStream = stream;
+    const video = cameraVideoRef.value;
+    if (video) {
+      video.srcObject = stream;
+      try { await video.play(); } catch { /* autoplay 被拦：用户点拍照时仍可从 video 取帧 */ }
+    }
+  } catch (e: any) {
+    const name = e?.name;
+    cameraError.value = name === 'NotAllowedError' || name === 'SecurityError'
+      ? '摄像头权限被拒绝，请在系统/浏览器设置中允许后重试'
+      : name === 'NotFoundError' ? '未检测到摄像头设备'
+        : `无法打开摄像头：${e?.message || String(e)}`;
+  }
+}
+
+function captureCameraFrame() {
+  const video = cameraVideoRef.value;
+  if (!video || !video.videoWidth) { cameraError.value = '画面还没就绪，稍等再拍'; return; }
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('画布初始化失败');
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/png');
+    attachPinnedImage(dataUrl);
+    closeCameraCapture();
+    ElMessage.success('已把这一帧加到附件，可直接提问');
+  } catch (e: any) {
+    cameraError.value = `抓拍失败：${e?.message || String(e)}`;
+  }
+}
+
+function closeCameraCapture() {
+  stopCameraStream();
+  cameraOpen.value = false;
+  cameraError.value = '';
+  if (cameraVideoRef.value) cameraVideoRef.value.srcObject = null;
+}
+
+// 组件卸载务必关摄像头，否则设备指示灯可能常亮。
+onBeforeUnmount(() => { stopCameraStream(); });
+
 /** 贴图热键 sync：与截图键同模式（先读再比对，避免每次挂载都重注册抖动）。 */
 async function syncPinHotkey() {
   try {
@@ -3688,4 +3785,88 @@ onBeforeUnmount(() => {
 .voice-input-btn:hover { color: var(--color-primary, #3370ff); border-color: var(--color-primary, #3370ff); }
 .voice-input-btn.recording { color: #d4380d; border-color: #d4380d; background: #fff4ef; }
 .voice-input-btn:disabled { opacity: .5; cursor: default; }
+
+/* 「摄像头拍一张」弹层（Teamily 对标 P0-3） */
+.cam-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 8000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+}
+.cam-panel {
+  width: min(460px, calc(100vw - 32px));
+  border-radius: 12px;
+  background: var(--color-bg-elevated, #fff);
+  color: var(--color-text, #1f2329);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+  overflow: hidden;
+}
+.cam-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.08));
+}
+.cam-x {
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary, #646a73);
+  cursor: pointer;
+  display: inline-flex;
+}
+.cam-stage {
+  position: relative;
+  aspect-ratio: 4 / 3;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cam-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  /* 前置自拍镜像预览更直观；抓拍写入的是未镜像的原始像素 */
+  transform: scaleX(-1);
+}
+.cam-err {
+  position: absolute;
+  margin: 0;
+  padding: 0 20px;
+  text-align: center;
+  color: #fff;
+  font-size: 14px;
+}
+.cam-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 14px;
+}
+.cam-cancel {
+  border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12));
+  background: transparent;
+  color: var(--color-text-secondary, #646a73);
+  border-radius: 8px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+.cam-shoot {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  background: var(--color-primary, #3370ff);
+  color: #fff;
+  border-radius: 8px;
+  padding: 6px 16px;
+  cursor: pointer;
+}
+.cam-shoot:disabled { opacity: .5; cursor: default; }
 </style>

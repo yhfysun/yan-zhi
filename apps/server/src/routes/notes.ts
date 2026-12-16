@@ -2,7 +2,11 @@
 // 本文件只做参数校验与 HTTP 编排。媒体上传见 ../notes/media.ts（音乐双方向重构方案 §3.5）。
 import { raw, Router, type Request, type Response } from 'express';
 import { rm } from 'node:fs/promises';
+import { v4 as uuid } from 'uuid';
 import { authMiddleware } from '../auth.js';
+import { db } from '../db.js';
+import { createTask } from '../llm-task-manager.js';
+import { getDefaultModel } from '../services/im.js';
 import { resolveNoteAudioFile, saveNoteAudioBuffer, saveNoteMedia } from '../notes/media.js';
 import { transcribeAudioFile } from '../services/audio-transcription.js';
 import { installFfmpeg, resolveFfmpeg } from '../mcp/ffmpeg-runtime.js';
@@ -387,6 +391,59 @@ router.post('/media', (req, res) => {
     if (!name || typeof base64 !== 'string' || !base64) { res.status(400).json({ error: 'name 与 base64 为必填项' }); return; }
     res.json({ data: saveNoteMedia(String(name), base64) });
   } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+});
+
+// POST /api/notes/meeting-followup —— 「挂断即开工」（2026-12-16，Teamily 对标 P0-2）。
+// 录音转写存进笔记后，用转写文本在一条独立新会话里后台跑「出纪要 + 待办」任务，
+// 不劫持用户当前聊天会话（与 IM 机器人、发布队列的建会话+createTask 同构）。
+// 入参：{ transcript, title?, audioUrl? }。无默认模型时 409，前端据此提示去「设置→模型」配置。
+router.post('/meeting-followup', (req, res) => {
+  const userId = userIdOf(req);
+  const { transcript, title, audioUrl } = (req.body ?? {}) as {
+    transcript?: string; title?: string; audioUrl?: string;
+  };
+  const text = String(transcript || '').trim();
+  if (!text) { res.status(400).json({ error: '转写文本为空，无法生成纪要' }); return; }
+  const model = getDefaultModel(userId);
+  if (!model) {
+    res.status(409).json({ error: '未找到可用模型，请先在「设置 → 模型平台」配置并启用一个默认模型' });
+    return;
+  }
+  // 转写可能很长，护栏截断避免撑爆 prompt（2h 会议转写可达数万 token）。
+  const TRIM = 60_000;
+  const body = text.length > TRIM ? text.slice(0, TRIM) + '\n…（转写过长已截断）' : text;
+  const noteTitle = String(title || '').trim() || '会议记录';
+  const convTitle = `会议纪要 · ${noteTitle}`.slice(0, 60);
+  const convId = uuid();
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, permission_mode, mode, task_type, title_source, source, source_meta_json, created_at, updated_at)
+     VALUES (?, ?, ?, 'a_default_assistant', ?, ?, NULL, '[]', '[]', 0, 'readonly', 'office', NULL, 'auto', NULL, ?, ?, ?)`,
+  ).run(convId, userId, convTitle, model.platformId, model.modelId, JSON.stringify({ from: 'note-meeting' }), now, now);
+  const userContent = [
+    `请把下面这段会议录音转写整理成一份结构化「会议纪要」，直接输出正文（不要复述任务）。要求：`,
+    `1. 顶部：会议主题（据内容归纳）、一句话概述。`,
+    `2. 要点纪要：分议题用小标题归纳关键讨论点，去掉口水话、保留结论。`,
+    `3. 决议：明确列出一条条已达成的决定（没有就写「无」）。`,
+    `4. 待办清单：用 - [ ] 列出行动项，尽量标注负责人与时间（转写里没提到就留空，不要编造）。`,
+    audioUrl ? `\n（原录音：${audioUrl}）` : '',
+    `\n===== 转写原文 =====\n`,
+    body,
+  ].filter(Boolean).join('\n');
+  try {
+    const taskId = createTask({
+      conversationId: convId, userId,
+      platformId: model.platformId, modelId: model.modelId,
+      userContent, agentId: 'a_default_assistant', origin: 'notes',
+    });
+    res.json({ data: { conversationId: convId, taskId, title: convTitle } });
+  } catch (e: any) {
+    const msg = String(e?.message || e);
+    if (msg.startsWith('CONVERSATION_')) { res.status(409).json({ error: msg }); return; }
+    // 会话建了但任务没建成功 → 清掉空壳，避免留下一条无任务的僵尸会话。
+    try { db.prepare('DELETE FROM conversation WHERE id = ?').run(convId); } catch { /* ignore */ }
+    res.status(500).json({ error: `纪要任务派发失败：${msg}` });
+  }
 });
 
 export default router;
