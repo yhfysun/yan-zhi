@@ -724,8 +724,10 @@ onBeforeUnmount(() => {
   margin: 2px -16px calc(-18px - env(safe-area-inset-bottom, 0px));
   padding: 10px 16px calc(12px + env(safe-area-inset-bottom, 0px));
   border-top: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-bg) 94%, transparent);
-  backdrop-filter: blur(12px);
+  /* 吸底小背板：皮肤模式透出壁纸、普通模式回退实色（全站统一口径） */
+  background: var(--glass-bg-panel-sm, var(--color-bg));
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
 }
 
 .nqc-secondary,

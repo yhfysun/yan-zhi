@@ -1556,12 +1556,22 @@ try {
     // v2 单独修复 ops-shell：旧版数据库里曾留下 disabled 行，同时 v1 标记已写入，
     // 导致升级 Pro 后“运维”模式入口仍显示插件未启用。这里只对 ops-shell 再迁移一次，
     // 此后用户在插件管理页的停用选择继续永久生效。
-    if (!process.env.MOBILE_MODE) {
+    // v3 同款修复 clip-mode：剪辑插件曾以 disabled 行残留在旧库，registerBuiltin 对已存在
+    // 行保留状态、defaultEnabled 只在首次注册生效，导致“剪辑”模式入口一直灰显“插件未启用”。
+    // 这里只对 clip-mode 再迁移一次，此后用户在插件管理页的停用选择继续永久尊重。
+    {
       try {
+        // v1/v2 是桌面高危插件，仅桌面跑；clip-mode 桌面与移动端都会注册，故其 v3 迁移
+        // 不依赖 MOBILE_MODE 门禁，两端旧库残留的 disabled 行都能自愈。
         const migrations = [
-          { key: 'builtin_plugins_default_on_v1', ids: ['computer-use', 'ops-shell'] },
-          { key: 'builtin_ops_shell_default_on_v2', ids: ['ops-shell'] },
+          { key: 'builtin_clip_mode_default_on_v3', ids: ['clip-mode'] },
         ];
+        if (!process.env.MOBILE_MODE) {
+          migrations.unshift(
+            { key: 'builtin_plugins_default_on_v1', ids: ['computer-use', 'ops-shell'] },
+            { key: 'builtin_ops_shell_default_on_v2', ids: ['ops-shell'] },
+          );
+        }
         for (const migration of migrations) {
           const done = db
             .prepare("SELECT value FROM plugin_storage WHERE plugin_id='__app__' AND key=?")

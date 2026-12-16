@@ -331,7 +331,10 @@ defineExpose({ reload, dimension });
   z-index: 1;
   min-height: 36px;
   border-bottom: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-bg) 62%, var(--color-surface));
+  /* 吸顶行头：皮肤模式透出壁纸的半透小背板，普通模式回退实色遮挡滚动 */
+  background: var(--glass-bg-panel-sm, var(--color-bg));
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
   color: var(--color-text-tertiary);
   font-size: 10px;
   font-weight: 650;

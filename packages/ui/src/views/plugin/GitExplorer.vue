@@ -736,7 +736,10 @@ onMounted(async () => {
   color: var(--color-text);
   position: sticky;
   top: 0;
-  background: var(--color-bg);
+  /* 皮肤模式透出壁纸的吸顶小背板，普通模式回退实色遮挡滚动（同 ToolMarket / 插件管理口径） */
+  background: var(--glass-bg-panel-sm, var(--color-bg));
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
   z-index: 1;
 }
 .gx-caret-btn { display: inline-flex; cursor: pointer; color: var(--color-text-secondary); }

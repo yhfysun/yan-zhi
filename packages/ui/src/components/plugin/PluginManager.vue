@@ -992,8 +992,15 @@ onMounted(() => {
   position: sticky;
   top: 0;
   z-index: 5;
-  background: var(--color-bg);
+  /* 吸顶条在皮肤模式下透出壁纸，不留实色白带（全站统一口径，见 ToolMarket 同款）。
+     --glass-bg-panel-sm = 吸顶小背板专用半透明玻璃；普通模式无此 token → 回退实色遮挡滚动内容。 */
+  background: var(--glass-bg-panel-sm, var(--color-bg));
+  backdrop-filter: var(--glass-filter, none);
+  -webkit-backdrop-filter: var(--glass-filter, none);
   padding-top: 16px;
+  margin: 0 -16px;
+  padding-left: 16px;
+  padding-right: 16px;
   display: flex;
   justify-content: space-between;
   align-items: center;
