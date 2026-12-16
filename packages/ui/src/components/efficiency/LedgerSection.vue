@@ -8,6 +8,7 @@
       <button :class="['vbtn', view === 'overview' ? 'on' : '']" @click="view = 'overview'">概览</button>
       <button :class="['vbtn', view === 'detail' ? 'on' : '']" @click="view = 'detail'">明细<span class="vbadge">{{ count }}</span></button>
       <button class="vbtn imp" @click="pickBillFile">导入账单</button>
+      <button class="vbtn imp" @click="openAlipay">支付宝同步</button>
       <input ref="billFileRef" type="file" accept=".csv,.txt,text/csv" style="display:none" @change="onBillFile" />
     </div>
 
@@ -129,6 +130,47 @@
           <button class="btn primary" :disabled="!impRows.length || impCommitting" @click="commitImport">
             {{ impCommitting ? '导入中…' : `确认导入 ${impRows.length} 笔` }}
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 支付宝官方商家账单同步：首次填 AppID/应用私钥/支付宝公钥（只存本地），之后选账单类型+日期一键拉取 -->
+    <div v-if="apOpen" class="imp-mask" @click.self="apOpen = false">
+      <div class="imp-panel ap-panel" role="dialog" aria-modal="true" aria-label="支付宝账单同步">
+        <div class="imp-head">
+          <strong>支付宝账单同步</strong>
+          <span class="imp-sub">官方商家账单接口</span>
+          <button class="imp-x" @click="apOpen = false">×</button>
+        </div>
+        <div class="ap-body">
+          <div v-if="!apCfg.configured || apEditing" class="ap-form">
+            <label>AppID<input v-model="apCfg.appId" placeholder="开放平台应用 AppID" /></label>
+            <label>应用私钥（RSA2）<input v-model="apCfg.privateKey" :placeholder="apCfg.hasPrivateKey ? '（已保存，留空则不改）' : '粘贴应用私钥'" /></label>
+            <label>支付宝公钥（可选，验签）<input v-model="apCfg.alipayPublicKey" placeholder="粘贴支付宝公钥" /></label>
+            <div class="ap-tip">在支付宝开放平台创建应用、配置密钥并签约账单产品后填入。私钥仅存本机、不回显。</div>
+            <div class="ap-actions">
+              <button v-if="apCfg.configured && !apEditing" class="btn ghost" @click="apEditing = false">取消</button>
+              <button class="btn primary" :disabled="apBusy" @click="saveAlipayConfig">保存配置</button>
+            </div>
+          </div>
+          <div v-else class="ap-run">
+            <div class="ap-row">
+              <span>账单类型</span>
+              <select v-model="apBillType">
+                <option value="signcustomer">账务账单（余额收支）</option>
+                <option value="trade">交易账单（收单流水）</option>
+              </select>
+            </div>
+            <div class="ap-row">
+              <span>账单日期</span>
+              <input v-model="apBillDate" placeholder="yyyy-MM-dd 或 yyyy-MM" />
+            </div>
+            <div class="ap-actions">
+              <button class="btn ghost" @click="apEditing = true">修改配置</button>
+              <button class="btn primary" :disabled="apBusy || !apBillDate" @click="runAlipaySync">{{ apBusy ? '拉取中…' : '拉取并导入' }}</button>
+            </div>
+          </div>
+          <div v-if="apMsg" class="ap-msg" :class="{ err: apMsgErr }">{{ apMsg }}</div>
         </div>
       </div>
     </div>
@@ -305,6 +347,56 @@ async function commitImport() {
   } finally { impCommitting.value = false; }
 }
 
+// ── 支付宝官方商家账单同步 ──
+const apOpen = ref(false);
+const apEditing = ref(false);
+const apBusy = ref(false);
+const apMsg = ref('');
+const apMsgErr = ref(false);
+const apBillType = ref('signcustomer');
+const apBillDate = ref('');
+const apCfg = reactive({ appId: '', privateKey: '', alipayPublicKey: '', hasPrivateKey: false, configured: false });
+
+async function openAlipay() {
+  apOpen.value = true; apMsg.value = ''; apEditing.value = false;
+  try {
+    const r: any = await api.get('/ledger/alipay/config');
+    apCfg.appId = r?.appId || ''; apCfg.alipayPublicKey = r?.alipayPublicKey || '';
+    apCfg.hasPrivateKey = !!r?.hasPrivateKey; apCfg.configured = !!r?.configured;
+    apCfg.privateKey = ''; // 私钥不回传，留空
+    if (!apCfg.configured) apEditing.value = true;
+  } catch (e) { apMsg.value = '读取配置失败：' + (e instanceof Error ? e.message : String(e)); apMsgErr.value = true; }
+}
+
+async function saveAlipayConfig() {
+  apBusy.value = true; apMsg.value = ''; apMsgErr.value = false;
+  try {
+    const body: any = { appId: apCfg.appId, alipayPublicKey: apCfg.alipayPublicKey };
+    if (apCfg.privateKey.trim()) body.privateKey = apCfg.privateKey.trim();
+    const r: any = await api.put('/ledger/alipay/config', body);
+    apCfg.configured = !!r?.configured; apCfg.hasPrivateKey = !!r?.configured; apCfg.privateKey = '';
+    apEditing.value = false;
+    apMsg.value = '配置已保存'; apMsgErr.value = false;
+  } catch (e) { apMsg.value = '保存失败：' + (e instanceof Error ? e.message : String(e)); apMsgErr.value = true; }
+  finally { apBusy.value = false; }
+}
+
+async function runAlipaySync() {
+  if (!apBillDate.value) return;
+  apBusy.value = true; apMsg.value = ''; apMsgErr.value = false;
+  try {
+    const r: any = await api.post('/ledger/alipay/sync', { billType: apBillType.value, billDate: apBillDate.value });
+    if (r?.ok) {
+      apMsg.value = `已导入 ${r.added || 0} 笔，跳过重复 ${r.dupSkipped || 0}，忽略非收支 ${r.skipped || 0}`;
+      apMsgErr.value = false;
+      await load();
+    } else {
+      apMsg.value = r?.error || '同步失败'; apMsgErr.value = true;
+    }
+  } catch (e) { apMsg.value = '同步失败：' + (e instanceof Error ? e.message : String(e)); apMsgErr.value = true; }
+  finally { apBusy.value = false; }
+}
+
 onMounted(load);
 </script>
 
@@ -401,6 +493,20 @@ onMounted(load);
 .imp-del { border: none; background: transparent; color: #6d788c; cursor: pointer; font-size: 16px; }
 .imp-del:hover { color: #ff9b9b; }
 .imp-foot { display: flex; justify-content: flex-end; gap: 10px; padding: 12px 14px; border-top: 1px solid rgba(255,255,255,.08); }
+/* 支付宝同步弹窗 */
+.ap-panel { width: min(520px, calc(100vw - 28px)); }
+.ap-body { padding: 14px; }
+.ap-form { display: flex; flex-direction: column; gap: 10px; }
+.ap-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #93a0b6; }
+.ap-form input { background: rgba(0,0,0,.22); color: #e6ecf8; border: 1px solid rgba(255,255,255,.13); border-radius: 7px; padding: 7px 9px; font-size: 12.5px; }
+.ap-tip { font-size: 11.5px; color: #7d889c; line-height: 1.5; }
+.ap-run { display: flex; flex-direction: column; gap: 12px; }
+.ap-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #cfd8e8; }
+.ap-row span { width: 64px; color: #93a0b6; flex: none; }
+.ap-row select, .ap-row input { flex: 1; background: rgba(0,0,0,.22); color: #e6ecf8; border: 1px solid rgba(255,255,255,.13); border-radius: 7px; padding: 6px 8px; font-size: 12.5px; }
+.ap-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 6px; }
+.ap-msg { margin-top: 12px; font-size: 12.5px; color: #7ef0b0; }
+.ap-msg.err { color: #ff9b9b; }
 @media (max-width: 760px) { .imp-thead, .imp-row { grid-template-columns: 64px 1fr 60px 66px 80px 80px 24px; } }
 @media (max-width: 760px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid2 { grid-template-columns: 1fr; } }
 </style>

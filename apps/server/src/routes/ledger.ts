@@ -44,4 +44,12 @@ router.post('/parse', (req, res) => res.json({ ok: true, data: ledgerService.par
 router.post('/import/preview', (req, res) => res.json({ ok: true, data: ledgerService.importPreview(uid(req), { text: req.body?.text, platform: req.body?.platform, columnMap: req.body?.columnMap }) }));
 router.post('/import/commit', (req, res) => res.json({ ok: true, data: ledgerService.importCommit(uid(req), Array.isArray(req.body?.items) ? req.body.items : []) }));
 
+// 支付宝官方商家账单同步：配置（私钥只存不回传）+ 拉取导入。
+router.get('/alipay/config', (req, res) => res.json(ledgerService.getAlipayConfig(uid(req))));
+router.put('/alipay/config', (req, res) => res.json(ledgerService.setAlipayConfig(uid(req), req.body || {})));
+router.post('/alipay/sync', async (req, res) => {
+  try { res.json(await ledgerService.alipaySync(uid(req), { billType: req.body?.billType, billDate: req.body?.billDate })); }
+  catch (e: any) { res.status(500).json({ ok: false, error: e?.message || String(e) }); }
+});
+
 export default router;

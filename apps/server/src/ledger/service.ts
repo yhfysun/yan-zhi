@@ -11,6 +11,7 @@ import {
 } from './model.js';
 import { parseOne, parseMulti } from './parse.js';
 import { parseBill, draftToRaw } from './import.js';
+import { queryBillDownloadUrl, downloadBillCsvs, type AlipayConfig } from './alipay-bill.js';
 
 const MAX_RECORDS = 20000;
 
@@ -262,6 +263,69 @@ export const ledgerService = {
   dueReminders(uid: string, now: number) {
     const st = load(uid);
     return dueReminders(st, now);
+  },
+  // 支付宝官方商家账单：配置读写（应用私钥只存不回传）+ 拉取导入。
+  getAlipayConfig(uid: string) {
+    const st = load(uid);
+    const a = (st.settings as any)?.alipay || {};
+    return { ok: true, appId: a.appId || '', alipayPublicKey: a.alipayPublicKey || '', hasPrivateKey: !!a.privateKey, configured: !!(a.appId && a.privateKey) };
+  },
+  setAlipayConfig(uid: string, cfg: { appId?: string; privateKey?: string; alipayPublicKey?: string }) {
+    const st = load(uid);
+    const prev = (st.settings as any)?.alipay || {};
+    const next = {
+      appId: cfg.appId !== undefined ? String(cfg.appId).trim() : prev.appId || '',
+      alipayPublicKey: cfg.alipayPublicKey !== undefined ? String(cfg.alipayPublicKey).trim() : prev.alipayPublicKey || '',
+      // 私钥留空表示「不改」，传了新值才覆盖（避免保存公钥时误清私钥）
+      privateKey: cfg.privateKey ? String(cfg.privateKey).trim() : prev.privateKey || '',
+    };
+    st.settings = Object.assign({}, st.settings, { alipay: next });
+    persist(uid, st);
+    return { ok: true, configured: !!(next.appId && next.privateKey) };
+  },
+  async alipaySync(uid: string, opts: { billType?: string; billDate?: string } = {}) {
+    const st = load(uid);
+    const a = (st.settings as any)?.alipay || {};
+    if (!a.appId || !a.privateKey) return { ok: false, error: '未配置支付宝 AppID / 应用私钥' };
+    const billType = String(opts.billType || 'signcustomer');
+    const billDate = String(opts.billDate || '');
+    if (!billDate) return { ok: false, error: '请选择账单日期（日 yyyy-MM-dd 或月 yyyy-MM）' };
+    const cfg: AlipayConfig = { appId: a.appId, privateKey: a.privateKey, alipayPublicKey: a.alipayPublicKey };
+    const q = await queryBillDownloadUrl(cfg, { billType, billDate });
+    if (!q.ok || !q.downloadUrl) return { ok: false, error: q.subMsg || q.msg || '获取账单下载地址失败', code: q.code };
+    let files: { name: string; text: string }[];
+    try { files = await downloadBillCsvs(q.downloadUrl); } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    // 逐个 CSV 解析 → 汇总草稿（跳过「汇总」类文件，只要明细）
+    const drafts: any[] = [];
+    const skipped: any[] = [];
+    for (const f of files) {
+      if (/汇总|合计/.test(f.name)) continue;
+      const p = parseBill(f.text, { platform: 'alipay', categories: st.categories, accounts: st.accounts });
+      if (p.ok) { drafts.push(...p.records); skipped.push(...(p.skipped || [])); }
+    }
+    const existing = new Set(st.records.map((x) => x.id));
+    const seen = new Set<string>();
+    const raws: any[] = [];
+    let dup = 0;
+    for (const d of drafts) {
+      if (existing.has(d.key) || seen.has(d.key)) { dup++; continue; }
+      seen.add(d.key);
+      raws.push(draftToRaw(d));
+    }
+    const added: any[] = [];
+    const errors: any[] = [];
+    for (let i = 0; i < raws.length; i++) {
+      const v = normalizeRecord(raws[i], { categories: st.categories, accounts: st.accounts, now: Date.now() });
+      if (v.ok) added.push(v.record); else errors.push({ index: i, error: v.error });
+    }
+    if (added.length) { st.records.push(...added); persist(uid, st); }
+    return {
+      ok: true,
+      added: added.length, dupSkipped: dup,
+      skipped: skipped.length, errors: errors.length,
+      files: files.map((f) => f.name),
+      total: st.records.filter((r) => !r.deleted).length,
+    };
   },
   yuan(cents: number) { return fromCents(cents); },
 };
