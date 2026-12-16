@@ -43,6 +43,8 @@ const LIVE_ALLOW_EXACT = new Set([
   'api_conversation_list',
   'api_agent_get',
   'api_agent_list',
+  'team_list',
+  'agent_search',
   'api_browser_memory_read',
 ])
 

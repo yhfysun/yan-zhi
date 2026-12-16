@@ -44,6 +44,7 @@ import {
 } from '@yan-zhi/shared';
 import { createRequire } from 'node:module';
 import { openSqlite, detectFts5, type YzSqliteDb } from './services/sqlite-driver.js';
+import { migrateGameRuntimeConstraints } from './services/sqlite-game-migration.js';
 import { createLogger } from './services/logger.js';
 import { BROWSER_NAV_STREAK_LIMIT, DEFAULT_AGENT_PARAMS } from './constants.js';
 // 剪映剪辑 skill 的参考文件（由 scripts/sync-jianying-skill-seed.cjs 从 .claude/skills 生成）
@@ -967,6 +968,33 @@ CREATE INDEX IF NOT EXISTS idx_space_user ON space(user_id);
   );
   CREATE INDEX IF NOT EXISTS idx_agent_route_conv
     ON agent_route_decision(conversation_id, created_at DESC);
+
+  -- 模式团队（2026-12-16）：默认团队定义在 shared，这里只保存用户对模式的追加默认
+  -- 与会话级临时成员。主智能体由模式和会话决定，不在这里重复绑定。
+  CREATE TABLE IF NOT EXISTS mode_team_member (
+    user_id TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    role_label TEXT,
+    priority INTEGER NOT NULL DEFAULT 50,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (user_id, mode, agent_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_mode_team_member_user_mode
+    ON mode_team_member(user_id, mode, priority DESC);
+
+  CREATE TABLE IF NOT EXISTS conversation_team_member (
+    conversation_id TEXT NOT NULL,
+    agent_id TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'user',
+    role_label TEXT,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (conversation_id, agent_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_conversation_team_member_user
+    ON conversation_team_member(user_id, conversation_id, created_at DESC);
 
   -- 浏览器/桌面/代码工具的统一执行检查点。保存回执与前后 revision，供任务详情和审计读取。
   CREATE TABLE IF NOT EXISTS execution_checkpoint (
@@ -8027,7 +8055,7 @@ db.exec(`
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
-    runtime TEXT NOT NULL CHECK (runtime IN ('canvas2d','three3d','external-unity','external-unreal')),
+    runtime TEXT NOT NULL CHECK (runtime IN ('canvas2d','three3d','external-cocos','external-godot','external-unity','external-unreal')),
     orientation TEXT NOT NULL DEFAULT 'landscape' CHECK (orientation IN ('landscape','portrait')),
     entry TEXT NOT NULL DEFAULT 'index.html',
     source TEXT NOT NULL,
@@ -8046,7 +8074,9 @@ db.exec(`
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL DEFAULT 'guest',
     title TEXT NOT NULL,
-    runtime TEXT NOT NULL CHECK (runtime IN ('canvas2d','three3d','external-unity','external-unreal')),
+    runtime TEXT NOT NULL CHECK (runtime IN ('canvas2d','three3d','external-cocos','external-godot','external-unity','external-unreal')),
+    engine TEXT,
+    targets_json TEXT,
     orientation TEXT NOT NULL DEFAULT 'landscape' CHECK (orientation IN ('landscape','portrait')),
     entry TEXT NOT NULL DEFAULT 'index.html',
     status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','building','verified','published','failed')),
@@ -8073,6 +8103,9 @@ db.exec(`
 `);
 // 外部引擎工程（Task 9.1）：Unity/Unreal 工程的受控目录路径（阶段 9）
 try { db.exec("ALTER TABLE game_project ADD COLUMN external_path TEXT"); } catch {}
+// 统一引擎与多发布目标（2026-12-16）：旧工程由 normalizeGameManifest 自动回填默认值。
+try { db.exec('ALTER TABLE game_project ADD COLUMN engine TEXT'); } catch {}
+try { db.exec('ALTER TABLE game_project ADD COLUMN targets_json TEXT'); } catch {}
 
 // 知识游戏稳定绑定（stable-ID 约定）：一个 gameRef 最多绑定一个游戏工程；
 // game_ref 为 NULL 表示未绑定，不受唯一约束——用部分唯一索引，与 request_id 幂等索引同范式。
@@ -8080,6 +8113,20 @@ try { db.exec('ALTER TABLE game_project ADD COLUMN game_ref TEXT'); } catch {}
 try {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_game_project_game_ref ON game_project(game_ref) WHERE game_ref IS NOT NULL');
 } catch {}
+
+// 旧库 runtime CHECK 只有 canvas2d/three3d/external-unity/external-unreal。
+// Cocos/Godot 必须使用真实 runtime，不能继续伪装成 Unity/Unreal；SQLite 只能重建表。
+// 关键点：外键开关必须在事务外切换，重建期间 FK 关闭，提交前做 foreign_key_check；
+// 子表 SQL 一直引用表名 game_project/game_template，因此不需要改写版本/证据/构建等表。
+try {
+  const migrated = migrateGameRuntimeConstraints(db);
+  if (migrated.migratedTemplate || migrated.migratedProject) {
+    logger.info('[db] 已迁移 game_project/game_template runtime 约束（支持 Cocos/Godot）');
+  }
+} catch (migrationError) {
+  logger.error('[db] game runtime 约束迁移失败，保留旧表等待显式修复：', migrationError);
+  throw migrationError;
+}
 
 // 同一请求 ID 重试不得产生重复版本（plan.md Task 1.3）：部分唯一索引只约束非 NULL request_id。
 try {
@@ -8192,14 +8239,20 @@ db.exec(`
     id TEXT PRIMARY KEY,
     project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
     revision INTEGER NOT NULL,
+    target TEXT,
     status TEXT NOT NULL CHECK (status IN ('queued','running','passed','failed','cancelled')),
     artifacts_json TEXT NOT NULL DEFAULT '[]',
     manifest_hash TEXT NOT NULL DEFAULT '',
+    output_dir TEXT,
+    tool_versions_json TEXT NOT NULL DEFAULT '{}',
     error TEXT,
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_game_build_project ON game_build(project_id, created_at DESC);
 `);
+try { db.exec('ALTER TABLE game_build ADD COLUMN target TEXT'); } catch {}
+try { db.exec('ALTER TABLE game_build ADD COLUMN output_dir TEXT'); } catch {}
+try { db.exec("ALTER TABLE game_build ADD COLUMN tool_versions_json TEXT NOT NULL DEFAULT '{}'"); } catch {}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS game_publication (
@@ -8212,6 +8265,66 @@ db.exec(`
     created_at INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_game_publication_project ON game_publication(project_id, created_at DESC);
+`);
+
+// 发布阶段审计：构建、上传开发版、提审、正式发布是不同动作，任何一步都保留真实结果。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS game_release_operation (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES game_project(id) ON DELETE CASCADE,
+    build_id TEXT REFERENCES game_build(id) ON DELETE SET NULL,
+    target TEXT NOT NULL,
+    action TEXT NOT NULL CHECK (action IN ('build','upload-dev','preview','submit-review','release')),
+    status TEXT NOT NULL CHECK (status IN ('queued','running','succeeded','failed','blocked')),
+    log_path TEXT,
+    external_ref TEXT,
+    error TEXT,
+    details_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_game_release_project
+    ON game_release_operation(project_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_game_release_target
+    ON game_release_operation(project_id, target, action, created_at DESC);
+`);
+
+// 游戏平台账号连接与资源缓存。secret_enc 使用 utils/crypto.ts 的 AES-256-GCM，
+// 列表/日志/模型工具永远不回显明文；AppID、广告位、Steam App/Depot 等资源缓存到本地。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS platform_connection (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'guest',
+    platform TEXT NOT NULL CHECK (platform IN ('wechat','alipay','steam')),
+    account_label TEXT NOT NULL DEFAULT '',
+    external_account_id TEXT,
+    status TEXT NOT NULL DEFAULT 'pending-login'
+      CHECK (status IN ('connected','pending-login','needs-verification','error','disconnected')),
+    auth_mode TEXT NOT NULL DEFAULT 'browser-session'
+      CHECK (auth_mode IN ('browser-session','official-cli','api-token','manual')),
+    secret_enc TEXT,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    last_verified_at INTEGER,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_platform_connection_user
+    ON platform_connection(user_id, platform, updated_at DESC);
+  CREATE TABLE IF NOT EXISTS platform_resource_cache (
+    id TEXT PRIMARY KEY,
+    connection_id TEXT NOT NULL REFERENCES platform_connection(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL DEFAULT 'guest',
+    platform TEXT NOT NULL CHECK (platform IN ('wechat','alipay','steam')),
+    resource_type TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    name TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT '',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    discovered_at INTEGER NOT NULL,
+    UNIQUE (connection_id, resource_type, external_id)
+  );
+  CREATE INDEX IF NOT EXISTS idx_platform_resource_connection
+    ON platform_resource_cache(connection_id, resource_type, name);
 `);
 
 // 内置场景种子 upsert（与 seedAgents 同语义）：

@@ -58,6 +58,7 @@ import { emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDelive
 import { readSystemPressure, classifyPressure, initialPressureState, DEFAULT_PRESSURE_THRESHOLDS, type PressureState } from './services/system-pressure.js';
 import { checkpointWal } from './services/task-snapshot.js';
 import agentRoutes from './routes/agents.js';
+import agentTeamRoutes from './routes/agent-teams.js';
 import sceneConfigRoutes from './routes/scene-configs.js';
 // 任务类型配置（2026-10-14）：动态创建任务类型 = 流程 + 智能体 + skill 挂载 + 父任务
 import taskTypeRoutes from './routes/task-types.js';
@@ -467,6 +468,7 @@ app.use('/api/enterprise/mcp/oauth', enterpriseOAuthRouter);
 app.use('/api/enterprise', enterpriseUserRouter);
 app.use('/api/runtime/v1', enterpriseRuntimeRouter);
 app.use('/api/agents', agentRoutes);
+app.use('/api/agent-teams', agentTeamRoutes);
 // 场景（模式）配置：动态创建「模式」= 智能体 + skill 关键词 + 场景提示词（2026-10-12）
 app.use('/api/scene-configs', sceneConfigRoutes);
 app.use('/api/task-types', taskTypeRoutes);

@@ -17,6 +17,8 @@ describe('工具发现名称统一', () => {
   it('内置工具注册表只暴露 tool_list，不再暴露 get_api_tools', () => {
     const names = getToolRegistry().list().map((tool) => tool.name);
     expect(names).toContain('tool_list');
+    expect(names).toContain('team_list');
+    expect(names).toContain('agent_search');
     expect(names).not.toContain('get_api_tools');
   });
 

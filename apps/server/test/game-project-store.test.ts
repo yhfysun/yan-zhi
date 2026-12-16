@@ -91,6 +91,8 @@ describe('game-project-store：工程 CRUD 与约束', () => {
     expect(project.status).toBe('draft');
     expect(project.currentRevision).toBe(0);
     expect(project.entry).toBe('index.html');
+    expect(project.engine).toBe('canvas');
+    expect(project.targets).toEqual([{ id: 'web', status: 'not-configured', profile: {} }]);
 
     const fetched = getGameProject(project.id);
     expect(fetched?.title).toBe('灯笼跳跃');
@@ -115,6 +117,15 @@ describe('game-project-store：工程 CRUD 与约束', () => {
     } catch (e) {
       expect((e as GameStoreError).code).toBe('NOT_FOUND');
     }
+  });
+
+  it('显式 engine 与旧 runtime 不兼容时拒绝创建，不保存半合法工程', () => {
+    expect(() => createGameProject({
+      title: '不兼容引擎',
+      runtime: 'canvas2d',
+      engine: 'cocos',
+      userId: USER,
+    })).toThrow(/不匹配/);
   });
 
   it('非法 runtime 被 CHECK 约束拒绝', () => {

@@ -4,17 +4,77 @@
 // UI 三方共用的唯一事实来源。纯类型 + normalize 校验器，无 IO，可单测。
 // 与 drama/production.ts 同一套约定：schemaVersion 先行，字段收敛在 normalize 里做。
 
+export * from './platform';
+export * from './ad-bridge';
+
 export const GAME_PROJECT_SCHEMA_VERSION = 1 as const;
 
 export type GameProjectStatus = 'draft' | 'building' | 'verified' | 'published' | 'failed';
-export type GameRuntimeKind = 'canvas2d' | 'three3d' | 'external-unity' | 'external-unreal';
+export type GameRuntimeKind =
+  | 'canvas2d'
+  | 'three3d'
+  | 'external-cocos'
+  | 'external-godot'
+  | 'external-unity'
+  | 'external-unreal';
+export type GameEngineKind = 'canvas' | 'three' | 'cocos' | 'godot' | 'unity' | 'unreal';
+export type GameTargetId =
+  | 'web'
+  | 'wechat-minigame'
+  | 'alipay-minigame'
+  | 'steam-windows'
+  | 'steam-linux'
+  | 'steam-macos';
+export type GameTargetStatus =
+  | 'not-configured'
+  | 'configured'
+  | 'building'
+  | 'built'
+  | 'preflight-failed'
+  | 'ready-to-upload'
+  | 'uploaded-dev'
+  | 'in-review'
+  | 'published'
+  | 'failed';
 export type GameOrientation = 'landscape' | 'portrait';
+
+export interface GameAdPlacement {
+  kind: 'rewarded' | 'interstitial' | 'banner';
+  adUnitId?: string;
+  adUnitIdRef?: string;
+  enabled?: boolean;
+}
+
+export interface GameTargetProfile {
+  orientation?: GameOrientation;
+  appId?: string;
+  appIdRef?: string;
+  subpackages?: boolean;
+  remoteResourceUrl?: string;
+  steamAppId?: string;
+  steamDepotId?: string;
+  steamBranch?: string;
+  adPlacements?: GameAdPlacement[];
+}
+
+export interface GameProjectTarget {
+  id: GameTargetId;
+  status: GameTargetStatus;
+  profile: GameTargetProfile;
+  lastBuildId?: string;
+  lastError?: string;
+  updatedAt?: number;
+}
 
 export interface GameProjectManifest {
   schemaVersion: typeof GAME_PROJECT_SCHEMA_VERSION;
   id: string;
   title: string;
   runtime: GameRuntimeKind;
+  /** 统一引擎标识；runtime 为兼容旧工程/旧服务继续保留。 */
+  engine: GameEngineKind;
+  /** 一个工程可配置多个发布目标，彼此状态独立。 */
+  targets: GameProjectTarget[];
   orientation: GameOrientation;
   entry: string;
   status: GameProjectStatus;
@@ -192,8 +252,29 @@ export interface GameBuildRecord {
   status: GameBuildStatus;
   artifacts: string[];
   manifestHash: string;
+  target?: string;
+  outputDir?: string;
+  toolVersions?: Record<string, string>;
   error?: string;
   createdAt: number;
+}
+
+export type GameReleaseAction = 'build' | 'upload-dev' | 'preview' | 'submit-review' | 'release';
+export type GameReleaseOperationStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'blocked';
+
+export interface GameReleaseOperation {
+  id: string;
+  projectId: string;
+  buildId?: string;
+  target: string;
+  action: GameReleaseAction;
+  status: GameReleaseOperationStatus;
+  logPath?: string;
+  externalRef?: string;
+  error?: string;
+  details: Record<string, unknown>;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type GamePublicationTarget = 'local' | 'web-zip' | 'wechat-minigame' | 'douyin-minigame' | 'taptap' | 'itchio' | string;
@@ -237,11 +318,23 @@ export interface GameTemplateRecord {
 export interface NewGameProjectInput {
   title: string;
   runtime: GameRuntimeKind;
+  engine?: GameEngineKind;
+  targets?: GameProjectTarget[];
   orientation: GameOrientation;
   entry?: string;
 }
 
-const GAME_RUNTIME_KINDS: readonly GameRuntimeKind[] = ['canvas2d', 'three3d', 'external-unity', 'external-unreal'];
+const GAME_RUNTIME_KINDS: readonly GameRuntimeKind[] = [
+  'canvas2d', 'three3d', 'external-cocos', 'external-godot', 'external-unity', 'external-unreal',
+];
+export const GAME_ENGINE_KINDS: readonly GameEngineKind[] = ['canvas', 'three', 'cocos', 'godot', 'unity', 'unreal'];
+export const GAME_TARGET_IDS: readonly GameTargetId[] = [
+  'web', 'wechat-minigame', 'alipay-minigame', 'steam-windows', 'steam-linux', 'steam-macos',
+];
+const GAME_TARGET_STATUSES: readonly GameTargetStatus[] = [
+  'not-configured', 'configured', 'building', 'built', 'preflight-failed',
+  'ready-to-upload', 'uploaded-dev', 'in-review', 'published', 'failed',
+];
 const GAME_PROJECT_STATUSES: readonly GameProjectStatus[] = ['draft', 'building', 'verified', 'published', 'failed'];
 const GAME_EVIDENCE_KINDS: readonly GameEvidenceKind[] = [
   'validate', 'simulate', 'groundTruth', 'playtest', 'visual', 'performance', 'cover', 'trailer',
@@ -271,14 +364,117 @@ export function normalizeGameEntryPath(value: unknown, fallback = 'index.html'):
   return normalized;
 }
 
+export function gameEngineOfRuntime(runtime: GameRuntimeKind): GameEngineKind {
+  if (runtime === 'canvas2d') return 'canvas';
+  if (runtime === 'three3d') return 'three';
+  if (runtime === 'external-cocos') return 'cocos';
+  if (runtime === 'external-godot') return 'godot';
+  if (runtime === 'external-unity') return 'unity';
+  return 'unreal';
+}
+
+/** runtime 是兼容旧代码/存储的粗粒度运行器标识；两侧必须指向同一个权威引擎。 */
+export function isGameRuntimeCompatibleWithEngine(runtime: GameRuntimeKind, engine: GameEngineKind): boolean {
+  return gameEngineOfRuntime(runtime) === engine;
+}
+
+/** 推理/建工程时可只给 engine，由它反推应写入的兼容 runtime。 */
+export function gameRuntimeOfEngine(engine: GameEngineKind): GameRuntimeKind {
+  if (engine === 'canvas') return 'canvas2d';
+  if (engine === 'three') return 'three3d';
+  if (engine === 'cocos') return 'external-cocos';
+  if (engine === 'godot') return 'external-godot';
+  if (engine === 'unity') return 'external-unity';
+  return 'external-unreal';
+}
+
+export function defaultGameTargetIdsForEngine(engine: GameEngineKind): GameTargetId[] {
+  if (engine === 'canvas' || engine === 'three') return ['web'];
+  if (engine === 'cocos') return ['web', 'wechat-minigame', 'alipay-minigame', 'steam-windows'];
+  if (engine === 'godot') return ['web', 'steam-windows', 'steam-linux', 'steam-macos'];
+  if (engine === 'unity') return ['steam-windows', 'steam-linux', 'steam-macos'];
+  return ['steam-windows'];
+}
+
+function normalizeAdPlacements(value: unknown): GameAdPlacement[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const placements: GameAdPlacement[] = [];
+  const seen = new Set<string>();
+  for (const raw of value.slice(0, 20)) {
+    const item = (raw && typeof raw === 'object' ? raw : {}) as Partial<GameAdPlacement>;
+    if (item.kind !== 'rewarded' && item.kind !== 'interstitial' && item.kind !== 'banner') continue;
+    const key = `${item.kind}:${item.adUnitId || item.adUnitIdRef || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    placements.push({
+      kind: item.kind,
+      ...(typeof item.adUnitId === 'string' && item.adUnitId.trim() ? { adUnitId: item.adUnitId.trim().slice(0, 120) } : {}),
+      ...(typeof item.adUnitIdRef === 'string' && item.adUnitIdRef.trim() ? { adUnitIdRef: item.adUnitIdRef.trim().slice(0, 200) } : {}),
+      ...(item.enabled !== undefined ? { enabled: !!item.enabled } : {}),
+    });
+  }
+  return placements.length ? placements : undefined;
+}
+
+export function normalizeGameTargetProfile(input: unknown): GameTargetProfile {
+  const raw = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Partial<GameTargetProfile>;
+  const profile: GameTargetProfile = {};
+  if (raw.orientation === 'landscape' || raw.orientation === 'portrait') profile.orientation = raw.orientation;
+  if (typeof raw.appId === 'string' && raw.appId.trim()) profile.appId = raw.appId.trim().slice(0, 120);
+  if (typeof raw.appIdRef === 'string' && raw.appIdRef.trim()) profile.appIdRef = raw.appIdRef.trim().slice(0, 200);
+  if (raw.subpackages !== undefined) profile.subpackages = !!raw.subpackages;
+  if (typeof raw.remoteResourceUrl === 'string' && raw.remoteResourceUrl.trim()) {
+    const url = raw.remoteResourceUrl.trim();
+    if (/^https?:\/\//i.test(url)) profile.remoteResourceUrl = url.slice(0, 500);
+  }
+  if (typeof raw.steamAppId === 'string' && raw.steamAppId.trim()) profile.steamAppId = raw.steamAppId.trim().slice(0, 64);
+  if (typeof raw.steamDepotId === 'string' && raw.steamDepotId.trim()) profile.steamDepotId = raw.steamDepotId.trim().slice(0, 64);
+  if (typeof raw.steamBranch === 'string' && raw.steamBranch.trim()) profile.steamBranch = raw.steamBranch.trim().slice(0, 120);
+  const adPlacements = normalizeAdPlacements(raw.adPlacements);
+  if (adPlacements) profile.adPlacements = adPlacements;
+  return profile;
+}
+
+export function normalizeGameTarget(input: unknown): GameProjectTarget | null {
+  const raw = (input && typeof input === 'object' && !Array.isArray(input) ? input : {}) as Partial<GameProjectTarget>;
+  if (!GAME_TARGET_IDS.includes(raw.id as GameTargetId)) return null;
+  return {
+    id: raw.id as GameTargetId,
+    status: oneOf(raw.status, GAME_TARGET_STATUSES, 'not-configured'),
+    profile: normalizeGameTargetProfile(raw.profile),
+    ...(typeof raw.lastBuildId === 'string' && raw.lastBuildId.trim() ? { lastBuildId: raw.lastBuildId.trim().slice(0, 120) } : {}),
+    ...(typeof raw.lastError === 'string' && raw.lastError.trim() ? { lastError: raw.lastError.trim().slice(0, 2000) } : {}),
+    ...(Number.isFinite(Number(raw.updatedAt)) && Number(raw.updatedAt) > 0 ? { updatedAt: Number(raw.updatedAt) } : {}),
+  };
+}
+
+export function normalizeGameTargets(input: unknown, engine: GameEngineKind): GameProjectTarget[] {
+  const items = Array.isArray(input) ? input : [];
+  const byId = new Map<GameTargetId, GameProjectTarget>();
+  for (const raw of items) {
+    const target = normalizeGameTarget(raw);
+    if (target && !byId.has(target.id)) byId.set(target.id, target);
+  }
+  if (byId.size === 0) {
+    for (const id of defaultGameTargetIdsForEngine(engine)) {
+      byId.set(id, { id, status: 'not-configured', profile: {} });
+    }
+  }
+  return [...byId.values()];
+}
+
 /** 项目清单收敛：任何字段非法都回落安全默认，调用方拿到的永远是合法 manifest */
 export function normalizeGameManifest(input: Partial<GameProjectManifest> & Pick<GameProjectManifest, 'id'>): GameProjectManifest {
   const now = Date.now();
+  const runtime = oneOf(input.runtime, GAME_RUNTIME_KINDS, 'canvas2d');
+  const engine = oneOf(input.engine, GAME_ENGINE_KINDS, gameEngineOfRuntime(runtime));
   return {
     schemaVersion: GAME_PROJECT_SCHEMA_VERSION,
     id: input.id,
     title: trimOr(input.title, '未命名游戏', 120),
-    runtime: oneOf(input.runtime, GAME_RUNTIME_KINDS, 'canvas2d'),
+    runtime,
+    engine,
+    targets: normalizeGameTargets(input.targets, engine),
     orientation: oneOf(input.orientation, ['landscape', 'portrait'] as const, 'landscape'),
     entry: normalizeGameEntryPath(input.entry),
     status: oneOf(input.status, GAME_PROJECT_STATUSES, 'draft'),

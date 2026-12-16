@@ -67,7 +67,7 @@ function moduleIndexDoc(): BuiltinGuideDoc {
 
 function mcpIndexDoc(tools: BuiltinGuideTool[]): BuiltinGuideDoc {
   const discovery = tools.filter((tool) =>
-    ['tool_list', 'tool_search', 'tool_detail', 'route_agent', 'call_agent', 'plan_tasks'].includes(tool.name),
+    ['tool_list', 'tool_search', 'tool_detail', 'team_list', 'agent_search', 'route_agent', 'call_agent', 'plan_tasks'].includes(tool.name),
   );
   return {
     name: 'MCP 工具调用索引',

@@ -416,6 +416,8 @@ export const TOOL_CATEGORY: Record<string, ToolCategory> = {
   call_agent: 'orchestrate',
   route_agent: 'orchestrate',
   list_sub_agents: 'orchestrate',
+  team_list: 'discovery',
+  agent_search: 'discovery',
   spawn_subagent: 'orchestrate',
   get_sub_task_detail: 'orchestrate',
   plan_tasks: 'orchestrate',

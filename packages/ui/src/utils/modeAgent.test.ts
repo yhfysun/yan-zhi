@@ -33,6 +33,16 @@ describe('modeAgent', () => {
     expect(fallbackAgentForMode('director')).toBe('a_builtin_clip_agent');
     expect(fallbackAgentForMode('report', 'runtime_agent')).toBe('runtime_agent');
   });
+
+  it('当前全部 17 个模式都有可用主智能体兜底', () => {
+    for (const mode of [
+      'office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa',
+      'clip', 'director', 'design-studio', 'novel', 'shop', 'learning',
+      'visual-learning', 'career', 'game-studio',
+    ]) {
+      expect(fallbackAgentForMode(mode), `${mode} 缺少主智能体兜底`).toBeTruthy();
+    }
+  });
 });
 
 function resolveModeAgentIdsafe(mode: 'office', savedAgent: string): string {

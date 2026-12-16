@@ -80,6 +80,92 @@ describe('game-studio 路由：工程闭环', () => {
     expect(main.content).toContain('requestAnimationFrame');
   });
 
+  it('POST /projects engine=godot 创建可导出的 Godot 2D 工程并保存真实 runtime', async () => {
+    const created = await api('POST', '/api/plugin/game-studio/projects', {
+      title: '路由 Godot 工程',
+      orientation: 'landscape',
+      engine: 'godot',
+    });
+    expect(created.status).toBe(201);
+    const godotId = created.json.project.id;
+    expect(created.json.project.runtime).toBe('external-godot');
+    expect(created.json.project.engine).toBe('godot');
+    const detail = await api('GET', `/api/plugin/game-studio/projects/${godotId}`);
+    const paths = detail.json.files.map((item: { path: string }) => item.path);
+    expect(paths).toEqual(expect.arrayContaining(['project.godot', 'main.tscn', 'scripts/main.gd', 'export_presets.cfg']));
+    const removed = await api('DELETE', `/api/plugin/game-studio/projects/${godotId}`);
+    expect(removed.status).toBe(200);
+  });
+
+  it('GET/PATCH targets 返回引擎支持矩阵并持久化目标配置；工具链检测真实返回', async () => {
+    const initial = await api('GET', `/api/plugin/game-studio/projects/${projectId}/targets`);
+    expect(initial.status).toBe(200);
+    expect(initial.json.engine).toBe('canvas');
+    expect(initial.json.targets.find((t: any) => t.id === 'web').support).toBe('supported');
+    expect(initial.json.targets.find((t: any) => t.id === 'wechat-minigame').support).toBe('experimental');
+    expect(initial.json.targets.find((t: any) => t.id === 'steam-windows').support).toBe('unsupported');
+
+    const patch = await api('PATCH', `/api/plugin/game-studio/projects/${projectId}/targets/wechat-minigame`, {
+      status: 'configured',
+      profile: { appId: 'wx-route-id', appIdRef: 'vault:wx:route', subpackages: true },
+    });
+    expect(patch.status).toBe(200);
+    expect(patch.json.targets.find((t: any) => t.id === 'wechat-minigame').profile.appId).toBe('wx-route-id');
+
+    const blocked = await api('PATCH', `/api/plugin/game-studio/projects/${projectId}/targets/steam-windows`, {
+      status: 'configured',
+      profile: { steamAppId: '1000' },
+    });
+    expect(blocked.status).toBe(400);
+    expect(blocked.json.error.code).toBe('INVALID_INPUT');
+
+    const tools = await api('GET', '/api/plugin/game-studio/toolchains');
+    expect(tools.status).toBe(200);
+    expect(tools.json.engines).toBeTruthy();
+    expect(Array.isArray(tools.json.platformTools)).toBe(true);
+    expect(tools.json.platformTools.some((tool: any) => tool.id === 'steamcmd')).toBe(true);
+  });
+
+  it('平台连接只返回 hasSecret，同步资源后可自动填充当前工程目标', async () => {
+    const created = await api('POST', '/api/plugin/game-studio/platform/connections', {
+      platform: 'wechat',
+      accountLabel: '路由测试微信',
+      authMode: 'api-token',
+      secret: { privateKey: 'route-never-echo' },
+    });
+    expect(created.status).toBe(201);
+    expect(created.json.connection.hasSecret).toBe(true);
+    expect(JSON.stringify(created.json)).not.toContain('route-never-echo');
+    const connectionId = created.json.connection.id;
+
+    const synced = await api(
+      'PUT',
+      `/api/plugin/game-studio/platform/connections/${connectionId}/resources`,
+      {
+        resources: [
+          { type: 'minigame', externalId: 'wx-route-minigame', name: '路由小游戏' },
+          { type: 'ad-unit', externalId: 'wx-route-ad', name: '激励视频', metadata: { kind: 'rewarded' } },
+        ],
+      },
+    );
+    expect(synced.status).toBe(200);
+    expect(synced.json.connection.resources).toHaveLength(2);
+
+    const matched = await api(
+      'POST',
+      `/api/plugin/game-studio/projects/${projectId}/targets/wechat-minigame/auto-configure`,
+      {},
+    );
+    expect(matched.status).toBe(200);
+    const target = matched.json.targets.targets.find((item: any) => item.id === 'wechat-minigame');
+    expect(target.profile.appId).toBe('wx-route-minigame');
+    expect(target.profile.adPlacements[0]).toMatchObject({ kind: 'rewarded', adUnitId: 'wx-route-ad' });
+
+    const removed = await api('DELETE', `/api/plugin/game-studio/platform/connections/${connectionId}`);
+    expect(removed.status).toBe(200);
+    expect(removed.json.removed).toBe(true);
+  });
+
   it('POST /ground-truth 对未声明知识表的工程返回可审计失败证据', async () => {
     const { status, json } = await api(
       'POST',

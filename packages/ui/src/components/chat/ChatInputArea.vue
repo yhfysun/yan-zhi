@@ -181,23 +181,28 @@
 
     <div class="input-box" :class="{ focused: inputFocused, 'is-dragover': dragOver }">
 
-      <div v-if="!agentBarHidden" class="input-agent-bar">
-        <!-- 智能体选择器（openspec 8b）：按模式分组 + 搜索 + 折叠记忆 -->
-        <AgentPicker @select="onAgentSwitch" />
-        <WebConnectorPicker
-          v-if="agentStore.selectedId === 'a_builtin_web_connector_agent'"
-          @change="setWebConnectorSelection"
+      <div v-if="!props.hideAgentBar" class="input-agent-bar">
+        <template v-if="!agentBarHidden">
+          <!-- 智能体选择器（openspec 8b）：按模式分组 + 搜索 + 折叠记忆 -->
+          <AgentPicker @select="onAgentSwitch" />
+          <WebConnectorPicker
+            v-if="agentStore.selectedId === 'a_builtin_web_connector_agent'"
+            @change="setWebConnectorSelection"
+          />
+          <el-tooltip content="编辑当前智能体" placement="top">
+            <el-button size="small" circle class="agent-edit-btn" @click="openEditAgent(agentStore.selectedAgent)">
+              <el-icon><Tools /></el-icon>
+            </el-button>
+          </el-tooltip>
+        </template>
+        <!-- 固定主智能体的模式仍然显示模式团队入口；团队不替代主智能体负责人。 -->
+        <ModeTeamPicker
+          @delegate="onTeamDelegate"
+          @use-tool="onTeamUseTool"
         />
-        <el-tooltip content="编辑当前智能体" placement="top">
-          <el-button size="small" circle class="agent-edit-btn" @click="openEditAgent(agentStore.selectedAgent)">
-            <!-- 用 Tools 而非 Setting：Setting 是 TabBar「我的」的图标（移动端常驻同屏），
-                 且"配置这个智能体的能力"用工具语义更贴切（2026-09-21 实测齿轮 3 处重复）。 -->
-            <el-icon><Tools /></el-icon>
-          </el-button>
-        </el-tooltip>
         <!-- 场景标识（新会话草稿态显示，随首条消息注入场景提示词后不再出现） -->
         <div
-          v-if="currentScene && !store.currentConvId"
+          v-if="!agentBarHidden && currentScene && !store.currentConvId"
           class="scene-chip"
           :style="{ '--scene-color': currentScene.color }"
           :title="currentScene.desc"
@@ -1091,6 +1096,7 @@ import type { Model, GoalTemplate } from '@yan-zhi/shared';
 import { useRouter } from 'vue-router';
 import AgentAvatar from '../AgentAvatar.vue';
 import AgentPicker from './AgentPicker.vue';
+import ModeTeamPicker from './ModeTeamPicker.vue';
 import WebConnectorPicker from './WebConnectorPicker.vue';
 import { useComputerUseStore } from '../../stores/computer-use';
 
@@ -1125,6 +1131,18 @@ const {
   currentConvArchived,
 } = useChat();
 const computerUseStore = useComputerUseStore();
+
+function onTeamDelegate(agent: { id: string; name: string }): void {
+  const prefix = input.value.trim() ? `${input.value.trim()}\n\n` : '';
+  input.value = `${prefix}请委派「${agent.name}」处理：`;
+  void nextTick(() => inputRef.value?.focus?.());
+}
+
+function onTeamUseTool(name: string): void {
+  const prefix = input.value.trim() ? `${input.value.trim()}\n\n` : '';
+  input.value = `${prefix}请使用工具 \`${name}\` 完成：`;
+  void nextTick(() => inputRef.value?.focus?.());
+}
 const computerControlPaused = computed(() => computerUseStore.isPaused(store.currentConvId || ''));
 // 任务预算（¥）：会话级临时覆盖，留空/0=跟随全局。发送时随 params.taskBudget 下发。
 const taskBudgetStore = useTaskBudgetStore();

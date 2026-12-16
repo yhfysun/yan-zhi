@@ -28,9 +28,22 @@ import {
 import { runGroundTruth } from '../../services/game-groundtruth-service.js';
 import { runGameVerification } from '../../services/game-verify-service.js';
 import { runAgentArena } from '../../services/game-env-service.js';
-import { createBlankCanvas2DScaffold } from './scaffold.js';
+import { createBlankCanvas2DScaffold, createBlankGodot2DScaffold } from './scaffold.js';
 import { listGameTemplates, getGameTemplate } from '../../services/game-project-store.js';
 import { listTemplateFiles, readTemplateFile } from '../../services/game-template-store.js';
+import {
+  detectGameToolchains,
+  listGameProjectTargets,
+  patchGameProjectTarget,
+} from '../../services/game-target-service.js';
+import {
+  autoConfigureGameTargetFromConnections,
+  listGamePlatformConnections,
+  replaceGamePlatformResources,
+} from '../../services/game-platform-service.js';
+import { uploadGameTarget } from '../../services/game-release-adapter.js';
+import { importExternalGameProject } from '../../services/game-project-import-service.js';
+import { testGameTargetAds } from '../../services/game-ad-service.js';
 
 type McpResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
 
@@ -115,11 +128,12 @@ export function registerGameProjectTools(ctx: PluginContext): void {
   // ===== 写入面（全部走版本服务：乐观锁 + 幂等 + 快照） =====
   ctx.registerTool({
     name: 'game_project_create',
-    description: '创建空白 Canvas 2D 游戏工程（生成可运行最小工程与设计文档脚手架）',
+    description: '创建游戏工程（默认 Canvas 2D；engine=godot 时生成可在官方 Godot 中打开并导出的最小 2D 工程）',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', description: '工程名称' },
+        engine: { type: 'string', enum: ['canvas', 'godot'], description: '引擎，默认 canvas；Cocos Creator 工程走导入' },
         orientation: { type: 'string', enum: ['landscape', 'portrait'], description: '画幅，默认 landscape' },
         gameRef: { type: 'string', description: '知识游戏稳定绑定（可选，[a-z0-9][a-z0-9._-]* ≤64，全局唯一；重复绑定返回 409）' },
         requestId: { type: 'string', description: '幂等请求 ID' },
@@ -128,9 +142,11 @@ export function registerGameProjectTools(ctx: PluginContext): void {
     },
     execute: async (args) => {
       try {
+        const engine = args.engine === 'godot' ? 'godot' : 'canvas';
         const manifest = createGameProject({
           title: String(args.title || ''),
-          runtime: 'canvas2d',
+          runtime: engine === 'godot' ? 'external-godot' : 'canvas2d',
+          engine,
           orientation: args.orientation === 'portrait' ? 'portrait' : 'landscape',
           gameRef: typeof args.gameRef === 'string' ? args.gameRef : null,
           userId: 'guest',
@@ -139,8 +155,10 @@ export function registerGameProjectTools(ctx: PluginContext): void {
           const result = writeProjectRevision({
             projectId: manifest.id,
             expectedRevision: 0,
-            summary: '创建空白工程',
-            files: createBlankCanvas2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } }),
+            summary: engine === 'godot' ? '创建 Godot 2D 工程脚手架' : '创建空白工程',
+            files: engine === 'godot'
+              ? createBlankGodot2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } })
+              : createBlankCanvas2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } }),
             requestId: optionalStr(args.requestId) ?? null,
           });
           return textResult({ project: getGameProject(manifest.id), revision: result.revision });
@@ -148,6 +166,36 @@ export function registerGameProjectTools(ctx: PluginContext): void {
           deleteGameProject(manifest.id);
           throw error;
         }
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_project_import',
+    description: '把用户明确指定的本机 Cocos Creator / Godot 工程导入受版本管理的工作区。只复制源码和资源，跳过缓存/构建/.git/私钥文件；后续 AI 修改、版本和构建都针对同一份导入工程',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourcePath: { type: 'string', description: '用户已授权导入的本机绝对路径' },
+        title: { type: 'string', description: '可选工程名；不传则读取工程配置' },
+        orientation: { type: 'string', enum: ['landscape', 'portrait'] },
+        engine: { type: 'string', enum: ['godot', 'cocos'], description: '可选校验项；与检测结果不一致时拒绝导入' },
+        requestId: { type: 'string' },
+      },
+      required: ['sourcePath'],
+    },
+    execute: async (args, toolCtx) => {
+      try {
+        return textResult(importExternalGameProject({
+          sourcePath: String(args.sourcePath || ''),
+          title: optionalStr(args.title),
+          orientation: args.orientation === 'portrait' ? 'portrait' : args.orientation === 'landscape' ? 'landscape' : undefined,
+          engine: args.engine === 'godot' || args.engine === 'cocos' ? args.engine : undefined,
+          userId: toolCtx?.userId || 'guest',
+          requestId: optionalStr(args.requestId),
+        }));
       } catch (error) {
         return errorResult(error);
       }
@@ -443,7 +491,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
 
   ctx.registerTool({
     name: 'external_engines_detect',
-    description: '检测本机已官方安装的 Unity / Unreal 编辑器（只读检测，绝不安装引擎）',
+    description: '检测本机已官方安装的 Unity / Unreal / Cocos Creator / Godot 编辑器（只读检测，绝不安装引擎）',
     inputSchema: { type: 'object', properties: {} },
     execute: async () => {
       try {
@@ -455,19 +503,227 @@ export function registerGameProjectTools(ctx: PluginContext): void {
   });
 
   ctx.registerTool({
-    name: 'game_project_build',
-    description: '构建外部引擎工程（Unity/Unreal）：调用官方命令行，日志落证据目录；编辑器未安装或路径无效时明确阻断',
+    name: 'game_toolchain_detect',
+    description: '检测本机游戏引擎与发布工具链：Unity/Unreal/Cocos Creator/Godot、微信开发者工具、支付宝开发者工具、steamcmd。只读，不安装软件、不伪造可用状态',
+    inputSchema: { type: 'object', properties: {} },
+    execute: async () => {
+      try {
+        return textResult(detectGameToolchains());
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_target_list',
+    description: '列出游戏工程可用的多发布目标与当前配置状态（Web、微信小游戏、支付宝小游戏、Steam Windows/Linux/macOS），包含引擎支持级别与说明',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+      required: ['projectId'],
+    },
+    execute: async (args) => {
+      try {
+        return textResult(listGameProjectTargets(String(args.projectId)));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_target_configure',
+    description: '配置游戏发布目标（AppID/凭据引用、方向、分包、广告位、Steam AppID/Depot/分支等）。只能保存 not-configured/configured；构建、上传、提审、上线状态必须由真实执行流程推进，模型不能直接写入',
     inputSchema: {
       type: 'object',
       properties: {
         projectId: { type: 'string' },
-        target: { type: 'string', description: '构建目标（默认 StandaloneWindows64 / Shipping）' },
+        targetId: { type: 'string', enum: ['web', 'wechat-minigame', 'alipay-minigame', 'steam-windows', 'steam-linux', 'steam-macos'] },
+        status: {
+          type: 'string',
+          enum: ['not-configured', 'configured'],
+          description: '仅配置态；执行态由真实构建/上传结果写入',
+        },
+        profile: { type: 'object', description: '目标配置；凭据只传引用（appIdRef/adUnitIdRef），不传密码、Cookie、token 或私钥明文' },
+      },
+      required: ['projectId', 'targetId'],
+    },
+    execute: async (args) => {
+      try {
+        return textResult(patchGameProjectTarget(
+          String(args.projectId),
+          String(args.targetId),
+          {
+            ...(typeof args.status === 'string' ? { status: args.status as any } : {}),
+            ...(args.profile && typeof args.profile === 'object' ? { profile: args.profile as any } : {}),
+          },
+        ));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_project_build',
+    description: '构建外部引擎工程（Cocos/Godot/Unity/Unreal）：调用官方命令行，记录日志、产物哈希与发布操作。Godot 默认 Steam Windows，Cocos 默认微信小游戏；可用 targetId 指定目标',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        targetId: { type: 'string', enum: ['web', 'wechat-minigame', 'alipay-minigame', 'steam-windows', 'steam-linux', 'steam-macos'] },
+        target: { type: 'string', description: 'Unity/Unreal 旧构建目标（StandaloneWindows64 / Shipping）' },
+        preset: { type: 'string', description: 'Godot 导出预设名（可选）' },
       },
       required: ['projectId'],
     },
     execute: async (args) => {
       try {
-        return textResult(await buildExternalGame({ projectId: String(args.projectId), target: optionalStr(args.target) }));
+        return textResult(await buildExternalGame({
+          projectId: String(args.projectId),
+          target: optionalStr(args.target),
+          targetId: optionalStr(args.targetId) as any,
+          preset: optionalStr(args.preset),
+        }));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_target_upload',
+    description: '上传当前 revision 的构建到平台开发版：微信走官方开发者工具 CLI，Steam 生成 VDF 并通过 steamcmd 上传到非 default 测试分支。必须 confirm=true；不冒充提审或正式上线',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        targetId: { type: 'string', enum: ['wechat-minigame', 'steam-windows', 'steam-linux', 'steam-macos', 'alipay-minigame'] },
+        confirm: { type: 'boolean', description: '用户已明确确认将上传到哪个目标账号/分支；不传或 false 一律拒绝' },
+        buildId: { type: 'string', description: '可选；不传时使用当前 revision 最新的 passed 构建' },
+        version: { type: 'string', description: '微信上传版本号（默认 0.1.<revision>）' },
+        description: { type: 'string' },
+        steamUsername: { type: 'string', description: 'Steam 构建账号用户名（不传则取已连接 Steam 账号元数据）' },
+      },
+      required: ['projectId', 'targetId', 'confirm'],
+    },
+    execute: async (args, toolCtx) => {
+      try {
+        return textResult(await uploadGameTarget({
+          projectId: String(args.projectId),
+          targetId: String(args.targetId) as any,
+          confirm: args.confirm === true,
+          buildId: optionalStr(args.buildId),
+          version: optionalStr(args.version),
+          description: optionalStr(args.description),
+          steamUsername: optionalStr(args.steamUsername),
+          userId: toolCtx?.userId || 'guest',
+        }));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_platform_connection_list',
+    description: '列出当前用户已连接的微信小游戏、支付宝小游戏、Steamworks 账号及其缓存的 AppID/广告位/Steam App-Depot 资源；永不返回密钥、Cookie 或 Token 明文',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        includeDisconnected: { type: 'boolean', description: '是否包含已断开连接（默认 false）' },
+      },
+    },
+    execute: async (args, toolCtx) => {
+      try {
+        const list = listGamePlatformConnections(toolCtx?.userId || 'guest');
+        return textResult({
+          connections: args.includeDisconnected === true ? list : list.filter((item) => item.status !== 'disconnected'),
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_platform_resource_sync',
+    description: '把已登录平台页面/官方工具发现的 AppID、小游戏、广告位、Steam App/Depot 写入本地缓存，供目标自动配置。禁止传入密码、Cookie、Token 或私钥',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        connectionId: { type: 'string' },
+        resources: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              type: { type: 'string', enum: ['minigame', 'app', 'depot', 'ad-unit', 'subject', 'unknown'] },
+              externalId: { type: 'string' },
+              name: { type: 'string' },
+              status: { type: 'string' },
+              metadata: { type: 'object' },
+            },
+            required: ['type', 'externalId'],
+          },
+        },
+      },
+      required: ['connectionId', 'resources'],
+    },
+    execute: async (args, toolCtx) => {
+      try {
+        return textResult({
+          connection: replaceGamePlatformResources(
+            toolCtx?.userId || 'guest',
+            String(args.connectionId),
+            Array.isArray(args.resources) ? args.resources as any : [],
+          ),
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_target_auto_configure',
+    description: '从已连接的平台账号缓存自动匹配并写入目标配置：唯一小游戏/App 自动选中，广告位与 Steam Depot 自动带入；多个候选时返回清单要求选择，不替用户猜',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        targetId: { type: 'string', enum: ['wechat-minigame', 'alipay-minigame', 'steam-windows', 'steam-linux', 'steam-macos'] },
+      },
+      required: ['projectId', 'targetId'],
+    },
+    execute: async (args, toolCtx) => {
+      try {
+        return textResult(autoConfigureGameTargetFromConnections(
+          String(args.projectId),
+          String(args.targetId) as any,
+          toolCtx?.userId || 'guest',
+        ));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_ad_mock_test',
+    description: '对已配置的广告位运行本地 AdBridge Mock：验证激励视频/插屏/Banner 的展示、关闭和奖励事件，不发真实广告请求；Steam 明确返回不走广告桥',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        targetId: { type: 'string', enum: ['web', 'wechat-minigame', 'alipay-minigame', 'steam-windows', 'steam-linux', 'steam-macos'] },
+      },
+      required: ['projectId', 'targetId'],
+    },
+    execute: async (args) => {
+      try {
+        return textResult(await testGameTargetAds(String(args.projectId), String(args.targetId)));
       } catch (error) {
         return errorResult(error);
       }

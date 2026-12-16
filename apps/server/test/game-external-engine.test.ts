@@ -6,8 +6,22 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { detectExternalEngines, buildExternalGame } from '../src/services/game-external-engine.js';
-import { createGameProject, deleteGameProject, getGameBuild, listGameEvidence, type GameEvidenceKind } from '../src/services/game-project-store.js';
-import { listProjectFiles, readProjectTextFile } from '../src/services/game-workspace-store.js';
+import {
+  createGameProject,
+  deleteGameProject,
+  getGameBuild,
+  listGameEvidence,
+  listGameReleaseOperations,
+  type GameEvidenceKind,
+} from '../src/services/game-project-store.js';
+import {
+  gameProjectDir,
+  listProjectFiles,
+  readProjectTextFile,
+} from '../src/services/game-workspace-store.js';
+import { writeProjectRevision } from '../src/services/game-revision-service.js';
+import { createBlankGodot2DScaffold } from '../src/plugins/game-studio/scaffold.js';
+import { listGameProjectTargets } from '../src/services/game-target-service.js';
 
 const tempRoots: string[] = [];
 
@@ -31,9 +45,31 @@ function makeFakeUnrealRoot(version = 'UE_5.4'): string {
   return root;
 }
 
+function makeFakeGodotDir(version = '4.3.stable'): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-godot-'));
+  tempRoots.push(root);
+  const name = process.platform === 'win32'
+    ? `Godot_v${version}_win64.exe`
+    : `Godot_v${version}_linux.x86_64`;
+  fs.writeFileSync(path.join(root, name), '# fake godot');
+  return root;
+}
+
+function makeFakeCocosRoot(version = '3.8.5'): string {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-cocos-'));
+  tempRoots.push(root);
+  const versionDir = path.join(root, version);
+  fs.mkdirSync(versionDir, { recursive: true });
+  const exe = path.join(versionDir, process.platform === 'darwin' ? 'CocosCreator.app' : (process.platform === 'win32' ? 'CocosCreator.exe' : 'CocosCreator'));
+  fs.writeFileSync(exe, '# fake cocos');
+  return root;
+}
+
 afterEach(() => {
   delete process.env.YZ_UNITY_HUB_ROOT;
   delete process.env.YZ_UNREAL_ROOT;
+  delete process.env.YZ_GODOT_PATH;
+  delete process.env.YZ_COCOS_CREATOR_PATH;
   for (const root of tempRoots.splice(0)) fs.rmSync(root, { recursive: true, force: true });
 });
 
@@ -42,6 +78,8 @@ describe('外部引擎检测（Task 9.1）', () => {
     const detection = detectExternalEngines();
     expect(detection.unity).toHaveLength(0);
     expect(detection.unreal).toHaveLength(0);
+    expect(detection.cocos).toHaveLength(0);
+    expect(detection.godot).toHaveLength(0);
     expect(detection.checkedRoots.length).toBeGreaterThan(0);
   });
 
@@ -56,6 +94,19 @@ describe('外部引擎检测（Task 9.1）', () => {
     expect(detection.unreal).toHaveLength(1);
     expect(detection.unreal[0].version).toBe('UE_5.4');
     expect(detection.unreal[0].kind).toBe('external-unreal');
+  });
+
+  it('env 注入假 Godot 目录 / Cocos 根：检出 2D 引擎及版本', () => {
+    process.env.YZ_GODOT_PATH = makeFakeGodotDir('4.3.stable');
+    process.env.YZ_COCOS_CREATOR_PATH = makeFakeCocosRoot('3.8.5');
+    const detection = detectExternalEngines();
+    expect(detection.godot).toHaveLength(1);
+    expect(detection.godot[0].kind).toBe('external-godot');
+    expect(detection.godot[0].version).toContain('4.3');
+    expect(fs.existsSync(detection.godot[0].path)).toBe(true);
+    expect(detection.cocos).toHaveLength(1);
+    expect(detection.cocos[0].kind).toBe('external-cocos');
+    expect(detection.cocos[0].version).toBe('3.8.5');
   });
 });
 
@@ -156,6 +207,119 @@ describe('外部引擎构建（Task 9.2/9.3）', () => {
     expect(build?.error).toContain('退出码 1');
     const log = readProjectTextFile(project.id, result.logPath!);
     expect(log).toContain('error CS1002');
+    deleteGameProject(project.id);
+  });
+
+  it('Godot 2D：官方 --export-release 命令、产物哈希、构建记录与目标状态闭环', async () => {
+    process.env.YZ_GODOT_PATH = makeFakeGodotDir('4.3.stable');
+    const project = createGameProject({
+      title: 'Godot 2D 构建',
+      runtime: 'external-godot',
+      engine: 'godot',
+      userId: 'guest',
+    });
+    writeProjectRevision({
+      projectId: project.id,
+      expectedRevision: 0,
+      summary: 'Godot 脚手架',
+      files: createBlankGodot2DScaffold({ manifest: { ...project, currentRevision: 1 } }),
+    });
+
+    const seen: Array<{ cmd: string; args: string[] }> = [];
+    const result = await buildExternalGame({
+      projectId: project.id,
+      targetId: 'steam-windows',
+      runner: async (cmd, args) => {
+        seen.push({ cmd, args });
+        const outputFile = args[args.length - 1];
+        fs.mkdirSync(path.dirname(outputFile), { recursive: true });
+        fs.writeFileSync(outputFile, 'fake-godot-windows-binary');
+        return { exitCode: 0, output: 'Godot export succeeded' };
+      },
+    });
+
+    expect(result.status).toBe('passed');
+    expect(seen).toHaveLength(1);
+    expect(seen[0].args).toEqual(expect.arrayContaining(['--headless', '--path', '--export-release', 'Windows Desktop']));
+    expect(result.artifacts?.some((item) => item.endsWith('game.exe'))).toBe(true);
+    const build = getGameBuild(result.buildId);
+    expect(build?.target).toBe('steam-windows');
+    expect(build?.outputDir).toContain('build-artifacts/godot/steam-windows');
+    expect(build?.toolVersions?.godot).toContain('4.3');
+    const manifestPath = result.artifacts?.find((item) => item.endsWith('.manifest.json'));
+    expect(manifestPath).toBeTruthy();
+    const manifest = JSON.parse(readProjectTextFile(project.id, manifestPath!));
+    expect(manifest.artifacts[0].sha256).toMatch(/^[a-f0-9]{64}$/);
+    const target = listGameProjectTargets(project.id).targets.find((item) => item.id === 'steam-windows');
+    expect(target?.status).toBe('built');
+    expect(target?.lastBuildId).toBe(result.buildId);
+    expect(listGameReleaseOperations(project.id)[0]).toMatchObject({
+      action: 'build',
+      target: 'steam-windows',
+      status: 'succeeded',
+    });
+    deleteGameProject(project.id);
+  });
+
+  it('Cocos Creator：36 视为官方成功退出码，生成微信构建配置并校验真实产物', async () => {
+    process.env.YZ_COCOS_CREATOR_PATH = makeFakeCocosRoot('3.8.5');
+    const project = createGameProject({
+      title: 'Cocos 微信小游戏',
+      runtime: 'external-cocos',
+      engine: 'cocos',
+      userId: 'guest',
+    });
+    const root = gameProjectDir(project.id);
+    fs.mkdirSync(path.join(root, 'assets'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'project.json'), JSON.stringify({ name: 'Cocos 微信小游戏' }));
+
+    const result = await buildExternalGame({
+      projectId: project.id,
+      targetId: 'wechat-minigame',
+      runner: async (cmd, args) => {
+        expect(cmd).toContain('CocosCreator');
+        const buildFlag = args[args.indexOf('--build') + 1];
+        const configPath = buildFlag.match(/configPath=([^;]+)/i)?.[1];
+        expect(configPath).toBeTruthy();
+        const config = JSON.parse(fs.readFileSync(configPath!, 'utf8'));
+        expect(config.platform).toBe('wechatgame');
+        expect(config.outputName).toBe('wechat-minigame');
+        const outDir = path.join(config.buildPath, config.outputName);
+        fs.mkdirSync(outDir, { recursive: true });
+        fs.writeFileSync(path.join(outDir, 'game.json'), JSON.stringify({ deviceOrientation: 'landscape' }));
+        fs.writeFileSync(path.join(outDir, 'game.js'), 'console.log("cocos wechat build");');
+        return { exitCode: 36, output: 'Cocos build success' };
+      },
+    });
+
+    expect(result.status).toBe('passed');
+    expect(result.artifacts?.some((item) => item.endsWith('game.json'))).toBe(true);
+    expect(listGameProjectTargets(project.id).targets.find((item) => item.id === 'wechat-minigame')?.status).toBe('built');
+    deleteGameProject(project.id);
+  });
+
+  it('Godot 进程成功但无产物时不伪造 passed', async () => {
+    process.env.YZ_GODOT_PATH = makeFakeGodotDir('4.3.stable');
+    const project = createGameProject({
+      title: 'Godot 假成功',
+      runtime: 'external-godot',
+      engine: 'godot',
+      userId: 'guest',
+    });
+    writeProjectRevision({
+      projectId: project.id,
+      expectedRevision: 0,
+      summary: 'Godot 脚手架',
+      files: createBlankGodot2DScaffold({ manifest: { ...project, currentRevision: 1 } }),
+    });
+    const result = await buildExternalGame({
+      projectId: project.id,
+      targetId: 'web',
+      runner: async () => ({ exitCode: 0, output: 'success but forgot to write files' }),
+    });
+    expect(result.status).toBe('failed');
+    expect(getGameBuild(result.buildId)?.error).toContain('BUILD_ARTIFACT_MISSING');
+    expect(listGameProjectTargets(project.id).targets.find((item) => item.id === 'web')?.status).toBe('failed');
     deleteGameProject(project.id);
   });
 });

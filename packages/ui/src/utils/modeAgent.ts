@@ -1,3 +1,4 @@
+import { modeTeamPrimaryAgentId } from '@yan-zhi/shared';
 import { isFixedAgentMode, type AppMode } from '../stores/mode';
 
 /**
@@ -8,7 +9,9 @@ import { isFixedAgentMode, type AppMode } from '../stores/mode';
  */
 export const MODE_FALLBACK_AGENT_IDS: Readonly<Record<string, string>> = {
   office: 'a_default_assistant',
+  live: 'a_default_assistant',
   dev: 'a_builtin_code_agent',
+  embedded: 'a_builtin_code_agent',
   ops: 'a_builtin_ops_agent',
   sec: 'a_builtin_sec_agent',
   wf: 'a_builtin_workflow_assistant',
@@ -16,8 +19,10 @@ export const MODE_FALLBACK_AGENT_IDS: Readonly<Record<string, string>> = {
   clip: 'a_builtin_clip_agent',
   director: 'a_builtin_clip_agent',
   'design-studio': 'a_builtin_design_agent',
+  novel: 'a_builtin_novel_agent',
   shop: 'a_builtin_shop_agent',
   learning: 'a_builtin_learning_subject_coach',
+  'visual-learning': 'a_default_assistant',
   career: 'a_default_assistant',
   'game-studio': 'a_builtin_game_designer',
 };
@@ -30,7 +35,7 @@ export interface ResolveModeAgentInput {
 }
 
 export function fallbackAgentForMode(mode: AppMode, runtimeFallback = ''): string {
-  return runtimeFallback || MODE_FALLBACK_AGENT_IDS[mode] || 'a_default_assistant';
+  return runtimeFallback || MODE_FALLBACK_AGENT_IDS[mode] || modeTeamPrimaryAgentId(mode);
 }
 
 /**

@@ -131,7 +131,7 @@ export const APP_GUIDE_DOCS: Array<{ name: string; content: string }> = [
 - 模板来源与许可记录见工程 provenance 字段与仓库 build/game-studio/NOTICE.md。
 
 ## MCP 接入
-游戏制作工具已通过入站 MCP 服务端（端点 /mcp，Streamable HTTP + 旧版 SSE）对外暴露，外部 Agent 携带 MCP 访问凭证（Authorization: Bearer）即可直连调用。工具名带 plugin_game-studio__ 前缀，如 plugin_game-studio__game_project_create / game_project_validate / game_project_export / game_project_build 等，共 16 个。写操作强制版本化（乐观锁 + request ID 幂等），无任意文件系统访问工具。`,
+游戏制作工具已通过入站 MCP 服务端（端点 /mcp，Streamable HTTP + 旧版 SSE）对外暴露，外部 Agent 携带 MCP 访问凭证（Authorization: Bearer）即可直连调用。工具名带 plugin_game-studio__ 前缀，如 plugin_game-studio__game_project_create / game_project_import / game_project_validate / game_target_list / game_target_configure / game_toolchain_detect / game_project_build / game_target_upload / game_ad_mock_test 等，共 28 个。写操作强制版本化（乐观锁 + request ID 幂等）；导入只接受用户显式授权的本机 Cocos/Godot 工程并跳过密钥文件；目标配置只保存 AppID/凭据引用，平台上传必须 confirm=true 且只算开发版，不冒充提审或正式上线。`,
   },
   {
     name: 'AI 导演',
@@ -171,7 +171,9 @@ AI 导演是与剪辑平级的独立工作台，用于从作品库进入短剧�
     name: '智能体、Skill、工具与 MCP',
     content: `## 智能体、Skill、工具与 MCP
 - 智能体分为 harness 对话智能体与 workflow 工作流智能体；可配置模型、提示词、工具、知识库、子智能体和候选池。
-- route_agent 可让系统按用户问题和当前模式自动选择合适的主智能体；已知 agentId 时使用 call_agent。
+- 每个模式只有一个主智能体负责最终结果，同时默认挂载一组模式团队专家；用户不需要逐个选择角色。
+- team_list 查看当前模式团队与会话临时成员；agent_search 按任务搜索系统内可见专家，命中项仅在当前任务内获得调用权；缺合适角色时再由主智能体用 route_agent / call_agent 委派。
+- route_agent 优先从当前模式团队和系统可见专家中选择；已知 agentId 时使用 call_agent。
 - call_agent 可委派指定子智能体；支持同步调用、后台并行任务、并发上限和中止级联。
 - call_agent 和 plan_tasks 都支持 tools / toolExclude，只给本次任务需要的工具；子智能体不能获得未授予工具。
 - plan_tasks 用于有依赖或多个独立子目标的复杂任务；单个专家能完成时不要强行拆分。
@@ -209,8 +211,9 @@ AI 导演是与剪辑平级的独立工作台，用于从作品库进入短剧�
   {
     name: '自动路由与智能体选择',
     content: `## 自动路由与智能体选择
-- 默认会话入口是模式助手 + 自动选择，不要求用户先理解全部智能体名称。
-- route_agent 从当前用户可见、非工作流、非子智能体中选择执行者；办公模式可跨领域，专业模式优先本域。
+- 默认会话入口是一个主智能体 + 当前模式预装团队，不要求用户先理解全部智能体名称。
+- route_agent 优先从当前模式团队选择执行者，再回退到当前用户可见、非工作流的系统专家；办公模式可跨领域，专业模式优先本域。
+- 当前模式团队没有合适角色时，先用 agent_search 搜索；搜索结果只在本任务内可调用，不自动变成永久挂载。
 - 路由按名称、描述、当前模式、公共跨域能力和默认助手兜底排序，并写入 agent_route_decision 供审计。
 - 手动 \`@专家\` 或智能体选择器仍可覆盖自动路由。
 - 用户明确点名专家时用 call_agent；不确定专家时用 route_agent；多任务/依赖关系用 plan_tasks。

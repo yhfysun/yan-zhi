@@ -33,7 +33,7 @@ const BUILTIN_TOOL_CATEGORIES: { key: string; label: string; prefixes?: string[]
   { key: 'file', label: '文件读写', prefixes: ['file_'] },
   { key: 'office', label: '办公文档', names: ['office_create', 'office_read'] },
   { key: 'browser', label: '浏览器自动化', prefixes: ['browser_'] },
-  { key: 'subagent', label: '子智能体', names: ['call_agent', 'list_sub_agents'] },
+  { key: 'subagent', label: '团队与智能体', names: ['call_agent', 'list_sub_agents', 'team_list', 'agent_search'] },
   { key: 'cmd', label: '命令执行', names: ['cmd_exec'] },
   { key: 'code', label: '代码工具', names: ['code_search', 'code_outline', 'js_exec', 'python_exec'] },
   { key: 'doc', label: '文档生成', names: ['doyz'] },

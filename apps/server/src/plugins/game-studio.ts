@@ -11,15 +11,18 @@ export const gameStudioManifest: PluginManifest = {
   name: '游戏工作室',
   version: '0.1.0',
   category: '操作',
-  description: '从模板或创意制作自己的游戏：游戏工程源码、自动校验与试玩、封面预告片和本地发布。与顶栏 AI 代玩是两个独立功能。',
+  description: '从创意或 Cocos/Godot 工程制作游戏：多引擎构建、平台账号连接、微信/支付宝/Steam 目标与开发版发布。与顶栏 AI 代玩是两个独立功能。',
   permissions: ['fs', 'network'],
   contributes: {
     tools: [
       'game_project_list', 'game_project_get', 'game_project_read_file',
-      'game_project_create', 'game_project_write_files',
+      'game_project_create', 'game_project_import', 'game_project_write_files',
       'game_template_list', 'game_template_remix',
       'game_project_validate', 'game_project_ground_truth', 'game_project_playtest', 'game_project_simulate',
       'game_project_capture_cover', 'game_project_record_trailer', 'game_project_export', 'game_project_build', 'external_engines_detect', 'game_project_delete',
+      'game_toolchain_detect', 'game_target_list', 'game_target_configure', 'game_target_upload',
+      'game_platform_connection_list', 'game_platform_resource_sync', 'game_target_auto_configure',
+      'game_ad_mock_test',
     ],
     mode: {
       key: 'game-studio',

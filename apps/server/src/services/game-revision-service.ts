@@ -26,6 +26,7 @@ import {
   projectFileExists,
   readProjectFile,
   writeProjectFiles,
+  writeProjectFilesBulk,
   type WorkspaceFileInput,
 } from './game-workspace-store.js';
 
@@ -86,6 +87,8 @@ export interface WriteProjectRevisionInput {
   summary: string;
   files: WorkspaceFileInput[];
   requestId?: string | null;
+  /** 仅受控工程导入：允许一次写入超过 100 个文件，仍走原子回滚与单文件大小校验。 */
+  bulk?: boolean;
 }
 
 /**
@@ -122,7 +125,8 @@ export function writeProjectRevision(input: WriteProjectRevisionInput): { revisi
 
   let nextRevision = project.currentRevision + 1;
   try {
-    writeProjectFiles(input.projectId, input.files);
+    if (input.bulk) writeProjectFilesBulk(input.projectId, input.files);
+    else writeProjectFiles(input.projectId, input.files);
     const committed = commitGameRevision({
       projectId: input.projectId,
       expectedRevision: input.expectedRevision,

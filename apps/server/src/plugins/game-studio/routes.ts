@@ -9,7 +9,9 @@ import {
   findGameProjectIdByRequestId,
   getGameRevision,
   getGameTemplate,
+  listGameBuilds,
   listGameProjects,
+  listGameReleaseOperations,
   listGameRevisions,
   listGameEvidence,
   listGameTemplates,
@@ -33,8 +35,26 @@ import { assessGameLocalization } from '../../services/game-localization-service
 import { runPlaytest, runSimulation, captureCover, recordTrailer } from '../../services/game-qa-service.js';
 import { exportGamePackage } from '../../services/game-export-service.js';
 import { detectExternalEngines, buildExternalGame } from '../../services/game-external-engine.js';
+import { uploadGameTarget } from '../../services/game-release-adapter.js';
+import { importExternalGameProject } from '../../services/game-project-import-service.js';
+import { testGameTargetAds } from '../../services/game-ad-service.js';
+import { openGameProjectInEngine } from '../../services/game-editor-launcher.js';
+import {
+  detectGameToolchains,
+  listGameProjectTargets,
+  patchGameProjectTarget,
+} from '../../services/game-target-service.js';
+import {
+  autoConfigureGameTargetFromConnections,
+  connectGamePlatform,
+  deleteGamePlatformConnection,
+  disconnectGamePlatform,
+  getGamePlatformConnection,
+  listGamePlatformConnections,
+  replaceGamePlatformResources,
+} from '../../services/game-platform-service.js';
 import { insertGameEvidence } from '../../services/game-project-store.js';
-import { createBlankCanvas2DScaffold, manifestJson } from './scaffold.js';
+import { createBlankCanvas2DScaffold, createBlankGodot2DScaffold, manifestJson } from './scaffold.js';
 import { gamePreviewServer, enableGameShare, disableGameShare } from './preview.js';
 
 // 兼容既有导入面：插件 deactivate 从这里拿单例
@@ -48,10 +68,15 @@ import {
 /** GameStoreError → 统一错误结构（plan.md §3.3：{ error: { code, message, details?, retryable } }） */
 function sendStoreError(res: Response, error: unknown): void {
   if (error instanceof GameStoreError) {
-    const status = error.code === 'VERSION_CONFLICT' || error.code === 'DUPLICATE_REQUEST' || error.code === 'DUPLICATE_GAME_REF'
+    const status = error.code === 'VERSION_CONFLICT'
+      || error.code === 'DUPLICATE_REQUEST'
+      || error.code === 'DUPLICATE_GAME_REF'
+      || error.code === 'PREREQ_MISSING'
+      || error.code === 'RESOURCE_AMBIGUOUS'
       ? 409
       : error.code === 'NOT_FOUND' ? 404
       : error.code.startsWith('FORBIDDEN') ? 403
+      : error.code === 'CONFIRMATION_REQUIRED' ? 428
       : 400;
     res.status(status).json({
       error: { code: error.code, message: error.message, details: error.details, retryable: error.retryable },
@@ -88,9 +113,83 @@ export function createGameStudioRouter(): Router {
     res.json({
       status: 'ok',
       building: false,
-      features: { projects: true, editor: true, preview: true, evidence: false, publish: false },
-      message: '工程创建、编辑与预览已开放；校验、仿真与发布按阶段开放',
+      features: { projects: true, editor: true, preview: true, targets: true, toolchains: true, platformConnections: true, evidence: false, publish: true },
+      message: '工程、多引擎构建、账号连接与开发版上传已接入；提审和正式上线仍按平台要求确认',
     });
+  });
+
+  // ===== 平台账号连接中心：凭据只加密入库，列表永不留回显明文 =====
+  router.get('/platform/connections', (req: Request, res: Response) => {
+    try {
+      res.json({ connections: listGamePlatformConnections(userIdOf(req)) });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/platform/connections', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as Parameters<typeof connectGamePlatform>[0];
+      const connection = connectGamePlatform({
+        ...body,
+        userId: userIdOf(req),
+      });
+      res.status(201).json({ connection });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.patch('/platform/connections/:connectionId', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as Omit<Parameters<typeof connectGamePlatform>[0], 'userId' | 'connectionId' | 'platform'>;
+      const existing = getGamePlatformConnection(userIdOf(req), String(req.params.connectionId || ''));
+      res.json({
+        connection: connectGamePlatform({
+          ...body,
+          userId: userIdOf(req),
+          connectionId: existing.id,
+          platform: existing.platform,
+        }),
+      });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.put('/platform/connections/:connectionId/resources', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as { resources?: Parameters<typeof replaceGamePlatformResources>[2] };
+      res.json({
+        connection: replaceGamePlatformResources(
+          userIdOf(req),
+          String(req.params.connectionId || ''),
+          Array.isArray(body.resources) ? body.resources : [],
+        ),
+      });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/platform/connections/:connectionId/disconnect', (req: Request, res: Response) => {
+    try {
+      res.json({
+        disconnected: disconnectGamePlatform(userIdOf(req), String(req.params.connectionId || '')),
+      });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.delete('/platform/connections/:connectionId', (req: Request, res: Response) => {
+    try {
+      res.json({
+        removed: deleteGamePlatformConnection(userIdOf(req), String(req.params.connectionId || '')),
+      });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
   });
 
   router.get('/projects', (req: Request, res: Response) => {
@@ -103,10 +202,22 @@ export function createGameStudioRouter(): Router {
 
   router.post('/projects', (req: Request, res: Response) => {
     try {
-      const body = (req.body || {}) as { title?: string; orientation?: 'landscape' | 'portrait'; gameRef?: string | null };
+      const body = (req.body || {}) as {
+        title?: string;
+        orientation?: 'landscape' | 'portrait';
+        gameRef?: string | null;
+        engine?: 'canvas' | 'godot' | 'cocos';
+        targets?: GameProjectManifest['targets'];
+      };
+      const engine = body.engine === 'godot' || body.engine === 'cocos' ? body.engine : 'canvas';
+      if (engine === 'cocos') {
+        throw new GameStoreError('INVALID_INPUT', 'Cocos Creator 工程请使用“导入现有工程”，避免生成不可被官方编辑器打开的伪工程');
+      }
       const manifest = createGameProject({
         title: String(body.title || '').trim(),
-        runtime: 'canvas2d',
+        runtime: engine === 'godot' ? 'external-godot' : 'canvas2d',
+        engine,
+        targets: body.targets,
         orientation: body.orientation === 'portrait' ? 'portrait' : 'landscape',
         gameRef: body.gameRef,
         userId: userIdOf(req),
@@ -116,8 +227,10 @@ export function createGameStudioRouter(): Router {
         const result = writeProjectRevision({
           projectId: manifest.id,
           expectedRevision: 0,
-          summary: '创建空白 Canvas 2D 工程',
-          files: createBlankCanvas2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } }),
+          summary: engine === 'godot' ? '创建 Godot 2D 工程脚手架' : '创建空白 Canvas 2D 工程',
+          files: engine === 'godot'
+            ? createBlankGodot2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } })
+            : createBlankCanvas2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } }),
           requestId: typeof (req.headers['x-request-id'] || '') === 'string' ? String(req.headers['x-request-id']) : null,
         });
         res.status(201).json({ project: getGameProject(manifest.id), revision: result.revision });
@@ -126,6 +239,28 @@ export function createGameStudioRouter(): Router {
         deleteGameProject(manifest.id);
         throw error;
       }
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/import', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        sourcePath?: string;
+        title?: string;
+        orientation?: 'landscape' | 'portrait';
+        engine?: 'godot' | 'cocos';
+      };
+      const imported = importExternalGameProject({
+        sourcePath: String(body.sourcePath || ''),
+        title: body.title,
+        orientation: body.orientation,
+        engine: body.engine,
+        userId: userIdOf(req),
+        requestId: typeof req.headers['x-request-id'] === 'string' ? req.headers['x-request-id'] : undefined,
+      });
+      res.status(201).json(imported);
     } catch (error) {
       sendStoreError(res, error);
     }
@@ -142,6 +277,79 @@ export function createGameStudioRouter(): Router {
         files: listProjectFiles(projectId),
         revisions: listGameRevisions(projectId).slice(0, 50),
         recentEvidence: listGameEvidence(projectId, { limit: 20 }),
+      });
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.get('/toolchains', (_req: Request, res: Response) => {
+    try {
+      res.json(detectGameToolchains());
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.get('/projects/:id/targets', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json(listGameProjectTargets(projectId));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.patch('/projects/:id/targets/:targetId', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      const body = (req.body || {}) as {
+        status?: Parameters<typeof patchGameProjectTarget>[2]['status'];
+        profile?: Parameters<typeof patchGameProjectTarget>[2]['profile'];
+      };
+      res.json(patchGameProjectTarget(projectId, String(req.params.targetId || ''), {
+        ...(body.status ? { status: body.status } : {}),
+        ...(body.profile ? { profile: body.profile } : {}),
+      }));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:id/targets/:targetId/auto-configure', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json(autoConfigureGameTargetFromConnections(
+        projectId,
+        String(req.params.targetId || '') as Parameters<typeof autoConfigureGameTargetFromConnections>[1],
+        userIdOf(req),
+      ));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:id/targets/:targetId/ad-mock-test', async (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json(await testGameTargetAds(projectId, String(req.params.targetId || '')));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.get('/projects/:id/releases', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      if (!getGameProject(projectId)) throw new GameStoreError('NOT_FOUND', `工程不存在：${projectId}`);
+      res.json({
+        builds: listGameBuilds(projectId, 50),
+        operations: listGameReleaseOperations(projectId, 100),
       });
     } catch (error) {
       sendStoreError(res, error);
@@ -298,8 +506,53 @@ export function createGameStudioRouter(): Router {
     try {
       const projectId = requireProjectParam(req, res);
       if (!projectId) return;
-      const body = (req.body || {}) as { target?: string };
-      res.json(await buildExternalGame({ projectId, target: body.target }));
+      const body = (req.body || {}) as {
+        target?: string;
+        targetId?: Parameters<typeof buildExternalGame>[0]['targetId'];
+        preset?: string;
+      };
+      res.json(await buildExternalGame({
+        projectId,
+        target: body.target,
+        targetId: body.targetId,
+        preset: body.preset,
+      }));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:id/open-editor', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json(openGameProjectInEngine(projectId));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.post('/projects/:id/targets/:targetId/upload', async (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      const body = (req.body || {}) as {
+        confirm?: boolean;
+        buildId?: string;
+        version?: string;
+        description?: string;
+        steamUsername?: string;
+      };
+      res.json(await uploadGameTarget({
+        projectId,
+        targetId: String(req.params.targetId || '') as Parameters<typeof uploadGameTarget>[0]['targetId'],
+        confirm: body.confirm === true,
+        buildId: body.buildId,
+        version: body.version,
+        description: body.description,
+        steamUsername: body.steamUsername,
+        userId: userIdOf(req),
+      }));
     } catch (error) {
       sendStoreError(res, error);
     }

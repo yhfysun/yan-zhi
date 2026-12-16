@@ -1,10 +1,11 @@
 // 游戏制作人工具面测试（plan.md Task 5.1 验收）
-// 验证：19 个工具全部注册、读写走真实服务、乐观锁冲突以 isError 返回结构化错误、
+// 验证：28 个工具全部注册、读写走真实服务、乐观锁冲突以 isError 返回结构化错误、
 //       validate 产出证据、Remix 与删除链路完整。
 // playtest/simulate/cover/trailer 的编排逻辑已在 game-qa-service.test.ts 用 mock launcher 覆盖，
 // 此处不重复（工具层只验证注册与参数透传契约）。
 import { describe, expect, it, beforeEach } from 'vitest';
 import { registerGameProjectTools } from '../src/plugins/game-studio/tools.js';
+import { gameDesignerAgentDefs } from '../src/plugins/game-studio/seed.js';
 import { installGameTemplate } from '../src/services/game-template-store.js';
 import { deleteGameProject, getGameProject, listGameEvidence } from '../src/services/game-project-store.js';
 import type { BuiltInTool } from '@yan-zhi/core';
@@ -35,18 +36,38 @@ const TEMPLATE_FILES = [
 ];
 
 describe('game 工具面（Task 5.1）', () => {
-  it('19 个工具全部注册', () => {
+  it('游戏制作人声明完整的模式子团队，子专家只作为 sub 被调度', () => {
+    const defs = new Map(gameDesignerAgentDefs.map((item) => [String(item.id), item]));
+    const primary = defs.get('a_builtin_game_designer');
+    expect(primary).toBeTruthy();
+    const declared = JSON.parse(String(primary!.sub_agent_ids || '[]')) as string[];
+    expect(declared).toEqual(expect.arrayContaining([
+      'a_builtin_game_design_expert',
+      'a_builtin_game_engineer',
+      'a_builtin_game_art_ui',
+      'a_builtin_game_qa',
+      'a_builtin_game_release',
+    ]));
+    for (const id of declared.filter((item) => item.startsWith('a_builtin_game_'))) {
+      expect(defs.get(id)?.agent_kind).toBe('sub');
+    }
+  });
+
+  it('28 个工具全部注册', () => {
     const expected = [
       'game_project_list', 'game_project_get', 'game_project_read_file',
-      'game_project_create', 'game_project_write_files',
+      'game_project_create', 'game_project_import', 'game_project_write_files',
       'game_template_list', 'game_template_remix',
       'game_project_validate', 'game_project_ground_truth', 'game_project_verify', 'game_project_arena', 'game_project_playtest', 'game_project_simulate',
       'game_project_capture_cover', 'game_project_record_trailer', 'game_project_export', 'game_project_build', 'external_engines_detect', 'game_project_delete',
+      'game_toolchain_detect', 'game_target_list', 'game_target_configure',
+      'game_target_upload', 'game_platform_connection_list', 'game_platform_resource_sync', 'game_target_auto_configure',
+      'game_ad_mock_test',
     ];
     for (const name of expected) {
       expect(registered.has(name), `缺少工具 ${name}`).toBe(true);
     }
-    expect(registered.size).toBe(expected.length); // 19 个工具
+    expect(registered.size).toBe(expected.length); // 28 个工具
   });
 
   it('创建 → 读取 → 写版本 → 冲突 → 修复 → 删除 全链路', async () => {

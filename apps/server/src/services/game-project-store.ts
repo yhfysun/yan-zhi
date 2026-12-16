@@ -14,6 +14,7 @@ import {
   normalizeGameManifest,
   normalizeGameEvidence,
   normalizeGameEntryPath,
+  isGameRuntimeCompatibleWithEngine,
   validateGameTemplateProvenance,
   isValidKnowledgeGameRef,
   type GameProjectManifest,
@@ -31,6 +32,10 @@ import {
   type GameTemplateRecord,
   type GameTemplateProvenance,
   type GameProjectStatus,
+  type GameProjectTarget,
+  type GameReleaseAction,
+  type GameReleaseOperation,
+  type GameReleaseOperationStatus,
 } from '@yan-zhi/shared';
 
 export class GameStoreError extends Error {
@@ -52,6 +57,8 @@ interface GameProjectRow {
   user_id: string;
   title: string;
   runtime: string;
+  engine: string | null;
+  targets_json: string | null;
   orientation: string;
   entry: string;
   status: string;
@@ -65,10 +72,18 @@ interface GameProjectRow {
 }
 
 function rowToManifest(row: GameProjectRow): GameProjectManifest & { userId: string; templateId: string | null; provenance: GameTemplateProvenance | null; externalPath: string | null; gameRef: string | null } {
+  let targets: unknown = undefined;
+  try {
+    targets = row.targets_json ? JSON.parse(row.targets_json) : undefined;
+  } catch {
+    targets = undefined;
+  }
   const manifest = normalizeGameManifest({
     id: row.id,
     title: row.title,
     runtime: row.runtime as GameProjectManifest['runtime'],
+    engine: (row.engine || undefined) as GameProjectManifest['engine'] | undefined,
+    targets: targets as GameProjectTarget[] | undefined,
     orientation: row.orientation as GameProjectManifest['orientation'],
     entry: row.entry,
     status: row.status as GameProjectStatus,
@@ -85,7 +100,7 @@ function rowToManifest(row: GameProjectRow): GameProjectManifest & { userId: str
   return { ...manifest, userId: row.user_id, templateId: row.template_id, provenance, externalPath: row.external_path ?? null, gameRef: row.game_ref ?? null };
 }
 
-const SELECT_PROJECT = `SELECT id, user_id, title, runtime, orientation, entry, status, template_id, provenance_json,
+const SELECT_PROJECT = `SELECT id, user_id, title, runtime, engine, targets_json, orientation, entry, status, template_id, provenance_json,
   external_path, game_ref, current_revision, created_at, updated_at FROM game_project`;
 
 function getProjectRow(projectId: string): GameProjectRow | undefined {
@@ -97,6 +112,8 @@ function getProjectRow(projectId: string): GameProjectRow | undefined {
 export interface CreateGameProjectInput {
   title: string;
   runtime: GameProjectManifest['runtime'];
+  engine?: GameProjectManifest['engine'];
+  targets?: GameProjectTarget[];
   orientation?: GameProjectManifest['orientation'];
   entry?: string;
   templateId?: string | null;
@@ -116,6 +133,22 @@ export function createGameProject(input: CreateGameProjectInput): GameProjectMan
   const runtime = input.runtime || 'canvas2d';
   const orientation = input.orientation || 'landscape';
   const entry = normalizeGameEntryPath(input.entry);
+  const manifest = normalizeGameManifest({
+    id,
+    title,
+    runtime,
+    engine: input.engine,
+    targets: input.targets,
+    orientation,
+    entry,
+    status: 'draft',
+    currentRevision: 0,
+    createdAt: now,
+    updatedAt: now,
+  });
+  if (input.engine && !isGameRuntimeCompatibleWithEngine(runtime, manifest.engine)) {
+    throw new GameStoreError('INVALID_INPUT', `引擎 ${input.engine} 与旧运行器 ${runtime} 不匹配`);
+  }
   if (input.templateId && !getGameTemplate(input.templateId)) {
     throw new GameStoreError('NOT_FOUND', `模板不存在：${input.templateId}`);
   }
@@ -133,16 +166,18 @@ export function createGameProject(input: CreateGameProjectInput): GameProjectMan
   }
   try {
     db.prepare(
-      `INSERT INTO game_project (id, user_id, title, runtime, orientation, entry, status, template_id, provenance_json, external_path, game_ref,
+      `INSERT INTO game_project (id, user_id, title, runtime, engine, targets_json, orientation, entry, status, template_id, provenance_json, external_path, game_ref,
          current_revision, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, 0, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, 0, ?, ?)`,
     ).run(
       id,
       String(input.userId || 'guest'),
       title,
-      runtime,
-      orientation,
-      entry,
+      manifest.runtime,
+      manifest.engine,
+      JSON.stringify(manifest.targets),
+      manifest.orientation,
+      manifest.entry,
       input.templateId ?? null,
       input.provenance ? JSON.stringify(input.provenance) : null,
       input.externalPath ?? null,
@@ -178,6 +213,7 @@ export interface UpdateGameProjectPatch {
   title?: string;
   status?: GameProjectStatus;
   entry?: string;
+  targets?: GameProjectTarget[];
 }
 
 /** 更新清单字段（不带 revision bump：文件写入才产生版本，见 commitGameRevision） */
@@ -199,6 +235,17 @@ export function updateGameProject(projectId: string, patch: UpdateGameProjectPat
   if (patch.entry !== undefined) {
     sets.push('entry = ?');
     args.push(normalizeGameEntryPath(patch.entry));
+  }
+  if (patch.targets !== undefined) {
+    const current = getGameProject(projectId);
+    const engine = current?.engine || 'canvas';
+    const normalized = normalizeGameManifest({
+      ...(current || { id: projectId, title: row.title, runtime: row.runtime as GameProjectManifest['runtime'] }),
+      targets: patch.targets,
+      engine,
+    }).targets;
+    sets.push('targets_json = ?');
+    args.push(JSON.stringify(normalized));
   }
   args.push(projectId);
   db.prepare(`UPDATE game_project SET ${sets.join(', ')} WHERE id = ?`).run(...args);
@@ -537,20 +584,45 @@ export function insertGameBuild(input: {
   status: GameBuildRecord['status'];
   artifacts?: string[];
   manifestHash?: string;
+  target?: string;
+  outputDir?: string;
+  toolVersions?: Record<string, string>;
   error?: string;
 }): GameBuildRecord {
   if (!getProjectRow(input.projectId)) throw new GameStoreError('NOT_FOUND', `工程不存在：${input.projectId}`);
   const id = `gb_${randomUUID().replace(/-/g, '')}`;
   db.prepare(
-    `INSERT INTO game_build (id, project_id, revision, status, artifacts_json, manifest_hash, error, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(id, input.projectId, input.revision, input.status, JSON.stringify(input.artifacts || []), input.manifestHash || '', input.error ?? null, Date.now());
+    `INSERT INTO game_build
+      (id, project_id, revision, target, status, artifacts_json, manifest_hash, output_dir, tool_versions_json, error, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.projectId,
+    input.revision,
+    input.target ? String(input.target).slice(0, 80) : null,
+    input.status,
+    JSON.stringify(input.artifacts || []),
+    input.manifestHash || '',
+    input.outputDir ? String(input.outputDir).slice(0, 1000) : null,
+    JSON.stringify(input.toolVersions || {}),
+    input.error ?? null,
+    Date.now(),
+  );
   return getGameBuild(id)!;
 }
 
 export function getGameBuild(buildId: string): GameBuildRecord | null {
   const row = db.prepare('SELECT * FROM game_build WHERE id = ?').get(buildId) as Record<string, unknown> | undefined;
   if (!row) return null;
+  return rowToBuild(row);
+}
+
+function rowToBuild(row: Record<string, unknown>): GameBuildRecord {
+  const toolVersions = safeParseObject(row.tool_versions_json);
+  const normalizedVersions: Record<string, string> = {};
+  for (const [key, value] of Object.entries(toolVersions)) {
+    if (typeof value === 'string' || typeof value === 'number') normalizedVersions[key] = String(value);
+  }
   return {
     id: String(row.id),
     projectId: String(row.project_id),
@@ -558,8 +630,123 @@ export function getGameBuild(buildId: string): GameBuildRecord | null {
     status: row.status as GameBuildRecord['status'],
     artifacts: safeParseArray(row.artifacts_json) as string[],
     manifestHash: String(row.manifest_hash || ''),
+    ...(row.target ? { target: String(row.target) } : {}),
+    ...(row.output_dir ? { outputDir: String(row.output_dir) } : {}),
+    ...(Object.keys(normalizedVersions).length ? { toolVersions: normalizedVersions } : {}),
     error: row.error ? String(row.error) : undefined,
     createdAt: Number(row.created_at),
+  };
+}
+
+export function listGameBuilds(projectId: string, limit = 30): GameBuildRecord[] {
+  const rows = db.prepare(
+    `SELECT * FROM game_build WHERE project_id = ? ORDER BY created_at DESC LIMIT ${Math.max(1, Math.min(Number(limit) || 30, 200))}`,
+  ).all(projectId) as Array<Record<string, unknown>>;
+  return rows.map(rowToBuild);
+}
+
+function safeParseObject(value: unknown): Record<string, unknown> {
+  if (typeof value !== 'string' || !value.trim()) return {};
+  try {
+    const parsed = JSON.parse(value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function createGameReleaseOperation(input: {
+  projectId: string;
+  buildId?: string | null;
+  target: string;
+  action: GameReleaseAction;
+  status?: GameReleaseOperationStatus;
+  logPath?: string;
+  externalRef?: string;
+  error?: string;
+  details?: Record<string, unknown>;
+}): GameReleaseOperation {
+  if (!getProjectRow(input.projectId)) throw new GameStoreError('NOT_FOUND', `工程不存在：${input.projectId}`);
+  if (input.buildId) {
+    const build = getGameBuild(input.buildId);
+    if (!build || build.projectId !== input.projectId) {
+      throw new GameStoreError('INVALID_INPUT', `构建不存在或不属于该工程：${input.buildId}`);
+    }
+  }
+  const id = `grel_${randomUUID().replace(/-/g, '')}`;
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO game_release_operation
+      (id, project_id, build_id, target, action, status, log_path, external_ref, error, details_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    input.projectId,
+    input.buildId || null,
+    String(input.target),
+    input.action,
+    input.status || 'queued',
+    input.logPath || null,
+    input.externalRef || null,
+    input.error || null,
+    JSON.stringify(input.details || {}),
+    now,
+    now,
+  );
+  return getGameReleaseOperation(id)!;
+}
+
+export function updateGameReleaseOperation(
+  id: string,
+  patch: Partial<Pick<GameReleaseOperation, 'status' | 'logPath' | 'externalRef' | 'error' | 'details'>>,
+): GameReleaseOperation {
+  const current = getGameReleaseOperation(id);
+  if (!current) throw new GameStoreError('NOT_FOUND', `发布操作不存在：${id}`);
+  db.prepare(
+    `UPDATE game_release_operation
+     SET status = ?, log_path = ?, external_ref = ?, error = ?, details_json = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    patch.status || current.status,
+    patch.logPath ?? current.logPath ?? null,
+    patch.externalRef ?? current.externalRef ?? null,
+    patch.error ?? current.error ?? null,
+    JSON.stringify(patch.details ?? current.details),
+    Date.now(),
+    id,
+  );
+  return getGameReleaseOperation(id)!;
+}
+
+export function getGameReleaseOperation(id: string): GameReleaseOperation | null {
+  const row = db.prepare('SELECT * FROM game_release_operation WHERE id = ?').get(id) as Record<string, unknown> | undefined;
+  if (!row) return null;
+  return rowToReleaseOperation(row);
+}
+
+export function listGameReleaseOperations(projectId: string, limit = 80): GameReleaseOperation[] {
+  const rows = db.prepare(
+    `SELECT * FROM game_release_operation WHERE project_id = ? ORDER BY created_at DESC LIMIT ${Math.max(1, Math.min(Number(limit) || 80, 300))}`,
+  ).all(projectId) as Array<Record<string, unknown>>;
+  return rows.map(rowToReleaseOperation);
+}
+
+function rowToReleaseOperation(row: Record<string, unknown>): GameReleaseOperation {
+  return {
+    id: String(row.id),
+    projectId: String(row.project_id),
+    ...(row.build_id ? { buildId: String(row.build_id) } : {}),
+    target: String(row.target),
+    action: row.action as GameReleaseAction,
+    status: row.status as GameReleaseOperationStatus,
+    ...(row.log_path ? { logPath: String(row.log_path) } : {}),
+    ...(row.external_ref ? { externalRef: String(row.external_ref) } : {}),
+    ...(row.error ? { error: String(row.error) } : {}),
+    details: safeParseObject(row.details_json),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
   };
 }
 

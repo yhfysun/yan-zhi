@@ -22,7 +22,7 @@
             <GameStagePreview
               :variant="stageVariant(featuredProject)"
               :label="featuredProject.title"
-              :caption="`${runtimeLabel(featuredProject.runtime)} · ${orientationLabel(featuredProject.orientation)}`"
+              :caption="`${runtimeLabel(featuredProject.runtime, featuredProject.engine)} · ${targetSummary(featuredProject)} · ${orientationLabel(featuredProject.orientation)}`"
             />
             <div class="gs-ai-stage-copy">
               <div>
@@ -81,7 +81,7 @@
             <GameStagePreview
               :variant="stageVariant(featuredProject)"
               :label="featuredProject.title"
-              :caption="`${runtimeLabel(featuredProject.runtime)} · ${orientationLabel(featuredProject.orientation)} · rev ${featuredProject.currentRevision}`"
+              :caption="`${runtimeLabel(featuredProject.runtime, featuredProject.engine)} · ${targetSummary(featuredProject)} · ${orientationLabel(featuredProject.orientation)} · rev ${featuredProject.currentRevision}`"
             />
             <div class="gs-feature-copy">
               <div class="gs-feature-kicker">
@@ -150,7 +150,7 @@
                 </div>
                 <div class="gs-project-copy">
                   <strong>{{ project.title }}</strong>
-                  <span>{{ statusLabel(project.status) }} · {{ runtimeLabel(project.runtime) }} · {{ orientationLabel(project.orientation) }} · rev {{ project.currentRevision }}</span>
+                  <span>{{ statusLabel(project.status) }} · {{ runtimeLabel(project.runtime, project.engine) }} · {{ targetSummary(project) }} · {{ orientationLabel(project.orientation) }} · rev {{ project.currentRevision }}</span>
                   <span class="gs-project-time">更新于 {{ formatTime(project.updatedAt) }}</span>
                 </div>
                 <div class="gs-project-actions">
@@ -356,8 +356,25 @@
                 <el-radio-button value="landscape">横屏 16:9</el-radio-button>
                 <el-radio-button value="portrait">竖屏 9:16</el-radio-button>
               </el-radio-group>
+              <el-radio-group v-model="newEngine" :disabled="creating">
+                <el-radio-button value="canvas">Canvas 2D</el-radio-button>
+                <el-radio-button value="godot">Godot 2D</el-radio-button>
+              </el-radio-group>
               <el-button type="primary" native-type="submit" :loading="creating" :disabled="!canCreate">创建工程</el-button>
             </form>
+            <div class="gs-import">
+              <div class="gs-import-label">导入现有工程</div>
+              <el-input
+                v-model="importPath"
+                size="small"
+                placeholder="Cocos / Godot 工程目录绝对路径"
+                :disabled="importing"
+                clearable
+              />
+              <el-button size="small" :loading="importing" :disabled="!importPath.trim()" @click="importProject">
+                <el-icon><FolderOpened /></el-icon>导入 Cocos / Godot
+              </el-button>
+            </div>
           </section>
 
           <section class="gs-rail-block">
@@ -378,8 +395,8 @@
               <em class="ok">导演引擎复用</em>
             </div>
             <div class="gs-capability">
-              <span>质量与发布</span>
-              <em>按阶段开放</em>
+              <span>发布目标</span>
+              <em class="ok">Web / 小游戏 / Steam</em>
             </div>
           </section>
 
@@ -488,6 +505,8 @@ interface GameProjectSummary {
   id: string;
   title: string;
   runtime: string;
+  engine?: string;
+  targets?: Array<{ id: string; status: string }>;
   orientation: 'landscape' | 'portrait';
   status: string;
   currentRevision: number;
@@ -525,6 +544,7 @@ interface PreviewStatus {
 const router = useRouter();
 const loading = ref(false);
 const creating = ref(false);
+const importing = ref(false);
 const loadError = ref('');
 const projects = ref<GameProjectSummary[]>([]);
 const templates = ref<GameTemplateSummary[]>([]);
@@ -533,6 +553,8 @@ const remixingId = ref('');
 const previewStatus = ref<PreviewStatus>({ running: false });
 const newTitle = ref('');
 const newOrientation = ref<'landscape' | 'portrait'>('landscape');
+const newEngine = ref<'canvas' | 'godot'>('canvas');
+const importPath = ref('');
 const previewingId = ref('');
 const editingProject = ref<GameProjectSummary | null>(null);
 const showAllProjects = ref(false);
@@ -549,7 +571,7 @@ const sortedProjects = computed(() => [...projects.value].sort((a, b) => b.updat
 const uniqueProjects = computed(() => {
   const seen = new Set<string>();
   return sortedProjects.value.filter((project) => {
-    const key = `${project.title.trim()}|${project.runtime}|${project.orientation}`;
+    const key = `${project.title.trim()}|${project.engine || project.runtime}|${project.orientation}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return true;
@@ -596,10 +618,28 @@ function templateCategory(tpl: GameTemplateSummary): string {
   return 'Canvas 玩法';
 }
 
-function runtimeLabel(runtime: string): string {
-  if (runtime === 'three3d') return '3D 场景';
-  if (runtime === 'canvas2d') return 'Canvas 2D';
+function runtimeLabel(runtime: string, engine = ''): string {
+  const key = engine || runtime;
+  if (key === 'three' || runtime === 'three3d') return '3D 场景';
+  if (key === 'canvas' || runtime === 'canvas2d') return 'Canvas 2D';
+  if (key === 'cocos') return 'Cocos Creator';
+  if (key === 'godot') return 'Godot';
+  if (key === 'unity') return 'Unity';
+  if (key === 'unreal') return 'Unreal';
   return runtime || '游戏工程';
+}
+
+function targetSummary(project: { targets?: Array<{ id: string }> }): string {
+  const labels: Record<string, string> = {
+    web: 'Web',
+    'wechat-minigame': '微信',
+    'alipay-minigame': '支付宝',
+    'steam-windows': 'Steam Win',
+    'steam-linux': 'Steam Linux',
+    'steam-macos': 'Steam macOS',
+  };
+  const ids = (project.targets || []).map((target) => target.id);
+  return ids.length ? ids.map((id) => labels[id] || id).join(' / ') : 'Web';
 }
 
 function orientationLabel(orientation: GameProjectSummary['orientation']): string {
@@ -712,6 +752,7 @@ async function createProject(): Promise<void> {
     const result = await api.post<{ project: GameProjectSummary }>('/plugin/game-studio/projects', {
       title: newTitle.value.trim(),
       orientation: newOrientation.value,
+      engine: newEngine.value,
     });
     if ('data' in result && result.data?.project) {
       ElMessage.success(`已创建「${result.data.project.title}」`);
@@ -724,6 +765,30 @@ async function createProject(): Promise<void> {
     ElMessage.error((error as Error)?.message || '创建工程失败');
   } finally {
     creating.value = false;
+  }
+}
+
+async function importProject(): Promise<void> {
+  const sourcePath = importPath.value.trim();
+  if (!sourcePath || importing.value) return;
+  importing.value = true;
+  try {
+    const result = await api.post<{ project: GameProjectSummary; importedFiles: number }>(
+      '/plugin/game-studio/projects/import',
+      { sourcePath },
+    );
+    if ('data' in result && result.data?.project) {
+      ElMessage.success(`已导入 ${result.data.project.title} · ${result.data.importedFiles} 个文件`);
+      importPath.value = '';
+      await refresh();
+      editingProject.value = result.data.project;
+    } else {
+      ElMessage.error(apiError(result) || '导入工程失败');
+    }
+  } catch (error) {
+    ElMessage.error((error as Error)?.message || '导入工程失败');
+  } finally {
+    importing.value = false;
   }
 }
 
@@ -878,32 +943,40 @@ onMounted(() => void refresh());
 }
 .gs-studio-head {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 30px;
-  padding: 0 2px 24px;
+  gap: 20px;
+  padding: 0 2px 14px;
   border-bottom: 1px solid var(--gs-line);
 }
-.gs-studio-title { min-width: 0; max-width: 800px; }
+.gs-studio-title {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 12px;
+}
+.gs-studio-title .gs-eyebrow { grid-column: 1 / -1; margin-bottom: 4px; }
 .gs-studio-title h2 {
-  margin: 9px 0 8px;
+  margin: 0;
   color: var(--gs-text);
-  font-size: clamp(28px, 3vw, 42px);
-  line-height: 1.08;
-  letter-spacing: -0.02em;
+  font-size: 20px;
+  line-height: 1.25;
+  letter-spacing: 0;
+  white-space: nowrap;
 }
 .gs-studio-title p {
-  max-width: 720px;
+  max-width: 680px;
   margin: 0;
   color: var(--gs-text-2);
-  font-size: 13px;
-  line-height: 1.8;
+  font-size: 12px;
+  line-height: 1.55;
 }
 .gs-studio-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(58px, 1fr));
   gap: 1px;
-  min-width: 330px;
+  min-width: 292px;
   overflow: hidden;
   border: 1px solid var(--gs-line);
   border-radius: 7px;
@@ -913,13 +986,13 @@ onMounted(() => void refresh());
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 12px 14px;
+  padding: 8px 11px;
   background: var(--gs-panel);
 }
 .gs-studio-summary strong {
   color: var(--gs-text);
   font-family: 'JetBrains Mono', Consolas, monospace;
-  font-size: 19px;
+  font-size: 16px;
   line-height: 1.1;
 }
 .gs-studio-summary span {
@@ -930,7 +1003,7 @@ onMounted(() => void refresh());
   display: grid;
   grid-template-columns: minmax(0, 1fr) 318px;
   gap: 22px;
-  padding-top: 22px;
+  padding-top: 16px;
   align-items: start;
 }
 .gs-cockpit-main {
@@ -983,14 +1056,15 @@ onMounted(() => void refresh());
 }
 .gs-feature-copy h3 {
   margin: 0 0 10px;
-  color: var(--gs-text);
-  font-size: 28px;
-  line-height: 1.18;
+  color: #f3fbf9;
+  font-size: 22px;
+  line-height: 1.25;
   overflow-wrap: anywhere;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.38);
 }
 .gs-feature-copy p {
   margin: 0;
-  color: var(--gs-text-2);
+  color: rgba(227, 241, 238, 0.78);
   font-size: 12px;
   line-height: 1.75;
 }
@@ -1681,6 +1755,16 @@ onMounted(() => void refresh());
   padding: 8px 6px;
   font-size: 11px;
 }
+.gs-import {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--gs-line);
+}
+.gs-import-label { color: var(--gs-text-2); font-size: 10px; }
+.gs-import :deep(.el-button) { width: 100%; }
 .gs-capability {
   display: flex;
   align-items: center;
@@ -1919,6 +2003,9 @@ onMounted(() => void refresh());
 @media (max-width: 1020px) {
   .game-studio-page { padding: 20px; }
   .gs-studio-head { align-items: flex-start; flex-direction: column; }
+  .gs-studio-title { display: block; }
+  .gs-studio-title .gs-eyebrow { margin-bottom: 5px; }
+  .gs-studio-title h2 { white-space: normal; }
   .gs-studio-summary { width: 100%; min-width: 0; }
   .gs-cockpit-grid { grid-template-columns: 1fr; }
   .gs-studio-rail {
@@ -1931,11 +2018,13 @@ onMounted(() => void refresh());
   .gs-live-template { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 760px) {
-  .game-studio-page { padding: 15px 13px 28px; }
+  .game-studio-page { padding: 10px 13px 28px; }
   .game-studio-page.is-editing { padding: 0; }
-  .gs-studio-title h2 { font-size: 27px; }
+  .gs-studio-head { gap: 9px; padding-bottom: 9px; }
+  .gs-studio-title h2 { font-size: 18px; }
   .gs-studio-summary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .gs-studio-summary div { padding: 9px 7px; }
+  .gs-studio-summary div { padding: 6px 7px; }
+  .gs-studio-summary strong { font-size: 14px; }
   .gs-feature-stage { min-height: 540px; }
   .gs-feature-copy {
     top: auto;
@@ -1944,7 +2033,7 @@ onMounted(() => void refresh());
     padding: 54px 18px 18px;
     background: linear-gradient(180deg, transparent 0%, rgba(8, 13, 16, 0.86) 25%, rgba(8, 13, 16, 0.98) 100%);
   }
-  .gs-feature-copy h3 { font-size: 22px; }
+  .gs-feature-copy h3 { font-size: 18px; }
   .gs-project-grid,
   .gs-template-grid,
   .gs-studio-rail { grid-template-columns: 1fr; }

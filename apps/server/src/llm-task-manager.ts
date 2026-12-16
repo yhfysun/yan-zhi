@@ -92,6 +92,12 @@ import { DIFF_TOOL_NAMES } from './services/diff-tools.js';
 import { setOfficeToolUser, OFFICE_TOOL_NAMES } from './office/tools.js';
 import { extractLearningErrorsFromTask } from './learning/extract.js';
 import { decideAgentRoute, recordAgentRouteDecision } from './services/agent-router.js';
+import {
+  decideModeTeamRoute,
+  getModeTeamView,
+  listModeTeamAgentIds,
+  searchModeAgents,
+} from './services/mode-team-service.js';
 import { loadBrowserFieldContext } from './services/browser-field.js';
 import { proposeSkillDraft, skillDraftNotifyText } from './services/skill-distill.js';
 import { insertSkillDraft } from './services/skill-draft-store.js';
@@ -559,6 +565,11 @@ interface LlmTask {
    *   仅存内存（任务生命周期即授权生命周期），不落库不跨任务。
    */
   authorizedTools?: Set<string>;
+  /**
+   * 本任务内通过 agent_search 查到的可调用专家。只在本任务生命周期内生效，
+   * 让主智能体可以“先搜索再委派”，不修改模式的长期团队配置。
+   */
+  discoveredAgents?: Set<string>;
   seq: number;
   step: number;
   origin?: string;
@@ -6037,7 +6048,7 @@ const ALWAYS_ALLOWED_BUILTINS = new Set([
   // 设计素材站点清单（纯读信息）
   'design_asset_sites',
   // buildToolsForBackend 无条件暴露的两条委派入口（不依赖挂载）
-  'call_agent', 'list_sub_agents',
+  'call_agent', 'list_sub_agents', 'team_list', 'agent_search',
   // 后台作业状态轮询（只读，与 python_exec background=true 配套；见 buildToolsForBackend 同款暴露条件）
   'job_status', 'job_control',
   ...INTERACTIVE_TOOLS,
@@ -6693,17 +6704,26 @@ async function executeTool(
     const currentAgentId = executingAgentId || task.agentId || (
       db.prepare('SELECT agent_id FROM conversation WHERE id = ?').get(task.conversationId) as any
     )?.agent_id || undefined;
-    const decision = decideAgentRoute({
+    const teamDecision = decideModeTeamRoute({
       userId: task.userId,
       query: input,
       mode,
-      excludeAgentId: currentAgentId,
+      conversationId: task.conversationId,
     });
+    const decision = teamDecision.selected
+      ? teamDecision
+      : decideAgentRoute({
+          userId: task.userId,
+          query: input,
+          mode,
+          excludeAgentId: currentAgentId,
+        });
     recordAgentRouteDecision({
       userId: task.userId,
       conversationId: task.conversationId,
       taskId: task.id,
       decision,
+      source: teamDecision.selected ? 'mode-team' : 'auto',
     });
     if (!decision.selected) {
       return '没有找到合适的可路由智能体。请直接完成，或先调用 spawn_subagent 现场生成专项执行者。';
@@ -6838,9 +6858,63 @@ async function executeTool(
     return buildWorkflowReceipt(row.name || wfAgentId, runId);
   }
 
-  // list_sub_agents → 后端直接查 DB
+  // team_list → 当前模式预装团队 + 会话临时加入的专家
+  if (toolName === 'team_list') {
+    const mode = String(args?.mode || resolveConversationMode(task.conversationId) || 'office');
+    const team = getModeTeamView(
+      task.userId,
+      mode,
+      task.conversationId,
+      executingAgentId || task.agentId || '',
+    );
+    const lines = [
+      `当前模式：${team.mode}（${team.label}）`,
+      `唯一负责人（主智能体）：${team.primaryAgentId}`,
+      `默认与临时团队（${team.count}）：`,
+      ...team.members.map((member) => {
+        const tag = member.source === 'conversation'
+          ? '本次加入'
+          : (member.source === 'user-default' ? '我的默认' : '模式默认');
+        return `- ${member.roleLabel}：**${member.name}** (id: \`${member.agentId}\`，${tag}) — ${member.summary}`;
+      }),
+      team.count ? '主智能体可直接用 call_agent 委派团队成员；缺合适角色时用 agent_search 搜索系统专家。' : '当前没有额外团队成员；可用 agent_search 搜索系统专家。',
+    ];
+    return lines.join('\n');
+  }
+
+  // agent_search → 搜索当前用户可见的全部可调度智能体，并为本次任务授予命中项调用权
+  if (toolName === 'agent_search') {
+    const query = String(args?.query || args?.q || '').trim();
+    if (!query) return 'agent_search 的 query 为必填项，请填写任务目标或能力关键词。';
+    const mode = String(args?.mode || resolveConversationMode(task.conversationId) || 'office');
+    const candidates = searchModeAgents({
+      userId: task.userId,
+      query,
+      mode,
+      conversationId: task.conversationId,
+      limit: Number(args?.limit) || 8,
+    });
+    if (!candidates.length) {
+      return `没有找到与「${query}」匹配且当前用户可调用的智能体。可换关键词，或直接由主智能体完成 / 使用 spawn_subagent。`;
+    }
+    task.discoveredAgents ||= new Set<string>();
+    for (const candidate of candidates) task.discoveredAgents.add(candidate.id);
+    const lines = candidates.map((candidate) => {
+      const teamNote = candidate.inTeam
+        ? `已在当前模式团队${candidate.teamSource === 'conversation' ? '（本次会话）' : ''}`
+        : '已为本任务临时授权调用';
+      return `- **${candidate.name}** (id: \`${candidate.id}\`) · ${candidate.roleLabel} · ${teamNote}｜${candidate.reason}｜${candidate.description}`;
+    });
+    return [
+      `「${query}」的候选智能体（按相关度排序）：`,
+      ...lines,
+      '可直接用 call_agent { agentId, input } 委派；需要并行/依赖编排时用 plan_tasks。不要把搜索到等同于必须使用。',
+    ].join('\n');
+  }
+
+  // list_sub_agents → 后端直接查 DB（父智能体声明 ∪ 当前模式团队 ∪ 会话临时成员）
   if (toolName === 'list_sub_agents') {
-    const conv = db.prepare('SELECT agent_id FROM conversation WHERE id = ?').get(task.conversationId) as any;
+    const conv = db.prepare('SELECT agent_id, mode FROM conversation WHERE id = ?').get(task.conversationId) as any;
     // 会话未绑定智能体时 fallback 到 a_default_assistant，确保始终能列出公开子智能体
     let agentId = conv?.agent_id;
     if (!agentId) {
@@ -6849,8 +6923,12 @@ async function executeTool(
     }
     if (!agentId) return '当前会话未绑定智能体，且系统未配置默认智能体';
     const agent = db.prepare('SELECT sub_agent_ids FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(agentId, task.userId) as any;
-    const subIds: string[] = (() => { try { return JSON.parse(agent?.sub_agent_ids || '[]'); } catch { return []; } })();
-    if (subIds.length === 0) return '当前智能体未挂载任何子智能体';
+    const declaredIds: string[] = (() => { try { return JSON.parse(agent?.sub_agent_ids || '[]'); } catch { return []; } })();
+    const team = getModeTeamView(task.userId, String(conv?.mode || resolveConversationMode(task.conversationId) || 'office'), task.conversationId, String(agentId || ''));
+    const teamRoleById = new Map(team.members.map((member) => [member.agentId, member.roleLabel]));
+    const taskDiscoveredIds = [...(task.discoveredAgents || [])];
+    const subIds = [...new Set([...declaredIds, ...team.members.map((member) => member.agentId), ...taskDiscoveredIds])];
+    if (subIds.length === 0) return '当前智能体未挂载子智能体，当前模式也没有额外团队成员。可调用 agent_search 搜索系统专家。';
     const lines: string[] = [];
     for (const id of subIds) {
       const sub = db.prepare('SELECT name, description, platform_id, model_id, type, inputs_schema_json, workflow_json FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(id, task.userId) as any;
@@ -6876,7 +6954,9 @@ async function executeTool(
         const mt = mm?.type ? `(${mm.type})` : '';
         modelNote = ` | 模型: ${pn}/${mn}${mt}`;
       }
-      lines.push(`- **${sub.name}** (id: \`${id}\`): ${sub.description || ''}${modelNote}`);
+      const teamRole = teamRoleById.get(id);
+      const sourceNote = teamRole ? `[模式团队·${teamRole}] ` : (task.discoveredAgents?.has(id) ? '[本任务搜索命中] ' : '');
+      lines.push(`- ${sourceNote}**${sub.name}** (id: \`${id}\`): ${sub.description || ''}${modelNote}`);
     }
     return lines.join('\n');
   }
@@ -8063,15 +8143,24 @@ async function runSubAgent(
 function parentAllowedSubAgentIds(task: LlmTask): string[] {
   try {
     let agentId = task.agentId || null;
+    let mode = resolveConversationMode(task.conversationId) || 'office';
     if (!agentId) {
-      const conv = db.prepare('SELECT agent_id FROM conversation WHERE id = ?').get(task.conversationId) as any;
+      const conv = db.prepare('SELECT agent_id, mode FROM conversation WHERE id = ?').get(task.conversationId) as any;
       agentId = conv?.agent_id || null;
+      mode = String(conv?.mode || mode);
     }
-    if (!agentId) return [];
-    const row = db
-      .prepare('SELECT sub_agent_ids FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)')
-      .get(agentId, task.userId) as any;
-    try { return JSON.parse(row?.sub_agent_ids || '[]'); } catch { return []; }
+    const declared: string[] = [];
+    if (agentId) {
+      const row = db
+        .prepare('SELECT sub_agent_ids FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)')
+        .get(agentId, task.userId) as any;
+      try {
+        const parsed = JSON.parse(row?.sub_agent_ids || '[]');
+        if (Array.isArray(parsed)) declared.push(...parsed.map(String));
+      } catch { /* 声明损坏按空处理 */ }
+    }
+    const teamIds = listModeTeamAgentIds(task.userId, mode, task.conversationId);
+    return [...new Set([...declared, ...teamIds, ...(task.discoveredAgents || [])])];
   } catch {
     return []; // fail-closed
   }
@@ -9867,8 +9956,8 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       // 只读会话会被裁掉 —— 此处的文本清单也必须同步（否则提示词模式模型看到"可用"却调不动）。
       // get_plan_status 是纯读，只读会话仍可用。
       const orchestrationTools = opts?.canDelegate === false
-        ? ['get_plan_status']
-        : ['route_agent', 'plan_tasks', 'get_plan_status', 'reassign_task'];
+        ? ['team_list', 'agent_search', 'get_plan_status']
+        : ['team_list', 'agent_search', 'list_sub_agents', 'route_agent', 'plan_tasks', 'get_plan_status', 'reassign_task'];
       for (const name of orchestrationTools) {
         const t = registry.get(name);
         if (t) toolLines.push(`- \`${name}\`: ${t.description}${formatSchemaParams(t.inputSchema)}`);
@@ -9930,15 +10019,39 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
       }
     }
 
-    // 子智能体描述
-    const subAgentIds: string[] = agent?.sub_agent_ids ? JSON.parse(agent.sub_agent_ids) : [];
+    // 子智能体描述：父智能体声明 ∪ 当前模式团队（统一向模型展示，不靠用户选择角色）
+    const declaredSubIds: string[] = (() => {
+      try {
+        const parsed = JSON.parse(agent?.sub_agent_ids || '[]');
+        return Array.isArray(parsed) ? parsed.map(String) : [];
+      } catch {
+        return [];
+      }
+    })();
+    const currentMode = resolveConversationMode(opts?.conversationId) || 'office';
+    const modeTeam = getModeTeamView(
+      userId,
+      currentMode,
+      opts?.conversationId || '',
+      agentId || '',
+    );
+    const teamRoleById = new Map(modeTeam.members.map((member) => [member.agentId, member.roleLabel]));
+    const subAgentIds = [...new Set([...declaredSubIds, ...modeTeam.members.map((member) => member.agentId)])];
     if (subAgentIds.length > 0) {
       const subLines: string[] = [];
       for (const sid of subAgentIds) {
         const sub = db.prepare('SELECT name, description FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)').get(sid, userId) as any;
-        if (sub) subLines.push(`- **${sub.name}** (id: \`${sid}\`): ${sub.description || ''}`);
+        if (!sub) continue;
+        const roleNote = teamRoleById.has(sid) ? `[模式团队·${teamRoleById.get(sid)}] ` : '';
+        subLines.push(`- ${roleNote}**${sub.name}** (id: \`${sid}\`): ${sub.description || ''}`);
       }
-      if (subLines.length > 0) parts.push('---\n## 可调用子智能体\n' + subLines.join('\n'));
+      if (subLines.length > 0) {
+        parts.push(
+          '---\n## 可调用子智能体\n'
+          + '> 当前模式团队已预装；主智能体负责最终结果，按任务调用最合适的专家。缺少角色时可用 agent_search 搜索系统内可见专家，不要为了“用了团队”强行委派。\n'
+          + subLines.join('\n'),
+        );
+      }
     }
 
     // 运行时生成子智能体（对齐 AOrchestra Φ=(I,C,T,M)）的使用引导。
@@ -10372,7 +10485,8 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
         '- **`plan_tasks` 是同步阻塞的**：你会一等到底拿到「完成/失败汇总」，计划内部仍并行；不需要轮询、不要重复提交。',
         '',
         '**共同点（关键）**：无论走哪条路，子智能体产出的大文件**都不会回到你的上下文** —— 只回报「结论摘要 + 文件路径」。你据此推进即可，需要细节时用 `file_read` 按路径读。',
-        '**怎么选**：步骤少 / 要亲手调度 / 边走边看 → `call_agent`（记得同轮并发）；步骤多 / 依赖复杂 / 要自动重试重派 → `plan_tasks`。执行者用 `list_sub_agents` 查，缺合适的可用 `spawn_subagent` 现场定制。',
+        '**怎么选**：步骤少 / 要亲手调度 / 边走边看 → `call_agent`（记得同轮并发）；步骤多 / 依赖复杂 / 要自动重试重派 → `plan_tasks`。',
+        '**找执行者**：先看当前模式团队（`team_list` / `list_sub_agents`）；团队里没有合适角色时用 `agent_search` 搜索系统内可见专家；仍缺再 `spawn_subagent` 现场定制。',
       ].join('\n'),
     );
   } else {
@@ -10942,10 +11056,16 @@ export function buildToolsForBackend(agentId: string | null, userId: string, opt
     });
   }
 
-  // 5) call_agent + list_sub_agents（后端直接执行）
+  // 5) 主智能体编排与能力发现（后端直接执行）
   if (!seen.has('call_agent') && registry.has('call_agent')) {
     const def = registry.get('call_agent')!;
     tools.push({ type: 'function', function: { name: 'call_agent', description: def.description, parameters: def.inputSchema } });
+  }
+  for (const name of ['team_list', 'agent_search']) {
+    if (seen.has(name) || !registry.has(name)) continue;
+    const def = registry.get(name)!;
+    seen.add(name);
+    tools.push({ type: 'function', function: { name, description: def.description, parameters: def.inputSchema } });
   }
   if (!seen.has('route_agent') && registry.has('route_agent')) {
     const def = registry.get('route_agent')!;

@@ -9,7 +9,7 @@
         <span class="gs-editor-divider" aria-hidden="true" />
         <span class="gs-editor-project">
           <strong>{{ project.title }}</strong>
-          <small>{{ runtimeLabel }} · {{ project.orientation === 'portrait' ? '9:16' : '16:9' }}</small>
+          <small>{{ runtimeLabel }} · {{ targetLabel }} · {{ project.orientation === 'portrait' ? '9:16' : '16:9' }}</small>
         </span>
         <span class="gs-editor-rev" :class="{ 'is-dirty': anyDirty }">
           rev {{ revision }}<template v-if="anyDirty"> · 未保存</template>
@@ -25,11 +25,14 @@
         <button type="button" role="tab" :aria-selected="editorMode === 'assets'" :class="{ active: editorMode === 'assets' }" @click="setEditorMode('assets')">
           <el-icon><FolderOpened /></el-icon>素材
         </button>
+        <button type="button" role="tab" data-test="release-trigger" :aria-selected="editorMode === 'release'" :class="{ active: editorMode === 'release' }" @click="setEditorMode('release')">
+          <el-icon><Promotion /></el-icon>发布
+        </button>
         <button type="button" role="tab" data-test="ai-trigger" :aria-selected="editorMode === 'ai'" :class="{ active: editorMode === 'ai' }" @click="toggleAiMode">
           <el-icon><ChatDotRound /></el-icon>AI
         </button>
       </div>
-      <div class="gs-editor-actions">
+      <div v-if="editorMode !== 'release'" class="gs-editor-actions">
         <el-button :disabled="!dirty || saving" :loading="saving" type="primary" @click="saveCurrentFile">
           <el-icon><Check /></el-icon>保存
         </el-button>
@@ -107,6 +110,15 @@
         </template>
       </main>
 
+      <main v-show="releaseVisible" class="gs-release-main">
+        <GameReleaseCenter
+          v-if="releaseVisible"
+          :project="project"
+          @open-ai="askAi"
+          @open-build="setEditorMode('build')"
+        />
+      </main>
+
       <div
         v-show="editorVisible && (previewVisible || chatOpen)"
         class="gs-resizer"
@@ -128,14 +140,14 @@
               class="gs-live-toggle"
               :class="{ active: liveDanmakuOn }"
               :title="liveDanmakuOn ? '关闭直播互动' : '把直播弹幕投递进游戏'"
-              :disabled="!previewUrl"
+              :disabled="!previewUrl || !webPreviewAvailable"
               @click="toggleLiveDanmaku"
             >
               <span class="gs-live-dot" />
               直播互动
               <span v-if="liveDanmakuOn && danmakuSent" class="gs-live-count">{{ danmakuSent }}</span>
             </button>
-            <el-button size="small" text :loading="previewLoading" @click="openPreview">{{ previewUrl ? '重启预览' : '启动预览' }}</el-button>
+            <el-button size="small" text :loading="previewLoading" :disabled="!webPreviewAvailable" @click="openPreview">{{ previewUrl ? '重启预览' : '启动预览' }}</el-button>
           </span>
         </div>
         <div v-if="liveDanmakuOn" class="gs-live-drill">
@@ -150,22 +162,28 @@
         </div>
         <div class="gs-preview-frame-wrap" :class="{ 'is-portrait': project.orientation === 'portrait' }">
           <template v-if="stageView === 'game'">
-            <iframe
-              v-if="previewUrl"
-              ref="previewFrameRef"
-              :key="previewKey"
-              :src="previewUrl"
-              class="gs-preview-frame"
-              sandbox="allow-scripts allow-same-origin allow-pointer-lock"
-              title="游戏预览"
-            />
-            <GameStagePreview
-              v-else
-              class="gs-editor-stage-previs"
-              :variant="stageVariant"
-              :label="project.title"
-              :caption="previewLoading ? '正在启动试玩服务' : '准备试玩'"
-            />
+            <div v-if="!webPreviewAvailable" class="gs-preview-external">
+              <strong>{{ runtimeLabel }} 工程</strong>
+              <span>源码、版本、构建和发布在当前工作台完成；运行画面由官方引擎或构建产物验证。</span>
+            </div>
+            <template v-else>
+              <iframe
+                v-if="previewUrl"
+                ref="previewFrameRef"
+                :key="previewKey"
+                :src="previewUrl"
+                class="gs-preview-frame"
+                sandbox="allow-scripts allow-same-origin allow-pointer-lock"
+                title="游戏预览"
+              />
+              <GameStagePreview
+                v-else
+                class="gs-editor-stage-previs"
+                :variant="stageVariant"
+                :label="project.title"
+                :caption="previewLoading ? '正在启动试玩服务' : '准备试玩'"
+              />
+            </template>
           </template>
           <GameStagePreview
             v-else
@@ -318,6 +336,7 @@ import {
   EditPen,
   FolderOpened,
   Picture,
+  Promotion,
   Refresh,
   VideoPlay,
 } from '@element-plus/icons-vue';
@@ -326,6 +345,7 @@ import ChatMessageList from '../components/chat/ChatMessageList.vue';
 import ChatInputArea from '../components/chat/ChatInputArea.vue';
 import GameStagePreview from '../components/game/GameStagePreview.vue';
 import GamePilotPanel from '../components/game/GamePilotPanel.vue';
+import GameReleaseCenter from '../components/game/GameReleaseCenter.vue';
 import { api } from '../api/client';
 import { activeMode, setLead, setMode } from '../stores/mode';
 import { useChatStore } from '../stores/chat';
@@ -339,6 +359,8 @@ export interface GameProjectSummary {
   id: string;
   title: string;
   runtime: string;
+  engine?: string;
+  targets?: Array<{ id: string; status: string }>;
   orientation: 'landscape' | 'portrait';
   status: string;
   currentRevision: number;
@@ -379,7 +401,7 @@ const saving = ref(false);
 const previewUrl = ref('');
 const previewFrameRef = ref<HTMLIFrameElement | null>(null);
 const previewKey = ref(0);
-const editorMode = ref<'play' | 'build' | 'assets' | 'ai'>('build');
+const editorMode = ref<'play' | 'build' | 'assets' | 'release' | 'ai'>('build');
 const stageView = ref<'game' | 'scene'>('game');
 const qaExpanded = ref(false);
 // 直播互动：把弹幕源投递进预览 iframe（游戏侧接 window.__yzDanmakuHandler）
@@ -442,13 +464,32 @@ const agentStore = useAgentStore();
 const currentConvTitle = computed(
   () => chatStore.conversations.find((c) => c.id === chatStore.currentConvId)?.title || '任务',
 );
-const runtimeLabel = computed(() => (
-  props.project.runtime === 'three3d'
-    ? '3D 场景'
-    : props.project.runtime === 'canvas2d'
-      ? 'Canvas 2D'
-      : props.project.runtime
-));
+const runtimeLabel = computed(() => {
+  const key = props.project.engine || props.project.runtime;
+  if (key === 'three' || key === 'three3d') return '3D 场景';
+  if (key === 'canvas' || key === 'canvas2d') return 'Canvas 2D';
+  if (key === 'cocos') return 'Cocos Creator';
+  if (key === 'godot') return 'Godot';
+  if (key === 'unity') return 'Unity';
+  if (key === 'unreal') return 'Unreal';
+  return props.project.runtime;
+});
+const webPreviewAvailable = computed(() => {
+  const key = props.project.engine || props.project.runtime;
+  return ['canvas', 'canvas2d', 'three', 'three3d'].includes(key);
+});
+const targetLabel = computed(() => {
+  const labels: Record<string, string> = {
+    web: 'Web',
+    'wechat-minigame': '微信小游戏',
+    'alipay-minigame': '支付宝小游戏',
+    'steam-windows': 'Steam Windows',
+    'steam-linux': 'Steam Linux',
+    'steam-macos': 'Steam macOS',
+  };
+  const ids = (props.project.targets || []).map((target) => target.id);
+  return ids.length ? ids.map((id) => labels[id] || id).join(' / ') : 'Web';
+});
 const previewDemoKeyword = computed(() => {
   const title = props.project.title;
   if (title.includes('赤壁')) return '东风';
@@ -536,11 +577,13 @@ const chatWidth = ref(380);
 const treeVisible = ref(true);
 const editorVisible = ref(true);
 const previewVisible = ref(true);
+const releaseVisible = ref(false);
 const chatOpen = ref(false);
 const leaveDialogOpen = ref(false);
 const compactLayout = ref(false);
 let compactMedia: MediaQueryList | null = null;
 const bodyGridStyle = computed(() => {
+  if (releaseVisible.value) return { gridTemplateColumns: 'minmax(0, 1fr)' };
   const cols: string[] = [];
   const add = (width: string): void => { if (cols.length) cols.push('5px'); cols.push(width); };
   if (treeVisible.value) add(`${treeWidth.value}px`);
@@ -550,8 +593,16 @@ const bodyGridStyle = computed(() => {
   return { gridTemplateColumns: cols.join(' ') || 'minmax(0, 1fr)' };
 });
 
-function applyEditorSurface(mode: 'play' | 'build' | 'assets' | 'ai'): void {
+function applyEditorSurface(mode: 'play' | 'build' | 'assets' | 'release' | 'ai'): void {
   chatOpen.value = mode === 'ai';
+  releaseVisible.value = mode === 'release';
+  if (mode === 'release') {
+    treeVisible.value = false;
+    editorVisible.value = false;
+    previewVisible.value = false;
+    chatOpen.value = false;
+    return;
+  }
   if (compactLayout.value) {
     treeVisible.value = mode === 'assets';
     editorVisible.value = mode === 'build';
@@ -569,7 +620,7 @@ function syncCompactLayout(matches: boolean): void {
   applyEditorSurface(editorMode.value);
 }
 
-function setEditorMode(mode: 'play' | 'build' | 'assets' | 'ai'): void {
+function setEditorMode(mode: 'play' | 'build' | 'assets' | 'release' | 'ai'): void {
   if (mode === 'ai') {
     askAi();
     return;
@@ -580,6 +631,8 @@ function setEditorMode(mode: 'play' | 'build' | 'assets' | 'ai'): void {
     previewWidth.value = Math.max(previewWidth.value, 520);
   } else if (mode === 'build') {
     previewWidth.value = 420;
+  } else if (mode === 'release') {
+    // 发布中心独占主区域，让目标、构建与操作记录保持同一阅读顺序。
   } else {
     previewWidth.value = Math.max(previewWidth.value, 520);
   }
@@ -833,6 +886,7 @@ async function saveCurrentFile(): Promise<void> {
 }
 
 async function openPreview(): Promise<void> {
+  if (!webPreviewAvailable.value) return;
   previewLoading.value = true;
   try {
     const result = await api.post<{ url: string }>(
@@ -1111,7 +1165,7 @@ onMounted(async () => {
   }
   await loadFiles();
   // 试玩优先：真实运行环境进入编辑器即启动本机预览；失败时保留 3D 舞台兜底。
-  if (!/jsdom/i.test(navigator.userAgent)) void openPreview();
+  if (!/jsdom/i.test(navigator.userAgent) && webPreviewAvailable.value) void openPreview();
   // AI 在对话里写盘后编辑器要跟着变：轮询工程 revision（低频，仅浮层打开期间）
   pollTimer = window.setInterval(() => { void pollRevision(); }, 3000);
 });
@@ -1383,6 +1437,7 @@ function onCompactMediaChange(event: MediaQueryListEvent): void {
 .gs-resizer:hover, .gs-resizer.is-dragging { background: var(--el-color-primary-light-5, var(--el-color-primary)); }
 :global(body.gs-resizing) { cursor: col-resize; user-select: none; }
 .gs-editor-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.gs-release-main { min-width: 0; min-height: 0; display: flex; overflow: hidden; }
 .gs-code-editor { flex: 1; }
 .gs-editor-placeholder {
   flex: 1;
@@ -1542,6 +1597,18 @@ function onCompactMediaChange(event: MediaQueryListEvent): void {
   overflow: hidden;
 }
 .gs-preview-frame { width: 100%; height: 100%; border: 0; }
+.gs-preview-external {
+  max-width: 280px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 20px;
+  color: var(--el-text-color-secondary);
+  text-align: center;
+}
+.gs-preview-external strong { color: var(--el-text-color-primary); font-size: 13px; }
+.gs-preview-external span { font-size: 11px; line-height: 1.65; }
 .gs-preview-frame-wrap.is-portrait .gs-preview-frame { width: auto; aspect-ratio: 9 / 16; }
 .gs-editor-stage-previs { width: 100%; height: 100%; }
 .gs-preview-frame-wrap.is-portrait .gs-editor-stage-previs {

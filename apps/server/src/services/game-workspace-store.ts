@@ -74,11 +74,10 @@ export interface WorkspaceFileInput {
   content: string | Buffer;
 }
 
-/** 批量原子写入：全部写成功才生效；任一失败则回滚本次已替换的文件 */
-export function writeProjectFiles(projectId: string, files: WorkspaceFileInput[]): void {
+function writeProjectFilesInternal(projectId: string, files: WorkspaceFileInput[], maxBatch: number): void {
   if (!files.length) return;
-  if (files.length > GAME_WRITE_BATCH_MAX) {
-    throw new GameStoreError('INVALID_INPUT', `单次批量写入超过上限：${files.length} > ${GAME_WRITE_BATCH_MAX}`);
+  if (files.length > maxBatch) {
+    throw new GameStoreError('INVALID_INPUT', `单次批量写入超过上限：${files.length} > ${maxBatch}`);
   }
   const projectDir = gameProjectDir(projectId);
   fs.mkdirSync(projectDir, { recursive: true });
@@ -128,6 +127,16 @@ export function writeProjectFiles(projectId: string, files: WorkspaceFileInput[]
       ? error
       : new GameStoreError('INVALID_INPUT', `写入工程文件失败：${(error as Error)?.message ?? String(error)}`);
   }
+}
+
+/** 批量原子写入：全部写成功才生效；任一失败则回滚本次已替换的文件 */
+export function writeProjectFiles(projectId: string, files: WorkspaceFileInput[]): void {
+  writeProjectFilesInternal(projectId, files, GAME_WRITE_BATCH_MAX);
+}
+
+/** 仅工程导入等受控大批量场景使用；仍保留原子回滚与逐文件大小校验。 */
+export function writeProjectFilesBulk(projectId: string, files: WorkspaceFileInput[]): void {
+  writeProjectFilesInternal(projectId, files, 5000);
 }
 
 export function readProjectFile(projectId: string, relPath: string): Buffer {

@@ -18,6 +18,7 @@ export interface ToolCoverageEntry {
 export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = Object.freeze({
   admin: { status: 'internal', tools: [], reason: '管理员后台页面与审计，非聊天智能体操作面' },
   'agent-marketplace-sources': { status: 'tooled', tools: ['api_marketplace_'] },
+  'agent-teams': { status: 'tooled', tools: ['team_list', 'agent_search', 'route_agent'] },
   agents: { status: 'tooled', tools: ['api_agent_'] },
   automation: { status: 'partial', tools: ['app_', 'screen_record', 'demo_compose'], reason: 'RPA 编辑器与录制 UI 内部接口；运行时执行已由 RPA 工具覆盖' },
   'background-jobs': { status: 'tooled', tools: ['job_status', 'job_control'] },

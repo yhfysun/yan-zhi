@@ -45,4 +45,13 @@ describe('子智能体最小工具注入', () => {
     expect(LTM).toMatch(/resolveSpecTools\(\{/);
     expect(PERM).toMatch(/'call_agent',\s*'route_agent',\s*'spawn_subagent'/);
   });
+
+  it('模式团队与系统智能体搜索接入执行面，搜索结果只在当前任务内可调用', () => {
+    expect(LTM).toMatch(/toolName === 'team_list'/);
+    expect(LTM).toMatch(/toolName === 'agent_search'/);
+    expect(LTM).toMatch(/task\.discoveredAgents/);
+    expect(LTM).toMatch(/listModeTeamAgentIds\(/);
+    expect(LTM).toMatch(/for \(const name of \['team_list', 'agent_search'\]\)/);
+    expect(PERM).toMatch(/'list_sub_agents',\s*'team_list',\s*'agent_search'/);
+  });
 });

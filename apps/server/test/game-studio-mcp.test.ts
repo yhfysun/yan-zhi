@@ -105,16 +105,19 @@ describe('入站 MCP：游戏制作工具（外部 Agent 直连）', () => {
     expect(sid).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it('tools/list 包含全部 19 个游戏工具（plugin_game-studio__ 前缀）', async () => {
+  it('tools/list 包含全部 28 个游戏工具（plugin_game-studio__ 前缀）', async () => {
     const { status, json } = await rpc('tools/list');
     expect(status).toBe(200);
     const names: string[] = (json.result?.tools ?? []).map((t: { name: string }) => t.name);
     const gameTools = names.filter((n) => n.startsWith(PREFIX));
-    expect(gameTools.length).toBe(19);
+    expect(gameTools.length).toBe(28);
     for (const expected of [
-      'game_project_list', 'game_project_create', 'game_project_write_files',
+      'game_project_list', 'game_project_create', 'game_project_import', 'game_project_write_files',
       'game_project_validate', 'game_project_ground_truth', 'game_project_verify', 'game_project_arena', 'game_project_playtest', 'game_template_remix',
       'game_project_export', 'game_project_build', 'external_engines_detect',
+      'game_toolchain_detect', 'game_target_list', 'game_target_configure',
+      'game_target_upload', 'game_platform_connection_list', 'game_platform_resource_sync', 'game_target_auto_configure',
+      'game_ad_mock_test',
     ]) {
       expect(names).toContain(`${PREFIX}${expected}`);
     }

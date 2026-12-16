@@ -109,6 +109,27 @@ const WRITE_TOOLS = new Set([
   'publish_mark_published',
   // —— 发布队列：数据回传（写库）——
   'publish_record_stats',
+  // —— 游戏工作室：工程版本、证据落盘、构建、导出与删除 ——
+  // 只读查询 game_project_list/get/read_file/template_list 与工具链检测不进本清单。
+  'plugin_game-studio__game_project_create',
+  'plugin_game-studio__game_project_import',
+  'plugin_game-studio__game_project_write_files',
+  'plugin_game-studio__game_project_delete',
+  'plugin_game-studio__game_template_remix',
+  'plugin_game-studio__game_project_validate',
+  'plugin_game-studio__game_project_ground_truth',
+  'plugin_game-studio__game_project_verify',
+  'plugin_game-studio__game_project_arena',
+  'plugin_game-studio__game_project_playtest',
+  'plugin_game-studio__game_project_simulate',
+  'plugin_game-studio__game_project_capture_cover',
+  'plugin_game-studio__game_project_record_trailer',
+  'plugin_game-studio__game_project_export',
+  'plugin_game-studio__game_project_build',
+  'plugin_game-studio__game_target_configure',
+  'plugin_game-studio__game_target_upload',
+  'plugin_game-studio__game_platform_resource_sync',
+  'plugin_game-studio__game_target_auto_configure',
   // —— 记忆库写入 ——
   // ★★ 2026-09-29 自检（tools/audit-safety-gates.cjs）发现：这两个是**写库**操作
   //    （`INSERT INTO memory` / `DELETE FROM memory`），名字也明确是 create/delete，
@@ -279,7 +300,7 @@ const DELEGATION_TOOLS = new Set([
 /** 纯交互/规划类工具：不产生外部副作用，任何模式都放行 */
 const INTERACTION_TOOLS = new Set([
   'ask_user', 'confirm_user', 'task_plan', 'task_step',
-  'image_analyze', 'list_models', 'list_sub_agents',
+  'image_analyze', 'list_models', 'list_sub_agents', 'team_list', 'agent_search',
   // 计划状态查询：纯读 task_plan_item 表，无副作用（2026-10-08）
   'get_plan_status',
   // 子任务执行详情查询：纯读 message 表（2026-10-09），编排者分析子任务失败用

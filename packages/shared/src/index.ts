@@ -37,6 +37,7 @@ export * from './model-providers';
 // 网页会话模型（无稳定公开 API 的页面聊天系统）
 export * from './web-session';
 export * from './phone-use';
+export * from './mode-teams';
 
 // 周易测算纯函数库（纯函数、离线、seed 伪随机；断语只查白名单规则表）
 export * from './zhouyi/index';
