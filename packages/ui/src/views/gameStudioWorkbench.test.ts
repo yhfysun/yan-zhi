@@ -38,10 +38,20 @@ describe('GameStudioWorkbench（项目中心）', () => {
     expect(source).not.toContain('打开 Game Studio');
   });
 
-  it('不放未实现的能力按钮：不出现校验/仿真/发布死按钮', () => {
-    // 这些能力在阶段 6/8 才开放；页面上只能以"按阶段开放"文案出现，不能有按钮
+  it('展示多引擎发布能力与导入入口，且不出现假发布死按钮', () => {
+    expect(source).toContain('发布目标');
+    expect(source).toContain('Web / 小游戏 / Steam');
+    expect(source).toContain('导入 Cocos / Godot');
+    expect(source).toContain('选择 Cocos / Godot 目录');
+    expect(source).toContain('showOpenDir');
+    expect(source).toContain('pickProjectDirectory');
     expect(source).not.toMatch(/el-button[^>]*>.*(校验|validate|simulate|playtest|发布)/);
-    expect(source).toContain('按阶段开放');
+  });
+
+  it('深色直播卡按钮压过皮肤层背景贴图，避免再变回无字白块', () => {
+    expect(source).toContain('class="gs-live-action"');
+    expect(source).toContain('.gs-live-template-actions :deep(.el-button.gs-live-action');
+    expect(source).toContain('background-image: none !important;');
   });
 
   it('不把代玩控制条和实时循环混入工作室主流程', () => {

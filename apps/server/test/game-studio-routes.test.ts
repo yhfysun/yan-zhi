@@ -3,6 +3,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import express from 'express';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { Server } from 'node:http';
 import { createGameStudioRouter } from '../src/plugins/game-studio/routes.js';
 import { gameProjectDir } from '../src/services/game-workspace-store.js';
@@ -20,6 +22,21 @@ async function api(method: string, path: string, body?: unknown, headers: Record
     body: body ? JSON.stringify(body) : undefined,
   });
   return { status: res.status, json: await res.json().catch(() => null) };
+}
+
+async function createCocosProject(title: string): Promise<string> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-cocos-route-'));
+  fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'project.json'), JSON.stringify({ name: title }));
+  const imported = await api('POST', '/api/plugin/game-studio/projects/import', {
+    sourcePath: dir,
+    title,
+    orientation: 'landscape',
+    engine: 'cocos',
+  });
+  fs.rmSync(dir, { recursive: true, force: true });
+  expect(imported.status).toBe(201);
+  return imported.json.project.id as string;
 }
 
 beforeAll(async () => {
@@ -102,28 +119,40 @@ describe('game-studio 路由：工程闭环', () => {
     expect(initial.status).toBe(200);
     expect(initial.json.engine).toBe('canvas');
     expect(initial.json.targets.find((t: any) => t.id === 'web').support).toBe('supported');
-    expect(initial.json.targets.find((t: any) => t.id === 'wechat-minigame').support).toBe('experimental');
+    expect(initial.json.targets.find((t: any) => t.id === 'wechat-minigame').support).toBe('unsupported');
     expect(initial.json.targets.find((t: any) => t.id === 'steam-windows').support).toBe('unsupported');
 
-    const patch = await api('PATCH', `/api/plugin/game-studio/projects/${projectId}/targets/wechat-minigame`, {
+    // Canvas 工程不允许挂小游戏目标，避免伪造构建能力
+    const canvasBlocked = await api('PATCH', `/api/plugin/game-studio/projects/${projectId}/targets/wechat-minigame`, {
+      status: 'configured',
+      profile: { appId: 'wx-not-supported' },
+    });
+    expect(canvasBlocked.status).toBe(400);
+    expect(canvasBlocked.json.error.code).toBe('INVALID_INPUT');
+
+    const cocosId = await createCocosProject('路由 Cocos 小游戏');
+
+    const patch = await api('PATCH', `/api/plugin/game-studio/projects/${cocosId}/targets/wechat-minigame`, {
       status: 'configured',
       profile: { appId: 'wx-route-id', appIdRef: 'vault:wx:route', subpackages: true },
     });
     expect(patch.status).toBe(200);
     expect(patch.json.targets.find((t: any) => t.id === 'wechat-minigame').profile.appId).toBe('wx-route-id');
 
-    const blocked = await api('PATCH', `/api/plugin/game-studio/projects/${projectId}/targets/steam-windows`, {
+    const blockedLinux = await api('PATCH', `/api/plugin/game-studio/projects/${cocosId}/targets/steam-linux`, {
       status: 'configured',
       profile: { steamAppId: '1000' },
     });
-    expect(blocked.status).toBe(400);
-    expect(blocked.json.error.code).toBe('INVALID_INPUT');
+    expect(blockedLinux.status).toBe(400);
+    expect(blockedLinux.json.error.code).toBe('INVALID_INPUT');
 
     const tools = await api('GET', '/api/plugin/game-studio/toolchains');
     expect(tools.status).toBe(200);
     expect(tools.json.engines).toBeTruthy();
     expect(Array.isArray(tools.json.platformTools)).toBe(true);
     expect(tools.json.platformTools.some((tool: any) => tool.id === 'steamcmd')).toBe(true);
+
+    await api('DELETE', `/api/plugin/game-studio/projects/${cocosId}`);
   });
 
   it('平台连接只返回 hasSecret，同步资源后可自动填充当前工程目标', async () => {
@@ -151,9 +180,11 @@ describe('game-studio 路由：工程闭环', () => {
     expect(synced.status).toBe(200);
     expect(synced.json.connection.resources).toHaveLength(2);
 
+    const cocosId = await createCocosProject('路由平台连接 Cocos');
+
     const matched = await api(
       'POST',
-      `/api/plugin/game-studio/projects/${projectId}/targets/wechat-minigame/auto-configure`,
+      `/api/plugin/game-studio/projects/${cocosId}/targets/wechat-minigame/auto-configure`,
       {},
     );
     expect(matched.status).toBe(200);
@@ -164,6 +195,7 @@ describe('game-studio 路由：工程闭环', () => {
     const removed = await api('DELETE', `/api/plugin/game-studio/platform/connections/${connectionId}`);
     expect(removed.status).toBe(200);
     expect(removed.json.removed).toBe(true);
+    await api('DELETE', `/api/plugin/game-studio/projects/${cocosId}`);
   });
 
   it('POST /ground-truth 对未声明知识表的工程返回可审计失败证据', async () => {

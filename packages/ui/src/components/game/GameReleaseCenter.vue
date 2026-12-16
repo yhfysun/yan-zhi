@@ -193,7 +193,7 @@
             </el-button>
           </div>
           <p v-if="selectedTargetId === 'alipay-minigame'" class="gr-upload-note">
-            支付宝小游戏先完成真实构建，再由官方开发者工具登录、上传并提交审核；当前不会伪造自动提审结果。
+            支付宝小游戏先完成真实构建；检测到官方 minidev CLI 后可上传开发版，未安装时会明确阻断并给出产物目录，不会伪造上传或提审结果。
           </p>
           <p v-if="selectedTargetId.startsWith('steam-')" class="gr-upload-note">
             Steam 只上传到非 default 测试分支；不会自动覆盖正式分支或代替商店审核。
@@ -516,27 +516,6 @@ const canBuild = computed(() =>
   && ['cocos', 'godot', 'unity', 'unreal'].includes(engine.value)
   && !building.value,
 );
-const canUpload = computed(() => {
-  const target = selectedTarget.value;
-  if (!target || !activeBuild.value || uploading.value) return false;
-  if (target.id === 'alipay-minigame') return false;
-  if (target.id !== 'wechat-minigame' && !target.id.startsWith('steam-')) return false;
-  return ['built', 'failed', 'uploaded-dev'].includes(target.status);
-});
-const uploadHint = computed(() => {
-  const target = selectedTarget.value;
-  if (!target) return '';
-  if (['canvas', 'three', 'canvas2d', 'three3d'].includes(engine.value)) return '';
-  if (target.id === 'alipay-minigame') return '';
-  if (!activeBuild.value) return '当前 revision 还没有已通过的构建，先完成构建再上传。';
-  if (target.id.startsWith('steam-') && (!form.steamBranch.trim() || form.steamBranch.trim() === 'default')) {
-    return 'Steam 开发版上传需要非 default 的测试分支，例如 qa。';
-  }
-  if (target.status === 'configured' || target.status === 'preflight-failed') {
-    return '目标配置已更新，请重新构建当前 revision 后再上传。';
-  }
-  return '';
-});
 const toolchainRows = computed(() => {
   const engines = toolchains.value?.engines || {};
   const engineRows = [
@@ -557,6 +536,42 @@ const toolchainRows = computed(() => {
     version: '',
   }));
   return [...engineRows, ...platformRows];
+});
+const canUpload = computed(() => {
+  const target = selectedTarget.value;
+  if (!target || !activeBuild.value || uploading.value) return false;
+  if (target.id !== 'wechat-minigame' && target.id !== 'alipay-minigame' && !target.id.startsWith('steam-')) return false;
+  const toolId = target.id === 'wechat-minigame'
+    ? 'wechat-devtools'
+    : target.id === 'alipay-minigame'
+      ? 'alipay-devtools'
+      : 'steamcmd';
+  if (!toolchainRows.value.some((item) => item.id === toolId && item.installed)) return false;
+  return ['built', 'failed', 'uploaded-dev'].includes(target.status);
+});
+const uploadHint = computed(() => {
+  const target = selectedTarget.value;
+  if (!target) return '';
+  if (['canvas', 'three', 'canvas2d', 'three3d'].includes(engine.value)) return '';
+  if (!activeBuild.value) return '当前 revision 还没有已通过的构建，先完成构建再上传。';
+  const toolId = target.id === 'wechat-minigame'
+    ? 'wechat-devtools'
+    : target.id === 'alipay-minigame'
+      ? 'alipay-devtools'
+      : 'steamcmd';
+  const tool = toolchainRows.value.find((item) => item.id === toolId);
+  if (!tool?.installed) {
+    return target.id === 'alipay-minigame'
+      ? '支付宝开发版上传需要先安装官方 minidev CLI（并执行 minidev login），或打开平台后台手动上传。'
+      : `上传需要先安装并登录${tool?.label || '官方工具'}。`;
+  }
+  if (target.id.startsWith('steam-') && (!form.steamBranch.trim() || form.steamBranch.trim() === 'default')) {
+    return 'Steam 开发版上传需要非 default 的测试分支，例如 qa。';
+  }
+  if (target.status === 'configured' || target.status === 'preflight-failed') {
+    return '目标配置已更新，请重新构建当前 revision 后再上传。';
+  }
+  return '';
 });
 const installedToolchainCount = computed(() => toolchainRows.value.filter((item) => item.installed).length);
 const selectedToolchainId = computed(() => {
@@ -580,12 +595,13 @@ const selectedToolchainHint = computed(() => {
 const stageSteps = computed(() => {
   const target = selectedTarget.value;
   const status = target?.status || 'not-configured';
-  const configured = ['configured', 'building', 'built', 'ready-to-upload', 'uploaded-dev', 'in-review', 'published'].includes(status);
+  const needsConfig = target?.id !== 'web';
+  const configured = !needsConfig || ['configured', 'building', 'built', 'ready-to-upload', 'uploaded-dev', 'in-review', 'published'].includes(status);
   const built = ['built', 'ready-to-upload', 'uploaded-dev', 'in-review', 'published'].includes(status);
   const uploaded = ['uploaded-dev', 'in-review', 'published'].includes(status);
   const released = status === 'published';
   return [
-    { key: 'config', label: '配置', detail: configured ? '已完成' : '待配置', state: configured ? 'done' : 'todo', mark: configured ? '✓' : '1' },
+    { key: 'config', label: '配置', detail: needsConfig ? (configured ? '已完成' : '待配置') : '无需配置', state: configured ? 'done' : 'todo', mark: configured ? '✓' : '1' },
     { key: 'build', label: '构建', detail: built ? `rev ${revision.value}` : '待构建', state: built ? 'done' : status === 'building' ? 'running' : 'todo', mark: built ? '✓' : '2' },
     { key: 'dev', label: '开发版', detail: uploaded ? '已上传' : '未上传', state: uploaded ? 'done' : 'todo', mark: uploaded ? '✓' : '3' },
     { key: 'review', label: '提审/上线', detail: status === 'in-review' ? '审核中' : released ? '已上线' : '未提交', state: released ? 'done' : status === 'in-review' ? 'running' : 'todo', mark: released ? '✓' : '4' },
@@ -774,23 +790,15 @@ const nextStep = computed<{
     };
   }
   if (target.status === 'built' || target.status === 'ready-to-upload') {
-    if (target.id === 'alipay-minigame') {
-      return {
-        tag: '下一步',
-        title: '用官方开发者工具上传并提审',
-        detail: '支付宝上传、提审与上线由官方工具和平台审核完成。',
-        actionLabel: '打开平台后台',
-        action: 'open-admin',
-        tone: 'primary',
-      };
-    }
-    const toolId = platform === 'wechat' ? 'wechat-devtools' : 'steamcmd';
+    const toolId = platform === 'wechat' ? 'wechat-devtools' : platform === 'alipay' ? 'alipay-devtools' : 'steamcmd';
     const tool = toolchainRows.value.find((item) => item.id === toolId);
     if (tool && !tool.installed) {
       return {
         tag: '上传前置',
         title: `未检测到${tool.label}`,
-        detail: '构建已完成，安装并登录官方工具后再上传开发版。',
+        detail: platform === 'alipay'
+          ? '构建已完成；安装 minidev 并登录后可上传开发版，也可打开平台后台手动上传。'
+          : '构建已完成，安装并登录官方工具后再上传开发版。',
         actionLabel: '重新检测',
         action: 'refresh',
         tone: 'warning',
@@ -1099,7 +1107,11 @@ async function testAds(): Promise<void> {
 
 async function uploadTarget(): Promise<void> {
   if (!selectedTarget.value || !activeBuild.value) return;
-  const platformLabel = platformOfTarget.value === 'wechat' ? '微信小游戏' : 'Steam';
+  const platformLabel = platformOfTarget.value === 'wechat'
+    ? '微信小游戏'
+    : platformOfTarget.value === 'alipay'
+      ? '支付宝小游戏'
+      : 'Steam';
   const detail = selectedTargetId.value.startsWith('steam-')
     ? `AppID ${form.steamAppId || '未配置'} / Depot ${form.steamDepotId || '未配置'} / 分支 ${form.steamBranch || 'qa'}`
     : `AppID ${form.appId || '由构建产物配置决定'}`;

@@ -504,7 +504,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
 
   ctx.registerTool({
     name: 'game_toolchain_detect',
-    description: '检测本机游戏引擎与发布工具链：Unity/Unreal/Cocos Creator/Godot、微信开发者工具、支付宝开发者工具、steamcmd。只读，不安装软件、不伪造可用状态',
+    description: '检测本机游戏引擎与发布工具链：Unity/Unreal/Cocos Creator/Godot、微信开发者工具、支付宝 minidev CLI、steamcmd。只读，不安装软件、不伪造可用状态',
     inputSchema: { type: 'object', properties: {} },
     execute: async () => {
       try {
@@ -594,7 +594,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
 
   ctx.registerTool({
     name: 'game_target_upload',
-    description: '上传当前 revision 的构建到平台开发版：微信走官方开发者工具 CLI，Steam 生成 VDF 并通过 steamcmd 上传到非 default 测试分支。必须 confirm=true；不冒充提审或正式上线',
+    description: '上传当前 revision 的构建到平台开发版：微信走官方开发者工具 CLI，支付宝走官方 minidev CLI，Steam 生成 VDF 并通过 steamcmd 上传到非 default 测试分支。必须 confirm=true；不冒充提审或正式上线',
     inputSchema: {
       type: 'object',
       properties: {

@@ -22,6 +22,25 @@
 | Higgsfield 游戏工程手册 | MIT | skills/openmotion-game/（含 PROVENANCE.md） | 18 本工程手册 |
 | Hyperframes 预告片合成引擎 | Apache-2.0 | studio/LICENSE | 自动试玩录制与 MP4 渲染 |
 
+### 2026-12-16 增补的 OpenGame 模板
+
+以下模板均来自同一 pinned 参考库 `nexu-io/opengame`（commit `ef39c566145004f53c7d2c0d407d59f562cd9827`，Apache-2.0），
+均为仓库内**带完整源码**的模板，由 `apps/server/scripts/port-opengame-templates.ts` 移植；
+其中 `slime-swell` / `sky-runner` / `pin-rescue` 的 `assets/*.webp` 通过 GitHub LFS media 端点还原为真实素材（非指针文本）。
+
+| 模板 slug | 中文名 | 形态 |
+| --- | --- | --- |
+| `slime-swell` | 史莱姆膨胀城 | 竖屏 2D 吞噬成长 |
+| `sky-runner` | 霓虹天际跑者 | 竖屏 2D 跑酷 |
+| `pin-rescue` | 熔金拔针 | 竖屏 2D 物理解谜 |
+| `fruit-gym` | 水果健身房 | 竖屏 2D 模拟经营 |
+| `tidebreaker` | 破潮者 | 横屏 3D 快艇闯关 |
+| `jingyang-ridge` | 景阳冈 | 横屏水墨动作 |
+| `merge-bakery` | 合成小烘焙 | 竖屏 2D 合成经营 |
+| `tilt-temple` | 倾斜神庙 | 竖屏 3D 倾斜迷宫 |
+| `castle-crush` | 弹弓攻城 | 竖屏 2D 弹弓物理 |
+| `periscope-depth` | 潜望深渊 | 横屏 2D 潜望镜海战 |
+
 ## 3. 禁止清单
 
 - OpenGame `templates/games/` 中**无源码**的社区展示条目（约 250 个，仅 game.json + cover.webp）：

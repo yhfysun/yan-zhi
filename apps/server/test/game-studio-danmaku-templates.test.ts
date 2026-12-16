@@ -53,4 +53,16 @@ describe('弹幕玩法模板生成', () => {
     const js = buildDanmakuPlayFiles(DANMAKU_PLAY_SPECS[0]).find((f) => f.path === 'src/main.js')!.content;
     expect(js).toContain('state.floatSeq++ % LANES');
   });
+
+  it('生成源码语法可解析，并带统一 HUD / 反馈与姓氏白名单', () => {
+    for (const spec of DANMAKU_PLAY_SPECS) {
+      const js = buildDanmakuPlayFiles(spec).find((f) => f.path === 'src/main.js')!.content;
+      expect(() => new Function(js)).not.toThrow();
+      expect(js).toContain('function fitCanvas()');
+      expect(js).toContain('function drawHeader(g, now)');
+      expect(js).toContain('function feedback(side, power)');
+      expect(js).toContain('const SURNAME_TABLE = {');
+      expect(js).toContain('function surnameToken(text)');
+    }
+  });
 });

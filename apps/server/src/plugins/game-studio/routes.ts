@@ -665,6 +665,22 @@ export function createGameStudioRouter(): Router {
     }
   });
 
+  // 移植模板自带的封面图（cover.webp），供模板库卡片直接展示
+  router.get('/templates/:id/cover', (req: Request, res: Response) => {
+    try {
+      const templateId = String(req.params.id || '');
+      const record = getGameTemplate(templateId);
+      if (!record) throw new GameStoreError('NOT_FOUND', `模板不存在：${templateId}`);
+      const buffer = readTemplateFile(templateId, 'cover.webp');
+      res.setHeader('Content-Type', 'image/webp');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.end(buffer);
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
   /** 安装模板（移植脚本/内置种子用）：provenance 三要素与入口文件缺一即拒绝 */
   router.post('/templates', (req: Request, res: Response) => {
     try {

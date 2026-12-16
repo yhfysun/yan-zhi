@@ -62,6 +62,7 @@ afterEach(() => {
   app?.unmount();
   host?.remove();
   document.body.innerHTML = '';
+  delete (window as unknown as { electronAPI?: unknown }).electronAPI;
   app = null;
   host = null;
   vi.restoreAllMocks();
@@ -148,6 +149,28 @@ describe('GameStudioWorkbench 挂载', () => {
     expect(mockedApi.post).toHaveBeenCalledWith('/plugin/game-studio/projects', expect.objectContaining({
       title: '新游戏',
     }));
+  });
+
+  it('桌面端通过系统目录选择器选择工程目录并自动导入', async () => {
+    const showOpenDir = vi.fn().mockResolvedValue('C:/Games/CocosDemo');
+    (window as unknown as { electronAPI?: unknown }).electronAPI = { dialog: { showOpenDir } };
+    mockedApi.post.mockResolvedValue({
+      data: { project: { id: 'gp_imported', title: 'CocosDemo' }, importedFiles: 12 },
+    });
+    const el = await mountWorkbench();
+    const button = Array.from(el.querySelectorAll('button')).find((item) =>
+      item.textContent?.includes('选择 Cocos / Godot 目录')
+    ) as HTMLButtonElement;
+    expect(button).toBeTruthy();
+    button.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(showOpenDir).toHaveBeenCalledWith({ title: '选择 Cocos / Godot 工程目录' });
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      '/plugin/game-studio/projects/import',
+      { sourcePath: 'C:/Games/CocosDemo' },
+    );
   });
 
 

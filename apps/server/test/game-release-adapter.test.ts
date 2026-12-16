@@ -25,6 +25,8 @@ function makeTool(name: string): string {
 
 afterEach(() => {
   delete process.env.YZ_WECHAT_DEVTOOLS_PATH;
+  delete process.env.YZ_ALIPAY_DEVTOOLS_PATH;
+  delete process.env.YZ_ALIPAY_MINIDEV_PATH;
   delete process.env.YZ_STEAMCMD_PATH;
   for (const id of projectIds.splice(0)) deleteGameProject(id);
   for (const dir of tempDirs.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
@@ -79,6 +81,51 @@ describe('游戏平台开发版上传', () => {
     expect(ops.some((op) => ['submit-review', 'release'].includes(op.action))).toBe(false);
     const { getGameProject } = await import('../src/services/game-project-store.js');
     expect(getGameProject(project.id)?.targets.find((item) => item.id === 'wechat-minigame')?.status).toBe('uploaded-dev');
+  });
+
+  it('支付宝：调用官方 minidev upload，只推进到 uploaded-dev，不冒充提审', async () => {
+    const cli = makeTool('minidev');
+    process.env.YZ_ALIPAY_MINIDEV_PATH = cli;
+    const project = createGameProject({ title: '支付宝上传', runtime: 'external-cocos', engine: 'cocos', userId: 'guest' });
+    projectIds.push(project.id);
+    patchGameProjectTarget(project.id, 'alipay-minigame', {
+      status: 'configured',
+      profile: { appId: '2021000000000001' },
+    });
+    const outRel = 'build-artifacts/cocos/alipay-minigame';
+    const outAbs = path.join(gameProjectDir(project.id), ...outRel.split('/'));
+    fs.mkdirSync(outAbs, { recursive: true });
+    fs.writeFileSync(path.join(outAbs, 'mini.project.json'), JSON.stringify({ appId: '2021000000000001' }));
+    fs.writeFileSync(path.join(outAbs, 'game.js'), 'console.log("alipay minigame")');
+    const build = insertGameBuild({
+      projectId: project.id,
+      revision: 0,
+      target: 'alipay-minigame',
+      status: 'passed',
+      artifacts: [`${outRel}/game.js`],
+      outputDir: outRel,
+    });
+    const seen: string[][] = [];
+    const result = await uploadGameTarget({
+      projectId: project.id,
+      targetId: 'alipay-minigame',
+      confirm: true,
+      version: '1.2.3',
+      runner: async (_cmd, args) => {
+        seen.push(args);
+        return { exitCode: 0, output: 'upload ok' };
+      },
+    });
+    expect(result).toMatchObject({ status: 'succeeded', stage: 'uploaded-dev', externalRef: 'alipay-dev-version:1.2.3' });
+    expect(seen[0]).toEqual([
+      'upload', '-p', outAbs, '-a', '2021000000000001', '-v', '1.2.3',
+      '--version-description', '言智上传 rev 0', '--game',
+    ]);
+    const ops = listGameReleaseOperations(project.id);
+    expect(ops[0]).toMatchObject({ action: 'upload-dev', status: 'succeeded', buildId: build.id });
+    expect(ops.some((op) => ['submit-review', 'release'].includes(op.action))).toBe(false);
+    const { getGameProject } = await import('../src/services/game-project-store.js');
+    expect(getGameProject(project.id)?.targets.find((item) => item.id === 'alipay-minigame')?.status).toBe('uploaded-dev');
   });
 
   it('Steam：生成 AppBuild/Depot VDF，上传到非 default 测试分支并解析 BuildID', async () => {

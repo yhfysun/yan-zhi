@@ -22,6 +22,7 @@ describe('游戏发布中心', () => {
     expect(RELEASE).toContain('这不会提交审核或正式上线');
     expect(RELEASE).toContain('尚未提交审核或上线');
     expect(RELEASE).toContain('支付宝小游戏先完成真实构建');
+    expect(RELEASE).toContain('minidev');
     expect(RELEASE).toContain('Steam 只上传到非 default 测试分支');
     expect(RELEASE).toContain("confirm: true");
   });

@@ -16,6 +16,19 @@ const COVERS: Record<string, string> = {
   mbti: new URL('../../assets/game-templates/mbti.webp', import.meta.url).href,
 };
 
+// OpenGame 移植模板自带封面，随 UI 资源打包，不依赖后端重启即可直接显示。
+const OPEN_GAME_COVERS = import.meta.glob('../../assets/game-templates/opengame/*.webp', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+}) as Record<string, string>;
+
+function openGameCover(slug: string): string {
+  if (!slug) return '';
+  const hit = Object.entries(OPEN_GAME_COVERS).find(([file]) => file.endsWith(`/${slug}.webp`));
+  return hit?.[1] || '';
+}
+
 export function gameTemplateKey(tpl: GameTemplateLike): string {
   const source = String(tpl.provenance?.source || '');
   const match = /^yanzhi@danmaku3d:([^:]+)$/.exec(source) || /^yanzhi@danmaku:([^:]+)$/.exec(source);
@@ -37,7 +50,16 @@ export function liveTemplateRank(tpl: GameTemplateLike): number {
 }
 
 export function templateCover(tpl: GameTemplateLike): string {
-  return COVERS[gameTemplateKey(tpl)] || '';
+  const key = gameTemplateKey(tpl);
+  if (COVERS[key]) return COVERS[key];
+  const source = String(tpl.provenance?.source || '');
+  const match = /^opengame@[^:]+:templates\/games\/([^/]+)$/.exec(source);
+  if (match) {
+    const bundled = openGameCover(match[1]);
+    if (bundled) return bundled;
+    return `/api/plugin/game-studio/templates/${encodeURIComponent(tpl.id)}/cover`;
+  }
+  return '';
 }
 
 export function templateAudienceHint(tpl: GameTemplateLike): string {

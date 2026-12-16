@@ -55,8 +55,11 @@ function resolveUploadBuild(projectId: string, targetId: GameTargetId, buildId?:
   if (build.status !== 'passed') {
     throw new GameStoreError('PREREQ_MISSING', `构建 ${build.id} 状态为 ${build.status}，不能上传`);
   }
-  if (build.target && build.target !== targetId) {
-    throw new GameStoreError('INVALID_INPUT', `构建 ${build.id} 属于目标 ${build.target}，不是 ${targetId}`);
+  if (!build.target || build.target !== targetId) {
+    throw new GameStoreError(
+      'INVALID_INPUT',
+      `构建 ${build.id} 属于目标 ${build.target || '未标记'}，不是 ${targetId}；请先按当前目标重新构建`,
+    );
   }
   if (build.revision !== project.currentRevision) {
     throw new GameStoreError('STALE_BUILD', `构建基于 revision ${build.revision}，当前已是 ${project.currentRevision}；请重新构建后再上传`);
@@ -71,14 +74,25 @@ function resolveUploadBuild(projectId: string, targetId: GameTargetId, buildId?:
   return { project, build, outputDir };
 }
 
-function resolveWechatBuildDir(outputDir: string): string | null {
-  if (fs.existsSync(path.join(outputDir, 'project.config.json'))) return outputDir;
+function resolveBuildDirWithMarker(outputDir: string, marker: string): string | null {
+  if (fs.existsSync(path.join(outputDir, marker))) return outputDir;
   for (const entry of fs.readdirSync(outputDir, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue;
     const nested = path.join(outputDir, entry.name);
-    if (fs.existsSync(path.join(nested, 'project.config.json'))) return nested;
+    if (fs.existsSync(path.join(nested, marker))) return nested;
   }
   return null;
+}
+
+function readJsonObject(file: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {};
+  } catch {
+    return {};
+  }
 }
 
 function vdfQuote(value: string): string {
@@ -154,19 +168,17 @@ function writeReleaseLog(projectId: string, stamp: string, content: string): str
  * 上传“开发版”到平台。
  * - 微信：调用官方开发者工具 CLI upload，只上传体验/开发版本，不冒充提审或上线；
  * - Steam：生成 AppBuild/Depot VDF，调用 steamcmd run_app_build 到非 default 测试分支；
- * - 支付宝：官方 CLI/API 不稳定，明确返回不支持自动上传，由开发者工具打开产物完成人工上传；
+ * - 支付宝：检测到官方 minidev CLI 时调用 `minidev upload` 只上传开发版；未安装时明确阻断并给出人工方案；
  * - 任何上传都必须 confirm=true，并且只接受当前 revision 的真实 passed 构建。
  */
 export async function uploadGameTarget(input: UploadGameTargetInput): Promise<UploadGameTargetResult> {
   if (!input.confirm) {
     throw new GameStoreError('CONFIRMATION_REQUIRED', '上传开发版前必须由用户明确确认（confirm=true），并核对目标账号与构建版本');
   }
-  if (input.targetId !== 'wechat-minigame' && !input.targetId.startsWith('steam-')) {
+  if (input.targetId !== 'wechat-minigame' && input.targetId !== 'alipay-minigame' && !input.targetId.startsWith('steam-')) {
     throw new GameStoreError(
       'UNSUPPORTED',
-      input.targetId === 'alipay-minigame'
-        ? '支付宝小游戏暂不提供无审核自动上传；请在发布中心打开官方开发者工具，由官方工具完成登录、上传和提审'
-        : `目标 ${input.targetId} 不支持平台上传`,
+      `目标 ${input.targetId} 不支持平台上传`,
     );
   }
 
@@ -190,7 +202,7 @@ export async function uploadGameTarget(input: UploadGameTargetInput): Promise<Up
       updateGameReleaseOperation(operation.id, { status: 'blocked', error: message });
       throw new GameStoreError('PREREQ_MISSING', message);
     }
-    const projectDir = resolveWechatBuildDir(outputDir);
+    const projectDir = resolveBuildDirWithMarker(outputDir, 'project.config.json');
     if (!projectDir) {
       const message = '微信构建产物缺少 project.config.json，无法被官方开发者工具识别；请检查构建目标与项目配置';
       updateGameReleaseOperation(operation.id, { status: 'blocked', error: message });
@@ -242,6 +254,72 @@ export async function uploadGameTarget(input: UploadGameTargetInput): Promise<Up
       stage: 'uploaded-dev',
       logPath,
       ...(succeeded ? { externalRef: `wechat-dev-version:${version}` } : {}),
+    };
+  }
+
+  if (input.targetId === 'alipay-minigame') {
+    const projectDir = resolveBuildDirWithMarker(outputDir, 'mini.project.json');
+    if (!projectDir) {
+      const message = `支付宝构建产物缺少 mini.project.json，无法被 minidev 识别；请检查构建目标配置（产物目录：${outputDir}）`;
+      updateGameReleaseOperation(operation.id, { status: 'blocked', error: message });
+      throw new GameStoreError('PREREQ_MISSING', message);
+    }
+    const toolchain = detectGameToolchains().platformTools.find((item) => item.id === 'alipay-devtools');
+    if (!toolchain?.installed || !toolchain.path) {
+      const message = `未检测到支付宝 minidev CLI（需先执行 npm i -g minidev 并 minidev login，或设置 YZ_ALIPAY_MINIDEV_PATH）。构建产物目录：${projectDir}`;
+      updateGameReleaseOperation(operation.id, { status: 'blocked', error: message });
+      throw new GameStoreError('PREREQ_MISSING', message);
+    }
+    if (!path.basename(toolchain.path).toLowerCase().includes('minidev')) {
+      const message = `检测到的支付宝工具不是 minidev CLI（${toolchain.path}）；请安装 minidev 或设置 YZ_ALIPAY_MINIDEV_PATH`;
+      updateGameReleaseOperation(operation.id, { status: 'blocked', error: message });
+      throw new GameStoreError('PREREQ_MISSING', message);
+    }
+    const projectConfig = readJsonObject(path.join(projectDir, 'mini.project.json'));
+    const appId = String(targetConfig?.profile.appId || projectConfig.appId || '').trim();
+    if (!appId) {
+      const message = '支付宝上传缺少 AppID：请在目标配置中填写小游戏 AppID，或在 mini.project.json 中写入 appId';
+      updateGameReleaseOperation(operation.id, { status: 'blocked', error: message });
+      throw new GameStoreError('PREREQ_MISSING', message);
+    }
+    const version = String(input.version || `0.1.${build.revision}`).trim();
+    const description = String(input.description || `言智上传 rev ${build.revision}`).slice(0, 200);
+    const args = ['upload', '-p', projectDir, '-a', appId, '-v', version, '--version-description', description, '--game'];
+    const startedAt = Date.now();
+    const result = await runner(toolchain.path, args);
+    const succeeded = result.exitCode === 0;
+    const logPath = writeReleaseLog(project.id, stamp, [
+      '# 支付宝小游戏开发版上传',
+      `# 构建：${build.id} · revision ${build.revision}`,
+      `# AppID：${appId} · 版本：${version}`,
+      `# 命令：${toolchain.path} ${args.join(' ')}`,
+      `# 退出码：${result.exitCode} · 耗时：${Math.round((Date.now() - startedAt) / 1000)}s`,
+      '',
+      result.output || '(无输出)',
+    ].join('\n'));
+    const error = succeeded ? undefined : `minidev 退出码 ${result.exitCode}（详见 ${logPath}）`;
+    const externalRef = succeeded ? `alipay-dev-version:${version}` : undefined;
+    updateGameReleaseOperation(operation.id, {
+      status: succeeded ? 'succeeded' : 'failed',
+      logPath,
+      ...(externalRef ? { externalRef } : {}),
+      ...(error ? { error } : {}),
+      details: { appId, version, buildRevision: build.revision, exitCode: result.exitCode },
+    });
+    const targetService = await import('./game-target-service.js');
+    targetService.applyGameTargetExecutionState(project.id, input.targetId, {
+      status: succeeded ? 'uploaded-dev' : 'failed',
+      lastBuildId: build.id,
+      ...(error ? { lastError: error } : { lastError: '' }),
+    });
+    return {
+      operationId: operation.id,
+      targetId: input.targetId,
+      buildId: build.id,
+      status: succeeded ? 'succeeded' : 'failed',
+      stage: 'uploaded-dev',
+      logPath,
+      ...(externalRef ? { externalRef } : {}),
     };
   }
 

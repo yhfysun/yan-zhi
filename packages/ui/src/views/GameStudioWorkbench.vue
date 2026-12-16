@@ -248,13 +248,13 @@
                   <span>{{ templateAudienceHint(featuredLiveTemplate) }}</span>
                 </div>
                 <div class="gs-live-template-actions">
-                  <el-button @click="openTemplatePreview(featuredLiveTemplate)">
+                  <el-button class="gs-live-action" @click="openTemplatePreview(featuredLiveTemplate)">
                     <VideoPlay :size="14" />试玩
                   </el-button>
-                  <el-button type="primary" @click="openTemplateLive(featuredLiveTemplate)">
+                  <el-button class="gs-live-action" type="primary" @click="openTemplateLive(featuredLiveTemplate)">
                     <Radio :size="14" />直接开播
                   </el-button>
-                  <el-button text @click="remixTemplate(featuredLiveTemplate)">
+                  <el-button class="gs-live-action" text @click="remixTemplate(featuredLiveTemplate)">
                     <Hammer :size="14" />Remix
                   </el-button>
                 </div>
@@ -364,16 +364,35 @@
             </form>
             <div class="gs-import">
               <div class="gs-import-label">导入现有工程</div>
-              <el-input
-                v-model="importPath"
-                size="small"
-                placeholder="Cocos / Godot 工程目录绝对路径"
-                :disabled="importing"
-                clearable
-              />
-              <el-button size="small" :loading="importing" :disabled="!importPath.trim()" @click="importProject">
-                <el-icon><FolderOpened /></el-icon>导入 Cocos / Godot
-              </el-button>
+              <template v-if="hasDirectoryPicker">
+                <el-button size="small" :loading="importing" :disabled="importing" @click="pickProjectDirectory">
+                  <el-icon><FolderOpened /></el-icon>{{ importPath ? '重新选择工程目录' : '选择 Cocos / Godot 目录' }}
+                </el-button>
+                <div v-if="importPath" class="gs-import-path" :title="importPath">
+                  <span>{{ importPath }}</span>
+                  <button
+                    type="button"
+                    class="gs-import-clear"
+                    aria-label="清除已选目录"
+                    :disabled="importing"
+                    @click="importPath = ''"
+                  >×</button>
+                </div>
+                <div class="gs-import-hint">选择 Cocos Creator 3.x 或 Godot 4 工程目录，选中后自动导入</div>
+              </template>
+              <template v-else>
+                <el-input
+                  v-model="importPath"
+                  size="small"
+                  placeholder="Cocos / Godot 工程目录绝对路径"
+                  :disabled="importing"
+                  clearable
+                />
+                <el-button size="small" :loading="importing" :disabled="!importPath.trim()" @click="importProject">
+                  <el-icon><FolderOpened /></el-icon>导入 Cocos / Godot
+                </el-button>
+                <div class="gs-import-hint">桌面端可直接选择目录；当前环境请粘贴工程绝对路径</div>
+              </template>
             </div>
           </section>
 
@@ -396,7 +415,7 @@
             </div>
             <div class="gs-capability">
               <span>发布目标</span>
-              <em class="ok">Web / 小游戏 / Steam</em>
+              <em class="ok" title="Cocos 工程支持微信/支付宝小游戏；Godot / Unity / Unreal 支持 Steam">Web / 小游戏 / Steam</em>
             </div>
           </section>
 
@@ -555,6 +574,8 @@ const newTitle = ref('');
 const newOrientation = ref<'landscape' | 'portrait'>('landscape');
 const newEngine = ref<'canvas' | 'godot'>('canvas');
 const importPath = ref('');
+const hasDirectoryPicker = typeof window !== 'undefined'
+  && !!((window as unknown as { electronAPI?: { dialog?: { showOpenDir?: unknown } } }).electronAPI?.dialog?.showOpenDir);
 const previewingId = ref('');
 const editingProject = ref<GameProjectSummary | null>(null);
 const showAllProjects = ref(false);
@@ -789,6 +810,29 @@ async function importProject(): Promise<void> {
     ElMessage.error((error as Error)?.message || '导入工程失败');
   } finally {
     importing.value = false;
+  }
+}
+
+async function pickProjectDirectory(): Promise<void> {
+  if (importing.value) return;
+  const dialogApi = (window as unknown as {
+    electronAPI?: {
+      dialog?: {
+        showOpenDir?: (opts?: Record<string, unknown>) => Promise<string | null>;
+      };
+    };
+  }).electronAPI?.dialog;
+  if (!dialogApi?.showOpenDir) {
+    ElMessage.warning('当前环境不支持系统目录选择，请手动填写工程绝对路径');
+    return;
+  }
+  try {
+    const selected = await dialogApi.showOpenDir({ title: '选择 Cocos / Godot 工程目录' });
+    if (!selected) return;
+    importPath.value = String(selected);
+    await importProject();
+  } catch (error) {
+    ElMessage.error((error as Error)?.message || '打开目录选择器失败');
   }
 }
 
@@ -1459,18 +1503,29 @@ onMounted(() => void refresh());
   gap: 7px;
   margin-top: 17px;
 }
-.gs-live-template-actions :deep(.el-button) {
-  color: rgba(239, 249, 246, 0.88);
-  border-color: rgba(210, 233, 228, 0.18);
-  background: rgba(255, 255, 255, 0.05);
+/* 深色直播卡上的按钮必须压过三层全局规则：
+   1) App.vue 默认按钮（0,6,0）；
+   2) skin.css 的 [data-skin="on"] 按钮皮肤底板与贴图（0,7,0，且 background-image !important）；
+   3) Element Plus 自己的 hover。少一个 :not 都会让默认按钮继续变成白块。 */
+.gs-live-template-actions :deep(.el-button.gs-live-action:not(.el-button--primary):not(.is-text):not(.is-link):not(.is-disabled):not(:disabled)) {
+  color: rgba(239, 249, 246, 0.92) !important;
+  border-color: rgba(210, 233, 228, 0.22) !important;
+  background: rgba(255, 255, 255, 0.07) !important;
+  background-image: none !important;
+  box-shadow: none !important;
 }
-.gs-live-template-actions :deep(.el-button--primary) {
-  color: #fff;
-  border-color: #6f66e8;
-  background: #6f66e8;
+.gs-live-template-actions :deep(.el-button.gs-live-action:not(.el-button--primary):not(.is-text):not(.is-link):not(.is-disabled):not(:disabled):hover) {
+  color: #fff !important;
+  border-color: rgba(111, 226, 207, 0.5) !important;
+  background: rgba(108, 224, 202, 0.16) !important;
+  background-image: none !important;
 }
-.gs-live-template-actions :deep(.el-button.is-text) {
-  background: transparent;
+.gs-live-template-actions :deep(.el-button.is-text.gs-live-action),
+.gs-live-template-actions :deep(.el-button.is-text.gs-live-action:hover) {
+  color: rgba(225, 242, 238, 0.82) !important;
+  border-color: transparent !important;
+  background: transparent !important;
+  background-image: none !important;
 }
 .gs-template-grid.is-curated {
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1499,7 +1554,7 @@ onMounted(() => void refresh());
   height: 100%;
   display: block;
   object-fit: cover;
-  object-position: center 38%;
+  object-position: center top;
   transition: transform 0.3s ease;
 }
 .gs-template-cover:hover img { transform: scale(1.025); }
@@ -1765,6 +1820,42 @@ onMounted(() => void refresh());
 }
 .gs-import-label { color: var(--gs-text-2); font-size: 10px; }
 .gs-import :deep(.el-button) { width: 100%; }
+.gs-import-path {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px 7px 6px 9px;
+  border: 1px solid var(--gs-line);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--gs-panel) 82%, var(--color-primary) 8%);
+  color: var(--gs-text-2);
+}
+.gs-import-path span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 9px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gs-import-clear {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: var(--gs-text-3);
+  background: transparent;
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+.gs-import-clear:hover { color: var(--gs-text); background: color-mix(in srgb, var(--gs-text) 8%, transparent); }
+.gs-import-hint { color: var(--gs-text-3); font-size: 9px; line-height: 1.5; }
 .gs-capability {
   display: flex;
   align-items: center;

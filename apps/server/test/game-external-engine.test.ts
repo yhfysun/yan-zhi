@@ -42,6 +42,7 @@ function makeFakeUnrealRoot(version = 'UE_5.4'): string {
   fs.mkdirSync(batDir, { recursive: true });
   const bat = path.join(batDir, process.platform === 'win32' ? 'Build.bat' : 'Build.sh');
   fs.writeFileSync(bat, '# fake build');
+  fs.writeFileSync(path.join(batDir, process.platform === 'win32' ? 'RunUAT.bat' : 'RunUAT.sh'), '# fake uat');
   return root;
 }
 
@@ -153,28 +154,38 @@ describe('外部引擎构建（Task 9.2/9.3）', () => {
     process.env.YZ_UNITY_HUB_ROOT = makeFakeUnityRoot();
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-unity-proj-'));
     tempRoots.push(projectRoot);
+    fs.mkdirSync(path.join(projectRoot, 'Assets'), { recursive: true });
     const project = createGameProject({ title: 'Unity 构建成功', runtime: 'external-unity', externalPath: projectRoot, userId: 'guest' });
     const seen: Array<{ cmd: string; args: string[] }> = [];
 
     const result = await buildExternalGame({
       projectId: project.id,
+      targetId: 'steam-windows',
       runner: async (cmd, args) => {
         seen.push({ cmd, args });
+        const outFile = args[args.indexOf('-yzBuildOutput') + 1];
+        fs.mkdirSync(path.dirname(outFile), { recursive: true });
+        fs.writeFileSync(outFile, 'fake unity windows build');
         return { exitCode: 0, output: 'Build succeeded\n15 errors-free lines' };
       },
     });
 
     expect(result.status).toBe('passed');
-    // Unity 官方批处理参数：batchmode/quit/projectPath/buildTarget/logFile
+    // Unity 官方批处理参数 + 自动生成的配置化构建入口
     expect(seen).toHaveLength(1);
     expect(seen[0].args).toContain('-batchmode');
     expect(seen[0].args).toContain('-quit');
     expect(seen[0].args).toContain('-projectPath');
     expect(seen[0].args).toContain('-buildTarget');
+    expect(seen[0].args).toContain('StandaloneWindows64');
+    expect(seen[0].args).toContain('-executeMethod');
+    expect(seen[0].args).toContain('YanZhiBuild.Build');
+    expect(result.outputDir).toContain('build-artifacts/unity/steam-windows');
+    expect(fs.existsSync(path.join(projectRoot, 'Assets', 'Editor', 'YanZhiBuild.cs'))).toBe(true);
 
     // 日志真实落盘到工程 evidence/external/
     const files = listProjectFiles(project.id);
-    const logFile = files.find((f) => f.path.startsWith('evidence/external/') && f.path.endsWith('.log'));
+    const logFile = files.find((f) => f.path.startsWith('evidence/build/') && f.path.endsWith('.log'));
     expect(logFile).toBeTruthy();
     const log = readProjectTextFile(project.id, logFile!.path);
     expect(log).toContain('Build succeeded');
@@ -194,10 +205,12 @@ describe('外部引擎构建（Task 9.2/9.3）', () => {
     process.env.YZ_UNITY_HUB_ROOT = makeFakeUnityRoot();
     const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-unity-proj-'));
     tempRoots.push(projectRoot);
+    fs.mkdirSync(path.join(projectRoot, 'Assets'), { recursive: true });
     const project = createGameProject({ title: 'Unity 构建失败', runtime: 'external-unity', externalPath: projectRoot, userId: 'guest' });
 
     const result = await buildExternalGame({
       projectId: project.id,
+      targetId: 'steam-windows',
       runner: async () => ({ exitCode: 1, output: 'error CS1002: ; expected' }),
     });
 
@@ -207,6 +220,61 @@ describe('外部引擎构建（Task 9.2/9.3）', () => {
     expect(build?.error).toContain('退出码 1');
     const log = readProjectTextFile(project.id, result.logPath!);
     expect(log).toContain('error CS1002');
+    deleteGameProject(project.id);
+  });
+
+  it('Unity 按目标映射 Linux 构建并返回可上传的 outputDir', async () => {
+    process.env.YZ_UNITY_HUB_ROOT = makeFakeUnityRoot();
+    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-unity-linux-'));
+    tempRoots.push(projectRoot);
+    fs.mkdirSync(path.join(projectRoot, 'Assets'), { recursive: true });
+    const project = createGameProject({ title: 'Unity Linux', runtime: 'external-unity', engine: 'unity', externalPath: projectRoot, userId: 'guest' });
+    let args: string[] = [];
+    const result = await buildExternalGame({
+      projectId: project.id,
+      targetId: 'steam-linux',
+      runner: async (_cmd, actualArgs) => {
+        args = actualArgs;
+        const outFile = actualArgs[actualArgs.indexOf('-yzBuildOutput') + 1];
+        fs.mkdirSync(path.dirname(outFile), { recursive: true });
+        fs.writeFileSync(outFile, 'fake linux build');
+        return { exitCode: 0, output: 'linux build ok' };
+      },
+    });
+    expect(result.status).toBe('passed');
+    expect(args).toContain('StandaloneLinux64');
+    expect(args[args.indexOf('-yzBuildOutput') + 1]).toContain('game.x86_64');
+    expect(result.outputDir).toBe('build-artifacts/unity/steam-linux');
+    deleteGameProject(project.id);
+  });
+
+  it('Unreal 使用 RunUAT BuildCookRun 真实打包到目标归档目录', async () => {
+    process.env.YZ_UNREAL_ROOT = makeFakeUnrealRoot('UE_5.4');
+    const projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-unreal-proj-'));
+    tempRoots.push(projectRoot);
+    fs.writeFileSync(path.join(projectRoot, 'Demo.uproject'), '{}');
+    const project = createGameProject({ title: 'Unreal Demo', runtime: 'external-unreal', engine: 'unreal', externalPath: projectRoot, userId: 'guest' });
+    let seen: { cmd: string; args: string[] } | null = null;
+    const result = await buildExternalGame({
+      projectId: project.id,
+      targetId: 'steam-windows',
+      runner: async (cmd, actualArgs) => {
+        seen = { cmd, args: actualArgs };
+        const archiveArg = actualArgs.find((arg) => arg.startsWith('-archivedirectory='));
+        const archiveDir = archiveArg!.slice('-archivedirectory='.length);
+        fs.mkdirSync(path.join(archiveDir, 'Windows'), { recursive: true });
+        fs.writeFileSync(path.join(archiveDir, 'Windows', 'Demo.exe'), 'fake unreal build');
+        return { exitCode: 0, output: 'BuildCookRun succeeded' };
+      },
+    });
+    expect(result.status).toBe('passed');
+    expect(seen!.cmd.toLowerCase()).toContain('runuat');
+    expect(seen!.args[0]).toBe('BuildCookRun');
+    expect(seen!.args).toContain('-platform=Win64');
+    expect(seen!.args).toContain('-build');
+    expect(seen!.args).toContain('-cook');
+    expect(seen!.args).toContain('-pak');
+    expect(result.outputDir).toBe('build-artifacts/unreal/steam-windows');
     deleteGameProject(project.id);
   });
 

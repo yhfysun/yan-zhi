@@ -2,7 +2,7 @@
 //
 // 用法（在 apps/server 下）：
 //   DATA_DIR=<数据目录> npx tsx scripts/port-opengame-templates.ts [slug ...]
-// 不带 slug 时移植默认首批 6 个。重复执行安全：模板 id 由来源 slug 哈希生成，upsert 收敛。
+// 不带 slug 时移植当前默认 16 个（2026-12-16 增补 10 个精品）。重复执行安全：模板 id 由来源 slug 哈希生成，upsert 收敛。
 //
 // 来源：build/game-studio/git-source/templates/games/<slug>/（commit ef39c566，Apache-2.0）。
 // 移植策略：工程文件原样复制（未修改），provenance 完整记录来源与许可；
@@ -28,6 +28,18 @@ const FIRST_BATCH = [
   'drift-dash',    // 竖屏 2D 竞速
   'sort-stack',    // 竖屏 2D 休闲
   'neon-drift',    // 横屏 3D 竞速（自包含 vendored 实现）
+  // 2026-12-16 增补：OpenGame 同仓库内带完整源码与真实素材的精品模板（Apache-2.0）。
+  // 仅选 `templates/games/<slug>/index.html` 真实存在且素材已还原（非 LFS 指针）的条目。
+  'slime-swell',   // 竖屏 2D 吞噬成长
+  'sky-runner',    // 竖屏 2D 霓虹跑酷
+  'pin-rescue',    // 竖屏 2D 物理拔针解谜
+  'fruit-gym',     // 竖屏 2D 模拟经营
+  'tidebreaker',   // 横屏 3D 快艇闯关
+  'jingyang-ridge',// 横屏水墨动作（武松打虎）
+  'merge-bakery',  // 竖屏 2D 合成经营
+  'tilt-temple',   // 竖屏 3D 倾斜迷宫
+  'castle-crush',  // 竖屏 2D 弹弓物理
+  'periscope-depth', // 横屏 2D 潜望镜海战
 ] as const;
 
 const TEXT_EXTS = new Set(['.html', '.htm', '.js', '.mjs', '.css', '.json', '.md', '.csv', '.txt', '.svg', '.glsl']);

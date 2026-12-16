@@ -5,6 +5,7 @@
  * 真正构建/上传由后续 target adapter 调用官方 CLI，不允许在这里伪造成功。
  */
 import fs from 'node:fs';
+import path from 'node:path';
 import {
   GAME_TARGET_IDS,
   normalizeGameTarget,
@@ -50,16 +51,16 @@ const TARGET_META: Record<GameTargetId, { label: string; description: string }> 
 const SUPPORT: Record<GameEngineKind, Partial<Record<GameTargetId, { support: TargetSupport; note: string }>>> = {
   canvas: {
     web: { support: 'supported', note: '言智内置 Canvas 2D 运行器' },
-    'wechat-minigame': { support: 'experimental', note: '需要小游戏构建适配器；当前不承诺完整运行时兼容' },
-    'alipay-minigame': { support: 'experimental', note: '需要小游戏构建适配器；当前不承诺完整运行时兼容' },
+    'wechat-minigame': { support: 'unsupported', note: '内置 Canvas 运行器不直接产出小游戏包；请导出 Web 包或使用 Cocos 工程' },
+    'alipay-minigame': { support: 'unsupported', note: '内置 Canvas 运行器不直接产出小游戏包；请导出 Web 包或使用 Cocos 工程' },
     'steam-windows': { support: 'unsupported', note: 'Canvas 2D 不走原生 Steam 构建' },
     'steam-linux': { support: 'unsupported', note: 'Canvas 2D 不走原生 Steam 构建' },
     'steam-macos': { support: 'unsupported', note: 'Canvas 2D 不走原生 Steam 构建' },
   },
   three: {
     web: { support: 'supported', note: '言智内置 Three.js 运行器' },
-    'wechat-minigame': { support: 'experimental', note: '需要小游戏 WebGL 适配与资源分包' },
-    'alipay-minigame': { support: 'experimental', note: '需要小游戏 WebGL 适配与资源分包' },
+    'wechat-minigame': { support: 'unsupported', note: '内置 Three.js 运行器不直接产出小游戏包；请导出 Web 包或使用 Cocos 工程' },
+    'alipay-minigame': { support: 'unsupported', note: '内置 Three.js 运行器不直接产出小游戏包；请导出 Web 包或使用 Cocos 工程' },
     'steam-windows': { support: 'unsupported', note: 'Three.js 工程不直接走原生 Steam 构建' },
     'steam-linux': { support: 'unsupported', note: 'Three.js 工程不直接走原生 Steam 构建' },
     'steam-macos': { support: 'unsupported', note: 'Three.js 工程不直接走原生 Steam 构建' },
@@ -82,11 +83,11 @@ const SUPPORT: Record<GameEngineKind, Partial<Record<GameTargetId, { support: Ta
   },
   unity: {
     web: { support: 'experimental', note: '需要 Unity WebGL 模板' },
-    'wechat-minigame': { support: 'experimental', note: '需要微信 Unity 转换插件' },
-    'alipay-minigame': { support: 'experimental', note: '需要支付宝 Unity 转换插件' },
-    'steam-windows': { support: 'supported', note: 'Unity StandaloneWindows64 构建' },
-    'steam-linux': { support: 'supported', note: 'Unity StandaloneLinux64 构建' },
-    'steam-macos': { support: 'supported', note: 'Unity StandaloneOSX 构建' },
+    'wechat-minigame': { support: 'unsupported', note: '需要微信官方 Unity 转换插件，当前未自动调用' },
+    'alipay-minigame': { support: 'unsupported', note: '需要支付宝官方 Unity 转换插件，当前未自动调用' },
+    'steam-windows': { support: 'supported', note: 'Unity StandaloneWindows64 真实构建 + SteamPipe' },
+    'steam-linux': { support: 'supported', note: 'Unity StandaloneLinux64 真实构建 + SteamPipe' },
+    'steam-macos': { support: 'supported', note: 'Unity StandaloneOSX 真实构建 + SteamPipe' },
   },
   unreal: {
     web: { support: 'unsupported', note: '首批不接 Unreal Web 目标' },
@@ -252,6 +253,17 @@ function firstExistingPath(candidates: Array<string | undefined>): string | unde
   return undefined;
 }
 
+function findOnPath(names: string[]): string | undefined {
+  const dirs = String(process.env.PATH || '').split(path.delimiter).map((item) => item.trim()).filter(Boolean);
+  for (const name of names) {
+    for (const dir of dirs) {
+      const full = path.join(dir, name);
+      if (fs.existsSync(full)) return full;
+    }
+  }
+  return undefined;
+}
+
 export interface PlatformToolchainStatus {
   id: 'wechat-devtools' | 'alipay-devtools' | 'steamcmd';
   label: string;
@@ -266,18 +278,24 @@ export function detectGameToolchains() {
     process.env.YZ_WECHAT_DEVTOOLS_PATH,
     'C:\\Program Files (x86)\\Tencent\\微信web开发者工具\\cli.bat',
     'C:\\Program Files\\Tencent\\微信web开发者工具\\cli.bat',
+    'C:\\Program Files (x86)\\Tencent\\微信开发者工具\\cli.bat',
+    'C:\\Program Files\\Tencent\\微信开发者工具\\cli.bat',
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Programs', '微信开发者工具', 'cli.bat') : undefined,
     '/Applications/wechatwebdevtools.app/Contents/MacOS/cli',
-  ]);
+    '/Applications/微信开发者工具.app/Contents/MacOS/cli',
+  ]) || findOnPath(['wechat-devtools-cli.cmd', 'wechat-devtools-cli']);
   const alipay = firstExistingPath([
+    process.env.YZ_ALIPAY_MINIDEV_PATH,
     process.env.YZ_ALIPAY_DEVTOOLS_PATH,
-    'C:\\Program Files\\Alipay\\小程序开发者工具\\cli.bat',
-  ]);
+  ]) || findOnPath(['minidev.cmd', 'minidev', 'minidev.ps1']);
   const steamcmd = firstExistingPath([
     process.env.YZ_STEAMCMD_PATH,
     'C:\\steamcmd\\steamcmd.exe',
     'C:\\Program Files (x86)\\Steam\\steamcmd.exe',
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Steam', 'steamcmd.exe') : undefined,
     '/usr/bin/steamcmd',
-  ]);
+    '/usr/local/bin/steamcmd',
+  ]) || findOnPath(['steamcmd.exe', 'steamcmd']);
   const platformTools: PlatformToolchainStatus[] = [
     {
       id: 'wechat-devtools',
@@ -288,10 +306,10 @@ export function detectGameToolchains() {
     },
     {
       id: 'alipay-devtools',
-      label: '支付宝小游戏开发者工具',
+      label: '支付宝 minidev CLI',
       installed: !!alipay,
       path: alipay,
-      note: alipay ? '已检出，可继续校验登录态与 AppID' : '未检出；设置 YZ_ALIPAY_DEVTOOLS_PATH 指向官方 CLI',
+      note: alipay ? '已检出；可上传支付宝开发版（首次需先执行 minidev login）' : '未检出；安装 minidev 或设置 YZ_ALIPAY_MINIDEV_PATH',
     },
     {
       id: 'steamcmd',

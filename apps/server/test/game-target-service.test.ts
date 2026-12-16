@@ -20,13 +20,14 @@ afterEach(() => {
 });
 
 describe('游戏多发布目标服务', () => {
-  it('Canvas 工程默认只有 Web 可正式支持，微信/支付宝为实验目标，Steam 不支持', () => {
+  it('Canvas 工程只正式支持 Web；微信/支付宝不伪造小游戏构建，Steam 不支持', () => {
     const project = createGameProject({ title: '目标矩阵', runtime: 'canvas2d', userId: 'guest' });
     try {
       const result = listGameProjectTargets(project.id);
       expect(result.engine).toBe('canvas');
       expect(result.targets.find((target) => target.id === 'web')?.support).toBe('supported');
-      expect(result.targets.find((target) => target.id === 'wechat-minigame')?.support).toBe('experimental');
+      expect(result.targets.find((target) => target.id === 'wechat-minigame')?.support).toBe('unsupported');
+      expect(result.targets.find((target) => target.id === 'wechat-minigame')?.note).toContain('Cocos');
       expect(result.targets.find((target) => target.id === 'steam-windows')?.support).toBe('unsupported');
     } finally {
       deleteGameProject(project.id);
@@ -34,7 +35,7 @@ describe('游戏多发布目标服务', () => {
   });
 
   it('保存目标配置与状态落库，不保存明文凭据字段', () => {
-    const project = createGameProject({ title: '微信目标', runtime: 'canvas2d', userId: 'guest' });
+    const project = createGameProject({ title: '微信目标', runtime: 'external-cocos', engine: 'cocos', userId: 'guest' });
     try {
       const result = patchGameProjectTarget(project.id, 'wechat-minigame', {
         status: 'configured',
