@@ -102,7 +102,9 @@ function persist(uid: string, st: LedgerState): void {
 export const ledgerService = {
   getState(uid: string) {
     const st = load(uid);
-    return { ...st, records: undefined, count: st.records.length };
+    // count 只算未删除（软删 rec.deleted=1 的记录不进计数），否则「明细」角标/「共 N 笔」
+    // 会把已删的也算进去，和列表（已过滤 deleted）对不上。
+    return { ...st, records: undefined, count: st.records.filter((r) => r && !r.deleted).length };
   },
   records(uid: string, filter: Record<string, unknown> = {}) {
     const st = load(uid);
