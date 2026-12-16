@@ -52,4 +52,20 @@ router.post('/alipay/sync', async (req, res) => {
   catch (e: any) { res.status(500).json({ ok: false, error: e?.message || String(e) }); }
 });
 
+// 微信支付官方商户账单同步（资金账单/交易账单）。API私钥只存不回传。
+router.get('/wechat/config', (req, res) => res.json(ledgerService.getWechatConfig(uid(req))));
+router.put('/wechat/config', (req, res) => res.json(ledgerService.setWechatConfig(uid(req), req.body || {})));
+router.post('/wechat/sync', async (req, res) => {
+  try { res.json(await ledgerService.wechatSync(uid(req), { kind: req.body?.kind, billDate: req.body?.billDate })); }
+  catch (e: any) { res.status(500).json({ ok: false, error: e?.message || String(e) }); }
+});
+
+// 淘宝开放平台店铺订单同步（卖家已卖出=收入）。app_secret/session 只存不回传。
+router.get('/taobao/config', (req, res) => res.json(ledgerService.getTaobaoConfig(uid(req))));
+router.put('/taobao/config', (req, res) => res.json(ledgerService.setTaobaoConfig(uid(req), req.body || {})));
+router.post('/taobao/sync', async (req, res) => {
+  try { res.json(await ledgerService.taobaoSync(uid(req), { from: req.body?.from, to: req.body?.to, max: req.body?.max })); }
+  catch (e: any) { res.status(500).json({ ok: false, error: e?.message || String(e) }); }
+});
+
 export default router;

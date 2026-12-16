@@ -12,6 +12,8 @@ import {
 import { parseOne, parseMulti } from './parse.js';
 import { parseBill, draftToRaw } from './import.js';
 import { queryBillDownloadUrl, downloadBillCsvs, type AlipayConfig } from './alipay-bill.js';
+import { queryWechatBillUrl, downloadWechatBill, type WechatConfig } from './wechat-bill.js';
+import { fetchTaobaoTrades, type TaobaoConfig } from './taobao-bill.js';
 
 const MAX_RECORDS = 20000;
 
@@ -98,6 +100,28 @@ function persist(uid: string, st: LedgerState): void {
   db.prepare(`INSERT INTO ledger_state (uid, data, rev, updated) VALUES (?, ?, ?, ?)
     ON CONFLICT(uid) DO UPDATE SET data = excluded.data, rev = excluded.rev, updated = excluded.updated`)
     .run(uid, JSON.stringify({ ...st, records: st.records.map(tidyRecord).filter(Boolean) }), st.rev, st.updatedAt);
+}
+
+/** 把解析草稿按稳定 key 去重后入库（alipay/wechat/taobao 共用一套口径）。调用方负责 persist。 */
+function commitDrafts(st: LedgerState, drafts: any[]) {
+  const existing = new Set(st.records.map((x) => x.id));
+  const seen = new Set<string>();
+  const raws: any[] = [];
+  let dup = 0;
+  for (const d of drafts) {
+    if (!d || !d.key) continue;
+    if (existing.has(d.key) || seen.has(d.key)) { dup++; continue; }
+    seen.add(d.key);
+    raws.push(draftToRaw(d));
+  }
+  const added: any[] = [];
+  const errors: any[] = [];
+  for (let i = 0; i < raws.length; i++) {
+    const v = normalizeRecord(raws[i], { categories: st.categories, accounts: st.accounts, now: Date.now() });
+    if (v.ok) added.push(v.record); else errors.push({ index: i, error: v.error });
+  }
+  if (added.length) st.records.push(...added);
+  return { added, dup, errors };
 }
 
 /** 领域操作 —— 路由与（未来）agent 工具共用同一套，口径不分叉 */
@@ -326,6 +350,73 @@ export const ledgerService = {
       files: files.map((f) => f.name),
       total: st.records.filter((r) => !r.deleted).length,
     };
+  },
+  // 微信支付官方商户账单（APIv3）：资金账单/交易账单。API私钥只存不回传。
+  getWechatConfig(uid: string) {
+    const st = load(uid);
+    const w = (st.settings as any)?.wechat || {};
+    return { ok: true, mchId: w.mchId || '', serialNo: w.serialNo || '', hasPrivateKey: !!w.apiPrivateKey, configured: !!(w.mchId && w.serialNo && w.apiPrivateKey) };
+  },
+  setWechatConfig(uid: string, cfg: { mchId?: string; serialNo?: string; apiPrivateKey?: string }) {
+    const st = load(uid);
+    const prev = (st.settings as any)?.wechat || {};
+    const next = {
+      mchId: cfg.mchId !== undefined ? String(cfg.mchId).trim() : prev.mchId || '',
+      serialNo: cfg.serialNo !== undefined ? String(cfg.serialNo).trim() : prev.serialNo || '',
+      apiPrivateKey: cfg.apiPrivateKey ? String(cfg.apiPrivateKey).trim() : prev.apiPrivateKey || '',
+    };
+    st.settings = Object.assign({}, st.settings, { wechat: next });
+    persist(uid, st);
+    return { ok: true, configured: !!(next.mchId && next.serialNo && next.apiPrivateKey) };
+  },
+  async wechatSync(uid: string, opts: { kind?: string; billDate?: string } = {}) {
+    const st = load(uid);
+    const w = (st.settings as any)?.wechat || {};
+    if (!w.mchId || !w.serialNo || !w.apiPrivateKey) return { ok: false, error: '未配置微信支付商户号 / 证书序列号 / API私钥' };
+    const kind = (opts.kind === 'trade' ? 'trade' : 'fund') as 'fund' | 'trade';
+    const billDate = String(opts.billDate || '');
+    if (!billDate) return { ok: false, error: '请选择账单日期（yyyy-MM-dd，仅支持近3个月）' };
+    const cfg: WechatConfig = { mchId: w.mchId, serialNo: w.serialNo, apiPrivateKey: w.apiPrivateKey };
+    const q = await queryWechatBillUrl(cfg, kind, billDate);
+    if (!q.ok || !q.downloadUrl) return { ok: false, error: q.error || '获取账单下载地址失败' };
+    let text: string;
+    try { text = await downloadWechatBill(cfg, q.downloadUrl, q.hashValue); } catch (e) { return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+    const p = parseBill(text, { platform: 'wechat', categories: st.categories, accounts: st.accounts });
+    if (!p.ok) return { ok: false, error: p.error || '账单解析失败', needsMapping: p.needsMapping, headers: p.headers };
+    const res = commitDrafts(st, p.records);
+    if (res.added.length) persist(uid, st);
+    return { ok: true, added: res.added.length, dupSkipped: res.dup, skipped: (p.skipped || []).length, errors: res.errors.length, total: st.records.filter((r) => !r.deleted).length };
+  },
+  // 淘宝开放平台 TOP：卖家已卖出订单（店铺收入）。app_secret/session 只存不回传。
+  getTaobaoConfig(uid: string) {
+    const st = load(uid);
+    const t = (st.settings as any)?.taobao || {};
+    return { ok: true, appKey: t.appKey || '', hasSecret: !!t.appSecret, hasSession: !!t.session, configured: !!(t.appKey && t.appSecret && t.session) };
+  },
+  setTaobaoConfig(uid: string, cfg: { appKey?: string; appSecret?: string; session?: string }) {
+    const st = load(uid);
+    const prev = (st.settings as any)?.taobao || {};
+    const next = {
+      appKey: cfg.appKey !== undefined ? String(cfg.appKey).trim() : prev.appKey || '',
+      appSecret: cfg.appSecret ? String(cfg.appSecret).trim() : prev.appSecret || '',
+      session: cfg.session ? String(cfg.session).trim() : prev.session || '',
+    };
+    st.settings = Object.assign({}, st.settings, { taobao: next });
+    persist(uid, st);
+    return { ok: true, configured: !!(next.appKey && next.appSecret && next.session) };
+  },
+  async taobaoSync(uid: string, opts: { from?: string; to?: string; max?: number } = {}) {
+    const st = load(uid);
+    const t = (st.settings as any)?.taobao || {};
+    if (!t.appKey || !t.appSecret || !t.session) return { ok: false, error: '未配置淘宝 app_key / app_secret / session' };
+    const from = String(opts.from || ''); const to = String(opts.to || '');
+    if (!from || !to) return { ok: false, error: '请选择起止日期（yyyy-MM-dd）' };
+    const cfg: TaobaoConfig = { appKey: t.appKey, appSecret: t.appSecret, session: t.session };
+    const r = await fetchTaobaoTrades(cfg, `${from} 00:00:00`, `${to} 23:59:59`, { max: opts.max });
+    if (!r.ok) return { ok: false, error: r.error || '淘宝接口调用失败' };
+    const res = commitDrafts(st, r.records);
+    if (res.added.length) persist(uid, st);
+    return { ok: true, added: res.added.length, dupSkipped: res.dup, errors: res.errors.length, fetched: r.records.length, total: st.records.filter((x) => !x.deleted).length };
   },
   yuan(cents: number) { return fromCents(cents); },
 };

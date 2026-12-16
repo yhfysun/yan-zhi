@@ -9,6 +9,8 @@
       <button :class="['vbtn', view === 'detail' ? 'on' : '']" @click="view = 'detail'">明细<span class="vbadge">{{ count }}</span></button>
       <button class="vbtn imp" @click="pickBillFile">导入账单</button>
       <button class="vbtn imp" @click="openAlipay">支付宝同步</button>
+      <button class="vbtn imp" @click="openWechat">微信同步</button>
+      <button class="vbtn imp" @click="openTaobao">淘宝同步</button>
       <input ref="billFileRef" type="file" accept=".csv,.txt,text/csv" style="display:none" @change="onBillFile" />
     </div>
 
@@ -147,7 +149,15 @@
             <label>AppID<input v-model="apCfg.appId" placeholder="开放平台应用 AppID" /></label>
             <label>应用私钥（RSA2）<input v-model="apCfg.privateKey" :placeholder="apCfg.hasPrivateKey ? '（已保存，留空则不改）' : '粘贴应用私钥'" /></label>
             <label>支付宝公钥（可选，验签）<input v-model="apCfg.alipayPublicKey" placeholder="粘贴支付宝公钥" /></label>
-            <div class="ap-tip">在支付宝开放平台创建应用、配置密钥并签约账单产品后填入。私钥仅存本机、不回显。</div>
+            <div class="ap-guide">
+              <div class="ap-guide-h">需要准备（<a href="https://open.alipay.com" target="_blank" rel="noreferrer">支付宝开放平台</a>）</div>
+              <ol>
+                <li>登录后「创建应用」，拿到 <b>AppID</b>；应用需<b>签约</b>当面付/收钱码/经营码等收款产品（对应下方账单类型才有数据）。</li>
+                <li>「开发设置 → 接口加签方式」选 <b>RSA2</b>，用官方密钥工具生成密钥对；<b>应用公钥</b>上传后，平台返回的<b>支付宝公钥</b>填这里（可选，用于验签）。</li>
+                <li>把生成的<b>应用私钥</b>粘贴进来。私钥仅存本机、保存后不再回显。</li>
+              </ol>
+            </div>
+            <div class="ap-tip">注：这里同步的是你作为<b>收款方（商家）</b>的账务/交易账单；个人消费账单请用 App 里「账单→发送到邮箱」导出 CSV 后用「导入账单」。</div>
             <div class="ap-actions">
               <button v-if="apCfg.configured && !apEditing" class="btn ghost" @click="apEditing = false">取消</button>
               <button class="btn primary" :disabled="apBusy" @click="saveAlipayConfig">保存配置</button>
@@ -171,6 +181,101 @@
             </div>
           </div>
           <div v-if="apMsg" class="ap-msg" :class="{ err: apMsgErr }">{{ apMsg }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 微信支付官方商户账单（APIv3）：资金账单=收支流水 / 交易账单=收单 -->
+    <div v-if="wcOpen" class="imp-mask" @click.self="wcOpen = false">
+      <div class="imp-panel ap-panel" role="dialog" aria-modal="true" aria-label="微信账单同步">
+        <div class="imp-head">
+          <strong>微信账单同步</strong>
+          <span class="imp-sub">官方商户 APIv3 接口</span>
+          <button class="imp-x" @click="wcOpen = false">×</button>
+        </div>
+        <div class="ap-body">
+          <div v-if="!wcCfg.configured || wcEditing" class="ap-form">
+            <label>商户号（mchid）<input v-model="wcCfg.mchId" placeholder="微信支付商户号，10 位数字" /></label>
+            <label>商户API证书序列号（serial_no）<input v-model="wcCfg.serialNo" placeholder="API 证书的序列号" /></label>
+            <label>商户API私钥<textarea v-model="wcCfg.apiPrivateKey" rows="3" :placeholder="wcCfg.hasPrivateKey ? '（已保存，留空则不改）' : '粘贴 apiclient_key.pem 内容（含 BEGIN/END）'" /></label>
+            <div class="ap-guide">
+              <div class="ap-guide-h">需要准备（<a href="https://pay.weixin.qq.com" target="_blank" rel="noreferrer">微信支付商户平台</a>）</div>
+              <ol>
+                <li>有<b>微信支付商户号</b>（个人收款码不算商户，需在商户平台开通收单/经营）。</li>
+                <li>「账户中心 → API安全」申请 <b>API 证书</b>，下载得到 <b>apiclient_key.pem</b>（即商户API私钥）与<b>证书序列号</b>。</li>
+                <li>账单接口<b>仅支持近 3 个月</b>，且当日账单需<b>次日 10 点后</b>才生成。</li>
+              </ol>
+            </div>
+            <div class="ap-tip">注：这是你作为<b>收款方（商户）</b>的资金/交易账单；个人消费明细需在微信「账单→下载账单」导出 CSV 后用「导入账单」。</div>
+            <div class="ap-actions">
+              <button v-if="wcCfg.configured && !wcEditing" class="btn ghost" @click="wcEditing = false">取消</button>
+              <button class="btn primary" :disabled="wcBusy" @click="saveWechatConfig">保存配置</button>
+            </div>
+          </div>
+          <div v-else class="ap-run">
+            <div class="ap-row">
+              <span>账单类型</span>
+              <select v-model="wcKind">
+                <option value="fund">资金账单（收支流水）</option>
+                <option value="trade">交易账单（收单流水）</option>
+              </select>
+            </div>
+            <div class="ap-row">
+              <span>账单日期</span>
+              <input v-model="wcBillDate" type="date" />
+            </div>
+            <div class="ap-actions">
+              <button class="btn ghost" @click="wcEditing = true">修改配置</button>
+              <button class="btn primary" :disabled="wcBusy || !wcBillDate" @click="runWechatSync">{{ wcBusy ? '拉取中…' : '拉取并导入' }}</button>
+            </div>
+          </div>
+          <div v-if="wcMsg" class="ap-msg" :class="{ err: wcMsgErr }">{{ wcMsg }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 淘宝开放平台 TOP：卖家已卖出订单（店铺收入） -->
+    <div v-if="tbOpen" class="imp-mask" @click.self="tbOpen = false">
+      <div class="imp-panel ap-panel" role="dialog" aria-modal="true" aria-label="淘宝账单同步">
+        <div class="imp-head">
+          <strong>淘宝同步</strong>
+          <span class="imp-sub">开放平台 TOP · 已卖出订单</span>
+          <button class="imp-x" @click="tbOpen = false">×</button>
+        </div>
+        <div class="ap-body">
+          <div v-if="!tbCfg.configured || tbEditing" class="ap-form">
+            <label>App Key<input v-model="tbCfg.appKey" placeholder="开放平台应用的 app_key" /></label>
+            <label>App Secret<input v-model="tbCfg.appSecret" :placeholder="tbCfg.hasSecret ? '（已保存，留空则不改）' : '粘贴 app_secret'" type="password" /></label>
+            <label>Session（access_token）<input v-model="tbCfg.session" :placeholder="tbCfg.hasSession ? '（已保存，留空则不改）' : '店铺授权后的 access_token'" type="password" /></label>
+            <div class="ap-guide">
+              <div class="ap-guide-h">需要准备（<a href="https://open.taobao.com" target="_blank" rel="noreferrer">淘宝开放平台</a>）</div>
+              <ol>
+                <li>用<b>店铺账号</b>在开放平台<b>创建应用</b>，拿到 <b>app_key</b> 与 <b>app_secret</b>。</li>
+                <li>为应用申请「交易」相关 API 权限（<b>taobao.trades.sold.get</b>）。</li>
+                <li>完成<b>店铺授权</b>，取得 <b>access_token</b>（即 session）填入。<b>access_token 有有效期</b>，过期需重新授权更新。</li>
+              </ol>
+            </div>
+            <div class="ap-tip">注：拉取的是你<b>店铺卖出</b>的订单（卖家收入）。买家个人购物账单官方无公开接口，无法自动同步。</div>
+            <div class="ap-actions">
+              <button v-if="tbCfg.configured && !tbEditing" class="btn ghost" @click="tbEditing = false">取消</button>
+              <button class="btn primary" :disabled="tbBusy" @click="saveTaobaoConfig">保存配置</button>
+            </div>
+          </div>
+          <div v-else class="ap-run">
+            <div class="ap-row">
+              <span>起</span>
+              <input v-model="tbFrom" type="date" />
+            </div>
+            <div class="ap-row">
+              <span>止</span>
+              <input v-model="tbTo" type="date" />
+            </div>
+            <div class="ap-actions">
+              <button class="btn ghost" @click="tbEditing = true">修改配置</button>
+              <button class="btn primary" :disabled="tbBusy || !tbFrom || !tbTo" @click="runTaobaoSync">{{ tbBusy ? '拉取中…' : '拉取并导入' }}</button>
+            </div>
+          </div>
+          <div v-if="tbMsg" class="ap-msg" :class="{ err: tbMsgErr }">{{ tbMsg }}</div>
         </div>
       </div>
     </div>
@@ -397,6 +502,107 @@ async function runAlipaySync() {
   finally { apBusy.value = false; }
 }
 
+// 微信商户账单（APIv3）
+const wcOpen = ref(false);
+const wcEditing = ref(false);
+const wcBusy = ref(false);
+const wcMsg = ref('');
+const wcMsgErr = ref(false);
+const wcKind = ref('fund');
+const wcBillDate = ref('');
+const wcCfg = reactive({ mchId: '', serialNo: '', apiPrivateKey: '', hasPrivateKey: false, configured: false });
+
+async function openWechat() {
+  wcOpen.value = true; wcMsg.value = ''; wcEditing.value = false;
+  try {
+    const r: any = await api.get('/ledger/wechat/config');
+    wcCfg.mchId = r?.mchId || ''; wcCfg.serialNo = r?.serialNo || '';
+    wcCfg.hasPrivateKey = !!r?.hasPrivateKey; wcCfg.configured = !!r?.configured;
+    wcCfg.apiPrivateKey = '';
+    if (!wcCfg.configured) wcEditing.value = true;
+  } catch (e) { wcMsg.value = '读取配置失败：' + (e instanceof Error ? e.message : String(e)); wcMsgErr.value = true; }
+}
+
+async function saveWechatConfig() {
+  wcBusy.value = true; wcMsg.value = ''; wcMsgErr.value = false;
+  try {
+    const body: any = { mchId: wcCfg.mchId, serialNo: wcCfg.serialNo };
+    if (wcCfg.apiPrivateKey.trim()) body.apiPrivateKey = wcCfg.apiPrivateKey.trim();
+    const r: any = await api.put('/ledger/wechat/config', body);
+    wcCfg.configured = !!r?.configured; wcCfg.hasPrivateKey = !!r?.configured; wcCfg.apiPrivateKey = '';
+    wcEditing.value = false;
+    wcMsg.value = '配置已保存'; wcMsgErr.value = false;
+  } catch (e) { wcMsg.value = '保存失败：' + (e instanceof Error ? e.message : String(e)); wcMsgErr.value = true; }
+  finally { wcBusy.value = false; }
+}
+
+async function runWechatSync() {
+  if (!wcBillDate.value) return;
+  wcBusy.value = true; wcMsg.value = ''; wcMsgErr.value = false;
+  try {
+    const r: any = await api.post('/ledger/wechat/sync', { kind: wcKind.value, billDate: wcBillDate.value });
+    if (r?.ok) {
+      wcMsg.value = `已导入 ${r.added || 0} 笔，跳过重复 ${r.dupSkipped || 0}，忽略非收支 ${r.skipped || 0}`;
+      wcMsgErr.value = false;
+      await load();
+    } else {
+      wcMsg.value = r?.error || '同步失败'; wcMsgErr.value = true;
+    }
+  } catch (e) { wcMsg.value = '同步失败：' + (e instanceof Error ? e.message : String(e)); wcMsgErr.value = true; }
+  finally { wcBusy.value = false; }
+}
+
+// 淘宝 TOP 已卖出订单
+const tbOpen = ref(false);
+const tbEditing = ref(false);
+const tbBusy = ref(false);
+const tbMsg = ref('');
+const tbMsgErr = ref(false);
+const tbFrom = ref('');
+const tbTo = ref('');
+const tbCfg = reactive({ appKey: '', appSecret: '', session: '', hasSecret: false, hasSession: false, configured: false });
+
+async function openTaobao() {
+  tbOpen.value = true; tbMsg.value = ''; tbEditing.value = false;
+  try {
+    const r: any = await api.get('/ledger/taobao/config');
+    tbCfg.appKey = r?.appKey || '';
+    tbCfg.hasSecret = !!r?.hasSecret; tbCfg.hasSession = !!r?.hasSession; tbCfg.configured = !!r?.configured;
+    tbCfg.appSecret = ''; tbCfg.session = '';
+    if (!tbCfg.configured) tbEditing.value = true;
+  } catch (e) { tbMsg.value = '读取配置失败：' + (e instanceof Error ? e.message : String(e)); tbMsgErr.value = true; }
+}
+
+async function saveTaobaoConfig() {
+  tbBusy.value = true; tbMsg.value = ''; tbMsgErr.value = false;
+  try {
+    const body: any = { appKey: tbCfg.appKey };
+    if (tbCfg.appSecret.trim()) body.appSecret = tbCfg.appSecret.trim();
+    if (tbCfg.session.trim()) body.session = tbCfg.session.trim();
+    const r: any = await api.put('/ledger/taobao/config', body);
+    tbCfg.configured = !!r?.configured; tbCfg.appSecret = ''; tbCfg.session = '';
+    tbEditing.value = false;
+    tbMsg.value = '配置已保存'; tbMsgErr.value = false;
+  } catch (e) { tbMsg.value = '保存失败：' + (e instanceof Error ? e.message : String(e)); tbMsgErr.value = true; }
+  finally { tbBusy.value = false; }
+}
+
+async function runTaobaoSync() {
+  if (!tbFrom.value || !tbTo.value) return;
+  tbBusy.value = true; tbMsg.value = ''; tbMsgErr.value = false;
+  try {
+    const r: any = await api.post('/ledger/taobao/sync', { from: tbFrom.value, to: tbTo.value });
+    if (r?.ok) {
+      tbMsg.value = `已导入 ${r.added || 0} 笔，跳过重复 ${r.dupSkipped || 0}（拉取 ${r.fetched || 0} 单）`;
+      tbMsgErr.value = false;
+      await load();
+    } else {
+      tbMsg.value = r?.error || '同步失败'; tbMsgErr.value = true;
+    }
+  } catch (e) { tbMsg.value = '同步失败：' + (e instanceof Error ? e.message : String(e)); tbMsgErr.value = true; }
+  finally { tbBusy.value = false; }
+}
+
 onMounted(load);
 </script>
 
@@ -499,7 +705,15 @@ onMounted(load);
 .ap-form { display: flex; flex-direction: column; gap: 10px; }
 .ap-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #93a0b6; }
 .ap-form input { background: rgba(0,0,0,.22); color: #e6ecf8; border: 1px solid rgba(255,255,255,.13); border-radius: 7px; padding: 7px 9px; font-size: 12.5px; }
+.ap-form textarea { background: rgba(0,0,0,.22); color: #e6ecf8; border: 1px solid rgba(255,255,255,.13); border-radius: 7px; padding: 7px 9px; font-size: 12px; font-family: ui-monospace, Consolas, monospace; resize: vertical; }
 .ap-tip { font-size: 11.5px; color: #7d889c; line-height: 1.5; }
+.ap-guide { background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.09); border-radius: 9px; padding: 9px 11px; }
+.ap-guide-h { font-size: 12px; color: #cfd8e8; font-weight: 600; margin-bottom: 5px; }
+.ap-guide-h a { color: #8fb0ff; text-decoration: none; }
+.ap-guide-h a:hover { text-decoration: underline; }
+.ap-guide ol { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
+.ap-guide li { font-size: 11.5px; color: #93a0b6; line-height: 1.55; }
+.ap-guide li b { color: #cfd8e8; font-weight: 600; }
 .ap-run { display: flex; flex-direction: column; gap: 12px; }
 .ap-row { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #cfd8e8; }
 .ap-row span { width: 64px; color: #93a0b6; flex: none; }
