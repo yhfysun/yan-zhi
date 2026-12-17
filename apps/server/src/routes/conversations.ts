@@ -570,7 +570,11 @@ router.get('/:id/context-breakdown', (req: Request, res: Response) => {
       try { for (const x of JSON.parse(convRow?.skill_ids_json || '[]')) ids.add(String(x)); } catch { /* 无挂载 */ }
       try { for (const x of JSON.parse(agentRow?.skill_ids || '[]')) ids.add(String(x)); } catch { /* 无挂载 */ }
       for (const sid of ids) {
-        const sk = db.prepare('SELECT body, enabled FROM skill WHERE id = ? AND (user_id = ? OR user_id IS NULL)').get(sid, userId) as any;
+        // ★ 口径必须与真正的技能注入查询一致（llm-task-manager 的
+        //   `WHERE id = ? AND (user_id = ? OR user_id IS NULL OR is_public = 1)`）。
+        //   内置技能种在 guest 名下靠 is_public=1 下发给所有登录用户；这里若漏掉
+        //   is_public，分段面板会把「实际已注入」的内置技能算成 0，与生效情况对不上。
+        const sk = db.prepare('SELECT body, enabled FROM skill WHERE id = ? AND (user_id = ? OR user_id IS NULL OR is_public = 1)').get(sid, userId) as any;
         if (!sk?.enabled) continue;
         // 与注入口径一致：truncateSkillBody 截断 2000 字 + 参考资料指针
         skillTokens += estimateTokens((sk.body || '').slice(0, 2400));

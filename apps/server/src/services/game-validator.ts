@@ -8,10 +8,11 @@
 import { createHash } from 'node:crypto';
 import vm from 'node:vm';
 import type { GameEvidenceDiagnostic } from '@yan-zhi/shared';
-import { getGameProject, GameStoreError, insertGameEvidence } from './game-project-store.js';
-import { listProjectFiles, readProjectTextFile } from './game-workspace-store.js';
+import { getGameProject, GameStoreError, insertGameEvidence, listGameAssets } from './game-project-store.js';
+import { listProjectFiles, readProjectTextFile, readProjectFile } from './game-workspace-store.js';
 import { computeFilesHash } from './game-revision-service.js';
 import { parseGameKnowledgeMap } from './game-knowledge-service.js';
+import { checkAssetsLedger } from './game-assets-ledger.js';
 
 export type GameDiagnosticSeverity = 'error' | 'warning' | 'info';
 
@@ -170,6 +171,27 @@ export function validateGameProject(projectId: string): GameValidationResult {
         fix: '补全 knowledge goal、K 编号、来源、边界说明和 skill misconception，或删除该文件并声明本游戏不验证知识规则',
       });
     }
+  }
+
+  // 6. 素材台账契约（design/assets.csv，融入 create-game-assets 纪律）：
+  //    孤儿素材 / Steam AI 披露 / 假透明（PNG 无 alpha）——见 game-assets-ledger.ts。
+  //    ★ DB 素材库（game_asset）里已登记的（如 capture_cover 的 assets/cover.png）
+  //      也算「已登记」，否则每个做过封面的工程都会被误报孤儿。
+  {
+    const ledgerText = readText('design/assets.csv');
+    let dbAssetPaths = new Set<string>();
+    try {
+      dbAssetPaths = new Set(listGameAssets(projectId).map((a) => a.path.replace(/\\/g, '/')));
+    } catch { /* 素材库读失败不阻断静态校验 */ }
+    const ledgerDiags = checkAssetsLedger({
+      csvText: ledgerText,
+      assetFilePaths: files.map((f) => f.path),
+      dbRegisteredPaths: dbAssetPaths,
+      readPng: (p) => {
+        try { return readProjectFile(projectId, p); } catch { return null; }
+      },
+    });
+    for (const d of ledgerDiags) diagnostics.push(d);
   }
 
   // 3. HTML 资源引用 + 禁外链；CSS url() + 禁外链

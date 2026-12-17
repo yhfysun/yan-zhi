@@ -21,6 +21,7 @@ import {
   insertGamePublication,
   listGameAssets,
   listGameAssetsMissingProvenance,
+  listGameAssetsMissingAiDisclosure,
 } from './game-project-store.js';
 import { listProjectFiles, readProjectFile } from './game-workspace-store.js';
 import { validateAndRecordGameProject } from './game-validator.js';
@@ -67,6 +68,15 @@ export function exportGamePackage(projectId: string): ExportGamePackageResult {
     });
   }
 
+  // 2b. Steam AI 披露审计：AI 生成/绘制的素材必须写 aiDisclosure 才能进发布构建。
+  //     对标 create-game-assets 的上架合规——AI 素材未披露直接卡住，不放到事后补救。
+  const aiUndisclosed = listGameAssetsMissingAiDisclosure(projectId);
+  if (aiUndisclosed.length) {
+    throw new GameStoreError('INVALID_INPUT', `AI 披露审计未通过：${aiUndisclosed.length} 个 AI 生成素材缺少披露说明（aiDisclosure）`, {
+      details: { assets: aiUndisclosed.map((a) => a.path) },
+    });
+  }
+
   // 3. 组包
   const files = listProjectFiles(projectId).filter((f) => {
     const p = f.path.replace(/\\/g, '/');
@@ -92,12 +102,16 @@ export function exportGamePackage(projectId: string): ExportGamePackageResult {
     `- 工程：${project.title}（${project.id}，revision ${project.currentRevision}）`,
     project.provenance ? `- 工程来源：${project.provenance.source}（许可 ${project.provenance.license}，作者 ${project.provenance.author}）` : '- 工程来源：原创',
     '',
-    '| 文件 | 来源 | 许可 | 作者 |',
-    '| --- | --- | --- | --- |',
-    ...assets.map((a) => `| ${a.path} | ${a.provenance?.source || '-'} | ${a.provenance?.license || '-'} | ${a.provenance?.author || '-'} |`),
+    '| 文件 | 来源 | 许可 | 作者 | AI |',
+    '| --- | --- | --- | --- | --- |',
+    ...assets.map((a) => `| ${a.path} | ${a.provenance?.source || '-'} | ${a.provenance?.license || '-'} | ${a.provenance?.author || '-'} | ${a.provenance?.aiGenerated ? (a.provenance.aiDisclosure || '是（未披露）') : '-'} |`),
     '',
     '第三方代码/模板基于 Apache-2.0 等许可移植，来源记录见工程 provenance 与 build/game-studio/NOTICE.md。',
   ];
+  const aiAssets = assets.filter((a) => a.provenance?.aiGenerated);
+  if (aiAssets.length) {
+    creditLines.push('', '## AI 生成素材披露', '', ...aiAssets.map((a) => `- ${a.path}：${a.provenance?.aiDisclosure || '（未披露）'}`));
+  }
   zip.addFile('CREDITS.md', Buffer.from(creditLines.join('\n'), 'utf8'));
 
   // 4. 内容哈希 → RELEASE.md + zip 落盘

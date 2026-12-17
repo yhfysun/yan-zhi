@@ -230,6 +230,13 @@ export interface GameAssetProvenance {
   license: string;
   author: string;
   modifications?: string;
+  /** 该素材是否由 AI 生成/绘制（Steam 等平台上架需 AI 披露）。默认 false。 */
+  aiGenerated?: boolean;
+  /**
+   * AI 披露说明（对标 create-game-assets 的 Steam AI disclosure 纪律）：
+   * 预生成素材还是运行时实时生成、用了什么工具、玩家可见性。aiGenerated=true 时必填。
+   */
+  aiDisclosure?: string;
 }
 
 /** 素材登记：无许可信息的资产不能进入发布构建（plan.md Task 7.1） */

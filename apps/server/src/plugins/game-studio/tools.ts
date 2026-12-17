@@ -13,8 +13,14 @@ import {
   getGameProject,
   listGameProjects,
   listGameRevisions,
+  registerGameAsset,
+  listGameAssets,
+  listGameAssetsMissingProvenance,
+  listGameAssetsMissingAiDisclosure,
 } from '../../services/game-project-store.js';
-import { listProjectFiles, readProjectTextFile } from '../../services/game-workspace-store.js';
+import { listProjectFiles, readProjectTextFile, readProjectFile } from '../../services/game-workspace-store.js';
+import { checkSteamBuildVdf } from '../../services/steam-build-check.js';
+import { checkAssetsLedger } from '../../services/game-assets-ledger.js';
 import { writeProjectRevision } from '../../services/game-revision-service.js';
 import { validateAndRecordGameProject } from '../../services/game-validator.js';
 import { exportGamePackage } from '../../services/game-export-service.js';
@@ -28,7 +34,7 @@ import {
 import { runGroundTruth } from '../../services/game-groundtruth-service.js';
 import { runGameVerification } from '../../services/game-verify-service.js';
 import { runAgentArena } from '../../services/game-env-service.js';
-import { createBlankCanvas2DScaffold, createBlankGodot2DScaffold } from './scaffold.js';
+import { createBlankCanvas2DScaffold, createBlankGodot2DScaffold, createBlankUnityScaffold, createBlankUnrealScaffold, createBlankCocosScaffold } from './scaffold.js';
 import { listGameTemplates, getGameTemplate } from '../../services/game-project-store.js';
 import { listTemplateFiles, readTemplateFile } from '../../services/game-template-store.js';
 import {
@@ -128,12 +134,12 @@ export function registerGameProjectTools(ctx: PluginContext): void {
   // ===== 写入面（全部走版本服务：乐观锁 + 幂等 + 快照） =====
   ctx.registerTool({
     name: 'game_project_create',
-    description: '创建游戏工程（默认 Canvas 2D；engine=godot 时生成可在官方 Godot 中打开并导出的最小 2D 工程）',
+    description: '创建游戏工程（默认 Canvas 2D；engine=godot/unity/unreal/cocos 时生成可在对应官方编辑器打开、可被 game_target_build 驱动的最小骨架）',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', description: '工程名称' },
-        engine: { type: 'string', enum: ['canvas', 'godot'], description: '引擎，默认 canvas；Cocos Creator 工程走导入' },
+        engine: { type: 'string', enum: ['canvas', 'godot', 'unity', 'unreal', 'cocos'], description: '引擎，默认 canvas' },
         orientation: { type: 'string', enum: ['landscape', 'portrait'], description: '画幅，默认 landscape' },
         gameRef: { type: 'string', description: '知识游戏稳定绑定（可选，[a-z0-9][a-z0-9._-]* ≤64，全局唯一；重复绑定返回 409）' },
         requestId: { type: 'string', description: '幂等请求 ID' },
@@ -142,23 +148,30 @@ export function registerGameProjectTools(ctx: PluginContext): void {
     },
     execute: async (args) => {
       try {
-        const engine = args.engine === 'godot' ? 'godot' : 'canvas';
+        const ENGINE_IDS = ['canvas', 'godot', 'unity', 'unreal', 'cocos'] as const;
+        type EngineId = typeof ENGINE_IDS[number];
+        const engine: EngineId = (ENGINE_IDS as readonly string[]).includes(String(args.engine)) ? (args.engine as EngineId) : 'canvas';
+        const runtimeOf: Record<EngineId, string> = { canvas: 'canvas2d', godot: 'external-godot', unity: 'external-unity', unreal: 'external-unreal', cocos: 'external-cocos' };
         const manifest = createGameProject({
           title: String(args.title || ''),
-          runtime: engine === 'godot' ? 'external-godot' : 'canvas2d',
+          runtime: runtimeOf[engine] as any,
           engine,
           orientation: args.orientation === 'portrait' ? 'portrait' : 'landscape',
           gameRef: typeof args.gameRef === 'string' ? args.gameRef : null,
           userId: 'guest',
         });
         try {
+          const m = { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt };
+          const files = engine === 'godot' ? createBlankGodot2DScaffold({ manifest: m })
+            : engine === 'unity' ? createBlankUnityScaffold({ manifest: m })
+            : engine === 'unreal' ? createBlankUnrealScaffold({ manifest: m })
+            : engine === 'cocos' ? createBlankCocosScaffold({ manifest: m })
+            : createBlankCanvas2DScaffold({ manifest: m });
           const result = writeProjectRevision({
             projectId: manifest.id,
             expectedRevision: 0,
-            summary: engine === 'godot' ? '创建 Godot 2D 工程脚手架' : '创建空白工程',
-            files: engine === 'godot'
-              ? createBlankGodot2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } })
-              : createBlankCanvas2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } }),
+            summary: engine === 'canvas' ? '创建空白工程' : `创建 ${engine} 工程脚手架`,
+            files,
             requestId: optionalStr(args.requestId) ?? null,
           });
           return textResult({ project: getGameProject(manifest.id), revision: result.revision });
@@ -483,6 +496,200 @@ export function registerGameProjectTools(ctx: PluginContext): void {
     execute: async (args) => {
       try {
         return textResult(exportGamePackage(String(args.projectId)));
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  // 素材台账写入面（DB game_asset）。没有这个入口，listGameAssetsMissingAiDisclosure
+  // 与发布闸门里的 AI 披露审计就永远是空结果 —— 等于写了不生效。
+  ctx.registerTool({
+    name: 'game_asset_register',
+    description:
+      '把素材登记进素材台账（game_asset）：来源/许可/作者/改动说明，以及 AI 生成标记与 AI 披露说明。新增任何外部素材、或使用了 AI 生成的素材，都必须调用它登记——发布闸门会按这张表拦「来源缺失」与「AI 素材未披露」。path 必须是工程内真实存在的文件；只登记引用信息，不传密码/Cookie',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        assets: {
+          type: 'array',
+          description: '要登记的素材项，可一次批量',
+          items: {
+            type: 'object',
+            properties: {
+              path: { type: 'string', description: '工程相对路径，如 assets/player.png' },
+              kind: { type: 'string', enum: ['image', 'audio', 'font', 'model', 'video', 'other'] },
+              source: { type: 'string', description: '来源：URL / 自制 / 素材包名 / 上游仓库名' },
+              license: { type: 'string', description: '许可证，如 CC0、Apache-2.0、自有版权' },
+              author: { type: 'string' },
+              modifications: { type: 'string', description: '对原素材做了什么改动' },
+              aiGenerated: { type: 'boolean', description: '是否由 AI 生成/绘制（Steam 上架需披露）' },
+              aiDisclosure: {
+                type: 'string',
+                description: 'aiGenerated=true 时必填：用的什么模型/工具、预生成还是运行时实时生成、玩家可见性',
+              },
+            },
+            required: ['path'],
+          },
+        },
+      },
+      required: ['projectId', 'assets'],
+    },
+    execute: async (args) => {
+      try {
+        const projectId = String(args.projectId);
+        const items = Array.isArray(args.assets) ? (args.assets as Array<Record<string, unknown>>) : [];
+        if (!items.length) {
+          return textResult({ ok: false, error: { code: 'INVALID_INPUT', message: 'assets 不能为空' } });
+        }
+        const sizeOf = new Map(
+          listProjectFiles(projectId).map((f) => [String(f.path).replace(/\\/g, '/'), Number(f.size) || 0]),
+        );
+        const registered: Array<Record<string, unknown>> = [];
+        const rejected: Array<{ path: string; reason: string }> = [];
+        for (const item of items) {
+          const rel = String(item?.path || '').trim().replace(/\\/g, '/');
+          if (!rel || rel.includes('..') || rel.startsWith('/')) {
+            rejected.push({ path: rel, reason: '非法路径（必须是工程内相对路径）' });
+            continue;
+          }
+          if (!sizeOf.has(rel)) {
+            rejected.push({ path: rel, reason: '工程内不存在该文件（先 game_project_write_files 落盘再登记）' });
+            continue;
+          }
+          const aiGenerated = item.aiGenerated === true;
+          const aiDisclosure = String(item.aiDisclosure || '').trim();
+          if (aiGenerated && !aiDisclosure) {
+            rejected.push({
+              path: rel,
+              reason: 'aiGenerated=true 必须同时给 aiDisclosure（模型/工具、预生成或实时生成、玩家可见性）',
+            });
+            continue;
+          }
+          const kind = ['image', 'audio', 'font', 'model', 'video', 'other'].includes(String(item.kind))
+            ? (String(item.kind) as 'image')
+            : undefined;
+          const record = registerGameAsset({
+            projectId,
+            path: rel,
+            kind,
+            size: sizeOf.get(rel),
+            // 留空就存 null，让 listGameAssetsMissingProvenance 真能拦；
+            // 填「未说明」之类的占位会把空登记骗过闸门 = 假生效。
+            provenance: {
+              source: String(item.source || '').trim() || (aiGenerated ? 'AI 生成' : ''),
+              license: String(item.license || '').trim(),
+              author: String(item.author || '').trim(),
+              modifications: String(item.modifications || '').trim() || undefined,
+              aiGenerated,
+              aiDisclosure: aiDisclosure || undefined,
+            },
+          });
+          registered.push({
+            path: record.path,
+            kind: record.kind,
+            size: record.size,
+            source: record.provenance?.source ?? null,
+            license: record.provenance?.license ?? null,
+            aiGenerated: record.provenance?.aiGenerated === true,
+          });
+        }
+        const missingProvenance = listGameAssetsMissingProvenance(projectId);
+        const missingAiDisclosure = listGameAssetsMissingAiDisclosure(projectId);
+        return textResult({
+          ok: rejected.length === 0,
+          registered,
+          rejected,
+          remaining: {
+            missingProvenance: missingProvenance.map((a) => a.path),
+            missingAiDisclosure: missingAiDisclosure.map((a) => a.path),
+          },
+          note: '台账已登记后仍要用 game_project_export / game_target_upload 过闸门；DB 登记与 design/assets.csv 是两套登记面，任一登记即算已登记',
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_asset_audit',
+    description:
+      '素材台账自查（只读，与发布闸门口径完全一致）：DB 侧缺来源/许可、AI 素材未披露；CSV 侧（design/assets.csv）孤儿素材、假透明（标了 transparent 但 PNG 实际无 alpha 通道，或有通道却每像素全不透明＝烤了背景）。发布/提审前先跑它，把缺项列成给用户看的清单',
+    inputSchema: {
+      type: 'object',
+      properties: { projectId: { type: 'string' } },
+      required: ['projectId'],
+    },
+    execute: async (args) => {
+      try {
+        const projectId = String(args.projectId);
+        const files = listProjectFiles(projectId);
+        const dbAssets = listGameAssets(projectId);
+        const dbRegisteredPaths = new Set(dbAssets.map((a) => String(a.path).replace(/\\/g, '/')));
+        let csvText: string | null = null;
+        try {
+          csvText = readProjectTextFile(projectId, 'design/assets.csv');
+        } catch {
+          csvText = null;
+        }
+        const ledgerDiags = checkAssetsLedger({
+          csvText,
+          assetFilePaths: files.map((f) => f.path),
+          dbRegisteredPaths,
+          readPng: (p) => {
+            try {
+              return readProjectFile(projectId, p);
+            } catch {
+              return null;
+            }
+          },
+        });
+        return textResult({
+          ok: true,
+          db: {
+            registered: dbAssets.length,
+            missingProvenance: listGameAssetsMissingProvenance(projectId).map((a) => a.path),
+            missingAiDisclosure: listGameAssetsMissingAiDisclosure(projectId).map((a) => a.path),
+          },
+          csv: { exists: csvText !== null, diagnostics: ledgerDiags },
+        });
+      } catch (error) {
+        return errorResult(error);
+      }
+    },
+  });
+
+  ctx.registerTool({
+    name: 'game_steam_build_check',
+    description: 'Steam 上传前的 AppBuild VDF 静态预检（移植 check_steam_build.py 核心）：查 AppID/DepotID 数值、Depots 是否为空、depot 脚本是否存在、DepotID 与键是否一致、ContentRoot/FileMapping。默认扫描工程内 evidence/releases/**/app_build.vdf，也可指定 path。只读，不跑 steamcmd、不上传',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        projectId: { type: 'string' },
+        path: { type: 'string', description: '可选：指定 app_build.vdf 的工程相对路径；不传则自动扫描' },
+      },
+      required: ['projectId'],
+    },
+    execute: async (args) => {
+      try {
+        const projectId = String(args.projectId);
+        const files = listProjectFiles(projectId).map((f) => f.path.replace(/\\/g, '/'));
+        const target = args.path
+          ? String(args.path)
+          : files.find((p) => /(^|\/)app_build\.vdf$/i.test(p));
+        if (!target) {
+          return textResult({ ok: false, problems: [{ code: 'app-build-vdf-not-found', message: '工程内未找到 app_build.vdf（可先 game_target_upload 生成，或用 path 指定）' }] });
+        }
+        const dir = target.includes('/') ? target.slice(0, target.lastIndexOf('/')) : '';
+        const appText = readProjectTextFile(projectId, target);
+        // depot 脚本与 app_build.vdf 同目录；用文件名解析回工程路径读取
+        const result = checkSteamBuildVdf(appText, (fileName) => {
+          const rel = dir ? `${dir}/${fileName}` : fileName;
+          return files.includes(rel) ? readProjectTextFile(projectId, rel) : null;
+        });
+        return textResult({ ...result, checkedFile: target });
       } catch (error) {
         return errorResult(error);
       }

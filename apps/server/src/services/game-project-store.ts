@@ -450,11 +450,12 @@ export function registerGameAsset(input: {
   if (!getProjectRow(input.projectId)) throw new GameStoreError('NOT_FOUND', `工程不存在：${input.projectId}`);
   const id = `ga_${randomUUID().replace(/-/g, '')}`;
   db.prepare(
-    `INSERT INTO game_asset (id, project_id, path, kind, size, source, license, author, modifications, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `INSERT INTO game_asset (id, project_id, path, kind, size, source, license, author, modifications, ai_generated, ai_disclosure, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT (project_id, path) DO UPDATE SET
        kind = excluded.kind, size = excluded.size, source = excluded.source,
-       license = excluded.license, author = excluded.author, modifications = excluded.modifications`,
+       license = excluded.license, author = excluded.author, modifications = excluded.modifications,
+       ai_generated = excluded.ai_generated, ai_disclosure = excluded.ai_disclosure`,
   ).run(
     id,
     input.projectId,
@@ -465,6 +466,8 @@ export function registerGameAsset(input: {
     input.provenance?.license ?? null,
     input.provenance?.author ?? null,
     input.provenance?.modifications ?? null,
+    input.provenance?.aiGenerated ? 1 : 0,
+    input.provenance?.aiDisclosure ?? null,
     Date.now(),
   );
   const row = db.prepare('SELECT * FROM game_asset WHERE project_id = ? AND path = ?').get(input.projectId, relPath) as Record<string, unknown>;
@@ -473,7 +476,14 @@ export function registerGameAsset(input: {
 
 function rowToAsset(row: Record<string, unknown>): GameAssetRecord {
   const provenance = row.source || row.license || row.author
-    ? { source: String(row.source || ''), license: String(row.license || ''), author: String(row.author || ''), modifications: row.modifications ? String(row.modifications) : undefined }
+    ? {
+        source: String(row.source || ''),
+        license: String(row.license || ''),
+        author: String(row.author || ''),
+        modifications: row.modifications ? String(row.modifications) : undefined,
+        aiGenerated: Number(row.ai_generated || 0) === 1,
+        aiDisclosure: row.ai_disclosure ? String(row.ai_disclosure) : undefined,
+      }
     : null;
   return {
     id: String(row.id),
@@ -494,6 +504,17 @@ export function listGameAssets(projectId: string): GameAssetRecord[] {
 /** 发布前审计：这些资产缺许可信息，不能进入发布构建（plan.md Task 7.1） */
 export function listGameAssetsMissingProvenance(projectId: string): GameAssetRecord[] {
   return listGameAssets(projectId).filter((a) => !a.provenance || !a.provenance.source || !a.provenance.license || !a.provenance.author);
+}
+
+/**
+ * 发布前审计（Steam AI 披露纪律，融入 create-game-assets）：
+ * 由 AI 生成/绘制的素材必须写 aiDisclosure（工具、预生成还是实时生成、玩家可见性），
+ * 否则不能进入发布构建——上架 Steam/itch 时这是硬性合规项，不能事后补。
+ */
+export function listGameAssetsMissingAiDisclosure(projectId: string): GameAssetRecord[] {
+  return listGameAssets(projectId).filter(
+    (a) => a.provenance?.aiGenerated && !(a.provenance.aiDisclosure || '').trim(),
+  );
 }
 
 export function deleteGameAsset(projectId: string, assetPath: string): boolean {

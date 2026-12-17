@@ -2,6 +2,39 @@
 // 所有路径都是工程内相对路径，经 GameWorkspaceStore 的安全校验落盘。
 import type { WorkspaceFileInput } from '../../services/game-workspace-store.js';
 import type { GameProjectManifest } from '@yan-zhi/shared';
+import { GAMEDEV_SKILLS_CATALOG_MD } from '../../skills/gamedev-skills.generated.js';
+import { GAMEDEV_ENGINE_SKILLS } from '../../skills/gamedev-engine-skills.generated.js';
+
+/** 某引擎的专项 gamedev 技能（按需参考）；无对应组（canvas/cocos）返回空。 */
+function engineSkillsOf(engine: string | undefined): Array<{ slug: string; name: string; description: string; md: string }> {
+  if (!engine) return [];
+  return GAMEDEV_ENGINE_SKILLS[engine] || [];
+}
+
+/**
+ * 引擎专项技能落盘（方案 A）：把该引擎的整篇 SKILL.md 写进 `design/gamedev-skills/`，供按需 file_read。
+ * 不挂 agent.skill_ids、不进 builtinSkillDefaults → 不自动注入 → Web 工程零污染（canvas 返回空）。
+ */
+function ENGINE_SKILL_FILES(engine: string | undefined, _manifest: GameProjectManifest): WorkspaceFileInput[] {
+  return engineSkillsOf(engine).map((s) => ({
+    path: `design/gamedev-skills/${s.slug}.md`,
+    content: `<!-- gamedev ${engine} 专项（awesome-gamedev-agent-skills, Apache-2.0）：按需参考，不自动注入 -->\n\n${s.md}\n`,
+  }));
+}
+
+/** 给 design/skills.md 追加「本引擎可用（按需参考）」段。 */
+function engineSkillsCatalogSection(engine: string | undefined): string {
+  const list = engineSkillsOf(engine);
+  if (!list.length) return '';
+  return [
+    '',
+    `## 本引擎专项技能（${engine}）—— 按需参考，不自动注入`,
+    '',
+    `> 已随工程落盘到 \`design/gamedev-skills/<slug>.md\`，用 game_project_read_file / file_read 取用。`,
+    ...list.map((s) => `- **${s.name}** ｜ ${(s.description || '').slice(0, 80)}`),
+    '',
+  ].join('\n');
+}
 
 export interface ScaffoldInput {
   manifest: GameProjectManifest;
@@ -151,14 +184,22 @@ const PLAN_MD = `# 制作计划
 - 修改后用校验工具验证，不要只凭“写完了”。
 `;
 
-const ASSETS_CSV = `path,kind,source,license,author
-assets/README.txt,other,original,CC0,言智原创
+const ASSETS_CSV = `path,kind,source,license,author,ai_generated,disclosed,transparent
+assets/README.txt,other,original,CC0,言智原创,,否,
 `;
 
 const ASSETS_README = `素材目录。
 
 每个进入发布构建的素材都必须在 design/assets.csv 与系统素材库中登记
 source / license / author（见 ADR-0002 与模板许可元数据规范）。
+
+design/assets.csv 列：path,kind,source,license,author,ai_generated,disclosed,transparent
+- ai_generated=是 时，disclosed 必须写清 AI 工具、预生成还是实时生成、玩家可见性
+  （Steam / itch 上架的 AI 披露硬要求，缺失会被静态校验以 ASSET_AI_UNDISCLOSED 拦下，导出随之失败）。
+- transparent=是 时，对应 PNG 必须真有 alpha 通道；校验器会读 IHDR 判断，
+  没有 alpha 会报 ASSET_FAKE_TRANSPARENCY（生成图常把棋盘格背景烤进像素＝假透明）。
+- 出现在 assets/ 下却没登记的素材文件会报 ASSET_UNREGISTERED。
+- 空白行的 disclosed 默认「否」，README 这类非 AI 素材无需披露。
 `;
 
 const VERIFICATION_MD = `# 验证记录
@@ -249,18 +290,38 @@ window.__yzGameTestHooks = {
 - 上架策展目录（对标 GameHub）需中英双语：用 GET /localization 检测，缺 en 会给 \`L10N_EN_MISSING\`。
 `;
 
+/** 所有引擎脚手架共用的 design/ 文档 + 素材目录登记（引擎专项技能在 gamedevEngineSkillFiles 里追加）。 */
+function sharedDesignFiles(manifest: GameProjectManifest, runtimeOverride?: string, engine?: string): WorkspaceFileInput[] {
+  const m = runtimeOverride ? { ...manifest, runtime: runtimeOverride as GameProjectManifest['runtime'] } : manifest;
+  const skillsMd = GAMEDEV_SKILLS_CATALOG_MD + engineSkillsCatalogSection(engine);
+  return [
+    { path: 'design/brief.md', content: briefMd(m) },
+    { path: 'design/plan.md', content: PLAN_MD },
+    { path: 'design/assets.csv', content: ASSETS_CSV },
+    { path: 'design/knowledge.md', content: KNOWLEDGE_MD },
+    { path: 'design/skills.md', content: skillsMd },
+    { path: 'assets/README.txt', content: ASSETS_README },
+    { path: 'design/verification.md', content: VERIFICATION_MD },
+  ];
+}
+
+/**
+ * 按工程引擎下盘「gamedev 引擎专项技能」整篇 SKILL.md 到工程目录（方案 A：按需参考、零污染）。
+ * 只有匹配工程引擎的技能会落盘，Web 工程不会拿到 Unity/Godot 专项；模型用 game_project_read_file /
+ * file_read 按需取用，不进任何内置 agent 的 skill_ids（不自动注入）。见 gamedev-skills.generated.ts。
+ */
+export function gamedevEngineSkillFiles(engine: string | undefined, manifest: GameProjectManifest): WorkspaceFileInput[] {
+  return ENGINE_SKILL_FILES(engine, manifest);
+}
+
 /** 生成空白 Canvas 2D 工程的全部初始文件（作为 revision 1 提交） */
 export function createBlankCanvas2DScaffold({ manifest }: ScaffoldInput): WorkspaceFileInput[] {
   return [
     { path: 'game.json', content: manifestJson(manifest) },
     { path: manifest.entry || 'index.html', content: indexHtml(manifest) },
     { path: 'src/main.js', content: mainJs(manifest) },
-    { path: 'design/brief.md', content: briefMd(manifest) },
-    { path: 'design/plan.md', content: PLAN_MD },
-    { path: 'design/assets.csv', content: ASSETS_CSV },
-    { path: 'design/knowledge.md', content: KNOWLEDGE_MD },
-    { path: 'assets/README.txt', content: ASSETS_README },
-    { path: 'design/verification.md', content: VERIFICATION_MD },
+    ...sharedDesignFiles(manifest),
+    ...gamedevEngineSkillFiles(manifest.engine || 'canvas', manifest),
   ];
 }
 
@@ -417,11 +478,63 @@ export function createBlankGodot2DScaffold({ manifest }: ScaffoldInput): Workspa
     { path: 'main.tscn', content: godotMainScene(manifest) },
     { path: 'scripts/main.gd', content: godotMainScript(manifest) },
     { path: 'export_presets.cfg', content: godotExportPresets() },
-    { path: 'design/brief.md', content: briefMd({ ...manifest, runtime: 'external-godot' }) },
-    { path: 'design/plan.md', content: PLAN_MD },
-    { path: 'design/assets.csv', content: ASSETS_CSV },
-    { path: 'design/knowledge.md', content: KNOWLEDGE_MD },
-    { path: 'assets/README.txt', content: ASSETS_README },
-    { path: 'design/verification.md', content: VERIFICATION_MD },
+    ...sharedDesignFiles(manifest, 'external-godot', 'godot'),
+    ...gamedevEngineSkillFiles('godot', manifest),
   ];
 }
+
+// ── 外部引擎起步工程（对标 Godot 的骨架 + setup 文档；真实构建/打开需本机装对应编辑器）──
+// 这些工程生成「可在官方编辑器打开、可被 game_target_build 命令行驱动」的最小骨架，
+// 玩法/场景/资源由 Agent 后续在同一份受版本管理的工程里补；构建产物与哈希由导出链路记录。
+
+function sanitizeEngineName(title: string): string {
+  const ascii = (title || 'Game').replace(/[^0-9A-Za-z_]/g, '');
+  const safe = ascii.replace(/^[0-9]+/, '');
+  return safe || 'Game';
+}
+
+/** Unity：ProjectVersion + Packages/manifest + 一个 MonoBehaviour 入口 + 打开/构建说明。 */
+export function createBlankUnityScaffold({ manifest }: ScaffoldInput): WorkspaceFileInput[] {
+  const proj = sanitizeEngineName(manifest.title);
+  return [
+    { path: 'game.json', content: manifestJson(manifest) },
+    { path: 'ProjectSettings/ProjectVersion.txt', content: 'm_EditorVersion: 2022.3.62f1\nc=1\n' },
+    { path: 'Packages/manifest.json', content: JSON.stringify({ dependencies: { 'com.unity.2d.sprite': '1.0.0', 'com.unity.ugui': '1.0.0' } }, null, 2) },
+    {
+      path: 'Assets/Scripts/GameMain.cs',
+      content: `using UnityEngine;\n\n/// <summary>${proj} 入口占位脚本（受版本管理，由官方 Unity 命令行构建）。</summary>\npublic class GameMain : MonoBehaviour\n{\n    public float speed = 4f;\n\n    void Update()\n    {\n        var h = Input.GetAxis("Horizontal");\n        var v = Input.GetAxis("Vertical");\n        transform.position += new Vector3(h, v, 0) * (speed * Time.deltaTime);\n    }\n}\n`,
+    },
+    { path: 'design/unity-setup.md', content: `# Unity 工程打开与构建\n\n- 用 Unity Hub 以 **2022.3 LTS** 打开本目录（首次会生成 Library/ 与默认场景）。\n- 打开后新建场景，把 \`Assets/Scripts/GameMain.cs\` 挂到一个 GameObject 上；资源放 \`Assets/\`。\n- 命令行构建走 \`game_target_build\`（需本机安装 Unity 编辑器与 License）；\`Unity -batchmode -quit -projectPath . -buildTarget ...\`。\n- 素材按 Web 同款纪律登记进 \`design/assets.csv\`（含 AI 披露 / 透明）。\n` },
+    ...sharedDesignFiles(manifest, 'external-unity', 'unity'),
+    ...gamedevEngineSkillFiles('unity', manifest),
+  ];
+}
+
+/** Unreal：.uproject + 一个 C++ 模块骨架 + 右键生成工程文件说明。 */
+export function createBlankUnrealScaffold({ manifest }: ScaffoldInput): WorkspaceFileInput[] {
+  const proj = sanitizeEngineName(manifest.title);
+  return [
+    { path: 'game.json', content: manifestJson(manifest) },
+    { path: `${proj}.uproject`, content: JSON.stringify({ EngineAssociation: '5.4', Modules: [{ Name: proj, Type: 'Runtime', LoadingPhase: 'Default' }], Plugins: [] }, null, 2) },
+    { path: `Source/${proj}/${proj}.Build.cs`, content: `using UnrealBuildTool;\n\npublic class ${proj}ModuleRules : ModuleRules\n{\n    public ${proj}ModuleRules(ReadOnlyTargetRules Target) : base(Target)\n    {\n        PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;\n        PublicDependencyModuleNames.AddRange(new string[] { "Core", "CoreUObject", "Engine", "InputCore" });\n    }\n}\n` },
+    { path: `Source/${proj}/${proj}.cpp`, content: `#include "CoreMinimal.h"\n\n// ${proj} — 受版本管理的最小 Unreal C++ 模块占位。\n// 在编辑器中创建 GameMode/关卡；构建走 game_target_build（需本机 Unreal 引擎与 UBT）。\n` },
+    { path: 'design/unreal-setup.md', content: `# Unreal 工程打开与构建\n\n- 右键 \`${proj}.uproject\` → Switch Unreal Engine version / Generate Visual Studio project files。\n- 打开后创建 GameMode 与关卡；玩法在编辑器或 C++ 内补。\n- 命令行构建走 \`game_target_build\`（需本机 Unreal Engine + UnrealBuildTool）。\n- 素材登记 \`design/assets.csv\`（AI 披露 / 透明纪律同 Web）。\n` },
+    ...sharedDesignFiles(manifest, 'external-unreal', 'unreal'),
+    ...gamedevEngineSkillFiles('unreal', manifest),
+  ];
+}
+
+/** Cocos Creator：package.json + tsconfig + 一个组件脚本 + 打开说明。 */
+export function createBlankCocosScaffold({ manifest }: ScaffoldInput): WorkspaceFileInput[] {
+  const proj = sanitizeEngineName(manifest.title);
+  return [
+    { path: 'game.json', content: manifestJson(manifest) },
+    { path: 'package.json', content: JSON.stringify({ name: proj, uuid: `cocos-${proj}`, version: '1.0.0', creator: { version: '3.8.3' }, type: '2d' }, null, 2) },
+    { path: 'tsconfig.json', content: JSON.stringify({ extends: './temp/tsconfig.cocos.json', compilerOptions: { strict: false } }, null, 2) },
+    { path: 'assets/scripts/GameMain.ts', content: `import { _decorator, Component } from 'cc';\nconst { ccclass } = _decorator;\n\n/** ${proj} 入口组件占位（受版本管理，由官方 Cocos Creator 构建）。 */\n@cclass('GameMain')\nexport class GameMain extends Component {\n    start() {}\n    update(dt: number) {}\n}\n` },
+    { path: 'design/cocos-setup.md', content: `# Cocos Creator 工程打开与构建\n\n- 用 Cocos Creator **3.8.x** 打开本目录，新建场景并挂 \`assets/scripts/GameMain.ts\`。\n- 构建 Web/原生包走 \`game_target_build\`（需本机 Cocos Creator 与对应构建服务）。\n- 素材登记 \`design/assets.csv\`（AI 披露 / 透明纪律同 Web）。\n` },
+    ...sharedDesignFiles(manifest, 'external-cocos', 'cocos'),
+    ...gamedevEngineSkillFiles('cocos', manifest),
+  ];
+}
+

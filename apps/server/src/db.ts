@@ -49,6 +49,8 @@ import { createLogger } from './services/logger.js';
 import { BROWSER_NAV_STREAK_LIMIT, DEFAULT_AGENT_PARAMS } from './constants.js';
 // 剪映剪辑 skill 的参考文件（由 scripts/sync-jianying-skill-seed.cjs 从 .claude/skills 生成）
 import { JIANYING_SKILL_FILES } from './skills/jianying-editing-files.generated.js';
+// 游戏工作室自研技能种子（由 scripts/sync-gamedev-skills-seed.cjs 从第三方 awesome-gamedev-agent-skills 生成，Apache-2.0）
+import { GAMEDEV_SKILL_SEEDS } from './skills/gamedev-skills.generated.js';
 const logger = createLogger('db');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1457,6 +1459,12 @@ try {
   try { db.exec('ALTER TABLE skill ADD COLUMN is_public INTEGER NOT NULL DEFAULT 0'); } catch {}
   // 默认管理员（2026-11-01）：1 = 首次登录未改密码，除改密/登出外所有接口 403
   try { db.exec('ALTER TABLE user ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0'); } catch {}
+  // 注册资料与联系方式验证状态（2026-12-16）：邮箱走验证码，手机暂时保留未验证标识。
+  try { db.exec('ALTER TABLE user ADD COLUMN display_name TEXT'); } catch {}
+  try { db.exec('ALTER TABLE user ADD COLUMN phone TEXT'); } catch {}
+  try { db.exec('ALTER TABLE user ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0'); } catch {}
+  try { db.exec('ALTER TABLE user ADD COLUMN phone_verified INTEGER NOT NULL DEFAULT 0'); } catch {}
+  try { db.exec('ALTER TABLE user ADD COLUMN updated_at INTEGER'); } catch {}
   // 用户额度（2026-11-01）：LLM 成本上限（元）——NULL = 不限。超限后 LLM 调用被拒（QUOTA_EXCEEDED）。
   try { db.exec('ALTER TABLE user ADD COLUMN quota_cost_cny REAL'); } catch {}
   // 资源定向授权 ACL（2026-11-01）：agent/model/skill/tool/platform/plugin 逐个授权给指定用户
@@ -6335,14 +6343,28 @@ theme
 → 完整 JSON 示例、chart spec 字段、.ydash 看板结构与信息图语法：references/document-schema.md`,
       filesJson: JSON.stringify(DOCUMENT_TYPE_FILES),
     },
+  // 游戏工作室 · 引擎无关玩法方法论 + three.js/Web 专项（32 条，生成物，Apache-2.0 来源见
+  // build/game-studio/NOTICE.md）。按角色挂在游戏工作室内置智能体的 skill_ids 上，
+  // 命中 triggers 才注入正文；未命中只进「可用 Skills」索引。上游 Godot/Unity/Unreal/Roblox
+  // 原生引擎技能不移植（我们的构建与验收链路不驱动那些工具链）。
+  ...GAMEDEV_SKILL_SEEDS,
   ];
 
 // 批量 upsert 内置 skill：仅插入缺项 + 标记 source='builtin'，不覆盖用户改动的 body。
+//
+// ★ is_public 必须为 1（2026-12-17 修）：提示词注入查的是
+//   `WHERE id = ? AND (user_id = ? OR user_id IS NULL OR is_public = 1)`，
+//   而这里种的是 user_id='guest'。登录用户（非 guest）三条**全不匹配** ⇒ 技能行在库里、
+//   岗位也挂上了、`## 可用 Skills` 里却一条都不出现 —— 典型「读起来生效、实际不生效」。
+//   实测本机：批量种子路径新增的 skill_video_long_take / skill_ygeo_modeling 等登录后全部失效，
+//   只有走 upsertStandaloneBuiltinSkill（显式 is_public=1）的 skill_web_page_operation 正常。
+//   内置技能属于所有用户，与内置 agent 的 is_public=1 同一套语义。
+//   列默认值是 '0'，早年在「无登录」时期建的库恰好 user_id 就是当时唯一用户，所以没暴露。
 try {
   const insertStmt = db.prepare(
-    'INSERT INTO skill (id, user_id, name, description, triggers_json, body, category, files_json, author, enabled, installs, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO skill (id, user_id, name, description, triggers_json, body, category, files_json, author, enabled, installs, source, is_public, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)',
   );
-  const updateStmt = db.prepare("UPDATE skill SET source = 'builtin' WHERE id = ?");
+  const updateStmt = db.prepare("UPDATE skill SET source = 'builtin', is_public = 1 WHERE id = ?");
   for (const s of builtinSkillDefaults) {
     try {
       const has = db.prepare('SELECT id FROM skill WHERE id = ?').get(s.id);
@@ -6389,7 +6411,10 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_video_shot_prom
   'skill_docx_processing', 'skill_xlsx_data_processing', 'skill_pptx_creation',
   // 2026-12-08：LibTV / HappyWan 视频创作融合新增五个影视创作 skill，新内置一律进白名单
   'skill_video_long_take', 'skill_video_performance', 'skill_video_action_director',
-  'skill_video_product_ad', 'skill_video_shot_review'];
+  'skill_video_product_ad', 'skill_video_shot_review',
+  // 2026-12-17：游戏工作室融入 gamedev-agent-skills 的 32 条技能（生成物，改精选集后重跑脚本）。
+  //   ★ 同样必须进白名单：老库里若已存在同 id 行，批量 upsert 的「不覆盖 body」语义会让它停在旧版。
+  ...GAMEDEV_SKILL_SEEDS.map((s) => s.id)];
 try {
   const getBody = db.prepare('SELECT body, files_json FROM skill WHERE id = ?');
   const setDef = db.prepare('UPDATE skill SET name = ?, description = ?, triggers_json = ?, body = ?, category = ? WHERE id = ?');
@@ -8302,6 +8327,12 @@ db.exec(`
     UNIQUE (project_id, path)
   );
 `);
+
+// 素材 AI 披露列（2026-12-17，融入 gamedev create-game-assets 纪律）：
+// game_asset 早于该列建表，CREATE TABLE IF NOT EXISTS 不会给既有库补列，必须显式 ALTER。
+// 用 try/catch 吞掉「列已存在」——与 conversation/task_plan_item 的迁移同一套路。
+try { db.exec('ALTER TABLE game_asset ADD COLUMN ai_generated INTEGER NOT NULL DEFAULT 0'); } catch { /* 已存在 */ }
+try { db.exec('ALTER TABLE game_asset ADD COLUMN ai_disclosure TEXT'); } catch { /* 已存在 */ }
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS game_build (

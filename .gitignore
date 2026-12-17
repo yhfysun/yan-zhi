@@ -317,6 +317,8 @@ apps/server/ops-recordings/
 
 # 游戏工作室：OpenGame 参考源码与移植缓存（仅调研，不进仓库，见 ADR-0002）
 build/game-studio/git-source/
+# 游戏工作室：awesome-gamedev-agent-skills 参考克隆（Apache-2.0，仅调研，生成物才入库，见 NOTICE §5）
+build/game-studio/gamedev-skills-source/
 build/game-studio/cache/
 build/game-studio/smoke-data*
 build/game-studio/cache/

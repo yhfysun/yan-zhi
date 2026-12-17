@@ -54,7 +54,7 @@ import {
   replaceGamePlatformResources,
 } from '../../services/game-platform-service.js';
 import { insertGameEvidence } from '../../services/game-project-store.js';
-import { createBlankCanvas2DScaffold, createBlankGodot2DScaffold, manifestJson } from './scaffold.js';
+import { createBlankCanvas2DScaffold, createBlankGodot2DScaffold, createBlankUnityScaffold, createBlankUnrealScaffold, createBlankCocosScaffold, manifestJson } from './scaffold.js';
 import { gamePreviewServer, enableGameShare, disableGameShare } from './preview.js';
 
 // 兼容既有导入面：插件 deactivate 从这里拿单例
@@ -206,17 +206,17 @@ export function createGameStudioRouter(): Router {
         title?: string;
         orientation?: 'landscape' | 'portrait';
         gameRef?: string | null;
-        engine?: 'canvas' | 'godot' | 'cocos';
+        engine?: 'canvas' | 'godot' | 'unity' | 'unreal' | 'cocos';
         targets?: GameProjectManifest['targets'];
       };
-      const engine = body.engine === 'godot' || body.engine === 'cocos' ? body.engine : 'canvas';
-      if (engine === 'cocos') {
-        throw new GameStoreError('INVALID_INPUT', 'Cocos Creator 工程请使用“导入现有工程”，避免生成不可被官方编辑器打开的伪工程');
-      }
+      const ENGINE_IDS = ['canvas', 'godot', 'unity', 'unreal', 'cocos'] as const;
+      type EngineId = typeof ENGINE_IDS[number];
+      const engine: EngineId = (ENGINE_IDS as readonly string[]).includes(body.engine as string) ? (body.engine as EngineId) : 'canvas';
+      const runtimeOf: Record<EngineId, GameProjectManifest['runtime']> = { canvas: 'canvas2d', godot: 'external-godot', unity: 'external-unity', unreal: 'external-unreal', cocos: 'external-cocos' };
       const manifest = createGameProject({
         title: String(body.title || '').trim(),
-        runtime: engine === 'godot' ? 'external-godot' : 'canvas2d',
-        engine,
+        runtime: runtimeOf[engine],
+        engine: engine as GameProjectManifest['engine'],
         targets: body.targets,
         orientation: body.orientation === 'portrait' ? 'portrait' : 'landscape',
         gameRef: body.gameRef,
@@ -224,13 +224,17 @@ export function createGameStudioRouter(): Router {
       });
       try {
         // 脚手架作为 revision 1 提交；失败则回收 DB 行，不留半成品工程
+        const m = { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt };
+        const files = engine === 'godot' ? createBlankGodot2DScaffold({ manifest: m })
+          : engine === 'unity' ? createBlankUnityScaffold({ manifest: m })
+          : engine === 'unreal' ? createBlankUnrealScaffold({ manifest: m })
+          : engine === 'cocos' ? createBlankCocosScaffold({ manifest: m })
+          : createBlankCanvas2DScaffold({ manifest: m });
         const result = writeProjectRevision({
           projectId: manifest.id,
           expectedRevision: 0,
-          summary: engine === 'godot' ? '创建 Godot 2D 工程脚手架' : '创建空白 Canvas 2D 工程',
-          files: engine === 'godot'
-            ? createBlankGodot2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } })
-            : createBlankCanvas2DScaffold({ manifest: { ...manifest, currentRevision: 1, updatedAt: manifest.createdAt } }),
+          summary: engine === 'canvas' ? '创建空白 Canvas 2D 工程' : `创建 ${engine} 工程脚手架`,
+          files,
           requestId: typeof (req.headers['x-request-id'] || '') === 'string' ? String(req.headers['x-request-id']) : null,
         });
         res.status(201).json({ project: getGameProject(manifest.id), revision: result.revision });

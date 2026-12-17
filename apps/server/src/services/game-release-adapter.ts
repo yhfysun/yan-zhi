@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { checkSteamBuildVdf } from './steam-build-check.js';
 import type { GameTargetId } from '@yan-zhi/shared';
 import { db } from '../db.js';
 import {
@@ -358,21 +359,30 @@ export async function uploadGameTarget(input: UploadGameTargetInput): Promise<Up
   const contentRoot = outputDir.replace(/\\/g, '/');
   const buildOutput = path.join(vdfDirAbs, 'output').replace(/\\/g, '/');
   const description = String(input.description || `言智 ${input.targetId} rev ${build.revision}`).trim();
+  const appVdfContent = buildSteamAppVdf({
+    appId,
+    depotId,
+    branch,
+    contentRoot,
+    buildOutput,
+    description,
+    depotFileName,
+  });
+  const depotVdfContent = buildSteamDepotVdf(depotId, contentRoot);
   writeProjectFiles(project.id, [
-    {
-      path: appVdfRel,
-      content: buildSteamAppVdf({
-        appId,
-        depotId,
-        branch,
-        contentRoot,
-        buildOutput,
-        description,
-        depotFileName,
-      }),
-    },
-    { path: depotVdfRel, content: buildSteamDepotVdf(depotId, contentRoot) },
+    { path: appVdfRel, content: appVdfContent },
+    { path: depotVdfRel, content: depotVdfContent },
   ]);
+
+  // 上传前静态预检（移植 check_steam_build.py 核心项）：配置面有错就别白跑 steamcmd。
+  const pre = checkSteamBuildVdf(appVdfContent, (fileName) => (fileName === depotFileName ? depotVdfContent : null));
+  if (!pre.ok) {
+    const message = `Steam 上传预检未通过：${pre.problems.map((p) => `${p.code}(${p.message})`).join('；')}`;
+    writeReleaseLog(project.id, stamp, ['# Steam 预检失败', `# AppID：${appId} · DepotID：${depotId}`, '', ...pre.problems.map((p) => `- ${p.code}: ${p.message}`)].join('\n'));
+    updateGameReleaseOperation(operation.id, { status: 'blocked', error: message });
+    throw new GameStoreError('PREREQ_MISSING', message, { details: { problems: pre.problems } });
+  }
+
   fs.mkdirSync(path.join(vdfDirAbs, 'output'), { recursive: true });
 
   const args = ['+login', username, '+run_app_build', appVdfAbs, '+quit'];

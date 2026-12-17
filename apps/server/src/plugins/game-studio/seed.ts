@@ -17,6 +17,31 @@ export const GAME_RELEASE_AGENT_ID = 'a_builtin_game_release';
 
 const gameTool = (name: string) => `plugin_game-studio__${name}`;
 
+// ── 融入的 gamedev 方法论技能（种子见 apps/server/src/skills/gamedev-skills.generated.ts，
+//    由 scripts/sync-gamedev-skills-seed.cjs 从 awesome-gamedev-agent-skills 生成，Apache-2.0）──
+// 按岗位挂载而不是全员全挂：制作人管立项与节奏、设计专家管玩法与 AI、工程师管 three.js 实现、
+// 美术管资产与手感、QA 管试玩与性能。命中 triggers 才注入正文，未命中只进「可用 Skills」索引，
+// 因此每岗多挂几条不烧预算，但全挂 32 条会让索引本身吃掉上下文（上游 README 也这么提醒）。
+const GAME_SKILL_IDS_CORE = [
+  'skill_gd_game_loop', 'skill_gd_prototype_fast', 'skill_gd_game_docs',
+  'skill_gd_level_design', 'skill_gd_procedural_gen',
+];
+const GAME_SKILL_IDS_DESIGN = [
+  'skill_gd_game_ai', 'skill_gd_behavior_tree', 'skill_gd_dialogue', 'skill_gd_save_systems',
+  'skill_gd_platformer', 'skill_gd_roguelike', 'skill_gd_rpg', 'skill_gd_puzzle',
+  'skill_gd_tower_defense', 'skill_gd_card_game', 'skill_gd_visual_novel',
+  'skill_gd_fps_shooter', 'skill_gd_survival_crafting',
+];
+const GAME_SKILL_IDS_ENGINEER = [
+  'skill_gd_threejs_scene', 'skill_gd_threejs_gltf', 'skill_gd_threejs_material',
+  'skill_gd_physics', 'skill_gd_input', 'skill_gd_perf',
+  'skill_gd_camera', 'skill_gd_shader', 'skill_gd_audio',
+];
+const GAME_SKILL_IDS_ART = [
+  'skill_gd_assets', 'skill_gd_visuals', 'skill_gd_game_ui', 'skill_gd_game_feel',
+];
+const GAME_SKILL_IDS_QA = ['skill_gd_web_playtest', 'skill_gd_perf'];
+
 const GAME_PROJECT_TOOL_IDS = [
   gameTool('game_project_list'),
   gameTool('game_project_get'),
@@ -35,12 +60,15 @@ const GAME_PROJECT_TOOL_IDS = [
   gameTool('game_project_capture_cover'),
   gameTool('game_project_record_trailer'),
   gameTool('game_project_export'),
+  gameTool('game_asset_register'),
+  gameTool('game_asset_audit'),
   gameTool('game_project_build'),
   gameTool('external_engines_detect'),
   gameTool('game_toolchain_detect'),
   gameTool('game_target_list'),
   gameTool('game_target_configure'),
   gameTool('game_target_upload'),
+  gameTool('game_steam_build_check'),
   gameTool('game_platform_connection_list'),
   gameTool('game_platform_resource_sync'),
   gameTool('game_target_auto_configure'),
@@ -129,7 +157,7 @@ export const gameDesignerAgentDefs: Array<Record<string, unknown>> = [
     type: 'harness',
     is_builtin: 1,
     builtin_tool_ids: JSON.stringify(GAME_DESIGNER_BUILTIN_TOOLS),
-    skill_ids: JSON.stringify([]),
+    skill_ids: JSON.stringify(GAME_SKILL_IDS_CORE),
     sub_agent_ids: JSON.stringify([
       GAME_DESIGN_EXPERT_AGENT_ID,
       GAME_ENGINEER_AGENT_ID,
@@ -158,7 +186,7 @@ export const gameDesignerAgentDefs: Array<Record<string, unknown>> = [
       ...COMMON_TALK_TOOLS,
       'tool_list', 'tool_search', 'tool_detail',
     ]),
-    skill_ids: JSON.stringify([]),
+    skill_ids: JSON.stringify(GAME_SKILL_IDS_DESIGN),
     sub_agent_ids: JSON.stringify([]),
     system_prompt: `你是游戏设计专家。只负责玩法目标、核心循环、关卡节奏、数值与经济、胜负条件、前两分钟体验和可验证验收条件。先读当前工程和 design/brief.md，再提出最小可玩方案；写入必须通过游戏工程版本工具并带 expectedRevision。不要把设计文档写成“已完成”游戏，也不要把未运行的规则说成已验证。`,
     force_sync: true,
@@ -182,7 +210,7 @@ export const gameDesignerAgentDefs: Array<Record<string, unknown>> = [
       ...COMMON_TALK_TOOLS,
       'tool_list', 'tool_search', 'tool_detail',
     ]),
-    skill_ids: JSON.stringify([]),
+    skill_ids: JSON.stringify(GAME_SKILL_IDS_ENGINEER),
     sub_agent_ids: JSON.stringify([]),
     system_prompt: `你是游戏玩法实现工程师。先读工程和当前版本，按设计目标实现最小可玩改动；所有写入走 game_project_write_files，必须携带 expectedRevision 与 requestId。改动后至少执行静态校验，必要时跑无头试玩或构建，把真实错误留在交付摘要里。不要制造文件工具与游戏版本服务的两套真相，不要虚报构建或测试通过。`,
     force_sync: true,
@@ -200,14 +228,16 @@ export const gameDesignerAgentDefs: Array<Record<string, unknown>> = [
       ...GAME_READ_TOOL_IDS,
       ...GAME_WRITE_TOOL_IDS,
       gameTool('game_project_capture_cover'),
+      gameTool('game_asset_register'),
+      gameTool('game_asset_audit'),
       ...COMMON_MODEL_TOOLS,
       'image_analyze',
       ...COMMON_TALK_TOOLS,
       'tool_list', 'tool_search', 'tool_detail',
     ]),
-    skill_ids: JSON.stringify([]),
+    skill_ids: JSON.stringify(GAME_SKILL_IDS_ART),
     sub_agent_ids: JSON.stringify([]),
-    system_prompt: `你是游戏美术与 UI 专家。围绕当前画幅和玩法目标处理 2D 素材、界面层级、按钮/文字可读性、动效和风格一致性。新增外部素材必须登记来源、许可和作者；用真实截图检查而不是只描述风格。不要把外部资产无许可地写进发布构建。`,
+    system_prompt: `你是游戏美术与 UI 专家。围绕当前画幅和玩法目标处理 2D 素材、界面层级、按钮/文字可读性、动效和风格一致性。新增外部素材必须登记来源、许可和作者；用真实截图检查而不是只描述风格。不要把外部资产无许可地写进发布构建。素材有两套登记面，都要落：用 game_asset_register 写素材台账（DB，发布闸门按它拦来源缺失与 AI 未披露），并同步 design/assets.csv；写完用 game_asset_audit 自查。AI 生成/绘制的素材必须在 game_asset_register 传 aiGenerated=true 且给 aiDisclosure（用的模型/工具、预生成还是运行时实时生成、玩家可见性），同时在 design/assets.csv 的 disclosed 列写清（缺失触发 ASSET_AI_UNDISCLOSED）；标 transparent 的图要用图像工具原生导出真正的 alpha 通道并回读复核——别把棋盘格背景当透明（无 alpha 触发 ASSET_FAKE_TRANSPARENCY）。`,
     force_sync: true,
     agent_kind: 'sub',
     category: '游戏',
@@ -222,12 +252,13 @@ export const gameDesignerAgentDefs: Array<Record<string, unknown>> = [
     builtin_tool_ids: JSON.stringify([
       ...GAME_READ_TOOL_IDS,
       ...GAME_QUALITY_TOOL_IDS,
+      gameTool('game_asset_audit'),
       ...COMMON_TALK_TOOLS,
       'tool_list', 'tool_search', 'tool_detail',
     ]),
-    skill_ids: JSON.stringify([]),
+    skill_ids: JSON.stringify(GAME_SKILL_IDS_QA),
     sub_agent_ids: JSON.stringify([]),
-    system_prompt: `你是游戏 QA 与试玩员。只读检查工程，不修改源码。根据当前目标和画幅选择最小必要证据：静态校验、无头试玩、确定性仿真、规则校验、集体验收；逐条给出失败码、复现步骤、证据路径和修复建议。pending 不得说成通过，自动检查不得冒充真人体验。`,
+    system_prompt: `你是游戏 QA 与试玩员。只读检查工程，不修改源码。根据当前目标和画幅选择最小必要证据：静态校验、无头试玩、确定性仿真、规则校验、集体验收；逐条给出失败码、复现步骤、证据路径和修复建议。pending 不得说成通过，自动检查不得冒充真人体验。素材台账也是验收项：先跑 game_asset_audit（口径与发布闸门一致），把 design/assets.csv 未登记的素材（ASSET_UNREGISTERED）、AI 未披露（ASSET_AI_UNDISCLOSED）、标透明却无 alpha 的假透明（ASSET_FAKE_TRANSPARENCY）以及 DB 侧缺来源清单如实报出。`,
     force_sync: true,
     agent_kind: 'sub',
     category: '游戏',
@@ -243,6 +274,8 @@ export const gameDesignerAgentDefs: Array<Record<string, unknown>> = [
       ...GAME_READ_TOOL_IDS,
       gameTool('game_project_validate'),
       gameTool('game_project_export'),
+      gameTool('game_steam_build_check'),
+      gameTool('game_asset_audit'),
       gameTool('game_project_build'),
       gameTool('external_engines_detect'),
       gameTool('game_toolchain_detect'),
@@ -256,9 +289,11 @@ export const gameDesignerAgentDefs: Array<Record<string, unknown>> = [
       ...COMMON_TALK_TOOLS,
       'tool_list', 'tool_search', 'tool_detail',
     ]),
+    // 不挂 gamedev 技能：上游只有 Steam/itch 的发布流程，依赖本机 steamcmd 与 butler CLI，
+    // 我们的发布链路走平台连接 + 构建产物 + 用户确认，不驱动那套工具链（移植过来会是假能力）。
     skill_ids: JSON.stringify([]),
     sub_agent_ids: JSON.stringify([]),
-    system_prompt: `你是游戏平台发布工程师。先检查当前版本、目标平台、工具链、素材许可、质量证据和账号/资质缺项，再生成真实构建或导出产物。区分“构建完成、上传开发版、提交审核、正式上线”，绝不把导出 ZIP 说成平台发布。任何外部上传、提审、公开发布或费用动作都必须先获得用户明确确认。`,
+    system_prompt: `你是游戏平台发布工程师。先检查当前版本、目标平台、工具链、素材许可、质量证据和账号/资质缺项，再生成真实构建或导出产物。区分“构建完成、上传开发版、提交审核、正式上线”，绝不把导出 ZIP 说成平台发布。任何外部上传、提审、公开发布或费用动作都必须先获得用户明确确认。缺账号/凭据/工具链时不要直接失败或含糊搪塞：先用 game_platform_connection_list / game_target_list 查清现状，把缺项逐条列成「需要你在哪里填什么」（如 Steam 需到连接中心登录并记录账号名与 AppID/DepotID、微信小游戏需 AppID 与广告位、本机未装 Unity/steamcmd 需安装或设置 YZ_* 路径），能引导用户用 game_target_configure / 连接中心补全的先补，补不了的说清下一步；绝不替用户臆造或代填凭据。构建/上传前先跑 game_asset_audit 看素材台账与 AI 披露缺项，跑 game_steam_build_check 做 AppBuild VDF 预检，不过就不要声称能上传。`,
     force_sync: true,
     agent_kind: 'sub',
     category: '游戏',
