@@ -1,40 +1,5 @@
 <template>
-  <section class="career-discovery" aria-labelledby="career-discovery-title">
-    <header class="career-discovery-head">
-      <div class="career-discovery-heading">
-        <p class="career-discovery-kicker">
-          <Sparkles :size="13" />
-          AI 自动同步岗位
-          <span v-if="feed">· {{ updatedLabel }}</span>
-        </p>
-        <h2 id="career-discovery-title">岗位发现</h2>
-        <p class="career-discovery-summary">{{ summaryText }}</p>
-      </div>
-      <div class="career-discovery-head-actions">
-        <button class="career-button small" type="button" @click="emit('open-platforms')">
-          <Building2 :size="14" />
-          渠道目录
-        </button>
-        <button class="career-button small discovery-refresh" type="button" :disabled="loading" @click="emit('refresh')">
-          <RefreshCw :size="14" :class="{ 'career-spin': loading }" />
-          {{ loading ? '同步中' : '刷新' }}
-        </button>
-      </div>
-    </header>
-
-    <div class="career-discovery-hint" :class="{ 'is-unset': !profileConfigured }">
-      <Info :size="14" />
-      <p v-if="profileConfigured">
-        已按「{{ targetLabel }}」优先匹配，同时保留全行业探索，避免只看得到单一方向。
-      </p>
-      <p v-else>
-        还没有设置求职目标，已按全行业热门与新岗位为你混排；设置后会优先匹配你的方向。
-      </p>
-      <button type="button" @click="emit('edit-profile')">
-        {{ profileConfigured ? '调整目标' : '设置求职目标' }}
-      </button>
-    </div>
-
+  <section class="career-discovery" aria-label="岗位发现">
     <nav class="career-discovery-categories" aria-label="岗位分类">
       <button
         v-for="item in categories"
@@ -152,12 +117,20 @@
         v-for="job in visibleJobs"
         :key="jobKey(job)"
         class="career-discovery-row"
-        :class="{ 'is-busy': busyJobId === jobKey(job) }"
         role="listitem"
       >
-        <div class="career-discovery-row-main">
+        <button
+          class="career-discovery-row-main"
+          type="button"
+          :aria-label="`查看岗位详情：${job.title}`"
+          @click="emit('preview', job)"
+        >
           <div class="career-discovery-row-title">
             <h3>{{ job.title }}</h3>
+            <span v-if="job.inFunnel" class="career-discovery-badge joined">
+              <CheckCircle2 :size="11" />
+              已在漏斗
+            </span>
             <span v-if="job.isNew" class="career-discovery-badge new">新发布</span>
             <span v-if="(job.heatScore || 0) >= 60" class="career-discovery-badge hot">
               <Flame :size="11" />
@@ -187,19 +160,15 @@
             </template>
             <span class="career-discovery-time">{{ publishedLabel(job.publishedAt) }}</span>
           </div>
-        </div>
+        </button>
         <div class="career-discovery-row-actions">
           <button
-            class="career-button small"
-            :class="job.inFunnel ? 'soft' : 'primary'"
+            class="career-button small soft"
             type="button"
-            :disabled="busyJobId === jobKey(job)"
-            @click="emit('join', job)"
+            @click="emit('preview', job)"
           >
-            <LoaderCircle v-if="busyJobId === jobKey(job)" class="career-spin" :size="14" />
-            <CheckCircle2 v-else-if="job.inFunnel" :size="14" />
-            <Plus v-else :size="14" />
-            {{ job.inFunnel ? '查看协作' : busyJobId === jobKey(job) ? '加入中' : '加入协作' }}
+            <Eye :size="14" />
+            查看
           </button>
           <button
             class="career-icon-button career-discovery-open"
@@ -242,11 +211,10 @@ import {
   ChevronRight,
   Clock3,
   ExternalLink,
+  Eye,
   Flame,
-  Info,
   LoaderCircle,
   MapPin,
-  Plus,
   RefreshCw,
   Search,
   SearchX,
@@ -261,7 +229,6 @@ import type {
   CareerDiscoveryResult,
   CareerDiscoverySort,
   CareerFeedJob,
-  CareerProfile,
 } from '@yan-zhi/shared';
 import { careerBand } from './career-model';
 
@@ -273,9 +240,7 @@ const props = defineProps<{
   sort: CareerDiscoverySort;
   source: string;
   query: string;
-  profile: CareerProfile | null;
   profileConfigured: boolean;
-  busyJobId: string;
 }>();
 
 const emit = defineEmits<{
@@ -284,10 +249,9 @@ const emit = defineEmits<{
   'update:source': [value: string];
   'update:query': [value: string];
   refresh: [];
-  join: [job: CareerFeedJob];
+  preview: [job: CareerFeedJob];
   'open-source': [job: CareerFeedJob];
   'open-platforms': [];
-  'edit-profile': [];
 }>();
 
 const DEFAULT_CATEGORIES: Array<{ key: CareerDiscoveryCategory; label: string; count: number }> = [
@@ -321,25 +285,7 @@ const visibleJobs = computed(() => jobs.value.slice(0, visibleLimit.value));
 const totalCount = computed(() => props.feed?.categories?.find((item) => item.key === 'all')?.count
   ?? props.feed?.total
   ?? 0);
-const okSources = computed(() => (props.feed?.sources || []).filter((item) => item.status === 'ok').length);
 const sourceNames = computed(() => (props.feed?.sources || []).map((item) => item.name).join(' / '));
-const targetLabel = computed(() => {
-  const roles = props.profile?.targetRoles?.map((role) => role.trim()).filter(Boolean).slice(0, 2) || [];
-  return roles.length ? roles.join(' / ') : (props.profile?.headline?.trim() || '未设置');
-});
-const updatedLabel = computed(() => {
-  const time = props.feed?.updatedAt || 0;
-  if (!time) return '';
-  const date = new Date(time);
-  return `${date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false })} 更新`;
-});
-const summaryText = computed(() => {
-  if (props.loading && !props.feed) return '正在聚合多个公开平台的最新岗位…';
-  if (!props.feed) return '公开岗位聚合流';
-  const sourceText = okSources.value ? `${okSources.value} 个平台已同步` : '等待平台同步';
-  const modeText = props.profileConfigured ? '按画像优先混排' : '全行业热门与新岗位混排';
-  return `共 ${props.feed.total} 个岗位 · ${sourceText} · ${modeText}`;
-});
 
 watch(
   () => [props.category, props.sort, props.source, props.query],

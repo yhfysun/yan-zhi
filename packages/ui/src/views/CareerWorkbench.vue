@@ -1,5 +1,12 @@
 <template>
-  <div class="career-page" :class="{ 'is-importing': importOpen }">
+  <div
+    class="career-page"
+    :class="{
+      'is-importing': importOpen,
+      'is-ai-workspace': careerLead === 'ai' && !importOpen,
+      'is-discovery-view': discoveryViewActive,
+    }"
+  >
     <header class="career-page-head">
       <div class="career-page-heading">
         <span class="career-workbench-root">求职工作台</span>
@@ -23,13 +30,32 @@
             系统提醒
           </button>
           <button
-            v-if="careerLead === 'human' && activeTab === 'jobs'"
+            v-if="careerLead === 'human' && activeTab === 'jobs' && jobs.length"
             class="career-button"
             type="button"
             @click="openDiscoveryFromFunnel"
           >
             <Compass :size="15" />
             发现新岗位
+          </button>
+          <button
+            v-if="discoveryViewActive"
+            class="career-button"
+            type="button"
+            @click="importOpen = true"
+          >
+            <Building2 :size="15" />
+            渠道目录
+          </button>
+          <button
+            v-if="discoveryViewActive"
+            class="career-button"
+            type="button"
+            :disabled="discoveryLoading"
+            @click="refreshDiscovery"
+          >
+            <RefreshCw :size="15" :class="{ 'career-spin': discoveryLoading }" />
+            {{ discoveryLoading ? '同步中' : '刷新' }}
           </button>
           <button class="career-button" type="button" @click="importOpen = true">
             <Link2 :size="15" />
@@ -198,18 +224,15 @@
           :sort="discoverySort"
           :source="discoverySource"
           :query="discoveryQuery"
-          :profile="careerProfile"
           :profile-configured="profileConfigured"
-          :busy-job-id="discoveryBusyId"
           @update:category="discoveryCategory = $event"
           @update:sort="discoverySort = $event"
           @update:source="discoverySource = $event"
           @update:query="onDiscoveryQueryInput"
           @refresh="refreshDiscovery"
-          @join="joinDiscoveryJob"
+          @preview="openDiscoveryPreview"
           @open-source="openDiscoverySource"
           @open-platforms="importOpen = true"
-          @edit-profile="profileOpen = true"
         />
         <template v-else-if="selectedJob">
           <header>
@@ -254,48 +277,70 @@
     </section>
 
     <template v-else-if="activeTab === 'jobs'">
-      <section class="career-metrics" aria-label="求职概览">
-        <div><span>已评估</span><strong>{{ jobs.length }}</strong><small>本周 +{{ Math.max(0, jobs.length - 2) }}</small></div>
-        <div><span>高匹配</span><strong>{{ highMatchCount }}</strong><small>A / B 级</small></div>
-        <div><span>待补证据</span><strong>{{ evidenceGapCount }}</strong><small>影响决策</small></div>
-        <div><span>已投递</span><strong>{{ appliedCount }}</strong><small>目标 6</small></div>
-        <div><span>面试中</span><strong>{{ interviewCount }}</strong><small>{{ interviewCount ? '继续准备' : '暂无' }}</small></div>
-      </section>
-
-      <div class="career-workspace">
-        <CareerJobList
-          :jobs="filteredJobs"
-          :all-jobs="jobs"
-          :selected-id="selectedJobId"
-          :filter="filter"
-          :query="query"
-          @select="selectJob"
-          @update:filter="filter = $event"
-          @update:query="query = $event"
+      <section v-if="!jobs.length" class="career-funnel-discovery" aria-label="职位漏斗 · 岗位发现">
+        <CareerJobDiscovery
+          :feed="discovery"
+          :loading="discoveryLoading"
+          :error="discoveryError"
+          :category="discoveryCategory"
+          :sort="discoverySort"
+          :source="discoverySource"
+          :query="discoveryQuery"
+          :profile-configured="profileConfigured"
+          @update:category="discoveryCategory = $event"
+          @update:sort="discoverySort = $event"
+          @update:source="discoverySource = $event"
+          @update:query="onDiscoveryQueryInput"
+          @refresh="refreshDiscovery"
+          @preview="openDiscoveryPreview"
+          @open-source="openDiscoverySource"
+          @open-platforms="importOpen = true"
         />
+      </section>
+      <template v-else>
+        <section class="career-metrics" aria-label="求职概览">
+          <div><span>已评估</span><strong>{{ jobs.length }}</strong><small>本周 +{{ Math.max(0, jobs.length - 2) }}</small></div>
+          <div><span>高匹配</span><strong>{{ highMatchCount }}</strong><small>A / B 级</small></div>
+          <div><span>待补证据</span><strong>{{ evidenceGapCount }}</strong><small>影响决策</small></div>
+          <div><span>已投递</span><strong>{{ appliedCount }}</strong><small>目标 6</small></div>
+          <div><span>面试中</span><strong>{{ interviewCount }}</strong><small>{{ interviewCount ? '继续准备' : '暂无' }}</small></div>
+        </section>
 
-        <button
-          v-if="showDetail"
-          class="career-detail-backdrop"
-          type="button"
-          aria-label="关闭职位详情"
-          @click="showDetail = false"
-        ></button>
-        <div v-if="selectedJob" class="career-detail-shell" :class="{ open: showDetail }">
-          <CareerJobDetail
-            :job="selectedJob"
-            @close="showDetail = false"
-            @tailor="openResumeStudio(selectedJob)"
-            @skip="skipJob(selectedJob.id)"
-            @evaluate="evaluateJob(selectedJob.id)"
-            @revalidate="revalidateJob(selectedJob.id)"
-            @evaluate-ai="evaluateJobWithAi(selectedJob.id)"
-            @materials="openApplication()"
-            @follow-up="followUpOpen = true"
-            @mark-applied="markJobApplied(selectedJob.id)"
+        <div class="career-workspace">
+          <CareerJobList
+            :jobs="filteredJobs"
+            :all-jobs="jobs"
+            :selected-id="selectedJobId"
+            :filter="filter"
+            :query="query"
+            @select="selectJob"
+            @update:filter="filter = $event"
+            @update:query="query = $event"
           />
+
+          <button
+            v-if="showDetail"
+            class="career-detail-backdrop"
+            type="button"
+            aria-label="关闭职位详情"
+            @click="showDetail = false"
+          ></button>
+          <div v-if="selectedJob" class="career-detail-shell" :class="{ open: showDetail }">
+            <CareerJobDetail
+              :job="selectedJob"
+              @close="showDetail = false"
+              @tailor="openResumeStudio(selectedJob)"
+              @skip="skipJob(selectedJob.id)"
+              @evaluate="evaluateJob(selectedJob.id)"
+              @revalidate="revalidateJob(selectedJob.id)"
+              @evaluate-ai="evaluateJobWithAi(selectedJob.id)"
+              @materials="openApplication()"
+              @follow-up="followUpOpen = true"
+              @mark-applied="markJobApplied(selectedJob.id)"
+            />
+          </div>
         </div>
-      </div>
+      </template>
     </template>
 
     <CareerResumeVault
@@ -401,6 +446,17 @@
       @close="storyOpen = false"
       @save="saveStory"
     />
+    <CareerDiscoveryPreview
+      :open="Boolean(previewJob)"
+      :job="previewJob"
+      :joined="previewJobJoined"
+      :busy="previewJobBusy"
+      :profile-configured="profileConfigured"
+      @close="previewJob = null"
+      @join="joinDiscoveryJob"
+      @open-source="openDiscoverySource"
+      @open-ai="useAiCollaboration"
+    />
     <ChatDialogs v-if="careerLead === 'ai'" />
 
     <Transition name="career-toast">
@@ -418,6 +474,7 @@ import {
   ArrowLeft,
   BriefcaseBusiness,
   BellRing,
+  Building2,
   ChartNoAxesCombined,
   ChevronRight,
   CheckCircle2,
@@ -425,6 +482,7 @@ import {
   FileBadge2,
   Link2,
   MessagesSquare,
+  RefreshCw,
   Settings2,
   ShieldCheck,
   Sparkles,
@@ -446,6 +504,7 @@ import CareerVersionCompareDialog from '../components/career/CareerVersionCompar
 import CareerReminderBar from '../components/career/CareerReminderBar.vue';
 import CareerBrowserPreview from '../components/career/CareerBrowserPreview.vue';
 import CareerJobDiscovery from '../components/career/CareerJobDiscovery.vue';
+import CareerDiscoveryPreview from '../components/career/CareerDiscoveryPreview.vue';
 import { extractResumeText, parseResumeText } from '../components/career/career-resume-parser';
 import { CAREER_JOBS, CAREER_STORIES, INITIAL_RESUME_VERSIONS } from '../components/career/career-data';
 import { api } from '../api/client';
@@ -512,6 +571,7 @@ const discoverySource = ref('all');
 const discoveryQuery = ref('');
 const discoveryBusyId = ref('');
 const aiDiscoveryOpen = ref(false);
+const previewJob = ref<CareerFeedJob | null>(null);
 const claims = ref<CareerClaim[]>([]);
 const careerProfile = ref<CareerProfile | null>(null);
 const selectedJobId = ref(jobs.value[0]?.id || '');
@@ -569,6 +629,24 @@ const profileConfigured = computed(() => {
   ));
 });
 const showAiDiscovery = computed(() => aiDiscoveryOpen.value || !selectedJob.value);
+const discoveryViewActive = computed(() => (
+  !importOpen.value && (
+    (careerLead.value === 'ai' && showAiDiscovery.value)
+    || (careerLead.value === 'human' && activeTab.value === 'jobs' && jobs.value.length === 0)
+  )
+));
+const previewJobJoined = computed(() => {
+  const job = previewJob.value;
+  if (!job) return false;
+  const expectedId = `${job.sourceId}-${job.externalId}`;
+  return Boolean(job.inFunnel || jobs.value.some((item) => (
+    item.id === expectedId || (job.existingJobId && item.id === job.existingJobId)
+  )));
+});
+const previewJobBusy = computed(() => {
+  const job = previewJob.value;
+  return Boolean(job && discoveryBusyId.value === `${job.sourceId}:${job.externalId}`);
+});
 const autoSyncTargetRoles = computed(() => {
   const roles = careerProfile.value?.targetRoles
     ?.map((role) => role.trim())
@@ -730,7 +808,7 @@ function onDiscoveryQueryInput(value: string): void {
   discoveryQuery.value = value;
   window.clearTimeout(discoveryQueryTimer);
   discoveryQueryTimer = window.setTimeout(() => {
-    if (careerLead.value === 'ai') void loadDiscovery();
+    if (discoveryViewActive.value) void loadDiscovery();
   }, 280);
 }
 
@@ -763,7 +841,7 @@ function jobFromFeed(job: CareerFeedJob): CareerJob {
     score: job.matchScore || 0,
     confidence: 'low',
     recommendation: 'observe',
-    summary: '已从岗位发现流加入协作区，等待按职业档案和履历证据评估。',
+    summary: '已从岗位发现流加入职位漏斗，等待按职业档案和履历证据评估。',
     status: 'review',
     needsEvidence: true,
     applied: false,
@@ -779,13 +857,36 @@ function jobFromFeed(job: CareerFeedJob): CareerJob {
   };
 }
 
+function openDiscoveryPreview(job: CareerFeedJob): void {
+  previewJob.value = job;
+}
+
+function markDiscoveryJobInFunnel(sourceId: string, externalId: string, jobId: string): void {
+  const matches = (job: CareerFeedJob) => job.sourceId === sourceId && job.externalId === externalId;
+  if (discovery.value) {
+    discovery.value = {
+      ...discovery.value,
+      jobs: discovery.value.jobs.map((job) => (
+        matches(job) ? { ...job, inFunnel: true, existingJobId: jobId } : job
+      )),
+    };
+  }
+  if (previewJob.value && matches(previewJob.value)) {
+    previewJob.value = { ...previewJob.value, inFunnel: true, existingJobId: jobId };
+  }
+}
+
 async function joinDiscoveryJob(job: CareerFeedJob): Promise<void> {
   const key = `${job.sourceId}:${job.externalId}`;
   if (discoveryBusyId.value) return;
   if (job.inFunnel && job.existingJobId && jobs.value.some((item) => item.id === job.existingJobId)) {
-    selectedJobId.value = job.existingJobId;
-    aiDiscoveryOpen.value = false;
-    persist();
+    markDiscoveryJobInFunnel(job.sourceId, job.externalId, job.existingJobId);
+    if (careerLead.value === 'human') {
+      selectedJobId.value = job.existingJobId;
+      showDetail.value = true;
+      previewJob.value = null;
+      persist();
+    }
     return;
   }
   discoveryBusyId.value = key;
@@ -807,17 +908,41 @@ async function joinDiscoveryJob(job: CareerFeedJob): Promise<void> {
     if (!jobs.value.some((item) => item.id === targetJob.id)) {
       jobs.value = [targetJob, ...jobs.value];
     }
-    selectedJobId.value = targetJob.id;
-    aiDiscoveryOpen.value = false;
-    filter.value = 'all';
-    query.value = '';
-    persist();
-    notify(`已把「${job.title}」加入协作上下文。`);
+    markDiscoveryJobInFunnel(job.sourceId, job.externalId, targetJob.id);
+    if (careerLead.value === 'human') {
+      selectedJobId.value = targetJob.id;
+      filter.value = 'all';
+      query.value = '';
+      showDetail.value = true;
+      previewJob.value = null;
+      persist();
+      notify(`已把「${job.title}」加入职位漏斗。`);
+    } else {
+      aiDiscoveryOpen.value = true;
+      persist();
+      notify('已加入职位漏斗，可继续浏览或点“用 AI 协作”。');
+    }
   } catch (error) {
     notify(`加入失败：${error instanceof Error ? error.message : String(error)}`);
   } finally {
     discoveryBusyId.value = '';
   }
+}
+
+function useAiCollaboration(job: CareerFeedJob): void {
+  const targetId = job.existingJobId || `${job.sourceId}-${job.externalId}`;
+  if (!jobs.value.some((item) => item.id === targetId)) {
+    notify('请先把这个岗位加入职位漏斗。');
+    return;
+  }
+  selectedJobId.value = targetId;
+  aiDiscoveryOpen.value = false;
+  previewJob.value = null;
+  activeTab.value = 'jobs';
+  filter.value = 'all';
+  query.value = '';
+  setLead('career', 'ai');
+  persist();
 }
 
 async function openDiscoverySource(job: CareerFeedJob): Promise<void> {
@@ -884,6 +1009,9 @@ function persist(): void {
 function setTab(tab: CareerTab): void {
   activeTab.value = tab;
   showDetail.value = false;
+  if (tab === 'jobs' && careerLead.value === 'human' && !jobs.value.length) {
+    void loadDiscovery();
+  }
 }
 
 function selectJob(id: string): void {
@@ -1681,7 +1809,7 @@ function onKeydown(event: KeyboardEvent): void {
 
 watch([jobs, resumeVersions, applicationDrafts, selectedJobId], persist, { deep: true });
 watch([discoveryCategory, discoverySort, discoverySource], () => {
-  if (careerLead.value === 'ai') void loadDiscovery();
+  if (discoveryViewActive.value) void loadDiscovery();
 });
 watch(profileConfigured, (configured) => {
   if (!configured && discoverySort.value === 'match') {
@@ -1689,9 +1817,12 @@ watch(profileConfigured, (configured) => {
   }
 });
 watch(careerLead, (lead) => {
-  if (lead !== 'ai') return;
-  if (profileConfigured.value) void syncTargetJobs();
-  else void loadDiscovery();
+  if (lead === 'ai') {
+    if (profileConfigured.value) void syncTargetJobs();
+    else void loadDiscovery();
+    return;
+  }
+  if (activeTab.value === 'jobs' && !jobs.value.length) void loadDiscovery();
 });
 onMounted(() => {
   void careerNotificationPermission().then((permission) => { notificationPermission.value = permission; });
@@ -1700,11 +1831,14 @@ onMounted(() => {
     if (careerLead.value === 'ai') {
       if (profileConfigured.value) void syncTargetJobs();
       else void loadDiscovery();
+    } else if (activeTab.value === 'jobs' && !jobs.value.length) {
+      void loadDiscovery();
     }
   });
   reminderTimer = window.setInterval(() => { void pollReminders(); }, 30_000);
   autoSyncTimer = window.setInterval(() => {
     if (careerLead.value === 'ai' && !autoSyncLoading.value) void syncTargetJobs(true);
+    else if (discoveryViewActive.value && !discoveryLoading.value) void loadDiscovery(true);
   }, 30 * 60_000);
   document.addEventListener('keydown', onKeydown);
 });
