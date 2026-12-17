@@ -211,7 +211,46 @@
 }
 
 .career-ai-context {
-  padding: 15px;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+
+.career-ai-context-body {
+  min-height: 0;
+  flex: 1;
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: color-mix(in srgb, var(--career-muted) 38%, transparent) transparent;
+  scrollbar-width: thin;
+}
+
+.career-ai-context-body::-webkit-scrollbar {
+  width: 6px;
+}
+
+.career-ai-context-body::-webkit-scrollbar-thumb {
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--career-muted) 38%, transparent);
+}
+
+.career-ai-context-footer {
+  flex: none;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--career-line);
+  background: var(--career-surface);
+}
+
+.career-ai-context-footer .career-ai-boundary {
+  margin: 8px 0 0;
+  padding-top: 8px;
+}
+
+.career-ai-context-footer .career-ai-boundary:first-child {
+  margin: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 
 .career-ai-context-head {
@@ -280,7 +319,7 @@
 .career-ai-job-select {
   display: grid;
   gap: 5px;
-  margin-top: 14px;
+  margin-top: 10px;
 }
 
 .career-ai-job-select > span {
@@ -291,7 +330,7 @@
 
 .career-ai-job-select select {
   width: 100%;
-  min-height: 38px;
+  min-height: 34px;
   padding: 0 9px;
   border: 1px solid var(--career-line-strong);
   border-radius: 6px;
@@ -343,8 +382,8 @@
 }
 
 .career-ai-job-card {
-  margin-top: 12px;
-  padding: 12px;
+  margin-top: 9px;
+  padding: 10px;
   border: 1px solid var(--career-line);
   border-radius: 7px;
   background: #fbfcfe;
@@ -380,17 +419,17 @@
 }
 
 .career-ai-job-card > p {
-  margin: 5px 0 10px;
+  margin: 4px 0 8px;
   color: var(--career-text-soft);
   font-size: 10px;
-  line-height: 1.55;
+  line-height: 1.45;
 }
 
 .career-ai-job-card ul {
   display: grid;
-  gap: 5px;
+  gap: 4px;
   margin: 0;
-  padding: 10px 0 0;
+  padding: 8px 0 0;
   border-top: 1px solid var(--career-line);
   list-style: none;
 }
@@ -410,17 +449,17 @@
 
 .career-ai-prompts {
   display: grid;
-  gap: 7px;
-  margin-top: 13px;
+  gap: 5px;
+  margin-top: 9px;
 }
 
 .career-ai-prompts > button {
   display: grid;
-  min-height: 52px;
-  grid-template-columns: minmax(0, 1fr) 18px;
+  min-height: 38px;
+  grid-template-columns: minmax(0, 1fr) 16px;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
+  gap: 6px;
+  padding: 6px 8px;
   border: 1px solid var(--career-line);
   border-radius: 7px;
   background: var(--career-surface);
@@ -446,12 +485,11 @@
 }
 
 .career-ai-prompts > button small {
-  color: var(--career-muted);
-  font-size: 9px;
+  display: none;
 }
 
 .career-ai-prompts > button svg {
-  grid-row: 1 / span 2;
+  grid-row: 1;
   color: var(--career-muted);
 }
 
@@ -3760,11 +3798,11 @@
 
 .career-ai-deep-evaluate {
   display: flex;
-  min-height: 38px;
+  min-height: 36px;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  margin-top: 10px;
+  margin-top: 0;
   padding: 0 10px;
   border: 1px solid color-mix(in srgb, var(--career-primary) 34%, var(--career-line));
   border-radius: 7px;
@@ -4226,8 +4264,7 @@
 .career-page.is-ai-workspace .career-ai-context {
   height: 100%;
   min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  overflow: hidden;
 }
 
 .career-page.is-ai-workspace .career-ai-chat {
@@ -5521,7 +5558,7 @@
   }
 
   .career-ai-context {
-    padding: 12px;
+    padding: 0;
   }
 
   .career-ai-context-head p {
@@ -5560,9 +5597,9 @@
   }
 
   .career-ai-prompts > button {
-    min-width: 150px;
-    min-height: 52px;
-    flex: 1 0 150px;
+    min-width: 132px;
+    min-height: 44px;
+    flex: 1 0 132px;
   }
 
   .career-ai-boundary {

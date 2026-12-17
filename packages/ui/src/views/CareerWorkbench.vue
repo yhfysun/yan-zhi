@@ -96,6 +96,7 @@
       aria-label="工作形态 · 求职协作"
     >
       <aside class="career-ai-context" :class="{ 'is-empty': showAiDiscovery }">
+        <div class="career-ai-context-body">
         <div class="career-ai-context-head">
           <span class="career-ai-mark">
             <Sparkles v-if="selectedJob" :size="18" />
@@ -151,15 +152,6 @@
               <ChevronRight :size="15" />
             </button>
           </div>
-          <button
-            class="career-ai-deep-evaluate"
-            type="button"
-            :disabled="aiEvaluatingId === selectedJob.id"
-            @click="evaluateJobWithAi(selectedJob.id)"
-          >
-            <Sparkles :size="15" />
-            {{ aiEvaluatingId === selectedJob.id ? '正在结构化深评' : '用模型生成结构化评估' }}
-          </button>
         </template>
         <template v-else>
           <div class="career-ai-profile-summary">
@@ -204,10 +196,23 @@
             </p>
           </div>
         </template>
-        <p class="career-ai-boundary">
-          <ShieldCheck :size="14" />
-          AI 生成内容保持草稿态，投递、发信和最终确认由你完成。
-        </p>
+        </div>
+        <div class="career-ai-context-footer">
+          <button
+            v-if="selectedJob"
+            class="career-ai-deep-evaluate"
+            type="button"
+            :disabled="aiEvaluatingId === selectedJob.id"
+            @click="evaluateJobWithAi(selectedJob.id)"
+          >
+            <Sparkles :size="15" />
+            {{ aiEvaluatingId === selectedJob.id ? '正在结构化深评' : '用模型生成结构化评估' }}
+          </button>
+          <p class="career-ai-boundary">
+            <ShieldCheck :size="14" />
+            AI 生成内容保持草稿态，投递、发信和最终确认由你完成。
+          </p>
+        </div>
       </aside>
 
       <section
