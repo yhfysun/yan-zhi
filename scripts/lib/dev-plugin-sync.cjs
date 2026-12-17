@@ -35,7 +35,7 @@ function latestMtimeMs(target, fs = fsDefault) {
   return latest;
 }
 
-function sourceTargets(root, id, backendEntry) {
+function sourceTargets(root, id, backendEntry, sourceDirs = []) {
   const targets = [];
   if (typeof backendEntry === 'string' && backendEntry.trim()) {
     const entry = path.resolve(root, backendEntry);
@@ -44,6 +44,9 @@ function sourceTargets(root, id, backendEntry) {
   }
   targets.push(path.join(root, 'apps', 'server', 'src', 'plugins', id));
   targets.push(path.join(root, 'apps', 'server', 'src', 'plugins', `${id}.ts`));
+  for (const extra of sourceDirs || []) {
+    if (typeof extra === 'string' && extra.trim()) targets.push(path.resolve(root, extra));
+  }
   return [...new Set(targets)];
 }
 
@@ -72,9 +75,9 @@ function collectSourceFiles(target, fs = fsDefault, out = []) {
   return out;
 }
 
-function hashPluginSource({ root, id, backendEntry, fs = fsDefault }) {
+function hashPluginSource({ root, id, backendEntry, sourceDirs = [], fs = fsDefault }) {
   const files = [...new Set(
-    sourceTargets(root, id, backendEntry)
+    sourceTargets(root, id, backendEntry, sourceDirs)
       .flatMap((target) => collectSourceFiles(target, fs))
       .map((file) => path.resolve(file)),
   )].sort((a, b) => a.localeCompare(b));
@@ -93,14 +96,14 @@ function hashPluginSource({ root, id, backendEntry, fs = fsDefault }) {
   return hash.digest('hex');
 }
 
-function writePluginFingerprint({ root, id, backendEntry, artifactDir, fs = fsDefault }) {
-  const fingerprint = hashPluginSource({ root, id, backendEntry, fs });
+function writePluginFingerprint({ root, id, backendEntry, sourceDirs = [], artifactDir, fs = fsDefault }) {
+  const fingerprint = hashPluginSource({ root, id, backendEntry, sourceDirs, fs });
   fs.mkdirSync(artifactDir, { recursive: true });
   fs.writeFileSync(path.join(artifactDir, FINGERPRINT_FILE), fingerprint, 'utf8');
   return fingerprint;
 }
 
-function isPluginArtifactStale({ root, id, backendEntry, artifactDir, fs = fsDefault }) {
+function isPluginArtifactStale({ root, id, backendEntry, sourceDirs = [], artifactDir, fs = fsDefault }) {
   const artifact = path.join(artifactDir, 'backend', 'index.js');
   const artifactMtime = latestMtimeMs(artifact, fs);
   if (!artifactMtime) return true;
@@ -109,11 +112,11 @@ function isPluginArtifactStale({ root, id, backendEntry, artifactDir, fs = fsDef
     recordedFingerprint = fs.readFileSync(path.join(artifactDir, FINGERPRINT_FILE), 'utf8').trim();
   } catch { /* 旧产物没有标记，回退 mtime */ }
   if (recordedFingerprint) {
-    return hashPluginSource({ root, id, backendEntry, fs }) !== recordedFingerprint;
+    return hashPluginSource({ root, id, backendEntry, sourceDirs, fs }) !== recordedFingerprint;
   }
   const sourceMtime = Math.max(
     0,
-    ...sourceTargets(root, id, backendEntry).map((target) => latestMtimeMs(target, fs)),
+    ...sourceTargets(root, id, backendEntry, sourceDirs).map((target) => latestMtimeMs(target, fs)),
   );
   return sourceMtime > artifactMtime;
 }
@@ -137,6 +140,7 @@ function findStaleBuiltinPlugins({ root, builtinDir, catalog, fs = fsDefault }) 
       root,
       id: entry.name,
       backendEntry: def.backendEntry,
+      sourceDirs: def.sourceDirs,
       artifactDir,
       fs,
     })) {

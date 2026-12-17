@@ -1,4 +1,4 @@
-export type CareerSourceCategory = 'public' | 'graduate' | 'state' | 'civil' | 'market' | 'company';
+export type CareerSourceCategory = 'public' | 'graduate' | 'state' | 'civil' | 'market' | 'remote' | 'company';
 export type CareerSourceAccess = 'public' | 'login' | 'portal';
 
 export interface CareerJobSource {
@@ -6,6 +6,7 @@ export interface CareerJobSource {
   name: string;
   category: CareerSourceCategory;
   access: CareerSourceAccess;
+  feed?: boolean;
   description: string;
   url: string;
   tags: string[];
@@ -18,6 +19,7 @@ export const CAREER_SOURCE_CATEGORIES: Array<{ key: CareerSourceCategory | 'all'
   { key: 'state', label: '国企央企' },
   { key: 'civil', label: '公务员/事业' },
   { key: 'market', label: '市场化平台' },
+  { key: 'remote', label: '远程/出海' },
   { key: 'company', label: '公司官网/ATS' },
 ];
 
@@ -27,6 +29,7 @@ export const CAREER_JOB_SOURCES: CareerJobSource[] = [
     name: '国家大学生就业服务平台',
     category: 'graduate',
     access: 'public',
+    feed: true,
     description: '教育部 24365 就业平台，覆盖校招、实习和重点企业岗位。',
     url: 'https://job.ncss.cn/student/jobs/index.html',
     tags: ['24365', '校园招聘', '实习'],
@@ -36,6 +39,7 @@ export const CAREER_JOB_SOURCES: CareerJobSource[] = [
     name: '中国公共招聘网',
     category: 'public',
     access: 'public',
+    feed: true,
     description: '人社部公共就业服务入口，适合查询公共岗位与地方招聘活动。',
     url: 'http://job.mohrss.gov.cn/',
     tags: ['人社部', '公共就业', '地方招聘'],
@@ -95,6 +99,36 @@ export const CAREER_JOB_SOURCES: CareerJobSource[] = [
     tags: ['企业职位', '申请动态', '需登录'],
   },
   {
+    id: 'remotive',
+    name: 'Remotive',
+    category: 'remote',
+    access: 'public',
+    feed: true,
+    description: '公开远程岗位 API，覆盖软件、设计、市场、客服、财务等远程职位。',
+    url: 'https://remotive.com/',
+    tags: ['远程', '海外', '公开 API'],
+  },
+  {
+    id: 'jobicy',
+    name: 'Jobicy',
+    category: 'remote',
+    access: 'public',
+    feed: true,
+    description: '公开远程岗位 API，覆盖技术、销售、市场、设计、医疗与运营等方向。',
+    url: 'https://jobicy.com/',
+    tags: ['远程', '多行业', '公开 API'],
+  },
+  {
+    id: 'himalayas',
+    name: 'Himalayas',
+    category: 'remote',
+    access: 'public',
+    feed: true,
+    description: '公开远程岗位 API，聚合全球远程公司与多行业职位。',
+    url: 'https://himalayas.app/jobs',
+    tags: ['远程', '全球', '公开 API'],
+  },
+  {
     id: 'liepin',
     name: '猎聘',
     category: 'market',
@@ -113,3 +147,17 @@ export const CAREER_JOB_SOURCES: CareerJobSource[] = [
     tags: ['官网', 'ATS', '自定义链接'],
   },
 ];
+
+export function careerSourceSearchUrl(source: CareerJobSource, query = ''): string {
+  const keyword = encodeURIComponent(query.trim());
+  if (source.id === 'zhipin') {
+    return `https://www.zhipin.com/web/geek/job${keyword ? `?query=${keyword}` : ''}`;
+  }
+  if (source.id === 'zhaopin') {
+    return `https://sou.zhaopin.com/${keyword ? `?kw=${keyword}` : ''}`;
+  }
+  if (source.id === 'liepin') {
+    return `https://www.liepin.com/zhaopin/${keyword ? `?key=${keyword}` : ''}`;
+  }
+  return source.url;
+}

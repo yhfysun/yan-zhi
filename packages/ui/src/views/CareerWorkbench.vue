@@ -22,6 +22,15 @@
             <BellRing :size="15" />
             系统提醒
           </button>
+          <button
+            v-if="careerLead === 'human' && activeTab === 'jobs'"
+            class="career-button"
+            type="button"
+            @click="openDiscoveryFromFunnel"
+          >
+            <Compass :size="15" />
+            发现新岗位
+          </button>
           <button class="career-button" type="button" @click="importOpen = true">
             <Link2 :size="15" />
             手动导入 JD
@@ -58,76 +67,117 @@
     <section
       v-if="careerLead === 'ai'"
       class="career-ai-workspace"
-      aria-label="AI 求职协作"
+      aria-label="工作形态 · 求职协作"
     >
-      <aside class="career-ai-context" :class="{ 'is-empty': !selectedJob }">
+      <aside class="career-ai-context" :class="{ 'is-empty': showAiDiscovery }">
         <div class="career-ai-context-head">
-          <span class="career-ai-mark"><Sparkles :size="18" /></span>
+          <span class="career-ai-mark">
+            <Sparkles v-if="selectedJob" :size="18" />
+            <UserRound v-else :size="18" />
+          </span>
           <div>
-            <h2>当前岗位上下文</h2>
-            <p>AI 只基于当前岗位、主简历和已核验证据工作。</p>
+            <h2>{{ selectedJob ? '当前岗位上下文' : '求职画像' }}</h2>
+            <p>{{ selectedJob ? 'AI 只基于当前岗位、主简历和已核验证据工作。' : '未设置目标也能浏览全行业；设置后优先匹配。' }}</p>
           </div>
-          <button
-            v-if="selectedJob"
-            class="career-profile-edit"
-            type="button"
-            aria-label="编辑求职偏好"
-            @click="profileOpen = true"
-          >
-            <Settings2 :size="15" />
-            偏好
-          </button>
+          <div class="career-ai-context-actions">
+            <button
+              class="career-profile-edit"
+              type="button"
+              :aria-label="profileConfigured ? '编辑求职偏好' : '填写求职目标'"
+              @click="profileOpen = true"
+            >
+              <Settings2 :size="14" />
+              {{ profileConfigured ? '偏好' : '目标' }}
+            </button>
+          </div>
         </div>
         <label v-if="jobs.length" class="career-ai-job-select">
           <span>协作岗位</span>
-          <select v-model="selectedJobId">
+          <select v-model="selectedJobId" @change="aiDiscoveryOpen = false">
             <option v-for="job in jobs" :key="job.id" :value="job.id">
               {{ job.company }} · {{ job.title }}
             </option>
           </select>
         </label>
-        <div v-else class="career-ai-no-job">
-          <BriefcaseBusiness :size="18" />
-          <div>
-            <strong>正在等待自动匹配</strong>
-            <p>AI 会按目标岗位、地点和技能从公开岗位库拉取并建立岗位上下文。</p>
+        <template v-if="selectedJob">
+          <article class="career-ai-job-card">
+            <div>
+              <span class="career-ai-score">{{ selectedJob.score }}</span>
+              <span :class="`band-${careerBand(selectedJob.score).toLowerCase()}`">{{ careerBand(selectedJob.score) }}</span>
+            </div>
+            <strong>{{ selectedJob.title }}</strong>
+            <p>{{ selectedJob.summary }}</p>
+            <ul>
+              <li><span>门槛</span><b>{{ selectedJob.gates.filter((gate) => gate.pass).length }}/{{ selectedJob.gates.length }} 通过</b></li>
+              <li><span>强证据</span><b>{{ selectedJob.requirements.filter((item) => item.strength === 'strong').length }} 条</b></li>
+              <li><span>待补缺口</span><b>{{ selectedJob.requirements.filter((item) => item.strength !== 'strong').length }} 项</b></li>
+            </ul>
+          </article>
+          <div class="career-ai-prompts" aria-label="AI 快捷任务">
+            <button
+              v-for="prompt in careerAiPrompts"
+              :key="prompt.label"
+              type="button"
+              @click="sendCareerPrompt(prompt.prompt)"
+            >
+              <span>{{ prompt.label }}</span>
+              <small>{{ prompt.detail }}</small>
+              <ChevronRight :size="15" />
+            </button>
           </div>
-        </div>
-        <article v-if="selectedJob" class="career-ai-job-card">
-          <div>
-            <span class="career-ai-score">{{ selectedJob.score }}</span>
-            <span :class="`band-${careerBand(selectedJob.score).toLowerCase()}`">{{ careerBand(selectedJob.score) }}</span>
-          </div>
-          <strong>{{ selectedJob.title }}</strong>
-          <p>{{ selectedJob.summary }}</p>
-          <ul>
-            <li><span>门槛</span><b>{{ selectedJob.gates.filter((gate) => gate.pass).length }}/{{ selectedJob.gates.length }} 通过</b></li>
-            <li><span>强证据</span><b>{{ selectedJob.requirements.filter((item) => item.strength === 'strong').length }} 条</b></li>
-            <li><span>待补缺口</span><b>{{ selectedJob.requirements.filter((item) => item.strength !== 'strong').length }} 项</b></li>
-          </ul>
-        </article>
-        <div v-if="selectedJob" class="career-ai-prompts" aria-label="AI 快捷任务">
           <button
-            v-for="prompt in careerAiPrompts"
-            :key="prompt.label"
+            class="career-ai-deep-evaluate"
             type="button"
-            @click="sendCareerPrompt(prompt.prompt)"
+            :disabled="aiEvaluatingId === selectedJob.id"
+            @click="evaluateJobWithAi(selectedJob.id)"
           >
-            <span>{{ prompt.label }}</span>
-            <small>{{ prompt.detail }}</small>
-            <ChevronRight :size="15" />
+            <Sparkles :size="15" />
+            {{ aiEvaluatingId === selectedJob.id ? '正在结构化深评' : '用模型生成结构化评估' }}
           </button>
-        </div>
-        <button
-          v-if="selectedJob"
-          class="career-ai-deep-evaluate"
-          type="button"
-          :disabled="aiEvaluatingId === selectedJob.id"
-          @click="evaluateJobWithAi(selectedJob.id)"
-        >
-          <Sparkles :size="15" />
-          {{ aiEvaluatingId === selectedJob.id ? '正在结构化深评' : '用模型生成结构化评估' }}
-        </button>
+        </template>
+        <template v-else>
+          <div class="career-ai-profile-summary">
+            <template v-if="profileConfigured">
+              <strong>{{ careerProfile?.headline || autoSyncTargetRoles[0] }}</strong>
+              <div class="career-ai-target-roles" aria-label="已配置目标岗位">
+                <span v-for="role in autoSyncTargetRoles" :key="role">{{ role }}</span>
+              </div>
+              <ul class="career-ai-profile-meta">
+                <li><span>目标地点</span><b>{{ careerProfile?.locations.join('、') || '不限' }}</b></li>
+                <li><span>薪资底线</span><b>{{ careerProfile?.salaryFloor != null ? `${careerProfile.salaryFloor}K` : '不限' }}</b></li>
+                <li><span>核心能力</span><b>{{ careerProfile?.skills.slice(0, 3).join('、') || '未设置' }}</b></li>
+              </ul>
+            </template>
+            <div v-else class="career-ai-no-profile">
+              <strong>还没有设置目标岗位</strong>
+              <p>不设置也能直接浏览全行业热门与新岗位；设置后优先匹配你的方向，同时保留行业探索。</p>
+              <button class="career-button primary" type="button" @click="profileOpen = true">
+                <Settings2 :size="15" />
+                设置求职目标
+              </button>
+            </div>
+          </div>
+          <div class="career-ai-source-coverage">
+            <div class="career-ai-section-title">
+              <span>AI 自动同步岗位</span>
+              <button type="button" @click="importOpen = true">全部渠道</button>
+            </div>
+            <ul>
+              <li
+                v-for="source in discovery?.sources || []"
+                :key="source.id"
+                :class="{ 'is-error': source.status === 'error' }"
+              >
+                <span class="career-source-dot" aria-hidden="true"></span>
+                <span>{{ source.name }}</span>
+                <b>{{ source.count }}</b>
+              </li>
+            </ul>
+            <p class="career-ai-source-note">
+              BOSS 直聘、智联招聘、猎聘、国聘等登录型平台可在渠道目录打开浏览器检索。
+            </p>
+          </div>
+        </template>
         <p class="career-ai-boundary">
           <ShieldCheck :size="14" />
           AI 生成内容保持草稿态，投递、发信和最终确认由你完成。
@@ -136,87 +186,69 @@
 
       <section
         class="career-ai-chat"
-        :class="{ 'is-empty': !selectedJob }"
+        :class="{ 'is-empty': showAiDiscovery }"
         aria-labelledby="career-ai-chat-title"
       >
-        <div v-if="!selectedJob" class="career-ai-empty-state">
-          <header class="career-ai-empty-head">
-            <span><Sparkles :size="20" /></span>
+        <CareerJobDiscovery
+          v-if="showAiDiscovery"
+          :feed="discovery"
+          :loading="discoveryLoading"
+          :error="discoveryError"
+          :category="discoveryCategory"
+          :sort="discoverySort"
+          :source="discoverySource"
+          :query="discoveryQuery"
+          :profile="careerProfile"
+          :profile-configured="profileConfigured"
+          :busy-job-id="discoveryBusyId"
+          @update:category="discoveryCategory = $event"
+          @update:sort="discoverySort = $event"
+          @update:source="discoverySource = $event"
+          @update:query="onDiscoveryQueryInput"
+          @refresh="refreshDiscovery"
+          @join="joinDiscoveryJob"
+          @open-source="openDiscoverySource"
+          @open-platforms="importOpen = true"
+          @edit-profile="profileOpen = true"
+        />
+        <template v-else-if="selectedJob">
+          <header>
             <div>
-              <p>AI 自动同步岗位</p>
-              <h2 id="career-ai-chat-title">按目标岗位自动寻找机会</h2>
+              <h2 id="career-ai-chat-title">AI 求职搭档</h2>
+              <p>先判断，再核证，最后写材料。</p>
+            </div>
+            <div class="career-ai-chat-actions">
+              <button class="career-button small" type="button" @click="openAiDiscovery">
+                <Compass :size="14" />
+                发现岗位
+              </button>
+              <span class="career-good-chip">当前证据已加载</span>
             </div>
           </header>
-          <p class="career-ai-empty-copy">
-            已配置的目标岗位就是拉取条件。AI 会从公开岗位库识别匹配岗位、去重并自动建立上下文，不需要逐个添加。
-          </p>
-          <div
-            class="career-ai-sync-state"
-            :class="{ 'is-working': autoSyncLoading, 'is-error': Boolean(autoSyncError) }"
-            role="status"
-            aria-live="polite"
-          >
-            <LoaderCircle v-if="autoSyncLoading" class="career-spin" :size="18" />
-            <Sparkles v-else :size="18" />
-            <div>
-              <strong>{{ autoSyncStatusTitle }}</strong>
-              <span>{{ autoSyncStatusDetail }}</span>
-            </div>
-            <button
-              v-if="!autoSyncLoading && (autoSyncError || autoSyncResult)"
-              type="button"
-              @click="syncTargetJobs(true, true)"
-            >
-              重新匹配
-            </button>
-          </div>
-          <div class="career-ai-target-roles" aria-label="自动匹配目标岗位">
-            <span v-for="role in autoSyncTargetRoles" :key="role">{{ role }}</span>
-          </div>
-          <div class="career-ai-empty-actions">
-            <button class="career-button primary" type="button" @click="profileOpen = true">
-              <Settings2 :size="16" />
-              设置求职目标
-            </button>
-          </div>
-          <div class="career-ai-empty-steps">
-            <div><b>1</b><span>自动拉取</span></div>
-            <div><b>2</b><span>AI 识别与去重</span></div>
-            <div><b>3</b><span>建立岗位上下文</span></div>
-          </div>
-        </div>
-        <template v-else>
-        <header>
-          <div>
-            <h2 id="career-ai-chat-title">AI 求职搭档</h2>
-            <p>先判断，再核证，最后写材料。</p>
-          </div>
-          <span class="career-good-chip">当前证据已加载</span>
-        </header>
-        <div class="career-ai-messages">
-          <ChatMessageList>
-            <template #welcome>
-              <div class="career-ai-welcome">
-                <span><Sparkles :size="22" /></span>
-                <h3>今天先处理哪个求职动作？</h3>
-                <p>我会围绕“{{ selectedJob?.company }} · {{ selectedJob?.title }}”检查硬门槛、匹配证据和定制简历。</p>
-                <div>
-                  <button
-                    v-for="prompt in careerAiPrompts.slice(0, 3)"
-                    :key="prompt.label"
-                    type="button"
-                    @click="sendCareerPrompt(prompt.prompt)"
-                  >
-                    {{ prompt.label }}
-                  </button>
+          <div class="career-ai-messages">
+            <ChatMessageList>
+              <template #welcome>
+                <div class="career-ai-welcome">
+                  <span><Sparkles :size="22" /></span>
+                  <h3>今天先处理哪个求职动作？</h3>
+                  <p>我会围绕“{{ selectedJob.company }} · {{ selectedJob.title }}”检查硬门槛、匹配证据和定制简历。</p>
+                  <div>
+                    <button
+                      v-for="prompt in careerAiPrompts.slice(0, 3)"
+                      :key="prompt.label"
+                      type="button"
+                      @click="sendCareerPrompt(prompt.prompt)"
+                    >
+                      {{ prompt.label }}
+                    </button>
+                  </div>
                 </div>
-              </div>
-            </template>
-          </ChatMessageList>
-        </div>
-        <div class="career-ai-composer">
-          <ChatInputArea ref="careerAiInput" />
-        </div>
+              </template>
+            </ChatMessageList>
+          </div>
+          <div class="career-ai-composer">
+            <ChatInputArea ref="careerAiInput" />
+          </div>
         </template>
       </section>
     </section>
@@ -389,13 +421,14 @@ import {
   ChartNoAxesCombined,
   ChevronRight,
   CheckCircle2,
+  Compass,
   FileBadge2,
   Link2,
-  LoaderCircle,
   MessagesSquare,
   Settings2,
   ShieldCheck,
   Sparkles,
+  UserRound,
 } from 'lucide-vue-next';
 import CareerJobList from '../components/career/CareerJobList.vue';
 import CareerJobDetail from '../components/career/CareerJobDetail.vue';
@@ -412,6 +445,7 @@ import CareerApplicationDialog from '../components/career/CareerApplicationDialo
 import CareerVersionCompareDialog from '../components/career/CareerVersionCompareDialog.vue';
 import CareerReminderBar from '../components/career/CareerReminderBar.vue';
 import CareerBrowserPreview from '../components/career/CareerBrowserPreview.vue';
+import CareerJobDiscovery from '../components/career/CareerJobDiscovery.vue';
 import { extractResumeText, parseResumeText } from '../components/career/career-resume-parser';
 import { CAREER_JOBS, CAREER_STORIES, INITIAL_RESUME_VERSIONS } from '../components/career/career-data';
 import { api } from '../api/client';
@@ -426,6 +460,10 @@ import type {
   CareerAutoSyncResult,
   CareerBootstrap,
   CareerClaim,
+  CareerDiscoveryCategory,
+  CareerDiscoveryResult,
+  CareerDiscoverySort,
+  CareerFeedJob,
   CareerProfile,
   CareerReminder,
 } from '@yan-zhi/shared';
@@ -464,8 +502,16 @@ const dueReminders = ref<CareerReminder[]>([]);
 const scheduledReminders = ref<CareerReminder[]>([]);
 const notificationPermission = ref<'granted' | 'denied' | 'prompt' | 'unsupported'>('prompt');
 const autoSyncLoading = ref(false);
-const autoSyncResult = ref<CareerAutoSyncResult | null>(null);
 const autoSyncError = ref('');
+const discovery = ref<CareerDiscoveryResult | null>(null);
+const discoveryLoading = ref(false);
+const discoveryError = ref('');
+const discoveryCategory = ref<CareerDiscoveryCategory>('all');
+const discoverySort = ref<CareerDiscoverySort>('recommended');
+const discoverySource = ref('all');
+const discoveryQuery = ref('');
+const discoveryBusyId = ref('');
+const aiDiscoveryOpen = ref(false);
 const claims = ref<CareerClaim[]>([]);
 const careerProfile = ref<CareerProfile | null>(null);
 const selectedJobId = ref(jobs.value[0]?.id || '');
@@ -497,43 +543,38 @@ const careerAiInput = ref<{
 let toastTimer = 0;
 let reminderTimer = 0;
 let autoSyncTimer = 0;
+let discoveryQueryTimer = 0;
+let discoveryRequestId = 0;
 const notifiedReminderIds = new Set<string>();
 
 const careerLead = computed(() => leadOf('career'));
 const currentTabLabel = computed(() => (
   careerLead.value === 'ai'
-    ? 'AI 求职协作'
+    ? '求职工作形态'
     : tabs.find((tab) => tab.key === activeTab.value)?.label || '求职工作台'
 ));
 const pageSubtitle = computed(() => (
   careerLead.value === 'ai'
-    ? '把岗位、证据和下一步交给 AI 协作，最终投递仍由你确认。'
+    ? '从多个公开平台发现新岗位，选中后交给模型推进，最终投递仍由你确认。'
     : '先判断是否值得投入，再为值得的岗位制作定制简历。'
 ));
 const filteredJobs = computed(() => filterCareerJobs(jobs.value, filter.value, query.value));
 const selectedJob = computed(() => jobs.value.find((job) => job.id === selectedJobId.value) || jobs.value[0]);
+const profileConfigured = computed(() => {
+  const profile = careerProfile.value;
+  return Boolean(profile && (
+    profile.targetRoles?.some((role) => role.trim())
+    || profile.skills?.some((skill) => skill.trim())
+    || profile.headline?.trim()
+  ));
+});
+const showAiDiscovery = computed(() => aiDiscoveryOpen.value || !selectedJob.value);
 const autoSyncTargetRoles = computed(() => {
   const roles = careerProfile.value?.targetRoles
     ?.map((role) => role.trim())
     .filter(Boolean)
     .slice(0, 3) || [];
-  return roles.length ? roles : ['等待设置目标岗位'];
-});
-const autoSyncStatusTitle = computed(() => {
-  if (autoSyncLoading.value) return '正在自动拉取并识别岗位';
-  if (autoSyncError.value) return '自动同步暂时失败';
-  if (autoSyncResult.value) return '本轮同步已完成';
-  return '等待自动同步';
-});
-const autoSyncStatusDetail = computed(() => {
-  if (autoSyncLoading.value) return '按目标岗位从公开岗位库拉取，自动去重后写入协作区。';
-  if (autoSyncError.value) return autoSyncError.value;
-  if (autoSyncResult.value) {
-    const result = autoSyncResult.value;
-    if (result.imported > 0) return `新增 ${result.imported} 个岗位，已跳过 ${result.duplicates} 个重复岗位。`;
-    return `暂未发现新的匹配岗位，已跳过 ${result.duplicates} 个重复岗位。`;
-  }
-  return '进入 AI 协作后会按目标岗位、地点和技能自动同步。';
+  return roles.length ? roles : ['按核心能力匹配'];
 });
 const highMatchCount = computed(() => jobs.value.filter((job) => ['A', 'B'].includes(careerBand(job.score))).length);
 const evidenceGapCount = computed(() => jobs.value.filter((job) => job.needsEvidence).length);
@@ -601,13 +642,18 @@ function loadLocalState(): void {
     // Broken local state should not block the workbench; defaults remain usable.
   }
   careerProfile.value ||= {
-    headline: '后端与 AI 应用平台工程师',
-    targetRoles: ['高级后端工程师', 'AI 应用平台工程师'],
-    locations: ['上海'],
-    workModes: ['混合办公', '现场办公', '远程'],
-    salaryFloor: 30,
+    headline: '',
+    targetRoles: [],
+    locations: [],
+    workModes: [],
+    industries: [],
+    experienceYears: null,
+    educationLevel: '',
+    preferredCompanies: [],
+    preferredSources: [],
+    salaryFloor: null,
     currency: 'CNY_K',
-    skills: ['Java', 'Agent', '模型路由', '分布式系统'],
+    skills: [],
     exclusions: [],
     updatedAt: Date.now(),
   };
@@ -644,6 +690,144 @@ async function loadState(): Promise<void> {
     // Offline/local mode is expected for the desktop bundle and mobile preview.
   }
   loadLocalState();
+}
+
+async function loadDiscovery(refresh = false): Promise<void> {
+  const requestId = ++discoveryRequestId;
+  discoveryLoading.value = true;
+  discoveryError.value = '';
+  try {
+    const params = new URLSearchParams();
+    if (discoveryCategory.value !== 'all') params.set('category', discoveryCategory.value);
+    if (discoverySort.value !== 'recommended') params.set('sort', discoverySort.value);
+    if (discoverySource.value !== 'all') params.set('source', discoverySource.value);
+    const keyword = discoveryQuery.value.trim();
+    if (keyword) params.set('query', keyword);
+    if (refresh) params.set('refresh', '1');
+    const queryString = params.toString();
+    const result = await api.get<CareerDiscoveryResult>(
+      `/plugin/career-mode/discovery${queryString ? `?${queryString}` : ''}`,
+    );
+    if (requestId !== discoveryRequestId) return;
+    if ('error' in result) {
+      discoveryError.value = result.error || '岗位发现加载失败。';
+      return;
+    }
+    discovery.value = result.data;
+  } catch (error) {
+    if (requestId !== discoveryRequestId) return;
+    discoveryError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    if (requestId === discoveryRequestId) discoveryLoading.value = false;
+  }
+}
+
+function refreshDiscovery(): void {
+  void loadDiscovery(true);
+}
+
+function onDiscoveryQueryInput(value: string): void {
+  discoveryQuery.value = value;
+  window.clearTimeout(discoveryQueryTimer);
+  discoveryQueryTimer = window.setTimeout(() => {
+    if (careerLead.value === 'ai') void loadDiscovery();
+  }, 280);
+}
+
+function openAiDiscovery(): void {
+  aiDiscoveryOpen.value = true;
+  void loadDiscovery();
+}
+
+function openDiscoveryFromFunnel(): void {
+  setLead('career', 'ai');
+  activeTab.value = 'jobs';
+  aiDiscoveryOpen.value = true;
+  void loadDiscovery();
+}
+
+function jobFromFeed(job: CareerFeedJob): CareerJob {
+  const now = Date.now();
+  return {
+    id: `${job.sourceId}-${job.externalId}`,
+    company: job.company,
+    title: job.title,
+    location: job.location,
+    workMode: job.workMode || '待核验',
+    salary: job.salary,
+    level: job.education,
+    source: `${job.sourceName} · 公开职位`,
+    verifiedAt: new Date(now).toISOString().slice(0, 10),
+    capturedAt: new Date(now).toISOString(),
+    jdText: job.description || `${job.title}\n${job.tags.join('、')}`,
+    score: job.matchScore || 0,
+    confidence: 'low',
+    recommendation: 'observe',
+    summary: '已从岗位发现流加入协作区，等待按职业档案和履历证据评估。',
+    status: 'review',
+    needsEvidence: true,
+    applied: false,
+    dimensions: [],
+    gates: [],
+    requirements: [],
+    risks: [{ severity: 'medium', label: '尚未评估', detail: '需要先核验 JD、硬性门槛和岗位状态。' }],
+    evidence: [],
+    sourceUrl: job.detailUrl,
+    availability: 'open',
+    lastCheckedAt: now,
+    evaluationVersion: 'pending',
+  };
+}
+
+async function joinDiscoveryJob(job: CareerFeedJob): Promise<void> {
+  const key = `${job.sourceId}:${job.externalId}`;
+  if (discoveryBusyId.value) return;
+  if (job.inFunnel && job.existingJobId && jobs.value.some((item) => item.id === job.existingJobId)) {
+    selectedJobId.value = job.existingJobId;
+    aiDiscoveryOpen.value = false;
+    persist();
+    return;
+  }
+  discoveryBusyId.value = key;
+  try {
+    const imported = await api.post<{ jobs: CareerJob[]; errors: Array<{ id: string; error: string }> }>(
+      `/plugin/career-mode/sources/${encodeURIComponent(job.sourceId)}/import`,
+      { externalIds: [job.externalId] },
+    );
+    let targetJob: CareerJob;
+    if (!('error' in imported) && imported.data.jobs.length) {
+      targetJob = imported.data.jobs[0];
+      applySyncedJobs(imported.data.jobs);
+    } else {
+      targetJob = jobFromFeed(job);
+      jobs.value = [targetJob, ...jobs.value.filter((item) => item.id !== targetJob.id)];
+      persist();
+      await syncAndEvaluateJob(targetJob);
+    }
+    if (!jobs.value.some((item) => item.id === targetJob.id)) {
+      jobs.value = [targetJob, ...jobs.value];
+    }
+    selectedJobId.value = targetJob.id;
+    aiDiscoveryOpen.value = false;
+    filter.value = 'all';
+    query.value = '';
+    persist();
+    notify(`已把「${job.title}」加入协作上下文。`);
+  } catch (error) {
+    notify(`加入失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    discoveryBusyId.value = '';
+  }
+}
+
+async function openDiscoverySource(job: CareerFeedJob): Promise<void> {
+  if (!job.detailUrl) return;
+  try {
+    const opened = await chatStore.openBrowserUrl(job.detailUrl, `${job.sourceName} · ${job.title}`);
+    if (!opened) window.open(job.detailUrl, '_blank', 'noopener,noreferrer');
+  } catch {
+    window.open(job.detailUrl, '_blank', 'noopener,noreferrer');
+  }
 }
 
 async function syncAndEvaluateJob(job: CareerJob): Promise<void> {
@@ -956,7 +1140,11 @@ function saveProfile(input: Partial<CareerProfile>): void {
     }
     careerProfile.value = result.data;
     persist();
-    if (careerLead.value === 'ai') void syncTargetJobs(true, true);
+    if (careerLead.value === 'ai') {
+      if (showAiDiscovery.value) aiDiscoveryOpen.value = true;
+      if (profileConfigured.value) void syncTargetJobs(true, true);
+      else void loadDiscovery(true);
+    }
     notify('求职偏好已保存。');
   }).catch(() => notify('服务端暂不可用，偏好仅保存在当前会话。'));
 }
@@ -1048,7 +1236,11 @@ async function importMasterResume(file: File): Promise<void> {
     await Promise.all(parsed.claims.slice(0, 50).map((claim) =>
       api.post<CareerClaim>('/plugin/career-mode/claims', claim).catch(() => null),
     ));
-    if (careerLead.value === 'ai') void syncTargetJobs(true, true);
+    if (careerLead.value === 'ai') {
+      if (showAiDiscovery.value) aiDiscoveryOpen.value = true;
+      if (profileConfigured.value) void syncTargetJobs(true, true);
+      else void loadDiscovery(true);
+    }
     notify(`主简历已导入，生成 ${parsed.claims.length} 条候选证据。`);
   } catch (error) {
     notify(`主简历导入失败：${error instanceof Error ? error.message : String(error)}`);
@@ -1292,32 +1484,50 @@ function applySyncedJobs(incoming: CareerJob[]): void {
 
 async function syncTargetJobs(refresh = false, notifyUser = false): Promise<void> {
   if (autoSyncLoading.value) return;
+  if (!profileConfigured.value) {
+    await loadDiscovery(refresh);
+    if (notifyUser) {
+      const count = discovery.value?.total || 0;
+      notify(count ? `已刷新岗位发现，共 ${count} 个公开岗位。` : '暂无公开岗位，可调整筛选或稍后重试。');
+    }
+    return;
+  }
   autoSyncLoading.value = true;
   autoSyncError.value = '';
   try {
     const result = await api.post<CareerAutoSyncResult>('/plugin/career-mode/auto-sync', {
       refresh,
       maxJobs: 8,
-      minimumScore: 45,
+      minimumScore: 35,
     });
     if ('error' in result) {
-      autoSyncError.value = result.error;
+      autoSyncError.value = result.error || '自动同步失败';
+      discoveryError.value = autoSyncError.value;
       return;
     }
-    autoSyncResult.value = result.data;
     applySyncedJobs(result.data.jobs);
-    if (!result.data.jobs.length && result.data.errors.length) {
+    if (result.data.discovery) {
+      discovery.value = result.data.discovery;
+    } else if (result.data.discoveries?.length) {
+      await loadDiscovery(false);
+    }
+    const discovered = result.data.discoveries?.length || result.data.discovery?.jobs.length || 0;
+    if (!discovered && result.data.errors.length) {
       autoSyncError.value = result.data.errors[0]?.message || '公开岗位库暂时不可用。';
+      discoveryError.value = autoSyncError.value;
+    } else {
+      discoveryError.value = '';
     }
     if (notifyUser) {
       notify(
         result.data.imported
-          ? `自动同步完成：新增 ${result.data.imported} 个岗位，跳过 ${result.data.duplicates} 个重复岗位。`
-          : `自动同步完成：没有新岗位，已跳过 ${result.data.duplicates} 个重复岗位。`,
+          ? `已同步 ${result.data.imported} 个匹配岗位，发现流共 ${discovered} 个岗位。`
+          : `发现流已更新 ${discovered} 个岗位，已跳过 ${result.data.duplicates} 个已在职位池的岗位。`,
       );
     }
   } catch (error) {
     autoSyncError.value = error instanceof Error ? error.message : String(error);
+    discoveryError.value = autoSyncError.value;
     if (notifyUser) notify(`自动同步失败：${autoSyncError.value}`);
   } finally {
     autoSyncLoading.value = false;
@@ -1470,23 +1680,37 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 watch([jobs, resumeVersions, applicationDrafts, selectedJobId], persist, { deep: true });
+watch([discoveryCategory, discoverySort, discoverySource], () => {
+  if (careerLead.value === 'ai') void loadDiscovery();
+});
+watch(profileConfigured, (configured) => {
+  if (!configured && discoverySort.value === 'match') {
+    discoverySort.value = 'recommended';
+  }
+});
 watch(careerLead, (lead) => {
-  if (lead === 'ai') void syncTargetJobs();
+  if (lead !== 'ai') return;
+  if (profileConfigured.value) void syncTargetJobs();
+  else void loadDiscovery();
 });
 onMounted(() => {
   void careerNotificationPermission().then((permission) => { notificationPermission.value = permission; });
   void loadState().then(() => {
     void pollReminders();
-    if (careerLead.value === 'ai') void syncTargetJobs();
+    if (careerLead.value === 'ai') {
+      if (profileConfigured.value) void syncTargetJobs();
+      else void loadDiscovery();
+    }
   });
   reminderTimer = window.setInterval(() => { void pollReminders(); }, 30_000);
   autoSyncTimer = window.setInterval(() => {
-    if (careerLead.value === 'ai' && !autoSyncLoading.value) void syncTargetJobs();
+    if (careerLead.value === 'ai' && !autoSyncLoading.value) void syncTargetJobs(true);
   }, 30 * 60_000);
   document.addEventListener('keydown', onKeydown);
 });
 onBeforeUnmount(() => {
   window.clearTimeout(toastTimer);
+  window.clearTimeout(discoveryQueryTimer);
   window.clearInterval(reminderTimer);
   window.clearInterval(autoSyncTimer);
   document.removeEventListener('keydown', onKeydown);

@@ -649,6 +649,7 @@ async function buildOne(catalog, id, opts, serverShimPath) {
       root: REPO_ROOT,
       id,
       backendEntry: entry.backendEntry,
+      sourceDirs: entry.sourceDirs,
       artifactDir: pkgDir,
     });
   }

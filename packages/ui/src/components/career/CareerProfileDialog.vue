@@ -15,7 +15,7 @@
           <form class="career-sheet-body career-profile-form" @submit.prevent="save">
             <label class="career-form-field">
               <span>当前职业定位</span>
-              <input v-model="form.headline" type="text" maxlength="120" />
+              <input v-model="form.headline" type="text" maxlength="120" placeholder="例如：后端与 AI 应用平台工程师（可不填）" />
             </label>
             <label class="career-form-field">
               <span>目标岗位</span>
@@ -140,8 +140,8 @@ function close(): void {
 }
 
 function save(): void {
-  if (!form.headline.trim()) {
-    error.value = '请填写当前职业定位。';
+  if (!form.headline.trim() && !form.targetRoles.trim() && !form.skills.trim()) {
+    error.value = '请至少填写目标岗位、职业定位或核心能力之一。';
     return;
   }
   saving.value = true;

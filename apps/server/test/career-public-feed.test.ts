@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 import type { CareerProfile } from '@yan-zhi/shared';
 import {
   careerAutoSyncQueries,
+  classifyCareerFeedJob,
+  computeCareerJobHeat,
   dedupeCareerFeedJobs,
+  isCareerProfileConfigured,
+  normalizeJobicyRows,
   normalizeMohrssRows,
   normalizeNcssRows,
+  normalizeRemotiveRows,
 } from '../src/career/public-job-feeds.js';
+import { defaultCareerProfile } from '../src/career/service.js';
 
 const profile: CareerProfile = {
   headline: '后端工程师',
@@ -114,5 +120,110 @@ describe('public career job feed', () => {
     })).toEqual(['Java 开发', 'AI 应用工程师']);
     expect(careerAutoSyncQueries({ ...profile, targetRoles: [] }))
       .toEqual(['后端工程师', 'Java', 'Agent']);
+  });
+
+  it('treats a fresh profile as unconfigured so discovery can use all industries', () => {
+    const fresh = defaultCareerProfile();
+    expect(fresh.targetRoles).toEqual([]);
+    expect(fresh.skills).toEqual([]);
+    expect(fresh.salaryFloor).toBeNull();
+    expect(isCareerProfileConfigured(fresh)).toBe(false);
+    expect(isCareerProfileConfigured(profile)).toBe(true);
+  });
+
+  it('normalizes public remote feeds into the shared discovery shape', () => {
+    const fetchedAt = Date.parse('2026-12-17T12:00:00+08:00');
+    const [remotive] = normalizeRemotiveRows([{
+      id: 42,
+      url: 'https://remotive.com/jobs/42',
+      title: 'Senior Java Engineer',
+      company_name: 'Remote Labs',
+      category: 'Software Development',
+      tags: ['java', 'agent'],
+      publication_date: '2026-12-16T08:00:00',
+      candidate_required_location: 'Worldwide',
+      salary: '$120k - $150k',
+      description: '<p>Build Java services.</p>',
+    }], profile, fetchedAt);
+    expect(remotive).toMatchObject({
+      sourceId: 'remotive',
+      workMode: '远程',
+      title: 'Senior Java Engineer',
+      location: '远程 · Worldwide',
+    });
+    expect(remotive.description).toBe('Build Java services.');
+    expect(remotive.heatScore).toBeGreaterThan(40);
+
+    const [jobicy] = normalizeJobicyRows([{
+      id: 7,
+      url: 'https://jobicy.com/jobs/7',
+      jobTitle: 'Data Platform Engineer',
+      companyName: 'Data Co',
+      jobIndustry: ['Technology'],
+      jobType: ['Full-Time'],
+      jobGeo: 'Europe',
+      pubDate: '2026-12-17T04:00:00+00:00',
+      salaryMin: 90000,
+      salaryMax: 120000,
+      salaryCurrency: 'USD',
+      salaryPeriod: 'annual',
+      jobDescription: '<p>Data platform role.</p>',
+    }], profile, fetchedAt);
+    expect(jobicy).toMatchObject({
+      sourceId: 'jobicy',
+      workMode: '远程',
+      salary: 'USD 90k-120k/annual',
+    });
+  });
+
+  it('classifies discovery jobs and scores freshness for hot/new sorting', () => {
+    const now = Date.parse('2026-12-17T12:00:00+08:00');
+    expect(classifyCareerFeedJob({
+      title: '高级 Java 后端工程师',
+      industry: '企业软件',
+      tags: ['Java', '分布式系统'],
+      description: '负责平台研发。',
+    })).toBe('tech');
+    expect(classifyCareerFeedJob({
+      title: '财务会计',
+      industry: '财务',
+      tags: ['会计'],
+      description: '负责总账与税务。',
+    })).toBe('finance');
+    const freshHeat = computeCareerJobHeat({
+      sourceId: 'ncss',
+      sourceName: '国家大学生就业服务平台',
+      externalId: 'fresh',
+      company: 'A',
+      title: 'Java 工程师',
+      location: '上海',
+      salary: '25-35K',
+      education: '本科',
+      industry: '企业软件',
+      tags: ['五险一金'],
+      publishedAt: now - 2 * 60 * 60_000,
+      detailUrl: 'https://example.com',
+      fetchedAt: now,
+      matchScore: 60,
+      matchReasons: [],
+    }, now);
+    const oldHeat = computeCareerJobHeat({
+      sourceId: 'ncss',
+      sourceName: '国家大学生就业服务平台',
+      externalId: 'old',
+      company: 'A',
+      title: 'Java 工程师',
+      location: '上海',
+      salary: '8-10K',
+      education: '本科',
+      industry: '企业软件',
+      tags: [],
+      publishedAt: now - 60 * 24 * 60 * 60_000,
+      detailUrl: 'https://example.com',
+      fetchedAt: now,
+      matchScore: 60,
+      matchReasons: [],
+    }, now);
+    expect(freshHeat).toBeGreaterThan(oldHeat);
   });
 });

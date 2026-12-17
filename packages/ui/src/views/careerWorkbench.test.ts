@@ -6,6 +6,7 @@ const ROOT = resolve(__dirname, '../../../..');
 const WORKBENCH = readFileSync(resolve(__dirname, 'CareerWorkbench.vue'), 'utf8');
 const JOB_LIST = readFileSync(resolve(__dirname, '../components/career/CareerJobList.vue'), 'utf8');
 const JOB_DETAIL = readFileSync(resolve(__dirname, '../components/career/CareerJobDetail.vue'), 'utf8');
+const DISCOVERY = readFileSync(resolve(__dirname, '../components/career/CareerJobDiscovery.vue'), 'utf8');
 const LEAD_SWITCH = readFileSync(resolve(__dirname, '../components/workbench/WorkspaceModeSwitch.vue'), 'utf8');
 const APPLICATION = readFileSync(resolve(__dirname, '../components/career/CareerApplicationDialog.vue'), 'utf8');
 const COMPARE = readFileSync(resolve(__dirname, '../components/career/CareerVersionCompareDialog.vue'), 'utf8');
@@ -50,10 +51,11 @@ describe('CareerWorkbench 双端模式', () => {
     expect(CSS).toContain('env(safe-area-inset-bottom)');
   });
 
-  it('has a purpose-built AI and manual work switch with an embedded AI workspace', () => {
-    expect(LEAD_SWITCH).toContain('AI 协作');
-    expect(LEAD_SWITCH).toContain('人工工作台');
-    expect(LEAD_SWITCH).toContain('setLead(mode, next)');
+  it('uses the unified stacked form switch and an embedded work-form workspace', () => {
+    expect(LEAD_SWITCH).toContain('<FormStackSwitch');
+    expect(LEAD_SWITCH).toContain('setForm(mode, next)');
+    expect(LEAD_SWITCH).not.toContain('AI 协作');
+    expect(LEAD_SWITCH).not.toContain('人工工作台');
     expect(WORKBENCH).toContain('leadOf');
     expect(WORKBENCH).toContain('career-ai-workspace');
     expect(WORKBENCH).toContain('ChatMessageList');
@@ -214,7 +216,12 @@ describe('CareerWorkbench 双端模式', () => {
     expect(WORKBENCH).not.toContain("path: '/browser'");
     expect(WORKBENCH).toContain('/plugin/career-mode/auto-sync');
     expect(WORKBENCH).toContain('AI 自动同步岗位');
-    expect(WORKBENCH).toContain('autoSyncStatusTitle');
+    expect(WORKBENCH).toContain('/plugin/career-mode/discovery');
+    expect(WORKBENCH).toContain('loadDiscovery');
+    expect(DISCOVERY).toContain('岗位发现');
+    expect(DISCOVERY).toContain('全部平台');
+    expect(DISCOVERY).toContain('加入协作');
+    expect(DISCOVERY).toContain('设置求职目标');
     expect(WORKBENCH).toContain('syncTargetJobs');
     expect(CSS).toContain('.career-ai-sync-state');
   });

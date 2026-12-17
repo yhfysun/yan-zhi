@@ -41,9 +41,12 @@ import { startCareerEvaluationBatchJob } from './evaluation-jobs.js';
 import { getBackgroundJob, type BackgroundJob } from '../services/background-jobs.js';
 import {
   autoSyncCareerJobs,
+  getCareerDiscovery,
+  getCareerFeedBySource,
   getMohrssCareerFeed,
   getPublicCareerFeed,
   importPublicFeedJobs,
+  isCareerFeedSourceId,
 } from './public-job-feeds.js';
 import { revalidateCareerJob } from './job-revalidation.js';
 import type { CareerAutoSyncResult } from '@yan-zhi/shared';
@@ -137,9 +140,42 @@ export function createCareerRouter(
     handle(res, () => res.json({ data: getCareerProfile(userIdOf(req)) }));
   });
 
+  router.get('/discovery', async (req, res) => {
+    try {
+      const data = await getCareerDiscovery(userIdOf(req), {
+        category: typeof req.query.category === 'string' ? req.query.category : undefined,
+        sort: typeof req.query.sort === 'string' ? req.query.sort : undefined,
+        sourceId: typeof req.query.source === 'string' ? req.query.source : undefined,
+        query: typeof req.query.query === 'string' ? req.query.query : undefined,
+        refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+        ...(Number.isFinite(Number(req.query.limit)) ? { limit: Number(req.query.limit) } : {}),
+      });
+      res.json({ data });
+    } catch (error) {
+      sendError(res, 502, 'JOB_DISCOVERY_UNAVAILABLE', error instanceof Error ? error.message : String(error));
+    }
+  });
+
   router.get('/sources/ncss/jobs', async (req, res) => {
     try {
       const data = await getPublicCareerFeed(userIdOf(req), {
+        query: typeof req.query.query === 'string' ? req.query.query : undefined,
+        refresh: req.query.refresh === '1' || req.query.refresh === 'true',
+      });
+      res.json({ data });
+    } catch (error) {
+      sendError(res, 502, 'JOB_FEED_UNAVAILABLE', error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  router.get('/sources/:sourceId/jobs', async (req, res) => {
+    const sourceId = String(req.params.sourceId || '');
+    if (!isCareerFeedSourceId(sourceId)) {
+      sendError(res, 404, 'NOT_FOUND', '不支持的岗位来源');
+      return;
+    }
+    try {
+      const data = await getCareerFeedBySource(userIdOf(req), sourceId, {
         query: typeof req.query.query === 'string' ? req.query.query : undefined,
         refresh: req.query.refresh === '1' || req.query.refresh === 'true',
       });
@@ -201,6 +237,26 @@ export function createCareerRouter(
         return;
       }
       res.json({ data: await importPublicFeedJobs(userIdOf(req), 'mohrss-public', ids) });
+    } catch (error) {
+      sendError(res, 502, 'JOB_FEED_IMPORT_FAILED', error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  router.post('/sources/:sourceId/import', async (req, res) => {
+    const sourceId = String(req.params.sourceId || '');
+    if (!isCareerFeedSourceId(sourceId)) {
+      sendError(res, 404, 'NOT_FOUND', '不支持的岗位来源');
+      return;
+    }
+    try {
+      const ids = Array.isArray(req.body?.externalIds)
+        ? req.body.externalIds.map((id: unknown) => String(id)).filter(Boolean).slice(0, 50)
+        : [];
+      if (!ids.length) {
+        sendError(res, 422, 'VALIDATION_ERROR', '请选择要导入的岗位');
+        return;
+      }
+      res.json({ data: await importPublicFeedJobs(userIdOf(req), sourceId, ids) });
     } catch (error) {
       sendError(res, 502, 'JOB_FEED_IMPORT_FAILED', error instanceof Error ? error.message : String(error));
     }

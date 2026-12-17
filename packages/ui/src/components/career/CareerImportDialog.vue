@@ -119,7 +119,7 @@
                     <h3>公开岗位库</h3>
                     <p v-if="feed">
                       {{ feed.total }} 个岗位 · {{ feed.cached ? '来自 30 分钟缓存' : '刚刚同步' }}
-                      · 查询“{{ feed.query }}”
+                      {{ feed.query ? ` · 查询“${feed.query}”` : ' · 最新公开岗位' }}
                     </p>
                     <p v-else>按目标岗位拉取；查询结果会自动同步到岗位池并去重。</p>
                   </div>
@@ -301,7 +301,7 @@ const filteredSources = computed(() => {
   });
 });
 const feedSourceId = computed(() => (
-  selectedSource.value?.id === 'ncss' || selectedSource.value?.id === 'mohrss-public'
+  selectedSource.value?.feed
     ? selectedSource.value.id
     : ''
 ));
@@ -337,7 +337,7 @@ function selectSource(item: CareerJobSource): void {
   try {
     localStorage.setItem(PENDING_SOURCE_KEY, JSON.stringify({ id: item.id, url: item.url }));
   } catch { /* local cache is optional */ }
-  if ((item.id === 'ncss' || item.id === 'mohrss-public') && !feed.value) void loadFeed();
+  if (item.feed && !feed.value) void loadFeed();
 }
 
 async function loadFeed(refresh = false): Promise<void> {

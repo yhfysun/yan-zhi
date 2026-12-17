@@ -222,18 +222,18 @@ function migrateCareerJsonColumns(): void {
 
 export function defaultCareerProfile(): CareerProfile {
   return {
-    headline: '后端与 AI 应用平台工程师',
-    targetRoles: ['高级后端工程师', 'AI 应用平台工程师', '平台工程负责人'],
-    locations: ['上海'],
-    workModes: ['混合办公', '现场办公', '远程'],
-    industries: ['企业软件', '人工智能'],
-    experienceYears: 5,
-    educationLevel: '本科',
+    headline: '',
+    targetRoles: [],
+    locations: [],
+    workModes: [],
+    industries: [],
+    experienceYears: null,
+    educationLevel: '',
     preferredCompanies: [],
-    preferredSources: ['ncss'],
-    salaryFloor: 30,
+    preferredSources: [],
+    salaryFloor: null,
     currency: 'CNY_K',
-    skills: ['Java', 'Python', 'Agent', 'LLM', '模型路由', 'Spring', '分布式系统', '可观测性'],
+    skills: [],
     exclusions: [],
     updatedAt: Date.now(),
   };
@@ -421,25 +421,24 @@ function syncCareerReminder(userId: string, job: CareerJob): void {
   );
 }
 
+export function listAllCareerJobs(userId: string): CareerJob[] {
+  ensureCareerSchema();
+  const rows = db.prepare('SELECT job_json FROM career_job WHERE user_id = ? ORDER BY updated_at DESC')
+    .all(userId) as Array<{ job_json: string }>;
+  return rows
+    .map((row) => parseCareerJson<CareerJob | null>(row.job_json, null))
+    .filter((job): job is CareerJob => Boolean(job));
+}
+
 export function listCareerJobs(
   userId: string,
   options: { page?: number; pageSize?: number; status?: string; query?: string } = {},
 ): CareerListResponse<CareerJob> {
-  ensureCareerSchema();
   const page = Math.max(1, Math.floor(Number(options.page) || 1));
   const pageSize = Math.max(1, Math.min(100, Math.floor(Number(options.pageSize) || 50)));
-  const where = ['user_id = ?'];
-  const params: unknown[] = [userId];
-  if (options.status && options.status !== 'all') {
-    where.push('status = ?');
-    params.push(options.status);
-  }
   const keyword = text(options.query, 120).toLowerCase();
-  const rows = db.prepare(`SELECT job_json FROM career_job WHERE ${where.join(' AND ')} ORDER BY updated_at DESC`)
-    .all(...params) as Array<{ job_json: string }>;
-  const all = rows
-    .map((row) => parseCareerJson<CareerJob | null>(row.job_json, null))
-    .filter((job): job is CareerJob => Boolean(job))
+  const all = listAllCareerJobs(userId)
+    .filter((job) => !options.status || options.status === 'all' || job.status === options.status)
     .filter((job) => !keyword || `${job.company} ${job.title} ${job.location}`.toLowerCase().includes(keyword));
   const start = (page - 1) * pageSize;
   return {
@@ -494,7 +493,10 @@ export function evaluateCareerJob(userId: string, jobId: string, profile = getCa
   ];
   const failedGates = gates.filter((gate) => !gate.pass).length;
   const skillRatio = skills.length ? matchedSkills.length / Math.min(skills.length, 8) : 0;
-  const overall = clamp(48 + skillRatio * 34 - failedGates * 8);
+  const hasProfile = Boolean(skills.length || profile.targetRoles.length || String(profile.headline || '').trim());
+  const overall = hasProfile
+    ? clamp(48 + skillRatio * 34 - failedGates * 8)
+    : clamp(60 - failedGates * 5);
   const band = overall >= 80 ? 'A' : overall >= 65 ? 'B' : overall >= 50 ? 'C' : 'D';
   const recommendation = overall >= 80 ? 'invest' : overall >= 65 ? 'consider' : overall >= 50 ? 'observe' : 'skip';
   const evaluation: CareerEvaluation = {
@@ -504,7 +506,9 @@ export function evaluateCareerJob(userId: string, jobId: string, profile = getCa
     band,
     confidence: (job.jdText?.length ?? 0) >= 200 ? 'medium' : 'low',
     recommendation,
-    summary: `匹配 ${matchedSkills.length}/${Math.min(skills.length, 8)} 个目标能力，${failedGates} 项硬门槛待确认。当前为本地规则评估，需结合真实履历证据复核。`,
+    summary: hasProfile
+      ? `匹配 ${matchedSkills.length}/${Math.min(skills.length, 8)} 个目标能力，${failedGates} 项硬门槛待确认。当前为本地规则评估，需结合真实履历证据复核。`
+      : `尚未设置求职目标，当前只完成来源与基础门槛检查（${failedGates} 项待确认）。设置目标后可重新评估匹配度。`,
     dimensions: [
       { label: '核心要求', score: clamp(skillRatio * 100) },
       { label: '证据强度', score: 20 },
@@ -534,7 +538,7 @@ export function evaluateCareerJob(userId: string, jobId: string, profile = getCa
     gates: evaluation.gates,
     requirements: evaluation.requirements,
     risks: evaluation.risks,
-    needsEvidence: evaluation.requirements.some((item) => item.strength !== 'strong'),
+    needsEvidence: !hasProfile || evaluation.requirements.some((item) => item.strength !== 'strong'),
     evaluationVersion: 'career-rules-v1',
     evaluationSource: 'rules',
     evaluationModel: undefined,

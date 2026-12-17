@@ -6,6 +6,18 @@ export type CareerEvaluationSource = 'rules' | 'ai';
 export type CareerApplicationKind = 'cover' | 'email';
 export type CareerApplicationStatus = 'draft' | 'verified';
 export type CareerReminderStatus = 'pending' | 'acknowledged' | 'dismissed';
+export type CareerDiscoveryCategory =
+  | 'all'
+  | 'tech'
+  | 'sales'
+  | 'finance'
+  | 'design'
+  | 'operations'
+  | 'education'
+  | 'engineering'
+  | 'office'
+  | 'remote';
+export type CareerDiscoverySort = 'recommended' | 'latest' | 'hot' | 'match';
 
 export interface CareerProfile {
   headline: string;
@@ -233,6 +245,7 @@ export interface CareerFeedJob {
   company: string;
   title: string;
   location: string;
+  workMode?: string;
   salary: string;
   education: string;
   industry: string;
@@ -243,6 +256,11 @@ export interface CareerFeedJob {
   fetchedAt: number;
   matchScore: number;
   matchReasons: string[];
+  category?: Exclude<CareerDiscoveryCategory, 'all'>;
+  heatScore?: number;
+  isNew?: boolean;
+  inFunnel?: boolean;
+  existingJobId?: string;
 }
 
 export interface CareerFeedResult {
@@ -258,6 +276,9 @@ export interface CareerFeedResult {
 
 export interface CareerAutoSyncResult {
   jobs: CareerJob[];
+  discoveries?: CareerFeedJob[];
+  discovery?: CareerDiscoveryResult;
+  profileConfigured?: boolean;
   imported: number;
   duplicates: number;
   skipped: number;
@@ -265,6 +286,36 @@ export interface CareerAutoSyncResult {
   sourceIds: string[];
   errors: Array<{ sourceId: string; query: string; message: string }>;
   syncedAt: number;
+}
+
+export interface CareerDiscoverySourceStatus {
+  id: string;
+  name: string;
+  status: 'ok' | 'error';
+  count: number;
+  cached: boolean;
+  fetchedAt: number;
+  access: 'public' | 'login' | 'portal';
+  kind: 'domestic' | 'remote' | 'portal';
+  error?: string;
+}
+
+export interface CareerDiscoveryCategoryCount {
+  key: CareerDiscoveryCategory;
+  label: string;
+  count: number;
+}
+
+export interface CareerDiscoveryResult {
+  jobs: CareerFeedJob[];
+  sources: CareerDiscoverySourceStatus[];
+  categories: CareerDiscoveryCategoryCount[];
+  category: CareerDiscoveryCategory;
+  sort: CareerDiscoverySort;
+  query: string;
+  profileConfigured: boolean;
+  updatedAt: number;
+  total: number;
 }
 
 export interface CareerStory {
