@@ -1063,9 +1063,18 @@
 }
 
 .career-ai-messages {
+  display: flex;
   min-height: 0;
   flex: 1;
+  flex-direction: column;
   overflow: hidden;
+}
+
+.career-ai-messages > .messages {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .career-ai-welcome {
