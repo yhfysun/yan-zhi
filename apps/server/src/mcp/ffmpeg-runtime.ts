@@ -19,6 +19,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCmd, lookupOnPath } from '../services/exec-cmd.js';
+import { currentDeviceExecution } from '../services/device-execution.js';
+import { joinAnyPath } from '../services/path-any.js';
 
 export const FFMPEG_BIN = process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg';
 export const FFPROBE_BIN = process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe';
@@ -113,6 +115,7 @@ function run(cmd: string, args: string[], timeoutMs: number): Promise<{ ok: bool
 }
 
 let cached: FfmpegStatus | null = null;
+let cachedDeviceKey = '';
 
 /**
  * 下载安装目录：默认数据目录下 ffmpeg；可用 YZ_FFMPEG_DIR 覆盖。
@@ -275,7 +278,48 @@ export async function bindFfmpegPath(p: string): Promise<{ ok: boolean; message:
 
 /** 解析 ffmpeg / ffprobe。结果缓存；不可用时 error 与 downloadUrl 供上层构造「一键下载」引导。 */
 export async function resolveFfmpeg(): Promise<FfmpegStatus> {
-  if (cached) return cached;
+  const device = currentDeviceExecution();
+  if (device?.capabilities.shell) {
+    const key = `${device.deviceId || ''}:${device.workspaceDir || ''}`;
+    if (cached && cachedDeviceKey === key) return cached;
+    const remoteDir = device.workspaceDir
+      ? joinAnyPath(device.workspaceDir, '.yan-zhi', 'tools', 'ffmpeg')
+      : '';
+    const onPath = await lookupOnPath(FFMPEG_BIN);
+    if (onPath) {
+      const probe = (await lookupOnPath(FFPROBE_BIN))
+        || joinAnyPath(path.dirname(onPath), FFPROBE_BIN);
+      const version = await run(onPath, ['-hide_banner', '-version'], 8000);
+      const encoders = version.ok ? await run(onPath, ['-hide_banner', '-encoders'], 10000) : { ok: false, out: '' };
+      if (version.ok && /libx264/.test(encoders.out || '')) {
+        cached = {
+          ok: true,
+          ffmpeg: onPath,
+          ffprobe: probe,
+          source: 'path',
+          error: '',
+          downloadUrl: '',
+          installDir: remoteDir,
+        };
+        cachedDeviceKey = key;
+        return cached;
+      }
+    }
+    cached = {
+      ok: false,
+      ffmpeg: '',
+      ffprobe: '',
+      source: 'none',
+      error: '绑定的本机壳未找到带 libx264 的 ffmpeg/ffprobe。请在轻量壳所在电脑安装 ffmpeg 并加入 PATH；网络版不会安装或运行在 Web 服务器上。',
+      downloadUrl: '',
+      installDir: remoteDir,
+    };
+    cachedDeviceKey = key;
+    return cached;
+  }
+  if (cached && (!cachedDeviceKey || cachedDeviceKey === 'local')) return cached;
+  cached = null;
+  cachedDeviceKey = 'local';
   const dir = installDir();
   const base = { installDir: dir };
 
@@ -357,7 +401,10 @@ export async function resolveFfmpeg(): Promise<FfmpegStatus> {
   return cached;
 }
 
-export function resetFfmpegCache(): void { cached = null; }
+export function resetFfmpegCache(): void {
+  cached = null;
+  cachedDeviceKey = '';
+}
 
 /** 递归查找文件（各平台压缩包内目录结构不一，不做路径假设）。 */
 async function findFile(root: string, fileName: string, depth = 0): Promise<string | null> {
@@ -405,6 +452,13 @@ async function downloadWithRetry(url: string, timeoutMs: number, attempts = 3, o
  * 已在任意来源可用时直接返回成功（幂等）；下载 → 解压 → 取二进制 → 就位。
  */
 export async function installFfmpeg(onProgress?: (msg: string) => void): Promise<InstallResult> {
+  if (currentDeviceExecution()?.capabilities.shell) {
+    return {
+      ok: false,
+      message: '远程 shell 模式不允许在 Web 服务器下载安装 ffmpeg；请在壳所在电脑安装并加入 PATH。',
+      dir: '',
+    };
+  }
   const before = await resolveFfmpeg();
   if (before.ok) return { ok: true, message: `ffmpeg 已可用（来源：${before.source}）`, dir: path.dirname(before.ffmpeg) };
 

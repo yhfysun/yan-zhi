@@ -11,7 +11,7 @@ import {
   summarizeKnowledgeGameLearning,
   type AnyKnowledgeGameDefinition,
   type KnowledgeGameLearningRecord,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/knowledge-game';
 
 const props = defineProps<{
   game: AnyKnowledgeGameDefinition;

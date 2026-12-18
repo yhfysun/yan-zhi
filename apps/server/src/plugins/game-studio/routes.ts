@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
-import { optionalAuth } from '../../auth.js';
+import { authMiddleware } from '../../auth.js';
 import {
   GameStoreError,
   createGameProject,
@@ -33,10 +33,10 @@ import { runGameVerification } from '../../services/game-verify-service.js';
 import { runAgentArena, readGameEnvManifest } from '../../services/game-env-service.js';
 import { assessGameLocalization } from '../../services/game-localization-service.js';
 import { runPlaytest, runSimulation, captureCover, recordTrailer } from '../../services/game-qa-service.js';
-import { exportGamePackage } from '../../services/game-export-service.js';
+import { exportGamePackageOnSurface } from '../../services/game-export-service.js';
 import { detectExternalEngines, buildExternalGame } from '../../services/game-external-engine.js';
 import { uploadGameTarget } from '../../services/game-release-adapter.js';
-import { importExternalGameProject } from '../../services/game-project-import-service.js';
+import { importExternalGameProjectOnSurface } from '../../services/game-project-import-service.js';
 import { testGameTargetAds } from '../../services/game-ad-service.js';
 import { openGameProjectInEngine } from '../../services/game-editor-launcher.js';
 import {
@@ -56,6 +56,7 @@ import {
 import { insertGameEvidence } from '../../services/game-project-store.js';
 import { createBlankCanvas2DScaffold, createBlankGodot2DScaffold, createBlankUnityScaffold, createBlankUnrealScaffold, createBlankCocosScaffold, manifestJson } from './scaffold.js';
 import { gamePreviewServer, enableGameShare, disableGameShare } from './preview.js';
+import { currentDeviceExecution } from '../../services/device-execution.js';
 
 // 兼容既有导入面：插件 deactivate 从这里拿单例
 export { gamePreviewServer };
@@ -64,6 +65,7 @@ import {
   listTemplateFiles,
   readTemplateFile,
 } from '../../services/game-template-store.js';
+import { createVocabQuestProject } from './vocab-quest-build.js';
 
 /** GameStoreError → 统一错误结构（plan.md §3.3：{ error: { code, message, details?, retryable } }） */
 function sendStoreError(res: Response, error: unknown): void {
@@ -102,12 +104,33 @@ function requireProjectParam(req: Request, res: Response): string | null {
 }
 
 /**
- * 游戏工作室后端路由（挂载于 /api/plugin/game-studio，经 requireLicense + optionalAuth）。
+ * 游戏工作室后端路由（挂载于 /api/plugin/game-studio，经登录态与设备能力中间件）。
  * 阶段 2 起提供真实工程能力：创建（脚手架）/ 列表 / 读取 / 版本写入 / 恢复 / 删除 / 预览。
  */
 export function createGameStudioRouter(): Router {
   const router = Router();
-  router.use(optionalAuth);
+  router.use(authMiddleware);
+
+  // 网络版只开放工程/版本/文件/校验等控制面能力（文件存受控工作区）；
+  // 仍依赖本机引擎、浏览器、FFmpeg 或服务器文件复制的动作继续 fail-closed。
+  router.use((req: Request, res: Response, next: NextFunction) => {
+    if (!currentDeviceExecution()) { next(); return; }
+    const p = String(req.path || '').replace(/\/+$/, '') || '/';
+    const denied = (req.method === 'POST' && p === '/templates')
+      || p === '/toolchains'
+      || p === '/external-engines'
+      || p.startsWith('/preview/')
+      || /\/projects\/[^/]+\/(playtest|simulate|ground-truth|verify|arena|cover|trailer|build|open-editor|share|share\/stop)$/.test(p)
+      || /\/projects\/[^/]+\/targets\/[^/]+\/(upload|ad-mock-test)$/.test(p);
+    if (!denied) { next(); return; }
+    res.status(501).json({
+      error: {
+        code: 'HOSTED_DEVICE_ACTION_NOT_MIGRATED',
+        message: '该动作仍需要本机引擎/浏览器/FFmpeg/文件工具链；网络版不会回落到 Web 后端宿主机执行。',
+        retryable: false,
+      },
+    });
+  });
 
   router.get('/status', (_req: Request, res: Response) => {
     res.json({
@@ -248,7 +271,7 @@ export function createGameStudioRouter(): Router {
     }
   });
 
-  router.post('/projects/import', (req: Request, res: Response) => {
+  router.post('/projects/import', async (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as {
         sourcePath?: string;
@@ -256,7 +279,7 @@ export function createGameStudioRouter(): Router {
         orientation?: 'landscape' | 'portrait';
         engine?: 'godot' | 'cocos';
       };
-      const imported = importExternalGameProject({
+      const imported = await importExternalGameProjectOnSurface({
         sourcePath: String(body.sourcePath || ''),
         title: body.title,
         orientation: body.orientation,
@@ -593,11 +616,11 @@ export function createGameStudioRouter(): Router {
   });
 
   // ===== 发布交付（Task 8.1/8.2）：质量门槛 → 独立包 → 构建与发布记录 =====
-  router.post('/projects/:id/export', (req: Request, res: Response) => {
+  router.post('/projects/:id/export', async (req: Request, res: Response) => {
     try {
       const projectId = requireProjectParam(req, res);
       if (!projectId) return;
-      res.json(exportGamePackage(projectId));
+      res.json(await exportGamePackageOnSurface(projectId));
     } catch (error) {
       sendStoreError(res, error);
     }
@@ -689,20 +712,24 @@ export function createGameStudioRouter(): Router {
   router.post('/templates', (req: Request, res: Response) => {
     try {
       const body = (req.body || {}) as {
+        id?: string;
         title?: string;
         description?: string;
         runtime?: GameProjectManifest['runtime'];
         orientation?: GameProjectManifest['orientation'];
         entry?: string;
+        builtin?: boolean;
         provenance?: GameTemplateProvenance;
         files?: Array<{ path: string; content: string }>;
       };
       const record = installGameTemplate({
+        id: typeof body.id === 'string' && body.id.trim() ? body.id.trim() : undefined,
         title: String(body.title || '').trim(),
         description: body.description,
         runtime: body.runtime || 'canvas2d',
         orientation: body.orientation,
         entry: body.entry,
+        builtin: body.builtin === true,
         provenance: body.provenance as GameTemplateProvenance,
         files: (body.files || []).map((f) => ({ path: f.path, content: String(f.content ?? '') })),
       });
@@ -778,6 +805,31 @@ export function createGameStudioRouter(): Router {
         deleteGameProject(manifest.id);
         throw error;
       }
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  // ===== 单词闯关：词表 → 可玩工程（学习教育） =====
+  // 接口与后端工具 game_vocab_quest_build 共用 createVocabQuestProject：结构化 words 或原始 text 均可，
+  // 缺音标/例句/词根自动补占位，词数需≥3；产物为独立游戏工程，可试玩/验收/导出分享。
+  router.post('/vocab-quest/build', (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        words?: unknown; text?: unknown; title?: unknown; description?: unknown; perLevel?: unknown; passRatio?: unknown;
+      };
+      const created = createVocabQuestProject(
+        {
+          words: Array.isArray(body.words) ? (body.words as never) : undefined,
+          text: typeof body.text === 'string' ? body.text : undefined,
+          title: typeof body.title === 'string' ? body.title : undefined,
+          description: typeof body.description === 'string' ? body.description : undefined,
+          perLevel: body.perLevel,
+          passRatio: body.passRatio,
+        },
+        userIdOf(req),
+      );
+      res.status(201).json({ project: created.project, revision: created.revision, wordCount: created.wordCount });
     } catch (error) {
       sendStoreError(res, error);
     }

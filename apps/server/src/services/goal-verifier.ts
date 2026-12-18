@@ -1,8 +1,9 @@
-import { exec } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { callBrowserBridgeRaw } from '../browser-bridge.js';
 import type { GoalCriterion } from './goal-store.js';
+import { runCmd } from './exec-cmd.js';
+import { fetchOutbound, readResponseBytesLimited } from './outbound-url.js';
 
 export interface GoalCriterionResult {
   id: string;
@@ -55,21 +56,18 @@ function runCommand(command: string, cwd: string, timeoutMs: number): Promise<{
   stderr: string;
   timedOut: boolean;
 }> {
-  return new Promise(resolve => {
-    exec(command, {
-      cwd,
-      timeout: timeoutMs,
-      maxBuffer: 4 * 1024 * 1024,
-      windowsHide: true,
-    }, (error: any, stdout = '', stderr = '') => {
-      resolve({
-        exitCode: error ? (typeof error.code === 'number' ? error.code : null) : 0,
-        stdout: String(stdout).slice(-64_000),
-        stderr: String(stderr).slice(-16_000),
-        timedOut: !!error?.killed || error?.signal === 'SIGTERM',
-      });
-    });
-  });
+  const shell = process.platform === 'win32' ? 'cmd.exe' : '/bin/sh';
+  const args = process.platform === 'win32' ? ['/d', '/s', '/c', command] : ['-c', command];
+  return runCmd(shell, args, {
+    cwd,
+    timeoutMs,
+    maxBuffer: 4 * 1024 * 1024,
+  }).then((r) => ({
+    exitCode: r.code,
+    stdout: String(r.stdout || '').slice(-64_000),
+    stderr: String(r.stderr || r.error || '').slice(-16_000),
+    timedOut: r.timedOut,
+  }));
 }
 
 async function verifyFile(criterion: GoalCriterion, workspaceDir: string): Promise<GoalCriterionResult> {
@@ -157,8 +155,13 @@ async function verifyHttp(criterion: GoalCriterion): Promise<GoalCriterionResult
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), Math.max(1_000, Math.min(60_000, Number(expect.timeoutMs) || 15_000)));
   try {
-    const response = await fetch(rawUrl, { signal: controller.signal, redirect: 'follow' });
-    const body = (await response.text()).slice(0, 64_000);
+    const response = await fetchOutbound(
+      rawUrl,
+      { signal: controller.signal, redirect: 'follow' },
+      { label: 'HTTP 验收地址' },
+    );
+    const fullBody = (await readResponseBytesLimited(response, 1024 * 1024)).toString('utf8');
+    const body = fullBody.slice(0, 64_000);
     const passed = response.status === expectedStatus && (!bodyIncludes || body.includes(bodyIncludes));
     return {
       id: criterion.id,

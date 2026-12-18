@@ -1,18 +1,78 @@
 import { Router, Request, Response } from 'express';
 import path from 'node:path';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, statSync } from 'node:fs';
 import { v4 as uuid } from 'uuid';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { db } from '../db.js';
 // ★ 归档/回收站会话的文件写守卫（2026-10-16 缺陷 M2）：此前只判会话存在，
 //   归档（只读）/回收站的会话仍能上传、改名、删除文件。唯一实现收在 lifecycle 服务里。
 import { writableGuard } from '../services/conversation-lifecycle.js';
-import { resolveArtifactDirFor, ensureArtifactDirFor, findArtifactFileAcrossRoots, resolveRegisteredFilePath } from '../services/artifact-dir.js';
+import { resolveArtifactDirFor } from '../services/artifact-dir.js';
 import { buildArtifactRelDir, buildArtifactRelDirCandidates, type FileCategory } from '@yan-zhi/shared';
 import { guessMime } from '../utils/mime.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
+import { isAllowedPathForUser } from '../services/allowed-roots.js';
+import { currentDeviceExecution, runWithDeviceExecution } from '../services/device-execution.js';
+import {
+  desktopDeviceCapabilities,
+  desktopDeviceConnectionId,
+  desktopWorkspaceRoot,
+} from '../plugins/desktop-capability.js';
+import {
+  adapterFileExists,
+  ensureArtifactDirOnExecutionSurface,
+  findArtifactFileAcrossRootsOnSurface as findArtifactFileAcrossRoots,
+  resolveRegisteredArtifactFileOnSurface as resolveRegisteredFilePath,
+  streamAdapterFile,
+  writeAdapterBase64,
+} from '../services/platform-files.js';
+import { joinAnyPath } from '../services/path-any.js';
 
 const router = Router();
 router.use(authMiddleware);
+// 网络版文件接口：同用户已连接壳时自动把请求绑定到该设备文件面；没有壳时
+// 仍可读写受管服务器工作区（业务附件），绝不触碰宿主任意路径。
+router.use((req, _res, next) => {
+  const userId = req.user!.userId;
+  const profile = executionProfileForRequest(isLoopbackRequest(req));
+  if (!isHostedNetworkProfile(profile) || currentDeviceExecution()) { next(); return; }
+  const capabilities = desktopDeviceCapabilities(userId);
+  const workspaceDir = desktopWorkspaceRoot(userId);
+  if (!capabilities.filesystem || !workspaceDir) { next(); return; }
+  runWithDeviceExecution({
+    userId,
+    deviceId: desktopDeviceConnectionId(userId) || undefined,
+    workspaceDir,
+    capabilities,
+  }, () => next());
+});
+
+function hostedFilePathAllowed(req: Request, userId: string, filePath: string): boolean {
+  if (currentDeviceExecution()?.capabilities.filesystem === true) return true;
+  const profile = executionProfileForRequest(isLoopbackRequest(req));
+  if (!isHostedNetworkProfile(profile)) return true;
+  return isAllowedPathForUser(userId, filePath, profile);
+}
+
+async function findFileForConversation(
+  cid: string,
+  name: string,
+  userId: string,
+): Promise<string | null> {
+  for (const category of FILE_CATEGORIES) {
+    const info = resolveArtifactDirFor({ conversationId: cid, category });
+    const primaryRel = buildArtifactRelDir({ conversationId: cid, title: info.title, category });
+    const candidates = buildArtifactRelDirCandidates({
+      conversationId: cid,
+      title: info.title,
+      category,
+      hasLegacyDir: info.relDir !== primaryRel,
+    });
+    const hit = await findArtifactFileAcrossRoots(candidates, name, { userId, conversationId: cid });
+    if (hit) return hit;
+  }
+  return await resolveRegisteredFilePath(cid, name, userId);
+}
 
 const FILE_CATEGORIES: FileCategory[] = ['upload', 'intermediate', 'deliverable'];
 
@@ -77,7 +137,7 @@ function rowToFile(r: any) {
 
 // GET /api/conversations/:id/artifact-dir?category=upload —— 解析产物目录（可选建目录）
 // 前端落盘（上传附件等）先取此目录再写入，保证与服务端媒体落盘走同一套规范。
-router.get('/:id/artifact-dir', (req: Request, res: Response) => {
+router.get('/:id/artifact-dir', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const cid = req.params.id;
   const category = parseCategory(req.query.category);
@@ -87,7 +147,7 @@ router.get('/:id/artifact-dir', (req: Request, res: Response) => {
   const conv = db.prepare('SELECT id FROM conversation WHERE id = ? AND user_id = ?').get(cid, userId);
   if (!conv) { res.status(404).json({ error: '会话不存在' }); return; }
   const info = ensure
-    ? ensureArtifactDirFor({ conversationId: cid, category })
+    ? await ensureArtifactDirOnExecutionSurface({ conversationId: cid, category })
     : resolveArtifactDirFor({ conversationId: cid, category });
   res.json({ data: { category, dir: info.dir, relDir: info.relDir, root: info.root, title: info.title } });
 });
@@ -116,7 +176,7 @@ router.get('/:id/files', (req: Request, res: Response) => {
  *   本接口是前端预览的权威兜底：按「跨根探测 → 登记路径（含相对路径补齐）」依次找，
  *   找到就返回绝对路径，让前端重读一次。找不到则 404（前端如实报错，不静默）。
  */
-router.get('/:id/file-path', (req: Request, res: Response) => {
+router.get('/:id/file-path', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const cid = req.params.id;
   const conv = db.prepare('SELECT id FROM conversation WHERE id = ? AND user_id = ?').get(cid, userId);
@@ -124,22 +184,17 @@ router.get('/:id/file-path', (req: Request, res: Response) => {
   const name = String(req.query.name || '').trim();
   if (!name) { res.status(400).json({ error: 'name 为必填项' }); return; }
 
-  // ① 跨根探测：把可能用过的产物根都按规范相对目录试一遍
-  for (const category of ['deliverable', 'intermediate', 'upload'] as const) {
-    const info = resolveArtifactDirFor({ conversationId: cid, category });
-    const primaryRel = buildArtifactRelDir({ conversationId: cid, title: info.title, category });
-    const candidates = buildArtifactRelDirCandidates({
-      conversationId: cid,
-      title: info.title,
-      category,
-      hasLegacyDir: info.relDir !== primaryRel,
-    });
-    const hit = findArtifactFileAcrossRoots(candidates, name);
-    if (hit) { res.json({ data: { path: hit, via: 'cross-root' } }); return; }
+  // 同一条定位链：findArtifactFileAcrossRoots 做跨根探测，resolveRegisteredFilePath
+  // 做登记路径兜底；远程壳模式由 OnSurface 版本走绑定设备适配器。
+  const hit = await findFileForConversation(cid, name, userId);
+  if (hit) {
+    if (!hostedFilePathAllowed(req, userId, hit)) {
+      res.status(403).json({ error: '网络版禁止读取后端宿主机路径', code: 'HOSTED_HOST_PATH_DENIED' });
+      return;
+    }
+    res.json({ data: { path: hit } });
+    return;
   }
-  // ② 登记路径兜底：信任 conversation_file.path（含相对路径按候选根补齐）
-  const registered = resolveRegisteredFilePath(cid, name);
-  if (registered) { res.json({ data: { path: registered, via: 'registered' } }); return; }
   res.status(404).json({ error: '文件已不在任何已知产物目录中' });
 });
 
@@ -159,7 +214,7 @@ router.get('/:id/file-path', (req: Request, res: Response) => {
 //
 // ★ 用 `sendFile` 而不是手写 createReadStream：send 已经处理好了 Range/206/ETag/
 //   条件请求/路径安全（`..` 穿越）等细节 —— 手写这些必然出错。
-router.get('/:id/file-stream', (req: Request, res: Response) => {
+router.get('/:id/file-stream', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const cid = req.params.id;
   const conv = db.prepare('SELECT id FROM conversation WHERE id = ? AND user_id = ?').get(cid, userId);
@@ -167,9 +222,9 @@ router.get('/:id/file-stream', (req: Request, res: Response) => {
   const name = String(req.query.name || '').trim();
   if (!name) { res.status(400).json({ error: 'name 为必填项' }); return; }
 
-  // ① 跨根探测：把可能用过的产物根都按规范相对目录试一遍（与 file-path 同源逻辑）
+  // 定位链与 file-path 同源；远程壳由同名的 OnSurface 适配器执行。
   let hit: string | null = null;
-  for (const category of ['deliverable', 'intermediate', 'upload'] as const) {
+  for (const category of FILE_CATEGORIES) {
     const info = resolveArtifactDirFor({ conversationId: cid, category });
     const primaryRel = buildArtifactRelDir({ conversationId: cid, title: info.title, category });
     const candidates = buildArtifactRelDirCandidates({
@@ -178,37 +233,34 @@ router.get('/:id/file-stream', (req: Request, res: Response) => {
       category,
       hasLegacyDir: info.relDir !== primaryRel,
     });
-    const found = findArtifactFileAcrossRoots(candidates, name);
+    const found = await findArtifactFileAcrossRoots(candidates, name, { userId, conversationId: cid });
     if (found) { hit = found; break; }
   }
-  // ② 登记路径兜底
-  if (!hit) hit = resolveRegisteredFilePath(cid, name);
+  if (!hit) hit = await resolveRegisteredFilePath(cid, name, userId);
   if (!hit) { res.status(404).json({ error: '文件已不在任何已知产物目录中' }); return; }
-  if (!existsSync(hit)) { res.status(404).json({ error: '文件不存在于磁盘' }); return; }
-
-  // ★ 视频/音频要允许浏览器缓存分片；Cache-Control 给 private 而非 no-store
-  res.setHeader('Cache-Control', 'private, max-age=60');
-  // ★★ sendFile 默认不带 Accept-Ranges？—— 实际上 send 在处理 Range 时会自动加，
-  //    但**无 Range 的首次请求**也需要这个头来告诉播放器"支持分段"，否则播放器
-  //    可能仍按整体缓冲处理（不同 Chromium 版本行为不一）。显式声明最稳。
-  res.setHeader('Accept-Ranges', 'bytes');
-  res.sendFile(hit, (err) => {
-    if (!err) return;
-    // ★ 客户端中断（播放器 seek/停止时常见）不是错误，别刷日志、也别回错误码
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === 'ECONNABORTED' || code === 'ERR_STREAM_PREMATURE_CLOSE' || res.headersSent) return;
-    // ★★ 越界 Range（如 bytes=99999999999-）时 send 会抛 RangeNotSatisfiableError。
-    //    这是**客户端请求有误**，按 RFC 7233 应回 **416**（并带 Content-Range: bytes */总长），
-    //    回 500 会让播放器以为"服务器故障"从而放弃重试；416 则让它能自行纠正范围。
-    //    （实测 verify-range-stream.cjs 第 ⑤ 项就是抓这个：原实现回 500。）
-    if (code === 'ERR_HTTP_RANGE_NOT_SATISFIABLE' || (err as any).status === 416) {
-      let total = 0;
-      try { total = existsSync(hit) ? statSync(hit).size : 0; } catch { /* 取不到就 0 */ }
-      res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
-      return;
-    }
-    if (!res.headersSent) res.status(500).json({ error: err.message });
-  });
+  if (!hostedFilePathAllowed(req, userId, hit)) {
+    res.status(403).json({ error: '网络版禁止读取后端宿主机路径', code: 'HOSTED_HOST_PATH_DENIED' });
+    return;
+  }
+  if (!currentDeviceExecution()?.capabilities.filesystem) {
+    if (!existsSync(hit)) { res.status(404).json({ error: '文件不存在于磁盘' }); return; }
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.sendFile(hit, (err) => {
+      if (!err) return;
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === 'ECONNABORTED' || code === 'ERR_STREAM_PREMATURE_CLOSE' || res.headersSent) return;
+      if (code === 'ERR_HTTP_RANGE_NOT_SATISFIABLE' || (err as any).status === 416) {
+        let total = 0;
+        try { total = existsSync(hit) ? statSync(hit).size : 0; } catch { /* ignore */ }
+        res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+        return;
+      }
+      if (!res.headersSent) res.status(500).json({ error: err.message });
+    });
+    return;
+  }
+  await streamAdapterFile(req, res, hit, { cacheControl: 'private, max-age=60' });
 });
 
 // POST /api/conversations/:id/files —— 注册一个文件记录（不处理上传字节流，仅记录元数据）
@@ -220,6 +272,10 @@ router.post('/:id/files', (req: Request, res: Response) => {
   if (!conv) { res.status(404).json({ error: '会话不存在' }); return; }
   const { name, path, category, mimeType, size, source, messageId } = req.body || {};
   if (!name || !path) { res.status(400).json({ error: 'name 和 path 为必填项' }); return; }
+  if (typeof path !== 'string' || !hostedFilePathAllowed(req, userId, path)) {
+    res.status(403).json({ error: '网络版禁止登记后端宿主机路径', code: 'HOSTED_HOST_PATH_DENIED' });
+    return;
+  }
   const id = uuid();
   const now = Date.now();
   db.prepare(
@@ -237,7 +293,7 @@ router.post('/:id/files', (req: Request, res: Response) => {
 //
 // ★ 顺序注意：本路由必须在 `/:id/files/:fileId` 之类的参数路由**之前**注册，
 //   否则 `/files/upload` 会被 `:fileId` 抢先匹配（把 'upload' 当成 fileId）。
-router.post('/:id/files/upload', (req: Request, res: Response) => {
+router.post('/:id/files/upload', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const cid = req.params.id;
   if (!guardConvWrite(res, cid, userId)) return;
@@ -256,19 +312,19 @@ router.post('/:id/files/upload', (req: Request, res: Response) => {
   if (buf.length > MAX) { res.status(413).json({ error: `文件超过 ${MAX / 1024 / 1024}MB 上限` }); return; }
 
   const cat = parseCategory(category) || 'upload';
-  const dirInfo = ensureArtifactDirFor({ conversationId: cid, category: cat });
+  const dirInfo = await ensureArtifactDirOnExecutionSurface({ conversationId: cid, category: cat });
   // 重名时加序号，不覆盖已有素材（覆盖会让时间轴引用静默指向新内容）
   let finalName = safeName;
-  let target = path.join(dirInfo.dir, finalName);
+  let target = joinAnyPath(dirInfo.dir, finalName);
   try {
-    if (existsSync(target)) {
+    if (await adapterFileExists(target)) {
       const dot = safeName.lastIndexOf('.');
       const stem = dot > 0 ? safeName.slice(0, dot) : safeName;
       const ext = dot > 0 ? safeName.slice(dot) : '';
       let n = 1;
-      while (existsSync(target)) { finalName = `${stem}-${n}${ext}`; target = path.join(dirInfo.dir, finalName); n++; }
+      while (await adapterFileExists(target)) { finalName = `${stem}-${n}${ext}`; target = joinAnyPath(dirInfo.dir, finalName); n++; }
     }
-    writeFileSync(target, buf);
+    await writeAdapterBase64(target, buf.toString('base64'));
   } catch (e: unknown) {
     res.status(500).json({ error: `落盘失败：${e instanceof Error ? e.message : String(e)}` }); return;
   }
@@ -294,7 +350,13 @@ router.patch('/:id/files/:fileId', (req: Request, res: Response) => {
   const vals: any[] = [];
   if (req.body.category !== undefined) { sets.push('category = ?'); vals.push(req.body.category); }
   if (req.body.name !== undefined) { sets.push('name = ?'); vals.push(req.body.name); }
-  if (req.body.path !== undefined) { sets.push('path = ?'); vals.push(req.body.path); }
+  if (req.body.path !== undefined) {
+    if (typeof req.body.path !== 'string' || !hostedFilePathAllowed(req, userId, req.body.path)) {
+      res.status(403).json({ error: '网络版禁止登记后端宿主机路径', code: 'HOSTED_HOST_PATH_DENIED' });
+      return;
+    }
+    sets.push('path = ?'); vals.push(req.body.path);
+  }
   if (sets.length === 0) { res.json({ data: rowToFile(existing) }); return; }
   vals.push(fileId);
   db.prepare(`UPDATE conversation_file SET ${sets.join(', ')} WHERE id = ?`).run(...vals);

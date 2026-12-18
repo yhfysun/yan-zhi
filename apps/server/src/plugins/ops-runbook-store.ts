@@ -23,6 +23,12 @@ export interface OpsRunbookVersion {
   createdAt: number;
 }
 
+interface RunbookActor {
+  userId: string;
+  bypassAcl: boolean;
+  internal?: boolean;
+}
+
 function parseJson<T>(raw: unknown, fallback: T): T {
   try {
     const value = JSON.parse(String(raw || ''));
@@ -32,11 +38,26 @@ function parseJson<T>(raw: unknown, fallback: T): T {
   }
 }
 
-export function createOpsRunbookStore(database: RunbookDatabase) {
+export function createOpsRunbookStore(
+  database: RunbookDatabase,
+  options: { getActor?: () => RunbookActor | undefined } = {},
+) {
+  const currentActor = () => options.getActor?.();
+  const canAccessOwner = (owner: unknown): boolean => {
+    const actor = currentActor();
+    if (!actor || actor.internal || actor.bypassAcl) return true;
+    return typeof owner === 'string' && owner !== '' && owner === actor.userId;
+  };
+  const ownerForWrite = (fallback?: unknown): string | null => {
+    if (typeof fallback === 'string' && fallback) return fallback;
+    return currentActor()?.userId || null;
+  };
+
   const ensureSchema = () => {
     database.exec(`
       CREATE TABLE IF NOT EXISTS ops_runbook (
         id TEXT PRIMARY KEY,
+        owner_user_id TEXT,
         name TEXT NOT NULL,
         description TEXT,
         connection_id TEXT NOT NULL,
@@ -60,6 +81,7 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
         ON ops_runbook_version(runbook_id, version DESC);
       CREATE TABLE IF NOT EXISTS ops_runbook_run (
         id TEXT PRIMARY KEY,
+        owner_user_id TEXT,
         runbook_id TEXT NOT NULL,
         runbook_name TEXT NOT NULL,
         runbook_version INTEGER NOT NULL,
@@ -81,8 +103,10 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
     `);
     for (const sql of [
       "ALTER TABLE ops_runbook ADD COLUMN parameters_json TEXT NOT NULL DEFAULT '[]'",
+      "ALTER TABLE ops_runbook ADD COLUMN owner_user_id TEXT",
       "ALTER TABLE ops_runbook_run ADD COLUMN input_params_json TEXT NOT NULL DEFAULT '{}'",
       "ALTER TABLE ops_runbook_run ADD COLUMN scheduled_task_id TEXT",
+      "ALTER TABLE ops_runbook_run ADD COLUMN owner_user_id TEXT",
     ]) {
       try { database.exec(sql); } catch { /* 列已存在 */ }
     }
@@ -140,19 +164,24 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
   }
 
   const list = (): OpsRunbook[] => (database.prepare('SELECT * FROM ops_runbook ORDER BY updated_at DESC').all() as any[])
+    .filter((row) => canAccessOwner(row.owner_user_id))
     .map(rowToRunbook);
   const get = (id: string): OpsRunbook | null => {
     const row = database.prepare('SELECT * FROM ops_runbook WHERE id=?').get(id) as any;
-    return row ? rowToRunbook(row) : null;
+    return row && canAccessOwner(row.owner_user_id) ? rowToRunbook(row) : null;
   };
   const save = (runbook: OpsRunbook) => {
     database.exec('BEGIN');
     try {
+      const existing = database.prepare('SELECT owner_user_id FROM ops_runbook WHERE id=?').get(runbook.id) as any;
+      if (existing && !canAccessOwner(existing.owner_user_id)) throw new Error('无权修改该 Runbook');
+      const owner = ownerForWrite(existing?.owner_user_id);
       database.prepare(`
         INSERT INTO ops_runbook
-          (id, name, description, connection_id, enabled, version, parameters_json, steps_json, rollback_json, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, owner_user_id, name, description, connection_id, enabled, version, parameters_json, steps_json, rollback_json, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
+          owner_user_id=COALESCE(ops_runbook.owner_user_id, excluded.owner_user_id),
           name=excluded.name,
           description=excluded.description,
           connection_id=excluded.connection_id,
@@ -163,7 +192,7 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
           rollback_json=excluded.rollback_json,
           updated_at=excluded.updated_at
       `).run(
-        runbook.id, runbook.name, runbook.description || null, runbook.connectionId,
+        runbook.id, owner, runbook.name, runbook.description || null, runbook.connectionId,
         runbook.enabled ? 1 : 0, runbook.version, JSON.stringify(runbook.parameters),
         JSON.stringify(runbook.steps),
         JSON.stringify(runbook.rollbackSteps), runbook.createdAt, runbook.updatedAt,
@@ -176,6 +205,8 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
     }
   };
   const remove = (id: string): boolean => {
+    const existing = database.prepare('SELECT owner_user_id FROM ops_runbook WHERE id=?').get(id) as any;
+    if (!existing || !canAccessOwner(existing.owner_user_id)) return false;
     database.exec('BEGIN');
     try {
       database.prepare('DELETE FROM ops_runbook_version WHERE runbook_id=?').run(id);
@@ -187,12 +218,14 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
       throw error;
     }
   };
-  const listVersions = (runbookId: string): OpsRunbookVersion[] => (
-    database.prepare(
+  const listVersions = (runbookId: string): OpsRunbookVersion[] => {
+    if (!get(runbookId)) return [];
+    return (database.prepare(
       'SELECT * FROM ops_runbook_version WHERE runbook_id=? ORDER BY version DESC',
-    ).all(runbookId) as any[]
-  ).map(rowToVersion);
+    ).all(runbookId) as any[]).map(rowToVersion);
+  };
   const getVersion = (runbookId: string, version: number): OpsRunbookVersion | null => {
+    if (!get(runbookId)) return null;
     const row = database.prepare(
       'SELECT * FROM ops_runbook_version WHERE runbook_id=? AND version=?',
     ).get(runbookId, version) as any;
@@ -222,13 +255,14 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
       rollbackResults: [],
       startedAt: Date.now(),
     };
+    const owner = currentActor()?.userId || null;
     database.prepare(`
       INSERT INTO ops_runbook_run
-        (id, runbook_id, runbook_name, runbook_version, connection_id, connection_name, status,
+        (id, owner_user_id, runbook_id, runbook_name, runbook_version, connection_id, connection_name, status,
          approval_id, scheduled_task_id, input_params_json, snapshot_json, step_results_json, rollback_results_json, started_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', '[]', ?)
     `).run(
-      run.id, run.runbookId, run.runbookName, run.runbookVersion, run.connectionId,
+      run.id, owner, run.runbookId, run.runbookName, run.runbookVersion, run.connectionId,
       run.connectionName, run.status, run.approvalId || null, run.scheduledTaskId || null,
       JSON.stringify(run.inputParams),
       JSON.stringify(run.snapshot), run.startedAt,
@@ -255,7 +289,7 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
 
   const getRun = (id: string): OpsRunbookRun | null => {
     const row = database.prepare('SELECT * FROM ops_runbook_run WHERE id=?').get(id) as any;
-    return row ? rowToRun(row) : null;
+    return row && canAccessOwner(row.owner_user_id) ? rowToRun(row) : null;
   };
   const getLatestRunByScheduledTask = (scheduledTaskId: string): OpsRunbookRun | null => {
     const row = database.prepare(`
@@ -264,7 +298,7 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
       ORDER BY started_at DESC
       LIMIT 1
     `).get(scheduledTaskId) as any;
-    return row ? rowToRun(row) : null;
+    return row && canAccessOwner(row.owner_user_id) ? rowToRun(row) : null;
   };
 
   const listRuns = (runbookId?: string, limit = 50): OpsRunbookRun[] => {
@@ -272,10 +306,10 @@ export function createOpsRunbookStore(database: RunbookDatabase) {
     const rows = runbookId
       ? database.prepare('SELECT * FROM ops_runbook_run WHERE runbook_id=? ORDER BY started_at DESC LIMIT ?').all(runbookId, n)
       : database.prepare('SELECT * FROM ops_runbook_run ORDER BY started_at DESC LIMIT ?').all(n);
-    return (rows as any[]).map(rowToRun);
+    return (rows as any[]).filter((row) => canAccessOwner(row.owner_user_id)).map(rowToRun);
   };
 
-  const hasRunning = (runbookId: string): boolean => (
+  const hasRunning = (runbookId: string): boolean => !!get(runbookId) && (
     database.prepare("SELECT 1 FROM ops_runbook_run WHERE runbook_id=? AND status='running' LIMIT 1").get(runbookId)
   ) != null;
 

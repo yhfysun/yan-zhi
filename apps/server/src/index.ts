@@ -17,8 +17,14 @@ import {
 } from './services/builtin-guide.js';
 import { ensureBuiltinAppGuide, extractEntityGraph } from './services/kb.js';
 import { DEFAULT_AGENT_PARAMS, LEGACY_AGENT_MAX_TOKENS } from './constants.js';
-import authRoutes, { seedRbac, wsUpgradeAuthorized, ensureDefaultAdmin, getAuthMode, verifyBearer } from './auth.js';
+import authRoutes, { seedRbac, wsUpgradeAuthorized, ensureDefaultAdmin, getAuthMode, verifyBearer, isLoopbackRequest, authMiddleware } from './auth.js';
+import { getProductMode, isPersonalProduct } from './product-mode.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from './execution-profile.js';
+import { isAllowedPathForUser } from './services/allowed-roots.js';
 import oidcRoutes from './routes/oidc.js';
+import feedbackRoutes from './routes/feedback.js';
+import { platformWorkspacesRouter, publicWorkspaceRouter, workspaceAdminRouter } from './routes/workspaces.js';
+import { ensureDefaultWorkspace } from './services/enterprise-workspace.js';
 import licenseRoutes from './license.js';
 // 管理后台（组织/角色/用户/权限）：仅 multi 模式有意义，但路由挂载不区分模式，
 // 内部 requirePerm 权限点校验保证 guest 身份（无权限）打不进来。
@@ -36,6 +42,13 @@ import { refreshRuntimeModes } from './plugins/runtime-modes.js';
 import { requireLicense, isLicenseGuardEnabled, isGuardExemptPath, extractLicenseCode, verifyLicenseCached } from './license-guard.js';
 import { matchPluginWsRoute } from './plugin-ws-dispatch.js';
 import { handleChatUpgrade } from './chat-ws.js';
+import { attachRequestProvenance } from './services/request-provenance.js';
+import {
+  desktopDeviceCapabilities,
+  desktopDeviceConnectionId,
+  desktopWorkspaceRoot,
+} from './plugins/desktop-capability.js';
+import { currentDeviceExecution, runWithDeviceExecution, type DeviceCapability } from './services/device-execution.js';
 import { startGoalScheduler } from './services/goal-runner.js';
 import { startGoalScheduleScheduler } from './services/goal-schedule.js';
 import conversationRoutes from './routes/conversations.js';
@@ -45,7 +58,12 @@ import fileRoutes from './routes/files.js';
 import workspaceFileRoutes from './routes/workspace-files.js';
 // 对比中心（文件/目录/三路/图片/表格比对 + hunk 级合并写回）
 import diffRoutes from './routes/diff.js';
-import { resolveArtifactDirFor, findArtifactFileInDirs, findArtifactFileAcrossRoots, resolveRegisteredFilePath, backfillRelativeArtifactPaths, backfillWindowsPathSeparators } from './services/artifact-dir.js';
+import { resolveArtifactDirFor, backfillRelativeArtifactPaths, backfillWindowsPathSeparators } from './services/artifact-dir.js';
+import {
+  findArtifactFileAcrossRootsOnSurface,
+  resolveRegisteredArtifactFileOnSurface,
+  streamAdapterFile,
+} from './services/platform-files.js';
 import { migrateModelPricingUnit } from './services/pricing-unit-migration.js';
 import { downloadMediaBinary } from './services/media-fetch.js';
 import platformRoutes, { migrateLegacyLocalPlatformRows } from './routes/platforms.js';
@@ -185,7 +203,7 @@ import { startMemoryObservabilityMaintenance } from './services/memory-observabi
 import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
 import { syncFeishuStreamClients } from './services/feishu-stream.js';
 import { nodeAdapter } from './node-adapter.js';
-import { db, dataDir } from './db.js';
+import { db, dataDir, dbFilePath } from './db.js';
 import { serverState } from './state.js';
 import { dedupeDuplicateModelRows, ensureModelDedupeIndex } from './services/model-dedupe.js';
 // 智造设计后端：地理编码代理、户型资源库、AI 房间关系图（2026-12-08）
@@ -291,7 +309,82 @@ async function syncBuiltinApplicationGuide(reason: string): Promise<void> {
   }
 }
 
+// 旧服务端 start.sh 可能仍带 YZ_DESKTOP_LOCAL_EXECUTION=1；网络部署在进程入口强制清掉，
+// 防止 computer-use/插件把 Web 后端误判为完整桌面宿主。
+if (isHostedNetworkProfile()) delete process.env.YZ_DESKTOP_LOCAL_EXECUTION;
+
 const app = express();
+const HOSTED_BLOCKED_PLUGIN_IDS = new Set([
+  'clip-mode',
+  'game-studio',
+  'game-pilot',
+  'embedded-mode',
+  'sec-lab',
+  'remote-control',
+  'android-mirror',
+  'cicd-pipeline',
+  'java-suite',
+]);
+// 这些插件的业务状态/执行能力已经改为绑定本机壳；网络版只在同一登录用户
+// 已连接并授权所需能力时挂载，壳离线仍然 fail-closed。
+const HOSTED_DEVICE_PLUGIN_REQUIREMENTS: Record<string, DeviceCapability[]> = {
+  'clip-mode': ['filesystem', 'shell'],
+  'game-studio': ['filesystem'],
+};
+
+/**
+ * 宿主文件/进程/系统软件接口只允许完整桌面宿主本机使用。
+ * 网络部署恒拒绝；桌面主机兼作局域网服务时，也只有回环请求可进入。
+ */
+function requireLocalHostSurface(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  if (!isHostedNetworkProfile() && isLoopbackRequest(req)) {
+    next();
+    return;
+  }
+  res.status(403).json({
+    error: '该能力会访问服务器宿主机文件或进程，只允许在完整桌面本机使用；网络版请使用绑定的本机执行端或显式运维连接。',
+    code: 'HOSTED_LOCAL_SURFACE_DISABLED',
+  });
+}
+
+/**
+ * 开发类本机接口：完整桌面回环仍走进程内能力；Web / 远程轻量壳只有在同一登录用户
+ * 已连接并授权对应设备能力时才放行，并把请求包进任务级设备上下文。
+ * 没有在线壳直接 403，绝不回落到 Web 后端宿主机。
+ */
+function requireLocalOrDeviceSurface(required: DeviceCapability[]) {
+  return (req: express.Request, res: express.Response, next: express.NextFunction): void => {
+    if (!isHostedNetworkProfile() && isLoopbackRequest(req)) {
+      next();
+      return;
+    }
+    if (!req.user?.userId) {
+      res.status(401).json({ error: '未登录或登录已过期', code: 'UNAUTHENTICATED' });
+      return;
+    }
+    const userId = String(req.user.userId);
+    const capabilities = desktopDeviceCapabilities(userId);
+    const missing = required.filter((cap) => !capabilities[cap]);
+    const workspaceDir = desktopWorkspaceRoot(userId);
+    if (missing.length || !workspaceDir) {
+      res.status(403).json({
+        error: `远程执行端不可用：需要同用户已连接且授权的本机壳能力（${required.join(' + ')}）。网络版不会回落到服务器宿主机。`,
+        code: 'HOSTED_DEVICE_CAPABILITY_REQUIRED',
+        data: { required, missing, connected: Object.values(capabilities).some(Boolean) },
+      });
+      return;
+    }
+    runWithDeviceExecution({
+      userId,
+      deviceId: desktopDeviceConnectionId(userId) || undefined,
+      workspaceDir,
+      capabilities,
+    }, () => next());
+  };
+}
+
+type AssistWsUpgradeHandler = (req: any, socket: any, head: Buffer) => boolean;
+let assistWsUpgradeHandler: AssistWsUpgradeHandler | null = null;
 
 // 后台任务的 UI 更新走会话级 WebSocket 总线：只推低频状态与终态，不把高频日志灌进模型上下文。
 setBackgroundJobPublisher((job, reason) => {
@@ -375,26 +468,39 @@ app.use(cors({ origin: true, credentials: true }));
 // 会直接 413（用户看到的是"安装失败"却查不出原因）。只对这两条路径放宽到 64MB。
 // ★ 必须挂在全局 JSON 中间件**之前**：body-parser 发现 req._body 已解析就跳过，
 //   顺序反了会被 10MB 上限先拒。
-app.use('/api/plugins/install', express.json({ limit: '64mb' }));
+app.use('/api/plugins/install', authMiddleware, (req, res, next) => {
+  if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+    res.status(403).json({
+      error: '网络版禁止通过 Web 上传或加载插件代码；插件只能随服务器发布包预装。',
+      code: 'HOSTED_PLUGIN_INSTALL_DISABLED',
+    });
+    return;
+  }
+  express.json({ limit: '64mb' })(req, res, next);
+});
 // ★ 图片 OCR 也放宽到 64MB（2026-10-27）：手机端/远程时可走 base64 传图，相机原图 base64
 //   轻松超 10MB。桌面端更推荐传 `path`（服务端与文件同机，原图直读、完全不吃请求体上限）。
-app.use('/api/tools/ocr', express.json({ limit: '64mb' }));
+app.use('/api/tools/ocr', authMiddleware, express.json({ limit: '64mb' }));
 // ★ 预览渲染也放宽（2026-10-27 用户要求）：这两条收的是**文件字节 base64**，相机/扫描件
 //   动辄几十 MB，10MB 上限会把"预览"变成"打不开"。160MB ≈ 原始 100MB 文件 base64 后的体积。
-app.use('/api/preview/pdf', express.json({ limit: '160mb' }));
-app.use('/api/preview/xls-styled', express.json({ limit: '160mb' }));
+app.use('/api/preview/pdf', authMiddleware, express.json({ limit: '160mb' }));
+app.use('/api/preview/xls-styled', authMiddleware, express.json({ limit: '160mb' }));
 // 办公工作台「拖入文件上传」收的是 base64 文件字节，10MB 全局上限会把常见的 PDF/图片拦掉
 // （上限在路由里再按 50MB 原始字节细分）。与上面几条同理，必须挂在全局 JSON 之前。
-app.use('/api/workspace/upload', express.json({ limit: '64mb' }));
+app.use('/api/workspace/upload', authMiddleware, express.json({ limit: '64mb' }));
 // 3D 场景预演导出的是画布 PNG 或 4 秒 WebM，base64 后可能超过全局 10MB。
 // 只放宽演播产物上传，读取接口仍经过鉴权与用户目录隔离。
-app.use('/api/plugin/clip-mode/3d/renders', express.json({ limit: '96mb' }));
+app.use('/api/plugin/clip-mode/3d/renders', authMiddleware, express.json({ limit: '96mb' }));
 // IM 附件允许浏览器以 base64 发送；20MB 原文件编码后约 27MB，仍由 IM 服务层复核真实字节数。
-app.use(/^\/api\/im\/connectors\/[^/]+\/send$/, express.json({ limit: '32mb' }));
+app.use(/^\/api\/im\/connectors\/[^/]+\/send$/, authMiddleware, express.json({ limit: '32mb' }));
 // 抖音直播回调签名覆盖“原始 body”；必须先于全局 JSON 解析保留字节，
 // 否则 JSON.parse/JSON.stringify 会改变空白与键序，合法回调会被判成验签失败。
 app.use('/api/live/webhooks/douyin', express.raw({ type: 'application/json', limit: '1mb' }));
+// 问题反馈允许携带最多 4 张图片，原始图片上限由路由逐张校验（4MB/张）。
+// 这里只提前解析 body，路由仍挂在登录与首次改密闸之后。
+app.use('/api/feedback', authMiddleware, express.json({ limit: '28mb' }));
 app.use(express.json({ limit: '10mb' }));
+app.use(attachRequestProvenance);
 // 跨设备剪贴板同步的图片推送收 base64（原图上限 8MB，编码后约 11MB），全局 10MB 会拦掉大图。
 // 必须挂在全局 JSON 之前（body-parser 发现 req._body 已解析就跳过，顺序反了会被 10MB 先拒）。
 app.use('/api/clipboard-sync/push', express.json({ limit: '32mb' }));
@@ -406,6 +512,7 @@ app.get('/api/health', (_req, res) => {
     time: Date.now(),
     app: 'yan-zhi-server',
     pid: process.pid,
+    productMode: getProductMode(),
     version: process.env.YZ_APP_VERSION || null,
     buildId: process.env.YZ_APP_BUILD_ID || null,
   });
@@ -414,6 +521,7 @@ app.get('/api/health', (_req, res) => {
 // OIDC 回调由 IdP 重定向触发、带不了 license 头；路由必须先于 /api/auth 注册。
 app.use('/api/auth/oidc', oidcRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/public/workspaces', publicWorkspaceRouter);
 app.use('/api/license', licenseRoutes);
 // ★ 首次登录强制改密闸（2026-11-01）：默认管理员 yanZhiPower 密码为空，首次登录
 //   must_change_password=1 —— 在设置新密码前，除改密/查自身/登录态接口外全部 403
@@ -435,6 +543,10 @@ app.use('/api', (req, res, next) => {
   } catch { /* 查询失败不拦截 */ }
   next();
 });
+app.use('/api/feedback', feedbackRoutes);
+// 企业空间管理（企业管理员）与平台企业空间管理（内置超级管理员）。
+app.use('/api/admin/workspace', workspaceAdminRouter);
+app.use('/api/admin/workspaces', platformWorkspacesRouter);
 // 管理后台：用户/组织/角色/权限（路由内部自带 admin.* 权限校验）
 app.use('/api/admin/enterprise', enterpriseAdminRouter);
 app.use('/api/admin', adminRoutes);
@@ -450,6 +562,7 @@ app.use('/api/conversations', conversationRoutes);
 app.use('/api/background-jobs', backgroundJobRoutes);
 // 剪辑接口已随 clip-mode 插件挂载：/api/plugin/clip-mode/*（mode-pluginization P4）
 app.use('/api/conversations', fileRoutes);
+app.use('/api/workspace', authMiddleware, requireLocalOrDeviceSurface(['filesystem']));
 app.use('/api/workspace', workspaceFileRoutes);
 app.use('/api/diff', diffRoutes);
 app.use('/api/messages', messageRoutes);
@@ -475,6 +588,8 @@ app.use('/api/enterprise', enterpriseUserRouter);
 app.use('/api/runtime/v1', enterpriseRuntimeRouter);
 app.use('/api/agents', agentRoutes);
 app.use('/api/agent-teams', agentTeamRoutes);
+// 自进化会读取源码、启动隔离工作区并执行验证命令，只属于同机完整桌面能力。
+app.use('/api/self-evolution', requireLocalHostSurface);
 app.use('/api/self-evolution', selfEvolutionRoutes);
 app.use('/api/runtime-context', runtimeContextRoutes);
 app.use('/api/agent-jobs', agentJobRoutes);
@@ -509,6 +624,11 @@ app.use('/api/marketplace', marketplaceRoutes);
     // 浏览器自动化路由按需加载：移动端构建不依赖 Playwright，物理裁剪时可以整组删除。
     const { default: browserRoutes } = await import('./routes/browser.js');
     app.use('/api/browser', browserRoutes);
+    const { router: assistRoutes, handleAssistUpgrade } = await import('./routes/browser-assist.js');
+    app.use('/api/browser/assist', assistRoutes);
+    assistWsUpgradeHandler = handleAssistUpgrade;
+    const forgeRoutes = (await import('./routes/skill-forge.js')).default;
+    app.use('/api/skill-forge', forgeRoutes);
   }
 // 浏览器「页面指令」（页面内对话方案 §5 P1）：站点匹配 + 任务描述的指令库。
 // 放 501 分支之外 —— 指令只是"一条预设消息"，网页端/桌面端都要能读写。
@@ -518,6 +638,7 @@ app.use('/api/page-assets', pageAssetRoutes);
 app.use('/api/page-game', pageGameRoutes);
 app.use('/api/peers', peersRoutes);
 // 局域网节点发现：扫本机私网 /24 上的其他言智节点（移动端「设为后端」/ 商城源地址来源）
+app.use('/api/lan', requireLocalHostSurface);
 app.use('/api/lan', lanRoutes);
 // 短信验证码中继：移动端同网收到短信后上报本节点，桌面端 UI/Agent 取用
 app.use('/api/verification-codes', verificationCodeRoutes);
@@ -528,15 +649,19 @@ app.use('/api/transfer', transferRoutes);
 app.use('/api/kvm', kvmRoutes);
 // 跨设备协同 · 设备身份：hello 登记 + 设备列表
 app.use('/api/devices', deviceRoutes);
+// OpenClaw 会在宿主机下载/启动外部进程，不属于托管网络版能力。
+app.use('/api/im/openclaw', requireLocalHostSurface);
 app.use('/api/im', imRoutes);
 app.use('/api/datasources', datasourceRoutes);
 app.use('/api/sql-console', sqlConsoleRoutes);
 // 本机控制台（任务侧栏）：移动端无本地 shell 场景，跳过注册
 if (!process.env.MOBILE_MODE) {
+  app.use('/api/local-console', requireLocalHostSurface);
   app.use('/api/local-console', localConsoleRoutes);
 }
 // 真机调试桥（device_* 工具家族，2026-11-21）：CDP 直连真机 WebView。
 // 移动端无 adb 但路由照常注册 —— 服务端返回"仅桌面端支持"的明确错误，比 404 可解释。
+app.use('/api/device-debug', requireLocalHostSurface);
 app.use('/api/device-debug', deviceDebugRoutes);
 app.use('/api/query-contract', queryContractRoutes);
 app.use('/api/dashboards', dashboardRoutes);
@@ -568,6 +693,7 @@ app.use('/api/design/assets', designAssetsRoutes);
 app.use('/api/design/room-graph', designRoomGraphRoutes);
 // 智造设计 · 零件：propose 只读提案，accept 才写 revision（用户明确确认）
 app.use('/api/design/part', designPartRoutes);
+app.use('/api/design/ai-render', authMiddleware, requireLocalOrDeviceSurface(['filesystem']));
 app.use('/api/design/ai-render', designAiRenderRoutes);
 app.use('/api/research', researchRoutes);
 app.use('/api/scheduled-tasks', scheduledTaskRoutes);
@@ -577,13 +703,20 @@ app.use('/api/llm/goal-schedules', goalScheduleRoutes);
 app.use('/api/llm/goal-governance', goalGovernanceRoutes);
 // 系统信息：当前数据目录 / 实例类型（dev 还是安装版）
 // ★ 双库 issue 的真痛点就是「不可见」——本路由把这个答案交给前端
+// 数据目录/库文件属于宿主机诊断信息，只允许完整桌面本机查看。
+app.use('/api/system', requireLocalHostSurface);
 app.use('/api/system', systemRoutes);
 // 用户工具钩子（P2-7 P2a）：设置页声明 deny/confirm 规则，executeTool 前置执行
 app.use('/api/user-hooks', userHookRoutes);
+// 本地 Ollama 模型拉取/删除会占用 Web 后端磁盘与进程，托管网络版禁止。
+app.use('/api/ollama-market', requireLocalHostSurface);
 app.use('/api/ollama-market', ollamaMarketRoutes);
+// 本地语音包/推理引擎会下载原生库并占 Web 后端磁盘，托管网络版禁止安装。
+app.use('/api/tts-packs', requireLocalHostSurface);
 app.use('/api/tts-packs', ttsPackRoutes);
 await mountOptionalRoute('live', '/api/live');
 // 本地资源安装（ffmpeg / yt-dlp / whisper / DiffSinger / 语音包 / ACE-Step）
+app.use('/api/install', requireLocalHostSurface);
 app.use('/api/install', installRoutes);
 app.use('/api/plugins', pluginRoutes);
 app.use('/api/plugin-drafts', express.json({ limit: '2mb' }), pluginDraftsRouter);
@@ -619,21 +752,7 @@ const MEDIA_MIME_BY_EXT: Record<string, string> = {
   '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.m4v': 'video/x-m4v',
 };
 
-function sendMediaFile(res: any, file: string) {
-  try {
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
-      res.status(404).json({ error: 'not found' });
-      return;
-    }
-  } catch {
-    res.status(404).json({ error: 'not found' });
-    return;
-  }
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  res.sendFile(file);
-}
-
-app.get('/api/generated/:kind/:conversationId/:name', (req, res) => {
+app.get('/api/generated/:kind/:conversationId/:name', async (req, res) => {
   const kind = String(req.params.kind || '');
   const conversationId = String(req.params.conversationId || '');
   const name = String(req.params.name || '');
@@ -641,54 +760,59 @@ app.get('/api/generated/:kind/:conversationId/:name', (req, res) => {
     res.status(404).json({ error: 'not found' });
     return;
   }
-  // 媒体默认落交付目录；中间目录一并探测，兼容分类调整前落盘的文件。
-  // 每个分类内先试会话 id 主目录，miss 再回退旧「日期-标题」目录（历史产物零搬运）。
-  for (const category of ['deliverable', 'intermediate'] as const) {
-    const info = resolveArtifactDirFor({ conversationId, category });
-    const primaryRel = buildArtifactRelDir({ conversationId, title: info.title, category });
-    const candidates = buildArtifactRelDirCandidates({
-      conversationId,
-      title: info.title,
-      category,
-      hasLegacyDir: info.relDir !== primaryRel,
-    });
-    const file = findArtifactFileInDirs(candidates, info.root, name);
-    if (file) {
-      sendMediaFile(res, file);
-      return;
+  const owner = db
+    .prepare('SELECT user_id FROM conversation WHERE id = ?')
+    .get(conversationId) as { user_id?: string } | undefined;
+  const ownerId = owner?.user_id || 'guest';
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
+  const capabilities = desktopDeviceCapabilities(ownerId);
+  const workspaceDir = desktopWorkspaceRoot(ownerId);
+  const useDevice = isHostedNetworkProfile(executionProfile)
+    && capabilities.filesystem
+    && workspaceDir.length > 0;
+
+  const handle = async (): Promise<void> => {
+    // 媒体默认落交付目录；中间目录一并探测，兼容分类调整前落盘的文件。
+    for (const category of ['deliverable', 'intermediate'] as const) {
+      const info = resolveArtifactDirFor({ conversationId, category });
+      const primaryRel = buildArtifactRelDir({ conversationId, title: info.title, category });
+      const candidates = buildArtifactRelDirCandidates({
+        conversationId,
+        title: info.title,
+        category,
+        hasLegacyDir: info.relDir !== primaryRel,
+      });
+      const file = await findArtifactFileAcrossRootsOnSurface(candidates, name, { userId: ownerId, conversationId });
+      if (file) {
+        await streamAdapterFile(req, res, file, { cacheControl: 'public, max-age=86400' });
+        return;
+      }
     }
-  }
-  // ★★ 方案 A（2026-09-23，见 issues/产物根目录漂移导致媒体404-20260919.md）：
-  //   上面只按【当前产物根】找。而产物根是**读取时重算**的，历史文件用的是**当时**的根 ——
-  //   工作目录一变就必然 miss（实测一份库里出现 3 个根：
-  //   <仓库根>、<仓库根>/apps/server、以及相对路径）。
-  //   ⇒ 追加跨根探测：把可能用过的根都按同样的规范相对目录试一遍，历史产物零搬运即恢复可读。
-  for (const category of ['deliverable', 'intermediate'] as const) {
-    const info = resolveArtifactDirFor({ conversationId, category });
-    const primaryRel = buildArtifactRelDir({ conversationId, title: info.title, category });
-    const candidates = buildArtifactRelDirCandidates({
-      conversationId,
-      title: info.title,
-      category,
-      hasLegacyDir: info.relDir !== primaryRel,
-    });
-    const file = findArtifactFileAcrossRoots(candidates, name);
-    if (file) {
-      sendMediaFile(res, file);
-      return;
-    }
-  }
-  // ★★ 方案 B（治本）：**信任登记路径** —— conversation_file.path 是落盘时写下的权威位置，
-  //   它的存在意义就是"别再重算根"。放在最后作为终极兜底：前两步是按规范目录找，
-  //   这一步直接按登记绝对路径取（含相对路径的历史记录，会按候选根补齐后探测）。
-  {
-    const registered = resolveRegisteredFilePath(conversationId, name);
+    const registered = await resolveRegisteredArtifactFileOnSurface(conversationId, name, ownerId);
     if (registered) {
-      sendMediaFile(res, registered);
+      if (isHostedNetworkProfile(executionProfile)
+        && !currentDeviceExecution()?.capabilities.filesystem
+        && !isAllowedPathForUser(ownerId, registered, executionProfile)) {
+        res.status(404).json({ error: 'not found' });
+        return;
+      }
+      await streamAdapterFile(req, res, registered, { cacheControl: 'public, max-age=86400' });
       return;
     }
+    res.status(404).json({ error: 'not found' });
+  };
+
+  if (useDevice) {
+    await runWithDeviceExecution({
+      userId: ownerId,
+      conversationId,
+      deviceId: desktopDeviceConnectionId(ownerId) || undefined,
+      workspaceDir,
+      capabilities,
+    }, handle);
+  } else {
+    await handle();
   }
-  res.status(404).json({ error: 'not found' });
 });
 
 app.get('/api/generated/:kind/:name', (req, res) => {
@@ -699,7 +823,13 @@ app.get('/api/generated/:kind/:name', (req, res) => {
     return;
   }
   const dir = process.env.DATA_DIR ? path.join(process.env.DATA_DIR, dirName) : path.resolve(dirName);
-  sendMediaFile(res, path.join(dir, name));
+  const file = path.join(dir, name);
+  if (!fs.existsSync(file) || !fs.statSync(file).isFile()) {
+    res.status(404).json({ error: 'not found' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(file);
 });
 
 // 媒体代理：老产物记录可能只有远程 url（agnes 产物 CDN 域 platform-outputs.* 本机直连超时 +
@@ -755,8 +885,10 @@ app.get('/api/media/proxy', async (req, res) => {
 });
 if (!process.env.MOBILE_MODE) {
   const { default: gitRoutes } = await import('./routes/git.js');
+  app.use('/api/git', authMiddleware, requireLocalOrDeviceSurface(['git', 'filesystem']));
   app.use('/api/git', gitRoutes);
   const { default: codegraphRoutes } = await import('./routes/codegraph.js');
+  app.use('/api/codegraph', authMiddleware, requireLocalOrDeviceSurface(['shell', 'filesystem']));
   app.use('/api/codegraph', codegraphRoutes);
 }
 app.use('/api/llm', llmProxyRoutes);
@@ -766,12 +898,14 @@ app.use('/api/exec', execRoutes);
 // LLM 交互日志（按 用户/会话/模型 统计，口径：一条 assistant 消息 = 一次 LLM 调用）
 app.use('/api/llm', llmLogsRoutes);
 // PDF 高保真预览通道（PyMuPDF 栅格化，作为 unpdf 文本提取的升级渲染）
+app.use('/api/preview', authMiddleware, requireLocalOrDeviceSurface(['filesystem', 'shell']));
 app.use('/api/preview', previewRoutes);
 // OnlyOffice 引擎对接（真·高保内嵌可编辑，默认关，用户自装 DS）：
 // ★ 必须挂在 officeRoutes **之前** —— 其 /file /callback 由 DS 服务器发起、带不了会话 Bearer，
 //   靠签名 token 鉴权；若先命中 officeRoutes 的 authMiddleware 就会被 401 挡掉。
 app.use('/api/office/onlyoffice', onlyofficeRoutes);
 // 办公三件套：docx / xlsx / pptx 的生成、结构化解析与导出（P2）
+app.use('/api/office', authMiddleware, requireLocalOrDeviceSurface(['filesystem', 'shell']));
 app.use('/api/office', officeRoutes);
 // 代码模式：开发环境（Java/Maven/Python/Node/Git）配置与探测
 if (!process.env.MOBILE_MODE) {
@@ -779,6 +913,8 @@ if (!process.env.MOBILE_MODE) {
     import('./routes/env.js'),
     import('./routes/debug.js'),
   ]);
+  app.use('/api/env', requireLocalHostSurface);
+  app.use('/api/debug', requireLocalHostSurface);
   app.use('/api/env', envRoutes);
   app.use('/api/debug', debugRoutes);
 }
@@ -857,9 +993,27 @@ function resolveWebDist(): string | null {
 }
 const webDist = resolveWebDist();
 if (webDist) {
-  app.use(express.static(webDist, { maxAge: '1h' }));
+  app.use(express.static(webDist, {
+    maxAge: '1h',
+    setHeaders(res, filePath) {
+      // 入口 HTML 必须每次校验：它引用带 hash 的 chunk，长缓存会在发布后指向已删除的旧文件。
+      if (path.basename(filePath) === 'index.html') {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.setHeader('Pragma', 'no-cache');
+        res.setHeader('Expires', '0');
+      }
+    },
+  }));
   // SPA fallback：非 /api 的路径回退到 index.html（配合前端路由）
-  app.get(/^\/(?!api\/).*/, (_req, res, next) => {
+  app.get(/^\/(?!api\/).*/, (req, res, next) => {
+    // 带扩展名的资源缺失必须返回 404，不能回落成 HTML（否则浏览器会报 MIME 类型错误）。
+    if (path.extname(req.path)) {
+      next();
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
     res.sendFile(path.join(webDist, 'index.html'), (err) => { if (err) next(); });
   });
   logger.info(`[web] 前端静态资源已托管: ${webDist}（局域网访问 http://<本机IP>:${PORT_NUM}）`);
@@ -1012,6 +1166,17 @@ httpServer.on('upgrade', (req, socket, head) => {
     }
     return;
   }
+  // 手机接力 WS：票据 token 不是登录 JWT，由 browser-assist 模块自行校验。
+  // 必须在通用 wsUpgradeAuthorized 之前分发，避免重复注册 httpServer upgrade 监听器互杀连接。
+  if ((req.url || '').startsWith('/api/browser/assist/ws')) {
+    if (assistWsUpgradeHandler) {
+      assistWsUpgradeHandler(req, socket, head);
+    } else {
+      try { socket.write('HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\n'); } catch { /* 对端已断 */ }
+      socket.destroy();
+    }
+    return;
+  }
   // ★ multi 模式 WS 鉴权闸（2026-11-01）：upgrade 不走 Express 中间件链，authMiddleware
   //   对它无效 —— 不挡就是给远程客户端开了无鉴权 WS 后门（聊天流/运维终端）。
   //   guest 模式恒放行（本机桌面行为不变）。
@@ -1061,7 +1226,7 @@ httpServer.on('upgrade', (req, socket, head) => {
 //   ★ 必须在 markOrphan* 之前：那些清理本身就要读库，坏库会让它们先炸。
 //   ★ DATA_DIR 下的 data.db 与 db.ts 同源（同一 dataDir），此处复用同一路径。
 try {
-  const dbPath = path.join(dataDir, 'data.db');
+  const dbPath = dbFilePath;
   checkAndQuarantine(dbPath);
 } catch (e) { logger.warn('[db-integrity] 自检流程异常（不影响启动）:', e); }
 
@@ -1129,6 +1294,13 @@ try {
     try {
       if (ensureDefaultAdmin()) console.log('[rbac] 已补种管理员占位账号 yanZhiPower（空密码登录后强制改密）');
     } catch (e) { console.warn('[rbac] 默认管理员创建失败（不影响启动）:', e); }
+  }
+  if (!isPersonalProduct()) {
+    try {
+      ensureDefaultWorkspace();
+    } catch (e) {
+      console.warn('[workspace] 默认企业空间初始化失败（不影响启动）:', e);
+    }
   }
 } catch (err) {
   logger.warn('[rbac] 种子化失败（不影响启动）:', err instanceof Error ? err.message : err);
@@ -1674,7 +1846,16 @@ try {
       if (setups.length === 0) return;
       const r = express.Router();
       for (const { setup } of setups) setup(r);
-      app.use(`/api/plugin/${pluginId}`, r);
+      const deviceRequirements = HOSTED_DEVICE_PLUGIN_REQUIREMENTS[pluginId];
+      if (deviceRequirements) {
+        // 必须先解析登录身份，再按该用户查壳能力；否则设备上下文会落入 guest。
+        app.use(`/api/plugin/${pluginId}`, authMiddleware, requireLocalOrDeviceSurface(deviceRequirements), r);
+      } else if (HOSTED_BLOCKED_PLUGIN_IDS.has(pluginId)) {
+        app.use(`/api/plugin/${pluginId}`, authMiddleware, requireLocalHostSurface, r);
+      } else {
+        // 第三方/未登记插件的后端路由默认也必须先登录，不能在 multi 模式下裸奔。
+        app.use(`/api/plugin/${pluginId}`, authMiddleware, r);
+      }
       mountedRoutes.add(pluginId);
     };
     mgr.on('enabled', (id: string) => {

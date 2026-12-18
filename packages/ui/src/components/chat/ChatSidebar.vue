@@ -1282,7 +1282,8 @@ onBeforeUnmount(() => {
   color: var(--color-text);
 }
 
-:global(.platform-mobile) .sidebar-collapse-btn {
+/* 整个选择器包在 :global 内：Vue 3.5 会把“:global(A) B”误编译成只匹配 A。 */
+:global(.platform-mobile .sidebar-collapse-btn) {
   width: 44px;
   min-width: 44px;
   min-height: 44px;

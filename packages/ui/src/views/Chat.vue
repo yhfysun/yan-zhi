@@ -53,11 +53,11 @@
         <!-- 轨迹运行统计不再在此另起一条浮动栏：应用真正的状态栏是 AppStatusBar（窗口最底那条），
              它已含 轮/步/tok·s/token/缓存命中/上下文/轨迹入口，并在无实时 usage 时回退到
              trajectoryBridge 按会话拉的 trajSummary（历史会话也显示）。见 AppStatusBar.vue。 -->
-        <!-- 办公模式 AI / 人工：右下角悬浮切换（与开发模式同一形态） -->
+        <!-- 办公模式 工作 / 审查：右下角兼容悬浮切换（顶栏 FormStackSwitch 为准） -->
         <LeadToggle
           :model-value="officePanel === 'manual' ? 'human' : 'ai'"
           mode="office"
-          @update:model-value="onOfficeLead"
+          @update:model-value="onOfficeLeadCompat"
         />
       </div>
       <div v-if="contextSidebarOpen" class="rs-handle rs-handle-right" @mousedown="contextR.startDrag($event, 'right')"></div>
@@ -80,8 +80,8 @@ import { ElMessage, ElMessageBox } from 'element-plus';
 import { useChat } from '../composables/chat/useChat';
 import { useResizable } from '../composables/useResizable';
 import LeadToggle from '../components/workbench/LeadToggle.vue';
-import { officePanel, setOfficePanel } from '../stores/officeWorkbench';
-import { activeMode, type LeadMode } from '../stores/mode';
+import { officePanel } from '../stores/officeWorkbench';
+import { activeMode, setForm, type LeadMode, type ModeForm } from '../stores/mode';
 import { useMobileShell } from '../composables/useMobileShell';
 import ChatSidebar from '../components/chat/ChatSidebar.vue';
 import ChatTopbar from '../components/chat/ChatTopbar.vue';
@@ -159,14 +159,19 @@ function revealBackgroundArtifact(path: string) {
   if (electron?.shell?.openPath) void electron.shell.openPath(path);
 }
 
-/** 办公模式：AI（聊天页）↔ 人工（工作台）；工作台的悬浮按钮走反向切换 */
-function onOfficeLead(v: LeadMode) {
-  if (v === 'human') {
-    setOfficePanel('manual');
+/** 办公模式：工作（聊天页）↔ 审查（工作台） */
+function onOfficeForm(form: ModeForm) {
+  if (form === 'review') {
+    setForm('office', 'review');
     void router.push('/office');
   } else {
-    setOfficePanel('ai');
+    setForm('office', 'work');
   }
+}
+
+/** 兼容旧 LeadToggle 的 'ai' / 'human' 事件值 */
+function onOfficeLeadCompat(v: LeadMode) {
+  onOfficeForm(v === 'human' ? 'review' : 'work');
 }
 const sidebarR = useResizable('chat_sidebar', 280, 200, 460);
 const contextR = useResizable('chat_context', 286, 240, 480);

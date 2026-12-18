@@ -8,6 +8,8 @@
 //   这正是本项目反复踩过的坑（api_space_memory_append / api_message_send /
 //   api_custom_tool_execute —— 三次"写着只读实则可写"），判据是**按实现判读写**。
 import { checkToolPermission } from './tool-permission.js';
+import type { ExecutionProfile } from './execution-profile.js';
+import type { HostedToolPolicyOptions } from './execution-profile.js';
 
 export interface BuiltinCommandTool {
   /** 内置工具名（与 ToolRegistry 里的 name 一致） */
@@ -40,6 +42,9 @@ export const BUILTIN_COMMAND_TOOLS: BuiltinCommandTool[] = [
  * 只读过滤后的清单（对外暴露的那份）。
  * 候选里若混进写工具 / 不可判定来源 / 委派类，这里会被 `checkToolPermission` 摘掉。
  */
-export function readOnlyBuiltinCommands(): BuiltinCommandTool[] {
-  return BUILTIN_COMMAND_TOOLS.filter((t) => checkToolPermission('readonly', t.name).allowed);
+export function readOnlyBuiltinCommands(
+  profile?: ExecutionProfile,
+  policy?: HostedToolPolicyOptions,
+): BuiltinCommandTool[] {
+  return BUILTIN_COMMAND_TOOLS.filter((t) => checkToolPermission('readonly', t.name, profile, policy).allowed);
 }

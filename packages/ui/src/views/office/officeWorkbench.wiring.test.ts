@@ -126,18 +126,20 @@ describe('P2-1 办公工作台骨架', () => {
     expect(WORKBENCH).toMatch(/\.wb-task-board-empty\s*\{[\s\S]*?min-height:\s*64px/);
   });
 
-  it('状态栏在 /office 下同步 AI/人工', () => {
-    expect(STATUSBAR).toMatch(/officePanel/);
-    expect(STATUSBAR).toMatch(/工作方式/);
-    expect(STATUSBAR).toMatch(/leadLabel/);
-    expect(STATUSBAR).toMatch(/'AI'[\s\S]*'人工'/);
+  it('状态栏在 /office 下同步 工作/审查 形态', () => {
+    expect(STATUSBAR).toMatch(/formLabel/);
+    expect(STATUSBAR).toMatch(/MODE_FORM_LABELS/);
+    expect(STATUSBAR).toMatch(/formOf/);
+    expect(STATUSBAR).toMatch(/形态/);
+    expect(STATUSBAR).not.toMatch(/leadLabel/);
+    expect(STATUSBAR).not.toMatch(/'AI'[\s\S]*'人工'/);
   });
 });
 
-describe('P2-2 AI / 人工切换', () => {
-  it('人工模式是独立形态：右下角悬浮按钮切回 AI', () => {
+describe('P2-2 工作 / 审查切换', () => {
+  it('审查形态是独立形态：右下角兼容按钮切回工作形态', () => {
     expect(WORKBENCH).toMatch(/<LeadToggle[^>]*mode="office"/);
-    expect(WORKBENCH).toMatch(/function goAi/);
+    expect(WORKBENCH).toMatch(/function goWork/);
   });
 });
 

@@ -19,6 +19,8 @@ import {
   summarizeExecutionReceipt,
   createExecutionReceipt,
   PHONE_USE_MODEL_TOOL_NAMES,
+  buildArtifactRelDir,
+  joinArtifactPath,
   type ExecutionReceipt,
 } from '@yan-zhi/shared';
 import { LlmClient, getToolRegistry, getApiToolRegistry, canonicalToolName, ContextWindow, adviceForTruncatedArgs, runCodeDiagnostics, invalidateDiagnosticsCache, resolveToolPath, setBrowserToolConversationId, setBrowserToolWorkspaceDir, setBrowserToolJobContext, DEFAULT_SKIP_DIRS, BrowserRunRecipeTool, type SummaryCache } from '@yan-zhi/core';
@@ -31,6 +33,27 @@ import { shouldRetryStatus, TOKEN_DEAD_PLATFORM_IDS_SQL } from './services/token
 import { recordModelFailure, recordModelSuccess, resolveModelPrimaryId } from './services/model-health.js';
 import { normalizePermissionMode, checkToolPermission, filterToolsByPermission, permissionModePrompt, checkWorkflowPermission, parseToolAuthResult, type PermissionMode } from './tool-permission.js';
 import { checkLiveTool, isLiveMode } from './live-mode.js';
+import {
+  ensureHostedWorkspaceRoot,
+  getExecutionProfile,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from './execution-profile.js';
+import {
+  desktopCapabilityAvailable,
+  desktopDeviceCapabilities,
+  desktopDeviceConnectionId,
+  listDesktopCapabilities,
+  desktopWorkspaceRoot,
+} from './plugins/desktop-capability.js';
+import {
+  deviceBridgeRequirements,
+  runWithDeviceExecution,
+  currentDeviceExecution,
+  type DeviceCapability,
+  type DeviceExecutionContext,
+} from './services/device-execution.js';
+import { conversationExecutionProfile } from './services/conversation-execution-profile.js';
 // ★ 安装类资源强制确认（2026-10-22）：任何权限模式都要问，与只读授权闸分离
 import { getInstaller } from './services/installer-registry.js';
 import { humanBytes } from '@yan-zhi/shared';
@@ -627,6 +650,8 @@ interface LlmTask {
   ontologyIds?: string[];
   /** 会话级工具权限：readonly=只读（写类工具构建期裁剪+运行时拦截）/ default=正常 / full=全部放行 */
   permissionMode?: 'readonly' | 'default' | 'full' | 'all';
+  /** 本任务绑定的执行域；由服务端入口决定，不能信请求体自报。 */
+  executionProfile: ExecutionProfile;
   /** 工作目录边界守卫档位（2026-10-01）：ask（默认）/ strict / off */
   pathGuard?: 'ask' | 'strict' | 'off';
   /** 任务级工具环境变量（2026-10-23）：页面设置随任务下发（如小说推文 YZ_TTS_CONCURRENCY），
@@ -833,9 +858,9 @@ function emitNow(task: LlmTask, event: SSEEvent) {
   if (event.type === 'task:completed' || event.type === 'task:aborted' || event.type === 'task:error'
     || event.type === 'task:paused' || event.type === 'task:resumed') {
     emitConversation(task.conversationId, { ...event });
-    // ★ 会话标题自动生成（2026-10-11）：只在 completed（aborted/error 的首轮内容没营养）、
-    //   只在 title_source='auto' 的会话生效（判据在 generateTitleFor 内），fire-and-forget
-    //   绝不阻塞收尾；防重复/防覆盖/CAS 写库都在 conversation-title.ts 收口。
+    // ★ 会话标题自动生成（2026-10-11；2026-12-17 一次性语义）：只在 completed（aborted/error 的首轮内容没营养）、
+    //   只在 title_source='auto' 的首个任务生效（判据/占位/终态都在 generateTitleFor 内收口），
+    //   fire-and-forget 绝不阻塞收尾；失败也落终态，后续发送不再重复生成，用户改名 CAS 保护。
     if (event.type === 'task:completed') {
       if (!task.webConnector) {
         void generateTitleFor(task.conversationId, task.userId, { platformId: task.platformId, modelId: task.modelId });
@@ -1618,12 +1643,22 @@ export async function flushRunningTaskSnapshots(dir: string): Promise<number> {
  * ★ 只认有效值：dir_path 为空串/纯空白视为未绑定（返回 null，继续走下一级兜底）。
  *   查库失败 fail-safe 返回 null（不阻塞任务创建）。
  */
-export function resolveConversationWorkspaceDir(conversationId: string | null | undefined): string | null {
+export function resolveConversationWorkspaceDir(
+  conversationId: string | null | undefined,
+  profile: ExecutionProfile = getExecutionProfile(),
+): string | null {
   if (!conversationId) return null;
   try {
     const row = db.prepare(
-      'SELECT s.dir_path AS dirPath FROM conversation c JOIN space s ON c.space_id = s.id WHERE c.id = ?',
+      'SELECT c.user_id AS userId, c.execution_profile AS executionProfile, s.dir_path AS dirPath FROM conversation c LEFT JOIN space s ON c.space_id = s.id WHERE c.id = ?',
     ).get(conversationId) as any;
+    const storedProfile = row?.executionProfile === 'hosted_network' || row?.executionProfile === 'local_desktop'
+      ? row.executionProfile as ExecutionProfile
+      : profile;
+    if (isHostedNetworkProfile(storedProfile)) {
+      if (!row?.userId) return null;
+      return ensureHostedWorkspaceRoot(String(row.userId));
+    }
     const dir = String(row?.dirPath || '').trim();
     return dir || null;
   } catch { return null; }
@@ -1655,13 +1690,55 @@ export function isWorkspaceInheritingMode(mode: string | null | undefined): bool
 export function resolveEffectiveWorkspaceDir(
   conversationId: string | null | undefined,
   explicit?: string | null,
+  profile: ExecutionProfile = getExecutionProfile(),
 ): string | undefined {
+  if (isHostedNetworkProfile(profile)) {
+    // 网络部署绝不能采信前端传来的服务器路径，也不继承进程级全局目录。
+    return resolveConversationWorkspaceDir(conversationId, profile) || undefined;
+  }
   const given = String(explicit || '').trim();
   if (given) return given;
-  const spaceDir = resolveConversationWorkspaceDir(conversationId);
+  const spaceDir = resolveConversationWorkspaceDir(conversationId, profile);
   if (spaceDir) return spaceDir;
   if (!isWorkspaceInheritingMode(resolveConversationMode(conversationId))) return undefined;
   return serverState.workspaceDir || undefined;
+}
+
+function hostedToolPolicyForUser(userId: string) {
+  return { deviceCapabilities: desktopDeviceCapabilities(userId) };
+}
+
+function deviceBridgeContextFor(
+  task: Pick<LlmTask, 'userId' | 'conversationId' | 'workspaceDir' | 'executionProfile'>,
+  toolName: string,
+): DeviceExecutionContext | null {
+  if (!isHostedNetworkProfile(task.executionProfile)) return null;
+  const requirements = deviceBridgeRequirements(toolName);
+  if (!requirements.length) return null;
+  const caps = desktopDeviceCapabilities(task.userId);
+  if (!requirements.every((cap) => caps[cap])) return null;
+  const workspaceDir = desktopWorkspaceRoot(task.userId) || task.workspaceDir;
+  return {
+    userId: task.userId,
+    conversationId: task.conversationId,
+    deviceId: desktopDeviceConnectionId(task.userId),
+    workspaceDir,
+    capabilities: caps,
+  };
+}
+
+function effectiveTaskWorkspaceDir(
+  task: Pick<LlmTask, 'userId' | 'workspaceDir' | 'executionProfile'>,
+  toolName?: string,
+): string | undefined {
+  if (toolName && isHostedNetworkProfile(task.executionProfile)) {
+    const requirements = deviceBridgeRequirements(toolName);
+    const caps = desktopDeviceCapabilities(task.userId);
+    if (requirements.length && requirements.every((cap) => caps[cap])) {
+      return desktopWorkspaceRoot(task.userId) || task.workspaceDir;
+    }
+  }
+  return task.workspaceDir;
 }
 
 /**
@@ -1720,6 +1797,8 @@ export function createTask(params: {
    * ask（默认）/ strict / off；未下发或非法值一律按 **ask**（fail-safe：宁可多问一次，不静默放行）。
    */
   pathGuard?: 'ask' | 'strict' | 'off';
+  /** 服务端绑定的执行域；未传时使用进程部署形态。 */
+  executionProfile?: ExecutionProfile;
   /** 任务级工具环境变量（2026-10-23）：页面设置随任务下发，工具并入子进程 env */
   toolEnv?: Record<string, string>;
   /**
@@ -1769,12 +1848,21 @@ export function createTask(params: {
   }
 
   const taskId = 'task_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  let executionProfile: ExecutionProfile = params.executionProfile || getExecutionProfile();
   // 会话级权限模式：以 conversation 表持久化值为准（前端下拉选择后随会话保存）
   // ★ 查不到/异常时兜底 readonly（fail-safe）：宁可误收窄也不静默放行写操作
   let permissionMode: PermissionMode = 'readonly';
   try {
-    const row = db.prepare('SELECT permission_mode FROM conversation WHERE id = ?').get(params.conversationId) as any;
-    permissionMode = normalizePermissionMode(row?.permission_mode);
+    const row = db.prepare('SELECT permission_mode, execution_profile FROM conversation WHERE id = ?').get(params.conversationId) as any;
+    const storedProfile = row?.execution_profile === 'hosted_network' || row?.execution_profile === 'local_desktop'
+      ? row.execution_profile as ExecutionProfile
+      : null;
+    if (!params.executionProfile && storedProfile) executionProfile = storedProfile;
+    if (params.executionProfile && storedProfile !== executionProfile) {
+      db.prepare('UPDATE conversation SET execution_profile = ? WHERE id = ?')
+        .run(executionProfile, params.conversationId);
+    }
+    permissionMode = normalizePermissionMode(row?.permission_mode, executionProfile);
   } catch { /* 列未迁移等异常时按只读收窄 */ }
   const task: LlmTask = {
     id: taskId,
@@ -1802,6 +1890,7 @@ export function createTask(params: {
     offlinePolicy: params.offlinePolicy,
     agentId: params.agentId ?? null,
     includeUiTools: !!params.includeUiTools,
+    executionProfile,
     memoryExtractPlatformId: params.memoryExtractPlatformId || undefined,
     memoryExtractModelId: params.memoryExtractModelId || undefined,
     ontologyIds: params.ontologyIds,
@@ -1812,7 +1901,7 @@ export function createTask(params: {
     //     目录），切会话不同步它 → A 会话的任务曾带着 B 空间目录跑（串工作目录）。
     //   ★ 2026-10-21 店铺模式不再回退全局（resolveEffectiveWorkspaceDir）：
     //     否则切到店铺运营时，助手会用办公项目的目录翻文件、聊到别的项目进度。
-    workspaceDir: resolveEffectiveWorkspaceDir(params.conversationId, params.workspaceDir),
+    workspaceDir: resolveEffectiveWorkspaceDir(params.conversationId, params.workspaceDir, executionProfile),
     // ★ 越界守卫档位：非法/未下发 → ask（fail-safe，与 normalizePermissionMode 同取向）
     pathGuard: (params.pathGuard === 'strict' || params.pathGuard === 'off') ? params.pathGuard : 'ask',
     toolEnv: params.toolEnv,
@@ -1943,7 +2032,10 @@ export async function appCreateTask(task: LlmTask, args: any): Promise<string> {
   ).run(convId, task.userId, title, agentId, platformId, modelId, spaceId, task.permissionMode || 'readonly', now, now);
 
   // ── 5. 无人值守工具面 + 提示词（参照 runScheduledTask：排除 UI 工具，页面没开也能跑）──
-  const systemPrompt = buildSystemPromptForBackend(agentId, task.userId, undefined, { conversationId: convId });
+  const systemPrompt = buildSystemPromptForBackend(agentId, task.userId, undefined, {
+    conversationId: convId,
+    executionProfile: task.executionProfile,
+  });
   const tools = buildToolsForBackend(agentId, task.userId, { conversationId: convId });
   const modelParams = loadAgentModelParams(agentId, task.userId);
 
@@ -1967,6 +2059,7 @@ export async function appCreateTask(task: LlmTask, args: any): Promise<string> {
       maxSteps: modelParams.maxReActSteps || 500,
       // pathGuard 同样继承父任务档位（不升级）；createTask 会对非法值兜底 ask
       pathGuard: task.pathGuard,
+      executionProfile: task.executionProfile,
     });
     logger.info(`[app_create_task] conv=${task.conversationId} 派发顶层任务「${title}」-> conv=${convId} task=${newTaskId}`);
     return [
@@ -2819,11 +2912,19 @@ async function requestToolAuthorization(task: LlmTask, toolName: string, args: u
       return s.length > 600 ? s.slice(0, 600) + '…' : s;
     } catch { return '(参数不可序列化)'; }
   })();
+  const hostedTask = isHostedNetworkProfile(task.executionProfile);
+  const targetDevice = hostedTask ? listDesktopCapabilities(task.userId)[0] : null;
 
   let raw: string;
   try {
     // 超时 0 = 不设超时（授权卡与 pathGuard 授权弹窗同性质：用户可能隔天才回）
-    raw = await executeToolViaFrontend(task, TOOL_AUTH_TOOL, { toolName, argsPreview }, '', 0, 0);
+    raw = await executeToolViaFrontend(task, TOOL_AUTH_TOOL, {
+      toolName,
+      argsPreview,
+      executionTarget: hostedTask ? 'user_device' : 'local_desktop',
+      targetDeviceId: targetDevice ? String(targetDevice.deviceId || '') : '',
+      targetDeviceName: targetDevice ? String(targetDevice.deviceName || '') : '',
+    }, '', 0, 0);
   } catch (e: any) {
     // 同 requestPathAuthorization：用户终止与真故障必须分开报，否则模型会照着"重试"再弹一次。
     if (isTaskAbort(e, task.abortController.signal)) {
@@ -3480,6 +3581,10 @@ export function resolveToolResult(taskId: string, callId: string, result: string
   clearPendingTimers(pending);
   syncPendingToolsJson(task);
   pending.resolve(result);
+  // P2 Skill Forge: 记录 browser_* 工具调用轨迹（非阻塞、失败不影响主链路）
+  if (pending.toolName && pending.toolName.startsWith('browser_')) {
+    try { void import('./services/skill-forge.js').then(m => m.recordTrajectoryStep(task.conversationId, { tool: pending.toolName!, args: (pending.args && typeof pending.args === 'object' ? pending.args : {}) as Record<string, unknown>, result: String(result).slice(0, 200), timestamp: Date.now() })).catch(() => {}); } catch { /* forge not loaded */ }
+  }
   // ★ 交互类工具的回答必须落「任务决策记录」（硬性要求：用户确认过的内容写入空间记忆，
   //   同目录新会话不再重复询问）。fire-and-forget：落盘失败不影响回答主链路。
   if (INTERACTIVE_TOOLS.has(pending.toolName || '')) {
@@ -4352,6 +4457,7 @@ async function runReActLoop(task: LlmTask, params: {
           includeUiTools: !!params.includeUiTools,
           userContent: params.userContent,
           workspaceDir: params.workspaceDir,
+          executionProfile: task.executionProfile,
           // 只读会话：委派/编排工具会被裁掉 → 提示词改注入"分步规划 + 需放开权限"，
           // 避免"用 plan_tasks 编排"与只读权限**互相矛盾**（同一事实两处判定必须同源）。
           canDelegate: (task.permissionMode || 'readonly') !== 'readonly',
@@ -4445,7 +4551,7 @@ async function runReActLoop(task: LlmTask, params: {
           // ★ 配置表化后：以**库行**为准（用户在库里新建/改过的类型必须进得了提示词），
           //   库里没有的（首次启动未 seed / seed 失败）才退回内置 TASK_TYPES 补齐。
           //   只查内置数组 = 用户自建类型形同虚设；只查库 = seed 失败时 SOP 整体消失。
-          const effective = loadEffectiveTaskTypes();
+          const effective = loadEffectiveTaskTypes(userId);
           const hit = effective.find((t) => t.id === taskType) || null;
           // 两种父（2026-10-17）：① 独立「父任务」类型（id=parent，容器语义，子线 = 全部具体类型）；
           //   ② 业务父类型（douyin_ops 等，子线 = 注册在它下面的几条）。
@@ -4558,7 +4664,12 @@ async function runReActLoop(task: LlmTask, params: {
     }
     // 只读权限：构建期就把写类工具从列表里摘掉，模型根本看不到（运行时 executeTool 还有拦截兜底）。
     // 注意：显式传入 params.tools 的场景（定时任务等）同样按会话权限裁剪，权限不因调用来源放松。
-    toolsBuilt = filterToolsByPermission(task.permissionMode || 'readonly', toolsBuilt);
+    toolsBuilt = filterToolsByPermission(
+      task.permissionMode || 'readonly',
+      toolsBuilt,
+      task.executionProfile,
+      hostedToolPolicyForUser(task.userId),
+    );
     const tools = supportsTools ? toolsBuilt : [];
     // 记录会话级 MCP 挂载 serverId：无人值守（前端不在线）时后端直连 MCP 兜底
     task.mountedMcpServerIds = getMergedMcpServerIds(params.agentId ?? null, userId, convId);
@@ -5999,8 +6110,23 @@ async function runCustomToolCode(tool: any, args: Record<string, unknown>): Prom
 
 /** 读文件文本用于修改快照；不存在/不可读返回 null（新文件场景），存在但超大返回 undefined（跳过快照防误回退）。 */
 const FILE_SNAPSHOT_MAX_BYTES = 1024 * 1024;
-async function readFileOrNull(p: string): Promise<string | null | undefined> {
+async function readFileOrNull(
+  p: string,
+  deviceContext?: DeviceExecutionContext | null,
+): Promise<string | null | undefined> {
   try {
+    if (deviceContext) {
+      return await runWithDeviceExecution(deviceContext, async () => {
+        const { getPlatformAdapter } = await import('@yan-zhi/core');
+        const fs = getPlatformAdapter().fs;
+        if (fs.stat) {
+          const st = await fs.stat(p);
+          if (st.isDir) return undefined;
+          if (st.size > FILE_SNAPSHOT_MAX_BYTES) return undefined;
+        }
+        return await fs.readFile(p);
+      });
+    }
     const stat = await fsp.stat(p);
     if (!stat.isFile()) return undefined;
     if (stat.size > FILE_SNAPSHOT_MAX_BYTES) return undefined;
@@ -6068,10 +6194,16 @@ function takeVerifyNudge(task: LlmTask): string | null {
   ].join('\n');
 }
 
-async function maybeAutoDiagnose(task: LlmTask, filePath: string, toolText: string): Promise<string | null> {
+async function maybeAutoDiagnose(
+  task: LlmTask,
+  filePath: string,
+  toolText: string,
+  deviceContext?: DeviceExecutionContext | null,
+): Promise<string | null> {
   try {
     if (process.env.YZ_AUTO_DIAGNOSE === '0') return null;
-    if (!task.workspaceDir) return null; // 没有工作目录（纯聊天会话）不跑
+    const diagWorkspace = deviceContext?.workspaceDir || task.workspaceDir;
+    if (!diagWorkspace) return null; // 没有工作目录（纯聊天会话）不跑
     if (!filePath || toolText.startsWith('Error') || toolText.startsWith('工具执行失败')) return null;
     const ext = (filePath.split('.').pop() || '').toLowerCase();
     if (!AUTO_DIAGNOSE_EXTS.has(ext)) return null;
@@ -6082,13 +6214,14 @@ async function maybeAutoDiagnose(task: LlmTask, filePath: string, toolText: stri
     autoDiagnoseLastAt.set(convKey, now);
     // 刚改过文件，项目级 tsc 缓存必失效
     invalidateDiagnosticsCache();
-    const res = await runCodeDiagnostics({
-      workspaceDir: task.workspaceDir,
+    const run = () => runCodeDiagnostics({
+      workspaceDir: diagWorkspace,
       targetPath: filePath,
       checks: ['tsc', 'syntax'],
       timeoutMs: 90_000,
       maxProblems: 10,
     });
+    const res = deviceContext ? await runWithDeviceExecution(deviceContext, run) : await run();
     if (!res.ran.length || !res.problems.length) return null;
     const base = filePath.replace(/\\/g, '/').toLowerCase();
     const mine = res.problems.filter((p) => p.file.replace(/\\/g, '/').toLowerCase() === base);
@@ -6275,7 +6408,15 @@ async function executeTool(
       + `由 pageAgent 完成页面动作并返回证据。`;
   }
 
-  const perm = checkToolPermission(task.permissionMode || 'readonly', toolName);
+  const bridgeContext = deviceBridgeContextFor(task, toolName);
+  const hostedPolicy = hostedToolPolicyForUser(task.userId);
+  const effectiveWorkspaceDir = effectiveTaskWorkspaceDir(task, toolName);
+  const perm = checkToolPermission(
+    task.permissionMode || 'readonly',
+    toolName,
+    task.executionProfile,
+    hostedPolicy,
+  );
   if (!perm.allowed) {
     if (perm.needsAuthorization && (task.permissionMode || 'readonly') === 'readonly') {
       if (task.authorizedTools?.has(toolName)) {
@@ -6346,7 +6487,9 @@ async function executeTool(
   // ★ 安全域智能体额外收紧（2026-10-17）：API 工具只允许**只读**。
   //   写类 API（api_conversation_setup / api_experience_write / 智能体与模型增删改）
   //   能改变后续会话的智能体/工具/提示词 —— 那等于绕过经验库的人工审批闸门。
-  if (isApi && isSecExperienceAgent(task.agentId) && !checkToolPermission('readonly', toolName).allowed) {
+  if (isApi && isSecExperienceAgent(task.agentId) && !checkToolPermission(
+    'readonly', toolName, task.executionProfile, hostedToolPolicyForUser(task.userId),
+  ).allowed) {
     logger.warn(`[llm-task] 安全智能体调用写类 API 被拒: conv=${task.conversationId} tool=${toolName}`);
     return `安全智能体只能调用只读 API 工具；\`${toolName}\` 属于写/不可控工具，已拒绝。`
       + `需要改配置/沉淀经验时，使用安全控制台的对应入口或 \`sec_experience\`（需人工审批）。`;
@@ -6415,9 +6558,9 @@ async function executeTool(
   // ══════════════════════════════════════════════════════════════════════════
   const hookVerdict = matchUserHooks(task.userId, toolName, args);
   // 命令类工具的执行目录信息（授权卡展示用）；非命令工具为空对象
-  const guardRoots = allowedRootsFor(task.workspaceDir, task.conversationId);
+  const guardRoots = allowedRootsFor(effectiveWorkspaceDir, task.conversationId, task.executionProfile);
   const commandScope = COMMAND_TOOLS.has(toolName)
-    ? commandExecutionScope(args, guardRoots, task.workspaceDir || '')
+    ? commandExecutionScope(args, guardRoots, effectiveWorkspaceDir || '')
     : {};
   const hookItem: PathAccessItem = {
     toolName, action: 'write', absPath: '', rawPath: summarizeCommandArgs(args) || JSON.stringify(args ?? {}).slice(0, 200),
@@ -6527,15 +6670,28 @@ async function executeTool(
     logger.warn(`[danger-guard] 危险命令已单独授权 conv=${task.conversationId} tool=${toolName} 危险=${dangerHit.why}`);
   }
 
-  if (task.pathGuard !== 'off') {
+  if (task.pathGuard !== 'off' && !bridgeContext) {
     const pathVerdict = checkPathAccess({
       toolName,
       args,
       workspaceDir: task.workspaceDir,
       allowedRoots: guardRoots,
       authorizedDirs: getAuthorizedDirs(task.conversationId),
+      executionProfile: task.executionProfile,
     });
     if (pathVerdict.kind === 'need-auth') {
+      if (pathVerdict.hostedHardDeny) {
+        auditPathAccess({
+          userId: task.userId,
+          conversationId: task.conversationId,
+          taskId: task.id,
+          toolName,
+          decision: 'hosted-path-denied',
+          reason: '网络版禁止访问后端宿主机允许根之外的路径',
+          items: pathVerdict.items,
+        });
+        return `网络版禁止访问 Web 后端宿主机路径：${pathVerdict.items.map((i) => i.rawPath || i.toolName).join(', ')}。请使用受管工作区，或将本地能力绑定到用户壳。`;
+      }
       // 命令类工具：按**会话**记「首次授权」（用户决策：首次授权 + 全量审计）
       const isCommand = COMMAND_TOOLS.has(toolName);
       if (task.pathGuard === 'strict') {
@@ -6706,7 +6862,19 @@ async function executeTool(
   // API 工具（api_memory_search/api_kb_search/api_data_* 等）→ 后端直接执行；agentId 用于本体挂载范围过滤
   if (isApi) {
     try {
-      const result = await executeApiTool(toolName, args, task.userId, task.agentId ?? undefined, task.ontologyIds, task.conversationId, task.workspaceDir);
+      const runApi = () => executeApiTool(
+        toolName,
+        args,
+        task.userId,
+        task.agentId ?? undefined,
+        task.ontologyIds,
+        task.conversationId,
+        effectiveWorkspaceDir,
+        task.executionProfile,
+      );
+      const result = bridgeContext
+        ? await runWithDeviceExecution(bridgeContext, runApi)
+        : await runApi();
       return result.content?.map((c: any) => c.text || '').join('') || JSON.stringify(result);
     } catch (e: any) {
       return `API 工具执行失败: ${e?.message || e}`;
@@ -6844,7 +7012,9 @@ async function executeTool(
       requested,
       excluded,
       parentToolIds: declared,
-      isAllowed: (name) => checkToolPermission(task.permissionMode || 'readonly', name),
+      isAllowed: (name) => checkToolPermission(
+        task.permissionMode || 'readonly', name, task.executionProfile, hostedToolPolicyForUser(task.userId),
+      ),
     });
     const specOverride = {
       agentId: row.id,
@@ -6929,7 +7099,16 @@ async function executeTool(
       agentName: row.name || wfAgentId,
       parentToolCallId: toolCallId,
     };
-    const runId = startWorkflowRun(bundle, finalInputs, task.userId, delivery);
+    const runId = startWorkflowRun(
+      bundle,
+      finalInputs,
+      task.userId,
+      delivery,
+      undefined,
+      undefined,
+      task.conversationId,
+      task.executionProfile,
+    );
 
     // ★ 必须订阅终态，否则「跑完了但没人通知」。
     //
@@ -7313,6 +7492,10 @@ async function executeTool(
       }
     }
     const exec = decideBrowserExecution(toolNameToAction(toolName), task.userId);
+    if (isHostedNetworkProfile(task.executionProfile)
+      && (!desktopCapabilityAvailable(task.userId, 'browser') || exec !== 'bridge')) {
+      return `浏览器工具 \`${toolName}\` 需要绑定具备 browser 能力的本机壳；网络版不会回落到 Web 后端 Playwright。`;
+    }
     // ★★★ 2026-10-26（实报「发布页表单反复填了 4 分半还没完」的根因之一）：
     //   `browser_run_recipe` 是**编排层**（内部再发一整套 navigate/upload/fill_form/click/读页），
     //   不是桌面 action。此前它被当成普通 browser_* 一路透传给桥 ⇒ 主进程判
@@ -7465,6 +7648,18 @@ async function executeTool(
     const artifactDirs = (() => {
       const convId = task.conversationId;
       if (!convId) return undefined;
+      if (bridgeContext?.workspaceDir) {
+        const make = (category: 'intermediate' | 'deliverable' | 'upload') =>
+          joinArtifactPath(
+            bridgeContext.workspaceDir!,
+            buildArtifactRelDir({ conversationId: convId, category }),
+          );
+        return {
+          intermediate: make('intermediate'),
+          deliverable: make('deliverable'),
+          upload: make('upload'),
+        };
+      }
       try {
         return {
           intermediate: resolveArtifactDirFor({ conversationId: convId, category: 'intermediate' }).dir,
@@ -7487,7 +7682,8 @@ async function executeTool(
       toolCallId,
       wakePolicy: 'resume' as const,
       artifactDirs,
-      workspaceDir: task.workspaceDir,
+      workspaceDir: effectiveWorkspaceDir,
+      executionProfile: task.executionProfile,
       signal: task.abortController.signal,
       ...(task.toolEnv ? { env: task.toolEnv } : {}),
     };
@@ -7499,9 +7695,9 @@ async function executeTool(
     //   原始路径 —— readFileOrNull 相对进程 cwd 读（before 快照错位），且 file_change.path
     //   是相对路径导致 /workspace/changes 按目录前缀过滤永远匹配不上（编辑器提示条不出现）。
     const snapPath = (toolName === 'file_edit')
-      ? resolveToolPath(String(args?.path || ''), task.workspaceDir)
+      ? resolveToolPath(String(args?.path || ''), effectiveWorkspaceDir)
       : '';
-    const before = snapPath ? await readFileOrNull(snapPath) : null;
+    const before = snapPath ? await readFileOrNull(snapPath, bridgeContext) : null;
     // ★★★ A4 根治（2026-10-10）：把**当前会话**告知 core 的浏览器工具 ——
     //   它们据此把 `x-yz-conversation-id` 带给浏览器路由，服务端按会话隔离"活动页"，
     //   避免"A 会话导航中、B 会话读取/截图拿到 A 的页面"（且静默无报错）。
@@ -7519,7 +7715,7 @@ async function executeTool(
     setOfficeToolUser(task.userId);
     // 工作目录同源透传（2026-10-26）：Playwright 链路的「导出/下载」据此落进
     // <工作目录>/downloads/，模型才能用文件工具直接读到导出的 Excel。
-    setBrowserToolWorkspaceDir(task.workspaceDir);
+    setBrowserToolWorkspaceDir(effectiveWorkspaceDir);
     setBrowserToolJobContext({
       taskId: task.id,
       toolCallId,
@@ -7529,10 +7725,12 @@ async function executeTool(
     });
     // 脚本类工具改盘观察（只报不改）：执行前打一份 size/mtime 轻量索引。
     // ★ 只对 SCRIPT_MUTATING_TOOLS 生效 —— 文件工具会自带 before/after 快照，再打索引纯属白跑。
-    const cmdIndexBefore = task.workspaceDir && SCRIPT_MUTATING_TOOLS.has(toolName)
+    const cmdIndexBefore = task.workspaceDir && !bridgeContext && SCRIPT_MUTATING_TOOLS.has(toolName)
       ? snapshotWorkspaceIndex(task.workspaceDir)
       : null;
-    const r = await registry.execute(toolName, args, toolCtx);
+    const r = bridgeContext
+      ? await runWithDeviceExecution(bridgeContext, () => registry.execute(toolName, args, toolCtx))
+      : await registry.execute(toolName, args, toolCtx);
     let text = typeof r === 'string' ? r : (r.content?.map((c: any) => c.text || '').join('') || JSON.stringify(r));
     // ★ C 线（2026-10-21）：连续失败提醒 —— A 线（同参重复）/B 线（严格连续同工具）都抓不到
     //   「一直失败但每次换参数」的形态（实测 file_edit 5 次未命中、中间夹 file_read）。
@@ -7557,7 +7755,7 @@ async function executeTool(
     }
     if (toolName === 'file_write' && meta?.path) {
       // file_write：路径与 before 都来自工具回传（落盘即权威）
-      const after = await readFileOrNull(meta.path);
+      const after = await readFileOrNull(meta.path, bridgeContext);
       if (meta.beforeContent !== after) {
         try {
           db.prepare('INSERT INTO file_change (id, user_id, conversation_id, task_id, path, before_content, after_content, tool, status, step, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -7575,7 +7773,7 @@ async function executeTool(
         } catch { /* 快照失败不影响工具结果 */ }
       }
     } else if (snapPath && before !== undefined && !text.startsWith('Error') && !text.startsWith('工具执行失败')) {
-      const after = await readFileOrNull(snapPath);
+      const after = await readFileOrNull(snapPath, bridgeContext);
       if (before !== after) {
         try {
           db.prepare('INSERT INTO file_change (id, user_id, conversation_id, task_id, path, before_content, after_content, tool, status, step, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
@@ -7591,7 +7789,7 @@ async function executeTool(
     }
     // ★ 编辑后自动诊断（P0 反馈闭环）：代码文件被成功改写 → 静态诊断结果附加到工具结果尾部，
     //   模型当场看到类型/语法错误并自修（详见 maybeAutoDiagnose 注释）。
-    const autoDiag = await maybeAutoDiagnose(task, meta?.path || snapPath, text);
+    const autoDiag = await maybeAutoDiagnose(task, meta?.path || snapPath, text, bridgeContext);
     if (autoDiag) text = `${text}\n\n${autoDiag}`;
     // ★ 自动验证循环的记账：碰过代码文件 / 跑过有效验证（详见 takeVerifyNudge 注释）
     if ((toolName === 'file_write' || toolName === 'file_edit') && !text.startsWith('Error') && !text.startsWith('工具执行失败')) {
@@ -7852,7 +8050,16 @@ async function runWorkflowSubAgent(
 
   // 后台执行：startWorkflowRun 内部就是 fire-and-forget，落 workflow_run 表 + 发 SSE。
   // 绝不能 await —— 否则整轮对话会被一条流水线挂死。
-  const runId = startWorkflowRun(bundle, inputs, task.userId);
+  const runId = startWorkflowRun(
+    bundle,
+    inputs,
+    task.userId,
+    undefined,
+    undefined,
+    undefined,
+    task.conversationId,
+    task.executionProfile,
+  );
 
   emit(task, { type: 'sub_agent:start', agentId: resolvedId, agentName: subAgentName, parentToolCallId, depth: depth + 1, runId });
 
@@ -8042,7 +8249,9 @@ async function runSpawnedSubAgent(
     requested: normalized.tools || [],
     excluded: normalized.toolExclude,
     parentToolIds,
-    isAllowed: (n) => checkToolPermission(permissionMode, n),
+    isAllowed: (n) => checkToolPermission(
+      permissionMode, n, task.executionProfile, hostedToolPolicyForUser(task.userId),
+    ),
   });
 
   if (pinned.length === 0 && (normalized.tools || []).length > 0) {
@@ -8144,7 +8353,8 @@ function collectParentToolIds(task: LlmTask, uiTools: Set<string>): string[] {
     // 会话级权限：只读会话里，写类工具**不进全集**（否则子智能体就绕开了权限分级）
     // ★ fail-safe：同上，缺失档位按 readonly 裁剪（写类工具不进子智能体全集）
     const mode = task.permissionMode || 'readonly';
-    for (const n of [...ids]) if (!checkToolPermission(mode, n).allowed) ids.delete(n);
+    const policy = hostedToolPolicyForUser(task.userId);
+    for (const n of [...ids]) if (!checkToolPermission(mode, n, task.executionProfile, policy).allowed) ids.delete(n);
   } catch { /* 见下：取不到就 fail-closed */ }
 
   // ★★★ 这里**不能有兜底放行**（我第一版加过，自检时判定为安全缺陷已删除）。
@@ -8437,7 +8647,7 @@ function buildSubAgentSharedSections(resolvedId: string, conversationId: string)
   const parts: string[] = [];
   parts.push(`## 工作目录\n当前工作目录：${dir}`);
   try {
-    const rules = loadProjectRules(dir);
+    const rules = loadProjectRules(dir, conversationExecutionProfile(conversationId));
     if (rules.length) {
       parts.push([
         '## 项目规则（自动读取自工作目录，优先级高于默认行为；source 是相对路径，目录越深范围越窄，与上层冲突时以更深的为准）',
@@ -8565,7 +8775,9 @@ async function runSubAgentImpl(
       requested,
       excluded,
       parentToolIds: declared,
-      isAllowed: (name) => checkToolPermission(task.permissionMode || 'readonly', name),
+      isAllowed: (name) => checkToolPermission(
+        task.permissionMode || 'readonly', name, task.executionProfile, hostedToolPolicyForUser(task.userId),
+      ),
     });
     if (requested.length > 0 && resolved.pinned.length === 0) {
       const reason = resolved.dropped.map((d) => `${d.name}：${d.reason}`).join('；') || '未提供有效工具';
@@ -10103,6 +10315,7 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   includeUiTools?: boolean;
   userContent?: string;
   workspaceDir?: string;
+  executionProfile?: ExecutionProfile;
   /**
    * 是否可委派/编排（2026-10-09）。只读权限会话为 false —— 此时 plan_tasks/reassign_task
    * 已被 filterToolsByPermission 从工具面摘除，若仍注入"用 plan_tasks 编排"的协议，
@@ -10116,7 +10329,11 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   // 工作目录（会话指定 > 会话绑定空间 > 非店铺模式的全局兜底）——项目技能目录与 AGENTS.md/rules 段共用同一取值口径
   // ★ 2026-10-12：与 createTask 同源插入「会话绑定空间」一级（修串工作目录，见该函数注释）
   // ★ 2026-10-21：店铺模式不再回退全局（否则提示词/项目规则会读到别的项目目录）
-  const effectiveWorkspaceDir = resolveEffectiveWorkspaceDir(opts?.conversationId, opts?.workspaceDir) || '';
+  const effectiveWorkspaceDir = resolveEffectiveWorkspaceDir(
+    opts?.conversationId,
+    opts?.workspaceDir,
+    opts?.executionProfile || getExecutionProfile(),
+  ) || '';
 
   // 应用指引（用户在前端配置的全局上下文/行为约束）：无条件注入，保证三条入口行为一致
   if (appGuide && appGuide.trim()) {
@@ -10549,7 +10766,7 @@ export function buildSystemPromptForBackend(agentId: string | null, userId: stri
   // 只读工作目录根一层（不做递归）：递归扫全仓库既慢又会把 node_modules 里的说明文档吸进来。
   if (effectiveWorkspaceDir && effectiveWorkspaceDir.trim()) {
     try {
-      const rules = loadProjectRules(effectiveWorkspaceDir);
+      const rules = loadProjectRules(effectiveWorkspaceDir, opts?.executionProfile || getExecutionProfile());
       if (rules.length) {
         parts.push([
           '---',
@@ -10926,7 +11143,12 @@ export function discoverNestedAgents(workspaceDir: string): string[] {
   return files;
 }
 
-function loadProjectRules(workspaceDir: string): Array<{ source: string; content: string }> {
+function loadProjectRules(
+  workspaceDir: string,
+  executionProfile: ExecutionProfile = getExecutionProfile(),
+): Array<{ source: string; content: string }> {
+  // 托管网络版的工作区路径属于用户壳，服务端不能拿同名字符串读取宿主机文件。
+  if (isHostedNetworkProfile(executionProfile) && !currentDeviceExecution()?.capabilities.filesystem) return [];
   const candidates: Array<{ source: string; path: string }> = [];
   // ① AGENTS.md（根）
   candidates.push({ source: 'AGENTS.md', path: path.join(workspaceDir, 'AGENTS.md') });

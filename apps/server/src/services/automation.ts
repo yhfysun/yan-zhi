@@ -26,6 +26,9 @@ function runRowToRecord(row: any): AutomationRunRecord {
     scriptName: String(row.script_name || row.script_id),
     scriptVersion: Number(row.script_version),
     userId: String(row.user_id),
+    executionProfile: row.execution_profile === 'hosted_network'
+      ? 'hosted_network'
+      : row.execution_profile === 'local_desktop' ? 'local_desktop' : undefined,
     conversationId: row.conversation_id ? String(row.conversation_id) : null,
     status: String(row.status) as AutomationRunStatus,
     triggerType: String(row.trigger_type || 'manual'),
@@ -206,6 +209,7 @@ export interface CreateAutomationRunInput {
   conversationId?: string;
   triggerType?: string;
   input?: Record<string, unknown>;
+  executionProfile?: 'local_desktop' | 'hosted_network';
 }
 
 export function createAutomationRunRecord(input: CreateAutomationRunInput): AutomationRunRecord {
@@ -215,11 +219,12 @@ export function createAutomationRunRecord(input: CreateAutomationRunInput): Auto
   const now = Date.now();
   db.prepare(`
     INSERT INTO automation_run
-      (id, script_id, script_version, script_name, user_id, conversation_id, trigger_type,
+      (id, execution_profile, script_id, script_version, script_name, user_id, conversation_id, trigger_type,
        status, input_json, steps_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'running', ?, '[]', ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, '[]', ?, ?)
   `).run(
     id,
+    input.executionProfile || null,
     input.scriptId,
     input.scriptVersion,
     versioned.name,

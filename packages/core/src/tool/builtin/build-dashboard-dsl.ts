@@ -2,12 +2,12 @@
 //
 // 只消费 build_chart_dsl 产出的 .ychart.json（chart_file），不重新取数、不手写内层 DSL。
 // 输出 .ydash 看板定义：前端按定义渲染（可勾选存入右侧「看板」面板）。
-import fs from 'node:fs';
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
 import { toolError } from '../result';
 import { artifactPath } from './data-artifact';
 import type { ChartDsl } from './build-chart-dsl';
+import { getToolFs } from './tool-fs';
 
 const MAX_WIDGETS = 24;
 const DASH_WIDTH = 12;
@@ -99,11 +99,12 @@ export class BuildDashboardDslTool implements BuiltInTool {
       if (!charts.length) return toolError('Error: charts 不能为空（没有图就不要建看板）');
       if (charts.length > MAX_WIDGETS) return toolError(`Error: 组件超过 ${MAX_WIDGETS} 个，请精简`);
 
-      const base = charts.map((c, i) => {
+      const fsp = getToolFs();
+      const base = await Promise.all(charts.map(async (c, i) => {
         const file = String(c?.chart_file || '').trim();
         if (!file) throw new Error(`第 ${i + 1} 个组件缺少 chart_file`);
-        if (!fs.existsSync(file)) throw new Error(`chart_file 不存在：${file}`);
-        const dsl = JSON.parse(fs.readFileSync(file, 'utf-8')) as ChartDsl;
+        if (!(await fsp.exists(file))) throw new Error(`chart_file 不存在：${file}`);
+        const dsl = JSON.parse(await fsp.readFile(file)) as ChartDsl;
         if (!dsl?.dataPath || !dsl.kind) throw new Error(`chart_file 不是 build_chart_dsl 的产物：${file}`);
         const isTable = dsl.kind === 'table';
         return {
@@ -123,7 +124,7 @@ export class BuildDashboardDslTool implements BuiltInTool {
           w: clamp(c?.w, 1, DASH_WIDTH, 6),
           h: clamp(c?.h, 2, 40, 5),
         } as unknown as Omit<DashWidget, 'pos'>;
-      });
+      }));
 
       const widgets = autoLayout(base);
       const files = [title, ...charts.map((c) => c.chart_file)].join('\n');
@@ -134,7 +135,7 @@ export class BuildDashboardDslTool implements BuiltInTool {
         widgets,
       };
       const dashFile = artifactPath(workspaceDir, title, 'ydash.json');
-      fs.writeFileSync(dashFile, JSON.stringify(dash), 'utf-8');
+      await fsp.writeFile(dashFile, JSON.stringify(dash));
 
       const summary = [
         `已生成看板：${title}（${widgets.length} 个组件）`,

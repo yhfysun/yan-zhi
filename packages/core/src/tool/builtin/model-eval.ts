@@ -15,7 +15,7 @@ import {
   formatPartMarker,
   parseOutputFormats,
   summarizeParts,
-  writeModelArtifacts,
+  writeModelArtifactsOnSurface,
 } from './model-kernel';
 
 export class ModelEvalTool implements BuiltInTool {
@@ -58,7 +58,7 @@ export class ModelEvalTool implements BuiltInTool {
 
       const { model, violations } = ygeo.runPipe(script, { strict });
 
-      const written = writeModelArtifacts(workspaceDir, name, model, outputs);
+      const written = await writeModelArtifactsOnSurface(workspaceDir, name, model, outputs);
       const file: PartFile = {
         version: 1,
         geometryOnly: true,

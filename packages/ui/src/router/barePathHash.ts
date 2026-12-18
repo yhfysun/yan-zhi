@@ -10,6 +10,16 @@
 export function barePathHashTarget(pathname: string, hash: string): string | null {
   if (hash) return null; // 已带 hash：交给 vue-router
   const p = pathname.replace(/\/+$/, '');
-  if (p !== '/remote') return null;
-  return '/remote';
+  if (p === '/remote') return '/remote';
+  // 企业专属登录入口：/tianting/login 直接进入 tianting 企业登录页。
+  const enterpriseLogin = /^\/([a-z0-9][a-z0-9-]{1,39})\/login$/i.exec(p);
+  if (enterpriseLogin?.[1]) {
+    return `/login?w=${encodeURIComponent(enterpriseLogin[1].toLowerCase())}`;
+  }
+  // 兼容早期的 /w/tianting 与 /w/tianting/login 分享路径。
+  const legacyWorkspace = /^\/w\/([a-z0-9][a-z0-9-]{1,39})(?:\/login)?$/i.exec(p);
+  if (legacyWorkspace?.[1]) {
+    return `/login?w=${encodeURIComponent(legacyWorkspace[1].toLowerCase())}`;
+  }
+  return null;
 }

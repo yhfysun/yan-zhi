@@ -9,8 +9,8 @@ import { v4 as uuid } from 'uuid';
 import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
 import {
-  userHasPermission, invalidatePermissionCache, PERMISSION_TREE,
-  ROOT_ORG_ID, getUserDetail, getUserPermissions, getAuthMode,
+  invalidatePermissionCache, PERMISSION_TREE,
+  ROOT_ORG_ID, getUserDetail, getUserPermissions, getAuthMode, userIsSuperAdmin,
 } from '../rbac.js';
 import { ensureAgensPlatform } from '../agens-platform/service.js';
 import { auditRequest } from '../enterprise/audit.js';
@@ -43,8 +43,10 @@ function requirePerm(permissionId: string) {
     // ★ 管理接口永远按真实登录身份鉴权（req.realUser）：管理员切到某用户视角查看数据时，
     //   管理能力不能跟着丢（否则管理页全 403，2026-11-01 实锤）。
     const actor = (req as any).realUser || req.user;
-    if (!actor || !userHasPermission(actor.userId, permissionId)) {
-      res.status(403).json({ error: '无权限执行该操作', code: 'FORBIDDEN' });
+    // 平台级用户/组织/角色后台只给内置超级管理员；企业管理员使用独立的企业空间接口，
+    // 避免旧管理后台的全局查询把其他企业的数据一起暴露出去。
+    if (!actor || !userIsSuperAdmin(actor.userId)) {
+      res.status(403).json({ error: '仅内置超级管理员可访问平台管理后台', code: 'SUPER_ADMIN_REQUIRED' });
       return;
     }
     next();
@@ -58,7 +60,11 @@ function bad(res: Response, msg: string, status = 400) {
 // ==================== 用户管理 ====================
 
 router.get('/users', requirePerm('admin.user.manage'), (_req: Request, res: Response) => {
-  const rows = db.prepare('SELECT id, username, email, created_at, quota_cost_cny, manager_id FROM user ORDER BY created_at ASC').all() as any[];
+  const rows = db.prepare(
+    `SELECT id, username, display_name, email, phone, email_verified, phone_verified,
+            created_at, updated_at, quota_cost_cny, manager_id
+     FROM user ORDER BY created_at ASC`,
+  ).all() as any[];
   const usedMap = new Map<string, number>(
     (db.prepare('SELECT user_id, COALESCE(SUM(cost_cny), 0) AS c FROM usage_event GROUP BY user_id').all() as any[])
       .map((r) => [r.user_id, r.c]),
@@ -68,6 +74,9 @@ router.get('/users', requirePerm('admin.user.manage'), (_req: Request, res: Resp
     .filter((u) => u.id !== 'guest')
     .map((u) => ({
       ...u,
+      displayName: u.display_name || u.username,
+      emailVerified: !!u.email_verified,
+      phoneVerified: !!u.phone_verified,
       usedCost: usedMap.get(u.id) || 0,
       managerName: u.manager_id ? nameById.get(u.manager_id) || u.manager_id : null,
       orgs: db.prepare(
@@ -82,7 +91,10 @@ router.get('/users', requirePerm('admin.user.manage'), (_req: Request, res: Resp
 });
 
 router.post('/users', requirePerm('admin.user.manage'), (req: Request, res: Response) => {
-  const { username, password, email, orgIds = [], roleIds = [], quotaCostCny, managerId = null } = req.body || {};
+  const {
+    username, password, email, displayName, phone,
+    orgIds = [], roleIds = [], quotaCostCny, managerId = null,
+  } = req.body || {};
   if (!username || !password) return bad(res, '用户名和密码为必填项');
   if (String(username).length < 2 || String(username).length > 32) return bad(res, '用户名长度 2-32 字符');
   if (String(password).length < 6) return bad(res, '密码至少 6 位');
@@ -96,8 +108,25 @@ router.post('/users', requirePerm('admin.user.manage'), (req: Request, res: Resp
   const id = uuid();
   const now = Date.now();
   if (managerId && !db.prepare('SELECT id FROM user WHERE id = ?').get(managerId)) return bad(res, '直属上级不存在', 404);
-  db.prepare('INSERT INTO user (id, username, email, password_hash, quota_cost_cny, manager_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-    .run(id, username, email || null, bcrypt.hashSync(password, 10), quotaVal, managerId || null, now);
+  db.prepare(
+    `INSERT INTO user
+     (id, username, display_name, email, phone, password_hash, email_verified, phone_verified,
+      quota_cost_cny, manager_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    username,
+    String(displayName || username).trim(),
+    email || null,
+    phone || null,
+    bcrypt.hashSync(password, 10),
+    email ? 1 : 0,
+    phone ? 1 : 0,
+    quotaVal,
+    managerId || null,
+    now,
+    now,
+  );
   const insOrg = db.prepare('INSERT OR IGNORE INTO user_org (user_id, org_id, created_at) VALUES (?, ?, ?)');
   for (const orgId of orgIds) insOrg.run(id, orgId, now);
   const insRole = db.prepare('INSERT OR IGNORE INTO user_role (user_id, role_id, created_at) VALUES (?, ?, ?)');

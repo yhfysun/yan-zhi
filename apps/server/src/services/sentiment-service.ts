@@ -5,7 +5,17 @@ import { createHash } from 'node:crypto';
 import { db } from '../db.js';
 import { createLogger } from './logger.js';
 import { chatViaRow, type PlatformModelRow } from './llm-call.js';
-import { getNewsFeed, getNewsQuoteDetail } from './news-service.js';
+import { getNewsFeed, getNewsQuoteDetail, searchQuotes } from './news-service.js';
+import {
+  buildKlineAnalysisPrompt,
+  buildKlineTechnicalSnapshot,
+  buildRuleBasedKlineAnalysis,
+  KLINE_ANALYSIS_SYSTEM_PROMPT,
+  parseKlineAnalysisContent,
+  type AnalysisSentimentSummary,
+  type KlineAnalysisResult,
+} from './sentiment-analysis.js';
+import { searchStockWebContext } from './stock-web-search.js';
 
 const logger = createLogger('sentiment');
 
@@ -18,6 +28,7 @@ function ensureTables(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS sentiment_company (
       id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'guest',
       name TEXT NOT NULL,
       aliases_json TEXT NOT NULL DEFAULT '[]',
       stock_code TEXT,
@@ -39,6 +50,7 @@ function ensureTables(): void {
       method TEXT NOT NULL DEFAULT 'rule',
       companies_json TEXT NOT NULL DEFAULT '[]',
       processed INTEGER NOT NULL DEFAULT 0,
+      companies_extracted_at INTEGER,
       fetched_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_sentiment_news_published ON sentiment_news(published_at DESC);
@@ -63,6 +75,39 @@ function ensureTables(): void {
       updated_at INTEGER NOT NULL,
       UNIQUE(company_id, date)
     );
+    CREATE TABLE IF NOT EXISTS sentiment_analysis (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL DEFAULT 'guest',
+      company_id TEXT NOT NULL,
+      stock_code TEXT,
+      as_of_date TEXT,
+      bias TEXT NOT NULL,
+      confidence TEXT,
+      summary TEXT,
+      source TEXT NOT NULL DEFAULT 'rules',
+      result_json TEXT NOT NULL,
+      generated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sentiment_analysis_generated ON sentiment_analysis(generated_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sentiment_analysis_company ON sentiment_analysis(company_id, generated_at DESC);
+  `);
+  const newsColumns = db.prepare('PRAGMA table_info(sentiment_news)').all() as Array<{ name: string }>;
+  if (!newsColumns.some((column) => column.name === 'companies_extracted_at')) {
+    db.exec('ALTER TABLE sentiment_news ADD COLUMN companies_extracted_at INTEGER');
+  }
+  const companyColumns = db.prepare('PRAGMA table_info(sentiment_company)').all() as Array<{ name: string }>;
+  if (!companyColumns.some((column) => column.name === 'user_id')) {
+    db.exec("ALTER TABLE sentiment_company ADD COLUMN user_id TEXT NOT NULL DEFAULT 'guest'");
+  }
+  const analysisColumns = db.prepare('PRAGMA table_info(sentiment_analysis)').all() as Array<{ name: string }>;
+  if (!analysisColumns.some((column) => column.name === 'user_id')) {
+    db.exec("ALTER TABLE sentiment_analysis ADD COLUMN user_id TEXT NOT NULL DEFAULT 'guest'");
+  }
+  db.exec(`
+    UPDATE sentiment_company SET user_id = 'guest' WHERE user_id IS NULL OR trim(user_id) = '';
+    UPDATE sentiment_analysis SET user_id = 'guest' WHERE user_id IS NULL OR trim(user_id) = '';
+    CREATE INDEX IF NOT EXISTS idx_sentiment_company_user ON sentiment_company(user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_sentiment_analysis_user ON sentiment_analysis(user_id, generated_at DESC);
   `);
   tablesReady = true;
 }
@@ -107,16 +152,50 @@ export function classifyByRule(title: string, summary: string): RuleResult {
 
 // ---------- LLM：模型查找与批量精判 ----------
 
-function findModelRow(): PlatformModelRow | null {
-  return (
-    db.prepare(
-      `SELECT m.id, m.model_id, p.id AS pid, p.api_url, p.api_key_enc, p.protocol, p.headers_json
-       FROM model m JOIN platform p ON p.id = m.platform_id
-       WHERE m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
-       ORDER BY CASE WHEN m.is_default = 1 THEN 0 ELSE 1 END, m.created_at ASC
-       LIMIT 1`,
-    ).get() || null
-  );
+function ownerOf(userId?: string): string {
+  return String(userId || '').trim() || 'guest';
+}
+
+function findModelRows(userId = 'guest'): PlatformModelRow[] {
+  const owner = ownerOf(userId);
+  return db.prepare(
+    `SELECT m.id, m.model_id, p.id AS platform_id, p.id AS pid, p.name AS platform_name,
+            p.api_url, p.api_key_enc, p.protocol, p.headers_json
+     FROM model m JOIN platform p ON p.id = m.platform_id
+     WHERE m.enabled = 1 AND m.type = 'llm' AND m.visible = 1 AND p.llm_enabled = 1
+       AND (m.user_id = ? OR m.is_public = 1)
+       AND (p.user_id = ? OR p.is_public = 1)
+     ORDER BY
+       CASE
+         WHEN lower(p.name) LIKE '%agnes%' OR lower(p.id) LIKE 'agens-%' THEN 0
+         WHEN p.name LIKE '%讯飞%' OR lower(p.name) LIKE '%spark%' THEN 1
+         WHEN lower(p.name) LIKE '%new-api%' THEN 3
+         ELSE 2
+       END,
+       CASE WHEN m.is_default = 1 THEN 0 ELSE 1 END,
+       m.created_at ASC`,
+  ).all(owner, owner) as unknown as PlatformModelRow[];
+}
+
+function findModelRow(userId = 'guest'): PlatformModelRow | null {
+  return findModelRows(userId)[0] || null;
+}
+
+/** 智能分析需要模型级降级：每个平台只试一次，避免 stuck 在同一个不可达网关的多个模型上。 */
+function findAnalysisModelRows(userId = 'guest', limit = 4): PlatformModelRow[] {
+  const seenEndpoints = new Set<string>();
+  const result: PlatformModelRow[] = [];
+  for (const row of findModelRows(userId)) {
+    if (String(row.protocol || '').toLowerCase() === 'web-session') continue;
+    const platformId = String(row.platform_id || row.pid || '');
+    if (!platformId) continue;
+    const endpointKey = `${row.protocol || ''}|${row.api_url || platformId}`;
+    if (seenEndpoints.has(endpointKey)) continue;
+    seenEndpoints.add(endpointKey);
+    result.push(row);
+    if (result.length >= limit) break;
+  }
+  return result;
 }
 
 interface LlmVerdict {
@@ -129,9 +208,10 @@ interface LlmVerdict {
 /** 批量精判：一次调用处理一批新闻，输出情感 + 涉及企业（含股票代码可选）。 */
 export async function llmClassifyBatch(
   items: Array<{ title: string; summary: string }>,
+  userId = 'guest',
 ): Promise<LlmVerdict[]> {
   if (!items.length) return [];
-  const model = findModelRow();
+  const model = findModelRow(userId);
   if (!model) {
     logger.warn('无可用 LLM 模型，跳过精判（保留规则结果）');
     return [];
@@ -150,7 +230,9 @@ ${listing}`;
     if (!match) return [];
     const parsed = JSON.parse(match[0]) as LlmVerdict[];
     const valid = new Set(['positive', 'neutral', 'negative']);
-    return parsed.filter((v) => valid.has(v.sentiment) && Number.isInteger(v.index));
+    return parsed
+      .filter((v) => valid.has(v.sentiment) && Number.isInteger(v.index))
+      .map((v) => ({ ...v, companies: Array.isArray(v.companies) ? v.companies : [] }));
   } catch (error) {
     logger.warn(`LLM 精判失败：${error instanceof Error ? error.message : String(error)}`);
     return [];
@@ -187,23 +269,101 @@ function newId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 }
 
-export function listCompanies(): CompanyRow[] {
-  ensureTables();
-  return (db.prepare('SELECT * FROM sentiment_company ORDER BY created_at DESC').all() as any[]).map(rowToCompany);
+function normalizeCompanyLookup(value: string): string {
+  return String(value || '').toLowerCase().replace(/[\s·._\-()（）]/g, '');
 }
 
-export function getCompany(id: string): CompanyRow | null {
+/** 按企业名自动匹配行情标的：优先同名/前缀/包含关系，避免短词误配到权证等衍生品。 */
+async function resolveListedCompany(name: string): Promise<{ code: string; name: string } | null> {
+  try {
+    const key = normalizeCompanyLookup(name);
+    if (!key) return null;
+    const rows = await searchQuotes(name);
+    let best: { code: string; name: string; score: number } | null = null;
+    for (const row of rows) {
+      const normalized = normalizeCompanyLookup(row.name);
+      const codeMatch = row.code.toLowerCase() === key || row.code.toLowerCase().endsWith(key);
+      const score = codeMatch
+        ? 100
+        : normalized === key
+          ? 95
+          : normalized.startsWith(key)
+            ? 80
+            : normalized.includes(key)
+              ? 70
+              : key.includes(normalized) && normalized.length >= 2
+                ? 60
+                : 0;
+      if (!score) continue;
+      if (!best || score > best.score) best = { code: row.code, name: row.name, score };
+    }
+    if (!best) return null;
+    const detail = await getNewsQuoteDetail(best.code);
+    return { code: detail.quote.code, name: detail.quote.name };
+  } catch {
+    return null;
+  }
+}
+
+function bindListedCompany(
+  company: CompanyRow,
+  matched: { code: string; name: string },
+  userId = 'guest',
+): CompanyRow {
+  const owner = ownerOf(userId);
+  const aliases = new Set(company.aliases);
+  if (normalizeCompanyLookup(matched.name) !== normalizeCompanyLookup(company.name)) {
+    aliases.add(matched.name);
+  }
+  const aliasList = [...aliases].slice(0, 10);
+  db.prepare(
+    `UPDATE sentiment_company
+     SET stock_code = ?, stock_name = ?, is_listed = 1, kline_synced_at = NULL, aliases_json = ?
+     WHERE id = ? AND user_id = ?`,
+  ).run(matched.code, matched.name, JSON.stringify(aliasList), company.id, owner);
+  return getCompany(company.id, owner) || {
+    ...company,
+    aliases: aliasList,
+    stock_code: matched.code,
+    stock_name: matched.name,
+    is_listed: true,
+    kline_synced_at: null,
+  };
+}
+
+export function listCompanies(userId = 'guest'): CompanyRow[] {
   ensureTables();
-  const row = db.prepare('SELECT * FROM sentiment_company WHERE id = ?').get(id) as any;
+  const owner = ownerOf(userId);
+  return (db.prepare(
+    'SELECT * FROM sentiment_company WHERE user_id = ? ORDER BY created_at DESC',
+  ).all(owner) as any[]).map(rowToCompany);
+}
+
+export function getCompany(id: string, userId = 'guest'): CompanyRow | null {
+  ensureTables();
+  const owner = ownerOf(userId);
+  const row = db.prepare('SELECT * FROM sentiment_company WHERE id = ? AND user_id = ?').get(id, owner) as any;
   return row ? rowToCompany(row) : null;
 }
 
-export async function createCompany(input: { name: string; aliases?: string[]; stockCode?: string }): Promise<CompanyRow> {
+export async function createCompany(
+  input: { name: string; aliases?: string[]; stockCode?: string },
+  userId = 'guest',
+): Promise<CompanyRow> {
   ensureTables();
+  const owner = ownerOf(userId);
   const name = String(input.name || '').trim();
   if (!name || name.length > 60) throw new Error('企业名称不能为空且不超过 60 字');
-  const existing = db.prepare('SELECT * FROM sentiment_company WHERE name = ?').get(name) as any;
-  if (existing) return rowToCompany(existing);
+  const existing = db.prepare(
+    'SELECT * FROM sentiment_company WHERE name = ? AND user_id = ?',
+  ).get(name, owner) as any;
+  if (existing) {
+    if (!existing.stock_code) {
+      const matched = await resolveListedCompany(name);
+      if (matched) return bindListedCompany(rowToCompany(existing), matched, owner);
+    }
+    return rowToCompany(existing);
+  }
 
   let isListed = 0;
   let stockCode: string | null = null;
@@ -217,11 +377,21 @@ export async function createCompany(input: { name: string; aliases?: string[]; s
     } catch (error) {
       throw new Error(`股票代码无效：${error instanceof Error ? error.message : String(error)}`);
     }
+  } else {
+    // 用户只填“小米/贵州茅台”时自动查找对应上市公司并绑定行情代码。
+    const matched = await resolveListedCompany(name);
+    if (matched) {
+      stockCode = matched.code;
+      stockName = matched.name;
+      isListed = 1;
+    }
   }
+  const aliases = new Set((input.aliases || []).map((a) => a.trim()).filter(Boolean));
+  if (stockName && normalizeCompanyLookup(stockName) !== normalizeCompanyLookup(name)) aliases.add(stockName);
   const company: CompanyRow = {
     id: newId('co'),
     name,
-    aliases: (input.aliases || []).map((a) => a.trim()).filter(Boolean).slice(0, 10),
+    aliases: [...aliases].slice(0, 10),
     stock_code: stockCode,
     stock_name: stockName,
     is_listed: !!isListed,
@@ -229,28 +399,33 @@ export async function createCompany(input: { name: string; aliases?: string[]; s
     created_at: Date.now(),
   };
   db.prepare(
-    `INSERT INTO sentiment_company (id, name, aliases_json, stock_code, stock_name, is_listed, kline_synced_at, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-  ).run(company.id, company.name, JSON.stringify(company.aliases), company.stock_code, company.stock_name, isListed, null, company.created_at);
-  if (isListed && stockCode) await syncKline(company.id);
+    `INSERT INTO sentiment_company (id, user_id, name, aliases_json, stock_code, stock_name, is_listed, kline_synced_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(company.id, owner, company.name, JSON.stringify(company.aliases), company.stock_code, company.stock_name, isListed, null, company.created_at);
   return company;
 }
 
-export function deleteCompany(id: string): boolean {
+export function deleteCompany(id: string, userId = 'guest'): boolean {
   ensureTables();
-  const info = db.prepare('DELETE FROM sentiment_company WHERE id = ?').run(id);
-  db.prepare('DELETE FROM sentiment_record WHERE company_id = ?').run(id);
-  db.prepare('DELETE FROM sentiment_kline WHERE company_id = ?').run(id);
+  const owner = ownerOf(userId);
+  const info = db.prepare('DELETE FROM sentiment_company WHERE id = ? AND user_id = ?').run(id, owner);
+  if (info.changes > 0) {
+    db.prepare('DELETE FROM sentiment_record WHERE company_id = ?').run(id);
+    db.prepare('DELETE FROM sentiment_kline WHERE company_id = ?').run(id);
+    db.prepare('DELETE FROM sentiment_analysis WHERE company_id = ?').run(id);
+  }
   return info.changes > 0;
 }
 
 // ---------- K 线快照 ----------
 
-export async function syncKline(companyId: string): Promise<number> {
+export async function syncKline(companyId: string, userId = 'guest'): Promise<number> {
   ensureTables();
-  const company = getCompany(companyId);
+  const owner = ownerOf(userId);
+  const company = getCompany(companyId, owner);
   if (!company?.stock_code || !company.is_listed) throw new Error('该公司未绑定有效股票代码');
   const detail = await getNewsQuoteDetail(company.stock_code, true);
+  if (!detail.kline.length) throw new Error('行情源未返回 K 线数据');
   const now = Date.now();
   const insert = db.prepare(
     `INSERT INTO sentiment_kline (company_id, date, open, high, low, close, volume, updated_at)
@@ -262,18 +437,145 @@ export async function syncKline(companyId: string): Promise<number> {
     for (const bar of detail.kline) {
       insert.run(companyId, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, now);
     }
-    db.prepare('UPDATE sentiment_company SET kline_synced_at = ?, stock_name = ? WHERE id = ?')
-      .run(now, detail.quote.name, companyId);
+    db.prepare('UPDATE sentiment_company SET kline_synced_at = ?, stock_name = ? WHERE id = ? AND user_id = ?')
+      .run(now, detail.quote.name, companyId, owner);
   });
   tx();
   return detail.kline.length;
 }
 
-export function listKline(companyId: string): Array<{ date: string; open: number; high: number; low: number; close: number; volume: number }> {
+export function listKline(
+  companyId: string,
+  userId = 'guest',
+): Array<{ date: string; open: number; high: number; low: number; close: number; volume: number }> {
   ensureTables();
+  if (!getCompany(companyId, ownerOf(userId))) return [];
   return db.prepare(
     'SELECT date, open, high, low, close, volume FROM sentiment_kline WHERE company_id = ? ORDER BY date ASC',
   ).all(companyId) as any[];
+}
+
+export interface SavedKlineAnalysis extends KlineAnalysisResult {
+  recordId: string;
+}
+
+function saveKlineAnalysis(result: KlineAnalysisResult, userId = 'guest'): string {
+  const id = newId('sa');
+  const owner = ownerOf(userId);
+  db.prepare(
+    `INSERT INTO sentiment_analysis
+       (id, user_id, company_id, stock_code, as_of_date, bias, confidence, summary, source, result_json, generated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(
+    id,
+    owner,
+    result.companyId,
+    result.stockCode,
+    result.asOfDate,
+    result.bias,
+    result.confidence,
+    result.summary,
+    result.source,
+    JSON.stringify(result),
+    result.generatedAt,
+  );
+  return id;
+}
+
+export function listKlineAnalyses(
+  opts: { companyId?: string; limit?: number; offset?: number; userId?: string } = {},
+): SavedKlineAnalysis[] {
+  ensureTables();
+  const owner = ownerOf(opts.userId);
+  const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
+  const offset = Math.max(opts.offset ?? 0, 0);
+  const rows = opts.companyId
+    ? db.prepare(
+      `SELECT id, result_json FROM sentiment_analysis
+       WHERE company_id = ? AND user_id = ? ORDER BY generated_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+    ).all(opts.companyId, owner, limit, offset) as any[]
+    : db.prepare(
+      `SELECT id, result_json FROM sentiment_analysis
+       WHERE user_id = ? ORDER BY generated_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+    ).all(owner, limit, offset) as any[];
+  const out: SavedKlineAnalysis[] = [];
+  for (const row of rows) {
+    try {
+      const parsed = JSON.parse(row.result_json) as KlineAnalysisResult;
+      out.push({ ...parsed, recordId: row.id });
+    } catch {
+      // 历史坏 JSON 不拖垮整页，后续记录继续返回。
+    }
+  }
+  return out;
+}
+
+/** 基于已落库 K 线与关联资讯生成下一交易日情景参考；模型失败时自动降级为规则研判。 */
+export async function analyzeKlineTrend(companyId: string, userId = 'guest'): Promise<KlineAnalysisResult> {
+  ensureTables();
+  const owner = ownerOf(userId);
+  const company = getCompany(companyId, owner);
+  if (!company) throw new Error('企业不存在');
+  if (!company.is_listed || !company.stock_code) throw new Error('该公司未绑定有效股票代码');
+  const bars = listKline(companyId, owner);
+  if (!bars.length) throw new Error('暂无 K 线数据，无法生成智能分析');
+
+  const technical = buildKlineTechnicalSnapshot(bars);
+  const recentTrend = sentimentTrend(companyId, 30, owner);
+  const sentiment: AnalysisSentimentSummary = {
+    windowDays: 30,
+    positive: recentTrend.reduce((sum, point) => sum + point.positive, 0),
+    neutral: recentTrend.reduce((sum, point) => sum + point.neutral, 0),
+    negative: recentTrend.reduce((sum, point) => sum + point.negative, 0),
+    total: recentTrend.reduce((sum, point) => sum + point.positive + point.neutral + point.negative, 0),
+  };
+  const recentNews = listSentimentNews({ companyId, limit: 8 }, owner).map((item) => ({
+    title: item.title,
+    sentiment: item.sentiment,
+    publishedAt: item.published_at,
+  }));
+  const webSearch = await searchStockWebContext({
+    name: company.name,
+    stockName: company.stock_name,
+    stockCode: company.stock_code,
+  });
+  const base = buildRuleBasedKlineAnalysis({
+    companyId,
+    companyName: company.name,
+    stockCode: company.stock_code,
+    stockName: company.stock_name || company.name,
+    technical,
+    sentiment,
+    webSearch,
+  });
+
+  let finalResult = base;
+  const models = findAnalysisModelRows(owner);
+  for (const model of models) {
+    try {
+      const { content } = await chatViaRow(model, [
+        { role: 'system', content: KLINE_ANALYSIS_SYSTEM_PROMPT },
+        { role: 'user', content: buildKlineAnalysisPrompt(base, recentNews) },
+      ], { maxTokens: 1200, signal: AbortSignal.timeout(20_000) });
+      const parsed = parseKlineAnalysisContent(content);
+      if (!parsed) {
+        const preview = String(content || '').replace(/\s+/g, ' ').slice(0, 240);
+        logger.warn(`K线智能分析结果格式无效 ${company.name} model=${model.model_id || 'unknown'} preview=${preview}`);
+        continue;
+      }
+      finalResult = {
+        ...base,
+        ...parsed,
+        source: 'llm',
+        generatedAt: Date.now(),
+      };
+      break;
+    } catch (error) {
+      logger.warn(`K线智能分析调用失败 ${company.name} model=${model.model_id || 'unknown'}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  saveKlineAnalysis(finalResult, owner);
+  return finalResult;
 }
 
 // ---------- 新闻入库 + 关联 ----------
@@ -286,12 +588,25 @@ export interface IngestSummary {
   klineSynced: number;
 }
 
-function matchCompanies(text: string): CompanyRow[] {
-  const companies = listCompanies();
-  return companies.filter((c) => {
-    const names = [c.name, ...c.aliases];
-    return names.some((n) => n.length >= 2 && text.includes(n));
+export interface IngestOptions {
+  /** 调用方用户；数据、模型与自动抽取企业均归属该用户。 */
+  userId?: string;
+  /** 只回扫这些企业（添加企业/单企业刷新）；不传则处理全部企业。 */
+  companyIds?: string[];
+  /** 强制刷新目标企业的 K 线，忽略 4 小时缓存窗口。 */
+  forceKline?: boolean;
+}
+
+function companyMatchesText(company: CompanyRow, text: string): boolean {
+  const haystack = String(text || '').toLowerCase();
+  return [company.name, ...company.aliases].some((name) => {
+    const needle = String(name || '').trim().toLowerCase();
+    return needle.length >= 2 && haystack.includes(needle);
   });
+}
+
+function matchCompanies(text: string, candidates: CompanyRow[]): CompanyRow[] {
+  return candidates.filter((company) => companyMatchesText(company, text));
 }
 
 function linkRecord(companyId: string, newsId: string, sentiment: SentimentLabel, score: number): boolean {
@@ -304,14 +619,32 @@ function linkRecord(companyId: string, newsId: string, sentiment: SentimentLabel
 }
 
 /**
- * 舆情采集流水线：拉取财经 RSS → 未入库的做规则分类 → 低置信的批量 LLM 精判（顺带抽取企业）
+ * 舆情采集流水线：拉取财经 RSS → 未入库的做规则分类 → 批量 LLM 精判与抽取企业
  * → 命中企业档案的生成舆情记录 → 上市公司增量同步 K 线。
  */
-export async function ingestSentimentNews(): Promise<IngestSummary> {
+export async function ingestSentimentNews(options: IngestOptions = {}): Promise<IngestSummary> {
   ensureTables();
+  const owner = ownerOf(options.userId);
   const summary: IngestSummary = { scanned: 0, newNews: 0, llmCalls: 0, records: 0, klineSynced: 0 };
-  const feed = await getNewsFeed('finance');
-  const pending: Array<{ id: string; title: string; summary: string }> = [];
+  const targetIds = new Set((options.companyIds || []).map((id) => String(id || '').trim()).filter(Boolean));
+  const targetCompanies = [...targetIds]
+    .map((id) => getCompany(id, owner))
+    .filter(Boolean) as CompanyRow[];
+
+  // 财务频道只有 40 条；合并推荐频道能显著扩大“最近舆情”的覆盖率，按 URL 去重后取最新 80 条。
+  const feeds = await Promise.allSettled([getNewsFeed('finance'), getNewsFeed('top')]);
+  if (feeds[0].status === 'rejected' && feeds[1].status === 'rejected') throw feeds[0].reason;
+  const merged = new Map<string, { url: string; title: string; summary: string; source: string; category: string; publishedAt: number }>();
+  for (const settled of feeds) {
+    if (settled.status !== 'fulfilled') continue;
+    for (const item of settled.value.items) {
+      if (!merged.has(item.url)) merged.set(item.url, item);
+    }
+  }
+  const feedItems = [...merged.values()].sort((a, b) => b.publishedAt - a.publishedAt).slice(0, 80);
+  const feed = { items: feedItems };
+  const newPendingIds = new Set<string>();
+  const newIds = new Set<string>();
 
   for (const item of feed.items) {
     summary.scanned += 1;
@@ -323,66 +656,132 @@ export async function ingestSentimentNews(): Promise<IngestSummary> {
     ).run(id, item.url, item.title, item.summary, item.source, item.category, item.publishedAt, Date.now());
     if (!inserted.changes) continue;
     summary.newNews += 1;
+    newIds.add(id);
 
     const rule = classifyByRule(item.title, item.summary);
     if (rule.confident) {
       db.prepare('UPDATE sentiment_news SET sentiment = ?, score = ?, method = ? WHERE id = ?')
         .run(rule.sentiment, rule.score, 'rule', id);
     } else {
-      pending.push({ id, title: item.title, summary: item.summary });
+      newPendingIds.add(id);
     }
   }
 
+  // 企业抽取对所有新资讯都要跑；规则已判情感的中性/单边新闻也不能跳过，否则永远发现不了小米这类常规新闻里的企业。
+  // 常规采集顺带回填最近未抽取的旧资讯；单企业刷新只处理本轮新资讯，避免无谓放大 LLM 调用。
+  const extractionRows = targetCompanies.length
+    ? db.prepare(
+      `SELECT id, title, summary FROM sentiment_news
+       WHERE id IN (${[...newIds].map(() => '?').join(',') || 'NULL'}) AND companies_extracted_at IS NULL
+       ORDER BY published_at DESC`,
+    ).all(...newIds)
+    : db.prepare(
+      `SELECT id, title, summary FROM sentiment_news
+       WHERE companies_extracted_at IS NULL
+       ORDER BY published_at DESC LIMIT 60`,
+    ).all();
+
   // LLM 精判 + 企业抽取（每批 10 条）
+  const llmCompanyNamesByNews = new Map<string, Set<string>>();
   const BATCH = 10;
-  for (let i = 0; i < pending.length; i += BATCH) {
-    const batch = pending.slice(i, i + BATCH);
+  for (let i = 0; i < extractionRows.length; i += BATCH) {
+    const batch = extractionRows.slice(i, i + BATCH) as Array<{ id: string; title: string; summary: string }>;
     summary.llmCalls += 1;
-    const verdicts = await llmClassifyBatch(batch);
+    const verdicts = await llmClassifyBatch(batch, owner);
     const verdictById = new Map(verdicts.map((v) => [v.index, v]));
     for (const item of batch) {
       const verdict = verdictById.get(Number(batch.indexOf(item)));
-      if (verdict) {
+      if (!verdict) continue;
+      if (newPendingIds.has(item.id)) {
         db.prepare('UPDATE sentiment_news SET sentiment = ?, score = ?, method = ? WHERE id = ?')
           .run(verdict.sentiment, verdict.score, 'llm', item.id);
-        for (const extracted of verdict.companies.slice(0, 3)) {
-          const name = String(extracted.name || '').trim();
-          if (name.length < 2 || name.length > 60) continue;
-          db.prepare(
-            `INSERT INTO sentiment_company (id, name, aliases_json, stock_code, stock_name, is_listed, kline_synced_at, created_at)
-             VALUES (?, ?, '[]', ?, NULL, ?, NULL, ?)
-             ON CONFLICT(name) DO NOTHING`,
-          ).run(newId('co'), name, extracted.stock_code || null, extracted.stock_code ? 1 : 0, Date.now());
-        }
       }
+      const names = llmCompanyNamesByNews.get(item.id) || new Set<string>();
+      for (const extracted of verdict.companies.slice(0, 3)) {
+        const name = String(extracted.name || '').trim();
+        if (name.length < 2 || name.length > 60) continue;
+        // 旧库的 sentiment_company.name 没有唯一约束，不能依赖 ON CONFLICT(name)。
+        const exists = db.prepare(
+          'SELECT 1 FROM sentiment_company WHERE name = ? AND user_id = ? LIMIT 1',
+        ).get(name, owner);
+        if (!exists) {
+          // LLM 给的股票代码仅作线索，统一交给行情搜索校验后再绑定，避免格式错误让公司永久卡在 is_listed=1。
+          db.prepare(
+            `INSERT INTO sentiment_company (id, user_id, name, aliases_json, stock_code, stock_name, is_listed, kline_synced_at, created_at)
+             VALUES (?, ?, ?, '[]', NULL, NULL, 0, NULL, ?)`,
+          ).run(newId('co'), owner, name, Date.now());
+        }
+        names.add(name);
+      }
+      if (names.size) llmCompanyNamesByNews.set(item.id, names);
+      db.prepare('UPDATE sentiment_news SET companies_extracted_at = ? WHERE id = ?').run(Date.now(), item.id);
     }
   }
 
-  // 企业关联 + K 线同步（只处理本轮新入库/未关联过的新闻，processed=1 后幂等跳过）
-  const newsRows = db.prepare(
-    `SELECT id, title, summary, sentiment, score FROM sentiment_news
-     WHERE processed = 0 ORDER BY published_at DESC LIMIT 200`,
-  ).all() as any[];
+  // 企业关联：
+  //  - 常规采集只处理 processed=0 的新文章；
+  //  - 指定企业回扫时也检查已处理过的旧文章，解决“先有新闻、后添加企业”永远关联不到的问题。
+  const newsRows = targetCompanies.length
+    ? db.prepare(
+      `SELECT id, title, summary, sentiment, score, processed FROM sentiment_news
+       ORDER BY published_at DESC LIMIT 300`,
+    ).all() as any[]
+    : db.prepare(
+      `SELECT id, title, summary, sentiment, score, processed FROM sentiment_news
+       WHERE processed = 0 ORDER BY published_at DESC LIMIT 200`,
+    ).all() as any[];
   for (const row of newsRows) {
     const text = `${row.title} ${row.summary}`;
-    const companies = matchCompanies(text);
-    db.prepare('UPDATE sentiment_news SET companies_json = ?, processed = 1 WHERE id = ?')
-      .run(JSON.stringify(companies.map((c) => c.name)), row.id);
+    const companies = targetCompanies.length && row.processed
+      ? targetCompanies.filter((company) => companyMatchesText(company, text))
+      : matchCompanies(text, listCompanies(owner));
+    if (!row.processed) {
+      db.prepare('UPDATE sentiment_news SET companies_json = ?, processed = 1 WHERE id = ?')
+        .run(JSON.stringify(companies.map((c) => c.name)), row.id);
+    }
     if (!companies.length) continue;
     for (const company of companies) {
       if (linkRecord(company.id, row.id, row.sentiment, row.score)) summary.records += 1;
-      if (company.is_listed && company.stock_code) {
-        const synced = company.kline_synced_at || 0;
-        // K 线增量：距上次同步超过 4 小时才重拉
-        if (Date.now() - synced > 4 * 60 * 60_000) {
-          try {
-            await syncKline(company.id);
-            summary.klineSynced += 1;
-          } catch (error) {
-            logger.warn(`K线同步失败 ${company.name}: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        }
-      }
+    }
+  }
+
+  // LLM 抽出的名称不一定与正文原词完全一致（如“小米集团” vs “小米”），直接补关联避免漏掉。
+  for (const [newsId, names] of llmCompanyNamesByNews) {
+    const news = db.prepare('SELECT companies_json, sentiment, score FROM sentiment_news WHERE id = ?').get(newsId) as any;
+    if (!news) continue;
+    const listed = new Set<string>(JSON.parse(news.companies_json || '[]'));
+    for (const name of names) {
+      const company = db.prepare(
+        'SELECT id, name FROM sentiment_company WHERE name = ? AND user_id = ? LIMIT 1',
+      ).get(name, owner) as any;
+      if (!company) continue;
+      listed.add(company.name);
+      if (linkRecord(company.id, newsId, news.sentiment, news.score)) summary.records += 1;
+    }
+    db.prepare('UPDATE sentiment_news SET companies_json = ?, processed = 1 WHERE id = ?')
+      .run(JSON.stringify([...listed]), newsId);
+  }
+
+  // 股票 K 线独立于“本轮是否命中新闻”刷新：单企业回扫强制拉取，常规采集刷新超过 4 小时的缓存。
+  const klineTargets = targetCompanies.length ? targetCompanies : listCompanies(owner);
+  const syncedIds = new Set<string>();
+  for (const target of klineTargets) {
+    if (syncedIds.has(target.id)) continue;
+    let fresh = getCompany(target.id, owner) || target;
+    // 旧档案与 LLM 自动抽取的企业可能还没绑定行情代码；每轮采集都补查一次。
+    if (!fresh.stock_code) {
+      const matched = await resolveListedCompany(fresh.name);
+      if (matched) fresh = bindListedCompany(fresh, matched, owner);
+    }
+    if (!fresh.is_listed || !fresh.stock_code) continue;
+    const stale = !fresh.kline_synced_at || Date.now() - fresh.kline_synced_at > 4 * 60 * 60_000;
+    if (!options.forceKline && !stale) continue;
+    try {
+      await syncKline(fresh.id, owner);
+      syncedIds.add(fresh.id);
+      summary.klineSynced += 1;
+    } catch (error) {
+      logger.warn(`K线同步失败 ${fresh.name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return summary;
@@ -408,22 +807,34 @@ function toNewsRow(row: any): SentimentNewsRow {
   return { ...row, companies: JSON.parse(row.companies_json || '[]'), companies_json: undefined };
 }
 
-export function listSentimentNews(opts: { companyId?: string; sentiment?: SentimentLabel; limit?: number; offset?: number } = {}): SentimentNewsRow[] {
+export function listSentimentNews(
+  opts: { companyId?: string; sentiment?: SentimentLabel; limit?: number; offset?: number } = {},
+  userId = 'guest',
+): SentimentNewsRow[] {
   ensureTables();
+  const owner = ownerOf(userId);
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const offset = Math.max(opts.offset ?? 0, 0);
   if (opts.companyId) {
+    if (!getCompany(opts.companyId, owner)) return [];
     const rows = db.prepare(
       `SELECT n.* FROM sentiment_news n
        JOIN sentiment_record r ON r.news_id = n.id
+       JOIN sentiment_company c ON c.id = r.company_id AND c.user_id = ?
        WHERE r.company_id = ? ${opts.sentiment ? 'AND n.sentiment = ?' : ''}
        ORDER BY n.published_at DESC LIMIT ? OFFSET ?`,
-    ).all(...(opts.sentiment ? [opts.companyId, opts.sentiment, limit, offset] : [opts.companyId, limit, offset])) as any[];
+    ).all(...(opts.sentiment
+      ? [owner, opts.companyId, opts.sentiment, limit, offset]
+      : [owner, opts.companyId, limit, offset])) as any[];
     return rows.map(toNewsRow);
   }
   const rows = db.prepare(
-    `SELECT * FROM sentiment_news ${opts.sentiment ? 'WHERE sentiment = ?' : ''} ORDER BY published_at DESC LIMIT ? OFFSET ?`,
-  ).all(...(opts.sentiment ? [opts.sentiment, limit, offset] : [limit, offset])) as any[];
+    `SELECT DISTINCT n.* FROM sentiment_news n
+     JOIN sentiment_record r ON r.news_id = n.id
+     JOIN sentiment_company c ON c.id = r.company_id
+     WHERE c.user_id = ? ${opts.sentiment ? 'AND n.sentiment = ?' : ''}
+     ORDER BY n.published_at DESC LIMIT ? OFFSET ?`,
+  ).all(...(opts.sentiment ? [owner, opts.sentiment, limit, offset] : [owner, limit, offset])) as any[];
   return rows.map(toNewsRow);
 }
 
@@ -434,15 +845,19 @@ export interface TrendPoint {
   negative: number;
 }
 
-export function sentimentTrend(companyId?: string, days = 30): TrendPoint[] {
+export function sentimentTrend(companyId?: string, days = 30, userId = 'guest'): TrendPoint[] {
   ensureTables();
+  const owner = ownerOf(userId);
   const since = Date.now() - days * 24 * 60 * 60_000;
-  const where = companyId ? 'WHERE n.published_at >= ? AND r.company_id = ?' : 'WHERE n.published_at >= ?';
-  const params = companyId ? [since, companyId] : [since];
+  const where = companyId
+    ? 'WHERE c.user_id = ? AND n.published_at >= ? AND r.company_id = ?'
+    : 'WHERE c.user_id = ? AND n.published_at >= ?';
+  const params = companyId ? [owner, since, companyId] : [owner, since];
   const rows = db.prepare(
     `SELECT date(n.published_at / 1000, 'unixepoch', 'localtime') AS day, n.sentiment, COUNT(*) AS cnt
      FROM sentiment_news n
-     ${companyId ? 'JOIN sentiment_record r ON r.news_id = n.id' : ''}
+     JOIN sentiment_record r ON r.news_id = n.id
+     JOIN sentiment_company c ON c.id = r.company_id
      ${where}
      GROUP BY day, n.sentiment ORDER BY day`,
   ).all(...params) as any[];
@@ -455,20 +870,31 @@ export function sentimentTrend(companyId?: string, days = 30): TrendPoint[] {
   return [...map.values()];
 }
 
-export function sentimentCounts(companyId?: string): Record<SentimentLabel, number> {
+export function sentimentCounts(companyId?: string, userId = 'guest'): Record<SentimentLabel, number> {
   ensureTables();
+  const owner = ownerOf(userId);
   const base: Record<SentimentLabel, number> = { positive: 0, neutral: 0, negative: 0 };
   if (companyId) {
+    if (!getCompany(companyId, owner)) return base;
     const row = db.prepare(
       // ★ n. 必须限定：sentiment_record 与 sentiment_news 都有 sentiment 列，
       //   裸写 SELECT sentiment 报 ambiguous column name（2026-12-15 添加企业实报）。
       `SELECT n.sentiment, COUNT(*) AS cnt FROM sentiment_record r
-       JOIN sentiment_news n ON n.id = r.news_id WHERE r.company_id = ? GROUP BY n.sentiment`,
-    ).all(companyId) as any[];
+       JOIN sentiment_news n ON n.id = r.news_id
+       JOIN sentiment_company c ON c.id = r.company_id
+       WHERE r.company_id = ? AND c.user_id = ? GROUP BY n.sentiment`,
+    ).all(companyId, owner) as any[];
     for (const r of row) base[r.sentiment as SentimentLabel] = r.cnt;
     return base;
   }
-  const rows = db.prepare('SELECT sentiment, COUNT(*) AS cnt FROM sentiment_news GROUP BY sentiment').all() as any[];
+  const rows = db.prepare(
+    `SELECT n.sentiment, COUNT(*) AS cnt
+     FROM sentiment_news n
+     JOIN sentiment_record r ON r.news_id = n.id
+     JOIN sentiment_company c ON c.id = r.company_id
+     WHERE c.user_id = ?
+     GROUP BY n.sentiment`,
+  ).all(owner) as any[];
   for (const r of rows) base[r.sentiment as SentimentLabel] = r.cnt;
   return base;
 }
@@ -485,9 +911,17 @@ async function scheduledIngest(): Promise<void> {
   if (ingestRunning) return;
   ingestRunning = true;
   try {
-    const summary = await ingestSentimentNews();
-    if (summary.newNews || summary.records) {
-      logger.info(`[sentiment] 定时采集完成: 扫描${summary.scanned} 新增${summary.newNews} LLM${summary.llmCalls}次 关联${summary.records}条 K线${summary.klineSynced}家`);
+    const owners = (db.prepare('SELECT DISTINCT user_id FROM sentiment_company').all() as Array<{ user_id?: string }>)
+      .map((row) => ownerOf(row.user_id));
+    for (const owner of owners) {
+      try {
+        const summary = await ingestSentimentNews({ userId: owner });
+        if (summary.newNews || summary.records) {
+          logger.info(`[sentiment] 定时采集完成(${owner}): 扫描${summary.scanned} 新增${summary.newNews} LLM${summary.llmCalls}次 关联${summary.records}条 K线${summary.klineSynced}家`);
+        }
+      } catch (error) {
+        logger.warn(`[sentiment] 定时采集失败(${owner}): ${error instanceof Error ? error.message : String(error)}`);
+      }
     }
   } catch (error) {
     logger.warn(`[sentiment] 定时采集失败: ${error instanceof Error ? error.message : String(error)}`);

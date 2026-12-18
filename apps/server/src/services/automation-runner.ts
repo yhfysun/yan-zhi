@@ -13,6 +13,14 @@ import { CompositeAutomationAdapter } from './automation-composite-adapter.js';
 import { DesktopAutomationAdapter } from './automation-desktop-adapter.js';
 import { FileAutomationAdapter } from './automation-file-adapter.js';
 import { createLogger } from './logger.js';
+import { getExecutionProfile, isHostedNetworkProfile, type ExecutionProfile } from '../execution-profile.js';
+import {
+  desktopCapabilityAvailable,
+  desktopDeviceCapabilities,
+  desktopDeviceConnectionId,
+  desktopWorkspaceRoot,
+} from '../plugins/desktop-capability.js';
+import { runWithDeviceExecution } from './device-execution.js';
 
 const logger = createLogger('automation-runner');
 const active = new Map<string, AbortController>();
@@ -25,6 +33,7 @@ export interface StartAutomationRunInput {
   input?: Record<string, unknown>;
   version?: number;
   allowDraft?: boolean;
+  executionProfile?: ExecutionProfile;
 }
 
 export function resolveRunnableAutomationVersion(
@@ -60,6 +69,7 @@ export function startAutomationRun(input: StartAutomationRunInput) {
     conversationId: input.conversationId,
     triggerType: input.triggerType || 'manual',
     input: input.input || {},
+    executionProfile: input.executionProfile || getExecutionProfile(),
   });
   const controller = new AbortController();
   active.set(run.id, controller);
@@ -76,6 +86,7 @@ export function startAutomationRun(input: StartAutomationRunInput) {
     script: snapshot,
     input: input.input || {},
     signal: controller.signal,
+    executionProfile: input.executionProfile || getExecutionProfile(),
   });
 
   return run;
@@ -88,6 +99,7 @@ async function executeRun(args: {
   script: AutomationScriptRecord;
   input: Record<string, unknown>;
   signal: AbortSignal;
+  executionProfile: ExecutionProfile;
 }): Promise<void> {
   const startedAt = Date.now();
   updateAutomationRun(args.userId, args.runId, { status: 'running', startedAt });
@@ -95,15 +107,20 @@ async function executeRun(args: {
   const registry = getToolRegistry();
   const adapter = new CompositeAutomationAdapter({
     browser: new BrowserAutomationAdapter({
-      call: (toolName, toolArgs, timeoutMs) =>
-        callBrowserBridgeRaw(
+      call: (toolName, toolArgs, timeoutMs) => {
+        if (isHostedNetworkProfile(args.executionProfile)
+          && !desktopCapabilityAvailable(args.userId, 'browser')) {
+          throw new Error('网络版 RPA 浏览器步骤需要绑定具备 browser 能力的本机壳，不能回落到 Web 后端 Playwright');
+        }
+        return callBrowserBridgeRaw(
           args.conversationId,
           toolName,
           toolArgs,
           timeoutMs,
           `automation:${args.runId}`,
           args.userId,
-        ),
+        );
+      },
     }),
     desktop: new DesktopAutomationAdapter({
       execute: (name, toolArgs) =>
@@ -111,22 +128,42 @@ async function executeRun(args: {
           userId: args.userId,
           conversationId: args.conversationId,
           taskId: args.runId,
+          executionProfile: args.executionProfile,
         }),
     }),
-    file: new FileAutomationAdapter(),
+    file: new FileAutomationAdapter({
+      allowHostFileOps: !isHostedNetworkProfile(args.executionProfile),
+      executionProfile: args.executionProfile,
+    }),
   });
+  const deviceCapabilities = desktopDeviceCapabilities(args.userId);
+  const deviceWorkspace = desktopWorkspaceRoot(args.userId);
+  const deviceContext = isHostedNetworkProfile(args.executionProfile)
+    && deviceCapabilities.filesystem
+    && deviceWorkspace
+    ? {
+        userId: args.userId,
+        conversationId: args.conversationId,
+        deviceId: desktopDeviceConnectionId(args.userId) || undefined,
+        workspaceDir: deviceWorkspace,
+        capabilities: deviceCapabilities,
+      }
+    : null;
 
   try {
-    const result = await runAutomationScript(args.script, args.input, {
-      runId: args.runId,
-      userId: args.userId,
-      conversationId: args.conversationId,
-      adapter,
-      signal: args.signal,
-      onStep(event) {
-        appendAutomationRunEvent(args.runId, `step.${event.type}`, event);
-      },
-    });
+    const run = () => runAutomationScript(args.script, args.input, {
+        runId: args.runId,
+        userId: args.userId,
+        conversationId: args.conversationId,
+        adapter,
+        signal: args.signal,
+        onStep(event) {
+          appendAutomationRunEvent(args.runId, `step.${event.type}`, event);
+        },
+      });
+    const result = deviceContext
+      ? await runWithDeviceExecution(deviceContext, run)
+      : await run();
     updateAutomationRun(args.userId, args.runId, {
       status: result.status,
       steps: result.steps,

@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../auth.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
 import {
   AgentJobError,
   acceptAgentJob,
@@ -81,6 +82,7 @@ router.post('/', (req, res) => {
       data: createAgentJob(userIdOf(req), {
         ...(req.body || {}),
         workspaceId: workspaceIdOf(req),
+        executionProfile: requestExecutionProfile(req),
       }),
     });
   } catch (error) {
@@ -108,9 +110,10 @@ router.post('/:id/runs', (req, res) => {
   try {
     const body = req.body || {};
     const feedback = String(body.feedback || body.instruction || '').trim();
+    const profile = requestExecutionProfile(req);
     const result = body.retryOnly
-      ? retryAgentJob(userIdOf(req), req.params.id, feedback, workspaceIdOf(req))
-      : requestAgentJobChanges(userIdOf(req), req.params.id, feedback, workspaceIdOf(req));
+      ? retryAgentJob(userIdOf(req), req.params.id, feedback, workspaceIdOf(req), profile)
+      : requestAgentJobChanges(userIdOf(req), req.params.id, feedback, workspaceIdOf(req), profile);
     res.json({ data: result });
   } catch (error) {
     fail(res, error);
@@ -139,6 +142,7 @@ router.post('/:id/request-changes', (req, res) => {
         req.params.id,
         String(req.body?.feedback || req.body?.reason || ''),
         workspaceIdOf(req),
+        requestExecutionProfile(req),
       ),
     });
   } catch (error) {

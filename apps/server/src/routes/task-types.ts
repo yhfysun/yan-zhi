@@ -14,6 +14,7 @@ import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
 import { authMiddleware } from '../auth.js';
 import { db, resetBuiltinTaskType } from '../db.js';
+import { userIsSuperAdmin } from '../rbac.js';
 // 内置 key 保留表（不 import db 的纯数据模块，路由层只读 key 集合）
 import { builtinTaskTypeDefs } from '../builtin-task-type-defs.js';
 
@@ -24,8 +25,13 @@ const BUILTIN_TASK_TYPE_KEYS = new Set(builtinTaskTypeDefs.map((t) => t.id));
 const KEY_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 
 // GET /api/task-types —— 全部任务类型（按 sort_order 排序）
-router.get('/', (_req: Request, res: Response) => {
-  const rows = db.prepare('SELECT * FROM task_type WHERE enabled = 1 ORDER BY sort_order ASC, id ASC').all();
+router.get('/', (req: Request, res: Response) => {
+  const uid = req.user!.userId;
+  const rows = db.prepare(
+    `SELECT * FROM task_type
+      WHERE enabled = 1 AND (is_builtin = 1 OR user_id = ? OR (user_id IS NULL AND ? = 'guest'))
+      ORDER BY sort_order ASC, id ASC`,
+  ).all(uid, uid);
   res.json({ data: rows });
 });
 
@@ -49,7 +55,10 @@ router.post('/', (req: Request, res: Response) => {
   if (exist) { res.status(400).json({ error: `类型 key「${key}」已存在` }); return; }
   // 父类型必须存在（防止挂到空气上：下拉分组会塌，选线引导也列不出子线）
   const parentKey = b.parentKey ? String(b.parentKey) : null;
-  if (parentKey && !db.prepare('SELECT id FROM task_type WHERE key = ? AND enabled = 1').get(parentKey)) {
+  if (parentKey && !db.prepare(
+    `SELECT id FROM task_type WHERE key = ? AND enabled = 1
+       AND (is_builtin = 1 OR user_id = ? OR (user_id IS NULL AND ? = 'guest'))`,
+  ).get(parentKey, userId, userId)) {
     res.status(400).json({ error: `父类型「${parentKey}」不存在` });
     return;
   }
@@ -74,12 +83,16 @@ router.post('/', (req: Request, res: Response) => {
 
 // PATCH /api/task-types/:id —— 修改（内置行拒绝）
 router.patch('/:id', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
   const id = req.params.id;
   const row = db.prepare('SELECT * FROM task_type WHERE id = ?').get(id) as any;
   if (!row) { res.status(404).json({ error: '任务类型不存在' }); return; }
   if (row.is_builtin) {
     res.status(403).json({ error: '内置任务类型不可修改（如需改，请复制成自建类型；改坏了可用 reset 恢复默认）' });
     return;
+  }
+  if (row.user_id !== userId && !(row.user_id == null && userId === 'guest')) {
+    res.status(403).json({ error: '无权修改其他用户的任务类型' }); return;
   }
   const b = req.body || {};
   const sets: string[] = [];
@@ -94,7 +107,10 @@ router.patch('/:id', (req: Request, res: Response) => {
   if (b.sortOrder !== undefined) put('sort_order', Number(b.sortOrder));
   if (b.parentKey !== undefined) {
     const parentKey = b.parentKey ? String(b.parentKey) : null;
-    if (parentKey && !db.prepare('SELECT id FROM task_type WHERE key = ? AND enabled = 1').get(parentKey)) {
+    if (parentKey && !db.prepare(
+      `SELECT id FROM task_type WHERE key = ? AND enabled = 1
+         AND (is_builtin = 1 OR user_id = ? OR (user_id IS NULL AND ? = 'guest'))`,
+    ).get(parentKey, userId, userId)) {
       res.status(400).json({ error: `父类型「${parentKey}」不存在` });
       return;
     }
@@ -102,14 +118,18 @@ router.patch('/:id', (req: Request, res: Response) => {
   }
   if (sets.length === 0) { res.json({ data: row }); return; }
   put('updated_at', Date.now());
-  vals.push(id);
-  db.prepare(`UPDATE task_type SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+  vals.push(id, userId, userId);
+  db.prepare(
+    `UPDATE task_type SET ${sets.join(', ')}
+      WHERE id = ? AND (user_id = ? OR (user_id IS NULL AND ? = 'guest'))`,
+  ).run(...vals);
   res.json({ data: db.prepare('SELECT * FROM task_type WHERE id = ?').get(id) });
 });
 
 // DELETE /api/task-types/:id —— 删除（内置行拒绝）
 // ★ 删父不删子：子类型上提为顶层（父没了，子线还得能用）。
 router.delete('/:id', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
   const id = req.params.id;
   const row = db.prepare('SELECT * FROM task_type WHERE id = ?').get(id) as any;
   if (!row) { res.status(404).json({ error: '任务类型不存在' }); return; }
@@ -117,13 +137,23 @@ router.delete('/:id', (req: Request, res: Response) => {
     res.status(403).json({ error: '内置任务类型不可删除（可 PATCH 关掉，或用 reset 恢复默认）' });
     return;
   }
+  if (row.user_id !== userId && !(row.user_id == null && userId === 'guest')) {
+    res.status(403).json({ error: '无权删除其他用户的任务类型' }); return;
+  }
   db.prepare('UPDATE task_type SET parent_key = NULL, updated_at = ? WHERE parent_key = ?').run(Date.now(), row.key);
-  db.prepare('DELETE FROM task_type WHERE id = ?').run(id);
+  db.prepare(
+    `DELETE FROM task_type WHERE id = ? AND (user_id = ? OR (user_id IS NULL AND ? = 'guest'))`,
+  ).run(id, userId, userId);
   res.json({ data: { id } });
 });
 
 // POST /api/task-types/reset —— 恢复某条内置类型的代码默认值
 router.post('/reset', (req: Request, res: Response) => {
+  const uid = req.user!.userId;
+  if (uid !== 'guest' && !userIsSuperAdmin(uid)) {
+    res.status(403).json({ error: '恢复内置任务类型需要超级管理员权限' });
+    return;
+  }
   const id = String((req.body || {}).id || '');
   if (!id) { res.status(400).json({ error: 'id 为必填项' }); return; }
   res.json({ data: { restored: resetBuiltinTaskType(id) } });

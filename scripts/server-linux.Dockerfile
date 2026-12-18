@@ -1,11 +1,15 @@
-# syntax=docker/dockerfile:1.7
-FROM node:22-bookworm-slim
+ARG NODE_IMAGE=docker.m.daocloud.io/library/node:22-bookworm-slim
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+FROM ${NODE_IMAGE}
+ARG NPM_REGISTRY
 
 ENV CI=1
+ENV npm_config_registry=${NPM_REGISTRY}
+ENV COREPACK_NPM_REGISTRY=${NPM_REGISTRY}
 ENV PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
 ENV ELECTRON_SKIP_BINARY_DOWNLOAD=1
 
-RUN corepack enable
+RUN corepack enable && corepack prepare pnpm@11.20.0 --activate
 WORKDIR /work
 COPY . .
 RUN --mount=type=cache,target=/root/.local/share/pnpm/store \

@@ -16,9 +16,10 @@ import {
 import type {
   ProgrammingCoursePackage,
   ProgrammingLessonOutline,
-  ProgrammingProject,
-} from '@yan-zhi/shared';
-import { PROGRAMMING_CURRICULUM_PHASES, embeddedExperimentIdForLesson } from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/v2-curated/programming/programs';
+import type { ProgrammingProject } from '@yan-zhi/shared/learning/v2-curated/programming/projects';
+import { PROGRAMMING_CURRICULUM_PHASES } from '@yan-zhi/shared/learning/v2-curated/programming/programs';
+import { embeddedExperimentIdForLesson } from '@yan-zhi/shared/embedded';
 import ProgrammingProjectHub from './ProgrammingProjectHub.vue';
 
 const props = defineProps<{

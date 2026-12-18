@@ -17,14 +17,21 @@
 //   同一效果第二次打开面板不再起 ffmpeg（卡片网格一次要几十张，不缓存会明显卡）。
 
 import { createHash } from 'node:crypto';
-import path from 'node:path';
-import { tmpdir } from 'node:os';
-import { mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { runCmd } from './exec-cmd.js';
 import { COLOR_EFFECTS, FX_EFFECTS, MASK_SHAPES, MASK_KEYS, TEXT_STYLES, TRANSITIONS, effectFilter, fxFilter } from '@yan-zhi/shared';
 import { buildMaskFilter } from './clip-mask.js';
 import { buildAss } from '../mcp/subtitle-style.js';
 import { hexToAss, escFilterPath } from './clip-render.js';
+import {
+  adapterFileStat,
+  adapterFs,
+  ensureArtifactDirOnExecutionSurface,
+  mkdirAdapter,
+  removeAdapterPath,
+  renameAdapterPath,
+  writeAdapterText,
+} from './platform-files.js';
+import { joinAnyPath } from './path-any.js';
 
 /** 预览产物种类（与效果库的表一一对应）。 */
 export type EffectPreviewKind = 'color' | 'fx' | 'mask' | 'style' | 'transition';
@@ -65,8 +72,9 @@ const TRANS_XFADE = 0.6;
 /** 进行中的渲染任务（按产物路径去重；同一效果并发请求只渲一次）。 */
 const inFlight = new Map<string, Promise<EffectPreviewResult>>();
 
-function cacheDir(): string {
-  return path.join(tmpdir(), `yz-effect-preview-${CACHE_VERSION}`);
+async function cacheDir(): Promise<string> {
+  const info = await ensureArtifactDirOnExecutionSurface({ category: 'intermediate' });
+  return joinAnyPath(info.dir, 'cache', `effect-preview-${CACHE_VERSION}`);
 }
 
 function cacheKeyOf(input: EffectPreviewInput, W: number, H: number, extra: string): string {
@@ -78,15 +86,15 @@ function cacheKeyOf(input: EffectPreviewInput, W: number, H: number, extra: stri
 /** 超上限时按 mtime 淘汰最旧的一部分（预览图随时可再生，不需要精细 LRU）。 */
 async function pruneCache(dir: string): Promise<void> {
   try {
-    const names = await readdir(dir);
+    const names = await adapterFs().readDir(dir);
     if (names.length <= CACHE_MAX) return;
     const rows = await Promise.all(names.map(async (n) => {
-      const p = path.join(dir, n);
-      try { return { p, at: (await stat(p)).mtimeMs }; } catch { return null; }
+      const p = joinAnyPath(dir, n);
+      try { return { p, at: (await adapterFileStat(p))?.mtimeMs || 0 }; } catch { return null; }
     }));
     const list = rows.filter((r): r is { p: string; at: number } => !!r).sort((a, b) => a.at - b.at);
     const drop = list.slice(0, Math.max(0, list.length - Math.floor(CACHE_MAX * 0.75)));
-    await Promise.all(drop.map((r) => unlink(r.p).catch(() => undefined)));
+    await Promise.all(drop.map((r) => removeAdapterPath(r.p).catch(() => undefined)));
   } catch { /* 清理失败不影响本次出图 */ }
 }
 
@@ -97,8 +105,8 @@ async function ff(ffmpeg: string, args: string[], timeoutMs = 30000): Promise<{ 
 
 /** 合成测试图（无工程时的兜底样例）。 */
 async function syntheticSample(ffmpeg: string, W: number, H: number, dir: string): Promise<string> {
-  const out = path.join(dir, `synthetic-${W}x${H}.png`);
-  try { await stat(out); return out; } catch { /* 没生成过 */ }
+  const out = joinAnyPath(dir, `synthetic-${W}x${H}.png`);
+  if (await adapterFileStat(out)) return out;
   const r = await ff(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `testsrc2=size=${W}x${H}:rate=1`, '-frames:v', '1', out]);
   return r.ok ? out : '';
 }
@@ -110,8 +118,8 @@ async function syntheticSample(ffmpeg: string, W: number, H: number, dir: string
  */
 async function keySample(ffmpeg: string, keyId: string, W: number, H: number, dir: string): Promise<string> {
   const bg = keyId === 'blue' ? '0x0000FF' : keyId === 'white' ? 'white' : keyId === 'black' ? 'black' : '0x00FF00';
-  const out = path.join(dir, `keysample-${keyId}-${W}x${H}.png`);
-  try { await stat(out); return out; } catch { /* 没生成过 */ }
+  const out = joinAnyPath(dir, `keysample-${keyId}-${W}x${H}.png`);
+  if (await adapterFileStat(out)) return out;
   const box = 'drawbox=x=iw*0.28:y=ih*0.18:w=iw*0.44:h=ih*0.64:c=0xFF8A3D@1:t=fill,drawbox=x=iw*0.28:y=ih*0.18:w=iw*0.44:h=ih*0.64:c=white@1:t=6';
   const r = await ff(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=${bg}:s=${W}x${H}:r=1`, '-vf', box, '-frames:v', '1', out]);
   return r.ok ? out : '';
@@ -122,10 +130,12 @@ async function frameSample(
   ffmpeg: string, file: string, atSec: number, W: number, H: number, dir: string,
 ): Promise<string> {
   let mtime = 0;
-  try { mtime = (await stat(file)).mtimeMs; } catch { return ''; }
+  const sourceStat = await adapterFileStat(file);
+  if (!sourceStat) return '';
+  mtime = sourceStat.mtimeMs;
   const key = createHash('sha1').update(`${file}|${mtime}|${atSec.toFixed(1)}|${W}x${H}`).digest('hex').slice(0, 16);
-  const out = path.join(dir, `sample-${key}.png`);
-  try { await stat(out); return out; } catch { /* 没生成过 */ }
+  const out = joinAnyPath(dir, `sample-${key}.png`);
+  if (await adapterFileStat(out)) return out;
   const vf = `scale=${W}:${H}:force_original_aspect_ratio=increase,crop=${W}:${H},setsar=1`;
   const r = await ff(ffmpeg, ['-y', '-v', 'error', '-ss', Math.max(0, atSec).toFixed(3), '-i', file, '-vf', vf, '-frames:v', '1', out]);
   if (r.ok) return out;
@@ -147,8 +157,8 @@ async function resolveSample(
 
 /** 转场的第二个画面：没给第二个素材时，把第一个画面偏色，保证过渡看得见。 */
 async function deriveSecondFrame(ffmpeg: string, samplePng: string, dir: string): Promise<string> {
-  const out = path.join(dir, `sampleB-${createHash('sha1').update(samplePng).digest('hex').slice(0, 12)}.png`);
-  try { await stat(out); return out; } catch { /* 没生成过 */ }
+  const out = joinAnyPath(dir, `sampleB-${createHash('sha1').update(samplePng).digest('hex').slice(0, 12)}.png`);
+  if (await adapterFileStat(out)) return out;
   const r = await ff(ffmpeg, ['-y', '-v', 'error', '-i', samplePng, '-vf', 'hue=h=140:s=1.4,eq=brightness=0.06', '-frames:v', '1', out]);
   return r.ok ? out : samplePng;
 }
@@ -181,17 +191,17 @@ export async function ensureEffectPreview(input: EffectPreviewInput): Promise<Ef
     return { ok: false, error: `效果不存在：${input.kind}/${input.id}` };
   }
 
-  const dir = cacheDir();
+  const dir = await cacheDir();
   const extra = input.kind === 'mask' && MASK_KEYS.some((k) => k.id === input.id) ? 'keysample' : '';
   const key = cacheKeyOf(input, W, H, extra);
   // ★ 特效（fx）也出 mp4：震动/漂浮/残影是**时间相关**的，静帧看起来和原片一模一样 ——
   //   用户会以为"点了没反应"。让卡片动起来才叫预览。
   const moving = input.kind === 'transition' || input.kind === 'fx';
   const ext = moving ? 'mp4' : 'jpg';
-  const outFile = path.join(dir, `${input.kind}-${input.id}-${key}.${ext}`);
+  const outFile = joinAnyPath(dir, `${input.kind}-${input.id}-${key}.${ext}`);
   const mime = moving ? 'video/mp4' : 'image/jpeg';
 
-  try { await stat(outFile); return { ok: true, file: outFile, mime, cached: true }; } catch { /* 未缓存 */ }
+  if (await adapterFileStat(outFile)) return { ok: true, file: outFile, mime, cached: true };
 
   /**
    * ★★★ 同一效果的并发请求必须合并（2026-10-21 实测）：
@@ -205,16 +215,16 @@ export async function ensureEffectPreview(input: EffectPreviewInput): Promise<Ef
 
   const job = (async (): Promise<EffectPreviewResult> => {
     try {
-      await mkdir(dir, { recursive: true });
+      await mkdirAdapter(dir);
       // 先写临时文件再原子改名：中途失败/并发读到的永远是完整文件
       // ★ 临时名必须**保留扩展名**（ffmpeg 按扩展名推断输出容器；改名成 .tmp 会直接失败）
-      const tmp = path.join(dir, `${input.kind}-${input.id}-${key}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}.${ext}`);
+      const tmp = joinAnyPath(dir, `${input.kind}-${input.id}-${key}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 8)}.${ext}`);
       const result = await render(input, W, H, dir, tmp);
       if (!result.ok) {
-        await unlink(tmp).catch(() => undefined);
+        await removeAdapterPath(tmp).catch(() => undefined);
         return result;
       }
-      await rename(tmp, outFile);
+      await renameAdapterPath(tmp, outFile);
       await pruneCache(dir);
       return { ok: true, file: outFile, mime, cached: false };
     } catch (e: unknown) {
@@ -306,13 +316,13 @@ async function render(
     );
     if (!ass.ok) return { ok: false, error: ass.error };
     const assFile = `${outFile}.ass`;
-    await writeFile(assFile, ass.ass, 'utf8');
+    await writeAdapterText(assFile, ass.ass);
     const r = await ff(ffmpeg, [
       '-y', '-v', 'error', '-loop', '1', '-i', samplePng,
       '-vf', `subtitles='${escFilterPath(assFile)}'`, '-ss', '0.5', '-frames:v', '1', '-q:v', '5', outFile,
     ]);
     // ASS 是中间产物，留着只是垃圾（缓存键已含效果 id，不会复用错）
-    await unlink(assFile).catch(() => undefined);
+    await removeAdapterPath(assFile).catch(() => undefined);
     return r.ok ? { ok: true } : { ok: false, error: `字幕模板预览失败：${r.stderr}` };
   }
 

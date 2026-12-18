@@ -1,13 +1,11 @@
 import { Router } from 'express';
-import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
 import { serverState } from '../state.js';
 import { db } from '../db.js';
 import { isWithinRoot } from '../services/path-guard.js';
 import { allowedRootsForUser } from '../services/allowed-roots.js';
 // 文本落盘的唯一出口：按目标文件现有编码写回（GBK 文件不会被悄悄转成 UTF-8）
-import { writeTextFilePreservingEncoding } from '../services/text-file-write.js';
+import { writeTextFilePreservingEncodingAsync } from '../services/text-file-write.js';
 import { diffStatLines } from '../services/hunk-apply.js';
 // 编码：编辑器要能"按实际编码读出 + 主动转码"（2026-10-21 用户追问）
 import { decodeTextBytes, decodeTextBytesAs, encodeTextBytes, resolveEncodingName, encodingLabel, looksBinaryBytes, type TextEncoding } from '@yan-zhi/shared';
@@ -15,18 +13,71 @@ import { getPlatformAdapter } from '@yan-zhi/core';
 import { listExecutionCheckpoints } from '../services/execution-checkpoints.js';
 // 目录遍历口径单点（对比中心复用同一份忽略表/深度上限，避免两处漂移）
 import { TREE_IGNORED, TREE_MAX_DEPTH, TREE_PAGE_MAX } from '../services/workspace-tree.js';
+import { authMiddleware } from '../auth.js';
+import { currentDeviceExecution } from '../services/device-execution.js';
+import {
+  basenameAnyPath,
+  dirnameAnyPath,
+  extnameAnyPath,
+  isAnyAbsolutePath,
+  isWithinAnyRoot,
+  joinAnyPath,
+  resolveAnyPath,
+} from '../services/path-any.js';
 
 const router = Router();
+router.use(authMiddleware);
 
 // UI 选定工作目录后推送到 server，作为 cmd_exec / 目录工具 的默认 cwd 兜底
+function platformFs() {
+  return getPlatformAdapter().fs;
+}
+
+function inDeviceFilesystem(): boolean {
+  return currentDeviceExecution()?.capabilities.filesystem === true;
+}
+
+async function readBytes(filePath: string): Promise<Buffer> {
+  return Buffer.from(await platformFs().readFileBase64(filePath), 'base64');
+}
+
+async function statPath(filePath: string): Promise<{ size: number; mtimeMs: number; isDir: boolean } | null> {
+  const fs = platformFs();
+  if (fs.stat) return fs.stat(filePath).catch(() => null);
+  if (!(await fs.exists(filePath).catch(() => false))) return null;
+  try {
+    await fs.readDir(filePath);
+    return { size: 0, mtimeMs: 0, isDir: true };
+  } catch {
+    return { size: 0, mtimeMs: 0, isDir: false };
+  }
+}
+
+async function listChildren(dir: string): Promise<Array<{ name: string; path: string; isDir: boolean; isSymlink?: boolean; size?: number }>> {
+  const fs = platformFs();
+  if (fs.listDirEntries) {
+    return await fs.listDirEntries(dir).catch(() => []);
+  }
+  const names = await fs.readDir(dir).catch(() => []);
+  return await Promise.all(names.map(async (name) => {
+    const full = joinAnyPath(dir, name);
+    const st = await statPath(full);
+    return { name, path: full, isDir: st?.isDir ?? false, size: st?.size ?? 0 };
+  }));
+}
+
 router.post('/dir', (req, res) => {
   const dir = typeof req.body?.dir === 'string' ? req.body.dir.trim() : '';
+  if (inDeviceFilesystem()) {
+    res.json({ ok: true, workspaceDir: currentDeviceExecution()?.workspaceDir || dir, remote: true });
+    return;
+  }
   serverState.workspaceDir = dir;
   res.json({ ok: true, workspaceDir: dir });
 });
 
 router.get('/dir', (_req, res) => {
-  res.json({ workspaceDir: serverState.workspaceDir });
+  res.json({ workspaceDir: inDeviceFilesystem() ? currentDeviceExecution()?.workspaceDir || '' : serverState.workspaceDir });
 });
 
 // ===== 目录列表（对话左侧资源管理器 / 文件搜索用）=====
@@ -35,7 +86,7 @@ router.get('/dir', (_req, res) => {
 //  - recursive=0：仅列出 sub（相对 dir 的子目录路径，''=根）的【直接子项】，前端按需逐级懒加载
 // 忽略常见非源码目录；深度限制防超大目录拖垮响应；offset/limit 分页。
 
-router.get('/tree', (req, res) => {
+router.get('/tree', async (req, res) => {
   const dir = typeof req.query.dir === 'string' ? req.query.dir.trim() : '';
   if (!dir) return res.status(400).json({ error: '缺少 dir 参数' });
   const sub = String(req.query.sub ?? '').trim();
@@ -44,9 +95,9 @@ router.get('/tree', (req, res) => {
   const limit = Math.min(Math.max(parseInt(String(req.query.limit ?? ''), 10) || TREE_PAGE_MAX, 1), TREE_PAGE_MAX);
   let root: string;
   try {
-    root = path.resolve(dir);
-    const st = fs.statSync(root);
-    if (!st.isDirectory()) return res.status(400).json({ error: '不是目录' });
+    root = resolveAnyPath(dir);
+    const st = await statPath(root);
+    if (!st?.isDir) return res.status(400).json({ error: '不是目录' });
   } catch {
     return res.status(404).json({ error: '目录不存在或不可访问' });
   }
@@ -57,41 +108,35 @@ router.get('/tree', (req, res) => {
     // sub 是绝对路径 → 直接作为目标（绕过 root 校验，用于面包屑等场景：
     // 当前打开的文件可能在「项目根」之外，但用户希望在编辑器侧栏逐级浏览它）。
     // sub 为空 → 目标就是 root；否则若是相对路径则必须仍在 root 内。
-    if (sub && path.isAbsolute(sub)) {
-      target = path.resolve(sub);
+    if (sub && isAnyAbsolutePath(sub)) {
+      target = resolveAnyPath(sub);
     } else {
       target = root;
       if (sub) {
-        target = path.resolve(root, sub);
-        if (!isWithinRoot(target, root)) {
+        target = resolveAnyPath(sub, root);
+        if (!isWithinAnyRoot(target, root)) {
           return res.status(400).json({ error: 'sub 超出根目录范围' });
         }
       }
     }
-    let dirents: fs.Dirent[] = [];
-    try {
-      dirents = fs.readdirSync(target, { withFileTypes: true });
-    } catch {
+    if (!(await statPath(target))?.isDir) {
       return res.json({ root, parent: sub, entries: [], hasMore: false });
     }
-    dirents = dirents
+    const dirents = (await listChildren(target))
       .filter((d) => !TREE_IGNORED.has(d.name))
-      .sort((a, b) =>
-        (Number(b.isDirectory()) - Number(a.isDirectory())) || a.name.localeCompare(b.name),
-      );
+      .sort((a, b) => (Number(b.isDir) - Number(a.isDir)) || a.name.localeCompare(b.name));
     const entries: Array<{ name: string; relPath: string; isDir: boolean; size: number }> = [];
     let hasMore = false;
     for (let i = offset; i < dirents.length; i++) {
       if (entries.length >= limit) { hasMore = true; break; }
       const d = dirents[i];
-      const childAbs = path.join(target, d.name);
       const childRel = sub ? sub + '/' + d.name : d.name;
-      const isDir = d.isDirectory();
-      let size = 0;
-      if (!isDir) {
-        try { size = fs.statSync(childAbs).size; } catch { /* ignore */ }
-      }
-      entries.push({ name: d.name, relPath: childRel, isDir, size });
+      entries.push({
+        name: d.name,
+        relPath: childRel,
+        isDir: d.isDir && !d.isSymlink,
+        size: d.size ?? 0,
+      });
     }
     return res.json({ root, parent: sub, entries, hasMore });
   }
@@ -100,39 +145,27 @@ router.get('/tree', (req, res) => {
   const entries: Array<{ name: string; relPath: string; isDir: boolean; size: number }> = [];
   let skipped = 0;
   let hasMore = false;
-  const walk = (abs: string, rel: string, depth: number) => {
+  const walk = async (abs: string, rel: string, depth: number): Promise<void> => {
     if (hasMore || depth > TREE_MAX_DEPTH) return;
-    let dirents: fs.Dirent[];
-    try {
-      dirents = fs.readdirSync(abs, { withFileTypes: true });
-    } catch {
-      return; // 无权限等：跳过该目录
-    }
-    dirents = dirents
+    const dirents = (await listChildren(abs))
       .filter((d) => !TREE_IGNORED.has(d.name))
-      .sort((a, b) =>
-        (Number(b.isDirectory()) - Number(a.isDirectory())) || a.name.localeCompare(b.name),
-      );
+      .sort((a, b) => (Number(b.isDir) - Number(a.isDir)) || a.name.localeCompare(b.name));
     for (const d of dirents) {
-      const childAbs = path.join(abs, d.name);
+      const childAbs = d.path || joinAnyPath(abs, d.name);
       const childRel = rel ? rel + '/' + d.name : d.name;
-      const isDir = d.isDirectory();
+      const isDir = d.isDir && !d.isSymlink;
       if (skipped < offset) {
         // 跳过阶段目录仍要下钻，保证跨页 DFS 顺序一致
         skipped++;
-        if (isDir) walk(childAbs, childRel, depth + 1);
+        if (isDir) await walk(childAbs, childRel, depth + 1);
         continue;
       }
       if (entries.length >= limit) { hasMore = true; return; }
-      let size = 0;
-      if (!isDir) {
-        try { size = fs.statSync(childAbs).size; } catch { /* ignore */ }
-      }
-      entries.push({ name: d.name, relPath: childRel, isDir, size });
-      if (isDir) walk(childAbs, childRel, depth + 1);
+      entries.push({ name: d.name, relPath: childRel, isDir, size: d.size ?? 0 });
+      if (isDir) await walk(childAbs, childRel, depth + 1);
     }
   };
-  walk(root, '', 1);
+  await walk(root, '', 1);
 
   res.json({ root, entries, hasMore });
 });
@@ -145,7 +178,9 @@ router.get('/tree', (req, res) => {
 /** 把入参解析为绝对路径；空串 → 400 */
 function toAbs(p: unknown): string | null {
   if (typeof p !== 'string' || !p.trim()) return null;
-  return path.resolve(p.trim());
+  const raw = p.trim();
+  if (inDeviceFilesystem()) return resolveAnyPath(raw, currentDeviceExecution()?.workspaceDir);
+  return path.resolve(raw);
 }
 
 /** 单文件二进制探测：读前 8KB，出现 NUL 即视为二进制 */
@@ -165,7 +200,7 @@ const TEXT_EXT = new Set([
 
 /** 根据扩展名判断是否为文本文件（未知扩展名回退二进制探测） */
 function isTextFile(filePath: string, buf: Buffer): boolean {
-  const ext = path.extname(filePath).slice(1).toLowerCase();
+  const ext = extnameAnyPath(filePath).slice(1).toLowerCase();
   if (TEXT_EXT.has(ext)) return !looksBinary(buf);
   return !looksBinary(buf);
 }
@@ -174,23 +209,24 @@ function isTextFile(filePath: string, buf: Buffer): boolean {
 // 用 core 的 AST 解析（TypeScript Compiler API 可用即精确；不可用返回空表，前端自然不显示）。
 // 结果按 (path, mtime, size) 内存缓存 —— 输入法级联触发 @ 浮层时的重复请求零开销。
 const symbolCache = new Map<string, { mtimeMs: number; size: number; decls: Array<{ name: string; line: number; kind: string; signature: string }> }>();
-router.get('/symbols', (req, res) => {
+router.get('/symbols', async (req, res) => {
   const abs = toAbs(req.query.path);
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
   try {
-    const st = fs.statSync(abs);
-    if (st.isDirectory()) return res.status(400).json({ error: '目标是目录' });
+    const st = await statPath(abs);
+    if (!st) return res.status(404).json({ error: '读取失败：文件不存在' });
+    if (st.isDir) return res.status(400).json({ error: '目标是目录' });
     if (st.size > 1024 * 1024) return res.json({ path: abs, decls: [] }); // 超大文件不做符号解析
     const cached = symbolCache.get(abs);
     if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
       return res.json({ path: abs, decls: cached.decls });
     }
-    const buf = fs.readFileSync(abs);
+    const buf = await readBytes(abs);
     if (!isTextFile(abs, buf)) return res.json({ path: abs, decls: [] });
     void (async () => {
       try {
         const { tryParseAst } = await import('@yan-zhi/core');
-        const ext = path.extname(abs).slice(1).toLowerCase();
+        const ext = extnameAnyPath(abs).slice(1).toLowerCase();
         const ast = await tryParseAst(buf.toString('utf8'), abs, ext);
         const decls = (ast?.decls || [])
           .filter((d) => d.kind !== 'const' || d.exported) // 局部常量不进符号菜单（噪音）
@@ -207,21 +243,22 @@ router.get('/symbols', (req, res) => {
 });
 
 // GET /api/workspace/file?path=xxx —— 读取文本文件内容
-router.get('/file', (req, res) => {
+router.get('/file', async (req, res) => {
   const abs = toAbs(req.query.path);
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
   try {
-    const st = fs.statSync(abs);
-    if (st.isDirectory()) return res.status(400).json({ error: '目标是目录，不是文件' });
+    const st = await statPath(abs);
+    if (!st) return res.status(404).json({ error: '读取失败：文件不存在' });
+    if (st.isDir) return res.status(400).json({ error: '目标是目录，不是文件' });
     if (st.size > 8 * 1024 * 1024) return res.status(413).json({ error: '文件超过 8MB，代码编辑器暂不支持打开' });
-    const buf = fs.readFileSync(abs);
+    const buf = await readBytes(abs);
     if (!isTextFile(abs, buf)) return res.status(415).json({ error: '二进制文件，无法在编辑器中打开' });
     // ★ 不能 `buf.toString('utf8')`（2026-10-21 修）：GBK/ANSI 文件在编辑器里会整篇乱码，
     //   而且用户完全不知道是"编码不对"还是"文件坏了"。走统一识别器，并把编码回给前端显示。
     const decoded = decodeTextBytes(new Uint8Array(buf));
     res.json({
       path: abs,
-      name: path.basename(abs),
+      name: basenameAnyPath(abs),
       content: decoded.text,
       encoding: decoded.encoding,
       encodingLabel: encodingLabel(decoded.encoding),
@@ -234,7 +271,7 @@ router.get('/file', (req, res) => {
 });
 
 // PUT /api/workspace/file  { path, content } —— 写回文件（自动按原换行风格）
-router.put('/file', (req, res) => {
+router.put('/file', async (req, res) => {
   const abs = toAbs(req.body?.path);
   const content = req.body?.content;
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
@@ -243,10 +280,11 @@ router.put('/file', (req, res) => {
     // 传了 encoding 就按它写（"另存为编码"）；不传则保持文件原编码（默认，也是安全默认）
     const wanted = typeof req.body?.encoding === 'string' ? resolveEncodingName(req.body.encoding) : null;
     const encoding = wanted
-      ? writeTextAsEncoding(abs, content, wanted)
-      : writeTextFilePreservingEncoding(abs, content);
+      ? await writeTextAsEncoding(abs, content, wanted)
+      : await writeTextFilePreservingEncodingAsync(abs, content);
     const label = encodingLabel(encoding);
-    res.json({ ok: true, path: abs, size: fs.statSync(abs).size, encoding, encodingLabel: label, mtime: fs.statSync(abs).mtimeMs });
+    const st = await statPath(abs);
+    res.json({ ok: true, path: abs, size: st?.size ?? 0, encoding, encodingLabel: label, mtime: st?.mtimeMs ?? 0 });
   } catch (err) {
     res.status(500).json({ error: `保存失败：${err instanceof Error ? err.message : String(err)}` });
   }
@@ -257,15 +295,16 @@ router.put('/file', (req, res) => {
 // ★ 与 PUT 的区别（2026-10-21）：PUT 是"保存编辑器内容"（默认保持原编码，绝不动编码），
 //   本端点是用户**显式要求换编码**。两者都走无损校验：
 //   目标编码表示不了的字符 → 400 并说明，绝不静默写成 '?'。
-router.post('/file/reencode', (req, res) => {
+router.post('/file/reencode', async (req, res) => {
   const abs = toAbs(req.body?.path);
   const to = resolveEncodingName(String(req.body?.to || ''));
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
   if (!to) return res.status(400).json({ error: `不支持的目标编码 "${req.body?.to}"` });
   try {
-    const st = fs.statSync(abs);
-    if (st.isDirectory()) return res.status(400).json({ error: '目标是目录，不是文件' });
-    const buf = fs.readFileSync(abs);
+    const st = await statPath(abs);
+    if (!st) return res.status(404).json({ error: '文件不存在' });
+    if (st.isDir) return res.status(400).json({ error: '目标是目录，不是文件' });
+    const buf = await readBytes(abs);
     if (!isTextFile(abs, buf)) return res.status(415).json({ error: '二进制文件不支持转码' });
     const decoded = decodeTextBytes(new Uint8Array(buf));
     if (decoded.text.includes('\ufffd')) {
@@ -280,12 +319,8 @@ router.post('/file/reencode', (req, res) => {
       });
     }
     // 走适配器写入：它会顺手清掉"原编码"缓存，避免后续工具按旧编码写回
-    try {
-      const fsAdapter = getPlatformAdapter().fs;
-      fsAdapter.writeFileBase64(abs, Buffer.from(encoded).toString('base64'));
-    } catch {
-      fs.writeFileSync(abs, Buffer.from(encoded));
-    }
+    await platformFs().writeFileBase64(abs, Buffer.from(encoded).toString('base64'));
+    const after = await statPath(abs);
     res.json({
       ok: true,
       path: abs,
@@ -294,7 +329,7 @@ router.post('/file/reencode', (req, res) => {
       encoding: to,
       encodingLabel: encodingLabel(to),
       bytes: encoded.length,
-      mtime: fs.statSync(abs).mtimeMs,
+      mtime: after?.mtimeMs ?? 0,
     });
   } catch (err) {
     res.status(500).json({ error: `转码失败：${err instanceof Error ? err.message : String(err)}` });
@@ -302,17 +337,13 @@ router.post('/file/reencode', (req, res) => {
 });
 
 /** 按指定编码写入（PUT 带 encoding 时用），返回实际编码 */
-function writeTextAsEncoding(filePath: string, content: string, to: TextEncoding): TextEncoding {
-  const decoded = decodeTextBytes(new Uint8Array(fs.readFileSync(filePath)));
+async function writeTextAsEncoding(filePath: string, content: string, to: TextEncoding): Promise<TextEncoding> {
+  const decoded = decodeTextBytes(new Uint8Array(await readBytes(filePath)));
   const encoded = encodeTextBytes(content, to, { withBom: Boolean(decoded.bom) && decoded.encoding === to });
   if (decodeAsStrict(encoded, to) !== content) {
     throw new Error(`${encodingLabel(to)} 无法无损表示当前内容（有字符会被写成 ?）`);
   }
-  try {
-    getPlatformAdapter().fs.writeFileBase64(filePath, Buffer.from(encoded).toString('base64'));
-  } catch {
-    fs.writeFileSync(filePath, Buffer.from(encoded));
-  }
+  await platformFs().writeFileBase64(filePath, Buffer.from(encoded).toString('base64'));
   return to;
 }
 
@@ -353,33 +384,35 @@ function safeUploadName(raw: unknown): string {
 }
 
 /** 同名时生成「名称 (2).ext」，绝不覆盖目录里已有的同名文件 */
-function uploadAvailablePath(dir: string, name: string): string {
+async function uploadAvailablePath(dir: string, name: string): Promise<string> {
   const dot = name.lastIndexOf('.');
   const stem = dot > 0 ? name.slice(0, dot) : name;
   const ext = dot > 0 ? name.slice(dot) : '';
-  let candidate = path.join(dir, name);
+  let candidate = joinAnyPath(dir, name);
   let n = 2;
-  while (fs.existsSync(candidate) && n < 1000) {
-    candidate = path.join(dir, `${stem} (${n})${ext}`);
+  while (await platformFs().exists(candidate).catch(() => false) && n < 1000) {
+    candidate = joinAnyPath(dir, `${stem} (${n})${ext}`);
     n += 1;
   }
   return candidate;
 }
 
-router.post('/upload', (req, res) => {
+router.post('/upload', async (req, res) => {
   const dirRaw = typeof req.body?.dir === 'string' ? req.body.dir.trim() : '';
   const files = Array.isArray(req.body?.files) ? req.body.files : (req.body?.name ? [req.body] : []);
   if (!dirRaw) return res.status(400).json({ error: '缺少 dir 参数' });
   if (!files.length) return res.status(400).json({ error: '缺少 files 参数' });
   if (files.length > UPLOAD_MAX_FILES) return res.status(400).json({ error: `一次最多上传 ${UPLOAD_MAX_FILES} 个文件` });
 
-  const dir = path.resolve(dirRaw);
-  const roots = uploadRoots(req as { user?: { userId?: string } });
-  if (!roots.some((r) => isWithinRoot(dir, r))) {
+  const dir = inDeviceFilesystem()
+    ? resolveAnyPath(dirRaw, currentDeviceExecution()?.workspaceDir)
+    : path.resolve(dirRaw);
+  const roots = inDeviceFilesystem() ? [] : uploadRoots(req as { user?: { userId?: string } });
+  if (!inDeviceFilesystem() && !roots.some((r) => isWithinRoot(dir, r))) {
     return res.status(403).json({ error: '目标目录不在允许范围内' });
   }
   try {
-    if (!fs.statSync(dir).isDirectory()) return res.status(400).json({ error: '目标不是目录' });
+    if (!(await statPath(dir))?.isDir) return res.status(400).json({ error: '目标不是目录' });
   } catch {
     return res.status(404).json({ error: '目标目录不存在' });
   }
@@ -396,10 +429,13 @@ router.post('/upload', (req, res) => {
     if (buf.length === 0) { failed.push({ name, error: '文件为空' }); continue; }
     if (buf.length > UPLOAD_MAX_BYTES) { failed.push({ name, error: `超过 ${UPLOAD_MAX_BYTES / 1024 / 1024}MB 上限` }); continue; }
     try {
-      const target = uploadAvailablePath(dir, name);
-      if (!isAllowedPathHelper(target, roots)) { failed.push({ name, error: '目标路径不在允许范围内' }); continue; }
-      fs.writeFileSync(target, buf);
-      saved.push({ name: path.basename(target), path: target, size: buf.length });
+      const target = await uploadAvailablePath(dir, name);
+      if (!inDeviceFilesystem() && !isAllowedPathHelper(target, roots)) {
+        failed.push({ name, error: '目标路径不在允许范围内' });
+        continue;
+      }
+      await platformFs().writeFileBase64(target, buf.toString('base64'));
+      saved.push({ name: basenameAnyPath(target), path: target, size: buf.length });
     } catch (e) {
       failed.push({ name, error: e instanceof Error ? e.message : String(e) });
     }
@@ -413,11 +449,11 @@ function isAllowedPathHelper(target: string, roots: string[]): boolean {
 }
 
 // POST /api/workspace/mkdir  { path } —— 新建目录（含父级）
-router.post('/mkdir', (req, res) => {
+router.post('/mkdir', async (req, res) => {
   const abs = toAbs(req.body?.path);
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
   try {
-    fs.mkdirSync(abs, { recursive: true });
+    await platformFs().mkdir(abs);
     res.json({ ok: true, path: abs });
   } catch (err) {
     res.status(500).json({ error: `创建失败：${err instanceof Error ? err.message : String(err)}` });
@@ -425,17 +461,17 @@ router.post('/mkdir', (req, res) => {
 });
 
 // POST /api/workspace/create  { path, isDir? } —— 新建空文件 / 目录
-router.post('/create', (req, res) => {
+router.post('/create', async (req, res) => {
   const abs = toAbs(req.body?.path);
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
   const isDir = req.body?.isDir === true;
   try {
-    if (fs.existsSync(abs)) return res.status(409).json({ error: '目标已存在' });
-    if (isDir) fs.mkdirSync(abs, { recursive: true });
+    if (await platformFs().exists(abs).catch(() => false)) return res.status(409).json({ error: '目标已存在' });
+    if (isDir) await platformFs().mkdir(abs);
     else {
-      const parent = path.dirname(abs);
-      if (!fs.existsSync(parent)) fs.mkdirSync(parent, { recursive: true });
-      fs.writeFileSync(abs, '', 'utf8');
+      const parent = dirnameAnyPath(abs);
+      if (!(await platformFs().exists(parent).catch(() => false))) await platformFs().mkdir(parent);
+      await platformFs().writeFile(abs, '');
     }
     res.json({ ok: true, path: abs, isDir });
   } catch (err) {
@@ -444,14 +480,15 @@ router.post('/create', (req, res) => {
 });
 
 // POST /api/workspace/rename  { from, to } —— 重命名 / 移动
-router.post('/rename', (req, res) => {
+router.post('/rename', async (req, res) => {
   const from = toAbs(req.body?.from);
   const to = toAbs(req.body?.to);
   if (!from || !to) return res.status(400).json({ error: '缺少 from / to 参数' });
   if (from === to) return res.json({ ok: true, path: to });
-  if (fs.existsSync(to)) return res.status(409).json({ error: '目标已存在' });
+  if (await platformFs().exists(to).catch(() => false)) return res.status(409).json({ error: '目标已存在' });
   try {
-    fs.renameSync(from, to);
+    if (!platformFs().rename) throw new Error('当前平台不支持重命名');
+    await platformFs().rename!(from, to);
     res.json({ ok: true, path: to });
   } catch (err) {
     res.status(500).json({ error: `重命名失败：${err instanceof Error ? err.message : String(err)}` });
@@ -459,15 +496,16 @@ router.post('/rename', (req, res) => {
 });
 
 // POST /api/workspace/copy  { from, to } —— 复制文件 / 目录（办公工作台「复制一份」）
-router.post('/copy', (req, res) => {
+router.post('/copy', async (req, res) => {
   const from = toAbs(req.body?.from);
   const to = toAbs(req.body?.to);
   if (!from || !to) return res.status(400).json({ error: '缺少 from / to 参数' });
   if (from === to) return res.status(400).json({ error: '源与目标相同' });
-  if (!fs.existsSync(from)) return res.status(404).json({ error: '源文件不存在' });
-  if (fs.existsSync(to)) return res.status(409).json({ error: '目标已存在' });
+  if (!(await platformFs().exists(from).catch(() => false))) return res.status(404).json({ error: '源文件不存在' });
+  if (await platformFs().exists(to).catch(() => false)) return res.status(409).json({ error: '目标已存在' });
   try {
-    fs.cpSync(from, to, { recursive: true, errorOnExist: true, force: false });
+    if (!platformFs().copy) throw new Error('当前平台不支持复制');
+    await platformFs().copy!(from, to);
     res.json({ ok: true, path: to });
   } catch (err) {
     res.status(500).json({ error: `复制失败：${err instanceof Error ? err.message : String(err)}` });
@@ -475,12 +513,12 @@ router.post('/copy', (req, res) => {
 });
 
 // POST /api/workspace/delete  { path } —— 删除文件 / 递归删除目录
-router.post('/delete', (req, res) => {
+router.post('/delete', async (req, res) => {
   const abs = toAbs(req.body?.path);
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
-  if (abs === path.parse(abs).root) return res.status(400).json({ error: '拒绝删除磁盘根目录' });
+  if (abs === dirnameAnyPath(abs)) return res.status(400).json({ error: '拒绝删除磁盘根目录' });
   try {
-    fs.rmSync(abs, { recursive: true, force: true });
+    await platformFs().remove(abs);
     res.json({ ok: true, path: abs });
   } catch (err) {
     res.status(500).json({ error: `删除失败：${err instanceof Error ? err.message : String(err)}` });
@@ -488,13 +526,12 @@ router.post('/delete', (req, res) => {
 });
 
 // POST /api/workspace/reveal  { path } —— 在系统文件管理器中显示（Windows  explorer /select,）
-router.post('/reveal', (req, res) => {
+router.post('/reveal', async (req, res) => {
   const abs = toAbs(req.body?.path);
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
   try {
-    if (process.platform === 'win32') spawn('explorer.exe', ['/select,', abs], { detached: true, stdio: 'ignore' }).unref();
-    else if (process.platform === 'darwin') spawn('open', ['-R', abs], { detached: true, stdio: 'ignore' }).unref();
-    else spawn('xdg-open', [path.dirname(abs)], { detached: true, stdio: 'ignore' }).unref();
+    if (!platformFs().reveal) throw new Error('当前平台不支持在文件管理器中显示');
+    await platformFs().reveal!(abs);
     res.json({ ok: true });
   } catch (err) {
     res.status(500).json({ error: `打开失败：${err instanceof Error ? err.message : String(err)}` });
@@ -510,17 +547,20 @@ const SEARCH_MAX_DEPTH = 14;
 
 interface SearchHit { file: string; relPath: string; line: number; column: number; preview: string }
 
-router.get('/search', (req, res) => {
+router.get('/search', async (req, res) => {
   const dir = typeof req.query.dir === 'string' ? req.query.dir.trim() : '';
   const sub = typeof req.query.sub === 'string' ? req.query.sub.trim() : '';
   const q = typeof req.query.q === 'string' ? req.query.q : '';
   if (!dir) return res.status(400).json({ error: '缺少 dir 参数' });
-  if (!q) return res.json({ root: path.resolve(dir), hits: [], truncated: false, scanned: 0 });
+  const resolveDir = (raw: string) => inDeviceFilesystem()
+    ? resolveAnyPath(raw, currentDeviceExecution()?.workspaceDir)
+    : path.resolve(raw);
+  if (!q) return res.json({ root: resolveDir(dir), hits: [], truncated: false, scanned: 0 });
 
   let root: string;
   try {
-    root = path.resolve(dir);
-    if (!fs.statSync(root).isDirectory()) return res.status(400).json({ error: '不是目录' });
+    root = resolveDir(dir);
+    if (!(await statPath(root))?.isDir) return res.status(400).json({ error: '不是目录' });
   } catch {
     return res.status(404).json({ error: '目录不存在或不可访问' });
   }
@@ -529,12 +569,12 @@ router.get('/search', (req, res) => {
   let searchRoot = root;
   let baseRel = '';
   if (sub) {
-    const resolved = path.resolve(root, sub);
-    if (!isWithinRoot(resolved, root)) {
+    const resolved = resolveAnyPath(sub, root);
+    if (!isWithinAnyRoot(resolved, root)) {
       return res.status(400).json({ error: '搜索范围超出项目根目录' });
     }
     try {
-      if (!fs.statSync(resolved).isDirectory()) return res.status(400).json({ error: '搜索范围不是目录' });
+      if (!(await statPath(resolved))?.isDir) return res.status(400).json({ error: '搜索范围不是目录' });
     } catch {
       return res.status(404).json({ error: '搜索范围目录不存在或不可访问' });
     }
@@ -569,26 +609,21 @@ router.get('/search', (req, res) => {
   let truncated = false;
   let scanned = 0;
 
-  const walk = (abs: string, rel: string, depth: number) => {
+  const walk = async (abs: string, rel: string, depth: number): Promise<void> => {
     if (truncated || depth > SEARCH_MAX_DEPTH) return;
-    let dirents: fs.Dirent[];
-    try {
-      dirents = fs.readdirSync(abs, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const dirents = await listChildren(abs);
     for (const d of dirents) {
       if (truncated) return;
       if (TREE_IGNORED.has(d.name)) continue;
-      const childAbs = path.join(abs, d.name);
+      const childAbs = d.path || joinAnyPath(abs, d.name);
       const childRel = rel ? rel + '/' + d.name : d.name;
-      if (d.isDirectory()) { walk(childAbs, childRel, depth + 1); continue; }
-      if (includeExts.length && !includeExts.includes(path.extname(d.name).slice(1).toLowerCase())) continue;
-      let size = 0;
-      try { size = fs.statSync(childAbs).size; } catch { continue; }
+      if (d.isDir && !d.isSymlink) { await walk(childAbs, childRel, depth + 1); continue; }
+      if (d.isSymlink) continue; // 不把符号链接目标内容带入项目搜索
+      if (includeExts.length && !includeExts.includes(extnameAnyPath(d.name).slice(1).toLowerCase())) continue;
+      const size = d.size ?? 0;
       if (size === 0 || size > SEARCH_MAX_FILE_BYTES) continue;
       let buf: Buffer;
-      try { buf = fs.readFileSync(childAbs); } catch { continue; }
+      try { buf = await readBytes(childAbs); } catch { continue; }
       if (looksBinary(buf)) continue;
       scanned++;
       const text = buf.toString('utf8');
@@ -609,18 +644,22 @@ router.get('/search', (req, res) => {
       }
     }
   };
-  walk(searchRoot, baseRel, 1);
+  await walk(searchRoot, baseRel, 1);
 
-  res.json({ root: path.resolve(dir), query: q, hits, truncated, scanned });
+  res.json({ root: resolveDir(dir), query: q, hits, truncated, scanned });
 });
 
 // GET /api/workspace/stat?path= —— 单条路径的存在性/类型（前端校验用）
-router.get('/stat', (req, res) => {
+router.get('/stat', async (req, res) => {
   const abs = toAbs(req.query.path);
   if (!abs) return res.status(400).json({ error: '缺少 path 参数' });
   try {
-    const st = fs.statSync(abs);
-    res.json({ path: abs, exists: true, isDir: st.isDirectory(), size: st.size, mtime: st.mtimeMs });
+    const st = await statPath(abs);
+    if (!st) {
+      res.json({ path: abs, exists: false, isDir: false, size: 0, mtime: 0 });
+      return;
+    }
+    res.json({ path: abs, exists: true, isDir: st.isDir, size: st.size, mtime: st.mtimeMs });
   } catch {
     res.json({ path: abs, exists: false, isDir: false, size: 0, mtime: 0 });
   }
@@ -633,15 +672,18 @@ const CHANGES_LIST_MAX = 500;
 
 // GET /api/workspace/changes?dir= —— 目录下所有待处理（pending）的模型修改，按路径合并取最新一条
 router.get('/changes', (req, res) => {
+  const userId = req.user!.userId;
   const dir = typeof req.query.dir === 'string' ? req.query.dir.trim().replace(/[\\/]+$/, '') : '';
   if (!dir) return res.status(400).json({ error: '缺少 dir 参数' });
   let rows: any[] = [];
   try {
-    rows = db.prepare("SELECT id, path, tool, created_at FROM file_change WHERE status = 'pending' ORDER BY created_at DESC LIMIT 2000").all() as any[];
+    rows = db.prepare(
+      "SELECT id, path, tool, created_at FROM file_change WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000",
+    ).all(userId) as any[];
   } catch { rows = []; }
   const under = rows.filter((r) => {
     const p = String(r.path || '').replace(/[\\/]+$/, '');
-    return isWithinRoot(p, dir);
+    return inDeviceFilesystem() ? isWithinAnyRoot(p, dir) : isWithinRoot(p, dir);
   });
   const byPath = new Map<string, { id: string; path: string; tool: string; createdAt: number; count: number }>();
   for (const r of under) {
@@ -655,8 +697,13 @@ router.get('/changes', (req, res) => {
 
 // GET /api/workspace/changes/content?id= —— 单条快照的前后完整内容（Diff 视图用）
 router.get('/changes/content', (req, res) => {
+  const userId = req.user!.userId;
   const id = String(req.query.id || '');
-  const row = id ? db.prepare('SELECT path, before_content, after_content, tool, created_at FROM file_change WHERE id = ?').get(id) as any : null;
+  const row = id
+    ? db.prepare(
+      'SELECT path, before_content, after_content, tool, created_at FROM file_change WHERE id = ? AND user_id = ?',
+    ).get(id, userId) as any
+    : null;
   if (!row) return res.status(404).json({ error: '记录不存在' });
   res.json({ path: row.path, tool: row.tool, createdAt: row.created_at, before: row.before_content ?? null, after: row.after_content ?? null });
 });
@@ -666,6 +713,7 @@ router.get('/changes/content', (req, res) => {
 //   不知道 file_change 的 id —— 由后端按会话+路径反查（斜杠方向归一化后比对），把 before/after
 //   一并带回，卡片一次请求就能渲染 diff 与「应用/回退」按钮，不用先查列表再查内容。
 router.get('/changes/latest', (req, res) => {
+  const userId = req.user!.userId;
   const conversationId = String(req.query.conversationId || '');
   const rawPath = String(req.query.path || '').trim();
   if (!conversationId || !rawPath) return res.status(400).json({ error: '缺少 conversationId 或 path 参数' });
@@ -673,7 +721,9 @@ router.get('/changes/latest', (req, res) => {
   const target = norm(rawPath);
   let rows: any[] = [];
   try {
-    rows = db.prepare("SELECT id, path, tool, before_content, after_content, created_at FROM file_change WHERE conversation_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 500").all(conversationId) as any[];
+    rows = db.prepare(
+      "SELECT id, path, tool, before_content, after_content, created_at FROM file_change WHERE user_id = ? AND conversation_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 500",
+    ).all(userId, conversationId) as any[];
   } catch { rows = []; }
   const hit = rows.find((r) => norm(String(r.path || '')) === target);
   if (!hit) return res.status(404).json({ error: '未找到该文件的待处理修改' });
@@ -696,6 +746,7 @@ router.get('/changes/latest', (req, res) => {
 //   ⇒ 按路径聚合 pending 快照：文件数 / 写入次数 / 最近一次时间 + 可回退的 id。
 //   内容（before/after）不在这里返回 —— 大文件会把响应撑爆，展开某一行时再走 /changes/content。
 router.get('/changes/summary', (req, res) => {
+  const userId = req.user!.userId;
   const conversationId = String(req.query.conversationId || '').trim();
   const taskId = String(req.query.taskId || '').trim();
   if (!conversationId && !taskId) {
@@ -704,8 +755,8 @@ router.get('/changes/summary', (req, res) => {
   let rows: any[] = [];
   try {
     rows = (taskId
-      ? db.prepare("SELECT id, path, tool, created_at FROM file_change WHERE task_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000").all(taskId)
-      : db.prepare("SELECT id, path, tool, created_at FROM file_change WHERE conversation_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000").all(conversationId)) as any[];
+      ? db.prepare("SELECT id, path, tool, created_at FROM file_change WHERE user_id = ? AND task_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000").all(userId, taskId)
+      : db.prepare("SELECT id, path, tool, created_at FROM file_change WHERE user_id = ? AND conversation_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000").all(userId, conversationId)) as any[];
   } catch { rows = []; }
 
   const norm = (s: string) => String(s || '').split('\\').join('/').replace(/\/+$/, '');
@@ -735,11 +786,11 @@ router.get('/changes/summary', (req, res) => {
   let totalAdded = 0;
   let totalDeleted = 0;
   let statStmt: any = null;
-  try { statStmt = db.prepare('SELECT before_content, after_content FROM file_change WHERE id = ?'); } catch { statStmt = null; }
+  try { statStmt = db.prepare('SELECT before_content, after_content FROM file_change WHERE id = ? AND user_id = ?'); } catch { statStmt = null; }
   for (const it of items as Array<Record<string, unknown>>) {
     let stat = { added: 0, deleted: 0, truncated: false };
     try {
-      const row = statStmt?.get(it.id) as { before_content?: string | null; after_content?: string | null } | undefined;
+      const row = statStmt?.get(it.id, userId) as { before_content?: string | null; after_content?: string | null } | undefined;
       // before 为 NULL = 新建文件（'' 起算，全部算新增，对齐 git）
       stat = diffStatLines(row?.before_content ?? '', row?.after_content ?? '');
     } catch { /* 读不到就不给行数，清单本身照常展示 */ }
@@ -771,6 +822,7 @@ const TASK_DIFF_TOTAL_MAX_BYTES = 48 * 1024 * 1024;
 const TASK_DIFF_MAX_FILES = 500;
 
 router.get('/changes/task/:taskId/diff', (req, res) => {
+  const userId = req.user!.userId;
   const taskId = String(req.params.taskId || '').trim();
   if (!taskId) return res.status(400).json({ error: '缺少 taskId' });
   const norm = (s: string) => String(s || '').split('\\').join('/').replace(/\/+$/, '');
@@ -779,8 +831,8 @@ router.get('/changes/task/:taskId/diff', (req, res) => {
   let rows: Array<{ id: string; path: string }> = [];
   try {
     rows = db
-      .prepare("SELECT id, path FROM file_change WHERE task_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000")
-      .all(taskId) as Array<{ id: string; path: string }>;
+      .prepare("SELECT id, path FROM file_change WHERE user_id = ? AND task_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000")
+      .all(userId, taskId) as Array<{ id: string; path: string }>;
   } catch {
     rows = [];
   }
@@ -805,7 +857,7 @@ router.get('/changes/task/:taskId/diff', (req, res) => {
   let includedBytes = 0;
   let contentStmt: any = null;
   try {
-    contentStmt = db.prepare('SELECT before_content, after_content FROM file_change WHERE id = ?');
+    contentStmt = db.prepare('SELECT before_content, after_content FROM file_change WHERE id = ? AND user_id = ?');
   } catch {
     contentStmt = null;
   }
@@ -813,7 +865,7 @@ router.get('/changes/task/:taskId/diff', (req, res) => {
   for (const r of byPath.values()) {
     let row: { before_content?: string | null; after_content?: string | null } | undefined;
     try {
-      row = contentStmt?.get(r.id) as { before_content?: string | null; after_content?: string | null } | undefined;
+      row = contentStmt?.get(r.id, userId) as { before_content?: string | null; after_content?: string | null } | undefined;
     } catch {
       row = undefined;
     }
@@ -855,25 +907,30 @@ router.get('/changes/task/:taskId/diff', (req, res) => {
   });
 });
 
-/** 同路径的所有 pending 记录统一置为某状态（回退/应用是文件级操作，历史链一并收口） */function markChange(id: string, status: string): any {
-  const row = db.prepare('SELECT id, path FROM file_change WHERE id = ?').get(id) as any;
+/** 同路径的所有 pending 记录统一置为某状态（回退/应用是文件级操作，历史链一并收口） */
+function markChange(id: string, status: string, userId: string): any {
+  const row = db.prepare('SELECT id, path FROM file_change WHERE id = ? AND user_id = ?').get(id, userId) as any;
   if (!row) return null;
-  db.prepare("UPDATE file_change SET status = ? WHERE path = ? AND status = 'pending'").run(status, row.path);
-  return db.prepare('SELECT id, path, status FROM file_change WHERE id = ?').get(id);
+  db.prepare("UPDATE file_change SET status = ? WHERE user_id = ? AND path = ? AND status = 'pending'")
+    .run(status, userId, row.path);
+  return db.prepare('SELECT id, path, status FROM file_change WHERE id = ? AND user_id = ?').get(id, userId);
 }
 
 // POST /api/workspace/changes/:id/apply —— 以快照 after_content 覆盖磁盘（接受模型修改）
-router.post('/changes/:id/apply', (req, res) => {
-  const row = db.prepare('SELECT id, path, after_content FROM file_change WHERE id = ?').get(req.params.id) as any;
+router.post('/changes/:id/apply', async (req, res) => {
+  const userId = req.user!.userId;
+  const row = db.prepare(
+    'SELECT id, path, after_content FROM file_change WHERE id = ? AND user_id = ?',
+  ).get(req.params.id, userId) as any;
   if (!row) return res.status(404).json({ error: '记录不存在' });
   if (row.after_content == null) return res.status(400).json({ error: '该记录没有可应用的内容' });
   try {
-    fs.mkdirSync(path.dirname(row.path), { recursive: true });
-    writeTextFilePreservingEncoding(row.path, row.after_content);
+    await platformFs().mkdir(dirnameAnyPath(row.path));
+    await writeTextFilePreservingEncodingAsync(row.path, row.after_content);
   } catch (e) {
     return res.status(500).json({ error: (e as Error).message });
   }
-  res.json({ item: markChange(row.id, 'applied') });
+  res.json({ item: markChange(row.id, 'applied', userId) });
 });
 
 // POST /api/workspace/changes/:id/apply-hunks —— hunk 级选择性接受（P2-2）
@@ -881,8 +938,11 @@ router.post('/changes/:id/apply', (req, res) => {
 // 语义：选中的 hunk 套用 after，未选中的部分回退 before。
 // ★ 前提：盘上当前内容必须等于 after_content（用户手改过 → 409，走整文件审查，不猜）；
 //   新建文件（before 为空）不支持部分接受（400）。
-router.post('/changes/:id/apply-hunks', (req, res) => {
-  const row = db.prepare('SELECT id, path, before_content, after_content FROM file_change WHERE id = ?').get(req.params.id) as any;
+router.post('/changes/:id/apply-hunks', async (req, res) => {
+  const userId = req.user!.userId;
+  const row = db.prepare(
+    'SELECT id, path, before_content, after_content FROM file_change WHERE id = ? AND user_id = ?',
+  ).get(req.params.id, userId) as any;
   if (!row) return res.status(404).json({ error: '记录不存在' });
   if (row.before_content == null) return res.status(400).json({ error: '新建文件不支持 hunk 级接受，请使用整文件接受/回退' });
   const hunks = Array.isArray((req.body as any)?.hunks) ? (req.body as any).hunks : [];
@@ -890,7 +950,7 @@ router.post('/changes/:id/apply-hunks', (req, res) => {
     .map((h: any) => ({ newStart: Math.floor(Number(h?.newStart)), newEnd: Math.floor(Number(h?.newEnd)) }))
     .filter((h: any) => Number.isFinite(h.newStart) && Number.isFinite(h.newEnd) && h.newStart >= 1 && h.newEnd >= h.newStart);
   if (!ranges.length) return res.status(400).json({ error: '缺少有效的 hunks 区间' });
-  const afterOnDisk = (() => { try { return fs.readFileSync(row.path, 'utf-8'); } catch { return null; } })();
+  const afterOnDisk = await readBytes(row.path).then((b) => b.toString('utf8')).catch(() => null);
   if (afterOnDisk === null) return res.status(409).json({ error: '文件已不存在于磁盘，请重新发起修改' });
   const norm = (s2: string) => s2.split('\r\n').join('\n');
   if (norm(afterOnDisk) !== norm(String(row.after_content ?? ''))) {
@@ -905,44 +965,52 @@ router.post('/changes/:id/apply-hunks', (req, res) => {
   }
   if (merged == null) return res.status(400).json({ error: '选择与快照差异不匹配（可能 diff 已过期），请刷新后重试' });
   try {
-    writeTextFilePreservingEncoding(row.path, merged);
+    await platformFs().mkdir(dirnameAnyPath(row.path));
+    await writeTextFilePreservingEncodingAsync(row.path, merged);
   } catch (e) {
     return res.status(500).json({ error: (e as Error).message });
   }
   // 部分接受后，旧的 pending 链路收口为 applied（新状态 = 盘上内容是"部分套用"的最终态）
-  res.json({ item: markChange(row.id, 'applied'), applied: ranges.length });
+  res.json({ item: markChange(row.id, 'applied', userId), applied: ranges.length });
 });
 
 // POST /api/workspace/changes/:id/revert —— 恢复快照 before_content；新建文件（before 为空）则删除
-router.post('/changes/:id/revert', (req, res) => {
-  const row = db.prepare('SELECT id, path, before_content FROM file_change WHERE id = ?').get(req.params.id) as any;
+router.post('/changes/:id/revert', async (req, res) => {
+  const userId = req.user!.userId;
+  const row = db.prepare(
+    'SELECT id, path, before_content FROM file_change WHERE id = ? AND user_id = ?',
+  ).get(req.params.id, userId) as any;
   if (!row) return res.status(404).json({ error: '记录不存在' });
   try {
     if (row.before_content == null) {
-      if (fs.existsSync(row.path)) fs.unlinkSync(row.path);
+      if (await platformFs().exists(row.path).catch(() => false)) await platformFs().remove(row.path);
     } else {
-      writeTextFilePreservingEncoding(row.path, row.before_content);
+      await platformFs().mkdir(dirnameAnyPath(row.path));
+      await writeTextFilePreservingEncodingAsync(row.path, row.before_content);
     }
   } catch (e) {
     return res.status(500).json({ error: (e as Error).message });
   }
-  res.json({ item: markChange(row.id, 'reverted'), deleted: row.before_content == null });
+  res.json({ item: markChange(row.id, 'reverted', userId), deleted: row.before_content == null });
 });
 
 // POST /api/workspace/changes/rollback-all?dir= —— 一键回退目录下**全部**待审模型修改
 // ★ 项目级检查点的"整体回滚"半边（2026-10-03 P1）：任务跑完想整体退回，逐个文件点回退
 //   不现实。按 dir 前缀圈定范围（与 GET /changes 同口径），逐路径回退到 before_content
 //   （新建文件则删除），同路径历史链由 markChange 一并收口为 reverted。
-router.post('/changes/rollback-all', (req, res) => {
+router.post('/changes/rollback-all', async (req, res) => {
+  const userId = req.user!.userId;
   const dir = typeof req.query.dir === 'string' ? req.query.dir.trim().replace(/[\\/]+$/, '') : '';
   if (!dir) return res.status(400).json({ error: '缺少 dir 参数' });
   let rows: any[] = [];
   try {
-    rows = db.prepare("SELECT id, path, before_content, created_at FROM file_change WHERE status = 'pending' ORDER BY created_at DESC LIMIT 2000").all() as any[];
+    rows = db.prepare(
+      "SELECT id, path, before_content, created_at FROM file_change WHERE user_id = ? AND status = 'pending' ORDER BY created_at DESC LIMIT 2000",
+    ).all(userId) as any[];
   } catch { rows = []; }
   const under = rows.filter((r) => {
     const p = String(r.path || '').replace(/[\\/]+$/, '');
-    return isWithinRoot(p, dir);
+    return inDeviceFilesystem() ? isWithinAnyRoot(p, dir) : isWithinRoot(p, dir);
   });
   // 每个路径取最新一条做回退基准；markChange 会把同路径全部 pending 收口
   const byPath = new Map<string, any>();
@@ -952,14 +1020,14 @@ router.post('/changes/rollback-all', (req, res) => {
   for (const [p, row] of byPath) {
     try {
       if (row.before_content == null) {
-        if (fs.existsSync(p)) fs.unlinkSync(p);
+        if (await platformFs().exists(p).catch(() => false)) await platformFs().remove(p);
         deleted++;
       } else {
-        fs.mkdirSync(path.dirname(p), { recursive: true });
-        writeTextFilePreservingEncoding(p, row.before_content);
+        await platformFs().mkdir(dirnameAnyPath(p));
+        await writeTextFilePreservingEncodingAsync(p, row.before_content);
         reverted++;
       }
-      markChange(row.id, 'reverted');
+      markChange(row.id, 'reverted', userId);
     } catch (e) {
       failed++;
       errors.push(`${p}: ${(e as Error).message}`);
@@ -970,7 +1038,7 @@ router.post('/changes/rollback-all', (req, res) => {
 
 // POST /api/workspace/changes/:id/dismiss —— 忽略：不再提示，不改磁盘
 router.post('/changes/:id/dismiss', (req, res) => {
-  const item = markChange(req.params.id, 'dismissed');
+  const item = markChange(req.params.id, 'dismissed', req.user!.userId);
   if (!item) return res.status(404).json({ error: '记录不存在' });
   res.json({ item });
 });
@@ -994,15 +1062,16 @@ router.post('/changes/:id/dismiss', (req, res) => {
 
 // POST /api/workspace/tasks/:taskId/rollback  { step: number }
 // 把该任务**第 step 步及以后**产生的文件变更整体撤销（恢复到 step 之前的状态）。
-router.post('/tasks/:taskId/rollback', (req, res) => {
+router.post('/tasks/:taskId/rollback', async (req, res) => {
+  const userId = req.user!.userId;
   const taskId = String(req.params.taskId || '');
   const step = Number(req.body?.step);
   if (!taskId) return res.status(400).json({ error: '缺少 taskId' });
   if (!Number.isFinite(step) || step < 0) return res.status(400).json({ error: 'step 需为非负整数' });
 
   const rows = db.prepare(
-    "SELECT id, path, before_content, step FROM file_change WHERE task_id = ? AND status = 'pending' AND step IS NOT NULL AND step >= ? ORDER BY step ASC, created_at ASC",
-  ).all(taskId, step) as Array<{ id: string; path: string; before_content: string | null; step: number }>;
+    "SELECT id, path, before_content, step FROM file_change WHERE user_id = ? AND task_id = ? AND status = 'pending' AND step IS NOT NULL AND step >= ? ORDER BY step ASC, created_at ASC",
+  ).all(userId, taskId, step) as Array<{ id: string; path: string; before_content: string | null; step: number }>;
 
   if (!rows.length) {
     return res.json({ ok: true, reverted: [], note: `该任务在第 ${step} 步及以后没有待处理的文件变更` });
@@ -1021,11 +1090,11 @@ router.post('/tasks/:taskId/rollback', (req, res) => {
     try {
       if (info.before == null) {
         // 新建的文件 → 删除（回到"不存在"）
-        if (fs.existsSync(p)) fs.unlinkSync(p);
+        if (await platformFs().exists(p).catch(() => false)) await platformFs().remove(p);
         reverted.push({ path: p, action: 'deleted' });
       } else {
-        fs.mkdirSync(path.dirname(p), { recursive: true });
-        writeTextFilePreservingEncoding(p, info.before);
+        await platformFs().mkdir(dirnameAnyPath(p));
+        await writeTextFilePreservingEncodingAsync(p, info.before);
         reverted.push({ path: p, action: 'restored' });
       }
     } catch (e) {
@@ -1036,8 +1105,8 @@ router.post('/tasks/:taskId/rollback', (req, res) => {
   // 标记这批记录已回退（失败的也标 —— 它们已经不该再出现在待处理列表里，
   // 否则用户会看到"刚回退过的文件还在提示"，且重复点会覆盖掉刚恢复的内容）
   try {
-    const stmt = db.prepare("UPDATE file_change SET status = 'reverted' WHERE id = ?");
-    for (const id of ids) stmt.run(id);
+    const stmt = db.prepare("UPDATE file_change SET status = 'reverted' WHERE id = ? AND user_id = ?");
+    for (const id of ids) stmt.run(id, userId);
   } catch { /* 标记失败不影响已完成的回退 */ }
 
   res.json({
@@ -1054,12 +1123,13 @@ router.post('/tasks/:taskId/rollback', (req, res) => {
 // GET /api/workspace/tasks/:taskId/checkpoints —— 该任务有哪些"可回退的步"
 // （只列有文件变更的步，供前端做"回滚到第 N 步"的选择器）
 router.get('/tasks/:taskId/checkpoints', (req, res) => {
+  const userId = req.user!.userId;
   const taskId = String(req.params.taskId || '');
   if (!taskId) return res.status(400).json({ error: '缺少 taskId' });
   const rows = db.prepare(
-    "SELECT step, COUNT(*) AS changes, COUNT(DISTINCT path) AS files FROM file_change WHERE task_id = ? AND status = 'pending' AND step IS NOT NULL GROUP BY step ORDER BY step ASC",
-  ).all(taskId) as Array<{ step: number; changes: number; files: number }>;
-  const executionItems = listExecutionCheckpoints(req.user!.userId, taskId);
+    "SELECT step, COUNT(*) AS changes, COUNT(DISTINCT path) AS files FROM file_change WHERE user_id = ? AND task_id = ? AND status = 'pending' AND step IS NOT NULL GROUP BY step ORDER BY step ASC",
+  ).all(userId, taskId) as Array<{ step: number; changes: number; files: number }>;
+  const executionItems = listExecutionCheckpoints(userId, taskId);
   res.json({
     items: rows,
     total: rows.reduce((s, r) => s + r.changes, 0),

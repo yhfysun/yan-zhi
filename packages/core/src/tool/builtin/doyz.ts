@@ -9,8 +9,7 @@ import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
 import { getPythonScript, runPythonScript } from './python-runtime';
 import { capToolOutput } from './output-cap';
-import { resolveToolPath } from './fs-walk';
-import * as path from 'path';
+import { resolveToolPath, stripExtensionPath } from './fs-walk';
 import { toolError } from '../result';
 
 const KINDS = ['document', 'presentation', 'spreadsheet'];
@@ -21,8 +20,7 @@ const CHART_TYPES = [
 
 /** 默认输出路径：沿输入文件同目录、去扩展名后按动作拼后缀 */
 function defaultOut(file: string, ext: string, suffix = ''): string {
-  const base = path.join(path.dirname(file), path.basename(file, path.extname(file)));
-  return `${base}${suffix}.${ext}`;
+  return `${stripExtensionPath(file)}${suffix}.${ext}`;
 }
 
 export class DoyzTool implements BuiltInTool {
@@ -158,7 +156,7 @@ export class DoyzTool implements BuiltInTool {
     }
 
     try {
-      const r = await runPythonScript(script, argv, { timeout: 180000 });
+      const r = await runPythonScript(script, argv, { timeout: 180000, cwd: ctx?.workspaceDir });
       const out = [r.stdout ? capToolOutput(r.stdout) : '', r.stderr ? '[stderr]\n' + capToolOutput(r.stderr) : '']
         .filter(Boolean)
         .join('\n') || '(无输出)';

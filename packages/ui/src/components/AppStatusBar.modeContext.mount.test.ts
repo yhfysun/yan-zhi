@@ -201,14 +201,14 @@ describe('AppStatusBar · 各工作台确实会回填', () => {
 });
 
 describe('AppStatusBar · 页面导航', () => {
-  it('独立功能页显示当前页面，不沿用上一个工作台的工作方式', async () => {
+  it('独立功能页显示当前页面，不沿用上一个工作台的形态', async () => {
     setLead('design-studio', 'human');
     const { app, host } = await mountWith('design-studio', '/browser');
     const text = host.textContent || '';
 
     expect(text).toContain('浏览器');
     expect(text).not.toContain('智造设计');
-    expect(text).not.toContain('工作方式');
+    expect(text).not.toContain('形态');
     app.unmount();
   });
 
@@ -225,7 +225,7 @@ describe('AppStatusBar · 页面导航', () => {
     app.unmount();
   });
 
-  it('回到工作台路由后恢复模式名和工作方式', async () => {
+  it('回到工作台路由后恢复模式名和形态', async () => {
     setLead('career', 'ai');
     const { app, host, router } = await mountWith('career', '/browser');
 
@@ -234,8 +234,8 @@ describe('AppStatusBar · 页面导航', () => {
 
     const text = host.textContent || '';
     expect(text).toContain('求职工作台');
-    expect(text).toContain('工作方式');
-    expect(text).toContain('AI');
+    expect(text).toContain('形态');
+    expect(text).toContain('工作');
     app.unmount();
   });
 });

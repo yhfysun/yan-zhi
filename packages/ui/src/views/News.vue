@@ -162,6 +162,7 @@ import MarketPulse from '../components/news/MarketPulse.vue';
 import NewsQuoteDetail from '../components/news/NewsQuoteDetail.vue';
 import NewsSectorPanel from '../components/news/NewsSectorPanel.vue';
 import { listenMobileTabRoot } from '../composables/mobileTabRoot';
+import './news-app.css';
 
 type ApiResult<T> = { data: T } | { error: string };
 
@@ -670,5 +671,3 @@ onUnmounted(() => {
   clearQuoteHistoryMarker();
 });
 </script>
-
-<style src="./news-app.css"></style>

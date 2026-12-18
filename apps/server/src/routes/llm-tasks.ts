@@ -1,6 +1,7 @@
 // LLM 任务 SSE 路由 —— 前端通过此路由创建任务、订阅事件流、终止任务
 import { Router, Request, Response } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
+import { executionProfileForRequest } from '../execution-profile.js';
 import { db } from '../db.js';
 import { sseStream } from '../services/sse.js';
 import {
@@ -135,6 +136,7 @@ router.post('/tasks', (req: Request, res: Response) => {
       // 越界守卫档位（2026-10-01）：与 workspaceDir 同一条下发通道（同一份设置来源）
       pathGuard: (pathGuard === 'strict' || pathGuard === 'off' || pathGuard === 'ask') ? pathGuard : undefined,
       toolEnv: Object.keys(toolEnv).length ? toolEnv : undefined,
+      executionProfile: executionProfileForRequest(isLoopbackRequest(req)),
       // 运维现场（2026-10-21）：薄描述，服务端回查详情后注入系统提示词。
       // ★ 白名单化 —— 只接受约定字段，防止调用方往系统提示词里塞任意内容。
       opsContext: normalizeOpsContext(opsContext),

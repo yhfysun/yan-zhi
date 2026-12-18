@@ -14,10 +14,13 @@
 //   ④ 两个点至少间隔 0.18s（避免同一击打的双峰）；
 //   ⑤ BPM = 60 / 相邻间隔中位数（仅作展示，不参与切分）。
 
-import path from 'node:path';
-import { tmpdir } from 'node:os';
-import { mkdir, readFile, rm } from 'node:fs/promises';
 import { runCmd } from './exec-cmd.js';
+import {
+  cleanupTempWorkDir,
+  makeTempWorkDir,
+  readAdapterBuffer,
+} from './platform-files.js';
+import { joinAnyPath } from './path-any.js';
 
 export interface BeatDetection {
   /** 节拍时间点（秒，从素材 0 开始） */
@@ -94,11 +97,12 @@ export function detectBeats(pcm: Int16Array, sampleRate: number): BeatDetection 
  * ★ 走临时**文件**而不是 stdout：runCmd 的 stdout 是 utf8 字符串，二进制 PCM 会被破坏。
  */
 export async function analyzeBeats(ffmpegBin: string, file: string): Promise<BeatDetection & { ok: boolean; error?: string }> {
-  const dir = path.join(tmpdir(), `yz-beats-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
-  const raw = path.join(dir, 'pcm.raw');
+  let dir = '';
+  let raw = '';
   const sampleRate = 8000;
   try {
-    await mkdir(dir, { recursive: true });
+    dir = await makeTempWorkDir('beats');
+    raw = joinAnyPath(dir, 'pcm.raw');
     const r = await runCmd(ffmpegBin, [
       '-y', '-v', 'error', '-i', file,
       '-vn', '-ac', '1', '-ar', String(sampleRate), '-f', 's16le', raw,
@@ -111,7 +115,7 @@ export async function analyzeBeats(ffmpegBin: string, file: string): Promise<Bea
         : `解码失败：${raw}`;
       return { ok: false, error: msg, beats: [], bpm: 0, duration: 0 };
     }
-    const buf = await readFile(raw);
+    const buf = await readAdapterBuffer(raw);
     // Buffer → Int16Array（小端；ffmpeg s16le 明确是小端）
     const pcm = new Int16Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.length - (buf.length % 2)));
     const out = detectBeats(pcm, sampleRate);
@@ -119,6 +123,6 @@ export async function analyzeBeats(ffmpegBin: string, file: string): Promise<Bea
   } catch (e: unknown) {
     return { ok: false, error: `节拍分析异常：${e instanceof Error ? e.message : String(e)}`, beats: [], bpm: 0, duration: 0 };
   } finally {
-    await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    await cleanupTempWorkDir(dir);
   }
 }

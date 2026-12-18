@@ -24,6 +24,7 @@ import { resolveToolPath, isAbsolutePath, parseApplyPatch } from '@yan-zhi/core'
 import { permissionDecision, COMMAND_TOOL_NAMES, type PermissionMode } from '../tool-permission.js';
 import { resolveArtifactDirFor } from './artifact-dir.js';
 import { serverState } from '../state.js';
+import { getExecutionProfile, isHostedNetworkProfile, type ExecutionProfile } from '../execution-profile.js';
 
 /** 访问性质：读 / 写（弹窗文案与默认记忆粒度都依赖它） */
 export type PathAction = 'read' | 'write';
@@ -324,6 +325,8 @@ export interface PathGuardInput {
    *   传 `'all'` 时直接放行（调用方通常已整体跳过本守卫）。
    */
   mode?: PermissionMode;
+  /** 任务绑定的服务端执行域；缺省使用进程部署形态。 */
+  executionProfile?: ExecutionProfile;
   /**
    * ★★★ 允许访问的根集合。**必须包含产物目录** ——
    *   产物根 = 空间目录 > 工作目录 > 数据根（services/artifact-dir.ts:100-104），
@@ -348,9 +351,14 @@ export interface PathGuardInput {
  * @param workspaceDir 会话工作目录
  * @param conversationId 会话 id（产物目录按它归档）
  */
-export function allowedRootsFor(workspaceDir?: string | null, conversationId?: string | null): string[] {
+export function allowedRootsFor(
+  workspaceDir?: string | null,
+  conversationId?: string | null,
+  executionProfile: ExecutionProfile = getExecutionProfile(),
+): string[] {
   const roots: string[] = [];
   const ws = (workspaceDir || '').trim();
+  const hosted = isHostedNetworkProfile(executionProfile);
   if (ws) roots.push(ws);
   if (conversationId) {
     for (const category of ['intermediate', 'deliverable', 'upload'] as const) {
@@ -358,15 +366,21 @@ export function allowedRootsFor(workspaceDir?: string | null, conversationId?: s
         const r = resolveArtifactDirFor({ conversationId, category });
         // ★ 用 **root**（产物根）而不是仅具体分类目录：同一根下的其它分类目录也该放行
         //   （否则 file_read 读自己上一轮的 intermediate 会被拦）。
-        if (r.root) roots.push(r.root);
-        if (r.dir) roots.push(r.dir);
+        // 托管网络版只允许会话产物根落在当前用户受管工作区内，防止旧本地会话把宿主机目录带进 allowed roots。
+        if (hosted) {
+          if (r.root && ws && isWithinRoot(r.root, ws)) roots.push(r.root);
+          if (r.dir && ws && isWithinRoot(r.dir, ws)) roots.push(r.dir);
+        } else {
+          if (r.root) roots.push(r.root);
+          if (r.dir) roots.push(r.dir);
+        }
       } catch { /* 解析失败不阻断：少一个根最多多弹一次窗，不会误放行 */ }
     }
   }
   // 兜底：连会话 id 都没有时，至少用全局工作目录/数据根（与 resolveArtifactRoot 同序）。
   // 不加兜底会让"没有任何根"→ checkPathAccess 保守报 need-auth → 所有调用都弹窗。
-  if (roots.length === 0 && ws) roots.push(ws);
-  if (roots.length === 0) {
+  if (!hosted && roots.length === 0 && ws) roots.push(ws);
+  if (!hosted && roots.length === 0) {
     const globalWs = (serverState.workspaceDir || '').trim();
     if (globalWs) roots.push(globalWs);
   }
@@ -375,7 +389,7 @@ export function allowedRootsFor(workspaceDir?: string | null, conversationId?: s
 
 export type PathGuardVerdict =
   | { kind: 'allow' }
-  | { kind: 'need-auth'; items: PathAccessItem[] };
+  | { kind: 'need-auth'; items: PathAccessItem[]; hostedHardDeny?: boolean };
 
 /**
  * 判定一次工具调用是否需要用户授权。
@@ -387,7 +401,15 @@ export type PathGuardVerdict =
  *   —— 逐个弹是体验灾难（本项目既有约定：一次问全，不要挤牙膏）。
  */
 export function checkPathAccess(input: PathGuardInput): PathGuardVerdict {
-  const { toolName, args, workspaceDir, allowedRoots, authorizedDirs = [], mode = 'default' } = input;
+  const {
+    toolName,
+    args,
+    workspaceDir,
+    allowedRoots,
+    authorizedDirs = [],
+    mode = 'default',
+    executionProfile = getExecutionProfile(),
+  } = input;
   const roots = [...allowedRoots, ...authorizedDirs].filter((r): r is string => !!r && !!r.trim());
 
   // 命令类：抽不到路径 → 整条命令授权（调用方按会话记「首次授权」）
@@ -404,6 +426,7 @@ export function checkPathAccess(input: PathGuardInput): PathGuardVerdict {
         // 授权卡要能看到"这条命令在哪个目录跑"；命令类工具省略 cwd 时默认工作目录
         ...commandExecutionScope(args, roots, workspaceDir || ''),
       }],
+      ...(isHostedNetworkProfile(executionProfile) ? { hostedHardDeny: true } : {}),
     };
   }
 
@@ -413,7 +436,11 @@ export function checkPathAccess(input: PathGuardInput): PathGuardVerdict {
     // 没有任何允许根（未设工作目录且产物解析失败）→ 不能"默认全放行"，
     // 也不能"全部拦死"（会把整个应用卡住）。交由调用方按策略处理：
     // 这里保守报 need-auth，让调用方在"无人值守"时明确拒绝、有前端时问用户。
-    return { kind: 'need-auth', items };
+    return {
+      kind: 'need-auth',
+      items,
+      ...(isHostedNetworkProfile(executionProfile) ? { hostedHardDeny: true } : {}),
+    };
   }
   // ★ 这里只回答**位置**问题（界内/越界），动作级审批已由 checkToolPermission 处理过。
   //   所以固定用 action='read' 过矩阵：否则 readonly 下"界内写"会在这里**二次弹窗**
@@ -424,7 +451,11 @@ export function checkPathAccess(input: PathGuardInput): PathGuardVerdict {
     return permissionDecision(mode, 'read', scope) === 'ask';
   });
   if (needAuth.length === 0) return { kind: 'allow' };
-  return { kind: 'need-auth', items: needAuth };
+  return {
+    kind: 'need-auth',
+    items: needAuth,
+    ...(isHostedNetworkProfile(executionProfile) ? { hostedHardDeny: true } : {}),
+  };
 }
 
 /** 把命令类工具的入参压成一行给用户过目（截断防超长）；危险命令判定也用它做扫描文本 */

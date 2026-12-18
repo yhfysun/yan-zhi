@@ -6,7 +6,7 @@
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
 import { toolError } from '../result';
-import { summarizeEnvelope, writeDataEnvelope } from './data-artifact';
+import { summarizeEnvelope, writeDataEnvelopeOnSurface } from './data-artifact';
 
 const DEFAULT_SIZE = 500;
 
@@ -37,7 +37,7 @@ export class DataSaveTool implements BuiltInTool {
       const workspaceDir = (ctx?.workspaceDir || '').trim();
       if (!workspaceDir) return toolError('Error: 没有会话工作目录，无法落盘数据文件');
       const size = Number(args.size);
-      const { dataPath, envelope } = writeDataEnvelope(
+      const { dataPath, envelope } = await writeDataEnvelopeOnSurface(
         workspaceDir,
         String(args.name || ''),
         {

@@ -29,6 +29,8 @@ import {
   desktopCapabilityAvailable,
   callDesktopCapability,
 } from './plugins/desktop-capability.js';
+import { isHostedNetworkProfile } from './execution-profile.js';
+import { currentRequestExecutionProfile } from './services/request-provenance.js';
 
 const logger = createLogger('browser-bridge');
 
@@ -64,6 +66,8 @@ export const READONLY_BRIDGE_ACTIONS = new Set([
 export function browserBridgeAvailable(userId = 'guest'): boolean {
   if (bridgeMode() === 'off') return false;
   if (desktopCapabilityAvailable(userId, 'browser')) return true;
+  // 网络部署不得把后端环境里的旧式本机 bridge URL 当作可用执行面。
+  if (isHostedNetworkProfile() || currentRequestExecutionProfile() === 'hosted_network') return false;
   return !!(process.env.YZ_BROWSER_BRIDGE_URL && process.env.YZ_BROWSER_BRIDGE_TOKEN);
 }
 
@@ -128,6 +132,11 @@ export async function callBrowserBridgeRaw(
       conversationId: convId,
       timeoutMs,
     });
+  }
+  if (isHostedNetworkProfile() || currentRequestExecutionProfile() === 'hosted_network') {
+    const err = new Error('网络版浏览器自动化只允许在已绑定的本机壳执行，不能回落到 Web 后端旧式浏览器桥');
+    (err as any).bridgeTransport = true;
+    throw err;
   }
   const url = process.env.YZ_BROWSER_BRIDGE_URL as string;
   const token = process.env.YZ_BROWSER_BRIDGE_TOKEN as string;

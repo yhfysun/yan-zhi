@@ -21,10 +21,14 @@ import {
 } from './game-project-store.js';
 import {
   deleteProjectFile,
+  deleteProjectWorkspaceSnapshot,
   gameProjectDir,
   listProjectFiles,
   projectFileExists,
   readProjectFile,
+  readProjectWorkspaceSnapshot,
+  saveProjectWorkspaceSnapshot,
+  workspaceUsesControlPlaneStore,
   writeProjectFiles,
   writeProjectFilesBulk,
   type WorkspaceFileInput,
@@ -48,6 +52,10 @@ function versionsDir(projectId: string): string {
 
 /** 把当前工作区文件快照到 versions/<rev>/（排除 versions/ 自身与临时文件；game.json 由清单层管） */
 function snapshotRevision(projectId: string, revision: number): void {
+  if (workspaceUsesControlPlaneStore()) {
+    saveProjectWorkspaceSnapshot(projectId, revision);
+    return;
+  }
   const target = path.join(versionsDir(projectId), String(revision));
   const projectDir = gameProjectDir(projectId);
   fs.rmSync(target, { recursive: true, force: true });
@@ -61,6 +69,9 @@ function snapshotRevision(projectId: string, revision: number): void {
 }
 
 function readSnapshot(projectId: string, revision: number): WorkspaceFileInput[] {
+  if (workspaceUsesControlPlaneStore()) {
+    return readProjectWorkspaceSnapshot(projectId, revision);
+  }
   const dir = path.join(versionsDir(projectId), String(revision));
   if (!fs.existsSync(dir)) {
     throw new GameStoreError('NOT_FOUND', `版本快照不存在：revision ${revision}`);
@@ -149,7 +160,8 @@ export function writeProjectRevision(input: WriteProjectRevisionInput): { revisi
       } catch { /* 回滚尽力而为 */ }
     }
     try {
-      fs.rmSync(path.join(versionsDir(input.projectId), String(nextRevision)), { recursive: true, force: true });
+      if (workspaceUsesControlPlaneStore()) deleteProjectWorkspaceSnapshot(input.projectId, nextRevision);
+      else fs.rmSync(path.join(versionsDir(input.projectId), String(nextRevision)), { recursive: true, force: true });
     } catch { /* 尽力清理 */ }
     throw error;
   }

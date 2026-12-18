@@ -5,19 +5,22 @@
 #
 # ★ files: 段必须与 full.yml 保持同步（main.cjs 顶层 require 的每个 .cjs 都要登记，
 #   漏登记 = 打包版启动即崩，见 packaged-entry-modules.test.cjs 的守门注释）。
-appId: com.yanzhi.shell
-productName: yan-zhi-shell
+appId: com.yanzhi.network
+productName: yan-zhi-network
 directories:
   output: ${env.YZ_OUTPUT_DIR}
 npmRebuild: false
 asar: true
 afterPack: ./electron-builder.after-pack.cjs
 files:
-  - dist/**/*
+  # 主工作台和素材从远程按需加载；只带远控采集页/悬浮卡片所需的最小运行代码。
+  - shell-dist/**/*
   - main.cjs
   - web-dist.cjs
   - local-capabilities.bundle.cjs
   - desktop-capability-relay.cjs
+  - device-capability-runtime.cjs
+  - external-chrome-adapter.cjs
   - export-shell.cjs
   - preload.cjs
   - browser-preload.cjs
@@ -84,7 +87,7 @@ nsis:
   allowElevation: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: 言智壳
+  shortcutName: 言智网络版
   installerIcon: ../../assets/icons/icon.ico
   uninstallerIcon: ../../assets/icons/icon.ico
   artifactName: ${productName}-Setup-${version}-${arch}${env.YZ_ARTIFACT_SUFFIX}.${ext}

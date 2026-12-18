@@ -8,7 +8,7 @@
 -->
 <template>
   <div class="web-root">
-    <WebTopBar v-if="!isBareRoute && !mobileShell" />
+    <WebTopBar v-if="!isBareRoute && !mobileShell && !isAuthRoute" />
     <div class="web-body">
       <SharedApp />
     </div>
@@ -25,6 +25,8 @@ import { useMobileShell } from '@yan-zhi/ui/composables/useMobileShell';
 const route = useRoute();
 /** 独立窗口视图：不套应用顶栏（与 packages/ui 的 App.vue 同一判定口径） */
 const isBareRoute = computed(() => route.meta?.bare === true);
+/** 企业登录/初始化页使用完整品牌页，不叠桌面端全局导航。 */
+const isAuthRoute = computed(() => route.name === 'login' || route.name === 'setup');
 /** Web 窄屏与 Capacitor 共用同一套移动壳；宽屏仍保留桌面 WebTopBar。 */
 const mobileShell = useMobileShell();
 </script>

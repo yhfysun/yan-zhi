@@ -7,7 +7,7 @@
 //   DELETE /api/design/floorplans/:id        删除
 
 import { Router, type Request, type Response } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import {
   createFloorplan,
   deleteFloorplan,
@@ -19,6 +19,10 @@ import { floorplanInputFromSvg } from '@yan-zhi/shared';
 import type { DesignFloorplanQuery } from '@yan-zhi/shared';
 import { rasterFloorplanSvg } from '../services/design-raster-floorplan-ai.js';
 import { renderHtmlToPdf, type PdfPaperFormat } from '../services/design-drawing-pdf.js';
+import {
+  executionProfileForRequest,
+  isHostedNetworkProfile,
+} from '../execution-profile.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -193,6 +197,13 @@ router.post('/import-raster', async (req: Request, res: Response) => {
 
 // 服务端图集直出 PDF：前端把已生成的"打印就绪 HTML"POST 过来，Chromium 渲染成真 PDF 下载。
 router.post('/export-pdf', async (req: Request, res: Response) => {
+  if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+    res.status(403).json({
+      error: '网络版禁止在 Web 后端启动 Chromium 生成 PDF；请在本地桌面版导出，或后续使用隔离 worker。',
+      code: 'HOSTED_PLAYWRIGHT_PDF_DISABLED',
+    });
+    return;
+  }
   const body = (req.body ?? {}) as Record<string, unknown>;
   const html = typeof body.html === 'string' ? body.html : '';
   if (!html.trim()) {

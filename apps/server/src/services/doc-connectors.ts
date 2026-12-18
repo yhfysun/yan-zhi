@@ -4,6 +4,7 @@
 // ★ schema 用「映射/采样」推导：ES 读 _mapping；Mongo 采样 50 条文档拍平嵌套字段。
 import type { Connector, ParamQueryResult, QueryResult, SchemaColumn, SchemaTable, TestResult } from './connector.js';
 import { inferDocSchema } from './doc-schema.js';
+import { fetchOutbound, readResponseBytesLimited } from './outbound-url.js';
 
 export interface DocConnectorConfig {
   url: string;
@@ -62,12 +63,16 @@ export class ElasticConnector implements Connector {
   constructor(cfg: DocConnectorConfig) { this.cfg = cfg; }
 
   private async request(pathname: string, init: RequestInit = {}): Promise<any> {
-    const r = await fetch(`${this.cfg.url.replace(/\/+$/, '')}${pathname}`, {
-      ...init,
-      headers: { 'Content-Type': 'application/json', ...authHeader(this.cfg), ...(init.headers as any || {}) },
-      signal: timeoutSignal(this.cfg.timeoutMs || DEFAULT_TIMEOUT),
-    });
-    const text = await r.text();
+    const r = await fetchOutbound(
+      `${this.cfg.url.replace(/\/+$/, '')}${pathname}`,
+      {
+        ...init,
+        headers: { 'Content-Type': 'application/json', ...authHeader(this.cfg), ...(init.headers as any || {}) },
+        signal: timeoutSignal(this.cfg.timeoutMs || DEFAULT_TIMEOUT),
+      },
+      { allowPrivate: true, label: 'Elasticsearch 地址' },
+    );
+    const text = (await readResponseBytesLimited(r, 8 * 1024 * 1024)).toString('utf8');
     if (!r.ok) throw new Error(`Elasticsearch HTTP ${r.status}: ${text.slice(0, 300)}`);
     try { return text ? JSON.parse(text) : {}; } catch { return {}; }
   }

@@ -216,6 +216,10 @@ function start() {
       const port = server.address().port;
       state.url = `http://127.0.0.1:${port}`;
       state.startedAt = Date.now();
+      // P1a: initialize chrome adapter WS endpoint on this server
+      if (deps.initChromeAdapter) {
+        try { deps.initChromeAdapter(server, { log: deps.log, warn: deps.warn, validToken: (t) => t === state.token }); } catch (e) { deps.warn('[bridge] chrome-adapter init failed: ' + e.message); }
+      }
       // ★★★ 日志**绝不含 token**（连长度也不打）—— 日志常被用户贴出来排障。
       deps.log(`[bridge] 已启动（档位 ${mode}）: ${state.url}${BRIDGE_PATH} —— 凭据仅在本进程内存，不落盘、不进日志`);
       resolveStart(state);
@@ -249,6 +253,7 @@ function envForServer() {
 
 /** 关闭（app will-quit 调用）；端口自动分配 ⇒ 无需处理残留占用 */
 function close() {
+  if (deps && deps.closeChromeAdapter) { try { deps.closeChromeAdapter(); } catch { /* ignore */ } }
   if (!server) return;
   try { server.close(); } catch { /* ignore */ }
   try { server.closeAllConnections?.(); } catch { /* ignore */ }

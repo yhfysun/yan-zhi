@@ -28,8 +28,29 @@ import {
 } from '../services/diff-compare.js';
 import { diffStatLines } from '../services/hunk-apply.js';
 import { resolveInside } from '../services/workspace-tree.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
 
 const router = Router();
+router.use(authMiddleware);
+
+// /compare、/file、/merge、/write、/raw、/stat、/stats 都直接按绝对路径读写后端文件。
+// 托管网络版只保留数据库里的对比历史；宿主机路径能力等壳端桥接完成后再开放。
+router.use((req, res, next) => {
+  if (req.path.startsWith('/sessions')) {
+    next();
+    return;
+  }
+  const profile = executionProfileForRequest(isLoopbackRequest(req));
+  if (!isHostedNetworkProfile(profile)) {
+    next();
+    return;
+  }
+  res.status(403).json({
+    error: '网络版禁止对比中心直接读写 Web 后端宿主机文件；请使用受管工作区或绑定本机执行端。',
+    code: 'HOSTED_LOCAL_SURFACE_DISABLED',
+  });
+});
 
 /** 引用：四态之一 */
 export interface DiffRef {

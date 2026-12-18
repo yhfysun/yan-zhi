@@ -14,6 +14,8 @@ import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
 import { authMiddleware } from '../auth.js';
 import { db } from '../db.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
+import { assertSafeOutboundUrl, fetchOutbound } from '../services/outbound-url.js';
 
 export interface MarketplaceSourcesOptions {
   /** remote_marketplace.type 过滤值 */
@@ -82,11 +84,18 @@ function writeCache(remoteId: string, itemType: string, key: string, data: unkno
 
 interface RemoteResult { ok: boolean; status: number; data: any; }
 
-async function fetchRemote(url: string, init?: RequestInit): Promise<RemoteResult> {
+async function fetchRemote(
+  url: string,
+  init: RequestInit | undefined,
+  profile: ReturnType<typeof requestExecutionProfile>,
+): Promise<RemoteResult> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
   try {
-    const resp = await fetch(url, { ...(init || {}), signal: ctrl.signal });
+    const resp = await fetchOutbound(url, { ...(init || {}), signal: ctrl.signal }, {
+      profile,
+      label: '远程商城地址',
+    });
     const data = await resp.json().catch(() => null);
     return { ok: resp.ok, status: resp.status, data };
   } finally {
@@ -99,7 +108,12 @@ async function fetchRemote(url: string, init?: RequestInit): Promise<RemoteResul
  * 返回 null 表示既没拉到也没有缓存可兜底，由调用方按原逻辑报错。
  */
 async function readThroughCache(
-  s: any, itemType: string, key: string, url: string, init?: RequestInit,
+  s: any,
+  itemType: string,
+  key: string,
+  url: string,
+  init: RequestInit | undefined,
+  profile: ReturnType<typeof requestExecutionProfile>,
 ): Promise<{ data: any; fromCache: boolean; stale: boolean; status?: number } | null> {
   const hit = readCache(s.id, itemType, key);
   const fresh = hit && Date.now() - hit.cachedAt < CACHE_TTL_MS;
@@ -107,7 +121,7 @@ async function readThroughCache(
 
   let lastStatus: number | undefined;
   try {
-    const r = await fetchRemote(url, init);
+    const r = await fetchRemote(url, init, profile);
     lastStatus = r.status;
     if (r.ok && r.data != null) {
       writeCache(s.id, itemType, key, r.data);
@@ -130,17 +144,31 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
     res.json({ data: rows });
   });
 
-  router.post('/', (req: Request, res: Response) => {
+  router.post('/', async (req: Request, res: Response) => {
     const { name, baseUrl, authType, authConfig } = req.body || {};
     if (!name || !baseUrl) { res.status(400).json({ error: 'name, baseUrl 为必填项' }); return; }
+    try {
+      await assertSafeOutboundUrl(String(baseUrl), requestExecutionProfile(req), '远程源地址');
+    } catch (error) {
+      res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+      return;
+    }
     const id = uuid(); const now = Date.now();
     db.prepare('INSERT INTO remote_marketplace (id, user_id, name, type, base_url, auth_type, auth_config_enc, enabled, created_at) VALUES (?,?,?,?,?,?,?,1,?)').run(id, req.user!.userId, name, type, baseUrl, authType || 'none', authConfig ? JSON.stringify(authConfig) : null, now);
     res.json({ data: db.prepare('SELECT id, name, base_url, auth_type, enabled, created_at FROM remote_marketplace WHERE id = ?').get(id) });
   });
 
-  router.patch('/:id', (req: Request, res: Response) => {
+  router.patch('/:id', async (req: Request, res: Response) => {
     const e = db.prepare(`SELECT * FROM remote_marketplace WHERE id = ? AND user_id = ? AND type='${type}'`).get(req.params.id, req.user!.userId) as any;
     if (!e) { res.status(404).json({ error: '远程源不存在' }); return; }
+    if (req.body.baseUrl !== undefined) {
+      try {
+        await assertSafeOutboundUrl(String(req.body.baseUrl), requestExecutionProfile(req), '远程源地址');
+      } catch (error) {
+        res.status(400).json({ error: error instanceof Error ? error.message : String(error) });
+        return;
+      }
+    }
     const sets: string[] = []; const vals: any[] = [];
     if (req.body.name !== undefined) { sets.push('name = ?'); vals.push(req.body.name); }
     if (req.body.baseUrl !== undefined) { sets.push('base_url = ?'); vals.push(req.body.baseUrl); }
@@ -165,7 +193,11 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
     if (!s) { res.status(404).json({ error: '远程源不存在' }); return; }
     try {
       const ctrl = new AbortController(); const t = setTimeout(() => ctrl.abort(), 10000);
-      const resp = await fetch(`${marketApiBase(s.base_url)}/api/marketplace`, { headers: authHeaders(s), signal: ctrl.signal });
+      const resp = await fetchOutbound(
+        `${marketApiBase(s.base_url)}/api/marketplace`,
+        { headers: authHeaders(s), signal: ctrl.signal },
+        { profile: requestExecutionProfile(req), label: '远程商城地址' },
+      );
       clearTimeout(t);
       if (!resp.ok) { res.json({ ok: false, error: `连接失败，状态码: ${resp.status}` }); return; }
       res.json({ ok: true, info: await resp.json() });
@@ -178,7 +210,7 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
     const page = req.query.page || 1; const pageSize = req.query.pageSize || 20;
     const r = await readThroughCache(s, type, cacheKeyOf('list', String(page), String(pageSize)),
       `${marketApiBase(s.base_url)}/api/marketplace/${itemPath}?page=${page}&pageSize=${pageSize}`,
-      { headers: authHeaders(s) });
+      { headers: authHeaders(s) }, requestExecutionProfile(req));
     if (!r) { res.status(502).json({ success: false, error: '远程源不可用，且本地没有可用缓存' }); return; }
     res.json({ ...r.data, cached: r.fromCache, stale: r.stale });
   });
@@ -189,7 +221,7 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
     if (!s) { res.status(404).json({ error: '远程源不存在' }); return; }
     const r = await readThroughCache(s, type, 'categories',
       `${marketApiBase(s.base_url)}/api/marketplace/${itemPath}/categories`,
-      { headers: authHeaders(s) });
+      { headers: authHeaders(s) }, requestExecutionProfile(req));
     if (!r) { res.status(502).json({ success: false, error: '远程源不可用，且本地没有可用缓存' }); return; }
     res.json({ ...r.data, cached: r.fromCache, stale: r.stale });
   });
@@ -199,7 +231,7 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
     if (!s) { res.status(404).json({ error: '远程源不存在' }); return; }
     const r = await readThroughCache(s, type, cacheKeyOf('item', req.params.itemId),
       `${marketApiBase(s.base_url)}/api/marketplace/${itemPath}/${encodeURIComponent(req.params.itemId)}`,
-      { headers: authHeaders(s) });
+      { headers: authHeaders(s) }, requestExecutionProfile(req));
     if (!r) { res.status(502).json({ success: false, error: '远程源不可用，且本地没有可用缓存' }); return; }
     res.json({ ...r.data, cached: r.fromCache, stale: r.stale });
   });
@@ -218,10 +250,10 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
     if (!s) { res.status(404).json({ error: '远程源不存在' }); return; }
     try {
       const page = req.query.page || 1; const pageSize = req.query.pageSize || 20;
-      const resp = await fetch(`${marketApiBase(s.base_url)}/api/marketplace/${itemPath}/search?page=${page}&pageSize=${pageSize}`, {
+      const resp = await fetchOutbound(`${marketApiBase(s.base_url)}/api/marketplace/${itemPath}/search?page=${page}&pageSize=${pageSize}`, {
         method: 'POST', headers: { ...authHeaders(s), 'Content-Type': 'application/json' },
         body: JSON.stringify(req.body || {}),
-      });
+      }, { profile: requestExecutionProfile(req), label: '远程商城地址' });
       if (!resp.ok) { res.status(resp.status).json({ success: false, error: `远程源返回状态码: ${resp.status}` }); return; }
       res.json(await resp.json());
     } catch (err: unknown) { res.status(502).json({ success: false, error: err instanceof Error ? err.message : String(err) }); }
@@ -234,9 +266,9 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
     if (!itemId) { res.status(400).json({ error: `${itemIdField} 为必填项` }); return; }
     try {
       // 调用远程 install 端点（POST），既获取完整定义又递增远程安装计数
-      const resp = await fetch(`${marketApiBase(s.base_url)}/api/marketplace/${itemPath}/${encodeURIComponent(itemId)}/install`, {
+      const resp = await fetchOutbound(`${marketApiBase(s.base_url)}/api/marketplace/${itemPath}/${encodeURIComponent(itemId)}/install`, {
         method: 'POST', headers: { ...authHeaders(s), 'Content-Type': 'application/json' },
-      });
+      }, { profile: requestExecutionProfile(req), label: '远程商城地址' });
       const data = await resp.json();
       if (!data.success || !data.data) { res.status(404).json({ error: `远程${itemPath.slice(0, -1)}不存在` }); return; }
       await opts.saveItem({ item: data.data, sourceId: req.params.id, userId: req.user!.userId, res });

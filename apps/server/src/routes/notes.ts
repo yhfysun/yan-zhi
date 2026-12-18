@@ -3,7 +3,8 @@
 import { raw, Router, type Request, type Response } from 'express';
 import { rm } from 'node:fs/promises';
 import { v4 as uuid } from 'uuid';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
 import { db } from '../db.js';
 import { createTask } from '../llm-task-manager.js';
 import { getDefaultModel } from '../services/im.js';
@@ -324,6 +325,13 @@ router.post('/media/audio', raw({ type: () => true, limit: '512mb' }), (req: Req
 // POST /api/notes/transcribe { url, model?, language? } —— 录音落盘后走本机 Whisper.cpp。
 router.post('/transcribe', async (req: Request, res: Response) => {
   try {
+    if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止在 Web 后端执行 Whisper 转写；请在本地桌面版或绑定壳执行。',
+        code: 'HOSTED_NOTES_TRANSCRIBE_DISABLED',
+      });
+      return;
+    }
     const url = String(req.body?.url || '');
     const file = resolveNoteAudioFile(url);
     const result = await transcribeAudioFile(file, {
@@ -350,6 +358,13 @@ router.post('/transcribe', async (req: Request, res: Response) => {
 // POST /api/notes/transcribe/setup —— 用户明确点击后才下载首次所需的本机转写运行环境。
 router.post('/transcribe/setup', async (req: Request, res: Response) => {
   try {
+    if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止在 Web 后端下载安装 ffmpeg/whisper；请在绑定壳自行安装。',
+        code: 'HOSTED_NOTES_SETUP_DISABLED',
+      });
+      return;
+    }
     const model = String(req.body?.model || DEFAULT_WHISPER_MODEL);
     let ffmpeg = await resolveFfmpeg();
     if (!ffmpeg.ok) {
@@ -435,6 +450,7 @@ router.post('/meeting-followup', (req, res) => {
       conversationId: convId, userId,
       platformId: model.platformId, modelId: model.modelId,
       userContent, agentId: 'a_default_assistant', origin: 'notes',
+      executionProfile: executionProfileForRequest(isLoopbackRequest(req)),
     });
     res.json({ data: { conversationId: convId, taskId, title: convTitle } });
   } catch (e: any) {

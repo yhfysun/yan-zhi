@@ -4,9 +4,12 @@
       <div v-if="modelValue" class="mnav-mask" @click="close">
         <nav class="mnav-panel" role="dialog" aria-modal="true" aria-label="更多功能" @click.stop>
           <header class="mnav-head">
-            <span class="mnav-brand">言</span>
+            <span class="mnav-brand" :class="{ 'has-logo': !!brandLogo }">
+              <img v-if="brandLogo" :src="brandLogo" :alt="brandName" />
+              <template v-else>言</template>
+            </span>
             <div>
-              <strong>言智</strong>
+              <strong>{{ brandName }}</strong>
               <small>工作入口与偏好</small>
             </div>
             <button type="button" class="mnav-close" aria-label="关闭更多功能" @click="close">
@@ -52,12 +55,12 @@
             <span class="mnav-avatar">{{ accountInitial }}</span>
             <span class="mnav-account-copy">
               <strong>{{ accountName }}</strong>
-              <small>{{ isLocalClient ? '本机单用户工作区' : authStore.isLoggedIn ? '团队账号' : '未登录' }}</small>
+              <small>{{ authStore.isPersonalEdition ? '本地个人版' : authStore.isLoggedIn ? (authStore.workspace?.name || '企业空间') : '未登录' }}</small>
             </span>
-            <button v-if="authStore.isLoggedIn && !isLocalClient" type="button" class="mnav-login" @click="logout">
+            <button v-if="authStore.isLoggedIn" type="button" class="mnav-login" @click="logout">
               退出
             </button>
-            <button v-else-if="!isLocalClient" type="button" class="mnav-login" @click="go('/login')">
+            <button v-else-if="authStore.authRequired" type="button" class="mnav-login" @click="go('/login')">
               登录
             </button>
           </div>
@@ -68,7 +71,7 @@
 </template>
 
 <script setup lang="ts">
-import type { Component } from 'vue';
+import { computed, type Component } from 'vue';
 import {
   ArrowRight,
   Close,
@@ -79,12 +82,16 @@ import {
   Sunny,
   Timer,
   Tools,
+  Message,
 } from '@element-plus/icons-vue';
 import { useRouter } from 'vue-router';
 import { useChat } from '../composables/chat/useChat';
 import { useAuthStore } from '../stores/auth';
 import { useSettingsStore } from '../stores/settings';
 import { isLocalClient } from '../api/client';
+import { resolveWorkspaceAssetUrl } from '../api/workspace';
+import { openFeedbackDialog } from '../composables/useFeedbackDialog';
+import { useNetworkEdition } from '../composables/useNetworkEdition';
 
 defineProps<{ modelValue: boolean }>();
 
@@ -94,8 +101,11 @@ const router = useRouter();
 const chat = useChat();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
+const { isNetworkEdition } = useNetworkEdition();
+const brandLogo = computed(() => resolveWorkspaceAssetUrl(authStore.workspace?.logoUrl));
+const brandName = computed(() => authStore.workspace?.name || '言智');
 
-const accountName = authStore.isLoggedIn && !isLocalClient
+const accountName = authStore.isLoggedIn
   ? authStore.user?.username || '账号'
   : '本机';
 const accountInitial = accountName.slice(0, 1).toUpperCase();
@@ -137,12 +147,35 @@ interface DrawerItem {
   run: () => void;
 }
 
-const workItems: DrawerItem[] = [
+const compactEnterpriseMember = computed(
+  () => authStore.isLoggedIn && !authStore.isPersonalEdition && !authStore.isSuperAdmin && !authStore.isTenantAdmin,
+);
+
+const allWorkItems = computed<DrawerItem[]>(() => [
   { key: 'space', label: '空间与任务', desc: '切换空间，回到最近任务', icon: FolderOpened, run: () => goChatTab('chat') },
   { key: 'cron', label: '定时任务', desc: '查看计划运行与历史结果', icon: Timer, run: () => goChatTab('task') },
   { key: 'tools', label: '技能与工具', desc: '管理 Skill、连接和自动能力', icon: Tools, run: () => go('/tools') },
   { key: 'files', label: '文件与产物', desc: '查看页面资产和工作文件', icon: Files, run: () => go('/page-assets') },
-];
+  ...(authStore.isTenantAdmin && !authStore.isPersonalEdition
+    ? [{ key: 'workspace', label: '企业空间', desc: '企业品牌、模块与成员管理', icon: Setting, run: () => go('/admin/workspace') }]
+    : []),
+  ...(isNetworkEdition.value && (authStore.isLoggedIn || isLocalClient)
+    ? [{
+        key: 'feedback',
+        label: '问题反馈',
+        desc: '提交问题、建议与截图',
+        icon: Message,
+        run: () => {
+          close();
+          openFeedbackDialog();
+        },
+      }]
+    : []),
+]);
+const workItems = computed<DrawerItem[]>(() => {
+  if (!compactEnterpriseMember.value) return allWorkItems.value;
+  return allWorkItems.value.filter((item) => item.key === 'space' || item.key === 'feedback');
+});
 </script>
 
 <style scoped>
@@ -182,12 +215,26 @@ const workItems: DrawerItem[] = [
   width: 44px;
   height: 44px;
   place-items: center;
+  overflow: hidden;
   border-radius: 13px;
   background: var(--color-text);
   color: var(--color-surface);
   font-family: var(--font-display);
   font-size: 20px;
   font-weight: 700;
+}
+
+.mnav-brand.has-logo {
+  padding: 3px;
+  background: var(--color-surface-hover);
+}
+
+.mnav-brand img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 10px;
+  object-fit: contain;
 }
 
 .mnav-head strong,

@@ -12,6 +12,7 @@
 // 凭据存放：加密后存在店铺连接的 secretEnc 里（JSON 字符串，经 utils/crypto 加密）。
 //   本模块不碰数据库、不落盘、不打印凭据。
 import crypto from 'node:crypto';
+import { fetchOutbound } from './outbound-url.js';
 
 /** SP-API 凭据（写进店铺连接的 secretEnc，整体加密） */
 export interface AmazonSpApiCreds {
@@ -86,7 +87,7 @@ async function fetchWithTimeout(url: string, init: RequestInit, ms = 15000): Pro
   const ac = new AbortController();
   const t = setTimeout(() => ac.abort(), ms);
   try {
-    return await fetch(url, { ...init, signal: ac.signal });
+    return await fetchOutbound(url, { ...init, signal: ac.signal }, { label: '亚马逊 API 地址' });
   } finally {
     clearTimeout(t);
   }

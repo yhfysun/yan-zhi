@@ -19,6 +19,21 @@ import { callMcpTool, loadServer, getToolsFromDb, mcpShortIdOf } from './mcp/cli
 import { executeApiTool } from './mcp/api-tool-executor.js';
 import { createLogger } from './services/logger.js';
 import { submitMemoryCandidates } from './services/memory-candidates.js';
+import {
+  getExecutionProfile,
+  hostedWorkspaceRootForUser,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from './execution-profile.js';
+import { conversationExecutionProfile } from './services/conversation-execution-profile.js';
+import { allowedRootsForUser } from './services/allowed-roots.js';
+import { checkToolPermission } from './tool-permission.js';
+import {
+  desktopDeviceCapabilities,
+  desktopDeviceConnectionId,
+  desktopWorkspaceRoot,
+} from './plugins/desktop-capability.js';
+import { deviceBridgeRequirements, runWithDeviceExecution } from './services/device-execution.js';
 const logger = createLogger('workflow-runner');
 
 export interface WorkflowAgentDef {
@@ -71,6 +86,7 @@ interface WorkflowRunState {
   id: string;
   userId: string;
   agentId: string;
+  executionProfile: ExecutionProfile;
   /** aborted = 用户主动取消；paused = 单节点调试停在断点（均可继续/重跑） */
   status: 'running' | 'completed' | 'failed' | 'aborted' | 'paused';
   seq: number;
@@ -285,9 +301,17 @@ class OutputNodeHandler implements NodeHandler {
   }
 }
 
+function workflowProfileOf(ctx: RunContext): ExecutionProfile {
+  const raw = ctx.inputs?.__executionProfile;
+  return raw === 'hosted_network' || raw === 'local_desktop' ? raw : getExecutionProfile();
+}
+
 class CodeNodeHandler implements NodeHandler {
   type = 'code';
   async execute(config: Record<string, unknown>, ctx: RunContext): Promise<NodeResult> {
+    if (isHostedNetworkProfile(workflowProfileOf(ctx))) {
+      throw new Error('网络版禁止执行工作流代码节点（new Function 不是安全沙箱）；请改走绑定本机执行端或隔离 worker');
+    }
     const expr = (config.expression as string) || 'return null;';
     const nodeId = (config[NODE_ID_KEY] as string) || '';
     try {
@@ -310,6 +334,9 @@ class CodeNodeHandler implements NodeHandler {
 class ConditionNodeHandler implements NodeHandler {
   type = 'condition';
   async execute(config: Record<string, unknown>, ctx: RunContext): Promise<NodeResult> {
+    if (isHostedNetworkProfile(workflowProfileOf(ctx))) {
+      throw new Error('网络版禁止执行工作流条件表达式节点（new Function 不是安全沙箱）');
+    }
     const expr = (config.expression as string) || 'return true;';
     try {
       const fn = new Function('ctx', expr);
@@ -332,6 +359,9 @@ class LoopNodeHandler implements NodeHandler {
     const arr: unknown[] = Array.isArray(source) ? source : (source ? [source] : []);
     const results: unknown[] = [];
     if (bodyExpr) {
+      if (isHostedNetworkProfile(workflowProfileOf(ctx))) {
+        throw new Error('网络版禁止执行工作流循环表达式节点（new Function 不是安全沙箱）');
+      }
       try {
         const fn = new Function('ctx', `"use strict"; const window=void 0,document=void 0,fetch=void 0; return (function(ctx){ ${bodyExpr} })(ctx);`);
         const limit = Math.min(arr.length, maxIter);
@@ -477,6 +507,9 @@ class ServerToolNodeHandler implements NodeHandler {
     const toolSource = (config.toolSource as string) || 'mcp';
     const toolName = config.toolName as string;
     const userId = (ctx.inputs?.__userId as string) || 'guest';
+    const executionProfile = workflowProfileOf(ctx);
+    const hosted = isHostedNetworkProfile(executionProfile);
+    const deviceCapabilities = desktopDeviceCapabilities(userId);
     if (!toolName) throw new Error('工具节点缺少 toolName');
 
     let args = config.arguments;
@@ -485,12 +518,33 @@ class ServerToolNodeHandler implements NodeHandler {
     }
 
     if (toolSource === 'builtin') {
+      if (hosted) {
+        const permission = checkToolPermission(
+          'readonly', toolName, executionProfile, { deviceCapabilities },
+        );
+        if (!permission.allowed) throw new Error(permission.reason || `网络版禁止执行工具：${toolName}`);
+      }
       const registry = getToolRegistry();
       if (!registry.has(toolName)) throw new Error(`内置工具不存在: ${toolName}`);
       // ★ 必须传 ToolContext.workspaceDir（2026-09-30）：否则工具里的**相对路径**
       //   会解析到进程 cwd，而不是用户的工作目录（与 ReAct 主链路同因，
       //   本项目已因"入口各写一遍"漂移多次 —— 凡是执行内置工具的地方都要传 ctx）。
       const { serverState } = await import('./state.js');
+      const requirements = deviceBridgeRequirements(toolName);
+      const bridgeReady = hosted && requirements.length > 0
+        && requirements.every((cap) => deviceCapabilities[cap]);
+      const workspaceDir = bridgeReady
+        ? (desktopWorkspaceRoot(userId) || hostedWorkspaceRootForUser(userId))
+        : hosted
+          ? hostedWorkspaceRootForUser(userId)
+        : (serverState.workspaceDir || undefined);
+      const bridgeContext = bridgeReady ? {
+        userId,
+        conversationId: (ctx.inputs?.__conversationId as string) || undefined,
+        deviceId: desktopDeviceConnectionId(userId) || undefined,
+        workspaceDir,
+        capabilities: deviceCapabilities,
+      } : null;
       // ★ 工作目录边界守卫（2026-10-01）：工作流是**后台/无人值守**执行（用户点了之后
       //   很难马上意识到它写了文件），所以越界**fail-safe 直接拒绝**，且**不弹窗不挂起**
       //   —— 挂起 = 流水线永久卡住（与 unattendedToolResult 既有口径一致）。
@@ -500,26 +554,37 @@ class ServerToolNodeHandler implements NodeHandler {
       //   注意取法：本分支（builtin）在 `conversationId` 局部变量声明**之前**，
       //   必须走 ctx.inputs.__conversationId（与下方 api_* 分支同一来源）。
       const wfConvId = (ctx.inputs?.__conversationId as string) || null;
-      const verdict = checkPathAccess({
-        toolName,
-        args: (args as Record<string, unknown>) || {},
-        workspaceDir: serverState.workspaceDir || null,
-        allowedRoots: allowedRootsFor(serverState.workspaceDir || null, wfConvId),
-      });
-      if (verdict.kind === 'need-auth') {
-        const what = verdict.items.map((i) => i.rawPath || i.toolName).join(', ');
-        throw new Error(
-          `[工作流·路径守卫] 节点工具 ${toolName} 试图访问工作目录外的位置（${what}），`
-          + `工作流为后台执行、无人可确认授权，已拒绝。请改用工作目录内的路径。`,
-        );
+      if (!bridgeContext) {
+        const verdict = checkPathAccess({
+          toolName,
+          args: (args as Record<string, unknown>) || {},
+          workspaceDir: workspaceDir || null,
+          allowedRoots: hosted
+            ? allowedRootsForUser(userId, executionProfile)
+            : allowedRootsFor(serverState.workspaceDir || null, wfConvId, executionProfile),
+          executionProfile,
+        });
+        if (verdict.kind === 'need-auth') {
+          const what = verdict.items.map((i) => i.rawPath || i.toolName).join(', ');
+          throw new Error(
+            `[工作流·路径守卫] 节点工具 ${toolName} 试图访问工作目录外的位置（${what}），`
+            + `工作流为后台执行、无人可确认授权，已拒绝。请改用工作目录内的路径。`,
+          );
+        }
       }
-      const result = await registry.execute(toolName, (args as Record<string, unknown>) || {}, {
-        workspaceDir: serverState.workspaceDir || undefined,
+      const run = () => registry.execute(toolName, (args as Record<string, unknown>) || {}, {
+        userId,
+        workspaceDir,
+        executionProfile,
       });
+      const result = bridgeContext ? await runWithDeviceExecution(bridgeContext, run) : await run();
       return { output: result };
     }
 
     if (toolSource === 'custom') {
+      if (hosted) {
+        throw new Error('网络版禁止执行工作流中的自定义代码节点；自定义工具只能在不含数据密钥的隔离执行域运行。');
+      }
       const row = db
         .prepare('SELECT * FROM custom_tool WHERE name = ? AND enabled = 1 AND (user_id = ? OR is_public = 1)')
         .get(toolName, userId) as any;
@@ -535,8 +600,40 @@ class ServerToolNodeHandler implements NodeHandler {
     // 注意：这些工具不在 core 的 getToolRegistry() 里，所以 toolSource:'builtin' 分支找不到它们——
     // 想让工作流用 api_* 必须显式写 toolSource:'api'。会话 ID 从 inputs 透传（媒体落盘按会话分目录）。
     if (toolSource === 'api') {
+      if (hosted) {
+        const permission = checkToolPermission(
+          'readonly', toolName, executionProfile, { deviceCapabilities },
+        );
+        if (!permission.allowed) throw new Error(permission.reason || `网络版禁止执行 API 工具：${toolName}`);
+      }
       const conversationId = (ctx.inputs?.__conversationId as string) || undefined;
-      const r = await executeApiTool(toolName, (args as Record<string, unknown>) || {}, userId, undefined, undefined, conversationId);
+      const { serverState } = await import('./state.js');
+      const requirements = deviceBridgeRequirements(toolName);
+      const bridgeReady = hosted && requirements.length > 0
+        && requirements.every((cap) => deviceCapabilities[cap]);
+      const workspaceDir = bridgeReady
+        ? (desktopWorkspaceRoot(userId) || hostedWorkspaceRootForUser(userId))
+        : hosted
+          ? hostedWorkspaceRootForUser(userId)
+        : (serverState.workspaceDir || null);
+      const bridgeContext = bridgeReady ? {
+        userId,
+        conversationId,
+        deviceId: desktopDeviceConnectionId(userId) || undefined,
+        workspaceDir: workspaceDir || undefined,
+        capabilities: deviceCapabilities,
+      } : null;
+      const runApi = () => executeApiTool(
+        toolName,
+        (args as Record<string, unknown>) || {},
+        userId,
+        undefined,
+        undefined,
+        conversationId,
+        workspaceDir,
+        executionProfile,
+      );
+      const r = bridgeContext ? await runWithDeviceExecution(bridgeContext, runApi) : await runApi();
       const text = r.content.map((c) => c.text || '').join('');
       // 工具失败要以异常抛出，让引擎把节点标红并停止下游 —— 静默把错误串当产出会污染整条 DAG
       if (r.isError) throw new Error(text || `api 工具执行失败: ${toolName}`);
@@ -544,6 +641,9 @@ class ServerToolNodeHandler implements NodeHandler {
     }
 
     // MCP（默认）：先做归属校验（防止跨用户调用他人 server）
+    if (hosted) {
+      throw new Error('网络版工作流禁止调用未分类 MCP 工具节点（外部副作用无法在托管后端判定）；请通过显式运维连接执行。');
+    }
     const mcpServerId = config.mcpServerId as string;
     if (!mcpServerId) throw new Error('MCP 工具节点缺少 mcpServerId');
     if (!loadServer(mcpServerId, userId)) throw new Error(`MCP 服务器不存在或无权访问: ${mcpServerId}`);
@@ -568,6 +668,8 @@ class ServerSubAgentNodeHandler implements NodeHandler {
     if (!subAgentId) throw new Error('子智能体节点缺少 subAgentId');
     const mapping = (config.inputsMapping as Record<string, unknown>) || {};
     const subInputs: Record<string, unknown> = { __userId: this.userId };
+    if (ctx.inputs?.__executionProfile) subInputs.__executionProfile = ctx.inputs.__executionProfile;
+    if (ctx.inputs?.__workspaceDir) subInputs.__workspaceDir = ctx.inputs.__workspaceDir;
     // 透传模型回退上下文：子工作流的 llm 节点同样可能未配置模型
     if (ctx.inputs?.__platformId) subInputs.__platformId = ctx.inputs.__platformId;
     if (ctx.inputs?.__modelId) subInputs.__modelId = ctx.inputs.__modelId;
@@ -810,6 +912,9 @@ class ServerMemoryWriteNodeHandler implements NodeHandler {
   constructor(private userId: string) {}
 
   async execute(config: Record<string, unknown>, ctx: RunContext): Promise<NodeResult> {
+    if (isHostedNetworkProfile(workflowProfileOf(ctx))) {
+      throw new Error('网络版工作流禁止写入记忆库（托管通用会话保持只读）');
+    }
     const agentId = (config.agentId as string) || '';
     const contentKey = (config.contentKey as string) || 'content';
     const tags = (config.tags as string[]) || [];
@@ -921,7 +1026,16 @@ export async function executeBundle(
   if (run) emitRunEvent(run, { type: 'run:started', msg: bundle.agent.name || bundle.agent.id });
   logs.push({ nodeId: '__start__', status: 'ok', msg: bundle.agent.name || bundle.agent.id, time: Date.now() });
   try {
-    const result = await eng.run(annotated.agent as any, { ...inputs, __userId: userId }, {
+    const executionProfile = run?.executionProfile || getExecutionProfile();
+    const workspaceDir = isHostedNetworkProfile(executionProfile)
+      ? hostedWorkspaceRootForUser(userId)
+      : (typeof inputs.__workspaceDir === 'string' ? inputs.__workspaceDir : undefined);
+    const result = await eng.run(annotated.agent as any, {
+      ...inputs,
+      __userId: userId,
+      __executionProfile: executionProfile,
+      ...(workspaceDir ? { __workspaceDir: workspaceDir } : {}),
+    }, {
       callStack: [bundle.agent.id],
       onNodeEvent: run ? (e) => emitRunEvent(run, e) : undefined,
       signal,
@@ -982,7 +1096,15 @@ function snapshotList(run: WorkflowRunState): DebugSnapshot[] {
 
 /** 复原调试上下文：inputs + 已执行节点输出快照（可覆盖） */
 function restoreCtx(run: WorkflowRunState, variableOverrides?: Record<string, unknown>): RunContext {
-  const ctx = createRunContext({ ...(run.inputs || {}), __userId: run.userId }, [run.agentId], run.abort.signal);
+  const workspaceDir = isHostedNetworkProfile(run.executionProfile)
+    ? hostedWorkspaceRootForUser(run.userId)
+    : (typeof run.inputs.__workspaceDir === 'string' ? run.inputs.__workspaceDir : undefined);
+  const ctx = createRunContext({
+    ...(run.inputs || {}),
+    __userId: run.userId,
+    __executionProfile: run.executionProfile,
+    ...(workspaceDir ? { __workspaceDir: workspaceDir } : {}),
+  }, [run.agentId], run.abort.signal);
   for (const [nodeId, output] of run.snapshots) ctx.set(nodeId, output);
   for (const [nodeId, output] of Object.entries(variableOverrides || {})) ctx.set(nodeId, output);
   return ctx;
@@ -998,8 +1120,18 @@ export async function debugRunTo(
   userId: string,
   stopAtNodeId: string,
   overrides?: Record<string, Record<string, unknown>>,
+  executionProfile?: ExecutionProfile,
 ): Promise<{ runId: string; snapshots: DebugSnapshot[]; status: string }> {
-  const runId = startWorkflowRun(bundle, inputs, userId, undefined, overrides, stopAtNodeId);
+  const runId = startWorkflowRun(
+    bundle,
+    inputs,
+    userId,
+    undefined,
+    overrides,
+    stopAtNodeId,
+    undefined,
+    executionProfile,
+  );
   const run = runs.get(runId);
   if (run) await run.finished;
   const after = runs.get(runId);
@@ -1261,14 +1393,19 @@ export function startWorkflowRun(
   stopAtNodeId?: string,
   /** 真实会话 id（2026-10-08）：手动运行台/无 delivery 时，产物登记到该会话（可空） */
   conversationId?: string,
+  /** 父任务执行域；省略时从会话绑定值 / 进程部署形态派生。 */
+  executionProfile?: ExecutionProfile,
 ): string {
   const runId = 'wfr_' + randomUUID().replace(/-/g, '').slice(0, 20);
   const now = Date.now();
+  const effectiveProfile = executionProfile
+    || conversationExecutionProfile(conversationId || delivery?.conversationId || null);
   let settle = () => {};
   const run: WorkflowRunState = {
     id: runId,
     userId,
     agentId: bundle.agent.id,
+    executionProfile: effectiveProfile,
     status: 'running',
     seq: 0,
     events: [],

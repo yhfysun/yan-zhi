@@ -232,7 +232,7 @@ export interface BoardIssueDetail {
 export interface BoardNotification {
   id: string;
   issueId: string | null;
-  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug'
+  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug' | 'cc'
     | 'ai_review' | 'ai_blocked' | 'ai_failed';
   title: string;
   body: string;

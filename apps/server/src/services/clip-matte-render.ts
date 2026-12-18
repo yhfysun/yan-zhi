@@ -8,12 +8,22 @@
 //   渲染链看到的仍是普通片段（file/trim/speed/volume 语义不变）。无 matte 的片段与工程零变化。
 import { createHash } from 'node:crypto';
 import { existsSync, statSync } from 'node:fs';
-import { mkdir, readdir, rename, rm, stat, utimes, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import path from 'node:path';
 import { runCmd } from './exec-cmd.js';
 import { generatePortraitMatte, resolveMatteRuntime, MATTE_MODELS, matteModelDir } from './clip-matte-runtime.js';
 import type { ClipProject, ClipSegment } from './clip-project.js';
+import { currentDeviceExecution } from './device-execution.js';
+import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
+import {
+  adapterFileExists,
+  adapterFileStat,
+  adapterFs,
+  ensureArtifactDirOnExecutionSurface,
+  mkdirAdapter,
+  removeAdapterPath,
+  renameAdapterPath,
+} from './platform-files.js';
+import { basenameAnyPath, joinAnyPath } from './path-any.js';
 
 /** 缓存目录版本号：改了合成口径（滤镜/编码/键结构）就改这里，旧缓存整体作废。 */
 const MATTE_CACHE_VERSION = 'v1';
@@ -26,7 +36,13 @@ const PRUNE_RATIO = 0.75;
 const IMAGE_RE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 
 export function matteRenderCacheDir(): string {
-  return path.join(tmpdir(), `yz-clip-matte-render-${MATTE_CACHE_VERSION}`);
+  return joinAnyPath(tmpdir(), `yz-clip-matte-render-${MATTE_CACHE_VERSION}`);
+}
+
+async function executionMatteCacheDir(): Promise<string> {
+  if (!currentDeviceExecution()?.capabilities.filesystem) return matteRenderCacheDir();
+  const info = await ensureArtifactDirOnExecutionSurface({ category: 'intermediate' });
+  return joinAnyPath(info.dir, 'cache', `clip-matte-render-${MATTE_CACHE_VERSION}`);
 }
 
 /**
@@ -37,12 +53,15 @@ export function matteRenderCacheDir(): string {
  */
 export function matteRuntimeHint(m?: ClipSegment['matte']): string {
   if (!m) return 'off';
+  if (currentDeviceExecution()?.capabilities.filesystem || isHostedNetworkProfile(getExecutionProfile())) {
+    return `${m.model || 'auto'}:remote`;
+  }
   const env = process.env.YZ_MATTE_MODEL?.trim();
-  if (env) return existsSync(env) ? `env:${path.basename(env)}` : 'env:missing';
+  if (env) return existsSync(env) ? `env:${basenameAnyPath(env)}` : 'env:missing';
   const dir = matteModelDir();
   const ids = m.model ? [m.model] : Object.values(MATTE_MODELS).map((x) => x.id);
   for (const id of ids) {
-    if (existsSync(path.join(dir, `${id}.onnx`))) return `${id}:present`;
+    if (existsSync(joinAnyPath(dir, `${id}.onnx`))) return `${id}:present`;
   }
   return `${m.model || 'auto'}:missing`;
 }
@@ -138,8 +157,8 @@ export async function composeMatteWithMask(
 ): Promise<{ ok: boolean; outFile?: string; error?: string }> {
   const { ffmpeg, sourceFile, maskFile, outFile, width: W, height: H } = input;
   if (!ffmpeg) return { ok: false, error: 'ffmpeg 路径为空' };
-  if (!existsSync(sourceFile)) return { ok: false, error: `源视频不存在：${sourceFile}` };
-  if (!existsSync(maskFile)) return { ok: false, error: `蒙版视频不存在：${maskFile}` };
+  if (!(await adapterFileExists(sourceFile))) return { ok: false, error: `源视频不存在：${sourceFile}` };
+  if (!(await adapterFileExists(maskFile))) return { ok: false, error: `蒙版视频不存在：${maskFile}` };
   if (!(W > 0 && H > 0)) return { ok: false, error: `非法分辨率：${W}x${H}` };
   const fps = Number(input.fps) > 0 ? Number(input.fps) : 30;
   const feather = Math.max(0, Math.min(20, Number(input.feather) || 0));
@@ -196,8 +215,7 @@ export async function composeMatteWithMask(
   if (!r.ok) {
     return { ok: false, error: `抠像合成失败：${String(r.stderr || r.error || '').slice(-800)}` };
   }
-  let size = 0;
-  try { size = statSync(outFile).size; } catch { /* 下面按 0 处理 */ }
+  const size = (await adapterFileStat(outFile))?.size || 0;
   if (!(size > 0)) return { ok: false, error: `抠像合成未产出文件：${outFile}` };
   return { ok: true, outFile };
 }
@@ -289,7 +307,7 @@ export async function materializeSegmentMatte(
   if (IMAGE_RE.test(seg.file)) {
     return { ok: false, error: '图片素材不支持智能抠像（蒙版生成需要视频解码器），请先把它当视频处理或改用蒙版功能' };
   }
-  if (!existsSync(seg.file)) {
+  if (!(await adapterFileExists(seg.file))) {
     return { ok: false, error: `素材文件不存在：${seg.file}` };
   }
 
@@ -319,42 +337,35 @@ export async function materializeSegmentMatte(
   }
 
   // 2) 缓存键 + 命中
-  let sourceStat: { size: number; mtimeMs: number };
-  try {
-    const st = statSync(seg.file);
-    sourceStat = { size: st.size, mtimeMs: st.mtimeMs };
-  } catch {
-    return { ok: false, error: `无法读取素材文件状态：${seg.file}` };
-  }
+  const sourceStat = await adapterFileStat(seg.file);
+  if (!sourceStat) return { ok: false, error: `无法读取素材文件状态：${seg.file}` };
   const key = matteCacheKey(seg, { sourceStat, modelId: rt.modelId });
-  const dir = matteRenderCacheDir();
-  const composite = path.join(dir, `composite-${key}.mp4`);
-  const mask = path.join(dir, `mask-${key}.mp4`);
+  const dir = await executionMatteCacheDir();
+  const composite = joinAnyPath(dir, `composite-${key}.mp4`);
+  const mask = joinAnyPath(dir, `mask-${key}.mp4`);
   const derived: ClipSegment = deriveMatteSegment(seg, composite, duration);
 
   try {
-    const st = await stat(composite);
-    if (st.isFile() && st.size > 0) {
-      const now = new Date();
-      await utimes(composite, now, now).catch(() => undefined);
+    const st = await adapterFileStat(composite);
+    if (st && !st.isDir && st.size > 0) {
       return { ok: true, segment: derived, cached: true };
     }
   } catch { /* 未命中 */ }
 
   // 3) 蒙版（按 key 复用；生成失败直接报错，不静默跳过）
   try {
-    await mkdir(dir, { recursive: true });
+    await mkdirAdapter(dir);
   } catch (e: unknown) {
     return { ok: false, error: `无法创建抠像缓存目录：${e instanceof Error ? e.message : String(e)}` };
   }
   let maskReady = false;
   try {
-    const ms = await stat(mask);
-    maskReady = ms.isFile() && ms.size > 0;
+    const ms = await adapterFileStat(mask);
+    maskReady = !!ms && !ms.isDir && ms.size > 0;
   } catch { maskReady = false; }
   if (!maskReady) {
     // ★ 先写临时名再 rename：脚本中途失败不会留下一段"非空但残缺"的蒙版被下次复用
-    const tmpMask = path.join(dir, `mask-${key}-${process.pid}-${Date.now()}.tmp.mp4`);
+    const tmpMask = joinAnyPath(dir, `mask-${key}-${process.pid}-${Date.now()}.tmp.mp4`);
     const gen = await generatePortraitMatte({
       file: seg.file,
       outPath: tmpMask,
@@ -364,20 +375,20 @@ export async function materializeSegmentMatte(
       ...(seg.matte.model ? { modelId: seg.matte.model } : {}),
     });
     if (!gen.ok) {
-      try { await rm(tmpMask, { force: true }); } catch { /* ignore */ }
+      await removeAdapterPath(tmpMask).catch(() => undefined);
       return { ok: false, error: gen.error || '蒙版生成失败' };
     }
     try {
-      await rename(tmpMask, mask);
+      await renameAdapterPath(tmpMask, mask);
     } catch (e: unknown) {
-      try { await rm(tmpMask, { force: true }); } catch { /* ignore */ }
+      await removeAdapterPath(tmpMask).catch(() => undefined);
       return { ok: false, error: `写入蒙版缓存失败：${e instanceof Error ? e.message : String(e)}` };
     }
   }
 
   // 4) 合成（临时名 + rename 原子落缓存位；半成品不占缓存位）
   const m = effectiveMatte(seg.matte);
-  const tmpOut = path.join(dir, `composite-${key}-${process.pid}-${Date.now()}.tmp.mp4`);
+  const tmpOut = joinAnyPath(dir, `composite-${key}-${process.pid}-${Date.now()}.tmp.mp4`);
   const composed = await composeMatteWithMask({
     ffmpeg: io.ffmpeg,
     sourceFile: seg.file,
@@ -393,14 +404,14 @@ export async function materializeSegmentMatte(
     duration,
   });
   if (!composed.ok) {
-    try { await rm(tmpOut, { force: true }); } catch { /* ignore */ }
+    await removeAdapterPath(tmpOut).catch(() => undefined);
     return { ok: false, error: composed.error || '抠像合成失败' };
   }
   try {
-    // rename 覆盖旧缓存是安全的（同一 key = 同一参数，内容等价）
-    await rename(tmpOut, composite);
+    if (await adapterFileStat(composite)) await removeAdapterPath(composite);
+    await renameAdapterPath(tmpOut, composite);
   } catch (e: unknown) {
-    try { await rm(tmpOut, { force: true }); } catch { /* ignore */ }
+    await removeAdapterPath(tmpOut).catch(() => undefined);
     return { ok: false, error: `写入抠像缓存失败：${e instanceof Error ? e.message : String(e)}` };
   }
   await pruneMatteCache();
@@ -432,7 +443,7 @@ export async function materializeProjectMatte(
     }
     const r = await materializeSegmentMatte(seg, io);
     if (!r.ok) {
-      return { ok: false, error: `第 ${i + 1} 段（${seg.label || path.basename(seg.file)}）抠像失败：${r.error}` };
+      return { ok: false, error: `第 ${i + 1} 段（${seg.label || basenameAnyPath(seg.file)}）抠像失败：${r.error}` };
     }
     clips.push(r.segment);
     materialized += 1;
@@ -451,14 +462,15 @@ export async function materializeProjectMatte(
  */
 export async function pruneMatteCache(): Promise<void> {
   try {
-    const dir = matteRenderCacheDir();
-    const names = (await readdir(dir)).filter((n) => /^composite-.*\.mp4$/.test(n));
+    const dir = await executionMatteCacheDir();
+    const names = (await adapterFs().readDir(dir).catch(() => [] as string[]))
+      .filter((n) => /^composite-.*\.mp4$/.test(n));
     if (names.length <= MATTE_CACHE_MAX) return;
     const rows = await Promise.all(names.map(async (n) => {
-      const p = path.join(dir, n);
+      const p = joinAnyPath(dir, n);
       try {
-        const s = await stat(p);
-        return { key: n.slice('composite-'.length, -'.mp4'.length), at: s.mtimeMs };
+        const s = await adapterFileStat(p);
+        return s ? { key: n.slice('composite-'.length, -'.mp4'.length), at: s.mtimeMs } : null;
       } catch {
         return null;
       }
@@ -467,8 +479,8 @@ export async function pruneMatteCache(): Promise<void> {
     const keep = Math.floor(MATTE_CACHE_MAX * PRUNE_RATIO);
     const drop = list.slice(0, Math.max(0, list.length - keep));
     await Promise.all(drop.map(async (r) => {
-      await unlink(path.join(dir, `composite-${r.key}.mp4`)).catch(() => undefined);
-      await unlink(path.join(dir, `mask-${r.key}.mp4`)).catch(() => undefined);
+      await removeAdapterPath(joinAnyPath(dir, `composite-${r.key}.mp4`)).catch(() => undefined);
+      await removeAdapterPath(joinAnyPath(dir, `mask-${r.key}.mp4`)).catch(() => undefined);
     }));
   } catch { /* 清理失败不影响主流程 */ }
 }

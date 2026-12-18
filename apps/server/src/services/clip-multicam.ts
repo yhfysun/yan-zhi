@@ -20,14 +20,16 @@
 //   · 素材无音轨 / 时长 <1 秒 / 可用尾部为 0 → 可读中文错误，不静默；
 //   · 音频对齐置信度低（confident=false）仍继续，但在 warnings 里逐条列出，让调用方复核。
 
-import { stat } from 'node:fs/promises';
 import { runCmd } from './exec-cmd.js';
+import { stat as hostStat } from 'node:fs/promises';
 import { resolveFfmpeg } from '../mcp/ffmpeg-runtime.js';
 import { parseProbeJson, probeArgs, segmentDuration } from './clip-render.js';
 import { syncAudioFiles, type AudioSyncOptions } from './clip-audio-sync.js';
 import { analyzeBeats } from './clip-beats.js';
 import type { ClipProject, ClipSegment, MulticamGroup } from './clip-project.js';
 import { syncMulticamAngleTracks } from './clip-multicam-angle.js';
+import { adapterFileStat } from './platform-files.js';
+import { currentDeviceExecution } from './device-execution.js';
 
 /** 默认每段切换间隔（秒）。 */
 export const MULTICAM_DEFAULT_SWITCH_SEC = 3;
@@ -489,8 +491,13 @@ interface ProbedFile {
 
 async function probeFile(ffprobe: string, file: string, label: string): Promise<ProbedFile> {
   try {
-    const st = await stat(file);
-    if (!st.isFile()) return { ok: false, durationSec: 0, hasAudio: false, error: `${label} 不是文件：${file}` };
+    if (currentDeviceExecution()?.capabilities.filesystem) {
+      const st = await adapterFileStat(file);
+      if (!st || st.isDir) return { ok: false, durationSec: 0, hasAudio: false, error: `${label} 不是文件：${file}` };
+    } else {
+      const st = await hostStat(file);
+      if (!st.isFile()) return { ok: false, durationSec: 0, hasAudio: false, error: `${label} 不是文件：${file}` };
+    }
   } catch {
     return { ok: false, durationSec: 0, hasAudio: false, error: `${label} 文件不存在：${file}` };
   }

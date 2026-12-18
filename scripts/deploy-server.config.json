@@ -1,0 +1,9 @@
+{
+  "host": "8.133.184.220",
+  "user": "root",
+  "port": 22,
+  "domain": "vigorduovex.xyz",
+  "remoteDir": "/opt/yan-zhi-server",
+  "sshKey": "~/.ssh/yanzhi_deploy_ed25519",
+  "keepReleases": 5
+}

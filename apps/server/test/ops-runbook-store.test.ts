@@ -54,4 +54,34 @@ describe('ops runbook store', () => {
     expect(store.getRun(stale.id)?.status).toBe('failed');
     db.close();
   });
+
+  it('scopes runbooks and runs by current tenant actor', () => {
+    const db = new Database(':memory:');
+    let actor: { userId: string; bypassAcl: boolean } | undefined = {
+      userId: 'alice',
+      bypassAcl: false,
+    };
+    const store = createOpsRunbookStore(db, { getActor: () => actor });
+    store.ensureSchema();
+    const v1 = buildRunbook(normalizeRunbookInput({
+      name: 'Alice only',
+      connectionId: 'alice-conn',
+      steps: [{ type: 'exec', name: 'check', command: 'uptime' }],
+    }).value!);
+    store.save(v1);
+    const run = store.createRun(v1, 'alice-host');
+
+    actor = { userId: 'bob', bypassAcl: false };
+    expect(store.list()).toEqual([]);
+    expect(store.get(v1.id)).toBeNull();
+    expect(store.getVersion(v1.id, 1)).toBeNull();
+    expect(store.getRun(run.id)).toBeNull();
+    expect(store.listRuns()).toEqual([]);
+    expect(store.remove(v1.id)).toBe(false);
+
+    actor = { userId: 'alice', bypassAcl: false };
+    expect(store.list()).toHaveLength(1);
+    expect(store.getRun(run.id)?.runbookId).toBe(v1.id);
+    db.close();
+  });
 });

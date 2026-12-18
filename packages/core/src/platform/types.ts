@@ -13,6 +13,8 @@ export interface DirEntryInfo {
   name: string;
   path: string;
   isDir: boolean;
+  isSymlink?: boolean;
+  size?: number;
 }
 
 /** 文件系统适配器 */
@@ -21,6 +23,8 @@ export interface FsAdapter {
   readFile(path: string): Promise<string>;
   /** 以 base64 读取文件原始字节（用于图片/PDF 等二进制内容的预览） */
   readFileBase64(path: string): Promise<string>;
+  /** 可选：按字节范围读取（视频/音频 Range 预览用） */
+  readFileRangeBase64?(path: string, start: number, end: number): Promise<{ base64: string; size: number; mtimeMs: number }>;
   writeFile(path: string, content: string): Promise<void>;
   /** 以 base64 写入二进制文件（用于上传图片/PDF/Office 文档的原始字节落盘） */
   writeFileBase64(path: string, b64: string): Promise<void>;
@@ -29,6 +33,12 @@ export interface FsAdapter {
   stat?(path: string): Promise<{ size: number; mtimeMs: number; isDir: boolean }>;
   mkdir(path: string): Promise<void>;
   remove(path: string): Promise<void>;
+  /** 可选：受管文件系统内的移动/重命名；Web 平台可按实现情况省略。 */
+  rename?(from: string, to: string): Promise<void>;
+  /** 可选：受管文件系统内的文件/目录复制；Web 平台可按实现情况省略。 */
+  copy?(from: string, to: string): Promise<void>;
+  /** 可选：在系统文件管理器中显示；仅桌面/壳端有意义。 */
+  reveal?(path: string): Promise<void>;
   readDir(path: string): Promise<string[]>;
   /** 可选：返回结构化目录条目（含 is_dir）。桌面端用 Rust 命令一次获取，避免 N+1 调用 */
   listDirEntries?(path: string): Promise<DirEntryInfo[]>;
@@ -123,6 +133,10 @@ export interface McpProcessAdapter {
 export interface ShellAdapter {
   /** signal：任务中止时由执行层按进程树杀掉子进程（否则「停止」只是上层不再等，python/ffmpeg 照跑） */
   exec(command: string, args: string[], options?: { cwd?: string; timeout?: number; env?: Record<string, string>; signal?: AbortSignal }): Promise<{ stdout: string; stderr: string; exitCode: number }>;
+  /** 当前 shell 是否代理到用户设备（远程壳执行）；Python 运行时据此跳过服务器本机随包解释器探测。 */
+  isRemote?(): boolean;
+  /** 远程壳执行时返回当前已授权工作区根，供临时脚本/缓存落点计算。 */
+  remoteWorkspaceRoot?(): string | undefined;
 }
 
 /** 平台适配器聚合 */
@@ -131,6 +145,11 @@ export interface PlatformAdapter {
   db: DatabaseAdapter;
   fs: FsAdapter;
   keyring: KeyringAdapter;
+  /**
+   * 服务器/桌面宿主注入的出站请求器。服务端用它统一做 SSRF、私网与重定向校验；
+   * 浏览器端未注入时由调用方回落到全局 fetch。
+   */
+  outboundFetch?: (input: string | URL, init?: RequestInit) => Promise<Response>;
   /**
    * 移动端真实文件系统授权（Android All files access / 旧版存储权限）。
    * 桌面端不需要；授权后 root 可直接作为工作目录并在目录树中浏览。

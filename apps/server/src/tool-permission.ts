@@ -5,6 +5,15 @@
 //  2) 不可控来源（custom_ 自定义代码 / mcp_ 外部服务 / call_agent 委派）一律视为写，
 //     因为无法静态判断其副作用。
 
+import {
+  getExecutionProfile,
+  hostedToolHardDenyReason,
+  isHostedNetworkProfile,
+  type HostedToolPolicyOptions,
+  type ExecutionProfile,
+} from './execution-profile.js';
+import { deviceBridgeRequirements } from './services/device-execution.js';
+
 /** 会话级工具权限模式。all = 全放行且路径守卫/命令授权不再弹窗（由前端随任务下发 pathGuard=off） */
 export type PermissionMode = 'readonly' | 'default' | 'full' | 'all';
 
@@ -13,7 +22,13 @@ export type PermissionMode = 'readonly' | 'default' | 'full' | 'all';
  * ★ 非法值回落 **readonly**（fail-safe，2026-09-27 起默认档即只读）：
  *   垃圾值/未知的权限宁可误收窄（用户看得见、可手动放开），绝不静默放行。
  */
-export function normalizePermissionMode(v: unknown): PermissionMode {
+export function normalizePermissionMode(
+  v: unknown,
+  profile: ExecutionProfile = getExecutionProfile(),
+): PermissionMode {
+  // 网络部署的通用 Agent 工具面只允许只读；运维连接走独立的 connection/approval 策略，
+  // 不通过会话 All 档提权。
+  if (isHostedNetworkProfile(profile)) return 'readonly';
   // 'full' 已并入 'all'（2026-10-07：两者语义重复，all = 全放行 + 路径守卫不弹窗）；存量 full 会话读到即迁移
   return v === 'readonly' || v === 'full' || v === 'all' ? (v === 'full' ? 'all' : v) : v === 'default' ? 'default' : 'readonly';
 }
@@ -25,7 +40,13 @@ const WRITE_TOOLS = new Set([
   //   与只写会话产物目录的 clip_project 不同，属于真正的「界外写」，只读会话必须走授权。
   'clip_jianying',
   // —— 文件系统 ——
-  'file_write', 'file_edit',
+  'file_write', 'file_edit', 'file_transcode',
+  'api_artifact_save',
+  // —— 文档 / 数据产物（按实现会写盘或跑 Python）——
+  'office_create', 'office_write',
+  'doyz',
+  'data_save', 'build_chart_dsl', 'build_dashboard_dsl',
+  'novel_write_chapter', 'novel_tuiwen',
   // —— 参数化几何内核（ygeo）——
   // ★ model_eval 落盘 GLB/SVG/OBJ/STL + .ypart.json；model_tx 的 begin/rollback/commit
   //   会复制/覆盖模型文件。两者都是真写，只读会话必须走授权。
@@ -46,6 +67,10 @@ const WRITE_TOOLS = new Set([
   'computer_mouse_move', 'computer_mouse_drag', 'computer_scroll',
   'computer_type', 'computer_press_key', 'computer_open_app',
   'computer_activate_window',
+  'computer_force_delete', 'computer_install_app', 'computer_uninstall_app',
+  'computer_monitor_control', 'computer_os_settings', 'computer_registry_delete',
+  'computer_control_start', 'computer_control_record_start', 'computer_control_record_stop',
+  'computer_control_save_draft', 'computer_control_verify',
   'computer_control_act', 'computer_control_handoff', 'computer_control_end',
   'computer_control_app_approval',
   // —— Android 手机操作：会改变真实前台 App 状态 ——
@@ -93,8 +118,8 @@ const WRITE_TOOLS = new Set([
   'api_im_connector_delete', 'api_im_connector_test',
   // —— 配置变更 ——
   'configure_model_platform',
-  // —— 团队协作与自孵化扩展：写共享黑板、建立连线、创建隔离草稿均有持久副作用 ——
-  'team_blackboard_write', 'team_connect', 'create_plugin_draft',
+  // —— 团队协作与自孵化扩展：写共享黑板、建立连线、成建制建队（持久新建 agent）、创建隔离草稿均有持久副作用 ——
+  'team_blackboard_write', 'team_connect', 'build_team', 'create_plugin_draft',
   // —— 空间任务模式：会改空间配置 + 建磁盘目录（写副作用）——
   // ★ 必须列进写清单：它既改库（space.task_type）又**在用户磁盘上建目录**，
   //   只读会话里放行等于绕过了"不许写"的约束。
@@ -191,9 +216,10 @@ const WRITE_TOOLS = new Set([
   // 本地模型（Ollama）：delete 会移除本地模型文件
   'api_ollama_delete',
   // 插件：set_config 改配置、uninstall 卸载
-  'api_plugin_set_config', 'api_plugin_uninstall',
+  'api_plugin_set_config', 'api_plugin_uninstall', 'api_plugin_enable', 'api_plugin_disable',
   // 定时任务
   'api_scheduled_task_create', 'api_scheduled_task_update', 'api_scheduled_task_delete',
+  'api_scheduled_task_run',
   // 空间
   'api_space_create', 'api_space_update', 'api_space_delete',
   // —— 空间记忆追加：在用户磁盘上写 MEMORY.md / progress.md（写副作用）——
@@ -237,6 +263,9 @@ const WRITE_TOOLS = new Set([
   'api_enterprise_mcp_call',
   'api_enterprise_runtime_task_create',
   'api_enterprise_workspace_create',
+  // Peer / chat 与任务类型是持久写，网络版只读会话不能静默修改。
+  'api_peer_register', 'api_peer_ping', 'api_chat_send',
+  'api_task_type_create', 'api_task_type_update', 'api_task_type_delete',
   'api_marketplace_add_source', 'api_marketplace_delete_source', 'api_marketplace_install',
   // —— 媒体生成/加工类：**明确放行**（用户 2026-09-29 决策：「那就放行啊」）——
   //
@@ -260,9 +289,8 @@ const WRITE_TOOLS = new Set([
   //   由于媒体工具不在那个白名单里，**工作流**里的媒体节点在只读会话下仍会被拒 ——
   //   这是既有的另一套口径，本次未改动。
   //
-  // ★ novel_tuiwen（有声小说推文视频生成，2026-10-04）同属"按用户要求生产新素材"类：
-  //   输入章节 .txt + 背景视频，产物是**新建** mp4（落工作目录 output/），不改用户已有文件
-  //   → 与 media_compose 同口径，**有意不登记**本清单（只读会话放行）。后人别"顺手加回去"。
+  // novel_tuiwen 会启动 Python/ffmpeg 长流程并在用户壳工作区写大量中间文件；
+  // 虽然产物是新文件，但已经属于命令执行与本地文件写入，必须按写/执行能力授权。
 
   // —— 任务看板（议题层）：认领 / 流转 / 评论 / 建单都写库，只读会话必须拒绝 ——
   //   读类（api_board_issue_get / api_board_issue_list / api_board_project_readme_get）
@@ -331,7 +359,8 @@ export interface ToolPermissionVerdict {
 
 /** 命令执行类工具：目标路径藏在命令/代码字符串里，静态抽不出来（与 path-guard 的 COMMAND_TOOLS 同义） */
 export const COMMAND_TOOL_NAMES = new Set([
-  'cmd_exec', 'python_exec', 'code_verify',
+  'cmd_exec', 'python_exec', 'py_save_exec', 'code_verify', 'code_diagnostics',
+  'codex_exec', 'sandbox_exec',
 ]);
 
 // ───────────────────────── 审批矩阵（2026-10-19，对标 Codex 的 sandbox × approval）─────────
@@ -403,13 +432,27 @@ export function permissionDecision(
   return 'allow';                            // workspace-write：界内写放行
 }
 
+/**
+ * 插件工具注册后统一带 `plugin_<id>__` 前缀，但副作用清单沿用插件内原始工具名。
+ * 分类时同时检查完整名与去前缀名，避免 `plugin_novel-studio__novel_write_chapter`
+ * 这类名字因为多了一层前缀就落进“默认只读”分支。
+ */
+function toolNameVariants(toolName: string): string[] {
+  const name = String(toolName || '');
+  const m = /^plugin_.+?__(.+)$/.exec(name);
+  return m && m[1] && m[1] !== name ? [name, m[1]] : [name];
+}
+
 /** 工具 → 动作分类（按副作用的**实现**判，不按名字猜；依据见上面各清单的注释） */
 export function classifyToolAction(toolName: string): PermissionAction {
-  if (INTERACTION_TOOLS.has(toolName)) return 'read';
-  if (COMMAND_TOOL_NAMES.has(toolName)) return 'exec';
-  if (WRITE_TOOLS.has(toolName)) return 'write';
-  for (const p of UNCONTROLLABLE_PREFIXES) if (toolName.startsWith(p)) return 'write';
-  if (DELEGATION_TOOLS.has(toolName)) return 'write';
+  const variants = toolNameVariants(toolName);
+  if (variants.some((n) => INTERACTION_TOOLS.has(n))) return 'read';
+  if (variants.some((n) => COMMAND_TOOL_NAMES.has(n))) return 'exec';
+  if (variants.some((n) => WRITE_TOOLS.has(n))) return 'write';
+  for (const p of UNCONTROLLABLE_PREFIXES) {
+    if (variants.some((n) => n.startsWith(p))) return 'write';
+  }
+  if (variants.some((n) => DELEGATION_TOOLS.has(n))) return 'write';
   return 'read';
 }
 
@@ -422,11 +465,36 @@ export function classifyToolAction(toolName: string): PermissionAction {
  *   `.allowed` 仍为 false —— 纯"可见性过滤"调用方（如命令面板 readOnlyBuiltinCommands）
  *   行为不变；只有走授权流程的运行时才消费 needsAuthorization。
  */
-export function checkToolPermission(mode: PermissionMode, toolName: string): ToolPermissionVerdict {
+export function checkToolPermission(
+  mode: PermissionMode,
+  toolName: string,
+  profile: ExecutionProfile = getExecutionProfile(),
+  opts?: HostedToolPolicyOptions,
+): ToolPermissionVerdict {
+  const hostedDeny = hostedToolHardDenyReason(toolName, profile, opts);
+  if (hostedDeny) return { allowed: false, reason: hostedDeny };
   // ★ 工具级判定只回答「这个动作在**界内**是否需要授权」；越界问题由 path-guard 用同一张矩阵判
   //   （两处共用 permissionDecision，不再各写一份 if）。动作分类按副作用实现判，不按名字猜。
+  const effectiveMode: PermissionMode = isHostedNetworkProfile(profile) ? 'readonly' : mode;
   const action = classifyToolAction(toolName);
-  if (permissionDecision(mode, action, 'inside') === 'allow') return { allowed: true };
+  if (permissionDecision(effectiveMode, action, 'inside') === 'allow') return { allowed: true };
+
+  if (isHostedNetworkProfile(profile)) {
+    const requirements = deviceBridgeRequirements(toolName);
+    const bridged = requirements.length > 0
+      && requirements.every((cap) => opts?.deviceCapabilities?.[cap] === true);
+    if (bridged) {
+      return {
+        allowed: false,
+        needsAuthorization: true,
+        reason: `工具 \`${toolName}\` 将在绑定的本机壳执行，网络版只读模式需用户授权后执行。`,
+      };
+    }
+    return {
+      allowed: false,
+      reason: `网络版禁止通用 Agent 在 Web 后端宿主机执行写/执行/外部能力：${toolName}`,
+    };
+  }
 
   if (action === 'exec') {
     return { allowed: false, needsAuthorization: true, reason: `工具 \`${toolName}\` 会执行命令，只读会话需用户授权后执行。` };
@@ -457,7 +525,16 @@ export function checkToolPermission(mode: PermissionMode, toolName: string): Too
 export function filterToolsByPermission<T extends { name?: string; function?: { name?: string } }>(
   _mode: PermissionMode,
   tools: T[],
+  profile: ExecutionProfile = getExecutionProfile(),
+  opts?: HostedToolPolicyOptions,
 ): T[] {
+  if (isHostedNetworkProfile(profile)) {
+    return tools.filter((tool) => {
+      const name = tool?.name || tool?.function?.name || '';
+      const verdict = checkToolPermission('readonly', name, profile, opts);
+      return verdict.allowed || verdict.needsAuthorization === true;
+    });
+  }
   return tools;
 }
 

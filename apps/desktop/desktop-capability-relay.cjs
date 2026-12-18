@@ -52,7 +52,7 @@ function createDesktopCapabilityRelay(options = {}) {
   const token = String(options.token || '');
   const license = String(options.license || '');
   const deviceId = String(options.deviceId || 'yan-zhi-shell');
-  const deviceName = String(options.deviceName || '言智轻量壳');
+  const deviceName = String(options.deviceName || '言智网络版');
   const capabilities = options.capabilities || { browser: true, computer: [] };
   const execute = options.execute;
   const onDisconnect = options.onDisconnect;
@@ -96,6 +96,7 @@ function createDesktopCapabilityRelay(options = {}) {
         protocol: 1,
         deviceId,
         deviceName,
+        serverBase,
         capabilities,
       }));
       pingTimer = setInterval(() => {
@@ -110,9 +111,12 @@ function createDesktopCapabilityRelay(options = {}) {
       if (msg.type !== 'call' || !msg.id) return;
       void (async () => {
         try {
-          const out = await execute(String(msg.capability || ''), String(msg.method || ''), msg.args || {}, msg.context || {});
+          const capability = String(msg.capability || '');
+          const out = await execute(capability, String(msg.method || ''), msg.args || {}, msg.context || {});
           const result = out && Object.prototype.hasOwnProperty.call(out, 'result') ? out.result : out;
-          const files = collectFiles(result);
+          // 源码/命令/文件能力返回的是工作区内的路径字符串，不能把整份项目自动回传后端。
+          // 只有浏览器/电脑使用截图、下载等产物沿用原来的回传通道。
+          const files = (capability === 'browser' || capability === 'computer') ? collectFiles(result) : [];
           sock.send(JSON.stringify({ type: 'result', id: msg.id, ok: true, result, ...(files.length ? { files } : {}) }));
         } catch (err) {
           sock.send(JSON.stringify({

@@ -2,7 +2,7 @@
  * 壳本机能力运行时（第一阶段：远程控制）。
  *
  * 监听壳所在机器的局域网端口，直接提供：
- *   GET  /remote                 控制端页面（壳自带前端 dist）
+ *   GET  /remote                 控制端页面（轻量壳按需代理远程前端）
  *   POST /api/plugin/remote-control/pair
  *   WS   /api/plugin/remote-control/session/ws
  *   GET  /api/plugin/remote-control/status
@@ -15,6 +15,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { URL } from 'node:url';
@@ -285,6 +286,91 @@ async function serveStatic(req, res, distDir) {
   return sendFile(req, res, target, stat);
 }
 
+const REMOTE_STATIC_HEADERS = [
+  'content-type',
+  'content-length',
+  'content-encoding',
+  'content-range',
+  'accept-ranges',
+  'cache-control',
+  'etag',
+  'last-modified',
+  'content-security-policy',
+];
+
+/** 轻量壳不携带主工作台产物：局域网控制端请求的页面和静态资源按需转发到远程后端。 */
+function proxyRemoteStatic(req, res, remoteWebBase) {
+  if (req.method !== 'GET' && req.method !== 'HEAD') {
+    jsonResponse(res, 405, { error: 'method not allowed' });
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+
+    let target;
+    try {
+      const incoming = String(req.url || '/');
+      const parsedIncoming = new URL(incoming.startsWith('/') ? incoming : `/${incoming}`, 'http://localhost');
+      const remoteBase = new URL(`${String(remoteWebBase).replace(/\/+$/, '')}/`);
+      const targetPath = parsedIncoming.pathname === '/'
+        ? 'index.html'
+        : parsedIncoming.pathname.replace(/^\/+/, '');
+      target = new URL(targetPath + parsedIncoming.search, remoteBase);
+    } catch {
+      jsonResponse(res, 400, { error: 'bad proxy target' });
+      finish();
+      return;
+    }
+
+    const transport = target.protocol === 'https:' ? https : http;
+    const headers = {
+      accept: req.headers.accept || '*/*',
+      'accept-encoding': req.headers['accept-encoding'] || 'identity',
+      'user-agent': req.headers['user-agent'] || 'yan-zhi-shell',
+    };
+    if (req.headers.range) headers.range = String(req.headers.range);
+
+    const upstreamReq = transport.request(target, {
+      method: req.method,
+      headers,
+      timeout: 20000,
+    }, (upstream) => {
+      res.statusCode = upstream.statusCode || 502;
+      for (const name of REMOTE_STATIC_HEADERS) {
+        if (upstream.headers[name] !== undefined) res.setHeader(name, upstream.headers[name]);
+      }
+      res.setHeader('x-content-type-options', 'nosniff');
+      res.setHeader('referrer-policy', 'no-referrer');
+      upstream.on('error', () => {
+        if (!res.headersSent) jsonResponse(res, 502, { error: '远程静态资源读取失败' });
+        else res.destroy();
+        finish();
+      });
+      if (req.method === 'HEAD') {
+        upstream.resume();
+        upstream.on('end', finish);
+        res.end();
+        return;
+      }
+      res.on('finish', finish);
+      upstream.pipe(res);
+    });
+    upstreamReq.on('timeout', () => upstreamReq.destroy(new Error('远程静态资源超时')));
+    upstreamReq.on('error', () => {
+      if (!res.headersSent) jsonResponse(res, 502, { error: '远程静态资源不可用' });
+      else res.destroy();
+      finish();
+    });
+    req.once('aborted', () => upstreamReq.destroy());
+    upstreamReq.end();
+  });
+}
+
 function sendFile(req, res, file, stat) {
   const ext = path.extname(file).toLowerCase();
   res.statusCode = 200;
@@ -308,6 +394,8 @@ export async function startLocalCapabilities(options = {}) {
   const port = Number.isFinite(Number(options.port)) ? Number(options.port) : 3001;
   const host = String(options.host || '0.0.0.0');
   const distDir = path.resolve(options.distDir || path.join(import.meta.dirname, 'dist'));
+  const remoteWebBaseRaw = String(options.remoteWebBase || '').trim().replace(/\/+$/, '');
+  const remoteWebBase = /^https?:\/\//i.test(remoteWebBaseRaw) ? remoteWebBaseRaw : '';
   const dataDir = path.resolve(options.dataDir || path.join(os.homedir(), '.yan-zhi', 'local-capabilities'));
   const logger = options.logger || console;
   const routes = createRouteTable();
@@ -435,7 +523,8 @@ export async function startLocalCapabilities(options = {}) {
         await matched.route.handler(req, res);
         return;
       }
-      await serveStatic(req, res, distDir);
+      if (remoteWebBase) await proxyRemoteStatic(req, res, remoteWebBase);
+      else await serveStatic(req, res, distDir);
     } catch (err) {
       logger.warn?.('[local-capabilities] 请求失败:', err?.message || err);
       if (!res.headersSent) jsonResponse(res, 500, { error: err?.message || 'internal error' });

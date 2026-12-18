@@ -237,6 +237,16 @@
       </div>
     </div>
 
+    <!-- P1a: Chrome 镜像状态条（当前身份为 chrome 引擎时显示） -->
+    <div v-if="chromeMirrorActive" class="chrome-mirror-bar">
+      <span class="chrome-dot connected"></span>
+      <span class="chrome-label">真实 Chrome · Tab {{ chromeMirrorTabId }}</span>
+      <img v-if="chromeMirrorSrc" :src="chromeMirrorSrc" class="chrome-mirror-thumb" alt="mirror" />
+      <span class="chrome-spacer"></span>
+      <button class="chrome-btn" @click="focusChromeWindow" title="聚焦 Chrome 窗口">在 Chrome 中接管</button>
+      <button class="chrome-btn danger" @click="disconnectChrome" title="断开（释放调试器）">断开</button>
+    </div>
+
     <!-- Agent 接管形态：顶部常驻步骤进度条（preview 空间、浏览器任务运行中显示）。
         有 task_plan → 第 x/y 步 + 进度条；无计划 → 只显示「执行中」，不硬造数据。
         暂停/恢复 + 「↩ 收回控制权」（映射既有 chatStore.stop）。 -->
@@ -708,7 +718,7 @@ import {
 } from '../utils/browserBookmarks';
 import { usePlatform } from '../composables/usePlatform';
 import { LlmClient } from '@yan-zhi/core';
-import { API_BASE, buildRequestHeaders } from '../api/client';
+import { API_BASE, buildRequestHeaders, mediaAuthQuery } from '../api/client';
 import { useRoute } from 'vue-router';
 import { settingsDrawerOpen, openSettingsDrawer } from '../composables/useSettingsDrawer';
 import { startVisiblePolling } from '../utils/visible-polling';
@@ -728,6 +738,39 @@ const isElectron = typeof window !== 'undefined' && !!(window as any).electronAP
 // 初始值与主进程 BROWSER_ENGINE_DEFAULT 保持一致，挂载后以主进程为准校正一次。
 const browserEngine = ref<'webview' | 'browserview'>('webview');
 const isWebviewEngine = computed(() => isElectron && browserEngine.value === 'webview');
+
+// ── P1a: Chrome 镜像状态 ──
+const chromeMirrorActive = ref(false);
+const chromeMirrorTabId = ref('');
+const chromeMirrorSrc = ref('');
+let chromeMirrorTimer: ReturnType<typeof setInterval> | null = null;
+
+async function startChromeMirror() {
+  chromeMirrorActive.value = true;
+  // Poll screenshot every 1.5s from the server bridge
+  chromeMirrorTimer = setInterval(async () => {
+    try {
+      const res = await fetch('/api/browser/action', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'screenshot', __chromeTabId: chromeMirrorTabId.value }),
+      });
+      const body = await res.json();
+      if (body?.data?.result?.data) chromeMirrorSrc.value = `data:image/jpeg;base64,${body.data.result.data}`;
+    } catch { /* ignore */ }
+  }, 1500);
+}
+function stopChromeMirror() {
+  chromeMirrorActive.value = false;
+  chromeMirrorSrc.value = '';
+  if (chromeMirrorTimer) { clearInterval(chromeMirrorTimer); chromeMirrorTimer = null; }
+}
+async function disconnectChrome() {
+  stopChromeMirror();
+  try { await (window as any).electronAPI?.browserView?.action(null, 'detach_all_chrome', {}); } catch { /* ignore */ }
+}
+async function focusChromeWindow() {
+  try { await (window as any).electronAPI?.browserView?.action(null, 'chrome_focus', {}); } catch { /* ignore */ }
+}
 
 // ── 组件空间：preview=对话页右栏预览（pageAgent 执行面）| page=/browser 独立浏览器页 ──
 // 两边 tab 列表完全隔离（各自独立的 browser store 实例）。
@@ -2557,7 +2600,8 @@ const frameSrc = computed(() => {
   if (isElectron) return '';
   // Web 端：通过后端 /render 预渲染 DOM
   const vp = getViewportSize();
-  return `${API_BASE}/browser/render?url=${encodeURIComponent(u)}&w=${vp.width}&h=${vp.height}`;
+  // iframe 发不了 Authorization / x-license 头，沿用媒体 GET 的查询令牌通道。
+  return `${API_BASE}/browser/render?url=${encodeURIComponent(u)}&w=${vp.width}&h=${vp.height}${mediaAuthQuery()}`;
 });
 
 async function navigate() {
@@ -4163,6 +4207,22 @@ onUnmounted(() => {
    横向 flex；子项 min-width:0 允许被压缩（否则窄窗口下视口不肯让位给对话面板）。 */
 .browser-body { flex: 1; min-height: 0; min-width: 0; display: flex; }
 .browser-body > * { min-width: 0; }
+
+/* ── P1a: Chrome 镜像状态条 ── */
+.chrome-mirror-bar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 4px 12px; background: #1a1a2e; color: #e0e0e0;
+  border-bottom: 1px solid #333; flex-shrink: 0; font-size: 12px;
+}
+.chrome-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+.chrome-dot.connected { background: #4ade80; }
+.chrome-label { white-space: nowrap; }
+.chrome-mirror-thumb { height: 36px; border-radius: 4px; border: 1px solid #444; }
+.chrome-spacer { flex: 1; }
+.chrome-btn { padding: 3px 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 12px; background: #333; color: #ddd; }
+.chrome-btn:hover { background: #444; }
+.chrome-btn.danger { background: #dc2626; color: #fff; }
+.chrome-btn.danger:hover { background: #ef4444; }
 
 /* ── Agent 接管进度条（shield 锁定期间顶部常驻）── */
 .agent-takeover-bar {

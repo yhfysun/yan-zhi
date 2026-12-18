@@ -3,10 +3,15 @@
 // 只读约束：连接器层面尽力强制（PG 会话只读 / SQLite readonly 连接），SQL 文本级护栏在路由层（sql-guard）。
 import fs from 'node:fs';
 import path from 'path';
+import { createRequire } from 'node:module';
 import { encrypt, decrypt } from '../utils/crypto.js';
 import { dataDir } from '../db.js';
+import { productDatabaseFileName } from '../product-mode.js';
+import { getExecutionProfile, isHostedNetworkProfile, type ExecutionProfile } from '../execution-profile.js';
 import type { DialectType } from './dialect.js';
 import { ElasticConnector, MongoConnector } from './doc-connectors.js';
+import { assertHostedRemoteTargetAllowed } from './outbound-url.js';
+import { currentRequestExecutionProfile } from './request-provenance.js';
 
 /**
  * SQLite 文件数据源的驱动探测（connector 专用，与主库 sqlite-driver 同源）：
@@ -23,6 +28,17 @@ async function openSqliteFile(file: string, readonly: boolean): Promise<import('
     throw new Error(
       '可写 SQLite 数据源需要原生 better-sqlite3 驱动，当前运行环境（移动端内嵌后端）未内置；只读数据源不受影响',
     );
+  }
+  // 主库连接在 db.ts 里加载了 sqlite-vec。项目库连接是独立的 better-sqlite3
+  // 实例，也必须加载扩展，否则读到 memory_vec 虚拟表时会报 no such module: vec0。
+  if (res.driver === 'better-sqlite3' && res.db.loadExtension) {
+    try {
+      const require = createRequire(import.meta.url);
+      const sqliteVec = require('sqlite-vec') as { getLoadablePath(): string };
+      res.db.loadExtension(sqliteVec.getLoadablePath());
+    } catch {
+      // 向量扩展缺失时保持关键词检索降级，不阻断普通 SQLite 数据源。
+    }
   }
   return res.db;
 }
@@ -841,10 +857,13 @@ const IDLE_CLOSE_MS = 10 * 60_000;
 function createConnector(row: DataSourceRow): Connector {
   switch (row.type) {
     case 'project': {
-      const file = path.join(dataDir, 'data.db');
+      const file = path.join(dataDir, productDatabaseFileName());
       return new SqliteLikeConnector('project', file, false);
     }
     case 'sqlite': {
+      if (isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile())) {
+        throw new Error('网络版禁止在 Web 后端打开服务器宿主机 SQLite 文件；请在本地桌面版使用，或连接远程数据库。');
+      }
       if (!row.file_path) throw new Error('SQLite 数据源缺少文件路径');
       return new SqliteLikeConnector('sqlite', row.file_path, !!row.allow_write);
     }
@@ -885,6 +904,78 @@ function createConnector(row: DataSourceRow): Connector {
   }
 }
 
+function remoteTargetsOfRow(row: DataSourceRow): string[] {
+  if (row.type === 'project') return [];
+  const opts = parseOptions(row);
+  if ((row.type === 'mongo' || row.type === 'elasticsearch') && typeof opts.url === 'string' && opts.url.trim()) {
+    const raw = opts.url.trim();
+    try {
+      const url = raw.includes('://') ? new URL(raw) : new URL(`mongodb://${raw}`);
+      if (url.hostname) return [url.hostname];
+    } catch {
+      throw new Error('数据源 URL 格式非法');
+    }
+  }
+  return [String(row.host || '127.0.0.1').trim() || '127.0.0.1'];
+}
+
+/** 托管网络版数据源统一闸：允许远程私网库，但每次建连/查询前阻断回环与云元数据。 */
+class HostedGuardedConnector implements Connector {
+  readonly type: DataSourceType;
+  private readonly profile: ExecutionProfile;
+  private readonly targets: string[];
+
+  constructor(private readonly inner: Connector, row: DataSourceRow, profile: ExecutionProfile) {
+    this.type = inner.type;
+    this.profile = profile;
+    this.targets = remoteTargetsOfRow(row);
+  }
+
+  private async guard(): Promise<void> {
+    for (const host of this.targets) {
+      await assertHostedRemoteTargetAllowed(host, this.profile, '数据源主机');
+    }
+  }
+
+  async test(): Promise<TestResult> {
+    await this.guard();
+    return await this.inner.test();
+  }
+
+  async query(sql: string, opts?: { maxRows?: number; timeoutMs?: number }): Promise<QueryResult> {
+    await this.guard();
+    return await this.inner.query(sql, opts);
+  }
+
+  async queryParam(
+    sql: string,
+    params: RunParam[],
+    opts?: { maxRows?: number; timeoutMs?: number },
+  ): Promise<ParamQueryResult> {
+    await this.guard();
+    return await this.inner.queryParam(sql, params, opts);
+  }
+
+  async executeWrite(
+    sql: string,
+    params: RunParam[],
+    opts: { rollback: boolean; timeoutMs?: number },
+  ): Promise<WriteExecutionResult> {
+    await this.guard();
+    if (!this.inner.executeWrite) throw new Error('当前数据源不支持写操作');
+    return await this.inner.executeWrite(sql, params, opts);
+  }
+
+  async schemaInfo(): Promise<SchemaTable[]> {
+    await this.guard();
+    return await this.inner.schemaInfo();
+  }
+
+  close(): void {
+    this.inner.close();
+  }
+}
+
 /** 取连接器（缓存复用；闲置 10 分钟由 closeIdleConnectors 关闭） */
 export function getConnector(row: DataSourceRow): Connector {
   const cached = poolCache.get(row.id);
@@ -892,7 +983,11 @@ export function getConnector(row: DataSourceRow): Connector {
     cached.lastUsedAt = Date.now();
     return cached.connector;
   }
-  const connector = createConnector(row);
+  const profile = currentRequestExecutionProfile() || getExecutionProfile();
+  const rawConnector = createConnector(row);
+  const connector = isHostedNetworkProfile(profile) && row.type !== 'project'
+    ? new HostedGuardedConnector(rawConnector, row, profile)
+    : rawConnector;
   poolCache.set(row.id, { connector, lastUsedAt: Date.now() });
   return connector;
 }

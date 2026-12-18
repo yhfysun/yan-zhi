@@ -73,6 +73,12 @@ export const PAGE_AGENT_BROWSER_TOOLS = [
   'browser_run_page_operation',
   'browser_run_loop',
   'browser_login_saved',
+  // 身份管理
+  'browser_identity_list',
+  'browser_identity_use',
+  // P2 技能铸造
+  'browser_forge_from_trajectory',
+  'browser_forge_test',
 ] as const;
 
 /** pageAgent 为完成任务需要的本地文件、代码执行、视觉识别与人工接管工具。 */

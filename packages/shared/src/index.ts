@@ -14,9 +14,11 @@ export * from './page-assets/runtime';
 export * from './page-agent';
 export * from './automation/types';
 export * from './automation/validate';
-export * from './learning/v2';
+// learning/v2 携带完整课程数据（约 15MB），只允许学习页面按子路径按需导入，
+// 不能经共享总入口进入 Web/桌面首屏包。
+export * from './learning/knowledge-game';
 export * from './learning/v2-library';
-export * from './learning/learning-content-pack';
+// learning-content-pack 依赖 learning/v2（完整课程数据），同样只走子路径导入。
 export type * from './learning/v2-types';
 export * from './learning/visual-learning-scenes';
 export * from './learning/visual-mode-packages';

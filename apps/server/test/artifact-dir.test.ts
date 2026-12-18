@@ -65,6 +65,7 @@ import {
   ensureArtifactDirFor,
   findArtifactFileInDirs,
 } from '../src/services/artifact-dir.js';
+import { runWithDeviceExecution } from '../src/services/device-execution.js';
 import { buildArtifactRelDir, joinArtifactPath } from '@yan-zhi/shared';
 
 const CID = 'conv_renamed';
@@ -81,6 +82,7 @@ beforeEach(() => {
 afterEach(() => {
   fs.rmSync(tmpRoot, { recursive: true, force: true });
   delete process.env.DATA_DIR;
+  delete process.env.YZ_EXECUTION_PROFILE;
 });
 
 /** 在给定根下按旧命名建目录并放入一个文件，模拟改名前落盘的历史产物 */
@@ -202,5 +204,27 @@ describe('findArtifactFileInDirs 候选探测', () => {
 
   it('全 miss 返回 null', () => {
     expect(findArtifactFileInDirs([`.yan-zhi/tasks/${CID}/deliverables`], tmpRoot, 'nope.png')).toBeNull();
+  });
+});
+
+describe('托管与设备上下文的产物根隔离', () => {
+  it('设备上下文优先使用壳授权工作区，且不在服务器同名路径建目录', () => {
+    process.env.YZ_EXECUTION_PROFILE = 'hosted_network';
+    const workspace = path.join(tmpRoot, 'remote-shell-workspace');
+    const info = runWithDeviceExecution({
+      userId: 'u1',
+      workspaceDir: workspace,
+      capabilities: { filesystem: true, shell: true, git: true },
+    }, () => ensureArtifactDirFor({ conversationId: CID, category: 'deliverable' }));
+    expect(info.root).toBe(workspace);
+    expect(info.dir.startsWith(workspace)).toBe(true);
+    expect(fs.existsSync(info.dir)).toBe(false);
+  });
+
+  it('托管请求没有设备时只返回受管目录，不在服务器建目录', () => {
+    process.env.YZ_EXECUTION_PROFILE = 'hosted_network';
+    const info = ensureArtifactDirFor({ conversationId: CID, category: 'upload' });
+    expect(info.root).toContain('hosted-workspaces');
+    expect(fs.existsSync(info.dir)).toBe(false);
   });
 });

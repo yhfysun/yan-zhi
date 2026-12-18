@@ -9,6 +9,7 @@ import { existsSync } from 'node:fs';
 import type { McpServer, McpTool } from '@yan-zhi/shared';
 import { serverState } from '../state.js';
 import { createLogger } from '../services/logger.js';
+import { isHostedNetworkProfile } from '../execution-profile.js';
 const logger = createLogger('stdio-client');
 
 export interface McpCallResult {
@@ -82,6 +83,9 @@ export class StdioMcpClient {
 
   async connect(): Promise<void> {
     if (this.child) return;
+    if (isHostedNetworkProfile()) {
+      throw new Error('托管网络版禁止启动本地 stdio MCP 进程；请改用远程 HTTP/SSE MCP 或显式运维连接。');
+    }
     if (!this.server.command) throw new Error('stdio 传输需要 command');
 
     const { command, useShell, extraEnv } = this.resolveCommand();

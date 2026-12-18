@@ -12,6 +12,15 @@ import { API_BASE, getToken } from '../api/client';
 type TaskEventCb = (taskId: string, event: any) => void;
 type ConvEventCb = (conversationId: string, event: any) => void;
 
+interface PendingRequest {
+  resolve: (value: any) => void;
+  reject: (error: Error) => void;
+  /** 请求是否已经真正发到某条连接上。未发出的请求跨断线保留，等下次 open 再发。 */
+  sent: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  onOpen?: () => void;
+}
+
 let ws: WebSocket | null = null;
 let msgSeq = 0;
 let manualClose = false;
@@ -36,7 +45,7 @@ function stopHeartbeat(): void {
   if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
 }
 
-const pending = new Map<string, { resolve: (v: any) => void; reject: (e: Error) => void }>();
+const pending = new Map<string, PendingRequest>();
 const taskEventCbs = new Set<TaskEventCb>();
 const convEventCbs = new Set<ConvEventCb>();
 const closeCbs = new Set<() => void>();
@@ -58,15 +67,62 @@ export function chatWsUrl(): string {
   return wsUrl();
 }
 
+function clearReconnectTimer(): void {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+}
+
+function scheduleReconnect(): void {
+  if (manualClose || reconnectTimer || ws) return;
+  const delay = reconnectDelay;
+  reconnectDelay = Math.min(reconnectDelay * 2, 15000);
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    connect();
+  }, delay);
+}
+
+function removePending(id: string): PendingRequest | null {
+  const p = pending.get(id);
+  if (!p) return null;
+  pending.delete(id);
+  if (p.timer) clearTimeout(p.timer);
+  if (p.onOpen) openCbs.delete(p.onOpen);
+  return p;
+}
+
+/** 断线只拒绝已经发出的请求；还没发出去的请求继续排队，等重连后发送。 */
+function rejectSentPending(): void {
+  for (const [id, p] of [...pending]) {
+    if (!p.sent) continue;
+    removePending(id);
+    p.reject(new Error('WS 已断开'));
+  }
+}
+
 function connect(): void {
   manualClose = false;
-  const sock = new WebSocket(wsUrl());
+  clearReconnectTimer();
+  // 任何调用方都不能在旧连接仍 OPEN/CONNECTING 时再造一条；否则旧 socket 会失去引用
+  // 但保持打开，既占内存又会持续派发消息。
+  if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
+
+  let sock: WebSocket;
+  try {
+    sock = new WebSocket(wsUrl());
+  } catch {
+    ws = null;
+    scheduleReconnect();
+    return;
+  }
   ws = sock;
 
   sock.onopen = () => {
+    if (sock !== ws) return;
     reconnectDelay = 1000;
     lastInboundAt = Date.now();
-    for (const cb of [...openCbs]) { try { cb(); } catch { /* 单个回调异常不影响其余 */ } }
     stopHeartbeat();
     heartbeatTimer = setInterval(() => {
       // 连接已被替换（重连换了新 socket）→ 旧计时器自行退出，不误判新连接
@@ -78,16 +134,20 @@ function connect(): void {
       }
       try { sock.send(JSON.stringify({ type: 'ping' })); } catch { /* onclose 兜底 */ }
     }, HEARTBEAT_INTERVAL_MS);
+    for (const cb of [...openCbs]) {
+      if (sock !== ws) break;
+      try { cb(); } catch { /* 单个回调异常不影响其余 */ }
+    }
   };
   sock.onerror = () => { /* onclose 兜底 */ };
 
   sock.onmessage = (ev) => {
+    if (sock !== ws) return;
     lastInboundAt = Date.now();
     let msg: any;
     try { msg = JSON.parse(String(ev.data)); } catch { return; }
     if (msg && typeof msg.id === 'string' && pending.has(msg.id)) {
-      const p = pending.get(msg.id)!;
-      pending.delete(msg.id);
+      const p = removePending(msg.id)!;
       if (msg.type === 'error') p.reject(new Error(msg.error || 'WS 请求失败'));
       else p.resolve(msg);
       return;
@@ -102,52 +162,88 @@ function connect(): void {
   };
 
   sock.onclose = () => {
+    // 旧 socket 的迟到 onclose 不能清掉当前连接/订阅，否则会把新连接一起弄丢。
+    if (sock !== ws) return;
     ws = null;
     stopHeartbeat();
-    for (const [, p] of pending) p.reject(new Error('WS 已断开'));
-    pending.clear();
-    // ★ 先通知断开、再排重连：订阅方（store）在回调里决定重订节奏，
-    //   与本模块的 socket 重连退避互不干扰（服务端订阅已随连接释放，重订是必须的）。
+    rejectSentPending();
+    // ★ 必须先登记退避定时器，再通知业务层：回调里若立即发起 request/subscribe，
+    //   ensureSocket 会看到「正在退避」并排队，而不是抢建第二条连接与定时器互相顶替。
+    scheduleReconnect();
     for (const cb of [...closeCbs]) { try { cb(); } catch { /* 单个回调异常不影响其余 */ } }
-    if (!manualClose) {
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      reconnectTimer = setTimeout(() => connect(), reconnectDelay);
-      reconnectDelay = Math.min(reconnectDelay * 2, 15000);
-    }
   };
 }
 
-function ensureSocket(): WebSocket {
+function ensureSocket(): WebSocket | null {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return ws;
-  connect();
-  return ws!;
+  // 退避期间只返回 null 让调用方排队；连接只由退避定时器或首次建连拉起。
+  if (!ws && !reconnectTimer) connect();
+  return ws;
 }
 
 /** 单向发送（不等待应答） */
 export function sendChatWs(type: string, payload: Record<string, unknown> = {}): void {
-  const sock = ensureSocket();
-  const fire = () => { if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ type, ...payload })); };
-  if (sock.readyState === WebSocket.OPEN) fire();
-  else sock.addEventListener('open', fire, { once: true });
+  const frame = JSON.stringify({ type, ...payload });
+  const sendNow = (): boolean => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false;
+    try { ws.send(frame); } catch { /* onclose 兜底 */ }
+    return true;
+  };
+  if (sendNow()) return;
+
+  let done = false;
+  let expireTimer: ReturnType<typeof setTimeout> | null = null;
+  const onOpen = () => {
+    if (done) return;
+    done = true;
+    if (expireTimer) clearTimeout(expireTimer);
+    openCbs.delete(onOpen);
+    sendNow();
+  };
+  openCbs.add(onOpen);
+  expireTimer = setTimeout(() => {
+    done = true;
+    openCbs.delete(onOpen);
+  }, 60_000);
+  ensureSocket();
+  if (ws?.readyState === WebSocket.OPEN) onOpen();
 }
 
 /** 请求/应答：返回 Promise，resolve 服务端 `ok` 帧（含 data），reject `error` 帧 */
 export function requestChatWs<T = any>(type: string, payload: Record<string, unknown> = {}): Promise<T> {
   return new Promise<T>((resolve, reject) => {
-    const sock = ensureSocket();
     const id = `c${++msgSeq}`;
-    pending.set(id, { resolve, reject });
-    const fire = () => { if (sock.readyState === WebSocket.OPEN) sock.send(JSON.stringify({ id, type, ...payload })); };
-    if (sock.readyState === WebSocket.OPEN) fire();
-    else sock.addEventListener('open', fire, { once: true });
-    setTimeout(() => {
+    const frame = JSON.stringify({ id, type, ...payload });
+    const entry: PendingRequest = { resolve, reject, sent: false };
+    const fire = () => {
+      const sock = ws;
+      if (!sock || sock.readyState !== WebSocket.OPEN) return;
+      openCbs.delete(fire);
+      entry.sent = true;
+      try {
+        sock.send(frame);
+      } catch (e) {
+        const p = removePending(id);
+        p?.reject(e instanceof Error ? e : new Error('WS 发送失败'));
+        try { sock.close(); } catch { /* onclose 兜底 */ }
+      }
+    };
+    entry.onOpen = fire;
+    pending.set(id, entry);
+
+    ensureSocket();
+    if (ws?.readyState === WebSocket.OPEN) fire();
+    else openCbs.add(fire);
+
+    entry.timer = setTimeout(() => {
       if (!pending.has(id)) return;
-      pending.delete(id);
+      const wasSent = entry.sent;
+      removePending(id);
       reject(new Error(`WS 请求超时: ${type}`));
       // ★ 超时即视为连接可能已半开（心跳最多 35s 才发现，用户可能正好落在这个窗口里）：
       //   主动关闭触发重连，避免用户重试时又对着同一条死连接等满 30 秒。
-      if (sock === ws && sock.readyState === WebSocket.OPEN) {
-        try { sock.close(); } catch { /* onclose 兜底 */ }
+      if (wasSent && ws && ws.readyState === WebSocket.OPEN) {
+        try { ws.close(); } catch { /* onclose 兜底 */ }
       }
     }, 30000);
   });
@@ -170,9 +266,14 @@ export function onConvEvent(cb: ConvEventCb): () => void {
 export function closeChatWs(): void {
   manualClose = true;
   stopHeartbeat();
-  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
-  ws?.close();
+  clearReconnectTimer();
+  const sock = ws;
   ws = null;
+  for (const id of [...pending.keys()]) {
+    const p = removePending(id);
+    p?.reject(new Error('WS 已关闭'));
+  }
+  try { sock?.close(); } catch { /* 已断开 */ }
 }
 
 export function isChatWsOpen(): boolean {

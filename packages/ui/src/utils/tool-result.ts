@@ -9,6 +9,8 @@
 //   本模块把这些**解析规则**抽成纯函数 —— 索引建立与旧实现共用同一套规则，
 //   保证「行为完全一致」可被单测钉死，也避免两处平行实现漂移。
 
+import { BoundedLruCache } from './bounded-lru';
+
 /** 工具消息被解析后的展示形态（与旧 `getToolResult` / `isToolError` 语义一一对应） */
 export interface ToolResultEntry {
   /** 展示用文本；`null` 表示"还没有结果"（模板据此显示 running 态） */
@@ -86,16 +88,21 @@ export function buildToolResultIndex(
 //   工具消息 content 一旦落库**不再变** → 以 raw 串为键缓存解析结果：
 //   首帧后全部命中，每帧重建只剩 Map 赋值（微秒级）。
 //   ★ 键是 raw 串本身（值比较），无会话概念 → 跨会话同文本命中也是正确结果（解析是纯函数）。
-//   ★ 封顶防泄漏：超上限整体清空，下一帧冷重建一次性回填（成本有界）。
-const PARSE_CACHE_MAX = 4096;
-const parseCache = new Map<string, ToolResultEntry>();
+//   ★ 2026-12-17 内存治理：原 4096 条上限会同时保留 4096 份原始大结果文本，极端情况下
+//     数十到上百 MB。改为按「条目数 + 字符总预算」双封顶，且超大单条不进入缓存。
+const PARSE_CACHE_MAX = 512;
+const PARSE_CACHE_MAX_WEIGHT = 512 * 1024;
+const parseCache = new BoundedLruCache<string, ToolResultEntry>({
+  maxEntries: PARSE_CACHE_MAX,
+  maxWeight: PARSE_CACHE_MAX_WEIGHT,
+  weigh: (entry, raw) => raw.length + (entry.content?.length || 0) + 64,
+});
 
 export function parseToolResultContentCached(raw: string | null | undefined): ToolResultEntry {
   if (!raw) return { content: null, isError: false };
   const hit = parseCache.get(raw);
   if (hit) return hit;
   const entry = parseToolResultContent(raw);
-  if (parseCache.size >= PARSE_CACHE_MAX) parseCache.clear();
   parseCache.set(raw, entry);
   return entry;
 }

@@ -146,6 +146,9 @@ async function save() {
     const baseMessage = data?.existed ? `已使用现有的 ${props.preset.name} 平台` : `${props.preset.name} 已添加`;
     if (platformId) {
       try {
+        // 新平台刚在后端落库，但当前 store 里还没有这一行；先刷新平台列表，
+        // 否则 fetchRemoteModels 会因找不到 platformId 直接报“平台不存在”。
+        await platformStore.loadPlatforms();
         const ids = await platformStore.fetchRemoteModels(platformId);
         ElMessage.success(ids.length > 0
           ? `${baseMessage}，已拉取 ${ids.length} 个模型`

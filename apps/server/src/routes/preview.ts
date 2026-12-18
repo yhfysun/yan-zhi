@@ -2,11 +2,16 @@
 // 仅在服务端调用 Python 桥（桌面/服务端自带打包 Python；浏览器端经此 HTTP 接口复用）。
 // 当打包 Python 不可用或缺少 PyMuPDF 时返回 501，前端自动降级为文本预览。
 import { Router, Request, Response } from 'express';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
 import { authMiddleware } from '../auth.js';
 import { runPythonScript, getPythonScript } from '@yan-zhi/core';
+import {
+  cleanupTempWorkDir,
+  makeTempWorkDir,
+  mkdirAdapter,
+  readAdapterBase64,
+  writeAdapterBase64,
+} from '../services/platform-files.js';
+import { joinAnyPath } from '../services/path-any.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -24,20 +29,20 @@ router.post('/pdf', async (req: Request, res: Response) => {
     res.status(501).json({ error: 'PDF 高保真渲染不可用（缺少 pdf2img.py 脚本）' });
     return;
   }
-  const tmp = path.join(os.tmpdir(), `yz_pdf_${Date.now()}_${Math.random().toString(36).slice(2)}`);
-  const outDir = `${tmp}_out`;
-  const pdfPath = `${tmp}.pdf`;
+  let workDir = '';
   try {
-    fs.mkdirSync(tmp, { recursive: true });
-    fs.mkdirSync(outDir, { recursive: true });
-    fs.writeFileSync(pdfPath, Buffer.from(b64, 'base64'));
+    workDir = await makeTempWorkDir('pdf-preview');
+    const outDir = joinAnyPath(workDir, 'out');
+    const pdfPath = joinAnyPath(workDir, 'input.pdf');
+    await mkdirAdapter(outDir);
+    await writeAdapterBase64(pdfPath, b64);
 
     const r = await runPythonScript(script, [
       '--pdf', pdfPath,
       '--out-dir', outDir,
       '--dpi', String(Math.min(Math.max(dpi || 110, 40), 200)),
       '--max-pages', '30',
-    ], { timeout: 120000 });
+    ], { timeout: 120000, cwd: workDir });
 
     if (r.exitCode !== 0) {
       const msg = (r.stderr || r.stdout || '').slice(0, 500);
@@ -46,14 +51,13 @@ router.post('/pdf', async (req: Request, res: Response) => {
     }
     const parsed = JSON.parse(r.stdout.trim().split('\n').pop() || '{}') as { count?: number; pages?: string[] };
     const pages = (parsed.pages || []).slice(0, 30);
-    const images = pages.map((p) => fs.readFileSync(p).toString('base64'));
+    const images = await Promise.all(pages.map((p) => readAdapterBase64(p)));
     res.json({ data: { images, count: images.length } });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);
     res.status(501).json({ error: `PDF 渲染异常: ${msg}` });
   } finally {
-    try { fs.rmSync(tmp, { recursive: true, force: true }); } catch { /* ignore */ }
-    try { fs.rmSync(`${tmp}.pdf`, { force: true }); } catch { /* ignore */ }
+    await cleanupTempWorkDir(workDir);
   }
 });
 
@@ -71,10 +75,12 @@ router.post('/xls-styled', async (req: Request, res: Response) => {
     res.status(501).json({ error: 'xls 样式预览不可用（缺少 xls2styled.py 脚本）' });
     return;
   }
-  const xlsPath = path.join(os.tmpdir(), `yz_xls_${Date.now()}_${Math.random().toString(36).slice(2)}.xls`);
+  let workDir = '';
   try {
-    fs.writeFileSync(xlsPath, Buffer.from(b64, 'base64'));
-    const r = await runPythonScript(script, ['--xls', xlsPath], { timeout: 60000 });
+    workDir = await makeTempWorkDir('xls-preview');
+    const xlsPath = joinAnyPath(workDir, 'input.xls');
+    await writeAdapterBase64(xlsPath, b64);
+    const r = await runPythonScript(script, ['--xls', xlsPath], { timeout: 60000, cwd: workDir });
     if (r.exitCode !== 0) {
       const msg = (r.stderr || r.stdout || '').slice(0, 500);
       res.status(501).json({ error: `xls 样式解析失败: ${msg}` });
@@ -90,7 +96,7 @@ router.post('/xls-styled', async (req: Request, res: Response) => {
     const msg = e instanceof Error ? e.message : String(e);
     res.status(501).json({ error: `xls 样式解析异常: ${msg}` });
   } finally {
-    try { fs.rmSync(xlsPath, { force: true }); } catch { /* ignore */ }
+    await cleanupTempWorkDir(workDir);
   }
 });
 

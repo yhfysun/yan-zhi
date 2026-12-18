@@ -14,8 +14,10 @@
 //   不做"直接掐断 HTTP 连接"——那会留下 running 任务占着会话。
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { db } from '../db.js';
+import { executionProfileForRequest } from '../execution-profile.js';
+import { normalizePermissionMode } from '../tool-permission.js';
 import {
   createTask, subscribe, abortTask, getTask,
   buildSystemPromptForBackend, buildToolsForBackend, loadAgentModelParams,
@@ -33,6 +35,7 @@ const MAX_TIMEOUT_MS = 60 * 60 * 1000;
 router.post('/', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const body = (req.body || {}) as Record<string, unknown>;
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
 
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : '';
   const platformId = typeof body.platformId === 'string' ? body.platformId.trim() : '';
@@ -59,7 +62,8 @@ router.post('/', async (req: Request, res: Response) => {
 
   const mode = typeof body.permissionMode === 'string' ? body.permissionMode : '';
   if (mode === 'readonly' || mode === 'default' || mode === 'all') {
-    db.prepare('UPDATE conversation SET permission_mode = ? WHERE id = ?').run(mode, conversationId);
+    db.prepare('UPDATE conversation SET permission_mode = ? WHERE id = ?')
+      .run(normalizePermissionMode(mode, executionProfile), conversationId);
   }
 
   const workspaceDir = typeof body.workspaceDir === 'string' && body.workspaceDir.trim()
@@ -69,7 +73,10 @@ router.post('/', async (req: Request, res: Response) => {
   const timeoutMs = Number.isFinite(body.timeoutMs)
     ? Math.max(5_000, Math.min(MAX_TIMEOUT_MS, Math.floor(Number(body.timeoutMs)))) : DEFAULT_TIMEOUT_MS;
 
-  const systemPrompt = buildSystemPromptForBackend(agentId, userId, undefined, { conversationId });
+  const systemPrompt = buildSystemPromptForBackend(agentId, userId, undefined, {
+    conversationId,
+    executionProfile,
+  });
   const tools = buildToolsForBackend(agentId, userId);
   const modelParams = loadAgentModelParams(agentId, userId);
 
@@ -92,6 +99,7 @@ router.post('/', async (req: Request, res: Response) => {
       includeUiTools: false,
       workspaceDir,
       pathGuard: 'ask',
+      executionProfile,
     });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);

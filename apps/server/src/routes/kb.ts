@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { getApiToolRegistry, getToolRegistry } from '@yan-zhi/core';
 import { APP_GUIDE_DOCS, APP_GUIDE_VERSION } from '@yan-zhi/shared';
-import { guestOrAuth } from '../auth.js';
+import { authMiddleware } from '../auth.js';
 import { ensureToolsInitialized } from '../mcp/index.js';
 import { isApiExecutableTool } from '../mcp/api-tool-executor.js';
 import {
@@ -42,7 +42,7 @@ import {
 } from '../services/ollama-embed.js';
 
 const router = Router();
-router.use(guestOrAuth);
+router.use(authMiddleware);
 
 function handleError(res: Response, e: unknown) {
   const message = e instanceof Error ? e.message : String(e);

@@ -1,5 +1,7 @@
 import { readJobSnapshot } from '@yan-zhi/core';
 import { spawnSync } from 'node:child_process';
+import { isHostedNetworkProfile } from '../execution-profile.js';
+import { currentRequestExecutionProfile } from './request-provenance.js';
 import {
   finishBackgroundJob,
   getBackgroundJob,
@@ -212,6 +214,13 @@ function controlNativeProcess(
   job: BackgroundJob,
   operation: BackgroundJobControlOperation,
 ): BackgroundJobControlResult {
+  if (isHostedNetworkProfile() || currentRequestExecutionProfile() === 'hosted_network') {
+    return {
+      ok: false,
+      code: 'JOB_CONTROL_UNSUPPORTED',
+      error: '网络版禁止在 Web 后端直接控制宿主机进程；远程原生后台任务需由独立执行 worker 管理。',
+    };
+  }
   if (operation !== 'cancel') {
     return {
       ok: false,

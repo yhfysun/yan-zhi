@@ -192,6 +192,7 @@ export interface AutomationRunSummary {
 
 export interface AutomationRunRecord extends AutomationRunSummary {
   userId: string;
+  executionProfile?: 'local_desktop' | 'hosted_network';
   conversationId?: string | null;
   input: Record<string, unknown>;
   steps: AutomationStepResult[];

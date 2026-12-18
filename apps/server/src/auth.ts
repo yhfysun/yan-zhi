@@ -5,10 +5,35 @@ import { v4 as uuid } from 'uuid';
 import { db } from './db.js';
 import {
   getAuthMode, seedRbac, hasRealUsers, invalidatePermissionCache,
-  ROOT_ORG_ID, ADMIN_ROLE_ID, userIsAdmin, getUserPermissions, PERMISSION_TREE, ensureDefaultAdmin,
-  DEFAULT_ADMIN_ID,
+  ROOT_ORG_ID, ADMIN_ROLE_ID, getUserPermissions, PERMISSION_TREE, ensureDefaultAdmin,
+  DEFAULT_ADMIN_ID, userIsSuperAdmin,
 } from './rbac.js';
+import { getProductMode, isPersonalProduct } from './product-mode.js';
+import {
+  DEFAULT_WORKSPACE_ID,
+  addWorkspaceMember,
+  consumeWorkspaceInvite,
+  ensureDefaultWorkspace,
+  getWorkspaceContext,
+  listUserWorkspaces,
+  workspacePublicView,
+  type WorkspaceContext,
+} from './services/enterprise-workspace.js';
 import { ensureAgensPlatform } from './agens-platform/service.js';
+import {
+  isSmtpConfigured,
+  isValidEmail,
+  normalizeEmail,
+  sendRegistrationCode,
+  verifyRegistrationCode,
+} from './services/email-verification.js';
+import {
+  firstForwardedAddress,
+  isLoopbackAddress,
+  isLoopbackRequest,
+  markRequestAuthenticated,
+} from './services/request-provenance.js';
+export { isLoopbackRequest } from './services/request-provenance.js';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'yan-zhi-secret-change-in-production';
 const JWT_EXPIRES = '30d';
@@ -29,6 +54,7 @@ declare global {
   namespace Express {
     interface Request {
       user?: JwtPayload;
+      workspace?: WorkspaceContext;
     }
   }
 }
@@ -36,11 +62,34 @@ declare global {
 /** 本地单用户模式固定身份（数据都在本地，登录已屏蔽）。 */
 const LOCAL_USER: JwtPayload = { userId: 'guest', username: 'guest' };
 
-/** 判断请求是否来自本机回环（127.0.0.1 / ::1 / ::ffff:127.x）。
- *  multi 模式下回环请求恒为 guest：本机桌面端零改动、历史数据（user_id='guest'）不漂移。 */
-export function isLoopbackRequest(req: Request): boolean {
-  const addr = req.socket?.remoteAddress || '';
-  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1' || addr.startsWith('::ffff:127.');
+export function registrationEnabled(): boolean {
+  const raw = String(process.env.YZ_ALLOW_REGISTRATION ?? '1').trim().toLowerCase();
+  return raw !== '0' && raw !== 'false' && raw !== 'off';
+}
+
+function publicUser(row: any) {
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name || row.username,
+    email: row.email || null,
+    phone: row.phone || null,
+    emailVerified: !!row.email_verified,
+    phoneVerified: !!row.phone_verified,
+  };
+}
+
+function normalizePhone(value: unknown): string {
+  return String(value || '').trim().replace(/[\s-]+/g, '');
+}
+
+function isValidPhone(value: string): boolean {
+  return /^\+?\d{7,20}$/.test(value);
+}
+
+/** 企业/网络部署可显式关闭“本机回环无令牌回落 guest”，确保所有业务接口都必须登录。 */
+function loopbackGuestAllowed(): boolean {
+  return process.env.YZ_ENTERPRISE_REQUIRE_LOGIN !== '1';
 }
 
 /** 校验 JWT 字符串，合法返回身份，否则 null。 */
@@ -104,7 +153,7 @@ function applyViewAs(req: Request, identity: JwtPayload): JwtPayload {
   if (typeof viewAs !== 'string' || !viewAs || viewAs === identity.userId) return identity;
   if (getAuthMode() !== 'multi') return identity;
   try {
-    if (!userIsAdmin(identity.userId)) return identity;
+    if (!userIsSuperAdmin(identity.userId)) return identity;
     const target = db.prepare('SELECT id, username FROM user WHERE id = ?').get(viewAs) as any;
     if (!target) return identity;
     // ★ 真实身份保留在 req.realUser：管理接口（requirePerm / me 的权限）永远按真实
@@ -114,9 +163,38 @@ function applyViewAs(req: Request, identity: JwtPayload): JwtPayload {
   } catch { return identity; }
 }
 
+function attachWorkspace(req: Request, identity: JwtPayload): void {
+  if (getAuthMode() !== 'multi' || identity.userId === 'guest') return;
+  const queryWorkspace = req.method === 'GET' || req.method === 'HEAD'
+    ? String((req.query as Record<string, unknown> | undefined)?.workspace || '')
+    : '';
+  const requested = String(req.headers['x-yz-workspace'] || queryWorkspace || '').trim();
+  const context = getWorkspaceContext(identity.userId, requested);
+  if (context) req.workspace = context;
+}
+
+function workspaceLoginPayload(userId: string, requestedTenantId = '') {
+  const context = getWorkspaceContext(userId, requestedTenantId);
+  const workspaces = listUserWorkspaces(userId).map(workspacePublicView);
+  if (!context) return { workspaces };
+  return {
+    role: context.role,
+    isSuperAdmin: context.isSuperAdmin,
+    isTenantAdmin: context.isTenantAdmin,
+    permissions: context.permissions,
+    workspace: {
+      ...workspacePublicView(context.workspace),
+      enabledModules: context.enabledModules,
+      role: context.role,
+    },
+    workspaces,
+  };
+}
+
 export function authMiddleware(req: Request, res: Response, next: NextFunction) {
   if (getAuthMode() === 'guest') {
     req.user = LOCAL_USER;
+    markRequestAuthenticated(req);
     next();
     return;
   }
@@ -124,6 +202,8 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
   const identity = verifyBearer(req) || (qt ? verifyJwt(qt) : null);
   if (identity) {
     req.user = applyViewAs(req, identity);
+    attachWorkspace(req, req.user!);
+    markRequestAuthenticated(req);
     next();
     return;
   }
@@ -132,25 +212,22 @@ export function authMiddleware(req: Request, res: Response, next: NextFunction) 
     res.status(401).json({ error: '登录令牌无效或已过期', code: 'UNAUTHENTICATED' });
     return;
   }
-  if (isLoopbackRequest(req)) {
+  if (isLoopbackRequest(req) && loopbackGuestAllowed()) {
     req.user = LOCAL_USER;
+    markRequestAuthenticated(req);
     next();
     return;
   }
   res.status(401).json({ error: '未登录或登录已过期', code: 'UNAUTHENTICATED' });
 }
 
-/** 可选登录：带合法 token 用其身份，否则回落 guest（回环）；远程无 token 也回落 guest。 */
-export function optionalAuth(req: Request, _res: Response, next: NextFunction) {
-  if (getAuthMode() === 'guest') {
-    req.user = LOCAL_USER;
-    next();
-    return;
-  }
-  const qt = queryToken(req);
-  const identity = verifyBearer(req) || (qt ? verifyJwt(qt) : null);
-  req.user = identity ? applyViewAs(req, identity) : LOCAL_USER;
-  next();
+/**
+ * 兼容旧命名：multi 模式下与 authMiddleware 同口径。
+ * 远程无 token 必须 401，不能回落到 guest；只有本机回环请求允许 guest。
+ * 真正公开的状态接口应显式不挂鉴权中间件，而不是依赖 optionalAuth。
+ */
+export function optionalAuth(req: Request, res: Response, next: NextFunction) {
+  authMiddleware(req, res, next);
 }
 
 /** 访客/登录双模：与 optionalAuth 同语义。 */
@@ -179,7 +256,11 @@ export function wsUpgradeAuthorized(req: { url?: string; headers: Record<string,
     try { jwt.verify(token, JWT_SECRET); return true; } catch { return false; }
   }
   const addr = req.socket?.remoteAddress || '';
-  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1' || addr.startsWith('::ffff:127.');
+  if (!loopbackGuestAllowed()) return false;
+  if (!isLoopbackAddress(addr)) return false;
+  const forwarded = firstForwardedAddress(req.headers['x-real-ip'] as string | string[] | undefined)
+    || firstForwardedAddress(req.headers['x-forwarded-for'] as string | string[] | undefined);
+  return !forwarded || isLoopbackAddress(forwarded);
 }
 
 /** 从 WS upgrade 请求解析用户身份（chat-ws 建任务/注入消息的归属用）。
@@ -216,8 +297,11 @@ router.get('/status', (_req: Request, res: Response) => {
   const mode = getAuthMode();
   res.json({
     mode,
+    productMode: getProductMode(),
     authRequired: mode === 'multi',
     setupRequired: mode === 'multi' && !hasRealUsers(),
+    registrationEnabled: !isPersonalProduct() && (mode === 'guest' || registrationEnabled()),
+    emailVerificationEnabled: isSmtpConfigured(),
     guest: LOCAL_USER,
   });
 });
@@ -233,7 +317,9 @@ router.post('/setup', (req: Request, res: Response) => {
     res.status(409).json({ error: '系统已初始化，请直接登录' });
     return;
   }
-  const { username, password } = req.body || {};
+  const rawLogin = req.body || {};
+  const username = String(rawLogin.username || '').trim();
+  const password = rawLogin.password;
   if (!username || !password) {
     res.status(400).json({ error: '用户名和密码为必填项' });
     return;
@@ -246,8 +332,11 @@ router.post('/setup', (req: Request, res: Response) => {
     res.status(400).json({ error: '密码至少 6 位' });
     return;
   }
-  const existing = db.prepare('SELECT id FROM user WHERE username = ?').get(username);
-  if (existing) {
+  const existing = db.prepare('SELECT id FROM user WHERE username = ?').get(username) as { id: string } | undefined;
+  const placeholder = db.prepare(
+    "SELECT id FROM user WHERE id = ? AND (password_hash IS NULL OR password_hash = '')",
+  ).get(DEFAULT_ADMIN_ID) as { id: string } | undefined;
+  if (existing && existing.id !== placeholder?.id) {
     res.status(409).json({ error: '该用户名已存在' });
     return;
   }
@@ -255,65 +344,207 @@ router.post('/setup', (req: Request, res: Response) => {
   // ★ 首启占位管理员就地接管（2026-11-02）：预置的 yanZhiPower 是空密码占位行，
   //   若另建新账号，这条占位行会继续存在且**空密码即可登录**（管理后门）。
   //   这里改为改名 + 设密码 + 清 must_change_password，账号仍是同一条。
-  const placeholder = db.prepare(
-    "SELECT id FROM user WHERE id = ? AND (password_hash IS NULL OR password_hash = '')",
-  ).get(DEFAULT_ADMIN_ID) as { id: string } | undefined;
   const id = placeholder?.id ?? uuid();
   if (placeholder) {
-    db.prepare('UPDATE user SET username = ?, password_hash = ?, must_change_password = 0 WHERE id = ?')
-      .run(username, bcrypt.hashSync(password, 10), id);
+    db.prepare('UPDATE user SET username = ?, display_name = ?, password_hash = ?, must_change_password = 0, updated_at = ? WHERE id = ?')
+      .run(username, username, bcrypt.hashSync(password, 10), now, id);
   } else {
-    db.prepare('INSERT INTO user (id, username, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(id, username, null, bcrypt.hashSync(password, 10), now);
+    db.prepare('INSERT INTO user (id, username, display_name, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(id, username, username, null, bcrypt.hashSync(password, 10), now, now);
   }
   // 授权：根组织 + 管理员角色（rbac.seedRbac 已保证根组织/管理员角色存在）
   db.prepare('INSERT OR IGNORE INTO user_org (user_id, org_id, created_at) VALUES (?, ?, ?)')
     .run(id, ROOT_ORG_ID, now);
   db.prepare('INSERT OR IGNORE INTO user_role (user_id, role_id, created_at) VALUES (?, ?, ?)')
     .run(id, ADMIN_ROLE_ID, now);
+  db.prepare("UPDATE user SET platform_role = 'super_admin' WHERE id = ?").run(id);
+  try {
+    ensureDefaultWorkspace();
+    db.prepare(
+      `INSERT OR IGNORE INTO enterprise_member (tenant_id, user_id, role, status, created_at, updated_at)
+       VALUES (?, ?, 'tenant_admin', 'active', ?, ?)`,
+    ).run(DEFAULT_WORKSPACE_ID, id, now, now);
+  } catch { /* 空间初始化不阻断管理员创建 */ }
   // 新用户平台 seeding（agens 预置 12 模型），失败不阻断初始化
   try { ensureAgensPlatform(id); } catch (err) {
     console.error('[auth] 新用户平台 seeding 失败:', err instanceof Error ? err.message : err);
   }
   const token = jwt.sign({ userId: id, username }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
-  res.json({ token, user: { id, username, email: null } });
+  res.json({ token, user: publicUser({ id, username, display_name: username, email: null }) });
+});
+
+// POST /api/auth/send-email-code —— 注册邮箱验证码（Gmail SMTP，10 分钟有效）。
+router.post('/send-email-code', async (req: Request, res: Response) => {
+  if (!registrationEnabled()) {
+    res.status(403).json({ error: '当前实例暂未开放注册', code: 'REGISTRATION_DISABLED' });
+    return;
+  }
+  const email = normalizeEmail((req.body || {}).email);
+  if (!isValidEmail(email)) {
+    res.status(400).json({ error: '请输入正确的邮箱地址', code: 'INVALID_EMAIL' });
+    return;
+  }
+  if (db.prepare('SELECT id FROM user WHERE lower(email) = lower(?)').get(email)) {
+    res.status(409).json({ error: '该邮箱已注册，请直接登录', code: 'EMAIL_EXISTS' });
+    return;
+  }
+  const result = await sendRegistrationCode(email, req.ip || '');
+  if (!result.ok) {
+    res.status(result.status).json({ error: result.error, code: result.code });
+    return;
+  }
+  res.json(result);
 });
 
 // POST /api/auth/register
 router.post('/register', (req: Request, res: Response) => {
-  // multi 多用户模式关闭自助注册：账号由管理员在 /api/admin/users 统一创建，
-  // 否则任何能连到服务的人都能给自己开号（共享部署下的敞口）。
-  if (getAuthMode() === 'multi') {
-    res.status(403).json({ error: '当前服务为多用户模式，请联系管理员开通账号' });
+  const mode = getAuthMode();
+  if (getAuthMode() === 'multi' && !registrationEnabled()) {
+    res.status(403).json({ error: '当前服务暂未开放注册，请联系管理员开通账号', code: 'REGISTRATION_DISABLED' });
     return;
   }
-  const { username, password, email } = req.body || {};
+  const body = req.body || {};
+  const username = String(body.username || '').trim();
+  const password = String(body.password || '');
+  const email = normalizeEmail(body.email);
+  const phone = normalizePhone(body.phone);
+  const verificationMethod = String(body.method || (email ? 'email' : phone ? 'phone' : '')).trim();
+
+  // guest 模式保留旧的内部注册调用；共享 multi 模式必须走邮箱验证码或手机登记。
+  if (mode === 'guest' && !verificationMethod) {
+    if (!username || !password) {
+      res.status(400).json({ error: '账号和密码为必填项' });
+      return;
+    }
+    if (password.length < 6) {
+      res.status(400).json({ error: '密码至少 6 位' });
+      return;
+    }
+    if (db.prepare('SELECT id FROM user WHERE username = ?').get(username)) {
+      res.status(409).json({ error: '该账号已注册' });
+      return;
+    }
+    const id = uuid();
+    const now = Date.now();
+    db.prepare(
+      'INSERT INTO user (id, username, display_name, email, password_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    ).run(id, username, username, email || null, bcrypt.hashSync(password, 10), now, now);
+    const token = issueAuthToken(id, username);
+    res.json({ token, user: publicUser({ id, username, display_name: username, email, email_verified: 0 }) });
+    return;
+  }
+
   if (!username || !password) {
-    res.status(400).json({ error: '用户名和密码为必填项' });
+    res.status(400).json({ error: '账号和密码为必填项' });
     return;
   }
-  if (username.length < 2 || username.length > 32) {
-    res.status(400).json({ error: '用户名长度 2-32 字符' });
+  if (!/^[A-Za-z0-9_.\-\u4e00-\u9fff]{3,32}$/.test(username)) {
+    res.status(400).json({ error: '账号需为 3-32 位中文、字母、数字、下划线、点或短横线' });
+    return;
+  }
+  const displayName = String(body.displayName || '').trim();
+  if (displayName.length < 1 || displayName.length > 32) {
+    res.status(400).json({ error: '用户名需为 1-32 个字符' });
     return;
   }
   if (password.length < 6) {
     res.status(400).json({ error: '密码至少 6 位' });
     return;
   }
-
-  const existing = db.prepare('SELECT id FROM user WHERE username = ?').get(username);
-  if (existing) {
-    res.status(409).json({ error: '该用户名已注册' });
+  if (verificationMethod !== 'email' && verificationMethod !== 'phone') {
+    res.status(400).json({ error: '请选择邮箱或手机验证方式' });
+    return;
+  }
+  if (db.prepare('SELECT id FROM user WHERE username = ?').get(username)) {
+    res.status(409).json({ error: '该账号已注册' });
     return;
   }
 
-  const id = uuid();
-  const passwordHash = bcrypt.hashSync(password, 10);
-  const now = Date.now();
-  db.prepare('INSERT INTO user (id, username, email, password_hash, created_at) VALUES (?, ?, ?, ?, ?)').run(id, username, email || null, passwordHash, now);
+  let verifiedEmail: string | null = null;
+  let verifiedPhone: string | null = null;
+  if (verificationMethod === 'email') {
+    if (!isValidEmail(email)) {
+      res.status(400).json({ error: '请输入正确的邮箱地址' });
+      return;
+    }
+    if (db.prepare('SELECT id FROM user WHERE lower(email) = lower(?)').get(email)) {
+      res.status(409).json({ error: '该邮箱已注册，请直接登录' });
+      return;
+    }
+    const verify = verifyRegistrationCode(email, body.code);
+    if (!verify.ok) {
+      res.status(verify.status).json({ error: verify.error, code: verify.code });
+      return;
+    }
+    verifiedEmail = email;
+  } else {
+    if (!isValidPhone(phone)) {
+      res.status(400).json({ error: '请输入正确的手机号' });
+      return;
+    }
+    if (db.prepare('SELECT id FROM user WHERE phone = ?').get(phone)) {
+      res.status(409).json({ error: '该手机号已注册' });
+      return;
+    }
+    verifiedPhone = phone;
+  }
 
-  const token = jwt.sign({ userId: id, username }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
-  res.json({ token, user: { id, username, email: email || null } });
+  const id = uuid();
+  const now = Date.now();
+  try {
+    db.prepare(
+      `INSERT INTO user
+       (id, username, display_name, email, phone, password_hash, email_verified, phone_verified, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id,
+      username,
+      displayName,
+      verifiedEmail,
+      verifiedPhone,
+      bcrypt.hashSync(password, 10),
+      verifiedEmail ? 1 : 0,
+      0,
+      now,
+      now,
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (/UNIQUE constraint failed/i.test(message)) {
+      res.status(409).json({ error: '该账号、邮箱或手机号已注册' });
+      return;
+    }
+    throw err;
+  }
+  db.prepare('INSERT OR IGNORE INTO user_org (user_id, org_id, created_at) VALUES (?, ?, ?)')
+    .run(id, ROOT_ORG_ID, now);
+  try {
+    ensureDefaultWorkspace();
+    const inviteCode = String(body.inviteCode || '').trim();
+    if (inviteCode) {
+      const invite = consumeWorkspaceInvite(inviteCode);
+      addWorkspaceMember(id, invite.tenantId, invite.role);
+    } else {
+      addWorkspaceMember(id, DEFAULT_WORKSPACE_ID, 'member');
+    }
+  } catch { /* 默认企业空间初始化不阻断注册 */ }
+  try { ensureAgensPlatform(id); } catch (err) {
+    console.error('[auth] 新用户平台 seeding 失败:', err instanceof Error ? err.message : err);
+  }
+  invalidatePermissionCache(id);
+  const token = issueAuthToken(id, username);
+  res.json({
+    token,
+    user: publicUser({
+      id,
+      username,
+      display_name: displayName,
+      email: verifiedEmail,
+      phone: verifiedPhone,
+      email_verified: verifiedEmail ? 1 : 0,
+      phone_verified: 0,
+    }),
+  });
 });
 
 // POST /api/auth/login
@@ -340,13 +571,20 @@ router.post('/login', (req: Request, res: Response) => {
     res.status(400).json({ error: '当前为本地单机模式，无需登录。如需多用户协作，请以 YZ_AUTH_MODE=multi 启动服务', code: 'GUEST_MODE' });
     return;
   }
-  const { username, password } = req.body || {};
+  const rawLogin = req.body || {};
+  const username = String(rawLogin.username || '').trim();
+  const password = rawLogin.password;
   if (!username) {
     res.status(400).json({ error: '用户名为必填项' });
     return;
   }
 
-  const row = db.prepare('SELECT id, username, email, password_hash, must_change_password FROM user WHERE username = ?').get(username) as any;
+  const row = db.prepare(
+    `SELECT id, username, display_name, email, phone, email_verified, phone_verified,
+            password_hash, must_change_password
+     FROM user WHERE username = ?`,
+  ).get(username) as any;
+  const requestedTenantId = String(req.headers['x-yz-workspace'] || '').trim();
   if (!row) {
     res.status(401).json({ error: '用户名或密码错误' });
     return;
@@ -358,7 +596,12 @@ router.post('/login', (req: Request, res: Response) => {
       return;
     }
     const token0 = jwt.sign({ userId: row.id, username: row.username }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
-    res.json({ token: token0, user: { id: row.id, username: row.username, email: row.email }, mustChangePassword: true });
+    res.json({
+      token: token0,
+      user: publicUser(row),
+      mustChangePassword: true,
+      ...workspaceLoginPayload(row.id, requestedTenantId),
+    });
     return;
   }
   if (!password || !bcrypt.compareSync(password, row.password_hash)) {
@@ -367,7 +610,11 @@ router.post('/login', (req: Request, res: Response) => {
   }
 
   const token = jwt.sign({ userId: row.id, username: row.username }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
-  const base: Record<string, unknown> = { token, user: { id: row.id, username: row.username, email: row.email } };
+  const base: Record<string, unknown> = {
+    token,
+    user: publicUser(row),
+    ...workspaceLoginPayload(row.id, requestedTenantId),
+  };
   if (row.must_change_password) base.mustChangePassword = true;
   res.json(base);
 });
@@ -410,18 +657,29 @@ router.post('/guest', (_req: Request, res: Response) => {
 
 // GET /api/auth/me
 router.get('/me', authMiddleware, (req: Request, res: Response) => {
-  const row = db.prepare('SELECT id, username, email, created_at FROM user WHERE id = ?').get(req.user!.userId) as any;
+  const row = db.prepare(
+    `SELECT id, username, display_name, email, phone, email_verified, phone_verified, created_at
+     FROM user WHERE id = ?`,
+  ).get(req.user!.userId) as any;
   if (!row) {
     res.status(404).json({ error: '用户不存在' });
     return;
   }
+  const safeUser = {
+    ...publicUser(row),
+    created_at: row.created_at,
+  };
   // ★ guest 本地单机模式：本机用户即管理员（2026-11-01）——返回全树权限，前端据此显示
   //   管理后台入口与全部共享开关；admin 路由在 guest 模式同步放行（requirePerm）。
   //   multi 模式不受影响：guest 身份照旧无权限（引导登录真实账号）。
   if (getAuthMode() === 'guest') {
+    const personal = isPersonalProduct();
     res.json({
-      user: row,
-      isAdmin: true,
+      user: safeUser,
+      isAdmin: !personal,
+      isSuperAdmin: !personal,
+      isTenantAdmin: false,
+      productMode: getProductMode(),
       permissions: PERMISSION_TREE.map((p) => p.id),
       authMode: 'guest',
     });
@@ -431,10 +689,27 @@ router.get('/me', authMiddleware, (req: Request, res: Response) => {
   //   user 字段返回视角目标（数据面身份），viewAsUsername 供前端横幅提示。
   const real = (req as any).realUser as JwtPayload | undefined;
   const permUid = real?.userId || row.id;
+  const requestedTenant = String(req.headers['x-yz-workspace'] || '').trim();
+  const workspaceContext = getWorkspaceContext(permUid, requestedTenant);
+  const superAdmin = userIsSuperAdmin(permUid);
+  const workspaces = listUserWorkspaces(permUid).map(workspacePublicView);
+  const workspace = workspaceContext
+    ? {
+        ...workspacePublicView(workspaceContext.workspace),
+        enabledModules: workspaceContext.enabledModules,
+        role: workspaceContext.role,
+      }
+    : null;
   res.json({
-    user: row,
-    isAdmin: userIsAdmin(permUid),
-    permissions: getUserPermissions(permUid),
+    user: safeUser,
+    isAdmin: superAdmin,
+    isSuperAdmin: superAdmin,
+    isTenantAdmin: superAdmin || !!workspaceContext?.isTenantAdmin,
+    role: workspaceContext?.role || null,
+    productMode: getProductMode(),
+    permissions: workspaceContext?.permissions || getUserPermissions(permUid),
+    workspace,
+    workspaces,
     mustChangePassword: !!(row as any).must_change_password,
     viewAsUsername: real && real.userId !== row.id ? row.username : undefined,
     authMode: getAuthMode(),

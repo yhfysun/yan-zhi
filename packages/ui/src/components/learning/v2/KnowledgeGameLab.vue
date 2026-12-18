@@ -17,7 +17,7 @@ import {
   type KnowledgeGameEvidence,
   type KnowledgeGameMethodId,
   type KnowledgeGameRound,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/knowledge-game';
 
 const props = defineProps<{
   seed?: number;

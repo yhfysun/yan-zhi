@@ -1,7 +1,7 @@
 // Game Pilot · HTTP 接口（方案第五节运行前/运行中/运行后）
 import { Router } from 'express';
 import type { Request, Response } from 'express';
-import { optionalAuth } from '../../auth.js';
+import { authMiddleware } from '../../auth.js';
 import { GamePilotCoordinator } from './coordinator.js';
 import type { CreateSessionInput } from './coordinator.js';
 import { GamePilotError } from './session.js';
@@ -31,7 +31,7 @@ export const gamePilot = new GamePilotCoordinator();
 
 export function createGamePilotRouter(): Router {
   const router = Router();
-  router.use(optionalAuth);
+  router.use(authMiddleware);
 
   router.get('/windows', async (_req, res) => {
     try {

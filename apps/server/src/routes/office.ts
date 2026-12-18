@@ -17,10 +17,16 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { authMiddleware } from '../auth.js';
-import { getPythonScript, runPythonScript } from '@yan-zhi/core';
+import { getPlatformAdapter, getPythonScript, runPythonScript } from '@yan-zhi/core';
 import { isAllowedPathForUser } from '../services/allowed-roots.js';
 import { serverState } from '../state.js';
 import { dataDir } from '../db.js';
+import { currentDeviceExecution } from '../services/device-execution.js';
+import {
+  basenameAnyPath,
+  extnameAnyPath,
+  joinAnyPath,
+} from '../services/path-any.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -47,33 +53,54 @@ function lastJsonLine(stdout: string): any {
   return JSON.parse(line);
 }
 
+function deviceFs() {
+  return getPlatformAdapter().fs;
+}
+
+function inDeviceFilesystem(): boolean {
+  return currentDeviceExecution()?.capabilities.filesystem === true;
+}
+
+function allowedOfficePath(userId: string, filePath: string): boolean {
+  if (inDeviceFilesystem()) return true; // 壳端 runtime 再按 workspaceRoots 做 realpath 校验
+  return isAllowedPathForUser(userId, filePath);
+}
+
+function officeWorkspaceDir(): string {
+  return currentDeviceExecution()?.workspaceDir || serverState.workspaceDir || '';
+}
+
 /** 同名时生成「名称 (2).ext」而不覆盖既有文件 */
-function availablePath(dir: string, base: string, ext: string): string {
-  let candidate = path.join(dir, base + ext);
+async function availablePath(dir: string, base: string, ext: string): Promise<string> {
+  let candidate = joinAnyPath(dir, base + ext);
   let n = 2;
-  while (fs.existsSync(candidate) && n < 100) {
-    candidate = path.join(dir, `${base} (${n})${ext}`);
+  while (await deviceFs().exists(candidate).catch(() => false) && n < 100) {
+    candidate = joinAnyPath(dir, `${base} (${n})${ext}`);
     n += 1;
   }
   return candidate;
 }
 
 /** 模板目录：<工作区>/.office-templates —— 按 kind 找 default.<ext> / <kind>.<ext> 或用户指定名 */
-function resolveTemplate(kind: OfficeKind, requested: string): string | null {
-  const ws = (serverState.workspaceDir || '').trim();
+async function resolveTemplate(kind: OfficeKind, requested: string): Promise<string | null> {
+  const ws = officeWorkspaceDir().trim();
   if (!ws) return null;
-  const dir = path.join(ws, '.office-templates');
-  if (!fs.existsSync(dir)) return null;
+  const dir = joinAnyPath(ws, '.office-templates');
+  if (!(await deviceFs().exists(dir).catch(() => false))) return null;
   const ext = KIND_EXT[kind];
   const candidates: string[] = [];
   if (requested) {
     const b = safeBaseName(requested);
-    if (b) candidates.push(path.join(dir, /\.[a-z0-9]+$/i.test(b) ? b : b + ext));
+    if (b) candidates.push(joinAnyPath(dir, /\.[a-z0-9]+$/i.test(b) ? b : b + ext));
   }
-  candidates.push(path.join(dir, `default${ext}`));
-  candidates.push(path.join(dir, `${kind}${ext}`));
+  candidates.push(joinAnyPath(dir, `default${ext}`));
+  candidates.push(joinAnyPath(dir, `${kind}${ext}`));
   for (const c of candidates) {
-    try { if (fs.statSync(c).isFile()) return c; } catch { /* ignore */ }
+    try {
+      const st = await deviceFs().stat?.(c);
+      if (st && !st.isDir) return c;
+      if (!deviceFs().stat && await deviceFs().exists(c)) return c;
+    } catch { /* ignore */ }
   }
   return null;
 }
@@ -82,24 +109,28 @@ router.post('/create', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { dir, name, kind } = (req.body || {}) as { dir?: string; name?: string; kind?: string };
   if (!dir || !isOfficeKind(kind)) { res.status(400).json({ error: 'dir 与 kind（doc/sheet/slides）为必填项' }); return; }
-  if (!isAllowedPathForUser(userId, dir)) { res.status(403).json({ error: '目录不在允许范围内' }); return; }
+  if (!allowedOfficePath(userId, dir)) { res.status(403).json({ error: '目录不在允许范围内' }); return; }
   let isDir = false;
-  try { isDir = fs.statSync(dir).isDirectory(); } catch { isDir = false; }
+  try { isDir = !!(await deviceFs().stat?.(dir))?.isDir; if (!deviceFs().stat) isDir = await deviceFs().readDir(dir).then(() => true).catch(() => false); } catch { isDir = false; }
   if (!isDir) { res.status(404).json({ error: '目录不存在' }); return; }
 
   const base = safeBaseName(name || '未命名');
   if (!base) { res.status(400).json({ error: '名称无效' }); return; }
   const ext = KIND_EXT[kind];
-  const out = availablePath(dir, base, ext);
-  if (!isAllowedPathForUser(userId, out)) { res.status(403).json({ error: '目标路径不在允许范围内' }); return; }
+  const out = await availablePath(dir, base, ext);
+  if (!allowedOfficePath(userId, out)) { res.status(403).json({ error: '目标路径不在允许范围内' }); return; }
 
   // 模板优先：<工作区>/.office-templates 里有对应模板就复制，否则回落空白文档
   const requested = typeof req.body?.template === 'string' ? req.body.template : '';
-  const templatePath = resolveTemplate(kind, requested);
+  const templatePath = await resolveTemplate(kind, requested);
   if (templatePath) {
     try {
-      fs.copyFileSync(templatePath, out);
-      res.json({ data: { path: out, name: path.basename(out), template: path.basename(templatePath) } });
+      if (deviceFs().copy) await deviceFs().copy!(templatePath, out);
+      else {
+        const data = await deviceFs().readFileBase64(templatePath);
+        await deviceFs().writeFileBase64(out, data);
+      }
+      res.json({ data: { path: out, name: basenameAnyPath(out), template: basenameAnyPath(templatePath) } });
       return;
     } catch { /* 模板复制失败 → 继续走空白文档 */ }
   }
@@ -108,12 +139,15 @@ router.post('/create', async (req: Request, res: Response) => {
   if (!script) { res.status(501).json({ error: '办公文档脚本缺失（office/office_docs.py）' }); return; }
 
   try {
-    const r = await runPythonScript(script, ['create', '--kind', kind, '--path', out, '--title', base], { timeout: 60000 });
+    const r = await runPythonScript(script, ['create', '--kind', kind, '--path', out, '--title', base], {
+      timeout: 60000,
+      cwd: officeWorkspaceDir() || dir,
+    });
     if (r.exitCode !== 0) {
       const msg = (r.stderr || r.stdout || '').slice(0, 500);
       res.status(500).json({ error: `创建失败：${msg}` }); return;
     }
-    res.json({ data: { path: out, name: path.basename(out) } });
+    res.json({ data: { path: out, name: basenameAnyPath(out) } });
   } catch (e: unknown) {
     res.status(500).json({ error: `创建异常：${e instanceof Error ? e.message : String(e)}` });
   }
@@ -123,11 +157,12 @@ router.get('/content', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const p = String(req.query.path || '').trim();
   if (!p || p.length > 1000) { res.status(400).json({ error: 'path 为必填项' }); return; }
-  if (!isAllowedPathForUser(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
-  const ext = path.extname(p).toLowerCase();
+  if (!allowedOfficePath(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
+  const ext = extnameAnyPath(p).toLowerCase();
   if (!READABLE_EXT.has(ext)) { res.status(400).json({ error: `不支持的格式：${ext || '未知'}` }); return; }
   try {
-    if (!fs.statSync(p).isFile()) { res.status(404).json({ error: '文件不存在' }); return; }
+    if ((await deviceFs().stat?.(p))?.isDir) { res.status(404).json({ error: '文件不存在' }); return; }
+    if (!deviceFs().stat && !(await deviceFs().exists(p))) { res.status(404).json({ error: '文件不存在' }); return; }
   } catch {
     res.status(404).json({ error: '文件不存在' }); return;
   }
@@ -135,7 +170,10 @@ router.get('/content', async (req: Request, res: Response) => {
   const script = getPythonScript('office/office_docs.py');
   if (!script) { res.status(501).json({ error: '办公文档脚本缺失（office/office_docs.py）' }); return; }
   try {
-    const r = await runPythonScript(script, ['read', '--path', p], { timeout: 60000 });
+    const r = await runPythonScript(script, ['read', '--path', p], {
+      timeout: 60000,
+      cwd: officeWorkspaceDir() || undefined,
+    });
     if (r.exitCode !== 0) {
       const msg = (r.stderr || r.stdout || '').slice(0, 500);
       res.status(500).json({ error: `解析失败：${msg}` }); return;
@@ -156,23 +194,34 @@ router.post('/save', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { path: p, slides, blocks } = (req.body || {}) as { path?: string; slides?: unknown; blocks?: unknown };
   if (!p) { res.status(400).json({ error: 'path 为必填项' }); return; }
-  if (!isAllowedPathForUser(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
-  const ext = path.extname(p).toLowerCase();
+  if (!allowedOfficePath(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
+  const ext = extnameAnyPath(p).toLowerCase();
   if (ext !== '.pptx' && ext !== '.docx') { res.status(400).json({ error: '目前仅支持写回 .docx / .pptx' }); return; }
   if (ext === '.pptx' && !Array.isArray(slides)) { res.status(400).json({ error: 'pptx 保存需要 slides' }); return; }
   if (ext === '.docx' && !Array.isArray(blocks)) { res.status(400).json({ error: 'docx 保存需要 blocks' }); return; }
   try {
-    if (!fs.statSync(p).isFile()) { res.status(404).json({ error: '文件不存在' }); return; }
+    if ((await deviceFs().stat?.(p))?.isDir) { res.status(404).json({ error: '文件不存在' }); return; }
+    if (!deviceFs().stat && !(await deviceFs().exists(p))) { res.status(404).json({ error: '文件不存在' }); return; }
   } catch {
     res.status(404).json({ error: '文件不存在' }); return;
   }
 
   const script = getPythonScript('office/office_docs.py');
   if (!script) { res.status(501).json({ error: '办公文档脚本缺失（office/office_docs.py）' }); return; }
-  const tmpJson = path.join(os.tmpdir(), `yz_office_save_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
+  const tempRoot = inDeviceFilesystem()
+    ? joinAnyPath(officeWorkspaceDir(), '.yan-zhi/tmp')
+    : os.tmpdir();
+  const tmpJson = joinAnyPath(tempRoot, `yz_office_save_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
   try {
-    fs.writeFileSync(tmpJson, JSON.stringify(ext === '.pptx' ? { slides } : { blocks }), 'utf8');
-    const r = await runPythonScript(script, ['save', '--path', p, '--json-file', tmpJson], { timeout: 60000 });
+    if (inDeviceFilesystem()) await deviceFs().mkdir(tempRoot);
+    await deviceFs().writeFileBase64(
+      tmpJson,
+      Buffer.from(JSON.stringify(ext === '.pptx' ? { slides } : { blocks }), 'utf8').toString('base64'),
+    );
+    const r = await runPythonScript(script, ['save', '--path', p, '--json-file', tmpJson], {
+      timeout: 60000,
+      cwd: officeWorkspaceDir() || undefined,
+    });
     if (r.exitCode !== 0) {
       const msg = (r.stderr || r.stdout || '').slice(0, 500);
       res.status(500).json({ error: `保存失败：${msg}` }); return;
@@ -181,20 +230,28 @@ router.post('/save', async (req: Request, res: Response) => {
   } catch (e: unknown) {
     res.status(500).json({ error: `保存异常：${e instanceof Error ? e.message : String(e)}` });
   } finally {
-    try { fs.rmSync(tmpJson, { force: true }); } catch { /* ignore */ }
+    try { await deviceFs().remove(tmpJson); } catch { /* ignore */ }
   }
 });
 
-router.get('/export', (req: Request, res: Response) => {  const userId = req.user!.userId;
+router.get('/export', async (req: Request, res: Response) => {  const userId = req.user!.userId;
   const p = String(req.query.path || '').trim();
   if (!p || p.length > 1000) { res.status(400).json({ error: 'path 为必填项' }); return; }
-  if (!isAllowedPathForUser(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
+  if (!allowedOfficePath(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
   try {
-    if (!fs.statSync(p).isFile()) { res.status(404).json({ error: '文件不存在' }); return; }
+    if ((await deviceFs().stat?.(p))?.isDir) { res.status(404).json({ error: '文件不存在' }); return; }
   } catch {
     res.status(404).json({ error: '文件不存在' }); return;
   }
-  res.download(p, path.basename(p));
+  try {
+    const b64 = await deviceFs().readFileBase64(p);
+    const name = basenameAnyPath(p) || 'office-document';
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`);
+    res.send(Buffer.from(b64, 'base64'));
+  } catch {
+    res.status(404).json({ error: '文件不存在' });
+  }
 });
 
 // ── Word(.docx) → PDF：用本机已装的 Word/WPS（COM）无头导出，版式 100% 真实 ──
@@ -258,10 +315,14 @@ function convertDocxToPdf(src: string, dst: string): Promise<void> {
 }
 
 router.get('/docx-pdf', async (req: Request, res: Response) => {
+  if (inDeviceFilesystem()) {
+    res.status(501).json({ error: '远程壳模式不在 Web 后端启动 Word/WPS COM；请在壳端使用本机 Word/WPS 或内置预览' });
+    return;
+  }
   const userId = req.user!.userId;
   const p = String(req.query.path || '').trim();
   if (!p || p.length > 1000) { res.status(400).json({ error: 'path 为必填项' }); return; }
-  if (!isAllowedPathForUser(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
+  if (!allowedOfficePath(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
   if (path.extname(p).toLowerCase() !== '.docx') { res.status(400).json({ error: '仅支持 .docx' }); return; }
   if (process.platform !== 'win32') { res.status(501).json({ error: '仅 Windows 支持本机 Word/WPS 转 PDF 预览' }); return; }
   let st: fs.Stats;

@@ -1,6 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
 import { authMiddleware } from '../auth.js';
+import { getExecutionProfile, type ExecutionProfile } from '../execution-profile.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
 import { db } from '../db.js';
 import { computeNextRun, nextCronTime, runScheduledTask, refreshScheduledTaskScheduler, parseSchedule } from '../services/scheduled-tasks.js';
 import {
@@ -21,8 +23,12 @@ function normalizeTaskType(raw: unknown): 'chat' | 'workflow' | 'runbook' | 'rpa
 }
 
 function rowToTask(r: any) {
+  const executionProfile: ExecutionProfile = r.execution_profile === 'hosted_network'
+    ? 'hosted_network'
+    : r.execution_profile === 'local_desktop' ? 'local_desktop' : getExecutionProfile();
   return {
     id: r.id,
+    executionProfile,
     name: r.name,
     prompt: r.prompt,
     cronExpr: r.cron_expr,
@@ -176,6 +182,7 @@ router.post('/', async (req: Request, res: Response) => {
 
   const id = uuid();
   const now = Date.now();
+  const executionProfile = requestExecutionProfile(req);
   const isEnabled = enabled === undefined ? true : !!enabled;
   const scheduleJson = schedule ? JSON.stringify(schedule) : null;
   const runbookApproval = runbookBinding?.requiresStandingApproval
@@ -187,9 +194,9 @@ router.post('/', async (req: Request, res: Response) => {
       }
     : null;
   db.prepare(
-    'INSERT INTO scheduled_task (id, user_id, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, group_id, schedule_json, expire_at, enabled, task_type, workflow_agent_id, workflow_bundle_json, workflow_inputs_json, runbook_id, runbook_name, runbook_version, runbook_inputs_json, runbook_approval_required, runbook_approval_json, rpa_script_id, rpa_script_name, rpa_script_version, rpa_inputs_json, agent_job_config_json, workspace_id, last_run_at, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
+    'INSERT INTO scheduled_task (id, user_id, execution_profile, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, group_id, schedule_json, expire_at, enabled, task_type, workflow_agent_id, workflow_bundle_json, workflow_inputs_json, runbook_id, runbook_name, runbook_version, runbook_inputs_json, runbook_approval_required, runbook_approval_json, rpa_script_id, rpa_script_name, rpa_script_version, rpa_inputs_json, agent_job_config_json, workspace_id, last_run_at, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
   ).run(
-    id, userId, String(name).trim(), prompt || null, cronExpr || null, intervalMinutes || null,
+    id, userId, executionProfile, String(name).trim(), prompt || null, cronExpr || null, intervalMinutes || null,
     ownConversationId(userId, conversationId), agentId || null, platformId || null, modelId || null, spaceId || null, groupId || null,
     scheduleJson, expireAt || null,
     isEnabled ? 1 : 0,
@@ -262,6 +269,13 @@ router.patch('/:id', async (req: Request, res: Response) => {
 
   const sets: string[] = [];
   const vals: any[] = [];
+  const requestProfile = requestExecutionProfile(req);
+  const nextExecutionProfile: ExecutionProfile = existing.execution_profile === 'hosted_network'
+    || requestProfile === 'hosted_network'
+    ? 'hosted_network'
+    : 'local_desktop';
+  sets.push('execution_profile = ?');
+  vals.push(nextExecutionProfile);
   if (nextTaskType === 'rpa_script') {
     const nextRpaId = body.rpaScriptId !== undefined ? body.rpaScriptId : existing.rpa_script_id;
     const script = nextRpaId ? (await import('../services/automation.js')).getAutomationScript(userId, String(nextRpaId)) : null;
@@ -442,7 +456,7 @@ router.post('/:id/run', async (req: Request, res: Response) => {
   const task = db.prepare('SELECT * FROM scheduled_task WHERE id = ? AND user_id = ?').get(req.params.id, userId) as any;
   if (!task) { res.status(404).json({ error: '任务不存在' }); return; }
   try {
-    const result = await runScheduledTask(task);
+    const result = await runScheduledTask(task, requestExecutionProfile(req));
     if (!result.ok) {
       res.status(500).json({ error: result.error || '任务执行失败', conversationId: result.conversationId });
       return;

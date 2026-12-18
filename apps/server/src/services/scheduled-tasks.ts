@@ -14,9 +14,21 @@ import { getAutomationScript } from './automation.js';
 import { startAutomationRun } from './automation-runner.js';
 import { cancelAgentJob, createAgentJob } from './agent-jobs.js';
 import { userIsSuperAdmin } from '../rbac.js';
+import { getExecutionProfile, isHostedNetworkProfile, type ExecutionProfile } from '../execution-profile.js';
 const logger = createLogger('scheduled-tasks');
 
 const MINUTE_MS = 60_000;
+
+export function effectiveTaskExecutionProfile(
+  task: any,
+  requestedProfile?: ExecutionProfile,
+): ExecutionProfile {
+  return isHostedNetworkProfile(getExecutionProfile())
+    || requestedProfile === 'hosted_network'
+    || task?.execution_profile === 'hosted_network'
+    ? 'hosted_network'
+    : 'local_desktop';
+}
 
 // 解析 cron 单字段（支持 * 、星号步进 /n、a、a-b、a-b/n、逗号列表），返回允许值列表；非法返回 null
 function parseCronField(field: string, min: number, max: number): number[] | null {
@@ -250,6 +262,7 @@ async function runWorkflowScheduledTask(
   convId: string,
   userId: string,
   now: number,
+  executionProfile: ExecutionProfile,
 ): Promise<ScheduledTaskRunResult> {
   const wfAgentId = task.workflow_agent_id || '';
   const inputs: Record<string, unknown> = (() => {
@@ -293,7 +306,7 @@ async function runWorkflowScheduledTask(
     agentId: bundle.agent.id,
     agentName: bundle.agent.name || bundle.agent.id,
     parentToolCallId: `sched_${task.id}`,
-  });
+  }, undefined, undefined, convId, executionProfile);
 
   db.prepare(INSERT_MESSAGE).run(
     uuid(), convId, userId, 'assistant',
@@ -357,6 +370,7 @@ async function runRpaScheduledTask(
   convId: string,
   userId: string,
   now: number,
+  executionProfile: ExecutionProfile,
 ): Promise<ScheduledTaskRunResult> {
   const scriptId = String(task.rpa_script_id || '');
   const version = Number(task.rpa_script_version || 0);
@@ -388,6 +402,7 @@ async function runRpaScheduledTask(
       triggerType: 'scheduled',
       input,
       allowDraft: false,
+      executionProfile,
     });
     db.prepare(INSERT_MESSAGE).run(
       uuid(), convId, userId, 'assistant',
@@ -403,12 +418,16 @@ async function runRpaScheduledTask(
 }
 
 /** 执行一次定时任务：复用/创建会话 → 创建后端任务走 ReAct 循环 → 更新调度状态 */
-export async function runScheduledTask(task: any): Promise<ScheduledTaskRunResult> {
+export async function runScheduledTask(
+  task: any,
+  requestedProfile?: ExecutionProfile,
+): Promise<ScheduledTaskRunResult> {
   const now = Date.now();
   const userId = task.user_id;
+  const executionProfile = effectiveTaskExecutionProfile(task, requestedProfile);
 
   if (task.task_type === 'agent_job') {
-    return runAgentJobScheduledTask(task, now);
+    return runAgentJobScheduledTask(task, now, executionProfile);
   }
 
   // 1. 会话：优先复用绑定的会话；绑定会话已被删则新建
@@ -420,11 +439,11 @@ export async function runScheduledTask(task: any): Promise<ScheduledTaskRunResul
   if (!convId) {
     convId = uuid();
     db.prepare(
-      "INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, scheduled_task_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 0, ?, ?, ?)",
+      "INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, execution_profile, scheduled_task_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 0, ?, ?, ?, ?)",
     ).run(
       convId, userId, `定时任务：${task.name}`,
       task.agent_id || null, task.platform_id || null, task.model_id || null, task.space_id || null,
-      task.id, now, now,
+      executionProfile, task.id, now, now,
     );
     db.prepare('UPDATE scheduled_task SET conversation_id = ?, updated_at = ? WHERE id = ?').run(convId, now, task.id);
   }
@@ -433,13 +452,13 @@ export async function runScheduledTask(task: any): Promise<ScheduledTaskRunResul
   //     必须放在「确定模型 / 构建提示词」之前 —— 工作流自己决定每个节点用哪个模型，
   //     走 chat 那套会白算一遍模型、还会把 `[定时任务] xxx` 拼进 prompt（工作流不读 prompt）。
   if (task.task_type === 'workflow') {
-    return runWorkflowScheduledTask(task, convId, userId, now);
+    return runWorkflowScheduledTask(task, convId, userId, now, executionProfile);
   }
   if (task.task_type === 'runbook') {
     return runRunbookScheduledTask(task, convId, userId, now);
   }
   if (task.task_type === 'rpa_script') {
-    return runRpaScheduledTask(task, convId, userId, now);
+    return runRpaScheduledTask(task, convId, userId, now, executionProfile);
   }
 
   // 2. 确定模型：优先 task 指定，其次 agent 默认，最后任意启用 LLM
@@ -499,6 +518,7 @@ export async function runScheduledTask(task: any): Promise<ScheduledTaskRunResul
         reasoningEffort: modelParams.reasoningEffort,
       },
       maxSteps: modelParams.maxReActSteps || 500,
+      executionProfile,
     });
     return finishTask(task, convId, now, true);
   } catch (e) {
@@ -523,7 +543,11 @@ function finishTask(task: any, convId: string, now: number, ok: boolean, error?:
 }
 
 /** 定时/Webhook 类 AI 工作单：不创建空对话，直接进入 TeamHub 的 AI 执行队列。 */
-async function runAgentJobScheduledTask(task: any, now: number): Promise<ScheduledTaskRunResult> {
+async function runAgentJobScheduledTask(
+  task: any,
+  now: number,
+  executionProfile: ExecutionProfile,
+): Promise<ScheduledTaskRunResult> {
   const userId = String(task.user_id || '');
   const agentId = String(task.agent_id || '').trim();
   if (!agentId) {
@@ -572,6 +596,7 @@ async function runAgentJobScheduledTask(task: any, now: number): Promise<Schedul
       sourceKind: 'scheduled_task',
       sourceId: task.id,
       idempotencyKey: `scheduled:${task.id}:${now}`,
+      executionProfile,
     });
     return finishTask(task, '', now, true, undefined);
   } catch (error) {

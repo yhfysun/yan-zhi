@@ -45,7 +45,7 @@ describe('WorkspaceModeSwitch', () => {
     expect(host.querySelector('.workspace-lead-switch')).not.toBeNull();
   });
 
-  it('插件模式按路由识别，切换 AI/人工时不跳回办公页', async () => {
+  it('插件模式按路由识别，层叠图标切换工作/审查时不跳回办公页', async () => {
     const router = createRouter({
       history: createMemoryHistory(),
       routes: [
@@ -66,19 +66,39 @@ describe('WorkspaceModeSwitch', () => {
     app.mount(host);
     await nextTick();
 
-    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.workspace-lead-option'));
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['AI 协作', '制作']);
+    const stack = host.querySelector<HTMLButtonElement>('.form-stack');
+    expect(stack).not.toBeNull();
+    expect(stack!.textContent?.trim()).toBe('');
+    expect(stack!.querySelector('[data-form="work"]')).not.toBeNull();
+    expect(stack!.querySelector('[data-form="review"]')).not.toBeNull();
+    expect(stack!.dataset.currentForm).toBe('review');
 
-    buttons[0].click();
+    stack!.dispatchEvent(new MouseEvent('mouseenter'));
+    await nextTick();
+    expect(
+      document.body.querySelector('.form-stack__tip')?.textContent?.replace(/\s+/g, ''),
+    ).toBe('工作/审查');
+    stack!.dispatchEvent(new MouseEvent('mouseleave'));
+
+    stack!.click();
     await nextTick();
     expect(leadOf('game-studio')).toBe('ai');
     expect(activeMode.value).toBe('game-studio');
     expect(router.currentRoute.value.path).toBe('/game-studio');
+    expect(stack!.dataset.currentForm).toBe('work');
 
-    buttons[1].click();
+    stack!.click();
     await nextTick();
     expect(leadOf('game-studio')).toBe('human');
     expect(router.currentRoute.value.path).toBe('/game-studio');
+
+    // ↑ / ↓ 对应上一个 / 下一个形态
+    stack!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    await nextTick();
+    expect(leadOf('game-studio')).toBe('ai');
+    stack!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    await nextTick();
+    expect(leadOf('game-studio')).toBe('human');
   });
 
   it('switches the novel lead in place without navigating away', async () => {
@@ -103,10 +123,10 @@ describe('WorkspaceModeSwitch', () => {
     app.mount(host);
     await nextTick();
 
-    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.workspace-lead-option'));
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['AI 协作', '写作台']);
+    const stack = host.querySelector<HTMLButtonElement>('.form-stack');
+    expect(stack).not.toBeNull();
 
-    buttons[0].click();
+    stack!.click();
     await nextTick();
     await router.isReady();
     await nextTick();
@@ -116,7 +136,7 @@ describe('WorkspaceModeSwitch', () => {
     expect(pushSpy).not.toHaveBeenCalled();
     expect(router.currentRoute.value.path).toBe('/novel');
 
-    buttons[1].click();
+    stack!.click();
     await nextTick();
     await router.isReady();
     await nextTick();
@@ -141,10 +161,10 @@ describe('WorkspaceModeSwitch', () => {
     app.mount(host);
     await nextTick();
 
-    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('.workspace-lead-option'));
-    expect(buttons.map((button) => button.textContent?.trim())).toEqual(['AI 协作', '求职台']);
+    const stack = host.querySelector<HTMLButtonElement>('.form-stack');
+    expect(stack).not.toBeNull();
 
-    buttons[0].click();
+    stack!.click();
     await nextTick();
     expect(leadOf('career')).toBe('ai');
     expect(activeMode.value).toBe('career');

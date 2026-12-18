@@ -29,6 +29,16 @@ export interface RemoteGestureOptions {
   wheelStep?: number;
   /** 双指轻点持续上限（ms） */
   twoFingerTapMs?: number;
+  /** 是否启用「三指左右滑=切屏」。默认 false → 三指纯平移，保持既有行为与不变式 */
+  enableThreeFingerSwitch?: boolean;
+  /** 三指横向重心位移达到该值且明显横向占优 → 判定切屏（px） */
+  threeFingerSwitchPx?: number;
+  /** §4.3 是否启用「双指双击=定点缩放」。默认 false → 双指单点仍=右键，行为不变 */
+  enableTwoFingerDoubleTapZoom?: boolean;
+  /** 两次双指轻点的最大间隔（ms），超过则只当右键 */
+  twoFingerDoubleTapMs?: number;
+  /** 两次双指轻点的中心点最大距离（px），超过则只当两次独立右键 */
+  twoFingerDoubleTapSlop?: number;
 }
 
 export type RemoteGestureEvent =
@@ -40,7 +50,11 @@ export type RemoteGestureEvent =
   | { kind: 'pointerMove'; dx: number; dy: number }
   | { kind: 'wheel'; x: number; y: number; delta: number }
   | { kind: 'pan'; dx: number; dy: number }
-  | { kind: 'zoom'; ratio: number; anchorX: number; anchorY: number };
+  | { kind: 'zoom'; ratio: number; anchorX: number; anchorY: number }
+  /** 三指左右滑（仅当 enableThreeFingerSwitch=true 且横向占优超阈值时触发，一次手势最多一次） */
+  | { kind: 'switchDisplay'; dir: 1 | -1 }
+  /** §4.3 双指双击定点缩放（仅当 enableTwoFingerDoubleTapZoom=true；第一次轻点被延迟，故不与右键冲突） */
+  | { kind: 'zoomAt'; x: number; y: number };
 
 interface PointerEntry { x: number; y: number }
 
@@ -68,6 +82,13 @@ const DEFAULTS = {
   wheelStep: 5,
   // 双指同落同起的真实耗时很少低于 300ms；旧值 260ms 让双指右键几乎打不出来。
   twoFingerTapMs: 420,
+  // 三指切屏阈值：横向甩动 ~140px 才触发，避免与「三指竖直平移」互相误判
+  enableThreeFingerSwitch: false,
+  threeFingerSwitchPx: 140,
+  // §4.3 双指双击缩放（默认关）：间隔 280ms、中心点位移 ≤40px 才算「双击」
+  enableTwoFingerDoubleTapZoom: false,
+  twoFingerDoubleTapMs: 280,
+  twoFingerDoubleTapSlop: 40,
 };
 
 function distance(a: PointerEntry, b: PointerEntry): number {
@@ -87,9 +108,11 @@ export class RemoteGestureRecognizer {
   private dragging = false;
   private two: TwoFingerState | null = null;
   /** 三指平移状态（双指保留给滚动，平移移到三指） */
-  private three: { lastX: number; lastY: number } | null = null;
+  private three: { lastX: number; lastY: number; startX: number; startY: number; fired: boolean } | null = null;
   /** 双指手势结束后，剩下那根手指不许退化成单指拖动（否则滚完一抬手就误拖） */
   private suppressSingle = false;
+  /** §4.3 被延迟的首次双指轻点：等待是否在窗口内出现第二次 → 升级缩放，否则落回右键 */
+  private pendingTwoTap: { x: number; y: number; at: number } | null = null;
 
   constructor(options: RemoteGestureOptions) {
     this.opt = { ...DEFAULTS, ...options };
@@ -101,6 +124,34 @@ export class RemoteGestureRecognizer {
 
   setMode(mode: RemoteGestureMode): void {
     this.opt.mode = mode;
+  }
+
+  /** 运行期开关「三指左右滑=切屏」：多屏且未缩放平移时开，单屏/缩放时关，避免劫持平移 */
+  setThreeFingerSwitch(enabled: boolean): void {
+    this.opt.enableThreeFingerSwitch = enabled;
+  }
+
+  /** §4.3 运行期开关「双指双击=定点缩放」；关闭时双指单点立刻=右键（默认行为，零回归） */
+  setTwoFingerDoubleTap(enabled: boolean): void {
+    this.opt.enableTwoFingerDoubleTapZoom = enabled;
+    if (!enabled) this.pendingTwoTap = null;
+  }
+
+  /** 是否有被延迟的首次双指轻点待决（调用方据此安排 flush 定时器） */
+  get hasPendingTwoTap(): boolean {
+    return this.pendingTwoTap !== null;
+  }
+
+  /**
+   * §4.3 到点落定被延迟的双指轻点：若仍未等到第二次 → 作为右键补发。
+   * 由调用方在 twoFingerDoubleTapMs 后调用（识别器本身不持定时器，保持纯逻辑可测）。
+   */
+  flushTwoFingerTap(now: number): RemoteGestureEvent[] {
+    const p = this.pendingTwoTap;
+    if (!p) return [];
+    if (now - p.at < this.opt.twoFingerDoubleTapMs) return [];
+    this.pendingTwoTap = null;
+    return [{ kind: 'rightTap', x: p.x, y: p.y, fromTwoFinger: true }];
   }
 
   get isDragging(): boolean {
@@ -125,6 +176,7 @@ export class RemoteGestureRecognizer {
     this.two = null;
     this.three = null;
     this.suppressSingle = false;
+    this.pendingTwoTap = null;
   }
 
   down(id: number, x: number, y: number, now: number): RemoteGestureEvent[] {
@@ -169,10 +221,9 @@ export class RemoteGestureRecognizer {
     // 捏合/拖拽；三指语义清晰）。已有双指手势立即取消。
     if (this.pointers.size >= 3 && !this.three) {
       const p3 = [...this.pointers.values()];
-      this.three = {
-        lastX: p3.reduce((s, p) => s + p.x, 0) / p3.length,
-        lastY: p3.reduce((s, p) => s + p.y, 0) / p3.length,
-      };
+      const cx3 = p3.reduce((s, p) => s + p.x, 0) / p3.length;
+      const cy3 = p3.reduce((s, p) => s + p.y, 0) / p3.length;
+      this.three = { lastX: cx3, lastY: cy3, startX: cx3, startY: cy3, fired: false };
       this.two = null;
       this.suppressSingle = true;
       return [];
@@ -195,10 +246,25 @@ export class RemoteGestureRecognizer {
       const p3 = [...this.pointers.values()];
       const cx = p3.reduce((s, q) => s + q.x, 0) / p3.length;
       const cy = p3.reduce((s, q) => s + q.y, 0) / p3.length;
-      const dx = cx - this.three.lastX;
-      const dy = cy - this.three.lastY;
-      this.three.lastX = cx;
-      this.three.lastY = cy;
+      const t3 = this.three;
+      // 三指切屏：仅当启用且尚未判定方向时。横向甩动明显占优超阈值 → 切屏；
+      // 竖直明显占优超阈值 → 锁定为平移（本次手势不再尝试切屏）。单屏/未启用时完全不介入。
+      if (this.opt.enableThreeFingerSwitch && !t3.fired) {
+        const ddx = cx - t3.startX;
+        const ddy = cy - t3.startY;
+        if (Math.abs(ddx) >= this.opt.threeFingerSwitchPx && Math.abs(ddx) > Math.abs(ddy) * 1.6) {
+          t3.fired = true;
+          t3.lastX = cx; t3.lastY = cy;
+          return [{ kind: 'switchDisplay', dir: ddx > 0 ? 1 : -1 }];
+        }
+        if (Math.abs(ddy) >= this.opt.threeFingerSwitchPx && Math.abs(ddy) > Math.abs(ddx) * 1.6) {
+          t3.fired = true; // 认定为竖直意图 = 平移，后续不再判切屏
+        }
+      }
+      const dx = cx - t3.lastX;
+      const dy = cy - t3.lastY;
+      t3.lastX = cx;
+      t3.lastY = cy;
       if (dx === 0 && dy === 0) return [];
       return [{ kind: 'pan', dx, dy }];
     }
@@ -306,6 +372,24 @@ export class RemoteGestureRecognizer {
           this.dragging = false;
           this.longPending = false;
           this.suppressSingle = false;
+          // §4.3 启用「双指双击=缩放」时：首次轻点被延迟（返回 []），到点无第二次才由 flush 落回右键；
+          // 若在窗口内、中心点附近出现第二次双指轻点 → 升级为定点缩放。关闭时（默认）行为逐字节不变=即时右键。
+          if (this.opt.enableTwoFingerDoubleTapZoom) {
+            const pend = this.pendingTwoTap;
+            if (pend) {
+              const dt = now - pend.at;
+              const near = Math.hypot(p.x - pend.x, p.y - pend.y) <= this.opt.twoFingerDoubleTapSlop;
+              if (dt <= this.opt.twoFingerDoubleTapMs && near) {
+                this.pendingTwoTap = null;
+                return [{ kind: 'zoomAt', x: p.x, y: p.y }];
+              }
+              // 不是双击：先把上一次被延迟的右键补发，再把本次当作新的待决（绝不静默丢弃上一次右键）
+              this.pendingTwoTap = { x: p.x, y: p.y, at: now };
+              return [{ kind: 'rightTap', x: pend.x, y: pend.y, fromTwoFinger: true }];
+            }
+            this.pendingTwoTap = { x: p.x, y: p.y, at: now };
+            return [];
+          }
           return [{ kind: 'rightTap', x: p.x, y: p.y, fromTwoFinger: true }];
         }
       }
@@ -352,4 +436,32 @@ export class RemoteGestureRecognizer {
     this.reset();
     return events;
   }
+}
+
+/**
+ * §4.2 方向杆（虚拟摇杆）：把「推杆相对中心点的位移」换算成归一化移动向量。
+ *
+ * 纯函数、零依赖，便于单测。驱动层据此按固定步长持续连发 movePointerBy，
+ * 实现「手指按住不动即可让指针连续微移」，治「桌下角/托盘小目标点不准——
+ * 要反复拖好几下」。与现有「拖移控制器」互补：控制器管「甩到哪」，方向杆管「一点点挪」。
+ *
+ * - deadzone：位移 ≤ radius*deadzone 视为未推动（防抖/防误触）。
+ * - 线性区：deadzone..radius 之间模长随推杆幅度增长（0..1）。
+ * - 封顶：超出 radius 钳到 1（满速）。
+ * 返回的 x/y 已乘模长（范围 -1..1），方向为推杆方向。
+ */
+export function joystickVector(
+  dx: number,
+  dy: number,
+  radius: number,
+  deadzone = 0.18,
+): { x: number; y: number; active: boolean } {
+  if (!(radius > 0) || !Number.isFinite(dx) || !Number.isFinite(dy)) {
+    return { x: 0, y: 0, active: false };
+  }
+  const len = Math.hypot(dx, dy);
+  if (len <= radius * deadzone) return { x: 0, y: 0, active: false };
+  const mag = Math.min(1, len / radius);
+  const inv = len > 0 ? 1 / len : 0;
+  return { x: dx * inv * mag, y: dy * inv * mag, active: true };
 }

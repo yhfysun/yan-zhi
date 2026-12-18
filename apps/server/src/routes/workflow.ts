@@ -6,8 +6,9 @@
 // 说明：智能体定义存前端本地库（Dexie/桌面 IPC sqlite），由前端解析 sub_agent 引用后随请求带上；
 //       后端只负责执行（LLM/MCP/子智能体递归全部在 server 侧完成）。
 import { Router, Request, Response } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { db } from '../db.js';
+import { executionProfileForRequest, type ExecutionProfile } from '../execution-profile.js';
 import {
   startWorkflowRun,
   getWorkflowRun,
@@ -128,13 +129,18 @@ function preflightFor(agentId: string, userId: string, inputs: Record<string, un
  * 点一下就能跑一条写文件的流水线，权限形同虚设。
  * @returns 拒绝原因；通过则 null
  */
-function workflowPermissionReason(conversationId: string | undefined, workflowJson: string | null, toolName: string): string | null {
+function workflowPermissionReason(
+  conversationId: string | undefined,
+  workflowJson: string | null,
+  toolName: string,
+  executionProfile?: ExecutionProfile,
+): string | null {
   if (!conversationId) return null; // 无会话归属（纯 API 调用）：不在会话权限语义内
   // ★ 取不到会话/异常时兜底 readonly（fail-safe）：工作流可能内嵌写工具，宁可误拦也不静默放行
   let mode: PermissionMode = 'readonly';
   try {
     const conv = db.prepare('SELECT permission_mode FROM conversation WHERE id = ?').get(conversationId) as any;
-    if (conv?.permission_mode) mode = normalizePermissionMode(conv.permission_mode);
+    if (conv?.permission_mode) mode = normalizePermissionMode(conv.permission_mode, executionProfile);
   } catch { /* 取不到就按只读收窄 */ }
   if (mode !== 'readonly') return null;
   const wf = (() => { try { return JSON.parse(workflowJson || '{}'); } catch { return null; } })();
@@ -160,6 +166,7 @@ router.post('/preflight', (req: Request, res: Response) => {
 
 router.post('/run', (req: Request, res: Response) => {
   const userId = req.user!.userId;
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
   const body = req.body || {};
   const inputs = (body.inputs as Record<string, unknown>) || {};
   // 节点参数覆盖：只生效于节点 config.runtimeOverridable 白名单内的键（引擎侧二次过滤）
@@ -171,7 +178,7 @@ router.post('/run', (req: Request, res: Response) => {
     const row = db
       .prepare('SELECT workflow_json FROM agent WHERE id = ?')
       .get(String(body.agentId)) as any;
-    const deny = workflowPermissionReason(conversationId, row?.workflow_json ?? null, `wf_${body.agentId}`);
+    const deny = workflowPermissionReason(conversationId, row?.workflow_json ?? null, `wf_${body.agentId}`, executionProfile);
     if (deny) { res.status(403).json({ error: deny }); return; }
   }
 
@@ -196,7 +203,7 @@ router.post('/run', (req: Request, res: Response) => {
   if (body.agentId && !body.agent) {
     const bundle = resolveBundleFromDb(String(body.agentId));
     if (!bundle) { res.status(404).json({ error: '智能体不存在' }); return; }
-    const runId = startWorkflowRun(bundle, inputs, userId, undefined, nodeOverrides, undefined, conversationId);
+    const runId = startWorkflowRun(bundle, inputs, userId, undefined, nodeOverrides, undefined, conversationId, executionProfile);
     res.json({ data: { runId, warnings: res.locals.preflightWarnings || [] } });
     return;
   }
@@ -207,7 +214,7 @@ router.post('/run', (req: Request, res: Response) => {
     return;
   }
   const fullBundle: WorkflowRunBundle = { agent: bundle, subAgents: body.subAgents || {} };
-  const runId = startWorkflowRun(fullBundle, inputs, userId, undefined, nodeOverrides, undefined, conversationId);
+  const runId = startWorkflowRun(fullBundle, inputs, userId, undefined, nodeOverrides, undefined, conversationId, executionProfile);
   res.json({ data: { runId, warnings: res.locals.preflightWarnings || [] } });
 });
 
@@ -310,11 +317,17 @@ router.post('/debug/run-to', async (req: Request, res: Response) => {
   if (!stopAtNodeId) { res.status(400).json({ error: '缺少 stopAtNodeId' }); return; }
   const inputs = (body.inputs as Record<string, unknown>) || {};
   const nodeOverrides = (body.nodeOverrides as Record<string, Record<string, unknown>>) || undefined;
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
 
   // 调试同样执行真实节点（可能写文件），只读会话一律拒绝
   if (body.agentId) {
     const row = db.prepare('SELECT workflow_json FROM agent WHERE id = ?').get(String(body.agentId)) as any;
-    const deny = workflowPermissionReason(body.conversationId ? String(body.conversationId) : undefined, row?.workflow_json ?? null, `wf_${body.agentId}`);
+    const deny = workflowPermissionReason(
+      body.conversationId ? String(body.conversationId) : undefined,
+      row?.workflow_json ?? null,
+      `wf_${body.agentId}`,
+      executionProfile,
+    );
     if (deny) { res.status(403).json({ error: deny }); return; }
   }
 
@@ -326,7 +339,7 @@ router.post('/debug/run-to', async (req: Request, res: Response) => {
     const subAgents = body.subAgents || resolved.subAgents;
     const full: WorkflowRunBundle = { agent: bundle, subAgents };
     try {
-      const out = await debugRunTo(full, inputs, userId, stopAtNodeId, nodeOverrides);
+      const out = await debugRunTo(full, inputs, userId, stopAtNodeId, nodeOverrides, executionProfile);
       res.json({ data: out });
     } catch (e: any) {
       res.status(500).json({ error: e?.message || '调试运行失败' });
@@ -335,7 +348,14 @@ router.post('/debug/run-to', async (req: Request, res: Response) => {
   }
   if (!bundle || !bundle.workflow) { res.status(400).json({ error: '缺少工作流定义（agentId 或 agent）' }); return; }
   try {
-    const out = await debugRunTo({ agent: bundle, subAgents: body.subAgents || {} }, inputs, userId, stopAtNodeId, nodeOverrides);
+    const out = await debugRunTo(
+      { agent: bundle, subAgents: body.subAgents || {} },
+      inputs,
+      userId,
+      stopAtNodeId,
+      nodeOverrides,
+      executionProfile,
+    );
     res.json({ data: out });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || '调试运行失败' });

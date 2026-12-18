@@ -11,7 +11,7 @@ import { resolveWorkspacePythonScript, runPythonScriptHealing } from './python-r
 import { capToolOutput } from './output-cap';
 import { resolveToolPath, isAbsolutePath, joinPath } from './fs-walk';
 import * as path from 'path';
-import * as fs from 'fs';
+import { getPlatformAdapter } from '../../platform/types';
 import { toolError } from '../result';
 
 export class NovelTuiwenTool implements BuiltInTool {
@@ -134,17 +134,18 @@ export class NovelTuiwenTool implements BuiltInTool {
     if (typeof args.storyboard === 'string' && args.storyboard.trim()) {
       try {
         const sb = JSON.parse(args.storyboard);
-        const sbDir = path.join(outDirRaw, '.work');
-        fs.mkdirSync(sbDir, { recursive: true });
-        storyboardPath = path.join(sbDir, 'storyboard.json');
-        fs.writeFileSync(storyboardPath, JSON.stringify(sb, null, 1), 'utf-8');
+        const sbDir = joinPath(outDirRaw, '.work');
+        const fs = getPlatformAdapter().fs;
+        await fs.mkdir(sbDir);
+        storyboardPath = joinPath(sbDir, 'storyboard.json');
+        await fs.writeFile(storyboardPath, JSON.stringify(sb, null, 1));
       } catch (e) {
         return toolError(`Error: storyboard 不是合法 JSON（${(e as Error).message}）`);
       }
     }
 
     const argv: string[] = ['--input', chapter];
-    argv.push('--workdir', path.join(outDirRaw, '.work'));
+    argv.push('--workdir', joinPath(outDirRaw, '.work'));
     if (args.title) argv.push('--title', String(args.title));
     if (args.voice) argv.push('--voice', String(args.voice));
     if (bgVideo) argv.push('--bg-video', bgVideo);

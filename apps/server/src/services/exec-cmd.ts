@@ -14,6 +14,10 @@
 //   Windows 用 `taskkill /T /F`，POSIX 用 SIGKILL；timedOut=true 语义不变。
 
 import path from 'node:path';
+import { getPlatformAdapter } from '@yan-zhi/core';
+import { isHostedNetworkProfile } from '../execution-profile.js';
+import { currentDeviceExecution } from './device-execution.js';
+import { currentRequestExecutionProfile } from './request-provenance.js';
 
 export interface RunCmdOptions {
   cwd?: string;
@@ -44,6 +48,38 @@ export function runCmd(
   args: string[],
   opts: RunCmdOptions = {},
 ): Promise<RunCmdResult> {
+  const device = currentDeviceExecution();
+  if (device?.capabilities.shell) {
+    return getPlatformAdapter().shell!.exec(file, args, {
+      cwd: opts.cwd,
+      env: opts.env as Record<string, string> | undefined,
+      timeout: opts.timeoutMs,
+    }).then((r) => ({
+      ok: r.exitCode === 0,
+      code: r.exitCode,
+      stdout: r.stdout,
+      stderr: r.stderr,
+      error: r.exitCode === 0 ? '' : (r.stderr || `exit=${r.exitCode}`),
+      timedOut: r.exitCode === 124,
+    })).catch((error: unknown) => ({
+      ok: false,
+      code: null,
+      stdout: '',
+      stderr: '',
+      error: error instanceof Error ? error.message : String(error),
+      timedOut: false,
+    }));
+  }
+  if (isHostedNetworkProfile() || currentRequestExecutionProfile() === 'hosted_network') {
+    return Promise.resolve({
+      ok: false,
+      code: null,
+      stdout: '',
+      stderr: '',
+      error: '网络版禁止在 Web 后端宿主机执行命令；请连接具备 shell 能力的本机壳或使用隔离执行 worker。',
+      timedOut: false,
+    });
+  }
   return new Promise((resolve) => {
     // 延迟 require：让纯路径解析类模块（ffmpeg-runtime 等）在不起子进程的场景零开销
     void import('node:child_process').then(({ execFile }) => {
@@ -110,6 +146,7 @@ export async function lookupOnPath(file: string): Promise<string | null> {
   const r = await runCmd(WHERE_CMD, [file], { timeoutMs: 5000, maxBuffer: 1024 * 1024 });
   if (!r.ok) return null;
   const first = r.stdout.split(/\r?\n/).map((s) => s.trim()).filter(Boolean)[0];
+  if (currentDeviceExecution()?.capabilities.shell) return first || null;
   // 延迟 import 保持本模块零静态重依赖
   const { existsSync } = await import('node:fs');
   return first && existsSync(first) ? first : null;

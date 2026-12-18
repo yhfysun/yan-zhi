@@ -3,6 +3,8 @@ import type { PluginManifest, PluginModule } from '@yan-zhi/core';
 import { createGameStudioRouter, gamePreviewServer } from './game-studio/routes.js';
 import { GAME_DESIGNER_AGENT_ID, gameDesignerAgentDefs, gameStudioScene } from './game-studio/seed.js';
 import { registerGameProjectTools } from './game-studio/tools.js';
+import { ensureBuiltinGameTemplates } from './game-studio/builtin-templates.js';
+import { registerVocabQuestTool } from './game-studio/vocab-quest-build.js';
 
 export const GAME_STUDIO_ID = 'game-studio';
 
@@ -23,6 +25,7 @@ export const gameStudioManifest: PluginManifest = {
       'game_toolchain_detect', 'game_target_list', 'game_target_configure', 'game_target_upload',
       'game_platform_connection_list', 'game_platform_resource_sync', 'game_target_auto_configure',
       'game_ad_mock_test',
+      'game_vocab_quest_build',
     ],
     mode: {
       key: 'game-studio',
@@ -53,10 +56,21 @@ const gameStudioModule: PluginModule = {
     });
     // 阶段 5：游戏制作人智能体的原生工具面（创建/读取/写入/校验/试玩/仿真/封面/预告片/Remix）
     registerGameProjectTools(ctx);
+    // 学习教育：词表一键生成「单词闯关」工程，供 AI 代玩在对话里调用（read_word → 本工具 → 可玩工程）
+    registerVocabQuestTool(ctx);
     ctx.registerBackendRoute((app: unknown) => {
       const target = app as { use: (handler: unknown) => void };
       target.use(createGameStudioRouter());
     });
+    // 开机幂等装配内置游戏模板（如「单词闯关」），让 game_template_list 直接可见、可 Remix。
+    // 该函数内部已逐项 try/catch，不会抛错阻断插件激活。
+    try {
+      const r = ensureBuiltinGameTemplates();
+      if (r.installed.length) console.log(`[game-studio] 内置模板装配：新增 ${r.installed.length} 个`);
+      if (r.errors.length) console.warn(`[game-studio] 内置模板装配部分失败：${r.errors.join('; ')}`);
+    } catch (e) {
+      console.warn('[game-studio] 内置模板装配异常（不影响插件其余功能）：', (e as Error)?.message || e);
+    }
   },
   async deactivate() {
     // 退出不残留子进程/监听（plan.md Task 10.1 前置约束）

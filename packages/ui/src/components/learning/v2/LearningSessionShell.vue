@@ -117,6 +117,7 @@ function stageSummary(stage: 'learn' | 'practice' | 'apply'): string {
           <NotebookPen :size="16" />
           <span>陪练</span>
         </button>
+        <slot name="session-actions" />
         <button class="session-exit" type="button" aria-label="退出本课" @click="emit('exit')">
           <X :size="17" />
         </button>

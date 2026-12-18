@@ -5,7 +5,7 @@
  *  · Electron 窗口直接 loadFile 这份本地目录；
  *  · 本机后端也 express.static 同一份目录，供局域网/移动端访问。
  *
- * 轻量壳没有 server/web-dist，仍从 app.asar/dist 加载。
+ * 轻量壳主工作台从远程加载，安装包里只保留远控辅助页的 shell-dist。
  */
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
@@ -77,12 +77,13 @@ describe('web-dist 单一副本', () => {
     assert.doesNotMatch(MAIN, /path\.join\(__dirname,\s*['"]dist['"]/);
   });
 
-  test('full/lite/mac 不再把 dist 打进 app.asar，壳包仍保留', () => {
+  test('full/lite/mac/shell 都不把整份 dist 打进 app.asar，壳包只保留辅助页', () => {
     for (const source of [FULL, LITE, MAC]) {
       assert.equal(ymlFilesSection(source).includes('dist/**/*'), false);
       assert.match(source, /from:\s*dist\s*\n\s*to:\s*server\/web-dist/);
     }
-    assert.equal(ymlFilesSection(SHELL).includes('dist/**/*'), true);
+    assert.equal(ymlFilesSection(SHELL).includes('dist/**/*'), false);
+    assert.equal(ymlFilesSection(SHELL).includes('shell-dist/**/*'), true);
   });
 
   test('web-dist.cjs 在四份打包配置 source 文件清单中都登记', () => {

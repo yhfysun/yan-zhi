@@ -174,3 +174,108 @@ describe('多用户模式：WS 地址必须带 token（2026-11-02 实报 WS 订�
     expect(mod.chatWsUrl()).toBe('ws://127.0.0.1:3001/ws/chat');
   });
 });
+
+/**
+ * 2026-12-17 用户实报：DevTools 刷出十几万条「会话级 WS 订阅失败」，内存持续上涨。
+ *
+ * 根因是重连期间业务回调立即 request → ensureSocket 抢建第二条 socket，而原有退避定时器
+ * 仍会再 connect 一次；旧 socket 失去引用却保持打开，退订/重订循环也随断线次数叠加。
+ * 这里直接跑模块，钉住「退避期间只排队、重启后不重复建连」。
+ */
+describe('chat WS 单连接重连（防止订阅重试链与 socket 泄漏）', () => {
+  let mod: typeof import('./chat-ws');
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    FakeWebSocket.instances = [];
+    (globalThis as any).WebSocket = FakeWebSocket;
+    vi.resetModules();
+    mod = await import('./chat-ws');
+  });
+
+  afterEach(() => {
+    mod.closeChatWs();
+    vi.useRealTimers();
+  });
+
+  it('断线回调里立即发起订阅时，退避期间不抢建 socket；到点后也只建一条', async () => {
+    mod.onConvEvent(() => {});
+    const first = FakeWebSocket.instances[0];
+    first.fireOpen();
+
+    let req!: Promise<any>;
+    mod.onChatWsClose(() => {
+      req = mod.requestChatWs('subscribe_conversation', { conversationId: 'c1' });
+    });
+
+    first.close();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+    expect(first.closeCalls, '旧 socket 已关闭，不能被重新顶替成两条并存连接').toBe(1);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(FakeWebSocket.instances, '退避到点只建立一条新连接').toHaveLength(2);
+    const second = FakeWebSocket.instances[1];
+    second.fireOpen();
+    const subscribeFrame = second.sent.map((s) => JSON.parse(s)).find((m) => m.type === 'subscribe_conversation');
+    expect(subscribeFrame, '重连后必须补发订阅请求').toBeTruthy();
+    second.fireMessage({ id: subscribeFrame.id, type: 'ok', data: {} });
+    await expect(req).resolves.toMatchObject({ type: 'ok' });
+
+    // 越过原重连定时器至少一轮，不得出现「定时器又 connect 一次」的第三条 socket。
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('未发出的请求跨过一次断线继续等重连，不产生额外 pending 拒绝风暴', async () => {
+    mod.onTaskEvent(() => {});
+    const first = FakeWebSocket.instances[0];
+    first.fireOpen();
+
+    mod.closeChatWs();
+    const req = mod.requestChatWs('subscribe_conversation', { conversationId: 'c2' });
+    const second = FakeWebSocket.instances[1];
+    expect(second.readyState).toBe(FakeWebSocket.CONNECTING);
+
+    // 连接过程中再次断开：请求尚未发出，应留到下一次 open 而不是被拒绝。
+    second.close();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+
+    await vi.advanceTimersByTimeAsync(500);
+    const third = FakeWebSocket.instances[2];
+    third.fireOpen();
+    const subscribeFrame = third.sent.map((s) => JSON.parse(s)).find((m) => m.type === 'subscribe_conversation');
+    expect(subscribeFrame, '排队请求必须在重连后补发').toBeTruthy();
+    third.fireMessage({ id: subscribeFrame.id, type: 'ok', data: {} });
+    await expect(req).resolves.toMatchObject({ type: 'ok' });
+  });
+
+  it('旧 socket 的迟到 close 不会清掉当前新连接', () => {
+    mod.onTaskEvent(() => {});
+    const first = FakeWebSocket.instances[0];
+    first.fireOpen();
+    first.close();
+    vi.advanceTimersByTime(1000);
+    const second = FakeWebSocket.instances[1];
+    second.fireOpen();
+
+    // 模拟旧 socket 再次派发迟到的 close 回调。
+    first.onclose?.();
+    expect(mod.isChatWsOpen()).toBe(true);
+    expect(FakeWebSocket.instances).toHaveLength(2);
+  });
+
+  it('请求应答后立即清掉 30s 超时定时器，不留下长期累积的 timer', async () => {
+    mod.onTaskEvent(() => {});
+    const socket = FakeWebSocket.instances[0];
+    socket.fireOpen();
+
+    const req = mod.requestChatWs('subscribe_conversation', { conversationId: 'c3' });
+    const frame = socket.sent.map((s) => JSON.parse(s)).find((m) => m.type === 'subscribe_conversation');
+    socket.fireMessage({ id: frame.id, type: 'ok', data: {} });
+    await expect(req).resolves.toMatchObject({ type: 'ok' });
+
+    mod.closeChatWs();
+    expect(vi.getTimerCount(), '应答/关闭后不得仍有 pending 超时定时器存活').toBe(0);
+  });
+});

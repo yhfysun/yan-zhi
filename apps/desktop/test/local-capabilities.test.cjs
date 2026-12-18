@@ -22,6 +22,7 @@ let tempDir;
 let runtime;
 let baseUrl;
 let info;
+let runtimeModule;
 
 before(async () => {
   assert.ok(fs.existsSync(BUILD_SCRIPT), '缺少 scripts/build-local-capabilities.cjs');
@@ -34,6 +35,7 @@ before(async () => {
   fs.writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><title>remote</title><div id="app"></div>', 'utf8');
 
   const mod = require(outfile);
+  runtimeModule = mod;
   runtime = await mod.startLocalCapabilities({
     port: 0,
     host: '127.0.0.1',
@@ -55,9 +57,9 @@ after(async () => {
   }
 });
 
-function request(method, pathname, { headers = {}, body } = {}) {
+function request(method, pathname, { headers = {}, body } = {}, targetBase = baseUrl) {
   return new Promise((resolve, reject) => {
-    const url = new URL(pathname, baseUrl);
+    const url = new URL(pathname, targetBase);
     const payload = body === undefined ? null : Buffer.from(JSON.stringify(body));
     const req = http.request(url, {
       method,
@@ -123,6 +125,45 @@ describe('轻量壳：本机远程控制运行时', () => {
     assert.strictEqual(r.status, 200);
     assert.match(String(r.headers['content-type'] || ''), /text\/html/);
     assert.match(r.text, /<div id="app"><\/div>/);
+  });
+
+  test('壳无本地 dist 时，/remote 与静态资源按需从远程后端代理', async () => {
+    const remote = http.createServer((req, res) => {
+      if (req.url === '/remote?code=abc123') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache' });
+        res.end('<div id="app"></div><script type="module" src="/assets/app-123.js"></script>');
+        return;
+      }
+      if (req.url === '/assets/app-123.js') {
+        res.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+        res.end('console.log("remote asset")');
+        return;
+      }
+      res.writeHead(404, { 'content-type': 'text/plain' });
+      res.end('not found');
+    });
+    await new Promise((resolve) => remote.listen(0, '127.0.0.1', resolve));
+    const remoteAddr = remote.address();
+    const remoteBase = `http://127.0.0.1:${remoteAddr.port}`;
+    const proxyRuntime = await runtimeModule.startLocalCapabilities({
+      port: 0,
+      host: '127.0.0.1',
+      remoteWebBase: remoteBase,
+      distDir: path.join(tempDir, 'missing-dist'),
+      dataDir: path.join(tempDir, 'proxy-data'),
+      logger: { log() {}, warn() {}, error() {} },
+    });
+    try {
+      const page = await request('GET', '/remote?code=abc123', {}, proxyRuntime.baseUrl);
+      assert.strictEqual(page.status, 200);
+      assert.match(page.text, /id="app"/);
+      const asset = await request('GET', '/assets/app-123.js', {}, proxyRuntime.baseUrl);
+      assert.strictEqual(asset.status, 200);
+      assert.match(asset.text, /remote asset/);
+    } finally {
+      await proxyRuntime.close().catch(() => {});
+      await new Promise((resolve) => remote.close(resolve));
+    }
   });
 
   test('本机 API 暴露 hostkey/status，且启动信息带 IP 直连地址与授权码', async () => {

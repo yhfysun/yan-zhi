@@ -6,9 +6,9 @@
   - "/ops" 菜单项已删除：routes 表里没有该路由，web 端点击会落到根重定向（不必要）
 -->
 <template>
-  <div class="title-bar">
+  <div class="title-bar" :class="{ 'is-auth': authMode }">
     <!-- 管理员视图切换横幅（2026-11-01）：以目标用户身份查看数据时常驻提示 -->
-    <div v-if="viewAsInfo && authStore.hasPermission('admin')" class="viewas-banner">
+    <div v-if="!authMode && viewAsInfo && authStore.isSuperAdmin" class="viewas-banner">
       <el-icon :size="13"><User /></el-icon>
       <span>正在查看 <b>{{ viewAsInfo.username }}</b> 的数据（你的操作都以该身份执行）</span>
       <button class="viewas-exit" type="button" @click="exitViewAs">退出查看</button>
@@ -19,15 +19,20 @@
     <!-- 内容层：pointer-events:none 使非按钮区域点击穿透到拖拽层 -->
     <div class="title-content">
       <!-- 左侧：品牌 logo -->
-      <div class="brand">
-        <img class="brand-logo" src="../assets/titlebar-logo.png" alt="言智" draggable="false" />
+      <div v-if="authMode" class="brand is-auth">
+        <img class="brand-logo" :src="brandLogo" :alt="brandName" draggable="false" />
+        <span class="brand-title">{{ brandName }}</span>
+      </div>
+      <div v-else class="brand">
+        <img class="brand-logo" :src="brandLogo" :alt="brandName" draggable="false" />
       </div>
 
       <!-- 当前模式下拉 + 顶部工作方式切换 + 工具“更多”。 -->
-      <nav v-if="!modeLocked" class="title-nav">
+      <nav v-if="!authMode && !modeLocked" class="title-nav">
         <ModeSwitcher class="titlebar-mode-switcher" />
         <WorkspaceModeSwitch class="titlebar-lead-switch" />
         <button
+          v-if="!compactEnterpriseMember"
           class="title-nav-item"
           :class="{ active: isActive('/browser') }"
           type="button"
@@ -39,6 +44,7 @@
           <span>浏览器</span>
         </button>
         <button
+          v-if="!compactEnterpriseMember"
           class="title-nav-item"
           :class="{ active: isActive('/news') }"
           type="button"
@@ -50,6 +56,7 @@
           <span>资讯</span>
         </button>
         <button
+          v-if="!compactEnterpriseMember"
           class="title-nav-item"
           :class="{ active: isActive('/efficiency') }"
           type="button"
@@ -65,7 +72,32 @@
             :title="`到期/逾期 ${todoDueCount} 条`"
           >{{ todoDueCount > 99 ? '99+' : todoDueCount }}</span>
         </button>
+        <button
+          v-if="authStore.isSuperAdmin"
+          class="title-nav-item"
+          :class="{ active: route.path.startsWith('/admin/workspaces') }"
+          type="button"
+          title="企业管理"
+          aria-label="企业管理"
+          @click="router.push('/admin/workspaces')"
+        >
+          <el-icon :size="15"><Setting /></el-icon>
+          <span>企业管理</span>
+        </button>
+        <button
+          v-else-if="authStore.isTenantAdmin"
+          class="title-nav-item"
+          :class="{ active: route.path.startsWith('/admin/workspace') }"
+          type="button"
+          title="企业空间"
+          aria-label="企业空间"
+          @click="router.push('/admin/workspace')"
+        >
+          <el-icon :size="15"><Setting /></el-icon>
+          <span>企业空间</span>
+        </button>
         <el-popover
+          v-if="!compactEnterpriseMember"
           v-model:visible="moreOpen"
           :disabled="moreSuppressed"
           :trigger="isTouchLike ? 'click' : 'hover'"
@@ -122,7 +154,7 @@
            「新任务」不放顶栏——ChatTopbar / 输入框工具条 / 侧栏三处已有入口，
            再摆一个会和头像挤在一起（2026-10-04 用户红框反馈）。
            ★ 模式窗口同样隐藏（与主导航同一口径：不做任何能切走路由的入口）。 -->
-      <div v-if="!modeLocked" class="title-quick">
+      <div v-if="!authMode && !modeLocked" class="title-quick">
         <button class="top-search-button" type="button" aria-label="搜索工作区" @click="onGlobalSearch">
           <el-icon :size="15"><Search /></el-icon>
           <span>搜索工作区</span>
@@ -194,25 +226,43 @@
           </section>
         </el-popover>
         <button
-          class="title-nav-item title-nav-item--icon"
-          :class="{ active: route.path.startsWith('/chat-hub') }"
+          v-if="isNetworkEdition"
+          class="title-nav-item top-feedback-button"
           type="button"
-          title="消息中心"
-          aria-label="消息中心"
-          @click="router.push('/chat-hub')"
+          title="问题反馈"
+          aria-label="问题反馈"
+          @click="openFeedbackDialog()"
         >
-          <el-icon :size="15"><ChatDotRound /></el-icon>
+          <el-icon :size="15"><ChatLineSquare /></el-icon>
+          <span>反馈</span>
         </button>
-        <!-- 超级剪贴板入口（2026-10-29）：桌面端才有独立面板窗；召唤键见设置 → 快捷键 -->
-        <button v-if="clipboardAvailable" class="title-nav-item title-nav-item--icon" type="button"
-                title="超级剪贴板" @click="onOpenClipboard">
-          <el-icon :size="15"><CopyDocument /></el-icon>
-        </button>
-        <!-- AI 代玩：独立窗跑 /browser，操作现成网页游戏；与“游戏工作室”制作链路分开 -->
-        <button v-if="gameWindowSupported" class="title-nav-item title-nav-item--icon" type="button"
-                title="AI 代玩" aria-label="AI 代玩" @click="onOpenGameWindow">
-          <Gamepad2 :size="15" />
-        </button>
+        <el-dropdown v-if="!compactEnterpriseMember" trigger="click" popper-class="yz-menu-popper" @command="onQuickMoreCommand">
+          <button
+            class="title-nav-item title-nav-item--icon"
+            :class="{ active: route.path.startsWith('/chat-hub') }"
+            type="button"
+            title="更多入口"
+            aria-label="更多入口"
+          >
+            <el-icon :size="15"><More /></el-icon>
+          </button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="chat-hub">
+                <el-icon><ChatDotRound /></el-icon>
+                <span>消息中心</span>
+              </el-dropdown-item>
+              <el-dropdown-item v-if="clipboardAvailable" command="clipboard">
+                <el-icon><CopyDocument /></el-icon>
+                <span>超级剪贴板</span>
+              </el-dropdown-item>
+              <el-dropdown-item v-if="gameWindowSupported" command="game-window">
+                <el-icon><Gamepad2 /></el-icon>
+                <span>AI 代玩</span>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
 
       <!--
@@ -231,6 +281,7 @@
             · 否则显示"本"（本机），不暴露 guest 这个内部身份；
             · 下拉里给「设置 / 记忆管理」，**不提供退出登录**（没有登录态可退）。
           Web/移动端仍走「未登录 → 登录入口」的老逻辑（将来接用户体系要用）。 -->
+      <template v-if="!authMode">
       <el-dropdown v-if="!modeLocked && authStore.isLoggedIn" trigger="click" popper-class="sidenav-user-popper yz-menu-popper" @visible-change="(v: boolean) => (avatarMenuOpen = v)" @command="onAvatarCommand">
         <span class="title-avatar" :title="authStore.user?.username">
           {{ authStore.user?.username?.slice(0, 1) || 'U' }}<i class="login-dot" />
@@ -244,15 +295,23 @@
               <el-icon><Setting /></el-icon>
               <span>设置</span>
             </el-dropdown-item>
-            <el-dropdown-item command="/contacts">
+            <el-dropdown-item v-if="compactEnterpriseMember" command="/models">
+              <el-icon><Cpu /></el-icon>
+              <span>模型配置</span>
+            </el-dropdown-item>
+            <el-dropdown-item v-if="tenantAdminShell" command="/admin/workspace">
+              <el-icon><Setting /></el-icon>
+              <span>企业空间</span>
+            </el-dropdown-item>
+            <el-dropdown-item v-if="!compactEnterpriseMember" command="/contacts">
               <el-icon><Postcard /></el-icon>
               <span>通讯录</span>
             </el-dropdown-item>
-            <el-dropdown-item command="/mail">
+            <el-dropdown-item v-if="!compactEnterpriseMember" command="/mail">
               <el-icon><Message /></el-icon>
               <span>邮件</span>
             </el-dropdown-item>
-            <el-dropdown-item command="/memory">
+            <el-dropdown-item v-if="!compactEnterpriseMember" command="/memory">
               <el-icon><Collection /></el-icon>
               <span>记忆管理</span>
             </el-dropdown-item>
@@ -294,7 +353,7 @@
         </template>
       </el-dropdown>
       <!-- Web/移动端：未登录 → 登录入口（模式窗口不渲染，避免切走路由） -->
-      <button v-else-if="!modeLocked" class="title-login-btn" type="button" @click="$router.push('/login')">登录</button>
+      <button v-else-if="!modeLocked && !authStore.isPersonalEdition" class="title-login-btn" type="button" @click="$router.push('/login')">登录</button>
 
       <!-- 主题切换 -->
       <button class="win-btn title-theme-btn" type="button" title="切换主题" @click="toggleTheme">
@@ -303,6 +362,7 @@
           <Moon v-else />
         </el-icon>
       </button>
+      </template>
 
       <!-- 右侧：窗口控制按钮（★ 仅桌面渲染：web 端 electronAPI 不存在，按钮只会是死控件；
            Task 4 之后这里就是 Electron 唯一的窗口控制区，独立标题栏行已不存在） -->
@@ -310,7 +370,7 @@
         <button class="win-btn" title="最小化" @click="onMinimize">
           <el-icon :size="16"><Minus /></el-icon>
         </button>
-        <button class="win-btn" title="最大化" @click="onToggleMaximize">
+        <button v-if="!authMode" class="win-btn" title="最大化" @click="onToggleMaximize">
           <el-icon :size="14">
             <CopyDocument v-if="isMaximized" />
             <FullScreen v-else />
@@ -323,7 +383,7 @@
     </div>
 
     <!-- ⌘K 全局搜索面板：Teleport 到 body，⌘K/Ctrl+K 与 🔍 按钮共用（基础版：任务/空间） -->
-    <CommandPalette v-if="paletteVisible" v-model:visible="paletteVisible" />
+    <CommandPalette v-if="!authMode && paletteVisible" v-model:visible="paletteVisible" />
   </div>
 </template>
 
@@ -334,6 +394,7 @@ import {
   Minus, FullScreen, CopyDocument, Close, Moon, Sunny, ChatDotRound, Monitor, Setting, Collection,
   More, Cpu, Tools, Files, User, Link, Platform, MagicStick, Memo, Box, DataLine, Operation, Share, Refresh, Key,
   Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets, Postcard, Message,
+  ChatLineSquare,
 } from '@element-plus/icons-vue';
 import { Gamepad2 } from 'lucide-vue-next';
 import { useSettingsStore } from '../stores/settings';
@@ -343,12 +404,16 @@ import { useChatStore } from '../stores/chat';
 import { getViewAs, setViewAs } from '../api/client';
 import { api as httpApi } from '../api/client';
 import { isElectron, isCapacitor } from '../api/client';
+import { resolveWorkspaceAssetUrl } from '../api/workspace';
+import defaultBrandLogo from '../assets/titlebar-logo.png';
 import { ElMessage } from 'element-plus';
 import { plainRect } from '../composables/pluginWindowHotkeys';
 import { resolvePluginIcon } from '@yan-zhi/ui/plugin-icons';
 import HoverMenu from './HoverMenu.vue';
 import type { HoverMenuItem } from './HoverMenu.vue';
 import { setTitleBarOverlayOpen } from '../composables/useTitleBarOverlay';
+import { openFeedbackDialog } from '../composables/useFeedbackDialog';
+import { useNetworkEdition } from '../composables/useNetworkEdition';
 const CommandPalette = defineAsyncComponent(() => import('./common/CommandPalette.vue'));
 import ModeSwitcher from './workbench/ModeSwitcher.vue';
 import WorkspaceModeSwitch from './workbench/WorkspaceModeSwitch.vue';
@@ -361,6 +426,10 @@ import {
   workspaceSidebarLabel,
 } from '../stores/workspaceSidebar';
 import { isStandaloneWindow } from '../utils/modeWindow';
+
+withDefaults(defineProps<{ authMode?: boolean }>(), {
+  authMode: false,
+});
 
 // 独立窗口锁定（模式窗口 / 会话窗口）：整个生命周期内上下文不变（窗口打开时即带
 // window= 标记），用常量而非 computed —— 避免模板里每个分支都走 hash 解析。
@@ -406,6 +475,15 @@ function onOpenGameWindow() {
 }
 const settingsStore = useSettingsStore();
 const authStore = useAuthStore();
+const { isNetworkEdition } = useNetworkEdition();
+const brandLogo = computed(() => resolveWorkspaceAssetUrl(authStore.workspace?.logoUrl) || defaultBrandLogo);
+const brandName = computed(() => authStore.workspace?.name || '言智');
+const compactEnterpriseMember = computed(
+  () => authStore.isLoggedIn && !authStore.isPersonalEdition && !authStore.isSuperAdmin && !authStore.isTenantAdmin,
+);
+const tenantAdminShell = computed(
+  () => authStore.isLoggedIn && !authStore.isPersonalEdition && authStore.isTenantAdmin && !authStore.isSuperAdmin,
+);
 const route = useRoute();
 const router = useRouter();
 const officeSidebarAvailable = computed(() => (
@@ -596,22 +674,29 @@ const moreItems = computed<HoverMenuItem[]>(() => [
   { key: 'plugins', label: '插件管理', icon: Box, path: '/plugins' },
   ...pluginWindowMenus.value,
   { key: 'license-manage', label: '授权管理', icon: Key, path: '/license-manage' },
-  // 管理后台（RBAC，2026-11-01）：guest 本地单机 = 本机管理员也显示；multi 模式仅 admin 权限可见
-  ...(authStore.hasPermission('admin')
+  // 平台管理只给内置超级管理员；企业管理员只在“更多”里看到自己的企业空间入口。
+  ...(authStore.isSuperAdmin
     ? [
         {
           key: 'group-admin',
-          label: '管理后台',
+          label: '平台管理',
           icon: Setting,
           children: [
-            { key: 'admin-enterprise', label: '企业工作台', icon: Cpu, path: '/admin/enterprise', desc: '团队资源、额度、MCP 与节点' },
-            { key: 'admin-users', label: '用户管理', icon: User, path: '/admin/users', desc: '账号与密码重置' },
-            { key: 'admin-orgs', label: '组织管理', icon: Collection, path: '/admin/orgs', desc: '部门/团队层级' },
-            { key: 'admin-roles', label: '角色权限', icon: Key, path: '/admin/roles', desc: '角色与授权' },
+            { key: 'admin-workspaces', label: '企业管理', icon: Cpu, path: '/admin/workspaces', desc: '所有企业空间与登录页' },
+            { key: 'admin-workspace', label: '当前企业设置', icon: Setting, path: '/admin/workspace', desc: '当前企业品牌、模块与成员' },
+            ...(isNetworkEdition.value
+              ? [{ key: 'admin-feedback', label: '平台反馈', icon: Message, path: '/admin/feedback', desc: '所有企业反馈，仅超级管理员可见' }]
+              : []),
+            { key: 'admin-users', label: '平台用户', icon: User, path: '/admin/users', desc: '跨企业账号与密码重置' },
+            { key: 'admin-orgs', label: '平台组织', icon: Collection, path: '/admin/orgs', desc: '平台组织树' },
+            { key: 'admin-roles', label: '平台角色', icon: Key, path: '/admin/roles', desc: '系统角色与授权' },
+            { key: 'admin-enterprise', label: '平台工作台', icon: Cpu, path: '/admin/enterprise', desc: '平台资源、额度、节点与审计' },
           ],
         },
       ]
-    : []),
+    : authStore.isTenantAdmin
+      ? [{ key: 'workspace-admin', label: '企业空间', icon: Setting, path: '/admin/workspace', desc: '企业品牌、功能模块与成员' }]
+      : []),
   ...(pluginMenus.value.length
     ? [
         { key: 'divider-plugins', label: '', divider: true },
@@ -803,7 +888,7 @@ function onReload() {
 // 头像下拉：el-dropdown-item 的 command 会冒泡到 el-dropdown 的 command 事件，
 // 此前未挂监听导致「设置 / 记忆管理」点击无反应
 /** 管理员视图切换横幅（2026-11-01）：激活时顶栏常驻提示，一键退出回自己的数据 */
-const viewAsInfo = computed(() => (authStore.hasPermission('admin') ? getViewAs() : null));
+const viewAsInfo = computed(() => (authStore.isSuperAdmin ? getViewAs() : null));
 function exitViewAs() {
   setViewAs(null);
   window.location.reload();
@@ -817,6 +902,12 @@ function onAvatarCommand(cmd: string) {
     return;
   }
   if (cmd) router.push(cmd);
+}
+
+function onQuickMoreCommand(cmd: string) {
+  if (cmd === 'chat-hub') router.push('/chat-hub');
+  else if (cmd === 'clipboard') onOpenClipboard();
+  else if (cmd === 'game-window') onOpenGameWindow();
 }
 
 // ===== 7.4 快捷入口 =====
@@ -976,6 +1067,19 @@ onUnmounted(() => {
   flex-shrink: 0;
   z-index: 50;
 }
+.title-bar.is-auth {
+  position: fixed;
+  inset: 0 0 auto;
+  height: 40px;
+  background: transparent;
+  border-bottom: 0;
+  box-shadow: none;
+  z-index: 80;
+}
+.title-bar.is-auth .win-btn {
+  height: 40px;
+  width: 42px;
+}
 
 /* 拖拽背景层：绝对定位铺满整条标题栏，置于最底层；使用 Electron 原生拖拽 */
 .drag-region {
@@ -1016,6 +1120,17 @@ onUnmounted(() => {
   -webkit-user-drag: none;
 }
 
+.brand.is-auth {
+  border-right: 0;
+  gap: 10px;
+}
+.brand.is-auth .brand-logo { width: 24px; height: 24px; }
+.brand-title {
+  color: var(--auth-ink, var(--color-text));
+  font-size: 14px;
+  font-weight: 700;
+  white-space: nowrap;
+}
 /* 横排主导航（桌面端菜单上移标题栏） */
 .title-nav {
   display: flex;
@@ -1130,10 +1245,24 @@ onUnmounted(() => {
 .title-quick {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   margin-right: 8px;
   flex-shrink: 0;
   pointer-events: auto;
+}
+
+.top-feedback-button {
+  color: var(--color-text-secondary);
+}
+
+.top-feedback-button:hover {
+  color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--glass-bg-hover));
+}
+
+@media (max-width: 860px) {
+  .top-feedback-button span { display: none; }
+  .top-feedback-button { padding: 0 8px; }
 }
 
 .top-notification-button { position: relative; }

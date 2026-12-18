@@ -1,5 +1,5 @@
-// 模式状态：内置多模式（office / dev / ops / sec / wf / rpa / clip / shop / learning）
-// + 运行时插件模式 + 各模式主导方（lead）。
+// 模式状态：内置多模式（office / dev / ops / sec / wf / rpa / clip / shop / learning 等）
+// + 运行时插件模式 + 各模式形态（工作 / 审查）。
 // 2026-10-12 曾增补 douyin（抖音运营模式），**2026-10-16 已移除**：它与 office 同为对话居中
 //   形态、无独立工作台，属重复模式（用户拍板下线）。存量抖音会话由 db.ts 的迁移改判 office；
 //   「抖音运营」能力本身（岗位卡 + 智能体 + 两个技能 + 任务类型）保留，只是不再占一个模式位。
@@ -12,7 +12,9 @@
 import { ref, computed, watch, type ComputedRef, type Ref } from 'vue';
 import { BUILD_MODES, BUILD_MODE_DEFS } from '../generated/build-modes';
 import { usePluginStore } from './plugin';
+import { officePanel, setOfficePanel } from './officeWorkbench';
 import { isCapacitor } from '../api/client';
+import { getPlatformAdapter } from '@yan-zhi/core/platform/types';
 import mobileProfile from '../../../../build/mobile.catalog.json';
 import {
   customVisualModeDefs,
@@ -31,13 +33,65 @@ import {
  *   在这里做平台维度收敛不抢构建期状态。
  */
 const MOBILE_ALLOWED_MODES: readonly string[] = mobileProfile.profiles.default.modes;
+const WEB_EXCLUDED_MODES = new Set<string>(['dev']);
+
+/** Web 手机视口：与移动壳同口径，窗口宽窄变化时实时重算模式列表。 */
+const webMobileViewport = ref(false);
+if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+  try {
+    const mq = window.matchMedia('(max-width: 767px)');
+    webMobileViewport.value = mq.matches;
+    mq.addEventListener?.('change', (event) => { webMobileViewport.value = event.matches; });
+  } catch { /* 测试环境/旧浏览器无 matchMedia */ }
+}
+
+function isWebRuntime(): boolean {
+  try {
+    return getPlatformAdapter().platform === 'web';
+  } catch {
+    // 入口 setPlatformAdapter 之前或单测环境：不启用 Web 维度过滤。
+    return false;
+  }
+}
+
+function isMobileRuntime(): boolean {
+  return isCapacitor || (isWebRuntime() && webMobileViewport.value);
+}
+
+function isWebDesktopModeAllowed(mode: AppMode): boolean {
+  if (WEB_EXCLUDED_MODES.has(mode)) return false;
+  const def = allModeDefs.value.find((item) => item.key === mode);
+  return !!def && !def.desktopOnly;
+}
 
 /** 构建期内置模式（type 只用于提示与兜底，运行时允许插件带来新 key） */
 export type BaseMode = 'office' | 'live' | 'dev' | 'embedded' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'novel' | 'shop' | 'learning' | 'visual-learning' | 'career' | 'game-studio';
 /** 模式 key：内置之外，插件可贡献新模式（contributes.mode.key），故不是封闭联合 */
 export type AppMode = BaseMode | (string & {});
-/** 主导方：ai = 对话居中；human = 工作区居中（编辑器/终端/控制台），对话靠边 */
+/**
+ * 历史存储契约：ai = 工作形态（对话/执行居中）；human = 审查形态（工作区居中，对话靠边）。
+ * 新代码请使用 ModeForm / formOf / setForm，不要再用「主导方 / AI / 人工」命名形态。
+ */
 export type LeadMode = 'ai' | 'human';
+
+/**
+ * 形态（Form）：同一模式内的两种协作阶段。
+ * - work（工作）：由大模型理解目标、调用工具并产出结果；
+ * - review（审查）：人工审查大模型的工作结果（对照、接受 / 退回、回滚）。
+ *
+ * 存储和已安装插件仍兼容历史值 `'ai'` / `'human'`：
+ *   ai → 工作；human → 审查。
+ */
+export type ModeForm = 'work' | 'review';
+/** 形态的用户可见名称：只允许「工作 / 审查」，不再使用「AI / 人工」。 */
+export const MODE_FORM_LABELS: Readonly<Record<ModeForm, '工作' | '审查'>> = {
+  work: '工作',
+  review: '审查',
+};
+export const MODE_FORM_DESCRIPTIONS: Readonly<Record<ModeForm, string>> = {
+  work: '由大模型推进任务',
+  review: '人工审查大模型的工作结果',
+};
 /** 对话位置排布：center = 居中主视觉；right = 右栏；inline = 与控制台同区（折叠条/步骤卡） */
 export type ChatPlacement = 'center' | 'right' | 'inline';
 
@@ -205,7 +259,8 @@ export function setPermittedModes(modes: string[] | null): void {
  */
 export function isModeAvailable(m: AppMode): boolean {
   if (isCustomVisualModeKey(m)) {
-    if (isCapacitor && !MOBILE_ALLOWED_MODES.includes('visual-learning')) return false;
+    if (isMobileRuntime() && !MOBILE_ALLOWED_MODES.includes('visual-learning')) return false;
+    if (isWebRuntime() && !isMobileRuntime() && !isWebDesktopModeAllowed('visual-learning')) return false;
     if (!isModeBuilt('visual-learning')) return false;
     if (licensedModes.value && !licensedModes.value.includes('visual-learning')) return false;
     if (permittedModes.value && !permittedModes.value.includes('visual-learning')) return false;
@@ -222,7 +277,8 @@ export function isModeAvailable(m: AppMode): boolean {
     }
     return isModeBuilt(m);
   }
-  if (isCapacitor && !MOBILE_ALLOWED_MODES.includes(m)) return false;
+  if (isMobileRuntime() && !MOBILE_ALLOWED_MODES.includes(m)) return false;
+  if (isWebRuntime() && !isMobileRuntime() && !isWebDesktopModeAllowed(m)) return false;
   if (permittedModes.value && !permittedModes.value.includes(m)) return false;
   return isModeBuilt(m) && isModeLicensed(m);
 }
@@ -324,6 +380,11 @@ function readStoredLeads(): Record<string, LeadMode | null> {
 export const activeMode: Ref<AppMode> = ref(readStoredMode());
 const leads: Ref<Record<string, LeadMode | null>> = ref(readStoredLeads());
 
+// Web 从宽屏切到手机宽度时，当前模式可能正好被平台白名单隐藏：自动回落到第一个可用模式。
+watch(webMobileViewport, () => {
+  if (!isModeAvailable(activeMode.value)) activeMode.value = firstAvailableMode();
+});
+
 export function isFixedAgentMode(mode: AppMode = activeMode.value): boolean {
   return FIXED_AGENT_MODE_KEYS.has(mode);
 }
@@ -394,6 +455,29 @@ export function setLead(m: AppMode, lead: LeadMode): void {
 
 export const activeLead: ComputedRef<LeadMode> = computed(() => leadOf(activeMode.value));
 
+/**
+ * 读取模式的规范形态：办公以 officePanel 为准，其余模式映射历史 lead 值。
+ * 新代码统一调用 formOf()，不要直接判断 'ai' / 'human'。
+ */
+export function formOf(m: AppMode): ModeForm {
+  if (m === 'office') return officePanel.value === 'manual' ? 'review' : 'work';
+  return leadOf(m) === 'ai' ? 'work' : 'review';
+}
+
+/**
+ * 写入模式的规范形态：写回历史兼容值，保持已有本地存储与插件契约不变。
+ */
+export function setForm(m: AppMode, form: ModeForm): void {
+  if (m === 'office') {
+    setOfficePanel(form === 'work' ? 'ai' : 'manual');
+    return;
+  }
+  setLead(m, form === 'work' ? 'ai' : 'human');
+}
+
+/** 当前模式的规范形态（工作 / 审查）。 */
+export const activeForm: ComputedRef<ModeForm> = computed(() => formOf(activeMode.value));
+
 /** 对话位置排布（决策 3.1 形态矩阵）；运行时插件模式读其 contributes.mode.chatPlacement */
 export function chatPlacementOf(m: AppMode, lead: LeadMode): ChatPlacement {
   if (m === 'office') return 'center';
@@ -434,9 +518,12 @@ function defineModeStore() {
     activeMode,
     leads,
     activeLead,
+    activeForm,
     setMode,
     setLead,
     leadOf,
+    formOf,
+    setForm,
     modeDefOf,
     modeRoute,
     chatPlacementOf,

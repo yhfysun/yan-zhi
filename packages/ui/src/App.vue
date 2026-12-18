@@ -48,15 +48,19 @@
              只剩标题占一行空高度）。这几页没有顶栏级操作，内容区直接从状态栏下开始
              （.no-shell-topbar 让位规则只保留 safe-area）。聊天页有自己的 chat-topbar，
              模式页（工作等）顶栏仍保留模式切换与身份位。 -->
-        <header v-else-if="mobileShellAsRoot && route.name !== 'chat' && !isShellPage && !hidesMobileWorkspaceControls" class="mobile-topbar">
-          <MobileModeSwitch v-if="!hidesMobileWorkspaceControls" />
+        <header
+          v-else-if="mobileShellAsRoot && route.name !== 'chat' && !isShellPage && !hidesMobileWorkspaceControls"
+          class="mobile-topbar"
+          :class="{ 'has-workspace-controls': showMobileModeControls }"
+        >
+          <MobileModeSwitch v-if="showMobileModeControls" />
           <span class="mobile-topbar-title">{{ pageTitle }}</span>
           <div class="mobile-topbar-actions">
-            <WorkspaceModeSwitch v-if="!hidesMobileWorkspaceControls" />
+            <WorkspaceModeSwitch v-if="showMobileModeControls" />
             <span v-if="authStore.isLoggedIn" class="mobile-user-avatar">
               {{ authStore.user?.username?.slice(0, 1) || 'U' }}
             </span>
-            <button v-else-if="!isLocalClient" class="mobile-user-avatar" type="button" aria-label="登录" @click="$router.push('/login')">登</button>
+            <button v-else-if="!isLocalClient && !authStore.isPersonalEdition" class="mobile-user-avatar" type="button" aria-label="登录" @click="$router.push('/login')">登</button>
             <!-- 2026-11-21 用户要求：本地模式身份位「本」与「更多」按钮删除 —— 底部 TabBar 的
                  「我的」直达 /settings（含设置），抽屉里的入口全部可以从「我的」到达，
                  这两个常驻按钮只占空间没有独立价值（聊天页 ChatTopbar 的「更多」保留）。 -->
@@ -107,18 +111,19 @@
     <AppStatusBar v-if="showStatusBar" />
 
     <!-- 独立子窗口：无应用抽屉（设置浮层属于主窗口的导航体验） -->
-    <SettingsDrawer v-if="!isBareRoute" />
-    <DesignerEyeOverlay v-if="!isBareRoute" />
+    <SettingsDrawer v-if="!isShelllessRoute" />
+    <FeedbackDialog v-if="!isShelllessRoute && isNetworkEdition" />
+    <DesignerEyeOverlay v-if="!isShelllessRoute" />
 
     <!-- 桌面设置统一使用 /settings 独立页。旧 SettingsDialog 已移除，禁止恢复第二套设置布局。 -->
 
     <!-- 移动端更多抽屉：由移动顶栏右侧按钮打开，桌面端永不展开 -->
-    <MobileNavDrawer v-model="mobileNavDrawerOpen" />
+    <MobileNavDrawer v-if="!isShelllessRoute" v-model="mobileNavDrawerOpen" />
 
     <!-- 远程控制被控端伴生（remote-control 插件）：配对确认弹窗 + WebRTC 采集应答。
          bare 路由（控制端页 /remote 本身、独立子窗口）不挂载。 -->
     <!-- 远控外壳随 remote-control 插件进包（选择集驱动）；未选该插件时这个节点根本不存在 -->
-    <component :is="RcShellHost" v-if="!isBareRoute && RcShellHost" />
+    <component :is="RcShellHost" v-if="!isShelllessRoute && RcShellHost" />
 
     <!-- 智能体首次下载：必须先由应用内弹窗确认目录，不能直接弹系统目录框。 -->
     <el-dialog
@@ -164,7 +169,7 @@
          这里保持宿主常驻，右栏只负责把占位矩形同步过来。隐藏态用透明而非
          display:none，保证 Chromium 仍保留页面执行上下文。 -->
     <div
-      v-if="isElectron && !isBareRoute && appBrowserRuntimeMounted"
+      v-if="isElectron && !isShelllessRoute && appBrowserRuntimeMounted"
       class="app-browser-runtime"
       :class="{
         'is-visible': appBrowserRuntimeVisible,
@@ -200,6 +205,7 @@ import { waitForBackend } from './api/backend-ready';
 import { getEffectiveServerBase, getLicenseCode, getToken, isLocalClient } from './api/client';
 
 import { useMobileShell } from './composables/useMobileShell';
+import { useNetworkEdition } from './composables/useNetworkEdition';
 import { usePlatform } from './composables/usePlatform';
 import { useSidebarState } from './composables/useSidebarState';
 import { useResizable } from './composables/useResizable';
@@ -221,6 +227,7 @@ import { useBrowserRuntimeStore } from './stores/browser-runtime';
 // 首屏只挂外壳；这些体量较大的面板在真正使用或组件异步加载时再进入模块图。
 const OfficeAiSidebar = defineAsyncComponent(() => import('./components/office/OfficeAiSidebar.vue'));
 const SettingsDrawer = defineAsyncComponent(() => import('./components/SettingsDrawer.vue'));
+const FeedbackDialog = defineAsyncComponent(() => import('./components/FeedbackDialog.vue'));
 const MobileNavDrawer = defineAsyncComponent(() => import('./components/MobileNavDrawer.vue'));
 const BrowserPanel = defineAsyncComponent(() => import('./components/BrowserPanel.vue'));
 const DesignerEyeOverlay = defineAsyncComponent(() => import('./components/self-evolution/DesignerEyeOverlay.vue'));
@@ -236,6 +243,7 @@ const route = useRoute();
 // router 提到 setup 顶层取一次（useRouter 内部是 inject，onMounted 回调里再调会拿 undefined）
 const appRouter = useRouter();
 const authStore = useAuthStore();
+const { isNetworkEdition } = useNetworkEdition();
 const settingsStore = useSettingsStore();
 settingsStore.applyDarkMode(settingsStore.settings.darkMode);
 // 低内存模式（B5）：启动即应用（与 applyDarkMode 同点位）—— 设置从磁盘读回是异步的，
@@ -271,11 +279,14 @@ const isElectron = typeof window !== 'undefined' && !!(window as any).electronAP
  * 若再套一层 SideNav / 顶栏就会出现「窗口里还有一整套应用导航」的错位。
  */
 const isBareRoute = computed(() => route.meta?.bare === true);
+/** 企业登录/初始化使用完整品牌页：不挂应用状态栏、设置/反馈/设计器等外壳浮层。 */
+const isAuthRoute = computed(() => route.name === 'login' || route.name === 'setup');
+const isShelllessRoute = computed(() => isBareRoute.value || isAuthRoute.value);
 /** 全局状态栏显隐（2026-12-16 统一）：所有模式共用同一条 AppStatusBar —— dev 不再另起 CodeStatusBar，
  *  其专属信息（项目切换 / git 分支）作为 AppStatusBar 的 dev 追加段呈现。这样时间、轮步、token、
  *  上下文、模型各模式一致，不会再出现「dev 底部没时间没 token」的不同步。 */
 const showStatusBar = computed(() =>
-  !isBareRoute.value && !mobileShellAsRoot.value,
+  !isShelllessRoute.value && !mobileShellAsRoot.value,
 );
 
 /**
@@ -326,10 +337,28 @@ void useRouter().isReady().then(() => { appBooted.value = true; });
 const isShellPage = computed(() => route.meta?.mobilePageShell === true);
 /** 从移动设置进入的管理页：使用设置子页顶栏，不能继续显示当前业务模式切换。 */
 const isMobileSettingsChild = computed(() => route.meta?.mobileSettingsChild === true);
-/** 笔记、资讯与学习是底部独立内容区，不承载办公工作台模式与 AI/人工切换。 */
+/** 效率、资讯/舆情与学习是完整内容页，自带页头，不再叠一层全局顶栏。 */
 const hidesMobileWorkspaceControls = computed(
-  () => route.name === 'notes' || route.name === 'news' || route.path.startsWith('/learning'),
+  () => route.name === 'efficiency'
+    || route.name === 'notes'
+    || route.name === 'news'
+    || route.name === 'sentiment'
+    || route.path.startsWith('/learning'),
 );
+
+/** 独立工具页只显示页面标题；工作模式切换仅在真正的工作台模式页出现。 */
+const MOBILE_TITLE_ONLY_ROUTES = new Set([
+  '/scheduled-tasks', '/task-board', '/publish-queue', '/contacts', '/mail',
+  '/phone-use', '/clip-sync', '/multi-device', '/transfer', '/transfer-mobile', '/notif-sync',
+  '/knowledge', '/models', '/tools', '/skills', '/page-assets', '/agents', '/browser', '/memory', '/plugins',
+]);
+const showMobileModeControls = computed(() => {
+  if (!mobileShellAsRoot.value || hidesMobileWorkspaceControls.value || isShellPage.value || isMobileSettingsChild.value) {
+    return false;
+  }
+  if (route.path.startsWith('/admin/') || MOBILE_TITLE_ONLY_ROUTES.has(route.path)) return false;
+  return route.path === '/office' || modeKeyOfRoute(route.path) !== null;
+});
 
 function backToSettings(): void {
   const group = typeof route.query.group === 'string' ? route.query.group : '';
@@ -545,7 +574,7 @@ async function chooseOtherBrowserDownloadDir() {
 let desktopRelayTimer: number | null = null;
 let desktopRelayKey = '';
 
-/** 轻量壳/桌面端把 browser + computer-use 执行能力注册到当前 AI 后端。 */
+/** 轻量壳/桌面端把 browser + computer-use + 用户工作区执行能力注册到当前 AI 后端。 */
 async function syncDesktopCapabilityRelay(): Promise<void> {
   try {
     const api = (window as unknown as {
@@ -553,7 +582,12 @@ async function syncDesktopCapabilityRelay(): Promise<void> {
         apiOrigin?: string;
         localCapabilityInfo?: () => Promise<{ ok?: boolean }>;
         desktopCapabilityBridge?: {
-          start?: (opts: { serverBase: string; token: string; license: string }) => Promise<unknown>;
+          start?: (opts: {
+            serverBase: string;
+            token: string;
+            license: string;
+            workspaceRoots?: string[];
+          }) => Promise<unknown>;
         };
       };
     }).electronAPI;
@@ -563,10 +597,17 @@ async function syncDesktopCapabilityRelay(): Promise<void> {
     const serverBase = getEffectiveServerBase() || String(api?.apiOrigin || '');
     const token = getToken() || '';
     const license = getLicenseCode() || '';
-    const key = `${serverBase}\n${token}\n${license}`;
+    const rawWorkspace = String(settingsStore.settings.workspaceDir || '').trim();
+    const workspaceRoots = rawWorkspace && /^[A-Za-z]:[\\/]|^\//.test(rawWorkspace) ? [rawWorkspace] : [];
+    const key = `${serverBase}\n${token}\n${license}\n${JSON.stringify(workspaceRoots)}`;
     if (!api?.desktopCapabilityBridge?.start || !serverBase || key === desktopRelayKey) return;
     desktopRelayKey = key;
-    const result = await api.desktopCapabilityBridge.start({ serverBase, token, license }) as { ok?: boolean } | undefined;
+    const result = await api.desktopCapabilityBridge.start({
+      serverBase,
+      token,
+      license,
+      workspaceRoots,
+    }) as { ok?: boolean } | undefined;
     if (result?.ok === false) desktopRelayKey = '';
   } catch { /* 远程后端旧版本/未登录都不影响远控 IP 直连 */ }
 }
@@ -829,6 +870,15 @@ const ROUTE_TITLES: Record<string, string> = {
   'platform-detail': '平台详情',
   'skill-detail': 'Skill 详情',
   code: '代码',
+  'scheduled-tasks': '定时任务',
+  'task-board': '任务看板',
+  'publish-queue': '发布队列',
+  team: '团队工作台',
+  'multi-device': '多设备',
+  transfer: '文件互传',
+  'transfer-mobile': '文件互传',
+  'notif-sync': '通知同步',
+  'page-assets': '文件与产物',
   ops: '运维',
   sec: '安全',
   shop: '店铺运营',
@@ -847,8 +897,16 @@ const ROUTE_TITLES: Record<string, string> = {
   contacts: '通讯录',
   mail: '邮件',
   news: '资讯',
+  sentiment: '舆情分析',
   settings: '设置',
   login: '登录',
+  'admin-workspace': '企业空间',
+  'admin-workspaces': '企业管理',
+  'admin-feedback': '平台反馈',
+  'admin-users': '平台用户',
+  'admin-orgs': '平台组织',
+  'admin-roles': '平台角色',
+  'admin-enterprise': '平台工作台',
   'office-workbench': '办公工作台',
 };
 
@@ -1142,9 +1200,8 @@ html.yz-learning-study .main-content.no-shell-topbar {
   margin-left: auto;
 }
 
-@media (max-width: 360px) {
-  .mobile-topbar-title { display: none; }
-}
+/* 工作台模式页由左侧模式胶囊承担当前位置，标题位让给 AI/人工切换，避免 390px 下被截成“游...”。 */
+.mobile-topbar.has-workspace-controls .mobile-topbar-title { display: none; }
 
 /* 顶栏图标按钮：44×44 触控区（视觉 30px 图标底），与 TabBar 项观感一致 */
 .mobile-icon-btn {
@@ -1392,6 +1449,12 @@ html.yz-learning-study .main-content.no-shell-topbar {
   font-size: 14px;
   overscroll-behavior: none;
 }
+/* 懒加载组件的全局样式晚于主包追加；高一级优先级钉住应用壳宽度，避免再次被覆盖成按钮尺寸。 */
+.app-shell.platform-mobile {
+  width: 100%;
+  min-width: 0;
+  max-width: 100vw;
+}
 
 /* Native touch scrolling uses no persistent track/thumb. Keep the scroll
    containers and momentum, but remove the desktop-looking WebUI scrollbars. */
@@ -1428,12 +1491,39 @@ html.yz-learning-study .main-content.no-shell-topbar {
    宽度都小于视口，此规则不触发；只在「弹窗比视口宽」时钳住（内联 width 不设
    max-width，样式表 max-width 可生效）。 */
 .el-dialog { max-width: calc(100vw - 24px); }
+/* 全屏业务弹窗（如移动端会话轨迹）必须真正铺满，不能被底部弹层规则压成 92vw。 */
+.el-dialog.is-fullscreen {
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: 100vh !important;
+  height: 100dvh !important;
+  max-height: none !important;
+  margin: 0 !important;
+  border-radius: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+}
+.el-dialog.is-fullscreen > .el-dialog__header { display: none !important; }
+.el-dialog.is-fullscreen > .el-dialog__body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 !important;
+  overflow: hidden !important;
+}
+.traj-dialog-overlay .el-overlay-dialog {
+  align-items: stretch !important;
+  justify-content: stretch !important;
+  padding: 0 !important;
+}
 
 /* ★ Capacitor 端：顶栏已显示当前页名（如「设置」），而页面里还有自己的
    <h2 class="page-title">（Settings.vue 的「设置」）→ 同屏两个一模一样的标题，白占一行。
    移动端顶栏承担定位职责后，页内大标题是冗余的 —— 整个隐藏。
    ★ .page-sub（副标题）保留：它是有信息量的说明文字，不是重复。 */
 .platform-mobile .page-title { display: none; }
+/* 移动顶栏已经显示页面名：PageFrame 的标题不再重复；若页头只有标题没有操作，整行收起。 */
+.platform-mobile .main-content:not(.no-shell-topbar) .page-frame > .pf-header .pf-title { display: none; }
+.platform-mobile .main-content:not(.no-shell-topbar) .page-frame > .pf-header:not(:has(.pf-actions)) { display: none; }
 
 /* 设置子页由共享壳提供返回+标题：只隐藏 PageFrame 的重复标题，
    保留页头里的真实操作（如模型页「本地模型商城」）。没有操作的纯标题头直接收起。 */

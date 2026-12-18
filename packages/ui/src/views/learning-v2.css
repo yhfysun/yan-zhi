@@ -605,6 +605,8 @@ html[data-skin="on"] .lv2-ai-welcome-foot button {
   backdrop-filter: blur(16px) saturate(112%);
   -webkit-backdrop-filter: blur(16px) saturate(112%);
 }
+.lv2-pages-subject { align-self: center; margin-right: 10px; font-size: 13px; font-weight: 700; color: var(--lv2-text, #24302a); white-space: nowrap; }
+.lv2-pages .lv2-topbar-actions { margin-left: auto; align-self: center; }
 .lv2-pages button {
   position: relative; min-height: 42px; padding: 0 12px; border: 0; border-radius: 7px 7px 0 0;
   background: transparent; color: var(--lv2-muted); font-size: 11px; font-weight: 600;
@@ -632,75 +634,49 @@ html[data-skin="on"] .lv2-ai-welcome-foot button {
    用户截图实报「左右都往两边移动了」——其实是工作区居中，两侧面板并未贴边。 */
 .lv2-workspace {
   min-height: 0; flex: 1; display: grid; width: 100%;
-  grid-template-columns: minmax(0, 1fr) var(--lv2-study-rail-width, 216px);
+  grid-template-columns: minmax(0, 1fr);
   margin: 0; overflow-y: auto; overscroll-behavior: contain;
-  background: transparent;
+  background: var(--color-bg, #f7f8fa);
   transition: grid-template-columns .16s ease;
 }
 .lv2-content { width: 100%; min-width: 0; padding: 28px 28px 56px; }
-.lv2-study-rail { position: sticky; top: 18px; display: grid; min-width: 0; align-self: start; gap: 0; margin: 24px 14px 0 0; border-left: 1px solid var(--lv2-line); }
-.lv2-rail-content { min-width: 0; }
-.lv2-rail-content > section { padding: 0 0 12px 14px; border-bottom: 1px solid var(--lv2-line); }
-.lv2-rail-content > section + section { padding-top: 12px; }
-.lv2-rail-content > section:last-child { border-bottom: 0; }
-.lv2-study-rail header { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
-.lv2-study-rail h2 { margin: 0; font-size: 12px; }
-.lv2-study-rail header span { max-width: 120px; color: var(--lv2-muted); font-size: 8px; line-height: 1.5; text-align: right; }
-.lv2-rail-collapse {
-  position: absolute; z-index: 2; top: -4px; right: 2px; display: grid; width: 28px; height: 28px;
-  place-items: center; border: 1px solid var(--lv2-line); border-radius: 6px; background: var(--lv2-surface);
-  color: var(--lv2-muted); cursor: pointer;
-}
-.lv2-rail-resize {
-  position: absolute; z-index: 3; top: 0; bottom: 0; left: -5px; width: 10px; padding: 0;
-  border: 0; background: transparent; cursor: col-resize; touch-action: none;
-}
-.lv2-rail-resize::after {
-  position: absolute; top: 50%; left: 4px; width: 2px; height: 34px;
-  border-radius: 999px; background: transparent; content: ""; transform: translateY(-50%);
-}
-.lv2-rail-resize:hover::after, .lv2-rail-resize:focus-visible::after { background: var(--lv2-accent); }
-.lv2-rail-resize:focus-visible, .lv2-rail-collapse:focus-visible { outline: 2px solid var(--lv2-accent); outline-offset: 2px; }
-.lv2-rail-goal > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 9px; }
-.lv2-rail-goal > div b { font-weight: 600; }
-.lv2-rail-goal > div span { color: var(--lv2-muted); font-size: 8px; }
-.lv2-rail-goal > i, .lv2-rail-mastery { display: block; height: 4px; margin-top: 7px; overflow: hidden; border-radius: 999px; background: var(--lv2-line); }
-.lv2-rail-goal > i > span, .lv2-rail-mastery > span { display: block; height: 100%; border-radius: inherit; background: var(--lv2-accent); }
-.lv2-rail-plan { display: grid; gap: 2px; margin-top: 9px; }
-.lv2-rail-plan button { display: grid; min-height: 34px; grid-template-columns: 14px minmax(0, 1fr); gap: 7px; align-items: center; padding: 5px 2px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.lv2-rail-plan button > i { display: grid; width: 14px; height: 14px; place-items: center; border: 1px solid var(--lv2-line); border-radius: 50%; color: #fff; font-style: normal; }
-.lv2-rail-plan button.done > i { border-color: var(--lv2-accent); background: var(--lv2-accent); }
-.lv2-rail-plan button > span { font-size: 9px; line-height: 1.45; }
-.lv2-rail-content > section > p { margin: 8px 0 0; color: var(--lv2-muted); font-size: 8px; line-height: 1.6; }
-.lv2-rail-content > section > button { display: grid; width: 100%; min-height: 40px; grid-template-columns: 18px minmax(0, 1fr); gap: 7px; align-items: center; padding: 4px 2px; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
-.lv2-rail-content > section > button > span b, .lv2-rail-content > section > button > span small { display: block; }
-.lv2-rail-content > section > button > span b { font-size: 9px; line-height: 1.45; }
-.lv2-rail-content > section > button > span small { margin-top: 2px; color: var(--lv2-muted); font-size: 8px; line-height: 1.45; }
-.lv2-study-rail.collapsed { justify-items: center; border-left-color: var(--lv2-line); }
-.lv2-study-rail.collapsed .lv2-rail-collapse { position: static; margin-top: 2px; }
-.lv2-rail-collapsed-label { display: flex; align-items: center; flex-direction: column; gap: 10px; padding: 18px 0; color: var(--lv2-muted); }
-.lv2-rail-collapsed-label span { font-size: 9px; letter-spacing: .12em; writing-mode: vertical-rl; }
-.lv2-rail-collapsed-label b { color: var(--lv2-accent); font-size: 9px; }
 /* 页头与返回按钮已废除（2026-11-22）：页签即标题，桌面端返回走页签；
    移动端紧凑布局保留 lv2-mobile-pagebar 的返回按钮 */
+.lv2-overview { display: flex; flex-direction: column; gap: 24px; }
 .lv2-continue {
-  display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 18px 20px; border: 1px solid var(--lv2-line); border-left: 4px solid var(--lv2-accent);
-  border-radius: 8px; background: color-mix(in srgb, var(--skin-panel-bg-strong, #f7f8f7) 68%, transparent);
+  display: flex; width: 100%; min-height: 136px; align-items: center; justify-content: space-between; gap: 24px;
+  padding: 24px 28px; border: 1px solid var(--lv2-line); border-left: 5px solid var(--lv2-accent);
+  border-radius: 8px; background: var(--lv2-surface);
   color: inherit; text-align: left; cursor: pointer;
-  backdrop-filter: blur(12px) saturate(110%);
-  -webkit-backdrop-filter: blur(12px) saturate(110%);
+  box-shadow: 0 10px 28px rgba(24, 36, 30, .06);
+  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
 }
-.lv2-continue span, .lv2-continue b, .lv2-continue small { display: block; }
-.lv2-continue span { color: var(--lv2-accent); font-size: 9px; font-weight: 700; }
-.lv2-continue span em,
+.lv2-continue:hover {
+  border-color: color-mix(in srgb, var(--lv2-accent) 55%, var(--lv2-line));
+  box-shadow: 0 14px 32px rgba(24, 36, 30, .09);
+  transform: translateY(-1px);
+}
+.lv2-continue-body { display: flex; min-width: 0; flex: 1; flex-direction: column; align-items: flex-start; }
+.lv2-continue-eyebrow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--lv2-accent); font-size: 12px; font-weight: 700; }
+.lv2-continue-eyebrow em,
 .lv2-mobile-continue > span em {
-  display: inline-flex; margin-left: 8px; padding: 2px 7px; border: 1px solid var(--lv2-line);
+  display: inline-flex; margin: 0; padding: 2px 8px; border: 1px solid var(--lv2-line);
   border-radius: 999px; background: var(--lv2-surface); color: var(--lv2-text, #17211e);
-  font-size: 9px; font-style: normal; font-variant-numeric: tabular-nums;
+  font-size: 11px; font-style: normal; font-variant-numeric: tabular-nums;
 }
-.lv2-continue b { margin-top: 3px; font-size: 18px; }
-.lv2-continue small { margin-top: 3px; color: var(--lv2-muted); font-size: 10px; }
+.lv2-continue b { margin-top: 7px; font-size: 26px; line-height: 1.35; }
+.lv2-continue-progress { display: flex; width: min(420px, 100%); align-items: center; gap: 10px; margin-top: 12px; }
+.lv2-continue-bar { display: block; flex: 1; height: 6px; overflow: hidden; border-radius: 999px; background: var(--lv2-line); }
+.lv2-continue-bar i { display: block; height: 100%; border-radius: inherit; background: var(--lv2-accent); }
+.lv2-continue-progress small { color: var(--lv2-muted); font-size: 12px; white-space: nowrap; }
+.lv2-continue-cta {
+  display: inline-flex; flex: none; min-height: 48px; align-items: center; gap: 10px;
+  padding: 0 20px; border-radius: 999px; background: var(--lv2-accent); color: #fff;
+  font-size: 13px; font-weight: 700; white-space: nowrap;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--lv2-accent) 26%, transparent);
+}
+.lv2-continue-cta > span { color: inherit; font-size: inherit; }
+.lv2-continue:hover .lv2-continue-cta { filter: brightness(1.06); }
 .lv2-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 20px 0; border-top: 1px solid var(--lv2-line); border-bottom: 1px solid var(--lv2-line); }
 .lv2-stats div { padding: 14px 18px; border-left: 1px solid var(--lv2-line); }
 .lv2-stats div:first-child { border-left: 0; }
@@ -708,17 +684,33 @@ html[data-skin="on"] .lv2-ai-welcome-foot button {
 .lv2-stats b { font-size: 20px; }
 .lv2-stats span { color: var(--lv2-muted); font-size: 9px; }
 .lv2-section-head { display: flex; align-items: center; justify-content: space-between; margin: 24px 0 10px; }
-.lv2-section-head h2 { margin: 0; font-size: 14px; }
-.lv2-section-head button { border: 0; background: transparent; color: var(--lv2-accent); font-size: 10px; cursor: pointer; }
-.lv2-upnext { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
-.lv2-upnext button { position: relative; display: flex; min-height: 132px; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 7px; padding: 12px; border: 1px solid var(--lv2-line); border-radius: 8px; background: var(--lv2-surface); color: inherit; text-align: left; cursor: pointer; }
-.lv2-upnext button > small { margin-top: auto; }
-.lv2-upnext span, .lv2-upnext small { color: var(--lv2-muted); font-size: 8px; }
-.lv2-upnext b { font-size: 11px; line-height: 1.4; }
+.lv2-section-head h2 { margin: 0; font-size: 16px; font-weight: 700; }
+.lv2-section-head button { padding: 4px 0; border: 0; background: transparent; color: var(--lv2-accent); font-size: 12px; font-weight: 600; cursor: pointer; }
+.lv2-section-head button:hover { text-decoration: underline; }
+.lv2-overview .lv2-section-head { margin: 0 0 12px; }
+.lv2-overview-navhint { margin: 0; padding: 16px 18px; font-size: 13px; line-height: 1.65; color: var(--lv2-muted); background: var(--lv2-surface); border: 1px dashed var(--lv2-line); border-radius: 8px; }
+.lv2-upnext { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.lv2-upnext button {
+  position: relative; display: flex; min-height: 178px; flex-direction: column; align-items: flex-start; justify-content: flex-start;
+  gap: 8px; padding: 18px; border: 1px solid var(--lv2-line); border-radius: 8px; background: var(--lv2-surface);
+  color: inherit; text-align: left; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(24, 36, 30, .035);
+  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+.lv2-upnext button:hover {
+  border-color: color-mix(in srgb, var(--lv2-accent) 50%, var(--lv2-line));
+  box-shadow: 0 10px 24px rgba(24, 36, 30, .07);
+  transform: translateY(-1px);
+}
+.lv2-upnext span { color: var(--lv2-muted); font-size: 11px; }
+.lv2-upnext b { font-size: 15px; line-height: 1.45; font-weight: 650; }
+.lv2-upnext-foot { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 10px; margin-top: auto; }
+.lv2-upnext-foot small { color: var(--lv2-muted); font-size: 11px; }
+.lv2-upnext-foot svg { flex: none; color: var(--lv2-accent); }
 .lv2-upnext-meta {
   display: flex;
   width: 100%;
-  min-height: 22px;
+  min-height: 24px;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -732,13 +724,13 @@ html[data-skin="on"] .lv2-ai-welcome-foot button {
 .lv2-course-relation {
   display: inline-flex;
   width: fit-content;
-  min-height: 18px;
+  min-height: 22px;
   align-items: center;
-  padding: 0 6px;
+  padding: 0 8px;
   border: 1px solid var(--lv2-line);
   border-radius: 999px;
   color: var(--lv2-muted);
-  font-size: 8px;
+  font-size: 10px;
   font-style: normal;
   font-weight: 700;
 }
@@ -751,12 +743,72 @@ html[data-skin="on"] .lv2-ai-welcome-foot button {
   background: color-mix(in srgb, var(--lv2-surface) 75%, transparent);
 }
 .lv2-course-order {
-  display: inline-grid; min-width: 58px; height: 22px; place-items: center; padding: 0 5px;
+  display: inline-grid; min-width: 64px; height: 24px; place-items: center; padding: 0 6px;
   border: 1px solid var(--lv2-line); border-radius: 6px; background: color-mix(in srgb, var(--lv2-surface) 72%, transparent);
-  color: var(--lv2-muted); font-size: 8px; font-style: normal; font-weight: 700;
+  color: var(--lv2-muted); font-size: 10px; font-style: normal; font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 .lv2-upnext .lv2-course-order { flex: 0 0 auto; }
+.lv2-overview-tracks { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 12px; }
+.lv2-overview-track {
+  display: flex; min-width: 0; min-height: 176px; flex-direction: column; align-items: stretch; gap: 8px;
+  padding: 18px; border: 1px solid var(--lv2-line); border-radius: 8px; background: var(--lv2-surface);
+  color: inherit; text-align: left; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(24, 36, 30, .035);
+  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+}
+.lv2-overview-track:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--lv2-accent) 50%, var(--lv2-line));
+  box-shadow: 0 10px 24px rgba(24, 36, 30, .07);
+  transform: translateY(-1px);
+}
+.lv2-overview-track:disabled { cursor: default; opacity: .6; }
+.lv2-overview-track-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.lv2-overview-track-top > span {
+  display: inline-grid; width: 30px; height: 26px; place-items: center;
+  border: 1px solid color-mix(in srgb, var(--lv2-accent) 32%, var(--lv2-line)); border-radius: 6px;
+  color: var(--lv2-accent); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.lv2-overview-track-top > small { color: var(--lv2-muted); font-size: 11px; }
+.lv2-overview-track > b { margin-top: 2px; font-size: 16px; line-height: 1.4; }
+.lv2-overview-track > p { margin: 0; color: var(--lv2-muted); font-size: 12px; line-height: 1.55; }
+.lv2-overview-track-current {
+  display: flex; align-items: center; gap: 8px; margin-top: auto; padding: 9px 10px;
+  border: 1px solid var(--lv2-line); border-radius: 7px; background: var(--lv2-card-soft, var(--lv2-card));
+}
+.lv2-overview-track-current span { flex: none; color: var(--lv2-accent); font-size: 10px; font-weight: 700; }
+.lv2-overview-track-current em {
+  min-width: 0; overflow: hidden; color: var(--color-text, #17211e); font-size: 12px;
+  font-style: normal; text-overflow: ellipsis; white-space: nowrap;
+}
+.lv2-overview-track-progress { display: flex; align-items: center; gap: 10px; }
+.lv2-overview-track-progress > i { display: block; flex: 1; height: 5px; overflow: hidden; border-radius: 999px; background: var(--lv2-line); }
+.lv2-overview-track-progress > i > span { display: block; height: 100%; border-radius: inherit; background: var(--lv2-accent); }
+.lv2-overview-track-progress small { flex: none; color: var(--lv2-muted); font-size: 11px; white-space: nowrap; }
+.lv2-overview-review {
+  display: flex; min-height: 104px; align-items: center; gap: 20px; padding: 18px 22px;
+  border: 1px solid var(--lv2-line); border-left: 4px solid var(--lv2-accent); border-radius: 8px;
+  background: var(--lv2-surface);
+}
+.lv2-overview-review-head { display: grid; flex: none; gap: 4px; min-width: 110px; }
+.lv2-overview-review-head span { color: var(--lv2-accent); font-size: 11px; font-weight: 700; }
+.lv2-overview-review-head b { font-size: 18px; line-height: 1.3; }
+.lv2-overview-review-items { display: grid; flex: 1; min-width: 0; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.lv2-overview-review-items button {
+  display: flex; min-width: 0; min-height: 44px; align-items: center; gap: 8px; padding: 8px 12px;
+  border: 1px solid var(--lv2-line); border-radius: 8px; background: var(--lv2-card-soft, var(--lv2-card));
+  color: inherit; text-align: left; cursor: pointer;
+}
+.lv2-overview-review-items button:hover { border-color: var(--lv2-accent); }
+.lv2-overview-review-items button > i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--lv2-accent); }
+.lv2-overview-review-items button > span { min-width: 0; flex: 1; overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.lv2-overview-review-items button > svg { flex: none; color: var(--lv2-muted); }
+.lv2-overview-review-empty { flex: 1; margin: 0; color: var(--lv2-muted); font-size: 12px; }
+.lv2-overview-review-enter {
+  flex: none; min-height: 40px; padding: 0 18px; border: 0; border-radius: 999px;
+  background: var(--lv2-accent); color: #fff; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;
+}
+.lv2-overview-review-enter:hover { filter: brightness(1.06); }
 .lv2-roadmap { display: flex; flex-direction: column; gap: 10px; }
 .lv2-roadmap section {
   overflow: hidden; border: 1px solid var(--lv2-line); border-radius: 8px;
@@ -1865,11 +1917,13 @@ html[data-skin="on"] .lv2 :where(button) { color: inherit; }
 /* ===== 2026-11-22 教科书化重构：页内放大学习面板 + 可拖拽目录/笔记 ===== */
 .lv2-pages .lv2-legacy-nav { display: none; }
 .lv2-workspace { position: relative; }
-.lv2-workspace.has-textbook-toc { grid-template-columns: auto minmax(0, 1fr) var(--lv2-study-rail-width, 216px); }
+.lv2-workspace.has-textbook-toc { grid-template-columns: auto minmax(0, 1fr); }
 .lv2-workspace.is-study-surface { display: block; padding: 12px 18px 20px; }
 .lv2-mine-panel {
   position: absolute; inset: 0; z-index: 20; overflow-y: auto; padding: 24px 28px 56px;
-  background: var(--skin-panel-bg-strong, var(--color-bg, #f4f7f4));
+  /* 浮层必须实底：--skin-panel-bg-strong 是玻璃变量（皮肤 veil 作用域外仅 18~20% 不透明），
+     直接当浮层背景会透出底层教材目录，造成"页面相互堆叠"的双层文字重影。改用实色页面底色。 */
+  background: var(--color-bg, #f4f7f4);
 }
 .lv2-mine-panel > header { display: flex; align-items: center; justify-content: space-between; }
 .lv2-mine-panel h2 { margin: 0; font-size: 17px; }
@@ -1920,35 +1974,30 @@ html[data-skin="on"] .lv2 :where(button) { color: inherit; }
     padding: 20px 18px 44px;
   }
   .lv2-workspace.has-textbook-toc {
-    grid-template-columns: auto minmax(0, 1fr) 42px;
+    grid-template-columns: auto minmax(0, 1fr);
     overflow-x: hidden;
-  }
-  .lv2-workspace.has-textbook-toc > .lv2-study-rail {
-    width: 42px;
-    margin: 18px 8px 0 0;
-  }
-  .lv2-workspace.has-textbook-toc > .lv2-study-rail:not(.collapsed) {
-    position: absolute;
-    z-index: 24;
-    top: 12px;
-    right: 12px;
-    width: min(286px, calc(100% - 24px));
-    max-height: calc(100% - 24px);
-    overflow-y: auto;
-    margin: 0;
-    padding: 14px 12px 18px;
-    border: 1px solid var(--lv2-line);
-    border-radius: 10px;
-    background: color-mix(in srgb, var(--skin-panel-bg-strong, var(--color-surface, #fff)) 94%, transparent);
-    box-shadow: 0 18px 48px rgba(20, 34, 28, .18);
-    backdrop-filter: blur(18px) saturate(112%);
-    -webkit-backdrop-filter: blur(18px) saturate(112%);
   }
   .lv2-upnext {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .lv2-upnext button {
-    min-height: 124px;
+    min-height: 160px;
+  }
+  .lv2-continue b {
+    font-size: 22px;
+  }
+  .lv2-overview-tracks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .lv2-overview-review {
+    flex-wrap: wrap;
+  }
+  .lv2-overview-review-items {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .lv2-overview-review-enter {
+    margin-left: auto;
   }
 }
 
@@ -1996,14 +2045,24 @@ html[data-skin="on"] .lv2 :where(button) { color: inherit; }
 .lv2-lesson.inline { grid-template-rows: auto auto minmax(0, 1fr) auto; }
 .lv2-lesson-body { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; min-height: 0; overflow: hidden; }
 .lv2-lesson-body > article { width: 100%; max-width: none; min-height: 0; margin: 0; overflow-y: auto; border-radius: 0; padding: 24px 26px 36px; }
-.lv2-lesson-body > .rpane { background: #1d2b25; border-color: rgba(255,255,255,.1); }
-.lv2-lesson-body > .rpane .lv2-lesson-toc { color: #edf3ef; }
-.lv2-lesson-body > .rpane .lv2-lesson-toc header, .lv2-lesson-body > .rpane .lv2-lesson-notes header { border-color: rgba(255,255,255,.12); }
-.lv2-lesson-body > .rpane .lv2-lesson-toc section > button { color: #b8c9bf; }
-.lv2-lesson-body > .rpane .lv2-lesson-toc section > button.active { background: rgba(255,255,255,.1); color: #edf3ef; }
+.lv2.study-full .lv2-lesson-body > .rpane { background: #1d2b25; border-color: rgba(255,255,255,.1); }
+.lv2.study-full .lv2-lesson-body > .rpane .lv2-lesson-toc { color: #edf3ef; }
+.lv2.study-full .lv2-lesson-body > .rpane .lv2-lesson-toc header, .lv2.study-full .lv2-lesson-body > .rpane .lv2-lesson-notes header { border-color: rgba(255,255,255,.12); }
+.lv2.study-full .lv2-lesson-body > .rpane .lv2-lesson-toc section > button { color: #b8c9bf; }
+.lv2.study-full .lv2-lesson-body > .rpane .lv2-lesson-toc section > button.active { background: rgba(255,255,255,.1); color: #edf3ef; }
 .lv2-lesson-body > .rpane-right { background: var(--lv2-surface, #fbfcf8); border-color: var(--lv2-line); }
+/* 2026-12-16 嵌入态：左右两栏统一浅色，章节目录文字清晰可读（对齐右侧笔记栏）。 */
+.lv2:not(.study-full) .lv2-lesson-body > .rpane { background: #f2f1eb; border-color: var(--lv2-line, #d7ddd7); }
+.lv2:not(.study-full) .lv2-lesson-body > .rpane .lv2-lesson-toc { color: #24302a; }
+.lv2:not(.study-full) .lv2-lesson-body > .rpane .lv2-lesson-toc header { border-color: #d7ddd7; }
+.lv2:not(.study-full) .lv2-lesson-body > .rpane .lv2-lesson-toc header b { color: #24302a; }
+.lv2:not(.study-full) .lv2-lesson-body > .rpane .lv2-lesson-toc section > b { color: #2f6d54; }
+.lv2:not(.study-full) .lv2-lesson-body > .rpane .lv2-lesson-toc section > button { color: #405047; }
+.lv2:not(.study-full) .lv2-lesson-body > .rpane .lv2-lesson-toc section > button:hover { background: #e5efe9; color: #2f6d54; }
+.lv2:not(.study-full) .lv2-lesson-body > .rpane .lv2-lesson-toc section > button.active { background: #e5efe9; color: #2f6d54; font-weight: 600; }
+.lv2:not(.study-full) .lv2-lesson-body > .rpane .rpane-fold { background: #fbfaf6; border-color: #cbd3cc; color: #405047; }
 @media (max-width: 900px) {
-  .lv2-workspace.has-textbook-toc { grid-template-columns: minmax(0, 1fr) var(--lv2-study-rail-width, 216px); }
+  .lv2-workspace.has-textbook-toc { grid-template-columns: minmax(0, 1fr); }
   .lv2-workspace.is-study-surface { padding: 8px 10px 16px; }
   .lv2-lesson.inline, .lv2-specialized-study.inline, .lv2-studio-immersive.inline { min-height: calc(100vh - 158px); margin-top: 8px; }
   .lv2-lesson-body {
@@ -2030,6 +2089,43 @@ html[data-skin="on"] .lv2 :where(button) { color: inherit; }
 /* ===== 学习态整窗化：整个应用只留学习面板 ===== */
 .lv2.study-full { grid-template-columns: minmax(0, 1fr); background: #18231f; }
 .lv2.study-full .lv2-main { width: 100%; }
+/* 2026-12-16 嵌入态学习台：非沉浸时保留应用外壳（科目栏/页签/侧栏），浅色纸面，可上下滚动，便于切课与对照笔记。 */
+/* 2026-12-17 沉浸开关不得 fixed 压住桌面顶栏/窗口控制：嵌入态放学习页右上工具栏，全屏态放课程会话顶栏。 */
+.lv2-immersive-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 5px; white-space: nowrap; cursor: pointer; }
+.lv2-pages .lv2-immersive-toggle { min-height: 30px; padding: 0 11px; border: 1px solid var(--lv2-line); border-radius: 999px; background: var(--lv2-surface, #fbfcfb); color: var(--lv2-accent); font-size: 10px; font-weight: 700; }
+.lv2-pages .lv2-immersive-toggle:hover { border-color: var(--lv2-accent); background: var(--lv2-tint); color: var(--lv2-accent); }
+.lv2-immersive-toggle--session { min-height: 38px; padding: 0 11px; border: 1px solid rgba(255, 255, 255, .18); border-radius: 7px; background: rgba(255, 255, 255, .045); color: #eef5f0; font-size: 11px; font-weight: 600; }
+.lv2-immersive-toggle--session:hover { border-color: rgba(255, 255, 255, .34); background: rgba(255, 255, 255, .09); }
+.lv2-immersive-toggle--session:focus-visible { outline: 2px solid #9ac9b4; outline-offset: 2px; }
+/* 2026-12-16 嵌入态布局根治（CDP 实测定位）：
+   旧问题——workspace overflow:auto 且 lesson min-height:calc(100vh-210px) 没算 tabs 高度，
+   导致 workspace 外层滚 + article 内层滚 = 双层滚动条；且 workspace 18px + content 28px 内边距 → 上下左不贴边。
+   修法——workspace 不再外滚，flex 精确填满，只留 article 单条内部滚动 + 细滚动条 + 贴边。 */
+.lv2.study-embedded .lv2-workspace.is-study-surface { display: flex; flex-direction: column; overflow: hidden; padding: 0; min-height: 0; }
+.lv2.study-embedded .lv2-content { background: transparent; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0; }
+.lv2.study-embedded .learning-session { flex: 1 1 auto; min-height: 0; }
+.lv2.study-embedded .lv2-lesson.inline { min-height: 0; height: 100%; margin: 0; border: 0; border-radius: 0; }
+.lv2.study-embedded .lv2-lesson-body { min-height: 0; }
+.lv2.study-embedded .lv2-lesson-body > article { scrollbar-width: thin; scrollbar-color: rgba(47, 109, 84, .4) transparent; }
+.lv2.study-embedded .lv2-lesson-body > article::-webkit-scrollbar { width: 10px; }
+.lv2.study-embedded .lv2-lesson-body > article::-webkit-scrollbar-thumb { background: rgba(47, 109, 84, .32); border-radius: 8px; border: 3px solid transparent; background-clip: padding-box; }
+.lv2.study-embedded .lv2-lesson-body > article::-webkit-scrollbar-thumb:hover { background: rgba(47, 109, 84, .52); }
+/* 2026-12-16 嵌入态：会话壳那条深色「返回教材」头(#182b23)是为全屏暗桌设计的，压在浅色 app 上突兀（用户实报「又搞个头」）→ 改浅色贴合。 */
+.lv2.study-embedded :deep(.session-top) { background: #eef2ef; color: #24302a; border-bottom: 1px solid #d7ddd7; }
+.lv2.study-embedded :deep(.session-top b), .lv2.study-embedded :deep(.session-identity b) { color: #24302a; }
+.lv2.study-embedded :deep(.session-identity span), .lv2.study-embedded :deep(.session-identity small) { color: #67766d; }
+.lv2.study-embedded :deep(.session-back), .lv2.study-embedded :deep(.session-action), .lv2.study-embedded :deep(.session-exit) { border: 1px solid #cdd6cf; background: #f6f8f5; color: #33413a; }
+.lv2.study-embedded :deep(.session-back:hover), .lv2.study-embedded :deep(.session-action:hover), .lv2.study-embedded :deep(.session-exit:hover) { background: #e9eee7; }
+.lv2.study-embedded .session-back, .lv2.study-embedded .session-action, .lv2.study-embedded .session-exit { border-color: #cbd3cc; background: #fbfaf6; color: #405047; }
+.lv2.study-embedded .session-back:hover, .lv2.study-embedded .session-action:hover, .lv2.study-embedded .session-exit:hover { border-color: #2f6d54; color: #2f6d54; background: #e5efe9; }
+/* 陪练面在嵌入态补上填充布局，让陪练工作台铺满可用宽高而不是缩在中间小卡片。 */
+.lv2.study-embedded .lv2-session-coach-surface { display: flex; height: 100%; min-height: 0; flex-direction: column; overflow-y: auto; padding: 18px 24px 24px; background: #f5f4ee; }
+.lv2.study-embedded .lv2-session-coach-surface::-webkit-scrollbar { width: 10px; }
+.lv2.study-embedded .lv2-session-coach-surface::-webkit-scrollbar-thumb { background: rgba(47, 109, 84, .32); border-radius: 8px; border: 3px solid transparent; background-clip: padding-box; }
+/* 练习面同样只在 study-full 下有布局，嵌入态补内部滚动，避免被 .lv2-content(overflow:hidden) 裁切、内容超界滚不动（2026-12-17，尤其「查看题库」展开后）。 */
+.lv2.study-embedded .lv2-session-practice-surface { display: flex; height: 100%; min-height: 0; flex-direction: column; overflow-y: auto; padding: 16px 24px 24px; scrollbar-width: thin; scrollbar-color: rgba(47, 109, 84, .4) transparent; }
+.lv2.study-embedded .lv2-session-practice-surface::-webkit-scrollbar { width: 10px; }
+.lv2.study-embedded .lv2-session-practice-surface::-webkit-scrollbar-thumb { background: rgba(47, 109, 84, .32); border-radius: 8px; border: 3px solid transparent; background-clip: padding-box; }
 .lv2.study-full .lv2-workspace.is-study-surface {
   width: 100%;
   max-width: none;
@@ -2199,26 +2295,30 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
   overflow: hidden;
 }
 .lv2.study-full .lv2-session-practice-surface {
+  display: flex;
   height: 100%;
   min-height: 0;
+  flex-direction: column;
   overflow-y: auto;
-  padding: 22px 24px 42px;
+  padding: 16px 24px 24px;
   background: #f5f4ee;
 }
 .lv2.study-full .lv2-session-coach-surface {
+  display: flex;
   height: 100%;
   min-height: 0;
+  flex-direction: column;
   overflow-y: auto;
-  padding: 20px 24px 40px;
+  padding: 18px 24px 24px;
   background: #f5f4ee;
 }
 .lv2-session-practice-head {
   display: flex;
-  width: min(1320px, 100%);
-  align-items: flex-start;
+  width: 100%;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px;
-  margin: 0 auto 12px;
+  gap: 18px;
+  margin: 0 0 16px;
   padding: 0 2px;
 }
 .lv2-session-practice-head > div {
@@ -2228,7 +2328,7 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
 }
 .lv2-practice-scope {
   display: inline-flex;
@@ -2238,13 +2338,13 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
   background: #f1f3ef;
 }
 .lv2-practice-scope button {
-  min-height: 34px;
-  padding: 0 12px;
+  min-height: 38px;
+  padding: 0 16px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: #5f6c65;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 650;
   cursor: pointer;
 }
@@ -2260,28 +2360,30 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
 }
 .lv2-session-practice-head span {
   color: #2f6d54;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: .06em;
 }
 .lv2-session-practice-head b {
-  margin-top: 3px;
-  font-size: 21px;
-  line-height: 1.4;
+  margin-top: 4px;
+  font-size: 24px;
+  line-height: 1.35;
 }
 .lv2-session-practice-head small {
-  margin-top: 3px;
+  margin-top: 4px;
   color: #66716b;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.55;
 }
 .lv2-session-practice-layout {
   display: grid;
-  width: min(1320px, 100%);
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  margin: 0 auto;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 0;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+  margin: 0;
 }
 .lv2-session-practice-main,
 .lv2-session-practice-side {
@@ -2290,99 +2392,113 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
 .lv2-session-practice-main {
   grid-column: 2;
   grid-row: 1;
-  display: grid;
-  gap: 14px;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  gap: 16px;
 }
 .lv2-session-practice-side {
-  display: grid;
+  display: flex;
   grid-column: 1;
   grid-row: 1;
-  gap: 16px;
-  align-content: start;
+  flex-direction: column;
+  gap: 14px;
+  min-height: 0;
+}
+.lv2-session-practice-side.lv2-session-stage-rail {
+  padding: 18px;
 }
 .lv2-session-stage-layout {
   display: grid;
-  width: min(1320px, 100%);
-  grid-template-columns: 240px minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-  margin: 0 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 20px;
+  align-items: stretch;
+  margin: 0;
+  padding: 16px 24px 24px;
+  box-sizing: border-box;
 }
 .lv2-session-stage-main {
   min-width: 0;
+  height: 100%;
+  min-height: 0;
   grid-column: 2;
   grid-row: 1;
 }
 .lv2-session-stage-rail {
-  position: sticky;
-  top: 0;
+  position: static;
   grid-column: 1;
   grid-row: 1;
   min-width: 0;
-  max-height: calc(100vh - 190px);
+  height: 100%;
+  max-height: none;
   overflow-y: auto;
-  padding: 14px;
+  padding: 20px;
   border: 1px solid #d7ddd7;
   border-radius: 8px;
   background: #fbfaf6;
-  scrollbar-width: none;
+  scrollbar-width: thin;
 }
-.lv2-session-stage-rail::-webkit-scrollbar { display: none; }
+.lv2-session-stage-rail::-webkit-scrollbar { width: 8px; }
+.lv2-session-stage-rail::-webkit-scrollbar-thumb { border-radius: 8px; background: rgba(47, 109, 84, .28); }
 .lv2-session-stage-rail > header span,
 .lv2-session-stage-rail > header b { display: block; }
 .lv2-session-stage-rail > header span {
   color: #2f6d54;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: .06em;
 }
 .lv2-session-stage-rail > header b {
-  margin-top: 3px;
-  font-size: 13px;
-  line-height: 1.5;
+  margin-top: 4px;
+  font-size: 16px;
+  line-height: 1.45;
 }
 .lv2-session-stage-rail > section {
-  margin-top: 14px;
-  padding-top: 12px;
+  margin-top: 18px;
+  padding-top: 16px;
   border-top: 1px solid #d7ddd7;
 }
 .lv2-session-stage-rail > section small {
   color: #2f6d54;
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
 }
 .lv2-session-stage-rail > section p {
-  margin: 4px 0 0;
+  margin: 6px 0 0;
   color: #5c6861;
-  font-size: 10px;
+  font-size: 13px;
   line-height: 1.65;
 }
 .lv2-session-apply-steps {
   display: grid;
-  gap: 7px;
-  margin: 14px 0 0;
+  gap: 12px;
+  margin: 16px 0 0;
   padding: 0;
   list-style: none;
   counter-reset: none;
 }
 .lv2-session-apply-steps li {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr);
-  gap: 7px;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 10px;
   align-items: start;
   color: #526058;
-  font-size: 10px;
-  line-height: 1.55;
+  font-size: 13px;
+  line-height: 1.6;
 }
 .lv2-session-apply-steps i {
   display: grid;
-  width: 21px;
-  height: 21px;
+  width: 26px;
+  height: 26px;
   place-items: center;
   border-radius: 50%;
   background: #e4efe8;
   color: #2f6d54;
-  font-size: 9px;
+  font-size: 11px;
   font-style: normal;
   font-weight: 700;
 }
@@ -2393,10 +2509,12 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
   background: transparent;
 }
 .lv2-session-apply-main {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
 }
 .lv2-session-apply-main .lv2-studio-immersive.inline {
-  min-height: 100%;
+  height: 100%;
+  min-height: 0;
 }
 .lv2-session-practice-surface .lv2-quiz,
 .lv2-session-practice-surface .lv2-quiz-checkpoints {
@@ -2406,25 +2524,73 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
 .lv2-session-practice-surface .lv2-quiz-checkpoints {
   margin-top: 0;
 }
+.lv2-session-practice-side .lv2-quiz-checkpoints header b { font-size: 15px; line-height: 1.45; }
+.lv2-session-practice-side .lv2-quiz-checkpoints header small { margin-top: 5px; font-size: 12px; line-height: 1.55; }
+.lv2-session-practice-side .lv2-quiz-checkpoints ol { display: grid; gap: 10px; margin: 14px 0 0; padding: 0; list-style: none; }
+.lv2-session-practice-side .lv2-quiz-checkpoints li { padding: 9px 11px; border: 1px solid #e1e6e2; border-radius: 7px; background: #f7f9f7; font-size: 12px; line-height: 1.55; }
+.lv2-session-practice-side .lv2-quiz-checkpoints li b { display: block; margin-bottom: 3px; color: #2f6d54; font-size: 12px; line-height: 1.45; }
+.lv2-session-practice-surface .lv2-quiz {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  padding: 26px 30px;
+  border-radius: 8px;
+}
+.lv2-session-practice-surface .lv2-quiz h2 { margin: 0 0 18px; font-size: 24px; line-height: 1.45; }
+.lv2-session-practice-surface .lv2-quiz-meta { margin-bottom: 16px; }
+.lv2-session-practice-surface .lv2-quiz-meta > span { font-size: 11px; }
+.lv2-session-practice-surface .lv2-quiz-meta small { font-size: 12px; }
+.lv2-session-practice-surface .lv2-quiz > button:not(:last-child) {
+  min-height: 62px;
+  gap: 14px;
+  margin-top: 12px;
+  padding: 14px 18px;
+  border-radius: 8px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.lv2-session-practice-surface .lv2-quiz > button span {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.lv2-session-practice-surface .lv2-quiz-actions { margin-top: auto; padding-top: 24px; gap: 12px; }
+.lv2-session-practice-surface .lv2-quiz-nav,
+.lv2-session-practice-surface .lv2-quiz-submit { min-height: 44px; padding: 0 22px; font-size: 13px; }
+.lv2-session-practice-surface .lv2-quiz-explanation { margin-top: 16px; padding: 14px 16px; font-size: 13px; line-height: 1.75; }
+.lv2-session-practice-surface .lv2-quiz-score { margin-top: 16px; padding: 12px 14px; font-size: 12px; }
 .lv2-session-practice-head > button,
-.lv2-session-practice-actions > .lv2-quiz-bank-toggle,
+.lv2-quiz-bank-wrap > .lv2-quiz-bank-toggle,
 .lv2-session-bridge > button {
-  min-height: 38px;
-  padding: 0 13px;
+  min-height: 40px;
+  padding: 0 16px;
   border: 1px solid #c9d1cb;
   border-radius: 7px;
   background: #fbfcfb;
   color: #385246;
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
 }
-.lv2-session-practice-actions > .lv2-quiz-bank-toggle {
+.lv2-quiz-bank-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.lv2-quiz-bank-wrap > .lv2-quiz-bank-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 7px;
+}
+.lv2-quiz-bank-chevron {
+  flex: none;
+  transition: transform .16s ease;
+}
+.lv2-quiz-bank-chevron.open {
+  transform: rotate(180deg);
 }
 .lv2-question-bank {
   padding: 16px;
@@ -2578,7 +2744,7 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
 }
 .lv2-question-bank li > button:focus-visible,
 .lv2-question-bank footer button:focus-visible,
-.lv2-session-practice-actions > .lv2-quiz-bank-toggle:focus-visible,
+.lv2-quiz-bank-wrap > .lv2-quiz-bank-toggle:focus-visible,
 .lv2-practice-scope button:focus-visible {
   outline: 2px solid #75aa8f;
   outline-offset: 2px;
@@ -2610,6 +2776,67 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
   box-shadow: 0 24px 70px rgba(18, 31, 24, .28);
   animation: lv2-question-sheet-in 180ms ease-out;
 }
+/* 2026-12-17 嵌入态题库 = 锚定在「全科题库」按钮下方的下拉浮层；
+   沉浸态 / 移动端仍用底部弹层。 */
+.lv2.study-embedded .lv2-question-sheet-mask {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  bottom: auto;
+  left: auto;
+  z-index: 120;
+  display: block;
+  width: min(440px, calc(100vw - 48px));
+  padding: 0;
+  background: none;
+  pointer-events: none;
+}
+.lv2.study-embedded .lv2-question-bank.lv2-question-sheet {
+  width: 100%; max-height: min(52vh, 440px); margin: 0; padding: 0;
+  border: 1px solid #d3dad4; border-radius: 10px;
+  background: #fff; box-shadow: 0 12px 36px rgba(18,31,24,.16), 0 2px 8px rgba(18,31,24,.06);
+  overflow: hidden; animation: lv2-qb-drop 150ms ease-out;
+  pointer-events: auto;
+}
+.lv2.study-embedded .lv2-question-sheet-handle { display: none; }
+.lv2.study-embedded .lv2-question-sheet > header {
+  padding: 10px 12px 8px; gap: 8px; border-bottom: 1px solid #eef1ee;
+  align-items: center; font-size: 11px; color: #5a6b5f;
+}
+.lv2.study-embedded .lv2-question-sheet > header > div:first-child {
+  display: flex; min-width: 0; align-items: baseline; gap: 6px; font-size: 11px;
+}
+.lv2.study-embedded .lv2-question-sheet > header > div:first-child span { display: none; }
+.lv2.study-embedded .lv2-question-sheet > header b {
+  overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap;
+}
+.lv2.study-embedded .lv2-question-sheet > ol {
+  margin: 0; padding: 6px 8px; gap: 2px;
+  overflow-y: auto; scrollbar-width: thin;
+}
+.lv2.study-embedded .lv2-question-sheet > ol > li > button {
+  min-height: 42px; padding: 6px 8px;
+  border-color: transparent; border-left: 3px solid transparent; border-radius: 6px;
+  background: #f6f8f6; font-size: 11px;
+}
+.lv2.study-embedded .lv2-question-sheet > ol > li > button:hover { border-color: #c6d6cb; background: #eef4f0; }
+.lv2.study-embedded .lv2-question-sheet > ol > li > button.current { border-left-color: #2f6d54; background: #e8f1ec; }
+.lv2.study-embedded .lv2-question-sheet > ol > li > button.correct { border-left-color: #3f8a67; }
+.lv2.study-embedded .lv2-question-sheet > ol > li > button.wrong { border-left-color: #b6493a; }
+.lv2.study-embedded .lv2-question-sheet > ol > li > button .lv2-question-focus b { font-size: 11px; line-height: 1.45; }
+.lv2.study-embedded .lv2-question-sheet > ol > li > button .lv2-question-focus small { display: none; }
+.lv2.study-embedded .lv2-question-sheet > footer {
+  margin: 0; padding: 8px 12px; border-top: 1px solid #eef1ee;
+}
+.lv2.study-embedded .lv2-question-sheet-close {
+  display: inline; width: auto; height: auto; padding: 3px 8px;
+  border-radius: 4px; border: none; place-items: unset;
+  font-size: 11px; color: #6b7e72; background: #eef2ee;
+}
+.lv2.study-embedded .lv2-question-sheet-close::after { content: '收起 ▲'; font-size: 11px; }
+.lv2.study-embedded .lv2-question-sheet-close svg { display: none !important; }
+.lv2.study-embedded .lv2-question-sheet-close:hover { background: #dfe8df; color: #2d4a3a; }
+@keyframes lv2-qb-drop { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
 .lv2-question-sheet-handle {
   display: block;
   width: 40px;
@@ -2736,6 +2963,19 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
   background: #f5f4ee;
   color: #17211e;
 }
+[data-learning-session] .lv2-studio-immersive-body {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+[data-learning-session] .lv2-studio-immersive-content {
+  width: 100%;
+  max-width: none;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+}
 [data-learning-session] .lv2-lesson.inline > nav {
   gap: 5px;
   padding: 8px 12px;
@@ -2801,6 +3041,7 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
     padding: 14px 12px 30px;
   }
   .lv2.study-full .lv2-session-coach-surface {
+    display: block;
     padding: 14px 12px 30px;
   }
   .lv2-session-practice-head {
@@ -2824,13 +3065,18 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
     min-height: 36px;
     padding-inline: 10px;
   }
-  .lv2-session-practice-actions > .lv2-quiz-bank-toggle {
+  .lv2-quiz-bank-wrap {
+    width: 100%;
+  }
+  .lv2-quiz-bank-wrap > .lv2-quiz-bank-toggle {
     width: 100%;
     margin-top: 0;
   }
   .lv2-session-practice-layout {
     display: flex;
+    flex: 1 0 auto;
     flex-direction: column;
+    gap: 14px;
   }
   .lv2-session-practice-main { order: 1; }
   .lv2-session-practice-main > .learning-code-lab {
@@ -2838,19 +3084,38 @@ html[data-theme="dark"][data-skin="on"] .lv2.study-full:not(.study-lesson) {
   }
   .lv2-session-practice-side {
     order: 2;
-    margin-top: 12px;
+    margin-top: 0;
+  }
+  .lv2-session-practice-side.lv2-session-stage-rail {
+    height: auto;
+    padding: 16px;
   }
   .lv2-session-stage-layout {
     display: flex;
+    height: auto;
+    min-height: 0;
     flex-direction: column;
+    gap: 14px;
+    padding: 14px 12px 30px;
   }
-  .lv2-session-stage-main { order: 1; }
+  .lv2-session-stage-main {
+    order: 1;
+    height: auto;
+    min-height: 0;
+  }
   .lv2-session-stage-rail {
     position: static;
     order: 2;
     width: 100%;
+    height: auto;
     max-height: none;
-    margin-top: 12px;
+    margin-top: 0;
+    padding: 16px;
+  }
+  .lv2-session-apply-main,
+  .lv2-session-apply-main .lv2-studio-immersive.inline {
+    height: auto;
+    min-height: 0;
   }
   .lv2-session-apply-layout.is-knowledge-game .lv2-session-apply-rail {
     display: none;

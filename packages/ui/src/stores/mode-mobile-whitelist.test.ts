@@ -9,7 +9,8 @@
 //   2) 收口在 isModeAvailable：visibleModeDefs（下拉/侧栏数据源）随之收敛；
 //   3) 当前模式失权回落：启动时 localStorage 停在白名单外模式（如 dev），
 //      授权信息到达触发 setLicensedModes → 回落白名单内第一个模式（office）；
-//   4) 桌面/Web（isCapacitor=false）不受白名单影响 —— 全量清单照旧。
+//   4) 移动 Web 与原生壳同口径，只保留六个移动模式；
+//   5) Web 桌面版去掉开发模式，并隐藏所有 desktopOnly 模式；桌面安装版保持全量。
 
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { MODE_DEFS } from './mode';
@@ -33,12 +34,31 @@ const REAL_WINDOW = globalThis.window; // 原始 window 引用（测试间恢复
 async function freshModule(
   native: boolean,
   storage: Storage = new LocalStorageStub() as unknown as Storage,
+  opts: { platform?: 'desktop' | 'web' | 'mobile'; narrow?: boolean } = {},
 ): Promise<ModeModule> {
   vi.resetModules();
   (globalThis as Record<string, unknown>).localStorage = storage;
-  (globalThis as Record<string, unknown>).window = native
-    ? { ...REAL_WINDOW, Capacitor: { isNativePlatform: true } } as unknown as Window & typeof globalThis
-    : REAL_WINDOW;
+  const platformMod = await import('@yan-zhi/core/platform/types');
+  platformMod.setPlatformAdapter(
+    (opts.platform ? { platform: opts.platform } : null) as any,
+  );
+  if (native) {
+    (globalThis as Record<string, unknown>).window = {
+      ...REAL_WINDOW,
+      Capacitor: { isNativePlatform: true },
+    } as unknown as Window & typeof globalThis;
+  } else if (opts.narrow) {
+    (globalThis as Record<string, unknown>).window = {
+      ...REAL_WINDOW,
+      matchMedia: () => ({
+        matches: true,
+        addEventListener() {},
+        removeEventListener() {},
+      }),
+    } as unknown as Window & typeof globalThis;
+  } else {
+    (globalThis as Record<string, unknown>).window = REAL_WINDOW;
+  }
   return import('./mode');
 }
 
@@ -86,8 +106,36 @@ describe('移动端模式白名单（isCapacitor）', () => {
     expect(m.isModeAvailable('douyin-x')).toBe(false);
   });
 
-  it('桌面 / Web 不受白名单影响（全量清单照旧）', async () => {
-    const m = await freshModule(false);
+  it('移动端 Web 与原生壳同一白名单：只显示六个移动模式', async () => {
+    const m = await freshModule(false, new LocalStorageStub() as unknown as Storage, {
+      platform: 'web',
+      narrow: true,
+    });
+    expect(m.visibleModeDefs.value.map((d) => d.key)).toEqual(MOBILE_ALLOWED);
+    expect(m.isModeAvailable('dev')).toBe(false);
+    expect(m.isModeAvailable('ops')).toBe(false);
+    expect(m.isModeAvailable('office')).toBe(true);
+  });
+
+  it('Web 桌面版去掉开发模式与 desktopOnly 模式，只留浏览器适用工作台', async () => {
+    const m = await freshModule(false, new LocalStorageStub() as unknown as Storage, { platform: 'web' });
+    const keys = m.visibleModeDefs.value.map((d) => d.key);
+    expect(keys).toContain('office');
+    expect(keys).toContain('wf');
+    expect(keys).toContain('rpa');
+    expect(keys).toContain('clip');
+    expect(keys).toContain('design-studio');
+    expect(keys).toContain('novel');
+    expect(keys).toContain('learning');
+    expect(keys).toContain('visual-learning');
+    expect(keys).toContain('career');
+    for (const hidden of ['dev', 'live', 'embedded', 'ops', 'sec', 'director', 'shop', 'game-studio']) {
+      expect(keys, `Web 桌面不应暴露 ${hidden}`).not.toContain(hidden);
+    }
+  });
+
+  it('桌面安装版不受白名单影响（全量清单照旧）', async () => {
+    const m = await freshModule(false, new LocalStorageStub() as unknown as Storage, { platform: 'desktop' });
     m.setLicensedModes(null);
     expect(m.visibleModeDefs.value.map((d) => d.key)).toEqual(ALL);
     expect(m.isModeAvailable('dev')).toBe(true);

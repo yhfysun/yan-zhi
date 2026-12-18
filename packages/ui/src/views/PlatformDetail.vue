@@ -322,6 +322,7 @@ const props = defineProps<{
   /** 内嵌模式（如设置弹窗中）：隐藏「返回」按钮 */
   embedded?: boolean;
 }>();
+const emit = defineEmits<{ (e: 'models-changed'): void }>();
 
 const route = useRoute();
 const router = useRouter();
@@ -500,6 +501,7 @@ async function fetchRemote() {
   fetching.value = true;
   try {
     const ids = await store.fetchRemoteModels(platformId.value);
+    emit('models-changed');
     ElMessage.success(`拉取成功，新增 ${ids.length} 个模型`);
   } catch (e: any) {
     ElMessage.error(e?.message || '拉取失败');
@@ -574,6 +576,7 @@ async function addOrEditModel() {
         description: form.value.description,
         pricing: pricingToSave(),
       });
+      emit('models-changed');
       ElMessage.success('已添加');
     }
     showAdd.value = false;
@@ -646,6 +649,7 @@ async function batchDeleteModels() {
       await store.deleteModel(id);
     }
     ElMessage.success(`已删除 ${selectedModelIds.value.size} 个模型`);
+    emit('models-changed');
     selectedModelIds.value = new Set();
     batchMode.value = false;
   } catch {}
@@ -656,6 +660,7 @@ async function del(row: any) {
     await ElMessageBox.confirm(`删除模型 ${row.modelId}？`, '提示', { type: 'warning', confirmButtonClass: 'yz-confirm-danger' });
     await store.deleteModel(row.id);
     ElMessage.success('已删除');
+    emit('models-changed');
   } catch {}
 }
 

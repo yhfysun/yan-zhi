@@ -19,9 +19,17 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { resolveToolPath, type BuiltInTool, type ToolContext, type ToolRegistry } from '@yan-zhi/core';
+import { getPlatformAdapter } from '@yan-zhi/core';
+import { decodeTextBytes, looksBinaryBytes } from '@yan-zhi/shared';
 import { db } from '../db.js';
 import { gitService } from './git.js';
+import { currentDeviceExecution } from './device-execution.js';
+import {
+  joinAnyPath,
+  resolveAnyPath,
+} from './path-any.js';
 import {
   MAX_TEXT_BYTES,
   compareDirs,
@@ -32,7 +40,7 @@ import {
   type DirCompareEntry,
 } from './diff-compare.js';
 import { diffStatLines, type HunkRange } from './hunk-apply.js';
-import { resolveInside } from './workspace-tree.js';
+import { resolveInside, TREE_IGNORED } from './workspace-tree.js';
 
 /** 工具结果的硬上限：JSON.stringify 后的 UTF-8 字节数 */
 const MAX_RESULT_BYTES = 8 * 1024;
@@ -126,6 +134,80 @@ function missingSide(label: string, error: string, isFsPath = true): ResolvedSid
   };
 }
 
+async function resolveSideForDevice(
+  ref: unknown,
+  ctx?: ToolContext,
+): Promise<ResolvedSide> {
+  if (typeof ref === 'string') {
+    return ref.trim() ? resolveSideForDevice({ path: ref.trim() }, ctx) : missingSide('<空引用>', '引用是空字符串', false);
+  }
+  if (!ref || typeof ref !== 'object') return missingSide('<缺失引用>', '缺少引用（需要 {path}/{text}/{snapshot}/{git}）', false);
+  const r = ref as DiffToolRef;
+  if (typeof r.text === 'string') {
+    return {
+      kind: 'text', label: '<inline text>', text: r.text, exists: true,
+      size: Buffer.byteLength(r.text, 'utf8'), binary: false, tooLarge: false, isFsPath: false,
+    };
+  }
+  if (r.snapshot) {
+    const id = str(r.snapshot);
+    let row: { path?: string | null; after_content?: string | null } | undefined;
+    try {
+      row = (ctx?.userId
+        ? db.prepare('SELECT path, after_content FROM file_change WHERE id = ? AND user_id = ?').get(id, ctx.userId)
+        : db.prepare('SELECT path, after_content FROM file_change WHERE id = ?').get(id)) as typeof row;
+    } catch { row = undefined; }
+    if (!row) return missingSide(`snapshot:${id}`, `快照不存在：${id}`, false);
+    const sideLabel = row.path ? resolveAnyPath(row.path, ctx?.workspaceDir) : `snapshot:${id}`;
+    const text = row.after_content ?? '';
+    return {
+      kind: 'text', label: sideLabel, text, exists: true,
+      size: Buffer.byteLength(text, 'utf8'), binary: false, tooLarge: false, isFsPath: Boolean(row.path),
+    };
+  }
+  if (r.git) {
+    const repoRaw = str(r.git.repo);
+    const file = str(r.git.path);
+    if (!repoRaw || !file) return missingSide('git', 'git 引用需要 repo 与 path', false);
+    const repo = resolveAnyPath(repoRaw, ctx?.workspaceDir);
+    const rev = str(r.git.ref) || 'HEAD';
+    const label = `${repo}@${rev}:${file}`;
+    try {
+      const text = await gitService.show(repo, file, rev);
+      return {
+        kind: 'text', label, text, exists: true, size: Buffer.byteLength(text, 'utf8'),
+        binary: false, tooLarge: false, isFsPath: false,
+      };
+    } catch (err) {
+      return missingSide(label, `git 读取失败：${err instanceof Error ? err.message : String(err)}`, false);
+    }
+  }
+  const rawPath = str(r.path);
+  if (!rawPath) return missingSide('<空引用>', '引用缺少 path/text/snapshot/git', false);
+  const abs = resolveAnyPath(rawPath, ctx?.workspaceDir);
+  const fsAdapter = getPlatformAdapter().fs;
+  try {
+    const st = fsAdapter.stat ? await fsAdapter.stat(abs) : null;
+    if (!st && !(await fsAdapter.exists(abs))) return missingSide(abs, `路径不存在：${abs}`);
+    if (st?.isDir) return { kind: 'dir', label: abs, text: '', exists: true, size: 0, binary: false, tooLarge: false, isFsPath: true };
+    const size = st?.size ?? 0;
+    if (size > MAX_TEXT_BYTES) {
+      return { kind: 'text', label: abs, text: '', exists: true, size, binary: true, tooLarge: true, isFsPath: true };
+    }
+    const raw = Buffer.from(await fsAdapter.readFileBase64(abs), 'base64');
+    if (looksBinaryBytes(new Uint8Array(raw))) {
+      return { kind: 'text', label: abs, text: '', exists: true, size: raw.length, binary: true, tooLarge: false, isFsPath: true };
+    }
+    const decoded = decodeTextBytes(new Uint8Array(raw));
+    return {
+      kind: 'text', label: abs, text: decoded.text, exists: true, size: raw.length,
+      binary: false, tooLarge: false, isFsPath: true,
+    };
+  } catch (err) {
+    return missingSide(abs, `无法读取路径信息：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /**
  * 解析四态引用。
  *
@@ -134,6 +216,9 @@ function missingSide(label: string, error: string, isFsPath = true): ResolvedSid
  *   真正的内容读取/二进制判定/编码识别仍然复用 diff-compare 的单一实现，不另造口径。
  */
 async function resolveSide(ref: unknown, ctx?: ToolContext): Promise<ResolvedSide> {
+  if (currentDeviceExecution()?.capabilities.filesystem) {
+    return await resolveSideForDevice(ref, ctx);
+  }
   // 宽容：模型直接把路径写成字符串（{a: "C:/x"}）时也当 {path}
   if (typeof ref === 'string') {
     const s = ref.trim();
@@ -159,9 +244,11 @@ async function resolveSide(ref: unknown, ctx?: ToolContext): Promise<ResolvedSid
     const id = str(r.snapshot);
     let row: { path?: string | null; after_content?: string | null } | undefined;
     try {
-      row = db
-        .prepare('SELECT path, after_content FROM file_change WHERE id = ?')
-        .get(id) as { path?: string | null; after_content?: string | null } | undefined;
+      row = (ctx?.userId
+        ? db.prepare('SELECT path, after_content FROM file_change WHERE id = ? AND user_id = ?').get(id, ctx.userId)
+        : db.prepare('SELECT path, after_content FROM file_change WHERE id = ?').get(id)) as
+        | { path?: string | null; after_content?: string | null }
+        | undefined;
     } catch {
       row = undefined;
     }
@@ -411,6 +498,160 @@ function buildDirResult(aRoot: string, bRoot: string, opts: NormalizedOptions): 
   return { result, shrink };
 }
 
+async function walkDeviceFiles(root: string, options: CompareOptions = {}): Promise<{
+  files: Map<string, { size: number; mtimeMs: number; abs: string }>;
+  truncated: boolean;
+}> {
+  const fsAdapter = getPlatformAdapter().fs;
+  const files = new Map<string, { size: number; mtimeMs: number; abs: string }>();
+  const maxEntries = Math.max(1, Math.min(options.maxEntries || 5000, 5000));
+  let truncated = false;
+  const ignoredPatterns = options.ignorePatterns || [];
+  const ignoredByPattern = (rel: string, name: string) => ignoredPatterns.some((raw) => {
+    const pattern = raw.trim();
+    if (!pattern) return false;
+    if (pattern.startsWith('*.') && name.endsWith(pattern.slice(1))) return true;
+    if (pattern.endsWith('/*') && rel.startsWith(pattern.slice(0, -1))) return true;
+    return rel === pattern || name === pattern;
+  });
+  const walk = async (dir: string, relPrefix: string, depth: number): Promise<void> => {
+    if (truncated || depth > 12) return;
+    const entries = fsAdapter.listDirEntries
+      ? await fsAdapter.listDirEntries(dir).catch(() => [])
+      : await fsAdapter.readDir(dir).catch(() => []).then((names) => names.map((name) => ({
+          name,
+          path: joinAnyPath(dir, name),
+          isDir: false,
+          size: 0,
+        })));
+    for (const entry of entries) {
+      if (files.size >= maxEntries) { truncated = true; return; }
+      if (TREE_IGNORED.has(entry.name)) continue;
+      const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+      if (ignoredByPattern(rel, entry.name)) continue;
+      const abs = entry.path || joinAnyPath(dir, entry.name);
+      if (entry.isDir) {
+        await walk(abs, rel, depth + 1);
+        continue;
+      }
+      const info = fsAdapter.stat ? await fsAdapter.stat(abs).catch(() => null) : null;
+      files.set(rel, {
+        size: entry.size ?? info?.size ?? 0,
+        mtimeMs: info?.mtimeMs ?? 0,
+        abs,
+      });
+    }
+  };
+  await walk(root, '', 0);
+  return { files, truncated };
+}
+
+async function compareDeviceDirs(
+  aRoot: string,
+  bRoot: string,
+  options: CompareOptions,
+): Promise<{ summary: DirToolResult['summary']; entries: DirCompareEntry[]; truncated: boolean }> {
+  const [left, right] = await Promise.all([
+    walkDeviceFiles(aRoot, options),
+    walkDeviceFiles(bRoot, options),
+  ]);
+  const fsAdapter = getPlatformAdapter().fs;
+  const rels = new Set<string>([...left.files.keys(), ...right.files.keys()]);
+  const entries: DirCompareEntry[] = [];
+  const summary = { added: 0, removed: 0, modified: 0, unchanged: 0, total: 0 };
+  const ignoreText = options.ignoreWhitespace || options.ignoreEol || options.ignoreCase;
+  for (const rel of rels) {
+    const a = left.files.get(rel);
+    const b = right.files.get(rel);
+    if (!a) {
+      summary.added++;
+      entries.push({ rel, status: 'added', bSize: b?.size, bMtime: b?.mtimeMs });
+      continue;
+    }
+    if (!b) {
+      summary.removed++;
+      entries.push({ rel, status: 'removed', aSize: a.size, aMtime: a.mtimeMs });
+      continue;
+    }
+    let same = a.size === b.size && a.mtimeMs === b.mtimeMs;
+    let hashCompared = false;
+    let hashSkipped = false;
+    if (!ignoreText && a.size !== b.size) {
+      same = false;
+    } else if (a.size <= 4 * 1024 * 1024 && b.size <= 4 * 1024 * 1024) {
+      try {
+        const [ab, bb] = await Promise.all([
+          fsAdapter.readFileBase64(a.abs),
+          fsAdapter.readFileBase64(b.abs),
+        ]);
+        const bufA = Buffer.from(ab, 'base64');
+        const bufB = Buffer.from(bb, 'base64');
+        if (!ignoreText) {
+          same = crypto.createHash('sha256').update(bufA).digest('hex')
+            === crypto.createHash('sha256').update(bufB).digest('hex');
+        } else {
+          const textA = decodeTextBytes(new Uint8Array(bufA)).text;
+          const textB = decodeTextBytes(new Uint8Array(bufB)).text;
+          same = normalizeForCompare(textA, options) === normalizeForCompare(textB, options);
+        }
+        hashCompared = true;
+      } catch {
+        same = false;
+        hashSkipped = true;
+      }
+    } else {
+      hashSkipped = true;
+    }
+    summary[same ? 'unchanged' : 'modified']++;
+    entries.push({
+      rel,
+      status: same ? 'unchanged' : 'modified',
+      aSize: a.size,
+      bSize: b.size,
+      aMtime: a.mtimeMs,
+      bMtime: b.mtimeMs,
+      hashCompared,
+      ...(hashSkipped ? { hashSkipped: true } : {}),
+    });
+  }
+  summary.total = entries.length;
+  return { summary, entries, truncated: left.truncated || right.truncated };
+}
+
+async function buildDirResultForContext(
+  aRoot: string,
+  bRoot: string,
+  opts: NormalizedOptions,
+): Promise<{ result: DirToolResult; shrink: () => boolean }> {
+  if (!currentDeviceExecution()?.capabilities.filesystem) {
+    return buildDirResult(aRoot, bRoot, opts);
+  }
+  const compared = await compareDeviceDirs(aRoot, bRoot, opts.compare);
+  const entries = compared.entries.slice(0, DIR_ENTRY_LIMIT).map((e) => ({
+    rel: e.rel,
+    status: e.status,
+    ...(e.aSize !== undefined ? { aSize: e.aSize } : {}),
+    ...(e.bSize !== undefined ? { bSize: e.bSize } : {}),
+  }));
+  const result: DirToolResult = {
+    kind: 'dir',
+    aRoot,
+    bRoot,
+    summary: compared.summary,
+    entries,
+    truncated: compared.truncated || compared.entries.length > DIR_ENTRY_LIMIT,
+    hint: '取单文件差异请传 path（相对 a/b 根目录，如 "src/a.ts"）',
+  };
+  return {
+    result,
+    shrink: () => {
+      if (result.entries.length) { result.entries.pop(); return true; }
+      if (result.hint) { delete result.hint; return true; }
+      return false;
+    },
+  };
+}
+
 interface ThreewayToolResult {
   kind: 'threeway';
   base: string;
@@ -536,7 +777,7 @@ async function runDiffPaths(
       return okResult(result);
     }
 
-    const { result, shrink } = buildDirResult(a.label, b.label, opts);
+    const { result, shrink } = await buildDirResultForContext(a.label, b.label, opts);
     enforceBudget(result, shrink);
     return okResult(result);
   }

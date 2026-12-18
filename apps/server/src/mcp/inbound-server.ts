@@ -3,6 +3,22 @@ import crypto from 'node:crypto';
 import { getToolRegistry, runUserCode } from '@yan-zhi/core';
 import { db } from '../db.js';
 import { resolveAccessKey } from './inbound-auth.js';
+import { isLoopbackRequest } from '../auth.js';
+import {
+  ensureHostedWorkspaceRoot,
+  executionProfileForRequest,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from '../execution-profile.js';
+import { checkToolPermission } from '../tool-permission.js';
+import { checkPathAccess } from '../services/path-guard.js';
+import { allowedRootsForUser } from '../services/allowed-roots.js';
+import {
+  desktopDeviceCapabilities,
+  desktopDeviceConnectionId,
+  desktopWorkspaceRoot,
+} from '../plugins/desktop-capability.js';
+import { deviceBridgeRequirements, runWithDeviceExecution } from '../services/device-execution.js';
 
 /**
  * 入站 MCP 服务端：作为 MCP server 被外部客户端连接。
@@ -15,6 +31,7 @@ import { resolveAccessKey } from './inbound-auth.js';
 interface Session {
   id: string;
   userId: string;
+  executionProfile: ExecutionProfile;
   createdAt: number;
   sseRes?: Response; // 旧版 SSE 流
 }
@@ -43,14 +60,24 @@ function err(id: unknown, code: number, message: string) {
 }
 
 /** tools/list：内置工具（注册表）+ 该用户的自定义工具 */
-function listTools(userId: string): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+function listTools(
+  userId: string,
+  executionProfile: ExecutionProfile,
+): Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> {
+  const hosted = isHostedNetworkProfile(executionProfile);
+  const deviceCapabilities = desktopDeviceCapabilities(userId);
   const tools: Array<{ name: string; description: string; inputSchema: Record<string, unknown> }> = getToolRegistry()
     .list()
+    .filter((t) => !hosted || checkToolPermission(
+      'readonly', t.name, executionProfile, { deviceCapabilities },
+    ).allowed)
     .map((t) => ({
       name: t.name,
       description: t.description || '',
       inputSchema: t.inputSchema && typeof t.inputSchema === 'object' ? (t.inputSchema as Record<string, unknown>) : { type: 'object', properties: {} },
     }));
+
+  if (hosted) return tools;
 
   const custom = db.prepare('SELECT name, description, input_schema_json, enabled FROM custom_tool WHERE user_id = ?').all(userId) as any[];
   for (const c of custom) {
@@ -68,11 +95,68 @@ function listTools(userId: string): Array<{ name: string; description: string; i
 }
 
 /** tools/call：内置走注册表 execute，自定义走沙箱 runUserCode；均返回 MCP 结果形态 */
-async function callTool(userId: string, name: string, args: unknown): Promise<{ content: Array<{ type: string; text?: string }>; isError: boolean }> {
+async function callTool(
+  userId: string,
+  name: string,
+  args: unknown,
+  executionProfile: ExecutionProfile,
+): Promise<{ content: Array<{ type: string; text?: string }>; isError: boolean }> {
+  const hosted = isHostedNetworkProfile(executionProfile);
+  const deviceCapabilities = desktopDeviceCapabilities(userId);
+  const requirements = deviceBridgeRequirements(name);
+  const bridgeReady = hosted && requirements.length > 0
+    && requirements.every((cap) => deviceCapabilities[cap]);
+  if (hosted) {
+    const verdict = checkToolPermission('readonly', name, executionProfile, { deviceCapabilities });
+    if (!verdict.allowed) {
+      return {
+        content: [{ type: 'text', text: verdict.reason || `网络版禁止通过 MCP 调用工具：${name}` }],
+        isError: true,
+      };
+    }
+  }
+  const workspaceDir = bridgeReady
+    ? (desktopWorkspaceRoot(userId) || ensureHostedWorkspaceRoot(userId))
+    : hosted ? ensureHostedWorkspaceRoot(userId) : undefined;
+  const bridgeContext = bridgeReady ? {
+    userId,
+    deviceId: desktopDeviceConnectionId(userId) || undefined,
+    workspaceDir,
+    capabilities: deviceCapabilities,
+  } : null;
   const reg = getToolRegistry();
   if (reg.has(name)) {
-    const r = await reg.execute(name, (args as Record<string, unknown>) || {});
+    if (hosted && !bridgeContext) {
+      const pathVerdict = checkPathAccess({
+        toolName: name,
+        args: (args as Record<string, unknown>) || {},
+        workspaceDir,
+        allowedRoots: allowedRootsForUser(userId, executionProfile),
+        executionProfile,
+      });
+      if (pathVerdict.kind === 'need-auth') {
+        return {
+          content: [{
+            type: 'text',
+            text: `网络版禁止访问后端宿主机路径：${pathVerdict.items.map((i) => i.rawPath || i.toolName).join(', ')}`,
+          }],
+          isError: true,
+        };
+      }
+    }
+    const run = () => reg.execute(name, (args as Record<string, unknown>) || {}, {
+      userId,
+      workspaceDir,
+      executionProfile,
+    });
+    const r = bridgeContext ? await runWithDeviceExecution(bridgeContext, run) : await run();
     return { content: r.content, isError: !!r.isError };
+  }
+  if (hosted) {
+    return {
+      content: [{ type: 'text', text: '网络版禁止通过 MCP 执行自定义工具；自定义代码只能在不含数据密钥的隔离执行域运行。' }],
+      isError: true,
+    };
   }
   const c = db.prepare('SELECT * FROM custom_tool WHERE user_id = ? AND name = ?').get(userId, name) as any;
   if (!c || c.enabled === 0) {
@@ -107,9 +191,14 @@ async function dispatch(session: Session, msg: any): Promise<any | null> {
     case 'notifications/initialized':
       return null; // 通知类，无响应
     case 'tools/list':
-      return { tools: listTools(session.userId) };
+      return { tools: listTools(session.userId, session.executionProfile) };
     case 'tools/call': {
-      const r = await callTool(session.userId, String(msg.params?.name || ''), msg.params?.arguments || {});
+      const r = await callTool(
+        session.userId,
+        String(msg.params?.name || ''),
+        msg.params?.arguments || {},
+        session.executionProfile,
+      );
       return r;
     }
     default:
@@ -120,9 +209,18 @@ async function dispatch(session: Session, msg: any): Promise<any | null> {
 async function handleStreamablePost(req: Request, res: Response) {
   const userId = authUserId(req);
   if (!userId) { res.status(401).json({ error: 'unauthorized' }); return; }
+  const requestProfile = executionProfileForRequest(isLoopbackRequest(req));
 
   const headerSid = typeof req.headers['mcp-session-id'] === 'string' ? req.headers['mcp-session-id'] : undefined;
   let session = headerSid ? sessions.get(headerSid) : undefined;
+  if (session && session.userId !== userId) {
+    res.status(403).json({ error: 'session belongs to another user' });
+    return;
+  }
+  if (session && isHostedNetworkProfile(requestProfile)) {
+    // 会话建立后来源可能变化；只允许收紧，不允许从 hosted 降回本机执行域。
+    session.executionProfile = 'hosted_network';
+  }
 
   const body = req.body;
   const messages = Array.isArray(body) ? body : [body];
@@ -132,7 +230,7 @@ async function handleStreamablePost(req: Request, res: Response) {
     // initialize 时若还没有会话则创建（绑定当前凭证的 user_id）
     if (msg?.method === 'initialize' && !session) {
       const sid = crypto.randomUUID();
-      session = { id: sid, userId, createdAt: Date.now() };
+      session = { id: sid, userId, executionProfile: requestProfile, createdAt: Date.now() };
       sessions.set(sid, session);
     }
     if (!session) {
@@ -194,7 +292,12 @@ function handleLegacySseGet(req: Request, res: Response) {
   const userId = authUserId(req);
   if (!userId) { res.status(401).json({ error: 'unauthorized' }); return; }
   const sid = crypto.randomUUID();
-  const session: Session = { id: sid, userId, createdAt: Date.now() };
+  const session: Session = {
+    id: sid,
+    userId,
+    executionProfile: executionProfileForRequest(isLoopbackRequest(req)),
+    createdAt: Date.now(),
+  };
   sessions.set(sid, session);
   res.writeHead(200, {
     'Content-Type': 'text/event-stream',
@@ -212,6 +315,9 @@ async function handleLegacySsePost(req: Request, res: Response) {
     (req.body && typeof req.body.sessionId === 'string' ? req.body.sessionId : undefined);
   const session = sid ? sessions.get(sid) : undefined;
   if (!session) { res.status(404).json({ error: 'Unknown session' }); return; }
+  if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+    session.executionProfile = 'hosted_network';
+  }
 
   const body = req.body;
   const messages = Array.isArray(body) ? body : [body];

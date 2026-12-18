@@ -232,8 +232,8 @@ describe('③ 接线：DB 字段 + 提示词注入 + 面板两段式', () => {
     expect(USE_CHAT, '★★ 保存时未处理 taskType 变更').toMatch(/taskType: spaceEditForm\.value\.taskType \|\| null/);
     // ④ 清空类型的提示要说清"不再注入任务流程"（让用户知道发生了什么）
     expect(USE_CHAT, '★ 清空类型时未给出可读提示').toMatch(/不再注入任务流程/);
-    // ⑤ ★ 菜单项名要指向"任务模式"，叫"编辑空间"时用户想改模式找不到
-    expect(SIDEBAR, '★★ 右键菜单项只叫"编辑空间"（改模式的用户找不到入口）').toMatch(/spaceMenuTarget\.space\.taskType \? '更改任务模式' : '设置任务模式'/);
+    // ⑤ 菜项打开的是完整「编辑空间」弹窗（任务类型只是其中一项），文案与能力保持一致
+    expect(SIDEBAR, '★★ 右键菜单项文案与「编辑空间」弹窗不一致').toContain('编辑空间');
     // ⑥ ★ 徽标可点击直接改（高频动作，只藏右键菜单里不好找）
     expect(SIDEBAR, '★★ 任务模式徽标不可点击（改模式只能靠右键菜单）').toMatch(/tree-task-badge-click/);
     expect(SIDEBAR, '★ 徽标点击未阻止冒泡（会触发行的"选中空间"）').toMatch(/@click\.stop="openSpaceEdit\(sp\)"/);
@@ -296,7 +296,7 @@ describe('⑤ 模型可改任务模式（api_space_set_task_type）', () => {
     //   否则用户在库里/让模型自建的类型会被判成未知（建了用不上）。
     //   语义不变：命中不到就是一个 fail，绝不静默当成通用。
     expect(fn, '★★ 未知类型静默当成通用（用户以为设成功了）').toMatch(/!knownTypes\.some\(\(t\) => t\.id === raw\)/);
-    expect(fn, '★★ 校验只读内置清单（自建类型会被判未知）').toMatch(/const knownTypes = loadEffectiveTaskTypes\(\)/);
+    expect(fn, '★★ 校验必须按当前用户读取自建类型，不能只读内置清单').toMatch(/const knownTypes = loadEffectiveTaskTypes\(uid\)/);
     expect(fn, '★ 报错未给可选值').toMatch(/可选值/);
     expect(fn, '★ 报错未提示可自建类型').toMatch(/api_task_type_create/);
   });

@@ -8,7 +8,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
-import { authMiddleware, optionalAuth } from '../auth.js';
+import { authMiddleware } from '../auth.js';
 import { getOrCreatePairToken, resetPairToken, verifyPairToken } from '../services/verification-codes.js';
 import {
   pushClipboardItem,
@@ -178,7 +178,7 @@ router.delete('/', authMiddleware, (req: Request, res: Response) => {
 });
 
 /** GET /api/clipboard-sync/health —— 采集端探测同步服务是否可用（顺带看资产目录可写）。 */
-router.get('/health', optionalAuth, (_req: Request, res: Response) => {
+router.get('/health', (_req: Request, res: Response) => {
   let assetsOk = false;
   try {
     fs.accessSync(clipSyncAssetsDir());

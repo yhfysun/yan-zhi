@@ -26,6 +26,13 @@ import {
 import { listProjectFiles, readProjectFile } from './game-workspace-store.js';
 import { validateAndRecordGameProject } from './game-validator.js';
 import type { GameProjectManifest } from '@yan-zhi/shared';
+import { currentDeviceExecution } from './device-execution.js';
+import {
+  adapterFileStat,
+  mkdirAdapter,
+  writeAdapterBase64,
+} from './platform-files.js';
+import { joinAnyPath } from './path-any.js';
 
 const EXCLUDED_DIR_PREFIXES = ['evidence/', 'versions/'];
 
@@ -43,7 +50,14 @@ function exportRoot(): string {
   return path.join(dataDir, 'game-studio', 'exports');
 }
 
-export function exportGamePackage(projectId: string): ExportGamePackageResult {
+interface PreparedGameExport {
+  project: GameProjectManifest;
+  files: Array<{ path: string; size: number; updatedAt: number }>;
+  contentHash: string;
+  zip: AdmZip;
+}
+
+function prepareGameExport(projectId: string): PreparedGameExport {
   const project = getGameProject(projectId);
   if (!project) throw new GameStoreError('NOT_FOUND', `工程不存在：${projectId}`);
 
@@ -128,31 +142,29 @@ export function exportGamePackage(projectId: string): ExportGamePackageResult {
     '## 文件清单', '',
     ...lines,
   ].join('\n'), 'utf8'));
+  return { project, files, contentHash, zip };
+}
 
-  const outDir = path.join(exportRoot(), project.id);
-  fs.mkdirSync(outDir, { recursive: true });
-  const slug = project.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '-').replace(/^-+|-+$/g, '') || 'game';
-  const zipPath = path.join(outDir, `${slug}-rev${project.currentRevision}-${contentHash.slice(0, 8)}.zip`);
-  zip.writeZip(zipPath);
-
-  const bytes = fs.statSync(zipPath).size;
-
-  // 5. 落库：构建记录（清单哈希）+ 本地发布记录（Task 8.2 本地游戏库数据源）
+function recordExport(
+  prepared: PreparedGameExport,
+  zipPath: string,
+  bytes: number,
+): ExportGamePackageResult {
+  const { project, files, contentHash } = prepared;
   const build = insertGameBuild({
-    projectId,
+    projectId: project.id,
     revision: project.currentRevision,
     status: 'passed',
     artifacts: [zipPath],
     manifestHash: contentHash,
   });
   const publication = insertGamePublication({
-    projectId,
+    projectId: project.id,
     revision: project.currentRevision,
     buildId: build.id,
     target: 'local-zip',
     status: 'published',
   });
-
   return {
     buildId: build.id,
     publicationId: publication.id,
@@ -162,6 +174,39 @@ export function exportGamePackage(projectId: string): ExportGamePackageResult {
     bytes,
     revision: project.currentRevision,
   };
+}
+
+function exportFilename(project: GameProjectManifest, contentHash: string): string {
+  const slug = project.title.replace(/[^\w\u4e00-\u9fa5-]+/g, '-').replace(/^-+|-+$/g, '') || 'game';
+  return `${slug}-rev${project.currentRevision}-${contentHash.slice(0, 8)}.zip`;
+}
+
+export function exportGamePackage(projectId: string): ExportGamePackageResult {
+  const prepared = prepareGameExport(projectId);
+  const { project, contentHash, zip } = prepared;
+  const outDir = path.join(exportRoot(), project.id);
+  fs.mkdirSync(outDir, { recursive: true });
+  const zipPath = path.join(outDir, exportFilename(project, contentHash));
+  zip.writeZip(zipPath);
+  const bytes = fs.statSync(zipPath).size;
+  return recordExport(prepared, zipPath, bytes);
+}
+
+/** 绑定壳导出：ZIP 在内存组包后写壳工作区，服务器不落宿主机导出目录。 */
+export async function exportGamePackageOnSurface(projectId: string): Promise<ExportGamePackageResult> {
+  const device = currentDeviceExecution();
+  if (!device?.capabilities.filesystem) return exportGamePackage(projectId);
+  if (!device.workspaceDir) {
+    throw new GameStoreError('INVALID_INPUT', '本机壳未提供授权工作区，无法导出游戏包');
+  }
+  const prepared = prepareGameExport(projectId);
+  const outDir = joinAnyPath(device.workspaceDir, '.yan-zhi', 'game-studio', 'exports', prepared.project.id);
+  await mkdirAdapter(outDir);
+  const zipPath = joinAnyPath(outDir, exportFilename(prepared.project, prepared.contentHash));
+  const buffer = prepared.zip.toBuffer();
+  await writeAdapterBase64(zipPath, buffer.toString('base64'));
+  const st = await adapterFileStat(zipPath);
+  return recordExport(prepared, zipPath, st?.size || buffer.length);
 }
 
 export function getGameExportBuild(buildId: string) {

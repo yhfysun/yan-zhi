@@ -18,11 +18,15 @@
 // ★ 边界：静音/近乎静音的素材包络方差≈0，无法对齐（返回 ok:false）；
 //   音乐与说话声大量重叠时互相关可能被音乐主导而失准；两段素材重叠时长太短也会不可靠。
 
-import path from 'node:path';
-import { tmpdir } from 'node:os';
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { runCmd } from './exec-cmd.js';
 import { resolveFfmpeg } from '../mcp/ffmpeg-runtime.js';
+import {
+  adapterFileStat,
+  cleanupTempWorkDir,
+  makeTempWorkDir,
+  readAdapterBuffer,
+} from './platform-files.js';
+import { joinAnyPath } from './path-any.js';
 
 /** 解码采样率：对齐只需要能量轮廓，8kHz 足够且解码快。 */
 const SAMPLE_RATE = 8000;
@@ -214,7 +218,7 @@ async function decodePcm(ffmpegBin: string, file: string, out: string, capSec: n
     return { ok: false, error: msg };
   }
   try {
-    const buf = await readFile(out);
+    const buf = await readAdapterBuffer(out);
     if (buf.length < 2) return { ok: false, error: '没有解码出音频数据' };
     // ffmpeg s16le 明确是小端；去掉可能的半个采样字节。
     const pcm = new Int16Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + (buf.length - (buf.length % 2))));
@@ -228,8 +232,9 @@ async function assertFile(p: string, label: string): Promise<string | null> {
   const v = String(p || '').trim();
   if (!v) return `${label} 路径不能为空`;
   try {
-    const st = await stat(v);
-    if (!st.isFile()) return `${label} 不是文件：${v}`;
+    const st = await adapterFileStat(v);
+    if (!st) return `${label} 文件不存在：${v}`;
+    if (st.isDir) return `${label} 不是文件：${v}`;
     return null;
   } catch {
     return `${label} 文件不存在：${v}`;
@@ -260,11 +265,11 @@ export async function syncAudioFiles(
     const hopSec = opts.hopSec && opts.hopSec > 0 ? opts.hopSec : DEFAULT_HOP_SEC;
     const maxLagSec = clampNum(opts.maxLagSec, MIN_MAX_LAG_SEC, MAX_MAX_LAG_SEC, DEFAULT_MAX_LAG_SEC);
 
-    const dir = await mkdtemp(path.join(tmpdir(), 'yz-audio-sync-'));
+    const dir = await makeTempWorkDir('audio-sync');
     try {
-      const a = await decodePcm(ff.ffmpeg, aPath, path.join(dir, 'a.pcm'), capSec);
+      const a = await decodePcm(ff.ffmpeg, aPath, joinAnyPath(dir, 'a.pcm'), capSec);
       if (!a.ok || !a.pcm) return { ok: false, error: `A ${a.error || '解码失败'}` };
-      const b = await decodePcm(ff.ffmpeg, bPath, path.join(dir, 'b.pcm'), capSec);
+      const b = await decodePcm(ff.ffmpeg, bPath, joinAnyPath(dir, 'b.pcm'), capSec);
       if (!b.ok || !b.pcm) return { ok: false, error: `B ${b.error || '解码失败'}` };
 
       const aSec = a.pcm.length / SAMPLE_RATE;
@@ -287,7 +292,7 @@ export async function syncAudioFiles(
         bUsedSec: Number((envB.length * hopSec).toFixed(3)),
       };
     } finally {
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      await cleanupTempWorkDir(dir);
     }
   } catch (e: unknown) {
     return { ok: false, error: `音频对齐异常：${e instanceof Error ? e.message : String(e)}` };

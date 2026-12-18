@@ -6,11 +6,13 @@ import {
   findProviderPreset,
   normalizeProtocol,
 } from '@yan-zhi/shared';
+import { buildProtocolHeaders, resolveUpstreamUrl } from '@yan-zhi/core';
 import { authMiddleware } from '../auth.js';
 import { db, getRuntimeWindow } from '../db.js';
 import { resolveWindowBudgetFromPolicy, effectiveContextLimit } from '@yan-zhi/shared';
 import { platformReadableCond, SHARED_PLATFORM_IN_SQL, canPublishShared } from '../services/platform-share.js';
 import { aclExistsSql } from '../services/resource-acl.js';
+import { fetchOutbound } from '../services/outbound-url.js';
 
 import {
   listApiKeys,
@@ -840,7 +842,7 @@ router.post('/keys/:kid/reset', (req: Request, res: Response) => {
   res.json({ data: rowToKey(updated) });
 });
 
-// POST /keys/:kid/test —— 单 Key 连通性测试：用该 Key 直连平台上游 /v1/models，
+// POST /keys/:kid/test —— 单 Key 连通性测试：用该 Key 直连平台上游 models 端点，
 // 结果回写 token 池成功/失败记录（与代理轮换共用同一份 fail_count）。
 // 始终返回 200 + ok 标志，避免前端把上游错误当请求异常抛出。
 router.post('/keys/:kid/test', async (req: Request, res: Response) => {
@@ -852,17 +854,15 @@ router.post('/keys/:kid/test', async (req: Request, res: Response) => {
   const base = (platform.api_url || '').replace(/\/$/, '');
   if (!base) { res.json({ ok: false, status: 0, message: '平台未配置 API URL', durationMs: 0 }); return; }
   const anthropic = (platform.protocol || 'openai') === 'anthropic';
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  if (anthropic) {
-    headers['x-api-key'] = row.api_key || '';
-    headers['anthropic-version'] = '2023-06-01';
-  } else {
-    headers['Authorization'] = `Bearer ${row.api_key || ''}`;
-  }
+  const headers = buildProtocolHeaders(anthropic ? 'anthropic' : 'openai', row.api_key || '');
   try { Object.assign(headers, JSON.parse(platform.headers_json || '{}')); } catch {}
   const started = Date.now();
   try {
-    const upstream = await fetch(`${base}/v1/models`, { headers, signal: AbortSignal.timeout(15000) });
+    const upstream = await fetchOutbound(
+      resolveUpstreamUrl(base, 'models'),
+      { headers, signal: AbortSignal.timeout(15000) },
+      { label: '模型平台地址' },
+    );
     const text = await upstream.text().catch(() => '');
     const durationMs = Date.now() - started;
     if (upstream.ok) {

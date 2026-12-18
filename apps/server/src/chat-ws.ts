@@ -16,7 +16,8 @@ import {
   resolveToolResult, injectUserMessage, findRunningTaskId, validateTaskModel,
 } from './llm-task-manager.js';
 import { findCreatedTask, rememberCreatedTask } from './chat-ws-dedupe.js';
-import { resolveWsUserId } from './auth.js';
+import { isLoopbackRequest, resolveWsUserId } from './auth.js';
+import { executionProfileForRequest, type ExecutionProfile } from './execution-profile.js';
 import { getActiveGoalForConversation } from './services/goal-store.js';
 // 本机单用户身份（与 auth.ts 的 LOCAL_USER 一致；全库 user_id 都是 guest）。
 // ★ multi 模式下身份按连接解析（handleChatUpgrade → client.userId），
@@ -28,6 +29,8 @@ interface ChatWsClient {
   ws: WebSocket;
   /** 本连接的身份（multi 模式按 token 解析；guest 模式/本机 = 'guest'）。 */
   userId: string;
+  /** 服务端在升级握手时确定；远端轻量壳不能继承宿主机执行能力。 */
+  executionProfile: ExecutionProfile;
   /**
    * 订阅退订函数集合（任务订阅 / 会话订阅），连接关闭时统一释放。
    * ★ 按 key 存（`task:${id}` / `conv:${id}`）：同一连接重复订阅同一目标时先退旧的再挂新的
@@ -69,7 +72,11 @@ interface ClientMsg {
 }
 
 /** 复用 POST /tasks 的「运行中任务 → 追问注入」语义，避免 WS 与 HTTP 两条建任务路径漂移 */
-function createTaskOrInject(payload: ClientMsg, uid: string): { taskId: string; reused?: boolean; injected?: boolean; injectedMsgId?: string; duplicate?: boolean } {
+function createTaskOrInject(
+  payload: ClientMsg,
+  uid: string,
+  executionProfile: ExecutionProfile,
+): { taskId: string; reused?: boolean; injected?: boolean; injectedMsgId?: string; duplicate?: boolean } {
   const conversationId = payload.conversationId!;
   const activeGoal = getActiveGoalForConversation(conversationId);
   if (activeGoal) {
@@ -113,6 +120,7 @@ function createTaskOrInject(payload: ClientMsg, uid: string): { taskId: string; 
     ontologyIds: Array.isArray(payload.ontologyIds) ? payload.ontologyIds.map(String) : undefined,
     workspaceDir: typeof payload.workspaceDir === 'string' ? payload.workspaceDir : undefined,
     pathGuard: (payload.pathGuard === 'strict' || payload.pathGuard === 'off' || payload.pathGuard === 'ask') ? payload.pathGuard : undefined,
+    executionProfile,
     modeSwitch: payload.modeSwitch,
   });
   rememberCreatedTask(conversationId, clientMsgId, taskId);
@@ -130,7 +138,12 @@ export function handleChatUpgrade(req: IncomingMessage, socket: any, head: Buffe
   // multi 模式：?token=/Authorization 解析真实用户；guest 模式/解析失败 → guest
   const userId = resolveWsUserId(req);
   chatWsServer.handleUpgrade(req, socket, head, (ws) => {
-    const client: ChatWsClient = { ws, userId, subs: new Map() };
+    const client: ChatWsClient = {
+      ws,
+      userId,
+      executionProfile: executionProfileForRequest(isLoopbackRequest(req as any)),
+      subs: new Map(),
+    };
     ws.on('message', (data) => handleMessage(client, data));
     ws.on('close', () => {
       for (const un of client.subs.values()) { try { un(); } catch { /* 已释放 */ } }
@@ -162,7 +175,7 @@ function handleMessage(client: ChatWsClient, data: any): void {
           reply('error', { error: '缺少 conversationId/platformId/modelId' });
           break;
         }
-        const r = createTaskOrInject(msg, client.userId);
+        const r = createTaskOrInject(msg, client.userId, client.executionProfile);
         reply('ok', { data: { taskId: r.taskId, reused: !!r.reused, injected: !!r.injected, injectedMsgId: r.injectedMsgId, duplicate: !!r.duplicate } });
         break;
       }

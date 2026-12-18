@@ -14,12 +14,16 @@
 //   x/y/w/h 都是**相对素材画面**的 0~1 比例；渲染时先 crop 再回填工程画幅
 //   （见 clip-render 的 `buildSegmentFilters`）。本模块只产出比例，不碰像素。
 
-import fs from 'node:fs';
-import os from 'node:os';
 import { runCmd, lookupOnPath } from './exec-cmd.js';
 import { parseProbeJson, probeArgs } from './clip-render.js';
 import { resolveFfmpeg } from '../mcp/ffmpeg-runtime.js';
 import { findPython, getPythonScript, runPythonScript } from '@yan-zhi/core';
+import { currentDeviceExecution } from './device-execution.js';
+import {
+  adapterFileExists,
+  cleanupTempWorkDir,
+  makeTempWorkDir,
+} from './platform-files.js';
 import {
   buildFaceTrack, trackToCropExpr, filterFaceCenters, computeTrackWindow, median,
   round4, clampNum,
@@ -226,8 +230,10 @@ async function pythonCandidates(): Promise<string[]> {
     const s = String(p || '').trim();
     if (s && !out.includes(s)) out.push(s);
   };
-  push(process.env.YZ_CLIP_PYTHON);
-  try { push(await findPython()); } catch { /* 无 Python → 由后续错误统一报告 */ }
+  if (!currentDeviceExecution()?.capabilities.shell) {
+    push(process.env.YZ_CLIP_PYTHON);
+    try { push(await findPython()); } catch { /* 无 Python → 由后续错误统一报告 */ }
+  }
   for (const cmd of ['python', 'python3', 'py']) push(await lookupOnPath(cmd));
   return out;
 }
@@ -247,7 +253,7 @@ const CV_INSTALL_HINT = '请安装完整版 opencv-python：pip install --upgrad
 export async function reframeVertical(input: ReframeVerticalInput): Promise<ReframeVerticalResult> {
   const file = String(input.file || '').trim();
   if (!file) return { ok: false, status: 400, error: 'file 必填（源视频路径）' };
-  if (!fs.existsSync(file)) {
+  if (!(await adapterFileExists(file))) {
     return { ok: false, status: 400, error: `视频文件不存在：${file}`, hint: '素材可能被移动或删除' };
   }
 
@@ -302,16 +308,18 @@ export async function reframeVertical(input: ReframeVerticalInput): Promise<Refr
   }
 
   let lastError = '';
-  for (const py of candidates) {
-    let r: { stdout: string; stderr: string; exitCode: number };
-    try {
-      r = await runPythonScript(script, args, { timeout: 120000, cwd: os.tmpdir(), pythonPath: py });
-    } catch (e: unknown) {
-      lastError = `无法启动 Python（${py}）：${e instanceof Error ? e.message : String(e)}`;
-      continue;
-    }
-    const parsed = parseScriptJson(r.stdout);
-    if (parsed?.ok === true) {
+  const workDir = await makeTempWorkDir('reframe');
+  try {
+    for (const py of candidates) {
+      let r: { stdout: string; stderr: string; exitCode: number };
+      try {
+        r = await runPythonScript(script, args, { timeout: 120000, cwd: workDir, pythonPath: py });
+      } catch (e: unknown) {
+        lastError = `无法启动 Python（${py}）：${e instanceof Error ? e.message : String(e)}`;
+        continue;
+      }
+      const parsed = parseScriptJson(r.stdout);
+      if (parsed?.ok === true) {
       const faces = (Array.isArray(parsed.faces) ? parsed.faces : []).map((f) => ({
         ...(Number.isFinite(Number(f.t)) ? { t: Number(f.t) } : {}),
         x: Number(f.x), y: Number(f.y), w: Number(f.w), h: Number(f.h),
@@ -322,44 +330,47 @@ export async function reframeVertical(input: ReframeVerticalInput): Promise<Refr
         frameW: w, frameH: h, faces, targetAspect, zoom: input.zoom, sampleCount: samples,
       });
       // 动态跟随：轨迹的 t 归一化到片段实际使用的源区间；窗口尺寸复用静态那套
-      const trackRes = mode === 'track'
+        const trackRes = mode === 'track'
         ? buildFaceTrack(faces, w, h, windowDur, {
           targetAspect, zoom: input.zoom, windowStartSec: start, sampleCount: samples,
         })
         : null;
-      const warnList: string[] = [];
-      const addWarnings = (s: string | undefined) => {
-        for (const part of String(s || '').split('；').map((x) => x.trim()).filter(Boolean)) {
-          if (!warnList.includes(part)) warnList.push(part);
+        const warnList: string[] = [];
+        const addWarnings = (s: string | undefined) => {
+          for (const part of String(s || '').split('；').map((x) => x.trim()).filter(Boolean)) {
+            if (!warnList.includes(part)) warnList.push(part);
+          }
+        };
+        addWarnings(calc.warning);
+        if (trackRes) {
+          for (const s of trackRes.warnings) addWarnings(s);
+          if (!trackRes.track.length) {
+            // 静态回退与动态回退的说法重复，保留动态那条（信息更全）
+            const i = warnList.findIndex((s) => s.startsWith('未检测到人脸'));
+            if (i >= 0) warnList.splice(i, 1);
+          }
         }
-      };
-      addWarnings(calc.warning);
-      if (trackRes) {
-        for (const s of trackRes.warnings) addWarnings(s);
-        if (!trackRes.track.length) {
-          // 静态回退与动态回退的说法重复，保留动态那条（信息更全）
-          const i = warnList.findIndex((s) => s.startsWith('未检测到人脸'));
-          if (i >= 0) warnList.splice(i, 1);
-        }
+        const track = trackRes?.track.length ? trackRes.track : undefined;
+        return {
+          ok: true,
+          crop: calc.crop,
+          confidence: calc.confidence,
+          ...(warnList.length ? { warning: warnList.join('；') } : {}),
+          width: w,
+          height: h,
+          faces,
+          sampleCount: samples,
+          ...(track ? { track } : {}),
+        };
       }
-      const track = trackRes?.track.length ? trackRes.track : undefined;
-      return {
-        ok: true,
-        crop: calc.crop,
-        confidence: calc.confidence,
-        ...(warnList.length ? { warning: warnList.join('；') } : {}),
-        width: w,
-        height: h,
-        faces,
-        sampleCount: samples,
-        ...(track ? { track } : {}),
-      };
+      const msg = String(parsed?.error || r.stderr || '').trim().slice(0, 400)
+        || `人脸检测脚本退出码 ${r.exitCode}`;
+      lastError = msg;
+      // 只有「解释器的 cv2 不可用」才换下一个解释器；视频打不开等错误换谁都一样
+      if (!isCvUnavailable(msg)) break;
     }
-    const msg = String(parsed?.error || r.stderr || '').trim().slice(0, 400)
-      || `人脸检测脚本退出码 ${r.exitCode}`;
-    lastError = msg;
-    // 只有「解释器的 cv2 不可用」才换下一个解释器；视频打不开等错误换谁都一样
-    if (!isCvUnavailable(msg)) break;
+  } finally {
+    await cleanupTempWorkDir(workDir);
   }
 
   const cvProblem = isCvUnavailable(lastError);

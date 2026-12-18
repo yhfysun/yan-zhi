@@ -28,8 +28,8 @@ function normDir(p?: string | null): string {
 
 /** 取某类型的子任务线（运行时权威 = task_type 表；库里没有再用内置补）。
  *  id=parent（独立「父任务」）→ 子线 = 全部具体类型（父容器语义，用户任选）。 */
-function childLinesOf(parentTypeId: string): Array<{ id: string; label: string }> {
-  const effective = loadEffectiveTaskTypes();
+function childLinesOf(parentTypeId: string, userId: string): Array<{ id: string; label: string }> {
+  const effective = loadEffectiveTaskTypes(userId);
   const seen = new Map<string, string>();
   const pick = (t: { id: string; label: string }) => { if (!seen.has(t.id)) seen.set(t.id, t.label); };
   if (parentTypeId === 'parent') {
@@ -117,7 +117,7 @@ export async function syncSpaceSubdirs(userId: string, spaceId: string): Promise
     created.push(ent.name);
   }
 
-  return { spaceId, adopted, created, childLines: parent.task_type ? childLinesOf(parent.task_type) : [] };
+  return { spaceId, adopted, created, childLines: parent.task_type ? childLinesOf(parent.task_type, userId) : [] };
 }
 
 /** 删父空间时子空间上提为**祖父**（没有祖父则到顶层）。

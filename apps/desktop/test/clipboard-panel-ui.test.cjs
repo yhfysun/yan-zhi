@@ -57,7 +57,8 @@ test('剪贴板独立面板：单层可读玻璃、固定与八向缩放接线�
   assert.match(panel, /\.clip-root\s*\{[^}]*padding:\s*0;/s);
   assert.doesNotMatch(panel, /多选（|关闭\(Esc\)|显示原文（|复制（Enter|交给 AI 处理（|按分组筛选（|删除分组（/);
   assert.doesNotMatch(gameBar, /开跑前也会自动关|（长按）|（斜向）|页面不会被关闭/);
-  assert.match(topBar, /title="AI 代玩"/);
+  assert.match(topBar, /command="game-window"/);
+  assert.match(topBar, /<span>AI 代玩<\/span>/);
   assert.match(topBar, /Gamepad2/);
   assert.doesNotMatch(topBar, /<VideoPlay \/>/);
 });

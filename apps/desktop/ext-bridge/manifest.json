@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "YanZhi Bridge",
+  "version": "1.0.0",
+  "description": "Allow YanZhi agent to control selected tabs via CDP. Zero data collection, localhost only.",
+  "permissions": ["debugger", "tabs", "scripting"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "YanZhi Bridge"
+  },
+  "options_page": "options.html"
+}

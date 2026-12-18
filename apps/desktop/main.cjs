@@ -73,6 +73,7 @@ const { DEV_APP_USER_MODEL_ID, ensureDevTaskbarShortcut } = require('./dev-taskb
 // 插件窗口全局快捷键：清单规范化和差量（纯函数，有单测）；注册仍走本文件 setGlobalHotkey
 const { normalizePluginHotkeys } = require('./plugin-hotkeys.cjs');
 const { createDesktopCapabilityRelay } = require('./desktop-capability-relay.cjs');
+const { createRuntime: createDeviceCapabilityRuntime } = require('./device-capability-runtime.cjs');
 // 导出轻量壳安装包（2026-11-08）：完整版设置页一键生成同事用的无后端壳包。
 // 纯逻辑模块（不依赖 electron），细节见 export-shell.cjs 顶部注释。
 const { collectLanIps, exportShell } = require('./export-shell.cjs');
@@ -83,6 +84,7 @@ const WEB_DIST_DIR = resolveWebDistDir({
   mainDir: __dirname,
   resourcesPath: process.resourcesPath,
 });
+const SHELL_HELPER_DIST_DIR = path.join(__dirname, 'shell-dist');
 
 let mainWindow = null;
 /**
@@ -300,6 +302,39 @@ const INTERNAL_TOKEN = (() => {
  */
 const SHELL_MODE = DEV_SHELL_MODE
   || (app.isPackaged && !fs.existsSync(path.join(process.resourcesPath, 'server', 'dist')));
+const SHELL_REMOTE_WEB_BASE = SHELL_MODE && BAKED_SERVER_BASE
+  ? BAKED_SERVER_BASE.replace(/\/+$/, '')
+  : '';
+
+/** 主工作台与宠物页面直接加载远程 Web，按需请求素材，不在安装包里携带设计素材和模型。 */
+function loadPackagedAppPage(win, routeHash = '') {
+  const hash = routeHash
+    ? `#${routeHash.startsWith('/') ? routeHash : `/${routeHash}`}`
+    : '';
+  if (SHELL_REMOTE_WEB_BASE) {
+    return win.loadURL(`${SHELL_REMOTE_WEB_BASE}/index.html${hash}`);
+  }
+  if (SHELL_MODE) {
+    const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8">'
+      + '<body style="margin:0;display:grid;place-items:center;height:100vh;background:#10251f;color:#fff;'
+      + 'font:15px/1.7 system-ui,sans-serif"><div style="max-width:520px;padding:24px">'
+      + '<h2>未配置言智服务器</h2><p>请在同目录放置 server-base.json，内容示例：'
+      + '{"serverBase":"https://vigorduovex.xyz"}</p></div></body></html>';
+    return win.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  }
+  return routeHash
+    ? win.loadFile(path.join(WEB_DIST_DIR, 'index.html'), { hash: routeHash })
+    : win.loadFile(path.join(WEB_DIST_DIR, 'index.html'));
+}
+/** 壳内只保留远控辅助页（约 0.13MB）；缺文件时回退远程，不再回退整份本地 dist。 */
+function loadPackagedHelperPage(win, fileName) {
+  if (SHELL_MODE) {
+    const localHelper = path.join(SHELL_HELPER_DIST_DIR, fileName);
+    if (fs.existsSync(localHelper)) return win.loadFile(localHelper);
+    if (SHELL_REMOTE_WEB_BASE) return win.loadURL(`${SHELL_REMOTE_WEB_BASE}/${fileName}`);
+  }
+  return win.loadFile(path.join(WEB_DIST_DIR, fileName));
+}
 /** 下发给渲染层的附加参数（主窗口/采集窗/RC 卡片窗共用）。 */
 const RENDER_EXTRA_ARGS = ['--yz-api-port=' + API_PORT,
   ...(BAKED_SERVER_BASE ? ['--yz-server-base=' + BAKED_SERVER_BASE] : []),
@@ -406,6 +441,7 @@ async function startLocalCapabilitiesRuntime() {
       port: app.isPackaged ? API_PORT : (Number(process.env.YZ_SHELL_HOST_PORT) || API_PORT),
       host: '0.0.0.0',
       distDir: WEB_DIST_DIR,
+      remoteWebBase: SHELL_REMOTE_WEB_BASE,
       dataDir: path.join(app.getPath('userData'), 'local-capabilities'),
       onComputerControl: async (event) => {
         if (!computerControlOverlay) return { ok: false, error: 'overlay-unavailable' };
@@ -576,7 +612,11 @@ ipcMain.handle('desktop-capability:start', async (event, options = {}) => {
     if (!/^https?:\/\//i.test(serverBase)) return { ok: false, error: '未配置远程 AI 后端地址' };
     const token = String(options.token || '');
     const license = String(options.license || '');
-    const key = crypto.createHash('sha256').update(`${serverBase}\n${token}\n${license}`).digest('hex');
+    const deviceRuntime = createDeviceCapabilityRuntime(options.workspaceRoots || []);
+    const deviceWorkspaceRoots = deviceRuntime.getWorkspaceRoots();
+    const key = crypto.createHash('sha256')
+      .update(`${serverBase}\n${token}\n${license}\n${JSON.stringify(deviceWorkspaceRoots)}`)
+      .digest('hex');
     if (desktopCapabilityRelay && desktopCapabilityRelayKey === key) return { ok: true, reused: true };
     try { await desktopCapabilityRelay?.stop(); } catch { /* 重建连接 */ }
     desktopCapabilityRelayKey = key;
@@ -592,6 +632,11 @@ ipcMain.handle('desktop-capability:start', async (event, options = {}) => {
       capabilities: {
         browser: true,
         computer: localCapabilityRuntime?.capabilities?.().computer || [],
+        filesystem: deviceWorkspaceRoots.length > 0,
+        shell: deviceWorkspaceRoots.length > 0,
+        git: deviceWorkspaceRoots.length > 0,
+        workspaceRoots: deviceWorkspaceRoots,
+        workspaceRoot: deviceWorkspaceRoots[0] || '',
       },
       execute: async (capability, method, args, context) => {
         if (capability === 'browser') {
@@ -613,6 +658,14 @@ ipcMain.handle('desktop-capability:start', async (event, options = {}) => {
             result: await localCapabilityRuntime.executeComputerTool(method, args || {}, {
               conversationId: String(context?.conversationId || ''),
               workspaceDir: String(context?.workspaceDir || ''),
+            }),
+          };
+        }
+        if (capability === 'filesystem' || capability === 'shell' || capability === 'git') {
+          return {
+            result: await deviceRuntime.execute(capability, method, args || {}, {
+              conversationId: String(context?.conversationId || ''),
+              workspaceDir: String(context?.workspaceDir || deviceWorkspaceRoots[0] || ''),
             }),
           };
         }
@@ -1742,11 +1795,12 @@ function ensureServerDataDir() {
  * 不因读不到档位而启动失败。
  */
 let editionDefaultAuthMode = 'guest';
+let editionProductMode = 'enterprise';
 
 function readEditionEnv() {
   if (!app.isPackaged) {
     console.log('[版本档] 开发模式 → 高级版全量（pro，构建档与预置码档均为 pro）');
-    return { YZ_EDITION: 'pro', YZ_DEFAULT_EDITION: 'pro' };
+    return { YZ_EDITION: 'pro', YZ_DEFAULT_EDITION: 'pro', YZ_PRODUCT_MODE: 'enterprise' };
   }
   try {
     const cfg = PACKAGED_EDITION_CONFIG;
@@ -1755,8 +1809,13 @@ function readEditionEnv() {
       return {};
     }
     if (!cfg || typeof cfg.edition !== 'string') return {};
-    editionDefaultAuthMode = cfg.authMode === 'multi' ? 'multi' : 'guest';
-    const env = { YZ_EDITION: cfg.edition };
+    editionProductMode = cfg.productMode === 'personal' ? 'personal' : 'enterprise';
+    editionDefaultAuthMode = editionProductMode === 'personal' ? 'guest' : (cfg.authMode === 'multi' ? 'multi' : 'guest');
+    const env = {
+      YZ_EDITION: cfg.edition,
+      YZ_PRODUCT_MODE: editionProductMode,
+      ...(editionProductMode === 'enterprise' ? { YZ_ENTERPRISE_REQUIRE_LOGIN: '1' } : {}),
+    };
     // 预置码档位与构建档是两件事（高级包带基础版码），故单独传，不合并。
     if (typeof cfg.defaultEdition === 'string') env.YZ_DEFAULT_EDITION = cfg.defaultEdition;
     // ★ 本次构建物理包含的模式：后端据此把「授权放行」再交一次「包里真的有」，
@@ -1773,6 +1832,7 @@ function readEditionEnv() {
       + ' 预置码档=' + (cfg.defaultEdition || '(默认)')
       + ' 模式=' + (Array.isArray(cfg.modes) ? cfg.modes.join(',') : '(全量)')
       + ' 插件=' + (Array.isArray(cfg.plugins) ? cfg.plugins.length + ' 个' : '(全量)')
+      + ' 产品=' + editionProductMode
       + ' 鉴权=' + editionDefaultAuthMode,
     );
     return env;
@@ -1864,6 +1924,7 @@ function sharedModeEnv() {
 }
 
 function effectiveAuthMode() {
+  if (editionProductMode === 'personal') return 'guest';
   if (editionDefaultAuthMode === 'multi') return 'multi';
   return readHostConfig().authMode === 'multi' ? 'multi' : 'guest';
 }
@@ -2263,6 +2324,80 @@ function applyWindowIcon(win) {
 // 恢复前做多屏可见性校验：显示器拔掉/分辨率变了不能把窗口还原到屏幕外（用户会以为"应用没打开"）。
 const MIN_WIN_W = 800;
 const MIN_WIN_H = 600;
+const AUTH_WIN_W = 500;
+const AUTH_WIN_H = 680;
+let authWindowMode = false;
+let authWindowRestore = null;
+
+/**
+ * 桌面登录/初始化页只显示中间卡片：把主窗口临时收成居中的竖长小窗；
+ * 登录后恢复进入前的位置、尺寸与最大化状态。紧凑尺寸不写入 window-state.json。
+ */
+function setMainWindowAuthMode(enabled) {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return false;
+
+  if (enabled) {
+    if (authWindowMode) return true;
+    const wasMaximized = (() => { try { return win.isMaximized(); } catch { return false; } })();
+    const bounds = (() => {
+      try {
+        return wasMaximized && typeof win.getNormalBounds === 'function'
+          ? win.getNormalBounds()
+          : win.getBounds();
+      } catch {
+        return null;
+      }
+    })();
+    const minSize = (() => {
+      try { return win.getMinimumSize(); } catch { return [MIN_WIN_W, MIN_WIN_H]; }
+    })();
+    authWindowRestore = { bounds, wasMaximized, minWidth: minSize[0], minHeight: minSize[1] };
+    authWindowMode = true;
+
+    try { if (win.isFullScreen()) win.setFullScreen(false); } catch { /* ignore */ }
+    try { if (win.isMaximized()) win.unmaximize(); } catch { /* ignore */ }
+    const display = (() => {
+      try {
+        return bounds ? electronScreen.getDisplayMatching(bounds) : electronScreen.getPrimaryDisplay();
+      } catch {
+        return electronScreen.getPrimaryDisplay();
+      }
+    })();
+    const area = display?.workArea || { x: 0, y: 0, width: AUTH_WIN_W + 24, height: AUTH_WIN_H + 24 };
+    const width = Math.max(360, Math.min(AUTH_WIN_W, area.width - 24));
+    const height = Math.max(480, Math.min(AUTH_WIN_H, area.height - 24));
+    try { win.setMinimumSize(Math.min(360, width), Math.min(480, height)); } catch { /* ignore */ }
+    try {
+      win.setBounds({
+        x: Math.round(area.x + (area.width - width) / 2),
+        y: Math.round(area.y + (area.height - height) / 2),
+        width,
+        height,
+      }, true);
+    } catch { /* ignore */ }
+    try { win.setResizable(false); } catch { /* ignore */ }
+    try { win.setMaximizable(false); } catch { /* ignore */ }
+    try { win.setFullScreenable(false); } catch { /* ignore */ }
+    return true;
+  }
+
+  if (!authWindowMode) return true;
+  const restore = authWindowRestore;
+  authWindowRestore = null;
+  authWindowMode = false;
+  try { win.setMinimumSize(restore?.minWidth || MIN_WIN_W, restore?.minHeight || MIN_WIN_H); } catch { /* ignore */ }
+  try { win.setResizable(true); } catch { /* ignore */ }
+  try { win.setMaximizable(true); } catch { /* ignore */ }
+  try { win.setFullScreenable(true); } catch { /* ignore */ }
+  if (restore?.bounds) {
+    try { win.setBounds(restore.bounds, true); } catch { /* ignore */ }
+  }
+  if (restore?.wasMaximized) {
+    try { win.maximize(); } catch { /* ignore */ }
+  }
+  return true;
+}
 
 function windowStateFile() {
   return path.join(app.getPath('userData'), 'window-state.json');
@@ -2302,6 +2437,7 @@ function windowStateValid(s) {
 function saveWindowState(win) {
   try {
     if (!win || win.isDestroyed()) return;
+    if (authWindowMode) return;
     // 后台停靠时窗口被移到屏幕外，这时的坐标不能当作用户位置存下来
     if (dockedOffscreen) return;
     const maximized = win.isMaximized();
@@ -2364,6 +2500,7 @@ function createWindow() {
   let saveWinTimer = null;
   const scheduleSaveWinState = () => {
     clearTimeout(saveWinTimer);
+    if (authWindowMode) return;
     // ★ 全屏态不落盘（浏览器「全屏实况」会把窗口临时撑满屏幕）：落盘会导致重启后
     //   窗口按全屏尺寸打开。退出全屏时 resize 会再触发一次，届时正常落盘。
     try { if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isFullScreen()) return; } catch { /* ignore */ }
@@ -2637,8 +2774,8 @@ function createWindow() {
     mainWindow.loadURL('http://127.0.0.1:1420');
     mainWindow.webContents.openDevTools({ mode: 'detach' });
   } else {
-    // 预览/生产模式：完整版加载 resources/server/web-dist，壳包回退 app.asar/dist
-    mainWindow.loadFile(path.join(WEB_DIST_DIR, 'index.html'));
+    // 完整版加载本地 web-dist；轻量壳直接加载远程 Web 工作台，资源按需从服务器获取。
+    loadPackagedAppPage(mainWindow);
   }
 
   // 窗口几何变化后同步 BrowserView。分两类处理：
@@ -2693,6 +2830,49 @@ function createWindow() {
 }
 
 // ============================================================
+// P0 身份层：BrowserIdentity 分区参数化
+// ============================================================
+const DEFAULT_BROWSER_PARTITION = 'persist:browser-view';
+
+/** 根据 identityId 获取 Electron session partition 字符串 */
+function identityPartition(identityId) {
+  if (!identityId || identityId === 'bi_default') return DEFAULT_BROWSER_PARTITION;
+  return `persist:yz-id-${identityId}`;
+}
+
+/** 对指定 identityId 对应的 session 配置代理（Electron setProxy） */
+function applyIdentityProxy(partitionStr, proxyMode, proxyRules) {
+  if (!proxyMode || proxyMode === 'none') return;
+  try {
+    const sess = session.fromPartition(partitionStr);
+    if (proxyMode === 'system') {
+      sess.setProxy({ mode: 'system' }).catch(() => {});
+    } else if (proxyMode === 'manual' && proxyRules) {
+      sess.setProxy({ mode: 'fixed_servers', proxyRules }).catch(() => {});
+    }
+  } catch { /* session 不存在时忽略 */ }
+}
+
+/** 对指定 partition 覆写 UA / locale / timezone */
+function applyIdentityEnv(partitionStr, ua, locale, timezone) {
+  try {
+    const sess = session.fromPartition(partitionStr);
+    if (ua) sess.setUserAgent(ua);
+    // locale/timezone 目前通过页面注入覆盖（Electron 无原生 API），此处仅记录意图
+  } catch { /* ignore */ }
+}
+
+/** 删除身份时清理分区数据 */
+function clearIdentityPartition(identityId) {
+  if (!identityId || identityId === 'bi_default') return;
+  const p = identityPartition(identityId);
+  try {
+    const sess = session.fromPartition(p);
+    sess.clearStorageData().catch(() => {});
+  } catch { /* ignore */ }
+}
+
+// ============================================================
 // BrowserView：嵌入外部网页（替代 <webview> 标签，支持精确 setBounds）
 // 多标签页：每个 tabId 对应一个独立 BrowserView 实例
 // ============================================================
@@ -2704,8 +2884,8 @@ function createWindow() {
 function createBrowserViewFor(tabId, entry) {
   const bv = new BrowserView({
     webPreferences: {
-      // 持久化 partition：cookie/localStorage 落盘，跨会话保留登录态（如即梦扫码登录后无需重复扫码）
-      partition: 'persist:browser-view',
+      // P0 身份层：按 identityId 取分区；缺省 = DEFAULT_BROWSER_PARTITION（行为不变）
+      partition: identityPartition(entry.identityId),
       nodeIntegration: false,
       contextIsolation: true,
       spellcheck: false,
@@ -2896,6 +3076,13 @@ function createBrowserViewFor(tabId, entry) {
     return { action: 'deny' };
   });
 
+  // P0：非默认身份时应用代理与环境特征
+  if (entry.identityId && entry.identityId !== 'bi_default') {
+    const p = identityPartition(entry.identityId);
+    applyIdentityProxy(p, entry.proxyMode, entry.proxyRules);
+    applyIdentityEnv(p, entry.ua, entry.locale, entry.timezone);
+  }
+
   return bv;
 }
 
@@ -2917,6 +3104,7 @@ function ensureBrowserView(tabId) {
   if (!mainWindow || mainWindow.isDestroyed()) return null;
   const entry = {
     tabId,                        // 供 applyVisibility 查 keepAliveOfTab：保活页（游戏）摘除时不被节流冻结
+    identityId: currentIdentityId || null,  // P0 身份层：null = 默认身份（persist:browser-view）
     view: null,
     cacheClearPromise: null,
     scrollbarCssKey: null,
@@ -3398,6 +3586,11 @@ ipcMain.on('window-close', (event) => {
   else mainWindow?.close();
 });
 ipcMain.handle('window-is-maximized', (event) => winOf(event)?.isMaximized() || false);
+ipcMain.handle('window-set-auth-mode', (event, enabled) => {
+  const win = winOf(event);
+  if (!win || win !== mainWindow) return false;
+  return setMainWindowAuthMode(!!enabled);
+});
 // 浏览器「全屏实况」：渲染层展开为纯画面时把窗口一并置为 OS 全屏（隐藏任务栏/窗口框），收起还原。
 // frame:false 不影响 setFullScreen（fullscreenable 只约束用户操作入口）。
 ipcMain.handle('window-set-fullscreen', (event, fs) => {
@@ -3953,6 +4146,49 @@ ipcMain.handle('browser:setEngine', (_e, engine) => {
   browserEngine = engine === 'browserview' ? 'browserview' : 'webview';
   return browserEngine;
 });
+// P0 身份层：切换当前活跃身份 / 清除指定身份分区
+let currentIdentityId = null; // null = 默认
+let currentIdentityEngine = 'inapp'; // 'inapp' | 'chrome'
+ipcMain.handle('browser:identity:current', () => ({ identityId: currentIdentityId, engine: currentIdentityEngine }));
+ipcMain.handle('browser:identity:use', (_e, identityId, engine) => {
+  currentIdentityId = identityId || null;
+  currentIdentityEngine = engine || 'inapp';
+  return { identityId: currentIdentityId, engine: currentIdentityEngine };
+});
+ipcMain.handle('browser:identity:clear', (_e, identityId) => {
+  clearIdentityPartition(identityId);
+  return { ok: true };
+});
+// P1b: 接力截图采集 loop（服务端通过桥启动/停止）
+let assistCaptureTimer = null;
+ipcMain.handle('browser:assist:capture_start', async (_e, { token, tabId, intervalMs = 1000 }) => {
+  if (assistCaptureTimer) clearInterval(assistCaptureTimer);
+  const targetTab = tabId ? browserViews.get(String(tabId)) : null;
+  assistCaptureTimer = setInterval(async () => {
+    try {
+      let base64 = '';
+      if (targetTab && targetTab.view && !targetTab.suspended) {
+        const img = await targetTab.view.webContents.capturePage();
+        base64 = img.toJPEG(60).toString('base64');
+      } else if (mainWindow && !mainWindow.isDestroyed()) {
+        const img = await mainWindow.webContents.capturePage();
+        base64 = img.toJPEG(50).toString('base64');
+      }
+      if (base64) {
+        const baseUrl = `http://127.0.0.1:${process.env.PORT || 3001}`;
+        fetch(baseUrl + `/api/browser/assist/tickets/${token}/frame`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jpegBase64: base64 }),
+        }).catch(() => {});
+      }
+    } catch { /* capture failure: skip frame */ }
+  }, Math.max(500, intervalMs));
+  return { ok: true };
+});
+ipcMain.handle('browser:assist:capture_stop', () => {
+  if (assistCaptureTimer) { clearInterval(assistCaptureTimer); assistCaptureTimer = null; }
+  return { ok: true };
+});
 // 弹窗广播去重 + 归属空间标注。
 // 一次 target=_blank 点击会同时命中「guest 级 + session 级」两个 setWindowOpenHandler，
 // 两条路各广播一次 → 渲染层（还有它反复挂载残留的监听器）就会开出 2~N 个 tab。
@@ -4354,6 +4590,7 @@ function createBrowserTab(scope, ownerWinId) {
     webviewTabs.set(newTabId, {
       scope: sc, lastActiveAt: Date.now(), wcId: null, agentOpened: false,
       ownerWinId: Number(ownerWinId) || 0,
+      identityId: currentIdentityId || null,
     });
     // game scope 的激活位独立，不能改写主窗口的 activeTabId（见 gameActiveTabId 注释）
     if (!activeTabForScope(sc)) setActiveTabForScope(sc, newTabId);
@@ -9064,6 +9301,58 @@ async function runBrowserAction(convId, tabId, action, args, flow) {
     // ★★★ 2026-10-15（「导航跑偏」P0-②）：记录"本次 new_tab 是编排层委派的"。
     args._orchestratedNewTab = true;
   }
+  // P0 身份管理：不需要 webContents，早退处理
+  if (action === 'identity_use') {
+    const name = String(args.name || 'default').trim();
+    if (name === 'default' || name === 'bi_default') {
+      currentIdentityId = null;
+      currentIdentityEngine = 'inapp';
+      return { ok: true, name: 'default', partition: DEFAULT_BROWSER_PARTITION };
+    }
+    // 从服务端身份列表查（桌面端无直接 DB 访问，通过 HTTP 调用本地 server）
+    try {
+      const baseUrl = `http://127.0.0.1:${process.env.PORT || 3001}`;
+      const fetchRes = await fetch(baseUrl + '/api/browser/identities');
+      const body = await fetchRes.json();
+      const found = (body.data || []).find((i) => i.name === name || i.id === name);
+      if (!found) return { error: `身份 "${name}" 不存在` };
+      currentIdentityId = found.id;
+      currentIdentityEngine = found.engine || 'inapp';
+      // 应用代理配置（仅 inapp 有 partition）
+      if (found.partition && found.proxy_mode && found.proxy_mode !== 'none') {
+        applyIdentityProxy(found.partition, found.proxy_mode, found.proxy_rules);
+      }
+      // 通知服务端 last_used_at
+      fetch(baseUrl + '/api/browser/identity/use', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      }).catch(() => {});
+      return { ok: true, name: found.name, partition: found.partition, id: found.id };
+    } catch (e) { return { error: e?.message || 'identity_use failed' }; }
+  }
+  if (action === 'identity_list') {
+    try {
+      const baseUrl = `http://127.0.0.1:${process.env.PORT || 3001}`;
+      const fetchRes = await fetch(baseUrl + '/api/browser/identities');
+      const body = await fetchRes.json();
+      return { data: body.data || [] };
+    } catch (e) { return { error: e?.message || 'identity_list failed' }; }
+  }
+  // P1a: Chrome 引擎 — 动作走扩展适配器
+  if (currentIdentityEngine === 'chrome' && chromeAdapter.isConnected()) {
+    const chromeSupported = ['navigate','click','type','press_key','scroll','screenshot','get_page_info','get_page_content','get_text','get_visible_text','run_script','get_tabs','new_tab','close_tab'];
+    if (chromeSupported.includes(action)) {
+      try {
+        return await chromeAdapter.executeAction(action, args);
+      } catch (e) {
+        return { error: `Chrome bridge: ${e?.message || String(e)}` };
+      }
+    }
+    // Unsupported actions fall through — will error below with clear message
+    if (!chromeSupported.includes(action)) {
+      return { error: `chrome 模式暂不支持 action: ${action}` };
+    }
+  }
   // ★★★ P0-2（2026-10-10）：执行目标解析 —— **判定本体在 `browser-target.cjs`**（纯函数、可真跑验证）。
   //   三条语义（缺一条就会"打到错的页"且不报错）：
   //   ① 显式 tabId **优先**（工具契约："可传 tabId 读取指定标签页，不必先切换标签页"）；
@@ -12557,11 +12846,14 @@ ipcMain.handle('browserView:action', async (_e, tabId, action, args) =>
 // 见 browser-bridge.cjs 顶部注释（安全边界 / 白名单 / 灰度）。
 // ============================================================
 const browserBridge = require('./browser-bridge.cjs');
+const chromeAdapter = require('./external-chrome-adapter.cjs');
 browserBridge.attach({
   runAction: runBrowserAction,
   allowedActions: DESKTOP_BROWSER_ACTIONS,
   log: (msg) => console.log(msg),
   warn: (msg) => console.warn(msg),
+  initChromeAdapter: (server, opts) => chromeAdapter.init(server, opts),
+  closeChromeAdapter: () => chromeAdapter.close(),
 });
 
 // ============================================================
@@ -13777,7 +14069,7 @@ function createPetPopup(kind) {
   }
   const { devMode, base } = petViewBaseUrl();
   if (devMode) win.loadURL(base + '#/pet-popup/' + kind);
-  else win.loadFile(path.join(WEB_DIST_DIR, 'index.html'), { hash: '/pet-popup/' + kind });
+  else loadPackagedAppPage(win, '/pet-popup/' + kind);
 
   positionPetPopup(kind, win);
   // 快问条上半截是透明区：靠探针开关穿透，别让它挡住背后的窗口
@@ -14038,7 +14330,7 @@ function createPetWindow() {
     try { if (mainWindow && !mainWindow.isDestroyed()) base = mainWindow.webContents.getURL().split('#')[0] || base; } catch {}
     if (!base.endsWith('/')) base += '/';
     petWindow.loadURL(base + '#/pet-window');
-  } else petWindow.loadFile(path.join(WEB_DIST_DIR, 'index.html'), { hash: '/pet-window' });
+  } else loadPackagedAppPage(petWindow, '/pet-window');
 
   petWindow.once('ready-to-show', () => { try { petWindow.showInactive(); } catch {} });
   petWindow.on('moved', () => { savePetPos(); repositionPetPopups(); });
@@ -14506,13 +14798,35 @@ ipcMain.on('pet:walk', (_e, payload) => {
 // 所以模型字节一律由主进程读、经 IPC 交给渲染层解析。
 const PET_VRM_MAX_BYTES = 128 * 1024 * 1024;
 
-async function readVrmBytes(file) {
-  const st = await fs.promises.stat(file);
-  if (st.size > PET_VRM_MAX_BYTES) throw new Error('模型超过 128MB');
-  const buf = await fs.promises.readFile(file);
+function validateVrmBytes(buf) {
   // 只认 glTF 二进制头：避免把任意文件丢给解析器（也不会误读成 JSON glTF）
   if (buf.length < 12 || buf.toString('ascii', 0, 4) !== 'glTF') throw new Error('不是 VRM/GLB 文件');
   return buf;
+}
+
+async function readVrmBytes(file) {
+  const st = await fs.promises.stat(file);
+  if (st.size > PET_VRM_MAX_BYTES) throw new Error('模型超过 128MB');
+  return validateVrmBytes(await fs.promises.readFile(file));
+}
+
+async function readRemoteVrmBytes(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 30000);
+  try {
+    const res = await fetch(url, { signal: controller.signal });
+    if (!res.ok) throw new Error(`远程模型加载失败（HTTP ${res.status}）`);
+    const declaredSize = Number(res.headers.get('content-length') || 0);
+    if (declaredSize > PET_VRM_MAX_BYTES) throw new Error('模型超过 128MB');
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > PET_VRM_MAX_BYTES) throw new Error('模型超过 128MB');
+    return validateVrmBytes(buf);
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error('远程模型加载超时');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 ipcMain.handle('pet:pick-vrm', async () => {
@@ -14541,8 +14855,11 @@ ipcMain.handle('pet:read-vrm', async (_e, file) => {
 const PET_BUILTIN_VRM_FILES = { shino: 'sendagaya_shino.vrm', sakurada: 'sakurada_fumiriya.vrm' };
 ipcMain.handle('pet:read-builtin-vrm', async (_e, id) => {
   try {
-    // 内置模型放 public/vrm/，构建时原样拷到 web-dist/vrm/（文件名不加 hash，便于这里直接定位）
+    // 轻量壳从远程按需取模型；完整版仍读本地 web-dist/vrm。
     const file = PET_BUILTIN_VRM_FILES[String(id || 'shino')] || PET_BUILTIN_VRM_FILES.shino;
+    if (SHELL_REMOTE_WEB_BASE) {
+      return { ok: true, data: await readRemoteVrmBytes(`${SHELL_REMOTE_WEB_BASE}/vrm/${file}`) };
+    }
     return { ok: true, data: await readVrmBytes(path.join(WEB_DIST_DIR, 'vrm', file)) };
   } catch (err) {
     return { ok: false, msg: String((err && err.message) || err) };
@@ -17838,7 +18155,7 @@ app.whenReady().then(async () => {
       console.warn(`[rc-capture] 页面加载失败 code=${code} ${desc}`);
     });
     if (app.isPackaged) {
-      void win.loadFile(path.join(WEB_DIST_DIR, 'capture.html'))
+      void loadPackagedHelperPage(win, 'capture.html')
         .catch((e) => console.warn('[rc-capture] 加载失败:', e && e.message));
     } else {
       void win.loadURL('http://127.0.0.1:1420/capture.html')
@@ -18439,7 +18756,7 @@ app.whenReady().then(async () => {
       stopRcCardHover();
     });
     if (app.isPackaged) {
-      void win.loadFile(path.join(WEB_DIST_DIR, 'rc-card.html')).catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
+      void loadPackagedHelperPage(win, 'rc-card.html').catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
     } else {
       void win.loadURL('http://127.0.0.1:1420/rc-card.html').catch((e) => console.warn('[rc-card] 加载失败:', e && e.message));
     }

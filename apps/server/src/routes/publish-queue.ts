@@ -2,7 +2,8 @@
 import { Router, Request, Response } from 'express';
 import fs from 'node:fs';
 import { v4 as uuid } from 'uuid';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
+import { executionProfileForRequest } from '../execution-profile.js';
 import { db } from '../db.js';
 import { buildSystemPromptForBackend, buildToolsForBackend, createTask } from '../llm-task-manager.js';
 import { resolveFirstModel } from '../services/model-pools.js';
@@ -212,11 +213,13 @@ router.post('/:id/dispatch', (req: Request, res: Response) => {
     `如果发布失败（登录态失效/页面结构变化等），如实汇报失败原因，**不要**调用 publish_mark_published。`,
   ].join('\n');
   try {
-    const systemPrompt = buildSystemPromptForBackend(agentId, userId, undefined, { conversationId: convId });
+    const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
+    const systemPrompt = buildSystemPromptForBackend(agentId, userId, undefined, { conversationId: convId, executionProfile });
     const tools = buildToolsForBackend(agentId, userId, { conversationId: convId });
     const taskId = createTask({
       conversationId: convId, userId, platformId, modelId,
       userContent, agentId, systemPrompt, tools,
+      executionProfile,
     });
     // 回执记录实际执行模型（2026-10-18 教训：模型池全是失效条目时 L4 兜底会按"最新优先"
     // 选到本地小模型，3B 跑不了 ReAct 工具调用——任务空转"完成"但什么都没做。

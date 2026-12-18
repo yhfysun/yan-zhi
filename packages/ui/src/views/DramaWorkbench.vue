@@ -2,9 +2,9 @@
   AI 导演工作台（2026-12-02）
 
   设计对齐同类产品（即梦短剧工作室 / 小云雀 / 纳逗 Pro）：六道工序各占一个工位，
-  右侧常驻 Agent 对话。人机分工由「工作方式」决定，**不是两套页面**：
-   · human（默认）：作品库 / 分镜 / 演播台居中，导演对话在右栏（可收起）
-   · ai         ：导演会话居中，工作区收到右栏
+  右侧常驻 Agent 对话。协作阶段由「形态」决定，**不是两套页面**：
+   · review（历史 human，默认）：作品库 / 分镜 / 演播台居中，导演对话在右栏（可收起）
+   · work  （历史 ai）         ：导演会话居中，工作区收到右栏
 
   沿用全仓统一的 lead 机制（stores/mode.ts 的 leadOf / setLead / chatPlacementOf），
   与 dev / wf / clip 完全同口径；切换只换排布，不新建会话、不清消息、不换工作目录。
@@ -157,7 +157,7 @@ async function startProduction(payload: StudioPayload): Promise<void> {
     chat.input.value = buildPrompt(payload, model.label);
     const running = chat.send();
     note.value = `已启动真实制片：${model.label}`;
-    // 派发后切到 AI 主导，让用户直接看到导演在做事
+    // 派发后切到工作形态，让用户直接看到导演在做事
     if (lead.value !== 'ai') setLead('director', 'ai');
     void running.catch((error: unknown) => {
       note.value = `制片任务启动后失败：${error instanceof Error ? error.message : String(error)}`;
@@ -192,7 +192,7 @@ function takeOverDirection(): void {
   setLead('director', 'human');
   note.value = directorContext.value
     ? `已接管 ${directorContext.value.shotTitle}，当前上下文保持不变`
-    : '已切到人工主导';
+    : '已切到审查形态';
 }
 
 function approveDirectorRun(): void {

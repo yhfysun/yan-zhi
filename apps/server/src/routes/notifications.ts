@@ -6,7 +6,7 @@
 // 公开面控制：ingest 与读取走令牌即可；改过滤配置与清空只允许本机（通知正文是隐私面
 // 最大的数据，配置被改就等于绕过白名单）。
 import { Router, Request, Response, NextFunction } from 'express';
-import { authMiddleware, optionalAuth } from '../auth.js';
+import { authMiddleware } from '../auth.js';
 import { verifyPairToken } from '../services/verification-codes.js';
 import { upsertDevice } from '../services/devices.js';
 import {
@@ -120,7 +120,7 @@ router.delete('/', authMiddleware, (req: Request, res: Response) => {
 });
 
 /** GET /api/notifications/health —— 采集端探测服务是否可用。 */
-router.get('/health', optionalAuth, (_req: Request, res: Response) => {
+router.get('/health', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
 

@@ -4,6 +4,7 @@ import { NodeIO } from '@gltf-transform/core';
 import { KHRONOS_EXTENSIONS } from '@gltf-transform/extensions';
 import { resolveArtifactRoot } from './artifact-dir.js';
 import { createLogger } from './logger.js';
+import { fetchOutbound, readResponseBytesLimited } from './outbound-url.js';
 
 const logger = createLogger('drama-asset-library');
 
@@ -43,9 +44,13 @@ function io(): NodeIO {
 }
 
 async function fetchJson<T>(url: string, timeoutMs = 20000): Promise<T> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  const response = await fetchOutbound(
+    url,
+    { signal: AbortSignal.timeout(timeoutMs) },
+    { label: 'Poly Haven 地址' },
+  );
   if (!response.ok) throw new Error(`Poly Haven 接口请求失败（HTTP ${response.status}）`);
-  return (await response.json()) as T;
+  return JSON.parse((await readResponseBytesLimited(response, 8 * 1024 * 1024)).toString('utf8')) as T;
 }
 
 async function loadCatalog(): Promise<Map<string, PolyhavenAssetEntry>> {
@@ -96,9 +101,13 @@ function cachedGlbPath(slug: string, resolution: string): string {
 }
 
 async function downloadFile(url: string, target: string): Promise<void> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(120000) });
+  const response = await fetchOutbound(
+    url,
+    { signal: AbortSignal.timeout(120000) },
+    { label: 'Poly Haven 资产地址' },
+  );
   if (!response.ok) throw new Error(`资产文件下载失败（HTTP ${response.status}）`);
-  const buffer = Buffer.from(await response.arrayBuffer());
+  const buffer = await readResponseBytesLimited(response, MAX_MODEL_BYTES);
   if (!buffer.length) throw new Error('资产文件为空');
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, buffer);

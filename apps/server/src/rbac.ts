@@ -15,6 +15,7 @@
  */
 import bcrypt from 'bcryptjs';
 import { db } from './db.js';
+import { isPersonalProduct } from './product-mode.js';
 
 // ===== 建表（与 db.ts 的 CREATE IF NOT EXISTS 风格一致，独立 exec 块避免动 5900 行主块） =====
 try {
@@ -74,6 +75,7 @@ try {
 for (const sql of [
   'ALTER TABLE org ADD COLUMN leader_id TEXT',
   'ALTER TABLE user ADD COLUMN manager_id TEXT',
+  'ALTER TABLE user ADD COLUMN platform_role TEXT',
 ]) {
   try {
     db.exec(sql);
@@ -81,10 +83,19 @@ for (const sql of [
     /* 列已存在 */
   }
 }
+try {
+  db.prepare("UPDATE user SET platform_role = 'super_admin' WHERE username = 'yanZhiPower'").run();
+} catch { /* 老库尚无该列时忽略 */ }
 
 // ===== 权限目录（种子树）。id 即 key，前端按前缀分组消费 =====
 export interface PermissionDef { id: string; name: string; parent: string | null }
 export const PERMISSION_TREE: PermissionDef[] = [
+  { id: 'platform', name: '平台管理', parent: null },
+  { id: 'platform.workspace.manage', name: '企业管理', parent: 'platform' },
+  { id: 'platform.feedback.manage', name: '平台反馈中心', parent: 'platform' },
+  { id: 'tenant', name: '企业空间管理', parent: null },
+  { id: 'tenant.workspace.manage', name: '空间配置与登录页', parent: 'tenant' },
+  { id: 'tenant.member.manage', name: '成员管理', parent: 'tenant' },
   { id: 'admin', name: '系统管理', parent: null },
   { id: 'admin.user.manage', name: '用户管理', parent: 'admin' },
   { id: 'admin.org.manage', name: '组织管理', parent: 'admin' },
@@ -98,6 +109,8 @@ export const PERMISSION_TREE: PermissionDef[] = [
   // menu.* 后缀 = 模式 key（MODE_DEFS）：office/wf/dev/rpa/clip/ops/sec/shop，
   // 前端据此把权限映射为"模式放行清单"（stores/auth → setPermittedModes）。
   { id: 'menu.office', name: '办公对话', parent: 'menu' },
+  { id: 'menu.live', name: '直播', parent: 'menu' },
+  { id: 'menu.embedded', name: '嵌入式开发', parent: 'menu' },
   { id: 'menu.wf', name: '工作流', parent: 'menu' },
   { id: 'menu.dev', name: '代码开发', parent: 'menu' },
   { id: 'menu.rpa', name: '自动化', parent: 'menu' },
@@ -105,6 +118,13 @@ export const PERMISSION_TREE: PermissionDef[] = [
   { id: 'menu.ops', name: '运维', parent: 'menu' },
   { id: 'menu.sec', name: '安全', parent: 'menu' },
   { id: 'menu.shop', name: '商城', parent: 'menu' },
+  { id: 'menu.director', name: 'AI 导演', parent: 'menu' },
+  { id: 'menu.design-studio', name: '智造设计', parent: 'menu' },
+  { id: 'menu.novel', name: '小说工作室', parent: 'menu' },
+  { id: 'menu.learning', name: '学习', parent: 'menu' },
+  { id: 'menu.visual-learning', name: '视觉学习', parent: 'menu' },
+  { id: 'menu.career', name: '求职', parent: 'menu' },
+  { id: 'menu.game-studio', name: '游戏工作室', parent: 'menu' },
   { id: 'menu.knowledge', name: '知识库', parent: 'menu' },
   { id: 'menu.agents', name: '智能体', parent: 'menu' },
   { id: 'menu.models', name: '模型平台', parent: 'menu' },
@@ -124,9 +144,35 @@ export const PERMISSION_TREE: PermissionDef[] = [
 
 export const ROOT_ORG_ID = 'org_root';
 export const ADMIN_ROLE_ID = 'role_admin';
+export const TENANT_ADMIN_ROLE_ID = 'role_tenant_admin';
+export const MEMBER_ROLE_ID = 'role_member';
 export const ADMIN_PERMISSION_ID = 'admin';
 /** 首启占位管理员（空密码、未配置）：未设置密码前不算"已初始化"，前端据此展示设置密码向导。 */
 export const DEFAULT_ADMIN_ID = 'user-yanzhipower-default';
+
+const MENU_PERMISSION_IDS = PERMISSION_TREE
+  .filter((p) => p.id.startsWith('menu.'))
+  .map((p) => p.id);
+const SHARE_PERMISSION_IDS = PERMISSION_TREE
+  .filter((p) => p.id.startsWith('share.'))
+  .map((p) => p.id);
+
+/** 企业管理员：只管本企业成员/部门/空间配置；不包含平台级反馈、全局企业或角色树管理。 */
+export const TENANT_ADMIN_PERMISSION_IDS = [
+  'admin.user.manage',
+  'admin.org.manage',
+  'tenant.workspace.manage',
+  'tenant.member.manage',
+  ...MENU_PERMISSION_IDS,
+  ...SHARE_PERMISSION_IDS,
+];
+
+/** 普通成员默认只开放办公聊天、自己的模型配置和设置；其余能力由后续角色扩展。 */
+export const MEMBER_PERMISSION_IDS = [
+  'menu.office',
+  'menu.models',
+  'menu.settings',
+];
 
 /** 启动时种子化：权限树 + 根组织 + 系统管理员角色（幂等）。 */
 /**
@@ -150,6 +196,7 @@ export function ensureDefaultAdmin(): boolean {
   db.prepare(
     "INSERT OR IGNORE INTO user (id, username, email, password_hash, must_change_password, created_at) VALUES (?, ?, NULL, '', 1, ?)",
   ).run(uid, username, now);
+  db.prepare("UPDATE user SET platform_role = 'super_admin' WHERE id = ?").run(uid);
   db.prepare('INSERT OR IGNORE INTO user_role (user_id, role_id, created_at) VALUES (?, ?, ?)')
     .run(uid, ADMIN_ROLE_ID, now);
   return true;
@@ -168,11 +215,20 @@ export function seedRbac(): void {
   // 管理员角色授予全部权限（幂等）
   const insRp = db.prepare('INSERT OR IGNORE INTO role_permission (role_id, permission_id) VALUES (?, ?)');
   for (const p of PERMISSION_TREE) insRp.run(ADMIN_ROLE_ID, p.id);
+  // 固定三角色中的企业管理员 / 普通成员端角色（只授予企业空间内能力）
+  db.prepare('INSERT OR IGNORE INTO role (id, name, parent_id, is_system, remark, created_at) VALUES (?, ?, NULL, 1, ?, ?)')
+    .run(TENANT_ADMIN_ROLE_ID, '企业管理员', '内置角色：管理本企业成员、部门与企业空间配置', now);
+  db.prepare('INSERT OR IGNORE INTO role (id, name, parent_id, is_system, remark, created_at) VALUES (?, ?, NULL, 1, ?, ?)')
+    .run(MEMBER_ROLE_ID, '普通成员', '内置角色：聊天、个人模型配置与基础设置', now);
+  for (const pid of TENANT_ADMIN_PERMISSION_IDS) insRp.run(TENANT_ADMIN_ROLE_ID, pid);
+  for (const pid of MEMBER_PERMISSION_IDS) insRp.run(MEMBER_ROLE_ID, pid);
 }
 
 // ===== 鉴权模式 =====
 export type AuthMode = 'guest' | 'multi';
 export function getAuthMode(): AuthMode {
+  // 个人版是独立产品形态：无登录、无账号鉴权；它不是默认开发/共享模式。
+  if (isPersonalProduct()) return 'guest';
   // ★ 2026-12-12 用户拍板：多用户体系是唯一方向，单机(guest)鉴权模式已停用（常出问题：
   //   安装版/裸跑落到 guest 默认 → 免登录、数据看不到/漂移）。默认恒为 multi，与打包侧
   //   `YZ_DEFAULT_AUTH_MODE=multi` 对齐。仅显式 `YZ_AUTH_MODE=guest` 才回落 guest
@@ -249,6 +305,17 @@ export function userIsAdmin(userId: string): boolean {
   return userHasPermission(userId, ADMIN_PERMISSION_ID);
 }
 
+/** 平台超级管理员：仅内置 yanZhiPower（或显式 platform_role=super_admin）拥有。 */
+export function userIsSuperAdmin(userId: string): boolean {
+  try {
+    const row = db.prepare('SELECT platform_role, username FROM user WHERE id = ?').get(userId) as
+      { platform_role?: string | null; username?: string } | undefined;
+    return row?.platform_role === 'super_admin' || row?.username === 'yanZhiPower';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 系统里是否存在除 guest 外的**已配置**用户（决定是否需要首次安装向导）。
  * ★ 首启占位管理员（DEFAULT_ADMIN_ID 且密码为空）不算：否则用户永远看不到
@@ -263,10 +330,16 @@ export function hasRealUsers(): boolean {
 
 /** 用户详情（管理端用）。 */
 export function getUserDetail(userId: string) {
-  const user = db.prepare('SELECT id, username, email, created_at FROM user WHERE id = ?').get(userId) as any;
+  const user = db.prepare(
+    `SELECT id, username, display_name, email, phone, email_verified, phone_verified, created_at, updated_at
+     FROM user WHERE id = ?`,
+  ).get(userId) as any;
   if (!user) return null;
   return {
     ...user,
+    displayName: user.display_name || user.username,
+    emailVerified: !!user.email_verified,
+    phoneVerified: !!user.phone_verified,
     orgs: db.prepare(
       'SELECT org.id, org.name, org.parent_id FROM user_org JOIN org ON org.id = user_org.org_id WHERE user_org.user_id = ?',
     ).all(userId),

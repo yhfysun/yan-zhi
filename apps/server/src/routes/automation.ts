@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
+import { executionProfileForRequest } from '../execution-profile.js';
 import {
   createAutomationScript,
   deleteAutomationScript,
@@ -157,6 +158,7 @@ router.post('/scripts/:id/runs', (req: Request, res: Response) => {
       input: body.input && typeof body.input === 'object' && !Array.isArray(body.input) ? body.input : {},
       version,
       allowDraft: body.test === true || body.allowDraft === true,
+      executionProfile: executionProfileForRequest(isLoopbackRequest(req)),
     });
     res.status(202).json({ data: run });
   } catch (error) {

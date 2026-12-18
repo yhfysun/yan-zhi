@@ -19,6 +19,14 @@ import {
 import * as dbModule from '../db.js';
 import { serverState } from '../state.js';
 import { createLogger } from './logger.js';
+import {
+  getExecutionProfile,
+  hostedWorkspaceRootForUser,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from '../execution-profile.js';
+import { currentDeviceExecution } from './device-execution.js';
+import { currentRequestExecutionProfile } from './request-provenance.js';
 const logger = createLogger('artifact-dir');
 
 const { db } = dbModule;
@@ -66,22 +74,33 @@ function conversationArtifactMeta(conversationId: string): {
   title: string;
   createdAt: number;
   spaceDir: string;
+  userId: string;
+  executionProfile: ExecutionProfile;
 } | null {
   if (!conversationId) return null;
   try {
     const row = db
       .prepare(
-        `SELECT c.title AS title, c.created_at AS created_at, s.dir_path AS space_dir
+        `SELECT c.title AS title, c.created_at AS created_at, c.user_id AS user_id,
+                c.execution_profile AS execution_profile, s.dir_path AS space_dir
          FROM conversation c
          LEFT JOIN space s ON s.id = c.space_id
          WHERE c.id = ?`,
       )
-      .get(conversationId) as { title?: string; created_at?: number; space_dir?: string } | undefined;
+      .get(conversationId) as {
+        title?: string; created_at?: number; user_id?: string;
+        execution_profile?: string; space_dir?: string;
+      } | undefined;
     if (!row) return null;
+    const executionProfile: ExecutionProfile = isHostedNetworkProfile() || row.execution_profile === 'hosted_network'
+      ? 'hosted_network'
+      : 'local_desktop';
     return {
       title: row.title || '',
       createdAt: Number(row.created_at) || Date.now(),
       spaceDir: row.space_dir || '',
+      userId: row.user_id || 'guest',
+      executionProfile,
     };
   } catch {
     return null;
@@ -98,7 +117,21 @@ function conversationArtifactMeta(conversationId: string): {
  * conversation_file 的 path 也是相对的 —— 渲染层按自己的 cwd 去读必 ENOENT
  * （曾表现为「图片落盘成功但预览窗/另存为报 readFileBase64 不存在」）。
  */
-export function resolveArtifactRoot(spaceDir?: string | null): string {
+export function resolveArtifactRoot(
+  spaceDir?: string | null,
+  opts?: { executionProfile?: ExecutionProfile; userId?: string | null },
+): string {
+  const device = currentDeviceExecution();
+  if (device?.capabilities.filesystem && device.workspaceDir) {
+    return device.workspaceDir;
+  }
+  const requestProfile = currentRequestExecutionProfile();
+  const effectiveProfile = requestProfile
+    || opts?.executionProfile
+    || getExecutionProfile();
+  if (isHostedNetworkProfile(effectiveProfile)) {
+    return hostedWorkspaceRootForUser(opts?.userId || 'guest');
+  }
   const space = (spaceDir || '').trim();
   if (space) return space;
   const ws = (serverState.workspaceDir || '').trim();
@@ -110,13 +143,22 @@ export function resolveArtifactRoot(spaceDir?: string | null): string {
 function resolveArtifactDirBase(opts: {
   conversationId?: string;
   category: FileCategory;
-}): ArtifactDirResult & { createdAt: number } {
+}): ArtifactDirResult & { createdAt: number; useHostFs: boolean } {
   const meta = opts.conversationId ? conversationArtifactMeta(opts.conversationId) : null;
   const title = meta?.title || '';
   const createdAt = meta?.createdAt || Date.now();
-  const root = resolveArtifactRoot(meta?.spaceDir);
+  const requestProfile = currentRequestExecutionProfile();
+  const effectiveProfile = requestProfile
+    || meta?.executionProfile
+    || getExecutionProfile();
+  const device = currentDeviceExecution();
+  const useHostFs = !device && !isHostedNetworkProfile(effectiveProfile);
+  const root = resolveArtifactRoot(meta?.spaceDir, {
+    executionProfile: effectiveProfile,
+    userId: meta?.userId,
+  });
   const rel = buildArtifactRelDir({ conversationId: opts.conversationId, title, createdAt, category: opts.category });
-  return { dir: joinArtifactPath(root, rel), relDir: rel, root, title, createdAt };
+  return { dir: joinArtifactPath(root, rel), relDir: rel, root, title, createdAt, useHostFs };
 }
 
 /**
@@ -133,7 +175,7 @@ export function resolveArtifactDirFor(opts: {
   category: FileCategory;
 }): ArtifactDirResult {
   const base = resolveArtifactDirBase(opts);
-  if (!opts.conversationId) return base;
+  if (!opts.conversationId || !base.useHostFs) return base;
 
   const legacyRel = buildArtifactRelDir({ title: base.title, createdAt: base.createdAt, category: opts.category });
   try {
@@ -160,10 +202,14 @@ export function ensureArtifactDirFor(opts: {
   category: FileCategory;
 }): ArtifactDirResult {
   const result = resolveArtifactDirBase(opts);
-  try {
-    fs.mkdirSync(result.dir, { recursive: true });
-  } catch {
-    /* 目录创建失败由调用方兜底 */
+  // 托管请求与设备上下文禁止在服务器宿主机建目录。真正落盘时由壳端
+  // write/mkdir RPC 创建父目录；没有在线壳的网络版能力会在此之前 fail-closed。
+  if (result.useHostFs) {
+    try {
+      fs.mkdirSync(result.dir, { recursive: true });
+    } catch {
+      /* 目录创建失败由调用方兜底 */
+    }
   }
   return result;
 }

@@ -123,7 +123,7 @@
         <div class="rs-handle rs-handle-left" @mousedown="detailR.startDrag($event, 'right')"></div>
         <aside class="platform-detail-pane" :style="{ width: detailW + 'px' }">
           <el-button class="detail-close" text :icon="Close" title="关闭详情" @click="closeDetail" />
-          <PlatformDetail :key="detailId" :platform-id="detailId" embedded />
+          <PlatformDetail :key="detailId" :platform-id="detailId" embedded @models-changed="refreshModelCounts" />
         </aside>
       </template>
     </div>
@@ -256,7 +256,7 @@
       destroy-on-close
       @closed="refreshModelCounts"
     >
-      <PlatformDetail :key="detailId" :platform-id="detailId" embedded />
+      <PlatformDetail :key="detailId" :platform-id="detailId" embedded @models-changed="refreshModelCounts" />
     </el-dialog>
 
     <!-- 新增平台 · 第一步：选择厂商（宫格收进弹窗 2026-10-18）；点厂商 → 第二步弹「添加 {厂商}」填信息 -->

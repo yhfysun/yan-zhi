@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
+import { executionProfileForRequest } from '../execution-profile.js';
 import { db, MESSAGE_LIST_COLS, listMessageSummaries, deleteMessageSummariesAfter } from '../db.js';
 // ★ 归档 / 回收站：所有涉及到「会话在不在列表里」与「真删」的活都在这一个出口里，
 //   本文件不再手写 DELETE FROM conversation（清理清单随派生表增长，散写必然漏）。
@@ -167,6 +168,7 @@ router.post('/', (req: Request, res: Response) => {
   if (!title) { res.status(400).json({ error: '标题为必填项' }); return; }
   const id = uuid();
   const now = Date.now();
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
   // 额外可见模式（2026-12-13）：去重去空、只留合法 key；与主 mode 重复项无妨（读取侧并集）。
   const modesJson = Array.isArray(modes)
     ? JSON.stringify(Array.from(new Set(modes.filter((x: unknown): x is string => typeof x === 'string' && /^[a-z][a-z0-9-]{1,31}$/.test(x)))))
@@ -178,8 +180,8 @@ router.post('/', (req: Request, res: Response) => {
     if (def) resolvedAgentId = 'a_default_assistant';
   }
   db.prepare(
-    'INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, permission_mode, mode, modes_json, task_type, title_source, source, source_meta_json, ops_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, userId, title, resolvedAgentId, platformId || null, modelId || null, spaceId || null, '[]', '[]', 0, normalizePermissionMode(permissionMode),
+    'INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, pinned, permission_mode, execution_profile, mode, modes_json, task_type, title_source, source, source_meta_json, ops_connection_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(id, userId, title, resolvedAgentId, platformId || null, modelId || null, spaceId || null, '[]', '[]', 0, normalizePermissionMode(permissionMode, executionProfile), executionProfile,
     // 归属模式：前端建会话时带上当前模式；缺省 office（与存量迁移口径一致）
     isValidMode(String(mode)) ? String(mode) : 'office',
     modesJson,
@@ -219,16 +221,19 @@ router.post('/:id/fork', (req: Request, res: Response) => {
 
   const newId = uuid();
   const now = Date.now();
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
   const metaJson = normalizeSourceMeta({ forkedFrom: cid });
+  // 分叉会话沿用「原会话标题（分叉）」并固定下来（title_source=NULL = 永不自动生成）：
+  // 自动标题只会拿会话最前面的消息生成，分叉首轮重算必然还是原会话的旧主题，还会冲掉「（分叉）」标记。
   db.prepare(
-    'INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, system_prompt, pinned, permission_mode, mode, modes_json, task_type, title_source, source, source_meta_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO conversation (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json, skill_ids_json, system_prompt, pinned, permission_mode, execution_profile, mode, modes_json, task_type, title_source, source, source_meta_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     newId, userId,
     `${src.title || '未命名会话'}（分叉）`,
     src.agent_id || null, src.platform_id || null, src.model_id || null, src.space_id || null,
     src.mcp_servers_json || '[]', src.skill_ids_json || '[]', src.system_prompt || null,
-    0, src.permission_mode || null, src.mode || 'office', src.modes_json || null, src.task_type || null,
-    'auto', CONV_SOURCE_FORK, metaJson, now, now,
+    0, normalizePermissionMode(src.permission_mode, executionProfile), executionProfile, src.mode || 'office', src.modes_json || null, src.task_type || null,
+    null, CONV_SOURCE_FORK, metaJson, now, now,
   );
 
   const copyMsg = db.prepare(

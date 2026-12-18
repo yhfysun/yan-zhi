@@ -92,10 +92,9 @@ import {
   Star,
 } from '@element-plus/icons-vue';
 import {
-  activeMode, allModeDefs, setMode, modeRoute, visibleModeDefs,
+  activeMode, allModeDefs, formOf, setMode, modeRoute, visibleModeDefs,
   type AppMode, type ModeDef,
 } from '../../stores/mode';
-import { officePanel } from '../../stores/officeWorkbench';
 import { isModeWindow } from '../../utils/modeWindow';
 import { usePluginStore } from '../../stores/plugin';
 import { groupModeDefs } from './mode-groups';
@@ -144,15 +143,15 @@ function isOnModeRoute(key: AppMode): boolean {
 }
 
 /**
- * 办公是「一个模式、两种形态」：AI 形态 = /chat，人工形态 = /office，由 officePanel 记忆。
+ * 办公是「一个模式、两种形态」：工作形态 = /chat，审查形态 = /office，由 officePanel 记忆。
  * modeRoute('office') 只会返回 baked 的 /chat，所以凡是要「进入办公」的跳转都不能直接用它——
- * 否则上次停在办公人工形态、切走再点回来会被强制弹回 AI 形态。
+ * 否则上次停在办公审查形态、切走再点回来会被强制弹回工作形态。
  * ★ 只认办公**自己**的 officePanel，绝不按「离开的那个模式的 lead」去改写它：
- *   多数工作台模式（dev/learning/novel…）默认 human，若据此强行进 /office 会顶掉 AI 入口
- *   （实测「AI 形态按钮失效」）。形态切换归办公页内的 LeadToggle 管，这里只负责落到上次那态。
+ *   多数工作台模式（dev/learning/novel…）默认审查形态，若据此强行进 /office 会顶掉工作入口。
+ *   形态切换由应用顶栏形态切换器负责，这里只负责落到上次停留的形态。
  */
 function officeRouteForForm(): '/office' | '/chat' {
-  return officePanel.value === 'manual' ? '/office' : '/chat';
+  return formOf('office') === 'review' ? '/office' : '/chat';
 }
 
 /** 顶栏按钮选中态：当前路由就是该模式的路由（与「浏览器/消息」active 口径一致） */

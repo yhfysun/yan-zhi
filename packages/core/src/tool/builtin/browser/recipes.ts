@@ -92,6 +92,8 @@ export interface RecipeRunResult {
   recipe: string;
   ok: boolean;
   steps: RecipeStepResult[];
+  /** 本次配方绑定的标签页（手机接力票据需要）；缺省由调用方回落到当前页。 */
+  tabId?: string | number;
   url: string;
   title: string;
   /** 前置步骤全部完成、只差用户确认发布 */

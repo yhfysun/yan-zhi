@@ -7,6 +7,7 @@ import { findPython, runPythonCode, runPythonCodeBackground } from './python-run
 import { resolveToolPath } from './fs-walk';
 import { toolError } from '../result';
 import { registerBackgroundJob } from './background-job-client';
+import { getPlatformAdapter } from '../../platform/types';
 
 export class PythonExecTool implements BuiltInTool {
   name = 'python_exec';
@@ -43,6 +44,9 @@ export class PythonExecTool implements BuiltInTool {
     }
 
     if (args.background === true) {
+      if (typeof getPlatformAdapter().shell?.isRemote === 'function' && getPlatformAdapter().shell!.isRemote!()) {
+        return toolError('Error: 远程壳模式暂不支持后台 Python 作业；请改用前台执行，或在本机完整桌面端运行后台任务。');
+      }
       const bg = await runPythonCodeBackground(code, args, {
         cwd,
         workspaceDir,

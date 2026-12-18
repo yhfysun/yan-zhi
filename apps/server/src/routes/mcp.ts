@@ -1,7 +1,8 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { db } from '../db.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
 import {
   ensureConnected, disconnectServer, isConnected, getToolsFromDb, testServerConfig, callMcpTool,
   listMcpResources, readMcpResource, listMcpPrompts, getMcpPrompt,
@@ -15,6 +16,19 @@ import { precheckMcpCommand, planInstall } from '../services/runtime-installer.j
 
 const router = Router();
 router.use(authMiddleware);
+
+function hostedMcpRequest(req: Request): boolean {
+  return isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)));
+}
+
+function denyHostedStdio(req: Request, res: Response, transport: unknown): boolean {
+  if (!hostedMcpRequest(req) || String(transport || '') !== 'stdio') return false;
+  res.status(403).json({
+    error: '网络版禁止在 Web 后端启动本地 stdio MCP 进程；请改用远程 HTTP/SSE MCP 或显式运维连接。',
+    code: 'HOSTED_STDIO_MCP_DISABLED',
+  });
+  return true;
+}
 
 /** 反代下用 X-Forwarded-Proto 还原外部协议，保证 redirect_uri 与发起时一致。 */
 function requestOrigin(req: Request): string {
@@ -30,6 +44,7 @@ router.post('/:id/connect', async (req: Request, res: Response) => {
   const sid = req.params.id;
   const existing = db.prepare('SELECT * FROM mcp_server WHERE id = ? AND user_id = ?').get(sid, userId);
   if (!existing) { res.status(404).json({ error: 'MCP 服务不存在' }); return; }
+  if (denyHostedStdio(req, res, existing.transport)) return;
   try {
     const conn = await ensureConnected(sid, userId);
     res.json({ data: { ok: true, tools: getToolsFromDb(sid), connectedAt: conn.connectedAt } });
@@ -59,6 +74,7 @@ router.get('/:id/status', (req: Request, res: Response) => {
 
 // POST /api/mcp-servers/test  测试一份未保存的配置（不落库、不留连接）
 router.post('/test', async (req: Request, res: Response) => {
+  if (denyHostedStdio(req, res, (req.body || {}).transport || 'stdio')) return;
   const result = await testServerConfig(req.body || {});
   res.json({ data: result });
 });
@@ -71,6 +87,13 @@ router.post('/test', async (req: Request, res: Response) => {
 // ★ 判定「自动拉包型启动器」（npx/uvx…）为可用：这类命令本身就是按需拉包的通道，
 //   「包不在本机」不是错误 —— 报错会让用户以为配置坏了。
 router.post('/precheck', async (req: Request, res: Response) => {
+  if (hostedMcpRequest(req)) {
+    res.status(403).json({
+      error: '网络版禁止在 Web 后端探测/启动本地 MCP 命令。',
+      code: 'HOSTED_STDIO_MCP_DISABLED',
+    });
+    return;
+  }
   const body = (req.body || {}) as { command?: string; args?: unknown[] };
   const command = String(body.command || '').trim();
   if (!command) { res.status(400).json({ error: '缺少 command' }); return; }
@@ -88,6 +111,7 @@ router.post('/:id/call', async (req: Request, res: Response) => {
   const sid = req.params.id;
   const existing = db.prepare('SELECT * FROM mcp_server WHERE id = ? AND user_id = ?').get(sid, userId);
   if (!existing) { res.status(404).json({ error: 'MCP 服务不存在' }); return; }
+  if (denyHostedStdio(req, res, existing.transport)) return;
   const { toolName, args } = req.body || {};
   if (!toolName) { res.status(400).json({ error: '缺少 toolName' }); return; }
   try {
@@ -104,6 +128,7 @@ router.get('/:id/resources', async (req: Request, res: Response) => {
   const sid = req.params.id;
   const existing = db.prepare('SELECT * FROM mcp_server WHERE id = ? AND user_id = ?').get(sid, userId);
   if (!existing) { res.status(404).json({ error: 'MCP 服务不存在' }); return; }
+  if (denyHostedStdio(req, res, existing.transport)) return;
   try {
     res.json({ data: await listMcpResources(sid) });
   } catch (e: any) {
@@ -117,6 +142,7 @@ router.post('/:id/resource-read', async (req: Request, res: Response) => {
   const sid = req.params.id;
   const existing = db.prepare('SELECT * FROM mcp_server WHERE id = ? AND user_id = ?').get(sid, userId);
   if (!existing) { res.status(404).json({ error: 'MCP 服务不存在' }); return; }
+  if (denyHostedStdio(req, res, existing.transport)) return;
   const { uri } = req.body || {};
   if (!uri) { res.status(400).json({ error: '缺少 uri' }); return; }
   try {
@@ -132,6 +158,7 @@ router.get('/:id/prompts', async (req: Request, res: Response) => {
   const sid = req.params.id;
   const existing = db.prepare('SELECT * FROM mcp_server WHERE id = ? AND user_id = ?').get(sid, userId);
   if (!existing) { res.status(404).json({ error: 'MCP 服务不存在' }); return; }
+  if (denyHostedStdio(req, res, existing.transport)) return;
   try {
     res.json({ data: await listMcpPrompts(sid) });
   } catch (e: any) {
@@ -145,6 +172,7 @@ router.post('/:id/prompt-get', async (req: Request, res: Response) => {
   const sid = req.params.id;
   const existing = db.prepare('SELECT * FROM mcp_server WHERE id = ? AND user_id = ?').get(sid, userId);
   if (!existing) { res.status(404).json({ error: 'MCP 服务不存在' }); return; }
+  if (denyHostedStdio(req, res, existing.transport)) return;
   const { name, args } = req.body || {};
   if (!name) { res.status(400).json({ error: '缺少 name' }); return; }
   try {
@@ -201,6 +229,7 @@ router.post('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { name, transport, command, args, env, url, headers, autoReconnect, reconnectInterval, autoConnect, authCredentialId } = req.body || {};
   if (!name || !transport) { res.status(400).json({ error: '名称和传输协议为必填项' }); return; }
+  if (denyHostedStdio(req, res, transport)) return;
 
   const id = uuid();
   const now = Date.now();
@@ -222,6 +251,8 @@ router.patch('/:id', (req: Request, res: Response) => {
   if (!existing) { res.status(404).json({ error: 'MCP 服务不存在' }); return; }
 
   const body = req.body || {};
+  const nextTransport = body.transport !== undefined ? body.transport : existing.transport;
+  if (denyHostedStdio(req, res, nextTransport)) return;
   const sets: string[] = [];
   const vals: any[] = [];
   const pushVal = (col: string, value: unknown) => { sets.push(`${col} = ?`); vals.push(value); };

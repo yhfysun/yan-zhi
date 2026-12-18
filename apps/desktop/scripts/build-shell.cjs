@@ -11,7 +11,7 @@
  * 做的事：
  *   1. 把目标后端地址写进 resources/server-base.json（shell.yml 的 extraResources 会带进包）；
  *   2. 构建本机能力运行时（远控被控端、浏览器/电脑使用执行桥）；
- *   3. vite build 出 dist/**；
+ *   3. 只构建远控采集页/悬浮卡片到 shell-dist/**（主工作台和素材全部从远程加载）；
  *   4. 交给 scripts/electron-build.cjs 用 electron-builder.shell.yml 出安装包。
  *
  * 地址优先级（运行时）：登录页/Setup 页手填（localStorage yz_server_base）> 本文件写入的内置地址。
@@ -23,8 +23,19 @@ const { spawnSync } = require('node:child_process');
 
 const DESKTOP = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(DESKTOP, '..', '..');
-const DEFAULT_SERVER_BASE = 'http://127.0.0.1:3001';
 const SERVER_BASE_FILE = path.join(DESKTOP, 'resources', 'server-base.json');
+
+function configuredServerBase() {
+  try {
+    const current = JSON.parse(fs.readFileSync(SERVER_BASE_FILE, 'utf8'));
+    if (typeof current.serverBase === 'string' && /^https?:\/\//i.test(current.serverBase)) {
+      return current.serverBase;
+    }
+  } catch { /* 首次打包或文件损坏时回落 */ }
+  return 'http://127.0.0.1:3001';
+}
+
+const DEFAULT_SERVER_BASE = configuredServerBase();
 
 const iconSync = spawnSync(
   process.execPath,
@@ -61,7 +72,7 @@ fs.writeFileSync(
   }, null, 2)}\n`,
   'utf8',
 );
-console.log(`[build-shell] 内置后端地址: ${serverBase}（装好后可在登录页改）`);
+console.log(`[build-shell] 网络版内置后端地址: ${serverBase}（装好后可在登录页改）`);
 
 const localCapabilities = spawnSync(
   process.execPath,
@@ -72,11 +83,15 @@ if (localCapabilities.status !== 0) fail('本机能力运行时构建失败');
 
 const viteBin = path.join(DESKTOP, 'node_modules', 'vite', 'bin', 'vite.js');
 if (!fs.existsSync(viteBin)) fail(`找不到 vite（${viteBin}），请先 pnpm install`);
-const vite = spawnSync(process.execPath, [viteBin, 'build'], { cwd: DESKTOP, stdio: 'inherit' });
+const vite = spawnSync(
+  process.execPath,
+  [viteBin, 'build', '--config', path.join(DESKTOP, 'vite.shell.config.ts')],
+  { cwd: DESKTOP, stdio: 'inherit' },
+);
 if (vite.status !== 0) fail('vite build 失败');
 
 if (skipBuilder) {
-  console.log('[build-shell] --skip-builder：前端已构建，跳过 electron-builder');
+  console.log('[build-shell] --skip-builder：网络版前端已构建，跳过 electron-builder');
   process.exit(0);
 }
 
@@ -84,7 +99,7 @@ if (skipBuilder) {
 //   artifactSuffix（上一次 pro 构建留下的 -pro-office-dev-ops-sec-wf-clip-shop），
 //   壳包沿用那串会让产物落进一个莫名奇妙的目录名。
 const artifactSuffix = process.env.YZ_ARTIFACT_SUFFIX || '-shell';
-console.log(`[build-shell] 产物目录: dist-release/desktop/${artifactSuffix.replace(/^-+/, '')}/<版本>/`);
+console.log(`[build-shell] 网络版产物目录: dist-release/desktop/${artifactSuffix.replace(/^-+/, '')}/<版本>/`);
 const builder = spawnSync(
   process.execPath,
   [path.join(DESKTOP, 'scripts', 'electron-build.cjs'), 'electron-builder.shell.yml'],

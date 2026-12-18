@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import type {
@@ -15,6 +15,11 @@ import { pickToken, recordFailure, recordSuccess, hasTokenPool } from './service
 import { decideWriteEncoding } from './services/text-write-encoding.js';
 import { quoteArgsForWindowsShell, quoteCmdArg } from './services/shell-quote.js';
 import { serverState } from './state.js';
+import { currentDeviceExecution } from './services/device-execution.js';
+import { callDesktopCapability } from './plugins/desktop-capability.js';
+import { isHostedNetworkProfile } from './execution-profile.js';
+import { currentRequestExecutionProfile } from './services/request-provenance.js';
+import { fetchOutbound } from './services/outbound-url.js';
 
 // 服务端 database adapter：委托真实的 better-sqlite3 实例（./db.ts 的 db）。
 // 注意：此处绝不能是空实现 —— @yan-zhi/core 的 PluginManager 依赖 adapter.db 建表与读写
@@ -62,26 +67,87 @@ const dbAdapter: DatabaseAdapter = {
 const pathEncoding = new Map<string, { encoding: TextEncoding; bom?: TextEncoding }>();
 const encKey = (p: string) => p.replace(/\\/g, '/').toLowerCase();
 
+function remoteFsContext() {
+  const ctx = currentDeviceExecution();
+  return ctx?.capabilities.filesystem ? ctx : null;
+}
+
+function remoteShellContext() {
+  const ctx = currentDeviceExecution();
+  return ctx?.capabilities.shell ? ctx : null;
+}
+
+async function remoteFsCall<T>(method: string, args: Record<string, unknown>): Promise<T> {
+  const ctx = remoteFsContext();
+  if (!ctx) throw new Error('远端文件上下文不存在');
+  return await callDesktopCapability('filesystem', method, args, {
+    userId: ctx.userId,
+    conversationId: ctx.conversationId,
+    workspaceDir: ctx.workspaceDir,
+    deviceId: ctx.deviceId,
+    timeoutMs: 120_000,
+  }) as T;
+}
+
+async function readRawFile(filePath: string): Promise<Buffer> {
+  if (remoteFsContext()) {
+    const b64 = await remoteFsCall<string>('readFileBase64', { path: filePath });
+    return Buffer.from(b64 || '', 'base64');
+  }
+  return readFile(filePath);
+}
+
+async function writeRawFile(filePath: string, bytes: Uint8Array): Promise<void> {
+  if (remoteFsContext()) {
+    await remoteFsCall('writeFileBase64', { path: filePath, base64: Buffer.from(bytes).toString('base64') });
+    return;
+  }
+  await mkdir(path.dirname(filePath), { recursive: true }).catch(() => undefined);
+  await writeFile(filePath, bytes);
+}
+
 const fsAdapter: FsAdapter = {
   // ★ 不能写死 'utf8'（2026-09-27 乱码根因）：GBK/ANSI 中文 txt 用 UTF-8 解会满屏 U+FFFD。
   //   先读字节再走 shared 的自动识别（BOM → 严格 UTF-8 → GB18030 兜底）。
   async readFile(filePath: string) {
-    const buf = await readFile(filePath);
+    const buf = await readRawFile(filePath);
     const decoded = decodeTextBytes(new Uint8Array(buf));
     pathEncoding.set(encKey(filePath), { encoding: decoded.encoding, bom: decoded.bom });
     return decoded.text;
   },
   async readFileBase64(filePath: string) {
-    return readFile(filePath).then((buf) => buf.toString('base64'));
+    return (await readRawFile(filePath)).toString('base64');
+  },
+  async readFileRangeBase64(filePath: string, start: number, end: number) {
+    if (remoteFsContext()) {
+      return await remoteFsCall<{ base64: string; size: number; mtimeMs: number }>('readFileRangeBase64', {
+        path: filePath,
+        start,
+        end,
+      });
+    }
+    const st = await stat(filePath);
+    const safeStart = Math.max(0, Math.floor(start));
+    const safeEnd = Math.min(st.size - 1, Math.max(safeStart, Math.floor(end)));
+    if (!st.isFile() || safeStart > safeEnd || safeStart >= st.size) {
+      return { base64: '', size: st.size, mtimeMs: st.mtimeMs };
+    }
+    const length = safeEnd - safeStart + 1;
+    const handle = await open(filePath, 'r');
+    try {
+      const buf = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buf, 0, length, safeStart);
+      return { base64: buf.subarray(0, bytesRead).toString('base64'), size: st.size, mtimeMs: st.mtimeMs };
+    } finally {
+      await handle.close();
+    }
   },
   async writeFile(filePath: string, content: string) {
-    await mkdir(path.dirname(filePath), { recursive: true }).catch(() => undefined);
-
     // ① 定编码：本进程读过 → 用读到的；没读过但盘上有 → 用盘上的；都没有 → 按新文件规则
     const key = encKey(filePath);
     let meta = pathEncoding.get(key);
     if (!meta) {
-      const existing = await readFile(filePath).catch(() => null);
+      const existing = await readRawFile(filePath).catch(() => null);
       if (existing) {
         const decoded = decodeTextBytes(new Uint8Array(existing));
         meta = { encoding: decoded.encoding, bom: decoded.bom };
@@ -91,38 +157,90 @@ const fsAdapter: FsAdapter = {
     const plan = decideWriteEncoding(filePath, content, meta);
     const body = plan.crlf ? content.replace(/\r?\n/g, '\r\n') : content;
     const bytes = encodeTextBytes(body, plan.encoding, { withBom: plan.withBom });
-    await writeFile(filePath, bytes);
+    await writeRawFile(filePath, bytes);
     pathEncoding.set(key, { encoding: plan.encoding, bom: plan.withBom ? plan.encoding : undefined });
   },
   async writeFileBase64(filePath: string, b64: string) {
-    await mkdir(path.dirname(filePath), { recursive: true }).catch(() => undefined);
-    await writeFile(filePath, Buffer.from(b64, 'base64'));
+    await writeRawFile(filePath, Buffer.from(b64, 'base64'));
     // ★ 字节级写入后，路径上记的"原编码"就过期了：file_transcode 把 GBK 转成 UTF-8 之后，
     //   若缓存还留着 gb18030，紧接着的一次 file_edit 会把内容按 GBK 写回去 —— 转码等于没转。
     pathEncoding.delete(encKey(filePath));
   },
   async exists(filePath: string) {
+    if (remoteFsContext()) return Boolean(await remoteFsCall('exists', { path: filePath }));
     return stat(filePath).then(() => true).catch(() => false);
   },
+  async stat(filePath: string) {
+    if (remoteFsContext()) {
+      return await remoteFsCall<{ size: number; mtimeMs: number; isDir: boolean }>('stat', { path: filePath });
+    }
+    const st = await stat(filePath);
+    return { size: st.size, mtimeMs: st.mtimeMs, isDir: st.isDirectory() };
+  },
   async mkdir(dirPath: string) {
+    if (remoteFsContext()) {
+      await remoteFsCall('mkdir', { path: dirPath });
+      return;
+    }
     await mkdir(dirPath, { recursive: true });
   },
   async remove(filePath: string) {
+    if (remoteFsContext()) {
+      await remoteFsCall('remove', { path: filePath });
+      return;
+    }
     await rm(filePath, { recursive: true, force: true });
   },
+  async rename(from, to) {
+    if (remoteFsContext()) {
+      await remoteFsCall('rename', { from, to });
+      return;
+    }
+    await mkdir(path.dirname(to), { recursive: true });
+    await rename(from, to);
+  },
+  async copy(from, to) {
+    if (remoteFsContext()) {
+      await remoteFsCall('copy', { from, to });
+      return;
+    }
+    await mkdir(path.dirname(to), { recursive: true });
+    await cp(from, to, { recursive: true, errorOnExist: true, force: false });
+  },
+  async reveal(filePath) {
+    if (remoteFsContext()) {
+      await remoteFsCall('reveal', { path: filePath });
+      return;
+    }
+    const command = process.platform === 'win32'
+      ? 'explorer.exe'
+      : process.platform === 'darwin' ? 'open' : 'xdg-open';
+    const args = process.platform === 'win32'
+      ? ['/select,', filePath]
+      : process.platform === 'darwin' ? ['-R', filePath] : [path.dirname(filePath)];
+    spawn(command, args, { detached: true, stdio: 'ignore' }).unref();
+  },
   async readDir(dirPath: string) {
+    if (remoteFsContext()) return await remoteFsCall<string[]>('readDir', { path: dirPath });
     return readdir(dirPath);
   },
   async listDirEntries(dirPath: string): Promise<DirEntryInfo[]> {
+    if (remoteFsContext()) {
+      return await remoteFsCall<DirEntryInfo[]>('listDirEntries', { path: dirPath });
+    }
     const entries = await readdir(dirPath, { withFileTypes: true });
     return Promise.all(
       entries.map(async (entry) => {
         const fullPath = path.join(dirPath, entry.name);
-        const info = await stat(fullPath).catch(() => null);
+        const info = entry.isSymbolicLink()
+          ? await lstat(fullPath).catch(() => null)
+          : await stat(fullPath).catch(() => null);
         return {
           name: entry.name,
           path: fullPath,
-          isDir: info?.isDirectory() ?? false,
+          isDir: entry.isSymbolicLink() ? false : (info?.isDirectory() ?? false),
+          isSymlink: entry.isSymbolicLink(),
+          size: info?.isFile() ? info.size : 0,
         };
       }),
     );
@@ -197,6 +315,78 @@ function execCommand(
   options?: { cwd?: string; timeout?: number; env?: Record<string, string>; signal?: AbortSignal },
 ): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   return new Promise((resolve) => {
+    const device = remoteShellContext();
+    if (device) {
+      const timeout = options?.timeout || 30000;
+      void (async () => {
+        if (options?.signal?.aborted) {
+          resolve({ stdout: '', stderr: '已停止（用户中止）', exitCode: 143 });
+          return;
+        }
+        try {
+          const firstArg = Array.isArray(args) && args.length ? String(args[0] || '') : '';
+          const base = path.basename(command || '').toLowerCase().replace(/\.(exe|cmd|bat)$/i, '');
+          const pythonCmd = base === 'python' || base === 'python3' || base === 'py';
+          const firstBase = firstArg ? path.basename(firstArg).toLowerCase() : '';
+          let method = 'exec';
+          let payload: Record<string, unknown> = {
+            command,
+            args,
+            cwd: options?.cwd || device.workspaceDir,
+            timeout,
+            env: options?.env || {},
+          };
+          // Python 运行时在服务器侧写临时脚本，但真正执行必须发生在用户壳：
+          // 把 yz_py_*.py 的正文送到壳，由壳自己的 Python 解释器执行；
+          // 服务器临时路径和服务器解释器路径都不能穿过桥。
+          if (pythonCmd && /^yz_py_[^.]+\.py$/i.test(firstBase)) {
+            const code = await readFile(firstArg, 'utf8');
+            method = 'python';
+            payload = {
+              code,
+              cwd: options?.cwd || device.workspaceDir,
+              timeout,
+              env: options?.env || {},
+            };
+          }
+          const r = await callDesktopCapability('shell', method, payload, {
+            userId: device.userId,
+            conversationId: device.conversationId,
+            workspaceDir: device.workspaceDir,
+            deviceId: device.deviceId,
+            timeoutMs: Math.min(10 * 60_000, timeout + 5000),
+          }) as {
+            stdoutB64?: string;
+            stderrB64?: string;
+            exitCode?: number;
+            stdoutTruncated?: boolean;
+            stderrTruncated?: boolean;
+          };
+          const stdout = decodeChildOutput(Buffer.from(String(r.stdoutB64 || ''), 'base64'));
+          const stderr = decodeChildOutput(Buffer.from(String(r.stderrB64 || ''), 'base64'));
+          resolve({
+            stdout: stdout + (r.stdoutTruncated ? '\n[stdout truncated at 512KB capture limit]' : ''),
+            stderr: stderr + (r.stderrTruncated ? '\n[stderr truncated at 512KB capture limit]' : ''),
+            exitCode: Number.isFinite(Number(r.exitCode)) ? Number(r.exitCode) : 1,
+          });
+        } catch (error) {
+          resolve({
+            stdout: '',
+            stderr: error instanceof Error ? error.message : String(error),
+            exitCode: 1,
+          });
+        }
+      })();
+      return;
+    }
+    if (isHostedNetworkProfile() || currentRequestExecutionProfile() === 'hosted_network') {
+      resolve({
+        stdout: '',
+        stderr: '网络版禁止在 Web 后端宿主机执行命令；请连接具备 shell 能力的本机壳。',
+        exitCode: 126,
+      });
+      return;
+    }
     const useShell = process.platform === 'win32';
     // 命令本身是带空格的路径（如安装目录下的 python.exe）也要加引号；但含 shell 元字符的
     // 「整条命令行」不能包引号（会改变语义），只在纯路径形态下处理。
@@ -279,6 +469,12 @@ const shellAdapter: ShellAdapter = {
   async exec(command, args, options) {
     return execCommand(command, args, options);
   },
+  isRemote() {
+    return !!remoteShellContext();
+  },
+  remoteWorkspaceRoot() {
+    return remoteShellContext()?.workspaceDir;
+  },
 };
 
 /** LLM Token 池适配：对接 services/token-pool，供 LlmClient 直连时换 Key 重试并回写失败记录 */
@@ -305,6 +501,9 @@ export const nodeAdapter: PlatformAdapter = {
   fs: fsAdapter,
   keyring: keyringAdapter,
   llmKeyPool: llmKeyPoolAdapter,
+  outboundFetch(input, init) {
+    return fetchOutbound(input, init, { label: '远端服务地址' });
+  },
   webChat: {
     async *chat(input) {
       const { streamWebSessionChat } = await import('./services/web-session-chat.js');

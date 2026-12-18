@@ -10,12 +10,17 @@
 //   · 账号池 = subscription-codex-tools 的订阅账号池（429/5xx 自动切号）
 
 import { Router, type Request, type Response } from 'express';
-import { mkdir, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { authMiddleware } from '../auth.js';
 import { generateCodexSubscriptionImage } from '../services/subscription-codex-tools.js';
 import { mediaTarget } from '../mcp/api-tool-executor.js';
 import { buildDesignRenderPrompt } from '@yan-zhi/shared';
+import { currentDeviceExecution } from '../services/device-execution.js';
+import {
+  ensureArtifactDirOnExecutionSurface,
+  mkdirAdapter,
+  writeAdapterBase64,
+} from '../services/platform-files.js';
+import { joinAnyPath } from '../services/path-any.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -64,15 +69,24 @@ router.post('/', async (req: Request, res: Response) => {
       images: [imageDataUrl],
       ...(size ? { size: size as '1024x1024' | '1024x1536' | '1536x1024' | 'auto' } : {}),
     });
-    const target = mediaTarget({ kind: 'images' });
-    await mkdir(target.dir, { recursive: true });
+    const device = currentDeviceExecution();
+    const target = device?.capabilities.filesystem
+      ? await ensureArtifactDirOnExecutionSurface({ category: 'deliverable' }).then((info) => ({
+          dir: joinAnyPath(info.dir, 'ai-render'),
+          urlBase: '',
+        }))
+      : mediaTarget({ kind: 'images' });
+    await mkdirAdapter(target.dir);
     const created: Array<{ url: string; file: string; mediaType: string }> = [];
     for (const [index, image] of result.images.entries()) {
       const ext = image.mediaType === 'image/jpeg' ? 'jpg' : image.mediaType === 'image/webp' ? 'webp' : 'png';
       const fileName = `design-ai-render-${Date.now()}-${index}.${ext}`;
-      const file = path.join(target.dir, fileName);
-      await writeFile(file, image.data);
-      created.push({ url: `${target.urlBase}/${fileName}`, file, mediaType: image.mediaType });
+      const file = joinAnyPath(target.dir, fileName);
+      await writeAdapterBase64(file, Buffer.from(image.data).toString('base64'));
+      const url = device?.capabilities.filesystem
+        ? `/api/workspace/file-stream?path=${encodeURIComponent(file)}`
+        : `${target.urlBase}/${fileName}`;
+      created.push({ url, file, mediaType: image.mediaType });
     }
     res.json({ data: { images: created, model: result.model, prompt } });
   } catch (error: any) {

@@ -42,6 +42,12 @@ import {
   type ReviewResult,
 } from './code-review.js';
 import { filterHardReadonlyTools, hardReadonlyPrompt } from '../hard-readonly-gate.js';
+import { desktopWorkspaceRoot } from '../plugins/desktop-capability.js';
+import {
+  getExecutionProfile,
+  hostedWorkspaceRootForUser,
+  isHostedNetworkProfile,
+} from '../execution-profile.js';
 import type { TokenUsageDetail } from '@yan-zhi/shared';
 
 export type AgentJobStatus = 'queued' | 'running' | 'awaiting_review' | 'completed' | 'failed' | 'canceled';
@@ -116,6 +122,7 @@ function runGit(args: string[], cwd: string, maxBuffer = 2 * 1024 * 1024): Promi
 }
 
 async function captureNativeGitBaseline(job: AgentJob): Promise<NativeGitBaseline | null> {
+  if (isHostedNetworkProfile(job.execution_profile)) return null;
   const workdir = String(job.input.workspaceDir || job.input.repoRoot || '').trim();
   if (!workdir) return null;
   try {
@@ -191,6 +198,7 @@ export interface AgentRuntimeBinding {
 export interface AgentJob {
   id: string;
   user_id: string;
+  execution_profile: 'local_desktop' | 'hosted_network';
   workspace_id: string | null;
   space_id: string | null;
   title: string;
@@ -280,6 +288,7 @@ export function ensureAgentJobSchema(): void {
     CREATE TABLE IF NOT EXISTS agent_job (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
+      execution_profile TEXT,
       workspace_id TEXT,
       space_id TEXT,
       title TEXT NOT NULL,
@@ -407,6 +416,7 @@ export function ensureAgentJobSchema(): void {
     'ALTER TABLE code_workcell ADD COLUMN head_revision TEXT',
     'ALTER TABLE code_workcell ADD COLUMN diff_summary_json TEXT',
     'ALTER TABLE agent_job ADD COLUMN review_reject_count INTEGER NOT NULL DEFAULT 0',
+    'ALTER TABLE agent_job ADD COLUMN execution_profile TEXT',
   ]) {
     try { db.exec(sql); } catch { /* 已存在 */ }
   }
@@ -437,6 +447,10 @@ function mapJob(row: any): AgentJob {
   return {
     id: String(row.id),
     user_id: String(row.user_id),
+    execution_profile: row.execution_profile === 'hosted_network'
+      || (row.execution_profile !== 'local_desktop' && isHostedNetworkProfile())
+      ? 'hosted_network'
+      : 'local_desktop',
     workspace_id: row.workspace_id || null,
     space_id: row.space_id || null,
     title: String(row.title || ''),
@@ -803,6 +817,7 @@ function scheduleRun(job: AgentJob, run: AgentRun): void {
       provider: run.provider,
       authorizedWorkspaceId: job.workspace_id || null,
       payload: {
+        executionProfile: job.execution_profile,
         agentJobId: job.id,
         agentRunId: run.id,
         agentId: job.assignee_id,
@@ -888,21 +903,30 @@ export async function launchNativeRun(jobId: string, runId: string): Promise<voi
     const taskApi = await import('../llm-task-manager.js');
     const conversationId = uuid();
     const now = Date.now();
+    const executionProfile = isHostedNetworkProfile(job.execution_profile)
+      ? 'hosted_network'
+      : 'local_desktop';
+    const hosted = isHostedNetworkProfile(executionProfile);
+    const effectiveWorkspaceDir = hosted
+      ? (desktopWorkspaceRoot(job.user_id)
+        || String(job.input.executionWorkspaceDir || '').trim()
+        || hostedWorkspaceRootForUser(job.user_id))
+      : (String(job.input.workspaceDir || job.input.repoRoot || '').trim() || undefined);
     db.prepare(
       `INSERT INTO conversation
         (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json,
-         skill_ids_json, pinned, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 0, ?, ?)`,
+         skill_ids_json, pinned, execution_profile, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 0, ?, ?, ?)`,
     ).run(
       conversationId, job.user_id, `AI：${job.title.slice(0, 80)}`, job.assignee_id,
-      model.platformId, model.modelId, job.space_id, now, now,
+      model.platformId, model.modelId, job.space_id, executionProfile, now, now,
     );
     const userContent = buildInstructionForAgent(job, String(run.input.extraInstruction || ''));
     const systemPrompt = taskApi.buildSystemPromptForBackend(job.assignee_id, job.user_id, undefined, {
       conversationId,
       includeUiTools: false,
       userContent,
-      ...(job.input.workspaceDir ? { workspaceDir: String(job.input.workspaceDir) } : {}),
+      ...(effectiveWorkspaceDir ? { workspaceDir: effectiveWorkspaceDir } : {}),
     } as any);
     const tools = taskApi.buildToolsForBackend(job.assignee_id, job.user_id, {
       conversationId,
@@ -935,7 +959,8 @@ export async function launchNativeRun(jobId: string, runId: string): Promise<voi
       maxSteps: modelParams.maxReActSteps || 500,
       includeUiTools: false,
       origin: 'agent_job',
-      workspaceDir: String(job.input.workspaceDir || job.input.repoRoot || '').trim() || undefined,
+      workspaceDir: effectiveWorkspaceDir,
+      executionProfile,
     });
     db.prepare(
       'UPDATE agent_run SET llm_task_id = ?, model = ?, updated_at = ? WHERE id = ?',
@@ -1192,14 +1217,17 @@ async function runOptionalReview(
     const taskApi = await import('../llm-task-manager.js');
     const conversationId = uuid();
     const now = Date.now();
+    const executionProfile = isHostedNetworkProfile(job.execution_profile)
+      ? 'hosted_network'
+      : 'local_desktop';
     db.prepare(
       `INSERT INTO conversation
         (id, user_id, title, agent_id, platform_id, model_id, space_id, mcp_servers_json,
-         skill_ids_json, pinned, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 0, ?, ?)`,
+         skill_ids_json, pinned, execution_profile, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, '[]', '[]', 0, ?, ?, ?)`,
     ).run(
       conversationId, job.user_id, `AI 审查：${job.title.slice(0, 72)}`, CODE_REVIEWER_AGENT_ID,
-      platformId, modelId, job.space_id, now, now,
+      platformId, modelId, job.space_id, executionProfile, now, now,
     );
     const context = buildReviewContext({
       requirement: `${job.title}\n${job.instruction}`,
@@ -1229,6 +1257,7 @@ async function runOptionalReview(
       userContent: context,
       systemPrompt: `${systemPrompt}\n\n${hardReadonlyPrompt('code_reviewer')}`,
       tools,
+      executionProfile,
       options: {
         temperature: modelParams.temperature,
         maxTokens: modelParams.maxTokens,
@@ -1566,8 +1595,18 @@ export function createAgentJob(userId: string, input: Record<string, unknown>): 
   const executor = resolveJobExecutor(userId, agentId, input);
   const now = Date.now();
   const jobId = uuid();
+  const deploymentProfile = getExecutionProfile();
+  const requestedProfile = String(input.executionProfile || '').trim();
+  const executionProfile = isHostedNetworkProfile(deploymentProfile)
+    || requestedProfile === 'hosted_network'
+    ? 'hosted_network'
+    : 'local_desktop';
   const inputRecord: Record<string, unknown> = {
     workspaceId: String(input.workspaceId || '').trim() || null,
+    executionProfile,
+    executionWorkspaceDir: executionProfile === 'hosted_network'
+      ? (String(input.workspaceDir || input.workspace_dir || '').trim() || null)
+      : null,
     executorKind: executor.executorKind,
     runtimeNodeId: executor.runtimeNodeId,
     provider: executor.provider,
@@ -1584,12 +1623,13 @@ export function createAgentJob(userId: string, input: Record<string, unknown>): 
   const tx = db.transaction(() => {
     db.prepare(
       `INSERT INTO agent_job
-        (id, user_id, workspace_id, space_id, title, instruction, acceptance_json, assignee_kind,
+        (id, user_id, execution_profile, workspace_id, space_id, title, instruction, acceptance_json, assignee_kind,
          assignee_id, source_kind, source_id, status, idempotency_key, pending_inputs_json, input_json,
          created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'agent', ?, ?, ?, 'queued', ?, '[]', ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'agent', ?, ?, ?, 'queued', ?, '[]', ?, ?, ?, ?)`,
     ).run(
-      jobId, userId, String(input.workspaceId || '').trim() || null, String(input.spaceId || '').trim() || null,
+      jobId, userId, executionProfile,
+      String(input.workspaceId || '').trim() || null, String(input.spaceId || '').trim() || null,
       title, instruction, JSON.stringify(asStringArray(input.acceptance)), agentId,
       sourceKind, sourceId, idempotencyKey, JSON.stringify(inputRecord), userId, now, now,
     );
@@ -1749,6 +1789,7 @@ export function requestAgentJobChanges(
   jobId: string,
   feedback: string,
   workspaceId?: string | null,
+  requestedProfile?: 'local_desktop' | 'hosted_network',
 ): { job: AgentJob; run: AgentRun } {
   ensureAgentJobSchema();
   const job = requireJob(jobId, userId, workspaceId);
@@ -1757,6 +1798,16 @@ export function requestAgentJobChanges(
     throw new AgentJobError('只有待验收或已失败的工作单可以打回/重试');
   }
   if (!text && job.status === 'awaiting_review') throw new AgentJobError('打回继续修改必须填写原因');
+  const nextProfile = requestedProfile === 'hosted_network'
+    || isHostedNetworkProfile()
+    || job.execution_profile === 'hosted_network'
+    ? 'hosted_network'
+    : 'local_desktop';
+  if (nextProfile !== job.execution_profile) {
+    const nextInput = { ...job.input, executionProfile: nextProfile };
+    db.prepare('UPDATE agent_job SET execution_profile = ?, input_json = ?, updated_at = ? WHERE id = ?')
+      .run(nextProfile, JSON.stringify(nextInput), Date.now(), job.id);
+  }
   const previous = latestRun(job.id);
   const executor = resolveJobExecutor(job.user_id, job.assignee_id, job.input);
   updateJob(job.id, { status: 'queued', error_summary: null });
@@ -1771,8 +1822,9 @@ export function retryAgentJob(
   jobId: string,
   instruction = '',
   workspaceId?: string | null,
+  requestedProfile?: 'local_desktop' | 'hosted_network',
 ): { job: AgentJob; run: AgentRun } {
-  return requestAgentJobChanges(userId, jobId, instruction, workspaceId);
+  return requestAgentJobChanges(userId, jobId, instruction, workspaceId, requestedProfile);
 }
 
 export function cancelAgentJob(userId: string, jobId: string, workspaceId?: string | null): AgentJob {

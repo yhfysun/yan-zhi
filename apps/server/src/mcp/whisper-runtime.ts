@@ -17,6 +17,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runCmd, lookupOnPath } from '../services/exec-cmd.js';
+import { currentDeviceExecution } from '../services/device-execution.js';
+import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
+import {
+  adapterFileExists,
+  adapterFs,
+  makeTempWorkDir,
+} from '../services/platform-files.js';
+import { joinAnyPath } from '../services/path-any.js';
 
 /** whisper.cpp 的 CLI 可执行名（v1.7 起由 main 改名 whisper-cli）。 */
 export const WHISPER_BIN = process.platform === 'win32' ? 'whisper-cli.exe' : 'whisper-cli';
@@ -140,6 +148,10 @@ export function buildModelUrls(model: string): { primary: string; mirror: string
  * 与 ffmpeg-runtime 的 installDir() 同构（含"别退到仓库外"那条踩坑注释的教训）。
  */
 export function installDir(): string {
+  const device = currentDeviceExecution();
+  if (device?.capabilities.filesystem && device.workspaceDir) {
+    return joinAnyPath(device.workspaceDir, '.yan-zhi', 'tools', 'whisper');
+  }
   const override = process.env.YZ_WHISPER_DIR?.trim();
   if (override) return path.resolve(override);
   const base = process.env.DATA_DIR?.trim();
@@ -153,7 +165,7 @@ export function installDir(): string {
 
 /** 模型目录（与二进制同根，便于用户一次性放置）。 */
 export function modelsDir(): string {
-  return path.join(installDir(), 'models');
+  return joinAnyPath(installDir(), 'models');
 }
 
 /** 在目录里找可执行文件（含旧命名 main）。返回绝对路径或 null。 */
@@ -197,6 +209,54 @@ let cached: WhisperStatus | null = null;
  * 不可用时 error 里**必须含可执行的补救指引**（开代理重试 / 手动放到 installDir）。
  */
 export async function resolveWhisper(model = DEFAULT_WHISPER_MODEL): Promise<WhisperStatus> {
+  const device = currentDeviceExecution();
+  if (device?.capabilities.filesystem) {
+    cached = null;
+    const dir = installDir();
+    const mDir = modelsDir();
+    let bin = '';
+    for (const name of [WHISPER_BIN, WHISPER_BIN_LEGACY]) {
+      const candidate = joinAnyPath(dir, name);
+      if (await adapterFileExists(candidate)) { bin = candidate; break; }
+    }
+    if (!bin) {
+      bin = (await lookupOnPath(WHISPER_BIN)) || (await lookupOnPath(WHISPER_BIN_LEGACY)) || '';
+    }
+    if (bin) {
+      const searchDirs = [mDir, dir, joinAnyPath(path.dirname(bin), 'models'), path.dirname(bin)];
+      const order = [model, ...['medium', 'small', 'base'].filter((item) => item !== model)];
+      for (const candidateModel of order) {
+        for (const searchDir of searchDirs) {
+          const hit = joinAnyPath(searchDir, modelFileName(candidateModel));
+          if (await adapterFileExists(hit)) {
+            cached = {
+              ok: true,
+              bin,
+              model: hit,
+              modelName: candidateModel,
+              source: bin.startsWith(dir) ? 'installed' : 'path',
+              error: '',
+              installDir: dir,
+              modelsDir: mDir,
+            };
+            return cached;
+          }
+        }
+      }
+    }
+    cached = {
+      ok: false,
+      bin,
+      model: '',
+      source: bin ? 'path' : 'none',
+      installDir: dir,
+      modelsDir: mDir,
+      error: bin
+        ? `绑定的本机壳已找到 whisper-cli，但模型目录没有可用模型。请把 ggml-*.bin 放入本机壳目录：${mDir}`
+        : `绑定的本机壳未找到 whisper-cli。请在本机壳电脑安装 whisper.cpp 并加入 PATH；网络版不会在 Web 服务器安装或运行 whisper。`,
+    };
+    return cached;
+  }
   if (cached && cached.ok) return cached;
   const dir = installDir();
   const mdir = modelsDir();
@@ -475,6 +535,13 @@ export async function installWhisper(
   model = DEFAULT_WHISPER_MODEL,
   onProgress?: (m: string) => void,
 ): Promise<WhisperInstallResult> {
+  if (currentDeviceExecution()?.capabilities.filesystem || isHostedNetworkProfile(getExecutionProfile())) {
+    return {
+      ok: false,
+      message: '网络版不会在 Web 后端下载安装 whisper 或模型；请在绑定本机壳自行安装后重试。',
+      dir: installDir(),
+    };
+  }
   if (!WHISPER_MODELS[model]) {
     return { ok: false, message: `未知模型 ${model}，可选：${Object.keys(WHISPER_MODELS).join(' / ')}` };
   }
@@ -512,10 +579,10 @@ export async function ensureWav16k(
    */
   opts?: { ss?: number; duration?: number },
 ): Promise<{ ok: boolean; wav: string; error?: string }> {
-  const dir = outDir || path.join(tmpdir(), `yz-whisper-wav-${Date.now()}`);
-  const wav = path.join(dir, 'audio16k.wav');
+  const dir = outDir || await makeTempWorkDir('whisper-wav');
+  const wav = joinAnyPath(dir, 'audio16k.wav');
   try {
-    await fsp.mkdir(dir, { recursive: true });
+    if (outDir) await adapterFs().mkdir(outDir);
     const args: string[] = ['-y', '-hide_banner', '-loglevel', 'error'];
     const ss = Number(opts?.ss ?? 0);
     const dur = Number(opts?.duration ?? 0);
@@ -532,7 +599,7 @@ export async function ensureWav16k(
     );
     const r = await runCmd(ffmpegPath, args, { timeoutMs: 600000, maxBuffer: 16 * 1024 * 1024 });
     if (!r.ok) return { ok: false, wav, error: `ffmpeg 抽音轨失败：${r.stderr || r.error}` };
-    if (!existsSync(wav)) return { ok: false, wav, error: 'ffmpeg 未产出音频文件' };
+    if (!(await adapterFileExists(wav))) return { ok: false, wav, error: 'ffmpeg 未产出音频文件' };
     return { ok: true, wav };
   } catch (e: any) {
     return { ok: false, wav, error: e?.message || String(e) };
@@ -566,7 +633,7 @@ export async function runWhisperToSrt(opts: {
 
   const r = await runCmd(opts.bin, args, { timeoutMs: opts.timeoutMs || 1800000, maxBuffer: 32 * 1024 * 1024 });
   const srt = `${opts.outPrefix}.srt`;
-  if (!existsSync(srt)) {
+  if (!(await adapterFileExists(srt))) {
     return { ok: false, srt, error: `whisper 未产出 SRT。stderr: ${(r.stderr || r.error || '').slice(0, 600)}`, raw: r.stdout };
   }
   return { ok: true, srt, raw: r.stdout };

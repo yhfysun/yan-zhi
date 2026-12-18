@@ -27,18 +27,18 @@ router.get('/', authMiddleware, (req: Request, res: Response) => {
 });
 
 // POST /api/datasources —— 新建
-router.post('/', authMiddleware, (req: Request, res: Response) => {
+router.post('/', authMiddleware, async (req: Request, res: Response) => {
   try {
-    res.json({ data: createDataSource(req.user!.userId, req.body || {}) });
+    res.json({ data: await createDataSource(req.user!.userId, req.body || {}) });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }
 });
 
 // PUT /api/datasources/:id —— 更新（内置项目库不可改；密码不传=保持原值，传空串=清除）
-router.put('/:id', authMiddleware, (req: Request, res: Response) => {
+router.put('/:id', authMiddleware, async (req: Request, res: Response) => {
   try {
-    res.json({ data: updateDataSource(req.user!.userId, req.params.id, req.body || {}) });
+    res.json({ data: await updateDataSource(req.user!.userId, req.params.id, req.body || {}) });
   } catch (err) {
     res.status(400).json({ error: err instanceof Error ? err.message : String(err) });
   }

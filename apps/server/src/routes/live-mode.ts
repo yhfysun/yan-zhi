@@ -3,6 +3,9 @@
 // 为什么由服务端持有状态：工具判定发生在服务端，渲染层只是开关的发起方。
 // 进程内状态即可 —— 应用重启后直播模式自动回到关闭，这是安全的默认值。
 import { Router, type Request, type Response } from 'express';
+import { authMiddleware } from '../auth.js';
+import { isHostedNetworkProfile } from '../execution-profile.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
 import { isLiveMode, liveAllowRules, setLiveMode } from '../live-mode.js';
 import { ingestDanmaku, pullDanmaku } from '../live-danmaku.js';
 import { askLiveQuestion } from '../live-ask.js';
@@ -25,6 +28,24 @@ import {
 } from '../live-douyin-official.js';
 
 const router = Router();
+
+// 官方回调靠签名鉴权，保持公开；其余直播控制面必须登录且只能在完整桌面本机使用。
+router.use((req, res, next) => {
+  if (req.path === '/webhooks/douyin') { next(); return; }
+  authMiddleware(req, res, next);
+});
+router.use((req, res, next) => {
+  if (req.path === '/webhooks/douyin') { next(); return; }
+  if (isHostedNetworkProfile(requestExecutionProfile(req))) {
+    res.status(403).json({
+      ok: false,
+      error: '直播模式使用本机采集、浏览器与系统语音，网络版后端不执行；请在完整桌面本机使用。',
+      code: 'HOSTED_LIVE_DISABLED',
+    });
+    return;
+  }
+  next();
+});
 
 const KUAISHOU_LIVE_PUBLIC_STATUS = {
   supported: false,

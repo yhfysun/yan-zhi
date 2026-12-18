@@ -593,6 +593,15 @@ export class LlmClient {
     return h;
   }
 
+  /** 服务端直连上游时优先走宿主注入的出站校验；浏览器端回落到普通 fetch。 */
+  private directFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+    try {
+      const outbound = getPlatformAdapter().outboundFetch;
+      if (outbound) return outbound(input, init);
+    } catch { /* 未初始化适配器的纯测试场景回落 fetch */ }
+    return fetch(input, init);
+  }
+
   /** 统一 POST：有代理走后端 /api/llm/<path>（body 包 platformId + payload），无则直连上游。
    *
    * ★★ 参数是**接口种类**（`'chat' | 'messages' | 'responses' | ...`），**不是路径字符串**。
@@ -619,7 +628,7 @@ export class LlmClient {
     const headers = options?.anthropic
       ? await this.buildAnthropicHeaders(options?.apiKey)
       : await this.buildHeaders(options?.apiKey);
-    return fetch(this.resolveUrl(kind), {
+    return this.directFetch(this.resolveUrl(kind), {
       method: 'POST', headers, body: JSON.stringify(body), signal: options?.signal,
     });
   }
@@ -1307,7 +1316,7 @@ export class LlmClient {
       });
     }
     const headers = this.isAnthropic ? await this.buildAnthropicHeaders() : await this.buildHeaders();
-    return fetch(this.resolveUrl('models'), { headers });
+    return this.directFetch(this.resolveUrl('models'), { headers });
   }
 
   async ping(): Promise<boolean> {

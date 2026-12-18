@@ -3,13 +3,12 @@
 // 与办公工作台共用同一套文件格式：AI 只是在上层发起「新建 / 读取」，
 // 生成与解析仍由 Python（python-docx / openpyxl / python-pptx）完成。
 // 工作台的人工侧走服务端 /api/office/*，路径与文件名规则保持一致。
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
 import { getPythonScript, runPythonScript } from './python-runtime';
-import { resolveToolPath, walkFiles } from './fs-walk';
+import { joinPath, resolveToolPath, walkFiles } from './fs-walk';
 import { getPlatformAdapter } from '../../platform/types';
 import { capToolOutput } from './output-cap';
 import { toolError } from '../result';
@@ -29,11 +28,12 @@ function safeBaseName(raw: unknown): string {
     .slice(0, 120);
 }
 
-function availablePath(dir: string, base: string, ext: string): string {
-  let candidate = path.join(dir, base + ext);
+async function availablePath(dir: string, base: string, ext: string): Promise<string> {
+  const fs = getPlatformAdapter().fs;
+  let candidate = joinPath(dir, base + ext);
   let n = 2;
-  while (fs.existsSync(candidate) && n < 100) {
-    candidate = path.join(dir, `${base} (${n})${ext}`);
+  while (await fs.exists(candidate).catch(() => false) && n < 100) {
+    candidate = joinPath(dir, `${base} (${n})${ext}`);
     n += 1;
   }
   return candidate;
@@ -73,18 +73,22 @@ export class OfficeCreateTool implements BuiltInTool {
 
     const ws = ctx?.workspaceDir;
     const dir = resolveToolPath(typeof args.dir === 'string' ? args.dir : '', ws);
+    const fs = getPlatformAdapter().fs;
     try {
-      fs.mkdirSync(dir, { recursive: true });
-      if (!fs.statSync(dir).isDirectory()) return toolError('目标不是目录：' + dir);
+      await fs.mkdir(dir);
+      if (fs.stat && !(await fs.stat(dir)).isDir) return toolError('目标不是目录：' + dir);
     } catch (e) {
       return toolError(`无法创建目录 ${dir}: ${e instanceof Error ? e.message : String(e)}`);
     }
 
     const script = scriptPath();
     if (!script) return toolError('办公文档脚本缺失（office/office_docs.py）');
-    const out = availablePath(dir, base, KIND_EXT[kind]);
+    const out = await availablePath(dir, base, KIND_EXT[kind]);
     try {
-      const r = await runPythonScript(script, ['create', '--kind', kind, '--path', out, '--title', base], { timeout: 60000 });
+      const r = await runPythonScript(script, ['create', '--kind', kind, '--path', out, '--title', base], {
+        timeout: 60000,
+        cwd: dir,
+      });
       if (r.exitCode !== 0) {
         return toolError(`创建失败：${(r.stderr || r.stdout || '').slice(0, 400)}`);
       }
@@ -115,8 +119,10 @@ export class OfficeReadTool implements BuiltInTool {
 
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
     const p = resolveToolPath(args.path, ctx?.workspaceDir);
+    const fs = getPlatformAdapter().fs;
     try {
-      if (!fs.statSync(p).isFile()) return toolError('不是文件：' + p);
+      if (fs.stat && (await fs.stat(p)).isDir) return toolError('不是文件：' + p);
+      if (!fs.stat && !(await fs.exists(p))) return toolError('文件不存在：' + p);
     } catch {
       return toolError('文件不存在：' + p);
     }
@@ -127,7 +133,7 @@ export class OfficeReadTool implements BuiltInTool {
       if (typeof args.sheet === 'string' && args.sheet.trim()) cliArgs.push('--sheet', args.sheet.trim());
       if (args.maxRows != null) cliArgs.push('--max-rows', String(args.maxRows));
       if (args.maxCols != null) cliArgs.push('--max-cols', String(args.maxCols));
-      const r = await runPythonScript(script, cliArgs, { timeout: 60000 });
+      const r = await runPythonScript(script, cliArgs, { timeout: 60000, cwd: ctx?.workspaceDir });
       if (r.exitCode !== 0) return toolError(`解析失败：${(r.stderr || r.stdout || '').slice(0, 400)}`);
       const parsed = lastJsonLine(r.stdout);
       if (parsed?.ok === false) return toolError(String(parsed.error || '解析失败'));
@@ -282,12 +288,14 @@ export class OfficeWriteTool implements BuiltInTool {
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
     const p = resolveToolPath(args.path, ctx?.workspaceDir);
     if (!p) return toolError('path 不能为空');
+    const fs = getPlatformAdapter().fs;
     const ext = path.extname(p).toLowerCase();
     if (!['.docx', '.xlsx', '.xlsm', '.pptx'].includes(ext)) {
       return toolError('仅支持 .docx / .xlsx / .pptx');
     }
     try {
-      if (!fs.statSync(p).isFile()) return toolError('不是文件：' + p);
+      if (fs.stat && (await fs.stat(p)).isDir) return toolError('不是文件：' + p);
+      if (!fs.stat && !(await fs.exists(p))) return toolError('文件不存在：' + p);
     } catch {
       return toolError('文件不存在：' + p);
     }
@@ -313,14 +321,16 @@ export class OfficeWriteTool implements BuiltInTool {
 
     const script = scriptPath();
     if (!script) return toolError('办公文档脚本缺失（office/office_docs.py）');
-    const tmpJson = path.join(os.tmpdir(), `yz_office_write_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
+    const tmpDir = ctx?.workspaceDir ? resolveToolPath('.yan-zhi/tmp', ctx.workspaceDir) : os.tmpdir();
+    const tmpJson = joinPath(tmpDir, `yz_office_write_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
     try {
-      fs.writeFileSync(tmpJson, JSON.stringify(payload), 'utf8');
+      if (ctx?.workspaceDir) await fs.mkdir(tmpDir);
+      await fs.writeFileBase64(tmpJson, Buffer.from(JSON.stringify(payload), 'utf8').toString('base64'));
       if (deleteColumns) {
         const r = await runPythonScript(
           script,
           ['delete-columns', '--path', p, '--json-file', tmpJson],
-          { timeout: 60000 },
+          { timeout: 60000, cwd: ctx?.workspaceDir },
         );
         if (r.exitCode !== 0) return toolError(`删除列失败：${(r.stderr || r.stdout || '').slice(0, 400)}`);
         const parsed = lastJsonLine(r.stdout);
@@ -336,7 +346,11 @@ export class OfficeWriteTool implements BuiltInTool {
           }],
         };
       }
-      const r = await runPythonScript(script, ['write', '--path', p, '--json-file', tmpJson, '--mode', mode], { timeout: 60000 });
+      const r = await runPythonScript(
+        script,
+        ['write', '--path', p, '--json-file', tmpJson, '--mode', mode],
+        { timeout: 60000, cwd: ctx?.workspaceDir },
+      );
       if (r.exitCode !== 0) return toolError(`写入失败：${(r.stderr || r.stdout || '').slice(0, 400)}`);
       const parsed = lastJsonLine(r.stdout);
       if (parsed?.ok === false) return toolError(String(parsed.error || '写入失败'));
@@ -344,7 +358,7 @@ export class OfficeWriteTool implements BuiltInTool {
     } catch (e) {
       return toolError(`写入异常：${e instanceof Error ? e.message : String(e)}`);
     } finally {
-      try { fs.rmSync(tmpJson, { force: true }); } catch { /* ignore */ }
+      try { await fs.remove(tmpJson); } catch { /* ignore */ }
     }
   }
 }

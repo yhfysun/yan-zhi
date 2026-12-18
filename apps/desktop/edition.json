@@ -1,6 +1,6 @@
 {
   "edition": "pro",
-  "defaultEdition": "basic",
+  "defaultEdition": "pro",
   "label": "高级版",
   "modes": [
     "office",
@@ -49,7 +49,8 @@
   ],
   "pluginsExcluded": [
     "desktop-manager",
-    "free-ai-quota"
+    "free-ai-quota",
+    "personal-ledger"
   ],
   "pets": [
     "boba",
@@ -67,5 +68,6 @@
     "sakurada"
   ],
   "artifactSuffix": "-pro",
-  "authMode": "multi"
+  "authMode": "multi",
+  "productMode": "enterprise"
 }

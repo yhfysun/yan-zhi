@@ -19,7 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readCatalog, parseModesArg, resolveModes } = require('../../../scripts/lib/mode-build.cjs');
-const { resolveModePackagePlan } = require('../../../scripts/lib/mode-package.cjs');
+const { resolveModePackagePlan, uuidV5 } = require('../../../scripts/lib/mode-package.cjs');
 const { artifactSuffixFor, resolvePresetLicenseEdition } = require('./lib/pack-helpers.cjs');
 const {
   loadCatalog: loadPluginCatalog,
@@ -44,6 +44,11 @@ if (AUTH_MODE !== 'guest' && AUTH_MODE !== 'multi') {
   console.error(`[set-edition] YZ_DEFAULT_AUTH_MODE 非法: ${AUTH_MODE}（可选 guest / multi）`);
   process.exit(1);
 }
+const PRODUCT_MODE = String(process.env.YZ_PRODUCT_MODE || 'enterprise').trim().toLowerCase() === 'personal'
+  ? 'personal'
+  : 'enterprise';
+const DESKTOP_FLAVOR = String(process.env.YZ_DESKTOP_FLAVOR || '').trim().toLowerCase();
+const LOCAL_ENTERPRISE_SUFFIX = String(process.env.YZ_ARTIFACT_SUFFIX || '').trim() === '-local-enterprise';
 
 const edition = process.argv[2];
 if (!EDITIONS.includes(edition)) {
@@ -169,6 +174,51 @@ try {
 }
 
 const outPath = path.join(__dirname, '..', 'edition.json');
+const personalIdentity = PRODUCT_MODE === 'personal' && !modePackagePlan
+  ? {
+      target: 'personal',
+      mode: null,
+      label: '本地个人版',
+      displayName: '言智·本地个人版',
+      productName: 'yan-zhi-personal',
+      appId: 'com.yanzhi.local.personal',
+      guid: uuidV5('com.yanzhi.local.personal'),
+      executableName: 'yan-zhi-personal',
+      userDataName: 'yan-zhi-personal',
+      sharedDataName: 'yan-zhi-personal',
+      apiPort: 3003,
+      shortcutName: '言智·本地个人版',
+      firewallRuleName: 'yan-zhi-backend-personal',
+      modePackage: true,
+      allowLegacyMigration: false,
+      skipPluginFrontend: false,
+    }
+  : null;
+const enterpriseIdentity = PRODUCT_MODE === 'enterprise'
+  && !modePackagePlan
+  && (DESKTOP_FLAVOR === 'enterprise' || LOCAL_ENTERPRISE_SUFFIX)
+  ? {
+      target: 'local-enterprise',
+      mode: null,
+      label: '本地企业版',
+      displayName: '言智·本地企业版',
+      productName: 'yan-zhi-local-enterprise',
+      appId: 'com.yanzhi.local.enterprise',
+      guid: uuidV5('com.yanzhi.local.enterprise'),
+      executableName: 'yan-zhi-local-enterprise',
+      userDataName: 'yan-zhi-local-enterprise',
+      sharedDataName: 'yan-zhi-local-enterprise',
+      apiPort: 3002,
+      shortcutName: '言智·本地企业版',
+      firewallRuleName: 'yan-zhi-backend-local-enterprise',
+      modePackage: true,
+      allowLegacyMigration: false,
+      skipPluginFrontend: false,
+    }
+  : null;
+const packageIdentity = modePackagePlan
+  ? modePackagePlan.identity
+  : personalIdentity || enterpriseIdentity;
 const payload = {
   edition,
   /** 预置授权码档位（可被 YZ_DEFAULT_LICENSE 整码覆盖，见 apps/server/src/license.ts）。 */
@@ -185,8 +235,10 @@ const payload = {
   artifactSuffix: customSuffix,
   /** 发行版默认鉴权模式；multi 发行包固定多用户，普通包可由 host-config 覆盖。 */
   authMode: AUTH_MODE,
+  /** 产品形态：enterprise=企业版（多用户/租户）；personal=个人版（无登录、独立 personal.db）。 */
+  productMode: PRODUCT_MODE,
   /** 模式专包的应用身份；主进程、electron-builder 与安装器都消费这一份。 */
-  ...(modePackagePlan ? { identity: modePackagePlan.identity } : {}),
+  ...(packageIdentity ? { identity: packageIdentity } : {}),
 };
 
 fs.writeFileSync(outPath, JSON.stringify(payload, null, 2) + '\n', 'utf8');
@@ -203,10 +255,11 @@ console.log(
 );
 console.log(`[set-edition] 预置码档: ${defaultEdition}`);
 console.log(`[set-edition] 默认鉴权模式: ${AUTH_MODE}`);
+console.log(`[set-edition] 产品形态: ${PRODUCT_MODE}`);
 console.log(`[set-edition] 产物后缀: ${customSuffix}`);
-if (modePackagePlan) {
+if (packageIdentity) {
   console.log(
-    `[set-edition] 模式包身份: ${modePackagePlan.identity.productName} / ${modePackagePlan.identity.appId}` +
-      ` / 端口 ${modePackagePlan.identity.apiPort} / userData=${modePackagePlan.identity.userDataName}`,
+    `[set-edition] 应用身份: ${packageIdentity.productName} / ${packageIdentity.appId}` +
+      ` / 端口 ${packageIdentity.apiPort} / userData=${packageIdentity.userDataName}`,
   );
 }

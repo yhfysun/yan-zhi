@@ -319,7 +319,7 @@ describe('⑥ 父任务层：父类型分组 + 任务级优先', () => {
       .toMatch(/UPDATE task_type SET parent_key = NULL[\s\S]{0,80}WHERE parent_key = \?/);
     // ④ 注入读库（库行为准），并保留内置兜底
     const ltm = read('src/llm-task-manager.ts');
-    expect(ltm, '★★ 注入侧没读库（用户在库里改的 SOP 不生效）').toMatch(/const effective = loadEffectiveTaskTypes\(\)/);
+    expect(ltm, '★★ 注入侧没按当前用户读库（用户自建 SOP 或租户隔离会失效）').toMatch(/const effective = loadEffectiveTaskTypes\(userId\)/);
     // 2026-10-17 起两种父：独立 parent 类型 + 有注册子线的业务父类型（都读库行）
     expect(ltm, '★★ 父类型判定没走库行（库里建的父子关系不生效）')
       .toMatch(/const childTypes = taskType === 'parent'\s*\?\s*effective\.filter\(isConcrete\)\s*:\s*effective\.filter\(\(t\) => t\.parentId === taskType\)/);
@@ -372,7 +372,7 @@ describe('⑥ 父任务层：父类型分组 + 任务级优先', () => {
     // ③ 服务端按「库行 ∪ 内置」校验，且未知值要回可选清单（不静默回落通用）
     const exec = read('src/mcp/api-tool-executor.ts');
     expect(exec, '★★ 校验还只认内置 TASK_TYPE_IDS（自建类型会被判未知）').toMatch(/knownTypes\.some\(\(t\) => t\.id === raw\)/);
-    expect(exec, '★★ 校验没走 loadEffectiveTaskTypes（读不到库行）').toMatch(/const knownTypes = loadEffectiveTaskTypes\(\)/);
+    expect(exec, '★★ 校验没按当前用户走 loadEffectiveTaskTypes（读不到库行或跨租户）').toMatch(/const knownTypes = loadEffectiveTaskTypes\(uid\)/);
   });
 
   it('★★ conversation 必须有任务级 task_type 列与写入路径（否则选了线没地方存）', () => {

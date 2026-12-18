@@ -111,6 +111,32 @@ describe('主导方（lead）默认与持久化', () => {
   });
 });
 
+describe('规范形态 API（工作 / 审查）', () => {
+  beforeEach(() => {
+    (globalThis as Record<string, unknown>).localStorage = new LocalStorageStub() as unknown as Storage;
+  });
+
+  it('chatPlacement 仍按历史值存储，但 formOf / setForm 只暴露 work / review', async () => {
+    const m = await freshModule(new LocalStorageStub());
+    expect(m.MODE_FORM_LABELS).toEqual({ work: '工作', review: '审查' });
+    expect(m.formOf('dev')).toBe('review');
+    expect(m.formOf('office')).toBe('work');
+
+    m.setForm('dev', 'work');
+    expect(m.leadOf('dev')).toBe('ai');
+    expect(m.formOf('dev')).toBe('work');
+
+    m.setForm('dev', 'review');
+    expect(m.leadOf('dev')).toBe('human');
+    expect(m.formOf('dev')).toBe('review');
+
+    m.setForm('office', 'review');
+    expect(m.formOf('office')).toBe('review');
+    m.setForm('office', 'work');
+    expect(m.formOf('office')).toBe('work');
+  });
+});
+
 describe('旧代码模式 API 薄封装语义不变', () => {
   beforeEach(() => {
     (globalThis as Record<string, unknown>).localStorage = new LocalStorageStub() as unknown as Storage;

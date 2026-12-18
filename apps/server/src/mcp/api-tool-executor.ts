@@ -1,5 +1,4 @@
 import { v4 as uuid } from 'uuid';
-import { readdir, stat, mkdir, writeFile, readFile, rm } from 'node:fs/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import { runCmd } from '../services/exec-cmd.js';
 // 任务看板（议题层）：闸门全在 services/task-board.ts，这里只搬运上下文
@@ -16,12 +15,12 @@ import {
   rejectToDev as boardRejectToDev,
   submitForReview as boardSubmitForReview,
 } from '../services/task-board.js';
-import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { db, loadEffectiveTaskTypes } from '../db.js';
 import { softDeleteRow, lifecycleClause } from '../services/conversation-lifecycle.js';
+import { aclExistsSql } from '../services/resource-acl.js';
 import { runtimePluginModes } from '../plugins/runtime-modes.js';
 import { DEFAULT_CONTEXT_WINDOW } from '../constants.js';
 import { AGENS_API_URL, inferCapabilitiesFromModelId } from '../agens-platform/service.js';
@@ -63,6 +62,22 @@ import { APP_GUIDE_DOCS, APP_GUIDE_VERSION, TASK_TYPE_IDS, getTaskType } from '@
 import { dramaExternalBatchQueueProgress } from '@yan-zhi/shared';
 import { readBrowserMemoryOverview } from '../services/browser-memory.js';
 import {
+  getExecutionProfile,
+  hostedWorkspaceRootForUser,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from '../execution-profile.js';
+import { allowedRootsForUser } from '../services/allowed-roots.js';
+import { currentDeviceExecution } from '../services/device-execution.js';
+import {
+  joinAnyPath,
+  basenameAnyPath,
+  dirnameAnyPath,
+  isAnyAbsolutePath,
+  relativeAnyPath,
+  resolveAnyPath,
+} from '../services/path-any.js';
+import {
   resolveExperienceBase, listExperienceSummaries, readExperienceFile,
   appendExperienceEntry, type ExperienceKind,
 } from '../services/experience.js';
@@ -78,7 +93,7 @@ import { applyClipOp, summarizeProject, nextAudioSlot, type ClipProject, type Cl
 import { planClipRender, runRenderPlan, probeArgs, parseProbeJson } from '../services/clip-render.js';
 import { materializeProjectMatte } from '../services/clip-matte-render.js';
 import { detectHwEncoder } from '../services/clip-hw-encode.js';
-import { readClipProject, writeClipProject } from '../services/clip-store.js';
+import { readClipProjectOnSurface, writeClipProjectOnSurface } from '../services/clip-store.js';
 import {
   getDramaProject,
   linkDramaEpisodeClip,
@@ -113,7 +128,12 @@ import {
   updateDramaExternalRenderTask,
 } from '../services/drama-external-render.js';
 import { applyRecipe } from '../services/clip-recipes.js';
-import { deleteCustomRecipe, findRecipe, listAllRecipes, saveCustomRecipe } from '../services/clip-recipe-store.js';
+import {
+  deleteCustomRecipeOnSurface,
+  findRecipeOnSurface,
+  listAllRecipesOnSurface,
+  saveCustomRecipeOnSurface,
+} from '../services/clip-recipe-store.js';
 import {
   detectJianying, exportClipProjectToJianyingDraft, listJianyingDrafts, openJianying,
   findRecentJianyingExports,
@@ -129,6 +149,19 @@ import {
   buildDesignRenderPrompt,
   type Message,
 } from '@yan-zhi/shared';
+import {
+  adapterFileExists,
+  adapterFileStat,
+  adapterFs,
+  cleanupTempWorkDir,
+  makeTempWorkDir,
+  mkdirAdapter,
+  readAdapterBuffer,
+  readAdapterText,
+  removeAdapterPath,
+  writeAdapterBase64,
+  writeAdapterText,
+} from '../services/platform-files.js';
 import { analyzeBeats } from '../services/clip-beats.js';
 import { syncAudioFiles, formatSyncResult } from '../services/clip-audio-sync.js';
 import {
@@ -148,6 +181,7 @@ import {
 import { syncMulticamAngleTracks } from '../services/clip-multicam-angle.js';
 import { planBeatCut } from '../services/clip-beat-cut.js';
 import { downloadMediaBinary } from '../services/media-fetch.js';
+import { fetchOutbound, readResponseBytesLimited } from '../services/outbound-url.js';
 import { systemSpeak, listSystemVoices, pickVoiceForRole, describeVoiceCapacity, inferRoleGender } from './tts-sapi.js';
 import { listEdgeVoices, edgeSpeak, pickEdgeVoiceForRole, defaultEdgeVoice, type EdgeVoice } from './edge-tts.js';
 import { localSpeak, pcmToWav, parseLocalVoice, pickSpeakerForRole, resolveSherpaLib } from './sherpa-tts.js';
@@ -290,7 +324,7 @@ import {
   validateStoredPageAsset,
 } from '../services/page-assets.js';
 import type { QueryIntent } from '../services/ontology-compiler.js';
-import { setJsExecDataBridge, getToolRegistry, getApiToolRegistry } from '@yan-zhi/core';
+import { setJsExecDataBridge, getToolRegistry, getApiToolRegistry, getPlatformAdapter } from '@yan-zhi/core';
 // 工具分类单一真相源（2026-10-22）：内置工具清单与 get_api_tools 共用同一套分类
 import { categoryOf, paginate, TOOL_CATEGORIES, MAX_TOOLS_PER_CATEGORY, groupByCategory } from '@yan-zhi/shared';
 // 统一安装器注册表（2026-10-22）：UI 通道与模型通道共用同一个 install()
@@ -298,7 +332,6 @@ import { getInstaller, listInstallers, INSTALLERS, type ProgressFn } from '../se
 import { humanBytes } from '@yan-zhi/shared';
 // 本地 AI 写歌（2026-10-22）：给词就唱，纯本地推理
 import { acestepStatus, singWithAcestep } from '../services/music-acestep.js';
-import { copyFile } from 'node:fs/promises';
 // ★ classifyToolAction：判定工具副作用的**唯一口径**（read/exec/write）。
 //   api_tool_detail 用它告诉模型「这个工具会弹确认卡」，避免模型以为卡住而重试。
 //   不复用未导出的 WRITE_TOOLS 集合 —— 那个是内部实现，classifyToolAction 才是公开语义。
@@ -307,6 +340,67 @@ import { createLogger } from '../services/logger.js';
 import { runOcr } from '../services/ocr.js';
 
 const logger = createLogger('api-tool');
+
+/**
+ * 文件操作的异步执行面兼容层：媒体链路继续按 fs/promises 的调用形态使用，
+ * 但实际全部走 PlatformAdapter。本地桌面写本机，Web+壳写绑定壳，
+ * 不允许遗留调用在服务器宿主落盘。
+ */
+async function readdir(dir: string): Promise<string[]> {
+  return await adapterFs().readDir(dir);
+}
+
+async function stat(filePath: string): Promise<{
+  size: number;
+  mtimeMs: number;
+  isDir: boolean;
+  isFile(): boolean;
+  isDirectory(): boolean;
+}> {
+  const value = await adapterFileStat(filePath);
+  if (!value) {
+    const error = new Error(`ENOENT: ${filePath}`) as NodeJS.ErrnoException;
+    error.code = 'ENOENT';
+    throw error;
+  }
+  return {
+    ...value,
+    isFile: () => !value.isDir,
+    isDirectory: () => value.isDir,
+  };
+}
+
+async function mkdir(dir: string, _opts?: unknown): Promise<void> {
+  await mkdirAdapter(dir);
+}
+
+async function writeFile(filePath: string, data: string | Uint8Array, _encoding?: unknown): Promise<void> {
+  if (typeof data === 'string') {
+    await writeAdapterText(filePath, data);
+    return;
+  }
+  await writeAdapterBase64(filePath, Buffer.from(data).toString('base64'));
+}
+
+async function readFile(filePath: string): Promise<Buffer>;
+async function readFile(filePath: string, encoding: string): Promise<string>;
+async function readFile(filePath: string, encoding?: unknown): Promise<string | Buffer> {
+  if (encoding) return await readAdapterText(filePath);
+  return await readAdapterBuffer(filePath);
+}
+
+async function rm(filePath: string, _opts?: unknown): Promise<void> {
+  await removeAdapterPath(filePath);
+}
+
+async function copyFile(from: string, to: string): Promise<void> {
+  const fsp = adapterFs();
+  if (fsp.copy) {
+    await fsp.copy(from, to);
+    return;
+  }
+  await writeAdapterBase64(to, (await readAdapterBuffer(from)).toString('base64'));
+}
 
 export interface MpcToolExecutionResult {
   content: Array<{ type: string; text: string }>;
@@ -353,14 +447,28 @@ async function guardApiToolPaths(
   args: Record<string, unknown>,
   workspaceDir: string | null | undefined,
   conversationId?: string | null,
+  userId?: string | null,
+  executionProfile: ExecutionProfile = getExecutionProfile(),
 ): Promise<string | null> {
+  if (currentDeviceExecution()?.capabilities.filesystem) {
+    // 壳端文件运行时会对授权工作区做 realpath 边界校验；这里让路径继续穿过桥，
+    // 不能拿后端 hosted 根拒绝用户在壳端选择的项目目录。
+    return null;
+  }
   const { checkPathAccess, allowedRootsFor, getAuthorizedDirs } = await import('../services/path-guard.js');
+  const hosted = isHostedNetworkProfile(executionProfile);
+  const effectiveWorkspaceDir = hosted
+    ? (workspaceDir || hostedWorkspaceRootForUser(userId || 'guest'))
+    : (workspaceDir || serverState.workspaceDir || null);
   const verdict = checkPathAccess({
     toolName,
     args,
-    workspaceDir: workspaceDir || serverState.workspaceDir || null,
-    allowedRoots: allowedRootsFor(workspaceDir || serverState.workspaceDir || null, conversationId || null),
-    authorizedDirs: conversationId ? getAuthorizedDirs(conversationId) : [],
+    workspaceDir: effectiveWorkspaceDir,
+    allowedRoots: hosted
+      ? allowedRootsForUser(userId || 'guest', executionProfile)
+      : allowedRootsFor(effectiveWorkspaceDir, conversationId || null, executionProfile),
+    authorizedDirs: !hosted && conversationId ? getAuthorizedDirs(conversationId) : [],
+    executionProfile,
   });
   if (verdict.kind !== 'need-auth') return null;
   return `路径在工作目录外（${verdict.items.map((i) => i.rawPath).join(', ')}），已拒绝。请改用工作目录内的路径。`;
@@ -390,6 +498,9 @@ function obj(args: Record<string, unknown>, key: string): Record<string, unknown
 /** 解析系统中文字体文件路径（标题叠加 drawtext 需要，否则中文标题会变成方框）。
  *  找不到返回 null，此时调用方退化为按字体名 'Microsoft YaHei' 让 ffmpeg/fontconfig 自己解析。 */
 function resolveCjkFont(): string | null {
+  // 远程壳可能运行在另一操作系统：服务器上探到的字体路径不能直接发给壳。
+  // 交给壳端 ffmpeg/libass 按字体名解析，或由用户安装常见中文字体。
+  if (currentDeviceExecution()?.capabilities.shell) return null;
   const platform = process.platform;
   const candidates: string[] =
     platform === 'win32'
@@ -732,7 +843,7 @@ async function fetchWithTimeout(url: string, init: any, timeoutMs: number): Prom
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...init, signal: ctl.signal });
+    return await fetchOutbound(url, { ...init, signal: ctl.signal }, { label: '外部模型服务地址' });
   } finally {
     clearTimeout(t);
   }
@@ -817,7 +928,7 @@ async function codexImageGenerateTool(
   const artifacts: Array<{ url: string; file: string; mediaType: string }> = [];
   for (const [index, image] of result.images.entries()) {
     const fileName = `codex-image-${Date.now()}-${uuid().slice(0, 8)}-${index}.${codexImageExtension(image.mediaType)}`;
-    const file = path.join(target.dir, fileName);
+    const file = joinAnyPath(target.dir, fileName);
     await writeFile(file, image.data);
     artifacts.push({
       url: `${target.urlBase}/${fileName}`,
@@ -878,10 +989,10 @@ async function toImageBlob(v: string): Promise<{ blob: Blob; name: string } | nu
     if (s.length > 512 && /^[A-Za-z0-9+/=\r\n]+$/.test(s.slice(0, 512))) {
       return { blob: new Blob([new Uint8Array(Buffer.from(s.replace(/\s+/g, ''), 'base64'))]), name: 'ref.png' };
     }
-    // 本机路径（如 api_image_generate 之前落盘的 file）
-    const fsp = await import('node:fs/promises');
-    const buf = await fsp.readFile(s);
-    return { blob: new Blob([new Uint8Array(buf)]), name: path.basename(s) };
+    // 本机路径（如 api_image_generate 之前落盘的 file）：必须走当前绑定执行面，
+    // 不能在这里直接读 Web 后端宿主机磁盘。
+    const buf = await readAdapterBuffer(s);
+    return { blob: new Blob([new Uint8Array(buf)]), name: basenameAnyPath(s) };
   } catch {
     return null;
   }
@@ -899,8 +1010,7 @@ async function toFrameRef(v: string): Promise<string | null> {
     if (s.length > 512 && /^[A-Za-z0-9+/=\r\n]+$/.test(s.slice(0, 512))) {
       buf = Buffer.from(s.replace(/\s+/g, ''), 'base64');
     } else {
-      const fsp = await import('node:fs/promises');
-      buf = await fsp.readFile(s);
+      buf = await readAdapterBuffer(s);
       if (s.toLowerCase().endsWith('.jpg') || s.toLowerCase().endsWith('.jpeg')) mime = 'image/jpeg';
       else if (s.toLowerCase().endsWith('.webp')) mime = 'image/webp';
     }
@@ -948,10 +1058,10 @@ async function finalizeImageResult(
     if (buf && buf.length > 0) {
       const target = mediaTarget({ conversationId, kind: 'images' });
       await mkdir(target.dir, { recursive: true });
-      const file = path.join(target.dir, `image-${Date.now()}${extFromUrl(remoteUrl, '.png')}`);
+      const file = joinAnyPath(target.dir, `image-${Date.now()}${extFromUrl(remoteUrl, '.png')}`);
       await writeFile(file, buf);
       localFile = file;
-      localUrl = `${target.urlBase}/${path.basename(file)}`;
+      localUrl = `${target.urlBase}/${basenameAnyPath(file)}`;
     }
   } catch (e: unknown) {
     // 落盘失败不影响对话（远端 url 仍可预览），但必须留痕：
@@ -1480,12 +1590,12 @@ async function ttsViaModel(
     const buf = Buffer.from(await res.arrayBuffer());
     if (!buf.length) { lastErr = '响应体为空'; continue; }
     const target = mediaTarget({ conversationId, kind: 'audios' });
-    await mkdir(target.dir, { recursive: true });
-    const file = path.join(target.dir, `audio-${Date.now()}.mp3`);
-    await writeFile(file, buf);
+    await mkdirAdapter(target.dir);
+    const file = joinAnyPath(target.dir, `audio-${Date.now()}.mp3`);
+    await writeAdapterBase64(file, buf.toString('base64'));
     return { ok: true, result: ok(JSON.stringify({
       ok: true, type: 'audio', engine: 'model', model, voice: voice || 'alloy',
-      url: `${target.urlBase}/${path.basename(file)}`, file, bytes: buf.length,
+      url: `${target.urlBase}/${basenameAnyPath(file)}`, file, bytes: buf.length,
     })) };
   }
   return { ok: false, error: lastErr || '未知错误' };
@@ -1538,8 +1648,14 @@ export async function modelTtsSpeak(input: {
 /** 列出可用音色：本地语音包（离线）+ Edge 在线 + 系统本地 + 模型层。 */
 async function mediaTtsVoices(): Promise<MpcToolExecutionResult> {
   const out: Record<string, unknown> = { ok: true };
+  const hostedSurface = isHostedNetworkProfile() || !!currentDeviceExecution();
   // 0) 本地语音包（离线多音色，装了才可用）
-  try {
+  if (hostedSurface) {
+    out.local = {
+      available: false,
+      note: '网络版不读取 Web 后端宿主机的本地语音包；请在完整桌面本机使用本地语音包。',
+    };
+  } else try {
     const engine = resolveSherpaLib();
     const packs = await listTtsPacks();
     const installed = packs.filter((p) => p.installed);
@@ -1574,7 +1690,12 @@ async function mediaTtsVoices(): Promise<MpcToolExecutionResult> {
     out.edge = { available: false, error: e instanceof Error ? e.message : String(e), note: 'Edge 不可用（可能是离线）时会自动使用系统语音' };
   }
   // 2) 系统本地音色（离线兜底）
-  try {
+  if (hostedSurface) {
+    out.system = {
+      available: false,
+      note: '网络版不在 Web 后端枚举系统语音；系统语音仅在完整桌面本机可用。',
+    };
+  } else try {
     const sys = await listSystemVoices();
     if (sys === null) {
       out.system = { available: false, note: '当前平台无离线语音引擎（仅 Windows / macOS）' };
@@ -1677,29 +1798,34 @@ async function mediaSpeak(
   // 用户诉求是「离线也要多音色」，故本地模型优先于在线 Edge；
   // 未装语音包时这一步自然跳过（不报错），继续走 Edge。
   const target = mediaTarget({ conversationId, kind: 'audios' });
-  await mkdir(target.dir, { recursive: true });
-  try {
-    const localPack = await findInstalledLocalPack();
-    if (localPack) {
-      const speakerId = resolveLocalSpeaker(explicitVoice, character, conversationId);
-      const { samples, sampleRate } = await localSpeak(text, {
-        modelDir: localPack.dir,
-        speakerId,
-        speed: 1 + Math.max(-10, Math.min(10, rate)) / 10,
-      });
-      const file = path.join(target.dir, `audio-${Date.now()}.wav`);
-      const wav = pcmToWav(samples, sampleRate);
-      await writeFile(file, wav);
-      return ok(JSON.stringify({
-        ok: true, type: 'audio', engine: 'local', voice: `local:${speakerId}`,
-        model: localPack.id,
-        ...(character ? { character } : {}),
-        url: `${target.urlBase}/${path.basename(file)}`, file, bytes: wav.length,
-      }));
+  await mkdirAdapter(target.dir);
+  const hostedSurface = isHostedNetworkProfile() || !!currentDeviceExecution();
+  if (!hostedSurface) {
+    try {
+      const localPack = await findInstalledLocalPack();
+      if (localPack) {
+        const speakerId = resolveLocalSpeaker(explicitVoice, character, conversationId);
+        const { samples, sampleRate } = await localSpeak(text, {
+          modelDir: localPack.dir,
+          speakerId,
+          speed: 1 + Math.max(-10, Math.min(10, rate)) / 10,
+        });
+        const file = joinAnyPath(target.dir, `audio-${Date.now()}.wav`);
+        const wav = pcmToWav(samples, sampleRate);
+        await writeAdapterBase64(file, Buffer.from(wav).toString('base64'));
+        return ok(JSON.stringify({
+          ok: true, type: 'audio', engine: 'local', voice: `local:${speakerId}`,
+          model: localPack.id,
+          ...(character ? { character } : {}),
+          url: `${target.urlBase}/${basenameAnyPath(file)}`, file, bytes: wav.length,
+        }));
+      }
+      errors.push('本地语音层：未安装语音包（可在 设置 → 语音包 下载）');
+    } catch (e: unknown) {
+      errors.push(`本地语音层：${e instanceof Error ? e.message : String(e)}`);
     }
-    errors.push('本地语音层：未安装语音包（可在 设置 → 语音包 下载）');
-  } catch (e: unknown) {
-    errors.push(`本地语音层：${e instanceof Error ? e.message : String(e)}`);
+  } else {
+    errors.push('本地语音层：网络版未在 Web 后端加载本地语音包');
   }
 
   // Edge 层：免费在线合成，中文音色远多于系统语音（本机系统仅 3 个、Edge 有 8 个）。
@@ -1720,12 +1846,12 @@ async function mediaSpeak(
       }
       if (edgeVoice) {
         const r = await edgeSpeak(text, { voice: edgeVoice, rate });
-        const file = path.join(target.dir, `audio-${Date.now()}.mp3`);
-        await writeFile(file, r.buffer);
+        const file = joinAnyPath(target.dir, `audio-${Date.now()}.mp3`);
+        await writeAdapterBase64(file, r.buffer.toString('base64'));
         return ok(JSON.stringify({
           ok: true, type: 'audio', engine: 'edge', voice: edgeVoice,
           ...(character ? { character } : {}),
-          url: `${target.urlBase}/${path.basename(file)}`, file, bytes: r.buffer.length,
+          url: `${target.urlBase}/${basenameAnyPath(file)}`, file, bytes: r.buffer.length,
         }));
       }
     }
@@ -1734,9 +1860,13 @@ async function mediaSpeak(
     errors.push(`Edge 层：${e instanceof Error ? e.message : String(e)}`);
   }
 
+  if (hostedSurface) {
+    return fail(`网络版未在 Web 后端启动系统 TTS。${errors.slice(-2).join('；')}`);
+  }
+
   // 系统层兜底（离线可用；不做声音克隆）
   try {
-    const outFile = path.join(target.dir, `audio-${Date.now()}.wav`);
+    const outFile = joinAnyPath(target.dir, `audio-${Date.now()}.wav`);
     // 系统层只认自家音色名：显式传的 Edge 音色名（zh-CN-*）在这里无效，交给角色分配/引擎默认
     const sysVoice = explicitVoice && !/^[a-z]{2}-[A-Z]{2}-/.test(explicitVoice)
       ? explicitVoice
@@ -1756,7 +1886,7 @@ async function mediaSpeak(
         ok: true, type: 'audio', engine: r.engine, voice: sysVoice || 'auto',
         ...(character ? { character } : {}),
         ...(capacityNote ? { capacityNote } : {}),
-        url: `${target.urlBase}/${path.basename(r.file)}`, file: r.file, bytes: r.bytes,
+        url: `${target.urlBase}/${basenameAnyPath(r.file)}`, file: r.file, bytes: r.bytes,
       }));
     }
     errors.push('系统语音：当前系统无离线引擎（仅支持 Windows SAPI / macOS say）');
@@ -1911,8 +2041,15 @@ function artifactFallbackExt(fileName: string, url: string, mimeType: string, fa
 async function artifactSave(
   args: Record<string, unknown>,
   conversationId?: string,
+  userId?: string | null,
 ): Promise<MpcToolExecutionResult> {
   if (!conversationId) return fail('api_artifact_save 需要当前会话上下文，无法定位交付目录');
+  const uid = String(userId || '').trim();
+  if (!uid) return fail('api_artifact_save 需要当前用户上下文');
+  const ownedConversation = db.prepare(
+    'SELECT id FROM conversation WHERE id = ? AND user_id = ?',
+  ).get(conversationId, uid);
+  if (!ownedConversation) return fail('会话不存在或不属于当前用户');
   const rawName = str(args, 'file_name').trim();
   const url = str(args, 'url').trim();
   const data = str(args, 'data').trim();
@@ -1943,7 +2080,7 @@ async function artifactSave(
     const fileName = safeDownloadName(rawName, fallbackExt);
     const target = mediaTarget({ conversationId, kind: kind.targetKind });
     await mkdir(target.dir, { recursive: true });
-    const file = path.join(target.dir, fileName);
+    const file = joinAnyPath(target.dir, fileName);
     await writeFile(file, buffer);
 
     return ok(JSON.stringify({
@@ -1954,7 +2091,7 @@ async function artifactSave(
       file,
       bytes: buffer.length,
       mimeType: mimeType || undefined,
-      url: `${target.urlBase}/${path.basename(file)}`,
+      url: `${target.urlBase}/${basenameAnyPath(file)}`,
       sourceUrl: sourceUrl || undefined,
     }));
   } catch (e: unknown) {
@@ -2004,8 +2141,22 @@ function runFfmpeg(bin: string, args: string[], timeoutMs: number): Promise<{ ok
 function requireLocalFile(v: unknown, label: string): { ok: true; file: string } | { ok: false; error: string } {
   const s = String(v ?? '').trim();
   if (!s) return { ok: false, error: `${label} 必填` };
-  if (!path.isAbsolute(s)) return { ok: false, error: `${label} 需要本机绝对路径：${s}` };
+  if (!isAnyAbsolutePath(s)) return { ok: false, error: `${label} 需要本机绝对路径：${s}` };
+  // 设备上下文的真实文件在壳上，服务器不能再用 existsSync 探测本机同名路径。
+  // 交给壳端进程/文件桥在实际读写时校验；本地桌面保持原有早失败体验。
+  if (currentDeviceExecution()?.capabilities.filesystem) return { ok: true, file: s };
   if (!existsSync(s)) return { ok: false, error: `${label} 文件不存在：${s}` };
+  return { ok: true, file: s };
+}
+
+async function requireLocalFileOnSurface(
+  v: unknown,
+  label: string,
+): Promise<{ ok: true; file: string } | { ok: false; error: string }> {
+  const s = String(v ?? '').trim();
+  if (!s) return { ok: false, error: `${label} 必填` };
+  if (!isAnyAbsolutePath(s)) return { ok: false, error: `${label} 需要本机绝对路径：${s}` };
+  if (!(await adapterFileExists(s))) return { ok: false, error: `${label} 文件不存在：${s}` };
   return { ok: true, file: s };
 }
 
@@ -2029,7 +2180,7 @@ const FFMPEG_ESTIMATED_BYTES = 100 * 1024 * 1024;
 async function mediaInstallFfmpeg(): Promise<MpcToolExecutionResult> {
   const before = await resolveFfmpeg();
   if (before.ok) {
-    return ok(JSON.stringify({ ok: true, alreadyInstalled: true, source: before.source, dir: path.dirname(before.ffmpeg) }));
+    return ok(JSON.stringify({ ok: true, alreadyInstalled: true, source: before.source, dir: dirnameAnyPath(before.ffmpeg) }));
   }
   // 体积策略回执：让模型/用户看得到「这次为何要确认、阈值是多少、可怎么改」
   const policy = decideInstallPolicy(FFMPEG_ESTIMATED_BYTES);
@@ -2111,8 +2262,10 @@ async function mediaAsrTranscribe(
 ): Promise<MpcToolExecutionResult> {
   const inputRaw = str(args, 'input').trim();
   if (!inputRaw) return fail('input 必填（音频或视频文件路径）');
-  const input = path.isAbsolute(inputRaw) ? inputRaw : path.resolve(inputRaw);
-  if (!existsSync(input)) return fail(`input 文件不存在：${input}`);
+  const input = isAnyAbsolutePath(inputRaw)
+    ? resolveAnyPath(inputRaw)
+    : resolveAnyPath(inputRaw, currentDeviceExecution()?.workspaceDir || '');
+  if (!(await adapterFileExists(input))) return fail(`input 文件不存在：${input}`);
 
   const model = str(args, 'model').trim() || DEFAULT_WHISPER_MODEL;
   if (!WHISPER_MODELS[model]) return fail(`未知模型 ${model}，可选：${Object.keys(WHISPER_MODELS).join(' / ')}`);
@@ -2130,7 +2283,7 @@ async function mediaAsrTranscribe(
   if (!wav.ok) return fail(`音频准备失败：${wav.error || '未知错误'}`);
 
   // 2) 跑 whisper 产出 SRT（输出到临时前缀，成功后复制进交付目录）
-  const workPrefix = path.join(path.dirname(wav.wav), 'out');
+  const workPrefix = joinAnyPath(dirnameAnyPath(wav.wav), 'out');
   const run = await runWhisperToSrt({
     bin: wh.bin, model: wh.model, wav: wav.wav, outPrefix: workPrefix,
     language, maxSeconds,
@@ -2146,8 +2299,8 @@ async function mediaAsrTranscribe(
 
     // 3) 落进交付目录并登记（返回结构对齐 api_srt_generate → media_compose 零改动）
     const target = mediaTarget({ conversationId, kind: 'files' });
-    await mkdir(target.dir, { recursive: true });
-    const file = path.join(target.dir, `asr-${Date.now()}.srt`);
+    await mkdirAdapter(target.dir);
+    const file = joinAnyPath(target.dir, `asr-${Date.now()}.srt`);
     const content = await readFile(run.srt, 'utf8');
 
     // ★ 空结果要明确报错而不是"成功返回空 SRT"（静默成功最坑：用户以为转写好了）
@@ -2160,10 +2313,10 @@ async function mediaAsrTranscribe(
       );
     }
 
-    await writeFile(file, content, 'utf8');
+    await writeAdapterText(file, content);
     return ok(JSON.stringify({
       ok: true, type: 'file', kind: 'srt',
-      url: `${target.urlBase}/${path.basename(file)}`,
+      url: `${target.urlBase}/${basenameAnyPath(file)}`,
       file, segmentCount: cues, model: wh.modelName || model, language,
       // 如实告知：请求的档位与实际用的档位不一致时说明清楚（不假装用了请求的那档）
       ...(wh.modelName && wh.modelName !== model
@@ -2173,7 +2326,7 @@ async function mediaAsrTranscribe(
     }));
   } finally {
     // 临时文件清理失败不该让整个调用失败（项目既有约定）
-    try { await rm(path.dirname(wav.wav), { recursive: true, force: true }); } catch { /* ignore */ }
+    await cleanupTempWorkDir(dirnameAnyPath(wav.wav));
   }
 }
 
@@ -2181,7 +2334,7 @@ async function mediaAsrTranscribe(
 async function mediaInstallYtdlp(): Promise<MpcToolExecutionResult> {
   const before = await resolveYtdlp();
   if (before.ok) {
-    return ok(JSON.stringify({ ok: true, alreadyInstalled: true, source: before.source, dir: path.dirname(before.bin) }));
+    return ok(JSON.stringify({ ok: true, alreadyInstalled: true, source: before.source, dir: dirnameAnyPath(before.bin) }));
   }
   const r = await installYtdlp((msg) => logger.info(`[ytdlp] ${msg}`));
   if (!r.ok) return fail(`${r.message}${r.dir ? `\n可手动放入目录：${r.dir}` : ''}`);
@@ -2245,7 +2398,7 @@ async function mediaFetch(
   if (category === 'source') {
     const root = resolveConversationSpaceRoot(conversationId);
     if (!root) return fail('当前会话没有绑定空间，无法定位 00-source（可改用 category=deliverable）');
-    dir = path.join(root, '00-source');
+    dir = joinAnyPath(root, '00-source');
   } else {
     const target = mediaTarget({
       conversationId,
@@ -2255,7 +2408,7 @@ async function mediaFetch(
     urlBase = target.urlBase;
   }
   await mkdir(dir, { recursive: true });
-  const prefix = path.join(dir, prefixBase);
+  const prefix = joinAnyPath(dir, prefixBase);
 
   // ① 先尝试直链下载（公开素材站 .mp4/.jpg 直链最稳）
   let buf: Buffer | null = null;
@@ -2270,14 +2423,14 @@ async function mediaFetch(
       return fail(`文件过大（${formatBytes(buf.length)}），超过上限 ${formatBytes(maxBytes)}（可传更大的 maxBytes）`);
     }
     const fileName = `${prefixBase}${extForFetch(url, fallbackExt)}`;
-    const file = path.join(dir, fileName);
+    const file = joinAnyPath(dir, fileName);
     await writeFile(file, buf);
     return ok(JSON.stringify({
       ok: true, type: kind, category,
       file, name: fileName, bytes: buf.length, sourceUrl: url,
       ...(category === 'source'
         ? { note: '已存入本目录的 00-source（任务模式素材位置）。后续步骤直接用这个绝对路径读它。' }
-        : { url: `${urlBase}/${path.basename(file)}` }),
+        : { url: `${urlBase}/${basenameAnyPath(file)}` }),
     }));
   }
 
@@ -2301,10 +2454,10 @@ async function mediaFetch(
   }
   return ok(JSON.stringify({
     ok: true, type: kind, category,
-    file: yt.file, name: path.basename(yt.file), bytes: st.size, sourceUrl: url,
+    file: yt.file, name: basenameAnyPath(yt.file), bytes: st.size, sourceUrl: url,
     ...(category === 'source'
       ? { note: '已存入本目录的 00-source（由视频网站解析得到）。后续步骤直接用这个绝对路径读它。' }
-      : { url: `${urlBase}/${path.basename(yt.file)}` }),
+      : { url: `${urlBase}/${basenameAnyPath(yt.file)}` }),
   }));
 }
 
@@ -2351,7 +2504,7 @@ async function mediaNormalize(
   const failures: string[] = [];
   for (let i = 0; i < files.length; i++) {
     const src = files[i];
-    const out = path.join(target.dir, `${outBase}-${String(i + 1).padStart(3, '0')}.mp4`);
+    const out = joinAnyPath(target.dir, `${outBase}-${String(i + 1).padStart(3, '0')}.mp4`);
     // 有音轨 → 只用原音轨；无音轨 → 只用静音源。二选一（同时映射会产出两条音轨）。
     const hadAudio = await probeMedia(ff.ffprobe, src);
     // ★★ 一旦出现任何 `-map`，ffmpeg 的**默认流选择就被禁用** —— 所以视频流必须显式映射，
@@ -2376,12 +2529,12 @@ async function mediaNormalize(
       '-shortest', '-movflags', '+faststart',
       out,
     ], 900000);
-    if (!r.ok) { failures.push(`${path.basename(src)}：${r.stderr.slice(-300)}`); continue; }
+    if (!r.ok) { failures.push(`${basenameAnyPath(src)}：${r.stderr.slice(-300)}`); continue; }
     try {
       const st = await stat(out);
-      outs.push({ file: out, url: `${target.urlBase}/${path.basename(out)}`, bytes: st.size, source: src, hadAudio: hadAudio.hasAudio });
+      outs.push({ file: out, url: `${target.urlBase}/${basenameAnyPath(out)}`, bytes: st.size, source: src, hadAudio: hadAudio.hasAudio });
     } catch (e: unknown) {
-      failures.push(`${path.basename(src)}：产物读取失败 ${e instanceof Error ? e.message : String(e)}`);
+      failures.push(`${basenameAnyPath(src)}：产物读取失败 ${e instanceof Error ? e.message : String(e)}`);
     }
   }
 
@@ -2406,11 +2559,11 @@ async function mediaNormalize(
 // 工程读写走 services/clip-store.ts 的**唯一出口**（与 routes/clip.ts 共用），
 // 两条入口各自拼路径必然漂移 → 表现为「AI 改的工程 UI 看不到」且两边都不报错。
 async function loadClipProject(conversationId?: string): Promise<ClipProject | null> {
-  return readClipProject(conversationId);
+  return readClipProjectOnSurface(conversationId);
 }
 
 async function saveClipProject(conversationId: string | undefined, project: ClipProject): Promise<string> {
-  return writeClipProject(conversationId, project);
+  return writeClipProjectOnSurface(conversationId, project);
 }
 
 /** 环境变量只作为强制开关；>1 视频轨或 compound 已由 planClipRender 自动识别。 */
@@ -2961,18 +3114,17 @@ export async function clipProjectTool(
 
     const { durations, hasAudio, images } = await probeClipSegments(ff.ffprobe, cur);
     const target = mediaTarget({ conversationId, kind: 'videos' });
-    await mkdir(target.dir, { recursive: true });
+    await mkdirAdapter(target.dir);
     const nameArg = str(args, 'output').trim();
     const safeName = nameArg && /^[A-Za-z0-9._-]+$/.test(nameArg) ? nameArg : `clip-${Date.now()}.mp4`;
-    const outFile = path.join(target.dir, safeName);
-    const workDir = path.join(tmpdir(), `yz-clip-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-    await mkdir(workDir, { recursive: true });
+    const outFile = joinAnyPath(target.dir, safeName);
+    const workDir = await makeTempWorkDir('clip-render');
 
     // BGM 文件校验：不存在就当没配（ne 明确告知，不静默）
     let bgmFile: string | undefined;
     let bgmNote = '';
     if (cur.bgm) {
-      const c = requireLocalFile(cur.bgm.file, 'bgm.file');
+      const c = await requireLocalFileOnSurface(cur.bgm.file, 'bgm.file');
       if (c.ok) bgmFile = c.file;
       else bgmNote = `（BGM 文件不可用已跳过：${c.error}）`;
     }
@@ -3014,6 +3166,8 @@ export async function clipProjectTool(
       ...(bgmFile ? { bgmFile } : {}),
       imageFiles: images,
       fast: args.preview === true,
+      compoundCacheDir: joinAnyPath(workDir, 'compounds'),
+      hostFilesystemDisabled: !!currentDeviceExecution()?.capabilities.filesystem,
       ...(qArg ? { quality: qArg as 'low' | 'std' | 'high' } : {}),
       hwEncoder: hw,
     };
@@ -3025,8 +3179,8 @@ export async function clipProjectTool(
     try {
       // 落中间文本（concat 清单 / SRT / ASS）—— 纯函数层不写磁盘
       for (const a of assets) {
-        await mkdir(path.dirname(a.file), { recursive: true });
-        await writeFile(a.file, a.content, 'utf8');
+        await mkdirAdapter(dirnameAnyPath(a.file));
+        await writeAdapterText(a.file, a.content);
       }
       let ran = await runRenderPlan(ff.ffmpeg, steps);
       // ★ 硬件编码失败（驱动/显存/不支持该像素格式）→ 自动回退 CPU 重跑一次。
@@ -3037,8 +3191,8 @@ export async function clipProjectTool(
           planned = retry;
           ({ steps, assets, totalDuration, cover } = retry.plan);
           for (const a of assets) {
-            await mkdir(path.dirname(a.file), { recursive: true });
-            await writeFile(a.file, a.content, 'utf8');
+            await mkdirAdapter(dirnameAnyPath(a.file));
+            await writeAdapterText(a.file, a.content);
           }
           ran = await runRenderPlan(ff.ffmpeg, steps);
           hwUsed = null;
@@ -3055,12 +3209,12 @@ export async function clipProjectTool(
         if (cr.ok) coverFile = cover.out;
         else coverNote = `（封面导出失败：${(cr.stderr || cr.error || '').slice(-200)}）`;
       }
-      const st = await stat(outFile);
+      const st = await adapterFileStat(outFile);
       // 落工程（渲染成功与否，编辑都已保存）
       await saveClipProject(conversationId, cur);
       return ok(JSON.stringify({
         ok: true, type: 'video', engine: 'ffmpeg', source: ff.source,
-        url: `${target.urlBase}/${path.basename(outFile)}`, file: outFile, bytes: st.size,
+        url: `${target.urlBase}/${basenameAnyPath(outFile)}`, file: outFile, bytes: st?.size || 0,
         duration: totalDuration,
         clips: cur.clips.length, texts: cur.texts.length,
         steps: steps.length,
@@ -3071,7 +3225,7 @@ export async function clipProjectTool(
       return fail(`渲染异常：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       // 临时目录清空失败不该让整个渲染报失败（老规矩：清理必须 try/catch）
-      try { await rm(workDir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+      await cleanupTempWorkDir(workDir);
       try { await matteCleanup?.(); } catch { /* 抠像缓存清理失败不影响结果 */ }
     }
   }
@@ -3082,7 +3236,7 @@ export async function clipProjectTool(
     if (!cur.clips.length) return fail('工程里没有片段');
     const bgmFile = String(args.bgmFile ?? cur.bgm?.file ?? '').trim();
     if (!bgmFile) return fail('还没有 BGM —— 卡点要基于一首音乐，先 op=set_bgm');
-    const c0 = requireLocalFile(bgmFile, 'bgmFile');
+    const c0 = await requireLocalFileOnSurface(bgmFile, 'bgmFile');
     if (!c0.ok) return fail(c0.error);
 
     const txType = String(args.beatTransition ?? '').trim();
@@ -3125,7 +3279,7 @@ export async function clipProjectTool(
   // ★ 为什么在执行器层而不是 applyClipOp：配方存储是文件 IO。
   //   套用本身是纯函数（services/clip-recipes.ts 的 applyRecipe），这里只负责读文件、落工程。
   if (op === 'list_recipes') {
-    const { recipes, errors } = listAllRecipes();
+    const { recipes, errors } = await listAllRecipesOnSurface();
     return ok(JSON.stringify({
       ok: true,
       recipes: recipes.map((r) => ({
@@ -3150,7 +3304,7 @@ export async function clipProjectTool(
     const id = String(args.recipe ?? '').trim();
     if (!id) return fail('apply_recipe 需要 recipe（配方 id，先用 op=list_recipes 看清单）');
     if (!cur) return fail('当前会话还没有剪辑工程（先 op=create + add_clip）');
-    const recipe = findRecipe(id);
+    const recipe = await findRecipeOnSurface(id);
     if (!recipe) return fail(`找不到配方：${id}（用 op=list_recipes 查看可用 id）`);
     const params = (args.params && typeof args.params === 'object' ? args.params : {}) as Record<string, unknown>;
     const applied = applyRecipe(cur, recipe, params);
@@ -3165,7 +3319,7 @@ export async function clipProjectTool(
   }
 
   if (op === 'save_recipe') {
-    const r = saveCustomRecipe({
+    const r = await saveCustomRecipeOnSurface({
       id: args.recipe ?? args.id,
       name: args.name,
       desc: args.description ?? args.desc,
@@ -3183,7 +3337,7 @@ export async function clipProjectTool(
   if (op === 'delete_recipe') {
     const id = String(args.recipe ?? args.id ?? '').trim();
     if (!id) return fail('delete_recipe 需要 recipe（配方 id）');
-    const r = deleteCustomRecipe(id);
+    const r = await deleteCustomRecipeOnSurface(id);
     if (!r.ok) return fail(r.error);
     return ok(JSON.stringify({ ok: true, note: `配方 ${id} 已删除` }));
   }
@@ -3380,7 +3534,7 @@ export async function clipProjectTool(
     if (patchLut?.file) lutFiles.push(String(patchLut.file));
     for (const f of lutFiles) {
       if (!/\.cube$/i.test(f)) return fail(`LUT 必须是 .cube 文件：${f}`);
-      if (!existsSync(f)) return fail(`LUT 文件不存在：${f}（先确认路径，或让用户重新选择）`);
+      if (!(await adapterFileExists(f))) return fail(`LUT 文件不存在：${f}（先确认路径，或让用户重新选择）`);
     }
   }
 
@@ -3393,7 +3547,7 @@ export async function clipProjectTool(
       const ff = await resolveFfmpeg();
       if (!ff.ok) return fail(ffmpegMissingHint(ff));
       const target = mediaTarget({ conversationId, kind: 'images' });
-      await mkdir(target.dir, { recursive: true });
+      await mkdirAdapter(target.dir);
       const resolved: Array<Record<string, unknown>> = [];
       for (let i = 0; i < raw.length; i++) {
         const item = raw[i] || {};
@@ -3401,7 +3555,7 @@ export async function clipProjectTool(
         if (!sid) { resolved.push(item); continue; }
         const def = stickerById(sid);
         if (!def) return fail(`未知贴纸：${sid}（可选：${STICKER_LIBRARY.map((s) => s.id).join(' / ')}）`);
-        const out = path.join(target.dir, `sticker-${def.id}-${Date.now()}-${i}.png`);
+        const out = joinAnyPath(target.dir, `sticker-${def.id}-${Date.now()}-${i}.png`);
         const r = await runCmd(ff.ffmpeg, stickerArgs(def, out), { timeoutMs: 60000, maxBuffer: 4 * 1024 * 1024 });
         if (!r.ok) return fail(`贴纸生成失败（${sid}）：${(r.stderr || r.error || '').slice(-500)}`);
         resolved.push({ ...item, file: out });
@@ -3444,7 +3598,7 @@ async function probeJianyingMedia(ffprobe: string, project: ClipProject): Promis
   for (let i = 0; i < filesArr.length; i += CONC) {
     const batch = filesArr.slice(i, i + CONC);
     await Promise.all(batch.map(async (file) => {
-      const check = requireLocalFile(file, '素材');
+      const check = await requireLocalFileOnSurface(file, '素材');
       if (!check.ok) { out[file] = {}; return; }
       try {
         const info = await probeMedia(ffprobe, check.file);
@@ -3510,7 +3664,7 @@ async function clipJianyingTool(
       sinceMinutes,
       limit: Math.max(1, Math.min(100, Number(args.limit) || 20)),
     });
-    const matched = hint ? all.filter((f) => f.name.includes(hint) || path.dirname(f.file).includes(hint)) : all;
+    const matched = hint ? all.filter((f) => f.name.includes(hint) || dirnameAnyPath(f.file).includes(hint)) : all;
     const files = matched.length ? matched : all;
     return ok(JSON.stringify({
       ok: true,
@@ -3599,13 +3753,13 @@ async function mediaSrtGenerate(
   if (!built.ok) return fail(built.error);
   try {
     const target = mediaTarget({ conversationId, kind: 'files' });
-    await mkdir(target.dir, { recursive: true });
-    const file = path.join(target.dir, `subtitle-${Date.now()}.srt`);
+    await mkdirAdapter(target.dir);
+    const file = joinAnyPath(target.dir, `subtitle-${Date.now()}.srt`);
     // SRT 播放器普遍按 UTF-8 解析；显式写 UTF-8（Windows 默认编码会导致中文乱码）
-    await writeFile(file, built.srt, 'utf8');
+    await writeAdapterText(file, built.srt);
     return ok(JSON.stringify({
       ok: true, type: 'file', kind: 'srt', cues: built.count,
-      url: `${target.urlBase}/${path.basename(file)}`, file,
+      url: `${target.urlBase}/${basenameAnyPath(file)}`, file,
     }));
   } catch (e: unknown) {
     return fail(`字幕落盘失败：${e instanceof Error ? e.message : String(e)}`);
@@ -3690,7 +3844,7 @@ async function mediaComposeMusic(
     type: 'audio',
     engine: 'local-synth',
     file: out.file,
-    url: `${target.urlBase}/${encodeURIComponent(path.basename(out.file))}`,
+    url: `${target.urlBase}/${encodeURIComponent(basenameAnyPath(out.file))}`,
     bytes: out.bytes,
     duration: out.duration,
     audioSeconds: out.audioSeconds,
@@ -3756,14 +3910,14 @@ async function mediaSfx(
 
   const target = mediaTarget({ conversationId, kind: 'audios' });
   await mkdir(target.dir, { recursive: true });
-  const file = path.join(target.dir, `sfx-${item.id}-${Date.now()}.m4a`);
+  const file = joinAnyPath(target.dir, `sfx-${item.id}-${Date.now()}.m4a`);
   const r = await runCmd(ffmpeg, [
     '-y', '-v', 'error', ...item.input,
     '-af', item.af, '-t', String(item.maxSec),
     '-c:a', 'aac', '-ar', '44100', '-ac', '2', file,
   ], { timeoutMs: 60000, maxBuffer: 2 * 1024 * 1024 });
   if (!r.ok) return fail(`生成失败：${(r.stderr || r.error).slice(-200)}`);
-  const name = path.basename(file);
+  const name = basenameAnyPath(file);
   return ok(JSON.stringify({
     ok: true, type: 'audio', id: item.id, label: item.label, group: item.group,
     file, url: `${target.urlBase}/${encodeURIComponent(name)}`, maxSec: item.maxSec,
@@ -3806,7 +3960,7 @@ async function mediaGenerateMusic(
     baseName: typeof args.title === 'string' ? args.title : undefined,
   });
   if (!out.ok || !out.file) return fail(out.error || '音乐生成失败');
-  const name = path.basename(out.file);
+  const name = basenameAnyPath(out.file);
   return ok(JSON.stringify({
     ok: true,
     type: 'audio',
@@ -3833,13 +3987,12 @@ async function mediaCompose(
   if (!ff.ok) return fail(ffmpegMissingHint(ff));
 
   const target = mediaTarget({ conversationId, kind: 'videos' });
-  const tmpDir = path.join(tmpdir(), `yz-compose-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
-  await mkdir(target.dir, { recursive: true });
-  await mkdir(tmpDir, { recursive: true });
+  const tmpDir = await makeTempWorkDir('compose');
+  await mkdir(target.dir);
 
   const nameArg = str(args, 'output').trim();
   const safeName = nameArg && /^[A-Za-z0-9._-]+$/.test(nameArg) ? nameArg : `composed-${Date.now()}.mp4`;
-  const outFile = path.join(target.dir, safeName);
+  const outFile = joinAnyPath(target.dir, safeName);
 
   try {
     let r: { ok: boolean; stderr: string };
@@ -3854,7 +4007,7 @@ async function mediaCompose(
         files.push(c.file);
       }
       // concat demuxer 的路径转义：单引号内嵌需写成 '\''，Windows 反斜杠需转正斜杠
-      const listFile = path.join(tmpDir, 'concat.txt');
+      const listFile = joinAnyPath(tmpDir, 'concat.txt');
       const body = files.map((f) => `file '${f.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`).join('\n');
       await writeFile(listFile, body, 'utf8');
       // -c copy 直拼（要求各段参数一致；不一致会明确报错，不静默转码降质）
@@ -3946,7 +4099,7 @@ async function mediaCompose(
         });
         if (!built.ok) return fail(built.error);
         // ASS 落在 tmpDir（用完随目录清理），路径要走 filtergraph 转义
-        const assFile = path.join(tmpDir, `subs-${Date.now()}.ass`);
+        const assFile = joinAnyPath(tmpDir, `subs-${Date.now()}.ass`);
         await writeFile(assFile, built.ass, 'utf8');
         vf = `subtitles='${escFilterPath(assFile)}'`;
       } else {
@@ -4018,10 +4171,12 @@ async function mediaCompose(
     const size = (await stat(outFile)).size;
     return ok(JSON.stringify({
       ok: true, type: 'video', engine: 'ffmpeg', source: ff.source,
-      url: `${target.urlBase}/${path.basename(outFile)}`, file: outFile, bytes: size,
+      url: `${target.urlBase}/${basenameAnyPath(outFile)}`, file: outFile, bytes: size,
     }));
   } catch (e: unknown) {
     return fail(`合成失败：${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    await cleanupTempWorkDir(tmpDir);
   }
 }
 
@@ -4174,7 +4329,7 @@ async function mediaEdit(
     const tg = mediaTarget({ conversationId, kind });
     await mkdir(tg.dir, { recursive: true });
     const base = nameOk ? nameArg.replace(/\.[a-z0-9]+$/i, '') : `${op}-${Date.now()}`;
-    return { tg, file: path.join(tg.dir, `${base}${ext}`) };
+    return { tg, file: joinAnyPath(tg.dir, `${base}${ext}`) };
   };
   const VIDEO_EXT = /\.(mp4|webm|mov|m4v|mkv|avi|flv)$/i;
 
@@ -4575,7 +4730,7 @@ async function mediaEdit(
       cmd.push(out.file);
       r = await runFfmpeg(ff.ffmpeg, cmd, 900000);
       if (!r.ok) return fail(`格式转换失败（${path.extname(src.file)} → .${toRaw}）：${r.stderr}`);
-      note = `${path.basename(src.file)} → ${path.basename(out.file)}`;
+      note = `${basenameAnyPath(src.file)} → ${basenameAnyPath(out.file)}`;
     } else if (op === 'audio_fx') {
       // 音频效果：降噪 / 变声 / 混响 / 电话音 / 收音机 —— 走效果库 AUDIO_EFFECTS
       const m = requireLocalFile(args.media, 'media');
@@ -4610,7 +4765,7 @@ async function mediaEdit(
       ok: true,
       type: isImage ? 'image' : isAudio ? 'audio' : 'video',
       engine: 'ffmpeg', op, source: ff.source,
-      url: `${out.tg.urlBase}/${path.basename(out.file)}`,
+      url: `${out.tg.urlBase}/${basenameAnyPath(out.file)}`,
       file: out.file, bytes: st.size,
       ...(note ? { note } : {}),
     }));
@@ -4787,10 +4942,10 @@ async function mediaGenerateVideoOnce(
     if (buf.length > 0) {
       const target = mediaTarget({ conversationId, kind: 'videos' });
       await mkdir(target.dir, { recursive: true });
-      const file = path.join(target.dir, `video-${Date.now()}${extFromUrl(remoteUrl, '.mp4')}`);
+      const file = joinAnyPath(target.dir, `video-${Date.now()}${extFromUrl(remoteUrl, '.mp4')}`);
       await writeFile(file, buf);
       localFile = file;
-      localUrl = `${target.urlBase}/${path.basename(file)}`;
+      localUrl = `${target.urlBase}/${basenameAnyPath(file)}`;
     }
   } catch (e: unknown) {
     logger.warn(`[media] 生视频产物落盘失败（来源：${remoteUrl ? '远端地址' : '上游直出'}）：${e instanceof Error ? e.message : String(e)}`);
@@ -4847,10 +5002,10 @@ async function mediaVideoStatus(args: Record<string, unknown>, userId?: string |
           if (buf && buf.length > 0) {
             const target = mediaTarget({ conversationId, kind: 'videos' });
             await mkdir(target.dir, { recursive: true });
-            const file = path.join(target.dir, `video-${Date.now()}${extFromUrl(remoteUrl, '.mp4')}`);
+            const file = joinAnyPath(target.dir, `video-${Date.now()}${extFromUrl(remoteUrl, '.mp4')}`);
             await writeFile(file, buf);
             localFile = file;
-            localUrl = `${target.urlBase}/${path.basename(file)}`;
+            localUrl = `${target.urlBase}/${basenameAnyPath(file)}`;
           }
         } catch { /* 补落盘失败不影响状态查询结果 */ }
       }
@@ -4880,9 +5035,16 @@ export async function executeApiTool(
   conversationId?: string,
   /** 当前会话工作目录：代码语义检索等工具用它解析相对路径（调用方算好直接传，core 同一取向） */
   workspaceDir?: string | null,
+  /** 服务端派生的执行域；托管网络版强制固定到用户受管工作区。 */
+  executionProfile?: ExecutionProfile,
 ): Promise<MpcToolExecutionResult> {
   try {
     name = canonicalToolName(name);
+    const effectiveProfile = executionProfile || getExecutionProfile();
+    const hosted = isHostedNetworkProfile(effectiveProfile);
+    const effectiveWorkspaceDir = hosted
+      ? (workspaceDir || hostedWorkspaceRootForUser(userId || 'guest'))
+      : (workspaceDir || serverState.workspaceDir || null);
     switch (name) {
       // ── 任务看板（议题层）──────────────────────────────────────────────
       // 闸门全在 services/task-board.ts：这里只把「谁在哪个会话/哪个目录」交下去。
@@ -4919,7 +5081,9 @@ export async function executeApiTool(
         return ok(boardClaimIssue(uid, str(args, 'issue'), {
           agentId,
           conversationId,
-          workspacePath: str(args, 'workspacePath') || workspaceDir || undefined,
+          workspacePath: hosted
+            ? (effectiveWorkspaceDir || undefined)
+            : (str(args, 'workspacePath') || effectiveWorkspaceDir || undefined),
           expectedVersion: args.expectedVersion === undefined ? undefined : Number(args.expectedVersion),
         }));
       }
@@ -4984,47 +5148,110 @@ export async function executeApiTool(
         }));
       }
       // Agent
-      case 'api_agent_list':
-        return ok(db.prepare('SELECT id, name, description, type, version, is_public FROM agent ORDER BY created_at DESC').all());
-      case 'api_agent_get':
-        return ok(db.prepare('SELECT * FROM agent WHERE id = ?').get(str(args, 'id')) || null);
+      // ★ 归属与可见性必须与 `routes/agents.ts` / `services/mode-team-service.ts` 同口径
+      //   （owner ∪ is_public ∪ ACL）。2026-12-16 修两处真实缺陷：
+      //   ① create 的 INSERT **漏写 user_id** → 模型造出来的智能体对自己都查不到
+      //      （loadVisibleAgents 过滤 user_id），team_connect 直接报"智能体不存在、无权访问"
+      //      = 「一句话建群」在真机必然跑不通；
+      //   ② list/get/update/delete **无归属过滤** → multi 模式下能列出、改删他人智能体（越权）。
+      //   单机 guest 模式 uid 恒为 'guest'，行为不变（内置智能体就归 guest）。
+      case 'api_agent_list': {
+        const uid = requireUser(userId);
+        const visibleWhere = `(user_id = ? OR is_public = 1 OR ${aclExistsSql('agent', 'agent.id')})`;
+        try {
+          return ok(db.prepare(
+            `SELECT id, name, description, type, version, category, is_public, is_builtin
+               FROM agent WHERE ${visibleWhere}
+              ORDER BY is_default DESC, is_builtin DESC, created_at DESC`,
+          ).all(uid, uid, uid, uid, uid));
+        } catch {
+          // RBAC/ACL 表未就绪（单测/极简环境）：退化为 owner ∪ public，与团队视图同款兜底
+          return ok(db.prepare(
+            `SELECT id, name, description, type, version, category, is_public, is_builtin
+               FROM agent WHERE user_id = ? OR is_public = 1
+              ORDER BY is_default DESC, is_builtin DESC, created_at DESC`,
+          ).all(uid, uid));
+        }
+      }
+      case 'api_agent_get': {
+        const uid = requireUser(userId);
+        const row = db.prepare('SELECT * FROM agent WHERE id = ? AND (user_id = ? OR is_public = 1)')
+          .get(str(args, 'id'), uid, uid);
+        return row ? ok(row) : fail(`智能体不存在或不可见：${str(args, 'id')}`);
+      }
       case 'api_agent_create': {
+        const uid = requireUser(userId);
+        const name = str(args, 'name').trim();
+        if (!name) return fail('api_agent_create 的 name 为必填项');
         const id = uuid();
         const ts = Date.now();
+        // 一次建好就可用：挂载入参直接写进对应列（省一轮 api_agent_mount），
+        // mode 写进 config_json（团队搜索按 mode 加权，`parseMode` 读的就是这里）。
+        const cfg = obj(args, 'config');
+        const mode = str(args, 'mode');
+        if (mode && !cfg.mode) cfg.mode = mode;
         db.prepare(
-          `INSERT INTO agent (id, name, description, system_prompt, type, workflow_json, inputs_schema_json, config_json, is_public, version, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, '{"nodes":[],"edges":[]}', ?, ?, 0, 1, ?, ?)`,
+          `INSERT INTO agent (id, user_id, name, description, system_prompt, type, workflow_json, inputs_schema_json, config_json,
+                              agent_kind, category, builtin_tool_ids, custom_tool_ids, mcp_tool_mounts, skill_ids, sub_agent_ids,
+                              is_public, version, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, '{"nodes":[],"edges":[]}', ?, ?, ?, ?, ?, ?, '[]', ?, ?, 0, 1, ?, ?)`,
         ).run(
           id,
-          str(args, 'name'),
+          uid,
+          name,
           str(args, 'description') || null,
           str(args, 'systemPrompt') || null,
           str(args, 'type') || 'harness',
           JSON.stringify(obj(args, 'inputsSchema') || {}),
-          JSON.stringify(obj(args, 'config') || {}),
+          JSON.stringify(cfg),
+          str(args, 'agentKind') === 'sub' ? 'sub' : 'main',
+          str(args, 'category') || null,
+          JSON.stringify(arr(args, 'builtinToolIds')),
+          JSON.stringify(arr(args, 'customToolIds')),
+          JSON.stringify(arr(args, 'skillIds')),
+          JSON.stringify(arr(args, 'subAgentIds')),
           ts,
           ts,
         );
-        return ok(db.prepare('SELECT * FROM agent WHERE id = ?').get(id));
+        const created = db.prepare('SELECT * FROM agent WHERE id = ?').get(id) as any;
+        return ok({
+          ...created,
+          note: `已创建智能体「${created?.name || name}」(id: \`${id}\`)，归属当前用户、立即可见。`
+            + `下一步：team_connect({targetAgentId:"${id}", accessMode:"interactive"}) 拉进当前会话团队，即可 call_agent 委派。`,
+        });
       }
       case 'api_agent_update': {
+        const uid = requireUser(userId);
         const id = str(args, 'id');
+        // 只许改本人的（内置/他人智能体走管理页），避免模型误改系统默认助理
+        const owned = db.prepare('SELECT id, name, is_builtin FROM agent WHERE id = ? AND user_id = ?').get(id, uid) as any;
+        if (!owned) return fail('智能体不存在或不属于当前用户（内置与他人创建的智能体请在管理页调整）');
         const sets: string[] = [];
         const vals: any[] = [];
         if (args.name !== undefined) { sets.push('name = ?'); vals.push(args.name); }
+        if (args.description !== undefined) { sets.push('description = ?'); vals.push(args.description); }
         if (args.systemPrompt !== undefined) { sets.push('system_prompt = ?'); vals.push(args.systemPrompt); }
+        if (!sets.length) return fail('没有要修改的字段（可传 name / description / systemPrompt）');
         sets.push('updated_at = ?');
         vals.push(Date.now(), id);
-        db.prepare(`UPDATE agent SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+        db.prepare(`UPDATE agent SET ${sets.join(', ')} WHERE id = ? AND user_id = ?`).run(...vals, uid);
         return ok(db.prepare('SELECT * FROM agent WHERE id = ?').get(id));
       }
-      case 'api_agent_delete':
-        db.prepare('DELETE FROM agent WHERE id = ?').run(str(args, 'id'));
-        return ok({ deleted: true });
-      case 'api_agent_mount': {
+      case 'api_agent_delete': {
+        const uid = requireUser(userId);
         const id = str(args, 'id');
+        const r = db.prepare('DELETE FROM agent WHERE id = ? AND user_id = ?').run(id, uid) as { changes?: number };
+        if (!Number(r?.changes || 0)) return fail('未删除：智能体不存在或不属于当前用户（内置/他人创建的不可由模型删除）');
+        return ok({ deleted: true, id });
+      }
+      case 'api_agent_mount': {
+        const uid = requireUser(userId);
+        const id = str(args, 'id');
+        // 同 update 口径：挂载改的是智能体本体（影响其全部会话），只许改自己的
+        const owned = db.prepare('SELECT id FROM agent WHERE id = ? AND user_id = ?').get(id, uid);
+        if (!owned) return fail('智能体不存在或不属于当前用户，不能改它的挂载配置');
         db.prepare(
-          `UPDATE agent SET builtin_tool_ids = ?, custom_tool_ids = ?, mcp_tool_mounts = ?, skill_ids = ?, sub_agent_ids = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE agent SET builtin_tool_ids = ?, custom_tool_ids = ?, mcp_tool_mounts = ?, skill_ids = ?, sub_agent_ids = ?, updated_at = ? WHERE id = ? AND user_id = ?`,
         ).run(
           JSON.stringify(arr(args, 'builtinToolIds')),
           JSON.stringify(arr(args, 'customToolIds')),
@@ -5033,6 +5260,7 @@ export async function executeApiTool(
           JSON.stringify(arr(args, 'subAgentIds')),
           Date.now(),
           id,
+          uid,
         );
         return ok(db.prepare('SELECT * FROM agent WHERE id = ?').get(id));
       }
@@ -5396,12 +5624,18 @@ export async function executeApiTool(
         db.prepare('DELETE FROM mcp_server WHERE id = ? AND user_id = ?').run(str(args, 'id'), requireUser(userId));
         return ok({ deleted: true });
       case 'api_mcp_tool_list': {
-        requireUser(userId);
-        return ok(db.prepare('SELECT * FROM mcp_tool WHERE mcp_server_id = ?').all(str(args, 'serverId')));
+        const uid = requireUser(userId);
+        const serverId = str(args, 'serverId');
+        const owned = db.prepare('SELECT id FROM mcp_server WHERE id = ? AND user_id = ?').get(serverId, uid);
+        if (!owned) return fail('MCP 服务不存在或无权访问');
+        return ok(db.prepare('SELECT * FROM mcp_tool WHERE mcp_server_id = ?').all(serverId));
       }
       case 'api_mcp_tool_toggle': {
-        requireUser(userId);
-        db.prepare('UPDATE mcp_tool SET enabled = ? WHERE mcp_server_id = ? AND name = ?').run(args.enabled ? 1 : 0, str(args, 'serverId'), str(args, 'toolName'));
+        const uid = requireUser(userId);
+        const serverId = str(args, 'serverId');
+        const owned = db.prepare('SELECT id FROM mcp_server WHERE id = ? AND user_id = ?').get(serverId, uid);
+        if (!owned) return fail('MCP 服务不存在或无权修改');
+        db.prepare('UPDATE mcp_tool SET enabled = ? WHERE mcp_server_id = ? AND name = ?').run(args.enabled ? 1 : 0, serverId, str(args, 'toolName'));
         return ok({ updated: true });
       }
 
@@ -5612,20 +5846,28 @@ export async function executeApiTool(
         db.prepare('DELETE FROM remote_marketplace WHERE id = ? AND user_id = ?').run(str(args, 'id'), requireUser(userId));
         return ok({ deleted: true });
       case 'api_marketplace_browse': {
-        requireUser(userId);
-        const source = db.prepare('SELECT * FROM remote_marketplace WHERE id = ?').get(str(args, 'sourceId')) as any;
+        const uid = requireUser(userId);
+        const source = db.prepare('SELECT * FROM remote_marketplace WHERE id = ? AND user_id = ?')
+          .get(str(args, 'sourceId'), uid) as any;
         if (!source) return fail('远程源不存在');
         const url = `${source.base_url.replace(/\/$/, '')}/api/marketplace/${source.type}s?page=${num(args, 'page', 1)}`;
-        const resp = await fetch(url);
+        const resp = await fetchOutbound(url, {}, {
+          profile: effectiveProfile,
+          label: '远程商城地址',
+        });
         return ok(await resp.json());
       }
       case 'api_marketplace_install': {
-        requireUser(userId);
-        const source = db.prepare('SELECT * FROM remote_marketplace WHERE id = ?').get(str(args, 'sourceId')) as any;
+        const uid = requireUser(userId);
+        const source = db.prepare('SELECT * FROM remote_marketplace WHERE id = ? AND user_id = ?')
+          .get(str(args, 'sourceId'), uid) as any;
         if (!source) return fail('远程源不存在');
         const itemId = str(args, 'itemId');
         const url = `${source.base_url.replace(/\/$/, '')}/api/marketplace/${source.type}s/${encodeURIComponent(itemId)}`;
-        const resp = await fetch(url);
+        const resp = await fetchOutbound(url, {}, {
+          profile: effectiveProfile,
+          label: '远程商城地址',
+        });
         const data = await resp.json();
         if (!data.success || !data.data) return fail('远程项目不存在');
         return ok(data.data);
@@ -5646,20 +5888,30 @@ export async function executeApiTool(
       case 'api_workspace_list_dir': {
         // ★ workspaceDir 基准统一为「会话工作目录 || 全局」（与另两个守卫 case 同一口径）：
         //   会话绑定了自己的工作目录时，允许根就该按它算 —— 此前这里只看全局，是漂移点。
-        const deny = await guardApiToolPaths('api_workspace_list_dir', args, workspaceDir, conversationId);
+        const deny = await guardApiToolPaths(
+          'api_workspace_list_dir', args, effectiveWorkspaceDir, conversationId, userId, effectiveProfile,
+        );
         if (deny) return fail(deny);
-        return ok(await listWorkspaceDir(str(args, 'path')));
+        return ok(await listWorkspaceDir(str(args, 'path'), effectiveWorkspaceDir));
       }
       case 'api_workspace_search_files':
-        // 只接受 pattern、不接受路径 → 天然限制在工作目录内，无需守卫
-        return ok(await searchWorkspaceFiles(str(args, 'pattern')));
+        // 只接受 pattern、不接受路径 → 固定在当前用户/会话工作目录内。
+        return ok(await searchWorkspaceFiles(str(args, 'pattern'), effectiveWorkspaceDir));
 
       case 'api_code_semantic_search': {
         // 语义代码检索（P1，2026-10-03）：embedding 管道接到代码库上
         const { searchWorkspaceCode } = await import('../services/code-index.js');
-        const root = str(args, 'path') || workspaceDir || serverState.workspaceDir || '';
+        const requestedRoot = str(args, 'path');
+        const root = requestedRoot
+          ? resolveAnyPath(
+              requestedRoot,
+              currentDeviceExecution()?.workspaceDir || effectiveWorkspaceDir || serverState.workspaceDir || process.cwd(),
+            )
+          : (effectiveWorkspaceDir || '');
         if (!root) return fail('未指定工作区（path），且当前会话没有工作目录。请先在会话里绑定工作目录。');
-        const deny = await guardApiToolPaths('api_code_semantic_search', args, workspaceDir, conversationId);
+        const deny = await guardApiToolPaths(
+          'api_code_semantic_search', args, effectiveWorkspaceDir, conversationId, userId, effectiveProfile,
+        );
         if (deny) return fail(deny);
         const sr = await searchWorkspaceCode(
           root,
@@ -5678,34 +5930,42 @@ export async function executeApiTool(
       case 'api_code_definition': {
         // 精确跳转定义（P2-5，tsserver）：AST 版 code_refs 在 re-export 场景停在转发行，
         // 本工具走语言服务直接命中实现行。只读。
-        const { tsserverDefinition, resolveTsserverPosition } = await import('../services/lsp-manager.js');
-        const root = workspaceDir || serverState.workspaceDir || '';
+        const { tsserverDefinitionOnSurface, resolveTsserverPosition } = await import('../services/lsp-manager.js');
+        const root = currentDeviceExecution()?.workspaceDir || effectiveWorkspaceDir || '';
         const rawFile = str(args, 'file');
         if (!rawFile) return fail('缺少 file 参数（要定位符号所在的文件）');
-        const deny = await guardApiToolPaths('api_code_definition', args, workspaceDir, conversationId);
+        const deny = await guardApiToolPaths(
+          'api_code_definition', args, effectiveWorkspaceDir, conversationId, userId, effectiveProfile,
+        );
         if (deny) return fail(deny);
-        const absFile = path.isAbsolute(rawFile) ? rawFile : path.resolve(root || process.cwd(), rawFile);
-        if (!existsSync(absFile)) return fail(`文件不存在：${absFile}`);
+        const absFile = isAnyAbsolutePath(rawFile) ? resolveAnyPath(rawFile) : resolveAnyPath(rawFile, root);
+        if (!(await adapterFileExists(absFile))) return fail(`文件不存在：${absFile}`);
         // 项目根：优先最近含 tsconfig.json / package.json 的祖先目录（tsserver 靠它加载项目）
-        let projRoot = root || path.dirname(absFile);
+        let projRoot = root || dirnameAnyPath(absFile);
         try {
-          let dir = path.dirname(absFile);
-          while (dir && dir !== path.dirname(dir)) {
-            if (existsSync(path.join(dir, 'tsconfig.json'))) { projRoot = dir; break; }
-            if (existsSync(path.join(dir, 'package.json'))) projRoot = dir;
-            dir = path.dirname(dir);
+          let dir = dirnameAnyPath(absFile);
+          while (dir && dir !== dirnameAnyPath(dir)) {
+            if (await adapterFileExists(joinAnyPath(dir, 'tsconfig.json'))) { projRoot = dir; break; }
+            if (await adapterFileExists(joinAnyPath(dir, 'package.json'))) projRoot = dir;
+            dir = dirnameAnyPath(dir);
           }
         } catch { /* 探测失败用会话工作目录兜底 */ }
-        const content = readFileSync(absFile, 'utf-8');
+        const content = await readAdapterText(absFile);
         const line = num(args, 'line', 0);
         const pos = resolveTsserverPosition(content, line, args.column != null ? num(args, 'column', 0) : null, str(args, 'symbol') || null);
         if ('error' in pos) return fail(pos.error);
-        const r = await tsserverDefinition(projRoot, absFile, line, pos.offset);
+        const r = await tsserverDefinitionOnSurface(projRoot, absFile, line, pos.offset);
         if (!r.ok) return fail(r.error);
         if (!r.defs.length) {
           return ok(`未找到定义（${absFile}:${line} offset ${pos.offset}）。可能该位置是关键字/字面量，或符号来自未加载的类型声明；也可用 code_refs 做启发式兜底。`);
         }
-        const rel = (f: string) => { try { return root && f.startsWith(root) ? path.relative(root, f) : f; } catch { return f; } };
+        const rel = (f: string) => {
+          try {
+            if (!root) return f;
+            const out = relativeAnyPath(root, f);
+            return out.startsWith('..') ? f : out;
+          } catch { return f; }
+        };
         const list = r.defs.map((d, i) => `${i + 1}. ${rel(d.file)}:${d.line}:${d.column}  ${d.preview}`).join('\n');
         return ok(`定义位置（tsserver 精确跳转，来自 ${rel(absFile)}:${line}）：\n${list}`);
       }
@@ -5852,9 +6112,9 @@ export async function executeApiTool(
         }));
       }
       case 'api_browser_memory_read': {
-        requireUser(userId);
+        const uid = requireUser(userId);
         const days = Math.min(Math.max(num(args, 'days', 3), 1), 30);
-        const overview = await readBrowserMemoryOverview(days);
+        const overview = await readBrowserMemoryOverview(days, uid);
         return ok(overview.content || overview.analysis
           ? overview
           : { days, content: '', analysis: null, note: `近 ${days} 天没有浏览器使用记录` });
@@ -5863,7 +6123,7 @@ export async function executeApiTool(
       // 领域经验档案（自进化经验层，.yan-zhi/experience/）：读=索引或单档案全文；写=追加/去重计数
       case 'api_experience_read': {
         requireUser(userId);
-        const { base } = resolveExperienceBase(conversationId, workspaceDir);
+        const { base } = resolveExperienceBase(conversationId, effectiveWorkspaceDir);
         const topic = str(args, 'topic');
         if (topic) {
           const file = readExperienceFile(base, topic);
@@ -5880,7 +6140,7 @@ export async function executeApiTool(
       }
       case 'api_experience_write': {
         requireUser(userId);
-        const { base } = resolveExperienceBase(conversationId, workspaceDir);
+        const { base } = resolveExperienceBase(conversationId, effectiveWorkspaceDir);
         const kind = (str(args, 'kind') || 'step') as ExperienceKind;
         const r = await appendExperienceEntry(base, {
           kind,
@@ -5895,8 +6155,8 @@ export async function executeApiTool(
       // 短信验证码中继（移动端同网回传）。只读；无记录时返回 null + 提示，
       // 便于模型向用户明确"没收到/已过期/未开启转发"而不是编一个验证码。
       case 'api_verification_code_latest': {
-        requireUser(userId);
-        const list = listVerificationCodes('guest', Math.min(Math.max(num(args, 'limit', 1), 1), 10));
+        const uid = requireUser(userId);
+        const list = listVerificationCodes(uid, Math.min(Math.max(num(args, 'limit', 1), 1), 10));
         if (!list.length) {
           return ok({
             code: null,
@@ -5913,8 +6173,8 @@ export async function executeApiTool(
         });
       }
       case 'api_verification_code_list': {
-        requireUser(userId);
-        const rows = listVerificationCodes('guest', Math.min(Math.max(num(args, 'limit', 10), 1), 50));
+        const uid = requireUser(userId);
+        const rows = listVerificationCodes(uid, Math.min(Math.max(num(args, 'limit', 10), 1), 50));
         return ok({
           count: rows.length,
           items: rows.map((r) => ({
@@ -5944,11 +6204,11 @@ export async function executeApiTool(
           name: str(args, 'name'),
           baseUrl: str(args, 'baseUrl'),
           capabilities: arr(args, 'capabilities') as string[],
-        }, userId));
+        }, requireUser(userId)));
       case 'api_peer_list':
-        return ok(listPeers());
+        return ok(listPeers(requireUser(userId)));
       case 'api_peer_ping':
-        return ok(pingPeer(str(args, 'nodeId')));
+        return ok(pingPeer(str(args, 'nodeId'), requireUser(userId)));
       case 'api_chat_send':
         return ok(sendPeerMessage({
           fromPeerId: str(args, 'fromPeerId'),
@@ -5956,9 +6216,14 @@ export async function executeApiTool(
           content: str(args, 'content') || undefined,
           file: args.file,
           senderName: str(args, 'senderName') || undefined,
-        }));
+        }, requireUser(userId)));
       case 'api_chat_poll':
-        return ok(pollPeerMessages(str(args, 'peerId'), num(args, 'since', 0), num(args, 'limit', 100)));
+        return ok(pollPeerMessages(
+          str(args, 'peerId'),
+          num(args, 'since', 0),
+          num(args, 'limit', 100),
+          requireUser(userId),
+        ));
 
       // 企业工作台：团队资源、集中式 MCP、工作节点与云工作区
       case 'api_enterprise_resources':
@@ -6072,7 +6337,7 @@ export async function executeApiTool(
           if (typeof rawFilePath !== 'string') return fail('filePath 必须是字符串路径');
           const filePath = rawFilePath.trim();
           if (filePath) {
-            const baseDir = (workspaceDir || serverState.workspaceDir || '').trim() || null;
+            const baseDir = (effectiveWorkspaceDir || '').trim() || null;
             if (!path.isAbsolute(filePath) && !baseDir) {
               return fail('未设置工作目录时 filePath 必须是绝对路径');
             }
@@ -6081,6 +6346,8 @@ export async function executeApiTool(
               args,
               baseDir,
               conversationId,
+              userId,
+              effectiveProfile,
             );
             if (deny) return fail(deny);
           }
@@ -6303,10 +6570,11 @@ export async function executeApiTool(
         const id = uuid();
         const now = Date.now();
         const isEnabled = args.enabled === undefined ? true : !!args.enabled;
+        const storedProfile = isHostedNetworkProfile(effectiveProfile) ? 'hosted_network' : 'local_desktop';
         db.prepare(
-          'INSERT INTO scheduled_task (id, user_id, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, enabled, task_type, runbook_id, runbook_name, runbook_version, runbook_inputs_json, runbook_approval_required, runbook_approval_json, rpa_script_id, rpa_script_name, rpa_script_version, rpa_inputs_json, last_run_at, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, NULL, ?, ?, ?)',
+          'INSERT INTO scheduled_task (id, user_id, execution_profile, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, enabled, task_type, runbook_id, runbook_name, runbook_version, runbook_inputs_json, runbook_approval_required, runbook_approval_json, rpa_script_id, rpa_script_name, rpa_script_version, rpa_inputs_json, last_run_at, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, ?, ?, NULL, ?, ?, ?)',
         ).run(
-          id, uid, name.trim(), prompt || null, cronExpr, intervalMinutes,
+          id, uid, storedProfile, name.trim(), prompt || null, cronExpr, intervalMinutes,
           ownConversationId(uid, str(args, 'conversationId')), str(args, 'agentId') || null,
           str(args, 'platformId') || null, str(args, 'modelId') || null, str(args, 'spaceId') || null,
           isEnabled ? 1 : 0, taskType,
@@ -6352,6 +6620,10 @@ export async function executeApiTool(
 
         const sets: string[] = [];
         const vals: any[] = [];
+        sets.push('execution_profile = ?');
+        vals.push(isHostedNetworkProfile(effectiveProfile) || existing.execution_profile === 'hosted_network'
+          ? 'hosted_network'
+          : 'local_desktop');
         if (args.name !== undefined) {
           if (!String(args.name).trim()) return fail('任务名称不能为空');
           sets.push('name = ?'); vals.push(String(args.name).trim());
@@ -6482,7 +6754,7 @@ export async function executeApiTool(
         const uid = requireUser(userId);
         const task = db.prepare('SELECT * FROM scheduled_task WHERE id = ? AND user_id = ?').get(str(args, 'id'), uid) as any;
         if (!task) return fail('任务不存在');
-        const result = await runScheduledTask(task);
+        const result = await runScheduledTask(task, effectiveProfile);
         if (!result.ok) return fail(result.error || '任务执行失败');
         return ok({ ...result, task: db.prepare('SELECT * FROM scheduled_task WHERE id = ?').get(task.id) });
       }
@@ -6688,7 +6960,7 @@ export async function executeApiTool(
         // ★ 可选值读**库 ∪ 内置**（loadEffectiveTaskTypes），不是内置的 TASK_TYPE_IDS：
         //   2026-10-14 配置表化后，用户/大模型自建的类型必须也能被这里接受 ——
         //   只认内置 ids 的话，模型建完类型再拿它设目录会被拒（"建了用不上"）。
-        const knownTypes = loadEffectiveTaskTypes();
+        const knownTypes = loadEffectiveTaskTypes(uid);
         if (raw && raw !== 'general' && !knownTypes.some((t) => t.id === raw)) {
           return fail(`未知的任务类型「${raw}」。可选值：${knownTypes.filter((t) => t.id !== 'general').map((t) => t.id).join('、')}（传 null 或空串表示改回通用；也可以先用 api_task_type_create 创建一个新类型）`);
         }
@@ -6719,7 +6991,12 @@ export async function executeApiTool(
       //   绑上智能体与技能、再 api_space_set_task_type 绑到目录 —— 应用内即时生效。
       // ★ 内置行保护放在路由层（统一口径），这里只做参数整理与结果收束。
       case 'api_task_type_list': {
-        const rows = db.prepare('SELECT * FROM task_type WHERE enabled = 1 ORDER BY sort_order ASC, id ASC').all() as any[];
+        const uid = requireUser(userId);
+        const rows = db.prepare(
+          `SELECT * FROM task_type
+            WHERE enabled = 1 AND (is_builtin = 1 OR user_id = ? OR (user_id IS NULL AND ? = 'guest'))
+            ORDER BY sort_order ASC, id ASC`,
+        ).all(uid, uid) as any[];
         const countSteps = (s?: string | null) => {
           if (!s) return 0;
           try { const v = JSON.parse(s); return Array.isArray(v) ? v.length : 0; } catch { return 0; }
@@ -6748,7 +7025,10 @@ export async function executeApiTool(
           return fail(`类型 key「${key}」已存在`);
         }
         const parentKey = args.parentKey ? String(args.parentKey) : null;
-        if (parentKey && !db.prepare('SELECT id FROM task_type WHERE key = ? AND enabled = 1').get(parentKey)) {
+        if (parentKey && !db.prepare(
+          `SELECT id FROM task_type WHERE key = ? AND enabled = 1
+             AND (is_builtin = 1 OR user_id = ? OR (user_id IS NULL AND ? = 'guest'))`,
+        ).get(parentKey, uid, uid)) {
           return fail(`父类型「${parentKey}」不存在`);
         }
         const steps = Array.isArray(args.steps) ? args.steps : [];
@@ -6769,11 +7049,15 @@ export async function executeApiTool(
         });
       }
       case 'api_task_type_update': {
+        const uid = requireUser(userId);
         const id = String(args.id || '').trim();
         if (!id) return fail('id 为必填项');
         const row = db.prepare('SELECT * FROM task_type WHERE id = ?').get(id) as any;
         if (!row) return fail('任务类型不存在');
         if (row.is_builtin) return fail('内置任务类型不可修改（可复制成自建类型）');
+        if (row.user_id !== uid && !(row.user_id == null && uid === 'guest')) {
+          return fail('无权修改其他用户的任务类型');
+        }
         const sets: string[] = [];
         const vals: any[] = [];
         const put = (col: string, v: any) => { sets.push(`${col} = ?`); vals.push(v); };
@@ -6783,23 +7067,42 @@ export async function executeApiTool(
         if (args.agentId !== undefined) put('agent_id', args.agentId ? String(args.agentId) : null);
         if (args.skillIds !== undefined) put('skill_ids_json', JSON.stringify(Array.isArray(args.skillIds) ? args.skillIds : []));
         if (args.steps !== undefined) put('steps_json', JSON.stringify(Array.isArray(args.steps) ? args.steps : []));
-        if (args.parentKey !== undefined) put('parent_key', args.parentKey ? String(args.parentKey) : null);
+        if (args.parentKey !== undefined) {
+          const parentKey = args.parentKey ? String(args.parentKey) : null;
+          if (parentKey && !db.prepare(
+            `SELECT id FROM task_type WHERE key = ? AND enabled = 1
+               AND (is_builtin = 1 OR user_id = ? OR (user_id IS NULL AND ? = 'guest'))`,
+          ).get(parentKey, uid, uid)) {
+            return fail(`父类型「${parentKey}」不存在`);
+          }
+          put('parent_key', parentKey);
+        }
         if (args.sortOrder !== undefined) put('sort_order', Number(args.sortOrder));
         if (!sets.length) return ok({ id, changed: false });
         put('updated_at', Date.now());
-        vals.push(id);
-        db.prepare(`UPDATE task_type SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+        vals.push(id, uid, uid);
+        db.prepare(
+          `UPDATE task_type SET ${sets.join(', ')}
+            WHERE id = ? AND (user_id = ? OR (user_id IS NULL AND ? = 'guest'))`,
+        ).run(...vals);
         return ok({ id, changed: true });
       }
       case 'api_task_type_delete': {
+        const uid = requireUser(userId);
         const id = String(args.id || '').trim();
         if (!id) return fail('id 为必填项');
         const row = db.prepare('SELECT * FROM task_type WHERE id = ?').get(id) as any;
         if (!row) return fail('任务类型不存在');
         if (row.is_builtin) return fail('内置任务类型不可删除');
+        if (row.user_id !== uid && !(row.user_id == null && uid === 'guest')) {
+          return fail('无权删除其他用户的任务类型');
+        }
         // 删父不删子：子类型上提为顶层
         db.prepare('UPDATE task_type SET parent_key = NULL, updated_at = ? WHERE parent_key = ?').run(Date.now(), row.key);
-        db.prepare('DELETE FROM task_type WHERE id = ?').run(id);
+        db.prepare(
+          `DELETE FROM task_type
+            WHERE id = ? AND (user_id = ? OR (user_id IS NULL AND ? = 'guest'))`,
+        ).run(id, uid, uid);
         return ok({ id, note: '已删除；其下的子类型已上提为顶层（不会被一起删掉）' });
       }
 
@@ -6960,7 +7263,7 @@ export async function executeApiTool(
         const imgPath = str(args, 'path');
         let buffer: Buffer | null = null;
         if (image) buffer = Buffer.from(image, 'base64');
-        else if (imgPath) buffer = await (await import('node:fs/promises')).readFile(imgPath);
+        else if (imgPath) buffer = await readAdapterBuffer(imgPath);
         if (!buffer) return fail('需提供 image(base64) 或 path 参数');
         // provider：本地 RapidOCR 优先，失败静默降级 tesseract（见 services/ocr.ts）
         const ocr = await runOcr(buffer, { lang: str(args, 'lang') || undefined });
@@ -6971,8 +7274,14 @@ export async function executeApiTool(
         const source = db.prepare('SELECT * FROM remote_marketplace WHERE id = ? AND user_id = ?').get(str(args, 'remoteSourceId'), uid) as any;
         if (!source) return fail('远程源不存在');
         const baseUrl = String(source.base_url).replace(/\/$/, '');
-        const resp = await fetch(`${baseUrl}/api/marketplace/tools/${encodeURIComponent(str(args, 'toolId'))}`);
-        const data = (await resp.json()) as any;
+        const resp = await fetchOutbound(
+          `${baseUrl}/api/marketplace/tools/${encodeURIComponent(str(args, 'toolId'))}`,
+          {},
+          { profile: effectiveProfile, label: '远程商城地址' },
+        );
+        if (!resp.ok) return fail(`远程商城返回 HTTP ${resp.status}`);
+        const raw = await readResponseBytesLimited(resp, 4 * 1024 * 1024);
+        const data = JSON.parse(raw.toString('utf8')) as any;
         if (!data.success || !data.data) return fail('远程工具不存在');
         const t = data.data;
         const id = uuid();
@@ -7051,7 +7360,7 @@ export async function executeApiTool(
       case 'api_media_normalize':
         return await mediaNormalize(args, conversationId);
       case 'api_artifact_save':
-        return await artifactSave(args, conversationId);
+        return await artifactSave(args, conversationId, userId);
 
       default:
         return fail(`未实现的 API 工具: ${name}`);
@@ -7110,7 +7419,7 @@ async function mediaSingWithAcestep(
       const art = resolveArtifactDirFor({ conversationId, category: 'deliverable' });
       if (art?.dir) {
         const fileName = `song_${Date.now()}.flac`;
-        const dest = path.join(art.dir, fileName);
+        const dest = joinAnyPath(art.dir, fileName);
         await copyFile(r.file, dest);
         outPath = dest;
       }
@@ -7502,35 +7811,37 @@ function pluginInfo(p: any) {
   return { manifest: p.manifest, state: p.state, error: p.error, config: p.config, source: p.source };
 }
 
-async function listWorkspaceDir(dirPath: string) {
-  const root = path.resolve(dirPath || serverState.workspaceDir || process.cwd());
-  const entries = await readdir(root, { withFileTypes: true });
-  return Promise.all(
-    entries.map(async (entry) => {
-      const full = path.join(root, entry.name);
-      const info = await stat(full).catch(() => null);
-      return {
-        name: entry.name,
-        path: full,
-        isDir: info?.isDirectory() ?? false,
-      };
-    }),
-  );
+async function listWorkspaceDir(dirPath: string, workspaceDir?: string | null) {
+  const base = resolveAnyPath(workspaceDir || serverState.workspaceDir || process.cwd());
+  const root = resolveAnyPath(dirPath || '.', base);
+  const fsAdapter = getPlatformAdapter().fs;
+  if (fsAdapter.listDirEntries) return await fsAdapter.listDirEntries(root);
+  const entries = await fsAdapter.readDir(root);
+  return await Promise.all(entries.map(async (name) => {
+    const full = joinAnyPath(root, name);
+    const info = await fsAdapter.stat?.(full).catch(() => null);
+    return { name, path: full, isDir: info?.isDir ?? false };
+  }));
 }
 
-async function searchWorkspaceFiles(pattern: string) {
+async function searchWorkspaceFiles(pattern: string, workspaceDir?: string | null) {
   if (!pattern) return [];
-  const root = serverState.workspaceDir || process.cwd();
+  const root = resolveAnyPath(workspaceDir || serverState.workspaceDir || process.cwd());
   const needle = pattern.replace(/\\/g, '/').toLowerCase();
   const results: string[] = [];
+  const fsAdapter = getPlatformAdapter().fs;
   async function walk(dir: string, depth: number) {
     if (depth > 5 || results.length >= 200) return;
-    const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+    const entries = fsAdapter.listDirEntries
+      ? await fsAdapter.listDirEntries(dir).catch(() => [])
+      : await fsAdapter.readDir(dir).catch(() => []).then((names) => names.map((name) => ({
+          name, path: joinAnyPath(dir, name), isDir: false,
+        })));
     for (const entry of entries) {
-      const full = path.join(dir, entry.name);
-      const rel = full.replace(root + path.sep, '').replace(/\\/g, '/');
+      const full = entry.path || joinAnyPath(dir, entry.name);
+      const rel = relativeAnyPath(root, full).replace(/\\/g, '/');
       if (rel.toLowerCase().includes(needle)) results.push(rel);
-      if (entry.isDirectory()) await walk(full, depth + 1);
+      if (entry.isDir) await walk(full, depth + 1);
     }
   }
   await walk(root, 0);

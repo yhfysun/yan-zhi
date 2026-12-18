@@ -87,10 +87,10 @@ beforeAll(async () => {
 });
 
 /** 挂载组件到真实 DOM，返回容器（每个用例独立挂载，避免互相污染） */
-async function mount(): Promise<HTMLElement> {
+async function mount(extraProps: Record<string, any> = {}): Promise<HTMLElement> {
   const host = document.createElement('div');
   document.body.appendChild(host);
-  app = createApp(PlatformDetail, { platformId: 'p1', embedded: true });
+  app = createApp(PlatformDetail, { platformId: 'p1', embedded: true, ...extraProps });
   for (const [k, c] of Object.entries(Icons)) app.component(k, c as any);
   app.use(ElementPlus);
   app.use(createPinia());
@@ -233,5 +233,21 @@ describe('PlatformDetail 真挂载 · 管理入口可见性（内置 preset 平�
     const host = await mount();
     expect(host.querySelector('.header-actions-desktop')).toBeTruthy();
     expect(host.querySelector('.add-card')).toBeTruthy();
+  });
+});
+
+describe('PlatformDetail 真挂载 · 拉取后同步外层平台计数', () => {
+  it('拉取远程模型成功会发出 models-changed', async () => {
+    const onModelsChanged = vi.fn();
+    const host = await mount({ onModelsChanged });
+    const button = [...host.querySelectorAll('.header-actions-desktop button')]
+      .find((node) => node.textContent?.includes('拉取远程模型')) as HTMLButtonElement | undefined;
+    expect(button).toBeTruthy();
+
+    button!.click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await nextTick();
+
+    expect(onModelsChanged).toHaveBeenCalledTimes(1);
   });
 });

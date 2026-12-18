@@ -44,7 +44,7 @@
           </button>
         </div>
         <div class="drc-plan-foot">
-          <strong>当前由 AI 主导</strong>
+          <strong>工作形态进行中</strong>
           <span>批量执行前会停下来等待批准。</span>
         </div>
       </aside>
@@ -68,7 +68,7 @@
             <strong>{{ context ? `${context.projectTitle} · ${context.episodeTitle}` : '尚未选择作品' }}</strong>
             <p>{{ context
               ? `当前镜头 ${context.shotTitle}，${context.pendingShotCount} 个镜头尚未通过。建议先完成当前阶段审阅，再批量执行。`
-              : '从人工主导的作品库选择作品，切回 AI 主导后即可继续。' }}</p>
+              : '从审查形态的作品库选择作品，切回工作形态后即可继续。' }}</p>
           </div>
           <div class="drc-brief-actions">
             <button type="button" class="drc-secondary" :disabled="!context" @click="emit('takeover')">
@@ -96,7 +96,7 @@
                 <strong>{{ context ? '导演会先把动作变成可审提案' : '选择作品后开始导演运行' }}</strong>
                 <span>{{ context
                   ? '计划、预算和影响镜头会先显示在这里；批准后才进入批量执行。'
-                  : '人工工作区会保持挂载，切换模式不会丢失当前项目。' }}</span>
+                  : '审查形态会保持挂载，切换形态不会丢失当前项目。' }}</span>
               </div>
             </template>
           </ChatMessageList>
@@ -144,8 +144,8 @@
         <div v-else class="drc-work-empty">
           <MousePointerClick :size="22" />
           <strong>还没有当前镜头</strong>
-          <span>先切到人工主导，从作品库打开一部短剧。</span>
-          <button type="button" @click="emit('takeover')">打开人工工作台</button>
+          <span>先切到审查形态，从作品库打开一部短剧。</span>
+          <button type="button" @click="emit('takeover')">进入审查形态</button>
         </div>
       </aside>
     </div>

@@ -42,7 +42,7 @@ describe('api_artifact_save · 工具契约', () => {
   it('工具已进入执行白名单与 switch 分发', () => {
     expect(EXECUTOR).toMatch(/'api_artifact_save'/);
     expect(EXECUTOR).toMatch(/case 'api_artifact_save':/);
-    expect(EXECUTOR).toMatch(/return await artifactSave\(args, conversationId\)/);
+    expect(EXECUTOR).toMatch(/return await artifactSave\(args, conversationId, userId\)/);
   });
 
   it('产物进入媒体登记钩子，并返回本地 file + 预览 url', () => {

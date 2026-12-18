@@ -1,10 +1,7 @@
-import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { promisify } from 'node:util';
-
-const execFileAsync = promisify(execFile);
+import { getPlatformAdapter } from '@yan-zhi/core';
 
 export const LEARNING_EDGE_VOICE = 'en-US-JennyNeural';
 
@@ -96,7 +93,13 @@ async function statOutput(outFile: string): Promise<{ file: string; bytes: numbe
   return { file: outFile, bytes: info.size, voice: LEARNING_EDGE_VOICE };
 }
 
-const DEFAULT_RUNNER: BundledEdgeRunner = (exe, args, opts) => execFileAsync(exe, args, opts);
+const DEFAULT_RUNNER: BundledEdgeRunner = async (exe, args, opts) => {
+  const shell = getPlatformAdapter().shell;
+  if (!shell) throw new Error('当前平台不支持英文语音命令执行');
+  const r = await shell.exec(exe, args, { timeout: opts.timeout });
+  if (r.exitCode !== 0) throw new Error(r.stderr || r.stdout || `exit=${r.exitCode}`);
+  return { stdout: r.stdout, stderr: r.stderr };
+};
 
 /**
  * 用随包 Python edge-tts 合成英文。

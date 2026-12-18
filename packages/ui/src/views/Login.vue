@@ -1,25 +1,46 @@
 ﻿<template>
-  <div v-if="authReady" class="auth-page">
+  <div v-if="authReady" class="auth-page" :style="pageStyle">
     <!-- 返回上一页（桌面端无侧栏可点，进入登录页后需手动返回入口） -->
-    <button class="auth-back" type="button" @click="goBack" aria-label="返回">
+    <button v-if="!isElectron" class="auth-back" type="button" @click="goBack" aria-label="返回">
       <el-icon :size="18"><ArrowLeft /></el-icon>
       <span>返回</span>
     </button>
-    <div class="auth-card">
+    <div class="auth-card" :class="{ 'is-register': !isLogin && step !== 'changePwd' }">
+      <div class="auth-inner">
       <div class="auth-header">
-        <div class="auth-logo">
-          <img src="../assets/login-logo.png" alt="言智" draggable="false" />
+        <div v-if="isLogin && showTenantBrandLine" class="tenant-brand-line">
+          <div>
+            <strong>{{ branding?.name || '选择企业' }}</strong>
+            <small>{{ branding?.slug ? `/${branding.slug}/login` : '不选则按账号自动识别' }}</small>
+          </div>
+          <button
+            v-if="isLogin && step !== 'changePwd' && canSwitchTenant"
+            type="button"
+            class="tenant-switch-btn"
+            @click="tenantSwitching = !tenantSwitching"
+          >
+            {{ tenantSwitching ? '收起' : '切换企业' }}
+          </button>
         </div>
-        <template v-if="step === 'changePwd'">
+        <template v-if="!isElectron && step !== 'changePwd'">
+          <h2>{{ isLogin ? (branding?.loginTitle || (showTenantBrandLine ? '登录企业' : '登录言智')) : '注册企业成员' }}</h2>
+          <p>{{ isLogin ? (branding?.loginSubtitle || (branding?.slug ? '使用企业账号登录，进入当前企业' : '输入账号和密码，登录到当前言智实例')) : '创建账号以使用当前企业' }}</p>
+        </template>
+        <template v-else-if="step === 'changePwd'">
           <h2>设置新密码</h2>
           <p>账号 <b>{{ authStore.user?.username }}</b> 首次登录，请设置新密码，下次登录即用</p>
         </template>
-        <template v-else>
-          <h2>{{ isLogin ? '登录' : '注册' }}</h2>
-          <p>{{ isLogin ? '登录到当前言智实例' : '创建账号以使用当前言智实例' }}</p>
-        </template>
       </div>
 
+      <div v-if="step !== 'changePwd' && authStore.registrationEnabled" class="auth-mode-switch" role="tablist" aria-label="账号入口">
+        <button type="button" role="tab" :aria-selected="isLogin" :class="{ active: isLogin }" @click="switchMode(true)">登录</button>
+        <button type="button" role="tab" :aria-selected="!isLogin" :class="{ active: !isLogin }" @click="switchMode(false)">注册</button>
+      </div>
+
+      <div class="auth-body">
+      <div v-if="isLogin && step !== 'changePwd'" class="auth-logo auth-logo--body">
+        <img :src="brandLogo" :alt="branding?.name || '言智'" draggable="false" />
+      </div>
       <!-- 二段式步骤指示（第二步改密时显示）：登录验证 ✓ → 设置密码 -->
       <div v-if="step === 'changePwd'" class="step-indicator" aria-label="进度">
         <span class="step-item done"><i class="step-dot"><el-icon><Check /></el-icon></i><span>登录验证</span></span>
@@ -27,49 +48,170 @@
         <span class="step-item active"><i class="step-dot">2</i><span>设置密码</span></span>
       </div>
 
-      <el-form v-if="step !== 'changePwd'" @submit.prevent="submit" class="auth-form">
-        <el-form-item>
+      <el-form
+        v-if="step !== 'changePwd'"
+        label-position="top"
+        @submit.prevent="submit"
+        class="auth-form"
+        :class="{ 'is-register': !isLogin }"
+      >
+        <el-form-item v-if="isLogin && tenantSwitching">
+          <el-select
+            v-model="enterpriseCode"
+            class="tenant-select"
+            placeholder="选择企业，或按账号自动识别"
+            size="large"
+            :loading="tenantLoading"
+            @change="applyEnterpriseSelection"
+          >
+            <el-option label="按账号自动识别" value="">
+              <div class="tenant-option">
+                <span>按账号自动识别</span>
+                <small>登录后自动进入账号所属企业</small>
+              </div>
+            </el-option>
+            <el-option
+              v-for="workspace in workspaceOptions"
+              :key="workspace.slug"
+              :label="workspace.name"
+              :value="workspace.slug"
+            >
+              <div class="tenant-option">
+                <span>{{ workspace.name }}</span>
+                <small>/{{ workspace.slug }}/login</small>
+              </div>
+            </el-option>
+          </el-select>
+        </el-form-item>
+        <el-form-item
+          label="账号"
+          :class="{ 'auth-field--half': !isLogin }"
+        >
           <el-input
             v-model="username"
-            placeholder="请输入用户名"
+            :placeholder="isLogin ? '请输入账号' : '3-32 位'"
+            autocomplete="username"
             size="large"
             clearable
             :prefix-icon="User"
           />
         </el-form-item>
-        <el-form-item>
+        <el-form-item v-if="!isLogin" label="显示名称" class="auth-field--half">
+          <el-input
+            v-model="displayName"
+            placeholder="显示名称"
+            autocomplete="name"
+            size="large"
+            clearable
+            :prefix-icon="User"
+          />
+        </el-form-item>
+        <el-form-item
+          :label="isLogin ? '密码' : '设置密码'"
+          :class="{ 'auth-field--half': !isLogin }"
+        >
           <el-input
             v-model="password"
             type="password"
-            placeholder="请输入密码"
+            :placeholder="isLogin ? '请输入密码' : '至少 6 位'"
+            :autocomplete="isLogin ? 'current-password' : 'new-password'"
             size="large"
             show-password
             :prefix-icon="Lock"
           />
         </el-form-item>
-        <transition name="form-expand">
-          <el-form-item v-if="!isLogin">
+        <el-form-item v-if="!isLogin" label="确认密码" class="auth-field--half">
+          <el-input
+            v-model="password2"
+            type="password"
+            placeholder="再次输入"
+            autocomplete="new-password"
+            size="large"
+            show-password
+            :prefix-icon="Lock"
+          />
+        </el-form-item>
+        <el-form-item v-if="!isLogin" label="企业邀请码（可选）" class="auth-field--full">
+          <el-input
+            v-model="inviteCode"
+            placeholder="企业邀请码（可选，不填则加入默认企业）"
+            autocomplete="off"
+            size="large"
+            clearable
+            :prefix-icon="Key"
+          />
+        </el-form-item>
+
+        <template v-if="!isLogin">
+          <div class="verify-switch" role="tablist" aria-label="验证方式">
+            <button type="button" role="tab" :aria-selected="verifyMethod === 'email'" :class="{ active: verifyMethod === 'email' }" @click="setVerifyMethod('email')">
+              <el-icon><Message /></el-icon><span>邮箱验证</span>
+            </button>
+            <button type="button" role="tab" :aria-selected="verifyMethod === 'phone'" :class="{ active: verifyMethod === 'phone' }" @click="setVerifyMethod('phone')">
+              <el-icon><Iphone /></el-icon><span>手机号</span>
+            </button>
+          </div>
+          <template v-if="verifyMethod === 'email'">
+            <el-form-item>
+              <div class="code-row">
+                <el-input
+                  v-model="email"
+                  placeholder="邮箱地址"
+                  autocomplete="email"
+                  size="large"
+                  clearable
+                  :prefix-icon="Message"
+                />
+                <el-button
+                  class="code-btn"
+                  size="large"
+                  :loading="sendingCode"
+                  :disabled="codeCountdown > 0"
+                  @click="sendEmailCode"
+                >
+                  {{ codeCountdown > 0 ? `${codeCountdown}s` : '获取验证码' }}
+                </el-button>
+              </div>
+            </el-form-item>
+            <el-form-item>
+              <el-input
+                v-model="emailCode"
+                placeholder="6 位邮箱验证码"
+                inputmode="numeric"
+                maxlength="6"
+                autocomplete="one-time-code"
+                size="large"
+                clearable
+                :prefix-icon="Check"
+              />
+            </el-form-item>
+          </template>
+          <el-form-item v-else>
             <el-input
-              v-model="email"
-              placeholder="邮箱（选填）"
+              v-model="phone"
+              placeholder="手机号（暂不发送短信，本次不校验）"
+              inputmode="tel"
+              autocomplete="tel"
               size="large"
               clearable
-              :prefix-icon="Message"
+              :prefix-icon="Iphone"
             />
           </el-form-item>
-        </transition>
+        </template>
+
         <transition name="form-fade">
           <el-alert v-if="authStore.error" :title="authStore.error" type="error" show-icon :closable="false" />
         </transition>
         <el-form-item>
           <el-button class="submit-btn" type="primary" size="large" native-type="submit" :loading="authStore.loading">
-            {{ isLogin ? '登录' : '创建账号' }}
+            <span>{{ isLogin ? '登录' : '完成注册' }}</span>
+            <el-icon v-if="!authStore.loading"><ArrowRight /></el-icon>
           </el-button>
         </el-form-item>
       </el-form>
 
       <!-- Task 6：企业 OIDC 单点登录（仅在服务端启用时出现，内置账号登录保持不变） -->
-      <div v-if="step !== 'changePwd' && oidcEnabled" class="oidc-entry">
+      <div v-if="step !== 'changePwd' && oidcEnabled" v-show="isLogin" class="oidc-entry">
         <el-divider>或</el-divider>
         <el-button class="oidc-btn" size="large" @click="startOidcLogin">企业账号单点登录</el-button>
         <p v-if="oidcError" class="oidc-error">{{ oidcError }}</p>
@@ -101,15 +243,6 @@
       </el-form>
 
       <template v-else>
-      <!-- multi 多用户模式：账号由管理员在后台创建，不开放自助注册 -->
-      <div v-if="!hideRegister" class="auth-footer">
-        <span v-if="isLogin">还没有账号？</span>
-        <span v-else>已有账号？</span>
-        <el-button text type="primary" class="toggle-link" @click="isLogin = !isLogin; authStore.error = ''">
-          {{ isLogin ? '去注册' : '去登录' }}
-        </el-button>
-      </div>
-
       <!-- 服务器地址：轻量壳连远程后端（打包内置地址在此显示，可修改；保存后刷新生效） -->
       <div v-if="showServerBase" class="server-field">
         <el-divider content-position="left">服务器地址</el-divider>
@@ -120,22 +253,33 @@
         <p v-if="bakedBase" class="server-hint">出厂默认：{{ bakedBase }}（如需恢复，清空此处保存）</p>
       </div>
       </template>
+      </div>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue';
+import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { useRouter } from 'vue-router';
-import { User, Lock, Message, ArrowLeft, Check } from '@element-plus/icons-vue';
+import { User, Lock, Message, ArrowLeft, ArrowRight, Check, Iphone, Key } from '@element-plus/icons-vue';
 import { ElMessage } from 'element-plus';
 import { useAuthStore } from '../stores/auth';
+import defaultLogo from '../assets/login-logo.png';
+import {
+  resolveWorkspaceAssetUrl,
+  workspaceApi,
+  type PublicWorkspaceOption,
+  type WorkspaceBranding,
+} from '../api/workspace';
 import {
   getEffectiveServerBase,
   getBakedServerBase,
   setServerBase,
   setToken,
+  setWorkspaceId,
   API_BASE,
+  isElectron,
   isShellMode,
 } from '../api/client';
 import { api } from '../api/client';
@@ -147,12 +291,133 @@ const serverBase = ref(getEffectiveServerBase());
 const bakedBase = getBakedServerBase();
 const showServerBase = isShellMode;
 const authReady = ref(false);
-/** multi 模式（后端要求登录）下不开放自助注册：账号由管理员创建 */
-const hideRegister = ref(true);
 const oidcEnabled = ref(false);
 const oidcError = ref('');
+const branding = ref<WorkspaceBranding | null>(null);
+const brandLogo = computed(() => resolveWorkspaceAssetUrl(branding.value?.logoUrl) || defaultLogo);
+const enterpriseCode = ref('');
+const workspaceOptions = ref<PublicWorkspaceOption[]>([]);
+const tenantSwitching = ref(false);
+const tenantLoading = ref(false);
+const canSwitchTenant = computed(() => (
+  workspaceOptions.value.length > 1 || (workspaceOptions.value.length > 0 && !!branding.value?.slug)
+));
+const showTenantBrandLine = computed(() => canSwitchTenant.value || !!branding.value?.slug);
+
+const pageStyle = computed(() => ({
+  ...(branding.value?.primaryColor ? { '--tenant-color': branding.value.primaryColor } : {}),
+  ...(branding.value?.backgroundUrl ? { '--tenant-bg': `url("${branding.value.backgroundUrl}")` } : {}),
+}));
+
+function slugFromLocation(): string {
+  const params = new URLSearchParams(window.location.search);
+  const querySlug = String(params.get('w') || params.get('workspace') || '').trim().toLowerCase();
+  if (querySlug) return querySlug;
+  const hash = String(window.location.hash || '');
+  const hashQueryIndex = hash.indexOf('?');
+  if (hashQueryIndex >= 0) {
+    const hashParams = new URLSearchParams(hash.slice(hashQueryIndex + 1));
+    const hashSlug = String(hashParams.get('w') || hashParams.get('workspace') || '').trim().toLowerCase();
+    if (hashSlug) return hashSlug;
+  }
+  const pathMatch = /^\/w\/([a-z0-9-]+)/i.exec(window.location.pathname || '');
+  if (pathMatch?.[1]) return pathMatch[1].toLowerCase();
+  return '';
+}
+
+function syncEnterpriseLoginUrl(slug: string): void {
+  if (window.location.protocol === 'file:') return;
+  const nextUrl = new URL(window.location.href);
+  const currentHash = String(nextUrl.hash || '');
+  const keepHash = currentHash && !currentHash.startsWith('#/login') ? currentHash : '';
+  nextUrl.searchParams.delete('w');
+  nextUrl.searchParams.delete('workspace');
+
+  if (slug) {
+    nextUrl.pathname = `/${slug}/login`;
+    nextUrl.hash = keepHash;
+  } else {
+    const isTenantPath = /^\/[a-z0-9][a-z0-9-]{1,39}\/login\/?$/i.test(nextUrl.pathname)
+      || /^\/w\/[a-z0-9-]+/i.test(nextUrl.pathname);
+    if (isTenantPath) nextUrl.pathname = '/index.html';
+    if (isTenantPath || currentHash.startsWith('#/login')) {
+      const loginQuery = new URLSearchParams(currentHash.split('?')[1] || '');
+      loginQuery.delete('w');
+      loginQuery.delete('workspace');
+      const query = loginQuery.toString();
+      nextUrl.hash = `#/login${query ? `?${query}` : ''}`;
+    }
+  }
+
+  const next = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (next !== current) window.history.replaceState(window.history.state, '', next);
+}
+
+async function loadBranding(slug: string, silent = false): Promise<boolean> {
+  const normalized = String(slug || '').trim().toLowerCase();
+  if (!normalized) return false;
+  tenantLoading.value = true;
+  try {
+    const result = await workspaceApi.publicBranding(normalized);
+    if ('error' in result) {
+      if (!silent) ElMessage.error(result.error);
+      return false;
+    }
+    branding.value = result.data;
+    enterpriseCode.value = result.data.slug;
+    setWorkspaceId(result.data.id);
+    syncEnterpriseLoginUrl(result.data.slug);
+    tenantSwitching.value = false;
+    return true;
+  } finally {
+    tenantLoading.value = false;
+  }
+}
+
+function clearEnterpriseSelection(syncUrl = true): void {
+  branding.value = null;
+  enterpriseCode.value = '';
+  setWorkspaceId(null);
+  tenantSwitching.value = false;
+  if (syncUrl) syncEnterpriseLoginUrl('');
+}
+
+async function loadWorkspaceOptions(): Promise<void> {
+  const result = await workspaceApi.publicList();
+  if ('data' in result) {
+    workspaceOptions.value = result.data.workspaces || [];
+  }
+}
+
+async function applyEnterpriseSelection(): Promise<void> {
+  authStore.error = '';
+  const slug = String(enterpriseCode.value || '').trim().toLowerCase();
+  if (!slug) {
+    clearEnterpriseSelection();
+    return;
+  }
+  const ok = await loadBranding(slug);
+  if (ok) {
+    ElMessage.success(`已切换到 ${branding.value?.name || slug}`);
+  } else {
+    enterpriseCode.value = branding.value?.slug || '';
+  }
+}
 
 onMounted(async () => {
+  await loadWorkspaceOptions();
+  const slug = slugFromLocation();
+  if (slug) {
+    const ok = await loadBranding(slug, true);
+    if (!ok) {
+      clearEnterpriseSelection();
+      ElMessage.warning('该企业不存在或已停用，请直接按账号登录');
+    }
+  } else {
+    // 未指定企业入口时清掉旧工作区，让后端按账号自动判定所属企业。
+    clearEnterpriseSelection();
+  }
   // OIDC 回调 302 回 /login?oidc_token=：存本地令牌后整页刷新，让 authStore 用新身份初始化。
   const params = new URLSearchParams(window.location.search);
   const oidcToken = params.get('oidc_token');
@@ -231,8 +496,63 @@ function goBack() {
 
 const isLogin = ref(true);
 const username = ref('');
+const displayName = ref('');
 const password = ref('');
+const password2 = ref('');
+const inviteCode = ref('');
 const email = ref('');
+const emailCode = ref('');
+const phone = ref('');
+const verifyMethod = ref<'email' | 'phone'>('email');
+const sendingCode = ref(false);
+const codeCountdown = ref(0);
+let countdownTimer: ReturnType<typeof setInterval> | null = null;
+
+function switchMode(login: boolean) {
+  isLogin.value = login;
+  if (!login) tenantSwitching.value = false;
+  authStore.error = '';
+}
+
+function setVerifyMethod(method: 'email' | 'phone') {
+  verifyMethod.value = method;
+  authStore.error = '';
+}
+
+function startCodeCountdown(seconds: number) {
+  if (countdownTimer) clearInterval(countdownTimer);
+  codeCountdown.value = Math.max(1, Math.floor(seconds || 60));
+  countdownTimer = setInterval(() => {
+    codeCountdown.value -= 1;
+    if (codeCountdown.value <= 0 && countdownTimer) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+      codeCountdown.value = 0;
+    }
+  }, 1000);
+}
+
+async function sendEmailCode() {
+  authStore.error = '';
+  const target = email.value.trim();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(target)) {
+    authStore.error = '请输入正确的邮箱地址';
+    return;
+  }
+  sendingCode.value = true;
+  const r = await api.post<{ expiresInSec: number; retryAfterSec: number }>('/auth/send-email-code', { email: target });
+  sendingCode.value = false;
+  if ('error' in r) {
+    authStore.error = r.error;
+    return;
+  }
+  ElMessage.success('验证码已发送，请查收邮箱');
+  startCodeCountdown(r.data?.retryAfterSec || 60);
+}
+
+onUnmounted(() => {
+  if (countdownTimer) clearInterval(countdownTimer);
+});
 
 // ===== 首次登录强制改密（二段式：登录验证 → 设置密码）=====
 const step = ref<'account' | 'changePwd'>('account');
@@ -277,9 +597,50 @@ async function submit() {
       return;
     }
   }
+  if (!isLogin.value) {
+    authStore.error = '';
+    if (username.value.trim().length < 3) {
+      authStore.error = '登录账号至少 3 位';
+      return;
+    }
+    if (!displayName.value.trim()) {
+      authStore.error = '请输入用户名';
+      return;
+    }
+    if (password.value.length < 6) {
+      authStore.error = '密码至少 6 位';
+      return;
+    }
+    if (password.value !== password2.value) {
+      authStore.error = '两次输入的密码不一致';
+      return;
+    }
+    if (verifyMethod.value === 'email') {
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email.value.trim())) {
+        authStore.error = '请输入正确的邮箱地址';
+        return;
+      }
+      if (!/^\d{6}$/.test(emailCode.value.trim())) {
+        authStore.error = '请输入 6 位邮箱验证码';
+        return;
+      }
+    } else if (!/^\+?\d{7,20}$/.test(phone.value.trim().replace(/[\s-]+/g, ''))) {
+      authStore.error = '请输入正确的手机号';
+      return;
+    }
+  }
   const ok = isLogin.value
     ? await authStore.login(username.value, password.value)
-    : await authStore.register(username.value, password.value, email.value);
+    : await authStore.register({
+        username: username.value.trim(),
+        displayName: displayName.value.trim(),
+        password: password.value,
+        method: verifyMethod.value,
+        email: verifyMethod.value === 'email' ? email.value.trim() : undefined,
+        code: verifyMethod.value === 'email' ? emailCode.value.trim() : undefined,
+        phone: verifyMethod.value === 'phone' ? phone.value.trim() : undefined,
+        inviteCode: inviteCode.value.trim() || undefined,
+      });
   if (ok && authStore.mustChangePassword) {
     // 首次登录（默认管理员密码为空）：先设置新密码再进入
     step.value = 'changePwd';
@@ -301,15 +662,54 @@ async function submit() {
 
 <style scoped>
 .auth-page {
-  display: flex; align-items: center; justify-content: center;
-  /* 用 100% 而非 100vh：桌面端标题栏(36px)会吃掉视口高度，100vh 会导致卡片溢出底部被裁切；
-     web/mobile 的 #app 高度也是 100%，百分比同样铺满 */
-  min-height: 100%;
-  padding: 24px;
+  --auth-accent: var(--tenant-color, var(--color-primary, #2563eb));
+  --auth-base: var(--skin-surface, var(--color-bg));
+  --auth-ink: var(--skin-text, var(--color-text));
+  --auth-ink-muted: var(--skin-text-secondary, var(--color-text-secondary));
+  --auth-surface: var(--skin-surface-raised, var(--color-bg-elevated));
+  --auth-accent-strong: color-mix(in srgb, var(--auth-accent) 84%, #0b1220 16%);
+  --auth-on-accent: var(--skin-on-primary, #fff);
+  --auth-line: color-mix(in srgb, var(--auth-ink) 15%, transparent);
+  --auth-input-bg: color-mix(in srgb, var(--skin-input-bg, var(--auth-surface)) 50%, transparent);
+  --auth-input-border: var(--skin-input-border, var(--auth-line));
+  --auth-panel-bg: color-mix(in srgb, var(--auth-surface) 42%, transparent);
+  --auth-scene:
+    linear-gradient(120deg, transparent 18%, color-mix(in srgb, var(--auth-accent) 14%, transparent) 50%, transparent 80%),
+    linear-gradient(180deg, color-mix(in srgb, var(--auth-base) 72%, transparent), transparent 52%, color-mix(in srgb, var(--auth-base) 70%, transparent)),
+    repeating-linear-gradient(90deg, color-mix(in srgb, var(--auth-ink) 4%, transparent) 0 1px, transparent 1px 48px),
+    repeating-linear-gradient(0deg, color-mix(in srgb, var(--auth-ink) 4%, transparent) 0 1px, transparent 1px 48px),
+    var(--tenant-bg, var(--app-wallpaper, var(--auth-base))) center / cover no-repeat;
+  display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
+  /* 整窗铺满，不再露出外层页面底色/灰边 */
+  width: 100%; height: 100%; min-height: 100%;
+  overflow-y: auto;
+  padding: 0;
   position: relative;
-  background: var(--glass-bg);
+  background: var(--auth-scene);
+  color: var(--auth-ink);
+  --el-color-primary: var(--auth-accent);
 }
-
+.auth-page::before {
+  position: fixed;
+  inset: 0;
+  background:
+    linear-gradient(90deg, transparent 18%, color-mix(in srgb, var(--auth-accent) 9%, transparent) 50%, transparent 82%),
+    linear-gradient(0deg, transparent 20%, color-mix(in srgb, var(--auth-ink) 5%, transparent) 55%, transparent 82%);
+  mask-image: linear-gradient(160deg, #000 0%, transparent 72%);
+  -webkit-mask-image: linear-gradient(160deg, #000 0%, transparent 72%);
+  content: '';
+  pointer-events: none;
+}
+.auth-page::after {
+  position: fixed;
+  inset: auto -18% -26%;
+  height: 54%;
+  background:
+    linear-gradient(90deg, transparent 18%, color-mix(in srgb, var(--auth-accent) 10%, transparent) 52%, transparent 82%);
+  filter: blur(24px);
+  content: '';
+  pointer-events: none;
+}
 /* 返回按钮：固定在登录页左上角 */
 .auth-back {
   position: absolute;
@@ -330,21 +730,30 @@ async function submit() {
   z-index: 2;
 }
 .auth-back:hover {
-  background: var(--glass-bg-hover);
-  color: var(--color-text);
+  background: color-mix(in srgb, var(--auth-accent) 10%, transparent);
+  color: var(--auth-ink);
 }
 
 .auth-card {
-  width: 100%; max-width: 400px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  border: 1px solid var(--glass-border);
-  border-radius: var(--radius-xl);
-  padding: 40px 36px;
-  box-shadow: var(--shadow-lg);
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  margin: auto 0;
+  width: 100%; max-width: 440px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 34px 38px;
+  box-shadow: none;
   animation: cardEnter 0.5s cubic-bezier(0.16, 1, 0.3, 1);
 }
+.auth-inner {
+  width: 100%;
+  margin: auto 0;
+}
+.auth-body { width: 100%; }
 
 @media (max-width: 767px) {
   .auth-page { padding: 0; }
@@ -354,6 +763,39 @@ async function submit() {
   }
 }
 
+/* 登录页输入/告警在深色场景里使用发光玻璃；只影响 auth-page 而不改全局皮肤。 */
+.auth-page :deep(.el-input__wrapper) {
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--auth-surface) 88%, transparent) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--auth-ink) 16%, transparent) inset, 0 10px 28px color-mix(in srgb, var(--auth-base) 24%, transparent) !important;
+  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(18px) saturate(150%);
+  transition: border-color .18s ease, box-shadow .18s ease, background-color .18s ease;
+}
+.auth-page :deep(.el-input__wrapper.is-focus) {
+  background: color-mix(in srgb, var(--auth-surface) 92%, transparent);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--auth-accent) 62%, transparent) inset,
+    0 0 0 2px color-mix(in srgb, var(--auth-accent) 16%, transparent),
+    0 12px 34px color-mix(in srgb, var(--auth-accent) 13%, transparent);
+}
+.auth-page :deep(.el-input__inner) {
+  color: var(--auth-ink) !important;
+  caret-color: var(--auth-accent);
+}
+.auth-page :deep(.el-input__inner::placeholder) { color: color-mix(in srgb, var(--auth-ink) 52%, transparent); }
+.auth-page :deep(.el-input__inner::placeholder) { color: color-mix(in srgb, var(--auth-ink) 52%, transparent) !important; }
+.auth-page :deep(.el-input__prefix),
+.auth-page :deep(.el-input__suffix) { color: var(--auth-ink-muted); }
+.auth-page :deep(.el-alert--error) {
+  border: 0;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--color-danger) 18%, var(--auth-input-bg));
+  color: var(--auth-ink);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
 @keyframes cardEnter {
   from { opacity: 0; transform: translateY(24px) scale(0.96); }
   to { opacity: 1; transform: translateY(0) scale(1); }
@@ -361,42 +803,231 @@ async function submit() {
 
 .auth-header { text-align: center; margin-bottom: 32px; }
 
+.tenant-brand-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 20px;
+  padding: 9px 10px 9px 12px;
+  border: 1px solid var(--auth-input-border);
+  border-radius: 11px;
+  background: var(--auth-panel-bg);
+  text-align: left;
+}
+.tenant-brand-line > div { min-width: 0; }
+.tenant-brand-line strong,
+.tenant-brand-line small { display: block; }
+.tenant-brand-line strong {
+  overflow: hidden;
+  color: var(--auth-ink);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tenant-brand-line small {
+  margin-top: 2px;
+  color: var(--auth-ink-muted);
+  font-size: 10px;
+}
+.tenant-switch-btn {
+  flex: none;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--auth-accent) 12%, transparent);
+  color: var(--auth-ink-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.tenant-select { width: 100%; }
+.tenant-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
+.tenant-option small { color: var(--color-text-tertiary); font-size: 11px; }
+
 .auth-logo {
   width: 64px; height: 64px;
   display: inline-flex; align-items: center; justify-content: center;
   margin-bottom: 18px;
+  filter: drop-shadow(0 0 22px color-mix(in srgb, var(--auth-accent) 38%, transparent));
+}
+.auth-logo--body {
+  width: 96px;
+  height: 96px;
+  margin: 0 auto -16px;
+  flex: none;
+  transform: translateY(-70px);
 }
 .auth-logo img {
-  width: 48px; height: 48px;
+  width: 80px; height: 80px;
   object-fit: contain;
   display: block;
 }
 
-.auth-header h2 { font-size: 24px; font-weight: 700; margin: 0 0 8px; color: var(--color-text); }
-.auth-header p { font-size: 14px; color: var(--color-text-secondary); margin: 0; }
+.auth-header h2 {
+  font-size: 27px;
+  font-weight: 750;
+  margin: 0 0 8px;
+  color: var(--auth-ink);
+  letter-spacing: 0;
+}
+.auth-header p { font-size: 14px; color: var(--auth-ink-muted); margin: 0; }
 
-.auth-form { margin-bottom: 8px; }
+.auth-form {
+  width: 100%;
+  margin: 0 auto 8px;
+}
+.auth-form:not(.is-register) { max-width: 360px; }
+.auth-form.is-register { max-width: 410px; }
+.auth-page :deep(.el-form-item) { margin-bottom: 18px; }
+.auth-page :deep(.el-form-item__label) {
+  width: 100%;
+  justify-content: flex-start;
+  margin-bottom: 6px;
+  color: var(--auth-ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.auth-page :deep(.el-form-item__content) { width: 100%; }
+
+.auth-form.is-register {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+}
+.auth-form.is-register > :deep(.el-form-item),
+.auth-form.is-register > .verify-switch,
+.auth-form.is-register > :deep(.el-alert) {
+  grid-column: 1 / -1;
+}
+.auth-form.is-register > :deep(.auth-field--half) {
+  grid-column: span 1;
+}
+.auth-form.is-register > :deep(.el-form-item) { margin-bottom: 12px; }
+.auth-form.is-register > .auth-field--half :deep(.el-form-item__label) { font-size: 12.5px; }
+.auth-card.is-register { padding-top: 34px; padding-bottom: 34px; }
+.auth-card.is-register .auth-mode-switch { margin-bottom: 14px; }
+
+.auth-mode-switch,
+.verify-switch {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 18px;
+  border-radius: 12px;
+  background: var(--auth-panel-bg);
+  box-shadow: 0 0 0 1px var(--auth-input-border) inset;
+}
+
+.auth-mode-switch button,
+.verify-switch button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--auth-ink-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.auth-mode-switch button.active,
+.verify-switch button.active {
+  background: color-mix(in srgb, var(--auth-accent) 16%, var(--auth-panel-bg));
+  color: var(--auth-ink);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--auth-accent) 28%, transparent) inset;
+}
+
+.auth-mode-switch {
+  gap: 0;
+  padding: 0;
+  margin-bottom: 16px;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  border-bottom: 1px solid var(--auth-line);
+}
+.auth-mode-switch button {
+  min-height: 38px;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--auth-ink-muted);
+  position: relative;
+}
+.auth-mode-switch button:hover { color: var(--auth-ink); }
+.auth-mode-switch button.active {
+  background: color-mix(in srgb, var(--auth-accent) 8%, transparent);
+  color: var(--auth-ink);
+  box-shadow: none;
+}
+.auth-mode-switch button.active::after {
+  content: '';
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--auth-accent);
+}
+
+.verify-switch {
+  margin-bottom: 14px;
+  padding: 3px;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--auth-surface) 42%, transparent);
+  box-shadow: 0 0 0 1px var(--auth-line) inset;
+}
+.verify-switch button {
+  min-height: 34px;
+  border-radius: 7px;
+}
+.verify-switch button.active {
+  background: color-mix(in srgb, var(--auth-accent) 12%, var(--auth-surface));
+  color: var(--auth-ink);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--auth-accent) 22%, transparent) inset;
+}
+
+.code-row {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+}
+
+.code-row :deep(.el-input) { min-width: 0; }
+.code-btn { flex: none; min-width: 104px; padding-inline: 12px; }
 
 .submit-btn {
   width: 100%; height: 44px;
   /* !important：覆盖 App.vue 全局 .el-button:not(--primary) 透明背景规则（优先级 0,6,0）
      及 Element Plus --primary 默认实色背景，确保品牌渐变可见 */
-  background: var(--gradient-primary) !important;
-  border: none !important; color: #fff !important;
+  border-color: transparent !important;
+  background: linear-gradient(120deg, var(--color-primary, var(--auth-accent)), var(--auth-accent-strong)) !important;
+  color: var(--auth-on-accent) !important;
   font-weight: 600; font-size: 15px;
-  border-radius: var(--radius-md);
-  box-shadow: 0 4px 14px rgba(124, 58, 237, 0.3);
+  border-radius: 12px;
+  box-shadow: 0 12px 34px color-mix(in srgb, var(--auth-accent) 20%, transparent);
   transition: all 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
 }
-.submit-btn:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 20px rgba(124, 58, 237, 0.45);
-  filter: brightness(1.08);
-}
-.submit-btn:active { transform: translateY(0); }
+.submit-btn:hover { filter: brightness(1.08); }
 
 .auth-footer {
   text-align: center; font-size: 13px; color: var(--color-text-secondary);
+  color: var(--auth-ink-muted);
 }
 
 /* ===== 二段式：第二步「设置新密码」 ===== */
@@ -407,13 +1038,13 @@ async function submit() {
 }
 .step-item {
   display: inline-flex; align-items: center; gap: 6px;
-  font-size: 12.5px; color: var(--color-text-secondary);
+  font-size: 12.5px; color: var(--auth-ink-muted);
 }
 .step-dot {
   width: 20px; height: 20px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 11px; font-style: normal; font-weight: 600;
-  background: var(--color-border, #e5e7eb); color: var(--color-text-secondary);
+  background: var(--auth-panel-bg); color: var(--auth-ink-muted);
 }
 .step-item.done { color: var(--el-color-success); }
 .step-item.done .step-dot { background: var(--el-color-success); color: #fff; }
@@ -428,27 +1059,28 @@ async function submit() {
   display: inline-flex; align-items: center; gap: 7px;
   align-self: center; margin-bottom: 16px;
   padding: 5px 14px; border-radius: 999px;
-  background: var(--el-color-primary-light-9, #ecf2ff);
-  color: var(--el-color-primary); font-size: 13px; font-weight: 600;
+  background: color-mix(in srgb, var(--auth-accent) 12%, transparent);
+  color: var(--auth-ink); font-size: 13px; font-weight: 600;
 }
 .chip-tag {
   font-size: 11px; font-weight: 500; padding: 1px 8px; border-radius: 999px;
-  background: var(--el-color-warning-light-8, #fdf3e0); color: var(--el-color-warning-dark-2, #b88230);
+  background: color-mix(in srgb, var(--color-warning) 14%, transparent);
+  color: var(--auth-ink-muted);
 }
 .change-form { gap: 2px; }
 .change-form .el-form-item { margin-bottom: 16px; }
 .pwd-tip {
-  font-size: 12px; color: var(--color-text-secondary);
+  font-size: 12px; color: var(--auth-ink-muted);
   text-align: center; margin: 0 0 14px;
 }
-.back-login-link { align-self: center; color: var(--color-text-secondary); }
+.back-login-link { align-self: center; color: var(--auth-ink-muted); }
 
 .toggle-link {
   position: relative; font-weight: 600; padding: 0;
 }
 .toggle-link::after {
   content: ''; position: absolute; bottom: 0; left: 0; width: 0; height: 1.5px;
-  background: var(--color-primary); transition: width 0.25s ease;
+  background: var(--auth-accent); transition: width 0.25s ease;
 }
 .toggle-link:hover::after { width: 100%; }
 
@@ -466,4 +1098,71 @@ async function submit() {
 .form-fade-leave-active { transition: all 0.15s ease; }
 .form-fade-enter-from, .form-fade-leave-to { opacity: 0; transform: translateY(-4px); }
 
+</style>
+
+<style>
+/* 桌面登录小窗同样整窗铺满，不保留页面外边距和卡片边界。 */
+html.yz-auth-window-compact .auth-page {
+  padding: 0;
+  overflow: hidden;
+  background: var(--auth-scene);
+}
+html.yz-auth-window-compact .auth-page::before { display: none; }
+html.yz-auth-window-compact .auth-page .auth-card {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: 100%;
+  min-height: 0;
+  margin: 0;
+  padding: 34px 28px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  overflow-y: auto;
+  scrollbar-width: none;
+  overscroll-behavior: contain;
+}
+html.yz-auth-window-compact .auth-page .auth-inner {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  margin: 0;
+}
+html.yz-auth-window-compact .auth-page .auth-body {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+  flex-direction: column;
+  justify-content: center;
+}
+html.yz-auth-window-compact .auth-page .auth-card.is-register { padding: 34px 28px; }
+html.yz-auth-window-compact .auth-page .auth-card::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+html.yz-auth-window-compact .auth-page .auth-header .auth-logo,
+html.yz-auth-window-compact .auth-page .auth-header h2,
+html.yz-auth-window-compact .auth-page .auth-header p {
+  display: none;
+}
+html.yz-auth-window-compact .auth-page .auth-header { margin-bottom: 0; }
+
+/* 皮肤模式下登录页走自己的壁纸场景；标题栏保持透明，避免截出一块浅色顶条。 */
+html[data-skin="on"] .auth-page {
+  background: var(--auth-scene) !important;
+}
+html[data-skin="on"] .title-bar.is-auth {
+  background: transparent !important;
+  border-bottom: 0 !important;
+}
+
+/* 皮肤会按 74% 主色混出灰蒙按钮；登录主按钮改回直接吃皮肤主色。 */
+html[data-skin="on"] .auth-page .submit-btn {
+  background-image: none !important;
+  background-color: var(--color-primary) !important;
+  border-color: transparent !important;
+  color: var(--skin-btn-text, #fff) !important;
+  box-shadow: 0 10px 28px color-mix(in srgb, var(--color-primary) 22%, transparent) !important;
+}
 </style>

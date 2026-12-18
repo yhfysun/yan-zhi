@@ -17,6 +17,9 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import { runCmd } from './exec-cmd.js';
+import { getPlatformAdapter } from '@yan-zhi/core';
+import { currentDeviceExecution } from './device-execution.js';
+import { dirnameAnyPath } from './path-any.js';
 import { parseSrt, buildAss, SUBTITLE_ANIMATION_PRESETS } from '../mcp/subtitle-style.js';
 import {
   MASK_KEYS, AUDIO_EFFECTS, COLOR_EFFECTS, effectFilter, fxFilter, buildPiecewiseExpr, easePointList,
@@ -137,6 +140,8 @@ export interface BuildPlanInput {
   precomposed?: { file: string; duration: number };
   /** 复合片段内部成片的稳定缓存目录；缺省落系统临时目录，跨单次渲染保留。 */
   compoundCacheDir?: string;
+  /** 远程壳执行时禁止用服务器 fs 探测/创建路径；目录与写入由异步执行层负责。 */
+  hostFilesystemDisabled?: boolean;
 }
 
 /**
@@ -1563,13 +1568,17 @@ export function buildTrackPlan(input: BuildPlanInput): { ok: true; plan: RenderP
     if (!(duration > 0)) return { ok: false, error: `复合片段 ${item.id} 的时长必须大于 0` };
     const key = compoundCacheKey(item.id, item.project, outputSpec);
     const cacheFile = path.join(compoundCacheDir, `${key}.mp4`);
-    const hit = fs.existsSync(cacheFile) && fs.statSync(cacheFile).size > 0;
+    const hit = !input.hostFilesystemDisabled
+      && fs.existsSync(cacheFile)
+      && fs.statSync(cacheFile).size > 0;
     let innerDuration = duration;
 
     if (!hit) {
-      fs.mkdirSync(compoundCacheDir, { recursive: true });
       const innerWorkDir = path.join(workDir, `compound-${safeStem(item.id)}`);
-      fs.mkdirSync(innerWorkDir, { recursive: true });
+      if (!input.hostFilesystemDisabled) {
+        fs.mkdirSync(compoundCacheDir, { recursive: true });
+        fs.mkdirSync(innerWorkDir, { recursive: true });
+      }
       const innerProject = v2ViewsOfV3(item.project);
       innerProject.output = {
         ...innerProject.output,
@@ -1969,6 +1978,9 @@ export async function runRenderPlan(
   let done = 0;
   for (const step of steps) {
     if (!step.args.length) { done++; onProgress?.(done, steps.length, step.label); continue; }
+    if (currentDeviceExecution()?.capabilities.filesystem && step.out) {
+      await getPlatformAdapter().fs.mkdir(dirnameAnyPath(step.out)).catch(() => undefined);
+    }
     const r = await runCmd(ffmpegBin, step.args, { timeoutMs: 1800000, maxBuffer: 16 * 1024 * 1024 });
     if (!r.ok) {
       return { ok: false, failedLabel: step.label, stderr: (r.stderr || r.error || '').slice(-1500), done };

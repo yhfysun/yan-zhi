@@ -19,16 +19,24 @@
 //   （与 clip-effect-preview 的 pruneCache 同一手法）。键 = sha1(段指纹|画幅|fps)。
 
 import { createHash } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import { tmpdir } from 'node:os';
-import { mkdir, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { buildRenderPlan, buildTrackPlan, runRenderPlan, segmentDuration,
   type BuildPlanInput,
 } from './clip-render.js';
 import { materializeSegmentMatte, matteRuntimeHint } from './clip-matte-render.js';
 import type { ClipProject, ClipSegment } from './clip-project.js';
 import { compoundCacheKey } from '@yan-zhi/shared';
+import { currentDeviceExecution } from './device-execution.js';
+import { dirnameAnyPath, joinAnyPath } from './path-any.js';
+import {
+  adapterFileStat,
+  adapterFs,
+  ensureArtifactDirOnExecutionSurface,
+  mkdirAdapter,
+  removeAdapterPath,
+  renameAdapterPath,
+  writeAdapterText,
+} from './platform-files.js';
 import {
   v2ViewsOfV3, type ClipProjectV3, type CompoundItem, type Track, type TrackItem,
 } from './clip-project-v3.js';
@@ -47,7 +55,13 @@ const PRUNE_RATIO = 0.75;
 const PROXY_CACHE_VERSION = 'v2';
 
 export function proxyCacheDir(): string {
-  return path.join(tmpdir(), `yz-clip-proxy-${PROXY_CACHE_VERSION}`);
+  return joinAnyPath(tmpdir(), `yz-clip-proxy-${PROXY_CACHE_VERSION}`);
+}
+
+async function executionProxyCacheDir(): Promise<string> {
+  if (!currentDeviceExecution()?.capabilities.filesystem) return proxyCacheDir();
+  const info = await ensureArtifactDirOnExecutionSurface({ category: 'intermediate' });
+  return joinAnyPath(info.dir, 'cache', `clip-proxy-${PROXY_CACHE_VERSION}`);
 }
 
 /**
@@ -220,21 +234,20 @@ export async function ensureCompoundProxy(input: {
   ffmpeg: string;
 }): Promise<{ ok: boolean; file?: string; cached?: boolean; key?: string; seconds?: number; error?: string }> {
   const key = compoundProxyCacheKey(input.compound, input.size, input.fps);
-  const dir = proxyCacheDir();
-  const file = path.join(dir, `compound-${key}.mp4`);
+  const dir = await executionProxyCacheDir();
+  const file = joinAnyPath(dir, `compound-${key}.mp4`);
   try {
-    const st = await stat(file);
-    if (st.isFile() && st.size > 0) {
-      const now = new Date();
-      await fs.promises.utimes(file, now, now).catch(() => undefined);
+    const st = await adapterFileStat(file);
+    if (st && !st.isDir && st.size > 0) {
       return { ok: true, file, cached: true, key, seconds: input.compound.duration };
     }
   } catch { /* miss */ }
 
-  const workDir = path.join(dir, `tmp-compound-${key}-${Date.now()}`);
+  const workDir = joinAnyPath(dir, `tmp-compound-${key}-${Date.now()}`);
+  const hostFilesystemDisabled = !!currentDeviceExecution()?.capabilities.filesystem;
   try {
-    await mkdir(workDir, { recursive: true });
-    const outFile = path.join(workDir, 'proxy.mp4');
+    await mkdirAdapter(workDir);
+    const outFile = joinAnyPath(workDir, 'proxy.mp4');
     const derived = proxyDerivedCompoundProject(input.compound, input.size, input.fps);
     const planned = buildTrackPlan({
       project: derived,
@@ -245,26 +258,29 @@ export async function ensureCompoundProxy(input: {
       imageFiles: input.probe.imageFiles,
       fast: true,
       cover: false,
+      compoundCacheDir: dir,
+      hostFilesystemDisabled,
     });
     if (!planned.ok) return { ok: false, error: planned.error };
     for (const asset of planned.plan.assets) {
-      await mkdir(path.dirname(asset.file), { recursive: true });
-      await writeFile(asset.file, asset.content, 'utf8');
+      await mkdirAdapter(dirnameAnyPath(asset.file));
+      await writeAdapterText(asset.file, asset.content);
     }
     const ran = await runRenderPlan(input.ffmpeg, planned.plan.steps);
     if (!ran.ok) {
       return { ok: false, error: `复合片段代理渲染失败（${ran.failedLabel}）：${(ran.stderr || '').slice(-300)}` };
     }
-    const st = await stat(outFile);
-    if (!(st.isFile() && st.size > 0)) return { ok: false, error: '复合片段代理产物为空' };
-    await mkdir(dir, { recursive: true });
-    await rename(outFile, file);
+    const st = await adapterFileStat(outFile);
+    if (!st || st.isDir || !(st.size > 0)) return { ok: false, error: '复合片段代理产物为空' };
+    await mkdirAdapter(dir);
+    if (await adapterFileStat(file)) await removeAdapterPath(outFile);
+    else await renameAdapterPath(outFile, file);
     await pruneProxyCache();
     return { ok: true, file, cached: false, key, seconds: input.compound.duration };
   } catch (e: unknown) {
     return { ok: false, error: `复合片段代理生成异常：${e instanceof Error ? e.message : String(e)}` };
   } finally {
-    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    await removeAdapterPath(workDir).catch(() => undefined);
   }
 }
 
@@ -307,16 +323,13 @@ export async function ensureSegmentProxy(input: {
   }
 
   const key = proxyCacheKey(seg, size, fps, seg.matte ? matteRuntimeHint(seg.matte) : '');
-  const dir = proxyCacheDir();
-  const file = path.join(dir, `${key}.mp4`);
+  const dir = await executionProxyCacheDir();
+  const file = joinAnyPath(dir, `${key}.mp4`);
 
   // ---- 命中判定：文件存在且非空 ----
   try {
-    const st = await stat(file);
-    if (st.isFile() && st.size > 0) {
-      // LRU touch：把访问时间刷新（mtime 即我们的"最近使用"标记）
-      const now = new Date();
-      await fs.promises.utimes(file, now, now).catch(() => undefined);
+    const st = await adapterFileStat(file);
+    if (st && !st.isDir && st.size > 0) {
       return { ok: true, file, cached: true, key, seconds: segDur };
     }
   } catch { /* 不存在 → 未命中 */ }
@@ -339,10 +352,11 @@ export async function ensureSegmentProxy(input: {
     }
   }
   const single = proxyDerivedProject(project, effectiveSeg, size);
-  const workDir = path.join(dir, `tmp-${key}-${Date.now()}`);
+  const workDir = joinAnyPath(dir, `tmp-${key}-${Date.now()}`);
+  const hostFilesystemDisabled = !!currentDeviceExecution()?.capabilities.filesystem;
   try {
-    await mkdir(workDir, { recursive: true });
-    const outFile = path.join(workDir, 'proxy.mp4');
+    await mkdirAdapter(workDir);
+    const outFile = joinAnyPath(workDir, 'proxy.mp4');
     const planInput: BuildPlanInput = {
       project: single,
       durations: input.probe.durations,
@@ -352,22 +366,25 @@ export async function ensureSegmentProxy(input: {
       imageFiles: input.probe.imageFiles,
       fast: true,
       cover: false,
+      compoundCacheDir: dir,
+      hostFilesystemDisabled,
     };
     const planned = buildRenderPlan(planInput);
     if (!planned.ok) return { ok: false, error: planned.error };
     for (const a of planned.plan.assets) {
-      await mkdir(path.dirname(a.file), { recursive: true });
-      await writeFile(a.file, a.content, 'utf8');
+      await mkdirAdapter(dirnameAnyPath(a.file));
+      await writeAdapterText(a.file, a.content);
     }
     const ran = await runRenderPlan(ffmpeg, planned.plan.steps);
     if (!ran.ok) {
       return { ok: false, error: `代理渲染失败（${ran.failedLabel}）：${(ran.stderr || '').slice(-300)}` };
     }
-    const st = await stat(outFile);
-    if (!(st.isFile() && st.size > 0)) return { ok: false, error: '代理产物为空' };
+    const st = await adapterFileStat(outFile);
+    if (!st || st.isDir || !(st.size > 0)) return { ok: false, error: '代理产物为空' };
 
-    await mkdir(dir, { recursive: true });
-    await rename(outFile, file);
+    await mkdirAdapter(dir);
+    if (await adapterFileStat(file)) await removeAdapterPath(outFile);
+    else await renameAdapterPath(outFile, file);
     await pruneProxyCache();
     return {
       ok: true, file, cached: false, key, seconds: segDur,
@@ -376,7 +393,7 @@ export async function ensureSegmentProxy(input: {
   } catch (e: unknown) {
     return { ok: false, error: `代理生成异常：${e instanceof Error ? e.message : String(e)}` };
   } finally {
-    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* 清理失败不影响结果 */ }
+    await removeAdapterPath(workDir).catch(() => undefined);
   }
 }
 
@@ -386,16 +403,17 @@ export async function ensureSegmentProxy(input: {
  */
 export async function pruneProxyCache(): Promise<void> {
   try {
-    const dir = proxyCacheDir();
-    const names = (await readdir(dir)).filter((n) => n.endsWith('.mp4'));
+    const dir = await executionProxyCacheDir();
+    const names = (await adapterFs().readDir(dir).catch(() => [] as string[]))
+      .filter((n) => n.endsWith('.mp4'));
     if (names.length <= PROXY_CACHE_MAX) return;
     const rows = await Promise.all(names.map(async (n) => {
-      const p = path.join(dir, n);
-      try { return { p, at: (await stat(p)).mtimeMs }; } catch { return null; }
+      const p = joinAnyPath(dir, n);
+      try { return { p, at: (await adapterFileStat(p))?.mtimeMs || 0 }; } catch { return null; }
     }));
     const list = rows.filter((r): r is { p: string; at: number } => !!r).sort((a, b) => a.at - b.at);
     const keep = Math.floor(PROXY_CACHE_MAX * PRUNE_RATIO);
     const drop = list.slice(0, Math.max(0, list.length - keep));
-    await Promise.all(drop.map((r) => unlink(r.p).catch(() => undefined)));
+    await Promise.all(drop.map((r) => removeAdapterPath(r.p).catch(() => undefined)));
   } catch { /* 清理失败不影响主流程 */ }
 }

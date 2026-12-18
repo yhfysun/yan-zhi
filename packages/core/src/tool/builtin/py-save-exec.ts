@@ -6,12 +6,12 @@
 //
 // 脚本契约：注入 save_data(columns, rows, total=None) —— 调用它即落盘；
 // 未调用时尝试把 stdout 当 JSON 兜底（{"columns":[...],"rows":[...]}）。
-import fs from 'node:fs';
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
 import { toolError } from '../result';
 import { runPythonCode } from './python-runtime';
 import { artifactPath, normalizeRows, summarizeEnvelope, type DataEnvelope } from './data-artifact';
+import { getPlatformAdapter } from '../../platform/types';
 
 const DEFAULT_SIZE = 500;
 
@@ -72,7 +72,7 @@ export class PySaveExecTool implements BuiltInTool {
     const outPath = artifactPath(workspaceDir, String(args.name || 'data'), 'json');
     const full = `${PREAMBLE}\n${script}\n`;
     try {
-      fs.writeFileSync(scriptFile, full, 'utf-8');
+      await getPlatformAdapter().fs.writeFile(scriptFile, full);
     } catch (e) {
       return toolError(`Error: 脚本落盘失败：${e instanceof Error ? e.message : String(e)}`);
     }
@@ -85,8 +85,9 @@ export class PySaveExecTool implements BuiltInTool {
     const stdout = run.content.map((c) => (c.type === 'text' ? c.text : '')).join('\n');
 
     let raw: unknown = null;
-    if (fs.existsSync(outPath)) {
-      try { raw = JSON.parse(fs.readFileSync(outPath, 'utf-8')); } catch { /* 交给下方兜底 */ }
+    const fs = getPlatformAdapter().fs;
+    if (await fs.exists(outPath).catch(() => false)) {
+      try { raw = JSON.parse(await fs.readFile(outPath)); } catch { /* 交给下方兜底 */ }
     }
     if (!raw) {
       try { raw = JSON.parse(stdout.trim()); } catch { raw = null; }
@@ -109,7 +110,7 @@ export class PySaveExecTool implements BuiltInTool {
       createdAt: Date.now(),
     };
     try {
-      fs.writeFileSync(outPath, JSON.stringify(envelope), 'utf-8');
+      await fs.writeFile(outPath, JSON.stringify(envelope));
     } catch (e) {
       return toolError(`Error: 数据产物落盘失败：${e instanceof Error ? e.message : String(e)}`);
     }

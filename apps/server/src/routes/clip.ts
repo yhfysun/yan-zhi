@@ -8,17 +8,18 @@
 //   —— 前端一个拼错的 id 就能在工作目录里留下垃圾工程，且不会报错。
 
 import { Router, Request, Response } from 'express';
-import { execFile } from 'node:child_process';
-import path from 'node:path';
-import { tmpdir } from 'node:os';
 // ★ P4（clip-mode 插件包）：宿主能力一律经 host-bridge —— 打包时这些 import 被重定向到
 //   __YZ_SERVER_HOST__ shim，插件包里不会出现第二份 db / 第二套目录解析。
 import {
-  authMiddleware, db, hardDeleteRow, ensureArtifactDirFor, runCmd,
+  authMiddleware, db, hardDeleteRow, runCmd,
 } from '../host-bridge.js';
-import { readClipProject, writeClipProject, clipProjectPath as clipProjectPathOf } from '../services/clip-store.js';
+import {
+  readClipProjectOnSurface,
+  writeClipProjectOnSurface,
+  clipProjectPath as clipProjectPathOf,
+} from '../services/clip-store.js';
 import { summarizeProject, type ClipProject } from '../services/clip-project.js';
-import { listAllRecipes } from '../services/clip-recipe-store.js';
+import { listAllRecipesOnSurface } from '../services/clip-recipe-store.js';
 import { parseProbeJson, probeArgs, segmentDuration } from '../services/clip-render.js';
 import { compoundItemAtTime, compoundProjectAtPath, v2ViewsOfV3 } from '../services/clip-project-v3.js';
 import { renderPreviewFrame, locateTimeline } from '../services/clip-preview.js';
@@ -69,13 +70,29 @@ import {
   listPolyhavenModels,
   readPolyhavenModelGlb,
 } from '../services/drama-asset-library.js';
+import {
+  adapterFileExists,
+  adapterFileStat,
+  ensureArtifactDirOnExecutionSurface,
+  mkdirAdapter,
+  readAdapterBase64,
+  removeAdapterPath,
+  streamAdapterFile,
+} from '../services/platform-files.js';
+import {
+  basenameAnyPath,
+  extnameAnyPath,
+  isAnyAbsolutePath,
+  joinAnyPath,
+  resolveAnyPath,
+} from '../services/path-any.js';
+import { currentDeviceExecution } from '../services/device-execution.js';
 
 /** 跑 ffmpeg（复用既有 exec-cmd 的 runCmd，与其它媒体链路同一实现）。 */
 async function runFfmpeg(bin: string, args: string[], timeoutMs: number): Promise<{ ok: boolean; stderr: string }> {
   const r = await runCmd(bin, args, { timeoutMs, maxBuffer: 8 * 1024 * 1024 });
   return { ok: r.ok, stderr: r.ok ? '' : (r.stderr || r.error).slice(-1200) };
 }
-import fs from 'node:fs';
 
 /**
  * 探测一个媒体文件（时长/分辨率/音轨）—— 异步版。
@@ -85,14 +102,14 @@ import fs from 'node:fs';
  * ★ 解析口径共用 parseProbeJson/probeArgs（那才是会漂移的地方）。
  * ★ 失败返回全 0 而非抛错：素材被移走/格式怪时前端按"未知"展示，不该阻塞编辑。
  */
-function probeMediaAsync(ffprobe: string, file: string): Promise<{ duration: number; width: number; height: number; hasVideo: boolean; hasAudio: boolean; ok: boolean }> {
-  return new Promise((resolve) => {
-    execFile(ffprobe, probeArgs(file), { timeout: 20000, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
-      if (err) { resolve({ duration: 0, width: 0, height: 0, hasVideo: false, hasAudio: false, ok: false }); return; }
-      const p = parseProbeJson(String(stdout || ''));
-      resolve({ duration: p.durationSec, width: p.width, height: p.height, hasVideo: p.height > 0, hasAudio: p.hasAudio, ok: p.durationSec > 0 });
-    });
-  });
+async function probeMediaAsync(
+  ffprobe: string,
+  file: string,
+): Promise<{ duration: number; width: number; height: number; hasVideo: boolean; hasAudio: boolean; ok: boolean }> {
+  const r = await runCmd(ffprobe, probeArgs(file), { timeoutMs: 20000, maxBuffer: 4 * 1024 * 1024 });
+  if (!r.ok) return { duration: 0, width: 0, height: 0, hasVideo: false, hasAudio: false, ok: false };
+  const p = parseProbeJson(r.stdout || '');
+  return { duration: p.durationSec, width: p.width, height: p.height, hasVideo: p.height > 0, hasAudio: p.hasAudio, ok: p.durationSec > 0 };
 }
 
 /** 图片扩展名（与 clip-render 的 imageFiles 口径一致；命中走 kenburns/图片分支）。 */
@@ -149,6 +166,18 @@ async function buildProxyProbeRow(
 
 const router = Router();
 router.use(authMiddleware);
+// 3D 生成/演播产物仍包含服务器侧文件缓存与模型打包，尚未迁移到壳端文件桥；
+// 在网络版/设备上下文继续明确拒绝，避免在 Web 宿主机落盘。
+router.use('/3d', (_req, res, next) => {
+  if (currentDeviceExecution()) {
+    res.status(501).json({
+      error: '剪辑 3D 生成尚未迁移到绑定壳执行；网络版不会在 Web 后端落盘或打包模型。',
+      code: 'HOSTED_DEVICE_FEATURE_NOT_MIGRATED',
+    });
+    return;
+  }
+  next();
+});
 
 // 短剧剧集项目：服务端持久化，供制片台与 AI 导演共用。
 router.get('/drama-projects', (req: Request, res: Response) => {
@@ -240,21 +269,21 @@ router.post('/3d/jobs/:jobId/cancel', async (req: Request, res: Response) => {
   return res.json({ ok: true });
 });
 
-router.get('/3d/jobs/:jobId/file', (req: Request, res: Response) => {
+router.get('/3d/jobs/:jobId/file', async (req: Request, res: Response) => {
   const file = drama3dArtifact(req.user?.userId || 'guest', String(req.params.jobId || ''), 'model');
   if (!file) return res.status(404).json({ error: '生成模型尚未就绪' });
   res.setHeader('Content-Type', 'model/gltf-binary');
-  res.setHeader('Content-Disposition', `attachment; filename="${path.basename(file).replace(/"/g, '')}"`);
-  return res.end(fs.readFileSync(file));
+  res.setHeader('Content-Disposition', `attachment; filename="${basenameAnyPath(file).replace(/"/g, '')}"`);
+  return res.end(Buffer.from(await readAdapterBase64(file), 'base64'));
 });
 
-router.get('/3d/jobs/:jobId/reference', (req: Request, res: Response) => {
+router.get('/3d/jobs/:jobId/reference', async (req: Request, res: Response) => {
   const file = drama3dArtifact(req.user?.userId || 'guest', String(req.params.jobId || ''), 'reference');
   if (!file) return res.status(404).json({ error: '参考图尚未就绪' });
-  const ext = path.extname(file).toLowerCase();
+  const ext = extnameAnyPath(file).toLowerCase();
   res.setHeader('Content-Type', ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg');
   res.setHeader('Cache-Control', 'private, max-age=3600');
-  return res.end(fs.readFileSync(file));
+  return res.end(Buffer.from(await readAdapterBase64(file), 'base64'));
 });
 
 router.post('/3d/renders', (req: Request, res: Response) => {
@@ -277,7 +306,7 @@ router.post('/3d/renders', (req: Request, res: Response) => {
   }
 });
 
-router.get('/3d/renders/:renderId', (req: Request, res: Response) => {
+router.get('/3d/renders/:renderId', async (req: Request, res: Response) => {
   const artifact = drama3dRenderArtifact(
     req.user?.userId || 'guest',
     String(req.params.renderId || ''),
@@ -285,7 +314,10 @@ router.get('/3d/renders/:renderId', (req: Request, res: Response) => {
   if (!artifact) return res.status(404).json({ error: '3D 演播产物不存在' });
   res.setHeader('Content-Type', artifact.mimeType);
   res.setHeader('Cache-Control', 'private, max-age=3600');
-  return res.sendFile(artifact.file);
+  await streamAdapterFile(req, res, artifact.file, {
+    contentType: artifact.mimeType,
+    cacheControl: 'private, max-age=3600',
+  });
 });
 
 // ===== 真实资产网络（Poly Haven · CC0）=====
@@ -307,11 +339,10 @@ router.get('/3d/library/models/:slug/file', async (req: Request, res: Response) 
     if (!/^[a-zA-Z0-9_-]{1,120}$/.test(slug)) return res.status(400).json({ error: '资产 id 无效' });
     const resolution = String(req.query.res || '1k');
     const file = await ensurePolyhavenModelGlb(slug, resolution);
-    const stat = fs.statSync(file);
     res.setHeader('Content-Type', 'model/gltf-binary');
     res.setHeader('Content-Disposition', `attachment; filename="${slug}-${resolution}.glb"`);
-    res.setHeader('Content-Length', stat.size);
-    return res.end(fs.readFileSync(file));
+    await streamAdapterFile(req, res, file, { contentType: 'model/gltf-binary' });
+    return;
   } catch (error) {
     return res.status(502).json({ error: error instanceof Error ? error.message : String(error) });
   }
@@ -367,7 +398,7 @@ function conversationExists(id: string): boolean {
 //   剪映式首页要一屏看到「每个项目有几段、多长、字幕几条、最后改于何时」，
 //   这些只有读工程文件才知道；让前端逐会话去 GET 工程会变成 N+1 次请求。
 //   摘要口径与 clip_project op=get 一致（同一个 summarizeProject），不另建一套。
-router.get('/projects', (req: Request, res: Response) => {
+router.get('/projects', async (req: Request, res: Response) => {
   const userId = String(req.user?.userId || 'guest');
   let rows: Array<{ id: string; title?: string; updated_at?: number; created_at?: number }> = [];
   try {
@@ -382,9 +413,12 @@ router.get('/projects', (req: Request, res: Response) => {
   } catch {
     return res.json({ projects: [] });
   }
-  const projects = rows.map((r) => {
-    const project = readClipProject(r.id);
+  const projects = await Promise.all(rows.map(async (r) => {
+    const project = await readClipProjectOnSurface(r.id);
     const s = project ? summarizeProject(project) : null;
+    const missingClips = project
+      ? (await Promise.all(project.clips.map(async (clip) => !(await adapterFileExists(clip.file))))).filter(Boolean).length
+      : 0;
     return {
       conversationId: r.id,
       title: r.title || project?.name || '未命名剪辑',
@@ -397,11 +431,9 @@ router.get('/projects', (req: Request, res: Response) => {
       hasBgm: !!(s?.bgm),
       output: (s?.output as { size: string; fps: number }) || null,
       // 素材缺失警示：引用式工程（与 Premiere/FCP External 同模型）会有 Offline 素材
-      missingClips: project ? project.clips.filter((c) => {
-        try { return !fs.existsSync(c.file); } catch { return true; }
-      }).length : 0,
+      missingClips,
     };
-  });
+  }));
   return res.json({ projects });
 });
 
@@ -409,7 +441,7 @@ router.get('/projects', (req: Request, res: Response) => {
 //
 // ★ 只删**本会话自己的**文件（工程 + 会话产物目录），不碰素材源文件：
 //   素材是用户/其它任务的文件，删项目不该连带删掉它们（与剪映"删草稿不删素材"一致）。
-router.delete('/projects/:conversationId', (req: Request, res: Response) => {
+router.delete('/projects/:conversationId', async (req: Request, res: Response) => {
   const userId = String(req.user?.userId || 'guest');
   const cid = String(req.params.conversationId || '').trim();
   if (!cid) return res.status(400).json({ error: 'conversationId 必填' });
@@ -424,7 +456,7 @@ router.delete('/projects/:conversationId', (req: Request, res: Response) => {
   let removedFiles = 0;
   try {
     const { file } = clipProjectPathOf(cid);
-    if (fs.existsSync(file)) { fs.rmSync(file, { force: true }); removedFiles++; }
+    if (await adapterFileExists(file)) { await removeAdapterPath(file); removedFiles++; }
   } catch { /* 文件删不掉不阻塞会话删除，但如实回报 */ }
   // ★ 走统一的真删出口（2026-10-16）：剪辑项目的删除此前是自己手写一行
   //   DELETE FROM conversation，漏掉了 message / message_summary / task_plan_item /
@@ -502,16 +534,16 @@ router.post('/library/sfx', async (req: Request, res: Response) => {
   const conv = db.prepare('SELECT id FROM conversation WHERE id = ?').get(cid) as { id?: string } | undefined;
   if (!conv) return res.status(404).json({ error: '会话不存在' });
 
-  const dirInfo = ensureArtifactDirFor({ conversationId: cid, category: 'upload' });
+  const dirInfo = await ensureArtifactDirOnExecutionSurface({ conversationId: cid, category: 'upload' });
   const fileName = `sfx-${item.id}-${Date.now()}.m4a`;
-  const outFile = path.join(dirInfo.dir, fileName);
+  const outFile = joinAnyPath(dirInfo.dir, fileName);
   try {
     const r = await runFfmpeg(ff.ffmpeg, ['-y', '-v', 'error', ...item.input, '-af', item.af, '-t', String(item.maxSec), '-c:a', 'aac', '-ar', '44100', '-ac', '2', outFile], 60000);
     if (!r.ok) return res.status(500).json({ error: `生成失败：${r.stderr.slice(-300)}` });
   } catch (e: unknown) {
     return res.status(500).json({ error: `生成异常：${e instanceof Error ? e.message : String(e)}` });
   }
-  const size = fs.existsSync(outFile) ? fs.statSync(outFile).size : 0;
+  const size = (await adapterFileStat(outFile))?.size || 0;
   const fileId = `cf_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   db.prepare(
     'INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -534,11 +566,12 @@ router.get('/library/sfx-preview', async (req: Request, res: Response) => {
   const ff = await resolveFfmpeg();
   if (!ff.ok) return res.status(503).json({ error: 'ffmpeg 不可用' });
 
-  const dir = path.join(tmpdir(), `yz-sfx-preview-${SFX_CACHE_VERSION}`);
-  const file = path.join(dir, `${id}.m4a`);
-  if (!fs.existsSync(file)) {
+  const cacheRoot = await ensureArtifactDirOnExecutionSurface({ category: 'intermediate' });
+  const dir = joinAnyPath(cacheRoot.dir, 'cache', `sfx-preview-${SFX_CACHE_VERSION}`);
+  const file = joinAnyPath(dir, `${id}.m4a`);
+  if (!(await adapterFileExists(file))) {
     try {
-      fs.mkdirSync(dir, { recursive: true });
+      await mkdirAdapter(dir);
       const r = await runFfmpeg(ff.ffmpeg, [
         '-y', '-v', 'error', ...item.input,
         '-af', item.af, '-t', String(item.maxSec),
@@ -549,9 +582,10 @@ router.get('/library/sfx-preview', async (req: Request, res: Response) => {
       return res.status(500).json({ error: `试听生成异常：${e instanceof Error ? e.message : String(e)}` });
     }
   }
-  res.setHeader('Content-Type', 'audio/mp4');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  return res.sendFile(file);
+  await streamAdapterFile(req, res, file, {
+    contentType: 'audio/mp4',
+    cacheControl: 'public, max-age=86400',
+  });
 });
 
 // GET /api/plugin/clip-mode/library/stickers —— 内置贴纸库（程序化生成 PNG，免版权）
@@ -570,20 +604,22 @@ router.get('/library/sticker-preview', async (req: Request, res: Response) => {
   if (!item) return res.status(404).json({ error: `贴纸不存在：${id}` });
   const ff = await resolveFfmpeg();
   if (!ff.ok) return res.status(503).json({ error: 'ffmpeg 不可用' });
-  const dir = path.join(tmpdir(), `yz-sticker-preview-${STICKER_CACHE_VERSION}`);
-  const file = path.join(dir, `${id}.png`);
-  if (!fs.existsSync(file)) {
+  const cacheRoot = await ensureArtifactDirOnExecutionSurface({ category: 'intermediate' });
+  const dir = joinAnyPath(cacheRoot.dir, 'cache', `sticker-preview-${STICKER_CACHE_VERSION}`);
+  const file = joinAnyPath(dir, `${id}.png`);
+  if (!(await adapterFileExists(file))) {
     try {
-      fs.mkdirSync(dir, { recursive: true });
+      await mkdirAdapter(dir);
       const r = await runFfmpeg(ff.ffmpeg, stickerArgs(item, file), 60000);
       if (!r.ok) return res.status(500).json({ error: `贴纸生成失败：${r.stderr.slice(-300)}` });
     } catch (e: unknown) {
       return res.status(500).json({ error: `贴纸生成异常：${e instanceof Error ? e.message : String(e)}` });
     }
   }
-  res.setHeader('Content-Type', 'image/png');
-  res.setHeader('Cache-Control', 'public, max-age=86400');
-  return res.sendFile(file);
+  await streamAdapterFile(req, res, file, {
+    contentType: 'image/png',
+    cacheControl: 'public, max-age=86400',
+  });
 });
 
 // POST /api/plugin/clip-mode/library/sticker  body: { conversationId, id }
@@ -599,16 +635,16 @@ router.post('/library/sticker', async (req: Request, res: Response) => {
   const ff = await resolveFfmpeg();
   if (!ff.ok) return res.status(503).json({ error: 'ffmpeg 不可用（贴纸生成需要它）' });
 
-  const dirInfo = ensureArtifactDirFor({ conversationId, category: 'upload' });
+  const dirInfo = await ensureArtifactDirOnExecutionSurface({ conversationId, category: 'upload' });
   const fileName = `sticker-${item.id}-${Date.now()}.png`;
-  const outFile = path.join(dirInfo.dir, fileName);
+  const outFile = joinAnyPath(dirInfo.dir, fileName);
   try {
     const r = await runFfmpeg(ff.ffmpeg, stickerArgs(item, outFile), 60000);
     if (!r.ok) return res.status(500).json({ error: `生成失败：${r.stderr.slice(-300)}` });
   } catch (e: unknown) {
     return res.status(500).json({ error: `生成异常：${e instanceof Error ? e.message : String(e)}` });
   }
-  const size = fs.existsSync(outFile) ? fs.statSync(outFile).size : 0;
+  const size = (await adapterFileStat(outFile))?.size || 0;
   const fileId = `cf_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
   db.prepare(
     'INSERT INTO conversation_file (id, conversation_id, user_id, space_id, name, path, category, mime_type, size, source, message_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -633,8 +669,10 @@ router.post('/asr', async (req: Request, res: Response) => {
   const conv = db.prepare('SELECT id FROM conversation WHERE id = ?').get(conversationId) as { id?: string } | undefined;
   if (!conv) return res.status(404).json({ error: '会话不存在' });
 
-  const input = path.isAbsolute(inputRaw) ? inputRaw : path.resolve(inputRaw);
-  if (!fs.existsSync(input)) return res.status(404).json({ error: `文件不存在：${input}` });
+  const input = isAnyAbsolutePath(inputRaw)
+    ? resolveAnyPath(inputRaw)
+    : resolveAnyPath(inputRaw, currentDeviceExecution()?.workspaceDir || '');
+  if (!(await adapterFileExists(input))) return res.status(404).json({ error: `文件不存在：${input}` });
 
   // 识别编排（依赖分诊 + 临时文件清理）在 services/clip-asr：与智能剪口播共用同一份
   const r = await transcribeClipAudio({ input, model: req.body?.model, language: req.body?.language });
@@ -657,7 +695,7 @@ router.post('/talking-cut', async (req: Request, res: Response) => {
   const clipId = String(req.body?.clipId || '').trim();
   if (!conversationId || !clipId) return res.status(400).json({ error: 'conversationId 与 clipId 为必填项' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   if (!project) return res.status(404).json({ error: '工程不存在' });
   const idx = project.clips.findIndex((c) => c.id === clipId);
   if (idx < 0) return res.status(404).json({ error: `片段 ${clipId} 不存在` });
@@ -772,7 +810,7 @@ router.post('/talking-cut', async (req: Request, res: Response) => {
   project.clips.splice(idx, 1, ...split.segments);
   const ripple = rippleTimelineLayers(project, removals);
   project.updatedAt = Date.now();
-  writeClipProject(conversationId, project);
+  await writeClipProjectOnSurface(conversationId, project);
 
   return res.json({
     ...base,
@@ -804,7 +842,7 @@ router.post('/reframe-vertical', async (req: Request, res: Response) => {
     return res.status(400).json({ error: `mode 无效：${modeRaw}（可选 static / track）` });
   }
   const mode = modeRaw as 'static' | 'track';
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   if (!project) return res.status(404).json({ error: '工程不存在' });
   const seg = project.clips.find((c) => c.id === clipId);
   if (!seg) return res.status(404).json({ error: `片段 ${clipId} 不存在` });
@@ -852,7 +890,7 @@ router.post('/reframe-vertical', async (req: Request, res: Response) => {
     };
   }
   project.updatedAt = Date.now();
-  writeClipProject(conversationId, project);
+  await writeClipProjectOnSurface(conversationId, project);
 
   const faceFrames = r.faces?.length ?? 0;
   const parts: string[] = [];
@@ -932,16 +970,16 @@ router.post('/matte/apply', (_req: Request, res: Response) => {
 //
 // ★ 只读注册表 + 磁盘存在性：不探测 Python（探测走 /matte/probe，避免 UI 一次加载起两个子进程）。
 // ★ sources 原样返回（含环境变量镜像），UI 可如实展示"国内外源"与第三方失效风险。
-router.get('/matte/models', (_req: Request, res: Response) => {
+router.get('/matte/models', async (_req: Request, res: Response) => {
   const dir = matteModelDir();
-  const models = Object.values(MATTE_MODELS).map((spec) => {
-    const file = path.join(dir, spec.fileHint);
+  const models = await Promise.all(Object.values(MATTE_MODELS).map(async (spec) => {
+    const file = joinAnyPath(dir, spec.fileHint);
     let installed = false;
     let installedBytes = 0;
     try {
-      const st = fs.statSync(file);
-      installed = st.isFile() && st.size > 0;
-      installedBytes = installed ? st.size : 0;
+      const st = await adapterFileStat(file);
+      installed = !!st && !st.isDir && st.size > 0;
+      installedBytes = installed && st ? st.size : 0;
     } catch { /* 未安装 */ }
     const sources = matteSourcesFor(spec.id);
     return {
@@ -958,7 +996,7 @@ router.get('/matte/models', (_req: Request, res: Response) => {
       downloadable: sources.length > 0,
       manualOnly: sources.length === 0,
     };
-  });
+  }));
   return res.json({ ok: true, modelDir: dir, models });
 });
 
@@ -1028,10 +1066,11 @@ router.post('/multicam', async (req: Request, res: Response) => {
   if (!conversationId) return res.status(400).json({ error: 'conversationId 必填' });
   if (files.length < 2) return res.status(400).json({ error: '多机位至少需要勾选 2 个视频文件' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  if (!readClipProject(conversationId)) return res.status(404).json({ error: '工程不存在（先在剪辑工作台建工程）' });
+  if (!(await readClipProjectOnSurface(conversationId))) return res.status(404).json({ error: '工程不存在（先在剪辑工作台建工程）' });
   for (let i = 0; i < files.length; i++) {
     try {
-      if (!fs.statSync(files[i]).isFile()) return res.status(400).json({ error: `机位 ${i + 1} 不是文件：${files[i]}` });
+      const st = await adapterFileStat(files[i]);
+      if (!st || st.isDir) return res.status(400).json({ error: `机位 ${i + 1} 不是文件：${files[i]}` });
     } catch {
       return res.status(400).json({ error: `机位 ${i + 1} 文件不存在：${files[i]}` });
     }
@@ -1058,7 +1097,7 @@ router.post('/multicam', async (req: Request, res: Response) => {
 // body: { conversationId, groupId, slotAngles: number[] }
 //
 // ★ 薄壳：校验存在性 → 纯函数重建 → 写盘；组时长不变，其他片段与图层不动。
-router.post('/multicam/rebuild', (req: Request, res: Response) => {
+router.post('/multicam/rebuild', async (req: Request, res: Response) => {
   const conversationId = String(req.body?.conversationId || '').trim();
   const groupId = String(req.body?.groupId || '').trim();
   const rawSlots = req.body?.slotAngles;
@@ -1067,7 +1106,7 @@ router.post('/multicam/rebuild', (req: Request, res: Response) => {
   if (!Array.isArray(rawSlots)) return res.status(400).json({ error: 'slotAngles 必须是机位下标的数组' });
   const slotAngles = rawSlots.map((v: unknown) => Number(v));
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   if (!project) return res.status(404).json({ error: '工程不存在（先在剪辑工作台建工程）' });
   if (!(project.multicamGroups || []).some((g) => g.id === groupId)) {
     return res.status(404).json({ error: `多机位组不存在：${groupId}` });
@@ -1075,7 +1114,7 @@ router.post('/multicam/rebuild', (req: Request, res: Response) => {
 
   const r = rebuildMulticamGroup(project, groupId, slotAngles);
   if (!r.ok) return res.status(400).json({ error: r.error });
-  writeClipProject(conversationId, r.project);
+  await writeClipProjectOnSurface(conversationId, r.project);
   return res.json({ ok: true, groupId: r.groupId, segments: r.segments, note: r.note });
 });
 
@@ -1085,7 +1124,7 @@ router.post('/multicam/rebuild', (req: Request, res: Response) => {
 //
 // ★ 薄壳：服务层 normalizeMulticamBoundaries 规整（越界/过近/乱序）→ 更新组 → rebuildMulticamGroup。
 // ★ 组时长不变；其他片段与图层不动。等间隔组也可借此转为边界模式（边界数需与原片段数匹配）。
-router.post('/multicam/boundaries', (req: Request, res: Response) => {
+router.post('/multicam/boundaries', async (req: Request, res: Response) => {
   const conversationId = String(req.body?.conversationId || '').trim();
   const groupId = String(req.body?.groupId || '').trim();
   const rawBoundaries = req.body?.boundariesSec;
@@ -1099,7 +1138,7 @@ router.post('/multicam/boundaries', (req: Request, res: Response) => {
       : null;
   if (slotAngles === null) return res.status(400).json({ error: 'slotAngles 必须是机位下标的数组' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   if (!project) return res.status(404).json({ error: '工程不存在（先在剪辑工作台建工程）' });
   if (!(project.multicamGroups || []).some((g) => g.id === groupId)) {
     return res.status(404).json({ error: `多机位组不存在：${groupId}` });
@@ -1112,7 +1151,7 @@ router.post('/multicam/boundaries', (req: Request, res: Response) => {
     slotAngles,
   );
   if (!r.ok) return res.status(400).json({ error: r.error });
-  writeClipProject(conversationId, r.project);
+  await writeClipProjectOnSurface(conversationId, r.project);
   return res.json({
     ok: true,
     groupId: r.groupId,
@@ -1127,8 +1166,8 @@ router.post('/multicam/boundaries', (req: Request, res: Response) => {
 // GET /api/plugin/clip-mode/recipes —— 配方清单（内置 + 自建）
 //
 // ★ 与对话里的 op=list_recipes 同源（services/clip-recipe-store），UI 与智能体看到的是同一份。
-router.get('/recipes', (_req: Request, res: Response) => {
-  const { recipes, errors } = listAllRecipes();
+router.get('/recipes', async (_req: Request, res: Response) => {
+  const { recipes, errors } = await listAllRecipesOnSurface();
   return res.json({
     ok: true,
     recipes: recipes.map((r) => ({
@@ -1172,7 +1211,7 @@ router.get('/frame', async (req: Request, res: Response) => {
   const t = Number(req.query.t);
   if (!conversationId) return res.status(400).json({ error: 'conversationId 必填' });
   if (!Number.isFinite(t) || t < 0) return res.status(400).json({ error: 't 必须是非负数字（秒）' });
-  const rootProject = readClipProject(conversationId);
+  const rootProject = await readClipProjectOnSurface(conversationId);
   if (!rootProject) return res.status(404).json({ error: '工程不存在' });
   const compoundPath = String(req.query.compoundPath || '')
     .split(',')
@@ -1237,7 +1276,7 @@ router.get('/proxy', async (req: Request, res: Response) => {
     return res.status(400).json({ error: '段下标 i 必须是非负整数，或提供 itemId' });
   }
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  const rootProject = readClipProject(conversationId);
+  const rootProject = await readClipProjectOnSurface(conversationId);
   if (!rootProject) return res.status(404).json({ error: '工程不存在' });
   const compoundPath = String(req.query.compoundPath || '')
     .split(',')
@@ -1294,7 +1333,7 @@ router.get('/proxy', async (req: Request, res: Response) => {
   // 抠像失败退回原片段时把原因带到响应头（前端可在代理条上提示；不影响播放）
   if (out.matteFallback) res.setHeader('X-Proxy-Matte-Fallback', '1');
   if (out.warning) res.setHeader('X-Proxy-Note', encodeURIComponent(out.warning));
-  return res.sendFile(out.file);
+  await streamAdapterFile(req, res, out.file, { contentType: 'video/mp4', cacheControl: 'no-store' });
 });
 
 // GET /api/plugin/clip-mode/layer-media?conversationId=..&path=..
@@ -1303,21 +1342,22 @@ router.get('/proxy', async (req: Request, res: Response) => {
 // ★ 只放行**当前工程真实引用**的路径（services/clip-layer-media 白名单），
 //   不放开"任意本机路径"——否则浏览器侧的 <img>/<video> 等于读整台机器。
 // ★ sendFile 原生支持 Range/206：画中画 <video> 可边下边播、任意 seek。
-router.get('/layer-media', (req: Request, res: Response) => {
+router.get('/layer-media', async (req: Request, res: Response) => {
   const conversationId = String(req.query.conversationId || '').trim();
   const p = String(req.query.path || '').trim();
   if (!conversationId || !p) return res.status(400).json({ error: 'conversationId 与 path 为必填项' });
   if (p.length > 1000) return res.status(400).json({ error: 'path 过长' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   if (!project) return res.status(404).json({ error: '工程不存在' });
   if (!isProjectSourcePath(project, p)) return res.status(403).json({ error: '该路径未被当前工程引用' });
   try {
-    if (!fs.statSync(p).isFile()) return res.status(404).json({ error: '文件不存在' });
+    const st = await adapterFileStat(p);
+    if (!st || st.isDir) return res.status(404).json({ error: '文件不存在' });
   } catch {
     return res.status(404).json({ error: '文件不存在' });
   }
-  return res.sendFile(path.resolve(p));
+  await streamAdapterFile(req, res, p);
 });
 
 // POST /api/plugin/clip-mode/beat-cut  body: { conversationId, everyNth?, transition?, minPiece? }
@@ -1330,13 +1370,13 @@ router.post('/beat-cut', async (req: Request, res: Response) => {
   const conversationId = String(req.body?.conversationId || '').trim();
   if (!conversationId) return res.status(400).json({ error: 'conversationId 必填' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   if (!project) return res.status(404).json({ error: '工程不存在' });
   if (!project.clips.length) return res.status(409).json({ error: '工程还没有片段' });
 
   const bgmFile = String(req.body?.bgmFile || project.bgm?.file || '').trim();
   if (!bgmFile) return res.status(409).json({ error: '还没有 BGM —— 卡点要基于一首音乐，先把音乐设为 BGM' });
-  if (!fs.existsSync(bgmFile)) return res.status(409).json({ error: 'BGM 文件不存在（可能被移动了）' });
+  if (!(await adapterFileExists(bgmFile))) return res.status(409).json({ error: 'BGM 文件不存在（可能被移动了）' });
 
   const txType = String(req.body?.transition || '').trim();
   if (txType && !TRANSITIONS.some((t) => t.id === txType)) {
@@ -1364,7 +1404,7 @@ router.post('/beat-cut', async (req: Request, res: Response) => {
   }
 
   const next = { ...project, clips: plan.clips, updatedAt: Date.now() };
-  writeClipProject(conversationId, next);
+  await writeClipProjectOnSurface(conversationId, next);
   return res.json({
     ok: true, cuts: plan.cuts, skipped: plan.skipped, dropped: plan.dropped,
     bpm: beat.bpm, beats: beat.beats.length, note: plan.note,
@@ -1386,7 +1426,7 @@ router.post('/freeze', async (req: Request, res: Response) => {
   if (!conversationId) return res.status(400).json({ error: 'conversationId 必填' });
   if (!Number.isFinite(t) || t < 0) return res.status(400).json({ error: 'timeSec 必须是非负数字（秒）' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   if (!project) return res.status(404).json({ error: '工程不存在' });
   if (!project.clips.length) return res.status(409).json({ error: '工程还没有片段' });
 
@@ -1404,13 +1444,12 @@ router.post('/freeze', async (req: Request, res: Response) => {
   // 段内输出偏移 → 素材内时间（变速后时长 = 素材时长 ÷ speed）
   const inSource = Math.max(0, Math.min(raw, (seg.trimStart ?? 0) + loc.offsetInSeg * loc.speed));
 
-  const dirInfo = ensureArtifactDirFor({ conversationId, category: 'upload' });
+  const dirInfo = await ensureArtifactDirOnExecutionSurface({ conversationId, category: 'upload' });
   const fileName = `freeze-${Date.now().toString(36)}.png`;
-  const outFile = path.join(dirInfo.dir, fileName);
+  const outFile = joinAnyPath(dirInfo.dir, fileName);
   const r = await runFfmpeg(ff.ffmpeg, ['-y', '-v', 'error', '-ss', inSource.toFixed(3), '-i', seg.file, '-frames:v', '1', outFile], 60000);
   if (!r.ok) return res.status(500).json({ error: `抽帧失败：${r.stderr.slice(-300)}` });
-  let bytes = 0;
-  try { bytes = fs.statSync(outFile).size; } catch { bytes = 0; }
+  const bytes = (await adapterFileStat(outFile))?.size || 0;
   if (!bytes) return res.status(500).json({ error: '抽帧产物为空' });
 
   const fileId = `cf_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -1456,7 +1495,7 @@ router.get('/effect-preview', async (req: Request, res: Response) => {
   let sampleB: { file: string; atSec: number } | null = null;
   if (conversationId) {
     try {
-      const project = readClipProject(conversationId);
+      const project = await readClipProjectOnSurface(conversationId);
       const picks = (project?.clips || []).filter((c) => !!c.file);
       if (picks[0]) sample = { file: picks[0].file, atSec: (picks[0].trimStart ?? 0) + 0.5 };
       const other = picks.find((c) => c.file !== picks[0]?.file);
@@ -1472,7 +1511,10 @@ router.get('/effect-preview', async (req: Request, res: Response) => {
   res.setHeader('Content-Type', out.mime || 'image/jpeg');
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Preview-Cached', out.cached ? '1' : '0');
-  return res.sendFile(out.file);
+  await streamAdapterFile(req, res, out.file, {
+    contentType: out.mime || 'image/jpeg',
+    cacheControl: 'no-store',
+  });
 });
 
 // POST /api/plugin/clip-mode/beats  body: { conversationId, path }
@@ -1488,7 +1530,7 @@ router.post('/beats', async (req: Request, res: Response) => {
   if (!conversationId || !p) return res.status(400).json({ error: 'conversationId 与 path 必填' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
 
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   const referenced =
     !!project &&
     (project.clips.some((c) => c.file === p || c.audioFile === p) ||
@@ -1499,7 +1541,7 @@ router.post('/beats', async (req: Request, res: Response) => {
     registered = !!db.prepare('SELECT id FROM conversation_file WHERE conversation_id = ? AND path = ?').get(conversationId, p);
   } catch { /* 表查询失败按未登记处理 */ }
   if (!referenced && !registered) return res.status(403).json({ error: '该文件不属于当前会话（未在工程或素材库中引用）' });
-  if (!fs.existsSync(p)) return res.status(404).json({ error: '文件不存在' });
+  if (!(await adapterFileExists(p))) return res.status(404).json({ error: '文件不存在' });
 
   const ff = await resolveFfmpeg();
   if (!ff.ok) return res.status(503).json({ error: 'ffmpeg 不可用' });
@@ -1513,11 +1555,11 @@ router.post('/beats', async (req: Request, res: Response) => {
 });
 
 // GET /api/plugin/clip-mode/project?conversationId=xxx
-router.get('/project', (req: Request, res: Response) => {
+router.get('/project', async (req: Request, res: Response) => {
   const conversationId = String(req.query.conversationId || '').trim();
   if (!conversationId) return res.status(400).json({ error: 'conversationId 必填' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   return res.json({ exists: !!project, project });
 });
 
@@ -1526,7 +1568,7 @@ router.get('/project', (req: Request, res: Response) => {
 // ★ 这里**不做编辑语义校验**：写入的是前端从 GET 拿到的工程 + 本地改动的整体覆盖，
 //   结构校验由 services/clip-project.ts 的 op 层负责（前端保存前已用同一套规则）。
 //   服务端只做"能不能解析成合法工程"的底线校验 —— 落一份坏 json 比报错更难查。
-router.put('/project', (req: Request, res: Response) => {
+router.put('/project', async (req: Request, res: Response) => {
   const conversationId = String(req.body?.conversationId || '').trim();
   if (!conversationId) return res.status(400).json({ error: 'conversationId 必填' });
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
@@ -1535,7 +1577,7 @@ router.put('/project', (req: Request, res: Response) => {
   if (!Array.isArray((project as { clips?: unknown }).clips) || !Array.isArray((project as { texts?: unknown }).texts)) {
     return res.status(400).json({ error: 'project 结构非法（需要 clips/texts 数组）' });
   }
-  const file = writeClipProject(conversationId, project as Parameters<typeof writeClipProject>[1]);
+  const file = await writeClipProjectOnSurface(conversationId, project as Parameters<typeof writeClipProjectOnSurface>[1]);
   return res.json({ ok: true, file });
 });
 
@@ -1557,7 +1599,7 @@ router.get('/waveform', async (req: Request, res: Response) => {
   if (!conversationExists(conversationId)) return res.status(404).json({ error: '会话不存在' });
 
   // 引用校验：工程引用 or 会话素材库登记，二满足其一
-  const project = readClipProject(conversationId);
+  const project = await readClipProjectOnSurface(conversationId);
   const referenced =
     !!project &&
     (project.clips.some((c) => c.file === p || c.audioFile === p) ||
@@ -1569,26 +1611,31 @@ router.get('/waveform', async (req: Request, res: Response) => {
     registered = !!db.prepare('SELECT id FROM conversation_file WHERE conversation_id = ? AND path = ?').get(conversationId, p);
   } catch { /* 表查询失败按未登记处理（引用校验仍可能通过） */ }
   if (!referenced && !registered) return res.status(403).json({ error: '该文件不属于当前会话（未在工程或素材库中引用）' });
-  if (!fs.existsSync(p)) return res.status(404).json({ error: '文件不存在' });
+  if (!(await adapterFileExists(p))) return res.status(404).json({ error: '文件不存在' });
 
   const ff = await resolveFfmpeg();
   if (!ff.ok) return res.status(503).json({ error: 'ffmpeg 不可用' });
 
-  const mtime = fs.statSync(p).mtimeMs;
+  const mtime = (await adapterFileStat(p))?.mtimeMs || 0;
   const crypto = await import('node:crypto');
   const cacheKey = crypto.createHash('sha1').update(`${p}|${mtime}|${w}x${h}`).digest('hex').slice(0, 24);
-  const cacheFile = path.join(tmpdir(), `yz-wave-${cacheKey}.png`);
-  if (fs.existsSync(cacheFile) && fs.statSync(cacheFile).size > 0) {
-    res.setHeader('Content-Type', 'image/png');
-    res.setHeader('Cache-Control', 'private, max-age=3600');
-    return res.end(fs.readFileSync(cacheFile));
+  const cacheRoot = await ensureArtifactDirOnExecutionSurface({ category: 'intermediate' });
+  const cacheDir = joinAnyPath(cacheRoot.dir, 'cache', 'waveforms');
+  const cacheFile = joinAnyPath(cacheDir, `yz-wave-${cacheKey}.png`);
+  if ((await adapterFileStat(cacheFile))?.size) {
+    await streamAdapterFile(req, res, cacheFile, {
+      contentType: 'image/png',
+      cacheControl: 'private, max-age=3600',
+    });
+    return;
   }
+  await mkdirAdapter(cacheDir);
   const r = await runFfmpeg(ff.ffmpeg, ['-y', '-v', 'error', '-i', p, '-filter_complex', `showwavespic=s=${w}x${h}:colors=0x8a8a8a`, '-frames:v', '1', cacheFile], 30000);
-  if (!r.ok || !fs.existsSync(cacheFile)) return res.status(500).json({ error: `波形生成失败：${r.stderr.slice(-200)}` });
-  res.setHeader('Content-Type', 'image/png');
-  // mtime 进了缓存键 → 文件变了 URL 虽然相同但内容会重新生成；短期浏览器缓存可接受
-  res.setHeader('Cache-Control', 'private, max-age=3600');
-  return res.end(fs.readFileSync(cacheFile));
+  if (!r.ok || !(await adapterFileExists(cacheFile))) return res.status(500).json({ error: `波形生成失败：${r.stderr.slice(-200)}` });
+  await streamAdapterFile(req, res, cacheFile, {
+    contentType: 'image/png',
+    cacheControl: 'private, max-age=3600',
+  });
 });
 
 // ===== 后台渲染队列（P1-9）=====

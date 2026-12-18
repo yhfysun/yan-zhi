@@ -20,7 +20,7 @@ import type {
   ProgrammingProject,
   ProgrammingProjectKind,
   ProgrammingProjectPhase,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/v2-curated/programming/projects';
 import ProgrammingEnvironmentPanel from './ProgrammingEnvironmentPanel.vue';
 
 const props = defineProps<{

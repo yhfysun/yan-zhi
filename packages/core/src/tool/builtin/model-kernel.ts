@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ygeo } from '@yan-zhi/shared';
 import { artifactPath } from './data-artifact';
+import { getToolFs } from './tool-fs';
 
 export type ModelOutputFormat = 'glb' | 'svg' | 'obj' | 'stl';
 
@@ -112,6 +113,35 @@ export function writeModelArtifacts(
   return { partFile, outputs };
 }
 
+export async function writeModelArtifactsOnSurface(
+  workspaceDir: string,
+  name: string,
+  model: ygeo.Model,
+  formats: readonly ModelOutputFormat[],
+): Promise<WriteArtifactsResult> {
+  const ws = String(workspaceDir || '').trim();
+  if (!ws) throw new Error('没有会话工作目录，无法落盘模型产物');
+  const fsp = getToolFs();
+  await fsp.mkdir(ws);
+  const outputs: Partial<Record<ModelOutputFormat, string>> = {};
+  for (const format of formats) {
+    const target = artifactPath(ws, name, format);
+    if (format === 'glb') {
+      await fsp.writeFileBase64(target, Buffer.from(ygeo.exportGlb(model)).toString('base64'));
+    } else if (format === 'svg') {
+      await fsp.writeFile(target, ygeo.renderBlueprint(model));
+    } else if (format === 'obj') {
+      await fsp.writeFile(target, ygeo.exportObj(model));
+    } else {
+      await fsp.writeFileBase64(target, Buffer.from(ygeo.exportStlBinary(model)).toString('base64'));
+    }
+    outputs[format] = target;
+  }
+  const partFile = artifactPath(ws, name, 'ypart.json');
+  await fsp.writeFile(partFile, JSON.stringify(ygeo.serializeModel(model)));
+  return { partFile, outputs };
+}
+
 /**
  * 硬约束 4：模型传来的路径必须落在会话工作目录内。
  *
@@ -123,9 +153,10 @@ export function assertInWorkspace(filePath: string, workspaceDir: string): void 
   if (!target) throw new Error('缺少模型文件路径');
   const ws = String(workspaceDir || '').trim();
   if (!ws) throw new Error('没有会话工作目录，无法校验模型文件路径');
-  const resolvedTarget = path.resolve(target);
-  const resolvedWs = path.resolve(ws);
-  if (path.dirname(resolvedTarget) !== resolvedWs) {
+  const api = /^[A-Za-z]:|^\\\\/.test(ws) ? path.win32 : path.posix;
+  const resolvedTarget = api.resolve(target);
+  const resolvedWs = api.resolve(ws);
+  if (api.dirname(resolvedTarget) !== resolvedWs) {
     throw new Error(`模型文件必须落在会话工作目录内：${resolvedTarget}`);
   }
   if (!resolvedTarget.endsWith('.ypart.json')) {
@@ -140,6 +171,20 @@ export function readModelFile(partFile: string): ygeo.Model {
   let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(p, 'utf-8'));
+  } catch (e) {
+    throw new Error(`模型文件不是合法 JSON：${e instanceof Error ? e.message : String(e)}`);
+  }
+  return ygeo.deserializeModel(parsed);
+}
+
+export async function readModelFileOnSurface(partFile: string): Promise<ygeo.Model> {
+  const p = String(partFile || '').trim();
+  if (!p) throw new Error('缺少 .ypart.json 路径');
+  const fsp = getToolFs();
+  if (!(await fsp.exists(p))) throw new Error(`模型文件不存在：${p}`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await fsp.readFile(p));
   } catch (e) {
     throw new Error(`模型文件不是合法 JSON：${e instanceof Error ? e.message : String(e)}`);
   }

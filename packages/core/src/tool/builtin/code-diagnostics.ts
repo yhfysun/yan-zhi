@@ -15,46 +15,9 @@ import type { McpCallResult } from '../../mcp/client';
 import { resolveToolPath } from './fs-walk';
 import { capToolOutput } from './output-cap';
 import { toolError } from '../result';
+import { getPlatformAdapter, type FsAdapter, type ShellAdapter } from '../../platform/types';
 
-// ───────────────────────── node 内置模块动态加载（同 cmd-exec 手法） ─────────────────────────
-
-/** execFile 的最小类型签名（避免依赖完整 @types/node） */
-type ExecFileFn = (
-  file: string,
-  args: string[],
-  opts?: { cwd?: string; timeout?: number; maxBuffer?: number; windowsHide?: boolean },
-  cb?: (err: (Error & { killed?: boolean }) | null, stdout: string | Buffer, stderr: string | Buffer) => void,
-) => unknown;
-
-type FsMod = {
-  existsSync(p: string): boolean;
-  statSync(p: string): { isDirectory(): boolean; size: number; mtimeMs: number };
-};
-
-async function loadNodeModule<T>(name: string): Promise<T | null> {
-  try {
-    // 变量拼接模块名 + @vite-ignore：浏览器构建不做静态分析，运行时才解析（Node 环境才有）
-    const mod = await import(/* @vite-ignore */ name);
-    return mod as T;
-  } catch {
-    return null;
-  }
-}
-
-let cpCache: { execFile: ExecFileFn } | null | undefined;
-let fsCache: FsMod | null | undefined;
-
-async function loadCp(): Promise<{ execFile: ExecFileFn } | null> {
-  if (cpCache === undefined) {
-    const m = await loadNodeModule<{ execFile: ExecFileFn }>('node:child' + '_process');
-    cpCache = m && typeof m.execFile === 'function' ? m : null;
-  }
-  return cpCache ?? null;
-}
-async function loadFs(): Promise<FsMod | null> {
-  if (fsCache === undefined) fsCache = await loadNodeModule<FsMod>('node:' + 'fs');
-  return fsCache ?? null;
-}
+// 诊断统一走 PlatformAdapter：本地桌面走本机，轻量壳 + 远程后端时走壳端 fs/shell。
 
 // ───────────────────────── 结构化诊断结果 ─────────────────────────
 
@@ -84,35 +47,77 @@ const TSC_LINE_RE = /^(.+?)\((\d+),(\d+)\):\s+(error|warning)\s+(TS\d+):\s+(.*)$
 /** eslint 默认 stylish 输出：  12:5  error  Unexpected ...  rule-name */
 const ESLINT_LINE_RE = /^\s*(\d+):(\d+)\s+(error|warning)\s+(.+?)\s{2,}([\w@/-]+)$/;
 
-function execFileAsync(
-  execFile: ExecFileFn,
+async function execOnAdapter(
+  shell: ShellAdapter,
   file: string,
   args: string[],
   opts: { cwd?: string; timeout?: number },
 ): Promise<{ stdout: string; stderr: string; exitCode: number; failed: boolean }> {
-  return new Promise((resolve) => {
-    execFile(
-      file,
-      args,
-      { cwd: opts.cwd, timeout: opts.timeout, maxBuffer: 32 * 1024 * 1024, windowsHide: true },
-      (err, stdout, stderr) => {
-        resolve({
-          stdout: typeof stdout === 'string' ? stdout : String(stdout ?? ''),
-          stderr: typeof stderr === 'string' ? stderr : String(stderr ?? ''),
-          // 超时/被杀也带部分输出（err.message 里有 signal），failed 标记交给上层决定怎么呈现
-          exitCode: err ? (err as { code?: number }).code ?? 1 : 0,
-          failed: !!err,
+  const r = await shell.exec(file, args, { cwd: opts.cwd, timeout: opts.timeout });
+  return {
+    stdout: r.stdout || '',
+    stderr: r.stderr || '',
+    exitCode: Number(r.exitCode) || 0,
+    failed: Number(r.exitCode) !== 0,
+  };
+}
+
+async function fallbackNodeShell(): Promise<ShellAdapter | null> {
+  if (typeof process === 'undefined' || !process.versions?.node) return null;
+  try {
+    const cp = await import(/* @vite-ignore */ 'node:child_process') as typeof import('node:child_process');
+    return {
+      exec(command, args, options = {}) {
+        return new Promise((resolve) => {
+          const child = cp.spawn(command, args, {
+            cwd: options.cwd,
+            env: { ...process.env, ...(options.env || {}) },
+            shell: process.platform === 'win32' && /\.(cmd|bat)$/i.test(command),
+            windowsHide: true,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          });
+          const out: Buffer[] = [];
+          const err: Buffer[] = [];
+          let done = false;
+          const finish = (exitCode: number, stderrOverride?: string) => {
+            if (done) return;
+            done = true;
+            clearTimeout(timer);
+            if (options.signal) options.signal.removeEventListener('abort', onAbort);
+            resolve({
+              stdout: Buffer.concat(out).toString('utf8'),
+              stderr: stderrOverride ?? Buffer.concat(err).toString('utf8'),
+              exitCode,
+            });
+          };
+          const timer = setTimeout(() => {
+            try { child.kill('SIGKILL'); } catch { /* ignore */ }
+            finish(124, '诊断命令超时');
+          }, Math.max(1000, Number(options.timeout) || 30000));
+          const onAbort = () => {
+            try { child.kill('SIGKILL'); } catch { /* ignore */ }
+            finish(143, '已停止');
+          };
+          if (options.signal?.aborted) { onAbort(); return; }
+          options.signal?.addEventListener('abort', onAbort, { once: true });
+          child.stdout?.on('data', (chunk: Buffer) => out.push(chunk));
+          child.stderr?.on('data', (chunk: Buffer) => err.push(chunk));
+          child.once('error', (error) => finish(1, error.message));
+          child.once('close', (code) => finish(code ?? 1));
         });
       },
-    );
-  });
+    };
+  } catch {
+    return null;
+  }
 }
 
 /** 从目标路径向上找项目根（tsconfig.json / package.json 所在目录），最多 15 层 */
-function findProjectRoot(fsMod: FsMod, startDir: string): string | null {
+async function findProjectRoot(fsAdapter: FsAdapter, startDir: string): Promise<string | null> {
   let dir = startDir;
   for (let i = 0; i < 15; i++) {
-    if (fsMod.existsSync(join(dir, 'tsconfig.json')) || fsMod.existsSync(join(dir, 'package.json'))) return dir;
+    if (await fsAdapter.exists(join(dir, 'tsconfig.json')).catch(() => false)
+      || await fsAdapter.exists(join(dir, 'package.json')).catch(() => false)) return dir;
     const parent = dirname(dir);
     if (parent === dir) return null;
     dir = parent;
@@ -138,9 +143,9 @@ function dirname(p: string): string {
 }
 
 /** 目标项目本地的 tsc.js —— 项目没有 typescript 依赖时返回 null */
-function findLocalTsc(fsMod: FsMod, root: string): string | null {
+async function findLocalTsc(fsAdapter: FsAdapter, root: string): Promise<string | null> {
   const tscJs = join(join(root, 'node_modules'), join('typescript', 'lib', 'tsc.js'));
-  return fsMod.existsSync(tscJs) ? tscJs : null;
+  return await fsAdapter.exists(tscJs).catch(() => false) ? tscJs : null;
 }
 
 /**
@@ -148,14 +153,14 @@ function findLocalTsc(fsMod: FsMod, root: string): string | null {
  * ★ 探测到即优先使用：vue-tsc 是 tsc 的超集（无 .vue 文件时行为等同 tsc），
  *   输出格式与 tsc 完全一致 —— 解析器（TSC_LINE_RE）零改动。
  */
-function findLocalVueTsc(fsMod: FsMod, root: string): string | null {
+async function findLocalVueTsc(fsAdapter: FsAdapter, root: string): Promise<string | null> {
   const entry = join(join(root, 'node_modules'), join('vue-tsc', 'bin', 'vue-tsc.js'));
-  return fsMod.existsSync(entry) ? entry : null;
+  return await fsAdapter.exists(entry).catch(() => false) ? entry : null;
 }
 
-function findLocalEslint(fsMod: FsMod, root: string): string | null {
+async function findLocalEslint(fsAdapter: FsAdapter, root: string): Promise<string | null> {
   const entry = join(join(root, 'node_modules'), join('eslint', 'bin', 'eslint.js'));
-  return fsMod.existsSync(entry) ? entry : null;
+  return await fsAdapter.exists(entry).catch(() => false) ? entry : null;
 }
 
 const ESLINT_CONFIG_FILES = [
@@ -180,16 +185,17 @@ export function invalidateDiagnosticsCache(root?: string): void {
 }
 
 async function runTsc(
-  execFile: ExecFileFn,
-  fsMod: FsMod,
+  shell: ShellAdapter,
+  fsAdapter: FsAdapter,
   root: string,
   timeoutMs: number,
   force: boolean,
+  nodeCommand: string,
 ): Promise<{ problems: DiagProblem[]; durationMs: number; note?: string } | null> {
   // ★ Vue 项目优先 vue-tsc（P2-3）：tsc 不解析 .vue 的 <script lang="ts">，
   //   vue-tsc 输出格式与 tsc 完全一致 → 解析器/缓存零改动；但更慢（约 2~3 倍）→ 超时下限抬高。
-  const vueTscJs = findLocalVueTsc(fsMod, root);
-  const tscJs = vueTscJs ?? findLocalTsc(fsMod, root);
+  const vueTscJs = await findLocalVueTsc(fsAdapter, root);
+  const tscJs = vueTscJs ?? await findLocalTsc(fsAdapter, root);
   if (!tscJs) {
     // 项目本地没有 typescript —— 试全局 tsc（PATH 上）
     return { problems: [], durationMs: 0, note: '项目 node_modules 中未找到 typescript，跳过 tsc 类型检查' };
@@ -201,7 +207,7 @@ async function runTsc(
     return { problems: cached.problems, durationMs: cached.durationMs };
   }
   const started = Date.now();
-  const r = await execFileAsync(execFile, process.execPath || 'node', [tscJs, '--noEmit', '--pretty', 'false', '-p', root], {
+  const r = await execOnAdapter(shell, nodeCommand, [tscJs, '--noEmit', '--pretty', 'false', '-p', root], {
     cwd: root,
     timeout: effectiveTimeout,
   });
@@ -230,21 +236,25 @@ async function runTsc(
 }
 
 async function runEslint(
-  execFile: ExecFileFn,
-  fsMod: FsMod,
+  shell: ShellAdapter,
+  fsAdapter: FsAdapter,
   root: string,
   targetAbs: string,
   timeoutMs: number,
+  nodeCommand: string,
 ): Promise<{ problems: DiagProblem[]; raw: string; note?: string } | null> {
-  const hasConfig = ESLINT_CONFIG_FILES.some((f) => fsMod.existsSync(join(root, f)));
+  const configHits = await Promise.all(
+    ESLINT_CONFIG_FILES.map((f) => fsAdapter.exists(join(root, f)).catch(() => false)),
+  );
+  const hasConfig = configHits.some(Boolean);
   if (!hasConfig) return { problems: [], raw: '', note: '项目未配置 eslint，跳过 lint' };
-  const eslintJs = findLocalEslint(fsMod, root);
+  const eslintJs = await findLocalEslint(fsAdapter, root);
   if (!eslintJs) return { problems: [], raw: '', note: '项目 node_modules 中未找到 eslint，跳过 lint' };
   // 相对路径跑（eslint 对绝对路径在部分 flat config 下行为不一致）
   const rel = targetAbs.startsWith(root + '\\') || targetAbs.startsWith(root + '/')
     ? targetAbs.slice(root.length + 1)
     : targetAbs.startsWith(root) ? targetAbs.slice(root.length).replace(/^[\\/]/, '') : targetAbs;
-  const r = await execFileAsync(execFile, process.execPath || 'node', [eslintJs, rel, '--no-error-on-unmatched-pattern'], {
+  const r = await execOnAdapter(shell, nodeCommand, [eslintJs, rel, '--no-error-on-unmatched-pattern'], {
     cwd: root,
     timeout: timeoutMs,
   });
@@ -262,11 +272,12 @@ async function runEslint(
 
 /** node --check 单文件语法检查（无 tsconfig 的小项目 / 纯 JS 的兜底） */
 async function runSyntaxCheck(
-  execFile: ExecFileFn,
+  shell: ShellAdapter,
+  nodeCommand: string,
   fileAbs: string,
   timeoutMs: number,
 ): Promise<DiagProblem[]> {
-  const r = await execFileAsync(execFile, process.execPath || 'node', ['--check', fileAbs], { timeout: timeoutMs });
+  const r = await execOnAdapter(shell, nodeCommand, ['--check', fileAbs], { timeout: timeoutMs });
   if (!r.failed) return [];
   const msg = (r.stderr || r.stdout || '').trim();
   const lm = msg.match(/^(.+?):(\d+)/);
@@ -304,14 +315,17 @@ export interface RunDiagnosticsOptions {
 export async function runCodeDiagnostics(opts: RunDiagnosticsOptions): Promise<DiagnosticsRun> {
   const started = Date.now();
   const empty: DiagnosticsRun = { ran: [], projectRoot: null, problems: [], notes: [], durationMs: 0, text: '' };
-  const cp = await loadCp();
-  const fsMod = await loadFs();
-  if (!cp || !fsMod) {
+  let adapter;
+  try { adapter = getPlatformAdapter(); } catch { adapter = null; }
+  const shell = adapter?.shell || await fallbackNodeShell();
+  const fsAdapter = adapter?.fs;
+  if (!shell || !fsAdapter) {
     empty.notes.push('当前环境不支持子进程（浏览器端），诊断不可用');
     empty.text = empty.notes[0];
     return empty;
   }
-  const execFile = cp.execFile;
+  const remoteShell = typeof shell.isRemote === 'function' && shell.isRemote();
+  const nodeCommand = remoteShell ? 'node' : (process.execPath || 'node');
   const timeoutMs = opts.timeoutMs ?? 120_000;
   const maxProblems = opts.maxProblems ?? 50;
   const wantTsc = !opts.checks || opts.checks.includes('tsc');
@@ -328,10 +342,20 @@ export async function runCodeDiagnostics(opts: RunDiagnosticsOptions): Promise<D
 
   // 目标是文件还是目录
   let isFile = false;
-  try { isFile = fsMod.existsSync(target) && !fsMod.statSync(target).isDirectory(); } catch { isFile = false; }
+  try {
+    const exists = await fsAdapter.exists(target);
+    if (exists) {
+      if (fsAdapter.stat) {
+        isFile = !(await fsAdapter.stat(target)).isDir;
+      } else {
+        // 最小适配器没有 stat：目录 readDir 可读、读文件失败；文件则相反。
+        isFile = await fsAdapter.readFile(target).then(() => true).catch(() => false);
+      }
+    }
+  } catch { isFile = false; }
 
   const startDir = isFile ? dirname(target) : target;
-  const root = findProjectRoot(fsMod, startDir);
+  const root = await findProjectRoot(fsAdapter, startDir);
   if (!root) {
     empty.notes.push(`未找到项目根（向上 15 层都没有 tsconfig.json / package.json）：${startDir}`);
     empty.text = empty.notes[0];
@@ -342,8 +366,8 @@ export async function runCodeDiagnostics(opts: RunDiagnosticsOptions): Promise<D
   const ext = isFile ? (target.split('.').pop() || '').toLowerCase() : '';
 
   // 1) tsc 类型检查（有 tsconfig.json 才跑；缓存 90s）
-  if (wantTsc && fsMod.existsSync(join(root, 'tsconfig.json'))) {
-    const r = await runTsc(execFile, fsMod, root, timeoutMs, !!opts.force);
+  if (wantTsc && await fsAdapter.exists(join(root, 'tsconfig.json')).catch(() => false)) {
+    const r = await runTsc(shell, fsAdapter, root, timeoutMs, !!opts.force, nodeCommand);
     if (r) {
       if (r.note) notes.push(r.note);
       else {
@@ -357,7 +381,7 @@ export async function runCodeDiagnostics(opts: RunDiagnosticsOptions): Promise<D
 
   // 2) eslint（有配置才跑；只 lint 目标文件/目录，不跑全项目）
   if (wantEslint) {
-    const r = await runEslint(execFile, fsMod, root, target, Math.min(timeoutMs, 90_000));
+    const r = await runEslint(shell, fsAdapter, root, target, Math.min(timeoutMs, 90_000), nodeCommand);
     if (r) {
       if (r.note) notes.push(r.note);
       else {
@@ -369,7 +393,7 @@ export async function runCodeDiagnostics(opts: RunDiagnosticsOptions): Promise<D
 
   // 3) node --check：无 tsc 覆盖的 JS 单文件语法兜底
   if (wantSyntax && isFile && SYNTAX_CHECK_EXTS.has(ext) && !ran.includes('tsc')) {
-    const bad = await runSyntaxCheck(execFile, target, 15_000);
+    const bad = await runSyntaxCheck(shell, nodeCommand, target, 15_000);
     if (bad.length) {
       ran.push('syntax');
       problems.push(...bad);

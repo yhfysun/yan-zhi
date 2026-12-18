@@ -23,7 +23,7 @@ import { checkSteamBuildVdf } from '../../services/steam-build-check.js';
 import { checkAssetsLedger } from '../../services/game-assets-ledger.js';
 import { writeProjectRevision } from '../../services/game-revision-service.js';
 import { validateAndRecordGameProject } from '../../services/game-validator.js';
-import { exportGamePackage } from '../../services/game-export-service.js';
+import { exportGamePackageOnSurface } from '../../services/game-export-service.js';
 import { detectExternalEngines, buildExternalGame } from '../../services/game-external-engine.js';
 import {
   runPlaytest,
@@ -48,7 +48,7 @@ import {
   replaceGamePlatformResources,
 } from '../../services/game-platform-service.js';
 import { uploadGameTarget } from '../../services/game-release-adapter.js';
-import { importExternalGameProject } from '../../services/game-project-import-service.js';
+import { importExternalGameProjectOnSurface } from '../../services/game-project-import-service.js';
 import { testGameTargetAds } from '../../services/game-ad-service.js';
 
 type McpResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
@@ -201,7 +201,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
     },
     execute: async (args, toolCtx) => {
       try {
-        return textResult(importExternalGameProject({
+        return textResult(await importExternalGameProjectOnSurface({
           sourcePath: String(args.sourcePath || ''),
           title: optionalStr(args.title),
           orientation: args.orientation === 'portrait' ? 'portrait' : args.orientation === 'landscape' ? 'landscape' : undefined,
@@ -495,7 +495,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
     },
     execute: async (args) => {
       try {
-        return textResult(exportGamePackage(String(args.projectId)));
+        return textResult(await exportGamePackageOnSurface(String(args.projectId)));
       } catch (error) {
         return errorResult(error);
       }

@@ -11,7 +11,7 @@ import {
   TerminalSquare,
   Wrench,
 } from 'lucide-vue-next';
-import type { ProgrammingProject } from '@yan-zhi/shared';
+import type { ProgrammingProject } from '@yan-zhi/shared/learning/v2-curated/programming/projects';
 import { api } from '../../api/client';
 import { setMode } from '../../stores/mode';
 import type { DevToolStatus } from '../../types/dev-env';

@@ -14,6 +14,7 @@ import https from 'node:https';
 import net from 'node:net';
 import tls from 'node:tls';
 import { createLogger } from './logger.js';
+import { assertSafeOutboundUrl, fetchOutbound } from './outbound-url.js';
 const logger = createLogger('media-fetch');
 
 export interface ProxyEndpoint {
@@ -153,7 +154,11 @@ export async function resolveMediaProxy(): Promise<ProxyEndpoint | null> {
 export async function directFetch(url: string, timeoutMs: number): Promise<Buffer> {
   let target: URL;
   try { target = new URL(url); } catch { throw new Error('非法媒体地址'); }
-  const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: browserLikeHeaders(target) });
+  const res = await fetchOutbound(
+    target,
+    { signal: AbortSignal.timeout(timeoutMs), headers: browserLikeHeaders(target) },
+    { label: '媒体地址' },
+  );
   if (!res.ok) throw new Error(`下载失败 HTTP ${res.status}`);
   const buf = Buffer.from(await res.arrayBuffer());
   if (!buf.length) throw new Error('下载到空内容');
@@ -287,6 +292,7 @@ export async function downloadMediaBinary(
 ): Promise<Buffer> {
   const s = (url || '').trim();
   if (!s) throw new Error('媒体地址为空');
+  await assertSafeOutboundUrl(s, undefined, '媒体地址');
   let host = '';
   try { host = new URL(s).hostname; } catch { /* 非法 url 交给直连去报错 */ }
 

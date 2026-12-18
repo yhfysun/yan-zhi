@@ -172,6 +172,9 @@ export class CmdExecTool implements BuiltInTool {
     }
 
     if (args.background === true) {
+      if (typeof shell.isRemote === 'function' && shell.isRemote()) {
+        return toolError('Error: 远程壳模式暂不支持后台命令作业；请改用前台执行，或在本机完整桌面端运行后台任务。');
+      }
       const { runCommandBackground } = await import('./command-runtime');
       const bg = await runCommandBackground(command, cmdArgs.map(String), {
         cwd,

@@ -79,6 +79,31 @@ export function getExt(name: string): string {
   return i > 0 ? base.slice(i + 1).toLowerCase() : '';
 }
 
+export function basenamePath(p: string): string {
+  const trimmed = String(p || '').replace(/[\\/]+$/, '');
+  return trimmed.split(/[\\/]/).pop() || trimmed;
+}
+
+export function dirnamePath(p: string): string {
+  const raw = String(p || '');
+  if (/^[\\/]+$/.test(raw)) return raw[0] || '/';
+  if (/^[a-zA-Z]:[\\/]+$/.test(raw)) return raw.slice(0, 3);
+  const normalized = raw.replace(/[\\/]+$/, '');
+  const idx = Math.max(normalized.lastIndexOf('/'), normalized.lastIndexOf('\\'));
+  if (idx < 0) return '.';
+  if (idx === 0) return normalized[0] === '\\' && normalized[1] === '\\' ? '\\\\' : normalized[0];
+  const parent = normalized.slice(0, idx);
+  if (/^[a-zA-Z]:$/.test(parent)) return `${parent}${normalized[idx]}`;
+  return parent || '.';
+}
+
+export function stripExtensionPath(p: string): string {
+  const base = basenamePath(p);
+  const dot = base.lastIndexOf('.');
+  if (dot <= 0) return p;
+  return p.slice(0, p.length - (base.length - dot));
+}
+
 export interface WalkOptions {
   maxFiles?: number;
   maxDepth?: number;

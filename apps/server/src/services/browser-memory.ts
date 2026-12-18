@@ -8,9 +8,27 @@
 import { mkdir, readFile, readdir, appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
+import { hostedWorkspaceRootForUser, isHostedNetworkProfile } from '../execution-profile.js';
 
-const MEMORY_DIR = path.resolve(process.cwd(), 'workspace', 'browser-memory');
-const ANALYSIS_FILE = path.resolve(process.cwd(), 'workspace', 'browser-analysis-latest.json');
+/**
+ * 浏览器历史属于用户数据，不能全部写进服务器进程的共享 workspace。
+ * 本地 guest 保持历史路径兼容；网络版与具名账号落到各自受管数据目录。
+ */
+export function browserDataDir(userId = 'guest'): string {
+  const uid = String(userId || 'guest');
+  if (!isHostedNetworkProfile() && uid === 'guest') {
+    return path.resolve(process.cwd(), 'workspace');
+  }
+  return path.join(hostedWorkspaceRootForUser(uid), '.yan-zhi');
+}
+
+function memoryDirOf(userId = 'guest'): string {
+  return path.join(browserDataDir(userId), 'browser-memory');
+}
+
+function analysisFileOf(userId = 'guest'): string {
+  return path.join(browserDataDir(userId), 'browser-analysis-latest.json');
+}
 
 /** 工具召回时的默认回看天数 */
 const DEFAULT_DAYS = 3;
@@ -42,17 +60,19 @@ function hhmm(ts: number): string {
 }
 
 /** 追加一条浏览器记忆（异步落盘、失败静默、绝不抛出） */
-export async function recordBrowserMemoryEvent(entry: BrowserMemoryEvent): Promise<void> {
+export async function recordBrowserMemoryEvent(entry: BrowserMemoryEvent, userId = 'guest'): Promise<void> {
   try {
     const u = String(entry.url || '');
     if (!/^https?:\/\//i.test(u)) return;
-    const key = `${entry.source}|${u}`;
+    const uid = String(userId || 'guest');
+    const key = `${uid}|${entry.source}|${u}`;
     const now = Date.now();
     if (key === lastEvent.key && now - lastEvent.at < 60_000) return; // 60s 去重
     lastEvent = { key, at: now };
 
-    await mkdir(MEMORY_DIR, { recursive: true });
-    const file = path.join(MEMORY_DIR, dayFileName(new Date(now)));
+    const memDir = memoryDirOf(uid);
+    await mkdir(memDir, { recursive: true });
+    const file = path.join(memDir, dayFileName(new Date(now)));
     let exists = existsSync(file);
     if (!exists) {
       const date = dayFileName(new Date(now)).replace('.md', '');
@@ -71,9 +91,10 @@ export async function recordBrowserMemoryEvent(entry: BrowserMemoryEvent): Promi
 // ── 读取与注入 ──
 
 /** 读近 N 天的浏览器记忆文件（拼接，按天分节，节内最多保留最新 MAX_LINES_PER_DAY 行） */
-export async function readBrowserMemory(days = DEFAULT_DAYS): Promise<string> {
+export async function readBrowserMemory(days = DEFAULT_DAYS, userId = 'guest'): Promise<string> {
   let names: string[] = [];
-  try { names = await readdir(MEMORY_DIR); } catch { return ''; }
+  const memDir = memoryDirOf(userId);
+  try { names = await readdir(memDir); } catch { return ''; }
   const cutoff = Date.now() - days * 86400000;
   const files = names
     .filter((n) => /^\d{4}-\d{2}-\d{2}\.md$/.test(n))
@@ -85,7 +106,7 @@ export async function readBrowserMemory(days = DEFAULT_DAYS): Promise<string> {
   const parts: string[] = [];
   for (const f of files) {
     try {
-      const raw = await readFile(path.join(MEMORY_DIR, f), 'utf-8');
+      const raw = await readFile(path.join(memDir, f), 'utf-8');
       const lines = raw.split('\n').filter((l) => l.startsWith('- ['));
       if (!lines.length) continue;
       const kept = lines.slice(Math.max(lines.length - MAX_LINES_PER_DAY, 0));
@@ -97,10 +118,13 @@ export async function readBrowserMemory(days = DEFAULT_DAYS): Promise<string> {
 }
 
 /** 读每日 AI 浏览分析（仅当天或昨天有效，过期忽略） */
-async function readBrowserDailyAnalysis(): Promise<{ date: string; summary: string; highlights: string[] } | null> {
+async function readBrowserDailyAnalysis(
+  userId = 'guest',
+): Promise<{ date: string; summary: string; highlights: string[] } | null> {
   try {
-    if (!existsSync(ANALYSIS_FILE)) return null;
-    const a = JSON.parse(await readFile(ANALYSIS_FILE, 'utf-8'));
+    const analysisFile = analysisFileOf(userId);
+    if (!existsSync(analysisFile)) return null;
+    const a = JSON.parse(await readFile(analysisFile, 'utf-8'));
     if (!a?.date || !a?.summary) return null;
     const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
     const today = new Date().toISOString().slice(0, 10);
@@ -116,7 +140,13 @@ export interface BrowserMemoryOverview {
 }
 
 /** 懒加载召回：浏览/操作记录（近 N 天）+ 每日 AI 分析摘要，一次拉取（供 api_browser_memory_read 工具用） */
-export async function readBrowserMemoryOverview(days = DEFAULT_DAYS): Promise<BrowserMemoryOverview> {
-  const [content, analysis] = await Promise.all([readBrowserMemory(days), readBrowserDailyAnalysis()]);
+export async function readBrowserMemoryOverview(
+  days = DEFAULT_DAYS,
+  userId = 'guest',
+): Promise<BrowserMemoryOverview> {
+  const [content, analysis] = await Promise.all([
+    readBrowserMemory(days, userId),
+    readBrowserDailyAnalysis(userId),
+  ]);
   return { days, content, analysis };
 }

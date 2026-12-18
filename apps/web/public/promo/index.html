@@ -1,0 +1,770 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="description"
+      content="言智是跨端 AI 智能体工作台，提供本地个人版、本地企业版、网络 Web、Windows 壳和 Android。支持 17 个专业模式，明确区分本地执行面与服务器控制面。"
+    />
+    <meta name="theme-color" content="#111827" />
+    <title>言智 · 跨端 AI 工作台</title>
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/promo/styles.css" />
+    <script>
+      if (window.location.hash.indexOf('#/') === 0) {
+        window.location.replace('/index.html' + window.location.hash);
+      }
+    </script>
+  </head>
+  <body>
+    <header class="site-header" id="siteHeader">
+      <a class="brand" href="/promo/" aria-label="言智首页">
+        <img src="/promo/assets/logo.png" alt="" width="32" height="32" />
+        <span>言智</span>
+      </a>
+
+      <nav class="site-nav" id="siteNav" aria-label="主导航">
+        <a href="#editions">版本选择</a>
+        <a href="#compare">能力对比</a>
+        <a href="#modes">17 个模式</a>
+        <a href="#desktop">桌面端</a>
+        <a href="#download">下载</a>
+        <a href="/promo/manual.html">使用手册</a>
+        <a href="/index.html#/login">网络版登录</a>
+      </nav>
+
+      <div class="header-actions">
+        <a class="header-download" href="#editions">选择版本</a>
+        <button class="menu-toggle" id="menuToggle" type="button" aria-label="打开导航" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero" id="top">
+        <div class="hero-inner">
+          <div class="hero-copy">
+            <p class="hero-eyebrow">跨端 AI 智能体工作台</p>
+            <h1>言智 · 跨端 AI 工作台</h1>
+            <p class="hero-lede">
+              本地版把项目、文件和工具链放在自己的电脑；网络版用 Web 管理企业数据与远程运维，需要操作本机文件或命令时，由用户绑定并授权的 Windows 壳执行。Web 后端不执行通用宿主机命令。
+            </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="#editions">选择适合的版本</a>
+              <a class="btn btn-ghost" href="/promo/manual.html">查看使用手册</a>
+              <a class="btn btn-ghost" href="/index.html#/login">进入网络版</a>
+              <a
+                class="btn btn-ghost btn-github"
+                href="https://github.com/yhfysun/yan-zhi"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4" />
+                  <path d="M9 18c-4.51 2-5-2-7-2" />
+                </svg>
+                <span>GitHub 源码</span>
+              </a>
+            </div>
+            <dl class="hero-facts">
+              <div><dt>本地完整桌面</dt><dd>个人版 · 企业版 · 17 模式</dd></div>
+              <div><dt>网络 Web</dt><dd>多租户 · 远程运维连接</dd></div>
+              <div><dt>Windows 壳</dt><dd>本机文件与工具链执行</dd></div>
+              <div><dt>Android</dt><dd>6 个随身模式 · 企业登录</dd></div>
+            </dl>
+          </div>
+          <figure class="hero-shot">
+            <div class="hero-shot-bar"><i></i><i></i><i></i><span>言智工作台</span></div>
+            <img src="/promo/assets/app-chat.png" alt="言智工作台界面" width="1280" height="900" />
+          </figure>
+        </div>
+      </section>
+
+      <section class="section" id="editions">
+        <div class="section-inner">
+          <div class="section-heading">
+            <p class="kicker">版本选择</p>
+            <h2>先看数据放在哪里，再看由谁执行本地操作</h2>
+            <p>本地完整桌面前后端同机；网络 Web 只做企业控制面；网络 Windows 壳不用本机后端，而是把授权工作区和本机工具执行结果安全桥接到账号。五条产品线互不共享数据库。</p>
+          </div>
+
+          <div class="edition-grid edition-grid-five">
+            <article class="edition-card">
+              <div class="edition-top">
+                <span class="edition-index">01</span>
+                <span class="edition-badge">无需登录</span>
+              </div>
+              <h3>本地版 · 个人版</h3>
+              <p>完整前后端安装在自己的 Windows 电脑，数据和项目留在本机，打开即用。</p>
+              <ul class="edition-points">
+                <li>独立 <code>personal.db</code>，不创建账号体系</li>
+                <li>17 个模式与本地工具链在同机执行</li>
+                <li>可使用本机文件、Git、命令、浏览器与媒体工具</li>
+              </ul>
+              <div class="edition-actions">
+                <a class="btn btn-dark" href="/downloads/yan-zhi-personal-Setup-0.1.1-x64.exe" download>下载个人版</a>
+                <span class="edition-note">Windows x64 · 完整桌面</span>
+              </div>
+            </article>
+
+            <article class="edition-card is-enterprise">
+              <div class="edition-top">
+                <span class="edition-index">02</span>
+                <span class="edition-badge">多用户</span>
+              </div>
+              <h3>本地版 · 企业版</h3>
+              <p>部署在企业自己的电脑或服务器上，成员登录后共享企业空间，同时保留个人数据隔离。</p>
+              <ul class="edition-points">
+                <li>企业空间、登录页品牌、模块和成员管理</li>
+                <li>超级管理员、企业管理员、普通成员分级</li>
+                <li>同机完整桌面执行，适合单企业内部部署</li>
+              </ul>
+              <div class="edition-actions">
+                <a class="btn btn-dark" href="/downloads/yan-zhi-local-enterprise-Setup-0.1.1-x64.exe" download>下载企业版</a>
+                <span class="edition-note">Windows x64 · 完整桌面</span>
+              </div>
+            </article>
+
+            <article class="edition-card is-network">
+              <div class="edition-top">
+                <span class="edition-index">03</span>
+                <span class="edition-badge is-accent">需要登录</span>
+              </div>
+              <h3>网络版 · Web</h3>
+              <p>浏览器直接进入企业空间，适合管理任务、知识库、团队资源和显式配置的远程运维连接。</p>
+              <ul class="edition-points">
+                <li>多企业、多租户，按企业编码进入独立登录页</li>
+                <li>通用 Agent 对服务器宿主机强制只读，不执行宿主机命令</li>
+                <li>SSH、Docker、数据库、SFTP 走独立连接与审批</li>
+              </ul>
+              <div class="edition-actions">
+                <a class="btn btn-primary" href="/index.html#/login">打开网络版</a>
+                <a class="text-link" href="/promo/manual.html#security">查看网络版说明</a>
+              </div>
+            </article>
+
+            <article class="edition-card is-network">
+              <div class="edition-top">
+                <span class="edition-index">04</span>
+                <span class="edition-badge is-accent">本机执行桥</span>
+              </div>
+              <h3>网络版 · Windows 壳</h3>
+              <p>轻量客户端不内置后端，登录后把远程 AI 任务桥接到当前电脑授权的项目工作区。</p>
+              <ul class="edition-points">
+                <li>本机文件、Git、命令、媒体和浏览器能力在壳上执行</li>
+                <li>只允许用户授权的工作区，离线或越界时明确失败</li>
+                <li>不回落服务器宿主机，不共享本地数据库</li>
+              </ul>
+              <div class="edition-actions">
+                <a class="btn btn-primary" href="/downloads/yan-zhi-shell-Setup-0.1.1-x64-shell.exe" download>下载 Windows 壳</a>
+                <span class="edition-note">Windows x64 · 约 124 MB</span>
+              </div>
+            </article>
+
+            <article class="edition-card is-network">
+              <div class="edition-top">
+                <span class="edition-index">05</span>
+                <span class="edition-badge is-accent">随身工作台</span>
+              </div>
+              <h3>网络版 · Android</h3>
+              <p>手机和平板登录所属企业空间，保留办公、设计、小说、学习、视觉学习和求职六个高频模式。</p>
+              <ul class="edition-points">
+                <li>适合移动查看、记录、学习与轻量协作</li>
+                <li>不承担本地项目、媒体渲染、串口和引擎重任务</li>
+                <li>提供 64 位正式包与 32 位兼容包</li>
+              </ul>
+              <div class="edition-actions">
+                <a class="btn btn-dark" href="/downloads/yan-zhi-0.1.1-arm64-v8a.apk" download>64 位 APK</a>
+                <a class="text-link" href="/downloads/yan-zhi-0.1.1-armeabi-v7a.apk" download>32 位兼容包</a>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="compare">
+        <div class="section-inner">
+          <div class="section-heading">
+            <p class="kicker">能力对比</p>
+            <h2>功能差距不只在模式数量，更在“由哪里执行”</h2>
+            <p>本地完整桌面可以操作自己的电脑；网络 Web 不碰服务器宿主机；Windows 壳只操作用户授权的工作区。下面这张表是选型时最应该先看的边界。</p>
+          </div>
+
+          <div class="matrix-scroll" role="region" aria-label="版本能力对比表" tabindex="0">
+            <table class="matrix-table">
+              <thead>
+                <tr>
+                  <th scope="col">能力 / 边界</th>
+                  <th scope="col">本地个人版</th>
+                  <th scope="col">本地企业版</th>
+                  <th scope="col">网络 Web</th>
+                  <th scope="col">网络 Windows 壳</th>
+                  <th scope="col">Android</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">运行位置</th>
+                  <td>前后端同机</td>
+                  <td>企业电脑或服务器，同机使用为完整桌面</td>
+                  <td>浏览器 + 云服务器控制面</td>
+                  <td>远程前端 + 本机执行桥</td>
+                  <td>手机 / 平板</td>
+                </tr>
+                <tr>
+                  <th scope="row">通用 Agent 文件与命令</th>
+                  <td><span class="state yes">本机完整能力</span></td>
+                  <td><span class="state yes">同机完整能力</span></td>
+                  <td><span class="state no">服务端强制只读</span></td>
+                  <td><span class="state limited">仅授权工作区 + 在线壳</span></td>
+                  <td><span class="state no">不提供重工作台</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">本地项目 / Git / LSP / CodeGraph</th>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state no">不支持本机项目</span></td>
+                  <td><span class="state limited">需绑定壳</span></td>
+                  <td><span class="state no">不支持</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">本机命令、Python、调试与测试</th>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state no">禁止服务器宿主机执行</span></td>
+                  <td><span class="state limited">在壳上执行</span></td>
+                  <td><span class="state no">不支持</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">剪辑、ffmpeg、whisper、TTS</th>
+                  <td><span class="state yes">本机完整链路</span></td>
+                  <td><span class="state yes">本机完整链路</span></td>
+                  <td><span class="state no">不在后端运行</span></td>
+                  <td><span class="state limited">标准链路回壳</span></td>
+                  <td><span class="state no">不支持</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">浏览器自动化 / 电脑操控</th>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state no">禁止回退到服务器浏览器</span></td>
+                  <td><span class="state limited">在绑定壳执行</span></td>
+                  <td><span class="state limited">仅移动端本机能力</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">AI 导演 / 剪辑标准生产</th>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state limited">控制面可见，执行需壳</span></td>
+                  <td><span class="state limited">媒体任务回壳</span></td>
+                  <td><span class="state no">不支持</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">游戏工程导入、导出与校验</th>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state no">不支持本机工程</span></td>
+                  <td><span class="state limited">工程文件经壳，产物落壳</span></td>
+                  <td><span class="state no">不支持</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">游戏引擎构建 / 剪映 / 串口烧录</th>
+                  <td><span class="state yes">完整桌面可用</span></td>
+                  <td><span class="state yes">完整桌面可用</span></td>
+                  <td><span class="state no">禁用</span></td>
+                  <td><span class="state no">当前保持禁用</span></td>
+                  <td><span class="state no">不支持</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">SSH / Docker / 数据库 / SFTP</th>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state yes">支持</span></td>
+                  <td><span class="state yes">支持，走显式远程连接</span></td>
+                  <td><span class="state yes">支持，走显式远程连接</span></td>
+                  <td><span class="state no">不支持</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">可用模式</th>
+                  <td><span class="state yes">17 个</span></td>
+                  <td><span class="state yes">17 个</span></td>
+                  <td><span class="state limited">按授权与已启用模块</span></td>
+                  <td><span class="state limited">按授权与已启用模块</span></td>
+                  <td><span class="state limited">6 个轻量模式</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="matrix-note">“网络版只读”约束的是通用 Agent 对服务器宿主机的访问，不是关闭运维模块。显式保存并经授权的远程 SSH、Docker、数据库和 SFTP 连接仍可在 Web 使用，写操作受 RBAC、环境标签和人工审批控制。</p>
+        </div>
+      </section>
+
+      <section class="section section-soft" id="tiers">
+        <div class="section-inner">
+          <div class="section-heading">
+            <p class="kicker">构建档与授权档</p>
+            <h2>包里有功能，和账号能打开功能，是两件事</h2>
+            <p>构建档决定哪些模式被编译进安装包，授权档决定是否允许启用。最终可用模式取两者交集，网络版还受企业模块开关约束。</p>
+          </div>
+          <div class="tier-grid">
+            <article class="tier-card">
+              <span class="tier-tag">Lite 精简档</span>
+              <h3>1 个模式</h3>
+              <p>只保留办公与基础任务，适合只需要轻量助手和文档处理的场景。</p>
+              <div class="mode-chips"><span>办公</span></div>
+            </article>
+            <article class="tier-card">
+              <span class="tier-tag is-basic">Basic 基础档</span>
+              <h3>4 个模式</h3>
+              <p>覆盖日常办公、固定工作流、项目开发与本地自动化。</p>
+              <div class="mode-chips"><span>办公</span><span>工作流</span><span>开发</span><span>自动化</span></div>
+            </article>
+            <article class="tier-card is-pro">
+              <span class="tier-tag is-pro">Pro 高级档</span>
+              <h3>17 个模式</h3>
+              <p>开放直播、嵌入式、剪辑、AI 导演、智造设计、运维、安全、店铺、学习、求职、游戏工作室等完整工作台。</p>
+              <div class="mode-chips"><span>全部 17 模式</span><span>完整桌面能力</span><span>企业模块控制</span></div>
+            </article>
+          </div>
+          <p class="tier-note">本地个人版与本地企业版下载包为完整桌面构建；网络 Windows 壳不含后端，最终显示哪些模式取决于服务端授权和企业已启用模块。</p>
+        </div>
+      </section>
+
+      <section class="section" id="modes">
+        <div class="section-inner">
+          <div class="section-heading">
+            <p class="kicker">17 个专业模式</p>
+            <h2>不是 17 个聊天入口，而是 17 套工作对象与工具链</h2>
+            <p>模式共享会话、空间和工作目录，但各自保留项目结构、结果形态和执行边界。本地文件、工程和进程类能力不会冒充成云端功能。</p>
+          </div>
+          <div class="mode-grid">
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">01</span><span class="mode-tier">Lite 起</span></div>
+              <h3>办公</h3>
+              <p>对话、文档、表格、PPT、文件预览与例行任务，是个人助手和企业控制台的基础入口。</p>
+              <div class="mode-meta"><span>多端</span><span>文档与任务</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">02</span><span class="mode-tier">Pro</span></div>
+              <h3>直播</h3>
+              <p>屏幕、窗口、摄像头与麦克风采集，直播播报、场景编排和录制。采集与推流依赖本机图形环境。</p>
+              <div class="mode-meta"><span>完整桌面</span><span>本机音视频</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">03</span><span class="mode-tier">Basic 起</span></div>
+              <h3>工作流</h3>
+              <p>用节点画布编排工具、模型、API、循环与定时任务；本地节点继承会话绑定的执行面。</p>
+              <div class="mode-meta"><span>桌面 / 壳</span><span>节点与定时</span></div>
+            </article>
+            <article class="mode-card mode-card-featured">
+              <div class="mode-head"><span class="mode-num">04</span><span class="mode-tier">Basic 起</span></div>
+              <h3>开发模式</h3>
+              <p>项目文件树、代码编辑、语义搜索、定义跳转、CodeGraph、诊断、构建测试、Git 与 worktree。网络版通过绑定壳操作本机项目，服务器不读取项目目录。</p>
+              <div class="mode-meta"><span>本机项目</span><span>Git / LSP / Shell</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">05</span><span class="mode-tier">Pro</span></div>
+              <h3>嵌入式开发</h3>
+              <p>板卡项目、编译烧录、串口调试、协议曲线与实验证据。真实 USB、串口和烧录器只能由完整桌面对接。</p>
+              <div class="mode-meta"><span>完整桌面</span><span>串口与板卡</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">06</span><span class="mode-tier">Basic 起</span></div>
+              <h3>自动化</h3>
+              <p>录制与编辑固定脚本，驱动浏览器、桌面窗口和本地文件，保留试跑、发布与运行记录。</p>
+              <div class="mode-meta"><span>壳端浏览器</span><span>本地文件步骤</span></div>
+            </article>
+            <article class="mode-card mode-card-featured">
+              <div class="mode-head"><span class="mode-num">07</span><span class="mode-tier">Pro</span></div>
+              <h3>剪辑模式</h3>
+              <p>工程、代理、多机位、节拍切点、字幕动画、音效、竖屏重构、ASR、抠像与成片导出。标准媒体链路在绑定壳上用本机 ffmpeg / whisper 执行。</p>
+              <div class="mode-meta"><span>标准链路回壳</span><span>ffmpeg / whisper</span></div>
+            </article>
+            <article class="mode-card mode-card-featured">
+              <div class="mode-head"><span class="mode-num">08</span><span class="mode-tier">Pro</span></div>
+              <h3>AI 导演</h3>
+              <p>作品库、剧本、资产、分镜、3D 演播、逐镜生产与审批，导演产物可直接进入剪辑。云端生成留在控制面，素材和成片处理回到壳端。</p>
+              <div class="mode-meta"><span>分镜与逐镜审批</span><span>交付剪辑</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">09</span><span class="mode-tier">Pro</span></div>
+              <h3>智造设计</h3>
+              <p>空间、室内、结构与机械工程图，支持 PBR 视口、GLB / SVG / OBJ / STL 产物、AI 提案审阅和导出。</p>
+              <div class="mode-meta"><span>控制面 + 壳产物</span><span>3D / 工程图</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">10</span><span class="mode-tier">Pro</span></div>
+              <h3>小说工作室</h3>
+              <p>长篇作品库、章节写作、自动保存、设定与故事记忆。作品索引可留在控制面，本地稿件和导出走绑定执行面。</p>
+              <div class="mode-meta"><span>项目与章节</span><span>控制面 + 壳文件</span></div>
+            </article>
+            <article class="mode-card mode-card-featured">
+              <div class="mode-head"><span class="mode-num">11</span><span class="mode-tier">Pro</span></div>
+              <h3>运维</h3>
+              <p>Web 可直接管理已保存的 SSH、Docker、数据库只读查询、SFTP、终端与 Runbook。使用固定连接 ID、租户 ACL、主机指纹、审批和审计。</p>
+              <div class="mode-meta"><span>Web 可用</span><span>显式远程目标</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">12</span><span class="mode-tier">Pro</span></div>
+              <h3>安全</h3>
+              <p>侦察、扫描、基线审计与目标证据管理。外部目标与“本机体检”必须明确区分，完整本机工具链留在完整桌面。</p>
+              <div class="mode-meta"><span>完整桌面</span><span>审计与扫描</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">13</span><span class="mode-tier">Pro</span></div>
+              <h3>店铺运营</h3>
+              <p>选品、Listing、利润、仓储与经营报告。平台业务数据走控制面，登录态浏览器与本机文件操作走壳。</p>
+              <div class="mode-meta"><span>业务库</span><span>壳端浏览器</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">14</span><span class="mode-tier">Pro</span></div>
+              <h3>学习</h3>
+              <p>22 科课程、编程与算法实践、题库、陪练、复习路径和公共图书馆。沉浸学习只显示当前步骤与必要导航。</p>
+              <div class="mode-meta"><span>多端</span><span>单步沉浸</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">15</span><span class="mode-tier">Pro</span></div>
+              <h3>视觉学习</h3>
+              <p>数学图像、物理运动与场、医学三维图鉴和分科场景配置，把抽象关系变成可观察、可操作的视觉模型。</p>
+              <div class="mode-meta"><span>多端</span><span>交互可视化</span></div>
+            </article>
+            <article class="mode-card mode-card-featured">
+              <div class="mode-head"><span class="mode-num">16</span><span class="mode-tier">Pro</span></div>
+              <h3>求职工作台</h3>
+              <p>岗位筛选、证据匹配、定制简历、材料管理和面试复盘。首版只生成草稿，不自动投递或替你发信。</p>
+              <div class="mode-meta"><span>多端</span><span>草稿与证据</span></div>
+            </article>
+            <article class="mode-card">
+              <div class="mode-head"><span class="mode-num">17</span><span class="mode-tier">Pro</span></div>
+              <h3>游戏工作室</h3>
+              <p>模板 Remix、源码、版本快照、静态校验、素材审计和工程导入导出。工程与 ZIP 可经壳；本机引擎构建、试玩、预告片仍由完整桌面承担。</p>
+              <div class="mode-meta"><span>工程回壳</span><span>引擎需完整桌面</span></div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-soft" id="desktop">
+        <div class="section-inner">
+          <div class="section-heading">
+            <p class="kicker">桌面端特色</p>
+            <h2>真正的桌面价值，是把执行面放在用户自己的电脑上</h2>
+            <p>完整桌面版前后端同机；网络 Windows 壳没有本地后端，只把授权后的本机能力桥接到远程账号。两者外观相似，安全边界不同。</p>
+          </div>
+          <div class="feature-grid">
+            <article class="feature-card">
+              <span class="feature-num">01</span>
+              <h3>完整桌面：同机完整后端</h3>
+              <p>个人版和企业版在本机启动后端与数据库，文件、命令、Python、Git、模型配置和本地工具都在自己的机器上工作。</p>
+              <div class="feature-meta"><span>个人版 / 企业版</span><span>同机执行</span></div>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num">02</span>
+              <h3>Windows 壳：授权工作区桥</h3>
+              <p>远程后端只能访问用户明确授权的根目录。路径越界、符号链接逃逸、壳离线或能力缺失都会失败，不自动切回服务器。</p>
+              <div class="feature-meta"><span>网络版</span><span>本机执行桥</span></div>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num">03</span>
+              <h3>开发工具链回壳</h3>
+              <p>文件树、代码检索、定义跳转、CodeGraph、诊断验证、Git、worktree、命令和 Python 都围绕用户打开的项目执行。</p>
+              <div class="feature-meta"><span>开发模式</span><span>Git / LSP</span></div>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num">04</span>
+              <h3>媒体处理回壳</h3>
+              <p>剪辑工程、ffmpeg 渲染、whisper、TTS、代理、多机位、字幕、抠像与竖屏重构在绑定电脑上处理素材，不占用 Web 后端磁盘。</p>
+              <div class="feature-meta"><span>剪辑 / 导演</span><span>ffmpeg / whisper</span></div>
+            </article>
+            <article class="feature-card">
+              <span class="feature-num">05</span>
+              <h3>浏览器与电脑操控</h3>
+              <p>需要真实桌面、登录态或窗口的 RPA 和电脑使用任务由壳执行。Web 后端禁止启动自身 Chromium 作为静默替代。</p>
+              <div class="feature-meta"><span>RPA</span><span>浏览器 / 桌面</span></div>
+            </article>
+            <article class="feature-card feature-card-boundary">
+              <span class="feature-num">06</span>
+              <h3>当前仍限完整桌面的能力</h3>
+              <p>嵌入式串口与烧录、剪映草稿、游戏引擎构建与试玩、持久调试器、插件安装、设备镜像和部分实验台能力在网络壳中保持禁用。</p>
+              <div class="feature-meta"><span>明确禁用</span><span>不回落后端</span></div>
+            </article>
+          </div>
+          <div class="boundary-callout">
+            <strong>安全边界说明</strong>
+            <span>网络版没有把 Web 后端改造成“近似沙箱”。服务器进程不执行通用 Agent 命令；需要本机项目或工具的任务必须在用户绑定壳上执行。独立的隔离执行 worker 目前尚未启用。</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="platforms">
+        <div class="section-inner">
+          <div class="section-heading">
+            <p class="kicker">部署与使用位置</p>
+            <h2>同一个账号体系，不同执行位置</h2>
+            <p>企业成员可以在 Web、Windows 壳和 Android 登录同一个企业空间，但只有明确绑定且在线的那台设备才会执行本机任务。</p>
+          </div>
+          <div class="platform-grid platform-grid-four">
+            <article class="platform-card">
+              <div class="platform-tag">Local Desktop</div>
+              <h3>本地完整桌面</h3>
+              <p>个人版和企业版安装包内含前后端，数据和项目留在自己的电脑，适合本地开发、剪辑、设计、嵌入式和高权限自动化。</p>
+              <ul>
+                <li>17 个模式与完整本地工具链</li>
+                <li>无需远程后端即可处理本机文件</li>
+                <li>命令行、Python、浏览器与设备能力最完整</li>
+              </ul>
+            </article>
+            <article class="platform-card">
+              <div class="platform-tag is-web">Web</div>
+              <h3>网络 Web 控制面</h3>
+              <p>浏览器访问企业空间、模型、知识库、团队资源、工作流和远程运维连接。服务器严格隔离租户数据。</p>
+              <ul>
+                <li>多租户登录与企业管理</li>
+                <li>SSH、Docker、数据库、SFTP 可远程管理</li>
+                <li>不执行通用宿主机命令</li>
+              </ul>
+            </article>
+            <article class="platform-card">
+              <div class="platform-tag is-shell">Windows Shell</div>
+              <h3>网络 Windows 壳</h3>
+              <p>轻量客户端主动连接远程后端，将授权工作区内的本机文件、命令、媒体、浏览器和桌面能力送到当前账号任务里。</p>
+              <ul>
+                <li>不携带后端数据库和服务器代码</li>
+                <li>每次文件与命令调用校验授权工作区</li>
+                <li>断开、越界或能力不足时直接失败</li>
+              </ul>
+            </article>
+            <article class="platform-card">
+              <div class="platform-tag is-mobile">Android</div>
+              <h3>企业移动端</h3>
+              <p>只提供办公、智造设计、小说、学习、视觉学习和求职六个随身模式，不把本地引擎和重型渲染塞进手机。</p>
+              <ul>
+                <li>企业成员登录与多租户隔离</li>
+                <li>学习采用单步沉浸式界面</li>
+                <li>高频入口留在底栏，其余收进“我的”</li>
+              </ul>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="section section-dark" id="gallery">
+        <div class="section-inner">
+          <div class="section-heading gallery-heading">
+            <div>
+              <p class="kicker is-light">应用截图</p>
+              <h2>界面实拍</h2>
+            </div>
+            <p class="gallery-hint">双击放大</p>
+          </div>
+
+          <div class="shot-grid">
+            <button class="shot-card" type="button" data-gallery-item data-title="智能工作台" aria-label="双击放大：智能工作台">
+              <img src="/promo/assets/app-chat.png" alt="言智智能工作台界面" width="1280" height="900" loading="lazy" decoding="async" />
+              <span class="shot-meta"><strong>智能工作台</strong><span class="shot-zoom" aria-hidden="true">+</span></span>
+            </button>
+            <button class="shot-card" type="button" data-gallery-item data-title="问题反馈" aria-label="双击放大：问题反馈">
+              <img src="/promo/assets/feedback-dialog.png" alt="问题反馈弹窗界面" width="1440" height="900" loading="lazy" decoding="async" />
+              <span class="shot-meta"><strong>问题反馈</strong><span class="shot-zoom" aria-hidden="true">+</span></span>
+            </button>
+            <button class="shot-card" type="button" data-gallery-item data-title="邮件管理" aria-label="双击放大：邮件管理">
+              <img src="/promo/assets/app-mail.png" alt="邮件管理界面" width="1494" height="816" loading="lazy" decoding="async" />
+              <span class="shot-meta"><strong>邮件管理</strong><span class="shot-zoom" aria-hidden="true">+</span></span>
+            </button>
+            <button class="shot-card" type="button" data-gallery-item data-title="日历安排" aria-label="双击放大：日历安排">
+              <img src="/promo/assets/app-calendar.png" alt="日历安排界面" width="1494" height="816" loading="lazy" decoding="async" />
+              <span class="shot-meta"><strong>日历安排</strong><span class="shot-zoom" aria-hidden="true">+</span></span>
+            </button>
+            <button class="shot-card" type="button" data-gallery-item data-title="随手记" aria-label="双击放大：随手记">
+              <img src="/promo/assets/app-ledger.png" alt="随手记账本界面" width="1920" height="1032" loading="lazy" decoding="async" />
+              <span class="shot-meta"><strong>随手记</strong><span class="shot-zoom" aria-hidden="true">+</span></span>
+            </button>
+            <button class="shot-card" type="button" data-gallery-item data-title="学习课程" aria-label="双击放大：学习课程">
+              <img src="/promo/assets/app-learning.png" alt="学习课程界面" width="1920" height="1032" loading="lazy" decoding="async" />
+              <span class="shot-meta"><strong>学习课程</strong><span class="shot-zoom" aria-hidden="true">+</span></span>
+            </button>
+            <button class="shot-card" type="button" data-gallery-item data-title="题库练习" aria-label="双击放大：题库练习">
+              <img src="/promo/assets/app-learning-practice.png" alt="学习题库练习界面" width="1920" height="1032" loading="lazy" decoding="async" />
+              <span class="shot-meta"><strong>题库练习</strong><span class="shot-zoom" aria-hidden="true">+</span></span>
+            </button>
+            <button class="shot-card" type="button" data-gallery-item data-title="学习档案" aria-label="双击放大：学习档案">
+              <img src="/promo/assets/app-learning-archive.png" alt="学习事件档案界面" width="1920" height="1032" loading="lazy" decoding="async" />
+              <span class="shot-meta"><strong>学习档案</strong><span class="shot-zoom" aria-hidden="true">+</span></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="download">
+        <div class="section-inner">
+          <div class="section-heading">
+            <p class="kicker">下载</p>
+            <h2>下载前先确认版本</h2>
+            <p>页面会根据当前设备自动高亮推荐版本。本地个人版、本地企业版、网络 Web、网络 Windows 壳和 Android 使用各自的数据边界，不会静默共享数据库或宿主机权限。</p>
+          </div>
+
+          <div class="download-recommendation" id="downloadRecommendation" hidden aria-live="polite">
+            <div class="download-recommendation-copy">
+              <span class="download-recommendation-kicker" id="downloadRecommendationDevice">当前设备推荐</span>
+              <strong class="download-recommendation-title" id="downloadRecommendationTitle"></strong>
+              <p class="download-recommendation-text" id="downloadRecommendationText"></p>
+            </div>
+            <a class="btn btn-primary download-recommendation-action" id="downloadRecommendationAction" href="#download">下载推荐版本</a>
+          </div>
+
+          <div class="download-grid">
+            <article class="download-card is-featured" data-download-id="windows-client">
+              <span class="download-recommend-badge" data-recommend-badge hidden>当前设备推荐</span>
+              <div class="download-head"><span class="download-os">WIN</span><span class="download-tag">企业网络版</span></div>
+              <h3>言智 · 网络版 Windows 客户端</h3>
+              <p>轻量壳不含后端，连接官方服务器后进入企业登录页；本机任务只在你授权的工作区执行。</p>
+              <div class="download-meta"><span>v0.1.1</span><span>Windows 10 / 11 x64</span><span>本机执行桥</span></div>
+              <a class="btn btn-primary btn-wide" href="/downloads/yan-zhi-shell-Setup-0.1.1-x64-shell.exe" download>下载网络版 Windows 客户端</a>
+            </article>
+
+            <article class="download-card" data-download-id="android-arm64">
+              <span class="download-recommend-badge" data-recommend-badge hidden>当前设备推荐</span>
+              <div class="download-head"><span class="download-os is-android">APK</span><span class="download-tag">企业网络版</span></div>
+              <h3>言智 · Android 64 位</h3>
+              <p>适合现代 Android 手机和平板，登录后进入所属企业空间，使用六个轻量模式。</p>
+              <div class="download-meta"><span>v0.1.1</span><span>arm64-v8a</span><span>191.1 MB</span></div>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-0.1.1-arm64-v8a.apk" download>下载 64 位 APK</a>
+            </article>
+
+            <article class="download-card" data-download-id="android-arm32">
+              <span class="download-recommend-badge" data-recommend-badge hidden>当前设备推荐</span>
+              <div class="download-head"><span class="download-os is-android">APK</span><span class="download-tag">企业网络版</span></div>
+              <h3>言智 · Android 32 位兼容</h3>
+              <p>供较老的 32 位设备使用，新手机优先下载 64 位版本。</p>
+              <div class="download-meta"><span>v0.1.1</span><span>armeabi-v7a</span><span>179.8 MB</span></div>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-0.1.1-armeabi-v7a.apk" download>下载兼容 APK</a>
+            </article>
+
+            <article class="download-card is-local" data-download-id="windows-personal">
+              <span class="download-recommend-badge" data-recommend-badge hidden>当前设备推荐</span>
+              <div class="download-head"><span class="download-os">WIN</span><span class="download-tag is-local">本地个人版</span></div>
+              <h3>言智 · 本地版 · 个人版</h3>
+              <p>无需登录、独立 personal.db、前后端同机，完整支持 17 个模式和本地工具链。</p>
+              <div class="download-meta"><span>v0.1.1</span><span>personal.db</span><span>Windows x64</span></div>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-personal-Setup-0.1.1-x64.exe" download>下载本地个人版</a>
+            </article>
+
+            <article class="download-card is-local" data-download-id="windows-enterprise">
+              <span class="download-recommend-badge" data-recommend-badge hidden>当前设备推荐</span>
+              <div class="download-head"><span class="download-os">WIN</span><span class="download-tag is-local">本地企业版</span></div>
+              <h3>言智 · 本地版 · 企业版</h3>
+              <p>安装在企业自己的电脑或服务器上，支持多用户、企业空间、管理员配置和完整桌面模式。</p>
+              <div class="download-meta"><span>v0.1.1</span><span>data.db</span><span>Windows x64</span></div>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-local-enterprise-Setup-0.1.1-x64.exe" download>下载本地企业版</a>
+            </article>
+
+            <article class="download-card is-web-download" data-download-id="web">
+              <span class="download-recommend-badge" data-recommend-badge hidden>当前设备推荐</span>
+              <div class="download-head"><span class="download-os is-web">WEB</span><span class="download-tag">网络版</span></div>
+              <h3>言智 · Web 工作台</h3>
+              <p>无需安装，企业成员登录后管理任务、知识库、工作流和显式配置的远程运维连接。</p>
+              <div class="download-meta"><span>Chrome / Edge / Firefox / Safari</span></div>
+              <a class="btn btn-outline btn-wide" href="/index.html#/login">进入网络版</a>
+            </article>
+          </div>
+
+          <p class="download-note">
+            校验文件下载：Windows 网络版 <a href="/downloads/yan-zhi-shell-Setup-0.1.1-x64-shell.exe.sha256">SHA-256</a> · 本地个人版 <a href="/downloads/yan-zhi-personal-Setup-0.1.1-x64.exe.sha256">SHA-256</a> · 本地企业版 <a href="/downloads/yan-zhi-local-enterprise-Setup-0.1.1-x64.exe.sha256">SHA-256</a> · Android 64 位 <a href="/downloads/yan-zhi-0.1.1-arm64-v8a.apk.sha256">SHA-256</a>。如果系统提示未知发布者，请先核对校验值。
+          </p>
+        </div>
+      </section>
+
+      <section class="section section-soft" id="faq">
+        <div class="section-inner faq-grid">
+          <div>
+            <p class="kicker">常见问题</p>
+            <h2>选择版本前需要知道的边界</h2>
+          </div>
+          <div class="faq-list">
+            <details open>
+              <summary>本地版个人版需要登录吗？</summary>
+              <p>不需要。个人版不显示登录页，数据写入独立的 <code>personal.db</code>，不需要用户账号或企业空间。</p>
+            </details>
+            <details>
+              <summary>网络 Web 会不会在 Linux 服务器上执行命令？</summary>
+              <p>不会。网络版通用 Agent 对服务器宿主机强制只读，<code>server_host_exec</code> 等宿主机命令入口不会执行。需要本机项目、命令、媒体或浏览器时，必须由当前用户绑定在线的 Windows 壳，在授权工作区内执行。</p>
+            </details>
+            <details>
+              <summary>Windows 壳和本地完整桌面有什么区别？</summary>
+              <p>本地个人版和企业版把前后端一起装在自己的电脑上，同机执行全部能力；网络 Windows 壳不包含后端，只负责把远程任务桥接到本机授权目录。壳离线、越界或缺少能力时会直接失败，不会转回服务器执行。</p>
+            </details>
+            <details>
+              <summary>Web 端还能做运维吗？</summary>
+              <p>可以。SSH、Docker、数据库只读查询和 SFTP 走独立的远程连接模型，必须来自已保存的连接记录，并受租户 ACL、主机指纹、环境标签、写操作人工审批和审计控制。它与在 Web 后端宿主机执行命令是两回事。</p>
+            </details>
+            <details>
+              <summary>开发、剪辑、AI 导演和求职台各有什么差别？</summary>
+              <p>开发模式围绕本机项目、代码理解、Git、诊断和命令；剪辑与 AI 导演围绕素材、分镜、媒体处理和成片；求职工作台围绕岗位筛选、证据匹配、简历草稿和面试复盘，只生成草稿，不自动投递。详细操作见<a class="text-link" href="/promo/manual.html">使用手册</a>。</p>
+            </details>
+            <details>
+              <summary>构建档、授权档和网络版模块是什么关系？</summary>
+              <p>构建档决定包里编译了哪些模式，授权档决定账号能开启哪些模式，最终取交集；网络版还要服从企业已启用模块和用户的 RBAC 权限。Lite 只有办公，Basic 有办公、工作流、开发、自动化，Pro 为 17 个模式。</p>
+            </details>
+            <details>
+              <summary>普通成员能看到管理后台吗？</summary>
+              <p>不能。普通成员只看到自己的工作台、个人配置和反馈；企业管理员只管理自己的企业；超级管理员才管理全部企业。所有租户数据查询都带企业归属过滤。</p>
+            </details>
+            <details>
+              <summary>有没有完整的使用说明？</summary>
+              <p>有。使用手册覆盖五条产品线、17 个模式、开发与媒体工作流、壳授权、运维连接、权限审批、数据备份和常见故障，入口在页面顶部与页脚。</p>
+            </details>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="site-footer">
+      <div class="footer-brand">
+        <img src="/promo/assets/logo.png" alt="" width="28" height="28" />
+        <span>言智 · 跨端 AI 工作台</span>
+      </div>
+      <div class="footer-links">
+        <a href="#editions">版本</a>
+        <a href="#compare">对比</a>
+        <a href="#modes">模式</a>
+        <a href="#desktop">桌面端</a>
+        <a href="#gallery">截图</a>
+        <a href="#download">下载</a>
+        <a href="/promo/manual.html">使用手册</a>
+        <a href="/index.html#/login">网络版登录</a>
+        <a href="https://github.com/yhfysun/yan-zhi" target="_blank" rel="noopener noreferrer">GitHub：github.com/yhfysun/yan-zhi</a>
+      </div>
+      <p>© <span id="year"></span> 言智</p>
+    </footer>
+
+    <div class="shot-lightbox" id="shotLightbox" hidden role="dialog" aria-modal="true" aria-label="应用截图预览">
+      <button class="shot-lightbox-close" id="shotLightboxClose" type="button" aria-label="关闭预览">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M6 6l12 12M18 6L6 18" />
+        </svg>
+      </button>
+      <button class="shot-lightbox-nav is-prev" id="shotLightboxPrev" type="button" aria-label="上一张">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M15 5l-7 7 7 7" />
+        </svg>
+      </button>
+      <figure class="shot-lightbox-stage">
+        <img id="shotLightboxImage" alt="" />
+        <figcaption class="shot-lightbox-caption">
+          <strong id="shotLightboxTitle"></strong>
+          <span id="shotLightboxCount"></span>
+        </figcaption>
+      </figure>
+      <button class="shot-lightbox-nav is-next" id="shotLightboxNext" type="button" aria-label="下一张">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+          <path d="M9 5l7 7-7 7" />
+        </svg>
+      </button>
+    </div>
+
+    <script src="/promo/app.js" defer></script>
+  </body>
+</html>

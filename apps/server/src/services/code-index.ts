@@ -12,12 +12,11 @@
 //   - embedding 不可用（未配向量模型且无 Ollama）→ 明确报错给模型，不静默空结果。
 //   - 已知边界：v1 不做 AST 切块/符号级 chunk（80 行窗口）；不做增量监听（reindex 手动刷新）。
 
-import { normalizeForCompare } from './path-guard.js';
-import path from 'node:path';
-import fsp from 'node:fs/promises';
+import { getPlatformAdapter } from '@yan-zhi/core';
 import { db } from '../db.js';
 import { embedText } from './ollama-embed.js';
 import { createLogger } from './logger.js';
+import { isWindowsPathLike, joinAnyPath, normalizeAnyPath } from './path-any.js';
 const logger = createLogger('code-index');
 
 /** 参与索引的代码扩展名（与 core code-symbols.CODE_EXTS 的 TS 家族 + 常见后端语言一致） */
@@ -62,27 +61,35 @@ function cosine(a: number[], b: number[]): number {
 
 /** 规整 workspace key（盘符大小写/斜杠方向统一，Windows 路径同一目录只建一份索引） */
 function normWorkspace(p: string): string {
-  return normalizeForCompare(p);
+  const normalized = normalizeAnyPath(p);
+  return isWindowsPathLike(normalized) ? normalized.toLowerCase() : normalized;
 }
 
 async function walkCodeFiles(root: string, maxFiles: number): Promise<string[]> {
   const out: string[] = [];
+  const fsAdapter = getPlatformAdapter().fs;
   const walk = async (dir: string, depth: number): Promise<void> => {
     if (out.length >= maxFiles || depth > 14) return;
-    let entries: import('node:fs').Dirent[];
-    try { entries = await fsp.readdir(dir, { withFileTypes: true }); } catch { return; }
+    let entries: Array<{ name: string; path?: string; isDir: boolean }>;
+    try {
+      if (fsAdapter.listDirEntries) {
+        entries = await fsAdapter.listDirEntries(dir);
+      } else {
+        const names = await fsAdapter.readDir(dir);
+        entries = names.map((name) => ({ name, path: joinAnyPath(dir, name), isDir: false }));
+      }
+    } catch { return; }
     for (const e of entries) {
       if (out.length >= maxFiles) return;
-      if (e.name.startsWith('.') && e.isDirectory() && e.name !== '.yan-zhi') continue;
-      if (e.isDirectory()) {
+      if (e.name.startsWith('.') && e.isDir && e.name !== '.yan-zhi') continue;
+      if (e.isDir) {
         if (SKIP_DIRS.has(e.name)) continue;
-        await walk(path.join(dir, e.name), depth + 1);
+        await walk(e.path || joinAnyPath(dir, e.name), depth + 1);
         continue;
       }
-      if (!e.isFile()) continue;
       const ext = (e.name.split('.').pop() || '').toLowerCase();
       if (!CODE_EXTS.has(ext)) continue;
-      out.push(path.join(dir, e.name));
+      out.push(e.path || joinAnyPath(dir, e.name));
     }
   };
   await walk(root, 0);
@@ -132,17 +139,21 @@ export async function buildCodeIndex(workspaceDir: string, forceReindex = false)
   let newChunks = 0;
 
   for (const abs of files) {
-    let stat: import('node:fs').Stats;
+    let stat: { size: number; mtimeMs: number; isDir: boolean } | null = null;
     let content: string;
     try {
-      stat = await fsp.stat(abs);
-      if (stat.size > 512 * 1024) continue; // 超大文件不索引
-      content = await fsp.readFile(abs, 'utf-8');
+      const fsAdapter = getPlatformAdapter().fs;
+      stat = fsAdapter.stat ? await fsAdapter.stat(abs) : null;
+      if (stat?.isDir) continue;
+      if (stat && stat.size > 512 * 1024) continue; // 超大文件不索引
+      content = await fsAdapter.readFile(abs);
       if (content.includes('\u0000')) continue; // 二进制
     } catch { continue; }
+    const size = stat?.size ?? Buffer.byteLength(content, 'utf8');
+    const mtimeMs = stat?.mtimeMs ?? 0;
 
     const prev = db.prepare('SELECT mtime_ms, size FROM code_index_file WHERE workspace = ? AND path = ?').get(ws, abs) as any;
-    if (prev && Number(prev.mtime_ms) === Math.floor(stat.mtimeMs) && Number(prev.size) === stat.size) {
+    if (prev && Number(prev.mtime_ms) === Math.floor(mtimeMs) && Number(prev.size) === size) {
       result.skippedUnchanged++;
       continue;
     }
@@ -164,7 +175,7 @@ export async function buildCodeIndex(workspaceDir: string, forceReindex = false)
       stored++;
     }
     db.prepare('INSERT OR REPLACE INTO code_index_file (workspace, path, mtime_ms, size, chunks, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(ws, abs, Math.floor(stat.mtimeMs), stat.size, stored, now);
+      .run(ws, abs, Math.floor(mtimeMs), size, stored, now);
     result.indexedFiles++;
     result.embeddedChunks += stored;
   }
@@ -203,10 +214,11 @@ const refreshing = new Set<string>();
 
 async function isIndexStale(workspaceDir: string, ws: string): Promise<boolean> {
   const sampled = db.prepare('SELECT path, mtime_ms, size FROM code_index_file WHERE workspace = ? ORDER BY updated_at DESC LIMIT 40').all(ws) as any[];
+  const fsAdapter = getPlatformAdapter().fs;
   for (const row of sampled) {
     try {
-      const st = await fsp.stat(String(row.path));
-      if (Math.floor(st.mtimeMs) !== Number(row.mtime_ms) || st.size !== Number(row.size)) return true;
+      const st = fsAdapter.stat ? await fsAdapter.stat(String(row.path)) : null;
+      if (!st || Math.floor(st.mtimeMs) !== Number(row.mtime_ms) || st.size !== Number(row.size)) return true;
     } catch {
       return true; // 索引里的文件已被删除
     }

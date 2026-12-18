@@ -15,6 +15,7 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { decodeTextBytes, encodeTextBytes, type TextEncoding } from '@yan-zhi/shared';
+import { getPlatformAdapter } from '@yan-zhi/core';
 import { decideWriteEncoding, type KnownEncoding } from './text-write-encoding.js';
 
 /** 探测盘上现有文件的编码（文件不存在/读不了 → undefined） */
@@ -42,5 +43,33 @@ export function writeTextFilePreservingEncoding(
   const plan = decideWriteEncoding(filePath, content, current, platform);
   const body = plan.crlf ? content.replace(/\r?\n/g, '\r\n') : content;
   writeFileSync(filePath, Buffer.from(encodeTextBytes(body, plan.encoding, { withBom: plan.withBom })));
+  return plan.encoding;
+}
+
+/**
+ * 适配器版文本写回：在壳执行域中走受管文件桥，本地桌面走 Node fs。
+ * 同样保留目标文件原编码与换行风格，避免远程壳上的 GBK/批处理文件被悄悄改写编码。
+ */
+export async function writeTextFilePreservingEncodingAsync(
+  filePath: string,
+  content: string,
+  known?: KnownEncoding,
+): Promise<TextEncoding> {
+  const fs = getPlatformAdapter().fs;
+  let current = known;
+  if (!current) {
+    try {
+      const raw = Buffer.from(await fs.readFileBase64(filePath), 'base64');
+      const decoded = decodeTextBytes(new Uint8Array(raw));
+      current = { encoding: decoded.encoding, bom: decoded.bom };
+    } catch {
+      current = undefined;
+    }
+  }
+  const platform = /^[a-zA-Z]:[\\/]/.test(filePath) ? 'win32' : process.platform;
+  const plan = decideWriteEncoding(filePath, content, current, platform);
+  const body = plan.crlf ? content.replace(/\r?\n/g, '\r\n') : content;
+  const bytes = encodeTextBytes(body, plan.encoding, { withBom: plan.withBom });
+  await fs.writeFileBase64(filePath, Buffer.from(bytes).toString('base64'));
   return plan.encoding;
 }

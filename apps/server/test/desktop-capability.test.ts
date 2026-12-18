@@ -60,7 +60,11 @@ async function activate() {
   return mod;
 }
 
-function connect(mod: Awaited<ReturnType<typeof activate>>, userToken = ''): FakeWs {
+function connect(
+  mod: Awaited<ReturnType<typeof activate>>,
+  userToken = '',
+  serverBase = 'https://vigorduovex.xyz',
+): FakeWs {
   if (!wsHandler) throw new Error('WS 未注册');
   const ws = new FakeWs();
   wsHandler(ws, {
@@ -71,6 +75,7 @@ function connect(mod: Awaited<ReturnType<typeof activate>>, userToken = ''): Fak
     type: 'hello',
     deviceId: 'shell-1',
     deviceName: '测试轻量壳',
+    serverBase,
     capabilities: {
       browser: true,
       computer: ['computer_screenshot', 'computer_mouse_click', 'computer_control_observe', 'computer_control_act'],
@@ -97,6 +102,11 @@ describe('桌面能力桥', () => {
     const mod = await activate();
     const host = connect(mod);
     expect(mod.desktopCapabilitySeen('guest')).toBe(true);
+    expect(mod.desktopServerBase('guest')).toBe('https://vigorduovex.xyz');
+    expect(mod.listDesktopCapabilities('guest')[0]).toMatchObject({
+      deviceId: 'shell-1',
+      serverBase: 'https://vigorduovex.xyz',
+    });
     const pending = mod.callDesktopCapability(
       'computer',
       'computer_mouse_move',

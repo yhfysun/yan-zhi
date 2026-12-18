@@ -18,6 +18,7 @@ export interface PlatformModelRow {
   /** 平台 id（keyring 按 id 取 key；memory-dreaming 的联查需补 `p.id AS pid`） */
   platform_id?: string;
   pid?: string;
+  platform_name?: string;
   model_id?: string;
   api_url?: string;
   api_key_enc?: string;

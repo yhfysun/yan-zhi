@@ -9,7 +9,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { dataDir } from '../db.js';
+import { db } from '../db.js';
 import { GameStoreError } from './game-project-store.js';
+import { currentDeviceExecution } from './device-execution.js';
+import {
+  getExecutionProfile,
+  isHostedNetworkProfile,
+} from '../execution-profile.js';
+import { currentRequestExecutionProfile } from './request-provenance.js';
+import { joinAnyPath } from './path-any.js';
 
 /** 单个文本文件上限：游戏源码/设计文档足够（与 OpenGame write_files 8MiB 对齐） */
 export const GAME_TEXT_MAX_BYTES = 8 * 1024 * 1024;
@@ -19,6 +27,10 @@ export const GAME_BINARY_MAX_BYTES = 64 * 1024 * 1024;
 export const GAME_WRITE_BATCH_MAX = 100;
 
 export function gameProjectsRoot(): string {
+  const device = currentDeviceExecution();
+  if (device?.capabilities.filesystem && device.workspaceDir) {
+    return joinAnyPath(device.workspaceDir, '.yan-zhi', 'game-studio', 'projects');
+  }
   return path.join(dataDir, 'game-studio', 'projects');
 }
 
@@ -27,7 +39,35 @@ export function gameProjectDir(projectId: string): string {
   if (!/^gp_[0-9a-f]{32}$/.test(projectId)) {
     throw new GameStoreError('INVALID_INPUT', `非法工程 ID：${projectId}`);
   }
-  return path.join(gameProjectsRoot(), projectId);
+  return joinAnyPath(gameProjectsRoot(), projectId);
+}
+
+let workspaceDbReady = false;
+function useDbWorkspace(): boolean {
+  return !!currentDeviceExecution()?.capabilities.filesystem
+    || isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile());
+}
+
+function ensureWorkspaceDb(): void {
+  if (workspaceDbReady) return;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS game_workspace_file (
+      project_id TEXT NOT NULL,
+      path TEXT NOT NULL,
+      content BLOB NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (project_id, path)
+    );
+    CREATE TABLE IF NOT EXISTS game_workspace_snapshot (
+      project_id TEXT NOT NULL,
+      revision INTEGER NOT NULL,
+      path TEXT NOT NULL,
+      content BLOB NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (project_id, revision, path)
+    );
+  `);
+  workspaceDbReady = true;
 }
 
 /** 规范化工程内相对路径；返回以 / 分隔的规范形式（用于存储与展示） */
@@ -80,6 +120,28 @@ function writeProjectFilesInternal(projectId: string, files: WorkspaceFileInput[
     throw new GameStoreError('INVALID_INPUT', `单次批量写入超过上限：${files.length} > ${maxBatch}`);
   }
   const projectDir = gameProjectDir(projectId);
+  if (useDbWorkspace()) {
+    ensureWorkspaceDb();
+    const planned = files.map((file) => {
+      const relPath = normalizeWorkspaceRelPath(file.path);
+      if (!relPath) throw new GameStoreError('INVALID_INPUT', '文件路径不能为空');
+      const buffer = Buffer.isBuffer(file.content) ? file.content : Buffer.from(file.content, 'utf8');
+      const isBinary = Buffer.isBuffer(file.content);
+      assertFileSize(buffer, isBinary ? GAME_BINARY_MAX_BYTES : GAME_TEXT_MAX_BYTES, relPath);
+      return { relPath, buffer };
+    });
+    const tx = db.transaction(() => {
+      const stmt = db.prepare(`
+        INSERT INTO game_workspace_file (project_id, path, content, updated_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(project_id, path) DO UPDATE SET content = excluded.content, updated_at = excluded.updated_at
+      `);
+      const now = Date.now();
+      for (const item of planned) stmt.run(projectId, item.relPath, item.buffer, now);
+    });
+    tx();
+    return;
+  }
   fs.mkdirSync(projectDir, { recursive: true });
 
   const planned = files.map((file) => {
@@ -140,6 +202,15 @@ export function writeProjectFilesBulk(projectId: string, files: WorkspaceFileInp
 }
 
 export function readProjectFile(projectId: string, relPath: string): Buffer {
+  if (useDbWorkspace()) {
+    ensureWorkspaceDb();
+    const normalized = normalizeWorkspaceRelPath(relPath);
+    const row = db.prepare(
+      'SELECT content FROM game_workspace_file WHERE project_id = ? AND path = ?',
+    ).get(projectId, normalized) as { content?: Buffer } | undefined;
+    if (!row?.content) throw new GameStoreError('NOT_FOUND', `文件不存在：${relPath}`);
+    return Buffer.isBuffer(row.content) ? row.content : Buffer.from(row.content);
+  }
   const target = safeResolve(gameProjectDir(projectId), normalizeWorkspaceRelPath(relPath));
   if (!fs.existsSync(target) || !fs.statSync(target).isFile()) {
     throw new GameStoreError('NOT_FOUND', `文件不存在：${relPath}`);
@@ -153,6 +224,13 @@ export function readProjectTextFile(projectId: string, relPath: string): string 
 
 export function projectFileExists(projectId: string, relPath: string): boolean {
   try {
+    if (useDbWorkspace()) {
+      ensureWorkspaceDb();
+      const normalized = normalizeWorkspaceRelPath(relPath);
+      return !!db.prepare(
+        'SELECT 1 FROM game_workspace_file WHERE project_id = ? AND path = ?',
+      ).get(projectId, normalized);
+    }
     const target = safeResolve(gameProjectDir(projectId), normalizeWorkspaceRelPath(relPath));
     return fs.existsSync(target) && fs.statSync(target).isFile();
   } catch {
@@ -168,6 +246,23 @@ export interface WorkspaceFileInfo {
 
 /** 列出工程内全部文件（跳过临时文件与内部版本快照 versions/；上限 5000 个防止失控工程拖垮列表） */
 export function listProjectFiles(projectId: string): WorkspaceFileInfo[] {
+  if (useDbWorkspace()) {
+    ensureWorkspaceDb();
+    const rows = db.prepare(`
+      SELECT path, LENGTH(content) AS size, updated_at
+      FROM game_workspace_file
+      WHERE project_id = ? AND path NOT LIKE 'versions/%'
+      ORDER BY path ASC
+      LIMIT 5000
+    `).all(projectId) as Array<{ path: string; size: number; updated_at: number }>;
+    return rows
+      .filter((row) => !/\.tmp-[0-9a-z]+$/.test(row.path))
+      .map((row) => ({
+        path: row.path,
+        size: Number(row.size) || 0,
+        updatedAt: Number(row.updated_at) || 0,
+      }));
+  }
   const projectDir = gameProjectDir(projectId);
   if (!fs.existsSync(projectDir)) return [];
   const results: WorkspaceFileInfo[] = [];
@@ -196,6 +291,13 @@ export function listProjectFiles(projectId: string): WorkspaceFileInfo[] {
 }
 
 export function deleteProjectFile(projectId: string, relPath: string): boolean {
+  if (useDbWorkspace()) {
+    ensureWorkspaceDb();
+    const normalized = normalizeWorkspaceRelPath(relPath);
+    return db.prepare(
+      'DELETE FROM game_workspace_file WHERE project_id = ? AND path = ?',
+    ).run(projectId, normalized).changes > 0;
+  }
   const target = safeResolve(gameProjectDir(projectId), normalizeWorkspaceRelPath(relPath));
   if (!fs.existsSync(target)) return false;
   fs.rmSync(target, { force: true });
@@ -204,8 +306,58 @@ export function deleteProjectFile(projectId: string, relPath: string): boolean {
 
 /** 删除整个工程目录（删除工程时调用；目录不存在视为已清理） */
 export function deleteProjectWorkspace(projectId: string): void {
+  if (useDbWorkspace()) {
+    ensureWorkspaceDb();
+    db.transaction(() => {
+      db.prepare('DELETE FROM game_workspace_file WHERE project_id = ?').run(projectId);
+      db.prepare('DELETE FROM game_workspace_snapshot WHERE project_id = ?').run(projectId);
+    })();
+    return;
+  }
   const projectDir = gameProjectDir(projectId);
   fs.rmSync(projectDir, { recursive: true, force: true });
+}
+
+/** 控制面工作区（网络版/设备）使用数据库保存版本快照；本地桌面仍使用 versions/<rev>/。 */
+export function workspaceUsesControlPlaneStore(): boolean {
+  return useDbWorkspace();
+}
+
+export function saveProjectWorkspaceSnapshot(projectId: string, revision: number): void {
+  ensureWorkspaceDb();
+  const files = listProjectFiles(projectId).filter((f) => f.path !== 'game.json');
+  db.transaction(() => {
+    db.prepare('DELETE FROM game_workspace_snapshot WHERE project_id = ? AND revision = ?')
+      .run(projectId, revision);
+    const stmt = db.prepare(`
+      INSERT INTO game_workspace_snapshot (project_id, revision, path, content, updated_at)
+      VALUES (?, ?, ?, ?, ?)
+    `);
+    const now = Date.now();
+    for (const file of files) {
+      stmt.run(projectId, revision, file.path, readProjectFile(projectId, file.path), now);
+    }
+  })();
+}
+
+export function readProjectWorkspaceSnapshot(projectId: string, revision: number): WorkspaceFileInput[] {
+  ensureWorkspaceDb();
+  const rows = db.prepare(`
+    SELECT path, content FROM game_workspace_snapshot
+    WHERE project_id = ? AND revision = ?
+    ORDER BY path ASC
+  `).all(projectId, revision) as Array<{ path: string; content: Buffer }>;
+  if (!rows.length) throw new GameStoreError('NOT_FOUND', `版本快照不存在：revision ${revision}`);
+  return rows.map((row) => ({
+    path: row.path,
+    content: Buffer.isBuffer(row.content) ? row.content : Buffer.from(row.content),
+  }));
+}
+
+export function deleteProjectWorkspaceSnapshot(projectId: string, revision: number): void {
+  ensureWorkspaceDb();
+  db.prepare('DELETE FROM game_workspace_snapshot WHERE project_id = ? AND revision = ?')
+    .run(projectId, revision);
 }
 
 function randomToken(): string {

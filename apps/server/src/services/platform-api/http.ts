@@ -3,6 +3,7 @@
  * ★ 失败必须能区分网络 / 鉴权 / 限流 / 接口错误，界面与工具才能如实回报。
  */
 import type { PlatformProbeStep } from './types.js';
+import { fetchOutbound, readResponseBytesLimited } from '../outbound-url.js';
 
 export interface JsonResponse {
   ok: boolean;
@@ -28,21 +29,25 @@ export async function fetchJson(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
-      method: init.method ?? 'GET',
-      signal: controller.signal,
-      // ★ 不跟随重定向：平台域名被劫持/网关跳登录页时，不能把凭据带到另一个地址
-      redirect: 'error',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-        ...(init.headers || {}),
+    const res = await fetchOutbound(
+      url,
+      {
+        method: init.method ?? 'GET',
+        signal: controller.signal,
+        // ★ 不跟随重定向：平台域名被劫持/网关跳登录页时，不能把凭据带到另一个地址
+        redirect: 'error',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+          ...(init.headers || {}),
+        },
+        ...(init.body !== undefined
+          ? { body: typeof init.body === 'string' ? init.body : JSON.stringify(init.body) }
+          : {}),
       },
-      ...(init.body !== undefined
-        ? { body: typeof init.body === 'string' ? init.body : JSON.stringify(init.body) }
-        : {}),
-    });
-    const text = await res.text();
+      { label: '平台 API 地址' },
+    );
+    const text = (await readResponseBytesLimited(res, 4 * 1024 * 1024)).toString('utf8');
     let json: Record<string, unknown> | undefined;
     try { json = text ? JSON.parse(text) as Record<string, unknown> : undefined; } catch { /* 非 JSON */ }
     if (res.ok) {

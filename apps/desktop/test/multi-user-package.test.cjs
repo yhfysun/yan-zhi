@@ -45,3 +45,16 @@ test('Windows 安装包文件名不追加档位或自定义用途后缀', () => 
     assert.doesNotMatch(source, /artifactName:.*YZ_ARTIFACT_SUFFIX/);
   }
 });
+
+test('本地个人版与本地企业版使用独立应用身份和安装包名', () => {
+  const LOCAL_PACKAGE = fs.readFileSync(path.join(ROOT, 'scripts', 'package-desktop-local.cjs'), 'utf8');
+  const PROMO = fs.readFileSync(path.join(ROOT, 'apps', 'web', 'public', 'promo', 'index.html'), 'utf8');
+  assert.match(LOCAL_PACKAGE, /YZ_DESKTOP_FLAVOR\s*=\s*flavor/);
+  assert.match(LOCAL_PACKAGE, /YZ_DEFAULT_LICENSE_EDITION/);
+  assert.match(SET_EDITION, /productName:\s*'yan-zhi-personal'/);
+  assert.match(SET_EDITION, /productName:\s*'yan-zhi-local-enterprise'/);
+  assert.match(SET_EDITION, /apiPort:\s*3002/);
+  assert.match(PROMO, /\/downloads\/yan-zhi-personal-Setup-0\.1\.1-x64\.exe/);
+  assert.match(PROMO, /\/downloads\/yan-zhi-local-enterprise-Setup-0\.1\.1-x64\.exe/);
+  assert.doesNotMatch(PROMO, /\/downloads\/yan-zhi-local-personal-Setup/);
+});

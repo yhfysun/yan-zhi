@@ -60,6 +60,9 @@ describe('Linux 纯后端发布包', () => {
     assert.match(text, /runtime\/node\/bin\/node/);
     assert.match(text, /WEB_DIST=.*ROOT.*web/);
     assert.match(text, /DATA_DIR\/\.jwt-secret/);
+    assert.match(text, /YZ_EXECUTION_PROFILE="hosted_network"/);
+    assert.match(text, /unset YZ_DESKTOP_LOCAL_EXECUTION/);
+    assert.match(text, /PLAYWRIGHT_BROWSERS_PATH=.*SHARED_DIR.*playwright/);
     assert.match(text, /exec "\$NODE_BIN" dist\/apps\/server\/src\/index\.js/);
   });
 

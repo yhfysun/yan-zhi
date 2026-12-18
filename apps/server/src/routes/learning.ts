@@ -2,7 +2,8 @@
 // 业务规则唯一实现在 ../learning/srs.ts（纯）+ ../learning/service.ts（读写编排）；
 // 本文件只做参数校验与 HTTP 编排，禁止自己复算盒数/星级/切关。
 import { Router } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
 import {
   upsertProfile, getProfileWithStreak,
   listWordBooks, createCustomBook, addWordToBook,
@@ -19,6 +20,7 @@ import { ENGLISH_TRACKS, getEnglishPath, normalizeEnglishTrack } from '../learni
 import { LEARNING_EDGE_VOICE, LEARNING_TTS_SPEEDS, normalizeEnglishTtsText, normalizeLearningTtsSpeed, resolveBundledEdgeTts, resolveBundledPython, synthesizeBundledEnglishEdge } from '../learning/english-tts.js';
 import { ENGLISH_PHONIC_CHART } from '../learning/phonics-chart.js';
 import { previewTtsPack } from '../services/tts-packs.js';
+import { fetchOutbound } from '../services/outbound-url.js';
 import { aiExtractWords, aiLookupWord, aiTranslateParagraphs } from '../learning/ai.js';
 import { listExamPapers, getExamPaper, submitExamPaper, type ExamType } from '../learning/exams.js';
 import { SOFT_MATERIALS, getSoftMaterial } from '../learning/exam-papers-extra.js';
@@ -372,7 +374,10 @@ router.post('/books/import', async (req, res) => {
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), 30_000);
       try {
-        const resp = await fetch(body.url, { signal: ctrl.signal });
+        const resp = await fetchOutbound(body.url, { signal: ctrl.signal }, {
+          profile: executionProfileForRequest(isLoopbackRequest(req)),
+          label: '词书导入 URL',
+        });
         if (!resp.ok) { res.status(400).json({ error: `下载失败：HTTP ${resp.status}` }); return; }
         pack = await resp.json();
       } finally {
@@ -690,6 +695,13 @@ router.get('/phonics-chart', (_req, res) => {
 // 不能沿用浏览器默认音色：中文 Windows 上默认会落到 Huihui，把 “cat” 音译着念。
 router.post('/tts', async (req, res) => {
   try {
+    if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止在 Web 后端启动本机 TTS/写音频缓存；请使用浏览器语音能力或绑定壳端执行。',
+        code: 'HOSTED_LEARNING_TTS_DISABLED',
+      });
+      return;
+    }
     // 先做朗读规范化（冠词 A/a → uh、词表分隔符 · → 逗号），再截断
     const text = normalizeEnglishTtsText(String(req.body?.text || '').replace(/\s+/g, ' ').trim()).slice(0, 600);
     if (!text) { res.status(400).json({ error: 'text 必填' }); return; }
@@ -815,6 +827,13 @@ router.post('/tts', async (req, res) => {
 router.post('/voice', async (req, res) => {
   let tmpFile: string | null = null;
   try {
+    if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止在 Web 后端临时落盘并启动 whisper；请在本地桌面版或绑定壳执行。',
+        code: 'HOSTED_LEARNING_VOICE_DISABLED',
+      });
+      return;
+    }
     const body = req.body as { audioBase64?: string; mime?: string; expected?: string; language?: string };
     const b64 = String(body.audioBase64 || '').replace(/^data:[^;]+;base64,/, '');
     if (!b64) { res.status(400).json({ error: 'audioBase64 必填' }); return; }

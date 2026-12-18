@@ -16,7 +16,6 @@ import {
   normalizeGameEntryPath,
   isGameRuntimeCompatibleWithEngine,
   validateGameTemplateProvenance,
-  isValidKnowledgeGameRef,
   type GameProjectManifest,
   type GameProjectRevision,
   type GameEvidence,
@@ -37,6 +36,7 @@ import {
   type GameReleaseOperation,
   type GameReleaseOperationStatus,
 } from '@yan-zhi/shared';
+import { isValidKnowledgeGameRef } from '@yan-zhi/shared/learning/knowledge-game';
 
 export class GameStoreError extends Error {
   code: string;

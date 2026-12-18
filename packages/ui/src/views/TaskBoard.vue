@@ -12,9 +12,25 @@
         >
           <el-option v-for="p in store.projects" :key="p.id" :label="p.name" :value="p.id" />
         </el-select>
-        <el-button size="small" @click="projectDialog = true">新建项目</el-button>
+        <el-button v-if="!isMobileShell" size="small" @click="projectDialog = true">新建项目</el-button>
         <el-button size="small" type="primary" :disabled="!store.activeProjectId" @click="issueDialog = true">新建议题</el-button>
-        <el-button size="small" type="danger" plain :disabled="!store.activeProjectId" @click="onDeleteProject">删除项目</el-button>
+        <el-button v-if="!isMobileShell" size="small" type="danger" plain :disabled="!store.activeProjectId" @click="onDeleteProject">删除项目</el-button>
+        <el-dropdown v-if="isMobileShell" trigger="click" @command="onMobileToolbarCommand">
+          <el-button size="small" class="tb-more-btn">
+            <el-icon><MoreFilled /></el-icon><span>更多</span>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="new-project">新建项目</el-dropdown-item>
+              <el-dropdown-item command="delete-project" :disabled="!store.activeProjectId" divided>删除项目</el-dropdown-item>
+              <el-dropdown-item command="automation" :disabled="!store.activeProjectId" divided>自动化</el-dropdown-item>
+              <el-dropdown-item command="workflow" :disabled="!store.activeProjectId">审批模板</el-dropdown-item>
+              <el-dropdown-item command="notifications">通知</el-dropdown-item>
+              <el-dropdown-item command="export" :disabled="!store.activeProjectId" divided>导出</el-dropdown-item>
+              <el-dropdown-item command="import" :disabled="!store.activeProjectId">导入</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
       </div>
       <el-radio-group v-model="viewMode" size="small" class="tb-view-switch">
         <el-radio-button value="board">看板</el-radio-button>
@@ -22,8 +38,16 @@
         <el-radio-button value="dashboard">仪表盘</el-radio-button>
         <el-radio-button value="gantt">甘特</el-radio-button>
       </el-radio-group>
+      <el-button
+        v-if="isMobileShell"
+        size="small"
+        class="tb-mobile-filter-toggle"
+        @click="mobileFiltersOpen = !mobileFiltersOpen"
+      >
+        <el-icon><Filter /></el-icon><span>{{ mobileFiltersOpen ? '收起' : '筛选' }}</span>
+      </el-button>
 
-      <div class="tb-toolbar-right">
+      <div v-if="!isMobileShell" class="tb-toolbar-right">
         <el-button size="small" :disabled="!store.activeProjectId" @click="openAutomation">自动化</el-button>
         <el-button size="small" :disabled="!store.activeProjectId" @click="openWorkflow">审批模板</el-button>
         <el-button size="small" @click="onOpenNotifications">
@@ -37,7 +61,7 @@
         </span>
       </div>
 
-      <div class="tb-filters">
+      <div class="tb-filters" :class="{ 'tb-filters-collapsed': isMobileShell && !mobileFiltersOpen }">
         <el-input v-model="filters.query" size="small" clearable placeholder="搜索标题 / 描述 / 编号" class="tb-search" />
         <el-select v-model="filters.status" size="small" clearable placeholder="状态" class="tb-filter">
           <el-option v-for="c in BOARD_COLUMNS" :key="c.key" :label="c.label" :value="c.key" />
@@ -906,11 +930,13 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
+import { Filter, MoreFilled } from '@element-plus/icons-vue';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
 import VoiceInputButton from '../components/common/VoiceInputButton.vue';
 import TaskAiDelegation from '../components/task/TaskAiDelegation.vue';
 import { useAgentStore } from '../stores/agent';
 import { useAuthStore } from '../stores/auth';
+import { useMobileShell } from '../composables/useMobileShell';
 import {
   BOARD_COLUMNS,
   BOARD_PRIORITY_LABELS,
@@ -934,6 +960,8 @@ const store = useTaskBoardStore();
 const agentStore = useAgentStore();
 const authStore = useAuthStore();
 const router = useRouter();
+const isMobileShell = useMobileShell();
+const mobileFiltersOpen = ref(false);
 
 type ViewMode = 'board' | 'list' | 'dashboard' | 'gantt';
 const viewMode = ref<ViewMode>('board');
@@ -1217,6 +1245,16 @@ function resetFilters(): void {
   filters.priority = '';
   filters.assignee = '';
   filters.label = '';
+}
+
+function onMobileToolbarCommand(command: string): void {
+  if (command === 'new-project') projectDialog.value = true;
+  else if (command === 'delete-project') void onDeleteProject();
+  else if (command === 'automation') openAutomation();
+  else if (command === 'workflow') openWorkflow();
+  else if (command === 'notifications') void onOpenNotifications();
+  else if (command === 'export') void onExport();
+  else if (command === 'import') importDialog.value = true;
 }
 
 function goBack(): void {
@@ -3195,4 +3233,104 @@ onBeforeUnmount(() => {
     flex-basis: 240px;
   }
 }
+</style>
+
+<style>
+/* 移动端任务看板：主操作常驻，低频操作收进“更多”，筛选默认收起，避免工具条挤成半屏。 */
+.platform-mobile .task-board {
+  gap: 10px;
+  padding: 10px 12px 14px;
+  overflow-y: auto;
+}
+.platform-mobile .tb-toolbar {
+  padding: 10px;
+  gap: 8px;
+}
+.platform-mobile .tb-toolbar-left {
+  display: flex;
+  width: 100%;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.platform-mobile .tb-toolbar-left > .el-button,
+.platform-mobile .tb-toolbar-left .el-dropdown {
+  margin: 0;
+}
+.platform-mobile .tb-toolbar-left > .el-button:first-child {
+  flex: 0 0 auto;
+  min-height: 40px;
+}
+.platform-mobile .tb-project-select {
+  width: auto;
+  min-width: 0;
+  flex: 1 1 180px;
+}
+.platform-mobile .tb-toolbar-left > .el-button:nth-of-type(2),
+.platform-mobile .tb-more-btn {
+  min-height: 40px;
+}
+.platform-mobile .tb-toolbar-left > .el-button:nth-of-type(2) {
+  flex: 1 1 auto;
+}
+.platform-mobile .tb-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.platform-mobile .tb-view-switch {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 calc(100% - 76px);
+}
+.platform-mobile .tb-view-switch .el-radio-button {
+  min-width: 0;
+  flex: 1;
+}
+.platform-mobile .tb-view-switch .el-radio-button__inner {
+  width: 100%;
+  padding: 8px 4px;
+}
+.platform-mobile .tb-mobile-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 40px;
+  margin: 0;
+  flex: 0 0 auto;
+}
+.platform-mobile .tb-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.platform-mobile .tb-filters-collapsed { display: none; }
+.platform-mobile .tb-search {
+  width: 100%;
+  grid-column: 1 / -1;
+}
+.platform-mobile .tb-filter {
+  width: 100%;
+  min-width: 0;
+}
+.platform-mobile .tb-filters > .el-button {
+  min-height: 40px;
+  margin: 0;
+  grid-column: 1 / -1;
+}
+.platform-mobile .tb-workspace {
+  min-height: 320px;
+  flex: 1 0 320px;
+}
+.platform-mobile .tb-columns { padding: 10px; gap: 10px; }
+.platform-mobile .tb-col { flex-basis: 82vw; }
+.platform-mobile .tb-list,
+.platform-mobile .tb-dashboard,
+.platform-mobile .tb-gantt { padding: 10px; }
+.platform-mobile .tb-kpis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.platform-mobile .tb-kpi { min-width: 0; }
+.platform-mobile .tb-dash-grid { grid-template-columns: 1fr; }
+.platform-mobile .tb-gantt-name { width: 120px; }
 </style>

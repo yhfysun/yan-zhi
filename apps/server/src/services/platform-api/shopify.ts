@@ -13,6 +13,7 @@
 import type {
   PlatformApiClient, PlatformApiProbe, PlatformCredentialField, PlatformCredentialValues,
 } from './types.js';
+import { fetchOutbound, readResponseBytesLimited } from '../outbound-url.js';
 
 const DEFAULT_API_VERSION = '2024-10';
 const TIMEOUT_MS = 15000;
@@ -121,19 +122,23 @@ async function shopifyFetch(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(`https://${domain}/admin/api/${versionOf(creds)}${path}`, {
-      method: init.method ?? 'GET',
-      signal: controller.signal,
-      // ★ 不跟随重定向：域名被劫持/跳登录页时不能把 token 带到另一个地址
-      redirect: 'error',
-      headers: {
-        'X-Shopify-Access-Token': token,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
+    const res = await fetchOutbound(
+      `https://${domain}/admin/api/${versionOf(creds)}${path}`,
+      {
+        method: init.method ?? 'GET',
+        signal: controller.signal,
+        // ★ 不跟随重定向：域名被劫持/跳登录页时不能把 token 带到另一个地址
+        redirect: 'error',
+        headers: {
+          'X-Shopify-Access-Token': token,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
       },
-      ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
-    });
-    const text = await res.text();
+      { label: 'Shopify API 地址' },
+    );
+    const text = (await readResponseBytesLimited(res, 8 * 1024 * 1024)).toString('utf8');
     let json: Record<string, unknown> | undefined;
     try { json = text ? JSON.parse(text) as Record<string, unknown> : undefined; } catch { /* 非 JSON */ }
     if (res.ok) {

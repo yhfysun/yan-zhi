@@ -7,8 +7,7 @@
 //   - 仅校验：绝对路径 + 存在 + 是目录；不猜、不越权列盘（目录由前端「选择项目目录」原生对话框给出）。
 // ★ 语言覆盖现实（实测教训）：CodeGraph 支持 20+ 主流语言但**不含 GDScript/冷门语言**；init 会明确
 //   报 "No supported source files found"。status 解析后透出 supported/active 让 UI 能优雅提示。
-import path from 'node:path';
-import { statSync } from 'node:fs';
+import { getPlatformAdapter, isAbsolutePath } from '@yan-zhi/core';
 import { runCmd, lookupOnPath } from './exec-cmd.js';
 
 export interface CgResult {
@@ -31,12 +30,17 @@ export async function resolveLauncher(): Promise<{ file: string; prefix: string[
   return { file: '', prefix: [], viaNpx: false, available: false };
 }
 
-function validateDir(dir: unknown): { dir: string } | { error: string } {
+async function validateDir(dir: unknown): Promise<{ dir: string } | { error: string }> {
   const d = String(dir || '').trim();
   if (!d) return { error: '缺少目录参数' };
-  if (!path.isAbsolute(d)) return { error: '目录必须是绝对路径' };
+  if (!isAbsolutePath(d)) return { error: '目录必须是绝对路径' };
   try {
-    if (!statSync(d).isDirectory()) return { error: '目录不存在或不是文件夹' };
+    const fs = getPlatformAdapter().fs;
+    if (fs.stat) {
+      if (!(await fs.stat(d)).isDir) return { error: '目录不存在或不是文件夹' };
+    } else {
+      await fs.readDir(d);
+    }
   } catch {
     return { error: '目录不存在' };
   }
@@ -85,7 +89,7 @@ function normPaths(parsed: any): string[] {
 }
 
 export async function cgStatus(dir: unknown): Promise<CgResult> {
-  const v = validateDir(dir);
+  const v = await validateDir(dir);
   if ('error' in v) return { ok: false, error: v.error };
   const r = await run(v.dir, ['status', '--json'], 60_000);
   if (!r.ok) return r;
@@ -115,7 +119,7 @@ export async function cgStatus(dir: unknown): Promise<CgResult> {
 
 /** 为项目建图（--local-only 不污染 git；--yes 非交互）。超大仓（十万级文件）首次可能十几分钟。 */
 export async function cgInit(dir: unknown): Promise<CgResult> {
-  const v = validateDir(dir);
+  const v = await validateDir(dir);
   if ('error' in v) return { ok: false, error: v.error };
   // 上次被中断会留锁文件，阻塞本次 —— 先尽力清一次（失败忽略）。
   await run(v.dir, ['unlock'], 20_000).catch(() => {});
@@ -126,14 +130,14 @@ export async function cgInit(dir: unknown): Promise<CgResult> {
 
 /** 增量同步（改了代码后手动刷；正常靠文件监听自动）。 */
 export async function cgSync(dir: unknown): Promise<CgResult> {
-  const v = validateDir(dir);
+  const v = await validateDir(dir);
   if ('error' in v) return { ok: false, error: v.error };
   return run(v.dir, ['sync', '--quiet'], 180_000);
 }
 
 /** 影响半径：改某符号会牵连什么（CLI 等价于 MCP codegraph_impact）。 */
 export async function cgImpact(dir: unknown, symbol: unknown, depth = 2): Promise<CgResult> {
-  const v = validateDir(dir);
+  const v = await validateDir(dir);
   if ('error' in v) return { ok: false, error: v.error };
   const sym = String(symbol || '').trim();
   if (!sym) return { ok: false, error: '缺少 symbol' };
@@ -148,7 +152,7 @@ export async function cgImpact(dir: unknown, symbol: unknown, depth = 2): Promis
 
 /** 受影响测试：给定改动文件，返回受牵连的测试文件（CLI `codegraph affected`）。 */
 export async function cgAffected(dir: unknown, files: unknown): Promise<CgResult> {
-  const v = validateDir(dir);
+  const v = await validateDir(dir);
   if ('error' in v) return { ok: false, error: v.error };
   const raw = Array.isArray(files) ? files : String(files || '').split(/[\n,]/);
   // ★ shell:true 安全：只接受常规仓库相对/绝对路径字符，含空格或元字符的一律剔除（防命令拼接）。

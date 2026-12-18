@@ -1,4 +1,4 @@
-import type { LearningSubjectContentPack } from '@yan-zhi/shared';
+import type { LearningSubjectContentPack } from '@yan-zhi/shared/learning/learning-content-pack';
 
 const DB_NAME = 'yz-learning-content';
 const DB_VERSION = 1;

@@ -3,11 +3,11 @@
 // 输入是 data_path（py_save_exec / data_save 落盘的文件），输出是一份图表定义文件
 // （.ychart.json）：图表定义 + 数据文件路径 + 取数口径。前端按定义读数据渲染，
 // 数据不回到模型上下文；摘要里只给 chart_file / chart_ref / 条数 / 列名。
-import fs from 'node:fs';
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
 import { toolError } from '../result';
-import { artifactPath, readDataEnvelope } from './data-artifact';
+import { artifactPath, readDataEnvelopeOnSurface } from './data-artifact';
+import { getToolFs } from './tool-fs';
 
 export const CHART_KINDS = ['line', 'area', 'bar', 'pie', 'scatter', 'table'] as const;
 export type ChartDslKind = typeof CHART_KINDS[number];
@@ -105,7 +105,7 @@ export class BuildChartDslTool implements BuiltInTool {
       if (!CHART_KINDS.includes(kind)) {
         return toolError(`Error: chart_type 非法：${kind}（可选 ${CHART_KINDS.join(' / ')}）`);
       }
-      const env = readDataEnvelope(dataPath);
+      const env = await readDataEnvelopeOnSurface(dataPath);
       if (!env.columns.length) return toolError('Error: 数据文件没有列定义（columns 为空）');
 
       // 明细表不需要指标；图表必须按「维度 × 数值指标」画
@@ -137,7 +137,7 @@ export class BuildChartDslTool implements BuiltInTool {
       };
 
       const chartFile = artifactPath(workspaceDir, String(args.chart_name || 'chart'), 'ychart.json');
-      fs.writeFileSync(chartFile, JSON.stringify(dsl), 'utf-8');
+      await getToolFs().writeFile(chartFile, JSON.stringify(dsl));
       const chartRef = `ch_${chartFile.split(/[\\/]/).pop()!.replace(/\.ychart\.json$/, '')}`;
 
       const summary = [

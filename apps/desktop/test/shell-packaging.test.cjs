@@ -55,6 +55,18 @@ describe('轻量壳：打包入口', () => {
   test('shell.yml 把 server-base.json 带进包', () => {
     assert.match(SHELL_YML, /from:\s*resources\/server-base\.json/, 'shell.yml 未打包 server-base.json');
     assert.match(SHELL_YML, /to:\s*server-base\.json/, 'shell.yml 未映射到 resources/server-base.json');
+    assert.doesNotMatch(SHELL_YML, /^\s*-\s*dist\/\*\*\/\*\s*$/m, '壳包不得再携带整份前端 dist');
+    assert.match(SHELL_YML, /^\s*-\s*shell-dist\/\*\*\/\*\s*$/m, '壳包应只携带远控辅助页');
+  });
+
+  test('★ 主工作台与宠物窗从远程加载，壳内只保留最小远控辅助页', () => {
+    assert.match(MAIN, /const SHELL_REMOTE_WEB_BASE/);
+    assert.match(MAIN, /loadURL\(`\$\{SHELL_REMOTE_WEB_BASE\}\/index\.html\$\{hash\}`\)/);
+    assert.match(MAIN, /loadPackagedAppPage\(mainWindow\)/);
+    assert.match(MAIN, /loadPackagedHelperPage\(win, 'capture\.html'\)/);
+    assert.match(MAIN, /loadPackagedHelperPage\(win, 'rc-card\.html'\)/);
+    assert.match(MAIN, /readRemoteVrmBytes\(`\$\{SHELL_REMOTE_WEB_BASE\}\/vrm\/\$\{file\}`\)/);
+    assert.match(MAIN, /remoteWebBase:\s*SHELL_REMOTE_WEB_BASE/);
   });
 
   test('两个 package.json 都登记了打包脚本', () => {

@@ -39,6 +39,7 @@ vi.mock('../src/auth.js', () => ({
     req.user = { userId: hoisted.testUser };
     next();
   },
+  isLoopbackRequest: () => true,
 }));
 
 vi.mock('../src/db.js', () => ({
@@ -86,7 +87,7 @@ function seed() {
       mcp_servers_json TEXT DEFAULT '[]', skill_ids_json TEXT DEFAULT '[]',
       system_prompt TEXT, pinned INTEGER DEFAULT 0,
       title_source TEXT DEFAULT 'auto',
-      permission_mode TEXT DEFAULT 'readonly',
+      permission_mode TEXT DEFAULT 'readonly', execution_profile TEXT,
       mode TEXT DEFAULT 'office',
       -- 多模式归属（2026-12-13）：GET 列表过滤 SQL 引用 modes_json，夹具必须带列。
       modes_json TEXT,

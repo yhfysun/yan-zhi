@@ -1,17 +1,22 @@
 // 内置浏览器路由 —— Playwright headless/headed 浏览器自动化
 // 懒加载 playwright：未安装时返回友好错误，不影响服务启动
 import { Router, Request, Response } from 'express';
-import { optionalAuth } from '../auth.js';
+import { authMiddleware } from '../auth.js';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { db } from '../db.js';
 import { encrypt, decrypt } from '../utils/crypto.js';
-import { recordBrowserMemoryEvent, readBrowserMemory } from '../services/browser-memory.js';
+import { browserDataDir, recordBrowserMemoryEvent, readBrowserMemory } from '../services/browser-memory.js';
+import { fetchOutbound, OutboundUrlError, readResponseBytesLimited } from '../services/outbound-url.js';
 import { scriptFuseCheck } from '../services/script-fuse.js';
 import { withTimeout as sharedWithTimeout, KeyedStreak } from '@yan-zhi/shared';
 import { createLogger } from '../services/logger.js';
 import { actionToBrowserToolName, browserBridgeAvailable, callBrowserBridgeRaw } from '../browser-bridge.js';
+import { isHostedNetworkProfile } from '../execution-profile.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
 import {
   createOrUpdateBackgroundJob,
   finishBackgroundJob,
@@ -20,7 +25,29 @@ import {
 const logger = createLogger('browser');
 
 const router = Router();
-router.use(optionalAuth); // 浏览器功能不需要登录，有 token 就解析（可选）
+router.use(authMiddleware);
+const browserServerContext = new AsyncLocalStorage<{ allowServerBrowser: boolean }>();
+router.use((req, _res, next) => {
+  browserServerContext.run({
+    allowServerBrowser: requestExecutionProfile(req) === 'local_desktop',
+  }, next);
+});
+
+function canUseServerBrowser(): boolean {
+  const current = browserServerContext.getStore();
+  if (current) return current.allowServerBrowser;
+  return !isHostedNetworkProfile();
+}
+
+function assertServerBrowserAllowed(): void {
+  if (!canUseServerBrowser()) {
+    throw new Error('网络版禁止在 Web 后端启动 Playwright；请连接具备 browser 能力的本机壳后重试');
+  }
+}
+
+function browserUserId(req: Request): string {
+  return req.user?.userId || 'guest';
+}
 
 /**
  * ★★★ 浏览器**写操作**进程级串行（2026-10-09）。
@@ -84,6 +111,7 @@ function withBrowserLock(handler: (req: Request, res: Response) => Promise<unkno
 // Playwright 单例（懒启动）
 let chromiumModule: any = null;
 let browserInstance: any = null;
+let browserStarting: Promise<any> | null = null;
 let pageInstance: any = null;
 let lastActivityAt = 0;
 const IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 分钟空闲后关闭
@@ -659,13 +687,70 @@ async function captureJsonResponse(resp: any): Promise<void> {
 
 /** 懒加载 playwright 模块 */
 async function loadChromium() {
+  assertServerBrowserAllowed();
   if (chromiumModule) return chromiumModule;
   try {
     chromiumModule = await import('playwright');
     return chromiumModule;
   } catch {
-    throw new Error('playwright 未安装，请在 apps/server 执行 pnpm add playwright 并运行 npx playwright install chromium');
+    throw new Error('服务器浏览器运行环境尚未就绪，请联系管理员安装 Playwright Chromium');
   }
+}
+
+function browserErrorMessage(error: unknown, fallback = '浏览器操作失败'): string {
+  const raw = String((error as any)?.message || error || '').trim();
+  if (/Executable doesn't exist|playwright install/i.test(raw)) {
+    return '服务器浏览器内核尚未安装或不可用，请联系管理员补齐 Playwright Chromium';
+  }
+  if (/browserType\.launch|浏览器启动|browser has been closed/i.test(raw)) {
+    return '服务器浏览器内核启动失败或超时，请稍后重试';
+  }
+  if (/Timeout|timed out|超时/i.test(raw)) {
+    return '页面加载超时，请检查网址或稍后重试';
+  }
+  if (/ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|net::ERR_/i.test(raw)) {
+    return '目标网页无法访问，请检查网址和网络后重试';
+  }
+  return raw ? raw.slice(0, 320) : fallback;
+}
+
+function escapeBrowserErrorHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function renderBrowserErrorPage(title: string, detail: string, url = ''): string {
+  const safeTitle = escapeBrowserErrorHtml(title);
+  const safeDetail = escapeBrowserErrorHtml(detail);
+  const safeUrl = escapeBrowserErrorHtml(url);
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>${safeTitle}</title>
+  <style>
+    *{box-sizing:border-box}html,body{height:100%;margin:0}
+    body{display:grid;place-items:center;padding:24px;background:#f5f7f5;color:#17241f;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif}
+    main{width:min(520px,100%);padding:28px;border:1px solid #d8e1db;border-radius:14px;background:#fff;box-shadow:0 18px 50px rgba(17,35,29,.12)}
+    .mark{display:grid;width:44px;height:44px;place-items:center;border-radius:11px;background:#e7efe9;color:#8b3d2e;font-size:22px;font-weight:800}
+    h1{margin:16px 0 8px;font-size:20px}p{margin:0;color:#5f6e67;font-size:14px;line-height:1.7;overflow-wrap:anywhere}
+    .url{margin-top:10px;color:#84918b;font-size:12px}button{margin-top:20px;min-height:42px;padding:0 16px;border:0;border-radius:9px;background:#17241f;color:#fff;font:inherit;font-weight:700;cursor:pointer}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark">!</div>
+    <h1>${safeTitle}</h1>
+    <p>${safeDetail}</p>
+    ${safeUrl ? `<div class="url">${safeUrl}</div>` : ''}
+    <button type="button" onclick="location.reload()">重新加载</button>
+  </main>
+</body>
+</html>`;
 }
 
 // ========== 阶段一改造：超时兜底 + 健康探针 + CDP 模式 + headless 可配置 ==========
@@ -714,6 +799,7 @@ function reResolveCdpEndpoint(): string | null {
 // 有界面只允许 Electron 自身的 BrowserView（桌面端 BROWSER_MODE=cdp 连自己）。
 const BROWSER_HEADLESS = true;
 const OP_TIMEOUT_MS = 15000; // 所有 page 操作统一超时（解决僵尸实例导致的永久挂起）
+const BROWSER_LAUNCH_TIMEOUT_MS = 30000;
 
 /** 操作超时兜底：任何 page 操作超过 OP_TIMEOUT_MS 则 reject（实现收口 shared.withTimeout，P6） */
 function withTimeout<T>(p: Promise<T>, msg = '浏览器操作超时'): Promise<T> {
@@ -734,13 +820,29 @@ async function isBrowserAlive(b: any): Promise<boolean> {
 
 /** 强制重置浏览器状态（实例假死时调用） */
 async function resetBrowser() {
-  try { if (pageInstance && !pageInstance.isClosed?.()) await pageInstance.close().catch(() => {}); } catch {}
-  try { if (browserInstance) await browserInstance.close().catch(() => {}); } catch {}
+  assertServerBrowserAllowed();
+  const oldPage = pageInstance;
+  const oldBrowser = browserInstance;
   browserInstance = null;
   pageInstance = null;
   tabs.clear();
   activeTabId = -1;
   nextTabId = 0;
+  if (oldPage && !oldPage.isClosed?.()) {
+    await sharedWithTimeout(oldPage.close().catch(() => {}), 5000, '关闭页面超时').catch(() => {});
+  }
+  if (oldBrowser) {
+    let closed = false;
+    try {
+      await sharedWithTimeout(oldBrowser.close().catch(() => {}), 6000, '关闭浏览器超时');
+      closed = true;
+    } catch { /* 关闭超时后走进程兜底清理 */ }
+    if (!closed && BROWSER_MODE === 'launch' && process.platform === 'linux') {
+      await new Promise<void>((resolve) => {
+        execFile('pkill', ['-9', '-f', 'chrome-headless-shell'], () => resolve());
+      });
+    }
+  }
 }
 
 /**
@@ -792,30 +894,75 @@ async function connectCdpWithRetry(chromium: any, endpoint: string): Promise<any
   );
 }
 
+/** 小内存主机上禁用 GPU/音视频并限制 V8 堆，避免渲染进程把 1.6GB 机器拖入抖动。 */
+async function launchHeadlessBrowser(chromium: any): Promise<any> {
+  const launchArgs = [
+    ...(process.platform === 'linux' ? ['--no-sandbox', '--disable-dev-shm-usage'] : []),
+    '--disable-gpu',
+    '--disable-software-rasterizer',
+    '--disable-extensions',
+    '--disable-component-update',
+    '--disable-background-networking',
+    '--disable-sync',
+    '--no-first-run',
+    '--no-default-browser-check',
+    '--mute-audio',
+    '--js-flags=--max-old-space-size=128',
+  ];
+  let lastErr: any;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      // 交给 Playwright 自己处理超时和进程回收；外层 Promise.race 会留下未关闭的 Chromium。
+      return await chromium.launch({
+        headless: BROWSER_HEADLESS,
+        args: launchArgs,
+        timeout: BROWSER_LAUNCH_TIMEOUT_MS,
+      });
+    } catch (err) {
+      lastErr = err;
+      if (attempt === 0) {
+        logger.warn('[browser] 浏览器启动失败，1.5s 后重试:', (err as any)?.message || err);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+      }
+    }
+  }
+  throw lastErr;
+}
+
 /** 获取或启动浏览器实例（支持 launch / cdp 两种模式，headless 可配置） */
 async function getBrowser() {
-  const { chromium } = await loadChromium();
-  // 健康探针：isConnected 不够，真正发一次请求验证存活
-  if (browserInstance && (await isBrowserAlive(browserInstance))) {
+  assertServerBrowserAllowed();
+  if (browserStarting) return browserStarting;
+  const starting = (async () => {
+    const { chromium } = await loadChromium();
+    // 健康探针：isConnected 不够，真正发一次请求验证存活
+    if (browserInstance && (await isBrowserAlive(browserInstance))) {
+      lastActivityAt = Date.now();
+      return browserInstance;
+    }
+    // 实例假死：先清理再重建
+    if (browserInstance) await resetBrowser();
+    if (BROWSER_MODE === 'cdp') {
+      // CDP 模式：连接 Electron 自身 BrowserView（端点由桌面 main.cjs 经 env 注入）。
+      // 瞬时故障重试（2026-10-06）：应用启动竞态 / 预览面板浏览器重启瞬间会 ECONNREFUSED，
+      // 长任务不该被一次抖动杀死 → 退避重试 2 次（1.5s/3s）。
+      browserInstance = await withTimeout(connectCdpWithRetry(chromium, CDP_ENDPOINT), 'CDP 连接失败');
+    } else {
+      // launch 模式：强制 headless（不允许环境变量切有头，避免弹独立浏览器窗口）
+      browserInstance = await launchHeadlessBrowser(chromium);
+    }
+    // ★ B1（2026-10-11）：实例建好后立即挂断开监听（见函数注释）
+    attachBrowserDisconnectWatch(browserInstance);
     lastActivityAt = Date.now();
+    scheduleIdleCheck();
     return browserInstance;
+  })();
+  browserStarting = starting;
+  try {
+    return await starting;
+  } finally {
+    if (browserStarting === starting) browserStarting = null;
   }
-  // 实例假死：先清理再重建
-  if (browserInstance) await resetBrowser();
-  if (BROWSER_MODE === 'cdp') {
-    // CDP 模式：连接 Electron 自身 BrowserView（端点由桌面 main.cjs 经 env 注入）。
-    // 瞬时故障重试（2026-10-06）：应用启动竞态 / 预览面板浏览器重启瞬间会 ECONNREFUSED，
-    // 长任务不该被一次抖动杀死 → 退避重试 2 次（1.5s/3s）。
-    browserInstance = await withTimeout(connectCdpWithRetry(chromium, CDP_ENDPOINT), 'CDP 连接失败');
-  } else {
-    // launch 模式：强制 headless（不允许环境变量切有头，避免弹独立浏览器窗口）
-    browserInstance = await withTimeout(chromium.launch({ headless: BROWSER_HEADLESS }), '浏览器启动失败');
-  }
-  // ★ B1（2026-10-11）：实例建好后立即挂断开监听（见函数注释）
-  attachBrowserDisconnectWatch(browserInstance);
-  lastActivityAt = Date.now();
-  scheduleIdleCheck();
-  return browserInstance;
 }
 
 /** 给 page 挂载下载与网络请求监听 */
@@ -1133,6 +1280,7 @@ export function shouldRestorePageUrl(hadPage: boolean, lastKnownUrl: string, cur
  *   用它让桌面端把预览面板开到该页；传空则只能靠 lastKnownUrl，首次会话必然无 target。
  */
 async function getPage(convId?: string | null, hintUrl?: string) {
+  assertServerBrowserAllowed();
   if (pageInstance && (await isPageAlive(pageInstance))) {
     lastActivityAt = Date.now();
     return pageInstance;
@@ -1235,15 +1383,7 @@ async function recoverSession(): Promise<{ recovered: boolean; url: string }> {
 function scheduleIdleCheck() {
   setTimeout(async () => {
     if (Date.now() - lastActivityAt > IDLE_TIMEOUT_MS) {
-      try {
-        if (pageInstance && !pageInstance.isClosed?.()) await pageInstance.close();
-        if (browserInstance) await browserInstance.close();
-      } catch {}
-      pageInstance = null;
-      browserInstance = null;
-      tabs.clear();
-      activeTabId = -1;
-      nextTabId = 0;
+      await resetBrowser().catch(() => {});
     } else {
       scheduleIdleCheck();
     }
@@ -1258,7 +1398,7 @@ router.post('/navigate', withBrowserLock(async (req: Request, res: Response) => 
     // Electron BrowserView 是 webview target，Playwright 的 context.pages() 不可见。
     // 桌面完整包有主进程桥时，导航必须由主进程按 conv/tab 锚定执行。
     const bridgeConvId = convIdOf(req);
-    const bridgeUserId = req.user?.userId || 'guest';
+    const bridgeUserId = browserUserId(req);
     if (BROWSER_MODE === 'cdp' && bridgeConvId && browserBridgeAvailable(bridgeUserId)) {
       try {
         const data = await callBrowserBridgeRaw(
@@ -1318,12 +1458,12 @@ router.post('/navigate', withBrowserLock(async (req: Request, res: Response) => 
       url: currentUrl,
       title: String(title || ''),
       source: req.query.src === 'agent' ? 'agent' : 'user',
-    });
+    }, bridgeUserId);
     // ★ A4 根治：记录"本会话现在在这个页上"（读路由据此隔离）
     bindConvPage(convIdOf(req), page);
     res.json({ data: { tabId: activeTabId, url: currentUrl, title } });
   } catch (e: any) {
-    res.status(500).json({ error: e?.message || '导航失败' });
+    res.status(500).json({ error: browserErrorMessage(e, '导航失败') });
   }
 }));
 
@@ -1806,6 +1946,28 @@ router.post('/action', withBrowserLock(async (req: Request, res: Response) => {
         res.status(502).json({ error: `浏览器主进程桥执行失败: ${(e as Error)?.message || String(e)}` });
         return;
       }
+    }
+    // P0 身份管理：无需 Playwright page，直接 DB 处理
+    if (action === 'identity_list' || action === 'identity_use') {
+      const userId = (req as any).user?.userId || 'system';
+      if (action === 'identity_list') {
+        const rows = db.prepare(
+          `SELECT id, name, engine, partition, profile_label, proxy_mode, status, last_used_at FROM browser_identity WHERE (user_id = ? OR user_id = 'system') AND status = 'active' ORDER BY updated_at DESC`
+        ).all(userId, userId);
+        res.json({ data: rows });
+        return;
+      }
+      // identity_use
+      const { name } = req.body || {};
+      if (!name) { res.status(400).json({ error: 'name required' }); return; }
+      const target = (name === 'default' || name === 'bi_default')
+        ? { id: 'bi_default', name: 'default', partition: 'persist:browser-view' }
+        : db.prepare(`SELECT id, name, partition FROM browser_identity WHERE (id = ? OR name = ?) AND (user_id = ? OR user_id = 'system') AND status = 'active'`)
+            .get(name, name, userId) as any;
+      if (!target) { res.status(404).json({ error: `身份 "${name}" 不存在` }); return; }
+      db.prepare(`UPDATE browser_identity SET last_used_at = ? WHERE id = ?`).run(Date.now(), target.id);
+      res.json({ data: { name: target.name, id: target.id, partition: target.partition } });
+      return;
     }
     // tabId 定向：在指定标签页上执行动作（不切换活动页），供"按 tabId 读取/操作"场景
     const hasExplicitTab = args.tabId !== undefined && args.tabId !== null;
@@ -3758,10 +3920,7 @@ router.post('/refresh', withBrowserLock(async (_req: Request, res: Response) => 
 // POST /api/browser/close —— 关闭浏览器
 router.post('/close', withBrowserLock(async (_req: Request, res: Response) => {
   try {
-    if (pageInstance && !pageInstance.isClosed?.()) await pageInstance.close();
-    if (browserInstance) await browserInstance.close();
-    pageInstance = null;
-    browserInstance = null;
+    await resetBrowser();
     res.json({ ok: true });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || '关闭失败' });
@@ -3811,19 +3970,29 @@ router.get('/downloads', async (_req: Request, res: Response) => {
 // 流程：用 Playwright 加载页面 → 等待渲染 → 取完整 HTML → 移除 script/noscript/CSP meta →
 //       重写资源 URL 为代理 URL → 注入样式修复 → 返回 HTML（由前端 iframe 显示）
 router.get('/render', withBrowserLock(async (req: Request, res: Response) => {
+  let browserStageStarted = false;
   try {
     const target = String(req.query.url || '');
     if (!/^https?:\/\//i.test(target)) {
-      res.status(400).json({ error: 'url 需以 http:// 或 https:// 开头' });
+      res.status(400).type('html').send(renderBrowserErrorPage(
+        '网址格式不正确',
+        '请输入以 http:// 或 https:// 开头的完整网址。',
+        target,
+      ));
       return;
     }
     const parsed = new URL(target);
+    browserStageStarted = true;
     const page = await getPage();
 
     // 设置 viewport（从 query 参数获取，默认 1280x800）
     const vw = parseInt(String(req.query.w || '1280'), 10) || 1280;
     const vh = parseInt(String(req.query.h || '800'), 10) || 800;
-    await page.setViewportSize({ width: vw, height: vh }).catch(() => {});
+    await sharedWithTimeout(
+      page.setViewportSize({ width: vw, height: vh }).catch(() => {}),
+      10000,
+      '设置页面视口超时',
+    ).catch(() => {});
 
     // 导航并等待渲染
     await page.goto(target, { waitUntil: 'networkidle', timeout: 20000 }).catch(() => {
@@ -3832,8 +4001,8 @@ router.get('/render', withBrowserLock(async (req: Request, res: Response) => {
     // 额外等待确保 SPA 渲染完成
     await page.waitForTimeout(1000).catch(() => {});
 
-    // 获取已渲染的完整 HTML
-    let html = await page.content();
+    // page.content() 协议调用没有原生 timeout：页面假死时必须有界退出并回收 Chromium。
+    let html: string = await sharedWithTimeout(page.content(), 15000, '读取渲染结果超时');
     lastActivityAt = Date.now();
 
     // 1) 移除所有 <script> 标签（防止 JS 重新执行导致 iframe 检测/重复请求等问题）
@@ -3865,7 +4034,16 @@ router.get('/render', withBrowserLock(async (req: Request, res: Response) => {
     res.removeHeader('content-security-policy-report-only');
     res.send(html);
   } catch (e: any) {
-    res.status(500).json({ error: e?.message || '渲染失败' });
+    if (browserStageStarted && /超时|timed out|Timeout/i.test(String(e?.message || e))) {
+      await resetBrowser().catch(() => {});
+    }
+    const detail = browserErrorMessage(e, '页面渲染失败，请稍后重试');
+    const title = /内核|浏览器.*未就绪|Playwright/i.test(detail)
+      ? '浏览器内核未就绪'
+      : /超时/i.test(detail)
+        ? '页面打开超时'
+        : '页面暂时无法打开';
+    res.status(500).type('html').send(renderBrowserErrorPage(title, detail));
   }
 }));
 
@@ -3876,6 +4054,14 @@ router.get('/render', withBrowserLock(async (req: Request, res: Response) => {
 // 直连模式（iframe src=目标URL）对允许嵌入的内部系统体验最佳；代理模式用于禁嵌入的公网站点。
 router.all('/proxy', async (req: Request, res: Response) => {
   try {
+    const profile = requestExecutionProfile(req);
+    if (isHostedNetworkProfile(profile)) {
+      res.status(403).json({
+        error: '网络版禁止使用 Web 后端浏览器代理；请使用绑定壳上的浏览器能力。',
+        code: 'HOSTED_BROWSER_PROXY_DISABLED',
+      });
+      return;
+    }
     const target = String(req.query.url || '');
     if (!/^https?:\/\//i.test(target)) {
       res.status(400).json({ error: 'url 需以 http:// 或 https:// 开头' });
@@ -3903,17 +4089,29 @@ router.all('/proxy', async (req: Request, res: Response) => {
       const ct = req.headers['content-type'];
       if (ct) init.headers['Content-Type'] = ct;
     }
-    const upstream = await fetch(target, init);
+    const upstream = await fetchOutbound(target, init, {
+      profile,
+      label: '浏览器代理 URL',
+    });
     clearTimeout(timer);
+    const finalUrl = (() => {
+      try { return new URL(upstream.url || target); } catch { return parsed; }
+    })();
 
     const setCookieHeaders: string[] = [];
     for (const [k, v] of upstream.headers) {
       if (k.toLowerCase() === 'set-cookie') setCookieHeaders.push(v);
     }
-    storeCookies(parsed.host, setCookieHeaders);
+    storeCookies(finalUrl.host, setCookieHeaders);
 
     const contentType = upstream.headers.get('content-type') || '';
-    const buf = Buffer.from(await upstream.arrayBuffer());
+    let buf: Buffer;
+    try {
+      buf = await readResponseBytesLimited(upstream, 32 * 1024 * 1024);
+    } catch (e: unknown) {
+      res.status(413).json({ error: e instanceof Error ? e.message : '代理响应过大' });
+      return;
+    }
 
     // 剥离反嵌入响应头（若透传非 HTML 资源时会带上来）
     ['x-frame-options', 'content-security-policy', 'content-security-policy-report-only'].forEach(h => {
@@ -3922,13 +4120,13 @@ router.all('/proxy', async (req: Request, res: Response) => {
 
     if (contentType.toLowerCase().includes('text/html')) {
       let html = buf.toString('utf8');
-      html = rewriteProxyUrls(html, parsed.origin);
+      html = rewriteProxyUrls(html, finalUrl.origin);
       // 注入 iframe 检测覆盖脚本：让 window.top/parent/self 都返回 window，frameElement 返回 null
       // 解决 GitHub 等站点检测到自己在 iframe 中拒绝渲染的问题
       const iframeBypassScript = `<script>(function(){try{Object.defineProperty(window,'top',{get:function(){return window;}});Object.defineProperty(window,'parent',{get:function(){return window;}});Object.defineProperty(window,'self',{get:function(){return window;}});Object.defineProperty(window,'frameElement',{get:function(){return null;}});}catch(e){}})();</script>`;
       // 注入 fetch/XHR/Image/动态脚本拦截：把 JS 动态请求的 URL 转为代理 URL
       const proxyInterceptScript = `<script>(function(){
-  var ORIGIN=${JSON.stringify(parsed.origin)};
+  var ORIGIN=${JSON.stringify(finalUrl.origin)};
   function wrap(u){try{if(!u||/^(data:|blob:|#|javascript:|mailto:|tel:|about:)/i.test(u))return u;var abs;if(/^\\/\\//.test(u))abs=location.protocol+u;else if(/^\\//.test(u))abs=ORIGIN+u;else if(/^https?:/i.test(u))abs=u;else abs=new URL(u,ORIGIN+'/').href;return '/api/browser/proxy?url='+encodeURIComponent(abs);}catch(e){return u;}}
   var origFetch=window.fetch;
   window.fetch=function(input,init){try{if(typeof input==='string')input=wrap(input);else if(input&&input.url)input=new Request(wrap(input.url),input);}catch(e){}return origFetch.call(this,input,init);};
@@ -3952,7 +4150,7 @@ router.all('/proxy', async (req: Request, res: Response) => {
     } else if (contentType.toLowerCase().includes('text/css')) {
       // CSS 文件：重写内部 url() 引用（背景图/字体等），避免指向原站被阻止
       let css = buf.toString('utf8');
-      css = rewriteCssUrls(css, parsed.origin);
+      css = rewriteCssUrls(css, finalUrl.origin);
       res.setHeader('Content-Type', 'text/css; charset=utf-8');
       res.send(css);
     } else {
@@ -3967,17 +4165,28 @@ router.all('/proxy', async (req: Request, res: Response) => {
       res.send(buf);
     }
   } catch (e: any) {
-    res.status(502).json({ error: '代理请求失败: ' + (e?.message || e) });
+    const status = e instanceof OutboundUrlError ? 403 : 502;
+    res.status(status).json({ error: '代理请求失败: ' + (e?.message || e) });
   }
 });
 
 // 读取原始请求体（用于代理转发表单登录等 POST 场景）
 function readRawBody(req: Request): Promise<Buffer> {
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (c: Buffer) => chunks.push(c));
+    let total = 0;
+    const maxBytes = 8 * 1024 * 1024;
+    req.on('data', (c: Buffer) => {
+      total += c.length;
+      if (total > maxBytes) {
+        reject(new Error('代理请求体超过 8MB 上限'));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
     req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', () => resolve(Buffer.alloc(0)));
+    req.on('error', (error) => reject(error));
   });
 }
 
@@ -4159,48 +4368,56 @@ function storeCookies(host: string, setCookies: string[]): void {
 // 历史落盘到 workspace/browser-history.json（不依赖会崩溃的 db），
 // 供前端「最近浏览/常用网站」展示，以及每日 AI 分析使用。
 // ───────────────────────────────────────────────────────────
-const HISTORY_FILE = path.resolve(process.cwd(), 'workspace', 'browser-history.json');
-const ANALYSIS_FILE = path.resolve(process.cwd(), 'workspace', 'browser-analysis-latest.json');
 const MAX_HISTORY = 2000;
 
-function ensureBrowserDataDir() {
-  const dir = path.dirname(HISTORY_FILE);
+function historyFileOf(userId = 'guest'): string {
+  return path.join(browserDataDir(userId), 'browser-history.json');
+}
+
+function analysisFileOf(userId = 'guest'): string {
+  return path.join(browserDataDir(userId), 'browser-analysis-latest.json');
+}
+
+function ensureBrowserDataDir(userId = 'guest') {
+  const dir = path.dirname(historyFileOf(userId));
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
-function loadHistory(): any[] {
+function loadHistory(userId = 'guest'): any[] {
   try {
-    if (!fs.existsSync(HISTORY_FILE)) return [];
-    const arr = JSON.parse(fs.readFileSync(HISTORY_FILE, 'utf8'));
+    const historyFile = historyFileOf(userId);
+    if (!fs.existsSync(historyFile)) return [];
+    const arr = JSON.parse(fs.readFileSync(historyFile, 'utf8'));
     return Array.isArray(arr) ? arr : [];
   } catch {
     return [];
   }
 }
 
-function loadAnalysis(): any | null {
+function loadAnalysis(userId = 'guest'): any | null {
   try {
-    if (!fs.existsSync(ANALYSIS_FILE)) return null;
-    return JSON.parse(fs.readFileSync(ANALYSIS_FILE, 'utf8'));
+    const analysisFile = analysisFileOf(userId);
+    if (!fs.existsSync(analysisFile)) return null;
+    return JSON.parse(fs.readFileSync(analysisFile, 'utf8'));
   } catch {
     return null;
   }
 }
 
-function saveAnalysis(a: any) {
+function saveAnalysis(a: any, userId = 'guest') {
   try {
-    ensureBrowserDataDir();
-    fs.writeFileSync(ANALYSIS_FILE, JSON.stringify(a, null, 2));
+    ensureBrowserDataDir(userId);
+    fs.writeFileSync(analysisFileOf(userId), JSON.stringify(a, null, 2));
   } catch { /* ignore */ }
 }
 
 /** 记录一次浏览（异步落盘，仅保留最近 MAX_HISTORY 条，不阻塞请求） */
-async function recordVisit(entry: { url: string; title?: string; proxy?: boolean }) {
+async function recordVisit(entry: { url: string; title?: string; proxy?: boolean }, userId = 'guest') {
   try {
     const u = String(entry.url || '');
     if (!/^https?:\/\//i.test(u)) return;
     const parsed = new URL(u);
-    const hist = loadHistory();
+    const hist = loadHistory(userId);
     hist.push({
       url: u,
       host: parsed.host,
@@ -4209,10 +4426,10 @@ async function recordVisit(entry: { url: string; title?: string; proxy?: boolean
       time: Date.now(),
     });
     const trimmed = hist.length > MAX_HISTORY ? hist.slice(hist.length - MAX_HISTORY) : hist;
-    ensureBrowserDataDir();
-    await fs.promises.writeFile(HISTORY_FILE, JSON.stringify(trimmed));
+    ensureBrowserDataDir(userId);
+    await fs.promises.writeFile(historyFileOf(userId), JSON.stringify(trimmed));
     // 同步沉淀到浏览器记忆文件（user 来源；fire-and-forget，失败不影响历史记录）
-    void recordBrowserMemoryEvent({ url: u, title: entry.title || parsed.host, source: 'user' });
+    void recordBrowserMemoryEvent({ url: u, title: entry.title || parsed.host, source: 'user' }, userId);
   } catch { /* ignore */ }
 }
 
@@ -4248,8 +4465,8 @@ const CATEGORY_RULES: Record<string, RegExp> = {
  * 服务端不持有模型 API Key（keyring 在前端），故 AI 文案由前端生成后回存缓存；
  * 这里仅提供结构化统计数据 + 读写每日分析缓存，不再自行编造文案。
  */
-function getStats() {
-  const hist = loadHistory();
+function getStats(userId = 'guest') {
+  const hist = loadHistory(userId);
   const todayStart = new Date();
   todayStart.setHours(0, 0, 0, 0);
   const sinceTs = todayStart.getTime();
@@ -4279,7 +4496,7 @@ function getStats() {
 router.post('/history', (req: Request, res: Response) => {
   try {
     const { url, title, proxy } = req.body || {};
-    void recordVisit({ url, title, proxy });
+    void recordVisit({ url, title, proxy }, browserUserId(req));
     res.json({ ok: true });
   } catch {
     res.status(500).json({ error: '记录失败' });
@@ -4292,7 +4509,7 @@ router.get('/history', (req: Request, res: Response) => {
   try {
     const days = parseInt(String(req.query.days || '30'), 10) || 30;
     const limit = parseInt(String(req.query.limit || '20'), 10) || 20;
-    const { recent, frequent } = aggregate(loadHistory(), { days, limit });
+    const { recent, frequent } = aggregate(loadHistory(browserUserId(req)), { days, limit });
     res.json({ data: { recent, frequent } });
   } catch {
     res.json({ data: { recent: [], frequent: [] } });
@@ -4300,18 +4517,18 @@ router.get('/history', (req: Request, res: Response) => {
 });
 
 // GET /api/browser/stats —— 供前端用模型平台生成每日分析的结构化数据
-router.get('/stats', (_req: Request, res: Response) => {
+router.get('/stats', (req: Request, res: Response) => {
   try {
-    res.json({ data: getStats() });
+    res.json({ data: getStats(browserUserId(req)) });
   } catch {
     res.json({ data: null });
   }
 });
 
 // GET /api/browser/analysis —— 读取已缓存的每日分析（当天由前端用模型生成后回存）
-router.get('/analysis', (_req: Request, res: Response) => {
+router.get('/analysis', (req: Request, res: Response) => {
   try {
-    res.json({ data: loadAnalysis() });
+    res.json({ data: loadAnalysis(browserUserId(req)) });
   } catch {
     res.json({ data: null });
   }
@@ -4321,7 +4538,7 @@ router.get('/analysis', (_req: Request, res: Response) => {
 router.get('/memory', async (req: Request, res: Response) => {
   try {
     const days = Math.min(Math.max(parseInt(String(req.query.days || '3'), 10) || 3, 1), 30);
-    const content = await readBrowserMemory(days);
+    const content = await readBrowserMemory(days, browserUserId(req));
     res.json({ data: { content, days } });
   } catch {
     res.json({ data: { content: '', days: 3 } });
@@ -4342,17 +4559,12 @@ router.post('/analysis', (req: Request, res: Response) => {
       total: b.total ?? 0,
       model: b.model || '',
     };
-    saveAnalysis(a);
+    saveAnalysis(a, browserUserId(req));
     res.json({ data: a });
   } catch {
     res.status(500).json({ error: '保存分析失败' });
   }
 });
-
-// ========== 浏览器记住密码：站点凭证 CRUD + 自动填充/登录 ==========
-function pwdUserId(req: Request): string {
-  return req.user?.userId || 'guest';
-}
 
 /** 自动识别当前页登录表单字段选择器（优先 id > name > type） */
 async function findLoginFields(page: any): Promise<{ userSelector?: string; passwordSelector?: string; submitSelector?: string } | null> {
@@ -4384,7 +4596,7 @@ async function findLoginFields(page: any): Promise<{ userSelector?: string; pass
 // GET /api/browser/passwords —— 列表（不返回明文密码）
 router.get('/passwords', (req: Request, res: Response) => {
   try {
-    const rows = db.prepare('SELECT id, host, url, name, username, form_meta_json, created_at, updated_at FROM saved_password WHERE user_id = ? ORDER BY updated_at DESC').all(pwdUserId(req)) as any[];
+    const rows = db.prepare('SELECT id, host, url, name, username, form_meta_json, created_at, updated_at FROM saved_password WHERE user_id = ? ORDER BY updated_at DESC').all(browserUserId(req)) as any[];
     res.json({ data: rows.map(r => ({ id: r.id, host: r.host, url: r.url, name: r.name, username: r.username, form_meta: r.form_meta_json ? JSON.parse(r.form_meta_json) : null, created_at: r.created_at, updated_at: r.updated_at })) });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || '查询失败' });
@@ -4396,7 +4608,7 @@ router.post('/passwords', (req: Request, res: Response) => {
   try {
     const { host, url, name, username, password, form_meta } = req.body || {};
     if (!host || !username || !password) { res.status(400).json({ error: 'host/username/password 为必填项' }); return; }
-    const uid = pwdUserId(req);
+    const uid = browserUserId(req);
     const now = Date.now();
     const enc = encrypt(String(password));
     const metaJson = form_meta ? JSON.stringify(form_meta) : null;
@@ -4418,7 +4630,7 @@ router.post('/passwords', (req: Request, res: Response) => {
 router.put('/passwords/:id', (req: Request, res: Response) => {
   try {
     const { host, url, name, username, password, form_meta } = req.body || {};
-    const row = db.prepare('SELECT id FROM saved_password WHERE id = ? AND user_id = ?').get(req.params.id, pwdUserId(req)) as any;
+    const row = db.prepare('SELECT id FROM saved_password WHERE id = ? AND user_id = ?').get(req.params.id, browserUserId(req)) as any;
     if (!row) { res.status(404).json({ error: '凭证不存在' }); return; }
     const now = Date.now();
     const metaJson = form_meta ? JSON.stringify(form_meta) : null;
@@ -4437,7 +4649,7 @@ router.put('/passwords/:id', (req: Request, res: Response) => {
 // DELETE /api/browser/passwords/:id
 router.delete('/passwords/:id', (req: Request, res: Response) => {
   try {
-    db.prepare('DELETE FROM saved_password WHERE id = ? AND user_id = ?').run(req.params.id, pwdUserId(req));
+    db.prepare('DELETE FROM saved_password WHERE id = ? AND user_id = ?').run(req.params.id, browserUserId(req));
     res.json({ ok: true });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || '删除失败' });
@@ -4447,7 +4659,7 @@ router.delete('/passwords/:id', (req: Request, res: Response) => {
 // POST /api/browser/passwords/:id/reveal —— 返回明文密码（管理弹窗查看时用）
 router.post('/passwords/:id/reveal', (req: Request, res: Response) => {
   try {
-    const row = db.prepare('SELECT password_enc FROM saved_password WHERE id = ? AND user_id = ?').get(req.params.id, pwdUserId(req)) as any;
+    const row = db.prepare('SELECT password_enc FROM saved_password WHERE id = ? AND user_id = ?').get(req.params.id, browserUserId(req)) as any;
     if (!row) { res.status(404).json({ error: '凭证不存在' }); return; }
     res.json({ data: { password: decrypt(row.password_enc) } });
   } catch (e: any) {
@@ -4458,7 +4670,7 @@ router.post('/passwords/:id/reveal', (req: Request, res: Response) => {
 // POST /api/browser/passwords/:id/fill —— 用已存凭证填充当前页登录表单；submit=true 时同一次请求完成提交
 router.post('/passwords/:id/fill', withBrowserLock(async (req: Request, res: Response) => {
   try {
-    const row = db.prepare('SELECT username, password_enc, form_meta_json FROM saved_password WHERE id = ? AND user_id = ?').get(req.params.id, pwdUserId(req)) as any;
+    const row = db.prepare('SELECT username, password_enc, form_meta_json FROM saved_password WHERE id = ? AND user_id = ?').get(req.params.id, browserUserId(req)) as any;
     if (!row) { res.status(404).json({ error: '凭证不存在' }); return; }
     const password = decrypt(row.password_enc);
     const page = await getPage();
@@ -4502,7 +4714,7 @@ router.post('/passwords/:id/fill', withBrowserLock(async (req: Request, res: Res
 router.post('/login-saved', withBrowserLock(async (req: Request, res: Response) => {
   try {
     const { host, url } = req.body || {};
-    const uid = pwdUserId(req);
+    const uid = browserUserId(req);
     let targetHost = host;
     if (!targetHost && url) { try { targetHost = new URL(url).host; } catch {} }
     if (!targetHost) { res.status(400).json({ error: 'host 或 url 为必填项' }); return; }
@@ -4543,5 +4755,85 @@ router.post('/login-saved', withBrowserLock(async (req: Request, res: Response) 
     res.status(500).json({ error: e?.message || '登录失败' });
   }
 }));
+
+// ── /identities: 浏览器身份 CRUD ──────────────────────────────────────────────
+
+// 切换当前任务使用的身份（内部工具调用，非 RESTful CRUD）
+router.post('/identity/use', (req: Request, res: Response) => {
+  const userId = (req as any).user?.userId || 'system';
+  const { name, id } = req.body || {};
+  if (!name && !id) { res.status(400).json({ error: 'name or id required' }); return; }
+  const target = (name === 'default' || name === 'bi_default')
+    ? { id: 'bi_default', name: 'default', partition: 'persist:browser-view' }
+    : db.prepare(`SELECT id, name, partition FROM browser_identity WHERE (id = ? OR name = ?) AND (user_id = ? OR user_id = 'system') AND status = 'active'`)
+        .get(id || '', name || '', userId) as any;
+  if (!target) { res.status(404).json({ error: `身份 "${name || id}" 不存在` }); return; }
+  // 更新 last_used_at
+  db.prepare(`UPDATE browser_identity SET last_used_at = ? WHERE id = ?`).run(Date.now(), target.id);
+  res.json({ data: { id: target.id, name: target.name, partition: target.partition } });
+});
+
+router.get('/identities', (req: Request, res: Response) => {
+  const userId = (req as any).user?.userId || 'system';
+  const rows = db.prepare(
+    `SELECT id, name, engine, partition, profile_label, proxy_mode, ua, locale, timezone, status, last_used_at, created_at, updated_at
+     FROM browser_identity WHERE (user_id = ? OR user_id = 'system') AND status = 'active' ORDER BY updated_at DESC`
+  ).all(userId, userId);
+  res.json({ data: rows });
+});
+
+router.post('/identities', (req: Request, res: Response) => {
+  const userId = (req as any).user?.userId || 'system';
+  const { name, engine = 'inapp', profile_label, proxy_mode = 'none', proxy_rules, ua, locale, timezone, viewport_json } = req.body || {};
+  if (!name || typeof name !== 'string') { res.status(400).json({ error: 'name required' }); return; }
+  if (engine !== 'inapp' && engine !== 'chrome') { res.status(400).json({ error: 'engine must be inapp|chrome' }); return; }
+  const id = `bi_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+  const partition = engine === 'inapp' ? `persist:yz-id-${id}` : null;
+  const now = Date.now();
+  try {
+    db.prepare(
+      `INSERT INTO browser_identity (id, user_id, name, engine, partition, profile_label, proxy_mode, proxy_rules, ua, locale, timezone, viewport_json, status, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`
+    ).run(id, userId, name.trim(), engine, partition, profile_label || null, proxy_mode, proxy_rules || null, ua || null, locale || null, timezone || null, viewport_json || null, now, now);
+    res.json({ data: { id, name, engine, partition } });
+  } catch (e: any) {
+    if (String(e?.message).includes('UNIQUE')) { res.status(409).json({ error: `身份名 "${name}" 已存在` }); return; }
+    res.status(500).json({ error: e?.message });
+  }
+});
+
+router.put('/identities/:id', (req: Request, res: Response) => {
+  const userId = (req as any).user?.userId || 'system';
+  const { name, proxy_mode, proxy_rules, ua, locale, timezone, viewport_json, profile_label, status } = req.body || {};
+  const existing = db.prepare(`SELECT id FROM browser_identity WHERE id = ? AND (user_id = ? OR user_id = 'system')`).get(req.params.id, userId);
+  if (!existing) { res.status(404).json({ error: 'not found' }); return; }
+  const sets: string[] = [];
+  const vals: any[] = [];
+  if (name != null) { sets.push('name = ?'); vals.push(name.trim()); }
+  if (proxy_mode != null) { sets.push('proxy_mode = ?'); vals.push(proxy_mode); }
+  if (proxy_rules != null) { sets.push('proxy_rules = ?'); vals.push(proxy_rules); }
+  if (ua != null) { sets.push('ua = ?'); vals.push(ua); }
+  if (locale != null) { sets.push('locale = ?'); vals.push(locale); }
+  if (timezone != null) { sets.push('timezone = ?'); vals.push(timezone); }
+  if (viewport_json != null) { sets.push('viewport_json = ?'); vals.push(viewport_json); }
+  if (profile_label != null) { sets.push('profile_label = ?'); vals.push(profile_label); }
+  if (status != null) { sets.push('status = ?'); vals.push(status); }
+  if (sets.length === 0) { res.json({ data: { updated: 0 } }); return; }
+  sets.push('updated_at = ?'); vals.push(Date.now());
+  vals.push(req.params.id);
+  db.prepare(`UPDATE browser_identity SET ${sets.join(', ')} WHERE id = ?`).run(...vals);
+  res.json({ data: { updated: sets.length - 1 } });
+});
+
+router.delete('/identities/:id', (req: Request, res: Response) => {
+  const userId = (req as any).user?.userId || 'system';
+  const existing = db.prepare(`SELECT id, partition FROM browser_identity WHERE id = ? AND (user_id = ? OR user_id = 'system')`).get(req.params.id, userId);
+  if (!existing) { res.status(404).json({ error: 'not found' }); return; }
+  // 默认身份不允许删除
+  if (req.params.id === 'bi_default') { res.status(400).json({ error: '不可删除默认身份' }); return; }
+  db.prepare(`UPDATE browser_identity SET status = 'disabled', updated_at = ? WHERE id = ?`).run(Date.now(), req.params.id);
+  // 通知桌面端清理分区（通过 bridge，如果可用）
+  res.json({ data: { deleted: req.params.id, partition: (existing as any).partition } });
+});
 
 export default router;

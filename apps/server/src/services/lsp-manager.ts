@@ -27,6 +27,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { resolveNodeRuntime } from '../mcp/stdio-client.js';
 import { createLogger } from './logger.js';
+import { currentDeviceExecution } from './device-execution.js';
+import { runCmd } from './exec-cmd.js';
 const logger = createLogger('lsp-manager');
 
 const IDLE_REAP_MS = 10 * 60_000;
@@ -271,6 +273,116 @@ export async function tsserverDefinition(
       preview: linePreview(d.file, Number(d.start.line) || 0),
     }));
   return { ok: true, defs };
+}
+
+const REMOTE_TSSERVER_DRIVER = `
+const fs = require('fs');
+const path = require('path');
+const { createRequire } = require('module');
+const { spawn } = require('child_process');
+const req = JSON.parse(process.argv[1] || '{}');
+const root = String(req.root || '');
+const file = String(req.file || '');
+const line = Number(req.line) || 0;
+const offset = Number(req.offset) || 0;
+function resolveTs() {
+  for (const base of [path.join(root, 'package.json'), __filename]) {
+    try { return createRequire(base).resolve('typescript/lib/tsserver.js'); } catch {}
+  }
+  return '';
+}
+const script = resolveTs();
+if (!script) {
+  process.stdout.write(JSON.stringify({ ok: false, error: '未在本机项目或 Node 运行时找到 tsserver（typescript/lib/tsserver.js）' }));
+  process.exit(0);
+}
+const proc = spawn(process.execPath, [script, '--disableAutomaticTypingAcquisition'], {
+  cwd: root, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+});
+let buf = '';
+let seq = 0;
+let opened = false;
+let done = false;
+const timer = setTimeout(() => finish(false, 'tsserver 请求超时（20s）'), 18000);
+function send(command, args) {
+  const id = ++seq;
+  proc.stdin.write(JSON.stringify({ seq: id, type: 'request', command, arguments: args }) + '\\n');
+  return id;
+}
+function finish(ok, error, defs) {
+  if (done) return;
+  done = true;
+  clearTimeout(timer);
+  try { proc.kill(); } catch {}
+  process.stdout.write('\\n' + JSON.stringify({ ok, ...(error ? { error } : {}), ...(defs ? { defs } : {}) }));
+  process.exit(0);
+}
+proc.stdout.setEncoding('utf8');
+proc.stdout.on('data', (chunk) => {
+  buf += chunk;
+  let nl;
+  while ((nl = buf.indexOf('\\n')) >= 0) {
+    const raw = buf.slice(0, nl).trim();
+    buf = buf.slice(nl + 1);
+    if (!raw) continue;
+    let msg;
+    try { msg = JSON.parse(raw); } catch { continue; }
+    if (msg.type !== 'response') continue;
+    if (!opened && msg.request_seq === 1) {
+      opened = true;
+      send('definition', { file, line, offset });
+      continue;
+    }
+    if (msg.request_seq === 2) {
+      if (!msg.success) { finish(false, msg.message || 'tsserver definition 失败'); return; }
+      const arr = Array.isArray(msg.body) ? msg.body : msg.body ? [msg.body] : [];
+      const defs = arr.filter((d) => d && d.file && d.start).map((d) => {
+        let preview = '';
+        try {
+          const targetLine = Number(d.start.line) || 0;
+          const text = fs.readFileSync(d.file, 'utf8').split(/\\r?\\n/)[targetLine - 1] || '';
+          preview = text.trim().slice(0, 200);
+        } catch {}
+        return { file: d.file, line: Number(d.start.line) || 0, column: Number(d.start.offset) || 0, preview };
+      });
+      finish(true, '', defs);
+      return;
+    }
+  }
+});
+proc.on('error', (err) => finish(false, err.message || String(err)));
+proc.on('exit', (code) => { if (!done) finish(false, 'tsserver 进程已退出（' + code + '）'); });
+send('open', { file });
+`;
+
+/**
+ * 壳端一次性 tsserver 驱动：只把结构化位置发给绑定壳，由壳自己的 Node/TypeScript
+ * 读取项目并返回定义位置；服务器不读取项目文件、不启动宿主机 tsserver。
+ */
+export async function tsserverDefinitionOnSurface(
+  root: string,
+  file: string,
+  line: number,
+  offset: number,
+): Promise<DefinitionResult> {
+  if (!currentDeviceExecution()?.capabilities.shell) {
+    return tsserverDefinition(root, file, line, offset);
+  }
+  const r = await runCmd('node', [
+    '-e',
+    REMOTE_TSSERVER_DRIVER,
+    JSON.stringify({ root, file, line, offset }),
+  ], { timeoutMs: 20000, maxBuffer: 4 * 1024 * 1024 });
+  if (!r.ok) return { ok: false, error: (r.stderr || r.error || 'tsserver 启动失败').slice(-500) };
+  const lines = String(r.stdout || '').trim().split(/\r?\n/).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const parsed = JSON.parse(lines[i]) as { ok?: boolean; error?: string; defs?: DefinitionHit[] };
+      if (parsed.ok === true) return { ok: true, defs: Array.isArray(parsed.defs) ? parsed.defs : [] };
+      if (parsed.ok === false) return { ok: false, error: parsed.error || 'tsserver 请求失败' };
+    } catch { /* continue */ }
+  }
+  return { ok: false, error: (r.stdout || r.stderr || 'tsserver 没有返回 JSON').slice(-500) };
 }
 
 /** 关闭全部实例（测试/退出用） */

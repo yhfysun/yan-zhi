@@ -1136,18 +1136,38 @@ async function resetBuiltinGuide() {
 @media (max-width: 767px) {
   .knowledge-layout {
     display: flex;
+    width: 100%;
     height: 100%;
     flex-direction: column;
     overflow-y: auto;
   }
-  .kb-list { min-height: 220px; max-height: 300px; flex: 0 0 auto; }
-  .kb-detail { min-height: 620px; flex: 0 0 auto; overflow: visible; }
+  .kb-list { width: 100%; min-height: 220px; max-height: 300px; flex: 0 0 auto; }
+  .kb-detail { width: 100%; min-height: 620px; flex: 0 0 auto; overflow: visible; }
   .kb-detail > * { flex: 0 0 auto; }
   .kb-tabs { min-height: 460px; }
   /* 手机：原始资料恢复纵向（收件箱定高在上，原文在下） */
-  .kb-wb-sources { flex-direction: column; overflow-y: auto; }
-  .kb-wb-sources > :first-child { flex: 0 0 auto; height: 300px; }
-  .kb-wb-sources .doc-explorer { flex: 0 0 auto; height: auto; min-height: 420px; }
+  .kb-wb-sources { flex-direction: column; overflow: visible; }
+  .kb-wb-sources > :first-child { width: 100%; flex: 0 0 auto; height: 260px; }
+  .kb-wb-sources .doc-explorer {
+    width: 100%;
+    flex: 0 0 auto;
+    flex-direction: column;
+    gap: 8px;
+    height: auto;
+    min-height: 0;
+  }
+  .kb-wb-sources .kb-splitter,
+  .kb-wb-sources .doc-explorer > .kb-splitter { display: none; }
+  .kb-wb-sources .doc-tree-panel {
+    width: 100%;
+    max-height: 240px;
+    flex: 0 0 auto !important;
+  }
+  .kb-wb-sources .doc-preview-panel {
+    width: 100%;
+    min-height: 280px;
+    flex: 1 1 auto;
+  }
 }
 
 /* ===== 分片列表（按文档分组，分片直接可读） ===== */
@@ -1359,7 +1379,7 @@ async function resetBuiltinGuide() {
 
 @media (max-width: 767px) {
   .doc-explorer {
-    grid-template-columns: 1fr;
+    flex-direction: column;
     height: auto;
   }
   .doc-tree-panel {

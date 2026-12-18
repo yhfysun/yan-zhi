@@ -49,6 +49,8 @@ export interface ToolDefinition {
  *      而 core 是平台无关层，不该知道 serverState / 会话表 / 空间目录的约定。
  */
 export interface ToolContext {
+  /** 服务端绑定的执行域；工具不得依据客户端请求体自行覆盖。 */
+  executionProfile?: 'local_desktop' | 'hosted_network';
   /** 会话 id：产物目录的主键（目录按会话 id 归档，而非标题）。 */
   conversationId?: string;
   /** 当前 LLM 任务 id（后台长任务绑定与唤醒幂等使用）。 */

@@ -29,6 +29,7 @@ import {
   extractDashscopeImageUrl,
 } from '../mcp/api-tool-executor.js';
 import { quotaGuardMessage } from '../enterprise/quota.js';
+import { fetchOutbound } from '../services/outbound-url.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -265,11 +266,11 @@ async function proxyWithRetry(
 
     let upstream: Response;
     try {
-      upstream = await fetch(url, {
+      upstream = await fetchOutbound(url, {
         method: 'POST',
         headers: upstreamHeaders(p, apiKey, anthropic),
         body: JSON.stringify(body ?? {}),
-      });
+      }, { label: '模型平台地址' });
     } catch (e: any) {
       if (token) recordFailure(token.id);
       if (attempt < MAX_RETRY - 1 && (token || fallbackKey)) continue;
@@ -557,7 +558,9 @@ async function dashscopeImageUrl(
   };
   let res: Response;
   try {
-    res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body) });
+    res = await fetchOutbound(endpoint, { method: 'POST', headers, body: JSON.stringify(body) }, {
+      label: '模型平台地址',
+    });
   } catch (e: any) {
     return { ok: false, status: 502, error: `百炼生图请求失败: ${e?.message || e}` };
   }
@@ -580,7 +583,11 @@ async function dashscopeImageUrl(
   while (Date.now() < deadline) {
     await new Promise((r) => setTimeout(r, 3000));
     try {
-      const pr = await fetch(`${root}/api/v1/tasks/${taskId}`, { headers: { Authorization: `Bearer ${apiKey}` } });
+      const pr = await fetchOutbound(
+        `${root}/api/v1/tasks/${taskId}`,
+        { headers: { Authorization: `Bearer ${apiKey}` } },
+        { label: '模型平台地址' },
+      );
       const pt = await pr.text();
       if (pr.ok) { last = JSON.parse(pt); st = String(last?.output?.task_status || st); }
     } catch { /* 网络抖动下轮再试 */ }
@@ -673,7 +680,11 @@ router.get('/models', async (req: Request, res: ExpressResponse) => {
       let upstream: Response;
       try {
         // 按平台协议选鉴权头：Anthropic 用 x-api-key，Bearer 会被官方 API 直接 401
-        upstream = await fetch(resolveUpstreamUrl(baseUrl(p), 'models'), { headers: upstreamHeaders(p, apiKey, p.protocol === 'anthropic') });
+        upstream = await fetchOutbound(
+          resolveUpstreamUrl(baseUrl(p), 'models'),
+          { headers: upstreamHeaders(p, apiKey, p.protocol === 'anthropic') },
+          { label: '模型平台地址' },
+        );
       } catch (e: any) {
         if (token) recordFailure(token.id);
         if (attempt < MAX_RETRY - 1 && (token || fallbackKey)) continue;
@@ -737,7 +748,11 @@ router.post('/preview-models', async (req: Request, res: ExpressResponse) => {
   }
   if (headers && typeof headers === 'object') Object.assign(h, headers);
   try {
-    const upstream = await fetch(resolveUpstreamUrl(effectiveApiUrl, 'models'), { headers: h });
+    const upstream = await fetchOutbound(
+      resolveUpstreamUrl(effectiveApiUrl, 'models'),
+      { headers: h },
+      { label: '模型平台地址' },
+    );
     const text = await upstream.text().catch(() => '');
     if (!upstream.ok) {
       const detail = upstreamErrorDetail(text) || upstream.statusText || '';

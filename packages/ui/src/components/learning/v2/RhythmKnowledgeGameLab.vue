@@ -18,7 +18,7 @@ import {
   type RhythmKnowledgeChoice,
   type RhythmKnowledgeGameEvidence,
   type RhythmKnowledgeRound,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/knowledge-game';
 
 const props = defineProps<{
   seed?: number;

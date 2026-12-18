@@ -81,7 +81,10 @@ describe('③ 轮询消除：主路径改为会话级长连订阅（2026-10-20 �
   it('★★★ 必须处理终态三类（completed/aborted/error）并清残留', () => {
     const i = CODE_CHAT.indexOf('async function subscribeConversationEvents');
     expect(i, '★ 找不到 subscribeConversationEvents').toBeGreaterThan(-1);
-    const seg = CODE_CHAT.slice(i, i + 2600);
+    const nextFn = CODE_CHAT.indexOf('\n  async function', i + 10);
+    const nextFn2 = CODE_CHAT.indexOf('\n  function', i + 10);
+    const end = [nextFn, nextFn2].filter((x) => x > 0).sort((a, b) => a - b)[0] ?? CODE_CHAT.length;
+    const seg = CODE_CHAT.slice(i, end);
     for (const t of ['task:completed', 'task:aborted', 'task:error']) {
       expect(seg, `★ 会话级订阅漏了终态 ${t}`).toContain(t);
     }
@@ -100,6 +103,16 @@ describe('③ 轮询消除：主路径改为会话级长连订阅（2026-10-20 �
     // ★ 2026-10-20 迁 WS：重订挂在 onChatWsClose（服务端订阅随连接释放，socket 重连由 chat-ws 负责）
     expect(seg, '★ 缺 WS 断开重订钩子 → 断一次就永久失效').toMatch(/onChatWsClose\(/);
     expect(seg, '★ 缺退避').toMatch(/Math\.min\(500 \* Math\.pow\(2/);
+  });
+
+  it('★★★ 重订循环必须 single-flight（连续断线不能成倍叠加循环与日志）', () => {
+    const i = CODE_CHAT.indexOf('async function subscribeConversationEvents');
+    const nextFn = CODE_CHAT.indexOf('\n  async function', i + 10);
+    const nextFn2 = CODE_CHAT.indexOf('\n  function', i + 10);
+    const end = [nextFn, nextFn2].filter((x) => x > 0).sort((a, b) => a - b)[0] ?? CODE_CHAT.length;
+    const seg = CODE_CHAT.slice(i, end);
+    expect(seg, '★ 重订必须复用在途 Promise，否则每个 onclose 都会再起一套死循环')
+      .toMatch(/if \(resubscribePromise\) return resubscribePromise;/);
   });
 
   it('★★★ 切会话时必须挂上会话级订阅（否则通道根本没建立）', () => {

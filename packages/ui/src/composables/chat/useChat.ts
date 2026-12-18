@@ -14,6 +14,7 @@ import {
 import { waitForChatWsOpen } from '../../utils/chat-ws';
 import { downloadStamp } from '../../utils/download-name';
 import { splitUserContent } from '../../utils/user-attachments';
+import { BoundedLruCache } from '../../utils/bounded-lru';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownIt from 'markdown-it';
 // 对话正文复用统一渲染管线的「零依赖」表达力（任务清单 / callout），与文件预览、笔记同源，
@@ -3156,7 +3157,26 @@ async function healStalePlatform() {
     quotedMessages: Array<{ id: string; role: string; preview: string; text: string; pinned: boolean }>;
   }
   const DRAFT_KEY = '__draft__';
-  const draftPool = new Map<string, DraftSnapshot>();
+  const DRAFT_POOL_MAX_ENTRIES = 16;
+  const DRAFT_POOL_MAX_CHARS = 24 * 1024 * 1024;
+  function draftCharsOf(snap: DraftSnapshot): number {
+    let chars = snap.input.length;
+    for (const f of snap.uploadedFiles) chars += f.dataUrl.length + f.name.length + 32;
+    for (const s of snap.selectedFilePaths) chars += s.length;
+    for (const s of snap.pinnedFilePaths) chars += s.length;
+    for (const q of snap.quotedUrls) chars += q.url.length + q.name.length;
+    for (const q of snap.pinnedQuotedUrls) chars += q.url.length + q.name.length;
+    for (const m of snap.quotedMessages) chars += m.preview.length + m.text.length + 64;
+    return chars;
+  }
+  // 草稿只保留最近 16 个会话且总量受控：粘贴图片的 dataUrl 会占大量内存，不能随切会话无限驻留。
+  // 当前刚保存的超大草稿仍保留（keepOversizeLatest），但会挤掉其它旧草稿。
+  const draftPool = new BoundedLruCache<string, DraftSnapshot>({
+    maxEntries: DRAFT_POOL_MAX_ENTRIES,
+    maxWeight: DRAFT_POOL_MAX_CHARS,
+    weigh: draftCharsOf,
+    keepOversizeLatest: true,
+  });
 
   function draftKeyOf(convId: string): string {
     return convId || DRAFT_KEY;

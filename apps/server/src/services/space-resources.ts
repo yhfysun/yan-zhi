@@ -22,6 +22,12 @@ import { RESOURCE_DIRS, RESOURCE_DIR_NAMES, getTaskType, TASK_TYPE_IDS } from '@
 import { db } from '../db.js';
 import { serverState } from '../state.js';
 import { getSpaceMemoryPath } from './space-memory.js';
+import {
+  getExecutionProfile,
+  hostedWorkspaceRootForUser,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from '../execution-profile.js';
 
 /** 目录级机器状态文件名（隐藏在 .yan-zhi 下，不与用户资源混放） */
 const TASK_META_FILE = '.yan-zhi/task.json';
@@ -48,7 +54,14 @@ function getSpaceRow(userId: string | null, spaceId: string): SpaceRow | null {
  * 绑定了本地目录 → 直接用（用户资源必须在他自己的目录里，不该被挪到服务端数据目录）；
  * 未绑定 → <workspaceDir>/spaces/<spaceId>/（与空间记忆同规则，保证功能可用）。
  */
-export function resolveSpaceResourceRoot(space: Pick<SpaceRow, 'id' | 'dir_path'>): string {
+export function resolveSpaceResourceRoot(
+  space: Pick<SpaceRow, 'id' | 'dir_path'> & { user_id?: string | null },
+  profile: ExecutionProfile = getExecutionProfile(),
+): string {
+  if (isHostedNetworkProfile(profile)) {
+    // 网络版的空间目录只能落在该用户的受管工作区，忽略历史/恶意写入的服务器绝对路径。
+    return path.join(hostedWorkspaceRootForUser(space.user_id || 'unknown'), 'spaces', space.id);
+  }
   if (space.dir_path) return space.dir_path;
   return path.join(serverState.workspaceDir || process.cwd(), 'spaces', space.id);
 }
@@ -76,8 +89,9 @@ export interface ResourceEntry {
  */
 export async function ensureResourceDirs(
   space: Pick<SpaceRow, 'id' | 'dir_path'>,
+  profile: ExecutionProfile = getExecutionProfile(),
 ): Promise<{ root: string; createdDirs: string[] }> {
-  const root = resolveSpaceResourceRoot(space);
+  const root = resolveSpaceResourceRoot(space, profile);
   await fsp.mkdir(root, { recursive: true });
   const createdDirs: string[] = [];
   for (const d of RESOURCE_DIRS) {
@@ -164,6 +178,7 @@ export async function setSpaceTaskType(
   userId: string | null,
   spaceId: string,
   taskType: string | null,
+  profile: ExecutionProfile = getExecutionProfile(),
 ): Promise<SetTaskTypeResult> {
   const space = getSpaceRow(userId, spaceId);
   if (!space) throw new Error('空间不存在或不属于当前用户');
@@ -178,7 +193,7 @@ export async function setSpaceTaskType(
   } catch { /* 列未迁移等异常：仍继续建目录，保证资源目录可用 */ }
 
   const bound = isSpaceDirBound(space);
-  const { root, createdDirs } = await ensureResourceDirs(space);
+  const { root, createdDirs } = await ensureResourceDirs(space, profile);
 
   if (normalized) {
     // mergeTaskMeta 的展开写会**覆盖** taskType/taskTypeLabel（改类型时必须覆盖，
@@ -208,11 +223,15 @@ export async function setSpaceTaskType(
  * 列举某段资源目录下的文件（供文件面板「项目资源」段）。
  * 只列一层（用户资源通常是平铺的文件；深层目录由文件树面板承担）。
  */
-export async function listResourceDir(spaceId: string, dir: string): Promise<ResourceEntry[]> {
+export async function listResourceDir(
+  spaceId: string,
+  dir: string,
+  profile: ExecutionProfile = getExecutionProfile(),
+): Promise<ResourceEntry[]> {
   if (!RESOURCE_DIR_NAMES.includes(dir)) throw new Error('未知的资源目录: ' + dir);
   const space = getSpaceRow(null, spaceId);
   if (!space) throw new Error('空间不存在');
-  const target = path.join(resolveSpaceResourceRoot(space), dir);
+  const target = path.join(resolveSpaceResourceRoot(space, profile), dir);
   let names: string[] = [];
   try {
     names = await fsp.readdir(target);
@@ -233,14 +252,19 @@ export async function listResourceDir(spaceId: string, dir: string): Promise<Res
 }
 
 /** 解析资源目录下某个文件的绝对路径（含安全校验：防穿越、只允许一层文件名） */
-export function resolveResourceFilePath(spaceId: string, dir: string, name: string): string | null {
+export function resolveResourceFilePath(
+  spaceId: string,
+  dir: string,
+  name: string,
+  profile: ExecutionProfile = getExecutionProfile(),
+): string | null {
   if (!RESOURCE_DIR_NAMES.includes(dir)) return null;
   // 文件名只允许"单段"：禁分隔符、禁 ..、禁控制字符（与媒体路由同口径）
   if (!name || name.length > 180) return null;
   if (/[\\/\u0000-\u001f\u007f]/.test(name) || name === '.' || name === '..' || name.includes('..')) return null;
   const space = getSpaceRow(null, spaceId);
   if (!space) return null;
-  const target = path.join(resolveSpaceResourceRoot(space), dir, name);
+  const target = path.join(resolveSpaceResourceRoot(space, profile), dir, name);
   try {
     if (!fs.existsSync(target) || !fs.statSync(target).isFile()) return null;
   } catch {
@@ -250,21 +274,27 @@ export function resolveResourceFilePath(spaceId: string, dir: string, name: stri
 }
 
 /** 资源目录概览（各段文件数）—— 提示词注入用，让模型知道用户放了什么 */
-export async function summarizeResourceDirs(spaceId: string): Promise<Array<{ dir: string; label: string; count: number; names: string[] }>> {
+export async function summarizeResourceDirs(
+  spaceId: string,
+  profile: ExecutionProfile = getExecutionProfile(),
+): Promise<Array<{ dir: string; label: string; count: number; names: string[] }>> {
   const out: Array<{ dir: string; label: string; count: number; names: string[] }> = [];
   for (const d of RESOURCE_DIRS) {
     let entries: ResourceEntry[] = [];
-    try { entries = await listResourceDir(spaceId, d.dir); } catch { /* 空间不存在等 */ }
+    try { entries = await listResourceDir(spaceId, d.dir, profile); } catch { /* 空间不存在等 */ }
     out.push({ dir: d.dir, label: d.label, count: entries.length, names: entries.slice(0, 10).map((e) => e.name) });
   }
   return out;
 }
 
 /** 同步版资源目录摘要（任务组装提示词是同步路径）：直接 readdirSync，失败静默 */
-export function summarizeResourceDirsSync(spaceId: string): Array<{ dir: string; label: string; count: number; names: string[] }> {
+export function summarizeResourceDirsSync(
+  spaceId: string,
+  profile: ExecutionProfile = getExecutionProfile(),
+): Array<{ dir: string; label: string; count: number; names: string[] }> {
   const space = getSpaceRow(null, spaceId);
   if (!space) return [];
-  const root = resolveSpaceResourceRoot(space);
+  const root = resolveSpaceResourceRoot(space, profile);
   const out: Array<{ dir: string; label: string; count: number; names: string[] }> = [];
   for (const d of RESOURCE_DIRS) {
     let names: string[] = [];

@@ -9,6 +9,7 @@
 import { createTask } from './llm-task-manager.js'
 import { getDefaultModel } from './services/im.js'
 import { isLiveMode } from './live-mode.js'
+import { db } from './db.js'
 
 /** 给模型的提问包装：观众的话不能原样当指令用，必须限定回答形态 */
 export function buildAskPrompt(text: string): string {
@@ -33,6 +34,9 @@ export function askLiveQuestion(input: { text?: unknown; convId?: unknown; userI
 
   const userId = String(input?.userId || '')
   if (!userId) return { ok: false, error: '未识别用户' }
+
+  const conv = db.prepare('SELECT id FROM conversation WHERE id = ? AND user_id = ?').get(convId, userId)
+  if (!conv) return { ok: false, error: '会话不存在或不属于当前用户' }
 
   const model = getDefaultModel(userId)
   if (!model) return { ok: false, error: '未配置默认模型' }

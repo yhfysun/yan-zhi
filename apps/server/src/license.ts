@@ -7,6 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createLogger } from './services/logger.js';
 import { runtimePluginModes } from './plugins/runtime-modes.js';
+import { isPersonalProduct } from './product-mode.js';
 const logger = createLogger('license');
 
 // 本模块所在目录（ESM 无 __dirname；构建时现签的预置码文件按它定位开发期候选路径）
@@ -364,6 +365,25 @@ export function verifyLicenseCode(
   identity: MachineIdentity = getMachineIdentity(),
   buildEdition: Edition = resolveBuildEdition(process.env.YZ_EDITION),
 ): VerifyResult {
+  // 个人版不做账号鉴权，企业/网络版按 RBAC 与工作空间模块控制能力；
+  // 这两类产品的模式可用性不再依赖会过期的试用授权码。
+  if (isPersonalProduct() || process.env.YZ_ENTERPRISE_REQUIRE_LOGIN === '1') {
+    const { mac: machineMac, machineId: machineIdLocal, source: identitySource } = identity;
+    const buildModes = resolveBuildModes(undefined, buildEdition);
+    return {
+      valid: true,
+      expireAt: null,
+      mac: null,
+      machineId: null,
+      machineMac,
+      machineIdLocal,
+      identitySource,
+      buildEdition,
+      edition: 'pro',
+      modes: allowedModes(buildEdition, 'pro', buildModes),
+      reason: isPersonalProduct() ? 'personal-full' : 'enterprise-rbac',
+    };
+  }
   return verifyLicenseCodeWithKey(code, LICENSE_PUBLIC_KEY, identity, buildEdition);
 }
 

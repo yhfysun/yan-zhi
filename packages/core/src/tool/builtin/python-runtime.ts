@@ -12,6 +12,7 @@ import * as crypto from 'crypto';
 import * as child_process from 'child_process';
 import type { McpCallResult } from '../../mcp/client';
 import { getPlatformAdapter } from '../../platform/types';
+import { joinPath } from './fs-walk';
 import { capToolOutput } from './output-cap';
 import { toolError } from '../result';
 import { classifyPythonFailure, getPythonRepairer, type PythonRepairResult } from './python-repair';
@@ -214,6 +215,7 @@ export function getPythonScript(rel: string): string | null {
 export function resolveWorkspacePythonScript(rel: string, workspaceDir?: string): string | null {
   const src = getPythonScript(rel);
   if (!src) return null;
+  if (getPlatformAdapter().shell?.isRemote?.()) return src;
   if (!workspaceDir || !workspaceDir.trim()) return src;
   try {
     const base = getPythonToolsDir();
@@ -327,25 +329,30 @@ function deriveBundledPython(): string | null {
  *   ⇒ ① 探针超时 5s → 15s；② 探成功后缓存，正常路径每个进程只探一次。
  */
 export async function findPython(): Promise<string> {
-  // ★ YZ_PYTHON 显式指定解释器（2026-10-17）：PATH 探测命中的 python 未必带依赖
-  //   （如 pyenv 3.8 无 Pillow 而 venv 里有）。设置 YZ_PYTHON=<解释器路径> 一键指对。
-  const explicit = (typeof process !== 'undefined' && process.env?.YZ_PYTHON || '').trim();
-  if (explicit) {
-    try {
-      if (fs.existsSync(explicit) || !explicit.includes('\\')) return explicit;
-    } catch { /* 探测失败按未指定 */ }
-  }
-  const bundled = getBundledPythonPath();
-  if (bundled) return bundled;
-  // ★★★ 随包解释器的**补漏**（2026-10-27）：`getBundledPythonPath()` 只看
-  //   `process.resourcesPath`，而正式版的 server 是 `ELECTRON_RUN_AS_NODE` 子进程，
-  //   这个字段是 undefined ⇒ 一律落到 PATH 探测，命中**用户系统 Python**（预烤依赖全没有：
-  //   实测 PDF 预览报"缺少 PyMuPDF"、OCR 只能降级 tesseract）。这里补两条推导路径。
-  const derived = deriveBundledPython();
-  if (derived) return derived;
-  if (cachedShellPython) return cachedShellPython;
   const shell = getPlatformAdapter().shell;
   if (!shell) throw new Error('python 执行需要桌面端或服务端环境（shell）。Web 浏览器端不支持。');
+  const remoteShell = typeof shell.isRemote === 'function' && shell.isRemote();
+  // ★ YZ_PYTHON 显式指定解释器（2026-10-17）：PATH 探测命中的 python 未必带依赖
+  //   （如 pyenv 3.8 无 Pillow 而 venv 里有）。设置 YZ_PYTHON=<解释器路径> 一键指对。
+  // 远程壳执行时绝不能探测服务器本机的随包解释器和 YZ_PYTHON；路径属于后端宿主机，
+  // 传到用户壳只会找不到。远端只在壳自己的 PATH 上探测。
+  if (!remoteShell) {
+    const explicit = (typeof process !== 'undefined' && process.env?.YZ_PYTHON || '').trim();
+    if (explicit) {
+      try {
+        if (fs.existsSync(explicit) || !explicit.includes('\\')) return explicit;
+      } catch { /* 探测失败按未指定 */ }
+    }
+    const bundled = getBundledPythonPath();
+    if (bundled) return bundled;
+    // ★★★ 随包解释器的**补漏**（2026-10-27）：`getBundledPythonPath()` 只看
+    //   `process.resourcesPath`，而正式版的 server 是 `ELECTRON_RUN_AS_NODE` 子进程，
+    //   这个字段是 undefined ⇒ 一律落到 PATH 探测，命中**用户系统 Python**（预烤依赖全没有：
+    //   实测 PDF 预览报"缺少 PyMuPDF"、OCR 只能降级 tesseract）。这里补两条推导路径。
+    const derived = deriveBundledPython();
+    if (derived) return derived;
+  }
+  if (cachedShellPython) return cachedShellPython;
   for (const cmd of ['python', 'python3', 'py']) {
     try {
       const r = await shell.exec(cmd, ['--version'], { timeout: PY_PROBE_TIMEOUT_MS });
@@ -471,6 +478,9 @@ export async function runPythonCodeBackground(
   }
   const shell = getPlatformAdapter().shell;
   if (!shell) return { ok: false, error: '后台作业需要桌面端或服务端环境（shell）。Web 浏览器端不支持。' };
+  if (shell.isRemote?.()) {
+    return { ok: false, error: '远程壳后台 Python 作业尚未接入壳内任务管理；请改用前台任务或绑定本机执行端。' };
+  }
 
   const jobId = `job_${Date.now().toString(36)}_${crypto.randomBytes(4).toString('hex')}`;
   const jobDir = path.join(jobsRootFor(opts.workspaceDir), jobId);
@@ -598,6 +608,41 @@ export function listRecentJobs(workspaceDir: string | undefined, limit = 20): Jo
     .map((id) => readJobSnapshot(workspaceDir, id, { tailLines: 0 }));
 }
 
+/**
+ * 网络轻量壳无法读取 Web 后端打包目录，因此内置 Python 脚本必须在执行前
+ * 复制到壳的受管工作区。只复制该脚本所在目录（含同目录辅助模块），源文件来自
+ * 服务端可信发行资源，不接受模型指定路径。
+ */
+async function syncBundledScriptForRemote(scriptPath: string, workspaceRoot?: string): Promise<string> {
+  const ws = String(workspaceRoot || '').trim();
+  const base = getPythonToolsDir();
+  if (!ws || !base) throw new Error('远程壳缺少可用工作区或内置 Python 脚本目录');
+  const sourceAbs = path.resolve(scriptPath);
+  const baseAbs = path.resolve(base);
+  if (sourceAbs !== baseAbs && !sourceAbs.startsWith(baseAbs + path.sep)) {
+    throw new Error('仅允许同步产品内置 Python 脚本到远程壳');
+  }
+  const relDir = path.relative(baseAbs, path.dirname(sourceAbs)).replace(/\\/g, '/');
+  const destRoot = joinPath(ws, '.yan-zhi/tools/python-runtime-remote');
+  const destDir = relDir && relDir !== '.' ? joinPath(destRoot, relDir) : destRoot;
+  const pfs = getPlatformAdapter().fs;
+  const copyDir = async (srcDir: string, rel: string): Promise<void> => {
+    for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+      if (entry.name === '__pycache__' || entry.name.endsWith('.pyc')) continue;
+      const src = path.join(srcDir, entry.name);
+      const nextRel = rel ? `${rel}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) {
+        await copyDir(src, nextRel);
+      } else if (entry.isFile()) {
+        const b64 = fs.readFileSync(src).toString('base64');
+        await pfs.writeFileBase64(joinPath(destDir, nextRel), b64);
+      }
+    }
+  };
+  await copyDir(path.dirname(sourceAbs), '');
+  return joinPath(destDir, path.basename(sourceAbs));
+}
+
 /** 执行一个随包分发的 Python 脚本文件（doyz / security / pdf_preview 等用）。
  *  返回原始 stdout/stderr/exitCode，由调用方决定如何包装成 McpCallResult。 */
 export async function runPythonScript(
@@ -617,6 +662,10 @@ export async function runPythonScript(
   const shell = getPlatformAdapter().shell;
   if (!shell) throw new Error('python 执行需要桌面端或服务端环境（shell）。Web 浏览器端不支持。');
   const py = opts.pythonPath || (await findPython());
+  let effectiveScriptPath = scriptPath;
+  if (shell.isRemote?.()) {
+    effectiveScriptPath = await syncBundledScriptForRemote(scriptPath, shell.remoteWorkspaceRoot?.());
+  }
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (typeof v === 'string') env[k] = v;
@@ -624,7 +673,7 @@ export async function runPythonScript(
   if (opts.env) Object.assign(env, opts.env);
   // ★ 强制 Python 输出 UTF-8（见 withUtf8Output；opts.env 若显式指定则不覆盖）
   withUtf8Output(env);
-  return shell.exec(py, [scriptPath, ...scriptArgs], {
+  return shell.exec(py, [effectiveScriptPath, ...scriptArgs], {
     // ★ 上限 30 分钟（2026-10-05）：novel_tuiwen 长章节实测 TTS+合成 12min+（51 段配音、
     //   19.5min 成片），10 分钟硬顶会在 ffmpeg 收尾时 kill 掉 → mp4 缺 moov 直接损坏。
     //   媒体管线类脚本天然长跑；30min 仍是护栏，防失控脚本挂死任务。

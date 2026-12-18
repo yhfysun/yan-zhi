@@ -1,5 +1,8 @@
 node_modules/
 dist/
+apps/desktop/shell-dist/
+apps/desktop/apps/
+.devdata/
 .DS_Store
 *.local
 .env
@@ -16,6 +19,8 @@ dist/
 !*.config.js
 !vitest.config.ts
 !eslint.config.*
+!apps/desktop/ext-bridge/*.js
+!apps/desktop/external-chrome-adapter.cjs
 # 插件运行时直接加载 JS 源码（不经构建），所以 plugins/ 下的 .js 是**源码不是产物**，
 # 必须入库 —— 否则插件实现只在作者本机存在，别人拉下来永远是 MODULE_NOT_FOUND。
 !plugins/**/*.js
@@ -60,11 +65,14 @@ apps/desktop/release/
 apps/desktop/resources/python/
 apps/desktop/resources/python-tools/
 apps/desktop/resources/_pbs_*/
+apps/desktop/resources/python-runtime.tar
+apps/desktop/resources/python-runtime.zip
 
 # Electron/本地调试产物
 apps/server/bsqlite-*.txt
 apps/server/smoke-*.txt
 apps/server/electron-*.mjs
+apps/server/_inspect.ts
 
 # Capacitor
 apps/mobile/ios/

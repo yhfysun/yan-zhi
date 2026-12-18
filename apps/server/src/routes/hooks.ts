@@ -9,6 +9,7 @@
  */
 import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../auth.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
 import { findGoalTrigger, saveGoalTrigger } from '../services/goal-trigger.js';
 import { emit } from '../services/event-bus.js';
 import { createAgentJob } from '../services/agent-jobs.js';
@@ -56,6 +57,7 @@ router.post('/:source', (req: Request, res: Response) => {
       const created = createAgentJob(userId, {
         ...spec,
         workspaceId: (req as any).workspace?.workspace?.id || null,
+        executionProfile: requestExecutionProfile(req),
         title: String(spec.title || `[事件] ${source}`).trim(),
         instruction: String(spec.instruction || `事件 ${source}/${eventId} 触发了这张 AI 工作单。\n\n事件载荷：\n${payloadText}`).trim(),
         sourceKind: 'hook',

@@ -173,6 +173,7 @@ function buildTools(): BuiltInTool[] {
             input,
             version: args.version == null ? undefined : Number(args.version),
             allowDraft: true,
+            executionProfile: ctx?.executionProfile,
           }));
         } catch (error) {
           return toolError(error);
@@ -203,6 +204,7 @@ function buildTools(): BuiltInTool[] {
             triggerType: String(args.triggerType || 'chat'),
             input,
             allowDraft: false,
+            executionProfile: ctx?.executionProfile,
           }));
         } catch (error) {
           return toolError(error);

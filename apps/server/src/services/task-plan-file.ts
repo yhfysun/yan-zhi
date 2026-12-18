@@ -22,6 +22,8 @@ import path from 'node:path';
 import type { ExecutionEvidence } from '@yan-zhi/shared';
 import { db } from '../db.js';
 import { serverState } from '../state.js';
+import { hostedWorkspaceRootForUser, isHostedNetworkProfile } from '../execution-profile.js';
+import { conversationExecutionProfile } from './conversation-execution-profile.js';
 
 const TASK_MEMORY_DIR = '.yan-zhi/task-memory';
 const PLAN_FILE = 'plan.md';
@@ -29,6 +31,8 @@ const PLAN_FILE = 'plan.md';
 interface SpaceRow {
   id: string;
   dir_path: string | null;
+  user_id?: string;
+  execution_profile?: string | null;
 }
 
 export interface TaskPlanStep {
@@ -178,22 +182,33 @@ function derivePlanTiming(plan: TaskPlan): void {
 }
 
 function getSpaceRowByConversation(conversationId: string): SpaceRow | null {
-  const conv = db.prepare('SELECT space_id FROM conversation WHERE id = ?').get(conversationId) as
-    | { space_id: string | null }
+  const conv = db.prepare('SELECT user_id, space_id, execution_profile FROM conversation WHERE id = ?').get(conversationId) as
+    | { user_id: string; space_id: string | null; execution_profile: string | null }
     | undefined;
   if (!conv?.space_id) return null;
-  const space = db.prepare('SELECT id, dir_path FROM space WHERE id = ?').get(conv.space_id) as
+  const space = db.prepare('SELECT id, user_id, dir_path FROM space WHERE id = ?').get(conv.space_id) as
     | SpaceRow
     | undefined;
+  if (space) space.execution_profile = conv.execution_profile;
   return space || null;
 }
 
 /** 解析计划文件落盘路径；会话未挂空间返回 null（调用方跳过，不建目录） */
 export function getTaskPlanPath(conversationId: string): string | null {
+  const profile = conversationExecutionProfile(conversationId);
   const space = getSpaceRowByConversation(conversationId);
   if (space) {
+    if (isHostedNetworkProfile(profile)) {
+      return path.join(hostedWorkspaceRootForUser(space.user_id || 'unknown'), 'spaces', space.id, TASK_MEMORY_DIR, PLAN_FILE);
+    }
     if (space.dir_path) return path.join(space.dir_path, TASK_MEMORY_DIR, PLAN_FILE);
     return path.join(serverState.workspaceDir || process.cwd(), 'spaces', space.id, TASK_MEMORY_DIR, PLAN_FILE);
+  }
+  if (isHostedNetworkProfile(profile)) {
+    const row = db.prepare('SELECT user_id FROM conversation WHERE id = ?').get(conversationId) as { user_id?: string } | undefined;
+    return row?.user_id
+      ? path.join(hostedWorkspaceRootForUser(row.user_id), TASK_MEMORY_DIR, PLAN_FILE)
+      : null;
   }
   // 未挂空间的会话：回退全局工作目录（只要配置了就写，让"跨会话"在未挂空间时也能成立）
   const ws = (serverState.workspaceDir || '').trim();

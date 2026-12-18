@@ -408,6 +408,7 @@ CREATE TABLE IF NOT EXISTS conversation (
   system_prompt TEXT,
   pinned INTEGER NOT NULL DEFAULT 0,
   permission_mode TEXT NOT NULL DEFAULT 'readonly',
+  execution_profile TEXT,
   task_plan_json TEXT,
   -- 会话来源标记（2026-10-16）：NULL = 普通会话；'browser-page' = 浏览器页面对话。
   -- 取值白名单与规范化见 db/conversation-source.ts（别处不要写字面量）
@@ -666,6 +667,7 @@ CREATE INDEX IF NOT EXISTS idx_kb_chunk_base ON knowledge_chunk(base_id, doc_id)
 -- 对话定时任务
 CREATE TABLE IF NOT EXISTS scheduled_task (
   id TEXT PRIMARY KEY,
+  execution_profile TEXT,
   name TEXT NOT NULL,
   prompt TEXT,
   cron_expr TEXT,
@@ -958,6 +960,8 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
   // 迁移：conversation 新增 permission_mode 列（会话级工具权限：readonly/default/full）
   // ★ 默认 readonly（2026-09-27 用户拍板：默认全放行太危险；此迁移仅对新库生效）
   try { await execFn(`ALTER TABLE conversation ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'readonly';`); } catch { /* 列已存在 */ }
+  // 迁移：conversation 新增执行域（服务端在请求入口绑定，不能由请求体覆盖）
+  try { await execFn(`ALTER TABLE conversation ADD COLUMN execution_profile TEXT;`); } catch { /* 列已存在 */ }
   // 迁移：conversation 新增 task_plan_json 列（task_plan/task_step 的落盘，刷新/换设备后计划卡片可恢复）
   try { await execFn(`ALTER TABLE conversation ADD COLUMN task_plan_json TEXT;`); } catch { /* 列已存在 */ }
   // 迁移：conversation 新增 task_type 列（2026-10-14「父任务」层：多任务目录里每条任务各选一条子线，
@@ -1031,6 +1035,7 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN group_id TEXT;`); } catch { /* 列已存在 */ }
   // 与服务端定时任务保持同一列契约；本地/离线库也要能保存智能体、工作流、Runbook 和 RPA 绑定。
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN agent_id TEXT;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN execution_profile TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN platform_id TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN model_id TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN space_id TEXT;`); } catch { /* 列已存在 */ }

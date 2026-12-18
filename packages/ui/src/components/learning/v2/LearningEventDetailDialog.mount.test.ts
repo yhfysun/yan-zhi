@@ -68,7 +68,8 @@ describe('LearningEventDetailDialog', () => {
     expect(dialog?.textContent).toContain('事件结局');
     expect(dialog?.textContent).toContain('始末来源');
     expect(dialog?.querySelector('a[href="https://www.zunyihy.cn/n181/index.html"]')).toBeTruthy();
-    expect(document.body.style.overflow).toBe('hidden');
+    // 2026-12-16 改右侧非模态抽屉：不再锁整页滚动，背后课时仍可对照滚动。
+    expect(document.body.style.overflow).not.toBe('hidden');
     await nextTick();
     expect(document.activeElement?.getAttribute('aria-label')).toContain('关闭事件档案');
   });

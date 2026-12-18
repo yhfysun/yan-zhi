@@ -6,6 +6,19 @@
     <link rel="icon" href="/favicon.ico" />
     <link rel="manifest" href="/manifest.json" />
     <title>言智</title>
+    <script>
+      // 发布后旧 index 仍引用已删除的哈希 chunk 时，自动整页刷新一次拿新入口。
+      window.addEventListener('vite:preloadError', function (event) {
+        var key = 'yz:vite-preload-reload-at';
+        try {
+          var last = Number(sessionStorage.getItem(key) || '0');
+          if (Date.now() - last < 30000) return;
+          sessionStorage.setItem(key, String(Date.now()));
+        } catch (_) {}
+        event.preventDefault();
+        window.location.reload();
+      });
+    </script>
   </head>
   <body>
     <div id="app"></div>

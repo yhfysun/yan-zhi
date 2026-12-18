@@ -6,14 +6,17 @@
 //
 // ★ 错误形态：调用方是 HTTP 路由，这里返回 `{ status, error, extra }` 而不是 throw ——
 //   路由可以原样把 need/hint/installDir 交给前端展示，不让用户猜"为什么点不了"。
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   resolveWhisper, ensureWav16k, runWhisperToSrt,
   WHISPER_MODELS, DEFAULT_WHISPER_MODEL,
 } from '../mcp/whisper-runtime.js';
 import { resolveFfmpeg } from '../mcp/ffmpeg-runtime.js';
 import { parseSrt } from '../mcp/subtitle-style.js';
+import {
+  cleanupTempWorkDir,
+  readAdapterText,
+} from './platform-files.js';
+import { dirnameAnyPath, joinAnyPath } from './path-any.js';
 
 export interface AsrCue {
   text: string;
@@ -87,12 +90,12 @@ export async function transcribeClipAudio(o: TranscribeOptions): Promise<Transcr
   if (!wav.ok) return { ok: false, status: 500, error: `音频准备失败：${wav.error || '未知错误'}` };
 
   try {
-    const workPrefix = path.join(path.dirname(wav.wav), 'out');
+    const workPrefix = joinAnyPath(dirnameAnyPath(wav.wav), 'out');
     const run = await runWhisperToSrt({
       bin: wh.bin, model: wh.model, wav: wav.wav, outPrefix: workPrefix, language,
     });
     if (!run.ok) return { ok: false, status: 500, error: run.error || 'whisper 执行失败' };
-    const content = fs.readFileSync(run.srt, 'utf8');
+    const content = await readAdapterText(run.srt);
     const cues: AsrCue[] = parseSrt(content).map((c) => ({ text: c.text, start: c.start, end: c.end }));
     if (!cues.length) {
       return {
@@ -114,6 +117,6 @@ export async function transcribeClipAudio(o: TranscribeOptions): Promise<Transcr
     return { ok: false, status: 500, error: `转写异常：${e instanceof Error ? e.message : String(e)}` };
   } finally {
     // 临时音频清理失败不该让请求失败
-    try { fs.rmSync(path.dirname(wav.wav), { recursive: true, force: true }); } catch { /* ignore */ }
+    if (wav.ok) await cleanupTempWorkDir(dirnameAnyPath(wav.wav));
   }
 }

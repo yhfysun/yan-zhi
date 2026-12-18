@@ -227,6 +227,18 @@
           <span>操作</span>
           <button class="rc-panel-x" @click="actionsOpen = false"><el-icon><Close /></el-icon></button>
         </div>
+        <!-- ★ 显示器切换前置（2026-12-17）：多屏是手机端最痛的入口，原来埋在 10 个按钮下方需下滑才够到，
+             现提到抽屉最上方——「常用动作前置」（对标 ToDesk），多屏用户开抽屉第一眼即可切屏。 -->
+        <div v-if="phase === 'live' && linkKind !== 'android'" class="rc-sheet-row rc-sheet-row-first">
+          <span class="rc-sheet-label">显示器</span>
+          <button
+            v-for="(d, i) in displays" :key="d.id" class="rc-chip"
+            :class="{ active: currentDisplay === d.id }" @click="selectDisplay(d.id)"
+          >{{ displayShortLabel(d, i) }}</button>
+          <button class="rc-chip" @click="requestDisplays" title="重新枚举被控端显示器">刷新</button>
+        </div>
+        <!-- §4.1 工具栏按「使用路径」重组（对标 ToDesk 操作/传输/显示/维护）：纯模板分区，按钮处理器不变 -->
+        <div class="rc-sheet-subhead">常用</div>
         <div class="rc-sheet-grid">
           <button v-if="linkKind !== 'android'" class="rc-act" @click="doAction(rightClickAtLast)">
             <b>🖱</b><span>右键单击</span>
@@ -243,6 +255,9 @@
           <button class="rc-act" @click="doAction(toggleAudio)">
             <b>{{ audioOn ? '🔊' : '🔇' }}</b><span>声音{{ audioOn ? '开' : '关' }}</span>
           </button>
+        </div>
+        <div class="rc-sheet-subhead">显示 · 连接</div>
+        <div class="rc-sheet-grid">
           <button class="rc-act" @click="doAction(toggleZoom)">
             <b>⛶</b><span>{{ zoomLabel }}</span>
           </button>
@@ -260,13 +275,13 @@
             <b>✕</b><span>断开</span>
           </button>
         </div>
+        <!-- §4.4 快捷键行（桌面远控，默认收起）：把常用系统组合键收进可展开的一行，避免常驻占位 -->
         <div v-if="phase === 'live' && linkKind !== 'android'" class="rc-sheet-row">
-          <span class="rc-sheet-label">显示器</span>
-          <button
-            v-for="(d, i) in displays" :key="d.id" class="rc-chip"
-            :class="{ active: currentDisplay === d.id }" @click="selectDisplay(d.id)"
-          >{{ displayShortLabel(d, i) }}</button>
-          <button class="rc-chip" @click="requestDisplays" title="重新枚举被控端显示器">刷新</button>
+          <span class="rc-sheet-label">快捷键</span>
+          <button class="rc-chip" @click="hotkeysOpen = !hotkeysOpen">{{ hotkeysOpen ? '收起' : '展开' }}</button>
+          <template v-if="hotkeysOpen">
+            <button v-for="hk in HOTKEYS" :key="hk.label" class="rc-chip" @click="sendCombo(hk.keys)">{{ hk.label }}</button>
+          </template>
         </div>
         <div v-if="linkKind === 'android'" class="rc-sheet-row">
           <span class="rc-sheet-label">手机按键</span>
@@ -313,6 +328,40 @@
           @pointerup.stop="onVmWheelUp" @pointercancel.stop="onVmWheelUp"
         ><i></i></div>
         <span class="rc-vm-hint">拖 · 点 · 长按</span>
+        <button
+          class="rc-vm-prec" :class="{ on: vmPrecision }" title="精调模式：拖移更慢更准，治小图标"
+          @pointerdown.stop @click.stop="toggleVmPrecision"
+        >{{ vmPrecision ? '精调✓' : '精调' }}</button>
+        <button
+          class="rc-vm-prec" :class="{ on: stickOn }" title="方向杆：按住摇杆让指针连续微移，治反复拖才挪一点的小目标"
+          @pointerdown.stop @click.stop="toggleStick"
+        >{{ stickOn ? '摇杆✓' : '摇杆' }}</button>
+        <button
+          class="rc-vm-prec" :class="{ on: dblTapZoom }" title="双指双击画面=定点放大/还原（智能缩放）"
+          @pointerdown.stop @click.stop="toggleDblTapZoom"
+        >{{ dblTapZoom ? '双击缩放✓' : '双击缩放' }}</button>
+      </div>
+
+      <!-- ===== §4.2 方向杆（虚拟摇杆，对标 ToDesk/UU）=====
+           开启后左下角浮出摇杆：按住往某方向推 → 指针连续朝该方向微移，松手停。
+           与右侧「拖移控制器」互补——控制器管「甩到哪」，摇杆管「一点点挪」，
+           配合精调 chip 可进一步放慢。仅在指针(mouse)模式且用户主动开启时出现（默认关，零回归）。 -->
+      <div
+        v-if="linkKind !== 'android' && mouseVisible && stickOn" ref="stickRef" class="rc-stick"
+        :class="{ on: stickActive }"
+        @pointerdown.stop.prevent="onStickDown" @pointermove.stop.prevent="onStickMove"
+        @pointerup.stop.prevent="onStickUp" @pointercancel.stop.prevent="onStickUp"
+        @contextmenu.prevent
+      >
+        <div ref="stickKnobRef" class="rc-stick-knob"></div>
+      </div>
+
+      <!-- ===== §4.5 双手协同左栏（对标 ToDesk 横屏 5300 版）=====
+           右手正拖着仿真鼠标定位时，左手拇指落到这里的【左键】【右键】点击，
+           不必抬起移动中的手指 → 解决单手「既要移动又要点击」。抬手自动收起。 -->
+      <div v-if="linkKind !== 'android' && mouseVisible && ctrlPositioning" class="rc-dualhand" @click.stop>
+        <button class="rc-dh-btn left" @pointerdown.stop.prevent="vmClick('left')">左键</button>
+        <button class="rc-dh-btn right" @pointerdown.stop.prevent="vmClick('right')">右键</button>
       </div>
 
       <!-- ===== 侧栏工具栏（仅触屏控制端，2026-10-31 对标 UU） =====
@@ -423,7 +472,7 @@ import QRCode from 'qrcode';
 import jsQR from 'jsqr';
 import { parseRcScanPayload, normalizeHostInput } from '../utils/rcScan';
 import { describeConnectError } from '../utils/rcError';
-import { RemoteGestureRecognizer, type RemoteGestureEvent } from '../utils/remote-gesture';
+import { RemoteGestureRecognizer, joystickVector, type RemoteGestureEvent } from '../utils/remote-gesture';
 import { parseNetworkIpResponse, sortLanIps, pickDefaultLanIp, isVirtualNic, type LanIp } from '../utils/lanIp';
 import {
   RC_PEERS_KEY, RC_LAST_HOST_KEY, normalizeRcHost, parseRcPeers, upsertRcPeer, peerLabel, type RcPeer,
@@ -545,6 +594,8 @@ const QUALITY_OPTIONS = [
   { value: 'sharp' as const, label: '清晰' },
 ];
 const zoom = ref(1);
+/** §4.4 快捷键行：默认收起，展开才占位——直接回应「按钮太多不方便」 */
+const hotkeysOpen = ref(false);
 const pan = reactive({ x: 0, y: 0 });
 
 const vmouseRef = ref<HTMLElement>();
@@ -555,6 +606,55 @@ let vmWheelLastY = 0;
 /** 控制器 4s 无操作变暗 */
 const ctrlDimmed = ref(false);
 let ctrlDimTimer: number | null = null;
+/** §4.2 精调模式：开启后拖移灵敏度 ×0.4，专治桌下角/托盘等小目标点不准（默认关，零回归） */
+const vmPrecision = ref(false);
+const VM_PRECISION_SENS = 0.4;
+/** §4.5 双手协同：右手正拖着控制器定位时，左侧浮出大号左/右键给左手拇指点（抬手收起） */
+const ctrlPositioning = ref(false);
+function toggleVmPrecision(): void {
+  vmPrecision.value = !vmPrecision.value;
+  buzz(vmPrecision.value ? 25 : 10);
+}
+/** 方向杆开关：关时务必停表，避免按住中关掉后循环泄漏 */
+function toggleStick(): void {
+  stickOn.value = !stickOn.value;
+  if (!stickOn.value) stopStick();
+  buzz(stickOn.value ? 20 : 8);
+}
+/** §4.3 双指双击=定点缩放：默认关。开启后第一次双指轻点延迟 ~300ms 判定是否二次点击
+ *  （故右键会有轻微延迟），未二次则仍按右键补发；二次且中心点相近 → 升级定点缩放。 */
+const dblTapZoom = ref(false);
+let twoTapTimer: number | null = null;
+function toggleDblTapZoom(): void {
+  dblTapZoom.value = !dblTapZoom.value;
+  gesture.setTwoFingerDoubleTap(dblTapZoom.value);
+  if (!dblTapZoom.value) clearTwoTapFlush();
+  buzz(dblTapZoom.value ? 22 : 8);
+}
+function scheduleTwoTapFlush(): void {
+  clearTwoTapFlush();
+  twoTapTimer = window.setTimeout(() => {
+    twoTapTimer = null;
+    handleGesture(gesture.flushTwoFingerTap(performance.now()), false);
+  }, 300);
+}
+function clearTwoTapFlush(): void {
+  if (twoTapTimer != null) { window.clearTimeout(twoTapTimer); twoTapTimer = null; }
+}
+/** §4.2 方向杆：按住摇杆让指针「连续微移」，治小要点很多次拖很多次的目标。
+ *  与精调拖移互补——控制器管「甩到哪」，方向杆管「一点点挪」。默认收起，开关控制（零回归）。 */
+const stickOn = ref(false);
+const stickRef = ref<HTMLElement | null>(null);
+const stickKnobRef = ref<HTMLElement | null>(null);
+/** 摇杆可视半径（px）；推杆位移除以它得归一化向量 */
+const STICK_R = 34;
+/** 每帧（~33ms）按向量推进的最大像素，实际再乘向量模长与精调系数 */
+const STICK_STEP = 16;
+const STICK_STEP_FINE = 5;
+let stickTimer: number | null = null;
+/** 当前推杆向量（-1..1），由 pointer 事件写、定时器读 */
+let stickVec = { x: 0, y: 0 };
+const stickActive = ref(false);
 
 const statusText = computed(() => {
   if (linkKind.value === 'android') {
@@ -1928,6 +2028,8 @@ function toggleMouseMode(): void {
   // 仿真鼠标显隐（悬浮球菜单「仿真鼠标」项）；画面直接触控始终可用
   handleGesture(gesture.cancel(), false);
   handleGesture(padGesture.cancel(), true);
+  stopStick();
+  clearTwoTapFlush();
   mouseVisible.value = !mouseVisible.value;
   if (mouseVisible.value) {
     initMousePos();
@@ -2078,7 +2180,7 @@ function movePointerBy(dx: number, dy: number): void {
   const s = screen.value;
   if (!r.w || !r.h || !s.w) return;
   initMousePos();
-  const k = s.w / r.w;
+  const k = s.w / r.w * (vmPrecision.value ? VM_PRECISION_SENS : 1);
   mousePos.x = Math.min(s.x + s.w - 1, Math.max(s.x, mousePos.x + dx * k));
   mousePos.y = Math.min(s.y + s.h - 1, Math.max(s.y, mousePos.y + dy * k));
 
@@ -2100,6 +2202,53 @@ function movePointerBy(dx: number, dy: number): void {
   if (now - lastMoveSent < 24) return;
   lastMoveSent = now;
   input({ action: 'move', x: Math.round(mousePos.x), y: Math.round(mousePos.y) });
+}
+
+/** §4.2 方向杆连发：按住摇杆每帧按当前向量推进指针（movePointerBy 内含钳制/边缘平移/节流注入） */
+function stickTick(): void {
+  if (!stickActive.value) return;
+  const m = Math.hypot(stickVec.x, stickVec.y);
+  if (m < 1e-3) return;
+  const step = vmPrecision.value ? STICK_STEP_FINE : STICK_STEP;
+  movePointerBy(stickVec.x * step, stickVec.y * step);
+}
+
+function onStickDown(e: PointerEvent): void {
+  e.preventDefault();
+  stickActive.value = true;
+  bumpCtrlActive();
+  try { stickRef.value?.setPointerCapture(e.pointerId); } catch { /* 已释放 */ }
+  onStickMove(e);
+  if (stickTimer == null) stickTimer = window.setInterval(stickTick, 33);
+  buzz(12);
+}
+
+function onStickMove(e: PointerEvent): void {
+  if (!stickActive.value) return;
+  const el = stickRef.value;
+  if (!el) return;
+  const r = el.getBoundingClientRect();
+  const vec = joystickVector(e.clientX - (r.left + r.width / 2), e.clientY - (r.top + r.height / 2), STICK_R);
+  stickVec = { x: vec.x, y: vec.y };
+  // 摇杆帽跟随（按半径偏移，封顶在圆内）
+  if (stickKnobRef.value) {
+    stickKnobRef.value.style.transform = `translate(${(vec.x * STICK_R).toFixed(1)}px, ${(vec.y * STICK_R).toFixed(1)}px)`;
+  }
+}
+
+function onStickUp(e: PointerEvent): void {
+  stickActive.value = false;
+  stickVec = { x: 0, y: 0 };
+  if (stickTimer != null) { window.clearInterval(stickTimer); stickTimer = null; }
+  if (stickKnobRef.value) stickKnobRef.value.style.transform = 'translate(0, 0)';
+  try { stickRef.value?.releasePointerCapture(e.pointerId); } catch { /* 已释放 */ }
+}
+
+/** 断开/卸载/关摇杆时兜底停表，防止方向杆循环泄漏 */
+function stopStick(): void {
+  stickActive.value = false;
+  stickVec = { x: 0, y: 0 };
+  if (stickTimer != null) { window.clearInterval(stickTimer); stickTimer = null; }
 }
 
 /** 手势事件 → 注入消息（点击是原子 click，不再靠 down+up 赌目标应用的行为） */
@@ -2144,6 +2293,17 @@ function handleGesture(events: RemoteGestureEvent[], useCursor: boolean): void {
       case 'zoom':
         setZoom(zoom.value * ev.ratio, ev.anchorX, ev.anchorY);
         break;
+      case 'switchDisplay':
+        cycleDisplay(ev.dir);
+        break;
+      case 'zoomAt':
+        // §4.3 双指双击=定点缩放（智能缩放）：适配态→以该点为锚放大 2x；已放大→回到适配。
+        {
+          const isFit = Math.abs(zoom.value - 1) < 0.05;
+          setZoom(isFit ? 2 : 1, ev.x, ev.y);
+          buzz(20);
+        }
+        break;
     }
   }
 }
@@ -2162,6 +2322,12 @@ function onStagePointerDown(e: PointerEvent): void {
   actionsOpen.value = false;
   clipPanelOpen.value = false;
   bumpCtrlActive();
+  // 仅当「多屏 + 适配态（未缩放未平移）+ 桌面链路」才允许三指左右滑=切屏；
+  // 一旦放大/铺满，三指仍归平移，绝不劫持（保持既有不变式与体验）。
+  {
+    const fitMode = Math.abs(zoom.value - 1) < 0.01 && pan.x === 0 && pan.y === 0;
+    gesture.setThreeFingerSwitch(displays.value.length > 1 && fitMode && linkKind.value === 'desktop');
+  }
   // ★ 指针捕获：只在第一根手指上设。一个元素同一时刻只能捕获一个指针——每指都设
   //   会让第三指把前两指的捕获抢走，前两指的 move/up 从此不派发给舞台，三指手势
   //   永远建不起来（2026-10-28 实报「三指平移没用」）。touch-action:none + 舞台
@@ -2186,6 +2352,8 @@ function onStagePointerMove(e: PointerEvent): void {
 function onStagePointerUp(e: PointerEvent): void {
   clearLongPress();
   handleGesture(gesture.up(e.pointerId, e.clientX, e.clientY, performance.now()), false);
+  // §4.3 双指双击缩放：若刚挂起了一次待决轻点，安排到点落定为右键（期间若来了第二次点则升级缩放）
+  if (gesture.hasPendingTwoTap) scheduleTwoTapFlush();
 }
 
 /** pointercancel / 页面隐藏 / 断开：必须补抬左键，否则远端会一直处于按下状态 */
@@ -2226,6 +2394,7 @@ function onCtrlPointerMove(e: PointerEvent): void {
   if (!ctrlPtr.moved) {
     if (Math.hypot(dx, dy) <= 6) return;
     ctrlPtr.moved = true;
+    ctrlPositioning.value = true; // §4.5 进入定位态 → 左侧浮出双手按钮
     if (ctrlLongTimer) {
       clearTimeout(ctrlLongTimer);
       ctrlLongTimer = null;
@@ -2242,6 +2411,7 @@ function onCtrlPointerUp(e: PointerEvent): void {
   }
   const p = ctrlPtr;
   ctrlPtr = null;
+  ctrlPositioning.value = false; // §4.5 抬手收起双手按钮
   if (!p || p.id !== e.pointerId) return;
   // 没拖动、也没长按 → 单击左键（落点 = 指针当前位置，不是控制器位置）
   if (!p.moved && !ctrlLongFired) vmClick('left');
@@ -2481,6 +2651,33 @@ function selectDisplay(id: string): void {
   send({ type: 'display.select', displayId: id });
 }
 
+/** 三指左右滑：在当前显示器清单里按方向循环切屏 */
+function cycleDisplay(dir: 1 | -1): void {
+  const list = displays.value;
+  if (list.length < 2) return;
+  const cur = list.findIndex((d) => d.id === currentDisplay.value);
+  const base = cur < 0 ? 0 : cur;
+  const next = (base + dir + list.length) % list.length;
+  selectDisplay(list[next].id);
+  buzz(25);
+}
+
+/** 组合键快捷发送（复用既有 input key 通道：keys 数组=修饰键+主键） */
+function sendCombo(keys: string[]): void {
+  input({ action: 'key', keys });
+  buzz(15);
+}
+/** 桌面远控常用组合键（对标 ToDesk 快捷键行；手机链路不显示） */
+const HOTKEYS: Array<{ label: string; keys: string[] }> = [
+  { label: '显示桌面', keys: ['win', 'd'] },
+  { label: '切换窗口', keys: ['alt', 'tab'] },
+  { label: '资源管理器', keys: ['win', 'e'] },
+  { label: '截图', keys: ['win', 'shift', 's'] },
+  { label: '开始菜单', keys: ['win'] },
+  { label: '任务管理器', keys: ['ctrl', 'shift', 'esc'] },
+  { label: '锁定', keys: ['win', 'l'] },
+];
+
 /**
  * 主动要一次显示器清单（2026-10-26 报障「显示器下拉改着改着就没了」）。
  *
@@ -2716,6 +2913,8 @@ function disconnect(): void {
   // 先补抬可能按下的左键，再关通道：否则被控端会一直认为鼠标按着
   handleGesture(gesture.cancel(), false);
   handleGesture(padGesture.cancel(), true);
+  stopStick();
+  clearTwoTapFlush();
   endedReason.value = '已断开连接';
   cleanup();
   phase.value = 'ended';
@@ -2781,6 +2980,8 @@ function onPageLeave(): void {
   kbDirect.value = false;
   handleGesture(gesture.cancel(), false);
   handleGesture(padGesture.cancel(), true);
+  stopStick();
+  clearTwoTapFlush();
 }
 
 onMounted(() => {
@@ -2892,6 +3093,18 @@ onBeforeUnmount(() => {
 .rc-vm-wheel i { position: absolute; left: 2px; right: 2px; top: 32%; height: 36%; border-radius: 4px; background: rgba(150,185,240,0.75); transition: top 0.12s; }
 .rc-vm-wheel.active i { background: rgba(190,215,255,0.95); }
 .rc-vm-hint { font-size: 9px; line-height: 1; color: rgba(220,230,245,0.62); letter-spacing: 0.4px; pointer-events: none; white-space: nowrap; }
+/* §4.2 精调切换：控制器底部小 chip，pointerdown.stop 不触发拖移 */
+.rc-vm-prec { pointer-events: auto; font-size: 9px; line-height: 1; padding: 3px 6px; border-radius: 8px; color: rgba(220,230,245,0.78); background: rgba(10,14,20,0.55); border: 1px solid rgba(255,255,255,0.16); touch-action: none; user-select: none; }
+.rc-vm-prec.on { color: #fff; background: rgba(47,107,255,0.5); border-color: rgba(124,178,255,0.8); }
+/* §4.5 双手协同左栏：定位时从左侧滑入，两个拇指友好大按钮 */
+.rc-dualhand { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); z-index: 25; display: flex; flex-direction: column; gap: 14px; }
+.rc-dh-btn { width: 64px; height: 64px; border-radius: 50%; font-size: 14px; font-weight: 600; color: #eef3fb; background: rgba(14,18,26,0.55); border: 1px solid rgba(255,255,255,0.22); backdrop-filter: blur(8px); box-shadow: 0 6px 18px rgba(0,0,0,0.4); touch-action: none; user-select: none; -webkit-user-select: none; }
+.rc-dh-btn:active { background: rgba(47,107,255,0.55); border-color: rgba(124,178,255,0.85); }
+.rc-dh-btn.right { background: rgba(40,26,30,0.55); }
+/* §4.2 方向杆（虚拟摇杆）：左下浮动，外圈=行程范围，内帽=推杆反馈。touch-action:none 防系统手势抢。 */
+.rc-stick { position: absolute; left: 14px; bottom: 22px; width: 96px; height: 96px; border-radius: 50%; z-index: 24; display: flex; align-items: center; justify-content: center; background: rgba(10,14,20,0.42); border: 1px solid rgba(255,255,255,0.2); backdrop-filter: blur(6px); box-shadow: 0 6px 18px rgba(0,0,0,0.4); touch-action: none; user-select: none; -webkit-user-select: none; }
+.rc-stick.on { background: rgba(12,18,28,0.62); border-color: rgba(124,178,255,0.7); }
+.rc-stick-knob { width: 46px; height: 46px; border-radius: 50%; background: rgba(230,238,250,0.85); border: 1px solid rgba(17,24,34,0.5); box-shadow: 0 2px 8px rgba(0,0,0,0.45); transition: transform 0.04s linear; will-change: transform; pointer-events: none; }
 
 /* ===== 侧栏工具栏（仅触屏控制端，2026-10-31 对标 UU）=====
    悬浮球删掉后入口固定贴右侧：图标 + 中文小字，纵向一排。
@@ -2938,11 +3151,17 @@ onBeforeUnmount(() => {
 .rc-sheet.touch { right: 78px; top: 50%; transform: translateY(-50%); max-height: 76vh; }
 .rc-sheet-head { display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 600; margin-bottom: 10px; padding: 0 2px; }
 .rc-sheet-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+/* §4.1 抽屉分组小标题（常用 / 显示·连接），把图标墙切成可扫读的两段 */
+.rc-sheet-subhead { margin: 10px 2px 4px; font-size: 11px; font-weight: 600; color: rgba(205,214,226,0.72); letter-spacing: 0.3px; }
+.rc-sheet-grid + .rc-sheet-subhead { margin-top: 12px; }
 .rc-act { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 9px 2px; border-radius: 12px; border: none; background: rgba(255,255,255,0.05); color: #dbe3ee; font-size: 11px; cursor: pointer; transition: background 0.16s; }
 .rc-act b { font-size: 18px; font-weight: 400; line-height: 1; }
 .rc-act:hover { background: rgba(255,255,255,0.11); }
 .rc-act.danger { color: #ff9aa8; }
 .rc-sheet-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,0.07); }
+/* 前置的显示器行（紧跟标题）：去掉顶部分隔线，标签加亮，让「切屏」读起来是第一动作 */
+.rc-sheet-row-first { margin-top: 2px; padding-top: 2px; border-top: none; }
+.rc-sheet-row-first .rc-sheet-label { color: #cdd6e2; font-weight: 600; }
 .rc-sheet-label { font-size: 11px; color: #7f8b9b; }
 .rc-chip { border: 1px solid rgba(255,255,255,0.12); background: transparent; color: #b9c2cf; border-radius: 999px; padding: 4px 10px; font-size: 11.5px; cursor: pointer; }
 .rc-chip.active { background: rgba(47,107,255,0.85); border-color: transparent; color: #fff; }

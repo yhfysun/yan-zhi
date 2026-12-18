@@ -10,6 +10,8 @@ import {
 import { db, dataDir } from '../db.js';
 import { decrypt } from '../utils/crypto.js';
 import { buildWebSessionPrompt, parseStoredWebSessionConfig } from './web-session-config.js';
+import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
+import { currentRequestExecutionProfile } from './request-provenance.js';
 
 interface WebSessionRuntime {
   context: BrowserContext;
@@ -85,6 +87,9 @@ function scheduleIdleClose(platformId: string, runtime: WebSessionRuntime): void
 }
 
 async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
+  if (isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile())) {
+    throw new Error('网络版禁止在 Web 后端启动 Chromium 网页会话；请改用在绑定本机壳执行的浏览器能力，或使用 API 模型。');
+  }
   const existing = runtimes.get(platformId);
   if (existing && !existing.page.isClosed()) return existing;
   if (existing) await closeRuntime(platformId);

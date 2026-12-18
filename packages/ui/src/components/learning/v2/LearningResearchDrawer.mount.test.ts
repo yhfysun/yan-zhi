@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, reactive, type App } from 'vue';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import ElementPlus from 'element-plus';
 import LearningResearchDrawer from './LearningResearchDrawer.vue';
 
@@ -93,5 +95,21 @@ describe('LearningResearchDrawer', () => {
     citeButton.click();
     expect(cited).toHaveBeenCalledWith([expect.objectContaining({ url: 'https://example.com/spec' })]);
     expect(host.textContent).toContain('来源只进入当前课时证据');
+  });
+
+  it('uses an opaque contained drawer so it does not bleed into the desktop topbar', () => {
+    const css = readFileSync(resolve(__dirname, 'learning-research-drawer.css'), 'utf8');
+
+    // 桌面端抽屉留在主内容区（WebTopBar 下方），不再 fixed 盖住窗口控制与全局顶栏。
+    expect(css).toMatch(/\.learning-research-layer \{[^}]*position: absolute;/s);
+    // 皮肤模式下 --color-surface 是高透玻璃；抽屉必须用实底并改 flex 列布局，避免 footer 被行高挤到中间。
+    expect(css).toMatch(/--research-bg: #fbfcfb;/);
+    expect(css).toMatch(/\.learning-research-drawer \{[^}]*display: flex;[^}]*flex-direction: column;/s);
+    expect(css).toMatch(/\.learning-research-drawer \{[^}]*background: var\(--research-bg\);/s);
+    expect(css).not.toMatch(/\.learning-research-drawer \{[^}]*background: var\(--color-surface\);/s);
+    expect(css).toMatch(/\.learning-research-results \{[^}]*flex: 1 1 auto;[^}]*min-height: 0;[^}]*overflow-y: auto;/s);
+    expect(css).toMatch(/\.learning-research-foot \{[^}]*flex: none;/s);
+    // 移动端仍保留整屏底部弹层。
+    expect(css).toMatch(/@media \(max-width: 700px\) \{[\s\S]*?\.learning-research-layer \{[^}]*position: fixed;/s);
   });
 });

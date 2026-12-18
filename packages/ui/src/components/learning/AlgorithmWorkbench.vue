@@ -21,14 +21,13 @@ import {
 import {
   ALGORITHM_CATEGORY_LABELS,
   ALGORITHM_DIFFICULTIES,
-  ALGORITHM_LESSONS,
   ALGORITHM_PRACTICE_PROBLEMS,
   ALGORITHM_RESOURCE_SITES,
-  ALGORITHM_TRACKS,
   type AlgorithmProblem,
   type AlgorithmProblemCategory,
   type AlgorithmProblemDifficulty,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/algorithm-problems';
+import { ALGORITHM_LESSONS, ALGORITHM_TRACKS } from '@yan-zhi/shared/learning/algorithms';
 import AlgorithmAnimationLab from './AlgorithmAnimationLab.vue';
 import AlgorithmCodeLab from './AlgorithmCodeLab.vue';
 

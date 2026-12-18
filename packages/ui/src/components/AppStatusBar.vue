@@ -27,7 +27,7 @@
       </span>
       <template v-if="workbenchRoute">
         <span class="st-sep"></span>
-        <span class="st-item st-lead">工作方式 <b>{{ leadLabel }}</b></span>
+        <span class="st-item st-form">形态 <b>{{ formLabel }}</b></span>
         <template v-if="territory">
           <span class="st-sep"></span>
           <!-- dev：「当前」即项目目录 → 点击展开下拉，列出当前模式所有目录直接切换；
@@ -192,12 +192,11 @@ import { useSettingsStore } from '../stores/settings';
 import { useChatStore } from '../stores/chat';
 import { usePlatformStore } from '../stores/platform';
 import { useAgentStore } from '../stores/agent';
-import { activeLead, activeMode, modeDefOf, type AppMode } from '../stores/mode';
+import { activeMode, formOf, modeDefOf, MODE_FORM_LABELS, type AppMode } from '../stores/mode';
 import { useCodeStore } from '../stores/code';
 import { useGitStore, probeGitRepo, shouldSkipGitRead } from '../stores/git';
 import { openProjectSwitcher } from '../composables/useProjectSwitcher';
 import { workbenchContextOf } from '../stores/workbenchContext';
-import { officePanel } from '../stores/officeWorkbench';
 import { modeKeyOfRoute } from '../utils/modeWindow';
 import { useChat } from '../composables/chat/useChat';
 import { useTrajectoryBridge, trajSummary } from '../composables/trajectoryBridge';
@@ -342,11 +341,7 @@ const pageLabel = computed(() => {
   if (typeof title === 'string' && title.trim()) return title.trim();
   return modeDefOf(activeMode.value).label.replace(/模式$/, '');
 });
-const leadLabel = computed(() => (
-  activeMode.value === 'office'
-    ? (officePanel.value === 'manual' ? '人工' : 'AI')
-    : (activeLead.value === 'ai' ? 'AI' : '人工')
-));
+const formLabel = computed(() => MODE_FORM_LABELS[formOf(activeMode.value)]);
 
 /** 工作区取路径最后一段；未设置时给明确文案，不显示空串 */
 const workspaceName = computed(() => {
@@ -661,10 +656,10 @@ onBeforeUnmount(() => {
 }
 @keyframes stPulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
-/* 窄窗降级顺序：先收「工作方式/当前上下文」这类静态归属信息，再收模型名，
+/* 窄窗降级顺序：先收「形态/当前上下文」这类静态归属信息，再收模型名，
    最后只剩「轮/步 + tok/s + token + 进度」—— 运行统计是这条栏的新主业，不能先牺牲它。 */
 @media (max-width: 1180px) {
-  .st-lead, .st-ctx { display: none; }
+  .st-form, .st-ctx { display: none; }
 }
 @media (max-width: 1000px) {
   .st-model { display: none; }

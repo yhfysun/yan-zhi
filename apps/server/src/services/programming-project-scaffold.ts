@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { PROGRAMMING_PROJECTS, type ProgrammingProject } from '@yan-zhi/shared';
+import { PROGRAMMING_PROJECTS, type ProgrammingProject } from '@yan-zhi/shared/learning/v2-curated/programming/projects';
 import { dataDir } from '../db.js';
 
 export type ProgrammingScaffoldResult = {

@@ -10,12 +10,23 @@
         ref="dialog"
         class="led-dialog"
         role="dialog"
-        aria-modal="true"
         :aria-labelledby="titleId"
         :aria-describedby="summaryId"
+        :style="{ width: panelWidthCss }"
         tabindex="-1"
         @keydown="handleKeydown"
       >
+        <div
+          class="led-resize"
+          role="separator"
+          aria-orientation="vertical"
+          :aria-label="archiveLabel + '宽度'"
+          :aria-valuenow="panelWidth"
+          tabindex="0"
+          @pointerdown="startResize"
+          @keydown.left="nudge(-24)"
+          @keydown.right="nudge(24)"
+        ></div>
         <header class="led-header">
           <div>
             <span>{{ archiveLabel }}</span>
@@ -195,13 +206,30 @@ function restorePage(): void {
   if (target?.isConnected) void nextTick(() => target.focus());
 }
 
+// 2026-12-17 抽屉可拖宽 + 持久化（右侧抽屉，拖左边缘调宽；键盘 ←/→ 微调）
+const WIDTH_KEY = 'yz.learning.v2.event-drawer.width';
+const WIDTH_MIN = 360;
+const WIDTH_ABS_MAX = 880;
+function widthMax(): number { return Math.max(WIDTH_MIN, Math.min(WIDTH_ABS_MAX, Math.round(window.innerWidth * 0.85))); }
+const panelWidth = ref(600);
+try { const w = Number(localStorage.getItem(WIDTH_KEY)); if (w) panelWidth.value = Math.max(WIDTH_MIN, Math.min(widthMax(), w)); } catch {}
+const panelWidthCss = computed(() => `min(${panelWidth.value}px, 100vw)`);
+let resizing = false;
+function applyResize(clientX: number): void { panelWidth.value = Math.max(WIDTH_MIN, Math.min(widthMax(), Math.round(window.innerWidth - clientX))); }
+function persistWidth(): void { try { localStorage.setItem(WIDTH_KEY, String(panelWidth.value)); } catch {} }
+function onResizeMove(ev: PointerEvent): void { if (resizing) applyResize(ev.clientX); }
+function onResizeUp(): void { resizing = false; window.removeEventListener('pointermove', onResizeMove); window.removeEventListener('pointerup', onResizeUp); persistWidth(); }
+function startResize(ev: PointerEvent): void { resizing = true; (ev.currentTarget as HTMLElement)?.setPointerCapture?.(ev.pointerId); window.addEventListener('pointermove', onResizeMove); window.addEventListener('pointerup', onResizeUp); }
+function nudge(delta: number): void { panelWidth.value = Math.max(WIDTH_MIN, Math.min(widthMax(), panelWidth.value + delta)); persistWidth(); }
+onBeforeUnmount(() => { window.removeEventListener('pointermove', onResizeMove); window.removeEventListener('pointerup', onResizeUp); });
+
 watch(() => props.open, async (open) => {
   if (open) {
     previousFocus = document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null;
-    previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    // 2026-12-16 改右侧非模态抽屉：不再 document.body.style.overflow='hidden'，
+    // 背后课时仍可滚动对照（符合准则 §4「长内容不用 modal」、调研 Drawer 规范）。
     await nextTick();
     closeButton.value?.focus();
   } else {
@@ -219,25 +247,48 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: 6200;
   inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: rgba(12, 20, 16, .58);
-  backdrop-filter: blur(7px);
+  display: flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  background: rgba(12, 20, 16, .22);
 }
 
+.led-resize {
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  z-index: 2;
+  touch-action: none;
+  background: transparent;
+  transition: background .15s;
+}
+.led-resize:hover,
+.led-resize:focus-visible { background: color-mix(in srgb, var(--lv2-accent, #3a7d5d) 30%, transparent); outline: none; }
+
 .led-dialog {
+  position: relative;
   display: flex;
-  width: min(920px, calc(100vw - 48px));
-  max-height: min(860px, calc(100vh - 48px));
+  width: min(600px, 100vw);
+  height: 100dvh;
+  max-height: 100dvh;
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid var(--lv2-line, #d8ded9);
-  border-radius: 8px;
+  border: 0;
+  border-left: 1px solid var(--lv2-line, #d8ded9);
+  border-radius: 0;
   background: var(--lv2-surface, #fbfcf8);
   color: var(--lv2-text, #24302a);
-  box-shadow: 0 24px 72px rgba(8, 16, 12, .3);
+  box-shadow: -18px 0 56px rgba(8, 16, 12, .22);
+  animation: led-slide-in .22s ease-out;
+}
+
+@keyframes led-slide-in {
+  from { transform: translateX(28px); opacity: .4; }
+  to { transform: translateX(0); opacity: 1; }
 }
 
 .led-header {
@@ -506,6 +557,7 @@ onBeforeUnmount(() => {
     border: 0;
     border-radius: 0;
   }
+  .led-resize { display: none; }
   .led-header { padding: 15px 14px 13px; }
   .led-header h2 { padding-right: 4px; font-size: 19px; }
   .led-scroll { padding: 15px 14px 20px; }

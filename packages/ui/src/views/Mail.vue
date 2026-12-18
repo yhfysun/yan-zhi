@@ -1,5 +1,5 @@
 <template>
-  <PageFrame compact title="邮件" :scroll="false">
+  <PageFrame compact title="邮件" :scroll="false" class="mail-page">
     <template #actions>
       <el-button type="primary" :icon="EditPen" @click="openCompose">写新邮件</el-button>
       <el-button :icon="Setting" @click="manageVisible = true">管理账号</el-button>
@@ -20,7 +20,7 @@
       </div>
     </template>
 
-    <div class="ml-wrap">
+    <div class="ml-wrap" :class="{ 'has-detail': !!cur }">
       <div v-if="digest.sentence && accounts.length" class="ml-digest">
         <span class="ml-digest-ic">🤖</span>
         <span class="ml-digest-txt">{{ digest.sentence }}</span>
@@ -68,6 +68,9 @@
 
       <!-- 右：详情 -->
       <div class="ml-detail">
+        <button v-if="cur" type="button" class="ml-detail-back" @click="closeDetail">
+          <el-icon><ArrowLeft /></el-icon><span>返回邮件列表</span>
+        </button>
         <el-empty v-if="!cur" description="选择一封邮件查看详情" :image-size="70" />
         <template v-else>
           <div class="ml-d-title">{{ cur.subject }}</div>
@@ -197,7 +200,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
-import { Plus, Refresh, Search, Setting, Position, EditPen } from '@element-plus/icons-vue';
+import { ArrowLeft, Plus, Refresh, Search, Setting, Position, EditPen } from '@element-plus/icons-vue';
 import PageFrame from '../components/common/PageFrame.vue';
 import RichCompose from '../components/common/RichCompose.vue';
 import { api, isElectron } from '../api/client';
@@ -286,6 +289,10 @@ async function select(id: string) {
     cur.value = (r as any).data;
     if (cur.value && !cur.value.seen) { await api.post('/mail/messages/' + id + '/read', { seen: true }); const m = messages.value.find((x) => x.id === id); if (m) m.seen = true; loadStats(); }
   }
+}
+function closeDetail(): void {
+  curId.value = '';
+  cur.value = null;
 }
 async function toggleSeen() {
   if (!cur.value) return;
@@ -561,6 +568,7 @@ onMounted(reloadAll);
 .ml-acct-tag { max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
 
 .ml-detail { flex: 1; min-width: 0; overflow-y: auto; padding: 18px 22px; }
+.ml-detail-back { display: none; }
 .ml-d-title { font-size: 17px; font-weight: 700; }
 .ml-d-from { margin-top: 8px; font-size: 13px; color: var(--el-text-color-regular); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ml-d-mail { color: var(--el-text-color-secondary); }
@@ -621,4 +629,76 @@ onMounted(reloadAll);
 .ml-code-warn b { color: var(--el-color-warning-dark-2); }
 .ml-code-steps { margin: 8px 0 12px; padding-left: 22px; font-size: 12.5px; line-height: 1.8; color: var(--el-text-color-regular); }
 .ml-code-steps li { margin: 2px 0; }
+</style>
+
+<style>
+/* 移动端邮件：列表与正文改为单页切换，不再让 380px 列表把正文挤出屏幕。 */
+.platform-mobile .mail-page .pf-header { padding-top: 8px; }
+.platform-mobile .mail-page .pf-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.platform-mobile .mail-page .pf-actions .el-button {
+  width: 100%;
+  margin: 0;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.platform-mobile .ml-toolbar { gap: 8px; }
+.platform-mobile .ml-acct-sel,
+.platform-mobile .ml-search {
+  width: 100%;
+  max-width: none;
+  flex: 1 1 100%;
+}
+.platform-mobile .ml-meta { margin-left: 0; white-space: normal; }
+.platform-mobile .ml-seg {
+  width: 100%;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  padding: 3px;
+}
+.platform-mobile .ml-seg-btn {
+  min-height: 36px;
+  flex: none;
+  padding: 0 12px;
+}
+.platform-mobile .ml-digest { flex-wrap: wrap; padding: 10px; }
+.platform-mobile .ml-body {
+  flex-direction: column;
+  min-height: 0;
+}
+.platform-mobile .ml-list {
+  width: 100%;
+  flex: 1 1 auto;
+  border-right: 0;
+}
+.platform-mobile .ml-wrap.has-detail .ml-list { display: none; }
+.platform-mobile .ml-detail {
+  display: none;
+  width: 100%;
+  flex: 1 1 auto;
+  padding: 14px;
+}
+.platform-mobile .ml-wrap.has-detail .ml-detail { display: block; }
+.platform-mobile .ml-detail-back {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 5px;
+  margin: 0 0 12px;
+  padding: 0 10px 0 4px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+}
+.platform-mobile .ml-detail-back:active { background: var(--color-surface-hover); }
+.platform-mobile .ml-cp-ai { padding-left: 0; }
+.platform-mobile .ml-hint,
+.platform-mobile .ml-code-help { margin-left: 0; }
 </style>

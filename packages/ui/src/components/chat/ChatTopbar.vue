@@ -1,33 +1,36 @@
 <template>
   <div v-if="isMobile" class="chat-topbar mobile-chat-topbar">
-    <button class="mobile-chat-icon" type="button" aria-label="打开任务与文件" @click="drawerOpen = true">
-      <el-icon :size="19"><Expand /></el-icon>
-    </button>
-    <MobileModeSwitch />
-    <WorkspaceModeSwitch class="mobile-chat-lead" />
-    <button
-      type="button"
-      class="mobile-chat-title"
-      :title="hasWorkspaceDir ? `工作目录：${workspaceDir}` : '未设置工作目录，点击选择'"
-      @click="showWorkspaceDir = true"
-    >
-      <strong>{{ currentConv?.title || '新任务' }}</strong>
-      <small>
-        <span v-if="convSpaceName">{{ convSpaceName }}</span>
-        <span v-if="hasWorkspaceDir">{{ workspaceShort }}</span>
-        <span v-if="convCost.costCny > 0">¥{{ fmtCost(convCost.costCny) }}</span>
-      </small>
-    </button>
-    <button class="mobile-chat-icon is-primary" type="button" aria-label="新建任务" @click="startNewChat()">
-      <el-icon :size="18"><DocumentAdd /></el-icon>
-    </button>
-    <!-- 会话轨迹（2026-12-10）：移动端同样给完整流程入口 -->
-        <button v-if="store.currentConvId" class="mobile-chat-icon" type="button" aria-label="会话轨迹" title="会话轨迹" @click="trajDrawerOpen = true">
-      <el-icon :size="18"><Share /></el-icon>
-    </button>
-    <button class="mobile-chat-icon" type="button" aria-label="更多" @click="openMobileNavDrawer">
-      <el-icon :size="19"><MoreFilled /></el-icon>
-    </button>
+    <div class="mobile-chat-primary-row">
+      <button class="mobile-chat-icon" type="button" aria-label="打开任务与文件" @click="drawerOpen = true">
+        <el-icon :size="19"><Expand /></el-icon>
+      </button>
+      <button
+        type="button"
+        class="mobile-chat-title"
+        :title="hasWorkspaceDir ? `工作目录：${workspaceDir}` : '未设置工作目录，点击选择'"
+        @click="showWorkspaceDir = true"
+      >
+        <strong>{{ currentConv?.title || '新任务' }}</strong>
+        <small>
+          <span v-if="convSpaceName">{{ convSpaceName }}</span>
+          <span v-if="hasWorkspaceDir">{{ workspaceShort }}</span>
+          <span v-if="convCost.costCny > 0">¥{{ fmtCost(convCost.costCny) }}</span>
+        </small>
+      </button>
+      <button class="mobile-chat-icon is-primary" type="button" aria-label="新建任务" @click="startNewChat()">
+        <el-icon :size="18"><DocumentAdd /></el-icon>
+      </button>
+      <button class="mobile-chat-icon" type="button" aria-label="更多" @click="openMobileNavDrawer">
+        <el-icon :size="19"><MoreFilled /></el-icon>
+      </button>
+    </div>
+    <div class="mobile-chat-mode-row">
+      <MobileModeSwitch />
+      <WorkspaceModeSwitch class="mobile-chat-lead" />
+      <button v-if="store.currentConvId" class="mobile-chat-traj" type="button" aria-label="会话轨迹" title="会话轨迹" @click="trajDrawerOpen = true">
+        <el-icon :size="16"><Share /></el-icon><span>轨迹</span>
+      </button>
+    </div>
   </div>
   <div v-else class="chat-topbar">
     <el-button class="hamburger-btn" text circle @click="drawerOpen = !drawerOpen">
@@ -163,6 +166,10 @@
             <div class="user-dropdown-header">
               <span class="user-dropdown-name">{{ authStore.user?.username }}</span>
             </div>
+            <el-dropdown-item v-if="isNetworkEdition" @click="openFeedbackDialog()">
+              <el-icon><Message /></el-icon>
+              <span>问题反馈</span>
+            </el-dropdown-item>
             <el-dropdown-item divided @click="authStore.logout()">
               <el-icon><SwitchButton /></el-icon>
               <span>退出登录</span>
@@ -173,26 +180,36 @@
       <!-- ★★★ 本机单机端（Capacitor）→ 中性「本机」头像，不给登录入口（2026-09-27）。
            移动端跑内嵌后端、身份恒为 guest（本地自带，非用户登录），与桌面端同一形态；
            此前是无条件 `v-else-if="isMobile"` → 移动端稳定渲染出「登录」死入口。 -->
-      <span v-else-if="isMobile && isLocalClient" class="mobile-user-avatar is-local" title="本机">{{ localIdentityInitial }}</span>
-      <router-link v-else-if="isMobile" to="/login" class="mobile-user-avatar" style="text-decoration:none;font-size:14px">
+      <span v-else-if="isMobile && (isLocalClient || authStore.isPersonalEdition)" class="mobile-user-avatar is-local" title="本机">{{ localIdentityInitial }}</span>
+      <router-link v-else-if="isMobile && !authStore.isPersonalEdition" to="/login" class="mobile-user-avatar" style="text-decoration:none;font-size:14px">
         <el-icon :size="18"><Avatar /></el-icon>
       </router-link>
     </div>
   </div>
 
   <!-- 会话轨迹全屏抽屉（仅移动端：手机顶栏放不下「对话 | 轨迹」页签，正文区也没有内嵌空间） -->
-  <el-dialog v-if="isMobile" v-model="trajDrawerOpen" fullscreen :show-close="true" class="traj-dialog" append-to-body>
+  <el-dialog
+    v-if="isMobile"
+    v-model="trajDrawerOpen"
+    fullscreen
+    :show-close="false"
+    class="traj-dialog"
+    modal-class="traj-dialog-overlay"
+    append-to-body
+  >
     <TrajectoryView v-if="trajDrawerOpen && store.currentConvId" :conversation-id="store.currentConvId" :live="store.streaming" :refresh-signal="trajTick" :streaming-text="trajStreamingText" @back="trajDrawerOpen = false" />
   </el-dialog>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted } from 'vue';
-import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search, Share } from '@element-plus/icons-vue';
+import { Expand, FolderOpened, Fold, DataLine, Monitor, Operation, DocumentAdd, SwitchButton, Avatar, Platform, MoreFilled, Search, Share, Message } from '@element-plus/icons-vue';
 import TrajectoryView from '../../views/TrajectoryView.vue';
 import { useTrajectoryBridge } from '../../composables/trajectoryBridge';
 import { useChat } from '../../composables/chat/useChat';
 import { openMobileNavDrawer } from '../../composables/useMobileNavDrawer';
+import { openFeedbackDialog } from '../../composables/useFeedbackDialog';
+import { useNetworkEdition } from '../../composables/useNetworkEdition';
 import { usePlatform } from '../../composables/usePlatform';
 import { useSettingsStore } from '../../stores/settings';
 import { useSpaceStore } from '../../stores/space';
@@ -210,6 +227,7 @@ const {
 
 const settingsStore = useSettingsStore();
 const spaceStore = useSpaceStore();
+const { isNetworkEdition } = useNetworkEdition();
 // 轨迹接线（内嵌页签 + 移动抽屉共用）见 composables/trajectoryBridge.ts
 const { trajTab, trajDrawerOpen, trajTick, streamingText: trajStreamingText } = useTrajectoryBridge();
 // 所属空间（2026-10-23）：只读展示，空间列表一般侧栏已加载；为空时这里补一次
@@ -312,10 +330,23 @@ function openConsoleTab() {
 [data-theme="dark"] .chat-view-tabs { background: rgba(255, 255, 255, .07); }
 .mobile-chat-topbar {
   display: flex;
-  min-height: 56px;
+  min-height: 0;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 6px 8px 8px;
+}
+
+.mobile-chat-primary-row,
+.mobile-chat-mode-row {
+  display: flex;
+  min-width: 0;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+}
+
+.mobile-chat-mode-row {
+  padding: 0 2px;
 }
 
 .mobile-chat-icon {
@@ -336,6 +367,29 @@ function openConsoleTab() {
 
 .mobile-chat-icon.is-primary {
   color: var(--color-primary);
+}
+
+.mobile-chat-traj {
+  display: inline-flex;
+  min-width: 48px;
+  height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 12px;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.mobile-chat-traj:active {
+  background: var(--color-surface-hover);
+  color: var(--color-text);
 }
 
 .mobile-chat-title {
@@ -383,25 +437,38 @@ function openConsoleTab() {
   white-space: nowrap;
 }
 
-/* 320px 一代小屏给右侧操作留足空间；当前任务信息在输入区仍可看到。 */
+.mobile-chat-mode-row :deep(.workspace-lead-switch) {
+  width: 56px;
+  min-width: 56px;
+  height: 44px;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+/* 320px 一代小屏压缩第二行控件，不再隐藏会话标题。 */
 @media (max-width: 360px) {
   .mobile-chat-topbar {
     gap: 4px;
     padding-inline: 6px;
   }
 
-  .mobile-chat-title {
-    display: none;
+  .mobile-chat-primary-row,
+  .mobile-chat-mode-row {
+    gap: 4px;
   }
 
   :deep(.mode-pill) {
-    width: 54px;
+    padding: 0 7px;
     gap: 2px;
-    padding: 0 3px;
   }
 
   :deep(.mode-pill-text) {
     font-size: 12px;
+    max-width: 54px;
+  }
+
+  .mobile-chat-traj {
+    padding: 0 6px;
   }
 }
 

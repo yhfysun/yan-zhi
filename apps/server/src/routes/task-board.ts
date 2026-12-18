@@ -6,6 +6,7 @@
  */
 import { Router, Request, Response } from 'express';
 import { authMiddleware } from '../auth.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
 import { db } from '../db.js';
 import { getUserPermissions } from '../rbac.js';
 import {
@@ -280,6 +281,7 @@ router.post('/issues/:id/delegate-ai', (req, res) => {
       data: delegateIssueToAi(userIdOf(req), req.params.id, {
         ...(req.body || {}),
         workspaceId: workspaceIdOf(req),
+        executionProfile: requestExecutionProfile(req),
       }),
     });
   } catch (error) {

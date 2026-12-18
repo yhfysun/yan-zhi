@@ -16,6 +16,7 @@ import type {
 import { db, decrypt, encrypt } from '../host-bridge.js';
 import { resolveArtifactRoot } from './artifact-dir.js';
 import { createLogger } from './logger.js';
+import { fetchOutbound, readResponseBytesLimited } from './outbound-url.js';
 
 const logger = createLogger('drama-3d');
 const REPLICATE_API = 'https://api.replicate.com/v1';
@@ -265,16 +266,20 @@ async function replicateFetch<T>(
   endpoint: string,
   init: RequestInit = {},
 ): Promise<T> {
-  const response = await fetch(`${REPLICATE_API}${endpoint}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      ...(init.headers || {}),
+  const response = await fetchOutbound(
+    `${REPLICATE_API}${endpoint}`,
+    {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        ...(init.headers || {}),
+      },
+      signal: init.signal || AbortSignal.timeout(65000),
     },
-    signal: init.signal || AbortSignal.timeout(65000),
-  });
-  const text = await response.text();
+    { label: 'Replicate API 地址' },
+  );
+  const text = (await readResponseBytesLimited(response, 4 * 1024 * 1024)).toString('utf8');
   if (!response.ok) {
     let detail = text.slice(0, 1200);
     try {
@@ -289,16 +294,20 @@ async function replicateFetch<T>(
 }
 
 async function meshyRequest<T>(token: string, endpoint: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${MESHY_API}${endpoint}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      'Content-Type': 'application/json',
-      ...(init.headers || {}),
+  const response = await fetchOutbound(
+    `${MESHY_API}${endpoint}`,
+    {
+      ...init,
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        ...(init.headers || {}),
+      },
+      signal: init.signal || AbortSignal.timeout(65000),
     },
-    signal: init.signal || AbortSignal.timeout(65000),
-  });
-  const text = await response.text();
+    { label: 'Meshy API 地址' },
+  );
+  const text = (await readResponseBytesLimited(response, 4 * 1024 * 1024)).toString('utf8');
   if (!response.ok) {
     let detail = text.slice(0, 1200);
     try {
@@ -361,14 +370,18 @@ async function waitForPrediction(
 }
 
 async function downloadReplicateAsset(token: string, url: string, target: string, maxBytes: number): Promise<number> {
-  const response = await fetch(url, {
-    headers: { Authorization: `Bearer ${token}` },
-    signal: AbortSignal.timeout(120000),
-  });
+  const response = await fetchOutbound(
+    url,
+    {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(120000),
+    },
+    { label: '3D 模型下载地址' },
+  );
   if (!response.ok) throw new Error(`模型下载失败（HTTP ${response.status}）`);
   const declared = Number(response.headers.get('content-length') || 0);
   if (declared > maxBytes) throw new Error('生成模型超过 200MB，拒绝下载');
-  const buffer = Buffer.from(await response.arrayBuffer());
+  const buffer = await readResponseBytesLimited(response, maxBytes);
   if (buffer.length <= 0) throw new Error('生成模型文件为空');
   if (buffer.length > maxBytes) throw new Error('生成模型超过 200MB，拒绝下载');
   fs.mkdirSync(path.dirname(target), { recursive: true });
@@ -599,11 +612,15 @@ async function waitForMeshyTask(
 }
 
 async function downloadPublicAsset(url: string, target: string, maxBytes: number): Promise<number> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(120000) });
+  const response = await fetchOutbound(
+    url,
+    { signal: AbortSignal.timeout(120000) },
+    { label: '3D 模型下载地址' },
+  );
   if (!response.ok) throw new Error(`模型下载失败（HTTP ${response.status}）`);
   const declared = Number(response.headers.get('content-length') || 0);
   if (declared > maxBytes) throw new Error('生成模型超过 200MB，拒绝下载');
-  const buffer = Buffer.from(await response.arrayBuffer());
+  const buffer = await readResponseBytesLimited(response, maxBytes);
   if (!buffer.length) throw new Error('生成模型文件为空');
   if (buffer.length > maxBytes) throw new Error('生成模型超过 200MB，拒绝下载');
   fs.mkdirSync(path.dirname(target), { recursive: true });

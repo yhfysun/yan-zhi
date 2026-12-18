@@ -15,6 +15,7 @@
 //   partnerID + checkword（丰桥控制台申请）。跑不通时 probe/track 会给出具体错误码
 //   （A1006 签名错 / A1003 IP 未放行 / A1004 无接口权限），不会假装成功。
 import crypto from 'node:crypto';
+import { fetchOutbound } from '../outbound-url.js';
 import {
   missingFields, netFailure,
   type CredentialField, type LogisticsClient, type LogisticsCredentials,
@@ -85,12 +86,16 @@ async function callSf(
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(baseUrlOf(creds), {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: form.toString(),
-      signal: ac.signal,
-    });
+    const res = await fetchOutbound(
+      baseUrlOf(creds),
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: form.toString(),
+        signal: ac.signal,
+      },
+      { label: '顺丰接口地址' },
+    );
     const text = await res.text();
     if (!res.ok) {
       return {

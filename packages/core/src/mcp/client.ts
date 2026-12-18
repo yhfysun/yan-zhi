@@ -102,6 +102,15 @@ export class McpClient {
 
   constructor(private server: McpServer) {}
 
+  /** 服务端通过宿主适配器做 SSRF/重定向校验；浏览器端回落全局 fetch。 */
+  private httpFetch(input: string | URL, init?: RequestInit): Promise<Response> {
+    try {
+      const outbound = getPlatformAdapter().outboundFetch;
+      if (outbound) return outbound(input, init);
+    } catch { /* 纯浏览器/测试环境 */ }
+    return fetch(input, init);
+  }
+
   async connect(): Promise<void> {
     if (this.connected) return;
     switch (this.server.transport) {
@@ -131,7 +140,7 @@ export class McpClient {
       ...(this.server.headers || {}),
     };
 
-    const res = await fetch(this.sseUrl, { headers: fetchHeaders, signal, mode: 'cors' });
+    const res = await this.httpFetch(this.sseUrl, { headers: fetchHeaders, signal, mode: 'cors' });
     this.throwIfAuthRequired(res);
     if (!res.ok) throw new Error(`SSE GET ${this.sseUrl} 返回 HTTP ${res.status}`);
     if (!res.body) throw new Error('SSE 无响应体（可能被 CORS 拦截）');
@@ -281,7 +290,7 @@ export class McpClient {
         }
       }, timeoutMs);
 
-      fetch(this.postUrl!, {
+      this.httpFetch(this.postUrl!, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -307,7 +316,7 @@ export class McpClient {
 
   private async sendJsonRpcNotification(method: string, params: unknown) {
     try {
-      await fetch(this.postUrl!, {
+      await this.httpFetch(this.postUrl!, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -371,7 +380,7 @@ export class McpClient {
 
   private async rpcCallHttp(method: string, params: unknown): Promise<unknown> {
     const id = ++this.eventId;
-    const res = await fetch(this.postUrl!, {
+    const res = await this.httpFetch(this.postUrl!, {
       method: 'POST',
       headers: this.httpHeaders(),
       body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
@@ -411,7 +420,7 @@ export class McpClient {
     delete headers['Content-Type'];
     // 事件恢复：带上最后收到的事件 ID，让服务端续传而不是重放整个流。
     if (this.lastEventId) headers['Last-Event-ID'] = this.lastEventId;
-    const res = await fetch(this.postUrl!, { method: 'GET', headers, mode: 'cors' });
+    const res = await this.httpFetch(this.postUrl!, { method: 'GET', headers, mode: 'cors' });
     this.throwIfAuthRequired(res);
     if (!res.ok || !res.body) throw new Error(`MCP 事件恢复失败（HTTP ${res.status}）`);
     return this.parseHttpSse(res.body, expectedId);
@@ -452,7 +461,7 @@ export class McpClient {
 
   private async sendHttpNotification(method: string, params: unknown): Promise<void> {
     try {
-      const res = await fetch(this.postUrl!, {
+      const res = await this.httpFetch(this.postUrl!, {
         method: 'POST',
         headers: this.httpHeaders(),
         body: JSON.stringify({ jsonrpc: '2.0', method, params }),
@@ -537,7 +546,7 @@ export class McpClient {
       // Streamable HTTP：显式结束服务端会话，避免会话在服务端长期悬挂。
       if (this.server.transport === 'http' && this.sessionId) {
         try {
-          await fetch(this.postUrl!, { method: 'DELETE', headers: this.httpHeaders(), mode: 'cors' });
+          await this.httpFetch(this.postUrl!, { method: 'DELETE', headers: this.httpHeaders(), mode: 'cors' });
         } catch {}
       }
       try { this.reader?.cancel(); } catch {}

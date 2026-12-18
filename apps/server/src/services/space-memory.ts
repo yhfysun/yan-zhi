@@ -13,6 +13,7 @@ import { serverState } from '../state.js';
 import { estimateTokens, runSerial, pruneSerialChains, type SerialChains } from '@yan-zhi/shared';
 import { createLogger } from './logger.js';
 import { classifySensitiveMemoryContent } from './memory-sensitive.js';
+import { hostedWorkspaceRootForUser, isHostedNetworkProfile } from '../execution-profile.js';
 
 const logger = createLogger('space-memory');
 
@@ -77,12 +78,20 @@ function getSpaceRow(userId: string | null, spaceId: string): SpaceRow | null {
 
 /** 解析空间记忆文件的落盘路径 */
 export function getSpaceMemoryPath(space: Pick<SpaceRow, 'id' | 'dir_path'>): string {
+  const row = space as Pick<SpaceRow, 'id' | 'dir_path'> & { user_id?: string };
+  if (isHostedNetworkProfile()) {
+    return path.join(hostedWorkspaceRootForUser(row.user_id || 'unknown'), 'spaces', row.id, MEMORY_FILE_NAME);
+  }
   if (space.dir_path) return path.join(space.dir_path, MEMORY_FILE_NAME);
   return path.join(serverState.workspaceDir || process.cwd(), 'spaces', space.id, MEMORY_FILE_NAME);
 }
 
 /** 覆盖或滚动淘汰前的单步恢复副本，始终留在工作区 .yan-zhi 下。 */
 export function spaceMemoryBackupPath(space: Pick<SpaceRow, 'id' | 'dir_path'>): string {
+  const row = space as Pick<SpaceRow, 'id' | 'dir_path'> & { user_id?: string };
+  if (isHostedNetworkProfile()) {
+    return path.join(hostedWorkspaceRootForUser(row.user_id || 'unknown'), 'spaces', row.id, TASK_MEMORY_DIR, `${MEMORY_FILE_NAME}.bak`);
+  }
   if (space.dir_path) return path.join(space.dir_path, TASK_MEMORY_DIR, `${MEMORY_FILE_NAME}.bak`);
   return path.join(serverState.workspaceDir || process.cwd(), 'spaces', space.id, TASK_MEMORY_DIR, `${MEMORY_FILE_NAME}.bak`);
 }
@@ -550,6 +559,10 @@ const DECISIONS_FILE = 'decisions.md';
 const DECISIONS_INJECT_MAX_CHARS = 3000;
 
 function getTaskDecisionsPath(space: Pick<SpaceRow, 'id' | 'dir_path'>): string {
+  const row = space as Pick<SpaceRow, 'id' | 'dir_path'> & { user_id?: string };
+  if (isHostedNetworkProfile()) {
+    return path.join(hostedWorkspaceRootForUser(row.user_id || 'unknown'), 'spaces', row.id, TASK_MEMORY_DIR, DECISIONS_FILE);
+  }
   if (space.dir_path) return path.join(space.dir_path, TASK_MEMORY_DIR, DECISIONS_FILE);
   return path.join(serverState.workspaceDir || process.cwd(), 'spaces', space.id, TASK_MEMORY_DIR, DECISIONS_FILE);
 }
@@ -732,6 +745,10 @@ const OUTCOME_LABEL: Record<TaskProgressOutcome, string> = {
 };
 
 function getTaskProgressPath(space: Pick<SpaceRow, 'id' | 'dir_path'>): string {
+  const row = space as Pick<SpaceRow, 'id' | 'dir_path'> & { user_id?: string };
+  if (isHostedNetworkProfile()) {
+    return path.join(hostedWorkspaceRootForUser(row.user_id || 'unknown'), 'spaces', row.id, TASK_MEMORY_DIR, PROGRESS_FILE);
+  }
   if (space.dir_path) return path.join(space.dir_path, TASK_MEMORY_DIR, PROGRESS_FILE);
   return path.join(serverState.workspaceDir || process.cwd(), 'spaces', space.id, TASK_MEMORY_DIR, PROGRESS_FILE);
 }

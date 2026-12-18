@@ -1,7 +1,7 @@
 import { db } from '../db.js';
 import { isPluginGranted, pluginAclBypassed } from '../plugin-acl.js';
 import { Router, Request, Response } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { getPluginManager, validateManifest, ManifestError } from '@yan-zhi/core';
 import type { Plugin, PluginManifest } from '@yan-zhi/core';
 import AdmZip from 'adm-zip';
@@ -19,9 +19,32 @@ import {
   resolvePackageEntryPathIn,
   scanInstalledPackages,
 } from '../plugins/installed-packages.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
 
 const router = Router();
 router.use(authMiddleware);
+
+/** 插件安装/启停/配置/卸载会写入并执行服务端代码，多用户网络部署只允许管理员。 */
+function requirePluginAdmin(req: Request, res: Response, next: () => void): void {
+  const userId = req.user?.userId || 'guest';
+  if (pluginAclBypassed(userId)) {
+    next();
+    return;
+  }
+  res.status(403).json({
+    error: '只有管理员可以安装、启停、配置或卸载插件',
+    code: 'ADMIN_REQUIRED',
+  });
+}
+
+function rejectHostedPluginInstall(req: Request, res: Response): boolean {
+  if (!isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) return false;
+  res.status(403).json({
+    error: '网络版禁止通过 Web 上传或加载插件代码；插件只能随服务器发布包预装。',
+    code: 'HOSTED_PLUGIN_INSTALL_DISABLED',
+  });
+  return true;
+}
 
 /** 宿主（应用）版本：engine 校验用，启动时解析一次 */
 const HOST_VERSION = resolveHostVersion();
@@ -137,8 +160,9 @@ function rejectMobilePluginInstall(res: Response): boolean {
 }
 
 // POST /api/plugins/install/preview —— 预览 manifest（权限确认前）
-router.post('/install/preview', (req: Request, res: Response) => {
+router.post('/install/preview', requirePluginAdmin, (req: Request, res: Response) => {
   if (rejectMobilePluginInstall(res)) return;
+  if (rejectHostedPluginInstall(req, res)) return;
   try {
     const { base64 } = req.body || {};
     if (typeof base64 !== 'string') { res.status(400).json({ error: '缺少 base64' }); return; }
@@ -161,8 +185,9 @@ router.post('/install/preview', (req: Request, res: Response) => {
 });
 
 // POST /api/plugins/install —— 安装 .yzp（body: { base64 }）；单清单与多清单包都支持
-router.post('/install', async (req: Request, res: Response) => {
+router.post('/install', requirePluginAdmin, async (req: Request, res: Response) => {
   if (rejectMobilePluginInstall(res)) return;
+  if (rejectHostedPluginInstall(req, res)) return;
   try {
     const { base64 } = req.body || {};
     if (typeof base64 !== 'string') { res.status(400).json({ error: '缺少 base64' }); return; }
@@ -310,8 +335,17 @@ router.get('/:id', (req: Request, res: Response) => {
 });
 
 // POST /api/plugins/:id/enable
-router.post('/:id/enable', async (req: Request, res: Response) => {
+router.post('/:id/enable', requirePluginAdmin, async (req: Request, res: Response) => {
   try {
+    const before = getPluginManager().get(req.params.id);
+    if (before?.source === 'installed'
+      && isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止启用运行时上传的插件；请随服务器发布包预装。',
+        code: 'HOSTED_PLUGIN_INSTALL_DISABLED',
+      });
+      return;
+    }
     await getPluginManager().enable(req.params.id);
     // 启停会改变「运行时插件模式」集合（授权放行/会话校验都读它）
     refreshRuntimeModes(getPluginManager());
@@ -322,8 +356,17 @@ router.post('/:id/enable', async (req: Request, res: Response) => {
 });
 
 // POST /api/plugins/:id/disable
-router.post('/:id/disable', async (req: Request, res: Response) => {
+router.post('/:id/disable', requirePluginAdmin, async (req: Request, res: Response) => {
   try {
+    const before = getPluginManager().get(req.params.id);
+    if (before?.source === 'installed'
+      && isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止修改运行时上传插件的状态。',
+        code: 'HOSTED_PLUGIN_INSTALL_DISABLED',
+      });
+      return;
+    }
     await getPluginManager().disable(req.params.id);
     refreshRuntimeModes(getPluginManager());
     res.json({ data: { ok: true } });
@@ -333,8 +376,17 @@ router.post('/:id/disable', async (req: Request, res: Response) => {
 });
 
 // PUT /api/plugins/:id/config
-router.put('/:id/config', async (req: Request, res: Response) => {
+router.put('/:id/config', requirePluginAdmin, async (req: Request, res: Response) => {
   try {
+    const before = getPluginManager().get(req.params.id);
+    if (before?.source === 'installed'
+      && isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止修改运行时上传插件的配置。',
+        code: 'HOSTED_PLUGIN_INSTALL_DISABLED',
+      });
+      return;
+    }
     await getPluginManager().setConfig(req.params.id, req.body || {});
     res.json({ data: { ok: true } });
   } catch (e) {
@@ -343,10 +395,18 @@ router.put('/:id/config', async (req: Request, res: Response) => {
 });
 
 // DELETE /api/plugins/:id
-router.delete('/:id', async (req: Request, res: Response) => {
+router.delete('/:id', requirePluginAdmin, async (req: Request, res: Response) => {
   try {
     const mgr = getPluginManager();
     const before = mgr.get(req.params.id);
+    if (before?.source === 'installed'
+      && isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止卸载运行时上传的插件。',
+        code: 'HOSTED_PLUGIN_INSTALL_DISABLED',
+      });
+      return;
+    }
     await mgr.uninstall(req.params.id);
     // 已安装插件的目录随之删除；多清单包共用目录 —— 包里还有别的已注册插件就保留
     // （内置插件不碰磁盘：它的目录属于应用包）

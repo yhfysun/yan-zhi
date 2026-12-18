@@ -19,14 +19,14 @@ test('笔记提醒轮询并入插件 15s interval（同一个 setInterval，不�
   assert.ok(m, 'pollNoteReminders 必须与 pollPluginReminders 并入同一个 REMINDER_POLL_MS interval（拆两个定时器 = 双份轮询面）');
 });
 
-test('drain 端点接线：POST /api/notes/reminders/drain（免 JWT 本机回环，服务端已限 127.0.0.1）', () => {
-  assert.ok(MAIN.includes("'/api/notes/reminders/drain'"), 'drain URL 拼错 = 提醒永远静默不响');
+test('drain 端点接线：POST /api/reminders/drain（免 JWT 本机回环，服务端已限 127.0.0.1）', () => {
+  assert.ok(MAIN.includes("'/api/reminders/drain'"), 'drain URL 拼错 = 提醒永远静默不响');
   const body = MAIN.match(/pollNoteReminders\(\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.ok(/method:\s*'POST'/.test(body), 'drain 必须 POST（服务端按 POST 消费）');
 });
 
 test('投递链路：宠物气泡优先 → 系统 Notification 降级；点击通知发 notes:open 带 noteId', () => {
-  const fn = MAIN.match(/function deliverNoteReminder\(item\) \{[\s\S]*?\n\}/)?.[0] || '';
+  const fn = MAIN.match(/function deliverUnifiedReminder\(item\) \{[\s\S]*?\n\}/)?.[0] || '';
   assert.ok(fn.includes("petWindow.webContents.send('pet:say'"), '宠物开着必须走气泡（优先级）');
   assert.ok(fn.includes('new Notification'), '宠物没开必须降级系统通知');
   assert.ok(fn.includes(".on('click'"), '通知必须可点击');

@@ -9,13 +9,13 @@
 // 硬约束 4：part_file 必须落在会话工作目录内，否则拒绝 ——
 // 模型不能借事务把文件写到任意位置。
 
-import fs from 'node:fs';
 import path from 'node:path';
 import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
 import { toolError } from '../result';
 import { ygeo } from '@yan-zhi/shared';
-import { assertInWorkspace, readModelFile } from './model-kernel';
+import { assertInWorkspace, readModelFileOnSurface } from './model-kernel';
+import { getToolFs } from './tool-fs';
 
 const ACTIONS = ['begin', 'commit', 'rollback', 'check'] as const;
 type Action = typeof ACTIONS[number];
@@ -53,9 +53,10 @@ export class ModelTxTool implements BuiltInTool {
       assertInWorkspace(partFile, ctx?.workspaceDir || '');
 
       const snapshot = snapshotPathOf(partFile);
+      const fsp = getToolFs();
 
       if (action === 'check') {
-        const model = readModelFile(partFile);
+        const model = await readModelFileOnSurface(partFile);
         const violations = ygeo.checkConstraints(model);
         const lines = [
           `check：约束 ${model.constraints.length} 条，违反 ${violations.length} 条`,
@@ -66,8 +67,9 @@ export class ModelTxTool implements BuiltInTool {
       }
 
       if (action === 'begin') {
-        if (!fs.existsSync(partFile)) return toolError(`Error: 模型文件不存在：${partFile}`);
-        fs.copyFileSync(partFile, snapshot);
+        if (!(await fsp.exists(partFile))) return toolError(`Error: 模型文件不存在：${partFile}`);
+        if (fsp.copy) await fsp.copy(partFile, snapshot);
+        else await fsp.writeFile(snapshot, await fsp.readFile(partFile));
         return {
           content: [{
             type: 'text',
@@ -77,19 +79,19 @@ export class ModelTxTool implements BuiltInTool {
       }
 
       if (action === 'rollback') {
-        if (!fs.existsSync(snapshot)) {
+        if (!(await fsp.exists(snapshot))) {
           return toolError(`Error: 没有可回滚的快照（${snapshot} 不存在）；先 model_tx(action="begin")`);
         }
-        fs.copyFileSync(snapshot, partFile);
-        fs.rmSync(snapshot, { force: true });
+        await fsp.writeFile(partFile, await fsp.readFile(snapshot));
+        await fsp.remove(snapshot);
         return {
           content: [{ type: 'text', text: `已回滚到快照：${path.basename(partFile)}` }],
         };
       }
 
       // commit
-      if (!fs.existsSync(partFile)) return toolError(`Error: 模型文件不存在：${partFile}`);
-      fs.rmSync(snapshot, { force: true });
+      if (!(await fsp.exists(partFile))) return toolError(`Error: 模型文件不存在：${partFile}`);
+      await fsp.remove(snapshot);
       return {
         content: [{ type: 'text', text: `已提交：${path.basename(partFile)}（快照已清理）` }],
       };

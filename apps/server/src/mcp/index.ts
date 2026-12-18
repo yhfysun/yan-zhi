@@ -4,10 +4,25 @@ import {
   getToolRegistry,
   registerManagementToolsSync,
 } from '@yan-zhi/core';
-import { resolveJwtUser } from '../auth.js';
+import { authMiddleware, isLoopbackRequest, resolveJwtUser } from '../auth.js';
 import { executeApiTool, isApiExecutableTool, SUPPORTED_API_TOOLS } from './api-tool-executor.js';
 import { getToolsFromDb, mcpShortIdOf } from './client-manager.js';
 import { db } from '../db.js';
+import {
+  ensureHostedWorkspaceRoot,
+  executionProfileForRequest,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from '../execution-profile.js';
+import { checkToolPermission } from '../tool-permission.js';
+import { checkPathAccess } from '../services/path-guard.js';
+import { allowedRootsForUser } from '../services/allowed-roots.js';
+import {
+  desktopDeviceCapabilities,
+  desktopDeviceConnectionId,
+  desktopWorkspaceRoot,
+} from '../plugins/desktop-capability.js';
+import { deviceBridgeRequirements, runWithDeviceExecution } from '../services/device-execution.js';
 // 学习模式只读查询工具（§3.6 第 2 层）
 import { registerLearningTools } from '../learning/tools.js';
 // 笔记四件套（docs/笔记功能方案-2026-11-14.md §3）：按需读写，仅用户明确要求时使用
@@ -19,6 +34,7 @@ import { registerDiffTools } from '../services/diff-tools.js';
 import { registerOfficeTools } from '../office/tools.js';
 
 const router = Router();
+router.use(authMiddleware);
 
 /**
  * 工具发现的额外来源：自定义工具 + MCP 工具（2026-10-25 全量覆盖）。
@@ -97,14 +113,19 @@ function jsonResult(id: string | number | null | undefined, result: unknown) {
   };
 }
 
-function listAllTools() {
+function listAllTools(executionProfile: ExecutionProfile, userId = 'guest') {
   ensureToolsInitialized();
+  const hosted = isHostedNetworkProfile(executionProfile);
+  const deviceCapabilities = desktopDeviceCapabilities(userId);
+  const allowed = (name: string): boolean =>
+    !hosted || checkToolPermission('readonly', name, executionProfile, { deviceCapabilities }).allowed;
   const apiTools: Array<Record<string, unknown>> = [];
   for (const tools of getApiToolRegistry().values()) {
     for (const tool of tools) {
       // 白名单判定：api_ 前缀工具与 media_compose 这类无前缀但由 executeApiTool 实现的
       // 工具都在 SUPPORTED_API_TOOLS 里（漏了 → MCP 客户端列不到 → 模型看不到）
       if (!isApiExecutableTool(tool.name)) continue;
+      if (!allowed(tool.name)) continue;
       apiTools.push({
         name: tool.name,
         description: tool.description,
@@ -113,12 +134,14 @@ function listAllTools() {
     }
   }
 
-  const builtInTools = getToolRegistry().list().map((tool) => ({
-    name: tool.name,
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    outputSchema: tool.outputSchema,
-  }));
+  const builtInTools = getToolRegistry().list()
+    .filter((tool) => allowed(tool.name))
+    .map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      inputSchema: tool.inputSchema,
+      outputSchema: tool.outputSchema,
+    }));
 
   return [...apiTools, ...builtInTools];
 }
@@ -152,15 +175,23 @@ router.post('/', async (req: Request, res: Response) => {
   }
 
   if (request.method === 'tools/list') {
-    res.json(jsonResult(request.id, { tools: listAllTools() }));
+    const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
+    const userId = req.user?.userId || resolveJwtUser(req.headers.authorization)?.userId || 'guest';
+    res.json(jsonResult(request.id, { tools: listAllTools(executionProfile, userId) }));
     return;
   }
 
   if (request.method === 'tools/call') {
     ensureToolsInitialized();
-    const userId = resolveJwtUser(req.headers.authorization)?.userId;
+    const userId = req.user?.userId || resolveJwtUser(req.headers.authorization)?.userId;
     const name = String(request.params?.name || '');
     const args = (request.params?.arguments || {}) as Record<string, unknown>;
+    const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
+    const hosted = isHostedNetworkProfile(executionProfile);
+    const deviceCapabilities = desktopDeviceCapabilities(userId || 'guest');
+    const requirements = deviceBridgeRequirements(name);
+    const bridgeReady = hosted && requirements.length > 0
+      && requirements.every((cap) => deviceCapabilities[cap]);
 
     if (!name) {
       res.status(400).json(jsonError(request.id, -32602, 'Missing tool name'));
@@ -168,10 +199,67 @@ router.post('/', async (req: Request, res: Response) => {
     }
 
     try {
-      const result = isApiExecutableTool(name)
-        ? await executeApiTool(name, args, userId)
-        : await getToolRegistry().execute(name, args);
-      res.json(jsonResult(request.id, result));
+      if (hosted) {
+        const verdict = checkToolPermission('readonly', name, executionProfile, { deviceCapabilities });
+        if (!verdict.allowed) {
+          res.json(jsonResult(request.id, {
+            content: [{ type: 'text', text: verdict.reason || `网络版禁止调用工具：${name}` }],
+            isError: true,
+          }));
+          return;
+        }
+      }
+      const workspaceDir = bridgeReady
+        ? (desktopWorkspaceRoot(userId || 'guest') || ensureHostedWorkspaceRoot(userId || 'guest'))
+        : hosted ? ensureHostedWorkspaceRoot(userId || 'guest') : undefined;
+      const bridgeContext = bridgeReady ? {
+        userId: userId || 'guest',
+        deviceId: desktopDeviceConnectionId(userId || 'guest') || undefined,
+        workspaceDir,
+        capabilities: deviceCapabilities,
+      } : null;
+      const result = isApiExecutableTool(name);
+      let execResult;
+      if (result) {
+        const runApi = () => executeApiTool(
+          name,
+          args,
+          userId,
+          undefined,
+          undefined,
+          undefined,
+          workspaceDir,
+          executionProfile,
+        );
+        execResult = bridgeContext ? await runWithDeviceExecution(bridgeContext, runApi) : await runApi();
+      } else {
+        if (hosted && !bridgeContext) {
+          const pathVerdict = checkPathAccess({
+            toolName: name,
+            args,
+            workspaceDir,
+            allowedRoots: allowedRootsForUser(userId || 'guest', executionProfile),
+            executionProfile,
+          });
+          if (pathVerdict.kind === 'need-auth') {
+            res.json(jsonResult(request.id, {
+              content: [{
+                type: 'text',
+                text: `网络版禁止访问后端宿主机路径：${pathVerdict.items.map((i) => i.rawPath || i.toolName).join(', ')}`,
+              }],
+              isError: true,
+            }));
+            return;
+          }
+        }
+        const run = () => getToolRegistry().execute(name, args, {
+          userId,
+          workspaceDir,
+          executionProfile,
+        });
+        execResult = bridgeContext ? await runWithDeviceExecution(bridgeContext, run) : await run();
+      }
+      res.json(jsonResult(request.id, execResult));
     } catch (error: unknown) {
       res.json(
         jsonResult(request.id, {

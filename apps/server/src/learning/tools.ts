@@ -14,7 +14,7 @@ import {
   getLearningV2CoursePlan,
   getLearningV2Subject,
   getLearningV2Subjects,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/v2';
 
 // toolOk/toolError 在 core 的 tool/result.ts，但未随包导出 —— 本地同构实现（形状一致）
 function toolOk(text: string): { content: Array<{ type: 'text'; text: string }>; isError: boolean } {

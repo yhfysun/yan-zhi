@@ -6,7 +6,11 @@ import {
   type DramaShot,
   type DramaOutput,
 } from '@yan-zhi/shared';
-import { resolveArtifactDirFor } from '../host-bridge.js';
+import { db, resolveArtifactDirFor } from '../host-bridge.js';
+import { currentDeviceExecution } from './device-execution.js';
+import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
+import { currentRequestExecutionProfile } from './request-provenance.js';
+import { joinAnyPath } from './path-any.js';
 
 const DRAMA_FILE_MAX_BYTES = 12 * 1024 * 1024;
 
@@ -17,11 +21,47 @@ function safeUserId(userId: string | null | undefined): string {
 
 export function dramaProjectsPath(userId?: string | null): { dir: string; file: string } {
   const root = resolveArtifactDirFor({ category: 'intermediate' }).dir;
-  const dir = path.join(root, 'drama-projects');
-  return { dir, file: path.join(dir, `${safeUserId(userId)}.json`) };
+  const dir = joinAnyPath(root, 'drama-projects');
+  return { dir, file: joinAnyPath(dir, `${safeUserId(userId)}.json`) };
+}
+
+function useControlPlaneStore(): boolean {
+  return !!currentDeviceExecution()?.capabilities.filesystem
+    || isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile());
+}
+
+function dbKey(userId?: string | null): string {
+  return `drama_projects:${safeUserId(userId)}`;
+}
+
+function listDramaProjectsFromDb(userId?: string | null): DramaProject[] {
+  try {
+    const row = db.prepare('SELECT value FROM app_config WHERE key = ?').get(dbKey(userId)) as { value?: string } | undefined;
+    if (!row?.value) return [];
+    const parsed = JSON.parse(row.value) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .map((item) => normalizeDramaProject(item))
+      .filter((item): item is DramaProject => !!item)
+      .slice(0, 100);
+  } catch {
+    return [];
+  }
+}
+
+function saveDramaProjectsToDb(userId: string | null | undefined, projects: DramaProject[]): void {
+  const body = JSON.stringify(projects);
+  if (Buffer.byteLength(body, 'utf8') > DRAMA_FILE_MAX_BYTES) {
+    throw new Error('剧集项目数据超过 12MB，请减少内嵌图片或拆分作品');
+  }
+  db.prepare(
+    `INSERT INTO app_config (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  ).run(dbKey(userId), body, Date.now());
 }
 
 export function listDramaProjects(userId?: string | null): DramaProject[] {
+  if (useControlPlaneStore()) return listDramaProjectsFromDb(userId);
   const { file } = dramaProjectsPath(userId);
   if (!fs.existsSync(file)) return [];
   try {
@@ -44,6 +84,10 @@ export function saveDramaProjects(userId: string | null | undefined, projects: u
   for (const raw of projects.slice(0, 100)) {
     const project = normalizeDramaProject(raw as Partial<DramaProject>);
     if (project) normalized.push(project);
+  }
+  if (useControlPlaneStore()) {
+    saveDramaProjectsToDb(userId, normalized);
+    return normalized;
   }
   const { dir, file } = dramaProjectsPath(userId);
   fs.mkdirSync(dir, { recursive: true });

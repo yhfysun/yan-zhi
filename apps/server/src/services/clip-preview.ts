@@ -16,10 +16,14 @@
 //   · 字幕图层本版不叠加（字幕在 ASS 里按整段时间渲染，单帧叠加要复制一遍 ASS 逻辑，
 //     容易与导出漂移）。字幕的核对走"出预览档"（低码率整段渲染，见 render preview=true）。
 
-import path from 'node:path';
-import { tmpdir } from 'node:os';
-import { mkdir, rm, readFile, writeFile } from 'node:fs/promises';
 import { runCmd } from './exec-cmd.js';
+import {
+  cleanupTempWorkDir,
+  makeTempWorkDir,
+  readAdapterBuffer,
+  writeAdapterText,
+} from './platform-files.js';
+import { joinAnyPath } from './path-any.js';
 import { MASK_KEYS, overlayAnchorOf, speedCurveOutToSrc, sampleLayerKfs, type LayerKfPoint } from '@yan-zhi/shared';
 import { assembleSegmentChain, overlayLayerChain, segmentDuration, trimmedSourceLength } from './clip-render.js';
 import { flattenMaskPath, polygonAlphaExpr } from './clip-mask.js';
@@ -134,11 +138,10 @@ export async function renderPreviewFrame(input: PreviewFrameInput): Promise<Prev
   const keyFilterOf = (id: string) => MASK_KEYS.find((k) => k.id === id)?.filter || null;
   // 路径蒙版（P1-4）：与导出同一套烘焙逻辑（多边形表达式 → 黑白 PNG），
   // 段滤镜再用 movie+alphamerge 当 alpha —— 预览与成片口径一致。
-  const workDir = path.join(tmpdir(), `yz-prev-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`);
+  const workDir = await makeTempWorkDir('prev');
   let maskFile: string | undefined;
   if (seg.mask?.path && seg.mask.path.points.length >= 3) {
-    await mkdir(workDir, { recursive: true });
-    maskFile = path.join(workDir, 'mask.png');
+    maskFile = joinAnyPath(workDir, 'mask.png');
     const me = polygonAlphaExpr(flattenMaskPath(seg.mask.path, W, H));
     const g = await runCmd(ffmpeg, ['-y', '-v', 'error', '-f', 'lavfi', '-i', `color=c=black:s=${W}x${H}:r=1:d=1`,
       '-vf', `format=gray,geq=lum='${me}'`, '-frames:v', '1', maskFile], { timeoutMs: 60000, maxBuffer: 8 * 1024 * 1024 });
@@ -147,19 +150,16 @@ export async function renderPreviewFrame(input: PreviewFrameInput): Promise<Prev
   // HSL 分色（P1-6）：与导出同一套生成逻辑（色带 → .cube → lut3d）
   let hslFile: string | undefined;
   if (seg.hsl?.bands.length) {
-    await mkdir(workDir, { recursive: true });
-    hslFile = path.join(workDir, 'hsl.cube');
-    await writeFile(hslFile, hslCube(seg.hsl.bands), 'utf8');
+    hslFile = joinAnyPath(workDir, 'hsl.cube');
+    await writeAdapterText(hslFile, hslCube(seg.hsl.bands));
   }
   // ★★★ 预览与导出**共用同一份装配层**（vf / 垫黑底 fc 二选一）—— 这是"预览所见即导出所得"的唯一保证
   const chain = assembleSegmentChain({ seg, segDur, isImage, W, H, fps, keyFilterOf, ...(maskFile ? { maskFile } : {}), ...(hslFile ? { hslFile } : {}) });
   // 播放头时刻生效的画中画（叠加在段画面之上）
   const activeOverlays = (project.overlays || []).filter((o) => o.end > o.start && input.timeSec >= o.start && input.timeSec < o.end);
 
-  const outPng = path.join(workDir, 'frame.png');
+  const outPng = joinAnyPath(workDir, 'frame.png');
   try {
-    await mkdir(workDir, { recursive: true });
-
     // 段内时间 → 素材内的真实时间：曲线变速走非线性映射，恒定倍速走线性
     const inSource = loc.srcOffset;
 
@@ -183,7 +183,7 @@ export async function renderPreviewFrame(input: PreviewFrameInput): Promise<Prev
     if (!r.ok) {
       return { ok: false, error: `取帧失败：${(r.stderr || r.error || '').slice(-300)}`, segmentIndex: loc.segIndex + 1 };
     }
-    let png: Buffer = await readFile(outPng);
+    let png: Buffer = await readAdapterBuffer(outPng);
     if (!png.length) return { ok: false, error: '取帧产物为空' };
 
     // 画中画：把生效中的叠加层合成到该帧上（与导出同一套 anchor/scale 口径）
@@ -201,7 +201,7 @@ export async function renderPreviewFrame(input: PreviewFrameInput): Promise<Prev
   } catch (e: unknown) {
     return { ok: false, error: `取帧异常：${e instanceof Error ? e.message : String(e)}` };
   } finally {
-    try { await rm(workDir, { recursive: true, force: true }); } catch { /* 清理失败不影响结果 */ }
+    await cleanupTempWorkDir(workDir);
   }
 }
 
@@ -225,7 +225,7 @@ async function compositeOverlaysOnFrame(
   timelineSec: number,
   workDir: string,
 ): Promise<Buffer> {
-  const outPng = path.join(workDir, 'frame-pip.png');
+  const outPng = joinAnyPath(workDir, 'frame-pip.png');
   const args: string[] = ['-y', '-v', 'error', '-i', basePng];
   const fc: string[] = [];
   let prev = '0:v';
@@ -265,7 +265,7 @@ async function compositeOverlaysOnFrame(
   const r = await runCmd(ffmpeg, args, { timeoutMs: 60000, maxBuffer: 8 * 1024 * 1024 });
   if (!r.ok) return Buffer.alloc(0);
   try {
-    return await readFile(outPng);
+    return await readAdapterBuffer(outPng);
   } catch {
     return Buffer.alloc(0);
   }

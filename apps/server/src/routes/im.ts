@@ -396,87 +396,73 @@ router.post('/inbound/feishu', async (req: Request, res: Response) => {
   const nonce = String(req.headers['x-lark-request-nonce'] || '');
   const signature = String(req.headers['x-lark-signature'] || '');
   const encrypt = body.encrypt ? String(body.encrypt) : '';
-
+  const connectors = db.prepare(
+    "SELECT * FROM im_connector WHERE provider = 'feishu' AND enabled = 1",
+  ).all() as any[];
+  if (!connectors.length) {
+    res.status(503).json({ error: '尚未启用飞书连接器' });
+    return;
+  }
+  const bodyToken = String(body.token || body.header?.token || '').trim();
+  let target: any = null;
+  for (const connector of connectors) {
+    const config = readImConnectorConfig(connector);
+    const token = String(config.verificationToken || config.verification_token || '');
+    if (!token) continue;
+    const headerMatches = !!timestamp && !!nonce && !!signature
+      && safeEqual(feishuSignature(token, timestamp, nonce, encrypt, JSON.stringify(body)), signature);
+    const tokenMatches = !!bodyToken && safeEqual(token, bodyToken);
+    if (headerMatches || tokenMatches) {
+      target = connector;
+      break;
+    }
+  }
+  if (!target) {
+    res.status(401).json({ error: '飞书签名或 verification token 校验失败' });
+    return;
+  }
   if (body.type === 'url_verification') {
     res.json({ challenge: body.challenge });
     return;
   }
-
-  if (timestamp && nonce && signature) {
-    const connectors = db.prepare(
-      "SELECT * FROM im_connector WHERE provider = 'feishu' AND enabled = 1",
-    ).all() as any[];
-    let verified = false;
-    for (const connector of connectors) {
-      const config = readImConnectorConfig(connector);
-      const token = config.verificationToken || config.verification_token;
-      if (!token) continue;
-      const expected = feishuSignature(token, timestamp, nonce, encrypt, JSON.stringify(body));
-      if (safeEqual(expected, signature)) {
-        verified = true;
-        void handleImInbound(connector.id, connector.user_id, 'feishu', body).catch((error) => {
-          logger.error('[im] 飞书入站处理异常:', error);
-        });
-        break;
-      }
-    }
-    if (!verified) {
-      res.status(401).json({ error: '飞书签名校验失败' });
-      return;
-    }
-  } else {
-    // 无签名头（非加密事件模式）：用首个启用的飞书连接器兜底
-    const first = db.prepare(
-      "SELECT id, user_id FROM im_connector WHERE provider = 'feishu' AND enabled = 1 ORDER BY created_at ASC LIMIT 1",
-    ).get() as any;
-    void handleImInbound(first?.id, first?.user_id, 'feishu', body).catch((error) => {
-      logger.error('[im] 飞书入站处理异常:', error);
-    });
-  }
+  void handleImInbound(target.id, target.user_id, 'feishu', body).catch((error) => {
+    logger.error('[im] 飞书入站处理异常:', error);
+  });
   res.json({ code: 0, msg: 'success' });
 });
 
 // GET /api/im/inbound/wechat  企业微信 URL 验证（明文 / 加密两种模式）
 router.get('/inbound/wechat', (req: Request, res: Response) => {
   const { msg_signature, timestamp, nonce, echostr } = req.query as Record<string, string>;
-  const connector = findWechatConnector();
-  const config = connector?.config || {};
-  const token = config.token || '';
-  const aesKey = config.encodingAesKey || config.encodingAESKey || '';
-
-  if (!token) {
-    res.type('text/plain').send(echostr || '');
+  const connectors = findWechatConnectors();
+  if (!connectors.length) {
+    res.status(503).type('text/plain').send('connector disabled');
     return;
   }
-
-  if (aesKey) {
-    // 加密模式：签名含 echostr，且 echostr 需 AES 解密
-    if (!msg_signature || !timestamp || !nonce || !echostr) {
-      res.status(400).send('missing params');
-      return;
-    }
-    if (!safeEqual(wechatMsgSignature(token, timestamp, nonce, echostr), msg_signature)) {
-      res.status(401).send('signature mismatch');
-      return;
-    }
-    try {
-      res.type('text/plain').send(wechatDecrypt(aesKey, echostr));
-    } catch {
-      res.status(400).send('decrypt failed');
-    }
+  if (!msg_signature || !timestamp || !nonce || !echostr) {
+    res.status(401).send('signature required');
     return;
   }
-
-  // 明文模式：签名不含 echostr，直接原样回显
-  if (msg_signature && timestamp && nonce && echostr) {
+  for (const connector of connectors) {
+    const config = connector.config || {};
+    const token = String(config.token || '');
+    if (!token) continue;
+    const aesKey = String(config.encodingAesKey || config.encodingAESKey || '');
+    if (aesKey) {
+      if (!safeEqual(wechatMsgSignature(token, timestamp, nonce, echostr), msg_signature)) continue;
+      try {
+        res.type('text/plain').send(wechatDecrypt(aesKey, echostr));
+      } catch {
+        res.status(400).send('decrypt failed');
+      }
+      return;
+    }
     if (safeEqual(wechatSignature(token, timestamp, nonce), msg_signature)) {
       res.type('text/plain').send(echostr);
       return;
     }
-    res.status(401).send('signature mismatch');
-    return;
   }
-  res.type('text/plain').send(echostr || '');
+  res.status(401).send('signature mismatch');
 });
 
 // POST /api/im/inbound/wechat  企业微信回调（XML，可能加密），原始 body 读取
@@ -485,77 +471,111 @@ router.post(
   express.raw({ type: () => true, limit: '2mb' }),
   (req: Request, res: Response) => {
     const raw = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body || '');
-    const connector = findWechatConnector();
-    const config = connector?.config || {};
-    const token = config.token || '';
-    const aesKey = config.encodingAesKey || config.encodingAESKey || '';
+    const connectors = findWechatConnectors();
+    if (!connectors.length) {
+      res.status(503).type('text/plain').send('connector disabled');
+      return;
+    }
+    const q = req.query as Record<string, string>;
+    const timestamp = q.timestamp || xmlTag(raw, 'TimeStamp');
+    const nonce = q.nonce || xmlTag(raw, 'Nonce');
+    const msgSignature = q.msg_signature || xmlTag(raw, 'MsgSignature');
 
     // 加密模式：先校验签名（含 Encrypt），再 AES 解密得到内层 XML
-    if (aesKey) {
-      const encrypt = xmlTag(raw, 'Encrypt');
-      if (!encrypt) {
-        res.type('text/plain').send('success');
+    const encrypt = xmlTag(raw, 'Encrypt');
+    if (encrypt) {
+      if (!timestamp || !nonce || !msgSignature) {
+        res.status(401).send('signature required');
         return;
       }
-      const q = req.query as Record<string, string>;
-      const timestamp = q.timestamp || xmlTag(raw, 'TimeStamp');
-      const nonce = q.nonce || xmlTag(raw, 'Nonce');
-      const msgSignature = q.msg_signature || xmlTag(raw, 'MsgSignature');
-      if (token && msgSignature && !safeEqual(wechatMsgSignature(token, timestamp, nonce, encrypt), msgSignature)) {
-        res.status(401).send('signature mismatch');
-        return;
-      }
-      try {
-        const xml = wechatDecrypt(aesKey, encrypt);
-        const parsed = parseWechatInbound(xml);
-        if (connector?.id) {
+      for (const connector of connectors) {
+        const config = connector.config || {};
+        const token = String(config.token || '');
+        const aesKey = String(config.encodingAesKey || config.encodingAESKey || '');
+        if (!token || !aesKey) continue;
+        if (!safeEqual(wechatMsgSignature(token, timestamp, nonce, encrypt), msgSignature)) continue;
+        try {
+          const xml = wechatDecrypt(aesKey, encrypt);
+          const parsed = parseWechatInbound(xml);
           void handleWechatInbound(connector.id, connector.user_id, parsed).catch((error) => {
             logger.error('[im] 企业微信入站处理异常:', error);
           });
+          saveInboundEvent(connector.id, 'wechat', parsed);
+        } catch {
+          res.status(400).send('decrypt failed');
+          return;
         }
-      } catch {
-        // 解密失败不阻塞返回（企业微信会重试）
+        res.type('text/plain').send('success');
+        return;
       }
-      res.type('text/plain').send('success');
+      res.status(401).send('signature mismatch');
       return;
     }
 
     // 明文模式：body 即内层 XML
-    if (raw && raw.includes('<xml>')) {
-      const parsed = parseWechatInbound(raw);
-      if (connector?.id) {
+    if (!timestamp || !nonce || !msgSignature) {
+      res.status(401).send('signature required');
+      return;
+    }
+    for (const connector of connectors) {
+      const config = connector.config || {};
+      const token = String(config.token || '');
+      if (!token || !safeEqual(wechatSignature(token, timestamp, nonce), msgSignature)) continue;
+      if (raw && raw.includes('<xml>')) {
+        const parsed = parseWechatInbound(raw);
         void handleWechatInbound(connector.id, connector.user_id, parsed).catch((error) => {
           logger.error('[im] 企业微信入站处理异常:', error);
         });
+        saveInboundEvent(connector.id, 'wechat', parsed);
+      } else {
+        saveInboundEvent(connector.id, 'wechat', {});
       }
+      res.type('text/plain').send('success');
+      return;
     }
-    saveInboundEvent(connector?.id, 'wechat', raw ? parseWechatInbound(raw) : {});
-    res.type('text/plain').send('success');
+    res.status(401).send('signature mismatch');
   },
 );
 
-function findWechatConnector() {
-  const row = db.prepare(
-    "SELECT * FROM im_connector WHERE provider = 'wechat' AND enabled = 1 ORDER BY created_at ASC LIMIT 1",
-  ).get() as any;
-  if (!row) return null;
-  return {
+function findWechatConnectors(): Array<{ id: string; user_id: string; config: Record<string, any> }> {
+  const rows = db.prepare(
+    "SELECT * FROM im_connector WHERE provider = 'wechat' AND enabled = 1 ORDER BY created_at ASC",
+  ).all() as any[];
+  return rows.map((row) => ({
     id: row.id,
     user_id: row.user_id,
     config: readImConnectorConfig(row),
-  };
+  }));
+}
+
+function findWechatPersonalByBridgeToken(token: string): any | null {
+  const rows = db.prepare(
+    "SELECT * FROM im_connector WHERE provider = 'wechat-personal' AND enabled = 1",
+  ).all() as any[];
+  return rows.find((row) => {
+    try {
+      return readImConnectorConfig(row)?.bridgeToken === token;
+    } catch {
+      return false;
+    }
+  }) || null;
 }
 
 // POST /api/im/inbound/wechat-personal  个人微信 ClawBot webhook（JSON）
 router.post('/inbound/wechat-personal', (req: Request, res: Response) => {
-  const row = db.prepare(
-    "SELECT * FROM im_connector WHERE provider = 'wechat-personal' AND enabled = 1 ORDER BY created_at ASC LIMIT 1",
-  ).get() as any;
-  if (row) {
-    void handleWechatPersonalInbound(row.id, row.user_id, req.body || {}).catch((error) => {
-      logger.error('[im] 个人微信入站处理异常:', error);
-    });
+  const token = String(req.headers['x-bridge-token'] || '');
+  if (!token) {
+    res.status(401).json({ error: 'missing_bridge_token' });
+    return;
   }
+  const row = findWechatPersonalByBridgeToken(token);
+  if (!row) {
+    res.status(401).json({ error: 'invalid_bridge_token' });
+    return;
+  }
+  void handleWechatPersonalInbound(row.id, row.user_id, req.body || {}).catch((error) => {
+    logger.error('[im] 个人微信入站处理异常:', error);
+  });
   res.json({ code: 0, msg: 'success' });
 });
 
@@ -645,16 +665,7 @@ router.post('/bridge/wechat-personal', express.json({ limit: '1mb' }), async (re
     res.status(401).json({ ok: false, error: 'missing_bridge_token' });
     return;
   }
-  const rows = db.prepare(
-    "SELECT * FROM im_connector WHERE provider = 'wechat-personal' AND enabled = 1",
-  ).all() as any[];
-  const row = rows.find((r) => {
-    try {
-      return readImConnectorConfig(r)?.bridgeToken === token;
-    } catch {
-      return false;
-    }
-  });
+  const row = findWechatPersonalByBridgeToken(token);
   if (!row) {
     res.status(401).json({ ok: false, error: 'invalid_bridge_token' });
     return;

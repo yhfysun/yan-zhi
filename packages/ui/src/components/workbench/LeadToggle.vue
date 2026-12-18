@@ -1,14 +1,12 @@
 <!--
-  LeadToggle.vue — 主导方切换按钮（openspec four-mode-workspace 决策 4 / tasks 5e）
+  LeadToggle.vue — 兼容形态切换按钮（工作 / 审查）
 
-  用户拍板 2026-09-16（最终形态）：
-  - **一个图标按钮**，不是分段胶囊；点一下就互换主导方（不做「选同一个白点一下」）
-  - hover 才浮出当前模式名称，平时只占一个图标的宽度
-  - 图标 = 目标形态的图标（点了会切到哪边就显示哪边）：当前 AI → 显示人工侧图标
-  - 右下角悬浮（position:absolute; right:16px; bottom:16px），不占布局行
-  - 外部 wrapper pointer-events:none，仅按钮本身可点（不挡内容交互）
-  - 办公模式不渲染（由父级 v-if 控制）
-  - 切换只改 lead（chatPlacement 重排），终端/编辑器/会话全部保活（v-show）
+  - 形态（Form）：工作 = 大模型执行；审查 = 人工审查大模型的工作结果。
+  - 默认全局隐藏（由顶栏 WorkspaceModeSwitch 承担唯一入口，避免同页两个切换器）。
+  - 保留单图标按钮作为兼容入口；点一下就互换形态。
+  - 图标 = 目标形态的图标（当前工作 → 显示审查图标，反之显示工作图标）。
+  - 右下角悬浮（position:absolute; right:16px; bottom:16px），不占布局行。
+  - 历史 prop 值仍为 'ai' | 'human'：ai = 工作，human = 审查。
 -->
 <template>
   <div class="lead-toggle-wrap">
@@ -19,8 +17,7 @@
       :aria-label="hint"
       @click="toggle"
     >
-      <el-icon :size="15"><component :is="nextIcon" /></el-icon>
-      <span class="lead-fab-state">{{ currentShort }}</span>
+      <component :is="nextIcon" :size="15" :stroke-width="2.1" />
       <span class="lead-fab-tip">{{ nextLabel }}</span>
     </button>
   </div>
@@ -28,62 +25,35 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { MagicStick, Monitor, Grid, Connection } from '@element-plus/icons-vue';
+import { ClipboardCheck, Sparkles } from 'lucide-vue-next';
 import type { AppMode, LeadMode } from '../../stores/mode';
 
 const props = withDefaults(defineProps<{
   modelValue: LeadMode;
-  /** 当前模式：决定措辞（dev=编辑模式 / ops,sec=命令模式） */
-  mode: AppMode;
-}>(), {});
+  /** 当前模式（保留参数以便调用方兼容；视觉文案统一为工作 / 审查） */
+  mode?: AppMode;
+}>(), {
+  mode: 'office',
+});
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: LeadMode): void;
 }>();
 
-/** 人工侧的名称与图标：开发=编辑模式，工作流=运行模式，店铺=工作台模式，办公=人工编辑，运维/安全=命令模式 */
-const humanLabel = computed(() =>
-  props.mode === 'dev' ? '编辑模式'
-    : props.mode === 'wf' ? '运行模式'
-      : props.mode === 'shop' ? '工作台模式'
-        : props.mode === 'office' ? '人工编辑'
-          : '命令模式',
-);
-const humanIcon = computed(() =>
-  props.mode === 'dev' || props.mode === 'office' ? Monitor
-    : props.mode === 'wf' ? Connection
-      : Grid,
-);
-
-/** 按钮显示的是「点了会切到哪里」：当前 ai → 显示人工侧图标，反之显示 AI 图标 */
-const nextLabel = computed(() => (props.modelValue === 'ai' ? humanLabel.value : 'AI 模式'));
-const nextIcon = computed(() => (props.modelValue === 'ai' ? humanIcon.value : MagicStick));
-const currentShort = computed(() =>
-  props.modelValue === 'ai'
-    ? 'AI'
-    : props.mode === 'dev'
-      ? '编辑'
-      : props.mode === 'wf'
-        ? '运行'
-        : props.mode === 'shop'
-          ? '工作台'
-          : '命令',
-);
-
-/** hover 提示：说清当前状态与点击结果 */
-const hint = computed(() =>
-  props.modelValue === 'ai'
-    ? `当前：AI 模式 → 点击切到${humanLabel.value}`
-    : `当前：${humanLabel.value} → 点击切到 AI 模式`,
-);
+const isWork = computed(() => props.modelValue === 'ai');
+const currentLabel = computed(() => (isWork.value ? '工作' : '审查'));
+const nextLabel = computed(() => (isWork.value ? '审查' : '工作'));
+const nextIcon = computed(() => (isWork.value ? ClipboardCheck : Sparkles));
+const hint = computed(() => `当前：${currentLabel.value}形态 → 点击切到${nextLabel.value}`);
 
 function toggle() {
-  emit('update:modelValue', props.modelValue === 'ai' ? 'human' : 'ai');
+  emit('update:modelValue', isWork.value ? 'human' : 'ai');
 }
 </script>
 
 <style scoped>
-/* 外层 wrapper：只定位不拦截事件，按钮本身 pointer-events:auto */
+/* 外层 wrapper：只定位不拦截事件，按钮本身 pointer-events:auto。
+   默认隐藏：顶栏形态切换器是唯一常驻入口，这里只保留兼容挂载能力。 */
 .lead-toggle-wrap {
   display: none;
   position: absolute;
@@ -115,11 +85,11 @@ function toggle() {
 }
 
 .lead-fab:hover {
-  color: var(--color-primary, #4f46e5);
-  border-color: color-mix(in srgb, var(--color-primary, #4f46e5) 45%, transparent);
+  color: var(--color-primary, #2563eb);
+  border-color: color-mix(in srgb, var(--color-primary, #2563eb) 45%, transparent);
 }
 
-/* 名称：默认隐藏，hover 时向上浮出 */
+/* 名称：默认隐藏，hover / focus 时浮出 */
 .lead-fab-tip {
   position: absolute;
   right: 0;
@@ -138,12 +108,10 @@ function toggle() {
   pointer-events: none;
   transition: opacity 0.15s ease, transform 0.15s ease;
 }
-.lead-fab-state { display: none; }
 
 .lead-fab:hover .lead-fab-tip,
 .lead-fab:focus-visible .lead-fab-tip {
   opacity: 1;
   transform: translateY(0);
 }
-
 </style>

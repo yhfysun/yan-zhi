@@ -22,10 +22,19 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import { authMiddleware } from '../auth.js';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { isAllowedPathForUser } from '../services/allowed-roots.js';
 import { dataDir } from '../db.js';
 import { detectRunningDs, startProvision, getProvisionState } from '../services/onlyoffice-install.js';
+import {
+  executionProfileForRequest,
+  getExecutionProfile,
+  hostedRemoteTargetDeniedReason,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from '../execution-profile.js';
 
 const router = Router();
 
@@ -65,6 +74,68 @@ function trimSlash(s: string): string {
   return String(s || '').trim().replace(/\/+$/, '');
 }
 
+function privateOrReservedAddress(addr: string): boolean {
+  const raw = String(addr || '').trim().toLowerCase();
+  const ip = raw.replace(/^::ffff:/, '');
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 0
+      || a === 10
+      || a === 127
+      || (a === 100 && b >= 64 && b <= 127)
+      || (a === 169 && b === 254)
+      || (a === 172 && b >= 16 && b <= 31)
+      || (a === 192 && b === 168)
+      || a >= 224;
+  }
+  if (isIP(ip) === 6) {
+    return ip === '::'
+      || ip === '::1'
+      || ip.startsWith('fe8')
+      || ip.startsWith('fe9')
+      || ip.startsWith('fea')
+      || ip.startsWith('feb')
+      || ip.startsWith('fc')
+      || ip.startsWith('fd')
+      || ip.startsWith('ff');
+  }
+  return false;
+}
+
+/** 托管版 OnlyOffice 目标校验：拒绝回环、私网、链路本地与云元数据，并在 DNS 后复查。 */
+export async function validateHostedHttpUrl(
+  raw: string,
+  label: string,
+  profile: ExecutionProfile = getExecutionProfile(),
+): Promise<string | null> {
+  if (!isHostedNetworkProfile(profile)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return `${label} 不是合法 URL`;
+  }
+  if (!['http:', 'https:'].includes(parsed.protocol)) return `${label} 只允许 http/https`;
+  if (parsed.username || parsed.password) return `${label} 不允许携带用户名/密码`;
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const denied = hostedRemoteTargetDeniedReason(host);
+  if (denied) return `${label}：${denied}`;
+  if (privateOrReservedAddress(host)) return `${label} 禁止连接回环/私网/链路本地/云元数据地址：${host}`;
+  if (!isIP(host)) {
+    try {
+      const addrs = await lookup(host, { all: true, verbatim: true });
+      for (const row of addrs) {
+        if (privateOrReservedAddress(row.address) || hostedRemoteTargetDeniedReason(row.address)) {
+          return `${label} 域名解析到受限地址（${row.address}），已拒绝`;
+        }
+      }
+    } catch {
+      return `${label} 域名无法解析：${host}`;
+    }
+  }
+  return null;
+}
+
 /** 文件级稳定 key：路径 + 修改时间，改过就换，逼 DS 重新拉取 */
 function docKey(p: string): string {
   let mtime = 0;
@@ -80,7 +151,7 @@ router.get('/config', authMiddleware, (_req: Request, res: Response) => {
   res.json({ data: { enabled: cfg.enabled, serverUrl: cfg.serverUrl, reachableHost: cfg.reachableHost, hasJwtSecret: !!cfg.jwtSecret } });
 });
 
-router.post('/config', authMiddleware, (req: Request, res: Response) => {
+router.post('/config', authMiddleware, async (req: Request, res: Response) => {
   const body = (req.body || {}) as Partial<OoConfig>;
   const cur = readConfig();
   const next: OoConfig = {
@@ -91,8 +162,13 @@ router.post('/config', authMiddleware, (req: Request, res: Response) => {
     dsJwt: cur.dsJwt,
   };
   if (next.enabled) {
+    const profile = executionProfileForRequest(isLoopbackRequest(req));
     if (!/^https?:\/\//i.test(next.serverUrl)) { res.status(400).json({ error: '启用需填写 DS 服务地址（http(s)://…）' }); return; }
     if (!/^https?:\/\//i.test(next.reachableHost)) { res.status(400).json({ error: '启用需填写 DS 可访问的本服务地址（reachableHost）' }); return; }
+    const serverDenied = await validateHostedHttpUrl(next.serverUrl, 'serverUrl', profile);
+    if (serverDenied) { res.status(403).json({ error: serverDenied, code: 'HOSTED_OUTBOUND_TARGET_DENIED' }); return; }
+    const callbackDenied = await validateHostedHttpUrl(next.reachableHost, 'reachableHost', profile);
+    if (callbackDenied) { res.status(403).json({ error: callbackDenied, code: 'HOSTED_OUTBOUND_TARGET_DENIED' }); return; }
   }
   try {
     writeConfig(next);
@@ -103,9 +179,18 @@ router.post('/config', authMiddleware, (req: Request, res: Response) => {
 });
 
 // 服务端代理健康探测：避开浏览器直连 DS 的 CORS / 混合内容问题。
-router.get('/status', authMiddleware, async (_req: Request, res: Response) => {
+router.get('/status', authMiddleware, async (req: Request, res: Response) => {
   const cfg = readConfig();
   if (!cfg.enabled || !cfg.serverUrl) { res.json({ data: { enabled: cfg.enabled, ok: false, detail: '未启用或未配置地址' } }); return; }
+  const denied = await validateHostedHttpUrl(
+    cfg.serverUrl,
+    'serverUrl',
+    executionProfileForRequest(isLoopbackRequest(req)),
+  );
+  if (denied) {
+    res.status(403).json({ data: { enabled: true, ok: false, detail: denied }, error: denied, code: 'HOSTED_OUTBOUND_TARGET_DENIED' });
+    return;
+  }
   try {
     const ctl = new AbortController();
     const t = setTimeout(() => ctl.abort(), 4000);
@@ -136,7 +221,14 @@ function persistAutoReady(serverUrl: string, reachableHost: string, sharedSecret
 
 // POST /enable —— 前端唯一入口。秒查复用现成 DS；没找到则起一次无损检测，前端转 /state 轮询。
 // ★ 绝不安装任何东西（不装 Docker、不静默装引擎）；needInstall 时由前端在用户确认后另行处理。
-router.post('/enable', authMiddleware, async (_req: Request, res: Response) => {
+router.post('/enable', authMiddleware, async (req: Request, res: Response) => {
+  if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+    res.status(403).json({
+      error: '网络版不会探测服务器本机端口。请手动填写外部 OnlyOffice 地址，且不得指向后端宿主机、私网或云元数据。',
+      code: 'HOSTED_LOCAL_ENGINE_PROBE_DISABLED',
+    });
+    return;
+  }
   try {
     const found = await detectRunningDs();
     if (found) { persistAutoReady(found.serverUrl, found.reachableHost, false); res.json({ data: { ready: true, method: 'reuse' } }); return; }
@@ -146,10 +238,22 @@ router.post('/enable', authMiddleware, async (_req: Request, res: Response) => {
 });
 
 // GET /state —— 轮询：已启用直接就绪；否则回报无损检测结果（复用 / 需要安装）。
-router.get('/state', authMiddleware, async (_req: Request, res: Response) => {
+router.get('/state', authMiddleware, async (req: Request, res: Response) => {
   const cfg = readConfig();
   if (cfg.enabled && cfg.serverUrl) {
     res.json({ data: { ready: true, enabled: true, serverUrl: cfg.serverUrl, message: '引擎已启用' } });
+    return;
+  }
+  if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+    res.json({
+      data: {
+        ready: false,
+        enabled: false,
+        detecting: false,
+        needInstall: false,
+        message: '网络版不探测宿主端口；请手动配置外部 OnlyOffice 服务地址。',
+      },
+    });
     return;
   }
   const st = getProvisionState();
@@ -189,13 +293,14 @@ router.post('/doc-config', authMiddleware, (req: Request, res: Response) => {
   const ext = path.extname(p).toLowerCase();
   const documentType = EXT_TYPE[ext];
   if (!documentType) { res.status(400).json({ error: `不支持的格式：${ext || '未知'}` }); return; }
-  if (!isAllowedPathForUser(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
+  if (!isAllowedPathForUser(userId, p, executionProfile)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
   try { if (!fs.statSync(p).isFile()) { res.status(404).json({ error: '文件不存在' }); return; } }
   catch { res.status(404).json({ error: '文件不存在' }); return; }
 
   const base = trimSlash(cfg.reachableHost);
   // 访问令牌：DS 拉文件 / 回调保存都靠它（短期、含路径与身份）。
-  const token = jwt.sign({ userId, username, path: p, mode: 'edit' }, cfg.jwtSecret, { expiresIn: '8h' });
+  const token = jwt.sign({ userId, username, path: p, mode: 'edit', executionProfile }, cfg.jwtSecret, { expiresIn: '8h' });
 
   const config: any = {
     document: {
@@ -224,13 +329,17 @@ router.post('/doc-config', authMiddleware, (req: Request, res: Response) => {
 // ===== DS 侧端点（无会话，token 鉴权）=====
 
 /** 校验 DS 传回的 token，返回载荷或 null。 */
-function verifyAccess(req: Request): { userId: string; path: string } | null {
+function verifyAccess(req: Request): { userId: string; path: string; executionProfile: ExecutionProfile } | null {
   const cfg = readConfig();
   if (!cfg.jwtSecret) return null;
   try {
     const payload = jwt.verify(String(req.params.token || ''), cfg.jwtSecret) as any;
     if (!payload?.userId || !payload?.path) return null;
-    return { userId: payload.userId, path: payload.path };
+    const executionProfile: ExecutionProfile = payload.executionProfile === 'hosted_network'
+      || payload.executionProfile === 'local_desktop'
+      ? payload.executionProfile
+      : getExecutionProfile();
+    return { userId: payload.userId, path: payload.path, executionProfile };
   } catch {
     return null;
   }
@@ -240,7 +349,7 @@ function verifyAccess(req: Request): { userId: string; path: string } | null {
 router.get('/file/:token', async (req: Request, res: Response) => {
   const v = verifyAccess(req);
   if (!v) { res.status(401).json({ error: 'invalid token' }); return; }
-  if (!isAllowedPathForUser(v.userId, v.path)) { res.status(403).json({ error: 'forbidden path' }); return; }
+  if (!isAllowedPathForUser(v.userId, v.path, v.executionProfile)) { res.status(403).json({ error: 'forbidden path' }); return; }
   try { if (!fs.statSync(v.path).isFile()) { res.status(404).json({ error: 'not found' }); return; } }
   catch { res.status(404).json({ error: 'not found' }); return; }
   res.sendFile(path.resolve(v.path), (err) => { if (err && !res.headersSent) res.status(500).json({ error: 'send failed' }); });
@@ -254,7 +363,15 @@ router.post('/callback/:token', async (req: Request, res: Response) => {
   // 非保存态（编辑中/无改动关闭）：确认即可。
   if (status !== 2 && status !== 6) { res.json({ error: 0 }); return; }
   if (!url) { res.json({ error: 1 }); return; }
-  if (!isAllowedPathForUser(v.userId, v.path)) { res.json({ error: 1 }); return; }
+  if (!isAllowedPathForUser(v.userId, v.path, v.executionProfile)) { res.json({ error: 1 }); return; }
+  if (isHostedNetworkProfile(v.executionProfile)) {
+    const cfg = readConfig();
+    let sameOrigin = false;
+    try { sameOrigin = new URL(url).origin === new URL(cfg.serverUrl).origin; } catch { sameOrigin = false; }
+    if (!sameOrigin) { res.json({ error: 1 }); return; }
+    const denied = await validateHostedHttpUrl(url, 'OnlyOffice 回调下载地址', v.executionProfile);
+    if (denied) { res.json({ error: 1 }); return; }
+  }
 
   try {
     const ctl = new AbortController();

@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>言智 · 工作 / 审查双形态与形态切换按钮原型</title>
+  <style>
+    :root {
+      --bg: #f2f5f3;
+      --surface: #ffffff;
+      --surface-2: #f7faf8;
+      --surface-3: #eef3f0;
+      --ink: #16201d;
+      --muted: #5a6862;
+      --faint: #89968f;
+      --line: #d9e1dd;
+      --line-strong: #c2cdc8;
+      --primary: #0f766e;
+      --primary-soft: #e2f2ee;
+      --primary-ink: #0b5b55;
+      --review: #b45309;
+      --review-soft: #fcf0dd;
+      --danger: #b42318;
+      --danger-soft: #fceceb;
+      --good: #15803d;
+      --good-soft: #e5f5eb;
+      --warn: #a16207;
+      --warn-soft: #fbf1d9;
+      --shadow: 0 1px 2px rgba(15, 30, 26, 0.06), 0 10px 28px rgba(15, 30, 26, 0.05);
+      --mono: "Cascadia Code", "SFMono-Regular", Consolas, monospace;
+      --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    [data-theme="dark"] {
+      --bg: #0d1412;
+      --surface: #141e1b;
+      --surface-2: #192521;
+      --surface-3: #21302b;
+      --ink: #edf4f1;
+      --muted: #a8b7b1;
+      --faint: #7e9089;
+      --line: #2a3934;
+      --line-strong: #3a4c46;
+      --primary: #3bb9a6;
+      --primary-soft: #13332e;
+      --primary-ink: #93e5d8;
+      --review: #f0a43a;
+      --review-soft: #382813;
+      --danger: #f97066;
+      --danger-soft: #3a1d1a;
+      --good: #4ade80;
+      --good-soft: #163322;
+      --warn: #facc15;
+      --warn-soft: #352d12;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 12px 32px rgba(0, 0, 0, 0.22);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      font-size: 13px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    button, select, input { font: inherit; }
+    button { color: inherit; }
+    svg { display: block; }
+    .lucide { width: 14px; height: 14px; stroke-width: 2; }
+    .page-shell { width: min(1440px, 100%); margin: 0 auto; padding: 24px 24px 56px; }
+    .page-head {
+      display: flex; align-items: flex-start; justify-content: space-between; gap: 20px;
+      padding-bottom: 18px; border-bottom: 1px solid var(--line);
+    }
+    .eyebrow { margin: 0 0 6px; color: var(--primary-ink); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0; }
+    h1 { margin: 0; font-size: 26px; line-height: 1.25; letter-spacing: 0; }
+    .subtitle { margin: 8px 0 0; max-width: 760px; color: var(--muted); font-size: 13px; }
+    .head-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; flex: none; }
+    .nav-link, .theme-toggle {
+      display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
+      border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted);
+      font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: none;
+    }
+    .nav-link:hover, .theme-toggle:hover { color: var(--ink); border-color: var(--line-strong); }
+    .section { margin-top: 34px; }
+    .section-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 14px; }
+    .section-head h2 { margin: 0; font-size: 19px; letter-spacing: 0; }
+    .section-head p { margin: 4px 0 0; color: var(--muted); font-size: 12px; max-width: 860px; }
+    .section-tag { color: var(--faint); font: 600 11px var(--mono); flex: none; }
+    .card {
+      background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
+    }
+    .card-pad { padding: 14px; }
+    .card-title { margin: 0; font-size: 13px; font-weight: 700; }
+    .card-sub { margin: 4px 0 0; color: var(--muted); font-size: 11.5px; }
+    .callout {
+      display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px;
+      border: 1px solid var(--line); border-left: 3px solid var(--primary); border-radius: 6px;
+      background: var(--surface-2); color: var(--muted); font-size: 12px;
+    }
+    .callout strong { color: var(--ink); }
+    .callout.warn { border-left-color: var(--review); background: var(--review-soft); }
+    .callout.danger { border-left-color: var(--danger); background: var(--danger-soft); }
+
+    /* ===== 形态切换器（FormStackSwitch）：与 Vue 组件同构 ===== */
+    .form-stack {
+      position: relative; display: inline-grid; width: 42px; height: 34px; padding: 0;
+      border: 1px solid transparent; border-radius: 8px; background: transparent;
+      place-items: center; cursor: pointer; flex: none;
+      transition: background 0.16s ease, border-color 0.16s ease;
+    }
+    .form-stack:hover { background: color-mix(in srgb, var(--primary) 9%, transparent); border-color: color-mix(in srgb, var(--line) 70%, transparent); }
+    .form-stack:focus-visible { outline: 2px solid color-mix(in srgb, var(--primary) 58%, transparent); outline-offset: 2px; }
+    .fs-layer {
+      position: absolute; top: 50%; left: 50%; z-index: 1; display: grid; width: 21px; height: 21px;
+      place-items: center; border: 1px solid color-mix(in srgb, var(--line) 86%, transparent); border-radius: 6px;
+      background: var(--surface); color: var(--muted); box-shadow: 0 1px 2px rgba(15, 30, 26, 0.12);
+      opacity: 0.52; pointer-events: none;
+      transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease, color 0.18s ease,
+        border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+      will-change: transform;
+    }
+    .fs-layer svg { width: 12px; height: 12px; stroke-width: 2.1; }
+    .fs-work, .fs-review { transform: translate(-50%, -50%) translateX(4px) scale(0.86); }
+    .form-stack.is-work .fs-work,
+    .form-stack.is-review .fs-review {
+      z-index: 2; border-color: color-mix(in srgb, var(--primary) 46%, var(--line));
+      background: color-mix(in srgb, var(--primary) 14%, var(--surface)); color: var(--primary);
+      box-shadow: 0 3px 8px color-mix(in srgb, var(--primary) 24%, transparent); opacity: 1;
+      transform: translate(-50%, -50%) translateX(-6px) scale(1);
+    }
+    .form-stack.is-work .fs-review,
+    .form-stack.is-review .fs-work {
+      z-index: 1; opacity: 0.52; transform: translate(-50%, -50%) translateX(6px) scale(0.86);
+    }
+    .form-stack:hover.is-work .fs-work,
+    .form-stack:hover.is-review .fs-review {
+      transform: translate(-50%, -50%) translateX(-7px) scale(1.02);
+    }
+    .form-stack.size-lg { width: 56px; height: 46px; border-radius: 10px; }
+    .form-stack.size-lg .fs-layer { width: 28px; height: 28px; border-radius: 8px; }
+    .form-stack.size-lg .fs-layer svg { width: 16px; height: 16px; }
+    .form-stack.size-lg.is-work .fs-work,
+    .form-stack.size-lg.is-review .fs-review { transform: translate(-50%, -50%) translateX(-9px) scale(1); }
+    .form-stack.size-lg.is-work .fs-review,
+    .form-stack.size-lg.is-review .fs-work { transform: translate(-50%, -50%) translateX(9px) scale(0.86); }
+    .form-stack.is-touch { width: 56px; height: 44px; border-radius: 10px; }
+    .form-stack.is-touch .fs-layer { width: 25px; height: 25px; border-radius: 8px; }
+    .form-stack.is-touch .fs-layer svg { width: 15px; height: 15px; }
+    .form-stack.is-touch.is-work .fs-work,
+    .form-stack.is-touch.is-review .fs-review { transform: translate(-50%, -50%) translateX(-8px) scale(1); }
+    .form-stack.is-touch.is-work .fs-review,
+    .form-stack.is-touch.is-review .fs-work { transform: translate(-50%, -50%) translateX(8px) scale(0.86); }
+
+    .stack-slot { position: relative; display: inline-flex; align-items: center; justify-content: center; overflow: visible; }
+    .fs-tip {
+      position: absolute; top: calc(100% + 8px); left: 50%; z-index: 80;
+      display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px;
+      border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
+      color: var(--muted); box-shadow: 0 6px 18px rgba(15, 30, 26, 0.14);
+      font-size: 11px; line-height: 1.4; white-space: nowrap; pointer-events: none;
+      opacity: 0; transform: translate(-50%, -2px); transition: opacity 0.14s ease, transform 0.14s ease;
+    }
+    .fs-tip b { font-weight: 600; opacity: 0.55; }
+    .fs-tip b.on { color: var(--primary); opacity: 1; }
+    .fs-tip i { font-style: normal; opacity: 0.4; }
+    .form-stack:hover .fs-tip,
+    .form-stack:focus-visible .fs-tip,
+    .force-tip .fs-tip,
+    .force-tip .form-stack .fs-tip { opacity: 1; transform: translate(-50%, 0); }
+    .stack-caption { margin: 8px 0 0; color: var(--muted); font-size: 11px; text-align: center; }
+    .stack-caption strong { color: var(--ink); }
+
+    /* ===== 按钮原型区 ===== */
+    .switch-demo-grid { display: grid; grid-template-columns: 1.25fr 1fr; gap: 14px; }
+    .demo-stack { display: grid; gap: 14px; }
+    .topbar-demo {
+      display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 0 14px;
+      border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow);
+    }
+    .topbar-demo.is-dark { background: #121c19; color: #edf4f1; border-color: #2a3934; --surface: #1a2723; --surface-2: #1f2e29; --ink: #edf4f1; --muted: #9fb0aa; --line: #30423c; --line-strong: #40554e; --primary: #3bb9a6; --primary-soft: #13332e; --primary-ink: #93e5d8; }
+    .brand-dot { width: 26px; height: 26px; border-radius: 7px; background: var(--primary); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 13px; flex: none; }
+    .topbar-pill {
+      display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px;
+      border-radius: 7px; background: var(--surface-2); border: 1px solid var(--line);
+      color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap;
+    }
+    .topbar-pill svg { width: 13px; height: 13px; color: var(--primary); }
+    .topbar-demo .mock-spacer { flex: 1; }
+    .topbar-mini-nav { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11.5px; }
+    .topbar-mini-nav span { padding: 4px 8px; border-radius: 5px; }
+    .topbar-mini-nav span.on { background: var(--primary-soft); color: var(--primary-ink); font-weight: 600; }
+    .topbar-avatar { width: 28px; height: 28px; border-radius: 8px; background: var(--surface-3); display: grid; place-items: center; font-weight: 700; font-size: 11px; color: var(--muted); flex: none; }
+    .topbar-state-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 26px; color: var(--muted); font-size: 11.5px; }
+    .state-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--surface-2); color: var(--ink); font-weight: 600; font-size: 11px; }
+    .state-chip.work { background: var(--primary-soft); color: var(--primary-ink); border-color: color-mix(in srgb, var(--primary) 30%, var(--line)); }
+    .state-chip.review { background: var(--review-soft); color: var(--review); border-color: color-mix(in srgb, var(--review) 30%, var(--line)); }
+
+    .states-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .state-card { display: flex; flex-direction: column; align-items: center; justify-content: flex-start; min-height: 158px; padding: 16px 10px 10px; text-align: center; position: relative; overflow: visible; }
+    .state-card .stack-slot { margin-top: 6px; }
+    .state-label { margin-top: 34px; font-size: 11.5px; font-weight: 700; }
+    .state-card.force-tip .state-label { margin-top: 58px; }
+    .state-desc { margin-top: 2px; color: var(--faint); font-size: 10.5px; line-height: 1.35; }
+    .old-pill {
+      display: inline-flex; align-items: center; gap: 2px; height: 30px; padding: 2px;
+      border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface-3);
+      color: var(--muted); font-size: 10.5px; font-weight: 600; white-space: nowrap;
+    }
+    .old-pill span { display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 7px; border-radius: 6px; }
+    .old-pill span:last-child { background: var(--surface); color: var(--primary-ink); box-shadow: 0 1px 2px rgba(15, 30, 26, 0.1); }
+    .old-pill svg { width: 12px; height: 12px; }
+    .old-strike { position: relative; opacity: 0.68; }
+    .old-strike::after { content: ""; position: absolute; left: -4px; right: -4px; top: 50%; height: 1.5px; background: var(--danger); transform: rotate(-5deg); }
+    .spec-list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+    .spec-item { padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); }
+    .spec-item b { display: block; font-size: 12px; }
+    .spec-item span { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+
+    /* ===== 模式原型区 ===== */
+    .mode-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .mode-chip {
+      display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
+      border: 1px solid var(--line); border-radius: 7px; background: var(--surface);
+      color: var(--muted); cursor: pointer; font-size: 12px; font-weight: 600; white-space: nowrap;
+      transition: border-color 0.14s, color 0.14s, background 0.14s;
+    }
+    .mode-chip svg { width: 14px; height: 14px; }
+    .mode-chip:hover { color: var(--ink); border-color: var(--line-strong); }
+    .mode-chip.active { color: var(--primary-ink); border-color: color-mix(in srgb, var(--primary) 42%, var(--line)); background: var(--primary-soft); }
+    .mode-chip .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+    .mode-chip .dot.ok { background: var(--good); }
+    .mode-chip .dot.partial { background: var(--warn); }
+    .mode-chip .dot.bad { background: var(--danger); }
+    .mode-chip .dot.single { background: var(--faint); }
+    .mode-stage-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0 10px; flex-wrap: wrap; }
+    .mode-stage-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .mode-stage-title h3 { margin: 0; font-size: 16px; }
+    .mode-stage-hint { color: var(--muted); font-size: 11.5px; }
+    .verdict-badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 5px; font-size: 11px; font-weight: 700; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); }
+    .verdict-badge.ok { background: var(--good-soft); color: var(--good); border-color: color-mix(in srgb, var(--good) 30%, var(--line)); }
+    .verdict-badge.partial { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 30%, var(--line)); }
+    .verdict-badge.bad { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 30%, var(--line)); }
+    .verdict-badge.single { background: var(--surface-3); color: var(--muted); }
+
+    .mock-app {
+      display: flex; flex-direction: column; height: 620px; min-height: 520px; overflow: hidden;
+      border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); box-shadow: var(--shadow);
+    }
+    .mock-titlebar {
+      display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 0 12px;
+      border-bottom: 1px solid var(--line); background: var(--surface); flex: none;
+    }
+    .mock-brand { width: 24px; height: 24px; border-radius: 6px; background: var(--primary); color: #fff; display: grid; place-items: center; font-size: 12px; font-weight: 800; }
+    .mock-mode-pill {
+      display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 9px;
+      border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2);
+      font-size: 12px; font-weight: 700; color: var(--ink); white-space: nowrap;
+    }
+    .mock-mode-pill svg { width: 14px; height: 14px; color: var(--primary); }
+    .mock-titlebar .mock-spacer { flex: 1; }
+    .single-form-badge { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border: 1px dashed var(--line-strong); border-radius: 6px; color: var(--muted); font-size: 11px; background: var(--surface-2); white-space: nowrap; }
+    .mock-nav-dot { width: 26px; height: 26px; border-radius: 6px; background: var(--surface-2); border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); }
+    .mock-nav-dot svg { width: 13px; height: 13px; }
+    .mock-body { flex: 1; min-height: 0; padding: 12px; overflow: auto; }
+    .mock-statusbar {
+      display: flex; align-items: center; gap: 12px; justify-content: space-between; min-height: 30px;
+      padding: 0 12px; border-top: 1px solid var(--line); background: var(--surface);
+      color: var(--muted); font-size: 11px; flex: none;
+    }
+    .mock-statusbar b { color: var(--ink); font-weight: 600; }
+
+    /* 通用 mock 布局与组件 */
+    .mg-2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 36%); gap: 10px; height: 100%; min-height: 0; }
+    .mg-3 { display: grid; grid-template-columns: 210px minmax(0, 1fr) 230px; gap: 10px; height: 100%; min-height: 0; }
+    .mg-review { display: grid; grid-template-columns: 214px minmax(0, 1fr) 236px; gap: 10px; height: 100%; min-height: 0; }
+    .pane { display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); overflow: hidden; }
+    .pane-head { display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 10px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 11px; font-weight: 700; flex: none; }
+    .pane-head .grow { flex: 1; }
+    .pane-head strong { color: var(--ink); font-size: 12px; }
+    .pane-body { flex: 1; min-height: 0; padding: 10px; overflow: auto; }
+    .pane-body.tight { padding: 7px; }
+    .pane-foot { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-top: 1px solid var(--line); flex: none; }
+    .badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 10.5px; font-weight: 600; white-space: nowrap; }
+    .badge.primary { background: var(--primary-soft); color: var(--primary-ink); border-color: color-mix(in srgb, var(--primary) 28%, var(--line)); }
+    .badge.review { background: var(--review-soft); color: var(--review); border-color: color-mix(in srgb, var(--review) 28%, var(--line)); }
+    .badge.ok { background: var(--good-soft); color: var(--good); border-color: color-mix(in srgb, var(--good) 28%, var(--line)); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 28%, var(--line)); }
+    .badge.bad { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 28%, var(--line)); }
+    .mock-btn {
+      display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 28px; padding: 0 9px;
+      border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface); color: var(--ink);
+      font-size: 11px; font-weight: 600; cursor: default; white-space: nowrap;
+    }
+    .mock-btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .mock-btn.review { background: var(--review); border-color: var(--review); color: #fff; }
+    .mock-btn.danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 40%, var(--line)); background: var(--danger-soft); }
+    .mock-btn.ghost { background: transparent; }
+    .mock-btn.sm { min-height: 24px; padding: 0 7px; font-size: 10.5px; }
+    .btn-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+    .mock-input { display: flex; align-items: center; min-height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); color: var(--faint); font-size: 11.5px; }
+    .mock-input.strong { color: var(--ink); }
+    .chat-msg { display: flex; gap: 8px; margin-bottom: 10px; }
+    .chat-avatar { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; flex: none; font-size: 10px; font-weight: 800; }
+    .chat-avatar.user { background: var(--surface-3); color: var(--muted); }
+    .chat-avatar.agent { background: var(--primary-soft); color: var(--primary-ink); }
+    .chat-avatar.review { background: var(--review-soft); color: var(--review); }
+    .chat-bubble { flex: 1; min-width: 0; padding: 8px 9px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); font-size: 11.5px; color: var(--muted); }
+    .chat-bubble strong { color: var(--ink); }
+    .chat-bubble.user-bubble { background: var(--primary-soft); border-color: color-mix(in srgb, var(--primary) 22%, var(--line)); color: var(--ink); }
+    .step-line { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-bottom: 1px dashed var(--line); font-size: 11.5px; color: var(--muted); }
+    .step-line:last-child { border-bottom: 0; }
+    .step-dot { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; flex: none; font-size: 9px; font-weight: 700; background: var(--surface-3); color: var(--muted); margin-top: 1px; }
+    .step-dot.done { background: var(--good-soft); color: var(--good); }
+    .step-dot.run { background: var(--primary-soft); color: var(--primary-ink); }
+    .step-dot.review { background: var(--review-soft); color: var(--review); }
+    .step-line b { color: var(--ink); }
+    .q-list { display: grid; gap: 5px; }
+    .q-item { display: flex; align-items: flex-start; gap: 7px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); cursor: default; }
+    .q-item.active { border-color: color-mix(in srgb, var(--primary) 40%, var(--line)); background: var(--primary-soft); }
+    .q-item.review-active { border-color: color-mix(in srgb, var(--review) 40%, var(--line)); background: var(--review-soft); }
+    .q-icon { width: 20px; height: 20px; border-radius: 5px; background: var(--surface); border: 1px solid var(--line); display: grid; place-items: center; color: var(--muted); flex: none; }
+    .q-icon svg { width: 11px; height: 11px; }
+    .q-copy { min-width: 0; flex: 1; }
+    .q-copy strong { display: block; color: var(--ink); font-size: 11.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .q-copy small { display: block; color: var(--muted); font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .diff-box { border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--surface); }
+    .diff-head { display: flex; align-items: center; gap: 6px; padding: 6px 9px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 11px; font-weight: 600; }
+    .diff-line { display: flex; gap: 8px; padding: 4px 9px; border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent); font: 11px/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }
+    .diff-line:last-child { border-bottom: 0; }
+    .diff-line.add { background: var(--good-soft); color: var(--good); }
+    .diff-line.del { background: var(--danger-soft); color: var(--danger); }
+    .diff-line.ctx { color: var(--muted); }
+    .diff-line .ln { width: 18px; text-align: right; opacity: 0.65; flex: none; }
+    .check-list { display: grid; gap: 5px; }
+    .check-row { display: flex; align-items: flex-start; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface-2); font-size: 11px; color: var(--muted); }
+    .check-row strong { color: var(--ink); }
+    .check-dot { width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center; flex: none; margin-top: 1px; }
+    .check-dot.ok { background: var(--good-soft); color: var(--good); }
+    .check-dot.warn { background: var(--warn-soft); color: var(--warn); }
+    .check-dot.bad { background: var(--danger-soft); color: var(--danger); }
+    .check-dot svg { width: 9px; height: 9px; }
+    .section-label { margin: 10px 0 6px; color: var(--faint); font-size: 10px; font-weight: 700; text-transform: uppercase; }
+    .section-label:first-child { margin-top: 0; }
+    .mini-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+    .mini-table th { padding: 5px 6px; border-bottom: 1px solid var(--line); color: var(--faint); font-size: 10px; font-weight: 600; text-align: left; white-space: nowrap; }
+    .mini-table td { padding: 6px; border-bottom: 1px solid color-mix(in srgb, var(--line) 58%, transparent); color: var(--muted); vertical-align: top; }
+    .mini-table td strong { color: var(--ink); font-weight: 600; }
+    .mini-table tr:last-child td { border-bottom: 0; }
+    .timeline { position: relative; display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); }
+    .tl-row { display: flex; align-items: center; gap: 5px; min-height: 22px; }
+    .tl-label { width: 44px; color: var(--faint); font-size: 10px; flex: none; }
+    .tl-track { position: relative; flex: 1; height: 20px; border-radius: 4px; background: color-mix(in srgb, var(--line) 45%, transparent); overflow: hidden; }
+    .tl-clip { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; background: color-mix(in srgb, var(--primary) 65%, var(--surface)); display: flex; align-items: center; padding: 0 5px; color: #fff; font-size: 9.5px; white-space: nowrap; overflow: hidden; }
+    .tl-clip.alt { background: color-mix(in srgb, var(--review) 68%, var(--surface)); }
+    .tl-clip.muted { background: color-mix(in srgb, var(--muted) 55%, var(--surface)); }
+    .tl-playhead { position: absolute; top: 0; bottom: 0; left: 58%; width: 1.5px; background: var(--danger); z-index: 2; }
+    .flow-wrap { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface-2); }
+    .flow-node { min-width: 108px; padding: 7px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 11px; }
+    .flow-node strong { display: block; color: var(--ink); font-size: 11px; }
+    .flow-node small { display: block; color: var(--muted); font-size: 10px; }
+    .flow-node.added { border-color: color-mix(in srgb, var(--good) 42%, var(--line)); background: var(--good-soft); }
+    .flow-node.changed { border-color: color-mix(in srgb, var(--warn) 42%, var(--line)); background: var(--warn-soft); }
+    .flow-arrow { color: var(--faint); font: 12px var(--mono); }
+    .stage-box { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 150px; border: 1px dashed var(--line-strong); border-radius: 7px; background: linear-gradient(180deg, var(--surface-2), color-mix(in srgb, var(--primary) 5%, var(--surface-2))); color: var(--muted); text-align: center; padding: 14px; }
+    .stage-box strong { color: var(--ink); font-size: 12px; }
+    .stage-box small { font-size: 10.5px; }
+    .code-block { padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: #14201c; color: #cfe8e0; font: 10.5px/1.55 var(--mono); overflow: auto; white-space: pre-wrap; }
+    .code-block .k { color: #8ce2d4; }
+    .code-block .s { color: #f3c97a; }
+    .code-block .c { color: #7e9089; }
+    .meter-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 11px; color: var(--muted); }
+    .meter-row span:first-child { width: 64px; flex: none; }
+    .meter { flex: 1; height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+    .meter i { display: block; height: 100%; border-radius: 3px; background: var(--primary); }
+    .meter i.review { background: var(--review); }
+    .meter-row b { width: 38px; text-align: right; color: var(--ink); font-weight: 600; }
+    .empty-hint { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 160px; color: var(--faint); text-align: center; font-size: 11.5px; }
+    .empty-hint svg { width: 22px; height: 22px; opacity: 0.75; }
+
+    .notes-grid { display: grid; grid-template-columns: 1.05fr 1.15fr 1.15fr 1.35fr; gap: 12px; margin-top: 12px; }
+    .note-card { padding: 12px 14px; }
+    .note-card h4 { margin: 0 0 6px; font-size: 12px; color: var(--ink); }
+    .note-card p { margin: 0; color: var(--muted); font-size: 11.5px; }
+    .note-card ul { margin: 0; padding-left: 16px; color: var(--muted); font-size: 11.5px; }
+    .note-card li + li { margin-top: 3px; }
+    .note-card li strong { color: var(--ink); }
+    .benchmark-line { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); color: var(--muted); font-size: 11px; }
+    .benchmark-line b { color: var(--ink); }
+
+    /* 判定与路线 */
+    .roadmap-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .roadmap-card { padding: 14px; }
+    .roadmap-card h4 { margin: 0 0 8px; font-size: 13px; }
+    .roadmap-card ol { margin: 0; padding-left: 18px; color: var(--muted); font-size: 11.5px; }
+    .roadmap-card li + li { margin-top: 4px; }
+    .footer-note { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--line); color: var(--faint); font-size: 11px; display: flex; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+
+    @media (max-width: 1180px) {
+      .switch-demo-grid { grid-template-columns: 1fr; }
+      .spec-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .notes-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 900px) {
+      .page-shell { padding: 16px 14px 42px; }
+      .page-head { flex-direction: column; }
+      .head-actions { justify-content: flex-start; }
+      .roadmap-grid { grid-template-columns: 1fr; }
+      .mg-3, .mg-review { grid-template-columns: 1fr; height: auto; }
+      .mg-2 { grid-template-columns: 1fr; height: auto; }
+      #mode-stage .mg-2[style],
+      #mode-stage .mg-3[style],
+      #mode-stage .mg-review[style] { grid-template-columns: 1fr !important; }
+      .mock-app { height: auto; max-height: none; }
+      .mock-body { min-height: 420px; }
+      .pane { min-height: 150px; }
+      .topbar-mini-nav { display: none; }
+      .section-head { flex-direction: column; align-items: flex-start; }
+      .form-stack:not(.size-lg):not(.is-touch) { width: 56px; height: 44px; border-radius: 10px; }
+      .form-stack:not(.size-lg):not(.is-touch) .fs-layer { width: 25px; height: 25px; border-radius: 8px; }
+      .form-stack:not(.size-lg):not(.is-touch) .fs-layer svg { width: 15px; height: 15px; }
+      .form-stack:not(.size-lg):not(.is-touch).is-work .fs-work,
+      .form-stack:not(.size-lg):not(.is-touch).is-review .fs-review { transform: translate(-50%, -50%) translateX(-8px) scale(1); }
+      .form-stack:not(.size-lg):not(.is-touch).is-work .fs-review,
+      .form-stack:not(.size-lg):not(.is-touch).is-review .fs-work { transform: translate(-50%, -50%) translateX(8px) scale(0.86); }
+    }
+    @media (max-width: 600px) {
+      h1 { font-size: 22px; }
+      .states-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .notes-grid, .spec-list { grid-template-columns: 1fr; }
+      .topbar-demo { gap: 6px; padding: 0 8px; }
+      .topbar-pill { padding: 0 7px; font-size: 11px; }
+      .topbar-avatar { display: none; }
+      .mock-titlebar { gap: 6px; padding: 0 8px; }
+      .mock-mode-pill { padding: 0 7px; font-size: 11px; }
+      .mock-nav-dot { display: none; }
+      .mock-body { padding: 8px; }
+      .mock-statusbar { flex-wrap: wrap; padding: 6px 8px; gap: 6px 10px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      * { scroll-behavior: auto !important; transition: none !important; animation: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="page-head">
+      <div>
+        <p class="eyebrow">Yan-Zhi · Design Prototype · 2026-12-17</p>
+        <h1>模式 / 形态：工作与审查</h1>
+        <p class="subtitle">
+          规范：办公、开发等功能叫<strong>模式</strong>；同一模式内的两个协作阶段叫<strong>形态</strong>：
+          <strong>工作</strong>（大模型利用工具推进任务）与<strong>审查</strong>（人工审查大模型的工作结果）。
+          本原型包含切换按钮样式与全部 17 个模式的形态改造示意。
+        </p>
+      </div>
+      <div class="head-actions">
+        <a class="nav-link" href="#button-prototype">切换按钮原型</a>
+        <a class="nav-link" href="#mode-prototype">各模式原型</a>
+        <a class="nav-link" href="#roadmap">判定与路线</a>
+        <button class="theme-toggle" type="button" id="theme-toggle" aria-label="切换亮暗主题">
+          <span id="theme-toggle-label">暗色预览</span>
+        </button>
+      </div>
+    </header>
+
+    <section class="section" id="button-prototype">
+      <div class="section-head">
+        <div>
+          <h2>一、形态切换按钮原型</h2>
+          <p>顶栏唯一常驻入口：两个图标左右层叠成一组，不显示中文；点击后一个左移、一个右移；hover / focus 才浮出「工作 / 审查」。</p>
+        </div>
+        <span class="section-tag">FormStackSwitch.vue</span>
+      </div>
+
+      <div class="switch-demo-grid">
+        <div class="demo-stack">
+          <div class="card card-pad">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
+              <div>
+                <h3 class="card-title">顶栏实景 · 浅色</h3>
+                <p class="card-sub">点击双图标或按 ↑ / ↓ 切换；hover 看「工作 / 审查」。</p>
+              </div>
+              <span class="badge primary">可交互</span>
+            </div>
+            <div class="topbar-demo" id="topbar-demo-light">
+              <span class="brand-dot">言</span>
+              <span class="topbar-pill" id="topbar-mode-pill">
+                <svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>
+                开发
+              </span>
+              <span class="stack-slot" data-topbar-demo="light"></span>
+              <span class="mock-spacer"></span>
+              <div class="topbar-mini-nav">
+                <span>浏览器</span>
+                <span>资讯</span>
+                <span class="on">效率</span>
+                <span>更多</span>
+              </div>
+              <span class="topbar-avatar">Y</span>
+            </div>
+            <div class="topbar-state-line">
+              <span>状态栏显示：<span class="state-chip work" id="topbar-state-chip">形态 工作</span></span>
+              <span>hover 提示：<span class="badge review">工作 / 审查</span></span>
+            </div>
+          </div>
+
+          <div class="card card-pad">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
+              <div>
+                <h3 class="card-title">顶栏实景 · 暗色 / 皮肤</h3>
+                <p class="card-sub">颜色全部走语义 Token，切换皮肤不会丢失主色与对比度。</p>
+              </div>
+              <span class="badge">暗色卡片</span>
+            </div>
+            <div class="topbar-demo is-dark" id="topbar-demo-dark">
+              <span class="brand-dot">言</span>
+              <span class="topbar-pill">
+                <svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
+                办公
+              </span>
+              <span class="stack-slot" data-topbar-demo="dark"></span>
+              <span class="mock-spacer"></span>
+              <div class="topbar-mini-nav">
+                <span class="on">任务</span>
+                <span>资讯</span>
+                <span>效率</span>
+              </div>
+              <span class="topbar-avatar">Y</span>
+            </div>
+            <div class="topbar-state-line">
+              <span>仅两个图标，默认不出现任何中文。</span>
+              <span>图标：Sparkles（工作） / ClipboardCheck（审查）</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="card card-pad">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px;">
+            <div>
+              <h3 class="card-title">按钮状态与尺寸</h3>
+              <p class="card-sub">当前形态永远在左、另一形态在右；点击即交换。</p>
+            </div>
+            <span class="badge">6 个状态</span>
+          </div>
+          <div class="states-grid">
+            <div class="state-card card" data-state-card>
+              <span class="stack-slot" data-static-stack="work"></span>
+              <div class="state-label">工作（默认）</div>
+              <div class="state-desc">Sparkles 左移置顶</div>
+            </div>
+            <div class="state-card card" data-state-card>
+              <span class="stack-slot" data-static-stack="review"></span>
+              <div class="state-label">审查（默认）</div>
+              <div class="state-desc">ClipboardCheck 左移置顶</div>
+            </div>
+            <div class="state-card card force-tip" data-state-card>
+              <span class="stack-slot" data-static-stack="work"></span>
+              <div class="state-label">hover / focus</div>
+              <div class="state-desc">显示「工作 / 审查」</div>
+            </div>
+            <div class="state-card card" data-state-card>
+              <span class="stack-slot" id="sized-stack-lg"></span>
+              <div class="state-label">点击切换 · 左 / 右</div>
+              <div class="state-desc">两个图标交换左右位置</div>
+            </div>
+            <div class="state-card card" data-state-card>
+              <span class="stack-slot" id="sized-stack-touch"></span>
+              <div class="state-label">触屏 56×44</div>
+              <div class="state-desc">不显示中文 · 保留触控区</div>
+            </div>
+            <div class="state-card card" data-state-card>
+              <span class="old-strike">
+                <span class="old-pill" aria-label="旧版切换器，已淘汰">
+                  <span>
+                    <svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/></svg>
+                    AI 协作
+                  </span>
+                  <span>
+                    <svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+                    人工工作台
+                  </span>
+                </span>
+              </span>
+              <div class="state-label">旧版（已淘汰）</div>
+              <div class="state-desc">文字分段太长、语义不准</div>
+            </div>
+          </div>
+          <div class="spec-list">
+            <div class="spec-item"><b>无中文常驻</b><span>按钮内只留两个图标，不写“工作 / 审查”。</span></div>
+            <div class="spec-item"><b>形态左右层叠</b><span>点击切换后，一个左移成为前景，另一个右移退后。</span></div>
+            <div class="spec-item"><b>hover / focus 提示</b><span>浮出「工作 / 审查」，当前形态高亮。</span></div>
+            <div class="spec-item"><b>键盘与触屏</b><span>↑ / ↓ 切换；触屏 56×44；role=switch。</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="mode-prototype">
+      <div class="section-head">
+        <div>
+          <h2>二、全部模式的 工作 / 审查 形态原型</h2>
+          <p>每个模式都给出当前问题、市场对标、改造方案与可切换示意图。可切换模式的顶栏双图标可点击；学习模式演示“不挂工作/审查切换”的修正方向。</p>
+        </div>
+        <span class="section-tag">17 built-in modes</span>
+      </div>
+      <div class="mode-toolbar" id="mode-toolbar" role="tablist" aria-label="选择模式"></div>
+      <div class="mode-stage-head">
+        <div class="mode-stage-title">
+          <h3 id="stage-mode-name">开发模式</h3>
+          <span class="verdict-badge partial" id="stage-verdict">部分符合</span>
+          <span class="mode-stage-hint" id="stage-form-hint">当前：审查形态 · 点击顶栏双图标可切换</span>
+        </div>
+        <div class="btn-row">
+          <button class="mock-btn ghost sm" type="button" id="stage-toggle-form">原型预览切换 工作 / 审查</button>
+        </div>
+      </div>
+      <div id="mode-stage"></div>
+      <div class="notes-grid" id="mode-notes"></div>
+    </section>
+
+    <section class="section" id="roadmap">
+      <div class="section-head">
+        <div>
+          <h2>三、判定结论与落地优先级</h2>
+          <p>先统一术语和切换器，再把已有审查原料收成真实审查台；不适合二分的模式保持单一形态或改为领域专属关系。</p>
+        </div>
+        <span class="section-tag">Roadmap</span>
+      </div>
+      <div class="roadmap-grid">
+        <div class="card roadmap-card">
+          <h4><span class="verdict-badge bad">P0</span> 立即修正</h4>
+          <ol>
+            <li>统一术语：模式 / 形态 / 工作 / 审查；切换器改为左右层叠双图标（本轮已落地）。</li>
+            <li>开发：把“模型修改审查”提升为审查形态主工作面。</li>
+            <li>办公：文件工作台改为“交付审查台”。</li>
+            <li>运维 / 安全：控制台降为执行台，新建变更审批与发现分诊。</li>
+          </ol>
+        </div>
+        <div class="card roadmap-card">
+          <h4><span class="verdict-badge partial">P1</span> 收成闭环</h4>
+          <ol>
+            <li>工作流 / 自动化 / 剪辑 / 店铺：从运行/时间轴/表格改为 diff + 试运行 + 决策。</li>
+            <li>导演 / 智造 / 小说 / 求职 / 游戏：把已有提案、版本、证据变成审查队列。</li>
+            <li>学习：移除工作/审查语义错配，改为学习台 + 陪学抽屉。</li>
+          </ol>
+        </div>
+        <div class="card roadmap-card">
+          <h4><span class="verdict-badge single">P2</span> 领域专属或单形态</h4>
+          <ol>
+            <li>嵌入式：先补 AI 固件 + 编译/烧录/串口证据审查，再开放形态切换。</li>
+            <li>直播：先补 AI 场控与开播前/直播中审批。</li>
+            <li>视觉学习 / 自定义视觉：保持总览 + 沉浸场景单形态。</li>
+            <li>运行时插件：声明 forms 与审查能力后才显示切换器。</li>
+          </ol>
+        </div>
+      </div>
+      <div class="footer-note">
+        <span>完整结论与逐模式改造方案见 <code>docs/各模式工作审查形态审计与优化方案-2026-12-17.md</code>；术语规范见 <code>docs/模式与形态术语规范.md</code>。</span>
+        <span>原型不依赖后端或外部资源；可直接在浏览器打开。</span>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const svgPaths = (paths) => `<svg class="lucide" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+    const ICONS = {
+      sparkles: svgPaths('<path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/>'),
+      clipboard: svgPaths('<rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/>'),
+      message: svgPaths('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>'),
+      code: svgPaths('<path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/>'),
+      terminal: svgPaths('<path d="m4 17 6-6-6-6"/><path d="M12 19h8"/>'),
+      shield: svgPaths('<path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V5l8-3 8 3z"/><path d="m9 12 2 2 4-4"/>'),
+      workflow: svgPaths('<rect width="8" height="8" x="3" y="3" rx="2"/><path d="M7 11v4a2 2 0 0 0 2 2h4"/><rect width="8" height="8" x="13" y="13" rx="2"/>'),
+      pointer: svgPaths('<path d="m9 9 5 12 1.8-5.2L21 14Z"/><path d="M7.2 2.2 8 5.1"/><path d="M5.1 8 2.2 7.2"/><path d="m14 4 5 5"/>'),
+      scissors: svgPaths('<circle cx="6" cy="6" r="3"/><path d="M8.12 8.12 12 12"/><path d="M20 4 8.12 15.88"/><circle cx="6" cy="18" r="3"/><path d="M14.8 14.8 20 20"/>'),
+      film: svgPaths('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M7 3v18"/><path d="M3 7.5h4"/><path d="M3 12h18"/><path d="M3 16.5h4"/><path d="M17 3v18"/><path d="M17 7.5h4"/><path d="M17 16.5h4"/>'),
+      boxes: svgPaths('<path d="M2.97 12.92A2 2 0 0 0 2 14.63v3.24a2 2 0 0 0 .97 1.71l3 1.8a2 2 0 0 0 2.06 0L12 19v-5.5l-5-3-4.03 2.42Z"/><path d="m7 16.5-4.74-2.85"/><path d="m7 16.5 5-3"/><path d="M7 16.5v5.17"/><path d="M12 13.5V19l3.97 2.38a2 2 0 0 0 2.06 0l3-1.8a2 2 0 0 0 .97-1.71v-3.24a2 2 0 0 0-.97-1.71L17 10.5l-5 3Z"/><path d="m17 16.5-5-3"/><path d="m17 16.5 4.74-2.85"/><path d="M17 16.5v5.17"/><path d="M7.97 4.42A2 2 0 0 0 7 6.13v4.37l5 3 5-3V6.13a2 2 0 0 0-.97-1.71l-3-1.8a2 2 0 0 0-2.06 0l-3 1.8Z"/><path d="M12 8 7.26 5.15"/><path d="m12 8 4.74-2.85"/><path d="M12 13.5V8"/>'),
+      book: svgPaths('<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'),
+      store: svgPaths('<path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/>'),
+      graduation: svgPaths('<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>'),
+      shapes: svgPaths('<path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect width="7" height="7" x="3" y="14" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/>'),
+      briefcase: svgPaths('<rect width="20" height="14" x="2" y="7" rx="2"/><path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/>'),
+      gamepad: svgPaths('<path d="M6 11h4"/><path d="M8 9v4"/><path d="M15 12h.01"/><path d="M18 10h.01"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>'),
+      cpu: svgPaths('<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>'),
+      radio: svgPaths('<path d="M4.9 19.1C1 15.2 1 8.8 4.9 4.9"/><path d="M7.8 16.2c-2.3-2.3-2.3-6.1 0-8.5"/><circle cx="12" cy="12" r="2"/><path d="M16.2 7.8c2.3 2.3 2.3 6.1 0 8.5"/><path d="M19.1 4.9C23 8.8 23 15.1 19.1 19"/>'),
+      search: svgPaths('<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>'),
+      panel: svgPaths('<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>'),
+      check: svgPaths('<path d="m5 12 4 4L19 6"/>'),
+      warn: svgPaths('<path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>'),
+      x: svgPaths('<path d="M18 6 6 18"/><path d="m6 6 12 12"/>'),
+      eye: svgPaths('<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'),
+      file: svgPaths('<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>'),
+      play: svgPaths('<polygon points="6 3 20 12 6 21 6 3"/>'),
+      lock: svgPaths('<rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>')
+    };
+
+    function formStackHTML(form, opts = {}) {
+      const isWork = form === 'work';
+      const cls = ['form-stack', isWork ? 'is-work' : 'is-review'];
+      if (opts.size === 'lg') cls.push('size-lg');
+      if (opts.size === 'touch') cls.push('is-touch');
+      return `<button type="button" class="${cls.join(' ')}" data-form-stack data-current-form="${form}" role="switch" aria-checked="${!isWork}" aria-label="形态：当前${isWork ? '工作' : '审查'}，点击切换到${isWork ? '审查' : '工作'}"><span class="fs-layer fs-work" aria-hidden="true">${ICONS.sparkles}</span><span class="fs-layer fs-review" aria-hidden="true">${ICONS.clipboard}</span><span class="fs-tip" role="tooltip"><b class="${isWork ? 'on' : ''}">工作</b><i aria-hidden="true">/</i><b class="${!isWork ? 'on' : ''}">审查</b></span></button>`;
+    }
+    function chatMsg(role, name, text) {
+      const isUser = role === 'user';
+      const avatar = isUser ? '我' : role === 'review' ? '审' : 'AI';
+      return `<div class="chat-msg"><span class="chat-avatar ${isUser ? 'user' : role === 'review' ? 'review' : 'agent'}">${avatar}</span><div class="chat-bubble ${isUser ? 'user-bubble' : ''}"><strong>${name}</strong><br>${text}</div></div>`;
+    }
+    function pane(title, body, foot = '', headExtra = '') {
+      return `<section class="pane"><header class="pane-head"><strong>${title}</strong><span class="grow"></span>${headExtra}</header><div class="pane-body">${body}</div>${foot ? `<footer class="pane-foot">${foot}</footer>` : ''}</section>`;
+    }
+    function reviewQueue(items) {
+      return `<div class="q-list">${items.map((item) => `<div class="q-item ${item.active ? 'review-active' : ''}"><span class="q-icon">${ICONS[item.icon || 'file']}</span><span class="q-copy"><strong>${item.title}</strong><small>${item.sub}</small></span>${item.badge || ''}</div>`).join('')}</div>`;
+    }
+    function checkRow(kind, title, text) {
+      const icon = kind === 'ok' ? ICONS.check : kind === 'bad' ? ICONS.x : ICONS.warn;
+      return `<div class="check-row"><span class="check-dot ${kind}">${icon}</span><span><strong>${title}</strong>${text ? ' · ' + text : ''}</span></div>`;
+    }
+    function diffBlock(title, lines) {
+      const rows = lines.map((line) => `<div class="diff-line ${line.t || 'ctx'}"><span class="ln">${line.ln || ''}</span><span>${line.text}</span></div>`).join('');
+      return `<div class="diff-box"><div class="diff-head">${ICONS.file}<span>${title}</span></div>${rows}</div>`;
+    }
+    function mockApp(mode, form, bodyHtml) {
+      const isSwitchable = !!mode.switchable;
+      const formControl = isSwitchable ? `<span class="stack-slot">${formStackHTML(form)}</span>` : `<span class="single-form-badge">${mode.singleBadge || '单一形态 · 不挂工作 / 审查'}</span>`;
+      const formText = mode.special === 'learning' ? '形态：学习台 + 页内陪学（不走工作 / 审查）' : isSwitchable ? `形态 <b>${form === 'work' ? '工作' : '审查'}</b>` : '形态：单一形态';
+      return `<div class="mock-app"><div class="mock-titlebar"><span class="mock-brand">言</span><span class="mock-mode-pill">${ICONS[mode.icon]} ${mode.short}</span>${formControl}<span class="mock-spacer"></span><span class="mock-nav-dot">${ICONS.search}</span><span class="mock-nav-dot">${ICONS.panel}</span><span class="topbar-avatar">Y</span></div><div class="mock-body">${bodyHtml}</div><div class="mock-statusbar"><span>模式：<b>${mode.name}</b></span><span>${formText}</span><span>${mode.context || '当前任务上下文已同步'}</span></div></div>`;
+    }
+
+    const state = {
+      modeKey: 'dev',
+      forms: {},
+      learningCoachOpen: false,
+      topbar: { light: 'review', dark: 'work' },
+      demoLg: 'work',
+      demoTouch: 'review'
+    };
+    const MODES = [];
+    MODES.push({
+      key: 'office', name: '办公模式', short: '办公', icon: 'message', dot: 'bad',
+      verdict: '工作符合 / 审查不符合', verdictClass: 'bad', switchable: true,
+      benchmark: 'M365 Copilot · Notion AI · Gemini in Docs · WPS AI · Gamma',
+      current: '工作 = /chat 对话 + 办公工具；审查 = /office 文件树 + 文件预览/人工任务台。',
+      gap: '审查页本质是人工文件工作台，模型刚生成/修改了哪些段落与单元格、是否采纳没有成为主流程。',
+      planWork: ['按任务写入待审交付物（文档/表格/演示）与待审计数', '对话继续显示计划、工具执行与产物进度'],
+      planReview: ['交付审查台：待审队列 + 产物预览 + 前后对照', '逐段/逐单元格接受、退回、重生成与文件回滚；文件树降为二级入口'],
+      context: '工作目录 / 任务已同步',
+      workHtml: `<div class="mg-2">${pane('办公任务 · 工作形态', `${chatMsg('user', '我', '把 Q3 销售明细整理成周报，并做一份 8 页汇报幻灯片。')}${chatMsg('agent', '办公助手', '已读取工作区数据，开始汇总指标并生成文档与演示稿。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>读取</b> · 2026-Q3-销售.xlsx（1,286 行）</span></div><div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>生成</b> · 季度销售周报.docx</span></div><div class="step-line"><span class="step-dot run">${ICONS.sparkles}</span><span><b>生成中</b> · 汇报摘要.pptx（8 页）</span></div><div class="mock-input" style="margin-top:10px;">继续补充要求，或点击右侧待审交付物进入审查…</div>`, '<span class="badge primary">待审 3 项</span>', '<span class="badge primary">模型执行中</span>')}${pane('本轮产出 · 待审', `<div class="section-label">待审交付物</div>${reviewQueue([{ title: '季度销售周报.docx', sub: '12 段改写 · 2 张表更新', icon: 'file', badge: '<span class="badge review">待审</span>' }, { title: '2026-Q3-销售.xlsx', sub: '3 个单元格重算', icon: 'file', badge: '<span class="badge review">待审</span>' }, { title: '汇报摘要.pptx', sub: '8 页 · 生成中', icon: 'file', badge: '<span class="badge">生成中</span>' }])}<div class="btn-row" style="margin-top:12px;"><span class="mock-btn primary">${ICONS.clipboard} 进入审查形态</span><span class="mock-btn ghost">查看全部产物</span></div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审交付物', reviewQueue([{ title: '季度销售周报.docx', sub: '任务 #1042 · 12 段改动', icon: 'file', active: true, badge: '<span class="badge review">待审</span>' }, { title: '2026-Q3-销售.xlsx', sub: '任务 #1042 · 3 格重算', icon: 'file', badge: '<span class="badge review">1</span>' }, { title: '汇报摘要.pptx', sub: '任务 #1042 · 8 页', icon: 'file', badge: '<span class="badge">生成中</span>' }]), '<span class="mock-btn ghost sm">全部回退</span>', '<span class="badge review">待审 2</span>')}${pane('产物预览 · 变更对照', `${diffBlock('季度销售周报.docx · 第 3 段', [{ t: 'ctx', ln: '11', text: '本季度整体营收保持增长。' }, { t: 'del', ln: '-', text: '华东区贡献约三成，增速与上季持平。' }, { t: 'add', ln: '+', text: '华东区营收 1,284 万元，环比 +18.6%，增速居首。' }, { t: 'ctx', ln: '13', text: '重点品类为办公耗材与企业订阅。' }])}<div class="section-label">表格变更</div><table class="mini-table"><thead><tr><th>区域</th><th>Q3 营收</th><th>环比</th></tr></thead><tbody><tr><td>华东</td><td><strong>1,284 万</strong></td><td><span class="badge ok">+18.6%</span></td></tr><tr><td>华北</td><td>962 万</td><td>+6.2%</td></tr></tbody></table>`, '<span class="badge review">模型结果 + 基线</span>')}${pane('审查清单与决策', `<div class="check-list">${checkRow('ok', '数据口径', '营收合计与源表一致')}${checkRow('warn', '引用来源', '华东区数据待标注表名')}${checkRow('ok', '格式模板', '沿用上季周报样式')}</div><div class="section-label">审查意见</div><div class="mock-input" style="min-height:52px;align-items:flex-start;padding-top:7px;">华东区标题建议使用“营收”而不是“收入”…</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 接受全部</span><span class="mock-btn review">退回并说明</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">重新生成</span><span class="mock-btn danger">回滚本轮</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'live', name: '直播模式', short: '直播', icon: 'radio', dot: 'single',
+      verdict: '单一形态', verdictClass: 'single', switchable: false,
+      singleBadge: '单一形态 · 当前不挂工作 / 审查',
+      benchmark: '抖音直播伴侣 · OBS · TikTok LIVE Studio · streamer.bot',
+      current: 'Live.vue 是直播工作台：人工直播、宠物直播、直播游戏；没有形态状态与对话驱动的闭环。',
+      gap: '没有“模型产出 → 人工审查”的对象，硬挂工作/审查会变成空开关。',
+      planWork: ['若未来引入 AI 场控：生成节目单、话术、弹幕回复与场景切换建议', '开播前生成检查清单与风险提示'],
+      planReview: ['开播前审查节目单/话术/素材；直播中待批准动作队列；事故回放'],
+      context: '场景 / 直播源',
+      singleHtml: `<div class="mg-2">${pane('直播工作台', `<div class="mg-2" style="grid-template-columns:200px minmax(0,1fr);">${pane('场景与来源', reviewQueue([{ title: '主场景 · 直播中', sub: '摄像头 / 屏幕共享', icon: 'radio', active: true }, { title: '欢迎页', sub: '待机素材', icon: 'film' }, { title: '互动抽奖', sub: '叠加层', icon: 'message' }]), '', '')}${pane('预览', `<div class="stage-box" style="min-height:230px;"><strong>直播预览画面</strong><small>场景切换、音轨、叠加层在此合成</small></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.play} 开始直播</span><span class="mock-btn">场景设置</span><span class="mock-btn ghost">来源</span></div>`, '', '')}</div>`, '', '<span class="badge">单一形态</span>')}${pane('当前定位', `<div class="callout warn">${ICONS.warn}<span><strong>不做伪切换</strong>：没有模型产物与人工审查闭环前，直播模式保持单一形态，不显示层叠图标。</span></div><div class="section-label">未来可选扩展</div><div class="step-line"><span class="step-dot run">${ICONS.sparkles}</span><span><b>工作</b> · AI 场控生成节目单、话术、弹幕回复与场景切换建议</span></div><div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>审查</b> · 开播前检查清单 + 直播中待批准动作 + 事故回放</span></div>`, '')}</div>`
+    });
+    MODES.push({
+      key: 'dev', name: '开发模式', short: '开发', icon: 'code', dot: 'partial',
+      verdict: '部分符合', verdictClass: 'partial', switchable: true,
+      benchmark: 'Cursor Review Changes · Copilot Workspace · Windsurf Cascade · Claude Code · Codex',
+      current: '工作 = 对话居中 + 右侧编辑器/预览；审查 = 编辑器居中 + 对话右栏，模型修改审查藏在侧栏。',
+      gap: '审查形态只是布局切换；已有 AiChangesReviewPanel（多文件 diff、接受/回退）没有成为审查主工作面。',
+      planWork: ['对话 + 计划/步骤 + 右侧预览；任务结束写入待审变更', '顶栏审查图标可带待审数量提示'],
+      planReview: ['审查主工作面：变更文件队列 + diff/hunk + 验证证据 + 提交/回退', '修复 v-if 切换导致卸载局部状态的问题，确保会话/编辑状态保活'],
+      context: '项目 / Git / 任务已同步',
+      workHtml: `<div class="mg-3">${pane('项目与任务', `<div class="q-list">${reviewQueue([{ title: '任务 #1042 修复登录', sub: 'main · 3 个文件改动', icon: 'message', active: true }, { title: '资源管理器', sub: 'src/auth/', icon: 'file' }, { title: '运行与调试', sub: '2 个命令', icon: 'terminal' }])}</div>`, '', '<span class="badge primary">工作</span>')}${pane('智能体会话', `${chatMsg('user', '我', '修复刷新 token 时的竞态，并补一个回归测试。')}${chatMsg('agent', '开发助手', '已定位 AuthProvider 的并发刷新问题。修改 3 个文件并运行测试。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>读取</b> · src/auth/refresh.ts</span></div><div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>修改</b> · refresh.ts / session.ts / refresh.test.ts</span></div><div class="step-line"><span class="step-dot run">${ICONS.play}</span><span><b>运行</b> · npm test -- auth（进行中）</span></div><div class="mock-input" style="margin-top:10px;">继续给开发助手发消息…</div>`, '<span class="badge primary">模型执行中</span>', '<span class="badge primary">工作</span>')}${pane('右侧预览 / 待审', `${diffBlock('src/auth/refresh.ts', [{ t: 'ctx', ln: '18', text: 'async function refreshToken() {' }, { t: 'del', ln: '-', text: '  if (refreshing) return null;' }, { t: 'add', ln: '+', text: '  if (inFlight) return inFlight;' }, { t: 'add', ln: '+', text: '  inFlight = doRefresh().finally(() => { inFlight = null; });' }, { t: 'ctx', ln: '22', text: '}' }])}<div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.clipboard} 审查 3 个改动</span><span class="mock-btn ghost">${ICONS.eye} 预览</span></div>`, '', '<span class="badge review">待审 3</span>')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审改动', reviewQueue([{ title: 'refresh.ts', sub: 'src/auth · +9 -4', icon: 'code', active: true, badge: '<span class="badge review">待审</span>' }, { title: 'session.ts', sub: 'src/auth · +3 -1', icon: 'code', badge: '<span class="badge review">2</span>' }, { title: 'refresh.test.ts', sub: '新增回归测试', icon: 'code', badge: '<span class="badge review">3</span>' }]), '<span class="mock-btn ghost sm">全部回退</span>', '<span class="badge review">3 个文件</span>')}${pane('变更 diff · 逐 hunk 审查', `${diffBlock('src/auth/refresh.ts · @@ -18,6 +18,8 @@', [{ t: 'ctx', ln: '18', text: 'async function refreshToken() {' }, { t: 'del', ln: '-', text: '  if (refreshing) return null;' }, { t: 'add', ln: '+', text: '  if (inFlight) return inFlight;' }, { t: 'add', ln: '+', text: '  inFlight = doRefresh().finally(() => { inFlight = null; });' }, { t: 'ctx', ln: '22', text: '  return doRefresh();' }, { t: 'ctx', ln: '23', text: '}' }])}<div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.check} 接受此 hunk</span><span class="mock-btn">退回此 hunk</span><span class="mock-btn ghost">在编辑器中打开</span></div>`, '', '<span class="badge review">审查</span>')}${pane('验证证据与提交', `<div class="check-list">${checkRow('ok', '测试', 'npm test -- auth 通过（12/12）')}${checkRow('ok', '类型检查', 'tsc --noEmit 通过')}${checkRow('warn', '影响范围', '仅 auth 模块，未跑全量回归')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 全部接受</span><span class="mock-btn">运行验证</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">提交 Git…</span><span class="mock-btn danger">回滚本轮</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'embedded', name: '嵌入式开发模式', short: '嵌入式', icon: 'cpu', dot: 'single',
+      verdict: '单一形态', verdictClass: 'single', switchable: false,
+      singleBadge: '单一形态 · 尚未实现工作 / 审查',
+      benchmark: 'Wokwi · Arduino Cloud · PlatformIO · ESP-IDF · MicroPython IDE',
+      current: 'EmbeddedWorkbench.vue 只有模拟实验与真机工作台两个页签，没有 lead 与形态切换。',
+      gap: '尚无 AI 固件工作形态与编译/烧录/串口证据审查形态。',
+      planWork: ['嵌入式助手生成/修改固件，驱动编译、仿真/烧录与串口解读', '引脚/外设配置与工具链检查'],
+      planReview: ['固件 diff + 引脚配置变更 + 编译日志 + 串口证据 + 实验断言；批准烧录或回退'],
+      context: '板卡 / 串口 / 实验证据',
+      singleHtml: `<div class="mg-2">${pane('实验与板卡', `<div class="section-label">课程实验</div>${reviewQueue([{ title: 'LED 闪烁与按键中断', sub: 'ESP32-S3 · 回环模拟', icon: 'cpu', active: true }, { title: 'I2C 温湿度读取', sub: 'Arduino Uno · 模拟设备', icon: 'cpu' }, { title: '串口日志协议', sub: 'STC89C52 · 待烧录', icon: 'terminal' }])}`, '', '<span class="badge">单一形态</span>')}${pane('模拟串口与证据', `<div class="callout warn">${ICONS.warn}<span><strong>保持单一形态</strong>：先补齐 AI 固件 + 证据审查闭环，再开放顶栏形态切换，避免空开关。</span></div><div class="code-block">[boot] ESP32-S3 virtual loopback<br>[gpio] pin 2 -&gt; OUTPUT<br>[serial] LED=ON<br>[serial] LED=OFF<br>[assert] PASS: blink interval 500ms</div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">记录实验证据</span><span class="mock-btn">真机工作台</span></div>`, '')}</div>`
+    });
+    MODES.push({
+      key: 'ops', name: '运维模式', short: '运维', icon: 'terminal', dot: 'bad',
+      verdict: '工作符合 / 审查不符合', verdictClass: 'bad', switchable: true,
+      benchmark: 'Portainer · Coolify · Warp AI · HexHub · Runbook 审批审计',
+      current: '工作 = 对话即执行 + 步骤卡 + 审批；审查 = 终端/SFTP/Docker/数据库命令控制台。',
+      gap: '“审查”只是人工直接运维。模型跑过的命令、配置/文件改动、容器操作没有集中审批与回滚视图。',
+      planWork: ['助手按目标排查并起草变更；生产写操作进入审批队列', '步骤卡与终端在后台保活'],
+      planReview: ['变更与审计审查台：目标主机/命令/日志/退出码/前后 diff/回滚步骤', '逐项批准/拒绝/终端接管；控制台降为二级执行台'],
+      context: '生产服务器 · 2 个连接',
+      workHtml: `<div class="mg-2">${pane('运维助手 · 工作形态', `${chatMsg('user', '我', '排查 nginx 502，找出原因并给出修复方案。')}${chatMsg('agent', '运维助手', '只读排查已完成，准备重载 nginx 配置。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>读取</b> · systemctl status nginx</span></div><div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>读取</b> · /var/log/nginx/error.log</span></div><div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>待批准</b> · nginx -s reload（生产写操作）</span></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">进入审查形态</span><span class="mock-btn ghost">查看步骤</span></div>`, '<span class="badge review">待审批 1</span>', '<span class="badge primary">工作</span>')}${pane('当前连接', `<div class="q-list">${reviewQueue([{ title: 'prod-web-01', sub: '172.16.8.21 · 生产', icon: 'terminal', active: true }, { title: 'prod-db-01', sub: '172.16.8.22 · 只读', icon: 'terminal' }])}</div><div class="section-label">审批设置</div><div class="check-list">${checkRow('ok', '只读动作', '自动执行')}${checkRow('warn', '生产写操作', '逐条确认')}${checkRow('ok', '审计', '全量记录')}</div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审变更与审计', reviewQueue([{ title: 'nginx -s reload', sub: 'prod-web-01 · 高风险', icon: 'terminal', active: true, badge: '<span class="badge bad">待批</span>' }, { title: '更新 upstream.conf', sub: '配置 diff · +4 -2', icon: 'file', badge: '<span class="badge review">待批</span>' }, { title: '清理 /tmp 缓存', sub: '已批准 · 已执行', icon: 'check', badge: '<span class="badge ok">完成</span>' }]), '<span class="mock-btn ghost sm">查看审计</span>', '<span class="badge review">待批 2</span>')}${pane('变更详情 · 命令与 diff', `${diffBlock('/etc/nginx/conf.d/upstream.conf', [{ t: 'ctx', ln: '4', text: 'upstream app_backend {' }, { t: 'del', ln: '-', text: '  server 10.0.2.11:8080 max_fails=3;' }, { t: 'add', ln: '+', text: '  server 10.0.2.12:8080 max_fails=3;' }, { t: 'ctx', ln: '7', text: '}' }])}<div class="section-label">命令与输出</div><div class="code-block">$ nginx -t<br>nginx: configuration syntax is OK<br>$ systemctl reload nginx<br>exit 0 · 142ms</div>`, '', '<span class="badge review">审查</span>')}${pane('风险与回滚', `<div class="check-list">${checkRow('ok', '语法检查', 'nginx -t 通过')}${checkRow('warn', '目标主机', 'prod-web-01 · 流量入口')}${checkRow('ok', '回滚步骤', '恢复 upstream 备份并重载')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 批准执行</span><span class="mock-btn review">拒绝</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">在终端接管</span><span class="mock-btn danger">一键回滚</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'sec', name: '安全模式', short: '安全', icon: 'shield', dot: 'bad',
+      verdict: '工作符合 / 审查不符合', verdictClass: 'bad', switchable: true,
+      benchmark: 'Burp Suite · DefectDojo · GitHub Code Scanning · Snyk',
+      current: '工作 = 安全助手发起授权侦察/扫描/剧本；审查 = 扫描控制台 + 任务列表 + 授权目标。',
+      gap: '发现没有被组织成人工分诊队列：误报、确认漏洞、风险接受、修复复测没有成为审查主流程。',
+      planWork: ['安全助手在授权范围执行侦察/扫描，产出结构化发现与证据', '高危动作保留审批闸门'],
+      planReview: ['发现分诊台：发现队列 + 请求/响应证据 + 分诊决策 + 复测', '扫描控制台降为二级执行台'],
+      context: '授权目标 2 个 · 任务运行中',
+      workHtml: `<div class="mg-2">${pane('安全助手 · 工作形态', `${chatMsg('user', '我', '对 staging.example.com 做只读 Web 侦察并核验高风险项。')}${chatMsg('agent', '安全助手', '已校验授权范围，开始端口/服务识别和 Web 探测；只读工具自动执行，侵入验证等待批准。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>授权校验</b> · staging.example.com</span></div><div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>侦察</b> · 端口与服务指纹完成</span></div><div class="step-line"><span class="step-dot run">${ICONS.sparkles}</span><span><b>扫描中</b> · 规则集 OWASP Top 10</span></div><div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>待审发现</b> · 3 条（1 高危 / 1 中危 / 1 信息）</span></div>`, '<span class="badge review">待分诊 3</span>', '<span class="badge primary">工作</span>')}${pane('授权范围', `<div class="q-list">${reviewQueue([{ title: 'staging.example.com', sub: '域名 · 已授权 · 只读', icon: 'shield', active: true }, { title: '10.20.0.0/24', sub: '内网段 · 已验证', icon: 'shield' }])}</div><div class="section-label">闸门</div><div class="check-list">${checkRow('ok', '授权范围', '每次动作校验')}${checkRow('warn', '高危动作', '逐条审批')}${checkRow('ok', '审计', '全量留痕')}</div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('发现队列', reviewQueue([{ title: 'SQL 注入 · /api/search', sub: '高危 · 置信度 76%', icon: 'shield', active: true, badge: '<span class="badge bad">高危</span>' }, { title: '缺失 CSP 响应头', sub: '中危 · 置信度 92%', icon: 'shield', badge: '<span class="badge warn">中危</span>' }, { title: 'Server 版本泄露', sub: '信息 · 置信度 99%', icon: 'shield', badge: '<span class="badge">信息</span>' }]), '<span class="mock-btn ghost sm">重新扫描</span>', '<span class="badge review">1 / 3</span>')}${pane('证据详情', `<div class="callout warn">${ICONS.warn}<span><strong>SQL 注入 · 需人工确认</strong> · 模型置信度 76%，尚未确认为漏洞。</span></div><div class="section-label">请求</div><div class="code-block">GET /api/search?q=test' HTTP/1.1<br>Host: staging.example.com</div><div class="section-label">响应差异</div>${diffBlock('response.txt', [{ t: 'ctx', ln: '1', text: 'HTTP/1.1 500 Internal Server Error' }, { t: 'del', ln: '-', text: 'q=test  -> 200 OK' }, { t: 'add', ln: '+', text: "q=test' -> SQL syntax error near &quot;'&quot;" }])}`, '', '<span class="badge review">审查</span>')}${pane('分诊与复测', `<div class="check-list">${checkRow('ok', '复现证据', '请求/响应已保存')}${checkRow('warn', '影响判断', '需确认是否可读取业务数据')}</div><div class="section-label">分诊决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 确认漏洞</span><span class="mock-btn review">标记误报</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn">风险接受</span><span class="mock-btn ghost">一键复测</span><span class="mock-btn ghost">导出报告</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'wf', name: '工作流模式', short: '工作流', icon: 'workflow', dot: 'bad',
+      verdict: '工作偏弱 / 审查不符合', verdictClass: 'bad', switchable: true,
+      benchmark: 'n8n AI · Zapier AI · Make AI · Dify / Coze · Power Automate Copilot',
+      current: '工作 = 对话居中 + 运行面板右移（注释写明尚未接入工具化流程修改）；审查 = 运行台。',
+      gap: '模型还没有真正生成/修改节点；审查形态是填参运行，不是节点 diff 与试运行审查。',
+      planWork: ['自然语言生成/修改工作流节点图，给出字段映射与缺失连接', '所有变更形成结构化 patch'],
+      planReview: ['节点级 diff + 试运行（每节点输入/输出）+ 发布版本；运行台降为二级页签'],
+      context: '工作流 · 订单同步 · v3',
+      workHtml: `<div class="mg-2">${pane('工作流助手 · 工作形态', `${chatMsg('user', '我', '给“订单同步”加一个库存不足告警节点，先发飞书。')}${chatMsg('agent', '工作流助手', '已设计节点草案：在库存校验后增加条件分支与飞书通知，等待字段映射确认。')}<div class="flow-wrap" style="margin-top:8px;"><span class="flow-node"><strong>1. 订单 Webhook</strong><small>触发器</small></span><span class="flow-arrow">→</span><span class="flow-node"><strong>2. 查询库存</strong><small>ERP</small></span><span class="flow-arrow">→</span><span class="flow-node changed"><strong>3. 库存判断</strong><small>条件 · 改参</small></span><span class="flow-arrow">→</span><span class="flow-node added"><strong>4. 飞书告警</strong><small>新增 · 待映射</small></span></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.clipboard} 进入审查</span><span class="mock-btn ghost">编辑提示词</span></div>`, '<span class="badge review">待审 2 节点</span>', '<span class="badge primary">工作</span>')}${pane('当前工作流', `<div class="section-label">变量与上下文</div><div class="check-list">${checkRow('ok', '订单 Webhook', 'orderId / sku / qty')}${checkRow('warn', '飞书告警', 'webhook 凭据待选择')}</div><div class="section-label">风险提示</div><div class="callout warn">${ICONS.warn}<span>新增节点尚未试运行；飞书凭据缺失时发布会失败。</span></div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审变更', reviewQueue([{ title: '库存判断 · 改参', sub: '阈值 < 5 → < 8', icon: 'workflow', active: true, badge: '<span class="badge warn">改参</span>' }, { title: '飞书告警 · 新增', sub: 'Webhook → 字段映射', icon: 'workflow', badge: '<span class="badge ok">新增</span>' }]), '<span class="mock-btn ghost sm">回退 v3</span>', '<span class="badge review">2 节点</span>')}${pane('节点 diff 与试运行', `<div class="flow-wrap"><span class="flow-node added"><strong>飞书告警</strong><small>新增节点</small></span><span class="flow-arrow">→</span><span class="flow-node changed"><strong>条件分支</strong><small>qty &lt; 8 时发送</small></span></div><div class="section-label">试运行（样本 order-2048）</div><table class="mini-table"><thead><tr><th>节点</th><th>输入</th><th>输出</th><th>状态</th></tr></thead><tbody><tr><td>查询库存</td><td>sku-1002</td><td>qty = 6</td><td><span class="badge ok">成功</span></td></tr><tr><td>库存判断</td><td>qty &lt; 8</td><td>true</td><td><span class="badge ok">通过</span></td></tr><tr><td>飞书告警</td><td>webhook:</td><td>待配置凭据</td><td><span class="badge bad">阻塞</span></td></tr></tbody></table>`, '', '<span class="badge review">审查</span>')}${pane('发布决策', `<div class="check-list">${checkRow('warn', '凭据', '飞书 Webhook 未选择')}${checkRow('ok', '字段映射', 'orderId / sku / qty 完整')}${checkRow('ok', '版本', '已生成不可变草稿 v4')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 接受并发布 v4</span><span class="mock-btn">试运行</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">让助手修复</span><span class="mock-btn danger">拒绝草案</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'rpa', name: '自动化模式', short: '自动化', icon: 'pointer', dot: 'bad',
+      verdict: '工作偏弱 / 审查不符合', verdictClass: 'bad', switchable: true,
+      benchmark: '影刀 RPA · UiPath Studio · Power Automate Desktop · Playwright codegen',
+      current: '工作 = 切到 ai 仅 watch 打开脚本设计师侧栏；审查 = 脚本库 + 步骤时间线 + 检查器 + 试运行/发布。',
+      gap: '形态切换几乎只影响侧栏；审查形态是人工脚本编辑器，缺少 AI 草稿与原版本的 step diff。',
+      planWork: ['业务描述/录制 → 脚本草稿（步骤、定位器、参数、断言）', '标出需人工确认的目标与敏感字段'],
+      planReview: ['草稿 vs 已发布版本 diff；单步试运行、定位器/脱敏检查；逐项接受并发布不可变版本'],
+      context: '脚本 · 每日订单导出 · v5',
+      workHtml: `<div class="mg-2">${pane('自动化脚本设计师 · 工作形态', `${chatMsg('user', '我', '每天 9 点导出昨日订单为 CSV，并上传到共享目录。')}${chatMsg('agent', 'RPA 设计师', '已生成 6 步草稿，复用《登录后台》子流程；导出按钮定位器有 2 个候选。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>1. 打开后台</b> · 已复用子流程</span></div><div class="step-line"><span class="step-dot review">${ICONS.warn}</span><span><b>2. 点击导出</b> · 定位器待确认（role=button / text=导出）</span></div><div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>3. 等待下载完成</b> · assertText=导出完成</span></div><div class="btn-row" style="margin-top:8px;"><span class="mock-btn primary">${ICONS.clipboard} 审查草稿</span></div>`, '<span class="badge review">待审草稿</span>', '<span class="badge primary">工作</span>')}${pane('脚本库', `<div class="q-list">${reviewQueue([{ title: '每日订单导出', sub: '草稿 v6 · 6 步', icon: 'pointer', active: true }, { title: '登录后台', sub: '已发布 v3 · 子流程', icon: 'lock' }, { title: '发票下载', sub: '已发布 v2', icon: 'file' }])}</div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('草稿与版本', reviewQueue([{ title: '每日订单导出 · v6', sub: '6 步 · 2 处变化', icon: 'pointer', active: true, badge: '<span class="badge review">待审</span>' }, { title: '已发布版本 v5', sub: '5 步 · 对比基线', icon: 'lock', badge: '<span class="badge">基线</span>' }]), '<span class="mock-btn ghost sm">回退 v5</span>', '<span class="badge review">待审 2</span>')}${pane('步骤 diff 与单步试运行', `<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>点击「导出」</b> · 定位器从 text=导出 改为 role=button + name=导出</span></div><div class="step-line"><span class="step-dot review">${ICONS.warn}</span><span><b>输入日期</b> · 新增断言“导出完成”</span></div><div class="section-label">单步试运行 · 步骤 2</div><div class="code-block">locate: role=button name=导出 -&gt; matched (1)<br>click -&gt; ok · 312ms<br>assertText(导出完成) -&gt; ok</div>`, '', '<span class="badge review">审查</span>')}${pane('检查与发布', `<div class="check-list">${checkRow('ok', '选择器稳定性', 'role+name 命中唯一元素')}${checkRow('warn', '敏感字段', '日期变量将脱敏保存')}${checkRow('ok', '发布策略', '试运行通过后可发布')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 接受并发布 v6</span><span class="mock-btn">单步试运行</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">让 AI 修复定位器</span><span class="mock-btn danger">拒绝草稿</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'clip', name: '剪辑模式', short: '剪辑', icon: 'scissors', dot: 'bad',
+      verdict: '工作符合 / 审查不符合', verdictClass: 'bad', switchable: true,
+      benchmark: '剪映专业版 · CapCut · Descript · OpusClip · Runway',
+      current: '工作 = AI 剪辑需求入口 + 对话；审查 = 完整时间轴编辑器 + 对话右栏。',
+      gap: '模型改过的切点、字幕、BGM 与转场没有变更清单与 A/B 对比；时间轴是人工编辑面，不是审查面。',
+      planWork: ['AI 剪辑师生成时间线草稿与版本（切点/字幕/BGM/转场/特效）', '输出结构化改动清单'],
+      planReview: ['改稿审阅台：改动清单 + A/B 成片预览 + 变更轨道；逐段接受/拒绝/重生成'],
+      context: '工程 · 访谈成片 45s · v4',
+      workHtml: `<div class="mg-2">${pane('AI 剪辑师 · 工作形态', `${chatMsg('user', '我', '把访谈素材剪成 45 秒竖屏短视频，去掉停顿，加中文字幕。')}${chatMsg('agent', 'AI 剪辑师', '已创建时间线草稿：压缩 3 处停顿，生成 12 条字幕，节奏 45.2 秒。')}<div class="section-label">草稿时间线</div><div class="timeline"><div class="tl-row"><span class="tl-label">视频</span><div class="tl-track"><i class="tl-clip" style="left:2%;width:28%;">访谈 A</i><i class="tl-clip" style="left:32%;width:34%;">访谈 B</i><i class="tl-clip alt" style="left:68%;width:28%;">访谈 C</i></div></div><div class="tl-row"><span class="tl-label">字幕</span><div class="tl-track"><i class="tl-clip muted" style="left:4%;width:22%;">字幕 1-4</i><i class="tl-clip muted" style="left:28%;width:40%;">字幕 5-9</i><i class="tl-clip muted" style="left:70%;width:26%;">字幕 10-12</i></div></div><div class="tl-playhead"></div></div>`, '<span class="badge review">改稿待审</span>', '<span class="badge primary">工作</span>')}${pane('创作目标', `<div class="callout"><span>竖屏 1080×1920 · 45 秒 · 保留人物原声 · 自动去停顿 · 中文字幕</span></div><div class="section-label">素材</div>${reviewQueue([{ title: '访谈主机位.mp4', sub: '12:40 · 4K', icon: 'film' }, { title: 'B-roll 产品镜头', sub: '6 个片段', icon: 'film' }])}`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('AI 改稿清单', reviewQueue([{ title: '删除停顿 × 3', sub: '共缩短 8.4s', icon: 'scissors', active: true, badge: '<span class="badge review">待审</span>' }, { title: '字幕 × 12', sub: '自动识别 · 2 处待校对', icon: 'message', badge: '<span class="badge review">待审</span>' }, { title: '转场 × 2', sub: '叠化 0.3s', icon: 'film', badge: '<span class="badge">新增</span>' }]), '<span class="mock-btn ghost sm">全部回退</span>', '<span class="badge review">待审 17</span>')}${pane('A/B 成片预览与时间轴', `<div class="btn-row" style="margin-bottom:8px;"><span class="mock-btn primary">改后 · 45.2s</span><span class="mock-btn ghost">改前 · 53.6s</span><span class="mock-btn ghost">${ICONS.eye} 对比</span></div><div class="stage-box" style="min-height:170px;"><strong>访谈成片预览</strong><small>画面下方可叠加改动高亮</small></div><div class="timeline" style="margin-top:10px;"><div class="tl-row"><span class="tl-label">时间线</span><div class="tl-track"><i class="tl-clip" style="left:2%;width:30%;">访谈 A</i><i class="tl-clip" style="left:34%;width:34%;">访谈 B</i><i class="tl-clip alt" style="left:70%;width:26%;">访谈 C</i></div></div><div class="tl-row"><span class="tl-label">AI 改动</span><div class="tl-track"><i class="tl-clip alt" style="left:26%;width:8%;">去停顿</i><i class="tl-clip alt" style="left:62%;width:7%;">去停顿</i></div></div><div class="tl-playhead"></div></div>`, '', '<span class="badge review">审查</span>')}${pane('审阅与决策', `<div class="check-list">${checkRow('ok', '时长', '45.2s / 目标 45s')}${checkRow('warn', '字幕校对', '“毛利率”识别为“毛利绿”')}${checkRow('ok', '声音', '保留人物原声')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 全部接受</span><span class="mock-btn">进入时间轴编辑</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn review">重生成字幕</span><span class="mock-btn danger">回滚本轮</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'director', name: 'AI 导演模式', short: 'AI 导演', icon: 'film', dot: 'partial',
+      verdict: '部分符合', verdictClass: 'partial', switchable: true,
+      benchmark: '即梦 AI 短剧 · 可灵 AI · LTX Studio · Runway / Flow · Storyboarder',
+      current: '工作 = 导演会话 + 逐镜派发；审查 = 制片台（作品库/剧本/资产/分镜/3D 演播/逐镜生产）。',
+      gap: '已有锁定配方、逐镜重试与审片基础，但审查主屏仍是制片工作台，尚未以“待审镜头”为中心。',
+      planWork: ['导演把目标变成可审提案（剧本/镜头/预算/影响范围）', '派发后工作进度实时回写'],
+      planReview: ['逐镜审片台：镜头队列 + take 对比 + 连续性/预算检查 + 批准/重试/退回'],
+      context: '短剧 · 第 3 集 · 24 镜',
+      workHtml: `<div class="mg-2">${pane('导演运行 · 工作形态', `${chatMsg('user', '我', '按已锁定的赛博悬疑配方，生成第 3 集全部 24 镜。')}${chatMsg('agent', 'AI 导演', '已校验角色一致性、场景绑定与预算，拆分为 24 个镜头任务并开始逐镜生成。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>剧本 / 分镜</b> · 24 镜已确认</span></div><div class="step-line"><span class="step-dot run">${ICONS.sparkles}</span><span><b>生成中</b> · SH-003 / SH-004</span></div><div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>待审</b> · SH-001、SH-002 已产出 take 1</span></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">进入逐镜审片</span><span class="mock-btn ghost">查看预算</span></div>`, '<span class="badge review">待审 2 镜</span>', '<span class="badge primary">工作</span>')}${pane('导演上下文', `<div class="section-label">当前镜头</div><div class="stage-box"><strong>SH-004 · 雨夜霓虹街口</strong><small>角色：林澈 / 沈雾 · 预计 6 秒</small></div><div class="check-list" style="margin-top:8px;">${checkRow('ok', '制作配方', '已锁定 · 赛博悬疑')}${checkRow('ok', '角色一致', '已绑定 3 个角色参考')}${checkRow('warn', '预算', '已用 ¥18.4 / 上限 ¥30')}</div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('镜头队列', reviewQueue([{ title: 'SH-001 · 片头远景', sub: 'take 1 已产出', icon: 'film', active: true, badge: '<span class="badge ok">通过</span>' }, { title: 'SH-002 · 主角登场', sub: 'take 2 已产出', icon: 'film', badge: '<span class="badge review">待审</span>' }, { title: 'SH-003 · 追逐', sub: '生成中 64%', icon: 'film', badge: '<span class="badge">运行中</span>' }, { title: 'SH-004 · 雨夜街口', sub: '排队中', icon: 'film', badge: '<span class="badge">待生成</span>' }]), '<span class="mock-btn ghost sm">批量批准通过项</span>', '<span class="badge review">2 / 24</span>')}${pane('逐镜审片 · SH-002', `<div class="mg-2" style="grid-template-columns:1fr 1fr;height:auto;"><div class="stage-box" style="min-height:150px;"><strong>Take 1</strong><small>首帧偏暗 · 角色看向左侧</small></div><div class="stage-box" style="min-height:150px;border-color:var(--review);"><strong>Take 2 · 当前</strong><small>眼神与台词节拍更一致</small></div></div><div class="section-label">分镜 / 台词对照</div>${diffBlock('SH-002 · storyboard', [{ t: 'ctx', ln: '1', text: '镜头：中近景，林澈推门进入。' }, { t: 'del', ln: '-', text: '台词：这里不对劲。' }, { t: 'add', ln: '+', text: '台词：有人来过。' }])}`, '', '<span class="badge review">审查</span>')}${pane('一致性与决策', `<div class="check-list">${checkRow('ok', '角色一致', '林澈 / 沈雾参考匹配')}${checkRow('ok', '场景连续', '霓虹街口与 SH-001 一致')}${checkRow('warn', '时长', '6.8s / 目标 6.0s')}${checkRow('ok', '预算', '本镜 ¥1.26')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 通过 SH-002</span><span class="mock-btn review">重试当前镜头</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">退回并写意见</span><span class="mock-btn ghost">送入剪辑模式</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'design-studio', name: '智造设计模式', short: '智造设计', icon: 'boxes', dot: 'partial',
+      verdict: '部分符合', verdictClass: 'partial', switchable: true,
+      benchmark: 'Planner 5D AI · Homestyler AI · Spacely AI · Maket',
+      current: '工作 = 设计助手 + 预览 + 事实栏；审查 = 设计工作区 + AI 变更审阅面板（静态演示提案）。',
+      gap: 'proposalForDomain 仍是静态演示数据，acceptProposal 只推进 revision，没有真正应用对象 patch。',
+      planWork: ['设计助手读取选区/约束/楼层，生成结构化对象级提案', '2D/3D 实时预览 AI 草案'],
+      planReview: ['方案审阅台：提案队列 + 2D/3D 变更高亮 + 规范/碰撞检查 + 接受即应用/回退'],
+      context: '项目 · 云栖 118㎡ 三居 · rev 12',
+      workHtml: `<div class="mg-2">${pane('设计助手 · 工作形态', `${chatMsg('user', '我', '把二层主卧改成带书桌和衣柜的布局，保留北向采光。')}${chatMsg('agent', '设计助手', '已读取二层平面与家具约束，生成 1 个布局提案：移动床、增加 1.4m 书桌和 2.2m 衣柜。')}<div class="section-label">当前上下文</div><div class="check-list">${checkRow('ok', '当前楼层', 'F2 · 主卧 18.6㎡')}${checkRow('ok', '约束', '保留北向窗、通道 ≥ 900mm')}${checkRow('warn', '待审提案', '3 个对象变化')}</div><div class="btn-row" style="margin-top:8px;"><span class="mock-btn primary">${ICONS.clipboard} 进入方案审阅</span></div>`, '<span class="badge review">待审 1</span>', '<span class="badge primary">工作</span>')}${pane('当前设计上下文', `<div class="stage-box" style="min-height:230px;"><strong>F2 平面 · 主卧</strong><small>床 / 书桌 / 衣柜 / 窗位预览</small></div><div class="btn-row" style="margin-top:8px;"><span class="mock-btn ghost">2D 平面</span><span class="mock-btn ghost">3D 视口</span><span class="mock-btn ghost">材质</span></div>`, '', '<span class="badge">F2</span>')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审提案', reviewQueue([{ title: '主卧家具布局调整', sub: 'rev 12 → rev 13 · 3 项变化', icon: 'boxes', active: true, badge: '<span class="badge review">待审</span>' }, { title: '上一版 · rev 12', sub: '已写入模型', icon: 'lock', badge: '<span class="badge">基线</span>' }]), '<span class="mock-btn ghost sm">拒绝全部</span>', '<span class="badge review">1 项</span>')}${pane('方案审阅 · 2D / 3D 变更', `<div class="stage-box" style="min-height:220px;border-color:var(--review);"><strong>F2 主卧 · 变更高亮</strong><small>床位移 · 新增书桌/衣柜（叠加层可开关）</small></div><div class="section-label">对象级 diff</div>${diffBlock('主卧布局 patch', [{ t: 'ctx', ln: '1', text: '房间：主卧 · F2' }, { t: 'del', ln: '-', text: '床：x=1.2m, y=2.4m, 朝向=东' }, { t: 'add', ln: '+', text: '床：x=0.8m, y=2.4m, 朝向=北' }, { t: 'add', ln: '+', text: '书桌：1.4m × 0.6m，靠南墙' }, { t: 'add', ln: '+', text: '衣柜：2.2m × 0.6m，靠东墙' }])}`, '', '<span class="badge review">审查</span>')}${pane('检查与决策', `<div class="check-list">${checkRow('ok', '通道宽度', '最小 960mm')}${checkRow('ok', '碰撞检查', '无重叠 / 无穿墙')}${checkRow('ok', '北向采光', '窗位未被遮挡')}${checkRow('warn', '面积预算', '剩余活动区 6.8㎡')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 接受并应用 rev 13</span><span class="mock-btn review">局部采纳</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">编辑意见后重生成</span><span class="mock-btn danger">回退 rev 12</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'novel', name: '小说模式', short: '小说', icon: 'book', dot: 'partial',
+      verdict: '部分符合', verdictClass: 'partial', switchable: true,
+      benchmark: 'Sudowrite · NovelCrafter · NovelAI · 阅文 / 番茄作家助手',
+      current: '工作 = AI 写作入口 + 会话 + 手稿抽屉；审查 = 作品库 + 章节写作台 + 版本对比/审稿 Sheet。',
+      gap: '写作台是人工写作主体；AI 改稿仅通过 revision 轮询刷新，没有“本轮 AI 改了什么、是否接受”的审查队列。',
+      planWork: ['作者助手按指令续写/润色/重写/连续性修复，生成章节修订提案', '手稿只读或抽屉保活，标出修订范围'],
+      planReview: ['改稿审查台：修订队列 + 段落级 diff + 连续性/设定检查 + 接受/退回/恢复历史'],
+      context: '作品 · 雾港纪事 · 第 12 章 · rev 38',
+      workHtml: `<div class="mg-2">${pane('作者助手 · 工作形态', `${chatMsg('user', '我', '把第 12 章结尾改得更有悬念，保持主角克制语气，并检查和林砚身世的伏笔是否冲突。')}${chatMsg('agent', '作者助手', '已生成修订提案：调整结尾 3 段，新增 1 处码头钟声伏笔，连续性检查通过。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>读取</b> · 第 12 章 + 故事设定</span></div><div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>改写</b> · 结尾 3 段</span></div><div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>待审</b> · 修订提案 #38</span></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">审查改稿</span><span class="mock-btn ghost">继续对话</span></div>`, '<span class="badge review">待审 1</span>', '<span class="badge primary">工作</span>')}${pane('手稿抽屉 · 只读预览', `<div class="section-label">第 12 章 · 雾夜来客</div><div class="chat-bubble" style="margin-bottom:8px;">雨停后，码头只剩下潮水拍打木桩的声音。林澈没有回头，他知道那个人已经站在灯下。</div><div class="chat-bubble" style="background:var(--review-soft);border-color:var(--review);">模型修订中… 结尾 3 段已生成，进入审查后可查看段落级 diff。</div>`, '', '<span class="badge">只读</span>')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审修订', reviewQueue([{ title: '第 12 章 · 结尾改稿', sub: '3 段改写 · +1 伏笔', icon: 'book', active: true, badge: '<span class="badge review">待审</span>' }, { title: '连续性修复建议', sub: '人物时间线 · 1 条', icon: 'check', badge: '<span class="badge ok">通过</span>' }]), '<span class="mock-btn ghost sm">恢复上一版</span>', '<span class="badge review">1 / 3</span>')}${pane('段落级改稿对照', `${diffBlock('第 12 章 · 结尾', [{ t: 'ctx', ln: '1', text: '雨停后，码头只剩下潮水拍打木桩的声音。' }, { t: 'del', ln: '-', text: '林澈没有回头。他知道那个人已经走了。' }, { t: 'add', ln: '+', text: '林澈没有回头。他知道那个人从未离开。' }, { t: 'add', ln: '+', text: '远处的旧钟忽然响了一声，比约定的时辰早了半刻。' }, { t: 'ctx', ln: '4', text: '他把手伸进口袋，摸到那枚生锈的钥匙。' }])}<div class="section-label">改动统计</div><div class="btn-row"><span class="badge review">改写 3 段</span><span class="badge ok">新增伏笔 1</span><span class="badge">无删除设定</span></div>`, '', '<span class="badge review">审查</span>')}${pane('连续性与决策', `<div class="check-list">${checkRow('ok', '人物一致', '林澈语气克制、未提前知道身世')}${checkRow('ok', '时间线', '旧钟伏笔与第 9 章一致')}${checkRow('warn', '节奏', '最后一句略长，可保留')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 接受整章</span><span class="mock-btn">逐段接受</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn review">退回重写</span><span class="mock-btn ghost">追加作者备注</span><span class="mock-btn danger">丢弃本轮</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'shop', name: '店铺运营模式', short: '店铺', icon: 'store', dot: 'bad',
+      verdict: '工作符合 / 审查不符合', verdictClass: 'bad', switchable: true,
+      benchmark: 'Shopify Sidekick · Amazon Seller Assistant · 千牛 / 店小秘 / 有赞',
+      current: '工作 = 对话居中（运营工作区隐藏）；审查 = 完整店铺控制台（商品/订单/库存/物流/审计）。',
+      gap: '运营表格是人工直接操作；模型提出的改价、改 Listing、库存与订单变更没有成为待审变更单。',
+      planWork: ['运营助手分析店铺并起草变更单（Listing/价格/库存/订单处理）', '每张变更单带前后值、影响 SKU 与风险'],
+      planReview: ['变更单审查台：队列 + 前后对照 + 利润/库存/规则检查 + 单条/批量批准'],
+      context: '店铺 · 华东旗舰店 · 3 个待审变更单',
+      workHtml: `<div class="mg-2">${pane('运营助手 · 工作形态', `${chatMsg('user', '我', '把滞销的 SKU-108 做一组清仓：改标题、降 15%、并在详情页突出赠品。')}${chatMsg('agent', '运营助手', '已生成 3 张变更单：Listing 标题、价格 89.00→75.65、主图卖点，均未写入店铺。')}<div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>待审</b> · 变更单 #801 标题与卖点</span></div><div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>待审</b> · 变更单 #802 价格 75.65</span></div><div class="step-line"><span class="step-dot warning">${ICONS.warn}</span><span><b>规则提示</b> · 近 30 天最低价校验通过</span></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.clipboard} 审查变更单</span><span class="mock-btn ghost">调整指令</span></div>`, '<span class="badge review">待审 3</span>', '<span class="badge primary">工作</span>')}${pane('店铺上下文', `<div class="q-list">${reviewQueue([{ title: '店铺运营 · 工作形态', sub: '3 个待审变更单', icon: 'store', active: true }, { title: 'SKU-108 · 清仓助手', sub: '近 30 天销量 12', icon: 'message' }])}</div><div class="section-label">边界</div><div class="check-list">${checkRow('ok', '写操作', '必须人工批准')}${checkRow('ok', '操作日志', '自动留痕')}${checkRow('warn', '不可逆动作', '发货 / 退款二次确认')}</div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审变更单', reviewQueue([{ title: '#801 Listing 文案', sub: 'SKU-108 · 标题 + 卖点', icon: 'store', active: true, badge: '<span class="badge review">待批</span>' }, { title: '#802 价格调整', sub: '89.00 → 75.65（-15%）', icon: 'store', badge: '<span class="badge review">待批</span>' }, { title: '#803 库存预警阈值', sub: '10 → 20', icon: 'store', badge: '<span class="badge">待批</span>' }]), '<span class="mock-btn ghost sm">全部拒绝</span>', '<span class="badge review">3 / 3</span>')}${pane('变更单详情 · 前后对照', `<div class="section-label">Listing 标题</div>${diffBlock('SKU-108 · title', [{ t: 'del', ln: '-', text: '便携桌面收纳盒 多格分类 办公文具' }, { t: 'add', ln: '+', text: '桌面收纳盒 多格分类 办公文具｜下单赠标签贴纸套装' }])}<div class="section-label">价格</div><table class="mini-table"><thead><tr><th>项目</th><th>当前</th><th>变更后</th><th>校验</th></tr></thead><tbody><tr><td>售价</td><td>¥89.00</td><td><strong>¥75.65</strong></td><td><span class="badge ok">高于成本</span></td></tr><tr><td>近 30 天最低价</td><td>¥79.00</td><td>¥75.65</td><td><span class="badge warn">触发活动限制</span></td></tr><tr><td>预计毛利</td><td>32%</td><td><strong>20.4%</strong></td><td><span class="badge ok">高于底线 15%</span></td></tr></tbody></table>`, '', '<span class="badge review">审查</span>')}${pane('风险与决策', `<div class="check-list">${checkRow('ok', '利润底线', '预计毛利 20.4% > 15%')}${checkRow('warn', '活动规则', '低于近 30 天最低价，平台可能限制')}${checkRow('ok', '库存校验', '可用库存 142 件')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 批准并应用</span><span class="mock-btn review">拒绝</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">让助手调整价格</span><span class="mock-btn danger">撤回已应用变更</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'learning', name: '学习模式', short: '学习', icon: 'graduation', dot: 'partial',
+      verdict: '不适合工作 / 审查', verdictClass: 'partial', switchable: false, special: 'learning',
+      singleBadge: '学习模式 · 陪学在页内',
+      benchmark: 'Duolingo Max · Khanmigo · Coursera Coach · Quizlet Q-Chat',
+      current: 'lead = ai 是学习教练工作区（整页会话）；human 是课程总览/沉浸学习台。',
+      gap: '学习台不是“审查模型成果”；顶栏显示工作/审查语义错误。学习教练也不该替代学习台成为整页壳。',
+      planWork: ['移除全局工作/审查切换', '学习教练降为学习台内陪学抽屉，始终携带当前科目/课程/步骤'],
+      planReview: ['保留 docs/学习模式设计准则.md 的“总览层 + 单步沉浸学习台”', '陪学提供提示、解释、追问，不替学习者直接作答'],
+      context: '学习 · 英语 · Unit 3 · Step 2/4',
+      singleHtml: () => `<div class="mg-3" style="grid-template-columns:190px minmax(0,1fr) ${state.learningCoachOpen ? '260px' : '0px'};">${pane('课程结构', `<div class="q-list">${reviewQueue([{ title: 'Unit 3 · 时态精讲', sub: '4 步 · 2/4 完成', icon: 'book', active: true }, { title: 'Step 1 · 规则', sub: '已完成', icon: 'check' }, { title: 'Step 2 · 例句', sub: '当前步骤', icon: 'play' }, { title: 'Step 3 · 练习', sub: '未开始', icon: 'book' }])}</div>`, '', '<span class="badge">课程 3/22</span>')}${pane('当前学习步骤', `<div class="callout"><span><strong>本步目标</strong> · 识别现在完成时与一般过去时在时间锚点上的差异。</span></div><div class="section-label">例句</div><div class="chat-bubble" style="margin-bottom:8px;"><strong>I have lived in Shanghai for five years.</strong><br>强调从过去持续到现在的状态。</div><div class="chat-bubble"><strong>I lived in Shanghai for five years.</strong><br>仅陈述一段已经结束的过去经历。</div><div class="btn-row" style="margin-top:12px;"><span class="mock-btn">上一步</span><span class="mock-btn primary">下一步 · 练习</span>${state.learningCoachOpen ? '<span class="mock-btn ghost" data-action="toggle-learning-coach">收起陪学</span>' : '<span class="mock-btn ghost" data-action="toggle-learning-coach">打开陪学</span>'}</div>`, '', '<span class="badge">单步学习台</span>')}${state.learningCoachOpen ? pane('陪学抽屉（页内）', `${chatMsg('agent', '陪学教练', '你刚才选了 A。能说说为什么这句强调的是“持续到现在”吗？')}<div class="mock-input" style="margin-top:8px;">继续追问当前步骤…</div>`, '', '<span class="badge primary">陪学</span>') : ''}</div>`
+    });
+    MODES.push({
+      key: 'visual-learning', name: '视觉学习模式', short: '视觉学习', icon: 'shapes', dot: 'single',
+      verdict: '单一形态', verdictClass: 'single', switchable: false,
+      singleBadge: '单一形态 · 沉浸场景',
+      benchmark: 'GeoGebra · PhET · Desmos · 3Blue1Brown · BioDigital',
+      current: 'VisualLearningWorkbench.vue 承载视觉学习场景，已正确未接入 WorkspaceModeSwitch。',
+      gap: '没有模型产物与人工审查对象；强行加入工作/审查会打断“总览 → 场景沉浸”的学习结构。',
+      planWork: ['保持单一形态；如需 AI，在场景内提供“解释当前现象/提问”按需入口'],
+      planReview: ['不引入工作/审查切换；自定义视觉模式同理'],
+      context: '场景 · 二次函数 · 参数 a / h / k',
+      singleHtml: `<div class="mg-2">${pane('场景 · 二次函数 y = a(x-h)² + k', `<div class="stage-box" style="min-height:235px;"><strong>参数图像实时渲染区</strong><small>顶点 (${2.0}, ${1.5}) · 开口向上 · 对称轴 x = 2.0</small></div><div class="section-label">参数</div><div class="meter-row"><span>a</span><div class="meter"><i style="width:62%;"></i></div><b>1.2</b></div><div class="meter-row"><span>h</span><div class="meter"><i style="width:45%;"></i></div><b>2.0</b></div><div class="meter-row"><span>k</span><div class="meter"><i style="width:55%;"></i></div><b>1.5</b></div>`, '', '<span class="badge">单一形态</span>')}${pane('当前步骤与说明', `<div class="callout"><span><strong>观察</strong> · 改变 a 会改变开口方向与宽窄，顶点位置保持 (2, 1.5)。</span></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn">重置</span><span class="mock-btn ghost">暂停 / 单步</span><span class="mock-btn ghost">解释当前现象</span></div><div class="section-label">使用边界</div><div class="check-list">${checkRow('ok', '动态 + 文字', '画面不是唯一信息来源')}${checkRow('ok', '单步', '支持暂停与逐步演示')}</div>`, '')}</div>`
+    });
+    MODES.push({
+      key: 'career', name: '求职模式', short: '求职', icon: 'briefcase', dot: 'partial',
+      verdict: '部分符合', verdictClass: 'partial', switchable: true,
+      benchmark: 'LinkedIn AI · Teal · Rezi · Kickresume · Simplify',
+      current: '工作 = 岗位上下文 + 自动同步 + 求职搭档会话 + 结构化深评；审查 = 岗位漏斗/简历库/故事库/分析。',
+      gap: '人工漏斗与简历库不是“审查 AI 刚写的材料”；模型生成的评估、简历主张与求职信缺少逐条证据核验入口。',
+      planWork: ['模型自动匹配岗位、生成结构化评估与定制材料草稿', '工作区显示人岗匹配与待审材料数量'],
+      planReview: ['材料审查台：材料队列 + 与主简历/证据账本的 diff + 证据核验 + 投递前本人确认'],
+      context: '求职 · 高级前端工程师 · 3 份待审材料',
+      workHtml: `<div class="mg-2">${pane('求职搭档 · 工作形态', `${chatMsg('user', '我', '针对字节跳动的这个岗位，生成匹配评估和定制简历。')}${chatMsg('agent', '求职搭档', '已完成结构化评估：3 项硬门槛通过，2 项强证据，1 项待补缺口。已起草简历版本，未投递。')}<div class="section-label">当前岗位上下文</div><div class="check-list">${checkRow('ok', '硬门槛', '3 / 3 通过')}${checkRow('ok', '强证据', '性能优化 / 团队协作')}${checkRow('warn', '待补缺口', '大型前端架构经验')}</div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.clipboard} 审查求职材料</span><span class="mock-btn ghost">继续提问</span></div>`, '<span class="badge review">待审 3</span>', '<span class="badge primary">工作</span>')}${pane('岗位匹配卡', `<div class="stage-box" style="min-height:120px;"><strong>字节跳动 · 高级前端工程师</strong><small>匹配度 82 · A 级 · 上海 / 混合办公</small></div><div class="section-label">模型评估</div><div class="meter-row"><span>技能匹配</span><div class="meter"><i style="width:86%;"></i></div><b>86</b></div><div class="meter-row"><span>经验匹配</span><div class="meter"><i style="width:78%;"></i></div><b>78</b></div><div class="meter-row"><span>证据强度</span><div class="meter"><i class="review" style="width:64%;"></i></div><b>64</b></div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审材料', reviewQueue([{ title: '定制简历 · v4', sub: '3 处主张待核验', icon: 'briefcase', active: true, badge: '<span class="badge review">待审</span>' }, { title: '岗位评估', sub: '82 分 · A 级', icon: 'check', badge: '<span class="badge review">待审</span>' }, { title: '求职信草稿', sub: '待本人确认', icon: 'file', badge: '<span class="badge">待审</span>' }]), '<span class="mock-btn ghost sm">退回重写</span>', '<span class="badge review">3 份</span>')}${pane('材料审查 · 证据对照', `${diffBlock('简历版本 v4 · 相对主简历', [{ t: 'ctx', ln: '1', text: '工作经历 · 星云科技（2022–2025）' }, { t: 'add', ln: '+', text: '主导首屏性能优化，LCP 从 3.8s 降至 1.6s。' }, { t: 'ctx', ln: '3', text: '负责核心交易链路前端架构。' }, { t: 'del', ln: '-', text: '参与组件库建设。' }, { t: 'add', ln: '+', text: '负责组件库从 0 到 1 建设，覆盖 40+ 业务页面。' }])}<div class="section-label">证据核验</div><div class="check-list">${checkRow('ok', 'LCP 3.8s → 1.6s', '对应证据账本 #E-12（性能报告）')}${checkRow('warn', '40+ 业务页面', '证据账本仅记录 18 个页面，需本人补充或改写')}${checkRow('ok', '交易链路架构', '对应证据 #E-08')}</div>`, '', '<span class="badge review">审查</span>')}${pane('投递前确认', `<div class="check-list">${checkRow('ok', 'ATS 关键词', '命中 18 / 22')}${checkRow('warn', '未证实主张', '1 条需补充证据')}${checkRow('ok', '红线', '不自动投递 / 不自动发信')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 接受为 v4</span><span class="mock-btn">逐条编辑</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn review">退回重写</span><span class="mock-btn ghost">标记“由我本人确认投递”</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    MODES.push({
+      key: 'game-studio', name: '游戏工作室模式', short: '游戏工作室', icon: 'gamepad', dot: 'partial',
+      verdict: '部分符合', verdictClass: 'partial', switchable: true,
+      benchmark: 'Rosebud AI · Roblox Assistant · Unity Muse · Ludo.ai',
+      current: '工作 = 制作人对话 + 工程清单 + 舞台；审查 = 工程驾驶舱/模板库；编辑器内另有试玩/素材/AI 面板。',
+      gap: '试玩、质量证据、构建与发布中心都有，但没有围绕“本轮模型改动”汇成版本审查与试玩验证流。',
+      planWork: ['制作人按目标修改工程（源码/场景/资产/数值）并自动跑校验/试玩', '把改动与测试结果写入待审版本'],
+      planReview: ['版本与试玩审查台：改动队列 + 试玩对比 + QA/FPS/包体证据 + 接受/回退/批准发布'],
+      context: '工程 · 霓虹跑酷 · rev 27',
+      workHtml: `<div class="mg-2">${pane('游戏制作人 · 工作形态', `${chatMsg('user', '我', '把第二关改成夜间霓虹风格，加入双跳，并提高失败重试的反馈速度。')}${chatMsg('agent', '游戏制作人', '已修改 4 个源码文件与 3 个场景参数，正在运行自动测试与试玩校验。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>修改</b> · 关卡 / 角色 / UI / 音效</span></div><div class="step-line"><span class="step-dot run">${ICONS.play}</span><span><b>试玩中</b> · 自动跑 3 轮通关路径</span></div><div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>待审</b> · 版本 rev 27（含 QA 证据）</span></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.clipboard} 审查改动与试玩</span></div>`, '<span class="badge review">待审 1 版</span>', '<span class="badge primary">工作</span>')}${pane('工程舞台', `<div class="stage-box" style="min-height:230px;"><strong>霓虹跑酷 · 第 2 关</strong><small>试玩预览 / 3D 舞台 / 构建状态</small></div><div class="btn-row" style="margin-top:8px;"><span class="badge ok">自动测试通过</span><span class="badge warn">FPS 峰值下降</span><span class="badge">包体 18.4MB</span></div>`, '')}</div>`,
+      reviewHtml: `<div class="mg-review">${pane('待审版本', reviewQueue([{ title: 'rev 27 · 第二关改版', sub: '4 源码 + 3 场景参数', icon: 'gamepad', active: true, badge: '<span class="badge review">待审</span>' }, { title: 'rev 26 · 基线', sub: '已发布试玩版', icon: 'lock', badge: '<span class="badge">基线</span>' }]), '<span class="mock-btn ghost sm">回退 rev 26</span>', '<span class="badge review">1 版</span>')}${pane('改动与试玩证据', `<div class="stage-box" style="min-height:150px;"><strong>试玩对比 · rev 26 → rev 27</strong><small>改后：夜间霓虹风格 / 双跳可用 / 重试反馈 0.2s</small></div><div class="section-label">代码与场景 diff</div>${diffBlock('src/levels/level2.ts + player.ts', [{ t: 'del', ln: '-', text: 'palette: "daylight", allowDoubleJump: false' }, { t: 'add', ln: '+', text: 'palette: "neon-night", allowDoubleJump: true' }, { t: 'add', ln: '+', text: 'retryFeedbackMs: 200' }])}`, '', '<span class="badge review">审查</span>')}${pane('QA 与发布审查', `<div class="check-list">${checkRow('ok', '自动测试', '6 / 6 通过')}${checkRow('warn', '性能', '低端机 FPS 52，低于 60 目标')}${checkRow('ok', '包体预算', '18.4MB / 上限 25MB')}${checkRow('ok', '可玩性', '3 轮自动通关')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 接受 rev 27</span><span class="mock-btn review">让制作人修复性能</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">批准进入发布</span><span class="mock-btn danger">回退改动</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
+    });
+    function currentMode() {
+      return MODES.find((mode) => mode.key === state.modeKey) || MODES[0];
+    }
+    function currentForm(mode) {
+      return mode.switchable ? (state.forms[mode.key] || 'review') : 'work';
+    }
+    function renderTopbarDemo(name) {
+      const slot = document.querySelector(`[data-topbar-demo="${name}"]`);
+      if (!slot) return;
+      slot.innerHTML = formStackHTML(state.topbar[name]);
+      if (name === 'light') {
+        const chip = document.getElementById('topbar-state-chip');
+        if (chip) {
+          const form = state.topbar.light;
+          chip.textContent = `形态 ${form === 'work' ? '工作' : '审查'}`;
+          chip.className = `state-chip ${form}`;
+        }
+      }
+    }
+    function renderStaticStacks() {
+      document.querySelectorAll('[data-static-stack]').forEach((slot) => {
+        slot.innerHTML = formStackHTML(slot.dataset.staticStack || 'work');
+      });
+    }
+    function renderSizeDemos() {
+      const lg = document.getElementById('sized-stack-lg');
+      if (lg) lg.innerHTML = formStackHTML(state.demoLg, { size: 'lg' });
+      const touch = document.getElementById('sized-stack-touch');
+      if (touch) touch.innerHTML = formStackHTML(state.demoTouch, { size: 'touch' });
+    }
+    function renderModeToolbar() {
+      const bar = document.getElementById('mode-toolbar');
+      if (!bar) return;
+      bar.innerHTML = MODES.map((mode) => `<button type="button" class="mode-chip ${mode.key === state.modeKey ? 'active' : ''}" role="tab" aria-selected="${mode.key === state.modeKey}" data-mode-key="${mode.key}"><span class="dot ${mode.dot}"></span>${ICONS[mode.icon]}<span>${mode.short}</span></button>`).join('');
+    }
+    function renderNotes(mode) {
+      const host = document.getElementById('mode-notes');
+      if (!host) return;
+      const workItems = (mode.planWork || []).map((item) => `<li>${item}</li>`).join('');
+      const reviewItems = (mode.planReview || []).map((item) => `<li>${item}</li>`).join('');
+      host.innerHTML = `<div class="card note-card"><h4>当前实现</h4><p>${mode.current}</p><div class="benchmark-line"><b>上下文</b>：${mode.context || '任务上下文随形态保活'}</div></div><div class="card note-card"><h4>判定与缺口</h4><p><span class="verdict-badge ${mode.verdictClass}">${mode.verdict}</span></p><p style="margin-top:7px;">${mode.gap}</p></div><div class="card note-card"><h4>市场对标</h4><p><b>${mode.benchmark}</b></p><p class="benchmark-line">对标关注：模型产出后是否有独立审阅阶段；审阅是否围绕差异 / 证据 / 决策，而不是人工从零重做。</p></div><div class="card note-card"><h4>${mode.switchable ? '工作 / 审查 改造方案' : '后续方向'}</h4><div class="section-label">工作形态</div><ul>${workItems}</ul><div class="section-label">审查形态</div><ul>${reviewItems}</ul></div>`;
+    }
+    function renderModeStage() {
+      const mode = currentMode();
+      const form = currentForm(mode);
+      const nameEl = document.getElementById('stage-mode-name');
+      const verdictEl = document.getElementById('stage-verdict');
+      const hintEl = document.getElementById('stage-form-hint');
+      const toggleBtn = document.getElementById('stage-toggle-form');
+      const stageEl = document.getElementById('mode-stage');
+      if (!mode || !nameEl || !verdictEl || !hintEl || !toggleBtn || !stageEl) return;
+      nameEl.textContent = mode.name;
+      verdictEl.textContent = mode.verdict;
+      verdictEl.className = `verdict-badge ${mode.verdictClass}`;
+      hintEl.textContent = mode.special === 'learning'
+        ? '学习台 + 页内陪学 · 不挂工作 / 审查切换'
+        : mode.switchable
+          ? `当前：${form === 'work' ? '工作' : '审查'}形态 · 点击顶栏双图标，或按 ↑ / ↓ 切换`
+          : '单一形态 · 不显示工作 / 审查切换';
+      if (mode.switchable) {
+        toggleBtn.style.display = '';
+        toggleBtn.textContent = `原型预览：切到${form === 'work' ? '审查' : '工作'}`;
+      } else {
+        toggleBtn.style.display = 'none';
+      }
+      const bodyHtml = mode.switchable
+        ? (form === 'work' ? mode.workHtml : mode.reviewHtml)
+        : (typeof mode.singleHtml === 'function' ? mode.singleHtml() : mode.singleHtml);
+      stageEl.innerHTML = mockApp(mode, form, bodyHtml);
+      renderNotes(mode);
+      document.querySelectorAll('.mode-chip').forEach((chip) => {
+        const active = chip.dataset.modeKey === mode.key;
+        chip.classList.toggle('active', active);
+        chip.setAttribute('aria-selected', String(active));
+      });
+    }
+    function activateStack(stack, preferred) {
+      if (!stack) return;
+      if (stack.closest('#mode-stage')) {
+        const mode = currentMode();
+        if (!mode.switchable) return;
+        const cur = currentForm(mode);
+        state.forms[mode.key] = preferred || (cur === 'work' ? 'review' : 'work');
+        renderModeStage();
+        return;
+      }
+      const topbar = stack.closest('[data-topbar-demo]');
+      if (topbar) {
+        const name = topbar.dataset.topbarDemo;
+        const cur = state.topbar[name];
+        state.topbar[name] = preferred || (cur === 'work' ? 'review' : 'work');
+        renderTopbarDemo(name);
+        return;
+      }
+      if (stack.closest('#sized-stack-lg')) {
+        state.demoLg = preferred || (state.demoLg === 'work' ? 'review' : 'work');
+        renderSizeDemos();
+        return;
+      }
+      if (stack.closest('#sized-stack-touch')) {
+        state.demoTouch = preferred || (state.demoTouch === 'work' ? 'review' : 'work');
+        renderSizeDemos();
+        return;
+      }
+      const cur = stack.classList.contains('is-work') ? 'work' : 'review';
+      const next = preferred || (cur === 'work' ? 'review' : 'work');
+      stack.classList.toggle('is-work', next === 'work');
+      stack.classList.toggle('is-review', next === 'review');
+      stack.dataset.currentForm = next;
+      stack.setAttribute('aria-checked', String(next === 'review'));
+      stack.setAttribute('aria-label', `形态：当前${next === 'work' ? '工作' : '审查'}，点击切换到${next === 'work' ? '审查' : '工作'}`);
+      stack.querySelectorAll('.fs-tip b').forEach((el, index) => {
+        el.classList.toggle('on', index === (next === 'work' ? 0 : 1));
+      });
+    }
+
+    document.addEventListener('click', (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const modeChip = target.closest('[data-mode-key]');
+      if (modeChip) {
+        state.modeKey = modeChip.dataset.modeKey || state.modeKey;
+        renderModeStage();
+        return;
+      }
+      const coachAction = target.closest('[data-action="toggle-learning-coach"]');
+      if (coachAction) {
+        state.learningCoachOpen = !state.learningCoachOpen;
+        renderModeStage();
+        return;
+      }
+      const stageToggle = target.closest('#stage-toggle-form');
+      if (stageToggle) {
+        const mode = currentMode();
+        if (mode.switchable) {
+          state.forms[mode.key] = currentForm(mode) === 'work' ? 'review' : 'work';
+          renderModeStage();
+        }
+        return;
+      }
+      const themeToggle = target.closest('#theme-toggle');
+      if (themeToggle) {
+        const root = document.documentElement;
+        const next = root.dataset.theme === 'dark' ? 'light' : 'dark';
+        root.dataset.theme = next;
+        const label = document.getElementById('theme-toggle-label');
+        if (label) label.textContent = next === 'dark' ? '亮色预览' : '暗色预览';
+        return;
+      }
+      const stack = target.closest('[data-form-stack]');
+      if (stack) activateStack(stack);
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      const stack = target.closest('[data-form-stack]');
+      if (!stack) return;
+      event.preventDefault();
+      activateStack(stack, event.key === 'ArrowUp' || event.key === 'Home' ? 'work' : 'review');
+    });
+
+    MODES.forEach((mode) => {
+      if (mode.switchable) state.forms[mode.key] = 'review';
+    });
+    renderTopbarDemo('light');
+    renderTopbarDemo('dark');
+    renderStaticStacks();
+    renderSizeDemos();
+    renderModeToolbar();
+    renderModeStage();
+  </script>
+</body>
+</html>

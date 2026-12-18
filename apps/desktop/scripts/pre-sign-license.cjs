@@ -17,11 +17,13 @@
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 
 const desktopDir = path.resolve(__dirname, '..');
 const rootDir = path.resolve(desktopDir, '..', '..');
 const privateKeyPath = path.join(rootDir, 'scripts', 'license-private-key.pem');
 const genLicensePath = path.join(rootDir, 'scripts', 'gen-license.mjs');
+const publicKeyPath = path.join(rootDir, 'apps', 'server', 'src', 'license-public-key.pem');
 const outDir = path.join(desktopDir, 'resources', 'license');
 const outFile = path.join(outDir, 'default-codes.json');
 
@@ -30,6 +32,72 @@ const daysIdx = args.indexOf('--days');
 const days = daysIdx >= 0 ? Number(args[daysIdx + 1]) : 90;
 
 const skip = process.env.YZ_SKIP_LICENSE_SIGN === '1';
+const reuseExisting = process.env.YZ_REUSE_LICENSE_CODES === '1';
+
+function verifyExistingCodes() {
+  if (!fs.existsSync(outFile)) {
+    console.error('[pre-sign-license] 已要求复用预置码，但文件不存在: ' + outFile);
+    process.exit(1);
+  }
+  if (!fs.existsSync(publicKeyPath)) {
+    console.error('[pre-sign-license] 无法校验已有预置码：缺少公钥 ' + publicKeyPath);
+    process.exit(1);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(outFile, 'utf8'));
+  } catch (err) {
+    console.error('[pre-sign-license] 已有预置码不是合法 JSON: ' + err.message);
+    process.exit(1);
+  }
+  const publicKey = fs.readFileSync(publicKeyPath, 'utf8');
+  const minRemainingMs = 7 * 24 * 60 * 60 * 1000;
+  for (const edition of ['lite', 'basic', 'pro']) {
+    const code = parsed?.codes?.[edition];
+    if (typeof code !== 'string' || !code) {
+      console.error(`[pre-sign-license] 已有预置码缺少 ${edition} 档`);
+      process.exit(1);
+    }
+    const parts = code.split('.');
+    if (parts.length !== 2) {
+      console.error(`[pre-sign-license] ${edition} 档预置码格式错误`);
+      process.exit(1);
+    }
+    let payload;
+    try {
+      const payloadStr = Buffer.from(parts[0], 'base64url').toString('utf8');
+      payload = JSON.parse(payloadStr);
+      const verify = crypto.createVerify('sha256');
+      verify.update(payloadStr);
+      verify.end();
+      if (!verify.verify(publicKey, Buffer.from(parts[1], 'base64url'))) {
+        throw new Error('签名无效');
+      }
+    } catch (err) {
+      console.error(`[pre-sign-license] ${edition} 档预置码校验失败: ${err.message}`);
+      process.exit(1);
+    }
+    if (payload.edition !== edition) {
+      console.error(`[pre-sign-license] ${edition} 档预置码 payload 档位不一致`);
+      process.exit(1);
+    }
+    if (payload.machineId || payload.mac) {
+      console.error(`[pre-sign-license] ${edition} 档预置码绑定了机器，不能作为通用预置码`);
+      process.exit(1);
+    }
+    const expireAt = Date.parse(payload.expireAt);
+    if (!Number.isFinite(expireAt) || expireAt < Date.now() + minRemainingMs) {
+      console.error(`[pre-sign-license] ${edition} 档预置码无效或剩余不足 7 天（${payload.expireAt || '无到期时间'}）`);
+      process.exit(1);
+    }
+  }
+  console.log(
+    `[pre-sign-license] OK: 复用已签预置码（${parsed.days || '?'} 天，到期 ${parsed.expireAt || '按档位 payload'}）`,
+  );
+  process.exit(0);
+}
+
+if (reuseExisting) verifyExistingCodes();
 
 if (skip) {
   // 显式跳过：删除残留 codes，避免"忘了现签还把过期码打进包"

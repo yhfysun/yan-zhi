@@ -20,7 +20,7 @@ describe('移动任务抽屉收起按钮', () => {
 
   it('平台移动样式提供至少 44px 触控区', () => {
     expect(SOURCE).toMatch(
-      /:global\(\.platform-mobile\)\s+\.sidebar-collapse-btn\s*\{[\s\S]*?width:\s*44px;[\s\S]*?min-height:\s*44px;/,
+      /:global\(\.platform-mobile\s+\.sidebar-collapse-btn\)\s*\{[\s\S]*?width:\s*44px;[\s\S]*?min-height:\s*44px;/,
     );
   });
 });

@@ -47,6 +47,7 @@ import { openSqlite, detectFts5, type YzSqliteDb } from './services/sqlite-drive
 import { migrateGameRuntimeConstraints } from './services/sqlite-game-migration.js';
 import { createLogger } from './services/logger.js';
 import { BROWSER_NAV_STREAK_LIMIT, DEFAULT_AGENT_PARAMS } from './constants.js';
+import { productDataDirectoryName, productDatabaseFileName } from './product-mode.js';
 // 剪映剪辑 skill 的参考文件（由 scripts/sync-jianying-skill-seed.cjs 从 .claude/skills 生成）
 import { JIANYING_SKILL_FILES } from './skills/jianying-editing-files.generated.js';
 // 游戏工作室自研技能种子（由 scripts/sync-gamedev-skills-seed.cjs 从第三方 awesome-gamedev-agent-skills 生成，Apache-2.0）
@@ -83,7 +84,7 @@ function resolveDataDir(): string {
         : (process.env.XDG_CONFIG_HOME || (home ? path.join(home, '.config') : ''));
 
   if (appData) {
-    const fallback = path.join(appData, 'yan-zhi', 'server-data');
+    const fallback = path.join(appData, productDataDirectoryName(), 'server-data');
     logger.warn(
       `[db] 未注入 DATA_DIR —— 兜底使用 ${fallback}（与安装版共用）。` +
       `正常路径应由 bin/dev.mjs / main.cjs 下发；若你在源码目录看到 data.db，说明兜底失效，请报障。`,
@@ -101,7 +102,8 @@ function resolveDataDir(): string {
 
 export const dataDir = resolveDataDir();
 fs.mkdirSync(dataDir, { recursive: true });
-const DB_PATH = path.join(dataDir, 'data.db');
+const DB_PATH = path.join(dataDir, productDatabaseFileName());
+export const dbFilePath = DB_PATH;
 
 // ===== 驱动自适配（移动端数据库改造核心）=====
 // 优先原生 better-sqlite3（桌面/常规服务端，历史行为）；加载失败（移动端内嵌
@@ -392,10 +394,52 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS user (
     id TEXT PRIMARY KEY,
     username TEXT UNIQUE NOT NULL,
+    display_name TEXT,
     email TEXT,
+    phone TEXT,
     password_hash TEXT NOT NULL,
+    email_verified INTEGER NOT NULL DEFAULT 0,
+    phone_verified INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER,
     created_at INTEGER NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS email_verification_code (
+    id TEXT PRIMARY KEY,
+    email TEXT NOT NULL,
+    purpose TEXT NOT NULL DEFAULT 'register',
+    code_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    consumed_at INTEGER,
+    request_ip TEXT,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_email_code_lookup
+    ON email_verification_code(email, purpose, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS feedback (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    username TEXT NOT NULL,
+    display_name TEXT,
+    category TEXT NOT NULL DEFAULT 'bug',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL,
+    contact TEXT,
+    page_url TEXT,
+    client_version TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    admin_note TEXT,
+    images_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    resolved_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_feedback_user_created
+    ON feedback(user_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_feedback_created
+    ON feedback(created_at DESC);
 
   -- Task 6：OIDC 授权会话（state/nonce 只存哈希、PKCE verifier 加密、一次性 + TTL）
   -- popup 列（Task 7 补）：标记该会话来自弹窗流程，回调返回 postMessage 页面而非 302。
@@ -503,6 +547,7 @@ db.exec(`
     system_prompt TEXT,
     pinned INTEGER DEFAULT 0,
     mode TEXT DEFAULT 'office',
+    execution_profile TEXT,
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
   );
@@ -590,11 +635,13 @@ try { db.exec(`ALTER TABLE task_type ADD COLUMN source TEXT DEFAULT 'builtin'`);
 try { db.exec(`ALTER TABLE task_type ADD COLUMN user_id TEXT`); } catch {}
 
 // 会话标题来源标记（2026-10-11，LLM 自动生成标题用）：
-//   NULL = 存量会话（行为不变，永不生成，避免老会话标题突变）；
-//   'auto' = 前端新建（首个任务 completed 时可由 LLM 生成标题）；
+//   NULL = 存量会话 / 分叉等固定标题（行为不变，永不生成，避免标题突变）；
+//   'auto' = 前端新建（仅在首个任务 completed 时尝试生成一次）；
+//   'generating' = 已原子占位、生成中（失败/重启也不再重试）；
 //   'llm' = 已生成过（不再重复生成）；
+//   'failed' = 已尝试但失败/跳过（不再重试）；
 //   'user' = 用户手动改名（PATCH title 时路由强制置位，永不覆盖）。
-// 生成侧用 CAS（UPDATE ... WHERE title_source='auto'）写库，与用户改名天然防竞态。
+// 生成侧用 CAS（UPDATE ... WHERE title_source='auto' / 'generating'）写库，与用户改名天然防竞态。
 try {
   const convCols3 = db.prepare(`SELECT name FROM pragma_table_info('conversation')`).all() as Array<{ name: string }>;
   if (!convCols3.some((c) => c.name === 'title_source')) {
@@ -1270,6 +1317,8 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_space ON conversation
 //   注意：此 ALTER 只对**新库**生效（旧库列已存在 → catch 跳过，存量行的值不动，
 //   忠实保留用户当时的选择；INSERT 时前端总会显式传 permissionMode，列默认值仅兜底）。
 try { db.exec("ALTER TABLE conversation ADD COLUMN permission_mode TEXT DEFAULT 'readonly'"); } catch {}
+// 每会话绑定服务端可信执行域（local_desktop / hosted_network），用于阻断远程请求继承宿主能力。
+try { db.exec("ALTER TABLE conversation ADD COLUMN execution_profile TEXT"); } catch {}
 
 // 迁移 conversation 表（添加 task_plan_json 列：task_plan/task_step 计划落盘）。
 // 计划此前只在内存（前端 plansByConv），刷新即丢 —— 长任务跨会话无法延续。
@@ -1973,6 +2022,12 @@ const DEFAULT_AGENT_BUILTIN_TOOLS = [
   'api_tool_install', 'api_skill_install',
   // 把造出来的东西挂到智能体（customToolIds / builtinToolIds / skillIds）
   'api_agent_mount',
+  // 造智能体 + 查现成角色（2026-12-16）：用户说"建个工作群，要营销经理/市场研究/程序员"，
+  // 模型必须能「先查现成的（api_agent_list / agent_search）→ 没有就自己造（api_agent_create）
+  // → team_connect 拉进当前会话 → call_agent 开工」。此前 `api_agent_create` 只在
+  // `llm-task-manager` 的 spawn_subagent 回执里被**推荐**，却没进本清单 → 模型看不到工具
+  // = 白跑一轮（同上「提示词推荐了却没挂」铁律，也同 1995 行那段历史教训的复刻）。
+  'api_agent_list', 'api_agent_create',
 ];
 // ⚠️ 上面这批**写类**工具已同步登记进 `apps/server/src/tool-permission.ts` 的 WRITE_TOOLS
 //    （api_custom_tool_create/update、api_skill_create/update/install、api_tool_install、
@@ -2107,6 +2162,13 @@ PAGE_AGENT_BUILTIN_TOOLS 必须逐项一致——提示词推荐了却没挂 = �
 - cmd_exec: 执行本机系统命令——调用 CLI（如 ffmpeg / yt-dlp / 目录操作等）。
   ★ file_* / python_exec / js_exec / cmd_exec 都直接作用于本机文件与进程：务必把文件写在当前工作目录内，命令要能在无人值守下安全完成。
 - ask_user: 向用户提问/请求确认（用于扫码登录等需要人工干预的场景）
+- browser_identity_list: 列出当前可用的浏览器身份（名称、引擎、状态）。多账号任务的第一步。
+- browser_identity_use: 切换到指定身份（传 name 或 id）。切换后后续所有浏览器操作使用该身份的独立分区/Cookie/代理。未显式指定时使用默认身份。
+- browser_forge_from_trajectory: 从本次任务的浏览器操作轨迹中提炼可复用配方（recipe）+ 技能草稿。任务成功完成且步骤值得复用时调用。
+- browser_forge_test: 用干净会话（或指定身份）实测已铸造的配方，两次通过才可转正。
+
+【多身份规则（硬约束）】
+涉及多账号、多店铺、多平台的任务时：先调 browser_identity_list 列出可用身份；用户指定了身份名则 browser_identity_use 切换；未指定时默认使用 default 身份，行为与之前完全一致。删除/创建/切换代理属高危动作，需用户逐次确认。
 
 【浏览器子任务规划与检查点（强制）】
 1. 收到委派后先调用 task_plan，把本次浏览器任务拆成 2-6 个子任务。每个子任务只对应一个可核验结果，例如“打开源系统并确认已登录”“下载报表并取得 savedPath”“上传到目标系统并回读更新条数”；不要把几十个微动作列成几十步。
@@ -3606,6 +3668,28 @@ try {
   if (row && !(row.system_prompt || '').includes(MARKER)) {
     const next = (row.system_prompt || DEFAULT_AGENT_SYSTEM_PROMPT) + '\n\n' + DIRECT_OPERATION_PROMPT_BLOCK;
     db.prepare("UPDATE agent SET system_prompt = ? WHERE id = 'a_default_assistant'").run(next);
+  }
+} catch {}
+
+// 旧库增量迁移：默认助手补挂「造智能体 / 查现成角色」两件工具（2026-12-16，Teamily 融入 P0-1）。
+// 场景：用户说"建个工作群，要营销经理、市场研究、程序员"，市场里没有的角色模型必须能自己造。
+// 此前 `api_agent_create` 只在 spawn_subagent 的回执文案里被推荐，却从未进挂载清单 →
+// 命中 db.ts:1198 那条铁律「提示词推荐了却没挂 = 白跑一轮」。
+// 幂等：只在缺失时追加，绝不覆盖用户自己增删过的挂载清单。
+try {
+  const NEED = ['api_agent_list', 'api_agent_create'];
+  const row = db.prepare("SELECT builtin_tool_ids FROM agent WHERE id = 'a_default_assistant'")
+    .get() as { builtin_tool_ids?: string | null } | undefined;
+  if (row) {
+    let ids: string[] = [];
+    try { ids = JSON.parse(row.builtin_tool_ids || '[]'); } catch { ids = []; }
+    if (Array.isArray(ids)) {
+      const missing = NEED.filter((t) => !ids.includes(t));
+      if (missing.length) {
+        db.prepare("UPDATE agent SET builtin_tool_ids = ? WHERE id = 'a_default_assistant'")
+          .run(JSON.stringify([...ids, ...missing]));
+      }
+    }
   }
 } catch {}
 
@@ -7050,6 +7134,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS scheduled_task (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES user(id),
+    execution_profile TEXT,
     name TEXT NOT NULL,
     prompt TEXT,
     cron_expr TEXT,
@@ -7066,6 +7151,7 @@ try { db.exec('CREATE INDEX IF NOT EXISTS idx_scheduled_task_user ON scheduled_t
 
 // 定时任务绑定智能体/模型/空间；会话记录来源定时任务（用于列表显示定时标记）
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN agent_id TEXT'); } catch {}
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN execution_profile TEXT'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN platform_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN model_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN space_id TEXT'); } catch {}
@@ -7790,6 +7876,7 @@ db.exec(`
 db.exec(`
   CREATE TABLE IF NOT EXISTS automation_run (
     id TEXT PRIMARY KEY,
+    execution_profile TEXT,
     script_id TEXT NOT NULL,
     script_version INTEGER NOT NULL,
     script_name TEXT NOT NULL,
@@ -7823,6 +7910,7 @@ db.exec(`
     PRIMARY KEY (run_id, seq)
   );
 `);
+try { db.exec('ALTER TABLE automation_run ADD COLUMN execution_profile TEXT'); } catch {}
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS automation_recording (
@@ -8779,11 +8867,18 @@ db.exec(`
   );
 `);
 
-export function loadEffectiveTaskTypes(): TaskTypeSpec[] {
+export function loadEffectiveTaskTypes(userId?: string): TaskTypeSpec[] {
   const out: TaskTypeSpec[] = [];
   const seen = new Set<string>();
   try {
-    const rows = db.prepare('SELECT * FROM task_type WHERE enabled = 1 ORDER BY sort_order ASC, id ASC').all() as any[];
+    const owner = String(userId || '').trim();
+    const rows = (owner
+      ? db.prepare(
+          `SELECT * FROM task_type
+            WHERE enabled = 1 AND (is_builtin = 1 OR user_id = ? OR (user_id IS NULL AND ? = 'guest'))
+            ORDER BY sort_order ASC, id ASC`,
+        ).all(owner, owner)
+      : db.prepare('SELECT * FROM task_type WHERE enabled = 1 ORDER BY sort_order ASC, id ASC').all()) as any[];
     for (const r of rows) {
       const spec = taskTypeFromRow(r);
       if (!spec.id) continue;
@@ -8833,4 +8928,40 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_diff_session_created ON diff_session(created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_diff_session_user_created ON diff_session(user_id, created_at DESC);
+`);
+
+// ── P0 身份层：browser_identity ──────────────────────────────────────────────
+// 一个身份 = 一套独立 Cookie / 登录态 / 缓存 / 出口。
+// 默认身份（name='default'）的 partition 固定回填为现状值 persist:browser-view，
+// 保证老数据零迁移、未指定身份时行为逐字不变。
+db.exec(`
+  CREATE TABLE IF NOT EXISTS browser_identity (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    engine TEXT NOT NULL DEFAULT 'inapp',
+    partition TEXT,
+    profile_label TEXT,
+    proxy_mode TEXT NOT NULL DEFAULT 'none',
+    proxy_rules TEXT,
+    ua TEXT,
+    locale TEXT,
+    timezone TEXT,
+    viewport_json TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    last_used_at INTEGER
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_browser_identity_user_name
+    ON browser_identity(user_id, name);
+  CREATE INDEX IF NOT EXISTS idx_browser_identity_user
+    ON browser_identity(user_id, updated_at DESC);
+`);
+
+// 插入默认身份（幂等）：若尚不存在则回填，partition 固定为 persist:browser-view
+db.exec(`
+  INSERT OR IGNORE INTO browser_identity (id, user_id, name, engine, partition, status, created_at, updated_at)
+  VALUES ('bi_default', 'system', 'default', 'inapp', 'persist:browser-view', 'active',
+          ${Date.now()}, ${Date.now()});
 `);

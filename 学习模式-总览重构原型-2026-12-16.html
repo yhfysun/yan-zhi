@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>学习模式 · 重构原型 v3（分层 + 沉浸开关 + 侧栏折叠）</title>
+<style>
+  :root{--accent:#2f6d54;--accent2:#37d6b0;--bg:#eef1ee;--panel:#fbfcfb;--card:#fff;--line:#d8ded9;--text:#24302a;--muted:#67766d;--danger:#c0392b;--warn:#b9770e}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;font-size:14px}
+  .wrap{max-width:1200px;margin:0 auto;padding:20px}
+  h1{font-size:20px;margin:0 0 4px}
+  .sub{color:var(--muted);font-size:12px;margin-bottom:14px}
+  .badge{display:inline-block;font-size:11px;padding:2px 9px;border-radius:999px;background:#fff4e5;color:var(--warn);border:1px solid #f0d9b5;margin-left:8px}
+  .switch{display:inline-flex;border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:16px}
+  .switch button{border:0;background:var(--card);padding:9px 16px;cursor:pointer;font-size:13px;color:var(--muted)}
+  .switch button.on{background:var(--accent);color:#fff;font-weight:700}
+  .app{position:relative;display:grid;grid-template-columns:150px 1fr;background:var(--panel);border:1px solid var(--line);border-radius:14px;overflow:hidden;min-height:600px}
+  .subjects{border-right:1px solid var(--line);padding:12px 8px;background:#f6f8f6;font-size:12px}
+  .subjects .grp{color:var(--muted);font-size:10px;margin:10px 6px 4px}
+  .subjects .s{padding:7px 8px;border-radius:8px;display:flex;gap:7px;align-items:center}
+  .subjects .s.act{background:#e3efe8;color:var(--accent);font-weight:700}
+  .main{display:flex;flex-direction:column;min-width:0}
+  .tabs{display:flex;gap:22px;padding:14px 22px 0;border-bottom:1px solid var(--line)}
+  .tabs b{padding:8px 0;font-weight:600;color:var(--muted);border-bottom:2px solid transparent}
+  .tabs b.on{color:var(--accent);border-color:var(--accent)}
+  .body{flex:1;padding:18px 22px;min-width:0}
+  /* 现状 */
+  .now{display:grid;grid-template-columns:200px 1fr 190px;gap:14px}
+  .col{border:1px dashed var(--line);border-radius:10px;padding:12px;position:relative;background:var(--card)}
+  .col.dup{border-color:var(--danger);background:#fff6f5}
+  .tag{position:absolute;top:-9px;right:8px;background:var(--danger);color:#fff;font-size:10px;padding:2px 8px;border-radius:999px;font-weight:700}
+  .col h4{margin:2px 0 10px;font-size:13px}
+  .toc .track{color:var(--accent);font-size:11px;font-weight:700;margin:8px 0 4px}
+  .toc .c{font-size:12px;color:var(--muted);padding:3px 0;border-bottom:1px dotted #eee}
+  .hero{border:1px solid var(--line);border-radius:10px;padding:14px;background:#f7faf8}.hero .k{font-size:11px;color:var(--accent)}.hero .t{font-size:17px;font-weight:800;margin:3px 0}
+  .stats{display:flex;gap:10px;margin:12px 0}.stats div{flex:1;border:1px solid var(--line);border-radius:8px;padding:8px;text-align:center;background:var(--card)}.stats b{font-size:18px;color:var(--accent)}.stats span{display:block;font-size:10px;color:var(--muted)}
+  .nextcards{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}.nextcards .nc{border:1px solid var(--line);border-radius:8px;padding:8px;font-size:11px;background:var(--card)}.nextcards .nc b{display:block;font-size:11px;margin-top:3px}
+  .rail .r{font-size:11px;color:var(--muted);margin:7px 0}.rail .bar{height:6px;background:#e8ece8;border-radius:3px}.rail .bar>i{display:block;height:100%;width:0;background:var(--accent2);border-radius:3px}
+  /* L1 */
+  .hero2{display:flex;align-items:center;gap:16px;border:1px solid var(--line);border-radius:12px;padding:16px 18px;background:linear-gradient(120deg,#eaf4ee,#f7faf8)}
+  .hero2 .big{font-size:18px;font-weight:900}.hero2 .meta{font-size:12px;color:var(--muted);margin-top:3px}
+  .hero2 .pbar{margin-top:8px;height:7px;background:#dfe8e1;border-radius:4px;overflow:hidden;width:220px}.hero2 .pbar>i{display:block;height:100%;width:5%;background:var(--accent)}
+  .hero2 .go{margin-left:auto;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:12px 20px;font-weight:700;cursor:pointer}
+  .chip{display:inline-flex;gap:6px;align-items:center;margin-top:14px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font-size:12px;color:var(--muted);cursor:pointer}.chip b{color:var(--accent)}
+  .sec{margin-top:20px}.sec h3{font-size:14px;margin:0 0 10px}
+  .tracks{display:grid;grid-template-columns:repeat(3,1fr);gap:14px}
+  .tcard{border:1px solid var(--line);border-radius:12px;padding:16px;background:var(--card);cursor:pointer;transition:.15s}.tcard:hover{border-color:var(--accent);box-shadow:0 6px 18px rgba(47,109,84,.12);transform:translateY(-2px)}
+  .tcard .tn{font-size:15px;font-weight:800}.tcard .tc{font-size:11px;color:var(--muted);margin-top:4px}
+  .tcard .tp{margin-top:12px;height:6px;background:#e8ece8;border-radius:3px}.tcard .tp>i{display:block;height:100%;background:var(--accent2);border-radius:3px}
+  .tcard .next{margin-top:10px;font-size:12px;color:var(--accent)}
+  /* L2 */
+  .back{background:#fff;border:1px solid var(--line);border-radius:8px;padding:7px 14px;font-size:12px;cursor:pointer;color:var(--muted)}
+  .path{display:flex;flex-wrap:wrap;gap:12px;margin-top:16px}
+  .node{display:flex;flex-direction:column;align-items:center;gap:6px;width:108px;text-align:center;cursor:pointer}
+  .node .bub{width:54px;height:54px;border-radius:50%;display:grid;place-items:center;font-size:22px;background:var(--card);border:2px solid var(--line)}
+  .node.done .bub{background:#12483a;border-color:var(--accent);color:#fff}
+  .node.cur .bub{background:var(--accent);border-color:#37d6b0;color:#fff;box-shadow:0 0 0 4px rgba(55,214,176,.25)}
+  .node .lb{font-size:11px;color:var(--muted);line-height:1.4}.node.cur .lb{color:var(--text);font-weight:700}
+  .hint{margin-top:16px;font-size:12px;color:var(--muted)}
+  /* L3 嵌入态 */
+  .l3bar{display:flex;align-items:center;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--line);margin-bottom:14px}
+  .l3bar .ttl{font-weight:800}.l3bar .step{font-size:12px;color:var(--muted)}
+  .immbtn{margin-left:auto;display:inline-flex;gap:6px;align-items:center;background:#eaf4ee;border:1px solid var(--accent);color:var(--accent);border-radius:999px;padding:8px 16px;font-size:12px;font-weight:700;cursor:pointer}
+  .l3grid{display:grid;grid-template-columns:180px 1fr 220px;gap:14px;transition:grid-template-columns .18s}
+  .l3grid.dir-collapsed{grid-template-columns:40px 1fr 220px}
+  .l3grid.note-collapsed{grid-template-columns:180px 1fr 40px}
+  .l3grid.dir-collapsed.note-collapsed{grid-template-columns:40px 1fr 40px}
+  .side{border:1px solid var(--line);border-radius:10px;background:var(--card);font-size:12px;overflow:hidden;position:relative}
+  .side .sh{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line)}
+  .side .sh h5{margin:0;font-size:12px;color:var(--accent)}
+  .side .fold{border:1px solid var(--line);background:#fff;border-radius:6px;width:22px;height:22px;cursor:pointer;color:var(--muted);font-size:12px;line-height:1}
+  .side .sbody{padding:10px 12px}
+  .side .ci{padding:5px 0;border-bottom:1px dotted #eee;color:var(--muted)}.side .ci.cur{color:var(--text);font-weight:700}
+  .side.collapsed .sh h5,.side.collapsed .sbody{display:none}
+  .side.collapsed .sh{border-bottom:0;justify-content:center}
+  .side .vlabel{display:none;writing-mode:vertical-rl;text-orientation:mixed;color:var(--muted);font-size:11px;margin:6px auto}
+  .side.collapsed .vlabel{display:block}
+  .content{border:1px solid var(--line);border-radius:10px;padding:18px;background:var(--card)}
+  .content h4{margin:0 0 8px}.content p{line-height:1.9;color:#3a4a42;font-size:13px}
+  .content .note{margin-top:12px;padding:10px 12px;background:#f7faf8;border-left:3px solid var(--accent);font-size:12px}
+  .l3nav{display:flex;justify-content:space-between;margin-top:14px}
+  .l3nav button{border:1px solid var(--line);background:#fff;border-radius:8px;padding:9px 16px;cursor:pointer;font-size:12px}.l3nav button.pri{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:700}
+  /* 沉浸态 */
+  .imm{position:absolute;inset:0;z-index:40;background:#0f1420;color:#eef2f8;padding:22px 26px;overflow:auto;display:none;flex-direction:column}
+  .app.immersive .imm{display:flex}
+  .imm .ib{display:flex;align-items:center;gap:12px}.imm .ib .ttl{font-weight:800}.imm .ib .step{font-size:12px;color:#9fb0c8}
+  .imm .ex{margin-left:auto;background:transparent;border:1px solid #3a4a5e;color:#cdd9ee;border-radius:999px;padding:8px 16px;font-size:12px;cursor:pointer}
+  .imm .card{max-width:680px;margin:24px auto;width:100%}.imm .card h4{margin:0 0 10px}.imm .card p{line-height:2;color:#cdd9ee;font-size:15px}
+  .imm .nav{display:flex;justify-content:space-between;max-width:680px;margin:18px auto 0;width:100%}.imm .nav button{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:12px 22px;font-weight:700;cursor:pointer}
+  .imm .tip{text-align:center;color:#9fb0c8;font-size:12px;margin-top:18px}
+  .legend{margin-top:16px;font-size:12px;color:var(--muted);line-height:1.9;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .legend .r{color:var(--danger);font-weight:700}.legend .g{color:var(--accent);font-weight:700}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>学习模式 · 重构原型 v3 <span class="badge">原型 · 非实现</span></h1>
+  <div class="sub">L3 嵌入态新增：本课目录、笔记/来源 <b>两栏都可折叠</b>（点栏头 ‹ › 收成细条，再点展开）——复用你们现成的 <code>ResizablePane</code>（已内置 collapse + 拖宽 + 记忆）。</div>
+  <div class="switch">
+    <button id="bNow" class="on" onclick="setMode('now')">① 现状（塌缩·强制沉浸）</button>
+    <button id="bTarget" onclick="setMode('target')">② 目标（分层 + 沉浸开关 + 折叠）</button>
+  </div>
+
+  <div class="app" id="app">
+    <aside class="subjects">
+      <div class="grp">人文社科</div><div class="s">📜 历史</div><div class="s">🚩 党史</div><div class="s">🏛️ 政治</div>
+      <div class="grp">语言文学</div><div class="s">🔤 英语</div><div class="s act">🥢 百家思想</div>
+    </aside>
+    <div class="main">
+      <div class="tabs"><b class="on">教材</b><b>今日复习</b><b>我的</b></div>
+      <div class="body">
+        <div id="viewNow" class="now">
+          <div class="col dup"><span class="tag">重复① 课时目录</span><h4>教材目录</h4><div class="toc" id="nowToc"></div></div>
+          <div class="col dup"><span class="tag">重复② 又是课时</span><h4>继续学习</h4>
+            <div class="hero"><div class="k">第 2 / 19 课</div><div class="t">义利之辨：儒墨法道四路对读</div></div>
+            <div class="stats"><div><b>19</b><span>已开放</span></div><div><b>0</b><span>已完成</span></div><div><b>0%</b><span>进度</span></div></div>
+            <h4 style="margin-top:6px">接下来</h4><div class="nextcards" id="nowNext"></div></div>
+          <div class="col dup"><span class="tag">重复③ 进度</span><h4>今日概览</h4>
+            <div class="rail"><div class="r">今日目标 0/19 节</div><div class="r">掌握度 0%</div><div class="bar"><i></i></div><div class="r" style="margin-top:12px">最近记录</div><div class="r">义利之辨 · 进行中</div><div class="r">待复习 13 项</div></div></div>
+        </div>
+
+        <div id="viewL1" class="hidden">
+          <div class="hero2"><div><div class="big">继续学习 · 义利之辨：儒墨法道四路对读</div><div class="meta">阶段01 · 中国诸子 · 第 2 / 19 课</div><div class="pbar"><i></i></div></div><button class="go" onclick="openLesson('义利之辨：儒墨法道四路对读')">继续 ▶</button></div>
+          <span class="chip">🔁 今日复习 <b>13</b> 项</span>
+          <div class="sec"><h3>阶段（点进去看课时路径）</h3><div class="tracks" id="l1tracks"></div></div>
+          <div class="hint">L1 不出现课时目录树、不出现右侧进度栏。</div>
+        </div>
+
+        <div id="viewL2" class="hidden">
+          <button class="back" onclick="show('L1')">‹ 返回阶段</button>
+          <h3 id="l2title" style="margin:16px 0 4px"></h3><div class="sub" id="l2sub"></div>
+          <div class="path" id="l2path"></div>
+          <div class="hint">点任一节点 → 进 L3 学习台。</div>
+        </div>
+
+        <div id="viewL3" class="hidden">
+          <div class="l3bar">
+            <button class="back" onclick="show('L2')">‹ 阶段01</button>
+            <div><div class="ttl" id="l3title">义利之辨</div><div class="step">第 2 / 7 步 · 理解</div></div>
+            <span class="immbtn" onclick="enterImmerse()">⛶ 沉浸模式</span>
+          </div>
+          <div class="l3grid" id="l3grid">
+            <div class="side" id="l3dir">
+              <div class="sh"><h5>本课目录</h5><button class="fold" onclick="toggleDir()" title="折叠/展开">‹</button></div>
+              <div class="vlabel">本课目录 ›</div>
+              <div class="sbody"><div class="ci cur">① 理解</div><div class="ci">② 例句</div><div class="ci">③ 练习</div><div class="ci">④ 自测</div></div>
+            </div>
+            <div class="content"><h4>义与利，为什么是对读？</h4><p>儒家讲"义"，主张见利思义；法家讲"利"，承认趋利避害是人性。把两家的答案并置，才能看清"义利之辨"不是道德说教，而是治理逻辑的分野……</p><div class="note">📌 本步目标：能用一句话分别复述儒、法对"利"的态度。</div></div>
+            <div class="side" id="l3note">
+              <div class="sh"><button class="fold" onclick="toggleNote()" title="折叠/展开">›</button><h5>笔记 / 来源</h5></div>
+              <div class="vlabel">‹ 笔记 / 来源</div>
+              <div class="sbody"><div class="ci">《论语·里仁》</div><div class="ci">《韩非子》</div><div class="ci">我的笔记 +</div></div>
+            </div>
+          </div>
+          <div class="l3nav"><button>← 上一步</button><button class="pri" onclick="show('L2')">下一步 →</button></div>
+          <div class="hint">默认嵌入态：本课目录 + 笔记/来源都在，<b>点栏头 ‹ › 可各自折叠成细条</b>，专注阅读时收起、要查再展开；状态会被记住。</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="imm" id="imm">
+      <div class="ib"><div><div class="ttl" id="immTitle">义利之辨</div><div class="step">第 2 / 7 步 · 理解</div></div><button class="ex" onclick="exitImmerse()">✕ 退出沉浸 (Esc)</button></div>
+      <div class="card"><h4>义与利，为什么是对读？</h4><p>儒家讲"义"，主张见利思义；法家讲"利"，承认趋利避害是人性。</p><p>沉浸态：隐藏导航与两栏对照，只留当前这一步，防分心。适合背诵 / 自测。</p></div>
+      <div class="nav"><button>← 上一步</button><button onclick="exitImmerse()">下一步 →</button></div>
+      <div class="tip">默认不沉浸，由你掌控。Esc 退出。</div>
+    </div>
+  </div>
+
+  <div class="legend">
+    <span class="g">落地映射：</span>L3 嵌入态的「本课目录」「笔记/来源」直接套 <code>ResizablePane</code>（已支持 collapse / 拖宽 / localStorage 记忆 / 键盘调宽）。沉浸态 = 现有 <code>study-full</code>，改为按钮 + Esc 触发、默认关。<br>
+    👉 玩法：② 目标 → 继续 ▶ → 进 L3 → 点两栏栏头的 ‹ › 折叠；点右上「⛶ 沉浸」全屏、Esc 退出。
+  </div>
+</div>
+
+<script>
+  const TRACKS=[
+    {id:'t1',name:'阶段01 · 中国诸子',courses:['儒家：仁、礼与君子','义利之辨：儒墨法道四路对读','道家：无为与自然','墨家：兼爱、非攻与尚同','法家：法、术、势','名家、阴阳家与实践探索','农家、兵家、医家与杂家'],done:1,cur:1},
+    {id:'t2',name:'阶段02 · 世界思想',courses:['古希腊：德性与城邦','印度思想：正法、业与解脱','启蒙：理性、自由与进步','德国古典：康德、黑格尔','自由主义、社会主义与保守主义','存在主义、实用主义与分析哲学'],done:0,cur:-1},
+    {id:'t3',name:'阶段03 · 专题对谈',courses:['义与利：动机和公共后果','礼与法：秩序如何可能','自然与人为：技术时代的边界','权力与自由：谁来判断正当','知识与无知：如何知道我们知道','平等与差异：正义的两种入口'],done:0,cur:-1},
+  ];
+  const ICON=['📖','🔀','☯️','⚖️','🏛️','🔍','🌾','🏺','🕉️','💡','🇩🇪','🧭','🎯','📐','🌱','🗽','🧠','⚖️'];
+  (function(){let toc='',next='';TRACKS.forEach(t=>{toc+='<div class="track">'+t.name+'</div>';t.courses.forEach((c,i)=>toc+='<div class="c">第'+(i+1)+'课 '+c+'</div>');});
+    document.getElementById('nowToc').innerHTML=toc;
+    TRACKS[0].courses.slice(0,4).forEach((c,i)=>next+='<div class="nc">第'+(i+1)+'课<b>'+c+'</b></div>');document.getElementById('nowNext').innerHTML=next;
+    let h='';TRACKS.forEach(t=>{const pct=Math.round(t.done/t.courses.length*100);const nxt=t.cur>=0?'下一课：'+t.courses[t.cur]:'开始：'+t.courses[0];
+      h+='<div class="tcard" onclick="openTrack(\''+t.id+'\')"><div class="tn">'+t.name+'</div><div class="tc">'+t.courses.length+' 门课 · 已完成 '+t.done+'</div><div class="tp"><i style="width:'+pct+'%"></i></div><div class="next">'+nxt+' ›</div></div>';});
+    document.getElementById('l1tracks').innerHTML=h;})();
+  let curTrack=null;
+  function show(v){['Now','L1','L2','L3'].forEach(x=>document.getElementById('view'+x).classList.add('hidden'));document.getElementById('view'+v).classList.remove('hidden');exitImmerse();}
+  function openTrack(id){curTrack=TRACKS.find(x=>x.id===id);document.getElementById('l2title').textContent=curTrack.name;document.getElementById('l2sub').textContent=curTrack.courses.length+' 门课 · 已完成 '+curTrack.done;
+    let h='';curTrack.courses.forEach((c,i)=>{const cls=i<curTrack.done?'done':(i===curTrack.cur?'cur':'');h+='<div class="node '+cls+'" onclick="openLesson(\''+c+'\')"><div class="bub">'+(cls==='done'?'✓':(ICON[i]||'📘'))+'</div><div class="lb">第'+(i+1)+'课<br>'+c+'</div></div>';});
+    document.getElementById('l2path').innerHTML=h;show('L2');}
+  function openLesson(name){document.getElementById('l3title').textContent=name;document.getElementById('immTitle').textContent=name;show('L3');}
+  function toggleDir(){document.getElementById('l3dir').classList.toggle('collapsed');document.getElementById('l3grid').classList.toggle('dir-collapsed');}
+  function toggleNote(){document.getElementById('l3note').classList.toggle('collapsed');document.getElementById('l3grid').classList.toggle('note-collapsed');}
+  function enterImmerse(){document.getElementById('app').classList.add('immersive');}
+  function exitImmerse(){document.getElementById('app').classList.remove('immersive');}
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')exitImmerse();});
+  function setMode(m){const now=m==='now';document.getElementById('bNow').classList.toggle('on',now);document.getElementById('bTarget').classList.toggle('on',!now);
+    document.getElementById('l3dir').classList.remove('collapsed');document.getElementById('l3note').classList.remove('collapsed');document.getElementById('l3grid').classList.remove('dir-collapsed','note-collapsed');
+    if(now)show('Now');else show('L1');}
+</script>
+</body>
+</html>

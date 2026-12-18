@@ -3,8 +3,9 @@
 // 鉴权与剪贴板 / 通知 / 互传同构：配对令牌或本机 authMiddleware。
 // 公开面：input 走令牌即可（设备间互发输入）；改布局只允许本机（布局被改等于把输入引到错设备）。
 import { Router, Request, Response, NextFunction } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { verifyPairToken } from '../services/verification-codes.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
 import {
   getKvmLayout,
   setKvmLayout,
@@ -30,6 +31,15 @@ function pairOrAuth(req: Request, res: Response, next: NextFunction): void {
     return;
   }
   authMiddleware(req, res, next);
+}
+
+function localSessionOnly(req: Request, res: Response, next: NextFunction): void {
+  const profile = executionProfileForRequest(isLoopbackRequest(req));
+  if (!isHostedNetworkProfile(profile)) { next(); return; }
+  res.status(403).json({
+    error: '网络版禁止在 Web 后端宿主机启动 KVM 捕获/注入代理；请在本机桌面端执行。',
+    code: 'HOSTED_LOCAL_SURFACE_DISABLED',
+  });
 }
 
 /** GET /api/kvm/layout —— 设备布局（设置页「多设备」画布渲染用）。 */
@@ -77,7 +87,7 @@ router.post('/release', pairOrAuth, (req: Request, res: Response) => {
 });
 
 /** POST /api/kvm/session/start —— 启动本机 KVM 会话（装低层钩子 + 接收注入）。 */
-router.post('/session/start', pairOrAuth, async (req: Request, res: Response) => {
+router.post('/session/start', pairOrAuth, localSessionOnly, async (req: Request, res: Response) => {
   const b = (req.body || {}) as Record<string, unknown>;
   const userId = (req as any).user?.userId || 'guest';
   const deviceId = String(b.deviceId || '').trim();
@@ -90,7 +100,7 @@ router.post('/session/start', pairOrAuth, async (req: Request, res: Response) =>
 });
 
 /** POST /api/kvm/session/stop —— 停止会话并收回键鼠。 */
-router.post('/session/stop', pairOrAuth, async (_req: Request, res: Response) => {
+router.post('/session/stop', pairOrAuth, localSessionOnly, async (_req: Request, res: Response) => {
   await stopKvmSession();
   res.json({ ok: true });
 });

@@ -5,11 +5,11 @@
 // 「用户配置 → Playwright（项目已有）→ DuckDuckGo（零依赖）→ 外部 endpoint」
 // 顺序探测首个可用后端。chromium 未安装时不再硬抛，自动切到 DuckDuckGo。
 import { Router, Request, Response } from 'express';
-import { optionalAuth } from '../auth.js';
+import { authMiddleware } from '../auth.js';
 import { getSearchBackendWithFallback } from '../mcp/search-backend.js';
 
 const router = Router();
-router.use(optionalAuth);
+router.use(authMiddleware);
 
 // GET /api/search?q=...&maxResults=...&timeRange=...
 router.get('/', async (req: Request, res: Response) => {

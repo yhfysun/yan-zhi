@@ -10,6 +10,7 @@ const CHAT_TOPBAR = read('components/chat/ChatTopbar.vue');
 const MODE_SWITCH = read('components/MobileModeSwitch.vue');
 const LEAD_TOGGLE = read('components/workbench/LeadToggle.vue');
 const WORKSPACE_SWITCH = read('components/workbench/WorkspaceModeSwitch.vue');
+const FORM_STACK = read('components/workbench/FormStackSwitch.vue');
 const LEARNING = read('views/LearningV2.vue');
 const MOBILE_NAV_DRAWER = read('components/MobileNavDrawer.vue');
 
@@ -41,21 +42,25 @@ describe('移动端统一导航与返回路径', () => {
     );
   });
 
-  it('移动工作台把 AI/人工切换收口到顶部，不再使用右下角悬浮按钮', () => {
-    const start = APP.indexOf('<header v-else-if="mobileShellAsRoot');
+  it('移动工作台把工作/审查形态切换收口到顶部，使用层叠双图标且不显示中文文字', () => {
+    const marker = APP.indexOf('class="mobile-topbar"');
+    const start = APP.lastIndexOf('<header', marker);
     const mobileTopbar = APP.slice(
       start,
       APP.indexOf('</header>', start),
     );
-    expect(mobileTopbar).toContain('<WorkspaceModeSwitch v-if="!hidesMobileWorkspaceControls" />');
+    expect(mobileTopbar).toContain('<WorkspaceModeSwitch v-if="showMobileModeControls" />');
     expect(CHAT_TOPBAR).toContain('<WorkspaceModeSwitch');
-    expect(WORKSPACE_SWITCH).toMatch(
-      /@media \(max-width: 900px\), \(hover: none\)[\s\S]*?min-width:\s*76px/,
-    );
-    expect(WORKSPACE_SWITCH).toContain('<span>AI 协作</span>');
-    expect(WORKSPACE_SWITCH).toContain('<span>{{ humanLabel }}</span>');
-    expect(WORKSPACE_SWITCH).toContain('aria-label="AI 协作"');
-    expect(WORKSPACE_SWITCH).toContain('aria-label="人工工作台"');
+    expect(WORKSPACE_SWITCH).toContain('<FormStackSwitch');
+    expect(WORKSPACE_SWITCH).not.toContain('AI 协作');
+    expect(WORKSPACE_SWITCH).not.toContain('人工工作台');
+    expect(FORM_STACK).toContain('data-form="work"');
+    expect(FORM_STACK).toContain('data-form="review"');
+    expect(FORM_STACK).toContain('工作');
+    expect(FORM_STACK).toContain('审查');
+    expect(FORM_STACK).toContain('role="switch"');
+    expect(FORM_STACK).not.toContain('<span>工作</span>');
+    expect(FORM_STACK).not.toContain('<span>审查</span>');
     expect(LEAD_TOGGLE).toMatch(/\.lead-toggle-wrap\s*\{[^}]*display:\s*none/);
     expect(LEAD_TOGGLE).not.toContain('display: block');
   });
@@ -76,10 +81,15 @@ describe('移动端统一导航与返回路径', () => {
     expect(MODE_SWITCH).toContain('onPick(d.key)');
   });
 
-  it('笔记与资讯是独立底部入口，移动顶栏不再重复显示办公模式切换', () => {
-    expect(APP).toContain("route.name === 'notes' || route.name === 'news' || route.path.startsWith('/learning')");
-    expect(APP).toContain('<MobileModeSwitch v-if="!hidesMobileWorkspaceControls" />');
-    expect(APP).toContain('<WorkspaceModeSwitch v-if="!hidesMobileWorkspaceControls" />');
+  it('效率与资讯/舆情是独立完整页面，工具页只留标题，不再重复显示工作模式切换', () => {
+    expect(APP).toContain("route.name === 'efficiency'");
+    expect(APP).toContain("route.name === 'news'");
+    expect(APP).toContain("route.name === 'sentiment'");
+    expect(APP).toContain("route.path.startsWith('/learning')");
+    expect(APP).toContain('<MobileModeSwitch v-if="showMobileModeControls" />');
+    expect(APP).toContain('<WorkspaceModeSwitch v-if="showMobileModeControls" />');
+    expect(APP).toContain("'/mail'");
+    expect(APP).toContain("'/knowledge'");
     expect(APP).toContain("notes: '笔记'");
     expect(APP).toContain("news: '资讯'");
   });

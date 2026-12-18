@@ -29,8 +29,14 @@ describe('新增模型平台：先建平台再自动拉取模型', () => {
 
   it('厂商目录添加成功后自动拉取远端模型', () => {
     expect(ADD_PRESET).toContain("api.post<any>('/platforms/from-preset'");
-    expect(ADD_PRESET).toMatch(/platformStore\.fetchRemoteModels\(platformId\)/);
+    // 平台刚创建时 store 里还没有新行；必须先刷新平台列表，再拉模型。
+    expect(ADD_PRESET).toMatch(/platforms\/from-preset'[\s\S]*?await platformStore\.loadPlatforms\(\)[\s\S]*?platformStore\.fetchRemoteModels\(platformId\)/);
     expect(PRESET_GRID).toContain('自定义平台');
+  });
+
+  it('详情里拉取模型后通知外层刷新平台卡片计数（宽屏 + 窄屏两处接线）', () => {
+    const listeners = MODELS.match(/<PlatformDetail[^>]*@models-changed="refreshModelCounts"[^>]*\/>/g) || [];
+    expect(listeners).toHaveLength(2);
   });
 
   it('模型平台页手动新增不勾模型时保存也会自动拉取', () => {

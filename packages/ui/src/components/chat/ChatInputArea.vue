@@ -749,7 +749,7 @@
                   <!-- 工具权限子菜单：与桌面端工具条的权限胶囊同一个 store.permissionMode -->
                   <template v-else-if="hoverSub === 'perm'">
                     <div
-                      v-for="p in PERMISSION_OPTIONS"
+                      v-for="p in permissionOptions"
                       :key="p.value"
                       class="plus-menu-item"
                       :class="{ 'is-active': store.permissionMode === p.value }"
@@ -911,14 +911,14 @@
                   'perm-default': store.permissionMode === 'default',
                   'perm-all': store.permissionMode === 'all',
                 }"
-                :title="`工具权限：${permissionLabel} —— ${PERMISSION_OPTIONS.find((p) => p.value === store.permissionMode)?.desc || ''}`"
+                :title="`工具权限：${permissionLabel} —— ${permissionOptions.find((p) => p.value === store.permissionMode)?.desc || ''}`"
               >
                 <el-icon :size="15"><Lock /></el-icon>
               </button>
             </template>
             <div class="pop-select-list">
               <div
-                v-for="p in PERMISSION_OPTIONS"
+                v-for="p in permissionOptions"
                 :key="p.value"
                 class="pop-select-item"
                 :class="{ active: store.permissionMode === p.value }"
@@ -1176,6 +1176,7 @@ import AgentPicker from './AgentPicker.vue';
 import ModeTeamPicker from './ModeTeamPicker.vue';
 import WebConnectorPicker from './WebConnectorPicker.vue';
 import { useComputerUseStore } from '../../stores/computer-use';
+import { useNetworkEdition } from '../../composables/useNetworkEdition';
 
 const props = defineProps<{
   hideAgentBar?: boolean;
@@ -1483,12 +1484,23 @@ const PERMISSION_OPTIONS: Array<{ value: PermissionMode; label: string; desc: st
   // 危险命令护栏（rm -rf / 格式化 / 强推…）是独立 P1 护栏，all 档下仍会单独确认。
   { value: 'all', label: 'All（不确认）', desc: '全放行且不再弹授权确认：访问工作目录之外的路径、执行脚本/命令都直接执行' },
 ];
+const { isNetworkEdition } = useNetworkEdition();
+const permissionOptions = computed(() =>
+  isNetworkEdition.value
+    ? PERMISSION_OPTIONS.filter((p) => p.value === 'readonly')
+    : PERMISSION_OPTIONS,
+);
 const permissionLabel = computed(() =>
-  PERMISSION_OPTIONS.find((p) => p.value === store.permissionMode)?.label || '只读（默认）',
+  permissionOptions.value.find((p) => p.value === store.permissionMode)?.label || '只读（默认）',
 );
 function onPermissionChange(mode: PermissionMode) {
   void store.setPermissionMode(mode);
 }
+watch(isNetworkEdition, (network) => {
+  if (network && store.permissionMode !== 'readonly') {
+    void store.setPermissionMode('readonly');
+  }
+}, { immediate: true });
 
 // ===== 截图（桌面端专属）：调主进程全屏框选截图，结果作为图片附件加入输入框 =====
 // 仅 electronAPI.screenshot 存在（桌面 preload 注入）时显示按钮；web / 移动端自动隐藏。

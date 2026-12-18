@@ -419,3 +419,28 @@ describe('预置授权码 · 按档各一份', () => {
     }
   });
 });
+
+describe('企业登录态产品 · 能力由 RBAC 与工作空间控制', () => {
+  it('企业/网络版强制登录时不再受授权码与到期时间限制', () => {
+    const prevProduct = process.env.YZ_PRODUCT_MODE;
+    const prevLogin = process.env.YZ_ENTERPRISE_REQUIRE_LOGIN;
+    const prevEdition = process.env.YZ_EDITION;
+    try {
+      process.env.YZ_PRODUCT_MODE = 'enterprise';
+      process.env.YZ_ENTERPRISE_REQUIRE_LOGIN = '1';
+      process.env.YZ_EDITION = 'pro';
+      const r = verifyLicenseCode('expired-or-invalid', IDENTITY, 'pro');
+      expect(r.valid).toBe(true);
+      expect(r.edition).toBe('pro');
+      expect(r.reason).toBe('enterprise-rbac');
+      expect(r.modes).toContain('ops');
+    } finally {
+      if (prevProduct === undefined) delete process.env.YZ_PRODUCT_MODE;
+      else process.env.YZ_PRODUCT_MODE = prevProduct;
+      if (prevLogin === undefined) delete process.env.YZ_ENTERPRISE_REQUIRE_LOGIN;
+      else process.env.YZ_ENTERPRISE_REQUIRE_LOGIN = prevLogin;
+      if (prevEdition === undefined) delete process.env.YZ_EDITION;
+      else process.env.YZ_EDITION = prevEdition;
+    }
+  });
+});

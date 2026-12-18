@@ -93,6 +93,7 @@ describe('桌面能力出站桥', () => {
     assert.match(receivedHello.token, /jwt-token/);
     assert.strictEqual(receivedHello.license, 'license-code');
     assert.strictEqual(hello.deviceId, 'shell-1');
+    assert.strictEqual(hello.serverBase, `http://127.0.0.1:${port}`);
     assert.strictEqual(hello.capabilities.browser, true);
     ws.send(JSON.stringify({ type: 'hello.ack', protocol: 1 }));
 

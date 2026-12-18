@@ -7,6 +7,7 @@ import { getWecomToken } from './im/providers/wecom.js';
 import { getDingtalkToken } from './im/providers/dingtalk.js';
 import { assertImStorageQuota } from './im-storage.js';
 import { assertImFileSignature } from './im/shared.js';
+import { fetchOutbound, readResponseBytesLimited } from './outbound-url.js';
 
 export const IM_ATTACHMENT_MAX_BYTES = 20 * 1024 * 1024;
 export const IM_ATTACHMENT_MAX_FILES = 8;
@@ -151,15 +152,14 @@ export async function downloadFeishuImAttachments(input: {
   const stored: StoredImAttachment[] = [];
   for (const [index, descriptor] of input.attachments.slice(0, IM_ATTACHMENT_MAX_FILES).entries()) {
     const url = `https://open.feishu.cn/open-apis/im/v1/messages/${encodeURIComponent(input.platformMessageId)}/resources/${encodeURIComponent(descriptor.key)}?type=${descriptor.kind}`;
-    const res = await fetch(url, {
+    const res = await fetchOutbound(url, {
       headers: { Authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(30_000),
-    });
+    }, { label: '飞书附件地址' });
     if (!res.ok) throw new Error(`附件下载失败: HTTP ${res.status}`);
     const contentLength = Number(res.headers.get('content-length') || 0);
     if (contentLength > IM_ATTACHMENT_MAX_BYTES) throw new Error('附件超过 20MB 限制');
-    const bytes = Buffer.from(await res.arrayBuffer());
-    if (bytes.length > IM_ATTACHMENT_MAX_BYTES) throw new Error('附件超过 20MB 限制');
+    const bytes = await readResponseBytesLimited(res, IM_ATTACHMENT_MAX_BYTES);
     stored.push(await storeImAttachment({
       userId: input.userId,
       connectorId: input.connectorId,
@@ -194,9 +194,10 @@ export async function downloadWecomImAttachment(input: {
   const config = readImConnectorConfig(connector);
   if (!config.corpId || !config.secret) throw new Error('企业微信连接器缺少 corpId/secret');
   const token = await getWecomToken(String(config.corpId), String(config.secret));
-  const res = await fetch(
+  const res = await fetchOutbound(
     `https://qyapi.weixin.qq.com/cgi-bin/media/get?access_token=${encodeURIComponent(token)}&media_id=${encodeURIComponent(input.mediaId)}`,
     { signal: AbortSignal.timeout(30_000) },
+    { label: '企业微信附件地址' },
   );
   const contentType = String(res.headers.get('content-type') || '');
   if (!res.ok || contentType.includes('application/json')) {
@@ -207,8 +208,7 @@ export async function downloadWecomImAttachment(input: {
     } catch { /* ignore */ }
     throw new Error(`企业微信附件下载失败: ${detail}`);
   }
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length > IM_ATTACHMENT_MAX_BYTES) throw new Error('附件超过 20MB 限制');
+  const bytes = await readResponseBytesLimited(res, IM_ATTACHMENT_MAX_BYTES);
   return storeImAttachment({
     userId: input.userId,
     connectorId: input.connectorId,
@@ -236,15 +236,19 @@ export async function downloadDingtalkImAttachment(input: {
   }
   const token = await getDingtalkToken(String(config.clientId), String(config.clientSecret));
   const robotCode = String(config.robotCode || config.clientId);
-  const metaRes = await fetch('https://api.dingtalk.com/v1.0/robot/messageFiles/download', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-acs-dingtalk-access-token': token,
+  const metaRes = await fetchOutbound(
+    'https://api.dingtalk.com/v1.0/robot/messageFiles/download',
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-acs-dingtalk-access-token': token,
+      },
+      body: JSON.stringify({ downloadCode: input.downloadCode, robotCode }),
+      signal: AbortSignal.timeout(30_000),
     },
-    body: JSON.stringify({ downloadCode: input.downloadCode, robotCode }),
-    signal: AbortSignal.timeout(30_000),
-  });
+    { label: '钉钉附件地址' },
+  );
   const meta = await metaRes.json() as any;
   const downloadUrl = String(meta?.downloadUrl || '');
   if (!metaRes.ok || !downloadUrl) {
@@ -252,10 +256,9 @@ export async function downloadDingtalkImAttachment(input: {
   }
   const url = new URL(downloadUrl);
   if (url.protocol !== 'https:') throw new Error('钉钉附件下载地址不安全');
-  const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+  const res = await fetchOutbound(url, { signal: AbortSignal.timeout(30_000) }, { label: '钉钉附件地址' });
   if (!res.ok) throw new Error(`钉钉附件下载失败: HTTP ${res.status}`);
-  const bytes = Buffer.from(await res.arrayBuffer());
-  if (bytes.length > IM_ATTACHMENT_MAX_BYTES) throw new Error('附件超过 20MB 限制');
+  const bytes = await readResponseBytesLimited(res, IM_ATTACHMENT_MAX_BYTES);
   return storeImAttachment({
     userId: input.userId,
     connectorId: input.connectorId,

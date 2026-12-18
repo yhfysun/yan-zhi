@@ -8,7 +8,7 @@ import type { BuiltInTool, ToolContext } from '../types';
 import type { McpCallResult } from '../../mcp/client';
 import { toolError } from '../result';
 import { ygeo } from '@yan-zhi/shared';
-import { assertInWorkspace, readModelFile } from './model-kernel';
+import { assertInWorkspace, readModelFileOnSurface } from './model-kernel';
 
 const QUERIES = ['measures', 'section', 'clearance', 'contact', 'planes', 'symmetry', 'features'] as const;
 type Query = typeof QUERIES[number];
@@ -45,7 +45,7 @@ export class ModelInspectTool implements BuiltInTool {
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
     try {
       assertInWorkspace(String(args.part_file || ''), ctx?.workspaceDir || '');
-      const model = readModelFile(String(args.part_file || ''));
+      const model = await readModelFileOnSurface(String(args.part_file || ''));
       const query = (String(args.query || 'measures') as Query);
       if (!QUERIES.includes(query)) {
         return toolError(`Error: 未知 query "${query}"（可选：${QUERIES.join(' / ')}）`);

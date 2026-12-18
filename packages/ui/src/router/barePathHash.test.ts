@@ -15,4 +15,11 @@ describe('barePathHashTarget', () => {
     expect(barePathHashTarget('/settings', '')).toBeNull();
     expect(barePathHashTarget('', '')).toBeNull();
   });
+
+  it('企业编码路径直接进入该企业登录页', () => {
+    expect(barePathHashTarget('/tianting/login', '')).toBe('/login?w=tianting');
+    expect(barePathHashTarget('/xifangjiao/login/', '')).toBe('/login?w=xifangjiao');
+    expect(barePathHashTarget('/w/tianting', '')).toBe('/login?w=tianting');
+    expect(barePathHashTarget('/w/tianting/login', '')).toBe('/login?w=tianting');
+  });
 });

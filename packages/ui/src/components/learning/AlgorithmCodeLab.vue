@@ -11,7 +11,7 @@ import {
 } from 'lucide-vue-next';
 import type {
   AlgorithmProblem,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/algorithm-problems';
 import { api } from '../../api/client';
 
 type AlgorithmCodeLanguage =

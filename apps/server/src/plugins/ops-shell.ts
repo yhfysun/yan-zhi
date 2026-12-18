@@ -13,10 +13,12 @@ import { applyBuiltinSeed } from '../host-bridge.js';
 import type { BuiltInTool, McpCallResult, PluginManifest, PluginModule, PluginWebSocket, PluginWsRequest } from '@yan-zhi/core';
 import type { ReleaseProject, DeployTarget, ProjectDetectResult } from '@yan-zhi/shared';
 import { Client } from 'ssh2';
-import { readdirSync, lstatSync, mkdirSync, renameSync, rmSync, createReadStream, existsSync, statSync, writeFileSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { readdirSync, lstatSync, mkdirSync, renameSync, rmSync, createReadStream, existsSync, statSync, writeFileSync, realpathSync } from 'node:fs';
+import { join, basename, dirname, resolve as resolvePath } from 'node:path';
 import { createServer, type Server } from 'node:net';
 import { createHash } from 'node:crypto';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { lookup } from 'node:dns/promises';
 import mysql from 'mysql2/promise';
 import pg from 'pg';
 import type { ClientChannel, ConnectConfig, SFTPWrapper } from 'ssh2';
@@ -35,6 +37,16 @@ import {
   TermRecorder, MAX_RECORDINGS, parseCast, readRecordingFile, removeRecordingFile, sweepOrphanRecordings,
   type RecordingMeta,
 } from './ops-recordings.js';
+import {
+  getExecutionProfile,
+  hostedRemoteTargetDeniedReason,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from '../execution-profile.js';
+import { authMiddleware, resolveWsUserId } from '../auth.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
+import { allowedRootsForUser } from '../services/allowed-roots.js';
+import { isWithinRoot } from '../services/path-guard.js';
 import {
   hostPortOf, verifyHostKey, outcomeAllows, mismatchMessage, unknownHostMessage,
   type HostKeyRecord, type KnownHostMode, type VerifyOutcome,
@@ -115,6 +127,8 @@ type OpsConnType = 'ssh' | 'docker' | 'database';
 
 interface OpsConnection {
   id: string;
+  /** 连接所属用户；旧数据为空时仅管理员/本机 guest 可见。 */
+  ownerUserId?: string;
   type: OpsConnType;
   name: string;
   host: string;
@@ -158,6 +172,8 @@ export interface StoredConnection extends Omit<OpsConnection, 'secretEnc'> {
 /** 资源目录（分类分组）：与连接平级，用于左侧树形归类 */
 interface OpsGroup {
   id: string;
+  /** 目录所属用户；旧数据为空时仅管理员/本机 guest 可见。 */
+  ownerUserId?: string;
   name: string;
   createdAt: number;
   /** 父目录 id；为空 = 顶层目录。支持目录嵌套（拖拽形成子目录） */
@@ -165,8 +181,38 @@ interface OpsGroup {
 }
 
 let pluginStorage: { get<T>(key: string): Promise<T | undefined>; set(key: string, value: unknown): Promise<void> } | null = null;
+interface OpsActor {
+  userId: string;
+  bypassAcl: boolean;
+  internal?: boolean;
+}
+const opsActorStorage = new AsyncLocalStorage<OpsActor>();
+
+function actorForUser(userId: string): OpsActor {
+  const uid = String(userId || 'guest').trim() || 'guest';
+  return { userId: uid, bypassAcl: pluginAclBypassed(uid) };
+}
+
+function runWithOpsActor<T>(userId: string, fn: () => T): T {
+  return opsActorStorage.run(actorForUser(userId), fn);
+}
+
+function currentOpsActor(): OpsActor | undefined {
+  return opsActorStorage.getStore();
+}
+
+function actorCanAccessOwner(ownerUserId: string | undefined, actor = currentOpsActor()): boolean {
+  if (!actor) return true; // 后台内部任务；所有外部入口均显式绑定 actor
+  if (actor.internal || actor.bypassAcl) return true;
+  return !!ownerUserId && ownerUserId === actor.userId;
+}
+
+function resolveOwner(raw: string | undefined, actor = currentOpsActor()): string | undefined {
+  return raw || actor?.userId;
+}
+
 const monitorStore = createOpsMonitorStore(db, { encrypt, decrypt });
-const runbookStore = createOpsRunbookStore(db);
+const runbookStore = createOpsRunbookStore(db, { getActor: () => currentOpsActor() });
 const activeRunbookCancels = new Set<string>();
 let monitorTimer: NodeJS.Timeout | null = null;
 let monitorCycleRunning = false;
@@ -183,7 +229,7 @@ function shellQuoteSafe(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-export async function loadConnections(): Promise<StoredConnection[]> {
+async function loadAllConnections(): Promise<StoredConnection[]> {
   if (!pluginStorage) return [];
   const rows = await pluginStorage.get<StoredConnection[]>('connections');
   if (!Array.isArray(rows)) return [];
@@ -194,14 +240,27 @@ export async function loadConnections(): Promise<StoredConnection[]> {
     dbType: c.dbType === 'postgres' ? 'postgres' : 'mysql',
   }));
 }
+
+export async function loadConnections(): Promise<StoredConnection[]> {
+  const rows = await loadAllConnections();
+  const actor = currentOpsActor();
+  return rows.filter((c) => actorCanAccessOwner(c.ownerUserId, actor));
+}
+
 async function saveConnections(list: StoredConnection[]): Promise<void> {
   if (!pluginStorage) {
     throw new Error('插件存储不可用（plugin_storage 未初始化）——连接无法持久化，请检查插件系统是否正常启用');
   }
-  await pluginStorage.set('connections', list);
+  const actor = currentOpsActor();
+  const all = await loadAllConnections();
+  const incoming = list.map((c) => ({ ...c, ownerUserId: resolveOwner(c.ownerUserId, actor) }));
+  const merged = actor
+    ? [...all.filter((c) => !actorCanAccessOwner(c.ownerUserId, actor)), ...incoming]
+    : incoming;
+  await pluginStorage.set('connections', merged);
   // 回读校验：避免存储层静默失败导致"保存成功但列表为空"
   const check = await pluginStorage.get<StoredConnection[]>('connections');
-  if (!Array.isArray(check) || check.length !== list.length) {
+  if (!Array.isArray(check) || check.length !== merged.length) {
     throw new Error('连接写入校验失败（plugin_storage 未正确落库）');
   }
 }
@@ -525,11 +584,12 @@ function assertScheduledOpsAccess(userId: string): void {
   }
 }
 
-export async function scheduledRunbookPolicy(
+export function scheduledRunbookPolicy(
   userId: string,
   runbookId: string,
   pinnedVersion?: number,
 ): Promise<ScheduledRunbookPolicy> {
+  return runWithOpsActor(userId, async () => {
   assertScheduledOpsAccess(userId);
   const current = runbookStore.get(runbookId);
   if (!current) throw new Error('Runbook 不存在');
@@ -548,15 +608,17 @@ export async function scheduledRunbookPolicy(
     requiresStandingApproval: policy.requiresStandingApproval,
     policyReason: policy.policyReason,
   };
+  });
 }
 
-export async function prepareScheduledRunbookBinding(
+export function prepareScheduledRunbookBinding(
   userId: string,
   runbookId: string,
   rawInputs: Record<string, unknown> = {},
   pinnedVersion?: number,
   options: { allowStandingApproval?: boolean } = {},
 ): Promise<ScheduledRunbookBinding> {
+  return runWithOpsActor(userId, async () => {
   assertScheduledOpsAccess(userId);
   const current = runbookStore.get(runbookId);
   if (!current) throw new Error('Runbook 不存在');
@@ -585,9 +647,10 @@ export async function prepareScheduledRunbookBinding(
     approvalFingerprint: scheduledRunbookFingerprint(snapshot, conn, prepared.inputParams!, connections),
     policyReason: prepared.policyReason,
   };
+  });
 }
 
-export async function startScheduledRunbookExecution(input: {
+export function startScheduledRunbookExecution(input: {
   userId: string;
   scheduledTaskId: string;
   runbookId: string;
@@ -595,6 +658,7 @@ export async function startScheduledRunbookExecution(input: {
   inputParams: Record<string, string>;
   standingApproval?: ScheduledRunbookApproval | null;
 }): Promise<{ runId: string; runbookName: string; runbookVersion: number }> {
+  return runWithOpsActor(input.userId, async () => {
   assertScheduledOpsAccess(input.userId);
   const current = runbookStore.get(input.runbookId);
   if (!current) throw new Error('Runbook 不存在');
@@ -631,19 +695,20 @@ export async function startScheduledRunbookExecution(input: {
     runbookName: run.runbookName,
     runbookVersion: run.runbookVersion,
   };
+  });
 }
 
-export async function auditScheduledRunbookApproval(input: {
+export function auditScheduledRunbookApproval(input: {
   scheduledTaskId: string;
   runbookName: string;
   runbookVersion: number;
   approvedBy: string;
   approvedAt: number;
 }): Promise<void> {
-  await audit('runbook.schedule.approve', {
+  return runWithOpsActor(input.approvedBy, () => audit('runbook.schedule.approve', {
     detail: `${input.runbookName} v${input.runbookVersion}（定时任务 ${input.scheduledTaskId}，授权人 ${input.approvedBy}）`,
     ok: true,
-  });
+  }));
 }
 
 function toClientView(c: StoredConnection) {
@@ -653,17 +718,30 @@ function toClientView(c: StoredConnection) {
 
 // ---------- 资源目录（分类分组） ----------
 
-async function loadGroups(): Promise<OpsGroup[]> {
+async function loadAllGroups(): Promise<OpsGroup[]> {
   if (!pluginStorage) return [];
   const rows = await pluginStorage.get<OpsGroup[]>('groups');
   if (!Array.isArray(rows)) return [];
   return rows.filter((g) => g && typeof g.id === 'string' && typeof g.name === 'string');
 }
+
+async function loadGroups(): Promise<OpsGroup[]> {
+  const rows = await loadAllGroups();
+  const actor = currentOpsActor();
+  return rows.filter((g) => actorCanAccessOwner(g.ownerUserId, actor));
+}
+
 async function saveGroups(list: OpsGroup[]): Promise<void> {
   if (!pluginStorage) throw new Error('插件存储不可用（plugin_storage 未初始化）——目录无法持久化');
-  await pluginStorage.set('groups', list);
+  const actor = currentOpsActor();
+  const all = await loadAllGroups();
+  const incoming = list.map((g) => ({ ...g, ownerUserId: resolveOwner(g.ownerUserId, actor) }));
+  const merged = actor
+    ? [...all.filter((g) => !actorCanAccessOwner(g.ownerUserId, actor)), ...incoming]
+    : incoming;
+  await pluginStorage.set('groups', merged);
   const check = await pluginStorage.get<OpsGroup[]>('groups');
-  if (!Array.isArray(check) || check.length !== list.length) {
+  if (!Array.isArray(check) || check.length !== merged.length) {
     throw new Error('目录写入校验失败（plugin_storage 未正确落库）');
   }
 }
@@ -744,6 +822,8 @@ function parseConnInput(body: Record<string, unknown>): ConnInput {
 /** 必填校验；返回错误文案，通过则返回 null */
 function validateConnInput(input: ConnInput, opts: { requireSecret: boolean }): string | null {
   if (!input.name || !input.host || !input.username) return '名称 / 主机 / 用户名 均必填';
+  const denied = hostedRemoteTargetDeniedReason(input.host);
+  if (denied) return denied;
   if (opts.requireSecret && !input.secret) return '密码或私钥必填';
   if (input.type === 'database' && !input.database) return '数据库连接必须指定库名（database）';
   return null;
@@ -753,6 +833,7 @@ function validateConnInput(input: ConnInput, opts: { requireSecret: boolean }): 
 function buildConnection(input: ConnInput, base?: StoredConnection): StoredConnection {
   return {
     id: base?.id ?? `ops-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+    ownerUserId: base?.ownerUserId ?? currentOpsActor()?.userId,
     type: input.type,
     name: input.name,
     host: input.host,
@@ -787,17 +868,35 @@ function resolveRemotePath(conn: StoredConnection, remotePath: string): string {
 // ---------- 发布项目（four-mode-workspace 7b） ----------
 
 /** 发布项目存储：ops-shell 插件域内（与连接/分组同仓） */
-export async function loadReleaseProjects(): Promise<ReleaseProject[]> {
+type StoredReleaseProject = ReleaseProject & { ownerUserId?: string };
+
+async function loadAllReleaseProjects(): Promise<StoredReleaseProject[]> {
   if (!pluginStorage) return [];
-  const rows = await pluginStorage.get<ReleaseProject[]>('release-projects');
+  const rows = await pluginStorage.get<StoredReleaseProject[]>('release-projects');
   if (!Array.isArray(rows)) return [];
   return rows.filter((p) => p && typeof p.id === 'string' && typeof p.localDir === 'string');
 }
+
+export async function loadReleaseProjects(): Promise<ReleaseProject[]> {
+  const rows = await loadAllReleaseProjects();
+  const actor = currentOpsActor();
+  return rows.filter((p) => actorCanAccessOwner(p.ownerUserId, actor));
+}
+
 async function saveReleaseProjects(list: ReleaseProject[]): Promise<void> {
   if (!pluginStorage) throw new Error('插件存储不可用（plugin_storage 未初始化）——发布项目无法持久化');
-  await pluginStorage.set('release-projects', list);
-  const check = await pluginStorage.get<ReleaseProject[]>('release-projects');
-  if (!Array.isArray(check) || check.length !== list.length) {
+  const actor = currentOpsActor();
+  const all = await loadAllReleaseProjects();
+  const incoming = list.map((p) => ({
+    ...(p as StoredReleaseProject),
+    ownerUserId: resolveOwner((p as StoredReleaseProject).ownerUserId, actor),
+  }));
+  const merged = actor
+    ? [...all.filter((p) => !actorCanAccessOwner(p.ownerUserId, actor)), ...incoming]
+    : incoming;
+  await pluginStorage.set('release-projects', merged);
+  const check = await pluginStorage.get<StoredReleaseProject[]>('release-projects');
+  if (!Array.isArray(check) || check.length !== merged.length) {
     throw new Error('发布项目写入校验失败（plugin_storage 未正确落库）');
   }
 }
@@ -964,6 +1063,15 @@ const IDLE_TIMEOUT_MS = 600000;
  *   所以**每一跳都独立校验** —— 只验最终目标而放过跳板机，等于把信任根留了个洞。
  */
 async function connectClient(conn: StoredConnection, sock?: ClientChannel): Promise<Client> {
+  const denied = hostedRemoteTargetDeniedReason(conn.host);
+  if (denied) throw new Error(denied);
+  if (isHostedNetworkProfile()) {
+    const addrs = await lookup(conn.host, { all: true, verbatim: true });
+    for (const a of addrs) {
+      const reason = hostedRemoteTargetDeniedReason(a.address);
+      if (reason) throw new Error(reason);
+    }
+  }
   const hostPort = hostPortOf(conn.host, conn.port);
   // 校验结论在握手期间产生，而错误要到之后才抛出 —— 用 holder 把细节带出回调
   const hk: { mismatch: Extract<VerifyOutcome, { status: 'changed' }> | null; unknown: Buffer | null } = {
@@ -1417,6 +1525,7 @@ function jobPayload(j: SftpJob): Record<string, unknown> {
  */
 export interface SftpJobRecord {
   id: string;
+  ownerUserId?: string;
   kind: 'upload' | 'download' | 'delete' | 'agent';
   label: string;
   state: 'done' | 'failed';
@@ -1444,10 +1553,16 @@ export const MAX_JOB_HISTORY = 60;
 /** 单条记录里保留的明细条数上限（删十万个文件不能存十万行 JSON） */
 export const MAX_HISTORY_DETAIL = 100;
 
-async function loadJobHistory(): Promise<SftpJobRecord[]> {
+async function loadAllJobHistory(): Promise<SftpJobRecord[]> {
   if (!pluginStorage) return [];
   const rows = await pluginStorage.get<SftpJobRecord[]>('sftp-job-history');
   return Array.isArray(rows) ? rows.filter((r) => r && typeof r.id === 'string') : [];
+}
+
+async function loadJobHistory(): Promise<SftpJobRecord[]> {
+  const rows = await loadAllJobHistory();
+  const actor = currentOpsActor();
+  return rows.filter((r) => actorCanAccessOwner(r.ownerUserId, actor));
 }
 
 /**
@@ -1459,8 +1574,10 @@ function pushJobHistory(rec: SftpJobRecord): Promise<void> {
   jobHistoryChain = jobHistoryChain
     .then(async () => {
       if (!pluginStorage) return;
-      const rows = await loadJobHistory();
-      await pluginStorage.set('sftp-job-history', [...rows, rec].slice(-MAX_JOB_HISTORY));
+      const actor = currentOpsActor();
+      const rows = await loadAllJobHistory();
+      const next = [...rows, { ...rec, ownerUserId: resolveOwner(rec.ownerUserId, actor) }].slice(-MAX_JOB_HISTORY);
+      await pluginStorage.set('sftp-job-history', next);
     })
     // 落库失败不该把任务本身带崩：任务已经跑完，留痕是附加价值
     .catch(() => { /* ignore */ });
@@ -1473,7 +1590,12 @@ export function clearJobHistory(): Promise<void> {
   jobHistoryChain = jobHistoryChain
     .then(async () => {
       if (!pluginStorage) return;
-      await pluginStorage.set('sftp-job-history', []);
+      const actor = currentOpsActor();
+      const rows = await loadAllJobHistory();
+      const kept = actor
+        ? rows.filter((r) => !actorCanAccessOwner(r.ownerUserId, actor))
+        : [];
+      await pluginStorage.set('sftp-job-history', kept);
     })
     .catch(() => { /* ignore */ });
   return jobHistoryChain;
@@ -1485,10 +1607,11 @@ export function deleteJobHistory(id: string): Promise<boolean> {
   jobHistoryChain = jobHistoryChain
     .then(async () => {
       if (!pluginStorage) return;
-      const rows = await loadJobHistory();
-      const next = rows.filter((x) => x.id !== id);
-      removed = next.length !== rows.length;
-      if (removed) await pluginStorage.set('sftp-job-history', next);
+      const actor = currentOpsActor();
+      const rows = await loadAllJobHistory();
+      const target = rows.find((x) => x.id === id && actorCanAccessOwner(x.ownerUserId, actor));
+      removed = !!target;
+      if (removed) await pluginStorage.set('sftp-job-history', rows.filter((x) => x.id !== id));
     })
     .catch(() => { /* ignore */ });
   return jobHistoryChain.then(() => removed);
@@ -1860,6 +1983,7 @@ if (typeof idleTimer.unref === 'function') idleTimer.unref();
 
 interface AuditEntry {
   at: number;
+  ownerUserId?: string;
   action: string;
   connection?: string;
   detail?: string;
@@ -1869,7 +1993,12 @@ interface AuditEntry {
 }
 async function audit(action: string, opts: { connection?: string; detail?: string; ok: boolean; via?: 'silent' }): Promise<void> {
   // 裁剪 cap 沿用 500（本插件事件密度高）；load/push/slice/save 收口在 pushPluginAudit
-  await pushPluginAudit(pluginStorage, { at: Date.now(), action, ...opts }, 500);
+  await pushPluginAudit(pluginStorage, {
+    at: Date.now(),
+    ownerUserId: currentOpsActor()?.userId,
+    action,
+    ...opts,
+  }, 500);
 }
 
 // ---------- 会话录像索引 ----------
@@ -1898,11 +2027,19 @@ function normalizeConcurrency(v: unknown): number {
   return Math.min(MAX_UPLOAD_CONCURRENCY, n);
 }
 
-async function loadRecordings(): Promise<RecordingMeta[]> {
+type StoredRecordingMeta = RecordingMeta & { ownerUserId?: string };
+
+async function loadAllRecordings(): Promise<StoredRecordingMeta[]> {
   if (!pluginStorage) return [];
-  const rows = await pluginStorage.get<RecordingMeta[]>('recordings');
+  const rows = await pluginStorage.get<StoredRecordingMeta[]>('recordings');
   if (!Array.isArray(rows)) return [];
   return rows.filter((r) => r && typeof r.id === 'string');
+}
+
+async function loadRecordings(): Promise<StoredRecordingMeta[]> {
+  const rows = await loadAllRecordings();
+  const actor = currentOpsActor();
+  return rows.filter((r) => actorCanAccessOwner(r.ownerUserId, actor));
 }
 
 /**
@@ -1912,13 +2049,25 @@ async function loadRecordings(): Promise<RecordingMeta[]> {
  */
 async function persistRecording(meta: RecordingMeta): Promise<void> {
   if (!pluginStorage) return;
-  const list = [meta, ...(await loadRecordings()).filter((r) => r.id !== meta.id)];
+  const actor = currentOpsActor();
+  const all = await loadAllRecordings();
+  const owned: StoredRecordingMeta = {
+    ...meta,
+    ownerUserId: resolveOwner((meta as StoredRecordingMeta).ownerUserId, actor),
+  };
+  const list = [owned, ...all.filter((r) => r.id !== meta.id)];
   for (const evicted of list.slice(MAX_RECORDINGS)) removeRecordingFile(evicted.id);
   try {
     await pluginStorage.set('recordings', list.slice(0, MAX_RECORDINGS));
   } catch (e) {
     logger.warn('[ops-shell] 录像索引落库失败（.cast 文件仍在磁盘上，下次启动会当孤儿清掉）:', (e as Error).message);
   }
+}
+
+async function deleteRecordingMeta(id: string): Promise<void> {
+  if (!pluginStorage) return;
+  const rows = await loadAllRecordings();
+  await pluginStorage.set('recordings', rows.filter((row) => row.id !== id));
 }
 
 // ---------- 主机密钥（known_hosts） ----------
@@ -1959,16 +2108,27 @@ async function rememberHostKey(connName: string, record: HostKeyRecord): Promise
 
 // ---------- 命令审批闸门 ----------
 
-async function loadApprovals(): Promise<ApprovalRequest[]> {
+type StoredApproval = ApprovalRequest & { ownerUserId?: string };
+
+async function loadAllApprovals(): Promise<StoredApproval[]> {
   if (!pluginStorage) return [];
-  const rows = await pluginStorage.get<ApprovalRequest[]>('approvals');
+  const rows = await pluginStorage.get<StoredApproval[]>('approvals');
   if (!Array.isArray(rows)) return [];
   return pruneApprovals(rows.filter((a) => a && typeof a.id === 'string'));
 }
 
-async function saveApprovals(list: ApprovalRequest[]): Promise<void> {
+async function loadApprovals(): Promise<StoredApproval[]> {
+  const rows = await loadAllApprovals();
+  const actor = currentOpsActor();
+  return rows.filter((a) => actorCanAccessOwner(a.ownerUserId, actor));
+}
+
+async function saveApprovals(list: StoredApproval[]): Promise<void> {
   if (!pluginStorage) return;
-  await pluginStorage.set('approvals', capApprovals(list));
+  const actor = currentOpsActor();
+  const all = await loadAllApprovals();
+  const others = actor ? all.filter((a) => !actorCanAccessOwner(a.ownerUserId, actor)) : [];
+  await pluginStorage.set('approvals', capApprovals([...list, ...others]));
 }
 
 /**
@@ -2009,7 +2169,10 @@ async function gateProductionAction(
     return { blocked: rejectedMessage(hit) };
   }
 
-  const req = makeRequest(conn.id, conn.name, command, reason);
+  const req: StoredApproval = {
+    ...makeRequest(conn.id, conn.name, command, reason),
+    ownerUserId: resolveOwner(conn.ownerUserId),
+  };
   // 幂等：模型反复重试同一条命令，不该刷出一堆待批准
   if (!hasPending(list, conn.id, command)) {
     await saveApprovals([req, ...list]);
@@ -2034,7 +2197,10 @@ export async function requestManualApproval(
   const existing = list.find((a) => a.id === id);
   if (existing) return existing;
 
-  const req = makeRequest(conn.id, conn.name, subject, reason, Date.now(), kind);
+  const req: StoredApproval = {
+    ...makeRequest(conn.id, conn.name, subject, reason, Date.now(), kind),
+    ownerUserId: resolveOwner(conn.ownerUserId),
+  };
   await saveApprovals([req, ...list]);
   await audit('approval.requested', { connection: conn.name, detail: subject.slice(0, 200), ok: true });
   return req;
@@ -2165,6 +2331,16 @@ async function dbExec(conn: StoredConnection, rawSql: string): Promise<DbExecRes
     tunnel = await openEphemeralTunnel(await getSsh(hop), host, port);
     host = '127.0.0.1';
     port = tunnel.port;
+  } else {
+    const denied = hostedRemoteTargetDeniedReason(conn.host);
+    if (denied) throw new Error(denied);
+    if (isHostedNetworkProfile()) {
+      const addrs = await lookup(conn.host, { all: true, verbatim: true });
+      for (const a of addrs) {
+        const reason = hostedRemoteTargetDeniedReason(a.address);
+        if (reason) throw new Error(reason);
+      }
+    }
   }
   try {
     if (conn.dbType === 'postgres') {
@@ -2213,6 +2389,37 @@ async function dbExec(conn: StoredConnection, rawSql: string): Promise<DbExecRes
 // ---------- 工具实现 ----------
 
 /** 构造插件注册的全部工具（导出供测试断言「已挂载的工具都真的注册了」） */
+function canonicalContainmentPath(rawPath: string): string {
+  const abs = resolvePath(String(rawPath || ''));
+  let probe = abs;
+  const tail: string[] = [];
+  while (!existsSync(probe)) {
+    const parent = dirname(probe);
+    if (parent === probe) break;
+    tail.unshift(basename(probe));
+    probe = parent;
+  }
+  try {
+    const real = existsSync(probe) ? realpathSync(probe) : probe;
+    return tail.length ? join(real, ...tail) : real;
+  } catch {
+    return abs;
+  }
+}
+
+function hostedTransferPathProblem(
+  userId: string,
+  rawPath: string,
+  profile: ExecutionProfile = getExecutionProfile(),
+): string | null {
+  if (!isHostedNetworkProfile(profile)) return null;
+  const p = canonicalContainmentPath(rawPath);
+  const roots = allowedRootsForUser(userId || 'guest', profile)
+    .map((root) => canonicalContainmentPath(root));
+  if (roots.some((root) => isWithinRoot(p, root))) return null;
+  return `网络版 SFTP 只能传输当前用户受管工作区/会话产物文件，禁止访问宿主机路径：${rawPath}`;
+}
+
 export function makeTools(): BuiltInTool[] {
   const execTimeoutDefault = () => {
     try {
@@ -2234,7 +2441,7 @@ export function makeTools(): BuiltInTool[] {
     return conn;
   }
 
-  return [
+  const tools: BuiltInTool[] = [
     {
       name: 'ssh_exec',
       description: '在指定 SSH 连接上执行 shell 命令并返回 stdout/stderr/退出码。★ 生产标签连接的非只读命令需要**人工批准**：本工具会先返回「待批准」，运维人员在控制台点批准后原样重试即可；模型自己传 confirmed 无效。危险命令（rm -rf /、mkfs、dd、shutdown 等）一律拒绝。',
@@ -2289,16 +2496,22 @@ export function makeTools(): BuiltInTool[] {
         },
         required: ['connection', 'localPath'],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const conn = await resolveConn(args);
+        const localPath = String(args.localPath || '');
+        if (!localPath) return textResult('localPath 必填');
+        const pathProblem = hostedTransferPathProblem(
+          String(ctx?.userId || 'guest'),
+          localPath,
+          ctx?.executionProfile || getExecutionProfile(),
+        );
+        if (pathProblem) return textResult(pathProblem);
         let silentVia: 'silent' | undefined;
         if (isProduction(conn)) {
           const g = await gateProductionAction(conn, '上传 ' + String(args.localPath || '') + ' → ' + String(args.remotePath || '(默认目录)'), 'SFTP 上传', 'write');
           if (g.blocked !== null) return textResult(g.blocked);
           silentVia = g.via;
         }
-        const localPath = String(args.localPath || '');
-        if (!localPath) return textResult('localPath 必填');
         const remotePath = resolveRemotePath(conn, String(args.remotePath || ''));
         if (!remotePath) {
           return textResult('未指定 remotePath，且该连接未配置 SFTP 默认目录 —— 请补 remotePath 或在连接设置里填 SFTP 默认路径');
@@ -2333,11 +2546,17 @@ export function makeTools(): BuiltInTool[] {
         },
         required: ['connection', 'remotePath', 'localPath'],
       },
-      execute: async (args) => {
+      execute: async (args, ctx) => {
         const conn = await resolveConn(args);
         const remotePath = resolveRemotePath(conn, String(args.remotePath || ''));
         const localPath = String(args.localPath || '');
         if (!remotePath || !localPath) return textResult('remotePath / localPath 必填');
+        const pathProblem = hostedTransferPathProblem(
+          String(ctx?.userId || 'guest'),
+          localPath,
+          ctx?.executionProfile || getExecutionProfile(),
+        );
+        if (pathProblem) return textResult(pathProblem);
         try {
           const client = await getSsh(conn);
           const sftp = await new Promise<SFTPWrapper>((resolve, reject) =>
@@ -3082,6 +3301,13 @@ export function makeTools(): BuiltInTool[] {
       },
     },
   ];
+  return tools.map((tool) => ({
+    ...tool,
+    execute: (args, ctx) => runWithOpsActor(
+      String(ctx?.userId || 'guest'),
+      () => tool.execute(args, ctx),
+    ),
+  }));
 }
 
 // ---------- 插件入口 ----------
@@ -3166,7 +3392,7 @@ export function broadcastProblem(
  *
  * （导出仅为单测直接驱动协议收发；生产入口是 activate 里的 registerWebSocket）
  */
-export async function handleTerminalWs(ws: PluginWebSocket, req: PluginWsRequest): Promise<void> {
+async function handleTerminalWsAs(ws: PluginWebSocket, req: PluginWsRequest): Promise<void> {
   let query: URLSearchParams;
   try {
     query = new URL(req.url, 'http://localhost').searchParams;
@@ -3323,6 +3549,10 @@ export async function handleTerminalWs(ws: PluginWebSocket, req: PluginWsRequest
   await audit('term.open', { connection: conn.name, detail: 'websocket', ok: true });
 }
 
+export async function handleTerminalWs(ws: PluginWebSocket, req: PluginWsRequest): Promise<void> {
+  return runWithOpsActor(resolveWsUserId(req), () => handleTerminalWsAs(ws, req));
+}
+
 const opsShellModule: PluginModule = {
   activate(ctx) {
     applyBuiltinSeed({ agents: opsModeAgentDefs, scenes: [opsModeScene] });
@@ -3373,7 +3603,23 @@ const opsShellModule: PluginModule = {
         post: (p: string, h: (...a: unknown[]) => void) => void;
         put: (p: string, h: (...a: unknown[]) => void) => void;
         delete: (p: string, h: (...a: unknown[]) => void) => void;
+        use?: (h: (...a: unknown[]) => void) => void;
       };
+      // 运维控制台属于 Web 能力，但连接密钥、命令和 SFTP 仍然必须经过统一登录身份。
+      if (typeof r.use === 'function') {
+        r.use(authMiddleware as unknown as (...a: unknown[]) => void);
+      }
+
+      const requestProfile = (req: unknown): ExecutionProfile =>
+        requestExecutionProfile(req as any);
+      const requestUserId = (req: unknown): string =>
+        String((req as { user?: { userId?: string } } | null)?.user?.userId || 'guest');
+      if (typeof r.use === 'function') {
+        r.use(((req: unknown, _res: unknown, next: () => void) => {
+          runWithOpsActor(requestUserId(req), next);
+        }) as unknown as (...a: unknown[]) => void);
+      }
+      const hostedRequest = (req: unknown): boolean => isHostedNetworkProfile(requestProfile(req));
 
       // 连接列表（密钥永不回显）
       r.get('/connections', async (_req: unknown, res: unknown) => {
@@ -3888,6 +4134,10 @@ const opsShellModule: PluginModule = {
 
       // 新建：existing=选已有目录 / empty=建空目录 / scaffold=建骨架（写文件，需 confirmed）
       r.post('/release-projects', async (req: unknown, res: unknown) => {
+        if (hostedRequest(req)) {
+          fail(res, 403, '网络版禁止在 Web 后端宿主机扫描或创建本地发布目录；请连接本机壳或使用远程部署目标');
+          return;
+        }
         const body = (req as { body: Record<string, unknown> }).body || {};
         const name = String(body.name || '').trim();
         if (!name) { fail(res, 400, '项目名称必填'); return; }
@@ -3951,6 +4201,10 @@ const opsShellModule: PluginModule = {
 
       // 编辑：只传要改的字段；localDir 变更会重新检测技术栈
       r.put('/release-projects/:id', async (req: unknown, res: unknown) => {
+        if (hostedRequest(req)) {
+          fail(res, 403, '网络版禁止在 Web 后端宿主机检测或修改本地发布目录');
+          return;
+        }
         const { id } = (req as { params: { id: string } }).params;
         const body = (req as { body: Record<string, unknown> }).body || {};
         const list = await loadReleaseProjects();
@@ -4015,6 +4269,10 @@ const opsShellModule: PluginModule = {
 
       // 重新检测技术栈
       r.post('/release-projects/:id/detect', async (req: unknown, res: unknown) => {
+        if (hostedRequest(req)) {
+          fail(res, 403, '网络版禁止在 Web 后端宿主机检测本地发布目录');
+          return;
+        }
         const { id } = (req as { params: { id: string } }).params;
         const list = await loadReleaseProjects();
         const idx = list.findIndex((p) => p.id === id);
@@ -4227,6 +4485,10 @@ const opsShellModule: PluginModule = {
       const localPathOf = (v: unknown): string => String(v || '').trim();
 
       r.post('/local/mkdir', async (req: unknown, res: unknown) => {
+        if (hostedRequest(req)) {
+          failRes(res, 403, '网络版禁止操作 Web 后端宿主机本地目录；请使用受管工作区或显式远程连接');
+          return;
+        }
         const body = (req as { body: Record<string, unknown> }).body || {};
         const p = localPathOf(body.path);
         if (!p) { failRes(res, 400, '路径不能为空'); return; }
@@ -4240,6 +4502,10 @@ const opsShellModule: PluginModule = {
       });
 
       r.post('/local/rename', async (req: unknown, res: unknown) => {
+        if (hostedRequest(req)) {
+          failRes(res, 403, '网络版禁止操作 Web 后端宿主机本地目录；请使用受管工作区或显式远程连接');
+          return;
+        }
         const body = (req as { body: Record<string, unknown> }).body || {};
         const from = localPathOf(body.from);
         const to = localPathOf(body.to);
@@ -4255,6 +4521,10 @@ const opsShellModule: PluginModule = {
       });
 
       r.post('/local/delete', async (req: unknown, res: unknown) => {
+        if (hostedRequest(req)) {
+          failRes(res, 403, '网络版禁止操作 Web 后端宿主机本地目录；请使用受管工作区或显式远程连接');
+          return;
+        }
         const body = (req as { body: Record<string, unknown> }).body || {};
         const p = localPathOf(body.path);
         if (!p) { failRes(res, 400, '路径不能为空'); return; }
@@ -4370,6 +4640,16 @@ const opsShellModule: PluginModule = {
         // files: [{ localPath, rel }]；rel 为相对目标目录的路径前缀，缺省取本地 basename
         const files = Array.isArray(body.files) ? (body.files as Array<{ localPath?: string; rel?: string }>) : [];
         if (!files.length) { fail(res, 400, 'files 不能为空'); return; }
+        const reqProfile = requestProfile(req);
+        const reqUserId = requestUserId(req);
+        if (isHostedNetworkProfile(reqProfile)) {
+          for (const f of files) {
+            const local = String(f?.localPath || '').trim();
+            if (!local) continue;
+            const problem = hostedTransferPathProblem(reqUserId, local, reqProfile);
+            if (problem) { fail(res, 403, problem); return; }
+          }
+        }
 
         // 展开上传清单：目录 → 递归成文件列表（拖入文件夹无需前端预处理）
         let plan: Array<{ src: string; dest: string; size: number }> = [];
@@ -4378,6 +4658,12 @@ const opsShellModule: PluginModule = {
           const built = buildUploadPlan(files, destDir);
           plan = built.plan;
           totalBytes = built.totalBytes;
+          if (isHostedNetworkProfile(reqProfile)) {
+            for (const item of plan) {
+              const problem = hostedTransferPathProblem(reqUserId, item.src, reqProfile);
+              if (problem) { fail(res, 403, problem); return; }
+            }
+          }
         } catch (e) {
           fail(res, 400, `本地路径不可读：${(e as Error).message}`);
           return;
@@ -4515,6 +4801,9 @@ const opsShellModule: PluginModule = {
         const remotePath = normalizeRemotePath(String(body.remotePath || ''), root);
         const localPath = String(body.localPath || '').replace(/\\/g, '/');
         if (!localPath) { fail(res, 400, 'localPath 必填'); return; }
+        const reqProfile = requestProfile(req);
+        const pathProblem = hostedTransferPathProblem(requestUserId(req), localPath, reqProfile);
+        if (pathProblem) { fail(res, 403, pathProblem); return; }
         // 本地父目录可能还不存在（如首次下载到 ~/下载），先递归建好再落盘
         const parent = localPath.slice(0, localPath.lastIndexOf('/'));
         if (parent) ensureLocalDir(parent);
@@ -4668,7 +4957,9 @@ const opsShellModule: PluginModule = {
       // 操作日志（工具执行审计）：运维控制台「操作日志」面板消费（倒序，最近 200 条）
       r.get('/audit', async (_req: unknown, res: unknown) => {
         const list = (pluginStorage ? await pluginStorage.get<AuditEntry[]>('audit') : []) || [];
-        (res as { json: (d: unknown) => void }).json({ data: list.slice(-200).reverse() });
+        const actor = currentOpsActor();
+        const visible = list.filter((e) => !actor || actor.bypassAcl || e.ownerUserId === actor.userId);
+        (res as { json: (d: unknown) => void }).json({ data: visible.slice(-200).reverse() });
       });
 
       // 实时面板指标（只读遥测）：运维控制台左栏底部面板轮询消费。
@@ -4708,7 +4999,8 @@ const opsShellModule: PluginModule = {
       // ===== 常驻巡检 / 事件中心 =====
       r.get('/monitor/overview', async (_req: unknown, res: unknown) => {
         const connections = await loadConnections();
-        const alerts = monitorStore.listAlerts('open');
+        const allowedIds = new Set(connections.map((conn) => conn.id));
+        const alerts = monitorStore.listAlerts('open').filter((alert) => allowedIds.has(alert.connectionId));
         jsonRes(res).json({
           data: {
             connections: connections.map((conn) => ({
@@ -4794,9 +5086,17 @@ const opsShellModule: PluginModule = {
 
       r.post('/monitor/run', async (req: unknown, res: unknown) => {
         const body = (req as { body: Record<string, unknown> }).body || {};
+        const connectionId = body.connectionId ? String(body.connectionId) : undefined;
+        if (connectionId) {
+          const connections = await loadConnections();
+          if (!connections.some((conn) => conn.id === connectionId)) {
+            failRes(res, 404, '连接不存在');
+            return;
+          }
+        }
         try {
           const result = await runOpsMonitorCycle({
-            connectionId: body.connectionId ? String(body.connectionId) : undefined,
+            connectionId,
             force: true,
           });
           jsonRes(res).json({ data: result });
@@ -4811,14 +5111,19 @@ const opsShellModule: PluginModule = {
           failRes(res, 400, 'status 非法');
           return;
         }
-        jsonRes(res).json({ data: monitorStore.listAlerts(status as 'open' | 'all' | 'active' | 'acknowledged' | 'resolved') });
+        const allowedIds = new Set((await loadConnections()).map((conn) => conn.id));
+        jsonRes(res).json({
+          data: monitorStore.listAlerts(status as 'open' | 'all' | 'active' | 'acknowledged' | 'resolved')
+            .filter((alert) => allowedIds.has(alert.connectionId)),
+        });
       });
 
       r.post('/monitor/alerts/:id/ack', async (req: unknown, res: unknown) => {
         const { id } = (req as { params: { id: string } }).params;
         const alerts = monitorStore.listAlerts('all');
         const row = alerts.find((alert) => alert.id === id);
-        if (!row) { failRes(res, 404, '告警事件不存在'); return; }
+        const allowedIds = new Set((await loadConnections()).map((conn) => conn.id));
+        if (!row || !allowedIds.has(row.connectionId)) { failRes(res, 404, '告警事件不存在'); return; }
         if (!monitorStore.acknowledgeAlert(id)) { failRes(res, 409, '该告警已确认或已恢复'); return; }
         await audit('monitor.alert.ack', {
           connection: row.connectionName,
@@ -4831,6 +5136,10 @@ const opsShellModule: PluginModule = {
       r.get('/monitor/metrics/:id', async (req: unknown, res: unknown) => {
         const { id } = (req as { params: { id: string } }).params;
         const limit = Number((req as { query: Record<string, string> }).query?.limit || 60);
+        if (!(await loadConnections()).some((conn) => conn.id === id)) {
+          failRes(res, 404, '连接不存在');
+          return;
+        }
         jsonRes(res).json({ data: monitorStore.listSamples(id, limit) });
       });
 
@@ -5022,7 +5331,18 @@ const opsShellModule: PluginModule = {
       });
 
       // 终端会话（命令模式）：open 返回 sessionId，SSE 读输出，POST 写输入
-      const termSessions = new Map<string, { stream: ClientChannel; lastActive: number; recorder: TermRecorder | null; connectionName: string; tag?: string }>();
+      const termSessions = new Map<string, {
+        stream: ClientChannel;
+        lastActive: number;
+        recorder: TermRecorder | null;
+        connectionName: string;
+        tag?: string;
+        ownerUserId: string;
+      }>();
+      const canUseTermSession = (session: { ownerUserId: string }, req: unknown): boolean => {
+        const actor = currentOpsActor();
+        return !actor || actor.internal || actor.bypassAcl || session.ownerUserId === actor.userId;
+      };
       /** 收尾一条 SSE 会话的录像（幂等：recorder 置空后不会重复落库） */
       const stopTermRecording = (s: { recorder: TermRecorder | null }) => {
         if (!s.recorder) return;
@@ -5065,7 +5385,14 @@ const opsShellModule: PluginModule = {
               logger.warn('[ops-shell] 启动会话录制失败（终端不受影响）:', (e as Error).message);
             }
           }
-          termSessions.set(sessionId, { stream, lastActive: Date.now(), recorder, connectionName: conn.name, tag: conn.tag });
+          termSessions.set(sessionId, {
+            stream,
+            lastActive: Date.now(),
+            recorder,
+            connectionName: conn.name,
+            tag: conn.tag,
+            ownerUserId: requestUserId(req),
+          });
           // 默认命令：前端明确要求时（autoRun !== false）在 shell 就绪后自动执行一次
           const defaultCommand = String(body.defaultCommand ?? conn.defaultCommand ?? '').trim();
           const autoRun = body.autoRun !== false && !!defaultCommand && conn.type !== 'database';
@@ -5089,7 +5416,7 @@ const opsShellModule: PluginModule = {
         const { id } = (req as { params: { id: string } }).params;
         const data = String((req as { body: { data?: string } }).body?.data || '');
         const s = termSessions.get(id);
-        if (!s) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '会话已关闭' }); return; }
+        if (!s || !canUseTermSession(s, req)) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '会话已关闭' }); return; }
         s.lastActive = Date.now();
         s.recorder?.input(data);
         s.stream.write(data);
@@ -5102,7 +5429,7 @@ const opsShellModule: PluginModule = {
         const body = (req as { body: { command?: string; confirmed?: boolean } }).body || {};
         const command = String(body.command || '').trim();
         const s = termSessions.get(id);
-        if (!s) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '会话已关闭' }); return; }
+        if (!s || !canUseTermSession(s, req)) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '会话已关闭' }); return; }
         const problem = terminalExecProblem({ tag: s.tag }, command, body.confirmed === true);
         if (problem) {
           await audit('term.exec.rejected', { connection: s.connectionName, detail: command.slice(0, 200), ok: false });
@@ -5121,7 +5448,7 @@ const opsShellModule: PluginModule = {
         const { id } = (req as { params: { id: string } }).params;
         const body = (req as { body: { cols?: number; rows?: number } }).body || {};
         const s = termSessions.get(id);
-        if (!s) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '会话已关闭' }); return; }
+        if (!s || !canUseTermSession(s, req)) { (res as { status: (n: number) => { json: (d: unknown) => void } }).status(404).json({ error: '会话已关闭' }); return; }
         s.lastActive = Date.now();
         s.recorder?.resize(Number(body.cols) || 120, Number(body.rows) || 32);
         s.stream.setWindow(Number(body.rows) || 32, Number(body.cols) || 120, 0, 0);
@@ -5138,7 +5465,7 @@ const opsShellModule: PluginModule = {
           end: (d?: string) => void;
           on: (ev: string, cb: (...a: unknown[]) => void) => void;
         };
-        if (!s) { rr.status(404).json({ error: '会话已关闭' }); return; }
+        if (!s || !canUseTermSession(s, req)) { rr.status(404).json({ error: '会话已关闭' }); return; }
         s.lastActive = Date.now();
         rr.setHeader('Content-Type', 'text/event-stream');
         rr.setHeader('Cache-Control', 'no-cache');
@@ -5162,7 +5489,7 @@ const opsShellModule: PluginModule = {
       r.post('/term/:id/close', async (req: unknown, res: unknown) => {
         const { id } = (req as { params: { id: string } }).params;
         const s = termSessions.get(id);
-        if (s) {
+        if (s && canUseTermSession(s, req)) {
           stopTermRecording(s);
           try { s.stream.close(); } catch {}
           termSessions.delete(id);
@@ -5181,6 +5508,10 @@ const opsShellModule: PluginModule = {
       // 前端就不必再实现一份 .cast 解析器（两份解析必然漂移），也省掉一次前端 JSON.parse 循环。
       r.get('/recordings/:id/play', async (req: unknown, res: unknown) => {
         const id = (req as { params: { id: string } }).params.id;
+        if (!(await loadRecordings()).some((item) => item.id === id)) {
+          failRes(res, 404, '录像不存在或已被清理');
+          return;
+        }
         const text = readRecordingFile(id);
         if (text === null) { failRes(res, 404, '录像不存在或已被清理'); return; }
         const { header, events, skipped } = parseCast(text);
@@ -5195,7 +5526,7 @@ const opsShellModule: PluginModule = {
         if (!list.some((x) => x.id === id)) { failRes(res, 404, '录像不存在'); return; }
         removeRecordingFile(id);
         try {
-          await pluginStorage?.set('recordings', list.filter((x) => x.id !== id));
+          await deleteRecordingMeta(id);
         } catch (e) {
           failRes(res, 500, (e as Error).message);
           return;
@@ -5209,13 +5540,29 @@ const opsShellModule: PluginModule = {
       // 刻意不做「手工导入指纹」—— 没有真实密钥可比对时，让用户手抄一串 base64
       // 只会引入抄错的风险，而抄错等于把信任根交给一个自己都不确定的值。
       r.get('/known-hosts', async (_req: unknown, res: unknown) => {
-        jsonRes(res).json({ data: await loadKnownHosts(), mode: hostKeyMode });
+        const actor = currentOpsActor();
+        const list = await loadKnownHosts();
+        const accessibleHosts = actor?.bypassAcl
+          ? new Set<string>()
+          : new Set((await loadConnections()).map((conn) => hostPortOf(conn.host, conn.port)));
+        const visible = actor?.bypassAcl
+          ? list
+          : list.filter((record) => accessibleHosts.has(record.host));
+        jsonRes(res).json({ data: visible, mode: hostKeyMode });
       });
 
       r.delete('/known-hosts/:hostPort', async (req: unknown, res: unknown) => {
         const hostPort = decodeURIComponent((req as { params: { hostPort: string } }).params.hostPort);
         const list = await loadKnownHosts();
-        if (!list.some((k) => k.host === hostPort)) { failRes(res, 404, '该主机不在已知列表中'); return; }
+        const actor = currentOpsActor();
+        const accessibleHosts = actor?.bypassAcl
+          ? null
+          : new Set((await loadConnections()).map((conn) => hostPortOf(conn.host, conn.port)));
+        if (!list.some((k) => k.host === hostPort)
+          || (accessibleHosts && !accessibleHosts.has(hostPort))) {
+          failRes(res, 404, '该主机不在已知列表中');
+          return;
+        }
         try {
           await saveKnownHosts(list.filter((k) => k.host !== hostPort));
         } catch (e) {

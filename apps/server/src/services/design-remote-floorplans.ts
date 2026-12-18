@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import path from 'node:path';
 import { db, dataDir } from '../db.js';
 import { parseDesignRemoteCatalog, type DesignRemoteFloorplan } from '@yan-zhi/shared';
+import { fetchOutbound, readResponseBytesLimited } from './outbound-url.js';
 
 const REMOTE_BASE = 'https://xiao.zhu-ai.cn';
 const REMOTE_PAGE = `${REMOTE_BASE}/Deginer.aspx?username=gcg&projectName=test&floor=1`;
@@ -204,15 +205,18 @@ export async function getRemoteDesignFloorplanImage(rawUrl: string): Promise<{
   if (cached) return cached;
 
   try {
-    const response = await fetch(new URL(rawUrl), {
-      headers: { 'User-Agent': USER_AGENT },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const response = await fetchOutbound(
+      new URL(rawUrl),
+      {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+      { label: '在线图纸地址' },
+    );
     if (!response.ok) return { ok: false, message: `在线图纸预览读取失败（HTTP ${response.status}）` };
     const contentType = (response.headers.get('content-type') ?? 'image/jpeg').split(';')[0].trim();
     if (!contentType.startsWith('image/')) return { ok: false, message: '远端返回的不是图片' };
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > MAX_IMAGE_BYTES) return { ok: false, message: '在线图纸预览过大' };
+    const bytes = await readResponseBytesLimited(response, MAX_IMAGE_BYTES);
     const filePath = writeCachedImage(cacheKey, rawUrl, bytes, contentType);
     return { ok: true, bytes, contentType, filePath, cached: false };
   } catch (error) {
@@ -242,12 +246,16 @@ export async function listRemoteDesignFloorplans(
     const cached = readCachedCatalog(cacheKey);
     if (cached) return cached;
 
-    const page = await fetch(REMOTE_PAGE, {
-      headers: { 'User-Agent': USER_AGENT },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    const page = await fetchOutbound(
+      REMOTE_PAGE,
+      {
+        headers: { 'User-Agent': USER_AGENT },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      },
+      { label: '在线图纸目录' },
+    );
     if (!page.ok) return { ok: false, message: `在线目录暂不可用（HTTP ${page.status}）` };
-    const html = await page.text();
+    const html = (await readResponseBytesLimited(page, 4 * 1024 * 1024)).toString('utf8');
     const cookie = cookiesFrom(page);
     const body = new URLSearchParams({
       __EVENTTARGET: 'btnPost',
@@ -261,20 +269,24 @@ export async function listRemoteDesignFloorplans(
       currFloor: '1',
     });
 
-    const result = await fetch(REMOTE_POST, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'User-Agent': USER_AGENT,
-        Referer: REMOTE_PAGE,
-        Origin: REMOTE_BASE,
-        ...(cookie ? { Cookie: cookie } : {}),
+    const result = await fetchOutbound(
+      REMOTE_POST,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'User-Agent': USER_AGENT,
+          Referer: REMOTE_PAGE,
+          Origin: REMOTE_BASE,
+          ...(cookie ? { Cookie: cookie } : {}),
+        },
+        body,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       },
-      body,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+      { label: '在线图纸目录' },
+    );
     if (!result.ok) return { ok: false, message: `在线目录查询失败（HTTP ${result.status}）` };
-    const resultHtml = await result.text();
+    const resultHtml = (await readResponseBytesLimited(result, 4 * 1024 * 1024)).toString('utf8');
     const value = responseValue(resultHtml);
     const parts = value.split('[INTER]');
     if (parts.length < 5) return { ok: false, message: '在线目录响应格式不完整' };

@@ -1,5 +1,6 @@
 import { Router, type Request, type Response } from 'express';
 import { NEWS_CATEGORIES, type NewsCategory } from '@yan-zhi/shared';
+import { authMiddleware } from '../auth.js';
 import {
   getNewsArticle,
   getNewsFeed,
@@ -11,6 +12,7 @@ import {
 } from '../services/news-service.js';
 
 const router = Router();
+router.use(authMiddleware);
 
 function isNewsCategory(value: unknown): value is NewsCategory {
   return typeof value === 'string' && NEWS_CATEGORIES.includes(value as NewsCategory);

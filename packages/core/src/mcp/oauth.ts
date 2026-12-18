@@ -6,8 +6,17 @@
  * 纯 fetch 实现，Node 与浏览器都能跑；所有网络调用都支持注入 fetchImpl 便于测试。
  */
 import { parseWwwAuthenticate } from './client';
+import { getPlatformAdapter } from '../platform/types';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+function defaultMcpFetch(): FetchLike {
+  try {
+    const outbound = getPlatformAdapter().outboundFetch;
+    if (outbound) return (input, init) => outbound(input, init);
+  } catch { /* 浏览器或纯测试环境回落 fetch */ }
+  return fetch as unknown as FetchLike;
+}
 
 export interface OAuthProtectedResourceMetadata {
   resource?: string;
@@ -114,7 +123,7 @@ async function fetchJson<T>(url: string, fetchImpl: FetchLike, init?: RequestIni
 /** 读取受保护资源元数据（401 挑战里的 resource_metadata 指向它）。 */
 export async function discoverProtectedResourceMetadata(
   resourceUrl: string,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = defaultMcpFetch(),
 ): Promise<OAuthProtectedResourceMetadata> {
   return await fetchJson<OAuthProtectedResourceMetadata>(
     buildProtectedResourceMetadataUrl(resourceUrl),
@@ -128,7 +137,7 @@ export async function discoverProtectedResourceMetadata(
  */
 export async function discoverAuthorizationServerMetadata(
   issuerUrl: string,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = defaultMcpFetch(),
 ): Promise<OAuthAuthorizationServerMetadata> {
   let lastError: unknown;
   for (const url of buildAuthorizationServerMetadataUrls(issuerUrl)) {
@@ -149,7 +158,7 @@ export async function discoverAuthorizationServerMetadata(
 export async function registerOAuthClient(
   metadata: Pick<OAuthAuthorizationServerMetadata, 'registration_endpoint'>,
   input: OAuthClientRegistrationInput,
-  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  fetchImpl: FetchLike = defaultMcpFetch(),
 ): Promise<OAuthClientRegistration> {
   if (!metadata.registration_endpoint) {
     throw new McpOAuthProtocolError('授权服务器未提供动态客户端注册地址，需要手工配置 client ID。');
@@ -273,7 +282,7 @@ export async function exchangeAuthorizationCode(input: {
   };
   if (input.clientSecret) params.client_secret = input.clientSecret;
   if (input.resource) params.resource = input.resource;
-  return await postTokenEndpoint(input.metadata.token_endpoint, params, input.fetchImpl || (fetch as unknown as FetchLike));
+  return await postTokenEndpoint(input.metadata.token_endpoint, params, input.fetchImpl || defaultMcpFetch());
 }
 
 export async function refreshOAuthToken(input: {
@@ -292,5 +301,5 @@ export async function refreshOAuthToken(input: {
   };
   if (input.clientSecret) params.client_secret = input.clientSecret;
   if (input.resource) params.resource = input.resource;
-  return await postTokenEndpoint(input.metadata.token_endpoint, params, input.fetchImpl || (fetch as unknown as FetchLike));
+  return await postTokenEndpoint(input.metadata.token_endpoint, params, input.fetchImpl || defaultMcpFetch());
 }

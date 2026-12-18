@@ -40,13 +40,13 @@ function stripCssComments(css: string): string {
 
 describe('移动外壳归属：Capacitor 与 Web 手机视口共用', () => {
   it('App.vue：mobile-topbar 由 mobileShellAsRoot 门控，不得用 isMobile', () => {
-    // 找出 mobile-topbar 那一行，断言它的 v-if 条件
-    const line = APP.split('\n').find((l) => l.includes('class="mobile-topbar"'));
-    expect(line, '未找到 .mobile-topbar 的模板节点').toBeTruthy();
-    expect(line).toContain('mobileShellAsRoot');
+    const marker = APP.indexOf('class="mobile-topbar"');
+    expect(marker, '未找到 .mobile-topbar 的模板节点').toBeGreaterThan(0);
+    const block = APP.slice(APP.lastIndexOf('<header', marker), APP.indexOf('</header>', marker));
+    expect(block).toContain('mobileShellAsRoot');
     // ★ 关键：绝不能是裸 isMobile（那会让桌面/Web 窄窗也画这条栏）
-    expect(line).not.toMatch(/v-if="isMobile[\s&]/);
-    expect(line).not.toMatch(/v-if="isMobile"/);
+    expect(block).not.toMatch(/v-if="isMobile[\s&]/);
+    expect(block).not.toMatch(/v-if="isMobile"/);
   });
 
   it('App.vue：mobileShellAsRoot 覆盖 Capacitor 与 Web 手机视口，排除 Electron 窄窗', () => {
@@ -58,12 +58,12 @@ describe('移动外壳归属：Capacitor 与 Web 手机视口共用', () => {
     expect(APP).toMatch(/const\s+isMobile\s*=\s*useMobileShell\(\)/);
   });
 
-  it('ChatTopbar：320px 隐藏重复标题，保留右侧操作不被裁切', () => {
-    expect(CHAT_TOPBAR).toMatch(
+  it('ChatTopbar：移动端分主行与模式行，320px 不裁切操作也不隐藏会话标题', () => {
+    expect(CHAT_TOPBAR).toContain('mobile-chat-primary-row');
+    expect(CHAT_TOPBAR).toContain('mobile-chat-mode-row');
+    expect(CHAT_TOPBAR).toContain('class="mobile-chat-traj"');
+    expect(CHAT_TOPBAR).not.toMatch(
       /@media\s*\(max-width:\s*360px\)\s*\{[\s\S]*?\.mobile-chat-title\s*\{\s*display:\s*none;/,
-    );
-    expect(CHAT_TOPBAR).toMatch(
-      /@media\s*\(max-width:\s*360px\)\s*\{[\s\S]*?\.mobile-chat-topbar\s*\{\s*gap:\s*4px;[\s\S]*?:deep\(\.mode-pill\)\s*\{\s*width:\s*54px;\s*gap:\s*2px;\s*padding:\s*0 3px;[\s\S]*?:deep\(\.mode-pill-text\)\s*\{\s*font-size:\s*12px;/,
     );
     expect(CHAT_TOPBAR, '窄屏不能隐藏“更多”入口')
       .not.toMatch(/@media\s*\(max-width:\s*360px\)\s*\{[\s\S]*?\.mobile-chat-icon:last-child\s*\{\s*display:\s*none;/);
@@ -114,7 +114,7 @@ describe('移动外壳归属：Capacitor 与 Web 手机视口共用', () => {
 
   it('Web 根组件：Web 手机视口隐藏桌面 WebTopBar，交给共享移动壳', () => {
     const WEB_APP = readFileSync(resolve(__dirname, '../../../../apps/web/src/App.vue'), 'utf8');
-    expect(WEB_APP).toMatch(/WebTopBar\s+v-if="!isBareRoute\s*&&\s*!mobileShell"/);
+    expect(WEB_APP).toMatch(/WebTopBar\s+v-if="!isBareRoute\s*&&\s*!mobileShell(?:\s*&&\s*!isAuthRoute)?"/);
     expect(WEB_APP).toMatch(/useMobileShell/);
   });
 
@@ -207,13 +207,16 @@ describe('移动外壳归属：Capacitor 与 Web 手机视口共用', () => {
       .not.toMatch(/\.platform-mobile\s+\.page-sub\s*\{\s*display:\s*none/);
   });
 
-  it('SideNav.vue：TabBar 五项为 工作/笔记/学习/资讯/我的（key 不得用 path）', () => {
+  it('SideNav.vue：TabBar 五项为 工作/效率/学习/资讯/我的，舆情并入资讯', () => {
     const start = SIDE_NAV.indexOf('const mobilePrimaryItems');
     expect(start, '未找到 mobilePrimaryItems 声明').toBeGreaterThan(0);
     const mobileBlock = SIDE_NAV.slice(start, SIDE_NAV.indexOf(']);', start));
-    for (const label of ['工作', '笔记', '学习', '资讯', '我的']) {
+    for (const label of ['工作', '效率', '学习', '资讯', '我的']) {
       expect(mobileBlock, `TabBar 缺少「${label}」项`).toContain(`label: '${label}'`);
     }
+    expect(mobileBlock, '舆情已并入资讯，不应继续占用移动底栏').not.toContain("key: 'sentiment'");
+    expect(mobileBlock, '资讯入口应同时高亮 /news 与 /sentiment')
+      .toContain("route.path.startsWith('/sentiment')");
     expect(mobileBlock, '店铺不再占用移动底栏常驻位').not.toContain("label: '店铺'");
     expect(mobileBlock, 'TabBar 不应退回模型平台入口').not.toContain("label: '模型平台'");
     expect(mobileBlock, 'TabBar 不应退回智能体平台入口').not.toContain("label: '智能体平台'");
@@ -240,8 +243,10 @@ describe('移动外壳归属：Capacitor 与 Web 手机视口共用', () => {
       .not.toMatch(/@media\s*\(max-width:\s*420px\)[\s\S]*?\.title-theme-btn\s*\{\s*display:\s*none/);
     expect(WEB_TOPBAR, '通知图标缺少 aria-label')
       .toContain('aria-label="通知"');
-    expect(WEB_TOPBAR, '消息图标缺少 aria-label')
-      .toContain('aria-label="消息中心"');
+    expect(WEB_TOPBAR, '消息中心入口应保留在“更多”菜单中')
+      .toContain('<span>消息中心</span>');
+    expect(WEB_TOPBAR, '“更多”入口缺少 aria-label')
+      .toContain('aria-label="更多入口"');
     expect(WEB_TOPBAR, '「更多」图标缺少 aria-label')
       .toContain('aria-label="更多"');
     expect(WEB_TOPBAR, '「更多」按钮不应再显示文字标签')
@@ -315,8 +320,8 @@ describe('移动端输入框：工具条精简 + 可展开', () => {
 
   it('★ 两态高度由 CSS 控制（autosize 会被 placeholder 顶到 2 行）', () => {
     // 模板要挂 is-collapsed / is-expanded 两个类
-    expect(INPUT, '模板未挂 is-collapsed').toMatch(/'is-collapsed':\s*isMobileShell/);
-    expect(INPUT, '模板未挂 is-expanded').toMatch(/'is-expanded':\s*isMobileShell/);
+    expect(INPUT, '模板未挂 is-collapsed').toMatch(/'is-collapsed':\s*collapsedOneLine/);
+    expect(INPUT, '模板未挂 is-expanded').toMatch(/'is-expanded':\s*isMobileShell && mobileExpanded/);
     // CSS 两态都要有显式高度，且必须 !important（Element 会内联 height 覆盖）
     expect(CHAT_CSS2, 'CSS 缺 is-collapsed 高度规则')
       .toMatch(/\.input-textarea\.is-collapsed\s+\.el-textarea__inner\s*\{[\s\S]{0,200}?height:[^;]*!important/);

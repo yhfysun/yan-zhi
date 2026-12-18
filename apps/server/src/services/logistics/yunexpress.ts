@@ -17,6 +17,7 @@ import {
   type CredentialField, type LogisticsClient, type LogisticsCredentials,
   type ProbeResult, type TrackEvent, type TrackInput, type TrackResult,
 } from './types.js';
+import { fetchOutbound } from '../outbound-url.js';
 
 const TIMEOUT_MS = 15_000;
 
@@ -81,14 +82,18 @@ async function callYun(
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Basic ${tokenOf(creds)}`,
+    const res = await fetchOutbound(
+      url,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          Authorization: `Basic ${tokenOf(creds)}`,
+        },
+        signal: ac.signal,
       },
-      signal: ac.signal,
-    });
+      { label: '云途接口地址' },
+    );
     const text = await res.text();
     if (!res.ok) {
       return {

@@ -177,6 +177,11 @@ describe('① 新建任务 / 切会话：任务域状态必须整体归零', () 
 
     expect(bodyOf(SRC, 'async function sendInner'), '★ 发送后未清草稿（切回会把已发送内容填回去）')
       .toMatch(/dropDraft\(/);
+
+    expect(SRC, '★ 草稿池不能继续用无界 Map 驻留所有会话的 base64 图片')
+      .toMatch(/const draftPool = new BoundedLruCache<string, DraftSnapshot>\(\{/);
+    expect(SRC, '★ 草稿池缺条目上限').toMatch(/DRAFT_POOL_MAX_ENTRIES\s*=\s*16/);
+    expect(SRC, '★ 草稿池缺总容量上限').toMatch(/DRAFT_POOL_MAX_CHARS\s*=\s*24 \* 1024 \* 1024/);
   });
 
   it('★ 按消息 id 分桶的展开态要清（否则死键无界增长 + 旧会话折叠态串到新会话）', () => {

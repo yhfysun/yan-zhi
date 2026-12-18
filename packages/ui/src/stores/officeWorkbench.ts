@@ -1,7 +1,7 @@
-// 办公工作台状态（2026-11-02，P2）
+// 办公工作台状态（2026-11-02，P2；2026-12-17 统一形态术语）
 //
 // 工作台是办公室模式的「文件视图」入口：默认聊天页不变，点顶栏「工作台」进入。
-// 这里只存两份 UI 状态：右栏 AI/人工、上次打开的文件（回到工作台继续看同一份）。
+// 这里只存 UI 状态：形态（兼容键 ai=工作 / manual=审查）、上次打开的文件（回到工作台继续看同一份）。
 import { ref, watch } from 'vue';
 
 export type OfficePanel = 'ai' | 'manual';
@@ -63,7 +63,7 @@ export function toggleOfficeAiSidebar(): void {
   officeAiSidebarCollapsed.value = !officeAiSidebarCollapsed.value;
 }
 
-/** 人工模式 = 不调用任何模型（发送入口在 UI 上消失） */
+/** 审查形态（历史键 manual）= 不自动调用模型（发送入口在 UI 上消失） */
 export function isManualPanel(): boolean {
   return officePanel.value === 'manual';
 }

@@ -100,7 +100,7 @@
            判据与 WebTopBar 完全一致：本地端身份自带（内嵌后端恒定 guest），无登录概念。
            ★ 桌面端形态见 WebTopBar 的 `.title-avatar.is-local`（桌面顶栏承担身份区，
            本侧栏分支只在 Web 窄窗/W 端 dock 场景出现）。 -->
-      <el-tooltip v-else-if="isLocalClient" content="本机" placement="right" :disabled="!collapsed">
+      <el-tooltip v-else-if="isLocalClient || authStore.isPersonalEdition" content="本机" placement="right" :disabled="!collapsed">
         <div class="nav-avatar-wrap is-local">
           <span class="nav-avatar is-local">本</span>
           <span class="nav-label nav-username">本机</span>
@@ -200,7 +200,7 @@
         </template>
       </el-dropdown>
       <!-- 本机单机端（桌面/移动）→ 中性「本机」；Web 端 → 登录入口（同上方分支口径） -->
-      <el-tooltip v-else-if="isLocalClient" content="本机" placement="right">
+      <el-tooltip v-else-if="isLocalClient || authStore.isPersonalEdition" content="本机" placement="right">
         <span class="nav-item">
           <el-icon :size="20"><Avatar /></el-icon>
         </span>
@@ -252,7 +252,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { ChatDotRound, Setting, UserFilled, User, Avatar, SwitchButton, Fold, Expand, Monitor, Collection, Moon, Sunny, HomeFilled, Promotion, DataLine, Operation, Share, Key, Cpu, Document, OfficeBuilding, Files, Reading, Notebook, Tickets, TrendCharts } from '@element-plus/icons-vue';
+import { ChatDotRound, Setting, UserFilled, User, Avatar, SwitchButton, Fold, Expand, Monitor, Collection, Moon, Sunny, HomeFilled, Promotion, DataLine, Operation, Share, Key, Cpu, Document, OfficeBuilding, Files, Reading, Notebook, Tickets, TrendCharts, Message } from '@element-plus/icons-vue';
 import { Code } from 'lucide-vue-next';
 import { useAuthStore } from '../stores/auth';
 import { useSettingsStore } from '../stores/settings';
@@ -270,11 +270,13 @@ const isTouchLike = (() => {
 import { isModeWindow } from '../utils/modeWindow';
 import { resolvePluginIcon } from '../plugin-icons';
 import { isElectron, isCapacitor, isLocalClient } from '../api/client';
+import { useNetworkEdition } from '../composables/useNetworkEdition';
 
 const route = useRoute();
 const router = useRouter();
 const authStore = useAuthStore();
 const settingsStore = useSettingsStore();
+const { isNetworkEdition } = useNetworkEdition();
 /** 移动外壳判定（视口窄或 Capacitor 端），Web 手机视口与原生端共用。 */
 const isMobile = useMobileShell();
 const { isDesktop } = usePlatform();
@@ -360,22 +362,56 @@ const pluginMoreItems = computed(() =>
 /** 内置条目按授权过滤：读 visibleModeDefs 是响应式的，换码后左栏会即时收敛（无需重启）。
  *  ★ 独立模式窗口（?window=mode）里隐藏所有**模式切换**类条目（builtinNavItems 里带 mode 的）——
  *    窗口锁定单模式（用户拍板 2026-10-18）；任务/浏览器/消息等非模式条目保留。 */
+const compactEnterpriseMember = computed(
+  () => authStore.isLoggedIn && !authStore.isPersonalEdition && !authStore.isSuperAdmin && !authStore.isTenantAdmin,
+);
+const tenantAdminShell = computed(
+  () => authStore.isLoggedIn && !authStore.isPersonalEdition && authStore.isTenantAdmin && !authStore.isSuperAdmin,
+);
+function visibleForRole(item: NavItem): boolean {
+  if (authStore.isPersonalEdition || authStore.isSuperAdmin || !authStore.isLoggedIn) return true;
+  if (item.kind === 'settings') return true;
+  if (item.path.startsWith('/admin/')) return true;
+  if (compactEnterpriseMember.value) return item.path === '/chat' || item.path === '/models';
+  if (tenantAdminShell.value) {
+    return item.path === '/chat'
+      || item.path === '/models'
+      || item.path === '/page-assets'
+      || Boolean(item.mode);
+  }
+  return true;
+}
+
 const navItems = computed<NavItem[]>(() =>
   [...builtinNavItems, ...adminNavItems.value, ...pluginNavItems.value]
     .filter((i) => !(i as any).hideOnMobile || !isMobile.value)
-    .filter((i) => !i.mode || (!isModeWindow() && visibleModeDefs.value.some((d) => d.key === i.mode))),
+    .filter((i) => !i.mode || (!isModeWindow() && visibleModeDefs.value.some((d) => d.key === i.mode)))
+    .filter(visibleForRole),
 );
 
 /** 管理后台入口（2026-11-01）：guest 本地单机 = 本机管理员（后端 me 返回全树权限）也显示；
  *  multi 模式下只有拥有 admin 权限点的登录用户可见。 */
 const adminNavItems = computed<NavItem[]>(() => {
-  if (!authStore.hasPermission('admin')) return [];
-  return [
-    { path: '/admin/enterprise', label: '企业工作台', tabLabel: '企业工作台', icon: Cpu, kind: 'route' as const, group: '系统' },
-    { path: '/admin/users', label: '用户管理', tabLabel: '用户管理', icon: UserFilled, kind: 'route' as const, group: '系统' },
-    { path: '/admin/orgs', label: '组织管理', tabLabel: '组织管理', icon: OfficeBuilding, kind: 'route' as const, group: '系统' },
-    { path: '/admin/roles', label: '角色权限', tabLabel: '角色权限', icon: Key, kind: 'route' as const, group: '系统' },
-  ];
+  if (authStore.isPersonalEdition) return [];
+  if (authStore.isSuperAdmin) {
+    return [
+      { path: '/admin/workspaces', label: '企业管理', tabLabel: '企业管理', icon: OfficeBuilding, kind: 'route' as const, group: '平台' },
+      { path: '/admin/workspace', label: '当前企业设置', tabLabel: '企业设置', icon: Setting, kind: 'route' as const, group: '平台' },
+      ...(isNetworkEdition.value
+        ? [{ path: '/admin/feedback', label: '平台反馈', tabLabel: '平台反馈', icon: Message, kind: 'route' as const, group: '平台' }]
+        : []),
+      { path: '/admin/users', label: '平台用户', tabLabel: '平台用户', icon: UserFilled, kind: 'route' as const, group: '平台' },
+      { path: '/admin/orgs', label: '平台组织', tabLabel: '平台组织', icon: OfficeBuilding, kind: 'route' as const, group: '平台' },
+      { path: '/admin/roles', label: '平台角色', tabLabel: '平台角色', icon: Key, kind: 'route' as const, group: '平台' },
+      { path: '/admin/enterprise', label: '平台工作台', tabLabel: '平台工作台', icon: Cpu, kind: 'route' as const, group: '平台' },
+    ];
+  }
+  if (authStore.isTenantAdmin) {
+    return [
+      { path: '/admin/workspace', label: '企业空间', tabLabel: '企业空间', icon: OfficeBuilding, kind: 'route' as const, group: '企业' },
+    ];
+  }
+  return [];
 });
 /** 桌面展开态按 group 分组渲染 */
 const navGroups = computed(() => {
@@ -425,19 +461,15 @@ function openNotes(): void {
 }
 
 function openNews(): void {
+  if (route.path.startsWith('/sentiment')) {
+    void router.push('/news').catch(() => {});
+    return;
+  }
   if (route.path.startsWith('/news')) {
     requestMobileTabRoot('news');
     return;
   }
   void router.push('/news').catch(() => {});
-}
-
-function openSentiment(): void {
-  if (route.path.startsWith('/sentiment')) {
-    requestMobileTabRoot('sentiment');
-    return;
-  }
-  void router.push('/sentiment').catch(() => {});
 }
 
 const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
@@ -447,6 +479,69 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
   const learningVisible = visibleModeDefs.value.some((d) => d.key === 'learning');
   const learningRoute = visibleModeDefs.value.find((d) => d.key === 'learning')?.route || '/learning-v2';
   const settingsChildActive = route.meta?.mobileSettingsChild === true;
+  const workItem: MobilePrimaryItem = {
+    key: 'work',
+    label: '工作',
+    icon: HomeFilled,
+    kind: 'action',
+    path: '/chat',
+    active: route.path === '/chat' || route.path.startsWith('/chat/'),
+    run: openCurrentWork,
+  };
+  const meItem: MobilePrimaryItem = {
+    key: 'me',
+    label: '我的',
+    icon: User,
+    kind: 'route',
+    path: '/settings',
+    active: isActive('/settings') || settingsChildActive,
+  };
+  if (compactEnterpriseMember.value) {
+    return [
+      workItem,
+      {
+        key: 'models',
+        label: '模型',
+        icon: Cpu,
+        kind: 'route',
+        path: '/models',
+        active: isActive('/models'),
+      },
+      meItem,
+    ];
+  }
+  if (tenantAdminShell.value) {
+    return [
+      workItem,
+      {
+        key: 'efficiency',
+        label: '效率',
+        icon: Notebook,
+        kind: 'action',
+        path: '/efficiency',
+        active: route.path.startsWith('/efficiency') || route.path.startsWith('/notes'),
+        run: openNotes,
+      },
+      {
+        key: 'workspace',
+        label: '企业',
+        icon: OfficeBuilding,
+        kind: 'route',
+        path: '/admin/workspace',
+        active: isActive('/admin/workspace'),
+      },
+      {
+        key: 'news',
+        label: '资讯',
+        icon: Tickets,
+        kind: 'action',
+        path: '/news',
+        active: route.path.startsWith('/news') || route.path.startsWith('/sentiment'),
+        run: openNews,
+      },
+      meItem,
+    ];
+  }
   const workActive = route.path === workRoute
     && activeMode.value !== 'shop'
     && activeMode.value !== 'learning';
@@ -483,16 +578,8 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
       icon: Tickets,
       kind: 'action',
       path: '/news',
-      active: route.path.startsWith('/news'),
+      active: route.path.startsWith('/news') || route.path.startsWith('/sentiment'),
       run: openNews,
-    },
-    {
-      key: 'sentiment',
-      label: '舆情',
-      icon: TrendCharts,
-      kind: 'route' as const,
-      path: '/sentiment',
-      active: route.path.startsWith('/sentiment'),
     },
     {
       key: 'me',

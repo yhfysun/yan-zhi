@@ -6,6 +6,7 @@
 // 落点：会话工作目录 <name>_<8位短码>.json
 import fs from 'node:fs';
 import path from 'node:path';
+import { getToolFs } from './tool-fs';
 
 export interface DataEnvelope {
   columns: string[];
@@ -43,7 +44,8 @@ export function safeArtifactName(raw: unknown): string {
 
 /** 产物绝对路径：<工作目录>/<name>_<短码>.<ext> */
 export function artifactPath(workspaceDir: string, name: string, ext: string): string {
-  return path.join(workspaceDir, `${safeArtifactName(name)}_${shortCode()}.${ext.replace(/^\./, '')}`);
+  const api = /^[A-Za-z]:|^\\\\/.test(workspaceDir) ? path.win32 : path.posix;
+  return api.join(workspaceDir, `${safeArtifactName(name)}_${shortCode()}.${ext.replace(/^\./, '')}`);
 }
 
 /** 单元格归一：对象/数组转 JSON 字符串，undefined 转 null（保证可按行下标取值） */
@@ -118,6 +120,34 @@ export function writeDataEnvelope(workspaceDir: string, name: string, input: Raw
   return { dataPath, envelope };
 }
 
+/** 异步执行面版本：Web/壳模式下经平台适配器写入当前绑定的设备工作区。 */
+export async function writeDataEnvelopeOnSurface(
+  workspaceDir: string,
+  name: string,
+  input: RawDataInput,
+  size = 500,
+): Promise<WriteResult> {
+  const ws = String(workspaceDir || '').trim();
+  if (!ws) throw new Error('没有会话工作目录，无法落盘数据文件');
+  const { columns, rows } = normalizeRows(input);
+  const rawTotal = Number(input.total);
+  const total = Number.isFinite(rawTotal) && rawTotal >= 0 ? rawTotal : rows.length;
+  const limit = Number.isFinite(size) && size > 0 ? Math.trunc(size) : rows.length;
+  const envelope: DataEnvelope = {
+    columns,
+    rows: rows.slice(0, limit),
+    total,
+    status: input.status === 'error' ? 'error' : 'success',
+    ...(typeof input.message === 'string' && input.message ? { message: input.message } : {}),
+    createdAt: Date.now(),
+  };
+  const fsp = getToolFs();
+  await fsp.mkdir(ws);
+  const dataPath = artifactPath(ws, name, 'json');
+  await fsp.writeFile(dataPath, JSON.stringify(envelope));
+  return { dataPath, envelope };
+}
+
 /** 读回数据产物（图表工具消费）；结构不合法直接抛错，不猜 */
 export function readDataEnvelope(filePath: string): DataEnvelope {
   const p = String(filePath || '').trim();
@@ -126,6 +156,31 @@ export function readDataEnvelope(filePath: string): DataEnvelope {
   let parsed: unknown;
   try {
     parsed = JSON.parse(fs.readFileSync(p, 'utf-8'));
+  } catch (e) {
+    throw new Error(`数据文件不是合法 JSON：${e instanceof Error ? e.message : String(e)}`);
+  }
+  const obj = (parsed || {}) as Record<string, unknown>;
+  if (!Array.isArray(obj.columns) || !Array.isArray(obj.rows)) {
+    throw new Error('数据文件缺少 columns/rows（应为本契约落盘的 json）');
+  }
+  return {
+    columns: (obj.columns as unknown[]).map((c) => String(c)),
+    rows: obj.rows as unknown[][],
+    total: Number.isFinite(Number(obj.total)) ? Number(obj.total) : (obj.rows as unknown[][]).length,
+    status: obj.status === 'error' ? 'error' : 'success',
+    ...(typeof obj.message === 'string' && obj.message ? { message: obj.message } : {}),
+    createdAt: Number(obj.createdAt) || 0,
+  };
+}
+
+export async function readDataEnvelopeOnSurface(filePath: string): Promise<DataEnvelope> {
+  const p = String(filePath || '').trim();
+  if (!p) throw new Error('缺少数据文件路径');
+  const fsp = getToolFs();
+  if (!(await fsp.exists(p))) throw new Error(`数据文件不存在：${p}`);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await fsp.readFile(p));
   } catch (e) {
     throw new Error(`数据文件不是合法 JSON：${e instanceof Error ? e.message : String(e)}`);
   }

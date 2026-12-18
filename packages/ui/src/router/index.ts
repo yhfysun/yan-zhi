@@ -9,7 +9,8 @@ import {
   MODE_VIEW_LOADERS,
   SHELL_VIEW_LOADERS,
 } from '../generated/build-modes';
-import { isCapacitor } from '../api/client';
+import { isCapacitor, isElectron, isShellMode } from '../api/client';
+import { isNetworkEditionProduct } from '../composables/useNetworkEdition';
 import { useAuthStore } from '../stores/auth';
 import { activeMode, modeRoute, visibleModeDefs, isModeAvailable, setMode, type AppMode } from '../stores/mode';
 import { barePathHashTarget } from './barePathHash';
@@ -147,29 +148,47 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '初始化管理员', guest: true },
   },
   {
+    path: '/admin/workspace',
+    name: 'admin-workspace',
+    component: () => import('../views/admin/WorkspaceAdmin.vue'),
+    meta: { title: '企业空间', requiresTenantAdmin: true },
+  },
+  {
+    path: '/admin/workspaces',
+    name: 'admin-workspaces',
+    component: () => import('../views/admin/Workspaces.vue'),
+    meta: { title: '企业管理', requiresSuperAdmin: true },
+  },
+  {
     path: '/admin/enterprise',
     name: 'admin-enterprise',
     component: () => import('../views/admin/Enterprise.vue'),
-    meta: { title: '企业工作台', requiresAdmin: true },
+    meta: { title: '平台工作台', requiresSuperAdmin: true },
   },
   {
     // 管理后台（multi 模式 + admin 权限点）：组织 / 角色 / 用户 / 权限
     path: '/admin/users',
     name: 'admin-users',
     component: () => import('../views/admin/Users.vue'),
-    meta: { title: '用户管理', requiresAdmin: true },
+    meta: { title: '平台用户', requiresSuperAdmin: true },
+  },
+  {
+    path: '/admin/feedback',
+    name: 'admin-feedback',
+    component: () => import('../views/admin/Feedback.vue'),
+    meta: { title: '平台反馈', requiresSuperAdmin: true, networkEditionOnly: true },
   },
   {
     path: '/admin/orgs',
     name: 'admin-orgs',
     component: () => import('../views/admin/Orgs.vue'),
-    meta: { title: '组织管理', requiresAdmin: true },
+    meta: { title: '平台组织', requiresSuperAdmin: true },
   },
   {
     path: '/admin/roles',
     name: 'admin-roles',
     component: () => import('../views/admin/Roles.vue'),
-    meta: { title: '角色与权限', requiresAdmin: true },
+    meta: { title: '平台角色', requiresSuperAdmin: true },
   },
   {
     path: '/chat',
@@ -434,6 +453,12 @@ const routes: RouteRecordRaw[] = [
       } as RouteRecordRaw]
     : []),
   {
+    path: '/assist/:token',
+    name: 'assist',
+    component: () => import('../views/BrowserAssist.vue'),
+    meta: { title: '接力', bare: true, guest: true },
+  },
+  {
     path: '/data-sources',
     name: 'data-sources',
     component: () => import('../views/DataSourcesPage.vue'),
@@ -684,11 +709,31 @@ router.beforeEach(async (to) => {
       return { path: '/chat' };
     }
   }
-  // 管理页（/admin 下）与 meta.requiresAdmin 路由：仅拥有 admin 权限点的用户可进
-  if (to.meta.requiresAdmin) {
-    if (!authStore.isLoggedIn || !authStore.hasPermission('admin')) {
+  // 平台管理后台只对内置超级管理员开放；企业管理员走独立的企业空间页。
+  if (to.meta.requiresSuperAdmin) {
+    if (!authStore.isLoggedIn || !authStore.isSuperAdmin) {
       return { path: '/chat' };
     }
+  }
+  if (to.meta.requiresTenantAdmin) {
+    if (!authStore.isLoggedIn || !authStore.isTenantAdmin) {
+      return { path: '/chat' };
+    }
+  }
+  if (to.meta.requiresAdmin) {
+    if (!authStore.isLoggedIn || (!authStore.isSuperAdmin && !authStore.isTenantAdmin)) {
+      return { path: '/chat' };
+    }
+  }
+  if (
+    to.meta.networkEditionOnly
+    && !isNetworkEditionProduct({
+      isElectron,
+      isShellMode,
+      isPersonalEdition: authStore.isPersonalEdition,
+    })
+  ) {
+    return { path: '/chat' };
   }
   // ★ 版本档 + 构建期裁剪：目标路由属于未授权、或未编译进本包的模式 → 挡回首个可用模式。
   //   必须在 licenseStore.init() 之后 —— 授权信息（放行模式清单）是 init 时拿到的，

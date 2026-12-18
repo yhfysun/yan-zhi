@@ -9,7 +9,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   BookOpen, Box, Brain, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardCheck,
-  Ellipsis, Library, ListChecks, NotebookPen, PackageOpen, Play, Search, Sparkles, Wrench, X,
+  Ellipsis, Library, ListChecks, Maximize2, Minimize2, NotebookPen, PackageOpen, Play, Search, Sparkles, Wrench, X,
 } from 'lucide-vue-next';
 import { useRouter } from 'vue-router';
 import {
@@ -20,34 +20,42 @@ import {
   getLearningV2Library,
   getLearningV2Subject,
   getLearningV2Subjects,
-  knowledgeGameForCourse,
-  createKnowledgeGameLearningRecord,
   isLearningV2CourseReady,
-  recordKnowledgeGameAttempt,
-  recordKnowledgeGameTransfer,
   registerLearningContentPacks,
-  summarizeKnowledgeGameLearning,
   unregisterLearningContentPack,
   PROGRAMMING_COURSE_PACKAGES,
   PROGRAMMING_CURRICULUM_PHASES,
   PROGRAMMING_PROJECTS,
   SUBJECT_EXPERT_NOTES,
+} from '@yan-zhi/shared/learning/v2';
+import {
+  knowledgeGameForCourse,
+  createKnowledgeGameLearningRecord,
+  recordKnowledgeGameAttempt,
+  recordKnowledgeGameTransfer,
+  summarizeKnowledgeGameLearning,
+  type AnyKnowledgeGameEvidence,
+  type KnowledgeGameLearningRecord,
+} from '@yan-zhi/shared/learning/knowledge-game';
+import type {
+  LearningV2ExpertNote,
+  LearningV2EventDetail,
+  LearningV2LibraryEntry,
+  LearningV2PageKey,
+  LearningV2Practice,
+  LearningV2ReaderBook,
+} from '@yan-zhi/shared/learning/v2-types';
+import type { LearningSubjectContentPack } from '@yan-zhi/shared/learning/learning-content-pack';
+import {
   EMBEDDED_COURSE_PACKAGE_ID,
   embeddedExperimentOf,
   type EmbeddedLessonExperiment,
   type EmbeddedLessonEvidence,
+} from '@yan-zhi/shared/embedded';
+import {
   visualLearningSceneForCourse,
   visualLearningSubjectForKey,
-  type LearningV2ExpertNote,
-  type LearningV2EventDetail,
-  type LearningV2LibraryEntry,
-  type LearningV2PageKey,
-  type LearningV2Practice,
-  type LearningV2ReaderBook,
-  type LearningSubjectContentPack,
-  type AnyKnowledgeGameEvidence,
-  type KnowledgeGameLearningRecord,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/visual-learning-scenes';
 import { api, isCapacitor } from '../api/client';
 import NoteQuickCreateDialog from '../components/notes/NoteQuickCreateDialog.vue';
 import AlgorithmWorkbench from '../components/learning/AlgorithmWorkbench.vue';
@@ -219,6 +227,7 @@ const quizSubmitted = ref<Record<number, boolean>>({});
 const quizListOpen = ref(false);
 const quizListLimit = ref(80);
 const practiceScope = ref<'course' | 'subject'>('subject');
+const quizBankWrap = ref<HTMLElement | null>(null);
 const quizBankToggle = ref<HTMLButtonElement | null>(null);
 const quizSheetClose = ref<HTMLButtonElement | null>(null);
 const eventDetailOpen = ref(false);
@@ -336,14 +345,45 @@ const programmingTocGroups = computed(() =>
 const isStudyPage = (page: LearningV2PageKey): boolean =>
   page === 'lesson' || page === 'studio' || page === 'practice' || page === 'coach';
 const isStudySurface = computed(() => isStudyPage(activePage.value));
+// 2026-12-16 重设计：进入课时不再「强制全屏沉浸」。默认嵌入态（保留科目栏/页签/侧栏，便于切换课程、
+// 复用 lesson 内已有的可折叠本课目录+笔记），右上「⛶ 沉浸」可一键切到全屏防分心，Esc 退出，选择被记住。
+// 同类产品一致做法：Scrimba 默认窗口视图、Miniglot「Focus 默认关」、Microsoft 分 Embedded/Immersive。
+const IMMERSIVE_STORAGE_KEY = 'yz.learning.v2.immersive.v1';
+const immersive = ref<boolean>(readImmersivePref());
+function readImmersivePref(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(IMMERSIVE_STORAGE_KEY) === '1';
+  } catch (e) {
+    return false;
+  }
+}
+function toggleImmersive(): void {
+  immersive.value = !immersive.value;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(IMMERSIVE_STORAGE_KEY, immersive.value ? '1' : '0');
+  } catch (e) {}
+}
+// 真正「接管全屏、隐藏应用外壳」：桌面端所有学习页（课时/练习/实践/陪练）默认嵌入态，
+// 仅在用户点「⛶ 沉浸」时全屏聚焦；移动端屏幕小，始终全屏聚焦（主流学习 App 范式）。
+const studyImmersive = computed(() =>
+  isStudySurface.value && (isCompactLayout.value || immersive.value),
+);
 const visualLearningAvailable = computed(() =>
   !!visualLearningSubjectForKey(selectedSubjectKey.value),
 );
 const currentVisualScene = computed(() =>
   visualLearningSceneForCourse(selectedSubjectKey.value, selectedCourseName.value),
 );
+// 2026-12-16 总览去重：通用科目此前「左侧教材目录树 + 中间接下来 + 右侧进度栏」
+// 把同一批 courses 渲染 3 遍（用户截图实报「全是重复」）。
+// 通用科目改为：中间课时卡片(upnext) 作为唯一课程导航，课时目录只在「课程地图(roadmap)」出现。
+// 仅编程/算法这类「roadmap 是工作台、overview 目录树是唯一快速导航」的专业科目保留 overview 左树。
+const isSpecializedNavSubject = computed(
+  () => selectedSubjectKey.value === 'programming' || selectedSubjectKey.value === 'algorithms',
+);
 const showTextbookToc = computed(() =>
-  !isCompactLayout.value && !isStudySurface.value && activePage.value === 'overview',
+  !isCompactLayout.value && !isStudySurface.value && activePage.value === 'overview'
+    && isSpecializedNavSubject.value,
 );
 const mineOpen = ref(false);
 const currentTrackName = computed(() =>
@@ -382,6 +422,34 @@ const upNextCourses = computed(() => {
     ...forward,
   ].slice(0, 4);
 });
+const overviewTracks = computed(() =>
+  subject.value.tracks.map((track, index) => {
+    const ready = track.courses.filter((course) =>
+      isLearningV2CourseReady(subject.value.key, course.name),
+    );
+    const completed = track.courses.filter((course) => {
+      const ref = courses.value.find((item) => item.name === course.name);
+      return !!ref && completedCourseIds.value.includes(ref.id);
+    });
+    const current = ready.find((course) => course.name === selectedCourseName.value)
+      || ready.find((course) => {
+        const ref = courses.value.find((item) => item.name === course.name);
+        return !ref || !completedCourseIds.value.includes(ref.id);
+      })
+      || ready[0];
+    return {
+      index,
+      name: track.name,
+      note: track.note,
+      total: track.courses.length,
+      completed: completed.length,
+      percent: track.courses.length
+        ? Math.round((completed.length / track.courses.length) * 100)
+        : 0,
+      currentName: current?.name || '',
+    };
+  }),
+);
 function courseOrder(name: string): number {
   const index = courses.value.findIndex((course) => course.name === name);
   return index >= 0 ? index + 1 : 0;
@@ -803,6 +871,13 @@ function closeQuizBank(restoreFocus = true): void {
   if (!restoreFocus) return;
   void nextTick(() => quizBankToggle.value?.focus({ preventScroll: true }));
 }
+function onQuizBankOutside(event: PointerEvent): void {
+  if (!quizListOpen.value || studyImmersive.value) return;
+  const target = event.target;
+  if (!(target instanceof Node)) return;
+  if (quizBankWrap.value?.contains(target)) return;
+  closeQuizBank(false);
+}
 function toggleQuizBank(): void {
   if (quizListOpen.value) closeQuizBank();
   else quizListOpen.value = true;
@@ -903,9 +978,15 @@ watch([lessonStep, activePage, selectedCourseName], async () => {
   article.scrollTop = 0;
 }, { flush: 'post' });
 watch(quizListOpen, async (open) => {
-  if (!open) return;
+  if (!open) {
+    document.removeEventListener('pointerdown', onQuizBankOutside, true);
+    return;
+  }
+  document.addEventListener('pointerdown', onQuizBankOutside, true);
   await nextTick();
-  quizSheetClose.value?.focus({ preventScroll: true });
+  // 嵌入态是页面内下拉，不抢焦点；沉浸态/移动端仍是模态底部弹层，聚焦关闭按钮。
+  if (studyImmersive.value) quizSheetClose.value?.focus({ preventScroll: true });
+  else quizBankToggle.value?.scrollIntoView?.({ block: 'nearest' });
 });
 watch(selectedSubjectKey, () => {
   resetQuizProgress();
@@ -1316,12 +1397,18 @@ function openCourse(name: string) {
   if (selectCourse(name)) selectPage('lesson');
 }
 
+function openOverviewTrack(name: string): void {
+  if (!name || !courseReady(name)) return;
+  openCourse(name);
+}
+
 function openProgrammingLesson(courseName: string): void {
   if (selectCourse(courseName)) selectPage('lesson');
 }
 
 function selectPage(page: LearningV2PageKey) {
   mobileMoreOpen.value = false;
+  if (page !== 'practice') quizListOpen.value = false;
   if (isStudyPage(page) && !isStudyPage(activePage.value)) {
     sessionReturnPage.value = activePage.value;
   }
@@ -1799,7 +1886,7 @@ function onKeydown(event: KeyboardEvent) {
 // 同时压入同路由历史哨兵，让系统侧滑/浏览器后退只退出当前课时。
 watch(isStudySurface, (active, previous) => {
   if (typeof document === 'undefined') return;
-  document.documentElement.classList.toggle('yz-learning-study', active);
+  document.documentElement.classList.toggle('yz-learning-study', studyImmersive.value);
   if (active && !previous) {
     pushStudyHistory();
     return;
@@ -1810,6 +1897,11 @@ watch(isStudySurface, (active, previous) => {
     window.history.back();
   }
 }, { immediate: true });
+// 沉浸开关切换时同步整窗接管样式（非沉浸=嵌入态，恢复应用外壳与滚动条）。
+watch(studyImmersive, (immersiveActive) => {
+  if (typeof document === 'undefined') return;
+  document.documentElement.classList.toggle('yz-learning-study', immersiveActive);
+});
 watch([selectedSubjectKey, selectedCourseName, activePage, lessonStep], saveSession);
 watch([selectedSubjectKey, selectedCourseName, activePage], () => {
   if (eventDetailOpen.value) closeEventDetail();
@@ -1923,6 +2015,7 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   unregisterWorkspaceSidebar('learning');
   document.documentElement.classList.remove('yz-learning-study');
+  document.removeEventListener('pointerdown', onQuizBankOutside, true);
   window.removeEventListener('keydown', onKeydown);
   window.removeEventListener('popstate', onStudyPopState);
   document.removeEventListener('yz:mobile-back', onMobileBack);
@@ -1949,7 +2042,7 @@ onBeforeUnmount(() => {
   <div
     v-if="subject"
     class="lv2"
-    :class="{ 'study-full': isStudySurface, 'study-lesson': activePage === 'lesson', 'subjects-collapsed': subjectsCollapsed, 'dense-layout': isDenseLayout, 'is-learning-ai': lead === 'ai', 'is-library-open': libraryOpen }"
+        :class="{ 'study-full': studyImmersive, 'study-embedded': isStudySurface && !studyImmersive, 'study-lesson': activePage === 'lesson', 'subjects-collapsed': subjectsCollapsed, 'dense-layout': isDenseLayout, 'is-learning-ai': lead === 'ai', 'is-library-open': libraryOpen }"
     :style="{ '--lv2-accent': subject.accent, '--lv2-tint': subject.tint }"
     :data-yz-annotate-id="activePage === 'lesson' ? 'learning-v2-lesson' : `learning-v2-${activePage}`"
     data-yz-annotate-label="学习"
@@ -2155,7 +2248,7 @@ onBeforeUnmount(() => {
 
     <template v-else>
     <aside
-      v-if="!isCompactLayout && !isStudySurface"
+      v-if="!isCompactLayout && !studyImmersive"
       class="lv2-subjects"
       :class="{ collapsed: subjectsCollapsed }"
       aria-label="学习科目"
@@ -2243,35 +2336,10 @@ onBeforeUnmount(() => {
     </aside>
 
     <main class="lv2-main">
-      <header v-if="!isCompactLayout && !isStudySurface" class="lv2-topbar">
-        <div class="lv2-subject-trigger">
-          <b>{{ subject.name }}</b>
-          <span>{{ subject.line }}</span>
-        </div>
-        <div class="lv2-topbar-actions">
-          <LearningSpeechButton :text="narrationText" :compact="true" />
-          <button
-            v-if="visualLearningAvailable"
-            class="lv2-tool-chip"
-            type="button"
-            data-learning-visual-entry
-            @click="openVisualLearningFromCourse"
-          >
-            视觉学习
-          </button>
-          <button class="lv2-tool-chip" type="button" @click="selectPage('studio')">实践</button>
-          <button class="lv2-tool-chip" type="button" @click="selectPage('practice')">练习</button>
-          <button class="lv2-tool-chip" type="button" @click="selectPage('coach')">陪练</button>
-          <button class="lv2-library-button" type="button" title="管理科目数据" aria-label="管理科目数据" @click="contentManagerOpen = true">
-            <PackageOpen :size="17" /><span>科目数据</span>
-          </button>
-          <button class="lv2-library-button" type="button" title="打开公共图书馆" aria-label="打开公共图书馆" @click="libraryOpen = true">
-            <Library :size="17" /><span>图书馆</span>
-          </button>
-        </div>
-      </header>
+        <!-- 2026-12-16 用户实报顶部「科目名+副标题」条浪费空间：移除独立 topbar，
+             科目名收成 tabs 行内小标签，工具按钮并入同一行右侧（见下方 .lv2-pages）。 -->
 
-      <header v-else-if="!isStudySurface" class="lv2-mobile-topbar">
+        <header v-if="isCompactLayout && !studyImmersive" class="lv2-mobile-topbar">
         <button
           ref="mobileSubjectButton"
           type="button"
@@ -2329,7 +2397,8 @@ onBeforeUnmount(() => {
       </header>
 
       <!-- 2026-11-22 评审：8 个一级 tab → 教材 / 今日复习 / 我的 三个入口；图书馆走顶栏独立入口。 -->
-      <nav v-if="!isStudySurface" class="lv2-pages" :class="{ mobile: isCompactLayout }" aria-label="学习页面">
+      <nav v-if="!studyImmersive" class="lv2-pages" :class="{ mobile: isCompactLayout }" aria-label="学习页面">
+        <b class="lv2-pages-subject">{{ subject.name }}</b>
         <button type="button" data-nav="textbook" :class="{ active: activePage === 'overview' && !mineOpen }" @click="goPrimary('overview')">教材</button>
         <button type="button" data-nav="review" :class="{ active: activePage === 'review' && !mineOpen }" @click="goPrimary('review')">今日复习</button>
         <button type="button" data-nav="mine" :class="{ active: mineOpen }" @click="mineOpen = !mineOpen">我的</button>
@@ -2342,13 +2411,32 @@ onBeforeUnmount(() => {
             @click="selectPage(page.key)"
           >{{ page.label }}</button>
         </div>
+        <div v-if="!isCompactLayout" class="lv2-topbar-actions">
+          <LearningSpeechButton :text="narrationText" :compact="true" />
+          <button v-if="visualLearningAvailable" class="lv2-tool-chip" type="button" data-learning-visual-entry @click="openVisualLearningFromCourse">视觉学习</button>
+          <button class="lv2-tool-chip" type="button" @click="selectPage('studio')">实践</button>
+          <button class="lv2-tool-chip" type="button" @click="selectPage('practice')">练习</button>
+          <button class="lv2-tool-chip" type="button" @click="selectPage('coach')">陪练</button>
+          <button class="lv2-library-button" type="button" title="管理科目数据" aria-label="管理科目数据" @click="contentManagerOpen = true"><PackageOpen :size="17" /><span>科目数据</span></button>
+          <button class="lv2-library-button" type="button" title="打开公共图书馆" aria-label="打开公共图书馆" @click="libraryOpen = true"><Library :size="17" /><span>图书馆</span></button>
+          <button
+            v-if="isStudySurface"
+            type="button"
+            class="lv2-immersive-toggle"
+            aria-label="进入沉浸模式，全屏聚焦"
+            title="进入沉浸模式"
+            @click="toggleImmersive"
+          >
+            <Maximize2 :size="14" />
+            <span>沉浸</span>
+          </button>
+        </div>
       </nav>
 
       <div
         ref="workspaceRoot"
         class="lv2-workspace"
         :class="{ 'has-textbook-toc': showTextbookToc, 'is-study-surface': isStudySurface }"
-        :style="{ '--lv2-study-rail-width': studyRailWidthCss }"
       >
       <ResizablePane
         v-if="showTextbookToc"
@@ -2526,49 +2614,104 @@ onBeforeUnmount(() => {
 
           </div>
           <template v-else>
-            <button class="lv2-continue" type="button" @click="selectPage('lesson')">
-              <div>
-                <span>继续学习 · {{ selectedCourse?.trackName }}<em>第 {{ selectedCourseOrder }} / {{ courses.length }} 课</em></span>
-                <b>{{ selectedCourseName }}</b>
-                <small>{{ courseProgressPercent }}% · {{ completedCourseCount }}/{{ courses.length }} 已学</small>
-              </div>
-              <Play :size="18" />
-            </button>
-            <div class="lv2-stats">
-              <div v-for="stat in overviewStats" :key="stat[1]"><b>{{ stat[0] }}</b><span>{{ stat[1] }}</span></div>
-            </div>
-            <div class="lv2-section-head"><h2>接下来</h2><button type="button" @click="selectPage('roadmap')">全部课程</button></div>
-            <div class="lv2-upnext">
-              <button
-                v-for="course in upNextCourses"
-                :key="course.id"
-                type="button"
-                :class="{
-                  'is-previous': course.relation === 'previous',
-                  'is-next': course.relation === 'next',
-                }"
-                :data-course-relation="course.relation"
-                :aria-label="course.relation === 'previous'
-                  ? `上一课：${course.name}`
-                  : course.relation === 'next'
-                    ? `下一课：${course.name}`
-                    : `后续课程：${course.name}`"
-                @click="openCourse(course.name)"
-              >
-                <div class="lv2-upnext-meta">
-                  <em class="lv2-course-relation">
-                    {{ course.relation === 'previous'
-                      ? '上一课'
-                      : course.relation === 'next'
-                        ? '下一课 · 默认'
-                        : '后续' }}
-                  </em>
-                  <i class="lv2-course-order">{{ courseOrderLabel(course.name) }}</i>
-                </div>
-                <span>{{ course.trackName }}</span>
-                <b>{{ course.name }}</b>
-                <small>{{ courseProgressLabel(course) }}</small>
+            <div class="lv2-overview">
+              <button class="lv2-continue" type="button" @click="selectPage('lesson')">
+                <span class="lv2-continue-body">
+                  <span class="lv2-continue-eyebrow">继续学习 · {{ selectedCourse?.trackName }}<em>第 {{ selectedCourseOrder }} / {{ courses.length }} 课</em></span>
+                  <b>{{ selectedCourseName }}</b>
+                  <span class="lv2-continue-progress">
+                    <span class="lv2-continue-bar"><i :style="{ width: `${courseProgressPercent}%` }"></i></span>
+                    <small>{{ courseProgressPercent }}% · {{ completedCourseCount }}/{{ courses.length }} 已学</small>
+                  </span>
+                </span>
+                <span class="lv2-continue-cta"><Play :size="18" /><span>开始本节</span></span>
               </button>
+
+              <template v-if="!isSpecializedNavSubject">
+                <section class="lv2-overview-section">
+                  <!-- 2026-12-16 去重：原 lv2-stats 进度条与「继续学习」hero 内的进度重复，删除。 -->
+                  <div class="lv2-section-head"><h2>接下来</h2><button type="button" @click="selectPage('roadmap')">全部课程</button></div>
+                  <div class="lv2-upnext">
+                    <button
+                      v-for="course in upNextCourses"
+                      :key="course.id"
+                      type="button"
+                      :class="{
+                        'is-previous': course.relation === 'previous',
+                        'is-next': course.relation === 'next',
+                      }"
+                      :data-course-relation="course.relation"
+                      :aria-label="course.relation === 'previous'
+                        ? `上一课：${course.name}`
+                        : course.relation === 'next'
+                          ? `下一课：${course.name}`
+                          : `后续课程：${course.name}`"
+                      @click="openCourse(course.name)"
+                    >
+                      <div class="lv2-upnext-meta">
+                        <em class="lv2-course-relation">
+                          {{ course.relation === 'previous'
+                            ? '上一课'
+                            : course.relation === 'next'
+                              ? '下一课 · 默认'
+                              : '后续' }}
+                        </em>
+                        <i class="lv2-course-order">{{ courseOrderLabel(course.name) }}</i>
+                      </div>
+                      <span>{{ course.trackName }}</span>
+                      <b>{{ course.name }}</b>
+                      <div class="lv2-upnext-foot">
+                        <small>{{ courseProgressLabel(course) }}</small>
+                        <ChevronRight :size="15" />
+                      </div>
+                    </button>
+                  </div>
+                </section>
+
+                <section v-if="overviewTracks.length" class="lv2-overview-section">
+                  <div class="lv2-section-head"><h2>阶段路线</h2><button type="button" @click="selectPage('roadmap')">查看课程地图</button></div>
+                  <div class="lv2-overview-tracks">
+                    <button
+                      v-for="track in overviewTracks"
+                      :key="track.name"
+                      type="button"
+                      class="lv2-overview-track"
+                      :disabled="!track.currentName"
+                      @click="openOverviewTrack(track.currentName)"
+                    >
+                      <div class="lv2-overview-track-top">
+                        <span>{{ String(track.index + 1).padStart(2, '0') }}</span>
+                        <small>{{ track.total }} 门课</small>
+                      </div>
+                      <b>{{ track.name }}</b>
+                      <p>{{ track.note }}</p>
+                      <div class="lv2-overview-track-current">
+                        <span>当前课程</span>
+                        <em>{{ track.currentName || '暂无可用课程' }}</em>
+                      </div>
+                      <div class="lv2-overview-track-progress">
+                        <i><span :style="{ width: `${track.percent}%` }"></span></i>
+                        <small>{{ track.completed }}/{{ track.total }} 已完成</small>
+                      </div>
+                    </button>
+                  </div>
+                </section>
+
+                <section class="lv2-overview-review">
+                  <div class="lv2-overview-review-head">
+                    <span>今日复习</span>
+                    <b>{{ subject.review.due }} 项到期</b>
+                  </div>
+                  <div v-if="subject.review.items.length" class="lv2-overview-review-items">
+                    <button v-for="item in subject.review.items.slice(0, 3)" :key="item" type="button" @click="selectPage('review')">
+                      <i></i><span>{{ item }}</span><ChevronRight :size="15" />
+                    </button>
+                  </div>
+                  <p v-else class="lv2-overview-review-empty">当前没有到期复习</p>
+                  <button class="lv2-overview-review-enter" type="button" @click="selectPage('review')">去复习</button>
+                </section>
+              </template>
+              <p v-else class="lv2-overview-navhint">用左侧「教材目录」选择课程，或前往「课程地图」查看全部阶段。</p>
             </div>
           </template>
         </template>
@@ -2694,6 +2837,19 @@ onBeforeUnmount(() => {
             @research="openResearchDrawer"
             @next-lesson="goNextLessonCourse"
           >
+            <template #session-actions>
+              <button
+                v-if="isStudySurface && !isCompactLayout && studyImmersive"
+                type="button"
+                class="lv2-immersive-toggle lv2-immersive-toggle--session"
+                aria-label="退出沉浸模式，回到嵌入布局"
+                title="退出沉浸（Esc）"
+                @click="toggleImmersive"
+              >
+                <Minimize2 :size="14" />
+                <span>嵌入</span>
+              </button>
+            </template>
         <template v-if="activePage === 'lesson'">
             <div
               v-if="usesSpecializedLessonWorkbench"
@@ -3079,17 +3235,94 @@ onBeforeUnmount(() => {
                   @click="setPracticeScope('subject')"
                 >全科</button>
               </div>
-              <button
-                ref="quizBankToggle"
-                class="lv2-quiz-bank-toggle"
-                type="button"
-                aria-controls="lv2-quiz-bank"
-                :aria-expanded="quizListOpen"
-                @click="toggleQuizBank"
-              >
-                <ListChecks :size="15" />
-                {{ practiceScope === 'subject' ? '全科题库' : '本课题库' }}
-              </button>
+              <div ref="quizBankWrap" class="lv2-quiz-bank-wrap">
+                <button
+                  ref="quizBankToggle"
+                  class="lv2-quiz-bank-toggle"
+                  type="button"
+                  aria-haspopup="dialog"
+                  aria-controls="lv2-quiz-bank"
+                  :aria-expanded="quizListOpen"
+                  @click="toggleQuizBank"
+                >
+                  <ListChecks :size="15" />
+                  <span>{{ practiceScope === 'subject' ? '全科题库' : '本课题库' }}</span>
+                  <ChevronDown :size="14" class="lv2-quiz-bank-chevron" :class="{ open: quizListOpen }" />
+                </button>
+                <div
+                  v-show="quizListOpen"
+                  class="lv2-question-sheet-mask"
+                  @click.self="closeQuizBank()"
+                >
+                  <section
+                    id="lv2-quiz-bank"
+                    class="lv2-question-bank lv2-question-sheet"
+                    data-quiz-bank
+                    :data-quiz-course="selectedCourseName"
+                    role="dialog"
+                    :aria-modal="studyImmersive ? 'true' : 'false'"
+                    aria-labelledby="lv2-question-bank-title"
+                  >
+                    <span class="lv2-question-sheet-handle" aria-hidden="true"></span>
+                    <header>
+                      <div>
+                        <span>{{ practiceScope === 'subject' ? '全科练习题' : '当前课程题库' }}</span>
+                        <b id="lv2-question-bank-title">
+                          {{ practiceScope === 'subject' ? `${subject.name} · ${quizTotal} 题` : selectedCourseName }}
+                        </b>
+                      </div>
+                      <div class="lv2-question-sheet-head-actions">
+                        <small>{{ quizSubmittedCount }} / {{ quizTotal }} 已完成 · 点题号直接跳转</small>
+                        <button
+                          ref="quizSheetClose"
+                          class="lv2-question-sheet-close"
+                          type="button"
+                          aria-label="关闭题库"
+                          @click="closeQuizBank()"
+                        >
+                          <X :size="17" />
+                        </button>
+                      </div>
+                    </header>
+                    <ol>
+                      <li v-for="(item, index) in visibleQuizItems" :key="`${item.sourceCourseName}-${item.focus}-${index}`">
+                        <button
+                          type="button"
+                          :data-quiz-bank-item="index"
+                          :class="{
+                            current: quizQuestionIndex === index,
+                            correct: quizSubmitted[index] && quizPicks[index] === item.answer,
+                            wrong: quizSubmitted[index] && quizPicks[index] !== item.answer,
+                          }"
+                          :aria-current="quizQuestionIndex === index ? 'step' : undefined"
+                          @click="selectQuizQuestion(index)"
+                        >
+                          <span class="lv2-question-number">第 {{ String(index + 1).padStart(2, '0') }} 题</span>
+                          <span class="lv2-question-focus">
+                            <small>
+                              {{ item.sourceCourseName && practiceScope === 'subject'
+                                ? `${item.sourceCourseName} · ${item.focus}`
+                                : item.focus }}
+                            </small>
+                            <b>{{ item.prompt }}</b>
+                          </span>
+                          <span class="lv2-question-status" data-quiz-bank-status>{{ quizQuestionStatus(index) }}</span>
+                        </button>
+                      </li>
+                    </ol>
+                    <footer v-if="quizAllSubmitted || quizItems.length > visibleQuizItems.length">
+                      <button
+                        v-if="quizItems.length > visibleQuizItems.length"
+                        type="button"
+                        @click="quizListLimit += 80"
+                      >继续加载 {{ Math.min(80, quizItems.length - visibleQuizItems.length) }} 题</button>
+                      <button v-if="quizAllSubmitted" type="button" @click="resetQuizProgress">
+                        重新练习{{ practiceScope === 'subject' ? '全科题库' : '本课题库' }}
+                      </button>
+                    </footer>
+                  </section>
+                </div>
+              </div>
             </div>
           </header>
           <div class="lv2-session-practice-layout">
@@ -3152,79 +3385,6 @@ onBeforeUnmount(() => {
             <p v-if="quizAllSubmitted" class="lv2-quiz-score">本章完成：{{ quizScore }} / {{ quizTotal }} 题正确。错题解析已标出，可用「上一题」回看。</p>
             <p v-if="!coursePlan.quiz?.length" class="lv2-quiz-fallback">本课程题库暂未拆分：先用当前课程综合题练习，下面的自测清单覆盖本课每个步骤。</p>
           </article>
-          <div
-            v-show="quizListOpen"
-            class="lv2-question-sheet-mask"
-            @click.self="closeQuizBank()"
-          >
-            <section
-              id="lv2-quiz-bank"
-              class="lv2-question-bank lv2-question-sheet"
-              data-quiz-bank
-              :data-quiz-course="selectedCourseName"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="lv2-question-bank-title"
-            >
-              <span class="lv2-question-sheet-handle" aria-hidden="true"></span>
-              <header>
-                <div>
-                  <span>{{ practiceScope === 'subject' ? '全科练习题' : '当前课程题库' }}</span>
-                  <b id="lv2-question-bank-title">
-                    {{ practiceScope === 'subject' ? `${subject.name} · ${quizTotal} 题` : selectedCourseName }}
-                  </b>
-                </div>
-                <div class="lv2-question-sheet-head-actions">
-                  <small>{{ quizSubmittedCount }} / {{ quizTotal }} 已完成 · 点题号直接跳转</small>
-                  <button
-                    ref="quizSheetClose"
-                    class="lv2-question-sheet-close"
-                    type="button"
-                    aria-label="关闭题库"
-                    @click="closeQuizBank()"
-                  >
-                    <X :size="17" />
-                  </button>
-                </div>
-              </header>
-              <ol>
-                <li v-for="(item, index) in visibleQuizItems" :key="`${item.sourceCourseName}-${item.focus}-${index}`">
-                  <button
-                    type="button"
-                    :data-quiz-bank-item="index"
-                    :class="{
-                      current: quizQuestionIndex === index,
-                      correct: quizSubmitted[index] && quizPicks[index] === item.answer,
-                      wrong: quizSubmitted[index] && quizPicks[index] !== item.answer,
-                    }"
-                    :aria-current="quizQuestionIndex === index ? 'step' : undefined"
-                    @click="selectQuizQuestion(index)"
-                  >
-                    <span class="lv2-question-number">第 {{ String(index + 1).padStart(2, '0') }} 题</span>
-                    <span class="lv2-question-focus">
-                      <small>
-                        {{ item.sourceCourseName && practiceScope === 'subject'
-                          ? `${item.sourceCourseName} · ${item.focus}`
-                          : item.focus }}
-                      </small>
-                      <b>{{ item.prompt }}</b>
-                    </span>
-                    <span class="lv2-question-status" data-quiz-bank-status>{{ quizQuestionStatus(index) }}</span>
-                  </button>
-                </li>
-              </ol>
-              <footer v-if="quizAllSubmitted || quizItems.length > visibleQuizItems.length">
-                <button
-                  v-if="quizItems.length > visibleQuizItems.length"
-                  type="button"
-                  @click="quizListLimit += 80"
-                >继续加载 {{ Math.min(80, quizItems.length - visibleQuizItems.length) }} 题</button>
-                <button v-if="quizAllSubmitted" type="button" @click="resetQuizProgress">
-                  重新练习{{ practiceScope === 'subject' ? '全科题库' : '本课题库' }}
-                </button>
-              </footer>
-            </section>
-          </div>
           <LearningCodeLab
             v-if="courseCodeLab"
             :lab="courseCodeLab"
@@ -3285,77 +3445,8 @@ onBeforeUnmount(() => {
           <div class="lv2-review"><div v-for="(item, index) in subject.review.items" :key="item"><i>{{ String(index + 1).padStart(2, '0') }}</i><b>{{ item }}</b><button type="button" @click="selectPage('practice')">复习</button></div></div>
         </template>
       </section>
-      <aside
-        v-if="!isCompactLayout && !isStudySurface"
-        class="lv2-study-rail"
-        :class="{ collapsed: effectiveStudyRailCollapsed }"
-        aria-label="今日学习概览"
-      >
-        <button
-          class="lv2-rail-collapse"
-          type="button"
-          :aria-label="effectiveStudyRailCollapsed ? '展开今日学习侧栏' : '收起今日学习侧栏'"
-          :aria-expanded="!effectiveStudyRailCollapsed"
-          @click="toggleStudyRail"
-        >
-          <ChevronLeft v-if="effectiveStudyRailCollapsed" :size="14" />
-          <ChevronRight v-else :size="14" />
-        </button>
-        <div v-if="!effectiveStudyRailCollapsed" class="lv2-rail-content">
-        <section>
-          <header><h2>今天</h2></header>
-          <div class="lv2-rail-goal">
-            <div><b>今日目标</b><span>{{ completedCourseCount }} / {{ Math.max(1, readyCourses.length) }} 节</span></div>
-            <i><span :style="{ width: `${courseProgressPercent}%` }"></span></i>
-          </div>
-          <div class="lv2-rail-plan">
-            <button
-              v-for="item in todayPlanItems"
-              :key="item.key"
-              type="button"
-              :class="{ done: item.done }"
-              @click="selectPage(item.page)"
-            >
-              <i><Check v-if="item.done" :size="11" /></i>
-              <span>{{ item.label }}</span>
-            </button>
-          </div>
-        </section>
-        <section>
-          <header><h2>掌握度</h2><span>{{ courseProgressPercent }}%</span></header>
-          <i class="lv2-rail-mastery"><span :style="{ width: `${courseProgressPercent}%` }"></span></i>
-          <p>{{ courseProgressPercent ? '按已完成课程计算，复习记录会继续更新掌握度。' : '完成第一节课后开始记录。' }}</p>
-        </section>
-        <section>
-          <header><h2>最近记录</h2><span>{{ completedCourseIds.length }} 条</span></header>
-          <button type="button" @click="selectPage('lesson')">
-            <BookOpen :size="14" />
-            <span><b>{{ selectedCourseName }}</b><small>{{ currentCourseCompleted ? '已完成' : '进行中' }}</small></span>
-          </button>
-          <button type="button" @click="selectPage('review')">
-            <Brain :size="14" />
-            <span><b>待复习 {{ subject.review.due }} 项</b><small>{{ subject.review.items[0] }}</small></span>
-          </button>
-        </section>
-        </div>
-        <div v-else class="lv2-rail-collapsed-label">
-          <span>今天</span>
-          <b>{{ courseProgressPercent }}%</b>
-        </div>
-        <button
-          v-if="!effectiveStudyRailCollapsed && !isDenseLayout"
-          class="lv2-rail-resize"
-          type="button"
-          role="separator"
-          aria-label="调整今日学习侧栏宽度"
-          aria-orientation="vertical"
-          :aria-valuemin="STUDY_RAIL_MIN_WIDTH"
-          :aria-valuemax="STUDY_RAIL_MAX_WIDTH"
-          :aria-valuenow="studyRailWidth"
-          @pointerdown="startStudyRailResize"
-          @keydown="resizeStudyRailWithKeyboard"
-        />
-      </aside>
+      <!-- 2026-12-16 用户实报右侧「今日概览」rail 丑、要去掉：移除整块。
+           今日复习/计划仍走顶部「今日复习」页签，进度在「继续学习」hero 一处即可，不再常驻抢位。 -->
       </div>
     </main>
     </template>

@@ -1,8 +1,9 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
 import { isParentTaskType } from '@yan-zhi/shared';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { db } from '../db.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
 import { readSpaceMemory, writeSpaceMemory } from '../services/space-memory.js';
 import { setSpaceTaskType, listResourceDir, summarizeResourceDirs, resolveResourceFilePath } from '../services/space-resources.js';
 import { syncSpaceSubdirs, promoteChildSpaces, validateParent } from '../services/space-tree.js';
@@ -90,11 +91,13 @@ router.post('/', (req: Request, res: Response) => {
   }
   const id = uuid();
   const now = Date.now();
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
+  const hosted = isHostedNetworkProfile(executionProfile);
   const modesArr = normalizeModes(modes);
-  const dirsArr = normalizeDirs(dirs);
+  const dirsArr = hosted ? null : normalizeDirs(dirs);
   db.prepare(
     'INSERT INTO space (id, user_id, name, dir_path, description, parent_id, sort_order, modes_json, dirs_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-  ).run(id, userId, name, dirPath || null, description || null, parentId || null, sortOrder ?? 0,
+  ).run(id, userId, name, hosted ? null : (dirPath || null), description || null, parentId || null, sortOrder ?? 0,
     // 缺省归属当前由前端传；没传 → office（与存量迁移口径一致）
     JSON.stringify(modesArr && modesArr.length ? modesArr : ['office']),
     dirsArr && dirsArr.length ? JSON.stringify(dirsArr) : null,
@@ -111,11 +114,15 @@ router.patch('/:id', async (req: Request, res: Response) => {
   const sid = req.params.id;
   const existing = db.prepare('SELECT * FROM space WHERE id = ? AND user_id = ?').get(sid, userId) as any;
   if (!existing) { res.status(404).json({ error: '空间不存在' }); return; }
+  const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
 
   const sets: string[] = [];
   const vals: any[] = [];
   if (req.body.name !== undefined) { sets.push('name = ?'); vals.push(req.body.name); }
-  if (req.body.dirPath !== undefined) { sets.push('dir_path = ?'); vals.push(req.body.dirPath || null); }
+  if (req.body.dirPath !== undefined) {
+    sets.push('dir_path = ?');
+    vals.push(isHostedNetworkProfile(executionProfile) ? null : (req.body.dirPath || null));
+  }
   if (req.body.description !== undefined) { sets.push('description = ?'); vals.push(req.body.description || null); }
   if (req.body.sortOrder !== undefined) { sets.push('sort_order = ?'); vals.push(req.body.sortOrder); }
   // parent_id（2026-10-17）：null = 上提为顶层；变更时校验父合法性
@@ -130,7 +137,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
   // taskType：走专用服务（建资源目录骨架 + 写 task.json，幂等），不在这里裸改列
   if (req.body.taskType !== undefined && req.body.taskType !== existing.task_type) {
     try {
-      await setSpaceTaskType(userId, sid, req.body.taskType || null);
+      await setSpaceTaskType(userId, sid, req.body.taskType || null, executionProfile);
     } catch (e: unknown) {
       res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
       return;
@@ -146,7 +153,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
   }
   // dirs（多目录，2026-12-13）：传数组即整体覆盖；空 → NULL。
   if (req.body.dirs !== undefined) {
-    const d = normalizeDirs(req.body.dirs);
+    const d = isHostedNetworkProfile(executionProfile) ? null : normalizeDirs(req.body.dirs);
     sets.push('dirs_json = ?'); vals.push(d && d.length ? JSON.stringify(d) : null);
   }
   if (sets.length > 0) {
@@ -161,7 +168,7 @@ router.patch('/:id', async (req: Request, res: Response) => {
   //   失败不阻塞更新本身（收编是增强动作，报错会在显式同步端点里暴露）。
   const after = db.prepare('SELECT * FROM space WHERE id = ?').get(sid) as any;
   const isParentSpace = !!after?.task_type && after.parent_id == null && isParentTaskType(after.task_type);
-  if (isParentSpace && (req.body.taskType !== undefined || req.body.dirPath !== undefined)) {
+  if (!isHostedNetworkProfile(executionProfile) && isParentSpace && (req.body.taskType !== undefined || req.body.dirPath !== undefined)) {
     try { await syncSpaceSubdirs(userId, sid); } catch { /* 显式同步端点里会给出可读错误 */ }
   }
 
@@ -175,6 +182,11 @@ router.patch('/:id', async (req: Request, res: Response) => {
 //   自动触发一次，这里是重扫/补救入口（新放了文件夹进来、或自动同步失败时用）。
 router.post('/:id/sync-subdirs', async (req: Request, res: Response) => {
   try {
+    const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
+    if (isHostedNetworkProfile(executionProfile)) {
+      res.status(403).json({ error: '网络版不能扫描 Web 后端服务器目录；请在本机桌面同步目录', code: 'HOSTED_LOCAL_SURFACE_DISABLED' });
+      return;
+    }
     const data = await syncSpaceSubdirs(req.user!.userId, req.params.id);
     res.json({ data });
   } catch (e: unknown) {
@@ -186,9 +198,10 @@ router.post('/:id/sync-subdirs', async (req: Request, res: Response) => {
 router.get('/:id/resources', async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
+    const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
     const space = db.prepare('SELECT * FROM space WHERE id = ? AND user_id = ?').get(req.params.id, userId);
     if (!space) { res.status(404).json({ error: '空间不存在' }); return; }
-    const data = await summarizeResourceDirs(req.params.id);
+    const data = await summarizeResourceDirs(req.params.id, executionProfile);
     res.json({ data });
   } catch (e: unknown) {
     res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
@@ -207,12 +220,13 @@ router.get('/:id/resources', async (req: Request, res: Response) => {
 router.get('/:id/resources/:dir/raw', async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
+    const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
     const space = db.prepare('SELECT * FROM space WHERE id = ? AND user_id = ?').get(req.params.id, userId);
     if (!space) { res.status(404).json({ error: '空间不存在' }); return; }
     const dir = String(req.params.dir || '');
     const name = String(req.query.name || '').trim();
     if (!name) { res.status(400).json({ error: 'name 为必填项' }); return; }
-    const hit = resolveResourceFilePath(req.params.id, dir, name);
+    const hit = resolveResourceFilePath(req.params.id, dir, name, executionProfile);
     if (!hit) { res.status(404).json({ error: '文件不存在' }); return; }
     res.setHeader('Cache-Control', 'private, max-age=60');
     res.sendFile(hit);
@@ -225,9 +239,10 @@ router.get('/:id/resources/:dir/raw', async (req: Request, res: Response) => {
 router.get('/:id/resources/:dir', async (req: Request, res: Response) => {
   try {
     const userId = req.user!.userId;
+    const executionProfile = executionProfileForRequest(isLoopbackRequest(req));
     const space = db.prepare('SELECT * FROM space WHERE id = ? AND user_id = ?').get(req.params.id, userId);
     if (!space) { res.status(404).json({ error: '空间不存在' }); return; }
-    const data = await listResourceDir(req.params.id, req.params.dir);
+    const data = await listResourceDir(req.params.id, req.params.dir, executionProfile);
     res.json({ data });
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : String(e);

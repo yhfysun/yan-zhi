@@ -5,7 +5,8 @@
 // 不另拼路径（music-render.ts:3-4 判据）。
 import { Router } from 'express';
 import path from 'node:path';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, isLoopbackRequest } from '../auth.js';
+import { executionProfileForRequest, isHostedNetworkProfile } from '../execution-profile.js';
 import { MUSIC_LEVELS, MUSIC_LESSONS, lessonsByTrack, getMusicLesson } from '../learning/music/curriculum.js';
 import { scoresByTrack, getMusicScore } from '../learning/music/scores.js';
 import { PENTA_VIEW, modeLabel, noteToTrad } from '../learning/music/scale.js';
@@ -217,6 +218,13 @@ router.post('/compose/assist', async (req, res) => {
 // POST /compose/render —— 真音频成品：composeMusic 本地合成 → mediaTarget 规范目录 → URL
 router.post('/compose/render', async (req, res) => {
   try {
+    if (isHostedNetworkProfile(executionProfileForRequest(isLoopbackRequest(req)))) {
+      res.status(403).json({
+        error: '网络版禁止在 Web 后端合成并落盘音频；请在本地桌面版执行。',
+        code: 'HOSTED_MUSIC_RENDER_DISABLED',
+      });
+      return;
+    }
     const b = (req.body ?? {}) as Record<string, unknown>;
     const track = asTrack(b.track);
     if (!track) { res.status(400).json({ error: 'track 必须是 western | traditional' }); return; }

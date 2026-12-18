@@ -1920,11 +1920,20 @@ export class BrowserRunRecipeTool implements BuiltInTool {
         .map((s, i) => `${i + 1}. ${s.ok ? '✅' : '⛔'} ${s.step}: ${s.detail}`)
         .join('\n');
       if (result.blockedByVerification) {
+        // P1b: auto-create assist ticket for phone relay
+        let assistUrl = '';
+        try {
+          const assistRes = await callBrowserApi('/assist/tickets', 'POST', {
+            convId: currentConversationId || '', tabId: result.tabId || 'default', scope: 'confirm', ttl: 600000,
+          }) as any;
+          assistUrl = assistRes?.data?.url || '';
+        } catch { /* assist not available — graceful */ }
         return err(
           `配方 ${recipe.id} 被安全验证拦住：${result.verificationText}\n${lines}\n`
           + `页面现场：${result.title || '(无标题)'} ${result.url || ''}\n\n`
           + '下一步（**不要重跑全流程，不要重新上传**）：\n'
           + `1) 立即调用 ask_user：请用户在浏览器面板完成滑块/验证码，完成后回复"继续"；\n`
+          + `   ${assistUrl ? `★ 如果人不在电脑前，可在 ask_user 中附带此链接让用户手机接力：${assistUrl}` : ''}\n`
           + `2) 用户确认后，再次调用 browser_run_recipe：params 保持不变，并加 resumeStep: ${result.resumeStep}；\n`
           + `3) 续跑会从第 ${(result.resumeStep ?? 0) + 1} 步继续`
           + `${result.submitted ? '（发布已点过，只等验证结果，不会重复点）' : '（不会重新上传/填表）'}。`,
@@ -1984,6 +1993,93 @@ export class BrowserRunPageOperationTool implements BuiltInTool {
 
   async execute(): Promise<McpCallResult> {
     return toolError('browser_run_page_operation is executed by the server-side PageAsset runtime. Do not send it directly to the desktop browser bridge.');
+  }
+}
+
+// ========== P0 身份管理 ==========
+export class BrowserIdentityListTool implements BuiltInTool {
+  name = 'browser_identity_list';
+  description = 'List all available browser identities (named profiles with independent cookies/proxy). Use this first in multi-account tasks to see which identities exist, then browser_identity_use to switch.';
+  inputSchema = { type: 'object', properties: {} };
+  async execute(): Promise<McpCallResult> {
+    try {
+      const data = await callBrowserApi('/identities', 'GET') as any;
+      const list = (data?.data || data || []) as any[];
+      if (list.length === 0) return ok('No identities found.');
+      const lines = list.map((i: any) => `- ${i.name} (engine=${i.engine}, id=${i.id}${i.profile_label ? ', profile=' + i.profile_label : ''})`);
+      return ok(`Available identities:\n${lines.join('\n')}`);
+    } catch (e: any) { return err(e?.message || '身份列表获取失败'); }
+  }
+}
+
+export class BrowserIdentityUseTool implements BuiltInTool {
+  name = 'browser_identity_use';
+  description = 'Switch the current browser identity by name or id. After switching, subsequent browser operations use that identity\'s independent partition/cookies/proxy. Pass "default" to reset.';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      name: { type: 'string', description: 'Identity name (e.g. "店铺A-亚马逊") or "default" for the built-in default identity.' },
+    },
+    required: ['name'],
+  };
+  async execute(args: Record<string, unknown>): Promise<McpCallResult> {
+    try {
+      const data = await callBrowserApi('/action', 'POST', { action: 'identity_use', name: args.name }) as any;
+      if (data?.error) return err(data.error);
+      const used = data?.data?.name || data?.name || args.name;
+      return ok(`Switched to identity: ${used}. Subsequent browser actions use this identity\'s session partition.`);
+    } catch (e: any) { return err(e?.message || '身份切换失败'); }
+  }
+}
+
+// ========== P2 技能铸造 ==========
+async function callForgeApi(path: string, method: 'GET' | 'POST' = 'POST', body?: unknown): Promise<unknown> {
+  const token = getAuthToken();
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const baseUrl = typeof window !== 'undefined' ? '' : `http://127.0.0.1:${process.env.PORT || 3001}`;
+  const res = await fetch(baseUrl + '/api/skill-forge' + path, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  if (!res.ok) throw new Error(`forge: ${res.status}`);
+  return res.json();
+}
+
+export class BrowserForgeFromTrajectoryTool implements BuiltInTool {
+  name = 'browser_forge_from_trajectory';
+  description = 'Forge a reusable recipe from the current task\'s browser action trajectory. Creates a skill draft + recipe file. Use when a task has completed successfully on a specific site and the steps are worth saving for next time.';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'Human-readable title for the forged skill (e.g. "小红书导出周报").' },
+    },
+  };
+  async execute(args: Record<string, unknown>): Promise<McpCallResult> {
+    try {
+      const data = await callForgeApi('/from-trajectory', 'POST', {
+        convId: currentConversationId, title: args.title,
+      }) as any;
+      if (data?.data) return ok(`Recipe forged: ${data.data.recipeId} (${data.data.steps} steps, site=${data.data.site}, identity=${data.data.requires_identity}). Draft: ${data.data.draftId}`);
+      return ok(data?.message || 'Forge produced no recipe (trajectory too short or no navigations).');
+    } catch (e: any) { return err(e?.message || 'Forge failed'); }
+  }
+}
+
+export class BrowserForgeTestTool implements BuiltInTool {
+  name = 'browser_forge_test';
+  description = 'Test a forged recipe in a clean session (or specified identity). Runs browser_run_recipe with the recipe steps; both runs must pass before the recipe can be approved.';
+  inputSchema = {
+    type: 'object',
+    properties: {
+      recipeId: { type: 'string', description: 'The recipe ID to test (from browser_forge_from_trajectory).' },
+      identityId: { type: 'string', description: 'Optional: identity to use for testing (required for login-dependent recipes).' },
+    },
+    required: ['recipeId'],
+  };
+  async execute(args: Record<string, unknown>): Promise<McpCallResult> {
+    try {
+      const data = await callForgeApi('/test/' + args.recipeId, 'POST', { identityId: args.identityId }) as any;
+      if (data?.error) return err(data.error);
+      return ok(`Forge test result: ${JSON.stringify(data?.data || data)}`);
+    } catch (e: any) { return err(e?.message || 'Forge test failed'); }
   }
 }
 
@@ -2048,6 +2144,12 @@ export const BrowserToolClasses = [
   BrowserObserveTool,
   // 确定性输入循环（2026-10-29，P1）
   BrowserRunLoopTool,
+  // P0 身份管理
+  BrowserIdentityListTool,
+  BrowserIdentityUseTool,
+  // P2 技能铸造
+  BrowserForgeFromTrajectoryTool,
+  BrowserForgeTestTool,
 ];
 
 /** 所有浏览器工具的暴露名（裸名） */
@@ -2087,4 +2189,10 @@ export const BROWSER_TOOL_NAMES = [
   'browser_observe',
   // 确定性输入循环（2026-10-29，P1）
   'browser_run_loop',
+  // P0 身份管理
+  'browser_identity_list',
+  'browser_identity_use',
+  // P2 技能铸造
+  'browser_forge_from_trajectory',
+  'browser_forge_test',
 ];

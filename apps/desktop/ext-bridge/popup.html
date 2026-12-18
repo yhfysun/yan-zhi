@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body{width:320px;padding:12px;font:13px/1.4 system-ui}
+.status{padding:8px;border-radius:6px;margin-bottom:8px}
+.connected{background:#d4edda;color:#155724}
+.disconnected{background:#f8d7da;color:#721c24}
+button{padding:6px 12px;border:none;border-radius:4px;cursor:pointer;margin:4px 0}
+.btn-primary{background:#0d6efd;color:#fff}
+.btn-danger{background:#dc3545;color:#fff}
+.tabs{margin-top:8px;font-size:12px}
+.tabs li{padding:2px 0}
+</style></head><body>
+<div id="status" class="status disconnected">Not connected</div>
+<div>Attached tabs:</div>
+<ul class="tabs" id="tabList"><li>None</li></ul>
+<button class="btn-danger" id="btnDetachAll">Detach All</button>
+<button class="btn-primary" id="btnOptions">Settings</button>
+<script src="popup.js"></script>
+</body></html>

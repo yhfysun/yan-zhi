@@ -131,7 +131,7 @@ describe('④ 权限分级必须穿透到子智能体', () => {
 
   it('★★ 父级工具全集必须按会话权限过滤（只读会话里写类工具不进全集）', () => {
     const body = win(LTM, 'function collectParentToolIds', 2000, 'collectParentToolIds');
-    expect(body, '★ 未按 permissionMode 过滤父级工具').toMatch(/checkToolPermission\(mode, n\)/);
+    expect(body, '★ 未按 permissionMode 过滤父级工具').toMatch(/checkToolPermission\(mode, n[^\n]*\)/);
   });
 
   it('★ UI 交互工具不得转授（子智能体没人可答，ask_user 会直接挂住）', () => {

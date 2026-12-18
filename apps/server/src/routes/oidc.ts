@@ -15,6 +15,7 @@ import bcrypt from 'bcryptjs';
 import { db } from '../db.js';
 import { encrypt, decrypt } from '../utils/crypto.js';
 import { issueAuthToken } from '../auth.js';
+import { fetchOutbound } from '../services/outbound-url.js';
 
 const router = Router();
 const SESSION_TTL_MS = 10 * 60 * 1000;
@@ -87,7 +88,11 @@ export function clearOidcJwksCache(): void {
 async function fetchJwks(cfg: OidcConfig): Promise<Map<string, any>> {
   let res: globalThis.Response;
   try {
-    res = await fetch(cfg.jwksUrl, { signal: AbortSignal.timeout(10_000) });
+    res = await fetchOutbound(
+      cfg.jwksUrl,
+      { signal: AbortSignal.timeout(10_000) },
+      { allowPrivate: true, label: 'OIDC JWKS 地址' },
+    );
   } catch (e) {
     throw new OidcError('JWKS_UNREACHABLE', `JWKS 获取失败（无法连接上游）: ${(e as Error).message}`);
   }
@@ -230,12 +235,16 @@ async function postTokenEndpoint(cfg: OidcConfig, params: Record<string, string>
   const body = new URLSearchParams({ ...params, client_id: cfg.clientId, client_secret: cfg.clientSecret });
   let res: globalThis.Response;
   try {
-    res = await fetch(cfg.tokenUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
-      body: body.toString(),
-      signal: AbortSignal.timeout(10_000),
-    });
+    res = await fetchOutbound(
+      cfg.tokenUrl,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: body.toString(),
+        signal: AbortSignal.timeout(10_000),
+      },
+      { allowPrivate: true, label: 'OIDC token 地址' },
+    );
   } catch (e) {
     throw new OidcError('TOKEN_EXCHANGE_FAILED', `OIDC token 端点不可达: ${(e as Error).message}`);
   }

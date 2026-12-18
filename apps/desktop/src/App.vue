@@ -7,7 +7,7 @@
       「两条标题栏 / 窗口里还有一整套应用导航」的错位。
       注意主窗口自己的标题栏不受影响（只有 bare 路由才跳过）。
     -->
-    <WebTopBar v-if="!isBareRoute" />
+    <WebTopBar v-if="!isBareRoute" :auth-mode="isAuthRoute" />
     <div class="desktop-body">
       <SharedApp />
     </div>
@@ -15,7 +15,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 // 自定义标题栏（窗口控制 + 顶部横排菜单），desktop 与 web 共用同一份
 import WebTopBar from '@yan-zhi/ui/components/WebTopBar.vue';
@@ -25,6 +25,25 @@ import SharedApp from '@yan-zhi/ui/App.vue';
 const route = useRoute();
 /** 独立窗口视图：不套应用标题栏（与 packages/ui / apps/web 同一判定口径） */
 const isBareRoute = computed(() => route.meta?.bare === true);
+/** 登录/初始化页只保留拖拽区与窗口控制按钮，不显示应用菜单。 */
+const isAuthRoute = computed(() => route.name === 'login' || route.name === 'setup');
+const authWindowCompact = ref(false);
+
+watch(isAuthRoute, async (enabled) => {
+  let compact = false;
+  try {
+    compact = enabled && (await (window as any).electronAPI?.setAuthWindowMode?.(true)) === true;
+    if (!enabled) await (window as any).electronAPI?.setAuthWindowMode?.(false);
+  } catch { /* 非桌面端或主进程尚未就绪 */ }
+  // 路由快速切换时只接受当前状态对应的结果。
+  if (isAuthRoute.value !== enabled) return;
+  authWindowCompact.value = compact;
+  document.documentElement.classList.toggle('yz-auth-window-compact', compact);
+}, { immediate: true });
+
+onBeforeUnmount(() => {
+  document.documentElement.classList.remove('yz-auth-window-compact');
+});
 </script>
 
 <style>
@@ -45,6 +64,11 @@ const isBareRoute = computed(() => route.meta?.bare === true);
 
 /* 笔记沉浸态整窗化：由 Notes.vue 在 html 上打标，退出即恢复。 */
 html.yz-notes-immersive .title-bar {
+  display: none !important;
+}
+
+/* 学习沉浸态整窗化：由 LearningV2 在 html 上打标，退出即恢复。 */
+html.yz-learning-study .title-bar {
   display: none !important;
 }
 </style>

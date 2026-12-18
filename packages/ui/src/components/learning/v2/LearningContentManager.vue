@@ -16,8 +16,8 @@ import {
   parseLearningSubjectPack,
   serializeLearningSubjectPack,
   type LearningSubjectContentPack,
-  type LearningV2SubjectView,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/learning-content-pack';
+import type { LearningV2SubjectView } from '@yan-zhi/shared/learning/v2-types';
 import {
   removeStoredLearningContentPack,
   saveStoredLearningContentPack,

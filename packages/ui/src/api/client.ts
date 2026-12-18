@@ -49,6 +49,7 @@ const mobileRemoteBase = getMobileApiBase();
 // 场景：桌面轻量壳（无内嵌后端）填主机后端地址即可当完整客户端用；
 // Web/移动端也能借此连任意远程节点。保存后需 reload 生效（与 mobile_api_base 同语义）。
 const SERVER_BASE_KEY = 'yz_server_base';
+const WORKSPACE_KEY = 'yz_tenant_id';
 /** 用户配置（页面可改，最高优先级）。 */
 export function getServerBase(): string {
   try {
@@ -137,9 +138,12 @@ export function wsUrl(path: string): string {
   // multi 多用户模式：浏览器 WS 带不了 Authorization 头 → token 走 ?token= query
   // （服务端 wsUpgradeAuthorized 校验；guest 模式后端不看它，带上无害）。
   const token = getToken();
-  const extra = license || token
-    ? `${license ? `license=${encodeURIComponent(license)}` : ''}${license && token ? '&' : ''}${token ? `token=${encodeURIComponent(token)}` : ''}`
-    : '';
+  const workspaceId = getWorkspaceId();
+  const parts: string[] = [];
+  if (license) parts.push(`license=${encodeURIComponent(license)}`);
+  if (token) parts.push(`token=${encodeURIComponent(token)}`);
+  if (workspaceId) parts.push(`workspace=${encodeURIComponent(workspaceId)}`);
+  const extra = parts.join('&');
   return extra ? `${url}${url.includes('?') ? '&' : '?'}${extra}` : url;
 }
 
@@ -159,6 +163,8 @@ export function mediaAuthQuery(): string {
   if (license) parts.push(`license=${encodeURIComponent(license)}`);
   const token = getToken();
   if (token) parts.push(`token=${encodeURIComponent(token)}`);
+  const workspaceId = getWorkspaceId();
+  if (workspaceId) parts.push(`workspace=${encodeURIComponent(workspaceId)}`);
   const viewAs = getViewAs();
   if (viewAs?.id) parts.push(`viewAs=${encodeURIComponent(viewAs.id)}`);
   return parts.length ? '&' + parts.join('&') : '';
@@ -213,6 +219,21 @@ export function getToken(): string | null {
   }
 }
 
+export function getWorkspaceId(): string {
+  try {
+    return localStorage.getItem(WORKSPACE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setWorkspaceId(id: string | null): void {
+  try {
+    if (id) localStorage.setItem(WORKSPACE_KEY, id);
+    else localStorage.removeItem(WORKSPACE_KEY);
+  } catch { /* ignore */ }
+}
+
 /** 本地已存授权码。授权门禁（后端 YZ_LICENSE_GUARD=1）开启时所有业务接口都要带上。
  *
  *  取值走 license-code 模块的内存缓存：授权码已改为存 keyring（桌面端 DPAPI 加密），
@@ -233,6 +254,8 @@ export function buildRequestHeaders(extra?: Record<string, string>): Record<stri
   const headers: Record<string, string> = { ...(extra || {}) };
   const token = getToken();
   if (token && !headers['Authorization']) headers['Authorization'] = `Bearer ${token}`;
+  const workspaceId = getWorkspaceId();
+  if (workspaceId && !headers['x-yz-workspace']) headers['x-yz-workspace'] = workspaceId;
   const license = getLicenseCode();
   if (license && !headers['x-license']) headers['x-license'] = license;
   return headers;
@@ -341,6 +364,8 @@ export async function apiFetch<T = any>(
     ...((options.headers as Record<string, string> | undefined) || {}),
   };
   if (token) headers['Authorization'] = `Bearer ${token}`;
+  const workspaceId = getWorkspaceId();
+  if (workspaceId) headers['x-yz-workspace'] = workspaceId;
   // 管理员视图切换（2026-11-01）：查看指定用户的数据（后端校验 admin 权限，普通用户带了这个头也会被忽略）
   const viewAs = getViewAs();
   if (viewAs?.id) headers['x-yz-view-as'] = viewAs.id;

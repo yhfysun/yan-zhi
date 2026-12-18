@@ -73,23 +73,14 @@ export function detectPackageManager(files: Set<string>): PackageManager {
   return 'npm';
 }
 
-type FsMod = {
-  existsSync(path: string): boolean;
-  readFileSync(path: string, encoding: 'utf8'): string;
-};
-
-async function loadFs(): Promise<FsMod | null> {
-  try {
-    return await import(/* @vite-ignore */ 'node:' + 'fs') as FsMod;
-  } catch {
-    return null;
-  }
-}
-
-function workspaceFiles(fs: FsMod, root: string): Set<string> {
+async function workspaceFiles(root: string): Promise<Set<string>> {
+  const fs = getPlatformAdapter().fs;
+  const candidates = ['package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'];
+  const present = await Promise.all(candidates.map(async (name) => (
+    await fs.exists(resolveToolPath(name, root)).catch(() => false) ? name : ''
+  )));
   return new Set(
-    ['package.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']
-      .filter((name) => fs.existsSync(resolveToolPath(name, root))),
+    present.filter(Boolean),
   );
 }
 
@@ -124,20 +115,19 @@ export class CodeVerifyTool implements BuiltInTool {
   async execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<McpCallResult> {
     const shell = getPlatformAdapter().shell;
     if (!shell) return toolError('code_verify 仅在桌面/本机后端可用');
-    const fs = await loadFs();
-    if (!fs) return toolError('code_verify 无法读取项目文件');
+    const fs = getPlatformAdapter().fs;
     const root = args.cwd ? resolveToolPath(String(args.cwd), ctx?.workspaceDir) : (ctx?.workspaceDir || '');
     if (!root) return toolError('code_verify 需要工作目录');
     const packageJsonPath = resolveToolPath('package.json', root);
-    if (!fs.existsSync(packageJsonPath)) return toolError(`未找到 package.json：${packageJsonPath}`);
+    if (!(await fs.exists(packageJsonPath).catch(() => false))) return toolError(`未找到 package.json：${packageJsonPath}`);
     let scripts: Record<string, string> = {};
     try {
-      const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+      const pkg = JSON.parse(await fs.readFile(packageJsonPath));
       scripts = pkg?.scripts && typeof pkg.scripts === 'object' ? pkg.scripts : {};
     } catch (error: any) {
       return toolError(`package.json 解析失败：${error?.message || error}`);
     }
-    const packageManager = detectPackageManager(workspaceFiles(fs, root));
+    const packageManager = detectPackageManager(await workspaceFiles(root));
     const mode = args.mode === 'full' ? 'full' : 'quick';
     const plan = buildCodeVerifyPlan({
       packageManager,

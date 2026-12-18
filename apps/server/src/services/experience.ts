@@ -16,6 +16,8 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
 import { db } from '../db.js';
 import { serverState } from '../state.js';
+import { hostedWorkspaceRootForUser, isHostedNetworkProfile } from '../execution-profile.js';
+import { conversationExecutionProfile } from './conversation-execution-profile.js';
 
 const EXPERIENCE_DIR = '.yan-zhi/experience';
 
@@ -54,6 +56,17 @@ export function resolveExperienceBase(
   conversationId: string | null | undefined,
   workspaceDir?: string | null,
 ): ExperienceBase {
+  const profile = conversationExecutionProfile(conversationId);
+  if (isHostedNetworkProfile(profile)) {
+    try {
+      const conv = conversationId
+        ? db.prepare('SELECT user_id FROM conversation WHERE id = ?').get(conversationId) as { user_id?: string } | undefined
+        : undefined;
+      return { base: path.join(hostedWorkspaceRootForUser(conv?.user_id || 'unknown'), EXPERIENCE_DIR) };
+    } catch {
+      return { base: path.join(hostedWorkspaceRootForUser('unknown'), EXPERIENCE_DIR) };
+    }
+  }
   let base = workspaceDir || serverState.workspaceDir || process.cwd();
   try {
     if (conversationId) {

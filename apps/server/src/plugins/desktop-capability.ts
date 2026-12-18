@@ -21,7 +21,8 @@ export const desktopCapabilityManifest: PluginManifest = {
   contributes: {},
 };
 
-type Capability = 'browser' | 'computer';
+type Capability = 'browser' | 'computer' | 'filesystem' | 'shell' | 'git';
+export type DeviceCapabilityName = 'filesystem' | 'shell' | 'git';
 
 interface PendingCall {
   resolve: (value: unknown) => void;
@@ -35,6 +36,7 @@ interface HostConnection {
   userId: string;
   deviceId: string;
   deviceName: string;
+  serverBase: string;
   capabilities: Record<string, unknown>;
   connectedAt: number;
   lastSeenAt: number;
@@ -55,15 +57,57 @@ function send(conn: HostConnection, payload: Record<string, unknown>): void {
   conn.ws.send(JSON.stringify(payload));
 }
 
-function pickConnection(userId: string, capability?: Capability): HostConnection | null {
+function pickConnection(userId: string, capability?: Capability, preferredId?: string): HostConnection | null {
   let best: HostConnection | null = null;
   for (const conn of connections.values()) {
     if (conn.userId !== userId) continue;
+    if (preferredId && conn.id !== preferredId && conn.deviceId !== preferredId) continue;
     if (capability === 'browser' && conn.capabilities.browser !== true) continue;
     if (capability === 'computer' && !Array.isArray(conn.capabilities.computer)) continue;
+    if (capability === 'filesystem' && conn.capabilities.filesystem !== true) continue;
+    if (capability === 'shell' && conn.capabilities.shell !== true) continue;
+    if (capability === 'git' && conn.capabilities.git !== true) continue;
     if (!best || conn.lastSeenAt > best.lastSeenAt) best = conn;
   }
   return best;
+}
+
+function primaryConnection(userId: string): HostConnection | null {
+  let best: HostConnection | null = null;
+  for (const conn of connections.values()) {
+    if (conn.userId !== userId) continue;
+    const hasWorkspace = conn.capabilities.filesystem === true
+      && sanitizeWorkspaceRoots(conn.capabilities.workspaceRoots).length > 0;
+    if (!best) {
+      best = conn;
+      continue;
+    }
+    const bestWorkspace = best.capabilities.filesystem === true
+      && sanitizeWorkspaceRoots(best.capabilities.workspaceRoots).length > 0;
+    if (hasWorkspace !== bestWorkspace) {
+      if (hasWorkspace) best = conn;
+      continue;
+    }
+    if (conn.lastSeenAt > best.lastSeenAt) best = conn;
+  }
+  return best;
+}
+
+function sanitizeWorkspaceRoots(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((value) => String(value || '').trim())
+    .filter((value) => value.length > 0 && path.isAbsolute(value))
+    .slice(0, 32);
+}
+
+function normalizeCapabilities(raw: unknown): Record<string, unknown> {
+  const caps = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {};
+  return {
+    ...caps,
+    workspaceRoots: sanitizeWorkspaceRoots(caps.workspaceRoots),
+    workspaceRoot: sanitizeWorkspaceRoots(caps.workspaceRoots)[0] || '',
+  };
 }
 
 function rewrite(value: unknown, replacements: Map<string, string>): unknown {
@@ -135,12 +179,17 @@ function onHostMessage(conn: HostConnection, raw: Buffer | string, isBinary: boo
   if (type === 'hello') {
     conn.deviceId = String(msg.deviceId || `shell-${conn.id.slice(0, 8)}`).slice(0, 120);
     conn.deviceName = String(msg.deviceName || '轻量壳').slice(0, 120);
-    conn.capabilities = msg.capabilities && typeof msg.capabilities === 'object'
-      ? msg.capabilities as Record<string, unknown>
-      : {};
+    conn.serverBase = /^https?:\/\//i.test(String(msg.serverBase || ''))
+      ? String(msg.serverBase).replace(/\/+$/, '').slice(0, 500)
+      : '';
+    conn.capabilities = normalizeCapabilities(msg.capabilities);
     seenUsers.add(conn.userId);
     send(conn, { type: 'hello.ack', protocol: 1, connectionId: conn.id });
     logLine(`[desktop-capability] 本机执行端上线: ${conn.deviceName} (${conn.deviceId}) user=${conn.userId}`);
+    return;
+  }
+  if (type === 'capabilities') {
+    conn.capabilities = normalizeCapabilities(msg.capabilities);
     return;
   }
   if (type === 'ping') {
@@ -175,12 +224,41 @@ export function desktopCapabilitySeen(userId = 'guest'): boolean {
   return seenUsers.has(String(userId || 'guest'));
 }
 
+export function desktopDeviceCapabilities(userId = 'guest'): Record<DeviceCapabilityName, boolean> {
+  const out: Record<DeviceCapabilityName, boolean> = { filesystem: false, shell: false, git: false };
+  const conn = primaryConnection(userId);
+  if (conn) {
+    for (const name of ['filesystem', 'shell', 'git'] as const) {
+      if (conn.capabilities[name] === true) out[name] = true;
+    }
+  }
+  return out;
+}
+
+export function desktopWorkspaceRoot(userId = 'guest'): string {
+  const best = primaryConnection(userId);
+  if (!best || best.capabilities.filesystem !== true) return '';
+  const roots = sanitizeWorkspaceRoots(best.capabilities.workspaceRoots);
+  return roots[0] || '';
+}
+
+export function desktopDeviceConnectionId(userId = 'guest'): string {
+  const best = primaryConnection(userId);
+  return best?.id || '';
+}
+
+export function desktopServerBase(userId = 'guest'): string {
+  const best = primaryConnection(userId);
+  return best?.serverBase || '';
+}
+
 export function listDesktopCapabilities(userId = 'guest'): Array<Record<string, unknown>> {
   return [...connections.values()]
     .filter((conn) => conn.userId === userId)
     .map((conn) => ({
       deviceId: conn.deviceId,
       deviceName: conn.deviceName,
+      serverBase: conn.serverBase,
       capabilities: conn.capabilities,
       connectedAt: conn.connectedAt,
       lastSeenAt: conn.lastSeenAt,
@@ -196,10 +274,11 @@ export async function callDesktopCapability(
     timeoutMs?: number;
     conversationId?: string;
     workspaceDir?: string;
+    deviceId?: string;
   } = {},
 ): Promise<any> {
   const userId = String(options.userId || 'guest');
-  const conn = pickConnection(userId, capability);
+  const conn = pickConnection(userId, capability, options.deviceId);
   if (!conn) throw new Error(`没有可用的本机执行端（${capability}）；请确认轻量壳已启动并连到当前后端`);
   const id = crypto.randomUUID();
   const timeoutMs = Math.max(1000, Math.min(Number(options.timeoutMs) || 60_000, 10 * 60_000));
@@ -242,6 +321,7 @@ export const desktopCapabilityModule: PluginModule = {
         userId: resolveWsUserId({ url: req.url, headers: req.headers }),
         deviceId: '',
         deviceName: '',
+        serverBase: '',
         capabilities: {},
         connectedAt: Date.now(),
         lastSeenAt: Date.now(),

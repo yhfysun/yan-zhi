@@ -15,6 +15,19 @@ import {
 import { deleteProjectWorkspace, type WorkspaceFileInput } from './game-workspace-store.js';
 import { writeProjectRevision } from './game-revision-service.js';
 import { manifestJson } from '../plugins/game-studio/scaffold.js';
+import { currentDeviceExecution } from './device-execution.js';
+import {
+  adapterFileStat,
+  adapterFs,
+  readAdapterBase64,
+  readAdapterText,
+} from './platform-files.js';
+import {
+  basenameAnyPath,
+  isAnyAbsolutePath,
+  joinAnyPath,
+  resolveAnyPath,
+} from './path-any.js';
 
 const SKIP_DIRS = new Set([
   '.git', '.godot', '.idea', '.vscode', 'node_modules', 'library', 'temp', 'local',
@@ -149,6 +162,153 @@ export function importExternalGameProject(input: ImportExternalGameProjectInput)
     }
   };
   walk(sourcePath, '');
+  if (!collected.length) throw new GameStoreError('INVALID_INPUT', '工程目录没有可导入的文件');
+
+  const runtime = engine === 'godot' ? 'external-godot' as const : 'external-cocos' as const;
+  const manifest = createGameProject({
+    title,
+    runtime,
+    engine,
+    orientation,
+    entry: engine === 'godot' ? 'main.tscn' : collected.find((item) => /assets[/\\].*\.scene$/i.test(item.relPath))?.relPath.replace(/\\/g, '/') || 'assets',
+    userId: input.userId || 'guest',
+  });
+  try {
+    const sourceFiles: WorkspaceFileInput[] = collected
+      .filter((item) => item.relPath !== 'game.json')
+      .map((item) => ({
+        path: item.relPath,
+        content: isLikelyText(item.buffer, item.relPath) ? item.buffer.toString('utf8') : item.buffer,
+      }));
+    const revisionManifest = normalizeGameManifest({ ...manifest, currentRevision: 1, updatedAt: manifest.createdAt });
+    const files: WorkspaceFileInput[] = [
+      { path: 'game.json', content: manifestJson(revisionManifest) },
+      ...sourceFiles,
+    ];
+    const committed = writeProjectRevision({
+      projectId: manifest.id,
+      expectedRevision: 0,
+      summary: `导入 ${engine === 'godot' ? 'Godot' : 'Cocos Creator'} 工程（${sourceFiles.length} 个文件）`,
+      files,
+      requestId: input.requestId || null,
+      bulk: true,
+    });
+    return {
+      project: getGameProject(manifest.id),
+      revision: getGameRevision(manifest.id, committed.revision.revision),
+      importedFiles: files.length,
+      skippedEntries: skipped,
+      engine,
+      sourcePath,
+    };
+  } catch (error) {
+    deleteProjectWorkspace(manifest.id);
+    deleteGameProject(manifest.id);
+    throw error;
+  }
+}
+
+/**
+ * 壳端导入：浏览、读取、过滤都经绑定设备的 filesystem 能力；
+ * 工程内容写入控制面数据库工作区，服务器不直接扫用户磁盘。
+ */
+export async function importExternalGameProjectOnSurface(input: ImportExternalGameProjectInput) {
+  if (!currentDeviceExecution()?.capabilities.filesystem) return importExternalGameProject(input);
+  const rawPath = String(input.sourcePath || '').trim();
+  if (!rawPath || !isAnyAbsolutePath(rawPath)) {
+    throw new GameStoreError('INVALID_INPUT', '导入工程需要本机绝对路径');
+  }
+  const sourcePath = resolveAnyPath(rawPath);
+  const sourceStat = await adapterFileStat(sourcePath);
+  if (!sourceStat?.isDir) {
+    throw new GameStoreError('NOT_FOUND', `工程目录不存在：${sourcePath}`);
+  }
+  const fsp = adapterFs();
+  const exists = (rel: string) => fsp.exists(joinAnyPath(sourcePath, rel)).catch(() => false);
+  let detectedEngine: GameEngineKind;
+  if (await exists('project.godot')) {
+    detectedEngine = 'godot';
+  } else {
+    const hasAssets = await exists('assets');
+    const hasCocosMeta = (await Promise.all(['project.json', 'settings', 'package.json'].map(exists))).some(Boolean);
+    if (!hasAssets || !hasCocosMeta) {
+      throw new GameStoreError(
+        'INVALID_INPUT',
+        '无法识别工程类型：Godot 需包含 project.godot；Cocos Creator 3.x 需包含 assets/ 与 project.json/package.json/settings',
+      );
+    }
+    detectedEngine = 'cocos';
+  }
+  if (input.engine && input.engine !== detectedEngine) {
+    throw new GameStoreError('INVALID_INPUT', `检测到工程引擎为 ${detectedEngine}，与请求的 ${input.engine} 不一致`);
+  }
+  const engine = detectedEngine;
+
+  let nameFromFile = '';
+  let orientationFromFile: GameOrientation | undefined;
+  if (engine === 'godot') {
+    const raw = await readAdapterText(joinAnyPath(sourcePath, 'project.godot')).catch(() => '');
+    nameFromFile = raw.match(/^config\/name\s*=\s*"((?:\\.|[^"])*)"/m)?.[1]?.replace(/\\"/g, '"').replace(/\\\\/g, '\\') || '';
+    const w = Number(raw.match(/^window\/size\/viewport_width\s*=\s*(\d+)/m)?.[1] || 0);
+    const h = Number(raw.match(/^window\/size\/viewport_height\s*=\s*(\d+)/m)?.[1] || 0);
+    if (w && h) orientationFromFile = h > w ? 'portrait' : 'landscape';
+  } else {
+    for (const file of ['project.json', 'package.json']) {
+      try {
+        const parsed = JSON.parse(await readAdapterText(joinAnyPath(sourcePath, file))) as { name?: unknown; title?: unknown };
+        const value = typeof parsed.title === 'string' ? parsed.title : parsed.name;
+        if (typeof value === 'string' && value.trim()) { nameFromFile = value.trim(); break; }
+      } catch { /* 下一个 */ }
+    }
+  }
+  const title = String(
+    input.title
+    || nameFromFile
+    || basenameAnyPath(sourcePath)
+    || '导入的游戏',
+  ).trim().slice(0, 120);
+  const orientation = input.orientation || orientationFromFile || 'landscape';
+
+  const collected: Array<{ relPath: string; buffer: Buffer }> = [];
+  let totalBytes = 0;
+  let skipped = 0;
+  const walk = async (dir: string, relBase: string): Promise<void> => {
+    const entries = fsp.listDirEntries
+      ? await fsp.listDirEntries(dir)
+      : (await fsp.readDir(dir)).map((name) => ({
+          name,
+          path: joinAnyPath(dir, name),
+          isDir: false,
+          isSymlink: false,
+          size: 0,
+        }));
+    for (const entry of entries) {
+      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+      if (entry.isSymlink) { skipped += 1; continue; }
+      if (entry.isDir) {
+        if (SKIP_DIRS.has(entry.name)) { skipped += 1; continue; }
+        await walk(entry.path || joinAnyPath(dir, entry.name), rel);
+        continue;
+      }
+      if (SKIP_FILE_RE.test(rel)) { skipped += 1; continue; }
+      const full = entry.path || joinAnyPath(dir, entry.name);
+      const st = (entry.size ?? 0) > 0 ? { size: entry.size ?? 0 } : await adapterFileStat(full);
+      if (!st) continue;
+      const fileSize = Number(st.size) || 0;
+      if (fileSize > MAX_IMPORT_FILE_BYTES) {
+        throw new GameStoreError('INVALID_INPUT', `工程内单文件超过 64MiB 上限：${rel}`);
+      }
+      totalBytes += fileSize;
+      if (collected.length >= MAX_IMPORT_FILES) {
+        throw new GameStoreError('INVALID_INPUT', `工程内文件数超过 ${MAX_IMPORT_FILES} 个上限`);
+      }
+      if (totalBytes > MAX_IMPORT_BYTES) {
+        throw new GameStoreError('INVALID_INPUT', '工程总大小超过 256MiB 导入上限');
+      }
+      collected.push({ relPath: rel, buffer: Buffer.from(await readAdapterBase64(full), 'base64') });
+    }
+  };
+  await walk(sourcePath, '');
   if (!collected.length) throw new GameStoreError('INVALID_INPUT', '工程目录没有可导入的文件');
 
   const runtime = engine === 'godot' ? 'external-godot' as const : 'external-cocos' as const;

@@ -3,7 +3,7 @@
 // 移动端（MOBILE_MODE）没有 adb：路由照常注册，服务端给出明确错误（工具结果里模型可见），
 // 不走 501 分支 —— 错误文案本身包含"仅桌面端支持"的引导，比 404 更可解释。
 import { Router, Request, Response } from 'express';
-import { optionalAuth } from '../auth.js';
+import { authMiddleware } from '../auth.js';
 import {
   listDeviceWebviews,
   readDeviceConsole,
@@ -11,7 +11,7 @@ import {
 } from '../services/device-debug.js';
 
 const router = Router();
-router.use(optionalAuth);
+router.use(authMiddleware);
 
 /** GET /api/device-debug/webviews —— 枚举设备与可调试 WebView */
 router.get('/webviews', async (_req: Request, res: Response) => {

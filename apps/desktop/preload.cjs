@@ -99,6 +99,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
   maximize: () => ipcRenderer.send('window-maximize'),
   close: () => ipcRenderer.send('window-close'),
   isMaximized: () => ipcRenderer.invoke('window-is-maximized'),
+  // 桌面登录/初始化页：主窗口收成只包住卡片的紧凑小窗，离开该路由后恢复原尺寸。
+  setAuthWindowMode: (enabled) => ipcRenderer.invoke('window-set-auth-mode', !!enabled),
   // 浏览器「全屏实况」：渲染层展开为纯画面时把窗口置为 OS 全屏（隐藏任务栏），收起还原
   setFullScreen: (fs) => ipcRenderer.invoke('window-set-fullscreen', !!fs),
   // 界面刷新（顶栏刷新按钮）：由主进程执行 reloadIgnoringCache，界面卡住时的自救出口

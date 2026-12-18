@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import LearningCoachPanel from './LearningCoachPanel.vue';
 
 const storeState = vi.hoisted(() => ({
@@ -105,5 +107,19 @@ describe('LearningCoachPanel', () => {
     await vi.waitFor(() => {
       expect(host.querySelector('.lv2-coach-error')?.textContent).toContain('还没有可用的 AI 模型');
     });
+  });
+
+  it('keeps the coach desk wide, tall and readable instead of a cramped center card', () => {
+    const css = readFileSync(resolve(__dirname, 'LearningCoachPanel.css'), 'utf8');
+    const shellCss = readFileSync(resolve(__dirname, '../../../views/learning-v2.css'), 'utf8');
+
+    expect(css).toMatch(/\.lv2-coach-panel \{[^}]*flex: 1 1 auto;[^}]*width: min\(1320px, 100%\);[^}]*min-height: 560px;/s);
+    expect(css).toMatch(/\.lv2-coach-thread \{[^}]*flex: 1 1 auto;[^}]*min-height: 280px;/s);
+    expect(css).toMatch(/\.lv2-coach-message p \{[^}]*font-size: 14px;/s);
+    expect(css).toMatch(/\.lv2-coach-prompts button \{[^}]*min-height: 38px;[^}]*font-size: 12px;/s);
+    expect(css).toMatch(/\.lv2-coach-compose textarea \{[^}]*min-height: 104px;[^}]*font-size: 14px;/s);
+    expect(css).toMatch(/\.lv2-coach-compose button \{[^}]*min-width: 116px;[^}]*min-height: 48px;[^}]*font-size: 13px;/s);
+    expect(shellCss).toMatch(/\.lv2\.study-embedded \.lv2-session-coach-surface \{[^}]*display: flex;[^}]*flex-direction: column;/s);
+    expect(shellCss).toMatch(/\.lv2\.study-full \.lv2-session-coach-surface \{[^}]*display: flex;[^}]*flex-direction: column;/s);
   });
 });

@@ -20,6 +20,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findPython, getPythonScript, runPythonScript } from '@yan-zhi/core';
 import { runCmd, lookupOnPath } from './exec-cmd.js';
+import { currentDeviceExecution } from './device-execution.js';
+import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
+import {
+  adapterFileExists,
+  adapterFileStat,
+  adapterFs,
+  readAdapterText,
+} from './platform-files.js';
+import { dirnameAnyPath, joinAnyPath, normalizeAnyPath } from './path-any.js';
 
 /** 模型下载源（国内外按顺序回退；cn 多为第三方加速，可能失效）。 */
 export interface MatteSource {
@@ -238,6 +247,10 @@ export function parseMatteSidecar(raw: unknown): MatteSidecarResult {
  * ⚠️ 刻意不 import db.js：本模块是纯文件/运行时解析，不该拖入 SQLite 初始化。
  */
 export function matteModelDir(): string {
+  const device = currentDeviceExecution();
+  if (device?.capabilities.filesystem && device.workspaceDir) {
+    return joinAnyPath(device.workspaceDir, '.yan-zhi', 'models', 'matte');
+  }
   const base = process.env.DATA_DIR?.trim();
   if (base) return path.join(base, 'matte');
   const home = process.env.USERPROFILE || process.env.HOME || '';
@@ -290,13 +303,13 @@ interface ResolvedModel {
 }
 
 /** 从模型文件解析规格：优先同名 .json 侧车；其次文件名命中已知 preset。 */
-function resolveModelFile(file: string): ResolvedModel {
+async function resolveModelFile(file: string): Promise<ResolvedModel> {
   const base = path.basename(file).replace(/\.onnx$/i, '');
   const sidecar = file.replace(/\.onnx$/i, '.json');
-  if (existsSync(sidecar)) {
+  if (await adapterFileExists(sidecar)) {
     let raw: unknown;
     try {
-      raw = JSON.parse(readFileSync(sidecar, 'utf8'));
+      raw = JSON.parse(await readAdapterText(sidecar));
     } catch (e) {
       return { ok: false, error: `侧车 JSON 解析失败（${sidecar}）：${e instanceof Error ? e.message : String(e)}` };
     }
@@ -323,8 +336,10 @@ async function pythonCandidates(): Promise<string[]> {
     const s = String(p || '').trim();
     if (s && !out.includes(s)) out.push(s);
   };
-  push(process.env.YZ_CLIP_PYTHON);
-  try { push(await findPython()); } catch { /* 无 Python → 由后续错误统一报告 */ }
+  if (!currentDeviceExecution()?.capabilities.shell) {
+    push(process.env.YZ_CLIP_PYTHON);
+    try { push(await findPython()); } catch { /* 无 Python → 由后续错误统一报告 */ }
+  }
   for (const cmd of ['python', 'python3', 'py']) push(await lookupOnPath(cmd));
   return out;
 }
@@ -375,6 +390,7 @@ export interface ResolveMatteRuntimeOptions {
  * ★ 指定 model 时优先用该模型；没装就给可读错误（不悄悄换成别的模型 —— 用户选的是质量口径）。
  */
 export async function resolveMatteRuntime(options?: ResolveMatteRuntimeOptions): Promise<MatteRuntime> {
+  if (currentDeviceExecution()?.capabilities.filesystem) cached = new Map();
   const want = String(options?.model || '').trim();
   const cacheKey = want || 'auto';
   const hit = cached.get(cacheKey);
@@ -387,21 +403,25 @@ export async function resolveMatteRuntime(options?: ResolveMatteRuntimeOptions):
   if (rt.error) guidance.push(rt.error);
 
   let resolved: ResolvedModel;
-  const envModel = process.env.YZ_MATTE_MODEL?.trim();
+  const envModel = currentDeviceExecution()?.capabilities.filesystem
+    ? ''
+    : process.env.YZ_MATTE_MODEL?.trim();
   const envBase = envModel ? path.basename(envModel).replace(/\.onnx$/i, '') : '';
   if (want) {
     if (envModel && envBase.toLowerCase() === want.toLowerCase()) {
-      resolved = existsSync(envModel)
-        ? resolveModelFile(envModel)
+      resolved = (await adapterFileExists(envModel))
+        ? await resolveModelFile(envModel)
         : { ok: false, error: `YZ_MATTE_MODEL 指向的模型文件不存在：${envModel}` };
     } else {
-      const file = path.join(dir, `${want}.onnx`);
-      if (existsSync(file)) {
-        resolved = resolveModelFile(file);
+      const file = joinAnyPath(dir, `${want}.onnx`);
+      if (await adapterFileExists(file)) {
+        resolved = await resolveModelFile(file);
       } else {
         let installed: string[] = [];
         try {
-          installed = existsSync(dir) ? readdirSync(dir).filter((n) => /\.onnx$/i.test(n)).sort() : [];
+          installed = (await adapterFileExists(dir))
+            ? (await adapterFs().readDir(dir).catch(() => [] as string[])).filter((n) => /\.onnx$/i.test(n)).sort()
+            : [];
         } catch { /* 目录不可读 → 下面统一报 */ }
         resolved = {
           ok: false,
@@ -413,13 +433,13 @@ export async function resolveMatteRuntime(options?: ResolveMatteRuntimeOptions):
   } else if (envModel) {
     if (!path.isAbsolute(envModel)) {
       resolved = { ok: false, error: `YZ_MATTE_MODEL 必须是绝对路径（当前：${envModel}）` };
-    } else if (!existsSync(envModel)) {
+    } else if (!(await adapterFileExists(envModel))) {
       resolved = { ok: false, error: `YZ_MATTE_MODEL 指向的模型文件不存在：${envModel}` };
     } else {
-      resolved = resolveModelFile(envModel);
+      resolved = await resolveModelFile(envModel);
     }
   } else {
-    resolved = resolveModelFromDir(dir, guidance);
+    resolved = await resolveModelFromDir(dir, guidance);
   }
 
   if (resolved.ok && resolved.modelPath) {
@@ -453,17 +473,17 @@ export async function resolveMatteRuntime(options?: ResolveMatteRuntimeOptions):
 }
 
 /** 在模型目录里找：已知 preset 优先（固定顺序），其次任意 .onnx + 侧车。 */
-function resolveModelFromDir(dir: string, guidance: string[]): ResolvedModel {
-  if (!existsSync(dir)) return { ok: false, error: `模型目录不存在（首次放置时创建即可）：${dir}` };
+async function resolveModelFromDir(dir: string, guidance: string[]): Promise<ResolvedModel> {
+  if (!(await adapterFileExists(dir))) return { ok: false, error: `模型目录不存在（首次放置时创建即可）：${dir}` };
 
   for (const model of Object.values(MATTE_MODELS)) {
-    const file = path.join(dir, model.fileHint);
-    if (existsSync(file)) return { ok: true, modelPath: file, modelId: model.id, preset: model };
+    const file = joinAnyPath(dir, model.fileHint);
+    if (await adapterFileExists(file)) return { ok: true, modelPath: file, modelId: model.id, preset: model };
   }
 
   let onnxFiles: string[] = [];
   try {
-    onnxFiles = readdirSync(dir).filter((n) => /\.onnx$/i.test(n)).sort();
+    onnxFiles = (await adapterFs().readDir(dir)).filter((n) => /\.onnx$/i.test(n)).sort();
   } catch (e) {
     return { ok: false, error: `读取模型目录失败：${e instanceof Error ? e.message : String(e)}` };
   }
@@ -471,7 +491,7 @@ function resolveModelFromDir(dir: string, guidance: string[]): ResolvedModel {
 
   let firstError = '';
   for (const name of onnxFiles) {
-    const hit = resolveModelFile(path.join(dir, name));
+    const hit = await resolveModelFile(joinAnyPath(dir, name));
     if (hit.ok) return hit;
     if (!firstError) firstError = hit.error || '';
   }
@@ -529,8 +549,8 @@ export async function generatePortraitMatte(input: GeneratePortraitMatteInput): 
   const rawOut = String(input.outPath || '').trim();
   if (!file) return { ok: false, status: 400, error: 'file 必填（源视频路径）' };
   if (!rawOut) return { ok: false, status: 400, error: 'outPath 必填（蒙版视频输出路径）' };
-  const outPath = path.resolve(rawOut);
-  if (!existsSync(file)) {
+  const outPath = normalizeAnyPath(rawOut);
+  if (!(await adapterFileExists(file))) {
     return { ok: false, status: 400, error: `视频文件不存在：${file}`, hint: '素材可能被移动或删除' };
   }
   if (!/\.mp4$/i.test(outPath)) {
@@ -568,7 +588,7 @@ export async function generatePortraitMatte(input: GeneratePortraitMatteInput): 
   try {
     r = await runPythonScript(script, args, {
       timeout: 30 * 60 * 1000,
-      cwd: path.dirname(outPath),
+      cwd: dirnameAnyPath(outPath),
       pythonPath: rt.python,
     });
   } catch (e) {
@@ -582,13 +602,10 @@ export async function generatePortraitMatte(input: GeneratePortraitMatteInput): 
     return { ok: false, status: 422, error: `蒙版生成失败：${msg}` };
   }
 
-  if (!existsSync(outPath)) {
+  if (!(await adapterFileExists(outPath))) {
     return { ok: false, status: 500, error: `脚本报告成功，但未产出蒙版文件：${outPath}` };
   }
-  let size = 0;
-  try {
-    size = statSync(outPath).size;
-  } catch { /* 读取失败按 0 处理 */ }
+  const size = (await adapterFileStat(outPath))?.size || 0;
   if (size <= 0) {
     return { ok: false, status: 500, error: `蒙版文件为空（0 字节）：${outPath}` };
   }
@@ -723,7 +740,15 @@ export async function installMatteModel(
     return { ok: false, error: `未知模型：${id}（可选：${Object.keys(MATTE_MODELS).join(' / ')}）` };
   }
   const dir = opts.modelDir ?? matteModelDir();
-  const target = path.join(dir, spec.fileHint);
+  const target = joinAnyPath(dir, spec.fileHint);
+  if (currentDeviceExecution()?.capabilities.filesystem || isHostedNetworkProfile(getExecutionProfile())) {
+    return {
+      ok: false,
+      error: '网络版不会把模型下载写入 Web 后端宿主机；请在绑定本机壳的目录中手动放置模型，或使用本地桌面版下载。',
+      manualPath: target,
+      guidance: [`模型目录：${dir}`],
+    };
+  }
 
   try {
     const st = statSync(target);

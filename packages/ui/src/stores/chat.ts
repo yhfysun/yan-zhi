@@ -1936,11 +1936,10 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
     }
   }
 
-  /** 非当前会话的消息驻留上限（B2，2026-10-13，内存治理）。
-   *  后台会话的消息数组只保留尾部这么多条：流式期间消息照常追加（SSE 在写尾部，
-   *  裁剪只丢头部旧条目），切回去时再按需向前翻页（loadMoreHistory）补。
-   *  ★ 只在"切走"时裁 —— 当前会话不裁（视图正渲染它，裁了会闪）。 */
-  const MESSAGE_RESIDENCY_LIMIT = 200;
+  /** 后台运行中会话的消息驻留上限（内存治理）。
+   *  流式期间消息照常追加，但只保留尾部这么多条；任务结束后切走会释放整份冷缓存，
+   *  切回去时由 loadMessages 重新取最近一页，再按需向前翻页。 */
+  const BACKGROUND_MESSAGE_RESIDENCY_LIMIT = 200;
   /** 当前会话的消息驻留上限（2026-10-19，修「长会话把渲染进程主线程压死」）。
    *  实测：同一会话开了一整天、累积 1423 条消息（18 轮）后，流式 flush 每 160ms
    *  重算/重渲整棵列表，渲染进程主线程被占死（CDP Runtime.evaluate 8s 无响应），
@@ -1953,31 +1952,38 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
     chatAtBottom = v;
   }
   function trimCurrentResidency(convId: string): void {
-    // 只裁"当前正在看的会话"；后台会话由 pruneMessageResidency 在切走时裁到 200 条
-    if (convId !== currentConvId.value) return;
-    if (!chatAtBottom) return;
+    const isCurrent = convId === currentConvId.value;
+    // 用户正在向上翻当前会话时不能抽走其头部；后台会话不受当前滚动位置影响。
+    if (isCurrent && !chatAtBottom) return;
     const arr = messagesByConv.value[convId];
-    if (!arr || arr.length <= CURRENT_MESSAGE_RESIDENCY_LIMIT) return;
+    const limit = isCurrent ? CURRENT_MESSAGE_RESIDENCY_LIMIT : BACKGROUND_MESSAGE_RESIDENCY_LIMIT;
+    if (!arr || arr.length <= limit) return;
     // ★ 2026-10-24：裁剪必须保留最新一轮的轮头，且游标跟着新的头走（见 history-window.ts）。
     //   纯按条数切头部会把"用户刚发的任务"切走 ⇒ 视图里只剩隐式轮（用户实报
     //   「跑着跑着历史都没了？用户发出的任务也没了？」）；游标不同步则被裁的那段翻不回来。
-    const from = trimStartIndex(arr, CURRENT_MESSAGE_RESIDENCY_LIMIT);
+    const from = trimStartIndex(arr, limit);
     if (from <= 0) return;
     const kept = arr.slice(from);
     messagesByConv.value[convId] = kept;
     syncPagingAfterTrim(historyPagingOf(convId), from, kept[0]);
   }
+  /** 释放一个不再驻留的会话消息缓存；服务端历史仍在，下次打开会按页重新加载。 */
+  function clearConversationMessageCache(convId: string): void {
+    delete messagesByConv.value[convId];
+    clearHistoryPaging(convId);
+    resetDetailCaches(convId);
+    delete roundMetaByConv.value[convId];
+  }
   function pruneMessageResidency(exceptConvId: string) {
     for (const convId of Object.keys(messagesByConv.value)) {
       if (convId === exceptConvId) continue;
-      const arr = messagesByConv.value[convId];
-      if (arr && arr.length > MESSAGE_RESIDENCY_LIMIT) {
-        const from = trimStartIndex(arr, MESSAGE_RESIDENCY_LIMIT);
-        if (from <= 0) continue;
-        const kept = arr.slice(from);
-        messagesByConv.value[convId] = kept;
-        // 裁剪后游标对齐到新的头：切回来向上翻页时取到的正是刚被移出内存的那一段
-        syncPagingAfterTrim(historyPagingOf(convId), from, kept[0]);
+      if (runningConvIds.value.has(convId)) {
+        // 并行运行中的后台会话仍需接收流式事件，只裁到较小的后台窗口。
+        trimCurrentResidency(convId);
+      } else {
+        // 非运行中的旧会话不再保留整份消息缓存。旧实现每个访问过的会话都驻留 200 条，
+        // 访问数百个会话后会变成十几万消息对象；切回时会重新走 loadMessages，不丢历史。
+        clearConversationMessageCache(convId);
       }
     }
   }
@@ -2257,11 +2263,29 @@ async function loadConversations(scope: 'active' | 'archived' | 'trashed' | 'all
    */
   function dropConvRuntime(id: string) {
     if (currentConvId.value === id) currentConvId.value = '';
-    delete messagesByConv.value[id];
+    clearConversationMessageCache(id);
     delete queuedByConv.value[id];
-    clearHistoryPaging(id);
-    resetDetailCaches(id);
-    delete roundMetaByConv.value[id];
+    dropPendingCards(id, '[会话已删除]');
+    unsubscribeConversationEvents(id);
+
+    const taskId = taskIds.get(id);
+    if (taskId) {
+      dropStreamState(taskId);
+      taskEventCounts.delete(taskId);
+    }
+    try { abortControllers.get(id)?.abort(); } catch { /* ignore */ }
+    abortControllers.delete(id);
+    taskIds.delete(id);
+    runningConvIds.value.delete(id);
+    pausedConvIds.value.delete(id);
+    delete runStatsByConv.value[id];
+    stopGoalPoll(id);
+    delete goalByConv.value[id];
+
+    clearBrowserTaskActive(id);
+    clearBrowserExecution(id);
+    clearAgentOpenedTabs(id);
+    agentAnchoredTabs.delete(id);
     plansByConv.value = removePlan(plansByConv.value, id);
     if (browserSubPlansByConv.value[id]) {
       const next = { ...browserSubPlansByConv.value };
@@ -4214,6 +4238,8 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
   const conversationSseAborts = new Map<string, AbortController>();
   /** 是否已就该会话建立过会话级订阅（避免重复挂；切会话时复用） */
   const conversationSseSubscribed = new Set<string>();
+  /** 长运行期间访问很多会话时只保留最近 24 个会话订阅；运行中/当前会话不淘汰。 */
+  const MAX_CONVERSATION_SUBSCRIPTIONS = 24;
 
   /**
    * 订阅会话级事件总线（长活，断线自动重订）。
@@ -4227,10 +4253,28 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
    */
   async function subscribeConversationEvents(convId: string): Promise<void> {
     if (!isServerMode() || !convId) return;
-    if (conversationSseSubscribed.has(convId)) return;
+    if (conversationSseSubscribed.has(convId)) {
+      // 命中即刷新 LRU 顺序，避免活跃会话被旧会话挤出。
+      const existing = conversationSseAborts.get(convId);
+      if (existing) {
+        conversationSseAborts.delete(convId);
+        conversationSseAborts.set(convId, existing);
+      }
+      return;
+    }
     conversationSseSubscribed.add(convId);
     const ac = new AbortController();
     conversationSseAborts.set(convId, ac);
+    while (conversationSseAborts.size > MAX_CONVERSATION_SUBSCRIPTIONS) {
+      let victim = '';
+      for (const cid of conversationSseAborts.keys()) {
+        if (cid === convId || cid === currentConvId.value || runningConvIds.value.has(cid)) continue;
+        victim = cid;
+        break;
+      }
+      if (!victim) break;
+      unsubscribeConversationEvents(victim);
+    }
 
     // 事件处理：与原 SSE 版逐字同义（message:added 补漏 / 标题生成 / 终态清运行态），全幂等。
     const unsubConv = onConvEvent((cid, event) => {
@@ -4260,6 +4304,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
             subAgentDepth: msg.subAgentDepth,
             createdAt: msg.createdAt || Date.now(),
           } as any);
+          trimCurrentResidency(convId);
         }
         return;
       }
@@ -4300,23 +4345,39 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
       }
     });
 
-    // 初订 + 断线重订：指数退避 0.5s → 5s 封顶（与原 SSE 会话流同口径），直到成功或被退订
-    const resubscribe = async (): Promise<void> => {
-      let attempt = 0;
-      for (;;) {
-        if (ac.signal.aborted) return;
-        try {
-          await requestChatWs('subscribe_conversation', { conversationId: convId });
-          return;
-        } catch {
-          if (ac.signal.aborted) return;
-          attempt++;
-          const delay = Math.min(500 * Math.pow(2, Math.min(attempt, 4)), 5000);
-          // ★ 可观测：重订是"推送通道健康度"的唯一线索（首页打开后若一直刷这条，说明通道有问题）
-          console.warn(`[Chat] 会话级 WS 订阅失败，第 ${attempt} 次重试（${delay}ms 后）conv=${convId}`);
-          await new Promise((r) => { const t = setTimeout(r, delay); ac.signal.addEventListener('abort', () => { clearTimeout(t); r(null); }, { once: true }); });
+    // 初订 + 断线重订：指数退避 0.5s → 5s 封顶（与原 SSE 会话流同口径），直到成功或被退订。
+    // ★ single-flight：每次 WS 断开只允许存在一条重订循环。旧实现每个 onclose 都再启动
+    //   一个死循环；连接连续失败时循环数随断线次数线性增长，最终把内存和日志一起打爆。
+    let resubscribePromise: Promise<void> | null = null;
+    const waitRetry = (delay: number): Promise<void> => new Promise((resolve) => {
+      if (ac.signal.aborted) { resolve(); return; }
+      const t = setTimeout(() => { ac.signal.removeEventListener('abort', onAbort); resolve(); }, delay);
+      const onAbort = () => { clearTimeout(t); resolve(); };
+      ac.signal.addEventListener('abort', onAbort, { once: true });
+    });
+    const resubscribe = (): Promise<void> => {
+      if (ac.signal.aborted) return Promise.resolve();
+      if (resubscribePromise) return resubscribePromise;
+      const run = (async () => {
+        let attempt = 0;
+        while (!ac.signal.aborted) {
+          try {
+            await requestChatWs('subscribe_conversation', { conversationId: convId });
+            return;
+          } catch {
+            if (ac.signal.aborted) return;
+            attempt++;
+            const delay = Math.min(500 * Math.pow(2, Math.min(attempt, 4)), 5000);
+            // 保留首次与阶梯节点日志，避免永久断网时每 5 秒刷一条把 DevTools 撑爆。
+            if (attempt === 1 || attempt === 5 || attempt % 12 === 0) {
+              console.warn(`[Chat] 会话级 WS 订阅失败，第 ${attempt} 次重试（${delay}ms 后）conv=${convId}`);
+            }
+            await waitRetry(delay);
+          }
         }
-      }
+      })();
+      resubscribePromise = run.finally(() => { resubscribePromise = null; });
+      return resubscribePromise;
     };
     // WS 断开 → 服务端订阅已释放 → socket 重连后必须重挂订阅
     const unsubClose = onChatWsClose(() => { if (!ac.signal.aborted) void resubscribe(); });

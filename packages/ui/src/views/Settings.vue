@@ -68,7 +68,7 @@
             </div>
           </SettingRow>
           <!-- 远程服务器地址只属于轻量壳；完整桌面版必须连接随包后端。 -->
-          <SettingRow v-if="isShellMode" label="服务器地址" tip="轻量壳连接的 yan-zhi 后端服务，修改后保存并自动刷新生效" tip-after>
+          <SettingRow v-if="isShellMode" label="服务器地址" tip="网络版客户端连接的言智后端服务，修改后保存并自动刷新生效" tip-after>
             <div class="server-base-row">
               <el-input v-model="serverBaseDraft" placeholder="http://192.168.1.100:3001（本地可留空）" clearable style="width: 280px" />
               <el-button size="small" :type="serverBaseDirty ? 'primary' : 'default'" :disabled="!serverBaseDirty" @click="saveServerBaseSetting">保存</el-button>
@@ -780,7 +780,7 @@
       <!-- 共享服务（2026-11-08）：仅 Electron 完整版（有本机后端）可见 —— 壳/Web/移动端不显示 -->
       <el-tab-pane v-if="(!embedded || isPaneMode) && isDesktopHost" label="共享服务" name="shared" lazy>
         <div class="lan-section">
-          <p class="lan-tip">把本机当共享主机：同事安装轻量壳（下方导出）后连到本机后端使用，聊天/远控等功能与本机一致，数据存在本机、按账号隔离。</p>
+          <p class="lan-tip">把本机当共享主机：同事安装网络版客户端（下方导出）后连到本机后端使用，聊天/远控等功能与本机一致，数据存在本机、按账号隔离。</p>
           <div class="shared-row">
             <div class="shared-row-main">
               <div>共享服务模式</div>
@@ -813,15 +813,15 @@
           </div>
         </div>
         <div class="lan-section" style="margin-top: 16px">
-          <p class="lan-tip">导出轻量壳安装包：生成不含后端的壳包（内置上方地址），发给同事解压后运行 yan-zhi.exe 即可。同事机器上的浏览器自动化、电脑使用等能力会回连到同事自己的机器执行；文件与数据保存在本机。</p>
+          <p class="lan-tip">导出网络版客户端：生成不含本地后端的轻量客户端（内置上方地址），发给同事解压后运行即可。同事机器上的浏览器自动化、电脑使用等能力会回连到同事自己的机器执行；文件与数据保存在本机。</p>
           <div class="shared-row">
             <div class="shared-row-main">
-              <div>后端地址（烘焙进壳包）</div>
+              <div>后端地址（内置到网络版客户端）</div>
               <el-input v-model="exportBaseDraft" size="small" style="width: 240px; margin-top: 6px" placeholder="http://192.168.x.x:3001" />
             </div>
           </div>
           <div style="display: flex; align-items: center; gap: 10px; margin-top: 10px">
-            <el-button type="primary" :loading="exporting" @click="startExport">导出壳安装包</el-button>
+            <el-button type="primary" :loading="exporting" @click="startExport">导出网络版客户端</el-button>
             <el-button v-if="lastExportPath" @click="openExported">打开所在文件夹</el-button>
           </div>
           <div v-if="exporting && exportProgress" style="margin-top: 10px">
@@ -2490,7 +2490,7 @@ async function startExport() {
     if (r?.ok) {
       lastExportPath.value = String(r.outputPath || '');
       exportResultMsg.value = `导出完成：${r.outputPath}${r.warning ? `（${r.warning}）` : ''}`;
-      ElMessage.success('壳安装包导出完成');
+      ElMessage.success('网络版客户端导出完成');
     } else {
       exportResultMsg.value = r?.error || '导出失败';
       ElMessage.error(exportResultMsg.value);
@@ -3286,4 +3286,49 @@ onMounted(async () => {
 .server-base-row { display: flex; align-items: center; gap: 8px; }
 .account-name { font-size: 13px; color: var(--el-text-color-regular); min-width: 80px; }
 
+</style>
+
+<style>
+/* 移动端设置二级页：SettingRow 默认的 160px 左标签改成上标签，所有固定宽度控件随列宽收缩。 */
+.platform-mobile .mps .settings-form .setting-row {
+  flex-direction: column;
+  gap: 6px;
+}
+.platform-mobile .mps .settings-form .setting-row-label {
+  width: 100%;
+  padding-right: 0;
+  line-height: 1.4;
+  text-align: left;
+}
+.platform-mobile .mps .settings-form .setting-row-body,
+.platform-mobile .mps .settings-form .setting-row-content {
+  width: 100%;
+}
+.platform-mobile .mps .settings-form .setting-row-content > .el-select,
+.platform-mobile .mps .settings-form .setting-row-content > .el-input,
+.platform-mobile .mps .settings-form .setting-row-content > .el-input-number,
+.platform-mobile .mps .settings-form .setting-row-content > .el-autocomplete {
+  width: 100% !important;
+  max-width: 100%;
+}
+.platform-mobile .mps .settings-form .el-radio-group {
+  max-width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+}
+.platform-mobile .mps .connect-url-box {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.platform-mobile .mps .connect-url-box code {
+  min-width: 0;
+  flex: 1 1 140px;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+.platform-mobile .mps .server-base-row { flex-wrap: wrap; }
+.platform-mobile .mps .server-base-row .el-input {
+  width: 100% !important;
+  max-width: 100%;
+}
 </style>

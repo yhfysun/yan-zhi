@@ -11,9 +11,10 @@
  *   supersession：路由行为用「同库建表 + import 真路由模块」验证 PATCH 路径）。
  *
  * 覆盖面：
- *   - shouldGenerateTitle 四态判据（auto ✓ / llm ✗ / user ✗ / NULL(存量) ✗）
+ *   - shouldGenerateTitle 状态判据（auto ✓ / generating ✗ / llm ✗ / failed ✗ / user ✗ / NULL(存量/固定) ✗）
  *   - ★ CAS 竞态：生成期间用户改名（title_source→'user'）→ UPDATE 不命中 → 标题不被覆盖
- *   - 失败回退：chatViaRow 抛错 → 标题保留原值且 title_source 仍 'auto'（下次重试）
+ *   - 一次性语义（2026-12-17）：chatViaRow 抛错 / 返回空 → 标题保留原值且 title_source 落 'failed'，
+ *     ★ 后续发送（再次调用）绝不重试；非首个任务（llm_task 已有 >1 条）不补生成
  *   - sanitizeTitle：引号/前缀/多行/截断/空输出
  *   - collectTitleMaterial：条数上限 / 总量上限 / 非法 role 过滤
  *   - 路由：POST 写 'auto'；PATCH title 强制置 'user'（服务端收口，前端伪造不了）
@@ -45,6 +46,7 @@ vi.mock('../src/auth.js', () => ({
     req.user = { userId: hoisted.testUser };
     next();
   },
+  isLoopbackRequest: () => true,
 }));
 
 // ★ 核心桩：chatViaRow 返回可控行为（成功返回标题文本 / 抛错模拟失败）
@@ -69,7 +71,7 @@ function createTables(): void {
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, title TEXT, title_source TEXT,
       agent_id TEXT, platform_id TEXT, model_id TEXT, space_id TEXT,
       mcp_servers_json TEXT DEFAULT '[]', skill_ids_json TEXT DEFAULT '[]',
-      pinned INTEGER DEFAULT 0, permission_mode TEXT, mode TEXT,
+      pinned INTEGER DEFAULT 0, permission_mode TEXT, execution_profile TEXT, mode TEXT,
       -- 多模式归属（2026-12-13）：POST INSERT 会写 modes_json，缺列 = no such column = 500
       modes_json TEXT,
       task_type TEXT,
@@ -85,6 +87,11 @@ function createTables(): void {
     CREATE TABLE IF NOT EXISTS message (
       id TEXT PRIMARY KEY, conversation_id TEXT NOT NULL, user_id TEXT NOT NULL,
       role TEXT NOT NULL, content TEXT, created_at INTEGER NOT NULL
+    );
+    -- 首个任务判据（2026-12-17）：generateTitleFor 查 llm_task 行数确认仍是首个任务
+    CREATE TABLE IF NOT EXISTS llm_task (
+      id TEXT PRIMARY KEY, conversation_id TEXT, user_id TEXT, status TEXT,
+      created_at INTEGER DEFAULT 0, updated_at INTEGER DEFAULT 0
     );
     -- 路由 POST 用（默认智能体解析）；loadModelRow 回退查询用（本测试都命中不了行，但表必须在）
     CREATE TABLE IF NOT EXISTS agent (id TEXT PRIMARY KEY, user_id TEXT, is_public INTEGER DEFAULT 0);
@@ -125,6 +132,11 @@ function seedMsg(id: string, convId: string, role: string, content: string, crea
     .run(id, convId, hoisted.testUser, role, content, createdAt);
 }
 
+function seedTask(id: string, convId: string): void {
+  conn.prepare('INSERT INTO llm_task (id, conversation_id, user_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, convId, hoisted.testUser, 'completed', Date.now(), Date.now());
+}
+
 function getConv(id: string): any {
   return conn.prepare('SELECT * FROM conversation WHERE id = ?').get(id);
 }
@@ -137,7 +149,7 @@ beforeAll(() => {
   hoisted.chatViaRowMock.mockResolvedValue({ content: '"标题：帮我把数据导出成Excel"', tokens: 10 });
 });
 
-describe('shouldGenerateTitle · title_source 四态判据', () => {
+describe('shouldGenerateTitle · title_source 状态判据', () => {
   it("title_source='auto' → 允许生成", () => {
     seedConv('c_auto', 'auto');
     expect(shouldGenerateTitle('c_auto')).toBe(true);
@@ -149,6 +161,14 @@ describe('shouldGenerateTitle · title_source 四态判据', () => {
   it("title_source='user'（用户手动改名）→ 永不覆盖", () => {
     seedConv('c_user', 'user');
     expect(shouldGenerateTitle('c_user')).toBe(false);
+  });
+  it("title_source='failed'（尝试过但失败）→ 不再生成", () => {
+    seedConv('c_failed', 'failed');
+    expect(shouldGenerateTitle('c_failed')).toBe(false);
+  });
+  it("title_source='generating'（已占位/生成中）→ 不再生成", () => {
+    seedConv('c_generating', 'generating');
+    expect(shouldGenerateTitle('c_generating')).toBe(false);
   });
   it('title_source=NULL（存量会话）→ 行为不变不生成', () => {
     seedConv('c_legacy', null);
@@ -257,7 +277,7 @@ describe('generateTitleFor · 端到端（真库 + CAS）', () => {
     expect(row.title_source).toBe('user'); // 未被洗成 llm
   });
 
-  it('LLM 失败 → 静默保留原标题，title_source 仍 auto（下次重试）', async () => {
+  it('★★★ LLM 失败 → 静默保留原标题，title_source 落 failed；之后发送新任务也绝不重试（用户实报回归）', async () => {
     seedConv('c_fail', 'auto', '原标题');
     seedMsg('f1', 'c_fail', 'user', '内容', 1000);
     hoisted.chatViaRowMock.mockRejectedValueOnce(new Error('timeout'));
@@ -266,10 +286,20 @@ describe('generateTitleFor · 端到端（真库 + CAS）', () => {
 
     const row = getConv('c_fail');
     expect(row.title).toBe('原标题');
-    expect(row.title_source).toBe('auto');
+    expect(row.title_source).toBe('failed');
+
+    // 模拟用户之后又发了几条任务（消息变多、任务变多）：仍不得重新生成标题
+    seedMsg('f2', 'c_fail', 'user', '另一件完全不相关的事', 2000);
+    seedMsg('f3', 'c_fail', 'assistant', '好的', 2001);
+    seedTask('t_fail_1', 'c_fail');
+    hoisted.chatViaRowMock.mockClear();
+    await generateTitleFor('c_fail', hoisted.testUser);
+    expect(hoisted.chatViaRowMock).not.toHaveBeenCalled();
+    expect(getConv('c_fail').title).toBe('原标题');
+    expect(getConv('c_fail').title_source).toBe('failed');
   });
 
-  it('LLM 返回空白 → 不写库不回调', async () => {
+  it('★ LLM 返回空白 → 不写库不回调，title_source 落 failed 且不再重试', async () => {
     seedConv('c_blank', 'auto', '原标题B');
     seedMsg('b1', 'c_blank', 'user', '内容', 1000);
     hoisted.chatViaRowMock.mockResolvedValueOnce({ content: '  \n  ', tokens: 1 });
@@ -277,7 +307,26 @@ describe('generateTitleFor · 端到端（真库 + CAS）', () => {
     await generateTitleFor('c_blank', hoisted.testUser);
 
     expect(getConv('c_blank').title).toBe('原标题B');
-    expect(getConv('c_blank').title_source).toBe('auto');
+    expect(getConv('c_blank').title_source).toBe('failed');
+
+    hoisted.chatViaRowMock.mockClear();
+    await generateTitleFor('c_blank', hoisted.testUser);
+    expect(hoisted.chatViaRowMock).not.toHaveBeenCalled();
+  });
+
+  it('★ 非首个任务（llm_task 已有两条任务）→ 不补生成标题，落 failed 终态', async () => {
+    seedConv('c_second', 'auto', '首条消息生成的标题');
+    seedMsg('s1', 'c_second', 'user', '第一件事', 1000);
+    seedMsg('s2', 'c_second', 'assistant', '完成', 1001);
+    seedTask('t_second_1', 'c_second');
+    seedTask('t_second_2', 'c_second');
+    hoisted.chatViaRowMock.mockClear();
+
+    await generateTitleFor('c_second', hoisted.testUser);
+
+    expect(hoisted.chatViaRowMock).not.toHaveBeenCalled();
+    expect(getConv('c_second').title).toBe('首条消息生成的标题');
+    expect(getConv('c_second').title_source).toBe('failed');
   });
 
   it('无素材（空会话）→ 不调 LLM', async () => {

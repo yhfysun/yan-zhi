@@ -1,14 +1,43 @@
 // Auth Store：用户登录/注册/状态
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
-import { api, setToken, isLocalClient } from '../api/client';
+import { api, setToken, isLocalClient, getWorkspaceId, setWorkspaceId } from '../api/client';
 import { waitForBackend } from '../api/backend-ready';
 import { setPermittedModes, allModeDefs } from './mode';
 
 export interface UserInfo {
   id: string;
   username: string;
+  displayName?: string;
   email: string | null;
+  phone?: string | null;
+  emailVerified?: boolean;
+  phoneVerified?: boolean;
+  created_at?: number;
+}
+
+export interface WorkspaceInfo {
+  id: string;
+  slug: string;
+  name: string;
+  logoUrl?: string;
+  primaryColor?: string;
+  loginTitle?: string;
+  loginSubtitle?: string;
+  supportContact?: string;
+  enabledModules?: string[];
+  role?: 'super_admin' | 'tenant_admin' | 'member';
+}
+
+export interface RegisterPayload {
+  username: string;
+  displayName: string;
+  password: string;
+  method: 'email' | 'phone';
+  email?: string;
+  phone?: string;
+  code?: string;
+  inviteCode?: string;
 }
 
 export const useAuthStore = defineStore('auth', () => {
@@ -18,10 +47,18 @@ export const useAuthStore = defineStore('auth', () => {
 
   // ===== 服务鉴权状态（multi 模式 = 后端作为共享服务，远程连接必须登录） =====
   const authMode = ref<'guest' | 'multi'>('guest');
+  const productMode = ref<'enterprise' | 'personal'>('enterprise');
   const authRequired = ref(false);
   const setupRequired = ref(false);
+  const registrationEnabled = ref(true);
+  const emailVerificationEnabled = ref(false);
   const permissions = ref<string[]>([]);
   const isAdmin = ref(false);
+  const isSuperAdmin = ref(false);
+  const isTenantAdmin = ref(false);
+  const workspaceRole = ref<'' | 'super_admin' | 'tenant_admin' | 'member'>('');
+  const workspace = ref<WorkspaceInfo | null>(null);
+  const workspaces = ref<WorkspaceInfo[]>([]);
   /** 首次登录未改密码（默认管理员）：true 时登录页弹出强制改密表单（2026-11-01） */
   const mustChangePassword = ref(false);
   const statusLoaded = ref(false);
@@ -42,11 +79,21 @@ export const useAuthStore = defineStore('auth', () => {
   /** 拉取 /auth/status（幂等可重复调；失败按 guest 处理，不阻断启动）。 */
   async function fetchStatus(): Promise<void> {
     try {
-      const result = await api.get<{ mode: 'guest' | 'multi'; authRequired: boolean; setupRequired: boolean }>('/auth/status');
+      const result = await api.get<{
+        mode: 'guest' | 'multi';
+        productMode?: 'enterprise' | 'personal';
+        authRequired: boolean;
+        setupRequired: boolean;
+        registrationEnabled?: boolean;
+        emailVerificationEnabled?: boolean;
+      }>('/auth/status');
       if ('data' in result) {
         authMode.value = result.data.mode;
+        productMode.value = result.data.productMode || 'enterprise';
         authRequired.value = !!result.data.authRequired;
         setupRequired.value = !!result.data.setupRequired;
+        registrationEnabled.value = result.data.registrationEnabled !== false;
+        emailVerificationEnabled.value = !!result.data.emailVerificationEnabled;
       }
     } catch { /* 后端未就绪等，保持默认 guest */ }
     statusLoaded.value = true;
@@ -134,7 +181,7 @@ export const useAuthStore = defineStore('auth', () => {
       //   移动端 `user` 恒为 null → App.vue 移动顶栏 / ChatTopbar 的「未登录 → 登录」
       //   v-else 分支**稳定渲染**，用户看到的就是「移动端要我登录」（而 Web 端才是真有
       //   登录需求的那一端）。判据：本地自带身份 ≠ 用户登录态。
-      if (isLocalClient) {
+      if (isLocalClient && productMode.value !== 'personal') {
         const guest = await api.post<{ token: string; user: UserInfo }>('/auth/guest');
         if ('data' in guest) {
           setToken(guest.data.token);
@@ -144,16 +191,38 @@ export const useAuthStore = defineStore('auth', () => {
         //   首次启动（无旧 token）也必须走一遍 me —— 否则 permissions 恒空，
         //   管理菜单 / 共享开关 / 账号区全都静默不显示（"功能存在但不可发现"）。
         //   非本地客户端（Web）无 token 仍直接返回：未登录状态无权限语义，交给路由守卫。
-      } else {
+      } else if (productMode.value !== 'personal') {
         return;
       }
     }
     loading.value = true;
-    const result = await api.get<{ user: UserInfo; isAdmin?: boolean; permissions?: string[]; authMode?: 'guest' | 'multi' }>('/auth/me');
+    const result = await api.get<{
+      user: UserInfo;
+      isAdmin?: boolean;
+      isSuperAdmin?: boolean;
+      isTenantAdmin?: boolean;
+      role?: WorkspaceInfo['role'];
+      productMode?: 'enterprise' | 'personal';
+      permissions?: string[];
+      authMode?: 'guest' | 'multi';
+      workspace?: WorkspaceInfo | null;
+      workspaces?: WorkspaceInfo[];
+    }>('/auth/me');
     loading.value = false;
     if ('data' in result) {
       user.value = result.data.user;
       isAdmin.value = !!result.data.isAdmin;
+      isSuperAdmin.value = !!result.data.isSuperAdmin;
+      isTenantAdmin.value = !!result.data.isTenantAdmin;
+      workspaceRole.value = result.data.role || '';
+      productMode.value = result.data.productMode || productMode.value;
+      workspace.value = result.data.workspace || null;
+      workspaces.value = result.data.workspaces || [];
+      if (workspace.value?.id) {
+        const stored = getWorkspaceId();
+        const valid = workspaces.value.some((w) => w.id === stored);
+        setWorkspaceId(valid ? stored : workspace.value.id);
+      }
       permissions.value = result.data.permissions || [];
       if (result.data.authMode) authMode.value = result.data.authMode;
       mustChangePassword.value = !!(result.data as any).mustChangePassword;
@@ -174,7 +243,12 @@ export const useAuthStore = defineStore('auth', () => {
   async function login(username: string, password: string): Promise<boolean> {
     error.value = '';
     loading.value = true;
-    const result = await api.post<{ token: string; user: UserInfo }>('/auth/login', { username, password });
+    const result = await api.post<{
+      token: string;
+      user: UserInfo;
+      workspace?: WorkspaceInfo | null;
+      workspaces?: WorkspaceInfo[];
+    }>('/auth/login', { username, password });
     loading.value = false;
     if ('error' in result) {
       error.value = result.error;
@@ -182,14 +256,17 @@ export const useAuthStore = defineStore('auth', () => {
     }
     setToken(result.data.token);
     user.value = result.data.user;
+    if (result.data.workspace?.id) setWorkspaceId(result.data.workspace.id);
+    workspace.value = result.data.workspace || null;
+    workspaces.value = result.data.workspaces || [];
     mustChangePassword.value = !!(result.data as any).mustChangePassword;
     return true;
   }
 
-  async function register(username: string, password: string, email?: string): Promise<boolean> {
+  async function register(payload: RegisterPayload): Promise<boolean> {
     error.value = '';
     loading.value = true;
-    const result = await api.post<{ token: string; user: UserInfo }>('/auth/register', { username, password, email });
+    const result = await api.post<{ token: string; user: UserInfo; workspace?: WorkspaceInfo | null; workspaces?: WorkspaceInfo[] }>('/auth/register', payload);
     loading.value = false;
     if ('error' in result) {
       error.value = result.error;
@@ -197,7 +274,27 @@ export const useAuthStore = defineStore('auth', () => {
     }
     setToken(result.data.token);
     user.value = result.data.user;
+    if (result.data.workspace?.id) setWorkspaceId(result.data.workspace.id);
+    workspace.value = result.data.workspace || null;
+    workspaces.value = result.data.workspaces || [];
     return true;
+  }
+
+  function switchWorkspace(id: string): void {
+    if (!id) return;
+    setWorkspaceId(id);
+    workspace.value = workspaces.value.find((item) => item.id === id) || workspace.value;
+  }
+
+  /** 企业管理员保存品牌后即时刷新当前界面，避免必须整页刷新才看到新 Logo 和名称。 */
+  function updateWorkspaceInfo(patch: Partial<WorkspaceInfo> & { id: string }): void {
+    if (!patch.id) return;
+    if (workspace.value?.id === patch.id) {
+      workspace.value = { ...workspace.value, ...patch };
+    }
+    workspaces.value = workspaces.value.map((item) =>
+      item.id === patch.id ? { ...item, ...patch } : item,
+    );
   }
 
   function logout() {
@@ -205,6 +302,12 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null;
     permissions.value = [];
     isAdmin.value = false;
+    isSuperAdmin.value = false;
+    isTenantAdmin.value = false;
+    workspaceRole.value = '';
+    workspace.value = null;
+    workspaces.value = [];
+    setWorkspaceId(null);
     mustChangePassword.value = false;
     setPermittedModes(null);
   }
@@ -217,9 +320,12 @@ export const useAuthStore = defineStore('auth', () => {
     return permissions.value.some((p) => key.startsWith(p + '.'));
   }
 
+  const isPersonalEdition = computed(() => productMode.value === 'personal');
+
   return {
     user, loading, error, isLoggedIn, isGuest, useServerApi,
-    authMode, authRequired, setupRequired, permissions, isAdmin, statusLoaded,
-    fetchStatus, setupAdmin, loadUser, login, register, logout, hasPermission, mustChangePassword,
+    authMode, productMode, isPersonalEdition, authRequired, setupRequired, registrationEnabled, emailVerificationEnabled,
+    permissions, isAdmin, isSuperAdmin, isTenantAdmin, workspaceRole, workspace, workspaces, statusLoaded,
+    fetchStatus, setupAdmin, loadUser, login, register, logout, switchWorkspace, updateWorkspaceInfo, hasPermission, mustChangePassword,
   };
 });

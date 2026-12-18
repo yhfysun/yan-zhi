@@ -177,7 +177,7 @@ describe('LearningV2', () => {
     }
     expect(css).toMatch(/\.lv2 \{[^}]*background: transparent;/);
     expect(css).toMatch(/\.lv2-subjects \{[^}]*backdrop-filter: blur\(18px\)/);
-    expect(css).toMatch(/\.lv2-workspace \{[^}]*background: transparent;/);
+    expect(css).toMatch(/\.lv2-workspace \{[^}]*background: var\(--color-bg/);
     expect(appSource).toMatch(/\.app-shell\.is-learning \{[^}]*background: transparent !important;/);
     expect(css).toMatch(/\.lv2 \{[^}]*grid-template-rows: minmax\(0, 1fr\);/);
     expect(css).toMatch(/\.lv2-subjects \{[^}]*height: 100%;[^}]*min-height: 0;[^}]*overflow: hidden;/);
@@ -294,9 +294,28 @@ describe('LearningV2', () => {
     expect(css).not.toMatch(/\.lv2-pages button\.active \{[^}]*background: #17211e;/);
     expect(css).toMatch(/\.lv2-pages button\.active::after \{[^}]*background: currentColor;/);
     expect(css).toMatch(/html\[data-skin="on"\] \.lv2 \.lv2-pages button\.active \{[^}]*color: var\(--lv2-accent\);/);
-    expect(css).toMatch(/\.lv2-session-practice-layout \{[^}]*grid-template-columns: 240px minmax\(0, 1fr\);/);
+    expect(css).toMatch(/\.lv2-session-practice-layout \{[^}]*grid-template-columns: 300px minmax\(0, 1fr\);/);
     expect(css).toMatch(/\.lv2-session-stage-rail \{[^}]*overflow-y: auto;[^}]*border: 1px solid #d7ddd7;/);
     expect(css).toMatch(/\.lv2-lesson-notes > header \{[^}]*padding: 0 0 10px 32px;/);
+  });
+
+  it('fills overview, practice and studio workspaces instead of leaving large empty gutters', () => {
+    const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
+    const studioCss = readFileSync(resolve(__dirname, '../components/learning/v2/LearningPracticeStudio.css'), 'utf8');
+    const view = readFileSync(resolve(__dirname, 'LearningV2.vue'), 'utf8');
+
+    expect(view).toContain('class="lv2-overview"');
+    expect(view).toContain('class="lv2-continue-progress"');
+    expect(view).toContain('class="lv2-overview-tracks"');
+    expect(view).toContain('class="lv2-overview-review"');
+    expect(css).toMatch(/\.lv2-session-practice-layout \{[^}]*width: 100%;[^}]*grid-template-columns: 300px minmax\(0, 1fr\);/s);
+    expect(css).not.toMatch(/\.lv2-session-practice-layout \{[^}]*min\(1320px/s);
+    expect(css).toMatch(/\.lv2-session-stage-layout \{[^}]*width: 100%;[^}]*height: 100%;[^}]*grid-template-columns: 300px minmax\(0, 1fr\);/s);
+    expect(css).toMatch(/\.lv2-session-stage-rail \{[^}]*height: 100%;[^}]*overflow-y: auto;/s);
+    expect(css).toMatch(/\.lv2-session-practice-surface \.lv2-quiz > button:not\(:last-child\) \{[^}]*min-height: 62px;[^}]*font-size: 14px;/s);
+    expect(css).toMatch(/\.lv2-session-practice-surface \.lv2-quiz-actions \{[^}]*margin-top: auto;/s);
+    expect(studioCss).toMatch(/\.lv2-generic-capture textarea \{[^}]*min-height: 140px;[^}]*font-size: 14px;/s);
+    expect(studioCss).toMatch(/\.lv2-studio-footer > button \{[^}]*min-height: 48px;/s);
   });
 
   it('keeps lesson speech and note actions on the same aligned control row', () => {
@@ -1069,6 +1088,61 @@ describe('LearningV2', () => {
     expect(sourceLabels.size).toBeGreaterThan(1);
   });
 
+  it('anchors the embedded question bank under its toggle as a real dropdown', async () => {
+    const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
+    const host = await mountPage();
+    (host.querySelector('[data-subject="party"]') as HTMLButtonElement).click();
+    await nextTick();
+    (host.querySelector('[data-page="practice"]') as HTMLButtonElement).click();
+    await nextTick();
+
+    expect(host.querySelector('.lv2.study-embedded')).toBeTruthy();
+    const wrap = host.querySelector('.lv2-quiz-bank-wrap') as HTMLElement;
+    const toggle = host.querySelector('.lv2-quiz-bank-toggle') as HTMLButtonElement;
+    const mask = host.querySelector('.lv2-question-sheet-mask') as HTMLElement;
+    const bank = host.querySelector('[data-quiz-bank]') as HTMLElement;
+    expect(wrap).toBeTruthy();
+    expect(wrap.contains(toggle)).toBe(true);
+    expect(wrap.contains(mask)).toBe(true);
+    expect(toggle.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(toggle.querySelector('.lv2-quiz-bank-chevron')).toBeTruthy();
+    expect(bank.getAttribute('aria-modal')).toBe('false');
+    expect(css).toMatch(/\.lv2-quiz-bank-wrap \{[^}]*position: relative;/s);
+    expect(css).toMatch(/\.lv2\.study-embedded \.lv2-question-sheet-mask \{[^}]*position: absolute;[\s\S]*?top: calc\(100% \+ 8px\);[\s\S]*?right: 0;/s);
+    expect(css).not.toMatch(/\.lv2\.study-embedded \.lv2-question-sheet-mask \{[^}]*inset: auto 0 0 0;/s);
+
+    toggle.click();
+    await nextTick();
+    expect(mask.style.display).not.toBe('none');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+
+    document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+    await nextTick();
+    expect(mask.style.display).toBe('none');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps the immersive toggle in the learning toolbar instead of over window controls', async () => {
+    const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
+    const desktopApp = readFileSync(resolve(__dirname, '../../../../apps/desktop/src/App.vue'), 'utf8');
+    const webApp = readFileSync(resolve(__dirname, '../../../../apps/web/src/App.vue'), 'utf8');
+    const host = await mountPage();
+    (host.querySelector('[data-page="practice"]') as HTMLButtonElement).click();
+    await nextTick();
+
+    const inlineToggle = host.querySelector('.lv2-pages .lv2-topbar-actions .lv2-immersive-toggle') as HTMLButtonElement;
+    expect(inlineToggle).toBeTruthy();
+    expect(css).not.toMatch(/\.lv2-immersive-toggle \{[^}]*position: fixed;[\s\S]*?top: 12px;/s);
+    expect(desktopApp).toMatch(/html\.yz-learning-study \.title-bar \{[^}]*display: none !important;/s);
+    expect(webApp).toMatch(/html\.yz-learning-study \.title-bar \{[^}]*display: none !important;/s);
+
+    inlineToggle.click();
+    await nextTick();
+    expect(host.querySelector('.lv2.study-full')).toBeTruthy();
+    expect(host.querySelector('.lv2-pages .lv2-immersive-toggle')).toBeNull();
+    expect(host.querySelector('[data-learning-session] .session-actions .lv2-immersive-toggle--session')).toBeTruthy();
+  });
+
   it('derives course progress labels from actual completion instead of catalog sample text', async () => {
     const host = await mountPage();
     (host.querySelector('[data-page="roadmap"]') as HTMLButtonElement).click();
@@ -1409,13 +1483,27 @@ describe('LearningV2', () => {
     expect(lesson).toBeTruthy();
     expect(root.hasAttribute('inert')).toBe(false);
     expect(root.hasAttribute('aria-hidden')).toBe(false);
+    // 2026-12-16 重设计：进入课时默认「嵌入态」——不再强制全屏，应用外壳（科目栏/页签/侧栏）保留。
+    expect(root.querySelector('.lv2.study-full')).toBeNull();
+    expect(root.querySelector('.lv2.study-embedded')).toBeTruthy();
+    expect(root.querySelector('.lv2-subjects')).toBeTruthy();
+    expect(document.documentElement.classList.contains('yz-learning-study')).toBe(false);
+
+    // 点右上「⛶ 沉浸」→ 全屏接管、隐藏外壳；再点回嵌入。
+    (root.querySelector('.lv2-immersive-toggle') as HTMLButtonElement).click();
+    await nextTick();
     expect(root.querySelector('.lv2.study-full')).toBeTruthy();
     expect(root.querySelector('.lv2-subjects')).toBeNull();
     expect(root.querySelector('.lv2-pages')).toBeNull();
     expect(document.documentElement.classList.contains('yz-learning-study')).toBe(true);
+
     const stages = [...root.querySelectorAll('[data-session-stage] .session-stage-name')]
       .map((item) => item.textContent?.trim());
     expect(stages).toEqual(['学习', '练习', '实践']);
+
+    (root.querySelector('.lv2-immersive-toggle') as HTMLButtonElement).click();
+    await nextTick();
+    expect(root.querySelector('.lv2.study-full')).toBeNull();
 
     const last = lesson.querySelector('footer button:last-child') as HTMLButtonElement;
     last.focus();
@@ -1480,31 +1568,20 @@ describe('LearningV2', () => {
     expect(document.body.querySelector('.ll-detail')?.textContent).toContain('仅书目登记');
   });
 
-  it('keeps the prototype desktop study rail with real progress and review cues', async () => {
+  it('drops the ugly right study-rail and lets the workspace fill a single column', async () => {
     const host = await mountPage();
 
     expect(host.querySelector('.lv2-brand')?.textContent).not.toContain('Learning V2');
-    expect(host.querySelector('.lv2-study-rail')?.textContent).toContain('今日目标');
-    expect(host.querySelector('.lv2-study-rail')?.textContent).toContain('掌握度');
-    expect(host.querySelector('.lv2-study-rail')?.textContent).toContain('最近记录');
-    expect(host.querySelectorAll('.lv2-study-rail .lv2-rail-plan button')).toHaveLength(3);
-  });
-
-  it('collapses and resizes the desktop study rail while remembering the choice', async () => {
-    const host = await mountPage();
-    const workspace = host.querySelector('.lv2-workspace') as HTMLElement;
-    const resizeHandle = host.querySelector('[aria-label="调整今日学习侧栏宽度"]') as HTMLElement;
-
-    expect(workspace.style.getPropertyValue('--lv2-study-rail-width')).toBe('216px');
-    resizeHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
-    await nextTick();
-    expect(workspace.style.getPropertyValue('--lv2-study-rail-width')).toBe('232px');
-
-    (host.querySelector('[aria-label="收起今日学习侧栏"]') as HTMLButtonElement).click();
-    await nextTick();
-    expect(workspace.style.getPropertyValue('--lv2-study-rail-width')).toBe('42px');
-    expect(host.querySelector('[aria-label="展开今日学习侧栏"]')).toBeTruthy();
-    expect(localStorage.getItem('yz.learning.v2.study-rail.v1')).toContain('"collapsed":true');
+    // 2026-12-16 用户实报右侧「今日概览」rail 丑、要求去掉：整块移除。
+    expect(host.querySelector('.lv2-study-rail')).toBeNull();
+    expect(host.querySelector('[aria-label="调整今日学习侧栏宽度"]')).toBeNull();
+    // 复习/计划入口仍在顶部「今日复习」页签。
+    expect([...host.querySelectorAll('.lv2-pages button')].some((b) => b.textContent?.includes('今日复习'))).toBe(true);
+    // workspace 不再为 rail 预留列宽。
+    const css = readFileSync(resolve(__dirname, 'learning-v2.css'), 'utf8');
+    const wsBlock = css.match(/\.lv2-workspace\s*\{([\s\S]*?)\}/)?.[1] || '';
+    expect(wsBlock).toMatch(/grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(wsBlock).not.toMatch(/--lv2-study-rail-width/);
   });
 
   it('uses a distinct mobile overview with one course picker, five tools and one primary action', async () => {
@@ -1806,14 +1883,16 @@ describe('LearningV2', () => {
     (host.querySelector('[data-page="practice"]') as HTMLButtonElement).click();
     await nextTick();
     expect(host.querySelector('.lv2-quiz')).toBeTruthy();
-    expect(document.documentElement.classList.contains('yz-learning-study')).toBe(true);
-    expect(host.querySelector('.lv2-subjects')).toBeNull();
+    // 2026-12-16：桌面端练习/实践/课时一律默认嵌入态——不再全屏接管，外壳保留。
+    expect(document.documentElement.classList.contains('yz-learning-study')).toBe(false);
+    expect(host.querySelector('.lv2-subjects')).toBeTruthy();
     expect(host.querySelector('[data-learning-session]')).toBeTruthy();
 
     (host.querySelector('[data-session-stage="learn"]') as HTMLButtonElement).click();
     await nextTick();
     expect(host.querySelector('.lv2-lesson.inline')).toBeTruthy();
-    expect(document.documentElement.classList.contains('yz-learning-study')).toBe(true);
+    // 2026-12-16：lesson 默认嵌入态——不再全屏接管，外壳保留；practice/studio 仍整页接管。
+    expect(host.querySelector('.lv2-subjects')).toBeTruthy();
   });
 
   it('exits practice and coach through the shared session escape path', async () => {
@@ -1837,9 +1916,15 @@ describe('LearningV2', () => {
     expect(host.querySelector('[data-learning-session]')).toBeNull();
   });
 
-  it('renders a textbook TOC on the overview and quick-navigation panes inside the lesson', async () => {
+  it('dedups the generic overview (no duplicate left TOC, one upnext nav) and keeps lesson quick-navigation panes', async () => {
     const host = await mountPage();
-    expect(host.querySelector('.lv2-textbook-toc')).toBeTruthy();
+    // 2026-12-16 总览去重：通用科目不再在 overview 重复渲染左侧教材目录树（课时目录归 roadmap），
+    // 中间 upnext 成为唯一课程导航。
+    expect(host.querySelector('.lv2-textbook-toc')).toBeNull();
+    expect(host.querySelector('.lv2-stats')).toBeNull();
+    expect(host.querySelector('.lv2-upnext')).toBeTruthy();
+    expect(host.querySelector('.lv2-overview-tracks .lv2-overview-track')).toBeTruthy();
+    expect(host.querySelectorAll('.lv2-overview-review-items button').length).toBeGreaterThan(0);
 
     (host.querySelector('.lv2-upnext button') as HTMLButtonElement).click();
     await nextTick();

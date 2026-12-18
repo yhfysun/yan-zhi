@@ -6,8 +6,10 @@
 //   自动探测代理并在**第二次尝试**带上 `--proxy` 重试。修好后 core 会重跑脚本一次。
 //
 // core 不能 import child_process，故 pip 执行都放这里，经 setPythonRepairer 注入给 core。
-import { exec, execSync } from 'node:child_process';
-import { findPython, setPythonRepairer, type PythonFailure, type PythonRepairRequest, type PythonRepairResult } from '@yan-zhi/core';
+import {
+  findPython, getPlatformAdapter, setPythonRepairer,
+  type PythonFailure, type PythonRepairRequest, type PythonRepairResult,
+} from '@yan-zhi/core';
 
 /** 给代理值补 scheme（本机注册表里是 `127.0.0.1:7890`，缺 scheme 正是 pip 报 ProxyError 的根因）。 */
 export function withProxyScheme(p: string): string {
@@ -20,19 +22,11 @@ export function withProxyScheme(p: string): string {
  * 返回**带 scheme** 的 URL 或 null。
  */
 export function detectHttpProxy(): string | null {
+  let shell: ReturnType<typeof getPlatformAdapter>['shell'];
+  try { shell = getPlatformAdapter().shell; } catch { shell = undefined; }
+  if (shell?.isRemote?.()) return null;
   const env = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
   if (env && env.trim()) return withProxyScheme(env);
-  if (process.platform === 'win32') {
-    try {
-      const out = execSync(
-        'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"',
-        { encoding: 'utf8', windowsHide: true, timeout: 5000 },
-      );
-      const enabled = /ProxyEnable\s+REG_DWORD\s+0x1/.test(out);
-      const srv = /ProxyServer\s+REG_SZ\s+(\S+)/.exec(out);
-      if (enabled && srv && srv[1]) return withProxyScheme(srv[1]);
-    } catch { /* 读不到就当作无代理 */ }
-  }
   return null;
 }
 
@@ -79,23 +73,19 @@ function directEnv(): Record<string, string> {
 }
 
 function runPip(pipArgs: string[], extra: string[] = [], timeoutMs = 180000): Promise<{ exitCode: number; out: string }> {
-  return findPython().then(
-    (py) =>
-      new Promise<{ exitCode: number; out: string }>((resolve) => {
-        // ★ 必须 shell 执行（2026-10-17）：PATH 命中的 `python` 可能是 **shim**（pyenv-win 的
-        //   python.bat / WindowsApps 占位 exe）。execFile 不走 PATHEXT → 命中商店占位 alias，
-        //   exit 9009"命令未识别"（这正是代言官任务里自愈装包失败的最后一环）；cmd（shell:true）
-        //   才与工具执行通道（adapter shell.exec）同一解析口径。pipArgs 是内部常量，无注入面。
-        exec(
-          `"${py}" -m pip ${[...pipArgs, ...extra].join(' ')}`,
-          { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024, env: directEnv() },
-          (err, stdout, stderr) => {
-            const code = err ? (typeof (err as { code?: number }).code === 'number' ? (err as { code: number }).code : 1) : 0;
-            resolve({ exitCode: code, out: `${stdout || ''}${stderr || ''}` });
-          },
-        );
-      }),
-  );
+  return findPython().then(async (py) => {
+    const shell = getPlatformAdapter().shell;
+    if (!shell) return { exitCode: 1, out: '当前平台没有 shell 适配器，无法修复 Python 依赖' };
+    try {
+      const r = await shell.exec(py, ['-m', 'pip', ...pipArgs, ...extra], {
+        timeout: timeoutMs,
+        env: directEnv(),
+      });
+      return { exitCode: r.exitCode, out: `${r.stdout || ''}${r.stderr || ''}` };
+    } catch (error) {
+      return { exitCode: 1, out: error instanceof Error ? error.message : String(error) };
+    }
+  });
 }
 
 /**

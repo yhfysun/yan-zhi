@@ -5,7 +5,12 @@ import { api } from './client';
 export interface AdminUser {
   id: string;
   username: string;
+  display_name?: string | null;
+  displayName?: string;
   email: string | null;
+  phone?: string | null;
+  email_verified?: number;
+  phone_verified?: number;
   created_at: number;
   orgs: { id: string; name: string }[];
   roles: { id: string; name: string }[];

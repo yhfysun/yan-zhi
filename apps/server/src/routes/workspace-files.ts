@@ -17,27 +17,79 @@
 //   两者互补而不互代（媒体路由继续管它管得了的）。
 
 import { Router, Request, Response } from 'express';
-import { statSync } from 'node:fs';
 import { authMiddleware } from '../auth.js';
 import { isAllowedPathForUser } from '../services/allowed-roots.js';
+import { getPlatformAdapter } from '@yan-zhi/core';
+import { currentDeviceExecution } from '../services/device-execution.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
+import { basenameAnyPath } from '../services/path-any.js';
 
 const router = Router();
 router.use(authMiddleware);
 
-router.get('/file-stream', (req: Request, res: Response) => {
+router.get('/file-stream', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const p = String(req.query.path || '').trim();
   if (!p || p.length > 1000) { res.status(400).json({ error: 'path 为必填项' }); return; }
 
-  if (!isAllowedPathForUser(userId, p)) { res.status(403).json({ error: '路径不在允许范围内' }); return; }
+  const executionProfile = requestExecutionProfile(req);
+  const deviceFs = currentDeviceExecution()?.capabilities.filesystem === true;
+  if (!deviceFs && !isAllowedPathForUser(userId, p, executionProfile)) {
+    res.status(403).json({ error: '路径不在允许范围内' });
+    return;
+  }
 
+  const fs = getPlatformAdapter().fs;
+  let st: { size: number; mtimeMs: number; isDir: boolean } | null = null;
   try {
-    if (!statSync(p).isFile()) { res.status(404).json({ error: '文件不存在' }); return; }
+    st = fs.stat ? await fs.stat(p) : null;
+    if (st?.isDir) { res.status(404).json({ error: '文件不存在' }); return; }
+    if (!st && !(await fs.exists(p))) { res.status(404).json({ error: '文件不存在' }); return; }
   } catch {
     res.status(404).json({ error: '文件不存在' }); return;
   }
-  // send 底层原生支持 Range/206/条件请求 —— <video>/<audio> 可边下边播、任意 seek
-  res.sendFile(p);
+  const rangeHeader = String(req.headers.range || '').trim();
+  const size = Number(st?.size) || 0;
+  let start = 0;
+  let end = Math.max(0, size - 1);
+  let partial = false;
+  if (rangeHeader && size > 0) {
+    const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+    if (m) {
+      partial = true;
+      if (m[1] === '' && m[2] !== '') {
+        const suffix = Math.max(1, Number(m[2]) || 0);
+        start = Math.max(0, size - suffix);
+        end = size - 1;
+      } else {
+        start = Math.max(0, Number(m[1]) || 0);
+        end = m[2] === '' ? size - 1 : Math.min(size - 1, Number(m[2]) || start);
+      }
+      if (start >= size || end < start) {
+        res.status(416).setHeader('Content-Range', `bytes */${size}`);
+        res.end();
+        return;
+      }
+      // 单次最多回传 16MB；播放器会继续发后续 Range。
+      end = Math.min(end, start + 16 * 1024 * 1024 - 1);
+    }
+  }
+  try {
+    const range = fs.readFileRangeBase64
+      ? await fs.readFileRangeBase64(p, start, end)
+      : { base64: await fs.readFileBase64(p), size, mtimeMs: Number(st?.mtimeMs) || 0 };
+    const buf = Buffer.from(range.base64 || '', 'base64');
+    res.type(basenameAnyPath(p));
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Content-Length', String(buf.length));
+    if (partial) {
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${start}-${start + buf.length - 1}/${range.size || size}`);
+    }
+    res.send(buf);
+  } catch {
+    res.status(404).json({ error: '文件不存在' });
+  }
 });
 
 export default router;

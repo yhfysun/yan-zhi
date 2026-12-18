@@ -144,7 +144,18 @@ export const useToolsStore = defineStore('tools', () => {
 
   /** 试运行内置工具（服务端按 name 执行 ToolRegistry / api 执行器）。失败抛出后端 error 信息。 */
   async function executeBuiltinTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-    const r = await api.post<any>('/tools/builtin/execute', { name, args });
+    let r = await api.post<any>('/tools/builtin/execute', { name, args });
+    if (r && 'error' in r && (r as any).status === 428) {
+      const confirmed = typeof window === 'undefined'
+        ? false
+        : window.confirm(`工具「${name}」将在你已授权的本机壳工作区执行，是否继续？`);
+      if (!confirmed) throw new Error('已取消执行');
+      const approval = await api.post<any>('/tools/builtin/authorize', { name, args });
+      if (approval && 'error' in approval) throw new Error((approval as any).error);
+      const approvalToken = (approval as any)?.data?.approvalToken;
+      if (!approvalToken) throw new Error('本机执行授权票据签发失败');
+      r = await api.post<any>('/tools/builtin/execute', { name, args, approvalToken });
+    }
     if (r && 'error' in r) throw new Error((r as any).error);
     return (r as any).data;
   }

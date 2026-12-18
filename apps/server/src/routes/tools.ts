@@ -1,15 +1,25 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
+import crypto from 'node:crypto';
 import { authMiddleware } from '../auth.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 import { db } from '../db.js';
 import { getToolRegistry, getApiToolRegistry } from '@yan-zhi/core';
 import { createLogger } from '../services/logger.js';
-import { normalizePermissionMode, checkToolPermission } from '../tool-permission.js';
+import { normalizePermissionMode, checkToolPermission, filterToolsByPermission } from '../tool-permission.js';
+import { ensureHostedWorkspaceRoot, isHostedNetworkProfile } from '../execution-profile.js';
+import { requestExecutionProfile } from '../services/request-provenance.js';
 import { runOcr } from '../services/ocr.js';
 import { loadModelRow } from '../services/model-row.js';
 import { chatViaRow } from '../services/llm-call.js';
 import { canPublishShared } from '../services/platform-share.js';
+import {
+  desktopDeviceCapabilities,
+  desktopDeviceConnectionId,
+  desktopWorkspaceRoot,
+} from '../plugins/desktop-capability.js';
+import { deviceBridgeRequirements, runWithDeviceExecution } from '../services/device-execution.js';
+import { fetchOutbound, readResponseBytesLimited } from '../services/outbound-url.js';
 
 const logger = createLogger('tools');
 
@@ -103,6 +113,90 @@ router.delete('/:id', (req: Request, res: Response) => {
 // body: { name: string, args?: object }
 // api_ 前缀工具走 api-tool-executor；其余走 ToolRegistry.execute；统一 60s 超时上限防挂死
 const BUILTIN_EXEC_TIMEOUT_MS = 60000;
+const DEVICE_APPROVAL_TTL_MS = 2 * 60_000;
+const DEVICE_APPROVAL_MAX = 500;
+interface DeviceApproval {
+  userId: string;
+  fingerprint: string;
+  expiresAt: number;
+}
+const deviceApprovals = new Map<string, DeviceApproval>();
+
+function deviceApprovalFingerprint(userId: string, name: string, args: Record<string, unknown>): string {
+  return crypto
+    .createHash('sha256')
+    .update(JSON.stringify({ userId, name, args }))
+    .digest('hex');
+}
+
+function pruneDeviceApprovals(now = Date.now()): void {
+  for (const [token, approval] of deviceApprovals) {
+    if (approval.expiresAt <= now) deviceApprovals.delete(token);
+  }
+  while (deviceApprovals.size > DEVICE_APPROVAL_MAX) {
+    const oldest = deviceApprovals.keys().next().value;
+    if (!oldest) break;
+    deviceApprovals.delete(oldest);
+  }
+}
+
+function consumeDeviceApproval(
+  token: unknown,
+  userId: string,
+  fingerprint: string,
+): boolean {
+  const key = String(token || '').trim();
+  if (!key) return false;
+  pruneDeviceApprovals();
+  const approval = deviceApprovals.get(key);
+  if (!approval) return false;
+  if (approval.userId !== userId || approval.fingerprint !== fingerprint) return false;
+  if (approval.expiresAt <= Date.now()) {
+    deviceApprovals.delete(key);
+    return false;
+  }
+  deviceApprovals.delete(key);
+  return true;
+}
+
+// POST /api/tools/builtin/authorize — 为网络版本机壳写/执行工具签发一次性审批票据。
+// 只能在登录用户明确确认后调用；票据绑定用户、工具名与参数摘要，2 分钟过期、消费即作废。
+router.post('/builtin/authorize', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  const name = typeof req.body?.name === 'string' ? req.body.name : '';
+  if (!name) { res.status(400).json({ error: 'name 为必填项' }); return; }
+  const rawArgs = req.body?.args;
+  const args = (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs))
+    ? rawArgs as Record<string, unknown>
+    : {};
+  const executionProfile = requestExecutionProfile(req);
+  if (!isHostedNetworkProfile(executionProfile)) {
+    res.json({ data: { required: false } });
+    return;
+  }
+  const deviceCapabilities = desktopDeviceCapabilities(userId);
+  const requirements = deviceBridgeRequirements(name);
+  const bridgeReady = requirements.length > 0
+    && requirements.every((cap) => deviceCapabilities[cap]);
+  const verdict = checkToolPermission('readonly', name, executionProfile, { deviceCapabilities });
+  if (!verdict.needsAuthorization || !bridgeReady) {
+    res.status(403).json({
+      error: verdict.reason || `工具「${name}」不在当前设备授权范围内`,
+      code: 'HOSTED_DEVICE_EXECUTION_FORBIDDEN',
+    });
+    return;
+  }
+  pruneDeviceApprovals();
+  const token = crypto.randomUUID();
+  const expiresAt = Date.now() + DEVICE_APPROVAL_TTL_MS;
+  deviceApprovals.set(token, {
+    userId,
+    fingerprint: deviceApprovalFingerprint(userId, name, args),
+    expiresAt,
+  });
+  res.json({ data: { required: true, approvalToken: token, expiresAt } });
+});
+
 router.post('/builtin/execute', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const name = typeof req.body?.name === 'string' ? req.body.name : '';
@@ -115,24 +209,71 @@ router.post('/builtin/execute', async (req: Request, res: Response) => {
       || req.body?.conversationId
       || '',
   ).trim() || null;
+  const executionProfile = requestExecutionProfile(req);
+  const deviceCapabilities = desktopDeviceCapabilities(userId);
+  const hosted = isHostedNetworkProfile(executionProfile);
+  const bridgeRequirements = deviceBridgeRequirements(name);
+  const bridgeReady = hosted && bridgeRequirements.length > 0
+    && bridgeRequirements.every((cap) => deviceCapabilities[cap]);
   // ★ 权限模式判定（2026-10-17）：本端点此前**完全不判 permissionMode** ——
   //   只读会话也能借它跑 file_write / cmd_exec 这类写工具，等于在权限体系上开了个侧门。
   //   · 缺省 `'all'`：保持既有语义不变（这里是"UI 试跑"＝用户自己点按钮触发，
   //     见下方 path-guard 段落的既有口径），不给现有调用方造成行为回归；
   //   · **命令中枢**那条路会显式带上会话的权限模式，于是读写判定跟会话一致。
-  const permVerdict = checkToolPermission(normalizePermissionMode(req.body?.permissionMode), name);
+  const permVerdict = checkToolPermission(
+    normalizePermissionMode(req.body?.permissionMode, executionProfile),
+    name,
+    executionProfile,
+    { deviceCapabilities },
+  );
   if (!permVerdict.allowed) {
-    res.status(403).json({ error: permVerdict.reason || `当前权限模式不允许执行工具「${name}」` });
-    return;
+    const needsHostedApproval = hosted && permVerdict.needsAuthorization && bridgeReady;
+    if (needsHostedApproval) {
+      const fingerprint = deviceApprovalFingerprint(userId, name, args);
+      if (!consumeDeviceApproval(req.body?.approvalToken, userId, fingerprint)) {
+        res.status(428).json({
+          error: `工具 \`${name}\` 将在绑定的本机壳执行，需要先由当前用户明确确认。`,
+          code: 'HOSTED_DEVICE_AUTHORIZATION_REQUIRED',
+          data: { name, authorizationEndpoint: '/api/tools/builtin/authorize' },
+        });
+        return;
+      }
+    } else {
+      res.status(403).json({ error: permVerdict.reason || `当前权限模式不允许执行工具「${name}」` });
+      return;
+    }
   }
   try {
+    const { serverState } = await import('../state.js');
+    const effectiveWorkspaceDir = bridgeReady
+      ? (desktopWorkspaceRoot(userId) || ensureHostedWorkspaceRoot(userId))
+      : hosted
+        ? ensureHostedWorkspaceRoot(userId)
+      : (serverState.workspaceDir || undefined);
+    const bridgeContext = bridgeReady ? {
+      userId,
+      conversationId: conversationId || undefined,
+      deviceId: desktopDeviceConnectionId(userId) || undefined,
+      workspaceDir: effectiveWorkspaceDir,
+      capabilities: deviceCapabilities,
+    } : null;
     let result: unknown;
     // ★ 判定用 isApiExecutableTool 而不是 startsWith('api_')：media_compose / media_install_ffmpeg
     //   不带 api_ 前缀却由 executeApiTool 实现，只判前缀会让「试运行」直接报工具不存在。
     const { executeApiTool, isApiExecutableTool } = await import('../mcp/api-tool-executor.js');
     if (isApiExecutableTool(name)) {
       // 数据查询类 API 工具（api_ontology_* / api_data_* 等）走后端 api 执行通道
-      result = await executeApiTool(name, args, userId);
+      const runApi = () => executeApiTool(
+        name,
+        args,
+        userId,
+        undefined,
+        undefined,
+        conversationId || undefined,
+        effectiveWorkspaceDir,
+        executionProfile,
+      );
+      result = bridgeContext ? await runWithDeviceExecution(bridgeContext, runApi) : await runApi();
     } else {
       const registry = getToolRegistry();
       if (!registry.has(name)) { res.status(404).json({ error: `内置工具 "${name}" 不存在` }); return; }
@@ -143,34 +284,44 @@ router.post('/builtin/execute', async (req: Request, res: Response) => {
       });
       // ★ 必须传 ToolContext.workspaceDir（2026-09-30）：否则工具里的**相对路径**解析到进程 cwd，
 //   而不是用户的工作目录（实测 `02-work` 一律 directory not found）。
-      const { serverState } = await import('../state.js');
       const browserContext = name.startsWith('browser_')
         ? await import('@yan-zhi/core')
         : null;
       if (browserContext) {
         browserContext.setBrowserToolConversationId(conversationId);
-        browserContext.setBrowserToolWorkspaceDir(serverState.workspaceDir || null);
+        browserContext.setBrowserToolWorkspaceDir(effectiveWorkspaceDir || null);
       }
       // ★ 工作目录边界守卫（2026-10-01）：本入口是「UI 试跑」——**用户自己点按钮触发**，
       //   已经是一次显式授权（他就是要跑这个工具），所以越界**直接放行**，只记审计不弹窗。
       //   ★ 与另两个入口（ReAct 主链路弹窗 / 工作流 fail-safe 拒绝）共用同一份判定。
-      const { checkPathAccess, allowedRootsFor } = await import('../services/path-guard.js');
-      const verdict = checkPathAccess({
-        toolName: name,
-        args: (args as Record<string, unknown>) || {},
-        workspaceDir: serverState.workspaceDir || null,
-        // ★ 无会话上下文（UI 试跑不绑会话）→ 拿全局工作目录当唯一边界
-        allowedRoots: allowedRootsFor(serverState.workspaceDir || null, null),
-      });
-      if (verdict.kind === 'need-auth') {
-        logger.warn(`[path-guard] UI试跑放行(用户主动触发) tool=${name} items=${verdict.items.map((i) => i.rawPath).join(' | ')}`);
+      if (!bridgeContext) {
+        const { checkPathAccess, allowedRootsFor } = await import('../services/path-guard.js');
+        const verdict = checkPathAccess({
+          toolName: name,
+          args: (args as Record<string, unknown>) || {},
+          workspaceDir: effectiveWorkspaceDir || null,
+          allowedRoots: allowedRootsFor(effectiveWorkspaceDir || null, conversationId, executionProfile),
+          executionProfile,
+        });
+        if (verdict.kind === 'need-auth') {
+          if (verdict.hostedHardDeny) {
+            res.status(403).json({
+              error: `网络版禁止访问后端宿主机路径：${verdict.items.map((i) => i.rawPath || i.toolName).join(', ')}`,
+              code: 'HOSTED_HOST_PATH_DENIED',
+            });
+            return;
+          }
+          logger.warn(`[path-guard] UI试跑放行(用户主动触发) tool=${name} items=${verdict.items.map((i) => i.rawPath).join(' | ')}`);
+        }
       }
       try {
-        result = await Promise.race([
-          registry.execute(name, args, {
-            workspaceDir: serverState.workspaceDir || undefined,
+        const run = () => registry.execute(name, args, {
+            workspaceDir: effectiveWorkspaceDir,
+            executionProfile,
             ...(conversationId ? { conversationId } : {}),
-          }),
+          });
+        result = await Promise.race([
+          bridgeContext ? runWithDeviceExecution(bridgeContext, run) : run(),
           timeout,
         ]);
       } finally {
@@ -192,15 +343,25 @@ router.post('/builtin/execute', async (req: Request, res: Response) => {
 //   前端再维护一份必然漂移，而漂移的后果是"只读的命令跑出了写工具"。这里过一遍
 //   `checkToolPermission('readonly', ...)`，前端拿到的每一条都保证只读。
 // ★ 必须定义在 GET /:id 之类的动态路由之前（与 /builtin/execute 同一理由）。
-router.get('/builtin/commands', async (_req: Request, res: Response) => {
+router.get('/builtin/commands', async (req: Request, res: Response) => {
   const { readOnlyBuiltinCommands } = await import('../builtin-command-tools.js');
-  res.json({ data: readOnlyBuiltinCommands() });
+  const executionProfile = requestExecutionProfile(req);
+  const deviceCapabilities = desktopDeviceCapabilities(req.user!.userId);
+  res.json({ data: readOnlyBuiltinCommands(executionProfile, { deviceCapabilities }) });
 });
 
 // POST /api/tools/:id/execute — 执行自定义工具（服务端 node:vm 沙箱）
 router.post('/:id/execute', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const tid = req.params.id;
+  const executionProfile = requestExecutionProfile(req);
+  if (isHostedNetworkProfile(executionProfile)) {
+    res.status(403).json({
+      error: '网络版禁止在 Web 后端宿主机执行自定义工具；请在隔离执行服务或绑定本机壳执行',
+      code: 'HOSTED_CUSTOM_TOOL_DISABLED',
+    });
+    return;
+  }
   // 共享工具对全部用户可执行（"用"是共享的核心语义）
   const t = db.prepare(`SELECT * FROM custom_tool WHERE id = ? AND (user_id = ? OR is_public = 1 OR ${aclExistsSql('tool', 'custom_tool.id')})`)
     .get(tid, userId, userId, userId, userId) as any;
@@ -220,9 +381,12 @@ router.post('/:id/execute', async (req: Request, res: Response) => {
 
 // GET /api/tools/builtin — 列出内置工具（含完整 inputSchema + outputSchema）
 // 从 ToolRegistry 动态生成，与 packages/core 注册的内置工具自动同步，避免硬编码脱节。
-router.get('/builtin', (_req: Request, res: Response) => {
+router.get('/builtin', (req: Request, res: Response) => {
   const textOut = { type: 'object', properties: { content: { type: 'array', items: { type: 'object', properties: { type: { type: 'string' }, text: { type: 'string' } } } }, isError: { type: 'boolean' } } };
-  const tools = getToolRegistry().list().map((tool) => ({
+  const executionProfile = requestExecutionProfile(req);
+  const deviceCapabilities = desktopDeviceCapabilities(req.user!.userId);
+  const visible = filterToolsByPermission('readonly', getToolRegistry().list(), executionProfile, { deviceCapabilities });
+  const tools = visible.map((tool) => ({
     name: tool.name,
     description: tool.description,
     inputSchema: tool.inputSchema,
@@ -240,30 +404,37 @@ router.get('/builtin', (_req: Request, res: Response) => {
 });
 
 // POST /api/tools/install — 从远程商城安装工具
-router.post('/install', (req: Request, res: Response) => {
-  const userId = req.user!.userId;
-  const { remoteSourceId, toolId } = req.body || {};
-  if (!remoteSourceId || !toolId) { res.status(400).json({ error: 'remoteSourceId 和 toolId 为必填项' }); return; }
-  const source = db.prepare('SELECT * FROM remote_marketplace WHERE id = ? AND user_id = ?').get(remoteSourceId, userId) as any;
-  if (!source) { res.status(404).json({ error: '远程源不存在' }); return; }
-  const baseUrl = source.base_url.replace(/\/$/, '');
-  fetch(`${baseUrl}/api/marketplace/tools/${encodeURIComponent(toolId)}`)
-    .then(r => r.json())
-    .then(data => {
-      if (!data.success || !data.data) throw new Error('远程工具不存在');
-      const t = data.data;
-      const id = uuid();
-      const now = Date.now();
-      db.prepare(
-        `INSERT INTO custom_tool (id, user_id, name, description, category, input_schema_json, output_schema_json,
-         runtime, entry, code, dependencies_json, timeout, env_json, enabled, source, remote_source_id, is_public, updated_at, created_at)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,'remote',?,0,?,?)`,
-      ).run(id, userId, t.name, t.description || null, t.category || '其他', JSON.stringify(t.inputSchema || {}),
-        t.outputSchema ? JSON.stringify(t.outputSchema) : null, t.runtime || 'node', t.entry, t.code,
-        t.dependencies ? JSON.stringify(t.dependencies) : null, t.timeout || 30000, null, remoteSourceId, now, now);
-      res.json({ data: db.prepare('SELECT * FROM custom_tool WHERE id = ?').get(id) });
-    })
-    .catch((err: Error) => res.status(500).json({ error: err.message }));
+router.post('/install', async (req: Request, res: Response) => {
+  try {
+    const userId = req.user!.userId;
+    const { remoteSourceId, toolId } = req.body || {};
+    if (!remoteSourceId || !toolId) { res.status(400).json({ error: 'remoteSourceId 和 toolId 为必填项' }); return; }
+    const source = db.prepare('SELECT * FROM remote_marketplace WHERE id = ? AND user_id = ?').get(remoteSourceId, userId) as any;
+    if (!source) { res.status(404).json({ error: '远程源不存在' }); return; }
+    const baseUrl = source.base_url.replace(/\/$/, '');
+    const upstream = await fetchOutbound(
+      `${baseUrl}/api/marketplace/tools/${encodeURIComponent(toolId)}`,
+      {},
+      { label: '远程商城地址' },
+    );
+    const raw = await readResponseBytesLimited(upstream, 4 * 1024 * 1024);
+    if (!upstream.ok) throw new Error(`远程商城返回 HTTP ${upstream.status}`);
+    const data = JSON.parse(raw.toString('utf8'));
+    if (!data.success || !data.data) throw new Error('远程工具不存在');
+    const t = data.data;
+    const id = uuid();
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO custom_tool (id, user_id, name, description, category, input_schema_json, output_schema_json,
+       runtime, entry, code, dependencies_json, timeout, env_json, enabled, source, remote_source_id, is_public, updated_at, created_at)
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,'remote',?,0,?,?)`,
+    ).run(id, userId, t.name, t.description || null, t.category || '其他', JSON.stringify(t.inputSchema || {}),
+      t.outputSchema ? JSON.stringify(t.outputSchema) : null, t.runtime || 'node', t.entry, t.code,
+      t.dependencies ? JSON.stringify(t.dependencies) : null, t.timeout || 30000, null, remoteSourceId, now, now);
+    res.json({ data: db.prepare('SELECT * FROM custom_tool WHERE id = ?').get(id) });
+  } catch (err) {
+    res.status(502).json({ error: err instanceof Error ? err.message : String(err) });
+  }
 });
 
 // POST /api/tools/ocr — 图片 OCR 文字识别（image_analyze 工具的降级路径）
@@ -271,6 +442,13 @@ router.post('/install', (req: Request, res: Response) => {
 // 优先 image base64，其次 path 读文件；lang 只对 tesseract 兜底生效（RapidOCR 用内置中英模型）
 // provider：本地 RapidOCR 优先，失败静默降级 tesseract（见 services/ocr.ts）
 router.post('/ocr', async (req: Request, res: Response) => {
+  if (isHostedNetworkProfile(requestExecutionProfile(req))) {
+    res.status(403).json({
+      error: '网络版禁止在 Web 后端宿主机执行 OCR/Python 进程；请在本地桌面版执行或使用隔离 worker。',
+      code: 'HOSTED_OCR_DISABLED',
+    });
+    return;
+  }
   try {
     const { image, path: imgPath, lang } = req.body || {};
     let buffer: Buffer | null = null;

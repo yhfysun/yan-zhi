@@ -38,21 +38,21 @@ const hoisted = vi.hoisted(() => {
   const db = {
     prepare(sql: string): any {
       const s = sql.replace(/\s+/g, ' ').trim();
-      // resolveConversationWorkspaceDir 的 JOIN 查询
-      if (/^SELECT s\.dir_path AS dirPath FROM conversation c JOIN space s ON c\.space_id = s\.id WHERE c\.id = \?$/.test(s)) {
+      // resolveConversationWorkspaceDir 的 LEFT JOIN 查询（含可信执行域）
+      if (/^SELECT c\.user_id AS userId, c\.execution_profile AS executionProfile, s\.dir_path AS dirPath FROM conversation c LEFT JOIN space s ON c\.space_id = s\.id WHERE c\.id = \?$/.test(s)) {
         return {
           get: (id: string) => {
             const conv = conversations[id];
             if (!conv) return undefined;
             const sp = conv.space_id ? spaces[conv.space_id] : undefined;
-            return sp ? { dirPath: sp.dir_path } : undefined;
+            return { userId: 'u1', executionProfile: null, dirPath: sp ? sp.dir_path : null };
           },
           all: () => [], run: () => {},
         };
       }
       // createTask 里读 permission_mode（保持可跑，值不影响本测试）
-      if (/^SELECT permission_mode FROM conversation WHERE id = \?$/.test(s)) {
-        return { get: () => ({ permission_mode: null }), all: () => [], run: () => {} };
+      if (/^SELECT permission_mode, execution_profile FROM conversation WHERE id = \?$/.test(s)) {
+        return { get: () => ({ permission_mode: null, execution_profile: null }), all: () => [], run: () => {} };
       }
       // 按模式收紧工作目录（店铺模式不继承全局项目目录）
       if (/^SELECT mode FROM conversation WHERE id = \?$/.test(s)) {

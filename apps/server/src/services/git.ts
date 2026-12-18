@@ -6,6 +6,8 @@ import { getPlatformAdapter } from '@yan-zhi/core';
 import { isWithinRoot } from './path-guard.js';
 import { parseRemoteVerbose, assertRemoteName, assertRemoteUrl, type GitRemote } from './git-remote.js';
 import { parseUnifiedDiff, selectHunks, buildPatch, describeNoHunks } from './git-hunks.js';
+import { currentDeviceExecution } from './device-execution.js';
+import { deviceGit } from './device-git.js';
 
 /** 面板缓存：仓库内的隐藏目录（应用独有，随仓库走，不进版本库） */
 const CACHE_DIR = '.yan-zhi';
@@ -1024,4 +1026,22 @@ function serializeCache(payload: Record<string, unknown>): string {
   return out;
 }
 
-export const gitService = new GitService();
+const localGitService = new GitService();
+
+/**
+ * 任务处于用户壳执行域时，Git 全部走壳端 git；未实现的桥方法 fail-closed，
+ * 绝不悄悄回落到 simple-git 操作 Web 后端宿主机仓库。
+ */
+export const gitService = new Proxy(localGitService, {
+  get(target, prop, receiver) {
+    if (typeof prop === 'string' && currentDeviceExecution()?.capabilities.git) {
+      const remote = (deviceGit as Record<string, unknown>)[prop];
+      if (typeof remote === 'function') return remote.bind(deviceGit);
+      return async () => {
+        throw new Error(`网络版 Git 操作尚未桥接到本机壳：${prop}`);
+      };
+    }
+    const value = Reflect.get(target, prop, receiver);
+    return typeof value === 'function' ? value.bind(target) : value;
+  },
+});

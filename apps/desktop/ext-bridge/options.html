@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+body{max-width:480px;margin:40px auto;font:14px/1.5 system-ui;padding:0 16px}
+label{display:block;margin:12px 0 4px;font-weight:500}
+input{width:100%;padding:8px;border:1px solid #ccc;border-radius:4px;font-size:13px}
+button{margin-top:16px;padding:8px 16px;background:#0d6efd;color:#fff;border:none;border-radius:4px;cursor:pointer}
+.hint{color:#666;font-size:12px;margin-top:4px}
+</style></head><body>
+<h2>YanZhi Bridge Settings</h2>
+<p class="hint">Enter the connection info shown in YanZhi when you click "Connect Real Chrome".</p>
+<label>Bridge URL</label>
+<input id="bridgeUrl" placeholder="http://127.0.0.1:54321">
+<label>Token</label>
+<input id="bridgeToken" placeholder="(auto-filled from clipboard)">
+<button id="save">Save &amp; Reconnect</button>
+<script src="options.js"></script>
+</body></html>

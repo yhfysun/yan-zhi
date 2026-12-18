@@ -1,9 +1,9 @@
 <!--
   OfficeWorkbench.vue — 办公工作台（2026-11-02，P2）
 
-  办公室模式的「人工」形态：工作区文件树 ｜ 文档/表格/演示画布 ｜ 人工窄条。
-  「AI」形态就是聊天页本身（/chat）；切换入口在聊天顶栏的 AI / 人工 segmented。
-  人工模式不调用任何模型，右栏只保留切回 AI 的按钮。
+  办公室模式的「审查」形态：工作区文件树 ｜ 文档/表格/演示画布 ｜ 审查工作区。
+  「工作」形态就是聊天页本身（/chat）；切换入口在顶栏层叠图标切换器。
+  审查形态不自动调用模型；右栏保留切回工作形态的入口。
 -->
 <template>
   <div class="office-wb" :class="{ 'is-mobile-shell': mobileShell, 'is-editor': workSurface === 'editor' }" :style="{ '--wb-tree-w': treeW + 'px' }">
@@ -91,7 +91,7 @@
           <span class="wb-file-sub">{{ fileSub }}</span>
         </div>
         <div v-if="selectedPath" class="wb-main-actions">
-          <el-button size="small" :icon="ChatDotRound" @click="goAi">交给 AI</el-button>
+          <el-button size="small" :icon="ChatDotRound" @click="goWork">进入工作形态</el-button>
           <el-button size="small" :icon="Download" @click="exportFile">{{ exportLabel }}</el-button>
           <el-button size="small" :icon="Link" @click="openLocal">本机打开</el-button>
         </div>
@@ -171,15 +171,15 @@
               </button>
             </section>
             <section>
-              <header><span>人工工作台</span><b>不调用模型</b></header>
+              <header><span>审查工作台</span><b>不自动调用模型</b></header>
               <button type="button" @click="treeRef?.doCreate('doc')">
                 <el-icon :size="14"><Plus /></el-icon>新建文档
               </button>
               <button type="button" @click="openFileDrawer">
                 <el-icon :size="14"><Files /></el-icon>浏览文件
               </button>
-              <button type="button" @click="goAi">
-                <el-icon :size="14"><ChatDotRound /></el-icon>交给 AI
+              <button type="button" @click="goWork">
+                <el-icon :size="14"><ChatDotRound /></el-icon>进入工作形态
               </button>
             </section>
             <section>
@@ -246,8 +246,8 @@
         <OfficeDocumentView v-else :path="selectedPath" />
       </div>
 
-      <!-- 人工 → AI：与开发模式同一形态的右下角悬浮按钮 -->
-      <LeadToggle :model-value="'human'" mode="office" @update:model-value="goAi" />
+      <!-- 审查 → 工作：兼容旧悬浮按钮（顶栏形态切换器为唯一常驻入口） -->
+      <LeadToggle :model-value="'human'" mode="office" @update:model-value="goWork" />
       <footer v-if="mobileShell && selectedPath" class="wb-mobile-actions">
         <button type="button" @click="exportFile">
           <el-icon :size="18"><Download /></el-icon><span>{{ exportLabel }}</span>
@@ -279,7 +279,8 @@ import MobileModeSwitch from '../../components/MobileModeSwitch.vue';
 import WorkspaceModeSwitch from '../../components/workbench/WorkspaceModeSwitch.vue';
 import { useWorkspaceFiles } from '../../composables/office/useWorkspaceFiles';
 import { useResizable } from '../../composables/useResizable';
-import { officePanel, setOfficePanel, officeSelectedFile } from '../../stores/officeWorkbench';
+import { officeSelectedFile } from '../../stores/officeWorkbench';
+import { formOf, setForm } from '../../stores/mode';
 import { useAgentStore } from '../../stores/agent';
 import { API_BASE, buildRequestHeaders } from '../../api/client';
 import { useChat } from '../../composables/chat/useChat';
@@ -323,14 +324,14 @@ const chat = useChat();
 const { showWorkspaceDir } = chat;
 const router = useRouter();
 
-/** 办公模式的 AI 形态 = 聊天页本身；工作台只承担「人工」形态 */
-function goAi() {
-  setOfficePanel('ai');
+/** 办公模式的工作形态 = 聊天页本身；本工作台只承担「审查」形态 */
+function goWork() {
+  setForm('office', 'work');
   void router.push('/chat');
 }
 
 async function startOfficeTask() {
-  setOfficePanel('ai');
+  setForm('office', 'work');
   await chat.startNewChat();
   await router.push('/chat');
 }
@@ -338,7 +339,7 @@ async function startOfficeTask() {
 async function openOfficeTask(conversationId: string) {
   if (!conversationId) return;
   await chat.selectConv(conversationId);
-  setOfficePanel('ai');
+  setForm('office', 'work');
   await router.push('/chat');
 }
 
@@ -364,10 +365,10 @@ function setWorkSurface(surface: 'tasks' | 'editor'): void {
   workSurface.value = surface;
 }
 
-// 工作台只承担人工形态：直接打开 /office 且上次停在 AI 时，回到聊天页；
+// 工作台只承担审查形态：直接打开 /office 且上次停在工作形态时，回到聊天页；
 // 否则恢复上次打开的文件（含祖先目录展开）。
 onMounted(async () => {
-  if (officePanel.value === 'ai') {
+  if (formOf('office') === 'work') {
     void router.replace('/chat');
     return;
   }

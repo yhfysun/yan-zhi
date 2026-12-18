@@ -12,7 +12,7 @@
 import { Router, Request, Response } from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
-import { dataDir } from '../db.js';
+import { dataDir, dbFilePath } from '../db.js';
 
 const router = Router();
 
@@ -34,7 +34,7 @@ function instanceKind(): { kind: 'dev' | 'packaged' | 'unknown'; note: string } 
 // ★ 为什么连体积一起给：用户排障时最常问的两个问题就是
 //   「数据在哪」与「数据是不是这套」——路径 + 库体积能同时回答。
 router.get('/data-dir', (_req: Request, res: Response) => {
-  const dbFile = path.join(dataDir, 'data.db');
+  const dbFile = dbFilePath;
   let bytes = 0;
   let exists = false;
   try {

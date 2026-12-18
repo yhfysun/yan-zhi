@@ -13,6 +13,14 @@ import {
 } from './connector.js';
 import { guardSqlConsole } from './sql-guard.js';
 import { inferRelations, type RelationSuggestion } from './ontology-relation-infer.js';
+import {
+  getExecutionProfile,
+  hostedRemoteTargetDeniedReason,
+  isHostedNetworkProfile,
+  type ExecutionProfile,
+} from '../execution-profile.js';
+import { currentRequestExecutionProfile } from './request-provenance.js';
+import { assertHostedRemoteTargetAllowed } from './outbound-url.js';
 
 export interface DataSourceInfo {
   id: string;
@@ -109,15 +117,42 @@ function toInfo(row: DataSourceRow): DataSourceInfo {
   };
 }
 
-function validateInput(type: string, input: CreateInput): string | null {
+const REMOTE_DATASOURCE_TYPES = new Set(['mysql', 'postgres', 'oracle', 'dm', 'mongo', 'elasticsearch']);
+
+function effectiveProfile(): ExecutionProfile {
+  return currentRequestExecutionProfile() || getExecutionProfile();
+}
+
+function validateInput(
+  type: string,
+  input: CreateInput,
+  profile: ExecutionProfile = effectiveProfile(),
+): string | null {
   if (!(DATASOURCE_TYPES as readonly string[]).includes(type)) {
     return `不支持的数据源类型: ${type}（可选 ${DATASOURCE_TYPES.join(' / ')}，文档型 Mongo/Elastic 在 P5 落地）`;
   }
   if (!input.name?.trim()) return '名称不能为空';
+  if (isHostedNetworkProfile(profile) && type === 'sqlite') {
+    return '网络版禁止在 Web 后端直接打开服务器宿主机 SQLite 文件；请在本地桌面版使用，或连接远程数据库';
+  }
   if (type === 'sqlite' && !input.filePath?.trim()) return 'SQLite 数据源必须填写文件路径';
-  if ((type === 'mysql' || type === 'postgres') && !input.host?.trim()) return '主机不能为空';
+  if (REMOTE_DATASOURCE_TYPES.has(type) && !input.host?.trim()) return '主机不能为空';
   if ((type === 'mysql' || type === 'postgres') && !input.database?.trim()) return '数据库名不能为空';
+  if (isHostedNetworkProfile(profile) && input.host?.trim()) {
+    const denied = hostedRemoteTargetDeniedReason(input.host.trim(), profile);
+    if (denied) return denied;
+  }
   return null;
+}
+
+async function assertDataSourceTargetAllowed(input: CreateInput): Promise<void> {
+  const profile = effectiveProfile();
+  if (!isHostedNetworkProfile(profile)) return;
+  if (input.type === 'sqlite') {
+    throw new Error('网络版禁止在 Web 后端直接打开服务器宿主机 SQLite 文件');
+  }
+  if (!REMOTE_DATASOURCE_TYPES.has(input.type)) return;
+  await assertHostedRemoteTargetAllowed(String(input.host || '').trim(), profile, '数据源主机');
 }
 
 function optionsJson(input: CreateInput): string {
@@ -151,9 +186,11 @@ export function listDataSources(userId: string): DataSourceInfo[] {
   return rows.map(toInfo);
 }
 
-export function createDataSource(userId: string, input: CreateInput): DataSourceInfo {
-  const err = validateInput(input.type, input);
+export async function createDataSource(userId: string, input: CreateInput): Promise<DataSourceInfo> {
+  const profile = effectiveProfile();
+  const err = validateInput(input.type, input, profile);
   if (err) throw new Error(err);
+  await assertDataSourceTargetAllowed(input);
   const id = `ds_${uuid().slice(0, 12)}`;
   const now = Date.now();
   try {
@@ -190,7 +227,7 @@ export function createDataSource(userId: string, input: CreateInput): DataSource
   return toInfo(getRow(userId, id)!);
 }
 
-export function updateDataSource(userId: string, id: string, patch: Partial<CreateInput>): DataSourceInfo {
+export async function updateDataSource(userId: string, id: string, patch: Partial<CreateInput>): Promise<DataSourceInfo> {
   const row = getRow(userId, id);
   if (!row) throw new Error('数据源不存在');
   if (row.builtin) throw new Error('内置项目库数据源不可修改');
@@ -207,8 +244,10 @@ export function updateDataSource(userId: string, id: string, patch: Partial<Crea
     // 不传保持原值（原来取反兜底会把不带 allowWrite 的改名请求误翻转写权限）
     allowWrite: patch.allowWrite ?? !!row.allow_write,
   };
-  const err = validateInput(merged.type, merged);
+  const profile = effectiveProfile();
+  const err = validateInput(merged.type, merged, profile);
   if (err) throw new Error(err);
+  await assertDataSourceTargetAllowed(merged);
   // 写窗口：allowWrite 关→开时重新计时；开着不改名不重置；开→关清空时刻
   const openingWrite = !!merged.allowWrite && !row.allow_write;
   const closingWrite = !merged.allowWrite && !!row.allow_write;

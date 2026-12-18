@@ -5,7 +5,8 @@
  * 真 express + 真 sqlite（sql.js）走完整 HTTP 链路；auth mock 注入身份。
  *
  * 被测语义：
- * ① 全量分叉：新会话复制原会话配置 + 全部消息，title 带「（分叉）」，source='fork'；
+ * ① 全量分叉：新会话复制原会话配置 + 全部消息，title 带「（分叉）」，source='fork'，
+ *    title_source=NULL（固定标题，首轮发送不重算覆盖「（分叉）」）；
  * ② 从任意轮分叉：只复制到 fromMessageId（含）；点不存在/不属于本会话 → 400；
  * ③ provider_state_json 不复制（上个 provider 的私有会话状态不能跨对话续用）；
  * ④ 分叉会话的 source_meta_json.forkedFrom 指回原会话。
@@ -29,6 +30,7 @@ vi.mock('../src/auth.js', () => ({
     req.user = { userId: hoisted.testUser };
     next();
   },
+  isLoopbackRequest: () => true,
 }));
 vi.mock('../src/db.js', () => ({
   get db() { return hoisted.conn; },
@@ -70,7 +72,7 @@ function seed() {
       agent_id TEXT, platform_id TEXT, model_id TEXT, space_id TEXT,
       mcp_servers_json TEXT DEFAULT '[]', skill_ids_json TEXT DEFAULT '[]',
       system_prompt TEXT, pinned INTEGER DEFAULT 0,
-      title_source TEXT DEFAULT 'auto', permission_mode TEXT DEFAULT 'readonly',
+      title_source TEXT DEFAULT 'auto', permission_mode TEXT DEFAULT 'readonly', execution_profile TEXT,
       mode TEXT DEFAULT 'office', modes_json TEXT,
       created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL,
       archived_at INTEGER, deleted_at INTEGER, last_activity_at INTEGER,
@@ -136,12 +138,13 @@ afterAll(async () => {
 });
 
 describe('POST /api/conversations/:id/fork', () => {
-  it('全量分叉：复制配置与全部消息，标题带「（分叉）」，source=fork，forkedFrom 指回原会话', async () => {
+  it('全量分叉：复制配置与全部消息，标题带「（分叉）」，source=fork，title_source=NULL（不再自动生成），forkedFrom 指回原会话', async () => {
     const r = await req('POST', '/c_src/fork');
     expect(r.status).toBe(200);
     const conv = r.body.data.conversation;
     expect(conv.title).toBe('原会话（分叉）');
     expect(conv.source).toBe('fork');
+    expect(conv.title_source).toBeNull();
     expect(JSON.parse(conv.source_meta_json).forkedFrom).toBe('c_src');
     expect(conv.platform_id).toBe('p1');
     expect(conv.model_id).toBe('m1');

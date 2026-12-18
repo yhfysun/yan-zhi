@@ -8,6 +8,11 @@
 //   智能体执行层；测试可以直接注入假 runner，不需要 ffmpeg。
 
 export type RenderJobStatus = 'queued' | 'running' | 'done' | 'failed' | 'canceled';
+import {
+  currentDeviceExecution,
+  runWithDeviceExecution,
+  type DeviceExecutionContext,
+} from './device-execution.js';
 
 export interface RenderQueueJob {
   id: string;
@@ -24,6 +29,8 @@ export interface RenderQueueJob {
   file?: string;
   note?: string;
   error?: string;
+  /** 入队时冻结的壳上下文；后台执行不得漂移到 Web 服务器或另一台设备。 */
+  device?: DeviceExecutionContext;
 }
 
 export interface RenderQueueResult {
@@ -62,6 +69,7 @@ export function enqueueRenderJob(input: {
     ...(input.output ? { output: input.output } : {}),
     status: 'queued',
     createdAt: Date.now(),
+    ...(currentDeviceExecution() ? { device: { ...currentDeviceExecution()! } } : {}),
   };
   jobs.push(job);
   while (jobs.length > MAX_JOBS) jobs.shift();
@@ -74,7 +82,7 @@ export function listRenderJobs(conversationId?: string): RenderQueueJob[] {
     .filter((j) => !conversationId || j.conversationId === conversationId)
     .slice()
     .sort((a, b) => b.createdAt - a.createdAt)
-    .map((j) => ({ ...j }));
+    .map(({ device: _device, ...j }) => ({ ...j }));
 }
 
 /** 取消还在排队的任务（已经开始跑的不支持中断：ffmpeg 子进程杀掉会留下半成品）。 */
@@ -116,7 +124,8 @@ async function drain(): Promise<void> {
       job.status = 'running';
       job.startedAt = Date.now();
       try {
-        const r = await runner(job);
+        const run = () => runner!(job);
+        const r = job.device ? await runWithDeviceExecution(job.device, run) : await run();
         if (r.ok) {
           job.status = 'done';
           if (r.file) job.file = r.file;

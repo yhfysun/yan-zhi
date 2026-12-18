@@ -33,6 +33,8 @@ files:
   - main.cjs
   - web-dist.cjs
   - desktop-capability-relay.cjs
+  - device-capability-runtime.cjs
+  - external-chrome-adapter.cjs
   - export-shell.cjs
   - preload.cjs
   - browser-preload.cjs
