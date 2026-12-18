@@ -13,7 +13,7 @@
       <header class="news-reader-head">
         <span class="news-reader-label">{{ item.categoryLabel }} · {{ formatDateTime(item.publishedAt) }}</span>
         <h2 id="news-reader-title">{{ article?.item.title || item.title }}</h2>
-        <p v-if="item.summary" class="news-reader-dek">{{ item.summary }}</p>
+        <p v-if="item.summary && !summaryDuplicatesBody" class="news-reader-dek">{{ item.summary }}</p>
         <div class="news-reader-byline">
           <span>{{ article?.item.source || item.source }}</span>
           <span v-if="article?.contentStatus === 'summary'">来源摘要</span>
@@ -86,6 +86,7 @@
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { ArrowLeft, Newspaper, Sparkles, WifiOff } from 'lucide-vue-next';
 import type { NewsArticle, NewsItem } from '@yan-zhi/shared';
 
@@ -97,7 +98,7 @@ interface ReaderInsight {
   companies: string[];
 }
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   item: NewsItem | null;
   article: NewsArticle | null;
   loading: boolean;
@@ -107,6 +108,23 @@ withDefaults(defineProps<{
 }>(), {
   backLabel: '返回资讯',
   insight: null,
+});
+
+function normalizeReaderText(value: string): string {
+  return String(value || '')
+    .replace(/\s+/g, '')
+    .replace(/[.。…]+$/u, '');
+}
+
+const summaryDuplicatesBody = computed(() => {
+  const summary = normalizeReaderText(props.item?.summary || '');
+  const texts: string[] = [];
+  for (const block of props.article?.blocks || []) {
+    if (block.type === 'paragraph' || block.type === 'heading') texts.push(block.text);
+  }
+  const body = normalizeReaderText(texts.join(''));
+  if (!summary || !body) return false;
+  return summary === body || (summary.length >= 30 && (body.includes(summary) || summary.includes(body)));
 });
 
 const emit = defineEmits<{
