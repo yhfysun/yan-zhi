@@ -137,6 +137,10 @@ describe('CareerWorkbench 双端模式', () => {
     expect(WORKBENCH).toContain('extractCareerChatHints');
     expect(WORKBENCH).toContain('mergeCareerProfileFromChat');
     expect(WORKBENCH).toContain('careerProfilePatchFromChat');
+    expect(WORKBENCH).toContain('importCareerChatResumes');
+    expect(WORKBENCH).toContain('fs.readFileBase64');
+    expect(WORKBENCH).toContain('masterResumeText: item.parsed.text');
+    expect(WORKBENCH).toContain('importedClaims');
     expect(WORKBENCH).toContain('chatStore.currentMessages');
     expect(WORKBENCH).toContain('watch(latestChatProfileSource, scheduleChatProfileLearning');
     expect(WORKBENCH).toContain("api.put<CareerProfile>('/plugin/career-mode/profile', patch)");
@@ -175,6 +179,9 @@ describe('CareerWorkbench 双端模式', () => {
     expect(CAREER_SEED).toContain('不要求用户先选择一个“协作岗位”');
     expect(CAREER_SEED).toContain('ask_user');
     expect(CAREER_SEED).toContain('1-3 个最关键的问题');
+    expect(CAREER_SEED).toContain('必须先实际读取文件正文再分析');
+    expect(CAREER_SEED).toContain('office_read');
+    expect(CAREER_SEED).toContain('工作台会自动把可解析的简历附件同步到求职画像');
   });
 
   it('keeps career dialogs below the app title bar and scrolls their body internally', () => {

@@ -81,6 +81,21 @@ describe('career chat profile extraction', () => {
     expect(extractCareerChatHints('后端，上海，25K').labels).toEqual([]);
   });
 
+  it('does not turn resume-analysis questions into target roles', () => {
+    const question = extractCareerChatHints('这是我的简历你看看分析下？', { forceCareerContext: true });
+    expect(question.hints.targetRoles).toBeUndefined();
+    expect(extractCareerChatHints('目标岗位：数据分析师').hints.targetRoles).toContain('数据分析师');
+  });
+
+  it('removes previously mis-learned question sentences during the next merge', () => {
+    const current = profile();
+    current.targetRoles = ['后端工程师', '这是我的简历你看看分析下？'];
+    const merged = mergeCareerProfileFromChat(current, {}, 123);
+    expect(merged.profile.targetRoles).toEqual(['后端工程师']);
+    expect(merged.changedFields).toContain('targetRoles');
+    expect(merged.profile.updatedAt).toBe(123);
+  });
+
   it('merges multiple values with existing data instead of replacing it', () => {
     const current = profile();
     current.targetRoles = ['后端工程师'];
@@ -105,5 +120,21 @@ describe('career chat profile extraction', () => {
       'locations',
       'experiences',
     ]));
+  });
+
+  it('does not erase existing preferences when a parsed resume omits those fields', () => {
+    const current = profile();
+    current.salaryFloor = 35;
+    current.experienceYears = 6;
+    const merged = mergeCareerProfileFromChat(current, {
+      experiences: [
+        { id: 'exp-1', company: '知行智能', role: '高级后端工程师', period: '2020 - 2023', description: '' },
+      ],
+      salaryFloor: null,
+      experienceYears: null,
+    }, 123);
+    expect(merged.profile.salaryFloor).toBe(35);
+    expect(merged.profile.experienceYears).toBe(6);
+    expect(merged.profile.experiences).toHaveLength(1);
   });
 });

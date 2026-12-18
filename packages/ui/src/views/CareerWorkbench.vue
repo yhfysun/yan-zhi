@@ -575,7 +575,9 @@ import CareerBrowserPreview from '../components/career/CareerBrowserPreview.vue'
 import CareerJobDiscovery from '../components/career/CareerJobDiscovery.vue';
 import CareerDiscoveryPreview from '../components/career/CareerDiscoveryPreview.vue';
 import CareerAiRecommendations from '../components/career/CareerAiRecommendations.vue';
+import { getPlatformAdapter } from '@yan-zhi/core';
 import { extractResumeText, parseResumeText } from '../components/career/career-resume-parser';
+import { importCareerChatResumes } from '../components/career/career-chat-resume';
 import {
   careerProfilePatchFromChat,
   extractCareerChatHints,
@@ -603,7 +605,7 @@ import type {
   CareerProfile,
   CareerReminder,
 } from '@yan-zhi/shared';
-import { verifyCareerFacts } from '@yan-zhi/shared';
+import { base64ToBytes, verifyCareerFacts } from '@yan-zhi/shared';
 import type { CareerJob, CareerResumeDraft, CareerResumeVersion, CareerStory } from '../components/career/career-types';
 import type { CareerJobSource } from '../components/career/career-sources';
 import {
@@ -693,6 +695,8 @@ let autoSyncTimer = 0;
 let discoveryQueryTimer = 0;
 let chatProfileTimer = 0;
 let discoveryRequestId = 0;
+let chatProfileLearning = false;
+let chatProfileLearnPending = false;
 const notifiedReminderIds = new Set<string>();
 const learnedChatMessageIds = new Set<string>();
 let learnedChatMessagesHydrated = false;
@@ -974,79 +978,151 @@ function rememberLearnedChatMessages(keys: readonly string[]): void {
 function scheduleChatProfileLearning(): void {
   window.clearTimeout(chatProfileTimer);
   if (!profileHydrated.value) return;
-  chatProfileTimer = window.setTimeout(() => learnCareerProfileFromChat(), 140);
+  chatProfileTimer = window.setTimeout(() => { void learnCareerProfileFromChat(); }, 140);
 }
 
-function learnCareerProfileFromChat(): void {
+async function learnCareerProfileFromChat(): Promise<void> {
   if (!profileHydrated.value) return;
-  hydrateLearnedChatMessages();
-  const conversationId = String(chatStore.currentConvId || '');
-  const conversationMessages = chatStore.currentMessages || [];
-  const messages = conversationMessages
-    .map((message, index) => ({ message, index }))
-    .filter(({ message }) => message.role === 'user' && typeof message.content === 'string')
-    .slice(-12);
-  if (!conversationId || !messages.length) return;
-  const messageKey = (message: typeof messages[number]['message']) => (
-    `${conversationId}:${message.id || `${message.createdAt || 0}:${String(message.content || '').length}`}`
-  );
-  const unseen = messages.filter(({ message }) => {
-    const key = messageKey(message);
-    return !learnedChatMessageIds.has(key);
-  });
-  if (!unseen.length) return;
-  const keys = unseen.map(({ message }) => messageKey(message));
-
-  const original = careerProfile.value || emptyCareerProfile();
-  let working = original;
-  const changedFields = new Set<string>();
-  const summaries: string[] = [];
-  for (const { message, index } of unseen) {
-    const content = String(message.content || '').trim();
-    if (!content || isCareerSyntheticPrompt(content)) continue;
-    const previousAssistant = conversationMessages
-      .slice(0, index)
-      .reverse()
-      .find((item) => item.role === 'assistant' && typeof item.content === 'string');
-    const askedCareerQuestion = /目标岗位|想找什么|工作地点|目标城市|期望薪资|月薪|年薪|工作几年|工作经验|学历|职业经历|上一份工作|公司|岗位方向|行业/.test(
-      String(previousAssistant?.content || ''),
+  if (chatProfileLearning) {
+    chatProfileLearnPending = true;
+    return;
+  }
+  chatProfileLearning = true;
+  try {
+    hydrateLearnedChatMessages();
+    const conversationId = String(chatStore.currentConvId || '');
+    const conversationMessages = chatStore.currentMessages || [];
+    const messages = conversationMessages
+      .map((message, index) => ({ message, index }))
+      .filter(({ message }) => message.role === 'user' && typeof message.content === 'string')
+      .slice(-12);
+    if (!conversationId || !messages.length) return;
+    const messageKey = (message: typeof messages[number]['message']) => (
+      `${conversationId}:${message.id || `${message.createdAt || 0}:${String(message.content || '').length}`}`
     );
-    const extracted = extractCareerChatHints(content, {
-      forceCareerContext: askedCareerQuestion,
+    const unseen = messages.filter(({ message }) => {
+      const key = messageKey(message);
+      return !learnedChatMessageIds.has(key);
     });
-    if (!extracted.labels.length) continue;
-    const merged = mergeCareerProfileFromChat(working, extracted.hints);
-    if (!merged.changed) continue;
-    working = merged.profile;
-    for (const field of merged.changedFields) changedFields.add(field);
-    if (merged.summary) summaries.push(merged.summary);
-  }
-  rememberLearnedChatMessages(keys);
-  if (!changedFields.size) return;
+    if (!unseen.length) return;
+    const keys = unseen.map(({ message }) => messageKey(message));
 
-  const patch = careerProfilePatchFromChat(original, working, [...changedFields]);
-  patch.updatedAt = working.updatedAt;
-  careerProfile.value = working;
-  autoProfileNote.value = [...new Set(summaries)].join('、').slice(0, 120);
-  discoveryBrowseAll.value = false;
-  clearAiRecommendationCache();
-  persist();
-  if (discoveryViewActive.value && !discovery.value && !discoveryLoading.value) {
-    void loadDiscovery();
-  }
-  notify(autoProfileNote.value
-    ? `已从对话记录求职画像：${autoProfileNote.value}`
-    : '已从对话更新求职画像。');
-  const requestUpdatedAt = working.updatedAt;
-  void api.put<CareerProfile>('/plugin/career-mode/profile', patch).then((result) => {
-    if ('error' in result) return;
-    if (careerProfile.value?.updatedAt !== requestUpdatedAt) return;
-    careerProfile.value = result.data;
+    const original = careerProfile.value || emptyCareerProfile();
+    let working = original;
+    const changedFields = new Set<string>();
+    const summaries: string[] = [];
+    const importedClaims: CareerClaim[] = [];
+    const knownClaimIds = new Set(claims.value.map((claim) => claim.id));
+    let importedResumeCount = 0;
+    let importedParsedExperienceCount = 0;
+    let resumeFailure = '';
+    const readAttachmentBytes = async (path: string): Promise<Uint8Array> => {
+      const encoded = await getPlatformAdapter().fs.readFileBase64(path);
+      return base64ToBytes(encoded);
+    };
+
+    for (const { message, index } of unseen) {
+      const rawContent = String(message.content || '').trim();
+      if (!rawContent) continue;
+      const resumeImport = await importCareerChatResumes(rawContent, readAttachmentBytes);
+      if (resumeImport.failures.length && !resumeFailure) {
+        resumeFailure = resumeImport.failures[0].error;
+      }
+      for (const item of resumeImport.imports) {
+        importedResumeCount += 1;
+        importedParsedExperienceCount += item.parsed.profile.experiences?.length || 0;
+        const mergedResume = mergeCareerProfileFromChat(working, item.parsed.profile);
+        if (mergedResume.changed) {
+          working = mergedResume.profile;
+          for (const field of mergedResume.changedFields) changedFields.add(field);
+          if (mergedResume.summary) summaries.push(mergedResume.summary);
+        }
+        if (working.masterResumeText !== item.parsed.text) {
+          working = { ...working, masterResumeText: item.parsed.text, updatedAt: Date.now() };
+          changedFields.add('masterResumeText');
+        }
+        for (const claim of item.parsed.claims.slice(0, 50)) {
+          if (knownClaimIds.has(claim.id)) continue;
+          knownClaimIds.add(claim.id);
+          importedClaims.push(claim);
+        }
+      }
+
+      const content = resumeImport.text.trim();
+      if (!content || isCareerSyntheticPrompt(content)) continue;
+      const previousAssistant = conversationMessages
+        .slice(0, index)
+        .reverse()
+        .find((item) => item.role === 'assistant' && typeof item.content === 'string');
+      const askedCareerQuestion = /目标岗位|想找什么|工作地点|目标城市|期望薪资|月薪|年薪|工作几年|工作经验|学历|职业经历|上一份工作|公司|岗位方向|行业/.test(
+        String(previousAssistant?.content || ''),
+      );
+      const extracted = extractCareerChatHints(content, {
+        forceCareerContext: askedCareerQuestion,
+      });
+      if (!extracted.labels.length) continue;
+      const merged = mergeCareerProfileFromChat(working, extracted.hints);
+      if (!merged.changed) continue;
+      working = merged.profile;
+      for (const field of merged.changedFields) changedFields.add(field);
+      if (merged.summary) summaries.push(merged.summary);
+    }
+    rememberLearnedChatMessages(keys);
+
+    if (importedClaims.length) {
+      const nextClaims = new Map(claims.value.map((claim) => [claim.id, claim]));
+      for (const claim of importedClaims) nextClaims.set(claim.id, claim);
+      claims.value = [...nextClaims.values()];
+      persist();
+      void Promise.all(importedClaims.slice(0, 50).map((claim) =>
+        api.post<CareerClaim>('/plugin/career-mode/claims', claim).catch(() => null),
+      ));
+    }
+
+    if (!changedFields.size) {
+      if (resumeFailure && !importedResumeCount) notify(`简历附件解析失败：${resumeFailure}`);
+      return;
+    }
+
+    const patch = careerProfilePatchFromChat(original, working, [...changedFields]);
+    patch.updatedAt = working.updatedAt;
+    careerProfile.value = working;
+    autoProfileNote.value = [
+      ...(importedResumeCount ? [`简历附件 ${importedParsedExperienceCount} 段经历`] : []),
+      ...summaries,
+    ].join('、').slice(0, 120);
+    discoveryBrowseAll.value = false;
     clearAiRecommendationCache();
     persist();
-  }).catch(() => {
-    // Local state remains usable and will be reconciled on the next manual save.
-  });
+    if (discoveryViewActive.value && !discovery.value && !discoveryLoading.value) {
+      void loadDiscovery();
+    }
+    if (importedResumeCount) {
+      notify(importedParsedExperienceCount
+        ? `已从简历附件更新求职画像：${importedParsedExperienceCount} 段经历、${importedClaims.length} 条候选证据。`
+        : `已导入简历正文并生成 ${importedClaims.length} 条候选证据；经历段落未识别，可在求职画像中补充。`);
+    } else {
+      notify(autoProfileNote.value
+        ? `已从对话记录求职画像：${autoProfileNote.value}`
+        : '已从对话更新求职画像。');
+    }
+    const requestUpdatedAt = working.updatedAt;
+    void api.put<CareerProfile>('/plugin/career-mode/profile', patch).then((result) => {
+      if ('error' in result) return;
+      if (careerProfile.value?.updatedAt !== requestUpdatedAt) return;
+      careerProfile.value = result.data;
+      clearAiRecommendationCache();
+      persist();
+    }).catch(() => {
+      // Local state remains usable and will be reconciled on the next manual save.
+    });
+  } finally {
+    chatProfileLearning = false;
+    if (chatProfileLearnPending) {
+      chatProfileLearnPending = false;
+      scheduleChatProfileLearning();
+    }
+  }
 }
 
 async function loadDiscovery(refresh = false): Promise<void> {
@@ -1728,34 +1804,13 @@ async function importMasterResume(file: File): Promise<void> {
     const nextClaims = new Map(claims.value.map((claim) => [claim.id, claim]));
     for (const claim of parsed.claims) nextClaims.set(claim.id, claim);
     claims.value = [...nextClaims.values()];
+    const original = careerProfile.value || emptyCareerProfile();
+    const mergedProfile = mergeCareerProfileFromChat(original, parsed.profile);
     careerProfile.value = {
-      ...(careerProfile.value || {
-        headline: '',
-        targetRoles: [],
-        locations: [],
-        workModes: [],
-        industries: [],
-        experienceYears: null,
-        experiences: [],
-        educationLevel: '',
-        preferredCompanies: [],
-        preferredSources: ['ncss'],
-        salaryFloor: null,
-        currency: 'CNY_K',
-        skills: [],
-        exclusions: [],
-        updatedAt: Date.now(),
-      }),
-      ...parsed.profile,
-      targetRoles: parsed.profile.targetRoles?.length
-        ? parsed.profile.targetRoles
-        : careerProfile.value?.targetRoles || [],
-      locations: parsed.profile.locations?.length
-        ? parsed.profile.locations
-        : careerProfile.value?.locations || [],
-      skills: parsed.profile.skills?.length
-        ? [...new Set([...(careerProfile.value?.skills || []), ...parsed.profile.skills])]
-        : careerProfile.value?.skills || [],
+      ...mergedProfile.profile,
+      ...(parsed.profile.experiences?.length
+        ? { experiences: parsed.profile.experiences }
+        : {}),
       masterResumeText: parsed.text,
       updatedAt: Date.now(),
     };

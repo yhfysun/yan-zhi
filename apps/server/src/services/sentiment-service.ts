@@ -1,6 +1,7 @@
 // 舆情服务：资讯入库 + 情感分类（规则粗筛 + LLM 精判） + 企业档案关联 + 上市公司 K 线快照落库。
 // 数据面四张表：sentiment_company / sentiment_news / sentiment_record / sentiment_kline。
 // 分类与抽取复用统一 LLM 出口 chatViaRow（llm-call.ts），不新增 provider 配置。
+// 舆情情报按公共数据读取；user_id 仅记录创建者，用于写入/删除边界。
 import { createHash } from 'node:crypto';
 import { db } from '../db.js';
 import { createLogger } from './logger.js';
@@ -22,6 +23,7 @@ const logger = createLogger('sentiment');
 export type SentimentLabel = 'positive' | 'neutral' | 'negative';
 
 let tablesReady = false;
+let legacyGuestMigrationDone = false;
 
 function ensureTables(): void {
   if (tablesReady) return;
@@ -109,7 +111,139 @@ function ensureTables(): void {
     CREATE INDEX IF NOT EXISTS idx_sentiment_company_user ON sentiment_company(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_sentiment_analysis_user ON sentiment_analysis(user_id, generated_at DESC);
   `);
+  migrateLegacyGuestSentimentToDefaultOwner();
   tablesReady = true;
+}
+
+export interface LegacyGuestMigrationResult {
+  targetUserId: string;
+  movedCompanies: number;
+  mergedCompanies: number;
+  movedAnalyses: number;
+}
+
+function legacyGuestMigrationEnabled(): boolean {
+  const productMode = String(process.env.YZ_PRODUCT_MODE || '').trim().toLowerCase();
+  const authMode = String(process.env.YZ_AUTH_MODE || '').trim().toLowerCase();
+  return productMode !== 'personal' && authMode !== 'guest';
+}
+
+/**
+ * 多用户改造前，舆情数据没有 user_id，后续迁移统一归到 guest。
+ * 升级时把 guest 遗留数据并入默认管理员，并合并同名企业的关联、K 线与分析记录。
+ * 舆情读取本身为全员共享，合并主要用于纠正旧数据归属并消除重复档案。
+ */
+export function migrateLegacyGuestSentimentToUser(targetUserId: string): LegacyGuestMigrationResult {
+  const target = ownerOf(targetUserId);
+  const result: LegacyGuestMigrationResult = {
+    targetUserId: target,
+    movedCompanies: 0,
+    mergedCompanies: 0,
+    movedAnalyses: 0,
+  };
+  if (target === 'guest') return result;
+
+  const hasGuestData = db.prepare(
+    `SELECT 1 FROM sentiment_company WHERE user_id = 'guest'
+     UNION ALL
+     SELECT 1 FROM sentiment_analysis WHERE user_id = 'guest'
+     LIMIT 1`,
+  ).get();
+  if (!hasGuestData) return result;
+
+  const tx = db.transaction(() => {
+    result.movedAnalyses = Number((db.prepare(
+      "SELECT COUNT(*) AS n FROM sentiment_analysis WHERE user_id = 'guest'",
+    ).get() as any)?.n || 0);
+
+    const guestCompanies = db.prepare(
+      "SELECT * FROM sentiment_company WHERE user_id = 'guest' ORDER BY created_at ASC",
+    ).all() as any[];
+
+    for (const guest of guestCompanies) {
+      const existing = db.prepare(
+        `SELECT * FROM sentiment_company
+         WHERE id <> ? AND lower(trim(name)) = lower(trim(?))
+         ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END, created_at ASC LIMIT 1`,
+      ).get(guest.id, guest.name, target) as any;
+
+      if (!existing) {
+        db.prepare('UPDATE sentiment_company SET user_id = ? WHERE id = ?').run(target, guest.id);
+        result.movedCompanies += 1;
+        continue;
+      }
+
+      // 保留目标企业，同时补齐它可能缺失的行情绑定。
+      db.prepare(
+        `UPDATE sentiment_company SET
+           stock_code = COALESCE(NULLIF(stock_code, ''), ?),
+           stock_name = COALESCE(NULLIF(stock_name, ''), ?),
+           is_listed = MAX(is_listed, ?),
+           kline_synced_at = COALESCE(kline_synced_at, ?),
+           aliases_json = CASE WHEN aliases_json = '[]' AND ? <> '[]' THEN ? ELSE aliases_json END
+         WHERE id = ?`,
+      ).run(
+        guest.stock_code || null,
+        guest.stock_name || null,
+        guest.is_listed || 0,
+        guest.kline_synced_at || null,
+        guest.aliases_json || '[]',
+        guest.aliases_json || '[]',
+        existing.id,
+      );
+
+      db.prepare(
+        `INSERT OR IGNORE INTO sentiment_record (id, company_id, news_id, sentiment, score, created_at)
+         SELECT 'srm_' || lower(hex(randomblob(12))), ?, news_id, sentiment, score, created_at
+         FROM sentiment_record WHERE company_id = ?`,
+      ).run(existing.id, guest.id);
+      db.prepare('DELETE FROM sentiment_record WHERE company_id = ?').run(guest.id);
+
+      db.prepare(
+        `INSERT OR IGNORE INTO sentiment_kline
+           (company_id, date, open, high, low, close, volume, updated_at)
+         SELECT ?, date, open, high, low, close, volume, updated_at
+         FROM sentiment_kline WHERE company_id = ?`,
+      ).run(existing.id, guest.id);
+      db.prepare('DELETE FROM sentiment_kline WHERE company_id = ?').run(guest.id);
+
+      db.prepare(
+        'UPDATE sentiment_analysis SET company_id = ?, user_id = ? WHERE company_id = ?',
+      ).run(existing.id, target, guest.id);
+      db.prepare('DELETE FROM sentiment_company WHERE id = ?').run(guest.id);
+      result.mergedCompanies += 1;
+    }
+
+    // 指向未重复企业的分析记录在这里统一归到目标用户。
+    db.prepare("UPDATE sentiment_analysis SET user_id = ? WHERE user_id = 'guest'").run(target);
+  });
+  tx();
+  return result;
+}
+
+function migrateLegacyGuestSentimentToDefaultOwner(): void {
+  if (legacyGuestMigrationDone) return;
+  legacyGuestMigrationDone = true;
+  if (!legacyGuestMigrationEnabled()) return;
+  try {
+    const target = db.prepare(
+      `SELECT id FROM user
+       WHERE id <> 'guest'
+       ORDER BY CASE WHEN username = 'yanZhiPower' THEN 0 ELSE 1 END, created_at ASC
+       LIMIT 1`,
+    ).get() as { id: string } | undefined;
+    if (!target) return;
+    const result = migrateLegacyGuestSentimentToUser(target.id);
+    if (result.movedCompanies || result.mergedCompanies || result.movedAnalyses) {
+      logger.info(
+        `[sentiment] 已合并 guest 历史数据到 ${result.targetUserId}: ` +
+        `迁入企业 ${result.movedCompanies}，合并重名企业 ${result.mergedCompanies}，归属分析 ${result.movedAnalyses}`,
+      );
+    }
+  } catch (error) {
+    legacyGuestMigrationDone = false;
+    logger.warn(`[sentiment] guest 历史数据合并失败: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function hashUrl(url: string): string {
@@ -243,6 +377,7 @@ ${listing}`;
 
 export interface CompanyRow {
   id: string;
+  user_id: string;
   name: string;
   aliases: string[];
   stock_code: string | null;
@@ -255,6 +390,7 @@ export interface CompanyRow {
 function rowToCompany(row: any): CompanyRow {
   return {
     id: row.id,
+    user_id: row.user_id || 'guest',
     name: row.name,
     aliases: JSON.parse(row.aliases_json || '[]'),
     stock_code: row.stock_code || null,
@@ -305,12 +441,19 @@ async function resolveListedCompany(name: string): Promise<{ code: string; name:
   }
 }
 
+async function resolveRequestedStockCode(stockCode: string): Promise<{ code: string; name: string }> {
+  try {
+    const detail = await getNewsQuoteDetail(stockCode.trim());
+    return { code: detail.quote.code, name: detail.quote.name };
+  } catch (error) {
+    throw new Error(`股票代码无效：${error instanceof Error ? error.message : String(error)}`);
+  }
+}
+
 function bindListedCompany(
   company: CompanyRow,
   matched: { code: string; name: string },
-  userId = 'guest',
 ): CompanyRow {
-  const owner = ownerOf(userId);
   const aliases = new Set(company.aliases);
   if (normalizeCompanyLookup(matched.name) !== normalizeCompanyLookup(company.name)) {
     aliases.add(matched.name);
@@ -319,9 +462,9 @@ function bindListedCompany(
   db.prepare(
     `UPDATE sentiment_company
      SET stock_code = ?, stock_name = ?, is_listed = 1, kline_synced_at = NULL, aliases_json = ?
-     WHERE id = ? AND user_id = ?`,
-  ).run(matched.code, matched.name, JSON.stringify(aliasList), company.id, owner);
-  return getCompany(company.id, owner) || {
+     WHERE id = ?`,
+  ).run(matched.code, matched.name, JSON.stringify(aliasList), company.id);
+  return getCompany(company.id) || {
     ...company,
     aliases: aliasList,
     stock_code: matched.code,
@@ -331,18 +474,16 @@ function bindListedCompany(
   };
 }
 
-export function listCompanies(userId = 'guest'): CompanyRow[] {
+export function listCompanies(_userId = 'guest'): CompanyRow[] {
   ensureTables();
-  const owner = ownerOf(userId);
   return (db.prepare(
-    'SELECT * FROM sentiment_company WHERE user_id = ? ORDER BY created_at DESC',
-  ).all(owner) as any[]).map(rowToCompany);
+    'SELECT * FROM sentiment_company ORDER BY created_at DESC',
+  ).all() as any[]).map(rowToCompany);
 }
 
-export function getCompany(id: string, userId = 'guest'): CompanyRow | null {
+export function getCompany(id: string, _userId = 'guest'): CompanyRow | null {
   ensureTables();
-  const owner = ownerOf(userId);
-  const row = db.prepare('SELECT * FROM sentiment_company WHERE id = ? AND user_id = ?').get(id, owner) as any;
+  const row = db.prepare('SELECT * FROM sentiment_company WHERE id = ?').get(id) as any;
   return row ? rowToCompany(row) : null;
 }
 
@@ -355,12 +496,19 @@ export async function createCompany(
   const name = String(input.name || '').trim();
   if (!name || name.length > 60) throw new Error('企业名称不能为空且不超过 60 字');
   const existing = db.prepare(
-    'SELECT * FROM sentiment_company WHERE name = ? AND user_id = ?',
+    `SELECT * FROM sentiment_company
+     WHERE lower(trim(name)) = lower(trim(?))
+     ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END, created_at ASC
+     LIMIT 1`,
   ).get(name, owner) as any;
   if (existing) {
+    if (!existing.stock_code && input.stockCode?.trim()) {
+      const matched = await resolveRequestedStockCode(input.stockCode);
+      return bindListedCompany(rowToCompany(existing), matched);
+    }
     if (!existing.stock_code) {
       const matched = await resolveListedCompany(name);
-      if (matched) return bindListedCompany(rowToCompany(existing), matched, owner);
+      if (matched) return bindListedCompany(rowToCompany(existing), matched);
     }
     return rowToCompany(existing);
   }
@@ -369,14 +517,10 @@ export async function createCompany(
   let stockCode: string | null = null;
   let stockName: string | null = null;
   if (input.stockCode?.trim()) {
-    try {
-      const detail = await getNewsQuoteDetail(input.stockCode.trim());
-      stockCode = detail.quote.code;
-      stockName = detail.quote.name;
-      isListed = 1;
-    } catch (error) {
-      throw new Error(`股票代码无效：${error instanceof Error ? error.message : String(error)}`);
-    }
+    const matched = await resolveRequestedStockCode(input.stockCode);
+    stockCode = matched.code;
+    stockName = matched.name;
+    isListed = 1;
   } else {
     // 用户只填“小米/贵州茅台”时自动查找对应上市公司并绑定行情代码。
     const matched = await resolveListedCompany(name);
@@ -390,6 +534,7 @@ export async function createCompany(
   if (stockName && normalizeCompanyLookup(stockName) !== normalizeCompanyLookup(name)) aliases.add(stockName);
   const company: CompanyRow = {
     id: newId('co'),
+    user_id: owner,
     name,
     aliases: [...aliases].slice(0, 10),
     stock_code: stockCode,
@@ -437,8 +582,8 @@ export async function syncKline(companyId: string, userId = 'guest'): Promise<nu
     for (const bar of detail.kline) {
       insert.run(companyId, bar.date, bar.open, bar.high, bar.low, bar.close, bar.volume, now);
     }
-    db.prepare('UPDATE sentiment_company SET kline_synced_at = ?, stock_name = ? WHERE id = ? AND user_id = ?')
-      .run(now, detail.quote.name, companyId, owner);
+    db.prepare('UPDATE sentiment_company SET kline_synced_at = ?, stock_name = ? WHERE id = ?')
+      .run(now, detail.quote.name, companyId);
   });
   tx();
   return detail.kline.length;
@@ -486,18 +631,17 @@ export function listKlineAnalyses(
   opts: { companyId?: string; limit?: number; offset?: number; userId?: string } = {},
 ): SavedKlineAnalysis[] {
   ensureTables();
-  const owner = ownerOf(opts.userId);
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const offset = Math.max(opts.offset ?? 0, 0);
   const rows = opts.companyId
     ? db.prepare(
       `SELECT id, result_json FROM sentiment_analysis
-       WHERE company_id = ? AND user_id = ? ORDER BY generated_at DESC, rowid DESC LIMIT ? OFFSET ?`,
-    ).all(opts.companyId, owner, limit, offset) as any[]
+       WHERE company_id = ? ORDER BY generated_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+    ).all(opts.companyId, limit, offset) as any[]
     : db.prepare(
       `SELECT id, result_json FROM sentiment_analysis
-       WHERE user_id = ? ORDER BY generated_at DESC, rowid DESC LIMIT ? OFFSET ?`,
-    ).all(owner, limit, offset) as any[];
+       ORDER BY generated_at DESC, rowid DESC LIMIT ? OFFSET ?`,
+    ).all(limit, offset) as any[];
   const out: SavedKlineAnalysis[] = [];
   for (const row of rows) {
     try {
@@ -702,8 +846,8 @@ export async function ingestSentimentNews(options: IngestOptions = {}): Promise<
         if (name.length < 2 || name.length > 60) continue;
         // 旧库的 sentiment_company.name 没有唯一约束，不能依赖 ON CONFLICT(name)。
         const exists = db.prepare(
-          'SELECT 1 FROM sentiment_company WHERE name = ? AND user_id = ? LIMIT 1',
-        ).get(name, owner);
+          'SELECT 1 FROM sentiment_company WHERE lower(trim(name)) = lower(trim(?)) LIMIT 1',
+        ).get(name);
         if (!exists) {
           // LLM 给的股票代码仅作线索，统一交给行情搜索校验后再绑定，避免格式错误让公司永久卡在 is_listed=1。
           db.prepare(
@@ -752,8 +896,9 @@ export async function ingestSentimentNews(options: IngestOptions = {}): Promise<
     const listed = new Set<string>(JSON.parse(news.companies_json || '[]'));
     for (const name of names) {
       const company = db.prepare(
-        'SELECT id, name FROM sentiment_company WHERE name = ? AND user_id = ? LIMIT 1',
-      ).get(name, owner) as any;
+        `SELECT id, name FROM sentiment_company
+         WHERE lower(trim(name)) = lower(trim(?)) LIMIT 1`,
+      ).get(name) as any;
       if (!company) continue;
       listed.add(company.name);
       if (linkRecord(company.id, newsId, news.sentiment, news.score)) summary.records += 1;
@@ -771,7 +916,7 @@ export async function ingestSentimentNews(options: IngestOptions = {}): Promise<
     // 旧档案与 LLM 自动抽取的企业可能还没绑定行情代码；每轮采集都补查一次。
     if (!fresh.stock_code) {
       const matched = await resolveListedCompany(fresh.name);
-      if (matched) fresh = bindListedCompany(fresh, matched, owner);
+      if (matched) fresh = bindListedCompany(fresh, matched);
     }
     if (!fresh.is_listed || !fresh.stock_code) continue;
     const stale = !fresh.kline_synced_at || Date.now() - fresh.kline_synced_at > 4 * 60 * 60_000;
@@ -809,32 +954,31 @@ function toNewsRow(row: any): SentimentNewsRow {
 
 export function listSentimentNews(
   opts: { companyId?: string; sentiment?: SentimentLabel; limit?: number; offset?: number } = {},
-  userId = 'guest',
+  _userId = 'guest',
 ): SentimentNewsRow[] {
   ensureTables();
-  const owner = ownerOf(userId);
   const limit = Math.min(Math.max(opts.limit ?? 50, 1), 200);
   const offset = Math.max(opts.offset ?? 0, 0);
   if (opts.companyId) {
-    if (!getCompany(opts.companyId, owner)) return [];
+    if (!getCompany(opts.companyId)) return [];
     const rows = db.prepare(
       `SELECT n.* FROM sentiment_news n
        JOIN sentiment_record r ON r.news_id = n.id
-       JOIN sentiment_company c ON c.id = r.company_id AND c.user_id = ?
+       JOIN sentiment_company c ON c.id = r.company_id
        WHERE r.company_id = ? ${opts.sentiment ? 'AND n.sentiment = ?' : ''}
        ORDER BY n.published_at DESC LIMIT ? OFFSET ?`,
     ).all(...(opts.sentiment
-      ? [owner, opts.companyId, opts.sentiment, limit, offset]
-      : [owner, opts.companyId, limit, offset])) as any[];
+      ? [opts.companyId, opts.sentiment, limit, offset]
+      : [opts.companyId, limit, offset])) as any[];
     return rows.map(toNewsRow);
   }
   const rows = db.prepare(
     `SELECT DISTINCT n.* FROM sentiment_news n
      JOIN sentiment_record r ON r.news_id = n.id
      JOIN sentiment_company c ON c.id = r.company_id
-     WHERE c.user_id = ? ${opts.sentiment ? 'AND n.sentiment = ?' : ''}
+     ${opts.sentiment ? 'WHERE n.sentiment = ?' : ''}
      ORDER BY n.published_at DESC LIMIT ? OFFSET ?`,
-  ).all(...(opts.sentiment ? [owner, opts.sentiment, limit, offset] : [owner, limit, offset])) as any[];
+  ).all(...(opts.sentiment ? [opts.sentiment, limit, offset] : [limit, offset])) as any[];
   return rows.map(toNewsRow);
 }
 
@@ -845,14 +989,13 @@ export interface TrendPoint {
   negative: number;
 }
 
-export function sentimentTrend(companyId?: string, days = 30, userId = 'guest'): TrendPoint[] {
+export function sentimentTrend(companyId?: string, days = 30, _userId = 'guest'): TrendPoint[] {
   ensureTables();
-  const owner = ownerOf(userId);
   const since = Date.now() - days * 24 * 60 * 60_000;
   const where = companyId
-    ? 'WHERE c.user_id = ? AND n.published_at >= ? AND r.company_id = ?'
-    : 'WHERE c.user_id = ? AND n.published_at >= ?';
-  const params = companyId ? [owner, since, companyId] : [owner, since];
+    ? 'WHERE n.published_at >= ? AND r.company_id = ?'
+    : 'WHERE n.published_at >= ?';
+  const params = companyId ? [since, companyId] : [since];
   const rows = db.prepare(
     `SELECT date(n.published_at / 1000, 'unixepoch', 'localtime') AS day, n.sentiment, COUNT(*) AS cnt
      FROM sentiment_news n
@@ -870,20 +1013,19 @@ export function sentimentTrend(companyId?: string, days = 30, userId = 'guest'):
   return [...map.values()];
 }
 
-export function sentimentCounts(companyId?: string, userId = 'guest'): Record<SentimentLabel, number> {
+export function sentimentCounts(companyId?: string, _userId = 'guest'): Record<SentimentLabel, number> {
   ensureTables();
-  const owner = ownerOf(userId);
   const base: Record<SentimentLabel, number> = { positive: 0, neutral: 0, negative: 0 };
   if (companyId) {
-    if (!getCompany(companyId, owner)) return base;
+    if (!getCompany(companyId)) return base;
     const row = db.prepare(
       // ★ n. 必须限定：sentiment_record 与 sentiment_news 都有 sentiment 列，
       //   裸写 SELECT sentiment 报 ambiguous column name（2026-12-15 添加企业实报）。
       `SELECT n.sentiment, COUNT(*) AS cnt FROM sentiment_record r
        JOIN sentiment_news n ON n.id = r.news_id
        JOIN sentiment_company c ON c.id = r.company_id
-       WHERE r.company_id = ? AND c.user_id = ? GROUP BY n.sentiment`,
-    ).all(companyId, owner) as any[];
+       WHERE r.company_id = ? GROUP BY n.sentiment`,
+    ).all(companyId) as any[];
     for (const r of row) base[r.sentiment as SentimentLabel] = r.cnt;
     return base;
   }
@@ -892,9 +1034,8 @@ export function sentimentCounts(companyId?: string, userId = 'guest'): Record<Se
      FROM sentiment_news n
      JOIN sentiment_record r ON r.news_id = n.id
      JOIN sentiment_company c ON c.id = r.company_id
-     WHERE c.user_id = ?
      GROUP BY n.sentiment`,
-  ).all(owner) as any[];
+  ).all() as any[];
   for (const r of rows) base[r.sentiment as SentimentLabel] = r.cnt;
   return base;
 }
@@ -911,17 +1052,20 @@ async function scheduledIngest(): Promise<void> {
   if (ingestRunning) return;
   ingestRunning = true;
   try {
-    const owners = (db.prepare('SELECT DISTINCT user_id FROM sentiment_company').all() as Array<{ user_id?: string }>)
-      .map((row) => ownerOf(row.user_id));
-    for (const owner of owners) {
-      try {
-        const summary = await ingestSentimentNews({ userId: owner });
-        if (summary.newNews || summary.records) {
-          logger.info(`[sentiment] 定时采集完成(${owner}): 扫描${summary.scanned} 新增${summary.newNews} LLM${summary.llmCalls}次 关联${summary.records}条 K线${summary.klineSynced}家`);
-        }
-      } catch (error) {
-        logger.warn(`[sentiment] 定时采集失败(${owner}): ${error instanceof Error ? error.message : String(error)}`);
+    const collector = db.prepare(
+      `SELECT id FROM user
+       WHERE id <> 'guest'
+       ORDER BY CASE WHEN username = 'yanZhiPower' THEN 0 ELSE 1 END, created_at ASC
+       LIMIT 1`,
+    ).get() as { id: string } | undefined;
+    const owner = collector?.id || 'guest';
+    try {
+      const summary = await ingestSentimentNews({ userId: owner });
+      if (summary.newNews || summary.records) {
+        logger.info(`[sentiment] 定时采集完成(${owner}): 扫描${summary.scanned} 新增${summary.newNews} LLM${summary.llmCalls}次 关联${summary.records}条 K线${summary.klineSynced}家`);
       }
+    } catch (error) {
+      logger.warn(`[sentiment] 定时采集失败(${owner}): ${error instanceof Error ? error.message : String(error)}`);
     }
   } catch (error) {
     logger.warn(`[sentiment] 定时采集失败: ${error instanceof Error ? error.message : String(error)}`);

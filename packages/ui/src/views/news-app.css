@@ -1172,6 +1172,39 @@
   background: var(--color-primary-soft, color-mix(in srgb, var(--color-primary) 9%, transparent));
 }
 
+.news-quote-analyze {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 94px;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 42%, var(--color-border));
+  border-radius: 8px;
+  background: var(--color-primary-soft, color-mix(in srgb, var(--color-primary) 9%, transparent));
+  color: var(--color-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.news-quote-analyze:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
+}
+
+.news-quote-analyze:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.news-quote-analyze .spinning {
+  animation: news-spin 0.9s linear infinite;
+}
+
 .news-quote-back:active,
 .news-quote-refresh:active {
   background: var(--news-soft, rgba(127, 127, 127, 0.12));
@@ -1559,6 +1592,161 @@
 .news-kline-caption {
   font-size: 11px;
   color: var(--color-text-secondary);
+}
+
+.news-quote-analysis-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 2px;
+  border-top: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.news-quote-analysis-status .news-quote-spinner {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
+}
+
+.news-quote-analysis-error {
+  margin: 0;
+  padding: 9px 12px;
+  border-left: 3px solid var(--color-danger, #d64545);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--color-danger, #d64545) 8%, transparent);
+  color: var(--color-danger, #d64545);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.news-quote-analysis {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-border);
+}
+
+.news-quote-analysis-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.news-quote-analysis-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.news-quote-analysis-title svg {
+  color: var(--color-primary);
+}
+
+.news-quote-analysis-bias {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.news-quote-analysis-bias.is-bullish {
+  color: var(--news-up, #e03131);
+  background: color-mix(in srgb, var(--news-up, #e03131) 11%, transparent);
+}
+
+.news-quote-analysis-bias.is-bearish {
+  color: var(--news-down, #2f9e44);
+  background: color-mix(in srgb, var(--news-down, #2f9e44) 11%, transparent);
+}
+
+.news-quote-analysis-bias.is-neutral {
+  color: var(--color-text-secondary);
+  background: var(--news-soft, rgba(127, 127, 127, 0.12));
+}
+
+.news-quote-analysis-confidence,
+.news-quote-analysis-date {
+  font-size: 11px;
+  color: var(--color-text-secondary);
+}
+
+.news-quote-analysis-summary {
+  margin: 0;
+  color: var(--color-text);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.news-quote-analysis-metrics {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.news-quote-analysis-metrics span {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.news-quote-analysis-metrics em {
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  font-style: normal;
+}
+
+.news-quote-analysis-metrics b {
+  color: var(--color-text);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.news-quote-analysis-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.news-quote-analysis-columns h4 {
+  margin: 0 0 4px;
+  color: var(--color-text-secondary);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.news-quote-analysis-columns ul {
+  margin: 0;
+  padding-left: 17px;
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.news-quote-analysis-columns li + li {
+  margin-top: 3px;
+}
+
+.news-quote-analysis-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: 11px;
 }
 
 /* ── 市场动向（行业板块红绿榜） ── */
@@ -2138,6 +2326,27 @@
   }
 }
 
+@media (max-width: 620px) {
+  .news-quote-analyze {
+    min-width: 40px;
+    width: 40px;
+    padding: 0;
+  }
+
+  .news-quote-analyze span {
+    display: none;
+  }
+
+  .news-quote-analysis-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .news-quote-analysis-columns {
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+}
+
 @media (max-width: 360px) {
   .news-category {
     padding-inline: 9px;
@@ -2180,6 +2389,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .news-channel-refresh .spinning,
+  .news-quote-analyze .spinning,
   .news-feed-skeleton span,
   .market-skeleton span,
   .news-reader-skeleton span {

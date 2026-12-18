@@ -33,6 +33,7 @@
             @click="selectCompany(c)"
           >
             <button
+              v-if="c.canDelete !== false"
               type="button"
               class="sentiment-company-delete"
               :aria-label="`删除企业 ${c.name}`"
@@ -497,6 +498,8 @@ use([
 interface SentimentLabelT { sentiment: string; score: number; method: string; }
 interface Company {
   id: string; name: string; aliases: string[];
+  user_id?: string;
+  canDelete?: boolean;
   stock_code: string | null; stock_name: string | null;
   is_listed: boolean; kline_synced_at?: number | null; counts: Record<string, number>;
 }

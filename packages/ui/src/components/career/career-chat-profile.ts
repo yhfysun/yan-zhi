@@ -10,8 +10,8 @@ export interface CareerChatHints {
   locations?: string[];
   workModes?: string[];
   industries?: string[];
-  salaryFloor?: number;
-  experienceYears?: number;
+  salaryFloor?: number | null;
+  experienceYears?: number | null;
   educationLevel?: string;
   skills?: string[];
   exclusions?: string[];
@@ -36,6 +36,7 @@ export interface CareerChatMergeResult {
 }
 
 const ROLE_HINT_PATTERN = /工程师|开发|程序|架构|平台|产品|经理|主管|专员|助理|运营|销售|设计|分析|算法|数据|测试|运维|实施|顾问|财务|会计|人事|人力|行政|教师|老师|编辑|策划|研发|客户|市场|品牌|采购|供应链|法务|医生|护士|客服|后端|前端|全栈/;
+const INVALID_ROLE_PHRASE_PATTERN = /我的|这份|简历|履历|帮我|看看|分析下|分析一下|评估|怎么样|是否|能不能|可不可以|请问|一下|这个|那个|[？?]/;
 const JOB_INTENT_PATTERN = /求职|找工作|找.{0,18}(?:工作|岗位|职位)|目标(?:岗位|职位|地点|城市|薪资)|期望(?:岗位|职位|地点|城市|薪资|月薪|年薪)|应聘|想从事|职业方向|换工作|跳槽|工作地点|意向城市|工作年限|工作经验|职业经历|履历/;
 const EXCLUSION_PATTERN = /(?:不考虑|不接受|不做|不想做|不找|排除|避开|不要)\s*([^。\n；;]+)/g;
 const SYNTHETIC_PROMPT_PATTERN = /请先核验岗位|请对照主简历证据账本|请基于已核验的真实履历|请根据岗位风险和证据缺口|请评估我刚粘贴|先核验来源、硬门槛|当前还没有选中岗位/;
@@ -111,6 +112,14 @@ function normalizeRole(value: string): string {
     .slice(0, 40);
 }
 
+export function isPlausibleTargetRole(value: string): boolean {
+  const role = String(value || '').trim();
+  if (role.length < 2 || role.length > 20) return false;
+  if (!ROLE_HINT_PATTERN.test(role)) return false;
+  if (INVALID_ROLE_PHRASE_PATTERN.test(role)) return false;
+  return !/^(?:工作|岗位|职位|机会|方向)$/.test(role);
+}
+
 function extractTargetRoles(text: string, careerContext: boolean): string[] {
   if (!careerContext) return [];
   const source = withoutExclusionClauses(text);
@@ -135,7 +144,7 @@ function extractTargetRoles(text: string, careerContext: boolean): string[] {
   if (!chunks.length && careerContext) {
     for (const segment of source.split(/[、,，/|。；;\n]/)) {
       const cleaned = normalizeRole(segment);
-      if (cleaned.length >= 2 && cleaned.length <= 20 && ROLE_HINT_PATTERN.test(cleaned)) {
+      if (isPlausibleTargetRole(cleaned)) {
         chunks.push(cleaned);
       }
     }
@@ -143,7 +152,7 @@ function extractTargetRoles(text: string, careerContext: boolean): string[] {
   return uniqueStrings(
     chunks
       .map(normalizeRole)
-      .filter((item) => item.length >= 2 && ROLE_HINT_PATTERN.test(item)),
+      .filter(isPlausibleTargetRole),
     12,
   );
 }
@@ -501,9 +510,15 @@ export function mergeCareerProfileFromChat(
   hints: CareerChatHints,
   now = Date.now(),
 ): CareerChatMergeResult {
+  const changedFields: string[] = [];
+  const summaryParts: string[] = [];
+  const cleanedTargetRoles = (current.targetRoles || []).filter(isPlausibleTargetRole);
+  if (JSON.stringify(cleanedTargetRoles) !== JSON.stringify(current.targetRoles || [])) {
+    changedFields.push('targetRoles');
+  }
   const next: CareerProfile = {
     ...current,
-    targetRoles: current.targetRoles || [],
+    targetRoles: cleanedTargetRoles,
     locations: current.locations || [],
     workModes: current.workModes || [],
     industries: [...(current.industries || [])],
@@ -513,8 +528,6 @@ export function mergeCareerProfileFromChat(
     preferredSources: [...(current.preferredSources || [])],
     experiences: [...(current.experiences || [])],
   };
-  const changedFields: string[] = [];
-  const summaryParts: string[] = [];
   const applyList = (
     field: 'targetRoles' | 'locations' | 'workModes' | 'industries' | 'skills' | 'exclusions',
     incoming: readonly string[] | undefined,
@@ -534,12 +547,12 @@ export function mergeCareerProfileFromChat(
   applyList('industries', hints.industries, '行业');
   applyList('skills', hints.skills, '能力');
   applyList('exclusions', hints.exclusions, '排除');
-  if (hints.salaryFloor !== undefined && hints.salaryFloor !== next.salaryFloor) {
+  if (typeof hints.salaryFloor === 'number' && hints.salaryFloor !== next.salaryFloor) {
     next.salaryFloor = hints.salaryFloor;
     changedFields.push('salaryFloor');
     summaryParts.push(`${hints.salaryFloor}K`);
   }
-  if (hints.experienceYears !== undefined && hints.experienceYears !== next.experienceYears) {
+  if (typeof hints.experienceYears === 'number' && hints.experienceYears !== next.experienceYears) {
     next.experienceYears = hints.experienceYears;
     changedFields.push('experienceYears');
     summaryParts.push(`${hints.experienceYears} 年经验`);

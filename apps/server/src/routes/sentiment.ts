@@ -34,7 +34,11 @@ router.get('/companies', async (req: Request, res: Response) => {
   try {
     const userId = ownerOf(req);
     const companies = listCompanies(userId);
-    const result = companies.map((c) => ({ ...c, counts: sentimentCounts(c.id, userId) }));
+    const result = companies.map((c) => ({
+      ...c,
+      counts: sentimentCounts(c.id, userId),
+      canDelete: c.user_id === userId,
+    }));
     res.json({ data: result });
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : '企业列表加载失败' });
@@ -61,6 +65,7 @@ router.post('/companies', async (req: Request, res: Response) => {
       data: {
         ...latest,
         counts: sentimentCounts(latest.id, userId),
+        canDelete: latest.user_id === userId,
         backfill,
         backfillError,
       },

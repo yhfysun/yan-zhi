@@ -12,6 +12,7 @@ export * from './llm/client';
 export * from './mcp/client';
 export * from './db/conversation-source';
 export * from './preview';
+export { convertDocumentBytesToMarkdown } from './tool/builtin/file-to-markdown';
 export * from './plugin/types';
 export {
   localListBases,

@@ -39,6 +39,7 @@ import {
   listKline,
   listSentimentNews,
   deleteCompany,
+  migrateLegacyGuestSentimentToUser,
   sentimentCounts,
   syncKline,
 } from '../src/services/sentiment-service';
@@ -104,6 +105,23 @@ describe('舆情 · 企业档案 CRUD', () => {
     await expect(createCompany({ name: '__测试企业乙__', stockCode: 'zz999999' })).rejects.toThrow();
   });
 
+  it('已有未绑定企业会按传入行情代码精确补绑', async () => {
+    const name = `__补绑企业_${Date.now()}__`;
+    const company = await createCompany({ name });
+    getNewsQuoteDetailMock.mockResolvedValue({
+      quote: { code: 'sh600233', name: '圆通速递' },
+      kline: [],
+    });
+    try {
+      const bound = await createCompany({ name, stockCode: 'sh600233' });
+      expect(bound.id).toBe(company.id);
+      expect(bound.stock_code).toBe('sh600233');
+      expect(bound.is_listed).toBe(true);
+    } finally {
+      deleteCompany(company.id, 'guest');
+    }
+  });
+
   it('列表包含新建企业', async () => {
     const c = await createCompany({ name: '__测试企业丙__', aliases: ['测试丙'] });
     const names = listCompanies().map((x) => x.name);
@@ -121,19 +139,92 @@ describe('舆情 · 企业档案 CRUD', () => {
     expect(deleteCompany(c.id)).toBe(true);
   });
 
-  it('多用户下企业档案、列表与删除严格按用户隔离', async () => {
-    const name = `__租户隔离企业_${Date.now()}__`;
-    const alice = await createCompany({ name }, 'tenant_alice');
-    const bob = await createCompany({ name }, 'tenant_bob');
+  it('舆情情报全员共享读取，删除仍限创建者', async () => {
+    const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const alice = await createCompany({ name: `__共享企业甲_${suffix}__` }, 'tenant_alice');
+    const bob = await createCompany({ name: `__共享企业乙_${suffix}__` }, 'tenant_bob');
+    const newsId = `n_shared_${suffix}`;
     try {
+      db.prepare(
+        `INSERT INTO sentiment_news
+           (id, url, title, summary, source, category, published_at, sentiment, score, method, companies_json, fetched_at)
+         VALUES (?, ?, '共享舆情测试', '', '测试', 'finance', ?, 'negative', -1, 'rule', ?, ?)`,
+      ).run(newsId, `https://example.com/shared-${suffix}`, Date.now(), JSON.stringify([bob.name]), Date.now());
+      db.prepare(
+        `INSERT INTO sentiment_record (id, company_id, news_id, sentiment, score, created_at)
+         VALUES (?, ?, ?, 'negative', -1, ?)`,
+      ).run(`sr_shared_${suffix}`, bob.id, newsId, Date.now());
+
       expect(alice.id).not.toBe(bob.id);
       expect(listCompanies('tenant_alice').some((item) => item.id === alice.id)).toBe(true);
-      expect(listCompanies('tenant_alice').some((item) => item.id === bob.id)).toBe(false);
+      expect(listCompanies('tenant_alice').some((item) => item.id === bob.id)).toBe(true);
+      expect(getCompany(bob.id, 'tenant_alice')?.id).toBe(bob.id);
+      expect(listSentimentNews({ companyId: bob.id }, 'tenant_alice')[0]?.id).toBe(newsId);
+      expect(sentimentCounts(bob.id, 'tenant_alice').negative).toBe(1);
       expect(deleteCompany(bob.id, 'tenant_alice')).toBe(false);
       expect(getCompany(bob.id, 'tenant_bob')?.id).toBe(bob.id);
     } finally {
       deleteCompany(alice.id, 'tenant_alice');
       deleteCompany(bob.id, 'tenant_bob');
+      db.prepare('DELETE FROM sentiment_news WHERE id = ?').run(newsId);
+    }
+  });
+});
+
+describe('舆情 · guest 历史数据合并', () => {
+  it('单用户升级后同名企业合并关联并迁移分析记录', async () => {
+    const stamp = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const target = `u_sentiment_migrate_${stamp}`;
+    const name = `__迁移企业_${stamp}__`;
+    const newsId = `n_migrate_${stamp}`;
+    const url = `https://example.com/migrate-${stamp}`;
+    const analysisId = `sa_migrate_${stamp}`;
+    db.prepare(
+      `INSERT INTO user (id, username, password_hash, created_at) VALUES (?, ?, 'x', ?)`,
+    ).run(target, target, Date.now());
+    const guest = await createCompany({ name }, 'guest');
+    const owned = { id: `co_migrate_${stamp}` };
+    db.prepare(
+      `INSERT INTO sentiment_company
+         (id, user_id, name, aliases_json, stock_code, stock_name, is_listed, kline_synced_at, created_at)
+       VALUES (?, ?, ?, '[]', NULL, NULL, 0, NULL, ?)`,
+    ).run(owned.id, target, name, Date.now() + 1);
+    try {
+      db.prepare(
+        `INSERT INTO sentiment_news
+           (id, url, title, summary, source, category, published_at, sentiment, score, method, companies_json, fetched_at)
+         VALUES (?, ?, '迁移测试资讯', '', '测试', 'finance', ?, 'negative', -1, 'rule', ?, ?)`,
+      ).run(newsId, url, Date.now(), JSON.stringify([name]), Date.now());
+      db.prepare(
+        `INSERT INTO sentiment_record (id, company_id, news_id, sentiment, score, created_at)
+         VALUES (?, ?, ?, 'negative', -1, ?)`,
+      ).run(`sr_migrate_${stamp}`, guest.id, newsId, Date.now());
+      db.prepare(
+        `INSERT INTO sentiment_analysis
+           (id, user_id, company_id, stock_code, as_of_date, bias, confidence, summary, source, result_json, generated_at)
+         VALUES (?, 'guest', ?, NULL, '2026-12-17', 'neutral', 'low', '迁移分析', 'rules', '{}', ?)`,
+      ).run(analysisId, guest.id, Date.now());
+
+      const result = migrateLegacyGuestSentimentToUser(target);
+
+      expect(result.mergedCompanies).toBeGreaterThanOrEqual(1);
+      expect(result.movedAnalyses).toBeGreaterThanOrEqual(1);
+      expect(listCompanies('guest').some((item) => item.id === guest.id)).toBe(false);
+      expect(listCompanies(target).some((item) => item.id === owned.id)).toBe(true);
+      const movedAnalysis = db.prepare(
+        'SELECT company_id, user_id FROM sentiment_analysis WHERE id = ?',
+      ).get(analysisId) as { company_id: string; user_id: string };
+      expect(movedAnalysis).toEqual({ company_id: owned.id, user_id: target });
+      const movedRecord = db.prepare(
+        'SELECT company_id FROM sentiment_record WHERE news_id = ?',
+      ).get(newsId) as { company_id: string };
+      expect(movedRecord.company_id).toBe(owned.id);
+      expect(listKlineAnalyses({ companyId: owned.id, userId: 'other_user' })).toHaveLength(1);
+    } finally {
+      deleteCompany(owned.id, target);
+      deleteCompany(guest.id, 'guest');
+      db.prepare('DELETE FROM sentiment_news WHERE id = ?').run(newsId);
+      db.prepare('DELETE FROM user WHERE id = ?').run(target);
     }
   });
 });

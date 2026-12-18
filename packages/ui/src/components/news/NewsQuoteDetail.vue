@@ -26,6 +26,18 @@
         <GitCompare :size="17" />
       </button>
       <button
+        v-if="canAnalyzeQuote"
+        type="button"
+        class="news-quote-analyze"
+        :disabled="analysisLoading"
+        :aria-label="analysisLoading ? (analysisStage || '正在分析') : '一键分析'"
+        :title="analysisLoading ? (analysisStage || '正在分析') : '加入舆情档案并生成分析'"
+        @click="runOneClickAnalysis"
+      >
+        <Sparkles :size="16" :class="{ spinning: analysisLoading }" />
+        <span>{{ analysisLoading ? '分析中' : '一键分析' }}</span>
+      </button>
+      <button
         v-if="!compareMode && (wide ? !!quoteCode : view === 'chart')"
         type="button"
         class="news-quote-refresh"
@@ -173,6 +185,55 @@
 
             <NewsKline v-if="detail.kline.length" :bars="detail.kline" />
             <p v-else class="news-quote-empty">暂无 K 线数据，可稍后刷新重试。</p>
+
+            <div v-if="analysisLoading" class="news-quote-analysis-status" role="status">
+              <span class="news-quote-spinner" aria-hidden="true"></span>
+              <span>{{ analysisStage }}</span>
+            </div>
+            <p v-else-if="analysisError" class="news-quote-analysis-error" role="alert">
+              {{ analysisError }}
+            </p>
+            <section v-else-if="analysis" class="news-quote-analysis" aria-label="智能分析结果">
+              <header class="news-quote-analysis-head">
+                <div class="news-quote-analysis-title">
+                  <Sparkles :size="15" />
+                  <strong>智能分析</strong>
+                </div>
+                <span class="news-quote-analysis-bias" :class="`is-${analysis.bias}`">
+                  {{ analysisBiasLabel(analysis.bias) }}
+                </span>
+                <span class="news-quote-analysis-confidence">
+                  置信度 {{ analysisConfidenceLabel(analysis.confidence) }}
+                </span>
+                <span class="news-quote-analysis-date">{{ analysis.asOfDate }} 收盘后</span>
+              </header>
+              <p class="news-quote-analysis-summary">{{ analysis.summary }}</p>
+              <div class="news-quote-analysis-metrics">
+                <span><em>最新价</em><b>{{ formatAnalysisNumber(analysis.technical.latestClose) }}</b></span>
+                <span><em>当日</em><b>{{ formatAnalysisPct(analysis.technical.changePct) }}</b></span>
+                <span><em>近5日</em><b>{{ formatAnalysisPct(analysis.technical.fiveDayReturnPct) }}</b></span>
+                <span><em>量比</em><b>{{ formatAnalysisNumber(analysis.technical.volumeRatio) }}</b></span>
+                <span><em>舆情</em><b>{{ analysis.sentiment.total }} 条</b></span>
+              </div>
+              <div class="news-quote-analysis-columns">
+                <div>
+                  <h4>主要依据</h4>
+                  <ul>
+                    <li v-for="reason in analysis.reasons" :key="reason">{{ reason }}</li>
+                  </ul>
+                </div>
+                <div>
+                  <h4>风险与失效条件</h4>
+                  <ul>
+                    <li v-for="risk in analysis.risks" :key="risk">{{ risk }}</li>
+                  </ul>
+                </div>
+              </div>
+              <footer class="news-quote-analysis-foot">
+                <span>{{ analysis.source === 'llm' ? 'AI 综合研判' : '规则降级研判' }} · 已加入舆情档案并保存分析记录</span>
+                <span>{{ formatAnalysisTime(analysis.generatedAt) }}</span>
+              </footer>
+            </section>
           </template>
 
           <p v-else class="news-quote-empty news-quote-main-empty">从左侧选择品种查看 K 线详情。</p>
@@ -184,12 +245,47 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { ArrowLeft, GitCompare, RefreshCw, WifiOff } from 'lucide-vue-next';
+import { ArrowLeft, GitCompare, RefreshCw, Sparkles, WifiOff } from 'lucide-vue-next';
 import type { KlineBar, MarketQuote, QuoteDetail, QuoteListPage, QuoteSearchResult } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 import { useDragScroll } from '../../composables/useDragScroll';
 import NewsCompareChart from './NewsCompareChart.vue';
 import NewsKline from './NewsKline.vue';
+
+type ApiResult<T> = { data: T } | { error: string };
+
+interface AnalysisCompanyResult {
+  id: string;
+  name: string;
+  backfill?: { klineSynced?: number };
+  backfillError?: string;
+}
+
+interface QuoteAnalysis {
+  companyId: string;
+  companyName: string;
+  stockCode: string;
+  asOfDate: string;
+  bias: 'bullish' | 'neutral' | 'bearish';
+  confidence: 'low' | 'medium' | 'high';
+  summary: string;
+  reasons: string[];
+  risks: string[];
+  technical: {
+    latestClose: number;
+    changePct: number | null;
+    fiveDayReturnPct: number | null;
+    volumeRatio: number | null;
+  };
+  sentiment: {
+    positive: number;
+    neutral: number;
+    negative: number;
+    total: number;
+  };
+  source: 'llm' | 'rules';
+  generatedAt: number;
+}
 
 const props = defineProps<{
   /** 打开弹层时的初始视图：list = 全市场列表，chart = 直接看某只 K 线。 */
@@ -215,6 +311,59 @@ const view = ref<'list' | 'chart'>(props.initialView);
 let chartFromList = false;
 
 const mainTitle = computed(() => props.detail?.quote.name || props.quoteName || '行情列表');
+const compareMode = ref(false);
+const NON_COMPANY_QUOTE_CODES = new Set([
+  'sh000001', 'sz399001', 'sz399006', 'sh000300',
+  'usDJI', 'usIXIC', 'usSPX', 'usNDX',
+]);
+const canAnalyzeQuote = computed(() => {
+  const code = props.quoteCode;
+  if (!props.detail || !code || compareMode.value || NON_COMPANY_QUOTE_CODES.has(code)) return false;
+  return /^(sh|sz)\d{6}$/.test(code) || /^hk\d{5}$/.test(code) || /^us[A-Za-z0-9.]+$/.test(code);
+});
+const analysisLoading = ref(false);
+const analysisStage = ref('');
+const analysisError = ref('');
+const analysis = ref<QuoteAnalysis | null>(null);
+let analysisSeq = 0;
+
+function resetQuoteAnalysis() {
+  analysisSeq += 1;
+  analysisLoading.value = false;
+  analysisStage.value = '';
+  analysisError.value = '';
+  analysis.value = null;
+}
+
+function analysisBiasLabel(bias: QuoteAnalysis['bias']): string {
+  return bias === 'bullish' ? '偏强' : bias === 'bearish' ? '偏弱' : '震荡';
+}
+
+function analysisConfidenceLabel(confidence: QuoteAnalysis['confidence']): string {
+  return confidence === 'high' ? '高' : confidence === 'medium' ? '中' : '低';
+}
+
+function formatAnalysisNumber(value: number | null): string {
+  return value != null && Number.isFinite(value) ? value.toFixed(2) : '—';
+}
+
+function formatAnalysisPct(value: number | null): string {
+  return value != null && Number.isFinite(value) ? `${value >= 0 ? '+' : ''}${value.toFixed(2)}%` : '—';
+}
+
+function formatAnalysisTime(value: number): string {
+  return new Date(value).toLocaleString('zh-CN', {
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function unwrapApiResult<T>(result: ApiResult<T>): T {
+  if ('error' in result) throw new Error(result.error || '请求失败');
+  return result.data;
+}
 const backLabel = computed(() => {
   if (props.wide) return '关闭';
   return view.value === 'chart' && chartFromList ? '返回列表' : '关闭';
@@ -257,6 +406,7 @@ let searchTimer: ReturnType<typeof setTimeout> | null = null;
 let searchSeq = 0;
 
 watch(() => props.quoteCode, () => {
+  resetQuoteAnalysis();
   // 换了品种（列表点选/搜索点选/重试）→ 移动端进 K 线视图。
   // ★ chartFromList 必须无条件置位：initialView 的 watch 先行把 view 切成 'chart'，
   //   这里若再判 `view.value === 'list'` 就永远轮不到（2026-11-21 用户实报
@@ -323,7 +473,6 @@ interface CompareItem {
   loading: boolean;
 }
 
-const compareMode = ref(false);
 const compareItems = ref<CompareItem[]>([]);
 const compareNotice = ref('');
 let compareReqSeq = 0;
@@ -385,6 +534,50 @@ function onPickStock(code: string, name: string): void {
     return;
   }
   emit('open-chart', code, name);
+}
+
+async function runOneClickAnalysis(): Promise<void> {
+  if (!canAnalyzeQuote.value || analysisLoading.value) return;
+  const code = props.quoteCode;
+  const name = mainTitle.value;
+  const seq = ++analysisSeq;
+  analysisLoading.value = true;
+  analysisStage.value = '正在加入舆情档案并回扫资讯…';
+  analysisError.value = '';
+  analysis.value = null;
+  try {
+    const companyResult = await api.post<AnalysisCompanyResult>('/sentiment/companies', {
+      name,
+      stockCode: code,
+    });
+    if (seq !== analysisSeq) return;
+    const company = unwrapApiResult(companyResult);
+
+    if (company.backfillError || !company.backfill?.klineSynced) {
+      analysisStage.value = '正在同步日 K 数据…';
+      const syncResult = await api.post<{ synced: number }>(
+        `/sentiment/companies/${encodeURIComponent(company.id)}/kline/sync`,
+      );
+      if (seq !== analysisSeq) return;
+      unwrapApiResult(syncResult);
+    }
+
+    analysisStage.value = '正在生成智能分析并保存记录…';
+    const analysisResult = await api.post<QuoteAnalysis>(
+      `/sentiment/companies/${encodeURIComponent(company.id)}/kline/analyze`,
+    );
+    if (seq !== analysisSeq) return;
+    analysis.value = unwrapApiResult(analysisResult);
+  } catch (error) {
+    if (seq === analysisSeq) {
+      analysisError.value = `分析失败：${error instanceof Error ? error.message : String(error)}`;
+    }
+  } finally {
+    if (seq === analysisSeq) {
+      analysisLoading.value = false;
+      analysisStage.value = '';
+    }
+  }
 }
 
 function onSearchInput(): void {
