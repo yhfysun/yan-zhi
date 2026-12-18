@@ -15,11 +15,24 @@ import { WebSocketServer, WebSocket } from 'ws';
 import type { IncomingMessage } from 'node:http';
 import { isLicenseGuardEnabled, extractLicenseCode, verifyLicenseCached, isGuardExemptPath } from '../license-guard.js';
 import { getEnterpriseRepository } from './repository.js';
+import { on } from '../services/event-bus.js';
 
 const runtimeWsServer = new WebSocketServer({ noServer: true });
 
 /** nodeId -> 该节点当前活跃连接集合；重连留下的旧连接会被新连接主动顶掉。 */
 const connections = new Map<string, Set<WebSocket>>();
+
+// 服务端取消运行中任务时，把取消帧推给目标节点的活跃连接。HTTP 轮询降级模式没有反向帧，
+// 节点会在任务完成后回传终态；上层不会因服务端先标记取消而重复重放副作用。
+on('runtime.task.cancel_requested', (payload) => {
+  const data = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {};
+  const nodeId = String(data.nodeId || '');
+  const taskId = String(data.taskId || '');
+  if (!nodeId || !taskId) return;
+  for (const ws of connections.get(nodeId) || []) {
+    sendFrame(ws, { type: 'cancel_task', taskId, reason: String(data.reason || '用户取消') });
+  }
+});
 
 function sendFrame(ws: WebSocket, frame: Record<string, unknown>): void {
   if (ws.readyState === WebSocket.OPEN) {

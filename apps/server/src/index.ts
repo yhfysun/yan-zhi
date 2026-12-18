@@ -61,6 +61,7 @@ import agentRoutes from './routes/agents.js';
 import agentTeamRoutes from './routes/agent-teams.js';
 import selfEvolutionRoutes from './routes/self-evolution.js';
 import runtimeContextRoutes from './routes/runtime-context.js';
+import agentJobRoutes from './routes/agent-jobs.js';
 import contextPreviewRoutes from './routes/context-preview.js';
 import crossSessionSearchRoutes from './routes/cross-session-search.js';
 import sceneConfigRoutes from './routes/scene-configs.js';
@@ -177,6 +178,7 @@ import stdAttributeRoutes from './routes/std-attributes.js';
 import ontologyGroupRoutes from './routes/ontology-groups.js';
 import { startScheduledTaskScheduler } from './services/scheduled-tasks.js';
 import { startApprovalTimeoutScheduler, startTaskBoardAutoClaimScheduler } from './services/task-board-automation.js';
+import { reconcileAgentJobsOnStartup } from './services/agent-jobs.js';
 import { startMemoryDreamingScheduler } from './services/memory-dreaming.js';
 import { startSentimentScheduler } from './services/sentiment-service.js';
 import { startMemoryObservabilityMaintenance } from './services/memory-observability.js';
@@ -475,6 +477,7 @@ app.use('/api/agents', agentRoutes);
 app.use('/api/agent-teams', agentTeamRoutes);
 app.use('/api/self-evolution', selfEvolutionRoutes);
 app.use('/api/runtime-context', runtimeContextRoutes);
+app.use('/api/agent-jobs', agentJobRoutes);
 app.use('/api/context-preview', contextPreviewRoutes);
 app.use('/api/cross-session-search', crossSessionSearchRoutes);
 // 场景（模式）配置：动态创建「模式」= 智能体 + skill 关键词 + 场景提示词（2026-10-12）
@@ -1076,7 +1079,13 @@ try {
   const orphanTasks = markOrphanTasksInterrupted();
   const orphanRuns = markOrphanWorkflowRunsInterrupted();
   const orphanPlans = markOrphanPlanItemsInterrupted();
-  if (orphanTasks || orphanRuns || orphanPlans) logger.info(`[cleanup] 已回收遗留任务 ${orphanTasks} 条、遗留工作流运行 ${orphanRuns} 条、遗留计划项 ${orphanPlans} 条`);
+  const aiRuns = reconcileAgentJobsOnStartup();
+  if (orphanTasks || orphanRuns || orphanPlans || aiRuns.relaunched || aiRuns.interrupted || aiRuns.syncedCompleted || aiRuns.syncedFailed) {
+    logger.info(
+      `[cleanup] 已回收遗留任务 ${orphanTasks} 条、遗留工作流运行 ${orphanRuns} 条、遗留计划项 ${orphanPlans} 条、`
+      + `AI 排队续拉 ${aiRuns.relaunched} 条、AI 中断 ${aiRuns.interrupted} 条、AI 终态补同步 ${aiRuns.syncedCompleted + aiRuns.syncedFailed} 条`,
+    );
+  }
   resumeWorkflowDeliveries();
 } catch (e) { logger.warn('[cleanup] 遗留运行回收/补投失败:', e); }
 // 自动续跑热重载遗留的 resumable 任务（默认关，需 YZ_AUTORESUME_RESUMABLE=1；生产 interrupted 不自动重放）

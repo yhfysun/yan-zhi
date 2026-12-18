@@ -38,6 +38,7 @@
                 <div class="st-item-meta">
                   <el-tag size="small" effect="plain" round>{{ scheduleText(task) }}</el-tag>
                   <span v-if="boundAgentName(task.agentId)" class="st-item-sub">智能体：{{ boundAgentName(task.agentId) }}</span>
+                  <span v-if="task.taskType === 'agent_job'" class="st-item-sub">AI 工作单 · {{ task.agentJobConfig?.concurrencyPolicy || 'skip' }}</span>
                   <span v-if="task.taskType === 'runbook'" class="st-item-sub">
                     Runbook：{{ task.runbookName || task.runbookId }} · v{{ task.runbookVersion }}
                   </span>
@@ -98,6 +99,7 @@
                 <div class="st-item-meta">
                   <el-tag size="small" effect="plain" round>{{ scheduleText(task) }}</el-tag>
                   <span v-if="boundAgentName(task.agentId)" class="st-item-sub">智能体：{{ boundAgentName(task.agentId) }}</span>
+                  <span v-if="task.taskType === 'agent_job'" class="st-item-sub">AI 工作单 · {{ task.agentJobConfig?.concurrencyPolicy || 'skip' }}</span>
                   <span v-if="task.taskType === 'runbook'" class="st-item-sub">
                     Runbook：{{ task.runbookName || task.runbookId }} · v{{ task.runbookVersion }}
                   </span>
@@ -170,6 +172,7 @@
         <el-form-item label="任务类型">
           <el-radio-group v-model="form.taskType">
             <el-radio value="chat">对话任务</el-radio>
+            <el-radio value="agent_job">AI 工作单</el-radio>
             <el-radio value="workflow">工作流任务</el-radio>
             <el-radio value="runbook">Runbook 任务</el-radio>
           </el-radio-group>
@@ -179,6 +182,8 @@
                 ? '按固定入参直接运行工作流流水线，产出自动回写到会话'
                 : form.taskType === 'runbook'
                   ? '固定 Runbook 版本与参数，到点直接执行并写入运行历史'
+                  : form.taskType === 'agent_job'
+                    ? '按计划创建 TeamHub 的 AI 工作单并排队执行，不直接改人员任务状态'
                   : '把提示词定时发给智能体，由它自主决策'
             }}
           </div>
@@ -188,6 +193,22 @@
         <el-form-item v-if="form.taskType === 'chat'" label="提示词">
           <el-input v-model="form.prompt" type="textarea" :rows="4" placeholder="定时发送给模型的提示词" />
         </el-form-item>
+
+        <template v-else-if="form.taskType === 'agent_job'">
+          <el-form-item label="工作单说明">
+            <el-input v-model="form.prompt" type="textarea" :rows="4" placeholder="要 AI 完成的目标、约束与验收标准" />
+          </el-form-item>
+          <el-form-item label="并发策略">
+            <el-select v-model="form.agentJobConcurrencyPolicy" style="width: 100%">
+              <el-option label="上次未完成则跳过" value="skip" />
+              <el-option label="允许排队" value="queue" />
+              <el-option label="替换上次未完成" value="replace" />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="代码仓库">
+            <el-input v-model="form.agentJobRepoRoot" placeholder="可选；外部 CLI 代码任务建议填写仓库目录" />
+          </el-form-item>
+        </template>
 
         <!-- 工作流任务：选工作流 + 填固定入参 -->
         <template v-else-if="form.taskType === 'workflow'">
@@ -440,7 +461,9 @@ const WEEK_LABELS = ['周日', '周一', '周二', '周三', '周四', '周五',
 const form = reactive({
   name: '',
   // 任务类型：对话走 ReAct；工作流起 DAG；Runbook 直接执行固定版本运维流程
-  taskType: 'chat' as 'chat' | 'workflow' | 'runbook',
+  taskType: 'chat' as 'chat' | 'workflow' | 'runbook' | 'agent_job',
+  agentJobConcurrencyPolicy: 'skip' as 'skip' | 'queue' | 'replace',
+  agentJobRepoRoot: '',
   workflowAgentId: '' as string,
   workflowInputs: {} as Record<string, unknown>,
   runbookId: '' as string,
@@ -795,6 +818,8 @@ function openCreate(groupId?: string, presetDate?: string) {
   form.name = '';
   form.prompt = '';
   form.taskType = 'chat';
+  form.agentJobConcurrencyPolicy = 'skip';
+  form.agentJobRepoRoot = '';
   form.workflowAgentId = '';
   form.workflowInputs = {};
   form.runbookId = '';
@@ -830,7 +855,11 @@ async function openEdit(task: ScheduledTask) {
     ? 'workflow'
     : task.taskType === 'runbook'
       ? 'runbook'
-      : 'chat';
+      : task.taskType === 'agent_job'
+        ? 'agent_job'
+        : 'chat';
+  form.agentJobConcurrencyPolicy = task.agentJobConfig?.concurrencyPolicy || 'skip';
+  form.agentJobRepoRoot = task.agentJobConfig?.repoRoot || '';
   form.workflowAgentId = task.workflowAgentId || '';
   form.workflowInputs = { ...(task.workflowInputs || {}) };
   form.runbookId = task.runbookId || '';
@@ -955,6 +984,10 @@ async function onSave() {
   } else if (!form.prompt.trim()) {
     ElMessage.warning('请填写提示词'); return;
   }
+  if (form.taskType === 'agent_job' && !form.agentId) {
+    ElMessage.warning('AI 工作单需要选择执行智能体');
+    return;
+  }
   if (form.scheduleMode === 'cycle' && form.cycleType === 'once' && !form.onceDate) {
     ElMessage.warning('请选择单次任务的执行日期'); return;
   }
@@ -990,6 +1023,12 @@ async function onSave() {
     runbookName: form.taskType === 'runbook' ? runbookDefinition.value?.name || null : null,
     runbookVersion: form.taskType === 'runbook' ? form.runbookVersion : null,
     runbookInputs: form.taskType === 'runbook' ? form.runbookInputs : null,
+    agentJobConfig: form.taskType === 'agent_job'
+      ? {
+          concurrencyPolicy: form.agentJobConcurrencyPolicy,
+          repoRoot: form.agentJobRepoRoot.trim() || null,
+        }
+      : null,
     approveProductionWrite,
     conversationId: form.bindConversation && currentConv.value ? currentConv.value.id : null,
     agentId: form.taskType === 'runbook' ? null : form.agentId || null,

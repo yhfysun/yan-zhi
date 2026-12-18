@@ -3,11 +3,12 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
 import { API_BASE, api, withMediaAuthQuery } from '../api/client';
+import { agentJobsApi } from '../api/agent-jobs';
 
 export type BoardIssueStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'canceled';
 export type BoardIssuePriority = 'low' | 'medium' | 'high' | 'urgent';
 export type BoardRelationType = 'blocks' | 'parent' | 'related';
-export type BoardCommentKind = 'note' | 'requirement' | 'verification';
+export type BoardCommentKind = 'note' | 'requirement' | 'verification' | 'agent_result';
 export type BoardActorKind = 'user' | 'agent';
 
 /** 看板列（顺序即泳道顺序）。canceled 是终态，不单独占一列，只在列表里可见。 */
@@ -39,6 +40,7 @@ export const BOARD_COMMENT_KIND_LABELS: Record<BoardCommentKind, string> = {
   note: '备注',
   requirement: '补充需求',
   verification: '验证记录',
+  agent_result: 'AI 结果',
 };
 
 export type BoardFormFieldType = 'text' | 'textarea' | 'number' | 'date' | 'select' | 'checkbox';
@@ -230,7 +232,8 @@ export interface BoardIssueDetail {
 export interface BoardNotification {
   id: string;
   issueId: string | null;
-  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug';
+  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug'
+    | 'ai_review' | 'ai_blocked' | 'ai_failed';
   title: string;
   body: string;
   readAt: number | null;
@@ -262,6 +265,7 @@ let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 export const useTaskBoardStore = defineStore('taskBoard', () => {
   const projects = ref<BoardProject[]>([]);
   const issues = ref<BoardIssue[]>([]);
+  const aiMarkers = ref<Record<string, string>>({});
   const activeProjectId = ref('');
   const detail = ref<BoardIssueDetail | null>(null);
   const loading = ref(false);
@@ -279,9 +283,18 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
   async function loadIssues(): Promise<void> {
     if (!activeProjectId.value) {
       issues.value = [];
+      aiMarkers.value = {};
       return;
     }
     issues.value = await unwrap(api.get<BoardIssue[]>(`/task-board/projects/${activeProjectId.value}/issues`));
+    try {
+      const result = await agentJobsApi.issueMarkers(issues.value.map((issue) => issue.id));
+      aiMarkers.value = result && typeof result === 'object' && 'data' in result
+        ? result.data?.markers || {}
+        : {};
+    } catch {
+      aiMarkers.value = {};
+    }
   }
 
   async function refreshAll(): Promise<void> {
@@ -659,6 +672,7 @@ export const useTaskBoardStore = defineStore('taskBoard', () => {
   return {
     projects,
     issues,
+    aiMarkers,
     activeProjectId,
     activeProject,
     detail,

@@ -77,6 +77,15 @@ function body(req: Request): Record<string, any> {
   return (req.body || {}) as Record<string, any>;
 }
 
+function runtimeNodePatchInput(req: Request): Record<string, any> {
+  const payload = body(req);
+  if (payload.visibility === 'workspace' && !payload.workspaceId) {
+    const workspaceId = req.workspace?.workspace.id || null;
+    if (workspaceId) payload.workspaceId = workspaceId;
+  }
+  return payload;
+}
+
 export const enterpriseAdminRouter = Router();
 enterpriseAdminRouter.use(authMiddleware);
 enterpriseAdminRouter.use((req, res, next) => {
@@ -298,13 +307,17 @@ enterpriseAdminRouter.get('/runtime/nodes', requirePerm('admin.runtime.manage'),
 enterpriseAdminRouter.post('/runtime/nodes', requirePerm('admin.runtime.manage'), async (req, res) => {
   try {
     const repo = await getEnterpriseRepository();
-    ok(res, await repo.createRuntimeNode(req.user!.userId, body(req) as any), 201);
+    const payload = body(req);
+    ok(res, await repo.createRuntimeNode(req.user!.userId, {
+      ...payload,
+      workspaceId: payload.workspaceId || req.workspace?.workspace.id || null,
+    } as any), 201);
   } catch (e) { fail(res, e); }
 });
 enterpriseAdminRouter.patch('/runtime/nodes/:id', requirePerm('admin.runtime.manage'), async (req, res) => {
   try {
     const repo = await getEnterpriseRepository();
-    ok(res, await repo.updateRuntimeNode(req.params.id, body(req) as any));
+    ok(res, await repo.updateRuntimeNode(req.params.id, runtimeNodePatchInput(req)));
   } catch (e) { fail(res, e); }
 });
 enterpriseAdminRouter.delete('/runtime/nodes/:id', requirePerm('admin.runtime.manage'), async (req, res) => {
@@ -391,7 +404,9 @@ enterpriseUserRouter.post('/mcp/:id', async (req, res) => {
 enterpriseUserRouter.get('/runtime/nodes', async (req, res) => {
   try {
     const repo = await getEnterpriseRepository();
-    ok(res, await repo.listRuntimeNodes(req.user!.userId));
+    ok(res, await repo.listRuntimeNodes(req.user!.userId, {
+      workspaceId: req.workspace?.workspace.id || null,
+    }));
   } catch (e) { fail(res, e); }
 });
 enterpriseUserRouter.get('/runtime/tasks', async (req, res) => {
@@ -403,7 +418,10 @@ enterpriseUserRouter.get('/runtime/tasks', async (req, res) => {
 enterpriseUserRouter.post('/runtime/tasks', async (req, res) => {
   try {
     const repo = await getEnterpriseRepository();
-    ok(res, await repo.createRuntimeTask(req.user!.userId, body(req) as any), 201);
+    ok(res, await repo.createRuntimeTask(req.user!.userId, {
+      ...body(req),
+      authorizedWorkspaceId: req.workspace?.workspace.id || null,
+    } as any), 201);
   } catch (e) { fail(res, e); }
 });
 enterpriseUserRouter.get('/runtime/tasks/:id', async (req, res) => {

@@ -8,6 +8,12 @@
       <el-button :icon="Refresh" :loading="loading" @click="reload">刷新</el-button>
     </div>
 
+    <div class="team-tabs" role="tablist" aria-label="团队工作台分区">
+      <button type="button" role="tab" :aria-selected="activeTab === 'overview'" :class="{ active: activeTab === 'overview' }" @click="activeTab = 'overview'">团队总览</button>
+      <button type="button" role="tab" :aria-selected="activeTab === 'ai'" :class="{ active: activeTab === 'ai' }" @click="activeTab = 'ai'">AI 执行</button>
+    </div>
+
+    <div v-if="activeTab === 'overview'" class="team-overview">
     <section class="team-stats">
       <div class="team-stat">
         <span>团队资源</span>
@@ -95,7 +101,6 @@
         </el-table-column>
       </el-table>
     </section>
-
     <section class="team-panel">
       <div class="panel-head">
         <h3>云工作区</h3>
@@ -128,6 +133,9 @@
         </el-table-column>
       </el-table>
     </section>
+    </div>
+
+    <AgentJobsPanel v-else />
 
     <el-dialog v-model="taskDialog" title="下发远程任务" width="600px">
       <el-form label-width="90px">
@@ -188,14 +196,17 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { ElMessage } from 'element-plus';
 import { Refresh } from '@element-plus/icons-vue';
 import { enterpriseApi, type DesignResource, type RuntimeNode, type RuntimeTask, type RuntimeWorkspace, type TeamResourceCatalog } from '../api/enterprise';
 import { API_BASE, api, getToken } from '../api/client';
+import AgentJobsPanel from '../components/team/AgentJobsPanel.vue';
 
 const loading = ref(false);
+const route = useRoute();
+const activeTab = ref<'overview' | 'ai'>(route.query.tab === 'ai' ? 'ai' : 'overview');
 const router = useRouter();
 const saving = ref(false);
 const resources = ref<TeamResourceCatalog | null>(null);
@@ -359,6 +370,9 @@ function openPreview(row: RuntimeWorkspace) {
 }
 
 onMounted(reload);
+watch(() => route.query.tab, (tab) => {
+  if (tab === 'ai' || tab === 'overview') activeTab.value = tab;
+});
 </script>
 
 <style scoped>
@@ -366,6 +380,10 @@ onMounted(reload);
 .team-head, .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .team-head h2 { margin: 0; font-size: 18px; }
 .team-head p, .panel-head span { margin: 4px 0 0; color: var(--color-text-secondary); font-size: 12px; }
+.team-tabs { display: inline-flex; gap: 4px; margin-top: 14px; padding: 3px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-secondary); }
+.team-tabs button { min-height: 30px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-secondary); font-size: 12px; cursor: pointer; }
+.team-tabs button.active { background: var(--color-primary); color: #fff; font-weight: 650; }
+.team-overview { margin-top: 12px; }
 .team-stats { display: grid; grid-template-columns: repeat(4, minmax(140px, 1fr)); gap: 12px; margin: 16px 0; }
 .team-stat { display: flex; flex-direction: column; gap: 4px; padding: 14px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg-secondary); }
 .team-stat span, .team-stat small { color: var(--color-text-secondary); font-size: 12px; }

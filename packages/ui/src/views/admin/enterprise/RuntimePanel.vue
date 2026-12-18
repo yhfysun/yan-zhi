@@ -31,6 +31,34 @@
         <el-table-column label="能力" min-width="180">
           <template #default="{ row }"><el-tag v-for="c in row.capabilities" :key="c" size="small" class="tag">{{ c }}</el-tag></template>
         </el-table-column>
+        <el-table-column label="Agent CLI" min-width="190">
+          <template #default="{ row }">
+            <el-tag
+              v-for="p in row.providers || []"
+              :key="p.provider"
+              size="small"
+              class="tag"
+              :type="p.available ? 'success' : 'info'"
+              :title="p.available ? (p.version || '已安装') : (p.error || '未检测到')"
+            >{{ p.provider }}{{ p.available ? '' : ' ×' }}</el-tag>
+            <span v-if="!(row.providers || []).length" class="muted">未上报</span>
+          </template>
+        </el-table-column>
+        <el-table-column label="企业共享" width="110">
+          <template #default="{ row }">
+            <el-tooltip
+              :content="row.workspace_id ? '共享给当前企业空间成员使用' : '节点尚未归属企业空间'"
+              placement="top"
+            >
+              <el-switch
+                :model-value="row.visibility === 'workspace'"
+                :disabled="!row.workspace_id"
+                :loading="sharingId === row.id"
+                @change="(value: string | number | boolean) => toggleSharing(row, Boolean(value))"
+              />
+            </el-tooltip>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="90">
           <template #default="{ row }"><el-button link type="danger" @click="removeNode(row)">删除</el-button></template>
         </el-table-column>
@@ -183,6 +211,7 @@ import { api } from '../../../api/client';
 
 const loading = ref(false);
 const saving = ref(false);
+const sharingId = ref('');
 const nodes = ref<RuntimeNode[]>([]);
 const workspaces = ref<RuntimeWorkspace[]>([]);
 const tasks = ref<RuntimeTask[]>([]);
@@ -273,6 +302,21 @@ async function removeNode(row: RuntimeNode) {
   const r = await enterpriseApi.deleteRuntimeNode(row.id);
   if ('error' in r) { ElMessage.error(r.error); return; }
   await reload();
+}
+
+async function toggleSharing(row: RuntimeNode, shared: boolean) {
+  sharingId.value = row.id;
+  try {
+    const r = await enterpriseApi.updateRuntimeNode(row.id, {
+      visibility: shared ? 'workspace' : 'private',
+    });
+    if ('error' in r) { ElMessage.error(r.error); return; }
+    row.visibility = r.data.visibility;
+    row.workspace_id = r.data.workspace_id;
+    ElMessage.success(shared ? '已共享给企业空间成员' : '已改为仅自己可用');
+  } finally {
+    sharingId.value = '';
+  }
 }
 
 function openWorkspace() {

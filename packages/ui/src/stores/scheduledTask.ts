@@ -62,8 +62,8 @@ export interface ScheduledTask {
   schedule?: ScheduleConfig | null;
   /** 有效期截止时间戳（ms），过期自动停用 */
   expireAt?: number | null;
-  /** 任务类型：chat=对话式（ReAct 循环）；workflow=工作流；runbook=固定版本运维流程 */
-  taskType?: 'chat' | 'workflow' | 'runbook' | 'rpa_script';
+  /** 任务类型：chat=对话式；workflow=工作流；runbook=运维流程；agent_job=AI 执行台工作单 */
+  taskType?: 'chat' | 'workflow' | 'runbook' | 'rpa_script' | 'agent_job';
   /** 工作流智能体 id（仅 workflow 类型；用于界面展示名称） */
   workflowAgentId?: string | null;
   /** 工作流定义 bundle（仅 workflow 类型；随任务存后端，前端关闭也能跑） */
@@ -83,6 +83,12 @@ export interface ScheduledTask {
   rpaScriptName?: string | null;
   rpaScriptVersion?: number | null;
   rpaInputs?: Record<string, unknown> | null;
+  agentJobConfig?: {
+    concurrencyPolicy?: 'skip' | 'queue' | 'replace';
+    repoRoot?: string | null;
+    permissionMode?: 'read-only' | 'workspace-write';
+    [key: string]: unknown;
+  } | null;
   enabled: boolean;
   lastRunAt?: number | null;
   nextRunAt?: number | null;

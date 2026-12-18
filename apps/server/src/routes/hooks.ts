@@ -11,6 +11,7 @@ import { Router, type Request, type Response } from 'express';
 import { authMiddleware } from '../auth.js';
 import { findGoalTrigger, saveGoalTrigger } from '../services/goal-trigger.js';
 import { emit } from '../services/event-bus.js';
+import { createAgentJob } from '../services/agent-jobs.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -46,7 +47,24 @@ router.post('/:source', (req: Request, res: Response) => {
     }
     // 通知订阅方（goal runner 等）；总线失败绝不影响入站应答。
     emit('hook.received', { source, eventId, goalId, userId, payload: req.body?.payload ?? {} });
-    res.json({ data: { ok: true, duplicate: false, id: saved.id } });
+    let agentJobId: string | null = null;
+    if (req.body?.agentJob && typeof req.body.agentJob === 'object' && !Array.isArray(req.body.agentJob)) {
+      const spec = req.body.agentJob as Record<string, unknown>;
+      const payloadText = (() => {
+        try { return JSON.stringify(req.body?.payload ?? {}); } catch { return '{}'; }
+      })();
+      const created = createAgentJob(userId, {
+        ...spec,
+        workspaceId: (req as any).workspace?.workspace?.id || null,
+        title: String(spec.title || `[事件] ${source}`).trim(),
+        instruction: String(spec.instruction || `事件 ${source}/${eventId} 触发了这张 AI 工作单。\n\n事件载荷：\n${payloadText}`).trim(),
+        sourceKind: 'hook',
+        sourceId: `${source}:${eventId}`,
+        idempotencyKey: `hook:${source}:${eventId}`,
+      });
+      agentJobId = created.job.id;
+    }
+    res.json({ data: { ok: true, duplicate: false, id: saved.id, agentJobId } });
   } catch (e: any) {
     res.status(500).json({ error: e?.message || 'hook failed' });
   }

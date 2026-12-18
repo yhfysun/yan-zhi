@@ -211,11 +211,14 @@ export function ensureEnterpriseSchema(): void {
       id TEXT PRIMARY KEY,
       owner_user_id TEXT NOT NULL,
       org_id TEXT,
+      workspace_id TEXT,
+      visibility TEXT NOT NULL DEFAULT 'private',
       name TEXT NOT NULL,
       platform TEXT,
       arch TEXT,
       version TEXT,
       capabilities_json TEXT NOT NULL DEFAULT '[]',
+      providers_json TEXT NOT NULL DEFAULT '[]',
       token_hash TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'offline',
       last_seen_at INTEGER,
@@ -237,6 +240,16 @@ export function ensureEnterpriseSchema(): void {
       result_json TEXT,
       error TEXT,
       exit_code INTEGER,
+      lease_owner TEXT,
+      lease_until INTEGER,
+      heartbeat_at INTEGER,
+      attempt INTEGER NOT NULL DEFAULT 1,
+      max_attempts INTEGER NOT NULL DEFAULT 2,
+      parent_task_id TEXT,
+      failure_reason TEXT,
+      agent_job_id TEXT,
+      agent_run_id TEXT,
+      provider TEXT,
       created_at INTEGER NOT NULL,
       started_at INTEGER,
       ended_at INTEGER
@@ -309,6 +322,21 @@ export function ensureEnterpriseSchema(): void {
     'ALTER TABLE runtime_workspace ADD COLUMN last_error TEXT',
     // Task 3：节点上报的预览基址（只允许 hostname/IP，不含 scheme 与端口）。
     'ALTER TABLE runtime_node ADD COLUMN preview_host TEXT',
+    // 外部 CLI Agent：节点探测到的 provider 能力与认证/版本快照。
+    'ALTER TABLE runtime_node ADD COLUMN providers_json TEXT NOT NULL DEFAULT \'[]\'',
+    'ALTER TABLE runtime_node ADD COLUMN workspace_id TEXT',
+    'ALTER TABLE runtime_node ADD COLUMN visibility TEXT NOT NULL DEFAULT \'private\'',
+    // 执行租约与 Agent 运行关联（2026-12-17）：中断可回收，运行可追溯。
+    'ALTER TABLE runtime_task ADD COLUMN lease_owner TEXT',
+    'ALTER TABLE runtime_task ADD COLUMN lease_until INTEGER',
+    'ALTER TABLE runtime_task ADD COLUMN heartbeat_at INTEGER',
+    'ALTER TABLE runtime_task ADD COLUMN attempt INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE runtime_task ADD COLUMN max_attempts INTEGER NOT NULL DEFAULT 2',
+    'ALTER TABLE runtime_task ADD COLUMN parent_task_id TEXT',
+    'ALTER TABLE runtime_task ADD COLUMN failure_reason TEXT',
+    'ALTER TABLE runtime_task ADD COLUMN agent_job_id TEXT',
+    'ALTER TABLE runtime_task ADD COLUMN agent_run_id TEXT',
+    'ALTER TABLE runtime_task ADD COLUMN provider TEXT',
   ]) {
     try { db.exec(sql); } catch { /* 已存在 */ }
   }

@@ -12,6 +12,7 @@ import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
 import { startScheduledRunbookExecution } from '../plugins/ops-shell.js';
 import { getAutomationScript } from './automation.js';
 import { startAutomationRun } from './automation-runner.js';
+import { cancelAgentJob, createAgentJob } from './agent-jobs.js';
 const logger = createLogger('scheduled-tasks');
 
 const MINUTE_MS = 60_000;
@@ -405,6 +406,10 @@ export async function runScheduledTask(task: any): Promise<ScheduledTaskRunResul
   const now = Date.now();
   const userId = task.user_id;
 
+  if (task.task_type === 'agent_job') {
+    return runAgentJobScheduledTask(task, now);
+  }
+
   // 1. 会话：优先复用绑定的会话；绑定会话已被删则新建
   let convId: string | null = task.conversation_id || null;
   if (convId) {
@@ -505,7 +510,7 @@ export async function runScheduledTask(task: any): Promise<ScheduledTaskRunResul
 
 /** 更新任务调度状态（last_run_at, next_run_at, conversation updated_at） */
 function finishTask(task: any, convId: string, now: number, ok: boolean, error?: string): ScheduledTaskRunResult {
-  db.prepare('UPDATE conversation SET updated_at = ? WHERE id = ?').run(Date.now(), convId);
+  if (convId) db.prepare('UPDATE conversation SET updated_at = ? WHERE id = ?').run(Date.now(), convId);
   const schedule = parseSchedule(task.schedule_json);
   const isOnce = schedule?.mode === 'cycle' && schedule?.type === 'once';
   const stillEnabled = task.enabled && !isOnce;
@@ -514,6 +519,59 @@ function finishTask(task: any, convId: string, now: number, ok: boolean, error?:
     now, next, stillEnabled ? 1 : 0, now, task.id,
   );
   return { ok, error, conversationId: convId };
+}
+
+/** 定时/Webhook 类 AI 工作单：不创建空对话，直接进入 TeamHub 的 AI 执行队列。 */
+async function runAgentJobScheduledTask(task: any, now: number): Promise<ScheduledTaskRunResult> {
+  const userId = String(task.user_id || '');
+  const agentId = String(task.agent_id || '').trim();
+  if (!agentId) {
+    return finishTask(task, '', now, false, 'AI 工作单定时任务缺少 agent_id');
+  }
+  const config = (() => {
+    try {
+      const parsed = JSON.parse(task.agent_job_config_json || '{}');
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+    } catch {
+      return {};
+    }
+  })();
+  const policy = ['skip', 'queue', 'replace'].includes(String(config.concurrencyPolicy || ''))
+    ? String(config.concurrencyPolicy)
+    : 'skip';
+  const active = db.prepare(
+    `SELECT id FROM agent_job
+      WHERE user_id = ? AND source_kind = 'scheduled_task' AND source_id = ?
+        AND status IN ('queued', 'running', 'awaiting_review')
+      ORDER BY created_at DESC`,
+  ).all(userId, task.id) as Array<{ id: string }>;
+  if (policy === 'skip' && active.length) {
+    return finishTask(task, '', now, true);
+  }
+  if (policy === 'replace') {
+    for (const job of active) {
+      try { cancelAgentJob(userId, job.id); } catch { /* ignore */ }
+    }
+  }
+  try {
+    const jobConfig: Record<string, unknown> = { ...config };
+    delete jobConfig.workspaceId;
+    const created = createAgentJob(userId, {
+      ...jobConfig,
+      title: String(config.title || `[定时] ${task.name}`).trim(),
+      instruction: String(task.prompt || `执行定时 AI 工作单：${task.name}`).trim(),
+      acceptance: Array.isArray(config.acceptance) ? config.acceptance : [],
+      agentId,
+      workspaceId: task.workspace_id || null,
+      spaceId: task.space_id || config.spaceId || null,
+      sourceKind: 'scheduled_task',
+      sourceId: task.id,
+      idempotencyKey: `scheduled:${task.id}:${now}`,
+    });
+    return finishTask(task, '', now, true, undefined);
+  } catch (error) {
+    return finishTask(task, '', now, false, error instanceof Error ? error.message : String(error));
+  }
 }
 
 // ===== 60s 轮询调度器（按需启停：仅当存在启用中的任务时才轮询） =====

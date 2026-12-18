@@ -14,13 +14,13 @@ import { db } from '../db.js';
 export type BoardIssueStatus = 'todo' | 'in_progress' | 'in_review' | 'blocked' | 'done' | 'canceled';
 export type BoardIssuePriority = 'low' | 'medium' | 'high' | 'urgent';
 export type BoardRelationType = 'blocks' | 'parent' | 'related';
-export type BoardCommentKind = 'note' | 'requirement' | 'verification';
+export type BoardCommentKind = 'note' | 'requirement' | 'verification' | 'agent_result';
 export type BoardActorKind = 'user' | 'agent';
 
 export const BOARD_STATUSES: BoardIssueStatus[] = ['todo', 'in_progress', 'in_review', 'blocked', 'done', 'canceled'];
 export const BOARD_PRIORITIES: BoardIssuePriority[] = ['low', 'medium', 'high', 'urgent'];
 export const BOARD_RELATION_TYPES: BoardRelationType[] = ['blocks', 'parent', 'related'];
-export const BOARD_COMMENT_KINDS: BoardCommentKind[] = ['note', 'requirement', 'verification'];
+export const BOARD_COMMENT_KINDS: BoardCommentKind[] = ['note', 'requirement', 'verification', 'agent_result'];
 
 /** 变更广播：路由层订阅后推 SSE，自动认领调度器也用它通知前端刷新 */
 export const taskBoardEvents = new EventEmitter();
@@ -243,7 +243,8 @@ export interface BoardIssueDetail {
 export interface BoardNotification {
   id: string;
   issueId: string | null;
-  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug' | 'cc';
+  kind: 'assigned' | 'review' | 'rejected' | 'approval' | 'approval_result' | 'claimed' | 'bug' | 'cc'
+    | 'ai_review' | 'ai_blocked' | 'ai_failed';
   title: string;
   body: string;
   readAt: number | null;
@@ -1158,6 +1159,9 @@ const NOTIFY_KIND_LABEL: Record<BoardNotification['kind'], string> = {
   claimed: '认领',
   bug: '缺陷',
   cc: '抄送',
+  ai_review: 'AI 待验收',
+  ai_blocked: 'AI 待处理',
+  ai_failed: 'AI 失败',
 };
 
 /** 通知一组人（只发人，智能体没有收件箱）；返回实际写入条数 */

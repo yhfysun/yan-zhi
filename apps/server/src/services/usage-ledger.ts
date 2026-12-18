@@ -46,7 +46,7 @@ import {
 import { recordQuotaUsage } from '../enterprise/quota.js';
 
 /** 明细里的调用来源（与方案 §3.1 口径一致） */
-export type UsageSource = 'main' | 'sub_agent' | 'summary' | 'judge' | 'probe' | 'gateway';
+export type UsageSource = 'main' | 'sub_agent' | 'summary' | 'judge' | 'probe' | 'gateway' | 'external_cli';
 
 /** 计费种类：`token` 走单价；`image`/`video` 按次（**当前一律计入 unpriced**） */
 export type UsageKind = 'token' | 'image' | 'video';
@@ -54,6 +54,8 @@ export type UsageKind = 'token' | 'image' | 'video';
 export interface RecordUsageInput {
   conversationId: string;
   taskId?: string;
+  agentJobId?: string;
+  agentRunId?: string;
   userId?: string;
   platformId?: string;
   modelId?: string;
@@ -141,6 +143,8 @@ export function loadModelPricingRaw(
  */
 export function recordStandaloneUsage(input: {
   conversationId: string;
+  agentJobId?: string;
+  agentRunId?: string;
   userId?: string;
   platformId?: string;
   modelId?: string;
@@ -159,6 +163,8 @@ export function recordStandaloneUsage(input: {
     }
     const { costCny, unpriced } = recordUsage({
       conversationId: input.conversationId,
+      agentJobId: input.agentJobId,
+      agentRunId: input.agentRunId,
       userId: input.userId,
       platformId: input.platformId,
       modelId: input.modelId,
@@ -181,7 +187,7 @@ export function recordStandaloneUsage(input: {
  * ★ 调用方**只在一次调用结束后调用一次**：流式路径里 `usage` 会在多个 chunk 重复出现，
  *   在循环里逐 chunk 记会**重复计费**（金额翻倍且不报错）。
  */
-export function recordUsage(input: RecordUsageInput): { costCny: number; unpriced: boolean } {
+export function recordUsage(input: RecordUsageInput): { costCny: number; unpriced: boolean; usageEventId: string } {
   const detail = input.detail || emptyUsageDetail(true);
   const kind = input.kind || 'token';
   let costCny = 0;
@@ -219,6 +225,13 @@ export function recordUsage(input: RecordUsageInput): { costCny: number; unprice
     input.estimated || detail.estimated ? 1 : 0,
     now,
   );
+  if (input.agentJobId || input.agentRunId) {
+    db.prepare('UPDATE usage_event SET agent_job_id = ?, agent_run_id = ? WHERE id = ?').run(
+      input.agentJobId || null,
+      input.agentRunId || null,
+      id,
+    );
+  }
 
   // ★ 原子累加：不读改写（并发安全）
   db.prepare(UPSERT_CONVERSATION_USAGE).run(
@@ -244,7 +257,7 @@ export function recordUsage(input: RecordUsageInput): { costCny: number; unprice
     /* 额度旁路失败不影响主流程 */
   }
 
-  return { costCny, unpriced };
+  return { costCny, unpriced, usageEventId: id };
 }
 
 function rowToUsage(row: any): ConversationUsage | undefined {

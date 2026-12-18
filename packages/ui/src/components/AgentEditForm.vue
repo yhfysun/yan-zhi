@@ -64,6 +64,49 @@
                   </div>
                 </div>
               </el-form-item>
+              <template v-if="form.type === 'harness'">
+                <el-form-item label="AI 执行">
+                  <div class="runtime-binding">
+                    <el-radio-group v-model="form.runtimeExecutor" size="small">
+                      <el-radio-button value="native">原生 Agent</el-radio-button>
+                      <el-radio-button value="cli">外部 CLI</el-radio-button>
+                    </el-radio-group>
+                    <div class="runtime-binding-grid">
+                      <el-select
+                        v-if="form.runtimeExecutor === 'cli'"
+                        v-model="form.runtimeNodeId"
+                        placeholder="选择运行节点"
+                        size="small"
+                      >
+                        <el-option v-for="node in runtimeNodes" :key="node.id" :label="`${node.name}（${node.status}）`" :value="node.id" />
+                      </el-select>
+                      <el-select
+                        v-if="form.runtimeExecutor === 'cli'"
+                        v-model="form.runtimeProvider"
+                        placeholder="CLI Provider"
+                        size="small"
+                      >
+                        <el-option
+                          v-for="provider in runtimeProviderOptions"
+                          :key="provider.provider"
+                          :label="provider.label"
+                          :value="provider.provider"
+                          :disabled="provider.disabled"
+                        />
+                      </el-select>
+                      <el-input-number
+                        v-model="form.runtimeConcurrency"
+                        :min="1"
+                        :max="16"
+                        size="small"
+                        controls-position="right"
+                        title="该 Agent 同时执行的 AI 工作单上限"
+                      />
+                    </div>
+                    <div class="kind-hint">AI 工作单的并发上限；外部 CLI 需要本机运行节点探测到对应命令，执行时只进入独立 worktree，不自动 push。</div>
+                  </div>
+                </el-form-item>
+              </template>
               <el-form-item label="系统提示词">
                 <div class="prompt-wrap">
                   <el-input v-model="form.systemPrompt" type="textarea" :rows="4" placeholder="设定角色、语气、行为约束..." />
@@ -332,6 +375,8 @@ import type { Agent } from '@yan-zhi/shared';
 import { DEFAULT_AGENT_PARAMS } from '@yan-zhi/shared';
 import { useAgentStore, usePlatformStore, useMcpStore, useSkillStore, useToolsStore, useAuthStore, useModelPoolStore } from '../stores';
 import { api } from '../api/client';
+import { agentJobsApi } from '../api/agent-jobs';
+import { enterpriseApi, type RuntimeNode } from '../api/enterprise';
 import {
   POOL_SLOTS, POOL_LABELS, MODEL_ROUTING_OPTIONS, groupModelsForSlot, poolModelsOf, poolOptionLabel,
 } from '../utils/model-pools';
@@ -363,6 +408,7 @@ const aclVisible = ref(false);
 const canShareAgent = computed(() => !authStore.authRequired || authStore.hasPermission('share.agent.publish'));
 const activeTab = ref('basic');
 const mountTab = ref('tools');
+const runtimeNodes = ref<RuntimeNode[]>([]);
 const mcpExpanded = reactive<Record<string, boolean>>({});
 const builtinToolsLoaded = ref(false);
 
@@ -386,9 +432,25 @@ const form = ref<any>({
   presencePenalty: DEFAULT_AGENT_PARAMS.presencePenalty,
   maxCostCny: 0,
   reasoningEffort: '', maxReActSteps: 500,
+  runtimeExecutor: 'native', runtimeNodeId: '', runtimeProvider: 'codex', runtimeConcurrency: 1,
   builtinToolIds: [], customToolIds: [], mcpToolMounts: [], skillIds: [], subAgentIds: [], ontologyIds: [], knowledgeBaseIds: [],
   category: '',
   isPublic: false,
+});
+const runtimeProviderOptions = computed(() => {
+  const node = runtimeNodes.value.find((item) => item.id === form.value.runtimeNodeId);
+  if (node?.providers?.length) {
+    return node.providers.map((provider) => ({
+      provider: provider.provider,
+      label: `${provider.label || provider.provider}${provider.available ? '' : '（未安装）'}`,
+      disabled: !provider.available,
+    }));
+  }
+  return [
+    { provider: 'codex', label: 'Codex CLI', disabled: false },
+    { provider: 'claude', label: 'Claude Code', disabled: false },
+    { provider: 'opencode', label: 'OpenCode', disabled: false },
+  ];
 });
 
 // ===== 本体挂载（双栏：左已挂载 / 右未挂载，按域分组，可整组挂载/移除） =====
@@ -582,6 +644,27 @@ function onMcpTool(sid: string, toolName: string, checked: boolean) {
   if (checked) { form.value.mcpToolMounts.push({ serverId: sid, toolName }); const all = (mcpStore.tools[sid] || []).map((t: any) => t.name); const sel = form.value.mcpToolMounts.filter((m: any) => m.serverId === sid).map((m: any) => m.toolName); if (all.length > 0 && all.every((n: string) => sel.includes(n))) { form.value.mcpToolMounts = form.value.mcpToolMounts.filter((m: any) => m.serverId !== sid); form.value.mcpToolMounts.push({ serverId: sid, toolName: '*' }); } }
 }
 
+async function loadRuntimeBinding(agentId?: string) {
+  try {
+    if (!runtimeNodes.value.length) runtimeNodes.value = (await enterpriseApi.myNodes()) || [];
+    if (!agentId) {
+      form.value.runtimeExecutor = 'native';
+      form.value.runtimeNodeId = runtimeNodes.value.find((node) => node.status === 'online')?.id || runtimeNodes.value[0]?.id || '';
+      form.value.runtimeProvider = 'codex';
+      form.value.runtimeConcurrency = 1;
+      return;
+    }
+    const result = await agentJobsApi.getBinding(agentId);
+    const binding = 'data' in result ? result.data : null;
+    form.value.runtimeExecutor = binding?.executor_kind === 'cli' ? 'cli' : 'native';
+    form.value.runtimeNodeId = binding?.runtime_node_id || runtimeNodes.value.find((node) => node.status === 'online')?.id || '';
+    form.value.runtimeProvider = binding?.provider || 'codex';
+    form.value.runtimeConcurrency = binding?.concurrency_limit || 1;
+  } catch {
+    /* 节点列表不可用时保持原生 Agent，不阻塞编辑 */
+  }
+}
+
 watch(() => props.agent, () => {
   // 表单在弹窗/右侧面板里都是「打开即挂载」，不再依赖 modelValue 判据
   {
@@ -622,6 +705,7 @@ watch(() => props.agent, () => {
       presencePenalty: a?.presencePenalty ?? DEFAULT_AGENT_PARAMS.presencePenalty,
       reasoningEffort: (a?.config as any)?.reasoningEffort || '', maxReActSteps: (a?.config as any)?.maxReActSteps ?? 500,
       maxCostCny: Number((a?.config as any)?.maxCostCny) > 0 ? Number((a?.config as any).maxCostCny) : 0,
+      runtimeExecutor: 'native', runtimeNodeId: '', runtimeProvider: 'codex', runtimeConcurrency: 1,
       builtinToolIds: a?.builtinToolIds ? [...a.builtinToolIds] : [],
       customToolIds: a?.customToolIds ? [...a.customToolIds] : [],
       mcpToolMounts: a?.mcpToolMounts ? [...a.mcpToolMounts] : [],
@@ -633,6 +717,7 @@ watch(() => props.agent, () => {
     };
     activeTab.value = 'basic'; mountTab.value = 'tools';
     syncAvatarTab(form.value.avatar);
+    void loadRuntimeBinding(a?.id);
   }
 }, { immediate: true });
 
@@ -687,6 +772,23 @@ async function handleSave() {
   let savedId = '';
   if (props.agent?.id) { await agentStore.updateAgent(props.agent.id, data); savedId = props.agent.id; ElMessage.success('已更新'); }
   else { savedId = await agentStore.createChatAgent(data); ElMessage.success('已创建'); }
+  if (form.value.type === 'harness' && savedId) {
+    try {
+      if (form.value.runtimeExecutor === 'cli' && (!form.value.runtimeNodeId || !form.value.runtimeProvider)) {
+        ElMessage.warning('外部 CLI 需要选择运行节点和 Provider，当前已保留原生 Agent 执行');
+      } else {
+        const bindingResult = await agentJobsApi.setBinding(savedId, {
+          executorKind: form.value.runtimeExecutor,
+          runtimeNodeId: form.value.runtimeExecutor === 'cli' ? form.value.runtimeNodeId : null,
+          provider: form.value.runtimeExecutor === 'cli' ? form.value.runtimeProvider : null,
+          concurrencyLimit: form.value.runtimeConcurrency,
+        });
+        if ('error' in bindingResult) ElMessage.warning(bindingResult.error);
+      }
+    } catch (error) {
+      ElMessage.warning(error instanceof Error ? error.message : '执行方式保存失败');
+    }
+  }
   // 发布/下架：仅在状态变化或已公开需同步更新时触发
   if (wantPublic && !wasPublic) {
     const r = await agentStore.publishAgent(savedId);
@@ -743,6 +845,9 @@ defineExpose({ save: handleSave, remove: handleDelete, reset: handleReset });
 .prompt-copy { align-self: flex-start; margin-top: 2px; }
 
 .type-selector { display: flex; gap: 8px; }
+.runtime-binding { display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.runtime-binding-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.runtime-binding-grid > * { width: 100%; }
 /* 头像选择器：自动格 + 分组 tab + 网格 */
 .avatar-picker { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .avatar-picker-head { display: flex; align-items: center; gap: 10px; }

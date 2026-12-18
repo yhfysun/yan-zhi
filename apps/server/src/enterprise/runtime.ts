@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { db } from '../db.js';
 import { primaryOrgOfUser } from './quota.js';
+import { emit } from '../services/event-bus.js';
 import './schema.js';
 
 export function hashRuntimeNodeToken(token: string): string {
@@ -16,18 +17,23 @@ export function runtimeNodeView(row: any) {
   return {
     ...row,
     capabilities: parseJson(row.capabilities_json, []),
+    providers: parseJson(row.providers_json, []),
     token_hash: undefined,
     capabilities_json: undefined,
+    providers_json: undefined,
   };
 }
 
 export interface RuntimeNodeInput {
   name: string;
   orgId?: string | null;
+  workspaceId?: string | null;
+  visibility?: 'private' | 'workspace' | null;
   platform?: string | null;
   arch?: string | null;
   version?: string | null;
   capabilities?: string[];
+  providers?: Array<Record<string, unknown>>;
 }
 
 export function createRuntimeNode(userId: string, input: RuntimeNodeInput): { node: any; token: string } {
@@ -38,11 +44,13 @@ export function createRuntimeNode(userId: string, input: RuntimeNodeInput): { no
   const now = Date.now();
   db.prepare(
     `INSERT INTO runtime_node
-      (id, owner_user_id, org_id, name, platform, arch, version, capabilities_json,
+      (id, owner_user_id, org_id, workspace_id, visibility, name, platform, arch, version, capabilities_json,
        token_hash, status, last_seen_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'offline', NULL, ?, ?)`,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'offline', NULL, ?, ?)`,
   ).run(
-    id, userId, input.orgId || primaryOrgOfUser(userId), name,
+    id, userId, input.orgId || primaryOrgOfUser(userId),
+    input.workspaceId || null, input.visibility === 'workspace' ? 'workspace' : 'private',
+    name,
     input.platform || null, input.arch || null, input.version || null,
     JSON.stringify(input.capabilities || []), hashRuntimeNodeToken(token), now, now,
   );
@@ -66,6 +74,7 @@ export function registerRuntimeNode(token: string, input: {
   arch?: string;
   version?: string;
   capabilities?: string[];
+  providers?: Array<Record<string, unknown>>;
   previewHost?: string;
 }): any {
   const node = authenticateRuntimeNode(token);
@@ -74,12 +83,13 @@ export function registerRuntimeNode(token: string, input: {
   const now = Date.now();
   db.prepare(
     `UPDATE runtime_node SET platform = ?, arch = ?, version = ?, capabilities_json = ?,
-      preview_host = ?, status = 'online', last_seen_at = ?, updated_at = ? WHERE id = ?`,
+      providers_json = ?, preview_host = ?, status = 'online', last_seen_at = ?, updated_at = ? WHERE id = ?`,
   ).run(
     input.platform || node.platform || null,
     input.arch || node.arch || null,
     input.version || node.version || null,
     JSON.stringify(input.capabilities || parseJson(node.capabilities_json, [])),
+    JSON.stringify(Array.isArray(input.providers) ? input.providers : parseJson(node.providers_json, [])),
     previewHost, now, now, node.id,
   );
   return runtimeNodeView(db.prepare('SELECT * FROM runtime_node WHERE id = ?').get(node.id));
@@ -207,11 +217,18 @@ export function expireStaleRuntimeNodes(now = Date.now()): number {
   ).run(now, cutoff).changes;
 }
 
-export function listRuntimeNodes(userId: string, opts: { all?: boolean } = {}): any[] {
+export function listRuntimeNodes(userId: string, opts: { all?: boolean; workspaceId?: string | null } = {}): any[] {
   expireStaleRuntimeNodes();
+  const workspaceId = String(opts.workspaceId || '').trim();
   const rows = opts.all
     ? db.prepare('SELECT * FROM runtime_node ORDER BY created_at DESC').all()
-    : db.prepare('SELECT * FROM runtime_node WHERE owner_user_id = ? ORDER BY created_at DESC').all(userId);
+    : workspaceId
+      ? db.prepare(
+          `SELECT * FROM runtime_node
+            WHERE owner_user_id = ? OR (workspace_id = ? AND visibility = 'workspace')
+            ORDER BY created_at DESC`,
+        ).all(userId, workspaceId)
+      : db.prepare('SELECT * FROM runtime_node WHERE owner_user_id = ? ORDER BY created_at DESC').all(userId);
   return rows.map(runtimeNodeView);
 }
 
@@ -223,10 +240,13 @@ export function updateRuntimeNode(id: string, input: Partial<RuntimeNodeInput> &
   const put = (col: string, v: unknown) => { sets.push(`${col} = ?`); vals.push(v); };
   if (input.name !== undefined) put('name', String(input.name).trim());
   if (input.orgId !== undefined) put('org_id', input.orgId || null);
+  if (input.workspaceId !== undefined) put('workspace_id', input.workspaceId || null);
+  if (input.visibility !== undefined) put('visibility', input.visibility === 'workspace' ? 'workspace' : 'private');
   if (input.platform !== undefined) put('platform', input.platform);
   if (input.arch !== undefined) put('arch', input.arch);
   if (input.version !== undefined) put('version', input.version);
   if (input.capabilities !== undefined) put('capabilities_json', JSON.stringify(input.capabilities));
+  if (input.providers !== undefined) put('providers_json', JSON.stringify(input.providers));
   if (input.enabled !== undefined) put('status', input.enabled ? 'offline' : 'disabled');
   if (!sets.length) return runtimeNodeView(row);
   put('updated_at', Date.now());
@@ -247,6 +267,14 @@ export interface RuntimeTaskInput {
   conversationId?: string | null;
   taskId?: string | null;
   workspaceId?: string | null;
+  agentJobId?: string | null;
+  agentRunId?: string | null;
+  provider?: string | null;
+  attempt?: number;
+  maxAttempts?: number;
+  parentTaskId?: string | null;
+  /** 发起任务时所在的企业空间，仅用于校验共享节点访问，不写入 cloud workspace_id */
+  authorizedWorkspaceId?: string | null;
 }
 
 export interface RuntimeTaskCompleteInput {
@@ -258,7 +286,15 @@ export interface RuntimeTaskCompleteInput {
 }
 
 export function createRuntimeTask(userId: string, input: RuntimeTaskInput): any {
-  const node = db.prepare('SELECT * FROM runtime_node WHERE id = ? AND owner_user_id = ?').get(input.nodeId, userId) as any;
+  const authorizedWorkspaceId = String(input.authorizedWorkspaceId || '').trim();
+  const node = (authorizedWorkspaceId
+    ? db.prepare(
+        `SELECT * FROM runtime_node
+          WHERE id = ? AND (
+            owner_user_id = ? OR (workspace_id = ? AND visibility = 'workspace')
+          )`,
+      ).get(input.nodeId, userId, authorizedWorkspaceId)
+    : db.prepare('SELECT * FROM runtime_node WHERE id = ? AND owner_user_id = ?').get(input.nodeId, userId)) as any;
   if (!node) throw new Error('工作节点不存在或无权使用');
   if (node.status === 'disabled') throw new Error('工作节点已停用');
   const id = randomUUID();
@@ -266,12 +302,20 @@ export function createRuntimeTask(userId: string, input: RuntimeTaskInput): any 
   db.prepare(
     `INSERT INTO runtime_task
       (id, node_id, owner_user_id, conversation_id, task_id, workspace_id, kind,
-       payload_json, state, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`,
+       payload_json, state, agent_job_id, agent_run_id, provider, attempt, max_attempts,
+       parent_task_id, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     id, input.nodeId, userId, input.conversationId || null, input.taskId || null,
     input.workspaceId || null, input.kind || 'command',
-    JSON.stringify(input.payload || {}), now,
+    JSON.stringify(input.payload || {}),
+    input.agentJobId || null,
+    input.agentRunId || null,
+    input.provider || null,
+    Math.max(1, Math.floor(Number(input.attempt) || 1)),
+    Math.max(1, Math.floor(Number(input.maxAttempts) || 2)),
+    input.parentTaskId || null,
+    now,
   );
   return getRuntimeTask(id, userId);
 }
@@ -280,21 +324,44 @@ export function claimRuntimeTask(token: string): any | null {
   const node = authenticateRuntimeNode(token);
   if (!node) throw new Error('节点令牌无效');
   const now = Date.now();
+  expireStaleRuntimeTasks(now);
   const tx = db.transaction(() => {
-    const row = db.prepare(
-      "SELECT * FROM runtime_task WHERE node_id = ? AND state = 'queued' ORDER BY created_at ASC LIMIT 1",
-    ).get(node.id) as any;
+    const queued = db.prepare(
+      "SELECT * FROM runtime_task WHERE node_id = ? AND state = 'queued' ORDER BY created_at ASC LIMIT 50",
+    ).all(node.id) as any[];
+    if (!queued.length) return null;
+    const running = db.prepare(
+      "SELECT payload_json FROM runtime_task WHERE node_id = ? AND state = 'running'",
+    ).all(node.id) as Array<{ payload_json: string | null }>;
+    const nodeLimit = Math.max(1, Math.min(Number(node.max_concurrency) || 2, 16));
+    if (running.length >= nodeLimit) return null;
+    const agentCounts = new Map<string, number>();
+    for (const item of running) {
+      const p = parseJson<Record<string, unknown>>(item.payload_json, {});
+      const agentId = String(p.agentId || '').trim();
+      if (agentId) agentCounts.set(agentId, (agentCounts.get(agentId) || 0) + 1);
+    }
+    const row = queued.find((item) => {
+      const p = parseJson<Record<string, unknown>>(item.payload_json, {});
+      const agentId = String(p.agentId || '').trim();
+      const limit = Math.max(1, Math.min(Number(p.agentConcurrencyLimit) || 1, 16));
+      return !agentId || (agentCounts.get(agentId) || 0) < limit;
+    });
     if (!row) return null;
     db.prepare(
-      "UPDATE runtime_task SET state = 'running', started_at = ? WHERE id = ? AND state = 'queued'",
-    ).run(now, row.id);
+      `UPDATE runtime_task
+          SET state = 'running', started_at = ?, lease_owner = ?, lease_until = ?, heartbeat_at = ?
+        WHERE id = ? AND state = 'queued'`,
+    ).run(now, node.id, now + 60_000, now, row.id);
     return db.prepare('SELECT * FROM runtime_task WHERE id = ?').get(row.id);
   });
   const task = tx();
   if (!task) return null;
   db.prepare("UPDATE runtime_node SET status = 'online', last_seen_at = ?, updated_at = ? WHERE id = ?")
     .run(now, now, node.id);
-  return runtimeTaskView(task);
+  const view = runtimeTaskView(task);
+  emit('runtime.task.state', { taskId: task.id, state: 'running', task: view });
+  return view;
 }
 
 export function appendRuntimeEvents(token: string, taskId: string, events: Array<{ seq: number; kind: string; payload?: unknown }>): number {
@@ -319,7 +386,12 @@ export function appendRuntimeEvents(token: string, taskId: string, events: Array
     }
     return n;
   });
-  return tx();
+  const inserted = tx();
+  db.prepare(
+    "UPDATE runtime_task SET heartbeat_at = ?, lease_until = ? WHERE id = ? AND state = 'running'",
+  ).run(Date.now(), Date.now() + 60_000, taskId);
+  emit('runtime.task.events', { taskId, inserted, events });
+  return inserted;
 }
 
 export function completeRuntimeTask(token: string, taskId: string, input: RuntimeTaskCompleteInput): any {
@@ -331,12 +403,17 @@ export function completeRuntimeTask(token: string, taskId: string, input: Runtim
   const now = Date.now();
   const tx = db.transaction(() => {
     db.prepare(
-      'UPDATE runtime_task SET state = ?, result_json = ?, error = ?, exit_code = ?, ended_at = ? WHERE id = ?',
+      `UPDATE runtime_task
+          SET state = ?, result_json = ?, error = ?, exit_code = ?, failure_reason = ?,
+              lease_owner = NULL, lease_until = NULL, heartbeat_at = ?, ended_at = ?
+        WHERE id = ?`,
     ).run(
       state,
       input.result === undefined ? null : JSON.stringify(input.result),
       input.error ? String(input.error).slice(0, 4000) : null,
       input.exitCode == null ? null : Number(input.exitCode),
+      state === 'failed' ? String(input.error || 'agent_error').slice(0, 120) : null,
+      now,
       now, taskId,
     );
     for (const a of input.artifacts || []) {
@@ -354,19 +431,35 @@ export function completeRuntimeTask(token: string, taskId: string, input: Runtim
       .run(now, now, node.id);
   });
   tx();
-  return runtimeTaskView(db.prepare('SELECT * FROM runtime_task WHERE id = ?').get(taskId));
+  const view = runtimeTaskView(db.prepare('SELECT * FROM runtime_task WHERE id = ?').get(taskId));
+  emit('runtime.task.completed', { taskId, state, input, task: view });
+  return view;
 }
 
 export function cancelRuntimeTask(userId: string, id: string): any {
+  let canceled = false;
   const tx = db.transaction(() => {
     const row = db.prepare('SELECT * FROM runtime_task WHERE id = ? AND owner_user_id = ?').get(id, userId) as any;
     if (!row) throw new Error('任务不存在或无权操作');
     if (row.state === 'queued' || row.state === 'running') {
-      db.prepare("UPDATE runtime_task SET state = 'cancelled', ended_at = ? WHERE id = ?").run(Date.now(), id);
+      db.prepare(
+        "UPDATE runtime_task SET state = 'cancelled', failure_reason = 'manual_cancel', lease_owner = NULL, lease_until = NULL, ended_at = ? WHERE id = ?",
+      ).run(Date.now(), id);
+      canceled = true;
     }
     return runtimeTaskView(db.prepare('SELECT * FROM runtime_task WHERE id = ?').get(id));
   });
-  return tx();
+  const view = tx();
+  if (canceled) {
+    emit('runtime.task.cancel_requested', { taskId: id, nodeId: view.node_id, reason: '用户取消' });
+    emit('runtime.task.completed', {
+      taskId: id,
+      state: 'cancelled',
+      input: { error: '用户取消' },
+      task: view,
+    });
+  }
+  return view;
 }
 
 export function runtimeTaskView(row: any) {
@@ -594,9 +687,33 @@ export function startRuntimeJanitor(intervalMs = 60_000): NodeJS.Timeout {
   const timer = setInterval(() => {
     try {
       expireStaleRuntimeNodes();
+      expireStaleRuntimeTasks();
       enqueueExpiredWorkspaceStops();
     } catch { /* 后台巡检失败不退出进程 */ }
   }, Math.max(10_000, intervalMs));
   timer.unref?.();
   return timer;
+}
+
+/** 回收失去租约的运行中节点任务；不做自动重放，交给上层决定是否重试。 */
+export function expireStaleRuntimeTasks(now = Date.now()): number {
+  const rows = db.prepare(
+    "SELECT id, node_id, agent_job_id, agent_run_id FROM runtime_task WHERE state = 'running' AND lease_until IS NOT NULL AND lease_until < ?",
+  ).all(now) as Array<{ id: string; node_id: string; agent_job_id: string | null; agent_run_id: string | null }>;
+  for (const row of rows) {
+    db.prepare(
+      `UPDATE runtime_task
+          SET state = 'failed', failure_reason = 'runtime_recovery', error = ?,
+              lease_owner = NULL, lease_until = NULL, ended_at = ?
+        WHERE id = ? AND state = 'running'`,
+    ).run('节点心跳或任务租约已过期，执行状态无法确认；未自动重放。', now, row.id);
+    const task = runtimeTaskView(db.prepare('SELECT * FROM runtime_task WHERE id = ?').get(row.id));
+    emit('runtime.task.completed', {
+      taskId: row.id,
+      state: 'failed',
+      input: { error: 'runtime_recovery' },
+      task,
+    });
+  }
+  return rows.length;
 }

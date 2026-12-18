@@ -48,6 +48,13 @@ import {
   addApprover,
   updateProject,
 } from '../services/task-board.js';
+import {
+  AgentJobError,
+  delegateIssueToAi,
+  getIssueAiMarkers,
+  getIssueAiLinks,
+  sendAgentJobMessage,
+} from '../services/agent-jobs.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -56,8 +63,16 @@ function userIdOf(req: Request): string {
   return (req as any).user?.id || (req as any).user?.userId || 'local';
 }
 
+function workspaceIdOf(req: Request): string | null {
+  return (req as any).workspace?.workspace?.id || null;
+}
+
 function fail(res: Response, error: unknown): void {
   if (error instanceof BoardError) {
+    res.status(error.status).json({ error: error.message });
+    return;
+  }
+  if (error instanceof AgentJobError) {
     res.status(error.status).json({ error: error.message });
     return;
   }
@@ -252,6 +267,58 @@ router.post('/issues/:id/worktree', (req, res) => {
 router.post('/issues/:id/conversation', (req, res) => {
   try {
     res.json(openIssueConversation(userIdOf(req), req.params.id));
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+// ── 人员任务 → AI 工作单（结果只回挂，不改人员任务状态机） ────────────────
+
+router.post('/issues/:id/delegate-ai', (req, res) => {
+  try {
+    res.json({
+      data: delegateIssueToAi(userIdOf(req), req.params.id, {
+        ...(req.body || {}),
+        workspaceId: workspaceIdOf(req),
+      }),
+    });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.get('/issues/:id/ai-links', (req, res) => {
+  try {
+    res.json({ data: getIssueAiLinks(userIdOf(req), req.params.id) });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/ai-markers', (req, res) => {
+  try {
+    const issueIds = Array.isArray(req.body?.issueIds) ? req.body.issueIds : [];
+    res.json({
+      data: {
+        markers: getIssueAiMarkers(userIdOf(req), issueIds, workspaceIdOf(req)),
+      },
+    });
+  } catch (error) {
+    fail(res, error);
+  }
+});
+
+router.post('/issues/:id/ai-feedback', async (req, res) => {
+  try {
+    const jobId = String(req.body?.jobId || req.body?.agentJobId || '').trim();
+    if (!jobId) throw new BoardError('缺少 jobId');
+    const result = await sendAgentJobMessage(
+      userIdOf(req),
+      jobId,
+      String(req.body?.content || req.body?.message || ''),
+      workspaceIdOf(req),
+    );
+    res.json({ data: result });
   } catch (error) {
     fail(res, error);
   }

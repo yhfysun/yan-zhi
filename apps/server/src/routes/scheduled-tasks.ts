@@ -12,6 +12,14 @@ import {
 const router = Router();
 router.use(authMiddleware);
 
+function normalizeTaskType(raw: unknown): 'chat' | 'workflow' | 'runbook' | 'rpa_script' | 'agent_job' {
+  if (raw === 'workflow') return 'workflow';
+  if (raw === 'runbook') return 'runbook';
+  if (raw === 'rpa_script') return 'rpa_script';
+  if (raw === 'agent_job') return 'agent_job';
+  return 'chat';
+}
+
 function rowToTask(r: any) {
   return {
     id: r.id,
@@ -26,7 +34,7 @@ function rowToTask(r: any) {
     spaceId: r.space_id,
     groupId: r.group_id,
     // 任务类型与工作流字段（DB 列早已预留，此前只差这层读写）
-    taskType: r.task_type === 'workflow' ? 'workflow' : r.task_type === 'runbook' ? 'runbook' : r.task_type === 'rpa_script' ? 'rpa_script' : 'chat',
+    taskType: normalizeTaskType(r.task_type),
     workflowAgentId: r.workflow_agent_id ?? null,
     workflowBundle: (() => { try { return r.workflow_bundle_json ? JSON.parse(r.workflow_bundle_json) : null; } catch { return null; } })(),
     workflowInputs: (() => { try { return r.workflow_inputs_json ? JSON.parse(r.workflow_inputs_json) : null; } catch { return null; } })(),
@@ -41,6 +49,7 @@ function rowToTask(r: any) {
     rpaScriptName: r.rpa_script_name ?? null,
     rpaScriptVersion: r.rpa_script_version ?? null,
     rpaInputs: (() => { try { return r.rpa_inputs_json ? JSON.parse(r.rpa_inputs_json) : null; } catch { return null; } })(),
+    agentJobConfig: (() => { try { return r.agent_job_config_json ? JSON.parse(r.agent_job_config_json) : null; } catch { return null; } })(),
     schedule: parseSchedule(r.schedule_json),
     expireAt: r.expire_at ?? null,
     enabled: !!r.enabled,
@@ -82,13 +91,13 @@ router.post('/', async (req: Request, res: Response) => {
   const {
     taskType, workflowAgentId, workflowBundle, workflowInputs,
     runbookId, runbookVersion, runbookInputs, approveProductionWrite,
-    rpaScriptId, rpaScriptVersion, rpaInputs,
+    rpaScriptId, rpaScriptVersion, rpaInputs, agentJobConfig,
   } = req.body || {};
   if (!name || !String(name).trim()) { res.status(400).json({ error: '任务名称为必填项' }); return; }
   const scheduleError = validateSchedule(intervalMinutes, cronExpr, schedule);
   if (scheduleError) { res.status(400).json({ error: scheduleError }); return; }
 
-  const normalizedTaskType = taskType === 'workflow' ? 'workflow' : taskType === 'runbook' ? 'runbook' : taskType === 'rpa_script' ? 'rpa_script' : 'chat';
+  const normalizedTaskType = normalizeTaskType(taskType);
   // 工作流型任务必须指定工作流（否则调度时才发现跑不了，白等一个周期）
   const isWorkflowTask = normalizedTaskType === 'workflow';
   const isRunbookTask = normalizedTaskType === 'runbook';
@@ -100,6 +109,16 @@ router.post('/', async (req: Request, res: Response) => {
   if (!isWorkflowTask && !isRunbookTask && !isRpaTask && !prompt) {
     res.status(400).json({ error: '对话任务需要填写 prompt' });
     return;
+  }
+  if (normalizedTaskType === 'agent_job') {
+    if (!agentId) {
+      res.status(400).json({ error: 'AI 工作单定时任务需要指定 agentId' });
+      return;
+    }
+    if (agentJobConfig !== undefined && (!agentJobConfig || typeof agentJobConfig !== 'object' || Array.isArray(agentJobConfig))) {
+      res.status(400).json({ error: 'agentJobConfig 必须是对象' });
+      return;
+    }
   }
   let rpaBinding: { id: string; name: string; version: number; inputs: Record<string, unknown> } | null = null;
   if (isRpaTask) {
@@ -168,7 +187,7 @@ router.post('/', async (req: Request, res: Response) => {
       }
     : null;
   db.prepare(
-    'INSERT INTO scheduled_task (id, user_id, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, group_id, schedule_json, expire_at, enabled, task_type, workflow_agent_id, workflow_bundle_json, workflow_inputs_json, runbook_id, runbook_name, runbook_version, runbook_inputs_json, runbook_approval_required, runbook_approval_json, rpa_script_id, rpa_script_name, rpa_script_version, rpa_inputs_json, last_run_at, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
+    'INSERT INTO scheduled_task (id, user_id, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, group_id, schedule_json, expire_at, enabled, task_type, workflow_agent_id, workflow_bundle_json, workflow_inputs_json, runbook_id, runbook_name, runbook_version, runbook_inputs_json, runbook_approval_required, runbook_approval_json, rpa_script_id, rpa_script_name, rpa_script_version, rpa_inputs_json, agent_job_config_json, workspace_id, last_run_at, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
   ).run(
     id, userId, String(name).trim(), prompt || null, cronExpr || null, intervalMinutes || null,
     ownConversationId(userId, conversationId), agentId || null, platformId || null, modelId || null, spaceId || null, groupId || null,
@@ -188,6 +207,8 @@ router.post('/', async (req: Request, res: Response) => {
     rpaBinding?.name || null,
     rpaBinding?.version || null,
     rpaBinding ? JSON.stringify(rpaBinding.inputs) : null,
+    agentJobConfig ? JSON.stringify(agentJobConfig) : null,
+    (req as any).workspace?.workspace?.id || null,
     isEnabled ? computeNextRun({ interval_minutes: intervalMinutes, cron_expr: cronExpr, schedule_json: scheduleJson, expire_at: expireAt || null }, now) : null,
     now, now,
   );
@@ -214,11 +235,15 @@ router.patch('/:id', async (req: Request, res: Response) => {
 
   const body = req.body || {};
   const nextTaskType = body.taskType !== undefined
-    ? (body.taskType === 'workflow' ? 'workflow' : body.taskType === 'runbook' ? 'runbook' : body.taskType === 'rpa_script' ? 'rpa_script' : 'chat')
-    : (existing.task_type === 'workflow' ? 'workflow' : existing.task_type === 'runbook' ? 'runbook' : existing.task_type === 'rpa_script' ? 'rpa_script' : 'chat');
+    ? normalizeTaskType(body.taskType)
+    : normalizeTaskType(existing.task_type);
   const nextPrompt = body.prompt !== undefined ? body.prompt : existing.prompt;
   if (nextTaskType === 'chat' && !String(nextPrompt || '').trim()) {
     res.status(400).json({ error: '对话任务需要填写 prompt' });
+    return;
+  }
+  if (nextTaskType === 'agent_job' && !String(body.agentId !== undefined ? body.agentId : existing.agent_id || '').trim()) {
+    res.status(400).json({ error: 'AI 工作单定时任务需要指定 agentId' });
     return;
   }
   const nextWorkflowId = body.workflowAgentId !== undefined ? body.workflowAgentId : existing.workflow_agent_id;
@@ -286,6 +311,14 @@ router.patch('/:id', async (req: Request, res: Response) => {
   if (body.workflowAgentId !== undefined) { sets.push('workflow_agent_id = ?'); vals.push(body.workflowAgentId || null); }
   if (body.workflowBundle !== undefined) { sets.push('workflow_bundle_json = ?'); vals.push(body.workflowBundle ? JSON.stringify(body.workflowBundle) : null); }
   if (body.workflowInputs !== undefined) { sets.push('workflow_inputs_json = ?'); vals.push(body.workflowInputs ? JSON.stringify(body.workflowInputs) : null); }
+  if (body.agentJobConfig !== undefined) {
+    if (body.agentJobConfig !== null && (typeof body.agentJobConfig !== 'object' || Array.isArray(body.agentJobConfig))) {
+      res.status(400).json({ error: 'agentJobConfig 必须是对象' });
+      return;
+    }
+    sets.push('agent_job_config_json = ?');
+    vals.push(body.agentJobConfig ? JSON.stringify(body.agentJobConfig) : null);
+  }
   let approvalAudit: { runbookName: string; runbookVersion: number; approvedAt: number } | null = null;
   if (nextTaskType === 'runbook') {
     const runbookBindingChanged =

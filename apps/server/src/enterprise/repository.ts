@@ -16,6 +16,7 @@
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { db } from '../db.js';
+import { emit } from '../services/event-bus.js';
 import {
   appendRuntimeEvents, assertPreviewHost, authenticateRuntimeNode, cancelRuntimeTask,
   claimRuntimeTask, completeRuntimeTask, createRuntimeNode, createRuntimeTask,
@@ -61,7 +62,7 @@ export interface EnterpriseRepository {
   touchRuntimeNode(token: string): Promise<void>;
   markRuntimeNodeOffline(nodeId: string): Promise<void>;
   expireStaleRuntimeNodes(now?: number): Promise<number>;
-  listRuntimeNodes(userId: string, opts?: { all?: boolean }): Promise<any[]>;
+  listRuntimeNodes(userId: string, opts?: { all?: boolean; workspaceId?: string | null }): Promise<any[]>;
   updateRuntimeNode(id: string, input: Partial<RuntimeNodeInput> & { enabled?: boolean }): Promise<any>;
   deleteRuntimeNode(id: string): Promise<void>;
   createRuntimeTask(userId: string, input: RuntimeTaskInput): Promise<any>;
@@ -225,7 +226,9 @@ const PG_ENTERPRISE_DDL = [
   `CREATE TABLE IF NOT EXISTS runtime_node (
      id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, name TEXT NOT NULL,
      org_id TEXT, platform TEXT, arch TEXT, version TEXT,
-     capabilities_json JSONB NOT NULL DEFAULT '[]', token_hash TEXT NOT NULL,
+     workspace_id TEXT, visibility TEXT NOT NULL DEFAULT 'private',
+     capabilities_json JSONB NOT NULL DEFAULT '[]', providers_json JSONB NOT NULL DEFAULT '[]',
+     token_hash TEXT NOT NULL,
      status TEXT NOT NULL DEFAULT 'offline', last_seen_at BIGINT, preview_host TEXT,
      created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS runtime_workspace (
@@ -263,6 +266,19 @@ const PG_ENTERPRISE_DDL = [
   `ALTER TABLE runtime_node ADD COLUMN IF NOT EXISTS token_hash TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE runtime_node ADD COLUMN IF NOT EXISTS last_seen_at BIGINT`,
   `ALTER TABLE runtime_node ADD COLUMN IF NOT EXISTS preview_host TEXT`,
+  `ALTER TABLE runtime_node ADD COLUMN IF NOT EXISTS providers_json JSONB NOT NULL DEFAULT '[]'`,
+  `ALTER TABLE runtime_node ADD COLUMN IF NOT EXISTS workspace_id TEXT`,
+  `ALTER TABLE runtime_node ADD COLUMN IF NOT EXISTS visibility TEXT NOT NULL DEFAULT 'private'`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS lease_owner TEXT`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS lease_until BIGINT`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS heartbeat_at BIGINT`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS attempt INTEGER NOT NULL DEFAULT 1`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS max_attempts INTEGER NOT NULL DEFAULT 2`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS parent_task_id TEXT`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS failure_reason TEXT`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS agent_job_id TEXT`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS agent_run_id TEXT`,
+  `ALTER TABLE runtime_task ADD COLUMN IF NOT EXISTS provider TEXT`,
 ];
 
 async function ensurePostgresEnterpriseSchema(pool: any): Promise<void> {
@@ -356,7 +372,8 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
     }));
   }
   async cancelRuntimeTask(userId: string, id: string): Promise<any> {
-    return this.withTransaction(async (tx) => {
+    let canceled = false;
+    const view = await this.withTransaction(async (tx) => {
       const pg = tx as PostgresEnterpriseRepository;
       const rows = await pg.query(
         'SELECT * FROM runtime_task WHERE id = $1 AND owner_user_id = $2 FOR UPDATE',
@@ -366,13 +383,27 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
       let row = rows[0];
       if (row.state === 'queued' || row.state === 'running') {
         const updated = await pg.query(
-          "UPDATE runtime_task SET state = 'cancelled', ended_at = $1 WHERE id = $2 RETURNING *",
+          `UPDATE runtime_task
+              SET state = 'cancelled', failure_reason = 'manual_cancel',
+                  lease_owner = NULL, lease_until = NULL, ended_at = $1
+            WHERE id = $2 RETURNING *`,
           [Date.now(), id],
         );
         row = updated[0];
+        canceled = true;
       }
       return runtimeTaskView(pgRuntimeTaskToSqliteShape(row));
     });
+    if (canceled) {
+      emit('runtime.task.cancel_requested', { taskId: id, nodeId: view.node_id, reason: '用户取消' });
+      emit('runtime.task.completed', {
+        taskId: id,
+        state: 'cancelled',
+        input: { error: '用户取消' },
+        task: view,
+      });
+    }
+    return view;
   }
   async stopWorkspace(userId: string, workspaceId: string): Promise<any> {
     return this.withTransaction(async (tx) => {
@@ -449,17 +480,18 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
       ? assertPreviewHost(input.previewHost)
       : (node.preview_host || '127.0.0.1');
     const capabilities = Array.isArray(input.capabilities) ? input.capabilities : node.capabilities;
+    const providers = Array.isArray(input.providers) ? input.providers : (node.providers || []);
     const now = Date.now();
     const rows = await this.query(
       `UPDATE runtime_node SET platform = $1, arch = $2, version = $3,
-         capabilities_json = $4::jsonb, preview_host = $5, status = 'online',
-         last_seen_at = $6, updated_at = $6
-       WHERE id = $7 RETURNING *`,
+         capabilities_json = $4::jsonb, providers_json = $5::jsonb, preview_host = $6,
+         status = 'online', last_seen_at = $7, updated_at = $7
+       WHERE id = $8 RETURNING *`,
       [
         input.platform || node.platform || null,
         input.arch || node.arch || null,
         input.version || node.version || null,
-        JSON.stringify(capabilities || []), previewHost, now, node.id,
+        JSON.stringify(capabilities || []), JSON.stringify(providers || []), previewHost, now, node.id,
       ],
     );
     return runtimeNodeView(pgNodeToSqliteShape(rows[0]));
@@ -498,11 +530,19 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
     );
     return rows.length;
   }
-  async listRuntimeNodes(userId: string, opts: { all?: boolean } = {}): Promise<any[]> {
+  async listRuntimeNodes(userId: string, opts: { all?: boolean; workspaceId?: string | null } = {}): Promise<any[]> {
     await this.expireStaleRuntimeNodes();
+    const workspaceId = String(opts.workspaceId || '').trim();
     const rows = opts.all
       ? await this.query('SELECT * FROM runtime_node ORDER BY created_at DESC')
-      : await this.query('SELECT * FROM runtime_node WHERE owner_user_id = $1 ORDER BY created_at DESC', [userId]);
+      : workspaceId
+        ? await this.query(
+            `SELECT * FROM runtime_node
+              WHERE owner_user_id = $1 OR (workspace_id = $2 AND visibility = 'workspace')
+              ORDER BY created_at DESC`,
+            [userId, workspaceId],
+          )
+        : await this.query('SELECT * FROM runtime_node WHERE owner_user_id = $1 ORDER BY created_at DESC', [userId]);
     return rows.map((r) => runtimeNodeView(pgNodeToSqliteShape(r)));
   }
   async updateRuntimeNode(
@@ -519,10 +559,13 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
     };
     if (input.name !== undefined) put('name', String(input.name).trim());
     if (input.orgId !== undefined) put('org_id', input.orgId || null);
+    if (input.workspaceId !== undefined) put('workspace_id', input.workspaceId || null);
+    if (input.visibility !== undefined) put('visibility', input.visibility === 'workspace' ? 'workspace' : 'private');
     if (input.platform !== undefined) put('platform', input.platform);
     if (input.arch !== undefined) put('arch', input.arch);
     if (input.version !== undefined) put('version', input.version);
     if (input.capabilities !== undefined) put('capabilities_json', JSON.stringify(input.capabilities));
+    if (input.providers !== undefined) put('providers_json', JSON.stringify(input.providers));
     if (input.enabled !== undefined) put('status', input.enabled ? 'offline' : 'disabled');
     if (!sets.length) return runtimeNodeView(pgNodeToSqliteShape(existing[0]));
     put('updated_at', Date.now());
@@ -543,10 +586,19 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
   async createRuntimeTask(userId: string, input: RuntimeTaskInput): Promise<any> {
     return this.withTransaction(async (tx) => {
       const pg = tx as PostgresEnterpriseRepository;
-      const nodes = await pg.query(
-        'SELECT * FROM runtime_node WHERE id = $1 AND owner_user_id = $2',
-        [input.nodeId, userId],
-      );
+      const authorizedWorkspaceId = String(input.authorizedWorkspaceId || '').trim();
+      const nodes = authorizedWorkspaceId
+        ? await pg.query(
+            `SELECT * FROM runtime_node
+              WHERE id = $1 AND (
+                owner_user_id = $2 OR (workspace_id = $3 AND visibility = 'workspace')
+              )`,
+            [input.nodeId, userId, authorizedWorkspaceId],
+          )
+        : await pg.query(
+            'SELECT * FROM runtime_node WHERE id = $1 AND owner_user_id = $2',
+            [input.nodeId, userId],
+          );
       if (!nodes.length) throw new Error('工作节点不存在或无权使用');
       if (nodes[0].status === 'disabled') throw new Error('工作节点已停用');
       const id = randomUUID();
@@ -554,13 +606,21 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
       const rows = await pg.query(
         `INSERT INTO runtime_task
           (id, node_id, owner_user_id, conversation_id, task_id, workspace_id, kind,
-           payload_json, state, created_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', $9)
+           payload_json, state, agent_job_id, agent_run_id, provider, attempt, max_attempts,
+           parent_task_id, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 'queued', $9, $10, $11, $12, $13, $14, $15)
          RETURNING *`,
         [
           id, input.nodeId, userId, input.conversationId || null, input.taskId || null,
           input.workspaceId || null, input.kind || 'command',
-          JSON.stringify(input.payload || {}), now,
+          JSON.stringify(input.payload || {}),
+          input.agentJobId || null,
+          input.agentRunId || null,
+          input.provider || null,
+          Math.max(1, Math.floor(Number(input.attempt) || 1)),
+          Math.max(1, Math.floor(Number(input.maxAttempts) || 2)),
+          input.parentTaskId || null,
+          now,
         ],
       );
       return runtimeTaskView(pgRuntimeTaskToSqliteShape(rows[0]));
@@ -570,7 +630,7 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
     const node = await this.authenticateRuntimeNode(token);
     if (!node) throw new Error('节点令牌无效');
     const now = Date.now();
-    return this.withTransaction(async (tx) => {
+    const claimed = await this.withTransaction(async (tx) => {
       const pg = tx as PostgresEnterpriseRepository;
       const rows = await pg.query(
         `SELECT * FROM runtime_task
@@ -580,9 +640,11 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
       );
       if (!rows.length) return null;
       const updated = await pg.query(
-        `UPDATE runtime_task SET state = 'running', started_at = $1
-         WHERE id = $2 AND state = 'queued' RETURNING *`,
-        [now, rows[0].id],
+        `UPDATE runtime_task
+            SET state = 'running', started_at = $1, lease_owner = $2,
+                lease_until = $3, heartbeat_at = $1
+         WHERE id = $4 AND state = 'queued' RETURNING *`,
+        [now, node.id, now + 60_000, rows[0].id],
       );
       if (!updated.length) return null;
       await pg.query(
@@ -591,6 +653,8 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
       );
       return runtimeTaskView(pgRuntimeTaskToSqliteShape(updated[0]));
     });
+    if (claimed) emit('runtime.task.state', { taskId: claimed.id, state: 'running', task: claimed });
+    return claimed;
   }
   async appendRuntimeEvents(
     token: string,
@@ -604,7 +668,7 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
       [taskId, node.id],
     );
     if (!task.length) throw new Error('任务不存在或不属于该节点');
-    return this.withTransaction(async (tx) => {
+    const inserted = await this.withTransaction(async (tx) => {
       const pg = tx as PostgresEnterpriseRepository;
       let inserted = 0;
       for (const event of events) {
@@ -624,6 +688,13 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
       }
       return inserted;
     });
+    const now = Date.now();
+    await this.query(
+      "UPDATE runtime_task SET heartbeat_at = $1, lease_until = $2 WHERE id = $3 AND state = 'running'",
+      [now, now + 60_000, taskId],
+    );
+    emit('runtime.task.events', { taskId, inserted, events });
+    return inserted;
   }
   async completeRuntimeTask(
     token: string,
@@ -639,16 +710,18 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
     if (!task.length) throw new Error('任务不存在或不属于该节点');
     const state = input.state === 'failed' || input.state === 'cancelled' ? input.state : 'completed';
     const now = Date.now();
-    return this.withTransaction(async (tx) => {
+    const view = await this.withTransaction(async (tx) => {
       const pg = tx as PostgresEnterpriseRepository;
       const rows = await pg.query(
         `UPDATE runtime_task SET state = $1, result_json = $2::jsonb, error = $3,
-           exit_code = $4, ended_at = $5 WHERE id = $6 RETURNING *`,
+           exit_code = $4, failure_reason = $5, lease_owner = NULL, lease_until = NULL,
+           heartbeat_at = $6, ended_at = $6 WHERE id = $7 RETURNING *`,
         [
           state,
           input.result === undefined ? null : JSON.stringify(input.result),
           input.error ? String(input.error).slice(0, 4000) : null,
           input.exitCode == null ? null : Number(input.exitCode),
+          state === 'failed' ? String(input.error || 'agent_error').slice(0, 120) : null,
           now, taskId,
         ],
       );
@@ -671,6 +744,8 @@ class PostgresEnterpriseRepository implements EnterpriseRepository {
       );
       return runtimeTaskView(pgRuntimeTaskToSqliteShape(rows[0]));
     });
+    emit('runtime.task.completed', { taskId, state, input, task: view });
+    return view;
   }
   async createWorkspace(userId: string, input: RuntimeWorkspaceInput): Promise<any> {
     const ttl = Math.max(5, Math.min(Number(input.ttlMinutes) || 120, 7 * 24 * 60));

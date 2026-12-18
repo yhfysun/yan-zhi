@@ -44,6 +44,8 @@ export const USAGE_EVENT_SCHEMA = `
     cost_cny REAL,
     price_snapshot_json TEXT,
     estimated INTEGER NOT NULL DEFAULT 0,
+    agent_job_id TEXT,
+    agent_run_id TEXT,
     created_at INTEGER NOT NULL
   );
 `;

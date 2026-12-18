@@ -91,8 +91,9 @@
               <div v-if="issue.assignees.length" class="tb-card-assignees">
                 <span v-for="a in issue.assignees" :key="`${a.kind}:${a.id}`" class="tb-chip" :class="`is-${a.kind}`">{{ a.name }}</span>
               </div>
-              <div v-if="issue.labels.length || issue.conversationId || issue.worktreePath" class="tb-card-meta">
+              <div v-if="issue.labels.length || issue.conversationId || issue.worktreePath || store.aiMarkers[issue.id]" class="tb-card-meta">
                 <span v-for="label in issue.labels" :key="label" class="tb-chip">{{ label }}</span>
+                <span v-if="store.aiMarkers[issue.id]" class="tb-chip is-ai">{{ store.aiMarkers[issue.id] }}</span>
                 <span v-if="issue.conversationId" class="tb-chip is-bound">已绑会话</span>
                 <span v-if="issue.worktreePath" class="tb-chip is-bound">worktree</span>
               </div>
@@ -228,6 +229,12 @@
         <div class="tb-muted tb-mt">
           提示：若议题绑定的会话是「只读」权限，智能体的认领 / 流转 / 写验证记录会被服务端拒绝（读不受影响）。
         </div>
+
+        <TaskAiDelegation
+          :issue="store.detail.issue"
+          class="tb-mt"
+          @updated="refreshCurrentIssue"
+        />
 
         <el-descriptions :column="1" size="small" border class="tb-desc">
           <el-descriptions-item label="状态">
@@ -454,7 +461,7 @@
           <div v-for="c in store.detail.comments" :key="c.id" class="tb-comment" :class="`is-${c.kind}`">
             <div class="tb-comment-head">
               <span>{{ c.authorKind === 'agent' ? '智能体' : '我' }}</span>
-              <el-tag size="small" :type="c.kind === 'verification' ? 'success' : c.kind === 'requirement' ? 'warning' : 'info'">
+              <el-tag size="small" :type="c.kind === 'agent_result' ? 'primary' : c.kind === 'verification' ? 'success' : c.kind === 'requirement' ? 'warning' : 'info'">
                 {{ commentKindLabel(c.kind) }}
               </el-tag>
               <span class="tb-muted">{{ formatTime(c.createdAt) }}</span>
@@ -901,6 +908,7 @@ import { useRouter } from 'vue-router';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarkdownPreview from '../components/code/MarkdownPreview.vue';
 import VoiceInputButton from '../components/common/VoiceInputButton.vue';
+import TaskAiDelegation from '../components/task/TaskAiDelegation.vue';
 import { useAgentStore } from '../stores/agent';
 import { useAuthStore } from '../stores/auth';
 import {
@@ -1185,6 +1193,7 @@ function agentName(agentId: string | null): string {
 }
 
 function commentKindLabel(kind: BoardCommentKind): string {
+  if (kind === 'agent_result') return 'AI 结果';
   if (kind === 'verification') return '验证记录';
   if (kind === 'requirement') return '需求';
   return '备注';
@@ -1382,6 +1391,10 @@ async function onClaim(): Promise<void> {
   } catch (error) {
     ElMessage.error(error instanceof Error ? error.message : '认领失败');
   }
+}
+
+function refreshCurrentIssue(): void {
+  if (store.detail) void store.openIssue(store.detail.issue.id);
 }
 
 async function onSubmitReview(): Promise<void> {  const issue = store.detail?.issue;
@@ -2375,6 +2388,12 @@ onBeforeUnmount(() => {
 .tb-chip.is-bound {
   border-color: color-mix(in srgb, var(--color-primary) 40%, transparent);
   color: var(--color-primary);
+}
+
+.tb-chip.is-ai {
+  border-color: color-mix(in srgb, #f59e0b 44%, transparent);
+  color: #9a5b00;
+  background: color-mix(in srgb, #f59e0b 12%, transparent);
 }
 
 .tb-status-select {

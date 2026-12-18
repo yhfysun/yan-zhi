@@ -7084,6 +7084,10 @@ try { db.exec('ALTER TABLE scheduled_task ADD COLUMN rpa_script_id TEXT'); } cat
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN rpa_script_name TEXT'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN rpa_script_version INTEGER'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN rpa_inputs_json TEXT'); } catch {}
+// AI 工作单定时任务：保存执行器/并发策略等配置，prompt 作为工作单说明。
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN agent_job_config_json TEXT'); } catch {}
+// AI 工作单需要按创建者当时所在企业空间校验共享运行节点，不能信任请求体自填 workspaceId。
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN workspace_id TEXT'); } catch {}
 try { db.exec('ALTER TABLE conversation ADD COLUMN scheduled_task_id TEXT'); } catch {}
 // 定时任务分组
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN group_id TEXT'); } catch {}
@@ -8133,6 +8137,8 @@ db.exec(CONVERSATION_USAGE_SCHEMA);
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_conversation_usage_updated ON conversation_usage(updated_at)'); } catch {}
 
 db.exec(USAGE_EVENT_SCHEMA);
+try { db.exec('ALTER TABLE usage_event ADD COLUMN agent_job_id TEXT'); } catch {}
+try { db.exec('ALTER TABLE usage_event ADD COLUMN agent_run_id TEXT'); } catch {}
 try { db.exec('CREATE INDEX IF NOT EXISTS idx_usage_event_conv ON usage_event(conversation_id, created_at)'); } catch {}
 
 // ===== 游戏工作室（tasks/game-studio-self-developed/plan.md Task 1.1）=====

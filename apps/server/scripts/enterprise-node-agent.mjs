@@ -16,6 +16,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRuntimeWsChannel } from './enterprise-node-ws.mjs';
+import { cancelCliAgentTask, executeCliAgentTask } from './agent-cli-runtime.mjs';
+import { probeCliProviders } from './agent-cli-providers.mjs';
 
 // 容器生命周期收口在 .cjs 纯模块里：本文件与 server 测试都 require 同一份实现。
 const require = createRequire(import.meta.url);
@@ -255,6 +257,12 @@ async function executeTask(task) {
     let result;
     if (task.kind === 'workspace_create') result = await executeWorkspaceCreate(task, events);
     else if (task.kind === 'workspace_stop') result = await executeWorkspaceStop(task, events);
+    else if (task.kind === 'agent_run') {
+      result = await executeCliAgentTask(task, {
+        root: ROOT,
+        emit: (kind, payload) => events.send(kind, payload),
+      });
+    }
     else result = await executeCommand(task, events);
     await events.close();
     await api(`/tasks/${encodeURIComponent(task.id)}/complete`, 'POST', {
@@ -285,11 +293,20 @@ let wsChannel = null;
 
 async function main() {
   console.log(`[runtime] server=${SERVER} token=configured workspace=${ROOT}`);
+  const providers = await probeCliProviders();
+  const availableProviders = providers.filter((item) => item.available);
+  console.log(
+    `[runtime] CLI providers: ${providers.map((item) => `${item.provider}=${item.available ? item.version || 'ok' : 'missing'}`).join(', ')}`,
+  );
   await api('/register', 'POST', {
     platform: process.platform,
     arch: process.arch,
     version: process.version,
-    capabilities: ['command', 'workspace_create', 'workspace_stop', 'workspace_container'],
+    capabilities: [
+      'command', 'workspace_create', 'workspace_stop', 'workspace_container',
+      ...availableProviders.map((item) => `agent_cli:${item.provider}`),
+    ],
+    providers,
     // 服务端代理预览时只允许连这个 host（不含 scheme / 端口），避免变成任意内网代理。
     previewHost: process.env.YZ_RUNTIME_PREVIEW_HOST || '127.0.0.1',
   });
@@ -301,6 +318,11 @@ async function main() {
       token: TOKEN,
       license: LICENSE,
       onTask: (task) => { void executeTask(task); },
+      onFrame: (frame) => {
+        if (frame?.type === 'cancel_task' && frame.taskId) {
+          cancelCliAgentTask(String(frame.taskId), frame.reason || '服务端取消');
+        }
+      },
       readyIntervalMs: 2000,
       reconnectDelayMs: 2000,
     });

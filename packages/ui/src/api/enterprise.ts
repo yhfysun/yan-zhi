@@ -74,11 +74,22 @@ export interface RuntimeNode {
   id: string;
   owner_user_id: string;
   org_id: string | null;
+  workspace_id: string | null;
+  visibility: 'private' | 'workspace';
   name: string;
   platform: string | null;
   arch: string | null;
   version: string | null;
   capabilities: string[];
+  providers?: Array<{
+    provider: string;
+    label?: string;
+    available: boolean;
+    command?: string;
+    version?: string;
+    error?: string;
+    capabilities?: Record<string, unknown>;
+  }>;
   status: string;
   last_seen_at: number | null;
   created_at: number;
@@ -355,6 +366,9 @@ export const enterpriseApi = {
   },
   async createRuntimeNode(body: Record<string, unknown>) {
     return api.post<{ node: RuntimeNode; token: string }>('/admin/enterprise/runtime/nodes', body);
+  },
+  async updateRuntimeNode(id: string, body: Record<string, unknown>) {
+    return api.patch<RuntimeNode>(`/admin/enterprise/runtime/nodes/${id}`, body);
   },
   async deleteRuntimeNode(id: string) {
     return api.delete(`/admin/enterprise/runtime/nodes/${id}`);
