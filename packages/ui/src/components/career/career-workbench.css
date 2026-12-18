@@ -2484,6 +2484,7 @@
 }
 
 .career-sheet-mask {
+  --career-dialog-surface: #fff;
   --career-surface: var(--color-surface, #fff);
   --career-surface-soft: var(--color-surface-hover, #f8fafc);
   --career-line: var(--color-border, #dfe5ec);
@@ -2515,9 +2516,10 @@
   max-height: min(calc(100dvh - 72px), 840px);
   flex-direction: column;
   overflow: hidden;
+  isolation: isolate;
   border: 1px solid var(--color-border-strong, #cbd5e1);
   border-radius: 8px;
-  background: var(--color-surface, #fff);
+  background: var(--career-dialog-surface, #fff);
   color: var(--color-text, #172033);
   box-shadow: 0 18px 46px rgba(15, 23, 42, 0.2);
 }
@@ -3246,6 +3248,7 @@
   gap: 16px;
   padding: 16px 18px 13px;
   border-bottom: 1px solid var(--color-border, #dfe5ec);
+  background: var(--career-dialog-surface, #fff);
 }
 
 .career-sheet-head p {

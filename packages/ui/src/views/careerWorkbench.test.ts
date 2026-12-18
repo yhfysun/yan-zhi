@@ -178,6 +178,8 @@ describe('CareerWorkbench 双端模式', () => {
   });
 
   it('keeps career dialogs below the app title bar and scrolls their body internally', () => {
+    expect(CSS).toContain('--career-dialog-surface: #fff');
+    expect(CSS).toContain('background: var(--career-dialog-surface, #fff)');
     expect(CSS).toContain('inset: 56px 0 0');
     expect(CSS).toContain('max-height: min(calc(100dvh - 72px), 840px)');
     expect(CSS).toContain('max-height: calc(100dvh - 64px)');
