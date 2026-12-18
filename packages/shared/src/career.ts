@@ -18,6 +18,15 @@ export type CareerDiscoveryCategory =
   | 'office'
   | 'remote';
 export type CareerDiscoverySort = 'recommended' | 'latest' | 'hot' | 'match';
+export type CareerAiFitLevel = 'strong' | 'possible' | 'stretch' | 'skip';
+
+export interface CareerExperience {
+  id: string;
+  company: string;
+  role: string;
+  period: string;
+  description: string;
+}
 
 export interface CareerProfile {
   headline: string;
@@ -27,6 +36,7 @@ export interface CareerProfile {
   workModes: string[];
   industries?: string[];
   experienceYears?: number | null;
+  experiences?: CareerExperience[];
   educationLevel?: string;
   preferredCompanies?: string[];
   preferredSources?: string[];
@@ -261,6 +271,16 @@ export interface CareerFeedJob {
   isNew?: boolean;
   inFunnel?: boolean;
   existingJobId?: string;
+  ai?: CareerAiJobVerdict;
+}
+
+export interface CareerAiJobVerdict {
+  fitScore: number;
+  fitLevel: CareerAiFitLevel;
+  reason: string;
+  gaps: string[];
+  nextStep: string;
+  model?: string;
 }
 
 export interface CareerFeedResult {
@@ -316,6 +336,15 @@ export interface CareerDiscoveryResult {
   profileConfigured: boolean;
   updatedAt: number;
   total: number;
+}
+
+export interface CareerAiRecommendationResult {
+  items: CareerFeedJob[];
+  summary: string;
+  model: string;
+  generatedAt: number;
+  candidateCount: number;
+  profileConfigured: boolean;
 }
 
 export interface CareerStory {

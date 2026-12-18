@@ -38,6 +38,11 @@ import {
   type GenerateCareerApplicationOptions,
 } from './applications.js';
 import { startCareerEvaluationBatchJob } from './evaluation-jobs.js';
+import {
+  CareerRecommendationProfileRequiredError,
+  getCareerRecommendations,
+  type CareerRecommendationOptions,
+} from './ai-recommendations.js';
 import { getBackgroundJob, type BackgroundJob } from '../services/background-jobs.js';
 import {
   autoSyncCareerJobs,
@@ -49,7 +54,7 @@ import {
   isCareerFeedSourceId,
 } from './public-job-feeds.js';
 import { revalidateCareerJob } from './job-revalidation.js';
-import type { CareerAutoSyncResult } from '@yan-zhi/shared';
+import type { CareerAiRecommendationResult, CareerAutoSyncResult } from '@yan-zhi/shared';
 
 function sendError(res: Response, status: number, code: string, message: string, details?: unknown): void {
   res.status(status).json({ error: { code, message, ...(details === undefined ? {} : { details }) } });
@@ -88,6 +93,7 @@ export interface CareerRouterOptions {
   ) => Promise<unknown>;
   startBatchJob?: (userId: string, ids: string[]) => BackgroundJob;
   autoSyncJobs?: typeof autoSyncCareerJobs;
+  recommendJobs?: (userId: string, options?: CareerRecommendationOptions) => Promise<CareerAiRecommendationResult>;
 }
 
 function publicJob(job: BackgroundJob): Record<string, unknown> {
@@ -116,6 +122,7 @@ export function createCareerRouter(
   const generateApplication = options.generateApplication || generateCareerApplicationDraftWithAi;
   const startBatchJob = options.startBatchJob || startCareerEvaluationBatchJob;
   const autoSyncJobs = options.autoSyncJobs || autoSyncCareerJobs;
+  const recommendJobs = options.recommendJobs || getCareerRecommendations;
 
   router.get('/bootstrap', (req, res) => {
     handle(res, () => res.json({ data: getCareerBootstrap(userIdOf(req)) }));
@@ -153,6 +160,37 @@ export function createCareerRouter(
       res.json({ data });
     } catch (error) {
       sendError(res, 502, 'JOB_DISCOVERY_UNAVAILABLE', error instanceof Error ? error.message : String(error));
+    }
+  });
+
+  router.post('/recommendations', async (req, res) => {
+    try {
+      if (req.body?.consent !== true) {
+        sendError(
+          res,
+          422,
+          'AI_CONSENT_REQUIRED',
+          'AI 岗位推荐会把职业画像、简历摘要和候选岗位摘要发送到当前模型，请先确认',
+        );
+        return;
+      }
+      const data: CareerAiRecommendationResult = await recommendJobs(userIdOf(req), {
+        refresh: req.body?.refresh === true,
+      });
+      res.json({ data });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (error instanceof CareerRecommendationProfileRequiredError) {
+        sendError(res, 422, 'PROFILE_REQUIRED', message);
+        return;
+      }
+      const unavailable = /未找到可用模型|模型不可用|未配置 API URL|候选模型均调用失败/.test(message);
+      sendError(
+        res,
+        unavailable ? 503 : 502,
+        unavailable ? 'MODEL_UNAVAILABLE' : 'AI_RECOMMENDATION_FAILED',
+        message,
+      );
     }
   });
 

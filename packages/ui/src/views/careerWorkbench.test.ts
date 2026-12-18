@@ -14,6 +14,10 @@ const COMPARE = readFileSync(resolve(__dirname, '../components/career/CareerVers
 const REMINDER = readFileSync(resolve(__dirname, '../components/career/CareerReminderBar.vue'), 'utf8');
 const IMPORT = readFileSync(resolve(__dirname, '../components/career/CareerImportDialog.vue'), 'utf8');
 const BROWSER_PREVIEW = readFileSync(resolve(__dirname, '../components/career/CareerBrowserPreview.vue'), 'utf8');
+const PROFILE_DIALOG = readFileSync(resolve(__dirname, '../components/career/CareerProfileDialog.vue'), 'utf8');
+const TAG_EDITOR = readFileSync(resolve(__dirname, '../components/career/CareerTagEditor.vue'), 'utf8');
+const AI_RECOMMENDATIONS = readFileSync(resolve(__dirname, '../components/career/CareerAiRecommendations.vue'), 'utf8');
+const CHAT_PROFILE = readFileSync(resolve(__dirname, '../components/career/career-chat-profile.ts'), 'utf8');
 const SOURCES = readFileSync(resolve(__dirname, '../components/career/career-sources.ts'), 'utf8');
 const CSS = readFileSync(resolve(__dirname, '../components/career/career-workbench.css'), 'utf8');
 const MODE_SWITCH = readFileSync(resolve(__dirname, '../components/MobileModeSwitch.vue'), 'utf8');
@@ -110,11 +114,51 @@ describe('CareerWorkbench 双端模式', () => {
   });
 
   it('lets the learner edit career preferences and rerun rule evaluation', () => {
-    const profileDialog = readFileSync(resolve(__dirname, '../components/career/CareerProfileDialog.vue'), 'utf8');
-    expect(profileDialog).toContain('求职偏好');
-    expect(profileDialog).toContain('保存偏好');
-    expect(profileDialog).toContain('薪资底线');
+    expect(PROFILE_DIALOG).toContain('求职画像');
+    expect(PROFILE_DIALOG).toContain('保存画像');
+    expect(PROFILE_DIALOG).toContain('薪资底线');
+    expect(PROFILE_DIALOG).toContain('CareerTagEditor');
+    expect(PROFILE_DIALOG).toContain('个人职业经历');
+    expect(PROFILE_DIALOG).toContain('添加经历');
+    expect(PROFILE_DIALOG).toContain('form.targetRoles');
+    expect(PROFILE_DIALOG).toContain('form.locations');
+    expect(PROFILE_DIALOG).toContain('form.experiences');
+    expect(TAG_EDITOR).toContain("emit('update:modelValue'");
+    expect(TAG_EDITOR).toContain('移除');
+    expect(CSS).toContain('.career-experience-card');
+    expect(CSS).toContain('.career-tag-editor');
     expect(JOB_DETAIL).toContain('规则重评');
+  });
+
+  it('learns multiple roles, locations and career experiences from career chat', () => {
+    expect(WORKBENCH).toContain('extractCareerChatHints');
+    expect(WORKBENCH).toContain('mergeCareerProfileFromChat');
+    expect(WORKBENCH).toContain('careerProfilePatchFromChat');
+    expect(WORKBENCH).toContain('chatStore.currentMessages');
+    expect(WORKBENCH).toContain('watch(latestChatProfileSource, scheduleChatProfileLearning');
+    expect(WORKBENCH).toContain("api.put<CareerProfile>('/plugin/career-mode/profile', patch)");
+    expect(CHAT_PROFILE).toContain('targetRoles');
+    expect(CHAT_PROFILE).toContain('locations');
+    expect(CHAT_PROFILE).toContain('experiences');
+    expect(CHAT_PROFILE).toContain('isCareerSyntheticPrompt');
+  });
+
+  it('lets AI proactively recommend suitable public jobs before users add them', () => {
+    expect(WORKBENCH).toContain('CareerAiRecommendations');
+    expect(WORKBENCH).toContain('/plugin/career-mode/recommendations');
+    expect(WORKBENCH).toContain('requestAiRecommendations');
+    expect(WORKBENCH).toContain('recommendationRequested');
+    expect(WORKBENCH).toContain('openAiRecommendations');
+    expect(WORKBENCH).toContain('showAiRecommendations');
+    expect(AI_RECOMMENDATIONS).toContain('AI 帮我筛选适合的岗位');
+    expect(AI_RECOMMENDATIONS).toContain('加入漏斗');
+    expect(AI_RECOMMENDATIONS).toContain('job.ai?.reason');
+  });
+
+  it('keeps career dialogs below the app title bar and scrolls their body internally', () => {
+    expect(CSS).toContain('inset: 56px 0 0');
+    expect(CSS).toContain('max-height: min(calc(100dvh - 72px), 840px)');
+    expect(CSS).toContain('max-height: calc(100dvh - 64px)');
   });
 
   it('persists a reusable evidence ledger and feeds it into tailored resumes', () => {

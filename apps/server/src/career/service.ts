@@ -5,6 +5,7 @@ import type {
   CareerApplicationDraft,
   CareerBootstrap,
   CareerEvaluation,
+  CareerExperience,
   CareerClaim,
   CareerJob,
   CareerListResponse,
@@ -82,6 +83,32 @@ function stringList(value: unknown, maxItems = 30, maxLength = 80): string[] {
     .filter(Boolean)
     .slice(0, maxItems))]
     .map((item) => item.slice(0, maxLength));
+}
+
+function normalizeCareerExperiences(value: unknown): CareerExperience[] {
+  if (!Array.isArray(value)) return [];
+  const seen = new Set<string>();
+  const result: CareerExperience[] = [];
+  for (const raw of value.slice(0, 12)) {
+    const item = raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? raw as Record<string, unknown>
+      : {};
+    const company = text(item.company, 120);
+    const role = text(item.role, 120);
+    if (!company || !role) continue;
+    const period = text(item.period, 60);
+    const key = `${company}\u0000${role}\u0000${period}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      id: text(item.id, 120) || `career-exp-${randomUUID()}`,
+      company,
+      role,
+      period,
+      description: text(item.description, 600),
+    });
+  }
+  return result;
 }
 
 function text(value: unknown, maxLength: number, fallback = ''): string {
@@ -228,6 +255,7 @@ export function defaultCareerProfile(): CareerProfile {
     workModes: [],
     industries: [],
     experienceYears: null,
+    experiences: [],
     educationLevel: '',
     preferredCompanies: [],
     preferredSources: [],
@@ -264,6 +292,9 @@ export function saveCareerProfile(userId: string, input: Partial<CareerProfile>)
       : (Number.isFinite(Number(input.experienceYears))
         ? Math.max(0, Math.min(60, Number(input.experienceYears)))
         : null),
+    experiences: input.experiences === undefined
+      ? current.experiences || []
+      : normalizeCareerExperiences(input.experiences),
     educationLevel: text(input.educationLevel, 40, current.educationLevel || ''),
     preferredCompanies: input.preferredCompanies === undefined
       ? current.preferredCompanies || []

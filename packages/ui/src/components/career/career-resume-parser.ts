@@ -1,4 +1,4 @@
-import type { CareerClaim, CareerProfile } from '@yan-zhi/shared';
+import type { CareerClaim, CareerExperience, CareerProfile } from '@yan-zhi/shared';
 import JSZip from 'jszip';
 
 export interface ParsedResume {
@@ -6,6 +6,33 @@ export interface ParsedResume {
   claims: CareerClaim[];
   profile: Partial<CareerProfile>;
 }
+
+export const CAREER_SKILL_CATALOG = [
+  'Java', 'Python', 'Go', 'TypeScript', 'JavaScript', 'Spring', 'Spring Boot', 'Node.js',
+  'React', 'Vue', 'Agent', 'LLM', 'RAG', '模型路由', '分布式系统', '微服务', 'Kubernetes',
+  'Docker', 'MySQL', 'PostgreSQL', 'Redis', 'Kafka', 'Elasticsearch', '可观测性',
+  '数据分析', '机器学习', '深度学习', '产品设计', '项目管理', '销售', '运营',
+  'SQL', 'C++', 'C#', 'Linux', 'Git', 'AWS', 'Azure', 'GCP', 'Figma', 'Axure',
+  'Photoshop', 'Excel', 'Power BI', '用户研究', '新媒体运营', '商务拓展', '招聘', '财务分析',
+];
+
+export const CAREER_CITY_CATALOG = [
+  '北京', '上海', '广州', '深圳', '杭州', '南京', '苏州', '成都', '重庆', '武汉',
+  '西安', '长沙', '合肥', '天津', '青岛', '厦门', '郑州', '济南', '宁波', '无锡',
+  '远程',
+];
+
+export const CAREER_ROLE_CATALOG = [
+  '高级后端工程师', '后端工程师', '后端开发', 'Java 后端开发', '平台工程师',
+  'AI 应用工程师', '算法工程师', '前端工程师', '全栈工程师', '数据分析师',
+  '产品经理', '项目经理', '运营', '产品运营', '内容运营', '新媒体运营',
+  '销售', '销售经理', '客户成功', '设计师', 'UI 设计师', '测试工程师',
+  '运维工程师', '实施顾问', '财务', '人力资源', '行政',
+];
+
+const DATE_PART_SOURCE = String.raw`(?:19|20)\d{2}(?:[./-]\d{1,2}|年\d{1,2}月?)?`;
+const END_DATE_SOURCE = String.raw`(?:${DATE_PART_SOURCE}|至今|现在|present)`;
+const EXPERIENCE_PERIOD_SOURCE = String.raw`${DATE_PART_SOURCE}\s*(?:-|–|—|~|～|至|到)\s*${END_DATE_SOURCE}`;
 
 function hash(value: string): string {
   let result = 2166136261;
@@ -46,20 +73,83 @@ export function parseResumeText(raw: string, source = '主简历导入'): Parsed
   return { text, claims, profile: extractResumeProfileHints(text) };
 }
 
+export function extractResumeExperiences(value: string): CareerExperience[] {
+  const lines = normalizeText(value)
+    .split('\n')
+    .map((line) => (
+      /^\s*(?:19|20)\d{2}[./-]/.test(line)
+        ? line.trim()
+        : line.replace(/^\s*(?:[-*•·]|\d{1,3}[.)、])\s*/, '').trim()
+    ))
+    .filter(Boolean);
+  const periodPattern = new RegExp(EXPERIENCE_PERIOD_SOURCE, 'i');
+  const result: CareerExperience[] = [];
+  const seen = new Set<string>();
+
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    const periodMatch = line.match(periodPattern);
+    if (!periodMatch) continue;
+    const cleaned = line
+      .replace(periodMatch[0], ' ')
+      .replace(/^(?:工作经历|实习经历|职业经历|履历)\s*[:：]?\s*/, '')
+      .trim();
+    let parts = cleaned
+      .split(/\s{2,}|\t|[|｜]/)
+      .map((item) => item.replace(/^[·•\-—\s]+|[·•\-—\s]+$/g, '').trim())
+      .filter(Boolean);
+    if (parts.length === 1) {
+      const whitespaceParts = cleaned.split(/\s+/).filter(Boolean);
+      if (whitespaceParts.length >= 2) {
+        parts = [whitespaceParts[0], whitespaceParts.slice(1).join(' ')];
+      }
+    }
+    let company = parts[0] || '';
+    let role = parts.slice(1).join(' ').trim();
+    if (!role) {
+      const companyMatch = cleaned.match(
+        /([\u4e00-\u9fa5A-Za-z0-9（）()·]{2,40}(?:公司|集团|科技|银行|研究院|工作室|事务所|大学|医院|企业))/,
+      );
+      if (companyMatch) {
+        company = companyMatch[1];
+        role = cleaned.replace(companyMatch[1], '').replace(/^[\s|｜·•,，-]+/, '').trim();
+      }
+    }
+    if (!company || !role) continue;
+    const period = periodMatch[0]
+      .replace(/\s*(?:-|–|—|~|～)\s*/g, ' - ')
+      .replace(/(\d)\s*(?:至|到)\s*(?=(?:19|20)\d{2})/g, '$1 - ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const descriptionLines: string[] = [];
+    for (let cursor = index + 1; cursor < lines.length; cursor += 1) {
+      const next = lines[cursor];
+      if (periodPattern.test(next) || /^(?:教育经历|项目经历|技能|证书|自我评价|工作经历|实习经历)\s*$/i.test(next)) {
+        break;
+      }
+      if (/^[•·\-*]/.test(next) || descriptionLines.length) {
+        descriptionLines.push(next.replace(/^[•·\-*]\s*/, ''));
+      }
+    }
+    const key = `${company}|${role}|${period}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({
+      id: `resume-exp-${hash(key)}`,
+      company: company.slice(0, 120),
+      role: role.slice(0, 120),
+      period: period.slice(0, 60),
+      description: descriptionLines.join('；').slice(0, 600),
+    });
+    if (result.length >= 12) break;
+  }
+  return result;
+}
+
 export function extractResumeProfileHints(value: string): Partial<CareerProfile> {
   const text = String(value || '').slice(0, 200000);
-  const skillsCatalog = [
-    'Java', 'Python', 'Go', 'TypeScript', 'JavaScript', 'Spring', 'Spring Boot', 'Node.js',
-    'React', 'Vue', 'Agent', 'LLM', 'RAG', '模型路由', '分布式系统', '微服务', 'Kubernetes',
-    'Docker', 'MySQL', 'PostgreSQL', 'Redis', 'Kafka', 'Elasticsearch', '可观测性',
-    '数据分析', '机器学习', '深度学习', '产品设计', '项目管理', '销售', '运营',
-  ];
-  const skills = skillsCatalog.filter((skill) => text.toLowerCase().includes(skill.toLowerCase()));
-  const cityCatalog = [
-    '北京', '上海', '广州', '深圳', '杭州', '南京', '苏州', '成都', '重庆', '武汉',
-    '西安', '长沙', '合肥', '天津', '青岛', '厦门', '郑州', '济南', '宁波', '无锡',
-  ];
-  const locations = cityCatalog.filter((city) => text.includes(city));
+  const skills = CAREER_SKILL_CATALOG.filter((skill) => text.toLowerCase().includes(skill.toLowerCase()));
+  const locations = CAREER_CITY_CATALOG.filter((city) => text.includes(city));
   const industryRules: Array<[string, RegExp]> = [
     ['人工智能', /人工智能|AI|大模型|LLM|Agent|机器学习/i],
     ['企业软件', /SaaS|企业服务|平台工程|中台|B端/i],
@@ -73,10 +163,7 @@ export function extractResumeProfileHints(value: string): Partial<CareerProfile>
   const titleMatches = [...text.matchAll(
     /(?:求职意向|目标岗位|期望职位|应聘岗位)[:：\s]+([^\n]{2,80})/g,
   )].flatMap((match) => match[1].split(/[、,，/|]/));
-  const detectedTitles = [
-    '高级后端工程师', '后端工程师', '平台工程师', 'AI 应用工程师', '算法工程师',
-    '前端工程师', '全栈工程师', '数据分析师', '产品经理', '项目经理',
-  ].filter((title) => text.includes(title));
+  const detectedTitles = CAREER_ROLE_CATALOG.filter((title) => text.includes(title));
   const targetRoles = [...new Set([...titleMatches, ...detectedTitles]
     .map((item) => item.trim())
     .filter((item) => item.length >= 2 && item.length <= 40))]
@@ -102,6 +189,7 @@ export function extractResumeProfileHints(value: string): Partial<CareerProfile>
     skills: skills.slice(0, 30),
     industries: industries.slice(0, 6),
     experienceYears: experienceMatch ? Number(experienceMatch[1]) : null,
+    experiences: extractResumeExperiences(text),
     educationLevel,
     salaryFloor: Number.isFinite(salaryFloor) ? salaryFloor : null,
   };

@@ -38,7 +38,23 @@
               <span v-if="job.workMode && job.workMode !== '待核验'">{{ job.workMode }}</span>
             </div>
 
-            <div v-if="profileConfigured" class="career-preview-match">
+            <div v-if="job.ai" class="career-preview-ai">
+              <div class="career-preview-ai-head">
+                <span class="career-preview-ai-score" :class="job.ai.fitLevel">{{ job.ai.fitScore }}</span>
+                <div>
+                  <strong>AI 推荐 · {{ fitLabel(job.ai.fitLevel) }}</strong>
+                  <small v-if="job.ai.model">由 {{ job.ai.model }} 结合画像与履历证据判断</small>
+                </div>
+              </div>
+              <p class="career-preview-ai-reason">{{ job.ai.reason }}</p>
+              <div v-if="job.ai.gaps.length" class="career-preview-ai-gaps">
+                <span v-for="gap in job.ai.gaps" :key="gap">待确认：{{ gap }}</span>
+              </div>
+              <p v-if="job.ai.nextStep" class="career-preview-ai-next">
+                <strong>建议下一步：</strong>{{ job.ai.nextStep }}
+              </p>
+            </div>
+            <div v-else-if="profileConfigured" class="career-preview-match">
               <span class="career-preview-score" :class="`band-${careerBand(job.matchScore).toLowerCase()}`">
                 {{ job.matchScore }}
               </span>
@@ -116,7 +132,7 @@ import {
   Wallet,
   X,
 } from 'lucide-vue-next';
-import type { CareerFeedJob } from '@yan-zhi/shared';
+import type { CareerAiFitLevel, CareerFeedJob } from '@yan-zhi/shared';
 import { careerBand } from './career-model';
 
 const props = defineProps<{
@@ -147,6 +163,13 @@ function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return;
   event.preventDefault();
   emit('close');
+}
+
+function fitLabel(level: CareerAiFitLevel): string {
+  if (level === 'strong') return '强匹配';
+  if (level === 'possible') return '可沟通';
+  if (level === 'stretch') return '可尝试';
+  return '暂不推荐';
 }
 
 watch(

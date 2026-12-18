@@ -303,7 +303,13 @@ function queryForProfile(profile: CareerProfile, override?: string, allowEmpty =
   const explicit = String(override ?? '').trim();
   if (explicit) return explicit.slice(0, 60);
   if (allowEmpty) return '';
-  return (profile.targetRoles[0] || profile.headline || profile.skills[0] || '工程师').slice(0, 60);
+  return (
+    profile.targetRoles[0]
+    || profile.experiences?.find((item) => item.role.trim())?.role
+    || profile.headline
+    || profile.skills[0]
+    || '工程师'
+  ).slice(0, 60);
 }
 
 function queryKey(query: string): string {
@@ -397,8 +403,10 @@ export function isCareerProfileConfigured(profile: CareerProfile | null | undefi
   if (!profile) return false;
   return Boolean(
     profile.targetRoles?.some((role) => role.trim())
+    || profile.experiences?.some((item) => String(item?.company || '').trim() && String(item?.role || '').trim())
     || profile.skills?.some((skill) => skill.trim())
-    || String(profile.headline || '').trim(),
+    || String(profile.headline || '').trim()
+    || String(profile.masterResumeText || '').trim(),
   );
 }
 
@@ -408,8 +416,16 @@ function scoreFeedJob(
 ): { matchScore: number; matchReasons: string[] } {
   let score = 35;
   const reasons: string[] = [];
-  const haystack = `${job.title} ${job.company} ${job.industry} ${job.tags.join(' ')}`.toLowerCase();
-  const roleHits = (profile.targetRoles || []).filter((role) => {
+  const experienceText = (profile.experiences || [])
+    .map((item) => `${item.company} ${item.role} ${item.description}`)
+    .join(' ');
+  const jobText = `${job.title} ${job.company} ${job.industry} ${job.workMode || ''} ${job.tags.join(' ')} ${String(job.description || '').slice(0, 800)}`.toLowerCase();
+  const haystack = `${jobText} ${experienceText}`.toLowerCase();
+  const rolePool = [
+    ...(profile.targetRoles || []),
+    ...(profile.experiences || []).map((item) => item.role),
+  ].map((item) => item.trim()).filter(Boolean);
+  const roleHits = [...new Set(rolePool)].filter((role) => {
     const tokens = role.split(/[\s/·-]+/).filter((item) => item.length >= 2);
     return tokens.some((token) => keywordMatches(haystack, token));
   });
@@ -435,6 +451,18 @@ function scoreFeedJob(
   if (!locations.length || locations.some((location) => job.location.includes(location))) {
     score += 10;
     if (locations.length) reasons.push(`地点匹配 ${job.location}`);
+  }
+  const workModes = profile.workModes || [];
+  if (workModes.length && workModes.some((mode) => keywordMatches(`${job.workMode || ''} ${job.location}`, mode))) {
+    score += 6;
+    reasons.push(`工作方式符合 ${job.workMode || '偏好'}`);
+  }
+  const excluded = (profile.exclusions || []).find((item) => (
+    item.length >= 2 && keywordMatches(jobText, item)
+  ));
+  if (excluded) {
+    score -= 28;
+    reasons.push(`命中排除条件 ${excluded}`);
   }
   const salary = salaryFloorOf(job as CareerFeedJob);
   if (profile.salaryFloor == null || salary == null || salary >= profile.salaryFloor) {
@@ -1394,6 +1422,7 @@ export function careerAutoSyncQueries(profile: CareerProfile, explicit?: string)
     .map((item) => String(item || '').trim())
     .filter((item) => item.length >= 2);
   const fallbackQueries = [
+    ...(profile.experiences || []).map((item) => item.role),
     profile.headline,
     ...(profile.skills || []).slice(0, 2),
   ].map((item) => String(item || '').trim()).filter((item) => item.length >= 2);

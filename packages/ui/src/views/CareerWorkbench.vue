@@ -39,6 +39,15 @@
             发现新岗位
           </button>
           <button
+            v-if="discoveryViewActive && profileConfigured && !showAiRecommendations"
+            class="career-button"
+            type="button"
+            @click="openAiRecommendations"
+          >
+            <Sparkles :size="15" />
+            AI 推荐
+          </button>
+          <button
             v-if="discoveryViewActive"
             class="career-button"
             type="button"
@@ -51,11 +60,11 @@
             v-if="discoveryViewActive"
             class="career-button"
             type="button"
-            :disabled="discoveryLoading"
-            @click="refreshDiscovery"
+            :disabled="discoverySurfaceLoading"
+            @click="refreshDiscoverySurface"
           >
-            <RefreshCw :size="15" :class="{ 'career-spin': discoveryLoading }" />
-            {{ discoveryLoading ? '同步中' : '刷新' }}
+            <RefreshCw :size="15" :class="{ 'career-spin': discoverySurfaceLoading }" />
+            {{ discoverySurfaceLoading ? '同步中' : '刷新' }}
           </button>
           <button class="career-button" type="button" @click="importOpen = true">
             <Link2 :size="15" />
@@ -157,6 +166,10 @@
           <div class="career-ai-profile-summary">
             <template v-if="profileConfigured">
               <strong>{{ careerProfile?.headline || autoSyncTargetRoles[0] }}</strong>
+              <small v-if="autoProfileNote" class="career-ai-auto-profile-note">
+                <Sparkles :size="12" />
+                已从对话记录：{{ autoProfileNote }}
+              </small>
               <div class="career-ai-target-roles" aria-label="已配置目标岗位">
                 <span v-for="role in autoSyncTargetRoles" :key="role">{{ role }}</span>
               </div>
@@ -164,11 +177,15 @@
                 <li><span>目标地点</span><b>{{ careerProfile?.locations.join('、') || '不限' }}</b></li>
                 <li><span>薪资底线</span><b>{{ careerProfile?.salaryFloor != null ? `${careerProfile.salaryFloor}K` : '不限' }}</b></li>
                 <li><span>核心能力</span><b>{{ careerProfile?.skills.slice(0, 3).join('、') || '未设置' }}</b></li>
+                <li v-if="careerProfile?.experiences?.length">
+                  <span>职业经历</span>
+                  <b>{{ careerProfile.experiences.length }} 段 · {{ careerProfile.experiences[0]?.company }} {{ careerProfile.experiences[0]?.role }}</b>
+                </li>
               </ul>
             </template>
             <div v-else class="career-ai-no-profile">
               <strong>还没有设置目标岗位</strong>
-              <p>不设置也能直接浏览全行业热门与新岗位；设置后优先匹配你的方向，同时保留行业探索。</p>
+              <p>不设置也能浏览全行业岗位；设置目标或导入主简历后，AI 会从岗位池里自动筛选适合你的机会。</p>
               <button class="career-button primary" type="button" @click="profileOpen = true">
                 <Settings2 :size="15" />
                 设置求职目标
@@ -220,8 +237,21 @@
         :class="{ 'is-empty': showAiDiscovery }"
         aria-labelledby="career-ai-chat-title"
       >
+        <CareerAiRecommendations
+          v-if="showAiRecommendations"
+          :result="aiRecommendations"
+          :loading="recommendationLoading"
+          :error="recommendationError"
+          :profile-configured="profileConfigured"
+          :busy-job-id="discoveryBusyId"
+          @recommend="requestAiRecommendations"
+          @preview="openDiscoveryPreview"
+          @join="joinDiscoveryJob"
+          @show-all="showAllDiscovery"
+          @edit-profile="profileOpen = true"
+        />
         <CareerJobDiscovery
-          v-if="showAiDiscovery"
+          v-else-if="showAiDiscovery"
           :feed="discovery"
           :loading="discoveryLoading"
           :error="discoveryError"
@@ -248,7 +278,7 @@
             <div class="career-ai-chat-actions">
               <button class="career-button small" type="button" @click="openAiDiscovery">
                 <Compass :size="14" />
-                发现岗位
+                {{ profileConfigured ? 'AI 推荐' : '发现岗位' }}
               </button>
               <span class="career-good-chip">当前证据已加载</span>
             </div>
@@ -283,7 +313,21 @@
 
     <template v-else-if="activeTab === 'jobs'">
       <section v-if="!jobs.length" class="career-funnel-discovery" aria-label="职位漏斗 · 岗位发现">
+        <CareerAiRecommendations
+          v-if="showAiRecommendations"
+          :result="aiRecommendations"
+          :loading="recommendationLoading"
+          :error="recommendationError"
+          :profile-configured="profileConfigured"
+          :busy-job-id="discoveryBusyId"
+          @recommend="requestAiRecommendations"
+          @preview="openDiscoveryPreview"
+          @join="joinDiscoveryJob"
+          @show-all="showAllDiscovery"
+          @edit-profile="profileOpen = true"
+        />
         <CareerJobDiscovery
+          v-else
           :feed="discovery"
           :loading="discoveryLoading"
           :error="discoveryError"
@@ -510,7 +554,14 @@ import CareerReminderBar from '../components/career/CareerReminderBar.vue';
 import CareerBrowserPreview from '../components/career/CareerBrowserPreview.vue';
 import CareerJobDiscovery from '../components/career/CareerJobDiscovery.vue';
 import CareerDiscoveryPreview from '../components/career/CareerDiscoveryPreview.vue';
+import CareerAiRecommendations from '../components/career/CareerAiRecommendations.vue';
 import { extractResumeText, parseResumeText } from '../components/career/career-resume-parser';
+import {
+  careerProfilePatchFromChat,
+  extractCareerChatHints,
+  isCareerSyntheticPrompt,
+  mergeCareerProfileFromChat,
+} from '../components/career/career-chat-profile';
 import { CAREER_JOBS, CAREER_STORIES, INITIAL_RESUME_VERSIONS } from '../components/career/career-data';
 import { api } from '../api/client';
 import {
@@ -520,6 +571,7 @@ import {
   type CareerFilter,
 } from '../components/career/career-model';
 import type {
+  CareerAiRecommendationResult,
   CareerApplicationDraft,
   CareerAutoSyncResult,
   CareerBootstrap,
@@ -548,6 +600,8 @@ const ChatMessageList = defineAsyncComponent(() => import('../components/chat/Ch
 const ChatInputArea = defineAsyncComponent(() => import('../components/chat/ChatInputArea.vue'));
 const ChatDialogs = defineAsyncComponent(() => import('../components/chat/ChatDialogs.vue'));
 const STORAGE_KEY = 'yz:career:workbench:v1';
+const RECOMMEND_STORAGE_KEY = 'yz:career:ai-recommendations:v1';
+const CHAT_PROFILE_SEEN_KEY = 'yz:career:chat-profile-seen:v1';
 const chatStore = useChatStore();
 const tabs = [
   { key: 'jobs' as const, label: '职位漏斗', shortLabel: '职位', icon: BriefcaseBusiness },
@@ -576,6 +630,11 @@ const discoverySource = ref('all');
 const discoveryQuery = ref('');
 const discoveryBusyId = ref('');
 const aiDiscoveryOpen = ref(false);
+const aiRecommendations = ref<CareerAiRecommendationResult | null>(null);
+const recommendationLoading = ref(false);
+const recommendationError = ref('');
+const recommendationRequested = ref(false);
+const discoveryBrowseAll = ref(false);
 const previewJob = ref<CareerFeedJob | null>(null);
 const claims = ref<CareerClaim[]>([]);
 const careerProfile = ref<CareerProfile | null>(null);
@@ -595,6 +654,8 @@ const followUpOpen = ref(false);
 const storyOpen = ref(false);
 const editingStory = ref<CareerStory | null>(null);
 const toastMessage = ref('');
+const autoProfileNote = ref('');
+const profileHydrated = ref(false);
 const batchEvaluating = ref(false);
 const batchRevalidating = ref(false);
 const applicationOpen = ref(false);
@@ -609,8 +670,11 @@ let toastTimer = 0;
 let reminderTimer = 0;
 let autoSyncTimer = 0;
 let discoveryQueryTimer = 0;
+let chatProfileTimer = 0;
 let discoveryRequestId = 0;
 const notifiedReminderIds = new Set<string>();
+const learnedChatMessageIds = new Set<string>();
+let learnedChatMessagesHydrated = false;
 
 const careerLead = computed(() => leadOf('career'));
 const currentTabLabel = computed(() => (
@@ -629,8 +693,10 @@ const profileConfigured = computed(() => {
   const profile = careerProfile.value;
   return Boolean(profile && (
     profile.targetRoles?.some((role) => role.trim())
+    || profile.experiences?.some((item) => String(item?.company || '').trim() && String(item?.role || '').trim())
     || profile.skills?.some((skill) => skill.trim())
     || profile.headline?.trim()
+    || profile.masterResumeText?.trim()
   ));
 });
 const showAiDiscovery = computed(() => aiDiscoveryOpen.value || !selectedJob.value);
@@ -639,6 +705,20 @@ const discoveryViewActive = computed(() => (
     (careerLead.value === 'ai' && showAiDiscovery.value)
     || (careerLead.value === 'human' && activeTab.value === 'jobs' && jobs.value.length === 0)
   )
+));
+const showAiRecommendations = computed(() => (
+  discoveryViewActive.value
+  && profileConfigured.value
+  && !discoveryBrowseAll.value
+  && (
+    recommendationRequested.value
+    || recommendationLoading.value
+    || Boolean(recommendationError.value)
+    || Boolean(aiRecommendations.value)
+  )
+));
+const discoverySurfaceLoading = computed(() => (
+  showAiRecommendations.value ? recommendationLoading.value : discoveryLoading.value
 ));
 const previewJobJoined = computed(() => {
   const job = previewJob.value;
@@ -655,9 +735,15 @@ const previewJobBusy = computed(() => {
 const autoSyncTargetRoles = computed(() => {
   const roles = careerProfile.value?.targetRoles
     ?.map((role) => role.trim())
-    .filter(Boolean)
-    .slice(0, 3) || [];
+    .filter(Boolean) || [];
   return roles.length ? roles : ['按核心能力匹配'];
+});
+const latestChatProfileSource = computed(() => {
+  const messages = (chatStore.currentMessages || [])
+    .filter((message) => message.role === 'user')
+    .slice(-8)
+    .map((message) => `${message.id}:${String(message.content || '').length}`);
+  return `${chatStore.currentConvId || ''}|${messages.join(',')}`;
 });
 const highMatchCount = computed(() => jobs.value.filter((job) => ['A', 'B'].includes(careerBand(job.score))).length);
 const evidenceGapCount = computed(() => jobs.value.filter((job) => job.needsEvidence).length);
@@ -666,8 +752,11 @@ const interviewCount = computed(() => jobs.value.filter((job) => job.status === 
 const careerAiPrompts = computed(() => {
   const job = selectedJob.value;
   const profile = careerProfile.value;
+  const experienceContext = profile?.experiences?.length
+    ? `职业经历：${profile.experiences.slice(0, 8).map((item) => `${item.company} ${item.role} ${item.period}`.trim()).join('；')}。`
+    : '';
   const profileContext = profile
-    ? `目标岗位：${profile.targetRoles.join('、') || '未设置'}；目标地点：${profile.locations.join('、') || '未设置'}；薪资底线：${profile.salaryFloor ?? '未设置'}${profile.currency === 'CNY_K' ? 'K' : ''}。`
+    ? `目标岗位：${profile.targetRoles.join('、') || '未设置'}；目标地点：${profile.locations.join('、') || '未设置'}；薪资底线：${profile.salaryFloor ?? '未设置'}${profile.currency === 'CNY_K' ? 'K' : ''}。${experienceContext}`
     : '';
   const context = job
     ? `${profileContext} 岗位：${job.company} · ${job.title}；地点：${job.location} ${job.workMode}；薪资：${job.salary}；来源：${job.source}。`
@@ -698,6 +787,26 @@ const careerAiPrompts = computed(() => {
     },
   ];
 });
+
+function emptyCareerProfile(): CareerProfile {
+  return {
+    headline: '',
+    targetRoles: [],
+    locations: [],
+    workModes: [],
+    industries: [],
+    experienceYears: null,
+    experiences: [],
+    educationLevel: '',
+    preferredCompanies: [],
+    preferredSources: [],
+    salaryFloor: null,
+    currency: 'CNY_K',
+    skills: [],
+    exclusions: [],
+    updatedAt: Date.now(),
+  };
+}
 
 function loadLocalState(): void {
   try {
@@ -731,6 +840,7 @@ function loadLocalState(): void {
     workModes: [],
     industries: [],
     experienceYears: null,
+    experiences: [],
     educationLevel: '',
     preferredCompanies: [],
     preferredSources: [],
@@ -767,12 +877,117 @@ async function loadState(): Promise<void> {
     const result = await api.get<CareerBootstrap>('/plugin/career-mode/bootstrap');
     if (!('error' in result) && result.data) {
       applyBootstrap(result.data);
+      restoreAiRecommendations();
+      profileHydrated.value = true;
+      scheduleChatProfileLearning();
       return;
     }
   } catch {
     // Offline/local mode is expected for the desktop bundle and mobile preview.
   }
   loadLocalState();
+  restoreAiRecommendations();
+  profileHydrated.value = true;
+  scheduleChatProfileLearning();
+}
+
+function hydrateLearnedChatMessages(): void {
+  if (learnedChatMessagesHydrated) return;
+  learnedChatMessagesHydrated = true;
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CHAT_PROFILE_SEEN_KEY) || '[]');
+    if (Array.isArray(parsed)) {
+      for (const item of parsed.slice(-240)) {
+        if (typeof item === 'string' && item) learnedChatMessageIds.add(item);
+      }
+    }
+  } catch {
+    // A damaged learning cursor only means one extra local parse pass.
+  }
+}
+
+function rememberLearnedChatMessages(keys: readonly string[]): void {
+  hydrateLearnedChatMessages();
+  for (const key of keys) learnedChatMessageIds.add(key);
+  while (learnedChatMessageIds.size > 240) {
+    const oldest = learnedChatMessageIds.values().next().value;
+    if (typeof oldest !== 'string') break;
+    learnedChatMessageIds.delete(oldest);
+  }
+  try {
+    localStorage.setItem(
+      CHAT_PROFILE_SEEN_KEY,
+      JSON.stringify([...learnedChatMessageIds].slice(-240)),
+    );
+  } catch {
+    // Learning still works in memory when localStorage is unavailable.
+  }
+}
+
+function scheduleChatProfileLearning(): void {
+  window.clearTimeout(chatProfileTimer);
+  if (!profileHydrated.value) return;
+  chatProfileTimer = window.setTimeout(() => learnCareerProfileFromChat(), 140);
+}
+
+function learnCareerProfileFromChat(): void {
+  if (!profileHydrated.value) return;
+  hydrateLearnedChatMessages();
+  const conversationId = String(chatStore.currentConvId || '');
+  const messages = (chatStore.currentMessages || [])
+    .filter((message) => message.role === 'user' && typeof message.content === 'string')
+    .slice(-12);
+  if (!conversationId || !messages.length) return;
+  const unseen = messages.filter((message) => {
+    const key = `${conversationId}:${message.id || `${message.createdAt || 0}:${String(message.content || '').length}`}`;
+    return !learnedChatMessageIds.has(key);
+  });
+  if (!unseen.length) return;
+  const keys = unseen.map((message) => (
+    `${conversationId}:${message.id || `${message.createdAt || 0}:${String(message.content || '').length}`}`
+  ));
+
+  const original = careerProfile.value || emptyCareerProfile();
+  let working = original;
+  const changedFields = new Set<string>();
+  const summaries: string[] = [];
+  for (const message of unseen) {
+    const content = String(message.content || '').trim();
+    if (!content || isCareerSyntheticPrompt(content)) continue;
+    const extracted = extractCareerChatHints(content);
+    if (!extracted.labels.length) continue;
+    const merged = mergeCareerProfileFromChat(working, extracted.hints);
+    if (!merged.changed) continue;
+    working = merged.profile;
+    for (const field of merged.changedFields) changedFields.add(field);
+    if (merged.summary) summaries.push(merged.summary);
+  }
+  rememberLearnedChatMessages(keys);
+  if (!changedFields.size) return;
+
+  const patch = careerProfilePatchFromChat(original, working, [...changedFields]);
+  patch.updatedAt = working.updatedAt;
+  careerProfile.value = working;
+  autoProfileNote.value = [...new Set(summaries)].join('、').slice(0, 120);
+  discoveryBrowseAll.value = false;
+  clearAiRecommendationCache();
+  persist();
+  if (discoveryViewActive.value && !discovery.value && !discoveryLoading.value) {
+    void loadDiscovery();
+  }
+  notify(autoProfileNote.value
+    ? `已从对话记录求职画像：${autoProfileNote.value}`
+    : '已从对话更新求职画像。');
+  const requestUpdatedAt = working.updatedAt;
+  void api.put<CareerProfile>('/plugin/career-mode/profile', patch).then((result) => {
+    if ('error' in result) return;
+    if (careerProfile.value?.updatedAt !== requestUpdatedAt) return;
+    careerProfile.value = result.data;
+    clearAiRecommendationCache();
+    persist();
+  }).catch(() => {
+    // Local state remains usable and will be reconciled on the next manual save.
+  });
 }
 
 async function loadDiscovery(refresh = false): Promise<void> {
@@ -809,6 +1024,98 @@ function refreshDiscovery(): void {
   void loadDiscovery(true);
 }
 
+function restoreAiRecommendations(): void {
+  if (!profileConfigured.value) return;
+  try {
+    const raw = localStorage.getItem(RECOMMEND_STORAGE_KEY);
+    if (!raw) return;
+    const saved = JSON.parse(raw) as {
+      profileUpdatedAt?: number;
+      data?: CareerAiRecommendationResult;
+    };
+    if (!saved?.data?.items?.length) return;
+    const currentUpdatedAt = careerProfile.value?.updatedAt || 0;
+    if (saved.profileUpdatedAt && currentUpdatedAt && saved.profileUpdatedAt !== currentUpdatedAt) {
+      return;
+    }
+    aiRecommendations.value = saved.data;
+  } catch {
+    // A damaged local recommendation cache should never block the workbench.
+  }
+}
+
+function clearAiRecommendationCache(): void {
+  aiRecommendations.value = null;
+  recommendationError.value = '';
+  recommendationRequested.value = false;
+  try {
+    localStorage.removeItem(RECOMMEND_STORAGE_KEY);
+  } catch {
+    // Storage is optional in private browsing.
+  }
+}
+
+function persistAiRecommendations(data: CareerAiRecommendationResult): void {
+  try {
+    localStorage.setItem(RECOMMEND_STORAGE_KEY, JSON.stringify({
+      profileUpdatedAt: careerProfile.value?.updatedAt || 0,
+      data,
+    }));
+  } catch {
+    // Recommendation cache is optional; the live result remains in memory.
+  }
+}
+
+async function requestAiRecommendations(refresh = false): Promise<void> {
+  if (!profileConfigured.value) {
+    profileOpen.value = true;
+    return;
+  }
+  if (recommendationLoading.value) return;
+  recommendationRequested.value = true;
+  recommendationLoading.value = true;
+  recommendationError.value = '';
+  try {
+    const result = await api.post<CareerAiRecommendationResult>('/plugin/career-mode/recommendations', {
+      consent: true,
+      refresh,
+    });
+    if ('error' in result) {
+      recommendationError.value = result.error || 'AI 岗位推荐失败。';
+      return;
+    }
+    aiRecommendations.value = result.data;
+    discoveryBrowseAll.value = false;
+    persistAiRecommendations(result.data);
+  } catch (error) {
+    recommendationError.value = error instanceof Error ? error.message : String(error);
+  } finally {
+    recommendationLoading.value = false;
+  }
+}
+
+function showAllDiscovery(): void {
+  discoveryBrowseAll.value = true;
+  if (!discovery.value && !discoveryLoading.value) void loadDiscovery();
+}
+
+function openAiRecommendations(): void {
+  discoveryBrowseAll.value = false;
+  if (aiRecommendations.value) {
+    recommendationRequested.value = true;
+    return;
+  }
+  void requestAiRecommendations();
+}
+
+function refreshDiscoverySurface(): void {
+  if (showAiRecommendations.value) {
+    void requestAiRecommendations(true);
+  } else {
+    refreshDiscovery();
+  }
+}
+
 function onDiscoveryQueryInput(value: string): void {
   discoveryQuery.value = value;
   window.clearTimeout(discoveryQueryTimer);
@@ -819,6 +1126,7 @@ function onDiscoveryQueryInput(value: string): void {
 
 function openAiDiscovery(): void {
   aiDiscoveryOpen.value = true;
+  discoveryBrowseAll.value = !profileConfigured.value;
   void loadDiscovery();
 }
 
@@ -826,6 +1134,7 @@ function openDiscoveryFromFunnel(): void {
   setLead('career', 'ai');
   activeTab.value = 'jobs';
   aiDiscoveryOpen.value = true;
+  discoveryBrowseAll.value = !profileConfigured.value;
   void loadDiscovery();
 }
 
@@ -875,6 +1184,15 @@ function markDiscoveryJobInFunnel(sourceId: string, externalId: string, jobId: s
         matches(job) ? { ...job, inFunnel: true, existingJobId: jobId } : job
       )),
     };
+  }
+  if (aiRecommendations.value) {
+    aiRecommendations.value = {
+      ...aiRecommendations.value,
+      items: aiRecommendations.value.items.map((job) => (
+        matches(job) ? { ...job, inFunnel: true, existingJobId: jobId } : job
+      )),
+    };
+    persistAiRecommendations(aiRecommendations.value);
   }
   if (previewJob.value && matches(previewJob.value)) {
     previewJob.value = { ...previewJob.value, inFunnel: true, existingJobId: jobId };
@@ -1257,6 +1575,8 @@ function saveProfile(input: Partial<CareerProfile>): void {
     targetRoles: [],
     locations: [],
     workModes: [],
+    industries: [],
+    experiences: [],
     salaryFloor: null,
     currency: 'CNY_K',
     skills: [],
@@ -1264,6 +1584,8 @@ function saveProfile(input: Partial<CareerProfile>): void {
     updatedAt: Date.now(),
   };
   careerProfile.value = { ...(previous || fallback), ...input, updatedAt: Date.now() };
+  discoveryBrowseAll.value = false;
+  clearAiRecommendationCache();
   persist();
   profileOpen.value = false;
   void api.put<CareerProfile>('/plugin/career-mode/profile', input).then((result) => {
@@ -1272,6 +1594,8 @@ function saveProfile(input: Partial<CareerProfile>): void {
       return;
     }
     careerProfile.value = result.data;
+    discoveryBrowseAll.value = false;
+    clearAiRecommendationCache();
     persist();
     if (careerLead.value === 'ai') {
       if (showAiDiscovery.value) aiDiscoveryOpen.value = true;
@@ -1340,6 +1664,7 @@ async function importMasterResume(file: File): Promise<void> {
         workModes: [],
         industries: [],
         experienceYears: null,
+        experiences: [],
         educationLevel: '',
         preferredCompanies: [],
         preferredSources: ['ncss'],
@@ -1362,6 +1687,8 @@ async function importMasterResume(file: File): Promise<void> {
       masterResumeText: parsed.text,
       updatedAt: Date.now(),
     };
+    discoveryBrowseAll.value = false;
+    clearAiRecommendationCache();
     persist();
     if (careerProfile.value) {
       await api.put<CareerProfile>('/plugin/career-mode/profile', careerProfile.value).catch(() => null);
@@ -1808,6 +2135,8 @@ async function sendCareerPrompt(prompt: string): Promise<void> {
   await careerAiInput.value?.fillAndSend(prompt);
 }
 
+watch(latestChatProfileSource, scheduleChatProfileLearning, { immediate: true });
+
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape' && showDetail.value) showDetail.value = false;
 }
@@ -1817,10 +2146,22 @@ watch([discoveryCategory, discoverySort, discoverySource], () => {
   if (discoveryViewActive.value) void loadDiscovery();
 });
 watch(profileConfigured, (configured) => {
-  if (!configured && discoverySort.value === 'match') {
+  if (configured) return;
+  if (discoverySort.value === 'match') {
     discoverySort.value = 'recommended';
   }
+  clearAiRecommendationCache();
+  discoveryBrowseAll.value = false;
 });
+watch(
+  () => careerProfile.value?.updatedAt,
+  (updatedAt, previous) => {
+    if (previous && updatedAt && updatedAt !== previous) {
+      clearAiRecommendationCache();
+      discoveryBrowseAll.value = false;
+    }
+  },
+);
 watch(careerLead, (lead) => {
   if (lead === 'ai') {
     if (profileConfigured.value) void syncTargetJobs();
@@ -1850,6 +2191,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.clearTimeout(toastTimer);
   window.clearTimeout(discoveryQueryTimer);
+  window.clearTimeout(chatProfileTimer);
   window.clearInterval(reminderTimer);
   window.clearInterval(autoSyncTimer);
   document.removeEventListener('keydown', onKeydown);

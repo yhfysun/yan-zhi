@@ -42,4 +42,25 @@ describe('career resume parser', () => {
     expect(parsed.profile.educationLevel).toBe('本科');
     expect(parsed.profile.salaryFloor).toBe(30);
   });
+
+  it('extracts multiple structured career experiences from resume lines', () => {
+    const parsed = parseResumeText(`
+工作经历
+2020.03 - 2023.06 | 知行智能 | 高级后端工程师
+- 负责模型网关与路由
+2023.07 - 至今 | 远川集团 | 平台工程师
+- 负责平台工程与容量治理
+`);
+    expect(parsed.profile.experiences).toHaveLength(2);
+    expect(parsed.profile.experiences?.[0]).toMatchObject({
+      company: '知行智能',
+      role: '高级后端工程师',
+      period: '2020.03 - 2023.06',
+    });
+    expect(parsed.profile.experiences?.[1]).toMatchObject({
+      company: '远川集团',
+      role: '平台工程师',
+      period: '2023.07 - 至今',
+    });
+  });
 });

@@ -40,6 +40,38 @@ beforeAll(async () => {
         errors: [],
         syncedAt: 1,
       }),
+      recommendJobs: async (_owner, recommendOptions) => ({
+        items: [{
+          sourceId: 'ncss',
+          sourceName: '国家大学生就业服务平台',
+          externalId: 'rec-1',
+          company: '知行智能',
+          title: 'AI 平台工程师',
+          location: '上海',
+          salary: '35-50K',
+          education: '本科',
+          industry: '企业软件',
+          tags: ['Agent'],
+          publishedAt: 1,
+          detailUrl: 'https://example.com/job',
+          fetchedAt: 1,
+          matchScore: 90,
+          matchReasons: ['命中 Agent'],
+          ai: {
+            fitScore: 90,
+            fitLevel: 'strong',
+            reason: 'Agent 平台经历直接对口。',
+            gaps: [],
+            nextStep: '打开详情核对 JD。',
+            model: 'test-model',
+          },
+        }],
+        summary: '推荐平台方向',
+        model: 'test-model',
+        generatedAt: 1,
+        candidateCount: recommendOptions?.refresh ? 8 : 16,
+        profileConfigured: true,
+      }),
     },
   ));
   server = createServer(app);
@@ -60,6 +92,28 @@ async function api(path: string, init?: RequestInit): Promise<{ status: number; 
 }
 
 describe('求职工作台 API', () => {
+  it('requires explicit consent before AI job recommendations', async () => {
+    userId = `career-recommend-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    const denied = await api('/recommendations', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    expect(denied.status).toBe(422);
+    expect(denied.body.error.code).toBe('AI_CONSENT_REQUIRED');
+
+    const allowed = await api('/recommendations', {
+      method: 'POST',
+      body: JSON.stringify({ consent: true, refresh: true }),
+    });
+    expect(allowed.status).toBe(200);
+    expect(allowed.body.data).toMatchObject({
+      summary: '推荐平台方向',
+      model: 'test-model',
+      candidateCount: 8,
+    });
+    expect(allowed.body.data.items[0].ai.fitScore).toBe(90);
+  });
+
   it('auto-syncs target-role jobs without requiring manual selection', async () => {
     userId = `career-auto-sync-${Date.now()}`;
     const synced = await api('/auto-sync', {
@@ -81,13 +135,33 @@ describe('求职工作台 API', () => {
       method: 'PUT',
       body: JSON.stringify({
         headline: '高级后端工程师',
-        locations: ['上海'],
+        targetRoles: ['高级后端工程师', '平台工程师'],
+        locations: ['上海', '杭州'],
+        experiences: [
+          {
+            id: 'exp-1',
+            company: '知行智能',
+            role: '高级后端工程师',
+            period: '2020 - 2023',
+            description: '平台与模型网关',
+          },
+          {
+            id: 'exp-2',
+            company: '远川科技',
+            role: '平台工程师',
+            period: '2023 - 至今',
+            description: '容量治理',
+          },
+        ],
         skills: ['Java', 'Agent'],
         salaryFloor: 30,
       }),
     });
     expect(profile.status).toBe(200);
     expect(profile.body.data.headline).toBe('高级后端工程师');
+    expect(profile.body.data.targetRoles).toEqual(['高级后端工程师', '平台工程师']);
+    expect(profile.body.data.locations).toEqual(['上海', '杭州']);
+    expect(profile.body.data.experiences).toHaveLength(2);
 
     const created = await api('/jobs', {
       method: 'POST',
