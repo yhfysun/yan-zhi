@@ -64,10 +64,10 @@
               </div>
             </div>
 
-            <section v-if="job.tags.length" class="career-preview-section">
+            <section v-if="displayTags.length" class="career-preview-section">
               <h3>岗位标签</h3>
               <div class="career-preview-tags">
-                <span v-for="tag in job.tags.slice(0, 8)" :key="tag">{{ tag }}</span>
+                <span v-for="tag in displayTags" :key="tag">{{ tag }}</span>
               </div>
             </section>
 
@@ -157,6 +157,24 @@ const descriptionText = computed(() => {
   const raw = String(props.job?.description || '').trim();
   if (raw) return raw.slice(0, 1800);
   return '这个来源只提供岗位列表摘要。可以打开原平台查看完整 JD，或先加入职位漏斗再补全岗位信息。';
+});
+
+const displayTags = computed(() => {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  for (const raw of props.job?.tags || []) {
+    const tag = String(raw || '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 28);
+    const key = tag.toLowerCase();
+    if (tag.length < 2 || seen.has(key)) continue;
+    seen.add(key);
+    tags.push(tag);
+    if (tags.length >= 6) break;
+  }
+  return tags;
 });
 
 function onKeydown(event: KeyboardEvent): void {

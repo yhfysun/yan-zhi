@@ -686,6 +686,10 @@
   gap: 8px;
 }
 
+.career-mobile-profile-button {
+  display: none;
+}
+
 .career-ai-empty-state {
   display: grid;
   width: 100%;
@@ -6054,8 +6058,20 @@
     padding: 0 14px;
   }
 
+  .career-ai-workspace .career-ai-chat {
+    order: 1;
+  }
+
+  .career-ai-workspace .career-ai-context:not(.is-empty) {
+    order: 2;
+  }
+
   .career-ai-context.is-empty {
     display: none;
+  }
+
+  .career-mobile-profile-button {
+    display: inline-flex;
   }
 
   .career-ai-empty-state {
@@ -6110,6 +6126,26 @@
     min-height: calc(100dvh - 56px);
     padding-bottom: calc(72px + env(safe-area-inset-bottom));
     overflow: visible;
+  }
+
+  .career-page.is-ai-workspace:not(.is-discovery-view) .career-page-head {
+    min-height: 0;
+    justify-content: flex-end;
+    padding: 6px 14px;
+    border-bottom: 0;
+  }
+
+  .career-page.is-ai-workspace:not(.is-discovery-view) .career-page-heading {
+    display: none;
+  }
+
+  .career-page.is-ai-workspace:not(.is-discovery-view) .career-head-actions {
+    width: auto;
+  }
+
+  .career-page.is-ai-workspace:not(.is-discovery-view) .career-head-actions .career-button {
+    min-height: 36px;
+    flex: none;
   }
 
   .career-page.is-ai-workspace .career-ai-workspace {

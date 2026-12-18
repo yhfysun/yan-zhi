@@ -76,6 +76,8 @@ describe('CareerWorkbench 双端模式', () => {
     expect(WORKBENCH).toContain('/plugin/career-mode/auto-sync');
     expect(WORKBENCH).toContain('syncTargetJobs');
     expect(WORKBENCH).toContain('autoSyncTargetRoles');
+    expect(WORKBENCH).toContain('maxJobs: 0');
+    expect(WORKBENCH).not.toContain('maxJobs: 8');
     expect(WORKBENCH).not.toContain('<Plus');
     expect((WORKBENCH.match(/手动导入 JD/g) || [])).toHaveLength(1);
     expect((WORKBENCH.match(/设置求职目标/g) || [])).toHaveLength(1);
@@ -153,6 +155,7 @@ describe('CareerWorkbench 双端模式', () => {
     expect(WORKBENCH).toContain('recommendationRequested');
     expect(WORKBENCH).toContain('openAiRecommendations');
     expect(WORKBENCH).toContain('showAiRecommendations');
+    expect(WORKBENCH).toContain("discoverySort.value = 'match'");
     expect(AI_RECOMMENDATIONS).toContain('AI 帮我筛选适合的岗位');
     expect(AI_RECOMMENDATIONS).toContain('加入漏斗');
     expect(AI_RECOMMENDATIONS).toContain('job.ai?.reason');
@@ -178,6 +181,10 @@ describe('CareerWorkbench 双端模式', () => {
     expect(CSS).toContain('inset: 56px 0 0');
     expect(CSS).toContain('max-height: min(calc(100dvh - 72px), 840px)');
     expect(CSS).toContain('max-height: calc(100dvh - 64px)');
+    expect(CSS).toContain('.career-ai-workspace .career-ai-chat');
+    expect(CSS).toContain('order: 1');
+    expect(CSS).toContain('.career-page.is-ai-workspace:not(.is-discovery-view) .career-page-heading');
+    expect(WORKBENCH).toContain('career-mobile-profile-button');
   });
 
   it('persists a reusable evidence ledger and feeds it into tailored resumes', () => {
@@ -291,6 +298,7 @@ describe('CareerWorkbench 双端模式', () => {
     expect(PREVIEW).toContain('加入职位漏斗');
     expect(PREVIEW).toContain('用 AI 协作');
     expect(PREVIEW).toContain('去原平台');
+    expect(PREVIEW).toContain('displayTags');
     expect(CSS).toContain('.career-page.is-discovery-view');
     expect(CSS).toContain('.career-page.is-ai-workspace');
     expect(CSS).toContain('.career-funnel-discovery');

@@ -292,11 +292,50 @@ function compactExternalId(value: string): string {
 function keywordMatches(haystack: string, keyword: string): boolean {
   const needle = String(keyword || '').trim().toLowerCase();
   if (!needle) return false;
-  if (/^[a-z0-9+#./-]+$/i.test(needle) && needle.length <= 4) {
+  if (/^[a-z0-9+#./-]+$/i.test(needle)) {
     const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(haystack);
   }
   return haystack.includes(needle);
+}
+
+const ROLE_TOKEN_SYNONYMS: Array<[string, string[]]> = [
+  ['后端', ['backend', 'server']],
+  ['前端', ['frontend']],
+  ['全栈', ['fullstack', 'full-stack']],
+  ['平台', ['platform']],
+  ['算法', ['algorithm', 'ml']],
+  ['机器学习', ['machine learning', 'ml']],
+  ['数据', ['data']],
+  ['产品', ['product']],
+  ['运营', ['operations', 'operation']],
+  ['销售', ['sales']],
+  ['市场', ['marketing']],
+  ['客户', ['customer']],
+  ['设计', ['design']],
+  ['测试', ['qa', 'test']],
+  ['运维', ['devops', 'sre']],
+  ['财务', ['finance', 'accounting']],
+  ['招聘', ['talent', 'recruit']],
+  ['人事', ['human resources', 'hr']],
+  ['项目', ['project']],
+  ['安全', ['security']],
+];
+
+function roleMatchTokens(role: string): string[] {
+  const normalized = String(role || '')
+    .toLowerCase()
+    .replace(/高级|资深|初级|中级|负责人|工程师|开发|专员|助理|经理|分析师|设计师|主管|总监|顾问/g, ' ');
+  const tokens = normalized
+    .split(/[\s/·|,，-]+/)
+    .map((item) => item.trim())
+    .filter((item) => item.length >= 2)
+    .filter((item) => item !== 'ai')
+    .filter((item) => !/^(?:engineer|senior|junior|lead|manager|specialist|assistant|director|associate)$/i.test(item));
+  for (const [term, aliases] of ROLE_TOKEN_SYNONYMS) {
+    if (String(role || '').includes(term)) tokens.push(...aliases);
+  }
+  return uniqueStrings(tokens);
 }
 
 function queryForProfile(profile: CareerProfile, override?: string, allowEmpty = false): string {
@@ -416,32 +455,29 @@ function scoreFeedJob(
 ): { matchScore: number; matchReasons: string[] } {
   let score = 35;
   const reasons: string[] = [];
-  const experienceText = (profile.experiences || [])
-    .map((item) => `${item.company} ${item.role} ${item.description}`)
-    .join(' ');
   const jobText = `${job.title} ${job.company} ${job.industry} ${job.workMode || ''} ${job.tags.join(' ')} ${String(job.description || '').slice(0, 800)}`.toLowerCase();
-  const haystack = `${jobText} ${experienceText}`.toLowerCase();
+  const roleText = `${job.title} ${job.tags.join(' ')}`.toLowerCase();
   const rolePool = [
     ...(profile.targetRoles || []),
     ...(profile.experiences || []).map((item) => item.role),
   ].map((item) => item.trim()).filter(Boolean);
   const roleHits = [...new Set(rolePool)].filter((role) => {
-    const tokens = role.split(/[\s/·-]+/).filter((item) => item.length >= 2);
-    return tokens.some((token) => keywordMatches(haystack, token));
+    const tokens = roleMatchTokens(role);
+    return tokens.some((token) => keywordMatches(roleText, token));
   });
   if (roleHits.length) {
     score += 24;
     reasons.push(`岗位方向接近 ${roleHits[0]}`);
   }
   const skillHits = (profile.skills || []).filter((skill) => (
-    skill.length >= 2 && keywordMatches(haystack, skill)
+    skill.length >= 2 && keywordMatches(jobText, skill)
   ));
   if (skillHits.length) {
     score += Math.min(24, skillHits.length * 6);
     reasons.push(`命中 ${skillHits.slice(0, 3).join('、')}`);
   }
   const industryHits = (profile.industries || []).filter((industry) => (
-    industry.length >= 2 && keywordMatches(haystack, industry)
+    industry.length >= 2 && keywordMatches(jobText, industry)
   ));
   if (industryHits.length) {
     score += Math.min(10, industryHits.length * 5);

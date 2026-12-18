@@ -291,6 +291,10 @@
                 <Compass :size="14" />
                 {{ profileConfigured ? 'AI 推荐' : '发现岗位' }}
               </button>
+              <button class="career-button small career-mobile-profile-button" type="button" @click="profileOpen = true">
+                <Settings2 :size="14" />
+                画像
+              </button>
               <span class="career-good-chip">{{ aiContextJob ? '当前证据已加载' : '画像自动更新' }}</span>
             </div>
           </header>
@@ -787,6 +791,11 @@ const careerAiPrompts = computed(() => {
         prompt: `${profileContext} ${evidenceContext} 我想找一份适合我的工作。请先根据已有画像判断还缺哪些关键信息；如果目标岗位、地点、薪资、经验或职业经历不清楚，先反问我最重要的 1-3 个问题，不要猜。等我回答后再给岗位方向、匹配理由和下一步。`,
       },
       {
+        label: '整理职业经历',
+        detail: '一次问清公司、岗位、时间和结果',
+        prompt: `${profileContext} ${evidenceContext} 请像职业顾问一样帮我梳理职业经历。一次只问最关键的一组信息，收集公司、岗位、时间段、职责和可验证结果，不要编造，最后汇总成多段职业经历。`,
+      },
+      {
         label: '盘点我能做什么',
         detail: '基于真实经历找可迁移方向',
         prompt: `${profileContext} ${evidenceContext} 请盘点我目前可以尝试的岗位方向，并区分“有真实经历支撑”和“需要先补经历”的方向。缺少信息时直接问我，不要补造经历。`,
@@ -795,11 +804,6 @@ const careerAiPrompts = computed(() => {
         label: '补强履历短板',
         detail: '找出最影响求职的 3 个缺口',
         prompt: `${profileContext} ${evidenceContext} 请找出最影响我求职的 3 个履历缺口，并针对每个缺口先问我一个关键问题，再给出可执行的补强动作。`,
-      },
-      {
-        label: '整理职业经历',
-        detail: '一次问清公司、岗位、时间和结果',
-        prompt: `${profileContext} ${evidenceContext} 请像职业顾问一样帮我梳理职业经历。一次只问最关键的一组信息，收集公司、岗位、时间段、职责和可验证结果，不要编造，最后汇总成多段职业经历。`,
       },
     ];
   }
@@ -1180,6 +1184,7 @@ function onDiscoveryQueryInput(value: string): void {
 }
 
 function openAiDiscovery(): void {
+  if (profileConfigured.value) discoverySort.value = 'match';
   aiDiscoveryOpen.value = true;
   discoveryBrowseAll.value = !profileConfigured.value;
   void loadDiscovery();
@@ -1198,6 +1203,7 @@ function clearAiJobContext(): void {
 function openDiscoveryFromFunnel(): void {
   setLead('career', 'ai');
   activeTab.value = 'jobs';
+  if (profileConfigured.value) discoverySort.value = 'match';
   aiDiscoveryOpen.value = true;
   discoveryBrowseAll.value = !profileConfigured.value;
   void loadDiscovery();
@@ -2027,7 +2033,8 @@ async function syncTargetJobs(refresh = false, notifyUser = false): Promise<void
   try {
     const result = await api.post<CareerAutoSyncResult>('/plugin/career-mode/auto-sync', {
       refresh,
-      maxJobs: 8,
+      // 后台只刷新发现流与来源状态；岗位是否进入漏斗由用户明确选择。
+      maxJobs: 0,
       minimumScore: 35,
     });
     if ('error' in result) {
@@ -2235,8 +2242,8 @@ watch(
 );
 watch(careerLead, (lead) => {
   if (lead === 'ai') {
+    void loadDiscovery();
     if (profileConfigured.value) void syncTargetJobs();
-    else void loadDiscovery();
     return;
   }
   if (activeTab.value === 'jobs' && !jobs.value.length) void loadDiscovery();
@@ -2246,8 +2253,8 @@ onMounted(() => {
   void loadState().then(() => {
     void pollReminders();
     if (careerLead.value === 'ai') {
+      void loadDiscovery();
       if (profileConfigured.value) void syncTargetJobs();
-      else void loadDiscovery();
     } else if (activeTab.value === 'jobs' && !jobs.value.length) {
       void loadDiscovery();
     }

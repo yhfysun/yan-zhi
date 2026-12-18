@@ -71,6 +71,63 @@ describe('public career job feed', () => {
     expect(jobs).toEqual([]);
   });
 
+  it('matches job text without self-matching the profile experience text', () => {
+    const backendProfile: CareerProfile = {
+      ...profile,
+      targetRoles: ['高级后端工程师'],
+      skills: ['Java', 'Agent', 'LLM', '可观测性'],
+      industries: [],
+      experiences: [{
+        id: 'exp-backend',
+        company: '知行智能',
+        role: '高级后端工程师',
+        period: '2020 - 至今',
+        description: '负责 Java、Agent 平台与可观测性。',
+      }],
+    };
+    const jobs = normalizeNcssRows([
+      {
+        jobId: 'backend-role',
+        jobName: 'Senior Backend Engineer',
+        recName: '知行招聘',
+        areaCodeName: '上海',
+        lowMonthPay: 30,
+        highMonthPay: 40,
+        degreeName: '本科',
+        recTags: 'Java,Agent,LLM,可观测性',
+      },
+      {
+        jobId: 'irrelevant-role',
+        jobName: 'Staff Psychiatrist',
+        recName: '某医院',
+        areaCodeName: '上海',
+        lowMonthPay: 30,
+        highMonthPay: 40,
+        degreeName: '本科',
+        recTags: 'Medicine',
+      },
+    ], backendProfile, 1);
+    const backend = jobs.find((job) => job.externalId === 'backend-role')!;
+    const irrelevant = jobs.find((job) => job.externalId === 'irrelevant-role')!;
+    expect(backend.matchScore).toBeGreaterThan(irrelevant.matchScore);
+    expect(backend.matchReasons.join(' ')).toContain('岗位方向接近 高级后端工程师');
+    expect(irrelevant.matchReasons.join(' ')).not.toContain('岗位方向接近');
+
+    const [assistant] = normalizeRemotiveRows([{
+      id: 52,
+      url: 'https://remotive.com/jobs/52',
+      title: 'Remote Office Assistant',
+      company_name: 'Coalition Technologies',
+      category: 'Customer Service',
+      tags: ['operations', 'excel'],
+      publication_date: '2026-12-18T01:00:00',
+      candidate_required_location: 'Worldwide',
+      description: '<p>Project management, billing, and daily operations.</p>',
+    }], backendProfile, 1);
+    expect(assistant.matchReasons.join(' ')).not.toContain('岗位方向接近');
+    expect(assistant.matchReasons.join(' ')).not.toContain('命中 Agent');
+  });
+
   it('normalizes embedded China public recruitment JSON with full JD and salary', () => {
     const jobs = normalizeMohrssRows([{
       aab004: '江苏天鼎证券投资咨询有限公司',
