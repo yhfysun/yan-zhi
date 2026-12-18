@@ -56,8 +56,8 @@ const POINTS = [
 const RECORDS = [{
   id: 'n1', url: 'https://example.com/a', title: '测试文章',
   summary: '这是一段已入库的摘要内容', source: '中国新闻网',
-  published_at: Date.now(), companies: [],
-  sentiment: 'positive', score: 1, method: 'rule',
+  published_at: Date.now(), companies: ['美光', '美光科技'],
+  sentiment: 'positive', score: 2, method: 'llm',
 }];
 const ARTICLE = {
   item: {
@@ -210,8 +210,15 @@ describe('舆情分析页（真实挂载）', () => {
     expect(overlay).toBeTruthy();
     expect(document.querySelector('#news-reader-title')?.textContent).toContain('测试文章');
     expect(document.querySelector('.news-reader-body')?.textContent).toContain('提取后的正文段落');
-    // 「返回资讯」关闭覆盖层，回到舆情列表
-    (overlay!.querySelector('.news-reader-back') as HTMLButtonElement).click();
+    const back = overlay!.querySelector('.news-reader-back') as HTMLButtonElement;
+    expect(back.textContent).toContain('返回舆情');
+    const insight = overlay!.querySelector('.news-reader-insight');
+    expect(insight?.textContent).toContain('大模型识别');
+    expect(insight?.textContent).toContain('积极');
+    expect(insight?.textContent).toContain('归属企业');
+    expect(insight?.textContent).toContain('美光科技');
+    // 「返回舆情」关闭覆盖层，回到舆情列表
+    back.click();
     await settle();
     expect(document.querySelector('.sentiment-reader-overlay')).toBeNull();
     app.unmount();
@@ -221,6 +228,9 @@ describe('舆情分析页（真实挂载）', () => {
     const { app, host } = await mountPage();
     expect(host.querySelector('.sentiment-news-summary')?.textContent).toContain('已入库的摘要内容');
     expect(host.querySelector('.sentiment-saved')?.textContent).toContain('已入库');
+    expect(host.querySelector('.sentiment-method-tag')?.textContent).toContain('大模型识别');
+    expect(host.querySelector('.sentiment-news-entities')?.textContent).toContain('归属企业');
+    expect(host.querySelector('.sentiment-news-entities')?.textContent).toContain('美光科技');
     app.unmount();
   });
 

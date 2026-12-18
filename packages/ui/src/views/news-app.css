@@ -569,6 +569,7 @@
   font: inherit;
   font-size: 13px;
   font-weight: 650;
+  cursor: pointer;
 }
 
 .news-reader-source {
@@ -622,6 +623,97 @@
   margin-top: 16px;
   color: var(--color-text-tertiary);
   font-size: 11px;
+}
+
+.news-reader-insight {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 16px;
+  padding: 13px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.news-reader-insight-head,
+.news-reader-insight-tags,
+.news-reader-insight-entities {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 9px;
+}
+
+.news-reader-insight-head {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.news-reader-insight-head svg {
+  color: var(--color-primary);
+}
+
+.news-reader-insight-head strong {
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.news-reader-insight-head span {
+  font-variant-numeric: tabular-nums;
+}
+
+.news-reader-insight-tag {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.news-reader-insight-tag.is-positive {
+  color: var(--el-color-success, #67c23a);
+  background: color-mix(in srgb, var(--el-color-success, #67c23a) 12%, transparent);
+}
+
+.news-reader-insight-tag.is-negative {
+  color: var(--el-color-danger, #f56c6c);
+  background: color-mix(in srgb, var(--el-color-danger, #f56c6c) 12%, transparent);
+}
+
+.news-reader-insight-tag.is-neutral {
+  color: var(--color-text-secondary);
+  background: var(--news-soft, rgba(127, 127, 127, 0.12));
+}
+
+.news-reader-insight-note {
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+}
+
+.news-reader-insight-entities {
+  color: var(--color-text-secondary);
+  font-size: 11px;
+}
+
+.news-reader-insight-entities > span {
+  margin-right: 1px;
+}
+
+.news-reader-insight-entities strong {
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 30%, var(--color-border));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--color-primary) 7%, transparent);
+  color: var(--color-text);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.news-reader-insight-entities em {
+  color: var(--color-text-tertiary);
+  font-style: normal;
 }
 
 .news-reader-cover {

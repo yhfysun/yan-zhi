@@ -85,13 +85,17 @@
                 <article v-for="item in records" :key="item.id" class="sentiment-news-item">
                   <div class="sentiment-news-head">
                     <el-tag :type="sentimentTagType(item.sentiment)" size="small" effect="light">{{ sentimentLabel(item.sentiment) }}</el-tag>
+                    <el-tag v-if="item.method === 'llm'" class="sentiment-method-tag" size="small" effect="plain">大模型识别</el-tag>
                     <a :href="item.url" class="sentiment-news-title" @click.prevent="openArticle(item)">{{ item.title }}</a>
                     <span class="sentiment-saved">已入库</span>
                   </div>
                   <p v-if="item.summary" class="sentiment-news-summary">{{ item.summary }}</p>
                   <div class="sentiment-news-meta">
                     {{ item.source }} · {{ formatTime(item.published_at) }}
-                    <template v-if="item.companies.length"> · {{ item.companies.join('、') }}</template>
+                  </div>
+                  <div v-if="item.companies.length" class="sentiment-news-entities">
+                    <span class="sentiment-news-entities-label">归属企业</span>
+                    <span v-for="company in item.companies" :key="company" class="sentiment-news-entity">{{ company }}</span>
                   </div>
                 </article>
                 <div v-if="!records.length" class="sentiment-empty">暂无舆情记录，点击"采集舆情"开始。</div>
@@ -457,6 +461,8 @@
           :article="article"
           :loading="articleLoading"
           :error="articleError"
+          back-label="返回舆情"
+          :insight="readerInsight"
           @close="closeReader"
           @retry="readerItem && openReader(readerItem, true)"
         />
@@ -854,6 +860,7 @@ const klineRangeText = computed(() =>
  * 保留 <a href> 供右键复制网址，click.prevent 拦掉默认外跳。
  */
 const readerItem = ref<NewsItem | null>(null);
+const readerRecord = ref<NewsRecord | null>(null);
 const article = ref<NewsArticle | null>(null);
 const articleLoading = ref(false);
 const articleError = ref('');
@@ -862,6 +869,7 @@ let articleRequestId = 0;
 
 function openArticle(item: NewsRecord) {
   const url = /^https?:\/\//i.test(item.url) ? item.url : `https://${item.url}`;
+  readerRecord.value = item;
   readerItem.value = {
     id: item.id, title: item.title, summary: item.summary, source: item.source,
     category: 'finance', categoryLabel: '舆情',
@@ -900,6 +908,7 @@ async function openReader(item: NewsItem, force = false) {
 function closeReader() {
   articleRequestId++;
   readerItem.value = null;
+  readerRecord.value = null;
   article.value = null;
   articleError.value = '';
   articleLoading.value = false;
@@ -911,6 +920,23 @@ function sentimentLabel(s: string) {
 function sentimentTagType(s: string) {
   return s === 'positive' ? 'success' : s === 'negative' ? 'danger' : 'info';
 }
+const readerInsight = computed(() => {
+  const item = readerRecord.value;
+  if (!item) return null;
+  const tone = item.sentiment === 'positive'
+    ? 'positive' as const
+    : item.sentiment === 'negative'
+      ? 'negative' as const
+      : 'neutral' as const;
+  const score = Number(item.score);
+  return {
+    sentimentLabel: sentimentLabel(item.sentiment),
+    tone,
+    methodLabel: item.method === 'llm' ? '大模型识别' : '规则分类',
+    scoreLabel: Number.isFinite(score) ? (score > 0 ? `+${score}` : String(score)) : '',
+    companies: item.companies || [],
+  };
+});
 function formatTime(ts: number) {
   return new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 }
@@ -1550,6 +1576,18 @@ onMounted(async () => {
 .sentiment-saved { flex: none; font-size: 11px; color: var(--el-color-success, #67c23a); background: var(--el-color-success-light-9, #f0f9eb); border-radius: 999px; padding: 1px 7px; }
 .sentiment-news-summary { margin: 6px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--text-secondary, #888); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .sentiment-news-meta { font-size: 12px; color: var(--text-secondary, #999); margin-top: 4px; }
+.sentiment-news-entities { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-top: 7px; }
+.sentiment-news-entities-label { margin-right: 2px; color: var(--text-secondary, #999); font-size: 11px; }
+.sentiment-news-entity {
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--el-color-primary, #409eff) 28%, var(--border-color, #e5e5e5));
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--el-color-primary, #409eff) 7%, transparent);
+  color: var(--color-text, inherit);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.sentiment-method-tag { flex: none; }
 
 /* ===== 移动端适配（≤768px）：企业档案改横向滑动 chips，头部按钮换行，留白收紧 ===== */
 @media (max-width: 768px) {
@@ -1656,9 +1694,17 @@ onMounted(async () => {
 /* ===== 应用内正文阅读覆盖层（Teleport 到 body）：与资讯流移动端阅读器同款定位 ===== */
 .sentiment-reader-overlay {
   position: fixed;
-  inset: 0 0 calc(var(--mobile-tabbar-h, 60px) + env(safe-area-inset-bottom, 0px)) 0;
+  inset: 0;
   z-index: 3200;
+  display: flex;
   overflow: hidden;
   background: var(--color-surface);
+}
+.sentiment-reader-overlay :deep(.news-reader) { width: 100%; min-height: 0; }
+.sentiment-reader-overlay :deep(.news-reader-back) { display: inline-flex; }
+@media (max-width: 900px) {
+  .sentiment-reader-overlay {
+    inset: 0 0 calc(var(--mobile-tabbar-h, 60px) + env(safe-area-inset-bottom, 0px)) 0;
+  }
 }
 </style>

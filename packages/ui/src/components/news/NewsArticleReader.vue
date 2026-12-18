@@ -1,9 +1,9 @@
 <template>
   <article v-if="item" class="news-reader" aria-labelledby="news-reader-title">
     <header class="news-reader-toolbar">
-      <button type="button" class="news-reader-back" aria-label="返回资讯列表" @click="emit('close')">
+      <button type="button" class="news-reader-back" :aria-label="backLabel" @click="emit('close')">
         <ArrowLeft :size="19" />
-        <span>返回资讯</span>
+        <span>{{ backLabel }}</span>
       </button>
       <span>{{ item.categoryLabel }}</span>
       <span class="news-reader-source">{{ article?.item.source || item.source }}</span>
@@ -18,6 +18,24 @@
           <span>{{ article?.item.source || item.source }}</span>
           <span v-if="article?.contentStatus === 'summary'">来源摘要</span>
         </div>
+        <section v-if="insight" class="news-reader-insight" aria-label="舆情识别结果">
+          <div class="news-reader-insight-head">
+            <Sparkles :size="14" />
+            <strong>{{ insight.methodLabel }}</strong>
+            <span v-if="insight.scoreLabel">判断分 {{ insight.scoreLabel }}</span>
+          </div>
+          <div class="news-reader-insight-tags">
+            <span class="news-reader-insight-tag" :class="`is-${insight.tone}`">
+              {{ insight.sentimentLabel }}
+            </span>
+            <span class="news-reader-insight-note">自动分类结果</span>
+          </div>
+          <div class="news-reader-insight-entities">
+            <span>归属企业</span>
+            <strong v-for="company in insight.companies" :key="company">{{ company }}</strong>
+            <em v-if="!insight.companies.length">未匹配到企业</em>
+          </div>
+        </section>
       </header>
 
       <div v-if="loading" class="news-reader-skeleton" aria-label="正在整理正文">
@@ -68,15 +86,28 @@
 </template>
 
 <script setup lang="ts">
-import { ArrowLeft, Newspaper, WifiOff } from 'lucide-vue-next';
+import { ArrowLeft, Newspaper, Sparkles, WifiOff } from 'lucide-vue-next';
 import type { NewsArticle, NewsItem } from '@yan-zhi/shared';
 
-defineProps<{
+interface ReaderInsight {
+  sentimentLabel: string;
+  tone: 'positive' | 'neutral' | 'negative';
+  methodLabel: string;
+  scoreLabel: string;
+  companies: string[];
+}
+
+withDefaults(defineProps<{
   item: NewsItem | null;
   article: NewsArticle | null;
   loading: boolean;
   error: string;
-}>();
+  backLabel?: string;
+  insight?: ReaderInsight | null;
+}>(), {
+  backLabel: '返回资讯',
+  insight: null,
+});
 
 const emit = defineEmits<{
   (event: 'close'): void;
