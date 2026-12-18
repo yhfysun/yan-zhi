@@ -13,6 +13,7 @@ import { startScheduledRunbookExecution } from '../plugins/ops-shell.js';
 import { getAutomationScript } from './automation.js';
 import { startAutomationRun } from './automation-runner.js';
 import { cancelAgentJob, createAgentJob } from './agent-jobs.js';
+import { userIsSuperAdmin } from '../rbac.js';
 const logger = createLogger('scheduled-tasks');
 
 const MINUTE_MS = 60_000;
@@ -528,6 +529,10 @@ async function runAgentJobScheduledTask(task: any, now: number): Promise<Schedul
   if (!agentId) {
     return finishTask(task, '', now, false, 'AI 工作单定时任务缺少 agent_id');
   }
+  const workspaceId = String(task.workspace_id || '').trim() || null;
+  if (workspaceId && !scheduledWorkspaceAvailable(userId, workspaceId)) {
+    return finishTask(task, '', now, false, '执行者已无权使用该企业空间，已阻止本次调度');
+  }
   const config = (() => {
     try {
       const parsed = JSON.parse(task.agent_job_config_json || '{}');
@@ -562,7 +567,7 @@ async function runAgentJobScheduledTask(task: any, now: number): Promise<Schedul
       instruction: String(task.prompt || `执行定时 AI 工作单：${task.name}`).trim(),
       acceptance: Array.isArray(config.acceptance) ? config.acceptance : [],
       agentId,
-      workspaceId: task.workspace_id || null,
+      workspaceId,
       spaceId: task.space_id || config.spaceId || null,
       sourceKind: 'scheduled_task',
       sourceId: task.id,
@@ -571,6 +576,21 @@ async function runAgentJobScheduledTask(task: any, now: number): Promise<Schedul
     return finishTask(task, '', now, true, undefined);
   } catch (error) {
     return finishTask(task, '', now, false, error instanceof Error ? error.message : String(error));
+  }
+}
+
+function scheduledWorkspaceAvailable(userId: string, workspaceId: string): boolean {
+  try {
+    const workspace = db.prepare(
+      'SELECT status FROM enterprise_workspace WHERE id = ?',
+    ).get(workspaceId) as { status?: string | null } | undefined;
+    if (!workspace || workspace.status !== 'active') return false;
+    if (userIsSuperAdmin(userId)) return true;
+    return !!db.prepare(
+      "SELECT 1 FROM enterprise_member WHERE tenant_id = ? AND user_id = ? AND status = 'active'",
+    ).get(workspaceId, userId);
+  } catch {
+    return false;
   }
 }
 

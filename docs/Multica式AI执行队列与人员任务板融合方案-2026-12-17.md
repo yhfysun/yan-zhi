@@ -754,9 +754,9 @@ interface AgentCliProvider {
 | CLI 执行器 | Codex、Claude Code、OpenCode Provider；独立 worktree、任务说明、JSONL 流、diff、文件、用量、中止、超时；不继承宿主 Codex 内部管道变量 |
 | 原生 Agent | AgentJob 可直接创建原生会话并复用现有 ReAct 主循环、系统提示词、工具和模型候选池 |
 | 调度恢复 | 原生 queued 安全重拉；已运行但进程/llm_task 消失的只标中断；外部 CLI 由 runtime_task 租约回收，不自动重放副作用 |
-| 独立审查门禁 | 复用现有 `code_review` 与内置只读审查员；开启门禁后仅对带 diff 的代码执行触发；通过进入待验收，明确阻断自动生成下一轮 Run，最多两轮，第三轮转人工，不静默放行 |
-| 企业空间共享节点 | `runtime_node` 增加 `workspace_id / visibility`；节点所有者或管理员可共享给当前企业空间，仅同空间成员可见、可绑定、可下发任务；Runtime 管理页增加共享开关 |
-| 多人绑定隔离 | `agent_runtime_binding` 主键升级为 `(agent_id, user_id)`，同一公开 Agent 被多人使用时每人独立绑定节点与 Provider，不互相覆盖；旧库自动迁移 |
+| 独立审查门禁 | 复用现有 `code_review` 与内置只读审查员；外部 CLI 回传 worktree diff，原生 Agent 在 Git 工作目录执行结束后采集 diff；通过进入待验收，明确阻断自动生成下一轮 Run，最多两轮，第三轮转人工，不静默放行；超时会中止审查任务 |
+| 企业空间共享节点 | `runtime_node` 增加 `workspace_id / visibility`；节点所有者或管理员可共享给当前企业空间，仅同空间成员可见、可绑定、可下发任务；Runtime 管理页增加共享开关；定时任务每次执行前重验成员关系和空间状态 |
+| 多人绑定隔离 | `agent_runtime_binding` 主键升级为 `(agent_id, user_id)`，同一公开 Agent 被多人使用时每人独立绑定节点与 Provider，不互相覆盖；旧库自动迁移；共享成员取消工作单时使用工作单所有者取消运行节点任务，补话注入工作单所属会话 |
 | 空间边界 | AgentJob 创建、人员任务委托、Webhook、定时任务和节点绑定均优先使用认证后的 `workspaceId`；忽略请求体或任务配置伪造的空间值 |
 | 自动化 | `scheduled_task` 新增 `agent_job` 类型与 skip/queue/replace 并发策略；`/api/hooks/:source` 可由事件幂等创建 AI 工作单 |
 | 用量与通知 | `usage_event` 关联 `agent_job_id / agent_run_id`；TeamHub 汇总 7/30/90 天 token、调用和费用；待验收/失败/等待处理进入通知 |

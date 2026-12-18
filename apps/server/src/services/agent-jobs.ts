@@ -6,6 +6,7 @@
  * - 内部 plan_tasks / 子智能体不成为工作单，只属于一次 AgentRun；
  * - 原生 Agent 复用 llm_task；外部 CLI 复用 runtime_task + Runtime Node。
  */
+import { execFile } from 'node:child_process';
 import { v4 as uuid } from 'uuid';
 import { db } from '../db.js';
 import { ensureEnterpriseSchema } from '../enterprise/schema.js';
@@ -62,6 +63,14 @@ export type ExecutorKind = 'native' | 'cli';
 const CLI_PROVIDER_IDS = new Set(['codex', 'claude', 'opencode']);
 const ACTIVE_JOB_STATUSES: AgentJobStatus[] = ['queued', 'running', 'awaiting_review'];
 const RETRYABLE_JOB_STATUSES: AgentJobStatus[] = ['awaiting_review', 'failed'];
+const NATIVE_DIFF_LIMIT = 120_000;
+
+interface NativeGitBaseline {
+  repoRoot: string;
+  workdir: string;
+  branch: string | null;
+  baseRevision: string | null;
+}
 
 let initialized = false;
 let runtimeListenersReady = false;
@@ -90,6 +99,76 @@ function clampInt(raw: unknown, min: number, max: number, fallback: number): num
 function providerId(raw: unknown): string {
   const id = String(raw || '').trim().toLowerCase();
   return CLI_PROVIDER_IDS.has(id) ? id : '';
+}
+
+function runGit(args: string[], cwd: string, maxBuffer = 2 * 1024 * 1024): Promise<string> {
+  return new Promise((resolve, reject) => {
+    execFile(
+      'git',
+      args,
+      { cwd, encoding: 'utf8', windowsHide: true, timeout: 10_000, maxBuffer },
+      (error, stdout) => {
+        if (error) reject(error);
+        else resolve(String(stdout || ''));
+      },
+    );
+  });
+}
+
+async function captureNativeGitBaseline(job: AgentJob): Promise<NativeGitBaseline | null> {
+  const workdir = String(job.input.workspaceDir || job.input.repoRoot || '').trim();
+  if (!workdir) return null;
+  try {
+    const repoRoot = (await runGit(['rev-parse', '--show-toplevel'], workdir)).trim();
+    if (!repoRoot) return null;
+    const [branch, baseRevision] = await Promise.all([
+      runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repoRoot).catch(() => ''),
+      runGit(['rev-parse', 'HEAD'], repoRoot).catch(() => ''),
+    ]);
+    return {
+      repoRoot,
+      workdir,
+      branch: branch.trim() || null,
+      baseRevision: baseRevision.trim() || null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function collectNativeGitWorktree(baseline: NativeGitBaseline | null): Promise<Record<string, unknown> | null> {
+  if (!baseline) return null;
+  try {
+    const revision = baseline.baseRevision || 'HEAD';
+    const [status, diff, head] = await Promise.all([
+      runGit(['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '--untracked-files=all'], baseline.repoRoot)
+        .catch(() => ''),
+      runGit(['diff', '--no-color', '--no-ext-diff', revision, '--'], baseline.repoRoot, 4 * 1024 * 1024)
+        .catch(() => ''),
+      runGit(['rev-parse', 'HEAD'], baseline.repoRoot).catch(() => ''),
+    ]);
+    const changedFiles = status
+      .split(/\r?\n/)
+      .map((line) => line.slice(3).trim())
+      .filter(Boolean)
+      .map((line) => {
+        const rename = line.match(/^.+?\s+->\s+(.+)$/);
+        return rename ? rename[1].trim() : line;
+      });
+    if (!changedFiles.length && !diff.trim()) return null;
+    return {
+      repoRoot: baseline.repoRoot,
+      workdir: baseline.workdir,
+      branch: baseline.branch,
+      baseRevision: baseline.baseRevision,
+      headRevision: head.trim() || baseline.baseRevision,
+      changedFiles,
+      diff: diff.slice(0, NATIVE_DIFF_LIMIT),
+      diffTruncated: diff.length > NATIVE_DIFF_LIMIT,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export interface AgentRuntimeBinding {
@@ -805,6 +884,7 @@ export async function launchNativeRun(jobId: string, runId: string): Promise<voi
   try {
     const agent = requireAgent(job.assignee_id, job.user_id);
     const model = await resolveNativeModel(job, agent);
+    const gitBaseline = await captureNativeGitBaseline(job);
     const taskApi = await import('../llm-task-manager.js');
     const conversationId = uuid();
     const now = Date.now();
@@ -869,10 +949,15 @@ export async function launchNativeRun(jobId: string, runId: string): Promise<voi
             WHERE conversation_id = ? AND role = 'assistant'
             ORDER BY created_at DESC LIMIT 1`,
         ).get(conversationId) as any;
-        void finishRunSuccess(job.id, run.id, {
-          summary: String(row?.content || '任务已完成').slice(0, 12_000),
-          result: { summary: String(row?.content || '').slice(0, 12_000), conversationId },
-        });
+        const summary = String(row?.content || '任务已完成').slice(0, 12_000);
+        void (async () => {
+          const worktree = await collectNativeGitWorktree(gitBaseline);
+          await finishRunSuccess(job.id, run.id, {
+            summary,
+            result: { summary, conversationId },
+            ...(worktree ? { worktree } : {}),
+          });
+        })();
       } else if (event?.type === 'task:error' || event?.type === 'task:aborted') {
         unsubscribe?.();
         void failRun(
@@ -1164,7 +1249,10 @@ async function runOptionalReview(
         unsub?.();
         fn();
       };
-      const timer = setTimeout(() => finish(() => reject(new Error('独立审查超时'))), 10 * 60_000);
+      const timer = setTimeout(() => {
+        void Promise.resolve(taskApi.abortTask(taskId)).catch(() => {});
+        finish(() => reject(new Error('独立审查超时')));
+      }, 10 * 60_000);
       unsub = taskApi.subscribe(taskId, 0, (event: any) => {
         if (event?.type === 'task:completed') {
           finish(() => {
@@ -1648,7 +1736,7 @@ export async function sendAgentJobMessage(
   if (run?.executor_kind === 'native' && run.conversation_id && job.status === 'running') {
     // 动态 import 避免把主循环的启动初始化带进纯数据测试。
     const llmTaskManager = await import('../llm-task-manager.js');
-    const injected = llmTaskManager.injectUserMessage(run.conversation_id, content, userId);
+    const injected = llmTaskManager.injectUserMessage(run.conversation_id, content, job.user_id);
     if (injected.status === 'injected') return { mode: 'injected', content };
   }
   const next = [...job.pending_inputs, content];
@@ -1697,7 +1785,7 @@ export function cancelAgentJob(userId: string, jobId: string, workspaceId?: stri
     const run = mapRun(row);
     if (run.status === 'queued' || run.status === 'running' || run.status === 'waiting_input' || run.status === 'waiting_approval') {
       if (run.runtime_task_id) {
-        try { cancelRuntimeTask(userId, run.runtime_task_id); } catch { /* node may be gone */ }
+        try { cancelRuntimeTask(job.user_id, run.runtime_task_id); } catch { /* node may be gone */ }
       }
       if (run.llm_task_id) {
         void import('../llm-task-manager.js').then((taskApi) => taskApi.abortTask(run.llm_task_id!)).catch(() => {});

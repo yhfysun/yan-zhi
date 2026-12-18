@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 const reviewMock = vi.hoisted(() => ({
@@ -6,6 +10,7 @@ const reviewMock = vi.hoisted(() => ({
   insertMessage: null as ((conversationId: string, content: string) => void) | null,
   conversationId: '',
   calls: 0,
+  onMainTaskStart: null as (() => void) | null,
 }));
 
 vi.mock('../src/llm-task-manager.js', () => ({
@@ -27,11 +32,15 @@ vi.mock('../src/llm-task-manager.js', () => ({
     _since: number,
     onEvent: (event: Record<string, unknown>) => void,
   ) => {
+    const onMainTaskStart = reviewMock.onMainTaskStart;
+    reviewMock.onMainTaskStart = null;
+    onMainTaskStart?.();
     const content = reviewMock.responses.shift() || '{}';
     reviewMock.insertMessage?.(reviewMock.conversationId, content);
     queueMicrotask(() => onEvent({ type: 'task:completed' }));
     return () => {};
   },
+  abortTask: () => {},
 }));
 
 import { db } from '../src/db.js';
@@ -139,6 +148,7 @@ afterEach(() => {
   reviewMock.responses = [];
   reviewMock.conversationId = '';
   reviewMock.calls = 0;
+  reviewMock.onMainTaskStart = null;
   db.prepare('DELETE FROM app_config WHERE key = ?').run('reviewer_settings');
 });
 
@@ -205,5 +215,47 @@ describe('AI 执行台 · 可选独立审查门禁', () => {
     expect(detail.job.error_summary).toContain('转人工');
     expect((detail.runs[2].result as any).review.needsHuman).toBe(true);
     expect(reviewMock.calls).toBe(3);
+  });
+
+  it('原生 Agent 在 Git 工作目录产生改动时同样进入独立审查', async () => {
+    setReviewerGate(true);
+    const repo = mkdtempSync(join(tmpdir(), 'yz-native-review-'));
+    try {
+      execFileSync('git', ['init', '-b', 'main'], { cwd: repo });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+      execFileSync('git', ['config', 'user.name', 'test'], { cwd: repo });
+      writeFileSync(join(repo, 'a.ts'), 'export const a = 1;\n');
+      execFileSync('git', ['add', '.'], { cwd: repo });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: repo });
+
+      setAgentRuntimeBinding(USER, AGENT, { executorKind: 'native' });
+      reviewMock.responses.push('原生任务完成', PASSED);
+      reviewMock.onMainTaskStart = () => {
+        writeFileSync(join(repo, 'a.ts'), 'export const a = 2;\n');
+      };
+      const created = createAgentJob(USER, {
+        title: '原生改动审查',
+        instruction: '修改 a.ts 并完成验证',
+        agentId: AGENT,
+        workspaceDir: repo,
+        platformId: 'platform_native',
+        modelId: 'model_native',
+      });
+
+      await waitFor(() => getAgentJobDetail(USER, created.job.id).job.status === 'awaiting_review');
+      const detail = getAgentJobDetail(USER, created.job.id);
+      const result = detail.runs[0].result as any;
+      expect(detail.runs[0].workcell_id).toBeTruthy();
+      expect(result.worktree.changedFiles).toContain('a.ts');
+      expect(result.worktree.diff).toContain('export const a = 2');
+      expect(result.review.status).toBe('passed');
+      const recorded = db.prepare(
+        'SELECT status FROM code_review WHERE workcell_id = ?',
+      ).get(detail.runs[0].workcell_id) as any;
+      expect(recorded?.status).toBe('passed');
+      expect(reviewMock.calls).toBe(2);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
   });
 });

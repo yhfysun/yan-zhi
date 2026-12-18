@@ -1393,8 +1393,10 @@ async function onClaim(): Promise<void> {
   }
 }
 
-function refreshCurrentIssue(): void {
-  if (store.detail) void store.openIssue(store.detail.issue.id);
+async function refreshCurrentIssue(): Promise<void> {
+  if (!store.detail) return;
+  const issueId = store.detail.issue.id;
+  await Promise.all([store.openIssue(issueId), store.loadIssues()]);
 }
 
 async function onSubmitReview(): Promise<void> {  const issue = store.detail?.issue;

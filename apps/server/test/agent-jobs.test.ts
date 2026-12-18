@@ -159,6 +159,43 @@ describe('AI 执行台 · 企业空间共享运行节点', () => {
     expect(first).toEqual({ runtime_node_id: userNode.node.id, provider: 'codex' });
     expect(second).toEqual({ runtime_node_id: otherNode.node.id, provider: 'claude' });
   });
+
+  it('同空间其他成员取消工作单时仍会向运行节点发送真正的取消', () => {
+    const shared = createRuntimeNode(USER, {
+      name: '取消测试共享节点',
+      workspaceId: 'ws_agent_jobs_cancel',
+      visibility: 'workspace',
+    });
+    setAgentRuntimeBinding(USER, AGENT, {
+      executorKind: 'cli',
+      runtimeNodeId: shared.node.id,
+      provider: 'codex',
+    });
+    try {
+      const created = createAgentJob(USER, {
+        title: '共享工作单取消',
+        instruction: '执行一个可取消的远端任务',
+        agentId: AGENT,
+        workspaceId: 'ws_agent_jobs_cancel',
+      });
+      const claimed = claimRuntimeTask(shared.token)!;
+      expect(claimed.id).toBe(created.run.runtime_task_id);
+
+      const canceled = cancelAgentJob(OTHER, created.job.id, 'ws_agent_jobs_cancel');
+      expect(canceled.status).toBe('canceled');
+      const runtimeTask = db.prepare(
+        'SELECT state, failure_reason FROM runtime_task WHERE id = ?',
+      ).get(claimed.id) as any;
+      expect(runtimeTask.state).toBe('cancelled');
+      expect(runtimeTask.failure_reason).toBe('manual_cancel');
+    } finally {
+      setAgentRuntimeBinding(USER, AGENT, {
+        executorKind: 'cli',
+        runtimeNodeId: node.node.id,
+        provider: 'codex',
+      });
+    }
+  });
 });
 
 function claimedIssue(title: string) {
