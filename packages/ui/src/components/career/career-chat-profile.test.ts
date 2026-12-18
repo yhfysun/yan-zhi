@@ -72,6 +72,15 @@ describe('career chat profile extraction', () => {
     expect(extractCareerChatHints(internalPrompt).labels).toEqual([]);
   });
 
+  it('captures concise follow-up answers after the assistant asks a career question', () => {
+    const answer = extractCareerChatHints('后端，上海，25K', { forceCareerContext: true });
+    expect(answer.hints.targetRoles).toContain('后端');
+    expect(answer.hints.locations).toContain('上海');
+    expect(answer.hints.salaryFloor).toBe(25);
+    expect(extractCareerChatHints('5年', { forceCareerContext: true }).hints.experienceYears).toBe(5);
+    expect(extractCareerChatHints('后端，上海，25K').labels).toEqual([]);
+  });
+
   it('merges multiple values with existing data instead of replacing it', () => {
     const current = profile();
     current.targetRoles = ['后端工程师'];

@@ -316,29 +316,6 @@
   line-height: 1.5;
 }
 
-.career-ai-job-select {
-  display: grid;
-  gap: 5px;
-  margin-top: 10px;
-}
-
-.career-ai-job-select > span {
-  color: var(--career-text-soft);
-  font-size: 10px;
-  font-weight: 650;
-}
-
-.career-ai-job-select select {
-  width: 100%;
-  min-height: 34px;
-  padding: 0 9px;
-  border: 1px solid var(--career-line-strong);
-  border-radius: 6px;
-  background: var(--career-surface);
-  color: var(--career-text);
-  font-size: 11px;
-}
-
 .career-ai-no-job {
   display: flex;
   align-items: flex-start;
@@ -6424,15 +6401,6 @@
 
   .career-ai-context-head p {
     display: none;
-  }
-
-  .career-ai-job-select {
-    margin-top: 10px;
-  }
-
-  .career-ai-job-select select {
-    min-height: 44px;
-    font-size: 16px;
   }
 
   .career-ai-job-card {

@@ -39,6 +39,15 @@
             发现新岗位
           </button>
           <button
+            v-if="careerLead === 'ai' && discoveryViewActive"
+            class="career-button"
+            type="button"
+            @click="closeAiDiscovery"
+          >
+            <MessagesSquare :size="15" />
+            AI 对话
+          </button>
+          <button
             v-if="discoveryViewActive && profileConfigured && !showAiRecommendations"
             class="career-button"
             type="button"
@@ -108,14 +117,24 @@
         <div class="career-ai-context-body">
         <div class="career-ai-context-head">
           <span class="career-ai-mark">
-            <Sparkles v-if="selectedJob" :size="18" />
+            <Sparkles v-if="aiContextJob" :size="18" />
             <UserRound v-else :size="18" />
           </span>
           <div>
-            <h2>{{ selectedJob ? '当前岗位上下文' : '求职画像' }}</h2>
-            <p>{{ selectedJob ? 'AI 只基于当前岗位、主简历和已核验证据工作。' : '未设置目标也能浏览全行业；设置后优先匹配。' }}</p>
+            <h2>{{ aiContextJob ? '当前岗位上下文' : '求职画像' }}</h2>
+            <p>{{ aiContextJob ? '仅围绕你主动打开的这个岗位分析。' : '直接聊你的求职目标；信息不够时 AI 会继续追问。' }}</p>
           </div>
           <div class="career-ai-context-actions">
+            <button
+              v-if="aiContextJob"
+              class="career-profile-edit"
+              type="button"
+              aria-label="返回求职画像"
+              @click="clearAiJobContext"
+            >
+              <UserRound :size="14" />
+              画像
+            </button>
             <button
               class="career-profile-edit"
               type="button"
@@ -127,26 +146,18 @@
             </button>
           </div>
         </div>
-        <label v-if="jobs.length" class="career-ai-job-select">
-          <span>协作岗位</span>
-          <select v-model="selectedJobId" @change="aiDiscoveryOpen = false">
-            <option v-for="job in jobs" :key="job.id" :value="job.id">
-              {{ job.company }} · {{ job.title }}
-            </option>
-          </select>
-        </label>
-        <template v-if="selectedJob">
+        <template v-if="aiContextJob">
           <article class="career-ai-job-card">
             <div>
-              <span class="career-ai-score">{{ selectedJob.score }}</span>
-              <span :class="`band-${careerBand(selectedJob.score).toLowerCase()}`">{{ careerBand(selectedJob.score) }}</span>
+              <span class="career-ai-score">{{ aiContextJob.score }}</span>
+              <span :class="`band-${careerBand(aiContextJob.score).toLowerCase()}`">{{ careerBand(aiContextJob.score) }}</span>
             </div>
-            <strong>{{ selectedJob.title }}</strong>
-            <p>{{ selectedJob.summary }}</p>
+            <strong>{{ aiContextJob.title }}</strong>
+            <p>{{ aiContextJob.summary }}</p>
             <ul>
-              <li><span>门槛</span><b>{{ selectedJob.gates.filter((gate) => gate.pass).length }}/{{ selectedJob.gates.length }} 通过</b></li>
-              <li><span>强证据</span><b>{{ selectedJob.requirements.filter((item) => item.strength === 'strong').length }} 条</b></li>
-              <li><span>待补缺口</span><b>{{ selectedJob.requirements.filter((item) => item.strength !== 'strong').length }} 项</b></li>
+              <li><span>门槛</span><b>{{ aiContextJob.gates.filter((gate) => gate.pass).length }}/{{ aiContextJob.gates.length }} 通过</b></li>
+              <li><span>强证据</span><b>{{ aiContextJob.requirements.filter((item) => item.strength === 'strong').length }} 条</b></li>
+              <li><span>待补缺口</span><b>{{ aiContextJob.requirements.filter((item) => item.strength !== 'strong').length }} 项</b></li>
             </ul>
           </article>
           <div class="career-ai-prompts" aria-label="AI 快捷任务">
@@ -216,14 +227,14 @@
         </div>
         <div class="career-ai-context-footer">
           <button
-            v-if="selectedJob"
+            v-if="aiContextJob"
             class="career-ai-deep-evaluate"
             type="button"
-            :disabled="aiEvaluatingId === selectedJob.id"
-            @click="evaluateJobWithAi(selectedJob.id)"
+            :disabled="aiEvaluatingId === aiContextJob.id"
+            @click="evaluateJobWithAi(aiContextJob.id)"
           >
             <Sparkles :size="15" />
-            {{ aiEvaluatingId === selectedJob.id ? '正在结构化深评' : '用模型生成结构化评估' }}
+            {{ aiEvaluatingId === aiContextJob.id ? '正在结构化深评' : '用模型生成结构化评估' }}
           </button>
           <p class="career-ai-boundary">
             <ShieldCheck :size="14" />
@@ -269,18 +280,18 @@
           @open-source="openDiscoverySource"
           @open-platforms="importOpen = true"
         />
-        <template v-else-if="selectedJob">
+        <template v-else>
           <header>
             <div>
               <h2 id="career-ai-chat-title">AI 求职搭档</h2>
-              <p>先判断，再核证，最后写材料。</p>
+              <p>{{ aiContextJob ? '先判断，再核证，最后写材料。' : '从求职画像和当前对话开始，缺信息会继续追问。' }}</p>
             </div>
             <div class="career-ai-chat-actions">
               <button class="career-button small" type="button" @click="openAiDiscovery">
                 <Compass :size="14" />
                 {{ profileConfigured ? 'AI 推荐' : '发现岗位' }}
               </button>
-              <span class="career-good-chip">当前证据已加载</span>
+              <span class="career-good-chip">{{ aiContextJob ? '当前证据已加载' : '画像自动更新' }}</span>
             </div>
           </header>
           <div class="career-ai-messages">
@@ -288,8 +299,13 @@
               <template #welcome>
                 <div class="career-ai-welcome">
                   <span><Sparkles :size="22" /></span>
-                  <h3>今天先处理哪个求职动作？</h3>
-                  <p>我会围绕“{{ selectedJob.company }} · {{ selectedJob.title }}”检查硬门槛、匹配证据和定制简历。</p>
+                  <h3>{{ aiContextJob ? '今天先处理哪个求职动作？' : '直接说说你想找什么工作' }}</h3>
+                  <p v-if="aiContextJob">
+                    我会围绕“{{ aiContextJob.company }} · {{ aiContextJob.title }}”检查硬门槛、匹配证据和定制简历。
+                  </p>
+                  <p v-else>
+                    目标岗位、地点、薪资或经历没说清也没关系，我会继续问；你的回答会自动记入求职画像。
+                  </p>
                   <div>
                     <button
                       v-for="prompt in careerAiPrompts.slice(0, 3)"
@@ -639,6 +655,7 @@ const previewJob = ref<CareerFeedJob | null>(null);
 const claims = ref<CareerClaim[]>([]);
 const careerProfile = ref<CareerProfile | null>(null);
 const selectedJobId = ref(jobs.value[0]?.id || '');
+const aiContextJobId = ref('');
 const showDetail = ref(false);
 const resumeStudioOpen = ref(false);
 const studioJob = ref<CareerJob | null>(null);
@@ -684,11 +701,12 @@ const currentTabLabel = computed(() => (
 ));
 const pageSubtitle = computed(() => (
   careerLead.value === 'ai'
-    ? '从多个公开平台发现新岗位，选中后交给模型推进，最终投递仍由你确认。'
+    ? '直接聊求职目标，AI 会结合画像主动筛选；只有你主动打开岗位时才进入单岗分析。'
     : '先判断是否值得投入，再为值得的岗位制作定制简历。'
 ));
 const filteredJobs = computed(() => filterCareerJobs(jobs.value, filter.value, query.value));
 const selectedJob = computed(() => jobs.value.find((job) => job.id === selectedJobId.value) || jobs.value[0]);
+const aiContextJob = computed(() => jobs.value.find((job) => job.id === aiContextJobId.value) || null);
 const profileConfigured = computed(() => {
   const profile = careerProfile.value;
   return Boolean(profile && (
@@ -699,7 +717,7 @@ const profileConfigured = computed(() => {
     || profile.masterResumeText?.trim()
   ));
 });
-const showAiDiscovery = computed(() => aiDiscoveryOpen.value || !selectedJob.value);
+const showAiDiscovery = computed(() => aiDiscoveryOpen.value);
 const discoveryViewActive = computed(() => (
   !importOpen.value && (
     (careerLead.value === 'ai' && showAiDiscovery.value)
@@ -750,7 +768,7 @@ const evidenceGapCount = computed(() => jobs.value.filter((job) => job.needsEvid
 const appliedCount = computed(() => jobs.value.filter((job) => job.applied).length);
 const interviewCount = computed(() => jobs.value.filter((job) => job.status === 'interview').length);
 const careerAiPrompts = computed(() => {
-  const job = selectedJob.value;
+  const job = aiContextJob.value;
   const profile = careerProfile.value;
   const experienceContext = profile?.experiences?.length
     ? `职业经历：${profile.experiences.slice(0, 8).map((item) => `${item.company} ${item.role} ${item.period}`.trim()).join('；')}。`
@@ -758,12 +776,34 @@ const careerAiPrompts = computed(() => {
   const profileContext = profile
     ? `目标岗位：${profile.targetRoles.join('、') || '未设置'}；目标地点：${profile.locations.join('、') || '未设置'}；薪资底线：${profile.salaryFloor ?? '未设置'}${profile.currency === 'CNY_K' ? 'K' : ''}。${experienceContext}`
     : '';
-  const context = job
-    ? `${profileContext} 岗位：${job.company} · ${job.title}；地点：${job.location} ${job.workMode}；薪资：${job.salary}；来源：${job.source}。`
-    : `${profileContext} 当前还没有选中岗位。`;
   const evidenceContext = claims.value.length
     ? `已核验证据：${claims.value.slice(0, 20).map((claim) => `${claim.id} ${claim.title}：${claim.detail}`).join('；')}。`
     : '当前还没有已核验履历证据。';
+  if (!job) {
+    return [
+      {
+        label: '帮我找适合的工作',
+        detail: '信息不足时先追问，再匹配岗位',
+        prompt: `${profileContext} ${evidenceContext} 我想找一份适合我的工作。请先根据已有画像判断还缺哪些关键信息；如果目标岗位、地点、薪资、经验或职业经历不清楚，先反问我最重要的 1-3 个问题，不要猜。等我回答后再给岗位方向、匹配理由和下一步。`,
+      },
+      {
+        label: '盘点我能做什么',
+        detail: '基于真实经历找可迁移方向',
+        prompt: `${profileContext} ${evidenceContext} 请盘点我目前可以尝试的岗位方向，并区分“有真实经历支撑”和“需要先补经历”的方向。缺少信息时直接问我，不要补造经历。`,
+      },
+      {
+        label: '补强履历短板',
+        detail: '找出最影响求职的 3 个缺口',
+        prompt: `${profileContext} ${evidenceContext} 请找出最影响我求职的 3 个履历缺口，并针对每个缺口先问我一个关键问题，再给出可执行的补强动作。`,
+      },
+      {
+        label: '整理职业经历',
+        detail: '一次问清公司、岗位、时间和结果',
+        prompt: `${profileContext} ${evidenceContext} 请像职业顾问一样帮我梳理职业经历。一次只问最关键的一组信息，收集公司、岗位、时间段、职责和可验证结果，不要编造，最后汇总成多段职业经历。`,
+      },
+    ];
+  }
+  const context = `${profileContext} 岗位：${job.company} · ${job.title}；地点：${job.location} ${job.workMode}；薪资：${job.salary}；来源：${job.source}。`;
   return [
     {
       label: '判断是否值得投',
@@ -869,6 +909,9 @@ function applyBootstrap(data: CareerBootstrap): void {
   if (!jobs.value.some((job) => job.id === selectedJobId.value)) {
     selectedJobId.value = jobs.value[0]?.id || '';
   }
+  if (aiContextJobId.value && !jobs.value.some((job) => job.id === aiContextJobId.value)) {
+    aiContextJobId.value = '';
+  }
   persist();
 }
 
@@ -934,27 +977,39 @@ function learnCareerProfileFromChat(): void {
   if (!profileHydrated.value) return;
   hydrateLearnedChatMessages();
   const conversationId = String(chatStore.currentConvId || '');
-  const messages = (chatStore.currentMessages || [])
-    .filter((message) => message.role === 'user' && typeof message.content === 'string')
+  const conversationMessages = chatStore.currentMessages || [];
+  const messages = conversationMessages
+    .map((message, index) => ({ message, index }))
+    .filter(({ message }) => message.role === 'user' && typeof message.content === 'string')
     .slice(-12);
   if (!conversationId || !messages.length) return;
-  const unseen = messages.filter((message) => {
-    const key = `${conversationId}:${message.id || `${message.createdAt || 0}:${String(message.content || '').length}`}`;
+  const messageKey = (message: typeof messages[number]['message']) => (
+    `${conversationId}:${message.id || `${message.createdAt || 0}:${String(message.content || '').length}`}`
+  );
+  const unseen = messages.filter(({ message }) => {
+    const key = messageKey(message);
     return !learnedChatMessageIds.has(key);
   });
   if (!unseen.length) return;
-  const keys = unseen.map((message) => (
-    `${conversationId}:${message.id || `${message.createdAt || 0}:${String(message.content || '').length}`}`
-  ));
+  const keys = unseen.map(({ message }) => messageKey(message));
 
   const original = careerProfile.value || emptyCareerProfile();
   let working = original;
   const changedFields = new Set<string>();
   const summaries: string[] = [];
-  for (const message of unseen) {
+  for (const { message, index } of unseen) {
     const content = String(message.content || '').trim();
     if (!content || isCareerSyntheticPrompt(content)) continue;
-    const extracted = extractCareerChatHints(content);
+    const previousAssistant = conversationMessages
+      .slice(0, index)
+      .reverse()
+      .find((item) => item.role === 'assistant' && typeof item.content === 'string');
+    const askedCareerQuestion = /目标岗位|想找什么|工作地点|目标城市|期望薪资|月薪|年薪|工作几年|工作经验|学历|职业经历|上一份工作|公司|岗位方向|行业/.test(
+      String(previousAssistant?.content || ''),
+    );
+    const extracted = extractCareerChatHints(content, {
+      forceCareerContext: askedCareerQuestion,
+    });
     if (!extracted.labels.length) continue;
     const merged = mergeCareerProfileFromChat(working, extracted.hints);
     if (!merged.changed) continue;
@@ -1130,6 +1185,16 @@ function openAiDiscovery(): void {
   void loadDiscovery();
 }
 
+function closeAiDiscovery(): void {
+  aiDiscoveryOpen.value = false;
+}
+
+function clearAiJobContext(): void {
+  aiContextJobId.value = '';
+  aiDiscoveryOpen.value = false;
+  persist();
+}
+
 function openDiscoveryFromFunnel(): void {
   setLead('career', 'ai');
   activeTab.value = 'jobs';
@@ -1259,6 +1324,7 @@ function useAiCollaboration(job: CareerFeedJob): void {
     return;
   }
   selectedJobId.value = targetId;
+  aiContextJobId.value = targetId;
   aiDiscoveryOpen.value = false;
   previewJob.value = null;
   activeTab.value = 'jobs';
@@ -1910,6 +1976,7 @@ async function addImportedJob(payload: { url: string; text: string; source: stri
   };
   jobs.value = [job, ...jobs.value];
   selectedJobId.value = id;
+  aiContextJobId.value = id;
   filter.value = 'all';
   query.value = '';
   importOpen.value = false;
@@ -1936,8 +2003,11 @@ function applySyncedJobs(incoming: CareerJob[]): void {
     }
   }
   jobs.value = [...byId.values()].sort((a, b) => b.score - a.score || (b.updatedAt || 0) - (a.updatedAt || 0));
-  if (!selectedJobId.value || !jobs.value.some((job) => job.id === selectedJobId.value)) {
+  if (!jobs.value.some((job) => job.id === selectedJobId.value)) {
     selectedJobId.value = jobs.value[0]?.id || '';
+  }
+  if (aiContextJobId.value && !jobs.value.some((job) => job.id === aiContextJobId.value)) {
+    aiContextJobId.value = '';
   }
   persist();
 }
@@ -2096,6 +2166,7 @@ async function clearCareerData(): Promise<void> {
   dueReminders.value = [];
   scheduledReminders.value = [];
   selectedJobId.value = '';
+  aiContextJobId.value = '';
   careerProfile.value = {
     headline: '',
     targetRoles: [],

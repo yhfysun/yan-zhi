@@ -19,6 +19,7 @@ const TAG_EDITOR = readFileSync(resolve(__dirname, '../components/career/CareerT
 const AI_RECOMMENDATIONS = readFileSync(resolve(__dirname, '../components/career/CareerAiRecommendations.vue'), 'utf8');
 const CHAT_PROFILE = readFileSync(resolve(__dirname, '../components/career/career-chat-profile.ts'), 'utf8');
 const SOURCES = readFileSync(resolve(__dirname, '../components/career/career-sources.ts'), 'utf8');
+const CAREER_SEED = readFileSync(resolve(ROOT, 'apps/server/src/plugins/career-mode/seed.ts'), 'utf8');
 const CSS = readFileSync(resolve(__dirname, '../components/career/career-workbench.css'), 'utf8');
 const MODE_SWITCH = readFileSync(resolve(__dirname, '../components/MobileModeSwitch.vue'), 'utf8');
 const DESKTOP_MODE_SWITCH = readFileSync(resolve(__dirname, '../components/workbench/ModeSwitcher.vue'), 'utf8');
@@ -141,6 +142,8 @@ describe('CareerWorkbench 双端模式', () => {
     expect(CHAT_PROFILE).toContain('locations');
     expect(CHAT_PROFILE).toContain('experiences');
     expect(CHAT_PROFILE).toContain('isCareerSyntheticPrompt');
+    expect(WORKBENCH).toContain('askedCareerQuestion');
+    expect(WORKBENCH).toContain('forceCareerContext');
   });
 
   it('lets AI proactively recommend suitable public jobs before users add them', () => {
@@ -153,6 +156,22 @@ describe('CareerWorkbench 双端模式', () => {
     expect(AI_RECOMMENDATIONS).toContain('AI 帮我筛选适合的岗位');
     expect(AI_RECOMMENDATIONS).toContain('加入漏斗');
     expect(AI_RECOMMENDATIONS).toContain('job.ai?.reason');
+  });
+
+  it('does not force a collaboration job and lets AI clarify ambiguous career goals', () => {
+    expect(WORKBENCH).not.toContain('协作岗位');
+    expect(WORKBENCH).not.toContain('career-ai-job-select');
+    expect(WORKBENCH).not.toContain('<select v-model="selectedJobId"');
+    expect(WORKBENCH).toContain("const aiContextJobId = ref('')");
+    expect(WORKBENCH).toContain('job.id === aiContextJobId.value');
+    expect(WORKBENCH).toContain('aiContextJob');
+    expect(WORKBENCH).toContain('直接说说你想找什么工作');
+    expect(WORKBENCH).toContain('目标岗位、地点、薪资或经历没说清也没关系，我会继续问');
+    expect(WORKBENCH).toContain('帮我找适合的工作');
+    expect(WORKBENCH).toContain('clearAiJobContext');
+    expect(CAREER_SEED).toContain('不要求用户先选择一个“协作岗位”');
+    expect(CAREER_SEED).toContain('ask_user');
+    expect(CAREER_SEED).toContain('1-3 个最关键的问题');
   });
 
   it('keeps career dialogs below the app title bar and scrolls their body internally', () => {

@@ -23,6 +23,11 @@ export interface CareerChatExtraction {
   labels: string[];
 }
 
+export interface CareerChatExtractOptions {
+  /** 上下文已确认在聊求职（例如上一条是 AI 的职业澄清问题）时，允许解析简短回答。 */
+  forceCareerContext?: boolean;
+}
+
 export interface CareerChatMergeResult {
   profile: CareerProfile;
   changed: boolean;
@@ -127,6 +132,14 @@ function extractTargetRoles(text: string, careerContext: boolean): string[] {
   for (const role of CAREER_ROLE_CATALOG) {
     if (source.includes(role)) chunks.push(role);
   }
+  if (!chunks.length && careerContext) {
+    for (const segment of source.split(/[、,，/|。；;\n]/)) {
+      const cleaned = normalizeRole(segment);
+      if (cleaned.length >= 2 && cleaned.length <= 20 && ROLE_HINT_PATTERN.test(cleaned)) {
+        chunks.push(cleaned);
+      }
+    }
+  }
   return uniqueStrings(
     chunks
       .map(normalizeRole)
@@ -196,6 +209,8 @@ function extractExperienceYears(text: string): number | undefined {
   if (direct) return Math.max(0, Math.min(60, Number(direct[1])));
   const labeled = text.match(/(?:工作年限|工作经验|从业经验|相关经验)\s*[:：]?\s*(\d{1,2})\s*年/);
   if (labeled) return Math.max(0, Math.min(60, Number(labeled[1])));
+  const bare = text.match(/^\s*(?:大概|约|差不多)?\s*(\d{1,2})\s*年(?:左右)?\s*$/);
+  if (bare) return Math.max(0, Math.min(60, Number(bare[1])));
   const general = text.match(
     /(\d{1,2})\s*年(?:以上)?(?:的)?(?:(?:工作|研发|开发|后端|前端|产品|运营|销售|设计|测试|算法|项目管理|相关)经验|经验)/,
   );
@@ -396,10 +411,29 @@ export function isCareerChatMessage(text: string): boolean {
     || (hasYears && CAREER_CITY_CATALOG.some((city) => value.includes(city)));
 }
 
-export function extractCareerChatHints(text: string): CareerChatExtraction {
+function hasCareerProfileSignal(text: string): boolean {
+  const value = String(text || '').trim();
+  if (!value || isCareerSyntheticPrompt(value)) return false;
+  if (isCareerChatMessage(value)) return true;
+  if (ROLE_HINT_PATTERN.test(value)) return true;
+  if (CAREER_CITY_CATALOG.some((city) => value.includes(city))) return true;
+  if (/\d+(?:\.\d+)?\s*(?:k|K|千|万|w|W)/.test(value)) return true;
+  if (/\d{1,2}\s*年|应届生|应届毕业/.test(value)) return true;
+  if (/博士|硕士|研究生|本科|学士|大专|专科/.test(value)) return true;
+  if (CAREER_SKILL_CATALOG.some((skill) => value.toLowerCase().includes(skill.toLowerCase()))) return true;
+  if (/远程|混合办公|现场办公|坐班|外包|出差|驻场/.test(value)) return true;
+  return /[在于][^，。；,\s]{2,24}?(?:公司|集团|科技|银行|研究院|工作室)?(?:担任|做|任|从事|负责|工作)/.test(value);
+}
+
+export function extractCareerChatHints(
+  text: string,
+  options: CareerChatExtractOptions = {},
+): CareerChatExtraction {
   const value = String(text || '').trim().slice(0, 8000);
-  if (!isCareerChatMessage(value)) return { hints: {}, labels: [] };
-  const careerContext = true;
+  const careerContext = options.forceCareerContext
+    ? Boolean(value && !isCareerSyntheticPrompt(value) && hasCareerProfileSignal(value))
+    : isCareerChatMessage(value);
+  if (!careerContext) return { hints: {}, labels: [] };
   const targetRoles = extractTargetRoles(value, careerContext);
   const locations = extractLocations(value, careerContext);
   const workModes = extractWorkModes(value, careerContext);
