@@ -1280,7 +1280,20 @@ export class LlmClient {
       }
     }
     const res = await this.fetchModels();
-    if (!res.ok) throw new Error(`拉取模型失败: ${res.status}`);
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      let detail = '';
+      try {
+        const j = JSON.parse(text);
+        detail = j?.error?.message || (typeof j?.error === 'string' ? j.error : '') || j?.message || j?.msg || '';
+      } catch {
+        detail = text.trim().slice(0, 300);
+      }
+      const msg = detail && /^上游/.test(detail)
+        ? detail
+        : `上游模型平台返回 ${res.status}${detail ? `：${detail}` : '（无具体原因，请检查 API Key 权限、余额、协议和 API URL）'}`;
+      throw new Error(msg);
+    }
     const data = await res.json();
     return (data.data || []).map((m: { id: string; type?: string }) => ({ id: m.id, type: m.type }));
   }

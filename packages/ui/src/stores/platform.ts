@@ -601,12 +601,13 @@ export const usePlatformStore = defineStore('platform', () => {
     }
   }
 
-  async function testPlatformConfig(config: { apiUrl: string; apiKey?: string; headers?: Record<string, string>; platformId?: string }) {
+  async function testPlatformConfig(config: { apiUrl: string; apiKey?: string; headers?: Record<string, string>; platformId?: string; protocol?: string }) {
     if (!config.apiUrl) return { ok: false, msg: 'API URL 必填' };
     const start = Date.now();
     try {
       const r = await api.post<any>('/llm/preview-models', {
-        apiUrl: config.apiUrl, apiKey: config.apiKey, headers: config.headers, platformId: config.platformId,
+        apiUrl: config.apiUrl, apiKey: config.apiKey, headers: config.headers,
+        platformId: config.platformId, protocol: config.protocol,
       });
       const ms = Date.now() - start;
       if ('error' in r) return { ok: false, msg: r.error, durationMs: ms };
@@ -618,11 +619,12 @@ export const usePlatformStore = defineStore('platform', () => {
     }
   }
 
-  async function fetchModelsPreview(config: { apiUrl: string; apiKey?: string; headers?: Record<string, string>; platformId?: string }) {
+  async function fetchModelsPreview(config: { apiUrl: string; apiKey?: string; headers?: Record<string, string>; platformId?: string; protocol?: string }) {
     if (!config.apiUrl) return { ok: false, models: [] as { id: string; type?: string }[], msg: 'API URL 必填' };
     try {
       const r = await api.post<any>('/llm/preview-models', {
-        apiUrl: config.apiUrl, apiKey: config.apiKey, headers: config.headers, platformId: config.platformId,
+        apiUrl: config.apiUrl, apiKey: config.apiKey, headers: config.headers,
+        platformId: config.platformId, protocol: config.protocol,
       });
       if ('error' in r) return { ok: false, models: [], msg: r.error };
       const data = r.data as any;

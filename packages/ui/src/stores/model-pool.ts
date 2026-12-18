@@ -74,13 +74,22 @@ export const useModelPoolStore = defineStore('modelPool', () => {
    */
   const allModels = ref<Model[]>([]);
   const modelsLoaded = ref(false);
+  let modelsInflight: Promise<void> | null = null;
 
   async function ensureModels(): Promise<void> {
-    if (modelsLoaded.value) return;
-    const r = await api.get<any>('/platforms/all-models');
-    if ('error' in r || !Array.isArray(r.data)) return;
-    allModels.value = (r.data as any[]).map(rowToModel);
-    modelsLoaded.value = true;
+    // ★ 不做永久缓存：每次打开选择器/候选池都重新向后端取全量清单（并发请求合并）。
+    //   前端不能直连 SQLite，/platforms/all-models 就是“每次从库里取最新”的入口；
+    //   此前「loaded 一次就永久跳过」会让平台里新增/拉取的模型在外部下拉里永远不出现
+    //   （用户实报：平台配置 5 个模型，外面下拉只有 1 个）。
+    if (!modelsInflight) {
+      modelsInflight = (async () => {
+        const r = await api.get<any>('/platforms/all-models');
+        if ('error' in r || !Array.isArray(r.data)) return;
+        allModels.value = (r.data as any[]).map(rowToModel);
+        modelsLoaded.value = true;
+      })().finally(() => { modelsInflight = null; });
+    }
+    return modelsInflight;
   }
 
   /** 读全局层 + 智能体平台层 + 生效池（一次 GET 全取回） */

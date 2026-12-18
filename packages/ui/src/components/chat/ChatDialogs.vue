@@ -129,7 +129,8 @@ async function cfgTest() {
   try {
     // 编辑态无明文 Key：带 platformId 让后端回退 Token 池轮换（与 Models.vue 同口径）
     const r = await platformStore.testPlatformConfig({
-      apiUrl: f.apiUrl.trim(), apiKey: f.apiKey.trim(), platformId: platformConfigEditId.value || undefined,
+      apiUrl: f.apiUrl.trim(), apiKey: f.apiKey.trim(), protocol: f.protocol,
+      platformId: platformConfigEditId.value || undefined,
     });
     cfgStatus.value = r.ok ? `${r.msg}（${r.durationMs}ms）` : r.msg;
     cfgStatusType.value = r.ok ? 'ok' : 'err';

@@ -121,7 +121,7 @@ async function testConnect() {
   testing.value = true;
   testMsg.value = '';
   try {
-    const r = await platformStore.testPlatformConfig({ apiUrl: form.apiUrl.trim(), apiKey: form.apiKey.trim() });
+    const r = await platformStore.testPlatformConfig({ apiUrl: form.apiUrl.trim(), apiKey: form.apiKey.trim(), protocol: form.protocol });
     testMsg.value = r.ok ? `✓ ${r.msg}（${r.durationMs}ms）` : `✗ ${r.msg}`;
   } finally {
     testing.value = false;

@@ -238,8 +238,9 @@ describe('候选池数据源 · 必须独立于 platformStore.models', () => {
     expect(src).toMatch(/allModels/);
     expect(src).toMatch(/ensureModels\s*\(/);
     expect(src).toMatch(/\/platforms\/all-models/);
-    // 幂等：已加载则直接返回，避免每次开弹窗都发请求
-    expect(src).toMatch(/if\s*\(\s*modelsLoaded\.value\s*\)\s*return/);
+    // 不做永久缓存：每次按需重拉（并发去重），否则平台新增模型后下拉永远停在旧清单
+    expect(src).not.toMatch(/if\s*\(\s*modelsLoaded\.value\s*\)\s*return/);
+    expect(src).toMatch(/if\s*\(\s*!modelsInflight\s*\)/);
   });
 
   it('★ 候选池 store 的第二层是 agentPlatform（应用级单例），不再按 platformId 存字典', () => {

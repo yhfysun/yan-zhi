@@ -134,6 +134,25 @@ function upstreamHeaders(p: any, apiKey: string, anthropic: boolean): Record<str
   return h;
 }
 
+/** 上游错误体形状各异（{error}/{message}/{error:{message}}/纯文本）→ 取一段可展示的具体原因。 */
+function upstreamErrorDetail(text: string): string {
+  const raw = String(text || '').trim();
+  if (!raw) return '';
+  try {
+    const v = JSON.parse(raw);
+    const candidates = [
+      v?.error?.message,
+      typeof v?.error === 'string' ? v.error : '',
+      v?.message,
+      v?.msg,
+      v?.detail,
+    ];
+    const first = candidates.find((x) => typeof x === 'string' && x.trim());
+    if (first) return String(first).trim().slice(0, 400);
+  } catch { /* 非 JSON，直接截断原文 */ }
+  return raw.slice(0, 400);
+}
+
 async function forward(
   upstream: Response,
   res: ExpressResponse,
@@ -673,8 +692,10 @@ router.get('/models', async (req: Request, res: ExpressResponse) => {
         if (attempt < MAX_RETRY - 1) { await upstream.text().catch(() => {}); continue; }
       }
       const text = await upstream.text().catch(() => '');
-      res.status(upstream.status).setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
-      res.send(text);
+      const detail = upstreamErrorDetail(text) || upstream.statusText || '';
+      res.status(upstream.status).json({
+        error: `上游模型平台返回 ${upstream.status}${detail ? `：${detail}` : '（无具体原因，请检查 API Key 权限、余额、协议和 API URL）'}`,
+      });
       return;
     }
     res.status(502).json({ error: '所有 Token 均不可用' });
@@ -684,13 +705,47 @@ router.get('/models', async (req: Request, res: ExpressResponse) => {
 });
 
 router.post('/preview-models', async (req: Request, res: ExpressResponse) => {
-  const { apiUrl, apiKey, headers, anthropic } = (req.body as any) || {};
-  if (!apiUrl) { res.status(400).json({ error: 'apiUrl 必填' }); return; }
+  const { apiUrl, apiKey, headers, anthropic, protocol, platformId } = (req.body as any) || {};
+  let storedPlatform: any = null;
+  if (platformId) {
+    storedPlatform = db.prepare(
+      'SELECT * FROM platform WHERE id = ? AND (user_id = ? OR is_public = 1)',
+    ).get(platformId, req.user!.userId) as any;
+  }
+  const effectiveApiUrl = String(apiUrl || storedPlatform?.api_url || '').trim();
+  if (!effectiveApiUrl) { res.status(400).json({ error: 'apiUrl 必填' }); return; }
+
+  // 编辑已有平台时表单里没有明文 Key：按 platformId 回退已保存 Token 池。
+  // 显式传入的 Key 优先级更高，兼容新增平台时的配置预览。
+  let effectiveKey = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (!effectiveKey && storedPlatform) {
+    effectiveKey = pickToken(storedPlatform.id)?.apiKey || fallbackKeyOf(storedPlatform) || '';
+  }
+  // 表单里的协议可能尚未保存：优先按本次请求的 protocol 选鉴权头，
+  // 否则测试切换协议时仍拿旧协议的 header 打新端点（讯飞 /v1 会 403）。
+  const effectiveProtocol = typeof protocol === 'string' && protocol
+    ? protocol
+    : storedPlatform?.protocol;
+  const useAnthropic = typeof anthropic === 'boolean'
+    ? anthropic
+    : effectiveProtocol === 'anthropic';
+
   // 鉴权头走唯一实现（P2 收敛；此前又手写了一份 anthropic-version）
-  const h = { ...buildProtocolHeaders(anthropic ? 'anthropic' : 'openai', apiKey || ''), ...(headers || {}) };
+  const h: Record<string, string> = buildProtocolHeaders(useAnthropic ? 'anthropic' : 'openai', effectiveKey);
+  if (storedPlatform?.headers_json) {
+    try { Object.assign(h, JSON.parse(storedPlatform.headers_json)); } catch {}
+  }
+  if (headers && typeof headers === 'object') Object.assign(h, headers);
   try {
-    const upstream = await fetch(resolveUpstreamUrl(String(apiUrl), 'models'), { headers: h });
+    const upstream = await fetch(resolveUpstreamUrl(effectiveApiUrl, 'models'), { headers: h });
     const text = await upstream.text().catch(() => '');
+    if (!upstream.ok) {
+      const detail = upstreamErrorDetail(text) || upstream.statusText || '';
+      res.status(upstream.status).json({
+        error: `上游模型平台返回 ${upstream.status}${detail ? `：${detail}` : '（无具体原因，请检查 API Key 权限、余额、协议和 API URL）'}`,
+      });
+      return;
+    }
     res.status(upstream.status).setHeader('Content-Type', upstream.headers.get('content-type') || 'application/json');
     res.send(text);
   } catch (e: any) {

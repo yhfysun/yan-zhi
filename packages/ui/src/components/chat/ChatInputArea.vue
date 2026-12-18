@@ -2019,9 +2019,9 @@ const poolEntries = ref<Array<{ modelId: string; platformId: string; platformNam
 const poolAgentKey = ref('');
 const poolAgentId = computed(() => agentStore.selectedAgent?.id || '');
 
-async function loadPoolForAgent(agentId: string) {
+async function loadPoolForAgent(agentId: string, force = false) {
   if (!agentId) { poolEntries.value = []; poolAgentKey.value = ''; return; }
-  if (poolAgentKey.value === agentId) return; // 同一智能体不重复拉（切模型不触发）
+  if (!force && poolAgentKey.value === agentId) return; // 切智能体才自动拉；打开下拉时 force 重拉
   poolAgentKey.value = agentId;
   try {
     const r = await api.get<any>(`/model-pools?agentId=${encodeURIComponent(agentId)}`);
@@ -2225,8 +2225,10 @@ watch([modelPopOpen, mobileModelPopOpen], ([desktopOpen, mobileOpen]) => {
   void platformStore.ensurePlatforms();
   void platformStore.ensureModels();
   // ★ 候选池全量清单独立预热：上面两条只管共享缓存，被单平台覆盖过的缓存救不回
-  //   另一个平台的条目；ensureModels 幂等（已加载直接返回），展开时补一次即可。
+  //   另一个平台的条目；ensureModels 每次展开都重新向后端取（并发去重），不永久缓存。
   void modelPoolStore.ensureModels();
+  // 生效池（含平台名/可见模型集合）同理：每次展开都强制重拉，避免停在旧快照。
+  if (poolAgentId.value) void loadPoolForAgent(poolAgentId.value, true);
   // 打开 → 定位到当前选中的模型。
   // ★ 必须 nextTick + 两帧 rAF：popover 内容是 Teleport 到 body 的、打开瞬间才挂载，
   //   nextTick 后 DOM 在，但布局（含 sticky 分组标题占位）要等一帧才稳定 ——

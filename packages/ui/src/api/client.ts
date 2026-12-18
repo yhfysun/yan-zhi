@@ -295,16 +295,32 @@ function isPluginRoute(path: string): boolean {
   return path.startsWith('/plugin/');
 }
 
-function friendlyHttpError(status: number, raw?: unknown): string {
-  if (raw && typeof raw === 'object' && typeof (raw as { message?: unknown }).message === 'string') {
-    return String((raw as { message: string }).message);
+/** 从本地/上游错误报文里尽量抠出人话：兼容 {error:'x'} / {message:'x'} / {error:{message:'x'}}。 */
+function httpErrorDetail(raw: unknown): string {
+  if (typeof raw === 'string') return raw.trim();
+  if (!raw || typeof raw !== 'object') return '';
+  const v = raw as Record<string, unknown>;
+  for (const key of ['message', 'msg', 'detail', 'error']) {
+    const x = v[key];
+    if (typeof x === 'string' && x.trim()) return x.trim();
+    if (x && typeof x === 'object' && typeof (x as { message?: unknown }).message === 'string') {
+      const m = String((x as { message: string }).message).trim();
+      if (m) return m;
+    }
   }
-  const text = typeof raw === 'string' ? raw.trim() : '';
-  if (status === 404 || /^HTTP\s*404\b/i.test(text)) {
-    return '当前后端缺少这个功能，请更新服务端或对应插件后重试。';
+  return '';
+}
+
+function friendlyHttpError(status: number, raw?: unknown): string {
+  const text = httpErrorDetail(raw);
+  if (status === 404) {
+    const low = text.toLowerCase();
+    if (text && !/^HTTP\s*404\b/i.test(text) && low !== 'not found' && low !== '404 not found') return text;
+    return '当前后端缺少这个功能（本地路由返回 404），请更新服务端或对应插件后重试。';
   }
   if (status === 401 || status === 403) {
-    return '当前操作没有权限，请检查登录状态和授权范围。';
+    if (text && !/^HTTP\s*\d+/i.test(text)) return text;
+    return `本地服务拒绝访问（HTTP ${status}）：请检查登录状态、授权码或当前账号权限。`;
   }
   if (status >= 500) {
     // 后端 5xx 通常会带具体原因（如 SQL/校验异常文本），优先透出真实信息，
@@ -394,7 +410,7 @@ async function fetchOnce<T>(
     // 本地模式已屏蔽鉴权，401 不再清 token 跳登录
     return {
       result: {
-        error: friendlyHttpError(res.status, (json as any).error),
+        error: friendlyHttpError(res.status, json),
         status: res.status,
         details: (json as any).data,
       },

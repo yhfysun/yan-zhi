@@ -119,3 +119,52 @@ describe('apiFetch · 后端不可达时的退避重试', () => {
     expect((r as any).error).toBe('NETWORK_UNREACHABLE');
   });
 });
+
+describe('apiFetch · 权限/404 错误必须说清是本地拦截还是上游平台拦截', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    (globalThis as any).fetch = originalFetch;
+  });
+
+  function jsonError(status: number, body: any) {
+    return async () => ({
+      ok: false,
+      status,
+      json: async () => body,
+    });
+  }
+
+  it('本地 401 的具体原因原样透出（如登录过期），不再吞成泛化“没有权限”', async () => {
+    mockFetchSequence([jsonError(401, { error: '未登录或登录已过期' })]);
+    const r = await apiFetch('/platforms');
+    expect((r as any).error).toBe('未登录或登录已过期');
+  });
+
+  it('上游模型平台的 403 原因原样透出，并带有“上游模型平台”来源标识', async () => {
+    mockFetchSequence([jsonError(403, { error: '上游模型平台返回 403：token 无模型列表权限' })]);
+    const r = await apiFetch('/llm/preview-models', { method: 'POST', body: '{}' });
+    expect((r as any).error).toBe('上游模型平台返回 403：token 无模型列表权限');
+    expect((r as any).error).not.toContain('本地服务拒绝访问');
+  });
+
+  it('只有本地 403 且没有任何原因时，才回退到“本地服务拒绝访问”', async () => {
+    mockFetchSequence([jsonError(403, {})]);
+    const r = await apiFetch('/platforms');
+    expect((r as any).error).toContain('本地服务拒绝访问');
+  });
+
+  it('上游模型平台 404 不被改写成“本地后端缺少功能”', async () => {
+    mockFetchSequence([jsonError(404, { error: '上游模型平台返回 404：no Route matched' })]);
+    const r = await apiFetch('/llm/preview-models', { method: 'POST', body: '{}' });
+    expect((r as any).error).toBe('上游模型平台返回 404：no Route matched');
+  });
+
+  it('兼容上游 {message} / {error:{message}} 报错形状', async () => {
+    mockFetchSequence([jsonError(403, { error: { message: 'insufficient permission' } })]);
+    const r = await apiFetch('/llm/preview-models', { method: 'POST', body: '{}' });
+    expect((r as any).error).toBe('insufficient permission');
+  });
+});

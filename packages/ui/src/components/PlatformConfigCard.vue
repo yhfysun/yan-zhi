@@ -138,7 +138,7 @@ async function testConnect() {
   }
   testing.value = true;
   try {
-    const r = await platformStore.testPlatformConfig({ apiUrl: form.apiUrl, apiKey: form.apiKey });
+    const r = await platformStore.testPlatformConfig({ apiUrl: form.apiUrl, apiKey: form.apiKey, protocol: form.protocol });
     if (r.ok) {
       ElMessage.success(`${r.msg}（${r.durationMs}ms）`);
     } else {

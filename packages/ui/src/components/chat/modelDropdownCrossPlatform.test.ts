@@ -47,6 +47,12 @@ describe('① 候选池分组反查必须用跨全平台清单', () => {
   it('★ 展开下拉时独立预热候选池全量清单（共享缓存被污染后救不回来）', () => {
     expect(code).toMatch(/void modelPoolStore\.ensureModels\(\)/);
   });
+
+  it('★ 每次展开下拉都强制重拉生效池（不能停在旧快照）', () => {
+    const fn = snippet(code, 'async function loadPoolForAgent', 1800);
+    expect(fn).toMatch(/async function loadPoolForAgent\(agentId: string,\s*force = false\)/);
+    expect(code).toMatch(/if\s*\(\s*poolAgentId\.value\s*\)\s*void\s+loadPoolForAgent\(poolAgentId\.value,\s*true\)/);
+  });
 });
 
 describe('② 「显示全部模型」的全量分组走同一份清单', () => {

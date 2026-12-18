@@ -572,7 +572,10 @@ async function testForm() {
   try {
     const firstKey = formKeys.value.find((k) => k.apiKey.trim())?.apiKey.trim() || '';
     // 编辑已有平台时表单里没有明文 Key：带 platformId 让后端回退 Token 池轮换
-    const r = await store.testPlatformConfig({ apiUrl: form.value.apiUrl, apiKey: firstKey, platformId: editingId.value || undefined });
+    const r = await store.testPlatformConfig({
+      apiUrl: form.value.apiUrl, apiKey: firstKey,
+      platformId: editingId.value || undefined, protocol: form.value.protocol,
+    });
     if (r.ok) {
       setStatus(`${r.msg}（${r.durationMs}ms）`, 'ok');
       ElMessage.success(r.msg);
@@ -592,7 +595,10 @@ async function testFormKey(k: { apiKey: string; label: string }, index: number) 
   testingFormKeyIndex.value = index;
   formStatus.value = '';
   try {
-    const r = await store.testPlatformConfig({ apiUrl: form.value.apiUrl, apiKey: key, platformId: editingId.value || undefined });
+    const r = await store.testPlatformConfig({
+      apiUrl: form.value.apiUrl, apiKey: key,
+      platformId: editingId.value || undefined, protocol: form.value.protocol,
+    });
     if (r.ok) {
       setStatus(`${r.msg}（${r.durationMs}ms）`, 'ok');
       ElMessage.success(r.msg);
@@ -615,7 +621,10 @@ async function fetchModels() {
   try {
     const firstKey = formKeys.value.find((k) => k.apiKey.trim())?.apiKey.trim() || '';
     // 同 testForm：编辑已有平台时无明文 Key，带 platformId 回退 Token 池
-    const r = await store.fetchModelsPreview({ apiUrl: form.value.apiUrl, apiKey: firstKey, platformId: editingId.value || undefined });
+    const r = await store.fetchModelsPreview({
+      apiUrl: form.value.apiUrl, apiKey: firstKey,
+      platformId: editingId.value || undefined, protocol: form.value.protocol,
+    });
     if (r.ok) {
       fetchedModels.value = r.models;
       checkedModelIds.value = r.models.map((m: { id: string }) => m.id);
