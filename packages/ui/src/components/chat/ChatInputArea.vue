@@ -320,7 +320,13 @@
              鼠标按下直接 return（详见 useLongPress 文件头）。 -->
       <div
         class="input-textarea-wrap"
+        :class="{ 'is-voice-hold-ready': voiceHoldReady }"
         v-on="bindLongPress(onInputLongPress)"
+        @pointerdown="onInputHoldStart"
+        @pointermove="onInputHoldMove"
+        @pointerup="onInputHoldEnd"
+        @pointercancel="onInputHoldCancel"
+        @touchmove="onInputTouchMove"
         @contextmenu="onInputContextMenu"
       >
         <el-input
@@ -356,6 +362,24 @@
           <span class="input-ghost-text">{{ nextSuggestion }}</span>
           <span class="input-ghost-key">Tab</span>
         </div>
+        <button
+          v-if="voiceHoldActive || voiceRecording"
+          type="button"
+          class="voice-hold-overlay"
+          :class="{ 'is-cancel': voiceHoldCancel, 'is-toggle': !voiceHoldActive }"
+          :disabled="voiceHoldActive"
+          role="status"
+          aria-live="polite"
+          @pointerdown.stop
+          @click.stop="onVoiceOverlayClick"
+        >
+          <span class="voice-hold-dot"><el-icon :size="14"><Microphone /></el-icon></span>
+          <span>
+            {{ voiceHoldActive
+              ? (voiceHoldCancel ? '松手取消' : '正在听，松开结束')
+              : '正在录音，点击结束' }}
+          </span>
+        </button>
       </div>
 
       <!-- 输入框长按菜单（移动端）。Teleport 到 body：输入区在收起态会被压成一行的
@@ -558,6 +582,21 @@
                     <div class="plus-menu-desc">{{ modesDesc }}</div>
                   </div>
                   <el-icon class="plus-menu-arrow"><ArrowRight /></el-icon>
+                </div>
+                <!-- 移动端工具条只保留高频主操作，语音入口收进 + 菜单，避免与模型/发送等按钮争宽。 -->
+                <div v-if="isMobileShell" class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(toggleVoiceInput)">
+                  <span class="plus-menu-ic"><el-icon><Microphone /></el-icon></span>
+                  <div class="plus-menu-info">
+                    <div class="plus-menu-label">{{ voiceRecording ? '停止语音输入' : voiceBusy ? '识别中…' : '语音输入' }}</div>
+                    <div class="plus-menu-desc">{{ voiceRecording ? '结束录音并转为文字' : '录音后转为文字填入输入框' }}</div>
+                  </div>
+                </div>
+                <div v-if="isMobileShell" class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(() => { void ilmPaste(); })">
+                  <span class="plus-menu-ic"><el-icon><DocumentCopy /></el-icon></span>
+                  <div class="plus-menu-info">
+                    <div class="plus-menu-label">粘贴</div>
+                    <div class="plus-menu-desc">从系统剪贴板填入输入框</div>
+                  </div>
                 </div>
                 <!-- 工具权限：窄屏不再单独占一个工具条按钮（用户拍板「权限放到加号按钮里面」），
                      桌面端工具条上仍保留独立的权限胶囊，此处是它的窄屏落点。
@@ -1013,21 +1052,12 @@
           <!-- 「新建任务」入口已收敛：只保留顶栏 ChatTopbar 与左侧栏任务树的「+」。
                此处原有一个 EditPen 圆钮，与顶栏同名同图标 → 一行工具条里两个完全相同的按钮，
                且加号菜单里还有第三处。输入框工具条至此只留「上下文/权限/模型/发送」四类主动作。 -->
-          <!-- 「新建任务」入口：用户 2026-08-21 明确要求移动端工具条保留它
-               （此前一轮按「只留顶栏 + 侧栏」删掉了，本轮按新口径加回移动端）。
-               ★ 只在移动端分支渲染：桌面端仍由顶栏 + 侧栏树承担，避免一排三个入口。 -->
-          <!-- 「新建任务」入口：移动端走下方 mobile-new-task-btn；桌面端在工具条同样给一个图标入口
-               （2026-10-04 用户要求输入框里要有新建任务图标）。 -->
+          <!-- 「新建任务」入口：桌面端在工具条给一个图标入口
+               （2026-10-04 用户要求输入框里要有新建任务图标）。
+               2026-12-18：移动端顶栏已有同功能图标、长按菜单也有入口，工具条不再重复摆一颗，
+               把宽度留给发送键与其余主操作。 -->
           <el-tooltip v-if="!isMobileShell" content="新建任务" placement="top">
             <el-button size="small" circle class="ctx-btn" @click="startNewChat()">
-              <el-icon><FolderAdd /></el-icon>
-            </el-button>
-          </el-tooltip>
-          <el-tooltip v-if="isMobileShell" content="新建任务" placement="top">
-            <el-button size="small" circle class="mobile-new-task-btn" @click="startNewChat()">
-              <!-- 用 FolderAdd 而非 EditPen/DocumentAdd：EditPen 是顶栏「新建任务」的图标，
-                   而顶栏是一个容器（Active 态下图标会落在胶囊底色里 → 视觉上仍像两个相同图标）。
-                   换 FolderAdd（"新建"语义，形状与 EditPen/DocumentAdd 都不同）彻底避开。 -->
               <el-icon><FolderAdd /></el-icon>
             </el-button>
           </el-tooltip>
@@ -1261,19 +1291,36 @@ const inputTooLong = computed(() => input.value.length > LONG_INPUT_THRESHOLD);
 // 转写结果先填入输入框由用户确认，不自动发送（避免半句被发出去）。
 const voiceBusy = ref(false);
 const voiceRecording = ref(false);
+const voiceHoldActive = ref(false);
+const voiceHoldCancel = ref(false);
 let voiceRecorder: MediaRecorder | null = null;
 let voiceChunks: Blob[] = [];
-async function toggleVoiceInput() {
+let voiceHoldRequested = false;
+let voiceDiscardOnStop = false;
+
+async function startVoiceInput(hold = false) {
   if (voiceBusy.value) return;
-  if (voiceRecording.value) { voiceRecorder?.stop(); return; }
+  if (voiceRecording.value) return;
+  voiceHoldRequested = hold;
+  voiceDiscardOnStop = false;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // 首次授权弹窗期间手指已经松开：拿到的流立刻释放，不偷偷录一段。
+    if (hold && !voiceHoldRequested) {
+      stream.getTracks().forEach((t) => t.stop());
+      voiceHoldActive.value = false;
+      return;
+    }
     voiceChunks = [];
     voiceRecorder = new MediaRecorder(stream);
     voiceRecorder.ondataavailable = (e) => { if (e.data.size) voiceChunks.push(e.data); };
     voiceRecorder.onstop = async () => {
       stream.getTracks().forEach((t) => t.stop());
       voiceRecording.value = false;
+      voiceHoldActive.value = false;
+      const discard = voiceDiscardOnStop;
+      voiceDiscardOnStop = false;
+      if (discard) return;
       const blob = new Blob(voiceChunks, { type: voiceRecorder?.mimeType || 'audio/webm' });
       if (blob.size < 2000) { ElMessage.warning('录音太短，请再说一次'); return; }
       voiceBusy.value = true;
@@ -1298,8 +1345,33 @@ async function toggleVoiceInput() {
     voiceRecorder.start();
     voiceRecording.value = true;
   } catch {
+    voiceHoldActive.value = false;
+    voiceHoldRequested = false;
     ElMessage.error('无法访问麦克风（请检查应用权限）');
   }
+}
+
+function stopVoiceInput(discard = false) {
+  voiceHoldRequested = false;
+  voiceDiscardOnStop = discard;
+  if (voiceRecorder && voiceRecorder.state !== 'inactive') {
+    voiceRecorder.stop();
+  }
+}
+
+async function toggleVoiceInput() {
+  if (voiceBusy.value) return;
+  if (voiceRecording.value) {
+    stopVoiceInput(false);
+    return;
+  }
+  voiceHoldActive.value = false;
+  voiceHoldCancel.value = false;
+  await startVoiceInput(false);
+}
+
+function onVoiceOverlayClick() {
+  if (!voiceHoldActive.value && voiceRecording.value) stopVoiceInput(false);
 }
 
 /**
@@ -1429,6 +1501,18 @@ const snipping = ref(false);
 // 与 App.vue / SideNav.vue 共用唯一判定：视口窄、Capacitor 原生平台、
 // Web 的 shell=mobile 预览都走同一口径，避免横屏预览仍按桌面 3 行高度计算。
 const isMobileShell = useMobileShell();
+const voiceHoldReady = computed(() => (
+  isMobileShell.value
+  && (
+    voiceHoldActive.value
+    || (
+      !inputFocused.value
+      && !String(input.value || '').trim()
+      && !voiceBusy.value
+      && !voiceRecording.value
+    )
+  )
+));
 
 /** 是否处于「已展开」态。聚焦即展开；失焦后**有内容则保持展开**（避免边打字边收）。 */
 const mobileExpanded = ref(false);
@@ -1536,6 +1620,103 @@ function onInputBlur(e: FocusEvent) {
 //   这两个高频动作也放进来（此前它们只在工具条上，收起态还看不见）。
 const inputMenu = reactive({ visible: false, x: 0, y: 0 });
 const hasInputText = computed(() => !!String(input.value || ''));
+const VOICE_HOLD_DELAY = 360;
+const VOICE_HOLD_MOVE_TOLERANCE = 10;
+const VOICE_HOLD_CANCEL_DISTANCE = 56;
+let voiceHoldTimer: ReturnType<typeof setTimeout> | null = null;
+let voiceHoldGesture = false;
+let voiceHoldTriggered = false;
+let voiceHoldMoved = false;
+let voiceHoldStartX = 0;
+let voiceHoldStartY = 0;
+
+function clearVoiceHoldTimer() {
+  if (voiceHoldTimer !== null) {
+    clearTimeout(voiceHoldTimer);
+    voiceHoldTimer = null;
+  }
+}
+
+/**
+ * 移动端空输入框且尚未聚焦：按住说话，松手转写；上滑超过阈值则松手取消。
+ * 已聚焦或已有文字时直接放行原生长按，继续走下面的复制/粘贴/发送菜单。
+ */
+function onInputHoldStart(e: PointerEvent) {
+  if (!isMobileShell.value || e.pointerType !== 'touch') return;
+  if (inputFocused.value || String(input.value || '').trim() || voiceBusy.value || voiceRecording.value) return;
+  e.preventDefault(); // 先别弹键盘，短按松手后再手动聚焦
+  try { (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId); } catch { /* 合成事件无 pointerId */ }
+  clearVoiceHoldTimer();
+  voiceHoldGesture = true;
+  voiceHoldTriggered = false;
+  voiceHoldMoved = false;
+  voiceHoldCancel.value = false;
+  voiceHoldStartX = e.clientX;
+  voiceHoldStartY = e.clientY;
+  voiceHoldTimer = setTimeout(() => {
+    voiceHoldTimer = null;
+    voiceHoldTriggered = true;
+    voiceHoldActive.value = true;
+    void startVoiceInput(true);
+  }, VOICE_HOLD_DELAY);
+}
+
+function onInputHoldMove(e: PointerEvent) {
+  if (e.pointerType !== 'touch' || !voiceHoldGesture) return;
+  e.preventDefault();
+  if (voiceHoldTimer !== null) {
+    if (
+      Math.abs(e.clientX - voiceHoldStartX) > VOICE_HOLD_MOVE_TOLERANCE
+      || Math.abs(e.clientY - voiceHoldStartY) > VOICE_HOLD_MOVE_TOLERANCE
+    ) {
+      voiceHoldMoved = true;
+      clearVoiceHoldTimer();
+    }
+    return;
+  }
+  if (!voiceHoldActive.value) return;
+  voiceHoldCancel.value = voiceHoldStartY - e.clientY >= VOICE_HOLD_CANCEL_DISTANCE;
+}
+
+function onInputTouchMove(e: TouchEvent) {
+  // 触屏长按语音需要接管纵向滑动（上滑取消）；非空输入不拦，避免影响正常选字/页面滚动。
+  if (voiceHoldGesture) e.preventDefault();
+}
+
+function finishInputHold(cancelled: boolean) {
+  if (!voiceHoldTriggered) {
+    clearVoiceHoldTimer();
+    voiceHoldGesture = false;
+    voiceHoldMoved = false;
+    voiceHoldCancel.value = false;
+    return;
+  }
+  const discard = cancelled || voiceHoldCancel.value;
+  voiceHoldGesture = false;
+  voiceHoldTriggered = false;
+  voiceHoldMoved = false;
+  voiceHoldCancel.value = false;
+  voiceHoldActive.value = false;
+  stopVoiceInput(discard);
+}
+
+function onInputHoldEnd(e: PointerEvent) {
+  if (e.pointerType !== 'touch' || !voiceHoldGesture) return;
+  const wasVoiceHold = voiceHoldTriggered;
+  const moved = voiceHoldMoved;
+  finishInputHold(false);
+  e.preventDefault();
+  // 短按（未进入长按语音）时补回焦点与键盘；手指移动过则不误弹键盘。
+  if (!wasVoiceHold && !moved && isMobileShell.value && !String(input.value || '').trim()) {
+    void nextTick(() => inputRef.value?.focus?.());
+  }
+}
+
+function onInputHoldCancel(e: PointerEvent) {
+  if (e.pointerType !== 'touch' || !voiceHoldGesture) return;
+  finishInputHold(true);
+}
+
 /** 能否提交 —— **唯一**判据：有内容（文字/文件/引用任一）且选了模型。
  *
  *  ★★★ 为什么不再看 sending / streaming（2026-10-10，用户实报）：
@@ -1565,8 +1746,13 @@ const canSubmit = computed(() => (
 function openInputMenu(x: number, y: number) {
   // 贴边收口：菜单宽约 132、高约 180（4 项 + 分隔线）
   const W = 138, H = 186;
+  const viewportH = window.visualViewport?.height || window.innerHeight;
+  const tabbarRect = document.querySelector('.tab-bar')?.getBoundingClientRect();
+  const tabbarReserve = isMobileShell.value && tabbarRect && tabbarRect.top < viewportH
+    ? Math.max(0, viewportH - tabbarRect.top)
+    : 0;
   inputMenu.x = Math.max(8, Math.min(x, window.innerWidth - W - 8));
-  inputMenu.y = Math.max(8, Math.min(y, window.innerHeight - H - 8));
+  inputMenu.y = Math.max(8, Math.min(y, viewportH - tabbarReserve - H - 8));
   inputMenu.visible = true;
   // ★ 记录打开时刻：长按是"松手前弹出"，松手后浏览器仍会补派发一次 click，
   //   它会落在刚渲染出来的遮罩上 → 菜单"刚弹出就被自己关掉"。
@@ -1583,6 +1769,8 @@ function onInputMenuLayerClick() {
 
 /** 长按输入框：弹出操作菜单（面板定位在手指位置，与右键菜单同形） */
 function onInputLongPress(ev: { clientX: number; clientY: number }) {
+  // 只有“未聚焦的空输入框”长按交给按住说话；进入输入态后长按仍弹复制/粘贴菜单。
+  if (isMobileShell.value && !inputFocused.value && !String(input.value || '').trim()) return;
   openInputMenu(ev.clientX, ev.clientY);
 }
 /** 触屏上若仍派发了 contextmenu，只拦系统菜单（已触发长按的不重复弹） */
@@ -3221,6 +3409,9 @@ async function syncPanicHotkey() {
   }
 }
 onBeforeUnmount(() => {
+  clearVoiceHoldTimer();
+  voiceHoldGesture = false;
+  stopVoiceInput(true);
   window.removeEventListener('dragend', onWindowDragEnd);
   window.removeEventListener('drop', onWindowDragEnd);
   window.removeEventListener('yz:clip-ai', consumeClipAiRequest);
@@ -3235,6 +3426,60 @@ onBeforeUnmount(() => {
    `.input-textarea .el-textarea__inner` 的 10px 12px / 14px / 1.6 逐项一致，
    否则灰字会比真实输入文字错开半个字。移动端不渲染（没有 Tab 键）。 */
 .input-textarea-wrap { position: relative; }
+.input-textarea-wrap.is-voice-hold-ready {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.input-textarea-wrap.is-voice-hold-ready textarea {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.voice-hold-overlay {
+  position: absolute;
+  inset: 4px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 12px;
+  border: 1px solid color-mix(in srgb, var(--color-primary, #3370ff) 35%, var(--color-border, transparent));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--color-surface, #fff) 94%, transparent);
+  color: var(--color-primary, #3370ff);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: default;
+  pointer-events: none;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+.voice-hold-overlay:disabled { opacity: 1; }
+.voice-hold-overlay.is-toggle { cursor: pointer; pointer-events: auto; }
+.voice-hold-overlay.is-cancel {
+  color: var(--color-text-secondary, #646a73);
+  border-color: var(--color-border, rgba(0, 0, 0, 0.08));
+}
+.voice-hold-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-primary, #3370ff) 12%, transparent);
+  animation: voice-hold-pulse 1.2s ease-in-out infinite;
+}
+.voice-hold-overlay.is-cancel .voice-hold-dot {
+  color: var(--color-text-secondary, #646a73);
+  background: color-mix(in srgb, var(--color-text-secondary, #646a73) 12%, transparent);
+  animation: none;
+}
+@keyframes voice-hold-pulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.92); opacity: 0.68; }
+}
 .input-ghost {
   position: absolute;
   inset: 0;

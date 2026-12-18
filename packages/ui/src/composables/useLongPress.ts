@@ -57,19 +57,18 @@ type CompatMouseEvent = MouseEvent & LongPressEvent;
 /**
  * 把原生 PointerEvent 适配成调用方期待的「带 clientX/clientY/target 的事件」。
  *
- * ★★★ 绝不能用 `Object.assign(e, {...})`（2026-09-26 实测踩到，代价很大）：
- *   原生事件的 `clientX` / `clientY` / `target` 都是**原型链上的只读 getter**，
- *   `Object.assign` 要对它们**赋值** → 抛
- *     `TypeError: Cannot set property clientX of #<MouseEvent> which has only a getter`
- *   → 定时器回调第一行就炸 → 表现为「长按毫无反应」。
- *   （原代码把它写在这句上，异常又被吞掉，所以查了很久。）
- *
- * 正解：`Object.create(e)` 建一个**以原事件为原型**的轻壳 ——
- *   只读属性照旧从原型链读取，不需要（也不应该）赋值；
- *   这样①不触碰 getter ②仍 instanceof ③preventDefault 等事件方法可用。
+ * 不直接改原生事件，也不再用 Object.create(e) 继承 DOM 事件：后者在真 Chromium 上
+ * 读取 clientX 等品牌检查 getter 时仍会报 Illegal invocation。这里在真实事件上读出
+ * 稳定字段，放进普通对象；菜单只需坐标与 target，方法则绑定回原事件。
  */
 function asCompatMouseEvent(e: PointerEvent): CompatMouseEvent {
-  return Object.create(e) as CompatMouseEvent;
+  return {
+    clientX: e.clientX,
+    clientY: e.clientY,
+    target: e.target,
+    preventDefault: e.preventDefault.bind(e),
+    stopPropagation: e.stopPropagation.bind(e),
+  } as unknown as CompatMouseEvent;
 }
 
 /**
@@ -123,9 +122,8 @@ export function bindLongPress(
         swallowClick = true;
         // 阻止默认：避免同时弹出系统的文本选择 / 图片保存菜单
         try { e.preventDefault(); } catch { /* 合成事件可能不可取消 */ }
-        // ★ 传给回调的是**事件壳**而非原事件：既有菜单函数形参写的是 `(e: MouseEvent)`，
-        //   而它们实际只用 clientX/clientY/target。这里用原型继承做形状对齐（详见
-        //   asCompatMouseEvent 注释：绝不能 Object.assign —— 会撞只读 getter 直接抛错）。
+        // ★ 传给回调的是拷贝坐标后的轻壳：既有菜单函数形参写的是 `(e: MouseEvent)`，
+        //   而它们实际只用 clientX/clientY/target（详见 asCompatMouseEvent 注释）。
         try {
           onLongPress(asCompatMouseEvent(e));
         } catch (err) {

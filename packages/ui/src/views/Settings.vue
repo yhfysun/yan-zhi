@@ -32,8 +32,8 @@
     <template v-else>
       <!-- 「设置」大标题已统一去掉（用户拍板）：tab 栏本身就是页头，标题只占一行高度；
            宠物 tab 此前就不显示标题，其余 tab 保持一致后高度也省出来了。 -->
-      <!-- 功能入口九宫格：移动端从「我」页直达通讯录/邮件等（这些不在底部 TabBar） -->
-      <div class="yz-quick-grid">
+      <!-- 功能入口九宫格只在非移动外壳首层显示；进入二级分组后不能再占内容区。 -->
+      <div v-if="!pageShell" class="yz-quick-grid">
         <button v-for="q in quickLinks" :key="q.path" class="yz-quick" @click="$router.push(q.path)">
           <span class="yz-quick-t">{{ q.label }}</span>
           <span class="yz-quick-d">{{ q.desc }}</span>
@@ -53,7 +53,10 @@
       <el-tabs
         v-model="tab"
         class="glass-tabs"
-        :class="{ 'is-pane': isPaneMode || (pageShell && !!mobileGroup) }"
+        :class="{
+          'is-pane': isPaneMode || (pageShell && !!mobileGroup),
+          'is-mobile-group': pageShell && !!mobileGroup,
+        }"
       >
       <el-tab-pane label="通用" name="general" lazy>
         <div class="settings-form">
@@ -480,32 +483,46 @@
           </template>
         </div>
       </el-tab-pane>
-      <!-- 模型/智能体/技能/工具在设置内嵌会高度塌陷整页空白（PageFrame 依赖路由高度），
-           改为跳转独立页面；这些能力均有专属路由，入口不丢。 -->
-      <!-- 模型/智能体/技能/工具均有独立路由（顶栏「更多」+ 侧栏「工作台」可达）。
-           桌面端不再在设置里放这 4 个「前往」tab（纯占位）；仅移动端 pane 模式保留（移动端它们是入口）。 -->
-      <el-tab-pane v-if="isPaneMode" label="模型服务" name="models" lazy>
-        <div class="settings-feature-pane settings-link-pane">
-          <p>模型平台与调用配额在独立页面管理（内嵌视图已下线）。</p>
-          <el-button type="primary" @click="$router.push('/models')">前往模型平台</el-button>
+      <!-- 独立管理页同时承接两种入口：直接 pane 子页，以及移动端“模型与智能 / 工具与连接”
+           分组内的子分页。后者之前沿用 isPaneMode 门控，条件为假导致整页空白。 -->
+      <el-tab-pane
+        v-if="isPaneMode || (pageShell && !!mobileGroup)"
+        label="模型服务"
+        name="models"
+        lazy
+      >
+        <div class="settings-feature-pane is-feature-models">
+          <ModelsPanel />
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="isPaneMode" label="智能体" name="agents" lazy>
-        <div class="settings-feature-pane settings-link-pane">
-          <p>智能体在独立页面管理（内嵌视图已下线）。</p>
-          <el-button type="primary" @click="$router.push('/agents')">前往智能体</el-button>
+      <el-tab-pane
+        v-if="isPaneMode || (pageShell && !!mobileGroup)"
+        label="智能体"
+        name="agents"
+        lazy
+      >
+        <div class="settings-feature-pane is-feature-agents">
+          <AgentsPanel />
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="isPaneMode" label="技能" name="skills" lazy>
-        <div class="settings-feature-pane settings-link-pane">
-          <p>Skill 技能在独立页面管理（内嵌视图已下线）。</p>
-          <el-button type="primary" @click="$router.push('/skills')">前往 Skill 商店</el-button>
+      <el-tab-pane
+        v-if="isPaneMode || (pageShell && !!mobileGroup)"
+        label="技能"
+        name="skills"
+        lazy
+      >
+        <div class="settings-feature-pane is-feature-skills">
+          <LocalSkillMarketPanel />
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="isPaneMode" label="工具与连接" name="tools" lazy>
-        <div class="settings-feature-pane settings-link-pane">
-          <p>工具、MCP 与连接在独立页面管理（内嵌视图已下线）。</p>
-          <el-button type="primary" @click="$router.push('/tools')">前往工具与连接</el-button>
+      <el-tab-pane
+        v-if="isPaneMode || (pageShell && !!mobileGroup)"
+        label="工具与连接"
+        name="tools"
+        lazy
+      >
+        <div class="settings-feature-pane is-feature-tools">
+          <ToolMarketPanel />
         </div>
       </el-tab-pane>
       <el-tab-pane label="皮肤" name="skin" lazy>
@@ -1047,7 +1064,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, defineAsyncComponent, onMounted, onBeforeUnmount, watch, type Component } from 'vue';
+import { ref, computed, defineAsyncComponent, defineComponent, h, onMounted, onBeforeUnmount, watch, type Component } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import QRCode from 'qrcode';
 import appPackage from '../../../../package.json';
@@ -1172,6 +1189,22 @@ import UserHooksPanel from '../components/settings/UserHooksPanel.vue';
 import M1CardWallet from '../components/learning/M1CardWallet.vue';
 import BrowserExtensionsPanel from '../components/settings/BrowserExtensionsPanel.vue';
 
+const SettingsFeatureLoading = defineComponent({
+  name: 'SettingsFeatureLoading',
+  render: () => h('div', { class: 'settings-feature-loading', role: 'status', 'aria-live': 'polite' }, [
+    h('span', { class: 'settings-feature-spinner', 'aria-hidden': 'true' }),
+    h('span', '正在加载管理页面…'),
+  ]),
+});
+const defineSettingsFeaturePanel = (loader: () => Promise<any>) => defineAsyncComponent({
+  loader,
+  loadingComponent: SettingsFeatureLoading,
+  delay: 0,
+});
+const ModelsPanel = defineSettingsFeaturePanel(() => import('./Models.vue'));
+const AgentsPanel = defineSettingsFeaturePanel(() => import('./Agents.vue'));
+const LocalSkillMarketPanel = defineSettingsFeaturePanel(() => import('./skill-market/LocalSkillMarket.vue'));
+const ToolMarketPanel = defineSettingsFeaturePanel(() => import('./ToolMarket.vue'));
 
 const settingsStore = useSettingsStore();
 const isElectronDesktop = isElectron;
@@ -2844,36 +2877,70 @@ onMounted(async () => {
 .page-title { margin-bottom: 24px; }
 .glass-tabs { background: var(--glass-bg); backdrop-filter: var(--glass-filter); border-radius: var(--radius-md); padding: 12px 16px 16px; }
 /* 分段胶囊 tab：去默认下划线，选中填色圆角，紧凑省高 */
-.glass-tabs :deep(.el-tabs__nav) { border: none; background: rgba(128,128,128,.10); border-radius: 12px; padding: 4px; gap: 2px; }
-.glass-tabs :deep(.el-tabs__nav-wrap::after) { display: none; }
-.glass-tabs :deep(.el-tabs__active-bar) { display: none; }
-.glass-tabs :deep(.el-tabs__header) { margin-bottom: 14px; }
-.glass-tabs :deep(.el-tabs__item) { border: none; height: auto; line-height: 1.2; padding: 7px 14px; border-radius: 9px; color: var(--color-text, #1c1f20); font-weight: 500; transition: background .15s, color .15s; }
-.glass-tabs :deep(.el-tabs__item:hover) { color: var(--color-primary, #4f6bff); background: rgba(128,128,128,.10); }
-.glass-tabs :deep(.el-tabs__item.is-active) { color: #fff; background: var(--color-primary, #4f6bff); }
+.glass-tabs > :deep(.el-tabs__header) { margin-bottom: 14px; }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__nav) { border: none; background: rgba(128,128,128,.10); border-radius: 12px; padding: 4px; gap: 2px; }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__nav-wrap::after) { display: none; }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__active-bar) { display: none; }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__item) { border: none; height: auto; line-height: 1.2; padding: 7px 14px; border-radius: 9px; color: var(--color-text, #1c1f20); font-weight: 500; transition: background .15s, color .15s; }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__item:hover) { color: var(--color-primary, #4f6bff); background: rgba(128,128,128,.10); }
+.glass-tabs > :deep(.el-tabs__header .el-tabs__item.is-active) { color: #fff; background: var(--color-primary, #4f6bff); }
 /* pane 模式（独立设置子页内嵌）：tab 头由子页导航承担，隐藏自身 tab 条 */
-.glass-tabs.is-pane :deep(.el-tabs__header) { display: none; }
-/* 设置页跳转式入口面板：内嵌管理视图已下线（整页布局嵌 tab 会高度塌陷成空白），
-   只留一句说明 + 跳独立页面的按钮。 */
+.glass-tabs.is-pane > :deep(.el-tabs__header) { display: none; }
 .settings-feature-pane {
   height: calc(100vh - 280px);
   min-height: 520px;
   max-height: 760px;
   overflow: hidden;
 }
-.settings-link-pane {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  color: var(--text-secondary, #888);
-  font-size: 13px;
-}
-.settings-link-pane p { margin: 0; }
 .settings-feature-pane :deep(.page-frame) { height: 100%; }
 .settings-feature-pane :deep(.pf-header) { padding: 0 0 12px; }
 .settings-feature-pane :deep(.pf-toolbar) { padding: 0 0 10px; }
+.settings-feature-pane :deep(.settings-feature-loading) {
+  height: 100%;
+  min-height: 280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+.settings-feature-pane :deep(.settings-feature-spinner) {
+  width: 16px;
+  height: 16px;
+  border: 2px solid color-mix(in srgb, var(--color-primary) 18%, transparent);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: settings-feature-spin .8s linear infinite;
+}
+@keyframes settings-feature-spin {
+  to { transform: rotate(360deg); }
+}
+/* 移动端设置分组内的真实管理页：外层分组标题 + 子分页已经承担页头，内嵌 PageFrame
+   只保留有操作意义的头部区域，避免“模型与智能 / 模型服务 / 模型平台管理”三层标题叠罗汉。 */
+.glass-tabs.is-mobile-group {
+  padding: 8px;
+}
+.glass-tabs.is-mobile-group .settings-feature-pane {
+  height: calc(100dvh - 208px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  min-height: 360px;
+  max-height: none;
+}
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-models :deep(.pf-heading),
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-agents :deep(.pf-heading .pf-text) {
+  display: none;
+}
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-models :deep(.pf-header) {
+  padding: 0 0 8px;
+  align-items: flex-end;
+}
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-skills :deep(.pf-header),
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-tools :deep(.pf-header) {
+  display: none;
+}
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-tools :deep(.pf-toolbar) {
+  display: none;
+}
 
 /* ===== 移动端首层分组入口列表 + 二级子页（spec「设置页双端布局」） =====
    仅移动外壳分支渲染这些类；行高 ≥44px 触控标准，样式全部走 token。 */
@@ -2954,21 +3021,21 @@ onMounted(async () => {
 @media (max-width: 767px) {
   .page-title { font-size: 18px; margin-bottom: 16px; }
   .glass-tabs { padding: 12px; }
-  .glass-tabs :deep(.el-tabs__header) { margin-bottom: 12px; }
+  .glass-tabs > :deep(.el-tabs__header) { margin-bottom: 12px; }
   /* ★ Task 10.4：窄屏 tab 由「横向滚动」改「多行平铺列表」——
      10 个 tab 横排必溢出，藏进横向滚动在触屏上等于不可发现（无箭头提示）。
      直接换行平铺：全部分区入口一眼可见，行高提到 44px 触控标准。
      滚动箭头/位移与激活下划线在换行布局下语义失效，一并停用。 */
-  .glass-tabs :deep(.el-tabs__nav-wrap)::after { display: none; }
-  .glass-tabs :deep(.el-tabs__nav-scroll) { overflow: visible; }
-  .glass-tabs :deep(.el-tabs__nav) {
+  .glass-tabs > :deep(.el-tabs__header .el-tabs__nav-wrap::after) { display: none; }
+  .glass-tabs > :deep(.el-tabs__header .el-tabs__nav-scroll) { overflow: visible; }
+  .glass-tabs > :deep(.el-tabs__header .el-tabs__nav) {
     flex-wrap: wrap;
     transform: none !important;
   }
-  .glass-tabs :deep(.el-tabs__nav-prev),
-  .glass-tabs :deep(.el-tabs__nav-next) { display: none; }
-  .glass-tabs :deep(.el-tabs__active-bar) { display: none; }
-  .glass-tabs :deep(.el-tabs__item) {
+  .glass-tabs > :deep(.el-tabs__header .el-tabs__nav-prev),
+  .glass-tabs > :deep(.el-tabs__header .el-tabs__nav-next) { display: none; }
+  .glass-tabs > :deep(.el-tabs__header .el-tabs__active-bar) { display: none; }
+  .glass-tabs > :deep(.el-tabs__header .el-tabs__item) {
     height: 44px; line-height: 44px;
     padding: 0 14px;
     white-space: nowrap;

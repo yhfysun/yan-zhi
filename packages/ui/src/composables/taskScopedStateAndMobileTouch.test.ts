@@ -292,18 +292,15 @@ describe('③ 移动端长按：消息操作排由长按露出（不再是 hover
     expect(LP, '★ 仍 import 了 vue 生命周期 API').not.toMatch(/import\s*\{[^}]*onBeforeUnmount[^}]*\}\s*from\s*'vue'/);
   });
 
-  it('★★★ 绝不能用 Object.assign 覆盖原生事件的只读 clientX（会抛错 → 长按无反应）', () => {
-    // 实测：`Object.assign(e, { clientX: ... })` → TypeError: Cannot set property clientX
-    // of #<MouseEvent> which has only a getter → 定时器回调第一行就炸。
-    // 这是本轮第二个真根因：函数在、绑上了，但整条链路静默失效。
+  it('★★★ 坐标适配不得污染/继承 DOM 事件对象（真 Chromium 会报 Illegal invocation）', () => {
     const fn = bodyOf(LP, 'export function bindLongPress');
     expect(fn, '★ 又用 Object.assign 改原生事件（clientX 是只读 getter，必抛错）')
       .not.toMatch(/Object\.assign\(\s*e\s*,/);
-    // 正向：必须用原型继承做形状适配
-    expect(LP, '★ 缺少 asCompatMouseEvent（原型继承适配）').toMatch(/function asCompatMouseEvent/);
+    expect(LP, '★ 缺少 asCompatMouseEvent（轻量适配）').toMatch(/function asCompatMouseEvent/);
     const adapter = bodyOf(LP, 'function asCompatMouseEvent');
-    expect(adapter, '★ asCompatMouseEvent 未用 Object.create 做原型继承')
-      .toMatch(/Object\.create\(\s*e\s*\)/);
+    expect(adapter, '★ asCompatMouseEvent 未从真实事件读取坐标').toMatch(/clientX\s*:\s*e\.clientX/);
+    expect(adapter, '★ 又在继承 DOM 事件对象（真 Chromium 读取 getter 会抛 Illegal invocation）')
+      .not.toMatch(/Object\.create\(\s*e\s*\)/);
     // 调用点必须走适配器
     expect(fn, '★ onLongPress 未经过 asCompatMouseEvent 适配')
       .toMatch(/onLongPress\(\s*asCompatMouseEvent\(/);

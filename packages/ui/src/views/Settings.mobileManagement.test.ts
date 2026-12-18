@@ -29,6 +29,19 @@ describe('移动设置 · 模型与智能管理入口', () => {
     expect(SOURCE).not.toContain('mobileGroup?.links');
   });
 
+  it('移动二级分组渲染真实管理面板，不再因 isPaneMode 误判成空白', () => {
+    expect(SOURCE).toMatch(/v-if="isPaneMode \|\| \(pageShell && !!mobileGroup\)"/);
+    for (const panel of ['ModelsPanel', 'AgentsPanel', 'LocalSkillMarketPanel', 'ToolMarketPanel']) {
+      expect(SOURCE).toContain(`<${panel} />`);
+    }
+    expect(SOURCE).toContain('is-mobile-group');
+    expect(SOURCE).not.toContain('settings-link-pane');
+  });
+
+  it('移动二级分组隐藏首层快捷宫格，避免设置子页重复铺入口', () => {
+    expect(SOURCE).toContain('<div v-if="!pageShell" class="yz-quick-grid">');
+  });
+
   it('三个管理页面未被 Capacitor 重功能路由名单拦截', () => {
     const blockedStart = ROUTER.indexOf('const MOBILE_BLOCKED_PATHS');
     const blocked = ROUTER.slice(blockedStart, ROUTER.indexOf(']);', blockedStart));

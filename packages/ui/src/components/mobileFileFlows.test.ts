@@ -127,7 +127,7 @@ describe('移动端任务运行中输入区密度', () => {
   });
 
   it('运行时输入框最多按两行展开，工具条同步收紧', () => {
-    expect(CHAT_CSS).toMatch(/\.input-area\.is-mobile-running \.input-textarea\.is-expanded \.el-textarea__inner\s*\{[^}]*1\.6em \* 2/);
+    expect(CHAT_CSS).toMatch(/\.input-area\.is-mobile-running \.input-textarea\.is-expanded \.el-textarea__inner\s*\{[^}]*22px \* 2/);
     expect(CHAT_CSS).toMatch(/\.input-area\.is-mobile-running \.input-toolbar\s*\{[^}]*min-height: 48px/);
   });
 });

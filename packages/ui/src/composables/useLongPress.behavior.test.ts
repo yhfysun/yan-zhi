@@ -106,31 +106,15 @@ describe('bindLongPress 行为：触屏长按真的会触发', () => {
     expect(cb).not.toHaveBeenCalled();
   });
 
-  it('★ 回调收到的是「以原事件为原型」的壳（能拿到坐标定位菜单）', () => {
+  it('★ 回调收到的是拷贝坐标的轻壳（真 Chromium 下读取坐标也不触发 Illegal invocation）', () => {
     let got: Record<string, unknown> | null = null;
-    let raw: Record<string, unknown> | null = null;
     const el = mount((e) => { got = e as Record<string, unknown>; });
-    // 记下原始事件，用来比对"壳确实继承了它"
-    document.addEventListener('pointerdown', (e) => { raw = e as unknown as Record<string, unknown>; }, { capture: true, once: true });
     el.dispatchEvent(pointer('pointerdown', { x: 137, y: 246 }));
     vi.advanceTimersByTime(510);
     expect(got).toBeTruthy();
-    expect(raw).toBeTruthy();
-
-    // ★★★ 核心：回调收到的必须是**以原事件为原型**的壳 —— 这样 clientX/clientY/target
-    //   照旧从原型链读取（真机上拿到的就是真实坐标），而**不是**自有属性。
-    //   历史坑：`Object.assign(e, { clientX })` 会创建自有属性并在赋值时撞只读 getter 抛错。
-    expect(Object.getPrototypeOf(got!), '★ 壳没有以原事件为原型（改用 Object.assign 覆盖了？）').toBe(raw);
-    for (const key of ['clientX', 'clientY', 'target']) {
-      expect(Object.getOwnPropertyDescriptor(got!, key),
-        `★ ${key} 成了壳的自有属性 —— 说明是被赋值覆盖的（Object.assign 的痕迹，真机会抛错）`).toBeUndefined();
-    }
-    // 正向：真值仍可从原型链读到（用 hasOwnProperty 探测避开 jsdom 的 WebIDL 品牌检查 ——
-    //   jsdom 对 `Object.create(event)` 的壳访问 clientX/target 会抛
-    //   "called on an object that is not a valid instance of MouseEvent"，
-    //   真实 Chrome 不会；这是 jsdom 实现限制，不是被测代码的问题。）
-    const proto = Object.getPrototypeOf(got!) as object;
-    expect(Object.getPrototypeOf(proto), '★ 原型链只有一层，应指向原事件的类原型').toBeTruthy();
+    expect(got!.clientX).toBe(137);
+    expect(got!.clientY).toBe(246);
+    expect(got!.target).toBeTruthy();
     // 事件方法可用（preventDefault 是长按里要调的）
     expect(typeof (got as unknown as { preventDefault?: unknown }).preventDefault,
       '★ 壳上拿不到 preventDefault').toBe('function');

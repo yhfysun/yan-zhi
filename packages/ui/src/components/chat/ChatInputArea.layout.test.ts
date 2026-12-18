@@ -60,4 +60,25 @@ describe('输入区布局 · 智能体下移 / 权限精简', () => {
     expect(CSS).toMatch(/\.input-agent-bar\s*\{[^}]*display:\s*inline-flex/);
     expect(CSS).not.toMatch(/\.input-agent-bar\s*\{[^}]*padding:\s*\d+px[^}]*\d+px\s+0/);
   });
+
+  it('★ 移动工具条保持单行：次级按钮缩小，发送键维持 44px，不再把按钮压叠或换行撑高', () => {
+    expect(CSS).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.input-toolbar\s*\{[^}]*flex-wrap:\s*nowrap/);
+    expect(CSS).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.toolbar-left\s*\{[^}]*flex:\s*0 0 auto/);
+    expect(CSS).not.toMatch(/@media \(max-width: 767px\)[\s\S]*?\.toolbar-right\s*\{[^}]*margin-left:\s*auto/);
+    expect(CSS).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.input-toolbar \.input-agent-bar \.agent-trigger,[\s\S]{0,180}width:\s*36px/);
+    expect(CSS).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.input-toolbar \.el-button\.is-circle\.send-btn\s*\{[^}]*width:\s*44px/);
+    expect(CSS).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.input-toolbar \.el-button\.is-circle\s*\{[^}]*width:\s*36px/);
+  });
+
+  it('★ 语音与新建入口不在移动工具条重复占位，但入口仍可达', () => {
+    expect(CSS).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.input-toolbar \.voice-input-btn\s*\{[^}]*display:\s*none/);
+    expect(CHAT).toMatch(/v-if="isMobileShell"[\s\S]{0,220}closePlus\(toggleVoiceInput\)/);
+    expect(CHAT).toMatch(/v-if="isMobileShell"[\s\S]{0,260}ilmPaste\(\)/);
+    expect(CHAT).not.toContain('class="mobile-new-task-btn"');
+    expect(CHAT).toContain('@pointerdown="onInputHoldStart"');
+    expect(CHAT).toContain('class="voice-hold-overlay"');
+    expect(CHAT).toContain('正在听，松开结束');
+    expect(CHAT).toContain('松手取消');
+    expect(CHAT).toMatch(/!inputFocused\.value[\s\S]{0,120}!String\(input\.value \|\| ''\)\.trim\(\)/);
+  });
 });

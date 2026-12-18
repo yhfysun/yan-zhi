@@ -159,6 +159,12 @@ describe('② 移动端输入框长按菜单：复制 / 粘贴 / 发送 / 新建
       .toMatch(/Date\.now\(\)\s*-\s*inputMenuOpenedAt\s*</);
   });
 
+  it('★ 移动端长按菜单位置必须避开底部 TabBar', () => {
+    const fn = CODE.slice(CODE.indexOf('function openInputMenu'));
+    expect(fn.slice(0, 900)).toContain("document.querySelector('.tab-bar')");
+    expect(fn.slice(0, 900)).toMatch(/viewportH\s*-\s*tabbarReserve\s*-\s*H/);
+  });
+
   it('★ 桌面端不得被改动：长按只认触屏，右键菜单只在移动壳里被拦', () => {
     const LP = read('composables/useLongPress.ts');
     expect(LP, '★ 长按未限定触屏').toMatch(/pointerType\s*!==\s*'touch'/);
@@ -175,6 +181,17 @@ describe('② 移动端输入框长按菜单：复制 / 粘贴 / 发送 / 新建
     expect(globalBlock, '★ 长按菜单样式没写在非 scoped 块（Teleport 后无样式）')
       .toMatch(/\.ilm-menu\s*\{/);
     expect(globalBlock, '★ 缺少遮罩层样式').toMatch(/\.ilm-layer\s*\{/);
+  });
+
+  it('★ 空输入框长按改为按住说话；已有文字仍保留操作菜单', () => {
+    expect(CODE).toContain('@pointerdown="onInputHoldStart"');
+    expect(CODE).toContain('@pointermove="onInputHoldMove"');
+    expect(CODE).toContain('@pointerup="onInputHoldEnd"');
+    expect(CODE).toContain('@pointercancel="onInputHoldCancel"');
+    expect(CODE).toContain('VOICE_HOLD_DELAY');
+    expect(CODE).toMatch(/function onInputLongPress[\s\S]{0,220}?if \(isMobileShell\.value && !inputFocused\.value && !String\(input\.value \|\| ''\)\.trim\(\)\) return/);
+    expect(CODE).toMatch(/function onInputHoldMove[\s\S]{0,500}?voiceHoldCancel\.value\s*=\s*voiceHoldStartY\s*-\s*e\.clientY\s*>=\s*VOICE_HOLD_CANCEL_DISTANCE/);
+    expect(CODE).toContain('class="voice-hold-overlay"');
   });
 });
 
@@ -197,7 +214,7 @@ describe('③ 移动端收起态单行高度：压到紧凑', () => {
 
   it('★ 展开态高度不得被误改（仍是 3 行起）', () => {
     const b = blockOf(CSS, '.input-textarea.is-expanded .el-textarea__inner');
-    expect(b, '★ 展开态高度被改动（应保持 3 行）').toMatch(/calc\(1\.6em\s*\*\s*3\s*\+\s*20px\)/);
+    expect(b, '★ 展开态高度被改动（应保持 3 行）').toMatch(/calc\(22px\s*\*\s*3\s*\+\s*20px\)/);
   });
 
   it('★ 两态都必须仍有显式 height !important（autosize 会被 placeholder 顶高）', () => {

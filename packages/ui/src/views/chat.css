@@ -2992,12 +2992,39 @@
 
 @media (max-width: 767px) {
   .input-toolbar {
+    flex-wrap: nowrap;
     min-height: 54px;
     padding: 4px 4px 6px;
   }
-  .input-toolbar .el-button.is-circle,
-  .input-toolbar .mobile-new-task-btn,
-  .input-toolbar .send-btn {
+  /* 不能继续让 toolbar-left 以 min-width:0 吃掉自身宽度，也不能靠换行把输入框撑高。
+     移动端只保留必要主操作：其余按钮缩到 36px；发送键保持 44px 不变。新建任务由顶栏
+     与长按菜单承担，语音入口收进 + 菜单，因此 320px 宽度下也能稳定单行排开。 */
+  .toolbar-left {
+    flex: 0 0 auto;
+    max-width: 100%;
+  }
+  .toolbar-mobile-selects {
+    margin-left: auto;
+  }
+  .input-toolbar .voice-input-btn {
+    display: none;
+  }
+  .input-toolbar .input-agent-bar .agent-trigger,
+  .input-toolbar .input-agent-bar .mode-team-trigger {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    padding: 0;
+    justify-content: center;
+    max-width: none;
+  }
+  .input-toolbar .el-button.is-circle {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    font-size: 16px;
+  }
+  .input-toolbar .el-button.is-circle.send-btn {
     width: 44px;
     height: 44px;
     min-width: 44px;
@@ -3008,9 +3035,9 @@
     height: 44px;
   }
   .input-toolbar .model-select-btn {
-    width: 44px;
-    height: 44px;
-    min-height: 44px;
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
     padding: 0;
     justify-content: center;
     border-radius: 50%;

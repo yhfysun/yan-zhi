@@ -41,11 +41,15 @@ describe('设置弹窗迁移到独立设置页', () => {
   });
 
   it('旧的独立管理视图复用原组件，不重写表单和操作逻辑', () => {
-    expect(settings).toContain("defineAsyncComponent(() => import('./Models.vue'))");
-    expect(settings).toContain("defineAsyncComponent(() => import('./Agents.vue'))");
-    expect(settings).toContain("defineAsyncComponent(() => import('./skill-market/LocalSkillMarket.vue'))");
-    expect(settings).toContain("defineAsyncComponent(() => import('./ToolMarket.vue'))");
-    expect(settings).toContain('<div class="settings-feature-pane">');
+    for (const file of ['Models.vue', 'Agents.vue', 'skill-market/LocalSkillMarket.vue', 'ToolMarket.vue']) {
+      expect(settings, `设置内未懒加载真实管理页: ${file}`).toContain(`import('./${file}')`);
+    }
+    expect(settings).toContain('loadingComponent: SettingsFeatureLoading');
+    expect(settings).toContain('delay: 0');
+    expect(settings).toMatch(/class="settings-feature-pane/);
+    for (const panel of ['ModelsPanel', 'AgentsPanel', 'LocalSkillMarketPanel', 'ToolMarketPanel']) {
+      expect(settings, `设置内未渲染真实管理组件: ${panel}`).toContain(`<${panel} />`);
+    }
   });
 
   it('管理页顶部操作与表单按钮随组件一起迁移', () => {
