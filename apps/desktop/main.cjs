@@ -2661,6 +2661,10 @@ function createWindow() {
   // webview 引擎：guest 安全加固 —— 无论渲染层怎么声明，guest 一律无 node 集成 + 上下文隔离 +
   // 不加载任何 preload。外部网页永远拿不到 Node 能力与本地文件访问。
   mainWindow.webContents.on('will-attach-webview', (event, webPreferences) => {
+    const partition = String(webPreferences.partition || 'persist:browser-view');
+    if (partition.startsWith('persist:')) {
+      try { installBrowserDownloadHandler(session.fromPartition(partition)); } catch { /* 分区初始化失败时交给 Electron */ }
+    }
     webPreferences.nodeIntegration = false;
     webPreferences.contextIsolation = true;
     webPreferences.nodeIntegrationInWorker = false;

@@ -3,6 +3,11 @@
     <!-- ===== 最左侧竖条：两种形态统一（用户拍板 2026-09-16：AI 模式也要有全部菜单）=====
          任务 + 资源管理器 + 搜索 + Git + 运行 + 控制台 + 插件 + 开发环境 -->
     <div class="csb-bar">
+      <el-tooltip content="任务工作区" placement="right" :show-after="300">
+        <button class="csb-act" :class="{ on: leadTab === 'workcell' }" @click="leadTab = 'workcell'">
+          <el-icon :size="17"><Collection /></el-icon>
+        </button>
+      </el-tooltip>
       <el-tooltip content="任务" placement="right" :show-after="300">
         <button class="csb-act" :class="{ on: leadTab === 'task' }" @click="leadTab = 'task'">
           <el-icon :size="17"><ChatDotRound /></el-icon>
@@ -65,6 +70,7 @@
     <!-- ===== 内容列：单面板，由竖条切换 ===== -->
     <div class="csb-col">
       <div class="csb-panel">
+        <AgentWorkcellsPanel v-show="leadTab === 'workcell'" :active="leadTab === 'workcell'" />
         <TaskListSection v-show="leadTab === 'task'" :space-id="code.projectSpaceId" />
         <ExplorerPanel v-show="leadTab === 'file' && view === 'explorer'" @pick-dir="emit('pick-dir')" @scope-search="onScopeSearch" />
         <FileSearchPanel
@@ -141,7 +147,7 @@
 <script setup lang="ts">
 import { computed, ref, nextTick, onMounted, watch, defineAsyncComponent, type Component } from 'vue';
 import { ElMessage } from 'element-plus';
-import { Files, Search, Share, Aim, Setting, Monitor, Box, ChatDotRound, View, Connection } from '@element-plus/icons-vue';
+import { Files, Search, Share, Aim, Setting, Monitor, Box, ChatDotRound, View, Connection, Collection } from '@element-plus/icons-vue';
 import { useCodeStore, type SidebarView } from '../../stores/code';
 import { usePluginStore } from '../../stores/plugin';
 import { useGitStore } from '../../stores/git';
@@ -151,6 +157,7 @@ import FileSearchPanel from './panels/FileSearchPanel.vue';
 import RunDebugPanel from './panels/RunDebugPanel.vue';
 import CodeGraphPanel from './panels/CodeGraphPanel.vue';
 import AiChangesReviewPanel from './panels/AiChangesReviewPanel.vue';
+import AgentWorkcellsPanel from './panels/AgentWorkcellsPanel.vue';
 import ChatGitPanel from '../chat/ChatGitPanel.vue';
 import GitDiffViewer from '../chat/GitDiffViewer.vue';
 import { resolvePluginComponent } from '../../plugin-component-registry';
@@ -165,7 +172,7 @@ const pluginStore = usePluginStore();
  * 左栏选中项：task = 任务列表；file = 文件类面板（由 view 决定具体哪个）。
  * 两种形态统一走这一条竖条（用户拍板 2026-09-16）。
  */
-const leadTab = ref<'task' | 'file'>('file');
+const leadTab = ref<'workcell' | 'task' | 'file'>('file');
 
 /** 点文件类图标：切到文件面板并定位到对应视图 */
 function openFileView(v: SidebarView) {

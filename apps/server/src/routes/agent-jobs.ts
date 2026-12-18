@@ -111,9 +111,10 @@ router.post('/:id/runs', (req, res) => {
     const body = req.body || {};
     const feedback = String(body.feedback || body.instruction || '').trim();
     const profile = requestExecutionProfile(req);
+    const opts = { freshWorktree: body.freshWorktree === true || body.fresh === true };
     const result = body.retryOnly
-      ? retryAgentJob(userIdOf(req), req.params.id, feedback, workspaceIdOf(req), profile)
-      : requestAgentJobChanges(userIdOf(req), req.params.id, feedback, workspaceIdOf(req), profile);
+      ? retryAgentJob(userIdOf(req), req.params.id, feedback, workspaceIdOf(req), profile, opts)
+      : requestAgentJobChanges(userIdOf(req), req.params.id, feedback, workspaceIdOf(req), profile, opts);
     res.json({ data: result });
   } catch (error) {
     fail(res, error);
@@ -143,6 +144,7 @@ router.post('/:id/request-changes', (req, res) => {
         String(req.body?.feedback || req.body?.reason || ''),
         workspaceIdOf(req),
         requestExecutionProfile(req),
+        { freshWorktree: req.body?.freshWorktree === true || req.body?.fresh === true },
       ),
     });
   } catch (error) {

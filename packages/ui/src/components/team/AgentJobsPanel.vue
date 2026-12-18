@@ -242,6 +242,9 @@
             <el-button size="small" :loading="acting" @click="makeSkillDraft">沉淀为 Skill 草稿</el-button>
             <el-button size="small" :loading="acting" @click="openHumanTask">转成人员待办</el-button>
           </div>
+          <el-checkbox v-if="detail.job.workcell_id" v-model="freshWorktree">
+            在全新任务工作区从原基线重做
+          </el-checkbox>
         </section>
 
         <section v-if="detail.job.status === 'completed'" class="ajp-detail-section">
@@ -323,6 +326,7 @@ const humanTaskOpen = ref(false);
 const detail = ref<AgentJobDetail | null>(null);
 const selectedRunId = ref('');
 const feedback = ref('');
+const freshWorktree = ref(false);
 const liveMessage = ref('');
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -591,12 +595,18 @@ async function requestChanges() {
   }
   acting.value = true;
   try {
-    const result = await agentJobsApi.requestChanges(detail.value.job.id, feedback.value.trim());
+    const result = await agentJobsApi.requestChanges(
+      detail.value.job.id,
+      feedback.value.trim(),
+      false,
+      freshWorktree.value,
+    );
     if ('error' in result) {
       ElMessage.error(result.error);
       return;
     }
     feedback.value = '';
+    freshWorktree.value = false;
     ElMessage.success('已创建新的执行尝试');
     await loadDetail(detail.value.job.id);
     await loadJobs();

@@ -80,6 +80,7 @@ import agentTeamRoutes from './routes/agent-teams.js';
 import selfEvolutionRoutes from './routes/self-evolution.js';
 import runtimeContextRoutes from './routes/runtime-context.js';
 import agentJobRoutes from './routes/agent-jobs.js';
+import workcellRoutes from './routes/workcells.js';
 import contextPreviewRoutes from './routes/context-preview.js';
 import crossSessionSearchRoutes from './routes/cross-session-search.js';
 import sceneConfigRoutes from './routes/scene-configs.js';
@@ -593,6 +594,7 @@ app.use('/api/self-evolution', requireLocalHostSurface);
 app.use('/api/self-evolution', selfEvolutionRoutes);
 app.use('/api/runtime-context', runtimeContextRoutes);
 app.use('/api/agent-jobs', agentJobRoutes);
+app.use('/api/workcells', workcellRoutes);
 app.use('/api/context-preview', contextPreviewRoutes);
 app.use('/api/cross-session-search', crossSessionSearchRoutes);
 // 场景（模式）配置：动态创建「模式」= 智能体 + skill 关键词 + 场景提示词（2026-10-12）

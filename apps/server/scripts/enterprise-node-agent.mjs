@@ -16,7 +16,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRuntimeWsChannel } from './enterprise-node-ws.mjs';
-import { cancelCliAgentTask, executeCliAgentTask } from './agent-cli-runtime.mjs';
+import {
+  cancelCliAgentTask,
+  cleanupCliWorktreeOnNode,
+  controlWorktreeServiceOnNode,
+  executeCliAgentTask,
+  restoreCliWorktreeCheckpoint,
+  runWorktreeVerifyOnNode,
+} from './agent-cli-runtime.mjs';
 import { probeCliProviders } from './agent-cli-providers.mjs';
 
 // 容器生命周期收口在 .cjs 纯模块里：本文件与 server 测试都 require 同一份实现。
@@ -262,6 +269,55 @@ async function executeTask(task) {
         root: ROOT,
         emit: (kind, payload) => events.send(kind, payload),
       });
+    }
+    else if (task.kind === 'workcell_restore') {
+      const payload = task.payload || {};
+      result = {
+        state: 'completed',
+        result: await restoreCliWorktreeCheckpoint({
+          workdir: payload.workdir,
+          root: ROOT,
+          commitSha: payload.commitSha,
+        }),
+      };
+    }
+    else if (task.kind === 'workcell_verify') {
+      const payload = task.payload || {};
+      result = {
+        state: 'completed',
+        result: await runWorktreeVerifyOnNode({
+          workdir: payload.workdir,
+          root: ROOT,
+          env: payload.env || {},
+        }),
+      };
+    }
+    else if (task.kind === 'workcell_service') {
+      const payload = task.payload || {};
+      result = {
+        state: 'completed',
+        result: await controlWorktreeServiceOnNode({
+          workdir: payload.workdir,
+          root: ROOT,
+          name: payload.name,
+          action: payload.action,
+          port: payload.port,
+          env: payload.env || {},
+        }),
+      };
+    }
+    else if (task.kind === 'workcell_cleanup') {
+      const payload = task.payload || {};
+      result = {
+        state: 'completed',
+        result: await cleanupCliWorktreeOnNode({
+          workdir: payload.workdir,
+          repoRoot: payload.repoRoot,
+          root: ROOT,
+          branch: payload.branch,
+          keepBranch: payload.keepBranch === true,
+        }),
+      };
     }
     else result = await executeCommand(task, events);
     await events.close();

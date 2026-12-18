@@ -52,15 +52,15 @@ export type WorkcellStatus =
  */
 const WORKCELL_TRANSITIONS: Record<WorkcellStatus, WorkcellStatus[]> = {
   requested: ['creating', 'failed', 'cleaned'],
-  creating: ['ready', 'failed', 'cleaned'],
+  creating: ['ready', 'running', 'failed', 'cleaned'],
   ready: ['running', 'failed', 'cleaned'],
   running: ['verifying', 'failed', 'cleaned'],
   verifying: ['review_pending', 'failed', 'rejected', 'cleaned'],
-  review_pending: ['merge_pending', 'rejected', 'failed', 'verifying', 'cleaned'],
+  review_pending: ['running', 'merge_pending', 'rejected', 'failed', 'verifying', 'cleaned'],
   merge_pending: ['merged', 'rejected', 'failed', 'cleaned'],
   merged: ['cleaned'],
   rejected: ['cleaned'],
-  failed: ['cleaned'],
+  failed: ['creating', 'running', 'cleaned'],
   cleaned: [],
   // ★ unknown 也允许走向 cleaned：重启回收把中间态标记成 unknown 后，
   //   用户确认现场后仍需能清理掉这个 worktree 与分支。
@@ -85,7 +85,7 @@ export function nextWorkcellStatus(from: WorkcellStatus, to: WorkcellStatus): Wo
 
 /** 终态集合：这些状态不再自动流转 */
 export function isTerminalWorkcellStatus(status: WorkcellStatus): boolean {
-  return status === 'merged' || status === 'rejected' || status === 'failed'
+  return status === 'merged' || status === 'rejected'
     || status === 'cleaned' || status === 'unknown';
 }
 

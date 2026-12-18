@@ -81,9 +81,20 @@ function browserStoreSetup() {
   /** 样式微调外部请求（2026-12-15）：dev 右栏头部/办公右栏 tab 条的一级按钮点击后 +1，
    *  BrowserPanel watch 到递增即直开样式批注模式（面板托管在 App 根层，跨组件只能走共享状态）。 */
   const styleTweakRequest = ref(0);
+  const browserPartition = ref('persist:browser-view');
+  try {
+    const saved = localStorage.getItem('yz:browser:partition');
+    if (saved?.startsWith('persist:')) browserPartition.value = saved;
+  } catch { /* 隐私模式忽略 */ }
+  function setBrowserPartition(partition: string): void {
+    const next = String(partition || '').startsWith('persist:') ? partition : 'persist:browser-view';
+    browserPartition.value = next;
+    try { localStorage.setItem('yz:browser:partition', next); } catch { /* ignore */ }
+  }
   return {
     tabs, activeTabId, urlInput, history, histIndex, pageZoom,
     electronCanBack, electronCanForward, loading, annotations, annotationActive, styleTweakRequest,
+    browserPartition, setBrowserPartition,
   };
 }
 

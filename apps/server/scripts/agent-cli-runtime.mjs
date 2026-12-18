@@ -9,12 +9,15 @@
  */
 import { execFile, spawn } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { connect } from 'node:net';
 import { buildProviderLaunch, extractAssistantTextFromEvent, extractUsageFromEvent, getProviderSpec } from './agent-cli-providers.mjs';
 
 const MAX_CAPTURE_BYTES = 2 * 1024 * 1024;
 const MAX_DIFF_CHARS = 512 * 1024;
 const running = new Map();
+const runningServices = new Map();
 
 function sanitizeSegment(value) {
   return String(value || '').replace(/[^A-Za-z0-9._-]/g, '').slice(0, 80) || 'run';
@@ -51,8 +54,8 @@ function execFileAsync(command, args, options = {}) {
   });
 }
 
-async function git(repo, args, timeoutMs = 120_000) {
-  return execFileAsync('git', ['-C', repo, ...args], { cwd: repo, timeoutMs });
+async function git(repo, args, timeoutMs = 120_000, env = process.env) {
+  return execFileAsync('git', ['-C', repo, ...args], { cwd: repo, timeoutMs, env });
 }
 
 async function prepareRunDirectory(payload, runId, root) {
@@ -72,14 +75,333 @@ async function prepareRunDirectory(payload, runId, root) {
   const base = String(payload.baseRevision || '').trim()
     || (await git(resolvedRepo, ['rev-parse', 'HEAD'], 10_000)).stdout.trim();
   if (!base) throw new Error('无法解析仓库基线 commit');
-  const branch = `yz/agent-${sanitizeSegment(runId)}`;
-  const workdir = safeChild(root, 'workcells', sanitizeSegment(runId));
+  const stableKey = String(payload.workcellId || payload.workcellKey || '').trim();
+  const cellKey = sanitizeSegment(stableKey || runId);
+  const branch = stableKey ? `yz/job-${cellKey}` : `yz/agent-${cellKey}`;
+  const workdir = safeChild(root, 'workcells', cellKey);
+  if (fs.existsSync(workdir)) {
+    const probe = await git(workdir, ['rev-parse', '--is-inside-work-tree'], 10_000);
+    if (!probe.ok || probe.stdout.trim() !== 'true') {
+      throw new Error(`任务工作区目录已存在但不是 Git worktree：${workdir}`);
+    }
+    const actualBranch = await git(workdir, ['rev-parse', '--abbrev-ref', 'HEAD'], 10_000);
+    return {
+      workdir,
+      repoRoot: resolvedRepo,
+      baseRevision: base,
+      branch: actualBranch.stdout.trim() || branch,
+      isolated: true,
+      reused: true,
+    };
+  }
   fs.mkdirSync(path.dirname(workdir), { recursive: true });
   const add = await git(resolvedRepo, ['worktree', 'add', '-b', branch, workdir, base], 120_000);
   if (!add.ok) {
     throw new Error(`创建隔离 worktree 失败：${add.stderr || add.stdout || add.error}`);
   }
-  return { workdir, repoRoot: resolvedRepo, baseRevision: base, branch, isolated: true };
+  return { workdir, repoRoot: resolvedRepo, baseRevision: base, branch, isolated: true, reused: false };
+}
+
+async function createSnapshotCheckpoint(workdir, reason) {
+  const head = await git(workdir, ['rev-parse', 'HEAD'], 10_000);
+  if (!head.ok || !head.stdout.trim()) throw new Error('任务工作区没有可用的 HEAD，无法创建检查点');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-cli-checkpoint-'));
+  const indexFile = path.join(tempDir, 'index');
+  const env = { ...process.env, GIT_INDEX_FILE: indexFile };
+  try {
+    const read = await git(workdir, ['read-tree', 'HEAD'], 30_000, env);
+    if (!read.ok) throw new Error(read.stderr || read.stdout || 'read-tree 失败');
+    const add = await git(workdir, ['add', '-A'], 120_000, env);
+    if (!add.ok) throw new Error(add.stderr || add.stdout || 'git add 失败');
+    const write = await git(workdir, ['write-tree'], 30_000, env);
+    if (!write.ok || !write.stdout.trim()) throw new Error(write.stderr || write.stdout || 'write-tree 失败');
+    const commit = await git(workdir, [
+      '-c', 'user.name=YanZhi',
+      '-c', 'user.email=yanzhi@local',
+      'commit-tree', write.stdout.trim(), '-p', head.stdout.trim(),
+      '-m', `YanZhi checkpoint: ${String(reason || 'run_start').slice(0, 80)}`,
+    ], 30_000, env);
+    if (!commit.ok || !commit.stdout.trim()) {
+      throw new Error(commit.stderr || commit.stdout || 'commit-tree 失败');
+    }
+    return {
+      commitSha: commit.stdout.trim(),
+      headRevision: head.stdout.trim(),
+      reason: String(reason || 'run_start').slice(0, 80),
+    };
+  } finally {
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+function normalizeConfigPaths(value) {
+  if (!Array.isArray(value)) return [];
+  const out = [];
+  for (const raw of value.slice(0, 100)) {
+    const text = String(raw || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '');
+    if (!text || text.startsWith('/') || /^[A-Za-z]:/.test(text)) continue;
+    const parts = text.split('/');
+    if (parts.some((part) => !part || part === '.' || part === '..' || part === '.git')) continue;
+    if (!out.includes(text)) out.push(text);
+  }
+  return out;
+}
+
+function readProjectWorktreeConfig(workdir) {
+  const file = path.join(workdir, '.yan-zhi.worktree.json');
+  if (!fs.existsSync(file)) return { copy: [], share: [], setup: [], verify: [], services: [] };
+  const stat = fs.statSync(file);
+  if (!stat.isFile() || stat.size > 256 * 1024) throw new Error('.yan-zhi.worktree.json 文件过大或不是普通文件');
+  let parsed;
+  try { parsed = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw new Error('.yan-zhi.worktree.json 不是合法 JSON'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('.yan-zhi.worktree.json 根必须是对象');
+  if (parsed.version != null && Number(parsed.version) !== 1) throw new Error('.yan-zhi.worktree.json 仅支持 version=1');
+  const parseCommands = (value) => Array.isArray(value)
+    ? value.slice(0, 25).flatMap((item) => {
+      if (!Array.isArray(item) || !item.length || item.length > 64) return [];
+      const argv = item.map((part) => String(part ?? '').trim());
+      return argv[0] && argv.every((part) => part.length <= 4096) ? [argv] : [];
+    })
+    : [];
+  const services = Array.isArray(parsed.services)
+    ? parsed.services.slice(0, 20).flatMap((item) => {
+      if (!item || typeof item !== 'object') return [];
+      const name = String(item.name || '').trim().replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 40);
+      const command = Array.isArray(item.command)
+        ? item.command.slice(0, 64).map((part) => String(part ?? '').trim())
+        : [];
+      if (!name || !command[0] || command.some((part) => !part || part.length > 4096)) return [];
+      const rawCwd = String(item.cwd || '').trim().replace(/\\/g, '/').replace(/^\.\//, '');
+      const cwd = rawCwd && !rawCwd.startsWith('/') && !rawCwd.split('/').some((part) => part === '..' || part === '.git')
+        ? rawCwd
+        : '';
+      const requestedEnv = String(item.portEnv || '').trim().toUpperCase();
+      const portEnv = /^[A-Z_][A-Z0-9_]*$/.test(requestedEnv) ? requestedEnv : `YZ_WORKSPACE_PORT_${name.toUpperCase()}`;
+      const healthPath = String(item.healthPath || '/').trim() || '/';
+      return [{ name, command, cwd, portEnv, healthPath: healthPath.startsWith('/') ? healthPath : `/${healthPath}` }];
+    })
+    : [];
+  return {
+    copy: normalizeConfigPaths(parsed.copy),
+    share: normalizeConfigPaths(parsed.share),
+    setup: parseCommands(parsed.setup),
+    verify: parseCommands(parsed.verify),
+    services,
+  };
+}
+
+function safeProjectSource(repoRoot, rel) {
+  const root = path.resolve(repoRoot);
+  const source = path.resolve(root, rel);
+  if (source !== root && !source.startsWith(root + path.sep)) return null;
+  if (!fs.existsSync(source)) return null;
+  try {
+    const realRoot = fs.realpathSync.native(root);
+    const realSource = fs.realpathSync.native(source);
+    if (realSource !== realRoot && !realSource.startsWith(realRoot + path.sep)) return null;
+    return { source, real: realSource };
+  } catch {
+    return null;
+  }
+}
+
+async function prepareProjectFiles(workdir, repoRoot, config) {
+  if (!repoRoot) return;
+  for (const rel of config.copy) {
+    const ignored = await git(repoRoot, ['check-ignore', '--quiet', '--', rel], 10_000);
+    if (!ignored.ok) continue;
+    const source = safeProjectSource(repoRoot, rel);
+    if (!source) continue;
+    const dest = path.resolve(workdir, rel);
+    if (!dest.startsWith(path.resolve(workdir) + path.sep) || fs.existsSync(dest)) continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.cpSync(source.real, dest, { recursive: true, force: false, errorOnExist: false });
+  }
+  for (const rel of config.share) {
+    const ignored = await git(repoRoot, ['check-ignore', '--quiet', '--', rel], 10_000);
+    if (!ignored.ok) continue;
+    const source = safeProjectSource(repoRoot, rel);
+    if (!source || !fs.statSync(source.real).isDirectory()) continue;
+    const dest = path.resolve(workdir, rel);
+    if (!dest.startsWith(path.resolve(workdir) + path.sep) || fs.existsSync(dest)) continue;
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    try { fs.symlinkSync(source.real, dest, process.platform === 'win32' ? 'junction' : 'dir'); } catch { /* ignore */ }
+  }
+}
+
+async function runProjectSetup(workdir, commands, extraEnv) {
+  if (!commands.length) return;
+  const gitDirResult = await git(workdir, ['rev-parse', '--absolute-git-dir'], 10_000);
+  const marker = gitDirResult.ok && gitDirResult.stdout.trim()
+    ? path.join(gitDirResult.stdout.trim(), 'yanzhi-setup-complete')
+    : '';
+  if (marker && fs.existsSync(marker)) return;
+  const env = sanitizedEnv(extraEnv);
+  for (const argv of commands) {
+    const [command, ...args] = argv;
+    const label = argv.join(' ').slice(0, 160);
+    const result = await execFileAsync(command, args, {
+      cwd: workdir,
+      env,
+      timeoutMs: 10 * 60_000,
+      timeoutKill: true,
+    });
+    if (!result.ok) {
+      const tail = (result.stderr || result.stdout || result.error).trim().slice(-1600);
+      throw new Error(`任务工作区 setup 失败：${label}${tail ? `\n${tail}` : ''}`);
+    }
+  }
+  if (marker) fs.writeFileSync(marker, new Date().toISOString(), 'utf8');
+}
+
+export async function restoreCliWorktreeCheckpoint({ workdir, root, commitSha }) {
+  const cellRoot = safeChild(root, 'workcells');
+  const targetDir = path.resolve(String(workdir || ''));
+  if (targetDir === cellRoot || !targetDir.startsWith(cellRoot + path.sep)) {
+    throw new Error('拒绝恢复任务工作区根目录之外的路径');
+  }
+  if (!fs.existsSync(targetDir)) throw new Error('任务工作区目录不存在');
+  if (!/^[0-9a-f]{40}$/i.test(String(commitSha || ''))) throw new Error('检查点提交无效');
+  const safetyCheckpoint = await createSnapshotCheckpoint(targetDir, 'before_restore');
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-cli-restore-'));
+  const patchFile = path.join(tempDir, 'restore.patch');
+  try {
+    const diff = await git(targetDir, [
+      'diff', '--binary', '--full-index', 'HEAD', String(commitSha),
+    ], 120_000);
+    if (!diff.ok) throw new Error(diff.stderr || diff.stdout || '生成恢复补丁失败');
+    fs.writeFileSync(patchFile, diff.stdout, 'utf8');
+    const reset = await git(targetDir, ['reset', '--hard', 'HEAD'], 120_000);
+    if (!reset.ok) throw new Error(reset.stderr || reset.stdout || '重置工作区失败');
+    const clean = await git(targetDir, ['clean', '-fd'], 120_000);
+    if (!clean.ok) throw new Error(clean.stderr || clean.stdout || '清理工作区失败');
+    if (diff.stdout.trim()) {
+      const apply = await git(targetDir, ['apply', '--binary', patchFile], 120_000);
+      if (!apply.ok) throw new Error(apply.stderr || apply.stdout || '应用恢复补丁失败');
+    }
+    return { restored: true, safetyCheckpoint, commitSha: String(commitSha) };
+  } finally {
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+function assertRuntimeWorkdir(workdir, root) {
+  const cellRoot = safeChild(root, 'workcells');
+  const targetDir = path.resolve(String(workdir || ''));
+  if (targetDir === cellRoot || !targetDir.startsWith(cellRoot + path.sep)) {
+    throw new Error('拒绝操作任务工作区根目录之外的路径');
+  }
+  if (!fs.existsSync(targetDir)) throw new Error('任务工作区目录不存在');
+  return targetDir;
+}
+
+export async function runWorktreeVerifyOnNode({ workdir, root, env }) {
+  const targetDir = assertRuntimeWorkdir(workdir, root);
+  const commands = readProjectWorktreeConfig(targetDir).verify;
+  const results = [];
+  for (const argv of commands) {
+    const [command, ...args] = argv;
+    const result = await execFileAsync(command, args, {
+      cwd: targetDir,
+      env: sanitizedEnv(env),
+      timeoutMs: 15 * 60_000,
+    });
+    const output = `${result.stdout}\n${result.stderr}\n${result.error}`.trim().slice(-12_000);
+    results.push({
+      command: argv,
+      passed: result.ok,
+      exitCode: result.exitCode,
+      output,
+    });
+  }
+  return {
+    ran: results.length,
+    passed: results.filter((item) => item.passed).length,
+    failed: results.filter((item) => !item.passed).length,
+    results,
+  };
+}
+
+function waitForPort(port, timeoutMs = 15_000) {
+  const started = Date.now();
+  return new Promise((resolveReady, rejectReady) => {
+    const attempt = () => {
+      const socket = connect({ port, host: '127.0.0.1' });
+      let done = false;
+      const finish = (ok) => {
+        if (done) return;
+        done = true;
+        socket.destroy();
+        if (ok) { resolveReady(); return; }
+        if (Date.now() - started >= timeoutMs) {
+          rejectReady(new Error(`服务端口 ${port} 在 ${timeoutMs}ms 内未就绪`));
+          return;
+        }
+        setTimeout(attempt, 200);
+      };
+      socket.setTimeout(500);
+      socket.once('connect', () => finish(true));
+      socket.once('error', () => finish(false));
+      socket.once('timeout', () => finish(false));
+    };
+    attempt();
+  });
+}
+
+export async function controlWorktreeServiceOnNode({ workdir, root, name, action, port, env }) {
+  const targetDir = assertRuntimeWorkdir(workdir, root);
+  const key = `${targetDir}:${name}`;
+  if (action === 'stop') {
+    const entry = runningServices.get(key);
+    if (!entry) return { name, status: 'stopped', pid: null };
+    try { killChildTree(entry.child); } catch { /* ignore */ }
+    runningServices.delete(key);
+    return { name, status: 'stopped', pid: entry.child.pid || null };
+  }
+  const existing = runningServices.get(key);
+  if (existing && existing.child.exitCode == null) {
+    return { name, status: 'running', pid: existing.child.pid, reused: true };
+  }
+  const service = readProjectWorktreeConfig(targetDir).services.find((item) => item.name === name);
+  if (!service) throw new Error(`未找到服务：${name}`);
+  const serviceDir = service.cwd ? safeChild(targetDir, service.cwd) : targetDir;
+  if (!fs.existsSync(serviceDir)) throw new Error(`服务目录不存在：${serviceDir}`);
+  const child = spawn(service.command[0], service.command.slice(1), {
+    cwd: serviceDir,
+    env: sanitizedEnv(env),
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const entry = { child, output: '' };
+  const capture = (buf) => {
+    if (entry.output.length < 32_000) entry.output += buf.toString('utf8').slice(0, 32_000 - entry.output.length);
+  };
+  child.stdout?.on('data', capture);
+  child.stderr?.on('data', capture);
+  child.once('exit', () => {
+    if (runningServices.get(key) === entry) runningServices.delete(key);
+  });
+  runningServices.set(key, entry);
+  try {
+    await waitForPort(Number(port) || 0);
+  } catch (error) {
+    try { killChildTree(child); } catch { /* ignore */ }
+    runningServices.delete(key);
+    throw new Error(`${error.message}${entry.output.trim() ? `\n${entry.output.trim().slice(-1200)}` : ''}`);
+  }
+  return { name, status: 'running', pid: child.pid, reused: false };
+}
+
+export async function cleanupCliWorktreeOnNode({ workdir, repoRoot, root, branch, keepBranch }) {
+  const targetDir = assertRuntimeWorkdir(workdir, root);
+  const remove = await git(String(repoRoot || ''), ['worktree', 'remove', targetDir], 120_000);
+  if (!remove.ok) {
+    throw new Error(remove.stderr || remove.stdout || '清理远程任务工作区失败');
+  }
+  if (branch && keepBranch !== true) {
+    await git(String(repoRoot || ''), ['branch', '-D', String(branch)], 30_000);
+  }
+  return { removed: true, keepBranch: keepBranch === true };
 }
 
 function writeTaskBrief(workdir, payload) {
@@ -122,7 +444,8 @@ function sanitizedEnv(extra) {
   }
   if (extra && typeof extra === 'object') {
     for (const [key, value] of Object.entries(extra)) {
-      if (/^YZ_|^YANZHI_|SECRET|TOKEN_PLAIN/i.test(key)) continue;
+      if (/^YANZHI_|SECRET|TOKEN_PLAIN/i.test(key)) continue;
+      if (/^YZ_/i.test(key) && !/^YZ_WORKSPACE_/i.test(key)) continue;
       if (typeof value === 'string' || typeof value === 'number') env[key] = String(value);
     }
   }
@@ -164,7 +487,22 @@ function parseJsonLine(line) {
 async function collectGitResult(repoRoot, workdir, baseRevision, branch) {
   const branchResult = await git(workdir, ['rev-parse', '--abbrev-ref', 'HEAD'], 10_000);
   const headResult = await git(workdir, ['rev-parse', 'HEAD'], 10_000);
-  const diffResult = await git(workdir, ['diff', '--no-ext-diff', '--binary', baseRevision || 'HEAD'], 60_000);
+  const revision = baseRevision || 'HEAD';
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'yz-cli-diff-'));
+  const tempEnv = { ...process.env, GIT_INDEX_FILE: path.join(tempDir, 'index') };
+  let diffResult = { ok: false, stdout: '', stderr: '' };
+  try {
+    await git(workdir, ['read-tree', revision], 30_000, tempEnv);
+    await git(workdir, ['add', '-A'], 60_000, tempEnv);
+    diffResult = await git(
+      workdir,
+      ['diff', '--cached', '--no-ext-diff', '--binary', '--full-index', revision],
+      60_000,
+      tempEnv,
+    );
+  } finally {
+    try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
   const namesResult = await git(workdir, ['diff', '--name-only', baseRevision || 'HEAD'], 30_000);
   const untrackedResult = await git(workdir, ['ls-files', '--others', '--exclude-standard'], 30_000);
   const nameList = [...new Set([
@@ -199,6 +537,17 @@ export async function executeCliAgentTask(task, hooks = {}) {
 
   emit('run.started', { provider: provider.id, command: provider.command, runId });
   runInfo = await prepareRunDirectory(payload, runId, root);
+  const projectConfig = readProjectWorktreeConfig(runInfo.workdir);
+  await prepareProjectFiles(runInfo.workdir, runInfo.repoRoot, projectConfig);
+  if (payload.runSetup === true) {
+    emit('setup.started', { count: projectConfig.setup.length });
+    await runProjectSetup(runInfo.workdir, projectConfig.setup, payload.env);
+    emit('setup.completed', { count: projectConfig.setup.length });
+  }
+  const checkpoint = await createSnapshotCheckpoint(
+    runInfo.workdir,
+    `run_${Number(payload.attempt) || 1}_start`,
+  );
   briefPath = writeTaskBrief(runInfo.workdir, payload);
 
   const prompt = provider.id === 'codex'
@@ -307,6 +656,10 @@ export async function executeCliAgentTask(task, hooks = {}) {
   if (runInfo.repoRoot) {
     try {
       gitInfo = await collectGitResult(runInfo.repoRoot, runInfo.workdir, runInfo.baseRevision, runInfo.branch);
+      if (gitInfo) {
+        gitInfo.checkpoint = checkpoint;
+        gitInfo.reused = runInfo.reused === true;
+      }
     } catch { /* best effort */ }
   } else {
     gitInfo = {

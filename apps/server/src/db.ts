@@ -7143,6 +7143,10 @@ db.exec(`
     enabled INTEGER DEFAULT 1,
     last_run_at INTEGER,
     next_run_at INTEGER,
+    precheck_cmd TEXT,
+    precheck_timeout_ms INTEGER,
+    last_result TEXT,
+    last_error TEXT,
     created_at INTEGER,
     updated_at INTEGER
   );
@@ -7180,6 +7184,10 @@ try { db.exec('ALTER TABLE scheduled_task ADD COLUMN group_id TEXT'); } catch {}
 // 新调度模型：结构化调度配置 + 有效期（到期自动停用）
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN schedule_json TEXT'); } catch {}
 try { db.exec('ALTER TABLE scheduled_task ADD COLUMN expire_at INTEGER'); } catch {}
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN precheck_cmd TEXT'); } catch {}
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN precheck_timeout_ms INTEGER'); } catch {}
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN last_result TEXT'); } catch {}
+try { db.exec('ALTER TABLE scheduled_task ADD COLUMN last_error TEXT'); } catch {}
 db.exec(`
   CREATE TABLE IF NOT EXISTS scheduled_task_group (
     id TEXT PRIMARY KEY,

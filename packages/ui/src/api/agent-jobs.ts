@@ -60,6 +60,7 @@ export interface AgentJob {
   source_kind: string | null;
   source_id: string | null;
   status: AgentJobStatus;
+  workcell_id: string | null;
   pending_inputs: string[];
   input: Record<string, unknown>;
   accepted_by: string | null;
@@ -109,10 +110,11 @@ export const agentJobsApi = {
   detail(id: string) {
     return api.get<AgentJobDetail>(`/agent-jobs/${encodeURIComponent(id)}`);
   },
-  requestChanges(id: string, feedback: string, retryOnly = false) {
+  requestChanges(id: string, feedback: string, retryOnly = false, freshWorktree = false) {
     return api.post<{ job: AgentJob; run: AgentRun }>(`/agent-jobs/${encodeURIComponent(id)}/runs`, {
       feedback,
       retryOnly,
+      freshWorktree,
     });
   },
   sendMessage(id: string, content: string) {

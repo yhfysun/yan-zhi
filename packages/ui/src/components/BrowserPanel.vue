@@ -393,14 +393,14 @@
       ></div>
       <!-- Electron + webview 引擎：DOM 内嵌 <webview>，浮层可覆盖（替代原生 BrowserView 图层） -->
       <template v-if="isWebviewEngine">
-        <template v-for="t in tabs" :key="t.id + ':' + (webviewGen[t.id] || 0)">
+        <template v-for="t in tabs" :key="t.id + ':' + browserPartition + ':' + (webviewGen[t.id] || 0)">
           <webview
             v-if="!t.suspended"
             :ref="bindWebviewRef(t.id)"
             class="page-webview"
             :class="{ 'wv-active': t.id === activeTabId, 'wv-locked': inputLocked, 'wv-capturing': !!captureVisibleTabs[t.id] }"
             :src="t.srcUrl || 'about:blank'"
-            partition="persist:browser-view"
+            :partition="browserPartition"
             allowpopups="true"
             @dom-ready="onWebviewReady(t.id)"
             @did-navigate="onWebviewNavigated(t.id, $event)"
@@ -1195,6 +1195,7 @@ const {
   electronCanBack,
   electronCanForward,
   loading,
+  browserPartition,
 } = storeToRefs(browserStore as any) as unknown as {
   tabs: Ref<BrowserTab[]>;
   activeTabId: Ref<string>;
@@ -1205,6 +1206,7 @@ const {
   electronCanBack: Ref<boolean>;
   electronCanForward: Ref<boolean>;
   loading: Ref<boolean>;
+  browserPartition: Ref<string>;
 };
 const activeTab = computed(() => tabs.value.find((t: BrowserTab) => t.id === activeTabId.value));
 

@@ -6,7 +6,11 @@
  * - 内部 plan_tasks / 子智能体不成为工作单，只属于一次 AgentRun；
  * - 原生 Agent 复用 llm_task；外部 CLI 复用 runtime_task + Runtime Node。
  */
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join, resolve } from 'node:path';
 import { v4 as uuid } from 'uuid';
 import { db } from '../db.js';
 import { ensureEnterpriseSchema } from '../enterprise/schema.js';
@@ -31,7 +35,25 @@ import {
   listNotifications,
   taskBoardEvents,
 } from './task-board.js';
-import { ensureWorkcellSchema } from './workcell-manager.js';
+import {
+  buildWorkcellPath,
+  resolveWorkcellRoot,
+} from './workcell-core.js';
+import {
+  allocateWorkcellRuntimeEnv,
+  createWorkcellCheckpoint,
+  defaultJobWorktreeBranch,
+  ensureWorkcellSchema,
+  getWorkcell,
+  materializeWorkcell,
+  reserveWorkcell,
+  reviewPendingWorkcell,
+  runWorktreeSetup,
+  startWorkcellRun,
+  updateWorkcellDetails,
+  updateWorkcellStatus,
+  type WorkcellRow,
+} from './workcell-manager.js';
 import {
   buildReviewContext,
   decideReject,
@@ -107,12 +129,17 @@ function providerId(raw: unknown): string {
   return CLI_PROVIDER_IDS.has(id) ? id : '';
 }
 
-function runGit(args: string[], cwd: string, maxBuffer = 2 * 1024 * 1024): Promise<string> {
+function runGit(
+  args: string[],
+  cwd: string,
+  maxBuffer = 2 * 1024 * 1024,
+  extraEnv: Record<string, string> = {},
+): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
       args,
-      { cwd, encoding: 'utf8', windowsHide: true, timeout: 10_000, maxBuffer },
+      { cwd, encoding: 'utf8', windowsHide: true, timeout: 10_000, maxBuffer, env: { ...process.env, ...extraEnv } },
       (error, stdout) => {
         if (error) reject(error);
         else resolve(String(stdout || ''));
@@ -147,14 +174,34 @@ async function collectNativeGitWorktree(baseline: NativeGitBaseline | null): Pro
   if (!baseline) return null;
   try {
     const revision = baseline.baseRevision || 'HEAD';
-    const [status, diff, head] = await Promise.all([
-      runGit(['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '--untracked-files=all'], baseline.repoRoot)
+    const tempDir = mkdtempSync(join(tmpdir(), 'yz-native-diff-'));
+    const tempEnv = { GIT_INDEX_FILE: join(tempDir, 'index') };
+    let diff = '';
+    let diffNames = '';
+    try {
+      await runGit(['read-tree', revision], baseline.workdir, 2 * 1024 * 1024, tempEnv).catch(() => '');
+      await runGit(['add', '-A'], baseline.workdir, 2 * 1024 * 1024, tempEnv).catch(() => '');
+      const [fullDiff, names] = await Promise.all([
+        runGit(
+          ['diff', '--cached', '--no-color', '--no-ext-diff', '--binary', '--full-index', revision, '--'],
+          baseline.workdir,
+          4 * 1024 * 1024,
+          tempEnv,
+        ).catch(() => ''),
+        runGit(['diff', '--cached', '--name-only', revision, '--'], baseline.workdir, 2 * 1024 * 1024, tempEnv)
+          .catch(() => ''),
+      ]);
+      diff = fullDiff;
+      diffNames = names;
+    } finally {
+      try { rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+    }
+    const [status, head] = await Promise.all([
+      runGit(['-c', 'core.quotepath=false', 'status', '--porcelain=v1', '--untracked-files=all'], baseline.workdir)
         .catch(() => ''),
-      runGit(['diff', '--no-color', '--no-ext-diff', revision, '--'], baseline.repoRoot, 4 * 1024 * 1024)
-        .catch(() => ''),
-      runGit(['rev-parse', 'HEAD'], baseline.repoRoot).catch(() => ''),
+      runGit(['rev-parse', 'HEAD'], baseline.workdir).catch(() => ''),
     ]);
-    const changedFiles = status
+    const statusFiles = status
       .split(/\r?\n/)
       .map((line) => line.slice(3).trim())
       .filter(Boolean)
@@ -162,6 +209,8 @@ async function collectNativeGitWorktree(baseline: NativeGitBaseline | null): Pro
         const rename = line.match(/^.+?\s+->\s+(.+)$/);
         return rename ? rename[1].trim() : line;
       });
+    const diffFiles = diffNames.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const changedFiles = [...new Set([...diffFiles, ...statusFiles])];
     if (!changedFiles.length && !diff.trim()) return null;
     return {
       repoRoot: baseline.repoRoot,
@@ -209,6 +258,7 @@ export interface AgentJob {
   source_kind: string | null;
   source_id: string | null;
   status: AgentJobStatus;
+  workcell_id: string | null;
   idempotency_key: string | null;
   pending_inputs: string[];
   input: Record<string, unknown>;
@@ -299,6 +349,7 @@ export function ensureAgentJobSchema(): void {
       source_kind TEXT,
       source_id TEXT,
       status TEXT NOT NULL DEFAULT 'queued',
+      workcell_id TEXT,
       idempotency_key TEXT,
       pending_inputs_json TEXT NOT NULL DEFAULT '[]',
       input_json TEXT NOT NULL DEFAULT '{}',
@@ -417,6 +468,7 @@ export function ensureAgentJobSchema(): void {
     'ALTER TABLE code_workcell ADD COLUMN diff_summary_json TEXT',
     'ALTER TABLE agent_job ADD COLUMN review_reject_count INTEGER NOT NULL DEFAULT 0',
     'ALTER TABLE agent_job ADD COLUMN execution_profile TEXT',
+    'ALTER TABLE agent_job ADD COLUMN workcell_id TEXT',
   ]) {
     try { db.exec(sql); } catch { /* 已存在 */ }
   }
@@ -461,6 +513,7 @@ function mapJob(row: any): AgentJob {
     source_kind: row.source_kind || null,
     source_id: row.source_id || null,
     status: String(row.status || 'queued') as AgentJobStatus,
+    workcell_id: row.workcell_id || null,
     idempotency_key: row.idempotency_key || null,
     pending_inputs: parseJson<string[]>(row.pending_inputs_json, []),
     input: parseJson<Record<string, unknown>>(row.input_json, {}),
@@ -540,8 +593,10 @@ export function setAgentRuntimeBinding(
   const executorKind: ExecutorKind = String(input.executorKind || input.executor_kind || current?.executor_kind || 'native') === 'cli'
     ? 'cli'
     : 'native';
-  const provider = providerId(input.provider || current?.provider);
-  const runtimeNodeId = String(input.runtimeNodeId || input.runtime_node_id || current?.runtime_node_id || '').trim() || null;
+  const provider = executorKind === 'cli' ? providerId(input.provider || current?.provider) : null;
+  const runtimeNodeId = executorKind === 'cli'
+    ? (String(input.runtimeNodeId || input.runtime_node_id || current?.runtime_node_id || '').trim() || null)
+    : null;
   if (executorKind === 'cli') {
     if (!provider) throw new AgentJobError('CLI 执行方式必须选择支持的 provider（codex / claude / opencode）');
     if (!runtimeNodeId) throw new AgentJobError('CLI 执行方式必须绑定运行节点');
@@ -672,8 +727,10 @@ function resolveJobExecutor(
   const executorKind: ExecutorKind = requestedKind
     ? (requestedKind === 'cli' ? 'cli' : 'native')
     : (binding?.executor_kind || 'native');
-  const runtimeNodeId = String(input.runtimeNodeId || input.runtime_node_id || binding?.runtime_node_id || '').trim() || null;
-  const provider = providerId(input.provider || binding?.provider);
+  const runtimeNodeId = executorKind === 'cli'
+    ? (String(input.runtimeNodeId || input.runtime_node_id || binding?.runtime_node_id || '').trim() || null)
+    : null;
+  const provider = executorKind === 'cli' ? providerId(input.provider || binding?.provider) : null;
   if (executorKind === 'cli') {
     if (!provider) throw new AgentJobError('该 Agent 未绑定可用 CLI provider');
     if (!runtimeNodeId) throw new AgentJobError('该 Agent 未绑定运行节点');
@@ -777,10 +834,106 @@ export function getAgentJobDetail(userId: string, jobId: string, workspaceId?: s
   return { job, runs, links };
 }
 
-function createRun(job: AgentJob, executor: ReturnType<typeof resolveJobExecutor>, extraInstruction = '', previousRun?: AgentRun | null): AgentRun {
+function stableWorkcellId(seed: string): string {
+  const digest = createHash('sha256').update(seed).digest('hex').slice(0, 20);
+  return `wc_${digest}`;
+}
+
+function resolveGitRootSync(dir: string): string | null {
+  const candidate = String(dir || '').trim();
+  if (!candidate || !existsSync(candidate)) return null;
+  try {
+    const root = execFileSync('git', ['-C', candidate, 'rev-parse', '--show-toplevel'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return root ? resolve(root) : null;
+  } catch {
+    return null;
+  }
+}
+
+function resolveHeadSync(repoRoot: string): string | null {
+  try {
+    const sha = execFileSync('git', ['-C', repoRoot, 'rev-parse', 'HEAD'], {
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 5_000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return sha || null;
+  } catch {
+    return null;
+  }
+}
+
+function reserveRunWorkcell(
+  job: AgentJob,
+  runId: string,
+  executor: ReturnType<typeof resolveJobExecutor>,
+  freshWorktree = false,
+): WorkcellRow | null {
+  if (job.execution_profile === 'hosted_network') return null;
+  const rawRepoRoot = String(job.input.repoRoot || '').trim();
+  const localCandidate = String(job.input.workspaceDir || rawRepoRoot || '').trim();
+  const isNative = executor.executorKind === 'native';
+
+  if (!freshWorktree && job.workcell_id) {
+    const existing = getWorkcell(job.workcell_id);
+    const compatible = existing && (
+      isNative
+        ? existing.execution_scope === 'local'
+        : existing.execution_scope === 'remote'
+          && existing.runtime_node_id === executor.runtimeNodeId
+    );
+    if (compatible) return existing;
+  }
+
+  const repoRoot = isNative ? resolveGitRootSync(localCandidate) : (rawRepoRoot || null);
+  if (!repoRoot) return null;
+
+  const seed = !freshWorktree && !job.workcell_id
+    ? `agent_job:${job.id}`
+    : `agent_job:${job.id}:fresh:${runId}`;
+  const id = stableWorkcellId(seed);
+  const branch = defaultJobWorktreeBranch(id);
+  const scope = isNative ? 'local' : 'remote';
+  const plannedPath = isNative
+    ? buildWorkcellPath(resolveWorkcellRoot(), id, basename(repoRoot) || 'repo')
+    : '';
+  const baseRevision = rawRepoRoot
+    ? String(job.input.baseRevision || '').trim() || resolveHeadSync(repoRoot)
+    : resolveHeadSync(repoRoot);
+  const cell = reserveWorkcell({
+    id,
+    userId: job.user_id,
+    taskId: job.id,
+    agentJobId: job.id,
+    repoRoot,
+    worktreePath: plannedPath,
+    branch,
+    baseRevision,
+    executorAgentId: job.assignee_id,
+    runtimeNodeId: executor.runtimeNodeId,
+    executionScope: scope,
+  });
+  updateJob(job.id, { workcell_id: cell.id });
+  return cell;
+}
+
+function createRun(
+  job: AgentJob,
+  executor: ReturnType<typeof resolveJobExecutor>,
+  extraInstruction = '',
+  previousRun?: AgentRun | null,
+  opts: { freshWorktree?: boolean } = {},
+): AgentRun {
   const now = Date.now();
   const runId = uuid();
   const attempt = (db.prepare('SELECT COALESCE(MAX(attempt), 0) AS n FROM agent_run WHERE job_id = ?').get(job.id) as any).n + 1;
+  const workcell = reserveRunWorkcell(job, runId, executor, opts.freshWorktree === true);
   const runInput = {
     ...job.input,
     extraInstruction: String(extraInstruction || '').trim(),
@@ -788,15 +941,19 @@ function createRun(job: AgentJob, executor: ReturnType<typeof resolveJobExecutor
     permissionMode: executor.permissionMode,
     commandName: executor.commandName,
     fixedArgs: executor.fixedArgs,
+    workcellId: workcell?.id || null,
+    workcellKey: workcell?.id || null,
+    baseRevision: workcell?.base_revision || job.input.baseRevision || null,
   };
   db.prepare(
     `INSERT INTO agent_run
       (id, job_id, user_id, attempt, parent_run_id, executor_kind, agent_id,
-       runtime_node_id, provider, model, status, input_json, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
+       runtime_node_id, provider, model, workcell_id, status, input_json, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?, ?, ?)`,
   ).run(
     runId, job.id, job.user_id, attempt, previousRun?.id || null, executor.executorKind, job.assignee_id,
-    executor.runtimeNodeId, executor.provider, executor.model, JSON.stringify(runInput), now, now,
+    executor.runtimeNodeId, executor.provider, executor.model, workcell?.id || null,
+    JSON.stringify(runInput), now, now,
   );
   return mapRun(getRunRow(runId)!);
 }
@@ -807,6 +964,7 @@ function scheduleRun(job: AgentJob, run: AgentRun): void {
     return;
   }
   try {
+    const runtimeEnv = run.workcell_id ? allocateWorkcellRuntimeEnv(run.workcell_id).env : {};
     const runtimeTask = createRuntimeTask(job.user_id, {
       nodeId: run.runtime_node_id!,
       conversationId: run.conversation_id,
@@ -831,11 +989,20 @@ function scheduleRun(job: AgentJob, run: AgentRun): void {
         instruction: job.instruction,
         acceptance: job.acceptance,
         repoRoot: run.input.repoRoot || job.input.repoRoot || null,
-        env: run.input.env || {},
+        workcellId: run.workcell_id || null,
+        workcellKey: run.input.workcellKey || run.workcell_id || null,
+        baseRevision: run.input.baseRevision || null,
+        attempt: run.attempt,
+        runSetup: job.input.runSetup === true,
+        env: { ...runtimeEnv, ...(run.input.env || {}) },
         timeoutMs: run.input.timeoutMs || null,
       },
     });
     db.prepare('UPDATE agent_run SET runtime_task_id = ?, updated_at = ? WHERE id = ?').run(runtimeTask.id, Date.now(), run.id);
+    if (run.workcell_id) {
+      const cell = getWorkcell(run.workcell_id);
+      if (cell?.status === 'requested') updateWorkcellStatus(cell.id, 'creating');
+    }
   } catch (error) {
     failRun(job, run, String((error as Error)?.message || error), 'runtime_dispatch_failed');
   }
@@ -872,7 +1039,11 @@ async function resolveNativeModel(job: AgentJob, agent: any): Promise<{ platform
   return { platformId, modelId };
 }
 
-function buildInstructionForAgent(job: AgentJob, extraInstruction = ''): string {
+function buildInstructionForAgent(
+  job: AgentJob,
+  extraInstruction = '',
+  runtimeEnv: Record<string, string> = {},
+): string {
   const parts = [
     `【AI 工作单】${job.title}`,
     '',
@@ -888,6 +1059,16 @@ function buildInstructionForAgent(job: AgentJob, extraInstruction = ''): string 
     '',
     '【边界】只处理当前工作单；不要替人完成外部审批，不要 push、发布或执行不可逆外部操作。',
   );
+  if (Object.keys(runtimeEnv).length) {
+    parts.push(
+      '',
+      '【任务工作区环境】',
+      ...Object.entries(runtimeEnv)
+        .filter(([, value]) => value !== '')
+        .map(([key, value]) => `- ${key}=${value}`),
+      '自测、预览或启动临时服务时请使用以上工作区专用值；不要连接其他并行任务的端口或数据作用域。',
+    );
+  }
   return parts.join('\n');
 }
 
@@ -899,7 +1080,7 @@ export async function launchNativeRun(jobId: string, runId: string): Promise<voi
   try {
     const agent = requireAgent(job.assignee_id, job.user_id);
     const model = await resolveNativeModel(job, agent);
-    const gitBaseline = await captureNativeGitBaseline(job);
+    let gitBaseline = await captureNativeGitBaseline(job);
     const taskApi = await import('../llm-task-manager.js');
     const conversationId = uuid();
     const now = Date.now();
@@ -907,7 +1088,29 @@ export async function launchNativeRun(jobId: string, runId: string): Promise<voi
       ? 'hosted_network'
       : 'local_desktop';
     const hosted = isHostedNetworkProfile(executionProfile);
-    const effectiveWorkspaceDir = hosted
+    const workcellId = run.workcell_id || job.workcell_id;
+    let workcell = workcellId ? getWorkcell(workcellId) : null;
+    let runtimeEnv: Record<string, string> = {};
+    if (workcell && workcell.execution_scope === 'local') {
+      workcell = await materializeWorkcell(workcell.id);
+      if (job.input.runSetup === true) await runWorktreeSetup(workcell.id);
+      runtimeEnv = allocateWorkcellRuntimeEnv(workcell.id).env;
+      workcell = startWorkcellRun(workcell.id);
+      await createWorkcellCheckpoint(workcell.id, {
+        runId: run.id,
+        reason: `run_${run.attempt}_start`,
+        userId: job.user_id,
+      });
+      gitBaseline = {
+        repoRoot: workcell.repo_root,
+        workdir: workcell.worktree_path,
+        branch: workcell.branch,
+        baseRevision: workcell.base_revision,
+      };
+    }
+    const effectiveWorkspaceDir = workcell?.execution_scope === 'local'
+      ? workcell.worktree_path
+      : hosted
       ? (desktopWorkspaceRoot(job.user_id)
         || String(job.input.executionWorkspaceDir || '').trim()
         || hostedWorkspaceRootForUser(job.user_id))
@@ -921,7 +1124,17 @@ export async function launchNativeRun(jobId: string, runId: string): Promise<voi
       conversationId, job.user_id, `AI：${job.title.slice(0, 80)}`, job.assignee_id,
       model.platformId, model.modelId, job.space_id, executionProfile, now, now,
     );
-    const userContent = buildInstructionForAgent(job, String(run.input.extraInstruction || ''));
+    if (workcell) {
+      updateWorkcellDetails(workcell.id, {
+        conversationId,
+        headRevision: gitBaseline?.baseRevision || workcell.head_revision || null,
+      });
+    }
+    const userContent = buildInstructionForAgent(
+      job,
+      String(run.input.extraInstruction || ''),
+      runtimeEnv,
+    );
     const systemPrompt = taskApi.buildSystemPromptForBackend(job.assignee_id, job.user_id, undefined, {
       conversationId,
       includeUiTools: false,
@@ -1030,51 +1243,110 @@ function recordCliUsage(job: AgentJob, run: AgentRun, usage: TokenUsageDetail | 
   } catch { /* 记账失败不影响任务结果 */ }
 }
 
-function recordRemoteWorkcell(job: AgentJob, run: AgentRun, worktree: any): string | null {
+function recordRemoteWorkcell(
+  job: AgentJob,
+  run: AgentRun,
+  worktree: any,
+  opts: { reviewPending?: boolean } = {},
+): string | null {
   if (!worktree || typeof worktree !== 'object') return null;
   const repoRoot = String(worktree.repoRoot || '').trim();
   const workdir = String(worktree.workdir || '').trim();
   if (!workdir) return null;
-  const id = `wc_${run.id.replace(/-/g, '').slice(0, 18)}`;
+  const id = String(run.workcell_id || job.workcell_id || `wc_${run.id.replace(/-/g, '').slice(0, 18)}`);
   const now = Date.now();
-  const existing = db.prepare('SELECT id FROM code_workcell WHERE id = ?').get(id);
+  const existing = getWorkcell(id);
+  const diffSummary = {
+    changedFiles: worktree.changedFiles || [],
+    diff: worktree.diff || '',
+    diffTruncated: worktree.diffTruncated === true,
+  };
   if (!existing) {
     db.prepare(
       `INSERT INTO code_workcell
-        (id, user_id, conversation_id, task_id, plan_item_id, goal_run_id, repo_root, worktree_path,
+        (id, user_id, conversation_id, task_id, agent_job_id, plan_item_id, goal_run_id, repo_root, worktree_path,
          branch, base_revision, executor_agent_id, status, verification_plan, last_error,
          runtime_node_id, execution_scope, head_revision, diff_summary_json, created_at, updated_at)
-       VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, 'review_pending', NULL, NULL, ?, ?, ?, ?, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, 'review_pending', NULL, NULL, ?, ?, ?, ?, ?, ?)`,
     ).run(
-      id, job.user_id, run.conversation_id, job.id, repoRoot || workdir, workdir,
+      id, job.user_id, run.conversation_id, job.id, job.id, repoRoot || workdir, workdir,
       worktree.branch || null, worktree.baseRevision || null, run.agent_id,
       run.runtime_node_id, run.runtime_node_id ? 'remote' : 'local',
       worktree.headRevision || null,
-      JSON.stringify({
-        changedFiles: worktree.changedFiles || [],
-        diff: worktree.diff || '',
-        diffTruncated: worktree.diffTruncated === true,
-      }),
+      JSON.stringify(diffSummary),
       now, now,
     );
-    db.prepare(
-      `INSERT INTO task_evidence
-        (id, task_id, workcell_id, kind, label, status, ref, payload_json, digest, created_at)
-       VALUES (?, ?, ?, 'diff', ?, 'passed', ?, ?, NULL, ?)`,
-    ).run(
-      uuid(),
-      job.id,
-      id,
-      `隔离改动 · ${Number((worktree.changedFiles || []).length) || 0} 个文件`,
-      worktree.headRevision || worktree.baseRevision || workdir,
-      JSON.stringify({
-        changedFiles: worktree.changedFiles || [],
-        diffTruncated: worktree.diffTruncated === true,
-      }),
-      now,
-    );
+  } else {
+    updateWorkcellDetails(id, {
+      conversationId: run.conversation_id,
+      repoRoot: repoRoot || existing.repo_root,
+      worktreePath: workdir,
+      branch: worktree.branch || existing.branch,
+      baseRevision: worktree.baseRevision || existing.base_revision,
+      headRevision: worktree.headRevision || existing.head_revision,
+      diffSummary,
+      runtimeNodeId: run.runtime_node_id,
+      executionScope: run.runtime_node_id ? 'remote' : 'local',
+      executorAgentId: run.agent_id,
+      lastError: opts.reviewPending === false ? existing.last_error : null,
+    });
+    if (opts.reviewPending !== false) {
+      try { reviewPendingWorkcell(id); } catch { /* 保留证据链，不让状态补偿覆盖结果 */ }
+    }
   }
+  db.prepare(
+    `INSERT INTO task_evidence
+      (id, task_id, workcell_id, kind, label, status, ref, payload_json, digest, created_at)
+     VALUES (?, ?, ?, 'diff', ?, 'passed', ?, ?, NULL, ?)`,
+  ).run(
+    uuid(),
+    job.id,
+    id,
+    `第 ${run.attempt} 轮隔离改动 · ${Number((worktree.changedFiles || []).length) || 0} 个文件`,
+    worktree.headRevision || worktree.baseRevision || workdir,
+    JSON.stringify({
+      runId: run.id,
+      changedFiles: worktree.changedFiles || [],
+      diffTruncated: worktree.diffTruncated === true,
+    }),
+    now,
+  );
   return id;
+}
+
+function recordNodeWorkcellCheckpoint(
+  job: AgentJob,
+  run: AgentRun,
+  payload: Record<string, unknown>,
+): void {
+  const workcellId = run.workcell_id || job.workcell_id;
+  if (!workcellId) return;
+  const worktree = payload.worktree && typeof payload.worktree === 'object'
+    ? payload.worktree as Record<string, any>
+    : null;
+  const checkpoint = (worktree?.checkpoint && typeof worktree.checkpoint === 'object'
+    ? worktree.checkpoint
+    : payload.checkpoint) as Record<string, any> | null;
+  const commitSha = String(checkpoint?.commitSha || checkpoint?.commit_sha || '').trim();
+  if (!commitSha) return;
+  const exists = db.prepare(
+    'SELECT id FROM workcell_checkpoint WHERE workcell_id = ? AND run_id = ? AND commit_sha = ? LIMIT 1',
+  ).get(workcellId, run.id, commitSha);
+  if (exists) return;
+  db.prepare(
+    `INSERT INTO workcell_checkpoint
+      (id, user_id, workcell_id, run_id, reason, commit_sha, head_revision, created_at)
+     VALUES (?,?,?,?,?,?,?,?)`,
+  ).run(
+    `cp_${uuid().replace(/-/g, '').slice(0, 16)}`,
+    job.user_id,
+    workcellId,
+    run.id,
+    String(checkpoint?.reason || `run_${run.attempt}_start`).slice(0, 80),
+    commitSha,
+    String(checkpoint?.headRevision || worktree?.headRevision || '').trim() || null,
+    Date.now(),
+  );
 }
 
 function findBoardIssueForJob(job: AgentJob): string | null {
@@ -1344,7 +1616,7 @@ async function runOptionalReview(
 
 function updateJob(
   jobId: string,
-  fields: Partial<Pick<AgentJob, 'status' | 'error_summary' | 'accepted_by' | 'accepted_at' | 'pending_inputs' | 'review_reject_count'>>,
+  fields: Partial<Pick<AgentJob, 'status' | 'workcell_id' | 'error_summary' | 'accepted_by' | 'accepted_at' | 'pending_inputs' | 'review_reject_count'>>,
 ): void {
   const sets: string[] = [];
   const vals: unknown[] = [];
@@ -1355,6 +1627,10 @@ function updateJob(
   if (fields.review_reject_count !== undefined) {
     sets.push('review_reject_count = ?');
     vals.push(Math.max(0, Math.floor(Number(fields.review_reject_count) || 0)));
+  }
+  if (fields.workcell_id !== undefined) {
+    sets.push('workcell_id = ?');
+    vals.push(fields.workcell_id);
   }
   if (fields.pending_inputs !== undefined) {
     sets.push('pending_inputs_json = ?');
@@ -1371,7 +1647,12 @@ async function finishRunSuccess(jobId: string, runId: string, payload: Record<st
   const run = mapRun(getRunRow(runId)!);
   if (run.status === 'canceled' || job.status === 'canceled') return;
   const now = Date.now();
-  const workcellId = recordRemoteWorkcell(job, run, payload.worktree);
+  const reservedWorkcellId = run.workcell_id || job.workcell_id;
+  const workcellId = recordRemoteWorkcell(job, run, payload.worktree) || reservedWorkcellId;
+  if (reservedWorkcellId && !payload.worktree) {
+    try { reviewPendingWorkcell(reservedWorkcellId); } catch { /* 保留完成结果 */ }
+  }
+  recordNodeWorkcellCheckpoint(job, run, payload);
   const summary = String(payload.summary || '').trim().slice(0, 12_000);
   const result: Record<string, unknown> = { ...payload, workcellId };
   db.prepare(
@@ -1463,7 +1744,9 @@ async function failRun(
   const current = mapRun(getRunRow(run.id) || { ...run });
   if (current.status === 'canceled') return;
   const canceled = code === 'aborted' || code === 'manual_cancel';
-  const workcellId = payload?.worktree ? recordRemoteWorkcell(job, current, payload.worktree) : null;
+  const workcellId = payload?.worktree
+    ? recordRemoteWorkcell(job, current, payload.worktree, { reviewPending: false })
+    : null;
   const summary = String(payload?.summary || '').trim().slice(0, 12_000) || null;
   db.prepare(
     `UPDATE agent_run
@@ -1485,6 +1768,11 @@ async function failRun(
   );
   if (payload?.usage && typeof payload.usage === 'object') {
     recordCliUsage(job, current, payload.usage as TokenUsageDetail);
+  }
+  const failedWorkcellId = workcellId || current.workcell_id || job.workcell_id;
+  if (failedWorkcellId) {
+    try { updateWorkcellStatus(failedWorkcellId, 'failed', { lastError: message.slice(0, 2000) }); }
+    catch { /* 工作区可能尚在准备或已被清理 */ }
   }
   const freshJob = getJobRow(job.id);
   if (!freshJob || freshJob.status === 'canceled') return;
@@ -1514,6 +1802,9 @@ function registerRuntimeListeners(): void {
       ).run(now, String(data.task?.lease_owner || data.task?.node_id || 'runtime-node'), now + 60_000, now, now, runRow.id);
       db.prepare("UPDATE agent_job SET status = 'running', updated_at = ? WHERE id = ? AND status <> 'canceled'")
         .run(now, runRow.job_id);
+      if (runRow.workcell_id) {
+        try { startWorkcellRun(String(runRow.workcell_id)); } catch { /* 节点事件不应中断主链 */ }
+      }
     }
   });
   on('runtime.task.events', (payload) => {
@@ -1619,6 +1910,7 @@ export function createAgentJob(userId: string, input: Record<string, unknown>): 
     env: input.env && typeof input.env === 'object' ? input.env : {},
     commandName: executor.commandName,
     agentConcurrencyLimit: executor.concurrencyLimit,
+    runSetup: input.runSetup === true,
   };
   const tx = db.transaction(() => {
     db.prepare(
@@ -1790,6 +2082,7 @@ export function requestAgentJobChanges(
   feedback: string,
   workspaceId?: string | null,
   requestedProfile?: 'local_desktop' | 'hosted_network',
+  opts: { freshWorktree?: boolean } = {},
 ): { job: AgentJob; run: AgentRun } {
   ensureAgentJobSchema();
   const job = requireJob(jobId, userId, workspaceId);
@@ -1811,7 +2104,13 @@ export function requestAgentJobChanges(
   const previous = latestRun(job.id);
   const executor = resolveJobExecutor(job.user_id, job.assignee_id, job.input);
   updateJob(job.id, { status: 'queued', error_summary: null });
-  const run = createRun(requireJob(job.id, userId, workspaceId), executor, text, previous);
+  const run = createRun(
+    requireJob(job.id, userId, workspaceId),
+    executor,
+    text,
+    previous,
+    { freshWorktree: opts.freshWorktree === true },
+  );
   scheduleRun(requireJob(job.id, userId, workspaceId), run);
   notifyBoardLink(requireJob(job.id, userId, workspaceId));
   return { job: requireJob(job.id, userId, workspaceId), run: mapRun(getRunRow(run.id)!) };
@@ -1823,8 +2122,9 @@ export function retryAgentJob(
   instruction = '',
   workspaceId?: string | null,
   requestedProfile?: 'local_desktop' | 'hosted_network',
+  opts: { freshWorktree?: boolean } = {},
 ): { job: AgentJob; run: AgentRun } {
-  return requestAgentJobChanges(userId, jobId, instruction, workspaceId, requestedProfile);
+  return requestAgentJobChanges(userId, jobId, instruction, workspaceId, requestedProfile, opts);
 }
 
 export function cancelAgentJob(userId: string, jobId: string, workspaceId?: string | null): AgentJob {

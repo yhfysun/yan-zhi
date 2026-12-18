@@ -15,6 +15,9 @@
  */
 
 import { execFile } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   evaluateMergeEligibility,
   type MergeDecision,
@@ -79,6 +82,84 @@ function runGit(repo: string, args: string[], timeoutMs = 120_000): Promise<{ ok
 export async function currentHead(repo: string): Promise<string> {
   const r = await runGit(repo, ['rev-parse', 'HEAD']);
   return r.ok ? r.stdout.trim() : '';
+}
+
+async function applyRemoteWorkcellPatch(cell: WorkcellRow, head: string): Promise<MergeOutcome> {
+  let stored: any = {};
+  try { stored = JSON.parse(cell.diff_summary_json || '{}'); } catch { stored = {}; }
+  const diff = String(stored.diff || '');
+  const changedFiles: string[] = [];
+  if (Array.isArray(stored.changedFiles)) {
+    for (const item of stored.changedFiles) {
+      const file = String(item || '').trim();
+      if (file && !changedFiles.includes(file)) changedFiles.push(file);
+    }
+  }
+  if (stored.diffTruncated === true) {
+    return {
+      merged: false,
+      decision: { action: 'blocked', reason: '远程差异被截断，无法安全合入；请回传完整补丁' },
+    };
+  }
+  if (!diff.trim() && !changedFiles.length) {
+    updateWorkcellStatus(cell.id, 'merged');
+    return { merged: true, decision: { action: 'merge', reason: '任务没有改动，已标记完成' }, commit: head };
+  }
+  if (!diff.trim()) {
+    return {
+      merged: false,
+      decision: { action: 'blocked', reason: '远程改动缺少可应用补丁' },
+    };
+  }
+  const tempDir = mkdtempSync(join(tmpdir(), 'yz-remote-merge-'));
+  const patchFile = join(tempDir, 'remote.patch');
+  try {
+    writeFileSync(patchFile, diff, 'utf8');
+    const apply = await runGit(cell.repo_root, ['apply', '--binary', '--whitespace=nowarn', patchFile]);
+    if (!apply.ok) {
+      const message = apply.stderr || apply.stdout || `exit=${apply.exitCode}`;
+      updateWorkcellStatus(cell.id, 'merge_pending', { lastError: `远程补丁应用失败：${message}` });
+      return {
+        merged: false,
+        decision: { action: 'needs_rebase', reason: `远程补丁无法应用到主仓库：${message}` },
+        error: message,
+      };
+    }
+    if (changedFiles.length) {
+      const add = await runGit(cell.repo_root, ['add', '--', ...changedFiles]);
+      if (!add.ok) {
+        const message = add.stderr || add.stdout || '暂存远程改动失败';
+        updateWorkcellStatus(cell.id, 'merge_pending', { lastError: message });
+        return { merged: false, decision: { action: 'blocked', reason: message }, error: message };
+      }
+    } else {
+      const add = await runGit(cell.repo_root, ['add', '-u']);
+      if (!add.ok) {
+        const message = add.stderr || add.stdout || '暂存远程改动失败';
+        updateWorkcellStatus(cell.id, 'merge_pending', { lastError: message });
+        return { merged: false, decision: { action: 'blocked', reason: message }, error: message };
+      }
+    }
+    const commit = await runGit(cell.repo_root, [
+      '-c', 'user.name=YanZhi',
+      '-c', 'user.email=yanzhi@local',
+      'commit', '-m', `YanZhi remote workcell: ${cell.agent_job_id || cell.id}`,
+    ]);
+    if (!commit.ok) {
+      const message = commit.stderr || commit.stdout || '提交远程改动失败';
+      updateWorkcellStatus(cell.id, 'merge_pending', { lastError: message });
+      return { merged: false, decision: { action: 'blocked', reason: message }, error: message };
+    }
+    const after = await currentHead(cell.repo_root);
+    updateWorkcellStatus(cell.id, 'merged');
+    return {
+      merged: true,
+      decision: { action: 'merge', reason: '远程任务补丁已应用到主仓库并提交（未 push）' },
+      commit: after || head,
+    };
+  } finally {
+    try { rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
 }
 
 /**
@@ -148,10 +229,54 @@ export async function mergeWorkcell(
     };
   }
 
+  if (cell.status === 'review_pending') {
+    updateWorkcellStatus(workcellId, 'merge_pending');
+  }
+
+  if (cell.execution_scope === 'remote') {
+    return applyRemoteWorkcellPatch(cell, head);
+  }
+
   // 合并：base 未变 → fast-forward；否则先尝试 no-ff 独立提交
   const branch = cell.branch;
   if (!branch) {
     return { merged: false, decision: { action: 'blocked', reason: 'Workcell 缺少分支名，无法合并' } };
+  }
+
+  // Agent 改动通常在 worktree 工作区中尚未提交。用户确认合并后，先在任务分支落一个提交，
+  // 再走 ff-only 合并；主工作区有冲突改动时 Git 会拒绝，保持人工处理边界。
+  if (!cell.execution_scope || cell.execution_scope === 'local') {
+    if (!cell.worktree_path || !cell.worktree_path.trim()) {
+      return { merged: false, decision: { action: 'blocked', reason: 'Workcell 缺少本地工作目录' } };
+    }
+    const status = await runGit(cell.worktree_path, ['status', '--porcelain']);
+    if (!status.ok) {
+      return {
+        merged: false,
+        decision: { action: 'blocked', reason: `无法读取任务工作区状态：${status.stderr || status.stdout}` },
+      };
+    }
+    if (status.stdout.trim()) {
+      const add = await runGit(cell.worktree_path, ['add', '-A']);
+      if (!add.ok) {
+        return {
+          merged: false,
+          decision: { action: 'blocked', reason: `暂存任务改动失败：${add.stderr || add.stdout}` },
+        };
+      }
+      const title = `YanZhi workcell: ${cell.agent_job_id || cell.id}`.slice(0, 120);
+      const commit = await runGit(cell.worktree_path, [
+        '-c', 'user.name=YanZhi',
+        '-c', 'user.email=yanzhi@local',
+        'commit', '-m', title,
+      ]);
+      if (!commit.ok) {
+        return {
+          merged: false,
+          decision: { action: 'blocked', reason: `提交任务改动失败：${commit.stderr || commit.stdout}` },
+        };
+      }
+    }
   }
 
   const ff = await runGit(cell.repo_root, ['merge', '--ff-only', branch]);

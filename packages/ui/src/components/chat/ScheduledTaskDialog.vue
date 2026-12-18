@@ -56,6 +56,14 @@
                   <span v-if="boundSpaceName(task.spaceId)" class="st-item-sub">空间：{{ boundSpaceName(task.spaceId) }}</span>
                   <span v-if="task.conversationId" class="st-item-sub">已绑定会话</span>
                   <span class="st-item-sub">上次：{{ task.lastRunAt ? formatTime(task.lastRunAt) : '未运行' }}</span>
+                  <span
+                    v-if="task.lastResult"
+                    class="st-item-sub"
+                    :class="{ 'st-runbook-failed': task.lastResult === 'failed' }"
+                    :title="task.lastError || ''"
+                  >
+                    结果：{{ lastResultLabel(task.lastResult) }}
+                  </span>
                   <span v-if="task.enabled && task.nextRunAt" class="st-item-sub">下次：{{ formatTime(task.nextRunAt) }}</span>
                 </div>
               </div>
@@ -372,6 +380,18 @@
             {{ currentConv ? `写入当前会话「${currentConv.title}」` : '当前无会话' }}
           </el-checkbox>
         </el-form-item>
+        <el-form-item label="预检命令（可选）">
+          <el-input
+            v-model="form.precheckCmd"
+            placeholder="例如：gh pr list --json number -q '.[0].number'"
+          />
+          <div class="st-hint">
+            定时触发前先执行；退出码为 0 才启动任务，否则跳过且不消耗模型额度。手动运行会绕过预检。
+          </div>
+        </el-form-item>
+        <el-form-item v-if="form.precheckCmd.trim()" label="预检超时（秒）">
+          <el-input-number v-model="form.precheckTimeoutSec" :min="1" :max="300" />
+        </el-form-item>
       </el-form>
       <div class="st-form-hint">
         {{
@@ -489,6 +509,8 @@ const form = reactive({
   intervalMinutes: 30,
   intervalWeekDays: [] as number[],
   expireAt: '',
+  precheckCmd: '',
+  precheckTimeoutSec: 60,
   bindConversation: false,
   agentId: '' as string,
   platformId: '' as string,
@@ -820,6 +842,8 @@ function openCreate(groupId?: string, presetDate?: string) {
   form.taskType = 'chat';
   form.agentJobConcurrencyPolicy = 'skip';
   form.agentJobRepoRoot = '';
+  form.precheckCmd = '';
+  form.precheckTimeoutSec = 60;
   form.workflowAgentId = '';
   form.workflowInputs = {};
   form.runbookId = '';
@@ -860,6 +884,8 @@ async function openEdit(task: ScheduledTask) {
         : 'chat';
   form.agentJobConcurrencyPolicy = task.agentJobConfig?.concurrencyPolicy || 'skip';
   form.agentJobRepoRoot = task.agentJobConfig?.repoRoot || '';
+  form.precheckCmd = task.precheckCmd || '';
+  form.precheckTimeoutSec = Math.max(1, Math.round((Number(task.precheckTimeoutMs) || 60_000) / 1000));
   form.workflowAgentId = task.workflowAgentId || '';
   form.workflowInputs = { ...(task.workflowInputs || {}) };
   form.runbookId = task.runbookId || '';
@@ -943,6 +969,14 @@ function scheduleText(task: ScheduledTask): string {
     return `每天 ${hour}:${minute}`;
   }
   return task.cronExpr ? `Cron ${task.cronExpr}` : '未设置';
+}
+
+function lastResultLabel(result: string): string {
+  return {
+    executed: '已执行',
+    skipped_precheck: '预检跳过',
+    failed: '失败',
+  }[result] || result;
 }
 
 function runbookRunStatusLabel(status: NonNullable<ScheduledTask['lastRunbookRun']>['status']): string {
@@ -1038,6 +1072,8 @@ async function onSave() {
     groupId: form.groupId || null,
     schedule,
     expireAt: form.expireAt ? new Date(form.expireAt + 'T23:59:59').getTime() : null,
+    precheckCmd: form.precheckCmd.trim() || null,
+    precheckTimeoutMs: Math.max(1, Number(form.precheckTimeoutSec) || 60) * 1000,
     cronExpr: null,
     intervalMinutes: null,
   };

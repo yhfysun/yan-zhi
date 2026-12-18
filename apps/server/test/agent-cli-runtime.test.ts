@@ -3,7 +3,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { executeCliAgentTask } from '../scripts/agent-cli-runtime.mjs';
+import {
+  executeCliAgentTask,
+  restoreCliWorktreeCheckpoint,
+  runWorktreeVerifyOnNode,
+} from '../scripts/agent-cli-runtime.mjs';
 import {
   buildProviderLaunch,
   extractAssistantTextFromEvent,
@@ -64,7 +68,19 @@ describe('Runtime Node · agent_run 隔离执行', () => {
     fs.mkdirSync(repo, { recursive: true });
     execFileSync('git', ['init'], { cwd: repo, stdio: 'ignore' });
     fs.writeFileSync(path.join(repo, 'README.md'), '# test\n', 'utf8');
-    execFileSync('git', ['add', 'README.md'], { cwd: repo, stdio: 'ignore' });
+    fs.writeFileSync(path.join(repo, '.gitignore'), '.env.local\n', 'utf8');
+    fs.writeFileSync(path.join(repo, '.env.local'), 'SECRET=runtime-local\n', 'utf8');
+    fs.writeFileSync(
+      path.join(repo, '.yan-zhi.worktree.json'),
+      JSON.stringify({
+        version: 1,
+        copy: ['.env.local'],
+        setup: [[process.execPath, '-e', "require('fs').writeFileSync('setup-ready.txt','ok')"]],
+        verify: [[process.execPath, '-e', "require('fs').writeFileSync('node-verified.txt','ok')"]],
+      }),
+      'utf8',
+    );
+    execFileSync('git', ['add', 'README.md', '.gitignore', '.yan-zhi.worktree.json'], { cwd: repo, stdio: 'ignore' });
     execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-m', 'init'], {
       cwd: repo,
       stdio: 'ignore',
@@ -74,8 +90,14 @@ describe('Runtime Node · agent_run 隔离执行', () => {
       script,
       [
         "const fs = require('fs');",
+        "const path = require('path');",
+        "let n = 0;",
+        "try { n = Number(fs.readFileSync(path.join(__dirname, 'counter.txt'), 'utf8')) || 0; } catch {}",
+        "n += 1;",
+        "fs.writeFileSync(path.join(__dirname, 'counter.txt'), String(n), 'utf8');",
         "console.log(JSON.stringify({ result: '已完成真实文件修改', usage: { input_tokens: 21, output_tokens: 7 } }));",
-        "fs.writeFileSync('changed.txt', 'hello from fake cli\\n', 'utf8');",
+        "fs.writeFileSync('changed.txt', `hello from fake cli ${n}\\n`, 'utf8');",
+        "fs.writeFileSync('port.txt', String(process.env.YZ_WORKSPACE_PORT || ''), 'utf8');",
       ].join('\n'),
       'utf8',
     );
@@ -92,6 +114,9 @@ describe('Runtime Node · agent_run 隔离执行', () => {
         instruction: '创建 changed.txt 并返回结果',
         acceptance: ['changed.txt 存在'],
         repoRoot: repo,
+        workcellId: 'wc_runtime_reuse',
+        runSetup: true,
+        env: { YZ_WORKSPACE_PORT: '32123' },
       },
     }, {
       root: path.join(root, 'runtime-root'),
@@ -103,10 +128,58 @@ describe('Runtime Node · agent_run 隔离执行', () => {
     expect(result.result.summary).toBe('已完成真实文件修改');
     expect(result.result.usage).toMatchObject({ inputTokens: 21, outputTokens: 7 });
     expect(result.result.worktree.changedFiles).toContain('changed.txt');
-    expect(result.result.worktree.branch).toMatch(/^yz\/agent-run-test-1/);
+    expect(result.result.worktree.branch).toMatch(/^yz\/job-wc_runtime_reuse/);
+    expect(result.result.worktree.checkpoint.commitSha).toMatch(/^[0-9a-f]{40}$/);
+    expect(result.result.worktree.reused).toBe(false);
+    expect(fs.readFileSync(path.join(result.result.worktree.workdir, '.env.local'), 'utf8'))
+      .toBe('SECRET=runtime-local\n');
+    expect(fs.readFileSync(path.join(result.result.worktree.workdir, 'setup-ready.txt'), 'utf8')).toBe('ok');
+    expect(fs.readFileSync(path.join(result.result.worktree.workdir, 'port.txt'), 'utf8')).toBe('32123');
+    const verified = await runWorktreeVerifyOnNode({
+      workdir: result.result.worktree.workdir,
+      root: path.join(root, 'runtime-root'),
+      env: { YZ_WORKSPACE_PORT: '32123' },
+    });
+    expect(verified).toMatchObject({ ran: 1, passed: 1, failed: 0 });
+    expect(fs.readFileSync(path.join(result.result.worktree.workdir, 'node-verified.txt'), 'utf8')).toBe('ok');
     expect(fs.existsSync(result.result.worktree.workdir)).toBe(true);
     expect(events.some((event) => event.kind === 'run.started')).toBe(true);
     expect(events.some((event) => event.kind === 'usage.updated')).toBe(true);
     expect(events.some((event) => event.kind === 'run.completed')).toBe(true);
+
+    const second = await executeCliAgentTask({
+      id: 'runtime-task-test-2',
+      payload: {
+        agentRunId: 'run-test-2',
+        workcellId: 'wc_runtime_reuse',
+        attempt: 2,
+        provider: 'codex',
+        commandName: process.execPath,
+        fixedArgs: [script],
+        permissionMode: 'workspace-write',
+        title: '继续修改同一工作区',
+        instruction: '更新 changed.txt',
+        acceptance: [],
+        repoRoot: repo,
+      },
+    }, {
+      root: path.join(root, 'runtime-root'),
+      emit: () => {},
+    });
+    expect(second.state).toBe('completed');
+    expect(second.result.worktree.workdir).toBe(result.result.worktree.workdir);
+    expect(second.result.worktree.branch).toBe(result.result.worktree.branch);
+    expect(second.result.worktree.checkpoint.commitSha).not.toBe(result.result.worktree.checkpoint.commitSha);
+    expect(fs.readFileSync(path.join(second.result.worktree.workdir, 'changed.txt'), 'utf8'))
+      .toContain('hello from fake cli 2');
+
+    const restored = await restoreCliWorktreeCheckpoint({
+      workdir: second.result.worktree.workdir,
+      root: path.join(root, 'runtime-root'),
+      commitSha: result.result.worktree.checkpoint.commitSha,
+    });
+    expect(restored.restored).toBe(true);
+    expect(fs.existsSync(path.join(second.result.worktree.workdir, 'changed.txt'))).toBe(false);
+    expect(fs.readFileSync(path.join(second.result.worktree.workdir, 'setup-ready.txt'), 'utf8')).toBe('ok');
   });
 });

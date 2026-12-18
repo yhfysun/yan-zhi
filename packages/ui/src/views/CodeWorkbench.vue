@@ -101,12 +101,22 @@
 
       <!-- ===== 编辑模式：中栏编辑器 │ 右栏任务对话（现状零结构改动） ===== -->
       <template v-else>
+        <DevReviewWorkbench
+          v-if="!reviewEditorOpen"
+          :repo-dir="code.projectDir"
+          :active="lead === 'human'"
+          @open-editor="reviewEditorOpen = true"
+        />
+        <template v-else>
         <CodeEditorArea @pick-dir="showDir = true" />
 
         <div class="rs-handle" :class="{ dragging: chatR.dragging.value }" @mousedown="chatR.startDrag($event, 'right')"></div>
 
         <section class="cp-chat">
           <div class="cp-chat-head">
+            <button class="cp-chat-btn" title="返回变更审查台" @click="reviewEditorOpen = false">
+              <el-icon :size="12"><View /></el-icon>
+            </button>
             <button class="cp-task-trigger" :class="{ active: taskDropdownOpen }" @click.stop="toggleTaskDropdown">
               <el-icon :size="13" class="cp-chat-icon"><ChatDotRound /></el-icon>
               <span class="cp-chat-title">{{ currentConvTitle }}</span>
@@ -133,6 +143,7 @@
           </div>
           <ChatInputArea />
         </section>
+        </template>
       </template>
     </div>
 
@@ -191,6 +202,7 @@ import { api } from '../api/client';
 import { useSettingsStore } from '../stores/settings';
 import CodeSidebar from '../components/code/CodeSidebar.vue';
 import CodeEditorArea from '../components/code/CodeEditorArea.vue';
+import DevReviewWorkbench from '../components/code/DevReviewWorkbench.vue';
 import { projectSwitcherOpen, closeProjectSwitcher } from '../composables/useProjectSwitcher';
 import CodeCommandPalette from '../components/code/CodeCommandPalette.vue';
 import LeadToggle from '../components/workbench/LeadToggle.vue';
@@ -329,6 +341,8 @@ const paletteOpen = ref(false);
 // ai  → 对话居中占主视觉，编辑器降为可开合的右/下区（AI 模式）
 // human → 编辑器居中、任务在右栏（编辑模式，= 改造前现状，零结构改动）
 const lead = computed<LeadMode>(() => leadOf(activeMode.value));
+const reviewEditorOpen = ref(false);
+watch(lead, (value) => { if (value === 'ai') reviewEditorOpen.value = false; });
 /** AI 模式右栏编辑器展开态（三屏结构；默认展开，可收起为纯对话两屏） */
 const editorOpen = ref(localStorage.getItem('yz:code:editorOpen') !== '0');
 // 用户收起/展开编辑器是**持久意图**，重挂载（模式重定向弹回、切 lead、HMR）不应复位（与 consoleOpen 同口径）

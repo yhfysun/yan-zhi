@@ -2,6 +2,7 @@
 // 定时任务通过后端 createTask 走完整 ReAct 循环（含工具执行），
 // 排除 UI 交互工具（ask_user 等），页面没开也能独立运行。
 import { v4 as uuid } from 'uuid';
+import { spawn } from 'node:child_process';
 import { db } from '../db.js';
 import { createTask, buildSystemPromptForBackend, buildToolsForBackend, loadAgentModelParams } from '../llm-task-manager.js';
 import { startWorkflowRun, resolveBundleFromDb, type WorkflowRunBundle } from '../workflow-runner.js';
@@ -417,14 +418,73 @@ async function runRpaScheduledTask(
   }
 }
 
+async function runScheduledPrecheck(task: any): Promise<{
+  ran: boolean;
+  passed: boolean;
+  reason?: string;
+}> {
+  const command = String(task.precheck_cmd || '').trim();
+  if (!command) return { ran: false, passed: true };
+  const timeoutMs = Math.max(1_000, Math.min(Number(task.precheck_timeout_ms) || 60_000, 300_000));
+  let cwd = process.cwd();
+  try {
+    const config = JSON.parse(task.agent_job_config_json || '{}');
+    cwd = String(config.workspaceDir || config.repoRoot || '').trim() || cwd;
+  } catch { /* 使用服务进程工作目录 */ }
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key === 'YZ_RUNTIME_TOKEN' || key === 'YZ_LICENSE' || key === 'JWT_SECRET'
+        || key === 'DATABASE_URL' || /^YANZHI_/i.test(key)) delete env[key];
+  }
+  return await new Promise((resolvePrecheck) => {
+    let settled = false;
+    let output = '';
+    const finish = (passed: boolean, reason?: string) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolvePrecheck({ ran: true, passed, reason });
+    };
+    const child = spawn(command, [], {
+      cwd,
+      shell: true,
+      env,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const capture = (chunk: Buffer) => {
+      if (output.length < 32_000) output += chunk.toString('utf8').slice(0, 32_000 - output.length);
+    };
+    child.stdout?.on('data', capture);
+    child.stderr?.on('data', capture);
+    const timer = setTimeout(() => {
+      try { child.kill('SIGTERM'); } catch { /* ignore */ }
+      finish(false, `预检超时（${timeoutMs}ms）`);
+    }, timeoutMs);
+    child.on('error', (error) => finish(false, `预检启动失败：${error.message}`));
+    child.on('close', (code, signal) => {
+      if (code === 0) finish(true);
+      else finish(false, `预检未通过（exit=${code ?? 'null'}${signal ? ` signal=${signal}` : ''}）${output.trim() ? `：${output.trim().slice(-600)}` : ''}`);
+    });
+  });
+}
+
 /** 执行一次定时任务：复用/创建会话 → 创建后端任务走 ReAct 循环 → 更新调度状态 */
 export async function runScheduledTask(
   task: any,
   requestedProfile?: ExecutionProfile,
+  opts: { bypassPrecheck?: boolean } = {},
 ): Promise<ScheduledTaskRunResult> {
   const now = Date.now();
   const userId = task.user_id;
   const executionProfile = effectiveTaskExecutionProfile(task, requestedProfile);
+  if (!opts.bypassPrecheck) {
+    const precheck = await runScheduledPrecheck(task);
+    if (precheck.ran && !precheck.passed) {
+      logger.info(`[scheduled-task] 任务「${task.name}」被预检跳过：${precheck.reason || '未通过'}`);
+      return finishTask(task, '', now, true, precheck.reason, 'skipped_precheck');
+    }
+  }
 
   if (task.task_type === 'agent_job') {
     return runAgentJobScheduledTask(task, now, executionProfile);
@@ -530,14 +590,28 @@ export async function runScheduledTask(
 }
 
 /** 更新任务调度状态（last_run_at, next_run_at, conversation updated_at） */
-function finishTask(task: any, convId: string, now: number, ok: boolean, error?: string): ScheduledTaskRunResult {
+function finishTask(
+  task: any,
+  convId: string,
+  now: number,
+  ok: boolean,
+  error?: string,
+  lastResult?: string,
+): ScheduledTaskRunResult {
   if (convId) db.prepare('UPDATE conversation SET updated_at = ? WHERE id = ?').run(Date.now(), convId);
   const schedule = parseSchedule(task.schedule_json);
   const isOnce = schedule?.mode === 'cycle' && schedule?.type === 'once';
   const stillEnabled = task.enabled && !isOnce;
   const next = stillEnabled ? computeNextRun(task, now) : null;
-  db.prepare('UPDATE scheduled_task SET last_run_at = ?, next_run_at = ?, enabled = ?, updated_at = ? WHERE id = ?').run(
-    now, next, stillEnabled ? 1 : 0, now, task.id,
+  db.prepare(
+    `UPDATE scheduled_task
+        SET last_run_at = ?, next_run_at = ?, enabled = ?, last_result = ?, last_error = ?, updated_at = ?
+      WHERE id = ?`,
+  ).run(
+    now, next, stillEnabled ? 1 : 0,
+    String(lastResult || (ok ? 'executed' : 'failed')).slice(0, 80),
+    error ? String(error).slice(0, 4000) : null,
+    now, task.id,
   );
   return { ok, error, conversationId: convId };
 }

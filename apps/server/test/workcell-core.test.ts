@@ -178,8 +178,15 @@ describe('★★ 生命周期状态机：非法迁移必须抛错', () => {
     expect(isTerminalWorkcellStatus('merged')).toBe(true);
     expect(isTerminalWorkcellStatus('cleaned')).toBe(true);
     expect(isTerminalWorkcellStatus('unknown')).toBe(true);
+    expect(isTerminalWorkcellStatus('failed')).toBe(false);
     expect(canTransition('merged', 'running')).toBe(false);
     expect(canTransition('cleaned', 'running')).toBe(false);
+  });
+
+  it('同一任务工作区可从待审查或失败恢复，继续下一轮修订', () => {
+    expect(canTransition('review_pending', 'running')).toBe(true);
+    expect(canTransition('failed', 'running')).toBe(true);
+    expect(canTransition('failed', 'creating')).toBe(true);
   });
 
   it('执行窗口（互斥生效区间）判定正确', () => {

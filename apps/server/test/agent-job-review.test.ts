@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -10,7 +10,7 @@ const reviewMock = vi.hoisted(() => ({
   insertMessage: null as ((conversationId: string, content: string) => void) | null,
   conversationId: '',
   calls: 0,
-  onMainTaskStart: null as (() => void) | null,
+  onMainTaskStart: null as ((params: { workspaceDir?: string }) => void) | null,
 }));
 
 vi.mock('../src/llm-task-manager.js', () => ({
@@ -22,9 +22,11 @@ vi.mock('../src/llm-task-manager.js', () => ({
     topP: 1,
     reasoningEffort: null,
   }),
-  createTask: (params: { conversationId: string }) => {
+  createTask: (params: { conversationId: string; workspaceDir?: string }) => {
     reviewMock.conversationId = params.conversationId;
     reviewMock.calls += 1;
+    reviewMock.onMainTaskStart?.(params);
+    reviewMock.onMainTaskStart = null;
     return `review_task_${reviewMock.calls}`;
   },
   subscribe: (
@@ -32,9 +34,6 @@ vi.mock('../src/llm-task-manager.js', () => ({
     _since: number,
     onEvent: (event: Record<string, unknown>) => void,
   ) => {
-    const onMainTaskStart = reviewMock.onMainTaskStart;
-    reviewMock.onMainTaskStart = null;
-    onMainTaskStart?.();
     const content = reviewMock.responses.shift() || '{}';
     reviewMock.insertMessage?.(reviewMock.conversationId, content);
     queueMicrotask(() => onEvent({ type: 'task:completed' }));
@@ -52,8 +51,15 @@ import {
 import {
   createAgentJob,
   getAgentJobDetail,
+  requestAgentJobChanges,
   setAgentRuntimeBinding,
 } from '../src/services/agent-jobs.js';
+import {
+  cleanupWorkcell,
+  getWorkcell,
+  listWorkcellCheckpoints,
+  restoreWorkcellCheckpoint,
+} from '../src/services/workcell-manager.js';
 
 const USER = 'u_agent_job_review';
 const AGENT = 'a_agent_job_review';
@@ -230,8 +236,10 @@ describe('AI 执行台 · 可选独立审查门禁', () => {
 
       setAgentRuntimeBinding(USER, AGENT, { executorKind: 'native' });
       reviewMock.responses.push('原生任务完成', PASSED);
-      reviewMock.onMainTaskStart = () => {
-        writeFileSync(join(repo, 'a.ts'), 'export const a = 2;\n');
+      reviewMock.onMainTaskStart = (params) => {
+        expect(params.workspaceDir).toBeTruthy();
+        expect(params.workspaceDir).not.toBe(repo);
+        writeFileSync(join(params.workspaceDir!, 'a.ts'), 'export const a = 2;\n');
       };
       const created = createAgentJob(USER, {
         title: '原生改动审查',
@@ -248,6 +256,7 @@ describe('AI 执行台 · 可选独立审查门禁', () => {
       expect(detail.runs[0].workcell_id).toBeTruthy();
       expect(result.worktree.changedFiles).toContain('a.ts');
       expect(result.worktree.diff).toContain('export const a = 2');
+      expect(readFileSync(join(repo, 'a.ts'), 'utf8')).toBe('export const a = 1;\n');
       expect(result.review.status).toBe('passed');
       const recorded = db.prepare(
         'SELECT status FROM code_review WHERE workcell_id = ?',
@@ -255,6 +264,123 @@ describe('AI 执行台 · 可选独立审查门禁', () => {
       expect(recorded?.status).toBe('passed');
       expect(reviewMock.calls).toBe(2);
     } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('打回复用同一任务工作区并保留每轮检查点，显式新开才创建新工作区', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'yz-native-reuse-'));
+    const cleanupIds: string[] = [];
+    try {
+      execFileSync('git', ['init', '-b', 'main'], { cwd: repo });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+      execFileSync('git', ['config', 'user.name', 'test'], { cwd: repo });
+      writeFileSync(join(repo, 'a.ts'), 'export const a = 1;\n');
+      execFileSync('git', ['add', '.'], { cwd: repo });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: repo });
+      setAgentRuntimeBinding(USER, AGENT, { executorKind: 'native' });
+
+      reviewMock.responses.push('第一版');
+      reviewMock.onMainTaskStart = (params) => {
+        writeFileSync(join(params.workspaceDir!, 'a.ts'), 'export const a = 2;\n');
+      };
+      const created = createAgentJob(USER, {
+        title: '连续修订', instruction: '第一版改成 2', agentId: AGENT,
+        workspaceDir: repo, platformId: 'platform_native', modelId: 'model_native',
+      });
+      await waitFor(() => getAgentJobDetail(USER, created.job.id).job.status === 'awaiting_review');
+      const first = getAgentJobDetail(USER, created.job.id);
+      const firstCellId = first.runs[0].workcell_id!;
+      cleanupIds.push(firstCellId);
+      const firstCell = getWorkcell(firstCellId)!;
+      expect(first.job.workcell_id).toBe(firstCellId);
+      expect(firstCell.execution_scope).toBe('local');
+      expect(firstCell.worktree_path).not.toBe(repo);
+      expect(readFileSync(join(repo, 'a.ts'), 'utf8')).toBe('export const a = 1;\n');
+      expect(readFileSync(join(firstCell.worktree_path, 'a.ts'), 'utf8')).toBe('export const a = 2;\n');
+
+      reviewMock.responses.push('第二版');
+      reviewMock.onMainTaskStart = (params) => {
+        writeFileSync(join(params.workspaceDir!, 'a.ts'), 'export const a = 3;\n');
+      };
+      requestAgentJobChanges(USER, created.job.id, '继续改成 3');
+      await waitFor(() => {
+        const detail = getAgentJobDetail(USER, created.job.id);
+        return detail.runs.length === 2 && detail.job.status === 'awaiting_review';
+      });
+      const second = getAgentJobDetail(USER, created.job.id);
+      expect(second.runs[1].workcell_id).toBe(firstCellId);
+      expect(second.job.workcell_id).toBe(firstCellId);
+      expect(readFileSync(join(firstCell.worktree_path, 'a.ts'), 'utf8')).toBe('export const a = 3;\n');
+
+      const checkpoints = listWorkcellCheckpoints(firstCellId);
+      expect(checkpoints.length).toBeGreaterThanOrEqual(2);
+      const firstRoundCheckpoint = checkpoints.find((cp) => cp.reason === 'run_1_start');
+      expect(firstRoundCheckpoint).toBeTruthy();
+      await restoreWorkcellCheckpoint(firstCellId, firstRoundCheckpoint!.id);
+      expect(readFileSync(join(firstCell.worktree_path, 'a.ts'), 'utf8').replace(/\r\n/g, '\n'))
+        .toBe('export const a = 1;\n');
+
+      reviewMock.responses.push('新候选');
+      reviewMock.onMainTaskStart = (params) => {
+        writeFileSync(join(params.workspaceDir!, 'a.ts'), 'export const a = 4;\n');
+      };
+      const fresh = requestAgentJobChanges(USER, created.job.id, '从基线重新做', undefined, undefined, {
+        freshWorktree: true,
+      });
+      cleanupIds.push(fresh.run.workcell_id!);
+      expect(fresh.run.workcell_id).not.toBe(firstCellId);
+      expect(fresh.job.workcell_id).toBe(fresh.run.workcell_id);
+      await waitFor(() => {
+        const detail = getAgentJobDetail(USER, created.job.id);
+        return detail.runs.length === 3 && detail.job.status === 'awaiting_review';
+      });
+    } finally {
+      for (const id of cleanupIds) {
+        try { await cleanupWorkcell(id, { force: true }); } catch { /* best effort */ }
+      }
+      rmSync(repo, { recursive: true, force: true });
+    }
+  });
+
+  it('显式授权 runSetup 时先完成仓库 setup，再启动原生 Agent', async () => {
+    const repo = mkdtempSync(join(tmpdir(), 'yz-native-setup-'));
+    let workcellId = '';
+    try {
+      execFileSync('git', ['init', '-b', 'main'], { cwd: repo });
+      execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: repo });
+      execFileSync('git', ['config', 'user.name', 'test'], { cwd: repo });
+      writeFileSync(join(repo, 'a.ts'), 'export const a = 1;\n');
+      writeFileSync(join(repo, '.yan-zhi.worktree.json'), JSON.stringify({
+        version: 1,
+        setup: [[process.execPath, '-e', "require('fs').writeFileSync('setup-ready.txt','ok')"]],
+      }));
+      execFileSync('git', ['add', '.'], { cwd: repo });
+      execFileSync('git', ['commit', '-m', 'init'], { cwd: repo });
+      setAgentRuntimeBinding(USER, AGENT, { executorKind: 'native' });
+      reviewMock.responses.push('setup 后完成');
+      reviewMock.onMainTaskStart = (params) => {
+        expect(readFileSync(join(params.workspaceDir!, 'setup-ready.txt'), 'utf8')).toBe('ok');
+      };
+      const created = createAgentJob(USER, {
+        title: '准备后执行',
+        instruction: '确认 setup 先行',
+        agentId: AGENT,
+        workspaceDir: repo,
+        platformId: 'platform_native',
+        modelId: 'model_native',
+        runSetup: true,
+      });
+      await waitFor(() => getAgentJobDetail(USER, created.job.id).job.status === 'awaiting_review');
+      workcellId = created.job.workcell_id!;
+      const evidence = db.prepare(
+        "SELECT status FROM task_evidence WHERE workcell_id = ? AND kind = 'setup' ORDER BY created_at DESC LIMIT 1",
+      ).get(workcellId) as any;
+      expect(evidence.status).toBe('passed');
+    } finally {
+      if (workcellId) {
+        try { await cleanupWorkcell(workcellId, { force: true }); } catch { /* best effort */ }
+      }
       rmSync(repo, { recursive: true, force: true });
     }
   });

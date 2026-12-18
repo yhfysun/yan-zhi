@@ -153,6 +153,7 @@ export const WORKCELL_DDL = `CREATE TABLE IF NOT EXISTS code_workcell (
   user_id           TEXT,
   conversation_id   TEXT,
   task_id           TEXT,
+  agent_job_id      TEXT,
   plan_item_id      TEXT,
   goal_run_id       TEXT,
   repo_root         TEXT NOT NULL,
@@ -163,12 +164,67 @@ export const WORKCELL_DDL = `CREATE TABLE IF NOT EXISTS code_workcell (
   status            TEXT NOT NULL DEFAULT 'requested',
   verification_plan TEXT,
   last_error        TEXT,
+  runtime_node_id   TEXT,
+  execution_scope   TEXT NOT NULL DEFAULT 'local',
+  head_revision     TEXT,
+  diff_summary_json TEXT,
+  runtime_env_json  TEXT,
   created_at        INTEGER NOT NULL,
   updated_at        INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_workcell_task ON code_workcell(task_id);
+CREATE INDEX IF NOT EXISTS idx_workcell_agent_job ON code_workcell(agent_job_id, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_workcell_status ON code_workcell(status, updated_at);
-CREATE INDEX IF NOT EXISTS idx_workcell_goal ON code_workcell(goal_run_id);`;
+CREATE INDEX IF NOT EXISTS idx_workcell_goal ON code_workcell(goal_run_id);
+
+CREATE TABLE IF NOT EXISTS workcell_checkpoint (
+  id            TEXT PRIMARY KEY,
+  user_id       TEXT,
+  workcell_id   TEXT NOT NULL REFERENCES code_workcell(id) ON DELETE CASCADE,
+  run_id        TEXT,
+  reason        TEXT NOT NULL DEFAULT 'run_start',
+  commit_sha    TEXT NOT NULL,
+  head_revision TEXT,
+  created_at    INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_workcell_checkpoint_cell
+  ON workcell_checkpoint(workcell_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS workcell_review_comment (
+  id             TEXT PRIMARY KEY,
+  user_id        TEXT NOT NULL,
+  workcell_id    TEXT NOT NULL REFERENCES code_workcell(id) ON DELETE CASCADE,
+  run_id         TEXT,
+  batch_id       TEXT,
+  file_path      TEXT NOT NULL,
+  side           TEXT NOT NULL DEFAULT 'new',
+  start_line     INTEGER NOT NULL,
+  end_line       INTEGER NOT NULL,
+  hunk_header    TEXT,
+  anchor_context TEXT,
+  body           TEXT NOT NULL,
+  status         TEXT NOT NULL DEFAULT 'open',
+  created_by     TEXT NOT NULL,
+  created_at     INTEGER NOT NULL,
+  resolved_by    TEXT,
+  resolved_at    INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_workcell_review_comment_cell
+  ON workcell_review_comment(workcell_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS workcell_review_batch (
+  id              TEXT PRIMARY KEY,
+  user_id         TEXT NOT NULL,
+  workcell_id     TEXT NOT NULL REFERENCES code_workcell(id) ON DELETE CASCADE,
+  agent_job_id    TEXT,
+  agent_run_id    TEXT,
+  comment_ids_json TEXT NOT NULL DEFAULT '[]',
+  feedback        TEXT NOT NULL,
+  created_by      TEXT NOT NULL,
+  created_at      INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_workcell_review_batch_cell
+  ON workcell_review_batch(workcell_id, created_at DESC);`;
 
 export const TASK_EVIDENCE_DDL = `CREATE TABLE IF NOT EXISTS task_evidence (
   id           TEXT PRIMARY KEY,
@@ -676,6 +732,10 @@ CREATE TABLE IF NOT EXISTS scheduled_task (
   enabled INTEGER NOT NULL DEFAULT 1,
   last_run_at INTEGER,
   next_run_at INTEGER,
+  precheck_cmd TEXT,
+  precheck_timeout_ms INTEGER,
+  last_result TEXT,
+  last_error TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -1046,6 +1106,10 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
   // 迁移：新调度模型 schedule_json / expire_at
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN schedule_json TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN expire_at INTEGER;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN precheck_cmd TEXT;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN precheck_timeout_ms INTEGER;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN last_result TEXT;`); } catch { /* 列已存在 */ }
+  try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN last_error TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN runbook_id TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN runbook_name TEXT;`); } catch { /* 列已存在 */ }
   try { await execFn(`ALTER TABLE scheduled_task ADD COLUMN runbook_version INTEGER;`); } catch { /* 列已存在 */ }

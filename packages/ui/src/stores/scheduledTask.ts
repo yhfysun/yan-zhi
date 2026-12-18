@@ -92,6 +92,10 @@ export interface ScheduledTask {
   enabled: boolean;
   lastRunAt?: number | null;
   nextRunAt?: number | null;
+  precheckCmd?: string | null;
+  precheckTimeoutMs?: number | null;
+  lastResult?: string | null;
+  lastError?: string | null;
   createdAt?: number;
   updatedAt?: number;
 }
@@ -109,7 +113,7 @@ export interface ScheduledTaskInput {
   groupId?: string | null;
   schedule?: ScheduleConfig | null;
   expireAt?: number | null;
-  taskType?: 'chat' | 'workflow' | 'runbook' | 'rpa_script';
+  taskType?: 'chat' | 'workflow' | 'runbook' | 'rpa_script' | 'agent_job';
   workflowAgentId?: string | null;
   workflowBundle?: { agent: any; subAgents?: Record<string, any> } | null;
   workflowInputs?: Record<string, unknown> | null;
@@ -123,6 +127,8 @@ export interface ScheduledTaskInput {
   rpaScriptName?: string | null;
   rpaScriptVersion?: number | null;
   rpaInputs?: Record<string, unknown> | null;
+  precheckCmd?: string | null;
+  precheckTimeoutMs?: number | null;
   enabled?: boolean;
 }
 
@@ -172,6 +178,10 @@ function rowToTask(r: any): ScheduledTask {
     enabled: !!(r.enabled ?? 1),
     lastRunAt: r.last_run_at ?? r.lastRunAt ?? null,
     nextRunAt: r.next_run_at ?? r.nextRunAt ?? null,
+    precheckCmd: r.precheck_cmd ?? r.precheckCmd ?? '',
+    precheckTimeoutMs: r.precheck_timeout_ms ?? r.precheckTimeoutMs ?? 60_000,
+    lastResult: r.last_result ?? r.lastResult ?? null,
+    lastError: r.last_error ?? r.lastError ?? null,
     createdAt: r.created_at ?? r.createdAt,
     updatedAt: r.updated_at ?? r.updatedAt,
   };

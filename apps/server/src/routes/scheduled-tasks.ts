@@ -61,6 +61,10 @@ function rowToTask(r: any) {
     enabled: !!r.enabled,
     lastRunAt: r.last_run_at,
     nextRunAt: r.next_run_at,
+    precheckCmd: r.precheck_cmd ?? '',
+    precheckTimeoutMs: Number(r.precheck_timeout_ms) || 60_000,
+    lastResult: r.last_result ?? null,
+    lastError: r.last_error ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -93,7 +97,7 @@ router.get('/', (req: Request, res: Response) => {
 // POST /api/scheduled-tasks —— 创建任务
 router.post('/', async (req: Request, res: Response) => {
   const userId = req.user!.userId;
-  const { name, prompt, cronExpr, intervalMinutes, conversationId, agentId, platformId, modelId, spaceId, groupId, schedule, expireAt, enabled } = req.body || {};
+  const { name, prompt, cronExpr, intervalMinutes, conversationId, agentId, platformId, modelId, spaceId, groupId, schedule, expireAt, enabled, precheckCmd, precheckTimeoutMs } = req.body || {};
   const {
     taskType, workflowAgentId, workflowBundle, workflowInputs,
     runbookId, runbookVersion, runbookInputs, approveProductionWrite,
@@ -194,7 +198,7 @@ router.post('/', async (req: Request, res: Response) => {
       }
     : null;
   db.prepare(
-    'INSERT INTO scheduled_task (id, user_id, execution_profile, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, group_id, schedule_json, expire_at, enabled, task_type, workflow_agent_id, workflow_bundle_json, workflow_inputs_json, runbook_id, runbook_name, runbook_version, runbook_inputs_json, runbook_approval_required, runbook_approval_json, rpa_script_id, rpa_script_name, rpa_script_version, rpa_inputs_json, agent_job_config_json, workspace_id, last_run_at, next_run_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)',
+    'INSERT INTO scheduled_task (id, user_id, execution_profile, name, prompt, cron_expr, interval_minutes, conversation_id, agent_id, platform_id, model_id, space_id, group_id, schedule_json, expire_at, enabled, task_type, workflow_agent_id, workflow_bundle_json, workflow_inputs_json, runbook_id, runbook_name, runbook_version, runbook_inputs_json, runbook_approval_required, runbook_approval_json, rpa_script_id, rpa_script_name, rpa_script_version, rpa_inputs_json, agent_job_config_json, workspace_id, last_run_at, next_run_at, precheck_cmd, precheck_timeout_ms, last_result, last_error, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL, ?, ?)',
   ).run(
     id, userId, executionProfile, String(name).trim(), prompt || null, cronExpr || null, intervalMinutes || null,
     ownConversationId(userId, conversationId), agentId || null, platformId || null, modelId || null, spaceId || null, groupId || null,
@@ -217,6 +221,8 @@ router.post('/', async (req: Request, res: Response) => {
     agentJobConfig ? JSON.stringify(agentJobConfig) : null,
     (req as any).workspace?.workspace?.id || null,
     isEnabled ? computeNextRun({ interval_minutes: intervalMinutes, cron_expr: cronExpr, schedule_json: scheduleJson, expire_at: expireAt || null }, now) : null,
+    String(precheckCmd || '').trim() || null,
+    Math.max(1_000, Math.min(Number(precheckTimeoutMs) || 60_000, 300_000)),
     now, now,
   );
   if (runbookApproval && runbookBinding) {
@@ -318,6 +324,11 @@ router.patch('/:id', async (req: Request, res: Response) => {
   if (body.schedule !== undefined) { sets.push('schedule_json = ?'); vals.push(body.schedule ? JSON.stringify(body.schedule) : null); }
   if (body.expireAt !== undefined) { sets.push('expire_at = ?'); vals.push(body.expireAt || null); }
   if (body.enabled !== undefined) { sets.push('enabled = ?'); vals.push(body.enabled ? 1 : 0); }
+  if (body.precheckCmd !== undefined) { sets.push('precheck_cmd = ?'); vals.push(String(body.precheckCmd || '').trim() || null); }
+  if (body.precheckTimeoutMs !== undefined) {
+    sets.push('precheck_timeout_ms = ?');
+    vals.push(Math.max(1_000, Math.min(Number(body.precheckTimeoutMs) || 60_000, 300_000)));
+  }
   // 任务类型与固定绑定：Runbook 保存时再次校验参数和生产连接安全策略
   if (body.taskType !== undefined) {
     sets.push('task_type = ?'); vals.push(nextTaskType);
@@ -456,7 +467,7 @@ router.post('/:id/run', async (req: Request, res: Response) => {
   const task = db.prepare('SELECT * FROM scheduled_task WHERE id = ? AND user_id = ?').get(req.params.id, userId) as any;
   if (!task) { res.status(404).json({ error: '任务不存在' }); return; }
   try {
-    const result = await runScheduledTask(task, requestExecutionProfile(req));
+    const result = await runScheduledTask(task, requestExecutionProfile(req), { bypassPrecheck: true });
     if (!result.ok) {
       res.status(500).json({ error: result.error || '任务执行失败', conversationId: result.conversationId });
       return;
