@@ -88,7 +88,7 @@ module.exports = async function afterPack(context) {
   try {
     editionConfig = JSON.parse(fs.readFileSync(path.join(__dirname, 'edition.json'), 'utf8'));
   } catch { /* 旧链路没有 edition.json 时不加新断言 */ }
-  if (editionConfig?.identity?.modePackage) {
+  if (editionConfig?.identity?.modePackage && fs.existsSync(serverDist)) {
     const pluginCatalog = JSON.parse(
       fs.readFileSync(path.join(__dirname, '..', '..', 'build', 'plugins.catalog.json'), 'utf8'),
     );

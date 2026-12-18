@@ -197,7 +197,12 @@ async function activate() {
   };
   await opsShellModule.activate(ctx as never);
 }
-async function call(method: string, path: string, body: Record<string, unknown> = {}) {
+async function call(
+  method: string,
+  path: string,
+  body: Record<string, unknown> = {},
+  requestPatch: Record<string, unknown> = {},
+) {
   const parts = path.split('/').filter(Boolean);
   for (const r of routes) {
     if (r.method !== method) continue;
@@ -211,7 +216,14 @@ async function call(method: string, path: string, body: Record<string, unknown> 
     }
     if (!ok) continue;
     const res = mockRes();
-    await r.handler({ body, params, query: {} }, res);
+    await r.handler({
+      body,
+      params,
+      query: {},
+      headers: {},
+      socket: { remoteAddress: '127.0.0.1' },
+      ...requestPatch,
+    }, res);
     return res;
   }
   throw new Error(`路由未注册: ${method} ${path}`);
@@ -273,6 +285,17 @@ describe('发布项目 REST CRUD', () => {
     });
     expect(bad.statusCode).toBe(400);
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('★ 非回环 Web 请求禁止扫描或创建后端宿主机目录 → 403', async () => {
+    const res = await call(
+      'POST',
+      '/release-projects',
+      { name: '远程恶意请求', mode: 'existing', localDir: root },
+      { socket: { remoteAddress: '203.0.113.10' } },
+    );
+    expect(res.statusCode).toBe(403);
+    expect(String((res.body as { error?: string }).error || '')).toContain('网络版禁止');
   });
 
   it('编辑保留未传字段；删除后列表为空并写审计', async () => {

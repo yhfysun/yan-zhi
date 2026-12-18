@@ -301,6 +301,23 @@ describe('Android 打包链接线', () => {
     expect(mobileVite).toContain('yz-mobile-pet-asset-stub');
   });
 
+  it('★ ops-shell 不再为了项目探测拖入未选的 CICD 插件', () => {
+    const opsShell = readFileSync(resolve(REPO_ROOT, 'apps/server/src/plugins/ops-shell.ts'), 'utf8');
+    const detector = readFileSync(resolve(REPO_ROOT, 'apps/server/src/plugins/cicd-project-detect.ts'), 'utf8');
+    expect(opsShell).not.toContain("import('./cicd-pipeline.js')");
+    expect(opsShell).toContain("import('./cicd-project-detect.js')");
+    expect(detector).toContain('export function detectProject');
+    expect(detector).not.toContain("from './ops-shell.js'");
+  });
+
+  it('★ Node 20 邮件依赖不进入 Node 18 移动包，动态加载失败按可选能力降级', () => {
+    const serverBuild = read('scripts/build-mobile-server.cjs');
+    expect(serverBuild).toMatch(
+      /const OPTIONAL = new Set\(\[[\s\S]*?'imapflow'[\s\S]*?'mailparser'[\s\S]*?'nodemailer'/,
+    );
+    expect(serverBuild).toContain('内嵌 Node 18 不随包');
+  });
+
   it('★ 手机端统一拦截桌面专属路由、插件安装和动态路由', () => {
     const routerSource = readFileSync(resolve(REPO_ROOT, 'packages/ui/src/router/index.ts'), 'utf8');
     const pluginManager = readFileSync(

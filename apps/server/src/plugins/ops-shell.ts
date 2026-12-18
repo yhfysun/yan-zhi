@@ -4174,7 +4174,7 @@ const opsShellModule: PluginModule = {
         if (normalized.error) { fail(res, 400, normalized.error); return; }
         let techStack: ProjectDetectResult | undefined;
         try {
-          const { detectProject } = await import('./cicd-pipeline.js');
+          const { detectProject } = await import('./cicd-project-detect.js');
           techStack = detectProject(localDir);
         } catch { /* 检测失败不阻断创建（可稍后重新检测） */ }
         const buildHintRaw = body.buildHint && typeof body.buildHint === 'object' && !Array.isArray(body.buildHint)
@@ -4226,7 +4226,7 @@ const opsShellModule: PluginModule = {
         let techStack: ProjectDetectResult | undefined = base.techStack;
         if (localDir !== base.localDir) {
           try {
-            const { detectProject } = await import('./cicd-pipeline.js');
+            const { detectProject } = await import('./cicd-project-detect.js');
             techStack = detectProject(localDir);
           } catch { /* 保留旧快照 */ }
         }
@@ -4278,7 +4278,7 @@ const opsShellModule: PluginModule = {
         const idx = list.findIndex((p) => p.id === id);
         if (idx < 0) { fail(res, 404, '发布项目不存在'); return; }
         try {
-          const { detectProject } = await import('./cicd-pipeline.js');
+          const { detectProject } = await import('./cicd-project-detect.js');
           const techStack = detectProject(list[idx].localDir);
           list[idx] = { ...list[idx], techStack, updatedAt: Date.now() };
           await saveReleaseProjects(list);

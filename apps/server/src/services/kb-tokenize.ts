@@ -30,7 +30,21 @@ function getWordSegmenter(): Intl.Segmenter | null {
 }
 
 const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/; // 含扩展A、基本、兼容表意文字
-const WORD_RE = /[\p{L}\p{N}]+/gu; // 字母/数字连续段（覆盖拉丁词、全角数字等）
+// nodejs-mobile 的老 V8 不支持 Unicode 属性转义字面量；运行时构造失败时回退显式字符类。
+const WORD_RE: RegExp = (() => {
+  try {
+    return new RegExp('[\\p{L}\\p{N}]+', 'gu');
+  } catch {
+    return /[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]+/g;
+  }
+})();
+const WORD_CHAR_RE: RegExp = (() => {
+  try {
+    return new RegExp('[\\p{L}\\p{N}]', 'u');
+  } catch {
+    return /[A-Za-z0-9\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A]/;
+  }
+})();
 
 function isCjk(ch: string): boolean {
   return CJK_RE.test(ch);
@@ -88,7 +102,7 @@ export function segmentTokens(text: string): string[] {
   const terms: string[] = [];
   for (const t of out) {
     if (!t) continue;
-    if (t.length === 1 && !isCjk(t) && !/[\p{L}\p{N}]/u.test(t)) continue;
+    if (t.length === 1 && !isCjk(t) && !WORD_CHAR_RE.test(t)) continue;
     terms.push(t);
     if (terms.length >= MAX_QUERY_TERMS) break;
   }

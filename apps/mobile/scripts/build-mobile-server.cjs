@@ -584,6 +584,9 @@ log('=== 步骤 3.6: 裸包导入核对（硬闸） ===');
     'jszip',            // 压缩包预览：同上
     '@larksuiteoapi/node-sdk', // 飞书长连接：loadLarkSdk try/catch，未装仅 warn
     'openclaw',         // 仅存在于模板字符串（openclaw-manager 生成桥接代码用），非运行时 import
+    'imapflow',         // 邮件收件：Node >=20；内嵌 Node 18 不随包，同步调用由路由 try/catch 降级
+    'mailparser',       // 邮件解析：同上，仅在同步邮件时动态加载
+    'nodemailer',       // SMTP 发信：Node >=20；发送/验证码入口均捕获失败并返回明确错误
   ]);
   const nodeBuiltins = new Set(require('node:module').builtinModules);
   // 合法 npm 包名/子路径字符集（scope/版本子路径）：含 ${ 插值、< > 占位、空白的必然是

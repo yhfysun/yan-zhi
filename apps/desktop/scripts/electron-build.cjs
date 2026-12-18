@@ -81,6 +81,7 @@ if (!config) {
 
 const extraArgs = process.argv.slice(3);
 const isMacBuild = config.includes('mac') || extraArgs.includes('--mac');
+const isShellBuild = path.basename(config) === 'electron-builder.shell.yml';
 
 if (isMacBuild && process.platform !== 'darwin') {
   console.error('');
@@ -174,16 +175,19 @@ const { stageAssets: stageSlimAssets, restoreAssets: restoreSlimAssets } = requi
 const { buildIdentityArgs } = require(path.join(repoRoot, 'scripts', 'lib', 'mode-package.cjs'));
 
 let EDITION_CONFIG = null;
-try {
-  EDITION_CONFIG = JSON.parse(fs.readFileSync(path.join(desktopDir, 'edition.json'), 'utf8'));
-} catch { /* 未跑 set-edition 的旧链路按历史身份构建 */ }
-const IDENTITY_ARGS = buildIdentityArgs(EDITION_CONFIG?.identity);
+if (!isShellBuild) {
+  try {
+    EDITION_CONFIG = JSON.parse(fs.readFileSync(path.join(desktopDir, 'edition.json'), 'utf8'));
+  } catch { /* 未跑 set-edition 的旧链路按历史身份构建 */ }
+}
+const IDENTITY_ARGS = isShellBuild ? [] : buildIdentityArgs(EDITION_CONFIG?.identity);
 
 /** 本次打包的插件选择集（逗号分隔 id）；null = 全量（不裁剪）。
  *
  * 优先级：YZ_BUILD_PLUGINS（build-all-editions / package.cjs 下发）> edition.json.plugins
  * （单档链路：set-edition 已按档位预设写入）。都没有 = 全量，行为与 P5 之前一致。 */
 function resolvePluginsCsv() {
+  if (isShellBuild) return null;
   const env = String(process.env.YZ_BUILD_PLUGINS || '').trim();
   if (env) return env.split(/[,\s]+/).filter(Boolean).join(',');
   try {
@@ -223,7 +227,7 @@ function runPluginStage(action, extraArgs = []) {
   return r.status === 0;
 }
 
-if (!process.env.YZ_SKIP_PLUGIN_BUILD) {
+if (!isShellBuild && !process.env.YZ_SKIP_PLUGIN_BUILD) {
   const buildArgs = [
     path.join(desktopDir, 'scripts', 'build-plugins.mjs'),
     PLUGINS_CSV ? `--plugins=${PLUGINS_CSV}` : '--all',
@@ -241,7 +245,7 @@ if (!process.env.YZ_SKIP_PLUGIN_BUILD) {
 //   python-tools 的内容移到 resources/.prune-hold/（留空壳给 extraResources），退出时移回。
 //   build-all 已在循环前统一 stage/restore → 它下发 YZ_SKIP_PYTHON_STAGE=1 表示"父进程管"，这里不重复动。
 const PYTHON_STAGE_MANAGED_BY_PARENT = process.env.YZ_SKIP_PYTHON_STAGE === '1';
-if (!PYTHON_STAGE_MANAGED_BY_PARENT) {
+if (!isShellBuild && !PYTHON_STAGE_MANAGED_BY_PARENT) {
   const keepPython = !PLUGINS_CSV || PLUGINS_CSV.split(',').includes('computer-use');
   stagePythonRuntime({
     resourcesDir: path.join(desktopDir, 'resources'),
@@ -270,7 +274,7 @@ function restorePluginAssets() {
   }
 }
 process.on('exit', restorePluginAssets);
-if (process.env.YZ_SKIP_PLUGIN_ASSETS_STAGE !== '1') {
+if (!isShellBuild && process.env.YZ_SKIP_PLUGIN_ASSETS_STAGE !== '1') {
   const pluginIds = PLUGINS_CSV ? PLUGINS_CSV.split(',') : null;
   const keepPluginAssets = !pluginIds || pluginIds.includes('skins');
   if (!keepPluginAssets) {
@@ -332,9 +336,9 @@ function stageOptionalForBuild() {
 
 // ★ 可选插件先就位再 prune：它们不在 catalog 里，build-plugins 不会构建它们；
 //   只有先拷进 builtin，prune/verify 才会把它们当"选中"保留，extraResources 才会拷进包。
-stageOptionalForBuild();
+if (!isShellBuild) stageOptionalForBuild();
 
-if (!process.env.YZ_SKIP_PLUGIN_PRUNE) {
+if (!isShellBuild && !process.env.YZ_SKIP_PLUGIN_PRUNE) {
   if (!runPluginStage('prune')) {
     console.error('[electron-build] 内置插件目录暂存（prune）失败');
     process.exit(1);

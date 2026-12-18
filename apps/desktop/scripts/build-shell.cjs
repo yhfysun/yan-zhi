@@ -24,6 +24,8 @@ const { spawnSync } = require('node:child_process');
 const DESKTOP = path.resolve(__dirname, '..');
 const REPO_ROOT = path.resolve(DESKTOP, '..', '..');
 const SERVER_BASE_FILE = path.join(DESKTOP, 'resources', 'server-base.json');
+const EDITION_FILE = path.join(DESKTOP, 'edition.json');
+const SHELL_EDITION_FILE = path.join(DESKTOP, 'edition.shell.json');
 
 function configuredServerBase() {
   try {
@@ -95,14 +97,57 @@ if (skipBuilder) {
   process.exit(0);
 }
 
+let editionBackup = null;
+let shellEditionActive = false;
+
+function restoreEditionFile() {
+  if (!shellEditionActive) return;
+  shellEditionActive = false;
+  try {
+    if (editionBackup) {
+      fs.writeFileSync(EDITION_FILE, editionBackup);
+    } else {
+      fs.rmSync(EDITION_FILE, { force: true });
+    }
+  } catch (err) {
+    console.error(`[build-shell] 恢复 edition.json 失败: ${err && err.message}`);
+  }
+}
+
+function activateShellEdition() {
+  let shellConfig;
+  try {
+    shellConfig = JSON.parse(fs.readFileSync(SHELL_EDITION_FILE, 'utf8'));
+  } catch (err) {
+    fail(`读取 edition.shell.json 失败: ${err && err.message}`);
+  }
+  const identity = shellConfig && shellConfig.identity;
+  if (!identity || identity.productName !== 'yan-zhi-network' || identity.appId !== 'com.yanzhi.network') {
+    fail('edition.shell.json 身份与 electron-builder.shell.yml 不一致');
+  }
+  editionBackup = fs.existsSync(EDITION_FILE) ? fs.readFileSync(EDITION_FILE) : null;
+  fs.writeFileSync(EDITION_FILE, `${JSON.stringify(shellConfig, null, 2)}\n`, 'utf8');
+  shellEditionActive = true;
+}
+
+process.on('exit', restoreEditionFile);
+for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143]]) {
+  process.on(signal, () => {
+    restoreEditionFile();
+    process.exit(code);
+  });
+}
+
 // ★ 产物目录/文件名走固定后缀 `-shell`：electron-build.cjs 默认会读 edition.json 的
 //   artifactSuffix（上一次 pro 构建留下的 -pro-office-dev-ops-sec-wf-clip-shop），
 //   壳包沿用那串会让产物落进一个莫名奇妙的目录名。
 const artifactSuffix = process.env.YZ_ARTIFACT_SUFFIX || '-shell';
 console.log(`[build-shell] 网络版产物目录: dist-release/desktop/${artifactSuffix.replace(/^-+/, '')}/<版本>/`);
+activateShellEdition();
 const builder = spawnSync(
   process.execPath,
   [path.join(DESKTOP, 'scripts', 'electron-build.cjs'), 'electron-builder.shell.yml'],
   { cwd: DESKTOP, stdio: 'inherit', env: { ...process.env, YZ_ARTIFACT_SUFFIX: artifactSuffix } },
 );
+restoreEditionFile();
 process.exit(builder.status ?? 1);

@@ -20,7 +20,6 @@ import type {
   NotifyStepConfig,
   CustomStepConfig,
   PipelineTemplate,
-  ProjectDetectResult,
   ProgressEvent,
   StepStatus,
   RunStatus,
@@ -30,7 +29,7 @@ import type {
 //   随包内复制一份（cicd 的发布流水线用自己的连接实例，与 ops-shell 运行页的池独立，
 //   凭据同源自 plugin_storage，功能不受影响；见 tasks.md P3 记录）。
 import { runCmd } from '../host-bridge.js';
-import { existsSync, statSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, statSync, readdirSync } from 'node:fs';
 import { join, resolve, basename, dirname, relative } from 'node:path';
 import {
   loadConnections,
@@ -49,6 +48,9 @@ import {
 } from './ops-shell.js';
 import type { SFTPWrapper } from 'ssh2';
 import { releaseApprovalSubject, shellQuote } from './cicd-release-policy.js';
+import { detectProject } from './cicd-project-detect.js';
+
+export { detectProject } from './cicd-project-detect.js';
 
 export const CICD_PLUGIN_ID = 'cicd-pipeline';
 
@@ -299,64 +301,6 @@ export const PIPELINE_TEMPLATES: Record<string, PipelineTemplate> = {
     ],
   },
 };
-
-// ============================================================
-// 项目类型检测
-// ============================================================
-export function detectProject(projectDir: string): ProjectDetectResult {
-  const has = (f: string) => existsSync(join(projectDir, f));
-  const hasPomXml = has('pom.xml');
-  const hasGradle = has('build.gradle') || has('build.gradle.kts');
-  const hasPackageJson = has('package.json');
-  const hasDockerfile = has('Dockerfile') || has('docker-compose.yml');
-
-  let isSpringBoot = false;
-  if (hasPomXml) {
-    try {
-      const pom = readFileSync(join(projectDir, 'pom.xml'), 'utf8');
-      isSpringBoot = /spring-boot-starter/.test(pom);
-    } catch {}
-  }
-
-  let buildTool: ProjectDetectResult['buildTool'] = 'unknown';
-  let buildType: BuildType = 'custom-command';
-  let recommendedTemplate = 'jar-deploy';
-
-  if (hasPomXml) {
-    buildTool = 'maven';
-    if (isSpringBoot) {
-      buildType = 'maven-jar';
-      recommendedTemplate = 'jar-deploy';
-    } else {
-      buildType = 'maven-scattered';
-      recommendedTemplate = 'scattered-deploy';
-    }
-  } else if (hasGradle) {
-    buildTool = 'gradle';
-    buildType = 'gradle-jar';
-    recommendedTemplate = 'jar-deploy';
-  } else if (hasPackageJson) {
-    buildTool = 'npm';
-    buildType = 'npm-build';
-    recommendedTemplate = 'jar-deploy';
-  }
-
-  if (hasDockerfile) {
-    buildType = 'docker-image';
-    recommendedTemplate = 'docker-deploy';
-  }
-
-  return {
-    buildType,
-    buildTool,
-    hasDockerfile,
-    hasPomXml,
-    hasGradle,
-    hasPackageJson,
-    isSpringBoot,
-    recommendedTemplate,
-  };
-}
 
 // ============================================================
 // 连接查找（从 ops-shell 连接列表中按 ID 查找）

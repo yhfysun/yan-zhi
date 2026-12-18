@@ -17,6 +17,7 @@ const DESKTOP = path.resolve(__dirname, '..');
 const MAIN = fs.readFileSync(path.join(DESKTOP, 'main.cjs'), 'utf8');
 const BUILD_SHELL = path.join(DESKTOP, 'scripts', 'build-shell.cjs');
 const SHELL_YML = fs.readFileSync(path.join(DESKTOP, 'electron-builder.shell.yml'), 'utf8');
+const SHELL_EDITION = JSON.parse(fs.readFileSync(path.join(DESKTOP, 'edition.shell.json'), 'utf8'));
 
 describe('轻量壳：启动链路', () => {
   test('★ 壳模式判定与远程健康检查目标存在（否则会干等 120 秒报启动失败）', () => {
@@ -57,6 +58,28 @@ describe('轻量壳：打包入口', () => {
     assert.match(SHELL_YML, /to:\s*server-base\.json/, 'shell.yml 未映射到 resources/server-base.json');
     assert.doesNotMatch(SHELL_YML, /^\s*-\s*dist\/\*\*\/\*\s*$/m, '壳包不得再携带整份前端 dist');
     assert.match(SHELL_YML, /^\s*-\s*shell-dist\/\*\*\/\*\s*$/m, '壳包应只携带远控辅助页');
+  });
+
+  test('★ 网络壳使用独立身份配置，不能继承上一次完整版的 edition.json', () => {
+    const buildShell = fs.readFileSync(BUILD_SHELL, 'utf8');
+    assert.match(SHELL_YML, /^\s*-\s*edition\.json\s*$/m);
+    assert.match(buildShell, /activateShellEdition\(\)/);
+    assert.match(buildShell, /restoreEditionFile\(\)/);
+    assert.match(buildShell, /process\.on\('exit', restoreEditionFile\)/);
+    assert.strictEqual(SHELL_EDITION.identity.productName, 'yan-zhi-network');
+    assert.strictEqual(SHELL_EDITION.identity.appId, 'com.yanzhi.network');
+    assert.strictEqual(SHELL_EDITION.identity.userDataName, 'yan-zhi-network');
+    assert.strictEqual(SHELL_EDITION.identity.modePackage, false);
+    assert.strictEqual(SHELL_EDITION.identity.allowLegacyMigration, false);
+  });
+
+  test('★ 壳打包跳过模式包身份与后端插件链路，after-pack 也只校验带后端的包', () => {
+    const electronBuild = fs.readFileSync(path.join(DESKTOP, 'scripts', 'electron-build.cjs'), 'utf8');
+    const afterPack = fs.readFileSync(path.join(DESKTOP, 'electron-builder.after-pack.cjs'), 'utf8');
+    assert.match(electronBuild, /isShellBuild = path\.basename\(config\) === 'electron-builder\.shell\.yml'/);
+    assert.match(electronBuild, /IDENTITY_ARGS = isShellBuild \? \[\]/);
+    assert.match(electronBuild, /if \(!isShellBuild && !process\.env\.YZ_SKIP_PLUGIN_BUILD\)/);
+    assert.match(afterPack, /identity\?\.modePackage && fs\.existsSync\(serverDist\)/);
   });
 
   test('★ 主工作台与宠物窗从远程加载，壳内只保留最小远控辅助页', () => {
