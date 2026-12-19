@@ -14,6 +14,7 @@ import {
 } from './game-project-store.js';
 import { gameProjectDir, writeProjectFiles } from './game-workspace-store.js';
 import { detectGameToolchains } from './game-target-service.js';
+import { auditGameAssets } from './game-asset-audit-service.js';
 import { runGameProcess, type BuildRunner } from './game-process-runner.js';
 
 export interface UploadGameTargetInput {
@@ -184,6 +185,12 @@ export async function uploadGameTarget(input: UploadGameTargetInput): Promise<Up
   }
 
   const { project, build, outputDir } = resolveUploadBuild(input.projectId, input.targetId, input.buildId);
+  const assetAudit = auditGameAssets(project.id);
+  if (!assetAudit.ok) {
+    const first = assetAudit.blocking[0];
+    const message = `发布前素材审计未通过（${assetAudit.blocking.length} 项）：${first ? `${first.code} ${first.message}` : '请先补齐素材来源、许可或 AI 披露'}`;
+    throw new GameStoreError('PREREQ_MISSING', message, { details: { issues: assetAudit.blocking } });
+  }
   const targetConfig = project.targets.find((item) => item.id === input.targetId);
   const stamp = stampForFile();
   const operation = createGameReleaseOperation({

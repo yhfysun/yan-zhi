@@ -302,21 +302,27 @@ export function detectGameToolchains() {
       label: '微信开发者工具',
       installed: !!wechat,
       path: wechat,
-      note: wechat ? '已检出，可继续校验登录态与 AppID' : '未检出；设置 YZ_WECHAT_DEVTOOLS_PATH 或安装到默认目录',
+      note: wechat
+        ? '已检出，可继续校验登录态与 AppID'
+        : '未检出；安装微信开发者工具并在设置中开启服务端口，或设置 YZ_WECHAT_DEVTOOLS_PATH',
     },
     {
       id: 'alipay-devtools',
       label: '支付宝 minidev CLI',
       installed: !!alipay,
       path: alipay,
-      note: alipay ? '已检出；可上传支付宝开发版（首次需先执行 minidev login）' : '未检出；安装 minidev 或设置 YZ_ALIPAY_MINIDEV_PATH',
+      note: alipay
+        ? '已检出；可上传支付宝开发版（首次需先执行 minidev login）'
+        : '未检出；执行 npm i -g minidev && minidev login，或设置 YZ_ALIPAY_MINIDEV_PATH',
     },
     {
       id: 'steamcmd',
       label: 'SteamCMD',
       installed: !!steamcmd,
       path: steamcmd,
-      note: steamcmd ? '已检出，仍需 Steamworks AppID/Depot 与构建账号' : '未检出；设置 YZ_STEAMCMD_PATH 或安装 Steamworks ContentBuilder',
+      note: steamcmd
+        ? '已检出，仍需 Steamworks AppID/Depot 与构建账号'
+        : '未检出；设置 YZ_STEAMCMD_PATH 或安装 Steamworks ContentBuilder（steamcmd）',
     },
   ];
   return { engines, platformTools };

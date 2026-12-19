@@ -7,6 +7,7 @@ import {
   deleteGameProject,
   insertGameBuild,
   listGameReleaseOperations,
+  registerGameAsset,
 } from '../src/services/game-project-store.js';
 import { gameProjectDir } from '../src/services/game-workspace-store.js';
 import { patchGameProjectTarget } from '../src/services/game-target-service.js';
@@ -196,5 +197,44 @@ describe('游戏平台开发版上传', () => {
       confirm: true,
       steamUsername: 'builder_account',
     })).rejects.toMatchObject({ code: 'PREREQ_MISSING' });
+  });
+
+  it('素材来源或 AI 披露未通过审计时拒绝上传，且不调用外部工具', async () => {
+    const cli = makeTool('wx-cli');
+    process.env.YZ_WECHAT_DEVTOOLS_PATH = cli;
+    const project = createGameProject({ title: '素材审计阻断上传', runtime: 'external-cocos', engine: 'cocos', userId: 'guest' });
+    projectIds.push(project.id);
+    registerGameAsset({
+      projectId: project.id,
+      path: 'assets/hero.png',
+      kind: 'image',
+      provenance: { source: '', license: '', author: '' },
+    });
+    const outRel = 'build-artifacts/cocos/wechat-minigame';
+    const outAbs = path.join(gameProjectDir(project.id), ...outRel.split('/'));
+    fs.mkdirSync(outAbs, { recursive: true });
+    fs.writeFileSync(path.join(outAbs, 'project.config.json'), JSON.stringify({ appid: 'wx-test', compileType: 'game' }));
+    fs.writeFileSync(path.join(outAbs, 'game.js'), 'console.log("minigame")');
+    insertGameBuild({
+      projectId: project.id,
+      revision: 0,
+      target: 'wechat-minigame',
+      status: 'passed',
+      artifacts: [`${outRel}/game.js`],
+      outputDir: outRel,
+    });
+
+    let runnerCalled = false;
+    await expect(uploadGameTarget({
+      projectId: project.id,
+      targetId: 'wechat-minigame',
+      confirm: true,
+      runner: async () => {
+        runnerCalled = true;
+        return { exitCode: 0, output: 'should not run' };
+      },
+    })).rejects.toMatchObject({ code: 'PREREQ_MISSING' });
+    expect(runnerCalled).toBe(false);
+    expect(listGameReleaseOperations(project.id)).toEqual([]);
   });
 });

@@ -6,7 +6,7 @@ import { createApp, nextTick, type App } from 'vue';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createPinia } from 'pinia';
-import ElementPlus from 'element-plus';
+import ElementPlus, { ElMessage } from 'element-plus';
 import GameProjectEditor from './GameProjectEditor.vue';
 import { api } from '../api/client';
 
@@ -108,6 +108,13 @@ async function clickFile(el: HTMLElement, name: string): Promise<void> {
   await nextTick();
   await new Promise((r) => setTimeout(r, 0));
   await nextTick();
+}
+
+async function flushUi(rounds = 4): Promise<void> {
+  for (let i = 0; i < rounds; i += 1) {
+    await new Promise((r) => setTimeout(r, 0));
+    await nextTick();
+  }
 }
 
 describe('GameProjectEditor 挂载', () => {
@@ -410,6 +417,94 @@ describe('GameProjectEditor 质量与证据面板', () => {
     expect(el.textContent).toContain('六道验收：硬门全部通过');
     expect(el.textContent).toContain('领域规则决定结果');
     expect(el.textContent).toContain('待办');
+  });
+
+  it('一键验收：硬门全部通过后自动导出独立游戏包', async () => {
+    const successSpy = vi.spyOn(ElMessage, 'success').mockImplementation(() => ({ close: () => {} }) as any);
+    mockedApi.post.mockImplementation(async (path: string) => {
+      if (path.endsWith('/verify')) {
+        return {
+          data: {
+            ok: true,
+            checks: [
+              { id: 'playable', label: '能打开、能玩', status: 'passed', gate: true, diagnostics: [] },
+              { id: 'beginner', label: '新人知道该做什么', status: 'pending', gate: false, diagnostics: [] },
+              { id: 'style', label: '在选定风格下好看', status: 'passed', gate: false, diagnostics: [] },
+              { id: 'fair', label: '好玩且公平（无占优捷径）', status: 'pending', gate: false, diagnostics: [] },
+              { id: 'groundTruth', label: '领域规则决定结果', status: 'passed', gate: true, diagnostics: [] },
+              { id: 'reproducible', label: '可复现、Agent 可训练', status: 'passed', gate: true, diagnostics: [] },
+            ],
+          },
+        };
+      }
+      if (path.endsWith('/export')) {
+        return {
+          data: {
+            buildId: 'gb_auto',
+            sha256: 'abcdef0123456789',
+            zipPath: '/tmp/exports/test-game.zip',
+            files: 6,
+            bytes: 2048,
+            revision: 3,
+          },
+        };
+      }
+      return { data: {} };
+    });
+
+    const el = await mountEditor();
+    const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === '一键验收') as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    btn.click();
+    await flushUi(6);
+
+    expect(mockedApi.post.mock.calls.map((call) => call[0])).toEqual([
+      `/plugin/game-studio/projects/${PROJECT.id}/verify`,
+      `/plugin/game-studio/projects/${PROJECT.id}/export`,
+    ]);
+    expect(el.textContent).toContain('六道验收：硬门全部通过');
+    expect(el.textContent).toContain('已导出：rev 3 · sha256 abcdef012345');
+    expect(successSpy).toHaveBeenCalledWith('验收通过，独立游戏包已导出');
+  });
+
+  it('一键验收：硬门未通过时停止导出并保留失败报告', async () => {
+    const warningSpy = vi.spyOn(ElMessage, 'warning').mockImplementation(() => ({ close: () => {} }) as any);
+    mockedApi.post.mockResolvedValue({
+      data: {
+        ok: false,
+        checks: [
+          {
+            id: 'playable',
+            label: '能打开、能玩',
+            status: 'failed',
+            gate: true,
+            diagnostics: [{ code: 'VERIFY_STATIC_FAILED', message: '静态校验未通过' }],
+          },
+          { id: 'groundTruth', label: '领域规则决定结果', status: 'passed', gate: true, diagnostics: [] },
+          { id: 'reproducible', label: '可复现、Agent 可训练', status: 'failed', gate: true, diagnostics: [{ code: 'REPRO_FAILED', message: '结果不一致' }] },
+        ],
+      },
+    });
+
+    const el = await mountEditor();
+    const btn = Array.from(el.querySelectorAll('button')).find((b) => b.textContent?.trim() === '一键验收') as HTMLButtonElement;
+    expect(btn).toBeTruthy();
+    btn.click();
+    await flushUi(4);
+
+    expect(mockedApi.post).toHaveBeenCalledTimes(1);
+    expect(mockedApi.post).toHaveBeenCalledWith(
+      `/plugin/game-studio/projects/${PROJECT.id}/verify`,
+      {},
+    );
+    expect(mockedApi.post).not.toHaveBeenCalledWith(
+      `/plugin/game-studio/projects/${PROJECT.id}/export`,
+      expect.anything(),
+    );
+    expect(el.textContent).toContain('六道验收：有硬门未通过');
+    expect(el.textContent).toContain('VERIFY_STATIC_FAILED');
+    expect(el.textContent).not.toContain('已导出：');
+    expect(warningSpy).toHaveBeenCalledWith('验收未通过：有硬门未通过，已停止导出，请先处理下方问题');
   });
 
   it('点击 Agent 擂台调用 POST arena 并渲染留出集 mastery', async () => {

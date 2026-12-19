@@ -89,6 +89,9 @@ describe('GameStudioWorkbench 挂载', () => {
     expect(el.querySelector('input')).toBeTruthy();
     expect(el.textContent).toContain('横屏 16:9');
     expect(el.textContent).toContain('竖屏 9:16');
+    expect(el.textContent).toContain('Canvas 2D');
+    expect(el.textContent).toContain('Godot 2D');
+    expect(el.textContent).toContain('Cocos Creator');
   });
 
   it('加载失败时显示错误与重试入口', async () => {
@@ -131,7 +134,37 @@ describe('GameStudioWorkbench 挂载', () => {
   });
 
   it('提交创建表单调用 POST /projects 并携带画幅', async () => {
-    mockedApi.post.mockResolvedValue({ data: { project: { id: 'gp_new', title: '新游戏' } } });
+    mockedApi.get.mockImplementation(async (path: string): Promise<any> => {
+      if (path.includes('/preview/status')) return { data: { running: false } };
+      if (path.includes('/templates')) return { data: { templates: [] } };
+      if (path.endsWith('/projects/gp_new')) {
+        return {
+          data: {
+            project: { currentRevision: 1, entry: 'index.html' },
+            files: [{ path: 'index.html', size: 12, updatedAt: 1 }],
+            recentEvidence: [],
+          },
+        };
+      }
+      if (path.includes('/projects/gp_new/files/')) {
+        return { data: { path: 'index.html', content: '<html></html>' } };
+      }
+      return { data: { projects: [] } };
+    });
+    mockedApi.post.mockResolvedValue({
+      data: {
+        project: {
+          id: 'gp_new',
+          title: '新游戏',
+          runtime: 'canvas2d',
+          orientation: 'landscape',
+          status: 'draft',
+          currentRevision: 1,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      },
+    });
     const el = await mountWorkbench();
 
     const input = el.querySelector('input');
@@ -149,6 +182,8 @@ describe('GameStudioWorkbench 挂载', () => {
     expect(mockedApi.post).toHaveBeenCalledWith('/plugin/game-studio/projects', expect.objectContaining({
       title: '新游戏',
     }));
+    expect(el.querySelector('.gs-editor-workspace')).toBeTruthy();
+    expect(el.textContent).toContain('返回工作室');
   });
 
   it('桌面端通过系统目录选择器选择工程目录并自动导入', async () => {

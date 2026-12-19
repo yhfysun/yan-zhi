@@ -33,6 +33,7 @@ import { runGameVerification } from '../../services/game-verify-service.js';
 import { runAgentArena, readGameEnvManifest } from '../../services/game-env-service.js';
 import { assessGameLocalization } from '../../services/game-localization-service.js';
 import { runPlaytest, runSimulation, captureCover, recordTrailer } from '../../services/game-qa-service.js';
+import { auditGameAssets } from '../../services/game-asset-audit-service.js';
 import { exportGamePackageOnSurface } from '../../services/game-export-service.js';
 import { detectExternalEngines, buildExternalGame } from '../../services/game-external-engine.js';
 import { uploadGameTarget } from '../../services/game-release-adapter.js';
@@ -493,6 +494,16 @@ export function createGameStudioRouter(): Router {
       const projectId = requireProjectParam(req, res);
       if (!projectId) return;
       res.json(assessGameLocalization(projectId));
+    } catch (error) {
+      sendStoreError(res, error);
+    }
+  });
+
+  router.get('/projects/:id/asset-audit', (req: Request, res: Response) => {
+    try {
+      const projectId = requireProjectParam(req, res);
+      if (!projectId) return;
+      res.json(auditGameAssets(projectId));
     } catch (error) {
       sendStoreError(res, error);
     }

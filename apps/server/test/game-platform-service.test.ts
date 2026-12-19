@@ -95,6 +95,31 @@ describe('游戏平台连接中心', () => {
     }
   });
 
+  it('多候选中作品标题唯一强匹配时自动选中，不打扰用户', () => {
+    const connection = connectGamePlatform({
+      userId: 'u_platform_title_match',
+      platform: 'wechat',
+      authMode: 'browser-session',
+      status: 'connected',
+    });
+    replaceGamePlatformResources('u_platform_title_match', connection.id, [
+      { type: 'minigame', externalId: 'wx-lantern', name: '灯笼跳跃' },
+      { type: 'minigame', externalId: 'wx-stars', name: '彗星守卫' },
+    ]);
+    const project = createGameProject({
+      title: '灯笼跳跃 Remix',
+      runtime: 'external-cocos',
+      engine: 'cocos',
+      userId: 'u_platform_title_match',
+    });
+    createdProjects.push(project.id);
+
+    const result = autoConfigureGameTargetFromConnections(project.id, 'wechat-minigame', 'u_platform_title_match');
+    const target = result.targets.targets.find((item) => item.id === 'wechat-minigame')!;
+    expect(target.profile.appId).toBe('wx-lantern');
+    expect(result.matchedResources[0].name).toBe('灯笼跳跃');
+  });
+
   it('Steam 唯一 App/Depot 自动写入目标并保留测试分支', () => {
     const connection = connectGamePlatform({
       userId: 'u_platform_c',

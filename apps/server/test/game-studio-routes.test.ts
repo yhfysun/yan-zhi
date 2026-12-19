@@ -95,6 +95,11 @@ describe('game-studio 路由：工程闭环', () => {
     expect(html.content).toContain('<canvas id="game"');
     const main = (await api('GET', `/api/plugin/game-studio/projects/${projectId}/files/src/main.js`)).json;
     expect(main.content).toContain('requestAnimationFrame');
+
+    const audit = await api('GET', `/api/plugin/game-studio/projects/${projectId}/asset-audit`);
+    expect(audit.status).toBe(200);
+    expect(audit.json.ok).toBe(true);
+    expect(audit.json.blocking).toEqual([]);
   });
 
   it('POST /projects engine=godot 创建可导出的 Godot 2D 工程并保存真实 runtime', async () => {

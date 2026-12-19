@@ -437,14 +437,14 @@ async function fetchOnce<T>(
       result: {
         error: friendlyHttpError(res.status, json),
         status: res.status,
-        details: (json as any).data,
+        details: (json as any).data ?? (json as any).error?.details,
       },
       status: res.status,
     };
   }
   if (json.error) {
     return {
-      result: { error: json.error, status: res.status, details: (json as any).data },
+      result: { error: json.error, status: res.status, details: (json as any).data ?? (json as any).error?.details },
       status: res.status,
     };
   }

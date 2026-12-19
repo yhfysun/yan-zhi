@@ -106,23 +106,23 @@ afterEach(() => {
 });
 
 describe('GameProjectEditor 内嵌 AI 对话面板', () => {
-  it('默认进入试玩台：文件树 + 舞台，AI 面板用 v-show 保活', async () => {
+  it('默认进入制作台：文件树 + 代码 + 舞台，AI 面板用 v-show 保活', async () => {
     mountEditor();
     await nextTick();
-    expect(gridColumns()).toHaveLength(3);
+    expect(gridColumns()).toHaveLength(5);
     expect(aiPane()?.style.display).toBe('none');
     expect(document.querySelector('[data-test="chat-messages"]')).not.toBeNull();
   });
 
-  it('点 AI 在试玩台上展开侧栏，不关闭浮层、不切走', async () => {
+  it('点 AI 切到树 + 对话工作区，不关闭编辑器、不切走', async () => {
     const { onClose } = mountEditor();
     await nextTick();
     aiButton()?.click();
     await nextTick();
-    expect(gridColumns()).toHaveLength(5);
+    expect(gridColumns()).toHaveLength(3);
     expect(aiPane()?.style.display).not.toBe('none');
     expect(onClose).not.toHaveBeenCalled();
-    expect(document.body.classList.contains('yz-game-editor-open')).toBe(true);
+    expect(document.body.classList.contains('yz-game-editor-open')).toBe(false);
   });
 
   it('未保存修改时拦截：警告且不展开面板', async () => {
@@ -133,23 +133,24 @@ describe('GameProjectEditor 内嵌 AI 对话面板', () => {
     aiButton()?.click();
     await nextTick();
     expect(state.warning).toHaveBeenCalledWith('有未保存修改，先保存再让 AI 接手');
-    expect(gridColumns()).toHaveLength(3);
+    expect(gridColumns()).toHaveLength(5);
   });
 
-  it('再点按钮或面板收起键可收起，舞台尺寸不变', async () => {
+  it('再点按钮或面板收起键返回制作台', async () => {
     mountEditor();
     await nextTick();
+    aiButton()?.click();
+    await nextTick();
+    expect(gridColumns()).toHaveLength(3);
     aiButton()?.click();
     await nextTick();
     expect(gridColumns()).toHaveLength(5);
     aiButton()?.click();
     await nextTick();
     expect(gridColumns()).toHaveLength(3);
-    aiButton()?.click();
-    await nextTick();
     (document.querySelector('.gs-ai-btn') as HTMLElement).click();
     await nextTick();
-    expect(gridColumns()).toHaveLength(3);
+    expect(gridColumns()).toHaveLength(5);
   });
 
   it('当前选中别的模式会话时退回草稿态，保证 game-studio 场景', async () => {
@@ -161,7 +162,7 @@ describe('GameProjectEditor 内嵌 AI 对话面板', () => {
     aiButton()?.click();
     await nextTick();
     expect(chat.currentConvId).toBe('');
-    expect(gridColumns()).toHaveLength(5);
+    expect(gridColumns()).toHaveLength(3);
   });
 
   it('展开 AI 面板时预置游戏制作人智能体', async () => {
@@ -195,13 +196,13 @@ describe('GameProjectEditor 内嵌 AI 对话面板', () => {
     expect(document.querySelectorAll('.gs-tab-dot')).toHaveLength(1);
   });
 
-  it('试玩 / 制作 / 素材 / AI 四种工作模式切换', async () => {
+  it('试玩 / 制作 / 素材 / 发布 / AI 五种工作模式切换', async () => {
     mountEditor();
     await nextTick();
     const toggles = document.querySelectorAll('.gs-editor-pane-toggles button') as NodeListOf<HTMLElement>;
-    expect(toggles).toHaveLength(4);
-    // 默认试玩：文件树 + 舞台
-    expect(gridColumns()).toHaveLength(3);
+    expect(toggles).toHaveLength(5);
+    // 默认制作：文件树 + 代码 + 舞台
+    expect(gridColumns()).toHaveLength(5);
     // 制作：文件树 + 代码 + 舞台
     toggles[1].click();
     await nextTick();
@@ -211,14 +212,19 @@ describe('GameProjectEditor 内嵌 AI 对话面板', () => {
     await nextTick();
     expect(gridColumns()).toHaveLength(3);
     expect((document.querySelector('.gs-editor-main') as HTMLElement).style.display).toBe('none');
-    // AI：文件树 + 舞台 + 对话
+    // 发布：独占主区域
     toggles[3].click();
     await nextTick();
-    expect(gridColumns()).toHaveLength(5);
+    expect(gridColumns()).toHaveLength(1);
+    expect((document.querySelector('.gs-release-main') as HTMLElement).style.display).not.toBe('none');
+    // AI：文件树 + 对话
+    toggles[4].click();
+    await nextTick();
+    expect(gridColumns()).toHaveLength(3);
     // 回到试玩
     toggles[0].click();
     await nextTick();
-    expect(gridColumns()).toHaveLength(3);
+    expect(gridColumns()).toHaveLength(1);
   });
 
   it('服务端 revision 前进（AI 写盘）后自动同步文件树与当前文件', async () => {
@@ -286,10 +292,10 @@ describe('GameProjectEditor 内嵌 AI 对话面板', () => {
     chatResizer.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: 0 }));
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: 10000 }));
     await nextTick();
-    expect(gridColumns()[4]).toBe('300px');
+    expect(gridColumns()[2]).toBe('300px');
     window.dispatchEvent(new MouseEvent('pointermove', { clientX: -10000 }));
     await nextTick();
-    expect(gridColumns()[4]).toBe('560px');
+    expect(gridColumns()[2]).toBe('560px');
     window.dispatchEvent(new MouseEvent('pointerup'));
   });
 });

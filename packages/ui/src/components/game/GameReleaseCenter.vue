@@ -80,11 +80,45 @@
               v-if="nextStep.actionLabel"
               size="small"
               :type="nextStep.tone === 'warning' ? 'warning' : nextStep.tone === 'success' ? 'success' : 'primary'"
-              :loading="(nextStep.action === 'build' && building) || (nextStep.action === 'upload' && uploading) || (nextStep.action === 'export' && exportingGuide)"
+              :loading="(nextStep.action === 'build' && building) || (nextStep.action === 'auto-flow' && autoReleasing) || (nextStep.action === 'upload' && uploading) || (nextStep.action === 'verify-export' && exportingGuide)"
+              :disabled="autoReleasing || building || uploading || autoConfiguring || exportingGuide"
               @click="runNextStep"
             >
               {{ nextStep.actionLabel }}
             </el-button>
+          </div>
+          <div v-if="preflightChecks.length" class="gr-checks" aria-label="发布前检查">
+            <div
+              v-for="check in preflightChecks"
+              :key="check.key"
+              class="gr-check"
+              :class="`is-${check.state}`"
+            >
+              <span class="gr-check-mark" aria-hidden="true">{{ check.mark }}</span>
+              <div class="gr-check-copy">
+                <strong>{{ check.label }}</strong>
+                <span>{{ check.detail }}</span>
+              </div>
+              <button
+                v-if="check.actionLabel"
+                type="button"
+                class="gr-check-action"
+                @click="runCheckAction(check)"
+              >
+                {{ check.actionLabel }}
+              </button>
+            </div>
+          </div>
+          <div v-if="localVerifyFailures.length" class="gr-verify-fail" role="alert">
+            <div class="gr-verify-fail-head">
+              <strong>验收未通过：硬门 {{ localVerifyFailures.length }} 项待处理，尚未导出</strong>
+              <el-button size="small" text @click="openBuildRepair">去制作页修复</el-button>
+            </div>
+            <div v-for="check in localVerifyFailures" :key="check.id" class="gr-verify-fail-row">
+              <span>{{ check.label }}</span>
+              <code v-if="check.diagnostics?.[0]">{{ check.diagnostics[0].code }}</code>
+              <small v-if="check.diagnostics?.[0]">{{ check.diagnostics[0].message }}</small>
+            </div>
           </div>
         </section>
 
@@ -99,6 +133,7 @@
                 v-if="platformOfTarget"
                 size="small"
                 :loading="autoConfiguring"
+                :disabled="autoReleasing || building || uploading"
                 @click="autoConfigure"
               >
                 <el-icon><MagicStick /></el-icon>从账号自动匹配
@@ -108,12 +143,27 @@
                 size="small"
                 type="primary"
                 :loading="savingConfig"
-                :disabled="!configDirty"
+                :disabled="!configDirty || autoReleasing || building || uploading"
                 :title="configDirty ? '保存配置后需要重新构建当前 revision' : '配置未变化'"
                 @click="saveTargetConfig"
               >
                 保存配置
               </el-button>
+            </div>
+          </div>
+
+          <div v-if="resourceCandidates.length" class="gr-candidates" role="group" aria-label="候选平台资源">
+            <span>账号下有多个候选，请选择要发布的目标：</span>
+            <div class="gr-candidate-list">
+              <button
+                v-for="candidate in resourceCandidates"
+                :key="candidate.externalId"
+                type="button"
+                @click="pickResourceCandidate(candidate)"
+              >
+                <strong>{{ candidate.name }}</strong>
+                <code>{{ candidate.externalId }}</code>
+              </button>
             </div>
           </div>
 
@@ -136,10 +186,10 @@
             </label>
             <label v-if="selectedTargetId.startsWith('steam-')" class="gr-field">
               <span>测试分支</span>
-              <el-input v-model="form.steamBranch" placeholder="qa" clearable />
+              <el-input ref="steamBranchInputRef" v-model="form.steamBranch" placeholder="qa" clearable />
             </label>
             <div v-if="selectedTargetId === 'web'" class="gr-config-empty">
-              Web 目标使用当前 revision 直接构建，无需额外平台参数。
+              {{ externalEngine ? 'Web 目标使用当前 revision 直接构建，无需额外平台参数。' : '内置 Canvas / Three.js 工程无需平台配置；在下方一键验收并导出独立 ZIP。' }}
             </div>
           </div>
 
@@ -161,7 +211,7 @@
           <div class="gr-section-head">
             <div>
               <span class="gr-step-index">03</span>
-              <h4>构建与上传</h4>
+              <h4>{{ externalEngine ? '构建与上传' : '验收与导出' }}</h4>
             </div>
             <span v-if="activeBuild" class="gr-build-ref">最新构建 {{ activeBuild.id.slice(0, 10) }}… · rev {{ activeBuild.revision }}</span>
           </div>
@@ -171,17 +221,30 @@
             <span>{{ selectedToolchainHint }}</span>
           </div>
 
-          <div class="gr-action-row">
+          <div v-if="!externalEngine" class="gr-action-row">
             <el-button
               type="primary"
-              :disabled="!canBuild"
+              :loading="exportingGuide"
+              :disabled="exportingGuide"
+              @click="runBuiltInVerifyAndExport"
+            >
+              <el-icon><MagicStick /></el-icon>{{ localExportBuild ? '重新验收并导出' : '一键验收并导出' }}
+            </el-button>
+            <el-button text @click="emit('open-build')">
+              <el-icon><EditPen /></el-icon>打开制作页
+            </el-button>
+          </div>
+          <div v-else class="gr-action-row">
+            <el-button
+              type="primary"
+              :disabled="!canBuild || autoReleasing || uploading"
               :loading="building"
               @click="buildTarget"
             >
               <el-icon><Tools /></el-icon>{{ building ? '构建中…' : '构建当前 revision' }}
             </el-button>
             <el-button
-              :disabled="!canUpload"
+              :disabled="!canUpload || autoReleasing || building"
               :loading="uploading"
               :title="uploadHint"
               @click="uploadTarget"
@@ -198,10 +261,10 @@
           <p v-if="selectedTargetId.startsWith('steam-')" class="gr-upload-note">
             Steam 只上传到非 default 测试分支；不会自动覆盖正式分支或代替商店审核。
           </p>
-          <p v-if="!canBuild && (engine === 'canvas' || engine === 'three')" class="gr-upload-note">
-            内置 Canvas / Three.js 工程通过“导出 ZIP”交付独立游戏包；外部引擎工程才从本页执行目标构建。
+          <p v-if="!externalEngine" class="gr-upload-note">
+            内置工程会在六道验收硬门全部通过后自动导出独立 ZIP；如需发布到微信 / 支付宝小游戏或 Steam，请使用 Cocos Creator / Godot 等外部引擎工程。
           </p>
-          <p v-if="uploadHint" class="gr-upload-note">{{ uploadHint }}</p>
+          <p v-if="externalEngine && uploadHint" class="gr-upload-note">{{ uploadHint }}</p>
         </section>
 
         <section class="gr-section">
@@ -234,7 +297,7 @@
             <span>{{ installedToolchainCount }} 项可用</span>
           </div>
           <div class="gr-tool-list">
-            <div v-for="tool in toolchainRows" :key="tool.id" :class="{ ok: tool.installed }">
+            <div v-for="tool in toolchainRows" :key="tool.id" :class="{ ok: tool.installed }" :title="tool.note || ''">
               <i />
               <span>{{ tool.label }}</span>
               <small>{{ tool.installed ? tool.version || '已检出' : '未安装' }}</small>
@@ -355,6 +418,7 @@ import {
 } from '@element-plus/icons-vue';
 import { api } from '../../api/client';
 import { useChat } from '../../composables/chat/useChat';
+import { verifyAndExportGame, type GameVerifyReport } from '../../utils/gameVerifyExport';
 
 interface TargetProfile {
   orientation?: 'landscape' | 'portrait';
@@ -418,6 +482,40 @@ interface PlatformConnection {
   resources: PlatformResource[];
 }
 
+interface AssetAuditIssue {
+  code: string;
+  severity: 'error' | 'warning';
+  message: string;
+  file?: string;
+  fix?: string;
+  source?: string;
+}
+
+interface AssetAuditResult {
+  ok: boolean;
+  blocking: AssetAuditIssue[];
+  warnings: AssetAuditIssue[];
+  db?: {
+    registered: number;
+    missingProvenance: string[];
+    missingAiDisclosure: string[];
+  };
+  csv?: {
+    exists: boolean;
+    diagnostics: AssetAuditIssue[];
+  };
+}
+
+interface PreflightCheckView {
+  key: string;
+  label: string;
+  detail: string;
+  state: 'ok' | 'warn' | 'block' | 'pending';
+  mark: string;
+  actionLabel?: string;
+  onClick?: () => void;
+}
+
 const props = defineProps<{
   project: {
     id: string;
@@ -444,8 +542,11 @@ const toolchains = ref<any>({ engines: {}, platformTools: [] });
 const connections = ref<PlatformConnection[]>([]);
 const savingConfig = ref(false);
 const autoConfiguring = ref(false);
+const autoReleasing = ref(false);
 const building = ref(false);
 const uploading = ref(false);
+const steamBranchInputRef = ref<{ focus?: () => void; select?: () => void } | null>(null);
+const resourceCandidates = ref<Array<{ externalId: string; name: string; type?: string }>>([]);
 const connectionDialog = ref(false);
 const connectionPlatform = ref<'wechat' | 'alipay' | 'steam'>('wechat');
 const connectingPlatform = ref('');
@@ -454,6 +555,9 @@ const syncingResource = ref(false);
 const testingAds = ref(false);
 const openingEditor = ref(false);
 const exportingGuide = ref(false);
+const assetAudit = ref<AssetAuditResult | null>(null);
+const assetAuditError = ref('');
+const localVerifyReport = ref<GameVerifyReport | null>(null);
 
 const form = reactive({
   appId: '',
@@ -487,7 +591,7 @@ const configDirty = computed(() => {
   if (selectedTargetId.value.startsWith('steam-')) {
     return form.steamAppId.trim() !== (profile.steamAppId || '')
       || form.steamDepotId.trim() !== (profile.steamDepotId || '')
-      || (form.steamBranch.trim() || 'qa') !== (profile.steamBranch || 'qa');
+      || form.steamBranch.trim() !== (profile.steamBranch || 'qa');
   }
   return false;
 });
@@ -509,6 +613,12 @@ const platformAdminUrl = computed(() => {
 });
 const activeBuild = computed(() => builds.value.find((item) =>
   item.status === 'passed' && item.target === selectedTargetId.value && item.revision === revision.value
+) || null);
+const localExportBuild = computed(() => builds.value.find((item) =>
+  item.status === 'passed'
+  && item.revision === revision.value
+  && (!item.target || item.target === 'local-zip')
+  && item.artifacts.some((artifact) => /\.zip$/i.test(artifact))
 ) || null);
 const canBuild = computed(() =>
   !!selectedTarget.value
@@ -534,6 +644,7 @@ const toolchainRows = computed(() => {
     label: item.label,
     installed: !!item.installed,
     version: '',
+    note: String(item.note || ''),
   }));
   return [...engineRows, ...platformRows];
 });
@@ -547,7 +658,7 @@ const canUpload = computed(() => {
       ? 'alipay-devtools'
       : 'steamcmd';
   if (!toolchainRows.value.some((item) => item.id === toolId && item.installed)) return false;
-  return ['built', 'failed', 'uploaded-dev'].includes(target.status);
+  return ['built', 'ready-to-upload', 'failed', 'uploaded-dev'].includes(target.status);
 });
 const uploadHint = computed(() => {
   const target = selectedTarget.value;
@@ -591,21 +702,177 @@ const selectedToolchainHint = computed(() => {
   if (!tool) return '';
   return tool.installed ? `${tool.label} 已检出${tool.version ? ` · ${tool.version}` : ''}` : `${tool.label} 未安装，构建会明确阻断`;
 });
+const selectedUploadToolId = computed(() => {
+  const platform = platformOfTarget.value;
+  if (platform === 'wechat') return 'wechat-devtools';
+  if (platform === 'alipay') return 'alipay-devtools';
+  if (platform === 'steam') return 'steamcmd';
+  return '';
+});
+const selectedUploadTool = computed(() =>
+  toolchainRows.value.find((item) => item.id === selectedUploadToolId.value) || null,
+);
 
 const stageSteps = computed(() => {
   const target = selectedTarget.value;
+  if (!externalEngine.value) {
+    const exported = !!localExportBuild.value;
+    const verified = localVerifyReport.value?.ok === true;
+    return [
+      { key: 'gate', label: '发布闸门', detail: exported ? '校验与素材审计通过' : '出包时自动校验', state: exported ? 'done' : 'todo', mark: exported ? '✓' : '1' },
+      { key: 'verify', label: '六道验收', detail: verified ? '硬门通过' : '一键验收时执行', state: verified ? 'done' : 'todo', mark: verified ? '✓' : '2' },
+      { key: 'package', label: '独立包', detail: exported ? `rev ${revision.value} ZIP` : '导出后生成', state: exported ? 'done' : 'todo', mark: exported ? '✓' : '3' },
+      { key: 'platform', label: '平台上传', detail: '内置包不直接上传', state: 'todo', mark: '—' },
+    ];
+  }
   const status = target?.status || 'not-configured';
   const needsConfig = target?.id !== 'web';
-  const configured = !needsConfig || ['configured', 'building', 'built', 'ready-to-upload', 'uploaded-dev', 'in-review', 'published'].includes(status);
-  const built = ['built', 'ready-to-upload', 'uploaded-dev', 'in-review', 'published'].includes(status);
-  const uploaded = ['uploaded-dev', 'in-review', 'published'].includes(status);
+  const configured = !needsConfig || ['configured', 'building', 'built', 'ready-to-upload', 'uploaded-dev', 'in-review', 'published', 'failed'].includes(status);
+  const buildingNow = status === 'building' || building.value || autoReleasing.value;
+  const currentBuilt = (!!activeBuild.value && !['not-configured', 'configured', 'preflight-failed'].includes(status))
+    || status === 'in-review'
+    || status === 'published';
+  const built = currentBuilt && !buildingNow;
+  const uploaded = (status === 'uploaded-dev' && !!activeBuild.value) || status === 'in-review' || status === 'published';
   const released = status === 'published';
   return [
     { key: 'config', label: '配置', detail: needsConfig ? (configured ? '已完成' : '待配置') : '无需配置', state: configured ? 'done' : 'todo', mark: configured ? '✓' : '1' },
-    { key: 'build', label: '构建', detail: built ? `rev ${revision.value}` : '待构建', state: built ? 'done' : status === 'building' ? 'running' : 'todo', mark: built ? '✓' : '2' },
+    { key: 'build', label: '构建', detail: built ? `rev ${revision.value}` : buildingNow ? '构建中' : '待构建', state: built ? 'done' : buildingNow ? 'running' : 'todo', mark: built ? '✓' : '2' },
     { key: 'dev', label: '开发版', detail: uploaded ? '已上传' : '未上传', state: uploaded ? 'done' : 'todo', mark: uploaded ? '✓' : '3' },
     { key: 'review', label: '提审/上线', detail: status === 'in-review' ? '审核中' : released ? '已上线' : '未提交', state: released ? 'done' : status === 'in-review' ? 'running' : 'todo', mark: released ? '✓' : '4' },
   ];
+});
+
+const preflightChecks = computed<PreflightCheckView[]>(() => {
+  const checks: PreflightCheckView[] = [];
+  const target = selectedTarget.value;
+  if (!target) return checks;
+  const pendingMark = '…';
+  const okMark = '✓';
+  const issueMark = '!';
+
+  if (!externalEngine.value) {
+    checks.push({
+      key: 'runtime',
+      label: '内置运行器',
+      detail: `${engineLabel.value} 工程无需外部引擎，可直接验收并导出 ZIP`,
+      state: 'ok',
+      mark: okMark,
+    });
+  } else {
+    checks.push({
+      key: 'engine',
+      label: '引擎工具链',
+      detail: selectedToolchainReady.value
+        ? `${engineLabel.value} 已检出`
+        : `未检测到 ${engineLabel.value}，安装官方编辑器后重新检测`,
+      state: selectedToolchainReady.value ? 'ok' : 'block',
+      mark: selectedToolchainReady.value ? okMark : issueMark,
+    });
+
+    if (platformOfTarget.value) {
+      const connection = selectedPlatformConnection.value;
+      const connected = connection?.status === 'connected';
+      const resourceCount = connection?.resources?.length || 0;
+      const accountReady = connected && resourceCount > 0;
+      checks.push({
+        key: 'account',
+        label: '账号与资源',
+        detail: !connection
+          ? '尚未连接平台账号'
+          : !connected
+            ? '等待平台登录或验证完成'
+            : resourceCount === 0
+              ? '已连接，等待同步账号资源'
+              : `已连接 · ${resourceCount} 项资源`,
+        state: accountReady ? 'ok' : 'block',
+        mark: accountReady ? okMark : issueMark,
+      });
+
+      const uploadTool = selectedUploadTool.value;
+      const uploadReady = !!uploadTool?.installed;
+      checks.push({
+        key: 'upload-tool',
+        label: '上传工具链',
+        detail: uploadReady
+          ? `${uploadTool?.label || '官方工具'} 已检出`
+          : `${uploadTool?.label || '官方上传工具'}：${uploadTool?.note || '未检测到，安装并登录后再上传'}`,
+        state: uploadReady ? 'ok' : 'block',
+        mark: uploadReady ? okMark : issueMark,
+      });
+
+      const configReady = !targetNeedsAutoConfig(target) && target.status !== 'not-configured';
+      const configDetail = !configReady
+        ? '尚未配置目标 AppID / Depot'
+        : target.id.startsWith('steam-')
+          ? `AppID ${target.profile.steamAppId} / Depot ${target.profile.steamDepotId} / 分支 ${target.profile.steamBranch || 'qa'}`
+          : `AppID ${target.profile.appId}${target.profile.adPlacements?.length ? ` · ${target.profile.adPlacements.length} 个广告位` : ''}`;
+      checks.push({
+        key: 'target-config',
+        label: '目标配置',
+        detail: configDetail,
+        state: configReady ? 'ok' : 'block',
+        mark: configReady ? okMark : issueMark,
+      });
+    }
+  }
+
+  if (assetAudit.value?.blocking?.length) {
+    const first = assetAudit.value.blocking[0];
+    checks.push({
+      key: 'assets',
+      label: '素材与 AI 披露',
+      detail: `${first.code}：${first.message}${assetAudit.value.blocking.length > 1 ? `（共 ${assetAudit.value.blocking.length} 项）` : ''}`,
+      state: 'block',
+      mark: issueMark,
+      actionLabel: '让制作人处理',
+      onClick: askAiToFixAssets,
+    });
+  } else if (assetAudit.value?.warnings?.length) {
+    checks.push({
+      key: 'assets',
+      label: '素材与 AI 披露',
+      detail: `有 ${assetAudit.value.warnings.length} 条台账提醒，不阻断上传`,
+      state: 'warn',
+      mark: issueMark,
+      actionLabel: '让制作人整理',
+      onClick: askAiToFixAssets,
+    });
+  } else if (assetAudit.value) {
+    const registered = assetAudit.value.db?.registered || 0;
+    checks.push({
+      key: 'assets',
+      label: '素材与 AI 披露',
+      detail: registered ? `已登记 ${registered} 项素材，来源与披露通过` : '未登记素材，无需额外审计',
+      state: 'ok',
+      mark: okMark,
+    });
+  } else if (assetAuditError.value) {
+    checks.push({
+      key: 'assets',
+      label: '素材与 AI 披露',
+      detail: '暂时无法读取素材审计，上传前服务端仍会复核',
+      state: 'warn',
+      mark: issueMark,
+    });
+  } else {
+    checks.push({
+      key: 'assets',
+      label: '素材与 AI 披露',
+      detail: '正在检查素材台账',
+      state: 'pending',
+      mark: pendingMark,
+    });
+  }
+
+  return checks;
+});
+
+const localVerifyFailures = computed(() => {
+  const report = localVerifyReport.value;
+  if (!report || report.ok) return [];
+  const gated = report.checks.filter((check) => check.gate === true);
+  return (gated.length ? gated : report.checks).filter((check) => check.status !== 'passed');
 });
 
 const connectedCount = computed(() => connections.value.filter((item) => item.status === 'connected').length);
@@ -664,18 +931,29 @@ const nextStep = computed<{
   title: string;
   detail: string;
   actionLabel?: string;
-  action?: 'connect' | 'sync' | 'configure' | 'build' | 'upload' | 'refresh' | 'open-admin' | 'export' | 'open-build';
+  action?: 'connect' | 'sync' | 'configure' | 'auto-flow' | 'build' | 'upload' | 'refresh' | 'open-admin' | 'verify-export' | 'open-build' | 'focus-branch';
   tone: 'primary' | 'warning' | 'success';
 } | null>(() => {
   const target = selectedTarget.value;
   if (!target) return null;
   if (!externalEngine.value) {
+    if (localExportBuild.value) {
+      const zipPath = localExportBuild.value.artifacts.find((artifact) => /\.zip$/i.test(artifact))
+        || localExportBuild.value.artifacts[0]
+        || '';
+      return {
+        tag: '已导出',
+        title: '当前 revision 已验收并导出',
+        detail: zipPath ? `独立游戏包：${zipPath}` : '独立游戏包已生成，可在制作页分享或交付。',
+        tone: 'success',
+      };
+    }
     return {
       tag: '下一步',
-      title: '回到制作页完成编辑并导出',
-      detail: '内置 Canvas / Three.js 工程通过 ZIP 交付独立版本。',
-      actionLabel: '导出 ZIP',
-      action: 'export',
+      title: '一键验收并导出独立游戏包',
+      detail: '先跑六道聚合验收，硬门全部通过才导出 ZIP；不会生成平台发布记录，也不会提审或上线。',
+      actionLabel: '一键验收并导出',
+      action: 'verify-export',
       tone: 'primary',
     };
   }
@@ -691,7 +969,7 @@ const nextStep = computed<{
         tone: 'warning',
       };
     }
-    if (target.status === 'built') {
+    if (activeBuild.value) {
       return {
         tag: '已完成',
         title: 'Web 构建已完成',
@@ -710,6 +988,37 @@ const nextStep = computed<{
   }
 
   const platformLabel = platformMeta.find((item) => item.id === platform)?.label || platform;
+  if (target.status === 'in-review' || target.status === 'published') {
+    return {
+      tag: target.status === 'published' ? '已上线' : '审核中',
+      title: target.status === 'published' ? '目标已正式上线' : '平台正在审核',
+      detail: '结果以平台后台为准，可在后台查看版本和审核状态。',
+      actionLabel: '打开平台后台',
+      action: 'open-admin',
+      tone: 'success',
+    };
+  }
+  if (target.status === 'uploaded-dev' && activeBuild.value) {
+    return {
+      tag: '开发版已就绪',
+      title: '等待后续提审与上线',
+      detail: '开发版已上传；提审、审核和正式上线仍需在平台完成。',
+      actionLabel: '打开平台后台',
+      action: 'open-admin',
+      tone: 'success',
+    };
+  }
+  if (autoReleasing.value || target.status === 'building' || building.value) {
+    return {
+      tag: '进行中',
+      title: autoReleasing.value ? '正在自动准备开发版' : '正在构建当前 revision',
+      detail: autoReleasing.value
+        ? '将自动完成资源匹配与构建；上传开发版前仍会请你确认一次。'
+        : '构建完成后会显示产物数量、日志和上传入口。',
+      tone: 'primary',
+    };
+  }
+
   const connection = selectedPlatformConnection.value;
   if (!connection) {
     return {
@@ -731,119 +1040,80 @@ const nextStep = computed<{
       tone: 'primary',
     };
   }
-  if (target.status === 'not-configured') {
-    return {
-      tag: '3/4 自动匹配',
-      title: '从账号自动匹配目标配置',
-      detail: '唯一候选自动选择；存在多个候选时会让你确认。',
-      actionLabel: '自动匹配',
-      action: 'configure',
-      tone: 'primary',
-    };
-  }
   if (!selectedToolchainReady.value) {
     return {
       tag: '构建前置',
       title: `${engineLabel.value} 未检测到`,
-      detail: '配置已就绪，安装官方引擎并重新检测后才能构建。',
+      detail: '安装官方编辑器并重新检测后才能构建。',
       actionLabel: '重新检测',
       action: 'refresh',
       tone: 'warning',
     };
   }
-  if (target.status === 'building' || building.value) {
+  const uploadTool = selectedUploadTool.value;
+  if (uploadTool && !uploadTool.installed) {
     return {
-      tag: '进行中',
-      title: '正在构建当前 revision',
-      detail: '构建完成后会显示产物数量、日志和上传入口。',
-      tone: 'primary',
-    };
-  }
-  if (target.status === 'configured' || target.status === 'preflight-failed') {
-    return {
-      tag: '3/4 构建',
-      title: '构建当前 revision',
-      detail: '配置已准备好，下一步生成目标平台产物。',
-      actionLabel: '开始构建',
-      action: 'build',
-      tone: 'primary',
-    };
-  }
-  if (target.status === 'failed') {
-    if (activeBuild.value && (target.id === 'wechat-minigame' || target.id.startsWith('steam-'))) {
-      return {
-        tag: '上一步失败',
-        title: '开发版上传失败',
-        detail: target.lastError || '查看最近记录里的真实日志后重试上传。',
-        actionLabel: '重试上传',
-        action: 'upload',
-        tone: 'warning',
-      };
-    }
-    return {
-      tag: '上一步失败',
-      title: '构建失败',
-      detail: target.lastError || '查看最近记录里的真实日志后重新构建。',
-      actionLabel: '重新构建',
-      action: 'build',
+      tag: '上传前置',
+      title: `未检测到${uploadTool.label}`,
+      detail: platform === 'alipay'
+        ? '安装 minidev 并登录后可自动上传开发版，也可打开平台后台手动上传。'
+        : '安装并登录官方工具后，才能自动上传开发版。',
+      actionLabel: '重新检测',
+      action: 'refresh',
       tone: 'warning',
     };
   }
-  if (target.status === 'built' || target.status === 'ready-to-upload') {
-    const toolId = platform === 'wechat' ? 'wechat-devtools' : platform === 'alipay' ? 'alipay-devtools' : 'steamcmd';
-    const tool = toolchainRows.value.find((item) => item.id === toolId);
-    if (tool && !tool.installed) {
-      return {
-        tag: '上传前置',
-        title: `未检测到${tool.label}`,
-        detail: platform === 'alipay'
-          ? '构建已完成；安装 minidev 并登录后可上传开发版，也可打开平台后台手动上传。'
-          : '构建已完成，安装并登录官方工具后再上传开发版。',
-        actionLabel: '重新检测',
-        action: 'refresh',
-        tone: 'warning',
-      };
-    }
-    if (target.id.startsWith('steam-') && (!form.steamBranch.trim() || form.steamBranch.trim() === 'default')) {
-      return {
-        tag: '上传前置',
-        title: '设置非 default 测试分支',
-        detail: '例如 qa，避免自动覆盖正式分支。',
-        actionLabel: '打开账号同步',
-        action: 'sync',
-        tone: 'warning',
-      };
-    }
+  if (target.id.startsWith('steam-') && (!form.steamBranch.trim() || form.steamBranch.trim().toLowerCase() === 'default')) {
     return {
-      tag: '4/4 上传开发版',
-      title: `上传到${platformLabel}开发版`,
-      detail: '只上传开发版，不会提交审核或正式上线。',
-      actionLabel: '上传开发版',
+      tag: '上传前置',
+      title: '设置非 default 测试分支',
+      detail: '例如 qa，避免自动覆盖正式分支。',
+      actionLabel: '设置测试分支',
+      action: 'focus-branch',
+      tone: 'warning',
+    };
+  }
+  if (target.status === 'failed' && activeBuild.value) {
+    return {
+      tag: '上一步失败',
+      title: '开发版上传失败',
+      detail: target.lastError || '查看最近记录里的真实日志后重试上传。',
+      actionLabel: '重试上传',
       action: 'upload',
-      tone: 'primary',
+      tone: 'warning',
     };
   }
-  if (target.status === 'uploaded-dev') {
+
+  const needsConfig = targetNeedsAutoConfig(target);
+  const needsBuild = !hasUsableCurrentBuild(target);
+  if (needsConfig || needsBuild) {
+    if (needsConfig) {
+      return {
+        tag: '3/4 自动准备',
+        title: '自动匹配、构建并准备上传',
+        detail: '自动从账号匹配目标资源并构建当前 revision；上传开发版前只确认一次，不会提交审核或正式上线。',
+        actionLabel: '自动匹配并构建',
+        action: 'auto-flow',
+        tone: 'primary',
+      };
+    }
     return {
-      tag: '开发版已就绪',
-      title: '等待后续提审与上线',
-      detail: '开发版已上传；提审、审核和正式上线仍需在平台完成。',
-      actionLabel: '打开平台后台',
-      action: 'open-admin',
-      tone: 'success',
+      tag: '3/4 自动准备',
+      title: target.status === 'failed' ? '重新构建并准备上传' : '构建当前 revision 并准备上传',
+      detail: '自动构建当前 revision；上传开发版前只确认一次，不会提交审核或正式上线。',
+      actionLabel: '自动构建并准备上传',
+      action: 'auto-flow',
+      tone: target.status === 'failed' ? 'warning' : 'primary',
     };
   }
-  if (target.status === 'in-review' || target.status === 'published') {
-    return {
-      tag: target.status === 'published' ? '已上线' : '审核中',
-      title: target.status === 'published' ? '目标已正式上线' : '平台正在审核',
-      detail: '结果以平台后台为准，可在后台查看版本和审核状态。',
-      actionLabel: '打开平台后台',
-      action: 'open-admin',
-      tone: 'success',
-    };
-  }
-  return null;
+  return {
+    tag: '4/4 上传开发版',
+    title: `上传到${platformLabel}开发版`,
+    detail: '只上传开发版，不会提交审核或正式上线。',
+    actionLabel: '上传开发版',
+    action: 'upload',
+    tone: 'primary',
+  };
 });
 const historyRows = computed(() => {
   const opRows = operations.value.map((item) => ({
@@ -882,6 +1152,7 @@ function apiError(response: any): string {
 function selectTarget(id: string): void {
   const target = targets.value.find((item) => item.id === id);
   if (!target || target.support === 'unsupported') return;
+  const targetChanged = selectedTargetId.value !== id;
   selectedTargetId.value = id;
   form.appId = target.profile.appId || '';
   form.remoteResourceUrl = target.profile.remoteResourceUrl || '';
@@ -889,6 +1160,7 @@ function selectTarget(id: string): void {
   form.steamAppId = target.profile.steamAppId || '';
   form.steamDepotId = target.profile.steamDepotId || '';
   form.steamBranch = target.profile.steamBranch || 'qa';
+  if (targetChanged) resourceCandidates.value = [];
 }
 
 function pickDefaultTarget(): void {
@@ -907,11 +1179,12 @@ async function refreshAll(): Promise<void> {
   loading.value = true;
   loadError.value = '';
   try {
-    const [targetResult, releaseResult, toolchainResult, connectionResult] = await Promise.all([
+    const [targetResult, releaseResult, toolchainResult, connectionResult, assetResult] = await Promise.all([
       api.get<any>(`/plugin/game-studio/projects/${props.project.id}/targets`),
       api.get<any>(`/plugin/game-studio/projects/${props.project.id}/releases`),
       api.get<any>('/plugin/game-studio/toolchains'),
       api.get<any>('/plugin/game-studio/platform/connections'),
+      api.get<any>(`/plugin/game-studio/projects/${props.project.id}/asset-audit`),
     ]);
     const targetData = unwrap<any>(targetResult);
     if (!targetData) throw new Error(apiError(targetResult));
@@ -920,6 +1193,9 @@ async function refreshAll(): Promise<void> {
     operations.value = unwrap<any>(releaseResult)?.operations || [];
     toolchains.value = unwrap<any>(toolchainResult) || { engines: {}, platformTools: [] };
     connections.value = unwrap<any>(connectionResult)?.connections || [];
+    const assetData = unwrap<any>(assetResult);
+    assetAudit.value = assetData && Array.isArray(assetData.blocking) ? assetData : null;
+    assetAuditError.value = assetAudit.value ? '' : (apiError(assetResult) || '读取素材审计失败');
     pickDefaultTarget();
     if (selectedTargetId.value) selectTarget(selectedTargetId.value);
   } catch (error) {
@@ -946,6 +1222,33 @@ async function loadReleasesOnly(): Promise<void> {
   }
 }
 
+async function loadAssetAudit(): Promise<void> {
+  const result = await api.get<any>(`/plugin/game-studio/projects/${props.project.id}/asset-audit`);
+  const data = unwrap<any>(result);
+  if (!data || !Array.isArray(data.blocking)) {
+    assetAudit.value = null;
+    assetAuditError.value = apiError(result) || '读取素材审计失败';
+    return;
+  }
+  assetAudit.value = data;
+  assetAuditError.value = '';
+}
+
+function targetConfigNeedsRebuild(): boolean {
+  const profile = selectedTarget.value?.profile;
+  if (!profile) return false;
+  if (selectedTargetId.value === 'wechat-minigame' || selectedTargetId.value === 'alipay-minigame') {
+    return form.appId.trim() !== (profile.appId || '')
+      || form.remoteResourceUrl.trim() !== (profile.remoteResourceUrl || '')
+      || form.subpackages !== !!profile.subpackages;
+  }
+  if (selectedTargetId.value.startsWith('steam-')) {
+    return form.steamAppId.trim() !== (profile.steamAppId || '')
+      || form.steamDepotId.trim() !== (profile.steamDepotId || '');
+  }
+  return false;
+}
+
 async function saveTargetConfig(): Promise<void> {
   if (!selectedTarget.value || !configDirty.value) return;
   savingConfig.value = true;
@@ -961,16 +1264,21 @@ async function saveTargetConfig(): Promise<void> {
       if (form.steamDepotId.trim()) profile.steamDepotId = form.steamDepotId.trim();
       profile.steamBranch = form.steamBranch.trim() || 'qa';
     }
+    // 只改 Steam 上传分支等“不影响产物”的字段时保留当前构建状态，
+    // 避免用户修一个分支就被迫重新构建一遍。
+    const preserveStatus = !targetConfigNeedsRebuild() && selectedTarget.value.status !== 'not-configured';
     const result = await api.patch<any>(
       `/plugin/game-studio/projects/${props.project.id}/targets/${selectedTargetId.value}`,
       {
-        status: 'configured',
+        ...(preserveStatus ? {} : { status: 'configured' }),
         profile,
       },
     );
     const data = unwrap<any>(result);
     if (!data) throw new Error(apiError(result));
     targets.value = data.targets || [];
+    if (selectedTargetId.value) selectTarget(selectedTargetId.value);
+    resourceCandidates.value = [];
     ElMessage.success('目标配置已保存');
   } catch (error) {
     ElMessage.error((error as Error)?.message || '保存目标配置失败');
@@ -979,8 +1287,53 @@ async function saveTargetConfig(): Promise<void> {
   }
 }
 
-async function autoConfigure(): Promise<void> {
-  if (!selectedTarget.value || !platformOfTarget.value) return;
+function targetNeedsAutoConfig(target: TargetView): boolean {
+  if (target.status === 'not-configured') return true;
+  if (target.id === 'wechat-minigame' || target.id === 'alipay-minigame') return !target.profile.appId;
+  if (target.id.startsWith('steam-')) return !target.profile.steamAppId || !target.profile.steamDepotId;
+  return false;
+}
+
+function hasUsableCurrentBuild(target: TargetView): boolean {
+  if (!activeBuild.value) return false;
+  return !['not-configured', 'configured', 'preflight-failed', 'building'].includes(target.status);
+}
+
+function extractCandidates(response: any): Array<{ externalId: string; name: string; type?: string }> {
+  const raw = response?.details?.candidates ?? response?.error?.details?.candidates;
+  if (!Array.isArray(raw)) return [];
+  const resources = selectedPlatformConnection.value?.resources || [];
+  return raw
+    .map((item: any) => {
+      const externalId = String(item?.externalId || '').trim();
+      const type = String(item?.type || resources.find((resource) => resource.externalId === externalId)?.type || '');
+      return {
+        externalId,
+        name: String(item?.name || externalId).trim(),
+        ...(type ? { type } : {}),
+      };
+    })
+    .filter((item) => item.externalId);
+}
+
+function pickResourceCandidate(candidate: { externalId: string; name: string; type?: string }): void {
+  if (selectedTargetId.value.startsWith('steam-')) {
+    if (candidate.type === 'depot') form.steamDepotId = candidate.externalId;
+    else form.steamAppId = candidate.externalId;
+  } else {
+    form.appId = candidate.externalId;
+  }
+  resourceCandidates.value = [];
+  ElMessage.success(`已填入 ${candidate.name}（${candidate.externalId}），保存配置后继续`);
+}
+
+function focusSteamBranch(): void {
+  steamBranchInputRef.value?.focus?.();
+  steamBranchInputRef.value?.select?.();
+}
+
+async function autoConfigure(): Promise<boolean> {
+  if (!selectedTarget.value || !platformOfTarget.value || autoConfiguring.value) return false;
   autoConfiguring.value = true;
   try {
     const result = await api.post<any>(
@@ -988,18 +1341,26 @@ async function autoConfigure(): Promise<void> {
       {},
     );
     const data = unwrap<any>(result);
-    if (!data) throw new Error(apiError(result));
+    if (!data) {
+      const candidates = extractCandidates(result);
+      resourceCandidates.value = candidates;
+      throw new Error(apiError(result) || '自动匹配失败');
+    }
+    resourceCandidates.value = [];
     targets.value = data.targets?.targets || [];
     selectTarget(selectedTargetId.value);
     ElMessage.success(`已自动匹配 ${data.matchedResources?.length || 0} 项平台资源`);
+    return true;
   } catch (error) {
     ElMessage.error((error as Error)?.message || '自动匹配失败');
+    return false;
   } finally {
     autoConfiguring.value = false;
   }
 }
 
-async function buildTarget(): Promise<void> {
+async function buildTarget(): Promise<boolean> {
+  if (building.value) return false;
   building.value = true;
   try {
     const result = await api.post<any>(`/plugin/game-studio/projects/${props.project.id}/build`, {
@@ -1008,11 +1369,16 @@ async function buildTarget(): Promise<void> {
     const data = unwrap<any>(result);
     if (!data) throw new Error(apiError(result));
     await Promise.all([loadTargetsOnly(), loadReleasesOnly()]);
-    if (data.status === 'passed') ElMessage.success(`构建完成 · ${data.artifacts?.length || 0} 个产物已入库`);
-    else ElMessage.error('构建失败，已保留真实日志和错误');
+    if (data.status === 'passed') {
+      ElMessage.success(`构建完成 · ${data.artifacts?.length || 0} 个产物已入库`);
+      return true;
+    }
+    ElMessage.error('构建失败，已保留真实日志和错误');
+    return false;
   } catch (error) {
     ElMessage.error((error as Error)?.message || '构建失败');
     await loadReleasesOnly().catch(() => {});
+    return false;
   } finally {
     building.value = false;
   }
@@ -1032,6 +1398,69 @@ async function openInOfficialEditor(): Promise<void> {
   }
 }
 
+async function runAutoReleaseFlow(): Promise<boolean> {
+  if (autoReleasing.value || autoConfiguring.value || building.value || uploading.value) return false;
+  const target = selectedTarget.value;
+  const platform = platformOfTarget.value;
+  if (!target || !platform || !externalEngine.value) return false;
+
+  const connection = selectedPlatformConnection.value;
+  if (!connection) {
+    openConnectionPlatform(platform);
+    ElMessage.info('先完成平台账号连接，再自动匹配、构建并上传开发版');
+    return false;
+  }
+  if (connection.status !== 'connected' || !connection.resources.length) {
+    openConnectionPlatform(platform);
+    ElMessage.info('请先完成平台登录并同步账号资源');
+    return false;
+  }
+  if (!selectedToolchainReady.value) {
+    ElMessage.warning(`${engineLabel.value} 未检测到，请安装官方编辑器后重新检测`);
+    return false;
+  }
+  const uploadTool = selectedUploadTool.value;
+  if (uploadTool && !uploadTool.installed) {
+    ElMessage.warning(`未检测到${uploadTool.label}，请先安装并登录后再上传开发版`);
+    return false;
+  }
+  if (target.id.startsWith('steam-') && (!form.steamBranch.trim() || form.steamBranch.trim().toLowerCase() === 'default')) {
+    ElMessage.warning('Steam 只上传到非 default 测试分支，请先填写 qa 等测试分支');
+    focusSteamBranch();
+    return false;
+  }
+  await loadAssetAudit().catch(() => {});
+  if (assetAudit.value?.blocking?.length) {
+    const first = assetAudit.value.blocking[0];
+    ElMessage.error(`发布前素材审计未通过：${first.code} ${first.message}`);
+    return false;
+  }
+
+  autoReleasing.value = true;
+  try {
+    if (targetNeedsAutoConfig(target)) {
+      const configured = await autoConfigure();
+      if (!configured) return false;
+    }
+    if (!selectedTarget.value || !hasUsableCurrentBuild(selectedTarget.value)) {
+      if (!selectedTarget.value || !canBuild.value) {
+        ElMessage.warning('当前目标无法构建，请检查引擎与目标配置');
+        return false;
+      }
+      const built = await buildTarget();
+      if (!built) return false;
+    }
+    if (!activeBuild.value) {
+      ElMessage.error('构建完成后未找到当前 revision 的可用产物，已停止上传');
+      return false;
+    }
+    ElMessage.success('自动准备完成，请确认上传开发版');
+    return await uploadTarget();
+  } finally {
+    autoReleasing.value = false;
+  }
+}
+
 async function runNextStep(): Promise<void> {
   const action = nextStep.value?.action;
   if (!action) return;
@@ -1042,28 +1471,69 @@ async function runNextStep(): Promise<void> {
     }
     return;
   }
-  if (action === 'configure') return autoConfigure();
-  if (action === 'build') return buildTarget();
-  if (action === 'upload') return uploadTarget();
-  if (action === 'refresh') return refreshAll();
-  if (action === 'open-admin') return openPlatformAdmin();
+  if (action === 'configure') { await autoConfigure(); return; }
+  if (action === 'auto-flow') { await runAutoReleaseFlow(); return; }
+  if (action === 'build') { await buildTarget(); return; }
+  if (action === 'upload') { await uploadTarget(); return; }
+  if (action === 'verify-export') { await runBuiltInVerifyAndExport(); return; }
+  if (action === 'refresh') { await refreshAll(); return; }
+  if (action === 'open-admin') { openPlatformAdmin(); return; }
+  if (action === 'focus-branch') { focusSteamBranch(); return; }
   if (action === 'open-build') {
     emit('open-build');
     return;
   }
-  if (action === 'export') {
-    exportingGuide.value = true;
-    try {
-      const result = await api.post<any>(`/plugin/game-studio/projects/${props.project.id}/export`, {});
-      const data = unwrap<any>(result);
-      if (!data) throw new Error(apiError(result));
-      ElMessage.success(`独立游戏包已导出${data.zipPath ? `：${data.zipPath}` : ''}`);
-    } catch (error) {
-      ElMessage.error((error as Error)?.message || '导出游戏包失败');
-    } finally {
-      exportingGuide.value = false;
+}
+
+async function runBuiltInVerifyAndExport(): Promise<void> {
+  if (exportingGuide.value) return;
+  exportingGuide.value = true;
+  localVerifyReport.value = null;
+  try {
+    const outcome = await verifyAndExportGame(props.project.id);
+    if (outcome.report) localVerifyReport.value = outcome.report;
+    if (!outcome.ok) {
+      if (outcome.stage === 'verify' && outcome.report) {
+        const gated = outcome.report.checks.filter((check) => check.gate === true);
+        const failed = (gated.length ? gated : outcome.report.checks).filter((check) => check.status !== 'passed');
+        const firstDiag = failed.map((check) => check.diagnostics?.[0]).find(Boolean);
+        const detail = firstDiag ? `（${firstDiag.code}: ${firstDiag.message}）` : '';
+        ElMessage.warning(`验收未通过：${failed.length || 1} 道硬门未通过，已停止导出${detail}`);
+      } else {
+        ElMessage.error(outcome.error || (outcome.stage === 'verify' ? '验收执行失败' : '导出游戏包失败'));
+      }
+      return;
     }
+    await loadReleasesOnly().catch(() => {});
+    ElMessage.success(`验收通过，独立游戏包已导出：${outcome.exported.zipPath}`);
+  } finally {
+    exportingGuide.value = false;
   }
+}
+
+function askAiToFixAssets(): void {
+  const issues = assetAudit.value?.blocking?.length
+    ? assetAudit.value.blocking
+    : assetAudit.value?.warnings || [];
+  const list = issues.slice(0, 8).map((item, index) =>
+    `${index + 1}. ${item.code}：${item.message}${item.fix ? `（修复：${item.fix}）` : ''}`
+  ).join('\n');
+  chatInput.value = `请处理游戏工程「${props.project.title}」的素材台账与 AI 披露问题：
+${list || '1. 先运行 game_asset_audit 查看缺项。'}
+要求：
+- 已登记进素材库的素材用 game_asset_register 补齐 source、license、author 与 aiDisclosure；
+- 使用 design/assets.csv 的项目同步更新台账，确保 AI 素材有 disclosed 说明、假透明 PNG 重新导出；
+- 修复后再运行 game_asset_audit 复核；
+- 本次不要上传开发版、提交审核或正式上线。`;
+  emit('open-ai');
+}
+
+function runCheckAction(check: PreflightCheckView): void {
+  check.onClick?.();
+}
+
+function openBuildRepair(): void {
+  emit('open-build');
 }
 
 function askAiToSyncResources(): void {
@@ -1079,7 +1549,7 @@ function askAiToSyncResources(): void {
 1. 打开 ${meta.url}，检查当前登录态；如遇扫码、验证码、实名或协议确认，请暂停并让我本人在浏览器完成，不要代填。
 2. 登录后查找可发布的小游戏/应用、广告位，或 Steam App/Depot。
 3. 将发现的非敏感资源通过 game_platform_resource_sync 写入连接 ${connection.id}；禁止记录或回显密码、Cookie、Token、私钥。
-4. 资源同步完成后调用 game_target_auto_configure 匹配 ${targetText}；存在多个候选时把清单发给我选择，不要猜。
+4. 资源同步完成后调用 game_target_auto_configure 匹配 ${targetText}；优先按作品标题唯一强匹配，存在多个同等候选时把清单发给我选择，不要猜。
 5. 本次不要上传开发版、提交审核或正式上线。`;
   connectionDialog.value = false;
   emit('open-ai');
@@ -1105,8 +1575,19 @@ async function testAds(): Promise<void> {
   }
 }
 
-async function uploadTarget(): Promise<void> {
-  if (!selectedTarget.value || !activeBuild.value) return;
+async function uploadTarget(): Promise<boolean> {
+  if (!selectedTarget.value || !activeBuild.value || uploading.value) return false;
+  if (selectedTargetId.value.startsWith('steam-') && (!form.steamBranch.trim() || form.steamBranch.trim().toLowerCase() === 'default')) {
+    ElMessage.warning('Steam 只上传到非 default 测试分支，请先填写 qa 等测试分支');
+    focusSteamBranch();
+    return false;
+  }
+  await loadAssetAudit().catch(() => {});
+  if (assetAudit.value?.blocking?.length) {
+    const first = assetAudit.value.blocking[0];
+    ElMessage.error(`发布前素材审计未通过：${first.code} ${first.message}`);
+    return false;
+  }
   const platformLabel = platformOfTarget.value === 'wechat'
     ? '微信小游戏'
     : platformOfTarget.value === 'alipay'
@@ -1122,7 +1603,7 @@ async function uploadTarget(): Promise<void> {
       { confirmButtonText: '确认上传', cancelButtonText: '取消', type: 'warning' },
     );
   } catch {
-    return;
+    return false;
   }
   uploading.value = true;
   try {
@@ -1142,11 +1623,16 @@ async function uploadTarget(): Promise<void> {
     const data = unwrap<any>(result);
     if (!data?.status) throw new Error(apiError(result));
     await Promise.all([loadTargetsOnly(), loadReleasesOnly()]);
-    if (data.status === 'succeeded') ElMessage.success('开发版上传完成，尚未提交审核或上线');
-    else ElMessage.error('上传失败，已保留真实日志');
+    if (data.status === 'succeeded') {
+      ElMessage.success('开发版上传完成，尚未提交审核或上线');
+      return true;
+    }
+    ElMessage.error('上传失败，已保留真实日志');
+    return false;
   } catch (error) {
     ElMessage.error((error as Error)?.message || '上传开发版失败');
     await loadReleasesOnly().catch(() => {});
+    return false;
   } finally {
     uploading.value = false;
   }
@@ -1186,10 +1672,17 @@ async function connectPlatform(): Promise<void> {
     let metadata: Record<string, unknown> = {};
     let accountLabel = currentPlatformMeta.value.label;
     if (platform === 'steam') {
+      const rememberedUsername = String(
+        currentConnection.value?.metadata?.username
+        || currentConnection.value?.metadata?.steamUsername
+        || '',
+      ).trim();
       const answer = await ElMessageBox.prompt(
-        '填写本机 SteamCMD 已登录的构建账号用户名；不需要也不应填写密码。',
+        rememberedUsername
+          ? `填写本机 SteamCMD 已登录的构建账号用户名（已记住 ${rememberedUsername}）；不需要也不应填写密码。`
+          : '填写本机 SteamCMD 已登录的构建账号用户名；不需要也不应填写密码。',
         'Steam 构建账号',
-        { confirmButtonText: '保存', cancelButtonText: '取消', inputPlaceholder: 'steam_builder' },
+        { confirmButtonText: '保存', cancelButtonText: '取消', inputPlaceholder: 'steam_builder', inputValue: rememberedUsername },
       );
       const username = String(answer.value || '').trim();
       if (!username) throw new Error('Steam 构建账号用户名不能为空');
@@ -1550,7 +2043,86 @@ watch(() => [props.project.id, props.project.currentRevision], () => {
 .gr-next-copy strong { font-size: 11px; }
 .gr-next-copy span { color: var(--el-text-color-secondary); font-size: 10px; line-height: 1.45; }
 .gr-next :deep(.el-button) { flex: none; margin-left: auto; }
+.gr-checks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px 16px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--el-border-color-lighter);
+}
+.gr-check { display: flex; align-items: flex-start; gap: 7px; min-width: 0; }
+.gr-check-mark {
+  width: 16px;
+  height: 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 1px;
+  border-radius: 50%;
+  background: var(--el-fill-color);
+  color: var(--el-text-color-secondary);
+  font-size: 9px;
+  font-weight: 700;
+  flex: none;
+}
+.gr-check.is-ok .gr-check-mark { background: color-mix(in srgb, #2fa987 14%, transparent); color: #248468; }
+.gr-check.is-block .gr-check-mark { background: color-mix(in srgb, var(--el-color-danger) 12%, transparent); color: var(--el-color-danger); }
+.gr-check.is-warn .gr-check-mark { background: color-mix(in srgb, var(--el-color-warning) 13%, transparent); color: var(--el-color-warning); }
+.gr-check-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.gr-check-copy strong { font-size: 10px; color: var(--el-text-color-regular); }
+.gr-check-copy span { color: var(--el-text-color-secondary); font-size: 10px; line-height: 1.45; word-break: break-word; }
+.gr-check-action {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--el-color-primary);
+  font: inherit;
+  font-size: 10px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gr-check-action:hover { text-decoration: underline; }
+.gr-verify-fail {
+  margin-top: 10px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--el-color-danger) 32%, var(--el-border-color-lighter));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--el-color-danger) 5%, transparent);
+  font-size: 11px;
+}
+.gr-verify-fail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.gr-verify-fail-row { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; padding-top: 5px; }
+.gr-verify-fail-row span { font-weight: 600; }
+.gr-verify-fail-row code { color: var(--el-color-danger); font-size: 10px; }
+.gr-verify-fail-row small { color: var(--el-text-color-secondary); font-size: 10px; }
 .gr-config-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.gr-candidates {
+  margin-bottom: 10px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--el-color-warning) 35%, var(--el-border-color-lighter));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--el-color-warning) 7%, transparent);
+  font-size: 11px;
+}
+.gr-candidates > span { display: block; margin-bottom: 6px; color: var(--el-text-color-regular); }
+.gr-candidate-list { display: flex; flex-wrap: wrap; gap: 6px; }
+.gr-candidate-list button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--el-border-color);
+  border-radius: 5px;
+  background: var(--el-bg-color);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.gr-candidate-list button:hover { border-color: var(--el-color-primary); color: var(--el-color-primary); }
+.gr-candidate-list strong { font-size: 11px; font-weight: 600; }
+.gr-candidate-list code { color: var(--el-text-color-secondary); font-size: 10px; }
 .gr-field { min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 .gr-field > span { color: var(--el-text-color-secondary); font-size: 11px; }
 .gr-config-empty { grid-column: 1 / -1; color: var(--el-text-color-secondary); font-size: 12px; }
@@ -1735,6 +2307,7 @@ watch(() => [props.project.id, props.project.currentRevision], () => {
   .gr-next { align-items: flex-start; flex-wrap: wrap; }
   .gr-next-copy { flex-basis: calc(100% - 90px); }
   .gr-next :deep(.el-button) { margin-left: 0; }
+  .gr-checks { grid-template-columns: minmax(0, 1fr); }
   .gr-config-grid { grid-template-columns: minmax(0, 1fr); }
   .gr-side { grid-template-columns: minmax(0, 1fr); }
   .gr-section-head { align-items: flex-start; flex-wrap: wrap; }

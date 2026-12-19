@@ -14,13 +14,12 @@ import {
   listGameProjects,
   listGameRevisions,
   registerGameAsset,
-  listGameAssets,
   listGameAssetsMissingProvenance,
   listGameAssetsMissingAiDisclosure,
 } from '../../services/game-project-store.js';
-import { listProjectFiles, readProjectTextFile, readProjectFile } from '../../services/game-workspace-store.js';
+import { listProjectFiles, readProjectTextFile } from '../../services/game-workspace-store.js';
 import { checkSteamBuildVdf } from '../../services/steam-build-check.js';
-import { checkAssetsLedger } from '../../services/game-assets-ledger.js';
+import { auditGameAssets } from '../../services/game-asset-audit-service.js';
 import { writeProjectRevision } from '../../services/game-revision-service.js';
 import { validateAndRecordGameProject } from '../../services/game-validator.js';
 import { exportGamePackageOnSurface } from '../../services/game-export-service.js';
@@ -624,37 +623,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
     },
     execute: async (args) => {
       try {
-        const projectId = String(args.projectId);
-        const files = listProjectFiles(projectId);
-        const dbAssets = listGameAssets(projectId);
-        const dbRegisteredPaths = new Set(dbAssets.map((a) => String(a.path).replace(/\\/g, '/')));
-        let csvText: string | null = null;
-        try {
-          csvText = readProjectTextFile(projectId, 'design/assets.csv');
-        } catch {
-          csvText = null;
-        }
-        const ledgerDiags = checkAssetsLedger({
-          csvText,
-          assetFilePaths: files.map((f) => f.path),
-          dbRegisteredPaths,
-          readPng: (p) => {
-            try {
-              return readProjectFile(projectId, p);
-            } catch {
-              return null;
-            }
-          },
-        });
-        return textResult({
-          ok: true,
-          db: {
-            registered: dbAssets.length,
-            missingProvenance: listGameAssetsMissingProvenance(projectId).map((a) => a.path),
-            missingAiDisclosure: listGameAssetsMissingAiDisclosure(projectId).map((a) => a.path),
-          },
-          csv: { exists: csvText !== null, diagnostics: ledgerDiags },
-        });
+        return textResult(auditGameAssets(String(args.projectId)));
       } catch (error) {
         return errorResult(error);
       }
@@ -895,7 +864,7 @@ export function registerGameProjectTools(ctx: PluginContext): void {
 
   ctx.registerTool({
     name: 'game_target_auto_configure',
-    description: '从已连接的平台账号缓存自动匹配并写入目标配置：唯一小游戏/App 自动选中，广告位与 Steam Depot 自动带入；多个候选时返回清单要求选择，不替用户猜',
+    description: '从已连接的平台账号缓存自动匹配并写入目标配置：唯一小游戏/App 自动选中；多个候选时优先按作品标题唯一强匹配，仍无法区分时返回清单要求选择，不替用户猜；广告位与 Steam Depot 自动带入',
     inputSchema: {
       type: 'object',
       properties: {

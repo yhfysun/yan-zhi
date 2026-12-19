@@ -356,10 +356,18 @@
                 <el-radio-button value="landscape">横屏 16:9</el-radio-button>
                 <el-radio-button value="portrait">竖屏 9:16</el-radio-button>
               </el-radio-group>
-              <el-radio-group v-model="newEngine" :disabled="creating">
+              <el-radio-group v-model="newEngine" class="gs-engine-choice" :disabled="creating">
                 <el-radio-button value="canvas">Canvas 2D</el-radio-button>
                 <el-radio-button value="godot">Godot 2D</el-radio-button>
+                <el-radio-button value="cocos">Cocos Creator</el-radio-button>
               </el-radio-group>
+              <div class="gs-create-hint">
+                {{ newEngine === 'cocos'
+                  ? 'Cocos：面向微信 / 支付宝小游戏，支持官方 CLI 构建与开发版上传'
+                  : newEngine === 'godot'
+                    ? 'Godot：面向 Steam / Web 的 2D 工程，使用官方导出预设'
+                    : 'Canvas 2D：内置运行器，适合快速原型与 Web 独立包' }}
+              </div>
               <el-button type="primary" native-type="submit" :loading="creating" :disabled="!canCreate">创建工程</el-button>
             </form>
             <div class="gs-import">
@@ -572,7 +580,7 @@ const remixingId = ref('');
 const previewStatus = ref<PreviewStatus>({ running: false });
 const newTitle = ref('');
 const newOrientation = ref<'landscape' | 'portrait'>('landscape');
-const newEngine = ref<'canvas' | 'godot'>('canvas');
+const newEngine = ref<'canvas' | 'godot' | 'cocos'>('canvas');
 const importPath = ref('');
 const hasDirectoryPicker = typeof window !== 'undefined'
   && !!((window as unknown as { electronAPI?: { dialog?: { showOpenDir?: unknown } } }).electronAPI?.dialog?.showOpenDir);
@@ -779,6 +787,7 @@ async function createProject(): Promise<void> {
       ElMessage.success(`已创建「${result.data.project.title}」`);
       newTitle.value = '';
       await refresh();
+      openEditor(result.data.project);
     } else {
       ElMessage.error(apiError(result) || '创建工程失败');
     }
@@ -1804,11 +1813,21 @@ onMounted(() => void refresh());
   grid-template-columns: 1fr 1fr;
   width: 100%;
 }
+.gs-create :deep(.gs-engine-choice) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gs-create :deep(.gs-engine-choice .el-radio-button__inner) {
+  padding: 8px 3px;
+  font-size: 10px;
+}
 .gs-create :deep(.el-radio-button) { width: 100%; }
 .gs-create :deep(.el-radio-button__inner) {
   width: 100%;
   padding: 8px 6px;
   font-size: 11px;
+}
+.gs-create-hint {
+  color: var(--gs-text-2);
+  font-size: 10px;
+  line-height: 1.45;
 }
 .gs-import {
   display: flex;

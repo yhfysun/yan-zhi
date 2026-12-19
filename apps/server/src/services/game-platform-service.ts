@@ -391,6 +391,38 @@ function uniqueById(resources: GamePlatformResource[]): GamePlatformResource[] {
   return [...new Map(resources.map((item) => [`${item.type}:${item.externalId}`, item])).values()];
 }
 
+function compactTitle(value: unknown): string {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[\s\-_·:：()（）【】[\]「」]/g, '')
+    .replace(/(remix|demo|prototype|模板|副本|游戏|小游戏|模式)+$/g, '');
+}
+
+/**
+ * 多候选中只在“作品标题与资源名唯一强匹配”时自动选择，避免瞎猜；
+ * 命中多个同分项或没有明显匹配时返回 null，保持原有候选清单流程。
+ */
+function guessResourceByTitle(projectTitle: string, items: GamePlatformResource[]): GamePlatformResource | null {
+  const desired = compactTitle(projectTitle);
+  if (desired.length < 2) return null;
+  const scored = items
+    .map((item) => {
+      const name = compactTitle(item.name);
+      if (name.length < 2) return { item, score: 0 };
+      if (name === desired) return { item, score: 100 };
+      const shorter = Math.min(name.length, desired.length);
+      if (shorter >= 2 && (name.includes(desired) || desired.includes(name))) {
+        return { item, score: 40 + shorter };
+      }
+      return { item, score: 0 };
+    })
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+  if (!scored.length) return null;
+  if (scored.length > 1 && scored[0].score === scored[1].score) return null;
+  return scored[0].item;
+}
+
 export function autoConfigureGameTargetFromConnections(
   projectId: string,
   targetId: GameTargetId,
@@ -428,6 +460,7 @@ export function autoConfigureGameTargetFromConnections(
       ? minigames.find((item) => item.externalId === current.profile.appId)
       : undefined;
     if (!selected && minigames.length === 1) selected = minigames[0];
+    if (!selected && minigames.length > 1) selected = guessResourceByTitle(project.title, minigames) || undefined;
     if (!selected) {
       throw new GameStoreError('RESOURCE_AMBIGUOUS', `账号下有 ${minigames.length} 个${PLATFORM_LABELS[platform]}应用，请选择要发布的应用`, {
         details: { candidates: minigames.map((item) => ({ externalId: item.externalId, name: item.name })) },
@@ -459,6 +492,7 @@ export function autoConfigureGameTargetFromConnections(
       ? apps.find((item) => item.externalId === current.profile.steamAppId)
       : undefined;
     if (!app && apps.length === 1) app = apps[0];
+    if (!app && apps.length > 1) app = guessResourceByTitle(project.title, apps) || undefined;
     if (!app) {
       throw new GameStoreError('RESOURCE_AMBIGUOUS', `发现 ${apps.length} 个 Steam App，请选择要发布的 AppID`, {
         details: { candidates: apps.map((item) => ({ externalId: item.externalId, name: item.name })) },

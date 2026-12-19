@@ -198,24 +198,61 @@
             <strong>质量与证据</strong>
             <span>{{ latestEvidenceLabel }}</span>
             <span class="gs-qa-spacer" />
+            <el-button
+              v-if="webPreviewAvailable"
+              size="small"
+              type="primary"
+              :loading="autoCheckRunning"
+              :disabled="!!qaRunning || !!aggregateRunning || exporting || autoCheckRunning"
+              title="自动跑静态校验、无头试玩、封面与规则/可复现检查，硬门通过后直接导出 ZIP"
+              @click="runAutoVerifyAndExport"
+            >
+              一键验收
+            </el-button>
+            <el-button
+              v-else
+              size="small"
+              type="primary"
+              @click="setEditorMode('release')"
+            >
+              去发布构建
+            </el-button>
             <el-button size="small" text @click="qaExpanded = !qaExpanded">
               {{ qaExpanded ? '收起' : '展开' }}
             </el-button>
           </div>
           <div v-show="qaExpanded">
             <div class="gs-qa-toolbar">
-              <el-button size="small" :loading="qaRunning === 'validate'" :disabled="!!qaRunning" @click="runQa('validate')">静态校验</el-button>
-              <el-button size="small" :loading="qaRunning === 'groundTruth'" :disabled="!!qaRunning" @click="runQa('groundTruth')">知识规则</el-button>
-              <el-button size="small" :loading="aggregateRunning === 'verify'" :disabled="!!qaRunning || !!aggregateRunning" @click="runAggregateCheck('verify')">集体验收</el-button>
-              <el-button size="small" :loading="aggregateRunning === 'arena'" :disabled="!!qaRunning || !!aggregateRunning" @click="runAggregateCheck('arena')">Agent 擂台</el-button>
-              <el-button size="small" :loading="qaRunning === 'playtest'" :disabled="!!qaRunning" @click="runQa('playtest')">无头试玩</el-button>
-              <el-button size="small" :loading="qaRunning === 'simulate'" :disabled="!!qaRunning" @click="runQa('simulate')">仿真</el-button>
-              <el-button size="small" :loading="qaRunning === 'cover'" :disabled="!!qaRunning" @click="runQa('cover')">封面</el-button>
-              <el-button size="small" :loading="qaRunning === 'trailer'" :disabled="!!qaRunning" @click="runQa('trailer')">预告片</el-button>
-              <el-button v-if="qaRunning" size="small" type="danger" :loading="cancelingQa" @click="cancelQa">取消{{ evidenceKindLabel(qaRunning) }}</el-button>
-              <el-button size="small" :loading="exporting" :disabled="!!qaRunning" @click="exportPackage">导出 ZIP</el-button>
-              <el-button v-if="!shareUrl" size="small" :loading="sharing" :disabled="!!qaRunning" @click="toggleShare(true)">开启分享</el-button>
+              <el-button
+                v-if="webPreviewAvailable"
+                size="small"
+                type="primary"
+                :loading="autoCheckRunning"
+                :disabled="!!qaRunning || !!aggregateRunning || exporting || autoCheckRunning"
+                @click="runAutoVerifyAndExport"
+              >
+                <el-icon><MagicStick /></el-icon>{{ autoCheckRunning ? '自动验收中…' : '验收并打包' }}
+              </el-button>
+              <span v-else class="gs-qa-external-hint">
+                {{ runtimeLabel }} 工程请在发布中心构建并验证产物；源码检查可在下方单独运行。
+              </span>
+              <el-button size="small" :loading="exporting" :disabled="!!qaRunning || autoCheckRunning" @click="exportPackage">导出 ZIP</el-button>
+              <el-button v-if="!shareUrl" size="small" :loading="sharing" :disabled="!!qaRunning || autoCheckRunning" @click="toggleShare(true)">开启分享</el-button>
               <el-button v-else size="small" type="warning" @click="toggleShare(false)">停止分享</el-button>
+              <el-button size="small" text @click="qaAdvancedOpen = !qaAdvancedOpen">
+                {{ qaAdvancedOpen ? '收起单项' : '更多单项检查' }}
+              </el-button>
+            </div>
+            <div v-show="qaAdvancedOpen" class="gs-qa-toolbar">
+              <el-button size="small" :loading="qaRunning === 'validate'" :disabled="!!qaRunning || autoCheckRunning" @click="runQa('validate')">静态校验</el-button>
+              <el-button size="small" :loading="qaRunning === 'groundTruth'" :disabled="!!qaRunning || autoCheckRunning" @click="runQa('groundTruth')">知识规则</el-button>
+              <el-button size="small" :loading="aggregateRunning === 'verify'" :disabled="!!qaRunning || !!aggregateRunning || autoCheckRunning" @click="runAggregateCheck('verify')">集体验收</el-button>
+              <el-button size="small" :loading="aggregateRunning === 'arena'" :disabled="!!qaRunning || !!aggregateRunning || autoCheckRunning" @click="runAggregateCheck('arena')">Agent 擂台</el-button>
+              <el-button size="small" :loading="qaRunning === 'playtest'" :disabled="!!qaRunning || autoCheckRunning" @click="runQa('playtest')">无头试玩</el-button>
+              <el-button size="small" :loading="qaRunning === 'simulate'" :disabled="!!qaRunning || autoCheckRunning" @click="runQa('simulate')">仿真</el-button>
+              <el-button size="small" :loading="qaRunning === 'cover'" :disabled="!!qaRunning || autoCheckRunning" @click="runQa('cover')">封面</el-button>
+              <el-button size="small" :loading="qaRunning === 'trailer'" :disabled="!!qaRunning || autoCheckRunning" @click="runQa('trailer')">预告片</el-button>
+              <el-button v-if="qaRunning" size="small" type="danger" :loading="cancelingQa" @click="cancelQa">取消{{ evidenceKindLabel(qaRunning) }}</el-button>
             </div>
             <div v-if="exportInfo" class="gs-share-info">已导出：{{ exportInfo }}</div>
             <!-- 集体验收（ga verify 六道）与 Agent 擂台（人机共用训练环境）结果 -->
@@ -335,6 +372,7 @@ import {
   Check,
   EditPen,
   FolderOpened,
+  MagicStick,
   Picture,
   Promotion,
   Refresh,
@@ -351,6 +389,7 @@ import { activeMode, setLead, setMode } from '../stores/mode';
 import { useChatStore } from '../stores/chat';
 import { useAgentStore } from '../stores/agent';
 import { useGameDanmakuForward } from '../composables/useGameDanmakuForward';
+import { formatExportInfo, verifyAndExportGame } from '../utils/gameVerifyExport';
 
 // 与 apps/server/src/plugins/game-studio/seed.ts 的 GAME_DESIGNER_AGENT_ID 同源
 const GAME_DESIGNER_AGENT_ID = 'a_builtin_game_designer';
@@ -404,6 +443,7 @@ const previewKey = ref(0);
 const editorMode = ref<'play' | 'build' | 'assets' | 'release' | 'ai'>('build');
 const stageView = ref<'game' | 'scene'>('game');
 const qaExpanded = ref(false);
+const qaAdvancedOpen = ref(false);
 // 直播互动：把弹幕源投递进预览 iframe（游戏侧接 window.__yzDanmakuHandler）
 const liveDanmakuOn = ref(false);
 const danmakuForward = useGameDanmakuForward({ target: previewFrameRef, enabled: liveDanmakuOn });
@@ -451,6 +491,7 @@ const qaRunning = ref('');
 const cancelingQa = ref(false);
 const evidenceList = ref<GameEvidenceSummary[]>([]);
 const exporting = ref(false);
+const autoCheckRunning = ref(false);
 const sharing = ref(false);
 const shareUrl = ref('');
 const exportInfo = ref('');
@@ -927,6 +968,10 @@ async function exportPackage(): Promise<void> {
     ElMessage.warning('有未保存修改，先保存再导出');
     return;
   }
+  await performExport('独立游戏包已导出');
+}
+
+async function performExport(successMessage: string): Promise<boolean> {
   exporting.value = true;
   try {
     const result = await api.post<{ sha256: string; zipPath: string }>(
@@ -934,12 +979,58 @@ async function exportPackage(): Promise<void> {
     );
     if ('data' in result && result.data?.sha256) {
       exportInfo.value = `rev ${revision.value} · sha256 ${result.data.sha256.slice(0, 12)}…（${result.data.zipPath}）`;
-      ElMessage.success('独立游戏包已导出');
+      ElMessage.success(successMessage);
+      return true;
     } else {
       ElMessage.error(apiError(result) || '导出失败');
+      return false;
     }
+  } catch (error) {
+    ElMessage.error((error as Error)?.message || '导出失败');
+    return false;
   } finally {
     exporting.value = false;
+  }
+}
+
+/**
+ * 一键验收并打包：先跑聚合验收（六道检查），仅当硬门全部通过后才导出独立游戏包。
+ * 任一硬门未通过时保留报告并停止导出，不把失败或待办项包装成“已验收”。
+ */
+async function runAutoVerifyAndExport(): Promise<void> {
+  if (autoCheckRunning.value || qaRunning.value || aggregateRunning.value || exporting.value) return;
+  if (anyDirty.value) {
+    ElMessage.warning('有未保存修改，先保存再验收和打包');
+    return;
+  }
+  autoCheckRunning.value = true;
+  qaExpanded.value = true;
+  try {
+    const outcome = await verifyAndExportGame(props.project.id);
+    if (outcome.report) {
+      verifyReport.value = {
+        ok: outcome.report.ok,
+        checks: outcome.report.checks.map((check) => ({
+          id: check.id,
+          label: check.label,
+          status: check.status,
+          diagnostics: check.diagnostics || [],
+        })),
+      };
+    }
+    await reloadProject().catch(() => {});
+    if (!outcome.ok) {
+      if (outcome.stage === 'verify' && outcome.report) {
+        ElMessage.warning('验收未通过：有硬门未通过，已停止导出，请先处理下方问题');
+      } else {
+        ElMessage.error(outcome.error || (outcome.stage === 'verify' ? '一键验收执行失败' : '导出失败'));
+      }
+      return;
+    }
+    exportInfo.value = formatExportInfo(outcome.exported, revision.value);
+    ElMessage.success('验收通过，独立游戏包已导出');
+  } finally {
+    autoCheckRunning.value = false;
   }
 }
 
@@ -973,7 +1064,7 @@ function copyShareUrl(): void {
 }
 
 async function runQa(kind: string): Promise<void> {
-  if (qaRunning.value) return;
+  if (qaRunning.value || autoCheckRunning.value) return;
   if (anyDirty.value) {
     ElMessage.warning('有未保存修改，先保存再生成质量证据');
     return;
@@ -1019,7 +1110,7 @@ const verifyReport = ref<VerifyReportView | null>(null);
 const arenaReport = ref<ArenaReportView | null>(null);
 
 async function runAggregateCheck(kind: 'verify' | 'arena'): Promise<void> {
-  if (aggregateRunning.value || qaRunning.value) return;
+  if (aggregateRunning.value || qaRunning.value || autoCheckRunning.value) return;
   if (anyDirty.value) {
     ElMessage.warning('有未保存修改，先保存再跑验收');
     return;
@@ -1638,6 +1729,7 @@ function onCompactMediaChange(event: MediaQueryListEvent): void {
   background: var(--gs-editor-panel);
 }
 .gs-qa-toolbar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; flex-wrap: wrap; }
+.gs-qa-external-hint { flex: 1 1 220px; min-width: 0; color: var(--gs-editor-text-2); font-size: 11px; line-height: 1.5; }
 .gs-qa-toolbar strong { font-size: 12px; margin-right: 4px; }
 .gs-qa-summary {
   min-height: 34px;
