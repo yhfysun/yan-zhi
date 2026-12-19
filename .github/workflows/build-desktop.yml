@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: 'full=全模式包；all-packages=17模式专包+全模式包；其它=单个模式专包'
+        description: 'full=全模式包；all-packages=19模式专包+全模式包；其它=单个模式专包'
         required: true
         default: full
         type: choice
@@ -22,6 +22,8 @@ on:
           - clip
           - director
           - design-studio
+          - cnc-studio
+          - electronics-studio
           - novel
           - shop
           - learning
@@ -37,7 +39,7 @@ concurrency:
   group: desktop-build-${{ github.ref }}
   cancel-in-progress: false
 
-# 发行矩阵：手动选目标，或 v* 标签发全套（17 个模式专包 + 1 个全模式包）。
+# 发行矩阵：手动选目标，或 v* 标签发全套（19 个模式专包 + 1 个全模式包）。
 # 每个 job 只打一个 target；模式专包用独立 productName/appId/GUID/userData/端口，
 # 可并排安装运行、互不覆盖；all 是全模式包（沿用历史 yan-zhi 身份，可升级旧版）。
 # 全部固定多租户：YZ_DEFAULT_AUTH_MODE=multi + Windows 显式 --auth-mode=multi，
@@ -55,11 +57,11 @@ jobs:
         run: |
           TARGET="${{ inputs.target }}"
           if [ -z "$TARGET" ]; then TARGET="all-packages"; fi
-          ALL_TARGETS="office live dev embedded ops sec wf rpa clip director design-studio novel shop learning visual-learning career game-studio all"
+          ALL_TARGETS="office live dev embedded ops sec wf rpa clip director design-studio cnc-studio electronics-studio novel shop learning visual-learning career game-studio all"
           case "$TARGET" in
             all-packages) TARGETS="$ALL_TARGETS" ;;
             full) TARGETS="all" ;;
-            office|live|dev|embedded|ops|sec|wf|rpa|clip|director|design-studio|novel|shop|learning|visual-learning|career|game-studio)
+            office|live|dev|embedded|ops|sec|wf|rpa|clip|director|design-studio|cnc-studio|electronics-studio|novel|shop|learning|visual-learning|career|game-studio)
               TARGETS="$TARGET"
               ;;
             *)

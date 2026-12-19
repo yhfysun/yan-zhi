@@ -135,6 +135,29 @@
       "views": ["views/DesignStudioWorkbench.vue", "components/design-studio/**"],
       "markers": ["DesignStudioWorkbench", "DesignStudioScene", "MechanicalDrawing"]
     },
+    "cnc-studio": {
+      "label": "数控工作室",
+      "icon": "Box",
+      "desc": "3D 打印建模 · 参数化模型 · 打印前检查 · STL 导出",
+      "packagePort": 3118,
+      "route": "/cnc-studio",
+      "entry": "views/CncStudioWorkbench.vue",
+      "pluginId": "cnc-studio",
+      "views": ["views/CncStudioWorkbench.vue", "components/cnc-studio/**"],
+      "markers": ["CncStudioWorkbench", "CncModelStage"]
+    },
+    "electronics-studio": {
+      "label": "电子工坊",
+      "icon": "Cpu",
+      "desc": "电路打板 · 机器人 · 懒人开关 · BOM 与固件",
+      "packagePort": 3119,
+      "route": "/electronics-studio",
+      "desktopOnly": true,
+      "entry": "views/ElectronicsWorkbench.vue",
+      "pluginId": "electronics-studio",
+      "views": ["views/ElectronicsWorkbench.vue", "components/electronics/**"],
+      "markers": ["ElectronicsWorkbench", "ElectronicsBoardStudio"]
+    },
     "novel": {
       "label": "小说工作室",
       "icon": "EditPen",
@@ -210,6 +233,6 @@
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio"]
+    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "cnc-studio", "electronics-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio"]
   }
 }

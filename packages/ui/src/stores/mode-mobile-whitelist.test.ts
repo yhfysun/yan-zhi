@@ -77,6 +77,8 @@ describe('移动端模式白名单（isCapacitor）', () => {
     expect(m.isModeAvailable('ops')).toBe(false);
     expect(m.isModeAvailable('sec')).toBe(false);
     expect(m.isModeAvailable('design-studio')).toBe(true);
+    expect(m.isModeAvailable('cnc-studio')).toBe(false);
+    expect(m.isModeAvailable('electronics-studio')).toBe(false);
     expect(m.isModeAvailable('novel')).toBe(true);
     expect(m.isModeAvailable('shop')).toBe(false);
     expect(m.isModeAvailable('learning')).toBe(true);
@@ -125,11 +127,12 @@ describe('移动端模式白名单（isCapacitor）', () => {
     expect(keys).toContain('rpa');
     expect(keys).toContain('clip');
     expect(keys).toContain('design-studio');
+    expect(keys).toContain('cnc-studio');
     expect(keys).toContain('novel');
     expect(keys).toContain('learning');
     expect(keys).toContain('visual-learning');
     expect(keys).toContain('career');
-    for (const hidden of ['dev', 'live', 'embedded', 'ops', 'sec', 'director', 'shop', 'game-studio']) {
+    for (const hidden of ['dev', 'live', 'embedded', 'ops', 'sec', 'director', 'electronics-studio', 'shop', 'game-studio']) {
       expect(keys, `Web 桌面不应暴露 ${hidden}`).not.toContain(hidden);
     }
   });

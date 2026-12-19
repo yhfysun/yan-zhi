@@ -14,6 +14,8 @@ const defs = [
   { key: 'clip', label: '剪辑模式', desc: 'g' },
   { key: 'director', label: '多媒体工作室', desc: 'h' },
   { key: 'design-studio', label: '智造设计', desc: 'n' },
+  { key: 'cnc-studio', label: '数控工作室', desc: 'cnc' },
+  { key: 'electronics-studio', label: '电子工坊', desc: 'electronics' },
   { key: 'novel', label: '小说工作室', desc: 'i' },
   { key: 'shop', label: '店铺运营模式', desc: 'j' },
   { key: 'learning', label: '学习模式', desc: 'k' },
@@ -40,6 +42,8 @@ describe('mode menu grouping', () => {
     expect(groups[1]).toMatchObject({ label: '直播模式', modes: [{ key: 'live' }] });
     const work = groups.find((group) => group.label === '工作');
     expect(work?.modes.map((mode) => mode.key)).toContain('shop');
+    expect(work?.modes.map((mode) => mode.key)).toContain('cnc-studio');
+    expect(work?.modes.map((mode) => mode.key)).toContain('electronics-studio');
     expect(groups.some((group) => group.label === '生活')).toBe(false);
   });
 

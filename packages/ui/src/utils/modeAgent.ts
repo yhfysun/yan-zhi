@@ -19,6 +19,8 @@ export const MODE_FALLBACK_AGENT_IDS: Readonly<Record<string, string>> = {
   clip: 'a_builtin_clip_agent',
   director: 'a_builtin_media_producer', // 多媒体工作室主智能体；AI 导演是团队专家
   'design-studio': 'a_builtin_design_agent',
+  'cnc-studio': 'a_builtin_design_agent',
+  'electronics-studio': 'a_builtin_code_agent',
   novel: 'a_builtin_novel_agent',
   shop: 'a_builtin_shop_agent',
   learning: 'a_builtin_learning_subject_coach',

@@ -341,6 +341,36 @@ export const BUILTIN_MODE_TEAMS: Readonly<Record<string, ModeTeamDefinition>> = 
       SHARED_REVIEW_ROLE,
     ],
   },
+  'cnc-studio': {
+    mode: 'cnc-studio',
+    label: '数控工作室',
+    description: '3D 打印建模、打印前检查、参数提案与 STL 交付。',
+    primaryAgentId: 'a_builtin_design_agent',
+    members: [
+      role('a_builtin_ui_designer', '外观与可读性', '模型外观、颜色、结构表达和界面可读性。', 85, {
+        bestFor: ['外观件与配色方向', '模型展示与标注', '工作台界面可读性'],
+        avoidWhen: ['真实切片参数验证', '承力件安全系数结论'],
+        inputContract: '当前模板、尺寸、材料、摆放方向与目标用途',
+        outputContract: '可审阅的外观/表达建议与取舍，不冒充结构验证',
+        permissionNote: '只给设计建议；改参数需用户确认',
+      }),
+      role('a_builtin_code_explorer', '参数与规则复核', '检查参数一致性、网格生成边界和工具链可复现性。', 75),
+      SHARED_RESEARCH_ROLE,
+      SHARED_REVIEW_ROLE,
+    ],
+  },
+  'electronics-studio': {
+    mode: 'electronics-studio',
+    label: '电子工坊',
+    description: '电路打板、机器人、懒人开关与创客项目交付。',
+    primaryAgentId: 'a_builtin_code_agent',
+    members: [
+      role('a_builtin_ui_designer', '硬件交互与外壳', '外壳、面板、状态反馈和跨工作室装配体验。', 80),
+      role('a_builtin_code_explorer', '固件与接线复核', '检查 GPIO、供电域、固件生成与工程文件边界。', 90),
+      SHARED_RESEARCH_ROLE,
+      SHARED_REVIEW_ROLE,
+    ],
+  },
   novel: {
     mode: 'novel',
     label: '小说工作室',

@@ -32,6 +32,8 @@ export const WORKSPACE_MODULE_CATALOG: WorkspaceModuleDef[] = [
   { key: 'rpa', label: '自动化', description: '录制固定操作、定时执行并查看运行记录', platforms: ['desktop', 'web'] },
   { key: 'clip', label: '剪辑', description: '素材整理、时间轴编辑、字幕与成片导出', platforms: ['desktop', 'web'] },
   { key: 'design-studio', label: '智造设计', description: '空间、室内、结构、机械方案与设计资产', platforms: ['desktop', 'web', 'mobile'] },
+  { key: 'cnc-studio', label: '数控工作室', description: '3D 打印建模、参数检查与 STL 导出', platforms: ['desktop', 'web'] },
+  { key: 'electronics-studio', label: '电子工坊', description: '电路打板、机器人、懒人开关与创客项目', platforms: ['desktop'] },
   { key: 'novel', label: '小说工作室', description: '长篇创作、章节管理、故事记忆与发布', platforms: ['desktop', 'web', 'mobile'] },
   { key: 'learning', label: '学习', description: '课程、陪练、知识卡与沉浸学习', platforms: ['desktop', 'web', 'mobile'] },
   { key: 'visual-learning', label: '视觉学习', description: '图像化知识、实验与可视化训练', platforms: ['desktop', 'web', 'mobile'] },

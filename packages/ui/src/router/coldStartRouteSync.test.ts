@@ -144,6 +144,8 @@ describe('beforeEach 不得再阻塞等插件路由（黑屏的直接成因）',
     expect(CODE).toContain('modeKeyOfRoute(path)');
     expect(GUARD).toContain('resolveRouteMode(to.path)');
     expect(CODE).toContain("'/game-studio': 'game-studio'");
+    expect(CODE).toContain("'/cnc-studio': 'cnc-studio'");
+    expect(CODE).toContain("'/electronics-studio': 'electronics-studio'");
     expect(CODE).toContain("'/director': 'director'");
   });
 });

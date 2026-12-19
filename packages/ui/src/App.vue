@@ -895,6 +895,8 @@ const ROUTE_TITLES: Record<string, string> = {
   automation: '自动化',
   clip: '剪辑',
   'design-studio': '智造设计',
+  'cnc-studio': '数控工作室',
+  'electronics-studio': '电子工坊',
   'game-studio': '游戏工作室',
   'pet-settings': '宠物设置',
   notes: '笔记',

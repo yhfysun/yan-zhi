@@ -203,9 +203,9 @@ describe('模式定义完整性（路由与插件依赖）', () => {
     (globalThis as Record<string, unknown>).localStorage = new LocalStorageStub() as unknown as Storage;
   });
 
-  it('模式定义与 openspec 表格一致（含 live / wf / rpa / clip / director / design-studio / novel / shop / learning / career / game-studio；douyin 已于 2026-10-16 下线）', async () => {
+  it('模式定义与 openspec 表格一致（含 live / wf / rpa / clip / director / design-studio / cnc-studio / novel / shop / learning / career / game-studio；douyin 已于 2026-10-16 下线）', async () => {
     const m = await freshModule(new LocalStorageStub());
-    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio']);
+    expect(m.MODE_DEFS.map((d) => d.key)).toEqual(['office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning', 'visual-learning', 'career', 'game-studio']);
     expect(m.modeRoute('office')).toBe('/chat');
     const live = m.MODE_DEFS.find((d) => d.key === 'live');
     expect(live?.label).toBe('直播模式');
@@ -253,6 +253,20 @@ describe('模式定义完整性（路由与插件依赖）', () => {
     expect(gameStudio?.pluginId).toBe('game-studio');
     expect(gameStudio?.desktopOnly).toBe(true);
     expect(m.modeRoute('game-studio')).toBe('/game-studio');
+    const cncStudio = m.MODE_DEFS.find((d) => d.key === 'cnc-studio');
+    expect(cncStudio?.pluginId).toBe('cnc-studio');
+    expect(cncStudio?.route).toBe('/cnc-studio');
+    expect(cncStudio?.desktopOnly).toBeUndefined();
+    expect(m.hasDualForms('cnc-studio')).toBe(true);
+    expect(m.chatPlacementOf('cnc-studio', 'ai')).toBe('center');
+    expect(m.chatPlacementOf('cnc-studio', 'human')).toBe('right');
+    const electronicsStudio = m.MODE_DEFS.find((d) => d.key === 'electronics-studio');
+    expect(electronicsStudio?.pluginId).toBe('electronics-studio');
+    expect(electronicsStudio?.route).toBe('/electronics-studio');
+    expect(electronicsStudio?.desktopOnly).toBe(true);
+    expect(m.hasDualForms('electronics-studio')).toBe(true);
+    expect(m.chatPlacementOf('electronics-studio', 'ai')).toBe('center');
+    expect(m.chatPlacementOf('electronics-studio', 'human')).toBe('right');
   });
 
   it('★ douyin 模式已下线（2026-10-16）：模式清单里不再有它，路由查询回落办公', async () => {

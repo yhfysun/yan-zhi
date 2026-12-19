@@ -8,12 +8,12 @@ import {
 
 const EXPECTED_MODES = [
   'office', 'live', 'dev', 'embedded', 'ops', 'sec', 'wf', 'rpa',
-  'clip', 'director', 'design-studio', 'novel', 'shop', 'learning',
+  'clip', 'director', 'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'learning',
   'visual-learning', 'career', 'game-studio',
 ];
 
 describe('模式团队默认编组', () => {
-  it('覆盖当前全部 17 个模式，不允许出现空白团队', () => {
+  it('覆盖当前全部 19 个模式，不允许出现空白团队', () => {
     expect(Object.keys(BUILTIN_MODE_TEAMS).sort()).toEqual([...EXPECTED_MODES].sort());
     expect(allModeTeamDefinitions()).toHaveLength(EXPECTED_MODES.length);
     for (const mode of EXPECTED_MODES) {
@@ -63,6 +63,31 @@ describe('模式团队默认编组', () => {
       'a_builtin_game_release',
       'a_builtin_page_agent',
     ]));
+  });
+
+  it('数控工作室以设计助手为入口，并保留规则复核、调研与独立审查', () => {
+    const cnc = modeTeamDefinition('cnc-studio')!;
+    expect(cnc.label).toBe('数控工作室');
+    expect(cnc.primaryAgentId).toBe('a_builtin_design_agent');
+    const ids = cnc.members.map((member) => member.agentId);
+    expect(ids).toContain('a_builtin_code_explorer');
+    expect(ids).toContain('a_builtin_page_agent');
+    expect(ids).toContain('a_builtin_code_reviewer_agent');
+    expect(ids).not.toContain(cnc.primaryAgentId);
+  });
+
+  it('电子工坊由代码智能体牵头，覆盖固件、硬件交互、调研和独立审查', () => {
+    const studio = modeTeamDefinition('electronics-studio')!;
+    expect(studio.label).toBe('电子工坊');
+    expect(studio.primaryAgentId).toBe('a_builtin_code_agent');
+    const ids = studio.members.map((member) => member.agentId);
+    expect(ids).toEqual(expect.arrayContaining([
+      'a_builtin_ui_designer',
+      'a_builtin_code_explorer',
+      'a_builtin_page_agent',
+      'a_builtin_code_reviewer_agent',
+    ]));
+    expect(ids).not.toContain(studio.primaryAgentId);
   });
 
   it('多媒体工作室由制作人牵头，AI 导演是专家成员而不是顶层模式', () => {

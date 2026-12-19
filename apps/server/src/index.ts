@@ -1653,6 +1653,16 @@ try {
       const { designStudioManifest, designStudioModule } = await import('./plugins/design-studio.js');
       await mgr.registerBuiltin(designStudioManifest, designStudioModule);
     });
+    // 数控工作室（Pro / 桌面与 Web）：3D 打印建模、打印前检查与 STL 导出原型。
+    await registerPkgOrSource('cnc-studio', async () => {
+      const { cncStudioManifest, cncStudioModule } = await import('./plugins/cnc-studio.js');
+      await mgr.registerBuiltin(cncStudioManifest, cncStudioModule);
+    });
+    // 电子工坊（Pro / 桌面）：打板、机器人、懒人开关与跨工作室创客项目。
+    await registerPkgOrSource('electronics-studio', async () => {
+      const { electronicsStudioManifest, electronicsStudioModule } = await import('./plugins/electronics-studio.js');
+      await mgr.registerBuiltin(electronicsStudioManifest, electronicsStudioModule);
+    });
     // 小说工作室：独立创作模式，桌面与移动端同时注册。
     await registerPkgOrSource('novel-studio', async () => {
       const { novelStudioManifest, novelStudioModule } = await import('./plugins/novel-studio.js');

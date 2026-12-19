@@ -65,7 +65,7 @@ function isWebDesktopModeAllowed(mode: AppMode): boolean {
 }
 
 /** 构建期内置模式（type 只用于提示与兜底，运行时允许插件带来新 key） */
-export type BaseMode = 'office' | 'live' | 'dev' | 'embedded' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'novel' | 'shop' | 'learning' | 'visual-learning' | 'career' | 'game-studio';
+export type BaseMode = 'office' | 'live' | 'dev' | 'embedded' | 'ops' | 'sec' | 'wf' | 'rpa' | 'clip' | 'director' | 'design-studio' | 'cnc-studio' | 'electronics-studio' | 'novel' | 'shop' | 'learning' | 'visual-learning' | 'career' | 'game-studio';
 /** 模式 key：内置之外，插件可贡献新模式（contributes.mode.key），故不是封闭联合 */
 export type AppMode = BaseMode | (string & {});
 /**
@@ -100,7 +100,7 @@ export const MODE_FORM_DESCRIPTIONS: Readonly<Record<ModeForm, string>> = {
  */
 export const DUAL_FORM_MODES: ReadonlySet<AppMode> = new Set<AppMode>([
   'office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
-  'design-studio', 'novel', 'shop', 'career', 'game-studio',
+  'design-studio', 'cnc-studio', 'electronics-studio', 'novel', 'shop', 'career', 'game-studio',
 ]);
 export function hasDualForms(m: AppMode): boolean {
   return DUAL_FORM_MODES.has(m);
@@ -120,6 +120,8 @@ const FIXED_AGENT_MODE_KEYS = new Set<AppMode>([
   'director',
   'live',
   'design-studio',
+  'cnc-studio',
+  'electronics-studio',
   'novel',
   'shop',
   'learning',
@@ -326,6 +328,8 @@ const LEAD_DEFAULTS: Partial<Record<BaseMode, LeadMode | null>> = {
   //   「右侧常驻 Agent + 主动画布」）同构，见 tasks/3d-previz/design-director-dual-mode-2026-12-02.md
   director: 'human',
   'design-studio': 'human',
+  'cnc-studio': 'human',
+  'electronics-studio': 'human',
   novel: 'human',
   'game-studio': 'human', // 默认项目中心与完整 Studio 居中，游戏制作人对话在侧栏
   shop: 'human', // 默认店铺列表/工作台居中（人工主导），要 AI 主导时切到 ai
@@ -506,6 +510,8 @@ export function chatPlacementOf(m: AppMode, lead: LeadMode): ChatPlacement {
   if (m === 'clip') return lead === 'ai' ? 'center' : 'right'; // 剪辑模式：时间轴居中 + 对话在右
   if (m === 'director') return lead === 'ai' ? 'center' : 'right'; // 多媒体工作室：作品库居中 + 媒体团队对话在右
   if (m === 'design-studio') return lead === 'ai' ? 'center' : 'right'; // 智造设计：工作视口居中 + AI 检查器在右
+  if (m === 'cnc-studio') return lead === 'ai' ? 'center' : 'right'; // 数控工作室：模型工作台居中 + AI 打印工程师在右
+  if (m === 'electronics-studio') return lead === 'ai' ? 'center' : 'right'; // 电子工坊：工作面居中 + AI 硬件工程师在右
   if (m === 'novel') return lead === 'ai' ? 'center' : 'right'; // 小说工作室：书稿居中，作者助手在右
   if (m === 'game-studio') return lead === 'ai' ? 'center' : 'right';
   const meta = pluginModeMeta(m);
