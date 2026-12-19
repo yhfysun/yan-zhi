@@ -5,6 +5,7 @@
   - 两个图标左右层叠成一组，默认不显示中文；
   - 点击切换时，一个图标左移成为当前形态，另一个右移退后；
   - hover / focus 才浮出「工作 / 审查」，当前形态高亮；
+  - 首次进入工作台自动提示一次（约 3.2 秒），之后仅在 hover / focus 显示；
   - 支持 ↑ / ↓（Home / End）键在两种形态间切换；
   - 桌面紧凑 42×34，触屏 56×44；
   - 图标固定：工作 = Sparkles，审查 = ClipboardCheck。
@@ -22,7 +23,7 @@
     :aria-label="ariaLabel"
     @click="toggle"
     @keydown="onKeydown"
-    @mouseenter="showTip"
+    @mouseenter="onHoverEnter"
     @mouseleave="hideTip"
     @focus="showTip"
     @blur="hideTip"
@@ -45,7 +46,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { ClipboardCheck, Sparkles } from 'lucide-vue-next';
 import {
   MODE_FORM_LABELS,
@@ -57,6 +58,8 @@ const props = withDefaults(defineProps<{
   modelValue: ModeForm;
   /** 当前模式（仅用于无障碍文案；视觉与提示始终是「工作 / 审查」） */
   mode?: AppMode;
+  /** 首次进入自动提示的 localStorage key；不传则不自动提示 */
+  hintStorageKey?: string;
 }>(), {
   mode: 'office',
 });
@@ -68,6 +71,8 @@ const emit = defineEmits<{
 const stackEl = ref<HTMLElement | null>(null);
 const tipOpen = ref(false);
 const tipStyle = ref<Record<string, string>>({});
+let hintTimer: ReturnType<typeof setTimeout> | null = null;
+let hintHideTimer: ReturnType<typeof setTimeout> | null = null;
 
 const ariaLabel = computed(() => {
   const current = MODE_FORM_LABELS[props.modelValue];
@@ -81,6 +86,8 @@ function select(form: ModeForm): void {
 }
 
 function toggle(): void {
+  markHintSeen();
+  clearHintTimers();
   select(props.modelValue === 'work' ? 'review' : 'work');
 }
 
@@ -111,13 +118,68 @@ function positionTip(): void {
 }
 
 function showTip(): void {
+  if (hintHideTimer) {
+    clearTimeout(hintHideTimer);
+    hintHideTimer = null;
+  }
   positionTip();
   tipOpen.value = true;
 }
 
+function onHoverEnter(): void {
+  clearHintTimers();
+  markHintSeen();
+  showTip();
+}
+
 function hideTip(): void {
+  if (tipOpen.value) markHintSeen();
   tipOpen.value = false;
 }
+
+function clearHintTimers(): void {
+  if (hintTimer) {
+    clearTimeout(hintTimer);
+    hintTimer = null;
+  }
+  if (hintHideTimer) {
+    clearTimeout(hintHideTimer);
+    hintHideTimer = null;
+  }
+}
+
+function hintAlreadySeen(): boolean {
+  if (!props.hintStorageKey || typeof window === 'undefined') return true;
+  try {
+    return localStorage.getItem(props.hintStorageKey) === '1';
+  } catch {
+    return true;
+  }
+}
+
+function markHintSeen(): void {
+  if (!props.hintStorageKey || typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(props.hintStorageKey, '1');
+  } catch { /* 隐私模式忽略 */ }
+}
+
+onMounted(() => {
+  if (hintAlreadySeen()) return;
+  hintTimer = setTimeout(() => {
+    hintTimer = null;
+    showTip();
+    hintHideTimer = setTimeout(() => {
+      hintHideTimer = null;
+      if (tipOpen.value) {
+        tipOpen.value = false;
+        markHintSeen();
+      }
+    }, 3200);
+  }, 450);
+});
+
+onBeforeUnmount(clearHintTimers);
 </script>
 
 <style scoped>

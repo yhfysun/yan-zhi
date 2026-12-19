@@ -590,7 +590,7 @@
           <div class="spec-list">
             <div class="spec-item"><b>无中文常驻</b><span>按钮内只留两个图标，不写“工作 / 审查”。</span></div>
             <div class="spec-item"><b>形态左右层叠</b><span>点击切换后，一个左移成为前景，另一个右移退后。</span></div>
-            <div class="spec-item"><b>hover / focus 提示</b><span>浮出「工作 / 审查」，当前形态高亮。</span></div>
+            <div class="spec-item"><b>首次提示与 hover</b><span>首次进入自动提示约 3 秒；之后 hover / focus 浮出「工作 / 审查」。</span></div>
             <div class="spec-item"><b>键盘与触屏</b><span>↑ / ↓ 切换；触屏 56×44；role=switch。</span></div>
           </div>
         </div>
@@ -643,7 +643,7 @@
           <ol>
             <li>工作流 / 自动化 / 剪辑 / 店铺：从运行/时间轴/表格改为 diff + 试运行 + 决策。</li>
             <li>导演 / 智造 / 小说 / 求职 / 游戏：把已有提案、版本、证据变成审查队列。</li>
-            <li>学习：移除工作/审查语义错配，改为学习台 + 陪学抽屉。</li>
+            <li>学习：移除工作/审查语义错配，改为学习台 + 页内陪练（已完成）。</li>
           </ol>
         </div>
         <div class="card roadmap-card">
@@ -763,13 +763,13 @@
       singleHtml: `<div class="mg-2">${pane('直播工作台', `<div class="mg-2" style="grid-template-columns:200px minmax(0,1fr);">${pane('场景与来源', reviewQueue([{ title: '主场景 · 直播中', sub: '摄像头 / 屏幕共享', icon: 'radio', active: true }, { title: '欢迎页', sub: '待机素材', icon: 'film' }, { title: '互动抽奖', sub: '叠加层', icon: 'message' }]), '', '')}${pane('预览', `<div class="stage-box" style="min-height:230px;"><strong>直播预览画面</strong><small>场景切换、音轨、叠加层在此合成</small></div><div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.play} 开始直播</span><span class="mock-btn">场景设置</span><span class="mock-btn ghost">来源</span></div>`, '', '')}</div>`, '', '<span class="badge">单一形态</span>')}${pane('当前定位', `<div class="callout warn">${ICONS.warn}<span><strong>不做伪切换</strong>：没有模型产物与人工审查闭环前，直播模式保持单一形态，不显示层叠图标。</span></div><div class="section-label">未来可选扩展</div><div class="step-line"><span class="step-dot run">${ICONS.sparkles}</span><span><b>工作</b> · AI 场控生成节目单、话术、弹幕回复与场景切换建议</span></div><div class="step-line"><span class="step-dot review">${ICONS.clipboard}</span><span><b>审查</b> · 开播前检查清单 + 直播中待批准动作 + 事故回放</span></div>`, '')}</div>`
     });
     MODES.push({
-      key: 'dev', name: '开发模式', short: '开发', icon: 'code', dot: 'partial',
-      verdict: '部分符合', verdictClass: 'partial', switchable: true,
+      key: 'dev', name: '开发模式', short: '开发', icon: 'code', dot: 'ok',
+      verdict: '工作 / 审查 已落地（继续优化）', verdictClass: 'ok', switchable: true,
       benchmark: 'Cursor Review Changes · Copilot Workspace · Windsurf Cascade · Claude Code · Codex',
-      current: '工作 = 对话居中 + 右侧编辑器/预览；审查 = 编辑器居中 + 对话右栏，模型修改审查藏在侧栏。',
-      gap: '审查形态只是布局切换；已有 AiChangesReviewPanel（多文件 diff、接受/回退）没有成为审查主工作面。',
+      current: '工作 = 对话居中 + 右侧编辑器/预览；审查 = DevReviewWorkbench（任务工作区、diff、行级批注、验证证据、检查点、合入）。',
+      gap: '审查主体已落地；继续优化 hunk 接受/拒绝、批注跨轮跟踪，以及 1024/1100 窗口下与 CodeSidebar 并排的响应式。',
       planWork: ['对话 + 计划/步骤 + 右侧预览；任务结束写入待审变更', '顶栏审查图标可带待审数量提示'],
-      planReview: ['审查主工作面：变更文件队列 + diff/hunk + 验证证据 + 提交/回退', '修复 v-if 切换导致卸载局部状态的问题，确保会话/编辑状态保活'],
+      planReview: ['保持 DevReviewWorkbench 为审查主工作面，补强批注批量回传与 hunk 决策', '断点已提前到 1180/820；继续处理切换时局部状态保活'],
       context: '项目 / Git / 任务已同步',
       workHtml: `<div class="mg-3">${pane('项目与任务', `<div class="q-list">${reviewQueue([{ title: '任务 #1042 修复登录', sub: 'main · 3 个文件改动', icon: 'message', active: true }, { title: '资源管理器', sub: 'src/auth/', icon: 'file' }, { title: '运行与调试', sub: '2 个命令', icon: 'terminal' }])}</div>`, '', '<span class="badge primary">工作</span>')}${pane('智能体会话', `${chatMsg('user', '我', '修复刷新 token 时的竞态，并补一个回归测试。')}${chatMsg('agent', '开发助手', '已定位 AuthProvider 的并发刷新问题。修改 3 个文件并运行测试。')}<div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>读取</b> · src/auth/refresh.ts</span></div><div class="step-line"><span class="step-dot done">${ICONS.check}</span><span><b>修改</b> · refresh.ts / session.ts / refresh.test.ts</span></div><div class="step-line"><span class="step-dot run">${ICONS.play}</span><span><b>运行</b> · npm test -- auth（进行中）</span></div><div class="mock-input" style="margin-top:10px;">继续给开发助手发消息…</div>`, '<span class="badge primary">模型执行中</span>', '<span class="badge primary">工作</span>')}${pane('右侧预览 / 待审', `${diffBlock('src/auth/refresh.ts', [{ t: 'ctx', ln: '18', text: 'async function refreshToken() {' }, { t: 'del', ln: '-', text: '  if (refreshing) return null;' }, { t: 'add', ln: '+', text: '  if (inFlight) return inFlight;' }, { t: 'add', ln: '+', text: '  inFlight = doRefresh().finally(() => { inFlight = null; });' }, { t: 'ctx', ln: '22', text: '}' }])}<div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.clipboard} 审查 3 个改动</span><span class="mock-btn ghost">${ICONS.eye} 预览</span></div>`, '', '<span class="badge review">待审 3</span>')}</div>`,
       reviewHtml: `<div class="mg-review">${pane('待审改动', reviewQueue([{ title: 'refresh.ts', sub: 'src/auth · +9 -4', icon: 'code', active: true, badge: '<span class="badge review">待审</span>' }, { title: 'session.ts', sub: 'src/auth · +3 -1', icon: 'code', badge: '<span class="badge review">2</span>' }, { title: 'refresh.test.ts', sub: '新增回归测试', icon: 'code', badge: '<span class="badge review">3</span>' }]), '<span class="mock-btn ghost sm">全部回退</span>', '<span class="badge review">3 个文件</span>')}${pane('变更 diff · 逐 hunk 审查', `${diffBlock('src/auth/refresh.ts · @@ -18,6 +18,8 @@', [{ t: 'ctx', ln: '18', text: 'async function refreshToken() {' }, { t: 'del', ln: '-', text: '  if (refreshing) return null;' }, { t: 'add', ln: '+', text: '  if (inFlight) return inFlight;' }, { t: 'add', ln: '+', text: '  inFlight = doRefresh().finally(() => { inFlight = null; });' }, { t: 'ctx', ln: '22', text: '  return doRefresh();' }, { t: 'ctx', ln: '23', text: '}' }])}<div class="btn-row" style="margin-top:10px;"><span class="mock-btn primary">${ICONS.check} 接受此 hunk</span><span class="mock-btn">退回此 hunk</span><span class="mock-btn ghost">在编辑器中打开</span></div>`, '', '<span class="badge review">审查</span>')}${pane('验证证据与提交', `<div class="check-list">${checkRow('ok', '测试', 'npm test -- auth 通过（12/12）')}${checkRow('ok', '类型检查', 'tsc --noEmit 通过')}${checkRow('warn', '影响范围', '仅 auth 模块，未跑全量回归')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 全部接受</span><span class="mock-btn">运行验证</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">提交 Git…</span><span class="mock-btn danger">回滚本轮</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
@@ -895,13 +895,13 @@
       reviewHtml: `<div class="mg-review">${pane('待审变更单', reviewQueue([{ title: '#801 Listing 文案', sub: 'SKU-108 · 标题 + 卖点', icon: 'store', active: true, badge: '<span class="badge review">待批</span>' }, { title: '#802 价格调整', sub: '89.00 → 75.65（-15%）', icon: 'store', badge: '<span class="badge review">待批</span>' }, { title: '#803 库存预警阈值', sub: '10 → 20', icon: 'store', badge: '<span class="badge">待批</span>' }]), '<span class="mock-btn ghost sm">全部拒绝</span>', '<span class="badge review">3 / 3</span>')}${pane('变更单详情 · 前后对照', `<div class="section-label">Listing 标题</div>${diffBlock('SKU-108 · title', [{ t: 'del', ln: '-', text: '便携桌面收纳盒 多格分类 办公文具' }, { t: 'add', ln: '+', text: '桌面收纳盒 多格分类 办公文具｜下单赠标签贴纸套装' }])}<div class="section-label">价格</div><table class="mini-table"><thead><tr><th>项目</th><th>当前</th><th>变更后</th><th>校验</th></tr></thead><tbody><tr><td>售价</td><td>¥89.00</td><td><strong>¥75.65</strong></td><td><span class="badge ok">高于成本</span></td></tr><tr><td>近 30 天最低价</td><td>¥79.00</td><td>¥75.65</td><td><span class="badge warn">触发活动限制</span></td></tr><tr><td>预计毛利</td><td>32%</td><td><strong>20.4%</strong></td><td><span class="badge ok">高于底线 15%</span></td></tr></tbody></table>`, '', '<span class="badge review">审查</span>')}${pane('风险与决策', `<div class="check-list">${checkRow('ok', '利润底线', '预计毛利 20.4% > 15%')}${checkRow('warn', '活动规则', '低于近 30 天最低价，平台可能限制')}${checkRow('ok', '库存校验', '可用库存 142 件')}</div><div class="section-label">决策</div><div class="btn-row"><span class="mock-btn primary">${ICONS.check} 批准并应用</span><span class="mock-btn review">拒绝</span></div><div class="btn-row" style="margin-top:6px;"><span class="mock-btn ghost">让助手调整价格</span><span class="mock-btn danger">撤回已应用变更</span></div>`, '', '<span class="badge review">人工审查</span>')}</div>`
     });
     MODES.push({
-      key: 'learning', name: '学习模式', short: '学习', icon: 'graduation', dot: 'partial',
-      verdict: '不适合工作 / 审查', verdictClass: 'partial', switchable: false, special: 'learning',
+      key: 'learning', name: '学习模式', short: '学习', icon: 'graduation', dot: 'single',
+      verdict: '单一关系 · 已移除工作 / 审查', verdictClass: 'single', switchable: false, special: 'learning',
       singleBadge: '学习模式 · 陪学在页内',
       benchmark: 'Duolingo Max · Khanmigo · Coursera Coach · Quizlet Q-Chat',
-      current: 'lead = ai 是学习教练工作区（整页会话）；human 是课程总览/沉浸学习台。',
-      gap: '学习台不是“审查模型成果”；顶栏显示工作/审查语义错误。学习教练也不该替代学习台成为整页壳。',
-      planWork: ['移除全局工作/审查切换', '学习教练降为学习台内陪学抽屉，始终携带当前科目/课程/步骤'],
+      current: '已移除全局工作/审查切换；学习台内用 LearningCoachPanel 陪练，历史 learning=ai 强制回到学习台。',
+      gap: '旧的整页 AI 壳已不可达，后续清理死代码；陪练入口在桌面工具条与移动端更多菜单，始终携带课程上下文。',
+      planWork: ['已移除全局工作/审查切换', '学习台内陪练随当前科目/课程/步骤打开'],
       planReview: ['保留 docs/学习模式设计准则.md 的“总览层 + 单步沉浸学习台”', '陪学提供提示、解释、追问，不替学习者直接作答'],
       context: '学习 · 英语 · Unit 3 · Step 2/4',
       singleHtml: () => `<div class="mg-3" style="grid-template-columns:190px minmax(0,1fr) ${state.learningCoachOpen ? '260px' : '0px'};">${pane('课程结构', `<div class="q-list">${reviewQueue([{ title: 'Unit 3 · 时态精讲', sub: '4 步 · 2/4 完成', icon: 'book', active: true }, { title: 'Step 1 · 规则', sub: '已完成', icon: 'check' }, { title: 'Step 2 · 例句', sub: '当前步骤', icon: 'play' }, { title: 'Step 3 · 练习', sub: '未开始', icon: 'book' }])}</div>`, '', '<span class="badge">课程 3/22</span>')}${pane('当前学习步骤', `<div class="callout"><span><strong>本步目标</strong> · 识别现在完成时与一般过去时在时间锚点上的差异。</span></div><div class="section-label">例句</div><div class="chat-bubble" style="margin-bottom:8px;"><strong>I have lived in Shanghai for five years.</strong><br>强调从过去持续到现在的状态。</div><div class="chat-bubble"><strong>I lived in Shanghai for five years.</strong><br>仅陈述一段已经结束的过去经历。</div><div class="btn-row" style="margin-top:12px;"><span class="mock-btn">上一步</span><span class="mock-btn primary">下一步 · 练习</span>${state.learningCoachOpen ? '<span class="mock-btn ghost" data-action="toggle-learning-coach">收起陪学</span>' : '<span class="mock-btn ghost" data-action="toggle-learning-coach">打开陪学</span>'}</div>`, '', '<span class="badge">单步学习台</span>')}${state.learningCoachOpen ? pane('陪学抽屉（页内）', `${chatMsg('agent', '陪学教练', '你刚才选了 A。能说说为什么这句强调的是“持续到现在”吗？')}<div class="mock-input" style="margin-top:8px;">继续追问当前步骤…</div>`, '', '<span class="badge primary">陪学</span>') : ''}</div>`

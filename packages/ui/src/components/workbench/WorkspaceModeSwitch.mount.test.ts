@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import WorkspaceModeSwitch from './WorkspaceModeSwitch.vue';
-import { activeMode, leadOf, setLead } from '../../stores/mode';
+import { activeMode, formOf, leadOf, setForm, setLead } from '../../stores/mode';
 
 let app: App | null = null;
 let host: HTMLElement | null = null;
@@ -13,6 +13,7 @@ afterEach(() => {
   host?.remove();
   app = null;
   host = null;
+  localStorage.clear();
   document.body.innerHTML = '';
 });
 
@@ -86,6 +87,7 @@ describe('WorkspaceModeSwitch', () => {
     expect(activeMode.value).toBe('game-studio');
     expect(router.currentRoute.value.path).toBe('/game-studio');
     expect(stack!.dataset.currentForm).toBe('work');
+    expect(host.querySelector('[aria-live="polite"]')?.textContent).toContain('已切换到工作形态');
 
     stack!.click();
     await nextTick();
@@ -169,5 +171,74 @@ describe('WorkspaceModeSwitch', () => {
     expect(leadOf('career')).toBe('ai');
     expect(activeMode.value).toBe('career');
     expect(router.currentRoute.value.path).toBe('/career');
+  });
+
+  it('直接进入 /office 时按办公形态显示，切回工作会同步回办公模式', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: '/office', component: { template: '<div />' } },
+        { path: '/chat', component: { template: '<div />' } },
+      ],
+    });
+    await router.push('/office');
+    await router.isReady();
+    activeMode.value = 'dev';
+    setLead('dev', 'human');
+    setForm('office', 'review');
+
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(WorkspaceModeSwitch);
+    app.use(router);
+    app.mount(host);
+    await nextTick();
+
+    const stack = host.querySelector<HTMLButtonElement>('.form-stack');
+    expect(stack).not.toBeNull();
+    expect(stack!.dataset.currentForm).toBe('review');
+
+    stack!.click();
+    await nextTick();
+    await router.isReady();
+    await nextTick();
+
+    expect(activeMode.value).toBe('office');
+    expect(formOf('office')).toBe('work');
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/chat'));
+  });
+
+  it('首次进入自动提示工作/审查一次，随后仅 hover / focus 显示', async () => {
+    vi.useFakeTimers();
+    try {
+      const router = createRouter({
+        history: createMemoryHistory(),
+        routes: [{ path: '/code', component: { template: '<div />' } }],
+      });
+      await router.push('/code');
+      await router.isReady();
+      activeMode.value = 'dev';
+      setLead('dev', 'human');
+
+      host = document.createElement('div');
+      document.body.appendChild(host);
+      app = createApp(WorkspaceModeSwitch);
+      app.use(router);
+      app.mount(host);
+      await nextTick();
+
+      expect(document.body.querySelector('.form-stack__tip')).toBeNull();
+      vi.advanceTimersByTime(500);
+      await nextTick();
+      expect(
+        document.body.querySelector('.form-stack__tip')?.textContent?.replace(/\s+/g, ''),
+      ).toBe('工作/审查');
+
+      vi.advanceTimersByTime(3300);
+      await nextTick();
+      expect(document.body.querySelector('.form-stack__tip')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

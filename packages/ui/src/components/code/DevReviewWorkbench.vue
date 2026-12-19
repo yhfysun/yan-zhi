@@ -1056,11 +1056,13 @@ onBeforeUnmount(stopPolling);
 .drw-binary { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--color-text-secondary, #6b7280); font-size: 11px; }
 .spinning { animation: drw-spin .8s linear infinite; }
 @keyframes drw-spin { to { transform: rotate(360deg); } }
-@media (max-width: 980px) {
+/* 开发模式审查形态还会并排显示左侧 CodeSidebar（260px），
+   所以断点要比纯审查台视口更早触发，避免 1024/1100 窗口出现横向挤压。 */
+@media (max-width: 1180px) {
   .drw-layout { grid-template-columns: 180px minmax(0, 1fr); }
   .drw-side { grid-column: 1 / -1; max-height: 42vh; border-left: 0; border-top: 1px solid var(--color-border, #dfe3e8); }
 }
-@media (max-width: 700px) {
+@media (max-width: 820px) {
   .drw-topbar { align-items: stretch; flex-direction: column; }
   .drw-top-actions { justify-content: space-between; }
   .drw-cell-select { width: 100%; max-width: none; }

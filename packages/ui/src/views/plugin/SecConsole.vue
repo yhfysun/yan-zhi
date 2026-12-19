@@ -1211,7 +1211,7 @@ async function resolveSecModel(): Promise<{ platform: any; model: any } | null> 
     model = platformStore.models.find((m: any) => m.id === settingsStore.settings.defaultModelId && m.enabled !== false);
   }
   if (!model) {
-    ElMessage.warning('请先在「设置」配置默认平台与模型（AI 模式需要）');
+    ElMessage.warning('请先在「设置」配置默认平台与模型（工作形态需要）');
     return null;
   }
   let platform: any = platformStore.platforms.find((p: any) => p.id === model.platformId);

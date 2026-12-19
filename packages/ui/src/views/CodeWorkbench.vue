@@ -114,8 +114,8 @@
 
         <section class="cp-chat">
           <div class="cp-chat-head">
-            <button class="cp-chat-btn" title="返回变更审查台" @click="reviewEditorOpen = false">
-              <el-icon :size="12"><View /></el-icon>
+            <button class="cp-pane-tab cp-return-review" type="button" title="返回变更审查台" @click="reviewEditorOpen = false">
+              <el-icon :size="12"><View /></el-icon><span>审查台</span>
             </button>
             <button class="cp-task-trigger" :class="{ active: taskDropdownOpen }" @click.stop="toggleTaskDropdown">
               <el-icon :size="13" class="cp-chat-icon"><ChatDotRound /></el-icon>
@@ -1044,6 +1044,7 @@ onMounted(async () => {
 }
 .cp-pane-tab:hover { background: var(--color-surface-raised, rgba(0, 0, 0, 0.05)); color: var(--color-text, #1a1a1a); }
 .cp-pane-tab.active { background: var(--color-primary-bg, rgba(64, 128, 255, 0.12)); color: var(--color-primary, #4080ff); }
+.cp-return-review { flex: none; }
 /* 样式微调：右侧 22px 图标按钮（2026-12-16 从文字 tab 收拢为图标，去拥挤） */
 .cp-pane-style-btn {
   display: inline-flex; align-items: center; justify-content: center;

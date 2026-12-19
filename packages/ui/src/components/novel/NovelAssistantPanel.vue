@@ -77,8 +77,8 @@ function fill(prompt: string): void {
       <button
         type="button"
         class="nap-action"
-        :title="lead === 'ai' ? '回到人工写作' : '交给助手继续'"
-        :aria-label="lead === 'ai' ? '回到人工写作' : '交给助手继续'"
+        :title="lead === 'ai' ? '回到写作台' : '交给助手继续'"
+        :aria-label="lead === 'ai' ? '回到写作台' : '交给助手继续'"
         @click="lead === 'ai' ? emit('takeover') : emit('handoff')"
       >
         <UserRoundCheck v-if="lead === 'ai'" :size="15" />

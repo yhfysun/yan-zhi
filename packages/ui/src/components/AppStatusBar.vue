@@ -26,14 +26,16 @@
         <strong>{{ pageLabel }}</strong>
       </span>
       <template v-if="workbenchRoute">
-        <span class="st-sep"></span>
-        <span class="st-item st-form">形态 <b>{{ formLabel }}</b></span>
+        <template v-if="hasDualForms(effectiveMode)">
+          <span class="st-sep"></span>
+          <span class="st-item st-form" :title="formTitle">形态 <b>{{ formLabel }}</b></span>
+        </template>
         <template v-if="territory">
           <span class="st-sep"></span>
           <!-- dev：「当前」即项目目录 → 点击展开下拉，列出当前模式所有目录直接切换；
                「打开新目录…」才弹文件浏览器（2026-12-16）。切换走 codeStore.setProjectDir，
                CodeWorkbench 的 watch(projectDir) 自动同步 space / 恢复任务。 -->
-          <el-dropdown v-if="activeMode === 'dev'" trigger="click" class="st-ctx-dd" @command="onProjCommand">
+          <el-dropdown v-if="effectiveMode === 'dev'" trigger="click" class="st-ctx-dd" @command="onProjCommand">
             <span class="st-item st-ctx st-clickable" role="button" tabindex="0" title="点击切换项目目录">当前 <b>{{ currentLabel }}</b><el-icon class="st-caret" :size="10"><ArrowDown /></el-icon></span>
             <template #dropdown>
               <el-dropdown-menu>
@@ -57,7 +59,7 @@
       </span>
       <!-- dev 专属：git 分支 → 点击就地弹出管理（IDEA 风格：切分支 + 拉取/推送/新建），
            不再跳侧栏；复杂操作（冲突/合并/变基）兜底到完整源代码管理面板。 -->
-      <template v-if="activeMode === 'dev' && gitBranch">
+      <template v-if="effectiveMode === 'dev' && gitBranch">
         <span class="st-sep"></span>
         <el-popover v-model:visible="gitPopVisible" placement="top-end" trigger="click" :width="300" popper-class="st-git-pop" @show="loadGitPop">
           <template #reference>
@@ -192,7 +194,7 @@ import { useSettingsStore } from '../stores/settings';
 import { useChatStore } from '../stores/chat';
 import { usePlatformStore } from '../stores/platform';
 import { useAgentStore } from '../stores/agent';
-import { activeMode, formOf, modeDefOf, MODE_FORM_LABELS, type AppMode } from '../stores/mode';
+import { activeMode, formOf, hasDualForms, modeDefOf, MODE_FORM_DESCRIPTIONS, MODE_FORM_LABELS, type AppMode } from '../stores/mode';
 import { useCodeStore } from '../stores/code';
 import { useGitStore, probeGitRepo, shouldSkipGitRead } from '../stores/git';
 import { openProjectSwitcher } from '../composables/useProjectSwitcher';
@@ -334,6 +336,7 @@ const routeMode = computed<AppMode | null>(() => {
   if (route.path === '/office') return 'office';
   return (modeKeyOfRoute(route.path) as AppMode | null) || null;
 });
+const effectiveMode = computed<AppMode>(() => routeMode.value || activeMode.value);
 const workbenchRoute = computed(() => routeMode.value !== null);
 const pageLabel = computed(() => {
   if (routeMode.value) return modeDefOf(routeMode.value).label.replace(/模式$/, '');
@@ -341,7 +344,8 @@ const pageLabel = computed(() => {
   if (typeof title === 'string' && title.trim()) return title.trim();
   return modeDefOf(activeMode.value).label.replace(/模式$/, '');
 });
-const formLabel = computed(() => MODE_FORM_LABELS[formOf(activeMode.value)]);
+const formLabel = computed(() => MODE_FORM_LABELS[formOf(effectiveMode.value)]);
+const formTitle = computed(() => MODE_FORM_DESCRIPTIONS[formOf(effectiveMode.value)]);
 
 /** 工作区取路径最后一段；未设置时给明确文案，不显示空串 */
 const workspaceName = computed(() => {
@@ -358,7 +362,7 @@ const convTitle = computed(() => {
 });
 
 const territory = computed<{ label: string; value: string } | null>(() => {
-  switch (activeMode.value) {
+  switch (effectiveMode.value) {
     case 'office':
       return { label: '工作区', value: workspaceName.value || '未设置' };
     case 'dev':
@@ -367,11 +371,11 @@ const territory = computed<{ label: string; value: string } | null>(() => {
       return workbenchContextOf('shop')
         || { label: '项目', value: convTitle.value || '未选择项目' };
     default:
-      return workbenchContextOf(activeMode.value);
+      return workbenchContextOf(effectiveMode.value);
   }
 });
 const currentLabel = computed(() => {
-  if (activeMode.value === 'office') return workspaceName.value || '本机工作台';
+  if (effectiveMode.value === 'office') return workspaceName.value || '本机工作台';
   return territory.value?.value || '本机工作台';
 });
 

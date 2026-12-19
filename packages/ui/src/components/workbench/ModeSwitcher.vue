@@ -1,7 +1,9 @@
 <!--
   ModeSwitcher.vue — 顶栏模式下拉（原「任务」导航项原位升级，决策 1）
   - 复用 .title-nav-item 样式（与 首页/浏览器/消息 完全一致），零新增顶栏控件
-  - **无选中白底、无下拉箭头**（用户拍板 2026-09-16）：hover 即出下拉，点击模式项即选中
+  - **无选中白底、无下拉箭头**（用户拍板 2026-09-16）：桌面 hover 即出下拉，点击模式项即选中
+  - 触屏 / 无 hover 设备（触屏笔记本、平板、Web 窄屏）改用 click 展开模式菜单，
+    避免“模式入口只能悬停、手指点不开”的可用性缺口
   - ★ 2026-09-17：浮层内容改用 **HoverMenu** 渲染（原来是自己那套 .mode-menu/.mode-item）。
     原因：两套菜单各自写样式 → 图标规范漂移（模式下拉是裸 15px 灰图标，
     「更多」是 28px 圆角色块 + 主色图标），用户一眼就看出「不是统一的」。
@@ -19,11 +21,11 @@
       v-if="hasChoice"
       v-model:visible="open"
       :disabled="suppressHover"
-      trigger="hover"
+      :trigger="isTouchLike ? 'click' : 'hover'"
       placement="bottom-start"
       :show-arrow="false"
-      :show-after="120"
-      :hide-after="120"
+      :show-after="isTouchLike ? 0 : 120"
+      :hide-after="isTouchLike ? 0 : 120"
       :width="'auto'"
       popper-class="yz-menu-popper mode-switcher-popper"
     >
@@ -108,6 +110,10 @@ const router = useRouter();
 const pluginStore = usePluginStore();
 
 const open = defineModel<boolean>({ default: false });
+// 与 WebTopBar「更多」菜单同口径：触屏笔记本的 hover 也可能为 none，优先保证能点开。
+const isTouchLike = (() => {
+  try { return window.matchMedia('(hover: none)').matches; } catch { return false; }
+})();
 
 /**
  * 点选后短暂屏蔽 hover 触发。
@@ -168,8 +174,11 @@ function onSingleModeClick() {
 }
 
 function goCurrentMode() {
+  // 触屏：单击交给 el-popover 的 click trigger 展开/收起模式菜单；选择当前模式项即可回到该模式。
+  // 桌面保留 2026-09-16 决策：hover 出菜单，点击触发器回到当前模式 / 收起 hover 菜单。
+  if (isTouchLike) return;
   suppress();
-  // 已在当前模式的路由上（含办公人工形态 /office）→ 不重复导航
+  // 已在当前模式的路由上（含办公审查形态 /office）→ 不重复导航
   if (isOnModeRoute(activeMode.value)) return;
   if (activeMode.value === 'office') {
     void router.push(officeRouteForForm());

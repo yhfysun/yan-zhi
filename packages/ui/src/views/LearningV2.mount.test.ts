@@ -1291,37 +1291,16 @@ describe('LearningV2', () => {
     expect(host.querySelector('.lv2-subjects')).toBeTruthy();
   });
 
-  it('switches learning between the complete AI workspace and the immersive human desk', async () => {
+  it('does not expose the global work/review form in learning; historical ai lead falls back to the learning desk', async () => {
     setLead('learning', 'ai');
     const host = await mountPage();
 
-    expect(host.querySelector('.lv2')?.classList.contains('is-learning-ai')).toBe(true);
-    expect(host.querySelector('.lv2-ai-context')?.textContent).toContain('学习教练');
-    expect(host.querySelector('.lv2-ai-context')?.textContent).toContain('当前课程');
-    expect(host.querySelector('[data-test="learning-chat-messages"]')).toBeTruthy();
-    expect(host.querySelector('[data-test="learning-chat-input"]')).toBeTruthy();
-    expect(host.querySelector('.lv2-ai-welcome')?.textContent).toContain('今天想把哪一块学明白');
-    expect(host.querySelector('.lv2-ai-actions')?.textContent).toContain('图书馆');
-    const coachPane = host.querySelector('[data-pane-label="学习教练"]') as HTMLElement;
-    const conversationPane = host.querySelector('[data-pane-label="学习会话"]') as HTMLElement;
-    expect(coachPane.querySelector('[role="separator"]')).toBeTruthy();
-    expect(coachPane.querySelector('.lv2-ai-brand-toggle')).toBeNull();
-    expect(coachPane.querySelector('.rpane-fold')).toBeNull();
-    expect(conversationPane.querySelector('[role="separator"]')).toBeTruthy();
-    expect(conversationPane.textContent).toContain('还没有学习会话');
-    toggleRegisteredWorkspaceSidebar();
-    await nextTick();
-    expect(coachPane.classList.contains('rpane-collapsed')).toBe(true);
-    toggleRegisteredWorkspaceSidebar();
-    await nextTick();
-    expect(coachPane.classList.contains('rpane-collapsed')).toBe(false);
-
-    (host.querySelector('.lv2-ai-actions button') as HTMLButtonElement).click();
-    await nextTick();
-
     expect(host.querySelector('.lv2')?.classList.contains('is-learning-ai')).toBe(false);
+    expect(host.querySelector('.lv2-ai-context')).toBeNull();
     expect(host.querySelector('.lv2-subjects')).toBeTruthy();
     expect(host.querySelector('.lv2-workspace')).toBeTruthy();
+    const coachButton = Array.from(host.querySelectorAll('button')).find((button) => button.textContent?.trim() === '陪练');
+    expect(coachButton, '学习台内应保留陪练入口').toBeTruthy();
   });
 
   it('restores the latest learning-mode conversation without reusing another mode', () => {

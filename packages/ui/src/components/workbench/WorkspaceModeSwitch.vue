@@ -17,17 +17,20 @@
     <FormStackSwitch
       :model-value="currentForm"
       :mode="currentMode"
+      hint-storage-key="yz:form-switch:coach:v1"
       @update:model-value="pick"
     />
+    <span class="sr-only" aria-live="polite">{{ liveMessage }}</span>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   activeMode,
   formOf,
+  hasDualForms,
   setForm,
   setMode,
   type AppMode,
@@ -39,16 +42,8 @@ import FormStackSwitch from './FormStackSwitch.vue';
 const router = useRouter();
 const route = useRoute();
 
-// 目前只有真正实现「工作 / 审查」两形态的模式才显示切换器。
-// live / embedded / visual-learning 及自定义视觉模式仍是单一形态，硬显示会写出无人消费的状态位。
-// game-studio 是运行时插件模式（不在 BaseMode 联合里），但已有完整形态语义。
-// learning 暂保留历史“学习台 / 教练”双状态；按审计方案 P1 改为学习台 + 陪学抽屉后再移除。
-const SUPPORTED = new Set<AppMode>([
-  'office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
-  'design-studio', 'novel', 'shop', 'learning', 'career', 'game-studio',
-]);
-
 const currentMode = computed<AppMode>(() => {
+  if (route.path === '/office') return 'office';
   const routeMode = modeKeyOfRoute(route.path) as AppMode | null;
   return routeMode && routeMode !== 'office' ? routeMode : activeMode.value;
 });
@@ -60,16 +55,19 @@ const isWorkbenchRoute = computed(
 );
 
 const supported = computed(
-  () => isWorkbenchRoute.value && SUPPORTED.has(currentMode.value),
+  () => isWorkbenchRoute.value && hasDualForms(currentMode.value),
 );
 
 const currentForm = computed<ModeForm>(() => formOf(currentMode.value));
+const liveMessage = ref('');
 
 async function pick(next: ModeForm): Promise<void> {
   if (next === currentForm.value) return;
   const mode = currentMode.value;
+  liveMessage.value = `已切换到${next === 'review' ? '审查' : '工作'}形态`;
 
   if (mode === 'office') {
+    if (activeMode.value !== 'office') setMode('office');
     setForm('office', next);
     await router.push(next === 'review' ? '/office' : '/chat');
     return;
@@ -88,9 +86,22 @@ async function pick(next: ModeForm): Promise<void> {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 2px;
   height: 34px;
   -webkit-app-region: no-drag;
   pointer-events: auto;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
 }
 
 @media (max-width: 900px), (hover: none) {

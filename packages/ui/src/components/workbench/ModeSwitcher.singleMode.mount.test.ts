@@ -20,6 +20,7 @@ vi.mock('../../stores/mode', () => {
     activeMode: ref('office'),
     allModeDefs: computed(() => [office]),
     visibleModeDefs: computed(() => [office]),
+    formOf: () => 'work',
     setMode: vi.fn(),
     modeRoute: () => '/chat',
   };
@@ -48,9 +49,10 @@ beforeAll(async () => {
 });
 
 describe('ModeSwitcher · lite 单模式', () => {
-  it('多模式入口通过 hover 展开，触发器无倒三角且单击直接进入当前模式', () => {
+  it('多模式入口桌面 hover 展开、触屏 click 展开；触发器无倒三角', () => {
     const source = readFileSync(resolve(__dirname, 'ModeSwitcher.vue'), 'utf8');
-    expect(source).toContain('trigger="hover"');
+    expect(source).toContain(':trigger="isTouchLike ? \'click\' : \'hover\'"');
+    expect(source).toContain('if (isTouchLike) return;');
     expect(source).toContain('@click="goCurrentMode"');
     expect(source).not.toContain('mode-caret');
     expect(source).not.toContain('<ArrowDown');

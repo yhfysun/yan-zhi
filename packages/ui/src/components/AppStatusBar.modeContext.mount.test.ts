@@ -201,6 +201,14 @@ describe('AppStatusBar · 各工作台确实会回填', () => {
 });
 
 describe('AppStatusBar · 页面导航', () => {
+  it('单一形态模式（学习）不显示「形态」段', async () => {
+    const { app, host } = await mountWith('learning');
+    const text = host.textContent || '';
+    expect(text).toContain('学习');
+    expect(text).not.toContain('形态');
+    app.unmount();
+  });
+
   it('独立功能页显示当前页面，不沿用上一个工作台的形态', async () => {
     setLead('design-studio', 'human');
     const { app, host } = await mountWith('design-studio', '/browser');

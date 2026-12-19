@@ -92,6 +92,19 @@ export const MODE_FORM_DESCRIPTIONS: Readonly<Record<ModeForm, string>> = {
   work: '由大模型推进任务',
   review: '人工审查大模型的工作结果',
 };
+/**
+ * 支持全局「工作 / 审查」双形态的模式（唯一清单）。
+ * 学习、直播、嵌入式、视觉学习与自定义视觉模式不在此列：
+ *   - 学习：陪练在课程内（LearningCoachPanel）；
+ *   - 其余：尚无模型产出 → 人工审查闭环，保持单一形态。
+ */
+export const DUAL_FORM_MODES: ReadonlySet<AppMode> = new Set<AppMode>([
+  'office', 'dev', 'ops', 'sec', 'wf', 'rpa', 'clip', 'director',
+  'design-studio', 'novel', 'shop', 'career', 'game-studio',
+]);
+export function hasDualForms(m: AppMode): boolean {
+  return DUAL_FORM_MODES.has(m);
+}
 /** 对话位置排布：center = 居中主视觉；right = 右栏；inline = 与控制台同区（折叠条/步骤卡） */
 export type ChatPlacement = 'center' | 'right' | 'inline';
 
@@ -316,7 +329,7 @@ const LEAD_DEFAULTS: Partial<Record<BaseMode, LeadMode | null>> = {
   novel: 'human',
   'game-studio': 'human', // 默认项目中心与完整 Studio 居中，游戏制作人对话在侧栏
   shop: 'human', // 默认店铺列表/工作台居中（人工主导），要 AI 主导时切到 ai
-  learning: 'human', // 默认进入学习台，要 AI 陪学/辅导时切到 ai
+  learning: 'human', // 学习模式不挂全局工作/审查形态；陪练在课程内（LearningCoachPanel）
   'visual-learning': 'human',
   career: 'human', // 默认岗位漏斗居中，要 AI 陪练时切到 ai
 };
@@ -368,8 +381,8 @@ function readStoredLeads(): Record<string, LeadMode | null> {
     const parsed = JSON.parse(raw) as Partial<Record<AppMode, LeadMode>>;
     for (const d of allModeDefs.value) {
       const v = parsed[d.key];
-      // 无 lead 的模式（仅 office）：持久化里也不读，避免脏数据造出个 lead 切换器
-      if (d.key === 'office') continue;
+      // 无 lead 的模式（office 与 learning）：持久化里也不读，避免脏数据造出形态切换器
+      if (d.key === 'office' || d.key === 'learning') continue;
       if (v === 'ai' || v === 'human') out[d.key] = v;
     }
   } catch { /* 坏数据回默认 */ }
@@ -398,10 +411,10 @@ watch(activeMode, (m) => {
 });
 watch(leads, (v) => {
   try {
-    // 只存有 lead 的模式（office 无 lead，不落持久化）
+    // 只存有 lead 的模式（office 与 learning 不落持久化）
     const slim: Partial<Record<AppMode, LeadMode>> = {};
     for (const d of allModeDefs.value) {
-      if (d.key === 'office') continue;
+      if (d.key === 'office' || d.key === 'learning') continue;
       const lv = v[d.key];
       if (lv) slim[d.key] = lv;
     }
@@ -439,6 +452,9 @@ export function modeRoute(m: AppMode): string {
 }
 
 export function leadOf(m: AppMode): LeadMode {
+  // 学习模式不使用全局工作/审查形态：学习台内已有随课程上下文的陪练面板。
+  // 即使历史上存过 learning:'ai'，也强制回到学习台，避免出现没有返程入口的整页 AI 壳。
+  if (m === 'learning') return 'human';
   const stored = leads.value[m];
   if (stored) return stored;
   if (isCustomVisualModeKey(m)) return 'human';
@@ -448,8 +464,8 @@ export function leadOf(m: AppMode): LeadMode {
 }
 
 export function setLead(m: AppMode, lead: LeadMode): void {
-  // 无 lead 的模式：办公（对话居中，没有「人主导 vs AI 主导」的切换）
-  if (m === 'office') return;
+  // 无全局形态的模式：办公（另有 officePanel）与学习（陪练在课程内）
+  if (m === 'office' || m === 'learning') return;
   leads.value = { ...leads.value, [m]: lead };
 }
 
@@ -519,6 +535,8 @@ function defineModeStore() {
     leads,
     activeLead,
     activeForm,
+    DUAL_FORM_MODES,
+    hasDualForms,
     setMode,
     setLead,
     leadOf,

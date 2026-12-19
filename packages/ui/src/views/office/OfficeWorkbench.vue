@@ -280,7 +280,7 @@ import WorkspaceModeSwitch from '../../components/workbench/WorkspaceModeSwitch.
 import { useWorkspaceFiles } from '../../composables/office/useWorkspaceFiles';
 import { useResizable } from '../../composables/useResizable';
 import { officeSelectedFile } from '../../stores/officeWorkbench';
-import { formOf, setForm } from '../../stores/mode';
+import { formOf, setForm, setMode } from '../../stores/mode';
 import { useAgentStore } from '../../stores/agent';
 import { API_BASE, buildRequestHeaders } from '../../api/client';
 import { useChat } from '../../composables/chat/useChat';
@@ -326,11 +326,13 @@ const router = useRouter();
 
 /** 办公模式的工作形态 = 聊天页本身；本工作台只承担「审查」形态 */
 function goWork() {
+  setMode('office');
   setForm('office', 'work');
   void router.push('/chat');
 }
 
 async function startOfficeTask() {
+  setMode('office');
   setForm('office', 'work');
   await chat.startNewChat();
   await router.push('/chat');
@@ -339,6 +341,7 @@ async function startOfficeTask() {
 async function openOfficeTask(conversationId: string) {
   if (!conversationId) return;
   await chat.selectConv(conversationId);
+  setMode('office');
   setForm('office', 'work');
   await router.push('/chat');
 }
@@ -368,6 +371,7 @@ function setWorkSurface(surface: 'tasks' | 'editor'): void {
 // 工作台只承担审查形态：直接打开 /office 且上次停在工作形态时，回到聊天页；
 // 否则恢复上次打开的文件（含祖先目录展开）。
 onMounted(async () => {
+  setMode('office');
   if (formOf('office') === 'work') {
     void router.replace('/chat');
     return;
@@ -467,7 +471,7 @@ function taskPlanProgress(task: { taskPlan?: { steps?: Array<{ status?: string }
 
 function taskPlanLabel(task: { taskPlan?: { steps?: Array<{ status?: string }> } | null }): string {
   const progress = taskPlanProgress(task);
-  if (!progress.total) return '人工任务';
+  if (!progress.total) return '手动任务';
   return `步骤 ${progress.done}/${progress.total}`;
 }
 

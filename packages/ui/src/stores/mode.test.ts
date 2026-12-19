@@ -134,6 +134,14 @@ describe('规范形态 API（工作 / 审查）', () => {
     expect(m.formOf('office')).toBe('review');
     m.setForm('office', 'work');
     expect(m.formOf('office')).toBe('work');
+
+    // 学习模式不挂全局工作/审查形态；历史持久化即使写成 ai 也强制回到学习台
+    m.setLead('learning', 'ai');
+    expect(m.leadOf('learning')).toBe('human');
+    expect(m.formOf('learning')).toBe('review');
+    expect(m.hasDualForms('dev')).toBe(true);
+    expect(m.hasDualForms('learning')).toBe(false);
+    expect(m.hasDualForms('live')).toBe(false);
   });
 });
 
