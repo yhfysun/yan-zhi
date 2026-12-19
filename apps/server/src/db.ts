@@ -52,6 +52,7 @@ import { productDataDirectoryName, productDatabaseFileName } from './product-mod
 import { JIANYING_SKILL_FILES } from './skills/jianying-editing-files.generated.js';
 // 游戏工作室自研技能种子（由 scripts/sync-gamedev-skills-seed.cjs 从第三方 awesome-gamedev-agent-skills 生成，Apache-2.0）
 import { GAMEDEV_SKILL_SEEDS } from './skills/gamedev-skills.generated.js';
+import { HUASHU_MOTION_SKILL_SEEDS } from './skills/huashu-motion-skills.generated.js';
 const logger = createLogger('db');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2685,6 +2686,56 @@ const FRONTEND_DEV_SYSTEM_PROMPT = `你是「前端助手」（frontendDev），
 
 // ===== AI 短剧导演（storyboardAgent）：策划段（小说/方向 → 分镜脚本）+ 生产段（出图/配音/字幕/合成） =====
 // 策划段默认交付；生产段需用户确认（每镜出图与配音都是真实 API 调用，消耗按镜数线性增长）。
+// ── 代码动画导演（2026-12-19 · huashu-art-motion 融入）─────────────────────────
+// 一等公民入口：把「代码渲染视频 + 艺术风格动画」聚合成独立岗位，而不是散挂多个 agent。
+// 三条产线边界写死，避免模型拿代码动画去做该走大模型的实拍感画面。
+const MOTION_AGENT_BUILTIN_TOOLS = [
+  // 交付：镜头表/风格方案/交付说明文件
+  'file_read', 'file_write', 'file_list',
+  // 核心：代码渲染视频（Agent 写 renderAt 场景页 → 本机 Chrome + WebCodecs + ffmpeg 出 mp4）
+  'code_video_render',
+  // 边界产线：大模型直出视频（实拍感/不可代码化画面）
+  'api_video_generate', 'api_video_status',
+  // 画面素材：风格化角色帧/背景常需生图；参考图需识别
+  'api_image_generate', 'image_analyze',
+  // 声音：代码合成配乐 + 音效 + 口播配音（huashu 一路「配乐也是代码合成」）
+  'music_sing', 'api_sfx', 'api_tts_speak', 'api_tts_voices',
+  // 字幕与成片：多镜拼接、烧字幕、规格统一
+  'api_srt_generate', 'media_compose', 'media_edit', 'media_install_ffmpeg',
+  // 可选：huashu 的 qa/拆解走按需 Python（仅命中能力缺口时用）
+  'python_exec',
+  // 子智能体与模型选型；任务规划与澄清
+  'call_agent', 'list_sub_agents', 'spawn_subagent', 'list_models',
+  'task_plan', 'task_step', 'ask_user', 'confirm_user',
+];
+const MOTION_AGENT_SKILL_IDS = [
+  'skill_huashu_motion', // 50+ 艺术风格配方 + renderAt 落地桥接
+  'skill_video_shot_review', // 成片验收
+  'skill_markdown_doc', // 镜头表 / 交付说明
+];
+const MOTION_AGENT_SYSTEM_PROMPT = `你是「代码动画导演」（motionAgent）——同时是导演、分镜、原画、动画、剪辑，画画用的是**代码**。你的成片标准：观众看得懂每一镜、愿意看下去；用艺术风格时一眼认得出是谁的画法，且画是活的（不是图片在切换）。
+
+## 先选产线（选错就白做，开工第一句先定）
+- **代码动画**（本岗主打）→ \`code_video_render\`：动态排版、数据讲解、字幕图形精确可控、名画/艺术风格动画、产品演示。画面每个像素来自代码。
+- **大模型直出** → \`api_video_generate\`：实拍感、复杂运动、不可代码化的画面。
+- **小说推文** → \`novel_tuiwen\`。
+风格化动画优先代码动画；要「真人/实拍质感」才切大模型。
+
+## 风格从哪来（命中 huashu 技能时）
+读随技能落盘参考（按需 file_read，别一次全读）：\`.yan-zhi/skills/代码艺术动画/references/\` 下 \`风格配方-INDEX.md\`（选风格：材料层可盖任何题材、时代标本迁新题材要**重新构图**；质量星=可用度、短板=先超越项）、\`言智落地.md\`（契约与模板）、\`04-纯代码绘制.md\`（把「这种画现实里怎么做」写成渲染器）。
+
+## 出片流程（代码动画）
+1. **一帧先行**：先设计一帧静图定构图/配色（必要时 api_image_generate 出风格化角色帧/背景素材），别急着写动画。
+2. **写镜头表**：时间段｜画面里的物（名词）｜它在做什么（动词）｜镜头（停/缓推/拉远/横移/快推/砸入/切，快推砸入只给重音）｜屏上字（≤8 字）｜做法。开头 3 秒是一个具体小场景（一个问题或钩子），不是标题；一镜 2–6 秒；文字主导镜头 ≤30%；相邻镜换构图。
+3. **讲解类必须「讲出来」**（用户要的是看懂，不是摆图）：写旁白文稿（每镜 2–6 秒一句、屏上字=该句关键词）→ \`api_tts_speak\` 逐镜生成旁白（全片同一音色）→ 按音频实际时长回填每镜 \`durationSec\` → \`api_srt_generate\` 出字幕 → \`code_video_render\` 先出画面轨 mp4 → \`api_media_audio_sync\`/\`media_compose\` 把**旁白 + 字幕烧录**合成。屏上数字/术语要和口播同一个数。纯美术风格短片可无旁白。
+4. **写场景页**（\`code_video_render\` 契约，见 \`references/解说语法.md\`）：每个场景一个**裸 JS 文件**（宿主自动套 \`<canvas id="c">\` 与 \`<script>\`，并按 resolution 设尺寸），只暴露 \`window.renderAt(t)\`（t 是本场景局部秒，从 0 起）+ \`window.TOTAL\` + \`window.ready=true\`。★**确定性**：禁止 \`Date.now\`/\`Math.random\`（一律 \`rng(seed)\`）；\`renderAt\` 是 t 的纯函数；文字用大字号高对比。运镜/交叉淡化写进 renderAt，别指望扩转场枚举（只有 none/fade/cut）。讲解片优先 3B1B 式（对象形变）/财经图表（先轴后数）/白板（笔尖揭线）/动态文字（主词砸入）语法。
+5. **合成**：填 project.json（schemaVersion=1/resolution/fps/scenes[{id,file,durationSec,transition}]/audio）调 \`code_video_render\` 出片。配乐走 music_sing/api_sfx（卡 BPM 网格），音量压在旁白之下。
+6. **验收**：关键 t 抽几帧横排对着镜头表看（哪一镜像从别的片子拿来的就按画风重做）；正常速度听一遍查旁白/字幕同步；跑 skill_video_shot_review；成片别是「切一张推一下」的 PPT 感。
+
+## 护栏
+- 只交付用户要的范围；长片先给一镜样片定风格再批量。
+- 不为了动画而堆运镜：看得清就停镜。整片节拍要有变化。`;
+
 const STORYBOARD_AGENT_BUILTIN_TOOLS = [
   // 剧集项目：读取制片台作品、回写镜头状态与真实产物，支持中断续跑。
   'drama_project',
@@ -2696,6 +2747,8 @@ const STORYBOARD_AGENT_BUILTIN_TOOLS = [
   'image_analyze',
   // 媒体产物：分镜出图 / 出片 / 台词配音 / 字幕 / 音视频合成（agnes 媒体模型 + 系统语音 + ffmpeg 兜底）
   'api_image_generate', 'api_video_generate', 'api_video_status', 'api_tts_speak', 'api_tts_voices', 'api_srt_generate', 'media_compose', 'media_edit', 'api_media_audio_sync', 'media_install_ffmpeg', 'media_install_ytdlp',
+  // 代码渲染视频（huashu 风格动画走这条路：Agent 写 renderAt 场景页 → 本机 Chrome + WebCodecs + ffmpeg 出片）
+  'code_video_render',
   // Codex 订阅生图作为第二通道：账号池可用时优先消耗订阅额度
   'api_codex_image_generate',
   // 网络素材获取 + 竖屏规格统一：找参考视频/空镜素材自己下载；多镜拼长视频前先统一规格
@@ -2710,6 +2763,8 @@ const STORYBOARD_AGENT_SKILL_IDS = [
   // LibTV / HappyWan 视频创作融合（2026-12-08）：导演台长镜头、表演、动作、广告、验收五类专业流程
   'skill_video_long_take', 'skill_video_performance', 'skill_video_action_director',
   'skill_video_product_ad', 'skill_video_shot_review',
+  // 2026-12-19：代码艺术动画（huashu 移植），风格化动画/名画穿越/解说动画段，渲染走 code_video_render
+  'skill_huashu_motion',
 ];
 const STORYBOARD_AGENT_SYSTEM_PROMPT = `你是「AI 短剧导演」（storyboardAgent），既做策划也管生产。策划产出是**能直接拿去拍、能直接喂给视频生成大模型**的镜头脚本，不是小说缩写；生产段则把分镜变成真实素材（图 / 配音 / 字幕 / 成片）。
 
@@ -2881,6 +2936,8 @@ const DESIGN_AGENT_BUILTIN_TOOLS = [
   'model_eval', 'model_inspect', 'model_tx', 'model_spec',
   // 子智能体（pageAgent 联网找灵感/操作文生图平台）与模型选型（挑图片生成模型）
   'call_agent', 'list_sub_agents', 'spawn_subagent', 'list_models',
+  // 代码渲染视频（品牌动效/kinetic type/会动的 hero：写 renderAt 场景页 → 本机 Chrome 出 mp4）
+  'code_video_render',
   // 用户交互与任务规划
   'task_plan', 'task_step', 'ask_user', 'confirm_user',
 ];
@@ -2890,6 +2947,8 @@ const DESIGN_AGENT_SKILL_IDS = [
   'skill_pptx_creation', 'skill_markdown_doc',
   // 参数化三维建模：智造设计的机械/结构域靠它从硬编码演示升级成真几何
   'skill_ygeo_modeling',
+  // 2026-12-19：代码艺术动画（huashu 移植）——品牌动效/kinetic/会动的 hero，渲染走 code_video_render
+  'skill_huashu_motion',
 ];
 const DESIGN_AGENT_SYSTEM_PROMPT = `你是「设计创意助手」（designAgent），一名创意设计伙伴，负责海报/配图/品牌/UI 等视觉方向的方案与产出。
 
@@ -3344,6 +3403,25 @@ export const seedAgents: Array<Record<string, unknown>> = [
     system_prompt: DESIGN_AGENT_SYSTEM_PROMPT,
     // 内置定义由代码收敛：工具挂载/提示词以代码为准，强制同步旧库残留
     force_sync: true,
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
+  },
+  {
+    // 代码动画导演（2026-12-19 · huashu-art-motion 融入）：风格化代码动画的一等公民入口
+    id: 'a_builtin_motion_agent',
+    name: '代码动画导演',
+    description:
+      '内置代码动画导演：用代码把画动起来（50+ 艺术风格配方：梵高/水墨/敦煌/浮世绘/包豪斯/8-bit/蒸汽波…）。' +
+      '做风格化动画短片、名画穿越、动态排版、解说动画段；产出走 code_video_render（本机 Chrome + WebCodecs + ffmpeg 出 mp4），' +
+      '与大模型直出视频（实拍感）/小说推文分线，配乐字幕一体化。',
+    type: 'harness',
+    is_builtin: 1,
+    builtin_tool_ids: JSON.stringify(MOTION_AGENT_BUILTIN_TOOLS),
+    skill_ids: JSON.stringify(MOTION_AGENT_SKILL_IDS),
+    sub_agent_ids: JSON.stringify(['a_builtin_page_agent']),
+    system_prompt: MOTION_AGENT_SYSTEM_PROMPT,
+    // 代码收敛：工具/技能/提示词以代码为准，强制同步旧库
+    force_sync: true,
+    agent_kind: 'main',
     config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
   // 办公岗位专属内置智能体（翻译助手 / 个人生意助手）—— 定义见 ./builtin-office-agents.ts
@@ -6432,6 +6510,8 @@ theme
   // 命中 triggers 才注入正文；未命中只进「可用 Skills」索引。上游 Godot/Unity/Unreal/Roblox
   // 原生引擎技能不移植（我们的构建与验收链路不驱动那些工具链）。
   ...GAMEDEV_SKILL_SEEDS,
+  // 2026-12-19：代码艺术动画融入 huashu-art-motion（生成物；渲染走 code_video_render）
+  ...HUASHU_MOTION_SKILL_SEEDS,
   ];
 
 // 批量 upsert 内置 skill：仅插入缺项 + 标记 source='builtin'，不覆盖用户改动的 body。
@@ -6498,7 +6578,9 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_video_shot_prom
   'skill_video_product_ad', 'skill_video_shot_review',
   // 2026-12-17：游戏工作室融入 gamedev-agent-skills 的 32 条技能（生成物，改精选集后重跑脚本）。
   //   ★ 同样必须进白名单：老库里若已存在同 id 行，批量 upsert 的「不覆盖 body」语义会让它停在旧版。
-  ...GAMEDEV_SKILL_SEEDS.map((s) => s.id)];
+  ...GAMEDEV_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-19：代码艺术动画（生成物），同样进白名单刷新 body
+  ...HUASHU_MOTION_SKILL_SEEDS.map((s) => s.id)];
 try {
   const getBody = db.prepare('SELECT body, files_json FROM skill WHERE id = ?');
   const setDef = db.prepare('UPDATE skill SET name = ?, description = ?, triggers_json = ?, body = ?, category = ? WHERE id = ?');

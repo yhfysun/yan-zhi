@@ -13,10 +13,9 @@ import { paginate, quoteIdent, type DialectType } from './dialect.js';
 import { guardSqlConsole } from './sql-guard.js';
 import { getStdAttribute } from './std-attribute.js';
 
-/** 内置项目库数据源 id（datasource.ts 用确定性 id，多用户就绪） */
+/** 内置项目库数据源 id（ensureProjectDataSource 幂等归一后返回真实存在的内置库 id，避免指向历史遗留的空库） */
 export function projectDataSourceId(userId: string): string {
-  ensureProjectDataSource(userId);
-  return `ds_project_${userId}`;
+  return ensureProjectDataSource(userId);
 }
 
 function dialectOf(row: DataSourceRow): DialectType {

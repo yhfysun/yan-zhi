@@ -649,6 +649,7 @@ const moreItems = computed<HoverMenuItem[]>(() => [
       { key: 'data-sources', label: '数据源', icon: DataLine, path: '/data-sources', desc: '数据库连接管理' },
       { key: 'ontologies', label: '本体管理', icon: Share, path: '/ontologies', desc: '数据本体建模' },
       { key: 'sql-console', label: 'SQL 控制台', icon: Operation, path: '/sql-console', desc: '查询与探索' },
+      { key: 'page-assets', label: '页面资产', icon: Monitor, path: '/page-assets', desc: '页面契约 · 爬取数据集' },
     ],
   }, 'data'),
   mergeIntoGroup({

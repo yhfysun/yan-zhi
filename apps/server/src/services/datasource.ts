@@ -161,21 +161,56 @@ function optionsJson(input: CreateInput): string {
   return JSON.stringify(opts);
 }
 
-/** 内置项目库数据源：确定性 id（ds_project_{userId}），存在即跳过（幂等，多用户就绪） */
-export function ensureProjectDataSource(userId: string): void {
-  const id = `ds_project_${userId}`;
-  if (db.prepare('SELECT 1 FROM data_source WHERE id = ?').get(id)) return;
-  const now = Date.now();
-  // 名称被用户自建数据源占用时自动让位，保证内置库始终能建出来
-  let name = '言智项目库';
-  for (let i = 2; db.prepare('SELECT 1 FROM data_source WHERE user_id = ? AND name = ?').get(userId, name); i++) {
-    name = `言智项目库 ${i}`;
+/**
+ * 内置项目库数据源：每个用户**只应有一条**。
+ * 历史遗留：早期以 `ds_project_guest` 建过一条，切多用户后按确定性 id `ds_project_<uid>` 又建一条，
+ * 名称让位出现"言智项目库 2"，且代码默认解析到空的那条。这里做**幂等归一**：
+ *  - 无 → 建确定性 id；
+ *  - 多条 → 择一保留（本体引用数多者 → 创建最早者），其余删除并把指向它们的本体改指到保留项；
+ *  - 保留项名字统一回"言智项目库"（去掉 " 2" 之类后缀）。
+ * 返回保留项 id（供 projectDataSourceId 解析真实存在的内置库，而非死返回可能为空的那条）。
+ */
+export function ensureProjectDataSource(userId: string): string {
+  const rows = db.prepare(
+    "SELECT id, name, created_at FROM data_source WHERE user_id = ? AND builtin = 1 AND type = 'project' ORDER BY created_at ASC",
+  ).all(userId) as Array<{ id: string; name: string; created_at: number }>;
+
+  if (!rows.length) {
+    const id = `ds_project_${userId}`;
+    const now = Date.now();
+    db.prepare(
+      `INSERT INTO data_source
+         (id, user_id, name, type, readonly, allow_write, builtin, status, created_at, updated_at)
+       VALUES (?, ?, '言智项目库', 'project', 1, 0, 1, 'ok', ?, ?)`,
+    ).run(id, userId, now, now);
+    return id;
   }
-  db.prepare(
-    `INSERT INTO data_source
-       (id, user_id, name, type, readonly, allow_write, builtin, status, created_at, updated_at)
-     VALUES (?, ?, ?, 'project', 1, 0, 1, 'ok', ?, ?)`,
-  ).run(id, userId, name, now, now);
+
+  // 本体引用数（决定哪条是"真在用"的）
+  const ontoCount = new Map<string, number>();
+  for (const r of db.prepare(
+    'SELECT datasource_id AS d, COUNT(*) AS c FROM ontology WHERE user_id = ? GROUP BY datasource_id',
+  ).all(userId) as Array<{ d: string; c: number }>) {
+    ontoCount.set(String(r.d), Number(r.c) || 0);
+  }
+  const keeper = [...rows].sort((a, b) =>
+    (ontoCount.get(b.id) || 0) - (ontoCount.get(a.id) || 0) || a.created_at - b.created_at,
+  )[0];
+
+  // 删除多余内置库，并把指向它们的本体改指到保留项
+  for (const r of rows) {
+    if (r.id === keeper.id) continue;
+    db.prepare('UPDATE ontology SET datasource_id = ? WHERE user_id = ? AND datasource_id = ?').run(keeper.id, userId, r.id);
+    db.prepare('DELETE FROM data_source WHERE id = ?').run(r.id);
+    invalidateConnector(r.id);
+  }
+
+  // 名字归一：仅当"言智项目库"未被该用户其它（非内置）数据源占用时才改回
+  if (keeper.name !== '言智项目库') {
+    const taken = db.prepare("SELECT 1 FROM data_source WHERE user_id = ? AND name = '言智项目库' AND id <> ?").get(userId, keeper.id);
+    if (!taken) db.prepare('UPDATE data_source SET name = ?, updated_at = ? WHERE id = ?').run('言智项目库', Date.now(), keeper.id);
+  }
+  return keeper.id;
 }
 
 export function listDataSources(userId: string): DataSourceInfo[] {

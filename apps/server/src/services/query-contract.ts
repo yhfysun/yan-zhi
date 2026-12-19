@@ -27,9 +27,10 @@ interface Loaded {
 }
 
 function loadDs(userId: string, dataSourceId?: string): Loaded {
-  const dsId = (dataSourceId || '').trim() || `ds_project_${userId}`;
-  // 幂等确保内置项目库存在
-  if (dsId.startsWith('ds_project_')) ensureProjectDataSource(userId);
+  const explicit = (dataSourceId || '').trim();
+  // 未显式指定 → 用幂等归一后的真实内置项目库 id（可能是历史 ds_project_guest，而非死算的 ds_project_<uid>）
+  const dsId = explicit || ensureProjectDataSource(userId);
+  if (!explicit && dsId.startsWith('ds_project_')) ensureProjectDataSource(userId);
   const row = db
     .prepare('SELECT * FROM data_source WHERE id = ? AND user_id = ?')
     .get(dsId, userId) as DataSourceRow | undefined;
