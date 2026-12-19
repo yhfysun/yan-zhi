@@ -81,6 +81,18 @@ export function buildSceneFrameScript(input: {
 }): string {
   const { width, height, fps, durationSec } = input;
   const totalFrames = Math.max(1, Math.floor(durationSec * fps));
+  // ★ avc level 必须跟分辨率×帧率匹配，否则 VideoEncoder.configure 直接失败 → 整场景掉「逐帧截图」降级。
+  //   原写死 3.1（上限≈720p30）会让 1080p 及以上全部走截图慢路径。按像素档位取最小可用 level，并放大码率。
+  const px = width * height;
+  const avcLevel = px <= 1280 * 720 ? '1f'      // 3.1
+    : px <= 1920 * 1080 ? '28'                   // 4.0
+    : px <= 2560 * 1440 ? '2a'                   // 4.2
+    : '32';                                      // 5.0（4K）
+  const codec = `avc1.4200${avcLevel}`;          // 基线档 + 自适应 level
+  const bitrate = px <= 1280 * 720 ? 8_000_000
+    : px <= 1920 * 1080 ? 14_000_000
+    : px <= 2560 * 1440 ? 24_000_000
+    : 45_000_000;
   // WebCodecs 在页内把每帧编码成 H.264 chunk，通过 CDP 外发由调用方收集；
   // 失败时由调用方降级到截图序列（Playwright page.screenshot）。
   return `
@@ -96,9 +108,9 @@ export function buildSceneFrameScript(input: {
     error: (e) => { window.__encodeError = String(e && e.message || e); },
   });
   encoder.configure({
-    codec: 'avc1.42001f',
+    codec: '${codec}',
     width: ${width}, height: ${height},
-    bitrate: 8_000_000, framerate: ${fps},
+    bitrate: ${bitrate}, framerate: ${fps},
     avc: { format: 'annexb' },
   });
   window.__chunks = []; window.__encodeError = '';

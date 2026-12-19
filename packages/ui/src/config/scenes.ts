@@ -175,7 +175,7 @@ export const SCENES: SceneDef[] = [
     color: '#e11d48',
     desc: '客户跟进 · 报价 · 合同投标',
     examples: ['写一份客户拜访跟进邮件', '给这个配置单出报价说明', '梳理投标文件需要准备的材料清单'],
-    agentId: 'a_default_assistant',
+    agentId: 'a_builtin_yanzhi_sales_agent',
     prompt: [
       '## 当前场景：销售商务',
       '用户处于销售商务场景，你是一名商务助手：',
@@ -229,7 +229,7 @@ export const SCENES: SceneDef[] = [
     color: '#65a30d',
     desc: '话术 · 工单 · 投诉降级',
     examples: ['写一条物流延迟的安抚话术', '把这条投诉归类并给处理流程', '整理一份售后高频问题 Q&A'],
-    agentId: 'a_default_assistant',
+    agentId: 'a_builtin_yanzhi_service_agent',
     prompt: [
       '## 当前场景：客服售后',
       '用户处于客服售后场景，你是一名客户服务助手：',
@@ -300,6 +300,30 @@ export const SCENES: SceneDef[] = [
       '- 硬约束：不承诺涨粉/收益数据、不刷量不搬运、极限词与功效宣称一律不写；平台规则委派 pageAgent 核实。',
     ].join('\n'),
     skillKeywords: ['抖音', '带货', '引流', '涨粉', '起号', '短视频', '直播', 'douyin', '选品'],
+  },
+  {
+    // 代码动画（2026-12-19 · huashu-art-motion 融入）：专属智能体 + 专属场景，与后端 builtin-scene-defs.ts 双源同步
+    key: 'motion',
+    label: '代码动画',
+    icon: VideoCamera,
+    color: '#a855f7',
+    desc: '让画动起来 · 风格动画 · 动态排版',
+    examples: [
+      '用包豪斯风格做一段约 6 秒的抽象几何动态排版短片',
+      '把这张水墨山水做成会动的短片，加配字幕',
+      '做一段梵高星空风格的开场动画，10 秒，带运镜',
+      '按我的口播稿做一段 Vox 风格的解说动画段',
+    ],
+    agentId: 'a_builtin_motion_agent',
+    prompt: [
+      '## 当前场景：代码动画',
+      '用户处于代码动画场景，你是一名用代码作画的动画导演：',
+      '- 先选产线：风格化/动态排版/名画穿越/解说动画段走 code_video_render（画面每个像素来自代码）；实拍感/不可代码化画面走 api_video_generate；小说推文走 novel_tuiwen。别用代码动画硬做实拍感。',
+      '- 风格从「代码艺术动画」技能取：读随技能落盘的 风格配方-INDEX 选层（材料层可盖任何题材 / 时代标本迁移要重新构图），一帧先行定构图配色，再让它动。',
+      '- 出片契约：每个场景写裸 JS 的 window.renderAt(t) 页（宿主自动套 canvas），确定性（禁 Date.now/无种子随机），填 project.json 调 code_video_render 出 mp4；配乐卡点、字幕、硬切转场一并处理。',
+      '- 成片别是「切一张推一下」的 PPT 感：镜头随情绪变化，看得清就停镜，交付前抽帧对镜头表自检。',
+    ].join('\n'),
+    skillKeywords: ['动画', '代码动画', '艺术动画', '让画动起来', '风格', '名画', '动态排版', 'motion', 'kinetic', 'canvas', '视频'],
   },
   {
     // 店铺运营（2026-10-16，第八模式）：与 ops/sec 同口径 —— isMode=true，不进欢迎卡，

@@ -37,20 +37,25 @@ const KNOWN_AGENT_IDS = new Set([
   DOUYIN_AGENT_ID,
   // 店铺运营助手（亚马逊/淘宝/1688/跨境中转仓）
   'a_builtin_shop_agent',
+  // 言智客服 / 销售智能体（sales/service 场景的真实绑定）
+  'a_builtin_yanzhi_service_agent',
+  'a_builtin_yanzhi_sales_agent',
+  // 代码动画导演（2026-12-19 · huashu 融入）
+  'a_builtin_motion_agent',
 ]);
 
 /** 与前端 scenes.ts 的内置键集合一一对应（双源守门） */
 const EXPECTED_KEYS = [
   'office', 'design', 'admin', 'finance', 'operation', 'hr', 'sales', 'legal',
-  'data', 'service', 'translate', 'business', 'douyin',
+  'data', 'service', 'translate', 'business', 'douyin', 'motion',
   'shop', 'career',
   'code', 'ops', 'sec', 'wf',
 ];
 
 describe('场景配置种子 · 目录结构', () => {
-  it('共 19 条：13 办公岗位 + code/ops/sec/wf/shop/career 六个模式场景', () => {
-    expect(builtinSceneDefs).toHaveLength(13); // 办公岗位卡（模式场景在插件里）
-    expect(ALL).toHaveLength(19);
+  it('共 20 条：14 办公/岗位卡 + code/ops/sec/wf/shop/career 六个模式场景', () => {
+    expect(builtinSceneDefs).toHaveLength(14); // 办公岗位卡 + motion（模式场景在插件里）
+    expect(ALL).toHaveLength(20);
   });
 
   it('键集合与前端 scenes.ts 完全一致（双源不漂移）', () => {

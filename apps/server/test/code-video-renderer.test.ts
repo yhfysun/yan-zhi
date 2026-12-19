@@ -70,6 +70,14 @@ describe('场景页与 WebCodecs 脚本', () => {
     expect(script).toContain('await encoder.flush()');
   });
 
+  it('★ avc level 随分辨率自适应（1080p≥4.0、4K=5.0，否则整场景掉逐帧截图降级）', () => {
+    expect(buildSceneFrameScript({ width: 1280, height: 720, fps: 30, durationSec: 1 })).toContain('avc1.42001f');   // 720p → 3.1
+    expect(buildSceneFrameScript({ width: 1920, height: 1080, fps: 30, durationSec: 1 })).toContain('avc1.420028');  // 1080p → 4.0
+    expect(buildSceneFrameScript({ width: 3840, height: 2160, fps: 30, durationSec: 1 })).toContain('avc1.420032');  // 4K → 5.0
+    // 1080p 码率应随分辨率抬高（不再是写死的 8M）
+    expect(buildSceneFrameScript({ width: 1920, height: 1080, fps: 30, durationSec: 1 })).toContain('14000000');
+  });
+
   it('分片文件名带序号与场景 id', () => {
     expect(scenePartPath('/tmp/out', { id: 'intro', file: 'a.html', durationSec: 1 }, 2)).toMatch(/part-002-intro\.mp4$/);
   });

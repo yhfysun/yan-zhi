@@ -27,29 +27,34 @@ const KNOWN_AGENT_IDS = new Set([
   'a_builtin_business_agent',
   // 抖音运营助手（图文带货 + 引流共用一个智能体）
   'a_builtin_douyin_agent',
+  // 言智客服 / 销售智能体
+  'a_builtin_yanzhi_service_agent',
+  'a_builtin_yanzhi_sales_agent',
   // 店铺运营助手（亚马逊/淘宝/1688/跨境中转仓）
   'a_builtin_shop_agent',
+  // 代码动画导演（2026-12-19 · huashu 融入）
+  'a_builtin_motion_agent',
 ]);
 
 describe('场景目录完整性', () => {
-  it('SCENES 共 19 项：13 办公岗位 + code/ops/sec/wf/shop/career 六个模式场景', () => {
-    expect(SCENES).toHaveLength(19);
+  it('SCENES 共 20 项：14 办公/岗位卡 + code/ops/sec/wf/shop/career 六个模式场景', () => {
+    expect(SCENES).toHaveLength(20);
   });
 
-  it('WELCOME_SCENES 恰好 13 张，排除 code/ops/sec/wf', () => {
-    expect(WELCOME_SCENES).toHaveLength(13);
+  it('WELCOME_SCENES 恰好 14 张，排除 code/ops/sec/wf', () => {
+    expect(WELCOME_SCENES).toHaveLength(14);
     const keys = WELCOME_SCENES.map((s) => s.key);
     expect(keys).not.toContain('code');
     expect(keys).not.toContain('ops');
     expect(keys).not.toContain('sec');
     // 工作流场景是模式场景，不进欢迎卡轮播
     expect(keys).not.toContain('wf');
-    // 用户拍板的岗位集合（决策记录 #16：保留 10 张；后续新增 translate / business / douyin 三张）
+    // 用户拍板的岗位集合（决策记录 #16：保留 10 张；后续新增 translate / business / douyin / motion）
     expect(keys).toEqual(
       expect.arrayContaining([
         'office', 'design', 'admin', 'finance', 'operation',
         'hr', 'sales', 'legal', 'data', 'service',
-        'translate', 'business', 'douyin',
+        'translate', 'business', 'douyin', 'motion',
       ]),
     );
   });
