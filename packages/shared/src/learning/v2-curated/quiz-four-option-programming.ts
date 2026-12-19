@@ -1,11 +1,13 @@
 import type { LearningV2Practice } from '../v2-types.js';
 import { CPP_PERFORMANCE_COURSE_QUIZ } from './programming/quiz-cpp-performance.js';
 import { C_SYSTEMS_COURSE_QUIZ } from './programming/quiz-c-systems.js';
+import { EMBEDDED_COURSE_QUIZ, EMBEDDED_OPTION_ADDITIONS } from './programming/quiz-embedded-development.js';
 import type { CuratedCoursePlanPatchMap } from './types.js';
 
 type OptionAddition = readonly [questionIndex: number, option: string];
 
 const OPTION_ADDITIONS: Readonly<Record<string, readonly OptionAddition[]>> = {
+  ...EMBEDDED_OPTION_ADDITIONS,
   'C · 栈、堆、生命周期与未定义行为：自动存储、静态存储和动态分配': [
     [0, '三种存储期只影响变量命名作用域，与对象何时创建和销毁没有关系'],
     [2, '静态数组即使零初始化也保留在 data 段，因为编译器必须把每个 0 字节写入可执行文件'],
@@ -221,6 +223,7 @@ const OPTION_ADDITIONS: Readonly<Record<string, readonly OptionAddition[]>> = {
 const SOURCE_QUIZ: Readonly<Record<string, readonly LearningV2Practice[]>> = {
   ...C_SYSTEMS_COURSE_QUIZ,
   ...CPP_PERFORMANCE_COURSE_QUIZ,
+  ...EMBEDDED_COURSE_QUIZ,
 };
 
 function completeFourOptionQuiz(
