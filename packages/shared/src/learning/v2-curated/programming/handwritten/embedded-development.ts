@@ -657,3 +657,113 @@ export const HANDWRITTEN_EMBEDDED_M6_COURSES: readonly ProgrammingCourseSeed[] =
     ],
   },
 ];
+
+const P7 = '嵌入式开发：从板卡、C 与外设到 RTOS、OTA 与工业通信 · Wi-Fi、BLE、OTA 与联网可靠性';
+
+/** 模块7「Wi-Fi、BLE、OTA 与联网可靠性」手写教案，四门课正文互不相同。 */
+export const HANDWRITTEN_EMBEDDED_M7_COURSES: readonly ProgrammingCourseSeed[] = [
+  {
+    name: `${P7}：工具链与第一个程序`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 36,
+    prerequisite: '已完成 RTOS 基础；本模块引入无线联网与升级。',
+    goal: '让设备连上 Wi-Fi、跑通一次 HTTPS/MQTT 上报，理解配网、连接状态机与断线重连。',
+    guidedPractice: '用 ESP-IDF 扫描并连接一个 AP，拿到 IP 后向 broker 发一条消息；打印连接状态迁移与失败原因码。',
+    independentPractice: '实现断线自动重连与指数退避，验证路由器重启后设备能自行恢复上报。',
+    commonErrors: [
+      '配网只试一次、密码或频段(2.4G/5G)不对就一直连不上。',
+      '没有连接状态机，断线后既不重连也不通知上层。',
+      '重连用固定短间隔疯狂重试，加剧拥塞与耗电。',
+    ],
+    sourceRefs: [
+      'Espressif ESP-IDF Wi-Fi/BLE 文档。https://docs.espressif.com/projects/esp-idf/en/latest/esp32/',
+      'MQTT 官方协议说明。https://mqtt.org/',
+    ],
+    steps: [
+      ['先跑通扫描与关联', '联网第一步是扫描到目标 AP 并完成关联认证。注意多数 MCU 只支持 2.4GHz，频段/密码/加密方式错就关联失败，先打印状态与原因码。', '关联是联网第一关'],
+      ['拿到 IP 再谈上层协议', '关联成功不等于能通信，还要 DHCP 拿到 IP、DNS 解析。分层验证：链路、IP、端口、应用协议，逐层确认哪一环断了。', '分层定位连通性'],
+      ['连接状态机与事件回调', '把"断开→连接→获取IP→已连"做成状态机，Wi-Fi 事件回调驱动迁移，并把状态暴露给上层，别用散落的 if 判断连接与否。', '状态机管理连接'],
+      ['断线重连与指数退避', '掉线要自动重连，但用指数退避+抖动避免风暴式重试。重连成功要复位上层会话(如重新订阅 MQTT)。', '退避重连防拥塞'],
+      ['记录可观测的连接质量', '统计 RSSI、重连次数、发送失败与延迟。现场"偶尔连不上/掉线"靠这些指标定位，而非用户口述。', '联网质量要可观测'],
+    ],
+  },
+  {
+    name: `${P7}：内存、ABI 与运行时`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 38,
+    prerequisite: '已完成"工具链与第一个程序"，能连网。',
+    goal: '理解联网协议栈的缓冲、TLS 内存开销与凭据存储，避免资源耗尽与密钥泄露。',
+    guidedPractice: '估算一次 HTTPS 请求的 RAM 峰值(TLS 握手缓冲)，对比明文 MQTT；把设备密钥放进受保护存储而非源码明文。',
+    independentPractice: '为一个低内存设备在 TLS 与预共享密钥(PSK)之间做取舍，说明安全性与资源的权衡。',
+    commonErrors: [
+      '把设备密钥/证书私钥硬编码进源码或明文固件。',
+      '低估 TLS 握手缓冲，握手时 RAM 峰值直接 OOM。',
+      '发送队列无上限，网络卡顿时待发数据撑爆内存。',
+    ],
+    sourceRefs: [
+      'Espressif ESP-IDF(网络与 mbedTLS)。https://docs.espressif.com/projects/esp-idf/en/latest/esp32/',
+      'MQTT 官方协议说明。https://mqtt.org/',
+    ],
+    steps: [
+      ['TLS 的内存代价', 'TLS 握手要分配较大的缓冲与密码运算上下文，是嵌入式 RAM 峰值大户。低内存设备要评估是否用 TLS、PSK 或轻量加密。', '握手吃 RAM 要预算'],
+      ['凭据安全存储', '密钥、证书私钥、token 绝不能明文进源码/固件。用受保护分区、eFuse 或安全元素存放，更新时也不落明文。', '密钥不进明文固件'],
+      ['发送缓冲要有上限', '网络不通时待发数据会堆积，必须给队列设上限并定义溢出策略(丢弃最旧/背压)，否则内存耗尽崩溃。', '缓冲上限防耗尽'],
+      ['收发缓冲复用与生命周期', 'socket/HTTP 请求的缓冲要明确谁分配谁释放，避免每请求 malloc 造成碎片。用连接池或固定缓冲更稳。', '缓冲生命周期清晰'],
+      ['超时与资源回收', '所有网络操作都要超时，失败要关闭连接、释放缓冲。漏关会耗尽 socket/内存，越跑越糟。', '超时+必回收'],
+    ],
+  },
+  {
+    name: `${P7}：系统接口与调试`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 40,
+    prerequisite: '已完成"内存、ABI 与运行时"，理解联网资源约束。',
+    goal: '会用抓包、日志与状态码定位联网故障：连不上、频繁掉线、TLS 握手失败、MQTT 收不到。',
+    guidedPractice: '用抓包工具看 TLS 握手在哪一步失败(证书/时间/算法)，用 MQTT 订阅端确认 QoS 与主题匹配。',
+    independentPractice: '构造"设备时间未同步导致证书校验失败"的场景，说明如何用 SNTP/RTC 修复。',
+    commonErrors: [
+      'TLS 握手失败只说"连不上"，不看是证书、时间还是密码套件问题。',
+      'MQTT 收不到消息却漏查主题、QoS、retain 与 clientId 冲突。',
+      '设备时钟没同步，证书有效期校验直接失败。',
+    ],
+    sourceRefs: [
+      'Espressif ESP-IDF Wi-Fi/BLE 文档。https://docs.espressif.com/projects/esp-idf/en/latest/esp32/',
+      'MQTT 官方协议说明。https://mqtt.org/',
+    ],
+    steps: [
+      ['分层抓包定位断点', '从物理关联、IP/DHCP、TCP、TLS 到应用协议分层看，确定断在哪层。抓包比在设备里加 print 更快定位握手/证书问题。', '分层抓包定位'],
+      ['TLS 失败看握手细节', '握手失败常见于证书链、有效期(设备时间错)、SNI、密码套件不匹配。看 ClientHello/Alert 才能确定，而非笼统"连接失败"。', '握手细节定因'],
+      ['MQTT 收不到的清单排查', '核对主题通配、QoS、retain、clean session、clientId 是否冲突、是否被 broker 踢。逐项排除比瞎猜快。', '按清单排查订阅'],
+      ['掉线要抓事件序列', '频繁掉线要看是信号弱、IP 冲突、broker 主动断还是心跳超时。记录事件与 RSSI 时间序列，找规律。', '事件序列找规律'],
+      ['用可控环境复现', '弱信号、断网、时钟漂移等可用受控手段模拟，把偶发联网故障变可复现，才能验证修复真的有效。', '受控复现再修'],
+    ],
+  },
+  {
+    name: `${P7}：性能、安全与交付`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 42,
+    prerequisite: '已完成前三门，联网与排障能力具备。',
+    goal: '设计可靠的 OTA 与安全升级、控制联网功耗与带宽，并把联网固件可靠交付。',
+    guidedPractice: '实现一次带版本校验与回滚的 OTA：下载→校验签名→写备用分区→切换→上电自检失败则回退，演练断电场景。',
+    independentPractice: '为一个电池设备设计联网占空比(何时连、何时睡)与重试策略，估算平均电流与上报延迟。',
+    commonErrors: [
+      'OTA 不校验签名/完整性，被伪造固件刷入。',
+      '下载中断或掉电后无回滚，设备变砖。',
+      '为保连接让 Wi-Fi 常开，电池设备几天就没电。',
+    ],
+    sourceRefs: [
+      'Espressif ESP-IDF OTA/分区表文档。https://docs.espressif.com/projects/esp-idf/en/latest/esp32/',
+      'MQTT 官方协议说明。https://mqtt.org/',
+    ],
+    steps: [
+      ['OTA 必须校验与可回滚', '新固件下载后验签名与 CRC 才切换，保留旧分区，上电自检失败自动回退。缺任一都可能变砖或被植入恶意固件。', '验签+回滚是底线'],
+      ['断电/断网中途安全', '升级过程要能在任意时刻断电而不损坏当前可用固件(写备用分区而非覆盖运行分区)。用分区表与掉电测试验证。', '中途断电不致命'],
+      ['联网占空比与功耗', '电池设备靠"平时睡、定时醒、传完再睡"控制平均电流。评估上报频率与延迟需求，权衡连接保持与省电。', '按需求定占空比'],
+      ['带宽与重试预算', '弱网下重传会放大流量与耗时。设合理超时、退避与数据压缩/增量上报，避免风暴重试拖垮电池与网络。', '退避+增量控带宽'],
+      ['交付含升级演练', '发布前演练完整 OTA 升级与回滚、版本兼容、密钥轮换，并记录失败恢复路径。联网固件的可靠性靠演练证明。', '交付前演练升级'],
+    ],
+  },
+];
