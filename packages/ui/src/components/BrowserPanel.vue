@@ -112,16 +112,8 @@
         </div>
       </div>
 
-      <!-- 页面缩放 -->
-      <div class="zoom-group">
-        <button class="nav-btn" @click="zoomOut" title="缩小">
-          <el-icon :size="18"><ZoomOut /></el-icon>
-        </button>
-        <button class="zoom-label" @click="resetZoom" title="重置缩放">{{ Math.round(pageZoom * 100) }}%</button>
-        <button class="nav-btn" @click="zoomIn" title="放大">
-          <el-icon :size="18"><ZoomIn /></el-icon>
-        </button>
-      </div>
+      <!-- 页面缩放：不再常驻工具栏（对齐 Chrome）。缩放入口收进「⋮ 更多」菜单；
+           任何缩放变化（菜单 / Ctrl+滚轮 / Ctrl +加/减/0）都会短暂弹出 ZoomBubble 浮窗（见下方）。 -->
 
       <span class="toolbar-sep"></span>
 
@@ -218,6 +210,13 @@
             <el-dropdown-item v-if="!extensionsHidden" command="extensions">扩展管理</el-dropdown-item>
             <el-dropdown-item command="bookmarks" divided>收藏夹 ({{ bookmarkTotal }})</el-dropdown-item>
             <el-dropdown-item command="toggleBookmarksBar">{{ showBookmarksBar ? '隐藏收藏栏' : '显示收藏栏' }}</el-dropdown-item>
+            <!-- 缩放（对齐 Chrome：从工具栏移到这里；当前非 100% 时标题带百分比） -->
+            <el-dropdown-item command="zoom-in" divided>放大　<span class="menu-kbd">Ctrl +</span></el-dropdown-item>
+            <el-dropdown-item command="zoom-out">缩小　<span class="menu-kbd">Ctrl −</span></el-dropdown-item>
+            <el-dropdown-item command="zoom-reset" :disabled="Math.round(pageZoom * 100) === 100">
+              {{ Math.round(pageZoom * 100) === 100 ? '重置缩放' : `重置缩放（当前 ${Math.round(pageZoom * 100)}%）` }}
+              <span class="menu-kbd">Ctrl 0</span>
+            </el-dropdown-item>
           </el-dropdown-menu>
         </template>
       </el-dropdown>
@@ -235,6 +234,29 @@
           <svg viewBox="0 0 24 24" width="16" height="16"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>
         </button>
       </div>
+
+      <!-- ZoomBubble（对齐 Chrome）：仅在缩放≠100% 或刚发生缩放变化时短暂出现，几秒自动收起。
+           悬停其上保持不消失（便于连点 +/-），移出后重新计时。锚定工具栏下缘。 -->
+      <transition name="zb-fade">
+        <div
+          v-if="zoomBubbleVisible"
+          class="zoom-bubble"
+          role="group"
+          aria-label="页面缩放"
+          @mouseenter="holdZoomBubble"
+          @mouseleave="scheduleZoomBubbleHide"
+        >
+          <button class="zb-btn" @click="zoomOut" title="缩小 (Ctrl −)">
+            <svg viewBox="0 0 24 24" width="16" height="16"><path d="M5 12h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+          </button>
+          <button class="zb-pct" @click="resetZoom" title="重置为 100% (Ctrl 0)">{{ Math.round(pageZoom * 100) }}%</button>
+          <button class="zb-btn" @click="zoomIn" title="放大 (Ctrl +)">
+            <svg viewBox="0 0 24 24" width="16" height="16"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round"/></svg>
+          </button>
+          <span class="zb-sep"></span>
+          <button class="zb-reset" :disabled="Math.round(pageZoom * 100) === 100" @click="resetZoom">重置</button>
+        </div>
+      </transition>
     </div>
 
     <!-- P1a: Chrome 镜像状态条（当前身份为 chrome 引擎时显示） -->
@@ -678,7 +700,7 @@
 import { ref, computed, onMounted, onUnmounted, watch, nextTick, type Ref } from 'vue';
 import { storeToRefs } from 'pinia';
 import { ElMessage } from 'element-plus';
-import { ZoomIn, ZoomOut, CircleCheck, CircleClose, Loading, List, Refresh } from '@element-plus/icons-vue';
+import { CircleCheck, CircleClose, Loading, List, Refresh } from '@element-plus/icons-vue';
 import { usePlatformStore } from '../stores/platform';
 import { useChatStore } from '../stores/chat';
 import { useBrowserStore, claimPopup, type BrowserLoadError, type BrowserTab } from '../stores/browser';
@@ -1125,6 +1147,14 @@ function onShellKeydown(e: KeyboardEvent) {
     e.stopPropagation();
     browserExpanded.value = false;
     chatStore.browserUserDismissed = true;
+    return;
+  }
+  // 缩放快捷键（对齐 Chrome）：Ctrl/⌘ + (=|+) / - / 0。
+  // 注意：焦点在地址栏/输入框时也允许，因为这是浏览器级命令、非文本编辑。
+  if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+    if (e.key === '=' || e.key === '+') { e.preventDefault(); zoomIn(); return; }
+    if (e.key === '-' || e.key === '_') { e.preventDefault(); zoomOut(); return; }
+    if (e.key === '0') { e.preventDefault(); resetZoom(); return; }
   }
 }
 function onStopTask() { chatStore.stop(); }
@@ -1662,6 +1692,20 @@ function applyZoom() {
 function zoomIn() { pageZoom.value = Math.min(3, +(pageZoom.value + 0.1).toFixed(2)); applyZoom(); }
 function zoomOut() { pageZoom.value = Math.max(0.3, +(pageZoom.value - 0.1).toFixed(2)); applyZoom(); }
 function resetZoom() { pageZoom.value = 1; applyZoom(); }
+
+// ── ZoomBubble（对齐 Chrome）：缩放≠100% 或刚变化时短暂浮窗，2s 自动收；悬停保持；回到 100% 立即隐藏。──
+const zoomBubbleVisible = ref(false);
+let zbTimer: ReturnType<typeof setTimeout> | null = null;
+function holdZoomBubble() { if (zbTimer) { clearTimeout(zbTimer); zbTimer = null; } }
+function scheduleZoomBubbleHide() {
+  if (zbTimer) clearTimeout(zbTimer);
+  zbTimer = setTimeout(() => { zoomBubbleVisible.value = false; zbTimer = null; }, 2000);
+}
+function showZoomBubble() { holdZoomBubble(); zoomBubbleVisible.value = true; scheduleZoomBubbleHide(); }
+watch(pageZoom, (v) => {
+  if (Math.round(v * 100) === 100) { holdZoomBubble(); zoomBubbleVisible.value = false; }
+  else showZoomBubble();
+});
 
 /** 用系统默认浏览器（桌面端）或新标签页（Web 端）打开当前地址，原生预览，非 iframe/弹窗 */
 function openExternal() {
@@ -3588,6 +3632,9 @@ function onMenuCommand(cmd: string) {
   else if (cmd === 'annotation') toggleAnnotation();
   else if (cmd === 'annotStyle') startAnnotationMode('style');
   else if (cmd === 'external') openExternal();
+  else if (cmd === 'zoom-in') zoomIn();
+  else if (cmd === 'zoom-out') zoomOut();
+  else if (cmd === 'zoom-reset') resetZoom();
 }
 
 onMounted(async () => {
@@ -4368,6 +4415,7 @@ onUnmounted(() => {
 
 /* Chrome 风格工具栏 */
 .browser-toolbar {
+  position: relative;
   display: flex; align-items: center; gap: 4px;
   /* ★ 窄面板（右侧栏 ~400px）放不下时**换行**，而不是被 overflow:hidden 裁掉右缘：
      控件合计宽度远超面板时，用户会看不到「全屏 / 更多」等右侧入口。 */
@@ -4451,17 +4499,41 @@ onUnmounted(() => {
 .omnibox-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .omnibox-host { flex-shrink: 0; font-size: 11px; color: var(--el-text-color-secondary); max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* 页面缩放组 */
-.zoom-group { display: flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.zoom-label {
-  min-width: 48px; height: 28px; padding: 0 6px;
-  border: none; background: transparent; border-radius: 8px;
-  color: var(--el-text-color-regular, #5f6368); cursor: pointer;
-  font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap;
-  transition: background 0.15s;
+/* ZoomBubble：缩放浮窗（对齐 Chrome）。锚定工具栏下缘右侧，浮在内容之上。 */
+.zoom-bubble {
+  position: absolute; z-index: 70;
+  top: calc(100% + 6px); right: 10px;   /* 工具栏为 relative 锚点 */
+  display: flex; align-items: center; gap: 2px;
+  height: 34px; padding: 3px 6px;
+  background: var(--el-bg-color-overlay, #fff);
+  border: 1px solid var(--el-border-color, #dadce0);
+  border-radius: 10px;
+  box-shadow: 0 6px 20px rgba(0,0,0,0.18);
+  font-variant-numeric: tabular-nums;
 }
-.zoom-label:hover { background: rgba(0,0,0,0.08); }
-[data-theme="dark"] .zoom-label:hover { background: rgba(255,255,255,0.1); }
+.zoom-bubble .zb-btn,
+.zoom-bubble .zb-pct,
+.zoom-bubble .zb-reset {
+  border: none; background: transparent; cursor: pointer;
+  color: var(--el-text-color-regular, #5f6368);
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background 0.15s, color 0.15s;
+}
+.zoom-bubble .zb-btn { width: 26px; height: 26px; border-radius: 50%; }
+.zoom-bubble .zb-btn:hover:not(:disabled) { background: rgba(0,0,0,0.08); }
+.zoom-bubble .zb-pct { min-width: 46px; height: 26px; border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--el-text-color-primary, #202124); }
+.zoom-bubble .zb-pct:hover { background: rgba(0,0,0,0.06); }
+.zoom-bubble .zb-sep { width: 1px; height: 18px; margin: 0 2px; background: var(--el-border-color, #e0e0e0); }
+.zoom-bubble .zb-reset { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; color: var(--el-color-primary); }
+.zoom-bubble .zb-reset:hover:not(:disabled) { background: color-mix(in srgb, var(--el-color-primary) 12%, transparent); }
+.zoom-bubble .zb-reset:disabled { opacity: 0.4; cursor: default; }
+[data-theme="dark"] .zoom-bubble .zb-btn:hover:not(:disabled),
+[data-theme="dark"] .zoom-bubble .zb-pct:hover { background: rgba(255,255,255,0.1); }
+/* 进出场淡入淡出（不动 width/height，符合动效规范） */
+.zb-fade-enter-active, .zb-fade-leave-active { transition: opacity 0.18s ease, transform 0.18s ease; }
+.zb-fade-enter-from, .zb-fade-leave-to { opacity: 0; transform: translateY(-4px); }
+/* 「更多」菜单里快捷键提示的弱化样式 */
+.menu-kbd { float: right; margin-left: 16px; font-size: 11px; color: var(--el-text-color-secondary); font-family: var(--font-mono, monospace); }
 
 /* 收藏夹栏 */
 .bookmarks-bar {
