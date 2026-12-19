@@ -218,6 +218,116 @@ export const HANDWRITTEN_EMBEDDED_M2_COURSES: readonly ProgrammingCourseSeed[] =
   },
 ];
 
+const P4 = '嵌入式开发：从板卡、C 与外设到 RTOS、OTA 与工业通信 · UART、I2C、SPI、CAN 与外设';
+
+/** 模块4「UART、I2C、SPI、CAN 与外设」手写教案，四门课正文互不相同。 */
+export const HANDWRITTEN_EMBEDDED_M4_COURSES: readonly ProgrammingCourseSeed[] = [
+  {
+    name: `${P4}：工具链与第一个程序`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 36,
+    prerequisite: '已完成定时器/ADC 模块；本模块学习外设总线通信。',
+    goal: '用 UART 与上位机收发数据、用 I2C 读一个传感器，理解波特率、时钟、引脚与上拉这些"通不通"的前提。',
+    guidedPractice: '配一路 UART 以固定波特率向 PC 回显，接一个 I2C 器件先读它的 WHO_AM_I 寄存器验证通信，记录 SCL/SDA 与上拉。',
+    independentPractice: '换一颗 I2C 传感器，仅凭手册完成初始化并读出有效数据，说明地址、时序与上拉如何影响成败。',
+    commonErrors: [
+      '波特率与实际时钟不匹配(时钟树假设错)，收到乱码。',
+      'I2C 忘了上拉电阻或地址(7/8 位)写错，读不到器件。',
+      '共地没接好，串口/I2C 电平参考不一致导致通信失败。',
+    ],
+    sourceRefs: [
+      'Espressif ESP32-S3 Technical Reference Manual。https://www.espressif.com/en/support/document-downloads',
+      'SparkFun I2C/UART 总线教程。https://learn.sparkfun.com/tutorials',
+    ],
+    steps: [
+      ['先对齐时钟与波特率', 'UART 波特率由外设时钟分频得到，若时钟树与假设不符，实际波特率偏差就收到乱码。先确认源时钟、算出分频，再用逻辑分析仪量一位宽度核对。', '波特率源于正确时钟'],
+      ['接好电气与共地', '串口/I2C 要求收发双方共地、电平兼容(3.3V/5V)。I2C 的 SCL/SDA 需上拉电阻才能形成高电平，缺上拉总线永远拉不高。', '共地与上拉是前提'],
+      ['用 WHO_AM_I 验证 I2C', '多数 I2C 器件有器件 ID 寄存器。先读它确认地址、时序与总线正常，再谈读业务数据——这是快速判断"通没通"的标准手段。', '先读 ID 再读数据'],
+      ['收发与缓冲设计', 'UART 用中断或 DMA 收发，配环形缓冲避免丢字节；注意帧边界与超时，别假设一次中断就收到完整一帧。', '中断/DMA+环形缓冲'],
+      ['记录配置与实测', '把波特率、数据位、校验、停止位、I2C 地址与频率、上拉阻值写进文档，并附一次成功收发证据，便于复现与排错。', '配置留痕可复现'],
+    ],
+  },
+  {
+    name: `${P4}：内存、ABI 与运行时`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 38,
+    prerequisite: '已完成"工具链与第一个程序"，UART/I2C 能通。',
+    goal: '理解总线数据在内存中的收发缓冲、字节序与协议打包，避免解析越界与错位。',
+    guidedPractice: '为一条自定义 UART 帧写解析状态机(帧头/长度/载荷/CRC)，用越界长度做输入验证它不会写爆缓冲。',
+    independentPractice: '把一个多字节传感器值按大端解析，与设备手册字节顺序核对，说明为何不能直接 memcpy 结构体。',
+    commonErrors: [
+      '收到长度字段就照它 memcpy，恶意/损坏长度导致缓冲区溢出。',
+      '假设字节序与设备一致，多字节值解析高低位颠倒。',
+      '在中断里往大缓冲拷贝又无保护，与主循环读写竞争撕裂。',
+    ],
+    sourceRefs: [
+      'C 标准与嵌入式内存模型参考。https://en.cppreference.com/w/c',
+      'SparkFun 通信协议教程。https://learn.sparkfun.com/tutorials',
+    ],
+    steps: [
+      ['收发缓冲的生命周期', 'ISR 把收到的字节写入环形缓冲，主循环取出解析。要明确缓冲大小、读写指针归属，避免 ISR 与主循环同时改同一状态造成竞争。', '环形缓冲隔离收发'],
+      ['长度字段必须校验', '协议里的长度/索引字段是外部输入，解析前先与缓冲上限比较，非法即丢弃并计数，绝不能拿它直接决定 memcpy 大小。', '校验外部长度'],
+      ['字节序与显式打包', '跨设备传多字节值要按约定字节序逐字节组装/拆解，别依赖结构体内存布局(受对齐与 ABI 影响)。显式序列化最稳。', '显式序列化避免错位'],
+      ['CRC 校验完整性', '帧尾放 CRC，接收端先验 CRC 再采信载荷，能挡住噪声导致的错误数据。校验失败要丢弃并统计，而非硬解析。', 'CRC 保数据完整'],
+      ['并发访问的保护', '被 ISR 与主循环共享的缓冲/状态需临界区或单生产者-单消费者无锁结构保护，防止撕裂或指针错乱。', '共享状态要保护'],
+    ],
+  },
+  {
+    name: `${P4}：系统接口与调试`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 40,
+    prerequisite: '已完成"内存、ABI 与运行时"，理解缓冲与协议解析。',
+    goal: '会用逻辑分析仪抓总线波形，定位 I2C 无 ACK、SPI 时序错、CAN 错误帧等典型通信故障。',
+    guidedPractice: '用逻辑分析仪解码一次 I2C 读写，看地址、R/W 位与 ACK/NACK；若从机无 ACK，排查地址、上拉、供电与使能。',
+    independentPractice: '抓 SPI 波形核对 CPOL/CPHA 模式与片选时序，说明采样沿选错会读到什么现象。',
+    commonErrors: [
+      'I2C 无 ACK 只怪代码，忽略地址、上拉、从机供电或复位问题。',
+      'SPI 的 CPOL/CPHA 与从机不符，数据整体错位一位或全错。',
+      'CAN 波特率或位时序不匹配，总线上全是错误帧。',
+    ],
+    sourceRefs: [
+      'SparkFun I2C/SPI 总线教程。https://learn.sparkfun.com/tutorials',
+      'Espressif ESP32-S3 Technical Reference Manual。https://www.espressif.com/en/support/document-downloads',
+    ],
+    steps: [
+      ['用协议解码看总线', '逻辑分析仪的 I2C/SPI/CAN 解码能直接显示地址、数据与 ACK。先确认物理层波形干净，再看协议层交互，比在代码里加 print 更快定位。', '波形+协议解码定位'],
+      ['I2C 无 ACK 的分层排查', '从物理(上拉、共地、供电)、地址(7 位/8 位、读写位)、时序(速率过高)逐层查。无 ACK 多数是硬件或地址问题，不是应用逻辑。', '无 ACK 先查硬件地址'],
+      ['SPI 模式与时序核对', 'CPOL/CPHA 决定时钟空闲电平与采样沿，主从必须一致。片选、时钟频率过高也会让从机读错。用波形核对模式。', 'CPOL/CPHA 主从一致'],
+      ['CAN 位时序与错误帧', 'CAN 通信双方波特率与采样点要对齐，终端电阻缺失或速率不匹配会产生错误帧、节点进入 error passive/bus-off。用示波器看显性/隐性电平。', '位时序与终端匹配'],
+      ['注入错误验证鲁棒', '故意拔线、给错地址、制造噪声，验证驱动会超时重试或报错而非死等。通信健壮性靠故障注入验证。', '故障注入验鲁棒'],
+    ],
+  },
+  {
+    name: `${P4}：性能、安全与交付`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 42,
+    prerequisite: '已完成前三门，能收发并调试总线。',
+    goal: '评估总线带宽与实时占用，设计可靠的多设备通信，并把外设功能安全交付。',
+    guidedPractice: '估算某 I2C 传感器在给定速率下的单次读耗时与每秒可采样次数，判断是否满足应用刷新率，不足则提高速率或改 DMA。',
+    independentPractice: '为一个多从机 I2C 总线设计地址规划、上拉取值与总线仲裁/异常处理，说明容量与速率的权衡。',
+    commonErrors: [
+      '在实时路径里做长阻塞 I2C 读，拖垮主循环时序。',
+      'I2C 上拉阻值过小灌电流超限或过大导致高速沿变差。',
+      '多从机地址冲突或总线电容过大，通信偶发失败却难复现。',
+    ],
+    sourceRefs: [
+      'SparkFun I2C 总线设计教程。https://learn.sparkfun.com/tutorials',
+      'Espressif ESP32-S3 Technical Reference Manual。https://www.espressif.com/en/support/document-downloads',
+    ],
+    steps: [
+      ['算带宽与占用', '总线速率×协议开销决定有效吞吐与单次事务耗时。评估采样率需求是否被满足，必要时用 DMA、提高速率或分散到空闲时段。', '吞吐与占用要算清'],
+      ['别让总线阻塞实时路径', 'I2C/SPI 事务可能耗时或卡住(从机拉低时钟)。实时路径用非阻塞状态机或 DMA，设置超时，避免一次通信拖垮整个循环。', '非阻塞+超时'],
+      ['上拉与总线电容权衡', 'I2C 上拉越小上升沿越陡可跑更高速度，但灌电流大；总线电容过大会限制速率。按器件数与线长选阻值。', '上拉与电容权衡'],
+      ['地址规划与冲突防范', '多从机要核对 7 位地址不冲突、可配置引脚接法正确，并在初始化时扫描/校验，避免上线才发现两个器件同址。', '地址规划先校验'],
+      ['交付做长期稳定性验证', '长时间连续通信并统计错误率、丢包与重试，覆盖温漂与供电波动。通信可靠性靠长跑数据，不是几次成功。', '长跑统计错误率'],
+    ],
+  },
+];
+
 const P3 = '嵌入式开发：从板卡、C 与外设到 RTOS、OTA 与工业通信 · 中断、定时器、PWM 与 ADC';
 
 /** 模块3「中断、定时器、PWM 与 ADC」手写教案，四门课正文互不相同。 */
