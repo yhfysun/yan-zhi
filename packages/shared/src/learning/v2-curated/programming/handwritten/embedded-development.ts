@@ -107,3 +107,113 @@ export const HANDWRITTEN_EMBEDDED_M1_COURSES: readonly ProgrammingCourseSeed[] =
     ],
   },
 ];
+
+const P2 = '嵌入式开发：从板卡、C 与外设到 RTOS、OTA 与工业通信 · C 语言、内存、寄存器与 GPIO';
+
+/** 模块2「C 语言、内存、寄存器与 GPIO」手写教案，四门课正文互不相同。 */
+export const HANDWRITTEN_EMBEDDED_M2_COURSES: readonly ProgrammingCourseSeed[] = [
+  {
+    name: `${P2}：工具链与第一个程序`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 36,
+    prerequisite: '已能编译烧录点灯工程；本模块聚焦 C 语言与寄存器级 GPIO 控制。',
+    goal: '用 C 直接操作 GPIO 寄存器点灯，理解指针、volatile 与存储器映射如何落到具体地址。',
+    guidedPractice: '查芯片手册找到某 GPIO 的输出数据寄存器地址与位定义，写 `*(volatile uint32_t *)addr |= (1U<<n)` 翻转引脚，与 HAL 库写法对照。',
+    independentPractice: '不查现成例程，仅凭手册为一个新引脚写初始化+翻转，说明每个寄存器位的作用。',
+    commonErrors: [
+      '忘了先使能该 GPIO 外设时钟，寄存器写了也不生效。',
+      '用普通指针而非 volatile，编译器把重复读优化掉。',
+      '把 |= 写成 =，误清零了同一端口其他引脚。',
+    ],
+    sourceRefs: [
+      'Espressif ESP32-S3 Technical Reference Manual. https://www.espressif.com/en/support/document-downloads',
+      'ARM Cortex-M Devices Firmware(寄存器访问惯例). https://developer.arm.com/documentation',
+    ],
+    steps: [
+      ['从手册定位寄存器地址', '外设寄存器在存储器映射里有固定基址加偏移。先在数据手册找到该 GPIO 的基址、方向/输出/输入寄存器偏移与位含义，把"要点第几号引脚"翻译成"改哪个地址的哪一位"。', '地址=基址+偏移+位'],
+      ['用 volatile 指针读写寄存器', '把地址转成 `volatile uint32_t *` 再读写，确保每次访问都真正打到硬件。volatile 不保证原子，只保证不被优化，这是寄存器操作的第一步。', 'volatile 管可见性不管原子'],
+      ['置位/清位只动目标引脚', '置位用 `REG |= (1U<<n)`、清位用 `REG &= ~(1U<<n)`，都是读改写，保留同端口其他位；千万别用 `=` 直接赋值把别的引脚一起改掉。', '读改写保留其他位'],
+      ['先开时钟再操作外设', '多数 MCU 外设时钟默认关闭，需先置位 RCC/系统时钟寄存器使能该 GPIO 模块，否则寄存器写入无效。这是"配了却没反应"的头号原因。', '外设时钟必须先使能'],
+      ['与 HAL 写法对照理解', '同一件事 HAL 的 `digitalWrite` 底层就是这些寄存器操作。先手写寄存器理解机制，再回到 HAL 提高生产力，知道抽象层替你做了什么。', '先懂底层再用抽象'],
+    ],
+  },
+  {
+    name: `${P2}：内存、ABI 与运行时`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 38,
+    prerequisite: '已完成"工具链与第一个程序"，能读写 GPIO 寄存器。',
+    goal: '理解指针与数组、结构体在内存中的真实布局，以及 const、volatile、对齐在嵌入式下的含义与陷阱。',
+    guidedPractice: '写一个含 char 与 uint32_t 的结构体，打印 sizeof 与各成员 offsetof，解释填充；再把它映射到一段缓冲区观察字节序。',
+    independentPractice: '设计一个通信帧结构体，用显式打包函数而非直接 memcpy 结构体，说明为何跨机传输不能依赖结构体内存布局。',
+    commonErrors: [
+      '直接把含对齐填充的结构体 memcpy 到对端解析，因字节序/填充不同而错乱。',
+      '以为指针加减与字节数等价，忽略 sizeof 元素导致越界。',
+      '把 const 指针指向的寄存器区当只读，忘了 volatile 才管硬件可见性。',
+    ],
+    sourceRefs: [
+      'C 标准与嵌入式内存模型参考。https://en.cppreference.com/w/c',
+      'GNU Arm Embedded Toolchain。https://developer.arm.com/tools-and-software/open-source-software/developer-tools/gnu-toolchain',
+    ],
+    steps: [
+      ['指针即地址，算术按元素', '指针保存内存地址，`p+1` 前进的是 sizeof(*p) 字节而非 1 字节。数组名退化为指针后丢失长度信息，越界全靠自律，这是嵌入式常见的踩雷点。', '指针算术按元素宽度'],
+      ['结构体布局与填充', '编译器为满足对齐在成员间插 padding，sizeof 常大于字段之和。用 offsetof 实测，理解为何协议解析要显式序列化而非照搬内存布局。', '对齐导致 sizeof 变大'],
+      ['const 与 volatile 各司其职', 'const 约束"程序不改"，volatile 约束"编译器别缓存/优化掉"。操作硬件寄存器要 volatile；把配置表放 Flash 用 const；两者语义正交，别混用。', 'const 与 volatile 正交'],
+      ['字节序与对齐访问陷阱', '多字节整数在小端/大端机器上字节顺序不同，跨设备通信要约定线上格式。某些架构禁止非对齐访问，直接强转会触发 HardFault。', '线上格式要显式约定'],
+      ['用实验看清内存', '打印变量地址、sizeof、成员偏移，并故意越界写观察相邻变量变化。用可见证据建立对内存布局的直觉，比背规则可靠。', '用证据建立内存直觉'],
+    ],
+  },
+  {
+    name: `${P2}：系统接口与调试`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 40,
+    prerequisite: '已完成"内存、ABI 与运行时"；备有万用表或逻辑分析仪更佳。',
+    goal: '会用最小实验验证 GPIO 配置是否生效，定位"配了寄存器却没反应"的常见根因。',
+    guidedPractice: '写一个引脚翻转循环，用逻辑分析仪量频率是否与代码一致；若不符，逐步排查时钟分频、引脚复用与寄存器位。',
+    independentPractice: '给一个"外部中断不触发"的现象列出至少三种可能根因，并各设计一个能证伪/证实的最小实验。',
+    commonErrors: [
+      '引脚被复用为其他外设(如 UART)却当普通 GPIO 用，配置无效。',
+      '中断优先级或 NVIC 未使能，边沿来了也不进 ISR。',
+      '没消抖就把机械按键抖动当成多次有效触发。',
+    ],
+    sourceRefs: [
+      'Espressif ESP32-S3 Technical Reference Manual. https://www.espressif.com/en/support/document-downloads',
+      'ARM Cortex-M 中断与 NVIC 参考。https://developer.arm.com/documentation',
+    ],
+    steps: [
+      ['先确认引脚未被复用', '很多引脚上电默认是下载口或外设功能。用 GPIO 前要先切到 GPIO 模式并解除复用，否则你写的寄存器位根本不是控制该引脚。', '先解除引脚复用'],
+      ['用仪器看真实波形', '代码说"翻转"不代表引脚真的按预期频率翻转。逻辑分析仪量实际波形，对比理论值，能立刻暴露时钟分频、寄存器位或复用配置错误。', '以实测波形为准'],
+      ['中断不来的分层排查', '外部中断要同时满足：引脚配置为中断模式、NVIC 对应 IRQ 使能、优先级允许、边沿/电平触发设置正确、且中断标志被清除。逐层核对，别只改一处。', '中断需逐层核对'],
+      ['按键抖动与去抖', '机械按键闭合会抖动数毫秒，直接读会误判多次。用硬件 RC 或软件延时/状态机去抖，并区分"按下事件"与"按住电平"。', '区分事件与电平'],
+      ['把现象写成可复现用例', '定位接口问题时，固定输入、记录预期与实际、只改一个变量复测。把"有时好有时坏"变成可稳定复现的最小用例，才谈得上修对。', '先稳定复现再修'],
+    ],
+  },
+  {
+    name: `${P2}：性能、安全与交付`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 42,
+    prerequisite: '已完成前三门；本门把 GPIO/寄存器用法推向可靠交付。',
+    goal: '理解寄存器读改写的原子性与并发风险，安全地封装外设驱动，并对功耗与时序做基本把关。',
+    guidedPractice: '把散落的寄存器魔数封装成具名内联函数(如 led_on/led_off)，在中断与主循环共享一个标志变量，用 volatile+临界区保护读改写。',
+    independentPractice: '为一个外设写最小驱动头(初始化/读/写/中断回调)，说明哪些操作需关中断或原子化，以及为何。',
+    commonErrors: [
+      '主循环和 ISR 同时 `REG |= x` 这种读改写不加保护，被中断打断产生丢失更新。',
+      '在 ISR 里做长延时或阻塞，破坏实时响应。',
+      '把驱动寄存器地址硬编码散落各处，换芯片全线崩且难审计。',
+    ],
+    sourceRefs: [
+      'FreeRTOS 中断与临界区约定。https://www.freertos.org/',
+      'Espressif ESP32-S3 Technical Reference Manual. https://www.espressif.com/en/support/document-downloads',
+    ],
+    steps: [
+      ['读改写要防中断打断', '`REG |= (1<<n)` 是"读-改-写"三步，若中途被更高优先级中断改了同一寄存器，更新会丢失。共享寄存器要临界区保护或用原子置位/清位寄存器(如 BSRR)。', 'RMW 需临界区或原子位'],
+      ['驱动封装集中魔数', '把引脚号、基址、位定义收进一个驱动模块的具名接口，业务只调 led_on()。换芯片只改一处，也便于审查与移植，避免魔数散落。', '具名接口替代魔数'],
+      ['ISR 保持短小可重入', '中断里只做最小标记或搬运，把耗时活交给主循环/低优先级任务。绝不在 ISR 里阻塞、malloc 或调用不可重入函数。', 'ISR 快进快出'],
+      ['功耗与时序把关', '电池设备要评估待机电流，未用外设及时关时钟或进低功耗模式；同时保证关键控制路径的最坏时延满足实时要求，二者常需权衡。', '功耗与实时性权衡'],
+      ['交付前做失效注入', '故意制造掉电、传感器断线、非法输入，验证驱动不会卡死或误动作，并把结果写进验收记录。可靠性来自主动注入故障，而非一切正常的演示。', '注入故障验可靠性'],
+    ],
+  },
+];
