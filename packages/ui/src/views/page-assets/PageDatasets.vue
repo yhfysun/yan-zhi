@@ -1,4 +1,4 @@
-<template>
+﻿<template>
   <div class="pd-body">
     <!-- 左：数据集列表 -->
     <aside class="pd-list" aria-label="数据集列表">
@@ -220,10 +220,10 @@ onMounted(reload);
 .pd-scroll { flex: 1; min-height: 0; }
 .pd-pad { padding: 14px; }
 .pd-item { display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left; padding: 10px 12px; border: 0; border-bottom: 1px solid var(--color-border, #eee); background: none; cursor: pointer; }
-.pd-item:hover { background: var(--color-bg-soft, #f6f7f9); }
+.pd-item:hover { background: var(--color-surface, #f6f7f9); }
 .pd-item.active { background: var(--color-primary-soft, #eef2ff); }
 .pd-item-title { font-weight: 600; color: var(--color-text, #111); }
-.pd-item-meta { font-size: 12px; color: var(--color-text-3, #6b7280); display: flex; align-items: center; gap: 6px; }
+.pd-item-meta { font-size: 12px; color: var(--color-text-tertiary, #6b7280); display: flex; align-items: center; gap: 6px; }
 .pd-main { min-width: 0; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .pd-error { margin: 10px 12px 0; }
 .pd-empty { flex: 1; display: grid; place-items: center; }
@@ -233,9 +233,9 @@ onMounted(reload);
 .pd-tools { display: flex; align-items: center; gap: 8px; }
 .pd-table { margin: 0 14px; }
 .pd-num { font-variant-numeric: tabular-nums; }
-.pd-masked { color: var(--color-text-3, #9ca3af); letter-spacing: 1px; }
+.pd-masked { color: var(--color-text-tertiary, #9ca3af); letter-spacing: 1px; }
 .pd-pager { display: flex; align-items: center; gap: 6px; padding: 12px 14px; flex-wrap: wrap; }
-.pd-range { font-size: 12px; color: var(--color-text-3, #6b7280); margin-right: 6px; }
+.pd-range { font-size: 12px; color: var(--color-text-tertiary, #6b7280); margin-right: 6px; }
 .pd-page { min-width: 30px; height: 28px; border: 1px solid var(--color-border, #d1d5db); background: var(--color-bg, #fff); cursor: pointer; border-radius: 4px; }
 .pd-page.cur { background: var(--color-primary, #4f46e5); color: #fff; border-color: var(--color-primary, #4f46e5); }
 .pd-page:disabled { opacity: .5; cursor: default; }

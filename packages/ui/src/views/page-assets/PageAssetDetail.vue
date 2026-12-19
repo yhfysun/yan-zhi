@@ -254,7 +254,7 @@ watch(() => props.asset?.id, () => {
 <style scoped>
 .pa-detail {
   min-height: 100%;
-  padding: var(--space-5) var(--space-5) var(--space-6);
+  padding: var(--space-4) var(--space-5) var(--space-6);
 }
 
 .pa-detail-head {
@@ -313,20 +313,18 @@ watch(() => props.asset?.id, () => {
 .pa-metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 1px;
-  margin: var(--space-5) 0 var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-  background: var(--color-border);
+  gap: 8px;
+  margin: var(--space-3) 0 var(--space-4);
 }
 
 .pa-metric {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 12px 14px;
-  background: var(--color-surface);
+  gap: 2px;
+  padding: 10px 12px;
+  background: var(--color-bg-elevated);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
 }
 
 .pa-metric-label {
@@ -336,8 +334,9 @@ watch(() => props.asset?.id, () => {
 
 .pa-metric strong {
   color: var(--color-text);
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 650;
+  font-variant-numeric: tabular-nums;
 }
 
 .pa-overview {
