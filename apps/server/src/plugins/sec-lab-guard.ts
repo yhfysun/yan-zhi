@@ -89,6 +89,17 @@ export const TOOL_RISK: Record<string, RiskLevel> = {
   scan_report: 'passive',
   scan_baseline: 'passive',
   self_assets: 'passive',
+  // —— 线上情报与提交闭环（2026-12-19）——
+  // 测绘引擎只查公开索引（不回连目标），但查询对象域名必须已登记 scope（工具层带 target）。
+  fscan: 'passive',
+  asset_expand: 'passive',
+  // 情报联邦 / CNVD 导入 / 报告草稿：都不碰目标。
+  intel_federate: 'passive',
+  cnvd_import: 'passive',
+  src_draft: 'passive',
+  // 真实提交（目前仅 HackerOne 有个人 API）是**对外不可逆动作**：
+  // 分级给 passive 没有意义 —— 它走 HUMAN_ONLY 硬闸（见下），模型永远调不动。
+  src_submit: 'passive',
 };
 
 /** 动作分级：passive 被动观测 / active 主动探测 / intrusive 侵入 / simulate 攻击行为模拟 */
@@ -106,7 +117,7 @@ export const TOOL_ACTION_CLASS: Partial<Record<string, ActionClass>> = {
  * 调用方必须显式声明 requester='human'（安全控制台人工点击），否则一律拒绝。
  * 这是硬约束：攻击模拟一旦由模型自主触发，就没人能为后果负责，也不满足"操作可追溯到具体的人"这一授权前提。
  */
-export const HUMAN_ONLY_TOOLS = new Set(['attack_sim', 'experience_review']);
+export const HUMAN_ONLY_TOOLS = new Set(['attack_sim', 'experience_review', 'src_submit']);
 
 /**
  * 受信任调用方标记（**Symbol 键**，不是字符串字段）。
@@ -404,6 +415,10 @@ export function guard(i: GuardInput): GuardResult {
     // ★ scan_url 刻意**不**在这里 —— 它必须走授权范围校验。
     'scan_source', 'scan_package', 'scan_self', 'self_assets',
     'scan_status', 'scan_report', 'scan_baseline',
+    // 线上情报与提交闭环（2026-12-19）：
+    // 情报联邦/CNVD 导入/提交草稿没有"被测目标"概念；src_submit 的动作对象是 SRC 平台而非目标资产。
+    // ★ fscan / asset_expand 刻意**不**在这里 —— 测绘查询的域名必须过授权范围，防止拿它枚举任意公网资产。
+    'intel_federate', 'cnvd_import', 'src_draft', 'src_submit',
   ];
   const needsTarget = !NO_TARGET_TOOLS.includes(i.tool);
 

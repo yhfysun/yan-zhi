@@ -47,6 +47,17 @@ import { runProxy } from './sec-lab-tools/proxy.js';
 // —— P2：POC / 情报 / 带外 / 验证（2026-10-17）——
 import { runPocScan, runTemplates } from './sec-lab-tools/templates.js';
 import { lookupCve, lookupNvd, searchExploit } from './sec-lab-tools/intel.js';
+// —— 线上情报与提交闭环（2026-12-19）：测绘引擎 / 情报联邦 / SRC 提交 ——
+import {
+  MAPPING_PROVIDERS, configuredProviders, domainQueryFor, hasCreds, maskKey,
+  runAssetExpand, runMappingSearch,
+  type MappingCreds, type MappingProviderId,
+} from './sec-lab-tools/mapping.js';
+import {
+  CNVD_GUIDE, federateIntel, parseCnvdXml, searchCnvdEntries,
+  type CnvdEntry, type IntelKeys, type IntelSourceId,
+} from './sec-lab-tools/intel-online.js';
+import { SRC_PLATFORMS, buildH1Payload, runSrcDraft, submitToHackerOne, type StoredSrcFinding } from './sec-lab-tools/submit.js';
 import { runOast } from './sec-lab-tools/oast.js';
 import { verifySqli, verifyXss, verifySsrf, updateFindingStatus } from './sec-lab-tools/verify.js';
 // —— P3：基线与巡检（2026-10-17）——
@@ -124,6 +135,8 @@ export const secLabManifest: PluginManifest = {
       // —— P1 扫描编排（2026-10-30）——
       'scan_source', 'scan_url', 'scan_package', 'scan_self',
       'scan_status', 'scan_report', 'scan_baseline', 'self_assets',
+      // —— 线上情报与提交闭环（2026-12-19）——
+      'fscan', 'asset_expand', 'intel_federate', 'cnvd_import', 'src_draft', 'src_submit',
     ],
     // ★ 2026-10-16 去掉 sidebar 贡献：与顶栏**模式下拉**的「安全」是同一个入口（都进 /sec），
     //   属重复，用户拍板只保留模式下拉。routes 必须留着 —— 模式仍要靠它拿路由。
@@ -232,6 +245,15 @@ export const secLabManifest: PluginManifest = {
       //   只有 approved 条目会被 buildSystemPromptForBackend 注入提示词。
       { name: 'experience', aliases: ['exp'], desc: '安全经验库：list 看已批准（只有它进提示词）/ pending 看待审（仅元数据）/ propose 提交经验（人工审批后才生效）', usage: '/experience <list|pending|propose> [title] [--source=x] [--body=...]', group: 'KB', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'sec_experience', params: ['action', 'title'] },
       { name: 'exp-review', aliases: ['exp_review', 'experience-review'], desc: '经验库审批（**仅人工**）：approve / reject 待审条目；批准后才会进入提示词', usage: '/exp-review <approve|reject> <id> [--reason=...]', group: 'KB', mode: 'sec', danger: 'S', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'experience_review', confirm: false, params: ['action', 'id'] },
+
+      // ── 线上情报与提交闭环（2026-12-19）──────────────────────────────────────
+      // ★ 测绘引擎只查公开索引（passive），但查询域名必须已登记 scope（工具带 domain→target 过 guard）。
+      { name: 'fscan', aliases: ['mapping'], desc: '网络空间测绘检索（FOFA/Shodan/ZoomEye/鹰图/Quake）：查公开索引发现目标暴露资产；域名须已授权，未配 Key 给获取引导', usage: '/fscan <已授权域名> [--engine=fofa] [--query=引擎语法] [--size=100] [--page=1]', group: 'RECON', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'fscan', params: ['domain'] },
+      { name: 'asset-expand', aliases: ['asset_expand', 'expand'], desc: '资产扩展：并发多引擎查授权域名，合并去重；范围内子域列为线索，旁站/关联资产标「未验证归属·禁扫」', usage: '/asset-expand <已授权域名> [--engines=fofa,hunter] [--size=100]', group: 'RECON', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'asset_expand', params: ['domain'] },
+      { name: 'intel', aliases: ['intel_federate'], desc: '在线情报联邦：NVD / CISA KEV（在野）/ OSV / GitHub Advisory + 本地 CNVD 库聚合去重；配 Seebug/微步 再并入。按 CVE/产品或包名+版本查', usage: '/intel <CVE或产品> [--sources=nvd,kev,osv,ghsa] [--pkg= --ecosystem= --version=]', group: 'INTEL', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'intel_federate', params: ['query'] },
+      { name: 'cnvd', aliases: ['cnvd_import'], desc: 'CNVD 官方数据导入：无公开 API，下载/申请到 XML 后 import 进本地库（供 intel 命中中文条目）；list 检索 / clear 清空', usage: '/cnvd <import|list|clear> [--path=xml绝对路径] [--keyword=log4j]', group: 'INTEL', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'cnvd_import', params: ['action'] },
+      { name: 'submit-draft', aliases: ['src_draft'], desc: '按 SRC 平台模板生成合规提交草稿（自动脱敏 + 平台要点）：补天/漏洞盒子/CNVD/HackerOne/通用', usage: '/submit-draft <发现项id> [--platform=butian] [--cve= --componentVersion=]', group: 'REPORT', mode: 'sec', danger: 'P', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'src_draft', params: ['findingId'] },
+      { name: 'submit-to', aliases: ['src_submit'], desc: '提交漏洞（**仅人工 · 不可逆**）：仅 HackerOne 有个人 API 可直推（需 Token+confirmed）；国内平台返回草稿+深链引导人工提交', usage: '/submit-to <发现项id> <platform> [--team=h1-handle] [--confirmed]', group: 'REPORT', mode: 'sec', danger: 'S', kind: 'tool', pluginId: SEC_LAB_ID, tool: 'src_submit', confirm: true, params: ['findingId', 'platform'] },
     ],
     // ── 剧本（`@名字` 召唤的命令序列，2026-10-16）────────────────────────────────
     // ★ 定义就是"一串**已存在的命令**"（见 core 的 PlaybookDef）：剧本自己不执行任何东西，
@@ -295,6 +317,8 @@ const K_APPROVALS = 'approvals';
 // P1 扫描作业与基线（2026-10-30）
 const K_SCAN_JOBS = 'scan_jobs';
 const K_SCAN_BASELINES = 'scan_baselines';
+// 线上情报与提交闭环（2026-12-19）：测绘引擎 key / 情报源 key / HackerOne token / CNVD 导入
+const K_INTEL = 'intel';
 const AUDIT_MAX = 500;
 
 let store: PluginStorage | null = null;
@@ -402,6 +426,41 @@ async function loadConfig(): Promise<SecConfig> {
   if (!store) return DEFAULT_SEC_CONFIG;
   const v = await store.get<Partial<SecConfig>>(K_CONFIG);
   return { ...DEFAULT_SEC_CONFIG, ...(v || {}) };
+}
+
+// ── 情报源凭据存储（2026-12-19）─────────────────────────────────────────────
+// ★ 结构：{ mapping: {fofa:{key}}, keys: {seebug:{token},threatbook:{apikey},ghsa:{token}},
+//          src: {hackerone:{identifier,token}}, cnvd: [{...导入条目}] }
+// ★ 明文 key **只存这里**（PluginStorage 按用户隔离）；任何回显给前端/审计/工具的文本一律 maskKey 尾 4 位。
+interface IntelCnvdEntry extends CnvdEntry {}
+interface IntelSrc { hackerone?: { identifier?: string; token?: string } }
+interface IntelStore {
+  mapping?: MappingCreds;
+  keys?: IntelKeys;
+  src?: IntelSrc;
+  cnvd?: IntelCnvdEntry[];
+}
+const CNVD_MAX = 5000;
+
+async function loadIntel(): Promise<IntelStore> {
+  if (!store) return {};
+  const v = await store.get<IntelStore>(K_INTEL);
+  return v && typeof v === 'object' ? v : {};
+}
+async function saveIntel(next: IntelStore): Promise<void> {
+  if (store) await store.set(K_INTEL, next);
+}
+
+/** 合并单个 provider 的凭据（空字段=删除）；返回脱敏后的视图 */
+async function setIntelCreds(section: 'mapping' | 'src' | 'keys', id: string, fields: Record<string, string>): Promise<void> {
+  const cur = await loadIntel();
+  const bucket = ((cur as any)[section] || {}) as Record<string, Record<string, string>>;
+  const cleaned: Record<string, string> = {};
+  for (const [k, v] of Object.entries(fields || {})) {
+    if (typeof v === 'string' && v.trim()) cleaned[k] = v.trim();
+  }
+  if (Object.keys(cleaned).length) bucket[id] = cleaned; else delete bucket[id];
+  await saveIntel({ ...cur, [section]: bucket } as IntelStore);
 }
 
 async function pushAudit(e: AuditEntry): Promise<void> {
@@ -2131,6 +2190,231 @@ function selfAssetsTool(): BuiltInTool {
   );
 }
 
+// ---------- 线上情报与提交闭环工具工厂（2026-12-19） ----------
+
+function fscanTool(): BuiltInTool {
+  return {
+    name: 'fscan',
+    description: '网络空间测绘检索（FOFA/Shodan/ZoomEye/鹰图/Quake）：查公开测绘索引发现目标暴露资产（含无 DNS 记录的后台/测试环境）。只读索引、不向目标发包；被查询域名必须已在授权范围，未配置引擎 Key 时返回获取引导。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', description: '已授权域名（范围校验用，缺省也作为查询条件）' },
+        engine: { type: 'string', enum: ['fofa', 'shodan', 'zoomeye', 'hunter', 'quake'], description: '指定引擎；缺省用第一个已配置的' },
+        query: { type: 'string', description: '引擎原生语法（可选，缺省按域名查）' },
+        size: { type: 'number', description: '结果上限，默认 100（≤500）' },
+        page: { type: 'number', description: '页码，默认 1' },
+      },
+      required: ['domain'],
+    },
+    async execute(args) {
+      const domain = normalizeTarget(String(args.domain || ''));
+      return withGuard('fscan', { ...args, target: domain }, async () => {
+        const creds = (await loadIntel()).mapping || {};
+        const pick = String(args.engine || '') as MappingProviderId;
+        const provider = (MAPPING_PROVIDERS[pick] ? pick : '') || configuredProviders(creds)[0] || 'fofa';
+        return runMappingSearch({
+          provider,
+          query: String(args.query || domainQueryFor(provider, domain)),
+          size: Number(args.size) || undefined,
+          page: Number(args.page) || undefined,
+        }, creds);
+      });
+    },
+  };
+}
+
+function assetExpandTool(): BuiltInTool {
+  return {
+    name: 'asset_expand',
+    description: '资产扩展：对所有已配置测绘引擎并发检索授权域名，合并去重。范围内子域/主机列为线索；同 IP 旁站/关联资产单独标「未验证归属·禁扫」。未配置任何引擎时给出各平台获取引导。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        domain: { type: 'string', description: '已授权域名' },
+        engines: { type: 'array', items: { type: 'string' }, description: '指定引擎子集，默认全部已配置' },
+        size: { type: 'number', description: '每引擎上限，默认 100' },
+      },
+      required: ['domain'],
+    },
+    async execute(args) {
+      const domain = normalizeTarget(String(args.domain || ''));
+      return withGuard('asset_expand', { ...args, target: domain }, async () => runAssetExpand({
+        domain,
+        engines: Array.isArray(args.engines) ? args.engines.map(String) as MappingProviderId[] : undefined,
+        size: Number(args.size) || undefined,
+      }, (await loadIntel()).mapping || {}));
+    },
+  };
+}
+
+function intelTool(): BuiltInTool {
+  return plainTool(
+    'intel_federate',
+    '在线漏洞情报联邦：并发查 NVD / CISA KEV（在野利用）/ OSV（开源包）/ GitHub Advisory，并比对本地 CNVD 导入库；配了 Seebug / 微步 再并入。按 CVE 编号或产品关键词聚合去重，也支持包名+版本查供应链。',
+    {
+      query: { type: 'string', description: 'CVE 编号 / 产品关键词（如 log4j）' },
+      sources: { type: 'array', items: { type: 'string', enum: ['nvd', 'kev', 'osv', 'ghsa', 'seebug', 'threatbook'] }, description: '指定源，默认全跑' },
+      pkg: { type: 'string', description: '包名（供应链场景）' },
+      ecosystem: { type: 'string', description: '包生态：npm/pypi/maven/go/cargo' },
+      version: { type: 'string', description: '包版本' },
+    },
+    [],
+    async (a) => {
+      const cur = await loadIntel();
+      return federateIntel(
+        {
+          query: String(a.query || ''),
+          sources: Array.isArray(a.sources) ? a.sources.map(String) as IntelSourceId[] : undefined,
+          pkg: a.pkg ? String(a.pkg) : undefined,
+          ecosystem: a.ecosystem ? String(a.ecosystem) : undefined,
+          version: a.version ? String(a.version) : undefined,
+          nvdLookup: (q) => lookupNvd(q),
+        },
+        cur.keys || {},
+        { cnvdEntries: cur.cnvd },
+      );
+    },
+  );
+}
+
+function cnvdTool(): BuiltInTool {
+  return plainTool(
+    'cnvd_import',
+    'CNVD 官方共享数据导入：CNVD 无公开 API（直爬不稳且不合规），从官方渠道下载/申请到 XML 后导入本地库，供 intel_federate 命中中文条目。action=import 导入 / list 检索 / clear 清空。',
+    {
+      action: { type: 'string', enum: ['import', 'list', 'clear'], description: '动作' },
+      path: { type: 'string', description: 'import 时：CNVD XML 文件绝对路径' },
+      keyword: { type: 'string', description: 'list 检索关键词（CNVD/CVE 编号 / 产品）' },
+      limit: { type: 'number', description: 'list 返回条数，默认 20' },
+    },
+    ['action'],
+    async (a) => {
+      const action = String(a.action || 'list');
+      const cur = await loadIntel();
+      if (action === 'import') {
+        const p = String(a.path || '').trim();
+        if (!p) throw new Error('import 需要 path（CNVD 共享数据 XML 的绝对路径）');
+        let text: string;
+        try {
+          text = fs.readFileSync(p, 'utf8');
+        } catch (e) {
+          throw new Error(`读不到文件：${(e as Error).message}。确认路径指向 CNVD 官方导出的 XML。`);
+        }
+        const entries = parseCnvdXml(text);
+        if (!entries.length) throw new Error('XML 里没解析到 <vulnerability> 条目（是不是存成了 HTML 网页？）');
+        const byId = new Map<string, IntelCnvdEntry>();
+        for (const e of cur.cnvd || []) byId.set(e.cnvd, e);
+        for (const e of entries) byId.set(e.cnvd, e as IntelCnvdEntry);
+        const merged = Array.from(byId.values());
+        const trimmed = merged.length > CNVD_MAX ? merged.slice(merged.length - CNVD_MAX) : merged;
+        await saveIntel({ ...cur, cnvd: trimmed });
+        return {
+          tool: 'cnvd_import', target: '', risk: 'passive',
+          summary: `已导入 ${entries.length} 条 CNVD 条目，本地库共 ${trimmed.length} 条（上限 ${CNVD_MAX}）。intel_federate 会自动比对。`,
+          findings: [{ title: `CNVD 导入 ${entries.length} 条`, severity: 'info', detail: `本地共 ${trimmed.length} 条` }],
+        };
+      }
+      if (action === 'clear') {
+        await saveIntel({ ...cur, cnvd: [] });
+        return { tool: 'cnvd_import', target: '', risk: 'passive', summary: '本地 CNVD 库已清空。', findings: [] };
+      }
+      const rows = searchCnvdEntries(cur.cnvd || [], String(a.keyword || ''), Number(a.limit) || 20);
+      const sev = (l?: string): 'critical' | 'high' | 'medium' | 'low' =>
+        /超危|严重/.test(l || '') ? 'critical' : /高危|^高/.test(l || '') ? 'high' : /中危|^中/.test(l || '') ? 'medium' : 'low';
+      return {
+        tool: 'cnvd_import', target: String(a.keyword || ''), risk: 'passive',
+        summary: rows.length
+          ? `CNVD 本地库命中 ${rows.length} 条：\n` + rows.map((r) => `${r.cnvd}${r.cve ? ` (${r.cve})` : ''} [${r.level || '未评级'}] ${r.name}`).join('\n')
+          : `本地 CNVD 库未命中${(cur.cnvd || []).length ? '（库里有数据，换关键词试试）' : '（尚未导入）'}。\n获取入口：${CNVD_GUIDE}`,
+        findings: rows.map((r) => ({
+          title: `${r.cnvd} ${r.name}`,
+          severity: sev(r.level),
+          detail: [r.cve && `CVE ${r.cve}`, r.level && `CNVD 评级 ${r.level}`, r.product && `产品 ${r.product}`, r.published && `公开 ${r.published}`, r.desc].filter(Boolean).join('｜'),
+          remediation: r.patch,
+        })),
+        raw: rows,
+      };
+    },
+  );
+}
+
+function srcDraftTool(): BuiltInTool {
+  return plainTool(
+    'src_draft',
+    '生成 SRC 提交草稿：把一条发现项按目标平台（补天/漏洞盒子/CNVD/HackerOne/通用）的审核模板整段生成、自动脱敏，并附平台提交要点清单。国内平台无个人 API，靠这份草稿 + 深链人工提交。',
+    {
+      findingId: { type: 'string', description: '发现项 id（/findings 可见）' },
+      platform: { type: 'string', enum: Object.keys(SRC_PLATFORMS), description: '目标平台，默认 generic' },
+      reporter: { type: 'string', description: '提交者署名（可选）' },
+      cve: { type: 'string', description: '通用组件漏洞对应 CVE（补天"通用型"必填）' },
+      componentVersion: { type: 'string', description: '受影响组件版本' },
+      extraImpact: { type: 'string', description: '补充业务影响说明' },
+    },
+    ['findingId'],
+    async (a) => {
+      const all = await loadFindings();
+      const f = all.find((x) => x.id === String(a.findingId));
+      const stored: StoredSrcFinding | null = f ? {
+        id: f.id, title: f.title, severity: f.severity, target: f.target, tool: f.tool,
+        detail: f.detail, evidence: f.evidence, remediation: f.remediation,
+      } : null;
+      return runSrcDraft(stored, {
+        platform: String(a.platform || 'generic'),
+        reporter: a.reporter ? String(a.reporter) : undefined,
+        cve: a.cve ? String(a.cve) : undefined,
+        componentVersion: a.componentVersion ? String(a.componentVersion) : undefined,
+        extraImpact: a.extraImpact ? String(a.extraImpact) : undefined,
+      });
+    },
+  );
+}
+
+function srcSubmitTool(): BuiltInTool {
+  return plainTool(
+    'src_submit',
+    '提交漏洞到 SRC（仅 HackerOne 有个人提交 API 可直推，需账号 Token 且 confirmed=true）。补天/漏洞盒子/CNVD 无个人 API，返回草稿+深链引导人工提交。属不可逆动作，AI 不得自主执行，需人工入口。',
+    {
+      findingId: { type: 'string', description: '发现项 id' },
+      platform: { type: 'string', enum: Object.keys(SRC_PLATFORMS), description: '目标平台' },
+      team: { type: 'string', description: 'HackerOne program handle（如 airbnb）' },
+      severity: { type: 'string', enum: ['none', 'low', 'medium', 'high', 'critical'], description: 'HackerOne 定级，默认按发现项映射' },
+      confirmed: { type: 'boolean', description: '不可逆动作需人工确认（控制台二次确认后置 true）' },
+    },
+    ['findingId', 'platform', 'confirmed'],
+    async (a) => {
+      const all = await loadFindings();
+      const f = all.find((x) => x.id === String(a.findingId));
+      const platform = String(a.platform || 'generic');
+      const meta = SRC_PLATFORMS[platform];
+      if (!meta) throw new Error(`未知平台 ${platform}`);
+      const stored: StoredSrcFinding | null = f ? {
+        id: f.id, title: f.title, severity: f.severity, target: f.target, tool: f.tool,
+        detail: f.detail, evidence: f.evidence, remediation: f.remediation,
+      } : null;
+      // 无个人提交 API 的平台：走草稿 + 深链（与 src_draft 同源，这里给出明确"仍需人工点提交"）
+      if (!meta.hasApi) {
+        const draft = runSrcDraft(stored, { platform });
+        return draft;
+      }
+      if (!stored) throw new Error('未找到该发现项，无法提交');
+      if (a.confirmed !== true) throw new Error('提交是不可逆动作：需 confirmed=true（确认已核对授权与目标）');
+      if (platform === 'hackerone') {
+        const cur = await loadIntel();
+        const h1 = cur.src?.hackerone;
+        const payload = buildH1Payload(stored, {
+          platform: 'hackerone',
+          extraImpact: String(a.severity || ''),
+        } as never);
+        if (a.severity) payload.severity_rating = String(a.severity) as typeof payload.severity_rating;
+        payload.team_handle = String(a.team || payload.team_handle || '');
+        return submitToHackerOne({ identifier: h1?.identifier || '', token: h1?.token || '' }, payload);
+      }
+      return { tool: 'src_submit', target: '', risk: 'passive', summary: `${meta.label} 暂不支持 API 直推，请用 src_draft 生成草稿后人工提交。`, findings: [] };
+    },
+  );
+}
+
 function experienceTool(): BuiltInTool {
   return plainTool(
     'sec_experience',
@@ -2635,6 +2919,75 @@ function registerRoutes(ctx: PluginContext) {
       if (store) await store.set(K_CONFIG, next);
       json(res, { data: next });
     });
+
+    // ── 情报源与提交平台（2026-12-19）──────────────────────────────────────────
+    // 目录：各测绘引擎/情报源/SRC 平台的**元信息与获取引导**（key 获取步骤、门户链接、配额说明）。
+    // 静态、不含用户输入，前端「情报源」面板直接渲染这份引导。
+    r.get('/intel/catalog', async (_req: unknown, res: unknown) => {
+      json(res, {
+        data: {
+          mapping: Object.values(MAPPING_PROVIDERS).map((m) => ({
+            id: m.id, label: m.label, fields: m.fields, guide: m.guide,
+            portalUrl: m.portalUrl, keyPageUrl: m.keyPageUrl, quotaNote: m.quotaNote,
+          })),
+          srcPlatforms: Object.values(SRC_PLATFORMS).map((p) => ({
+            id: p.id, label: p.label, hasApi: p.hasApi, submitUrl: p.submitUrl, notes: p.notes,
+          })),
+          cnvdGuide: CNVD_GUIDE,
+          intelNotes: [
+            'NVD / CISA KEV / OSV / GitHub Advisory 无需 Key 即可查（GitHub 未配 token 时限额较低）。',
+            'Seebug、微步 X 情报为可选增强，需各自申请 Token/APIKey 后填入。',
+            'CNVD 无公开 API：从官方渠道下载共享数据 XML，用 /cnvd import 导入本地库。',
+          ],
+        },
+      });
+    });
+
+    // 当前已配置的凭据（一律脱敏：只回 configured + 尾 4 位，绝不回显原文）
+    r.get('/intel/creds', async (_req: unknown, res: unknown) => {
+      const cur = await loadIntel();
+      const mask = (sec: object | undefined) => {
+        const out: Record<string, { configured: boolean; tail?: string }> = {};
+        for (const id of [...Object.keys(MAPPING_PROVIDERS), 'hackerone', 'seebug', 'threatbook', 'ghsa']) {
+          const f = (sec as Record<string, unknown> | undefined)?.[id] as Record<string, string> | undefined;
+          const firstVal = f ? Object.values(f).find((v) => typeof v === 'string' && v) || '' : '';
+          if (f && firstVal) out[id] = { configured: true, tail: maskKey(firstVal) };
+          else out[id] = { configured: false };
+        }
+        return out;
+      };
+      json(res, {
+        data: {
+          configured: mask(cur.mapping),
+          keys: mask(cur.keys),
+          src: mask(cur.src),
+          cnvdCount: (cur.cnvd || []).length,
+        },
+      });
+    });
+
+    // 保存/删除某源的凭据。body: { section, id, fields }；空 fields 或 {remove:true} = 删除。
+    r.post('/intel/creds', async (req: unknown, res: unknown) => {
+      const b = bodyOf(req);
+      const section = String(b.section || '') as 'mapping' | 'keys' | 'src';
+      const id = String(b.id || '');
+      if (!['mapping', 'keys', 'src'].includes(section)) return fail(res, 400, 'section 必须是 mapping / keys / src');
+      const validIds = section === 'mapping' ? Object.keys(MAPPING_PROVIDERS)
+        : section === 'src' ? Object.keys(SRC_PLATFORMS).filter((k) => SRC_PLATFORMS[k].hasApi)
+          : ['seebug', 'threatbook', 'ghsa'];
+      if (!validIds.includes(id)) return fail(res, 400, `${section} 不认识来源 ${id}`);
+      const fields = (b.fields && typeof b.fields === 'object') ? b.fields as Record<string, string> : {};
+      if (b.remove === true) { await setIntelCreds(section, id, {}); }
+      else {
+        const clean: Record<string, string> = {};
+        for (const [k, v] of Object.entries(fields)) if (typeof v === 'string' && v.trim()) clean[k] = v.trim();
+        if (!Object.keys(clean).length) return fail(res, 400, '没有可保存的非空字段');
+        await setIntelCreds(section, id, clean);
+      }
+      await pushAudit({ at: Date.now(), tool: 'intel_creds', ok: true, message: `更新情报源凭据：${section}/${id}${b.remove === true ? '（已删除）' : ''}` });
+      // 不回显任何字段值
+      json(res, { ok: true, data: { removed: b.remove === true } });
+    });
   });
 }
 
@@ -2716,6 +3069,13 @@ export const SEC_TOOL_FACTORIES: Record<string, () => BuiltInTool> = {
   scan_report: scanReportTool,
   scan_baseline: scanBaselineTool,
   self_assets: selfAssetsTool,
+  // —— 线上情报与提交闭环（2026-12-19）——
+  fscan: fscanTool,
+  asset_expand: assetExpandTool,
+  intel_federate: intelTool,
+  cnvd_import: cnvdTool,
+  src_draft: srcDraftTool,
+  src_submit: srcSubmitTool,
 };
 
 // ---------- 插件入口 ----------

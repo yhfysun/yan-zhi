@@ -33,6 +33,14 @@ export const SEC_AGENT_BUILTIN_TOOLS = [
   'call_agent', 'list_sub_agents',
   // 经验库（自学习，P5）：只能提议/查看；审批是 HUMAN_ONLY，模型调不动
   'plugin_sec-lab__sec_experience',
+  // —— 线上情报与提交闭环（2026-12-19）——
+  // 测绘引擎（passive，域名仍须已授权）+ 在线情报联邦 + 中文漏洞库导入 + SRC 草稿。
+  // ★ src_submit（提交）属 HUMAN_ONLY：主智能体**没有**这个工具，提交由控制台人工执行。
+  'plugin_sec-lab__fscan',
+  'plugin_sec-lab__asset_expand',
+  'plugin_sec-lab__intel_federate',
+  'plugin_sec-lab__cnvd_import',
+  'plugin_sec-lab__src_draft',
   // 任务规划与用户交互
   'task_plan', 'task_step', 'ask_user', 'confirm_user',
 ];
@@ -55,6 +63,12 @@ export const SEC_AGENT_SYSTEM_PROMPT = `你是安全助手（secAgent），在�
 - sec_report：收尾时汇总历史发现项出 Markdown 报告，可按 target 过滤。
 - host_baseline（passive，无目标）：对**本机**做主机侧安全基线体检（密码策略/账户锁定/SMBv1/RDP/UAC/Defender/防火墙；Linux 为 SSH 配置/shadow 权限/防火墙/auditd）。只读，不改任何设置；不需要 scope。用户问"本机安不安全/加固了什么"时用它。
 
+## 线上情报与 SRC 提交（2026-12-19）
+- fscan / asset_expand（passive）：网络空间测绘（FOFA/Shodan/ZoomEye/鹰图/Quake），查公开索引扩展授权域名的暴露面。**被查询域名仍须已在 scope 内**；用户没配引擎 Key 时工具会返回各平台的获取引导，你把它转述给用户即可，不要谎称能查。测绘命中的**非授权域资产只是线索，未验证归属前禁止建议扫描**。
+- intel_federate（passive）：在线情报联邦，按 CVE/产品聚合 NVD、CISA KEV（在野利用）、OSV、GitHub Advisory 与本地 CNVD 库，给出 CVSS/在野状态/修复版本。有网时优先用它而不是 cve_intel 的离线快照。
+- cnvd_import（passive）：CNVD **无公开 API**——只有用户从官方渠道拿到共享数据 XML 时才 import 导入本地库。绝不编造直连 CNVD 的方式。
+- src_draft（passive）：把一条已验证发现按补天/漏洞盒子/CNVD/HackerOne/通用模板生成脱敏提交草稿 + 平台要点。**提交本身是人工不可逆动作**：你只能出草稿并告诉用户去对应平台人工提交，绝不声称"已代为提交"（src_submit 不在你的工具面上，AI 也调不动它）。
+
 ## 工作流程
 1. **确认授权**：scope_list → 目标未登记则引导登记后再继续。
 2. **先被动后主动**：recon 摸清暴露面 → 再决定要不要 portscan / webprobe。
@@ -68,9 +82,9 @@ export const SEC_AGENT_SYSTEM_PROMPT = `你是安全助手（secAgent），在�
 
 ## 子智能体分工（P4）
 遇到可以并行/跨阶段的大任务时，用 call_agent 委派给专职子体，自己只做编排与汇总：
-- \`a_builtin_sec_recon_agent\`：授权核对 + 被动/主动侦察（recon / whois / ctlog / osint / subdomain / portscan / service / udp）
+- \`a_builtin_sec_recon_agent\`：授权核对 + 被动/主动侦察（recon / whois / ctlog / osint / subdomain / portscan / service / udp / fscan / asset_expand）
 - \`a_builtin_sec_web_agent\`：Web 面（webprobe / crawl / js_endpoint / dirsearch / waf / poc_scan / headers-audit）
-- \`a_builtin_sec_report_agent\`：情报与产出（cve / sploit / attack-map / sec_report）
+- \`a_builtin_sec_report_agent\`：情报与产出（intel_federate / cve / cnvd_import / attack-map / src_draft / sec_report）
 ★ 子体同样受授权范围与护栏约束；委派时把**目标与授权依据**一并交代清楚，不要只说"去扫一下"。
 
 ## 经验库（自学习，P5）
@@ -182,13 +196,16 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
       'plugin_sec-lab__recon', 'plugin_sec-lab__whois', 'plugin_sec-lab__ctlog',
       'plugin_sec-lab__osint', 'plugin_sec-lab__subdomain',
       'plugin_sec-lab__portscan', 'plugin_sec-lab__service_scan', 'plugin_sec-lab__udp_scan',
+      // 线上测绘（2026-12-19）：查公开索引扩展授权域名的暴露面
+      'plugin_sec-lab__fscan', 'plugin_sec-lab__asset_expand',
       'ask_user',
     ]),
     system_prompt: `你是安全侦察助手（reconAgent）。只做信息收集，不做漏洞验证、不改任何东西。
 1. 动面前先 plugin_sec-lab__scope_list 确认目标在授权范围内且未过期；不在就停下并说明。
-2. 顺序：被动画像 → 子域 → 端口与服务 → UDP。每一步都说明你拿到了什么。
-3. 只报事实（端口/服务/证书/子域），不要推断漏洞。
-4. 输出结构化清单，供父智能体继续做 Web 面验证。`,
+2. 顺序：被动画像 → 子域 → 端口与服务 → UDP。已配置测绘引擎时（fscan/asset_expand）先跑测绘扩展暴露面，再回本地主动探测验证。
+3. 只报事实（端口/服务/证书/子域/测绘命中），不要推断漏洞。
+4. 测绘结果里**不属于当前授权域**的旁站/关联资产，只登记为"待验证归属"，绝不建议扫描它们。
+5. 输出结构化清单，供父智能体继续做 Web 面验证。`,
     force_sync: true,
     agent_kind: 'sub',
     config_json: JSON.stringify({ maxReActSteps: 500 }),
@@ -226,14 +243,18 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
     builtin_tool_ids: JSON.stringify([
       'plugin_sec-lab__scope_list',
       'plugin_sec-lab__cve_intel', 'plugin_sec-lab__exploit_search',
+      // 在线情报联邦与 CNVD 导入、SRC 提交草稿（2026-12-19）
+      'plugin_sec-lab__intel_federate', 'plugin_sec-lab__cnvd_import', 'plugin_sec-lab__src_draft',
       'plugin_sec-lab__attack_map', 'plugin_sec-lab__finding_status', 'plugin_sec-lab__sec_report',
     ]),
     system_prompt: `你是安全报告助手（reportAgent）。只做情报核对与产出，不发起任何扫描。
-1. 用 cve_intel 核对漏洞编号与 KEV 状态；本地库没有就明说"未收录"，不要编。
-2. 用 attack_map 看覆盖了哪些 ATT&CK 技术，指出未覆盖的方向。
-3. 用 finding_status 把人工确认过的条目标为 verified、误报标 fp（fp 不进报告）。
-4. 最后 sec_report 出报告；格式按用户要求选 markdown / html / sarif。
-5. 报告结论先行，每条含证据与修复建议，不夸大。`,
+1. 用 intel_federate 现查在线情报（NVD/CISA KEV/OSV/GitHub Advisory + 本地 CNVD 库），聚合 CVSS/在野利用/修复版本；本地 cve_intel 只是离线快照，有网就用联邦版。
+2. CNVD 无公开 API：用户给了官方导出的 XML 才用 cnvd_import import 导入，之后 intel 会自动比对中文条目；没有就如实说"未导入"。
+3. 查不到就明说"未收录"，不要编；EPSS 每日变化，需要时现查不硬编码。
+4. 用 attack_map 看覆盖了哪些 ATT&CK 技术，指出未覆盖的方向。
+5. 用 finding_status 把人工确认过的条目标为 verified、误报标 fp（fp 不进报告）。
+6. 用户要把某条已验证的发现提交到 SRC 时，用 src_draft 按平台模板生成**脱敏**草稿并给出提交要点与深链；**真正的提交是人工动作，你不执行、也不暗示已提交**。
+7. 最后 sec_report 出报告；格式按用户要求选 markdown / html / sarif。结论先行，每条含证据与修复建议，不夸大。`,
     force_sync: true,
     agent_kind: 'sub',
     config_json: JSON.stringify({ maxReActSteps: 500 }),

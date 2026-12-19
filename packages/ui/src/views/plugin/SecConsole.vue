@@ -746,6 +746,98 @@
               <div v-else class="sec-empty">靶场部署与模拟器启动的执行输出会显示在这里。</div>
             </div>
           </article>
+
+          <!-- ===== 情报源与提交平台（2026-12-19）：测绘引擎 / 在线情报 / CNVD / SRC 提交 ===== -->
+          <article class="sec-frame sec-frame-out">
+            <header class="sec-frame-head sec-frame-head-sm">
+              <span class="sec-frame-title">情报源与提交平台</span>
+              <span class="sec-frame-hint">网络空间测绘 · 在线漏洞情报 · CNVD 导入 · SRC 提交 · Key 一律脱敏存储，只显尾 4 位</span>
+            </header>
+            <div class="sec-row sec-row-ctl">
+              <el-button class="sec-cta-ghost" size="small" :loading="intelLoading" @click="loadIntel">⟳ 刷新</el-button>
+              <span class="sec-env-note">配置后 /fscan /asset-expand /intel /submit-draft 才生效；未配置的引擎/源会自动跳过并给获取引导。</span>
+            </div>
+            <div v-if="intelError" class="sec-env-note2" style="color:#dc2626">{{ intelError }}</div>
+            <div class="sec-intel-grid">
+              <div v-for="p in intelCatalog.mapping" :key="'m' + p.id" class="sec-intel-card" :class="{ on: intelCreds.configured?.[p.id]?.configured }">
+                <div class="sec-intel-head">
+                  <span class="sec-intel-name">{{ p.label }}</span>
+                  <el-tag size="small" :type="intelCreds.configured?.[p.id]?.configured ? 'success' : 'info'" effect="plain">
+                    {{ intelCreds.configured?.[p.id]?.configured ? '已配置 ····' + intelCreds.configured?.[p.id]?.tail : '未配置' }}
+                  </el-tag>
+                </div>
+                <div class="sec-intel-guide">
+                  <div v-for="(g, gi) in p.guide" :key="gi" class="sec-intel-step">{{ gi + 1 }}. {{ g }}</div>
+                </div>
+                <div class="sec-intel-quota">{{ p.quotaNote }}</div>
+                <label v-for="f in p.fields" :key="f.name" class="sec-field sec-field-grow">
+                  <span class="sec-field-k">{{ f.label }}</span>
+                  <el-input v-model="intelForm[p.id + '.' + f.name]" size="small" :placeholder="f.placeholder || '填入后点保存'" type="password" show-password />
+                </label>
+                <div class="sec-intel-actions">
+                  <el-button size="small" type="primary" plain @click="saveIntelCred('mapping', p.id, p.fields)">保存</el-button>
+                  <el-button v-if="intelCreds.configured?.[p.id]?.configured" size="small" text type="danger" @click="removeIntelCred('mapping', p.id)">删除</el-button>
+                  <span class="sec-spacer" />
+                  <el-button size="small" text @click="openIntelLink(p.keyPageUrl)">拿 Key ↗</el-button>
+                  <el-button size="small" text @click="openIntelLink(p.portalUrl)">门户 ↗</el-button>
+                </div>
+              </div>
+            </div>
+
+            <div class="sec-intel-sub">在线情报源（可选增强）</div>
+            <div class="sec-intel-grid">
+              <div v-for="k in intelKeyList" :key="'k' + k.id" class="sec-intel-card" :class="{ on: intelCreds.keys?.[k.id]?.configured }">
+                <div class="sec-intel-head">
+                  <span class="sec-intel-name">{{ k.label }}</span>
+                  <el-tag size="small" :type="intelCreds.keys?.[k.id]?.configured ? 'success' : 'info'" effect="plain">
+                    {{ intelCreds.keys?.[k.id]?.configured ? '已配置 ····' + intelCreds.keys?.[k.id]?.tail : '未配置' }}
+                  </el-tag>
+                </div>
+                <div class="sec-intel-quota">{{ k.note }}</div>
+                <label class="sec-field sec-field-grow">
+                  <span class="sec-field-k">{{ k.fieldLabel }}</span>
+                  <el-input v-model="intelForm['key.' + k.id]" size="small" type="password" show-password placeholder="填入后点保存" />
+                </label>
+                <div class="sec-intel-actions">
+                  <el-button size="small" type="primary" plain @click="saveIntelKey(k.id)">保存</el-button>
+                  <el-button v-if="intelCreds.keys?.[k.id]?.configured" size="small" text type="danger" @click="removeIntelCred('keys', k.id)">删除</el-button>
+                </div>
+              </div>
+            </div>
+
+            <div class="sec-intel-sub">SRC 提交平台</div>
+            <div class="sec-intel-grid">
+              <div v-for="s in intelCatalog.srcPlatforms" :key="'s' + s.id" class="sec-intel-card">
+                <div class="sec-intel-head">
+                  <span class="sec-intel-name">{{ s.label }}</span>
+                  <el-tag size="small" :type="s.hasApi ? 'warning' : 'info'" effect="plain">{{ s.hasApi ? 'API 可直推' : '人工提交' }}</el-tag>
+                </div>
+                <div class="sec-intel-guide">
+                  <div v-for="(n, ni) in s.notes" :key="ni" class="sec-intel-step">· {{ n }}</div>
+                </div>
+                <template v-if="s.id === 'hackerone'">
+                  <label class="sec-field sec-field-grow"><span class="sec-field-k">API Identifier</span>
+                    <el-input v-model="intelForm['src.hackerone.identifier']" size="small" placeholder="username" /></label>
+                  <label class="sec-field sec-field-grow"><span class="sec-field-k">API Token</span>
+                    <el-input v-model="intelForm['src.hackerone.token']" size="small" type="password" show-password placeholder="token" /></label>
+                  <div class="sec-intel-actions">
+                    <el-button size="small" type="primary" plain @click="saveH1Cred">保存</el-button>
+                    <el-button v-if="intelCreds.src?.hackerone?.configured" size="small" text type="danger" @click="removeIntelCred('src', 'hackerone')">删除</el-button>
+                    <span class="sec-spacer" />
+                    <el-button size="small" text @click="openIntelLink('https://hackerone.com/settings/api_token')">拿 Token ↗</el-button>
+                  </div>
+                </template>
+                <div v-else-if="s.submitUrl" class="sec-intel-actions">
+                  <el-button size="small" text @click="openIntelLink(s.submitUrl)">前往提交页 ↗</el-button>
+                </div>
+              </div>
+            </div>
+            <div class="sec-intel-foot">
+              <div>{{ intelCatalog.cnvdGuide }}</div>
+              <div v-for="(n, i) in intelCatalog.intelNotes" :key="i" class="sec-intel-step">· {{ n }}</div>
+              <div v-if="intelCreds.cnvdCount" class="sec-intel-quota">本地 CNVD 库：{{ intelCreds.cnvdCount }} 条（/intel 会自动比对）。</div>
+            </div>
+          </article>
         </div>
 
         <!-- ===== 本机终端（xterm + SSE）· 独立 Tab ===== -->
@@ -1985,6 +2077,83 @@ async function launchAvd() {
   await postRun('android_launch', { avd: avdSel.value, confirmed: true });
 }
 
+// ---------- 情报源与提交平台（2026-12-19） ----------
+const intelCatalog = reactive<{
+  mapping: Array<{ id: string; label: string; fields: Array<{ name: string; label: string; placeholder?: string }>; guide: string[]; portalUrl: string; keyPageUrl: string; quotaNote: string }>;
+  srcPlatforms: Array<{ id: string; label: string; hasApi: boolean; submitUrl: string; notes: string[] }>;
+  cnvdGuide: string;
+  intelNotes: string[];
+}>({ mapping: [], srcPlatforms: [], cnvdGuide: '', intelNotes: [] });
+const intelCreds = reactive<{
+  configured: Record<string, { configured: boolean; tail?: string }>;
+  keys: Record<string, { configured: boolean; tail?: string }>;
+  src: Record<string, { configured: boolean; tail?: string }>;
+  cnvdCount: number;
+}>({ configured: {}, keys: {}, src: {}, cnvdCount: 0 });
+const intelForm = reactive<Record<string, string>>({});
+const intelLoading = ref(false);
+const intelError = ref('');
+const intelKeyList = [
+  { id: 'ghsa', label: 'GitHub Advisory', fieldLabel: 'Token（可选）', note: '不填也能查（未认证每小时约 60 次）；配 Token 提高限额。到 github.com/settings/tokens 生成' },
+  { id: 'seebug', label: 'Seebug（知道创宇）', fieldLabel: 'X-Auth-Token', note: '中文漏洞库/PoC 线索；到 seebug.org 申请 Token' },
+  { id: 'threatbook', label: '微步 X 情报', fieldLabel: 'APIKey', note: '聚合 CNVD/CNNVD 编号与中文详情；到 x.threatbook.com 申请 API' },
+];
+
+async function loadIntel() {
+  intelLoading.value = true; intelError.value = '';
+  try {
+    const c = await unwrap<any>(api.get(`${BASE}/intel/catalog`));
+    if (c) Object.assign(intelCatalog, { mapping: c.mapping || [], srcPlatforms: c.srcPlatforms || [], cnvdGuide: c.cnvdGuide || '', intelNotes: c.intelNotes || [] });
+    const d = await unwrap<any>(api.get(`${BASE}/intel/creds`));
+    if (d) Object.assign(intelCreds, { configured: d.configured || {}, keys: d.keys || {}, src: d.src || {}, cnvdCount: d.cnvdCount || 0 });
+  } catch (e: any) {
+    intelError.value = e?.message || String(e);
+  } finally { intelLoading.value = false; }
+}
+
+async function saveIntelCred(section: string, id: string, fields: Array<{ name: string }>) {
+  const payload: Record<string, string> = {};
+  for (const f of fields) {
+    const v = intelForm[`${id}.${f.name}`];
+    if (v && v.trim()) payload[f.name] = v.trim();
+  }
+  if (!Object.keys(payload).length) { ElMessage.warning('请先填入至少一个字段'); return; }
+  try {
+    await unwrap(api.post(`${BASE}/intel/creds`, { section, id, fields: payload }));
+    ElMessage.success('已保存（脱敏存储）');
+    for (const k of Object.keys(intelForm)) if (k.startsWith(`${id}.`)) delete intelForm[k];
+    await loadIntel();
+  } catch (e: any) { ElMessage.error(e?.message || String(e)); }
+}
+async function saveIntelKey(id: string) {
+  const v = intelForm[`key.${id}`];
+  if (!v || !v.trim()) { ElMessage.warning('请先填入 Token/Key'); return; }
+  try {
+    await unwrap(api.post(`${BASE}/intel/creds`, { section: 'keys', id, fields: { [id === 'threatbook' ? 'apikey' : 'token']: v.trim() } }));
+    ElMessage.success('已保存'); delete intelForm[`key.${id}`]; await loadIntel();
+  } catch (e: any) { ElMessage.error(e?.message || String(e)); }
+}
+async function saveH1Cred() {
+  const identifier = intelForm['src.hackerone.identifier']?.trim();
+  const token = intelForm['src.hackerone.token']?.trim();
+  if (!identifier || !token) { ElMessage.warning('identifier 与 token 都需填写'); return; }
+  try {
+    await unwrap(api.post(`${BASE}/intel/creds`, { section: 'src', id: 'hackerone', fields: { identifier, token } }));
+    ElMessage.success('已保存'); delete intelForm['src.hackerone.identifier']; delete intelForm['src.hackerone.token']; await loadIntel();
+  } catch (e: any) { ElMessage.error(e?.message || String(e)); }
+}
+async function removeIntelCred(section: string, id: string) {
+  try {
+    await unwrap(api.post(`${BASE}/intel/creds`, { section, id, remove: true }));
+    ElMessage.success('已删除'); await loadIntel();
+  } catch (e: any) { ElMessage.error(e?.message || String(e)); }
+}
+function openIntelLink(url: string) {
+  if (!url) return;
+  if (isElectron || isCapacitor) window.open(url, '_blank');
+  else { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noreferrer'; a.click(); }
+}
+
 // ---------- 能力边界 tab（明确不实现 + 规划中） ----------
 const BOUNDARY_LOCKED = [
   { name: '匿名化 / 代理跳板 / 流量隐匿', reason: '属攻击侧需求，与"授权评估"定位直接冲突', detail: '不做 Tor 链、代理池轮换、指纹混淆等流量隐匿能力。' },
@@ -2007,6 +2176,7 @@ const ROADMAP = [
 function switchTab(v: string) {
   tab.value = v;
   if (v === 'env' && !hostEnv.value) void probeEnv();
+  if (v === 'env' && !intelCatalog.mapping.length) void loadIntel();
 }
 
 // ---------- 登记授权 dialog ----------
@@ -3092,6 +3262,37 @@ onUnmounted(() => {
 }
 .sec-range-name { font-size: 12px; color: var(--sc-amber); white-space: nowrap; }
 .sec-range-meta { font-size: 12px; color: var(--sc-fg-2); word-break: break-all; }
+
+/* ============================================================
+   ▍ 07.5 · 情报源与提交平台（2026-12-19）
+   ============================================================ */
+.sec-intel-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 10px;
+  padding: 4px 12px 10px;
+}
+.sec-intel-card {
+  border: 1px solid var(--sc-line);
+  background: var(--sc-bg-2);
+  padding: 10px 12px;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.sec-intel-card.on { border-color: var(--sc-green); }
+.sec-intel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.sec-intel-name { font-size: 13px; font-weight: 600; color: var(--sc-fg); }
+.sec-intel-guide { display: flex; flex-direction: column; gap: 2px; }
+.sec-intel-step { font-size: 11px; color: var(--sc-fg-3); line-height: 1.55; }
+.sec-intel-quota { font-size: 11px; color: var(--sc-amber); }
+.sec-intel-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.sec-intel-sub {
+  font-size: 12px; font-weight: 600; color: var(--sc-fg-2);
+  padding: 6px 12px 0; border-top: 1px dashed var(--sc-line);
+}
+.sec-intel-foot {
+  padding: 8px 12px 12px; font-size: 11px; color: var(--sc-fg-3);
+  display: flex; flex-direction: column; gap: 3px; line-height: 1.6;
+}
 
 /* ============================================================
    ▍ 08 · 能力边界（明确不实现 · 规划中）
