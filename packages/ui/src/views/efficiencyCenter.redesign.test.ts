@@ -12,6 +12,14 @@ const time = read('../components/wellbeing/TimeTrackingSection.vue');
 const weather = read('../components/wellbeing/WeatherCard.vue');
 const calendarPopover = read('../components/chat/CalendarPopover.vue');
 const settings = read('./Settings.vue');
+const tokens = read('../styles/tokens.css');
+const skin = read('../styles/skin.css');
+const noteTemplate = read('../components/notes/NoteTemplateStudio.vue');
+const noteFieldComposer = read('../components/notes/NoteFieldComposer.vue');
+const noteDictionaryEditor = read('../components/notes/NoteDictionaryEditor.vue');
+const noteAnalytics = read('../components/notes/NoteAnalyticsSheet.vue');
+const noteDirectory = read('../components/notes/NoteDirectorySheet.vue');
+const noteQuickCreate = read('../components/notes/NoteQuickCreate.vue');
 
 describe('效率中心主题、布局与交互回归', () => {
   it('不再在页面局部写死整套深色变量，皮肤与深浅主题统一跟随全局 token', () => {
@@ -66,5 +74,24 @@ describe('效率中心主题、布局与交互回归', () => {
   it('笔记分类只在标题右侧保留添加入口，避免列表里重复占位', () => {
     expect(notes).not.toContain('class="np-add-cat"');
     expect(notes).toContain('aria-label="新建分类"');
+  });
+
+  it('自绘弹窗统一使用不透明模态表面，皮肤不会把弹窗本体变透明', () => {
+    expect(tokens).toContain('--surface-modal: var(--color-bg);');
+    expect(skin).toContain('--surface-modal: var(--skin-surface-raised, var(--skin-surface, var(--color-bg)));');
+    expect(noteTemplate).toMatch(/\.nts-shell\s*\{[\s\S]*?background:\s*var\(--surface-modal\);/);
+    expect(noteTemplate).toMatch(/\.nts-shell\s*\{[\s\S]*?box-shadow:\s*var\(--overlay-shadow\);/);
+    expect(ledger).toMatch(/\.imp-panel\s*\{[\s\S]*?background:\s*var\(--surface-modal\);/);
+    expect(time).toMatch(/\.tt-sheet\s*\{[\s\S]*?background:\s*var\(--surface-modal\);/);
+    for (const modal of [
+      noteFieldComposer,
+      noteDictionaryEditor,
+      noteAnalytics,
+      noteDirectory,
+      noteQuickCreate,
+    ]) {
+      expect(modal).toContain('background: var(--surface-modal);');
+    }
+    expect(notes).toMatch(/\.nmd-sheet\s*\{[\s\S]*?background:\s*var\(--surface-modal\);/);
   });
 });

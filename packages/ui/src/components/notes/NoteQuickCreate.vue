@@ -432,7 +432,7 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   padding: 22px 16px calc(18px + env(safe-area-inset-bottom, 0px));
   border-radius: 24px 24px 0 0;
-  background: var(--color-bg);
+  background: var(--surface-modal);
   color: var(--color-text);
   box-shadow: 0 -18px 46px rgba(15, 23, 28, 0.2);
 }

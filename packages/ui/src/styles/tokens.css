@@ -73,6 +73,8 @@
   --surface-canvas: var(--color-bg);
   --surface-panel: var(--color-surface);
   --surface-float: var(--color-surface);
+  /* 模态弹窗必须保持不透明独立表面；皮肤层会换成不透明的 skin-surface-raised。 */
+  --surface-modal: var(--color-bg);
   --chat-canvas: color-mix(in srgb, var(--color-primary) 4%, var(--color-bg));
   /* 侧栏面板底色：画布下沉后，侧栏用面板色才看得出「两栏」（壁纸皮肤仍优先显示图片） */
   --chat-sidebar-bg: color-mix(in srgb, var(--color-surface) 88%, var(--color-bg));

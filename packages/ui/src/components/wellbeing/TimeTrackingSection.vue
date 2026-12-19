@@ -1785,7 +1785,7 @@ watch(selectedDay, () => { void loadOverview(); });
   overflow: hidden;
   border: 1px solid var(--glass-border, var(--color-border));
   border-radius: var(--radius-lg);
-  background: var(--skin-popover-veil, var(--color-bg-elevated));
+  background: var(--surface-modal);
   color: var(--color-text);
   box-shadow: var(--shadow-lg);
 }

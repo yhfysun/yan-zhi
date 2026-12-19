@@ -279,7 +279,7 @@ function save(): void {
   overflow-y: auto;
   padding: 18px 16px calc(16px + env(safe-area-inset-bottom, 0px));
   border-radius: 22px 22px 0 0;
-  background: var(--color-bg);
+  background: var(--surface-modal);
   color: var(--color-text);
 }
 

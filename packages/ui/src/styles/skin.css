@@ -192,6 +192,7 @@ html[data-skin="on"] .home-page {
 
   /* 数据工作台独立 token 体系接入皮肤：本体/数据源/SQL控制台面板跟随玻璃皮肤 */
   --color-surface: var(--glass-bg);
+  --surface-modal: var(--skin-surface-raised, var(--skin-surface, var(--color-bg)));
   --el-fill-color: rgba(26, 26, 26, 0.045);
   --el-fill-color-light: rgba(26, 26, 26, 0.05);
   --el-fill-color-lighter: rgba(26, 26, 26, 0.035);

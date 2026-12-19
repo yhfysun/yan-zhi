@@ -520,8 +520,10 @@ watch(() => props.visible, (open) => {
   overflow: hidden;
   padding: 18px 14px calc(12px + env(safe-area-inset-bottom, 0px));
   border-radius: 24px 24px 0 0;
-  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  background: var(--surface-modal);
   color: var(--color-text);
+  box-shadow: var(--overlay-shadow);
 }
 
 .nts-head {
@@ -907,7 +909,7 @@ watch(() => props.visible, (open) => {
   .nts-shell {
     max-height: 86dvh;
     padding: 22px;
-    border-radius: 18px;
+    border-radius: var(--radius-lg);
   }
 }
 

@@ -2952,7 +2952,7 @@ const isGuest = computed(() => !auth.isLoggedIn);
   min-height: 0;
   flex-direction: column;
   padding-top: env(safe-area-inset-top, 0px);
-  background: var(--color-bg);
+  background: var(--surface-modal);
   color: var(--color-text);
 }
 

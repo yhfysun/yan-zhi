@@ -237,7 +237,7 @@ watch(range, () => { void load(); });
   overflow-y: auto;
   padding: 18px 14px calc(16px + env(safe-area-inset-bottom, 0px));
   border-radius: 24px 24px 0 0;
-  background: var(--color-bg);
+  background: var(--surface-modal);
   color: var(--color-text);
 }
 
