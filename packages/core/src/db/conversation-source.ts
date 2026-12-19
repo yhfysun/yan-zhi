@@ -83,6 +83,9 @@ export interface ConversationSourceMeta {
   dramaEpisodeId?: string;
   dramaShotId?: string;
   dramaHandoffId?: string;
+  /** 多媒体工作室快速创作类型（drama / script / image / audio / video）与目标。 */
+  creationType?: string;
+  goal?: string;
   /** 学习陪练类型：free=自由发挥，scene=场景任务。两类会话必须隔离。 */
   learningKind?: 'free' | 'scene';
   /** 学习科目（陪练会话按科目隔离复用；缺省视为英语，兼容分派上线前的旧英语会话） */
@@ -112,6 +115,8 @@ export function normalizeSourceMeta(v: unknown): string | null {
     'dramaEpisodeId',
     'dramaShotId',
     'dramaHandoffId',
+    'creationType',
+    'goal',
     'learningSubject',
     'learningScene',
     'learningCourseId',
@@ -141,6 +146,8 @@ export function parseSourceMeta(json: unknown): ConversationSourceMeta {
       'dramaEpisodeId',
       'dramaShotId',
       'dramaHandoffId',
+      'creationType',
+      'goal',
       'learningSubject',
       'learningScene',
       'learningCourseId',
