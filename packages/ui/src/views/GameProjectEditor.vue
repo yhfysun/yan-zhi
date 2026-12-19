@@ -1007,10 +1007,11 @@ async function runAutoVerifyAndExport(): Promise<void> {
   qaExpanded.value = true;
   try {
     const outcome = await verifyAndExportGame(props.project.id);
-    if (outcome.report) {
+    const report = 'report' in outcome ? outcome.report : null;
+    if (report) {
       verifyReport.value = {
-        ok: outcome.report.ok,
-        checks: outcome.report.checks.map((check) => ({
+        ok: report.ok,
+        checks: report.checks.map((check) => ({
           id: check.id,
           label: check.label,
           status: check.status,
@@ -1020,7 +1021,7 @@ async function runAutoVerifyAndExport(): Promise<void> {
     }
     await reloadProject().catch(() => {});
     if (!outcome.ok) {
-      if (outcome.stage === 'verify' && outcome.report) {
+      if (outcome.stage === 'verify' && report) {
         ElMessage.warning('验收未通过：有硬门未通过，已停止导出，请先处理下方问题');
       } else {
         ElMessage.error(outcome.error || (outcome.stage === 'verify' ? '一键验收执行失败' : '导出失败'));

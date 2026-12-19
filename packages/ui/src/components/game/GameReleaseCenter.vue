@@ -1491,11 +1491,12 @@ async function runBuiltInVerifyAndExport(): Promise<void> {
   localVerifyReport.value = null;
   try {
     const outcome = await verifyAndExportGame(props.project.id);
-    if (outcome.report) localVerifyReport.value = outcome.report;
+    const report = 'report' in outcome ? outcome.report : null;
+    if (report) localVerifyReport.value = report;
     if (!outcome.ok) {
-      if (outcome.stage === 'verify' && outcome.report) {
-        const gated = outcome.report.checks.filter((check) => check.gate === true);
-        const failed = (gated.length ? gated : outcome.report.checks).filter((check) => check.status !== 'passed');
+      if (outcome.stage === 'verify' && report) {
+        const gated = report.checks.filter((check) => check.gate === true);
+        const failed = (gated.length ? gated : report.checks).filter((check) => check.status !== 'passed');
         const firstDiag = failed.map((check) => check.diagnostics?.[0]).find(Boolean);
         const detail = firstDiag ? `（${firstDiag.code}: ${firstDiag.message}）` : '';
         ElMessage.warning(`验收未通过：${failed.length || 1} 道硬门未通过，已停止导出${detail}`);
