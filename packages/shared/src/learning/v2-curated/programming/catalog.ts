@@ -165,7 +165,7 @@ import {
   HANDWRITTEN_REACT_R5_COURSES,
   HANDWRITTEN_REACT_R6_COURSES,
 } from './handwritten/react.js';
-import { HANDWRITTEN_EMBEDDED_M1_COURSES, HANDWRITTEN_EMBEDDED_M2_COURSES } from './handwritten/embedded-development.js';
+import { HANDWRITTEN_EMBEDDED_M1_COURSES, HANDWRITTEN_EMBEDDED_M2_COURSES, HANDWRITTEN_EMBEDDED_M3_COURSES } from './handwritten/embedded-development.js';
 import {
   HANDWRITTEN_JAVA_ADVANCED_J2_COURSES,
   HANDWRITTEN_JAVA_ADVANCED_J3_COURSES,
@@ -371,6 +371,7 @@ const HANDWRITTEN_SEEDS: readonly ProgrammingCourseSeed[] = [
   ...PROGRAMMING_PROJECT_TRAINING_BATCH_11_COURSES,
   ...HANDWRITTEN_EMBEDDED_M1_COURSES,
   ...HANDWRITTEN_EMBEDDED_M2_COURSES,
+  ...HANDWRITTEN_EMBEDDED_M3_COURSES,
 ];
 const handwrittenNames = new Set(HANDWRITTEN_SEEDS.map((s) => s.name));
 const withoutHandwritten = (seeds: readonly ProgrammingCourseSeed[]) =>

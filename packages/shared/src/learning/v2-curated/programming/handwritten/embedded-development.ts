@@ -217,3 +217,113 @@ export const HANDWRITTEN_EMBEDDED_M2_COURSES: readonly ProgrammingCourseSeed[] =
     ],
   },
 ];
+
+const P3 = '嵌入式开发：从板卡、C 与外设到 RTOS、OTA 与工业通信 · 中断、定时器、PWM 与 ADC';
+
+/** 模块3「中断、定时器、PWM 与 ADC」手写教案，四门课正文互不相同。 */
+export const HANDWRITTEN_EMBEDDED_M3_COURSES: readonly ProgrammingCourseSeed[] = [
+  {
+    name: `${P3}：工具链与第一个程序`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 36,
+    prerequisite: '已完成 GPIO 点灯；本模块进入定时器、中断、PWM 与 ADC。',
+    goal: '用硬件定时器产生精确周期中断做"心跳"，理解定时器时钟源、预分频与自动重装值如何决定中断频率。',
+    guidedPractice: '配置一个定时器，使其每 1ms 触发一次中断，在中断里翻转 LED，用示波器量周期是否接近 1ms，并算出预分频与重装值的组合。',
+    independentPractice: '改造成 100µs 中断并验证频率；说明若时钟源频率与假设不符，实测会偏多少。',
+    commonErrors: [
+      '算中断周期时忘了定时器时钟经过总线预分频，得到与预期差数倍的频率。',
+      '中断服务里忘了清除中断标志，导致反复进入或不再进入。',
+      '把周期中断当精确时间基准，却忽略中断延迟与抖动。',
+    ],
+    sourceRefs: [
+      'Espressif ESP32-S3 Technical Reference Manual. https://www.espressif.com/en/support/document-downloads',
+      'ARM Cortex-M 定时器与 SysTick 参考。https://developer.arm.com/documentation',
+    ],
+    steps: [
+      ['理清时钟树与分频', '定时器计数频率 = 源时钟 / (预分频+1)。先查该定时器挂在哪个总线、其时钟是多少，再算到目标周期需要的预分频与重装值，别用直觉的"主频"直接除。', '计数频率=源时钟/分频'],
+      ['配置周期中断与心跳', '设自动重装模式，让计数器到匹配值产生更新中断，在中断里翻转 LED 或递增毫秒计数。这样得到一个不依赖忙等的系统时基。', '定时器做系统时基'],
+      ['中断里清标志与最小化', '进入 ISR 先/后清中断挂起标志(按架构要求)，只做计数或置事件标志，把耗时处理留给主循环，保证中断短小、可预测。', 'ISR 清标志且短小'],
+      ['用仪器验证频率', '示波器或逻辑分析仪量 LED 翻转周期，与理论 1ms 对比；偏差大说明时钟假设或分频算错。用实测校准你的时钟树理解。', '以实测周期校准'],
+      ['认识抖动与精度边界', '中断响应有延迟、被更高优先级打断会有抖动。若应用对时序敏感，要评估最坏抖动，必要时用硬件捕获/输出比较而非软件计数。', '区分平均与最坏时序'],
+    ],
+  },
+  {
+    name: `${P3}：内存、ABI 与运行时`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 38,
+    prerequisite: '已完成"工具链与第一个程序"，定时器能产生周期中断。',
+    goal: '理解中断向量表、回调注册与 volatile 共享变量在编译与运行时的布局，安全地在 ISR 与主循环间传数据。',
+    guidedPractice: '把一个由 ISR 更新、主循环读取的计数变量声明为 volatile，观察不加 volatile 时编译器把轮询优化成死循环的现象。',
+    independentPractice: '设计一个 ISR 写、主循环读的"最新采样值"单缓冲，讨论撕裂(torn read)风险与如何用原子读或双缓冲规避。',
+    commonErrors: [
+      '共享变量不加 volatile，主循环把轮询优化成只读一次，永远看不到更新。',
+      '多字节变量被 ISR 中途改写，主循环读到"半新半旧"的撕裂值。',
+      '在 ISR 里调用非可重入的标准库函数导致死锁或栈破坏。',
+    ],
+    sourceRefs: [
+      'GNU Arm Embedded Toolchain。https://developer.arm.com/tools-and-software/open-source-software/developer-tools/gnu-toolchain',
+      'FreeRTOS 中断安全 API 约定。https://www.freertos.org/',
+    ],
+    steps: [
+      ['中断向量表与入口', '复位与各路中断的入口地址存在向量表，链接脚本把它放到 Flash 起始。若表错位或没启用对应 IRQ，中断永远不会进你的 handler。', '向量表决定入口正确'],
+      ['回调注册与函数指针', '很多框架用函数指针数组登记中断回调。要确保回调在使能中断前已注册、且生命周期有效，避免空指针或悬垂回调被触发。', '先注册回调再使能'],
+      ['volatile 解决可见性', 'ISR 与主循环共享的标志/计数必须 volatile，否则编译器假设其不变而优化掉重复读。volatile 让每次读写都真正访问内存。', 'volatile 保证可见'],
+      ['原子性与撕裂读', 'volatile 不保证多字节读写的原子性。跨上下文传多字节值要用临界区、原子指令或双缓冲，避免读到撕裂数据。', '多字节需原子保护'],
+      ['ISR 可重入约束', 'ISR 里只能用可重入/中断安全的函数(如 FreeRTOS 的 FromISR 系列)。调用会阻塞或加普通锁的函数可能死锁或破坏堆。', 'ISR 只用安全 API'],
+    ],
+  },
+  {
+    name: `${P3}：系统接口与调试`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 40,
+    prerequisite: '已完成"内存、ABI 与运行时"，理解共享变量保护。',
+    goal: '会用定时器输出 PWM 调光、用 ADC 读传感器，并排查占空比/分辨率/采样时序不符预期的问题。',
+    guidedPractice: '用定时器输出一路 PWM 驱动 LED 调光，改变占空比观察亮度；再用 ADC 读一个电位器，把原始值换算成电压核对。',
+    independentPractice: '把 ADC 采样挂到定时器触发做等间隔采样，观察采样抖动与转换时间，说明为何要用硬件触发而非软件轮询。',
+    commonErrors: [
+      'PWM 频率选太低导致可见闪烁，或太高让驱动器件开关损耗大。',
+      'ADC 采样时间太短、源阻抗太高，读数偏且不稳。',
+      '把 ADC 原始码当电压，忘了参考电压与分辨率换算。',
+    ],
+    sourceRefs: [
+      'Espressif ESP32-S3 Technical Reference Manual。https://www.espressif.com/en/support/document-downloads',
+      'SparkFun ADC/PWM 教程。https://learn.sparkfun.com/tutorials',
+    ],
+    steps: [
+      ['PWM 频率与占空比权衡', 'PWM 周期决定开关频率：太低有纹波/闪烁，太高增加开关损耗并限制最小脉宽。按负载(电机/LED)选合适频率，再用占空比调能量。', '频率与占空比分别定'],
+      ['用比较值设占空比', '定时器比较寄存器值决定高电平时间。改比较值即调占空比；注意"边沿对齐"与"中心对齐"波形形态不同，控制场景要选对。', '比较值控占空比'],
+      ['ADC 换算与参考', '原始码 = Vin/Vref × (2^N-1)。要按参考电压与分辨率换算回电压，并确认输入在量程内；参考不稳或分压错会让所有读数系统性偏。', '按 Vref 与位数换算'],
+      ['采样时间与源阻抗', 'ADC 采样保持需要足够时间给内部电容充电；源阻抗太高会充不满导致读数偏低漂移。必要时加电压跟随器或延长采样时间。', '源阻抗影响精度'],
+      ['硬件触发保等间隔', '软件轮询采样间隔会抖动。用定时器触发 ADC 转换可得到严格等间隔采样，对滤波与后续 FFT/控制至关重要。', '定时触发消除抖动'],
+    ],
+  },
+  {
+    name: `${P3}：性能、安全与交付`,
+    track: 'P14 · 独立语言课程',
+    contentStatus: 'reviewed',
+    minutes: 42,
+    prerequisite: '已完成前三门，能用定时器、ADC、PWM 采集与输出。',
+    goal: '评估中断负载与实时性，设计稳健的采样/控制回路，并把外设功能可靠地交付到产品。',
+    guidedPractice: '统计单位时间某中断进入次数与单次耗时，算出 CPU 占用；若过高，降低频率或把处理移出 ISR，再复测。',
+    independentPractice: '为一个电机 PWM 控制设计看门狗与故障保护(堵转/过流)，说明异常时如何安全停机。',
+    commonErrors: [
+      '中断过于频繁，ISR 本身吃掉大量 CPU，主循环饿死。',
+      '控制回路没有输出限幅与故障兜底，异常时把执行器推到极限。',
+      '把调试用的忙等留在产品里，既费电又影响实时性。',
+    ],
+    sourceRefs: [
+      'FreeRTOS 文档(任务与中断负载)。https://www.freertos.org/',
+      'Espressif ESP32-S3 Technical Reference Manual。https://www.espressif.com/en/support/document-downloads',
+    ],
+    steps: [
+      ['量化中断负载', '用计数器+定时器测每秒中断次数与单次 ISR 执行时间，算出中断占用 CPU 百分比。过高就要降频、合并或把重活挪到线程。', '中断也要算 CPU 占比'],
+      ['控制回路的限幅与兜底', 'PID 等控制输出必须限幅，并对传感器失效/异常设安全默认(如停输出)。没有兜底的控制量在故障时会把执行器推向极端。', '限幅+失效安全'],
+      ['看门狗防跑飞', '启用独立看门狗，主循环定期喂；一旦死锁或跑飞，看门狗复位设备。对安全相关输出，复位路径要确保执行器进入安全态。', '看门狗兜底死锁'],
+      ['低功耗与实时性平衡', '用中断/定时器唤醒替代忙等，空闲时进低功耗；但要保证唤醒延迟满足控制周期要求，二者需实测权衡。', '低功耗不牺牲时序'],
+      ['交付前压测与老化', '在边界供电、极端温度、长时间运行下采样与控制回路，观察漂移、复位与丢样。产品可靠性靠压测暴露，而非短时演示。', '压测暴露真实问题'],
+    ],
+  },
+];
