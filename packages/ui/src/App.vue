@@ -57,8 +57,9 @@
           <span class="mobile-topbar-title">{{ pageTitle }}</span>
           <div class="mobile-topbar-actions">
             <WorkspaceModeSwitch v-if="showMobileModeControls" />
-            <span v-if="authStore.isLoggedIn" class="mobile-user-avatar">
-              {{ authStore.user?.username?.slice(0, 1) || 'U' }}
+            <WellbeingBell />
+            <span v-if="authStore.isLoggedIn" class="mobile-user-avatar" :title="userIdentityTitle(authStore.user)">
+              {{ userAvatarLabel(authStore.user) }}
             </span>
             <button v-else-if="!isLocalClient && !authStore.isPersonalEdition" class="mobile-user-avatar" type="button" aria-label="登录" @click="$router.push('/login')">登</button>
             <!-- 2026-11-21 用户要求：本地模式身份位「本」与「更多」按钮删除 —— 底部 TabBar 的
@@ -114,6 +115,7 @@
     <SettingsDrawer v-if="!isShelllessRoute" />
     <FeedbackDialog v-if="!isShelllessRoute && isNetworkEdition" />
     <DesignerEyeOverlay v-if="!isShelllessRoute" />
+    <WellbeingMonitor v-if="!isShelllessRoute" />
 
     <!-- 桌面设置统一使用 /settings 独立页。旧 SettingsDialog 已移除，禁止恢复第二套设置布局。 -->
 
@@ -217,12 +219,15 @@ import { isModeWindow, isConvWindow, convIdOfWindow, modeKeyOfRoute } from './ut
 import * as modeModule from './stores/mode';
 import { pluginModeMeta } from './stores/mode';
 import { resolveModeAgentId } from './utils/modeAgent';
+import { userAvatarLabel, userIdentityTitle } from './utils/userIdentity';
 import { recordModeTransition } from './stores/modeTransitions';
 import { usePetBridge } from './composables/usePetBridge';
 import { useChatStore } from './stores/chat';
 import { useAgentStore } from './stores/agent';
 import { useCodeStore } from './stores/code';
 import { useBrowserRuntimeStore } from './stores/browser-runtime';
+import WellbeingMonitor from './components/wellbeing/WellbeingMonitor.vue';
+import WellbeingBell from './components/wellbeing/WellbeingBell.vue';
 
 // 首屏只挂外壳；这些体量较大的面板在真正使用或组件异步加载时再进入模块图。
 const OfficeAiSidebar = defineAsyncComponent(() => import('./components/office/OfficeAiSidebar.vue'));
@@ -903,6 +908,7 @@ const ROUTE_TITLES: Record<string, string> = {
   'admin-workspace': '企业空间',
   'admin-workspaces': '企业管理',
   'admin-feedback': '平台反馈',
+  'admin-custom-requests': '推广中心',
   'admin-users': '平台用户',
   'admin-orgs': '平台组织',
   'admin-roles': '平台角色',
@@ -952,17 +958,20 @@ authStore.loadUser();
     //   （ops/sec/shop 已随插件声明）；未声明/未装载的模式回落下方硬编码表（dev/wf/clip
     //   仍是基座一等公民，P4 建插件时一并迁移）。
     const runtimeFallback = pluginModeMeta(m)?.fallbackAgent;
-    const availableAgentIds = agentStore.agents.map((a) => a.id);
-    const agentId = resolveModeAgentId({
+    const availableAgentIds = agentStore.visibleAgents.map((a) => a.id);
+    const resolvedAgentId = resolveModeAgentId({
       mode: m,
       savedAgent: saved?.agent,
       availableAgentIds,
       runtimeFallback,
     });
+    const agentId = availableAgentIds.includes(resolvedAgentId)
+      ? resolvedAgentId
+      : agentStore.selectedAgent?.id || agentStore.chatAgents[0]?.id || '';
     // syncConv=false：此刻 currentConvId 还停在旧模式会话上，回写会把新模式智能体
     // 绑进旧会话（实测把 a_builtin_code_agent 写进办公会话 → 切回办公助手"串"）。
     // 恢复的会话有自己的 agentId 绑定，第 4 步 selectConv 后由 applyConvAgent 接管。
-    if (agentId && agentStore.agents.some((a) => a.id === agentId) && agentStore.selectedId !== agentId) {
+    if (agentId && agentStore.visibleAgents.some((a) => a.id === agentId) && agentStore.selectedId !== agentId) {
       const chat = await getChatComposable();
       chat.onAgentSwitch(agentId, false);
     }
@@ -998,16 +1007,20 @@ authStore.loadUser();
   // 固定角色工作台可能在切模式时还没拿到 agents 列表。
   // 列表就绪后再次收敛，避免输入区显示上一模式的智能体，或打开编辑弹窗改错人。
   watch(
-    () => agentStore.agents.map((a) => a.id).join('\u0000'),
+    () => agentStore.agents.map((a) => `${a.id}:${a.hidden ? '0' : '1'}`).join('\u0000'),
     async () => {
       const m = activeMode.value;
-      if (!modeModule.isFixedAgentMode(m) || agentStore.agents.length === 0) return;
-      const fallbackId = resolveModeAgentId({
+      const availableAgentIds = agentStore.visibleAgents.map((a) => a.id);
+      if (!modeModule.isFixedAgentMode(m) || availableAgentIds.length === 0) return;
+      const resolvedFallbackId = resolveModeAgentId({
         mode: m,
         savedAgent: agentStore.selectedId,
-        availableAgentIds: agentStore.agents.map((a) => a.id),
+        availableAgentIds,
         runtimeFallback: pluginModeMeta(m)?.fallbackAgent,
       });
+      const fallbackId = availableAgentIds.includes(resolvedFallbackId)
+        ? resolvedFallbackId
+        : agentStore.selectedAgent?.id || agentStore.chatAgents[0]?.id || '';
       if (fallbackId && agentStore.selectedId !== fallbackId) {
         const chat = await getChatComposable();
         chat.onAgentSwitch(fallbackId, false);
@@ -1523,14 +1536,14 @@ html.yz-learning-study .main-content.no-shell-topbar {
 .platform-mobile .page-title { display: none; }
 /* 移动顶栏已经显示页面名：PageFrame 的标题不再重复；若页头只有标题没有操作，整行收起。 */
 .platform-mobile .main-content:not(.no-shell-topbar) .page-frame > .pf-header .pf-title { display: none; }
-.platform-mobile .main-content:not(.no-shell-topbar) .page-frame > .pf-header:not(:has(.pf-actions)) { display: none; }
+.platform-mobile .main-content:not(.no-shell-topbar) .page-frame > .pf-header:not(.has-actions):not(.has-back) { display: none; }
 
 /* 设置子页由共享壳提供返回+标题：只隐藏 PageFrame 的重复标题，
    保留页头里的真实操作（如模型页「本地模型商城」）。没有操作的纯标题头直接收起。 */
-.platform-mobile.is-mobile-settings-child .page-frame > .pf-header:not(:has(.pf-actions)) {
+.platform-mobile.is-mobile-settings-child .page-frame > .pf-header:not(.has-actions):not(.has-back) {
   display: none;
 }
-.platform-mobile.is-mobile-settings-child .page-frame > .pf-header .pf-heading {
+.platform-mobile.is-mobile-settings-child .page-frame > .pf-header .pf-heading .pf-text {
   display: none;
 }
 .platform-mobile.is-mobile-settings-child .page-frame > .pf-header {

@@ -1,9 +1,14 @@
 import { Router, Request, Response, NextFunction } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, getAuthMode } from '../auth.js';
 import { db } from '../db.js';
 import { DEFAULT_AGENT_PARAMS } from '../constants.js';
+import { userIsSuperAdmin } from '../rbac.js';
 
 const router = Router();
+
+function canManageOfficialMarketplace(userId: string): boolean {
+  return getAuthMode() === 'guest' || userIsSuperAdmin(userId);
+}
 
 // 确保单例配置行存在
 function ensureConfig() {
@@ -27,6 +32,10 @@ function ensureConfig() {
 
 // GET /api/marketplace/config — 读取商城服务端配置（含 token，需 JWT 用户鉴权）
 router.get('/config', authMiddleware, (_req: Request, res: Response) => {
+  if (!canManageOfficialMarketplace(_req.user!.userId)) {
+    res.status(403).json({ success: false, error: '官方默认商城只有超级管理员可以查看和配置', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
   ensureConfig();
   const row = db.prepare('SELECT enabled, auth_type, auth_token, port FROM marketplace_config WHERE id = 1').get() as any;
   res.json({
@@ -41,6 +50,10 @@ router.get('/config', authMiddleware, (_req: Request, res: Response) => {
 
 // PATCH /api/marketplace/config — 更新商城服务端配置（需 JWT 用户鉴权；enabled / auth / port 均可选）
 router.patch('/config', authMiddleware, (req: Request, res: Response) => {
+  if (!canManageOfficialMarketplace(req.user!.userId)) {
+    res.status(403).json({ success: false, error: '官方默认商城只有超级管理员可以配置', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
   ensureConfig();
   const { enabled, auth, port } = req.body || {};
   const cur = db.prepare('SELECT * FROM marketplace_config WHERE id = 1').get() as any;
@@ -64,6 +77,10 @@ router.patch('/config', authMiddleware, (req: Request, res: Response) => {
 // POST /api/marketplace/agents/publish — 本地用户将智能体快照发布到商城（JWT 鉴权，不走 marketplaceGuard）。
 // agent 由本地 adapter 管理、商城读服务端 DB，故发布 = 把本地定义 upsert 到服务端 agent 表并置 is_public=1。
 router.post('/agents/publish', authMiddleware, (req: Request, res: Response) => {
+  if (!canManageOfficialMarketplace(req.user!.userId)) {
+    res.status(403).json({ success: false, error: '官方默认商城只有超级管理员可以新增内容', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
   const a = req.body?.agent;
   if (!a || !a.id || !a.name) { res.status(400).json({ success: false, error: 'agent(id,name) 为必填项' }); return; }
   const now = Date.now();
@@ -95,6 +112,10 @@ router.post('/agents/publish', authMiddleware, (req: Request, res: Response) => 
 
 // POST /api/marketplace/agents/:id/unpublish — 下架智能体（JWT 鉴权）
 router.post('/agents/:id/unpublish', authMiddleware, (req: Request, res: Response) => {
+  if (!canManageOfficialMarketplace(req.user!.userId)) {
+    res.status(403).json({ success: false, error: '官方默认商城只有超级管理员可以下架内容', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
   const r = db.prepare('UPDATE agent SET is_public = 0 WHERE id = ?').run(req.params.id);
   if (r.changes === 0) { res.status(404).json({ success: false, error: '智能体不存在' }); return; }
   res.json({ success: true, data: { id: req.params.id, isPublic: false } });

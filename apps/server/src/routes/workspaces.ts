@@ -5,6 +5,7 @@ import { db } from '../db.js';
 import { authMiddleware } from '../auth.js';
 import { invalidatePermissionCache, userIsSuperAdmin } from '../rbac.js';
 import { ensureAgensPlatform } from '../agens-platform/service.js';
+import { DEMO_ACCOUNTS } from '../demo-accounts.js';
 import {
   DEFAULT_WORKSPACE_ID,
   WORKSPACE_MODULE_CATALOG,
@@ -64,8 +65,10 @@ publicWorkspaceRouter.get('/', (_req, res) => {
   try {
     ensureWorkspaceSchema();
     // 登录页只需要“可展示给用户的名称 + 稳定入口”，不要暴露成员数和完整后台配置。
+    // 体验空间只服务公开体验账号，不混进企业切换列表。
+    const demoSlugs = new Set(DEMO_ACCOUNTS.map((account) => account.workspaceSlug));
     const workspaces = listWorkspaces()
-      .filter((workspace) => workspace.status === 'active')
+      .filter((workspace) => workspace.status === 'active' && !demoSlugs.has(workspace.slug))
       .map((workspace) => ({
         slug: workspace.slug,
         name: workspace.name,
@@ -122,6 +125,7 @@ workspaceAdminRouter.get('/current', requireWorkspaceAdmin, (req, res) => {
       workspace: {
         ...workspacePublicView(ctx.workspace),
         enabledModules: ctx.enabledModules,
+        settings: ctx.workspace.settings,
       },
       role: ctx.role,
       memberCount,
@@ -143,6 +147,7 @@ workspaceAdminRouter.patch('/current', requireWorkspaceAdmin, (req, res) => {
         workspace: {
           ...workspacePublicView(updated),
           enabledModules: updated.enabledModules,
+          settings: updated.settings,
         },
       },
     });

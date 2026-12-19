@@ -14,7 +14,7 @@ export function isSafeDramaImagePreviewPath(requested: string, root: string): bo
 }
 
 // GET /api/drama/image?path=...
-// AI 导演与剪辑模式共用；不依赖 clip-mode 插件是否启用。
+// 多媒体工作室与剪辑模式共用；不依赖 clip-mode 插件是否启用。
 // 只放行图片派生目录内的 PNG，避免把任意本机路径暴露成浏览器可读 URL。
 router.get('/image', async (req: Request, res: Response) => {
   const requested = String(req.query.path || '').trim();
@@ -25,7 +25,7 @@ router.get('/image', async (req: Request, res: Response) => {
   );
   const normalizedFile = path.resolve(requested);
   if (!isSafeDramaImagePreviewPath(requested, root)) {
-    return res.status(403).json({ error: '只能预览 AI 导演图片派生目录内的文件' });
+    return res.status(403).json({ error: '只能预览多媒体工作室图片派生目录内的文件' });
   }
   if (!(await adapterFileExists(normalizedFile))) {
     return res.status(404).json({ error: '派生图不存在' });

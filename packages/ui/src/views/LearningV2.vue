@@ -44,7 +44,9 @@ import type {
   LearningV2PageKey,
   LearningV2Practice,
   LearningV2ReaderBook,
+  LearningV2ReadingEntry,
 } from '@yan-zhi/shared/learning/v2-types';
+import { getLearningV2ReadingForSubject } from '@yan-zhi/shared/learning/v2-library';
 import type { LearningSubjectContentPack } from '@yan-zhi/shared/learning/learning-content-pack';
 import {
   EMBEDDED_COURSE_PACKAGE_ID,
@@ -202,7 +204,8 @@ const SUBJECT_CATEGORY_DEFS = [
   { key: 'language', label: '语言文学', subjects: ['english', 'japanese', 'culture'] },
   { key: 'science', label: '数理医学', subjects: ['math', 'physics', 'medicine'] },
   { key: 'arts', label: '艺术思维', subjects: ['calligraphy', 'music', 'memory', 'thinking'] },
-  { key: 'technology', label: '编程算法', subjects: ['programming', 'algorithms'] },
+  { key: 'technology', label: '编程算法', subjects: ['programming', 'algorithms', 'handbuild-llm'] },
+  { key: 'maker', label: '硬件创造', subjects: ['handbuild-robot', 'pcb-design', 'home-automation'] },
   { key: 'career', label: '职业安全', subjects: ['soft', 'security'] },
   { key: 'folk', label: '易学民俗', subjects: ['zhouyi', 'divination'] },
 ] as const;
@@ -302,6 +305,8 @@ let studyHistoryPushed = false;
 let studyIgnoreNextPop = false;
 
 const subject = computed(() => getLearningV2Subject(selectedSubjectKey.value) || subjects.value[0]);
+// 闭环正向：本科目在图书馆里的延伸书单（按 READING_SUBJECTS 反查）
+const subjectReadingList = computed(() => getLearningV2ReadingForSubject(selectedSubjectKey.value, 12));
 const lead = computed<LeadMode>(() => leadOf(activeMode.value));
 const chat = useChat();
 const agentStore = useAgentStore();
@@ -1733,6 +1738,23 @@ function openReadingBook(book: LearningV2ReaderBook) {
   readerOpen.value = true;
 }
 
+// 闭环正向：把馆藏延伸书目转成阅读器可消费的 book（内置版走 assetKey，其余按外链/官方入口）
+function subjectReaderBook(entry: LearningV2ReadingEntry): LearningV2ReaderBook {
+  const builtin = entry.readingMode === 'builtin' && !!entry.assetKey;
+  return {
+    id: entry.id,
+    title: entry.title,
+    author: entry.author,
+    language: entry.language,
+    readingMode: builtin ? 'builtin' : 'external',
+    contentKind: entry.category === 'comics' ? 'comic' : 'text',
+    ...(builtin ? { assetKey: entry.assetKey } : { url: entry.url }),
+    sourceName: entry.sourceName,
+    license: entry.license,
+    annotations: entry.annotations,
+  };
+}
+
 function closeReadingBook() {
   readerOpen.value = false;
   readerBook.value = null;
@@ -1775,6 +1797,13 @@ function sourceSegments(source: string): Array<{ text: string; href?: string }> 
 
 function closeLibrary() {
   libraryOpen.value = false;
+}
+
+// 闭环反向：馆藏卡「适用科目」chip → 关闭图书馆并跳到该科目教案页
+function handleGotoSubject(key: string): void {
+  libraryOpen.value = false;
+  selectSubject(key);
+  activePage.value = 'overview';
 }
 
 type MobileLearningAction = 'visual' | 'studio' | 'practice' | 'coach' | 'content' | 'library';
@@ -2062,6 +2091,7 @@ onBeforeUnmount(() => {
         @close="closeLibrary"
         @open-book="openLibraryBook"
         @read-book="openReadingBook"
+        @goto-subject="handleGotoSubject"
       />
     </section>
 
@@ -2811,6 +2841,23 @@ onBeforeUnmount(() => {
                 </button>
               </section>
               <p class="lv2-source">来源：{{ subject.book.source }}</p>
+              <section v-if="subjectReadingList.length" class="lv2-reading-list" data-reading-list>
+                <header><span>本科目延伸书单</span><h3>来自图书馆 · 与教案相辅相成，共 {{ subjectReadingList.length }} 本</h3></header>
+                <div class="lv2-reading-grid">
+                  <button
+                    v-for="reading in subjectReadingList"
+                    :key="reading.id"
+                    type="button"
+                    class="lv2-reading-item"
+                    :data-reading="reading.id"
+                    @click="openReadingBook(subjectReaderBook(reading))"
+                  >
+                    <b>{{ reading.title }}</b>
+                    <small>{{ reading.author }} · {{ reading.sourceName }}</small>
+                    <p>{{ reading.description }}</p>
+                  </button>
+                </div>
+              </section>
             </article>
           </div>
         </template>

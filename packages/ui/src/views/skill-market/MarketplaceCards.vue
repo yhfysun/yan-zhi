@@ -11,6 +11,29 @@
         </MarketplaceCard>
 
         <MarketplaceCard
+          v-for="channel in visibleChannels"
+          :key="channel.id"
+          variant="remote"
+          :class="{ 'is-hidden-channel': channel.hidden }"
+          @click="$router.push('/skills/hub-' + channel.id)"
+        >
+          <template #icon><el-icon :size="28"><OfficeBuilding /></el-icon></template>
+          <template #title>{{ channel.name }}</template>
+          <template #description>{{ channel.description || 'Skill 商城' }}</template>
+          <template #meta>
+            <el-tag size="small" :type="channel.scope === 'official' ? 'primary' : 'success'">
+              {{ channel.scope === 'official' ? '官方默认' : '企业商城' }}
+            </el-tag>
+            <span>{{ channel.listingCount }} 个 Skill</span>
+          </template>
+          <template #actions>
+            <el-button size="small" text :icon="channel.hidden ? View : Hide" @click="toggleChannelHidden(channel)">
+              {{ channel.hidden ? '恢复显示' : '隐藏商城' }}
+            </el-button>
+          </template>
+        </MarketplaceCard>
+
+        <MarketplaceCard
           v-for="s in remoteSources"
           :key="s.id"
           variant="remote"
@@ -22,15 +45,20 @@
           <template #meta>远程商城</template>
           <template #actions>
             <el-button size="small" circle @click="testSource(s.id)"><el-icon><Link /></el-icon></el-button>
-            <el-button size="small" circle type="danger" @click="delSource(s.id)"><el-icon><Delete /></el-icon></el-button>
+            <el-button v-if="canManageRemoteSources" size="small" circle type="danger" @click="delSource(s.id)"><el-icon><Delete /></el-icon></el-button>
           </template>
         </MarketplaceCard>
 
-        <MarketplaceCard variant="add" @click="showAdd = true">
+        <MarketplaceCard v-if="canManageRemoteSources" variant="add" @click="showAdd = true">
           <template #icon><el-icon :size="28"><Plus /></el-icon></template>
           <template #title>添加远程商城</template>
           <template #description>连接远程 Skill 源</template>
         </MarketplaceCard>
+      </div>
+      <div v-if="hiddenChannels.length" class="hidden-market-toggle">
+        <el-button text size="small" @click="showHiddenChannels = !showHiddenChannels">
+          {{ showHiddenChannels ? '收起已隐藏商城' : `显示已隐藏商城（${hiddenChannels.length}）` }}
+        </el-button>
       </div>
     </MarketplaceShell>
 
@@ -56,20 +84,41 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue';
-import { Files, ArrowRight, Monitor, Link, Delete, Plus } from '@element-plus/icons-vue';
+import { Files, ArrowRight, Monitor, Link, Delete, Plus, OfficeBuilding, View, Hide } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import MarketplaceShell from '../../components/marketplace/MarketplaceShell.vue';
 import MarketplaceCard from '../../components/marketplace/MarketplaceCard.vue';
 import FormDialog from '../../components/FormDialog.vue';
-import { useSkillStore } from '../../stores';
+import { useAuthStore, useSkillStore } from '../../stores';
 import { api } from '../../api/client';
+import { marketplaceHubApi, type MarketChannel } from '../../api/marketplace-hub';
 
 const store = useSkillStore();
+const authStore = useAuthStore();
 const showAdd = ref(false);
 const remoteSources = ref<any[]>([]);
+const marketChannels = ref<MarketChannel[]>([]);
+const showHiddenChannels = ref(false);
+const hiddenChannels = computed(() => marketChannels.value.filter((channel) => channel.hidden));
+const visibleChannels = computed(() => showHiddenChannels.value
+  ? marketChannels.value
+  : marketChannels.value.filter((channel) => !channel.hidden));
+const canManageRemoteSources = computed(() => authStore.isSuperAdmin || authStore.isTenantAdmin);
 const form = ref({ name: '', baseUrl: '', authType: 'none' as string, authValue: '' });
 
 const localCount = computed(() => store.skills.length);
+
+async function loadMarketChannels() {
+  const result = await marketplaceHubApi.listChannels('skill');
+  if ('error' in result) return;
+  marketChannels.value = result.data.items || [];
+}
+
+async function toggleChannelHidden(channel: MarketChannel) {
+  const result = await marketplaceHubApi.hideChannel(channel.id, !channel.hidden);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  marketChannels.value = marketChannels.value.map((item) => item.id === channel.id ? result.data : item);
+}
 
 async function loadRemoteSources() {
   try { const r = await api.get<any[]>('/skill-marketplace'); remoteSources.value = (r as any).data || []; } catch {}
@@ -96,12 +145,15 @@ async function delSource(id: string) {
   try { await ElMessageBox.confirm('删除该远程源？', '提示', { type: 'warning', confirmButtonClass: 'yz-confirm-danger' }); await api.delete(`/skill-marketplace/${id}`); await loadRemoteSources(); ElMessage.success('已删除'); } catch {}
 }
 
-onMounted(() => { store.loadSkills(); loadRemoteSources(); });
+onMounted(() => { store.loadSkills(); loadRemoteSources(); loadMarketChannels(); });
 </script>
 
 <style scoped>
 .mp-home { padding: 24px; }
 .mp-card-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 16px; }
+.hidden-market-toggle { margin-top: 10px; }
+.hidden-market-toggle .el-button { padding-left: 0; }
+.mp-card-grid :deep(.is-hidden-channel) { opacity: .64; }
 
 @media (max-width: 767px) {
   .mp-home { padding: 0 !important; width: 100%; }

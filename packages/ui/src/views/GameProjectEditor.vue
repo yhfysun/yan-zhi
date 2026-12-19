@@ -190,7 +190,7 @@
             class="gs-editor-stage-previs"
             :variant="stageVariant"
             :label="project.title"
-            caption="AI 导演场景引擎 · 空间与镜头预演"
+            caption="3D 场景预演引擎 · 空间与镜头预演"
           />
         </div>
         <div class="gs-qa">

@@ -6,7 +6,7 @@
     :scroll="false"
     :pad="false"
   >
-    <template #actions>
+    <template #actions v-if="!isMobileShell">
       <el-button :icon="Download" @click="showLocalMarket = true">本地模型商城</el-button>
       <el-button type="primary" :icon="Plus" @click="openAdd" class="add-btn-desktop">新增平台</el-button>
     </template>
@@ -15,6 +15,14 @@
     <template #toolbar>
       <SearchToolbar v-model:query="platformKeyword" placeholder="搜索平台名称 / API URL" :count="filteredPlatforms.length">
         <template #actions>
+          <el-tooltip v-if="isMobileShell" content="本地模型商城">
+            <el-button
+              circle
+              :icon="Download"
+              aria-label="本地模型商城"
+              @click="showLocalMarket = true"
+            />
+          </el-tooltip>
           <el-select v-model="protocolFilter" size="small" placeholder="全部协议" class="filter-select">
             <el-option label="全部协议" value="" />
             <el-option label="OpenAI" value="openai" />
@@ -308,6 +316,7 @@ import { usePlatformStore } from '../stores';
 import { useAuthStore } from '../stores/auth';
 import { api } from '../api/client';
 import { useResizable } from '../composables/useResizable';
+import { useMobileShell } from '../composables/useMobileShell';
 import { waitForBackend } from '../api/backend-ready';
 import { DEFAULT_CONTEXT_WINDOW } from '../utils/context-window';
 import PlatformDetail from './PlatformDetail.vue';
@@ -324,6 +333,7 @@ import SubscriptionPlatformDialog from '../components/SubscriptionPlatformDialog
 import type { ModelProviderPreset } from '@yan-zhi/shared';
 
 const store = usePlatformStore();
+const isMobileShell = useMobileShell();
 const showAdd = ref(false);
 const showLocalMarket = ref(false);
 
@@ -1017,11 +1027,16 @@ async function toggleShare(p: any) {
 @media (max-width: 767px) {
   .add-btn-desktop { display: none; }
   .mobile-fab { display: flex; }
-  .platform-list-pane { padding: 0 16px 16px; }
+  .platform-list-pane { padding: 0 8px 76px; }
   .platform-grid { grid-template-columns: 1fr; gap: 14px; }
+  .platform-card :deep(.el-card__body) { padding: 12px; }
+  .card-head { gap: 10px; }
+  .platform-logo { width: 42px; height: 42px; border-radius: 10px; }
+  .platform-meta { margin-top: 8px; font-size: 12px; }
   .card-actions {
     display: flex;
     gap: 8px;
+    margin-top: 8px;
   }
   .card-actions .el-button {
     width: auto;

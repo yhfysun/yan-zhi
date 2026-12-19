@@ -55,8 +55,9 @@ describe('8b.4–8b.9 · 选择器', () => {
 
   it('子智能体不出现（仍走 chatAgents 过滤）', () => {
     expect(PICKER).toMatch(/agentStore\.groupedChatAgents/);
-    // 分组数据源本身就是 chatAgents（已过滤 sub）
-    expect(STORE).toMatch(/chatAgents = computed\(\(\) => agents\.value\.filter\(\(a\) => isChatSelectableAgent\(a\)\)\)/);
+    // 分组数据源本身就是 chatAgents（已过滤隐藏项与 sub）
+    expect(STORE).toMatch(/visibleAgents = computed\(\(\) => agents\.value\.filter\(\(a\) => !a\.hidden\)\)/);
+    expect(STORE).toMatch(/chatAgents = computed\(\(\) => visibleAgents\.value\.filter\(\(a\) => isChatSelectableAgent\(a\)\)\)/);
   });
 
   it('ChatInputArea 已换用 AgentPicker', () => {

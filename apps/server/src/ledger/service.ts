@@ -49,6 +49,36 @@ function normAccount(a: any) {
   if (!a || typeof a !== 'object' || !a.name) return null;
   return { name: String(a.name).slice(0, 24), kind: String(a.kind || 'other').slice(0, 16), initial: a.initial === undefined ? 0 : Number(a.initial) || 0 };
 }
+
+const CUSTOM_LOOKUP_COLORS = [
+  '#f97316', '#0ea5e9', '#a855f7', '#16a34a',
+  '#ec4899', '#ef4444', '#6366f1', '#0d9488',
+];
+
+/**
+ * 用户手动填写的分类/账户自动进入账本字典，下一次可直接从下拉选择。
+ * 这样既允许自由输入，又不会每次都要求重复输入。
+ */
+function rememberCustomLookups(st: LedgerState, record: any): void {
+  const categoryName = String(record?.category || '').slice(0, 24);
+  if (categoryName && !st.categories.some((item) => item.name === categoryName)) {
+    st.categories.push({
+      name: categoryName,
+      kind: record.type === 'income' ? 'income' : 'expense',
+      color: CUSTOM_LOOKUP_COLORS[st.categories.length % CUSTOM_LOOKUP_COLORS.length],
+      keywords: [],
+    });
+  }
+  const accountNames = [
+    String(record?.account || '').slice(0, 24),
+    String(record?.toAccount || '').slice(0, 24),
+  ].filter(Boolean);
+  for (const name of accountNames) {
+    if (!st.accounts.some((item) => item.name === name)) {
+      st.accounts.push({ name, kind: 'other', initial: 0 });
+    }
+  }
+}
 function uniqBy(arr: any[], key: string) {
   const seen = new Set(); const out: any[] = [];
   for (const x of arr) { if (!x || seen.has(x[key])) continue; seen.add(x[key]); out.push(x); }
@@ -118,7 +148,10 @@ function commitDrafts(st: LedgerState, drafts: any[]) {
   const errors: any[] = [];
   for (let i = 0; i < raws.length; i++) {
     const v = normalizeRecord(raws[i], { categories: st.categories, accounts: st.accounts, now: Date.now() });
-    if (v.ok) added.push(v.record); else errors.push({ index: i, error: v.error });
+    if (v.ok) {
+      added.push(v.record);
+      rememberCustomLookups(st, v.record);
+    } else errors.push({ index: i, error: v.error });
   }
   if (added.length) st.records.push(...added);
   return { added, dup, errors };
@@ -143,6 +176,7 @@ export const ledgerService = {
     const v = normalizeRecord(raw, { categories: st.categories, accounts: st.accounts, now: Date.now() });
     if (!v.ok) return v;
     st.records.push(v.record);
+    rememberCustomLookups(st, v.record);
     persist(uid, st);
     return { ok: true, record: v.record, warnings: v.warnings, total: st.records.length };
   },
@@ -151,7 +185,10 @@ export const ledgerService = {
     const added: any[] = []; const errors: any[] = [];
     for (let i = 0; i < (raws || []).length; i++) {
       const v = normalizeRecord(raws[i], { categories: st.categories, accounts: st.accounts, now: Date.now() });
-      if (v.ok) added.push(v.record); else errors.push({ index: i, error: v.error });
+      if (v.ok) {
+        added.push(v.record);
+        rememberCustomLookups(st, v.record);
+      } else errors.push({ index: i, error: v.error });
     }
     if (added.length) { st.records.push(...added); persist(uid, st); }
     return { ok: added.length > 0, added, errors };
@@ -166,6 +203,7 @@ export const ledgerService = {
     const v = normalizeRecord(body, { categories: st.categories, accounts: st.accounts });
     if (!v.ok) return v;
     st.records[st.records.findIndex((r) => r.id === id)] = v.record;
+    rememberCustomLookups(st, v.record);
     persist(uid, st);
     return { ok: true, record: v.record, warnings: v.warnings };
   },

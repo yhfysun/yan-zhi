@@ -7,6 +7,7 @@ import { describe, it, expect } from 'vitest';
 import { validateManifest } from '@yan-zhi/core';
 import { PLUGIN_VIEW_LOADERS, BUILD_MODE_DEFS } from '../../../packages/ui/src/generated/build-modes';
 import { directorModeManifest, directorModeModule, DIRECTOR_MODE_ID } from '../src/plugins/director-mode.js';
+import { AI_DIRECTOR_AGENT_ID, MEDIA_PRODUCER_AGENT_ID, mediaStudioAgentDefs } from '../src/plugins/director-mode/seed.js';
 
 describe('director-mode 插件清单', () => {
   it('manifest 通过校验且 id/mode 对齐', () => {
@@ -17,8 +18,20 @@ describe('director-mode 插件清单', () => {
       route: '/director',
       icon: 'Film',
       desktopOnly: true,
-      fallbackAgent: 'a_builtin_clip_agent',
+      fallbackAgent: 'a_builtin_media_producer',
     });
+  });
+
+  it('用户可见名称为多媒体工作室，主智能体与 AI 导演专家分离', () => {
+    expect(directorModeManifest.name).toBe('多媒体工作室');
+    expect(directorModeManifest.contributes?.mode?.label).toBe('多媒体工作室');
+    const ids = mediaStudioAgentDefs.map((agent) => agent.id);
+    expect(ids).toEqual([MEDIA_PRODUCER_AGENT_ID, AI_DIRECTOR_AGENT_ID]);
+    const producer = mediaStudioAgentDefs.find((agent) => agent.id === MEDIA_PRODUCER_AGENT_ID)!;
+    const director = mediaStudioAgentDefs.find((agent) => agent.id === AI_DIRECTOR_AGENT_ID)!;
+    expect(producer.agent_kind).toBe('main');
+    expect(director.agent_kind).toBe('sub');
+    expect(String(producer.sub_agent_ids)).toContain(AI_DIRECTOR_AGENT_ID);
   });
 
   it('contributes.routes 的组件必须在前端插件视图装载表里', () => {

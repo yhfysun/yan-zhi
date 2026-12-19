@@ -42,14 +42,14 @@
            用户看到的正是「默认帮我登录了一个 guest 账号」（2026-09-22 反馈）。
            `isLoggedIn` 在 auth store 里已改为 `!!user && !isGuestIdentity(user)`。 -->
       <el-dropdown v-if="authStore.isLoggedIn" trigger="click" popper-class="sidenav-user-popper">
-        <div class="nav-avatar-wrap" :title="authStore.user?.username">
-          <span class="nav-avatar">{{ authStore.user?.username?.slice(0, 1) || 'U' }}<i class="login-dot" /></span>
-          <span class="nav-label nav-username">{{ authStore.user?.username }}</span>
+        <div class="nav-avatar-wrap" :title="userIdentityTitle(authStore.user)">
+          <span class="nav-avatar">{{ userAvatarLabel(authStore.user) }}<i class="login-dot" /></span>
+          <span class="nav-label nav-username">{{ userDisplayName(authStore.user) }}</span>
         </div>
         <template #dropdown>
           <el-dropdown-menu>
             <div class="user-dropdown-header">
-              <span class="user-dropdown-name">{{ authStore.user?.username }}</span>
+              <span class="user-dropdown-name">{{ userDisplayName(authStore.user) }}<template v-if="authStore.user?.displayName && authStore.user?.username && authStore.user.displayName !== authStore.user.username"> · {{ authStore.user.username }}</template></span>
             </div>
             <el-dropdown-item @click="$router.push('/settings')">
               <el-icon><Setting /></el-icon>
@@ -148,13 +148,13 @@
         </button>
       </el-tooltip>
       <el-dropdown v-if="authStore.isLoggedIn" trigger="click" popper-class="sidenav-user-popper">
-        <span class="nav-avatar" :title="authStore.user?.username">
-          {{ authStore.user?.username?.slice(0, 1) || 'U' }}<i class="login-dot" />
+        <span class="nav-avatar" :title="userIdentityTitle(authStore.user)">
+          {{ userAvatarLabel(authStore.user) }}<i class="login-dot" />
         </span>
         <template #dropdown>
           <el-dropdown-menu>
             <div class="user-dropdown-header">
-              <span class="user-dropdown-name">{{ authStore.user?.username }}</span>
+              <span class="user-dropdown-name">{{ userDisplayName(authStore.user) }}<template v-if="authStore.user?.displayName && authStore.user?.username && authStore.user.displayName !== authStore.user.username"> · {{ authStore.user.username }}</template></span>
             </div>
             <el-dropdown-item @click="$router.push('/settings')">
               <el-icon><Setting /></el-icon>
@@ -268,6 +268,7 @@ const isTouchLike = (() => {
   try { return window.matchMedia('(hover: none)').matches; } catch { return false; }
 })();
 import { isModeWindow } from '../utils/modeWindow';
+import { userAvatarLabel, userDisplayName, userIdentityTitle } from '../utils/userIdentity';
 import { resolvePluginIcon } from '../plugin-icons';
 import { isElectron, isCapacitor, isLocalClient } from '../api/client';
 import { useNetworkEdition } from '../composables/useNetworkEdition';
@@ -372,7 +373,13 @@ function visibleForRole(item: NavItem): boolean {
   if (authStore.isPersonalEdition || authStore.isSuperAdmin || !authStore.isLoggedIn) return true;
   if (item.kind === 'settings') return true;
   if (item.path.startsWith('/admin/')) return true;
-  if (compactEnterpriseMember.value) return item.path === '/chat' || item.path === '/models';
+  if (compactEnterpriseMember.value) {
+    if (item.path === '/chat' || item.path === '/models') return true;
+    if ((item.path === '/efficiency' || item.path === '/notes') && authStore.hasPermission('menu.efficiency')) return true;
+    if (item.path === '/news' && authStore.hasPermission('menu.news')) return true;
+    if (item.path.startsWith('/learning') && authStore.hasPermission('menu.learning')) return true;
+    return false;
+  }
   if (tenantAdminShell.value) {
     return item.path === '/chat'
       || item.path === '/models'
@@ -397,6 +404,7 @@ const adminNavItems = computed<NavItem[]>(() => {
     return [
       { path: '/admin/workspaces', label: '企业管理', tabLabel: '企业管理', icon: OfficeBuilding, kind: 'route' as const, group: '平台' },
       { path: '/admin/workspace', label: '当前企业设置', tabLabel: '企业设置', icon: Setting, kind: 'route' as const, group: '平台' },
+      { path: '/admin/custom-requests', label: '推广中心', tabLabel: '推广', icon: Tickets, kind: 'route' as const, group: '平台' },
       ...(isNetworkEdition.value
         ? [{ path: '/admin/feedback', label: '平台反馈', tabLabel: '平台反馈', icon: Message, kind: 'route' as const, group: '平台' }]
         : []),
@@ -497,6 +505,50 @@ const mobilePrimaryItems = computed<MobilePrimaryItem[]>(() => {
     active: isActive('/settings') || settingsChildActive,
   };
   if (compactEnterpriseMember.value) {
+    const canEfficiency = authStore.hasPermission('menu.efficiency');
+    const canLearning = learningVisible && authStore.hasPermission('menu.learning');
+    const canNews = authStore.hasPermission('menu.news');
+    if (canEfficiency || canLearning || canNews) {
+      return [
+        workItem,
+        ...(canEfficiency
+          ? [{
+              key: 'efficiency',
+              label: '效率',
+              icon: Notebook,
+              kind: 'action' as const,
+              path: '/efficiency',
+              active: route.path.startsWith('/efficiency') || route.path.startsWith('/notes'),
+              run: openNotes,
+            }]
+          : [{
+              key: 'models',
+              label: '模型',
+              icon: Cpu,
+              kind: 'route' as const,
+              path: '/models',
+              active: isActive('/models'),
+            }]),
+        ...(canLearning ? [{
+          key: 'learning',
+          label: '学习',
+          icon: Reading,
+          kind: 'route' as const,
+          path: learningRoute,
+          active: route.path.startsWith('/learning'),
+        }] : []),
+        ...(canNews ? [{
+          key: 'news',
+          label: '资讯',
+          icon: Tickets,
+          kind: 'action' as const,
+          path: '/news',
+          active: route.path.startsWith('/news') || route.path.startsWith('/sentiment'),
+          run: openNews,
+        }] : []),
+        meItem,
+      ];
+    }
     return [
       workItem,
       {

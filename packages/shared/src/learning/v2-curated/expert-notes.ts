@@ -673,4 +673,57 @@ export const SUBJECT_EXPERT_NOTES: Readonly<Record<string, readonly LearningV2Ex
       quote: '做完一件事复盘四步：当初目标是啥→实际结果差在哪→原因分内因外因→提炼一条下次能直接用的做法。只写问题不写做法的复盘等于没做。',
     },
   ],
+  'handbuild-llm': [
+    {
+      label: '整理笔记',
+      source: '量化档位选型（照 llama.cpp / Ollama 公开文档整理） https://github.com/ggml-org/llama.cpp',
+      quote: '显存不够先降量化别急着换更小模型：同一模型 Q8→Q5→Q4 依次省显存，精度损失通常先小后大；先按可用显存选一个能跑通的档，再拿固定评测集对比不同档的输出差异。',
+    },
+    {
+      label: '整理笔记',
+      source: 'RAG 与微调取舍（照 Hugging Face 文档整理） https://huggingface.co/docs',
+      quote: '知识答不上是"没检索到"就用 RAG 补；输出风格/格式不对才考虑 LoRA 微调。判断口诀：加知识先 RAG，改行为再微调，两者都先用同一份评测集量出差距再决定。',
+    },
+    {
+      label: '整理笔记',
+      source: '最小评测集构造（通用工程实践整理） https://docs.vllm.ai/',
+      quote: '上线前给助手建 5–10 条评测：高频题、边界题、该拒答的题各占一部分，写清评分口径；只看"跑得快"或只测送分题都会把坏版本放过关。',
+    },
+  ],
+  'handbuild-robot': [
+    {
+      label: '整理笔记',
+      source: 'PID 整定顺序（通用控制实践整理） https://docs.ros.org/en/humble/index.html',
+      quote: '调 PID 一次只动一个增益：先加 P 到轻微震荡再回退一点，再加 D 压住超调，最后用少量 I 消除稳态误差；改完一定跑同一条测速曲线对比，别凭手感。',
+    },
+    {
+      label: '整理笔记',
+      source: '电机驱动与供电安全（照 SparkFun 教程整理） https://learn.sparkfun.com/tutorials',
+      quote: '单片机只给 PWM 和方向信号，电流交给 TB6612/L298N 这类驱动桥；上电前先用万用表量电源对地不短路、备好急停，锂电源短路瞬间就能起火，断电接线是铁律。',
+    },
+  ],
+  'pcb-design': [
+    {
+      label: '整理笔记',
+      source: '退耦电容摆放（照 KiCad / SparkFun 教程整理） https://docs.kicad.org/',
+      quote: '每颗芯片的电源脚就近放 0.1µF 退耦，电容要走在"电源入口→电容→芯片脚"最短回路上；远放等于没放，高频时电源脚照样抖。',
+    },
+    {
+      label: '整理笔记',
+      source: '首件上电流程（通用硬件实践整理） https://jlcpcb.com/',
+      quote: '板子回来第一次上电：先万用表量电源对地电阻排短路，再用限流电源从低压小电流起、摸温度、测关键点电压，正常了才逐步升到额定；首件直接满压通电最容易烧成事故。',
+    },
+  ],
+  'home-automation': [
+    {
+      label: '整理笔记',
+      source: '自动化三要素（照 Home Assistant 文档整理） https://www.home-assistant.io/',
+      quote: '写自动化先分清触发器（何时评估）、条件（此刻是否满足）、动作（做什么）；再补一条"除非…才不做"的例外和失联兜底，否则很容易做出一个爱捣乱的自动化。',
+    },
+    {
+      label: '整理笔记',
+      source: '强电隔离与安全（通用居家自动化实践整理） https://esphome.io/',
+      quote: '非持证人员不要徒手碰 220V 内部接线；要控制市电负载就用成品智能插座或带光耦隔离的继电器模块，把弱电控制和强电负载隔开，省心但不能拿安全换。',
+    },
+  ],
 };

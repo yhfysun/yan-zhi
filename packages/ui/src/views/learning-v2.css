@@ -3238,3 +3238,18 @@ html[data-skin="on"] .lv2 .lv2-pages button.active {
   overflow: auto;
   padding: 12px 14px;
 }
+
+/* 闭环正向：科目「书目」页里的本科目延伸书单（图书馆反查） */
+.lv2-reading-list { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--lv2-line, #e4e7ed); }
+.lv2-reading-list > header span { color: var(--lv2-muted, #68746d); font-size: 10px; letter-spacing: .04em; }
+.lv2-reading-list > header h3 { margin: 3px 0 0; font-size: 14px; }
+.lv2-reading-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; margin-top: 10px; }
+.lv2-reading-item {
+  display: grid; gap: 4px; text-align: left; padding: 11px 12px;
+  border: 1px solid var(--lv2-line, #e4e7ed); border-radius: 9px;
+  background: var(--lv2-surface, #fff); cursor: pointer;
+}
+.lv2-reading-item:hover { border-color: var(--lv2-accent, #2f6d54); }
+.lv2-reading-item b { font-size: 13px; }
+.lv2-reading-item small { color: var(--lv2-muted, #68746d); font-size: 10px; }
+.lv2-reading-item p { color: var(--lv2-muted, #68746d); font-size: 11px; line-height: 1.5; }

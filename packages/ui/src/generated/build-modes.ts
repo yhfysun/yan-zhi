@@ -14,7 +14,7 @@ export const BUILD_MODE_DEFS = [
   { key: "wf", label: "工作流模式", icon: "Connection", desc: "运行 · 调试 · 定时", route: "/workflow", pluginId: "wf-mode" },
   { key: "rpa", label: "自动化模式", icon: "MagicStick", desc: "录制 · 固定脚本 · 运行记录", route: "/automation", pluginId: "rpa-mode" },
   { key: "clip", label: "剪辑模式", icon: "VideoCamera", desc: "剪辑 · 字幕动画 · 成片", route: "/clip", pluginId: "clip-mode" },
-  { key: "director", label: "AI 导演", icon: "Film", desc: "剧本 · 分镜 · 3D 演播 · 逐镜生产", route: "/director", pluginId: "director-mode", desktopOnly: true },
+  { key: "director", label: "多媒体工作室", icon: "Film", desc: "短剧 · 漫剧 · 口播 · 图片 · 音频 · 视频 · 3D 预演", route: "/director", pluginId: "director-mode", desktopOnly: true },
   { key: "design-studio", label: "智造设计", icon: "Grid", desc: "空间室内结构 · 机械工程图 · PBR 视口 · AI 提案与导出", route: "/design-studio", pluginId: "design-studio" },
   { key: "novel", label: "小说工作室", icon: "EditPen", desc: "长篇小说 · 章节写作 · 故事记忆 · 图书来源与发布", route: "/novel", pluginId: "novel-studio" },
   { key: "shop", label: "店铺运营模式", icon: "Shop", desc: "选品 · Listing · 利润 · 仓储", route: "/shop", pluginId: "shop-ops", desktopOnly: true },

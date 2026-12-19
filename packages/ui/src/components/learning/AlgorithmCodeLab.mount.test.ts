@@ -2,7 +2,7 @@
 import { createApp, nextTick, type App } from 'vue';
 import { createPinia } from 'pinia';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ALGORITHM_PRACTICE_PROBLEMS } from '@yan-zhi/shared';
+import { ALGORITHM_PRACTICE_PROBLEMS } from '@yan-zhi/shared/learning/algorithm-problems';
 import AlgorithmCodeLab from './AlgorithmCodeLab.vue';
 
 const { getMock, postMock } = vi.hoisted(() => ({

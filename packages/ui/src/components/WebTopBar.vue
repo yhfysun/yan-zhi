@@ -44,7 +44,7 @@
           <span>浏览器</span>
         </button>
         <button
-          v-if="!compactEnterpriseMember"
+          v-if="!compactEnterpriseMember || authStore.hasPermission('menu.news')"
           class="title-nav-item"
           :class="{ active: isActive('/news') }"
           type="button"
@@ -56,7 +56,7 @@
           <span>资讯</span>
         </button>
         <button
-          v-if="!compactEnterpriseMember"
+          v-if="!compactEnterpriseMember || authStore.hasPermission('menu.efficiency')"
           class="title-nav-item"
           :class="{ active: isActive('/efficiency') }"
           type="button"
@@ -85,7 +85,19 @@
           <span>企业管理</span>
         </button>
         <button
-          v-else-if="authStore.isTenantAdmin"
+          v-if="authStore.isSuperAdmin"
+          class="title-nav-item"
+          :class="{ active: route.path.startsWith('/admin/custom-requests') }"
+          type="button"
+          title="推广中心"
+          aria-label="推广中心"
+          @click="router.push('/admin/custom-requests')"
+        >
+          <el-icon :size="15"><Promotion /></el-icon>
+          <span>推广</span>
+        </button>
+        <button
+          v-if="!authStore.isSuperAdmin && authStore.isTenantAdmin"
           class="title-nav-item"
           :class="{ active: route.path.startsWith('/admin/workspace') }"
           type="button"
@@ -202,12 +214,14 @@
                 :key="item.key"
                 type="button"
                 class="top-notification-item"
-                :class="{ unread: item.at > notificationSeenAt }"
-                @click="openNotification(item.convId)"
+                :class="{ unread: item.unread }"
+                @click="openNotification(item)"
               >
                 <span class="top-notification-state" :class="item.kind">
                   <el-icon :size="13">
-                    <CircleCheck v-if="item.kind === 'done'" />
+                    <Sunny v-if="item.kind === 'weather'" />
+                    <Timer v-else-if="item.kind === 'break'" />
+                    <CircleCheck v-else-if="item.kind === 'done'" />
                     <WarningFilled v-else-if="item.kind === 'error'" />
                     <ChatDotRound v-else />
                   </el-icon>
@@ -221,7 +235,7 @@
             </div>
             <div v-else class="top-notification-empty">
               <el-icon :size="18"><Bell /></el-icon>
-              <span>任务完成、出错或需要你处理时会显示在这里</span>
+              <span>天气、休息和任务提醒会显示在这里</span>
             </div>
           </section>
         </el-popover>
@@ -283,13 +297,15 @@
           Web/移动端仍走「未登录 → 登录入口」的老逻辑（将来接用户体系要用）。 -->
       <template v-if="!authMode">
       <el-dropdown v-if="!modeLocked && authStore.isLoggedIn" trigger="click" popper-class="sidenav-user-popper yz-menu-popper" @visible-change="(v: boolean) => (avatarMenuOpen = v)" @command="onAvatarCommand">
-        <span class="title-avatar" :title="authStore.user?.username">
-          {{ authStore.user?.username?.slice(0, 1) || 'U' }}<i class="login-dot" />
+        <span class="title-avatar" :title="userIdentityTitle(authStore.user)">
+          {{ userAvatarLabel(authStore.user) }}<i class="login-dot" />
         </span>
         <template #dropdown>
           <el-dropdown-menu>
             <div class="user-dropdown-header">
-              <span class="user-dropdown-name">{{ authStore.user?.username }}</span>
+              <span class="user-dropdown-name">
+                {{ userDisplayName(authStore.user) }}<template v-if="authStore.user?.displayName && authStore.user?.username && authStore.user.displayName !== authStore.user.username"> · {{ authStore.user.username }}</template>
+              </span>
             </div>
             <el-dropdown-item command="/settings">
               <el-icon><Setting /></el-icon>
@@ -393,8 +409,8 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   Minus, FullScreen, CopyDocument, Close, Moon, Sunny, ChatDotRound, Monitor, Setting, Collection,
   More, Cpu, Tools, Files, User, Link, Platform, MagicStick, Memo, Box, DataLine, Operation, Share, Refresh, Key,
-  Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets, Postcard, Message,
-  ChatLineSquare,
+  Search, SwitchButton, Notebook, Bell, CircleCheck, WarningFilled, Tickets, Postcard, Message, Timer,
+  ChatLineSquare, Promotion,
 } from '@element-plus/icons-vue';
 import { Gamepad2 } from 'lucide-vue-next';
 import { useSettingsStore } from '../stores/settings';
@@ -414,6 +430,7 @@ import type { HoverMenuItem } from './HoverMenu.vue';
 import { setTitleBarOverlayOpen } from '../composables/useTitleBarOverlay';
 import { openFeedbackDialog } from '../composables/useFeedbackDialog';
 import { useNetworkEdition } from '../composables/useNetworkEdition';
+import { useWellbeingStore } from '../stores/wellbeing';
 const CommandPalette = defineAsyncComponent(() => import('./common/CommandPalette.vue'));
 import ModeSwitcher from './workbench/ModeSwitcher.vue';
 import WorkspaceModeSwitch from './workbench/WorkspaceModeSwitch.vue';
@@ -426,6 +443,7 @@ import {
   workspaceSidebarLabel,
 } from '../stores/workspaceSidebar';
 import { isStandaloneWindow } from '../utils/modeWindow';
+import { userAvatarLabel, userDisplayName, userIdentityTitle } from '../utils/userIdentity';
 
 withDefaults(defineProps<{ authMode?: boolean }>(), {
   authMode: false,
@@ -475,6 +493,7 @@ function onOpenGameWindow() {
 }
 const settingsStore = useSettingsStore();
 const authStore = useAuthStore();
+const wellbeingStore = useWellbeingStore();
 const { isNetworkEdition } = useNetworkEdition();
 const brandLogo = computed(() => resolveWorkspaceAssetUrl(authStore.workspace?.logoUrl) || defaultBrandLogo);
 const brandName = computed(() => authStore.workspace?.name || '言智');
@@ -685,6 +704,7 @@ const moreItems = computed<HoverMenuItem[]>(() => [
           children: [
             { key: 'admin-workspaces', label: '企业管理', icon: Cpu, path: '/admin/workspaces', desc: '所有企业空间与登录页' },
             { key: 'admin-workspace', label: '当前企业设置', icon: Setting, path: '/admin/workspace', desc: '当前企业品牌、模块与成员' },
+            { key: 'admin-custom-requests', label: '推广中心', icon: Promotion, path: '/admin/custom-requests', desc: '定制表单与售前聊天线索' },
             ...(isNetworkEdition.value
               ? [{ key: 'admin-feedback', label: '平台反馈', icon: Message, path: '/admin/feedback', desc: '所有企业反馈，仅超级管理员可见' }]
               : []),
@@ -761,14 +781,19 @@ function readNotificationSeenAt(): number {
   }
 }
 
-type TopNotificationKind = 'input' | 'done' | 'error';
+type TopNotificationKind = 'input' | 'done' | 'error' | 'weather' | 'break';
 interface TopNotificationItem {
   key: string;
   convId: string;
+  source: 'runtime' | 'app';
+  appId?: string;
   kind: TopNotificationKind;
   title: string;
   body: string;
   at: number;
+  unread: boolean;
+  routePath?: string;
+  routeQuery?: Record<string, string>;
 }
 
 const notificationItems = computed<TopNotificationItem[]>(() => {
@@ -783,10 +808,12 @@ const notificationItems = computed<TopNotificationItem[]>(() => {
     items.push({
       key: `input-${convId}`,
       convId,
+      source: 'runtime',
       kind: 'input',
       title: '智能体在等你',
       body: String(question.question || titles.get(convId) || '需要你补充信息'),
       at: Date.now(),
+      unread: true,
     });
   }
   const stats = (chatStore.runStatsByConv || {}) as Record<string, { status?: string; endedAt?: number }>;
@@ -796,23 +823,44 @@ const notificationItems = computed<TopNotificationItem[]>(() => {
     items.push({
       key: `${stat.status}-${convId}-${at}`,
       convId,
+      source: 'runtime',
       kind: stat.status === 'error' ? 'error' : 'done',
       title: stat.status === 'error' ? '任务执行失败' : '任务已完成',
       body: titles.get(convId) || '任务',
       at,
+      unread: at > notificationSeenAt.value,
     });
   }
-  return items.sort((a, b) => b.at - a.at).slice(0, 6);
+  for (const item of wellbeingStore.notifications) {
+    items.push({
+      key: `app-${item.id}`,
+      convId: '',
+      source: 'app',
+      appId: item.id,
+      kind: item.kind === 'weather' ? 'weather' : 'break',
+      title: item.title,
+      body: item.body,
+      at: item.at,
+      unread: !item.readAt,
+      routePath: item.actionRoute,
+      routeQuery: item.actionQuery,
+    });
+  }
+  return items.sort((a, b) => b.at - a.at).slice(0, 12);
 });
 
-const unreadNotificationCount = computed(
-  () => notificationItems.value.filter((item) => item.at > notificationSeenAt.value).length,
-);
+const unreadNotificationCount = computed(() => {
+  const runtimeUnread = notificationItems.value
+    .filter((item) => item.source === 'runtime' && item.at > notificationSeenAt.value)
+    .length;
+  return runtimeUnread + wellbeingStore.unreadCount;
+});
 
 function markNotificationsRead(): void {
   const newest = notificationItems.value[0]?.at || Date.now();
   notificationSeenAt.value = newest;
   try { localStorage.setItem(NOTIFICATION_SEEN_KEY, String(newest)); } catch { /* 隐私模式 */ }
+  void wellbeingStore.markAllRead();
 }
 
 function formatNotificationTime(at: number): string {
@@ -824,13 +872,21 @@ function formatNotificationTime(at: number): string {
   return new Date(at).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' });
 }
 
-async function openNotification(convId: string): Promise<void> {
+async function openNotification(item: TopNotificationItem): Promise<void> {
   notificationOpen.value = false;
+  if (item.source === 'app') {
+    if (item.appId) await wellbeingStore.markRead(item.appId);
+    await router.push({
+      path: item.routePath || '/efficiency',
+      query: item.routeQuery || {},
+    }).catch(() => {});
+    return;
+  }
   markNotificationsRead();
-  if (convId && convId !== chatStore.currentConvId) {
+  if (item.convId && item.convId !== chatStore.currentConvId) {
     try {
       const { useChat } = await loadChatModule();
-      await useChat().selectConv(convId);
+      await useChat().selectConv(item.convId);
     } catch { /* 会话可能已删除 */ }
   }
   await router.push('/chat');
@@ -838,6 +894,7 @@ async function openNotification(convId: string): Promise<void> {
 
 watch(notificationOpen, (open) => {
   if (!open) return;
+  void wellbeingStore.refreshNotifications();
   if (notificationReadTimer) clearTimeout(notificationReadTimer);
   notificationReadTimer = setTimeout(markNotificationsRead, 900);
 });
@@ -1002,6 +1059,7 @@ onMounted(async () => {
 
   // 待办到期角标：进页面拉一次 + 每 60s 轮询；切回本页（从笔记返回）时也刷新
   void loadTodoDue();
+  void wellbeingStore.ensureLoaded();
   todoDueTimer = setInterval(loadTodoDue, 60_000);
   document.addEventListener('visibilitychange', onTodoVisibility);
 
@@ -1379,6 +1437,16 @@ onUnmounted(() => {
 .top-notification-state.input {
   background: var(--el-color-primary-light-9);
   color: var(--el-color-primary);
+}
+
+.top-notification-state.weather {
+  background: color-mix(in srgb, #d58a2f 15%, transparent);
+  color: #c47a24;
+}
+
+.top-notification-state.break {
+  background: color-mix(in srgb, var(--color-success) 13%, transparent);
+  color: var(--color-success);
 }
 
 .top-notification-copy {

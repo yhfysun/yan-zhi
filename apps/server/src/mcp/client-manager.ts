@@ -197,21 +197,51 @@ export function getToolsFromDb(serverId: string): McpTool[] {
   }
 }
 
-/** 调用 MCP 工具，返回可直接塞进 ReAct 消息的纯文本 */
-export async function callMcpTool(serverId: string, toolName: string, args: unknown): Promise<string> {
-  const run = async (): Promise<string> => {
+export interface McpToolCallResultPayload {
+  content: Array<{ type?: string; text?: string; [key: string]: unknown }>;
+  structuredContent?: unknown;
+  isError: boolean;
+  text: string;
+}
+
+/** 读取已连接会话的实时工具清单（含调用时动态发现的 schema）。 */
+export async function listLiveMcpTools(serverId: string, userId?: string): Promise<McpTool[]> {
+  const conn = await ensureConnected(serverId, userId);
+  return conn.tools;
+}
+
+/**
+ * 调用 MCP 工具并保留结构化结果。
+ *
+ * 供媒体引擎适配器等服务端调用方使用：只返回文本会丢失 structuredContent、isError
+ * 和各协议字段，无法可靠解析任务 ID 与产物 URL。认证重试语义与 callMcpTool 完全一致。
+ */
+export async function callMcpToolResult(
+  serverId: string,
+  toolName: string,
+  args: unknown,
+  userId?: string,
+): Promise<McpToolCallResultPayload> {
+  const run = async (): Promise<McpToolCallResultPayload> => {
     let conn: Connection;
     try {
-      conn = await ensureConnected(serverId);
+      conn = await ensureConnected(serverId, userId);
     } catch {
       // 子进程可能已崩，清掉缓存重建一次；再次失败则把错误抛给调用方降级处理
       connections.delete(serverId);
-      conn = await ensureConnected(serverId);
+      conn = await ensureConnected(serverId, userId);
     }
     const result = await conn.client.callTool(toolName, args) as McpCallResult;
-    const text = (result?.content || []).map((c: any) => c.text ?? JSON.stringify(c)).join('\n');
-    if (result?.isError) return `MCP 工具返回错误: ${text}`;
-    return text || '(工具无输出)';
+    const content = (result?.content || []) as McpToolCallResultPayload['content'];
+    const text = content.map((c) => c.text ?? JSON.stringify(c)).join('\n');
+    return {
+      content,
+      ...(result && 'structuredContent' in result
+        ? { structuredContent: (result as McpCallResult & { structuredContent?: unknown }).structuredContent }
+        : {}),
+      isError: !!result?.isError,
+      text,
+    };
   };
 
   try {
@@ -230,6 +260,13 @@ export async function callMcpTool(serverId: string, toolName: string, args: unkn
       throw retryError;
     }
   }
+}
+
+/** 调用 MCP 工具，返回可直接塞进 ReAct 消息的纯文本 */
+export async function callMcpTool(serverId: string, toolName: string, args: unknown, userId?: string): Promise<string> {
+  const result = await callMcpToolResult(serverId, toolName, args, userId);
+  if (result.isError) return `MCP 工具返回错误: ${result.text || '(工具无输出)'}`;
+  return result.text || '(工具无输出)';
 }
 
 // ============================================================

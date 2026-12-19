@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
 import {
   getLearningV2CoursePlan,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/v2';
 import type { LearningV2CodeLab } from '@yan-zhi/shared';
 import LearningCodeLab from './LearningCodeLab.vue';
 
@@ -163,7 +163,7 @@ async function mountLab(
   app.use(createPinia());
   app.mount(host);
   await nextTick();
-  if (lab.languages.some((id) => id !== 'html')) {
+  if (lab.languages.some((id: string) => id !== 'html')) {
     await vi.waitFor(() => expect(apiState.get).toHaveBeenCalledWith('/env/code-runtimes'));
     await vi.waitFor(() => expect(apiState.get).toHaveBeenCalledTimes(2));
   }

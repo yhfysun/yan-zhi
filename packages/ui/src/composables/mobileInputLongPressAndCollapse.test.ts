@@ -189,9 +189,12 @@ describe('② 移动端输入框长按菜单：复制 / 粘贴 / 发送 / 新建
     expect(CODE).toContain('@pointerup="onInputHoldEnd"');
     expect(CODE).toContain('@pointercancel="onInputHoldCancel"');
     expect(CODE).toContain('VOICE_HOLD_DELAY');
-    expect(CODE).toMatch(/function onInputLongPress[\s\S]{0,220}?if \(isMobileShell\.value && !inputFocused\.value && !String\(input\.value \|\| ''\)\.trim\(\)\) return/);
+    expect(CODE).toMatch(/function onInputLongPress[\s\S]{0,220}?if \(isMobileShell\.value && !String\(input\.value \|\| ''\)\.trim\(\)\) return/);
+    expect(CODE, '已聚焦的空输入框也必须能长按说话').not.toMatch(/function onInputHoldStart[\s\S]{0,180}?inputFocused\.value/);
     expect(CODE).toMatch(/function onInputHoldMove[\s\S]{0,500}?voiceHoldCancel\.value\s*=\s*voiceHoldStartY\s*-\s*e\.clientY\s*>=\s*VOICE_HOLD_CANCEL_DISTANCE/);
     expect(CODE).toContain('class="voice-hold-overlay"');
+    expect(CODE).toMatch(/\.input-textarea-wrap\.is-voice-hold-ready :deep\(textarea\)\s*\{[\s\S]{0,180}?pointer-events:\s*none/);
+    expect(CODE).toMatch(/\.input-textarea-wrap\.is-voice-hold-ready :deep\(textarea\)\s*\{[\s\S]{0,220}?-webkit-touch-callout:\s*none/);
   });
 });
 

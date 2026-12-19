@@ -636,9 +636,10 @@ router.get('/:pid/models', (req: Request, res: Response) => {
   // 平台可读（自己的或共享的）→ 其模型全部可见；私有平台里**单模型共享**的行也可见
   const platform = db.prepare(`SELECT id FROM platform WHERE id = ? AND ${platformReadableCond('user_id', 'id')}`).get(pid, userId(req), userId(req), userId(req), userId(req));
   if (!platform) {
-    // 平台本身不可读：仍允许看到其中单模型共享的行（不能 404 掉整个列表）。占位符：SELECT 1 + WHERE 4。
+    // 平台本身不可读：仍允许看到其中单模型共享的行（不能 404 掉整个列表）。
+    // 占位符：shared 1 + platform_id 1 + owner 1 + ACL 3 = 6。
     const rows = db.prepare(`SELECT *, (COALESCE(user_id,'') <> ?) AS shared FROM model WHERE platform_id = ? AND (is_public = 1 OR user_id = ? OR ${aclExistsSql('model', 'model.id')})
-    ORDER BY is_default DESC`).all(userId(req), pid, userId(req), userId(req), userId(req));
+    ORDER BY is_default DESC`).all(userId(req), pid, userId(req), userId(req), userId(req), userId(req));
     if (rows.length) { res.json({ data: rows.map(rowToM) }); return; }
     res.status(404).json({ error: '平台不存在' });
     return;

@@ -1958,10 +1958,22 @@
 
   .hamburger-btn { display: inline-flex; }
 
-  .sidebar {
+  .chat-page .sidebar {
     position: fixed; left: 0; top: 0; bottom: 0; z-index: 200;
-    transform: translateX(-100%); width: 280px;
+    transform: translateX(-100%); width: min(86vw, 320px);
     transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .sidebar-tabs {
+    min-height: 44px;
+    overflow-y: hidden;
+    scrollbar-width: none;
+  }
+  .sidebar-tabs::-webkit-scrollbar { display: none; }
+  .sidebar-tabs .sb-tab {
+    height: 44px;
+    min-width: 42px;
+    padding: 0 5px;
+    font-size: 12px;
   }
   .chat-page.drawer-open .sidebar {
     transform: translateX(0);
@@ -2116,7 +2128,7 @@
 /* 侧栏在 Capacitor 端恒为抽屉（横屏也不常驻） */
 .platform-mobile .sidebar {
   position: fixed; left: 0; top: 0; bottom: 0; z-index: 200;
-  transform: translateX(-100%); width: 280px;
+  transform: translateX(-100%); width: min(86vw, 320px);
   transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 .platform-mobile .chat-page.drawer-open .sidebar {
@@ -2969,7 +2981,7 @@
    窗口 1285px 时侧栏只有 280px，四个全称标签会把"发"字挤出可视区。 */
 .sb-label-short { display: none; }
 /* 按**侧栏自身宽度**降级（不是视口）：宽了就该显示全称，窄了才换短词/纯图标 */
-@container (max-width: 259px) {
+@container (max-width: 339px) {
   .sidebar-tabs .sb-label { display: none; }
   .sidebar-tabs .sb-label-short { display: inline; }
   .sb-tab { font-size: 12px; gap: 4px; padding: 0 2px; }

@@ -1,5 +1,5 @@
 <template>
-  <section class="drc" aria-label="AI 导演运行画布">
+  <section class="drc" aria-label="媒体制作运行画布">
     <header class="drc-context">
       <div class="drc-context-main">
         <button type="button" class="drc-back" @click="emit('open-library')">
@@ -7,7 +7,7 @@
           作品库
         </button>
         <i>/</i>
-        <strong>{{ context?.projectTitle || 'AI 导演' }}</strong>
+        <strong>{{ context?.projectTitle || '多媒体工作室' }}</strong>
         <span v-if="context">{{ context.episodeTitle }}</span>
         <span v-if="context" class="drc-context-shot">{{ context.shotTitle }}</span>
       </div>
@@ -18,9 +18,9 @@
     </header>
 
     <div class="drc-grid">
-      <aside class="drc-plan" aria-label="导演计划">
+      <aside class="drc-plan" aria-label="制作计划">
         <header class="drc-plan-head">
-          <strong>导演计划</strong>
+          <strong>制作计划</strong>
           <span>{{ context ? `完成 ${Math.round(context.progress * 100)}%` : '等待作品上下文' }}</span>
         </header>
         <div class="drc-plan-list">
@@ -52,9 +52,9 @@
       <main class="drc-run">
         <header class="drc-run-head">
           <div>
-            <span>DIRECTOR RUN</span>
-            <h1>{{ activeStep?.label || '导演运行' }}</h1>
-            <p>{{ activeStep?.detail || '选择一部作品后，导演会在这里推进下一步。' }}</p>
+            <span>MEDIA RUN</span>
+            <h1>{{ activeStep?.label || '制作运行' }}</h1>
+            <p>{{ activeStep?.detail || '选择一部作品后，AI 导演与媒体团队会在这里推进下一步。' }}</p>
           </div>
           <div class="drc-run-meta">
             <span><Clock :size="13" />{{ productionRunning ? '执行中' : '等待批准' }}</span>
@@ -62,7 +62,7 @@
           </div>
         </header>
 
-        <section class="drc-brief" aria-label="当前导演任务">
+        <section class="drc-brief" aria-label="当前制作任务">
           <div class="drc-brief-copy">
             <span>当前任务</span>
             <strong>{{ context ? `${context.projectTitle} · ${context.episodeTitle}` : '尚未选择作品' }}</strong>
@@ -93,7 +93,7 @@
             <template #welcome>
               <div class="drc-chat-empty">
                 <Sparkles :size="22" />
-                <strong>{{ context ? '导演会先把动作变成可审提案' : '选择作品后开始导演运行' }}</strong>
+                <strong>{{ context ? 'AI 导演会先把镜头动作变成可审提案' : '选择作品后开始制作运行' }}</strong>
                 <span>{{ context
                   ? '计划、预算和影响镜头会先显示在这里；批准后才进入批量执行。'
                   : '审查形态会保持挂载，切换形态不会丢失当前项目。' }}</span>

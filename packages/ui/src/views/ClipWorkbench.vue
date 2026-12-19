@@ -121,7 +121,7 @@
           <button class="cp-mini" title="从本机导入素材（视频/图片/音频，可多选）" @click="importMedia">
             <el-icon :size="12"><FolderOpened /></el-icon>
           </button>
-          <button class="cp-mini" title="从 AI 导演作品库导入成片/镜头视频/演播帧" @click="dramaImportOpen = true">
+          <button class="cp-mini" title="从多媒体工作室作品库导入成片/镜头视频/演播帧" @click="dramaImportOpen = true">
             <el-icon :size="12"><Film /></el-icon>
           </button>
         </div>
@@ -1985,7 +1985,7 @@
             <button
               type="button"
               class="cp-ai-action quietly"
-              title="从 AI 导演作品库导入成片/镜头视频/演播帧"
+              title="从多媒体工作室作品库导入成片/镜头视频/演播帧"
               @click="dramaImportOpen = true"
             >
               <el-icon :size="13"><Film /></el-icon>

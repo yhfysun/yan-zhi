@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { getLearningV2Library } from '@yan-zhi/shared';
+import { getLearningV2Library } from '@yan-zhi/shared/learning/v2';
 import LearningLibrary from './LearningLibrary.vue';
 import { api } from '../../../api/client';
 

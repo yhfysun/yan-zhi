@@ -1362,7 +1362,7 @@ router.get('/layer-media', async (req: Request, res: Response) => {
 });
 
 // GET /api/plugin/clip-mode/drama-image?path=...
-// 只放行 AI 导演图片派生目录内的 PNG，供非破坏式修图预览使用。
+// 只放行多媒体工作室图片派生目录内的 PNG，供非破坏式修图预览使用。
 router.get('/drama-image', async (req: Request, res: Response) => {
   const requested = String(req.query.path || '').trim();
   if (!requested || requested.length > 1000) return res.status(400).json({ error: 'path 非法' });
@@ -1376,7 +1376,7 @@ router.get('/drama-image', async (req: Request, res: Response) => {
     normalizedFile !== normalizedRoot
     && !normalizedFile.startsWith(`${normalizedRoot}${path.sep}`)
   ) {
-    return res.status(403).json({ error: '只能预览 AI 导演图片派生目录内的文件' });
+    return res.status(403).json({ error: '只能预览多媒体工作室图片派生目录内的文件' });
   }
   if (!normalizedFile.toLowerCase().endsWith('.png')) {
     return res.status(403).json({ error: '只允许预览 PNG 派生图' });

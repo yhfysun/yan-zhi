@@ -23,6 +23,9 @@
       <button type="button" :class="{ active: activeTab === 'modules' }" @click="activeTab = 'modules'">
         <el-icon><Grid /></el-icon><span>功能模块</span>
       </button>
+      <button type="button" :class="{ active: activeTab === 'store' }" @click="activeTab = 'store'">
+        <el-icon><Shop /></el-icon><span>商城管理</span>
+      </button>
       <button type="button" :class="{ active: activeTab === 'members' }" @click="activeTab = 'members'">
         <el-icon><User /></el-icon><span>成员与角色</span>
       </button>
@@ -130,7 +133,7 @@
           <div class="ws-panel-head">
             <div>
               <h2>企业启用模块</h2>
-              <p>关闭的模块不会出现在本企业成员的导航中。普通成员仍默认只开放办公聊天和个人模型配置。</p>
+              <p>普通成员可用的模式跟随这里启用的模块；关闭后不会出现在该企业的导航中。</p>
             </div>
             <span class="ws-count">{{ enabledCount }} / {{ modules.length }} 已启用</span>
           </div>
@@ -156,12 +159,79 @@
         </section>
       </template>
 
+      <template v-else-if="activeTab === 'store'">
+        <div class="ws-store-grid">
+          <section class="ws-panel">
+            <div class="ws-panel-head">
+              <div>
+                <h2>官方默认商城</h2>
+                <p>控制本企业是否上架官方默认智能体、技能和工具商城。</p>
+              </div>
+              <el-switch v-model="form.officialMarketplaceEnabled" />
+            </div>
+            <div class="ws-inline-note">
+              <el-icon><InfoFilled /></el-icon>
+              <span>官方默认内容只由超级管理员新增和维护；本地修改或删除不会影响官方版本，成员可随时从官方商城重新拉取副本。</span>
+            </div>
+          </section>
+
+          <section class="ws-panel">
+            <div class="ws-panel-head">
+              <div>
+                <h2>企业商城</h2>
+                <p>企业管理员创建商城，成员推送自己的条目，其他成员拉取后使用。</p>
+              </div>
+              <span class="ws-count">{{ marketChannels.length }} 个</span>
+            </div>
+
+            <div class="ws-channel-create">
+              <el-select v-model="channelForm.kind" style="width: 112px">
+                <el-option label="智能体" value="agent" />
+                <el-option label="技能" value="skill" />
+                <el-option label="工具" value="tool" />
+              </el-select>
+              <el-input v-model="channelForm.name" maxlength="60" placeholder="商城名称" />
+              <el-button type="primary" :icon="Plus" :loading="channelBusy" @click="createMarketChannel">新建商城</el-button>
+            </div>
+
+            <div class="ws-channel-list">
+              <article v-for="channel in marketChannels" :key="channel.id" class="ws-channel-card">
+                <div class="ws-channel-main">
+                  <div class="ws-channel-name">
+                    <strong>{{ channel.name }}</strong>
+                    <el-tag size="small" :type="channel.scope === 'official' ? 'primary' : 'success'">
+                      {{ channel.scope === 'official' ? '官方默认' : marketKindLabel(channel.kind) }}
+                    </el-tag>
+                    <el-tag v-if="channel.scope === 'workspace' && !channel.enabled" size="small" type="info">已停用</el-tag>
+                  </div>
+                  <small>{{ channel.description || '暂无说明' }} · {{ channel.listingCount }} 个条目</small>
+                </div>
+                <el-switch
+                  v-if="channel.canManage"
+                  :model-value="channel.enabled"
+                  @change="(value: string | number | boolean) => toggleMarketChannel(channel, !!value)"
+                />
+                <el-button
+                  v-if="channel.canManage && channel.scope === 'workspace'"
+                  text
+                  type="danger"
+                  :icon="Delete"
+                  aria-label="删除商城"
+                  @click="removeMarketChannel(channel)"
+                />
+              </article>
+              <div v-if="!marketChannels.length" class="ws-empty">还没有企业商城。</div>
+            </div>
+          </section>
+        </div>
+      </template>
+
       <template v-else>
         <section class="ws-panel">
           <div class="ws-panel-head">
             <div>
               <h2>企业成员</h2>
-              <p>企业管理员可管理成员；普通成员只能使用办公聊天、自己的模型配置和基础设置。</p>
+              <p>企业管理员可管理成员；普通成员使用本企业已启用模块，并保留个人模型配置和基础设置。</p>
             </div>
             <el-button type="primary" :icon="Plus" @click="openAddMember">新增成员</el-button>
           </div>
@@ -177,11 +247,11 @@
 
           <div class="ws-member-list">
             <article v-for="member in members" :key="member.id" class="ws-member-card">
-              <span class="ws-member-avatar">{{ (member.displayName || member.username).slice(0, 1).toUpperCase() }}</span>
+              <span class="ws-member-avatar" :title="member.username">{{ userAvatarLabel(member) }}</span>
               <div class="ws-member-main">
                 <div class="ws-member-name">
                   <strong>{{ member.displayName || member.username }}</strong>
-                  <span>{{ member.username }}</span>
+                  <span v-if="member.displayName && member.displayName !== member.username">{{ member.username }}</span>
                 </div>
                 <small>{{ member.email || '未填写邮箱' }} · 加入于 {{ formatDate(member.joinedAt) }}</small>
               </div>
@@ -243,9 +313,15 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import {
   OfficeBuilding, Brush, Grid, User, Plus, Link, CopyDocument, Delete,
-  InfoFilled, Refresh, Upload,
+  InfoFilled, Refresh, Upload, Shop,
 } from '@element-plus/icons-vue';
 import { useAuthStore } from '../../stores/auth';
+import { userAvatarLabel } from '../../utils/userIdentity';
+import {
+  marketplaceHubApi,
+  type MarketChannel,
+  type MarketItemType,
+} from '../../api/marketplace-hub';
 import {
   resolveWorkspaceAssetUrl,
   workspaceApi,
@@ -257,7 +333,7 @@ import {
 const authStore = useAuthStore();
 const loading = ref(false);
 const saving = ref(false);
-const activeTab = ref<'branding' | 'modules' | 'members'>('branding');
+const activeTab = ref<'branding' | 'modules' | 'store' | 'members'>('branding');
 const workspace = ref<WorkspaceBranding | null>(null);
 const modules = ref<WorkspaceModule[]>([]);
 const role = ref<'super_admin' | 'tenant_admin' | 'member'>('member');
@@ -273,7 +349,11 @@ const form = ref({
   backgroundUrl: '',
   supportContact: '',
   enabledModules: [] as string[],
+  officialMarketplaceEnabled: true,
 });
+const marketChannels = ref<MarketChannel[]>([]);
+const channelBusy = ref(false);
+const channelForm = ref<{ kind: MarketItemType; name: string }>({ kind: 'agent', name: '' });
 const memberDialog = ref(false);
 const memberSaving = ref(false);
 const memberForm = ref({
@@ -334,7 +414,71 @@ function applyWorkspace(ws: WorkspaceBranding | null): void {
     backgroundUrl: ws.backgroundUrl || '',
     supportContact: ws.supportContact || '',
     enabledModules: [...(ws.enabledModules || [])],
+    officialMarketplaceEnabled: ws.settings?.officialMarketplaceEnabled !== false,
   };
+}
+
+function marketKindLabel(kind: MarketItemType): string {
+  if (kind === 'agent') return '智能体商城';
+  if (kind === 'skill') return '技能商城';
+  return '工具商城';
+}
+
+async function loadMarketChannels(): Promise<void> {
+  const result = await marketplaceHubApi.listChannels();
+  if ('error' in result) {
+    ElMessage.error(result.error || '商城加载失败');
+    return;
+  }
+  marketChannels.value = result.data.items || [];
+}
+
+async function createMarketChannel(): Promise<void> {
+  if (!channelForm.value.name.trim()) {
+    ElMessage.warning('请输入商城名称');
+    return;
+  }
+  channelBusy.value = true;
+  try {
+    const result = await marketplaceHubApi.createChannel({
+      kind: channelForm.value.kind,
+      name: channelForm.value.name.trim(),
+    });
+    if ('error' in result) {
+      ElMessage.error(result.error);
+      return;
+    }
+    channelForm.value.name = '';
+    await loadMarketChannels();
+    ElMessage.success('企业商城已创建');
+  } finally {
+    channelBusy.value = false;
+  }
+}
+
+async function toggleMarketChannel(channel: MarketChannel, enabled: boolean): Promise<void> {
+  const result = await marketplaceHubApi.updateChannel(channel.id, { enabled });
+  if ('error' in result) {
+    ElMessage.error(result.error);
+    return;
+  }
+  await loadMarketChannels();
+}
+
+async function removeMarketChannel(channel: MarketChannel): Promise<void> {
+  const ok = await ElMessageBox.confirm(`删除商城“${channel.name}”？`, '删除商城', {
+    type: 'warning',
+    confirmButtonText: '删除',
+    cancelButtonText: '取消',
+  }).catch(() => false);
+  if (!ok) return;
+  const result = await marketplaceHubApi.deleteChannel(channel.id);
+  if ('error' in result) {
+    ElMessage.error(result.error);
+    return;
+  }
+  await loadMarketChannels();
+  ElMessage.success('商城已删除');
 }
 
 function isModuleEnabled(key: string): boolean {
@@ -372,6 +516,7 @@ async function load(): Promise<void> {
     modules.value = result.data.modules || [];
     applyWorkspace(result.data.workspace);
     if (activeTab.value === 'members') await loadMembers();
+    if (activeTab.value === 'store') await loadMarketChannels();
   } finally {
     loading.value = false;
   }
@@ -400,6 +545,10 @@ async function saveSettings(): Promise<void> {
       backgroundUrl: form.value.backgroundUrl,
       supportContact: form.value.supportContact,
       enabledModules: form.value.enabledModules,
+      settings: {
+        ...(workspace.value.settings || {}),
+        officialMarketplaceEnabled: form.value.officialMarketplaceEnabled,
+      },
     });
     if ('error' in result) {
       ElMessage.error(result.error);
@@ -503,6 +652,7 @@ onMounted(async () => {
 
 watch(activeTab, (tab) => {
   if (tab === 'members') void loadMembers();
+  if (tab === 'store') void loadMarketChannels();
 });
 </script>
 
@@ -626,6 +776,18 @@ watch(activeTab, (tab) => {
   line-height: 1.6;
 }
 .ws-inline-note .el-icon { margin-top: 2px; color: var(--color-primary); }
+.ws-store-grid { display: grid; grid-template-columns: minmax(260px, .7fr) minmax(0, 1.3fr); gap: 16px; align-items: start; }
+.ws-channel-create { display: flex; gap: 8px; margin-bottom: 12px; }
+.ws-channel-create .el-input { flex: 1; min-width: 0; }
+.ws-channel-list { display: flex; flex-direction: column; gap: 8px; }
+.ws-channel-card {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+  border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-surface);
+}
+.ws-channel-main { flex: 1; min-width: 0; }
+.ws-channel-name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.ws-channel-name strong { color: var(--color-text); font-size: 13px; }
+.ws-channel-main small { display: block; margin-top: 4px; color: var(--color-text-tertiary); font-size: 11px; }
 .ws-preview-wrap { position: sticky; top: 12px; }
 .ws-preview-label { margin: 0 0 8px 2px; color: var(--color-text-tertiary); font-size: 11px; font-weight: 700; }
 .login-preview {
@@ -706,16 +868,20 @@ watch(activeTab, (tab) => {
   .ws-page-head { flex-direction: column; }
   .ws-head-actions { width: 100%; flex-wrap: wrap; }
   .ws-branding-grid { grid-template-columns: 1fr; }
+  .ws-store-grid { grid-template-columns: 1fr; }
   .ws-preview-wrap { position: static; }
   .ws-form-grid { grid-template-columns: 1fr; gap: 0; }
 }
 @media (max-width: 600px) {
   .workspace-admin-page { padding: 0 0 24px; }
-  .ws-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .ws-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; }
   .ws-tabs button { justify-content: center; padding: 0 6px; font-size: 12px; }
   .ws-tabs button .el-icon { display: none; }
   .ws-module-grid { grid-template-columns: 1fr; }
   .ws-panel { padding: 14px; }
+  .ws-channel-create { flex-wrap: wrap; }
+  .ws-channel-create .el-input { flex-basis: 100%; order: 3; }
+  .ws-channel-create .el-button { flex: 1; }
   .ws-member-card { align-items: flex-start; flex-wrap: wrap; }
   .ws-member-main { flex-basis: calc(100% - 50px); }
   .ws-role-select { margin-left: 47px; width: calc(100% - 92px); }

@@ -1,5 +1,5 @@
 import { db } from '../db.js';
-import { isPluginGranted, pluginAclBypassed } from '../plugin-acl.js';
+import { isPluginGranted, pluginAclBypassed, workspaceModuleGranted } from '../plugin-acl.js';
 import { Router, Request, Response } from 'express';
 import { authMiddleware, isLoopbackRequest } from '../auth.js';
 import { getPluginManager, validateManifest, ManifestError } from '@yan-zhi/core';
@@ -136,12 +136,15 @@ function readPluginSourceFromDisk(id: string): string | null {
 //   modeDefs 同步按过滤后的清单聚合 —— 未授权插件的模式菜单对用户不可见。
 router.get('/', (req: Request, res: Response) => {
   const mgr = getPluginManager();
-  const isAdmin = pluginAclBypassed(req.user!.userId);
+  const uid = req.user!.userId;
+  const requestedTenant = String(req.headers['x-yz-workspace'] || '').trim();
+  const isAdmin = pluginAclBypassed(uid);
   const visible = mgr.list().filter((p) => {
     if (p.state !== 'enabled') return true; // 未启用的照旧下发（状态展示），启用判定在前端
     if (isAdmin) return true;
-    const uid = req.user!.userId;
-    return isPluginGranted(p.manifest.id, uid);
+    if (isPluginGranted(p.manifest.id, uid)) return true;
+    const modeKey = p.manifest.contributes?.mode?.key;
+    return workspaceModuleGranted(uid, modeKey, requestedTenant);
   });
   const modeDefs = visible
     .filter((p) => p.state === 'enabled' && p.manifest.contributes?.mode)

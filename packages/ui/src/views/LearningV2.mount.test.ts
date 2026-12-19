@@ -627,7 +627,7 @@ describe('LearningV2', () => {
     const dialog = document.body.querySelector('[data-learning-content-manager]');
     expect(dialog).toBeTruthy();
     expect(dialog?.querySelector('#lcm-title')?.textContent).toContain('导出、导入与打包选择');
-    expect(dialog?.querySelectorAll('.lcm-list article')).toHaveLength(22);
+    expect(dialog?.querySelectorAll('.lcm-list article')).toHaveLength(26);
     expect(dialog?.textContent).toContain('导入内容包');
     expect(dialog?.textContent).toContain('生成打包清单');
     expect(dialog?.querySelector('input[type="file"]')).toBeTruthy();
@@ -668,9 +668,9 @@ describe('LearningV2', () => {
     expect(stages[1].getAttribute('aria-expanded')).toBe('true');
   });
 
-  it('renders all 22 zero-base subjects and eight surfaces', async () => {
+  it('renders all 26 zero-base subjects and eight surfaces', async () => {
     const host = await mountPage();
-    expect(host.querySelectorAll('[data-subject], [data-programming-subject-package]')).toHaveLength(39);
+    expect(host.querySelectorAll('[data-subject], [data-programming-subject-package]')).toHaveLength(43);
     expect(host.querySelectorAll('[data-page]')).toHaveLength(8);
     expect(host.textContent).toContain('党史');
     expect(host.textContent).toContain('编程');
@@ -866,7 +866,7 @@ describe('LearningV2', () => {
     const host = await mountPage();
     const groups = [...host.querySelectorAll('.lv2-subject-group-head b')]
       .map((item) => item.textContent?.trim());
-    expect(groups).toEqual(['人文社科', '语言文学', '数理医学', '艺术思维', '编程算法', '职业安全', '易学民俗']);
+    expect(groups).toEqual(['人文社科', '语言文学', '数理医学', '艺术思维', '编程算法', '硬件创造', '职业安全', '易学民俗']);
 
     const technology = [...host.querySelectorAll('.lv2-subject-group-head')]
       .find((item) => item.textContent?.includes('编程算法')) as HTMLButtonElement;
@@ -917,7 +917,7 @@ describe('LearningV2', () => {
 
     (host.querySelector('.lv2-mobile-subject') as HTMLButtonElement).click();
     await nextTick();
-    expect(host.querySelectorAll('[data-mobile-subject-category]')).toHaveLength(7);
+    expect(host.querySelectorAll('[data-mobile-subject-category]')).toHaveLength(8);
     const technology = host.querySelector('[data-mobile-subject-category="technology"] .lv2-mobile-subject-group-head') as HTMLButtonElement;
     technology.click();
     await nextTick();

@@ -606,6 +606,10 @@ export interface Agent {
   isPublic?: boolean;
   /** 团队来源（Task 4）：可见但非本人拥有（公开共享 / ACL 授权）。唯一判定在服务端 SQL，前端只读展示 */
   shared?: boolean;
+  /** 当前用户已隐藏：只影响自己的选择器/列表展示，不修改资源本身 */
+  hidden?: boolean;
+  /** 当前用户是否可完整管理该智能体（仅自建非内置项；管理员维护场景由服务端判定） */
+  canManage?: boolean;
   version: number;
   createdAt: number;
   updatedAt: number;

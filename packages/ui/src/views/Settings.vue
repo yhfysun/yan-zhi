@@ -34,7 +34,7 @@
            宠物 tab 此前就不显示标题，其余 tab 保持一致后高度也省出来了。 -->
       <!-- 功能入口九宫格只在非移动外壳首层显示；进入二级分组后不能再占内容区。 -->
       <div v-if="!pageShell" class="yz-quick-grid">
-        <button v-for="q in quickLinks" :key="q.path" class="yz-quick" @click="$router.push(q.path)">
+        <button v-for="q in visibleQuickLinks" :key="q.path" class="yz-quick" @click="$router.push(q.path)">
           <span class="yz-quick-t">{{ q.label }}</span>
           <span class="yz-quick-d">{{ q.desc }}</span>
         </button>
@@ -67,6 +67,22 @@
               <el-button v-if="authStore.isLoggedIn" size="small" type="warning" plain @click="logoutAccount">退出登录</el-button>
             </div>
           </SettingRow>
+          <SettingRow
+            v-if="canViewSystemSettings"
+            label="激活码"
+            tip="查看当前授权状态，或粘贴新的激活码"
+            tip-after
+          >
+            <div class="server-base-row">
+              <el-tag :type="licenseStore.verified ? 'success' : 'warning'" size="small" effect="plain">
+                {{ licenseStore.verified ? '已激活' : '未激活' }}
+              </el-tag>
+              <span class="account-name license-edition">{{ licenseEditionLabel }}</span>
+              <el-button size="small" type="primary" plain @click="router.push('/license-manage')">
+                进入授权管理
+              </el-button>
+            </div>
+          </SettingRow>
           <!-- 远程服务器地址只属于轻量壳；完整桌面版必须连接随包后端。 -->
           <SettingRow v-if="isShellMode" label="服务器地址" tip="网络版客户端连接的言智后端服务，修改后保存并自动刷新生效" tip-after>
             <div class="server-base-row">
@@ -94,6 +110,13 @@
           </SettingRow>
           <SettingRow label="深色模式" tip="切换深色/浅色主题" tip-after>
             <el-switch v-model="darkMode" @change="toggleDarkMode" />
+          </SettingRow>
+          <SettingRow label="休息提醒" tip="长时间连续使用后提醒休息；与「效率 → 时间」中的开关共用同一份状态" tip-after>
+            <el-switch
+              :model-value="wellbeingStore.preferences.enabled"
+              :loading="breakReminderSaving"
+              @change="updateBreakReminderEnabled"
+            />
           </SettingRow>
           <!-- 低内存模式（B5，2026-10-13）：关掉全站毛玻璃合成，省 50~100MB 常驻内存。
                放"通用"而非"高级"是因为它解决的是"机器卡/内存紧"这类高频诉求，
@@ -625,7 +648,7 @@
       <!-- 本机 IP 管理（2026-10-17）：选定"默认对外 IP"，所有带 IP 的链接统一用它。
            后端本就绑定 0.0.0.0（所有网卡），这里解决的是"一台机器有多个 IP，复制哪一个给别人"——
            尤其 vEthernet(Hyper-V) / VMware / VPN 虚拟网卡的地址对方根本连不上。 -->
-      <el-tab-pane v-if="!embedded || isPaneMode" label="本机 IP" name="localip" lazy>
+      <el-tab-pane v-if="canViewSystemSettings && (!embedded || isPaneMode)" label="本机 IP" name="localip" lazy>
         <div class="lan-section">
           <p class="lan-tip">
             后端已绑定所有网卡（0.0.0.0），下列地址均可被同网设备访问。选定默认 IP 后，
@@ -667,7 +690,7 @@
           </div>
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="!embedded || isPaneMode" label="商城服务端" name="marketplace" lazy>
+      <el-tab-pane v-if="canViewSystemSettings && (!embedded || isPaneMode)" label="商城服务端" name="marketplace" lazy>
         <div class="settings-form">
           <SettingRow label="启用商城服务端" tip="开启后其他言智节点可连接本节点获取工具/Skill/智能体" tip-after>
             <el-switch v-model="mpEnabled" @change="onMpToggle" />
@@ -693,7 +716,7 @@
           </SettingRow>
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="!embedded || isPaneMode" label="局域网访问" name="lan" lazy>
+      <el-tab-pane v-if="canViewSystemSettings && (!embedded || isPaneMode)" label="局域网访问" name="lan" lazy>
         <div class="lan-section">
           <p class="lan-tip">局域网内其他设备（手机 / 电脑）可用浏览器访问本节点的 Web 界面，数据与本机共享同一后端。默认 IP 在「本机 IP」分区设定。</p>
           <!-- dev 模式不托管前端（server/index.ts resolveWebDist 的 ③ 分支）：此时打开
@@ -778,7 +801,7 @@
         </div>
       </el-tab-pane>
       <!-- 共享服务（2026-11-08）：仅 Electron 完整版（有本机后端）可见 —— 壳/Web/移动端不显示 -->
-      <el-tab-pane v-if="(!embedded || isPaneMode) && isDesktopHost" label="共享服务" name="shared" lazy>
+      <el-tab-pane v-if="canViewSystemSettings && (!embedded || isPaneMode) && isDesktopHost" label="共享服务" name="shared" lazy>
         <div class="lan-section">
           <p class="lan-tip">把本机当共享主机：同事安装网络版客户端（下方导出）后连到本机后端使用，聊天/远控等功能与本机一致，数据存在本机、按账号隔离。</p>
           <div class="shared-row">
@@ -834,7 +857,7 @@
           </div>
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="!embedded || isPaneMode" label="短信验证码" name="verification" lazy>
+      <el-tab-pane v-if="canViewSystemSettings && (!embedded || isPaneMode)" label="短信验证码" name="verification" lazy>
         <div class="sms-section">
           <p class="lan-tip">
             手机上的言智移动端收到短信后，会自动把验证码转发到本节点（需与本机同网络、在移动端开启「短信验证码转发」）。
@@ -910,10 +933,10 @@
           </div>
         </div>
       </el-tab-pane>
-      <el-tab-pane v-if="extensionsMode === 'on'" label="扩展管理" name="extensions" lazy>
+      <el-tab-pane v-if="canViewSystemSettings && extensionsMode === 'on'" label="扩展管理" name="extensions" lazy>
         <BrowserExtensionsPanel />
       </el-tab-pane>
-      <el-tab-pane label="语音包" name="voicepack" lazy>
+      <el-tab-pane v-if="canViewSystemSettings" label="语音包" name="voicepack" lazy>
         <VoicePackPanel />
       </el-tab-pane>
       <!-- 宠物伴星（2026-10-28）：桌面悬浮宠物。2D 精灵图包 / 3D 模型二选一 -->
@@ -1014,13 +1037,13 @@
       </el-tab-pane>
       <!-- 本地模型：统一安装入口（ffmpeg / yt-dlp / whisper / DiffSinger / ACE-Step / 语音包）
            ★ 2026-10-22：与 AI 的 install_resource 工具共用同一个安装实现 -->
-      <el-tab-pane label="本地模型" name="localmodel" lazy>
+      <el-tab-pane v-if="canViewSystemSettings" label="本地模型" name="localmodel" lazy>
         <LocalModelPanel />
       </el-tab-pane>
-      <el-tab-pane label="本地网关" name="gateway" lazy>
+      <el-tab-pane v-if="canViewSystemSettings" label="本地网关" name="gateway" lazy>
         <GatewayKeyPanel />
       </el-tab-pane>
-      <el-tab-pane label="日志" name="logs" lazy>
+      <el-tab-pane v-if="canViewSystemSettings" label="日志" name="logs" lazy>
         <div class="logs-tab-embed">
           <LlmLogs />
         </div>
@@ -1040,7 +1063,7 @@
                真实数据），但此前「跑在哪套数据上」完全不可见 —— 用户切运行方式后看到另一套库，
                会误判成「数据丢了 / 平台没了」（issues/双库数据隔离造成丢失误判）。本区块把这个
                答案摆出来：当前实例类型 + 数据目录路径 + 库体积，并支持一键复制路径排障。 -->
-        <div class="about-section" style="margin-top: 18px">
+        <div v-if="canViewSystemSettings" class="about-section" style="margin-top: 18px">
           <h3>当前数据目录</h3>
           <template v-if="dataDirInfo">
             <p class="about-tip">
@@ -1155,7 +1178,9 @@ import {
 import type { ModelPools } from '@yan-zhi/shared';
 import { parseNetworkIpResponse, pickDefaultLanIp, sortLanIps, isVirtualNic } from '../utils/lanIp';
 import { useSettingsStore, usePlatformStore, useModelPoolStore, useCostStore, useTaskBudgetStore } from '../stores';
+import { useLicenseStore, EDITION_LABELS } from '../stores/license';
 import { usePetStore, PET_SLOT_DEFS, PET_SLOT_DEFAULTS, setPetSlot } from '../stores/pet';
+import { useWellbeingStore } from '../stores/wellbeing';
 import { loadUserPacks, packAspectOf } from '../components/pet/user-packs';
 import PetPackPicker from '../components/pet/PetPackPicker.vue';
 import PetImportDialog from '../components/pet/PetImportDialog.vue';
@@ -1216,6 +1241,28 @@ const modelPoolStore = useModelPoolStore();
 const pluginStore = usePluginStore();
 const toolsStore = useToolsStore();
 const vcode = useVerificationStore();
+const authStore = useAuthStore();
+const licenseStore = useLicenseStore();
+const wellbeingStore = useWellbeingStore();
+const breakReminderSaving = ref(false);
+async function updateBreakReminderEnabled(value: string | number | boolean): Promise<void> {
+  if (breakReminderSaving.value) return;
+  breakReminderSaving.value = true;
+  try {
+    await wellbeingStore.savePreferences({ enabled: value === true });
+  } finally {
+    breakReminderSaving.value = false;
+  }
+}
+const canViewSystemSettings = computed(() => !authStore.authRequired || authStore.isSuperAdmin);
+const licenseEditionLabel = computed(() => {
+  const key = licenseStore.edition || licenseStore.buildEdition || '';
+  return key ? (EDITION_LABELS[key] || key) : '当前版本';
+});
+const SYSTEM_SETTINGS_TABS = new Set([
+  'localip', 'marketplace', 'lan', 'shared', 'verification', 'extensions',
+  'voicepack', 'localmodel', 'gateway', 'logs',
+]);
 const quickLinks = [
   { path: '/contacts', label: '通讯录', desc: '联系人 · 扫码识图' },
   { path: '/mail', label: '邮件', desc: '收信 · 一键退订' },
@@ -1224,6 +1271,13 @@ const quickLinks = [
   { path: '/knowledge', label: '知识库', desc: '文档与条目' },
   { path: '/memory', label: '记忆管理', desc: 'AI 长期记忆' },
 ];
+const visibleQuickLinks = computed(() => quickLinks.filter((item) => {
+  if (!authStore.authRequired) return true;
+  if (item.path === '/efficiency') return authStore.hasPermission('menu.efficiency');
+  if (item.path === '/knowledge') return authStore.hasPermission('menu.knowledge');
+  if (item.path === '/memory') return authStore.hasPermission('menu.memory');
+  return authStore.hasPermission('menu.office');
+}));
 const tab = ref('general');
 // 深链：/settings?pane=lan 直达某分区（插件管理「授权码」等外部入口跳转用）。
 // 仅 /settings 独立路由页生效 —— embedded / pane 模式由宿主显式传 prop，不吃 query。
@@ -1241,7 +1295,7 @@ function applyQueryPane() {
     ...(HAS_PET_ASSETS ? ['pet'] : []),
     ...pluginStore.settingsTabs.map((t) => String((t as { name?: string }).name || '')),
   ]);
-  if (valid.has(qp)) tab.value = qp;
+  if (valid.has(qp) && (!SYSTEM_SETTINGS_TABS.has(qp) || canViewSystemSettings.value)) tab.value = qp;
 }
 watch(
   () => route?.query?.pane,
@@ -1288,6 +1342,7 @@ async function clearBrowserDownloadDir() {
 }
 onMounted(() => {
   void loadBrowserDownloadDir();
+  void wellbeingStore.ensureLoaded();
   const bv = (window as any).electronAPI?.browserView;
   if (bv?.onDownloadDirChanged) {
     offBrowserDownloadDirChanged = bv.onDownloadDirChanged((dir: string) => {
@@ -1395,9 +1450,15 @@ const MOBILE_GROUPS_BASE: SettingsGroup[] = [
   { key: 'about', label: '关于', desc: '版本 · 开发者 · 授权与许可', icon: InfoFilled, tabs: [{ name: 'about', label: '关于' }] },
 ];
 const mobileGroups = computed<SettingsGroup[]>(() => {
-  if (extensionsMode.value === 'on') return MOBILE_GROUPS_BASE;
   return MOBILE_GROUPS_BASE
-    .map((g) => ({ ...g, tabs: g.tabs.filter((t) => t.name !== 'extensions') }))
+    .filter((g) => g.key !== 'remote' || canViewSystemSettings.value)
+    .map((g) => ({
+      ...g,
+      tabs: g.tabs.filter((t) =>
+        (extensionsMode.value === 'on' || t.name !== 'extensions')
+        && (!SYSTEM_SETTINGS_TABS.has(t.name) || canViewSystemSettings.value),
+      ),
+    }))
     .filter((g) => g.key === 'remote' || !!g.path || g.tabs.length > 0);
 });
 const mobileGroup = ref<SettingsGroup | null>(null);
@@ -1509,7 +1570,6 @@ const darkMode = ref(settingsStore.settings.darkMode);
 
 // ===== 服务器地址（multi 多用户 / 轻量壳远程后端，2026-11-01）=====
 // 改的是 localStorage yz_server_base（优先级高于打包内置地址）；保存后 reload 让所有模块重连。
-const authStore = useAuthStore();
 const bakedServerBase = getBakedServerBase();
 const serverBaseDraft = ref(getEffectiveServerBase());
 /** 草稿与"用户已保存配置"不同才算可保存（内置地址显示出来不算脏） */
@@ -2830,11 +2890,13 @@ function formatBytes(n: number): string {
 }
 
 onMounted(() => {
-  void loadLanIps();
-  void loadRcStatus();
-  void loadDataDirInfo();
+  if (canViewSystemSettings.value) {
+    void loadLanIps();
+    void loadRcStatus();
+    void loadDataDirInfo();
+  }
   const extApi = (window as any).electronAPI?.extensions;
-  if (extApi?.mode) {
+  if (canViewSystemSettings.value && extApi?.mode) {
     extApi.mode().then((r: any) => { if (r?.mode) extensionsMode.value = r.mode; }).catch(() => { /* ignore */ });
   }
 });
@@ -2842,12 +2904,17 @@ onMounted(() => {
 // 短信验证码面板：仅在「本职区可见」时轮询（切走/卸载立刻停，避免无谓请求堆积）。
 // tab 值随 external pane 同步（见上方 watch），故这里直接看 tab。
 watch(tab, (t) => {
-  if (t === 'verification') vcode.startPolling();
+  if (canViewSystemSettings.value && t === 'verification') vcode.startPolling();
   else vcode.stopPolling();
 }, { immediate: true });
 onBeforeUnmount(() => vcode.stopPolling());
+watch(canViewSystemSettings, (allowed) => {
+  if (!allowed && SYSTEM_SETTINGS_TABS.has(tab.value)) tab.value = 'general';
+  if (!allowed) vcode.stopPolling();
+});
 
 onMounted(async () => {
+  if (!canViewSystemSettings.value) return;
   await toolsStore.loadMarketplaceConfig();
   mpEnabled.value = toolsStore.marketplaceEnabled;
   mpAuthType.value = toolsStore.marketplaceAuth.authType || 'none';
@@ -2919,23 +2986,26 @@ onMounted(async () => {
 /* 移动端设置分组内的真实管理页：外层分组标题 + 子分页已经承担页头，内嵌 PageFrame
    只保留有操作意义的头部区域，避免“模型与智能 / 模型服务 / 模型平台管理”三层标题叠罗汉。 */
 .glass-tabs.is-mobile-group {
-  padding: 8px;
+  padding: 4px 0 0;
+  border-radius: 0;
+  background: transparent;
+  backdrop-filter: none;
 }
 .glass-tabs.is-mobile-group .settings-feature-pane {
-  height: calc(100dvh - 208px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
-  min-height: 360px;
+  height: calc(100dvh - 190px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  min-height: 320px;
   max-height: none;
 }
-.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-models :deep(.pf-heading),
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-models :deep(.pf-heading .pf-text),
 .glass-tabs.is-mobile-group .settings-feature-pane.is-feature-agents :deep(.pf-heading .pf-text) {
   display: none;
 }
 .glass-tabs.is-mobile-group .settings-feature-pane.is-feature-models :deep(.pf-header) {
   padding: 0 0 8px;
-  align-items: flex-end;
+  align-items: center;
 }
-.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-skills :deep(.pf-header),
-.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-tools :deep(.pf-header) {
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-skills :deep(.pf-header:not(.has-back):not(.has-actions)),
+.glass-tabs.is-mobile-group .settings-feature-pane.is-feature-tools :deep(.pf-header:not(.has-back):not(.has-actions)) {
   display: none;
 }
 .glass-tabs.is-mobile-group .settings-feature-pane.is-feature-tools :deep(.pf-toolbar) {
@@ -2997,11 +3067,15 @@ onMounted(async () => {
 /* 二级子页内多 tab 分组的页内子分段 */
 .mobile-sub-tabs {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 8px;
   margin-bottom: 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.mobile-sub-tabs::-webkit-scrollbar { display: none; }
 .mobile-sub-tab {
+  flex: 0 0 auto;
   min-height: 36px;
   padding: 0 16px;
   border: 1px solid var(--glass-border);
@@ -3285,6 +3359,7 @@ onMounted(async () => {
 /* 服务器地址（通用分区）：输入 + 保存 + 恢复出厂；账号行同排布局 */
 .server-base-row { display: flex; align-items: center; gap: 8px; }
 .account-name { font-size: 13px; color: var(--el-text-color-regular); min-width: 80px; }
+.license-edition { min-width: 0; }
 
 </style>
 

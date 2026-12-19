@@ -26,6 +26,8 @@ export interface WorkspaceModuleDef {
 
 export const WORKSPACE_MODULE_CATALOG: WorkspaceModuleDef[] = [
   { key: 'office', label: '办公与聊天', description: '日常对话、文件处理、任务执行与个人工作空间', platforms: ['desktop', 'web', 'mobile'] },
+  { key: 'efficiency', label: '效率中心', description: '笔记、计划、任务、日历、账本与个人时间管理', platforms: ['desktop', 'web', 'mobile'] },
+  { key: 'news', label: '资讯', description: '新闻流、正文与行情浏览', platforms: ['desktop', 'web', 'mobile'] },
   { key: 'wf', label: '工作流', description: '编排多步骤任务，调试并复用流程', platforms: ['desktop', 'web'] },
   { key: 'rpa', label: '自动化', description: '录制固定操作、定时执行并查看运行记录', platforms: ['desktop', 'web'] },
   { key: 'clip', label: '剪辑', description: '素材整理、时间轴编辑、字幕与成片导出', platforms: ['desktop', 'web'] },
@@ -39,7 +41,7 @@ export const WORKSPACE_MODULE_CATALOG: WorkspaceModuleDef[] = [
   { key: 'ops', label: '运维', description: '服务器、Docker、数据库与远程终端', platforms: ['desktop'] },
   { key: 'sec', label: '安全', description: '资产侦察、扫描、审计与安全验证', platforms: ['desktop'] },
   { key: 'shop', label: '店铺运营', description: '商品、订单、仓储与店铺运营', platforms: ['desktop'] },
-  { key: 'director', label: 'AI 导演', description: '剧本、分镜与演播生产', platforms: ['desktop'] },
+  { key: 'director', label: '多媒体工作室', description: '短剧、口播、图片、音频与视频创作', platforms: ['desktop'] },
   { key: 'live', label: '直播', description: '人工直播、宠物直播与互动场景', platforms: ['desktop'] },
   { key: 'game-studio', label: '游戏工作室', description: '模板、游戏工程、测试与发布', platforms: ['desktop'] },
 ];
@@ -590,7 +592,11 @@ export interface WorkspaceContext {
   permissions: string[];
 }
 
-function effectivePermissions(role: WorkspaceContext['role'], enabled: string[]): string[] {
+function effectivePermissions(
+  role: WorkspaceContext['role'],
+  enabled: string[],
+  _workspaceSlug = '',
+): string[] {
   if (role === 'super_admin') return PERMISSION_TREE.map((p) => p.id);
   const allowed = new Set(enabled);
   allowed.add('office');
@@ -601,11 +607,12 @@ function effectivePermissions(role: WorkspaceContext['role'], enabled: string[])
       return key === 'models' || key === 'settings' || allowed.has(key);
     });
   }
-  return MEMBER_PERMISSION_IDS.filter((id) => {
-    if (!id.startsWith('menu.')) return true;
-    const key = id.slice('menu.'.length);
-    return key === 'office' || key === 'models' || key === 'settings';
-  });
+  // 普通成员的可见模式跟随企业空间启用的模块；模型配置和基础设置始终保留。
+  return [...new Set([
+    ...[...allowed].map((key) => `menu.${key}`),
+    'menu.models',
+    'menu.settings',
+  ])];
 }
 
 export function getWorkspaceContext(userId: string, requestedTenantId = ''): WorkspaceContext | null {
@@ -637,7 +644,7 @@ export function getWorkspaceContext(userId: string, requestedTenantId = ''): Wor
     isSuperAdmin: role === 'super_admin',
     isTenantAdmin: role === 'super_admin' || role === 'tenant_admin',
     enabledModules: enabled,
-    permissions: effectivePermissions(role, enabled),
+    permissions: effectivePermissions(role, enabled, workspace.slug),
   };
 }
 

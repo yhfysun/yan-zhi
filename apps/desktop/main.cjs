@@ -17636,6 +17636,51 @@ app.whenReady().then(async () => {
   }
   Menu.setApplicationMenu(null);  // 移除默认菜单栏
 
+  // 天气定位：只在用户点击“使用系统定位”时询问一次，拒绝后可再次触发；
+  // 只允许言智主窗口拿到 geolocation，其他嵌入页面与 BrowserView 仍被拒绝。
+  let geolocationAllowed = false;
+  let geolocationPrompt = null;
+  try {
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+      if (permission !== 'geolocation') {
+        callback(true);
+        return;
+      }
+      const requestingUrl = String((details && details.requestingUrl) || wc.getURL() || '');
+      const isAppPage = /^http:\/\/127\.0\.0\.1:1420(?:\/|$)/.test(requestingUrl)
+        || /^file:\/\//i.test(requestingUrl)
+        || (!!SHELL_REMOTE_WEB_BASE && requestingUrl.startsWith(SHELL_REMOTE_WEB_BASE));
+      if (!mainWindow || wc !== mainWindow.webContents || !isAppPage) {
+        callback(false);
+        return;
+      }
+      if (geolocationAllowed) {
+        callback(true);
+        return;
+      }
+      if (!geolocationPrompt) {
+        geolocationPrompt = dialog.showMessageBox(mainWindow, {
+          type: 'question',
+          title: '允许获取当前位置',
+          message: '允许言智使用你的大致位置吗？',
+          detail: '用于自动选择所在城市并查询当地天气；拒绝后会回退到按网络出口定位。',
+          buttons: ['允许', '暂不'],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        }).then((result) => result.response === 0).catch(() => false);
+      }
+      const pending = geolocationPrompt;
+      void pending.then((allowed) => {
+        if (allowed) geolocationAllowed = true;
+        if (geolocationPrompt === pending) geolocationPrompt = null;
+        callback(allowed);
+      });
+    });
+  } catch (error) {
+    console.warn('[天气定位] 安装权限处理器失败:', error && error.message);
+  }
+
   // ── 插件前端包装载协议 yz://（mode-pluginization P0）────────────────
   //   渲染层经动态 import('yz://plugin/<id>/frontend/index.mjs') 装载插件前端 bundle；
   //   共享依赖（vue/element-plus 等）经 yz://shared/*.mjs shim 委托回 window.__YZ_HOST__，

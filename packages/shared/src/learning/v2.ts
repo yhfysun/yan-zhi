@@ -4,6 +4,10 @@ import { SUBJECT_EXPERT_NOTES } from './v2-curated/expert-notes.js';
 import { LEARNING_V2_CODE_LABS } from './learning-code-labs.js';
 import { ALGORITHM_SUBJECT } from './algorithms.js';
 import { MEDICINE_SUBJECT } from './medicine.js';
+import { HANDBUILD_LLM_SUBJECT } from './handbuild-llm.js';
+import { ROBOT_SUBJECT } from './handbuild-robot.js';
+import { PCB_SUBJECT } from './pcb-design.js';
+import { HOME_SUBJECT } from './home-automation.js';
 import { PROGRAMMING_SUBJECT } from './v2-curated/programming/catalog.js';
 import { planKey } from './v2-curated/types.js';
 import { LEARNING_V2_REWRITTEN_COURSE_KEYS } from './v2-curated/rewrite/index.js';
@@ -61,6 +65,46 @@ export {
   MEDICINE_LESSONS,
   MEDICINE_CURATED_PLANS,
 } from './medicine.js';
+export {
+  HANDBUILD_LLM_SUBJECT,
+  HANDBUILD_LLM_TRACKS,
+  HANDBUILD_LLM_LESSONS,
+  HANDBUILD_LLM_CURATED_PLANS,
+} from './handbuild-llm.js';
+export type {
+  LlmHandbuildLesson,
+  LlmHandbuildTrack,
+} from './handbuild-llm.js';
+export {
+  ROBOT_SUBJECT,
+  ROBOT_TRACKS,
+  ROBOT_LESSONS,
+  ROBOT_CURATED_PLANS,
+} from './handbuild-robot.js';
+export type {
+  RobotLesson,
+  RobotTrack,
+} from './handbuild-robot.js';
+export {
+  PCB_SUBJECT,
+  PCB_TRACKS,
+  PCB_LESSONS,
+  PCB_CURATED_PLANS,
+} from './pcb-design.js';
+export type {
+  PcbLesson,
+  PcbTrack,
+} from './pcb-design.js';
+export {
+  HOME_SUBJECT,
+  HOME_TRACKS,
+  HOME_LESSONS,
+  HOME_CURATED_PLANS,
+} from './home-automation.js';
+export type {
+  HomeLesson,
+  HomeTrack,
+} from './home-automation.js';
 export type {
   AlgorithmLesson,
   AlgorithmTrack,
@@ -128,6 +172,10 @@ const SUBJECT_VIEWS: readonly LearningV2SubjectView[] = [
   PROGRAMMING_SUBJECT,
   ALGORITHM_SUBJECT,
   MEDICINE_SUBJECT,
+  HANDBUILD_LLM_SUBJECT,
+  ROBOT_SUBJECT,
+  PCB_SUBJECT,
+  HOME_SUBJECT,
 ].map((subject) => ({
   ...subject,
   courses: flattenCourses(subject),
@@ -237,6 +285,10 @@ const STUDIO_TASKS: Record<string, (courseName: string) => string> = {
   divination: (courseName) => `围绕“${courseName}”完成一次符号观察、牌阵叙事、概率提示与复盘。`,
   programming: (courseName) => `围绕“${courseName}”完成可运行代码、测试、构建、部署观察和失败复盘。`,
   algorithms: (courseName) => `围绕“${courseName}”完成题意建模、手算追踪、代码实现、反例、复杂度证明和基准实验。`,
+  'handbuild-llm': (courseName) => `围绕“${courseName}”在本地或自有环境跑通一条可复现链路：选模型与量化、测吞吐、接检索/函数调用、按需 RAG 或 LoRA、部署加护栏并出评测。`,
+  'handbuild-robot': (courseName) => `围绕“${courseName}”在自有可控环境完成供电与急停、驱动接线、编码器闭环整定、传感器与 ROS 2 数据流串联，并以实测指标验收。`,
+  'pcb-design': (courseName) => `围绕“${courseName}”用 KiCad 完成原理图与封装、可制造布局布线并过 DRC、导出符合厂家约束的 Gerber，焊接后按限流上电流程点亮首件。`,
+  'home-automation': (courseName) => `围绕“${courseName}”用触发-条件-动作建模一个日常需求，把设备接入本地可控（成品或 ESPHome 隔离模块），并配出带防抖与失联兜底的联动。`,
 };
 
 const SUBJECT_SOURCE_URLS: Record<string, string> = {
@@ -262,6 +314,10 @@ const SUBJECT_SOURCE_URLS: Record<string, string> = {
   divination: 'https://www.metmuseum.org/toah/hd/divi/hd_divi.htm',
   programming: 'https://developer.mozilla.org/en-US/docs/Web',
   algorithms: 'https://oi-wiki.org/',
+  'handbuild-llm': 'https://ollama.com/search',
+  'handbuild-robot': 'https://docs.ros.org/en/humble/index.html',
+  'pcb-design': 'https://www.kicad.org/',
+  'home-automation': 'https://www.home-assistant.io/',
 };
 
 const SUBJECT_COMMON_ERRORS: Record<string, readonly string[]> = {
@@ -281,6 +337,10 @@ const SUBJECT_COMMON_ERRORS: Record<string, readonly string[]> = {
   divination: ['先有结论再挑符号。', '把模糊描述和巧合当作命中证据。', '越过文化娱乐边界，替代专业决策。'],
   programming: ['只复制代码，不检查版本、边界和错误路径。', '程序能运行就认为可以发布，没有测试、观测和回滚。', '只会使用框架生成器，不能解释运行时和工具链。'],
   algorithms: ['只背模板，不从输入规模和操作模型推导适用性。', '只测样例，没有最坏、重复、退化输入和反例。', '复杂度分析忽略了隐式复制、哈希退化、递归栈和实现常数。'],
+  'handbuild-llm': ['只看教程不亲自运行，遇到环境差异就卡住且定位不了。', '一次性把提示、参数、量化全改掉，好坏都不知道是谁起作用。', '没有评测集就凭感觉说效果好，或用送分题自证有效。', '把私有数据或密钥硬写进可提交文件、绕过模型许可。'],
+  'handbuild-robot': ['带电接线、电池与金属工具混放，忽视急停与短路防护。', '一次改多个增益或接线，出问题无法归因。', '不上编码器不测速就凭感觉判断闭环好坏。', '把子系统没各自验证就直接串成自主导航。'],
+  'pcb-design': ['不跑 ERC/DRC 就出 Gerber，把短路与间距不足带进工厂。', '封装与实物不符，板子回来根本焊不上。', '退耦远离芯片、电源线过细或跨地平面分割导致工作不稳。', '首件直接大电流上电，把虚焊反接烧成事故。'],
+  'home-automation': ['徒手拆改墙壁插座里的 220V 市电接线，忽视触电风险。', '触发太敏感又无滞回/冷却，设备来回开关越用越烦。', '所有逻辑都依赖云端，断网即失灵且不顧隐私。', '传感器失联时没有安全默认，乱动作。'],
 };
 
 function generatedSubjectSteps(

@@ -65,6 +65,16 @@ describe('模式团队默认编组', () => {
     ]));
   });
 
+  it('多媒体工作室由制作人牵头，AI 导演是专家成员而不是顶层模式', () => {
+    const media = modeTeamDefinition('director')!;
+    expect(media.label).toBe('多媒体工作室');
+    expect(media.primaryAgentId).toBe('a_builtin_media_producer');
+    const memberIds = media.members.map((member) => member.agentId);
+    expect(memberIds).toContain('a_builtin_ai_director');
+    expect(memberIds).toContain('a_builtin_clip_agent');
+    expect(memberIds).not.toContain(media.primaryAgentId);
+  });
+
   it('未知运行时模式也有默认主智能体与回退', () => {
     expect(modeTeamPrimaryAgentId('unknown-mode')).toBe('a_default_assistant');
     expect(modeTeamPrimaryAgentId('dev', 'runtime-primary')).toBe('runtime-primary');

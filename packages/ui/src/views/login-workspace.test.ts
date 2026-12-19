@@ -18,7 +18,7 @@ describe('登录页企业选择', () => {
     expect(LOGIN).not.toContain('企业编码，例如');
     expect(LOGIN).not.toContain('applyEnterpriseCode');
     expect(LOGIN).not.toContain('企业空间');
-    expect(LOGIN).toContain('不选则按账号自动识别');
+    expect(LOGIN).toContain('选择企业，或按账号自动识别');
     expect(LOGIN).toContain('clearEnterpriseSelection()');
     expect(LOGIN).toContain('v-if="isLogin && showTenantBrandLine"');
     expect(LOGIN).toContain("showTenantBrandLine ? '登录企业' : '登录言智'");
@@ -26,6 +26,7 @@ describe('登录页企业选择', () => {
 
   it('切换企业使用公开目录下拉，并保留企业专属登录入口', () => {
     expect(LOGIN).toContain('<el-select');
+    expect(LOGIN).toContain('demo-login-picker');
     expect(LOGIN).toContain('workspaceApi.publicList()');
     expect(LOGIN).toContain('按账号自动识别');
     expect(LOGIN).toContain('slugFromLocation()');

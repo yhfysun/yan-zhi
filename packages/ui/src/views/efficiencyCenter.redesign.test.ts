@@ -1,0 +1,70 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const read = (path: string) => readFileSync(resolve(__dirname, path), 'utf8');
+const efficiency = read('./Efficiency.vue');
+const notes = read('./Notes.vue');
+const taskBoard = read('./TaskBoard.vue');
+const calendar = read('../components/efficiency/CalendarSection.vue');
+const ledger = read('../components/efficiency/LedgerSection.vue');
+const time = read('../components/wellbeing/TimeTrackingSection.vue');
+const weather = read('../components/wellbeing/WeatherCard.vue');
+const calendarPopover = read('../components/chat/CalendarPopover.vue');
+const settings = read('./Settings.vue');
+
+describe('效率中心主题、布局与交互回归', () => {
+  it('不再在页面局部写死整套深色变量，皮肤与深浅主题统一跟随全局 token', () => {
+    for (const source of [efficiency, calendar, ledger, time, weather]) {
+      expect(source).not.toContain('--yz-text, #e6ecf8');
+      expect(source).not.toContain('--color-text: #e6ecf8');
+    }
+    expect(efficiency).toContain(':global(html[data-skin="on"] .efficiency-page)');
+    expect(efficiency).not.toContain(':global(html[data-skin="on"]) .efficiency-page');
+    expect(time).toContain(':global(html[data-skin="on"] .tt-sheet-mask)');
+    expect(time).not.toContain(':global(html[data-skin="on"]) .tt-sheet-mask');
+    expect(notes).toContain('--skin-surface-raised');
+    expect(taskBoard).toContain('background: transparent;');
+  });
+
+  it('右下角时钟日历内嵌紧凑天气，并可进入完整日历天气页', () => {
+    expect(calendarPopover).toContain('<WeatherCard compact');
+    expect(calendarPopover).toContain("query: { tab: 'calendar', weather: '1' }");
+    expect(weather).toContain('visibleDaily');
+    expect(weather).toContain("emit('open-calendar')");
+    expect(weather).toContain('locateAndAdd(true)');
+    expect(weather).toContain('class="weather-compact-line"');
+    expect(weather).toContain(':not(.weather-compact-line)');
+    expect(weather).not.toContain('weather-open-calendar');
+  });
+
+  it('时间页为均衡双栏布局；桌面居中弹窗、移动端底部抽屉', () => {
+    expect(time).toMatch(/\.tt-grid\s*\{[\s\S]*?grid-template-rows:\s*auto minmax\(0, 1fr\);/);
+    expect(time).toMatch(/\.tt-aside\s*\{[\s\S]*?"summary settings"[\s\S]*?"week week";/);
+    expect(time).toMatch(/\.tt-sheet-mask\s*\{[\s\S]*?align-items:\s*center;/);
+    expect(time).toMatch(/@media \(max-width: 680px\)[\s\S]*?\.tt-sheet-mask\s*\{[\s\S]*?align-items:\s*flex-end;/);
+    expect(time).toMatch(/\.tt-cat-chips\s*\{[\s\S]*?min-width:\s*0;[\s\S]*?max-width:\s*100%;/);
+  });
+
+  it('时间与账本支持自定义分类/账户，并持久化到后端', () => {
+    expect(time).toContain('allCategories');
+    expect(time).toContain('saveCustomCategory');
+    expect(time).toContain('timeCategories');
+    expect(ledger.match(/allow-create/g)?.length || 0).toBeGreaterThanOrEqual(3);
+    expect(ledger).toContain('ledger-actions');
+    expect(ledger).toContain('onSyncCommand');
+  });
+
+  it('休息提醒仅保留一个开关，设置页与时间页共用同一状态', () => {
+    expect(time).not.toContain('AI 换着说');
+    expect(time).not.toContain('提示间隔');
+    expect(time).toContain('store.preferences.enabled');
+    expect(settings).toContain('wellbeingStore.preferences.enabled');
+    expect(settings).toContain("wellbeingStore.savePreferences({ enabled: value === true })");
+  });
+
+  it('笔记分类只在标题右侧保留添加入口，避免列表里重复占位', () => {
+    expect(notes).not.toContain('class="np-add-cat"');
+    expect(notes).toContain('aria-label="新建分类"');
+  });
+});

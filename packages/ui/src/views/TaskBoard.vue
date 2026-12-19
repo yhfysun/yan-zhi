@@ -2172,7 +2172,7 @@ onBeforeUnmount(() => {
   gap: 14px;
   overflow: hidden;
   padding: 14px 20px 18px;
-  background: var(--color-bg);
+  background: transparent;
 }
 
 .tb-toolbar-left {
@@ -2287,7 +2287,7 @@ onBeforeUnmount(() => {
   padding: 10px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: var(--color-bg);
+  background: var(--glass-bg-panel, var(--color-bg));
 }
 
 .tb-col-head {
@@ -2480,7 +2480,7 @@ onBeforeUnmount(() => {
   padding: 12px 14px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: var(--color-bg);
+  background: var(--glass-bg-panel, var(--color-bg));
 }
 
 .tb-kpi-label {

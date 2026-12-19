@@ -642,7 +642,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="dccv" aria-label="AI 导演创作画布">
+  <section class="dccv" aria-label="多媒体工作室创作画布">
     <header class="dccv-top">
       <button type="button" class="dccv-back" @click="emit('close')">
         <ArrowLeft :size="14" />返回工作面

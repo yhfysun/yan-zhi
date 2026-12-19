@@ -1518,8 +1518,7 @@ const voiceHoldReady = computed(() => (
   && (
     voiceHoldActive.value
     || (
-      !inputFocused.value
-      && !String(input.value || '').trim()
+      !String(input.value || '').trim()
       && !voiceBusy.value
       && !voiceRecording.value
     )
@@ -1563,7 +1562,7 @@ const inputPlaceholder = computed(() => {
   // 归档会话只读（2026-10-16）：占位符直接说清"为什么不能输入 + 该怎么办"，
   // 用户看到灰掉的输入框时不需要猜。
   if (currentConvArchived.value) return '该会话已归档（只读）—— 取消归档后可继续对话';
-  if (isMobileShell.value) return isCodeMode ? '描述代码任务…' : '输入消息…';
+  if (isMobileShell.value) return isCodeMode ? '描述代码任务，按住说话' : '输入消息，按住说话';
   return isCodeMode
     ? `描述代码任务，${sendKeyHint.value} 发送，Shift+Enter 换行；输入 / 打开命令，@ 引用文件`
     : `输入消息，${sendKeyHint.value} 发送，Shift+Enter 换行；输入 / 打开命令，@ 引用文件`;
@@ -1650,12 +1649,12 @@ function clearVoiceHoldTimer() {
 }
 
 /**
- * 移动端空输入框且尚未聚焦：按住说话，松手转写；上滑超过阈值则松手取消。
- * 已聚焦或已有文字时直接放行原生长按，继续走下面的复制/粘贴/发送菜单。
+ * 移动端空输入框：按住说话，松手转写；上滑超过阈值则松手取消。
+ * 已有文字时长按仍进入复制/粘贴/发送菜单。
  */
 function onInputHoldStart(e: PointerEvent) {
   if (!isMobileShell.value || e.pointerType !== 'touch') return;
-  if (inputFocused.value || String(input.value || '').trim() || voiceBusy.value || voiceRecording.value) return;
+  if (String(input.value || '').trim() || voiceBusy.value || voiceRecording.value) return;
   e.preventDefault(); // 先别弹键盘，短按松手后再手动聚焦
   try { (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId); } catch { /* 合成事件无 pointerId */ }
   clearVoiceHoldTimer();
@@ -1669,6 +1668,7 @@ function onInputHoldStart(e: PointerEvent) {
     voiceHoldTimer = null;
     voiceHoldTriggered = true;
     voiceHoldActive.value = true;
+    if (inputFocused.value) nextTick(() => inputRef.value?.blur?.());
     void startVoiceInput(true);
   }, VOICE_HOLD_DELAY);
 }
@@ -1781,8 +1781,8 @@ function onInputMenuLayerClick() {
 
 /** 长按输入框：弹出操作菜单（面板定位在手指位置，与右键菜单同形） */
 function onInputLongPress(ev: { clientX: number; clientY: number }) {
-  // 只有“未聚焦的空输入框”长按交给按住说话；进入输入态后长按仍弹复制/粘贴菜单。
-  if (isMobileShell.value && !inputFocused.value && !String(input.value || '').trim()) return;
+  // 空输入框长按交给按住说话；有文字时才进入复制/粘贴菜单。
+  if (isMobileShell.value && !String(input.value || '').trim()) return;
   openInputMenu(ev.clientX, ev.clientY);
 }
 /** 触屏上若仍派发了 contextmenu，只拦系统菜单（已触发长按的不重复弹） */
@@ -3442,10 +3442,13 @@ onBeforeUnmount(() => {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
-.input-textarea-wrap.is-voice-hold-ready textarea {
+.input-textarea-wrap.is-voice-hold-ready :deep(textarea) {
+  pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .voice-hold-overlay {
   position: absolute;

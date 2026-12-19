@@ -17,7 +17,8 @@ process.env.DATA_DIR = mkdtempSync(join(tmpdir(), 'yz-plugin-acl-'));
 
 import { db } from '../src/db.js';
 import { seedRbac, ROOT_ORG_ID, invalidatePermissionCache } from '../src/rbac.js';
-import { isPluginGranted, pluginAclBypassed } from '../src/plugin-acl.js';
+import { isPluginGranted, pluginAclBypassed, workspaceModuleGranted } from '../src/plugin-acl.js';
+import { addWorkspaceMember, createWorkspace } from '../src/services/enterprise-workspace.js';
 
 beforeAll(() => {
   seedRbac();
@@ -95,5 +96,19 @@ describe('插件 ACL：谁能绕过（模式菜单消失的根因）', () => {
       if (prev === undefined) delete process.env.YZ_AUTH_MODE;
       else process.env.YZ_AUTH_MODE = prev;
     }
+  });
+
+  it('普通成员的模式插件跟随企业空间启用模块，不再被额外插件 ACL 锁住', () => {
+    const uid = createUser('workspace_mode_member');
+    const ws = createWorkspace({
+      name: '模式插件测试企业',
+      slug: `plugin-mode-${Date.now().toString(36)}`,
+      enabledModules: ['office', 'wf', 'rpa', 'design-studio'],
+    });
+    addWorkspaceMember(uid, ws.id, 'member');
+    expect(workspaceModuleGranted(uid, 'wf')).toBe(true);
+    expect(workspaceModuleGranted(uid, 'rpa')).toBe(true);
+    expect(workspaceModuleGranted(uid, 'design-studio')).toBe(true);
+    expect(workspaceModuleGranted(uid, 'ops')).toBe(false);
   });
 });

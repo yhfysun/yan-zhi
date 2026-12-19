@@ -2043,3 +2043,13 @@
   background: var(--ll-surface); color: var(--ll-muted); font-size: 10px; cursor: pointer;
 }
 .ll-source-quick button.active, .ll-source-quick button:hover { border-color: #2f6d54; color: #2f6d54; }
+
+/* 馆藏→科目 反向闭环：本书适用科目 chips（点击跳转对应科目教案） */
+.ll-detail-subjects { display: flex; flex-direction: column; gap: 6px; margin: 10px 0 2px; }
+.ll-detail-subjects-label { color: var(--ll-muted); font-size: 10px; }
+.ll-subject-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.ll-subject-chip {
+  min-height: 26px; padding: 3px 10px; border: 1px solid var(--ll-line); border-radius: 999px;
+  background: var(--ll-surface); color: #2f6d54; font-size: 11px; cursor: pointer;
+}
+.ll-subject-chip:hover { border-color: #2f6d54; background: color-mix(in srgb, var(--ll-tint, #2f6d54) 12%, var(--ll-surface)); }

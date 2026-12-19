@@ -30,7 +30,7 @@ describe('modeAgent', () => {
 
   it('插件运行时 fallback 优先，且包含游戏制作人和导演映射', () => {
     expect(fallbackAgentForMode('game-studio')).toBe('a_builtin_game_designer');
-    expect(fallbackAgentForMode('director')).toBe('a_builtin_clip_agent');
+    expect(fallbackAgentForMode('director')).toBe('a_builtin_media_producer');
     expect(fallbackAgentForMode('report', 'runtime_agent')).toBe('runtime_agent');
   });
 

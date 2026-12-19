@@ -65,7 +65,7 @@ import {
 } from './ops-runbook.js';
 import { createOpsRunbookStore } from './ops-runbook-store.js';
 import { analyzeUnattendedRunbook, prepareUnattendedRunbook } from './ops-runbook-schedule.js';
-import { isPluginGranted, pluginAclBypassed } from '../host-bridge.js';
+import { isPluginGranted, pluginAclBypassed, workspaceModuleGranted } from '../host-bridge.js';
 const logger = createLogger('ops-shell');
 
 export const OPS_SHELL_ID = 'ops-shell';
@@ -190,7 +190,7 @@ const opsActorStorage = new AsyncLocalStorage<OpsActor>();
 
 function actorForUser(userId: string): OpsActor {
   const uid = String(userId || 'guest').trim() || 'guest';
-  return { userId: uid, bypassAcl: pluginAclBypassed(uid) };
+  return { userId: uid, bypassAcl: pluginAclBypassed(uid) || workspaceModuleGranted(uid, 'ops') };
 }
 
 function runWithOpsActor<T>(userId: string, fn: () => T): T {
@@ -579,7 +579,7 @@ function scheduledRunbookFingerprint(
 
 function assertScheduledOpsAccess(userId: string): void {
   if (!pluginStorage) throw new Error('运维插件未启用');
-  if (!pluginAclBypassed(userId) && !isPluginGranted(OPS_SHELL_ID, userId)) {
+  if (!pluginAclBypassed(userId) && !isPluginGranted(OPS_SHELL_ID, userId) && !workspaceModuleGranted(userId, 'ops')) {
     throw new Error('当前用户没有运维插件权限');
   }
 }

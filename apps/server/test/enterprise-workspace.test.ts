@@ -72,11 +72,23 @@ describe('企业空间与三角色边界', () => {
     expect(ctx?.permissions).toContain('tenant.workspace.manage');
   });
 
-  it('普通成员只保留聊天、个人模型配置和基础设置', () => {
+  it('普通成员可见模式跟随企业启用模块，并保留个人模型配置和基础设置', () => {
     const ctx = getWorkspaceContext(memberId, workspaceA);
     expect(ctx?.role).toBe('member');
-    expect(ctx?.permissions).toEqual(['menu.office', 'menu.models', 'menu.settings']);
+    expect(ctx?.permissions).toEqual(expect.arrayContaining([
+      'menu.office', 'menu.models', 'menu.settings',
+    ]));
+    expect(ctx?.permissions.some((id) => id.startsWith('admin') || id.startsWith('share.'))).toBe(false);
     expect(listUserWorkspaces(memberId).some((w) => w.id === workspaceA)).toBe(true);
+  });
+
+  it('普通成员的菜单权限跟随企业启用模块，而不是写死两个模式', () => {
+    updateWorkspace(workspaceA, { enabledModules: ['office', 'learning', 'news', 'efficiency'] });
+    const ctx = getWorkspaceContext(memberId, workspaceA);
+    expect(ctx?.permissions).toEqual(expect.arrayContaining([
+      'menu.office', 'menu.learning', 'menu.news', 'menu.efficiency', 'menu.models', 'menu.settings',
+    ]));
+    updateWorkspace(workspaceA, { enabledModules: ['office'] });
   });
 
   it('登录不指定企业时按账号自动进入所属企业', () => {

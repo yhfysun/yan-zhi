@@ -9,7 +9,20 @@ const MODES = readFileSync(resolve(__dirname, '../../../../build/modes.catalog.j
 const PLUGINS = readFileSync(resolve(__dirname, '../../../../build/plugins.catalog.json'), 'utf8');
 const GENERATED = readFileSync(resolve(__dirname, '../generated/build-modes.ts'), 'utf8');
 
-describe('DramaWorkbench · AI 导演独立模式', () => {
+describe('DramaWorkbench · 多媒体工作室独立模式', () => {
+  it('模式面向多媒体工作室，AI 导演是团队专家而不是模式名', () => {
+    expect(SRC).toContain('多媒体工作室');
+    expect(SRC).toContain('多媒体制作人');
+    expect(SRC).toContain("agentId: 'a_builtin_ai_director'");
+    expect(SRC).toContain("agentId: 'a_builtin_media_producer'");
+    expect(SRC).toContain('短剧 / 漫剧');
+    expect(SRC).toContain('口播 / 解说');
+    expect(SRC).toContain('图片 / 海报');
+    expect(SRC).toContain('音频 / 配音');
+    expect(SRC).toContain('视频 / 混剪');
+    expect(SRC).toContain('进入剪辑模式');
+  });
+
   it('独立视图直接承载制片台，不经剪辑浮层', () => {
     expect(SRC).toContain('<DramaProductionStudio');
     expect(SRC).not.toContain('ClipWorkbench');

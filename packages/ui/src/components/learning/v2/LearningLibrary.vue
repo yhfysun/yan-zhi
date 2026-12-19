@@ -39,7 +39,20 @@ const emit = defineEmits<{
   close: [];
   openBook: [entry: LearningV2LibraryEntry];
   readBook: [book: LearningV2ReaderBook];
+  gotoSubject: [key: string];
 }>();
+
+// 馆藏→科目的反向标签（轻量内置，避免把 15MB 课程数据 import 进图书馆包）
+const SUBJECT_LABELS: Record<string, string> = {
+  party: '党史', politics: '政治', economics: '经济学', military: '军事', history: '历史',
+  calligraphy: '书法', memory: '记忆训练', thinking: '思维训练', math: '数学', physics: '物理',
+  schools: '百家思想', english: '英语', japanese: '日语', soft: '软考', security: '网络安全',
+  culture: '传统文化', music: '音乐', zhouyi: '易学', divination: '占卜',
+  programming: '编程', algorithms: '算法', medicine: '医学',
+};
+function subjectLabel(key: string): string {
+  return SUBJECT_LABELS[key] || key;
+}
 
 const SHELF_KEY = 'yz.learning.v2.library.shelf.v1';
 const SOURCES_KEY = 'yz.learning.v2.library.sources.v1';
@@ -1456,6 +1469,19 @@ onMounted(async () => {
             <div><dt>许可与阅读边界</dt><dd>{{ selectedCard.license }}</dd></div>
             <div v-if="selectedCard.learningEntry"><dt>原文状态</dt><dd>{{ selectedCard.learningEntry.readable ? '应用内课程原文可读' : '仅书目登记，原文待接入' }}</dd></div>
           </dl>
+          <div v-if="selectedCard.readingEntry?.subjects?.length" class="ll-detail-subjects">
+            <span class="ll-detail-subjects-label">适用科目</span>
+            <div class="ll-subject-chips">
+              <button
+                v-for="s in selectedCard.readingEntry.subjects"
+                :key="s"
+                type="button"
+                class="ll-subject-chip"
+                :data-subject="s"
+                @click="emit('gotoSubject', s)"
+              >{{ subjectLabel(s) }}</button>
+            </div>
+          </div>
           <label v-if="isOnShelf(selectedCard)" class="ll-move-book">
             <span>所在目录</span>
             <select :value="bookFolders[selectedCard.id] || ''" @change="moveBook(selectedCard, ($event.target as HTMLSelectElement).value)">

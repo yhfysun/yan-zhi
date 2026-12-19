@@ -1262,9 +1262,6 @@ const isGuest = computed(() => !auth.isLoggedIn);
           <div v-if="creatingCategory" class="np-cat-create">
             <input v-model="newCategoryName" placeholder="分类名" @keyup.enter="createCategory" @blur="createCategory" />
           </div>
-          <button v-else class="np-add-cat" type="button" @click="creatingCategory = true">
-            <Plus :size="13" />新分类
-          </button>
         </div>
       </section>
 
@@ -1652,10 +1649,10 @@ const isGuest = computed(() => !auth.isLoggedIn);
 
 .notes-page {
   --np-accent: var(--el-color-primary, #2f7a5c);
-  --np-paper: var(--skin-surface-raised, var(--color-surface, #fff));
-  --np-panel: color-mix(in srgb, var(--skin-surface-raised, var(--color-surface, #fff)) 82%, transparent);
-  --np-panel-strong: color-mix(in srgb, var(--skin-surface-raised, var(--color-surface, #fff)) 94%, transparent);
-  --np-canvas: color-mix(in srgb, var(--skin-surface-sunken, var(--color-bg, #eef1ef)) 92%, var(--np-accent) 2%);
+  --np-paper: color-mix(in srgb, var(--skin-surface-raised, var(--color-surface, #fff)) 90%, transparent);
+  --np-panel: color-mix(in srgb, var(--skin-surface-raised, var(--color-surface, #fff)) 86%, transparent);
+  --np-panel-strong: color-mix(in srgb, var(--skin-surface-raised, var(--color-surface, #fff)) 92%, transparent);
+  --np-canvas: color-mix(in srgb, var(--skin-surface-sunken, var(--color-bg, #eef1ef)) 58%, transparent);
   --np-ink: var(--color-text, #17211e);
   --np-muted: var(--color-text-secondary, #69746f);
   --np-faint: var(--color-text-tertiary, #8b9590);
@@ -1698,7 +1695,8 @@ const isGuest = computed(() => !auth.isLoggedIn);
   border-radius: 8px;
   background: var(--np-panel);
   box-shadow: 0 1px 2px color-mix(in srgb, var(--np-ink) 8%, transparent);
-  backdrop-filter: blur(18px);
+  backdrop-filter: var(--glass-filter, blur(18px));
+  -webkit-backdrop-filter: var(--glass-filter, blur(18px));
 }
 
 .np-col-resizer {
@@ -2065,26 +2063,6 @@ const isGuest = computed(() => !auth.isLoggedIn);
   color: var(--np-ink);
   outline: none;
   font-size: 11px;
-}
-
-.np-add-cat {
-  display: flex;
-  min-height: 30px;
-  align-items: center;
-  gap: 5px;
-  margin: 2px 0 0;
-  padding: 0 8px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--np-faint);
-  font-size: 10.5px;
-  cursor: pointer;
-}
-
-.np-add-cat:hover {
-  background: var(--np-hover);
-  color: var(--np-accent);
 }
 
 .np-side-top {

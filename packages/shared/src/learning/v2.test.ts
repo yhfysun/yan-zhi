@@ -77,15 +77,15 @@ describe('Learning V2 catalog', () => {
     const subjects = getLearningV2Subjects();
     const catalog = getLearningV2Catalog();
 
-    expect(subjects).toHaveLength(22);
+    expect(subjects).toHaveLength(26);
     expect(subjects.map((subject) => subject.key)).toEqual([
       'party', 'politics', 'economics', 'military', 'history', 'calligraphy',
       'memory', 'thinking', 'math', 'physics', 'schools', 'english', 'japanese',
-      'soft', 'security', 'culture', 'music', 'zhouyi', 'divination', 'programming', 'algorithms', 'medicine',
+      'soft', 'security', 'culture', 'music', 'zhouyi', 'divination', 'programming', 'algorithms', 'medicine', 'handbuild-llm', 'handbuild-robot', 'pcb-design', 'home-automation',
     ]);
     // 课程总数随手写教案包（programming/handwritten）扩展而增长；新增课程包后同步更新：
-    expect(catalog.courses).toHaveLength(1423);
-    expect(new Set(catalog.courses.map((course) => course.id)).size).toBe(1423);
+    expect(catalog.courses).toHaveLength(1435);
+    expect(new Set(catalog.courses.map((course) => course.id)).size).toBe(1435);
   });
 
   it('ships eight learning surfaces in both desktop and mobile', () => {
@@ -122,9 +122,9 @@ describe('Learning V2 catalog', () => {
 
   it('exposes a global library spanning every subject', () => {
     const library = getLearningV2Library();
-    expect(library.length).toBe(66);
-    expect(new Set(library.map((entry) => entry.subjectKey)).size).toBe(22);
-    expect(library.filter((entry) => entry.readable).length).toBe(22);
+    expect(library.length).toBe(78);
+    expect(new Set(library.map((entry) => entry.subjectKey)).size).toBe(26);
+    expect(library.filter((entry) => entry.readable).length).toBe(26);
     expect(library.every((entry) => entry.source.trim().length > 0)).toBe(true);
   });
 

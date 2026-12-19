@@ -24,7 +24,7 @@ import {
 /**
  * 移动端模式白名单（2026-12-15 收敛）：手机仅开放真正可用的六个模式：
  * 办公、智造设计、小说、学习、视觉学习、求职。
- * 店铺/运维/安全本身是 desktopOnly；开发、工作流、自动化、剪辑、直播、AI 导演、
+ * 店铺/运维/安全本身是 desktopOnly；开发、工作流、自动化、剪辑、直播、多媒体工作室、
  * 嵌入式、游戏工作室和桌面操控/浏览器插件也不进入移动发行包。
  *
  * ★ 收口在 isModeAvailable（模式可见性的唯一判定出口）：模式下拉、侧栏入口、
@@ -321,8 +321,8 @@ const LEAD_DEFAULTS: Partial<Record<BaseMode, LeadMode | null>> = {
   wf: 'human', // 默认运行模式（人工填参执行），调试优先
   rpa: 'human', // 默认脚本库/时间线居中，Builder 对话在右
   clip: 'human', // 默认时间轴居中（人工剪），要 AI 主导时切到 ai
-  // ★ 2026-12-02 AI 导演独立模式：默认人工主导（作品库/分镜/演播台居中），
-  //   切到 ai 时导演会话居中，由 agent 推进剧本与派单。与同类产品（即梦短剧工作室的
+  // ★ 多媒体工作室（2026-12-02 原 AI 导演模式）：默认审查（作品库/分镜/演播台居中），
+  //   切到工作时由制作人/导演会话居中推进。与同类产品（即梦短剧工作室的
   //   「右侧常驻 Agent + 主动画布」）同构，见 tasks/3d-previz/design-director-dual-mode-2026-12-02.md
   director: 'human',
   'design-studio': 'human',
@@ -504,7 +504,7 @@ export function chatPlacementOf(m: AppMode, lead: LeadMode): ChatPlacement {
   if (m === 'wf') return lead === 'ai' ? 'center' : 'right'; // 运行模式：运行台居中 + 对话在右
   if (m === 'rpa') return lead === 'ai' ? 'center' : 'right';
   if (m === 'clip') return lead === 'ai' ? 'center' : 'right'; // 剪辑模式：时间轴居中 + 对话在右
-  if (m === 'director') return lead === 'ai' ? 'center' : 'right'; // AI 导演：作品库居中 + 导演对话在右
+  if (m === 'director') return lead === 'ai' ? 'center' : 'right'; // 多媒体工作室：作品库居中 + 媒体团队对话在右
   if (m === 'design-studio') return lead === 'ai' ? 'center' : 'right'; // 智造设计：工作视口居中 + AI 检查器在右
   if (m === 'novel') return lead === 'ai' ? 'center' : 'right'; // 小说工作室：书稿居中，作者助手在右
   if (m === 'game-studio') return lead === 'ai' ? 'center' : 'right';

@@ -17,6 +17,14 @@
 .el-dropdown-menu {
   padding: var(--menu-pad);
   background: transparent;
+  max-height: min(520px, 70vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.el-dropdown-menu::-webkit-scrollbar {
+  display: none;
 }
 .el-dropdown-menu__item {
   height: var(--menu-item-h);
@@ -88,12 +96,10 @@
   color: var(--color-text);
 }
 
-/* ===== 长列表：最大高度 + 统一细滚动条 =====
-   模型选择菜单已迁移至 AppMenu 组件（自带 60vh 限高），此处仅保留 el-dropdown 类长列表 */
+/* ===== 长列表：统一最大高度与隐藏滚动条 =====
+   通用 el-dropdown-menu 已在顶部统一限高；模型选择走 AppMenu 自带 60vh 限高。 */
 .agent-switch-popper .el-dropdown-menu {
-  max-height: 60vh;
-  overflow-y: auto;
-  overscroll-behavior: contain;
+  max-height: min(520px, 60vh);
 }
 
 /* ===== 移动端：条目加高至触控友好 ===== */

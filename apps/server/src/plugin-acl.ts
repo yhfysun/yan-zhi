@@ -9,6 +9,7 @@
 import { db } from './db.js';
 import { userHasPermission } from './rbac.js';
 import { getAuthMode } from './auth.js';
+import { getWorkspaceContext } from './services/enterprise-workspace.js';
 
 /**
  * 是否**绕过插件 ACL**（看全部插件）。
@@ -29,4 +30,22 @@ export function isPluginGranted(pluginId: string, userId: string): boolean {
         OR user_id IN (SELECT role_id FROM org_role WHERE org_id IN (SELECT org_id FROM user_org WHERE user_id = ?)))`,
   ).get(pluginId, userId, userId, userId);
   return !!hit;
+}
+
+/**
+ * 模式插件归属企业空间的“功能模块”。
+ * 企业管理员在设置页启用某模式后，对应插件对该企业成员直接可用，不再要求逐个维护插件 ACL。
+ */
+export function workspaceModuleGranted(
+  userId: string,
+  moduleKey: string | undefined,
+  requestedTenantId = '',
+): boolean {
+  if (!moduleKey) return false;
+  try {
+    const ctx = getWorkspaceContext(userId, requestedTenantId);
+    return !!ctx && ctx.enabledModules.includes(moduleKey);
+  } catch {
+    return false;
+  }
 }

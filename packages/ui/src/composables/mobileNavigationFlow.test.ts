@@ -11,6 +11,7 @@ const MODE_SWITCH = read('components/MobileModeSwitch.vue');
 const LEAD_TOGGLE = read('components/workbench/LeadToggle.vue');
 const WORKSPACE_SWITCH = read('components/workbench/WorkspaceModeSwitch.vue');
 const FORM_STACK = read('components/workbench/FormStackSwitch.vue');
+const MODE_STORE = read('stores/mode.ts');
 const LEARNING = read('views/LearningV2.vue');
 const MOBILE_NAV_DRAWER = read('components/MobileNavDrawer.vue');
 
@@ -61,6 +62,15 @@ describe('移动端统一导航与返回路径', () => {
     expect(FORM_STACK).toContain('role="switch"');
     expect(FORM_STACK).not.toContain('<span>工作</span>');
     expect(FORM_STACK).not.toContain('<span>审查</span>');
+    expect(FORM_STACK).toContain('hintStorageKey');
+    expect(WORKSPACE_SWITCH).toContain('hint-storage-key="yz:form-switch:coach:v1"');
+    expect(WORKSPACE_SWITCH).toContain('aria-live="polite"');
+    expect(WORKSPACE_SWITCH).toContain('hasDualForms(currentMode.value)');
+    const dualStart = MODE_STORE.indexOf('export const DUAL_FORM_MODES');
+    const dualEnd = MODE_STORE.indexOf(']);', dualStart);
+    expect(dualStart).toBeGreaterThan(-1);
+    expect(MODE_STORE.slice(dualStart, dualEnd)).not.toContain("'learning'");
+    expect(MODE_STORE.slice(dualStart, dualEnd)).not.toContain("'live'");
     expect(LEAD_TOGGLE).toMatch(/\.lead-toggle-wrap\s*\{[^}]*display:\s*none/);
     expect(LEAD_TOGGLE).not.toContain('display: block');
   });

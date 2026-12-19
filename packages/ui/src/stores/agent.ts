@@ -18,6 +18,7 @@ import { api } from '../api/client';
 import { getWithRetry } from './platform';
 import { useAuthStore } from './auth';
 import { isChatSelectableAgent } from '../utils/agentSelectable';
+import { canManageAgent } from '../utils/agentManageable';
 
 function rowToAgent(r: any): Agent {
   const wf: Workflow = r.workflow_json ? JSON.parse(r.workflow_json) : { nodes: [], edges: [] };
@@ -57,6 +58,10 @@ function rowToAgent(r: any): Agent {
     isPublic: !!r.is_public,
     /** 团队来源（服务端 SQL 唯一判定）：选择器据此显示「团队」标签 */
     shared: !!r.shared,
+    hidden: !!r.hidden,
+    canManage: typeof r.canManage === 'boolean'
+      ? r.canManage
+      : !r.shared && !r.is_builtin && !r.is_default,
     version: r.version,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
@@ -367,10 +372,13 @@ export const useAgentStore = defineStore('agent', () => {
    */
   let loadInflight: Promise<void> | null = null;
 
+  const visibleAgents = computed(() => agents.value.filter((a) => !a.hidden));
+
   const selectedAgent = computed(() =>
-    agents.value.find((a) => a.id === selectedId.value)
-    || agents.value.find((a) => a.isDefault)
-    || agents.value[0]
+    visibleAgents.value.find((a) => a.id === selectedId.value)
+    || visibleAgents.value.find((a) => a.isDefault && isChatSelectableAgent(a))
+    || visibleAgents.value.find((a) => isChatSelectableAgent(a))
+    || visibleAgents.value[0]
   );
 
   /**
@@ -384,7 +392,7 @@ export const useAgentStore = defineStore('agent', () => {
    *   agent_kind 对工作流是列默认值 'main'，所以必须按 type 再排一道。
    * 智能体管理页仍展示全部（agents），工作流在那里可见、可编辑、可运行。
    */
-  const chatAgents = computed(() => agents.value.filter((a) => isChatSelectableAgent(a)));
+  const chatAgents = computed(() => visibleAgents.value.filter((a) => isChatSelectableAgent(a)));
 
   /** 智能体选择器分组（openspec 8b.3）：按 config.mode 归档，未知模式归入办公。 */
   const AGENT_MODE_LABELS: Record<string, string> = {
@@ -409,7 +417,7 @@ export const useAgentStore = defineStore('agent', () => {
   });
 
   /** 可作为子智能体被引用的智能体（子智能体只能被引用，不能再引用别人） */
-  const delegatableAgents = computed(() => agents.value.filter((a) => a.agentKind === 'sub'));
+  const delegatableAgents = computed(() => visibleAgents.value.filter((a) => a.agentKind === 'sub'));
 
   function defaultAgentBase() {
     const def = agents.value.find((a) => a.isDefault);
@@ -425,10 +433,17 @@ export const useAgentStore = defineStore('agent', () => {
   }
 
   function selectAgent(id: string) {
-    if (agents.value.find((a) => a.id === id)) {
+    if (agents.value.find((a) => a.id === id && !a.hidden)) {
       selectedId.value = id;
       persistSelectedId(id);
     }
+  }
+
+  function fallbackVisibleAgentId(): string {
+    return visibleAgents.value.find((a) => a.isDefault && isChatSelectableAgent(a))?.id
+      || visibleAgents.value.find((a) => isChatSelectableAgent(a))?.id
+      || visibleAgents.value[0]?.id
+      || '';
   }
 
   /** 失效缓存（Task 4）：撤权 / ACL 名单变更后调用，下次 ensureAgents 重新拉取。 */
@@ -452,10 +467,10 @@ export const useAgentStore = defineStore('agent', () => {
         // 优先沿用上次选中的智能体（含 localStorage 持久化值），否则回退到默认/第一个
         const persisted = readPersistedSelectedId();
         const resolvedId = [selectedId.value, persisted]
-          .map(v => agents.value.find((a) => a.id === v)?.id)
+          .map(v => visibleAgents.value.find((a) => a.id === v)?.id)
           .find(Boolean);
         if (!resolvedId) {
-          selectedId.value = agents.value.find((a) => a.isDefault)?.id || agents.value[0]?.id || '';
+          selectedId.value = fallbackVisibleAgentId();
         } else if (resolvedId !== selectedId.value) {
           selectedId.value = resolvedId;
         }
@@ -531,6 +546,8 @@ export const useAgentStore = defineStore('agent', () => {
   }
 
   async function updateAgent(id: string, patch: Partial<Agent>) {
+    const target = agents.value.find((a) => a.id === id);
+    if (!target || !canManageAgent(target)) throw new Error('该智能体为只读，不能修改');
     const body: any = {};
     const strMap: Record<string, string> = {
       name: 'name', description: 'description', avatar: 'avatar', systemPrompt: 'systemPrompt',
@@ -572,6 +589,7 @@ export const useAgentStore = defineStore('agent', () => {
   async function publishAgent(id: string): Promise<{ ok: boolean; error?: string }> {
     const a = agents.value.find((x) => x.id === id);
     if (!a) return { ok: false, error: '智能体不存在' };
+    if (!canManageAgent(a)) return { ok: false, error: '该智能体为只读，不能发布' };
     const r = await api.post<any>('/marketplace/agents/publish', { agent: a });
     if (r && 'error' in r) return { ok: false, error: (r as any).error };
     await api.patch(`/agents/${id}`, { isPublic: true });
@@ -583,6 +601,8 @@ export const useAgentStore = defineStore('agent', () => {
 
   /** 下架智能体：服务端 is_public 置 0。 */
   async function unpublishAgent(id: string): Promise<{ ok: boolean; error?: string }> {
+    const target = agents.value.find((x) => x.id === id);
+    if (!target || !canManageAgent(target)) return { ok: false, error: '该智能体为只读，不能下架' };
     const r = await api.post<any>(`/marketplace/agents/${id}/unpublish`);
     if (r && 'error' in r) return { ok: false, error: (r as any).error };
     await api.patch(`/agents/${id}`, { isPublic: false });
@@ -620,22 +640,36 @@ export const useAgentStore = defineStore('agent', () => {
 
   async function deleteAgent(id: string) {
     const agent = agents.value.find((a) => a.id === id);
-    if (!agent || agent.isDefault) return;
-    // E8: 内置智能体（如 pageAgent）不可删除
-    if (agent.isBuiltin) return;
+    if (!agent || !canManageAgent(agent)) return;
     if (agents.value.length <= 1) return;
     await api.delete(`/agents/${id}`);
     agents.value = agents.value.filter((a) => a.id !== id);
     if (selectedId.value === id) {
-      selectedId.value = agents.value[0]?.id || '';
+      selectedId.value = fallbackVisibleAgentId();
       persistSelectedId(selectedId.value);
     }
     if (current.value?.id === id) current.value = null;
   }
 
+  /** 仅修改当前用户的显示偏好：隐藏项退出会话选择器，管理页仍可恢复。 */
+  async function setAgentHidden(id: string, hidden: boolean): Promise<void> {
+    const r = await api.patch<any>(`/agents/${id}/visibility`, { hidden });
+    if (!r || 'error' in r) throw new Error((r as any)?.error || '设置失败');
+    const next = rowToAgent((r as any).data);
+    const idx = agents.value.findIndex((a) => a.id === id);
+    if (idx >= 0) agents.value[idx] = next;
+    if (current.value?.id === id) current.value = next;
+    if (hidden && selectedId.value === id) {
+      selectedId.value = fallbackVisibleAgentId();
+      persistSelectedId(selectedId.value);
+    }
+  }
+
   /** 恢复内置智能体默认值（提示词/工具挂载/子智能体/skill/config）。
    *  单库收敛：直接调后端 /agents/:id/reset，默认值由后端 seed 定义提供。 */
   async function resetAgent(id: string): Promise<boolean> {
+    const target = agents.value.find((a) => a.id === id);
+    if (!target || !canManageAgent(target)) return false;
     try {
       const r = await api.post<any>(`/agents/${id}/reset`);
       if (r && 'error' in r) return false;
@@ -707,8 +741,8 @@ export const useAgentStore = defineStore('agent', () => {
 
   return {
     agents, current, running, runLogs,
-    selectedId, selectedAgent, chatAgents, groupedChatAgents, delegatableAgents, selectAgent,
-    loadAgents, ensureAgents, invalidateAgents, loadAgent, createAgent, createChatAgent, updateAgent, updateWorkflow, deleteAgent, resetAgent,
+    selectedId, selectedAgent, visibleAgents, chatAgents, groupedChatAgents, delegatableAgents, selectAgent,
+    loadAgents, ensureAgents, invalidateAgents, loadAgent, createAgent, createChatAgent, updateAgent, updateWorkflow, deleteAgent, setAgentHidden, resetAgent,
     publishAgent, unpublishAgent, installFromMarketplace,
     runAgent, addNode,
   };

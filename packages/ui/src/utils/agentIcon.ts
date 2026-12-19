@@ -99,6 +99,9 @@ export const AGENT_ICON_BY_ID: Record<string, Component> = {
   // 短剧 / 剪辑
   a_builtin_storyboard_agent: VideoTwo,
   a_builtin_clip_agent: VideoTwo,
+  // 多媒体工作室：制作人主智能体 + AI 导演专家
+  a_builtin_media_producer: VideoTwo,
+  a_builtin_ai_director: VideoTwo,
   // 发布 / CI-CD
   a_builtin_cicd_agent: Rocket,
   a_builtin_publish_agent: Rocket,
@@ -108,6 +111,9 @@ export const AGENT_ICON_BY_ID: Record<string, Component> = {
   a_builtin_business_agent: Shop,
   // 抖音运营（图文带货 + 引流）
   a_builtin_douyin_agent: Videocamera,
+  // 言智客服 / 销售智能体
+  a_builtin_yanzhi_service_agent: Headset,
+  a_builtin_yanzhi_sales_agent: Shop,
   // 小说 / 小说推文 / 脚本 / 有声小说 / 配音（任务模式）
   a_builtin_novel_agent: BookOne,
   a_builtin_novel_tuiwen_agent: BookOne,

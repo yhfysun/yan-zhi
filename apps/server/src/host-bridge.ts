@@ -31,7 +31,7 @@ import { gitService } from './services/git.js';
 import * as pathGuard from './services/path-guard.js';
 import { runCmd, lookupOnPath, tarPathArg } from './services/exec-cmd.js';
 import { serverState } from './state.js';
-import { isPluginGranted, pluginAclBypassed } from './plugin-acl.js';
+import { isPluginGranted, pluginAclBypassed, workspaceModuleGranted } from './plugin-acl.js';
 // P5 前置（P4 实装）：插件运行时补种（场景/智能体）走宿主种子写入器
 import { applyBuiltinSeed } from './db.js';
 // ★ 2026-10-26 P4（clip-mode 包化）：剪辑路由要用宿主的三样东西 ——
@@ -148,7 +148,7 @@ export {
   createLogger, pushPluginAudit, encrypt, decrypt, gitService,
   runCmd, lookupOnPath, tarPathArg, serverState,
   authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
-  isPluginGranted, pluginAclBypassed,
+  isPluginGranted, pluginAclBypassed, workspaceModuleGranted,
   listReadContracts, runReadContract,
   buildSpawnEnv, loadDevEnv, resolveToolExe,
   ensureConnected, disconnectServer, isConnected,
@@ -176,7 +176,7 @@ export function injectServerHostBridge(): void {
     createLogger, pushPluginAudit, encrypt, decrypt, gitService,
     runCmd, lookupOnPath, tarPathArg, serverState,
     authMiddleware, hardDeleteRow, resolveArtifactRoot, resolveArtifactDirFor, ensureArtifactDirFor, applyBuiltinSeed,
-    isPluginGranted, pluginAclBypassed,
+    isPluginGranted, pluginAclBypassed, workspaceModuleGranted,
     llmJson, extractJson,
     listReadContracts, runReadContract,
     buildSpawnEnv, loadDevEnv, resolveToolExe,

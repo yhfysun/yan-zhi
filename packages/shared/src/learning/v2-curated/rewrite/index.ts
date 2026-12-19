@@ -149,6 +149,19 @@ export const LEARNING_V2_REWRITTEN_PLANS = mergeRewriteLayers(
   FINAL_SUBJECTS_REWRITE,
 );
 
-export const LEARNING_V2_REWRITTEN_COURSE_KEYS = new Set(
-  Object.keys(LEARNING_V2_REWRITTEN_PLANS),
-);
+export const LEARNING_V2_REWRITTEN_COURSE_KEYS = new Set([
+  ...Object.keys(LEARNING_V2_REWRITTEN_PLANS),
+  // 手搓大模型：以手写 reviewed 教案直接入库，纳入 reviewed 口径（不新增 structured）。
+  'handbuild-llm:本地跑通第一个开源大模型',
+  'handbuild-llm:用提示词与工具让模型替你干活',
+  'handbuild-llm:用私有数据微调并部署自己的助手',
+  'handbuild-robot:让底盘动起来：电机驱动与 PWM',
+  'handbuild-robot:走得又直又稳：编码器与 PID 闭环',
+  'handbuild-robot:从遥控到自主：传感器与 ROS 2 感知',
+  'pcb-design:画对原理图：KiCad 与元件封装对应',
+  'pcb-design:布局布线：让板子既好焊又能工作',
+  'pcb-design:出板与焊接：Gerber 下单到首件点亮',
+  'home-automation:自动化思维：触发器、条件与动作',
+  'home-automation:把设备变可控：ESPHome、智能插座与隔离',
+  'home-automation:场景联动：定时、存在检测与 NFC 一键',
+]);

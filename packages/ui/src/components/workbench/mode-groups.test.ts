@@ -12,7 +12,7 @@ const defs = [
   { key: 'wf', label: '工作流模式', desc: 'e' },
   { key: 'rpa', label: '自动化模式', desc: 'f' },
   { key: 'clip', label: '剪辑模式', desc: 'g' },
-  { key: 'director', label: 'AI 导演', desc: 'h' },
+  { key: 'director', label: '多媒体工作室', desc: 'h' },
   { key: 'design-studio', label: '智造设计', desc: 'n' },
   { key: 'novel', label: '小说工作室', desc: 'i' },
   { key: 'shop', label: '店铺运营模式', desc: 'j' },

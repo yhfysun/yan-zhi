@@ -4,9 +4,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 import AlgorithmWorkbench from './AlgorithmWorkbench.vue';
 import {
   ALGORITHM_LESSONS,
-  ALGORITHM_PRACTICE_PROBLEMS,
   ALGORITHM_TRACKS,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/algorithms';
+import { ALGORITHM_PRACTICE_PROBLEMS } from '@yan-zhi/shared/learning/algorithm-problems';
 
 let app: App | null = null;
 

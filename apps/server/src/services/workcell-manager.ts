@@ -115,17 +115,28 @@ let schemaReady = false;
 
 export function ensureWorkcellSchema(): void {
   if (schemaReady) return;
-  db.exec(WORKCELL_DDL);
-  db.exec(TASK_EVIDENCE_DDL);
-  db.exec(CODE_REVIEW_DDL);
-  for (const sql of [
+  const migrations = [
     'ALTER TABLE code_workcell ADD COLUMN agent_job_id TEXT',
     'ALTER TABLE code_workcell ADD COLUMN runtime_node_id TEXT',
     'ALTER TABLE code_workcell ADD COLUMN execution_scope TEXT NOT NULL DEFAULT \'local\'',
     'ALTER TABLE code_workcell ADD COLUMN head_revision TEXT',
     'ALTER TABLE code_workcell ADD COLUMN diff_summary_json TEXT',
     'ALTER TABLE code_workcell ADD COLUMN runtime_env_json TEXT',
-  ]) {
+  ];
+  // 旧库里的 code_workcell 可能还没有 agent_job_id；WORKCELL_DDL 末尾包含该列索引，
+  // 必须先补列再执行整段 DDL，否则 CREATE INDEX 会在启动期直接抛 no such column。
+  const hasLegacyTable = !!db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'code_workcell'",
+  ).get();
+  if (hasLegacyTable) {
+    for (const sql of migrations) {
+      try { db.exec(sql); } catch { /* 已存在 */ }
+    }
+  }
+  db.exec(WORKCELL_DDL);
+  db.exec(TASK_EVIDENCE_DDL);
+  db.exec(CODE_REVIEW_DDL);
+  for (const sql of migrations) {
     try { db.exec(sql); } catch { /* 已存在 */ }
   }
   db.exec('CREATE INDEX IF NOT EXISTS idx_workcell_agent_job ON code_workcell(agent_job_id, updated_at DESC)');

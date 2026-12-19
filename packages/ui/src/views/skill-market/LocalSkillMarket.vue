@@ -78,6 +78,7 @@
               <el-button v-if="canShare" size="small" text type="primary" @click="aclTarget = { id: s.id, name: s.name }; aclVisible = true">授权</el-button>
               <el-switch :model-value="s.enabled" size="small" @change="(v: boolean) => toggle(s.id, v)" />
               <el-tooltip content="导出（.zip，含子目录）" placement="top"><el-button size="small" circle @click="exportSkill(s)"><el-icon :size="14"><Download /></el-icon></el-button></el-tooltip>
+              <el-tooltip v-if="s.source === 'local' && !s.shared" content="推送到企业商城" placement="top"><el-button size="small" circle @click="openPush(s)"><el-icon :size="14"><Upload /></el-icon></el-button></el-tooltip>
               <el-tooltip v-if="s.source === 'local'" content="编辑" placement="top"><el-button size="small" circle @click="openEdit(s)"><el-icon :size="14"><Edit /></el-icon></el-button></el-tooltip>
               <el-tooltip :content="s.source === 'local' ? '删除' : '卸载'" placement="top"><el-button size="small" circle type="danger" @click="removeSkill(s.id)"><el-icon :size="14"><Delete /></el-icon></el-button></el-tooltip>
             </template>
@@ -219,6 +220,21 @@
     <input ref="zipInput" type="file" accept=".zip" style="display: none" @change="onZipFile" />
   
     <ResourceAclDialog v-model:visible="aclVisible" type="skill" :id="aclTarget?.id || ''" :name="aclTarget?.name || 'Skill'" />
+    <el-dialog v-model="showPush" title="推送到企业商城" width="460px" destroy-on-close>
+      <el-form label-position="top">
+        <el-form-item label="Skill"><el-input :model-value="pushSkillTarget?.name || ''" disabled /></el-form-item>
+        <el-form-item label="目标商城">
+          <el-select v-model="pushChannelId" placeholder="选择企业商城" style="width:100%">
+            <el-option v-for="channel in pushChannels" :key="channel.id" :label="channel.name" :value="channel.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <div v-if="!pushChannels.length" class="push-empty">当前企业还没有可用技能商城，请联系企业管理员创建。</div>
+      <template #footer>
+        <el-button @click="showPush = false">取消</el-button>
+        <el-button type="primary" :loading="pushBusy" :disabled="!pushChannelId" @click="submitPush">推送</el-button>
+      </template>
+    </el-dialog>
   </PageFrame>
 </template>
 
@@ -227,7 +243,7 @@ import ResourceAclDialog from '../../components/common/ResourceAclDialog.vue';
 import PageFrame from '../../components/common/PageFrame.vue';
 import { useResizable } from '../../composables/useResizable';
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
-import { Plus, Files, ArrowLeft, Edit, Delete, FolderOpened, Folder, UploadFilled, Box, Document, Download, CaretRight, CaretBottom, Close } from '@element-plus/icons-vue';
+import { Plus, Files, ArrowLeft, Edit, Delete, FolderOpened, Folder, UploadFilled, Upload, Box, Document, Download, CaretRight, CaretBottom, Close } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useSkillStore, useAuthStore } from '../../stores';
 import { getPlatformAdapter } from '@yan-zhi/core';
@@ -237,18 +253,53 @@ import { useMobileShell } from '../../composables/useMobileShell';
 import GlassCard from '../../components/common/GlassCard.vue';
 import CardGrid from '../../components/common/CardGrid.vue';
 import CollapsibleCategory from '../../components/common/CollapsibleCategory.vue';
+import { marketplaceHubApi, type MarketChannel } from '../../api/marketplace-hub';
 
 const store = useSkillStore();
 const isMobileShell = useMobileShell();
 const authStore = useAuthStore();
+const marketChannels = ref<MarketChannel[]>([]);
+const showPush = ref(false);
+const pushSkillTarget = ref<Skill | null>(null);
+const pushChannelId = ref('');
+const pushBusy = ref(false);
+const pushChannels = computed(() => marketChannels.value.filter((channel) =>
+  channel.kind === 'skill' && channel.canSubmit && channel.enabled,
+));
 /** 共享开关可见性：guest 单机恒可；multi 模式需 share.skill.publish 权限（后端也收口） */
 const aclVisible = ref(false);
 const aclTarget = ref<{ id: string; name: string } | null>(null);
 const canShare = computed(() => {
   if (!authStore.authRequired) return true;
-  return authStore.hasPermission('share.skill.publish');
+  return authStore.isSuperAdmin;
 });
 const search = ref('');
+
+async function loadMarketChannels() {
+  const result = await marketplaceHubApi.listChannels('skill');
+  if ('error' in result) return;
+  marketChannels.value = result.data.items || [];
+}
+
+function openPush(skill: Skill) {
+  pushSkillTarget.value = skill;
+  pushChannelId.value = pushChannels.value[0]?.id || '';
+  showPush.value = true;
+}
+
+async function submitPush() {
+  if (!pushSkillTarget.value || !pushChannelId.value) return;
+  pushBusy.value = true;
+  try {
+    const result = await marketplaceHubApi.submitItem(pushChannelId.value, 'skill', pushSkillTarget.value.id);
+    if ('error' in result) { ElMessage.error(result.error); return; }
+    showPush.value = false;
+    await loadMarketChannels();
+    ElMessage.success('已推送到企业商城');
+  } finally {
+    pushBusy.value = false;
+  }
+}
 
 const showEditor = ref(false);
 const showPreview = ref(false);
@@ -326,7 +377,7 @@ function toggleDir(key: string) {
 const editorFiles = ref<SkillFile[]>([]);
 const editingFile = ref<number | null>(null);
 
-onMounted(() => store.loadSkills());
+onMounted(() => { store.loadSkills(); loadMarketChannels(); });
 
 const filteredSkills = computed(() => {
   if (!search.value) return store.skills;
@@ -814,7 +865,7 @@ function parseSkillMd(md: string): { frontmatter: any; bodyMd: string; body: str
 /* ===== Mobile ===== */
 @media (max-width: 767px) {
   /* 页头/工具条由 PageFrame 提供；列表区自己补留白（卡片网格内已有 14px） */
-  .skills-main { padding: 0 2px 16px; }
+  .skills-main { padding: 0 8px 76px; }
   /* 卡片网格在 CardGrid 内部：窄屏收成单列并补页面留白 */
   .skill-groups :deep(.cg) { grid-template-columns: minmax(0, 1fr); gap: 10px; width: 100%; padding: 0 14px 14px; box-sizing: border-box; }
   .editor-layout { grid-template-columns: 1fr; gap: 12px; }
@@ -826,4 +877,5 @@ function parseSkillMd(md: string): { frontmatter: any; bodyMd: string; body: str
   .subfile-row { flex-wrap: wrap; }
   .subfile-path { flex: 1 1 100%; min-width: 0; }
 }
+.push-empty { margin-top: 8px; color: var(--color-text-secondary); font-size: 12px; }
 </style>

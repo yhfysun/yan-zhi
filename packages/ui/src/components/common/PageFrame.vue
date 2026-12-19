@@ -16,7 +16,11 @@
 -->
 <template>
   <section class="page-frame" :class="{ 'is-flush': !pad }" data-page-frame>
-    <header v-if="title || subtitle || $slots.back || $slots.actions" class="pf-header" :class="{ compact }">
+    <header
+      v-if="title || subtitle || $slots.back || $slots.actions"
+      class="pf-header"
+      :class="{ compact, 'has-back': !!$slots.back, 'has-actions': !!$slots.actions }"
+    >
       <div class="pf-heading">
         <slot name="back" />
         <div class="pf-text">
@@ -124,9 +128,19 @@ withDefaults(
 .pf-body.no-pad { padding: 0; }
 
 @media (max-width: 900px) {
-  .pf-header { padding: 14px 16px 8px; flex-direction: column; gap: 10px; }
-  .pf-actions { width: 100%; }
-  .pf-toolbar { padding: 0 16px 8px; }
+  .pf-header { padding: 9px 16px 6px; flex-direction: row; align-items: center; gap: 8px; }
+  .pf-heading { flex: 1 1 auto; align-items: center; }
+  .pf-actions {
+    width: auto;
+    max-width: 66%;
+    margin-left: auto;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .pf-actions::-webkit-scrollbar { display: none; }
+  .pf-actions .el-button { min-height: 36px; margin-left: 0; flex: 0 0 auto; }
+  .pf-toolbar { padding: 0 16px 7px; }
   .pf-body { padding: 0 16px 20px; }
   .pf-body.no-pad { padding: 0; }
 }

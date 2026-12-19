@@ -167,11 +167,42 @@ defineEmits<{ click: [] }>();
 
 @media (max-width: 767px) {
   .marketplace-card {
-    padding: 16px;
-    gap: 12px;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+    padding: 14px;
   }
   .marketplace-card-main {
-    align-items: flex-start;
+    width: 100%;
+    align-items: center;
+    gap: 12px;
+  }
+  .marketplace-card-icon {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+  }
+  .marketplace-card-title {
+    overflow: visible;
+    line-height: 1.35;
+    text-overflow: clip;
+    white-space: normal;
+  }
+  .marketplace-card-description {
+    line-height: 1.5;
+  }
+  .marketplace-card-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    padding-top: 10px;
+    border-top: 1px solid var(--color-border);
+  }
+  .marketplace-card-actions :deep(.el-button) {
+    min-height: 40px;
+  }
+  .marketplace-card.is-local .marketplace-card-actions :deep(.el-button:only-child) {
+    width: 100%;
   }
 }
 </style>

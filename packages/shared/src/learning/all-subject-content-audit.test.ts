@@ -302,7 +302,7 @@ it('prints runtime content quality by subject', () => {
   console.log('politics generated courses', politics?.courses
     .filter((course) => getLearningV2CoursePlan('politics', course.name).qualityStatus === 'generated')
     .map((course) => course.name));
-  expect(rows.length).toBe(22);
+  expect(rows.length).toBe(26);
   expect(duplicateBodies).toHaveLength(0);
   expect(duplicateSentences).toHaveLength(0);
   expect(duplicateQuizPrompts).toHaveLength(0);
@@ -323,14 +323,14 @@ it('prints runtime content quality by subject', () => {
     expect(row.sourcesReady, row.subject).toBe(row.courses);
     expect(row.errorsReady, row.subject).toBe(row.courses);
   }
-  expect(usabilityTotals.courses).toBe(1387);
+  expect(usabilityTotals.courses).toBe(1435);
   expect(usabilityTotals.quizCourses).toBe(usabilityTotals.courses);
   expect(usabilityTotals.practiceCourses).toBe(usabilityTotals.courses);
   expect(usabilityTotals.under40StepBodies).toBe(0);
   expect(usabilityTotals.templateGuidance).toBe(0);
   expect(usabilityTotals.reviewedCourses + usabilityTotals.structuredCourses)
     .toBe(usabilityTotals.courses);
-  expect(usabilityTotals.reviewedCourses).toBe(1387);
+  expect(usabilityTotals.reviewedCourses).toBe(1435);
   expect(usabilityTotals.structuredCourses)
     .toBe(usabilityTotals.courses - usabilityTotals.reviewedCourses);
   expect(usabilityTotals.structuredCourses).toBe(0);

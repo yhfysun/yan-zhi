@@ -78,6 +78,32 @@
           </MarketplaceCard>
 
           <MarketplaceCard
+            v-for="channel in visibleMarketChannels"
+            :key="channel.id"
+            variant="remote"
+            :class="{ 'is-hidden-channel': channel.hidden }"
+            @click="openMarketChannel(channel)"
+          >
+            <template #icon><el-icon :size="28"><OfficeBuilding /></el-icon></template>
+            <template #title>
+              {{ channel.name }}
+              <span class="connect-dot connected"></span>
+            </template>
+            <template #description>{{ channel.description || '智能体商城' }}</template>
+            <template #meta>
+              <el-tag size="small" :type="channel.scope === 'official' ? 'primary' : 'success'">
+                {{ channel.scope === 'official' ? '官方默认' : '企业商城' }}
+              </el-tag>
+              <span>{{ channel.listingCount }} 个智能体</span>
+            </template>
+            <template #actions>
+              <el-button size="small" text :icon="channel.hidden ? View : Hide" @click="toggleMarketChannelHidden(channel)">
+                {{ channel.hidden ? '恢复显示' : '隐藏商城' }}
+              </el-button>
+            </template>
+          </MarketplaceCard>
+
+          <MarketplaceCard
             v-for="s in agentRemoteSources"
             :key="s.id"
             variant="remote"
@@ -97,20 +123,26 @@
             <template #actions>
               <el-button size="small" text @click="browseAgentSource(s)">浏览</el-button>
               <el-button size="small" text @click="testAgentSource(s.id)">测试</el-button>
-              <el-button size="small" text type="danger" @click="delAgentSource(s.id)">删除</el-button>
+              <el-button v-if="canManageRemoteSources" size="small" text type="danger" @click="delAgentSource(s.id)">删除</el-button>
             </template>
           </MarketplaceCard>
 
-          <MarketplaceCard variant="add" @click="showAgentSourceForm = true">
+          <MarketplaceCard v-if="canManageRemoteSources" variant="add" @click="showAgentSourceForm = true">
             <template #icon><el-icon :size="28"><Plus /></el-icon></template>
             <template #title>添加远程商城</template>
             <template #description>接入远程智能体商城</template>
           </MarketplaceCard>
         </div>
 
+        <div v-if="hiddenMarketChannels.length" class="hidden-market-toggle">
+          <el-button text size="small" @click="showHiddenMarketplaces = !showHiddenMarketplaces">
+            {{ showHiddenMarketplaces ? '收起已隐藏商城' : `显示已隐藏商城（${hiddenMarketChannels.length}）` }}
+          </el-button>
+        </div>
+
         <MarketplaceEmpty
-          v-if="agentRemoteSources.length === 0 && !loading"
-          description="暂无远程商城源，点击上方卡片添加"
+          v-if="visibleMarketChannels.length === 0 && hiddenMarketChannels.length === 0 && agentRemoteSources.length === 0 && !loading"
+          description="暂无可用智能体商城"
           :image-size="80"
         />
       </MarketplaceShell>
@@ -123,7 +155,7 @@
         <aside class="cat-sidebar" v-if="!loading">
           <div class="cat-sidebar-title">分类</div>
           <div class="cat-side-item" :class="{ active: selectedCategory === '' }" @click="selectedCategory = ''">
-            全部<span class="cat-side-count">{{ store.agents.length }}</span>
+            全部<span class="cat-side-count">{{ activeAgents.length }}</span>
           </div>
           <div
             v-for="c in categories"
@@ -132,6 +164,14 @@
             :class="{ active: selectedCategory === c.key }"
             @click="selectedCategory = c.key"
           >{{ c.label }}<span class="cat-side-count">{{ c.count }}</span></div>
+          <div
+            v-if="hiddenAgents.length"
+            class="cat-side-item cat-side-hidden"
+            :class="{ active: selectedCategory === '__hidden__' }"
+            @click="selectedCategory = '__hidden__'"
+          >
+            已隐藏<span class="cat-side-count">{{ hiddenAgents.length }}</span>
+          </div>
         </aside>
 
         <div class="agents-content" v-loading="loading">
@@ -152,7 +192,7 @@
                 v-for="agent in g.agents"
                 :key="agent.id"
                 class="agent-card"
-                :class="{ 'is-default': agent.isDefault }"
+                :class="{ 'is-default': agent.isDefault, 'is-hidden': agent.hidden }"
                 shadow="hover"
               >
                 <div class="agent-card-head" @click="openAgent(agent)">
@@ -168,20 +208,57 @@
                 <div class="agent-meta">
                   <el-tag v-if="agent.agentKind === 'sub'" size="small" type="warning">子智能体</el-tag>
                   <el-tag v-else size="small" type="success">主智能体</el-tag>
-                  <el-tag v-if="agent.category" size="small" type="info">{{ agent.category }}</el-tag>
-                  <el-tag size="small" type="info">{{ agent.workflow.nodes.length }} 节点</el-tag>
-                  <el-tag size="small" type="info">{{ agent.workflow.edges.length }} 连线</el-tag>
-                  <span class="agent-time">{{ formatTime(agent.updatedAt) }}</span>
+                  <el-tag v-if="agent.isDefault" size="small" type="primary">默认</el-tag>
+                  <el-tag v-else-if="agent.isBuiltin" size="small" type="warning">内置</el-tag>
+                  <el-tag v-else-if="agent.shared" size="small" type="success">共享</el-tag>
+                  <el-tag v-else-if="canManageAgent(agent)" size="small" type="success" effect="plain">我的</el-tag>
+                  <el-tag v-if="agent.category && agent.category !== '默认'" size="small" type="info">{{ agent.category }}</el-tag>
+                  <el-tag v-if="agent.type === 'workflow'" size="small" type="info">
+                    {{ agent.workflow.nodes.length }} 节点
+                  </el-tag>
+                  <el-tag v-if="agent.hidden" size="small" type="info">已隐藏</el-tag>
                 </div>
                 <div class="agent-actions" @click.stop>
-                  <el-button text size="small" :icon="EditPen" @click="openAgent(agent)">编辑</el-button>
-                  <el-button v-if="agent.type === 'workflow'" text size="small" :icon="Setting" @click="openCanvas(agent.id)">设计</el-button>
-                  <el-button v-if="!agent.isDefault && !agent.isBuiltin" text size="small" type="danger" :icon="Delete" @click="remove(agent)">删除</el-button>
+                  <el-button
+                    v-if="canManageAgent(agent)"
+                    text
+                    size="small"
+                    :icon="agent.type === 'workflow' ? Setting : EditPen"
+                    @click="agent.type === 'workflow' ? openCanvas(agent.id) : openAgent(agent)"
+                  >{{ agent.type === 'workflow' ? '设计' : '编辑' }}</el-button>
+                  <el-button
+                    v-else
+                    text
+                    size="small"
+                    :icon="View"
+                    @click="openAgent(agent)"
+                  >查看</el-button>
+                  <el-button
+                    text
+                    size="small"
+                    :icon="agent.hidden ? View : Hide"
+                    @click="toggleAgentHidden(agent)"
+                  >{{ agent.hidden ? '恢复显示' : '隐藏' }}</el-button>
+                  <el-button
+                    v-if="canManageAgent(agent)"
+                    text
+                    size="small"
+                    type="danger"
+                    :icon="Delete"
+                    @click="remove(agent)"
+                  >删除</el-button>
+                  <el-button
+                    v-if="canManageAgent(agent)"
+                    text
+                    size="small"
+                    :icon="Upload"
+                    @click="openPushAgent(agent)"
+                  >推送</el-button>
                 </div>
               </el-card>
             </div>
           </div>
-          <el-empty v-if="!loading && store.agents.length === 0" description="还没有智能体，点击右上角新建">
+          <el-empty v-if="!loading && store.agents.length === 0" description="还没有智能体">
             <el-button type="primary" :icon="Plus" @click="createAgent">立即创建</el-button>
           </el-empty>
           <!-- 有数据但被搜索/分类筛空：给出复位入口，避免看着像"页面坏了" -->
@@ -192,6 +269,7 @@
           >
             <el-button v-if="agentKeyword" size="small" @click="agentKeyword = ''">清空搜索</el-button>
             <el-button v-if="selectedCategory" size="small" @click="selectedCategory = ''">查看全部</el-button>
+            <el-button v-if="hiddenAgents.length && selectedCategory !== '__hidden__'" size="small" @click="selectedCategory = '__hidden__'">查看已隐藏</el-button>
           </el-empty>
           </div>
         </div>
@@ -205,22 +283,70 @@
               <el-button text :icon="Close" title="关闭详情" @click="closeDetail" />
             </header>
             <AgentEditForm
-              v-if="detailAgent"
+              v-if="detailAgent && canManageAgent(detailAgent)"
               ref="detailFormRef"
               :agent="detailAgent"
               @close="closeDetail"
               @saved="onDetailSaved"
               @deleted="onDetailDeleted"
             />
+            <AgentReadonlyDetails v-else-if="detailAgent" :agent="detailAgent" />
             <footer class="agent-detail-foot">
-              <el-button v-if="canDeleteDetail" type="danger" plain :disabled="!detailFormRef" @click="detailFormRef?.remove()">删除</el-button>
-              <el-button v-if="canResetDetail" plain :disabled="!detailFormRef" @click="detailFormRef?.reset()">恢复默认</el-button>
-              <span class="agent-detail-gap"></span>
-              <el-button @click="closeDetail">关闭</el-button>
-              <el-button type="primary" :disabled="!detailFormRef" @click="detailFormRef?.save()">保存</el-button>
+              <template v-if="detailAgent && canManageAgent(detailAgent)">
+                <el-button v-if="canDeleteDetail" type="danger" plain :disabled="!detailFormRef" @click="detailFormRef?.remove()">删除</el-button>
+                <el-button v-if="canResetDetail" plain :disabled="!detailFormRef" @click="detailFormRef?.reset()">恢复默认</el-button>
+                <span class="agent-detail-gap"></span>
+                <el-button @click="closeDetail">关闭</el-button>
+                <el-button type="primary" :disabled="!detailFormRef" @click="detailFormRef?.save()">保存</el-button>
+              </template>
+              <template v-else-if="detailAgent">
+                <el-button :icon="detailAgent.hidden ? View : Hide" @click="toggleAgentHidden(detailAgent)">
+                  {{ detailAgent.hidden ? '恢复显示' : '隐藏' }}
+                </el-button>
+                <span class="agent-detail-gap"></span>
+                <el-button @click="closeDetail">关闭</el-button>
+              </template>
             </footer>
           </aside>
         </template>
+      </div>
+    </template>
+
+    <!-- ===== 官方/企业智能体商城 ===== -->
+    <template v-if="currentView === 'hub-channel'">
+      <div v-loading="marketItemsLoading" class="hub-items-wrap">
+        <div v-if="hiddenMarketItems.length" class="hidden-market-toggle">
+          <el-button text size="small" @click="showHiddenMarketItems = !showHiddenMarketItems">
+            {{ showHiddenMarketItems ? '收起已隐藏条目' : `显示已隐藏条目（${hiddenMarketItems.length}）` }}
+          </el-button>
+        </div>
+        <div v-if="!marketItemsLoading && !visibleMarketItems.length" class="hub-empty">
+          <el-empty description="暂无已上架智能体" :image-size="72" />
+        </div>
+        <div v-else class="agent-grid">
+          <el-card v-for="item in visibleMarketItems" :key="item.id" class="agent-card" shadow="hover">
+            <div class="agent-card-head">
+              <div class="agent-avatar"><AgentAvatar :id="item.id" :name="item.name" :avatar="item.avatar" :icon-size="22" /></div>
+              <div class="agent-info">
+                <div class="agent-name">{{ item.name }}</div>
+                <div class="agent-desc">{{ item.description || '暂无描述' }}</div>
+              </div>
+            </div>
+            <div class="agent-meta">
+              <el-tag size="small" type="info">v{{ item.version }}</el-tag>
+              <el-tag size="small" type="info">{{ item.installs }} 次拉取</el-tag>
+              <el-tag v-if="item.mine" size="small" type="success">我创建的</el-tag>
+              <el-tag v-if="item.hidden" size="small" type="info">已隐藏</el-tag>
+            </div>
+            <div class="agent-actions">
+              <el-button type="primary" text size="small" :icon="Download" @click="pullMarketAgent(item)">拉取副本</el-button>
+              <el-button text size="small" :icon="item.hidden ? View : Hide" @click="toggleMarketItemHidden(item)">
+                {{ item.hidden ? '恢复显示' : '隐藏' }}
+              </el-button>
+              <el-button v-if="item.canManage" text size="small" :icon="Clock" @click="openMarketVersions(item)">版本</el-button>
+            </div>
+          </el-card>
+        </div>
       </div>
     </template>
 
@@ -316,16 +442,78 @@
     </el-dialog>
 
     <AgentEditDialog v-model="showEdit" :agent="editing" @saved="onSaved" @deleted="onDeleted" />
+
+    <el-dialog
+      v-model="showReadonly"
+      :title="readonlyAgent?.name || '智能体详情'"
+      width="680px"
+      top="6vh"
+      class="agent-readonly-dialog"
+      destroy-on-close
+    >
+      <AgentReadonlyDetails v-if="readonlyAgent" :agent="readonlyAgent" />
+      <template #footer>
+        <el-button v-if="readonlyAgent" :icon="readonlyAgent.hidden ? View : Hide" @click="toggleAgentHidden(readonlyAgent)">
+          {{ readonlyAgent.hidden ? '恢复显示' : '隐藏' }}
+        </el-button>
+        <el-button @click="showReadonly = false">关闭</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="showPushAgent" title="推送到企业商城" width="460px" destroy-on-close>
+      <el-form label-position="top">
+        <el-form-item label="智能体">
+          <el-input :model-value="pushAgentTarget?.name || ''" disabled />
+        </el-form-item>
+        <el-form-item label="目标商城">
+          <el-select v-model="pushChannelId" placeholder="选择企业商城" style="width:100%">
+            <el-option
+              v-for="channel in pushChannels"
+              :key="channel.id"
+              :label="channel.name"
+              :value="channel.id"
+            />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <div v-if="!pushChannels.length" class="push-empty">当前企业还没有可用智能体商城，请联系企业管理员创建。</div>
+      <template #footer>
+        <el-button @click="showPushAgent = false">取消</el-button>
+        <el-button type="primary" :loading="pushBusy" :disabled="!pushChannelId" @click="submitPushAgent">推送</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog v-model="marketVersionsVisible" title="版本记录" width="520px" destroy-on-close>
+      <div v-if="marketVersions.length" class="market-version-list">
+        <article v-for="version in marketVersions" :key="version.version" class="market-version-row">
+          <div><strong>v{{ version.version }}</strong><span>{{ version.note || '版本更新' }}</span></div>
+          <time>{{ formatTime(version.createdAt) }}</time>
+          <el-button
+            v-if="marketVersionTarget && version.version !== marketVersionTarget.version"
+            text
+            type="primary"
+            size="small"
+            @click="restoreMarketVersion(version.version)"
+          >恢复此版本</el-button>
+          <el-tag v-else size="small" type="success">当前版本</el-tag>
+        </article>
+      </div>
+      <el-empty v-else description="暂无版本记录" :image-size="56" />
+    </el-dialog>
   </PageFrame>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { Plus, EditPen, Delete, Setting, Lock, ArrowLeft, UserFilled, Monitor, ArrowRight, ArrowDown, MagicStick, Close } from '@element-plus/icons-vue';
+import {
+  Plus, EditPen, Delete, Setting, Lock, ArrowLeft, UserFilled, Monitor, ArrowRight,
+  ArrowDown, MagicStick, Close, View, Hide, OfficeBuilding, Upload, Download,
+  Clock,
+} from '@element-plus/icons-vue';
 import { ElMessageBox, ElMessage } from 'element-plus';
 import { useAgentStore } from '../stores/agent';
-import { useModelPoolStore, usePlatformStore } from '../stores';
+import { useAuthStore, useModelPoolStore, usePlatformStore } from '../stores';
 import {
   POOL_SLOTS, POOL_LABELS, MODEL_ROUTING_OPTIONS, groupModelsForSlot, poolModelsOf, poolOptionLabel,
 } from '../utils/model-pools';
@@ -335,6 +523,7 @@ import type { Agent, ModelPools } from '@yan-zhi/shared';
 import AgentAvatar from '../components/AgentAvatar.vue';
 import AgentEditDialog from '../components/AgentEditDialog.vue';
 import AgentEditForm from '../components/AgentEditForm.vue';
+import AgentReadonlyDetails from '../components/AgentReadonlyDetails.vue';
 import { useResizable } from '../composables/useResizable';
 import FormDialog from '../components/FormDialog.vue';
 import MarketplaceShell from '../components/marketplace/MarketplaceShell.vue';
@@ -343,10 +532,18 @@ import MarketplaceEmpty from '../components/marketplace/MarketplaceEmpty.vue';
 import PageFrame from '../components/common/PageFrame.vue';
 import SearchToolbar from '../components/common/SearchToolbar.vue';
 import { useMobileShell } from '../composables/useMobileShell';
+import { canManageAgent } from '../utils/agentManageable';
+import {
+  marketplaceHubApi,
+  type MarketChannel,
+  type MarketListing,
+  type MarketListingVersion,
+} from '../api/marketplace-hub';
 
 const router = useRouter();
 const route = useRoute();
 const store = useAgentStore();
+const authStore = useAuthStore();
 const isMobileShell = useMobileShell();
 const platformStore = usePlatformStore();
 const modelPoolStore = useModelPoolStore();
@@ -395,8 +592,35 @@ const loading = ref(false);
 const showEdit = ref(false);
 const editing = ref<Agent | null>(null);
 
-// 视图状态：marketplace | local-agents | remote-agents
-const currentView = ref<'marketplace' | 'local-agents' | 'remote-agents'>('marketplace');
+// 视图状态：marketplace | local-agents | hub-channel | remote-agents
+const currentView = ref<'marketplace' | 'local-agents' | 'hub-channel' | 'remote-agents'>('marketplace');
+
+// 官方默认商城与企业商城
+const marketChannels = ref<MarketChannel[]>([]);
+const showHiddenMarketplaces = ref(false);
+const hiddenMarketChannels = computed(() => marketChannels.value.filter((channel) => channel.hidden));
+const visibleMarketChannels = computed(() => showHiddenMarketplaces.value
+  ? marketChannels.value
+  : marketChannels.value.filter((channel) => !channel.hidden));
+const selectedMarketChannel = ref<MarketChannel | null>(null);
+const marketItems = ref<MarketListing[]>([]);
+const marketItemsLoading = ref(false);
+const showHiddenMarketItems = ref(false);
+const hiddenMarketItems = computed(() => marketItems.value.filter((item) => item.hidden));
+const visibleMarketItems = computed(() => showHiddenMarketItems.value
+  ? marketItems.value
+  : marketItems.value.filter((item) => !item.hidden));
+const showPushAgent = ref(false);
+const pushAgentTarget = ref<Agent | null>(null);
+const pushChannelId = ref('');
+const pushBusy = ref(false);
+const pushChannels = computed(() => marketChannels.value.filter((channel) =>
+  channel.kind === 'agent' && channel.canSubmit && channel.enabled,
+));
+const marketVersionsVisible = ref(false);
+const marketVersionTarget = ref<MarketListing | null>(null);
+const marketVersions = ref<MarketListingVersion[]>([]);
+const canManageRemoteSources = computed(() => authStore.isSuperAdmin || authStore.isTenantAdmin);
 
 // 远程智能体商城
 const showAgentSourceForm = ref(false);
@@ -418,18 +642,24 @@ const agentSourceForm = ref({ name: '', baseUrl: '', authType: 'none', authValue
 /** PageFrame 页头：商城入口页保留 MarketplaceShell 自己的标题，管理页交给统一骨架 */
 const frameTitle = computed(() => {
   if (currentView.value === 'local-agents') return '本地智能体';
+  if (currentView.value === 'hub-channel') return selectedMarketChannel.value?.name || '智能体商城';
   if (currentView.value === 'remote-agents') return selectedRemoteSource.value?.name || '远程商城';
   return '';
 });
 const frameSubtitle = computed(() => {
   if (currentView.value === 'local-agents') return '内置智能体与自定义创建的智能体';
+  if (currentView.value === 'hub-channel') {
+    return selectedMarketChannel.value?.scope === 'official' ? '官方默认商城' : '企业商城';
+  }
   if (currentView.value === 'remote-agents') return selectedRemoteSource.value?.base_url || '';
   return '';
 });
 
-// 统计：内置 = 默认助理 + 内置标记（pageAgent / 数据查询分析助手）
+// 统计：内置 = 默认助理 + 内置标记；自定义只统计当前用户可管理的自建项。
 const builtinCount = computed(() => store.agents.filter((a) => a.isDefault || a.isBuiltin).length);
-const customCount = computed(() => store.agents.filter((a) => !a.isDefault && !a.isBuiltin).length);
+const customCount = computed(() => store.agents.filter((a) => canManageAgent(a)).length);
+const activeAgents = computed(() => store.agents.filter((a) => !a.hidden));
+const hiddenAgents = computed(() => store.agents.filter((a) => a.hidden));
 
 // ---- 本地智能体分类分组 ----
 interface AgentGroup { key: string; label: string; agents: Agent[]; }
@@ -440,7 +670,7 @@ const agentKeyword = ref('');
 const categories = computed(() => {
   const map = new Map<string, number>();
   let uncat = 0;
-  for (const a of store.agents) {
+  for (const a of activeAgents.value) {
     const c = (a.category || '').trim();
     if (c) map.set(c, (map.get(c) || 0) + 1);
     else uncat += 1;
@@ -458,12 +688,22 @@ const visibleAgents = computed(() => {
     || (a.name || '').toLowerCase().includes(kw)
     || (a.description || '').toLowerCase().includes(kw)
     || (a.category || '').toLowerCase().includes(kw);
-  let list = store.agents;
-  if (selectedCategory.value === '__uncat__') list = list.filter((a) => !(a.category || '').trim());
-  else if (selectedCategory.value) list = list.filter((a) => (a.category || '').trim() === selectedCategory.value);
+  let list: Agent[];
+  if (selectedCategory.value === '__hidden__') {
+    list = hiddenAgents.value;
+  } else {
+    list = activeAgents.value;
+    if (selectedCategory.value === '__uncat__') list = list.filter((a) => !(a.category || '').trim());
+    else if (selectedCategory.value) list = list.filter((a) => (a.category || '').trim() === selectedCategory.value);
+  }
   return list.filter(hit);
 });
 const groupedAgents = computed<AgentGroup[]>(() => {
+  if (selectedCategory.value === '__hidden__') {
+    return visibleAgents.value.length
+      ? [{ key: 'hidden', label: `已隐藏智能体（${visibleAgents.value.length}）`, agents: visibleAgents.value }]
+      : [];
+  }
   const builtin: Agent[] = [];
   const main: Agent[] = [];
   const sub: Agent[] = [];
@@ -484,6 +724,8 @@ function toggleAgentCat(key: string) { agentCollapsed[key] = !agentCollapsed[key
 // 视图切换
 function goToMarketplace() {
   currentView.value = 'marketplace';
+  selectedMarketChannel.value = null;
+  marketItems.value = [];
   remoteAgentItems.value = [];
   selectedRemoteSource.value = null;
 }
@@ -494,6 +736,82 @@ function goToRemoteAgents(source: any) {
   currentView.value = 'remote-agents';
   selectedRemoteSource.value = source;
   browseAgentSource(source);
+}
+
+async function loadMarketChannels() {
+  const result = await marketplaceHubApi.listChannels('agent');
+  if ('error' in result) return;
+  marketChannels.value = result.data.items || [];
+}
+
+async function openMarketChannel(channel: MarketChannel) {
+  selectedMarketChannel.value = channel;
+  currentView.value = 'hub-channel';
+  marketItemsLoading.value = true;
+  try {
+    const result = await marketplaceHubApi.listItems(channel.id);
+    marketItems.value = 'error' in result ? [] : result.data || [];
+  } finally {
+    marketItemsLoading.value = false;
+  }
+}
+
+async function toggleMarketChannelHidden(channel: MarketChannel) {
+  const result = await marketplaceHubApi.hideChannel(channel.id, !channel.hidden);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  marketChannels.value = marketChannels.value.map((item) => item.id === channel.id ? result.data : item);
+  if (selectedMarketChannel.value?.id === channel.id) selectedMarketChannel.value = result.data;
+}
+
+async function toggleMarketItemHidden(item: MarketListing) {
+  const result = await marketplaceHubApi.hideListing(item.id, !item.hidden);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  marketItems.value = marketItems.value.map((row) => row.id === item.id ? { ...row, hidden: !item.hidden } : row);
+}
+
+async function pullMarketAgent(item: MarketListing) {
+  const result = await marketplaceHubApi.pull(item.id);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  await store.loadAgents();
+  marketItems.value = marketItems.value.map((row) => row.id === item.id ? { ...row, installs: row.installs + 1 } : row);
+  ElMessage.success(`已拉取到本地：${item.name}`);
+}
+
+async function openMarketVersions(item: MarketListing) {
+  marketVersionTarget.value = item;
+  const result = await marketplaceHubApi.listVersions(item.id);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  marketVersions.value = result.data || [];
+  marketVersionsVisible.value = true;
+}
+
+async function restoreMarketVersion(versionNo: number) {
+  if (!marketVersionTarget.value) return;
+  const result = await marketplaceHubApi.restoreVersion(marketVersionTarget.value.id, versionNo);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  marketItems.value = marketItems.value.map((row) => row.id === result.data.id ? result.data : row);
+  await openMarketVersions(result.data);
+  ElMessage.success(`已恢复到 v${versionNo}`);
+}
+
+function openPushAgent(agent: Agent) {
+  pushAgentTarget.value = agent;
+  pushChannelId.value = pushChannels.value[0]?.id || '';
+  showPushAgent.value = true;
+}
+
+async function submitPushAgent() {
+  if (!pushAgentTarget.value || !pushChannelId.value) return;
+  pushBusy.value = true;
+  try {
+    const result = await marketplaceHubApi.submitItem(pushChannelId.value, 'agent', pushAgentTarget.value.id);
+    if ('error' in result) { ElMessage.error(result.error); return; }
+    showPushAgent.value = false;
+    await loadMarketChannels();
+    ElMessage.success('已推送到企业商城');
+  } finally {
+    pushBusy.value = false;
+  }
 }
 
 async function loadAgentRemoteSources() {
@@ -534,9 +852,10 @@ onMounted(async () => {
   await waitForBackend();
   loading.value = true;
   try { await store.loadAgents(); } finally { loading.value = false; }
-  await loadAgentRemoteSources();
+  await Promise.all([loadAgentRemoteSources(), loadMarketChannels()]);
   // 从画布等页面返回时通过 query.view 恢复子视图（本地智能体/远程商城），默认停留在商城首页
   restoreViewFromQuery();
+  openAgentFromQuery();
 });
 
 /** 按 route.query.view 恢复页内子视图 */
@@ -555,6 +874,16 @@ function restoreViewFromQuery() {
     }
   }
   currentView.value = 'marketplace';
+}
+
+/** 推广中心等入口可通过 ?agent=<id> 直达智能体详情/编辑。 */
+function openAgentFromQuery() {
+  const id = String(route.query.agent || route.query.agentId || '');
+  if (!id) return;
+  const agent = store.agents.find((item) => item.id === id);
+  if (!agent) return;
+  currentView.value = 'local-agents';
+  openAgent(agent);
 }
 
 function formatTime(ts: number): string {
@@ -595,23 +924,51 @@ onUnmounted(() => window.removeEventListener('resize', syncWide));
 const detailAgentId = ref('');
 const detailAgent = computed(() => store.agents.find((a) => a.id === detailAgentId.value) || null);
 const detailOpen = computed(() => wide.value && !!detailAgentId.value && !!detailAgent.value);
-const canDeleteDetail = computed(() => !!detailAgent.value && !detailAgent.value.isDefault && !detailAgent.value.isBuiltin);
-const canResetDetail = computed(() => !!detailAgent.value && !!(detailAgent.value.isBuiltin || detailAgent.value.isDefault));
+const canDeleteDetail = computed(() => !!detailAgent.value && canManageAgent(detailAgent.value) && !detailAgent.value.isDefault && !detailAgent.value.isBuiltin);
+const canResetDetail = computed(() => !!detailAgent.value && canManageAgent(detailAgent.value) && !!(detailAgent.value.isBuiltin || detailAgent.value.isDefault));
 const detailR = useResizable('agents_detail', 560, 380, 920);
 const { width: detailW } = detailR;
 const detailFormRef = ref<InstanceType<typeof AgentEditForm> | null>(null);
+const showReadonly = ref(false);
+const readonlyAgentId = ref('');
+const readonlyAgent = computed(() => store.agents.find((a) => a.id === readonlyAgentId.value) || null);
 function closeDetail() { detailAgentId.value = ''; }
 function onDetailSaved() { /* 保存后 store 已更新，详情保持打开便于继续调 */ }
 function onDetailDeleted() { closeDetail(); }
 
-/** 卡片/编辑入口：工作流仍进画布；宽屏进右侧详情，窄屏弹窗 */
+/** 自建项可编辑；平台/共享项只进只读详情。 */
 function openAgent(agent: Agent) {
+  if (!canManageAgent(agent)) {
+    if (wide.value) {
+      detailAgentId.value = agent.id;
+    } else {
+      readonlyAgentId.value = agent.id;
+      showReadonly.value = true;
+    }
+    return;
+  }
   if (agent.type === 'workflow') { openCanvas(agent.id); return; }
   if (wide.value) { detailAgentId.value = agent.id; return; }
   editAgent(agent);
 }
 
+async function toggleAgentHidden(agent: Agent) {
+  const nextHidden = !agent.hidden;
+  try {
+    await store.setAgentHidden(agent.id, nextHidden);
+    const leavesCurrentList =
+      (nextHidden && selectedCategory.value !== '__hidden__')
+      || (!nextHidden && selectedCategory.value === '__hidden__');
+    if (detailAgentId.value === agent.id && leavesCurrentList) detailAgentId.value = '';
+    if (readonlyAgentId.value === agent.id && leavesCurrentList) showReadonly.value = false;
+    ElMessage.success(nextHidden ? '已隐藏' : '已恢复显示');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '设置失败');
+  }
+}
+
 async function remove(agent: Agent) {
+  if (!canManageAgent(agent)) return;
   await ElMessageBox.confirm(`确定删除智能体「${agent.name}」？此操作不可恢复。`, '确认删除', {
     type: 'warning',
     confirmButtonClass: 'yz-confirm-danger',
@@ -645,6 +1002,17 @@ async function remove(agent: Agent) {
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
   gap: 20px;
 }
+.hidden-market-toggle { margin-top: 10px; }
+.hidden-market-toggle .el-button { padding-left: 0; }
+.marketplace-grid :deep(.is-hidden-channel) { opacity: .64; }
+.hub-items-wrap { min-height: 220px; }
+.hub-empty { padding: 36px 0; }
+.push-empty { margin-top: 8px; font-size: 12px; color: var(--color-text-secondary); }
+.market-version-list { display: flex; flex-direction: column; gap: 8px; }
+.market-version-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--color-border-light); border-radius: 8px; }
+.market-version-row > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.market-version-row strong { color: var(--color-text); }
+.market-version-row span, .market-version-row time { color: var(--color-text-secondary); font-size: 12px; }
 .connect-dot {
   display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0;
 }
@@ -737,6 +1105,7 @@ async function remove(agent: Agent) {
   border-color: var(--glass-border-strong);
 }
 .agent-card.is-default { border-color: rgba(59, 130, 246, 0.25); }
+.agent-card.is-hidden { opacity: 0.72; }
 .agent-card-head { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
 .agent-avatar {
   width: 48px; height: 48px; border-radius: 12px;
@@ -753,10 +1122,18 @@ async function remove(agent: Agent) {
   display: flex; align-items: center; gap: 4px;
 }
 .agent-name .lock-icon { font-size: 12px; color: var(--color-text-secondary); }
-.agent-desc { font-size: 12px; color: var(--color-text-secondary); margin: 4px 0 0; line-height: 1.4; }
-.agent-meta { display: flex; align-items: center; gap: 6px; margin: 12px 0 8px; flex-wrap: wrap; }
+.agent-desc {
+  font-size: 12px; color: var(--color-text-secondary); margin: 4px 0 0; line-height: 1.4;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.agent-meta { display: flex; align-items: center; gap: 5px; margin: 9px 0 7px; flex-wrap: wrap; }
 .agent-time { font-size: 11px; color: var(--color-text-secondary); margin-left: auto; }
-.agent-actions { display: flex; flex-wrap: wrap; gap: 4px; border-top: 1px solid var(--color-border-light); padding-top: 8px; }
+.agent-actions {
+  display: flex; flex-wrap: nowrap; gap: 2px; overflow-x: auto;
+  border-top: 1px solid var(--color-border-light); padding-top: 6px;
+  scrollbar-width: none;
+}
+.agent-actions::-webkit-scrollbar { display: none; }
 .agent-actions .el-button + .el-button { margin-left: 0; }
 
 /* ===== 远程工具条 ===== */
@@ -765,7 +1142,14 @@ async function remove(agent: Agent) {
 
 @media (max-width: 767px) {
   .marketplace-grid, .agent-grid { grid-template-columns: 1fr; gap: 12px; }
-  .agents-layout { flex-direction: column; gap: 10px; height: auto; padding: 0 16px 16px; }
+  .agents-layout {
+    flex-direction: column;
+    gap: 8px;
+    height: 100%;
+    min-height: 0;
+    padding: 0 8px;
+    overflow: hidden;
+  }
   .cat-sidebar {
     width: 100%;
     height: auto;
@@ -794,11 +1178,27 @@ async function remove(agent: Agent) {
     background: var(--color-surface);
     white-space: nowrap;
   }
-  .agents-content { height: auto; }
-  .agents-scroll { overflow: visible; }
+  .agents-content { flex: 1; height: auto; min-height: 0; }
+  .agents-scroll {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 2px 76px;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
   .sub-header { flex-wrap: wrap; gap: 10px; }
   .sub-header-info { width: 100%; }
-  .agent-actions { flex-wrap: wrap; }
+  .agent-card :deep(.el-card__body) { padding: 12px; }
+  .agent-card-head { gap: 10px; }
+  .agent-avatar { width: 42px; height: 42px; border-radius: 10px; }
+  .agent-name { font-size: 14px; }
+  .agent-meta { margin: 7px 0 5px; }
+  .agent-actions { gap: 0; padding-top: 5px; }
+  .agent-actions .el-button {
+    min-height: 36px; margin: 0; padding: 0 7px; font-size: 12px; flex: 0 0 auto;
+  }
 }
 
 </style>

@@ -114,6 +114,9 @@ export const AGENT_AVATAR_IMAGE_BY_ID: Record<string, string> = {
   // 短剧 / 剪辑
   a_builtin_storyboard_agent: 'img:tech-storyboard',
   a_builtin_clip_agent: 'img:tech-clip',
+  // 多媒体工作室：制作人主智能体 + AI 导演专家
+  a_builtin_media_producer: 'img:tech-workflow',
+  a_builtin_ai_director: 'img:tech-storyboard',
   // 发布
   a_builtin_publish_agent: 'img:tech-publish',
   // 多语翻译
@@ -122,6 +125,9 @@ export const AGENT_AVATAR_IMAGE_BY_ID: Record<string, string> = {
   a_builtin_business_agent: 'img:tech-shop',
   // 抖音运营
   a_builtin_douyin_agent: 'img:tech-phone',
+  // 言智客服 / 销售智能体
+  a_builtin_yanzhi_service_agent: 'img:tech-general',
+  a_builtin_yanzhi_sales_agent: 'img:tech-shop',
   // 小说 / 推文 / 脚本 / 有声小说 / 配音
   a_builtin_novel_agent: 'img:tech-novel',
   a_builtin_novel_tuiwen_agent: 'img:tech-tuiwen',

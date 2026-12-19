@@ -160,11 +160,13 @@
         </template>
       </el-dropdown>
       <el-dropdown v-if="isMobile && authStore.isLoggedIn" trigger="click">
-        <span class="mobile-user-avatar">{{ authStore.user?.username?.slice(0, 1) || 'U' }}</span>
+        <span class="mobile-user-avatar" :title="userIdentityTitle(authStore.user)">{{ userAvatarLabel(authStore.user) }}</span>
         <template #dropdown>
           <el-dropdown-menu>
             <div class="user-dropdown-header">
-              <span class="user-dropdown-name">{{ authStore.user?.username }}</span>
+              <span class="user-dropdown-name">
+                {{ userDisplayName(authStore.user) }}<template v-if="authStore.user?.displayName && authStore.user?.username && authStore.user.displayName !== authStore.user.username"> · {{ authStore.user.username }}</template>
+              </span>
             </div>
             <el-dropdown-item v-if="isNetworkEdition" @click="openFeedbackDialog()">
               <el-icon><Message /></el-icon>
@@ -217,6 +219,7 @@ import { isLocalClient } from '../../api/client';
 import ChatFilePanel from './ChatFilePanel.vue';
 import MobileModeSwitch from '../MobileModeSwitch.vue';
 import WorkspaceModeSwitch from '../workbench/WorkspaceModeSwitch.vue';
+import { userAvatarLabel, userDisplayName, userIdentityTitle } from '../../utils/userIdentity';
 
 const {
   drawerOpen, currentConv, store, isMobile, authStore,

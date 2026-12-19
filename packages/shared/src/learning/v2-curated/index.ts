@@ -29,6 +29,10 @@ import { HUMANITIES_CURATED_PLANS } from './humanities.js';
 import { JAPANESE_CURATED_PLANS } from './japanese.js';
 import { JAPANESE_REMAINING_CURATED_PLANS } from './japanese-remaining.js';
 import { MEDICINE_CURATED_PLANS } from '../medicine.js';
+import { HANDBUILD_LLM_CURATED_PLANS } from '../handbuild-llm.js';
+import { ROBOT_CURATED_PLANS } from '../handbuild-robot.js';
+import { PCB_CURATED_PLANS } from '../pcb-design.js';
+import { HOME_CURATED_PLANS } from '../home-automation.js';
 import { PHYSICS_CURATED_PLANS } from './physics.js';
 import { PARTY_REMAINING_CURATED_PLANS } from './party-remaining.js';
 import { POLITICS_REMAINING_CURATED_PLANS } from './politics-remaining.js';
@@ -82,6 +86,10 @@ const BASE_LEARNING_V2_CURATED_PLANS: CuratedCoursePlanMap = {
   ...JAPANESE_CURATED_PLANS,
   ...JAPANESE_REMAINING_CURATED_PLANS,
   ...MEDICINE_CURATED_PLANS,
+  ...HANDBUILD_LLM_CURATED_PLANS,
+  ...ROBOT_CURATED_PLANS,
+  ...PCB_CURATED_PLANS,
+  ...HOME_CURATED_PLANS,
   ...SECURITY_CURATED_PLANS,
   ...SOCIAL_SCIENCE_REMAINING_CURATED_PLANS,
   ...ZHOUYI_CURATED_PLANS,

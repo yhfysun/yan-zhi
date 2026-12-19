@@ -2,7 +2,7 @@
 import { createApp, nextTick, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPinia } from 'pinia';
-import { PROGRAMMING_PROJECTS } from '@yan-zhi/shared';
+import { PROGRAMMING_PROJECTS } from '@yan-zhi/shared/learning/v2';
 import ProgrammingEnvironmentPanel from './ProgrammingEnvironmentPanel.vue';
 
 const apiState = vi.hoisted(() => ({

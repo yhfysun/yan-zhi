@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
 import crypto from 'node:crypto';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, getAuthMode } from '../auth.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 import { db } from '../db.js';
 import { getToolRegistry, getApiToolRegistry } from '@yan-zhi/core';
@@ -12,7 +12,7 @@ import { requestExecutionProfile } from '../services/request-provenance.js';
 import { runOcr } from '../services/ocr.js';
 import { loadModelRow } from '../services/model-row.js';
 import { chatViaRow } from '../services/llm-call.js';
-import { canPublishShared } from '../services/platform-share.js';
+import { userIsSuperAdmin } from '../rbac.js';
 import {
   desktopDeviceCapabilities,
   desktopDeviceConnectionId,
@@ -26,11 +26,15 @@ const logger = createLogger('tools');
 const router = Router();
 router.use(authMiddleware);
 
+function canPublishOfficial(userId: string): boolean {
+  return getAuthMode() === 'guest' || userIsSuperAdmin(userId);
+}
+
 // GET /api/tools
 router.get('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
-  // 可见 = 自己的 ∪ 共享（is_public=1，管理员统一创建授权大家用）
-  const rows = db.prepare(`SELECT * FROM custom_tool WHERE user_id = ? OR is_public = 1 OR ${aclExistsSql('tool', 'custom_tool.id')}
+  // 可见 = 自己的 ∪ ACL 授权；商城共享条目需拉取为本地副本
+  const rows = db.prepare(`SELECT * FROM custom_tool WHERE user_id = ? OR ${aclExistsSql('tool', 'custom_tool.id')}
     ORDER BY created_at DESC`).all(userId, userId, userId, userId);
   res.json({ data: rows.map((r: any) => ({ ...r, shared: !!(r.is_public && r.user_id !== userId) })) });
 });
@@ -39,6 +43,10 @@ router.get('/', (req: Request, res: Response) => {
 router.post('/', (req: Request, res: Response) => {
   const userId = req.user!.userId;
   const { name, description, category, inputSchema, outputSchema, runtime, entry, code, dependencies, timeout, env } = req.body || {};
+  if (req.body?.isPublic && !canPublishOfficial(userId)) {
+    res.status(403).json({ error: '官方默认工具商城只有超级管理员可以维护', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
   if (!name || !inputSchema || !code || !entry) {
     res.status(400).json({ error: 'name, inputSchema, code, entry 为必填项' }); return;
   }
@@ -81,10 +89,10 @@ router.patch('/:id', (req: Request, res: Response) => {
   if (req.body.enabled !== undefined) { sets.push('enabled = ?'); vals.push(req.body.enabled ? 1 : 0); }
   if (req.body.timeout !== undefined) { sets.push('timeout = ?'); vals.push(req.body.timeout); }
   if (req.body.dependencies !== undefined) { sets.push('dependencies_json = ?'); vals.push(JSON.stringify(req.body.dependencies)); }
-  // 共享授权收口：multi 模式下把工具设为公共需 share.tool.publish 权限
+  // 官方默认商城只有超级管理员可以写入。
   if (req.body.isPublic !== undefined) {
-    if (req.body.isPublic && !canPublishShared('tool', userId)) {
-      res.status(403).json({ error: '共享工具需要管理员授权（share.tool.publish）', code: 'FORBIDDEN' });
+    if (req.body.isPublic && !canPublishOfficial(userId)) {
+      res.status(403).json({ error: '官方默认工具商城只有超级管理员可以维护', code: 'SUPER_ADMIN_REQUIRED' });
       return;
     }
     sets.push('is_public = ?'); vals.push(req.body.isPublic ? 1 : 0);

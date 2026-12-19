@@ -333,7 +333,7 @@ describe('移动端输入框：工具条精简 + 可展开', () => {
     expect(INPUT, '未定义 inputPlaceholder').toMatch(/const inputPlaceholder = computed/);
     // 移动端分支必须是短文案
     expect(INPUT, '移动端占位文案仍是长串（会被裁切）')
-      .toMatch(/if\s*\(isMobileShell\.value\)\s*return\s+isCodeMode\s*\?\s*'[^']{0,12}…'/);
+      .toMatch(/if\s*\(isMobileShell\.value\)\s*return\s+isCodeMode\s*\?\s*'[^']{0,16}'\s*:\s*'[^']{0,16}'/);
     // 桌面端长文案保留
     expect(INPUT, '桌面端占位文案被误删').toMatch(/Enter 发送，Shift\+Enter 换行/);
   });

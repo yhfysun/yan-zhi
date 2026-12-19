@@ -2,12 +2,26 @@
 // 交互口径：一条 assistant 消息 = 一次 LLM 调用（tokens 已在该消息上累计）。
 // 支持跨用户查看（管理视角）；本地桌面单用户（guest）即为本人全部数据。
 import { Router, Request, Response } from 'express';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, getAuthMode } from '../auth.js';
 import { db } from '../db.js';
 import { hydrateSnapshot } from '../services/context-snapshot.js';
+import { userIsAdmin, userIsSuperAdmin } from '../rbac.js';
 
 const router = Router();
 router.use(authMiddleware);
+
+function canViewAllLogs(userId: string): boolean {
+  return getAuthMode() === 'guest' || userIsSuperAdmin(userId) || userIsAdmin(userId);
+}
+
+/** 全局 LLM 日志含跨用户内容，只允许平台管理员查看；普通成员/Chat 轨迹只可看自己的消息。 */
+function requireAdminLogs(req: Request, res: Response, next: () => void): void {
+  if (canViewAllLogs(req.user!.userId)) {
+    next();
+    return;
+  }
+  res.status(403).json({ error: '只有平台管理员可以查看全局日志', code: 'ADMIN_REQUIRED' });
+}
 
 const PAGE_SIZE = 50;
 
@@ -98,7 +112,7 @@ function enrichRow(r: Row): Row {
 }
 
 // GET /api/llm/logs  交互明细分页
-router.get('/logs', (req: Request, res: Response) => {
+router.get('/logs', requireAdminLogs, (req: Request, res: Response) => {
   const { userId, conversationId, modelId, keyword, from, to, subAgent } = (req.query || {}) as any;
   const limit = Math.min(parseInt(req.query.limit as string) || PAGE_SIZE, 200);
   const offset = parseInt(req.query.offset as string) || 0;
@@ -110,7 +124,7 @@ router.get('/logs', (req: Request, res: Response) => {
 });
 
 // GET /api/llm/logs/options  筛选选项（用户/会话/模型）
-router.get('/logs/options', (_req: Request, res: Response) => {
+router.get('/logs/options', requireAdminLogs, (_req: Request, res: Response) => {
   const users = db.prepare(`
     SELECT u.id, u.username, COUNT(m.id) AS cnt
     FROM user u LEFT JOIN message m ON m.user_id = u.id AND m.role = 'assistant'
@@ -138,7 +152,7 @@ router.get('/logs/options', (_req: Request, res: Response) => {
 });
 
 // GET /api/llm/logs/stats  聚合统计（by=user|conversation|model）
-router.get('/logs/stats', (req: Request, res: Response) => {
+router.get('/logs/stats', requireAdminLogs, (req: Request, res: Response) => {
   const by = (req.query.by as string) || 'user';
   const { userId, conversationId, modelId, from, to } = (req.query || {}) as any;
   const { where, args } = buildWhere(userId, conversationId, modelId, undefined, from && Number(from), to && Number(to), undefined);
@@ -175,7 +189,7 @@ router.get('/logs/stats', (req: Request, res: Response) => {
 });
 
 // GET /api/llm/logs/overview  顶部汇总
-router.get('/logs/overview', (req: Request, res: Response) => {
+router.get('/logs/overview', requireAdminLogs, (req: Request, res: Response) => {
   const { userId, conversationId, modelId, from, to } = (req.query || {}) as any;
   const { where, args } = buildWhere(userId, conversationId, modelId, undefined, from && Number(from), to && Number(to), undefined);
   const row = db.prepare(`
@@ -193,6 +207,10 @@ router.get('/logs/:id/detail', (req: Request, res: Response) => {
   const id = req.params.id;
   const row = db.prepare(`${SELECT} WHERE m.id = ?`).get(id) as unknown as Row | undefined;
   if (!row) { res.status(404).json({ error: '记录不存在' }); return; }
+  if (!canViewAllLogs(req.user!.userId) && row.user_id !== req.user!.userId) {
+    res.status(403).json({ error: '无权查看该消息', code: 'FORBIDDEN' });
+    return;
+  }
   const enriched = enrichRow(row);
   let toolCalls: any[] = [];
   try { toolCalls = JSON.parse(row.tool_calls_json || '[]'); } catch {}
@@ -298,15 +316,19 @@ router.get('/trajectory', (req: Request, res: Response) => {
 
   // 会话元信息
   const conv = db.prepare(`
-    SELECT c.id, c.title, u.username,
+    SELECT c.id, c.title, c.user_id, u.username,
       COALESCE(mo.alias, mo.model_id) AS model_alias, mo.model_id AS model_name, p.name AS platform_name
     FROM conversation c
     LEFT JOIN user u ON u.id = c.user_id
     LEFT JOIN model mo ON mo.id = c.model_id
     LEFT JOIN platform p ON p.id = c.platform_id
     WHERE c.id = ?
-  `).get(conversationId) as { id: string; title: string; username?: string; model_alias?: string; model_name?: string; platform_name?: string } | undefined;
+  `).get(conversationId) as { id: string; title: string; user_id?: string; username?: string; model_alias?: string; model_name?: string; platform_name?: string } | undefined;
   if (!conv) { res.status(404).json({ error: '会话不存在' }); return; }
+  if (!canViewAllLogs(req.user!.userId) && conv.user_id !== req.user!.userId) {
+    res.status(403).json({ error: '无权查看该会话轨迹', code: 'FORBIDDEN' });
+    return;
+  }
 
   const totalRow = db.prepare(
     `SELECT COUNT(*) AS c FROM message WHERE conversation_id = ?`,
@@ -433,6 +455,12 @@ router.get('/trajectory', (req: Request, res: Response) => {
 router.get('/trajectory/summary', (req: Request, res: Response) => {
   const conversationId = req.query.conversationId as string;
   if (!conversationId) { res.status(400).json({ error: '缺少 conversationId' }); return; }
+  const conv = db.prepare('SELECT user_id FROM conversation WHERE id = ?').get(conversationId) as { user_id?: string } | undefined;
+  if (!conv) { res.status(404).json({ error: '会话不存在' }); return; }
+  if (!canViewAllLogs(req.user!.userId) && conv.user_id !== req.user!.userId) {
+    res.status(403).json({ error: '无权查看该会话轨迹', code: 'FORBIDDEN' });
+    return;
+  }
 
   const agg = db.prepare(`
     SELECT
@@ -486,14 +514,21 @@ router.get('/trajectory/summary', (req: Request, res: Response) => {
 
 // GET /api/llm/logs/message/:id/content  按需取单条消息全文（轨迹里被截断的工具结果/参数展开时用）
 router.get('/logs/message/:id/content', (req: Request, res: Response) => {
-  const row = db.prepare('SELECT id, role, content FROM message WHERE id = ?').get(req.params.id) as
-    | { id: string; role: string; content: string | null } | undefined;
+  const row = db.prepare(
+    `SELECT m.id, m.role, m.content, COALESCE(m.user_id, c.user_id) AS owner_user_id
+     FROM message m LEFT JOIN conversation c ON c.id = m.conversation_id WHERE m.id = ?`,
+  ).get(req.params.id) as
+    | { id: string; role: string; content: string | null; owner_user_id?: string } | undefined;
   if (!row) { res.status(404).json({ error: '消息不存在' }); return; }
+  if (!canViewAllLogs(req.user!.userId) && row.owner_user_id !== req.user!.userId) {
+    res.status(403).json({ error: '无权查看该消息', code: 'FORBIDDEN' });
+    return;
+  }
   res.json({ data: { id: row.id, role: row.role, content: row.content ?? '' } });
 });
 
 // GET /api/llm/logs/conversations  会话级列表（轨迹视图下钻入口）
-router.get('/logs/conversations', (req: Request, res: Response) => {
+router.get('/logs/conversations', requireAdminLogs, (req: Request, res: Response) => {
   const { userId, keyword } = (req.query || {}) as any;
   const limit = Math.min(parseInt(req.query.limit as string) || 100, 500);
   const offset = Math.max(parseInt(req.query.offset as string) || 0, 0);

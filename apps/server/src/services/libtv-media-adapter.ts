@@ -693,7 +693,7 @@ export function createLibtvMediaAdapter(deps: LibtvAdapterDeps = {}) {
     }
     const created = await callJson(serverId, userKey, 'create_project', [
       { names: ['name', 'title'], value: ctx.projectTitle || '言智导演项目' },
-      { names: ['description', 'summary'], value: '由言智 AI 导演创建' },
+      { names: ['description', 'summary'], value: '由言智多媒体工作室创建' },
     ]);
     const projectId = firstStringByKeys(created, ['projectId', 'project_id', 'id'])?.value;
     if (!projectId) throw new Error('LibTV create_project 未返回项目 ID，已停止提交');

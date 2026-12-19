@@ -8,10 +8,12 @@
     <div class="auth-card" :class="{ 'is-register': !isLogin && step !== 'changePwd' }">
       <div class="auth-inner">
       <div class="auth-header">
+        <div v-if="isLogin && step !== 'changePwd'" class="auth-logo">
+          <img :src="brandLogo" :alt="branding?.name || '言智'" draggable="false" />
+        </div>
         <div v-if="isLogin && showTenantBrandLine" class="tenant-brand-line">
           <div>
             <strong>{{ branding?.name || '选择企业' }}</strong>
-            <small>{{ branding?.slug ? `/${branding.slug}/login` : '不选则按账号自动识别' }}</small>
           </div>
           <button
             v-if="isLogin && step !== 'changePwd' && canSwitchTenant"
@@ -24,7 +26,7 @@
         </div>
         <template v-if="!isElectron && step !== 'changePwd'">
           <h2>{{ isLogin ? (branding?.loginTitle || (showTenantBrandLine ? '登录企业' : '登录言智')) : '注册企业成员' }}</h2>
-          <p>{{ isLogin ? (branding?.loginSubtitle || (branding?.slug ? '使用企业账号登录，进入当前企业' : '输入账号和密码，登录到当前言智实例')) : '创建账号以使用当前企业' }}</p>
+          <p v-if="isLogin ? !!branding?.loginSubtitle : true">{{ isLogin ? branding?.loginSubtitle : '创建账号以使用当前企业' }}</p>
         </template>
         <template v-else-if="step === 'changePwd'">
           <h2>设置新密码</h2>
@@ -38,8 +40,22 @@
       </div>
 
       <div class="auth-body">
-      <div v-if="isLogin && step !== 'changePwd'" class="auth-logo auth-logo--body">
-        <img :src="brandLogo" :alt="branding?.name || '言智'" draggable="false" />
+      <div v-if="isLogin && step !== 'changePwd' && demoAccounts.length" class="demo-login-picker">
+        <span class="demo-login-label">体验账号</span>
+        <el-select
+          v-model="selectedDemoKey"
+          size="large"
+          placeholder="选择账号，自动填入"
+          style="width: 100%"
+          @change="applyDemoAccount"
+        >
+          <el-option
+            v-for="account in demoAccounts"
+            :key="account.key"
+            :label="`${account.label} · ${account.username}`"
+            :value="account.key"
+          />
+        </el-select>
       </div>
       <!-- 二段式步骤指示（第二步改密时显示）：登录验证 ✓ → 设置密码 -->
       <div v-if="step === 'changePwd'" class="step-indicator" aria-label="进度">
@@ -65,10 +81,7 @@
             @change="applyEnterpriseSelection"
           >
             <el-option label="按账号自动识别" value="">
-              <div class="tenant-option">
-                <span>按账号自动识别</span>
-                <small>登录后自动进入账号所属企业</small>
-              </div>
+              <div class="tenant-option"><span>按账号自动识别</span></div>
             </el-option>
             <el-option
               v-for="workspace in workspaceOptions"
@@ -76,10 +89,7 @@
               :label="workspace.name"
               :value="workspace.slug"
             >
-              <div class="tenant-option">
-                <span>{{ workspace.name }}</span>
-                <small>/{{ workspace.slug }}/login</small>
-              </div>
+              <div class="tenant-option"><span>{{ workspace.name }}</span></div>
             </el-option>
           </el-select>
         </el-form-item>
@@ -293,6 +303,15 @@ const showServerBase = isShellMode;
 const authReady = ref(false);
 const oidcEnabled = ref(false);
 const oidcError = ref('');
+type DemoAccountOption = {
+  key: string;
+  label: string;
+  username: string;
+  password: string;
+  workspaceName: string;
+};
+const demoAccounts = ref<DemoAccountOption[]>([]);
+const selectedDemoKey = ref('');
 const branding = ref<WorkspaceBranding | null>(null);
 const brandLogo = computed(() => resolveWorkspaceAssetUrl(branding.value?.logoUrl) || defaultLogo);
 const enterpriseCode = ref('');
@@ -434,6 +453,19 @@ onMounted(async () => {
   }
   authReady.value = true;
   try {
+    const demo = await api.get<{ accounts: DemoAccountOption[] }>('/promo/demo-accounts');
+    if ('data' in demo) {
+      demoAccounts.value = demo.data?.accounts || [];
+      const requested = String(router.currentRoute.value.query.demo || '').trim();
+      if (requested) {
+        const account = demoAccounts.value.find((item) => item.key === requested || item.username === requested);
+        if (account) applyDemoAccount(account.key);
+      }
+    }
+  } catch {
+    /* 体验账号接口不可用时不阻塞正常登录 */
+  }
+  try {
     const r = await api.get<{ enabled: boolean }>('/auth/oidc/config');
     if ('data' in r) oidcEnabled.value = !!r.data?.enabled;
   } catch {
@@ -492,6 +524,17 @@ function saveServerBase() {
 function goBack() {
   if (window.history.length > 1) router.back();
   else router.replace('/chat');
+}
+
+function applyDemoAccount(key: string) {
+  const account = demoAccounts.value.find((item) => item.key === key);
+  if (!account) return;
+  isLogin.value = true;
+  step.value = 'account';
+  selectedDemoKey.value = account.key;
+  username.value = account.username;
+  password.value = account.password;
+  authStore.error = '';
 }
 
 const isLogin = ref(true);
@@ -758,9 +801,13 @@ async function submit() {
 @media (max-width: 767px) {
   .auth-page { padding: 0; }
   .auth-card {
-    max-width: none; border-radius: 0; padding: 32px 20px;
+    max-width: none; border-radius: 0; padding: 58px 20px 28px;
     min-height: 100vh; min-height: 100dvh; box-shadow: none; border: none;
   }
+  .auth-header { margin-bottom: 22px; }
+  .auth-header h2 { font-size: 26px; }
+  .auth-logo { width: 40px; height: 40px; margin-bottom: 10px; }
+  .auth-logo img { width: 40px; height: 40px; }
 }
 
 /* 登录页输入/告警在深色场景里使用发光玻璃；只影响 auth-page 而不改全局皮肤。 */
@@ -801,7 +848,7 @@ async function submit() {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.auth-header { text-align: center; margin-bottom: 32px; }
+.auth-header { text-align: center; margin-bottom: 26px; }
 
 .tenant-brand-line {
   display: flex;
@@ -816,19 +863,13 @@ async function submit() {
   text-align: left;
 }
 .tenant-brand-line > div { min-width: 0; }
-.tenant-brand-line strong,
-.tenant-brand-line small { display: block; }
+.tenant-brand-line strong { display: block; }
 .tenant-brand-line strong {
   overflow: hidden;
   color: var(--auth-ink);
   font-size: 13px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.tenant-brand-line small {
-  margin-top: 2px;
-  color: var(--auth-ink-muted);
-  font-size: 10px;
 }
 .tenant-switch-btn {
   flex: none;
@@ -844,26 +885,30 @@ async function submit() {
   cursor: pointer;
 }
 .tenant-select { width: 100%; }
-.tenant-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; }
-.tenant-option small { color: var(--color-text-tertiary); font-size: 11px; }
+.tenant-option { display: flex; align-items: center; width: 100%; }
 
 .auth-logo {
-  width: 64px; height: 64px;
+  width: 44px; height: 44px;
   display: inline-flex; align-items: center; justify-content: center;
-  margin-bottom: 18px;
-  filter: drop-shadow(0 0 22px color-mix(in srgb, var(--auth-accent) 38%, transparent));
-}
-.auth-logo--body {
-  width: 96px;
-  height: 96px;
-  margin: 0 auto -16px;
-  flex: none;
-  transform: translateY(-70px);
+  margin: 0 auto 12px;
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--auth-accent) 24%, transparent));
 }
 .auth-logo img {
-  width: 80px; height: 80px;
+  width: 44px; height: 44px;
   object-fit: contain;
   display: block;
+}
+.demo-login-picker {
+  width: 100%;
+  max-width: 360px;
+  margin: 0 auto 18px;
+}
+.demo-login-label {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--auth-ink);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .auth-header h2 {

@@ -16,6 +16,8 @@ import { authMiddleware } from '../auth.js';
 import { db } from '../db.js';
 import { requestExecutionProfile } from '../services/request-provenance.js';
 import { assertSafeOutboundUrl, fetchOutbound } from '../services/outbound-url.js';
+import { getWorkspaceContext } from '../services/enterprise-workspace.js';
+import { userIsSuperAdmin } from '../rbac.js';
 
 export interface MarketplaceSourcesOptions {
   /** remote_marketplace.type 过滤值 */
@@ -139,12 +141,23 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
   const router = Router();
   router.use(authMiddleware);
 
+  function canManageSources(req: Request): boolean {
+    const userId = req.user!.userId;
+    if (userIsSuperAdmin(userId)) return true;
+    const ctx = getWorkspaceContext(userId, String(req.headers['x-yz-workspace'] || '').trim());
+    return !!ctx?.isTenantAdmin;
+  }
+
   router.get('/', (req: Request, res: Response) => {
     const rows = db.prepare(`SELECT id, name, base_url, auth_type, enabled, created_at FROM remote_marketplace WHERE user_id = ? AND type='${type}' ORDER BY created_at DESC`).all(req.user!.userId);
     res.json({ data: rows });
   });
 
   router.post('/', async (req: Request, res: Response) => {
+    if (!canManageSources(req)) {
+      res.status(403).json({ error: '只有企业管理员可以添加远程商城', code: 'TENANT_ADMIN_REQUIRED' });
+      return;
+    }
     const { name, baseUrl, authType, authConfig } = req.body || {};
     if (!name || !baseUrl) { res.status(400).json({ error: 'name, baseUrl 为必填项' }); return; }
     try {
@@ -159,6 +172,10 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
   });
 
   router.patch('/:id', async (req: Request, res: Response) => {
+    if (!canManageSources(req)) {
+      res.status(403).json({ error: '只有企业管理员可以修改远程商城', code: 'TENANT_ADMIN_REQUIRED' });
+      return;
+    }
     const e = db.prepare(`SELECT * FROM remote_marketplace WHERE id = ? AND user_id = ? AND type='${type}'`).get(req.params.id, req.user!.userId) as any;
     if (!e) { res.status(404).json({ error: '远程源不存在' }); return; }
     if (req.body.baseUrl !== undefined) {
@@ -182,6 +199,10 @@ export function createMarketplaceSourcesRouter(opts: MarketplaceSourcesOptions):
   });
 
   router.delete('/:id', (req: Request, res: Response) => {
+    if (!canManageSources(req)) {
+      res.status(403).json({ error: '只有企业管理员可以删除远程商城', code: 'TENANT_ADMIN_REQUIRED' });
+      return;
+    }
     if (!db.prepare(`SELECT id FROM remote_marketplace WHERE id = ? AND user_id = ? AND type='${type}'`).get(req.params.id, req.user!.userId)) { res.status(404).json({ error: '远程源不存在' }); return; }
     db.prepare('DELETE FROM marketplace_cache WHERE remote_id = ?').run(req.params.id);
     db.prepare('DELETE FROM remote_marketplace WHERE id = ?').run(req.params.id);

@@ -120,8 +120,14 @@ const collapsed = ref<Set<string> | null>(readStored());
 /** AppMode → 智能体分组 mode */
 const activeGroup = computed(() => (activeMode.value === 'wf' ? 'workflow' : activeMode.value));
 const searching = computed(() => !!query.value.trim());
-const autoAgentId = computed(() => fallbackAgentForMode(activeMode.value));
-const autoAgent = computed(() => agentStore.agents.find((agent) => agent.id === autoAgentId.value));
+const autoAgentId = computed(() => {
+  const preferred = fallbackAgentForMode(activeMode.value);
+  if (agentStore.chatAgents.some((agent) => agent.id === preferred)) return preferred;
+  return agentStore.chatAgents.find((agent) =>
+    String((agent.config as Record<string, unknown> | undefined)?.mode || 'office') === activeGroup.value,
+  )?.id || agentStore.selectedAgent?.id || '';
+});
+const autoAgent = computed(() => agentStore.chatAgents.find((agent) => agent.id === autoAgentId.value));
 const isModeAuto = computed(() => agentStore.selectedId === autoAgentId.value);
 
 const groups = computed(() => {
@@ -154,7 +160,7 @@ function pick(id: string): void {
   emit('select', id);
 }
 function pickAuto(): void {
-  pick(autoAgentId.value);
+  if (autoAgentId.value) pick(autoAgentId.value);
 }
 function onShow(): void {
   void agentStore.ensureAgents();

@@ -52,10 +52,10 @@
           </div>
 
           <div class="mnav-account">
-            <span class="mnav-avatar">{{ accountInitial }}</span>
+            <span class="mnav-avatar" :title="accountTitle">{{ accountInitial }}</span>
             <span class="mnav-account-copy">
               <strong>{{ accountName }}</strong>
-              <small>{{ authStore.isPersonalEdition ? '本地个人版' : authStore.isLoggedIn ? (authStore.workspace?.name || '企业空间') : '未登录' }}</small>
+              <small>{{ accountMeta }}</small>
             </span>
             <button v-if="authStore.isLoggedIn" type="button" class="mnav-login" @click="logout">
               退出
@@ -92,6 +92,7 @@ import { isLocalClient } from '../api/client';
 import { resolveWorkspaceAssetUrl } from '../api/workspace';
 import { openFeedbackDialog } from '../composables/useFeedbackDialog';
 import { useNetworkEdition } from '../composables/useNetworkEdition';
+import { userAvatarLabel, userDisplayName, userIdentityTitle } from '../utils/userIdentity';
 
 defineProps<{ modelValue: boolean }>();
 
@@ -105,10 +106,18 @@ const { isNetworkEdition } = useNetworkEdition();
 const brandLogo = computed(() => resolveWorkspaceAssetUrl(authStore.workspace?.logoUrl));
 const brandName = computed(() => authStore.workspace?.name || '言智');
 
-const accountName = authStore.isLoggedIn
-  ? authStore.user?.username || '账号'
-  : '本机';
-const accountInitial = accountName.slice(0, 1).toUpperCase();
+const accountName = computed(() => (authStore.isLoggedIn ? userDisplayName(authStore.user) : '本机'));
+const accountInitial = computed(() => (authStore.isLoggedIn ? userAvatarLabel(authStore.user) : '本'));
+const accountTitle = computed(() => (authStore.isLoggedIn ? userIdentityTitle(authStore.user) : '本机'));
+const accountMeta = computed(() => {
+  if (authStore.isPersonalEdition) return '本地个人版';
+  if (!authStore.isLoggedIn) return authStore.authRequired ? '未登录' : '本地模式';
+  const parts: string[] = [];
+  const username = String(authStore.user?.username || '').trim();
+  if (username && username !== accountName.value) parts.push(username);
+  if (authStore.workspace?.name) parts.push(authStore.workspace.name);
+  return parts.join(' · ') || '企业空间';
+});
 
 function close() {
   emit('update:modelValue', false);

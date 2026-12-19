@@ -382,6 +382,7 @@ import {
 } from '../utils/model-pools';
 import { AVATAR_KEY_PREFIX, agentInitial, isKnownAgentIconKey, resolveAgentIcon } from '../utils/agentIcon';
 import { agentAvatarGroups, isKnownAgentAvatarImage, resolveAgentAvatarImageByAgentId } from '../utils/agentAvatarImages';
+import { canManageAgent } from '../utils/agentManageable';
 
 const props = defineProps<{ agent?: Agent | null }>();
 const emit = defineEmits<{
@@ -399,13 +400,14 @@ const skillStore = useSkillStore();
 const toolsStore = useToolsStore();
 
 const isEdit = computed(() => !!props.agent?.id);
+const isManageable = computed(() => !isEdit.value || canManageAgent(props.agent));
 
 // 发布到商城（is_public）的可见/可操作收敛：
 // 行显示 = guest 单机（登录即管理员语义）或 multi 有 share.agent.publish 权限；
 // switch 可操作 = guest 单机 或 multi 有权限（无权限时禁用 + 提示，后端同样 403 兜底）。
-const canPublishAgent = computed(() => !authStore.authRequired || authStore.hasPermission('share.agent.publish'));
+const canPublishAgent = computed(() => !authStore.authRequired || authStore.isSuperAdmin);
 const aclVisible = ref(false);
-const canShareAgent = computed(() => !authStore.authRequired || authStore.hasPermission('share.agent.publish'));
+const canShareAgent = computed(() => !authStore.authRequired || authStore.isSuperAdmin);
 const activeTab = ref('basic');
 const mountTab = ref('tools');
 const runtimeNodes = ref<RuntimeNode[]>([]);
@@ -744,6 +746,7 @@ async function handleReset() {
 }
 
 async function handleSave() {
+  if (!isManageable.value) { ElMessage.warning('该智能体为只读，不能修改'); return; }
   if (!form.value.name?.trim()) { ElMessage.warning('名称必填'); return; }
   // 与锁定模型下拉同源（poolModels），避免两侧清单不一致导致 platformId 取空
   const m = poolModels.value.find((x: any) => x.id === form.value.modelId);
@@ -807,7 +810,8 @@ async function handleSave() {
   emit('saved', savedId);
 }
 async function handleDelete() {
-  if (!props.agent?.id) return; if (props.agent.isDefault) { ElMessage.warning('默认智能体不可删除'); return; }
+  if (!props.agent?.id) return;
+  if (!isManageable.value) { ElMessage.warning('该智能体为只读，不能删除'); return; }
   try { await ElMessageBox.confirm(`删除智能体「${props.agent.name}」？`, '提示', { type: 'warning', confirmButtonClass: 'yz-confirm-danger' }); await agentStore.deleteAgent(props.agent.id); emit('close'); emit('deleted', props.agent.id); ElMessage.success('已删除'); } catch {}
 }
 

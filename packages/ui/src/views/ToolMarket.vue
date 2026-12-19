@@ -114,6 +114,7 @@
                 </el-tooltip>
                 <!-- 定向授权名单（2026-11-01 ACL） -->
                 <el-button v-if="canShareTools" size="small" text type="primary" @click="aclTarget = { id: t.id, name: t.name }; aclVisible = true">授权</el-button>
+                <el-button size="small" text :icon="Upload" @click="openPushTool(t)">推送</el-button>
                 <el-switch
                   v-model="t.enabled"
                   size="small"
@@ -133,21 +134,54 @@
         <McpPanel :key="focusServerId || 'mcp'" :focus-server-id="focusServerId" />
       </el-tab-pane>
 
-      <!-- ===== Tab 5：远程工具商城 ===== -->
-      <el-tab-pane label="远程工具商城" name="remote" lazy>
+      <!-- ===== Tab 5：工具商城 ===== -->
+      <el-tab-pane label="工具商城" name="remote" lazy>
         <!-- 顶层：远程源列表 -->
-        <div v-if="activeSourceId === null">
+        <div v-if="activeSourceId === null && !activeHubChannelId">
           <div class="tab-toolbar">
             <SearchToolbar v-model:query="searchRemoteSource" placeholder="搜索远程源名称或 URL…">
               <template #actions>
-                <el-button type="primary" :icon="Plus" @click="showSourceForm = true" class="fab-add">新增远程商城</el-button>
+                <el-button v-if="canManageRemoteSources" type="primary" :icon="Plus" @click="showSourceForm = true" class="fab-add">新增远程商城</el-button>
               </template>
             </SearchToolbar>
           </div>
 
-          <el-empty v-if="toolsStore.remoteSources.length === 0" description="暂无远程商城，点击右上角按钮添加其他节点" :image-size="80" />
+          <section v-if="visibleChannels.length" class="hub-channel-section">
+            <div class="hub-channel-title">官方与企业工具商城</div>
+            <CardGrid :min-card-width="260" :gap="14">
+              <div
+                v-for="channel in visibleChannels"
+                :key="channel.id"
+                class="market-card hub-market-card"
+                :class="{ 'is-hidden-channel': channel.hidden }"
+                @click="enterHubChannel(channel)"
+              >
+                <div class="market-card-icon"><el-icon :size="28"><Shop /></el-icon></div>
+                <div class="market-card-body">
+                  <div class="market-card-title">
+                    {{ channel.name }}
+                    <el-tag size="small" :type="channel.scope === 'official' ? 'primary' : 'success'" effect="plain">
+                      {{ channel.scope === 'official' ? '官方默认' : '企业商城' }}
+                    </el-tag>
+                    <span class="hub-count">{{ channel.listingCount }}</span>
+                  </div>
+                  <div class="market-card-desc">{{ channel.description || '工具商城' }}</div>
+                </div>
+                <el-button text size="small" :icon="channel.hidden ? View : Hide" @click.stop="toggleChannelHidden(channel)">
+                  {{ channel.hidden ? '恢复' : '隐藏' }}
+                </el-button>
+              </div>
+            </CardGrid>
+          </section>
+          <div v-if="hiddenChannels.length" class="hub-hidden-toggle">
+            <el-button text size="small" @click="showHiddenChannels = !showHiddenChannels">
+              {{ showHiddenChannels ? '收起已隐藏商城' : `显示已隐藏商城（${hiddenChannels.length}）` }}
+            </el-button>
+          </div>
+
+          <el-empty v-if="visibleChannels.length === 0 && toolsStore.remoteSources.length === 0" description="暂无工具商城" :image-size="80" />
           <el-empty v-else-if="filteredRemoteSources.length === 0" :description="emptyDesc(searchRemoteSource, '远程源')" :image-size="80" />
-          <CardGrid v-else :min-card-width="260" :gap="14">
+          <CardGrid v-else-if="filteredRemoteSources.length" :min-card-width="260" :gap="14">
             <div
               v-for="s in filteredRemoteSources"
               :key="s.id"
@@ -166,6 +200,49 @@
           </CardGrid>
         </div>
 
+        <!-- 钻入：官方/企业商城 -->
+        <div v-else-if="activeHubChannelId">
+          <div class="sub-header">
+            <el-button text size="small" @click="activeHubChannelId = ''">
+              <el-icon><ArrowLeft /></el-icon> 返回商城列表
+            </el-button>
+            <div class="sub-header-info">
+              <h3 class="sub-title">{{ activeHubChannel?.name }}</h3>
+              <span class="sub-meta">{{ activeHubChannel?.scope === 'official' ? '官方默认商城' : '企业商城' }}</span>
+            </div>
+          </div>
+          <div v-loading="hubItemsLoading">
+            <div v-if="hiddenHubItems.length" class="hub-hidden-toggle">
+              <el-button text size="small" @click="showHiddenHubItems = !showHiddenHubItems">
+                {{ showHiddenHubItems ? '收起已隐藏条目' : `显示已隐藏条目（${hiddenHubItems.length}）` }}
+              </el-button>
+            </div>
+            <el-empty v-if="!hubItemsLoading && !visibleHubItems.length" description="暂无已上架工具" :image-size="60" />
+            <CardGrid v-else>
+              <GlassCard
+                v-for="item in visibleHubItems"
+                :key="item.id"
+                :title="item.name"
+                :description="item.description || '无描述'"
+              >
+                <template #badge>
+                  <el-tag size="small" type="info">v{{ item.version }}</el-tag>
+                  <el-tag v-if="item.mine" size="small" type="success">我创建的</el-tag>
+                  <el-tag v-if="item.hidden" size="small" type="info">已隐藏</el-tag>
+                </template>
+                <template #foot><span class="stat">{{ item.installs }} 次拉取</span></template>
+                <template #actions>
+                  <el-button size="small" type="primary" :icon="Download" @click="pullHubTool(item)">拉取副本</el-button>
+                  <el-button size="small" text :icon="item.hidden ? View : Hide" @click="toggleHubItemHidden(item)">
+                    {{ item.hidden ? '恢复' : '隐藏' }}
+                  </el-button>
+                  <el-button v-if="item.canManage" size="small" text :icon="Clock" @click="openHubVersions(item)">版本</el-button>
+                </template>
+              </GlassCard>
+            </CardGrid>
+          </div>
+        </div>
+
         <!-- 钻入：远程源详情 -->
         <div v-else>
           <div class="sub-header">
@@ -177,8 +254,8 @@
               <span class="sub-meta url">{{ activeRemoteSource?.base_url }}</span>
             </div>
             <div class="sub-header-actions">
-              <el-button size="small" @click="testSource(activeSourceId)">测试连接</el-button>
-              <el-button size="small" type="danger" @click="delSource(activeSourceId)">删除源</el-button>
+              <el-button size="small" @click="activeSourceId && testSource(activeSourceId)">测试连接</el-button>
+              <el-button v-if="canManageRemoteSources" size="small" type="danger" @click="activeSourceId && delSource(activeSourceId)">删除源</el-button>
             </div>
           </div>
 
@@ -387,6 +464,38 @@
     </el-dialog>
   
     <ResourceAclDialog v-model:visible="aclVisible" type="tool" :id="aclTarget?.id || ''" :name="aclTarget?.name || '工具'" />
+    <el-dialog v-model="showPushTool" title="推送到企业商城" width="460px" destroy-on-close>
+      <el-form label-position="top">
+        <el-form-item label="工具"><el-input :model-value="pushToolTarget?.name || ''" disabled /></el-form-item>
+        <el-form-item label="目标商城">
+          <el-select v-model="pushChannelId" placeholder="选择企业商城" style="width:100%">
+            <el-option v-for="channel in pushChannels" :key="channel.id" :label="channel.name" :value="channel.id" />
+          </el-select>
+        </el-form-item>
+      </el-form>
+      <div v-if="!pushChannels.length" class="push-empty">当前企业还没有可用工具商城，请联系企业管理员创建。</div>
+      <template #footer>
+        <el-button @click="showPushTool = false">取消</el-button>
+        <el-button type="primary" :loading="pushBusy" :disabled="!pushChannelId" @click="submitPushTool">推送</el-button>
+      </template>
+    </el-dialog>
+    <el-dialog v-model="hubVersionsVisible" title="版本记录" width="520px" destroy-on-close>
+      <div v-if="hubVersions.length" class="hub-version-list">
+        <article v-for="version in hubVersions" :key="version.version" class="hub-version-row">
+          <div><strong>v{{ version.version }}</strong><span>{{ version.note || '版本更新' }}</span></div>
+          <time>{{ formatHubVersionTime(version.createdAt) }}</time>
+          <el-button
+            v-if="hubVersionTarget && version.version !== hubVersionTarget.version"
+            text
+            type="primary"
+            size="small"
+            @click="restoreHubVersion(version.version)"
+          >恢复此版本</el-button>
+          <el-tag v-else size="small" type="success">当前版本</el-tag>
+        </article>
+      </div>
+      <el-empty v-else description="暂无版本记录" :image-size="56" />
+    </el-dialog>
   </PageFrame>
 </template>
 
@@ -397,7 +506,7 @@ import { useResizable } from '../composables/useResizable';
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import { useRoute } from 'vue-router';
 import {
-  Plus, ArrowLeft, Cloudy, Close,
+  Plus, ArrowLeft, Cloudy, Close, View, Hide, Download, Upload, OfficeBuilding, Shop, Clock,
 } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useAuthStore } from '../stores';
@@ -409,6 +518,12 @@ import GlassCard from '../components/common/GlassCard.vue';
 import CardGrid from '../components/common/CardGrid.vue';
 import CollapsibleCategory from '../components/common/CollapsibleCategory.vue';
 import SchemaViewer from '../components/common/SchemaViewer.vue';
+import {
+  marketplaceHubApi,
+  type MarketChannel,
+  type MarketListing,
+  type MarketListingVersion,
+} from '../api/marketplace-hub';
 
 // ---- Tab 切换（支持 /mcp 重定向带来的 ?tab=mcp&focus=<id> 深链） ----
 const toolsStore = useToolsStore();
@@ -418,12 +533,38 @@ const aclVisible = ref(false);
 const aclTarget = ref<{ id: string; name: string } | null>(null);
 const canShareTools = computed(() => {
   if (!authStore.authRequired) return true;
-  return authStore.hasPermission('share.tool.publish');
+  return authStore.isSuperAdmin;
 });
 const route = useRoute();
 
 const activeTab = ref<'builtin' | 'research' | 'custom' | 'mcp' | 'remote'>('builtin');
 const focusServerId = ref<string | undefined>(undefined);
+const marketChannels = ref<MarketChannel[]>([]);
+const showHiddenChannels = ref(false);
+const hiddenChannels = computed(() => marketChannels.value.filter((channel) => channel.hidden));
+const visibleChannels = computed(() => showHiddenChannels.value
+  ? marketChannels.value
+  : marketChannels.value.filter((channel) => !channel.hidden));
+const activeHubChannelId = ref('');
+const activeHubChannel = computed(() => marketChannels.value.find((channel) => channel.id === activeHubChannelId.value) || null);
+const hubItems = ref<MarketListing[]>([]);
+const hubItemsLoading = ref(false);
+const showHiddenHubItems = ref(false);
+const hiddenHubItems = computed(() => hubItems.value.filter((item) => item.hidden));
+const visibleHubItems = computed(() => showHiddenHubItems.value
+  ? hubItems.value
+  : hubItems.value.filter((item) => !item.hidden));
+const showPushTool = ref(false);
+const pushToolTarget = ref<CustomToolItem | null>(null);
+const pushChannelId = ref('');
+const pushBusy = ref(false);
+const pushChannels = computed(() => marketChannels.value.filter((channel) =>
+  channel.kind === 'tool' && channel.canSubmit && channel.enabled,
+));
+const hubVersionsVisible = ref(false);
+const hubVersionTarget = ref<MarketListing | null>(null);
+const hubVersions = ref<MarketListingVersion[]>([]);
+const canManageRemoteSources = computed(() => authStore.isSuperAdmin || authStore.isTenantAdmin);
 
 // ---- 分类折叠 ----
 const builtinCollapsed = reactive<Record<string, boolean>>({});
@@ -443,6 +584,7 @@ onMounted(() => {
   toolsStore.loadBuiltinTools();
   toolsStore.loadCustomTools();
   toolsStore.loadRemoteSources();
+  loadMarketChannels();
 });
 
 // ---- 搜索过滤：内置工具 ----
@@ -533,7 +675,87 @@ const filteredRemoteTools = computed(() =>
   )
 );
 
+async function loadMarketChannels() {
+  const result = await marketplaceHubApi.listChannels('tool');
+  if ('error' in result) return;
+  marketChannels.value = result.data.items || [];
+}
+
+async function toggleChannelHidden(channel: MarketChannel) {
+  const result = await marketplaceHubApi.hideChannel(channel.id, !channel.hidden);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  marketChannels.value = marketChannels.value.map((item) => item.id === channel.id ? result.data : item);
+}
+
+async function enterHubChannel(channel: MarketChannel) {
+  activeSourceId.value = null;
+  activeHubChannelId.value = channel.id;
+  hubItemsLoading.value = true;
+  try {
+    const result = await marketplaceHubApi.listItems(channel.id);
+    hubItems.value = 'error' in result ? [] : result.data || [];
+  } finally {
+    hubItemsLoading.value = false;
+  }
+}
+
+async function pullHubTool(item: MarketListing) {
+  const result = await marketplaceHubApi.pull(item.id);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  await toolsStore.loadCustomTools();
+  hubItems.value = hubItems.value.map((row) => row.id === item.id ? { ...row, installs: row.installs + 1 } : row);
+  ElMessage.success(`已拉取到本地：${item.name}`);
+}
+
+async function toggleHubItemHidden(item: MarketListing) {
+  const result = await marketplaceHubApi.hideListing(item.id, !item.hidden);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  hubItems.value = hubItems.value.map((row) => row.id === item.id ? { ...row, hidden: !item.hidden } : row);
+}
+
+async function openHubVersions(item: MarketListing) {
+  hubVersionTarget.value = item;
+  const result = await marketplaceHubApi.listVersions(item.id);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  hubVersions.value = result.data || [];
+  hubVersionsVisible.value = true;
+}
+
+async function restoreHubVersion(versionNo: number) {
+  if (!hubVersionTarget.value) return;
+  const result = await marketplaceHubApi.restoreVersion(hubVersionTarget.value.id, versionNo);
+  if ('error' in result) { ElMessage.error(result.error); return; }
+  hubItems.value = hubItems.value.map((row) => row.id === result.data.id ? result.data : row);
+  await openHubVersions(result.data);
+  ElMessage.success(`已恢复到 v${versionNo}`);
+}
+
+function formatHubVersionTime(ts: number) {
+  return ts ? new Date(ts).toLocaleString('zh-CN', { hour12: false }) : '';
+}
+
+function openPushTool(tool: CustomToolItem) {
+  pushToolTarget.value = tool;
+  pushChannelId.value = pushChannels.value[0]?.id || '';
+  showPushTool.value = true;
+}
+
+async function submitPushTool() {
+  if (!pushToolTarget.value || !pushChannelId.value) return;
+  pushBusy.value = true;
+  try {
+    const result = await marketplaceHubApi.submitItem(pushChannelId.value, 'tool', pushToolTarget.value.id);
+    if ('error' in result) { ElMessage.error(result.error); return; }
+    showPushTool.value = false;
+    await loadMarketChannels();
+    ElMessage.success('已推送到企业商城');
+  } finally {
+    pushBusy.value = false;
+  }
+}
+
 function enterRemoteMarket(s: any) {
+  activeHubChannelId.value = '';
   activeSourceId.value = s.id;
   remoteToolsLoaded.value = false;
   remoteTools.value = [];
@@ -961,6 +1183,19 @@ async function installTool(item: any) {
   font-size: 12px; color: var(--color-text-secondary); margin-top: 2px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+.hub-channel-section { margin-bottom: 16px; }
+.hub-channel-title { margin-bottom: 8px; font-size: 12px; font-weight: 700; color: var(--color-text-secondary); }
+.hub-market-card { cursor: pointer; }
+.hub-market-card.is-hidden-channel { opacity: .64; }
+.hub-count { margin-left: auto; padding: 0 6px; border-radius: 8px; background: var(--color-surface-hover); color: var(--color-text-secondary); font-size: 11px; }
+.hub-hidden-toggle { margin: -6px 0 12px; }
+.hub-hidden-toggle .el-button { padding-left: 0; }
+.push-empty { margin-top: 8px; color: var(--color-text-secondary); font-size: 12px; }
+.hub-version-list { display: flex; flex-direction: column; gap: 8px; }
+.hub-version-row { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border: 1px solid var(--color-border-light); border-radius: 8px; }
+.hub-version-row > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.hub-version-row strong { color: var(--color-text); }
+.hub-version-row span, .hub-version-row time { color: var(--color-text-secondary); font-size: 12px; }
 
 /* ---- 子视图（远程源详情返回头）---- */
 .sub-header {

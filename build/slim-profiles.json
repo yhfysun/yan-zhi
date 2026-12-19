@@ -38,7 +38,7 @@
     },
     "content": {
       "label": "内容创作专版",
-      "desc": "剪辑 + AI 导演 + 小说工作室",
+      "desc": "剪辑 + 多媒体工作室 + 小说工作室",
       "modes": ["office", "clip", "director", "novel"],
       "plugins": ["office-core", "clip-mode", "director-mode", "novel-studio", "skins"]
     }

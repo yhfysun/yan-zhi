@@ -9,7 +9,7 @@ import {
   PROGRAMMING_CURRICULUM_PHASES,
   PROGRAMMING_COURSE_PACKAGES,
   PROGRAMMING_PROJECTS,
-} from '@yan-zhi/shared';
+} from '@yan-zhi/shared/learning/v2';
 
 let app: App | null = null;
 

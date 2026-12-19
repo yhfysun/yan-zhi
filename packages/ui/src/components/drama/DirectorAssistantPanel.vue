@@ -1,14 +1,18 @@
 <template>
-  <aside class="dap" aria-label="上下文副导演">
+  <aside class="dap" aria-label="媒体团队">
     <header class="dap-head">
       <div>
-        <strong>上下文副导演</strong>
-        <span>{{ context ? `正在读取 ${context.shotTitle}` : '选择作品后自动读取上下文' }}</span>
+        <strong>媒体团队</strong>
+        <span>{{ context ? `多媒体制作人 · 当前 ${context.shotTitle}` : 'AI 导演 · 编剧 · 视觉 · 配音 · 剪辑' }}</span>
       </div>
-      <button type="button" class="dap-icon" title="交给导演继续" aria-label="交给导演继续" :disabled="!context" @click="emit('handoff')">
+      <button type="button" class="dap-icon" title="交给 AI 导演继续" aria-label="交给 AI 导演继续" :disabled="!context" @click="emit('handoff')">
         <Sparkles :size="15" />
       </button>
     </header>
+
+    <div class="dap-team" aria-label="工作室团队">
+      <span v-for="role in teamRoles" :key="role" :class="{ 'is-primary': role === '多媒体制作人', 'is-director': role === 'AI 导演' }">{{ role }}</span>
+    </div>
 
     <div v-if="context" class="dap-context">
       <small>当前上下文</small>
@@ -18,7 +22,7 @@
     <div v-else class="dap-context is-empty">
       <small>当前上下文</small>
       <strong>尚未选择镜头</strong>
-      <span>从作品库进入一部短剧后，副导演会跟随当前工位。</span>
+      <span>从作品库进入一部短剧后，AI 导演与媒体团队会跟随当前工位。</span>
     </div>
 
     <div class="dap-suggestions" aria-label="当前镜头建议">
@@ -34,7 +38,7 @@
     <div class="dap-command">
       <button type="button" class="dap-primary" :disabled="!context" @click="emit('handoff')">
         <Sparkles :size="14" />
-        交给导演继续
+        交给 AI 导演继续
       </button>
       <span>{{ context ? `影响范围：${context.shotTitle}` : '先选择当前镜头' }}</span>
     </div>
@@ -46,7 +50,7 @@
             <Sparkles :size="20" />
             <strong>{{ context ? '从当前镜头开始' : '先从作品库选择镜头' }}</strong>
             <span>{{ context
-              ? '可以直接描述修改，或用上方建议把任务交给副导演。'
+              ? '可以直接描述修改，或把任务交给 AI 导演与媒体团队。'
               : '进入短剧项目后，对话会自动带上当前作品、剧集和镜头。' }}</span>
           </div>
         </template>
@@ -73,6 +77,7 @@ const emit = defineEmits<{
 }>();
 
 const chat = useChat();
+const teamRoles = ['多媒体制作人', 'AI 导演', '编剧 / 分镜', '视觉设计', '配音', '剪辑师', '发布'];
 const suggestions = computed(() => {
   const shot = props.context?.shotTitle || '当前镜头';
   return [
@@ -156,6 +161,25 @@ function statusLabel(status: DramaShotStatus): string {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.dap-team {
+  flex: 0 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 8px var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+.dap-team span {
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.dap-team span.is-primary { border-color: color-mix(in srgb, var(--color-primary) 35%, var(--color-border)); color: var(--color-primary); }
+.dap-team span.is-director { color: var(--color-text); font-weight: 600; }
 
 .dap-icon {
   flex: 0 0 auto;

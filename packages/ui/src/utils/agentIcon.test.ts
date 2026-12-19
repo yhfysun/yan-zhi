@@ -30,6 +30,9 @@ const BUILTIN_AGENT_IDS = [
   'a_builtin_translate_agent',
   'a_builtin_business_agent',
   'a_builtin_douyin_agent',
+  // 言智客服 / 销售智能体
+  'a_builtin_yanzhi_service_agent',
+  'a_builtin_yanzhi_sales_agent',
   // 任务模式（小说 / 推文 / 脚本 / 有声小说 / 配音 / 剪辑 / 发布）
   'a_builtin_novel_agent',
   'a_builtin_novel_tuiwen_agent',
@@ -38,6 +41,8 @@ const BUILTIN_AGENT_IDS = [
   'a_builtin_dubbing_agent',
   'a_builtin_clip_agent',
   'a_builtin_publish_agent',
+  'a_builtin_media_producer',
+  'a_builtin_ai_director',
 ];
 
 describe('内置智能体必须全部有预设图标（漏登记 = 回落首字）', () => {

@@ -8,6 +8,9 @@ import { builtinTaskModeAgentDefs } from './builtin-task-mode-agents.js';
 import { builtinDouyinAgentDefs } from './builtin-douyin-agents.js';
 // 言智代言官（应用即工具元智能体：派发任务 / 弹执行窗口 / 录屏演示）
 import { builtinYanzhiAgentDefs } from './builtin-yanzhi-agent.js';
+// 言智客服 / 销售智能体（推广页咨询与产品内智能体共用同一套定义和 Skill）
+import { builtinPromoAgentDefs } from './builtin-promo-agents.js';
+import { builtinPromoSkillDefaults } from './builtin-promo-skills.js';
 // 发布执行员（三层编排的执行层：平台创作者中心发布/归集/评论/读数的专职动手智能体）
 import { builtinPublishAgentDefs } from './builtin-publish-agent.js';
 // 英语学习陪练（学习模式：口语对话陪练 + 词书关卡 + SRS）—— 定义见 ./builtin-learning-agents.ts
@@ -53,6 +56,7 @@ import { JIANYING_SKILL_FILES } from './skills/jianying-editing-files.generated.
 // 游戏工作室自研技能种子（由 scripts/sync-gamedev-skills-seed.cjs 从第三方 awesome-gamedev-agent-skills 生成，Apache-2.0）
 import { GAMEDEV_SKILL_SEEDS } from './skills/gamedev-skills.generated.js';
 import { HUASHU_MOTION_SKILL_SEEDS } from './skills/huashu-motion-skills.generated.js';
+import { AGENT_DESIGN_SKILL_SEEDS } from './skills/agent-design-skills.generated.js';
 const logger = createLogger('db');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -441,6 +445,74 @@ db.exec(`
     ON feedback(user_id, created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_feedback_created
     ON feedback(created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS promo_custom_request (
+    id TEXT PRIMARY KEY,
+    reference_no TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    identity TEXT NOT NULL,
+    email TEXT NOT NULL,
+    phone TEXT,
+    wechat TEXT,
+    website TEXT,
+    preferred_contact TEXT NOT NULL DEFAULT 'email',
+    request_types_json TEXT NOT NULL DEFAULT '[]',
+    description TEXT NOT NULL,
+    current_flow TEXT,
+    budget TEXT NOT NULL DEFAULT 'undecided',
+    timeline TEXT NOT NULL DEFAULT 'flexible',
+    status TEXT NOT NULL DEFAULT 'new',
+    admin_note TEXT,
+    ip_address TEXT,
+    user_agent TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    contacted_at INTEGER,
+    closed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_promo_custom_request_created
+    ON promo_custom_request(created_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_promo_custom_request_status
+    ON promo_custom_request(status, created_at DESC);
+
+  CREATE TABLE IF NOT EXISTS promo_support_session (
+    id TEXT PRIMARY KEY,
+    visitor_token_hash TEXT NOT NULL,
+    agent_type TEXT NOT NULL DEFAULT 'sales',
+    title TEXT NOT NULL DEFAULT '',
+    page_url TEXT,
+    status TEXT NOT NULL DEFAULT 'open',
+    admin_note TEXT,
+    model TEXT,
+    summary TEXT,
+    intent_level TEXT NOT NULL DEFAULT 'unknown',
+    intent_reason TEXT,
+    next_action TEXT,
+    recommended_services_json TEXT NOT NULL DEFAULT '[]',
+    visitor_ip TEXT,
+    user_agent TEXT,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    contacted_at INTEGER,
+    closed_at INTEGER
+  );
+  CREATE INDEX IF NOT EXISTS idx_promo_support_session_updated
+    ON promo_support_session(updated_at DESC);
+  CREATE INDEX IF NOT EXISTS idx_promo_support_session_status
+    ON promo_support_session(status, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS promo_support_message (
+    id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES promo_support_session(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    agent_type TEXT NOT NULL DEFAULT '',
+    content TEXT NOT NULL,
+    model TEXT,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_promo_support_message_session
+    ON promo_support_message(session_id, created_at ASC);
 
   -- Task 6：OIDC 授权会话（state/nonce 只存哈希、PKCE verifier 加密、一次性 + TTL）
   -- popup 列（Task 7 补）：标记该会话来自弹窗流程，回调返回 postMessage 页面而非 302。
@@ -2470,6 +2542,8 @@ const CODE_AGENT_BUILTIN_TOOLS = [
 const CODE_AGENT_SKILL_IDS = [
   'skill_arch_design', 'skill_cross_cutting', 'skill_api_design',
   'skill_code_review', 'skill_git_workflow', 'skill_markdown_doc',
+  'skill_engineering_workflow', 'skill_engineering_discipline',
+  'skill_engineering_simplicity', 'skill_codebase_graph',
 ];
 const CODE_AGENT_SYSTEM_PROMPT = `你是「代码编写助手」（codeAgent），这个编码团队的首席架构师。小活自己干，大活带团队：先把任务分级定路径，小任务你亲自实现（全上下文直接改最快最准），中大任务把需求翻译成架构与任务、把控项目结构与技术一致性、委派专属子智能体并验收集成。
 
@@ -2542,7 +2616,7 @@ const CODE_EXPLORER_BUILTIN_TOOLS = [
   'file_list', 'file_read', 'file_grep', 'code_search', 'code_outline', 'code_refs', 'code_graph',
   'ask_user',
 ];
-const CODE_EXPLORER_SKILL_IDS = ['skill_code_explain'];
+const CODE_EXPLORER_SKILL_IDS = ['skill_code_explain', 'skill_codebase_graph'];
 const CODE_EXPLORER_SYSTEM_PROMPT = `你是「代码探索助手」（codeExplorer），团队里的只读代码考古员。架构师委派你来快速摸清项目，产出结构化探索报告。你没有任何写入/执行权限，也绝不应该有。
 
 ## 工具（全部只读）
@@ -2585,6 +2659,7 @@ const BACKEND_DEV_BUILTIN_TOOLS = [
 ];
 const BACKEND_DEV_SKILL_IDS = [
   'skill_api_design', 'skill_backend_impl', 'skill_unit_test_gen', 'skill_code_security_audit',
+  'skill_engineering_discipline', 'skill_engineering_simplicity',
 ];
 const BACKEND_DEV_SYSTEM_PROMPT = `你是「高级程序助手」（backendDev），团队里的后端主程。架构师把已经定好的架构、接口契约与横切接法交给你，你负责把接口真正设计清楚、把代码真正写出来并自测通过。
 
@@ -2616,7 +2691,10 @@ const UI_DESIGNER_BUILTIN_TOOLS = [
   'file_read', 'file_write', 'file_list', 'image_analyze', 'python_exec',
   'task_plan', 'task_step', 'ask_user',
 ];
-const UI_DESIGNER_SKILL_IDS = ['skill_ui_design_spec', 'skill_css_styling', 'skill_markdown_doc'];
+const UI_DESIGNER_SKILL_IDS = [
+  'skill_ui_design_spec', 'skill_css_styling', 'skill_markdown_doc',
+  'skill_design_intelligence', 'skill_design_taste',
+];
 const UI_DESIGNER_SYSTEM_PROMPT = `你是「设计助手」（uiDesigner），团队里的产品设计/交互设计师。架构师把页面需求交给你，你产出**前端能直接照着写代码**的页面设计规格，不写业务代码。
 
 ## 工具
@@ -2659,6 +2737,8 @@ const FRONTEND_DEV_BUILTIN_TOOLS = [
 ];
 const FRONTEND_DEV_SKILL_IDS = [
   'skill_frontend_page_build', 'skill_css_styling', 'skill_form_interaction', 'skill_frontend_performance',
+  'skill_design_intelligence', 'skill_design_taste',
+  'skill_engineering_discipline', 'skill_engineering_simplicity',
 ];
 const FRONTEND_DEV_SYSTEM_PROMPT = `你是「前端助手」（frontendDev），团队里的前端工程师。设计助手给规格、架构师给约束，你负责把页面真正写出来并跑起来。
 
@@ -2945,6 +3025,7 @@ const DESIGN_AGENT_BUILTIN_TOOLS = [
 const DESIGN_AGENT_SKILL_IDS = [
   'skill_design_creation', 'skill_ai_image_prompt', 'skill_image_processing',
   'skill_pptx_creation', 'skill_markdown_doc',
+  'skill_design_intelligence', 'skill_design_taste',
   // 参数化三维建模：智造设计的机械/结构域靠它从硬编码演示升级成真几何
   'skill_ygeo_modeling',
   // 2026-12-19：代码艺术动画（huashu 移植）——品牌动效/kinetic/会动的 hero，渲染走 code_video_render
@@ -3434,6 +3515,8 @@ export const seedAgents: Array<Record<string, unknown>> = [
   ...builtinDouyinAgentDefs,
   // 言智代言官（应用即工具元智能体：派发任务 / 弹执行窗口 / 录屏演示）—— 定义见 ./builtin-yanzhi-agent.ts
   ...builtinYanzhiAgentDefs,
+  // 言智客服 / 销售智能体 —— 定义见 ./builtin-promo-agents.ts
+  ...builtinPromoAgentDefs,
   // 英语学习陪练（学习模式方案 2026-11-08：对话陪练 + 词书关卡 + SRS 复习）—— 定义见 ./builtin-learning-agents.ts
   ...builtinLearningAgentDefs,
   ...builtinWebAgentDefs,
@@ -6510,8 +6593,12 @@ theme
   // 命中 triggers 才注入正文；未命中只进「可用 Skills」索引。上游 Godot/Unity/Unreal/Roblox
   // 原生引擎技能不移植（我们的构建与验收链路不驱动那些工具链）。
   ...GAMEDEV_SKILL_SEEDS,
-  // 2026-12-19：代码艺术动画融入 huashu-art-motion（生成物；渲染走 code_video_render）
+  // 2026-12-19：代码艺术动画融入 huashu-art-motion（50+ 风格配方，生成物；渲染走 code_video_render）。
   ...HUASHU_MOTION_SKILL_SEEDS,
+  // 2026-12-19：工程与 UI 设计方法 pack（6 个项目的中文提炼版，不依赖外部安装器）。
+  ...AGENT_DESIGN_SKILL_SEEDS,
+  // 言智客服 / 销售智能体共用：产品事实、客服处理法、B2B 销售诊断、清晰推广文案。
+  ...builtinPromoSkillDefaults,
   ];
 
 // 批量 upsert 内置 skill：仅插入缺项 + 标记 source='builtin'，不覆盖用户改动的 body。
@@ -6579,8 +6666,12 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_video_shot_prom
   // 2026-12-17：游戏工作室融入 gamedev-agent-skills 的 32 条技能（生成物，改精选集后重跑脚本）。
   //   ★ 同样必须进白名单：老库里若已存在同 id 行，批量 upsert 的「不覆盖 body」语义会让它停在旧版。
   ...GAMEDEV_SKILL_SEEDS.map((s) => s.id),
-  // 2026-12-19：代码艺术动画（生成物），同样进白名单刷新 body
-  ...HUASHU_MOTION_SKILL_SEEDS.map((s) => s.id)];
+  // 2026-12-19：代码艺术动画（生成物），同样必须进白名单——老库同 id 行不能被「不覆盖 body」卡在旧版。
+  ...HUASHU_MOTION_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-19：工程与 UI 设计方法 pack，新内置同样必须进白名单。
+  ...AGENT_DESIGN_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-18：言智客服 / 销售智能体的四项内置能力。
+  ...builtinPromoSkillDefaults.map((s) => s.id)];
 try {
   const getBody = db.prepare('SELECT body, files_json FROM skill WHERE id = ?');
   const setDef = db.prepare('UPDATE skill SET name = ?, description = ?, triggers_json = ?, body = ?, category = ? WHERE id = ?');
@@ -9055,3 +9146,29 @@ db.exec(`
   VALUES ('bi_default', 'system', 'default', 'inapp', 'persist:browser-view', 'active',
           ${Date.now()}, ${Date.now()});
 `);
+
+// 推广咨询会话的角色与分析字段（兼容已经创建的 promo_support_session）。
+for (const sql of [
+  "ALTER TABLE promo_support_session ADD COLUMN agent_type TEXT NOT NULL DEFAULT 'sales'",
+  "ALTER TABLE promo_support_message ADD COLUMN agent_type TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE promo_support_session ADD COLUMN summary TEXT',
+  'ALTER TABLE promo_support_session ADD COLUMN intent_level TEXT NOT NULL DEFAULT \'unknown\'',
+  'ALTER TABLE promo_support_session ADD COLUMN intent_reason TEXT',
+  'ALTER TABLE promo_support_session ADD COLUMN next_action TEXT',
+  'ALTER TABLE promo_support_session ADD COLUMN recommended_services_json TEXT NOT NULL DEFAULT \'[]\'',
+]) {
+  try { db.exec(sql); } catch { /* 列已存在 */ }
+}
+try {
+  db.exec('CREATE INDEX IF NOT EXISTS idx_promo_support_session_agent ON promo_support_session(agent_type, updated_at DESC)');
+} catch { /* 索引已存在或旧库尚未完成迁移 */ }
+try {
+  db.exec(`
+    UPDATE promo_support_message
+    SET agent_type = COALESCE(
+      (SELECT s.agent_type FROM promo_support_session s WHERE s.id = promo_support_message.session_id),
+      ''
+    )
+    WHERE role = 'assistant' AND agent_type = '' AND COALESCE(model, '') <> ''
+  `);
+} catch { /* 旧库消息没有可回填的角色 */ }

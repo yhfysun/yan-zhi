@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#111d26" />
+    <title>联系我们 · 言智</title>
+    <link rel="canonical" href="https://vigorduovex.xyz/promo/contact.html" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="stylesheet" href="/promo/contact.css" />
+  </head>
+  <body class="contact-page">
+    <header class="contact-topbar">
+      <a class="contact-brand" href="/promo/" aria-label="返回言智">
+        <img src="/promo/assets/logo.png" alt="" width="30" height="30" />
+        <span>言智</span>
+      </a>
+      <div class="contact-topbar-title">联系我们</div>
+      <a class="contact-back" href="/promo/" aria-label="返回推广页">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M19 12H5M12 19l-7-7 7-7" />
+        </svg>
+      </a>
+    </header>
+
+    <main class="contact-shell">
+      <section class="chat-panel" aria-label="联系言智">
+        <header class="chat-header">
+          <div class="chat-identity">
+            <img src="/promo/assets/logo.png" alt="" width="34" height="34" />
+            <h1>言智</h1>
+          </div>
+          <button class="chat-new-btn" id="newChatBtn" type="button" aria-label="新对话" title="新对话">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+          </button>
+        </header>
+
+        <div class="chat-messages" id="chatMessages" role="log" aria-live="polite" aria-label="聊天消息"></div>
+
+        <form class="chat-composer" id="chatForm">
+          <label class="sr-only" for="chatInput">输入消息</label>
+          <textarea id="chatInput" rows="1" maxlength="1000" placeholder="输入你的问题"></textarea>
+          <button class="chat-send-btn" id="chatSendBtn" type="submit" aria-label="发送">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 2L11 13" />
+              <path d="M22 2l-7 20-4-9-9-4z" />
+            </svg>
+          </button>
+        </form>
+      </section>
+    </main>
+
+    <div class="contact-notice" id="contactNotice" role="status" aria-live="polite" hidden></div>
+    <script src="/promo/contact.js" defer></script>
+  </body>
+</html>

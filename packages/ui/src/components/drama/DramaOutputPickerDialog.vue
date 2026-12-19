@@ -4,8 +4,8 @@
       <section class="dop-dialog" role="dialog" aria-modal="true" aria-labelledby="dop-title">
         <header class="dop-head">
           <div>
-            <span>AI 导演产物</span>
-            <h2 id="dop-title">从导演作品库导入素材</h2>
+            <span>多媒体工作室产物</span>
+            <h2 id="dop-title">从多媒体工作室作品库导入素材</h2>
           </div>
           <button type="button" aria-label="关闭" @click="emit('close')"><X :size="15" /></button>
         </header>
@@ -33,10 +33,10 @@
               <small>{{ item.fileLabel }}</small>
             </span>
           </label>
-          <div v-if="loading" class="dop-empty">正在读取导演作品库…</div>
+          <div v-if="loading" class="dop-empty">正在读取多媒体工作室作品库…</div>
           <div v-else-if="!candidates.length" class="dop-empty">
-            <strong>还没有导演产物</strong>
-            <span>先在 AI 导演制片台生成镜头视频或演播帧，再回到这里导入。</span>
+            <strong>还没有可导入的多媒体作品</strong>
+            <span>先在多媒体工作室的短剧/漫剧制片台生成镜头视频或演播帧，再回到这里导入。</span>
           </div>
         </div>
         <footer class="dop-foot">
@@ -75,7 +75,7 @@ import { api } from '../../api/client';
 import type { DramaProject } from '@yan-zhi/shared';
 
 /**
- * AI 导演产物选择弹层（ClipWorkbench「导演产物」入口）。
+ * 多媒体工作室产物选择弹层（ClipWorkbench 作品库导入入口）。
  *
  * ★ 为什么必须有（2026-12 用户反馈）：导演产物（成片/镜头视频/演播帧）一直有
  *   绝对路径落盘，但 UI 上没有任何"加入剪辑素材库"的入口，用户得自己记住

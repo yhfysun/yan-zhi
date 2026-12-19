@@ -386,3 +386,6 @@ build/ai-motion/smoke-data*
 # 截图 / 录屏产物：仓库只收源码、配置、文档（2026-12-12 Qoder 评审）
 /_shots/
 /shots-real/
+
+# 本地验证实例运行时数据（SQLite/WAL/logs/lock），不入库
+.devdata-verify/

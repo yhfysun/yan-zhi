@@ -200,8 +200,8 @@
     "director-mode": {
       "kind": "mode",
       "modeKey": "director",
-      "label": "AI 导演",
-      "desc": "剧本 · 分镜 · 3D 演播 · 逐镜生产",
+      "label": "多媒体工作室",
+      "desc": "短剧 · 漫剧 · 口播 · 图片 · 音频 · 视频 · 3D 预演",
       "icon": "Film",
       "route": "/director",
       "desktopOnly": true,
@@ -213,7 +213,7 @@
       ],
       "defaultEnabled": true,
       "frontendBundle": true,
-      "notes": "2026-12-02 独立模式化：此前只是 ClipWorkbench 的浮层；P1a 声明式插件 + 独立工作台，P1b 再迁 drama 路由与种子"
+      "notes": "直接面向用户称「多媒体工作室」；内部模式 key 保留 director 兼容既有会话/插件/路由。插件种子提供主智能体「多媒体制作人」与专家「AI 导演」，短剧制片台作为「短剧/漫剧」创作类型。"
     },
     "design-studio": {
       "kind": "mode",

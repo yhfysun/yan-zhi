@@ -1,21 +1,23 @@
 import { Router, Request, Response } from 'express';
 import { v4 as uuid } from 'uuid';
-import { authMiddleware } from '../auth.js';
+import { authMiddleware, getAuthMode } from '../auth.js';
 import { aclExistsSql } from '../services/resource-acl.js';
 import { db, resetBuiltinSkill } from '../db.js';
 import { isSafeSkillFilePath } from '../services/skill-files.js';
-import { canPublishShared } from '../services/platform-share.js';
+import { userIsSuperAdmin } from '../rbac.js';
 
 const router = Router();
 router.use(authMiddleware);
 
-// GET /api/skills —— 可见 = 自己的 ∪ guest 预置 ∪ 共享（is_public=1）
+function canPublishOfficial(userId: string): boolean {
+  return getAuthMode() === 'guest' || userIsSuperAdmin(userId);
+}
+
+// GET /api/skills —— 可见 = 自己的 ∪ guest 预置 ∪ ACL 授权；其他共享资源需从商城拉取副本
 router.get('/', (req: Request, res: Response) => {
   const uid = req.user!.userId;
-  // 占位符共 6 个：SELECT 里 shared 判定 1 个（user_id<>我 = 团队来源，唯一判定在前端只读展示）、
-  // user_id=? 、user_id=?(guest 预置) 、aclExistsSql 里 3 个（直接用户/角色/组织）。
-  // ★ 占位符数量不匹配会让 better-sqlite3 抛 RangeError → 整个 /api/skills 500（同 /api/plugins 的老坑）。
-  const rows = db.prepare(`SELECT *, (COALESCE(user_id,'') <> ?) AS shared FROM skill WHERE user_id = ? OR user_id = ? OR is_public = 1 OR ${aclExistsSql('skill', 'skill.id')}
+  const rows = db.prepare(`SELECT *, (COALESCE(user_id,'') <> ?) AS shared FROM skill
+    WHERE user_id = ? OR user_id = ? OR ${aclExistsSql('skill', 'skill.id')}
     ORDER BY created_at DESC`).all(uid, uid, 'guest', uid, uid, uid);
   res.json({ data: rows.map((r: any) => ({ ...r, shared: !!r.shared })) });
 });
@@ -72,10 +74,10 @@ router.patch('/:id', (req: Request, res: Response) => {
       sets.push('files_json = ?'); vals.push(safe.length ? JSON.stringify(safe) : null);
     }
   }
-  // 共享授权收口：multi 模式下把 skill 设为公共需 share.skill.publish 权限
+  // 官方默认商城只有超级管理员可以写入。
   if (req.body.isPublic !== undefined) {
-    if (req.body.isPublic && !canPublishShared('skill', userId)) {
-      res.status(403).json({ error: '共享 Skill 需要管理员授权（share.skill.publish）', code: 'FORBIDDEN' });
+    if (req.body.isPublic && !canPublishOfficial(userId)) {
+      res.status(403).json({ error: '官方默认技能商城只有超级管理员可以维护', code: 'SUPER_ADMIN_REQUIRED' });
       return;
     }
     sets.push('is_public = ?'); vals.push(req.body.isPublic ? 1 : 0);
@@ -99,6 +101,11 @@ router.delete('/:id', (req: Request, res: Response) => {
 
 // POST /api/skills/:id/reset —— 恢复内置 skill 默认值（name/description/triggers/body/category）
 router.post('/:id/reset', (req: Request, res: Response) => {
+  const userId = req.user!.userId;
+  if (!canPublishOfficial(userId)) {
+    res.status(403).json({ error: '普通成员不可重置平台技能', code: 'SUPER_ADMIN_REQUIRED' });
+    return;
+  }
   const ok = resetBuiltinSkill(req.params.id);
   if (!ok) { res.status(404).json({ error: '该 Skill 不是内置 skill 或不存在，无法恢复默认' }); return; }
   const row = db.prepare('SELECT * FROM skill WHERE id = ?').get(req.params.id);

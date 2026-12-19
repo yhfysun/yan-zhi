@@ -23,9 +23,11 @@ import { executionProfileForRequest, isHostedNetworkProfile } from './execution-
 import { isAllowedPathForUser } from './services/allowed-roots.js';
 import oidcRoutes from './routes/oidc.js';
 import feedbackRoutes from './routes/feedback.js';
+import promoRoutes from './routes/promo.js';
 import dramaMediaRoutes from './routes/drama-media.js';
 import { platformWorkspacesRouter, publicWorkspaceRouter, workspaceAdminRouter } from './routes/workspaces.js';
 import { ensureDefaultWorkspace } from './services/enterprise-workspace.js';
+import { ensureDemoAccounts } from './demo-accounts.js';
 import licenseRoutes from './license.js';
 // 管理后台（组织/角色/用户/权限）：仅 multi 模式有意义，但路由挂载不区分模式，
 // 内部 requirePerm 权限点校验保证 guest 身份（无权限）打不进来。
@@ -77,6 +79,7 @@ import { emitConversationEvent, markOrphanTasksInterrupted, resumeWorkflowDelive
 import { readSystemPressure, classifyPressure, initialPressureState, DEFAULT_PRESSURE_THRESHOLDS, type PressureState } from './services/system-pressure.js';
 import { checkpointWal } from './services/task-snapshot.js';
 import agentRoutes from './routes/agents.js';
+import marketplaceHubRoutes from './routes/marketplace-hub.js';
 import agentTeamRoutes from './routes/agent-teams.js';
 import selfEvolutionRoutes from './routes/self-evolution.js';
 import runtimeContextRoutes from './routes/runtime-context.js';
@@ -130,6 +133,7 @@ import learningRoutes from './routes/learning.js';
 import noteRoutes from './routes/notes.js';
 import ledgerRoutes from './routes/ledger.js';
 import calendarRoutes from './routes/calendar.js';
+import wellbeingRoutes from './routes/wellbeing.js';
 import contactsRoutes from './routes/contacts.js';
 import mailRoutes from './routes/mail.js';
 import reminderRoutes from './routes/reminders.js';
@@ -547,6 +551,9 @@ app.use('/api', (req, res, next) => {
   next();
 });
 app.use('/api/feedback', feedbackRoutes);
+// 推广页公开定制需求表单 + 平台超管后台列表。
+// 公开提交接口不依赖登录与授权门禁；后台读写在路由内部单独执行 authMiddleware + 超管校验。
+app.use('/api/promo', promoRoutes);
 // 企业空间管理（企业管理员）与平台企业空间管理（内置超级管理员）。
 app.use('/api/admin/workspace', workspaceAdminRouter);
 app.use('/api/admin/workspaces', platformWorkspacesRouter);
@@ -591,6 +598,7 @@ app.use('/api/enterprise/mcp/oauth', enterpriseOAuthRouter);
 app.use('/api/enterprise', enterpriseUserRouter);
 app.use('/api/runtime/v1', enterpriseRuntimeRouter);
 app.use('/api/agents', agentRoutes);
+app.use('/api/marketplace-hub', marketplaceHubRoutes);
 app.use('/api/agent-teams', agentTeamRoutes);
 // 自进化会读取源码、启动隔离工作区并执行验证命令，只属于同机完整桌面能力。
 app.use('/api/self-evolution', requireLocalHostSurface);
@@ -686,6 +694,7 @@ await mountOptionalRoute('learning-zhouyi', '/api/learning/zhouyi');
 app.use('/api/notes', noteRoutes);
 app.use('/api/ledger', ledgerRoutes);
 app.use('/api/calendar', calendarRoutes);
+app.use('/api/wellbeing', wellbeingRoutes);
 app.use('/api/contacts', contactsRoutes);
 app.use('/api/mail', mailRoutes);
 app.use('/api/reminders', reminderRoutes);
@@ -1306,6 +1315,14 @@ try {
       ensureDefaultWorkspace();
     } catch (e) {
       console.warn('[workspace] 默认企业空间初始化失败（不影响启动）:', e);
+    }
+    try {
+      const demo = ensureDemoAccounts();
+      if (demo.users.length || demo.workspaces.length) {
+        logger.info(`[demo] 已初始化体验账号: users=${demo.users.join(', ') || 'none'} workspaces=${demo.workspaces.join(', ') || 'none'}`);
+      }
+    } catch (e) {
+      console.warn('[demo] 体验账号初始化失败（不影响启动）:', e);
     }
   }
 } catch (err) {

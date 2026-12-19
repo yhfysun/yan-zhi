@@ -179,6 +179,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '平台反馈', requiresSuperAdmin: true, networkEditionOnly: true },
   },
   {
+    path: '/admin/custom-requests',
+    name: 'admin-custom-requests',
+    component: () => import('../views/admin/CustomRequests.vue'),
+    meta: { title: '推广中心', requiresSuperAdmin: true },
+  },
+  {
     path: '/admin/orgs',
     name: 'admin-orgs',
     component: () => import('../views/admin/Orgs.vue'),

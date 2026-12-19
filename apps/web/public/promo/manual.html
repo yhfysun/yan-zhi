@@ -9,6 +9,7 @@
     />
     <meta name="theme-color" content="#14201d" />
     <title>使用手册 · 言智</title>
+    <link rel="canonical" href="https://vigorduovex.xyz/promo/manual.html" />
     <link rel="icon" href="/favicon.ico" />
     <link rel="stylesheet" href="/promo/styles.css" />
     <link rel="stylesheet" href="/promo/manual.css" />
@@ -43,9 +44,9 @@
       <section class="manual-hero">
         <div class="manual-hero-inner">
           <div>
-            <p class="kicker">言智使用手册 · 2026-12-18</p>
+            <p class="kicker">言智使用手册 · 2026-12-19</p>
             <h1>从选版本，到把任务放对执行位置</h1>
-            <p>这份手册覆盖本地完整桌面、网络 Web、Windows 壳、Android、授权分档、17 个模式、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
+            <p>这份手册覆盖本地完整桌面、网络版浏览器客户端、网络版 Windows 客户端、Android、授权分档、17 个模式、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
             <a class="manual-back" href="/promo/">返回产品介绍与下载</a>
           </div>
           <dl class="manual-hero-meta">
@@ -61,17 +62,18 @@
         <aside class="manual-toc" aria-label="本页目录">
           <strong>目录</strong>
           <nav>
+            <a href="#online">在线入口</a>
             <a href="#versions">1. 版本选择</a>
             <a href="#tiers">2. 构建档与授权档</a>
             <a href="#install">3. 安装与登录</a>
             <a href="#security">4. 安全边界与权限</a>
             <a class="toc-sub" href="#surfaces">执行面</a>
             <a class="toc-sub" href="#readonly">网络版只读</a>
-            <a class="toc-sub" href="#shell">壳端授权</a>
+            <a class="toc-sub" href="#client">客户端授权</a>
             <a class="toc-sub" href="#disabled">当前禁用能力</a>
             <a href="#modes">5. 17 个模式</a>
             <a href="#dev">6. 开发模式</a>
-            <a href="#clip">7. 剪辑与 AI 导演</a>
+            <a href="#clip">7. 剪辑与多媒体工作室</a>
             <a href="#career">8. 求职工作台</a>
             <a href="#game">9. 游戏工作室</a>
             <a href="#ops">10. 运维模式</a>
@@ -83,6 +85,16 @@
         </aside>
 
         <article class="manual-content">
+          <section class="manual-section" id="online">
+            <h2>在线入口</h2>
+            <ul class="manual-check-list">
+              <li>网络版客户端：<a href="https://vigorduovex.xyz/index.html#/login">https://vigorduovex.xyz/index.html#/login</a></li>
+              <li>推广与下载：<a href="https://vigorduovex.xyz/promo/">https://vigorduovex.xyz/promo/</a></li>
+              <li>在线使用手册：<a href="https://vigorduovex.xyz/promo/manual.html">https://vigorduovex.xyz/promo/manual.html</a></li>
+            </ul>
+            <p>推广页提供 3 个可直接登录的普通成员体验账号。它们各自属于独立体验空间，只能访问和修改自己的数据，不能进入管理后台。</p>
+          </section>
+
           <section class="manual-section" id="versions">
             <h2>1. 先选对版本</h2>
             <p class="manual-lead">言智有五条产品线。选型时先确认：数据放在哪里、是否需要登录、本地文件与命令由哪台机器执行。</p>
@@ -110,13 +122,13 @@
                     <td>单企业内部共享、成员隔离、统一管理</td>
                   </tr>
                   <tr>
-                    <th>网络版 Web</th>
+                    <th>网络版客户端（浏览器）</th>
                     <td>浏览器 + 云服务器控制面</td>
                     <td>企业编码、账号登录、多租户隔离</td>
                     <td>任务、知识库、团队资源、远程运维连接</td>
                   </tr>
                   <tr>
-                    <th>网络版 Windows 壳</th>
+                    <th>网络版 Windows 客户端</th>
                     <td>轻量客户端 + 远程后端</td>
                     <td>企业账号登录，本机授权工作区</td>
                     <td>在远程工作台中操作自己的项目、文件和工具链</td>
@@ -154,19 +166,27 @@
               <li>构建档决定哪些代码、页面和插件物理进入安装包。</li>
               <li>授权档决定当前账号允许开启哪些模式。</li>
               <li>网络版还必须服从企业已启用模块和用户 RBAC 权限。</li>
-              <li>本地个人版和本地企业版下载包为完整桌面构建；网络壳模式由服务端配置下发。</li>
+              <li>本地个人版和本地企业版下载包为完整桌面构建；网络版客户端模式由服务端配置下发。</li>
             </ul>
           </section>
 
           <section class="manual-section" id="install">
             <h2>3. 安装与登录</h2>
 
+            <h3>3.0 安装后先配置模型平台</h3>
+            <ol class="manual-steps">
+              <li>打开“模型平台”。个人版预置 agnes 平台、agnes-3.0-flash 和少量免费 Token，可以直接试用。</li>
+              <li>免费 Token 走共享通道，可能限流、超时或暂时不可用，不适合作为长期稳定来源。</li>
+              <li>长期使用请添加自己的 OpenAI、Anthropic 或兼容 API Key，测试连通性并设为默认。</li>
+              <li>确认默认模型后，再检查智能体、工作目录、文件与命令权限，以及需要挂载的 Skill、工具和 MCP。</li>
+            </ol>
+
             <h3>3.1 本地个人版</h3>
             <ol class="manual-steps">
               <li>下载并运行 <code>yan-zhi-personal-Setup-0.1.1-x64.exe</code>。</li>
               <li>安装后直接进入工作台，不需要注册或登录。</li>
+              <li>先按 3.0 检查内置 agnes；需要稳定使用时再配置自己的模型 API 或本机 Ollama。</li>
               <li>会话、空间、模型配置和文件索引保存在本机独立数据目录，数据库为 <code>personal.db</code>。</li>
-              <li>在模型平台中配置 OpenAI / Anthropic 兼容服务，或接入本机 Ollama。</li>
             </ol>
 
             <h3>3.2 本地企业版</h3>
@@ -177,19 +197,19 @@
               <li>普通成员只看到自己的工作台与授权模块，企业管理员只管理本企业。</li>
             </ol>
 
-            <h3>3.3 网络版 Web</h3>
+            <h3>3.3 网络版客户端（浏览器）</h3>
             <ol class="manual-steps">
-              <li>打开 <code>/index.html#/login</code> 或企业登录地址。</li>
+              <li>打开 <a href="https://vigorduovex.xyz/index.html#/login">https://vigorduovex.xyz/index.html#/login</a> 或企业登录地址。</li>
               <li>输入企业编码和账号密码，进入所属企业空间。</li>
-              <li>Web 端不执行后端宿主机命令；需要本机项目、命令、媒体或浏览器时，连接已登录账号的 Windows 壳。</li>
+              <li>Web 端不执行后端宿主机命令；需要本机项目、命令、媒体或浏览器时，连接已登录账号的 Windows 客户端。</li>
             </ol>
 
-            <h3>3.4 网络版 Windows 壳</h3>
+            <h3>3.4 网络版 Windows 客户端</h3>
             <ol class="manual-steps">
               <li>下载并运行 <code>yan-zhi-network-Setup-0.1.1-x64-shell.exe</code>。</li>
               <li>确认后端地址。默认连接官方服务器，也可改填企业地址。</li>
-              <li>使用企业账号登录。壳会主动连接远程后端，不需要开放本机入站端口。</li>
-              <li>在壳中授权至少一个工作区目录，后续本机文件、命令、Git、媒体和浏览器操作只在该范围执行。</li>
+              <li>使用企业账号登录。客户端会主动连接远程后端，不需要开放本机入站端口。</li>
+              <li>在客户端中授权至少一个工作区目录，后续本机文件、命令、Git、媒体和浏览器操作只在该范围执行。</li>
             </ol>
 
             <h3>3.5 网络版 Android</h3>
@@ -197,6 +217,23 @@
               <li>现代设备优先安装 <code>yan-zhi-0.1.1-arm64-v8a.apk</code>。</li>
               <li>较老的 32 位设备安装 <code>yan-zhi-0.1.1-armeabi-v7a.apk</code>。</li>
               <li>输入企业编码与账号登录。移动端只保留六个高频模式。</li>
+            </ol>
+
+            <h3>3.6 网络版体验账号</h3>
+            <ol class="manual-steps">
+              <li>打开<a href="https://vigorduovex.xyz/promo/">推广页</a>，在“在线体验”区域选择体验账号。</li>
+              <li>登录页会从体验账号下拉中自动填充账号和密码，也可从推广页直接打开对应账号登录地址。</li>
+              <li>3 个账号均为普通成员，各自属于独立体验空间。默认启用完整模块，最终可见模式由对应体验空间的设置页控制；模型配置和基础设置始终保留。</li>
+              <li>只能读写自己的体验数据，不能进入管理后台，不能读取或修改其他账号的数据，也不能修改固定密码。</li>
+            </ol>
+
+            <h3>3.7 天气、日历与个人时间管理</h3>
+            <ol class="manual-steps">
+              <li>在效率中心日历页添加常住城市和关注城市，查看当前天气与未来天气。</li>
+              <li>出现明显升温、降温时，会生成应用内提醒并进入消息中心。</li>
+              <li>在“时间”页开始/结束计时，或手动补录学习、工作、休息等时间段。</li>
+              <li>时间概览按日期和类别汇总；错误记录可直接编辑或删除。</li>
+              <li>连续使用达到阈值后会触发休息提醒。规则本身不依赖大模型，配置模型后也可生成不同措辞。</li>
             </ol>
           </section>
 
@@ -213,7 +250,7 @@
                 <tbody>
                   <tr><th>本地桌面</th><td>用户自己的电脑，前后端同机</td><td>仅本地完整桌面使用</td></tr>
                   <tr><th>服务器控制面</th><td>租户数据、知识库、会话、业务库、模型代理</td><td>允许，受登录、RBAC 和租户隔离</td></tr>
-                  <tr><th>绑定壳</th><td>用户主动连接的 Windows 设备与授权工作区</td><td>允许，设备和目录明确绑定</td></tr>
+                  <tr><th>绑定客户端</th><td>用户主动连接的 Windows 设备与授权工作区</td><td>允许，设备和目录明确绑定</td></tr>
                   <tr><th>远程运维目标</th><td>已保存的 SSH / Docker / 数据库 / SFTP 连接</td><td>Web 允许，受 ACL、审批和审计</td></tr>
                   <tr><th>服务器宿主机</th><td>Web 后端的任意文件、进程和 Linux 命令</td><td>网络版禁止</td></tr>
                 </tbody>
@@ -226,21 +263,21 @@
               <li>不能在网络版通过会话菜单选择 <code>All</code> 或标准写权限来解锁 Web 后端宿主机。</li>
               <li><code>server_host_exec</code>、<code>host_exec</code>、<code>shell_exec</code> 等宿主机命令入口不会注册，也不会执行。</li>
               <li>修改历史权限值、伪造前端参数或伪造请求头都不能解锁宿主机。</li>
-              <li>需要写本机文件或运行命令时，任务必须绑定当前登录用户的在线壳，并在授权工作区内执行。</li>
-              <li>壳端写文件、命令和 Python 需要用户明确授权；授权票据绑定用户、工具和参数摘要，并一次性消费。</li>
+              <li>需要写本机文件或运行命令时，任务必须绑定当前登录用户的在线客户端，并在授权工作区内执行。</li>
+              <li>客户端写文件、命令和 Python 需要用户明确授权；授权票据绑定用户、工具和参数摘要，并一次性消费。</li>
             </ul>
             <div class="manual-callout">
               <p><strong>运维是独立能力。</strong> Web 端可以通过已保存的 SSH、Docker、数据库和 SFTP 连接管理远程服务器。它不是通用 Agent 访问 Web 宿主机，也不受“通用工具只读”的误限制。</p>
             </div>
 
-            <h3 id="shell">4.3 网络壳授权原则</h3>
+            <h3 id="client">4.3 网络版客户端授权原则</h3>
             <ul class="manual-check-list">
               <li>只授权项目所在的最小目录，不直接授权系统盘或整个用户主目录。</li>
-              <li>一个任务只绑定一台当前在线的壳，不隐式选择“最近连接的任意设备”。</li>
+              <li>一个任务只绑定一台当前在线的客户端，不隐式选择“最近连接的任意设备”。</li>
               <li>路径解析会检查工作区边界和符号链接，越界或逃逸路径直接拒绝。</li>
-              <li>壳端子进程只继承白名单环境变量，不会把后端的 API Key、JWT 或其他密钥传给本机命令。</li>
+              <li>客户端子进程只继承白名单环境变量，不会把后端的 API Key、JWT 或其他密钥传给本机命令。</li>
               <li>Windows 命令行参数会正确引用，<code>&amp;</code>、<code>|</code> 和重定向符不能注入第二条命令。</li>
-              <li>壳离线、权益不足或能力不匹配时直接失败，绝不回落到服务器执行。</li>
+              <li>客户端离线、权益不足或能力不匹配时直接失败，绝不回落到服务器执行。</li>
             </ul>
 
             <h3>4.4 Web 运维安全</h3>
@@ -254,7 +291,7 @@
             </ul>
 
             <h3 id="disabled">4.5 当前仍保持禁用</h3>
-            <p>以下能力尚未完成安全的网络壳迁移，网络版直接拒绝，不会回落到 Web 宿主机：</p>
+            <p>以下能力尚未完成安全的网络版客户端迁移，网络版直接拒绝，不会回落到 Web 宿主机：</p>
             <ul>
               <li>嵌入式串口、板卡枚举、烧录、擦除和远程实验台。</li>
               <li>剪映草稿导出、打开和检测，剪辑 3D 生成与 3D 资产缓存。</li>
@@ -265,8 +302,29 @@
               <li>学习口语转写与音乐渲染、笔记 Whisper 转写、设计户型图服务端 PDF 导出。</li>
             </ul>
             <div class="manual-callout is-danger">
-              <p><strong>没有“Web 宿主机近似沙箱”。</strong> 当前没有在 Web 主进程运行通用命令，也没有启用独立的隔离执行 worker。安全结论来自硬拒绝和壳端执行，不是来自容器沙箱。</p>
+              <p><strong>没有“Web 宿主机近似沙箱”。</strong> 当前没有在 Web 主进程运行通用命令，也没有启用独立的隔离执行 worker。安全结论来自硬拒绝和客户端执行，不是来自容器沙箱。</p>
             </div>
+
+            <h3 id="agent-permissions">4.7 智能体权限与隐藏</h3>
+            <ul class="manual-check-list">
+              <li>普通成员只能完整管理自己创建的非内置智能体，包括编辑、删除、设计、发布和恢复默认。</li>
+              <li>平台内置、默认智能体，以及他人的公开或定向授权智能体，对普通成员只读，页面不提供编辑、删除和重置入口。</li>
+              <li>权限判断在前端和后端同时执行；直接构造修改、删除或重置请求也会被服务端拒绝。</li>
+              <li>所有可见智能体都可以隐藏。隐藏后不会出现在会话智能体选择器、自动选择和工作台回退中。</li>
+              <li>智能体管理页的“已隐藏”分类可以恢复显示；隐藏偏好按用户隔离，不修改智能体定义，也不影响其他用户。</li>
+              <li>至少保留一个会话可用智能体；隐藏最后一个可用项时会被拒绝。</li>
+            </ul>
+
+            <h3 id="marketplace-governance">4.8 官方商城与企业商城</h3>
+            <ul class="manual-check-list">
+              <li>官方默认智能体商城、技能商城、工具商城只由超级管理员新增、更新、下架和恢复内容。</li>
+              <li>企业管理员可在“企业空间设置 → 商城管理”中决定是否上架官方默认商城，并可分别创建智能体商城、技能商城和工具商城。</li>
+              <li>普通成员只能把自己创建的智能体、Skill 或工具推送到所属企业商城，不能写入官方默认商城，也不能推送他人的资源。</li>
+              <li>商城条目是独立快照。其他成员点“拉取副本”后才会生成自己的本地副本；本地修改或删除不会回写商城。</li>
+              <li>每次新增或内容更新都会记录版本号；商城管理员可查看版本记录并恢复到指定旧版本。原来源删除后，已发布快照仍可恢复。</li>
+              <li>普通成员可以隐藏单条内容或整个商城，隐藏状态按用户隔离并可恢复显示。</li>
+              <li>远程商城源的新增、修改和删除仅限企业管理员和超级管理员。</li>
+            </ul>
           </section>
 
           <section class="manual-section" id="modes">
@@ -274,26 +332,26 @@
             <div class="manual-table-wrap">
               <table class="manual-table">
                 <thead>
-                  <tr><th>模式</th><th>主要用途</th><th>本地完整桌面</th><th>网络 Web</th><th>网络 Windows 壳</th></tr>
+                  <tr><th>模式</th><th>主要用途</th><th>本地完整桌面</th><th>网络版客户端（浏览器）</th><th>网络版 Windows 客户端</th></tr>
                 </thead>
                 <tbody>
-                  <tr><th>办公</th><td>文档、表格、PPT、任务与文件</td><td>支持</td><td>控制面与文档数据</td><td>本机文件经壳</td></tr>
+                  <tr><th>办公</th><td>文档、表格、PPT、任务与文件</td><td>支持</td><td>控制面与文档数据</td><td>本机文件经客户端</td></tr>
                   <tr><th>直播</th><td>屏幕、摄像头、麦克风、推流与录制</td><td>支持</td><td>不采集服务器设备</td><td>当前以完整桌面为主</td></tr>
-                  <tr><th>工作流</th><td>节点编排、调试、定时</td><td>支持</td><td>控制面</td><td>本地节点需在线壳</td></tr>
-                  <tr><th>开发</th><td>项目、代码理解、Git、命令与测试</td><td>支持</td><td>不读宿主机项目</td><td>项目工具链回壳</td></tr>
+                  <tr><th>工作流</th><td>节点编排、调试、定时</td><td>支持</td><td>控制面</td><td>本地节点需在线客户端</td></tr>
+                  <tr><th>开发</th><td>项目、代码理解、Git、命令与测试</td><td>支持</td><td>不读宿主机项目</td><td>项目工具链由客户端执行</td></tr>
                   <tr><th>嵌入式开发</th><td>板卡、编译烧录、串口、证据</td><td>支持</td><td>禁用</td><td>当前禁用</td></tr>
-                  <tr><th>自动化</th><td>录制、脚本、试跑与运行记录</td><td>支持</td><td>控制面</td><td>浏览器、桌面、文件步骤回壳</td></tr>
-                  <tr><th>剪辑</th><td>工程、字幕、音频、特效与成片</td><td>支持</td><td>不跑服务器媒体进程</td><td>标准链路回壳</td></tr>
-                  <tr><th>AI 导演</th><td>作品、剧本、分镜、逐镜生产与审片</td><td>支持</td><td>控制面</td><td>媒体与生成产物回壳</td></tr>
-                  <tr><th>智造设计</th><td>空间、机械、PBR、3D 与工程图</td><td>支持</td><td>控制面</td><td>产物经壳</td></tr>
-                  <tr><th>小说</th><td>作品、章节、设定、记忆与稿件</td><td>支持</td><td>控制面</td><td>本地稿件经壳</td></tr>
+                  <tr><th>自动化</th><td>录制、脚本、试跑与运行记录</td><td>支持</td><td>控制面</td><td>浏览器、桌面、文件步骤由客户端执行</td></tr>
+                  <tr><th>剪辑</th><td>工程、字幕、音频、特效与成片</td><td>支持</td><td>不跑服务器媒体进程</td><td>标准链路由客户端执行</td></tr>
+                  <tr><th>多媒体工作室</th><td>短剧、口播、图片、音频、视频、分镜、3D 预演与审片</td><td>支持</td><td>控制面</td><td>媒体与生成产物由客户端执行</td></tr>
+                  <tr><th>智造设计</th><td>空间、机械、PBR、3D 与工程图</td><td>支持</td><td>控制面</td><td>产物经客户端</td></tr>
+                  <tr><th>小说</th><td>作品、章节、设定、记忆与稿件</td><td>支持</td><td>控制面</td><td>本地稿件经客户端</td></tr>
                   <tr><th>运维</th><td>SSH、Docker、数据库、SFTP、Runbook</td><td>支持</td><td>支持显式远程连接</td><td>支持显式远程连接</td></tr>
                   <tr><th>安全</th><td>侦察、扫描、审计与证据</td><td>支持</td><td>宿主机类能力禁用</td><td>当前以完整桌面为主</td></tr>
-                  <tr><th>店铺运营</th><td>选品、Listing、利润、仓储</td><td>支持</td><td>业务库</td><td>登录态浏览器经壳</td></tr>
+                  <tr><th>店铺运营</th><td>选品、Listing、利润、仓储</td><td>支持</td><td>业务库</td><td>登录态浏览器经客户端</td></tr>
                   <tr><th>学习</th><td>22 科课程、实践、题库与复习</td><td>支持</td><td>控制面</td><td>本地实践按能力执行</td></tr>
                   <tr><th>视觉学习</th><td>数学、物理、医学三维可视化</td><td>支持</td><td>支持</td><td>按前端能力显示</td></tr>
-                  <tr><th>求职</th><td>岗位、证据、简历与面试复盘</td><td>支持</td><td>控制面</td><td>附件与导出经壳</td></tr>
-                  <tr><th>游戏工作室</th><td>工程、源码、版本、校验与发布</td><td>支持</td><td>不支持本机工程</td><td>工程导入导出回壳，引擎暂限桌面</td></tr>
+                  <tr><th>求职</th><td>岗位、证据、简历与面试复盘</td><td>支持</td><td>控制面</td><td>附件与导出经客户端</td></tr>
+                  <tr><th>游戏工作室</th><td>工程、源码、版本、校验与发布</td><td>支持</td><td>不支持本机工程</td><td>工程导入导出由客户端执行，引擎暂限桌面</td></tr>
                 </tbody>
               </table>
             </div>
@@ -302,47 +360,47 @@
           <section class="manual-section" id="dev">
             <h2>6. 开发模式</h2>
             <ol class="manual-steps">
-              <li>本地完整桌面直接打开项目目录；网络 Windows 壳先授权包含项目的根目录。</li>
+              <li>本地完整桌面直接打开项目目录；网络版 Windows 客户端先授权包含项目的根目录。</li>
               <li>进入开发模式，选择项目工作区。</li>
               <li>使用文件树、编辑器、语义搜索、定义跳转和 CodeGraph 阅读代码。</li>
               <li>修改后先查看差异，再执行诊断、测试或构建。</li>
               <li>使用 Git 面板查看状态、分支、差异、提交和历史；写操作仍受权限与审批约束。</li>
             </ol>
             <div class="manual-callout">
-              <p>网络版中，项目读取、命令执行、LSP 和 Git 都在绑定壳上执行；服务器不读取本机项目源码，也不启动宿主机 tsserver。</p>
+              <p>网络版中，项目读取、命令执行、LSP 和 Git 都在绑定客户端上执行；服务器不读取本机项目源码，也不启动宿主机 tsserver。</p>
             </div>
             <h3>当前边界</h3>
             <ul>
-              <li>网络壳不提供持久调试器、开发环境一键安装和移动端 ADB 镜像。</li>
-              <li>项目路径必须在壳授权根目录内，符号链接不能指向工作区外。</li>
+              <li>网络版客户端不提供持久调试器、开发环境一键安装和移动端 ADB 镜像。</li>
+              <li>项目路径必须在客户端授权根目录内，符号链接不能指向工作区外。</li>
               <li>长任务应拆成验证、测试、构建等可检查步骤，命令输出有长度上限。</li>
             </ul>
           </section>
 
           <section class="manual-section" id="clip">
-            <h2>7. 剪辑与 AI 导演</h2>
+            <h2>7. 剪辑与多媒体工作室</h2>
             <h3>7.1 剪辑模式</h3>
             <ol class="manual-steps">
-              <li>在完整桌面打开素材，或在网络壳中把素材放入授权工作区。</li>
+              <li>在完整桌面打开素材，或在网络版客户端中把素材放入授权工作区。</li>
               <li>新建剪辑工程，导入视频、音频、图片和字幕。</li>
               <li>按需生成代理、统一画幅、对齐音频、检测节拍、添加字幕、音效、贴纸和特效。</li>
               <li>配音可走模型或在线音色；产物写入当前授权执行面。</li>
-              <li>渲染前确认壳端已有可执行的 ffmpeg 与 ffprobe。</li>
+              <li>渲染前确认客户端已有可执行的 ffmpeg 与 ffprobe。</li>
               <li>导出成片后在交付目录预览、下载或进入发布流程。</li>
             </ol>
-            <p>网络壳已桥接剪辑工程读写、代理、多机位、音频同步、节拍切点、字幕动画、ASR、TTS、竖屏重构、抠像、ffmpeg 渲染和后台渲染队列。剪映草稿与 3D 生成当前仍限完整桌面。</p>
+            <p>网络版客户端已桥接剪辑工程读写、代理、多机位、音频同步、节拍切点、字幕动画、ASR、TTS、竖屏重构、抠像、ffmpeg 渲染和后台渲染队列。剪映草稿与 3D 生成当前仍限完整桌面。</p>
 
-            <h3>7.2 AI 导演</h3>
+            <h3>7.2 多媒体工作室</h3>
             <ol class="manual-steps">
-              <li>新建导演作品，录入主题、剧本或小说原文。</li>
-              <li>建立角色、场景和资产清单。</li>
-              <li>进入六步导演计划，生成或拆分分镜。</li>
+              <li>选择短剧/漫剧、口播/解说、图片/海报、音频/配音或视频/混剪；主智能体为多媒体制作人，AI 导演是团队专家。</li>
+              <li>短剧/漫剧新建作品，录入主题、剧本或小说原文，并建立角色、场景和资产清单。</li>
+              <li>进入六步制作计划，由 AI 导演生成或拆分分镜；使用顶栏双图标切换工作 / 审查。</li>
               <li>对关键镜头和生成结果进行人工审批。</li>
-              <li>图像、视频和配音生成结果写入绑定壳工作区。</li>
-              <li>审片通过后送到剪辑模式继续做字幕、混音和成片。</li>
+              <li>图像、视频和配音生成结果写入绑定客户端工作区。</li>
+              <li>审片通过后送到独立剪辑模式继续做字幕、混音和成片。</li>
             </ol>
             <div class="manual-callout is-warn">
-              <p>网络版开始导演任务前先连接 Windows 壳并授权工作区。无壳时可以维护作品和分镜控制面数据，但媒体产物无法落到本机，相关执行会失败。</p>
+              <p>网络版开始导演任务前先连接网络版 Windows 客户端并授权工作区。没有在线客户端时可以维护作品和分镜控制面数据，但媒体产物无法落到本机，相关执行会失败。</p>
             </div>
           </section>
 
@@ -368,9 +426,9 @@
               <li>导入只复制源码和资源，跳过缓存、构建目录、<code>.git</code> 和私钥文件。</li>
               <li>在受控工作区修改源码与设计文件，每次保存形成可恢复版本。</li>
               <li>导出前完成静态校验、素材许可审计和 AI 披露审计。</li>
-              <li>网络壳可以把本机工程导入受控数据库工作区，并把校验后的 ZIP 导出到壳工作区。</li>
+              <li>网络版客户端可以把本机工程导入受控数据库工作区，并把校验后的 ZIP 导出到客户端工作区。</li>
             </ol>
-            <p>引擎构建、试玩、自动验收、预告片、编辑器启动和预览服务器当前仍属于完整桌面能力，在网络壳中保持禁用。</p>
+            <p>引擎构建、试玩、自动验收、预告片、编辑器启动和预览服务器当前仍属于完整桌面能力，在网络版客户端中保持禁用。</p>
           </section>
 
           <section class="manual-section" id="ops">
@@ -391,8 +449,8 @@
             <h2>11. 工作流与自动化</h2>
             <ul class="manual-check-list">
               <li>工作流、自动化脚本和定时任务继承创建会话的执行域。</li>
-              <li>本地文件、命令、Python、浏览器和桌面节点需要绑定在线壳。</li>
-              <li>定时任务到期时如果壳离线或未授权，任务失败并记录原因，不转回服务器执行。</li>
+              <li>本地文件、命令、Python、浏览器和桌面节点需要绑定在线客户端。</li>
+              <li>定时任务到期时如果客户端离线或未授权，任务失败并记录原因，不转回服务器执行。</li>
               <li>托管网络版默认禁用代码表达式、条件表达式、循环表达式和未分类 MCP 节点。</li>
               <li>发布前先试跑并检查每一步输入、输出和产物。</li>
             </ul>
@@ -409,7 +467,7 @@
                   <tr><th>本地个人版</th><td>本机数据目录中的 <code>personal.db</code> 与会话产物</td><td>退出应用后备份整个数据目录</td></tr>
                   <tr><th>本地企业版</th><td>本机数据目录中的 <code>data.db</code>、上传与空间目录</td><td>停服或一致性快照备份，同时备份环境配置</td></tr>
                   <tr><th>网络版服务器</th><td>默认 <code>/opt/yan-zhi-server/shared/data</code></td><td>备份数据库、上传、租户工作区和共享配置</td></tr>
-                  <tr><th>Windows 壳</th><td>用户授权的本机工作区</td><td>按目录纳入版本控制或独立备份</td></tr>
+                  <tr><th>Windows 客户端</th><td>用户授权的本机工作区</td><td>按目录纳入版本控制或独立备份</td></tr>
                   <tr><th>Android</th><td>手机本地数据与企业服务端数据</td><td>重要资料同步到企业空间</td></tr>
                 </tbody>
               </table>
@@ -423,16 +481,27 @@
             <h2>13. 故障排查</h2>
             <h3>提示“没有可用的本机执行端”</h3>
             <ol>
-              <li>启动 Windows 壳并确认登录了同一个企业账号。</li>
-              <li>确认壳连接的是当前后端地址。</li>
-              <li>检查设备在线状态和文件系统、Shell、Git 能力。</li>
-              <li>多设备用户应在任务中明确选择目标壳。</li>
+              <li>启动 Windows 客户端并确认登录了同一个企业账号。</li>
+              <li>确认客户端连接的是当前后端地址。</li>
+              <li>检查设备在线状态和文件系统、命令行、Git 能力。</li>
+              <li>多设备用户应在任务中明确选择目标客户端。</li>
             </ol>
-            <h3>提示“路径不在本机壳授权的工作区内”</h3>
+            <h3>提示“路径不在本机客户端授权的工作区内”</h3>
             <ol>
-              <li>在壳中授权包含该项目的上层目录，但不要授权整个系统盘。</li>
+              <li>在客户端中授权包含该项目的上层目录，但不要授权整个系统盘。</li>
               <li>确认没有符号链接或目录联接指向工作区外。</li>
               <li>重新选择项目目录后重试。</li>
+            </ol>
+            <h3>平台智能体为什么没有编辑和删除按钮</h3>
+            <p>普通成员对平台内置、默认及他人共享智能体只有查看、使用和隐藏权限。需要完全自定义时，新建自己的智能体；只有自建智能体可以编辑、删除、设计和发布。</p>
+            <h3>为什么某个智能体在会话选择器里不见了</h3>
+            <p>进入“模型与智能 → 智能体”，查看“已隐藏”分类。隐藏只影响当前账号的显示，不会删除或停用智能体，也不会影响其他用户。</p>
+            <h3>天气或休息提醒没有出现</h3>
+            <ol>
+              <li>确认当前账号已登录并允许应用内通知。</li>
+              <li>在日历页确认已添加并选中城市，必要时手动刷新天气。</li>
+              <li>在时间页确认休息提醒已启用，连续使用达到阈值后检查消息中心。</li>
+              <li>天气源暂时不可用时显示缓存结果或明确错误，不会伪造实时天气。</li>
             </ol>
             <h3>网络版某项本地能力不可用</h3>
             <p>先核对“当前禁用能力”清单。如果属于清单内能力，应使用本地完整桌面；不要通过切换权限档、修改请求参数或安装未知插件绕过。</p>
@@ -445,7 +514,7 @@
             </ol>
             <h3>媒体渲染失败</h3>
             <ol>
-              <li>在壳端确认 ffmpeg、ffprobe 可执行。</li>
+              <li>在客户端确认 ffmpeg、ffprobe 可执行。</li>
               <li>确认素材都在授权工作区。</li>
               <li>本地 whisper 场景确认模型和二进制已准备。</li>
               <li>网络版不会在 Web 服务器自动安装媒体工具。</li>
@@ -457,7 +526,7 @@
             <ol class="manual-steps">
               <li>下载安装包后先核对对应 <code>.sha256</code> 文件。</li>
               <li>Windows 可用 <code>certutil -hashfile &lt;安装包&gt; SHA256</code> 计算本地校验值。</li>
-              <li>服务器更新后访问 <code>/api/health</code> 检查服务，再验证 <code>/promo/</code> 与 <code>/downloads/</code>。</li>
+              <li>服务器更新后访问 <code>https://vigorduovex.xyz/api/health</code> 检查服务，再验证 <code>https://vigorduovex.xyz/promo/</code> 与下载文件。</li>
               <li>更新客户端前保存未完成任务，不在任务运行中强制覆盖安装。</li>
               <li>报告问题时附上请求 ID、设备 ID、时间和错误提示。</li>
             </ol>
@@ -467,17 +536,24 @@
     </main>
 
     <footer class="site-footer">
-      <div class="footer-brand">
-        <img src="/promo/assets/logo.png" alt="" width="28" height="28" />
-        <span>言智 · 跨端 AI 工作台</span>
+      <div class="footer-main">
+        <div class="footer-brand">
+          <img src="/promo/assets/logo.png" alt="" width="28" height="28" />
+          <span>言智 · 跨端 AI 工作台</span>
+        </div>
+        <div class="footer-links">
+          <a href="/promo/">产品首页</a>
+          <a href="/promo/#compare">能力对比</a>
+          <a href="/promo/#download">下载</a>
+          <a href="/promo/#custom-lab">定制服务</a>
+          <a href="/index.html#/login">网络版客户端</a>
+          <a href="https://vigorduovex.xyz/promo/">官网：vigorduovex.xyz</a>
+        </div>
       </div>
-      <div class="footer-links">
-        <a href="/promo/">产品首页</a>
-        <a href="/promo/#compare">能力对比</a>
-        <a href="/promo/#download">下载</a>
-        <a href="/index.html#/login">网络版登录</a>
+      <div class="footer-bottom">
+        <p>© <span id="year"></span> 言智 · 保留所有权利</p>
+        <p>产品名称、界面设计与文档内容的权利归其权利人所有。</p>
       </div>
-      <p>© <span id="year"></span> 言智</p>
     </footer>
 
     <script src="/promo/app.js" defer></script>

@@ -4,6 +4,8 @@ import {
   LEARNING_V2_READING_COLLECTIONS,
   getLearningV2BookSources,
   getLearningV2ReadingCatalog,
+  getLearningV2ReadingForSubject,
+  getLearningV2SubjectReadingCounts,
 } from './v2-library.js';
 
 describe('Learning V2 reading library', () => {
@@ -83,5 +85,22 @@ describe('Learning V2 reading library', () => {
     expect(builtin.some((entry) => entry.language === 'en')).toBe(true);
     expect(builtin.every((entry) => !!entry.assetKey)).toBe(true);
     expect(builtin.every((entry) => entry.annotations.length > 0)).toBe(true);
+  });
+
+  it('joins the library catalog to subjects both directions (教案↔馆藏 closed loop)', () => {
+    const forSchools = getLearningV2ReadingForSubject('schools');
+    expect(forSchools.length).toBeGreaterThanOrEqual(1);
+    expect(forSchools.every((entry) => entry.subjects.includes('schools'))).toBe(true);
+    // 新入库的公版原典应能在对应科目里被检索到
+    expect(forSchools.some((entry) => entry.id === 'classics-analects')).toBe(true);
+    expect(getLearningV2ReadingForSubject('  ').length).toBe(0);
+    expect(getLearningV2ReadingForSubject('no-such-subject').length).toBe(0);
+    const limitOne = getLearningV2ReadingForSubject('culture', 1);
+    expect(limitOne.length).toBeLessThanOrEqual(1);
+
+    const counts = getLearningV2SubjectReadingCounts();
+    const total = getLearningV2ReadingCatalog().reduce((sum, entry) => sum + entry.subjects.length, 0);
+    expect(Object.values(counts).reduce((sum, n) => sum + n, 0)).toBe(total);
+    expect(counts.schools).toBe(forSchools.length);
   });
 });

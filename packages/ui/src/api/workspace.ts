@@ -11,6 +11,7 @@ export interface WorkspaceBranding {
   backgroundUrl?: string;
   supportContact: string;
   enabledModules?: string[];
+  settings?: Record<string, unknown>;
   status?: string;
 }
 

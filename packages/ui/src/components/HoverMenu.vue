@@ -1,6 +1,6 @@
 <template>
-  <div class="hm-wrap" @mouseleave="scheduleClose">
-    <div class="hm-list" ref="listRef">
+  <div ref="wrapRef" class="hm-wrap" @mouseleave="scheduleClose">
+    <div ref="listRef" class="hm-list" @scroll.passive="closeSubNow">
       <template v-for="(item, idx) in items" :key="item.key ?? item.label ?? idx">
         <!-- 分隔线项 -->
         <div v-if="item.divider" class="hm-divider" />
@@ -48,25 +48,37 @@
 
     <!-- 二级面板：右侧弹出，顶部固定分组名 + 项数 -->
     <transition name="hm-sub-fade">
-      <div v-if="activeItem?.children?.length" class="hm-sub" :style="{ top: subTop + 'px' }" @mouseenter="cancelClose">
+      <div
+        v-if="activeItem?.children?.length"
+        ref="subRef"
+        class="hm-sub"
+        :class="{ 'is-left': subSide === 'left' }"
+        :style="{
+          top: `${subTop}px`,
+          maxHeight: subMaxHeight === null ? undefined : `${subMaxHeight}px`,
+        }"
+        @mouseenter="cancelClose"
+      >
         <div class="hm-sub-head">{{ activeItem.label }} · {{ activeItem.children.length }}</div>
-        <div
-          v-for="child in activeItem.children"
-          :key="child.key ?? child.label"
-          class="hm-item"
-          :class="{ 'is-disabled': child.disabled }"
-          :title="child.disabled ? child.disabledReason : undefined"
-          @click="pick(child)"
-        >
-          <span v-if="child.icon" class="hm-ic"><el-icon :size="15"><component :is="child.icon" /></el-icon></span>
-          <div class="hm-info">
-            <div class="hm-label">{{ child.label }}</div>
-            <div v-if="child.disabled ? child.disabledReason : child.desc" class="hm-desc">
-              {{ child.disabled ? child.disabledReason : child.desc }}
+        <div ref="subListRef" class="hm-sub-list">
+          <div
+            v-for="child in activeItem.children"
+            :key="child.key ?? child.label"
+            class="hm-item"
+            :class="{ 'is-disabled': child.disabled }"
+            :title="child.disabled ? child.disabledReason : undefined"
+            @click="pick(child)"
+          >
+            <span v-if="child.icon" class="hm-ic"><el-icon :size="15"><component :is="child.icon" /></el-icon></span>
+            <div class="hm-info">
+              <div class="hm-label">{{ child.label }}</div>
+              <div v-if="child.disabled ? child.disabledReason : child.desc" class="hm-desc">
+                {{ child.disabled ? child.disabledReason : child.desc }}
+              </div>
             </div>
+            <el-icon v-if="child.disabled" class="hm-lock" title="不可用"><Lock /></el-icon>
+            <el-icon v-else-if="child.check" class="hm-check"><Check /></el-icon>
           </div>
-          <el-icon v-if="child.disabled" class="hm-lock" title="不可用"><Lock /></el-icon>
-          <el-icon v-else-if="child.check" class="hm-check"><Check /></el-icon>
         </div>
       </div>
     </transition>
@@ -74,7 +86,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import type { Component } from 'vue';
 import { ArrowRight, Check, Lock } from '@element-plus/icons-vue';
 
@@ -110,9 +122,19 @@ const emit = defineEmits<{
   (e: 'select', item: HoverMenuItem): void;
 }>();
 
+const VIEWPORT_MARGIN = 8;
+const SUB_PANEL_GAP = 8;
+const SUB_PANEL_MAX_HEIGHT = 320;
+const SUB_PANEL_FALLBACK_WIDTH = 240;
+
+const wrapRef = ref<HTMLElement | null>(null);
 const listRef = ref<HTMLElement | null>(null);
+const subRef = ref<HTMLElement | null>(null);
+const subListRef = ref<HTMLElement | null>(null);
 const openKey = ref<string | null>(null);
 const subTop = ref(0);
+const subMaxHeight = ref<number | null>(null);
+const subSide = ref<'right' | 'left'>('right');
 const listWidth = computed(() => `${props.width ?? 216}px`);
 
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -132,10 +154,45 @@ function openItem(item: HoverMenuItem, idx: number, ev: MouseEvent) {
   const key = groupKey(item, idx);
   if (openKey.value === key) return;
   openKey.value = key;
-  const el = (ev.currentTarget as HTMLElement | null);
-  if (el && listRef.value) {
-    subTop.value = Math.max(0, el.offsetTop - 2);
-  }
+  subMaxHeight.value = null;
+  subSide.value = 'right';
+  const anchor = ev.currentTarget as HTMLElement | null;
+  void nextTick(() => positionSubmenu(anchor));
+}
+
+/**
+ * 二级面板默认贴着当前项，但始终收进视口：
+ * - 下方空间不够时整体上移，仍不够则由内部列表滚动；
+ * - 右侧空间不够时自动翻到主菜单左侧。
+ */
+function positionSubmenu(anchor: HTMLElement | null) {
+  const wrap = wrapRef.value;
+  const panel = subRef.value;
+  if (!anchor || !wrap || !panel) return;
+
+  const viewportWidth = window.innerWidth || document.documentElement.clientWidth;
+  const viewportHeight = window.innerHeight || document.documentElement.clientHeight;
+  const wrapRect = wrap.getBoundingClientRect();
+  const anchorRect = anchor.getBoundingClientRect();
+  const naturalHeight = Math.max(panel.scrollHeight, panel.offsetHeight);
+  const viewportLimitedHeight = Math.max(1, viewportHeight - VIEWPORT_MARGIN * 2);
+  const panelHeightCap = Math.min(SUB_PANEL_MAX_HEIGHT, viewportLimitedHeight);
+  const desiredHeight = Math.min(naturalHeight, panelHeightCap);
+
+  const preferredTop = anchorRect.top - wrapRect.top - 2;
+  const minTop = VIEWPORT_MARGIN - wrapRect.top;
+  const maxTop = viewportHeight - VIEWPORT_MARGIN - wrapRect.top - desiredHeight;
+  subTop.value = Math.round(Math.max(minTop, Math.min(preferredTop, maxTop)));
+
+  const availableHeight = viewportHeight - VIEWPORT_MARGIN - (wrapRect.top + subTop.value);
+  subMaxHeight.value = Math.max(1, Math.min(panelHeightCap, availableHeight));
+
+  const panelWidth = panel.offsetWidth || SUB_PANEL_FALLBACK_WIDTH;
+  const rightSpace = viewportWidth - wrapRect.right - SUB_PANEL_GAP - VIEWPORT_MARGIN;
+  const leftSpace = wrapRect.left - SUB_PANEL_GAP - VIEWPORT_MARGIN;
+  subSide.value = rightSpace >= panelWidth || rightSpace >= leftSpace ? 'right' : 'left';
+
+  if (subListRef.value) subListRef.value.scrollTop = 0;
 }
 
 function closeSubNow() {
@@ -177,6 +234,16 @@ defineExpose({ closeSubNow });
   display: flex;
   flex-direction: column;
   width: v-bind(listWidth);
+  max-height: min(520px, 70vh);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+
+.hm-list::-webkit-scrollbar,
+.hm-sub-list::-webkit-scrollbar {
+  display: none;
 }
 
 .hm-item {
@@ -275,6 +342,7 @@ defineExpose({ closeSubNow });
   left: calc(100% + 8px);
   min-width: 200px;
   max-width: 300px;
+  max-height: min(320px, calc(100vh - 16px));
   padding: 6px;
   border-radius: var(--radius-md, 12px);
   border: 1px solid var(--glass-border);
@@ -282,16 +350,31 @@ defineExpose({ closeSubNow });
   box-shadow: var(--shadow-lg);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   z-index: 1;
 }
 
+.hm-sub.is-left {
+  right: calc(100% + 8px);
+  left: auto;
+}
+
 .hm-sub-head {
+  flex: none;
   font-size: 11px;
   font-weight: 600;
   color: var(--color-text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.5px;
   padding: 6px 10px 4px;
+}
+
+.hm-sub-list {
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
 }
 
 .hm-sub-fade-enter-active,
@@ -302,5 +385,9 @@ defineExpose({ closeSubNow });
 .hm-sub-fade-leave-to {
   opacity: 0;
   transform: translateX(-4px);
+}
+.hm-sub.is-left.hm-sub-fade-enter-from,
+.hm-sub.is-left.hm-sub-fade-leave-to {
+  transform: translateX(4px);
 }
 </style>

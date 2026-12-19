@@ -113,9 +113,9 @@
       "markers": ["ClipWorkbench"]
     },
     "director": {
-      "label": "AI 导演",
+      "label": "多媒体工作室",
       "icon": "Film",
-      "desc": "剧本 · 分镜 · 3D 演播 · 逐镜生产",
+      "desc": "短剧 · 漫剧 · 口播 · 图片 · 音频 · 视频 · 3D 预演",
       "packagePort": 3110,
       "route": "/director",
       "desktopOnly": true,

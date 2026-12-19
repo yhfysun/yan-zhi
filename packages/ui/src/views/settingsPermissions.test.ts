@@ -1,0 +1,33 @@
+import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+const source = readFileSync(resolve(__dirname, 'Settings.vue'), 'utf8');
+
+describe('普通用户设置页权限收敛', () => {
+  it('系统级设置分区只对超管/本机管理员渲染', () => {
+    expect(source).toContain('const canViewSystemSettings = computed');
+    for (const label of ['本机 IP', '商城服务端', '局域网访问', '共享服务', '短信验证码', '扩展管理', '语音包', '本地模型', '本地网关', '日志']) {
+      expect(source, label).toMatch(new RegExp(`v-if="canViewSystemSettings[^"]*"[^>]*label="${label}"`));
+    }
+    expect(source).toMatch(/v-if="canViewSystemSettings"[^>]*class="about-section"[^>]*>[\s\S]*?当前数据目录/);
+  });
+
+  it('快捷入口按当前账号菜单权限过滤，移动端分组同步过滤系统页签', () => {
+    expect(source).toContain('v-for="q in visibleQuickLinks"');
+    expect(source).toContain('SYSTEM_SETTINGS_TABS.has(t.name)');
+    expect(source).toContain("g.key !== 'remote' || canViewSystemSettings.value");
+  });
+
+  it('普通用户不触发管理型初始化请求和短信验证码轮询', () => {
+    expect(source).toContain('if (canViewSystemSettings.value) {\n    void loadLanIps();');
+    expect(source).toContain('if (!canViewSystemSettings.value) return;\n  await toolsStore.loadMarketplaceConfig();');
+    expect(source).toContain('if (canViewSystemSettings.value && t === \'verification\') vcode.startPolling();');
+  });
+
+  it('设置通用页保留明确的激活码入口，并沿用授权管理页', () => {
+    expect(source).toMatch(/v-if="canViewSystemSettings"[\s\S]*?label="激活码"[\s\S]*?进入授权管理/);
+    expect(source).toContain("router.push('/license-manage')");
+    expect(source).toContain("import { useLicenseStore, EDITION_LABELS } from '../stores/license'");
+  });
+});

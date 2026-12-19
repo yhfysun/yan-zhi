@@ -11,7 +11,7 @@
     ref="popoverRef"
     placement="top-end"
     trigger="hover"
-    :width="312"
+    :width="340"
     :show-after="120"
     :hide-after="220"
     :show-arrow="false"
@@ -44,6 +44,9 @@
           <span v-for="f in sel.festivals" :key="f" class="cal-chip is-fest">{{ f }}</span>
         </div>
       </div>
+
+      <!-- ①.5 快捷天气：完整管理和七日预报在效率中心日历页 -->
+      <WeatherCard compact @open-calendar="goWeather" />
 
       <!-- ② 宜 / 忌 -->
       <div class="cal-yiji">
@@ -160,6 +163,7 @@ import { useScheduledTaskStore } from '../../stores/scheduledTask';
 import { api } from '../../api/client';
 import { WEEKDAYS, dayKeyOf, dayMeta, constellationOf, relativeText, buildMonthCells } from '../calendar/calendar-core';
 import type { Mark } from '../calendar/calendar-core';
+import WeatherCard from '../wellbeing/WeatherCard.vue';
 
 const props = defineProps<{ now: number }>();
 
@@ -331,6 +335,14 @@ function goScheduled() {
   popoverRef.value?.hide?.();
   router.push('/scheduled-tasks').catch(() => ElMessage.info('请在主界面打开「定时任务」'));
 }
+function goWeather() {
+  ctx.visible = false;
+  popoverRef.value?.hide?.();
+  router.push({
+    path: '/efficiency',
+    query: { tab: 'calendar', weather: '1' },
+  }).catch(() => ElMessage.info('请在主界面打开「效率 → 日历」'));
+}
 </script>
 
 <style scoped>
@@ -401,5 +413,11 @@ function goScheduled() {
 </style>
 
 <style>
-.cal-pop-popper.el-popper { padding: 10px 12px !important; border-radius: 12px !important; }
+.cal-pop-popper.el-popper {
+  max-height: calc(100vh - 54px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 10px 12px !important;
+  border-radius: 12px !important;
+}
 </style>

@@ -137,6 +137,31 @@ export const useLicenseStore = defineStore('license', () => {
     }
   }
 
+  /** 使用当前构建内置的预置授权码；首次启动与旧预置码过期迁移共用。 */
+  async function tryDefaultLicenseCode(): Promise<boolean> {
+    const def = await api.get<VerifyResult & { code: string }>('/license/default');
+    if ('error' in def) return false;
+    initialized.value = true;
+    if (def.data.valid) {
+      await persistLicenseCode(def.data.code);
+      verified.value = true;
+      info.value = def.data;
+      machineMac.value = def.data.machineMac;
+      machineId.value = def.data.machineIdLocal || '';
+      identitySource.value = def.data.identitySource;
+      currentCode.value = def.data.code;
+      applyEdition(def.data);
+      rememberVerified(def.data);
+    } else {
+      verified.value = false;
+      info.value = def.data;
+      applyEdition(def.data);
+      forgetVerified();
+    }
+    await loadCurrentCode();
+    return true;
+  }
+
   /**
    * 用本地授权码走一次后端校验。
    *
@@ -151,25 +176,7 @@ export const useLicenseStore = defineStore('license', () => {
     const code = await loadLicenseCode();
     if (!code) {
       // 首次运行：尝试预置试用授权码自动激活
-      const def = await api.get<VerifyResult & { code: string }>('/license/default');
-      if ('error' in def) return false;
-      initialized.value = true;
-      if (def.data.valid) {
-        await persistLicenseCode(def.data.code);
-        verified.value = true;
-        info.value = def.data;
-        machineMac.value = def.data.machineMac;
-        machineId.value = def.data.machineIdLocal || '';
-        identitySource.value = def.data.identitySource;
-        applyEdition(def.data);
-        rememberVerified(def.data);
-      } else {
-        verified.value = false;
-        applyEdition(def.data);
-        forgetVerified();
-      }
-      await loadCurrentCode();
-      return true;
+      return tryDefaultLicenseCode();
     }
     currentCode.value = code;
     const result = await api.post<VerifyResult>('/license/verify', { code });
@@ -189,6 +196,11 @@ export const useLicenseStore = defineStore('license', () => {
       verified.value = false;
       info.value = result.data;
       applyEdition(result.data);
+      // 旧版打包内置的通用预置码已过期时，自动换用当前构建的新预置码；
+      // 绑定机器/客户的独立授权码失效仍停在授权页，等待用户输入新码。
+      const expiredGenericTrial = result.data.reason === '授权码已过期'
+        && !result.data.mac && !result.data.machineId;
+      if (expiredGenericTrial && await tryDefaultLicenseCode()) return true;
     }
     return true;
   }

@@ -96,4 +96,11 @@ describe('授权兜底：网络失败 ≠ 授权失效', () => {
     expect(body).toMatch(/expireAt/);
     expect(body).toMatch(/exp\s*<\s*Date\.now\(\)/);
   });
+
+  it('旧版无绑定的通用预置码过期后，自动改用当前构建的预置码', () => {
+    const body = fnSource(LICENSE_CODE, 'verifyCurrentCode');
+    expect(body).toMatch(/过期/);
+    expect(body).toMatch(/machineId/);
+    expect(body).toMatch(/tryDefaultLicenseCode\(\)/);
+  });
 });

@@ -20,6 +20,7 @@ import {
   type WorkspaceContext,
 } from './services/enterprise-workspace.js';
 import { ensureAgensPlatform } from './agens-platform/service.js';
+import { isBuiltinDemoUserId, isBuiltinDemoUsername } from './demo-accounts.js';
 import {
   isSmtpConfigured,
   isValidEmail,
@@ -623,6 +624,10 @@ router.post('/login', (req: Request, res: Response) => {
 // 空密码账号（尚未设置密码）无需旧密码；已设密码账号必须校验 oldPassword。
 router.post('/change-password', authMiddleware, (req: Request, res: Response) => {
   const uid = req.user!.userId;
+  if (isBuiltinDemoUserId(uid) || isBuiltinDemoUsername(String(req.user?.username || ''))) {
+    res.status(403).json({ error: '体验账号使用固定密码，不能修改', code: 'DEMO_ACCOUNT_FIXED' });
+    return;
+  }
   const { oldPassword, newPassword } = req.body || {};
   if (typeof newPassword !== 'string' || newPassword.length < 6) {
     res.status(400).json({ error: '新密码至少 6 位' });

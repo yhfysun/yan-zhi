@@ -127,10 +127,15 @@ describe('GET /api/platforms/all-models：模型来源标记', () => {
     const rows = await getData('/api/platforms/sh-p-alice/models');
     expect(rows.some((r: any) => r.id === 'sh-m-in-shared' && r.shared === true)).toBe(true);
   });
+
+  it('不可读平台且没有单模型共享时返回 404，不因 ACL 占位符数量报 500', async () => {
+    const r = await fetch(`${base}/api/platforms/sh-p-missing/models`);
+    expect(r.status).toBe(404);
+  });
 });
 
 describe('GET /api/skills：Skill 来源标记', () => {
-  it('自己的/预置的 shared=false，公开与 ACL 授权的 shared=true', async () => {
+  it('自己的/预置的 shared=false，ACL 授权 shared=true；公开商城项不直接进入本地列表', async () => {
     insertSkill('sh-s-mine', ME, 0);
     insertSkill('sh-s-public', ALICE, 1);
     insertSkill('sh-s-acl', ALICE, 0);
@@ -138,14 +143,14 @@ describe('GET /api/skills：Skill 来源标记', () => {
     const rows = await getData('/api/skills');
     const by = new Map(rows.map((r: any) => [r.id, r]));
     expect(by.get('sh-s-mine')?.shared).toBe(false);
-    expect(by.get('sh-s-public')?.shared).toBe(true);
+    expect(by.get('sh-s-public')).toBeUndefined();
     expect(by.get('sh-s-acl')?.shared).toBe(true);
     expect(rows.every((r: any) => typeof r.shared === 'boolean')).toBe(true);
   });
 });
 
 describe('GET /api/agents：智能体来源标记', () => {
-  it('自己的 shared=false，公开与 ACL 授权的 shared=true', async () => {
+  it('自己的 shared=false，ACL 授权 shared=true；公开商城项需拉取为本地副本', async () => {
     insertAgent('sh-a-mine', ME, 0);
     insertAgent('sh-a-public', ALICE, 1);
     insertAgent('sh-a-acl', ALICE, 0);
@@ -153,7 +158,7 @@ describe('GET /api/agents：智能体来源标记', () => {
     const rows = await getData('/api/agents');
     const by = new Map(rows.map((r: any) => [r.id, r]));
     expect(by.get('sh-a-mine')?.shared).toBe(false);
-    expect(by.get('sh-a-public')?.shared).toBe(true);
+    expect(by.get('sh-a-public')).toBeUndefined();
     expect(by.get('sh-a-acl')?.shared).toBe(true);
     expect(rows.every((r: any) => typeof r.shared === 'boolean')).toBe(true);
   });

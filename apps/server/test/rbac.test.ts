@@ -158,10 +158,11 @@ describe('③ 锚点：鉴权收口顺序与权限门', () => {
     expect(AUTH_SRC.slice(i, i + 1200)).toContain("code: 'UNAUTHENTICATED'");
   });
 
-  it('agents PATCH：isPublic 置真必须过 share.agent.publish 权限收口', () => {
+  it('agents PATCH：isPublic 只能由超级管理员维护官方默认商城', () => {
     const i = AGENTS_SRC.indexOf('router.patch');
     const seg = AGENTS_SRC.slice(i, AGENTS_SRC.indexOf('router.delete'));
-    expect(seg).toContain('share.agent.publish');
+    expect(seg).toContain('canPublishOfficial(userId)');
+    expect(seg).toContain('SUPER_ADMIN_REQUIRED');
   });
 
   it('admin 路由：全部写操作都有 requirePerm 守门', () => {

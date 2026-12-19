@@ -10,18 +10,20 @@ describe('内置应用使用说明', () => {
     const allContent = APP_GUIDE_DOCS.map((doc) => doc.content).join('\n');
     for (const name of [
       '应用简介',
+      '首次安装与模型平台',
       '多模式工作台',
       '会话与聊天',
       '模型平台、本地模型与候选池',
       '知识库与内置应用说明',
       '游戏工作室',
-      'AI 导演',
+      '多媒体工作室',
       '五维记忆',
       '智能体、Skill、工具与 MCP',
       'MCP 工具调用协议',
       '自动路由与智能体选择',
       '笔记中心',
       '资讯中心与行情',
+      '天气、日历与个人时间管理',
       '学习模式与图书馆',
       '学习模式工具与沉浸步骤',
       '授权与许可',
@@ -29,21 +31,26 @@ describe('内置应用使用说明', () => {
     ]) {
       expect(APP_GUIDE_DOCS.some((doc) => doc.name === name)).toBe(true);
     }
-    // v6（2026-12-03）：同步求职工作台、定制简历和移动端模式边界；版本号随文档内容升级
-    expect(APP_GUIDE_VERSION).toBe(6);
+    // v7（2026-12-19）：同步在线入口、体验账号、智能体权限、天气与时间管理
+    expect(APP_GUIDE_VERSION).toBe(7);
     expect(allContent).toContain('游戏工作室');
     expect(allContent).toContain('AI 导演');
+    expect(allContent).toContain('多媒体制作人');
+    expect(allContent).toContain('剪辑模式继续独立保留');
     expect(allContent).toContain('定制简历');
-    expect(allContent).toContain('移动端收敛为办公、小说、店铺、运维、安全、学习、求职七个模式');
+    expect(allContent).toContain('移动端收敛为办公、智造设计、小说、学习、视觉学习、求职六个模式');
     expect(allContent).toContain('22 个学科');
     expect(allContent).toContain('固定角色助手');
     expect(allContent).toContain('试玩 / 制作 / 素材 / AI');
-    expect(allContent).toContain('导演计划轨');
+    expect(allContent).toContain('制作运行画布');
     expect(allContent).toContain('YAN-ZHI 商业授权协议');
     expect(allContent).toContain('tool_list / tool_search / tool_detail');
     expect(allContent).toContain('notes_add');
     expect(allContent).toContain('news_get_feed');
     expect(allContent).toContain('learning_get_course_step');
+    expect(allContent).toContain('https://vigorduovex.xyz/promo/');
+    expect(allContent).toContain('平台内置、默认及他人公开/ACL 授权智能体均为只读');
+    expect(allContent).toContain('连续使用达到阈值后会触发休息提醒');
     expect(allContent).not.toContain('应用自动沉淀三层记忆');
   });
 

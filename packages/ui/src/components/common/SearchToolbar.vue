@@ -10,9 +10,9 @@
       />
       <el-icon v-if="query" class="st-clear" @click="emit('update:query', '')"><Close /></el-icon>
     </div>
-    <div v-if="count !== undefined || $slots.actions" class="st-side">
-      <slot name="actions" />
-      <el-tag v-if="count !== undefined" size="small" type="info" effect="plain">共 {{ count }} 个</el-tag>
+    <div v-if="count !== undefined || $slots.actions" class="st-tools">
+      <el-tag v-if="count !== undefined" size="small" type="info" effect="plain" class="st-count">共 {{ count }} 个</el-tag>
+      <div v-if="$slots.actions" class="st-actions"><slot name="actions" /></div>
     </div>
   </div>
 </template>
@@ -92,16 +92,32 @@ function onInput(e: Event) {
   cursor: pointer;
 }
 .st-clear:hover { color: var(--color-text); }
-.st-side {
+.st-tools {
   display: flex;
   align-items: center;
   gap: 10px;
   flex-shrink: 0;
   margin-left: auto;
 }
+.st-actions { display: flex; align-items: center; gap: 8px; }
 
 @media (max-width: 767px) {
-  .st-search { flex: 1 1 100%; max-width: 100%; }
-  .st-side { margin-left: 0; }
+  .st-bar { flex-wrap: wrap; gap: 7px 8px; }
+  .st-search { order: 1; flex: 1 1 calc(100% - 78px); max-width: none; }
+  .st-bar:not(:has(.st-count)) .st-search { flex-basis: 100%; }
+  .st-tools { display: contents; }
+  .st-count { order: 2; flex: 0 0 auto; margin-left: auto; }
+  .st-actions {
+    order: 3;
+    flex: 1 1 100%;
+    min-width: 0;
+    gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .st-actions::-webkit-scrollbar { display: none; }
+  .st-actions :deep(.el-button),
+  .st-actions :deep(.el-select) { flex: 0 0 auto; }
+  .st-actions :deep(.el-button) { min-height: 36px; margin-left: 0; }
 }
 </style>
