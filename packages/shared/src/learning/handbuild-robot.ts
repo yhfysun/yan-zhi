@@ -222,6 +222,31 @@ function robotQuiz(courseName: string): readonly LearningV2Practice[] {
   }
 }
 
+function robotStudyPoints(courseName: string): readonly { label: '重点' | '必背' | '易错' | '考点'; text: string; stepIndex: number }[] {
+  switch (courseName) {
+    case '让底盘动起来：电机驱动与 PWM':
+      return [
+        { label: '必背', text: '单片机只给 PWM 与方向信号，电流交给 H 桥驱动板；PWM 改的是占空比即平均电压，不是供电电压。', stepIndex: 1 },
+        { label: '重点', text: 'H 桥通过对角导通改变电流方向实现正反转，同时承担扩流与隔离保护。', stepIndex: 1 },
+        { label: '易错', text: '上电前必须断电接线、量电源对地不短路、备好急停，锂电池短路会瞬间起火。', stepIndex: 0 },
+      ];
+    case '走得又直又稳：编码器与 PID 闭环':
+      return [
+        { label: '必背', text: '测速＝在固定采样窗口内数脉冲再除以窗口时间；没有反馈的开环无法应对摩擦与扰动。', stepIndex: 2 },
+        { label: '重点', text: 'PID 整定顺序是 P→D→I：先加 P 到轻震再退，加 D 压超调，少量 I 消稳态误差。', stepIndex: 2 },
+        { label: '考点', text: '积分项过强或积分饱和会引起超调与震荡，需要限幅。', stepIndex: 2 },
+      ];
+    case '从遥控到自主：传感器与 ROS 2 感知':
+      return [
+        { label: '必背', text: 'ROS 2 里 topic 是持续的状态流（雷达、里程计），service 是一次请求一次应答，二者用途不同。', stepIndex: 3 },
+        { label: '重点', text: '里程计会累积漂移，必须用激光/视觉做外部校正，SLAM 同时估计地图与位姿。', stepIndex: 3 },
+        { label: '考点', text: '自主导航的经典顺序是先建图、再定位、再规划避障，每步单独验证再串联。', stepIndex: 3 },
+      ];
+    default:
+      return [];
+  }
+}
+
 function robotPlan(
   track: RobotTrack,
   lesson: RobotLesson,
@@ -280,7 +305,7 @@ function robotPlan(
       },
       {
         title: '复盘、迁移与安全归档',
-        body: `复盘“${topic}”：区分哪些结论是你亲手测出的、哪些只是教程断言；把这一课涉及到的"供电—最小链路—闭环—系统串联—度量"整理成你以后做任何机电项目的通用套路。器件参数、命令、踩过的坑与安全注意都写进“${topic}”自己的可复现清单，下次直接复用。`,
+        body: `复盘“${topic}”：区分哪些结论是你亲手测出的、哪些只是教程断言；把“${topic}”这一课涉及到的"供电—最小链路—闭环—系统串联—度量"整理成你以后做任何机电项目的通用套路。器件参数、命令、踩过的坑与安全注意都写进“${topic}”自己的可复现清单，下次直接复用。`,
         note: '沉淀成可复用的机电流程',
         objective: '能向他人复述本课闭环链路的关键步骤、验证指标与安全边界。',
         practice: '提交一页复盘：一条可复现链路、一个前后对比指标、一条安全红线、一个仍需查证的问题。',
@@ -288,6 +313,7 @@ function robotPlan(
       },
     ],
     quiz: robotQuiz(lesson.courseName),
+    studyPoints: robotStudyPoints(lesson.courseName),
   };
 }
 

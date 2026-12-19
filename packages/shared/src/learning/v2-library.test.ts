@@ -102,5 +102,17 @@ describe('Learning V2 reading library', () => {
     const total = getLearningV2ReadingCatalog().reduce((sum, entry) => sum + entry.subjects.length, 0);
     expect(Object.values(counts).reduce((sum, n) => sum + n, 0)).toBe(total);
     expect(counts.schools).toBe(forSchools.length);
+
+    // 蒙学韵文/正史扩充应挂到对应科目，供"本科目延伸书单"反查
+    const forCalligraphy = getLearningV2ReadingForSubject('calligraphy').map((e) => e.id);
+    expect(forCalligraphy).toContain('mengxue-shenglv');
+    expect(forCalligraphy).toContain('mengxue-qianziwen');
+    expect(forCalligraphy).toContain('mengxue-liweng');
+    const forHistory = getLearningV2ReadingForSubject('history').map((e) => e.id);
+    expect(forHistory).toContain('classics-shiji');
+    expect(forHistory).toContain('classics-zizhitongjian');
+    expect(forHistory).toContain('classics-sanguozhi');
+    const forThinking = getLearningV2ReadingForSubject('thinking').map((e) => e.id);
+    expect(forThinking).toContain('classics-gongsunlong');
   });
 });

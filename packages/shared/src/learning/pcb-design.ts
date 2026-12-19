@@ -220,6 +220,31 @@ function pcbQuiz(courseName: string): readonly LearningV2Practice[] {
   }
 }
 
+function pcbStudyPoints(courseName: string): readonly { label: '重点' | '必背' | '易错' | '考点'; text: string; stepIndex: number }[] {
+  switch (courseName) {
+    case '画对原理图：KiCad 与元件封装对应':
+      return [
+        { label: '必背', text: '符号管电气连接、封装管真实焊盘尺寸形状，一个元件必须两者都正确对应才能做对板。', stepIndex: 0 },
+        { label: '重点', text: '每颗芯片电源脚就近放 0.1µF 退耦电容，为高频就近供能、抑制电源噪声。', stepIndex: 0 },
+        { label: '易错', text: '未用引脚要按手册接地/上拉或标 NC，悬空输入电位不定易受扰。', stepIndex: 0 },
+      ];
+    case '布局布线：让板子既好焊又能工作':
+      return [
+        { label: '必背', text: '电源线载流由线宽、铜厚、允许温升和内外层共同决定，要用计算器估而非凭感觉。', stepIndex: 2 },
+        { label: '重点', text: '信号下方要有连续完整地平面，高速线避免跨分割，否则回流被破坏引发噪声。', stepIndex: 2 },
+        { label: '考点', text: 'DRC 间距违例低于厂家最小加工能力，量产会短路或报废，必须修到零。', stepIndex: 2 },
+      ];
+    case '出板与焊接：Gerber 下单到首件点亮':
+      return [
+        { label: '必背', text: '下单交付物是 Gerber 各层＋钻孔＋贴片坐标＋BOM，源文件与截图不能制造。', stepIndex: 3 },
+        { label: '重点', text: '首件上电先用限流电源从低压小电流起、测关键点电压、查异常发热，正常再升额定。', stepIndex: 4 },
+        { label: '易错', text: '焊点灰暗或球状、看着有锡却不通是虚焊，需补焊并确认连通。', stepIndex: 3 },
+      ];
+    default:
+      return [];
+  }
+}
+
 function pcbPlan(
   track: PcbTrack,
   lesson: PcbLesson,
@@ -286,6 +311,7 @@ function pcbPlan(
       },
     ],
     quiz: pcbQuiz(lesson.courseName),
+    studyPoints: pcbStudyPoints(lesson.courseName),
   };
 }
 

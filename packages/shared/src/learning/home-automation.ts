@@ -222,6 +222,31 @@ function homeQuiz(courseName: string): readonly LearningV2Practice[] {
   }
 }
 
+function homeStudyPoints(courseName: string): readonly { label: '重点' | '必背' | '易错' | '考点'; text: string; stepIndex: number }[] {
+  switch (courseName) {
+    case '自动化思维：触发器、条件与动作':
+      return [
+        { label: '必背', text: '自动化三要素：触发器决定何时评估、条件决定此刻是否满足、动作决定满足后做什么，三者不可互换。', stepIndex: 0 },
+        { label: '重点', text: '本地自动化断网也能跑、延迟低、数据不出门，优先于纯云端方案。', stepIndex: 1 },
+        { label: '易错', text: '触发太敏感又无滞回/冷却会让设备来回开关，要加最短保持与冷却时间。', stepIndex: 2 },
+      ];
+    case '把设备变可控：ESPHome、智能插座与隔离':
+      return [
+        { label: '必背', text: '非持证人员不要徒手碰 220V 内部接线；控制市电一律走成品智能插座或带光耦隔离的继电器。', stepIndex: 1 },
+        { label: '重点', text: '光耦用光传信号、两侧不导通，实现强弱电隔离，既保护控制器又提升抗扰。', stepIndex: 1 },
+        { label: '考点', text: 'MQTT 通过 broker 的主题实现松耦合的发布/订阅，适合多设备状态汇聚与分发。', stepIndex: 1 },
+      ];
+    case '场景联动：定时、存在检测与 NFC 一键':
+      return [
+        { label: '必背', text: 'NFC 标签是低成本物理触发器，一碰即调用一条预设自动化，比逐层点 App 更省心。', stepIndex: 3 },
+        { label: '重点', text: '存在检测有盲区与延迟，人静坐易被误判为无人，要多源融合与保持时间。', stepIndex: 3 },
+        { label: '考点', text: '日历型自动化要区分工作日/假日与时区，并考虑重启错过触发时的补跑策略。', stepIndex: 3 },
+      ];
+    default:
+      return [];
+  }
+}
+
 function homePlan(
   track: HomeTrack,
   lesson: HomeLesson,
@@ -288,6 +313,7 @@ function homePlan(
       },
     ],
     quiz: homeQuiz(lesson.courseName),
+    studyPoints: homeStudyPoints(lesson.courseName),
   };
 }
 

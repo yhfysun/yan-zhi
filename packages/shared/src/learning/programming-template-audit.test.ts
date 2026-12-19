@@ -37,11 +37,11 @@ it('keeps the remaining generated programming backlog explicit', () => {
   }));
 
   console.table(summary);
-  expect(rows).toHaveLength(946);
-  expect(rows.filter((row) => row.qualityStatus === 'curated')).toHaveLength(946);
+  expect(rows).toHaveLength(982);
+  expect(rows.filter((row) => row.qualityStatus === 'curated')).toHaveLength(982);
   expect(rows.filter((row) => row.qualityStatus === 'generated')).toHaveLength(0);
-  expect(rows.filter((row) => row.reviewStatus === 'reviewed')).toHaveLength(946);
-  expect(rows.filter((row) => row.studyPoints >= 2)).toHaveLength(946);
-  expect(rows.filter((row) => row.mustMemorize)).toHaveLength(946);
+  expect(rows.filter((row) => row.reviewStatus === 'reviewed')).toHaveLength(982);
+  expect(rows.filter((row) => row.studyPoints >= 2)).toHaveLength(982);
+  expect(rows.filter((row) => row.mustMemorize)).toHaveLength(982);
   expect(rows.reduce((total, row) => total + row.expandedSteps, 0)).toBe(0);
 });
