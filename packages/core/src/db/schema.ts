@@ -1697,6 +1697,19 @@ export const BUILTIN_PAGE_COMMANDS_SEED: Array<{
     matchHost: '*', matchUrl: null,
   },
   {
+    id: 'pc_smart_scrape',
+    name: '智能取数（逐页抓取）',
+    description: '识别当前页表格与翻页控件，逐页抓取并汇总为结构化数据，可入库/导出',
+    body: '对这一页做「智能取数」：\n'
+      + '1) 先用 browser_get_page_content 判断主表格在哪、数据是不是分页展示、翻页控件（下一页/页码）在哪。\n'
+      + '2) 用 browser_extract_list 抓取当前页的结构化行；若字段不明确，先只抓一遍看列，再补全字段。\n'
+      + '3) 若有多页：点击翻页控件进入下一页，每页都重新抓，并把新行累积去重（用整行内容判重）。\n'
+      + '4) 停止条件（任一即停）：没有下一页 / 抓到的行数与页面标注的总数一致 / 已累计 ≥ 200 行 / 连续一页无新增。\n'
+      + '5) 抓完后：先给出「共 N 行、字段：…」的概览 + 前 10 行预览（markdown 表格）；如用户要落库，用 api_dataset_create 建数据集再 api_dataset_append 写入；要导出就直接产出完整表格文本或 CSV，方便另存 Excel。\n'
+      + '过程中每翻一页简报一次进度（第几页 / 已抓多少行 / 预计总数），别静默长跑。',
+    matchHost: '*', matchUrl: null,
+  },
+  {
     id: 'pc_extract_links',
     name: '列出本页所有链接',
     description: '去重列出当前页可点击链接',

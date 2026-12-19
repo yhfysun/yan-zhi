@@ -1,23 +1,16 @@
 <template>
   <PageFrame
+    compact
     title="页面资产"
-    :subtitle="mode === 'assets'
-      ? '维护页面契约、公共能力、操作版本与运行健康度；Skill 只引用 capability，不复制页面步骤。'
-      : '页面爬取/运行结果沉淀的结构化数据集：查询、动态表格、分页。智能体可自建自取（api_dataset_*）。'"
+    subtitle="维护页面契约、公共能力、操作版本与运行健康度；Skill 只引用 capability，不复制页面步骤。"
     :scroll="false"
     :pad="false"
   >
     <template #actions>
-      <el-segmented
-        v-model="mode"
-        :options="[{ label: '页面资产', value: 'assets' }, { label: '数据集', value: 'datasets' }]"
-        size="small"
-        style="margin-right: 12px"
-      />
-      <el-button v-if="mode === 'assets'" type="primary" :icon="Plus" @click="openCreate">新建资产</el-button>
+      <el-button type="primary" :icon="Plus" @click="openCreate">新建资产</el-button>
     </template>
 
-    <div v-show="mode === 'assets'" class="pa-body">
+    <div class="pa-body">
       <PageAssetList
         :items="pageAssetsStore.items"
         :selected-id="pageAssetsStore.selected?.id"
@@ -68,8 +61,6 @@
       </main>
     </div>
 
-    <PageDatasets v-show="mode === 'datasets'" />
-
     <PageAssetEditorDialog
       v-model="editorOpen"
       :title="editorTitle"
@@ -90,7 +81,6 @@ import PageFrame from '../../components/common/PageFrame.vue';
 import PageAssetDetail from './PageAssetDetail.vue';
 import PageAssetEditorDialog from './PageAssetEditorDialog.vue';
 import PageAssetList from './PageAssetList.vue';
-import PageDatasets from './PageDatasets.vue';
 import { usePageAssetsStore, type PageAssetDetail as PageAssetDetailView } from '../../stores/page-assets';
 import {
   clonePageAssetSpec,
@@ -100,7 +90,6 @@ import {
 } from './pageAssetUi';
 
 const pageAssetsStore = usePageAssetsStore();
-const mode = ref<'assets' | 'datasets'>('assets');
 const editorOpen = ref(false);
 const editorSpec = ref<PageAssetSpec | null>(null);
 const editorMode = ref<'create' | 'update' | 'next'>('create');
