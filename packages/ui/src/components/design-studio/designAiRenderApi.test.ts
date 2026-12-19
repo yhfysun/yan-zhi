@@ -32,4 +32,25 @@ describe('designAiRenderApi · AI 效果图客户端', () => {
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.message).toBe('AI 效果图生成失败');
   });
+
+  it('新表达链路原样发送 promptConfig、表达类型和尺寸', async () => {
+    postMock.mockResolvedValue({
+      data: { images: [{ url: '/new.png' }], model: 'gpt-image-2', prompt: 'compiled', expressionKind: 'render-3d' },
+    });
+    const payload = {
+      imageDataUrl: 'data:image/png;base64,AAA',
+      expressionKind: 'render-3d' as const,
+      promptConfig: {
+        presetId: 'modern-villa',
+        sourceType: 'line-art' as const,
+        fidelity: 'strict' as const,
+      },
+      promptOverride: '用户编辑后的完整提示词',
+      size: '1536x1024' as const,
+    };
+    const result = await renderDesignImage(payload);
+    expect(postMock).toHaveBeenCalledWith('/api/design/ai-render', payload);
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.data.expressionKind).toBe('render-3d');
+  });
 });

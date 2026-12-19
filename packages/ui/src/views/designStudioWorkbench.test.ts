@@ -12,7 +12,7 @@ describe('智造设计独立模式', () => {
     const plugins = read('../../../../build/plugins.catalog.json');
     const license = read('../../../../apps/server/src/license.ts');
     const router = read('../router/index.ts');
-    const workspaceSwitch = read('../components/workbench/WorkspaceModeSwitch.vue');
+    const modeGroups = read('../components/workbench/mode-groups.ts');
 
     expect(modes).toContain('"design-studio"');
     expect(modes).toContain('"route": "/design-studio"');
@@ -20,7 +20,7 @@ describe('智造设计独立模式', () => {
     expect(plugins).toContain('"backendEntry": "apps/server/src/plugins/design-studio.ts"');
     expect(license).toContain("'design-studio'");
     expect(router).toContain("'/design-studio': 'design-studio'");
-    expect(workspaceSwitch).toContain("'design-studio'");
+    expect(modeGroups).toContain("'design-studio'");
   });
 
   it('工作台覆盖空间与机械双域，并明确评审边界', () => {
@@ -197,7 +197,10 @@ describe('智造设计独立模式', () => {
     expect(scene).toContain('function ensureGltfSource');
     expect(scene).toContain('function mountModelIntoEntry');
     expect(scene).toContain('GlamVelvetSofa.glb');
-    expect(scene).toContain('SheenChair.glb');
+    expect(scene).toContain('modern_arm_chair_01_1k.gltf');
+    expect(scene).toContain('modern_wooden_cabinet_1k.gltf');
+    expect(scene).toContain('Television_01_1k.gltf');
+    expect(scene).toContain('`models/polyhaven/${variant}/${variant}_1k.gltf`');
     expect(scene).toContain('coffee_table_round_01');
     expect(scene).toContain('已使用参数化软体家具');
     // 软体细节：圆角靠垫/床品（RoundedBoxGeometry 组合）
@@ -264,5 +267,48 @@ describe('智造设计独立模式', () => {
     expect(drawing).toContain('工程图');
     expect(drawing).toContain('演示数据');
     expect(drawing).toContain('不得用于制造');
+  });
+
+  it('P0 表达分层：方案/表达/交付独立，旧“线稿转照片级”弹窗已退出工作台', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const expression = read('../components/design-studio/DesignStudioExpressionCenter.vue');
+    const lineArt = read('../components/design-studio/designStudioLineArtExport.ts');
+
+    expect(source).toContain('DesignStudioExpressionCenter');
+    expect(source).toContain("stage === 'plan'");
+    expect(source).toContain("stage === 'express'");
+    expect(source).toContain("stage === 'deliver'");
+    expect(source).toContain('openExpression');
+    expect(source).toContain('captureExpressionViewport');
+    expect(source).not.toContain('AI 效果图 · 线稿转照片级');
+    expect(source).not.toContain('aiRenderOpen');
+    expect(expression).toContain('工程线稿');
+    expect(expression).toContain('风格化 2D');
+    expect(expression).toContain('3D 效果图');
+    expect(expression).toContain('提示词包');
+    expect(expression).toContain('buildDesignPromptPack');
+    expect(expression).toContain('inferDesignPromptDraft');
+    expect(expression).toContain('从需求匹配设置');
+    expect(expression).toContain('promptOverride');
+    expect(expression).toContain('@input="onPromptEdit"');
+    expect(expression).toContain('svgToPngDataUrl');
+    expect(expression).toContain('绑定 rev');
+    expect(lineArt).toContain('createDesignLineArtSvg');
+    expect(lineArt).toContain('elevationForFace');
+  });
+
+  it('P1 素材库：读取资产清单、展示真实缩略图与许可，并把参考图检索降为辅助入口', () => {
+    const assets = read('../components/design-studio/DesignStudioAssets.vue');
+    const manifest = read('../../../../apps/web/public/design-studio/asset-manifest.json');
+    expect(assets).toContain('parseDesignAssetManifest');
+    expect(assets).toContain('filterDesignAssets');
+    expect(assets).toContain('真实素材库');
+    expect(assets).toContain('asset-manifest.json');
+    expect(assets).toContain('selected.source.license');
+    expect(assets).toContain('找参考图');
+    expect(manifest).toContain('"schema": "yanzhi.design.asset-manifest.v1"');
+    expect(manifest).toContain('"models": 30');
+    expect(manifest).toContain('"materials": 40');
+    expect(manifest).toContain('"hdris": 6');
   });
 });

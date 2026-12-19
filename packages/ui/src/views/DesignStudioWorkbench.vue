@@ -15,21 +15,54 @@
         <span class="ds-revision">rev {{ project.revision }}</span>
       </div>
 
-      <nav class="ds-domain-tabs" role="tablist" aria-label="设计专业域">
-        <button
-          v-for="domain in DESIGN_DOMAINS"
-          :key="domain.key"
-          type="button"
-          role="tab"
-          :aria-selected="state.domain === domain.key"
-          :class="{ active: state.domain === domain.key }"
-          :title="domain.description"
-          @click="setDomain(domain.key)"
-        >
-          <component :is="domainIcon(domain.key)" :size="14" />
-          {{ domain.label }}
-        </button>
-      </nav>
+      <div class="ds-appbar-center">
+        <nav v-if="lead === 'human'" class="ds-stage-tabs" role="tablist" aria-label="设计阶段">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="stage === 'plan'"
+            :class="{ active: stage === 'plan' }"
+            @click="openStage('plan')"
+          >
+            <Box :size="13" />方案
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="stage === 'express'"
+            :class="{ active: stage === 'express' }"
+            :disabled="state.domain === 'mechanical'"
+            :title="state.domain === 'mechanical' ? '机械域表达中心后续接入' : '工程线稿、风格化 2D、3D 效果图与提示词包'"
+            @click="openStage('express')"
+          >
+            <Sparkles :size="13" />表达
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="stage === 'deliver'"
+            :class="{ active: stage === 'deliver' }"
+            @click="openStage('deliver')"
+          >
+            <Download :size="13" />交付
+          </button>
+        </nav>
+        <nav class="ds-domain-tabs" role="tablist" aria-label="设计专业域">
+          <button
+            v-for="domain in DESIGN_DOMAINS"
+            :key="domain.key"
+            type="button"
+            role="tab"
+            :aria-selected="state.domain === domain.key"
+            :class="{ active: state.domain === domain.key }"
+            :title="domain.description"
+            @click="setDomain(domain.key)"
+          >
+            <component :is="domainIcon(domain.key)" :size="14" />
+            {{ domain.label }}
+          </button>
+        </nav>
+      </div>
 
       <div class="ds-app-actions">
         <span class="ds-save-state">
@@ -102,7 +135,7 @@
       </div>
     </header>
 
-    <div class="ds-commandbar">
+    <div v-if="stage === 'plan'" class="ds-commandbar">
       <div class="ds-mobile-panel-actions">
         <button type="button" title="模型树" aria-label="打开模型树" @click="leftOpen = !leftOpen">
           <PanelLeft :size="15" />
@@ -227,7 +260,7 @@
       </div>
     </div>
 
-    <div v-if="lead === 'human'" class="ds-workspace">
+    <div v-show="lead === 'human' && stage === 'plan'" class="ds-workspace">
       <aside class="ds-tree-panel" :class="{ 'is-mobile-open': leftOpen }" aria-label="模型树">
         <div class="ds-panel-head">
           <div>
@@ -299,6 +332,7 @@
             :presentation="state.presentation"
             :floor="state.floor"
             :quality="state.quality"
+            :paused="stage !== 'plan'"
             :selected-object-id="state.selectedObjectId"
             :room-id="state.roomId"
             @select="selectObject"
@@ -717,7 +751,84 @@
       </aside>
     </div>
 
-    <div v-else class="ds-ai-workspace">
+    <DesignStudioExpressionCenter
+      v-if="lead === 'human' && stage === 'express' && state.domain !== 'mechanical'"
+      :project-id="project.id"
+      :project-title="project.title"
+      :revision="project.revision"
+      :domain="state.domain"
+      :floor="state.floor"
+      :source-view="expressionSourceView"
+      :initial-kind="expressionInitialKind"
+      :capture-viewport="captureExpressionViewport"
+      @notice="showNotice"
+    />
+
+    <section v-if="lead === 'human' && stage === 'deliver'" class="ds-delivery-center" aria-label="设计交付中心">
+      <header class="ds-delivery-head">
+        <div>
+          <span>DELIVERY · rev {{ project.revision }}</span>
+          <h1>{{ project.title }} · 交付中心</h1>
+          <p>图纸、视觉表达与项目交换文件均使用当前模型版本，不再混入建模工具栏。</p>
+        </div>
+        <button type="button" @click="openStage('plan')">
+          <Box :size="14" />返回方案
+        </button>
+      </header>
+      <div class="ds-delivery-grid">
+        <section>
+          <header><FileText :size="16" /><div><strong>工程图与图集</strong><small>确定性模型派生</small></div></header>
+          <button type="button" :disabled="state.domain === 'mechanical'" @click="downloadPlanSvg">
+            <FileImage :size="15" /><span><strong>当前楼层平面 SVG</strong><small>适合预览与排版</small></span>
+          </button>
+          <button type="button" :disabled="state.domain === 'mechanical'" @click="downloadPlanDxf">
+            <FileImage :size="15" /><span><strong>当前楼层平面 DXF</strong><small>AutoCAD / 中望 / 浩辰</small></span>
+          </button>
+          <button type="button" :disabled="state.domain === 'mechanical'" @click="downloadDrawingPackage">
+            <FileText :size="15" /><span><strong>整套图集</strong><small>目录、平面、总平面与表格</small></span>
+          </button>
+          <button type="button" :disabled="state.domain === 'mechanical'" @click="exportDrawingPdf">
+            <Download :size="15" /><span><strong>整套图集 PDF</strong><small>服务端 A3 横向直出</small></span>
+          </button>
+        </section>
+        <section>
+          <header><Sparkles :size="16" /><div><strong>视觉表达</strong><small>独立于模型几何</small></div></header>
+          <button type="button" :disabled="state.domain === 'mechanical'" @click="openExpression('line-art')">
+            <FileImage :size="15" /><span><strong>工程线稿</strong><small>平面 / 立面 / 剖面 / 轴测</small></span>
+          </button>
+          <button type="button" :disabled="state.domain === 'mechanical'" @click="openExpression('stylized-2d')">
+            <Images :size="15" /><span><strong>风格化二维图</strong><small>轴测插画 / 扁平 / 水彩 / 手绘</small></span>
+          </button>
+          <button type="button" :disabled="state.domain === 'mechanical'" @click="openExpression('render-3d')">
+            <Camera :size="15" /><span><strong>3D 效果图</strong><small>保留当前模型与视角</small></span>
+          </button>
+          <button type="button" :disabled="state.domain === 'mechanical'" @click="openExpression('prompt-pack')">
+            <MessageSquareText :size="15" /><span><strong>提示词包</strong><small>复制给 GPT Image / Nano Banana / Seedream</small></span>
+          </button>
+        </section>
+        <section>
+          <header><Boxes :size="16" /><div><strong>项目交换</strong><small>可继续编辑或归档</small></div></header>
+          <button type="button" @click="downloadProjectSnapshot">
+            <FileJson :size="15" /><span><strong>项目快照 JSON</strong><small>含项目版本与模型对象</small></span>
+          </button>
+          <button v-if="state.domain !== 'mechanical'" type="button" @click="downloadPng">
+            <Camera :size="15" /><span><strong>当前视口 4K PNG</strong><small>直接截取实时三维视口</small></span>
+          </button>
+          <button v-if="state.domain === 'mechanical'" type="button" @click="downloadMechanicalSvg">
+            <FileImage :size="15" /><span><strong>机械工程图 SVG</strong><small>当前零件演示图</small></span>
+          </button>
+          <button v-if="state.domain === 'mechanical'" type="button" @click="downloadMechanicalDxf">
+            <FileImage :size="15" /><span><strong>机械零件 DXF</strong><small>二维图纸交换</small></span>
+          </button>
+        </section>
+      </div>
+      <footer>
+        <TriangleAlert :size="14" />
+        <span>AI 效果图和风格图只作为视觉表达，不会回写几何；机械域表达中心后续接入。</span>
+      </footer>
+    </section>
+
+    <div v-if="lead !== 'human'" class="ds-ai-workspace">
       <DesignStudioAssistant class="ds-ai-main" main :domain="state.domain" :selected-object="selectedObject" />
       <aside class="ds-ai-context">
         <header>
@@ -891,12 +1002,12 @@
             <button
               type="button"
               class="ds-render-row is-clickable"
-              :disabled="state.domain === 'mechanical' || state.viewMode !== '3d'"
-              @click="aiRenderOpen = true"
+              :disabled="state.domain === 'mechanical'"
+              @click="openExpression('render-3d')"
             >
-              <span class="ds-render-dot" :class="{ 'is-muted': !aiRenderResult }" />
-              <div><strong>AI 效果图</strong><small>线稿转照片级 · 保留构图比例</small></div>
-              <em>{{ aiRenderBusy ? '生成中…' : aiRenderResult ? '可查看' : '未生成' }}</em>
+              <span class="ds-render-dot is-muted" />
+              <div><strong>表达中心</strong><small>线稿 · 风格化 2D · 3D 效果图 · 提示词包</small></div>
+              <em>进入表达</em>
             </button>
             <div v-for="job in renderJobs.slice(0, 3)" :key="job.id" class="ds-render-row">
               <span class="ds-render-dot" :class="{ 'is-muted': job.status !== 'done' }" />
@@ -954,48 +1065,6 @@
       </template>
     </el-dialog>
 
-    <!-- AI 效果图：当前 3D 视口截图 → gpt-image-2 图生图，保留构图比例 -->
-    <el-dialog v-model="aiRenderOpen" title="AI 效果图 · 线稿转照片级" width="560px" append-to-body>
-      <div class="ds-render-dialog">
-        <figure class="ds-ai-sample">
-          <img :src="'/design-studio/samples/villa-sketch-to-render.png'" alt="样例：现代别墅线稿 → 照片级效果图" />
-          <figcaption>样例 · 线稿（左）→ Banana Pro 效果图（右）</figcaption>
-        </figure>
-        <p class="ds-render-note">
-          用当前视口的线稿作为构图基准，交给 AI 生成照片级效果图。构图与层高比例会被保留，约需 1-3 分钟。
-        </p>
-        <div class="ds-ai-render-style">
-          <button
-            type="button"
-            :class="{ active: aiRenderPreset === 'modern-villa' }"
-            @click="aiRenderPreset = 'modern-villa'"
-          >现代简约</button>
-          <button
-            type="button"
-            :class="{ active: aiRenderPreset === 'chinese-courtyard' }"
-            @click="aiRenderPreset = 'chinese-courtyard'"
-          >中式合院</button>
-        </div>
-        <el-input
-          v-model="aiRenderExtra"
-          placeholder="补充要求（可选）：加个泳池、黄昏光线…"
-          maxlength="200"
-        />
-        <el-progress v-if="aiRenderBusy" :percentage="100" :stroke-width="8" :show-text="false" />
-        <img v-if="aiRenderResult" :src="aiRenderResult.images[0]?.url" class="ds-render-preview" alt="AI 效果图结果" />
-        <p v-if="aiRenderResult" class="ds-ai-render-meta">
-          {{ aiRenderResult.model }} · {{ aiRenderResult.images.length }} 张
-        </p>
-      </div>
-      <template #footer>
-        <el-button @click="aiRenderOpen = false">关闭</el-button>
-        <el-button @click="loadSampleDemo">载入现代别墅示例</el-button>
-        <el-button type="primary" :disabled="aiRenderBusy" @click="startAiRender">
-          {{ aiRenderBusy ? '生成中…' : '生成效果图' }}
-        </el-button>
-      </template>
-    </el-dialog>
-
     <div v-if="notice" class="ds-toast" role="status" @click="notice = ''">{{ notice }}</div>
   </div>
 </template>
@@ -1025,6 +1094,7 @@ import {
   LayoutDashboard,
   Map,
   Maximize2,
+  MessageSquareText,
   Images,
   MousePointer2,
   PanelLeft,
@@ -1045,9 +1115,8 @@ import {
   X,
 } from 'lucide-vue-next';
 import { ElMessage } from 'element-plus';
-import { renderDesignImage, type DesignAiRenderResult } from '../components/design-studio/designAiRenderApi';
 import { leadOf, type LeadMode } from '../stores/mode';
-import { validateJiangxiRuralPlan } from '@yan-zhi/shared';
+import { validateJiangxiRuralPlan, type DesignExpressionKind } from '@yan-zhi/shared';
 import {
   DESIGN_DOMAINS,
   DESIGN_PROPOSALS,
@@ -1146,6 +1215,7 @@ import DesignStudioSitePanel from '../components/design-studio/DesignStudioSiteP
 import DesignStudioPlanMatcher from '../components/design-studio/DesignStudioPlanMatcher.vue';
 import DesignStudioQuality from '../components/design-studio/DesignStudioQuality.vue';
 import DesignStudioAssets from '../components/design-studio/DesignStudioAssets.vue';
+import DesignStudioExpressionCenter from '../components/design-studio/DesignStudioExpressionCenter.vue';
 import type { DesignFloorplanRecord } from '@yan-zhi/shared';
 import { RESOLUTION_PRESETS } from '../components/design-studio/offlineRender';
 
@@ -1560,6 +1630,9 @@ function loadState(): WorkspaceState {
 
 const state = reactive<WorkspaceState>(loadState());
 const project = reactive({ id: state.projectId, title: state.title, revision: state.revision });
+const stage = ref<'plan' | 'express' | 'deliver'>('plan');
+const expressionInitialKind = ref<DesignExpressionKind>('render-3d');
+const expressionSourceView = computed(() => `${domainMeta.value.label} · ${state.presentation}`);
 
 type ProjectMeta = { id: string; title: string; revision: number; preset: DesignPreset; updatedAt: number; updatedAtLabel: string };
 function loadProjects(): ProjectMeta[] {
@@ -1600,50 +1673,6 @@ type RenderJob = {
 };
 const renderOpen = ref(false);
 
-/** ★ AI 效果图（线稿/视口截图 → gpt-image-2 图生图，保留构图） */
-const aiRenderOpen = ref(false);
-const aiRenderBusy = ref(false);
-const aiRenderPreset = ref<'modern-villa' | 'chinese-courtyard'>('modern-villa');
-const aiRenderExtra = ref('');
-const aiRenderResult = ref<DesignAiRenderResult | null>(null);
-
-/** 载入现代别墅示例：切到 3D 外观，当前视口即线稿基准，可直接复现「线稿→效果图」 */
-function loadSampleDemo(): void {
-  setPreset('villa3f');
-  state.viewMode = '3d';
-  state.presentation = 'exterior';
-  state.floor = 'floor1';
-  aiRenderPreset.value = 'modern-villa';
-  aiRenderExtra.value = '';
-  ElMessage.info('已载入现代别墅示例：当前 3D 视口即线稿基准，点「生成效果图」即可复现');
-}
-
-/** 拿当前 3D 视口截图（capturePng 返回 dataURL），交给图生图保留构图 */
-async function startAiRender(): Promise<void> {
-  if (aiRenderBusy.value) return;
-  const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
-  if (!scene) {
-    ElMessage.warning('请先切到 3D 视图再生成效果图');
-    return;
-  }
-  aiRenderBusy.value = true;
-  try {
-    const imageDataUrl = scene.capturePng(1280, 720);
-    const result = await renderDesignImage({
-      imageDataUrl,
-      stylePreset: aiRenderPreset.value,
-      ...(aiRenderExtra.value.trim() ? { prompt: aiRenderExtra.value.trim() } : {}),
-    });
-    if (!result.ok) {
-      ElMessage.error(result.message);
-      return;
-    }
-    aiRenderResult.value = result.data;
-    ElMessage.success('效果图已生成');
-  } finally {
-    aiRenderBusy.value = false;
-  }
-}
 /** 一键渲染固定最优参数（不做选项：用户只按一个按钮） */
 const OFFLINE_RENDER_SETTINGS = {
   resolution: '4k' as keyof typeof RESOLUTION_PRESETS,
@@ -2026,6 +2055,36 @@ function showNotice(message: string): void {
   }, 3600);
 }
 
+function openStage(next: 'plan' | 'express' | 'deliver'): void {
+  if (next === 'express' && state.domain === 'mechanical') {
+    showNotice('机械域表达中心后续接入，当前可继续使用工程图和 DXF 交付');
+    return;
+  }
+  stageExpanded.value = false;
+  stage.value = next;
+}
+
+function openExpression(kind: DesignExpressionKind): void {
+  if (lead.value !== 'human') {
+    showNotice('请切回人工主导后进入表达中心');
+    return;
+  }
+  if (state.domain === 'mechanical') {
+    showNotice('机械域表达中心后续接入');
+    return;
+  }
+  expressionInitialKind.value = kind;
+  state.viewMode = '3d';
+  stageExpanded.value = false;
+  stage.value = 'express';
+}
+
+function captureExpressionViewport(width = 1280, height = 720): string {
+  const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
+  if (!scene) throw new Error('当前三维视口尚未就绪，请先返回方案等待模型载入');
+  return scene.capturePng(width, height);
+}
+
 function setDomain(domain: DesignDomain): void {
   if (state.domain === domain) return;
   pushHistory();
@@ -2038,6 +2097,7 @@ function setDomain(domain: DesignDomain): void {
   if (domain === 'interior') {
     state.roomId = 'living';
   }
+  if (domain === 'mechanical' && stage.value === 'express') stage.value = 'plan';
   persist();
 }
 
@@ -4557,6 +4617,211 @@ window.addEventListener('keydown', onLightboxKeydown);
   cursor: pointer;
 }
 
+.ds-appbar-center {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.ds-stage-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, var(--color-border));
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-soft);
+}
+
+.ds-stage-tabs button {
+  min-height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--color-text-secondary);
+  background: transparent;
+  font-size: var(--font-size-xs);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ds-stage-tabs button:hover:not(:disabled) {
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-surface) 62%, transparent);
+}
+
+.ds-stage-tabs button.active {
+  color: var(--color-primary);
+  background: var(--color-surface);
+  box-shadow: 0 1px 4px color-mix(in srgb, var(--color-text) 12%, transparent);
+  font-weight: 700;
+}
+
+.ds-stage-tabs button:disabled {
+  cursor: default;
+  opacity: 0.42;
+}
+
+.ds-delivery-center {
+  flex: 1;
+  min-height: 0;
+  padding: 24px;
+  overflow: auto;
+  background: var(--surface-canvas);
+}
+
+.ds-delivery-head,
+.ds-delivery-grid,
+.ds-delivery-center > footer {
+  max-width: 1120px;
+  margin-right: auto;
+  margin-left: auto;
+}
+
+.ds-delivery-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  margin-bottom: 18px;
+}
+
+.ds-delivery-head span {
+  color: var(--color-text-tertiary);
+  font: 9px/1.2 var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.ds-delivery-head h1 {
+  margin: 5px 0 0;
+  font-size: 21px;
+}
+
+.ds-delivery-head p {
+  margin: 6px 0 0;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+}
+
+.ds-delivery-head > button {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.ds-delivery-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.ds-delivery-grid > section {
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background: var(--color-surface);
+}
+
+.ds-delivery-grid > section > header {
+  min-height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-primary);
+}
+
+.ds-delivery-grid > section > header strong,
+.ds-delivery-grid > section > header small {
+  display: block;
+}
+
+.ds-delivery-grid > section > header strong {
+  color: var(--color-text);
+  font-size: 12px;
+}
+
+.ds-delivery-grid > section > header small {
+  margin-top: 2px;
+  color: var(--color-text-tertiary);
+  font-size: 9px;
+}
+
+.ds-delivery-grid > section > button {
+  width: 100%;
+  min-height: 54px;
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr);
+  align-items: center;
+  gap: 9px;
+  padding: 8px 14px;
+  border: 0;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ds-delivery-grid > section > button:last-child {
+  border-bottom: 0;
+}
+
+.ds-delivery-grid > section > button:hover:not(:disabled) {
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.ds-delivery-grid > section > button:disabled {
+  cursor: default;
+  opacity: 0.42;
+}
+
+.ds-delivery-grid > section > button strong,
+.ds-delivery-grid > section > button small {
+  display: block;
+}
+
+.ds-delivery-grid > section > button strong {
+  color: inherit;
+  font-size: 11px;
+}
+
+.ds-delivery-grid > section > button small {
+  margin-top: 2px;
+  color: var(--color-text-tertiary);
+  font-size: 9px;
+}
+
+.ds-delivery-center > footer {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin-top: 14px;
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.ds-delivery-center > footer svg {
+  flex: none;
+  color: var(--color-warning);
+}
+
 @media (max-width: 1240px) {
   .ds-workspace {
     grid-template-columns: 218px minmax(0, 1fr) 320px;
@@ -4576,15 +4841,15 @@ window.addEventListener('keydown', onLightboxKeydown);
     grid-template-columns: minmax(0, 1fr) auto;
   }
 
-  .ds-domain-tabs {
+  .ds-appbar-center {
     grid-column: 1 / -1;
     grid-row: 2;
+    justify-content: flex-start;
     overflow-x: auto;
-    justify-self: stretch;
     scrollbar-width: none;
   }
 
-  .ds-domain-tabs::-webkit-scrollbar {
+  .ds-appbar-center::-webkit-scrollbar {
     display: none;
   }
 
@@ -4810,6 +5075,10 @@ window.addEventListener('keydown', onLightboxKeydown);
   }
 
   .ds-overview-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ds-delivery-grid {
     grid-template-columns: 1fr;
   }
 }

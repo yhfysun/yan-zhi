@@ -1,6 +1,7 @@
-// 智造设计 · AI 效果图前端客户端（线稿/视口截图 → gpt-image-2 图生图）。
+// 智造设计 · AI 效果图前端客户端（纯线稿/当前视口/上传图 → gpt-image-2 图生图）。
 // 失败返回可读 message，不抛异常，不静默降级。
 
+import type { DesignPromptConfig } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 
 export interface DesignAiRenderImage {
@@ -13,6 +14,7 @@ export interface DesignAiRenderResult {
   images: DesignAiRenderImage[];
   model: string;
   prompt: string;
+  expressionKind?: 'render-3d' | 'stylized-2d';
 }
 
 function unwrap<T>(res: unknown, fallbackMessage: string): { ok: true; data: T } | { ok: false; message: string } {
@@ -24,15 +26,18 @@ function unwrap<T>(res: unknown, fallbackMessage: string): { ok: true; data: T }
 }
 
 /**
- * 用当前线稿/视口截图生成照片级效果图。
- * imageDataUrl 由 DesignStudioScene.capturePng() 拿到的 dataURL；
- * stylePreset 走 shared 固化模板（modern-villa / chinese-courtyard）。
+ * promptConfig 走共享提示词编译器，界面预览与后端实际发送同源。
+ * 保留 stylePreset + prompt 旧参数，兼容 2026-12-10 的旧调用方。
  */
 export async function renderDesignImage(payload: {
   imageDataUrl: string;
   stylePreset?: 'modern-villa' | 'chinese-courtyard';
   prompt?: string;
   size?: '1024x1024' | '1024x1536' | '1536x1024' | 'auto';
+  expressionKind?: 'render-3d' | 'stylized-2d';
+  promptConfig?: DesignPromptConfig;
+  /** 用户在最终提示词框手工修改后的完整文本；传入时后端原样发送。 */
+  promptOverride?: string;
 }): Promise<{ ok: true; data: DesignAiRenderResult } | { ok: false; message: string }> {
   const res = await api.post<DesignAiRenderResult>('/api/design/ai-render', payload);
   return unwrap<DesignAiRenderResult>(res, 'AI 效果图生成失败');

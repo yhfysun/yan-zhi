@@ -97,6 +97,10 @@ export * from './design-ontology/design-part';
 
 // 建筑效果图 AI 出图提示词预设（单一真相源，服务端生图工具拼接用）。
 export * from './design-ontology/design-render-presets';
+// 智造设计 · 空间表达提示词编译器与表达任务契约。
+export * from './design-ontology/design-prompt-compiler';
+export * from './design-ontology/design-expression';
+export * from './design-ontology/design-asset-manifest';
 
 // 自研无头参数化几何内核（ygeo）：Agent 写 DSL → 几何事实 + GLB/SVG/OBJ/STL 产物。
 // ★ 用命名空间导出：内核的 box / pipe / section / Model 等短名与既有模块重名风险高，

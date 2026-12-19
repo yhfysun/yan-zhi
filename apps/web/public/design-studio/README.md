@@ -1,40 +1,45 @@
-# 智造设计运行素材
+# 智造设计 · 本地素材包
 
-本目录用于阶段 A 评审工作台的真实材质、HDRI 与 GLTF 家具演示。
+本目录保存空间设计工作台离线使用的基础模型、PBR 材质、HDRI 与预览图。
+运行 `pnpm sync:design-assets` 可按白名单重新同步并生成 `asset-manifest.json`。
 
-## PBR 纹理
+## 当前核心包
 
-- `wood_floor`
-- `marble_01`
-- `plastered_wall`
-- `wool_boucle`
-- `rough_linen`
-- `grass_ground`
+截至 2026-12-19 同步结果：
 
-来源：Poly Haven，1K JPG（Diffuse / Normal GL / ARM），许可证 CC0。
+- 30 个模型
+- 40 套 PBR 材质
+- 6 张 HDRI
+- 282 个资产文件，约 141.6 MB
 
-## HDRI
+模型、材质和 HDRI 优先采用 `1k` 版本，保证桌面端实时场景可快速载入；
+离线渲染仍可对已有 2K 素材保持更高规格。
 
-- `autumn_field_puresky_1k.hdr`
+## 来源与许可
 
-来源：Poly Haven，许可证 CC0。
+### Poly Haven
 
-## 家具与植物模型
+模型、PBR 材质和 HDRI 来自 [Poly Haven](https://polyhaven.com/)。
+官方许可页确认全部资产为 CC0 1.0：
+<https://polyhaven.com/license>
 
-- `dining_chair_02`
-- `coffee_table_round_01`
-- `potted_plant_01`
+每项资产的名称、来源 URL、作者、许可、文件列表和 SHA-256 均记录在：
 
-来源：Poly Haven，许可证 CC0。
+`asset-manifest.json`
 
-- `GlamVelvetSofa.glb`
+### Khronos glTF Sample Assets
 
-来源：Khronos glTF Sample Assets，模型版权 © 2021 Wayfair, LLC，许可证 CC BY 4.0。
-
-- `SheenChair.glb`
-
-来源：Khronos glTF Sample Assets，模型版权 © 2020 Wayfair, LLC，许可证 CC0 1.0。
+- `models/khronos/GlamVelvetSofa.glb`
+  - 来源：Khronos glTF Sample Assets
+  - 版权：© 2021 Wayfair, LLC
+  - 许可：CC BY 4.0
+- `models/khronos/SheenChair.glb`
+  - 来源：Khronos glTF Sample Assets
+  - 版权：© 2020 Wayfair, LLC
+  - 许可：CC0 1.0
 
 ## 使用边界
 
-程序化建筑主体、家具、图纸和检查结果均为评审演示，不代表 BIM/B-Rep 工程实体，不得直接作为施工或制造依据。
+程序化建筑主体、家具布置、图纸和检查结果仍是评审演示数据，
+不代表 BIM/B-Rep 工程实体，不得直接作为施工或制造依据。
+素材库许可记录不等于模型几何已经通过工程或制造验证。

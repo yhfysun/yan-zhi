@@ -161,10 +161,12 @@ const props = withDefaults(defineProps<{
   selectedObjectId?: string;
   roomId?: string;
   quality?: 'realtime' | 'realistic' | 'photo';
+  paused?: boolean;
 }>(), {
   selectedObjectId: 'sofa-linen',
   roomId: 'living',
   quality: 'realistic',
+  paused: false,
 });
 
 const emit = defineEmits<{
@@ -350,14 +352,21 @@ interface FurnitureModelSpec { url: string; rotationY: number }
 /** 家具 → GLTF 资产映射（Poly Haven / Khronos CC0 资产；未映射品类使用参数化软体模型） */
 function furnitureModelSpec(item: FurnitureItem): FurnitureModelSpec | null {
   if (item.kind === 'seating' && item.id.includes('sofa')) {
-    // Poly Haven 实拍沙发（1K PBR），比 Khronos 演示模型更贴近真实家居
-    return { url: 'models/polyhaven/sofa_03/sofa_03_1k.gltf', rotationY: Math.PI / 2 };
+    // 现代客厅主沙发优先用蓝丝绒弧形沙发；旧沙发仍保留在素材库供替换。
+    return { url: 'models/khronos/GlamVelvetSofa.glb', rotationY: 0 };
   }
   if (item.kind === 'decor' && (item.id.includes('plant') || item.name.includes('绿植'))) {
-    return { url: 'models/polyhaven/potted_plant_01/potted_plant_01_1k.gltf', rotationY: 0 };
+    const variant = item.id.includes('dining') || item.id.includes('terrace') ? 'potted_plant_02' : 'potted_plant_01';
+    return { url: `models/polyhaven/${variant}/${variant}_1k.gltf`, rotationY: 0 };
+  }
+  if (item.kind === 'decor' && (item.id.includes('vase') || item.name.includes('花瓶'))) {
+    return { url: 'models/polyhaven/ceramic_vase_01/ceramic_vase_01_1k.gltf', rotationY: 0 };
   }
   if (item.kind === 'seating' && (item.id.includes('armchair') || item.name.includes('单人沙发'))) {
-    return { url: 'models/khronos/SheenChair.glb', rotationY: Math.PI };
+    return { url: 'models/polyhaven/modern_arm_chair_01/modern_arm_chair_01_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'seating') {
+    return { url: 'models/polyhaven/WoodenChair_01/WoodenChair_01_1k.gltf', rotationY: 0 };
   }
   if (item.kind === 'table' && item.shape === 'circle') {
     return { url: 'models/polyhaven/coffee_table_round_01/coffee_table_round_01_1k.gltf', rotationY: 0 };
@@ -371,8 +380,23 @@ function furnitureModelSpec(item: FurnitureItem): FurnitureModelSpec | null {
   if (item.kind === 'table' && (item.id.includes('desk') || item.name.includes('书桌'))) {
     return { url: 'models/polyhaven/metal_office_desk/metal_office_desk_1k.gltf', rotationY: 0 };
   }
+  if (item.kind === 'table') {
+    return { url: 'models/polyhaven/side_table_01/side_table_01_1k.gltf', rotationY: 0 };
+  }
   if (item.kind === 'cabinet' && (item.id.includes('wardrobe') || item.name.includes('衣柜'))) {
-    return { url: 'models/polyhaven/chinese_cabinet/chinese_cabinet_1k.gltf', rotationY: 0 };
+    return { url: 'models/polyhaven/modern_wooden_cabinet/modern_wooden_cabinet_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'cabinet' && (item.id.includes('bookshelf') || item.name.includes('书架'))) {
+    return { url: 'models/polyhaven/steel_frame_shelves_01/steel_frame_shelves_01_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'cabinet' && (item.id.includes('nightstand') || item.name.includes('床头柜'))) {
+    return { url: 'models/polyhaven/painted_wooden_nightstand/painted_wooden_nightstand_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'cabinet') {
+    return { url: 'models/polyhaven/drawer_cabinet/drawer_cabinet_1k.gltf', rotationY: 0 };
+  }
+  if (item.kind === 'tv') {
+    return { url: 'models/polyhaven/Television_01/Television_01_1k.gltf', rotationY: 0 };
   }
   return null;
 }
@@ -713,38 +737,41 @@ function addCylinder(
   return mesh;
 }
 
-function buildSite(materials: {
-  grass: THREE.Material;
-  slab: THREE.Material;
-  brick: THREE.Material;
-  paving: THREE.Material;
-  asphalt: THREE.Material;
-  sage: THREE.Material;
-  oakDark: THREE.Material;
-}): void {
+function buildSite(materials: SceneMaterials): void {
   disposeGroup(siteGroup);
   setGeoOffsetFromPlan();
   const sitePlan = currentSitePlan();
   const siteWidth = sitePlan.plot.w / 1000 + 0.35;
   const siteDepth = sitePlan.plot.h / 1000 + 0.35;
 
-  const site = new THREE.Mesh(new THREE.CircleGeometry(32, 96), materials.grass);
+  const site = new THREE.Mesh(new THREE.CircleGeometry(32, 96), materials.meadow);
   site.rotation.x = -Math.PI / 2;
   site.position.y = -0.1;
   site.receiveShadow = true;
   siteGroup.add(site);
 
-  const slab = addBox(siteGroup, [siteWidth, 0.32, siteDepth], [0, 0.06, 0], materials.slab);
+  const slab = addBox(siteGroup, [siteWidth, 0.32, siteDepth], [0, 0.06, 0], materials.soilDark);
   slab.receiveShadow = true;
 
   // 总平面分区实时转成场地盒子；分区几何已经通过越界检查
   for (const zone of sitePlan.zones) {
     if (zone.areaM2 <= 0) continue;
+    const zoneMaterial = zone.kind === 'rearGarden'
+      ? materials.mud
+      : zone.kind === 'parking'
+        ? materials.asphalt
+        : zone.kind === 'frontCourt'
+          ? materials.paving
+          : zone.kind === 'farmYard'
+            ? materials.antiSlipConcrete
+            : zone.paved
+              ? materials.concreteTile
+              : materials.soil;
     const yard = addBox(
       siteGroup,
       [zone.w / 1000, 0.05, zone.h / 1000],
       [geoToSceneX(zone.x + zone.w / 2), 0.04, geoToSceneZ(zone.y + zone.h / 2)],
-      zone.paved ? materials.paving : materials.slab,
+      zoneMaterial,
     );
     yard.receiveShadow = true;
   }
@@ -774,7 +801,7 @@ function buildSite(materials: {
 
   // 绿篱：沿步道两侧 + 前院南缘，矮墙式几何，框出院子边界。
   const hedge = (size: [number, number, number], pos: [number, number, number]): void => {
-    addRoundedBox(siteGroup, size, 0.12, pos, materials.sage);
+    addRoundedBox(siteGroup, size, 0.12, pos, materials.foliage);
   };
   hedge([0.5, 0.6, terraceDepth + 5], [-1.4, 0.3, -halfD - (terraceDepth + 5) / 2 + 0.1]);
   hedge([0.5, 0.6, terraceDepth + 5], [1.4, 0.3, -halfD - (terraceDepth + 5) / 2 + 0.1]);
@@ -782,8 +809,18 @@ function buildSite(materials: {
 
   // 乔木：固定几棵分布在四角与院前，避免遮挡主立面。树干 + 球形树冠。
   const tree = (x: number, z: number, scale = 1): void => {
+    const grassRing = new THREE.Mesh(new THREE.CircleGeometry(0.58 * scale, 28), materials.grassPath);
+    grassRing.rotation.x = -Math.PI / 2;
+    grassRing.position.set(x, 0.018, z);
+    grassRing.receiveShadow = true;
+    siteGroup.add(grassRing);
+    const soilBed = new THREE.Mesh(new THREE.CircleGeometry(0.34 * scale, 28), materials.soilDark);
+    soilBed.rotation.x = -Math.PI / 2;
+    soilBed.position.set(x, 0.022, z);
+    soilBed.receiveShadow = true;
+    siteGroup.add(soilBed);
     addCylinder(siteGroup, 0.12 * scale, 0.16 * scale, 1.6 * scale, 8, [x, 0.8 * scale, z], materials.oakDark);
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.0 * scale, 16, 14), materials.sage);
+    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.0 * scale, 16, 14), materials.foliage);
     canopy.position.set(x, 1.6 * scale + 0.7 * scale, z);
     canopy.castShadow = true;
     siteGroup.add(canopy);
@@ -1142,9 +1179,9 @@ function buildHouse(materials: SceneMaterials): void {
     const terBottom = 120;
     const terD = (terTop - terBottom) / 1000;
     const terZ = geoToSceneZ((terTop + terBottom) / 2);
-    addBox(floorThreeGroup, [inW, 0.18, terD + 0.1], [geoToSceneX(inX), 5.97, terZ], materials.concrete, 'terrace-slab3');
+    addBox(floorThreeGroup, [inW, 0.18, terD + 0.1], [geoToSceneX(inX), 5.97, terZ], materials.concreteTile, 'terrace-slab3');
     // 平屋顶（室内顶 8.71 上方）+ 女儿墙
-    addBox(floorThreeGroup, [inW, 0.18, inD], [geoToSceneX(inX), 8.8, geoToSceneZ(inZ)], materials.concrete, 'roof-slab3');
+    addBox(floorThreeGroup, [inW, 0.18, inD], [geoToSceneX(inX), 8.8, geoToSceneZ(inZ)], materials.roof, 'roof-slab3');
     const parapet = (size: [number, number, number], pos: [number, number, number]): void => {
       addBox(floorThreeGroup, size, pos, materials.redBrick).userData.kind = 'roof';
     };
@@ -1225,24 +1262,28 @@ function buildHouse(materials: SceneMaterials): void {
     balconyRail('z', 390, 120, -1280);
     balconyRail('z', 2010, 120, -1280);
   } else {
-  const northSlope = addBox(floorTwoGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, 5.95 + roofRise / 2, roofCenterZ + roofHalf / 2 - 0.1], materials.tile);
+  const roofSlopeMaterial = activePresetName() === 'courtyard'
+    ? materials.greyTile
+    : activePresetName() === 'villa118'
+      ? materials.ceramicRoof
+      : materials.tile;
+  const northSlope = addBox(floorTwoGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, 5.95 + roofRise / 2, roofCenterZ + roofHalf / 2 - 0.1], roofSlopeMaterial);
   northSlope.rotation.x = roofAngle;
   northSlope.userData.kind = 'roof';
-  const southSlope = addBox(floorTwoGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, 5.95 + roofRise / 2, roofCenterZ - roofHalf / 2 + 0.1], materials.tile);
+  const southSlope = addBox(floorTwoGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, 5.95 + roofRise / 2, roofCenterZ - roofHalf / 2 + 0.1], roofSlopeMaterial);
   southSlope.rotation.x = -roofAngle;
   southSlope.userData.kind = 'roof';
-  addBox(floorTwoGroup, [roofWidth + 0.6, 0.2, 0.34], [roofCenterX, roofRidgeY + 0.08, roofCenterZ], materials.oakDark).userData.kind = 'roof';
+  addBox(floorTwoGroup, [roofWidth + 0.6, 0.2, 0.34], [roofCenterX, roofRidgeY + 0.08, roofCenterZ], roofSlopeMaterial).userData.kind = 'roof';
   // 山墙（三角封板）
+  const gableMaterial = materials.wall.clone();
+  gableMaterial.side = THREE.DoubleSide;
   for (const endX of [roofMinX, roofMaxX]) {
     const shape = new THREE.Shape();
     shape.moveTo(-roofHalf - 0.2, 0);
     shape.lineTo(roofHalf + 0.2, 0);
     shape.lineTo(0, roofRise);
     shape.closePath();
-    const gable = new THREE.Mesh(
-      new THREE.ShapeGeometry(shape),
-      new THREE.MeshStandardMaterial({ color: 0xe8e4da, roughness: 0.85, side: THREE.DoubleSide }),
-    );
+    const gable = new THREE.Mesh(new THREE.ShapeGeometry(shape), gableMaterial);
     gable.rotation.y = Math.PI / 2;
     gable.position.set(endX, 5.95, roofCenterZ);
     gable.userData.kind = 'roof';
@@ -1293,7 +1334,7 @@ function buildHouse(materials: SceneMaterials): void {
     const cap = roofCapForFloor(id);
     if (cap === 'flat' || cap === 'roof') {
       const topY = base + wallHeight;
-      addBox(group, [w, 0.18, d], [cx, topY + 0.09, cz], materials.concrete, `roofcap-${id}`).userData.kind = 'roof';
+      addBox(group, [w, 0.18, d], [cx, topY + 0.09, cz], materials.roof, `roofcap-${id}`).userData.kind = 'roof';
       const parapet = (size: [number, number, number], pos: [number, number, number], oid: string): void => {
         addBox(group, size, pos, materials.redBrick, oid).userData.kind = 'roof';
       };
@@ -1303,7 +1344,7 @@ function buildHouse(materials: SceneMaterials): void {
       parapet([0.12, 0.5, d], [cx - w / 2 + 0.06, topY + 0.43, cz], `parapet-${id}-w`);
     } else if (cap === 'terrace') {
       const topY = base + wallHeight;
-      addBox(group, [w, 0.18, d], [cx, topY + 0.09, cz], materials.concrete, `roofcap-${id}`).userData.kind = 'roof';
+      addBox(group, [w, 0.18, d], [cx, topY + 0.09, cz], materials.concreteTile, `roofcap-${id}`).userData.kind = 'roof';
       const rail = (size: [number, number, number], pos: [number, number, number], oid: string): void => {
         addBox(group, size, pos, materials.oakDark, oid).userData.kind = 'roof';
       };
@@ -1376,15 +1417,27 @@ interface SceneMaterials {
   redBrick: THREE.Material;
   entryDoorRed: THREE.Material;
   wallDark: THREE.Material;
+  clayPlaster: THREE.Material;
   linen: THREE.Material;
   marble: THREE.Material;
   rug: THREE.Material;
   grass: THREE.Material;
+  meadow: THREE.Material;
+  grassPath: THREE.Material;
+  soil: THREE.Material;
+  soilDark: THREE.Material;
+  mud: THREE.Material;
+  foliage: THREE.Material;
   oak: THREE.Material;
   oakDark: THREE.Material;
+  terracotta: THREE.Material;
   sage: THREE.Material;
   concrete: THREE.Material;
+  antiSlipConcrete: THREE.Material;
+  concreteTile: THREE.Material;
   roof: THREE.Material;
+  greyTile: THREE.Material;
+  ceramicRoof: THREE.Material;
   tile: THREE.Material;
   brick: THREE.Material;
   paving: THREE.Material;
@@ -1661,8 +1714,8 @@ function buildFurniture(materials: SceneMaterials): void {
 
   // 装饰：地毯（客厅几何中心对齐）与绿植
   addBox(furnitureGroup, [3.6, 0.045, 2.6], [-4.9, walkBaseOf('floor1') + 0.02, 1.05], materials.rug, 'rug-warm');
-  const potMaterial = new THREE.MeshStandardMaterial({ color: 0x9b765d, roughness: 0.86 });
-  const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x4f7458, roughness: 0.92 });
+  const potMaterial = materials.terracotta;
+  const leafMaterial = materials.foliage;
   addCylinder(plantFallbackGroup, 0.2, 0.15, 0.38, 24, [4.8, 0.87, 2.5], potMaterial);
   for (const [x, y, z, scale] of [[4.8, 1.38, 2.5, 0.38], [4.58, 1.49, 2.48, 0.28], [5.02, 1.53, 2.54, 0.3]]) {
     const leaf = new THREE.Mesh(new THREE.SphereGeometry(scale, 16, 12), leafMaterial);
@@ -2059,13 +2112,13 @@ function buildMaterials() {
       repeat: 8,
     }),
     wall: pbrMaterial({
-      // 不用颜色乘染：白墙/水泥的本色由 2K 实拍贴图决定（染成灰蓝是"卡通感"主因）
+      // 室内白墙用细砂灰泥，不再拿外墙水泥充当内墙。
       color: 0xffffff,
-      diffuse: 'textures/concrete_wall_001/concrete_wall_001_diff_2k.jpg',
-      arm: 'textures/concrete_wall_001/concrete_wall_001_arm_2k.jpg',
-      normal: 'textures/concrete_wall_001/concrete_wall_001_nor_gl_2k.jpg',
+      diffuse: 'textures/beige_wall_001/beige_wall_001_diff_1k.jpg',
+      arm: 'textures/beige_wall_001/beige_wall_001_arm_1k.jpg',
+      normal: 'textures/beige_wall_001/beige_wall_001_nor_gl_1k.jpg',
       repeat: 4,
-      roughness: 0.9,
+      roughness: 0.88,
     }),
     // 农村自建房白瓷砖外墙（照片风格）
     whiteTile: pbrMaterial({
@@ -2086,7 +2139,15 @@ function buildMaterials() {
       roughness: 0.9,
     }),
     // 红漆双开大门
-    entryDoorRed: new THREE.MeshStandardMaterial({ color: 0x7c2d24, roughness: 0.52, metalness: 0.06 }),
+    entryDoorRed: pbrMaterial({
+      color: 0x9a4a3e,
+      diffuse: 'textures/metal_plate_02/metal_plate_02_diff_1k.jpg',
+      arm: 'textures/metal_plate_02/metal_plate_02_arm_1k.jpg',
+      normal: 'textures/metal_plate_02/metal_plate_02_nor_gl_1k.jpg',
+      repeat: 1,
+      roughness: 0.48,
+      metalness: 0.28,
+    }),
     // 外墙水泥抹面（2K 实拍）：外墙外表面用，内表面仍是白灰墙
     cement: pbrMaterial({
       color: 0xffffff,
@@ -2097,12 +2158,20 @@ function buildMaterials() {
       roughness: 0.95,
     }),
     wallDark: pbrMaterial({
-      color: 0x6c746f,
+      color: 0x9da6a0,
       diffuse: 'textures/plastered_wall/plastered_wall_diff_1k.jpg',
       arm: 'textures/plastered_wall/plastered_wall_arm_1k.jpg',
       normal: 'textures/plastered_wall/plastered_wall_nor_gl_1k.jpg',
       repeat: 2,
-      roughness: 0.8,
+      roughness: 0.84,
+    }),
+    clayPlaster: pbrMaterial({
+      color: 0xdad3c5,
+      diffuse: 'textures/clay_plaster/clay_plaster_diff_1k.jpg',
+      arm: 'textures/clay_plaster/clay_plaster_arm_1k.jpg',
+      normal: 'textures/clay_plaster/clay_plaster_nor_gl_1k.jpg',
+      repeat: 3,
+      roughness: 0.9,
     }),
     linen: pbrMaterial({
       color: 0xc6c0b4,
@@ -2121,11 +2190,11 @@ function buildMaterials() {
       roughness: 0.34,
     }),
     rug: pbrMaterial({
-      color: 0xb7aa93,
-      diffuse: 'textures/wool_boucle/wool_boucle_diff_1k.jpg',
-      arm: 'textures/wool_boucle/wool_boucle_arm_1k.jpg',
-      normal: 'textures/wool_boucle/wool_boucle_nor_gl_1k.jpg',
-      repeat: 3,
+      color: 0xffffff,
+      diffuse: 'textures/poly_wool_herringbone/poly_wool_herringbone_diff_1k.jpg',
+      arm: 'textures/poly_wool_herringbone/poly_wool_herringbone_arm_1k.jpg',
+      normal: 'textures/poly_wool_herringbone/poly_wool_herringbone_nor_gl_1k.jpg',
+      repeat: 4,
       roughness: 1,
     }),
     grass: pbrMaterial({
@@ -2136,11 +2205,134 @@ function buildMaterials() {
       repeat: 20,
       roughness: 1,
     }),
-    oak: new THREE.MeshStandardMaterial({ color: 0xa87648, roughness: 0.62 }),
-    oakDark: new THREE.MeshStandardMaterial({ color: 0x5b3f2c, roughness: 0.58 }),
-    sage: new THREE.MeshStandardMaterial({ color: 0x718b79, roughness: 0.68 }),
-    concrete: new THREE.MeshStandardMaterial({ color: 0xb8b6ae, roughness: 0.88 }),
-    roof: new THREE.MeshStandardMaterial({ color: 0xd6d2c8, roughness: 0.82 }),
+    meadow: pbrMaterial({
+      color: 0xe6eadc,
+      diffuse: 'textures/grass_ground/grass_ground_diff_1k.jpg',
+      arm: 'textures/grass_ground/grass_ground_arm_1k.jpg',
+      normal: 'textures/grass_ground/grass_ground_nor_gl_1k.jpg',
+      repeat: 34,
+      roughness: 1,
+    }),
+    grassPath: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/grass_path_2/grass_path_2_diff_1k.jpg',
+      arm: 'textures/grass_path_2/grass_path_2_arm_1k.jpg',
+      normal: 'textures/grass_path_2/grass_path_2_nor_gl_1k.jpg',
+      repeat: 8,
+      roughness: 1,
+    }),
+    soil: pbrMaterial({
+      color: 0xf0eadf,
+      diffuse: 'textures/farm_soil/farm_soil_diff_1k.jpg',
+      arm: 'textures/farm_soil/farm_soil_arm_1k.jpg',
+      normal: 'textures/farm_soil/farm_soil_nor_gl_1k.jpg',
+      repeat: 12,
+      roughness: 1,
+    }),
+    soilDark: pbrMaterial({
+      color: 0xd6cec2,
+      diffuse: 'textures/brown_mud_02/brown_mud_02_diff_1k.jpg',
+      arm: 'textures/brown_mud_02/brown_mud_02_arm_1k.jpg',
+      normal: 'textures/brown_mud_02/brown_mud_02_nor_gl_1k.jpg',
+      repeat: 10,
+      roughness: 0.98,
+    }),
+    mud: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/brown_mud/brown_mud_diff_1k.jpg',
+      arm: 'textures/brown_mud/brown_mud_arm_1k.jpg',
+      normal: 'textures/brown_mud/brown_mud_nor_gl_1k.jpg',
+      repeat: 11,
+      roughness: 0.96,
+    }),
+    foliage: pbrMaterial({
+      color: 0x9fb38e,
+      diffuse: 'textures/leafy_grass/leafy_grass_diff_2k.jpg',
+      arm: 'textures/leafy_grass/leafy_grass_arm_2k.jpg',
+      normal: 'textures/leafy_grass/leafy_grass_nor_gl_2k.jpg',
+      repeat: 5,
+      roughness: 1,
+    }),
+    oak: pbrMaterial({
+      color: 0xe0b891,
+      diffuse: 'textures/rectangular_parquet/rectangular_parquet_diff_1k.jpg',
+      arm: 'textures/rectangular_parquet/rectangular_parquet_arm_1k.jpg',
+      normal: 'textures/rectangular_parquet/rectangular_parquet_nor_gl_1k.jpg',
+      repeat: 2,
+      roughness: 0.7,
+    }),
+    oakDark: pbrMaterial({
+      color: 0x8d775f,
+      diffuse: 'textures/wood_floor/wood_floor_diff_1k.jpg',
+      arm: 'textures/wood_floor/wood_floor_arm_1k.jpg',
+      normal: 'textures/wood_floor/wood_floor_nor_gl_1k.jpg',
+      repeat: 2,
+      roughness: 0.66,
+    }),
+    terracotta: pbrMaterial({
+      color: 0xa87960,
+      diffuse: 'textures/clay_plaster/clay_plaster_diff_1k.jpg',
+      arm: 'textures/clay_plaster/clay_plaster_arm_1k.jpg',
+      normal: 'textures/clay_plaster/clay_plaster_nor_gl_1k.jpg',
+      repeat: 2,
+      roughness: 0.9,
+    }),
+    sage: pbrMaterial({
+      color: 0x7c9984,
+      diffuse: 'textures/painted_plaster_wall/painted_plaster_wall_diff_1k.jpg',
+      arm: 'textures/painted_plaster_wall/painted_plaster_wall_arm_1k.jpg',
+      normal: 'textures/painted_plaster_wall/painted_plaster_wall_nor_gl_1k.jpg',
+      repeat: 2,
+      roughness: 0.76,
+    }),
+    concrete: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/anti_slip_concrete/anti_slip_concrete_diff_1k.jpg',
+      arm: 'textures/anti_slip_concrete/anti_slip_concrete_arm_1k.jpg',
+      normal: 'textures/anti_slip_concrete/anti_slip_concrete_nor_gl_1k.jpg',
+      repeat: 5,
+      roughness: 0.94,
+    }),
+    antiSlipConcrete: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/anti_slip_concrete/anti_slip_concrete_diff_1k.jpg',
+      arm: 'textures/anti_slip_concrete/anti_slip_concrete_arm_1k.jpg',
+      normal: 'textures/anti_slip_concrete/anti_slip_concrete_nor_gl_1k.jpg',
+      repeat: 8,
+      roughness: 0.96,
+    }),
+    concreteTile: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/concrete_tiles_02/concrete_tiles_02_diff_1k.jpg',
+      arm: 'textures/concrete_tiles_02/concrete_tiles_02_arm_1k.jpg',
+      normal: 'textures/concrete_tiles_02/concrete_tiles_02_nor_gl_1k.jpg',
+      repeat: 7,
+      roughness: 0.9,
+    }),
+    roof: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/grey_roof_01/grey_roof_01_diff_1k.jpg',
+      arm: 'textures/grey_roof_01/grey_roof_01_arm_1k.jpg',
+      normal: 'textures/grey_roof_01/grey_roof_01_nor_gl_1k.jpg',
+      repeat: 5,
+      roughness: 0.86,
+    }),
+    greyTile: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/grey_roof_tiles_02/grey_roof_tiles_02_diff_1k.jpg',
+      arm: 'textures/grey_roof_tiles_02/grey_roof_tiles_02_arm_1k.jpg',
+      normal: 'textures/grey_roof_tiles_02/grey_roof_tiles_02_nor_gl_1k.jpg',
+      repeat: 7,
+      roughness: 0.9,
+    }),
+    ceramicRoof: pbrMaterial({
+      color: 0xffffff,
+      diffuse: 'textures/ceramic_roof_01/ceramic_roof_01_diff_1k.jpg',
+      arm: 'textures/ceramic_roof_01/ceramic_roof_01_arm_1k.jpg',
+      normal: 'textures/ceramic_roof_01/ceramic_roof_01_nor_gl_1k.jpg',
+      repeat: 7,
+      roughness: 0.88,
+    }),
     tile: pbrMaterial({
       color: 0xffffff,
       diffuse: 'textures/clay_roof_tiles/clay_roof_tiles_diff_2k.jpg',
@@ -2182,8 +2374,23 @@ function buildMaterials() {
       repeat: 14,
       roughness: 0.94,
     }),
-    slab: new THREE.MeshStandardMaterial({ color: 0xd7d4ca, roughness: 0.9 }),
-    dark: new THREE.MeshStandardMaterial({ color: 0x303634, roughness: 0.45 }),
+    slab: pbrMaterial({
+      color: 0xe4e1d9,
+      diffuse: 'textures/brushed_concrete_04/brushed_concrete_04_diff_1k.jpg',
+      arm: 'textures/brushed_concrete_04/brushed_concrete_04_arm_1k.jpg',
+      normal: 'textures/brushed_concrete_04/brushed_concrete_04_nor_gl_1k.jpg',
+      repeat: 3,
+      roughness: 0.92,
+    }),
+    dark: pbrMaterial({
+      color: 0x6b7071,
+      diffuse: 'textures/metal_plate_02/metal_plate_02_diff_1k.jpg',
+      arm: 'textures/metal_plate_02/metal_plate_02_arm_1k.jpg',
+      normal: 'textures/metal_plate_02/metal_plate_02_nor_gl_1k.jpg',
+      repeat: 2,
+      roughness: 0.48,
+      metalness: 0.55,
+    }),
     screen: new THREE.MeshStandardMaterial({ color: 0x10161a, roughness: 0.16, metalness: 0.35 }),
     glass: new THREE.MeshStandardMaterial({ color: 0xcfe4ea, transparent: true, opacity: 0.25, roughness: 0.12, metalness: 0.05 }),
   };
@@ -2244,7 +2451,7 @@ function buildScene(): void {
 
     const materials = buildMaterials();
     sceneMaterials = materials;
-    buildSite({ grass: materials.grass, slab: materials.slab, brick: materials.brick, paving: materials.paving, asphalt: materials.asphalt, sage: materials.sage, oakDark: materials.oakDark });
+    buildSite(materials);
     buildHouse(materials);
     buildWalkColliders();
     buildFurniture(materials);
@@ -2258,7 +2465,13 @@ function buildScene(): void {
 
     const hdriLoader = new HDRLoader(loadingManager);
     hdriLoader.load(
-      assetUrl('hdri/autumn_field_puresky_1k.hdr'),
+      assetUrl(
+        props.domain === 'interior'
+          ? 'hdri/belfast_sunset_puresky_1k.hdr'
+          : props.quality === 'realtime'
+            ? 'hdri/autumn_field_puresky_1k.hdr'
+            : 'hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr',
+      ),
       (hdr) => {
         if (!scene || disposed) return;
         hdr.mapping = THREE.EquirectangularReflectionMapping;
@@ -2418,6 +2631,10 @@ function animate(): void {
   animationFrame = requestAnimationFrame(animate);
   if (!renderer || !scene || !camera) return;
   const now = performance.now();
+  if (props.paused) {
+    lastFrameTime = now;
+    return;
+  }
   if (walkActive.value && props.presentation === 'tour') updateWalk(now);
   else if (props.presentation === 'tour') applyCamera(true);
   lastFrameTime = now;

@@ -115,4 +115,58 @@ describe('POST /api/design/ai-render', () => {
     expect(res.status).toBe(400);
     expect(res.body.code).toBe('AI_RENDER_SIZE_INVALID');
   });
+
+  it('★★★ 新提示词编译器：结构化配置在服务端重编译，实际发送与界面规则同源', async () => {
+    generateMock.mockClear();
+    const res = await post({
+      imageDataUrl: PNG_DATA_URL,
+      expressionKind: 'render-3d',
+      promptConfig: {
+        presetId: 'modern-living-room',
+        sourceType: 'line-art',
+        fidelity: 'strict',
+        people: 'none',
+        ratio: '16:9',
+        requirement: '增加一盏落地灯',
+      },
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.data.expressionKind).toBe('render-3d');
+    expect(res.body.data.promptConfig.schema).toBe('yanzhi.design.prompt.v1');
+    expect(res.body.data.promptConfig.presetId).toBe('modern-living-room');
+    expect(res.body.data.prompt).toContain('严格保真');
+    expect(res.body.data.prompt).toContain('纯线稿');
+    expect(res.body.data.prompt).toContain('增加一盏落地灯');
+    expect(generateMock.mock.calls[0][0].prompt).toBe(res.body.data.prompt);
+  });
+
+  it('拒绝未知 promptConfig 预设和表达类型', async () => {
+    const badPreset = await post({
+      imageDataUrl: PNG_DATA_URL,
+      promptConfig: { presetId: 'unknown' },
+    });
+    expect(badPreset.status).toBe(400);
+    expect(badPreset.body.code).toBe('AI_RENDER_PRESET_INVALID');
+    const badKind = await post({
+      imageDataUrl: PNG_DATA_URL,
+      expressionKind: 'line-art',
+      promptConfig: { presetId: 'modern-villa' },
+    });
+    expect(badKind.status).toBe(400);
+    expect(badKind.body.code).toBe('AI_RENDER_KIND_INVALID');
+  });
+
+  it('用户编辑最终提示词后，后端原样发送 override，同时保留结构化配置审阅', async () => {
+    generateMock.mockClear();
+    const res = await post({
+      imageDataUrl: PNG_DATA_URL,
+      expressionKind: 'render-3d',
+      promptConfig: { presetId: 'modern-villa', fidelity: 'strict' },
+      promptOverride: '用户手工修改后的最终提示词，必须逐字发送。',
+    });
+    expect(res.status).toBe(200);
+    expect(generateMock.mock.calls[0][0].prompt).toBe('用户手工修改后的最终提示词，必须逐字发送。');
+    expect(res.body.data.prompt).toBe('用户手工修改后的最终提示词，必须逐字发送。');
+    expect(res.body.data.promptConfig.presetId).toBe('modern-villa');
+  });
 });
