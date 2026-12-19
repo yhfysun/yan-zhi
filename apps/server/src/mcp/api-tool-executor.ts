@@ -339,6 +339,7 @@ import {
   updatePageAssetDraft,
   validateStoredPageAsset,
 } from '../services/page-assets.js';
+import { appendRows, createDataset, deleteDataset, getDatasetPage, listDatasets } from '../services/page-datasets.js';
 import type { QueryIntent } from '../services/ontology-compiler.js';
 import { setJsExecDataBridge, getToolRegistry, getApiToolRegistry, getPlatformAdapter } from '@yan-zhi/core';
 // 工具分类单一真相源（2026-10-22）：内置工具清单与 get_api_tools 共用同一套分类
@@ -610,6 +611,7 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_page_asset_validate', 'api_page_asset_activate',
   'api_page_asset_archive', 'api_page_asset_versions',
   'api_page_asset_probe', 'api_page_asset_rollback',
+  'api_dataset_list', 'api_dataset_get', 'api_dataset_create', 'api_dataset_append', 'api_dataset_delete',
   'api_custom_tool_list', 'api_custom_tool_get', 'api_custom_tool_create', 'api_custom_tool_update', 'api_custom_tool_delete', 'api_custom_tool_toggle',
   'api_builtin_tool_list',
   // ★ 工具发现三件套：分类浏览在 tool_list（内置），
@@ -5904,6 +5906,47 @@ export async function executeApiTool(
       case 'api_page_asset_rollback': {
         const uid = requireUser(userId);
         return ok(rollbackPageAssetDraft(uid, str(args, 'assetId'), Number(args.targetVersion)));
+      }
+
+      // Page Datasets（2026-12-19）
+      case 'api_dataset_list': {
+        const uid = requireUser(userId);
+        return ok(listDatasets(uid, {
+          query: str(args, 'query') || undefined,
+          sourceKind: str(args, 'sourceKind') || undefined,
+          page: Number(args.page) || 1,
+          pageSize: Number(args.pageSize) || 50,
+        }));
+      }
+      case 'api_dataset_get': {
+        const uid = requireUser(userId);
+        return ok(getDatasetPage(uid, str(args, 'id'), {
+          page: Number(args.page) || 1,
+          pageSize: Number(args.pageSize) || 10,
+          filter: str(args, 'filter') || undefined,
+          sortKey: str(args, 'sortKey') || undefined,
+          sortDir: str(args, 'sortDir') === 'desc' ? 'desc' : 'asc',
+        }));
+      }
+      case 'api_dataset_create': {
+        const uid = requireUser(userId);
+        return ok(createDataset(uid, {
+          title: str(args, 'title'),
+          columns: Array.isArray(args.columns) ? args.columns as any : [],
+          rows: Array.isArray(args.rows) ? args.rows as any : [],
+          sourceKind: (str(args, 'sourceKind') || 'browser') as any,
+          url: str(args, 'url') || null,
+          tags: Array.isArray(args.tags) ? args.tags.map(String) : [],
+        }));
+      }
+      case 'api_dataset_append': {
+        const uid = requireUser(userId);
+        return ok(appendRows(uid, str(args, 'id'), Array.isArray(args.rows) ? args.rows as any : []));
+      }
+      case 'api_dataset_delete': {
+        const uid = requireUser(userId);
+        deleteDataset(uid, str(args, 'id'));
+        return ok({ deleted: true });
       }
 
       // Skill

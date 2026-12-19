@@ -2281,10 +2281,12 @@ function intelTool(): BuiltInTool {
 function cnvdTool(): BuiltInTool {
   return plainTool(
     'cnvd_import',
-    'CNVD 官方共享数据导入：CNVD 无公开 API（直爬不稳且不合规），从官方渠道下载/申请到 XML 后导入本地库，供 intel_federate 命中中文条目。action=import 导入 / list 检索 / clear 清空。',
+    'CNVD 官方共享数据导入：CNVD 无公开 API（直爬不稳且不合规），从官方渠道拿到的 XML 用 text/path 导入，pageAgent 抓回来的结构化行用 entries 直接入库，供 intel_federate 命中中文条目。action=import / list / clear。',
     {
       action: { type: 'string', enum: ['import', 'list', 'clear'], description: '动作' },
       path: { type: 'string', description: 'import 时：CNVD XML 文件绝对路径' },
+      text: { type: 'string', description: 'import 时：CNVD XML 文本（官方导出/页面内容，替代文件）' },
+      entries: { type: 'array', items: { type: 'object' }, description: 'import 时：已解析的行数组 [{cnvd,cve,name,level,product,published,desc,patch}]（pageAgent 抓回来的结构化数据）' },
       keyword: { type: 'string', description: 'list 检索关键词（CNVD/CVE 编号 / 产品）' },
       limit: { type: 'number', description: 'list 返回条数，默认 20' },
     },
@@ -2293,16 +2295,36 @@ function cnvdTool(): BuiltInTool {
       const action = String(a.action || 'list');
       const cur = await loadIntel();
       if (action === 'import') {
-        const p = String(a.path || '').trim();
-        if (!p) throw new Error('import 需要 path（CNVD 共享数据 XML 的绝对路径）');
-        let text: string;
-        try {
-          text = fs.readFileSync(p, 'utf8');
-        } catch (e) {
-          throw new Error(`读不到文件：${(e as Error).message}。确认路径指向 CNVD 官方导出的 XML。`);
+        let entries: CnvdEntry[] = [];
+        const rawEntries = Array.isArray(a.entries) ? a.entries : null;
+        if (rawEntries) {
+          // 结构化行直接入库（pageAgent 抓取），缺 cnvd 编号的用生成 id 兜底，缺名称拒绝整条
+          entries = rawEntries.map((e: any, i: number) => ({
+            cnvd: String(e?.cnvd || e?.number || `IMPORTED-${Date.now()}-${i}`),
+            cve: e?.cve ? String(e.cve) : undefined,
+            name: String(e?.name || e?.title || ''),
+            level: e?.level ? String(e.level) : undefined,
+            product: e?.product ? String(e.product) : undefined,
+            published: e?.published ? String(e.published) : undefined,
+            desc: e?.desc ? String(e.desc) : undefined,
+            patch: e?.patch ? String(e.patch) : undefined,
+            importedAt: Date.now(),
+          })).filter((e) => e.name);
+        } else {
+          let text: string;
+          if (typeof a.text === 'string' && a.text.trim()) {
+            text = a.text;
+          } else {
+            const p = String(a.path || '').trim();
+            if (!p) throw new Error('import 需要 text（XML 文本）、path（XML 文件）或 entries（结构化行数组）三者之一');
+            try { text = fs.readFileSync(p, 'utf8'); } catch (e) {
+              throw new Error(`读不到文件：${(e as Error).message}。确认路径指向 CNVD 官方导出的 XML。`);
+            }
+          }
+          entries = parseCnvdXml(text);
+          if (!entries.length) throw new Error('内容里没解析到 <vulnerability> 条目（是不是存成了 HTML 网页？可改用 entries 传结构化行，或让 pageAgent 抽取字段）');
         }
-        const entries = parseCnvdXml(text);
-        if (!entries.length) throw new Error('XML 里没解析到 <vulnerability> 条目（是不是存成了 HTML 网页？）');
+        if (!entries.length) throw new Error('没有可导入的有效条目');
         const byId = new Map<string, IntelCnvdEntry>();
         for (const e of cur.cnvd || []) byId.set(e.cnvd, e);
         for (const e of entries) byId.set(e.cnvd, e as IntelCnvdEntry);

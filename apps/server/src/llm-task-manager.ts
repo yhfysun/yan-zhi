@@ -11259,6 +11259,8 @@ const PAGE_ASSET_ALWAYS_API_TOOLS = [
   'api_page_asset_validate', 'api_page_asset_activate',
   'api_page_asset_archive', 'api_page_asset_versions',
   'api_page_asset_probe', 'api_page_asset_rollback',
+  // 页面数据集（2026-12-19）：list/get 只读、create/append/delete 受权限模式约束
+  'api_dataset_list', 'api_dataset_get', 'api_dataset_create', 'api_dataset_append', 'api_dataset_delete',
 ];
 
 export function buildToolsForBackend(agentId: string | null, userId: string, opts?: {

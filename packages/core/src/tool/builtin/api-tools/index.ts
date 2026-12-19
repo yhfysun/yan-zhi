@@ -15,6 +15,7 @@ import { registerMessageTools } from './message';
 import { registerOllamaTools } from './ollama';
 import { registerPeerTools } from './peer';
 import { registerPageAssetTools } from './page-assets';
+import { registerDatasetTools } from './page-datasets';
 import { registerPlatformTools } from './platform';
 import { registerPluginTools } from './plugin';
 import { registerScheduledTaskTools } from './scheduled-task';
@@ -127,6 +128,7 @@ export function initApiToolRegistry(): void {
   registerFileTools(registry);
   registerPeerTools(registry);
   registerPageAssetTools(registry);
+  registerDatasetTools(registry); // 数据集并入 'page-asset' 模块
   registerImTools(registry);
   registerKnowledgeTools(registry);
   registerScheduledTaskTools(registry);

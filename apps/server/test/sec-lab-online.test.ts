@@ -233,6 +233,14 @@ describe('submit：SRC 提交闭环', () => {
     expect((out.raw as any).submitUrl).toContain('cnvd.org.cn');
   });
 
+  it('src_draft 输出 prefill 字段映射（供 pageAgent 预填表单），且脱敏', () => {
+    const out = runSrcDraft(finding, { platform: 'butian', extraImpact: '可读取他人手机号' });
+    const pf = (out.raw as any).prefill;
+    expect(pf.title).toBeTruthy();
+    expect(pf.impact).toContain('他人手机号');
+    expect(JSON.stringify(pf)).not.toContain('abcdefghijklmnop'); // token 值已脱敏
+  });
+
   it('HackerOne payload：severity 映射 + 必填字段齐（对照官方 POST /v1/hackers/reports）', () => {
     const payload = buildH1Payload(finding, { platform: 'hackerone', team: 'acme' } as never);
     expect(payload.team_handle).toBe('acme');

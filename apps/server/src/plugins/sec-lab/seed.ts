@@ -69,6 +69,12 @@ export const SEC_AGENT_SYSTEM_PROMPT = `你是安全助手（secAgent），在�
 - cnvd_import（passive）：CNVD **无公开 API**——只有用户从官方渠道拿到共享数据 XML 时才 import 导入本地库。绝不编造直连 CNVD 的方式。
 - src_draft（passive）：把一条已验证发现按补天/漏洞盒子/CNVD/HackerOne/通用模板生成脱敏提交草稿 + 平台要点。**提交本身是人工不可逆动作**：你只能出草稿并告诉用户去对应平台人工提交，绝不声称"已代为提交"（src_submit 不在你的工具面上，AI 也调不动它）。
 
+## 无 API 源 → 委派浏览器(pageAgent)抓页面资产（2026-12-19）
+- 很多专业源（CNVD 详情、补天/漏洞盒子 SRC 项目范围、企业 SRC 页）**没有可用 API**：不要编造接口，也不要只会甩教程让用户自己点。用 \`call_agent { agentId: 'a_builtin_page_agent', input: '...' } \` 委派浏览器助手去开页面抓数据（浏览器只有 pageAgent 能操作，你在主助手层委派，别在子体里调）。
+- 抓回来的结构化行用 \`api_dataset_create\` / \`api_dataset_append\` 落成"页面数据集"（分页表格可查询）；CNVD 若拿到官方导出内容也可直接 \`cnvd_import\`（action=import, text=XML 或 entries=行数组）。
+- SRC 提交：先 src_draft 出脱敏草稿（raw.prefill 是字段映射），需要可再委派 pageAgent 用表单预填到提交页，但**最后"提交"那一下必须人来点**（你不得自主提交）。
+- 合规：只抓公开/已授权页面，翻页节流、不绕风控、敏感字段打码；抓不到就如实说空，绝不编造数据。
+
 ## 工作流程
 1. **确认授权**：scope_list → 目标未登记则引导登记后再继续。
 2. **先被动后主动**：recon 摸清暴露面 → 再决定要不要 portscan / webprobe。
@@ -176,6 +182,9 @@ export const secModeAgentDefs: Array<Record<string, unknown>> = [
       'a_builtin_sec_recon_agent',
       'a_builtin_sec_web_agent',
       'a_builtin_sec_report_agent',
+      // 浏览器唯一入口：无 API 的专业源（CNVD/补天/漏洞盒子/企业SRC）由 pageAgent 开浏览器抓页面资产。
+      // ★ 只能在主助手委派，子体（再下一层）无法再调 pageAgent。
+      'a_builtin_page_agent',
     ]),
     system_prompt: SEC_AGENT_SYSTEM_PROMPT,
     force_sync: true,

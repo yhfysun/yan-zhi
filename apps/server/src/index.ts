@@ -144,6 +144,7 @@ import goalGovernanceRoutes from './routes/goal-governance.js';
 // 挂在与 /api/browser 同级的独立路径：移动端 /api/browser 被 501 拦住，指令库不该被连坐。
 import pageCommandRoutes from './routes/page-commands.js';
 import pageAssetRoutes from './routes/page-assets.js';
+import pageDatasetRoutes from './routes/page-datasets.js';
 import userHookRoutes from './routes/user-hooks.js';
 import ollamaMarketRoutes from './routes/ollama-market.js';
 import ttsPackRoutes from './routes/tts-packs.js';
@@ -638,6 +639,7 @@ app.use('/api/marketplace', marketplaceRoutes);
 // 放 501 分支之外 —— 指令只是"一条预设消息"，网页端/桌面端都要能读写。
 app.use('/api/page-commands', pageCommandRoutes);
 app.use('/api/page-assets', pageAssetRoutes);
+app.use('/api/page-datasets', pageDatasetRoutes);
 // 网页游戏分析（2026-12-13）：分析游戏 / 阵容建议，纯分析不改页面，桌面/网页端都能用
 app.use('/api/page-game', pageGameRoutes);
 app.use('/api/peers', peersRoutes);

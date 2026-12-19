@@ -98,6 +98,7 @@ export const ROUTE_TOOL_COVERAGE: Readonly<Record<string, ToolCoverageEntry>> = 
   ontologies: { status: 'tooled', tools: ['api_ontology_'] },
   'ontology-groups': { status: 'partial', tools: ['api_ontology_'], reason: '分组树编辑 UI；本体查询工具已覆盖读取' },
   'page-assets': { status: 'tooled', tools: ['api_page_asset_', 'browser_run_page_operation'] },
+  'page-datasets': { status: 'tooled', tools: ['api_dataset_'], reason: '页面数据集 CRUD/分页查询由 api_dataset_* 工具暴露，供模型自主发现与读写爬取结果' },
   'page-commands': { status: 'partial', tools: ['browser_run_page_operation'], reason: '页面指令管理 UI；实际执行统一走页面资产操作工具' },
   'page-game': { status: 'partial', tools: [], reason: '网页游戏分析面板的页面数据解析接口；尚无独立模型工具' },
   peers: { status: 'tooled', tools: ['api_peer_', 'api_chat_'] },

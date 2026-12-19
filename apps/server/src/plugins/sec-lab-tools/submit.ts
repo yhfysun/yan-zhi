@@ -161,16 +161,28 @@ export function runSrcDraft(f: StoredSrcFinding | null, o: DraftOptions): ToolOu
   }
   const draft = buildSrcDraft(f, o);
   const checklist = srcSubmitChecklist(o.platform);
+  // 结构化字段映射：供委派 pageAgent 用 browser_fill_form 预填提交表单（"提交"仍由人点）
+  const prefill = {
+    title: maskSecrets(f.title),
+    target: maskSecrets(f.target || ''),
+    severity: f.severity,
+    type: f.tool || 'web',
+    description: maskSecrets((f.detail || '').slice(0, 1500)),
+    steps: maskSecrets((f.evidence || '').slice(0, 1500)),
+    impact: maskSecrets(o.extraImpact || '见复现证据；未做超范围操作'),
+    fix: maskSecrets(f.remediation || ''),
+    ...(o.cve ? { cve: o.cve } : {}),
+  };
   return {
     tool: 'src_draft', target: f.target || '', risk: 'passive',
     summary: `已按「${meta.label}」模板生成合规提交草稿（已脱敏）。\n`
-      + `下一步：${meta.hasApi ? '该平台可用 /submit-to 直推（需配置 Token 与人工确认）' : `到 ${meta.submitUrl} 人工粘贴提交`}。\n`
+      + `下一步：${meta.hasApi ? '该平台可用 /submit-to 直推（需配置 Token 与人工确认）' : `到 ${meta.submitUrl} 人工粘贴提交（可让智能体用浏览器预填表单，提交那一下仍由人点）`}。\n`
       + `平台要点：${checklist[0] || ''}`,
     findings: [
       { title: `${meta.label} 提交清单`, severity: 'info', detail: checklist.map((c, i) => `${i + 1}. ${c}`).join('\n') },
-      ...(meta.hasApi ? [] : [{ title: '人工提交入口', severity: 'info' as const, detail: meta.submitUrl, remediation: '复制下方草稿到平台提交页粘贴' }]),
+      ...(meta.hasApi ? [] : [{ title: '人工提交入口', severity: 'info' as const, detail: meta.submitUrl, remediation: '复制下方草稿到平台提交页粘贴；或由智能体用 prefill 预填后人工点提交' }]),
     ],
-    raw: { draft, platform: o.platform, submitUrl: meta.submitUrl, checklist, findingId: f.id },
+    raw: { draft, platform: o.platform, submitUrl: meta.submitUrl, checklist, findingId: f.id, prefill },
   };
 }
 

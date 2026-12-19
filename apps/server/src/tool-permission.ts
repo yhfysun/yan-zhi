@@ -618,6 +618,7 @@ const READONLY_SAFE_TOOLS = new Set([
   'api_page_asset_list', 'api_page_asset_get', 'api_page_asset_resolve',
   'api_page_asset_validate', 'api_page_asset_versions',
   'api_page_asset_probe',
+  'api_dataset_list', 'api_dataset_get',
   'api_custom_tool_list', 'api_custom_tool_get',
   'api_builtin_tool_list',
   'api_workspace_list_dir', 'api_workspace_search_files',

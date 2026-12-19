@@ -5,6 +5,13 @@
 ## [Unreleased]
 
 ### Added
+- **页面数据集(爬取→结构化→查询/动态表格/分页)(2026-12-19)**：在现有「页面资产」体系上新增 Page Dataset 能力，补齐"无 API 源把页面扒成表"的缺口。
+  后端：新表 `page_dataset`/`page_dataset_row`(列带类型/脱敏/主键去重)，服务 `services/page-datasets.ts`(建集/追加幂等去重/服务端 total 权威的分页查询/过滤/排序/脱敏/从运行固化/删除)，
+  分页纯函数 `services/tablePaging.ts`(移植 agentScope 口径，避免"整页重复")，路由 `/api/page-datasets`。
+  模型工具(并入 page-asset 模块，让模型自主发现/读写)：`api_dataset_list/get/create/append/delete`。
+  前端：`/page-assets` 新增「数据集」Tab —— 列表 + 动态表格(数值右对齐/脱敏列/溢出 tooltip) + 过滤 + 排序 + 分页器(移植 agentScope `buildTablePageItems`)。
+  与 sec-lab 打通：安全助手可 `call_agent` 委派 pageAgent(浏览器唯一入口)抓 CNVD/补天/漏洞盒子 页面 → `api_dataset_*` 落库；
+  `cnvd_import` 支持 `text`(官方 XML 文本) 与 `entries`(pageAgent 抓回的结构化行)；`src_draft` 输出 `prefill` 字段映射供浏览器预填提交表单(提交仍为人工 HUMAN_ONLY)。
 - **安全模式接入线上专业漏洞平台（2026-12-19）**：sec-lab 从"纯离线工作台"升级为可对接线上专业源。
   ① **网络空间测绘**：接入 FOFA / Shodan / ZoomEye / 奇安信鹰图 / 360 Quake 五家（`/fscan`、`/asset-expand`），
   按已授权域名查公开索引扩展暴露面，命中即给子域线索、旁站/关联资产自动标"未验证归属·禁扫"；未配 Key 返回

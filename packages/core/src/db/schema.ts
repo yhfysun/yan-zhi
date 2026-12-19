@@ -139,6 +139,46 @@ CREATE INDEX IF NOT EXISTS idx_page_asset_run_conv
   ON page_asset_run(conversation_id, started_at DESC);`;
 
 /**
+ * 页面数据集（2026-12-19）：把"从页面爬取/手动录入的一次性结果"沉淀成
+ * 可复用、可查询、可分页的结构化数据集。
+ *
+ * ★ 与 page_asset / page_asset_run 的区别（别抢职责）：
+ *   - page_asset = 在某平台页上可复用的**操作契约**（不是数据）；
+ *   - page_asset_run = 某一次运行的**快照**（result_json，单次）；
+ *   - page_dataset = 可跨多次抓取**聚合/增量追加**的行集合，是展示与再查询的真源。
+ * 列带类型（number/date/text）+ masked 标记（脱敏列服务端即返回掩码值），
+ * 支撑前端动态表格的数值右对齐、脱敏显示、分页（服务端 total 权威）。
+ */
+export const PAGE_DATASET_DDL = `CREATE TABLE IF NOT EXISTS page_dataset (
+  id                 TEXT PRIMARY KEY,
+  user_id            TEXT,
+  title              TEXT NOT NULL,
+  source_kind        TEXT NOT NULL DEFAULT 'browser',
+  origin_asset_id    TEXT,
+  origin_operation_id TEXT,
+  url                TEXT,
+  columns_json       TEXT NOT NULL DEFAULT '[]',
+  row_count          INTEGER NOT NULL DEFAULT 0,
+  tags_json          TEXT NOT NULL DEFAULT '[]',
+  max_rows           INTEGER NOT NULL DEFAULT 5000,
+  created_at         INTEGER NOT NULL,
+  updated_at         INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_page_dataset_owner ON page_dataset(user_id, updated_at DESC);
+CREATE INDEX IF NOT EXISTS idx_page_dataset_asset ON page_dataset(origin_asset_id, updated_at DESC);`;
+
+export const PAGE_DATASET_ROW_DDL = `CREATE TABLE IF NOT EXISTS page_dataset_row (
+  id          TEXT PRIMARY KEY,
+  dataset_id  TEXT NOT NULL,
+  seq         INTEGER NOT NULL,
+  row_json    TEXT NOT NULL,
+  hash        TEXT,
+  created_at  INTEGER NOT NULL,
+  UNIQUE(dataset_id, seq)
+);
+CREATE INDEX IF NOT EXISTS idx_page_dataset_row_ds ON page_dataset_row(dataset_id, seq DESC);`;
+
+/**
  * Agent 工程闭环三表 DDL —— **单一来源**（2026-12-05 · Selune-Agent工程机制接入方案 §6）。
  *
  * 为什么单独抽出来（而不是只写在 SCHEMA_SQL 里）：这三张表由**服务端**（workcell-manager /
@@ -890,6 +930,8 @@ ${PAGE_ASSET_DDL}
 ${PAGE_ASSET_VERSION_DDL}
 ${PAGE_ASSET_DRAFT_DDL}
 ${PAGE_ASSET_RUN_DDL}
+${PAGE_DATASET_DDL}
+${PAGE_DATASET_ROW_DDL}
 `;
 
 /** 迁移 SQL：为已有数据库添加新字段 */

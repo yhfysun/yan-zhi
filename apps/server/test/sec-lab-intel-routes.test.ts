@@ -132,4 +132,19 @@ describe('sec-lab 情报源路由与护栏（运行时）', () => {
     expect(r.body.ok).toBe(true);
     expect(r.body.text).toContain('CNVD-2024-1');
   });
+
+  it('/run cnvd_import entries：pageAgent 抓来的结构化行直接入库（不联网）', async () => {
+    const r = res();
+    await routes['POST /run']({
+      body: {
+        tool: 'cnvd_import',
+        args: { action: 'import', entries: [{ cnvd: 'CNVD-2025-777', cve: 'CVE-2025-0001', name: '某系统SQL注入', level: '高危', product: 'DemoOA' }] },
+      },
+    }, r);
+    expect(r.body.ok).toBe(true);
+    expect(r.body.text).toContain('导入 1 条');
+    const l = res();
+    await routes['POST /run']({ body: { tool: 'cnvd_import', args: { action: 'list', keyword: 'CNVD-2025-777' } } }, l);
+    expect(l.body.text).toContain('某系统SQL注入');
+  });
 });
