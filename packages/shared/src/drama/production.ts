@@ -12,6 +12,18 @@ import type {
   DramaShotEvidence,
 } from './libtv';
 import type { DramaExternalBatchQueue, DramaLibtvSyncState } from './libtv-p2';
+import type { DramaSkillBinding } from './skills';
+import { normalizeDramaSkillBinding } from './skills';
+import type { DramaCameraSpec } from './camera';
+import {
+  describeDramaCameraSpec,
+  dramaCameraSpecForShot,
+  normalizeDramaCameraSpec,
+} from './camera';
+import type { DramaCreativeCanvasState } from './canvas';
+import { normalizeDramaCreativeCanvas } from './canvas';
+import type { DramaImageDerivation } from './image-process';
+import { normalizeDramaImageDerivation } from './image-process';
 
 export const DRAMA_PROJECT_VERSION = 1 as const;
 
@@ -72,6 +84,10 @@ export interface DramaShot {
   references?: DramaMediaReference[];
   /** 外部引擎（如 LibTV）渲染任务。挂在镜头下，应用重启后可恢复。 */
   externalTasks?: DramaExternalRenderTask[];
+  /** 结构化相机规格；旧文本字段保留，由 cameraSpec 统一归一。 */
+  cameraSpec?: DramaCameraSpec;
+  /** 本镜下一次生成使用的 Skill；任务创建后清空。 */
+  skillBinding?: DramaSkillBinding;
   /** 逐镜验收证据：视频有文件不等于镜头完成。 */
   evidence?: DramaShotEvidence;
 }
@@ -240,6 +256,12 @@ export interface DramaProject {
   libtvSync?: DramaLibtvSyncState;
   /** P2 批量任务队列：持久化队列项，支持部分失败重试与进度回读。 */
   externalQueues?: DramaExternalBatchQueue[];
+  /** 项目级 Skill 绑定：作用于本项目后续生产。 */
+  productionSkills?: DramaSkillBinding;
+  /** 非破坏式图片处理派生记录：原图与派生图的血缘。 */
+  imageDerivations?: DramaImageDerivation[];
+  /** AI 导演内的可选创作画布状态。 */
+  creativeCanvas?: DramaCreativeCanvasState;
   episodes: DramaEpisode[];
   characters: DramaCharacter[];
   scenes: DramaScene[];
@@ -538,6 +560,10 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
               return externalTasks.length ? { externalTasks } : {};
             })()
             : {}),
+          ...(shot?.cameraSpec ? { cameraSpec: normalizeDramaCameraSpec(shot.cameraSpec) } : {}),
+          ...(normalizeDramaSkillBinding(shot?.skillBinding, 'once')
+            ? { skillBinding: normalizeDramaSkillBinding(shot?.skillBinding, 'once') }
+            : {}),
           ...(shot?.evidence && Array.isArray(shot.evidence.checklist)
             ? { evidence: shot.evidence }
             : {}),
@@ -575,6 +601,13 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
     ? clone(input.proposals)
     : seed.proposals;
   const productionHandoff = normalizeProductionHandoff(input.productionHandoff);
+  const productionSkills = normalizeDramaSkillBinding(input.productionSkills, 'project');
+  const imageDerivations = Array.isArray(input.imageDerivations)
+    ? input.imageDerivations
+      .map((item) => normalizeDramaImageDerivation(item))
+      .filter((item): item is DramaImageDerivation => !!item)
+    : [];
+  const creativeCanvas = normalizeDramaCreativeCanvas(input.creativeCanvas);
 
   return {
     version: DRAMA_PROJECT_VERSION,
@@ -605,6 +638,9 @@ export function normalizeDramaProject(input: Partial<DramaProject> | null | unde
     ...(Array.isArray(input.externalQueues) && input.externalQueues.length
       ? { externalQueues: input.externalQueues }
       : {}),
+    ...(productionSkills ? { productionSkills } : {}),
+    ...(imageDerivations.length ? { imageDerivations } : {}),
+    ...(creativeCanvas ? { creativeCanvas } : {}),
     episodes,
     characters,
     scenes,
@@ -1112,14 +1148,15 @@ export function buildDramaShotPrompt(
     return `${character?.name || actor.characterId}位于${horizontal}${vertical}，${facing}`;
   });
   const stillReference = latestDramaStillReference(shot.renderReferences);
+  const cameraSpec = dramaCameraSpecForShot(shot);
   return [
     `项目风格：${project.artStyle}，${project.aspect}，${project.fps}fps`,
     `场景：${scene?.name || shot.stage.location}；${scene?.anchor || shot.stage.location}`,
     ...characterLines,
     `导演站位：${stageLines.join('；') || '无人物站位'}`,
-    `机位：${shot.stage.camera.angle}，${shot.stage.camera.movement}，${shot.stage.camera.axis}`,
+    `机位：${describeDramaCameraSpec(cameraSpec)}`,
     ...(stillReference ? [`3D 场景预演首帧：${stillReference.file}（必须保持人物、场景、道具和灯光构图）`] : []),
-    `镜头：${shot.shotSize}，${shot.duration}秒`,
+    `镜头：${cameraSpec.shotSizeLabel || shot.shotSize}，${shot.duration}秒`,
     `动作：${shot.action}`,
     ...(shot.dialogue ? [`台词：${shot.dialogue}`] : []),
   ].join('\n');

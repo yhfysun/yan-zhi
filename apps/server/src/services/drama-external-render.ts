@@ -7,8 +7,8 @@
  * - 任务挂在镜头下（DramaShot.externalTasks），应用重启后仍能恢复状态与失败原因；
  * - 产物回写 DramaShot.outputs，并生成 7 项验收证据清单——有文件不等于镜头完成。
  *
- * 本模块不直接调用外部平台：真正的 MCP 工具调用由导演智能体执行，
- * 再用 update / complete 把真实任务 ID、进度、产物与费用回写到这里。
+ * 本模块负责把生产意图归一化、幂等落库与状态机推进；真正的外部提交由
+ * `dispatchDramaExternalRender` 走统一媒体引擎网关完成。
  */
 import { randomBytes } from 'node:crypto';
 import {
@@ -43,6 +43,7 @@ import {
   validateDramaReferencesAgainstContract,
   type DramaAbTestAxis,
   type DramaEngineRecipe,
+  type DramaExternalEngineId,
   type DramaEvidenceChecklistItem,
   type DramaEvidenceChecklistKey,
   type DramaExternalBatchPlanItem,
@@ -61,9 +62,18 @@ import {
   type DramaShotProductionState,
   type DramaShotRenderMode,
   type DramaVideoModelContract,
+  type DramaSkillScope,
   type LibtvVideoGenerateRequest,
 } from '@yan-zhi/shared';
 import { getDramaProject, upsertDramaProject } from './drama-store.js';
+import {
+  createMediaEngineRegistry,
+  pollMediaEngineTask,
+  submitMediaEngineRequest,
+  type MediaEngineProviderResult,
+  type MediaEngineRegistry,
+} from './media-engine-gateway.js';
+import { applyDramaSkillContext } from './drama-skills.js';
 
 /** 运行时模型契约入参：必须由 search_models / get_model 动态发现后传入。 */
 export type DramaExternalRenderContract = Pick<DramaVideoModelContract, 'modelKey' | 'maxDurationSec' | 'nativeAudio'>
@@ -115,6 +125,8 @@ export interface SubmitDramaExternalRenderInput {
   userId?: string | null;
   projectId: string;
   shotId: string;
+  /** 外部引擎；缺省读取当前提案配方，旧项目继续按 LibTV 兼容。 */
+  engine?: DramaExternalEngineId;
   /** 缺省用镜头生产包提示词（buildDramaShotPrompt）。 */
   prompt?: string;
   desiredMode?: DramaShotRenderMode;
@@ -136,6 +148,11 @@ export interface SubmitDramaExternalRenderInput {
   edit?: DramaExternalRenderTask['edit'];
   /** P2：幂等盐（同一镜头不同意图必须不同盐，否则会被当成恢复）。 */
   salt?: string;
+  /** 用户已明确确认重试失败/取消任务；结果未知的任务仍禁止自动重提。 */
+  retryFailed?: boolean;
+  /** 本次任务使用的影视 Skill；缺省从镜头一次性绑定或项目绑定读取。 */
+  skillIds?: string[];
+  skillScope?: DramaSkillScope;
 }
 
 export interface SubmitDramaExternalRenderResult {
@@ -155,9 +172,48 @@ export function submitDramaExternalRender(input: SubmitDramaExternalRenderInput)
   const project = requireProject(input.userId, input.projectId);
   const shot = requireShot(project, input.shotId);
   const recipe = selectedRecipe(project);
+  const engine: DramaExternalEngineId = input.engine
+    || (recipe?.engine === 'happywan' ? 'happywan' : 'libtv');
   const references = input.references || shot.references || [];
   const stillFile = input.stillFile ?? latestDramaStillReference(shot.renderReferences)?.file;
-  const prompt = String(input.prompt || '').trim() || buildDramaShotPrompt(project, shot);
+  const inputSkills = input.skillIds?.length ? [...new Set(input.skillIds)] : [];
+  const shotSkills = shot.skillBinding?.skillIds || [];
+  const projectSkills = project.productionSkills?.skillIds || [];
+  // once 绑定在创建任务后会从镜头上清除；未完成任务仍需沿用当时的 Skill 计算幂等键，
+  // 否则重复点击或 retryFailed 会因少了一段提示词而变成新的付费任务。
+  const latestTask = [...(shot.externalTasks || [])].reverse()[0];
+  const activeOnceTask = latestTask
+    && latestTask.skillScope === 'once'
+    && !!latestTask.skillIds?.length
+    && (
+      latestTask.status === 'queued'
+      || latestTask.status === 'running'
+      || latestTask.status === 'failed'
+      || latestTask.status === 'cancelled'
+    )
+    ? latestTask
+    : undefined;
+  const fallbackOnceSkills = activeOnceTask?.skillIds || [];
+  const effectiveSkills = inputSkills.length
+    ? inputSkills
+    : shotSkills.length
+      ? shotSkills
+      : fallbackOnceSkills.length
+        ? fallbackOnceSkills
+        : projectSkills;
+  const skillScope: DramaSkillScope | undefined = input.skillScope
+    || (inputSkills.length
+      ? 'session'
+      : shotSkills.length
+        ? 'once'
+        : fallbackOnceSkills.length
+          ? 'once'
+          : projectSkills.length
+            ? 'project'
+            : undefined);
+  const basePrompt = String(input.prompt || '').trim() || buildDramaShotPrompt(project, shot);
+  const skillContext = applyDramaSkillContext(basePrompt, effectiveSkills);
+  const prompt = skillContext.prompt;
   const durationSec = Number(input.durationSec) > 0 ? Number(input.durationSec) : shot.duration;
   const desiredMode = resolveDesiredMode(shot, input.desiredMode, stillFile);
 
@@ -181,14 +237,21 @@ export function submitDramaExternalRender(input: SubmitDramaExternalRenderInput)
 
   const idempotencyKey = computeDramaRenderIdempotencyKey({
     shotId: shot.id,
-    engine: 'libtv',
+    engine,
     ...(input.contract?.modelKey ? { modelKey: input.contract.modelKey } : {}),
     prompt,
     durationSec,
     ...(input.size ? { size: input.size } : {}),
     ...(input.language && (input.contract?.nativeAudio ?? recipe?.nativeAudio) ? { language: input.language } : {}),
     referenceIds: references.map((reference) => reference.id),
-    ...(input.salt ? { salt: input.salt } : {}),
+    ...((input.salt || effectiveSkills.length)
+      ? {
+          salt: [
+            input.salt || '',
+            effectiveSkills.length ? `skills:${effectiveSkills.join(',')}` : '',
+          ].filter(Boolean).join('|'),
+        }
+      : {}),
   });
 
   const request = buildLibtvVideoGenerateRequest({
@@ -218,7 +281,10 @@ export function submitDramaExternalRender(input: SubmitDramaExternalRenderInput)
   const task = createDramaExternalRenderTask({
     id: `ext-${randomBytes(6).toString('hex')}`,
     shotId: shot.id,
+    engine,
     idempotencyKey,
+    ...(effectiveSkills.length ? { skillIds: effectiveSkills } : {}),
+    ...(skillScope ? { skillScope } : {}),
     ...(request.modelKey ? { modelKey: request.modelKey } : {}),
     ...(request.language ? { language: request.language } : {}),
     requestedDurationSec: request.durationSec,
@@ -230,6 +296,7 @@ export function submitDramaExternalRender(input: SubmitDramaExternalRenderInput)
     ...(input.variantLabel ? { variantLabel: input.variantLabel } : {}),
     ...(input.edit ? { edit: input.edit } : {}),
   });
+  if (!inputSkills.length && shot.skillBinding) delete shot.skillBinding;
   shot.externalTasks = [...(shot.externalTasks || []), task];
   shot.status = 'queued';
   return {
@@ -255,7 +322,10 @@ export function updateDramaExternalRenderTask(input: {
   shotId: string;
   taskId: string;
   status: DramaExternalTaskStatus;
-  patch?: Partial<Pick<DramaExternalRenderTask, 'taskId' | 'nodeId' | 'projectId' | 'actualCostCny' | 'error' | 'modelKey'>>;
+  patch?: Partial<Pick<
+    DramaExternalRenderTask,
+    'taskId' | 'nodeId' | 'projectId' | 'actualCostCny' | 'error' | 'modelKey' | 'submissionUnknown' | 'traceId'
+  >>;
 }): { task: DramaExternalRenderTask; project: DramaProject } {
   const project = requireProject(input.userId, input.projectId);
   const shot = requireShot(project, input.shotId);
@@ -266,6 +336,329 @@ export function updateDramaExternalRenderTask(input: {
   const shotStatus = SHOT_STATUS_BY_TASK[input.status];
   if (shotStatus) shot.status = shotStatus;
   return { task: next, project: persist(input.userId, project) };
+}
+
+export interface DispatchDramaExternalRenderResult extends SubmitDramaExternalRenderResult {
+  /** true = 本次真正调用到了外部引擎；false = 命中已有任务或结果未知。 */
+  dispatched: boolean;
+  provider?: MediaEngineProviderResult;
+}
+
+const LOCAL_TASK_STATUS_BY_PROVIDER: Record<
+  NonNullable<MediaEngineProviderResult['status']>,
+  DramaExternalTaskStatus
+> = {
+  queued: 'queued',
+  running: 'running',
+  review: 'review',
+  completed: 'review',
+  failed: 'failed',
+  cancelled: 'cancelled',
+};
+
+/**
+ * 真正执行外部提交。
+ *
+ * 先按原幂等键准备/复用本地任务；已有 provider taskId/nodeId 或结果未知标记时
+ * 只回读不重提。拿到真实任务 ID 或产物后才推进本地状态。
+ */
+export async function dispatchDramaExternalRender(
+  input: SubmitDramaExternalRenderInput,
+  registry: MediaEngineRegistry = createMediaEngineRegistry(),
+): Promise<DispatchDramaExternalRenderResult> {
+  const prepared = submitDramaExternalRender(input);
+  let task = prepared.task;
+  let project = prepared.project;
+  let retrying = false;
+  if (prepared.resumed) {
+    if (task.submissionUnknown) {
+      return { ...prepared, task, project, dispatched: false };
+    }
+    const terminalRetry = input.retryFailed && (task.status === 'failed' || task.status === 'cancelled');
+    if (terminalRetry) {
+      const reset = updateDramaExternalRenderTask({
+        userId: input.userId,
+        projectId: project.id,
+        shotId: task.shotId,
+        taskId: task.id,
+        status: 'queued',
+        patch: { taskId: '', nodeId: '', error: '', submissionUnknown: false },
+      });
+      task = reset.task;
+      project = reset.project;
+      retrying = true;
+    } else if (
+      task.taskId
+      || task.nodeId
+      || task.status === 'queued'
+      || task.status === 'running'
+      || task.status === 'review'
+      || task.status === 'completed'
+    ) {
+      return { ...prepared, task, project, dispatched: false };
+    }
+  }
+
+  const shot = requireShot(project, input.shotId);
+  const references = input.references || shot.references || [];
+  const context = {
+    projectId: project.id,
+    projectTitle: project.title,
+    ...(input.externalProjectId || project.libtvSync?.externalProjectId
+      ? { externalProjectId: input.externalProjectId || project.libtvSync?.externalProjectId }
+      : {}),
+    userId: input.userId,
+  };
+
+  try {
+    const provider = await submitMediaEngineRequest({
+      userId: input.userId,
+      engine: task.engine,
+      request: prepared.request,
+      references,
+      context,
+    }, registry);
+    if (provider.outcomeUnknown) {
+      const updated = updateDramaExternalRenderTask({
+        userId: input.userId,
+        projectId: project.id,
+        shotId: shot.id,
+        taskId: task.id,
+        status: 'failed',
+        patch: {
+          submissionUnknown: true,
+          ...(provider.traceId ? { traceId: provider.traceId } : {}),
+          error: provider.error || '上游提交结果未知，请先到任务中心核对，不要自动重复提交。',
+        },
+      });
+      throw new Error(updated.task.error);
+    }
+    if (!provider.ok && !provider.taskId && !provider.nodeId) {
+      const updated = updateDramaExternalRenderTask({
+        userId: input.userId,
+        projectId: project.id,
+        shotId: shot.id,
+        taskId: task.id,
+        status: 'failed',
+        patch: { error: provider.error || '外部引擎未返回任务 ID' },
+      });
+      throw new Error(updated.task.error);
+    }
+
+    const providerStatus = provider.status || 'queued';
+    const localStatus = LOCAL_TASK_STATUS_BY_PROVIDER[providerStatus];
+    const updated = updateDramaExternalRenderTask({
+      userId: input.userId,
+      projectId: project.id,
+      shotId: shot.id,
+      taskId: task.id,
+      status: localStatus,
+      patch: {
+        ...(provider.taskId ? { taskId: provider.taskId } : {}),
+        ...(provider.nodeId ? { nodeId: provider.nodeId } : {}),
+        ...(provider.projectId ? { projectId: provider.projectId } : {}),
+        ...(provider.actualCostCny !== undefined ? { actualCostCny: provider.actualCostCny } : {}),
+        ...(provider.error ? { error: provider.error } : {}),
+      },
+    });
+    task = updated.task;
+    project = updated.project;
+
+    if (providerStatus === 'failed') {
+      throw new Error(provider.error || '外部引擎生成失败');
+    }
+    if (provider.outputFile) {
+      const done = completeDramaExternalRender({
+        userId: input.userId,
+        projectId: project.id,
+        shotId: shot.id,
+        taskId: task.id,
+        file: provider.outputFile,
+        ...(provider.outputUrls?.[0] ? { url: provider.outputUrls[0] } : {}),
+        note: `${ENGINE_DISPLAY_NAME[task.engine]} 任务 ${task.taskId || task.nodeId || task.id} 已完成`,
+      });
+      task = done.task;
+      project = done.project;
+    } else if (providerStatus === 'completed') {
+      const noFile = updateDramaExternalRenderTask({
+        userId: input.userId,
+        projectId: project.id,
+        shotId: shot.id,
+        taskId: task.id,
+        status: 'review',
+        patch: { error: '上游报告已完成，但尚未取得可落盘的视频产物。' },
+      });
+      task = noFile.task;
+      project = noFile.project;
+    }
+    return { ...prepared, task, project, resumed: retrying ? false : prepared.resumed, dispatched: true, provider };
+  } catch (error) {
+    // 错误前已落库的任务不会被回滚；再次点击同幂等键只回读，不重复发起。
+    if (error instanceof DramaExternalRenderBlockedError) throw error;
+    const current = requireShot(project, shot.id).externalTasks?.find((item) => item.id === task.id);
+    if (current && !current.error) {
+      const message = error instanceof Error ? error.message : String(error);
+      const outcomeUnknown = Boolean((error as { outcomeUnknown?: boolean })?.outcomeUnknown);
+      const traceId = (error as { traceId?: string })?.traceId;
+      updateDramaExternalRenderTask({
+        userId: input.userId,
+        projectId: project.id,
+        shotId: shot.id,
+        taskId: task.id,
+        status: 'failed',
+        patch: {
+          error: message,
+          ...(outcomeUnknown ? { submissionUnknown: true } : {}),
+          ...(traceId ? { traceId } : {}),
+        },
+      });
+    }
+    throw error;
+  }
+}
+
+const ENGINE_DISPLAY_NAME: Record<DramaExternalEngineId, string> = {
+  libtv: 'LibTV',
+  happywan: 'HappyWan',
+};
+
+export interface RefreshDramaExternalRenderResult {
+  project: DramaProject;
+  refreshed: number;
+  completed: number;
+  errors: string[];
+}
+
+/**
+ * 按原 provider taskId / nodeId 回读外部任务，并把真实状态/产物写回镜头。
+ * 可在重新打开工作面、应用重启后调用；无 provider ID 的旧本地任务会被跳过。
+ */
+export async function refreshDramaExternalRenderTasks(
+  input: {
+    userId?: string | null;
+    projectId: string;
+    shotId?: string;
+    taskId?: string;
+  },
+  registry: MediaEngineRegistry = createMediaEngineRegistry(),
+): Promise<RefreshDramaExternalRenderResult> {
+  let project = requireProject(input.userId, input.projectId);
+  const shots = input.shotId
+    ? [requireShot(project, input.shotId)]
+    : project.episodes.flatMap((episode) => episode.shots);
+  let refreshed = 0;
+  let completed = 0;
+  const errors: string[] = [];
+
+  for (const shot of shots) {
+    const tasks = [...(shot.externalTasks || [])];
+    for (const task of tasks) {
+      if (input.taskId && task.id !== input.taskId && task.taskId !== input.taskId) continue;
+      if (task.submissionUnknown || task.status === 'failed' || task.status === 'cancelled' || task.status === 'completed') continue;
+      if (!task.taskId && !task.nodeId) continue;
+      try {
+        const provider = await pollMediaEngineTask({
+          userId: input.userId,
+          engine: task.engine,
+          ...(task.taskId ? { taskId: task.taskId } : {}),
+          ...(task.nodeId ? { nodeId: task.nodeId } : {}),
+          ...(task.projectId ? { projectId: task.projectId } : {}),
+        }, registry);
+        refreshed += 1;
+        if (provider.taskId || provider.nodeId || provider.projectId || provider.actualCostCny !== undefined || provider.error) {
+          const patched = updateDramaExternalRenderTask({
+            userId: input.userId,
+            projectId: project.id,
+            shotId: shot.id,
+            taskId: task.id,
+            status: task.status,
+            patch: {
+              ...(provider.taskId ? { taskId: provider.taskId } : {}),
+              ...(provider.nodeId ? { nodeId: provider.nodeId } : {}),
+              ...(provider.projectId ? { projectId: provider.projectId } : {}),
+              ...(provider.actualCostCny !== undefined ? { actualCostCny: provider.actualCostCny } : {}),
+              ...(provider.error ? { error: provider.error } : {}),
+            },
+          });
+          project = patched.project;
+        }
+        if (provider.status === 'failed') {
+          const failed = updateDramaExternalRenderTask({
+            userId: input.userId,
+            projectId: project.id,
+            shotId: shot.id,
+            taskId: task.id,
+            status: 'failed',
+            patch: { error: provider.error || '外部引擎生成失败' },
+          });
+          project = failed.project;
+          errors.push(`${shot.id}/${task.id}：${provider.error || '生成失败'}`);
+          continue;
+        }
+        if (provider.status === 'cancelled') {
+          const cancelled = updateDramaExternalRenderTask({
+            userId: input.userId,
+            projectId: project.id,
+            shotId: shot.id,
+            taskId: task.id,
+            status: 'cancelled',
+          });
+          project = cancelled.project;
+          continue;
+        }
+        if (provider.outputFile) {
+          const review = updateDramaExternalRenderTask({
+            userId: input.userId,
+            projectId: project.id,
+            shotId: shot.id,
+            taskId: task.id,
+            status: 'review',
+          });
+          const done = completeDramaExternalRender({
+            userId: input.userId,
+            projectId: project.id,
+            shotId: shot.id,
+            taskId: task.id,
+            file: provider.outputFile,
+            ...(provider.outputUrls?.[0] ? { url: provider.outputUrls[0] } : {}),
+            note: `${ENGINE_DISPLAY_NAME[task.engine]} 任务 ${task.taskId || task.nodeId || task.id} 已完成`,
+          });
+          project = done.project;
+          completed += 1;
+          continue;
+        }
+        if (provider.status === 'completed') {
+          const review = updateDramaExternalRenderTask({
+            userId: input.userId,
+            projectId: project.id,
+            shotId: shot.id,
+            taskId: task.id,
+            status: 'review',
+            patch: { error: '上游报告已完成，但尚未取得可落盘的视频产物。' },
+          });
+          project = review.project;
+          continue;
+        }
+        if (provider.status === 'running' || provider.status === 'queued' || provider.status === 'review') {
+          const nextStatus = LOCAL_TASK_STATUS_BY_PROVIDER[provider.status];
+          const next = updateDramaExternalRenderTask({
+            userId: input.userId,
+            projectId: project.id,
+            shotId: shot.id,
+            taskId: task.id,
+            status: nextStatus,
+          });
+          project = next.project;
+        }
+        if (!provider.ok && provider.error) {
+          errors.push(`${shot.id}/${task.id}：${provider.error}`);
+        }
+      } catch (error) {
+        errors.push(`${shot.id}/${task.id}：${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  }
+  return { project: requireProject(input.userId, input.projectId), refreshed, completed, errors };
 }
 
 export function completeDramaExternalRender(input: {
@@ -385,12 +778,18 @@ export function buildDramaExternalRenderConfirmPlan(input: {
   contract?: Pick<DramaVideoModelContract, 'modelKey' | 'nativeAudio' | 'supportedLanguages' | 'pricing'>;
   budgetRemainingCny?: number;
   skill?: string;
+  skillIds?: string[];
   authorizationScope?: 'trial-shot' | 'batch';
 }): DramaProductionConfirmPlan {
   const project = requireProject(input.userId, input.projectId);
   const scope = input.scope || 'shot';
   const shots = scopeShots(project, scope, input);
   const proposal = project.proposals.find((item) => item.id === project.selectedProposalId) || project.proposals[0];
+  const skillIds = input.skillIds?.length
+    ? [...new Set(input.skillIds)]
+    : shots.flatMap((shot) => shot.skillBinding?.skillIds || []).length
+      ? [...new Set(shots.flatMap((shot) => shot.skillBinding?.skillIds || []))]
+      : project.productionSkills?.skillIds || [];
   return buildDramaProductionConfirmPlan({
     ...(proposal ? { recipe: proposal.recipe } : {}),
     ...(input.contract ? { contract: input.contract } : {}),
@@ -400,6 +799,7 @@ export function buildDramaExternalRenderConfirmPlan(input: {
     referenceCount: shots.reduce((sum, shot) => sum + (shot.references?.length || 0), 0),
     ...(input.budgetRemainingCny !== undefined ? { budgetRemainingCny: input.budgetRemainingCny } : {}),
     ...(input.skill ? { skill: input.skill } : {}),
+    ...(skillIds.length ? { skillIds } : {}),
     ...(input.authorizationScope ? { authorizationScope: input.authorizationScope } : {}),
   });
 }

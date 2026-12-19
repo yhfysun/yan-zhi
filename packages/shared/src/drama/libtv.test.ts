@@ -8,6 +8,7 @@ import {
   createDramaExternalRenderTask,
   createDramaShotEvidence,
   DRAMA_SHOT_PRODUCTION_STATE_LABEL,
+  ENGINE_LABELS,
   estimateLibtvVideoCostCny,
   evaluateDramaShotEvidence,
   LIBTV_CONNECTOR_TEMPLATE,
@@ -49,6 +50,13 @@ describe('normalizeDramaEngineRecipe', () => {
       maxDurationSec: 45,
       pricing: { currency: 'CNY', perSecond: 0.6, source: 'provider-live' },
     });
+  });
+
+  it('happywan 是独立官方引擎，不借用 libtv 身份', () => {
+    const recipe = normalizeDramaEngineRecipe({ engine: 'happywan', modelKey: 'happywan', maxDurationSec: 45 });
+    expect(recipe).toMatchObject({ engine: 'happywan', modelKey: 'happywan', maxDurationSec: 45 });
+    expect(resolveDramaEngine({} as DramaProposalRecipeWithEngine).engine).toBe('native');
+    expect(ENGINE_LABELS.happywan).toContain('HappyWan');
   });
 
   it('未知价格来源降级为 unknown', () => {
@@ -101,6 +109,15 @@ describe('参考矩阵契约校验', () => {
     const result = validateDramaReferencesAgainstContract(refs, { ...contract, maxDurationSec: 8 }, { requestedDurationSec: 45 });
     expect(result.ok).toBe(false);
     expect(result.issues.some((issue) => issue.code === 'duration-exceeded')).toBe(true);
+  });
+
+  it('契约上限未知（0）时不误判数量或时长超限', () => {
+    const result = validateDramaReferencesAgainstContract(refs, {
+      ...contract,
+      maxReferences: 0,
+      maxDurationSec: 0,
+    }, { requestedDurationSec: 45 });
+    expect(result.ok).toBe(true);
   });
 
   it('必需参考缺素材被拦截', () => {
@@ -165,6 +182,19 @@ describe('外部渲染任务', () => {
     expect(completed.actualCostCny).toBe(4.8);
     expect(canTransitionDramaExternalTask('completed', 'queued')).toBe(false);
   });
+
+  it('允许同状态补 provider 字段，并允许直出型引擎 queued → review', () => {
+    const task = createDramaExternalRenderTask({
+      id: 't3',
+      shotId: 's1',
+      engine: 'happywan',
+      idempotencyKey: key,
+    });
+    expect(task.engine).toBe('happywan');
+    expect(canTransitionDramaExternalTask('queued', 'review')).toBe(true);
+    const patched = transitionDramaExternalTask(task, 'queued', { taskId: 'remote-3' });
+    expect(patched.taskId).toBe('remote-3');
+  });
 });
 
 describe('生成请求归一化', () => {
@@ -181,6 +211,18 @@ describe('生成请求归一化', () => {
     expect(request.mode).toBe('long-take-video');
     expect(request.longTake).toBe(true);
     expect(request.modelKey).toBe('dynamic-model');
+  });
+
+  it('契约存在但时长上限未知时不擅自截成 1 秒', () => {
+    const request = buildLibtvVideoGenerateRequest({
+      shotId: 's1',
+      prompt: 'p',
+      idempotencyKey: 'k',
+      desiredMode: 'long-take-video',
+      durationSec: 20,
+      contract: { modelKey: 'unknown-limit', maxDurationSec: 0, nativeAudio: true },
+    });
+    expect(request.durationSec).toBe(20);
   });
 
   it('没有契约时保守按 8 秒裁剪', () => {
@@ -331,6 +373,21 @@ describe('P2 批量队列与成本报表', () => {
     });
     expect(plan[0].action).toBe('skip');
     expect(plan[0].reason).toContain('预算');
+  });
+
+  it('提交结果未知的任务跳过自动重试，避免重复扣费', () => {
+    const unknown = transitionDramaExternalTask(
+      createDramaExternalRenderTask({ id: 'tu', shotId: 'su', idempotencyKey: key }),
+      'failed',
+      { submissionUnknown: true, traceId: 'trace-9' },
+    );
+    const plan = planDramaExternalBatch({
+      shotIds: ['su'],
+      tasksByShotId: { su: [unknown] },
+      approvedShotIds: ['su'],
+    });
+    expect(plan[0].action).toBe('skip');
+    expect(plan[0].reason).toContain('结果未知');
   });
 
   it('成本报表统计并标注缺失费用', () => {

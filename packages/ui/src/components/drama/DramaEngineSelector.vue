@@ -1,6 +1,6 @@
 <template>
   <!-- 方案 §5.1：提案阶段的「执行引擎」选择。
-       未完成 LibTV 授权时显示「未连接」+ 一键 OAuth，不把连接按钮藏进设置深处。 -->
+       LibTV 走一键 OAuth；HappyWan 走官方 CLI 检测与登录提示。 -->
   <section class="des" aria-label="执行引擎">
     <header class="des-head">
       <span class="des-kicker">执行引擎</span>
@@ -33,6 +33,19 @@
         <span>LibTV 连接器</span>
         <small>外部视频创作引擎，按实时契约生成</small>
       </button>
+
+      <button
+        type="button"
+        class="des-option"
+        :class="{ 'is-active': engine === 'happywan' }"
+        role="radio"
+        :aria-checked="engine === 'happywan'"
+        @click="emit('select-engine', 'happywan')"
+      >
+        <Terminal :size="14" />
+        <span>HappyWan 官方 CLI</span>
+        <small>本机官方 Agent CLI，不读取浏览器登录态</small>
+      </button>
     </div>
 
     <div v-if="engine === 'libtv'" class="des-connection">
@@ -50,7 +63,23 @@
       </template>
     </div>
 
-    <dl v-if="engine === 'libtv'" class="des-recipe" aria-label="引擎配方">
+    <div v-else-if="engine === 'happywan'" class="des-connection">
+      <span class="des-pill" :class="happywanReady ? 'is-ok' : 'is-blocked'">
+        <PlugZap v-if="happywanReady" :size="12" />
+        <Unplug v-else :size="12" />
+        {{ happywanPill }}
+      </span>
+      <span class="des-detail">{{ happywanStatus?.detail || '尚未检测 HappyWan CLI' }}</span>
+      <button type="button" class="des-connect" :disabled="happywanBusy" @click="emit('refresh-happywan')">
+        <RefreshCw :size="13" :class="{ 'des-spin': happywanBusy }" />
+        {{ happywanBusy ? '检测中…' : '重新检测' }}
+      </button>
+      <div v-if="!happywanReady" class="des-happywan-guide">
+        <span v-for="(line, index) in happywanGuidance" :key="index">{{ line }}</span>
+      </div>
+    </div>
+
+    <dl v-if="engine === 'libtv' || engine === 'happywan'" class="des-recipe" aria-label="引擎配方">
       <div><dt>模型</dt><dd>{{ recipe?.modelKey || '连接后由运行时发现' }}</dd></div>
       <div><dt>单次时长</dt><dd>{{ recipe?.maxDurationSec ? `${recipe.maxDurationSec} 秒` : '待发现' }}</dd></div>
       <div><dt>参考上限</dt><dd>{{ recipe?.maxReferences ?? '待发现' }}</dd></div>
@@ -64,19 +93,23 @@
 
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Clapperboard, Cpu, PlugZap, Unplug } from 'lucide-vue-next';
+import { Clapperboard, Cpu, PlugZap, RefreshCw, Terminal, Unplug } from 'lucide-vue-next';
 import { normalizeDramaEngineRecipe, type DramaEngineId, type DramaProject } from '@yan-zhi/shared';
+import type { DramaEngineProbeState } from './useDramaLibtvChannel';
 
 const props = defineProps<{
   project: DramaProject;
   isConnected: boolean;
   connectionDetail: string;
   authorizing?: boolean;
+  happywanStatus?: DramaEngineProbeState;
+  happywanBusy?: boolean;
 }>();
 
 const emit = defineEmits<{
   (event: 'select-engine', engine: DramaEngineId): void;
   (event: 'connect-libtv'): void;
+  (event: 'refresh-happywan'): void;
 }>();
 
 const selectedProposal = computed(() => props.project.proposals.find(
@@ -97,6 +130,20 @@ const priceText = computed(() => {
     return '以平台实时结果为准';
   }
   return `约 ¥${(pricing.perSecond as number).toFixed(2)} / 秒（${pricing.source === 'provider-live' ? '实时' : '手工录入'}）`;
+});
+
+const happywanReady = computed(() => props.happywanStatus?.status === 'ready');
+const happywanPill = computed(() => ({
+  ready: '已登录',
+  installed: '未登录',
+  needs_auth: '未登录',
+  not_installed: '未安装',
+  not_connected: '未接入',
+  error: '检测失败',
+}[props.happywanStatus?.status || 'error'] || '待检测'));
+const happywanGuidance = computed(() => {
+  const guidance = props.happywanStatus?.guidance || [];
+  return guidance.length ? guidance : ['安装或登录后再点“重新检测”。'];
 });
 </script>
 
@@ -124,7 +171,7 @@ const priceText = computed(() => {
 
 .des-options {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 10px;
 }
@@ -213,6 +260,31 @@ const priceText = computed(() => {
   cursor: pointer;
 }
 
+.des-connect:disabled {
+  opacity: .55;
+  cursor: wait;
+}
+
+.des-spin {
+  animation: des-spin .8s linear infinite;
+}
+
+@keyframes des-spin {
+  to { transform: rotate(360deg); }
+}
+
+.des-happywan-guide {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  background: var(--el-fill-color-light);
+  color: var(--el-text-color-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
 .des-recipe {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -244,6 +316,7 @@ const priceText = computed(() => {
 }
 
 @media (max-width: 760px) {
+  .des-options { grid-template-columns: 1fr; }
   .des-recipe { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 </style>

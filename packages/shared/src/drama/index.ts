@@ -5,3 +5,7 @@ export * from './scene';
 export * from './libtv';
 // LibTV 融合 P2：项目受控同步、多模型对比、时间窗编辑、语言/A-B 变体与批量队列。
 export * from './libtv-p2';
+export * from './skills';
+export * from './camera';
+export * from './image-process';
+export * from './canvas';

@@ -124,6 +124,21 @@ describe('recipeContract / matrixReferences / validateShotReferences', () => {
     expect(contract!.nativeAudio).toBe(true);
   });
 
+  it('HappyWan 配方同样进入参考矩阵与时长校验，不因引擎升级被误判为空', () => {
+    const contract = recipeContract({
+      engine: 'happywan',
+      modelKey: 'happywan',
+      maxDurationSec: 45,
+      maxReferences: 70,
+      nativeAudio: true,
+    });
+    expect(contract).toMatchObject({
+      maxDurationSec: 45,
+      maxReferences: 70,
+      nativeAudio: true,
+    });
+  });
+
   it('renderReferences 兜底映射：still→首帧、previs→视频动作', () => {
     const refs = matrixReferences(makeShot({
       renderReferences: [

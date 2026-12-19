@@ -108,6 +108,7 @@ import {
   completeDramaExternalRender,
   createDramaExternalRenderQueue,
   DramaExternalRenderBlockedError,
+  dispatchDramaExternalRender,
   listDramaExternalRenderQueues,
   markDramaExternalRenderQueueItem,
   planDramaExternalRenderBatch,
@@ -116,6 +117,7 @@ import {
   previewDramaShotEdit,
   previewDramaVariantMatrix,
   recordDramaProjectSync,
+  refreshDramaExternalRenderTasks,
   reportDramaExternalRenderCost,
   reportDramaModelComparison,
   retryDramaExternalRenderQueue,
@@ -127,6 +129,20 @@ import {
   submitDramaShotEdit,
   updateDramaExternalRenderTask,
 } from '../services/drama-external-render.js';
+import {
+  discoverMediaEngineModels,
+  probeMediaEngine,
+} from '../services/media-engine-gateway.js';
+import {
+  listDramaImageModels,
+  processDramaImage,
+} from '../services/drama-image-process.js';
+import {
+  DRAMA_IMAGE_OPERATION_LABEL,
+  type DramaImageOperation,
+  type DramaMediaReference,
+  type DramaReferenceRole,
+} from '@yan-zhi/shared';
 import { applyRecipe } from '../services/clip-recipes.js';
 import {
   deleteCustomRecipeOnSurface,
@@ -2693,6 +2709,101 @@ export async function dramaProjectTool(
       const project = linkDramaEpisodeClip(userId, projectId, episodeId, clipProjectId);
       return ok(JSON.stringify({ ok: true, project }));
     }
+    if (op === 'engine_status') {
+      const requested = str(args, 'engine').trim().toLowerCase();
+      const engines = requested
+        ? [requested]
+        : ['libtv', 'happywan'];
+      const out: Record<string, unknown> = {};
+      for (const engine of engines) {
+        if (engine !== 'libtv' && engine !== 'happywan') {
+          return fail('engine_status 的 engine 必须是 libtv / happywan');
+        }
+        out[engine] = await probeMediaEngine(engine, userId);
+      }
+      return ok(JSON.stringify({ ok: true, engines: out }));
+    }
+    if (op === 'engine_models') {
+      const engine = str(args, 'engine').trim().toLowerCase();
+      if (engine !== 'libtv' && engine !== 'happywan') {
+        return fail('engine_models 需要 engine=libtv 或 engine=happywan');
+      }
+      const models = await discoverMediaEngineModels(engine, userId, {
+        available: args.available === true,
+      });
+      return ok(JSON.stringify({ ok: true, engine, models }));
+    }
+    if (op === 'image_process_models') {
+      return ok(JSON.stringify({ ok: true, models: listDramaImageModels() }));
+    }
+    if (op === 'image_process') {
+      if (!projectId) return fail('image_process 需要 projectId');
+      const sourceFile = str(args, 'sourceFile').trim();
+      const operation = str(args, 'operation').trim().toLowerCase();
+      if (!sourceFile) return fail('image_process 需要 sourceFile');
+      if (operation !== 'remove-background' && operation !== 'erase-region' && operation !== 'layer-separation') {
+        return fail('image_process 的 operation 必须是 remove-background / erase-region / layer-separation');
+      }
+      const regionRaw = args.region && typeof args.region === 'object'
+        ? args.region as Record<string, unknown>
+        : {};
+      const derivation = await processDramaImage({
+        userId,
+        ...(str(args, 'shotId').trim() ? { shotId: str(args, 'shotId').trim() } : {}),
+        sourceFile,
+        ...(str(args, 'sourceReferenceId').trim()
+          ? { sourceReferenceId: str(args, 'sourceReferenceId').trim() }
+          : {}),
+        operation: operation as DramaImageOperation,
+        ...(str(args, 'modelId').trim() ? { modelId: str(args, 'modelId').trim() } : {}),
+        ...(Object.keys(regionRaw).length
+          ? {
+              region: {
+                x: Number(regionRaw.x),
+                y: Number(regionRaw.y),
+                width: Number(regionRaw.width),
+                height: Number(regionRaw.height),
+              },
+            }
+          : {}),
+        rightsConfirmed: args.rightsConfirmed === true,
+      });
+      const current = getDramaProject(userId, projectId);
+      if (!current) return fail(`剧集项目不存在: ${projectId}`);
+      current.imageDerivations = [...(current.imageDerivations || []), derivation];
+      let reference: DramaMediaReference | undefined;
+      const shotId = str(args, 'shotId').trim();
+      const role = str(args, 'referenceRole').trim() as DramaReferenceRole;
+      const allowedRoles: DramaReferenceRole[] = [
+        'character-identity', 'character-outfit', 'character-action', 'scene',
+        'prop', 'style', 'first-frame', 'last-frame', 'audio', 'video-motion',
+      ];
+      if (shotId && allowedRoles.includes(role)) {
+        const shot = current.episodes.flatMap((episode) => episode.shots).find((item) => item.id === shotId);
+        const file = derivation.derivedFiles.find((item) => item.role === 'foreground')
+          || derivation.derivedFiles.find((item) => item.role === 'cleaned')
+          || derivation.derivedFiles.find((item) => item.role === 'background')
+          || derivation.derivedFiles[0];
+        if (shot && file) {
+          reference = {
+            id: `ref-${derivation.id}`,
+            role,
+            file: file.file,
+            label: `${DRAMA_IMAGE_OPERATION_LABEL[derivation.operation]} · ${path.basename(sourceFile)}`,
+            required: false,
+            source: 'generated',
+          };
+          shot.references = [...(shot.references || []).filter((item) => item.id !== reference!.id), reference];
+        }
+      }
+      const project = upsertDramaProject(userId, current);
+      return ok(JSON.stringify({
+        ok: true,
+        derivation,
+        ...(reference ? { reference } : {}),
+        project,
+      }));
+    }
     // ===== 外部引擎渲染（LibTV 等）：幂等提交 / 状态推进 / 产物回写 / 验收 =====
     if (op === 'external_render_submit') {
       const shotId = str(args, 'shotId').trim();
@@ -2714,6 +2825,11 @@ export async function dramaProjectTool(
           ...(args.size ? { size: String(args.size) } : {}),
           ...(args.language ? { language: String(args.language) } : {}),
           ...(args.externalProjectId ? { externalProjectId: String(args.externalProjectId) } : {}),
+          ...(args.retryFailed === true ? { retryFailed: true } : {}),
+          ...(Array.isArray(args.skillIds) ? { skillIds: args.skillIds.map(String).filter(Boolean) } : {}),
+          ...(args.skillScope === 'once' || args.skillScope === 'project' || args.skillScope === 'session'
+            ? { skillScope: args.skillScope }
+            : {}),
         });
         return ok(JSON.stringify({ ok: true, ...result }));
       } catch (e) {
@@ -2729,6 +2845,77 @@ export async function dramaProjectTool(
         }
         throw e;
       }
+    }
+    if (op === 'external_render_dispatch') {
+      const shotId = str(args, 'shotId').trim();
+      if (!projectId || !shotId) return fail('external_render_dispatch 需要 projectId 与 shotId');
+      type DispatchInput = Parameters<typeof dispatchDramaExternalRender>[0];
+      try {
+        const engineRaw = str(args, 'engine').trim().toLowerCase();
+        if (engineRaw && engineRaw !== 'libtv' && engineRaw !== 'happywan') {
+          return fail('external_render_dispatch 的 engine 必须是 libtv / happywan');
+        }
+        const engine = engineRaw === 'libtv' || engineRaw === 'happywan' ? engineRaw : undefined;
+        const result = await dispatchDramaExternalRender({
+          userId,
+          projectId,
+          shotId,
+          ...(engine ? { engine } : {}),
+          ...(args.prompt ? { prompt: String(args.prompt) } : {}),
+          ...(args.desiredMode ? { desiredMode: String(args.desiredMode) as DispatchInput['desiredMode'] } : {}),
+          ...(Number(args.durationSec) > 0 ? { durationSec: Number(args.durationSec) } : {}),
+          ...(args.contract && typeof args.contract === 'object'
+            ? { contract: args.contract as DispatchInput['contract'] }
+            : {}),
+          ...(Array.isArray(args.references) ? { references: args.references as DispatchInput['references'] } : {}),
+          ...(args.stillFile ? { stillFile: String(args.stillFile) } : {}),
+          ...(args.size ? { size: String(args.size) } : {}),
+          ...(args.language ? { language: String(args.language) } : {}),
+          ...(args.externalProjectId ? { externalProjectId: String(args.externalProjectId) } : {}),
+          ...(args.retryFailed === true ? { retryFailed: true } : {}),
+          ...(Array.isArray(args.skillIds) ? { skillIds: args.skillIds.map(String).filter(Boolean) } : {}),
+          ...(args.skillScope === 'once' || args.skillScope === 'project' || args.skillScope === 'session'
+            ? { skillScope: args.skillScope }
+            : {}),
+        });
+        return ok(JSON.stringify({ ok: true, ...result }));
+      } catch (e) {
+        if (e instanceof DramaExternalRenderBlockedError) {
+          return fail(JSON.stringify({
+            ok: false,
+            blocked: true,
+            message: e.message,
+            issues: e.issues,
+            removableReferenceIds: e.removableReferenceIds,
+          }));
+        }
+        const rich = e as Error & {
+          code?: string;
+          outcomeUnknown?: boolean;
+          traceId?: string;
+          paywallUrl?: string;
+          recovery?: unknown;
+        };
+        return fail(JSON.stringify({
+          ok: false,
+          error: e instanceof Error ? e.message : String(e),
+          ...(rich.code ? { code: rich.code } : {}),
+          ...(rich.outcomeUnknown ? { outcomeUnknown: true } : {}),
+          ...(rich.traceId ? { traceId: rich.traceId } : {}),
+          ...(rich.paywallUrl ? { paywallUrl: rich.paywallUrl } : {}),
+          ...(rich.recovery ? { recovery: rich.recovery } : {}),
+        }));
+      }
+    }
+    if (op === 'external_render_refresh') {
+      if (!projectId) return fail('external_render_refresh 需要 projectId');
+      const result = await refreshDramaExternalRenderTasks({
+        userId,
+        projectId,
+        ...(args.shotId ? { shotId: String(args.shotId) } : {}),
+        ...(args.taskId ? { taskId: String(args.taskId) } : {}),
+      });
+      return ok(JSON.stringify({ ok: true, ...result }));
     }
     if (op === 'external_render_update') {
       const shotId = str(args, 'shotId').trim();
@@ -2785,6 +2972,7 @@ export async function dramaProjectTool(
           ? { budgetRemainingCny: Number(args.budgetRemainingCny) }
           : {}),
         ...(args.skill ? { skill: String(args.skill) } : {}),
+        ...(Array.isArray(args.skillIds) ? { skillIds: args.skillIds.map(String).filter(Boolean) } : {}),
         ...(args.authorizationScope
           ? { authorizationScope: String(args.authorizationScope) as ConfirmInput['authorizationScope'] }
           : {}),
@@ -3074,6 +3262,8 @@ export async function dramaProjectTool(
     }
     return fail(
       'op 必须是 get / save / patch_shot / record_output / link_clip / external_render_submit / '
+      + 'external_render_dispatch / external_render_refresh / engine_status / engine_models / '
+      + 'image_process_models / image_process / '
       + 'external_render_update / external_render_complete / production_confirm / review_evidence / '
       + 'batch_plan / cost_report / project_sync / model_compare / shot_edit / variant_matrix / batch_queue 之一',
     );

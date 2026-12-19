@@ -59,8 +59,11 @@
       :is-connected="libtvConnected ?? false"
       :connection-detail="libtvDetail || '未连接。LibTV 是可选执行引擎，需完成 OAuth 授权后使用。'"
       :authorizing="libtvAuthorizing ?? false"
+      :happywan-status="happywanStatus"
+      :happywan-busy="happywanBusy"
       @select-engine="(engine) => emit('select-engine', engine)"
       @connect-libtv="emit('connect-libtv')"
+      @refresh-happywan="emit('refresh-happywan')"
     />
 
     <!-- P2 · 项目受控同步：剧本/分镜/角色/时间线/节点 → LibTV，只报告差异、不静默删远端 -->
@@ -159,7 +162,8 @@ import type { DramaProposalStatus, DramaProposalTier, DramaProject } from '@yan-
 import DramaEngineSelector from './DramaEngineSelector.vue';
 import DramaProductionPlanPanel from './DramaProductionPlanPanel.vue';
 import DramaProjectSyncPanel from './DramaProjectSyncPanel.vue';
-import type { DramaLibtvChannel } from './useDramaLibtvChannel';
+import type { DramaEngineProbeState, DramaLibtvChannel } from './useDramaLibtvChannel';
+import type { DramaEngineId } from '@yan-zhi/shared';
 
 const props = defineProps<{
   project: DramaProject;
@@ -174,6 +178,8 @@ const props = defineProps<{
   libtvConnected?: boolean;
   libtvDetail?: string;
   libtvAuthorizing?: boolean;
+  happywanStatus?: DramaEngineProbeState;
+  happywanBusy?: boolean;
   /** P2：LibTV 通道（提供时展示项目受控同步面板）。 */
   libtv?: DramaLibtvChannel;
 }>();
@@ -185,8 +191,9 @@ const emit = defineEmits<{
   (event: 'start-production', channel: 'agent' | 'web'): void;
   (event: 'update:web-connector', connectorId: string): void;
   (event: 'update:web-model', modelRowId: string): void;
-  (event: 'select-engine', engine: 'native' | 'libtv'): void;
+  (event: 'select-engine', engine: DramaEngineId): void;
   (event: 'connect-libtv'): void;
+  (event: 'refresh-happywan'): void;
   (event: 'notify', message: string): void;
 }>();
 

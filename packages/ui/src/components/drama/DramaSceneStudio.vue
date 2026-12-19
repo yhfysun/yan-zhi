@@ -163,6 +163,29 @@
               </div>
             </section>
 
+            <DramaSkillPicker
+              :project="project"
+              :shot="shot"
+              :session-skill-ids="sessionSkillIds || []"
+              @set-shot-skill="(binding) => emit('set-shot-skill', { shotId: shot.id, binding })"
+              @set-project-skill="(binding) => emit('set-project-skill', binding)"
+              @set-session-skills="(skillIds) => emit('set-session-skills', skillIds)"
+            />
+
+            <DramaCameraControl
+              :model-value="currentCameraSpec"
+              @update:model-value="(cameraSpec) => emit('camera-spec-change', { shotId: shot.id, cameraSpec })"
+            />
+
+            <DramaImageTools
+              v-if="libtv"
+              :project="project"
+              :shot="shot"
+              :libtv="libtv"
+              @derived="(payload) => emit('image-derived', { shotId: shot.id, ...payload })"
+              @notify="(message) => emit('notify', message)"
+            />
+
             <section>
               <div class="dss3d-section-title">
                 <Boxes :size="14" />
@@ -643,9 +666,20 @@
               <div class="dss3d-inspector-head">
                 <div>
                   <span>镜头生产</span>
-                  <strong>{{ engineRecipe?.engine === 'libtv' ? 'LibTV 连接器' : '言智原生通道' }}</strong>
+                  <strong>{{ engineDisplayLabel }}</strong>
                 </div>
-                <DramaShotProductionBadge :state="prodState" />
+                <div class="dss3d-inspector-actions">
+                  <button
+                    v-if="allTasks.length"
+                    type="button"
+                    class="dss3d-mini-action"
+                    :disabled="extBusy"
+                    @click="refreshExternalTasks"
+                  >
+                    {{ extBusy ? '回读中…' : '刷新任务' }}
+                  </button>
+                  <DramaShotProductionBadge :state="prodState" />
+                </div>
               </div>
 
               <DramaReferenceMatrix
@@ -658,7 +692,7 @@
               <!-- P2 · 对比视图：同镜头多任务（多模型 / 语言变体）并列，按更新时间倒序 -->
               <div v-for="task in allTasks" :key="task.id" class="dss3d-ext-task" :class="`is-${task.status}`">
                 <div class="dss3d-ext-task-head">
-                  <strong>LibTV 任务 · {{ task.status }}<small v-if="task.modelKey"> · {{ task.modelKey }}</small></strong>
+                  <strong>{{ task.engine === 'happywan' ? 'HappyWan' : 'LibTV' }} 任务 · {{ task.status }}<small v-if="task.modelKey"> · {{ task.modelKey }}</small></strong>
                   <span v-if="task.status === 'queued' || task.status === 'running'">
                     已等待 {{ formatWaited(taskWaitedSec(task, nowTick)) }}
                   </span>
@@ -668,16 +702,17 @@
                   <div><dt>任务 ID</dt><dd>{{ task.taskId || task.id }}</dd></div>
                   <div v-if="task.estimatedCostCny !== undefined"><dt>预估费用</dt><dd>¥{{ task.estimatedCostCny.toFixed(2) }}</dd></div>
                   <div v-if="task.actualCostCny !== undefined"><dt>实际费用</dt><dd>¥{{ task.actualCostCny.toFixed(2) }}</dd></div>
+                  <div v-if="task.traceId"><dt>Trace</dt><dd>{{ task.traceId }}</dd></div>
                 </dl>
                 <p v-if="task.error" class="dss3d-ext-task-error" role="alert">{{ task.error }}</p>
                 <button
                   v-if="task.status === 'failed' || task.status === 'cancelled'"
                   type="button"
                   class="dss3d-mini-action"
-                  :disabled="extBusy"
+                  :disabled="extBusy || task.submissionUnknown"
                   @click="retryExternalTask(task.id)"
                 >
-                  {{ extBusy ? '回读中…' : '按原幂等键恢复' }}
+                  {{ task.submissionUnknown ? '结果未知，不可自动重试' : extBusy ? '回读中…' : '按原幂等键恢复' }}
                 </button>
                 <small v-else-if="task.status === 'queued' || task.status === 'running'">
                   重启后任务仍在，进度按原任务 ID 回读，不会重复提交。
@@ -686,7 +721,10 @@
               <p v-if="!allTasks.length && isLibtvEngine && libtvConnected === false" class="dss3d-ext-task-hint">
                 LibTV 未连接：请先在提案阶段完成授权，再提交外部渲染任务。
               </p>
-              <p v-else-if="!allTasks.length && isLibtvEngine" class="dss3d-ext-task-hint">
+              <p v-else-if="!allTasks.length && isHappywanEngine && happywanReady === false" class="dss3d-ext-task-hint">
+                HappyWan CLI 未就绪：{{ happywanDetail }}
+              </p>
+              <p v-else-if="!allTasks.length && isExternalEngine" class="dss3d-ext-task-hint">
                 本镜还没有外部渲染任务。生成前会先出确认单。
               </p>
 
@@ -865,12 +903,16 @@ import {
   DRAMA_SCENE_LIGHT_LABELS,
   DRAMA_SCENE_PROP_LABELS,
   evaluateDramaShotEvidence,
+  dramaCameraSpecForShot,
   normalizeDramaEngineRecipe,
   normalizeDramaSceneComposition,
+  type DramaCameraSpec,
   type DramaCharacter,
   type DramaCharacterModelAsset,
   type DramaEvidenceChecklistItem,
   type DramaEvidenceChecklistKey,
+  type DramaImageDerivation,
+  type DramaMediaReference,
   type DramaProject,
   type DramaCharacterAction,
   type DramaRenderReference,
@@ -882,6 +924,7 @@ import {
   type DramaSceneProp,
   type DramaScenePropKind,
   type DramaShot,
+  type DramaSkillBinding,
 } from '@yan-zhi/shared';
 import { API_BASE, api, withMediaAuthQuery } from '../../api/client';
 import {
@@ -909,6 +952,9 @@ import {
 } from './dramaLibtvUi';
 import type { DramaLibtvChannel } from './useDramaLibtvChannel';
 import DramaReferenceMatrix from './DramaReferenceMatrix.vue';
+import DramaSkillPicker from './DramaSkillPicker.vue';
+import DramaCameraControl from './DramaCameraControl.vue';
+import DramaImageTools from './DramaImageTools.vue';
 import DramaShotProductionBadge from './DramaShotProductionBadge.vue';
 import DramaModelComparePanel from './DramaModelComparePanel.vue';
 import DramaVariantMatrixPanel from './DramaVariantMatrixPanel.vue';
@@ -939,6 +985,7 @@ const props = defineProps<{
   /** LibTV 通道（可选）：验收与外部任务操作经由 drama_project 工具走服务端。 */
   libtv?: DramaLibtvChannel;
   libtvConnected?: boolean;
+  sessionSkillIds?: string[];
 }>();
 
 const emit = defineEmits<{
@@ -952,6 +999,15 @@ const emit = defineEmits<{
   (event: 'patch-character', payload: { characterId: string; patch: Partial<DramaCharacter> }): void;
   (event: 'patch-shot', payload: { shotId: string; patch: Partial<DramaShot> }): void;
   (event: 'compare-submit', payload: { shotId: string; models: string[]; language?: string }): void;
+  (event: 'set-shot-skill', payload: { shotId: string; binding?: DramaSkillBinding }): void;
+  (event: 'set-project-skill', binding?: DramaSkillBinding): void;
+  (event: 'set-session-skills', skillIds: string[]): void;
+  (event: 'camera-spec-change', payload: { shotId: string; cameraSpec: DramaCameraSpec }): void;
+  (event: 'image-derived', payload: {
+    shotId: string;
+    derivation: DramaImageDerivation;
+    reference?: DramaMediaReference;
+  }): void;
 }>();
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
@@ -1035,17 +1091,42 @@ const selectedProposalRecipe = computed(() => {
   return proposal?.recipe;
 });
 const engineRecipe = computed(() => normalizeDramaEngineRecipe(selectedProposalRecipe.value?.engineRecipe));
+const currentCameraSpec = computed(() => dramaCameraSpecForShot(props.shot));
 const isLibtvEngine = computed(() => engineRecipe.value?.engine === 'libtv');
+const isHappywanEngine = computed(() => engineRecipe.value?.engine === 'happywan');
+const isExternalEngine = computed(() => isLibtvEngine.value || isHappywanEngine.value);
+const happywanReady = computed(() => props.libtv?.happywan.value.status === 'ready');
+const happywanDetail = computed(() => props.libtv?.happywan.value.detail || '请在提案阶段检测并登录 HappyWan CLI');
+const engineDisplayLabel = computed(() => (
+  isLibtvEngine.value
+    ? 'LibTV 连接器'
+    : isHappywanEngine.value
+      ? 'HappyWan 官方 CLI'
+      : '言智原生通道'
+));
 const matrixContract = computed(() => recipeContract(selectedProposalRecipe.value?.engineRecipe));
 const matrixRefs = computed(() => matrixReferences(props.shot));
 const prodState = computed(() => shotProductionState(props.shot, {
   hasRecipe: true,
   ...(isLibtvEngine.value ? { hasAuthorization: props.libtvConnected !== false } : {}),
+  ...(isHappywanEngine.value ? { hasAuthorization: happywanReady.value } : {}),
 }));
 const extTask = computed(() => latestExternalTask(props.shot.externalTasks || []));
 const allTasks = computed(() => (props.shot.externalTasks || []).slice().sort((a, b) => b.updatedAt - a.updatedAt));
 const nowTick = ref(Date.now());
 let nowTimer: ReturnType<typeof setInterval> | null = null;
+
+watch(() => props.shot.sceneComposition?.camera, (camera) => {
+  if (!camera) return;
+  if (JSON.stringify(camera) === JSON.stringify(composition.value.camera)) return;
+  const next = normalizeDramaSceneComposition({
+    ...composition.value,
+    camera,
+  })?.camera;
+  if (!next) return;
+  composition.value.camera = next;
+  renderer?.setCameraSnapshot(next);
+}, { deep: true });
 
 // ===== P2 · 高级生产工作面（多模型对比 / 变体矩阵 / 时间窗编辑）：见三个专用面板组件 =====
 const p2Tab = ref<'compare' | 'variant' | 'edit'>('compare');
@@ -1126,23 +1207,83 @@ function redoShot(full: boolean): void {
 }
 
 const extBusy = ref(false);
+watch(() => props.open, (open) => {
+  if (open && props.libtv && (props.shot.externalTasks || []).some((task) => task.taskId || task.nodeId)) {
+    void refreshExternalTasks();
+  }
+}, { immediate: true });
 
-async function retryExternalTask(_taskId?: string): Promise<void> {
-  if (!props.libtv) return;
+async function refreshExternalTasks(): Promise<void> {
+  if (!props.libtv || extBusy.value) return;
   extBusy.value = true;
   try {
-    const result = await props.libtv.submitExternalRender({
+    const result = await props.libtv.refreshExternalRender({
       projectId: props.project.id,
       shotId: props.shot.id,
     });
-    const task = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
-    if (task && !(result as { resumed?: boolean }).resumed) {
+    const project = result.project as DramaProject | undefined;
+    const nextShot = project?.episodes.flatMap((episode) => episode.shots).find((item) => item.id === props.shot.id);
+    if (nextShot) {
       emit('patch-shot', {
         shotId: props.shot.id,
-        patch: { externalTasks: [...(props.shot.externalTasks || []), task] },
+        patch: {
+          ...(nextShot.externalTasks ? { externalTasks: nextShot.externalTasks } : {}),
+          ...(nextShot.outputs ? { outputs: nextShot.outputs } : {}),
+          ...(nextShot.evidence ? { evidence: nextShot.evidence } : {}),
+          status: nextShot.status,
+        },
       });
     }
-    emit('notify', '已按原幂等键回读/重试外部任务，不重复提交付费生成');
+    if (result.completed) emit('notify', `已回读并完成 ${result.completed} 个外部任务`);
+    else if (result.refreshed) emit('notify', `已回读 ${result.refreshed} 个外部任务`);
+    if (result.errors?.length) emit('notify', result.errors[0]);
+  } catch (error) {
+    emit('notify', `外部任务回读失败：${error instanceof Error ? error.message : String(error)}`);
+  } finally {
+    extBusy.value = false;
+  }
+}
+
+async function retryExternalTask(localTaskId?: string): Promise<void> {
+  if (!props.libtv) return;
+  extBusy.value = true;
+  try {
+    const task = (props.shot.externalTasks || []).find((item) => item.id === localTaskId);
+    const engine = task?.engine || (isHappywanEngine.value ? 'happywan' : 'libtv');
+    const result = await props.libtv.dispatchExternalRender({
+      projectId: props.project.id,
+      shotId: props.shot.id,
+      engine,
+      retryFailed: true,
+    });
+    const nextTask = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
+    const projectResult = result as { project?: DramaProject };
+    const nextShot = projectResult.project?.episodes.flatMap((episode) => episode.shots)
+      .find((item) => item.id === props.shot.id);
+    if (nextShot) {
+      emit('patch-shot', {
+        shotId: props.shot.id,
+        patch: {
+          ...(nextShot.externalTasks ? { externalTasks: nextShot.externalTasks } : {}),
+          ...(nextShot.outputs ? { outputs: nextShot.outputs } : {}),
+          ...(nextShot.evidence ? { evidence: nextShot.evidence } : {}),
+          status: nextShot.status,
+        },
+      });
+    } else if (nextTask) {
+      emit('patch-shot', {
+        shotId: props.shot.id,
+        patch: {
+          externalTasks: [
+            ...(props.shot.externalTasks || []).filter((item) => item.id !== nextTask.id),
+            nextTask,
+          ],
+        },
+      });
+    }
+    emit('notify', result.dispatched
+      ? `${engine === 'happywan' ? 'HappyWan' : 'LibTV'} 已按原幂等键真实提交`
+      : '命中已有任务，已按原任务 ID 回读，不重复提交付费生成');
   } catch (error) {
     emit('notify', `外部任务重试失败：${error instanceof Error ? error.message : String(error)}`);
   } finally {
@@ -2205,6 +2346,14 @@ onBeforeUnmount(() => {
   align-items: flex-start;
   justify-content: space-between;
   gap: 9px;
+}
+
+.dss3d-inspector-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .dss3d-section-title {

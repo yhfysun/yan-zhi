@@ -9,12 +9,14 @@
  */
 
 import type { DramaOutput, DramaProposalRecipe, DramaShotRenderMode } from './production';
+import type { DramaSkillScope } from './skills';
 
 // ---------------------------------------------------------------------------
 // 1. 执行引擎配方（文档 §6.2）
 // ---------------------------------------------------------------------------
 
-export type DramaEngineId = 'native' | 'libtv';
+export type DramaEngineId = 'native' | 'libtv' | 'happywan';
+export type DramaExternalEngineId = Exclude<DramaEngineId, 'native'>;
 
 export interface DramaEnginePricing {
   currency: 'CNY';
@@ -46,7 +48,11 @@ export interface DramaProposalRecipeWithEngine extends DramaProposalRecipe {
 export function normalizeDramaEngineRecipe(input: unknown): DramaEngineRecipe | undefined {
   if (!input || typeof input !== 'object') return undefined;
   const raw = input as Partial<DramaEngineRecipe>;
-  const engine: DramaEngineId = raw.engine === 'libtv' ? 'libtv' : 'native';
+  const engine: DramaEngineId = raw.engine === 'libtv'
+    ? 'libtv'
+    : raw.engine === 'happywan'
+      ? 'happywan'
+      : 'native';
   const recipe: DramaEngineRecipe = {
     engine,
     ...(raw.platformId ? { platformId: String(raw.platformId) } : {}),
@@ -209,13 +215,13 @@ export function validateDramaReferencesAgainstContract(
     }
   }
 
-  if (references.length > contract.maxReferences) {
+  if (contract.maxReferences > 0 && references.length > contract.maxReferences) {
     issues.push({
       code: 'count-exceeded',
       message: `参考数量 ${references.length} 超过模型上限 ${contract.maxReferences}。`,
     });
   }
-  const countExceeded = references.length > contract.maxReferences;
+  const countExceeded = contract.maxReferences > 0 && references.length > contract.maxReferences;
 
   const requiredMissing = references.filter(
     (reference) => reference.required && (!reference.file && !reference.url && !reference.nodeId),
@@ -241,6 +247,7 @@ export function validateDramaReferencesAgainstContract(
   if (
     options.requestedDurationSec
     && typeof contract.maxDurationSec === 'number'
+    && contract.maxDurationSec > 0
     && options.requestedDurationSec > contract.maxDurationSec
   ) {
     issues.push({
@@ -280,7 +287,7 @@ export type DramaExternalTaskStatus =
 export interface DramaExternalRenderTask {
   id: string;
   shotId: string;
-  engine: 'libtv';
+  engine: DramaExternalEngineId;
   projectId?: string;
   nodeId?: string;
   /** 外部平台返回的真实任务 ID，恢复与补查的唯一锚点。 */
@@ -305,10 +312,20 @@ export interface DramaExternalRenderTask {
     sourceTaskId?: string;
   };
   requestedDurationSec?: number;
+  /** 当前任务应用的影视 Skill（视频生成请求会附带简短制作方法约束）。 */
+  skillIds?: string[];
+  skillScope?: DramaSkillScope;
   referenceCounts?: Record<string, number>;
   estimatedCostCny?: number;
   actualCostCny?: number;
   error?: string;
+  /**
+   * 付费提交结果未知：上游可能已受理但没有返回任务 ID。
+   * 该标记必须阻止同幂等键自动重提，等待用户核对任务中心。
+   */
+  submissionUnknown?: boolean;
+  /** 可用于人工核对提交结果的上游 trace ID。 */
+  traceId?: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -368,6 +385,7 @@ export function computeDramaContentFingerprint(input: unknown): string {
 export function createDramaExternalRenderTask(input: {
   id: string;
   shotId: string;
+  engine?: DramaExternalEngineId;
   idempotencyKey: string;
   modelKey?: string;
   language?: string;
@@ -376,6 +394,8 @@ export function createDramaExternalRenderTask(input: {
   variantLabel?: string;
   edit?: DramaExternalRenderTask['edit'];
   requestedDurationSec?: number;
+  skillIds?: string[];
+  skillScope?: DramaSkillScope;
   referenceCounts?: Record<string, number>;
   estimatedCostCny?: number;
   projectId?: string;
@@ -385,12 +405,14 @@ export function createDramaExternalRenderTask(input: {
   return {
     id: input.id,
     shotId: input.shotId,
-    engine: 'libtv',
+    engine: input.engine || 'libtv',
     ...(input.projectId ? { projectId: input.projectId } : {}),
     idempotencyKey: input.idempotencyKey,
     status: 'queued',
     ...(input.modelKey ? { modelKey: input.modelKey } : {}),
     ...(input.language ? { language: input.language } : {}),
+    ...(input.skillIds?.length ? { skillIds: [...new Set(input.skillIds)] } : {}),
+    ...(input.skillScope ? { skillScope: input.skillScope } : {}),
     ...(input.comparisonGroupId ? { comparisonGroupId: input.comparisonGroupId } : {}),
     ...(input.variantGroup ? { variantGroup: input.variantGroup } : {}),
     ...(input.variantLabel ? { variantLabel: input.variantLabel } : {}),
@@ -405,7 +427,7 @@ export function createDramaExternalRenderTask(input: {
 
 /** 状态迁移白名单，防止UI或脚本把 completed 直接改成 queued 绕过验收。 */
 const EXTERNAL_TASK_TRANSITIONS: Record<DramaExternalTaskStatus, DramaExternalTaskStatus[]> = {
-  queued: ['running', 'failed', 'cancelled'],
+  queued: ['running', 'review', 'failed', 'cancelled'],
   running: ['review', 'completed', 'failed', 'cancelled'],
   review: ['completed', 'failed'],
   completed: ['failed'],
@@ -417,6 +439,7 @@ export function canTransitionDramaExternalTask(
   from: DramaExternalTaskStatus,
   to: DramaExternalTaskStatus,
 ): boolean {
+  if (from === to) return true;
   return EXTERNAL_TASK_TRANSITIONS[from]?.includes(to) ?? false;
 }
 
@@ -425,7 +448,7 @@ export function transitionDramaExternalTask(
   to: DramaExternalTaskStatus,
   patch: Partial<Pick<
     DramaExternalRenderTask,
-    'taskId' | 'nodeId' | 'projectId' | 'actualCostCny' | 'error' | 'modelKey'
+    'taskId' | 'nodeId' | 'projectId' | 'actualCostCny' | 'error' | 'modelKey' | 'submissionUnknown' | 'traceId'
   >> = {},
   now = Date.now(),
 ): DramaExternalRenderTask {
@@ -485,7 +508,11 @@ export function buildLibtvVideoGenerateRequest(input: {
   size?: string;
   language?: string;
 }): LibtvVideoGenerateRequest {
-  const maxDurationSec = Math.max(1, Math.floor(input.contract?.maxDurationSec ?? 8));
+  const rawMaxDuration = input.contract?.maxDurationSec;
+  // 没有契约时保留旧的 8 秒保守值；契约存在但上限未知（0）时不擅自截短用户请求。
+  const maxDurationSec = typeof rawMaxDuration === 'number'
+    ? (rawMaxDuration > 0 ? Math.floor(rawMaxDuration) : Number.MAX_SAFE_INTEGER)
+    : 8;
   const durationSec = Math.min(Math.max(1, Math.floor(input.durationSec)), maxDurationSec);
   const references = (input.references || []).filter((reference) => reference.file || reference.url || reference.nodeId);
   const contractSupportsFirstFrame = input.contract ? input.contract.supportsFirstFrame !== false : true;
@@ -548,6 +575,7 @@ export interface DramaProductionConfirmPlan {
   budgetExceeded: boolean;
   pricingSource: DramaEnginePricing['source'] | 'none';
   skill?: string;
+  skillIds?: string[];
   fallback: string;
   /** 试拍（单镜）与批量生产必须分开授权。 */
   authorizationScope: 'trial-shot' | 'batch';
@@ -557,6 +585,7 @@ export interface DramaProductionConfirmPlan {
 export const ENGINE_LABELS: Record<DramaEngineId, string> = {
   native: '言智原生媒体通道',
   libtv: 'LibTV 连接器',
+  happywan: 'HappyWan 官方 CLI',
 };
 
 /**
@@ -572,6 +601,7 @@ export function buildDramaProductionConfirmPlan(input: {
   referenceCount?: number;
   size?: string;
   skill?: string;
+  skillIds?: string[];
   budgetRemainingCny?: number;
   fallback?: string;
   authorizationScope?: 'trial-shot' | 'batch';
@@ -591,8 +621,8 @@ export function buildDramaProductionConfirmPlan(input: {
   if (!pricing || pricing.source === 'unknown') {
     warnings.push('价格来源未知，费用以平台实时结果与实际账单为准。');
   }
-  if (engine.engine === 'libtv') {
-    warnings.push('提示词、图片和音视频素材会上传至第三方服务（LibTV），首次连接已告知。');
+  if (engine.engine === 'libtv' || engine.engine === 'happywan') {
+    warnings.push(`提示词、图片和音视频素材会上传至第三方服务（${ENGINE_LABELS[engine.engine]}），首次连接已告知。`);
   }
   if (budgetExceeded) {
     warnings.push('预计费用超出项目预算余量，必须再次确认。');
@@ -614,6 +644,7 @@ export function buildDramaProductionConfirmPlan(input: {
     budgetExceeded,
     pricingSource: pricing?.source || 'none',
     ...(input.skill ? { skill: input.skill } : {}),
+    ...(input.skillIds?.length ? { skillIds: [...new Set(input.skillIds)] } : {}),
     fallback: input.fallback || '失败时保留已有产物，按原任务 ID 恢复，不重新发起付费生成。',
     authorizationScope: input.authorizationScope || (scope === 'shot' ? 'trial-shot' : 'batch'),
     warnings,
@@ -781,6 +812,16 @@ export function planDramaExternalBatch(input: {
     }
     if (latest.status === 'queued' || latest.status === 'running') {
       return { shotId, taskId: latest.taskId, idempotencyKey: latest.idempotencyKey, status: latest.status, action: 'resume' as const, reason: '按原任务 ID 回读进度，不重复提交。' };
+    }
+    if (latest.submissionUnknown) {
+      return {
+        shotId,
+        taskId: latest.taskId,
+        idempotencyKey: latest.idempotencyKey,
+        status: latest.status,
+        action: 'skip' as const,
+        reason: '提交结果未知，请先核对任务中心或账单；不得自动重试付费生成。',
+      };
     }
     if (latest.status === 'failed' || latest.status === 'cancelled') {
       return {

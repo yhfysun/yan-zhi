@@ -1026,7 +1026,10 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
         'record_output 记录真实图片/视频/音频/字幕/成片路径，并自动把镜头推进到待审；' +
         '成片记录会自动把当前剪辑会话写回 episode.clipProjectId；link_clip 可手动修正关联。' +
         '真实生产前先 get；每完成一个镜头就 record_output，长任务中断后可按已有 outputs 续跑，禁止重做已完成镜头。' +
-        '外部引擎（LibTV 等）任务走 external_render_submit / external_render_update / external_render_complete：' +
+        '外部引擎（LibTV / HappyWan）可用 engine_status / engine_models 探测能力；' +
+        'external_render_dispatch 直接提交真实外部任务，external_render_refresh 按原任务 ID 回读并回写产物；' +
+        'external_render_submit / external_render_update / external_render_complete 保留为底层幂等建单与人工回写接口：' +
+        'image_process_models / image_process 负责非破坏式去背景、局部修复与图层分离并保留派生血缘；' +
         '同一镜头 + 同一参数重复提交只会按原任务回读（resumed=true），不会重复发起付费生成；' +
         'production_confirm 给出生成前确认单（实时价格、预算余量、试拍与批量分开授权）；' +
         'review_evidence 按 7 项证据验收（有文件不等于镜头完成）；batch_plan / cost_report 用于批量队列与成本证据。' +
@@ -1042,6 +1045,9 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
             type: 'string',
             enum: [
               'get', 'save', 'patch_shot', 'record_output', 'link_clip',
+              'engine_status', 'engine_models',
+              'image_process_models', 'image_process',
+              'external_render_dispatch', 'external_render_refresh',
               'external_render_submit', 'external_render_update', 'external_render_complete',
               'production_confirm', 'review_evidence', 'batch_plan', 'cost_report',
               'project_sync', 'model_compare', 'shot_edit', 'variant_matrix', 'batch_queue',
@@ -1069,6 +1075,45 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
             required: ['kind', 'file'],
           },
           // ===== 外部引擎渲染（LibTV 等）=====
+          engine: {
+            type: 'string',
+            enum: ['libtv', 'happywan'],
+            description: '外部引擎：LibTV Remote MCP 或 HappyWan 官方 CLI',
+          },
+          sourceFile: { type: 'string', description: 'image_process：本机图片绝对路径' },
+          sourceReferenceId: { type: 'string', description: 'image_process：来源参考矩阵项 id（可选）' },
+          operation: {
+            type: 'string',
+            enum: ['remove-background', 'erase-region', 'layer-separation'],
+            description: 'image_process：图片处理操作',
+          },
+          modelId: { type: 'string', description: 'image_process：抠像模型 id（去背景/图层分离使用）' },
+          region: {
+            type: 'object',
+            description: 'image_process：局部修复区域（归一化 x/y/width/height，0~1）',
+            properties: {
+              x: { type: 'number' },
+              y: { type: 'number' },
+              width: { type: 'number' },
+              height: { type: 'number' },
+            },
+          },
+          rightsConfirmed: { type: 'boolean', description: 'image_process：确认拥有处理该素材的权利' },
+          referenceRole: {
+            type: 'string',
+            enum: ['character-identity', 'character-outfit', 'character-action', 'scene', 'prop', 'style', 'first-frame', 'last-frame'],
+            description: 'image_process：处理后将主派生图加入当前镜头参考的角色',
+          },
+          skillIds: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'external_render_dispatch / production_confirm：本次或项目绑定使用的影视 Skill id',
+          },
+          skillScope: {
+            type: 'string',
+            enum: ['once', 'project', 'session'],
+            description: 'Skill 作用域',
+          },
           contract: {
             type: 'object',
             description:
@@ -1103,6 +1148,10 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
           size: { type: 'string', description: 'external_render_submit：输出规格，如 1080x1920' },
           language: { type: 'string', description: 'external_render_submit：原生音频语言（仅模型支持时生效）' },
           externalProjectId: { type: 'string', description: 'external_render_submit：外部平台项目 id（target_project）' },
+          retryFailed: {
+            type: 'boolean',
+            description: 'external_render_dispatch：用户已确认重试失败/取消任务；提交结果未知的任务仍禁止自动重提',
+          },
           references: {
             type: 'array',
             description: 'external_render_submit：结构化参考矩阵；缺省用镜头上已登记的 references',

@@ -74,13 +74,22 @@
         <span class="ds-crumb-current">{{ activeProject.title }}</span>
         <span class="ds-crumb-spacer"></span>
         <span class="ds-progress">{{ Math.round(projectProgress * 100) }}% 已通过</span>
+        <button
+          type="button"
+          class="ds-btn ds-btn-quiet ds-canvas-entry"
+          :class="{ 'is-active': canvasOpen }"
+          @click="canvasOpen = !canvasOpen"
+        >
+          <Workflow :size="13" />
+          {{ canvasOpen ? '制作台' : '创作画布' }}
+        </button>
         <button type="button" class="ds-btn ds-btn-quiet" @click="exportProject">
           <Download :size="13" />
           导出方案
         </button>
       </nav>
 
-      <header class="ds-project-head">
+      <header v-if="!canvasOpen" class="ds-project-head">
         <div class="ds-project-copy">
           <span class="ds-project-kicker">{{ activeProject.genre }} · {{ activeProject.artStyle }}</span>
           <input
@@ -99,7 +108,7 @@
         </dl>
       </header>
 
-      <nav class="ds-stages" role="tablist" aria-label="短剧制作阶段">
+      <nav v-if="!canvasOpen" class="ds-stages" role="tablist" aria-label="短剧制作阶段">
         <button
           v-for="item in STAGES"
           :key="item.key"
@@ -115,7 +124,7 @@
         </button>
       </nav>
 
-      <div class="ds-stage-body">
+      <div v-if="!canvasOpen" class="ds-stage-body">
         <DramaScriptStage
           v-if="activeProject.activeStage === 'script'"
           :project="activeProject"
@@ -146,6 +155,8 @@
           :libtv-connected="libtvConnected"
           :libtv-detail="libtvDetail"
           :libtv-authorizing="libtvAuthorizing"
+          :happywan-status="happywanStatus"
+          :happywan-busy="happywanBusy"
           :libtv="libtv"
           @select-proposal="selectProposal"
           @toggle-lock="toggleProposalLock"
@@ -155,6 +166,7 @@
           @start-production="(channel) => startProduction(channel)"
           @select-engine="selectProposalEngine"
           @connect-libtv="connectLibtv"
+          @refresh-happywan="refreshHappywan"
           @notify="notify"
         />
         <DramaEpisodesStage
@@ -180,6 +192,17 @@
           @notify="notify"
         />
       </div>
+      <DramaCreativeCanvas
+        v-else
+        :project="activeProject"
+        :libtv="libtv"
+        :shot-id="sceneStudioShotId || activeProject.selectedShotId"
+        @close="canvasOpen = false"
+        @patch-canvas="applyCanvasState"
+        @image-derived="applyImageDerived"
+        @patch-shot="patchShot"
+        @notify="notify"
+      />
     </section>
 
     <div v-if="newProjectOpen" class="ds-dialog-mask" @click.self="newProjectOpen = false">
@@ -232,6 +255,7 @@
       :shot="sceneStudioShot"
       :libtv="libtv"
       :libtv-connected="libtvConnected"
+      :session-skill-ids="currentSessionSkillIds"
       @close="sceneStudioShotId = ''"
       @saved="applySceneRender"
       @composition-change="applySceneComposition"
@@ -239,6 +263,11 @@
       @generate-video="generateShotVideo"
       @compare-submit="compareShotSubmit"
       @patch-shot="patchShot"
+      @set-shot-skill="setShotSkill"
+      @set-project-skill="setProjectSkill"
+      @set-session-skills="setSessionSkills"
+      @camera-spec-change="applyCameraSpec"
+      @image-derived="applyImageDerived"
       @patch-scene="patchScene"
       @patch-character="patchCharacter"
       @notify="notify"
@@ -261,7 +290,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
-  ArrowLeft, BookOpen, ChevronRight, Download, Library, ListVideo, Plus, Sparkles, Users, X,
+  ArrowLeft, BookOpen, ChevronRight, Download, Library, ListVideo, Plus, Sparkles, Users, Workflow, X,
 } from 'lucide-vue-next';
 import {
   DRAMA_STAGE_LABEL,
@@ -270,16 +299,25 @@ import {
   buildDramaEpisodePromptPack,
   buildDramaShotPromptPack,
   buildDramaShotPrompt,
+  dramaCameraLegacyFields,
+  dramaCameraSnapshotFromSpec,
+  dramaCameraSpecForShot,
+  mergeDramaCameraSpecWithSnapshot,
   dramaProjectProgress,
   findDramaEpisode,
   findDramaShot,
   normalizeDramaProject,
+  normalizeDramaSceneComposition,
   resolveDramaEngine,
   type DramaCharacter,
   type DramaEngineId,
   type DramaEpisodeStatus,
   type DramaExternalBatchPlanItem,
   type DramaExternalCostReport,
+  type DramaExternalRenderTask,
+  type DramaCameraSpec,
+  type DramaImageDerivation,
+  type DramaMediaReference,
   type DramaProductionConfirmPlan,
   type DramaProject,
   type DramaProposalStatus,
@@ -288,9 +326,11 @@ import {
   type DramaSceneComposition,
   type DramaShot,
   type DramaShotStatus,
+  type DramaSkillBinding,
   type DramaStageKey,
   type DramaStageActor,
   type DramaStagePlan,
+  type DramaVideoModelContract,
 } from '@yan-zhi/shared';
 import { api } from '../../api/client';
 import DramaAssetsStage from './DramaAssetsStage.vue';
@@ -298,6 +338,7 @@ import DramaEpisodesStage from './DramaEpisodesStage.vue';
 import DramaProductionConfirmDialog from './DramaProductionConfirmDialog.vue';
 import DramaProposalStage from './DramaProposalStage.vue';
 import DramaSceneStudio from './DramaSceneStudio.vue';
+import DramaCreativeCanvas from './DramaCreativeCanvas.vue';
 import DramaScriptStage from './DramaScriptStage.vue';
 import { useDramaLibtvChannel } from './useDramaLibtvChannel';
 import { recipeContract } from './dramaLibtvUi';
@@ -419,6 +460,166 @@ const libtv = useDramaLibtvChannel();
 const libtvConnected = computed(() => libtv.isConnected.value);
 const libtvDetail = computed(() => libtv.connection.value.detail);
 const libtvAuthorizing = computed(() => libtv.connection.value.status === 'authorizing');
+const happywanStatus = computed(() => libtv.happywan.value);
+const happywanBusy = ref(false);
+const canvasOpen = ref(false);
+const SESSION_SKILLS_KEY = 'yz:drama:session-skills';
+const sessionSkillMap = ref<Record<string, string[]>>((() => {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(SESSION_SKILLS_KEY) || '{}');
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+})());
+const currentSessionSkillIds = computed(() => (
+  activeProject.value ? sessionSkillMap.value[activeProject.value.id] || [] : []
+));
+
+function setSessionSkills(skillIds: string[]): void {
+  const projectId = activeProject.value?.id;
+  if (!projectId) return;
+  const ids = [...new Set(skillIds)].filter(Boolean).slice(0, 8);
+  const next = { ...sessionSkillMap.value };
+  if (ids.length) next[projectId] = ids;
+  else delete next[projectId];
+  sessionSkillMap.value = next;
+  try { sessionStorage.setItem(SESSION_SKILLS_KEY, JSON.stringify(next)); } catch {}
+}
+
+function setShotSkill(payload: { shotId: string; binding?: DramaSkillBinding }): void {
+  patchProject((project) => {
+    const shot = project.episodes.flatMap((episode) => episode.shots).find((item) => item.id === payload.shotId);
+    if (!shot) return;
+    if (payload.binding) shot.skillBinding = payload.binding;
+    else delete shot.skillBinding;
+  });
+}
+
+function setProjectSkill(binding?: DramaSkillBinding): void {
+  patchProject((project) => {
+    if (binding) project.productionSkills = binding;
+    else delete project.productionSkills;
+  });
+}
+
+function applyCameraSpec(payload: { shotId: string; cameraSpec: DramaCameraSpec }): void {
+  patchProject((project) => {
+    const shot = project.episodes.flatMap((episode) => episode.shots).find((item) => item.id === payload.shotId);
+    if (!shot) return;
+    const snapshot = dramaCameraSnapshotFromSpec(payload.cameraSpec, shot.sceneComposition?.camera);
+    const merged = mergeDramaCameraSpecWithSnapshot(payload.cameraSpec, snapshot);
+    const legacy = dramaCameraLegacyFields(merged);
+    shot.cameraSpec = merged;
+    shot.shotSize = legacy.shotSize;
+    shot.stage = {
+      ...shot.stage,
+      camera: {
+        ...shot.stage.camera,
+        ...legacy.camera,
+      },
+    };
+    shot.sceneComposition = normalizeDramaSceneComposition({
+      ...(shot.sceneComposition || {}),
+      camera: snapshot,
+    });
+  });
+}
+
+function applyImageDerived(payload: {
+  shotId: string;
+  derivation: DramaImageDerivation;
+  reference?: DramaMediaReference;
+}): void {
+  patchProject((project) => {
+    project.imageDerivations = [
+      ...(project.imageDerivations || []).filter((item) => item.id !== payload.derivation.id),
+      payload.derivation,
+    ];
+    if (!payload.reference) return;
+    const shot = project.episodes.flatMap((episode) => episode.shots).find((item) => item.id === payload.shotId);
+    if (!shot) return;
+    shot.references = [
+      ...(shot.references || []).filter((item) => item.id !== payload.reference!.id),
+      payload.reference,
+    ];
+  });
+}
+
+function applyCanvasState(canvas: DramaProject['creativeCanvas']): void {
+  patchProject((project) => {
+    if (canvas) project.creativeCanvas = canvas;
+    else delete project.creativeCanvas;
+  });
+}
+
+function externalEngineOf(plan: DramaProductionConfirmPlan): 'libtv' | 'happywan' | null {
+  return plan.engine === 'libtv' || plan.engine === 'happywan' ? plan.engine : null;
+}
+
+function ensureExternalEngineReady(engine: 'libtv' | 'happywan'): boolean {
+  if (engine === 'libtv') {
+    if (libtvConnected.value) return true;
+    notify('LibTV 尚未连接：请先完成授权');
+    void connectLibtv();
+    return false;
+  }
+  if (happywanStatus.value.status === 'ready') return true;
+  notify(`HappyWan CLI 未就绪：${happywanStatus.value.detail}`);
+  void refreshHappywan();
+  return false;
+}
+
+function mergeExternalRenderTask(task?: DramaExternalRenderTask): void {
+  if (!task) return;
+  patchProject((next) => {
+    for (const episode of next.episodes) {
+      const shot = episode.shots.find((item) => item.id === task.shotId);
+      if (!shot) continue;
+      const tasks = shot.externalTasks || [];
+      const index = tasks.findIndex((item) => item.id === task.id);
+      shot.externalTasks = index >= 0
+        ? tasks.map((item, taskIndex) => (taskIndex === index ? task : item))
+        : [...tasks, task];
+      if (task.status === 'queued') shot.status = 'queued';
+      else if (task.status === 'running') shot.status = 'generating';
+      else if (task.status === 'review' || task.status === 'completed') shot.status = 'review';
+      else if (task.status === 'failed') shot.status = 'failed';
+      return;
+    }
+  });
+}
+
+function mergeExternalRenderResult(result: {
+  task?: DramaExternalRenderTask;
+  project?: Record<string, unknown>;
+}): void {
+  const serverProject = result.project as DramaProject | undefined;
+  if (!serverProject) {
+    mergeExternalRenderTask(result.task);
+    return;
+  }
+  patchProject((next) => {
+    if (next.id !== serverProject.id) return;
+    const remoteShots = new Map(
+      serverProject.episodes.flatMap((episode) => episode.shots).map((shot) => [shot.id, shot]),
+    );
+    for (const episode of next.episodes) {
+      for (const shot of episode.shots) {
+        const remote = remoteShots.get(shot.id);
+        if (!remote) continue;
+        if (remote.externalTasks) shot.externalTasks = remote.externalTasks;
+        if (remote.outputs) shot.outputs = remote.outputs;
+        if (remote.evidence) shot.evidence = remote.evidence;
+        if (shot.id === result.task?.shotId) {
+          if (remote.skillBinding) shot.skillBinding = remote.skillBinding;
+          else delete shot.skillBinding;
+        }
+        shot.status = remote.status;
+      }
+    }
+  });
+}
 
 /** 生成前确认单（方案 §5.4）：试拍与批量分开授权。 */
 const confirmPlan = ref<DramaProductionConfirmPlan | null>(null);
@@ -455,6 +656,9 @@ function selectProposalEngine(engine: DramaEngineId): void {
     void connectLibtv();
     return;
   }
+  if (engine === 'happywan' && happywanStatus.value.status !== 'ready') {
+    void refreshHappywan();
+  }
   const project = activeProject.value;
   const proposalId = project?.selectedProposalId || project?.proposals[0]?.id;
   if (!project || !proposalId) {
@@ -466,10 +670,73 @@ function selectProposalEngine(engine: DramaEngineId): void {
     if (!proposal) return;
     proposal.recipe = {
       ...proposal.recipe,
-      ...(engine === 'libtv' ? { engineRecipe: { engine: 'libtv' as const } } : { engineRecipe: { engine: 'native' as const } }),
+      engineRecipe: { engine },
     };
   });
-  notify(engine === 'libtv' ? '本提案已切换到 LibTV 连接器执行' : '本提案已切回言智原生通道');
+  notify(
+    engine === 'libtv'
+      ? '本提案已切换到 LibTV 连接器执行'
+      : engine === 'happywan'
+        ? '本提案已切换到 HappyWan 官方 CLI 执行'
+        : '本提案已切回言智原生通道',
+  );
+  if (engine === 'happywan' && happywanStatus.value.status === 'ready') {
+    void hydrateHappywanRecipe();
+  }
+}
+
+async function refreshHappywan(): Promise<void> {
+  if (happywanBusy.value) return;
+  happywanBusy.value = true;
+  try {
+    const status = await libtv.refreshHappywanStatus();
+    notify(status.status === 'ready' ? 'HappyWan CLI 已就绪' : status.detail);
+    if (status.status === 'ready') await hydrateHappywanRecipe();
+  } finally {
+    happywanBusy.value = false;
+  }
+}
+
+async function hydrateHappywanRecipe(): Promise<void> {
+  const project = activeProject.value;
+  const proposalId = project?.selectedProposalId || project?.proposals[0]?.id;
+  if (!project || !proposalId) return;
+  const proposal = project.proposals.find((item) => item.id === proposalId);
+  if (!proposal || resolveDramaEngine(proposal.recipe).engine !== 'happywan') return;
+  try {
+    const discovered = (await libtv.discoverEngineModels(
+      'happywan',
+      happywanStatus.value.status === 'ready',
+    )) as DramaVideoModelContract[];
+    if (!discovered.length) {
+      notify('HappyWan CLI 未返回可用视频模型，已保留默认模型并继续使用运行时校验');
+      return;
+    }
+    const current = resolveDramaEngine(proposal.recipe);
+    const picked = discovered.find((item) => item.modelKey === current.modelKey)
+      || discovered.find((item) => item.modelKey === 'happywan')
+      || discovered[0];
+    patchProject((next) => {
+      const target = next.proposals.find((item) => item.id === proposalId);
+      if (!target) return;
+      target.recipe = {
+        ...target.recipe,
+        engineRecipe: {
+          engine: 'happywan',
+          modelKey: picked.modelKey,
+          ...(picked.maxDurationSec > 0 ? { maxDurationSec: picked.maxDurationSec } : {}),
+          ...(picked.maxReferences > 0 ? { maxReferences: picked.maxReferences } : {}),
+          nativeAudio: picked.nativeAudio,
+          ...(picked.supportedLanguages.length ? { supportedLanguages: picked.supportedLanguages } : {}),
+          ...(picked.inputKinds.length ? { inputKinds: picked.inputKinds } : {}),
+          ...(picked.pricing ? { pricing: picked.pricing } : {}),
+        },
+      };
+    });
+    notify(`已发现 ${discovered.length} 个 HappyWan 模型，当前使用 ${picked.modelKey}`);
+  } catch (error) {
+    notify(`HappyWan 模型发现失败：${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 const productionJobTerminal = computed(() => ['completed', 'failed', 'cancelled', 'stalled'].includes(String(currentProductionJob.value?.status || '')));
 const directorContext = computed<DirectorWorkbenchContext | null>(() => {
@@ -553,6 +820,9 @@ onMounted(() => {
   projects.value = loadProjects();
   void syncServerProjects();
   void libtv.refreshConnection();
+  void libtv.refreshHappywanStatus().then((status) => {
+    if (status.status === 'ready') void hydrateHappywanRecipe();
+  });
   productionPollTimer = setInterval(() => {
     if (studioOpen.value && activeProjectId.value) void refreshProductionJobs();
   }, 2000);
@@ -631,11 +901,13 @@ async function saveServerProjects(): Promise<void> {
 function openProject(projectId: string): void {
   activeProjectId.value = projectId;
   studioOpen.value = true;
+  canvasOpen.value = false;
   void nextTick(refreshProductionJobs);
 }
 
 function backToLibrary(): void {
   studioOpen.value = false;
+  canvasOpen.value = false;
   activeProjectId.value = '';
   productionJobs.value = [];
 }
@@ -837,7 +1109,14 @@ function applySceneComposition(composition: DramaSceneComposition): void {
   const shotId = sceneStudioShotId.value;
   patchProject((project) => {
     const shot = project.episodes.flatMap((episode) => episode.shots).find((item) => item.id === shotId);
-    if (shot) shot.sceneComposition = composition;
+    if (!shot) return;
+    shot.sceneComposition = composition;
+    if (composition.camera) {
+      shot.cameraSpec = mergeDramaCameraSpecWithSnapshot(
+        dramaCameraSpecForShot(shot),
+        composition.camera,
+      );
+    }
   });
 }
 
@@ -888,6 +1167,7 @@ async function generateShotVideo(shotId: string): Promise<void> {
     notify('当前镜头缺少所属剧集或提案配方');
     return;
   }
+  const contract = recipeContract(proposal.recipe.engineRecipe);
   confirmTarget.value = { shotId, episodeId: episode.id, scope: 'shot' };
   confirmBusy.value = true;
   try {
@@ -897,6 +1177,7 @@ async function generateShotVideo(shotId: string): Promise<void> {
       shotId,
       scope: 'shot',
       authorizationScope: 'trial-shot',
+      ...(contract ? { contract } : {}),
     });
     confirmPlan.value = result.plan;
   } catch (error) {
@@ -922,10 +1203,11 @@ async function startLibtvBatchConfirm(options?: { retryShotId?: string; targetSh
     notify('当前作品缺少可生产的剧集或提案');
     return;
   }
-  if (!libtvConnected.value) {
-    notify('LibTV 未连接：请先在提案阶段完成授权，再启动批量生产');
+  const engine = resolveDramaEngine(proposal.recipe).engine;
+  if (engine !== 'native' && !ensureExternalEngineReady(engine)) {
     return;
   }
+  const contract = recipeContract(proposal.recipe.engineRecipe);
   confirmTarget.value = { episodeId: episode.id, scope: 'episode' };
   confirmBusy.value = true;
   try {
@@ -934,6 +1216,7 @@ async function startLibtvBatchConfirm(options?: { retryShotId?: string; targetSh
       episodeId: episode.id,
       scope: 'episode',
       authorizationScope: 'batch',
+      ...(contract ? { contract } : {}),
     });
     confirmPlan.value = result.plan;
   } catch (error) {
@@ -948,6 +1231,8 @@ async function startLibtvBatchConfirm(options?: { retryShotId?: string; targetSh
 async function runLibtvBatch(plan: DramaProductionConfirmPlan, episodeId: string): Promise<void> {
   const project = activeProject.value;
   if (!project) return;
+  const proposal = project.proposals.find((item) => item.id === project.selectedProposalId) || project.proposals[0];
+  const contract = recipeContract(proposal?.recipe.engineRecipe);
   confirmBusy.value = true;
   let submitted = 0;
   let resumed = 0;
@@ -961,20 +1246,23 @@ async function runLibtvBatch(plan: DramaProductionConfirmPlan, episodeId: string
         continue;
       }
       try {
-        const result = await libtv.submitExternalRender({
+        const result = await libtv.dispatchExternalRender({
           projectId: project.id,
           episodeId,
           shotId: item.shotId,
+          engine: plan.engine,
+          ...(currentSessionSkillIds.value.length
+            ? { skillIds: currentSessionSkillIds.value, skillScope: 'session' as const }
+            : {}),
+          ...(item.action === 'retry' ? { retryFailed: true } : {}),
+          ...(contract ? { contract } : {}),
         });
-        const task = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
-        const isResumed = Boolean((result as { resumed?: boolean }).resumed);
-        if (isResumed) resumed += 1;
-        else submitted += 1;
-        patchProject((next) => {
-          const shot = next.episodes.flatMap((episode) => episode.shots).find((entry) => entry.id === item.shotId);
-          if (!shot) return;
-          if (task && !isResumed) shot.externalTasks = [...(shot.externalTasks || []), task];
-          if (shot.status === 'draft') shot.status = 'queued';
+        const isDispatched = Boolean((result as { dispatched?: boolean }).dispatched);
+        if (isDispatched) submitted += 1;
+        else resumed += 1;
+        mergeExternalRenderResult(result as {
+          task?: DramaExternalRenderTask;
+          project?: Record<string, unknown>;
         });
       } catch (error) {
         skipped.push(`SC-${item.shotId}：提交失败 ${error instanceof Error ? error.message : String(error)}`);
@@ -1010,10 +1298,11 @@ async function compareShotSubmit(payload: { shotId: string; models: string[]; la
     notify('当前镜头缺少所属剧集或提案配方');
     return;
   }
-  if (!libtvConnected.value) {
-    notify('LibTV 未连接：请先在提案阶段完成授权');
+  const engine = resolveDramaEngine(proposal.recipe).engine;
+  if (engine !== 'native' && !ensureExternalEngineReady(engine)) {
     return;
   }
+  const contract = recipeContract(proposal.recipe.engineRecipe);
   const variants = [
     ...payload.models.map((modelKey) => ({ modelKey })),
     ...(payload.language ? [{ language: payload.language }] : []),
@@ -1027,6 +1316,7 @@ async function compareShotSubmit(payload: { shotId: string; models: string[]; la
       shotId: payload.shotId,
       scope: 'shot',
       authorizationScope: 'trial-shot',
+      ...(contract ? { contract } : {}),
     });
     confirmPlan.value = result.plan;
   } catch (error) {
@@ -1063,10 +1353,14 @@ async function runVariantSubmissions(
           ? undefined
           : baseContract || undefined;
       try {
-        const result = await libtv.submitExternalRender({
+        const result = await libtv.dispatchExternalRender({
           projectId: project.id,
           episodeId: target.episodeId,
           shotId: shot.id,
+          engine: plan.engine,
+          ...(currentSessionSkillIds.value.length
+            ? { skillIds: currentSessionSkillIds.value, skillScope: 'session' as const }
+            : {}),
           prompt: buildDramaShotPrompt(project, shot),
           durationSec: shot.duration || 5,
           ...(stillReference ? { stillFile: stillReference.file } : {}),
@@ -1075,13 +1369,9 @@ async function runVariantSubmissions(
           references: shot.references || [],
           ...(contract ? { contract } : {}),
         });
-        const task = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
-        const isResumed = Boolean((result as { resumed?: boolean }).resumed);
-        patchProject((next) => {
-          const patched = next.episodes.flatMap((episode) => episode.shots).find((item) => item.id === shot.id);
-          if (!patched) return;
-          if (task && !isResumed) patched.externalTasks = [...(patched.externalTasks || []), task];
-          if (patched.status === 'draft') patched.status = 'queued';
+        mergeExternalRenderResult(result as {
+          task?: DramaExternalRenderTask;
+          project?: Record<string, unknown>;
         });
         done += 1;
       } catch (error) {
@@ -1103,13 +1393,13 @@ async function onConfirmPlan(confirmed: boolean): Promise<void> {
   confirmPlan.value = null;
   confirmTarget.value = null;
   if (!confirmed) return;
-  if (plan.engine !== 'libtv') {
+  const externalEngine = externalEngineOf(plan);
+  if (!externalEngine) {
     // 原生通道：沿用既有 AI 短剧导演派发链路。
     startProduction('agent', target.shotId ? { targetShotId: target.shotId } : undefined);
     return;
   }
-  if (!libtvConnected.value) {
-    notify('LibTV 未连接，无法提交外部渲染任务');
+  if (!ensureExternalEngineReady(externalEngine)) {
     return;
   }
   if (target.scope === 'episode') {
@@ -1122,32 +1412,36 @@ async function onConfirmPlan(confirmed: boolean): Promise<void> {
   }
   if (!target.shotId) return;
   const shot = findDramaShot(project, target.shotId);
+  const proposal = project.proposals.find((item) => item.id === project.selectedProposalId) || project.proposals[0];
+  const contract = recipeContract(proposal?.recipe.engineRecipe);
   const stillReference = shot?.renderReferences
     ? [...shot.renderReferences].reverse().find((item) => item.kind === 'still')
     : undefined;
   confirmBusy.value = true;
   try {
-    const result = await libtv.submitExternalRender({
+    const result = await libtv.dispatchExternalRender({
       projectId: project.id,
       episodeId: target.episodeId,
       shotId: target.shotId,
+      engine: plan.engine,
+      ...(currentSessionSkillIds.value.length
+        ? { skillIds: currentSessionSkillIds.value, skillScope: 'session' as const }
+        : {}),
       prompt: shot ? buildDramaShotPrompt(project, shot) : '',
       durationSec: shot?.duration || 5,
       ...(stillReference ? { stillFile: stillReference.file } : {}),
       ...(plan.size ? { size: plan.size } : {}),
       references: shot?.references || [],
+      ...(contract ? { contract } : {}),
     });
-    const task = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
-    notify('LibTV 渲染任务已提交，进度见镜头工作面');
-    patchProject((next) => {
-      const patched = next.episodes.flatMap((episode) => episode.shots)
-        .find((item) => item.id === target.shotId);
-      if (!patched) return;
-      if (task && !(result as { resumed?: boolean }).resumed) {
-        patched.externalTasks = [...(patched.externalTasks || []), task];
-      }
-      if (patched.status === 'draft') patched.status = 'queued';
+    const task = result.task as DramaExternalRenderTask | undefined;
+    mergeExternalRenderResult(result as {
+      task?: DramaExternalRenderTask;
+      project?: Record<string, unknown>;
     });
+    notify(task?.status === 'review'
+      ? `${externalEngine === 'happywan' ? 'HappyWan' : 'LibTV'} 已返回产物，等待验收`
+      : `${externalEngine === 'happywan' ? 'HappyWan' : 'LibTV'} 真实外部任务已提交，进度见镜头工作面`);
   } catch (error) {
     notify(`外部渲染提交失败：${error instanceof Error ? error.message : String(error)}`);
   } finally {
@@ -1172,7 +1466,7 @@ function startProduction(
   const preProposal = project.proposals.find((item) => item.id === project.selectedProposalId) || project.proposals[0];
   // 方案 §5.1 / §5.4：LibTV 引擎不走导演会话，整集批量先出批量授权确认单，
   // 确认后按 batch_plan 逐镜提交（幂等恢复优先，不重复付费）。
-  if (preProposal && resolveDramaEngine(preProposal.recipe).engine === 'libtv' && channel === 'agent') {
+  if (preProposal && resolveDramaEngine(preProposal.recipe).engine !== 'native' && channel === 'agent') {
     void startLibtvBatchConfirm(options);
     return;
   }
@@ -1304,6 +1598,11 @@ const batchRetrying = ref(false);
 async function retryFailedShots(): Promise<void> {
   const project = activeProject.value;
   if (!project || batchRetrying.value) return;
+  const proposal = project.proposals.find((item) => item.id === project.selectedProposalId) || project.proposals[0];
+  const engine = resolveDramaEngine(proposal?.recipe).engine;
+  if (engine === 'native') return;
+  if (!ensureExternalEngineReady(engine)) return;
+  const contract = recipeContract(proposal?.recipe.engineRecipe);
   batchRetrying.value = true;
   let retried = 0;
   const failures: string[] = [];
@@ -1314,18 +1613,20 @@ async function retryFailedShots(): Promise<void> {
       const episodeId = project.episodes.find((episode) =>
         episode.shots.some((shot) => shot.id === item.shotId))?.id;
       try {
-        const result = await libtv.submitExternalRender({
+        const result = await libtv.dispatchExternalRender({
           projectId: project.id,
           ...(episodeId ? { episodeId } : {}),
           shotId: item.shotId,
+          engine,
+          ...(currentSessionSkillIds.value.length
+            ? { skillIds: currentSessionSkillIds.value, skillScope: 'session' as const }
+            : {}),
+          retryFailed: true,
+          ...(contract ? { contract } : {}),
         });
-        const task = (result as { task?: import('@yan-zhi/shared').DramaExternalRenderTask }).task;
-        const isResumed = Boolean((result as { resumed?: boolean }).resumed);
-        patchProject((next) => {
-          const shot = next.episodes.flatMap((episode) => episode.shots).find((entry) => entry.id === item.shotId);
-          if (!shot) return;
-          if (task && !isResumed) shot.externalTasks = [...(shot.externalTasks || []), task];
-          if (shot.status === 'draft' || shot.status === 'failed') shot.status = 'queued';
+        mergeExternalRenderResult(result as {
+          task?: DramaExternalRenderTask;
+          project?: Record<string, unknown>;
         });
         retried += 1;
       } catch (error) {
@@ -1634,6 +1935,12 @@ function timeAgo(ts: number): string {
 
 .ds-btn-quiet {
   background: transparent;
+}
+
+.ds-canvas-entry.is-active {
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  color: var(--color-primary);
 }
 
 .ds-icon-btn {
@@ -2357,6 +2664,12 @@ function timeAgo(ts: number): string {
     min-width: 104px;
     padding-right: var(--space-2);
     padding-left: var(--space-2);
+  }
+}
+
+@media (max-width: 900px) {
+  .ds-canvas-entry {
+    display: none;
   }
 }
 

@@ -108,7 +108,7 @@ export function mergeEvidenceChecklist(evidence?: DramaShotEvidence): DramaEvide
 }
 
 /**
- * 由引擎配方推导参考矩阵校验用的最小契约。
+ * 由外部引擎配方推导参考矩阵校验用的最小契约（LibTV / HappyWan 共用）。
  * 角色全集放行、首帧放行：保守不误判；数量/时长/音频上限来自运行时发现的配方字段。
  * 服务端 external_render_submit 的契约校验仍是权威拦截，这里只做生成前提示。
  */
@@ -117,7 +117,7 @@ export function recipeContract(recipe?: DramaEngineRecipe): Pick<
   'maxReferences' | 'supportedReferenceRoles' | 'supportsFirstFrame' | 'nativeAudio' | 'maxDurationSec'
 > | null {
   const normalized = normalizeDramaEngineRecipe(recipe);
-  if (!normalized || normalized.engine !== 'libtv') return null;
+  if (!normalized || normalized.engine === 'native') return null;
   const ALL_ROLES: DramaReferenceRole[] = [
     'character-identity', 'character-outfit', 'character-action', 'scene', 'prop',
     'style', 'first-frame', 'last-frame', 'audio', 'video-motion',
@@ -206,7 +206,7 @@ export function languageVariantRows(
   recipe?: DramaEngineRecipe,
 ): DramaLanguageVariantRow[] {
   const normalized = normalizeDramaEngineRecipe(recipe);
-  if (!normalized || normalized.engine !== 'libtv' || normalized.nativeAudio === false) return [];
+  if (!normalized || normalized.engine === 'native' || normalized.nativeAudio === false) return [];
   const languages = normalized.supportedLanguages || [];
   if (!languages.length) return [];
   const byLanguage = new Map<string, DramaExternalRenderTask>();

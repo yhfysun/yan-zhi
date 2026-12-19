@@ -23,6 +23,7 @@ import { executionProfileForRequest, isHostedNetworkProfile } from './execution-
 import { isAllowedPathForUser } from './services/allowed-roots.js';
 import oidcRoutes from './routes/oidc.js';
 import feedbackRoutes from './routes/feedback.js';
+import dramaMediaRoutes from './routes/drama-media.js';
 import { platformWorkspacesRouter, publicWorkspaceRouter, workspaceAdminRouter } from './routes/workspaces.js';
 import { ensureDefaultWorkspace } from './services/enterprise-workspace.js';
 import licenseRoutes from './license.js';
@@ -561,6 +562,7 @@ if (isLicenseGuardEnabled()) {
 }
 app.use('/api/conversations', conversationRoutes);
 app.use('/api/background-jobs', backgroundJobRoutes);
+app.use('/api/drama', authMiddleware, dramaMediaRoutes);
 // 剪辑接口已随 clip-mode 插件挂载：/api/plugin/clip-mode/*（mode-pluginization P4）
 app.use('/api/conversations', fileRoutes);
 app.use('/api/workspace', authMiddleware, requireLocalOrDeviceSurface(['filesystem']));

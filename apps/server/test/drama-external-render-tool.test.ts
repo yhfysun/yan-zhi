@@ -112,6 +112,14 @@ describe('drama_project 外部渲染 op', () => {
 
     const report = parse(await executor.dramaProjectTool({ op: 'cost_report', projectId: PROJECT_ID }, USER));
     expect(report.report.taskCount).toBe(1);
+
+    const refresh = parse(await executor.dramaProjectTool({
+      op: 'external_render_refresh',
+      projectId: PROJECT_ID,
+      shotId: SHOT_ID,
+    }, USER));
+    expect(refresh.ok).toBe(true);
+    expect(refresh.refreshed).toBeGreaterThanOrEqual(0);
   });
 
   it('参考数超限时返回可行动的被阻止结果，而不是发起生成', async () => {
@@ -153,5 +161,7 @@ describe('drama_project 外部渲染 op', () => {
   it('未知 op 给出包含新 op 的可行动错误', async () => {
     const result = parse(await executor.dramaProjectTool({ op: 'nope', projectId: PROJECT_ID }, USER));
     expect(String(result.raw || '')).toContain('external_render_submit');
+    expect(String(result.raw || '')).toContain('external_render_dispatch');
+    expect(String(result.raw || '')).toContain('engine_status');
   });
 });

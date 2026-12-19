@@ -8,10 +8,11 @@
 //   —— 前端一个拼错的 id 就能在工作目录里留下垃圾工程，且不会报错。
 
 import { Router, Request, Response } from 'express';
+import path from 'node:path';
 // ★ P4（clip-mode 插件包）：宿主能力一律经 host-bridge —— 打包时这些 import 被重定向到
 //   __YZ_SERVER_HOST__ shim，插件包里不会出现第二份 db / 第二套目录解析。
 import {
-  authMiddleware, db, hardDeleteRow, runCmd,
+  authMiddleware, db, hardDeleteRow, resolveArtifactDirFor, runCmd,
 } from '../host-bridge.js';
 import {
   readClipProjectOnSurface,
@@ -1358,6 +1359,35 @@ router.get('/layer-media', async (req: Request, res: Response) => {
     return res.status(404).json({ error: '文件不存在' });
   }
   await streamAdapterFile(req, res, p);
+});
+
+// GET /api/plugin/clip-mode/drama-image?path=...
+// 只放行 AI 导演图片派生目录内的 PNG，供非破坏式修图预览使用。
+router.get('/drama-image', async (req: Request, res: Response) => {
+  const requested = String(req.query.path || '').trim();
+  if (!requested || requested.length > 1000) return res.status(400).json({ error: 'path 非法' });
+  const root = path.join(
+    resolveArtifactDirFor({ category: 'intermediate' }).dir,
+    'drama-image-derivations',
+  );
+  const normalizedRoot = path.resolve(root);
+  const normalizedFile = path.resolve(requested);
+  if (
+    normalizedFile !== normalizedRoot
+    && !normalizedFile.startsWith(`${normalizedRoot}${path.sep}`)
+  ) {
+    return res.status(403).json({ error: '只能预览 AI 导演图片派生目录内的文件' });
+  }
+  if (!normalizedFile.toLowerCase().endsWith('.png')) {
+    return res.status(403).json({ error: '只允许预览 PNG 派生图' });
+  }
+  if (!(await adapterFileExists(normalizedFile))) {
+    return res.status(404).json({ error: '派生图不存在' });
+  }
+  await streamAdapterFile(req, res, normalizedFile, {
+    contentType: 'image/png',
+    cacheControl: 'private, max-age=60',
+  });
 });
 
 // POST /api/plugin/clip-mode/beat-cut  body: { conversationId, everyNth?, transition?, minPiece? }

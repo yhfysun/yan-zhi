@@ -7,6 +7,7 @@
 // 样式级守门在 packages/ui/test/dramaTokens.test.ts
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, nextTick, type App } from 'vue';
+import { createPinia } from 'pinia';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import DramaProductionStudio from './DramaProductionStudio.vue';
@@ -25,6 +26,14 @@ vi.mock('../../api/client', () => ({
 
 let app: App | null = null;
 let host: HTMLElement | null = null;
+
+if (!(globalThis as unknown as { ResizeObserver?: unknown }).ResizeObserver) {
+  (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
 
 beforeEach(() => {
   localStorage.clear();
@@ -58,6 +67,7 @@ async function mountStudio() {
   host = document.createElement('div');
   document.body.appendChild(host);
   app = createApp(DramaProductionStudio, { onClose, onStartProduction, onOpenProduction, webConnectors });
+  app.use(createPinia());
   app.mount(host);
   await nextTick();
   return { host, onClose, onStartProduction, onOpenProduction };
@@ -144,6 +154,24 @@ describe('DramaProductionStudio · 两级导航', () => {
     const active = mounted.host.querySelectorAll('.ds-stages button.is-active');
     expect(active.length).toBe(1);
     expect(active[0].textContent).toContain('资产');
+  });
+
+  it('the optional creative canvas opens inside the project and returns to the stage workspace', async () => {
+    const mounted = await mountStudio();
+    (mounted.host.querySelector('.ds-work') as HTMLElement).click();
+    await nextTick();
+
+    await clickButton(mounted.host, '创作画布');
+    await nextTick();
+    expect(mounted.host.querySelector('.dccv')).toBeTruthy();
+    expect(mounted.host.textContent).toContain('节点库');
+    expect(mounted.host.textContent).toContain('运行准备步骤');
+    expect(mounted.host.querySelector('.ds-stages')).toBeNull();
+
+    await clickButton(mounted.host, '制作台');
+    await nextTick();
+    expect(mounted.host.querySelector('.dccv')).toBeNull();
+    expect(mounted.host.querySelector('.ds-stages')).toBeTruthy();
   });
 });
 

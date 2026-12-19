@@ -23,12 +23,30 @@ export interface LibtvConnectionState {
   detail: string;
 }
 
+export interface DramaEngineProbeState {
+  engine: 'libtv' | 'happywan';
+  status: 'not_installed' | 'not_connected' | 'needs_auth' | 'installed' | 'ready' | 'error';
+  detail: string;
+  guidance: string[];
+  version?: string;
+  loggedIn?: boolean;
+  serverId?: string;
+}
+
 interface BuiltinExecResult {
   ok?: boolean;
   error?: string;
+  message?: string;
   blocked?: boolean;
   issues?: Array<{ code: string; message: string; referenceId?: string }>;
   removableReferenceIds?: string[];
+  [key: string]: unknown;
+}
+
+interface BuiltinExecEnvelope {
+  content?: Array<{ type?: string; text?: string }>;
+  isError?: boolean;
+  result?: unknown;
   [key: string]: unknown;
 }
 
@@ -49,6 +67,12 @@ export type DramaLibtvChannel = ReturnType<typeof useDramaLibtvChannel>;
 
 export function useDramaLibtvChannel() {
   const connection = ref<LibtvConnectionState>({ status: 'unknown', detail: '正在查询 LibTV 连接状态…' });
+  const happywan = ref<DramaEngineProbeState>({
+    engine: 'happywan',
+    status: 'error',
+    detail: '正在检测 HappyWan CLI…',
+    guidance: [],
+  });
   const lastError = ref('');
 
   const serverId = ref(LIBTV_CONNECTOR_ID);
@@ -140,14 +164,22 @@ export function useDramaLibtvChannel() {
    * · 其他：服务端 fail 消息。
    */
   async function callDramaProject<T = Record<string, unknown>>(args: Record<string, unknown>): Promise<T> {
-    const r = await api.post<{ result?: unknown; error?: string }>(
+    const r = await api.post<BuiltinExecEnvelope>(
       '/tools/builtin/execute',
       { name: 'drama_project', args },
     );
     if ('error' in r) throw new Error(r.error || 'drama_project 调用失败');
-    const payload = (typeof r.data?.result === 'string'
-      ? safeParse(String(r.data.result))
-      : (r.data?.result ?? r.data)) as BuiltinExecResult | null;
+    const envelope = r.data || {};
+    const contentText = Array.isArray(envelope.content)
+      ? envelope.content.map((item) => item.text || '').filter(Boolean).join('\n')
+      : '';
+    const parsedContent = contentText ? safeParse(contentText) : null;
+    const rawPayload = typeof envelope.result === 'string'
+      ? (safeParse(envelope.result) || envelope.result)
+      : (envelope.result ?? parsedContent ?? contentText ?? envelope);
+    const payload = (typeof rawPayload === 'string'
+      ? { message: rawPayload }
+      : rawPayload) as BuiltinExecResult | null;
     if (!payload) throw new Error('drama_project 返回为空');
     if (payload.blocked) {
       throw new DramaExternalRenderBlocked(
@@ -156,8 +188,20 @@ export function useDramaLibtvChannel() {
         payload.removableReferenceIds || [],
       );
     }
-    if (payload.ok === false || payload.error) {
-      throw new Error(String(payload.error || 'drama_project 执行失败'));
+    if (envelope.isError || payload.ok === false || payload.error) {
+      const error = new Error(String(payload.error || payload.message || contentText || 'drama_project 执行失败')) as Error & {
+        code?: string;
+        outcomeUnknown?: boolean;
+        traceId?: string;
+        paywallUrl?: string;
+        recovery?: unknown;
+      };
+      if (typeof payload.code === 'string') error.code = payload.code;
+      if (typeof payload.outcomeUnknown === 'boolean') error.outcomeUnknown = payload.outcomeUnknown;
+      if (typeof payload.traceId === 'string') error.traceId = payload.traceId;
+      if (typeof payload.paywallUrl === 'string') error.paywallUrl = payload.paywallUrl;
+      if (payload.recovery !== undefined) error.recovery = payload.recovery;
+      throw error;
     }
     lastError.value = '';
     return payload as T;
@@ -169,6 +213,25 @@ export function useDramaLibtvChannel() {
 
   function submitExternalRender(args: Record<string, unknown>): Promise<{ task?: Record<string, unknown>; resumed?: boolean }> {
     return callDramaProject({ op: 'external_render_submit', ...args });
+  }
+
+  function dispatchExternalRender(args: Record<string, unknown>): Promise<{
+    task?: Record<string, unknown>;
+    resumed?: boolean;
+    dispatched?: boolean;
+    provider?: Record<string, unknown>;
+    project?: Record<string, unknown>;
+  }> {
+    return callDramaProject({ op: 'external_render_dispatch', ...args });
+  }
+
+  function refreshExternalRender(args: Record<string, unknown>): Promise<{
+    refreshed?: number;
+    completed?: number;
+    errors?: string[];
+    project?: Record<string, unknown>;
+  }> {
+    return callDramaProject({ op: 'external_render_refresh', ...args });
   }
 
   function reviewEvidence(args: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -220,18 +283,56 @@ export function useDramaLibtvChannel() {
     throw new Error(r.data?.msg || 'search_models 返回为空');
   }
 
+  async function refreshHappywanStatus(): Promise<DramaEngineProbeState> {
+    try {
+      const result = await callDramaProject<{ engines?: Record<string, DramaEngineProbeState> }>({
+        op: 'engine_status',
+        engine: 'happywan',
+      });
+      const next = result.engines?.happywan;
+      if (!next) throw new Error('HappyWan 状态返回为空');
+      happywan.value = next;
+      return next;
+    } catch (error) {
+      const next: DramaEngineProbeState = {
+        engine: 'happywan',
+        status: 'error',
+        detail: error instanceof Error ? error.message : 'HappyWan CLI 检测失败',
+        guidance: ['可在终端运行 happywan --version 与 happywan whoami --json 排查。'],
+      };
+      happywan.value = next;
+      return next;
+    }
+  }
+
+  async function discoverEngineModels(
+    engine: 'libtv' | 'happywan',
+    available = false,
+  ): Promise<unknown[]> {
+    const result = await callDramaProject<{ models?: unknown[] }>({
+      op: 'engine_models',
+      engine,
+      ...(available ? { available: true } : {}),
+    });
+    return Array.isArray(result.models) ? result.models : [];
+  }
+
   const isConnected = computed(() => connection.value.status === 'connected');
 
   return {
     connection,
     isConnected,
+    happywan,
     lastError,
     refreshConnection,
+    refreshHappywanStatus,
     startAuthorization,
     revokeAuthorization,
     callDramaProject,
     fetchConfirmPlan,
     submitExternalRender,
+    dispatchExternalRender,
+    refreshExternalRender,
     reviewEvidence,
     fetchBatchPlan,
     fetchCostReport,
@@ -241,6 +342,7 @@ export function useDramaLibtvChannel() {
     projectSync,
     batchQueue,
     searchModels,
+    discoverEngineModels,
   };
 }
 

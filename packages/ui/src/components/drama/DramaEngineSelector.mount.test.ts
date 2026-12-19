@@ -57,28 +57,36 @@ function makeProject(engineRecipe?: Record<string, unknown>): DramaProject {
   } as unknown as DramaProject;
 }
 
-function mount(project: DramaProject, connected: boolean) {
+function mount(
+  project: DramaProject,
+  connected: boolean,
+  extra: Record<string, unknown> = {},
+) {
   const onSelectEngine = vi.fn();
   const onConnect = vi.fn();
+  const onRefreshHappywan = vi.fn();
   app = createApp(DramaEngineSelector, {
     project,
     isConnected: connected,
     connectionDetail: connected ? '已授权' : '未连接。',
+    ...extra,
     onSelectEngine,
     onConnectLibtv: onConnect,
+    onRefreshHappywan: onRefreshHappywan,
   });
   app.mount(host!);
-  return { onSelectEngine, onConnect };
+  return { onSelectEngine, onConnect, onRefreshHappywan };
 }
 
 const button = (label: string) => [...host!.querySelectorAll('button')]
   .find((item) => item.textContent?.includes(label)) as HTMLButtonElement | undefined;
 
 describe('DramaEngineSelector', () => {
-  it('默认原生通道：显示两个引擎选项，无连接行', () => {
+  it('默认原生通道：显示三个引擎选项，无连接行', () => {
     mount(makeProject(), false);
     expect(host!.textContent).toContain('言智原生');
     expect(host!.textContent).toContain('LibTV 连接器');
+    expect(host!.textContent).toContain('HappyWan 官方 CLI');
     expect(host!.querySelector('[aria-label="执行引擎选择"]')).toBeTruthy();
     expect(host!.textContent).not.toContain('未连接');
   });
@@ -113,5 +121,48 @@ describe('DramaEngineSelector', () => {
     await button('言智原生')!.click();
     await nextTick();
     expect(onSelectEngine).toHaveBeenCalledWith('native');
+    await button('HappyWan 官方 CLI')!.click();
+    await nextTick();
+    expect(onSelectEngine).toHaveBeenCalledWith('happywan');
+  });
+
+  it('HappyWan 已登录显示真实状态与动态配方', () => {
+    mount(makeProject({
+      engine: 'happywan',
+      modelKey: 'happywan',
+      maxDurationSec: 45,
+      maxReferences: 70,
+      nativeAudio: true,
+    }), false, {
+      happywanStatus: {
+        engine: 'happywan',
+        status: 'ready',
+        detail: 'HappyWan CLI 0.2.0 已登录（cn）',
+        guidance: [],
+        loggedIn: true,
+        version: '0.2.0',
+      },
+    });
+    expect(host!.textContent).toContain('已登录');
+    expect(host!.textContent).toContain('HappyWan CLI 0.2.0 已登录');
+    expect(host!.textContent).toContain('45 秒');
+    expect(host!.textContent).toContain('70');
+    expect(host!.textContent).not.toContain('未登录');
+  });
+
+  it('HappyWan 未安装显示官方指引，重新检测触发 refresh-happywan', async () => {
+    const { onRefreshHappywan } = mount(makeProject({ engine: 'happywan' }), false, {
+      happywanStatus: {
+        engine: 'happywan',
+        status: 'not_installed',
+        detail: '未检测到 HappyWan CLI',
+        guidance: ['官方接入说明：https://www.happywan.cn/install-cli.md'],
+      },
+    });
+    expect(host!.textContent).toContain('未安装');
+    expect(host!.textContent).toContain('happywan.cn/install-cli.md');
+    await button('重新检测')!.click();
+    await nextTick();
+    expect(onRefreshHappywan).toHaveBeenCalledTimes(1);
   });
 });
