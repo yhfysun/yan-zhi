@@ -234,26 +234,84 @@
       num: '09',
       title: '智造设计',
       tier: 'Pro',
-      meta: ['控制面 + 客户端产物', '3D / 工程图'],
+      meta: ['住宅建筑设计', '3D / 线稿 / 提示词 JSON'],
       featured: false,
       image: '/promo/assets/mode-design.webp',
       imageAlt: '言心智造设计模式界面',
-      summary: '建筑、室内、结构和机械设计共用一套项目空间，在 2D 工程图和 3D 视口之间切换。',
-      lead: '支持 GLB、SVG、OBJ、STL 导出；AI 提案只作待审方案，确认后才应用。',
-      platforms: ['本地桌面', '网络版浏览器客户端', '网络版 Windows 客户端（设计产物）'],
+      summary: '住宅建筑设计工作台：平面布置、真实材质 3D 看房、可编辑工程线稿、DXF 与提示词 JSON 在同一项目里完成。',
+      lead: '网页即可免登录打开独立智造设计前端；项目自动保存到本机，AI 提案仍按待审变更处理。',
+      platforms: ['免登录独立网页', '本地桌面', '网络版 Windows 客户端（设计产物）'],
       capabilities: [
-        '建筑空间、室内、结构系统与机械设计工作区',
-        '2D / 3D 切换、PBR 材质、模型树和剖切检查',
-        'GLB、SVG、OBJ、STL 等设计产物与导出',
-        'AI 提案审阅、设计规范检查和版本修订',
+        '住宅户型、房间、墙体、门窗、家具与场地一体化编辑',
+        'PBR / HDRI 真实材质、三层别墅与中式合院样例、室内漫游',
+        '可编辑平面 / 立面 / 剖面 / 轴测线稿，SVG / PNG / DXF 导出',
+        '结构化提示词 JSON、多模型适配、图片表达与项目版本留档',
       ],
       steps: [
-        '新建或打开设计项目，选择空间、室内、结构或机械类型。',
-        '在 2D 平面、3D 视口和模型树中编辑与检查对象。',
-        '查看设计规范检查和 AI 提案，确认后再应用修改。',
-        '按项目目标导出工程图或 3D 产物到当前执行面。',
+        '打开独立网页或桌面项目，选择住宅样例或从零画墙。',
+        '在 2D 平面、3D 视口和模型树中布置并检查住宅对象。',
+        '进入提示词阶段，用固定模板生成可复制的嵌套 JSON。',
+        '在交付中心导出线稿、DXF、整套图集和项目快照。',
       ],
-      boundary: '项目文件、几何产物与导出走完整桌面或授权客户端；在线素材、地理编码和生成能力属于控制面。AI 提案必须经过人工审阅，不自动视为最终设计。',
+      boundary: '独立网页版无需登录，项目与编辑结果保存在当前浏览器；AI 出图、在线户型库等控制面能力仍需完整网络账号。方案结果不替代施工图审查。',
+      direct: '/design/',
+      directLabel: '免登录体验智造设计',
+      manual: '/promo/manual.html#modes',
+    },
+    {
+      key: 'cnc',
+      category: 'build',
+      num: '18',
+      title: '数控工作室',
+      tier: 'Pro',
+      meta: ['3D 打印建模', '参数化与 STL'],
+      featured: false,
+      image: '/promo/assets/mode-cnc.webp',
+      imageAlt: '言智数控工作室界面',
+      summary: '从参数化模型到打印前检查的 3D 打印工作台，覆盖壁厚、悬垂、摆放和耗材估算。',
+      lead: 'AI 打印工程师读取当前模型与打印参数，修改先给提案，确认后才写回模型。',
+      platforms: ['本地桌面', '完整桌面能力'],
+      capabilities: [
+        '参数化盒体、支架与常用打印模型建模',
+        '壁厚、悬垂、摆放和打印前风险检查',
+        '材料、层高、耗时与耗材估算',
+        'STL / JSON 导出和本地自动保存',
+      ],
+      steps: [
+        '选择模型模板或输入尺寸参数生成打印对象。',
+        '选择打印机、材料与层高并查看打印前检查。',
+        '让 AI 打印工程师复核风险或给出减重方案。',
+        '确认检查结果后导出 STL 与项目参数。',
+      ],
+      boundary: '耗材和耗时是方案估算，不代表实际切片结果；正式打印前仍需在切片软件中复核支撑、温度与机器参数。',
+      manual: '/promo/manual.html#modes',
+    },
+    {
+      key: 'electronics',
+      category: 'build',
+      num: '19',
+      title: '电子工坊',
+      tier: 'Pro',
+      meta: ['电路打板', '机器人 · BOM'],
+      featured: false,
+      image: '/promo/assets/mode-electronics.webp',
+      imageAlt: '言智电子工坊界面',
+      summary: '电路打板、机器人结构与懒人开关同一工作台，覆盖原理连接、板框、BOM 和固件草稿。',
+      lead: '从模板开始搭板，检查网络、供电与封装边界，再导出可交给 EDA 复核的中间产物。',
+      platforms: ['本地桌面', '完整桌面能力'],
+      capabilities: [
+        '低压智能开关、桌面机器人和环境节点模板',
+        'ESP32-C3 / GPIO / 继电器 / 电源网络编排',
+        '板框、封装、DRC 摘要和 BOM 清单',
+        'Gerber、BOM CSV、固件草稿和 JSON 导出',
+      ],
+      steps: [
+        '选择电路打板或机器人模板并确认主控。',
+        '调整器件、网络和板框尺寸，查看布局连接。',
+        '通过 AI 硬件工程师复核 DRC 与 BOM 缺口。',
+        '导出制造包前在 KiCad 等专业工具完成最终验证。',
+      ],
+      boundary: '应用内 PCB 画布用于方案设计与复核，不是完整 EDA；打板前必须由专业工具完成封装、DRC、电气与安规验证。',
       manual: '/promo/manual.html#modes',
     },
     {
@@ -480,6 +538,34 @@
       ],
       boundary: '工程与 ZIP 导入导出可经授权客户端，但本机引擎构建、试玩、封面预告片和编辑器启动仍限完整桌面。网络版浏览器客户端不读取本机工程，也不执行 Linux 宿主机游戏引擎。',
       manual: '/promo/manual.html#game',
+    },
+    {
+      key: 'video-commerce',
+      category: 'media',
+      num: '20',
+      title: '带货视频',
+      tier: 'Pro',
+      meta: ['商品图 · 脚本闸门', '免费快剪 / AI 成片'],
+      featured: false,
+      image: '/promo/assets/mode-video-commerce.webp',
+      imageAlt: '言智带货视频工作台界面',
+      summary: '围绕商品输入、脚本闸门、成片与文案推进短视频生产，免费快剪与 AI 成片分层可选。',
+      lead: '先锁定商品事实和卖点，再选带货形式、出片档位和平台比例，避免脚本与成片口径漂移。',
+      platforms: ['本地桌面', '完整桌面能力'],
+      capabilities: [
+        '商品名称、图片、卖点和目标平台的统一输入',
+        '真人直播、情景短剧、图文混剪等带货形式',
+        '免费快剪与 AI 成片两条生产路径',
+        '多平台比例、成片检查与发布文案',
+      ],
+      steps: [
+        '填写商品信息与可选的核心卖点。',
+        '选择带货形式、出片档位和平台比例。',
+        '生成并确认脚本闸门，再进入成片生产。',
+        '检查成片与文案后保存到当前项目。',
+      ],
+      boundary: 'AI 脚本和成片仍可能出错，发布前必须核对商品事实、价格、功效宣称和平台广告规则；不得编造效果或资质。',
+      manual: '/promo/manual.html#clip',
     },
   ];
 
@@ -1659,7 +1745,17 @@
     fillList(modeDialogSteps, mode.steps, 'li');
     if (modeDialogBoundary) modeDialogBoundary.textContent = mode.boundary;
     if (modeDialogCount) modeDialogCount.textContent = `${activeModeIndex + 1} / ${MODE_DATA.length}`;
-    if (modeDialogManual) modeDialogManual.href = mode.manual;
+    if (modeDialogManual) {
+      modeDialogManual.href = mode.direct || mode.manual;
+      modeDialogManual.textContent = mode.direct ? (mode.directLabel || '立即体验') : '查看完整手册';
+      if (mode.direct) {
+        modeDialogManual.target = '_blank';
+        modeDialogManual.rel = 'noopener noreferrer';
+      } else {
+        modeDialogManual.removeAttribute('target');
+        modeDialogManual.removeAttribute('rel');
+      }
+    }
     if (modeDialogPrev) modeDialogPrev.setAttribute('aria-label', `查看上一个模式：${MODE_DATA[(activeModeIndex - 1 + MODE_DATA.length) % MODE_DATA.length].title}`);
     if (modeDialogNext) modeDialogNext.setAttribute('aria-label', `查看下一个模式：${MODE_DATA[(activeModeIndex + 1) % MODE_DATA.length].title}`);
     if (modeDialogScroll) modeDialogScroll.scrollTop = 0;

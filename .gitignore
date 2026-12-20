@@ -1,6 +1,7 @@
 node_modules/
 dist/
 apps/desktop/shell-dist/
+apps/web/dist-design/
 apps/desktop/apps/
 .devdata/
 .DS_Store

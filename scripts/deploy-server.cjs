@@ -22,6 +22,7 @@ const OUT_ROOT = path.join(ROOT, 'dist-release', 'server', 'linux-x64');
 const SERVER_CODE_OUT_ROOT = path.join(ROOT, 'dist-release', 'server', 'app');
 const WEB_OUT_ROOT = path.join(ROOT, 'dist-release', 'web');
 const PROMO_OUT_ROOT = path.join(ROOT, 'dist-release', 'promo');
+const DESIGN_OUT_ROOT = path.join(ROOT, 'dist-release', 'design');
 
 function fail(message) {
   throw new Error(`[deploy-server] ${message}`);
@@ -60,6 +61,7 @@ function parseArgs(argv, cfg) {
     full: false,
     webOnly: false,
     promoOnly: false,
+    designOnly: false,
     setupNginx: true,
     copyLocalSmtp: false,
     dryRun: false,
@@ -70,6 +72,7 @@ function parseArgs(argv, cfg) {
     else if (arg === '--full') out.full = true;
     else if (arg === '--web-only') out.webOnly = true;
     else if (arg === '--promo-only') out.promoOnly = true;
+    else if (arg === '--design-only') out.designOnly = true;
     else if (arg === '--no-nginx') out.setupNginx = false;
     else if (arg === '--copy-local-mail-smtp') out.copyLocalSmtp = true;
     else if (arg === '--dry-run') out.dryRun = true;
@@ -93,6 +96,7 @@ function printHelp() {
 
 选项:
   --promo-only               只打包并替换推广页静态目录，不跑 Vite、不重启后端
+  --design-only              构建并替换智造设计独立前端到 /design/，不重启后端
   --web-only                 只在本机构建 Web 并替换线上 web，不打包后端、不启动 Docker
   --full                     首次部署或依赖变化时生成并上传完整运行包（Windows 下才需要 Docker）
   --skip-build               复用最近生成的发布包，不重新构建
@@ -189,6 +193,40 @@ function newestPromoArchive() {
     })
     .sort((a, b) => b.mtime - a.mtime);
   if (!files.length) fail('未找到推广页发布包，请先执行 pnpm deploy:promo');
+  return files[0].full;
+}
+
+function buildDesignPackage() {
+  run(process.execPath, [path.join(ROOT, 'scripts', 'build-design-web.cjs')], {
+    env: {
+      NODE_OPTIONS: process.env.NODE_OPTIONS || '--max-old-space-size=8192',
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1',
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1',
+    },
+  });
+  const designDir = path.join(ROOT, 'apps', 'web', 'dist-design');
+  if (!fs.existsSync(path.join(designDir, 'index.html'))) {
+    fail(`智造设计构建产物缺少 index.html: ${designDir}`);
+  }
+  if (!fs.existsSync(path.join(designDir, 'design-studio', 'asset-manifest.json'))) {
+    fail(`智造设计构建产物缺少素材清单: ${designDir}`);
+  }
+  fs.mkdirSync(DESIGN_OUT_ROOT, { recursive: true });
+  const archive = path.join(DESIGN_OUT_ROOT, `yan-zhi-design-${Date.now()}.tar.gz`);
+  run('tar', ['-czf', archive, '-C', designDir, '.']);
+  return archive;
+}
+
+function newestDesignArchive() {
+  if (!fs.existsSync(DESIGN_OUT_ROOT)) fail(`找不到智造设计发布目录: ${DESIGN_OUT_ROOT}`);
+  const files = fs.readdirSync(DESIGN_OUT_ROOT)
+    .filter((name) => name.endsWith('.tar.gz'))
+    .map((name) => {
+      const full = path.join(DESIGN_OUT_ROOT, name);
+      return { full, mtime: fs.statSync(full).mtimeMs };
+    })
+    .sort((a, b) => b.mtime - a.mtime);
+  if (!files.length) fail('未找到智造设计发布包，请先执行 pnpm deploy:design');
   return files[0].full;
 }
 
@@ -486,6 +524,60 @@ rm -rf "$BACKUP"
 rm -f "$ARCHIVE"
 trap - EXIT
 echo "[deploy-promo] 推广页发布完成: $WEB_PROMO"
+`;
+}
+
+function designRemoteScript(opts, remoteArchive) {
+  return `set -euo pipefail
+REMOTE_DIR=${shq(opts.remoteDir)}
+ARCHIVE=${shq(remoteArchive)}
+CURRENT="$(readlink -f "$REMOTE_DIR/current" 2>/dev/null || true)"
+if [ -z "$CURRENT" ] || [ ! -d "$CURRENT/web" ]; then
+  echo "[deploy-design] 找不到线上 web 目录: $REMOTE_DIR/current/web" >&2
+  exit 1
+fi
+
+STAMP="$(date -u +%Y%m%d-%H%M%S)-$$"
+STAGE="$CURRENT/.design-next-$STAMP"
+BACKUP="$CURRENT/.design-prev-$STAMP"
+WEB_DESIGN="$CURRENT/web/design"
+SWAPPED=0
+HAD_DESIGN=0
+
+rollback() {
+  if [ "$SWAPPED" = "1" ]; then
+    rm -rf "$WEB_DESIGN"
+    if [ "$HAD_DESIGN" = "1" ] && [ -d "$BACKUP" ]; then
+      mv "$BACKUP" "$WEB_DESIGN"
+    fi
+  fi
+  rm -rf "$STAGE"
+  rm -f "$ARCHIVE"
+}
+trap rollback EXIT
+
+mkdir -p "$STAGE"
+tar -xzf "$ARCHIVE" -C "$STAGE"
+test -f "$STAGE/index.html"
+test -f "$STAGE/design-studio/asset-manifest.json"
+grep -Fq '/design/assets/' "$STAGE/index.html"
+chmod -R a+rX "$STAGE"
+
+if [ -d "$WEB_DESIGN" ]; then
+  mv "$WEB_DESIGN" "$BACKUP"
+  HAD_DESIGN=1
+fi
+mv "$STAGE" "$WEB_DESIGN"
+SWAPPED=1
+
+curl -fsS --max-time 8 http://127.0.0.1:3001/design/ >/dev/null
+curl -fsS --max-time 8 http://127.0.0.1:3001/design/design-studio/asset-manifest.json >/dev/null
+
+SWAPPED=0
+rm -rf "$BACKUP"
+rm -f "$ARCHIVE"
+trap - EXIT
+echo "[deploy-design] 智造设计独立前端发布完成: $WEB_DESIGN"
 `;
 }
 
@@ -879,14 +971,16 @@ function main() {
 
   const smtp = cfg.copyLocalSmtp ? readLocalGmailSmtp() : null;
   console.log(`[deploy-server] 目标: ${cfg.user}@${cfg.host}:${cfg.port}  目录: ${cfg.remoteDir}`);
-  const modeLabel = cfg.promoOnly
-    ? '仅推广页（静态直传）'
+  const modeLabel = cfg.designOnly
+    ? '仅智造设计独立前端（静态直传 /design/）'
+    : cfg.promoOnly
+      ? '仅推广页（静态直传）'
     : cfg.webOnly
       ? '仅 Web（本机构建）'
       : cfg.full || cfg.archive
         ? '完整部署（含运行环境）'
         : '后端增量（本机构建，只传 dist/assets）';
-  const changesNginx = !cfg.webOnly && !cfg.promoOnly && (cfg.full || !!cfg.archive) && cfg.setupNginx;
+  const changesNginx = !cfg.webOnly && !cfg.promoOnly && !cfg.designOnly && (cfg.full || !!cfg.archive) && cfg.setupNginx;
   console.log(`[deploy-server] 模式: ${modeLabel}  域名: ${cfg.domain || '(不配置)'}  Nginx: ${changesNginx ? '配置' : '不改动'}`);
   if (smtp) console.log(`[deploy-server] SMTP: 复用本机邮件账号 ${smtp.user}`);
   if (cfg.dryRun) {
@@ -911,6 +1005,21 @@ function main() {
     '-o', 'ConnectTimeout=20',
   ];
   const target = `${cfg.user}@${cfg.host}`;
+
+  if (cfg.designOnly) {
+    if (cfg.webOnly || cfg.promoOnly || cfg.full || cfg.archive) {
+      fail('--design-only 不能和 --web-only / --promo-only / --full / --archive 同时使用');
+    }
+    const designArchive = cfg.skipBuild ? newestDesignArchive() : buildDesignPackage();
+    const sizeMb = (fs.statSync(designArchive).size / 1024 / 1024).toFixed(1);
+    console.log(`[deploy-server] 智造设计发布包: ${designArchive} (${sizeMb} MB)`);
+    const remoteDesignArchive = `/tmp/yan-zhi-design-${Date.now()}.tar.gz`;
+    run('scp', [...scpCommon, designArchive, `${target}:${remoteDesignArchive}`]);
+    const script = designRemoteScript(cfg, remoteDesignArchive);
+    run('ssh', [...sshCommon, target, 'bash -s'], { input: script, stdio: ['pipe', 'inherit', 'inherit'] });
+    console.log(`[deploy-server] 智造设计完成${cfg.domain ? `: https://${cfg.domain}/design/` : ''}`);
+    return;
+  }
 
   if (cfg.promoOnly) {
     if (cfg.webOnly) fail('--promo-only 不能和 --web-only 同时使用');
@@ -968,7 +1077,17 @@ function main() {
   console.log(`[deploy-server] 完成${cfg.domain && cfg.setupNginx ? `: https://${cfg.domain}` : ''}`);
 }
 
-module.exports = { parseArgs, readConfig, readLocalGmailSmtp, remoteScript, serverRemoteScript, webRemoteScript, promoRemoteScript, shq };
+module.exports = {
+  parseArgs,
+  readConfig,
+  readLocalGmailSmtp,
+  remoteScript,
+  serverRemoteScript,
+  webRemoteScript,
+  promoRemoteScript,
+  designRemoteScript,
+  shq,
+};
 
 if (require.main === module) {
   try {

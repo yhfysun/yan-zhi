@@ -190,8 +190,11 @@ const LOCAL_FLAVOR = String(process.env.YZ_LOCAL_FLAVOR || '').trim().toLowerCas
 const ARTIFACT_NAME_ARGS = [];
 if (!isShellBuild && (LOCAL_FLAVOR === 'personal' || LOCAL_FLAVOR === 'enterprise')) {
   const localSuffix = LOCAL_FLAVOR === 'personal' ? 'local-personal' : 'local-enterprise';
+  const artifactName = `yan-zhi-Setup-\${version}-\${arch}-${localSuffix}.\${ext}`;
   ARTIFACT_NAME_ARGS.push(
-    `--config.artifactName=yan-zhi-Setup-\${version}-\${arch}-${localSuffix}.\${ext}`,
+    `--config.artifactName=${artifactName}`,
+    // full.yml 在 nsis 段也有 artifactName，会覆盖顶层配置；两处一起传才能生效。
+    `--config.nsis.artifactName=${artifactName}`,
   );
 }
 

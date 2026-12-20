@@ -1,6 +1,14 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parseArgs, remoteScript, serverRemoteScript, webRemoteScript, promoRemoteScript, shq } = require('../deploy-server.cjs');
+const {
+  parseArgs,
+  remoteScript,
+  serverRemoteScript,
+  webRemoteScript,
+  promoRemoteScript,
+  designRemoteScript,
+  shq,
+} = require('../deploy-server.cjs');
 
 const opts = {
   host: '203.0.113.10',
@@ -74,6 +82,21 @@ test('--promo-only 走静态直传，不构建也不重启后端', () => {
   assert.match(script, /mv "\$STAGE" "\$WEB_PROMO"/);
   assert.match(script, /trap rollback EXIT/);
   assert.match(script, /curl -fsS --max-time 8 http:\/\/127\.0\.0\.1:3001\/promo\//);
+  assert.doesNotMatch(script, /systemctl/);
+  assert.doesNotMatch(script, /nginx/);
+});
+
+test('--design-only 只发布智造设计独立前端，失败回滚并验证静态资源', () => {
+  const parsed = parseArgs(['--design-only'], opts);
+  assert.equal(parsed.designOnly, true);
+  const script = designRemoteScript(opts, '/tmp/yan-zhi-design.tar.gz');
+  assert.match(script, /WEB_DESIGN="\$CURRENT\/web\/design"/);
+  assert.match(script, /grep -Fq '\/design\/assets\/'/);
+  assert.match(script, /mv "\$STAGE" "\$WEB_DESIGN"/);
+  assert.match(script, /mv "\$BACKUP" "\$WEB_DESIGN"/);
+  assert.match(script, /trap rollback EXIT/);
+  assert.match(script, /http:\/\/127\.0\.0\.1:3001\/design\//);
+  assert.match(script, /design-studio\/asset-manifest\.json/);
   assert.doesNotMatch(script, /systemctl/);
   assert.doesNotMatch(script, /nginx/);
 });

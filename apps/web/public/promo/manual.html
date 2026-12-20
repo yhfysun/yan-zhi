@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       name="description"
-      content="言智使用手册：版本选择、五条产品线、安全边界、17 个模式、开发与媒体工作流、运维、备份和故障排查。"
+      content="言智使用手册：版本选择、五条产品线、安全边界、20 个模式、开发与媒体工作流、运维、备份和故障排查。"
     />
     <meta name="theme-color" content="#14201d" />
     <title>使用手册 · 言智</title>
@@ -24,7 +24,7 @@
         <a href="/promo/">首页</a>
         <a href="#versions">版本</a>
         <a href="#security">安全权限</a>
-        <a href="#modes">17 模式</a>
+        <a href="#modes">20 模式</a>
         <a href="#workflows">操作指南</a>
         <a href="#ops">运维</a>
         <a href="#troubleshooting">排障</a>
@@ -44,14 +44,14 @@
       <section class="manual-hero">
         <div class="manual-hero-inner">
           <div>
-            <p class="kicker">言智使用手册 · 2026-12-19</p>
+            <p class="kicker">言智使用手册 · 2026-12-20</p>
             <h1>从选版本，到把任务放对执行位置</h1>
-            <p>这份手册覆盖本地完整桌面、网络版浏览器客户端、网络版 Windows 客户端、Android、授权分档、17 个模式、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
+            <p>这份手册覆盖本地完整桌面、网络版浏览器客户端、网络版 Windows 客户端、Android、授权分档、20 个模式、开发与媒体工作流、运维安全边界、数据备份和常见故障。</p>
             <a class="manual-back" href="/promo/">返回产品介绍与下载</a>
           </div>
           <dl class="manual-hero-meta">
             <div><dt>适用版本</dt><dd>0.1.1</dd></div>
-            <div><dt>桌面模式</dt><dd>17 个</dd></div>
+            <div><dt>桌面模式</dt><dd>20 个</dd></div>
             <div><dt>移动模式</dt><dd>6 个</dd></div>
             <div><dt>网络边界</dt><dd>不执行宿主机命令</dd></div>
           </dl>
@@ -71,7 +71,7 @@
             <a class="toc-sub" href="#readonly">网络版只读</a>
             <a class="toc-sub" href="#client">客户端授权</a>
             <a class="toc-sub" href="#disabled">当前禁用能力</a>
-            <a href="#modes">5. 17 个模式</a>
+            <a href="#modes">5. 20 个模式</a>
             <a href="#dev">6. 开发模式</a>
             <a href="#clip">7. 剪辑与多媒体工作室</a>
             <a href="#career">8. 求职工作台</a>
@@ -158,7 +158,7 @@
                 <tbody>
                   <tr><th>Lite 精简档</th><td>办公</td><td>只保留办公与基础任务</td></tr>
                   <tr><th>Basic 基础档</th><td>办公、工作流、开发、自动化</td><td>覆盖办公、流程、开发与固定自动化</td></tr>
-                  <tr><th>Pro 高级档</th><td>全部 17 个模式</td><td>开放媒体、导演、设计、安全、求职、游戏等专业工作台</td></tr>
+                  <tr><th>Pro 高级档</th><td>全部 20 个模式</td><td>开放媒体、导演、设计、数控、电子、带货视频、安全、求职、游戏等专业工作台</td></tr>
                 </tbody>
               </table>
             </div>
@@ -343,7 +343,10 @@
                   <tr><th>自动化</th><td>录制、脚本、试跑与运行记录</td><td>支持</td><td>控制面</td><td>浏览器、桌面、文件步骤由客户端执行</td></tr>
                   <tr><th>剪辑</th><td>工程、字幕、音频、特效与成片</td><td>支持</td><td>不跑服务器媒体进程</td><td>标准链路由客户端执行</td></tr>
                   <tr><th>多媒体工作室</th><td>短剧、口播、图片、音频、视频、分镜、3D 预演与审片</td><td>支持</td><td>控制面</td><td>媒体与生成产物由客户端执行</td></tr>
-                  <tr><th>智造设计</th><td>空间、机械、PBR、3D 与工程图</td><td>支持</td><td>控制面</td><td>产物经客户端</td></tr>
+                  <tr><th>智造设计</th><td>住宅平面、3D 看房、可编辑线稿与提示词 JSON；<a href="/design/">免登录独立网页</a></td><td>支持</td><td>独立网页可本地编辑；控制面能力需企业账号</td><td>产物经客户端</td></tr>
+                  <tr><th>数控工作室</th><td>3D 打印建模、打印前检查、估算与 STL</td><td>支持</td><td>禁用</td><td>当前以完整桌面为主</td></tr>
+                  <tr><th>电子工坊</th><td>电路打板、机器人结构、BOM 与固件草稿</td><td>支持</td><td>禁用</td><td>当前以完整桌面为主</td></tr>
+                  <tr><th>带货视频</th><td>商品图、脚本闸门、免费快剪、AI 成片与文案</td><td>支持</td><td>禁用</td><td>当前以完整桌面为主</td></tr>
                   <tr><th>小说</th><td>作品、章节、设定、记忆与稿件</td><td>支持</td><td>控制面</td><td>本地稿件经客户端</td></tr>
                   <tr><th>运维</th><td>SSH、Docker、数据库、SFTP、Runbook</td><td>支持</td><td>支持显式远程连接</td><td>支持显式远程连接</td></tr>
                   <tr><th>安全</th><td>侦察、扫描、审计与证据</td><td>支持</td><td>宿主机类能力禁用</td><td>当前以完整桌面为主</td></tr>

@@ -62,6 +62,7 @@ test('本地个人版与企业版统一为单一客户端身份，仅下载文�
   assert.match(ELECTRON_BUILD, /YZ_LOCAL_FLAVOR/);
   assert.match(ELECTRON_BUILD, /local-personal/);
   assert.match(ELECTRON_BUILD, /local-enterprise/);
+  assert.match(ELECTRON_BUILD, /--config\.nsis\.artifactName=/);
   // promo 下载链必须与统一后的产物名一致。
   assert.match(PROMO, /\/downloads\/yan-zhi-Setup-0\.1\.1-x64-local-personal\.exe/);
   assert.match(PROMO, /\/downloads\/yan-zhi-Setup-0\.1\.1-x64-local-enterprise\.exe/);
