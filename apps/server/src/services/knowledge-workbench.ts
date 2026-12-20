@@ -13,7 +13,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import { db } from '../db.js';
 import { KB_CAPTURE_DDL, KB_COMPILE_DDL, KB_AUDIT_DDL } from '@yan-zhi/core';
-import { addKnowledgeDoc, getKnowledgeBase } from './kb.js';
+import { addKnowledgeDoc, getKnowledgeBase, resolveDocSourceUrl } from './kb.js';
 
 let schemaReady = false;
 
@@ -244,9 +244,14 @@ export function getKnowledgePage(userId: string, pageId: string): { page: KbPage
   const page = db.prepare('SELECT * FROM knowledge_page WHERE id = ?').get(pageId) as any;
   if (!page) throw new Error('知识页不存在');
   getKnowledgeBase(userId, page.base_id);
-  const citations = db.prepare(
-    'SELECT id, claim_id, source_doc_id, source_version, chunk_id, quote, quote_hash, created_at FROM knowledge_citation WHERE page_id = ? ORDER BY created_at ASC',
-  ).all(pageId);
+  const rows = db.prepare(
+    `SELECT c.id, c.claim_id, c.source_doc_id, c.source_version, c.chunk_id, c.quote, c.quote_hash, c.created_at,
+            d.source_path AS doc_source_path, d.metadata_json AS doc_meta
+       FROM knowledge_citation c
+       LEFT JOIN knowledge_doc d ON d.id = c.source_doc_id
+      WHERE c.page_id = ? ORDER BY c.created_at ASC`,
+  ).all(pageId) as any[];
+  const citations = rows.map((r) => ({ ...r, sourceUrl: resolveDocSourceUrl({ source_path: r.doc_source_path, metadata_json: r.doc_meta }) }));
   return { page, citations };
 }
 

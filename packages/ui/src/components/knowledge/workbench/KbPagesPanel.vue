@@ -67,6 +67,12 @@
             <div v-for="c in citations" :key="c.id" class="kb-cite-item">
               <span class="kb-cite-quote">“{{ c.quote }}”</span>
               <span class="kb-cite-meta">v{{ c.source_version }} · {{ c.quote_hash.slice(0, 18) }}…</span>
+              <a
+                v-if="c.sourceUrl"
+                class="kb-cite-link"
+                :title="c.sourceUrl"
+                @click.prevent="openCiteUrl(c.sourceUrl)"
+              >↗ 原文</a>
             </div>
           </div>
         </template>
@@ -117,6 +123,13 @@ const editing = ref(false);
 const saving = ref(false);
 const draftTitle = ref('');
 const draftContent = ref('');
+
+function openCiteUrl(url: string): void {
+  const w = window as any;
+  if (w.electronAPI?.shell?.openExternal) { w.electronAPI.shell.openExternal(url); return; }
+  if (w.open) { w.open(url, '_blank', 'noopener,noreferrer'); return; }
+  ElMessage.warning('无法自动打开，请手动访问：' + url);
+}
 
 function startEdit(): void {
   if (!current.value) return;
@@ -245,6 +258,8 @@ async function doReject(p: ProposalLite) {
 .kb-page-reader-path { font-size: 11px; color: var(--el-text-color-secondary); }
 .kb-page-reader-body { flex: 1 1 auto; overflow-y: auto; margin: 0; padding: 12px; font-size: 13px; line-height: 1.7; white-space: pre-wrap; font-family: inherit; }
 .kb-page-citations { border-top: 1px solid var(--el-border-color-lighter); padding: 8px 12px; max-height: 160px; overflow-y: auto; }
+.kb-cite-link { margin-left: 6px; color: var(--el-color-primary); cursor: pointer; font-size: 12px; text-decoration: none; }
+.kb-cite-link:hover { text-decoration: underline; }
 .kb-cite-item { display: flex; flex-direction: column; gap: 2px; padding: 4px 0; }
 .kb-cite-quote { font-size: 12px; }
 .kb-cite-meta { font-size: 11px; color: var(--el-text-color-secondary); }

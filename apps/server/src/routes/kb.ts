@@ -35,6 +35,7 @@ import {
   revectorizeKnowledgeDoc,
   getRevectorizeStatus,
 } from '../services/kb.js';
+import { ingestChaptersToKb } from '../learning/book-knowledge-ingest.js';
 import {
   listEmbeddingModels,
   getEmbeddingConfig,
@@ -239,6 +240,34 @@ router.post('/:id/documents', async (req: Request, res: Response) => {
       modelId: typeof (req.body || {}).graphExtractModelId === 'string' ? req.body.graphExtractModelId : undefined,
     }).catch(() => undefined);
     res.json({ data });
+  } catch (e: unknown) {
+    handleError(res, e);
+  }
+});
+
+// POST /api/kb/:id/book-import —— 公版书/学习库章节批量入库（接入向量 RAG，复用 P1 切分 + P2 出处 URL）。
+// body: { bookName, maxChapters?, chapters: [{ title, url, content: string | string[] }] }
+//   章节正文由前端（已抓取的库内章节）带上，服务端不再联网；每章一文档、结构化切块、后台向量化。
+router.post('/:id/book-import', async (req: Request, res: Response) => {
+  try {
+    const b = req.body || {};
+    const chapters = Array.isArray(b.chapters) ? b.chapters : [];
+    if (!chapters.length) return res.status(400).json({ error: 'chapters 不能为空' });
+    if (!String(b.bookName || '').trim()) return res.status(400).json({ error: 'bookName 必填' });
+    const r = await ingestChaptersToKb({
+      userId: req.user!.userId,
+      baseId: req.params.id,
+      bookName: String(b.bookName),
+      maxChapters: Number(b.maxChapters) || undefined,
+      chapters: chapters.map((c: any) => ({ title: String(c?.title || ''), url: String(c?.url || '') })),
+      readChapter: async (ch) => {
+        const src = chapters.find((c: any) => String(c?.title || '') === ch.title) || chapters[0];
+        const raw = src?.content;
+        const paragraphs = Array.isArray(raw) ? raw.map((p: unknown) => String(p)) : [String(raw ?? '')];
+        return { title: ch.title, paragraphs };
+      },
+    });
+    res.json({ data: r });
   } catch (e: unknown) {
     handleError(res, e);
   }

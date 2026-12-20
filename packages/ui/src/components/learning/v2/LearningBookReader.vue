@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
-  BookOpen, ChevronLeft, ChevronRight, Languages, List, LoaderCircle, NotebookText,
+  BookOpen, ChevronLeft, ChevronRight, Languages, Library, List, LoaderCircle, NotebookText,
   RotateCcw, SlidersHorizontal, X,
 } from 'lucide-vue-next';
 import type { LearningV2ReaderBook, StoryLibraryBookSnapshot } from '@yan-zhi/shared';
 import { BUILTIN_BOOK_LOADERS, type BuiltinBookAsset } from '../../../assets/learning-library/book-assets.generated';
 import { api } from '../../../api/client';
+import { ElMessage } from 'element-plus';
 import type { ImportedBookChapter } from './library-import';
 import {
   getImportedBook,
@@ -48,6 +49,75 @@ const chapterError = ref('');
 let restoreScrollRatio = 0;
 let bodyOverflow = '';
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+
+// 加入知识库（接入向量 RAG）
+const kbPickerOpen = ref(false);
+const kbList = ref<Array<{ id: string; name: string }>>([]);
+const selectedKbId = ref('');
+const kbLoading = ref(false);
+const kbImporting = ref(false);
+const kbImportNote = ref('');
+
+async function openKbPicker() {
+  kbPickerOpen.value = true;
+  kbImportNote.value = '';
+  kbLoading.value = true;
+  try {
+    const res = await api.get<Array<{ id: string; name: string }>>('/kb');
+    if ('error' in res) throw new Error(res.error);
+    kbList.value = (res.data || []).map((b) => ({ id: b.id, name: b.name })).filter((b) => b.id);
+    if (!selectedKbId.value) selectedKbId.value = kbList.value[0]?.id || '';
+  } catch (e) {
+    ElMessage.error(e instanceof Error ? e.message : '知识库列表加载失败');
+  } finally {
+    kbLoading.value = false;
+  }
+}
+
+// source 书走服务端整本导入；内置/导入/发布版本地已有正文，直接带内容导入
+function localKbChapters(): Array<{ title: string; url?: string; content: string[] }> {
+  return chapters.value
+    .filter((c) => (c.paragraphs || []).length)
+    .map((c) => ({ title: c.title, url: c.url || '', content: c.paragraphs }));
+}
+
+async function confirmKbImport() {
+  if (!selectedKbId.value) { ElMessage.warning('请选择一个知识库'); return; }
+  kbImporting.value = true;
+  kbImportNote.value = '正在导入，稍候…';
+  try {
+    let res: { error?: string; data?: { docCount: number; skipped?: number } };
+    if (props.book.readingMode === 'source' && props.book.source) {
+      res = await api.post('/learning/library/source/import-kb', {
+        baseId: selectedKbId.value,
+        ...(props.book.source.provider
+          ? { sourceId: props.book.source.id }
+          : { source: props.book.source }),
+        book: {
+          title: props.book.title,
+          author: props.book.author,
+          bookUrl: props.book.bookUrl,
+          contentUrl: props.book.contentUrl,
+          description: '',
+        },
+        maxChapters: 120,
+      });
+    } else {
+      const chaps = localKbChapters();
+      if (!chaps.length) throw new Error('还没有可导入的正文，请先翻到有内容的章节');
+      res = await api.post(`/kb/${selectedKbId.value}/book-import`, { bookName: props.book.title, chapters: chaps });
+    }
+    if ('error' in res && res.error) throw new Error(res.error);
+    const n = res.data?.docCount ?? 0;
+    kbImportNote.value = `已导入 ${n} 章到知识库${res.data?.skipped ? `（跳过 ${res.data.skipped} 空章）` : ''}，可在知识库中提问/检索。`;
+    ElMessage.success(`《${props.book.title}》已导入知识库 ${n} 章`);
+  } catch (e) {
+    kbImportNote.value = '';
+    ElMessage.error(e instanceof Error ? e.message : '导入知识库失败');
+  } finally {
+    kbImporting.value = false;
+  }
+}
 
 const usesExternalReader = computed(() =>
   props.book.readingMode === 'external' || props.book.readingMode === 'platform',
@@ -465,6 +535,9 @@ onBeforeUnmount(() => {
             <LoaderCircle v-if="translationLoading" class="lbr-spin" :size="17" />
             <Languages v-else :size="17" /><span>中文</span>
           </button>
+          <button type="button" aria-label="加入知识库" @click="openKbPicker">
+            <Library :size="17" /><span>加入知识库</span>
+          </button>
         </template>
         <button type="button" aria-label="关闭阅读器" @click="closeReader"><X :size="18" /></button>
       </div>
@@ -670,7 +743,24 @@ onBeforeUnmount(() => {
         </button>
       </div>
     </aside>
+
+    <el-dialog v-model="kbPickerOpen" title="加入知识库问答" width="440px" append-to>
+      <p class="lbr-kb-hint">把《{{ book.title }}》的章节导入知识库，之后可在知识库里对它做语义检索与带出处问答。</p>
+      <el-select v-model="selectedKbId" placeholder="选择目标知识库" :loading="kbLoading" style="width: 100%">
+        <el-option v-for="kb in kbList" :key="kb.id" :label="kb.name" :value="kb.id" />
+      </el-select>
+      <p v-if="!kbLoading && !kbList.length" class="lbr-kb-hint">还没有知识库，请先到「知识」页新建一个。</p>
+      <p v-if="kbImportNote" class="lbr-kb-note">{{ kbImportNote }}</p>
+      <template #footer>
+        <el-button @click="kbPickerOpen = false">关闭</el-button>
+        <el-button type="primary" :loading="kbImporting" :disabled="!selectedKbId" @click="confirmKbImport">开始导入</el-button>
+      </template>
+    </el-dialog>
   </section>
 </template>
 
 <style scoped src="./learning-book-reader.css"></style>
+<style scoped>
+.lbr-kb-hint { margin: 0 0 10px; font-size: 12.5px; line-height: 1.6; color: var(--color-text-secondary, #888); }
+.lbr-kb-note { margin: 10px 0 0; font-size: 12.5px; line-height: 1.6; color: var(--el-color-primary); }
+</style>

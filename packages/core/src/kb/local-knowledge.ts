@@ -79,28 +79,56 @@ function vecToBytes(v: number[] | null): Uint8Array | null {
   return new Uint8Array(new Float32Array(v).buffer);
 }
 
-// ── 切块（与服务端 kb.ts 一致：按段落 1200 字符 + 120 overlap）──
+// ── 切块（跨包镜像 apps/server/src/services/kb-chunk.ts：结构优先、长度为兜底。
+//    代码块整体不拆 / 标题成边界 / 超长纯文本带 overlap 滑窗硬切。改了必须两端同步。）──
 function chunkText(text: string, maxLength = 1200, overlap = 120): string[] {
-  if (!text.trim()) return [];
+  if (!text || !text.trim()) return [];
   const normalized = text.replace(/\r\n/g, '\n');
-  const paragraphs = normalized.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
+  const segments = splitIntoSegments(normalized);
   const chunks: string[] = [];
   let buffer = '';
-  for (const paragraph of paragraphs) {
-    if ((buffer + '\n' + paragraph).length > maxLength && buffer) {
+  const flush = () => { if (buffer.trim()) chunks.push(buffer.trim()); buffer = ''; };
+  for (const seg of segments) {
+    if (seg.atomic) { flush(); chunks.push(seg.text.trim()); continue; }
+    if (buffer && (buffer + '\n\n' + seg.text).length > maxLength) {
       chunks.push(buffer.trim());
-      buffer = buffer.slice(-overlap) + '\n' + paragraph;
+      buffer = buffer.slice(-overlap) + '\n\n' + seg.text;
     } else {
-      buffer = buffer ? `${buffer}\n${paragraph}` : paragraph;
+      buffer = buffer ? `${buffer}\n\n${seg.text}` : seg.text;
     }
     while (buffer.length > maxLength) {
-      const cut = buffer.slice(0, maxLength);
-      chunks.push(cut.trim());
+      chunks.push(buffer.slice(0, maxLength).trim());
       buffer = buffer.slice(Math.max(0, maxLength - overlap));
     }
   }
-  if (buffer.trim()) chunks.push(buffer.trim());
+  flush();
   return chunks;
+}
+type Segment = { text: string; atomic: boolean };
+function splitIntoSegments(text: string): Segment[] {
+  const FENCE = /^\s*(```|~~~)/;
+  const HEADING = /^#{1,6}\s/;
+  const lines = text.split('\n');
+  const out: Segment[] = [];
+  let cur: string[] = [];
+  const flushCur = () => { const t = cur.join('\n').trim(); if (t) out.push({ text: t, atomic: false }); cur = []; };
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (FENCE.test(line)) {
+      flushCur();
+      const code: string[] = [line];
+      i++;
+      while (i < lines.length) { code.push(lines[i]); if (FENCE.test(lines[i])) { i++; break; } i++; }
+      out.push({ text: code.join('\n'), atomic: true });
+      continue;
+    }
+    if (HEADING.test(line)) { flushCur(); cur.push(line); i++; continue; }
+    if (line.trim() === '') { flushCur(); i++; continue; }
+    cur.push(line); i++;
+  }
+  flushCur();
+  return out;
 }
 
 // ── CRUD ──

@@ -15,6 +15,7 @@
 import { db } from '../db.js';
 import { ensureKnowledgeWorkbenchSchema } from './knowledge-workbench.js';
 import { quoteHashOf } from './knowledge-compile.js';
+import { resolveDocSourceUrl } from './kb.js';
 
 export interface QaRunnerDeps {
   runQaAgent: (input: { question: string; context: string }) => Promise<string>;
@@ -28,6 +29,8 @@ export interface QaCitation {
   sourceDocId: string;
   sourceVersion: number;
   quote: string;
+  /** 原文地址：由系统从 knowledge_doc 元数据补全（非模型生成），供前端可点对照。 */
+  sourceUrl?: string | null;
 }
 
 export interface QaAnswer {
@@ -111,6 +114,7 @@ export function buildQaContext(baseId: string, question: string): string {
     '## 硬性要求',
     '- answer 里的事实必须出现在 facts 并有 citation 支撑；库里没有的明确写进 gaps，禁止编造。',
     '- quote 必须逐字摘自相关知识页引用的原文（原文可在 citations 表回查）。',
+    '- 引用**不要自己写 URL**：原文地址由系统按来源元数据补全，你只需给 sourceDocId + 逐字 quote。',
     '- 你是只读问答员：不能写入知识页，保存答案走提案流程。',
   ].join('\n');
 }
@@ -128,17 +132,18 @@ export function validateQaCitations(answer: QaAnswer): ValidatedQaAnswer {
   const valid: Array<QaCitation & { quoteHash: string }> = [];
   const invalid: Array<QaCitation & { reason: string }> = [];
   for (const c of answer.citations) {
-    const doc = db.prepare('SELECT id FROM knowledge_doc WHERE id = ?').get(c.sourceDocId) as any;
+    const doc = db.prepare('SELECT id, source_path, metadata_json FROM knowledge_doc WHERE id = ?').get(c.sourceDocId) as any;
     if (!doc) { invalid.push({ ...c, reason: '来源文档不存在' }); continue; }
+    const sourceUrl = resolveDocSourceUrl(doc);
     const ver = db.prepare(
       'SELECT raw_content FROM knowledge_source_version WHERE doc_id = ? AND version = ?',
     ).get(c.sourceDocId, c.sourceVersion) as any;
-    if (!ver) { invalid.push({ ...c, reason: '来源版本不存在' }); continue; }
+    if (!ver) { invalid.push({ ...c, sourceUrl, reason: '来源版本不存在' }); continue; }
     if (!normalizeWhitespace(String(ver.raw_content || '')).includes(normalizeWhitespace(c.quote))) {
-      invalid.push({ ...c, reason: '原句无法在原文中回查' });
+      invalid.push({ ...c, sourceUrl, reason: '原句无法在原文中回查' });
       continue;
     }
-    valid.push({ ...c, quoteHash: quoteHashOf(c.quote) });
+    valid.push({ ...c, sourceUrl, quoteHash: quoteHashOf(c.quote) });
   }
   return { answer, citations: valid, invalidCitations: invalid };
 }

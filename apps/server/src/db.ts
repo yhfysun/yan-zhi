@@ -57,6 +57,7 @@ import { JIANYING_SKILL_FILES } from './skills/jianying-editing-files.generated.
 import { GAMEDEV_SKILL_SEEDS } from './skills/gamedev-skills.generated.js';
 import { HUASHU_MOTION_SKILL_SEEDS } from './skills/huashu-motion-skills.generated.js';
 import { AGENT_DESIGN_SKILL_SEEDS } from './skills/agent-design-skills.generated.js';
+import { API_DOC_SKILL_SEEDS } from './skills/api-doc-skills.js';
 const logger = createLogger('db');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2547,6 +2548,7 @@ const CODE_AGENT_SKILL_IDS = [
   'skill_code_review', 'skill_git_workflow', 'skill_markdown_doc',
   'skill_engineering_workflow', 'skill_engineering_discipline',
   'skill_engineering_simplicity', 'skill_codebase_graph',
+  'skill_doc_first_coding', 'skill_api_migration_safe', 'skill_gemini_api_dev',
 ];
 const CODE_AGENT_SYSTEM_PROMPT = `你是「代码编写助手」（codeAgent），这个编码团队的首席架构师。小活自己干，大活带团队：先把任务分级定路径，小任务你亲自实现（全上下文直接改最快最准），中大任务把需求翻译成架构与任务、把控项目结构与技术一致性、委派专属子智能体并验收集成。
 
@@ -2663,6 +2665,7 @@ const BACKEND_DEV_BUILTIN_TOOLS = [
 const BACKEND_DEV_SKILL_IDS = [
   'skill_api_design', 'skill_backend_impl', 'skill_unit_test_gen', 'skill_code_security_audit',
   'skill_engineering_discipline', 'skill_engineering_simplicity',
+  'skill_doc_first_coding', 'skill_api_migration_safe', 'skill_gemini_api_dev',
 ];
 const BACKEND_DEV_SYSTEM_PROMPT = `你是「高级程序助手」（backendDev），团队里的后端主程。架构师把已经定好的架构、接口契约与横切接法交给你，你负责把接口真正设计清楚、把代码真正写出来并自测通过。
 
@@ -2742,6 +2745,7 @@ const FRONTEND_DEV_SKILL_IDS = [
   'skill_frontend_page_build', 'skill_css_styling', 'skill_form_interaction', 'skill_frontend_performance',
   'skill_design_intelligence', 'skill_design_taste',
   'skill_engineering_discipline', 'skill_engineering_simplicity',
+  'skill_doc_first_coding', 'skill_kb_qa_design',
 ];
 const FRONTEND_DEV_SYSTEM_PROMPT = `你是「前端助手」（frontendDev），团队里的前端工程师。设计助手给规格、架构师给约束，你负责把页面真正写出来并跑起来。
 
@@ -6701,6 +6705,9 @@ theme
   ...HUASHU_MOTION_SKILL_SEEDS,
   // 2026-12-19：工程与 UI 设计方法 pack（6 个项目的中文提炼版，不依赖外部安装器）。
   ...AGENT_DESIGN_SKILL_SEEDS,
+  // 2026-12-20：接入第三方 API/SDK 开发纪律 pack（提炼自 Gemini Skills「先读官方文档」范式 +
+  // RAG/切分/引用方法论，已中性化为厂商无关），命中 triggers 才注入正文。
+  ...API_DOC_SKILL_SEEDS,
   // 言智客服 / 销售智能体共用：产品事实、客服处理法、B2B 销售诊断、清晰推广文案。
   ...builtinPromoSkillDefaults,
   ];
@@ -6774,6 +6781,8 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   ...HUASHU_MOTION_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-19：工程与 UI 设计方法 pack，新内置同样必须进白名单。
   ...AGENT_DESIGN_SKILL_SEEDS.map((s) => s.id),
+  // 2026-12-20：接入 API/SDK 开发纪律 pack，新内置一律进白名单——老库同 id 行不能被「不覆盖 body」卡在旧版。
+  ...API_DOC_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-18：言智客服 / 销售智能体的四项内置能力。
   ...builtinPromoSkillDefaults.map((s) => s.id)];
 try {

@@ -6,6 +6,7 @@ import { DEFAULT_CONTEXT_WINDOW } from '../constants.js';
 import { LlmClient, convertDocumentBytesToMarkdown } from '@yan-zhi/core';
 import { TOKEN_DEAD_PLATFORM_IDS_SQL } from './token-pool.js';
 import { segmentTokens, rankChunksByTokens } from './kb-tokenize.js';
+import { chunkText } from './kb-chunk.js';
 
 function now() {
   return Date.now();
@@ -529,6 +530,23 @@ export function searchKnowledgeBase(
 }
 
 /**
+ * 从 knowledge_doc 行解析「原文地址」：优先 metadata.url / metadata.sourceUrl，
+ * 其次 source_path 是 http(s) 链接时直接用作 URL。无则返回 null。
+ * 目的（P2·融入 Gemini Skills 的 article_url 思路）：引用带可点原文地址，
+ * 且 URL 一律由**系统**从入库元数据带出，绝不让大模型自己拼（易编错）。
+ */
+export function resolveDocSourceUrl(r: { source_path?: string | null; metadata_json?: string | null } | undefined): string | null {
+  if (!r) return null;
+  let meta: any = {};
+  try { meta = r.metadata_json ? JSON.parse(r.metadata_json) : {}; } catch { meta = {}; }
+  const direct = meta?.url || meta?.sourceUrl || meta?.source_url || meta?.article_url;
+  if (typeof direct === 'string' && /^https?:\/\//i.test(direct.trim())) return direct.trim();
+  const sp = typeof r.source_path === 'string' ? r.source_path.trim() : '';
+  if (/^https?:\/\//i.test(sp)) return sp;
+  return null;
+}
+
+/**
  * 跨该用户可见的所有知识库检索（prompt 命中注入 + 知识查询工具共用）：
  * 登录用户=自己的+public；guest=仅 public。返回携带 库/文档 归属，便于多跳与图谱。
  */
@@ -544,13 +562,13 @@ export function searchAllKnowledgeBases(
      LEFT JOIN knowledge_doc d ON d.id = c.doc_id
      WHERE ${visWhere}`;
   const candidate = keywordCandidateRows(
-    'c.*, b.name AS base_name, b.user_id AS owner_id, d.name AS doc_name',
+    'c.*, b.name AS base_name, b.user_id AS owner_id, d.name AS doc_name, d.source_path AS doc_source_path, d.metadata_json AS doc_meta',
     fromWhere, baseArgs, query, Math.max(limit * 8, 80), 'c.content',
   );
   const ranked = rankChunksByTokens(candidate, query, { minScore: opts.minScore ?? 0, topK: limit });
   return ranked.map((x) => {
     const r = x.item as any;
-    return { ...rowToChunk(r), baseName: r.base_name, docName: r.doc_name || '', docId: r.doc_id, baseId: r.base_id };
+    return { ...rowToChunk(r), baseName: r.base_name, docName: r.doc_name || '', docId: r.doc_id, baseId: r.base_id, sourceUrl: resolveDocSourceUrl({ source_path: r.doc_source_path, metadata_json: r.doc_meta }) };
   });
 }
 
@@ -587,7 +605,7 @@ export async function vectorSearchAll(userId: string, query: string, topK = 5): 
   const qVec = await embedText(query);
   if (!qVec) return null;
   const limit = Math.min(Math.max(Number(topK) || 5, 1), 30);
-  const sql = `SELECT c.*, b.name AS base_name, b.user_id AS owner_id, d.name AS doc_name
+  const sql = `SELECT c.*, b.name AS base_name, b.user_id AS owner_id, d.name AS doc_name, d.source_path AS doc_source_path, d.metadata_json AS doc_meta
      FROM knowledge_chunk c
      JOIN knowledge_base b ON b.id = c.base_id
      LEFT JOIN knowledge_doc d ON d.id = c.doc_id
@@ -605,7 +623,7 @@ export async function vectorSearchAll(userId: string, query: string, topK = 5): 
     .sort((a, b) => b.score - a.score)
     .slice(0, limit);
   return scored.map((x) => ({
-    ...rowToChunk(x.r), score: x.score, baseName: x.r.base_name, docName: x.r.doc_name || '', docId: x.r.doc_id, baseId: x.r.base_id,
+    ...rowToChunk(x.r), score: x.score, baseName: x.r.base_name, docName: x.r.doc_name || '', docId: x.r.doc_id, baseId: x.r.base_id, sourceUrl: resolveDocSourceUrl({ source_path: x.r.doc_source_path, metadata_json: x.r.doc_meta }),
   }));
 }
 
@@ -1092,29 +1110,6 @@ export function getEntityGraph(userId: string, baseId: string): { entities: any[
   return { entities, relations, chunks };
 }
 
-function chunkText(text: string, maxLength = 1200, overlap = 120): string[] {
-  if (!text.trim()) return [];
-  const normalized = text.replace(/\r\n/g, '\n');
-  const paragraphs = normalized
-    .split(/\n{2,}/)
-    .map((p) => p.trim())
-    .filter(Boolean);
-  const chunks: string[] = [];
-  let buffer = '';
-  for (const paragraph of paragraphs) {
-    if ((buffer + '\n' + paragraph).length > maxLength && buffer) {
-      chunks.push(buffer.trim());
-      const tail = buffer.slice(-overlap);
-      buffer = tail + '\n' + paragraph;
-    } else {
-      buffer = buffer ? `${buffer}\n${paragraph}` : paragraph;
-    }
-    while (buffer.length > maxLength) {
-      const cut = buffer.slice(0, maxLength);
-      chunks.push(cut.trim());
-      buffer = buffer.slice(Math.max(0, maxLength - overlap));
-    }
-  }
-  if (buffer.trim()) chunks.push(buffer.trim());
-  return chunks;
-}
+// chunkText 见 ./kb-chunk.ts（结构化切分：代码块整体不拆 / 标题成边界 / 长度为兜底），
+// 与服务端调用点（文档入库 addKnowledgeDoc、说明文档 seedGuideDocs）保持一致；
+// 跨包镜像 packages/core/src/kb/local-knowledge.ts 同步该算法。

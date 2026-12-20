@@ -38,6 +38,7 @@ import {
   fetchRemoteSourceText,
   type BuiltinSourceInput,
 } from '../learning/book-source-service.js';
+import { ingestChaptersToKb } from '../learning/book-knowledge-ingest.js';
 import type { DrillAnswer } from '../learning/srs.js';
 import { listSystemVoices, pickSystemVoiceByLanguage, systemSpeak } from '../mcp/tts-sapi.js';
 import { getLearningV2BookSources, type LearningV2BookSource } from '@yan-zhi/shared';
@@ -636,6 +637,58 @@ router.post('/library/source/content', async (req, res) => {
     }
     const source = customSourceFromBody(body.source);
     res.json({ data: await bookSourceService.readCustom(source, chapterUrl) });
+  } catch (e) {
+    res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// POST /api/learning/library/source/import-kb —— 把公版书整本（按章节）导入知识库做语义问答。
+// 服务端用 bookSourceService 逐章抓取正文再走 kb 的结构化切分 + 向量化；单章抓取失败跳过不致命。
+// body: { baseId, sourceId? | source, book, maxChapters? }
+router.post('/library/source/import-kb', async (req, res) => {
+  try {
+    const userId = req.user?.userId;
+    if (!userId) { res.status(401).json({ error: '未登录' }); return; }
+    const body = req.body as { baseId?: unknown; sourceId?: unknown; source?: unknown; book?: unknown; maxChapters?: unknown };
+    const baseId = String(body.baseId || '').trim();
+    if (!baseId) { res.status(400).json({ error: '缺少目标知识库 id' }); return; }
+    const book = body.book && typeof body.book === 'object' ? body.book as Record<string, unknown> : {};
+    const bookUrl = String(book.bookUrl || '').trim();
+    if (!bookUrl) { res.status(400).json({ error: '缺少书籍地址' }); return; }
+    const summary = {
+      title: String(book.title || '').trim() || '未命名书籍',
+      author: String(book.author || '').trim() || '佚名',
+      bookUrl,
+      ...(typeof book.contentUrl === 'string' && book.contentUrl.trim() ? { contentUrl: book.contentUrl.trim() } : {}),
+      description: String(book.description || '').trim(),
+    };
+    let openedChapters: Array<{ title: string; url: string }>;
+    let readChapter: (chapterUrl: string) => Promise<{ title: string; paragraphs: string[] }>;
+    const sourceId = String(body.sourceId || '').trim();
+    if (sourceId) {
+      const source = builtInSource(sourceId);
+      if (!source || !source.provider) { res.status(400).json({ error: '内置书源不支持应用内导入' }); return; }
+      const input = builtInInput(source);
+      const opened = await bookSourceService.openBuiltin(input, summary);
+      openedChapters = opened.chapters || [];
+      readChapter = (chapterUrl) => bookSourceService.readBuiltin(input, summary, chapterUrl);
+    } else {
+      const source = customSourceFromBody(body.source);
+      const opened = await bookSourceService.openCustom(source, summary);
+      openedChapters = opened.chapters || [];
+      readChapter = (chapterUrl) => bookSourceService.readCustom(source, chapterUrl);
+    }
+    if (!openedChapters.length) { res.status(422).json({ error: '没有可导入的章节' }); return; }
+    const r = await ingestChaptersToKb({
+      userId, baseId, bookName: summary.title,
+      maxChapters: Number(body.maxChapters) || undefined,
+      chapters: openedChapters.map((c) => ({ title: String(c.title || ''), url: String(c.url || '') })),
+      // 单章抓取失败 → 返回空段落被跳过，不中断整本导入
+      readChapter: async (ch) => {
+        try { return await readChapter(ch.url); } catch { return { title: ch.title, paragraphs: [] }; }
+      },
+    });
+    res.json({ data: r });
   } catch (e) {
     res.status(502).json({ error: e instanceof Error ? e.message : String(e) });
   }
