@@ -55,6 +55,29 @@ export function roundReasoningText(
   return clampText(parts.join('\n\n'), max);
 }
 
+/**
+ * 本轮思考的「尾部窗口」（跑马灯用，**可安全进渲染热路径**）。
+ *
+ * ★ 为什么不复用 roundReasoningText：那个要按步骤拼全文（O(总字数)），本仓明确
+ *   禁止拼串进热路径。跑马灯只需要"最近在想什么"，从后往前找到第一段非空思考、
+ *   截尾部 window 字即可（O(window)），十几万字也不会拖慢渲染。
+ */
+export function roundReasoningTail(
+  round: MessageRound | null | undefined,
+  window = 180,
+): string {
+  if (!round) return '';
+  const w = window > 0 ? window : 180;
+  const own = round.finalAssistant?.reasoningContent;
+  if (own) return own.replace(/\s+/g, ' ').trim().slice(-w);
+  const steps = round.steps ?? [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const r = steps[i]?.reasoningContent;
+    if (r) return r.replace(/\s+/g, ' ').trim().slice(-w);
+  }
+  return '';
+}
+
 function clampText(text: string, max: number): string {
   if (max <= 0 || text.length <= max) return text;
   return `…（本轮思考过长，仅显示最后 ${max} 字；完整内容见过程里各步骤的「推理 N」）\n\n${text.slice(-max)}`;

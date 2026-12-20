@@ -437,6 +437,9 @@
                         @toggle="toggleReasoning('agent-fa-' + vr.ri)"
                       />
                       <div v-if="expandedReasoning['agent-fa-' + vr.ri]" class="reasoning-body">{{ roundReasoningText(vr.round) }}</div>
+                      <!-- 收起态：单行“直播尾部”——只显示最近一句思考、就地更新、不滚动
+                           （2026-12-20 用户：「只有数字在变动没有文字」「不要滚动，动态加载最后一句停住就好」）。 -->
+                      <ThinkTailLine v-else :text="roundReasoningTail(vr.round)" />
                     </div>
                     <template v-if="vr.round.finalAssistant?.content">
                       <div class="msg-content" v-html="renderRoundContent(vr.round.finalAssistant.content)" @click="handleContentClick" @dblclick="handleContentDblClick" @contextmenu="handleContentContextMenu"></div>
@@ -521,7 +524,8 @@
                           @toggle="toggleReasoning('stream-' + vr.ri)"
                         />
                         <div v-if="expandedReasoning['stream-' + vr.ri]" class="reasoning-body">{{ getStreamingReasoning(vr.round, vr.ri) }}</div>
-                        <div v-else class="dtb-peek">{{ reasoningPeek(getStreamingReasoning(vr.round, vr.ri)) }}</div>
+                        <!-- 收起态：实时思考内容单行“直播尾部”，就地刷新最后一句、不滚动。 -->
+                        <ThinkTailLine v-else live :text="getStreamingReasoning(vr.round, vr.ri)" />
                       </div>
                       <!-- 子智能体（call_agent）执行中：此刻主智能体既不产字也不在思考，
                            三点省略号等于「什么都看不到」（2026-10-24 用户实报「不知道在干啥」）。
@@ -947,7 +951,8 @@ import SecFindingsCard from './SecFindingsCard.vue';
 import { parseSecFindings as secFindingsOf } from '../../utils/sec-findings';
 import ChatFileChangeCard from './ChatFileChangeCard.vue';
 import DeepThinkBadge from './DeepThinkBadge.vue';
-import { roundReasoningChars, roundReasoningText } from '../../composables/chat/reasoning-summary';
+import ThinkTailLine from './ThinkTailLine.vue';
+import { roundReasoningChars, roundReasoningText, roundReasoningTail } from '../../composables/chat/reasoning-summary';
 import ChatTaskChangeSummary from './ChatTaskChangeSummary.vue';
 import UserAttachmentList from './UserAttachmentList.vue';
 import ResearchToolStep from './ResearchToolStep.vue';
@@ -1846,19 +1851,8 @@ function isStreamingReasoningShown(round: MessageRound, ri: number): boolean {
 }
 
 /**
- * 流式思考的「跑马灯摘要」：只取最后 140 个字压成一行。
- *
- * ★ 为什么不铺全文：思考正文常常几千字，平铺会把正在生成的回答挤到屏幕外
- *   （用户原话「模型深度思考内容会展示出来？」—— 他看到的就是这种刷屏）。
- *   想看全的点徽标展开，全文仍在 reasoning-body 里。
+ * 流式渲染：正文 markdown + 末尾闪烁光标（跑马灯进行中指示）
  */
-function reasoningPeek(text: string): string {
-  const flat = String(text || '').replace(/\s+/g, ' ').trim();
-  if (!flat) return '';
-  return flat.length > 140 ? `…${flat.slice(-140)}` : flat;
-}
-
-/** 流式渲染：正文 markdown + 末尾闪烁光标（跑马灯进行中指示） */
 function renderStreamingContent(content: string): string {
   return renderAssistantMarkdown(content) + '<span class="streaming-cursor" aria-hidden="true"></span>';
 }
@@ -2340,24 +2334,6 @@ watch(activeNavRound, () => {
 }
 .streaming-reasoning .reasoning-header { color: var(--color-primary); }
 .streaming-reasoning .reasoning-body { color: var(--color-text); }
-/* 「深度思考」徽标下方的实时摘要：单行、右端渐隐（读起来像在滚动播报） */
-.dtb-peek {
-  margin-top: 4px;
-  font-size: 12px;
-  line-height: 1.5;
-  color: var(--color-text-secondary);
-  opacity: 0.85;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  -webkit-mask-image: linear-gradient(90deg, #000 84%, transparent 100%);
-  mask-image: linear-gradient(90deg, #000 84%, transparent 100%);
-  animation: dtbPeekIn 0.35s ease-out;
-}
-@keyframes dtbPeekIn {
-  from { opacity: 0; transform: translateY(2px); }
-  to { opacity: 0.85; transform: none; }
-}
 
 /* 思考过程区域：平滑出现动画 */
 .agent-process-header {

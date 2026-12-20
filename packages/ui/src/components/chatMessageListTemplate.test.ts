@@ -231,7 +231,9 @@ describe('④ 深度思考徽标（WorkBuddy 式）', () => {
 
   it('★ 流式思考正文受展开状态控制（不再整段平铺）', () => {
     expect(TEMPLATE).toMatch(/v-if="expandedReasoning\['stream-'\s*\+\s*vr\.ri\]"\s+class="reasoning-body"/);
-    expect(TEMPLATE).toContain('reasoningPeek');
+    // 收起态：改为单行“直播尾部”，动态刷新最后一句、不滚动（2026-12-20 用户）。
+    expect(SCRIPT).toMatch(/import\s+ThinkTailLine\s+from\s+'\.\/ThinkTailLine\.vue'/);
+    expect(TEMPLATE).toContain('<ThinkTailLine');
   });
 
   it('★ 流式态折叠 key：写端前缀集合 === 读端前缀集合（含新增的 stream-）', () => {
