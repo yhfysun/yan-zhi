@@ -162,6 +162,25 @@ function optionsJson(input: CreateInput): string {
 }
 
 /**
+ * 内置数据（项目库 / 内置本体）应归属的「真实 owner」用户 id。
+ *
+ * ★ 为什么不是恒为 'guest'：登录态（multi）下历史与运行时真实用户是
+ *   `user-yanzhipower-default`，硬编码 'guest' 会让内置项目库/本体落到 guest，
+ *   登录用户看不到（与 db.ts 预置内置 skill 的 owner 解析同一口径、同一翻车教训）。
+ *   个人版 / guest 模式下不存在非 guest 用户，回落 'guest'，行为不变。
+ * 复用 db.ts 里 `builtinSkillOwnerId` 的查询：优先默认管理员，其次最早的真实用户。
+ */
+export function resolveBuiltinOwnerId(): string {
+  const owner = db.prepare(
+    `SELECT id FROM user
+      WHERE id <> 'guest'
+      ORDER BY CASE WHEN id = 'user-yanzhipower-default' THEN 0 ELSE 1 END, created_at ASC
+      LIMIT 1`,
+  ).get() as { id?: string } | undefined;
+  return owner?.id || 'guest';
+}
+
+/**
  * 内置项目库数据源：每个用户**只应有一条**。
  * 历史遗留：早期以 `ds_project_guest` 建过一条，切多用户后按确定性 id `ds_project_<uid>` 又建一条，
  * 名称让位出现"言智项目库 2"，且代码默认解析到空的那条。这里做**幂等归一**：
@@ -176,8 +195,15 @@ export function ensureProjectDataSource(userId: string): string {
   ).all(userId) as Array<{ id: string; name: string; created_at: number }>;
 
   if (!rows.length) {
-    const id = `ds_project_${userId}`;
     const now = Date.now();
+    // 确定性 id 可能被历史漂移占用：早期以 `ds_project_guest` 建过行、之后该行的 user_id
+    // 被改写成真实默认用户（如 user-yanzhipower-default）。此时本函数的 SELECT（按 user_id+
+    // builtin+type 过滤）查不到它，却会在 INSERT 同一确定性 id 时撞 `data_source.id` 主键，
+    // 表现为每次重启报一次 `UNIQUE constraint failed: data_source.id`。
+    // 撞车时退化为随机 id：保证本用户仍拿到自己的内置项目库，且**绝不去改写别人的行**。
+    const deterministicId = `ds_project_${userId}`;
+    const idTaken = db.prepare('SELECT 1 FROM data_source WHERE id = ?').get(deterministicId);
+    const id = idTaken ? `ds_project_${uuid().slice(0, 12)}` : deterministicId;
     db.prepare(
       `INSERT INTO data_source
          (id, user_id, name, type, readonly, allow_write, builtin, status, created_at, updated_at)

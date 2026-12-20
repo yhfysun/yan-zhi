@@ -266,6 +266,24 @@ CREATE TABLE IF NOT EXISTS workcell_review_batch (
 CREATE INDEX IF NOT EXISTS idx_workcell_review_batch_cell
   ON workcell_review_batch(workcell_id, created_at DESC);`;
 
+/**
+ * code_workcell 增量列迁移 —— **单一来源**，服务端 / 客户端共用。
+ *
+ * ★ 为什么必须「先补列、再执行整段 DDL」：WORKCELL_DDL 末尾按 `agent_job_id` 建索引
+ *   （idx_workcell_agent_job），而旧库里已存在的 code_workcell 表 `CREATE TABLE IF NOT EXISTS`
+ *   不会补新列，于是 CREATE INDEX 会在启动期直接抛 `no such column: agent_job_id`。
+ *   服务端 workcell-manager.ensureWorkcellSchema 早已按此口径处理；客户端 initSchema 过去漏了，
+ *   经 `db:exec` 透传时报同样的错。两处共用本数组，杜绝再次分叉。
+ */
+export const WORKCELL_MIGRATIONS: string[] = [
+  'ALTER TABLE code_workcell ADD COLUMN agent_job_id TEXT',
+  'ALTER TABLE code_workcell ADD COLUMN runtime_node_id TEXT',
+  "ALTER TABLE code_workcell ADD COLUMN execution_scope TEXT NOT NULL DEFAULT 'local'",
+  'ALTER TABLE code_workcell ADD COLUMN head_revision TEXT',
+  'ALTER TABLE code_workcell ADD COLUMN diff_summary_json TEXT',
+  'ALTER TABLE code_workcell ADD COLUMN runtime_env_json TEXT',
+];
+
 export const TASK_EVIDENCE_DDL = `CREATE TABLE IF NOT EXISTS task_evidence (
   id           TEXT PRIMARY KEY,
   task_id      TEXT NOT NULL,
@@ -949,6 +967,12 @@ CREATE VIRTUAL TABLE IF NOT EXISTS memory_vec USING vec0(
 
 /** 初始化所有表 */
 export async function initSchema(execFn: (sql: string) => Promise<void>): Promise<void> {
+  // ★ 先补 code_workcell 增量列，再跑下方含 CREATE INDEX(agent_job_id) 的 SCHEMA_SQL。
+  //   否则旧库缺列会让建索引抛 `no such column: agent_job_id`（见 WORKCELL_MIGRATIONS 注释）。
+  //   新库此时还没有 code_workcell 表 → ALTER 报 no such table，逐条吞掉即可，随后 CREATE TABLE 建全列。
+  for (const sql of WORKCELL_MIGRATIONS) {
+    try { await execFn(sql + ';'); } catch { /* 表不存在 / 列已存在 */ }
+  }
   const statements = SCHEMA_SQL.split(';').filter((s) => s.trim());
   for (const stmt of statements) {
     await execFn(stmt + ';');

@@ -29,7 +29,7 @@ import { connect } from 'node:net';
 import { basename, join, resolve } from 'node:path';
 import { db } from '../db.js';
 import {
-  WORKCELL_DDL, TASK_EVIDENCE_DDL, CODE_REVIEW_DDL,
+  WORKCELL_DDL, TASK_EVIDENCE_DDL, CODE_REVIEW_DDL, WORKCELL_MIGRATIONS,
 } from '@yan-zhi/core';
 import {
   assertInsideWorkcellRoot, assertSafeWorkcellBranch, buildWorkcellPath, isInsideRoot,
@@ -115,14 +115,8 @@ let schemaReady = false;
 
 export function ensureWorkcellSchema(): void {
   if (schemaReady) return;
-  const migrations = [
-    'ALTER TABLE code_workcell ADD COLUMN agent_job_id TEXT',
-    'ALTER TABLE code_workcell ADD COLUMN runtime_node_id TEXT',
-    'ALTER TABLE code_workcell ADD COLUMN execution_scope TEXT NOT NULL DEFAULT \'local\'',
-    'ALTER TABLE code_workcell ADD COLUMN head_revision TEXT',
-    'ALTER TABLE code_workcell ADD COLUMN diff_summary_json TEXT',
-    'ALTER TABLE code_workcell ADD COLUMN runtime_env_json TEXT',
-  ];
+  // 增量列迁移单一来源见 @yan-zhi/core 的 WORKCELL_MIGRATIONS（客户端 initSchema 共用同一份）。
+  const migrations = WORKCELL_MIGRATIONS;
   // 旧库里的 code_workcell 可能还没有 agent_job_id；WORKCELL_DDL 末尾包含该列索引，
   // 必须先补列再执行整段 DDL，否则 CREATE INDEX 会在启动期直接抛 no such column。
   const hasLegacyTable = !!db.prepare(

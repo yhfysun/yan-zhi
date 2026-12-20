@@ -339,6 +339,26 @@ interface LlmVerdict {
   companies: Array<{ name: string; stock_code?: string }>;
 }
 
+/**
+ * 精判失败的告警去抖：离线/断网时 `fetch failed` 会在每个批次、每轮采集反复刷屏
+ * （一次同步最多 6 批 × 周期触发），把真实日志淹掉。这里对**同类失败**只保留窗口内的
+ * 首条，其余累计计数、到窗口末尾汇总一次。纯降噪，不改变返回值与业务流程。
+ */
+const LLM_FAIL_WARN_WINDOW_MS = 5 * 60 * 1000;
+let llmFailLastWarnAt = 0;
+let llmFailSuppressed = 0;
+function warnLlmClassifyFailure(message: string): void {
+  const now = Date.now();
+  if (now - llmFailLastWarnAt >= LLM_FAIL_WARN_WINDOW_MS) {
+    const suffix = llmFailSuppressed > 0 ? `（近 ${Math.round((now - llmFailLastWarnAt) / 1000)}s 内另有 ${llmFailSuppressed} 次同类失败已省略）` : '';
+    logger.warn(`LLM 精判失败：${message}${suffix}`);
+    llmFailLastWarnAt = now;
+    llmFailSuppressed = 0;
+  } else {
+    llmFailSuppressed += 1;
+  }
+}
+
 /** 批量精判：一次调用处理一批新闻，输出情感 + 涉及企业（含股票代码可选）。 */
 export async function llmClassifyBatch(
   items: Array<{ title: string; summary: string }>,
@@ -368,7 +388,7 @@ ${listing}`;
       .filter((v) => valid.has(v.sentiment) && Number.isInteger(v.index))
       .map((v) => ({ ...v, companies: Array.isArray(v.companies) ? v.companies : [] }));
   } catch (error) {
-    logger.warn(`LLM 精判失败：${error instanceof Error ? error.message : String(error)}`);
+    warnLlmClassifyFailure(error instanceof Error ? error.message : String(error));
     return [];
   }
 }

@@ -197,7 +197,7 @@ import { ensureEnterpriseSchema } from './enterprise/schema.js';
 //   在任何选择集下都被算成基座可达，后端物理裁剪根本压不动。
 // 平台同步服务（基座）
 import { syncAgensPlatformForAllUsers, bumpModelContextWindowToDefault } from './agens-platform/service.js';
-import { ensureProjectDataSource } from './services/datasource.js';
+import { ensureProjectDataSource, resolveBuiltinOwnerId } from './services/datasource.js';
 import { ensureBuiltinOntologies } from './services/ontology.js';
 import stdAttributeRoutes from './routes/std-attributes.js';
 import ontologyGroupRoutes from './routes/ontology-groups.js';
@@ -1425,9 +1425,12 @@ try {
 
 // 数据面预热（P4.1）：内置项目库数据源 + 全表自动本体。
 // 异步生成不阻塞启动；生成完即 published，智能体启动后可直接取数（首次调用也会同步兜底等待）。
+// ★ owner 用真实默认用户而非硬编码 'guest'：登录态下历史/运行时数据归 user-yanzhipower-default，
+//   落到 guest 既会因确定性 id 撞主键每次重启报错，又让登录用户看不到内置库（见 resolveBuiltinOwnerId）。
 try {
-  ensureProjectDataSource('guest');
-  ensureBuiltinOntologies('guest');
+  const ownerId = resolveBuiltinOwnerId();
+  ensureProjectDataSource(ownerId);
+  ensureBuiltinOntologies(ownerId);
   logger.info('[data] 内置项目库数据源与自动本体预热已触发');
 } catch (e) { logger.warn('[data] 数据面预热失败:', e); }
 
