@@ -101,6 +101,7 @@ function makeItem(filename, opts = {}) {
   const item = {
     filename,
     savedPath: null,
+    savePathChosen: opts.savePathChosen || '', // 手动下载：另存为对话框结束后 item.getSavePath() 返回值
     setCalls: 0,
     doneCb: null,
     receivedBytes: opts.receivedBytes ?? 4096,
@@ -111,6 +112,7 @@ function makeItem(filename, opts = {}) {
     getURL: () => 'blob:https://creator.douyin.com/abc',
     getReceivedBytes: () => item.receivedBytes,
     getTotalBytes: () => item.totalBytes,
+    getSavePath: () => item.savePathChosen,
     isPaused: () => item.paused,
     canResume: () => item.canResume,
     getState: () => (item.paused ? 'interrupted' : 'progressing'),
@@ -555,7 +557,7 @@ test('③ 误点 div 上传入口时回执要引导改用 browser_upload', async
   assert.match(out.note, /clickSelector/);
 });
 
-test('③ 活动窗口外（用户手动下载）：不接管，保持 Electron 默认', () => {
+test('③ 活动窗口外（用户手动下载）：不接管保存路径（保持另存为），但仍建记录跟踪', () => {
   const api = loadBlock();
   const sess = new EventEmitter();
   api.installBrowserDownloadHandler(sess);
@@ -564,8 +566,73 @@ test('③ 活动窗口外（用户手动下载）：不接管，保持 Electron 
   const item = makeItem('manual.pdf');
   sess.emit('will-download', {}, item);
 
-  assert.strictEqual(item.savedPath, null, '用户手动下载不应被静默改道');
-  assert.strictEqual(api.getRecords().length, 0);
+  assert.strictEqual(item.savedPath, null, '用户手动下载不应被静默改道保存路径');
+  assert.strictEqual(api.getRecords().length, 1, '手动下载也要建记录（任务栏进度/查询/控制都靠记录）');
+  assert.strictEqual(api.getRecords()[0].state, 'progressing');
+  assert.strictEqual(api.getRecords()[0].savedPath, '');
+
+  item.savePathChosen = '/fake/Chosen/manual.pdf';
+  item.doneCb({}, 'completed');
+  const rec = api.getRecords()[0];
+  assert.strictEqual(rec.state, 'completed');
+  assert.strictEqual(rec.savedPath, '/fake/Chosen/manual.pdf', '终态后必须从 item.getSavePath() 补上真实落盘路径');
+});
+
+test('③ 手动下载取消另存为：记录终态 cancelled，落盘路径为空', () => {
+  const api = loadBlock();
+  const sess = new EventEmitter();
+  api.installBrowserDownloadHandler(sess);
+  api.resetActivity();
+
+  const item = makeItem('cancelled.pdf');
+  sess.emit('will-download', {}, item);
+  item.doneCb({}, 'cancelled');
+  const rec = api.getRecords()[0];
+  assert.strictEqual(rec.state, 'cancelled');
+  assert.strictEqual(rec.savedPath, '');
+  assert.strictEqual(rec.exists, false);
+});
+
+test('③ 手动下载不得登记统一后台任务（没有会话上下文不能伪装成 Agent 任务）', async () => {
+  const calls = [];
+  const api = loadBlock({
+    downloadsDir: '/fake/Downloads',
+    backgroundJobPost: async (pathname, body) => {
+      calls.push({ pathname, body });
+      return { data: { jobId: 'job_manual_should_not_exist' } };
+    },
+  });
+  const sess = new EventEmitter();
+  api.installBrowserDownloadHandler(sess);
+  // 先有 Agent 上下文（之前的会话遗留），但活动窗口已过期 ⇒ 属于用户手动下载
+  api.setAgentDownloadContext({ conversationId: 'conv-stale', wakePolicy: 'resume' });
+  api.resetActivity();
+
+  const item = makeItem('manual2.pdf', { receivedBytes: 100, totalBytes: 1000, canResume: true });
+  sess.emit('will-download', {}, item);
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.deepStrictEqual(calls, [], '手动下载不得 upsert 统一后台任务');
+
+  item.savePathChosen = '/fake/Chosen/manual2.pdf';
+  item.doneCb({}, 'completed');
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.strictEqual(calls.some((c) => c.pathname.endsWith('/finish')), false, '手动下载终态不得回写后台任务');
+});
+
+test('③ 手动下载同样可被 download_control 暂停/恢复（登记 activeDownloadItems）', () => {
+  const api = loadBlock();
+  const sess = new EventEmitter();
+  api.installBrowserDownloadHandler(sess);
+  api.resetActivity();
+
+  const item = makeItem('manual-large.iso', { receivedBytes: 100, totalBytes: 10_000_000, canResume: true });
+  sess.emit('will-download', {}, item);
+  const paused = api.controlDownload('pause');
+  assert.strictEqual(paused.status, 'ok');
+  assert.strictEqual(item.pauseCalls, 1);
+  const resumed = api.controlDownload('resume');
+  assert.strictEqual(resumed.status, 'ok');
+  assert.strictEqual(item.resumeCalls, 1);
 });
 
 test('③ 监听器只安装一次（重复调用不会重复接管）', () => {

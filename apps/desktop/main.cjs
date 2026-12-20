@@ -7690,20 +7690,25 @@ function installBrowserDownloadHandler(sess) {
   if (!sess || downloadHandlerSessions.has(sess)) return;
   downloadHandlerSessions.add(sess);
   sess.on('will-download', async (_event, item) => {
-    // 非智能体活动窗口：用户手动下载 —— 保持 Electron 默认（弹另存为）
-    if (Date.now() > agentBrowserActivityUntil) return;
+    // 手动下载（非智能体活动窗口）：不接管保存路径 —— 保持 Electron 默认「另存为」。
+    // 但仍建记录跟踪进度（任务栏进度条 / browser_download 查询 / download_control 控制都靠记录）：
+    // Electron 对「有 will-download 监听但未 setSavePath」仍弹原生另存为，进度事件照常发。
+    const manualDownload = Date.now() > agentBrowserActivityUntil;
     let pausedForPrompt = false;
     const filename = item.getFilename();
-    if (!pendingDownloadSavePath && !loadConfiguredBrowserDownloadDir() && !downloadDirPromptDismissed) {
-      try { item.pause(); pausedForPrompt = true; } catch { /* 某些 Electron 版本不允许暂停时忽略 */ }
-      const picked = await promptForBrowserDownloadDir(resolveDownloadDir(lastAgentWorkspaceDir), filename);
-      if (!picked) downloadDirPromptDismissed = true;
-    }
-    const target = pendingDownloadSavePath || uniqueDownloadPath(resolveDownloadDir(lastAgentWorkspaceDir), filename);
-    try { fs.mkdirSync(path.dirname(target), { recursive: true }); } catch { /* 目录建不出来时交给 Electron 报错 */ }
-    item.setSavePath(target);
-    if (pausedForPrompt) {
-      try { item.resume(); } catch { /* 已结束/不支持恢复时忽略 */ }
+    let target = '';
+    if (!manualDownload) {
+      if (!pendingDownloadSavePath && !loadConfiguredBrowserDownloadDir() && !downloadDirPromptDismissed) {
+        try { item.pause(); pausedForPrompt = true; } catch { /* 某些 Electron 版本不允许暂停时忽略 */ }
+        const picked = await promptForBrowserDownloadDir(resolveDownloadDir(lastAgentWorkspaceDir), filename);
+        if (!picked) downloadDirPromptDismissed = true;
+      }
+      target = pendingDownloadSavePath || uniqueDownloadPath(resolveDownloadDir(lastAgentWorkspaceDir), filename);
+      try { fs.mkdirSync(path.dirname(target), { recursive: true }); } catch { /* 目录建不出来时交给 Electron 报错 */ }
+      item.setSavePath(target);
+      if (pausedForPrompt) {
+        try { item.resume(); } catch { /* 已结束/不支持恢复时忽略 */ }
+      }
     }
     const rec = {
       id: ++downloadSeq,
@@ -7739,7 +7744,9 @@ function installBrowserDownloadHandler(sess) {
     });
     activeDownloadItems.set(rec.id, item);
     registerDownloadRecord(rec);
-    void startDownloadBackgroundJob(rec);
+    // 手动下载没有会话上下文 ⇒ 不登记统一后台任务（reportDownloadBackgroundJob 也会因
+    // backgroundJobId 为空而短路，不会把用户手动下载伪装成某个 Agent 会话的任务）。
+    if (!manualDownload) void startDownloadBackgroundJob(rec);
     item.on('updated', () => {
       updateDownloadProgress(rec, item.getReceivedBytes(), item.getTotalBytes(), Date.now(), {
         paused: item.isPaused(),
@@ -7750,14 +7757,17 @@ function installBrowserDownloadHandler(sess) {
     item.once('done', (_e, state) => {
       activeDownloadItems.delete(rec.id);
       rec.state = state; // completed | cancelled | interrupted
+      if (!rec.savedPath && typeof item.getSavePath === 'function') {
+        rec.savedPath = String(item.getSavePath() || ''); // 手动下载：另存为结束后才拿得到路径
+      }
       updateDownloadProgress(rec, item.getReceivedBytes(), item.getTotalBytes(), Date.now(), {
         paused: false,
         canResume: item.canResume(),
       });
-      rec.exists = state === 'completed' && fs.existsSync(target);
+      rec.exists = state === 'completed' && !!rec.savedPath && fs.existsSync(rec.savedPath);
       if (rec.exists) {
         try {
-          const stat = fs.statSync(target);
+          const stat = fs.statSync(rec.savedPath);
           rec.bytes = Number(stat.size) || 0;
           rec.exists = typeof stat.isFile === 'function' ? stat.isFile() : true;
         } catch { /* 保留 Electron 回传的 bytes，verified 仍要求 target 存在 */ }
