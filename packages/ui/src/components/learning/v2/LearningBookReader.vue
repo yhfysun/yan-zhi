@@ -78,7 +78,13 @@ async function openKbPicker() {
 function localKbChapters(): Array<{ title: string; url?: string; content: string[] }> {
   return chapters.value
     .filter((c) => (c.paragraphs || []).length)
-    .map((c) => ({ title: c.title, url: c.url || '', content: c.paragraphs }));
+    .map((c) => ({
+      title: c.title,
+      // 内置公版书只有整本来源页、没有逐章 URL；保留书目原文地址，
+      // 让导入后的问答引用仍可点回 Project Gutenberg / 来源页核对。
+      url: c.url || props.book.url || '',
+      content: c.paragraphs,
+    }));
 }
 
 async function confirmKbImport() {
@@ -744,7 +750,7 @@ onBeforeUnmount(() => {
       </div>
     </aside>
 
-    <el-dialog v-model="kbPickerOpen" title="加入知识库问答" width="440px" append-to>
+    <el-dialog v-model="kbPickerOpen" title="加入知识库问答" width="440px" append-to="body">
       <p class="lbr-kb-hint">把《{{ book.title }}》的章节导入知识库，之后可在知识库里对它做语义检索与带出处问答。</p>
       <el-select v-model="selectedKbId" placeholder="选择目标知识库" :loading="kbLoading" style="width: 100%">
         <el-option v-for="kb in kbList" :key="kb.id" :label="kb.name" :value="kb.id" />

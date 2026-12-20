@@ -101,6 +101,14 @@ function insertSourceVersion(docId: string, version: number, hash: string, rawCo
   ).run(`sv_${randomUUID().replace(/-/g, '').slice(0, 16)}`, docId, version, hash, rawContent, Date.now());
 }
 
+/** 为直接写入 knowledge_doc 的文档补齐可回查的初始原文版本（已有版本时保持不变）。 */
+export function ensureSourceVersion(docId: string, rawContent: string): number {
+  const existing = latestVersionOf(docId);
+  if (existing > 0) return existing;
+  insertSourceVersion(docId, 1, contentHashOf(rawContent), rawContent);
+  return 1;
+}
+
 function insertInboxItem(input: {
   baseId: string; sourceKind: KbSourceKind; title: string;
   payload: Record<string, unknown>; docId: string | null;

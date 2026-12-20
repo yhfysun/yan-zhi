@@ -18,16 +18,15 @@ export type FurnitureItem = PlanFurniture & { invalid?: boolean };
 
 const INTERIOR = { minX: 240, minY: 240, maxX: 13360, maxY: 8160 } as const;
 const SNAP = 50;
+export const FURNITURE_LAYOUT_VERSION = 3;
 
 type FurnitureFloors = Record<PlanFloor, FurnitureItem[]>;
 
 function cloneDefaults(): FurnitureFloors {
   const result: FurnitureFloors = {};
+  const preset = activePresetName();
   for (const floor of allFloorIds()) {
-    // 仅三层别墅 preset 提供 F3 默认家具；新增楼层从空家具开始。
-    const defaults = floor === 'floor3' && activePresetName() !== 'villa3f'
-      ? []
-      : furnitureForFloor(floor);
+    const defaults = furnitureForFloor(floor, preset);
     result[floor] = defaults.map((item) => ({ ...item }));
   }
   return result;
@@ -275,6 +274,7 @@ export function clearFurniture(): void {
 }
 
 export interface FurnitureSnapshot {
+  version?: number;
   floor1: FurnitureItem[];
   floor2: FurnitureItem[];
   /** 旧快照（两层时期）没有该字段 → restore 回退空 */
@@ -289,6 +289,7 @@ export function snapshotFurniture(): FurnitureSnapshot {
     floors[floor] = furnitureItems(floor).map((item) => ({ ...item }));
   }
   return {
+    version: FURNITURE_LAYOUT_VERSION,
     floor1: floors.floor1 ?? [],
     floor2: floors.floor2 ?? [],
     floor3: floors.floor3 ?? [],
@@ -302,6 +303,21 @@ export function restoreFurniture(snapshot: FurnitureSnapshot): void {
     floor2: snapshot.floor2 ?? [],
     floor3: snapshot.floor3 ?? [],
   };
+  const hasFurniture = Object.values(source).some((items) => Array.isArray(items) && items.length > 0);
+  const hasInterimCourtyardBench = Object.values(source).some((items) => (
+    Array.isArray(items) && items.some((item) => (
+      item.id === 'furn-cy-court-bench-s' || item.id === 'furn-cy-court-bench-n'
+    ))
+  ));
+  const version = snapshot.version ?? 1;
+  if ((version < 2 && !hasFurniture) || (version < FURNITURE_LAYOUT_VERSION && hasInterimCourtyardBench)) {
+    for (const floor of Object.keys(state)) delete state[floor];
+    Object.assign(state, cloneDefaults());
+    for (const floor of allFloorIds()) {
+      for (const item of furnitureItems(floor)) validate(item);
+    }
+    return;
+  }
   for (const floor of Object.keys(state)) delete state[floor];
   for (const [floor, items] of Object.entries(source)) {
     state[floor] = items.map((item) => ({ ...item }));

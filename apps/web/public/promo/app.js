@@ -589,6 +589,9 @@
   const customFormModal = customFormDialog ? customFormDialog.querySelector('.custom-form-modal') : null;
   const customFormModalMount = document.getElementById('customFormModalMount');
   const customFormClose = document.getElementById('customFormClose');
+  const contactDialog = document.getElementById('contactDialog');
+  const contactDialogPanel = contactDialog ? contactDialog.querySelector('.contact-dialog-panel') : null;
+  const contactDialogClose = document.getElementById('contactDialogClose');
   const pageToc = document.getElementById('pageToc');
   const tocToggle = document.getElementById('tocToggle');
   const tocClose = document.getElementById('tocClose');
@@ -649,6 +652,7 @@
   let heroPointerStartX = null;
   let customSubmitting = false;
   let lastCustomFormFocused = null;
+  let lastContactFocused = null;
   let tocActiveId = '';
   let tocScrollTicking = false;
 
@@ -1234,6 +1238,78 @@
       }
     });
     if (customFormClose) customFormClose.addEventListener('click', closeCustomFormDialog);
+  }
+
+  function openContactDialog(trigger) {
+    if (!contactDialog) return;
+    const triggerInsideToc = trigger && pageToc && pageToc.contains(trigger);
+    lastContactFocused = triggerInsideToc && window.innerWidth < 1440
+      ? (tocToggle || trigger)
+      : (trigger || document.activeElement);
+    if (nav) {
+      nav.classList.remove('is-open');
+      if (toggle) {
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.setAttribute('aria-label', '打开导航');
+      }
+    }
+    if (document.body.classList.contains('is-toc-open')) setTocOpen(false);
+    contactDialog.hidden = false;
+    contactDialog.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('is-contact-dialog-open');
+    document.dispatchEvent(new CustomEvent('promo-contact-open'));
+    if (contactDialogPanel) contactDialogPanel.focus({ preventScroll: true });
+  }
+
+  function closeContactDialog() {
+    if (!contactDialog || contactDialog.hidden) return;
+    contactDialog.hidden = true;
+    contactDialog.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('is-contact-dialog-open');
+    if (lastContactFocused && typeof lastContactFocused.focus === 'function') {
+      lastContactFocused.focus();
+    }
+  }
+
+  function trapContactDialogFocus(event) {
+    if (!contactDialog || contactDialog.hidden || event.key !== 'Tab') return;
+    const focusable = Array.from(
+      contactDialog.querySelectorAll(
+        'button:not([disabled]):not([tabindex="-1"]), a[href], textarea:not([disabled])',
+      ),
+    ).filter(function (element) {
+      return element.offsetParent !== null;
+    });
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    const active = document.activeElement;
+    if (!active || !contactDialog.contains(active)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    } else if (event.shiftKey && (active === first || active === contactDialogPanel)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && (active === last || active === contactDialogPanel)) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function initContactDialog() {
+    if (!contactDialog) return;
+    document.querySelectorAll('[data-open-contact]').forEach(function (button) {
+      button.addEventListener('click', function (event) {
+        event.preventDefault();
+        openContactDialog(button);
+      });
+    });
+    contactDialog.addEventListener('click', function (event) {
+      if (event.target instanceof HTMLElement && event.target.closest('[data-contact-close]')) {
+        closeContactDialog();
+      }
+    });
+    if (contactDialogClose) contactDialogClose.addEventListener('click', closeContactDialog);
   }
 
   function initCustomRequestForm() {
@@ -1840,6 +1916,7 @@
   initCompare();
   initGalleryRail();
   initHeroCarousel();
+  initContactDialog();
   initCustomFormModal();
   initCustomRequestForm();
   initPageToc();
@@ -1918,6 +1995,12 @@
       else if (event.key === 'ArrowLeft') stepLightbox(-1);
       else if (event.key === 'ArrowRight') stepLightbox(1);
       else if (event.key === 'Tab') trapLightboxFocus(event);
+      return;
+    }
+
+    if (contactDialog && !contactDialog.hidden) {
+      if (event.key === 'Escape') closeContactDialog();
+      else if (event.key === 'Tab') trapContactDialogFocus(event);
       return;
     }
 

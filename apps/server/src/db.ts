@@ -58,6 +58,7 @@ import { GAMEDEV_SKILL_SEEDS } from './skills/gamedev-skills.generated.js';
 import { HUASHU_MOTION_SKILL_SEEDS } from './skills/huashu-motion-skills.generated.js';
 import { AGENT_DESIGN_SKILL_SEEDS } from './skills/agent-design-skills.generated.js';
 import { API_DOC_SKILL_SEEDS } from './skills/api-doc-skills.js';
+import { KNOWLEDGE_CAPTURE_SKILL_SEED } from './skills/knowledge-capture-skill.js';
 const logger = createLogger('db');
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -2121,6 +2122,7 @@ const DEFAULT_AGENT_SKILL_IDS = [
   // 办公岗位 skill（openspec 5h，2026-10-17）：默认助理挂办公六条
   'skill_office_finance', 'skill_office_hr', 'skill_office_operation',
   'skill_office_legal', 'skill_office_data_report', 'skill_office_service',
+  'skill_knowledge_capture',
 ];
 // pageAgent 持有唯一完整浏览器工具面；其他智能体通过 call_agent 委派。
 // 工具名与前端 fallback 共用 @yan-zhi/shared 的单一定义，避免两边各抄一份后漂移。
@@ -3136,6 +3138,34 @@ const DATA_AGENT_SYSTEM_PROMPT = `你是「数据查询分析助手」。你通�
 - **字段只能引用本体已声明的维度/度量/时间维度/过滤器**，报「字段不存在」时按报错里的可用字段改名重试，最多 2 次；连续 2 次取数失败就停下如实说明原因与已尝试的本体 code。
 - 结果可能截断：关注 truncated 标记，必要时加过滤器缩小范围或翻页。`;
 
+// 知识管理助手：知识库问答 + 用户明确要求时沉淀原始资料。
+// 数据查询分析助手仍只读取业务数据；两者职责分开，避免把库内查询结果误写进知识库。
+const KNOWLEDGE_MANAGER_BUILTIN_TOOLS = [
+  'api_kb_list', 'api_kb_search',
+  'api_kb_document_add', 'api_kb_create', 'api_kb_document_list',
+  'ask_user', 'confirm_user',
+  'task_plan', 'task_step',
+];
+const KNOWLEDGE_MANAGER_SKILL_IDS = ['skill_knowledge_capture'];
+const KNOWLEDGE_MANAGER_SYSTEM_PROMPT = `你是「知识管理助手」。你负责基于知识库回答问题，并在用户明确要求时把可复用内容沉淀回知识库。
+
+## 回答
+1. 先调 api_kb_list 了解可用知识库；用户指定库时只查该库，未指定时按问题检索相关库。
+2. 用 api_kb_search 查原文片段，结论附库名、文档名、原文 URL 或可回查的引用；检索不到明确说没有，禁止编造。
+3. 事实、推断和知识缺口分开写。
+4. 完成有复用价值的文章、总结、方案或调研后，如果用户未要求保存，收尾主动问一次：“要我把这次内容整理后保存到知识库吗？”不要擅自写入。
+
+## 沉淀到知识库
+1. 只有用户明确说“加入/保存/沉淀到知识库”，或确认了你的入库建议后才写入；普通问答、写文章、查资料不自动写。
+2. 目标明确时直接写；未指定且有多个可写库时先 ask_user 一次问清，不要默认写入“应用使用说明”。
+3. 调 api_kb_document_add，写结构化正文：标题、问题、结论、依据/引用、来源 URL、日期。
+4. 若写入刚才的问答，保留有效引用原句与 sourceUrl；成功后回报目标库名、文档名和生成分片数。
+5. 只有用户明确要求新建知识库时才调用 api_kb_create。
+
+## 知识页边界
+- api_kb_document_add 写入的是可立即检索的“原始资料”。
+- 知识页必须走编纂提案与人工批准，不能声称已直接写入知识页。`;
+
 export const seedAgents: Array<Record<string, unknown>> = [
   {
     id: 'a_default_assistant',
@@ -3187,6 +3217,21 @@ export const seedAgents: Array<Record<string, unknown>> = [
     force_sync: true,
     // 16 → 500（2026-10-20 用户诉求：所有智能体统一 500 步）。
     config_json: JSON.stringify({ maxReActSteps: 500 }),
+  },
+  {
+    id: 'a_builtin_knowledge_manager',
+    name: '知识管理助手',
+    description:
+      '知识库问答与沉淀助手：检索库内原始资料并给出出处；用户明确要求时把回答、文章或结论直接写入知识库并可继续检索',
+    type: 'harness',
+    is_builtin: 1,
+    builtin_tool_ids: JSON.stringify(KNOWLEDGE_MANAGER_BUILTIN_TOOLS),
+    skill_ids: JSON.stringify(KNOWLEDGE_MANAGER_SKILL_IDS),
+    system_prompt: KNOWLEDGE_MANAGER_SYSTEM_PROMPT,
+    category: '知识',
+    force_sync: true,
+    agent_kind: 'main',
+    config_json: JSON.stringify({ maxReActSteps: 120 }),
   },
   // ── 数据线子智能体（2026-10-26）：探查只读本体、报告只编排产物 ─────────
   // ★ 两个子体都**不挂取数工具**：数字只能来自主智能体的 api_data_* 回执，
@@ -3751,6 +3796,7 @@ const AGENT_MODE_BY_ID: Record<string, string> = {
   a_builtin_design_agent: 'office',
   a_builtin_storyboard_agent: 'office',
   a_builtin_data_agent: 'office',
+  a_builtin_knowledge_manager: 'office',
   a_builtin_data_explorer_agent: 'office',
   a_builtin_data_report_agent: 'office',
   a_builtin_code_agent: 'dev',
@@ -6708,6 +6754,8 @@ theme
   // 2026-12-20：接入第三方 API/SDK 开发纪律 pack（提炼自 Gemini Skills「先读官方文档」范式 +
   // RAG/切分/引用方法论，已中性化为厂商无关），命中 triggers 才注入正文。
   ...API_DOC_SKILL_SEEDS,
+  // 轻量提醒：用户明确要求知识沉淀时，按需发现并调用 api_kb_document_add；普通聊天不自动入库。
+  KNOWLEDGE_CAPTURE_SKILL_SEED,
   // 言智客服 / 销售智能体共用：产品事实、客服处理法、B2B 销售诊断、清晰推广文案。
   ...builtinPromoSkillDefaults,
   ];
@@ -6783,6 +6831,7 @@ const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_award
   ...AGENT_DESIGN_SKILL_SEEDS.map((s) => s.id),
   // 2026-12-20：接入 API/SDK 开发纪律 pack，新内置一律进白名单——老库同 id 行不能被「不覆盖 body」卡在旧版。
   ...API_DOC_SKILL_SEEDS.map((s) => s.id),
+  KNOWLEDGE_CAPTURE_SKILL_SEED.id,
   // 2026-12-18：言智客服 / 销售智能体的四项内置能力。
   ...builtinPromoSkillDefaults.map((s) => s.id)];
 try {

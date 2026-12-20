@@ -83,6 +83,8 @@ export const AGENT_ICON_BY_ID: Record<string, Component> = {
   a_builtin_page_agent: Search,
   // 数据查询分析
   a_builtin_data_agent: DataDisplay,
+  // 知识库问答与沉淀
+  a_builtin_knowledge_manager: FileText,
   // 运维
   a_builtin_ops_agent: Server,
   // 安全

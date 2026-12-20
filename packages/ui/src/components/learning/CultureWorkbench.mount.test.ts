@@ -159,12 +159,15 @@ const focusEvents: boolean[] = []
 /** 已挂载的 app 实例：beforeEach 统一卸载，防止 window 监听与 body 滚动锁跨用例泄漏 */
 const mountedApps: App[] = []
 
-async function mountBench(): Promise<HTMLElement> {
+async function mountBench(options: { immersive?: boolean } = {}): Promise<HTMLElement> {
   const el = document.createElement('div')
   document.body.appendChild(el)
   const Host = defineComponent({
     setup() {
-      return () => h(CultureWorkbench, { onFocusChange: (active: boolean) => { focusEvents.push(active) } })
+      return () => h(CultureWorkbench, {
+        immersive: options.immersive,
+        onFocusChange: (active: boolean) => { focusEvents.push(active) },
+      })
     },
   })
   const app: App = createApp(Host)
@@ -215,6 +218,25 @@ describe('CultureWorkbench · 挂载契约', () => {
     expect(el.querySelector('.cul-immersive-title')?.textContent).toContain('声律启蒙')
     expect(el.querySelector('.cul-step-count')?.textContent).toContain('1/5')
     expect(el.querySelector('.cul-close')).toBeTruthy()
+  })
+
+  it('桌面嵌入态不顶出课程会话：改为 region、不锁 body、隐藏路线总览', async () => {
+    const source = BENCH_SRC()
+    expect(source).toContain('.cul-immersive.is-embedded')
+    expect(source).toContain('position: relative')
+
+    const el = await mountBench({ immersive: false })
+    await vi.waitFor(() => expect(el.querySelector('.cul-lesson-btn')).toBeTruthy())
+    await openFirstLesson(el)
+    const immersive = el.querySelector('.cul-immersive') as HTMLElement
+    expect(immersive.classList.contains('is-embedded')).toBe(true)
+    expect(immersive.getAttribute('role')).toBe('region')
+    expect(immersive.getAttribute('aria-modal')).toBeNull()
+    expect(document.body.style.overflow).toBe('')
+    expect(el.querySelector('.cul-stage')).toBeNull()
+    expect(el.querySelector('.cul-close')).toBeTruthy()
+    expect(el.querySelector('.cul-immersive-title')?.textContent).toContain('声律启蒙')
+    expect(el.querySelector('.cul-step-count')?.textContent).toContain('1/5')
   })
 
   it('② 五步一次只显示一步：当前步可见，其余步骤不渲染（←→ 与按钮都能切步）', async () => {

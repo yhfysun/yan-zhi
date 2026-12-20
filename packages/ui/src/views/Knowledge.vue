@@ -40,6 +40,13 @@
           <el-empty description="选择或新建一个知识库" />
         </template>
         <template v-else>
+          <div class="kb-current-bar">
+            <div class="kb-current-meta">
+              <b>{{ selected.name }}</b>
+              <span>{{ selected.description || '暂无描述' }}</span>
+            </div>
+            <el-button type="primary" size="small" :icon="ChatDotRound" @click="qaDialogOpen = true">提问</el-button>
+          </div>
           <el-tabs v-model="activeTab" class="kb-tabs">
             <!-- 工作区一：原始资料（收件箱 + 文档只读列表 + 分片预览）-->
             <el-tab-pane label="原始资料" name="sources">
@@ -278,13 +285,19 @@
         <el-button type="primary" :loading="embeddingSaving" @click="saveEmbeddingModel">保存</el-button>
       </template>
     </el-dialog>
+
+    <KbQaDialog
+      v-model="qaDialogOpen"
+      :base-id="selected?.id || ''"
+      :base-name="selected?.name || ''"
+    />
 </PageFrame>
 </template>
 
 <script setup lang="ts">
 import { onMounted, ref, computed, watch } from 'vue';
 import PageFrame from '../components/common/PageFrame.vue';
-import { Plus, Refresh, Edit, Delete, Search, Folder, Share, Setting, Document } from '@element-plus/icons-vue';
+import { Plus, Refresh, Edit, Delete, Search, Folder, Share, Setting, Document, ChatDotRound } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { api } from '../api/client';
 import { useAuthStore, useSettingsStore } from '../stores';
@@ -295,6 +308,7 @@ import KbCaptureInbox from '../components/knowledge/workbench/KbCaptureInbox.vue
 import KbPagesPanel from '../components/knowledge/workbench/KbPagesPanel.vue';
 import KbHealthPanel from '../components/knowledge/workbench/KbHealthPanel.vue';
 import KbSplitter from '../components/knowledge/workbench/KbSplitter.vue';
+import KbQaDialog from '../components/knowledge/workbench/KbQaDialog.vue';
 import FormDialog from '../components/FormDialog.vue';
 import {
   localListBases, localCreateBase, localUpdateBase, localDeleteBase,
@@ -316,6 +330,7 @@ async function errOr<T>(p: Promise<T>): Promise<T | { error: string }> {
 const bases = ref<any[]>([]);
 const selected = ref<any | null>(null);
 const selectedId = ref('');
+const qaDialogOpen = ref(false);
 const docs = ref<any[]>([]);
 const results = ref<any[]>([]);
 const loading = ref(false);
@@ -964,6 +979,32 @@ async function resetBuiltinGuide() {
 .kb-detail {
   display: flex;
   flex-direction: column;
+}
+.kb-current-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 0 0 auto;
+  padding-bottom: 6px;
+}
+.kb-current-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.kb-current-meta b {
+  flex: 0 0 auto;
+  font-size: 13px;
+  color: var(--color-text);
+}
+.kb-current-meta span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
 }
 
 .panel-head,

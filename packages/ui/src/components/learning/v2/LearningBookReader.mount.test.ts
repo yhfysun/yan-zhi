@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createApp, nextTick, type App } from 'vue';
+import { createApp, defineComponent, h, nextTick, type App } from 'vue';
 import LearningBookReader from './LearningBookReader.vue';
 
 let app: App | null = null;
@@ -252,5 +252,103 @@ describe('LearningBookReader', () => {
     expect(collapseRule).not.toMatch(/display:\s*none/);
     // 2fr 中间列在两种关闭组合下都保留
     expect(css).toMatch(/\.lbr-body\.chapters-closed\.notes-closed \{ grid-template-columns: 0 minmax\(0, 1fr\) 0; \}/);
+  });
+
+  it('mounts the knowledge-base picker dialog to a non-empty teleport target', () => {
+    // 裸 append-to 会被 Vue 编译成空字符串，ElDialog 的 Teleport 随后执行
+    // document.querySelector('')，导致打开任何源书阅读器时整棵 LearningV2 更新中断。
+    const source = readFileSync(resolve(__dirname, 'LearningBookReader.vue'), 'utf8');
+    expect(source).toContain('append-to="body"');
+    expect(source).not.toMatch(/\bappend-to(?:\s|\/?>)/);
+  });
+
+  it('keeps the book source URL when importing a bundled public-domain book into a knowledge base', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('/kb/kb-test/book-import')) {
+        const payload = JSON.parse(String(init?.body || '{}'));
+        expect(payload.bookName).toBe("Alice's Adventures in Wonderland");
+        expect(payload.chapters[0].url).toBe('https://www.gutenberg.org/ebooks/11');
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: { docCount: 1 } }),
+        } as Response;
+      }
+      if (url.endsWith('/kb')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ data: [{ id: 'kb-test', name: '公版书验收库' }] }),
+        } as Response;
+      }
+      throw new Error(`unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const DialogStub = defineComponent({
+      props: { modelValue: Boolean, title: String, appendTo: [String, Object] },
+      setup(props, { slots }) {
+        return () => props.modelValue
+          ? h('div', { class: 'test-kb-dialog' }, [slots.default?.(), slots.footer?.()])
+          : null;
+      },
+    });
+    const SelectStub = defineComponent({
+      props: { modelValue: String },
+      emits: ['update:modelValue'],
+      setup(props, { slots, emit }) {
+        return () => h('select', {
+          value: props.modelValue,
+          onChange: (event: Event) => emit('update:modelValue', (event.target as HTMLSelectElement).value),
+        }, slots.default?.());
+      },
+    });
+    const OptionStub = defineComponent({
+      props: { label: String, value: String },
+      setup(props) {
+        return () => h('option', { value: props.value }, props.label);
+      },
+    });
+    const ButtonStub = defineComponent({
+      inheritAttrs: false,
+      setup(_, { slots, attrs }) {
+        return () => h('button', { ...attrs, type: attrs.type || 'button' }, slots.default?.());
+      },
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    app = createApp(LearningBookReader, {
+      book: {
+        id: 'classics-alice',
+        title: "Alice's Adventures in Wonderland",
+        author: 'Lewis Carroll',
+        language: 'en',
+        readingMode: 'builtin',
+        assetKey: 'alice-wonderland',
+        url: 'https://www.gutenberg.org/ebooks/11',
+        sourceName: '内置 Project Gutenberg 公版全文',
+        license: '公版',
+        annotations: [],
+      },
+    });
+    app.component('el-dialog', DialogStub);
+    app.component('el-select', SelectStub);
+    app.component('el-option', OptionStub);
+    app.component('el-button', ButtonStub);
+    app.mount(host);
+
+    await vi.waitFor(() => expect(host.querySelector('[data-reader-content]')).toBeTruthy());
+    (host.querySelector('[aria-label="加入知识库"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(host.querySelector('.test-kb-dialog select')).toBeTruthy());
+
+    const importButton = [...host.querySelectorAll('.test-kb-dialog button')]
+      .find((button) => button.textContent?.includes('开始导入')) as HTMLButtonElement;
+    await vi.waitFor(() => expect(importButton.disabled).toBe(false));
+    importButton.click();
+    await vi.waitFor(() => {
+      expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/kb/kb-test/book-import'))).toBe(true);
+    });
   });
 });

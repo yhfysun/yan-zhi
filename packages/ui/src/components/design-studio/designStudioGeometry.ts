@@ -38,6 +38,8 @@ export interface PlanOpening {
   width: number;
   /** 门扇开启侧：1 = 行进方向左侧，-1 = 右侧；窗/洞口忽略 */
   swing?: 1 | -1;
+  /** 双扇门（主入口 / 堂屋大门 / 庭院门） */
+  double?: boolean;
   /** 窗台高（窗默认 900，落地窗 0，卫浴窗 1500）；门为 0 */
   sillHeight?: number;
   /** 洞口顶标高（默认 2400；门默认 2100） */
@@ -139,9 +141,9 @@ const FLOOR2_WALLS: PlanWall[] = [
 // ---------- 门窗洞口（center 为沿墙轴线距墙起点的距离） ----------
 
 const FLOOR1_OPENINGS: PlanOpening[] = [
-  // 南外墙：客厅落地窗 4200 / 玄关门 900 / 公卫窗 1200
+  // 南外墙：客厅落地窗 4200 / 双开入户门 2100 / 公卫窗 1200
   { id: 'window-living-south', wallId: 'ext-south', kind: 'window', center: 3600, width: 4200, sillHeight: 0, lintelHeight: 2400, code: 'C1' },
-  { id: 'door-entry', wallId: 'ext-south', kind: 'door', center: 8300, width: 1800, swing: 1, code: 'M1' },
+  { id: 'door-entry', wallId: 'ext-south', kind: 'door', center: 8300, width: 2100, swing: 1, lintelHeight: 2400, double: true, code: 'M1' },
   { id: 'window-bath-south', wallId: 'ext-south', kind: 'window', center: 11800, width: 1200, sillHeight: 1500, lintelHeight: 2400, code: 'C4' },
   // 北外墙：客厅窗 2400 / 餐厨窗 2400
   { id: 'window-living-north', wallId: 'ext-north', kind: 'window', center: 3600, width: 2400, sillHeight: 900, lintelHeight: 2400, code: 'C2' },
@@ -223,6 +225,58 @@ const FLOOR2_FURNITURE: PlanFurniture[] = [
   { id: 'furn-basin-f2', name: '洗手台 700×400', floor: 'floor2', kind: 'sanitary', shape: 'rect', x: 12660, y: 3440, w: 700, h: 400, height: 850 },
 ];
 
+// 中式合院：前院茶叙、堂屋会客、正房卧室、厢房书房与二层主卧/书房均为完整陈设。
+const COURTYARD_FURNITURE_F1: PlanFurniture[] = [
+  { id: 'furn-cy-court-table', name: '庭院茶叙桌 1800×900', floor: 'floor1', kind: 'table', shape: 'rect', x: 3400, y: 2300, w: 1800, h: 900, height: 750, material: 'walnut' },
+  { id: 'furn-cy-court-armchair-w', name: '庭院扶手椅', floor: 'floor1', kind: 'seating', shape: 'rect', x: 2500, y: 2400, w: 700, h: 700, height: 760, rotation: 90, material: 'walnut' },
+  { id: 'furn-cy-court-armchair-e', name: '庭院扶手椅', floor: 'floor1', kind: 'seating', shape: 'rect', x: 5400, y: 2400, w: 700, h: 700, height: 760, rotation: 270, material: 'walnut' },
+  { id: 'furn-cy-court-armchair-s', name: '庭院扶手椅', floor: 'floor1', kind: 'seating', shape: 'rect', x: 3950, y: 1400, w: 700, h: 700, height: 760, material: 'walnut' },
+  { id: 'furn-cy-court-armchair-n', name: '庭院扶手椅', floor: 'floor1', kind: 'seating', shape: 'rect', x: 3950, y: 3400, w: 700, h: 700, height: 760, rotation: 180, material: 'walnut' },
+  { id: 'furn-cy-plant-sw', name: '庭院绿植', floor: 'floor1', kind: 'decor', shape: 'rect', x: 900, y: 900, w: 650, h: 650, height: 1500 },
+  { id: 'furn-cy-plant-se', name: '庭院绿植', floor: 'floor1', kind: 'decor', shape: 'rect', x: 12150, y: 900, w: 650, h: 650, height: 1500 },
+  { id: 'furn-cy-plant-nw', name: '庭院绿植', floor: 'floor1', kind: 'decor', shape: 'rect', x: 900, y: 3800, w: 500, h: 500, height: 1300 },
+  { id: 'furn-cy-plant-ne', name: '庭院绿植', floor: 'floor1', kind: 'decor', shape: 'rect', x: 12150, y: 3800, w: 500, h: 500, height: 1300 },
+
+  { id: 'furn-cy-hall-tea', name: '堂屋圆茶桌', floor: 'floor1', kind: 'table', shape: 'circle', x: 3650, y: 6500, w: 900, h: 900, height: 430, material: 'walnut' },
+  { id: 'furn-cy-hall-chair-w', name: '堂屋扶手椅', floor: 'floor1', kind: 'seating', shape: 'rect', x: 2350, y: 6700, w: 850, h: 850, height: 780, rotation: 90, material: 'walnut' },
+  { id: 'furn-cy-hall-chair-e', name: '堂屋扶手椅', floor: 'floor1', kind: 'seating', shape: 'rect', x: 5450, y: 6600, w: 850, h: 850, height: 780, rotation: 270, material: 'walnut' },
+  { id: 'furn-cy-hall-console', name: '堂屋条案 1500×380', floor: 'floor1', kind: 'cabinet', shape: 'rect', x: 4450, y: 7580, w: 1500, h: 380, height: 900, material: 'walnut' },
+  { id: 'furn-cy-hall-plant', name: '堂屋绿植', floor: 'floor1', kind: 'decor', shape: 'rect', x: 2400, y: 5850, w: 450, h: 450, height: 1400 },
+
+  { id: 'furn-cy-bedroom-bed', name: '正房双人床 1800×2100', floor: 'floor1', kind: 'bed', shape: 'rect', x: 7050, y: 5750, w: 1800, h: 2100, height: 560, rotation: 180 },
+  { id: 'furn-cy-bedroom-nightstand', name: '床头柜', floor: 'floor1', kind: 'cabinet', shape: 'rect', x: 8900, y: 7550, w: 450, h: 400, height: 550, material: 'walnut' },
+  { id: 'furn-cy-bedroom-wardrobe', name: '正房衣柜 1600×400', floor: 'floor1', kind: 'cabinet', shape: 'rect', x: 9500, y: 7550, w: 1600, h: 400, height: 2300, material: 'walnut' },
+  { id: 'furn-cy-bedroom-dresser', name: '卧室斗柜 1200×350', floor: 'floor1', kind: 'cabinet', shape: 'rect', x: 7000, y: 5320, w: 1200, h: 350, height: 850, material: 'walnut' },
+  { id: 'furn-cy-bedroom-plant', name: '卧室绿植', floor: 'floor1', kind: 'decor', shape: 'rect', x: 10950, y: 7000, w: 450, h: 450, height: 1200 },
+
+  { id: 'furn-cy-west-shelf', name: '西厢书架 800×320', floor: 'floor1', kind: 'cabinet', shape: 'rect', x: 450, y: 7600, w: 800, h: 320, height: 2100, material: 'walnut' },
+  { id: 'furn-cy-west-chair', name: '西厢阅读椅', floor: 'floor1', kind: 'seating', shape: 'rect', x: 500, y: 6350, w: 800, h: 800, height: 760, material: 'walnut' },
+  { id: 'furn-cy-west-side-table', name: '西厢边几', floor: 'floor1', kind: 'table', shape: 'circle', x: 1320, y: 5850, w: 420, h: 420, height: 560, material: 'walnut' },
+  { id: 'furn-cy-west-plant', name: '西厢绿植', floor: 'floor1', kind: 'decor', shape: 'rect', x: 280, y: 5450, w: 400, h: 400, height: 1200 },
+
+  { id: 'furn-cy-east-shelf', name: '东厢书架 320×1600', floor: 'floor1', kind: 'cabinet', shape: 'rect', x: 11870, y: 5550, w: 320, h: 1600, height: 2100, material: 'walnut' },
+  { id: 'furn-cy-east-chair', name: '东厢书椅', floor: 'floor1', kind: 'seating', shape: 'rect', x: 12210, y: 6250, w: 800, h: 800, height: 760, material: 'walnut' },
+  { id: 'furn-cy-east-desk', name: '东厢书桌 1000×550', floor: 'floor1', kind: 'table', shape: 'rect', x: 12150, y: 7400, w: 1000, h: 550, height: 750, material: 'walnut' },
+  { id: 'furn-cy-east-cabinet', name: '东厢矮柜', floor: 'floor1', kind: 'cabinet', shape: 'rect', x: 12750, y: 5350, w: 600, h: 350, height: 850, material: 'walnut' },
+];
+
+const COURTYARD_FURNITURE_F2: PlanFurniture[] = [
+  { id: 'furn-cy2-master-bed', name: '主卧双人床 1800×2100', floor: 'floor2', kind: 'bed', shape: 'rect', x: 2700, y: 5750, w: 1800, h: 2100, height: 560, rotation: 180 },
+  { id: 'furn-cy2-master-nightstand-w', name: '主卧床头柜', floor: 'floor2', kind: 'cabinet', shape: 'rect', x: 2220, y: 7550, w: 450, h: 400, height: 550, material: 'walnut' },
+  { id: 'furn-cy2-master-nightstand-e', name: '主卧床头柜', floor: 'floor2', kind: 'cabinet', shape: 'rect', x: 4540, y: 7550, w: 450, h: 400, height: 550, material: 'walnut' },
+  { id: 'furn-cy2-master-wardrobe', name: '主卧衣柜 600×2400', floor: 'floor2', kind: 'cabinet', shape: 'rect', x: 6100, y: 5500, w: 600, h: 2400, height: 2400, material: 'walnut' },
+  { id: 'furn-cy2-master-dresser', name: '主卧斗柜 1200×350', floor: 'floor2', kind: 'cabinet', shape: 'rect', x: 2500, y: 5320, w: 1200, h: 350, height: 850, material: 'walnut' },
+  { id: 'furn-cy2-master-plant', name: '主卧绿植', floor: 'floor2', kind: 'decor', shape: 'rect', x: 2150, y: 5750, w: 450, h: 450, height: 1300 },
+
+  { id: 'furn-cy2-study-desk', name: '书房书桌 1800×650', floor: 'floor2', kind: 'table', shape: 'rect', x: 7500, y: 7300, w: 1800, h: 650, height: 750, material: 'walnut' },
+  { id: 'furn-cy2-study-chair', name: '书房扶手椅', floor: 'floor2', kind: 'seating', shape: 'rect', x: 8000, y: 6300, w: 800, h: 800, height: 760, material: 'walnut' },
+  { id: 'furn-cy2-study-shelf', name: '书房书架 320×1600', floor: 'floor2', kind: 'cabinet', shape: 'rect', x: 6940, y: 5400, w: 320, h: 1600, height: 2100, material: 'walnut' },
+  { id: 'furn-cy2-study-sofa', name: '书房双人沙发', floor: 'floor2', kind: 'seating', shape: 'rect', x: 9700, y: 5800, w: 1700, h: 850, height: 760, material: 'walnut' },
+  { id: 'furn-cy2-study-side-table', name: '书房边几', floor: 'floor2', kind: 'table', shape: 'circle', x: 9200, y: 5950, w: 450, h: 450, height: 430, material: 'walnut' },
+  { id: 'furn-cy2-study-cabinet', name: '书房矮柜 1200×400', floor: 'floor2', kind: 'cabinet', shape: 'rect', x: 9700, y: 5320, w: 1200, h: 400, height: 850, material: 'walnut' },
+  { id: 'furn-cy2-study-plant', name: '书房绿植', floor: 'floor2', kind: 'decor', shape: 'rect', x: 10900, y: 7400, w: 450, h: 450, height: 1300 },
+];
+
 // ---------- 取值函数 ----------
 
 // ---------- 样例户型 preset（118㎡ 三居 / 中式宅院） ----------
@@ -252,12 +306,12 @@ const COURTYARD_WALLS_F2: PlanWall[] = [
 ];
 
 const COURTYARD_OPENINGS_F1: PlanOpening[] = [
-  { id: 'door-entry', wallId: 'cy-ext-south', kind: 'door', center: 6800, width: 1500, swing: -1, lintelHeight: 2400, code: 'M1' },
-  { id: 'door-hall', wallId: 'cy-house-south', kind: 'door', center: 2900, width: 1000, swing: 1, lintelHeight: 2100, code: 'M2' },
+  { id: 'door-entry', wallId: 'cy-ext-south', kind: 'door', center: 6800, width: 3000, swing: -1, lintelHeight: 2700, double: true, code: 'M1' },
+  { id: 'door-hall', wallId: 'cy-house-south', kind: 'door', center: 2900, width: 1800, swing: 1, lintelHeight: 2400, double: true, code: 'M2' },
   { id: 'door-bedroom', wallId: 'cy-house-south', kind: 'door', center: 9000, width: 1000, swing: 1, lintelHeight: 2100, code: 'M3' },
   { id: 'door-wing-west', wallId: 'cy-wing-west-south', kind: 'door', center: 1000, width: 900, swing: 1, lintelHeight: 2100, code: 'M4' },
   { id: 'door-wing-east', wallId: 'cy-wing-east-south', kind: 'door', center: 900, width: 900, swing: 1, lintelHeight: 2100, code: 'M5' },
-  { id: 'window-hall-south', wallId: 'cy-house-south', kind: 'window', center: 4300, width: 1800, sillHeight: 900, lintelHeight: 2400, code: 'C1' },
+  { id: 'window-hall-south', wallId: 'cy-house-south', kind: 'window', center: 4900, width: 1800, sillHeight: 900, lintelHeight: 2400, code: 'C1' },
   { id: 'window-bedroom-south', wallId: 'cy-house-south', kind: 'window', center: 7400, width: 1800, sillHeight: 900, lintelHeight: 2400, code: 'C2' },
   { id: 'window-house-west', wallId: 'cy-house-west', kind: 'window', center: 1500, width: 1500, sillHeight: 900, lintelHeight: 2400, code: 'C3' },
   { id: 'window-house-east', wallId: 'cy-house-east', kind: 'window', center: 1500, width: 1500, sillHeight: 900, lintelHeight: 2400, code: 'C4' },
@@ -320,14 +374,14 @@ const VILLA3F_OPENINGS_F3: PlanOpening[] = [
   { id: 'window-f3-north-1', wallId: 'ext3-north', kind: 'window', center: 3600, width: 2100, sillHeight: 900, lintelHeight: 2400, code: 'C6' },
   { id: 'window-f3-north-2', wallId: 'ext3-north', kind: 'window', center: 11400, width: 1200, sillHeight: 1500, lintelHeight: 2400, code: 'C7' },
   { id: 'window-f3-east', wallId: 'ext3-east', kind: 'window', center: 2000, width: 1500, sillHeight: 900, lintelHeight: 2400, code: 'C8' },
-  { id: 'door-f3-terrace', wallId: 'ext3-south', kind: 'door', center: 4800, width: 2100, swing: 1, lintelHeight: 2400, code: 'M4' },
+  { id: 'door-f3-terrace', wallId: 'ext3-south', kind: 'door', center: 4800, width: 2100, swing: 1, lintelHeight: 2400, double: true, code: 'M4' },
   { id: 'window-f3-south', wallId: 'ext3-south', kind: 'window', center: 10500, width: 1800, sillHeight: 900, lintelHeight: 2400, code: 'C9' },
 ];
 
 const VILLA3F_ROOMS_F3: PlanRoom[] = [
   { id: 'room-bed3', roomId: 'bed3', name: '卧室三', floor: 'floor3', polygon: [[240, 5240], [6960, 5240], [6960, 8160], [240, 8160]] },
   { id: 'room-bed4', roomId: 'bed4', name: '卧室四', floor: 'floor3', polygon: [[7080, 5240], [9840, 5240], [9840, 8160], [7080, 8160]] },
-  { id: 'room-bath-f3', roomId: 'bed4', name: '卫生间', floor: 'floor3', polygon: [[9960, 5240], [13360, 5240], [13360, 8160], [9960, 8160]] },
+  { id: 'room-bath-f3', roomId: 'bath-f3', name: '卫生间', floor: 'floor3', polygon: [[9960, 5240], [13360, 5240], [13360, 8160], [9960, 8160]] },
   { id: 'room-terrace', roomId: 'terrace', name: '露台', floor: 'floor3', polygon: [[240, 240], [13360, 240], [13360, 5000], [240, 5000]] },
 ];
 
@@ -383,10 +437,20 @@ const DEFAULT_ROOMS: Record<string, PlanRoom[]> = {
   floor3: VILLA3F_ROOMS_F3,
 };
 
-const PRESET_FURNITURE: Record<string, PlanFurniture[]> = {
-  floor1: FLOOR1_FURNITURE,
-  floor2: FLOOR2_FURNITURE,
-  floor3: VILLA3F_FURNITURE_F3,
+const PRESET_FURNITURE: Record<DesignPreset, Record<string, PlanFurniture[]>> = {
+  villa118: {
+    floor1: FLOOR1_FURNITURE,
+    floor2: FLOOR2_FURNITURE,
+  },
+  villa3f: {
+    floor1: FLOOR1_FURNITURE,
+    floor2: FLOOR2_FURNITURE,
+    floor3: VILLA3F_FURNITURE_F3,
+  },
+  courtyard: {
+    floor1: COURTYARD_FURNITURE_F1,
+    floor2: COURTYARD_FURNITURE_F2,
+  },
 };
 
 export function presetWalls(preset: DesignPreset, floor: DesignFloor): PlanWall[] {
@@ -413,8 +477,8 @@ export function planRooms(floor: DesignFloor): PlanRoom[] {
   return DEFAULT_ROOMS[floor] ?? [];
 }
 
-export function furnitureForFloor(floor: DesignFloor): PlanFurniture[] {
-  return PRESET_FURNITURE[floor] ?? [];
+export function furnitureForFloor(floor: DesignFloor, preset: DesignPreset = 'villa118'): PlanFurniture[] {
+  return PRESET_FURNITURE[preset][floor] ?? [];
 }
 
 /** 洞口竖向范围（mm）：门 0—2100，窗按窗台/顶标高，过道洞口 0—2400 */
@@ -586,19 +650,40 @@ export interface DoorSymbol {
 
 /** 门扇 + 开启弧线（圆弧由几何计算，禁止手画） */
 export function doorSymbol(wall: PlanWall, opening: PlanOpening): DoorSymbol {
+  return doorSymbols(wall, opening)[0];
+}
+
+/** 单扇 / 双扇门的门扇与开启弧（双扇门左右各一扇）。 */
+export function doorSymbols(wall: PlanWall, opening: PlanOpening): DoorSymbol[] {
   const [ux, uy] = wallUnit(wall);
   const span = openingSpan(wall, opening);
   const swing = opening.swing ?? 1;
-  const hinge: [number, number] = [span.ax, span.ay];
-  const leafEnd: [number, number] = [span.ax - uy * swing * opening.width, span.ay + ux * swing * opening.width];
   const baseDeg = (Math.atan2(uy, ux) * 180) / Math.PI;
-  const startDeg = swing === 1 ? baseDeg : baseDeg - 90;
-  const endDeg = swing === 1 ? baseDeg + 90 : baseDeg;
-  return {
-    hinge,
-    leafEnd,
-    arc: { cx: hinge[0], cy: hinge[1], r: opening.width, startDeg, endDeg },
+  const leaf = (hinge: [number, number], width: number, reverse = false): DoorSymbol => {
+    const leafEnd: [number, number] = [
+      hinge[0] - uy * swing * width,
+      hinge[1] + ux * swing * width,
+    ];
+    const startDeg = reverse
+      ? (swing === 1 ? baseDeg + 90 : baseDeg + 180)
+      : (swing === 1 ? baseDeg : baseDeg - 90);
+    const endDeg = reverse
+      ? (swing === 1 ? baseDeg + 180 : baseDeg + 270)
+      : (swing === 1 ? baseDeg + 90 : baseDeg);
+    return {
+      hinge,
+      leafEnd,
+      arc: { cx: hinge[0], cy: hinge[1], r: width, startDeg, endDeg },
+    };
   };
+  if (opening.double && opening.width >= 1200) {
+    const half = opening.width / 2;
+    return [
+      leaf([span.ax, span.ay], half),
+      leaf([span.bx, span.by], half, true),
+    ];
+  }
+  return [leaf([span.ax, span.ay], opening.width)];
 }
 
 export interface WindowLines {

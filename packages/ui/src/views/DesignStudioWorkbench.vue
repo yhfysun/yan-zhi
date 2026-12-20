@@ -6,7 +6,6 @@
           <Boxes :size="17" />
         </span>
         <div class="ds-project-copy">
-          <span>智造设计 / DESIGN STUDIO</span>
           <strong :title="project.title">{{ project.title }}</strong>
         </div>
         <button type="button" class="ds-project-pick" title="打开项目总览" aria-label="打开项目总览" @click="overviewOpen = true">
@@ -31,11 +30,10 @@
             role="tab"
             :aria-selected="stage === 'express'"
             :class="{ active: stage === 'express' }"
-            :disabled="state.domain === 'mechanical'"
-            :title="state.domain === 'mechanical' ? '机械域表达中心后续接入' : '工程线稿、风格化 2D、3D 效果图与提示词包'"
+            title="固定模板提示词 JSON"
             @click="openStage('express')"
           >
-            <Sparkles :size="13" />表达
+            <MessageSquareText :size="13" />提示词
           </button>
           <button
             type="button"
@@ -45,21 +43,6 @@
             @click="openStage('deliver')"
           >
             <Download :size="13" />交付
-          </button>
-        </nav>
-        <nav class="ds-domain-tabs" role="tablist" aria-label="设计专业域">
-          <button
-            v-for="domain in DESIGN_DOMAINS"
-            :key="domain.key"
-            type="button"
-            role="tab"
-            :aria-selected="state.domain === domain.key"
-            :class="{ active: state.domain === domain.key }"
-            :title="domain.description"
-            @click="setDomain(domain.key)"
-          >
-            <component :is="domainIcon(domain.key)" :size="14" />
-            {{ domain.label }}
           </button>
         </nav>
       </div>
@@ -78,14 +61,7 @@
         <button type="button" class="ds-icon-button" title="项目总览" aria-label="项目总览" @click="overviewOpen = true">
           <LayoutDashboard :size="15" />
         </button>
-        <button
-          v-if="state.domain !== 'mechanical'"
-          type="button"
-          class="ds-icon-button"
-          title="离线渲染"
-          aria-label="离线渲染"
-          @click="renderOpen = true"
-        >
+        <button type="button" class="ds-icon-button" title="离线渲染" aria-label="离线渲染" @click="renderOpen = true">
           <Aperture :size="15" />
         </button>
         <el-dropdown trigger="click" @command="handleExport">
@@ -96,34 +72,28 @@
           </button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="plan" :disabled="state.domain === 'mechanical'">
+              <el-dropdown-item command="plan">
                 <FileImage :size="14" />当前楼层平面 SVG
               </el-dropdown-item>
-              <el-dropdown-item command="dxf-plan" :disabled="state.domain === 'mechanical'">
+              <el-dropdown-item command="dxf-plan">
                 <FileImage :size="14" />楼层平面 DXF（CAD）
               </el-dropdown-item>
-              <el-dropdown-item command="site-svg" :disabled="state.domain === 'mechanical'">
+              <el-dropdown-item command="site-svg">
                 <FileImage :size="14" />总平面图 SVG
               </el-dropdown-item>
-              <el-dropdown-item command="site-dxf" :disabled="state.domain === 'mechanical'">
+              <el-dropdown-item command="site-dxf">
                 <FileImage :size="14" />总平面 DXF（CAD）
               </el-dropdown-item>
-              <el-dropdown-item command="drawing-package" :disabled="state.domain === 'mechanical'">
+              <el-dropdown-item command="drawing-package">
                 <FileText :size="14" />整套图集（打印就绪 → PDF）
               </el-dropdown-item>
-               <el-dropdown-item command="drawing-print" :disabled="state.domain === 'mechanical'">
+               <el-dropdown-item command="drawing-print">
                  <FileText :size="14" />整套图集（直接打印）
                </el-dropdown-item>
-               <el-dropdown-item command="drawing-pdf" :disabled="state.domain === 'mechanical'">
+               <el-dropdown-item command="drawing-pdf">
                  <FileText :size="14" />整套图集（服务端直出 PDF）
                </el-dropdown-item>
-              <el-dropdown-item command="mechanical" :disabled="state.domain !== 'mechanical'">
-                <FileImage :size="14" />机械工程图 SVG
-              </el-dropdown-item>
-              <el-dropdown-item command="dxf-mechanical" :disabled="state.domain !== 'mechanical'">
-                <FileImage :size="14" />机械零件 DXF（CAD）
-              </el-dropdown-item>
-              <el-dropdown-item command="png" :disabled="state.domain === 'mechanical'">
+              <el-dropdown-item command="png">
                 <Camera :size="14" />当前视口 4K PNG
               </el-dropdown-item>
               <el-dropdown-item command="snapshot">
@@ -135,17 +105,31 @@
       </div>
     </header>
 
-    <div v-if="stage === 'plan'" class="ds-commandbar">
+    <div v-if="stage === 'plan'" class="ds-commandbar" aria-label="住宅建筑设计">
       <div class="ds-mobile-panel-actions">
-        <button type="button" title="模型树" aria-label="打开模型树" @click="leftOpen = !leftOpen">
+        <button
+          type="button"
+          :class="{ active: leftOpen }"
+          :title="leftOpen ? '收起模型树' : '展开模型树'"
+          :aria-label="leftOpen ? '收起模型树' : '展开模型树'"
+          :aria-expanded="leftOpen"
+          @click="leftOpen = !leftOpen"
+        >
           <PanelLeft :size="15" />
         </button>
-        <button type="button" title="检查器" aria-label="打开检查器" @click="rightOpen = !rightOpen">
+        <button
+          type="button"
+          :class="{ active: rightOpen }"
+          :title="rightOpen ? '收起属性与工具' : '展开属性与工具'"
+          :aria-label="rightOpen ? '收起属性与工具' : '展开属性与工具'"
+          :aria-expanded="rightOpen"
+          @click="rightOpen = !rightOpen"
+        >
           <PanelRight :size="15" />
         </button>
       </div>
 
-      <div v-if="state.domain !== 'mechanical' && state.viewMode === '2d'" class="ds-toolgroup" aria-label="平面编辑工具">
+      <div v-if="state.viewMode === '2d'" class="ds-toolgroup" aria-label="平面编辑工具">
         <button
           v-for="tool in PLAN_TOOLS"
           :key="tool.key"
@@ -181,7 +165,7 @@
       </div>
 
       <div class="ds-viewcontrols">
-        <div v-if="state.domain !== 'mechanical'" class="ds-dimension-switch" role="group" aria-label="二维与三维视图">
+        <div class="ds-dimension-switch" role="group" aria-label="二维与三维视图">
           <button
             type="button"
             title="二维平面视图"
@@ -205,7 +189,7 @@
             3D
           </button>
         </div>
-        <div v-if="state.domain !== 'mechanical' && state.viewMode === '2d'" class="ds-segment" role="group" aria-label="楼层">
+        <div v-if="state.viewMode === '2d'" class="ds-segment" role="group" aria-label="楼层">
           <button
             v-for="floor in FLOOR_OPTIONS"
             :key="floor.key"
@@ -217,7 +201,7 @@
             {{ floor.shortLabel }}
           </button>
         </div>
-        <div v-if="state.domain !== 'mechanical' && state.viewMode === '3d'" class="ds-segment" role="group" aria-label="视图">
+        <div v-if="state.viewMode === '3d'" class="ds-segment" role="group" aria-label="视图">
           <button
             v-for="view in presentationOptions"
             :key="view.key"
@@ -230,7 +214,7 @@
           </button>
         </div>
         <button
-          v-if="state.domain !== 'mechanical' && state.viewMode === '3d' && !photoOverlay"
+          v-if="state.viewMode === '3d' && !photoOverlay"
           type="button"
           class="ds-reset"
           title="把当前 3D 视口离线渲染成真实质感"
@@ -260,11 +244,15 @@
       </div>
     </div>
 
-    <div v-show="lead === 'human' && stage === 'plan'" class="ds-workspace">
+    <div
+      v-show="lead === 'human' && stage === 'plan'"
+      class="ds-workspace"
+      :class="{ 'is-tree-collapsed': !leftOpen, 'is-inspector-collapsed': !rightOpen }"
+    >
       <aside class="ds-tree-panel" :class="{ 'is-mobile-open': leftOpen }" aria-label="模型树">
         <div class="ds-panel-head">
           <div>
-            <strong>{{ state.domain === 'mechanical' ? '特征树' : '模型树' }}</strong>
+            <strong>模型树</strong>
             <span>{{ objectCountLabel }}</span>
           </div>
           <button type="button" title="收起模型树" aria-label="收起模型树" @click="leftOpen = false">
@@ -273,7 +261,7 @@
         </div>
         <label class="ds-search">
           <Search :size="14" />
-          <input v-model.trim="treeSearch" type="search" :placeholder="state.domain === 'mechanical' ? '搜索特征、参数或装配' : '搜索房间、构件或材质'" />
+          <input v-model.trim="treeSearch" type="search" placeholder="搜索房间、构件或材质" />
         </label>
         <div class="ds-tree-scroll">
           <section v-for="section in visibleTree" :key="section.id" class="ds-tree-section">
@@ -287,9 +275,9 @@
                 v-for="item in section.items"
                 :key="item.id"
                 type="button"
-                :class="{ active: state.selectedObjectId === item.id }"
+                :class="{ active: item.kind === 'room' ? state.roomId === item.id : state.selectedObjectId === item.id }"
                 :title="`${item.name} · ${item.type}`"
-                @click="selectObject(item.id)"
+                @click="selectTreeItem(item)"
               >
                 <span class="ds-tree-icon"><component :is="objectIcon(item.type)" :size="13" /></span>
                 <span>{{ item.name }}</span>
@@ -299,20 +287,15 @@
           </section>
         </div>
         <div class="ds-panel-foot" :class="{ 'is-warning': proposal?.checks.some((check) => !check.ok) }">
-          <span>{{ state.domain === 'mechanical' ? '制造检查' : '设计规范检查' }}</span>
+          <span>设计规范检查</span>
           <strong>{{ passedChecks }}/{{ totalChecks }} 项通过</strong>
         </div>
       </aside>
 
       <main class="ds-stage-column">
         <div class="ds-stage">
-          <MechanicalDrawing
-            v-if="state.domain === 'mechanical'"
-            :view="mechanicalView"
-            :selected-object-id="state.selectedObjectId"
-          />
           <DesignStudioPlan
-            v-else-if="state.viewMode === '2d'"
+            v-if="state.viewMode === '2d'"
             ref="planRef"
             :floor="state.floor"
             :selected-room-id="state.roomId"
@@ -336,6 +319,7 @@
             :selected-object-id="state.selectedObjectId"
             :room-id="state.roomId"
             @select="selectObject"
+            @edit-request="onSceneEditRequest"
             @enter-room="enterRoom"
             @floor-change="onSceneFloorChange"
             @error="onSceneError"
@@ -348,14 +332,13 @@
             alt="当前视口真实渲染结果"
           />
           <div v-if="photoRendering" class="ds-photo-progress">真实渲染中 · {{ photoProgress }}%</div>
-          <div v-if="selectedObject && !selectedFurniture" class="ds-selection-chip">
-            <span>{{ selectedObject.type }}</span>
-            <strong>{{ selectedObject.name }}</strong>
-            <small>{{ selectedObject.dimensions }}</small>
+          <div v-if="selectionChip" class="ds-selection-chip">
+            <span>{{ selectionChip.type }}</span>
+            <strong>{{ selectionChip.name }}</strong>
+            <small>{{ selectionChip.detail }}</small>
           </div>
 
           <button
-            v-if="state.domain !== 'mechanical'"
             type="button"
             class="ds-camera-button"
             title="当前视口全屏查看"
@@ -394,27 +377,16 @@
           </div>
         </div>
 
-        <div v-if="state.domain !== 'mechanical' && state.viewMode === '3d'" class="ds-plan-strip">
-          <div class="ds-plan-copy">
-            <span>{{ floorLabel(state.floor) }} · PLAN</span>
-            <strong>{{ floorLabel(state.floor) }}平面</strong>
-            <small>由当前模型视图派生 · 1:100</small>
-          </div>
-          <div class="ds-plan-preview" aria-hidden="true" v-html="floorPlanPreview" />
-          <el-button size="small" @click="downloadPlanSvg">
-            <Download :size="13" />SVG
-          </el-button>
-        </div>
-
         <footer class="ds-statusbar">
           <span class="ds-status-primary"><i />{{ state.viewMode === '2d' ? 'READY · 2D 平面' : 'READY · 本地演示模型' }}</span>
-          <span>{{ state.domain === 'mechanical' ? '约束检查 6/8' : '结构检查 8/8' }}</span>
-          <span>单位 {{ state.domain === 'mechanical' ? 'mm · 1:2' : state.viewMode === '2d' ? 'mm · 1:100' : 'mm · 1:50' }}</span>
+          <span v-if="state.viewMode === '2d'">Shift 锁轴 · 拖动墙体自动补齐</span>
+          <span v-else>结构检查 8/8</span>
+          <span>单位 {{ state.viewMode === '2d' ? 'mm · 1:100' : 'mm · 1:50' }}</span>
           <strong>非施工依据</strong>
         </footer>
       </main>
 
-      <aside class="ds-right-panel" :class="{ 'is-mobile-open': rightOpen }" aria-label="检查器与 AI">
+      <aside class="ds-right-panel" :class="{ 'is-mobile-open': rightOpen }" aria-label="住宅设计属性与工具">
         <div class="ds-panel-head ds-right-head">
           <div class="ds-right-tabs" role="tablist" aria-label="右侧面板">
             <button
@@ -424,29 +396,36 @@
               :class="{ active: rightTab === 'inspector' }"
               @click="rightTab = 'inspector'"
             >
-              <SlidersHorizontal :size="14" />检查器
+              <SlidersHorizontal :size="14" />对象
             </button>
             <button
               type="button"
               role="tab"
-              :aria-selected="rightTab === 'assistant'"
-              :class="{ active: rightTab === 'assistant' }"
-              @click="rightTab = 'assistant'"
+              :aria-selected="rightTab === 'layout'"
+              :class="{ active: rightTab === 'layout' }"
+              @click="rightTab = 'layout'"
             >
-              <Sparkles :size="14" />{{ state.domain === 'mechanical' ? 'AI 工程师' : 'AI 设计师' }}
+              <Sofa :size="14" />布置
             </button>
             <button
-              v-if="isBuildingDomain && state.viewMode === '2d'"
+              type="button"
+              role="tab"
+              :aria-selected="rightTab === 'site'"
+              :class="{ active: rightTab === 'site' }"
+              @click="rightTab = 'site'"
+            >
+              <House :size="14" />场地
+            </button>
+            <button
               type="button"
               role="tab"
               :aria-selected="rightTab === 'quality'"
               :class="{ active: rightTab === 'quality' }"
               @click="rightTab = 'quality'"
             >
-              <ShieldCheck :size="14" />质量复核
+              <ShieldCheck :size="14" />复核
             </button>
             <button
-              v-if="isBuildingDomain"
               type="button"
               role="tab"
               :aria-selected="rightTab === 'assets'"
@@ -455,14 +434,23 @@
             >
               <Images :size="14" />素材
             </button>
+            <button
+              type="button"
+              role="tab"
+              :aria-selected="rightTab === 'assistant'"
+              :class="{ active: rightTab === 'assistant' }"
+              @click="rightTab = 'assistant'"
+            >
+              <Sparkles :size="14" />AI
+            </button>
           </div>
-          <button type="button" title="收起检查器" aria-label="收起检查器" @click="rightOpen = false">
+          <button type="button" title="收起面板" aria-label="收起属性与工具" @click="rightOpen = false">
             <PanelRightClose :size="15" />
           </button>
         </div>
 
         <div v-if="rightTab === 'inspector'" class="ds-inspector">
-          <section v-if="isBuildingDomain && selectedFurniture" class="ds-inspector-card">
+          <section v-if="selectedFurniture" class="ds-inspector-card">
             <div class="ds-object-title">
               <span><Boxes :size="17" /></span>
               <div>
@@ -514,12 +502,12 @@
             <div class="ds-object-title">
               <span><House :size="17" /></span>
               <div>
-                <strong>{{ selectedRoom.name }}</strong>
+                <strong>{{ roomDisplayName(selectedRoom.id, selectedRoom.name) }}</strong>
                 <small>房间 · {{ floorLabel(selectedRoom.floor) }} · 点 2D 房间名可选中</small>
               </div>
             </div>
             <dl class="ds-properties">
-              <div><dt>默认名</dt><dd>{{ selectedRoom.name }}</dd></div>
+              <div><dt>默认名</dt><dd>{{ roomDisplayName(selectedRoom.id, selectedRoom.name) }}</dd></div>
             </dl>
             <div class="ds-furniture-edit">
               <label class="ds-name-edit">名称<el-input :model-value="roomDisplayName(selectedRoom!.id, selectedRoom!.name)" @change="(value: string) => renameRoomById(selectedRoom!.id, value)" /></label>
@@ -540,6 +528,7 @@
             </dl>
             <div class="ds-furniture-edit">
               <label>宽 mm<el-input-number :model-value="selectedOpening.width" :min="300" :max="4000" :step="50" @change="(value: number | undefined) => patchOpeningWidth(value)" /></label>
+              <label>沿墙位置<el-input-number :model-value="Math.round(selectedOpening.center)" :min="0" :max="50000" :step="50" @change="(value: number | undefined) => patchOpeningCenter(value)" /></label>
               <div class="ds-furniture-actions">
                 <button type="button" @click="deleteSelectedOpening">删除门窗</button>
               </div>
@@ -559,6 +548,8 @@
               <div><dt>厚度</dt><dd>{{ selectedWall.thickness }} mm</dd></div>
             </dl>
             <div class="ds-furniture-edit">
+              <label>中心 X<el-input-number :model-value="Math.round((selectedWall.x1 + selectedWall.x2) / 2)" :min="-10000" :max="40000" :step="50" @change="(value: number | undefined) => patchWallCenter('x', value)" /></label>
+              <label>中心 Y<el-input-number :model-value="Math.round((selectedWall.y1 + selectedWall.y2) / 2)" :min="-10000" :max="40000" :step="50" @change="(value: number | undefined) => patchWallCenter('y', value)" /></label>
               <div class="ds-furniture-actions">
                 <button type="button" @click="deleteSelectedWall">删除墙体</button>
               </div>
@@ -584,9 +575,18 @@
             </dl>
           </section>
 
-          <section v-if="isBuildingDomain" class="ds-furniture-library" aria-label="家具库">
+          <section v-else class="ds-empty-inspector">
+            <span><MousePointer2 :size="20" /></span>
+            <strong>未选择对象</strong>
+            <p>在 2D 平面或 3D 视口点选房间、墙体、门窗或家具，这里会显示可编辑参数。</p>
+          </section>
+
+        </div>
+
+        <div v-else-if="rightTab === 'layout'" class="ds-inspector">
+          <section class="ds-furniture-library" aria-label="家具库">
             <header>
-              <span>FURNITURE LIBRARY</span>
+              <span>LAYOUT</span>
               <strong>家具库 · 点击放置到 {{ floorLabel(state.floor) }}</strong>
               <div class="ds-sample-switch" role="group" aria-label="样例切换">
                 <button type="button" :class="{ active: activePresetName() === 'villa3f' }" @click="switchSample('villa3f')">现代别墅</button>
@@ -628,7 +628,20 @@
               </button>
             </div>
           </section>
+        </div>
 
+        <div v-else-if="rightTab === 'site'" class="ds-inspector">
+          <DesignStudioSitePanel
+            @floors-changed="onFloorsChanged"
+            @site-changed="onSiteChanged"
+          />
+          <DesignStudioPlanMatcher
+            @apply-plan="applyMatchedFloorplan"
+            @show-exterior="showRemoteExterior"
+          />
+        </div>
+
+        <div v-else-if="rightTab === 'quality'" class="ds-inspector">
           <section class="ds-check-card">
             <header>
               <span>PROJECT CHECK</span>
@@ -640,7 +653,6 @@
               <span>{{ check.label }}</span>
             </div>
           </section>
-
           <section class="ds-check-card" :class="{ 'has-error': jiangxiReview.summary.errors }" aria-label="江西农房规则检查">
             <header>
               <span>JIANGXI RULES</span>
@@ -659,19 +671,14 @@
               </span>
             </div>
           </section>
+          <DesignStudioQuality @focus="onQualityFocus" />
+        </div>
 
-          <DesignStudioSitePanel
-            @before-floor-change="onBeforeFloorChange"
-            @floors-changed="onFloorsChanged"
-            @before-site-change="onBeforeSiteChange"
-            @site-changed="onSiteChanged"
-          />
+        <div v-else-if="rightTab === 'assets'" class="ds-inspector">
+          <DesignStudioAssets />
+        </div>
 
-          <DesignStudioPlanMatcher
-            @apply-plan="applyMatchedFloorplan"
-            @show-exterior="showRemoteExterior"
-          />
-
+        <div v-else class="ds-inspector ds-ai-tab">
           <section v-if="proposal" class="ds-proposal" aria-label="AI 变更审阅">
             <header>
               <div>
@@ -714,45 +721,17 @@
           <button v-else-if="proposalDismissed" type="button" class="ds-reopen-proposal" @click="proposalDismissed = false">
             <Sparkles :size="14" />重新打开 AI 变更提案
           </button>
-
-          <section class="ds-render-card">
-            <header><span>RENDER</span><strong>{{ qualityLabel }}</strong></header>
-            <div class="ds-render-preview" aria-hidden="true">
-              <span />
-              <span />
-              <span />
-            </div>
-            <p>工作视口用于稳定编辑；照片级渲染作为独立队列任务，不阻塞几何操作。</p>
-            <div>
-              <span>模型 revision</span>
-              <strong>rev {{ project.revision }}</strong>
-            </div>
-            <div>
-              <span>当前素材</span>
-              <strong>HDRI · PBR · GLTF</strong>
-            </div>
-          </section>
+          <DesignStudioAssistant
+            class="ds-embedded-assistant"
+            :domain="state.domain"
+            :selected-object="selectedObject"
+          />
         </div>
-
-        <div v-else-if="rightTab === 'quality'" class="ds-inspector">
-          <DesignStudioQuality @focus="onQualityFocus" />
-        </div>
-
-        <div v-else-if="rightTab === 'assets'" class="ds-inspector">
-          <DesignStudioAssets />
-        </div>
-
-        <DesignStudioAssistant
-          v-else
-          class="ds-embedded-assistant"
-          :domain="state.domain"
-          :selected-object="selectedObject"
-        />
       </aside>
     </div>
 
     <DesignStudioExpressionCenter
-      v-if="lead === 'human' && stage === 'express' && state.domain !== 'mechanical'"
+      v-if="lead === 'human' && stage === 'express'"
       :project-id="project.id"
       :project-title="project.title"
       :revision="project.revision"
@@ -769,7 +748,7 @@
         <div>
           <span>DELIVERY · rev {{ project.revision }}</span>
           <h1>{{ project.title }} · 交付中心</h1>
-          <p>图纸、视觉表达与项目交换文件均使用当前模型版本，不再混入建模工具栏。</p>
+          <p>图纸、提示词 JSON 与项目交换文件均绑定当前模型版本。</p>
         </div>
         <button type="button" @click="openStage('plan')">
           <Box :size="14" />返回方案
@@ -778,32 +757,23 @@
       <div class="ds-delivery-grid">
         <section>
           <header><FileText :size="16" /><div><strong>工程图与图集</strong><small>确定性模型派生</small></div></header>
-          <button type="button" :disabled="state.domain === 'mechanical'" @click="downloadPlanSvg">
+          <button type="button" @click="downloadPlanSvg">
             <FileImage :size="15" /><span><strong>当前楼层平面 SVG</strong><small>适合预览与排版</small></span>
           </button>
-          <button type="button" :disabled="state.domain === 'mechanical'" @click="downloadPlanDxf">
+          <button type="button" @click="downloadPlanDxf">
             <FileImage :size="15" /><span><strong>当前楼层平面 DXF</strong><small>AutoCAD / 中望 / 浩辰</small></span>
           </button>
-          <button type="button" :disabled="state.domain === 'mechanical'" @click="downloadDrawingPackage">
+          <button type="button" @click="downloadDrawingPackage">
             <FileText :size="15" /><span><strong>整套图集</strong><small>目录、平面、总平面与表格</small></span>
           </button>
-          <button type="button" :disabled="state.domain === 'mechanical'" @click="exportDrawingPdf">
+          <button type="button" @click="exportDrawingPdf">
             <Download :size="15" /><span><strong>整套图集 PDF</strong><small>服务端 A3 横向直出</small></span>
           </button>
         </section>
         <section>
-          <header><Sparkles :size="16" /><div><strong>视觉表达</strong><small>独立于模型几何</small></div></header>
-          <button type="button" :disabled="state.domain === 'mechanical'" @click="openExpression('line-art')">
-            <FileImage :size="15" /><span><strong>工程线稿</strong><small>平面 / 立面 / 剖面 / 轴测</small></span>
-          </button>
-          <button type="button" :disabled="state.domain === 'mechanical'" @click="openExpression('stylized-2d')">
-            <Images :size="15" /><span><strong>风格化二维图</strong><small>轴测插画 / 扁平 / 水彩 / 手绘</small></span>
-          </button>
-          <button type="button" :disabled="state.domain === 'mechanical'" @click="openExpression('render-3d')">
-            <Camera :size="15" /><span><strong>3D 效果图</strong><small>保留当前模型与视角</small></span>
-          </button>
-          <button type="button" :disabled="state.domain === 'mechanical'" @click="openExpression('prompt-pack')">
-            <MessageSquareText :size="15" /><span><strong>提示词包</strong><small>复制给 GPT Image / Nano Banana / Seedream</small></span>
+          <header><MessageSquareText :size="16" /><div><strong>提示词 JSON</strong><small>固定选项 · 本地拼装</small></div></header>
+          <button type="button" @click="openExpression('prompt-pack')">
+            <MessageSquareText :size="15" /><span><strong>提示词 JSON</strong><small>固定选项 · 本地拼装 · 嵌套 JSON</small></span>
           </button>
         </section>
         <section>
@@ -811,20 +781,14 @@
           <button type="button" @click="downloadProjectSnapshot">
             <FileJson :size="15" /><span><strong>项目快照 JSON</strong><small>含项目版本与模型对象</small></span>
           </button>
-          <button v-if="state.domain !== 'mechanical'" type="button" @click="downloadPng">
+          <button type="button" @click="downloadPng">
             <Camera :size="15" /><span><strong>当前视口 4K PNG</strong><small>直接截取实时三维视口</small></span>
-          </button>
-          <button v-if="state.domain === 'mechanical'" type="button" @click="downloadMechanicalSvg">
-            <FileImage :size="15" /><span><strong>机械工程图 SVG</strong><small>当前零件演示图</small></span>
-          </button>
-          <button v-if="state.domain === 'mechanical'" type="button" @click="downloadMechanicalDxf">
-            <FileImage :size="15" /><span><strong>机械零件 DXF</strong><small>二维图纸交换</small></span>
           </button>
         </section>
       </div>
       <footer>
         <TriangleAlert :size="14" />
-        <span>AI 效果图和风格图只作为视觉表达，不会回写几何；机械域表达中心后续接入。</span>
+        <span>提示词 JSON 不调用 AI，不会写回建筑模型几何。</span>
       </footer>
     </section>
 
@@ -837,9 +801,8 @@
           <small>{{ domainMeta.label }} · rev {{ project.revision }}</small>
         </header>
         <div class="ds-ai-preview">
-          <MechanicalDrawing v-if="state.domain === 'mechanical'" :view="mechanicalView" />
           <DesignStudioPlan
-            v-else-if="state.viewMode === '2d'"
+            v-if="state.viewMode === '2d'"
             ref="aiPlanRef"
             :floor="state.floor"
             :selected-room-id="state.roomId"
@@ -859,6 +822,7 @@
             :selected-object-id="state.selectedObjectId"
             :room-id="state.roomId"
             @select="selectObject"
+            @edit-request="onSceneEditRequest"
             @enter-room="enterRoom"
             @floor-change="onSceneFloorChange"
           />
@@ -871,7 +835,7 @@
       </aside>
     </div>
 
-    <div v-if="stageExpanded && state.domain !== 'mechanical'" class="ds-lightbox" role="dialog" aria-modal="true" aria-label="全屏设计视口">
+    <div v-if="stageExpanded" class="ds-lightbox" role="dialog" aria-modal="true" aria-label="全屏设计视口">
       <header>
         <strong>{{ project.title }}</strong>
         <button type="button" aria-label="关闭全屏视口" @click="stageExpanded = false">
@@ -902,6 +866,7 @@
         :selected-object-id="state.selectedObjectId"
         :room-id="state.roomId"
         @select="selectObject"
+        @edit-request="onSceneEditRequest"
         @enter-room="enterRoom"
         @floor-change="onSceneFloorChange"
       />
@@ -1002,12 +967,11 @@
             <button
               type="button"
               class="ds-render-row is-clickable"
-              :disabled="state.domain === 'mechanical'"
-              @click="openExpression('render-3d')"
+              @click="openExpression('prompt-pack')"
             >
               <span class="ds-render-dot is-muted" />
-              <div><strong>表达中心</strong><small>线稿 · 风格化 2D · 3D 效果图 · 提示词包</small></div>
-              <em>进入表达</em>
+              <div><strong>提示词 JSON</strong><small>固定模板 · 本地拼装 · 嵌套 JSON</small></div>
+              <em>打开提示词</em>
             </button>
             <div v-for="job in renderJobs.slice(0, 3)" :key="job.id" class="ds-render-row">
               <span class="ds-render-dot" :class="{ 'is-muted': job.status !== 'done' }" />
@@ -1057,7 +1021,7 @@
         <el-button @click="renderOpen = false">关闭</el-button>
         <el-button
           type="primary"
-          :disabled="renderBusy || state.domain === 'mechanical' || state.viewMode !== '3d'"
+          :disabled="renderBusy || state.viewMode !== '3d'"
           @click="startOfflineRender"
         >
           {{ renderBusy ? '渲染中…' : '开始渲染' }}
@@ -1080,8 +1044,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Cog,
-  Columns3,
   DoorOpen,
   Download,
   FileImage,
@@ -1118,24 +1080,20 @@ import { ElMessage } from 'element-plus';
 import { leadOf, type LeadMode } from '../stores/mode';
 import { validateJiangxiRuralPlan, type DesignExpressionKind } from '@yan-zhi/shared';
 import {
-  DESIGN_DOMAINS,
   DESIGN_PROPOSALS,
   proposalForDomain,
   DESIGN_ROOMS,
   buildProjectSnapshot,
-  createMechanicalSvg,
   createPlanSvg,
   nextRevision,
   objectById,
-  objectsForDomain,
-  presentationForDomain,
   roomById,
   type DesignDomain,
   type DesignFloor,
   type DesignObject,
   type DesignPresentation,
 } from '../components/design-studio/designStudioModel';
-import { createMechanicalDxf, createPlanDxf } from '../components/design-studio/designStudioDxf';
+import { createPlanDxf } from '../components/design-studio/designStudioDxf';
 import {
   currentSitePlan,
   createSitePlanDxf,
@@ -1178,7 +1136,10 @@ import {
 } from '../components/design-studio/designStudioFurnitureStore';
 import {
   allPlanFloors,
+  healPlanConnections,
+  moveOpeningTo,
   planOpenings,
+  planRoomPolygons,
   planWalls,
   removeOpening as removeOpeningItem,
   removeWall as removeWallItem,
@@ -1188,6 +1149,7 @@ import {
   setPreset,
   activePresetName,
   snapshotPlan,
+  setWallGeometry,
   syncFloors,
   updateOpening,
   clearPlan,
@@ -1205,12 +1167,19 @@ import {
   snapshotDesignSiteContext,
   type DesignSiteContextSnapshot,
 } from '../components/design-studio/designStudioContextStore';
-import { furnitureFootprint, planRooms, roomCenter, wallLength, type DesignPreset } from '../components/design-studio/designStudioGeometry';
+import {
+  furnitureFootprint,
+  planRooms,
+  roomArea,
+  roomAreaLabel,
+  roomCenter,
+  wallLength,
+  type DesignPreset,
+} from '../components/design-studio/designStudioGeometry';
 import { buildJiangxiRuralPlanInput } from '../components/design-studio/designStudioJiangxiReview';
 import DesignStudioAssistant from '../components/design-studio/DesignStudioAssistant.vue';
 import DesignStudioPlan from '../components/design-studio/DesignStudioPlan.vue';
 import DesignStudioScene from '../components/design-studio/DesignStudioScene.vue';
-import MechanicalDrawing from '../components/design-studio/MechanicalDrawing.vue';
 import DesignStudioSitePanel from '../components/design-studio/DesignStudioSitePanel.vue';
 import DesignStudioPlanMatcher from '../components/design-studio/DesignStudioPlanMatcher.vue';
 import DesignStudioQuality from '../components/design-studio/DesignStudioQuality.vue';
@@ -1245,6 +1214,7 @@ type WorkspaceState = {
   projectId: string;
   title: string;
   revision: number;
+  preset?: DesignPreset;
   domain: DesignDomain;
   viewMode: '2d' | '3d';
   presentation: DesignPresentation;
@@ -1271,11 +1241,13 @@ const STORAGE_KEY = 'yz.design-studio.workspace.v1';
 const PROJECTS_KEY = 'yz.design-studio.projects.v1';
 const PROJECT_DATA_PREFIX = 'yz.design-studio.project.';
 const HISTORY_LIMIT = 20;
-const FLOOR_OPTIONS = computed(() => floorModels().map((floor) => ({
-  key: floor.id as DesignFloor,
-  label: floorLabel(floor.id),
-  shortLabel: `${floor.level}F`,
-})));
+const FLOOR_OPTIONS = computed(() => floorModels()
+  .filter((floor) => planWalls(floor.id).length > 0 || floor.id === state.floor)
+  .map((floor) => ({
+    key: floor.id as DesignFloor,
+    label: floorLabel(floor.id),
+    shortLabel: `${floor.level}F`,
+  })));
 const QUALITY_OPTIONS = [
   { key: 'realtime' as const, label: '实时' },
   { key: 'realistic' as const, label: '拟真' },
@@ -1283,16 +1255,23 @@ const QUALITY_OPTIONS = [
 ];
 
 const lead = computed<LeadMode>(() => leadOf('design-studio'));
-const domainMeta = computed(() => DESIGN_DOMAINS.find((item) => item.key === state.domain) || DESIGN_DOMAINS[0]);
-const selectedObject = computed(() => objectById(state.selectedObjectId) || objectsForDomain(state.domain)[0] || null);
+const domainMeta = computed(() => ({ key: 'architecture' as const, label: '住宅建筑' }));
+const selectedObject = computed(() => {
+  if (!state.selectedObjectId) return null;
+  return objectById(state.selectedObjectId) || null;
+});
 
-const selectedFurniture = computed(() => (state.domain === 'architecture' || state.domain === 'interior') ? findFurnitureItem(state.selectedObjectId) || null : null);
-const isBuildingDomain = computed(() => state.domain === 'architecture' || state.domain === 'interior');
+const selectedFurniture = computed(() => findFurnitureItem(state.selectedObjectId) || null);
 const selectedFurnitureFp = computed(() => selectedFurniture.value ? furnitureFootprint(selectedFurniture.value) : null);
 
 // 2D 点选（家具/墙/门窗/房间名）→ 检查器联动
 function onPicked(kind: 'wall' | 'opening' | 'furniture' | 'room', id: string): void {
   state.selectedObjectId = id;
+  if (kind === 'furniture') {
+    const item = findFurnitureItem(id);
+    if (item) state.floor = item.floor;
+  }
+  rightTab.value = 'inspector';
   rightOpen.value = true;
   persist();
 }
@@ -1313,20 +1292,55 @@ async function onQualityFocus(payload: { floor: string; target: { type: 'wall' |
   activePlan?.focusTarget(target.type, target.id);
 }
 
-/** 双击进入编辑模式 */
-function onEditRequest(kind: 'furniture' | 'room' | 'plan'): void {
+/** 双击进入编辑模式：先切到检查器，再提示当前对象可编辑的参数。 */
+function onEditRequest(kind: 'wall' | 'opening' | 'furniture' | 'room' | 'plan'): void {
+  rightTab.value = 'inspector';
   rightOpen.value = true;
   const message = kind === 'furniture'
-    ? '已进入家具编辑模式：检查器可改名称/尺寸/材质，或删除'
+    ? '已进入家具编辑：检查器可改名称 / 尺寸 / 坐标 / 材质，视口内可直接拖动'
     : kind === 'room'
-      ? '已进入房间编辑模式：检查器可改房间名'
-      : '编辑模式：用工具栏「画墙 / 门 / 窗」从零绘制，选中对象后 Delete 删除';
+      ? '已进入房间编辑：检查器可改房间名'
+      : kind === 'wall'
+        ? '已选中墙体：可直接拖动，或在检查器改中心坐标 / 删除'
+        : kind === 'opening'
+          ? '已选中门窗：可直接沿墙拖动，或在检查器改宽度 / 位置'
+          : '编辑模式：用工具栏「画墙 / 门 / 窗」绘制，选中对象后拖动或 Delete 删除';
   showNotice(message);
 }
 
+function onSceneEditRequest(objectId: string): void {
+  if (findFurnitureItem(objectId)) {
+    onEditRequest('furniture');
+    return;
+  }
+  if (allPlanFloors().some((floor) => planWalls(floor).some((wall) => wall.id === objectId))) {
+    onEditRequest('wall');
+    return;
+  }
+  if (allPlanFloors().some((floor) => planOpenings(floor).some((opening) => opening.id === objectId))) {
+    onEditRequest('opening');
+    return;
+  }
+  onEditRequest('plan');
+}
+
 const selectedRoom = computed(() => {
-  if (!isBuildingDomain.value) return null;
-  return DESIGN_ROOMS.find((item) => item.id === state.selectedObjectId) || null;
+  for (const floor of allPlanFloors()) {
+    const planned = planRoomPolygons(floor).find((room) => (
+      room.id === state.selectedObjectId || room.roomId === state.selectedObjectId
+    ));
+    if (planned) {
+      return {
+        id: planned.roomId,
+        name: roomDisplayName(planned.roomId, planned.name),
+        floor: planned.floor,
+        area: roomArea(planned),
+      };
+    }
+  }
+  const fixed = DESIGN_ROOMS.find((item) => item.id === state.selectedObjectId);
+  if (fixed) return { id: fixed.id, name: fixed.name, floor: fixed.floor, area: fixed.area };
+  return null;
 });
 
 function renameRoomById(roomId: string, name: string): void {
@@ -1351,9 +1365,9 @@ function renameSelectedFurniture(name: string): void {
 function onClearFurniture(): void {
   clearFurniture();
   state.selectedObjectId = '';
-  pushHistory();
   project.revision = nextRevision(project.revision);
   state.revision = project.revision;
+  pushHistory();
   persist();
   showNotice('已清空全部家具，可从家具库重新布局');
 }
@@ -1381,9 +1395,9 @@ async function runAiInstruction(): Promise<void> {
     const items = await generateLayoutPlan(platform.id, model.id, aiInstruction.value, state.floor);
     const result = applyLayoutPlan(items, state.floor);
     state.selectedObjectId = result.placed[0] || '';
-    pushHistory();
     project.revision = nextRevision(project.revision);
     state.revision = project.revision;
+    pushHistory();
     persist();
     showNotice(`AI 布局完成：放置 ${result.placed.length} 件，拒绝 ${result.rejected.length} 件（越界/重叠/穿墙）`);
   } catch (e) {
@@ -1399,28 +1413,30 @@ function onStartFromScratch(): void {
   clearPlan();
   clearFurniture();
   state.selectedObjectId = '';
-  pushHistory();
   project.revision = nextRevision(project.revision);
   state.revision = project.revision;
+  pushHistory();
   persist();
   showNotice('已进入从零模式：用「画墙」绘制户型，再放门窗和家具');
 }
 
-/** 样例切换：118㎡ 三居 / 中式宅院（墙网+门窗重置，家具清空待自配） */
+/** 样例切换：墙网、门窗与分层陈设一起切换到对应住宅方案。 */
 function switchSample(preset: 'villa118' | 'courtyard' | 'villa3f'): void {
   if (activePresetName() === preset) return;
   setPreset(preset);
-  clearFurniture();
+  resetFurniture();
   state.selectedObjectId = '';
   state.roomId = preset === 'courtyard' ? 'courtyard' : 'living';
-  project.title = preset === 'villa3f'
+  const nextTitle = preset === 'villa3f'
     ? '云庐 · 现代别墅'
     : preset === 'courtyard'
       ? '云栖 · 中式宅院'
       : '云栖 118㎡ 三居';
-  pushHistory();
+  state.title = nextTitle;
+  project.title = nextTitle;
   project.revision = nextRevision(project.revision);
   state.revision = project.revision;
+  pushHistory();
   persist();
   showNotice(preset === 'villa3f'
     ? '已切换样例：现代别墅（平屋顶 + 挑出阳台 + 屋顶露台 + 落地窗），实拍材质已就绪'
@@ -1431,7 +1447,6 @@ function switchSample(preset: 'villa118' | 'courtyard' | 'villa3f'): void {
 
 // 2D 选中门窗 / 墙 → 检查器编辑（宽度 / 删除）
 const selectedOpening = computed(() => {
-  if (!isBuildingDomain.value) return null;
   for (const floor of allPlanFloors()) {
     const opening = planOpenings(floor).find((item) => item.id === state.selectedObjectId);
     if (opening) return opening;
@@ -1440,10 +1455,43 @@ const selectedOpening = computed(() => {
 });
 
 const selectedWall = computed(() => {
-  if (!isBuildingDomain.value) return null;
   for (const floor of allPlanFloors()) {
     const wall = planWalls(floor).find((item) => item.id === state.selectedObjectId);
     if (wall) return wall;
+  }
+  return null;
+});
+
+const selectionChip = computed(() => {
+  if (selectedFurniture.value) {
+    const item = selectedFurniture.value;
+    const fp = furnitureFootprint(item);
+    return {
+      type: '家具',
+      name: item.name,
+      detail: `${Math.round(fp.w)} × ${Math.round(fp.h)} × ${item.height} mm`,
+    };
+  }
+  if (selectedRoom.value) {
+    return {
+      type: '房间',
+      name: roomDisplayName(selectedRoom.value.id, selectedRoom.value.name),
+      detail: `${floorLabel(selectedRoom.value.floor)} · ${selectedRoom.value.area.toFixed(1)}㎡`,
+    };
+  }
+  if (selectedOpening.value) {
+    return {
+      type: selectedOpening.value.kind === 'door' ? '门' : '窗',
+      name: selectedOpening.value.code || '洞口',
+      detail: `${selectedOpening.value.width} mm`,
+    };
+  }
+  if (selectedWall.value) {
+    return {
+      type: selectedWall.value.kind === 'external' ? '外墙' : '内墙',
+      name: selectedWall.value.id,
+      detail: `${Math.round(wallLength(selectedWall.value))} × ${selectedWall.value.thickness} mm`,
+    };
   }
   return null;
 });
@@ -1452,13 +1500,57 @@ function patchOpeningWidth(value: number | undefined): void {
   const opening = selectedOpening.value;
   if (!opening || !value) return;
   updateOpening(state.floor, opening.id, { width: value });
+  commitEdit();
+  showNotice(`门洞宽度已更新为 ${opening.width} mm`);
+}
+
+function patchOpeningCenter(value: number | undefined): void {
+  const opening = selectedOpening.value;
+  if (!opening || value === undefined) return;
+  const floor = allPlanFloors().find((item) => planOpenings(item).some((entry) => entry.id === opening.id)) || state.floor;
+  if (!moveOpeningTo(floor, opening.id, value)) {
+    showNotice('该位置会与同墙门窗重叠，已保留原位');
+    return;
+  }
+  pushHistory();
+  persist();
+  showNotice('门窗位置已更新（3D / DXF 已同步）');
+}
+
+function patchWallCenter(axis: 'x' | 'y', value: number | undefined): void {
+  const wall = selectedWall.value;
+  if (!wall || value === undefined) return;
+  const floor = allPlanFloors().find((item) => planWalls(item).some((entry) => entry.id === wall.id)) || state.floor;
+  const horizontal = Math.abs(wall.y1 - wall.y2) <= Math.abs(wall.x1 - wall.x2);
+  const next = { x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 };
+  if (axis === 'x') {
+    if (horizontal) {
+      const dx = value - (wall.x1 + wall.x2) / 2;
+      next.x1 += dx;
+      next.x2 += dx;
+    } else {
+      next.x1 = value;
+      next.x2 = value;
+    }
+  } else if (horizontal) {
+    next.y1 = value;
+    next.y2 = value;
+  } else {
+    const dy = value - (wall.y1 + wall.y2) / 2;
+    next.y1 += dy;
+    next.y2 += dy;
+  }
+  if (!setWallGeometry(floor, wall.id, next)) return;
+  pushHistory();
+  persist();
+  showNotice('墙体位置已更新（门窗、3D / 碰撞 / DXF 已同步）');
 }
 
 function deleteSelectedOpening(): void {
   const opening = selectedOpening.value;
   if (!opening) return;
   removeOpeningItem(state.floor, opening.id);
-  state.selectedObjectId = objectsForDomain(state.domain)[0]?.id || '';
+  state.selectedObjectId = '';
   pushHistory();
   persist();
   showNotice(`已删除门窗 ${opening.code}（3D / DXF 已同步）`);
@@ -1468,7 +1560,7 @@ function deleteSelectedWall(): void {
   const wall = selectedWall.value;
   if (!wall) return;
   removeWallItem(state.floor, wall.id);
-  state.selectedObjectId = objectsForDomain(state.domain)[0]?.id || '';
+  state.selectedObjectId = '';
   pushHistory();
   persist();
   showNotice('已删除墙体及其门窗（3D / 碰撞 / DXF 已同步）');
@@ -1478,60 +1570,63 @@ function deleteSelectedWall(): void {
 function onPlanEdited(message: string): void {
   showNotice(message);
   pushHistory();
+  persist();
 }
 
 // 启动时把持久化快照写回各 store，再建立第一笔撤销基线
 onMounted(() => {
-  // 默认样例 = 现代别墅（平屋顶 + 挑出阳台 + 屋顶露台 + 落地窗），preset 不随快照持久化，
-  // 进入时显式落到现代别墅；用户后续切换样例 / 打开项目会覆盖。
+  // 先给空状态一个默认样例，restoreState 会按快照 preset 或墙网特征恢复真实模板。
   setPreset('villa3f');
-  clearFurniture();
+  resetFurniture();
   restoreState({ ...state });
-  pushHistory();
+  resetHistory();
+  persist();
+  window.addEventListener('resize', onViewportResize);
 });
 
 function patchFurnitureSize(patch: { w?: number; h?: number; height?: number }): void {
-  if (selectedFurniture.value) resizeFurniture(selectedFurniture.value.id, patch);
+  if (selectedFurniture.value && resizeFurniture(selectedFurniture.value.id, patch)) commitEdit();
 }
 
 function setFurnitureWidth(value: number | undefined): void {
   const item = selectedFurniture.value;
-  if (item) resizeFurniture(item.id, { w: value ?? item.w });
+  if (item && resizeFurniture(item.id, { w: value ?? item.w })) commitEdit();
 }
 
 function setFurnitureDepth(value: number | undefined): void {
   const item = selectedFurniture.value;
-  if (item) resizeFurniture(item.id, { h: value ?? item.h });
+  if (item && resizeFurniture(item.id, { h: value ?? item.h })) commitEdit();
 }
 
 function setFurnitureHeight(value: number | undefined): void {
   const item = selectedFurniture.value;
-  if (item) resizeFurniture(item.id, { height: value ?? item.height });
+  if (item && resizeFurniture(item.id, { height: value ?? item.height })) commitEdit();
 }
 
 function setFurnitureCenterX(value: number | undefined): void {
   const item = selectedFurniture.value;
   if (!item) return;
   const fp = furnitureFootprint(item);
-  moveFurnitureCenter(item.id, value ?? item.x + fp.w / 2, item.y + fp.h / 2);
+  if (moveFurnitureCenter(item.id, value ?? item.x + fp.w / 2, item.y + fp.h / 2)) commitEdit();
 }
 
 function setFurnitureCenterY(value: number | undefined): void {
   const item = selectedFurniture.value;
   if (!item) return;
   const fp = furnitureFootprint(item);
-  moveFurnitureCenter(item.id, item.x + fp.w / 2, value ?? item.y + fp.h / 2);
+  if (moveFurnitureCenter(item.id, item.x + fp.w / 2, value ?? item.y + fp.h / 2)) commitEdit();
 }
 
 function rotateSelectedFurniture(): void {
-  if (selectedFurniture.value) rotateFurniture(selectedFurniture.value.id);
+  if (selectedFurniture.value && rotateFurniture(selectedFurniture.value.id)) commitEdit();
 }
 
 function removeSelectedFurniture(): void {
   const item = selectedFurniture.value;
   if (!item) return;
   removeFurniture(item.id);
-  state.selectedObjectId = objectsForDomain(state.domain)[0]?.id || '';
+  state.selectedObjectId = '';
+  commitEdit();
   showNotice(`已删除 ${item.name}`);
 }
 
@@ -1541,19 +1636,16 @@ function addFromTemplate(template: FurnitureTemplate): void {
   const room = rooms.find((item) => item.roomId === state.roomId) || rooms[0];
   const [cx, cy] = roomCenter(room);
   const item = addFurniture(template, floor, [Math.round(cx), Math.round(cy)]);
-  pushHistory();
-  project.revision = nextRevision(project.revision);
-  state.revision = project.revision;
   state.selectedObjectId = item.id;
   rightOpen.value = true;
-  persist();
+  commitEdit();
   showNotice(`已放置 ${item.name}（自动避开墙与家具），可拖拽摆位`);
 }
 
 /** 行走爬楼梯到顶/到底 → 切换楼层（3D 视口回传） */
 function onSceneFloorChange(floor: DesignFloor): void {
   if (state.floor !== floor) {
-    state.floor = floor;
+    applyFloorContext(floor, false);
     persist();
     showNotice(`已切换到 ${floorLabel(floor)}`);
   }
@@ -1567,19 +1659,15 @@ const FURNITURE_MATERIALS: ReadonlyArray<readonly ['oak' | 'walnut' | 'white' | 
 ];
 
 function changeFurnitureMaterial(material: 'oak' | 'walnut' | 'white' | 'gray'): void {
-  if (selectedFurniture.value) setFurnitureMaterial(selectedFurniture.value.id, material);
+  if (selectedFurniture.value && setFurnitureMaterial(selectedFurniture.value.id, material)) commitEdit();
 }
 
 /** AI 智能布局：应用设计师预设（对称舒适），之后可拖拽微调 */
 function runAiLayout(): void {
   const count = applyAiLayout();
-  pushHistory();
-  project.revision = nextRevision(project.revision);
-  state.revision = project.revision;
-  persist();
+  commitEdit();
   showNotice(`AI 已重新布局 ${count} 件家具（对称舒适方案），可在 3D 拖拽或检查器微调`);
 }
-// ★ 机械域提案由零件模型算出（不再是写死的文案）；其它域仍走静态提案
 const proposal = computed(() => (proposalDismissed.value ? null : proposalForDomain(state.domain)));
 const activeChecks = computed(() => proposal.value?.checks || []);
 const passedChecks = computed(() => activeChecks.value.filter((check) => check.ok).length);
@@ -1591,23 +1679,28 @@ const jiangxiStatusLabel = computed(() => {
   if (warnings) return `${warnings} 项提醒`;
   return '通过';
 });
-const objectCountLabel = computed(() => `${objectsForDomain(state.domain).length} 个对象`);
 const qualityLabel = computed(() => QUALITY_OPTIONS.find((item) => item.key === state.quality)?.label || '实时');
-const roomsForFloor = computed(() => DESIGN_ROOMS.filter((room) => room.floor === state.floor));
-const floorPlanPreview = computed(() => createPlanSvg(state.floor));
-const mechanicalView = computed<'drawing' | 'solid' | 'exploded'>(() => (
-  state.presentation === 'solid' || state.presentation === 'exploded' ? state.presentation : 'drawing'
-));
+const roomsForFloor = computed(() => {
+  if (!planWalls(state.floor).length) {
+    return DESIGN_ROOMS.filter((room) => room.floor === state.floor);
+  }
+  return planRoomPolygons(state.floor).map((room) => ({
+    id: room.roomId,
+    name: roomDisplayName(room.roomId, room.name),
+    floor: room.floor,
+  }));
+});
 
 const defaultState: WorkspaceState = {
   projectId: 'design-yunlu-villa',
   title: '云庐 · 现代别墅',
   revision: 8,
+  preset: 'villa3f' as DesignPreset,
   domain: 'architecture' as DesignDomain,
   viewMode: '3d' as '2d' | '3d',
   presentation: 'exterior' as DesignPresentation,
   floor: 'floor1' as DesignFloor,
-  selectedObjectId: 'wall-living-south',
+  selectedObjectId: '',
   roomId: 'living',
   quality: 'realistic' as 'realtime' | 'realistic' | 'photo',
 };
@@ -1616,11 +1709,24 @@ function loadState(): WorkspaceState {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
     if (!saved || typeof saved !== 'object') return { ...defaultState };
+    const spatialSaved = saved.domain === 'architecture' || saved.domain === 'interior';
+    const presentation = spatialSaved && ['exterior', 'tour', 'cutaway', 'floor1', 'floor2', 'floor3'].includes(saved.presentation)
+      ? saved.presentation
+      : defaultState.presentation;
     return {
       ...defaultState,
       ...saved,
       revision: Number(saved.revision) || defaultState.revision,
-      domain: DESIGN_DOMAINS.some((item) => item.key === saved.domain) ? saved.domain : defaultState.domain,
+      preset: saved.preset === 'villa118' || saved.preset === 'villa3f' || saved.preset === 'courtyard'
+        ? saved.preset
+        : undefined,
+      domain: 'architecture',
+      presentation,
+      selectedObjectId: spatialSaved
+        && typeof saved.selectedObjectId === 'string'
+        && !objectById(saved.selectedObjectId)
+        ? saved.selectedObjectId
+        : defaultState.selectedObjectId,
       viewMode: saved.viewMode === '2d' || saved.viewMode === '3d' ? saved.viewMode : defaultState.viewMode,
     };
   } catch {
@@ -1631,7 +1737,7 @@ function loadState(): WorkspaceState {
 const state = reactive<WorkspaceState>(loadState());
 const project = reactive({ id: state.projectId, title: state.title, revision: state.revision });
 const stage = ref<'plan' | 'express' | 'deliver'>('plan');
-const expressionInitialKind = ref<DesignExpressionKind>('render-3d');
+const expressionInitialKind = ref<DesignExpressionKind>('prompt-pack');
 const expressionSourceView = computed(() => `${domainMeta.value.label} · ${state.presentation}`);
 
 type ProjectMeta = { id: string; title: string; revision: number; preset: DesignPreset; updatedAt: number; updatedAtLabel: string };
@@ -1774,9 +1880,20 @@ function downloadRender(job: RenderJob): void {
   anchor.download = `design-render-${job.width}x${job.height}-${job.id}.png`;
   anchor.click();
 }
-const leftOpen = ref(false);
-const rightOpen = ref(false);
-const rightTab = ref<'inspector' | 'assistant' | 'quality' | 'assets'>('inspector');
+const initialViewportWidth = typeof window === 'undefined' ? 1440 : window.innerWidth;
+const leftOpen = ref(initialViewportWidth > 820);
+const rightOpen = ref(initialViewportWidth > 1020);
+let lastViewportWidth = initialViewportWidth;
+
+function onViewportResize(): void {
+  const width = window.innerWidth;
+  if (lastViewportWidth > 1020 && width <= 1020) rightOpen.value = false;
+  else if (lastViewportWidth <= 1020 && width > 1020) rightOpen.value = true;
+  if (lastViewportWidth > 820 && width <= 820) leftOpen.value = false;
+  else if (lastViewportWidth <= 820 && width > 820) leftOpen.value = true;
+  lastViewportWidth = width;
+}
+const rightTab = ref<'inspector' | 'layout' | 'site' | 'quality' | 'assets' | 'assistant'>('inspector');
 const treeSearch = ref('');
 const collapsedSections = ref(new Set<string>());
 const proposalDismissed = ref(false);
@@ -1803,79 +1920,95 @@ const PLAN_TOOLS = [
 ] as const;
 
 const presentationOptions = computed<Array<{ key: DesignPresentation; label: string }>>(() => {
-  if (state.domain === 'mechanical') {
-    return [
-      { key: 'drawing', label: '工程图' },
-      { key: 'solid', label: '立体' },
-      { key: 'exploded', label: '分解' },
-    ];
-  }
-  if (state.domain === 'interior') {
-    const options: Array<{ key: DesignPresentation; label: string }> = [
-      { key: 'cutaway', label: '剖切' },
-      { key: 'floor1', label: 'F1' },
-      { key: 'floor2', label: 'F2' },
-      { key: 'tour', label: '人眼看房' },
-    ];
-    if (activePresetName() === 'villa3f') options.splice(3, 0, { key: 'floor3' as DesignPresentation, label: 'F3' });
-    return options;
-  }
-  if (state.domain === 'structure') {
-    const options: Array<{ key: DesignPresentation; label: string }> = [
-      { key: 'frame', label: '结构' },
-      { key: 'floor1', label: 'F1' },
-      { key: 'floor2', label: 'F2' },
-    ];
-    if (activePresetName() === 'villa3f') options.splice(3, 0, { key: 'floor3' as DesignPresentation, label: 'F3' });
-    return options;
-  }
   const options: Array<{ key: DesignPresentation; label: string }> = [
     { key: 'exterior', label: '外观' },
-    { key: 'floor1', label: 'F1' },
-    { key: 'floor2', label: 'F2' },
+    { key: 'tour', label: '漫游' },
+    { key: 'cutaway', label: '室内' },
   ];
-  if (activePresetName() === 'villa3f') options.splice(3, 0, { key: 'floor3' as DesignPresentation, label: 'F3' });
+  for (const floor of FLOOR_OPTIONS.value) {
+    options.push({ key: floor.key as DesignPresentation, label: floor.shortLabel });
+  }
   return options;
 });
 
 const visibleTree = computed(() => {
   const query = treeSearch.value.toLowerCase();
-  const match = (item: DesignObject) => !query || `${item.name} ${item.type} ${item.material}`.toLowerCase().includes(query);
-  const objectButton = (item: DesignObject) => item;
-  const objects = objectsForDomain(state.domain).filter(match);
-
-  if (state.domain === 'mechanical') {
-    return [
-      { id: 'mechanical-main', label: 'MB-120 电机支架装配', items: objects.filter((item) => item.type === '机械特征').map(objectButton) },
-      { id: 'mechanical-ribs', label: '钣金与加强筋', items: objects.filter((item) => item.type !== '机械特征').map(objectButton) },
-    ].filter((section) => section.items.length);
-  }
-
-  // 建筑/室内：直接列出可编辑的家具（演示语义构件不再占据模型树）
+  const match = (item: { name: string; type: string; material: string }) => (
+    !query || `${item.name} ${item.type} ${item.material}`.toLowerCase().includes(query)
+  );
   const materialNames: Record<string, string> = { oak: '原木', walnut: '胡桃', white: '白色', gray: '灰色' };
-  const furnitureSection = (floor: DesignFloor, label: string) => ({
-    id: `furniture-${floor}`,
-    label,
-    items: furnitureItems(floor)
-      .filter((item) => !query || item.name.toLowerCase().includes(query))
-      .map((item) => ({
-        id: item.id,
-        name: item.name,
-        type: item.invalid ? '家具 · 穿墙' : '家具',
-        material: item.material ? materialNames[item.material] ?? '默认' : '默认',
-        floor,
-        status: 'ok',
-        dimensions: `${furnitureFootprint(item).w} × ${furnitureFootprint(item).h} × ${item.height} mm`,
-        roomId: '',
-      })),
-  });
-  const sections = floorModels().map((floor) => (
-    furnitureSection(floor.id, `${floorLabel(floor.id)} · 家具`)
-  ));
+  const floor = state.floor;
+  const rooms = (planWalls(floor).length ? planRoomPolygons(floor) : []).map((room) => ({
+    kind: 'room' as const,
+    id: room.roomId,
+    name: roomDisplayName(room.roomId, room.name),
+    type: '房间',
+    floor,
+    domain: ['architecture'] as const,
+    roomId: room.roomId,
+    dimensions: roomAreaLabel(room),
+    material: '室内空间',
+    status: 'ready' as DesignObject['status'],
+  }));
+  const walls = planWalls(floor).map((wall, index) => ({
+    kind: 'wall' as const,
+    id: wall.id,
+    name: `${wall.kind === 'external' ? '外墙' : '内墙'} ${index + 1}`,
+    type: wall.kind === 'external' ? '外墙' : '内墙',
+    floor,
+    domain: ['architecture'] as const,
+    roomId: '',
+    dimensions: `${Math.round(wallLength(wall))} × ${wall.thickness} mm`,
+    material: '墙体',
+    status: 'ready' as DesignObject['status'],
+  }));
+  const openings = planOpenings(floor).map((opening) => ({
+    kind: 'opening' as const,
+    id: opening.id,
+    name: opening.code || (opening.kind === 'door' ? '门' : '窗'),
+    type: opening.kind === 'door' ? '门' : '窗',
+    floor,
+    domain: ['architecture'] as const,
+    roomId: '',
+    dimensions: `${opening.width} mm`,
+    material: '门窗',
+    status: 'ready' as DesignObject['status'],
+  }));
+  const furniture = furnitureItems(floor).map((item) => ({
+    kind: 'furniture' as const,
+    id: item.id,
+    name: item.name,
+    type: item.invalid ? '家具 · 穿墙' : '家具',
+    material: item.material ? materialNames[item.material] ?? '默认' : '默认',
+    floor,
+    domain: ['interior'] as const,
+    status: 'ready' as DesignObject['status'],
+    dimensions: `${furnitureFootprint(item).w} × ${furnitureFootprint(item).h} × ${item.height} mm`,
+    roomId: '',
+  }));
+  const sections = [
+    { id: `rooms-${floor}`, label: '房间', items: rooms },
+    { id: `walls-${floor}`, label: '墙体', items: walls },
+    { id: `openings-${floor}`, label: '门窗', items: openings },
+    { id: `furniture-${floor}`, label: '家具与设备', items: furniture },
+  ].map((section) => ({
+    ...section,
+    items: section.items.filter((item) => match(item)),
+  }));
   return sections.filter((section) => section.items.length);
 });
 
-const canUndo = computed(() => history.value.length > 0);
+const objectCountLabel = computed(() => `${visibleTree.value.reduce((sum, section) => sum + section.items.length, 0)} 个对象`);
+
+function selectTreeItem(item: { id: string; kind?: 'room' | 'wall' | 'opening' | 'furniture' }): void {
+  if (item.kind === 'room') {
+    selectPlanRoom(item.id);
+    return;
+  }
+  selectObject(item.id);
+}
+
+const canUndo = computed(() => history.value.length > 1);
 const canRedo = computed(() => future.value.length > 0);
 
 function snapshotState(): WorkspaceState {
@@ -1883,6 +2016,7 @@ function snapshotState(): WorkspaceState {
     projectId: state.projectId,
     title: state.title,
     revision: state.revision,
+    preset: activePresetName(),
     domain: state.domain,
     viewMode: state.viewMode,
     presentation: state.presentation,
@@ -1899,16 +2033,39 @@ function snapshotState(): WorkspaceState {
   };
 }
 
+function resolveWorkspacePreset(value: WorkspaceState): DesignPreset {
+  if (value.preset === 'villa118' || value.preset === 'villa3f' || value.preset === 'courtyard') {
+    return value.preset;
+  }
+  const floors = value.plan?.floors;
+  const firstFloorWalls = floors?.floor1?.walls ?? [];
+  if (firstFloorWalls.some((wall) => wall.id.startsWith('cy-'))) return 'courtyard';
+  if ((floors?.floor3?.walls?.length ?? 0) > 0) return 'villa3f';
+  if (/118|三居/.test(value.title)) return 'villa118';
+  return 'villa3f';
+}
+
 function restoreState(value: WorkspaceState): void {
   restoreFloorModels(value.floors);
   syncFloors();
+  const preset = resolveWorkspacePreset(value);
+  setPreset(preset);
   const available = allPlanFloors();
   const floor = available.includes(value.floor) ? value.floor : available.at(-1) ?? 'floor1';
-  Object.assign(state, value, { floor });
+  const spatialSaved = value.domain === 'architecture' || value.domain === 'interior';
+  const presentation = spatialSaved && ['exterior', 'tour', 'cutaway', 'floor1', 'floor2', 'floor3'].includes(value.presentation)
+    ? value.presentation
+    : 'exterior';
+  Object.assign(state, value, { floor, domain: 'architecture', presentation });
+  if (state.selectedObjectId && objectById(state.selectedObjectId)) state.selectedObjectId = '';
+  if (!state.selectedObjectId) applyFloorContext(floor, false);
   project.id = value.projectId;
   project.title = value.title;
   project.revision = value.revision;
-  if (value.plan) restorePlan(value.plan);
+  if (value.plan) {
+    restorePlan(value.plan);
+    for (const floor of available) healPlanConnections(floor);
+  }
   if (value.furniture) restoreFurniture(value.furniture);
   syncFurnitureFloors();
   restoreDesignSite(value.site);
@@ -1916,18 +2073,8 @@ function restoreState(value: WorkspaceState): void {
   restoreDesignSiteContext(value.siteContext);
 }
 
-function onBeforeFloorChange(): void {
-  pushHistory();
-}
-
-function onBeforeSiteChange(): void {
-  pushHistory();
-}
-
 function onSiteChanged(): void {
-  project.revision = nextRevision(project.revision);
-  state.revision = project.revision;
-  persist();
+  commitEdit();
   showNotice('基地轮廓已更新');
 }
 
@@ -1937,9 +2084,7 @@ function onFloorsChanged(change: FloorChangeEvent): void {
   const available = allPlanFloors();
   if (change.action === 'add' && available.includes(change.floorId)) state.floor = change.floorId;
   else if (!available.includes(state.floor)) state.floor = available.at(-1) ?? 'floor1';
-  project.revision = nextRevision(project.revision);
-  state.revision = project.revision;
-  persist();
+  commitEdit();
   showNotice(change.message);
 }
 
@@ -1954,7 +2099,7 @@ async function applyMatchedFloorplan(record: DesignFloorplanRecord): Promise<voi
     return;
   }
 
-  pushHistory();
+  const before = snapshotState();
   let failed = false;
   const maxLevel = Math.max(0, ...floorModels().map((floor) => floor.level));
   for (let level = maxLevel + 1; level <= record.floors; level += 1) {
@@ -1977,7 +2122,8 @@ async function applyMatchedFloorplan(record: DesignFloorplanRecord): Promise<voi
   }
 
   if (failed) {
-    undo();
+    restoreState(before);
+    persist();
     return;
   }
 
@@ -1988,6 +2134,7 @@ async function applyMatchedFloorplan(record: DesignFloorplanRecord): Promise<voi
   state.roomId = 'living';
   project.revision = nextRevision(project.revision);
   state.revision = project.revision;
+  pushHistory();
   persist();
   showNotice(`已套用「${record.name}」，已切到建筑外观`);
 }
@@ -2000,25 +2147,60 @@ function showRemoteExterior(imageUrl: string): void {
   showNotice('已显示在线图纸外观，来源与授权以图库标注为准');
 }
 
+function historyStateKey(value: WorkspaceState): string {
+  return JSON.stringify(value);
+}
+
+/** 历史栈只记录已完成编辑的快照；浏览、选择与视图切换不会占用撤销步数。 */
 function pushHistory(): void {
-  history.value = [...history.value, snapshotState()].slice(-HISTORY_LIMIT);
   future.value = [];
+  const next = snapshotState();
+  const last = history.value.at(-1);
+  if (last && historyStateKey(last) === historyStateKey(next)) return;
+  history.value = [...history.value, next].slice(-HISTORY_LIMIT);
+}
+
+function resetHistory(): void {
+  future.value = [];
+  history.value = [snapshotState()];
+}
+
+function commitEdit(): void {
+  project.revision = nextRevision(project.revision);
+  state.revision = project.revision;
+  pushHistory();
+  persist();
 }
 
 function undo(): void {
+  const current = snapshotState();
+  const last = history.value.at(-1);
+  if (!last || history.value.length < 2) return;
+  if (historyStateKey(last) !== historyStateKey(current)) {
+    history.value = [...history.value, current].slice(-HISTORY_LIMIT);
+  }
+  future.value = [current, ...future.value].slice(0, HISTORY_LIMIT);
+  history.value = history.value.slice(0, -1);
   const previous = history.value.at(-1);
   if (!previous) return;
-  future.value = [snapshotState(), ...future.value];
-  history.value = history.value.slice(0, -1);
   restoreState(previous);
+  persist();
 }
 
 function redo(): void {
   const next = future.value[0];
   if (!next) return;
-  history.value = [...history.value, snapshotState()].slice(-HISTORY_LIMIT);
+  const current = snapshotState();
   future.value = future.value.slice(1);
+  const last = history.value.at(-1);
+  if (!last || historyStateKey(last) !== historyStateKey(current)) {
+    history.value = [...history.value, current].slice(-HISTORY_LIMIT);
+  }
+  if (historyStateKey(history.value.at(-1)!) !== historyStateKey(next)) {
+    history.value = [...history.value, next].slice(-HISTORY_LIMIT);
+  }
   restoreState(next);
+  persist();
 }
 
 function persist(): void {
@@ -2056,24 +2238,16 @@ function showNotice(message: string): void {
 }
 
 function openStage(next: 'plan' | 'express' | 'deliver'): void {
-  if (next === 'express' && state.domain === 'mechanical') {
-    showNotice('机械域表达中心后续接入，当前可继续使用工程图和 DXF 交付');
-    return;
-  }
   stageExpanded.value = false;
   stage.value = next;
 }
 
-function openExpression(kind: DesignExpressionKind): void {
+function openExpression(_kind: DesignExpressionKind): void {
   if (lead.value !== 'human') {
-    showNotice('请切回人工主导后进入表达中心');
+    showNotice('请切回人工主导后进入提示词 JSON');
     return;
   }
-  if (state.domain === 'mechanical') {
-    showNotice('机械域表达中心后续接入');
-    return;
-  }
-  expressionInitialKind.value = kind;
+  expressionInitialKind.value = 'prompt-pack';
   state.viewMode = '3d';
   stageExpanded.value = false;
   stage.value = 'express';
@@ -2083,22 +2257,6 @@ function captureExpressionViewport(width = 1280, height = 720): string {
   const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
   if (!scene) throw new Error('当前三维视口尚未就绪，请先返回方案等待模型载入');
   return scene.capturePng(width, height);
-}
-
-function setDomain(domain: DesignDomain): void {
-  if (state.domain === domain) return;
-  pushHistory();
-  state.domain = domain;
-  state.presentation = presentationForDomain(domain);
-  state.floor = domain === 'mechanical' ? state.floor : state.floor;
-  const first = objectsForDomain(domain)[0];
-  state.selectedObjectId = first?.id || '';
-
-  if (domain === 'interior') {
-    state.roomId = 'living';
-  }
-  if (domain === 'mechanical' && stage.value === 'express') stage.value = 'plan';
-  persist();
 }
 
 watch(
@@ -2112,7 +2270,7 @@ watch(
 
 function selectFloor(floor: DesignFloor): void {
   if (state.floor === floor) return;
-  state.floor = floor;
+  applyFloorContext(floor, true);
   persist();
 }
 
@@ -2131,7 +2289,7 @@ function createProject(): void {
   state.selectedObjectId = '';
   state.roomId = 'living';
   setPreset('villa3f');
-  clearFurniture();
+  resetFurniture();
   project.id = id;
   project.title = title;
   project.revision = 1;
@@ -2144,7 +2302,7 @@ function createProject(): void {
     updatedAtLabel: '刚刚',
   });
   newProjectName.value = '';
-  pushHistory();
+  resetHistory();
   persist();
   overviewOpen.value = false;
   showNotice(`已新建项目「${title}」`);
@@ -2170,7 +2328,7 @@ function openProject(id: string): void {
     title: meta?.title ?? '未命名项目',
     revision: meta?.revision ?? 1,
   });
-  pushHistory();
+  resetHistory();
   persist();
   overviewOpen.value = false;
   showNotice(`已打开项目「${project.title}」`);
@@ -2178,67 +2336,107 @@ function openProject(id: string): void {
 
 function setViewMode(viewMode: '2d' | '3d'): void {
   if (state.viewMode === viewMode) return;
-  pushHistory();
   state.viewMode = viewMode;
 
   persist();
 }
 
 function setPresentation(presentation: DesignPresentation): void {
-  pushHistory();
   state.presentation = presentation;
-  if (presentation === 'floor1' || presentation === 'floor2') {
-    state.floor = presentation === 'floor2' ? 'floor2' : 'floor1';
-  }
+  const floorId = allPlanFloors().find((id) => id === presentation);
+  if (floorId) applyFloorContext(floorId, true);
   if (presentation === 'tour') {
     state.floor = roomById(state.roomId)?.floor || state.floor;
   }
   persist();
 }
 
-function setFloor(floor: DesignFloor): void {
-  pushHistory();
+function applyFloorContext(floor: DesignFloor, syncPresentation: boolean): void {
   state.floor = floor;
-  const room = roomsForFloor.value[0];
-  if (room) state.roomId = room.id;
-  if (state.presentation === 'floor1' || state.presentation === 'floor2') {
-    state.presentation = floor === 'floor2' ? 'floor2' : 'floor1';
+  const planRoom = planWalls(floor).length ? planRoomPolygons(floor)[0] : undefined;
+  const fixedRoom = DESIGN_ROOMS.find((room) => room.floor === floor);
+  if (planRoom) {
+    state.roomId = planRoom.roomId;
+    state.selectedObjectId = planRoom.roomId;
+  } else if (fixedRoom) {
+    state.roomId = fixedRoom.id;
+    state.selectedObjectId = fixedRoom.id;
+  } else {
+    state.roomId = '';
+    state.selectedObjectId = '';
   }
+  if (syncPresentation && allPlanFloors().includes(state.presentation)) {
+    state.presentation = floor as DesignPresentation;
+  }
+}
+
+function setFloor(floor: DesignFloor): void {
+  applyFloorContext(floor, true);
   persist();
 }
 
 function selectObject(objectId: string): void {
   const item = objectById(objectId);
-  if (!item) return;
+  const furniture = findFurnitureItem(objectId);
+  const wallFloor = allPlanFloors().find((floor) => planWalls(floor).some((wall) => wall.id === objectId));
+  const openingFloor = allPlanFloors().find((floor) => planOpenings(floor).some((opening) => opening.id === objectId));
+  if (!item && !furniture && !wallFloor && !openingFloor) return;
   state.selectedObjectId = objectId;
-  if (item.roomId) state.roomId = item.roomId;
+  if (item?.roomId) state.roomId = item.roomId;
+  if (furniture?.floor) state.floor = furniture.floor;
+  if (wallFloor) state.floor = wallFloor;
+  if (openingFloor) state.floor = openingFloor;
+  rightTab.value = 'inspector';
   rightOpen.value = true;
   persist();
 }
 
 function selectRoom(roomId: string): void {
   const room = roomById(roomId);
-  if (!room) return;
-  pushHistory();
+  if (!room) {
+    selectPlanRoom(roomId);
+    return;
+  }
   state.roomId = roomId;
   state.floor = room.floor;
-  state.selectedObjectId = room.objects[0] || state.selectedObjectId;
+  state.selectedObjectId = roomId;
   state.presentation = 'tour';
   persist();
 }
 
 function selectPlanRoom(roomId: string): void {
   const room = roomById(roomId);
-  if (!room) return;
-  state.roomId = roomId;
-  state.floor = room.floor;
-  state.selectedObjectId = room.objects[0] || state.selectedObjectId;
+  const dynamic = room
+    ? null
+    : allPlanFloors().map((floor) => ({
+        floor,
+        room: planRoomPolygons(floor).find((item) => item.id === roomId || item.roomId === roomId),
+      })).find((item) => item.room);
+  if (!room && !dynamic?.room) return;
+  state.roomId = room ? roomId : dynamic!.room!.roomId;
+  state.floor = room ? room.floor : dynamic!.floor;
+  state.selectedObjectId = state.roomId;
+  rightTab.value = 'inspector';
   rightOpen.value = true;
   persist();
 }
 
 function enterRoom(roomId: string): void {
-  selectRoom(roomId);
+  const room = roomById(roomId);
+  if (room) {
+    selectRoom(roomId);
+    return;
+  }
+  const dynamic = allPlanFloors().map((floor) => ({
+    floor,
+    room: planRoomPolygons(floor).find((item) => item.id === roomId || item.roomId === roomId),
+  })).find((item) => item.room);
+  if (!dynamic?.room) return;
+  state.floor = dynamic.floor;
+  state.roomId = dynamic.room.roomId;
+  state.selectedObjectId = dynamic.room.roomId;
+  state.presentation = 'tour';
+  persist();
 }
 
 function toggleSection(sectionId: string): void {
@@ -2249,7 +2447,7 @@ function toggleSection(sectionId: string): void {
 }
 
 function resetView(): void {
-  if (state.viewMode === '2d' && state.domain !== 'mechanical') {
+  if (state.viewMode === '2d') {
     const activePlan = lead.value === 'ai' ? aiPlanRef.value : planRef.value;
     activePlan?.resetView();
     showNotice('平面图已恢复为适合窗口');
@@ -2266,24 +2464,23 @@ function focusSelection(): void {
   expandedSceneRef.value?.focusSelected();
 }
 
-function applyTemplate(domain: DesignDomain): void {
-  pushHistory();
-  state.domain = domain;
-  state.presentation = presentationForDomain(domain);
-  state.selectedObjectId = objectsForDomain(domain)[0]?.id || '';
+function applyTemplate(template: 'architecture' | 'interior'): void {
+  state.domain = 'architecture';
+  state.viewMode = '3d';
+  state.presentation = template === 'interior' ? 'cutaway' : 'exterior';
+  state.selectedObjectId = '';
   state.roomId = 'living';
   state.floor = 'floor1';
-  project.title = domain === 'interior' ? '室内布置起点' : '两层住宅起点';
+  project.title = template === 'interior' ? '住宅室内布置' : '住宅建筑方案';
   project.id = `design-${Date.now()}`;
   project.revision = 1;
   overviewOpen.value = false;
+  resetHistory();
   persist();
   showNotice('已从模板创建新项目');
 }
 
 function createModelFromPlan(): void {
-  if (state.domain === 'mechanical') return;
-  pushHistory();
   state.viewMode = '3d';
   state.presentation = state.floor === 'floor2' ? 'floor2' : 'floor1';
 
@@ -2294,11 +2491,8 @@ function createModelFromPlan(): void {
 
 function acceptProposal(): void {
   if (!proposal.value) return;
-  pushHistory();
-  project.revision = nextRevision(project.revision);
-  state.revision = project.revision;
   proposalDismissed.value = true;
-  persist();
+  commitEdit();
   showNotice(`AI 变更已写入 rev ${project.revision}，原始对象仍可撤销`);
 }
 
@@ -2337,20 +2531,10 @@ function downloadPlanSvg(): void {
   showNotice(`已导出 ${floor}平面 SVG`);
 }
 
-function downloadMechanicalSvg(): void {
-  downloadBlob(new Blob([createMechanicalSvg()], { type: 'image/svg+xml;charset=utf-8' }), `MB-120-机械工程图-${fileStamp()}.svg`);
-  showNotice('已导出机械工程图 SVG');
-}
-
 function downloadPlanDxf(): void {
   const floor = floorFileTag(state.floor);
   downloadBlob(new Blob([createPlanDxf(state.floor, furnitureItems(state.floor))], { type: 'application/dxf;charset=utf-8' }), `云栖-${floor}平面图-${fileStamp()}.dxf`);
   showNotice(`已导出 ${floor}平面图 DXF（AutoCAD / 中望 / 浩辰 可直接打开）`);
-}
-
-function downloadMechanicalDxf(): void {
-  downloadBlob(new Blob([createMechanicalDxf()], { type: 'application/dxf;charset=utf-8' }), `MB-120-立板零件图-${fileStamp()}.dxf`);
-  showNotice('已导出机械零件 DXF');
 }
 
 function downloadSitePlanSvg(): void {
@@ -2460,8 +2644,6 @@ function handleExport(command: string): void {
   else if (command === 'drawing-package') void downloadDrawingPackage();
   else if (command === 'drawing-print') void printDrawingPackage();
   else if (command === 'drawing-pdf') void exportDrawingPdf();
-  else if (command === 'mechanical') downloadMechanicalSvg();
-  else if (command === 'dxf-mechanical') downloadMechanicalDxf();
   else if (command === 'png') downloadPng();
   else if (command === 'snapshot') downloadProjectSnapshot();
 }
@@ -2470,21 +2652,11 @@ function onSceneError(message: string): void {
   ElMessage.error(message);
 }
 
-function domainIcon(domain: DesignDomain) {
-  return {
-    architecture: Building2,
-    interior: Sofa,
-    structure: Frame,
-    mechanical: Cog,
-  }[domain];
-}
-
 function objectIcon(type: string) {
   if (type.includes('家具')) return Sofa;
   if (type.includes('门窗')) return DoorOpen;
   if (type.includes('墙')) return Frame;
   if (type.includes('柱') || type.includes('板')) return Frame;
-  if (type.includes('机械') || type.includes('钣金')) return Cog;
   return Boxes;
 }
 
@@ -2493,7 +2665,7 @@ function roomName(roomId?: string): string {
 }
 
 function objectFloorLabel(floor: DesignObject['floor']): string {
-  return floor === 'floor1' ? 'F1 公共区' : floor === 'floor2' ? 'F2 私密区' : floor === 'whole' ? '全楼' : '机械项目';
+  return floor === 'floor1' ? 'F1 公共区' : floor === 'floor2' ? 'F2 私密区' : floor === 'whole' ? '全楼' : '当前楼层';
 }
 
 function statusLabel(status: DesignObject['status']): string {
@@ -2511,7 +2683,9 @@ watch(
 
 onBeforeUnmount(() => {
   if (noticeTimer) clearTimeout(noticeTimer);
+  window.removeEventListener('resize', onViewportResize);
   window.removeEventListener('keydown', onLightboxKeydown);
+  window.removeEventListener('keydown', onWorkspaceKeydown);
 });
 
 /** 全屏视口：Esc 退出（窗口级监听；行走视角的 Esc 由场景画布自己消化，此处兜底关灯箱） */
@@ -2520,6 +2694,25 @@ function onLightboxKeydown(event: KeyboardEvent): void {
   stageExpanded.value = false;
 }
 window.addEventListener('keydown', onLightboxKeydown);
+
+/** 方案阶段全局撤销 / 重做；输入框与线稿编辑器保留各自的原生撤销。 */
+function onWorkspaceKeydown(event: KeyboardEvent): void {
+  if (stage.value !== 'plan' || !(event.ctrlKey || event.metaKey)) return;
+  const target = event.target instanceof Element ? event.target : null;
+  if (target?.closest('input,textarea,select,[contenteditable="true"],[data-editable-line-art]')) return;
+  const key = event.key.toLowerCase();
+  if (key === 'z') {
+    event.preventDefault();
+    if (event.shiftKey) redo();
+    else undo();
+    showNotice(event.shiftKey ? '已重做' : '已撤销');
+  } else if (key === 'y') {
+    event.preventDefault();
+    redo();
+    showNotice('已重做');
+  }
+}
+window.addEventListener('keydown', onWorkspaceKeydown);
 </script>
 
 <style scoped>
@@ -2578,7 +2771,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   overflow: hidden;
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2619,46 +2812,23 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
-.ds-domain-tabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-}
-
-.ds-domain-tabs button {
+.ds-scope-badge {
+  flex: none;
   min-height: 30px;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   padding: 0 10px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: var(--radius-xs);
-  color: var(--color-text-secondary);
-  background: transparent;
-  font-size: var(--font-size-xs);
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.ds-domain-tabs button:hover,
-.ds-domain-tabs button:focus-visible {
-  color: var(--color-text);
-  background: var(--color-surface-hover);
-  outline: none;
-}
-
-.ds-domain-tabs button.active {
+  border: 1px solid color-mix(in srgb, var(--color-primary) 24%, var(--color-border));
+  border-radius: var(--radius-sm);
   color: var(--color-primary);
-  border-bottom-color: var(--color-primary);
-  background: var(--color-surface);
+  background: var(--color-primary-soft);
+  font-size: var(--font-size-xs);
+  font-weight: 650;
+  white-space: nowrap;
 }
 
 .ds-app-actions {
@@ -2745,15 +2915,41 @@ window.addEventListener('keydown', onLightboxKeydown);
   flex: none;
   min-height: 46px;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  gap: 4px var(--space-2);
   padding: var(--space-1) var(--space-3);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
 }
 
 .ds-mobile-panel-actions {
-  display: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 2px;
+  border-right: 1px solid var(--color-border);
+}
+
+.ds-mobile-panel-actions button {
+  width: 30px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+}
+
+.ds-mobile-panel-actions button:hover,
+.ds-mobile-panel-actions button:focus-visible {
+  color: var(--color-primary);
+  border-color: var(--color-primary-ring);
+  background: var(--color-primary-soft);
+  outline: none;
+}
+
+.ds-mobile-panel-actions button.active {
+  color: var(--color-primary);
+  border-color: var(--color-primary-ring);
+  background: var(--color-primary-soft);
 }
 
 .ds-toolgroup {
@@ -2818,7 +3014,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   color: var(--color-text-secondary);
   background: transparent;
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   cursor: pointer;
 }
 
@@ -2875,11 +3071,30 @@ window.addEventListener('keydown', onLightboxKeydown);
 }
 
 .ds-workspace {
+  --ds-tree-width: 232px;
+  --ds-right-width: 372px;
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr) 352px;
+  grid-template-columns: var(--ds-tree-width) minmax(0, 1fr) var(--ds-right-width);
   overflow: hidden;
+  transition: grid-template-columns var(--motion-panel) var(--ease-standard);
+}
+
+.ds-workspace.is-tree-collapsed {
+  --ds-tree-width: 0px;
+}
+
+.ds-workspace.is-inspector-collapsed {
+  --ds-right-width: 0px;
+}
+
+.ds-workspace.is-tree-collapsed .ds-tree-panel,
+.ds-workspace.is-inspector-collapsed .ds-right-panel {
+  border-color: transparent;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .ds-tree-panel,
@@ -2894,10 +3109,12 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-tree-panel {
   border-right: 1px solid var(--color-border);
+  transition: opacity var(--motion-panel) var(--ease-standard);
 }
 
 .ds-right-panel {
   border-left: 1px solid var(--color-border);
+  transition: opacity var(--motion-panel) var(--ease-standard);
 }
 
 .ds-panel-head {
@@ -2928,7 +3145,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-panel-head span {
   margin-top: 1px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-panel-head > button,
@@ -3034,7 +3251,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-tree-section-head small {
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-tree-items {
@@ -3089,7 +3306,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-tree-items > button small {
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-panel-foot {
@@ -3102,12 +3319,12 @@ window.addEventListener('keydown', onLightboxKeydown);
   padding: 0 var(--space-2);
   border-top: 1px solid var(--color-border);
   color: var(--color-text-secondary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-panel-foot strong {
   color: var(--color-success);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-panel-foot.is-warning strong {
@@ -3156,7 +3373,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-radius: var(--radius-xs);
   color: var(--color-primary);
   background: var(--color-primary-soft);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-selection-chip strong {
@@ -3170,7 +3387,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-selection-chip small {
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
   white-space: nowrap;
 }
 
@@ -3266,7 +3483,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-plan-copy span {
   color: var(--color-primary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-plan-copy strong {
@@ -3278,7 +3495,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-plan-copy small {
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-plan-preview {
@@ -3305,7 +3522,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-top: 1px solid var(--color-border);
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-statusbar strong {
@@ -3334,24 +3551,28 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-right-tabs {
   min-width: 0;
+  flex: 1;
   display: flex;
   align-items: stretch;
   align-self: stretch;
-  gap: var(--space-2);
+  gap: 2px;
 }
 
 .ds-right-tabs button {
   position: relative;
+  flex: 1;
   min-height: 44px;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 5px;
-  padding: 0 2px;
+  padding: 0 4px;
   border: 0;
   border-bottom: 2px solid transparent;
   color: var(--color-text-secondary);
   background: transparent;
-  font-size: var(--font-size-xs);
+  font-size: 11px;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -3364,6 +3585,17 @@ window.addEventListener('keydown', onLightboxKeydown);
   padding: var(--space-2);
 }
 
+.ds-ai-tab {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ds-ai-tab .ds-embedded-assistant {
+  flex: 0 0 auto;
+  min-height: 440px;
+}
+
 .ds-inspector-card,
 .ds-check-card,
 .ds-proposal,
@@ -3373,6 +3605,40 @@ window.addEventListener('keydown', onLightboxKeydown);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-card);
   background: var(--color-surface);
+}
+
+.ds-empty-inspector {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 34px 22px;
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius-card);
+  color: var(--color-text-tertiary);
+  background: color-mix(in srgb, var(--color-bg) 66%, transparent);
+  text-align: center;
+}
+
+.ds-empty-inspector > span {
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.ds-empty-inspector strong {
+  color: var(--color-text);
+  font-size: 13px;
+}
+
+.ds-empty-inspector p {
+  max-width: 230px;
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
 }
 
 .ds-object-title {
@@ -3415,7 +3681,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-object-title small {
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-properties {
@@ -3436,7 +3702,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   align-items: center;
   gap: var(--space-2);
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-furniture-edit .el-input-number {
@@ -3456,7 +3722,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
   background: var(--color-bg);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -3475,7 +3741,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-material-picker > span {
   min-width: 52px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-material-picker button {
@@ -3486,7 +3752,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
   background: var(--color-bg);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -3506,7 +3772,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-radius: var(--radius-xs);
   color: #b0402c;
   background: color-mix(in srgb, #d2543e 10%, transparent);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-furniture-library {
@@ -3523,14 +3789,14 @@ window.addEventListener('keydown', onLightboxKeydown);
   display: block;
   color: var(--color-primary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-furniture-library header strong {
   display: block;
   margin-top: 2px;
   color: var(--color-text-secondary);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .ds-ai-layout {
@@ -3546,7 +3812,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-radius: var(--radius-xs);
   color: var(--viz-on-solid);
   background: var(--color-primary);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -3564,7 +3830,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
   background: var(--color-bg);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -3587,7 +3853,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   border-radius: var(--radius-xs);
   color: var(--color-text-secondary);
   background: var(--color-bg);
-  font-size: 10px;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -3626,13 +3892,13 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-furniture-grid button strong {
   color: var(--color-text);
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .ds-furniture-grid button small {
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-properties > div {
@@ -3650,14 +3916,14 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-properties dt {
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-properties dd {
   margin: 0;
   overflow-wrap: anywhere;
   color: var(--color-text);
-  font-size: 10px;
+  font-size: 11px;
   text-align: right;
 }
 
@@ -3678,14 +3944,14 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-render-card header span {
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-check-card header strong,
 .ds-render-card header strong {
   color: var(--color-success);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-check-card > div {
@@ -3694,7 +3960,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   gap: 5px;
   margin-top: var(--space-2);
   color: var(--color-text-secondary);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.45;
 }
 
@@ -3726,7 +3992,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   display: block;
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 8px;
+  font-size: 10px;
   line-height: 1.35;
 }
 
@@ -3752,7 +4018,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-proposal header span {
   color: var(--color-primary);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-proposal header strong {
@@ -3780,13 +4046,13 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-proposal-diff span,
 .ds-proposal-scope > span {
   color: var(--color-text-tertiary);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-proposal-diff p {
   margin: 4px 0 0;
   color: var(--color-text-secondary);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.55;
 }
 
@@ -3805,7 +4071,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   color: var(--color-primary);
   background: var(--color-primary-soft);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-proposal ul {
@@ -3813,7 +4079,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   padding: var(--space-2) var(--space-2) var(--space-2) 28px;
   border-bottom: 1px solid var(--color-border);
   color: var(--color-text-secondary);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.65;
 }
 
@@ -3828,7 +4094,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   align-items: flex-start;
   gap: 5px;
   color: var(--color-text-secondary);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.4;
 }
 
@@ -3939,7 +4205,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-render-card p {
   margin: 0 0 var(--space-2);
   color: var(--color-text-secondary);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.55;
 }
 
@@ -3950,13 +4216,13 @@ window.addEventListener('keydown', onLightboxKeydown);
   padding: 5px 0;
   border-top: 1px solid var(--color-border);
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-render-card > div strong {
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-embedded-assistant {
@@ -4003,7 +4269,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-ai-context header span {
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-ai-context header strong {
@@ -4015,7 +4281,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-ai-context header small {
   margin-top: 2px;
   color: var(--color-text-secondary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-ai-preview {
@@ -4027,10 +4293,6 @@ window.addEventListener('keydown', onLightboxKeydown);
 }
 
 .ds-ai-preview :deep(.design-scene),
-.ds-ai-preview :deep(.mechanical-drawing) {
-  height: 100%;
-}
-
 .ds-ai-facts {
   flex: none;
   display: grid;
@@ -4045,7 +4307,7 @@ window.addEventListener('keydown', onLightboxKeydown);
   gap: var(--space-2);
   padding: 7px var(--space-1);
   border-top: 1px solid var(--color-border);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-ai-facts span {
@@ -4237,7 +4499,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-project-head small {
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-project-list {
@@ -4292,12 +4554,12 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-project-meta small {
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-project-item em {
   color: var(--color-primary);
-  font-size: 9px;
+  font-size: 10px;
   font-style: normal;
 }
 
@@ -4336,7 +4598,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-overview-thumb span {
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-overview-project > div:nth-child(2) {
@@ -4362,7 +4624,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-overview-project span {
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-overview-grid {
@@ -4394,7 +4656,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-overview-grid header small {
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-overview-grid section > button {
@@ -4442,7 +4704,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-overview-grid button small {
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-overview-empty {
@@ -4566,19 +4828,19 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-render-row strong {
   color: var(--color-text);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-render-row small {
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-render-row em {
   color: var(--color-text-secondary);
   font-style: normal;
-  font-size: 8px;
+  font-size: 10px;
 }
 
 .ds-overview-boundary {
@@ -4693,7 +4955,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 .ds-delivery-head span {
   color: var(--color-text-tertiary);
-  font: 9px/1.2 var(--font-mono);
+  font: 10px/1.2 var(--font-mono);
   letter-spacing: 0.08em;
 }
 
@@ -4758,7 +5020,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-delivery-grid > section > header small {
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-delivery-grid > section > button {
@@ -4804,7 +5066,7 @@ window.addEventListener('keydown', onLightboxKeydown);
 .ds-delivery-grid > section > button small {
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .ds-delivery-center > footer {
@@ -4824,7 +5086,17 @@ window.addEventListener('keydown', onLightboxKeydown);
 
 @media (max-width: 1240px) {
   .ds-workspace {
-    grid-template-columns: 218px minmax(0, 1fr) 320px;
+    --ds-tree-width: 218px;
+    --ds-right-width: 320px;
+  }
+
+  .ds-right-tabs button {
+    gap: 0;
+    padding: 0 2px;
+  }
+
+  .ds-right-tabs button svg {
+    display: none;
   }
 
   .ds-appbar {
@@ -4854,7 +5126,8 @@ window.addEventListener('keydown', onLightboxKeydown);
   }
 
   .ds-workspace {
-    grid-template-columns: 210px minmax(0, 1fr);
+    --ds-tree-width: 210px;
+    grid-template-columns: var(--ds-tree-width) minmax(0, 1fr);
   }
 
   .ds-right-panel {
@@ -4867,6 +5140,8 @@ window.addEventListener('keydown', onLightboxKeydown);
     border-left: 1px solid var(--color-border);
     box-shadow: var(--shadow-3);
     transform: translateX(101%);
+    opacity: 1;
+    pointer-events: auto;
     transition: transform var(--motion-panel) var(--ease-standard);
   }
 
@@ -4876,16 +5151,6 @@ window.addEventListener('keydown', onLightboxKeydown);
 
   .ds-right-head > button {
     display: grid;
-  }
-
-  .ds-mobile-panel-actions {
-    display: flex;
-    gap: 2px;
-  }
-
-  .ds-mobile-panel-actions button {
-    width: 30px;
-    padding: 0;
   }
 
   .ds-ai-workspace {
@@ -4914,10 +5179,6 @@ window.addEventListener('keydown', onLightboxKeydown);
 
   .ds-project-copy strong {
     max-width: 42vw;
-  }
-
-  .ds-domain-tabs button {
-    min-height: 34px;
   }
 
   .ds-commandbar {
@@ -5090,10 +5351,6 @@ window.addEventListener('keydown', onLightboxKeydown);
 
   .ds-project-pick {
     display: none;
-  }
-
-  .ds-domain-tabs button {
-    padding: 0 8px;
   }
 
   .ds-commandbar {

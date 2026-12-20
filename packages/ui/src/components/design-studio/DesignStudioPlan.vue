@@ -191,7 +191,9 @@
               v-for="wall in walls"
               :key="`wall-hit-${wall.id}`"
               class="plan-hit"
+              :data-wall-id="wall.id"
               :x1="wall.x1" :y1="screenY(wall.y1)" :x2="wall.x2" :y2="screenY(wall.y2)"
+              @pointerdown.stop="startWallDrag($event, wall.id)"
               @click.stop="selectWall(wall.id)"
             />
           </g>
@@ -225,7 +227,9 @@
               v-for="hit in openingHits"
               :key="`opening-hit-${hit.id}`"
               class="plan-hit"
+              :data-opening-id="hit.id"
               :x1="hit.x1" :y1="hit.y1" :x2="hit.x2" :y2="hit.y2"
+              @pointerdown.stop="startOpeningDrag($event, hit.id)"
               @click.stop="selectOpening(hit.id)"
             />
           </g>
@@ -461,25 +465,16 @@
           </g>
         </svg>
 
-        <!-- 立面 / 剖面 / 轴测线稿：从墙网 + 楼层堆叠确定性推导，只读 -->
-        <svg
+        <!-- 立面 / 剖面 / 轴测线稿：确定性推导后进入同一套可编辑 SVG 工作台 -->
+        <EditableLineArt
           v-else-if="lineSheet"
-          class="plan-sheet line-sheet"
-          :viewBox="lineSheet.viewBox"
-          role="img"
+          ref="lineArtRef"
+          class="plan-editable-line"
+          :svg="lineSheetSvg"
+          :snap="10"
           :aria-label="`${floorLevel(floor)}F ${DRAW_MODES.find((m) => m.key === drawMode)?.label}线稿`"
-        >
-          <rect class="plan-paper" :x="Number(lineSheet.viewBox.split(' ')[0])" :y="Number(lineSheet.viewBox.split(' ')[1])" :width="Number(lineSheet.viewBox.split(' ')[2])" :height="Number(lineSheet.viewBox.split(' ')[3])" />
-          <g class="line-rects">
-            <rect v-for="(r, i) in lineSheet.rects" :key="`lr-${i}`" :x="r.x" :y="r.y" :width="r.w" :height="r.h" />
-          </g>
-          <g class="line-strokes">
-            <line v-for="(l, i) in lineSheet.lines" :key="`ll-${i}`" :x1="l.x1" :y1="l.y1" :x2="l.x2" :y2="l.y2" />
-          </g>
-          <g class="line-labels">
-            <text v-for="(t, i) in lineSheet.labels" :key="`lt-${i}`" :x="t.x" :y="t.y">{{ t.text }}</text>
-          </g>
-        </svg>
+          @change="onLineSheetEdited"
+        />
       </div>
       <div class="plan-focus-ring" aria-hidden="true" />
     </div>
@@ -499,7 +494,7 @@ import {
   TITLE_BLOCK_RECT,
   axisBubbles,
   axisLines,
-  doorSymbol,
+  doorSymbols,
   furnitureFootprint,
   openingSpan,
   roomAreaLabel,
@@ -518,7 +513,10 @@ import {
   addOpening,
   addWall,
   activePresetName,
+  allPlanFloors,
+  constrainWallDelta,
   isOutlineAdjusted,
+  moveOpeningTo,
   planDimChains,
   planOpeningSchedule,
   planOpenings,
@@ -529,6 +527,7 @@ import {
   removeOpening as removeOpeningItem,
   removeWall as removeWallItem,
   roomDisplayName,
+  setWallGeometry,
   stretchPlanToOutline,
 } from './designStudioPlanStore';
 import {
@@ -538,8 +537,9 @@ import {
   ELEVATION_FACES,
   type ElevationFace,
 } from './designStudioLineDrawings';
+import EditableLineArt from './EditableLineArt.vue';
 
-/** 线稿模式：平面（可编辑）/ 立面 / 剖面 / 轴测（后三者为只读推导线稿） */
+/** 线稿模式：平面为参数编辑，立面/剖面/轴测为可编辑矢量线稿。 */
 type DrawMode = 'plan' | 'elevation' | 'section' | 'axon';
 const drawMode = ref<DrawMode>('plan');
 const elevationFace = ref<ElevationFace>('south');
@@ -607,6 +607,58 @@ function buildLineSheet(): LineSheet | null {
 
 const lineSheet = computed(buildLineSheet);
 
+function escapeLineText(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/** 立面 / 剖面 / 轴测线稿的统一 SVG 产物，交给可编辑线稿组件选择、拖动和改参数。 */
+const lineSheetSvg = computed(() => {
+  const sheet = lineSheet.value;
+  if (!sheet) return '';
+  const [x, y, width, height] = sheet.viewBox.split(' ').map(Number);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${sheet.viewBox}" preserveAspectRatio="xMidYMid meet" role="img">
+    <rect x="${x}" y="${y}" width="${width}" height="${height}" fill="#ffffff"/>
+    <g fill="none" stroke="#111827" stroke-width="26">
+      ${sheet.rects.map((rect) => `<rect x="${rect.x}" y="${rect.y}" width="${rect.w}" height="${rect.h}"/>`).join('')}
+    </g>
+    <g fill="none" stroke="#4b5563" stroke-width="12">
+      ${sheet.lines.map((line) => `<line x1="${line.x1}" y1="${line.y1}" x2="${line.x2}" y2="${line.y2}"/>`).join('')}
+    </g>
+    <g fill="#6b7280" font-family="Arial, 'Microsoft YaHei', sans-serif" font-size="240">
+      ${sheet.labels.map((label) => `<text x="${label.x}" y="${label.y}">${escapeLineText(label.text)}</text>`).join('')}
+    </g>
+  </svg>`;
+});
+
+const lineArtRef = ref<InstanceType<typeof EditableLineArt> | null>(null);
+const lineSheetEdits = reactive<Record<string, { fingerprint: string; svg: string }>>({});
+const lineSheetKey = computed(() => (
+  `${props.floor}:${drawMode.value}:${drawMode.value === 'elevation' ? elevationFace.value : 'all'}`
+));
+const lineSheetFingerprint = computed(() => JSON.stringify({
+  mode: drawMode.value,
+  floor: props.floor,
+  face: elevationFace.value,
+  walls: allPlanFloors().map((floor) => [floor, planWalls(floor).map((wall) => [
+    wall.id, wall.x1, wall.y1, wall.x2, wall.y2, wall.thickness,
+  ])]),
+  openings: allPlanFloors().map((floor) => [floor, planOpenings(floor).map((opening) => [
+    opening.id, opening.wallId, opening.center, opening.width,
+  ])]),
+  rooms: planRoomPolygons(props.floor),
+}));
+
+function onLineSheetEdited(svg: string): void {
+  lineSheetEdits[lineSheetKey.value] = {
+    fingerprint: lineSheetFingerprint.value,
+    svg,
+  };
+}
+
 const props = withDefaults(defineProps<{
   floor: DesignFloor;
   selectedRoomId?: string;
@@ -626,8 +678,21 @@ const emit = defineEmits<{
   (event: 'create-model'): void;
   (event: 'edited', message: string): void;
   (event: 'pick', kind: 'wall' | 'opening' | 'furniture' | 'room', id: string): void;
-  (event: 'edit-request', kind: 'furniture' | 'room' | 'plan'): void;
+  (event: 'edit-request', kind: 'wall' | 'opening' | 'furniture' | 'room' | 'plan'): void;
 }>();
+
+watch(
+  () => [lineSheetKey.value, lineSheetFingerprint.value, lineSheetSvg.value],
+  () => {
+    if (drawMode.value === 'plan' || !lineSheetSvg.value) return;
+    const saved = lineSheetEdits[lineSheetKey.value];
+    if (saved && saved.fingerprint === lineSheetFingerprint.value) {
+      void nextTick(() => lineArtRef.value?.load(saved.svg));
+    } else if (saved) {
+      delete lineSheetEdits[lineSheetKey.value];
+    }
+  },
+);
 
 const MIN_ZOOM = 0.5;
 const MAX_ZOOM = 4;
@@ -847,6 +912,21 @@ function cancelDrawing(): void {
 // ---------- 2D 选中与删除（墙 / 门窗 / 家具）与家具拖拽 ----------
 const selected = ref<{ kind: 'wall' | 'opening' | 'furniture' | 'room'; id: string } | null>(null);
 let furnitureDrag2D: { id: string; grabDX: number; grabDY: number; screenStartX: number; screenStartY: number; moved: boolean } | null = null;
+let wallDrag2D: {
+  id: string;
+  start: { x: number; y: number };
+  screenStartX: number;
+  screenStartY: number;
+  original: { x1: number; y1: number; x2: number; y2: number };
+  moved: boolean;
+  shiftLocked: boolean;
+} | null = null;
+let openingDrag2D: {
+  id: string;
+  screenStartX: number;
+  screenStartY: number;
+  moved: boolean;
+} | null = null;
 
 function selectWall(wallId: string): void {
   if (props.tool !== 'select') return;
@@ -885,10 +965,26 @@ function pickRoom(room: { roomId: string }): void {
   emit('pick', 'room', room.roomId);
 }
 
-/** 双击进入编辑模式：双击家具/房间名直接选中并打开检查器 */
+/** 双击进入编辑模式：墙体、门窗、家具、房间名都直接选中并打开检查器。 */
 function onPlanDblClick(event: MouseEvent): void {
   if (props.tool !== 'select') return;
   const target = event.target as Element;
+  const wallTarget = target.closest('[data-wall-id]') as Element | null;
+  if (wallTarget) {
+    const id = wallTarget.getAttribute('data-wall-id')!;
+    selected.value = { kind: 'wall', id };
+    emit('pick', 'wall', id);
+    emit('edit-request', 'wall');
+    return;
+  }
+  const openingTarget = target.closest('[data-opening-id]') as Element | null;
+  if (openingTarget) {
+    const id = openingTarget.getAttribute('data-opening-id')!;
+    selected.value = { kind: 'opening', id };
+    emit('pick', 'opening', id);
+    emit('edit-request', 'opening');
+    return;
+  }
   const furn = target.closest('[data-furn-id]') as HTMLElement | null;
   if (furn) {
     const id = furn.getAttribute('data-furn-id')!;
@@ -952,6 +1048,97 @@ const openingHits = computed(() => {
   return hits;
 });
 
+function startWallDrag(event: PointerEvent, wallId: string): void {
+  if (props.tool !== 'select' || event.button !== 0) return;
+  const wall = planWalls(props.floor).find((item) => item.id === wallId);
+  if (!wall) return;
+  event.stopPropagation();
+  event.preventDefault();
+  const start = planPoint(event);
+  wallDrag2D = {
+    id: wallId,
+    start,
+    screenStartX: event.clientX,
+    screenStartY: event.clientY,
+    original: { x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 },
+    moved: false,
+    shiftLocked: false,
+  };
+  selected.value = { kind: 'wall', id: wallId };
+  emit('pick', 'wall', wallId);
+  window.addEventListener('pointermove', onPlanObjectDragMove);
+  window.addEventListener('pointerup', onPlanObjectDragEnd, { once: true });
+}
+
+function startOpeningDrag(event: PointerEvent, openingId: string): void {
+  if (props.tool !== 'select' || event.button !== 0) return;
+  const opening = planOpenings(props.floor).find((item) => item.id === openingId);
+  if (!opening) return;
+  event.stopPropagation();
+  event.preventDefault();
+  openingDrag2D = {
+    id: openingId,
+    screenStartX: event.clientX,
+    screenStartY: event.clientY,
+    moved: false,
+  };
+  selected.value = { kind: 'opening', id: openingId };
+  emit('pick', 'opening', openingId);
+  window.addEventListener('pointermove', onPlanObjectDragMove);
+  window.addEventListener('pointerup', onPlanObjectDragEnd, { once: true });
+}
+
+function onPlanObjectDragMove(event: PointerEvent): void {
+  if (!wallDrag2D && !openingDrag2D) return;
+  const drag = wallDrag2D || openingDrag2D!;
+  if (!drag.moved && Math.abs(event.clientX - drag.screenStartX) + Math.abs(event.clientY - drag.screenStartY) < 4) {
+    return;
+  }
+  const point = planPoint(event);
+  if (wallDrag2D) {
+    let dx = snapValue(point.x - wallDrag2D.start.x, 50);
+    let dy = snapValue(point.y - wallDrag2D.start.y, 50);
+    wallDrag2D.shiftLocked = event.shiftKey;
+    ({ dx, dy } = constrainWallDelta(wallDrag2D.original, dx, dy, event.shiftKey));
+    if (dx === 0 && dy === 0) return;
+    wallDrag2D.moved = true;
+    setWallGeometry(props.floor, wallDrag2D.id, {
+      x1: wallDrag2D.original.x1 + dx,
+      y1: wallDrag2D.original.y1 + dy,
+      x2: wallDrag2D.original.x2 + dx,
+      y2: wallDrag2D.original.y2 + dy,
+    });
+    return;
+  }
+  if (openingDrag2D) {
+    const opening = planOpenings(props.floor).find((item) => item.id === openingDrag2D?.id);
+    if (!opening) return;
+    const wall = planWalls(props.floor).find((item) => item.id === opening.wallId);
+    if (!wall) return;
+    const [ux, uy] = wallUnit(wall);
+    const center = (point.x - wall.x1) * ux + (point.y - wall.y1) * uy;
+    const moved = moveOpeningTo(props.floor, openingDrag2D.id, center);
+    if (moved) openingDrag2D.moved = true;
+  }
+}
+
+function onPlanObjectDragEnd(): void {
+  window.removeEventListener('pointermove', onPlanObjectDragMove);
+  const wallMoved = wallDrag2D?.moved;
+  const shiftLocked = wallDrag2D?.shiftLocked;
+  const openingMoved = openingDrag2D?.moved;
+  wallDrag2D = null;
+  openingDrag2D = null;
+  if (!wallMoved && !openingMoved) return;
+  suppressClick = true;
+  emit(
+    'edited',
+    wallMoved
+      ? `墙体已移动${shiftLocked ? '（Shift 轴向锁定）' : ''}，连接墙段与房间边界已补齐`
+      : '门窗已沿墙移动，3D 与 DXF 已同步',
+  );
+}
+
 function startFurnitureDrag(event: PointerEvent, furnitureId: string): void {
   if (props.tool !== 'select' || event.button !== 0) return;
   event.stopPropagation();
@@ -988,7 +1175,11 @@ function moveFurnitureDrag(event: PointerEvent): void {
 }
 
 function endFurnitureDrag(): void {
+  const drag = furnitureDrag2D;
   furnitureDrag2D = null;
+  if (!drag?.moved) return;
+  suppressClick = true;
+  emit('edited', '家具已移动，2D / 3D / DXF 已同步');
 }
 
 function deleteSelection(): void {
@@ -1000,9 +1191,12 @@ function deleteSelection(): void {
   } else if (sel.kind === 'wall') {
     removeWallItem(props.floor, sel.id);
     emit('edited', '已删除墙体及其门窗（3D / 碰撞 / DXF 已同步）');
-  } else {
+  } else if (sel.kind === 'furniture') {
     removeFurnitureItem(sel.id);
     emit('edited', '已删除家具');
+  } else {
+    selected.value = null;
+    return;
   }
   selected.value = null;
 }
@@ -1087,13 +1281,14 @@ const doorLeaves = computed<ScreenLine[]>(() => {
   for (const wall of walls.value) {
     for (const opening of openingsByWall.value.get(wall.id) || []) {
       if (opening.kind !== 'door') continue;
-      const symbol = doorSymbol(wall, opening);
-      lines.push({
-        x1: symbol.hinge[0],
-        y1: screenY(symbol.hinge[1]),
-        x2: symbol.leafEnd[0],
-        y2: screenY(symbol.leafEnd[1]),
-      });
+      for (const symbol of doorSymbols(wall, opening)) {
+        lines.push({
+          x1: symbol.hinge[0],
+          y1: screenY(symbol.hinge[1]),
+          x2: symbol.leafEnd[0],
+          y2: screenY(symbol.leafEnd[1]),
+        });
+      }
     }
   }
   return lines;
@@ -1104,7 +1299,7 @@ const doorArcs = computed<string[]>(() => {
   for (const wall of walls.value) {
     for (const opening of openingsByWall.value.get(wall.id) || []) {
       if (opening.kind !== 'door') continue;
-      arcs.push(svgArcPath(doorSymbol(wall, opening).arc));
+      for (const symbol of doorSymbols(wall, opening)) arcs.push(svgArcPath(symbol.arc));
     }
   }
   return arcs;
@@ -1345,6 +1540,10 @@ function focusTarget(kind: 'wall' | 'opening', id: string): void {
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', onWindowOutlineResizeMove);
   window.removeEventListener('pointerup', onWindowOutlineResizeUp);
+  window.removeEventListener('pointermove', onPlanObjectDragMove);
+  window.removeEventListener('pointerup', onPlanObjectDragEnd);
+  window.removeEventListener('pointermove', onWindowPanMove);
+  window.removeEventListener('pointerup', onWindowPanUp);
 });
 
 defineExpose({ resetView, focusTarget });
@@ -1366,8 +1565,9 @@ defineExpose({ resetView, focusTarget });
 .plan-head {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
+  gap: 6px var(--space-3);
   padding: var(--space-2) var(--space-3);
   background: color-mix(in srgb, var(--color-surface) 94%, transparent);
   justify-content: space-between;
@@ -1375,7 +1575,14 @@ defineExpose({ resetView, focusTarget });
 }
 
 .plan-head > div:first-child {
-  min-width: 0;
+  flex: 1 1 140px;
+  min-width: 140px;
+}
+
+.plan-head > div:first-child span,
+.plan-head > div:first-child strong,
+.plan-head > div:first-child small {
+  white-space: nowrap;
 }
 
 .plan-head span,
@@ -1387,7 +1594,7 @@ defineExpose({ resetView, focusTarget });
 .plan-head span {
   color: var(--color-primary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .plan-head strong {
@@ -1397,7 +1604,7 @@ defineExpose({ resetView, focusTarget });
 
 .plan-head small {
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .plan-outline {
@@ -1416,13 +1623,13 @@ defineExpose({ resetView, focusTarget });
   align-items: center;
   gap: 4px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .plan-outline label span {
   color: var(--color-text-tertiary);
   font-family: var(--font-body);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .plan-outline input {
@@ -1434,7 +1641,7 @@ defineExpose({ resetView, focusTarget });
   color: var(--color-text);
   background: var(--color-surface);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .plan-outline button {
@@ -1447,7 +1654,7 @@ defineExpose({ resetView, focusTarget });
   border-radius: var(--radius-xs);
   color: var(--color-primary);
   background: var(--color-primary-soft);
-  font-size: 9px;
+  font-size: 10px;
   cursor: pointer;
 }
 
@@ -1463,6 +1670,7 @@ defineExpose({ resetView, focusTarget });
 }
 
 .plan-zoom {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1515,23 +1723,6 @@ defineExpose({ resetView, focusTarget });
   font-size: 10px;
 }
 
-.line-sheet .line-rects rect {
-  fill: none;
-  stroke: var(--color-text);
-  stroke-width: 26;
-}
-
-.line-sheet .line-strokes line {
-  stroke: var(--color-text-secondary);
-  stroke-width: 12;
-}
-
-.line-sheet .line-labels text {
-  fill: var(--color-text-tertiary);
-  font-family: var(--font-mono);
-  font-size: 240px;
-}
-
 .plan-zoom button {
   width: 27px;
   height: 27px;
@@ -1556,7 +1747,7 @@ defineExpose({ resetView, focusTarget });
   min-width: 42px;
   color: var(--color-text-secondary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   text-align: center;
 }
 

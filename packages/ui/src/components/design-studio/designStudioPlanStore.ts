@@ -34,6 +34,9 @@ import { allFloorIds } from './designStudioFloors';
  */
 export type PlanFloor = string;
 
+/** 2：住宅主入口/院落大门升级为真实双开门比例。 */
+export const PLAN_GEOMETRY_VERSION = 2;
+
 /** 当前注册表里的全部楼层 id（按层序） */
 export function allPlanFloors(): PlanFloor[] {
   return allFloorIds();
@@ -428,8 +431,322 @@ export function updateOpening(
   return opening;
 }
 
+/**
+ * 移动门窗中心（沿所属墙体，50mm 吸附）。
+ * 越界自动钳位；与同墙其他洞口重叠时拒绝本次移动并保留原位。
+ */
+export function moveOpeningTo(
+  floor: PlanFloor,
+  openingId: string,
+  center: number,
+): PlanOpening | null {
+  ensureFloor(floor);
+  const opening = state[floor].openings.find((item) => item.id === openingId);
+  if (!opening) return null;
+  const wall = findWall(floor, opening.wallId);
+  if (!wall) return null;
+  const length = wallLength(wall);
+  const half = opening.width / 2;
+  const nextCenter = Math.min(
+    Math.max(Math.round(center / SNAP) * SNAP, half),
+    Math.max(half, length - half),
+  );
+  for (const other of state[floor].openings) {
+    if (other.wallId !== opening.wallId || other.id === opening.id) continue;
+    if (Math.abs(other.center - nextCenter) < (other.width + opening.width) / 2) {
+      return null;
+    }
+  }
+  opening.center = nextCenter;
+  return opening;
+}
+
+/** Shift 轴向锁定：横墙只上下移动，竖墙只左右移动。 */
+export function constrainWallDelta(
+  wall: { x1: number; y1: number; x2: number; y2: number },
+  dx: number,
+  dy: number,
+  lockAxis: boolean,
+): { dx: number; dy: number } {
+  if (!lockAxis) return { dx, dy };
+  const horizontal = Math.abs(wall.y1 - wall.y2) <= Math.abs(wall.x1 - wall.x2);
+  return horizontal ? { dx: 0, dy } : { dx, dy: 0 };
+}
+
+/**
+ * 修复旧版本单墙拖动留下的悬空端点：把距离在 maxGap 内的正交墙端点接到最近横/竖墙。
+ * 只处理原本没有接墙的悬空端点，不改变已经闭合的默认户型。
+ */
+export function healPlanConnections(floor: PlanFloor, maxGap = 2800): number {
+  ensureFloor(floor);
+  const walls = state[floor].walls;
+  const isHorizontal = (wall: PlanWall) => Math.abs(wall.y1 - wall.y2) <= Math.abs(wall.x1 - wall.x2);
+  const tolerance = 300;
+  let healed = 0;
+  const hasNeighbor = (wall: PlanWall, x: number, y: number): boolean => walls.some((other) => {
+    if (other.id === wall.id) return false;
+    const otherHorizontal = isHorizontal(other);
+    const wallHorizontal = isHorizontal(wall);
+    if (otherHorizontal === wallHorizontal) return false;
+    if (otherHorizontal) {
+      return Math.abs(other.y1 - y) <= tolerance
+        && x >= Math.min(other.x1, other.x2) - tolerance
+        && x <= Math.max(other.x1, other.x2) + tolerance;
+    }
+    return Math.abs(other.x1 - x) <= tolerance
+      && y >= Math.min(other.y1, other.y2) - tolerance
+      && y <= Math.max(other.y1, other.y2) + tolerance;
+  });
+  const nearestTarget = (wall: PlanWall, x: number, y: number): number | null => {
+    const wallHorizontal = isHorizontal(wall);
+    let best: { gap: number; value: number } | null = null;
+    for (const other of walls) {
+      if (other.id === wall.id || isHorizontal(other) === wallHorizontal) continue;
+      if (wallHorizontal) {
+        const spanMin = Math.min(other.y1, other.y2) - tolerance;
+        const spanMax = Math.max(other.y1, other.y2) + tolerance;
+        if (y < spanMin - maxGap || y > spanMax + maxGap) continue;
+        const value = other.x1;
+        const gap = Math.abs(value - x);
+        if (gap > tolerance && gap <= maxGap && (!best || gap < best.gap)) best = { gap, value };
+      } else {
+        if (x < Math.min(other.x1, other.x2) - tolerance || x > Math.max(other.x1, other.x2) + tolerance) continue;
+        const value = other.y1;
+        const gap = Math.abs(value - y);
+        if (gap > tolerance && gap <= maxGap && (!best || gap < best.gap)) best = { gap, value };
+      }
+    }
+    return best?.value ?? null;
+  };
+
+  // 先修竖墙端点，再修横墙端点；每个端点最多移动一次。
+  for (const vertical of walls.filter((wall) => !isHorizontal(wall))) {
+    for (const endpoint of ['y1', 'y2'] as const) {
+      const x = vertical.x1;
+      const y = vertical[endpoint];
+      if (hasNeighbor(vertical, x, y)) continue;
+      const target = nearestTarget(vertical, x, y);
+      if (target == null) continue;
+      const fixed = endpoint === 'y1' ? vertical.y2 : vertical.y1;
+      if (Math.abs(target - fixed) < 100) continue;
+      vertical[endpoint] = target;
+      healed += 1;
+    }
+  }
+  for (const horizontal of walls.filter(isHorizontal)) {
+    for (const endpoint of ['x1', 'x2'] as const) {
+      const x = horizontal[endpoint];
+      const y = horizontal.y1;
+      if (hasNeighbor(horizontal, x, y)) continue;
+      const target = nearestTarget(horizontal, x, y);
+      if (target == null) continue;
+      const fixed = endpoint === 'x1' ? horizontal.x2 : horizontal.x1;
+      if (Math.abs(target - fixed) < 100) continue;
+      horizontal[endpoint] = target;
+      healed += 1;
+    }
+  }
+  if (healed) outlineAdjusted[floor] = true;
+  return healed;
+}
+
+/**
+ * 直接设置墙体端点（mm，50 吸附）。保留墙的轴对齐方向，并同步冻结/更新
+ * 落在该墙段上的房间多边形顶点，避免平面墙体移动后房间填充仍留在旧位置。
+ */
+export function setWallGeometry(
+  floor: PlanFloor,
+  wallId: string,
+  next: { x1: number; y1: number; x2: number; y2: number },
+): PlanWall | null {
+  ensureFloor(floor);
+  const wall = findWall(floor, wallId);
+  if (!wall) return null;
+  const old = { x1: wall.x1, y1: wall.y1, x2: wall.x2, y2: wall.y2 };
+  const horizontal = Math.abs(old.y1 - old.y2) <= Math.abs(old.x1 - old.x2);
+  const snap = (value: number) => Math.round(value / SNAP) * SNAP;
+  const x1 = snap(next.x1);
+  const y1 = snap(next.y1);
+  const x2 = snap(next.x2);
+  const y2 = snap(next.y2);
+  const originalRooms = planRoomPolygons(floor).map((room) => ({
+    id: room.id,
+    polygon: (roomPolygonOverrides[floor]?.[room.id] ?? room.polygon).map(([x, y]) => [x, y] as [number, number]),
+  }));
+  const oldMinX = Math.min(old.x1, old.x2);
+  const oldMaxX = Math.max(old.x1, old.x2);
+  const oldMinY = Math.min(old.y1, old.y2);
+  const oldMaxY = Math.max(old.y1, old.y2);
+  const tolerance = Math.max(300, wall.thickness);
+  const others = state[floor].walls.filter((item) => item.id !== wallId);
+  const sideMoves: Array<{
+    horizontal: boolean;
+    line: number;
+    min: number;
+    max: number;
+    dx: number;
+    dy: number;
+  }> = [];
+
+  if (horizontal) {
+    const oldY = old.y1;
+    const y = snap((y1 + y2) / 2);
+    const deltaX = x1 - old.x1;
+    const deltaY = y - oldY;
+    const shiftedVerticals: Array<{ oldX: number; newX: number; oppositeY: number[] }> = [];
+    for (const other of others) {
+      const otherHorizontal = Math.abs(other.y1 - other.y2) <= Math.abs(other.x1 - other.x2);
+      if (otherHorizontal) {
+        if (Math.abs(other.y1 - oldY) > tolerance) continue;
+        for (const [key, oldX] of [['x1', old.x1], ['x2', old.x2]] as const) {
+          const current = other[key];
+          if (Math.abs(current - oldX) > tolerance) continue;
+          const target = key === 'x1' ? (Math.abs(old.x1 - oldMinX) <= 1 ? x1 : x2) : (Math.abs(old.x2 - oldMaxX) <= 1 ? x2 : x1);
+          other[key] = target;
+        }
+        continue;
+      }
+      if (other.x1 < oldMinX - tolerance || other.x1 > oldMaxX + tolerance) continue;
+      const atLeftEnd = Math.abs(other.x1 - oldMinX) <= tolerance;
+      const atRightEnd = Math.abs(other.x1 - oldMaxX) <= tolerance;
+      if ((atLeftEnd || atRightEnd) && deltaX !== 0) {
+        const oldSideX = other.x1;
+        const oppositeY = [other.y1, other.y2].filter((pointY) => Math.abs(pointY - oldY) > tolerance);
+        sideMoves.push({
+          horizontal: false,
+          line: oldSideX,
+          min: Math.min(other.y1, other.y2),
+          max: Math.max(other.y1, other.y2),
+          dx: deltaX,
+          dy: 0,
+        });
+        other.x1 += deltaX;
+        other.x2 += deltaX;
+        shiftedVerticals.push({ oldX: oldSideX, newX: oldSideX + deltaX, oppositeY });
+      }
+      const nearY1 = Math.abs(other.y1 - oldY) <= tolerance;
+      const nearY2 = Math.abs(other.y2 - oldY) <= tolerance;
+      if (nearY1 && !nearY2) other.y1 = y;
+      else if (nearY2 && !nearY1) other.y2 = y;
+    }
+    // 横墙左右移动会带动两端竖墙平移；把竖墙另一端所接的横墙端点同步过去，保证四角仍闭合。
+    for (const moved of shiftedVerticals) {
+      for (const other of others) {
+        if (Math.abs(other.y1 - other.y2) > Math.abs(other.x1 - other.x2)) continue;
+        if (!moved.oppositeY.some((pointY) => Math.abs(other.y1 - pointY) <= tolerance)) continue;
+        if (Math.abs(other.x1 - moved.oldX) <= tolerance) other.x1 = moved.newX;
+        if (Math.abs(other.x2 - moved.oldX) <= tolerance) other.x2 = moved.newX;
+      }
+    }
+    wall.x1 = x1;
+    wall.x2 = x2;
+    wall.y1 = y;
+    wall.y2 = y;
+    if (deltaY === 0 && deltaX === 0 && x2 === old.x2) return wall;
+
+    const currentRooms = planRoomPolygons(floor);
+    const overrides = roomPolygonOverrides[floor] ?? (roomPolygonOverrides[floor] = {});
+    for (const current of currentRooms) {
+      const source = originalRooms.find((room) => room.id === current.id)?.polygon ?? current.polygon;
+      overrides[current.id] = source.map(([x, yPoint]) => {
+        const onMain = Math.abs(yPoint - oldY) <= 2 && x >= oldMinX - 2 && x <= oldMaxX + 2;
+        if (onMain) {
+          // 只有真正随墙端移动的竖墙才平移交点；室内竖墙不跟着横墙横向滑动。
+          const movedSide = shiftedVerticals.find((entry) => Math.abs(entry.oldX - x) <= 2);
+          return [movedSide?.newX ?? x, yPoint + deltaY] as [number, number];
+        }
+        for (const move of sideMoves) {
+          if (move.horizontal) continue;
+          if (Math.abs(x - move.line) <= 2 && yPoint >= move.min - 2 && yPoint <= move.max + 2) {
+            return [x + move.dx, yPoint] as [number, number];
+          }
+        }
+        return [x, yPoint] as [number, number];
+      });
+    }
+  } else {
+    const oldX = old.x1;
+    const x = snap((x1 + x2) / 2);
+    const deltaX = x - oldX;
+    const deltaY = y1 - old.y1;
+    const shiftedHorizontals: Array<{ oldY: number; newY: number; oppositeX: number[] }> = [];
+    for (const other of others) {
+      const otherHorizontal = Math.abs(other.y1 - other.y2) <= Math.abs(other.x1 - other.x2);
+      if (!otherHorizontal) {
+        if (Math.abs(other.x1 - oldX) > tolerance) continue;
+        for (const [key, oldY] of [['y1', old.y1], ['y2', old.y2]] as const) {
+          const current = other[key];
+          if (Math.abs(current - oldY) > tolerance) continue;
+          const target = key === 'y1' ? (Math.abs(old.y1 - oldMinY) <= 1 ? y1 : y2) : (Math.abs(old.y2 - oldMaxY) <= 1 ? y2 : y1);
+          other[key] = target;
+        }
+        continue;
+      }
+      if (other.y1 < oldMinY - tolerance || other.y1 > oldMaxY + tolerance) continue;
+      const atBottom = Math.abs(other.y1 - oldMinY) <= tolerance;
+      const atTop = Math.abs(other.y1 - oldMaxY) <= tolerance;
+      if ((atBottom || atTop) && deltaY !== 0) {
+        const oldSideY = other.y1;
+        const oppositeX = [other.x1, other.x2].filter((pointX) => Math.abs(pointX - oldX) > tolerance);
+        sideMoves.push({
+          horizontal: true,
+          line: oldSideY,
+          min: Math.min(other.x1, other.x2),
+          max: Math.max(other.x1, other.x2),
+          dx: 0,
+          dy: deltaY,
+        });
+        other.y1 += deltaY;
+        other.y2 += deltaY;
+        shiftedHorizontals.push({ oldY: oldSideY, newY: oldSideY + deltaY, oppositeX });
+      }
+      const nearX1 = Math.abs(other.x1 - oldX) <= tolerance;
+      const nearX2 = Math.abs(other.x2 - oldX) <= tolerance;
+      if (nearX1 && !nearX2) other.x1 = x;
+      else if (nearX2 && !nearX1) other.x2 = x;
+    }
+    // 竖墙上下移动会带动两端横墙平移；把横墙另一端所接的竖墙端点同步过去。
+    for (const moved of shiftedHorizontals) {
+      for (const other of others) {
+        if (Math.abs(other.y1 - other.y2) <= Math.abs(other.x1 - other.x2)) continue;
+        if (!moved.oppositeX.some((pointX) => Math.abs(other.x1 - pointX) <= tolerance)) continue;
+        if (Math.abs(other.y1 - moved.oldY) <= tolerance) other.y1 = moved.newY;
+        if (Math.abs(other.y2 - moved.oldY) <= tolerance) other.y2 = moved.newY;
+      }
+    }
+    wall.x1 = x;
+    wall.x2 = x;
+    wall.y1 = y1;
+    wall.y2 = y2;
+    if (deltaX === 0 && deltaY === 0 && y2 === old.y2) return wall;
+
+    const currentRooms = planRoomPolygons(floor);
+    const overrides = roomPolygonOverrides[floor] ?? (roomPolygonOverrides[floor] = {});
+    for (const current of currentRooms) {
+      const source = originalRooms.find((room) => room.id === current.id)?.polygon ?? current.polygon;
+      overrides[current.id] = source.map(([xPoint, yPoint]) => {
+        const onMain = Math.abs(xPoint - oldX) <= 2 && yPoint >= oldMinY - 2 && yPoint <= oldMaxY + 2;
+        if (onMain) {
+          const movedSide = shiftedHorizontals.find((entry) => Math.abs(entry.oldY - yPoint) <= 2);
+          return [xPoint + deltaX, movedSide?.newY ?? yPoint] as [number, number];
+        }
+        for (const move of sideMoves) {
+          if (!move.horizontal) continue;
+          if (Math.abs(yPoint - move.line) <= 2 && xPoint >= move.min - 2 && xPoint <= move.max + 2) {
+            return [xPoint, yPoint + move.dy] as [number, number];
+          }
+        }
+        return [xPoint, yPoint] as [number, number];
+      });
+    }
+  }
+  outlineAdjusted[floor] = true;
+  return wall;
+}
+
 /** 撤销/重做快照 */
 export interface PlanSnapshot {
+  geometryVersion?: number;
   // —— 旧字段：保留给历史项目快照（两层/三层时期），restore 时优先用 floors ——
   floor1: { walls: PlanWall[]; openings: PlanOpening[] };
   floor2: { walls: PlanWall[]; openings: PlanOpening[] };
@@ -468,6 +785,7 @@ export function snapshotPlan(): PlanSnapshot {
     rooms[floor] = cloneRooms(customRooms[floor]);
   }
   return {
+    geometryVersion: PLAN_GEOMETRY_VERSION,
     floor1: floors.floor1 ?? { walls: [], openings: [] },
     floor2: floors.floor2 ?? { walls: [], openings: [] },
     floor3: floors.floor3 ?? { walls: [], openings: [] },
@@ -499,6 +817,26 @@ export function restorePlan(snapshot: PlanSnapshot): void {
 
   Object.keys(roomNameOverrides).forEach((key) => delete roomNameOverrides[key]);
   Object.assign(roomNameOverrides, snapshot.roomNames ?? {});
+  migrateLegacyOpenings(snapshot.geometryVersion ?? 1);
+}
+
+function migrateLegacyOpenings(version: number): void {
+  if (version >= PLAN_GEOMETRY_VERSION) return;
+  for (const floor of Object.keys(state)) {
+    for (const opening of state[floor].openings) {
+      if (opening.id === 'door-entry' && opening.wallId === 'ext-south' && opening.width === 1800) {
+        Object.assign(opening, { width: 2100, lintelHeight: 2400, double: true });
+      } else if (opening.id === 'door-entry' && opening.wallId === 'cy-ext-south' && opening.width === 1500) {
+        Object.assign(opening, { width: 3000, lintelHeight: 2700, double: true });
+      } else if (opening.id === 'door-hall' && opening.wallId === 'cy-house-south' && opening.width === 1000) {
+        Object.assign(opening, { width: 1800, lintelHeight: 2400, double: true });
+      } else if (opening.id === 'window-hall-south' && opening.wallId === 'cy-house-south' && opening.center === 4300) {
+        opening.center = 4900;
+      } else if (opening.id === 'door-f3-terrace' && opening.wallId === 'ext3-south') {
+        opening.double = true;
+      }
+    }
+  }
 }
 
 /** 点墙放洞：center 为沿墙轴线参数（mm），自动钳位到墙段范围内并 50 吸附 */

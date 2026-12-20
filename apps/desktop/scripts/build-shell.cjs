@@ -122,8 +122,11 @@ function activateShellEdition() {
     fail(`读取 edition.shell.json 失败: ${err && err.message}`);
   }
   const identity = shellConfig && shellConfig.identity;
-  if (!identity || identity.productName !== 'yan-zhi-network' || identity.appId !== 'com.yanzhi.network') {
-    fail('edition.shell.json 身份与 electron-builder.shell.yml 不一致');
+  // ★ 2026-12-20 统一为单一客户端：网络壳身份与完整版同键（yan-zhi / com.yanzhi.desktop），
+  //   确保装网络壳覆盖完整版并共享 %APPDATA%\yan-zhi；此处仍守 edition.shell.json 与 shell.yml 一致。
+  if (!identity || identity.productName !== 'yan-zhi' || identity.appId !== 'com.yanzhi.desktop'
+    || identity.userDataName !== 'yan-zhi') {
+    fail('edition.shell.json 身份与 electron-builder.shell.yml 不一致（应为统一的 yan-zhi 单客户端身份）');
   }
   editionBackup = fs.existsSync(EDITION_FILE) ? fs.readFileSync(EDITION_FILE) : null;
   fs.writeFileSync(EDITION_FILE, `${JSON.stringify(shellConfig, null, 2)}\n`, 'utf8');

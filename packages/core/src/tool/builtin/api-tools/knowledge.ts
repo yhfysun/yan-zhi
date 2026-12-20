@@ -10,7 +10,7 @@ export function registerKnowledgeTools(m: Map<ApiModuleName, ToolDefinition[]>) 
     },
     {
       name: 'api_kb_create',
-      description: '创建知识库',
+      description: '新建知识库：仅当用户明确要求创建一个新的知识库时调用；先用 api_kb_list 避免重名。',
       inputSchema: {
         type: 'object',
         properties: {
@@ -44,14 +44,21 @@ export function registerKnowledgeTools(m: Map<ApiModuleName, ToolDefinition[]>) 
     },
     {
       name: 'api_kb_document_add',
-      description: '向知识库添加文档并自动切分文本块',
+      description:
+        '保存知识到知识库：当用户明确要求把回答、文章、结论或资料加入/保存/沉淀到知识库时调用，自动切分并可检索；先 api_kb_list 确认目标库。普通聊天不自动写入，未指定目标且有多个库时先确认。',
       inputSchema: {
         type: 'object',
         properties: {
-          baseId: { type: 'string' },
-          name: { type: 'string' },
-          content: { type: 'string' },
-          sourcePath: { type: 'string' },
+          baseId: { type: 'string', description: '目标知识库 id，来自 api_kb_list；不要默认写 builtin-app-guide' },
+          name: { type: 'string', description: '文档标题，建议包含主题与日期' },
+          content: { type: 'string', description: '要沉淀的结构化正文：标题、结论/答案、依据、引用、来源等' },
+          sourcePath: { type: 'string', description: '可选，本地来源文件路径' },
+          sourceUrl: { type: 'string', description: '可选，原文链接；系统写入 metadata.url 供回答引用回链' },
+          metadata: {
+            type: 'object',
+            description: '可选，自定义元数据对象；sourceUrl 会合并为 metadata.url',
+            additionalProperties: true,
+          },
         },
         required: ['baseId', 'name'],
       },

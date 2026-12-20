@@ -32,8 +32,16 @@ export function getKbRolePrompt(agentId: string): string {
 }
 
 /** 模型解析链：显式指定 → 全局默认（is_default=1，只认可见的；用户隐藏后不该被自动挑中） */
-export function resolveKbLlm(): { platform: any; model: any } | null {
-  const def = db
+export function resolveKbLlm(prefer?: { platformId?: string; modelId?: string }): { platform: any; model: any } | null {
+  const explicit = prefer?.platformId && prefer?.modelId
+    ? db.prepare(
+      `SELECT m.id, m.platform_id FROM model m JOIN platform p ON p.id = m.platform_id
+        WHERE m.id = ? AND m.platform_id = ? AND m.type IN ('llm', 'chat')
+          AND m.enabled = 1 AND m.visible = 1 AND p.llm_enabled = 1
+        LIMIT 1`,
+    ).get(prefer.modelId, prefer.platformId) as { id: string; platform_id: string } | undefined
+    : undefined;
+  const def = explicit || db
     .prepare(
       `SELECT m.id, m.platform_id FROM model m JOIN platform p ON p.id = m.platform_id
         WHERE m.is_default = 1 AND m.type = 'llm' AND m.enabled = 1 AND m.visible = 1
@@ -52,9 +60,9 @@ export function resolveKbLlm(): { platform: any; model: any } | null {
 async function chatWithRole(
   agentId: string,
   userContent: string,
-  opts: { maxTokens?: number } = {},
+  opts: { maxTokens?: number; platformId?: string; modelId?: string } = {},
 ): Promise<string> {
-  const llm = resolveKbLlm();
+  const llm = resolveKbLlm({ platformId: opts.platformId, modelId: opts.modelId });
   if (!llm) throw new Error('没有可用的模型（全局默认模型未配置或已隐藏）');
   const { LlmClient } = await import('@yan-zhi/core');
   const platform = {
@@ -159,7 +167,11 @@ export function registerKbAgentExecutors(): void {
 
   // 问答员：上下文包 → 直调 → parse/引用校验在 qa 服务里
   registerQaDeps({
-    runQaAgent: async ({ context }: { question: string; context: string }) => chatWithRole(KB_QA_AGENT_ID, context, { maxTokens: 6000 }),
+    runQaAgent: async ({ context, platformId, modelId }) => chatWithRole(KB_QA_AGENT_ID, context, {
+      maxTokens: 6000,
+      platformId,
+      modelId,
+    }),
   });
 
   // 语义审计：结构检查已由 runAudit 完成，这里补语义检查并落 issue

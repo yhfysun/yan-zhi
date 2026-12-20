@@ -98,6 +98,7 @@ const DEFAULT_AGENT_SKILL_IDS = [
   'skill_web_task_automation', WEB_PAGE_OPERATION_SKILL_ID,
   'skill_office_finance', 'skill_office_hr', 'skill_office_operation',
   'skill_office_legal', 'skill_office_data_report', 'skill_office_service',
+  'skill_knowledge_capture',
 ];
 
 /** 联网查询委派指引块 —— 默认助手提示词统一引用，v9 迁移按此标记增量追加 */

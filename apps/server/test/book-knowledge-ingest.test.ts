@@ -6,6 +6,7 @@ import { db } from '../src/db.js';
 import { ensureKnowledgeWorkbenchSchema } from '../src/services/knowledge-workbench.js';
 import { ingestChaptersToKb } from '../src/learning/book-knowledge-ingest.js';
 import { searchAllKnowledgeBases } from '../src/services/kb.js';
+import { buildQaContext, validateQaCitations } from '../src/services/knowledge-qa.js';
 
 const USER = 'u_book_ingest';
 const BASE = 'book_ingest_base';
@@ -17,6 +18,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   db.prepare('DELETE FROM knowledge_chunk WHERE base_id = ?').run(BASE);
+  db.prepare('DELETE FROM knowledge_source_version WHERE doc_id IN (SELECT id FROM knowledge_doc WHERE base_id = ?)').run(BASE);
   db.prepare('DELETE FROM knowledge_doc WHERE base_id = ?').run(BASE);
 });
 
@@ -46,4 +48,60 @@ it('逐章入库、空章跳过、检索能带出章节原文 URL', async () => 
   const withUrl = hits.find((h) => h.sourceUrl);
   expect(withUrl).toBeTruthy();
   expect(withUrl!.sourceUrl).toMatch(/wikisource\.org\/book\/ch1$/);
+
+  const docs = db.prepare('SELECT id, name, content FROM knowledge_doc WHERE base_id = ? ORDER BY created_at ASC').all(BASE) as any[];
+  expect(docs).toHaveLength(2);
+  const versions = db.prepare(
+    'SELECT doc_id, version, raw_content FROM knowledge_source_version WHERE doc_id IN (SELECT id FROM knowledge_doc WHERE base_id = ?) ORDER BY version ASC',
+  ).all(BASE) as any[];
+  expect(versions).toHaveLength(2);
+  expect(versions.every((v) => v.version === 1 && v.raw_content.includes('#'))).toBe(true);
+
+  const ctx = buildQaContext(BASE, '老和尚 讲故事');
+  expect(ctx).toContain(`sourceDocId=${docs[0].id}`);
+  expect(ctx).toContain('https://wikisource.org/book/ch1');
+  expect(ctx).toContain('庙里老和尚在讲故事');
+
+  const checked = validateQaCitations({
+    answer: '庙里老和尚在讲故事（c1）',
+    facts: ['老和尚在讲故事'],
+    inferences: [],
+    conflicts: [],
+    gaps: [],
+    citations: [{
+      claimId: 'c1',
+      sourceDocId: docs[0].id,
+      sourceVersion: 1,
+      quote: '庙里老和尚在讲故事。',
+    }],
+  });
+  expect(checked.invalidCitations).toHaveLength(0);
+  expect(checked.citations).toHaveLength(1);
+  expect(checked.citations[0].sourceUrl).toBe('https://wikisource.org/book/ch1');
+});
+
+it('重复章节名按导入顺序读取各自正文，不把后续章节误映射成第一章', async () => {
+  const duplicateChapters = [
+    { title: 'CHAPTER I', url: 'https://gutenberg.org/ebooks/11' },
+    { title: 'CHAPTER I', url: 'https://gutenberg.org/ebooks/11' },
+  ];
+  const bodies = ['第一份正文：White Rabbit。', '第二份正文：Mad Tea-Party。'];
+  const result = await ingestChaptersToKb({
+    userId: USER,
+    baseId: BASE,
+    bookName: '同名章节测试书',
+    chapters: duplicateChapters,
+    readChapter: async (chapter, index) => ({
+      title: chapter.title,
+      paragraphs: [bodies[index]],
+    }),
+  });
+  expect(result.docCount).toBe(2);
+
+  const docs = db.prepare(
+    'SELECT name, content FROM knowledge_doc WHERE base_id = ? ORDER BY rowid ASC',
+  ).all(BASE) as any[];
+  expect(docs).toHaveLength(2);
+  expect(docs[0].content).toContain(bodies[0]);
+  expect(docs[1].content).toContain(bodies[1]);
 });

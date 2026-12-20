@@ -21,6 +21,8 @@ export interface DesignExpressionJob {
   promptConfig?: DesignPromptConfig;
   compiledPrompt?: string;
   negativePrompt?: string;
+  /** 工程线稿经用户手工编辑后的 SVG 快照，用于历史恢复与再次导出。 */
+  sourceSvg?: string;
   provider?: string;
   status: DesignExpressionStatus;
   artifacts: DesignExpressionArtifact[];
@@ -39,6 +41,7 @@ export interface CreateDesignExpressionJobInput {
   promptConfig?: DesignPromptConfig;
   compiledPrompt?: string;
   negativePrompt?: string;
+  sourceSvg?: string;
   provider?: string;
   status?: DesignExpressionStatus;
   artifacts?: DesignExpressionArtifact[];
@@ -75,6 +78,7 @@ export function createDesignExpressionJob(
     ...(input.promptConfig ? { promptConfig: { ...input.promptConfig } } : {}),
     ...(input.compiledPrompt ? { compiledPrompt: input.compiledPrompt } : {}),
     ...(input.negativePrompt ? { negativePrompt: input.negativePrompt } : {}),
+    ...(input.sourceSvg ? { sourceSvg: input.sourceSvg } : {}),
     ...(input.provider ? { provider: input.provider } : {}),
     status: input.status || 'draft',
     artifacts: (input.artifacts || []).map((artifact) => ({ ...artifact })),
@@ -100,6 +104,7 @@ export function sanitizeDesignExpressionJobs(value: unknown): DesignExpressionJo
       sourceView: typeof item.sourceView === 'string' ? item.sourceView : '',
       status: ['draft', 'queued', 'running', 'done', 'failed'].includes(item.status) ? item.status : 'draft',
       artifacts: Array.isArray(item.artifacts) ? item.artifacts.filter((artifact) => artifact && typeof artifact.name === 'string') : [],
+      ...(typeof item.sourceSvg === 'string' && item.sourceSvg.includes('<svg') ? { sourceSvg: item.sourceSvg } : {}),
       createdAt: typeof item.createdAt === 'string' ? item.createdAt : new Date(0).toISOString(),
     }))
     .slice(0, 30);

@@ -1180,7 +1180,7 @@ const currentConvModel = computed(() => {
  * ★ 修复：优先用该消息**真实执行**的模型（message.model_id），这样切换选择器/新开会话后，
  *   历史消息仍显示当时真正用的那个；旧数据没有该字段时才回退到「会话当前模型」。
  */
-function messageModelName(msg?: { modelId?: string }): string {
+function messageModelName(msg?: { modelId?: string } | null): string {
   const perMsg = resolveModelDisplayName(platformStore.models, msg?.modelId);
   return perMsg || currentConvModel.value;
 }

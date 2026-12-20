@@ -94,6 +94,8 @@ export const AGENT_AVATAR_IMAGE_BY_ID: Record<string, string> = {
   a_builtin_page_agent: 'img:tech-browser',
   // 数据查询分析
   a_builtin_data_agent: 'img:tech-data',
+  // 知识库问答与沉淀
+  a_builtin_knowledge_manager: 'img:tech-docs',
   // 运维
   a_builtin_ops_agent: 'img:tech-ops',
   // 安全三件套

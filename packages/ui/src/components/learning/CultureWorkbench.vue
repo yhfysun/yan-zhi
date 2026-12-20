@@ -17,8 +17,17 @@ import type {
   CanonLine, CoupletLesson, CultureLesson, CulturePathStage, CultureStepKind,
 } from './culture/culture-types';
 
-const emit = defineEmits<{ 'focus-change': [active: boolean] }>();
-const props = defineProps<{ focusLevel?: string }>();
+const emit = defineEmits<{
+  'focus-change': [active: boolean];
+  'exit-immersive': [];
+}>();
+const props = withDefaults(defineProps<{
+  focusLevel?: string;
+  /** 全屏接管：移动端默认开启；桌面端由 LearningV2 的沉浸开关传入。 */
+  immersive?: boolean;
+}>(), {
+  immersive: true,
+});
 
 const COMPLETED_KEY = 'yz.learning.culture.completed.v1';
 const POSITION_KEY = 'yz.learning.culture.position.v1';
@@ -209,6 +218,25 @@ function checkClass(opt: string): Record<string, boolean> {
 // ===== 打开 / 关闭沉浸台 =====
 let previousBodyOverflow = '';
 let lastFocusTrigger: HTMLElement | null = null;
+let pageScrollLocked = false;
+
+function lockPageScroll() {
+  if (pageScrollLocked) return;
+  previousBodyOverflow = document.body.style.overflow;
+  document.body.style.overflow = 'hidden';
+  pageScrollLocked = true;
+}
+
+function unlockPageScroll() {
+  if (!pageScrollLocked) return;
+  document.body.style.overflow = previousBodyOverflow;
+  pageScrollLocked = false;
+}
+
+function syncPageScrollLock() {
+  if (focusing.value && props.immersive) lockPageScroll();
+  else unlockPageScroll();
+}
 
 async function openLesson(stageIdx: number, lessonId: string) {
   const stage = stages.value[stageIdx];
@@ -235,8 +263,7 @@ async function openLesson(stageIdx: number, lessonId: string) {
     if (lesson.value.steps.includes('couplet')) void loadCouplet(stage.couplets[0]?.id ?? '');
     focusing.value = true;
     emit('focus-change', true);
-    previousBodyOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    syncPageScrollLock();
     void nextTick(() => dialogRef.value?.focus());
   } finally {
     loadingLesson.value = false;
@@ -257,8 +284,7 @@ async function openCouplet(stageIdx: number, coupletId: string) {
   writeJson(POSITION_KEY, coupletId);
   focusing.value = true;
   emit('focus-change', true);
-  previousBodyOverflow = document.body.style.overflow;
-  document.body.style.overflow = 'hidden';
+  syncPageScrollLock();
   void nextTick(() => dialogRef.value?.focus());
   await loadCouplet(coupletId);
   soloCouplet.value = couplet.value;
@@ -279,13 +305,23 @@ function closeFocus() {
   if (!focusing.value) return;
   focusing.value = false;
   emit('focus-change', false);
-  document.body.style.overflow = previousBodyOverflow;
+  unlockPageScroll();
   stopRecite();
   activeRef.value = null;
   void nextTick(() => {
     if (lastFocusTrigger?.isConnected) lastFocusTrigger.focus();
     lastFocusTrigger = null;
   });
+}
+
+function handleHeaderClose() {
+  // 桌面全屏时课程会话顶栏被沉浸层盖住，右上角 X 直接回到嵌入布局；
+  // 移动端没有桌面嵌入态，仍沿用退出本课。
+  if (props.immersive && !culCompact.value) {
+    emit('exit-immersive');
+    return;
+  }
+  closeFocus();
 }
 
 function moveStep(delta: number) {
@@ -374,6 +410,8 @@ function handleKeydown(event: KeyboardEvent) {
     return;
   }
   if (event.key !== 'Tab' || !dialogRef.value) return;
+  // 嵌入态保留应用外壳与课程操作栏，Tab 可正常离开阅读区；只有全屏态才做焦点陷阱。
+  if (!props.immersive) return;
   const focusable = [...dialogRef.value.querySelectorAll<HTMLElement>(
     'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
   )];
@@ -388,6 +426,8 @@ function handleKeydown(event: KeyboardEvent) {
     first.focus();
   }
 }
+
+watch(() => props.immersive, syncPageScrollLock);
 
 onMounted(async () => {
   window.addEventListener('keydown', handleKeydown);
@@ -411,24 +451,28 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown);
   stopRecite();
   if (focusing.value) emit('focus-change', false);
-  document.body.style.overflow = previousBodyOverflow;
+  unlockPageScroll();
 });
 </script>
 
 <template>
-  <section class="cul-root">
-    <header class="cul-head">
-      <div>
-        <span class="cul-kicker">传统文化</span>
-        <h2>典籍精读 · 从对韵到五经</h2>
-        <p>先把每个字点开、每句话说明白，最后自己对出一句联。</p>
-      </div>
-    </header>
+  <section
+    class="cul-root"
+    :class="{ 'is-focused': focusing, 'is-embedded': !immersive, 'is-immersive': immersive }"
+  >
+    <template v-if="!focusing">
+      <header class="cul-head">
+        <div>
+          <span class="cul-kicker">传统文化</span>
+          <h2>典籍精读 · 从对韵到五经</h2>
+          <p>先把每个字点开、每句话说明白，最后自己对出一句联。</p>
+        </div>
+      </header>
 
-    <p v-if="loading" class="cul-hint">正在准备学习路线…</p>
-    <p v-else-if="error" class="cul-hint cul-error">{{ error }}</p>
+      <p v-if="loading" class="cul-hint">正在准备学习路线…</p>
+      <p v-else-if="error" class="cul-hint cul-error">{{ error }}</p>
 
-    <template v-else>
+      <template v-else>
       <!-- ★ v1.1 移动端：阶下拉 + 课时横滑单行（一屏放下）；桌面手风琴保持 -->
       <LearningSelect
         v-if="culCompact"
@@ -502,15 +546,17 @@ onBeforeUnmount(() => {
         </div>
       </div>
       </template>
+      </template>
     </template>
 
-    <!-- 沉浸台：全屏覆盖、锁滚动；顶栏四项（返回 / 课程名 / 步骤 x/n / 退出） -->
+    <!-- 桌面嵌入态跟随课程会话，移动端/显式沉浸态才 fixed 全屏覆盖。 -->
     <section
       v-if="focusing"
       ref="dialogRef"
       class="cul-immersive"
-      role="dialog"
-      aria-modal="true"
+      :class="{ 'is-embedded': !immersive, 'is-immersive': immersive }"
+      :role="immersive ? 'dialog' : 'region'"
+      :aria-modal="immersive ? 'true' : undefined"
       :aria-label="immersiveTitle"
       tabindex="-1"
     >
@@ -519,7 +565,13 @@ onBeforeUnmount(() => {
         <b class="cul-immersive-title">{{ immersiveTitle }}</b>
         <span class="cul-step-count">步骤 {{ stepIndex + 1 }}/{{ steps.length }}</span>
         <button type="button" class="cul-note-btn" @click="noteVisible = true">记笔记</button>
-        <button type="button" class="cul-close" aria-label="退出本课" @click="closeFocus"><X :size="16" /></button>
+        <button
+          type="button"
+          class="cul-close"
+          :aria-label="immersive && !culCompact ? '退出沉浸，回到嵌入布局' : '退出本课'"
+          :title="immersive && !culCompact ? '退出沉浸（Esc）' : '退出本课'"
+          @click="handleHeaderClose"
+        ><X :size="16" /></button>
       </header>
 
       <div class="cul-immersive-main">
@@ -682,7 +734,16 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* ===== 总览层（用全局 token） ===== */
-.cul-root { display: flex; flex-direction: column; gap: 12px; }
+.cul-root {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+}
+.cul-root.is-focused { gap: 0; overflow: hidden; }
 .cul-head > div > span { color: var(--color-primary); font-size: 10px; font-weight: 700; }
 .cul-head h2 { margin: 2px 0; font-size: 16px; }
 .cul-head p { margin: 0; color: var(--color-text-secondary); font-size: 11px; }
@@ -801,6 +862,73 @@ onBeforeUnmount(() => {
   color: var(--cul-paper-ink);
   box-shadow: 0 22px 68px rgba(0, 0, 0, .3);
   padding: 26px clamp(18px, 4vw, 40px) 30px;
+}
+.cul-immersive.is-embedded {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  border: 1px solid #cfd6d0;
+  border-radius: 8px;
+  color: #24302a;
+  background: #f5f4ee;
+  box-shadow: none;
+}
+.cul-immersive.is-embedded .cul-immersive-head {
+  flex-basis: 50px;
+  min-height: 50px;
+  gap: 12px;
+  padding: 0 16px;
+  border-bottom-color: #d7ddd7;
+  color: #24302a;
+  background: #fbfaf6;
+}
+.cul-immersive.is-embedded .cul-back,
+.cul-immersive.is-embedded .cul-note-btn {
+  border-color: #cbd3cc;
+  background: #ffffff;
+  color: #33413a;
+}
+.cul-immersive.is-embedded .cul-back:hover,
+.cul-immersive.is-embedded .cul-note-btn:hover {
+  border-color: #2f6d54;
+  color: #245841;
+}
+.cul-immersive.is-embedded .cul-close { display: none; }
+.cul-immersive.is-embedded .cul-immersive-title { color: #24302a; }
+.cul-immersive.is-embedded .cul-step-count { color: #5f6f66; }
+.cul-immersive.is-embedded .cul-immersive-main {
+  padding: 18px 22px 22px;
+  background: #f5f4ee;
+}
+.cul-immersive.is-embedded .cul-paper {
+  width: min(880px, 100%);
+  border-color: #d7ddd7;
+  background: #ffffff;
+  color: #24302a;
+  box-shadow: 0 10px 28px rgba(24, 35, 31, .08);
+  padding: 28px clamp(24px, 4vw, 44px) 34px;
+}
+.cul-immersive.is-embedded .cul-immersive-foot {
+  border-top-color: #d7ddd7;
+  background: #fbfaf6;
+}
+.cul-immersive.is-embedded .cul-immersive-foot > button {
+  border-color: #cbd3cc;
+  background: #ffffff;
+  color: #405047;
+}
+.cul-immersive.is-embedded .cul-immersive-foot > button.primary {
+  border-color: #2f6d54;
+  background: #2f6d54;
+  color: #ffffff;
+}
+.cul-immersive.is-embedded .cul-dots button { color: #52635b; }
+.cul-immersive.is-embedded .cul-dots button.active {
+  color: #245841;
+  background: #e5efe9;
 }
 .cul-step { display: flex; flex-direction: column; gap: 16px; }
 

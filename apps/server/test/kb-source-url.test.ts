@@ -62,6 +62,25 @@ describe('带出处问答引用带 sourceUrl（真库）', () => {
     expect(v.citations.length).toBe(1);
     expect(v.citations[0].sourceUrl).toBeNull();
   });
+
+  it('升级前无版本链的 v1 文档仍按正文回查，高版本保持拒绝', async () => {
+    const content = '旧版公版书导入留下的章节正文。';
+    const doc = await addKnowledgeDoc(USER, BASE, { name: '旧版公版书 · 第一章', content });
+    const baseAnswer: QaAnswer = {
+      answer: 'x', facts: [], inferences: [], conflicts: [], gaps: [],
+      citations: [{ claimId: 'c1', sourceDocId: doc.doc.id, sourceVersion: 1, quote: '旧版公版书导入留下的章节正文。' }],
+    };
+    const v1 = validateQaCitations(baseAnswer);
+    expect(v1.citations).toHaveLength(1);
+    expect(v1.invalidCitations).toHaveLength(0);
+
+    const v2 = validateQaCitations({
+      ...baseAnswer,
+      citations: [{ ...baseAnswer.citations[0], sourceVersion: 2 }],
+    });
+    expect(v2.citations).toHaveLength(0);
+    expect(v2.invalidCitations[0].reason).toBe('来源版本不存在');
+  });
 });
 
 describe('检索结果带 sourceUrl（真库）', () => {

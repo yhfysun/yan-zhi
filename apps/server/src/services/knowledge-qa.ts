@@ -18,7 +18,12 @@ import { quoteHashOf } from './knowledge-compile.js';
 import { resolveDocSourceUrl } from './kb.js';
 
 export interface QaRunnerDeps {
-  runQaAgent: (input: { question: string; context: string }) => Promise<string>;
+  runQaAgent: (input: {
+    question: string;
+    context: string;
+    platformId?: string;
+    modelId?: string;
+  }) => Promise<string>;
 }
 
 let qaDeps: QaRunnerDeps | null = null;
@@ -77,7 +82,59 @@ export function parseQaAnswer(raw: string): QaAnswer | null {
   };
 }
 
-/** 给问答员的上下文：库内页面索引 + 命中页面的正文（不塞整库） */
+const QUERY_STOPWORDS = new Set([
+  'a', 'an', 'and', 'are', 'at', 'be', 'by', 'did', 'do', 'does', 'for', 'from',
+  'how', 'in', 'is', 'it', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'was',
+  'were', 'what', 'when', 'where', 'which', 'who', 'why', 'with', 'about', 'can',
+  'could', 'would', 'should', 'please', 'tell', 'me',
+]);
+
+function queryTerms(text: string): string[] {
+  const terms = new Set<string>();
+  const segments = String(text || '').toLowerCase().match(/[a-z0-9_]+|[\u3400-\u9fff]+/gu) || [];
+  for (const segment of segments) {
+    if (/^[a-z0-9_]/.test(segment)) {
+      if (segment.length >= 2 && !QUERY_STOPWORDS.has(segment)) terms.add(segment);
+      continue;
+    }
+    if (segment.length >= 2) terms.add(segment);
+    for (let i = 0; i < segment.length - 1; i += 1) terms.add(segment.slice(i, i + 2));
+  }
+  return [...terms];
+}
+
+/** 从本库原始资料中挑出与问题最相关的章节，供刚导入的公版书直接参与带出处问答。 */
+function buildRawSourceContext(baseId: string, question: string): string {
+  const docs = db.prepare(`
+    SELECT d.id, d.name, d.content, d.source_path, d.metadata_json,
+           COALESCE((SELECT MAX(v.version) FROM knowledge_source_version v WHERE v.doc_id = d.id), 1) AS source_version
+      FROM knowledge_doc d
+     WHERE d.base_id = ?
+     ORDER BY d.created_at ASC
+  `).all(baseId) as any[];
+  if (!docs.length) return '';
+
+  const terms = queryTerms(question);
+  const scored = docs.map((doc, index) => {
+    const haystack = `${doc.name || ''}\n${doc.content || ''}`.toLowerCase();
+    const hits = terms.reduce((count, term) => count + (haystack.includes(term) ? 1 : 0), 0);
+    return { doc, index, hits };
+  }).sort((a, b) => b.hits - a.hits || a.index - b.index);
+  const matched = scored.filter((x) => x.hits > 0).slice(0, 6);
+  const selected = matched.length ? matched : scored.slice(0, 4);
+
+  return selected.map(({ doc }) => {
+    const sourceUrl = resolveDocSourceUrl(doc);
+    const version = Math.max(1, Number(doc.source_version) || 1);
+    return [
+      `### [sourceDocId=${doc.id}, sourceVersion=${version}] ${doc.name || '未命名资料'}`,
+      `原文地址：${sourceUrl || '（无）'}`,
+      String(doc.content || '').slice(0, 6000),
+    ].join('\n');
+  }).join('\n\n');
+}
+
+/** 给问答员的上下文：库内页面 + 命中原始资料（不塞整库） */
 export function buildQaContext(baseId: string, question: string): string {
   const pages = db.prepare(
     "SELECT path, title, content_md FROM knowledge_page WHERE base_id = ? AND status = 'active' ORDER BY path",
@@ -93,13 +150,17 @@ export function buildQaContext(baseId: string, question: string): string {
     .sort((a, b) => b.hits - a.hits)
     .slice(0, 8);
   const body = scored.map(({ p }) => `### ${p.path}（${p.title}）\n${String(p.content_md || '').slice(0, 8000)}`).join('\n\n');
+  const rawSources = buildRawSourceContext(baseId, question);
   return [
-    '# 知识问答（基于本库知识页）',
+    '# 知识问答（基于本库知识页与原始资料）',
     '',
     `## 问题\n${question}`,
     '',
     '## 相关知识页',
     body || '（本库还没有知识页，请如实回答库内暂无相关沉淀）',
+    '',
+    '## 相关原始资料（可直接引用）',
+    rawSources || '（本库没有可引用的原始资料）',
     '',
     '## 你要输出的结构（严格只输出一个 JSON 对象）',
     '{',
@@ -108,12 +169,12 @@ export function buildQaContext(baseId: string, question: string): string {
     '  "inferences": ["推断（明确标注是推断）"],',
     '  "conflicts": ["库内结论冲突点"],',
     '  "gaps": ["知识缺口：库里没有的内容"],',
-    '  "citations": [ { "claimId": "c1", "sourceDocId": "来源doc id", "sourceVersion": 1, "quote": "支撑原句（逐字摘自知识页引用的原文）" } ]',
+    '  "citations": [ { "claimId": "c1", "sourceDocId": "来源doc id", "sourceVersion": 1, "quote": "支撑原句（逐字摘自上面的资料）" } ]',
     '}',
     '',
     '## 硬性要求',
     '- answer 里的事实必须出现在 facts 并有 citation 支撑；库里没有的明确写进 gaps，禁止编造。',
-    '- quote 必须逐字摘自相关知识页引用的原文（原文可在 citations 表回查）。',
+    '- quote 必须逐字摘自上面的相关知识页或相关原始资料；sourceDocId / sourceVersion 必须照抄资料标题里的值。',
     '- 引用**不要自己写 URL**：原文地址由系统按来源元数据补全，你只需给 sourceDocId + 逐字 quote。',
     '- 你是只读问答员：不能写入知识页，保存答案走提案流程。',
   ].join('\n');
@@ -132,14 +193,19 @@ export function validateQaCitations(answer: QaAnswer): ValidatedQaAnswer {
   const valid: Array<QaCitation & { quoteHash: string }> = [];
   const invalid: Array<QaCitation & { reason: string }> = [];
   for (const c of answer.citations) {
-    const doc = db.prepare('SELECT id, source_path, metadata_json FROM knowledge_doc WHERE id = ?').get(c.sourceDocId) as any;
+    const doc = db.prepare('SELECT id, content, source_path, metadata_json FROM knowledge_doc WHERE id = ?').get(c.sourceDocId) as any;
     if (!doc) { invalid.push({ ...c, reason: '来源文档不存在' }); continue; }
     const sourceUrl = resolveDocSourceUrl(doc);
     const ver = db.prepare(
       'SELECT raw_content FROM knowledge_source_version WHERE doc_id = ? AND version = ?',
     ).get(c.sourceDocId, c.sourceVersion) as any;
-    if (!ver) { invalid.push({ ...c, sourceUrl, reason: '来源版本不存在' }); continue; }
-    if (!normalizeWhitespace(String(ver.raw_content || '')).includes(normalizeWhitespace(c.quote))) {
+    // 兼容升级前直接写入 knowledge_doc 的公版书章节：v1 无版本链时回查文档正文。
+    const rawContent = ver ? String(ver.raw_content || '') : (c.sourceVersion === 1 ? String(doc.content || '') : '');
+    if (!ver && c.sourceVersion !== 1) {
+      invalid.push({ ...c, sourceUrl, reason: '来源版本不存在' });
+      continue;
+    }
+    if (!normalizeWhitespace(rawContent).includes(normalizeWhitespace(c.quote))) {
       invalid.push({ ...c, sourceUrl, reason: '原句无法在原文中回查' });
       continue;
     }
@@ -161,6 +227,7 @@ export async function answerFromKnowledgeBase(
   userId: string,
   baseId: string,
   question: string,
+  prefer?: { platformId?: string; modelId?: string },
 ): Promise<QaResult> {
   ensureKnowledgeWorkbenchSchema();
   if (!qaDeps) throw new Error('问答员未就绪（执行器未注册）');
@@ -168,7 +235,12 @@ export async function answerFromKnowledgeBase(
   const base = db.prepare('SELECT * FROM knowledge_base WHERE id = ?').get(baseId) as any;
   if (!base || base.user_id !== userId) throw new Error('无权操作该知识库');
 
-  const raw = await qaDeps.runQaAgent({ question, context: buildQaContext(baseId, question) });
+  const raw = await qaDeps.runQaAgent({
+    question,
+    context: buildQaContext(baseId, question),
+    platformId: prefer?.platformId,
+    modelId: prefer?.modelId,
+  });
   const answer = parseQaAnswer(raw);
   if (!answer) throw new Error('问答输出无法解析为结构化结果');
   return {

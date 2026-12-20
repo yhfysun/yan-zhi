@@ -15,12 +15,12 @@ export const designStudioManifest: PluginManifest = {
   name: '智造设计',
   version: '0.1.0',
   category: '设计',
-  description: '空间、室内、结构与机械设计工作台：真实 PBR/HDRI/GLTF 视口、模型检查器、AI 变更审阅、图纸与项目快照导出。',
+  description: '住宅建筑设计工作台：平面布置、真实 PBR/HDRI/GLTF 3D 视口、AI 变更审阅、工程线稿、表达与住宅图纸导出。',
   contributes: {
     mode: {
       key: 'design-studio',
       label: '智造设计',
-      desc: '空间室内结构 · 机械工程图 · PBR 视口 · AI 提案与导出',
+      desc: '住宅平面布置 · 3D 看房 · 工程线稿 · 提示词 JSON 与出图',
       icon: 'Grid',
       route: '/design-studio',
       fallbackAgent: 'a_builtin_design_agent',

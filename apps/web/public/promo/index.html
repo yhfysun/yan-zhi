@@ -12,13 +12,14 @@
     <link rel="canonical" href="https://vigorduovex.xyz/promo/" />
     <link rel="icon" href="/favicon.ico" />
     <link rel="stylesheet" href="/promo/styles.css" />
+    <link rel="stylesheet" href="/promo/contact.css" />
     <script>
       if (window.location.hash.indexOf('#/') === 0) {
         window.location.replace('/index.html' + window.location.hash);
       }
     </script>
   </head>
-  <body>
+  <body data-contact-lazy="true">
     <header class="site-header" id="siteHeader">
       <a class="brand" href="/promo/" aria-label="言智首页">
         <img src="/promo/assets/logo.png" alt="" width="32" height="32" />
@@ -79,7 +80,7 @@
         <a href="#faq" data-toc-link="faq"><span>10</span>常见问题</a>
       </nav>
       <div class="page-toc-foot">
-        <a href="/promo/contact.html">在线咨询</a>
+        <a href="/promo/contact.html" data-open-contact>在线咨询</a>
       </div>
     </aside>
 
@@ -357,7 +358,7 @@
                 <li>独立 <code>personal.db</code>，不用登录，17 个模式在本机运行</li>
               </ul>
               <div class="edition-actions">
-                <a class="btn btn-dark" href="/downloads/yan-zhi-personal-Setup-0.1.1-x64.exe" download>下载个人版</a>
+                <a class="btn btn-dark" href="/downloads/yan-zhi-Setup-0.1.1-x64-local-personal.exe" download>下载个人版</a>
                 <span class="edition-note">Windows x64 · 完整桌面</span>
               </div>
             </article>
@@ -375,7 +376,7 @@
                 <li>桌面端在本机执行，适合企业内部部署</li>
               </ul>
               <div class="edition-actions">
-                <a class="btn btn-dark" href="/downloads/yan-zhi-local-enterprise-Setup-0.1.1-x64.exe" download>下载企业版</a>
+                <a class="btn btn-dark" href="/downloads/yan-zhi-Setup-0.1.1-x64-local-enterprise.exe" download>下载企业版</a>
                 <span class="edition-note">Windows x64 · 完整桌面</span>
               </div>
             </article>
@@ -411,7 +412,7 @@
                 <li>不会转回服务器，也不共享本地数据库</li>
               </ul>
               <div class="edition-actions">
-                <a class="btn btn-primary" href="/downloads/yan-zhi-network-Setup-0.1.1-x64-shell.exe" download>下载网络版 Windows 客户端</a>
+                <a class="btn btn-primary" href="/downloads/yan-zhi-Setup-0.1.1-x64-shell.exe" download>下载网络版 Windows 客户端</a>
                 <span class="edition-note">Windows x64 · 约 118.5 MB</span>
               </div>
             </article>
@@ -778,7 +779,7 @@
             <h3>先说场景，再判断怎么做</h3>
             <p>可以直接在线咨询，也可以留下联系方式和业务背景。</p>
             <button class="btn btn-primary btn-wide" type="button" data-open-custom-form>打开定制需求表单</button>
-            <a class="btn btn-outline btn-wide" href="/promo/contact.html">在线咨询</a>
+            <a class="btn btn-outline btn-wide" href="/promo/contact.html" data-open-contact>在线咨询</a>
             <div class="custom-cta-alt">
               <span>也可以直接发邮件</span>
               <a href="mailto:yhfysun@gmail.com?subject=%E8%A8%80%E6%99%BA%E5%AE%9A%E5%88%B6%E6%9C%8D%E5%8A%A1%E5%92%A8%E8%AF%A2">yhfysun@gmail.com</a>
@@ -949,7 +950,7 @@
               <h3>言智 · 网络版 Windows 客户端</h3>
               <p>不带后端，登录企业账号后把当前电脑的授权目录接入在线任务。</p>
               <div class="download-meta"><span>v0.1.1</span><span>Windows 10 / 11 x64</span><span>客户端</span></div>
-              <a class="btn btn-primary btn-wide" href="/downloads/yan-zhi-network-Setup-0.1.1-x64-shell.exe" download>下载网络版 Windows 客户端</a>
+              <a class="btn btn-primary btn-wide" href="/downloads/yan-zhi-Setup-0.1.1-x64-shell.exe" download>下载网络版 Windows 客户端</a>
             </article>
 
             <article class="download-card" data-download-id="android-arm64">
@@ -976,7 +977,7 @@
               <h3>言智 · 本地版 · 个人版</h3>
               <p>不用登录，内置 agnes 免费额度可直接试用；长期使用建议添加自己的 API Key。</p>
               <div class="download-meta"><span>v0.1.1</span><span>personal.db</span><span>Windows x64</span></div>
-              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-personal-Setup-0.1.1-x64.exe" download>下载本地个人版</a>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-Setup-0.1.1-x64-local-personal.exe" download>下载本地个人版</a>
             </article>
 
             <article class="download-card is-local" data-download-id="windows-enterprise">
@@ -985,7 +986,7 @@
               <h3>言智 · 本地版 · 企业版</h3>
               <p>装在企业自己的电脑或服务器上，支持多成员、企业空间和权限管理。</p>
               <div class="download-meta"><span>v0.1.1</span><span>data.db</span><span>Windows x64</span></div>
-              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-local-enterprise-Setup-0.1.1-x64.exe" download>下载本地企业版</a>
+              <a class="btn btn-dark btn-wide" href="/downloads/yan-zhi-Setup-0.1.1-x64-local-enterprise.exe" download>下载本地企业版</a>
             </article>
 
             <article class="download-card is-web-download" data-download-id="web">
@@ -999,7 +1000,7 @@
           </div>
 
           <p class="download-note">
-            校验文件下载：网络版 Windows 客户端 <a href="/downloads/yan-zhi-network-Setup-0.1.1-x64-shell.exe.sha256">SHA-256</a> · 本地个人版 <a href="/downloads/yan-zhi-personal-Setup-0.1.1-x64.exe.sha256">SHA-256</a> · 本地企业版 <a href="/downloads/yan-zhi-local-enterprise-Setup-0.1.1-x64.exe.sha256">SHA-256</a> · Android 64 位 <a href="/downloads/yan-zhi-0.1.1-arm64-v8a.apk.sha256">SHA-256</a> · Android 32 位 <a href="/downloads/yan-zhi-0.1.1-armeabi-v7a.apk.sha256">SHA-256</a>。如果系统提示未知发布者，请先核对校验值。
+            校验文件下载：网络版 Windows 客户端 <a href="/downloads/yan-zhi-Setup-0.1.1-x64-shell.exe.sha256">SHA-256</a> · 本地个人版 <a href="/downloads/yan-zhi-Setup-0.1.1-x64-local-personal.exe.sha256">SHA-256</a> · 本地企业版 <a href="/downloads/yan-zhi-Setup-0.1.1-x64-local-enterprise.exe.sha256">SHA-256</a> · Android 64 位 <a href="/downloads/yan-zhi-0.1.1-arm64-v8a.apk.sha256">SHA-256</a> · Android 32 位 <a href="/downloads/yan-zhi-0.1.1-armeabi-v7a.apk.sha256">SHA-256</a>。如果系统提示未知发布者，请先核对校验值。
           </p>
         </div>
       </section>
@@ -1015,7 +1016,7 @@
               <strong>可以直接在线咨询，或留下需求。</strong>
               <div class="faq-contact-actions">
                 <a class="btn btn-dark" href="#custom-lab" data-open-custom-form>填写定制需求</a>
-                <a class="text-link" href="/promo/contact.html">在线咨询</a>
+                <a class="text-link" href="/promo/contact.html" data-open-contact>在线咨询</a>
               </div>
             </div>
           </div>
@@ -1103,13 +1104,59 @@
       </div>
     </footer>
 
-    <a class="contact-widget" href="/promo/contact.html" aria-label="联系我们">
+    <a class="contact-widget" href="/promo/contact.html" aria-label="联系我们" data-open-contact>
       <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <path d="M21 15a4 4 0 0 1-4 4H8l-5 3V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4z" />
         <path d="M8 9h8M8 13h5" />
       </svg>
       <span>联系我们</span>
     </a>
+
+    <div class="contact-dialog" id="contactDialog" hidden aria-hidden="true">
+      <button class="contact-dialog-backdrop" type="button" tabindex="-1" data-contact-close aria-label="关闭在线咨询"></button>
+      <section class="contact-dialog-panel" role="dialog" aria-modal="true" aria-labelledby="contactDialogTitle" tabindex="-1">
+        <header class="contact-dialog-head">
+          <div>
+            <span class="contact-dialog-label">联系我们</span>
+            <h2 id="contactDialogTitle">在线咨询</h2>
+          </div>
+          <button class="contact-dialog-close" id="contactDialogClose" type="button" aria-label="关闭在线咨询">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+        </header>
+        <div class="contact-dialog-body">
+          <section class="chat-panel" aria-label="联系言智">
+            <header class="chat-header">
+              <div class="chat-identity">
+                <img src="/promo/assets/logo.png" alt="" width="34" height="34" />
+                <span class="chat-identity-name">言智</span>
+              </div>
+              <button class="chat-new-btn" id="newChatBtn" type="button" aria-label="新对话" title="新对话">
+                <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                  <path d="M12 5v14M5 12h14" />
+                </svg>
+              </button>
+            </header>
+
+            <div class="chat-messages" id="chatMessages" role="log" aria-live="polite" aria-label="聊天消息"></div>
+
+            <form class="chat-composer" id="chatForm">
+              <label class="sr-only" for="chatInput">输入消息</label>
+              <textarea id="chatInput" rows="1" maxlength="1000" placeholder="输入你的问题"></textarea>
+              <button class="chat-send-btn" id="chatSendBtn" type="submit" aria-label="发送">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M22 2L11 13" />
+                  <path d="M22 2l-7 20-4-9-9-4z" />
+                </svg>
+              </button>
+            </form>
+          </section>
+        </div>
+        <div class="contact-notice" id="contactNotice" role="status" aria-live="polite" hidden></div>
+      </section>
+    </div>
 
     <div class="custom-form-dialog" id="customFormDialog" hidden aria-hidden="true">
       <button class="custom-form-backdrop" type="button" tabindex="-1" data-custom-form-close aria-label="关闭定制需求表单"></button>
@@ -1207,5 +1254,6 @@
     </div>
 
     <script src="/promo/app.js" defer></script>
+    <script src="/promo/contact.js" defer></script>
   </body>
 </html>

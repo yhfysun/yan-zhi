@@ -1,0 +1,936 @@
+<template>
+  <section class="prompt-studio" aria-label="固定模板 JSON 提示词工作台">
+    <div class="ps-topbar">
+      <nav class="ps-group-tabs" aria-label="提示词领域">
+        <button
+          v-for="group in config.groups"
+          :key="group.key"
+          type="button"
+          :class="{ active: group.key === activeGroupKey }"
+          :aria-pressed="group.key === activeGroupKey"
+          @click="selectGroup(group.key)"
+        >
+          <span aria-hidden="true">{{ group.icon }}</span>
+          {{ group.name }}
+          <small>{{ group.presets.length }}</small>
+        </button>
+      </nav>
+      <button type="button" class="ps-reset" title="重置当前预设" aria-label="重置当前预设" @click="resetValues">
+        <RotateCcw :size="13" />重置预设
+      </button>
+    </div>
+
+    <div class="ps-preset-bar" role="tablist" aria-label="场景预设">
+      <button
+        v-for="preset in activeGroup.presets"
+        :key="preset.key"
+        type="button"
+        role="tab"
+        :aria-selected="preset.key === activePreset.key"
+        :class="{ active: preset.key === activePreset.key }"
+        @click="selectPreset(preset.key)"
+      >
+        {{ preset.name }}
+      </button>
+    </div>
+
+    <div class="ps-workspace">
+      <div class="ps-config">
+        <section v-if="previewItem" class="ps-preview-card">
+          <div class="ps-preview-images">
+            <figure v-if="previewItem.originalImage">
+              <img :src="studioAsset(previewItem.originalImage)" :alt="`${activePreset.name}参考场景`" />
+              <figcaption>参考场景</figcaption>
+            </figure>
+            <figure v-if="previewItem.resultImage">
+              <img :src="studioAsset(previewItem.resultImage)" :alt="`${activePreset.name}提示词效果`" />
+              <figcaption>目标效果</figcaption>
+            </figure>
+          </div>
+        </section>
+
+        <section
+          v-for="(section, sectionKey) in schema"
+          :key="sectionKey"
+          class="ps-section"
+          :data-section="sectionKey"
+        >
+          <header>
+            <span>{{ section.icon || '•' }}</span>
+            <strong>{{ section.title }}</strong>
+            <small>{{ fieldCount(section) }} 项</small>
+          </header>
+          <div class="ps-field-grid">
+            <article
+              v-for="(field, fieldKey) in section.fields"
+              :key="fieldKey"
+              class="ps-field-card"
+              :data-field="fieldKey"
+              :data-type="field.type"
+            >
+              <div class="ps-field-head">
+                <strong>{{ field.label }}</strong>
+                <span class="ps-value-tag">{{ valueTag(fieldKey, field) }}</span>
+              </div>
+              <p v-if="field.description">{{ field.description }}</p>
+
+              <label v-if="field.type === 'switch' || field.type === 'boolean'" class="ps-switch">
+                <input v-model="values[fieldKey]" type="checkbox" />
+                <span />
+              </label>
+
+              <input
+                v-else-if="field.type === 'text'"
+                v-model="values[fieldKey]"
+                class="ps-text-input"
+                type="text"
+              />
+
+              <select
+                v-else-if="field.type === 'select'"
+                v-model="values[fieldKey]"
+                class="ps-select"
+              >
+                <template v-if="field.group && !Array.isArray(field.options)">
+                  <optgroup
+                    v-for="[groupName, items] in groupedOptions(field)"
+                    :key="groupName"
+                    :label="groupName"
+                  >
+                    <option v-for="option in items" :key="option.value" :value="option.value">
+                      {{ option.label }}
+                    </option>
+                  </optgroup>
+                </template>
+                <template v-else>
+                  <option v-for="option in flatOptions(field)" :key="option.value" :value="option.value">
+                    {{ option.label }}
+                  </option>
+                </template>
+              </select>
+
+              <div v-else-if="field.type === 'button-select'" class="ps-pills">
+                <label
+                  v-for="option in flatOptions(field)"
+                  :key="option.value"
+                  class="ps-pill"
+                  :class="{ active: values[fieldKey] === option.value }"
+                >
+                  <input
+                    type="radio"
+                    :name="`ps-${activePreset.key}-${sectionKey}-${fieldKey}`"
+                    :value="option.value"
+                    :checked="values[fieldKey] === option.value"
+                    @change="values[fieldKey] = option.value"
+                  />
+                  <span>{{ option.label }}</span>
+                </label>
+              </div>
+
+              <div v-else-if="field.type === 'multi-select'" class="ps-pills">
+                <label
+                  v-for="option in flatOptions(field)"
+                  :key="option.value"
+                  class="ps-pill"
+                  :class="{ active: selectedMulti(fieldKey).includes(option.value) }"
+                >
+                  <input
+                    type="checkbox"
+                    :value="option.value"
+                    :checked="selectedMulti(fieldKey).includes(option.value)"
+                    @change="onMultiChange(fieldKey, option.value, $event)"
+                  />
+                  <span>{{ option.label }}</span>
+                </label>
+              </div>
+            </article>
+          </div>
+        </section>
+      </div>
+
+      <aside class="ps-json-panel" aria-label="JSON 提示词输出">
+        <header>
+          <div>
+            <span>JSON PROMPT</span>
+            <strong>JSON 提示词</strong>
+          </div>
+          <small>{{ jsonPreview.length }} 字符</small>
+        </header>
+        <pre class="ps-json-preview">{{ jsonPreview }}</pre>
+        <footer>
+          <button type="button" class="primary" @click="copyJson">
+            <Copy :size="14" />复制 JSON
+          </button>
+          <button type="button" @click="saveJob">
+            <History :size="14" />保存到历史
+          </button>
+        </footer>
+      </aside>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue';
+import { Copy, History, RotateCcw } from 'lucide-vue-next';
+import { createDesignExpressionJob } from '@yan-zhi/shared';
+import promptStudioConfig from './promptStudioConfig.json';
+import { loadDesignExpressionJobs, upsertDesignExpressionJob } from './designStudioExpressionStore';
+
+type RawOption = string | { value?: unknown; label?: unknown };
+type FieldType = 'switch' | 'boolean' | 'text' | 'select' | 'multi-select' | 'button-select';
+type FieldValue = string | boolean | string[];
+
+interface PromptField {
+  label: string;
+  type: FieldType;
+  description?: string;
+  options?: RawOption[] | Record<string, RawOption[]>;
+  group?: boolean;
+  default?: unknown;
+}
+
+interface PromptSection {
+  title: string;
+  icon?: string;
+  fields: Record<string, PromptField>;
+}
+
+interface PromptPreviewItem {
+  id: string;
+  caption: string;
+  status: string;
+  width: number;
+  height: number;
+  originalImage: string;
+  resultImage: string;
+}
+
+interface PromptPreset {
+  key: string;
+  name: string;
+  sections?: Record<string, PromptSection>;
+  preview?: {
+    defaultItemId: string;
+    items: PromptPreviewItem[];
+  };
+}
+
+interface PromptGroup {
+  key: string;
+  name: string;
+  icon: string;
+  sections: Record<string, PromptSection>;
+  presets: PromptPreset[];
+}
+
+interface PromptStudioConfig {
+  source: string;
+  project: string;
+  fetchedAt: string;
+  groups: PromptGroup[];
+}
+
+interface NormalizedOption {
+  value: string;
+  label: string;
+}
+
+const props = withDefaults(defineProps<{
+  projectId: string;
+  projectTitle: string;
+  revision: number;
+  sourceView?: string;
+  initialGroupKey?: string;
+}>(), {
+  sourceView: '',
+  initialGroupKey: 'interior',
+});
+
+const emit = defineEmits<{
+  (event: 'notice', message: string): void;
+  (event: 'saved'): void;
+}>();
+
+const config = promptStudioConfig as unknown as PromptStudioConfig;
+const activeGroupKey = ref(
+  config.groups.some((group) => group.key === props.initialGroupKey)
+    ? props.initialGroupKey
+    : config.groups[0]?.key || '',
+);
+const activePresetKey = ref('');
+const values = reactive<Record<string, FieldValue>>({});
+
+const activeGroup = computed<PromptGroup>(() => (
+  config.groups.find((group) => group.key === activeGroupKey.value) || config.groups[0]
+));
+const activePreset = computed<PromptPreset>(() => (
+  activeGroup.value.presets.find((preset) => preset.key === activePresetKey.value)
+  || activeGroup.value.presets[0]
+));
+const schema = computed<Record<string, PromptSection>>(() => {
+  const presetSections = activePreset.value?.sections;
+  return presetSections && Object.keys(presetSections).length ? presetSections : activeGroup.value.sections;
+});
+const previewItem = computed<PromptPreviewItem | null>(() => {
+  const preview = activePreset.value?.preview;
+  if (!preview?.items.length) return null;
+  return preview.items.find((item) => item.id === preview.defaultItemId) || preview.items[0];
+});
+const jsonPreview = computed(() => JSON.stringify(buildNestedPreview(), null, 4));
+
+function normalizeOptions(items: RawOption[] | undefined): NormalizedOption[] {
+  if (!Array.isArray(items)) return [];
+  return items.map((raw) => {
+    if (typeof raw === 'string') return { value: raw, label: raw };
+    if (raw && typeof raw === 'object') {
+      return { value: String(raw.value ?? ''), label: String(raw.label ?? raw.value ?? '') };
+    }
+    return null;
+  }).filter((item): item is NormalizedOption => !!item && item.value !== '');
+}
+
+function flatOptions(field: PromptField): NormalizedOption[] {
+  if (!field.options) return [];
+  if (Array.isArray(field.options)) return normalizeOptions(field.options);
+  return Object.values(field.options).flatMap((items) => normalizeOptions(items));
+}
+
+function groupedOptions(field: PromptField): Array<[string, NormalizedOption[]]> {
+  if (!field.options || Array.isArray(field.options)) return [];
+  return Object.entries(field.options).map(([groupName, items]) => (
+    [groupName, normalizeOptions(items)]
+  ));
+}
+
+function initialValue(field: PromptField): FieldValue {
+  if (field.type === 'switch' || field.type === 'boolean') return !!field.default;
+  if (field.type === 'multi-select') return Array.isArray(field.default) ? field.default.map(String) : [];
+  if (field.type === 'select' || field.type === 'button-select') {
+    const options = flatOptions(field);
+    const fallback = String(field.default ?? '');
+    return options.some((option) => option.value === fallback) ? fallback : (options[0]?.value || '');
+  }
+  return String(field.default ?? '');
+}
+
+function resetValues(): void {
+  for (const key of Object.keys(values)) delete values[key];
+  for (const section of Object.values(schema.value)) {
+    for (const [fieldKey, field] of Object.entries(section.fields || {})) {
+      values[fieldKey] = initialValue(field);
+    }
+  }
+}
+
+function selectGroup(groupKey: string): void {
+  activeGroupKey.value = groupKey;
+  const group = config.groups.find((item) => item.key === groupKey) || config.groups[0];
+  activePresetKey.value = group.presets[0]?.key || '';
+}
+
+function selectPreset(presetKey: string): void {
+  activePresetKey.value = presetKey;
+}
+
+watch([activeGroupKey, activePresetKey], resetValues, { immediate: true });
+
+function fieldCount(section: PromptSection): number {
+  return Object.keys(section.fields || {}).length;
+}
+
+function optionLabel(field: PromptField, value: string): string {
+  return flatOptions(field).find((option) => option.value === value)?.label || value;
+}
+
+function parseCompleteJson(value: string): Record<string, unknown> | null {
+  const trimmed = value.trim();
+  if (!trimmed.startsWith('{') || !trimmed.endsWith('}')) return null;
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function valueTag(fieldKey: string, field: PromptField): string {
+  const value = values[fieldKey];
+  if (field.type === 'switch' || field.type === 'boolean') return value ? '开' : '关';
+  if (Array.isArray(value)) {
+    return value.map((item) => (
+      typeof item === 'string' && parseCompleteJson(item) ? 'JSON 对象' : optionLabel(field, item)
+    )).join(' · ') || '未选';
+  }
+  if (typeof value === 'string' && parseCompleteJson(value)) return 'JSON 对象';
+  return optionLabel(field, String(value ?? '')) || '未填';
+}
+
+function selectedMulti(fieldKey: string): string[] {
+  const current = values[fieldKey];
+  return Array.isArray(current) ? current : [];
+}
+
+function toggleMulti(fieldKey: string, optionValue: string, checked: boolean): void {
+  const current = selectedMulti(fieldKey);
+  values[fieldKey] = checked
+    ? [...new Set([...current, optionValue])]
+    : current.filter((item) => item !== optionValue);
+}
+
+function onMultiChange(fieldKey: string, optionValue: string, event: Event): void {
+  toggleMulti(fieldKey, optionValue, (event.target as HTMLInputElement).checked);
+}
+
+function resolvePreviewValue(value: FieldValue): unknown {
+  if (typeof value === 'string') {
+    const parsed = parseCompleteJson(value);
+    if (parsed) return parsed;
+  }
+  return value;
+}
+
+function buildNestedPreview(): Record<string, Record<string, unknown>> {
+  const nested: Record<string, Record<string, unknown>> = {};
+  for (const [sectionKey, section] of Object.entries(schema.value)) {
+    nested[sectionKey] = {};
+    for (const [fieldKey, field] of Object.entries(section.fields || {})) {
+      const value = values[fieldKey];
+      if (field.type === 'switch' || field.type === 'boolean') {
+        if (!value) continue;
+        const colon = Math.max(fieldKey.indexOf(':'), fieldKey.indexOf('：'));
+        if (colon > 0) {
+          nested[sectionKey][fieldKey.slice(0, colon).trim()] = fieldKey.slice(colon + 1).trim();
+        } else {
+          nested[sectionKey][fieldKey] = true;
+        }
+      } else if (Array.isArray(value)) {
+        nested[sectionKey][fieldKey] = value.map((item) => resolvePreviewValue(item));
+      } else {
+        nested[sectionKey][fieldKey] = resolvePreviewValue(value);
+      }
+    }
+  }
+  return nested;
+}
+
+function studioAsset(filename: string): string {
+  if (!filename) return '';
+  if (/^https?:\/\//i.test(filename) || filename.startsWith('/')) return filename;
+  const base = import.meta.env.BASE_URL || '/';
+  return `${base.replace(/\/?$/, '/')}design-studio/prompt-studio/${filename}`;
+}
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && window.isSecureContext) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // 浏览器拦截时回退到本地复制。
+  }
+  const area = document.createElement('textarea');
+  area.value = text;
+  area.style.cssText = 'position:fixed;left:-9999px;top:0';
+  document.body.appendChild(area);
+  area.select();
+  let copied = false;
+  try {
+    copied = document.execCommand('copy');
+  } catch {
+    copied = false;
+  }
+  area.remove();
+  return copied;
+}
+
+function saveJob(): void {
+  const job = createDesignExpressionJob({
+    projectId: props.projectId,
+    sourceRevision: props.revision,
+    kind: 'prompt-pack',
+    title: activePreset.value.name,
+    sourceView: props.sourceView || activeGroup.value.name,
+    promptTask: 'render-3d',
+    promptConfig: {
+      presetId: activePreset.value.key,
+      task: 'render-3d',
+      language: 'json',
+      targetModel: 'gpt-image-2',
+      requirement: '',
+    },
+    compiledPrompt: jsonPreview.value,
+    provider: 'local-fixed-template',
+    status: 'done',
+  });
+  upsertDesignExpressionJob(props.projectId, loadDesignExpressionJobs(props.projectId), job);
+  emit('saved');
+  emit('notice', `已保存固定模板「${activePreset.value.name}」到项目历史`);
+}
+
+async function copyJson(): Promise<void> {
+  saveJob();
+  const copied = await copyText(jsonPreview.value);
+  emit('notice', copied ? 'JSON 提示词已复制，可直接粘贴给外部模型' : '浏览器限制自动复制，请从右侧文本框手动复制');
+}
+</script>
+
+<style scoped>
+.prompt-studio {
+  grid-column: auto;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  color: var(--color-text);
+  background: var(--surface-canvas);
+}
+
+.ps-topbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 12px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.ps-preview-copy > span,
+.ps-json-panel header span {
+  color: var(--color-primary);
+  font: 10px/1.2 var(--font-mono);
+  letter-spacing: 0.08em;
+}
+
+.ps-reset,
+.ps-json-panel footer button {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.ps-topbar .ps-group-tabs {
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.ps-reset {
+  flex: none;
+  padding: 0 10px;
+  color: var(--color-text-secondary);
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  background: var(--color-bg);
+}
+
+.ps-reset:hover {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.ps-group-tabs,
+.ps-preset-bar {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--color-surface);
+}
+
+.ps-group-tabs::-webkit-scrollbar,
+.ps-preset-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.ps-group-tabs button {
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 11px;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ps-group-tabs button small {
+  font: 10px/1 var(--font-mono);
+  opacity: 0.65;
+}
+
+.ps-group-tabs button.active {
+  color: #fff;
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+.ps-preset-bar {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.ps-preset-bar button {
+  min-height: 27px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font-size: 11px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ps-preset-bar button.active {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-weight: 700;
+}
+
+.ps-workspace {
+  min-height: 0;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 350px;
+  gap: 12px;
+  padding: 10px 12px 12px;
+  overflow: hidden;
+}
+
+.ps-config,
+.ps-json-panel {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  border: 1px solid var(--color-border);
+  border-radius: 9px;
+  background: var(--color-surface);
+}
+
+.ps-config {
+  padding: 10px;
+}
+
+.ps-preview-card {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 10px;
+  padding: 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-bg);
+}
+
+.ps-preview-images {
+  width: min(560px, 100%);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ps-preview-images figure {
+  min-width: 0;
+  margin: 0;
+}
+
+.ps-preview-images img {
+  width: 100%;
+  aspect-ratio: 16 / 7.5;
+  display: block;
+  object-fit: cover;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-bg);
+}
+
+.ps-preview-images figcaption {
+  margin-top: 3px;
+  color: var(--color-text-tertiary);
+  font-size: 10px;
+}
+
+.ps-section {
+  margin-top: 12px;
+}
+
+.ps-section > header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 7px;
+}
+
+.ps-section > header strong {
+  font-size: 12px;
+}
+
+.ps-section > header small {
+  margin-left: auto;
+  color: var(--color-text-tertiary);
+  font: 10px/1 var(--font-mono);
+}
+
+.ps-field-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 8px;
+}
+
+.ps-field-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-surface);
+}
+
+.ps-field-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ps-field-head strong {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.ps-field-card > p {
+  margin: 0;
+  color: var(--color-text-tertiary);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.ps-value-tag {
+  flex: none;
+  max-width: 48%;
+  overflow: hidden;
+  padding: 2px 6px;
+  border-radius: 999px;
+  color: var(--color-primary);
+  background: var(--color-primary-soft);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ps-text-input,
+.ps-select {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  font-size: 12px;
+  outline: none;
+}
+
+.ps-text-input:focus,
+.ps-select:focus {
+  border-color: var(--color-primary);
+}
+
+.ps-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ps-pill {
+  position: relative;
+  max-width: 100%;
+  cursor: pointer;
+}
+
+.ps-pill input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.ps-pill span {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 999px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font-size: 11px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ps-pill.active span {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-primary-soft);
+}
+
+.ps-switch {
+  position: relative;
+  width: 38px;
+  height: 20px;
+  cursor: pointer;
+}
+
+.ps-switch input {
+  position: absolute;
+  opacity: 0;
+}
+
+.ps-switch span {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--color-border);
+  transition: background 120ms ease;
+}
+
+.ps-switch span::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 120ms ease;
+}
+
+.ps-switch input:checked + span {
+  background: var(--color-primary);
+}
+
+.ps-switch input:checked + span::after {
+  transform: translateX(18px);
+}
+
+.ps-json-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: #11171f;
+  color: #e6edf5;
+}
+
+.ps-json-panel > header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 12px;
+  border-bottom: 1px solid rgb(255 255 255 / 12%);
+}
+
+.ps-json-panel header strong {
+  display: block;
+  margin-top: 2px;
+  color: #f5f8fc;
+  font-size: 12px;
+}
+
+.ps-json-panel header small {
+  color: #94a3b8;
+  font: 11px/1 var(--font-mono);
+}
+
+.ps-json-preview {
+  min-height: 0;
+  flex: 1;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  color: #b8d4ff;
+  font: 11px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ps-json-panel footer {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+  padding: 10px;
+  border-top: 1px solid rgb(255 255 255 / 12%);
+}
+
+.ps-json-panel footer button {
+  color: #d9e3ef;
+  border-color: rgb(255 255 255 / 16%);
+  background: rgb(255 255 255 / 8%);
+}
+
+.ps-json-panel footer button.primary {
+  color: #fff;
+  border-color: #3b82f6;
+  background: #2563eb;
+  font-weight: 700;
+}
+
+@media (max-width: 1120px) {
+  .ps-workspace {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+@media (max-width: 900px) {
+  .ps-workspace {
+    grid-template-columns: 1fr;
+    overflow: auto;
+  }
+
+  .ps-config,
+  .ps-json-panel {
+    overflow: visible;
+  }
+
+  .ps-json-panel {
+    min-height: 420px;
+  }
+
+  .ps-json-preview {
+    max-height: 52vh;
+  }
+
+  .ps-preview-card {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

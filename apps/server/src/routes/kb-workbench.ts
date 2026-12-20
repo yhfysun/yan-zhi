@@ -161,7 +161,10 @@ router.post('/qa', async (req: Request, res: Response) => {
       const v = validateQaCitations(answer);
       return res.json({ data: { ...v, saveHint: '保存为问题分析页请走提案流程（不直接写入）' } });
     }
-    const r = await answerFromKnowledgeBase(userId, baseId, String(b.question || ''));
+    const r = await answerFromKnowledgeBase(userId, baseId, String(b.question || ''), {
+      platformId: typeof b.platformId === 'string' ? b.platformId.trim() || undefined : undefined,
+      modelId: typeof b.modelId === 'string' ? b.modelId.trim() || undefined : undefined,
+    });
     res.json({ data: r });
   } catch (e) { err(res, e); }
 });

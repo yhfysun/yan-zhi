@@ -54,10 +54,14 @@ import {
 import type { ElevationFace } from './designStudioLineDrawings';
 import { floorLabel } from './designStudioFloors';
 import {
+  loadDesignLineArtDraft,
   loadDesignExpressionJobs,
+  saveDesignLineArtDraft,
   upsertDesignExpressionJob,
 } from './designStudioExpressionStore';
 import { renderDesignImage } from './designAiRenderApi';
+import EditableLineArt from './EditableLineArt.vue';
+import PromptJsonStudio from './PromptJsonStudio.vue';
 
 const props = withDefaults(defineProps<{
   projectId: string;
@@ -69,7 +73,7 @@ const props = withDefaults(defineProps<{
   initialKind?: DesignExpressionKind;
   captureViewport: (width?: number, height?: number) => string | Promise<string>;
 }>(), {
-  initialKind: 'render-3d',
+  initialKind: 'prompt-pack',
 });
 
 const emit = defineEmits<{
@@ -84,13 +88,10 @@ const EXPRESSION_KINDS: ReadonlyArray<{
   desc: string;
   icon: typeof ScanLine;
 }> = [
-  { key: 'line-art', label: '工程线稿', desc: '模型确定性派生，不调用 AI', icon: ScanLine },
-  { key: 'stylized-2d', label: '风格化 2D', desc: '轴测插画、扁平、水彩、手绘', icon: Palette },
-  { key: 'render-3d', label: '3D 效果图', desc: '静态照片级与概念效果图', icon: Camera },
-  { key: 'prompt-pack', label: '提示词包', desc: '复制到外部图像大模型', icon: MessageSquareText },
+  { key: 'prompt-pack', label: '提示词 JSON', desc: '固定选项 · 嵌套 JSON', icon: MessageSquareText },
 ];
 
-const activeKind = ref<DesignExpressionKind>(props.initialKind || 'render-3d');
+const activeKind = ref<DesignExpressionKind>('prompt-pack');
 const jobs = ref<DesignExpressionJob[]>([]);
 const busy = ref(false);
 const savingPrompt = ref(false);
@@ -173,6 +174,15 @@ const lineArtTitle = computed(() => (
     ? `${floorLabel(props.floor)} · ${DESIGN_ELEVATION_FACE_LABELS[lineFace.value]}立面线稿`
     : `${floorLabel(props.floor)} · ${DESIGN_LINE_ART_MODES.find((item) => item.key === lineMode.value)?.label || '工程线稿'}`
 ));
+const editedLineArtSvg = ref('');
+const activeLineArtSvg = computed(() => editedLineArtSvg.value || lineArtSvg.value);
+const lineArtEditorRef = ref<InstanceType<typeof EditableLineArt> | null>(null);
+const lineArtDraftSignature = computed(() => ({
+  mode: lineMode.value,
+  floor: props.floor,
+  face: lineFace.value,
+  revision: props.revision,
+}));
 const sourceTypeOptions = computed<Array<{ key: DesignPromptSourceType; label: string }>>(() => (
   isPromptPack.value
     ? [
@@ -230,6 +240,19 @@ const canGenerate = computed(() => {
   return false;
 });
 const promptLengthLabel = computed(() => `${finalPromptText.value.length} 字符`);
+const isJsonPrompt = computed(() => isPromptPack.value && promptLanguage.value === 'json');
+const promptJsonError = computed(() => {
+  if (!isJsonPrompt.value) return '';
+  try {
+    const parsed = JSON.parse(finalPromptText.value);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? ''
+      : 'JSON 顶层必须是一个对象';
+  } catch (error) {
+    return `JSON 语法错误：${error instanceof Error ? error.message : '无法解析'}`;
+  }
+});
+const promptCopyLabel = computed(() => (isJsonPrompt.value ? '复制 JSON' : '复制完整提示词'));
 
 watch(promptPreview, (next) => {
   if (!promptEdited.value) promptOverride.value = next;
@@ -259,7 +282,7 @@ watch(presetDomain, (domain) => {
 watch(
   () => props.projectId,
   (projectId) => {
-    jobs.value = loadDesignExpressionJobs(projectId);
+    jobs.value = loadPromptJobs(projectId);
     resultImages.value = [];
     resultMeta.value = '';
     sourceDataUrl.value = '';
@@ -269,8 +292,8 @@ watch(
 
 watch(
   () => props.initialKind,
-  (kind) => {
-    if (kind) activeKind.value = kind;
+  () => {
+    activeKind.value = 'prompt-pack';
   },
 );
 
@@ -278,6 +301,7 @@ watch(activeKind, (kind) => {
   lastAction.value = '';
   resultImages.value = [];
   resultMeta.value = '';
+  if (kind === 'prompt-pack') promptLanguage.value = 'json';
   if (kind === 'stylized-2d' || kind === 'render-3d') {
     if (sourceType.value === 'reference') sourceType.value = 'line-art';
   }
@@ -298,6 +322,22 @@ watch(
   () => {
     sourceDataUrl.value = sourceType.value === 'upload' || sourceType.value === 'reference' ? sourceDataUrl.value : '';
     void refreshSourcePreview();
+  },
+);
+
+function syncLineArtDraft(): void {
+  const saved = loadDesignLineArtDraft(props.projectId, lineArtDraftSignature.value);
+  editedLineArtSvg.value = saved;
+  if (saved) {
+    void nextTick(() => lineArtEditorRef.value?.load(saved));
+  }
+}
+
+watch(
+  () => [props.projectId, lineMode.value, lineFace.value, props.floor, props.revision],
+  () => {
+    editedLineArtSvg.value = '';
+    void nextTick(syncLineArtDraft);
   },
 );
 
@@ -391,7 +431,7 @@ async function refreshSourcePreview(): Promise<void> {
     return;
   }
   if (sourceType.value === 'line-art') {
-    sourcePreviewUrl.value = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(lineArtSvg.value)}`;
+    sourcePreviewUrl.value = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(activeLineArtSvg.value)}`;
     return;
   }
   try {
@@ -404,7 +444,7 @@ async function refreshSourcePreview(): Promise<void> {
 }
 
 async function resolveSourceDataUrl(): Promise<string> {
-  if (sourceType.value === 'line-art') return svgToPngDataUrl(lineArtSvg.value);
+  if (sourceType.value === 'line-art') return svgToPngDataUrl(activeLineArtSvg.value);
   if (sourceType.value === 'viewport' && sourceDataUrl.value.startsWith('data:image/')) return sourceDataUrl.value;
   if (sourceType.value === 'viewport') return captureCurrentViewport();
   if (sourceDataUrl.value.startsWith('data:image/')) return sourceDataUrl.value;
@@ -439,7 +479,8 @@ function onUpload(event: Event): void {
 }
 
 function applyHistoryJob(job: DesignExpressionJob): void {
-  activeKind.value = job.kind;
+  if (job.kind !== 'prompt-pack') return;
+  activeKind.value = 'prompt-pack';
   if (job.promptConfig) {
     const config = job.promptConfig;
     const preset = getDesignPromptPreset(config.presetId || '');
@@ -494,21 +535,33 @@ function saveLineArtJob(filename: string, mimeType: string): void {
     title: lineArtTitle.value,
     sourceView: props.sourceView || floorLabel(props.floor),
     sourceType: 'line-art',
+    sourceSvg: activeLineArtSvg.value,
     status: 'done',
     artifacts: [{ name: filename, mimeType }],
   }));
+}
+
+function onLineArtEdited(svg: string): void {
+  editedLineArtSvg.value = svg;
+  saveDesignLineArtDraft(props.projectId, lineArtDraftSignature.value, svg);
+  lastAction.value = '线稿已编辑，可继续拖动或按 Ctrl+Z 撤销';
+}
+
+function onLineArtNotice(message: string): void {
+  lastAction.value = message;
+  emit('notice', message);
 }
 
 function downloadLineArt(svg: boolean): void {
   const stem = lineArtFileStem({ mode: lineMode.value, floor: props.floor, face: lineFace.value });
   const filename = `${stem}-rev${props.revision}.${svg ? 'svg' : 'png'}`;
   if (svg) {
-    downloadBlob(new Blob([lineArtSvg.value], { type: 'image/svg+xml;charset=utf-8' }), filename);
+    downloadBlob(new Blob([activeLineArtSvg.value], { type: 'image/svg+xml;charset=utf-8' }), filename);
     saveLineArtJob(filename, 'image/svg+xml');
     emit('notice', `已导出 ${filename}`);
     return;
   }
-  void svgToPngDataUrl(lineArtSvg.value)
+  void svgToPngDataUrl(activeLineArtSvg.value)
     .then((dataUrl) => fetch(dataUrl).then((response) => response.blob()))
     .then((blob) => {
       downloadBlob(blob, filename);
@@ -524,7 +577,11 @@ function sendLineArtToRender(kind: RenderKind): void {
   emit('notice', `已把${lineArtTitle.value}设为${designExpressionKindLabel(kind)}的输入基准`);
 }
 
-function savePromptJob(): void {
+function savePromptJob(): boolean {
+  if (isJsonPrompt.value && promptJsonError.value) {
+    emit('notice', `JSON 格式有误：${promptJsonError.value}`);
+    return false;
+  }
   savingPrompt.value = true;
   const preset = currentPreset.value;
   const title = requirement.value.trim().slice(0, 28) || `${preset.label} · ${promptLanguage.value.toUpperCase()}`;
@@ -536,18 +593,41 @@ function savePromptJob(): void {
   lastAction.value = '提示词已保存';
   emit('notice', '提示词已保存到当前项目历史');
   window.setTimeout(() => { savingPrompt.value = false; }, 180);
+  return true;
+}
+
+function reloadExpressionJobs(): void {
+  jobs.value = loadPromptJobs(props.projectId);
+}
+
+function loadPromptJobs(projectId: string): DesignExpressionJob[] {
+  return loadDesignExpressionJobs(projectId).filter((job) => job.kind === 'prompt-pack');
+}
+
+function forwardNotice(message: string): void {
+  emit('notice', message);
 }
 
 async function generatePromptPack(): Promise<void> {
-  savePromptJob();
+  if (!savePromptJob()) return;
   await copyText(finalPromptText.value);
   lastAction.value = '提示词已生成并复制';
 }
 
 async function copyPrompt(): Promise<void> {
-  if (isPromptPack.value) savePromptJob();
+  if (isPromptPack.value && !savePromptJob()) return;
   await copyText(finalPromptText.value);
   lastAction.value = '已复制最终提示词';
+}
+
+function validatePromptJson(): void {
+  if (!isJsonPrompt.value) return;
+  if (promptJsonError.value) {
+    emit('notice', promptJsonError.value);
+    return;
+  }
+  lastAction.value = 'JSON 校验通过，可直接复制给外部模型';
+  emit('notice', 'JSON 校验通过');
 }
 
 async function copyNegative(): Promise<void> {
@@ -558,6 +638,7 @@ async function copyNegative(): Promise<void> {
 function onPromptEdit(event: Event): void {
   promptEdited.value = true;
   promptOverride.value = (event.target as HTMLTextAreaElement).value;
+  if (isJsonPrompt.value) lastAction.value = 'JSON 已手工修改';
 }
 
 async function generateImage(): Promise<void> {
@@ -627,6 +708,10 @@ async function generateImage(): Promise<void> {
 }
 
 function resetSettings(): void {
+  if (isLineArt.value) {
+    editedLineArtSvg.value = '';
+    lineArtEditorRef.value?.reset();
+  }
   requirement.value = '';
   lighting.value = 'auto';
   weather.value = '';
@@ -694,7 +779,8 @@ function kindIcon(kind: DesignExpressionKind) {
 }
 
 onMounted(() => {
-  jobs.value = loadDesignExpressionJobs(props.projectId);
+  jobs.value = loadPromptJobs(props.projectId);
+  syncLineArtDraft();
   void refreshSourcePreview();
 });
 </script>
@@ -703,9 +789,9 @@ onMounted(() => {
   <section class="expr-shell" aria-label="智造设计表达中心">
     <aside class="expr-rail" aria-label="表达类型与历史">
       <header class="expr-rail-head">
-        <span>EXPRESSION</span>
-        <strong>表达中心</strong>
-        <small>{{ projectTitle }} · rev {{ revision }}</small>
+        <span>PROMPT JSON</span>
+        <strong>提示词工坊</strong>
+        <small>固定选项 · 本地拼装 · 不调用 AI</small>
       </header>
 
       <nav class="expr-kinds" aria-label="表达类型">
@@ -729,7 +815,7 @@ onMounted(() => {
           <small>{{ jobs.length }}</small>
         </header>
         <div v-if="!jobs.length" class="expr-history-empty">
-          生成的提示词、线稿和效果图会按项目版本留在这里。
+          保存的 JSON 提示词会按项目版本留在这里。
         </div>
         <button
           v-for="job in jobs"
@@ -748,7 +834,18 @@ onMounted(() => {
       </section>
     </aside>
 
-    <main class="expr-main">
+    <PromptJsonStudio
+      v-if="activeKind === 'prompt-pack'"
+      :project-id="projectId"
+      :project-title="projectTitle"
+      :revision="revision"
+      :source-view="sourceView"
+      :initial-group-key="'interior'"
+      @notice="forwardNotice"
+      @saved="reloadExpressionJobs"
+    />
+
+    <main v-if="activeKind !== 'prompt-pack'" class="expr-main">
       <header class="expr-main-head">
         <div>
           <span>{{ selectedKindMeta.desc }}</span>
@@ -769,7 +866,15 @@ onMounted(() => {
             </div>
             <small>{{ sourceKindLabel }}</small>
           </header>
-          <div v-if="isLineArt" class="expr-svg-preview" v-html="lineArtSvg" />
+          <div v-if="isLineArt" class="expr-svg-preview">
+            <EditableLineArt
+              ref="lineArtEditorRef"
+              :svg="lineArtSvg"
+              :snap="5"
+              @change="onLineArtEdited"
+              @notice="onLineArtNotice"
+            />
+          </div>
           <div v-else-if="sourcePreviewUrl" class="expr-image-preview">
             <img :src="sourcePreviewUrl" :alt="sourceKindLabel" />
           </div>
@@ -796,7 +901,8 @@ onMounted(() => {
             <FileJson v-if="promptLanguage === 'json'" :size="28" />
             <FileText v-else :size="28" />
             <strong>{{ currentPreset.label }}</strong>
-            <p>{{ finalPromptText }}</p>
+            <pre v-if="promptLanguage === 'json'" class="expr-json-block">{{ finalPromptText }}</pre>
+            <p v-else>{{ finalPromptText }}</p>
           </div>
           <div v-else-if="!isLineArt" class="expr-preview-empty">
             <component :is="activeKind === 'stylized-2d' ? Palette : WandSparkles" :size="30" />
@@ -818,7 +924,7 @@ onMounted(() => {
       </footer>
     </main>
 
-    <aside class="expr-inspector" aria-label="表达设置">
+    <aside v-if="activeKind !== 'prompt-pack'" class="expr-inspector" aria-label="表达设置">
       <template v-if="isLineArt">
         <section class="expr-section">
           <header><span>01</span><strong>线稿类型</strong></header>
@@ -851,6 +957,7 @@ onMounted(() => {
             <div><span>来源</span><strong>当前模型几何</strong></div>
             <div><span>版本</span><strong>rev {{ revision }}</strong></div>
             <div><span>单位</span><strong>mm</strong></div>
+            <div><span>编辑</span><strong>直接拖动 / 双击改参数 / Ctrl+Z</strong></div>
           </div>
           <div class="expr-action-grid">
             <button type="button" @click="downloadLineArt(true)"><Download :size="14" />导出 SVG</button>
@@ -1012,9 +1119,9 @@ onMounted(() => {
             <label>
               <span>输出格式</span>
               <select v-model="promptLanguage">
+                <option value="json">结构化 JSON</option>
                 <option value="zh">中文自然语言</option>
                 <option value="en">English prompt</option>
-                <option value="json">结构化 JSON</option>
               </select>
             </label>
           </div>
@@ -1034,26 +1141,36 @@ onMounted(() => {
           </div>
         </section>
 
-        <section class="expr-section expr-prompt-section">
+        <section class="expr-section expr-prompt-section" :class="{ 'is-json': isJsonPrompt }">
           <header>
             <span>{{ isPromptPack ? '04' : '03' }}</span>
-            <strong>最终提示词</strong>
+            <strong>{{ isJsonPrompt ? 'JSON 提示词' : '最终提示词' }}</strong>
             <small>{{ promptLengthLabel }}</small>
           </header>
           <textarea
             class="expr-prompt-box"
+            :class="{ 'is-json': isJsonPrompt, 'is-invalid': !!promptJsonError }"
             :value="finalPromptText"
             spellcheck="false"
-            aria-label="最终提示词"
+            :aria-label="isJsonPrompt ? 'JSON 提示词' : '最终提示词'"
+            :aria-invalid="!!promptJsonError"
             @input="onPromptEdit"
           />
+          <div v-if="isJsonPrompt" class="expr-json-meta">
+            <span :class="{ 'is-error': promptJsonError }">
+              {{ promptJsonError || 'JSON 有效 · 可直接复制给支持结构化指令的模型' }}
+            </span>
+            <button type="button" :disabled="!!promptJsonError" @click="validatePromptJson">
+              <Check :size="12" />校验 JSON
+            </button>
+          </div>
           <p v-if="promptEdited" class="expr-direct-note">已进入手工编辑模式；修改设置会重新按模板生成。</p>
           <div class="expr-copy-row">
-            <button type="button" @click="copyPrompt"><Copy :size="13" />复制完整提示词</button>
+            <button type="button" @click="copyPrompt"><Copy :size="13" />{{ promptCopyLabel }}</button>
             <button type="button" @click="copyNegative"><Copy :size="13" />复制排除项</button>
           </div>
           <p v-if="isRenderKind" class="expr-direct-note">
-            应用内直接生成固定使用 GPT Image 2；外部模型适配请在“提示词包”中复制。
+            应用内直接生成固定使用 GPT Image 2；外部模型适配请在“提示词 JSON”中复制。
           </p>
         </section>
 
@@ -1067,7 +1184,7 @@ onMounted(() => {
           >
             <Loader2 v-if="savingPrompt" :size="15" class="spin" />
             <Sparkles v-else :size="15" />
-            生成并复制提示词
+            {{ isJsonPrompt ? '生成并复制 JSON' : '生成并复制提示词' }}
           </button>
           <button
             v-else
@@ -1096,11 +1213,18 @@ onMounted(() => {
 .expr-shell {
   flex: 1;
   min-height: 0;
-  display: grid;
-  grid-template-columns: 206px minmax(0, 1fr) 370px;
+  display: block;
   overflow: hidden;
   background: var(--surface-canvas);
   color: var(--color-text);
+}
+
+.expr-shell > .prompt-studio {
+  height: 100%;
+}
+
+.expr-shell > .expr-rail {
+  display: none;
 }
 
 .expr-rail,
@@ -1125,7 +1249,7 @@ onMounted(() => {
 .expr-canvas-card header span {
   display: block;
   color: var(--color-text-tertiary);
-  font: 9px/1.2 var(--font-mono);
+  font: 10px/1.2 var(--font-mono);
   letter-spacing: 0.08em;
 }
 
@@ -1153,7 +1277,7 @@ onMounted(() => {
 }
 
 .expr-kinds button {
-  min-height: 58px;
+  min-height: 64px;
   display: grid;
   grid-template-columns: 30px minmax(0, 1fr) 14px;
   align-items: center;
@@ -1203,11 +1327,13 @@ onMounted(() => {
 
 .expr-kinds small {
   margin-top: 2px;
+  display: -webkit-box;
   overflow: hidden;
   color: var(--color-text-tertiary);
-  font-size: 9px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  font-size: 10px;
+  line-height: 1.35;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .expr-history {
@@ -1292,7 +1418,7 @@ onMounted(() => {
 .expr-history-item small {
   margin-top: 2px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .expr-history-item i {
@@ -1472,6 +1598,19 @@ onMounted(() => {
   line-height: 1.75;
 }
 
+.expr-json-block {
+  margin: 12px 0 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: 7px;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  font: 10px/1.65 var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .expr-main-foot {
   flex: none;
   min-height: 34px;
@@ -1541,7 +1680,7 @@ onMounted(() => {
   border-radius: 5px;
   color: var(--color-primary);
   background: var(--color-primary-soft);
-  font: 9px/1 var(--font-mono);
+  font: 10px/1 var(--font-mono);
 }
 
 .expr-section > header strong {
@@ -1551,7 +1690,7 @@ onMounted(() => {
 .expr-section > header small {
   margin-left: auto;
   color: var(--color-text-tertiary);
-  font: 9px/1 var(--font-mono);
+  font: 10px/1 var(--font-mono);
 }
 
 .expr-option-grid {
@@ -1598,7 +1737,7 @@ onMounted(() => {
 .expr-fidelity small {
   margin-top: 3px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.35;
 }
 
@@ -1637,7 +1776,7 @@ onMounted(() => {
   border-radius: 6px;
   color: var(--color-primary);
   background: var(--color-primary-soft);
-  font-size: 9px;
+  font-size: 10px;
   cursor: pointer;
 }
 
@@ -1645,7 +1784,7 @@ onMounted(() => {
   display: block;
   margin-top: 5px;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.45;
 }
 
@@ -1803,7 +1942,7 @@ onMounted(() => {
   border-radius: 6px;
   color: var(--color-text-secondary);
   background: var(--color-bg);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .expr-lock-row label.locked {
@@ -1823,7 +1962,7 @@ onMounted(() => {
 .expr-direct-note {
   margin: 8px 0 0;
   color: var(--color-text-tertiary);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.5;
 }
 
@@ -1835,6 +1974,51 @@ onMounted(() => {
   line-height: 1.65;
   background: var(--color-surface);
   resize: vertical;
+}
+
+.expr-prompt-box.is-json {
+  min-height: 250px;
+  border-color: color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
+  background: color-mix(in srgb, var(--color-bg) 88%, var(--color-primary-soft));
+}
+
+.expr-prompt-box.is-invalid {
+  border-color: var(--color-danger);
+}
+
+.expr-json-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  color: var(--color-success);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+.expr-json-meta span.is-error {
+  color: var(--color-danger);
+}
+
+.expr-json-meta button {
+  flex: none;
+  min-height: 24px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.expr-json-meta button:disabled {
+  cursor: default;
+  opacity: 0.42;
 }
 
 .expr-copy-row,
@@ -1880,6 +2064,12 @@ onMounted(() => {
   margin-top: 7px;
 }
 
+.expr-section > .expr-primary,
+.expr-section > .expr-secondary {
+  width: 100%;
+  margin-top: 7px;
+}
+
 .expr-info-list {
   display: grid;
   gap: 5px;
@@ -1916,14 +2106,15 @@ onMounted(() => {
 }
 
 @media (max-width: 1180px) {
-  .expr-shell {
-    grid-template-columns: 178px minmax(0, 1fr) 330px;
+  .expr-main {
+    overflow-y: auto;
   }
   .expr-pair {
+    flex: none;
     grid-template-columns: minmax(0, 1fr);
   }
-  .expr-canvas-card:nth-child(2) {
-    display: none;
+  .expr-canvas-card {
+    min-height: 360px;
   }
 }
 
@@ -1947,9 +2138,6 @@ onMounted(() => {
   }
   .expr-pair {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .expr-canvas-card:nth-child(2) {
-    display: flex;
   }
   .expr-inspector {
     border-top: 1px solid var(--color-border);

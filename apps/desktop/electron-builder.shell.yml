@@ -5,8 +5,11 @@
 #
 # ★ files: 段必须与 full.yml 保持同步（main.cjs 顶层 require 的每个 .cjs 都要登记，
 #   漏登记 = 打包版启动即崩，见 packaged-entry-modules.test.cjs 的守门注释）。
-appId: com.yanzhi.network
-productName: yan-zhi-network
+# ★ 2026-12-20 统一为单一客户端：网络壳与完整版共用同一安装身份（com.yanzhi.desktop / yan-zhi），
+#   装网络壳会覆盖完整版、二者共享 %APPDATA%\yan-zhi 数据，不再出现「一台机器两个言智、各存各的」。
+#   版本/角色差异（pro/basic、单用户/多用户）只在运行期用 edition.json 的 productMode/authMode 区分。
+appId: com.yanzhi.desktop
+productName: yan-zhi
 directories:
   output: ${env.YZ_OUTPUT_DIR}
 npmRebuild: false
@@ -87,7 +90,7 @@ nsis:
   allowElevation: true
   createDesktopShortcut: true
   createStartMenuShortcut: true
-  shortcutName: 言智网络版
+  shortcutName: 言智
   installerIcon: ../../assets/icons/icon.ico
   uninstallerIcon: ../../assets/icons/icon.ico
   artifactName: ${productName}-Setup-${version}-${arch}${env.YZ_ARTIFACT_SUFFIX}.${ext}

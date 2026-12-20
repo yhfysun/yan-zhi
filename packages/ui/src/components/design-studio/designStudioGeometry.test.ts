@@ -7,6 +7,7 @@ import {
   STAIRCASE,
   dimChainsForFloor,
   doorSymbol,
+  doorSymbols,
   inStairRegion,
   openingSchedule,
   openingSpan,
@@ -53,10 +54,11 @@ describe('智造设计平面几何模型', () => {
     }
   });
 
-  it('外墙洞口不越出墙的外皮（入户门 1800 落在玄关开间内）', () => {
+  it('外墙洞口不越出墙的外皮（双开入户门 2100 落在玄关开间内）', () => {
     const south = wallById('floor1', 'ext-south')!;
     const entry = openingsForFloor('floor1').find((opening) => opening.id === 'door-entry')!;
-    expect(entry.width).toBe(1800);
+    expect(entry.width).toBe(2100);
+    expect(entry.double).toBe(true);
     const span = openingSpan(south, entry);
     expect(span.ax).toBeGreaterThan(7080); // 玄关左边界
     expect(span.bx).toBeLessThan(9840); // 玄关右边界
@@ -109,12 +111,14 @@ describe('智造设计平面几何模型', () => {
     }
   });
 
-  it('门开启弧半径 = 门洞宽度（几何计算，非手画）', () => {
+  it('双开门生成两扇独立开启弧，单扇弧半径 = 门洞宽度的一半', () => {
     const south = wallById('floor1', 'ext-south')!;
     const entry = openingsForFloor('floor1').find((opening) => opening.id === 'door-entry')!;
-    const symbol = doorSymbol(south, entry);
-    expect(symbol.arc.r).toBe(entry.width);
-    expect(symbol.arc.startDeg).not.toBe(symbol.arc.endDeg);
+    const symbols = doorSymbols(south, entry);
+    expect(symbols).toHaveLength(2);
+    expect(symbols[0].arc.r).toBe(entry.width / 2);
+    expect(symbols[0].arc.startDeg).not.toBe(symbols[0].arc.endDeg);
+    expect(doorSymbol(south, entry).arc.r).toBe(entry.width / 2);
   });
 
   it('洞口定位链并入轴线位置（距轴规范标注）且求和恒等总尺寸', () => {
@@ -133,7 +137,7 @@ describe('智造设计平面几何模型', () => {
     expect(floor1.length).toBe(8);
     const schedule = openingSchedule('floor1');
     const m1 = schedule.find((row) => row.code === 'M1')!;
-    expect(m1.width).toBe(1800);
+    expect(m1.width).toBe(2100);
     expect(m1.count).toBe(1);
     const c1 = schedule.find((row) => row.code === 'C1')!;
     expect(c1.width).toBe(4200);

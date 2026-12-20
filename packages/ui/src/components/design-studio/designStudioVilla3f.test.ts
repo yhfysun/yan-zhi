@@ -61,7 +61,7 @@ describe('三层别墅 preset（villa3f）', () => {
     const names = rooms.map((room) => room.name).join(',');
     expect(names).toContain('卧室');
     expect(names).toContain('露台');
-    for (const item of furnitureForFloor('floor3')) {
+    for (const item of furnitureForFloor('floor3', 'villa3f')) {
       expect(item.floor).toBe('floor3');
       const fp = furnitureFootprint(item);
       expect(fp.x).toBeGreaterThanOrEqual(120);

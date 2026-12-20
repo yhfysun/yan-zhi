@@ -16,6 +16,7 @@ const BUILTIN_AGENT_IDS = [
   'a_default_assistant',
   'a_builtin_page_agent',
   'a_builtin_data_agent',
+  'a_builtin_knowledge_manager',
   'a_builtin_ops_agent',
   'a_builtin_sec_agent',
   'a_builtin_java_agent',

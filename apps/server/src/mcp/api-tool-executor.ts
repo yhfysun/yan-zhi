@@ -6931,11 +6931,18 @@ export async function executeApiTool(
         deleteKnowledgeBase(requireUser(userId), str(args, 'id'));
         return ok({ deleted: true });
       case 'api_kb_document_add':
-        return ok(await addKnowledgeDoc(requireUser(userId), str(args, 'baseId'), {
-          name: str(args, 'name'),
-          content: str(args, 'content') || undefined,
-          sourcePath: str(args, 'sourcePath') || undefined,
-        }));
+        {
+          const extraMeta = args.metadata && typeof args.metadata === 'object' && !Array.isArray(args.metadata)
+            ? args.metadata as Record<string, unknown>
+            : {};
+          const sourceUrl = str(args, 'sourceUrl').trim();
+          return ok(await addKnowledgeDoc(requireUser(userId), str(args, 'baseId'), {
+            name: str(args, 'name'),
+            content: str(args, 'content') || undefined,
+            sourcePath: str(args, 'sourcePath') || undefined,
+            metadata: { ...extraMeta, ...(sourceUrl ? { url: sourceUrl } : {}) },
+          }));
+        }
       case 'api_kb_document_list':
         return ok(listKnowledgeDocs(requireUser(userId), str(args, 'baseId')));
       case 'api_kb_document_delete':

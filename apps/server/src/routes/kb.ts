@@ -260,8 +260,8 @@ router.post('/:id/book-import', async (req: Request, res: Response) => {
       bookName: String(b.bookName),
       maxChapters: Number(b.maxChapters) || undefined,
       chapters: chapters.map((c: any) => ({ title: String(c?.title || ''), url: String(c?.url || '') })),
-      readChapter: async (ch) => {
-        const src = chapters.find((c: any) => String(c?.title || '') === ch.title) || chapters[0];
+      readChapter: async (ch, index) => {
+        const src = chapters[index] || chapters[0];
         const raw = src?.content;
         const paragraphs = Array.isArray(raw) ? raw.map((p: unknown) => String(p)) : [String(raw ?? '')];
         return { title: ch.title, paragraphs };

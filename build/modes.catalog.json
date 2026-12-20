@@ -127,7 +127,7 @@
     "design-studio": {
       "label": "智造设计",
       "icon": "Grid",
-      "desc": "空间室内结构 · 机械工程图 · PBR 视口 · AI 提案与导出",
+      "desc": "住宅平面布置 · 3D 看房 · 工程线稿 · 提示词 JSON 与出图",
       "packagePort": 3111,
       "route": "/design-studio",
       "entry": "views/DesignStudioWorkbench.vue",
@@ -233,7 +233,7 @@
       "label": "带货视频",
       "icon": "ShoppingCart",
       "desc": "商品图 · 脚本闸门 · 免费快剪/AI成片 · 多平台 · 文案",
-      "packagePort": 3118,
+      "packagePort": 3120,
       "route": "/video-commerce",
       "entry": "views/VideoCommerceWorkbench.vue",
       "pluginId": "video-commerce-pipeline",

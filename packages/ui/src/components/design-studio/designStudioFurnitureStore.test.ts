@@ -10,6 +10,7 @@ import {
 import {
   addFurniture,
   applyAiLayout,
+  clearFurniture,
   FURNITURE_TEMPLATES,
   findFurnitureItem,
   furnitureItems,
@@ -26,6 +27,7 @@ import {
   type FurnitureTemplate,
 } from './designStudioFurnitureStore';
 import { addFloor, removeFloor, resetFloors } from './designStudioFloors';
+import { setPreset } from './designStudioPlanStore';
 
 describe('家具参数化（B2）', () => {
   it('家具都有正的高度参数（3D 体积与检查器编辑共用）', () => {
@@ -64,10 +66,10 @@ describe('家具参数化（B2）', () => {
     void wallUnit;
   });
 
-  it('洞口竖向范围：门 0—2100 / 落地窗 0—2400 / 普通窗 900—2400', () => {
+  it('洞口竖向范围：双开入户门 0—2400 / 落地窗 0—2400 / 普通窗 900—2400', () => {
     const floor1 = openingsForFloor('floor1');
     const door = floor1.find((opening) => opening.id === 'door-entry')!;
-    expect(openingVerticalRange(door)).toEqual({ bottom: 0, top: 2100 });
+    expect(openingVerticalRange(door)).toEqual({ bottom: 0, top: 2400 });
     const french = floor1.find((opening) => opening.id === 'window-living-south')!;
     expect(openingVerticalRange(french)).toEqual({ bottom: 0, top: 2400 });
     const normal = floor1.find((opening) => opening.id === 'window-dining-north')!;
@@ -225,5 +227,41 @@ describe('家具撤销快照', () => {
     addFloor({ level: 4 });
 
     expect(furnitureItems('floor4')).toHaveLength(0);
+  });
+});
+
+describe('内置住宅默认陈设', () => {
+  it('三套住宅的各层都有成组陈设，且不穿墙', () => {
+    for (const preset of ['villa118', 'villa3f', 'courtyard'] as const) {
+      setPreset(preset);
+      resetFurniture();
+      const floors = preset === 'villa3f' ? ['floor1', 'floor2', 'floor3'] : ['floor1', 'floor2'];
+      for (const floor of floors) {
+        const items = furnitureItems(floor);
+        expect(items.length, `${preset} ${floor} 不应为空`).toBeGreaterThanOrEqual(floor === 'floor1' ? 10 : 4);
+        for (const item of items) {
+          expect(item.invalid, `${preset} ${item.id} 穿墙`).toBe(false);
+        }
+      }
+      expect(furnitureItems('floor2').some((item) => item.kind === 'bed')).toBe(true);
+      expect(furnitureItems('floor2').some((item) => item.kind === 'table')).toBe(true);
+    }
+  });
+
+  it('旧版本空家具快照会自动回填当前样例陈设，新版本主动清空则保持为空', () => {
+    setPreset('courtyard');
+    clearFurniture();
+    const legacy = snapshotFurniture();
+    delete legacy.version;
+    restoreFurniture(legacy);
+    expect(furnitureItems('floor1').length).toBeGreaterThan(20);
+    expect(furnitureItems('floor2').length).toBeGreaterThan(10);
+    expect(furnitureItems('floor1').some((item) => item.id === 'furn-cy-court-table')).toBe(true);
+    expect(furnitureItems('floor2').some((item) => item.id === 'furn-cy2-master-bed')).toBe(true);
+
+    clearFurniture();
+    restoreFurniture(snapshotFurniture());
+    expect(furnitureItems('floor1')).toHaveLength(0);
+    expect(furnitureItems('floor2')).toHaveLength(0);
   });
 });

@@ -11,7 +11,7 @@
       @pointercancel="onPointerUp"
       @pointerleave="onPointerUp"
       @wheel.prevent="onWheel"
-      @dblclick="focusSelected"
+      @dblclick="onDoubleClick"
       @keydown="onKeyDown"
       @contextmenu.prevent
     />
@@ -46,11 +46,11 @@
     >
       <button
         v-for="room in visibleRooms"
-        :key="room.id"
+        :key="room.key"
         type="button"
         :style="{ left: `${room.hotspot[0]}%`, top: `${room.hotspot[1]}%` }"
-        :class="{ active: room.id === roomId }"
-        @click="emit('enter-room', room.id)"
+        :class="{ active: room.roomId === roomId }"
+        @click="emit('enter-room', room.key)"
       >
         <span />
         {{ room.name }}
@@ -118,7 +118,7 @@ import {
   wallsForFloor,
 } from './designStudioGeometry';
 import { furnitureItems, findFurnitureItem, moveFurnitureCenter, type FurnitureItem } from './designStudioFurnitureStore';
-import { activePresetName, planOpenings, planWalls } from './designStudioPlanStore';
+import { activePresetName, planOpenings, planRoomPolygons, planWalls, roomDisplayName } from './designStudioPlanStore';
 import { currentSitePlan } from './designStudioSitePlan';
 import { allFloorIds, elevationOverrideMm, floorLevel, floorModel, floorModels } from './designStudioFloors';
 import {
@@ -171,6 +171,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (event: 'select', objectId: string): void;
+  (event: 'edit-request', objectId: string): void;
   (event: 'enter-room', roomId: string): void;
   (event: 'floor-change', floor: DesignFloor): void;
   (event: 'ready'): void;
@@ -496,8 +497,34 @@ const presentationHint = computed(() => {
   return 'PBR 材质 · 环境光 · 可旋转工作视口';
 });
 
-const visibleRooms = computed(() => DESIGN_ROOMS.filter((room) => room.floor === props.floor));
-const showRoomHotspots = computed(() => ['cutaway', 'frame', 'floor1', 'floor2'].includes(props.presentation));
+const visibleRooms = computed(() => {
+  const rooms = planRoomPolygons(props.floor);
+  if (!rooms.length) {
+    return DESIGN_ROOMS
+      .filter((room) => room.floor === props.floor)
+      .map((room) => ({ key: room.id, roomId: room.id, name: room.name, hotspot: room.hotspot }));
+  }
+  const extent = wallExtents(props.floor);
+  const spanX = Math.max(1, extent.maxX - extent.minX);
+  const spanY = Math.max(1, extent.maxY - extent.minY);
+  return rooms.map((room) => {
+    const known = DESIGN_ROOMS.find((item) => item.id === room.roomId && item.floor === props.floor)
+      || DESIGN_ROOMS.find((item) => item.id === room.roomId);
+    const cx = room.polygon.reduce((sum, point) => sum + point[0], 0) / room.polygon.length;
+    const cy = room.polygon.reduce((sum, point) => sum + point[1], 0) / room.polygon.length;
+    const left = Math.min(82, Math.max(18, 18 + ((cx - extent.minX) / spanX) * 64));
+    const top = Math.min(82, Math.max(18, 18 + ((extent.maxY - cy) / spanY) * 64));
+    return {
+      key: room.id,
+      roomId: room.roomId,
+      name: roomDisplayName(room.roomId, room.name),
+      hotspot: known?.hotspot ?? [Math.round(left), Math.round(top)] as [number, number],
+    };
+  });
+});
+const showRoomHotspots = computed(() => (
+  ['cutaway', 'frame'].includes(props.presentation) || allFloorIds().includes(props.presentation)
+));
 
 function assetUrl(path: string): string {
   const base = import.meta.env.BASE_URL || '/';
@@ -799,15 +826,35 @@ function buildSite(materials: SceneMaterials): void {
   const drive = addBox(siteGroup, [2.6, 0.05, siteDepth + 4], [halfW + 2.6, 0.025, 0], materials.asphalt);
   drive.receiveShadow = true;
 
-  // 绿篱：沿步道两侧 + 前院南缘，矮墙式几何，框出院子边界。
+  // 绿篱：沿步道两侧 + 前院南缘，用连续灌木冠替代规则长条盒子。
   const hedge = (size: [number, number, number], pos: [number, number, number]): void => {
-    addRoundedBox(siteGroup, size, 0.12, pos, materials.foliage);
+    const alongX = size[0] > size[2];
+    const length = alongX ? size[0] : size[2];
+    const count = Math.max(4, Math.round(length / 0.3));
+    for (let index = 0; index < count; index += 1) {
+      const t = count === 1 ? 0 : index / (count - 1) - 0.5;
+      const jitter = (index % 5 - 2) * 0.025;
+      const shrub = new THREE.Mesh(new THREE.SphereGeometry(1, 10, 8), materials.foliage);
+      shrub.scale.set(
+        alongX ? 0.29 : 0.25 + (index % 2) * 0.03,
+        size[1] * 0.56 + (index % 3) * 0.018,
+        alongX ? 0.25 + (index % 2) * 0.03 : 0.29,
+      );
+      shrub.position.set(
+        pos[0] + (alongX ? t * length : jitter),
+        pos[1],
+        pos[2] + (alongX ? jitter : t * length),
+      );
+      shrub.castShadow = true;
+      shrub.receiveShadow = true;
+      siteGroup.add(shrub);
+    }
   };
-  hedge([0.5, 0.6, terraceDepth + 5], [-1.4, 0.3, -halfD - (terraceDepth + 5) / 2 + 0.1]);
-  hedge([0.5, 0.6, terraceDepth + 5], [1.4, 0.3, -halfD - (terraceDepth + 5) / 2 + 0.1]);
-  hedge([siteWidth + 1.6, 0.5, 0.5], [0, 0.25, -halfD - terraceDepth - 0.25]);
+  hedge([0.42, 0.48, terraceDepth + 5], [-1.4, 0.24, -halfD - (terraceDepth + 5) / 2 + 0.1]);
+  hedge([0.42, 0.48, terraceDepth + 5], [1.4, 0.24, -halfD - (terraceDepth + 5) / 2 + 0.1]);
+  hedge([siteWidth + 1.6, 0.42, 0.42], [0, 0.21, -halfD - terraceDepth - 0.25]);
 
-  // 乔木：固定几棵分布在四角与院前，避免遮挡主立面。树干 + 球形树冠。
+  // 乔木：固定几棵分布在四角与院前，避免遮挡主立面。用多簇冠层替代单球，降低卡通感。
   const tree = (x: number, z: number, scale = 1): void => {
     const grassRing = new THREE.Mesh(new THREE.CircleGeometry(0.58 * scale, 28), materials.grassPath);
     grassRing.rotation.x = -Math.PI / 2;
@@ -819,11 +866,21 @@ function buildSite(materials: SceneMaterials): void {
     soilBed.position.set(x, 0.022, z);
     soilBed.receiveShadow = true;
     siteGroup.add(soilBed);
-    addCylinder(siteGroup, 0.12 * scale, 0.16 * scale, 1.6 * scale, 8, [x, 0.8 * scale, z], materials.oakDark);
-    const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.0 * scale, 16, 14), materials.foliage);
-    canopy.position.set(x, 1.6 * scale + 0.7 * scale, z);
-    canopy.castShadow = true;
-    siteGroup.add(canopy);
+    addCylinder(siteGroup, 0.1 * scale, 0.15 * scale, 1.55 * scale, 9, [x, 0.775 * scale, z], materials.oakDark);
+    const lobes: Array<[number, number, number, number, number, number]> = [
+      [0, 2.05, 0, 0.95, 0.88, 0.92],
+      [-0.52, 1.9, 0.16, 0.68, 0.62, 0.7],
+      [0.5, 1.96, -0.12, 0.72, 0.66, 0.68],
+      [0.08, 2.5, 0.12, 0.58, 0.55, 0.6],
+    ];
+    for (const [dx, y, dz, sx, sy, sz] of lobes) {
+      const canopy = new THREE.Mesh(new THREE.SphereGeometry(scale, 12, 10), materials.foliage);
+      canopy.scale.set(sx, sy, sz);
+      canopy.position.set(x + dx * scale, y * scale, z + dz * scale);
+      canopy.castShadow = true;
+      canopy.receiveShadow = true;
+      siteGroup.add(canopy);
+    }
   };
   tree(-halfW - 2.2, -halfD - 1.2, 1.1);
   tree(halfW + 4.6, halfD + 1.0, 0.9);
@@ -898,6 +955,9 @@ function buildHouse(materials: SceneMaterials): void {
   for (const [floor, group] of floorGroups) {
     const base = walkBaseOf(floor);
     const wallHeight = wallHeightOf(floor);
+    const extent = wallExtents(floor);
+    const extentCenterX = (extent.minX + extent.maxX) / 2;
+    const extentCenterY = (extent.minY + extent.maxY) / 2;
     for (const wall of planWalls(floor)) {
       const [ux, uy] = wallUnit(wall);
       const length = wallLength(wall);
@@ -908,7 +968,7 @@ function buildHouse(materials: SceneMaterials): void {
       let wallMaterial: THREE.Material | THREE.Material[] = materials.wall;
       if (wall.kind === 'external') {
         const faces: THREE.Material[] = Array(6).fill(materials.wall);
-        const outer = horizontal ? (wall.y1 < 4200 ? 5 : 4) : (wall.x1 < 6800 ? 1 : 0);
+        const outer = horizontal ? (wall.y1 < extentCenterY ? 5 : 4) : (wall.x1 < extentCenterX ? 1 : 0);
         faces[outer] = activePresetName() === 'villa3f' ? materials.whiteTile : materials.cement;
         wallMaterial = faces;
       }
@@ -970,7 +1030,7 @@ function buildHouse(materials: SceneMaterials): void {
           // 农村自建房防盗窗：外窗加竖向铁栅栏（villa3f）
           if (wall.kind === 'external' && activePresetName() === 'villa3f') {
             const bars = Math.max(3, Math.round(len / 0.42));
-            const outward = horizontal ? (wall.y1 < 4200 ? -1 : 1) : (wall.x1 < 6800 ? -1 : 1);
+            const outward = horizontal ? (wall.y1 < extentCenterY ? -1 : 1) : (wall.x1 < extentCenterX ? -1 : 1);
             for (let index = 0; index <= bars; index += 1) {
               const t = spanA + ((spanB - spanA) * index) / bars;
               const bx = wall.x1 + ux * t;
@@ -996,8 +1056,8 @@ function buildHouse(materials: SceneMaterials): void {
             }
           }
           // 外墙窗加深色窗框（外立面可读性）
-          if (wall.id.startsWith('ext-')) {
-            const outward = horizontal ? (wall.y1 < 4200 ? -1 : 1) : (wall.x1 < 6800 ? -1 : 1);
+          if (wall.kind === 'external') {
+            const outward = horizontal ? (wall.y1 < extentCenterY ? -1 : 1) : (wall.x1 < extentCenterX ? -1 : 1);
             const frame = addBox(
               group,
               horizontal ? [len + 0.08, glassHeight + 0.08, 0.05] : [0.05, glassHeight + 0.08, len + 0.08],
@@ -1027,73 +1087,160 @@ function buildHouse(materials: SceneMaterials): void {
             opening.id,
           );
           jambB.userData.kind = 'door';
-          const leafLen = len - 0.12;
-          const hingeX = wall.x1 + ux * (spanA + 0.06);
-          const hingeY = wall.y1 + uy * (spanA + 0.06);
-          const leafGroup = new THREE.Group();
-          leafGroup.position.set(geoToSceneX(hingeX), base + vertical.bottom / 1000, geoToSceneZ(hingeY));
-          const leaf = addBox(
-            leafGroup,
-            horizontal ? [leafLen, leafHeight, 0.05] : [0.05, leafHeight, leafLen],
-            horizontal ? [leafLen / 2, leafHeight / 2, 0] : [0, leafHeight / 2, leafLen / 2],
-            opening.id === 'door-entry'
-              ? (activePresetName() === 'villa3f' ? materials.entryDoorRed : materials.oakDark)
-              : materials.oak,
-            opening.id,
-          );
-          leaf.userData.kind = 'door';
+          const isDouble = !!opening.double && opening.width >= 1200;
+          const leafCount = isDouble ? 2 : 1;
+          const leafSpanM = (spanB - spanA) / leafCount;
+          const leafLen = Math.max(0.1, (leafSpanM - (isDouble ? 0.1 : 0.12)) / 1000);
+          const doorMaterial = opening.id === 'door-entry' ? materials.entryDoorRed : materials.oak;
+          const assembly = new THREE.Group();
+          group.add(assembly);
+          const leafEntries: Array<{ group: THREE.Group; closedAngle: number; ajarAngle: number }> = [];
           // 入户门：室外台阶 + 入口雨棚（外观一眼认出大门）
           if (opening.id === 'door-entry') {
             const entryX = geoToSceneX(wall.x1 + ux * opening.center);
             const groundZ = geoToSceneZ(0);
-            addBox(floorOneGroup, [1.5, 0.22, 0.42], [entryX, 0.11, groundZ - 0.21], materials.brick);
-            addBox(floorOneGroup, [1.8, 0.11, 0.36], [entryX, 0.055, groundZ - 0.6], materials.brick);
-            addBox(floorOneGroup, [2.1, 0.1, 1.0], [entryX, 2.55, groundZ + 0.3], materials.concrete);
+            const doorWidthM = opening.width / 1000;
+            addBox(floorOneGroup, [doorWidthM + 0.45, 0.22, 0.48], [entryX, 0.11, groundZ - 0.24], materials.brick);
+            addBox(floorOneGroup, [doorWidthM + 0.85, 0.11, 0.42], [entryX, 0.055, groundZ - 0.68], materials.brick);
+            addBox(floorOneGroup, [doorWidthM + 0.6, 0.1, 1.05], [entryX, 2.58, groundZ + 0.3], materials.concrete);
           }
-          const knobZ = horizontal ? 0.055 : 0;
-          const knobX = horizontal ? 0 : 0.055;
-          const knobPos: [number, number, number] = horizontal
-            ? [leafLen - 0.14, leafHeight * 0.45, knobZ]
-            : [knobX, leafHeight * 0.45, leafLen - 0.14];
-          const knob = addCylinder(leafGroup, 0.022, 0.022, 0.1, 12, knobPos, materials.dark);
-          knob.rotation.x = horizontal ? Math.PI / 2 : 0;
-          knob.rotation.z = horizontal ? 0 : Math.PI / 2;
-          // 开启方向 = 墙行进方向的 swing 侧垂直方向；门扇半开（约 31°）不挡洞口视线
-          const closedDX = ux;
-          const closedDZ = uy;
-          const closedAngle = Math.atan2(-closedDZ, closedDX);
-          const openDX = -uy * (opening.swing ?? 1);
-          const openDZ = ux * (opening.swing ?? 1);
-          const openAngle = Math.atan2(-openDZ, openDX);
-          let angleDiff = openAngle - closedAngle;
-          while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
-          while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
-          const ajarAngle = closedAngle + angleDiff * 0.92;
-          // 初始关闭：外观视图能清楚看到门扇（E 键 / 点击开门）
-          leafGroup.rotation.y = closedAngle;
+          for (let leafIndex = 0; leafIndex < leafCount; leafIndex += 1) {
+            const direction = leafIndex === 0 ? 1 : -1;
+            const hingeT = leafIndex === 0 ? spanA + 0.06 : spanB - 0.06;
+            const hingeX = wall.x1 + ux * hingeT;
+            const hingeY = wall.y1 + uy * hingeT;
+            const leafGroup = new THREE.Group();
+            leafGroup.position.set(geoToSceneX(hingeX), base + vertical.bottom / 1000, geoToSceneZ(hingeY));
+            const leaf = addBox(
+              leafGroup,
+              horizontal ? [leafLen, leafHeight, 0.055] : [0.055, leafHeight, leafLen],
+              horizontal ? [leafLen / 2, leafHeight / 2, 0] : [0, leafHeight / 2, leafLen / 2],
+              doorMaterial,
+              opening.id,
+            );
+            leaf.userData.kind = 'door';
+            const knobZ = horizontal ? 0.06 : 0;
+            const knobX = horizontal ? 0 : 0.06;
+            const knobPos: [number, number, number] = horizontal
+              ? [leafLen - 0.14, leafHeight * 0.45, knobZ]
+              : [knobX, leafHeight * 0.45, leafLen - 0.14];
+            const knob = addCylinder(leafGroup, 0.024, 0.024, 0.1, 12, knobPos, materials.dark);
+            knob.rotation.x = horizontal ? Math.PI / 2 : 0;
+            knob.rotation.z = horizontal ? 0 : Math.PI / 2;
+            const closedDX = ux * direction;
+            const closedDZ = uy * direction;
+            const closedAngle = Math.atan2(-closedDZ, closedDX);
+            const openDX = -uy * (opening.swing ?? 1);
+            const openDZ = ux * (opening.swing ?? 1);
+            const openAngle = Math.atan2(-openDZ, openDX);
+            let angleDiff = openAngle - closedAngle;
+            while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+            while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+            const ajarAngle = closedAngle + angleDiff * 0.92;
+            leafGroup.rotation.y = closedAngle;
+            assembly.add(leafGroup);
+            leafEntries.push({ group: leafGroup, closedAngle, ajarAngle });
+          }
+          // 初始关闭：外观视图能清楚看到双扇门；E 键 / 点击同时打开两扇
           doorLeafRegistry.set(opening.id, {
-            group: leafGroup,
-            closedAngle,
-            ajarAngle,
+            group: assembly,
+            closedAngle: leafEntries[0]?.closedAngle ?? 0,
+            ajarAngle: leafEntries[0]?.ajarAngle ?? 0,
             open: false,
             anchor: new THREE.Vector3(pos[0], base + 1.0, pos[2]),
+            leaves: leafEntries,
           });
-          group.add(leafGroup);
         }
       }
     }
   }
 
-  // 楼板按墙网包络参数化（两种 preset 通用）
+  // 楼板严格跟随每一层真实墙网包络和楼板顶标高，避免楼层之间错位或漂浮
   const f1Ext = wallExtents('floor1');
   addBox(
     floorOneGroup,
     [(f1Ext.maxX - f1Ext.minX) / 1000 + 0.1, 0.18, (f1Ext.maxY - f1Ext.minY) / 1000 + 0.1],
-    [geoToSceneX((f1Ext.minX + f1Ext.maxX) / 2), 0.24, geoToSceneZ((f1Ext.minY + f1Ext.maxY) / 2)],
+    [
+      geoToSceneX((f1Ext.minX + f1Ext.maxX) / 2),
+      walkBaseOf('floor1') - 0.09,
+      geoToSceneZ((f1Ext.minY + f1Ext.maxY) / 2),
+    ],
     materials.terrazzo,
-    'slab-floor2',
+    'slab-floor1',
   );
-  // 二层楼板（即 F1 天花）——别墅 preset 在楼梯井位置留洞（四块拼合）；中式宅院整块
+  if (activePresetName() === 'courtyard') {
+    const courtBase = walkBaseOf('floor1');
+    const courtSurface = (
+      x1: number,
+      y1: number,
+      x2: number,
+      y2: number,
+      height: number,
+      material: THREE.Material,
+      offset = 0,
+    ): THREE.Mesh => {
+      const mesh = addBox(
+        floorOneGroup,
+        [(x2 - x1) / 1000, height, (y2 - y1) / 1000],
+        [geoToSceneX((x1 + x2) / 2), courtBase + 0.045 + offset + height / 2, geoToSceneZ((y1 + y2) / 2)],
+        material,
+      );
+      mesh.castShadow = false;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+
+    // 整个前院先铺青石砖，再用暖色石材做出入院主路与通往正房、厢房的支路。
+    courtSurface(240, 240, 13360, 4980, 0.04, materials.concreteTile);
+    courtSurface(5500, 240, 8100, 4980, 0.022, materials.paving, 0.04);
+    courtSurface(1550, 4050, 5500, 4980, 0.022, materials.paving, 0.04);
+    courtSurface(8100, 4050, 12200, 4980, 0.022, materials.paving, 0.04);
+
+    const plantingBed = (x1: number, y1: number, x2: number, y2: number): void => {
+      courtSurface(x1, y1, x2, y2, 0.055, materials.meadow, 0.062);
+      const border = 0.14;
+      const curbY = courtBase + 0.12;
+      addBox(floorOneGroup, [(x2 - x1) / 1000, 0.16, border], [geoToSceneX((x1 + x2) / 2), curbY, geoToSceneZ(y1)], materials.concrete);
+      addBox(floorOneGroup, [(x2 - x1) / 1000, 0.16, border], [geoToSceneX((x1 + x2) / 2), curbY, geoToSceneZ(y2)], materials.concrete);
+      addBox(floorOneGroup, [border, 0.16, (y2 - y1) / 1000], [geoToSceneX(x1), curbY, geoToSceneZ((y1 + y2) / 2)], materials.concrete);
+      addBox(floorOneGroup, [border, 0.16, (y2 - y1) / 1000], [geoToSceneX(x2), curbY, geoToSceneZ((y1 + y2) / 2)], materials.concrete);
+    };
+
+    plantingBed(650, 850, 3150, 3150);
+    plantingBed(10250, 850, 12900, 3150);
+
+    // 中央树池与东西两块草坪，把露天院子从“白板地”变成有层次的合院庭院。
+    const islandGrass = new THREE.Mesh(new THREE.CircleGeometry(0.78, 32), materials.meadow);
+    islandGrass.rotation.x = -Math.PI / 2;
+    islandGrass.position.set(geoToSceneX(9000), courtBase + 0.092, geoToSceneZ(2550));
+    islandGrass.receiveShadow = true;
+    floorOneGroup.add(islandGrass);
+    addCylinder(floorOneGroup, 0.72, 0.72, 0.08, 32, [geoToSceneX(9000), courtBase + 0.055, geoToSceneZ(2550)], materials.concrete);
+
+    const courtyardTree = (xMm: number, yMm: number, scale: number): void => {
+      const x = geoToSceneX(xMm);
+      const z = geoToSceneZ(yMm);
+      addCylinder(floorOneGroup, 0.09 * scale, 0.14 * scale, 1.45 * scale, 9, [x, courtBase + 0.09 + 0.725 * scale, z], materials.oakDark);
+      const lobes: Array<[number, number, number, number, number, number]> = [
+        [0, 1.92, 0, 0.84, 0.8, 0.84],
+        [-0.46, 1.78, 0.12, 0.58, 0.54, 0.6],
+        [0.44, 1.82, -0.1, 0.62, 0.58, 0.62],
+        [0.05, 2.32, 0.08, 0.5, 0.48, 0.52],
+      ];
+      for (const [dx, dy, dz, sx, sy, sz] of lobes) {
+        const canopy = new THREE.Mesh(new THREE.SphereGeometry(scale, 12, 10), materials.foliage);
+        canopy.scale.set(sx, sy, sz);
+        canopy.position.set(x + dx * scale, courtBase + 0.09 + dy * scale, z + dz * scale);
+        canopy.castShadow = true;
+        canopy.receiveShadow = true;
+        floorOneGroup.add(canopy);
+      }
+    };
+
+    courtyardTree(1900, 2000, 0.78);
+    courtyardTree(11550, 2000, 0.82);
+    courtyardTree(9000, 2550, 1.02);
+  }
   const f2Ext = wallExtents('floor2');
   const slabCenterX = geoToSceneX((f2Ext.minX + f2Ext.maxX) / 2);
   const slabCenterZ = geoToSceneZ((f2Ext.minY + f2Ext.maxY) / 2);
@@ -1101,9 +1248,11 @@ function buildHouse(materials: SceneMaterials): void {
   const slabD = (f2Ext.maxY - f2Ext.minY) / 1000 + 0.3;
   const slabHalfX = slabW / 2;
   const slabHalfZ = slabD / 2;
-  const slabY = 3.14;
+  const slabY = walkBaseOf('floor2') - 0.09;
   const hasStairHole = activePresetName() === 'villa118' || activePresetName() === 'villa3f';
-  if (!hasStairHole) {
+  if (!planWalls('floor2').length) {
+    // 空楼层不凭空造楼板
+  } else if (!hasStairHole) {
     addBox(floorTwoGroup, [slabW, 0.18, slabD], [slabCenterX, slabY, slabCenterZ], materials.concrete, 'ceiling-floor2');
   } else {
     const holeX1 = geoToSceneX(STAIR_SLAB_HOLE.x1);
@@ -1114,6 +1263,26 @@ function buildHouse(materials: SceneMaterials): void {
     addBox(floorTwoGroup, [(slabCenterX + slabHalfX) - holeX2, 0.18, slabD], [(holeX2 + slabCenterX + slabHalfX) / 2, slabY, slabCenterZ], materials.concrete, 'ceiling-floor2');
     addBox(floorTwoGroup, [holeX2 - holeX1, 0.18, slabCenterZ + slabHalfZ - holeZ1], [holeX1 + (holeX2 - holeX1) / 2, slabY, (holeZ1 + slabCenterZ + slabHalfZ) / 2], materials.concrete, 'ceiling-floor2');
     addBox(floorTwoGroup, [holeX2 - holeX1, 0.18, holeZ2 - (slabCenterZ - slabHalfZ)], [holeX1 + (holeX2 - holeX1) / 2, slabY, (slabCenterZ - slabHalfZ + holeZ2) / 2], materials.concrete, 'ceiling-floor2');
+  }
+  // 三层与动态层同样按自身真实墙网生成楼板；villa3f 的 F3 露台由屋面块一次生成
+  for (const floorId of allFloorIds()) {
+    if (floorId === 'floor1' || floorId === 'floor2') continue;
+    if (floorId === 'floor3' && activePresetName() === 'villa3f') continue;
+    if (!planWalls(floorId).length) continue;
+    const ext = wallExtents(floorId);
+    const width = (ext.maxX - ext.minX) / 1000 + 0.12;
+    const depth = (ext.maxY - ext.minY) / 1000 + 0.12;
+    addBox(
+      floorGroupFor(floorId),
+      [width, 0.18, depth],
+      [
+        geoToSceneX((ext.minX + ext.maxX) / 2),
+        walkBaseOf(floorId) - 0.09,
+        geoToSceneZ((ext.minY + ext.maxY) / 2),
+      ],
+      materials.concrete,
+      floorId === 'floor3' ? 'ceiling-floor3' : `slab-${floorId}`,
+    );
   }
   // 楼梯踏步（悬挑踏板样式，侧面看是明显的楼梯而非实心块）——仅 118㎡ 别墅 preset 生成
   if ((activePresetName() === 'villa118' || activePresetName() === 'villa3f') && planWalls('floor1').length > 0) {
@@ -1151,20 +1320,23 @@ function buildHouse(materials: SceneMaterials): void {
     );
     railUpper.rotation.x = -railAngle;
   }
-  // 坡屋顶：红瓦双坡 + 屋脊 + 两端山墙 + 檐口带（按 F2 墙网包络参数化）
-  const roofRise = 1.7;
-  const roofMinX = geoToSceneX(f2Ext.minX) - 0.25;
-  const roofMaxX = geoToSceneX(f2Ext.maxX) + 0.25;
-  const roofMinZ = geoToSceneZ(f2Ext.minY) - 0.25;
-  const roofMaxZ = geoToSceneZ(f2Ext.maxY) + 0.25;
+  // 屋面从最高的有墙楼层派生：檐口标高 = 楼面标高 + 该层墙高，比例随真实进深变化
+  const topWalledFloor = [...allFloorIds()].reverse().find((id) => planWalls(id).length > 0) || 'floor2';
+  const topExt = wallExtents(topWalledFloor);
+  const eaveY = walkBaseOf(topWalledFloor) + wallHeightOf(topWalledFloor) + 0.02;
+  const roofMinX = geoToSceneX(topExt.minX) - 0.35;
+  const roofMaxX = geoToSceneX(topExt.maxX) + 0.35;
+  const roofMinZ = geoToSceneZ(topExt.minY) - 0.35;
+  const roofMaxZ = geoToSceneZ(topExt.maxY) + 0.35;
   const roofWidth = roofMaxX - roofMinX;
   const roofDepth = roofMaxZ - roofMinZ;
   const roofCenterX = (roofMinX + roofMaxX) / 2;
   const roofCenterZ = (roofMinZ + roofMaxZ) / 2;
   const roofHalf = roofDepth / 2;
-  const slopeLen = Math.hypot(roofHalf, roofRise) + 0.45;
+  const roofRise = Math.min(1.75, Math.max(0.8, roofDepth * 0.24));
+  const slopeLen = Math.hypot(roofHalf, roofRise) + 0.16;
   const roofAngle = Math.atan2(roofRise, roofHalf);
-  const roofRidgeY = 5.95 + roofRise;
+  const roofRidgeY = eaveY + roofRise;
   if (activePresetName() === 'villa3f') {
     // 三层别墅：平屋顶 + 女儿墙 + F3 露台（南侧开敞）+ F2 挑出阳台
     const f3Ext = wallExtents('floor3');
@@ -1181,7 +1353,14 @@ function buildHouse(materials: SceneMaterials): void {
     const terZ = geoToSceneZ((terTop + terBottom) / 2);
     addBox(floorThreeGroup, [inW, 0.18, terD + 0.1], [geoToSceneX(inX), 5.97, terZ], materials.concreteTile, 'terrace-slab3');
     // 平屋顶（室内顶 8.71 上方）+ 女儿墙
-    addBox(floorThreeGroup, [inW, 0.18, inD], [geoToSceneX(inX), 8.8, geoToSceneZ(inZ)], materials.roof, 'roof-slab3');
+    const flatRoof = addBox(
+      floorThreeGroup,
+      [inW, 0.18, inD],
+      [geoToSceneX(inX), 8.8, geoToSceneZ(inZ)],
+      materials.roof,
+      'roof-slab3',
+    );
+    flatRoof.userData.kind = 'roof';
     const parapet = (size: [number, number, number], pos: [number, number, number]): void => {
       addBox(floorThreeGroup, size, pos, materials.redBrick).userData.kind = 'roof';
     };
@@ -1267,13 +1446,14 @@ function buildHouse(materials: SceneMaterials): void {
     : activePresetName() === 'villa118'
       ? materials.ceramicRoof
       : materials.tile;
-  const northSlope = addBox(floorTwoGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, 5.95 + roofRise / 2, roofCenterZ + roofHalf / 2 - 0.1], roofSlopeMaterial);
+  const roofGroup = floorGroupFor(topWalledFloor);
+  const northSlope = addBox(roofGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, eaveY + roofRise / 2, roofCenterZ + roofHalf / 2], roofSlopeMaterial);
   northSlope.rotation.x = roofAngle;
   northSlope.userData.kind = 'roof';
-  const southSlope = addBox(floorTwoGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, 5.95 + roofRise / 2, roofCenterZ - roofHalf / 2 + 0.1], roofSlopeMaterial);
+  const southSlope = addBox(roofGroup, [roofWidth + 0.4, 0.14, slopeLen], [roofCenterX, eaveY + roofRise / 2, roofCenterZ - roofHalf / 2], roofSlopeMaterial);
   southSlope.rotation.x = -roofAngle;
   southSlope.userData.kind = 'roof';
-  addBox(floorTwoGroup, [roofWidth + 0.6, 0.2, 0.34], [roofCenterX, roofRidgeY + 0.08, roofCenterZ], roofSlopeMaterial).userData.kind = 'roof';
+  addBox(roofGroup, [roofWidth + 0.6, 0.2, 0.34], [roofCenterX, roofRidgeY + 0.08, roofCenterZ], roofSlopeMaterial).userData.kind = 'roof';
   // 山墙（三角封板）
   const gableMaterial = materials.wall.clone();
   gableMaterial.side = THREE.DoubleSide;
@@ -1285,36 +1465,15 @@ function buildHouse(materials: SceneMaterials): void {
     shape.closePath();
     const gable = new THREE.Mesh(new THREE.ShapeGeometry(shape), gableMaterial);
     gable.rotation.y = Math.PI / 2;
-    gable.position.set(endX, 5.95, roofCenterZ);
+    gable.position.set(endX, eaveY, roofCenterZ);
     gable.userData.kind = 'roof';
-    floorTwoGroup.add(gable);
+    roofGroup.add(gable);
   }
   // 檐口带（屋顶下白色线脚圈）
-  addBox(floorTwoGroup, [roofWidth, 0.28, 0.18], [roofCenterX, 5.9, roofMaxZ - 0.1], materials.wallDark).userData.kind = 'roof';
-  addBox(floorTwoGroup, [roofWidth, 0.28, 0.18], [roofCenterX, 5.9, roofMinZ + 0.1], materials.wallDark).userData.kind = 'roof';
-  addBox(floorTwoGroup, [0.18, 0.28, roofDepth], [roofMaxX - 0.1, 5.9, roofCenterZ], materials.wallDark).userData.kind = 'roof';
-  addBox(floorTwoGroup, [0.18, 0.28, roofDepth], [roofMinX + 0.1, 5.9, roofCenterZ], materials.wallDark).userData.kind = 'roof';
-  // 二层阳台栏杆（南/北沿；别墅 preset 避开楼梯井）
-  const railingY = 3.23 + 0.45;
-  const railSeg = (z: number, x1: number, x2: number): void => {
-    const width = x2 - x1;
-    if (width <= 0.1) return;
-    const centerX = (x1 + x2) / 2;
-    addBox(floorTwoGroup, [width, 0.06, 0.06], [centerX, railingY + 0.45, z], materials.oakDark).userData.kind = 'trim';
-    const posts = Math.max(2, Math.round(width / 1.1));
-    for (let index = 0; index <= posts; index += 1) {
-      const px = x1 + (width * index) / posts;
-      addBox(floorTwoGroup, [0.05, 0.45, 0.05], [px, railingY + 0.225, z], materials.oakDark).userData.kind = 'trim';
-    }
-  };
-  railSeg(roofMaxZ - 0.35, roofMinX, roofMaxX);
-  if (activePresetName() === 'villa118') {
-    // 南沿避开楼梯井（scene x 2.16~2.96）
-    railSeg(roofMinZ + 0.35, roofMinX, geoToSceneX(STAIR_SLAB_HOLE.x1) - 0.1);
-    railSeg(roofMinZ + 0.35, geoToSceneX(STAIR_SLAB_HOLE.x2) + 0.1, roofMaxX);
-  } else {
-    railSeg(roofMinZ + 0.35, roofMinX, roofMaxX);
-  }
+  addBox(roofGroup, [roofWidth, 0.2, 0.18], [roofCenterX, eaveY - 0.04, roofMaxZ - 0.1], materials.wallDark).userData.kind = 'roof';
+  addBox(roofGroup, [roofWidth, 0.2, 0.18], [roofCenterX, eaveY - 0.04, roofMinZ + 0.1], materials.wallDark).userData.kind = 'roof';
+  addBox(roofGroup, [0.18, 0.2, roofDepth], [roofMaxX - 0.1, eaveY - 0.04, roofCenterZ], materials.wallDark).userData.kind = 'roof';
+  addBox(roofGroup, [0.18, 0.2, roofDepth], [roofMinX + 0.1, eaveY - 0.04, roofCenterZ], materials.wallDark).userData.kind = 'roof';
   }
 
   // ---- 动态楼层壳（floor4+）：标准层楼板 + 顶层封顶/女儿墙/露台栏杆 ----
@@ -1329,8 +1488,6 @@ function buildHouse(materials: SceneMaterials): void {
     const w = (ext.maxX - ext.minX) / 1000 + 0.3;
     const d = (ext.maxY - ext.minY) / 1000 + 0.3;
     const group = floorGroupFor(id);
-    // 楼板：站在其上，标高与 walkBaseOf 对齐（与既有三层楼板做法一致）
-    addBox(group, [w, 0.18, d], [cx, base - 0.09, cz], materials.concrete, `slab-${id}`);
     const cap = roofCapForFloor(id);
     if (cap === 'flat' || cap === 'roof') {
       const topY = base + wallHeight;
@@ -1457,13 +1614,16 @@ const doorLeafRegistry = new Map<string, {
   ajarAngle: number;
   open: boolean;
   anchor: THREE.Vector3; // 洞口中心（世界坐标），开门后射线打不到门扇时用它就近拾取
+  leaves: Array<{ group: THREE.Group; closedAngle: number; ajarAngle: number }>;
 }>();
 
 function toggleDoor(openingId: string): void {
   const entry = doorLeafRegistry.get(openingId);
   if (!entry) return;
   entry.open = !entry.open;
-  entry.group.rotation.y = entry.open ? entry.ajarAngle : entry.closedAngle;
+  for (const leaf of entry.leaves) {
+    leaf.group.rotation.y = entry.open ? leaf.ajarAngle : leaf.closedAngle;
+  }
 }
 
 /** 从相机/点击位置拾取门（返回洞口 id） */
@@ -1712,18 +1872,20 @@ function buildFurniture(materials: SceneMaterials): void {
     }
   }
 
-  // 装饰：地毯（客厅几何中心对齐）与绿植
-  addBox(furnitureGroup, [3.6, 0.045, 2.6], [-4.9, walkBaseOf('floor1') + 0.02, 1.05], materials.rug, 'rug-warm');
-  const potMaterial = materials.terracotta;
-  const leafMaterial = materials.foliage;
-  addCylinder(plantFallbackGroup, 0.2, 0.15, 0.38, 24, [4.8, 0.87, 2.5], potMaterial);
-  for (const [x, y, z, scale] of [[4.8, 1.38, 2.5, 0.38], [4.58, 1.49, 2.48, 0.28], [5.02, 1.53, 2.54, 0.3]]) {
-    const leaf = new THREE.Mesh(new THREE.SphereGeometry(scale, 16, 12), leafMaterial);
-    leaf.position.set(x, y, z);
-    leaf.castShadow = true;
-    plantFallbackGroup.add(leaf);
+  // 旧的固定地毯与绿植只服务现代客厅；中式宅院改用自身分层陈设与庭院景观。
+  if (activePresetName() !== 'courtyard') {
+    addBox(furnitureGroup, [3.6, 0.045, 2.6], [-4.9, walkBaseOf('floor1') + 0.02, 1.05], materials.rug, 'rug-warm');
+    const potMaterial = materials.terracotta;
+    const leafMaterial = materials.foliage;
+    addCylinder(plantFallbackGroup, 0.2, 0.15, 0.38, 24, [4.8, 0.87, 2.5], potMaterial);
+    for (const [x, y, z, scale] of [[4.8, 1.38, 2.5, 0.38], [4.58, 1.49, 2.48, 0.28], [5.02, 1.53, 2.54, 0.3]]) {
+      const leaf = new THREE.Mesh(new THREE.SphereGeometry(scale, 16, 12), leafMaterial);
+      leaf.position.set(x, y, z);
+      leaf.castShadow = true;
+      plantFallbackGroup.add(leaf);
+    }
+    furnitureGroup.add(plantFallbackGroup);
   }
-  furnitureGroup.add(plantFallbackGroup);
 
   // 参数化家具 + GLTF 资产管道：实例来自家具响应式 store（几何模型 mm 数据源）
   for (const floor of allFloorIds()) {
@@ -1970,7 +2132,7 @@ function loadSofa(
     linen: THREE.Material;
   },
 ): void {
-  if (props.domain !== 'interior' && props.domain !== 'architecture') return;
+  if (activePresetName() === 'courtyard' || (props.domain !== 'interior' && props.domain !== 'architecture')) return;
   loadingMessage.value = '载入 GLTF 家具';
   const loader = new GLTFLoader(loadingManager);
   loader.load(
@@ -2008,7 +2170,7 @@ function loadSofa(
 }
 
 function loadFurnitureModels(): void {
-  if (props.domain !== 'interior' && props.domain !== 'architecture') return;
+  if (activePresetName() === 'courtyard' || (props.domain !== 'interior' && props.domain !== 'architecture')) return;
   loadingMessage.value = '载入真实家具材质';
   const loader = new GLTFLoader(loadingManager);
   const loadedLabels: string[] = [];
@@ -2513,7 +2675,8 @@ function applyPresentation(): void {
   const frame = props.presentation === 'frame' || props.domain === 'structure';
   const tour = props.presentation === 'tour';
   const structure = props.domain === 'structure';
-  const cutaway = props.presentation === 'cutaway' || props.presentation === 'floor1' || props.presentation === 'floor2' || tour;
+  const singleFloorView = allFloorIds().includes(props.presentation);
+  const cutaway = props.presentation === 'cutaway' || singleFloorView || tour;
   // 多层剖切（cutaway 按钮）= 上下堆叠；单层按钮 / 看房 = 仅当前层
   const multi = props.presentation === 'cutaway';
   const active = props.floor;
@@ -2531,12 +2694,10 @@ function applyPresentation(): void {
     group.visible = !structure && (exterior || multi || walkActive.value || id === active);
   }
 
-  // 屋顶：仅外观与结构域显示（剖切多层结构时不能盖住上层）
-  for (const mesh of interactiveMeshes) {
-    if (mesh.userData.kind === 'roof') {
-      mesh.visible = exterior || structure;
-    }
-  }
+  // 屋顶：仅外观与结构域显示；单层 2F / 3F 视图必须露出室内剖切面
+  shellGroup.traverse((object) => {
+    if (object.userData.kind === 'roof') object.visible = exterior || structure;
+  });
 
   if (props.domain === 'interior' || cutaway) {
     // 人眼看房待机时，把上一层楼板当天花隐藏（俯视看进房间）；当前层它是地板必须显示
@@ -2594,11 +2755,20 @@ function setView(view: 'exterior' | 'cutaway' | 'frame' | 'tour', animate = true
     return;
   }
   const tallHouse = activePresetName() === 'villa3f';
-  orbit.target.set(0, view === 'exterior' ? (tallHouse ? 4.4 : 2.6) : view === 'cutaway' ? 2.7 : 1.15, 0);
+  const singleFloor = allFloorIds().includes(props.presentation);
+  const floorRise = Math.max(0, walkBaseOf(props.floor) - walkBaseOf('floor1'));
+  const cutawayY = 2.7 + floorRise;
+  orbit.target.set(0, view === 'exterior' ? (tallHouse ? 4.4 : 2.6) : view === 'cutaway' ? cutawayY : 1.15, 0);
   // 大门在南墙（geo 南 = scene -Z）：exterior 视角方位角取 π−0.62，相机转到南侧正对大门
   orbit.yaw = view === 'exterior' ? Math.PI - 0.62 : 0.72;
   orbit.pitch = view === 'frame' ? 0.64 : view === 'cutaway' ? 0.55 : 0.32;
-  orbit.radius = view === 'exterior' ? (tallHouse ? 30 : 23.5) : view === 'frame' ? 20.5 : 16.8;
+  orbit.radius = view === 'exterior'
+    ? (tallHouse ? 30 : 23.5)
+    : view === 'frame'
+      ? 20.5
+      : singleFloor
+        ? 15.5
+        : 16.8;
   applyCamera(animate);
 }
 
@@ -2695,7 +2865,9 @@ function onPointerDown(event: PointerEvent): void {
       canvasRef.value?.setPointerCapture(event.pointerId);
       emit('select', id);
       // 家具拖拽只在编辑语境可用（室内域 / 剖切与单层视图）；外观等展示模式仅选中
-      const dragEnabled = props.domain === 'interior' || ['cutaway', 'floor1', 'floor2'].includes(props.presentation);
+      const dragEnabled = props.domain === 'interior'
+        || props.presentation === 'cutaway'
+        || allFloorIds().includes(props.presentation);
       if (!dragEnabled) {
         dragStart = { x: event.clientX, y: event.clientY, yaw: orbit.yaw, pitch: orbit.pitch, moved: false };
         return;
@@ -2833,30 +3005,53 @@ function onKeyDown(event: KeyboardEvent): void {
   applyCamera();
 }
 
-function selectAt(event: PointerEvent): void {
-  if (!canvasRef.value || !camera) return;
+function objectAt(event: MouseEvent | PointerEvent): THREE.Object3D | null {
+  if (!canvasRef.value || !camera) return null;
   const rect = canvasRef.value.getBoundingClientRect();
   pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
   pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
   raycaster.setFromCamera(pointer, camera);
   const hits = raycaster.intersectObjects(interactiveMeshes.filter((mesh) => mesh.visible), true);
   const hit = hits[0]?.object;
-  if (!hit) return;
+  if (!hit) return null;
   let cursor: THREE.Object3D | null = hit;
   while (cursor && !cursor.userData.objectId) cursor = cursor.parent;
-  if (cursor?.userData.objectId) emit('select', String(cursor.userData.objectId));
+  return cursor?.userData.objectId ? cursor : null;
+}
+
+function selectAt(event: PointerEvent): void {
+  const hit = objectAt(event);
+  if (hit?.userData.objectId) emit('select', String(hit.userData.objectId));
+}
+
+function focusObject(object: THREE.Object3D): void {
+  const box = new THREE.Box3().setFromObject(object);
+  const center = box.getCenter(new THREE.Vector3());
+  const size = box.getSize(new THREE.Vector3());
+  orbit.target.copy(center);
+  orbit.radius = Math.max(8, Math.max(size.x, size.y, size.z) * 5.2);
+  applyCamera();
+}
+
+/** 双击三维对象：选中、聚焦并打开检查器编辑；空白处双击才回退到聚焦当前选择。 */
+function onDoubleClick(event: MouseEvent): void {
+  if (walkActive.value) return;
+  const hit = objectAt(event);
+  if (!hit?.userData.objectId) {
+    focusSelected();
+    return;
+  }
+  const id = String(hit.userData.objectId);
+  emit('select', id);
+  emit('edit-request', id);
+  focusObject(hit);
 }
 
 function focusSelected(): void {
   if (!props.selectedObjectId) return;
   const selected = interactiveMeshes.find((mesh) => mesh.userData.objectId === props.selectedObjectId);
   if (!selected) return;
-  const box = new THREE.Box3().setFromObject(selected);
-  const center = box.getCenter(new THREE.Vector3());
-  const size = box.getSize(new THREE.Vector3());
-  orbit.target.copy(center);
-  orbit.radius = Math.max(8, Math.max(size.x, size.y, size.z) * 5.2);
-  applyCamera();
+  focusObject(selected);
 }
 
 function retry(): void {
@@ -3284,7 +3479,7 @@ defineExpose({ capturePng, renderOffline, renderPreview, resetView, focusSelecte
   gap: 5px;
   color: var(--color-text-tertiary);
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
 }
 
 .scene-live-dot {
@@ -3410,7 +3605,7 @@ defineExpose({ capturePng, renderOffline, renderPreview, resetView, focusSelecte
 
 .scene-scale strong {
   font-family: var(--font-mono);
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 500;
 }
 
@@ -3422,7 +3617,7 @@ defineExpose({ capturePng, renderOffline, renderPreview, resetView, focusSelecte
   display: flex;
   gap: var(--space-2);
   color: rgba(22, 34, 29, 0.62);
-  font-size: 9px;
+  font-size: 10px;
   pointer-events: none;
 }
 
@@ -3513,7 +3708,7 @@ defineExpose({ capturePng, renderOffline, renderPreview, resetView, focusSelecte
   border-radius: var(--radius-xs);
   color: rgba(25, 37, 32, 0.74);
   background: rgba(246, 250, 248, 0.7);
-  font-size: 9px;
+  font-size: 10px;
   line-height: 1.4;
   backdrop-filter: blur(8px);
 }

@@ -53,6 +53,14 @@ describe('模式团队默认编组', () => {
     expect(qa.outputContract).toContain('诊断码');
   });
 
+  it('办公模式有独立的知识管理角色，不与数据查询混用', () => {
+    const office = modeTeamDefinition('office')!;
+    const knowledge = office.members.find((member) => member.agentId === 'a_builtin_knowledge_manager');
+    expect(knowledge?.roleLabel).toBe('知识管理');
+    expect(knowledge?.summary).toContain('知识库');
+    expect(knowledge?.agentId).not.toBe('a_builtin_data_agent');
+  });
+
   it('游戏模式依赖开发能力并预装设计、实现、美术、QA、发布与规则检索', () => {
     const ids = modeTeamDefinition('game-studio')!.members.map((member) => member.agentId);
     expect(ids).toEqual(expect.arrayContaining([

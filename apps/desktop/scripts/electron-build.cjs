@@ -182,6 +182,19 @@ if (!isShellBuild) {
 }
 const IDENTITY_ARGS = isShellBuild ? [] : buildIdentityArgs(EDITION_CONFIG?.identity);
 
+// ★ 2026-12-20 单一客户端：本地个人版 / 本地企业版共用同一安装身份（com.yanzhi.desktop / yan-zhi /
+//   %APPDATA%\yan-zhi，装企业版覆盖个人版、共享数据），不再用 productName 拆安装目录。
+//   仅在 YZ_LOCAL_FLAVOR 下给「下载文件名」追加用途后缀以区分安装包，不动 full.yml 的默认名
+//   （pro/lite 仍走 `${productName}-Setup-${version}-${arch}`，见 multi-user-package.test 的「无后缀」守门）。
+const LOCAL_FLAVOR = String(process.env.YZ_LOCAL_FLAVOR || '').trim().toLowerCase();
+const ARTIFACT_NAME_ARGS = [];
+if (!isShellBuild && (LOCAL_FLAVOR === 'personal' || LOCAL_FLAVOR === 'enterprise')) {
+  const localSuffix = LOCAL_FLAVOR === 'personal' ? 'local-personal' : 'local-enterprise';
+  ARTIFACT_NAME_ARGS.push(
+    `--config.artifactName=yan-zhi-Setup-\${version}-\${arch}-${localSuffix}.\${ext}`,
+  );
+}
+
 /** 本次打包的插件选择集（逗号分隔 id）；null = 全量（不裁剪）。
  *
  * 优先级：YZ_BUILD_PLUGINS（build-all-editions / package.cjs 下发）> edition.json.plugins
@@ -357,7 +370,7 @@ if (!isShellBuild && !process.env.YZ_SKIP_PLUGIN_PRUNE) {
   );
 }
 
-const args = [...eb.argv, '--config', config, ...IDENTITY_ARGS, ...extraArgs, '--publish', 'never'];
+const args = [...eb.argv, '--config', config, ...IDENTITY_ARGS, ...ARTIFACT_NAME_ARGS, ...extraArgs, '--publish', 'never'];
 const child = spawn(eb.cmd, args, {
   stdio: 'inherit',
   env,

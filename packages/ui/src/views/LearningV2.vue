@@ -2916,7 +2916,11 @@ onBeforeUnmount(() => {
                 :path-id="legacySecurityPathId"
                 @select-path="legacySecurityPathId = $event"
               />
-              <CultureWorkbench v-else-if="selectedSubjectKey === 'culture'" />
+              <CultureWorkbench
+                v-else-if="selectedSubjectKey === 'culture'"
+                :immersive="studyImmersive"
+                @exit-immersive="toggleImmersive"
+              />
               <MusicWorkbench
                 v-else-if="selectedSubjectKey === 'music'"
                 @open-studio="selectPage('studio')"

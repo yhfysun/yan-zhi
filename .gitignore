@@ -23,6 +23,7 @@ apps/desktop/apps/
 !apps/desktop/external-chrome-adapter.cjs
 # 推广静态页的交互脚本直接随网页发布，不是构建产物。
 !apps/web/public/promo/app.js
+!apps/web/public/promo/contact.js
 # 插件运行时直接加载 JS 源码（不经构建），所以 plugins/ 下的 .js 是**源码不是产物**，
 # 必须入库 —— 否则插件实现只在作者本机存在，别人拉下来永远是 MODULE_NOT_FOUND。
 !plugins/**/*.js

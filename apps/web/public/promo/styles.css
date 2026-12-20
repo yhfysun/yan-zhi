@@ -1952,6 +1952,100 @@ body.is-custom-form-open { overflow: hidden; }
   box-shadow: none;
 }
 
+body.is-contact-dialog-open { overflow: hidden; }
+.contact-dialog {
+  position: fixed;
+  z-index: 96;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+.contact-dialog[hidden] { display: none; }
+.contact-dialog-backdrop {
+  appearance: none;
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  background: rgba(6, 12, 17, .76);
+  cursor: pointer;
+  backdrop-filter: blur(7px);
+}
+.contact-dialog-panel {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  width: min(820px, 100%);
+  height: min(720px, calc(100dvh - 36px));
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, .24);
+  border-radius: 8px;
+  background: #f7f8f5;
+  box-shadow: 0 34px 100px rgba(0, 0, 0, .45);
+  outline: none;
+}
+.contact-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex: none;
+  min-height: 58px;
+  padding: 8px 10px 8px 20px;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+.contact-dialog-label {
+  display: block;
+  color: var(--green);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.2;
+}
+.contact-dialog-head h2 {
+  margin: 3px 0 0;
+  color: var(--ink);
+  font-size: 19px;
+  line-height: 1.25;
+}
+.contact-dialog-close {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  background: transparent;
+  color: #33423c;
+  cursor: pointer;
+}
+.contact-dialog-close:hover { border-color: var(--line); background: var(--surface-2); }
+.contact-dialog-close:focus-visible { outline: 2px solid rgba(20, 112, 90, .55); outline-offset: 2px; }
+.contact-dialog-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.contact-dialog .chat-panel {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.contact-dialog .chat-header { background: #fff; }
+.contact-dialog .contact-notice {
+  position: absolute;
+  z-index: 5;
+  bottom: 82px;
+}
+
 .support-launcher {
   appearance: none;
   position: fixed;
@@ -2472,6 +2566,15 @@ body.is-custom-form-open { overflow: hidden; }
 }
 
 @media (max-width: 760px) {
+  .contact-dialog { padding: 0; }
+  .contact-dialog-panel {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    border: 0;
+    border-radius: 0;
+  }
+  .contact-dialog-head { padding: 6px 8px 6px 16px; }
   .custom-form-dialog { padding: 0; }
   .custom-form-modal {
     width: 100%;

@@ -1,7 +1,7 @@
 /**
  * package-matrix.test.cjs — 钉住 GitHub Actions 桌面发行矩阵。
  *
- * 发行口径：19 个模式专包 + 1 个全模式包 × Windows + macOS 两平台。
+ * 发行口径：20 个模式专包 + 1 个全模式包 × Windows + macOS 两平台。
  * 每个 matrix job 只打一个 target，全部 authMode=multi，不产 guest 包。
  */
 const test = require('node:test');
@@ -47,7 +47,7 @@ test('普通开发分支 push 不再触发三套重型 workflow', () => {
   assert.match(mobileOn, /tags:\s*\n\s*-\s*['"]?v\*/);
 });
 
-test('发行矩阵由 prepare 输出：19 个模式专包 + all × Windows + macOS 两平台', () => {
+test('发行矩阵由 prepare 输出：20 个模式专包 + all × Windows + macOS 两平台', () => {
   const prepare = jobBlock('prepare');
   const allLine = /ALL_TARGETS="([^"]+)"/.exec(prepare);
   assert.ok(allLine, 'prepare 必须声明 ALL_TARGETS');

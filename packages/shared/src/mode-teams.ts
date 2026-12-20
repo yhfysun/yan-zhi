@@ -152,6 +152,12 @@ export const BUILTIN_MODE_TEAMS: Readonly<Record<string, ModeTeamDefinition>> = 
     primaryAgentId: 'a_default_assistant',
     members: [
       role('a_builtin_data_agent', '数据分析', '表格分析、指标拆解与数据报告。', 90),
+      role(
+        'a_builtin_knowledge_manager',
+        '知识管理',
+        '检索知识库并基于原文回答；用户明确要求时把回答、文章或资料沉淀回知识库。',
+        88,
+      ),
       role('a_builtin_page_agent', '网页调研与操作', '检索、核实资料并在授权范围内操作页面。', 85),
       role('a_builtin_rpa_builder', '流程自动化', '把重复操作沉淀成可运行、可复用的自动化脚本。', 70),
       role('a_builtin_design_agent', '设计创意', '海报、品牌视觉、版式和创意物料。', 60),

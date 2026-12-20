@@ -8,7 +8,7 @@ import {
   PLAN_VIEW,
   STAIRCASE,
   TITLE_BLOCK_RECT,
-  doorSymbol,
+  doorSymbols,
   furnitureFootprint,
   openingSpan,
   roomAreaLabel,
@@ -199,9 +199,10 @@ function planEntities(floor: DesignFloor, furniture: PlanFurniture[]): DxfEntity
           entities.push({ type: 'line', layer: 'DOOR-WINDOW', x1: line.a[0], y1: line.a[1], x2: line.b[0], y2: line.b[1] });
         }
       } else if (opening.kind === 'door') {
-        const symbol = doorSymbol(wall, opening);
-        entities.push({ type: 'line', layer: 'DOOR-WINDOW', x1: symbol.hinge[0], y1: symbol.hinge[1], x2: symbol.leafEnd[0], y2: symbol.leafEnd[1] });
-        entities.push({ type: 'arc', layer: 'DOOR-WINDOW', ...symbol.arc });
+        for (const symbol of doorSymbols(wall, opening)) {
+          entities.push({ type: 'line', layer: 'DOOR-WINDOW', x1: symbol.hinge[0], y1: symbol.hinge[1], x2: symbol.leafEnd[0], y2: symbol.leafEnd[1] });
+          entities.push({ type: 'arc', layer: 'DOOR-WINDOW', ...symbol.arc });
+        }
       }
     }
   }

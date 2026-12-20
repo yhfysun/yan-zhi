@@ -3,7 +3,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createDesignExpressionJob } from '@yan-zhi/shared';
 import {
+  loadDesignLineArtDraft,
   loadDesignExpressionJobs,
+  saveDesignLineArtDraft,
   saveDesignExpressionJobs,
   upsertDesignExpressionJob,
 } from './designStudioExpressionStore';
@@ -50,5 +52,13 @@ describe('designStudioExpressionStore', () => {
     expect(updated).toHaveLength(30);
     expect(updated.filter((job) => job.id === saved[0].id)).toHaveLength(1);
     expect(updated[0].title).toBe('updated');
+  });
+
+  it('工程线稿草稿按项目、楼层、模式与 revision 绑定，切换后不串图', () => {
+    const signature = { mode: 'elevation', floor: 'floor1', face: 'south', revision: 7 };
+    saveDesignLineArtDraft('p1', signature, '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    expect(loadDesignLineArtDraft('p1', signature)).toContain('<svg');
+    expect(loadDesignLineArtDraft('p1', { ...signature, revision: 8 })).toBe('');
+    expect(loadDesignLineArtDraft('p2', signature)).toBe('');
   });
 });

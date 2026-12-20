@@ -60,17 +60,21 @@ describe('轻量壳：打包入口', () => {
     assert.match(SHELL_YML, /^\s*-\s*shell-dist\/\*\*\/\*\s*$/m, '壳包应只携带远控辅助页');
   });
 
-  test('★ 网络壳使用独立身份配置，不能继承上一次完整版的 edition.json', () => {
+  test('★ 网络壳使用单一客户端身份（与完整版同键），不能继承上一次完整版的 edition.json', () => {
     const buildShell = fs.readFileSync(BUILD_SHELL, 'utf8');
     assert.match(SHELL_YML, /^\s*-\s*edition\.json\s*$/m);
     assert.match(buildShell, /activateShellEdition\(\)/);
     assert.match(buildShell, /restoreEditionFile\(\)/);
     assert.match(buildShell, /process\.on\('exit', restoreEditionFile\)/);
-    assert.strictEqual(SHELL_EDITION.identity.productName, 'yan-zhi-network');
-    assert.strictEqual(SHELL_EDITION.identity.appId, 'com.yanzhi.network');
-    assert.strictEqual(SHELL_EDITION.identity.userDataName, 'yan-zhi-network');
+    // 2026-12-20 统一为单一客户端：网络壳与完整版共用 yan-zhi / com.yanzhi.desktop 安装身份，
+    // 装网络壳覆盖完整版、共享 %APPDATA%\yan-zhi。shell.yml 与 edition.shell.json 必须同键。
+    assert.match(SHELL_YML, /^appId:\s*com\.yanzhi\.desktop\s*$/m);
+    assert.match(SHELL_YML, /^productName:\s*yan-zhi\s*$/m);
+    assert.strictEqual(SHELL_EDITION.identity.productName, 'yan-zhi');
+    assert.strictEqual(SHELL_EDITION.identity.appId, 'com.yanzhi.desktop');
+    assert.strictEqual(SHELL_EDITION.identity.userDataName, 'yan-zhi');
     assert.strictEqual(SHELL_EDITION.identity.modePackage, false);
-    assert.strictEqual(SHELL_EDITION.identity.allowLegacyMigration, false);
+    assert.strictEqual(SHELL_EDITION.identity.allowLegacyMigration, true);
   });
 
   test('★ 壳打包跳过模式包身份与后端插件链路，after-pack 也只校验带后端的包', () => {

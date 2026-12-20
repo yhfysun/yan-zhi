@@ -17,6 +17,7 @@ describe('智造设计表达任务', () => {
       promptTask: 'render-3d',
       promptConfig: { presetId: 'modern-villa', fidelity: 'strict' },
       compiledPrompt: 'prompt',
+      sourceSvg: '<svg xmlns="http://www.w3.org/2000/svg"><line x1="0" y1="0" x2="10" y2="10"/></svg>',
       provider: 'gpt-image-2',
       status: 'done',
       artifacts: [{ name: '效果图.png', url: '/x.png', mimeType: 'image/png' }],
@@ -26,6 +27,7 @@ describe('智造设计表达任务', () => {
     expect(job.title).toBe('南立面黄昏');
     expect(job.createdAt).toBe('2026-12-19T08:00:00.000Z');
     expect(job.artifacts[0].url).toBe('/x.png');
+    expect(job.sourceSvg).toContain('<line');
     expect(designExpressionKindLabel('prompt-pack')).toBe('提示词包');
   });
 

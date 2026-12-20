@@ -19,7 +19,7 @@
 const fs = require('fs');
 const path = require('path');
 const { readCatalog, parseModesArg, resolveModes } = require('../../../scripts/lib/mode-build.cjs');
-const { resolveModePackagePlan, uuidV5 } = require('../../../scripts/lib/mode-package.cjs');
+const { resolveModePackagePlan } = require('../../../scripts/lib/mode-package.cjs');
 const { artifactSuffixFor, resolvePresetLicenseEdition } = require('./lib/pack-helpers.cjs');
 const {
   loadCatalog: loadPluginCatalog,
@@ -47,8 +47,11 @@ if (AUTH_MODE !== 'guest' && AUTH_MODE !== 'multi') {
 const PRODUCT_MODE = String(process.env.YZ_PRODUCT_MODE || 'enterprise').trim().toLowerCase() === 'personal'
   ? 'personal'
   : 'enterprise';
-const DESKTOP_FLAVOR = String(process.env.YZ_DESKTOP_FLAVOR || '').trim().toLowerCase();
-const LOCAL_ENTERPRISE_SUFFIX = String(process.env.YZ_ARTIFACT_SUFFIX || '').trim() === '-local-enterprise';
+// ★ 2026-12-20 统一为单一客户端：personal / enterprise 不再 mint 各自独立的应用身份
+//   （旧实现会把 productName/appId/userData 拆成 yan-zhi-personal / yan-zhi-local-enterprise，
+//    导致「一台机器装出多个言智、各存各的数据、装企业版顶不掉个人版」）。
+//   现在它们只作为**运行期配置**写进 edition.json 的 productMode / authMode，安装包共用
+//   com.yanzhi.desktop + yan-zhi + %APPDATA%\yan-zhi；区分仅体现在下载文件名（YZ_LOCAL_FLAVOR）。
 
 const edition = process.argv[2];
 if (!EDITIONS.includes(edition)) {
@@ -174,51 +177,9 @@ try {
 }
 
 const outPath = path.join(__dirname, '..', 'edition.json');
-const personalIdentity = PRODUCT_MODE === 'personal' && !modePackagePlan
-  ? {
-      target: 'personal',
-      mode: null,
-      label: '本地个人版',
-      displayName: '言智·本地个人版',
-      productName: 'yan-zhi-personal',
-      appId: 'com.yanzhi.local.personal',
-      guid: uuidV5('com.yanzhi.local.personal'),
-      executableName: 'yan-zhi-personal',
-      userDataName: 'yan-zhi-personal',
-      sharedDataName: 'yan-zhi-personal',
-      apiPort: 3003,
-      shortcutName: '言智·本地个人版',
-      firewallRuleName: 'yan-zhi-backend-personal',
-      modePackage: true,
-      allowLegacyMigration: false,
-      skipPluginFrontend: false,
-    }
-  : null;
-const enterpriseIdentity = PRODUCT_MODE === 'enterprise'
-  && !modePackagePlan
-  && (DESKTOP_FLAVOR === 'enterprise' || LOCAL_ENTERPRISE_SUFFIX)
-  ? {
-      target: 'local-enterprise',
-      mode: null,
-      label: '本地企业版',
-      displayName: '言智·本地企业版',
-      productName: 'yan-zhi-local-enterprise',
-      appId: 'com.yanzhi.local.enterprise',
-      guid: uuidV5('com.yanzhi.local.enterprise'),
-      executableName: 'yan-zhi-local-enterprise',
-      userDataName: 'yan-zhi-local-enterprise',
-      sharedDataName: 'yan-zhi-local-enterprise',
-      apiPort: 3002,
-      shortcutName: '言智·本地企业版',
-      firewallRuleName: 'yan-zhi-backend-local-enterprise',
-      modePackage: true,
-      allowLegacyMigration: false,
-      skipPluginFrontend: false,
-    }
-  : null;
-const packageIdentity = modePackagePlan
-  ? modePackagePlan.identity
-  : personalIdentity || enterpriseIdentity;
+// personal / enterprise 不再 mint 独立应用身份（见上方注释），统一回退到 LEGACY 单客户端身份
+// com.yanzhi.desktop / yan-zhi / %APPDATA%\yan-zhi；只有显式的模式专包才带自己的 identity。
+const packageIdentity = modePackagePlan ? modePackagePlan.identity : null;
 const payload = {
   edition,
   /** 预置授权码档位（可被 YZ_DEFAULT_LICENSE 整码覆盖，见 apps/server/src/license.ts）。 */

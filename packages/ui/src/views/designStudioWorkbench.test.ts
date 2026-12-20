@@ -23,19 +23,19 @@ describe('智造设计独立模式', () => {
     expect(modeGroups).toContain("'design-studio'");
   });
 
-  it('工作台覆盖空间与机械双域，并明确评审边界', () => {
+  it('工作台聚焦住宅建筑设计，并明确评审边界', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const model = read('../components/design-studio/designStudioModel.ts');
 
     expect(source).toContain('智造设计');
+    expect(source).toContain('住宅建筑设计');
+    expect(source).not.toContain('机械设计');
+    expect(source).not.toContain('<MechanicalDrawing');
+    expect(source).toContain("domain: 'architecture'");
     expect(model).toContain('建筑空间');
-    expect(model).toContain('室内设计');
-    expect(model).toContain('结构系统');
-    expect(model).toContain('机械设计');
     expect(source).toContain('演示模型');
     expect(source).toContain('非施工依据');
-    expect(source).toContain('AI 设计师');
-    expect(source).toContain('AI 工程师');
+    expect(source).toContain('DesignStudioAssistant');
   });
 
   it('AI 修改先审阅再写入，不接受直接覆盖', () => {
@@ -49,17 +49,15 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('revision');
   });
 
-  it('提供真实可用的平面 SVG、机械 SVG、PNG 与项目快照导出', () => {
+  it('提供真实可用的住宅图纸、PNG 与项目快照导出', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const model = read('../components/design-studio/designStudioModel.ts');
 
     expect(source).toContain('downloadPlanSvg');
-    expect(source).toContain('downloadMechanicalSvg');
     expect(source).toContain('capturePng');
     expect(source).toContain('downloadProjectSnapshot');
     expect(model).toContain('buildProjectSnapshot');
     expect(model).toContain('createPlanSvg');
-    expect(model).toContain('createMechanicalSvg');
   });
 
   it('二维平面可缩放查看，并能据此生成基础三维模型', () => {
@@ -78,6 +76,19 @@ describe('智造设计独立模式', () => {
     expect(plan).toContain('stretchPlanToOutline');
     expect(plan).toContain('plan-outline-handle');
     expect(plan).toContain('startOutlineResize');
+    expect(plan).toContain('EditableLineArt');
+    expect(plan).toContain('startWallDrag');
+    expect(plan).toContain('startOpeningDrag');
+    expect(plan).toContain('moveOpeningTo');
+    expect(plan).toContain("emit('edit-request', 'wall')");
+    expect(source).toContain('onWorkspaceKeydown');
+    expect(source).toContain("key === 'z'");
+    expect(source).toContain('historyStateKey');
+    expect(source).toContain('function resetHistory');
+    expect(source).toContain('function commitEdit');
+    expect(source).toContain('history.value.slice(0, -1)');
+    expect(source).toContain('patchWallCenter');
+    expect(source).toContain('patchOpeningCenter');
   });
 
   it('基地、院子与环境上下文参与检查器并进入项目快照', () => {
@@ -140,7 +151,7 @@ describe('智造设计独立模式', () => {
     const zones = read('../components/design-studio/DesignStudioSiteZonesEditor.vue');
 
     expect(panel).toContain('<DesignStudioSiteOutlineEditor');
-    expect(source).toContain('onBeforeSiteChange');
+    expect(source).toContain('@site-changed="onSiteChanged"');
     expect(source).toContain('onSiteChanged');
     expect(editor).toContain('加顶点');
     expect(editor).toContain('startDrag');
@@ -171,6 +182,27 @@ describe('智造设计独立模式', () => {
     expect(scene).toContain('window.requestAnimationFrame');
   });
 
+  it('三维楼层、楼板和坡屋顶从真实墙网与层高派生，不再拼硬编码悬浮盒', () => {
+    const workbench = read('./DesignStudioWorkbench.vue');
+    const scene = read('../components/design-studio/DesignStudioScene.vue');
+
+    expect(workbench).toContain('preset: activePresetName()');
+    expect(workbench).toContain('function resolveWorkspacePreset');
+    expect(workbench).toContain("firstFloorWalls.some((wall) => wall.id.startsWith('cy-'))");
+    expect(workbench).toContain('preset: saved.preset ===');
+    expect(scene).toContain('walkBaseOf(floorId) - 0.09');
+    expect(scene).toContain('const singleFloor = allFloorIds().includes(props.presentation)');
+    expect(scene).toContain('const topWalledFloor');
+    expect(scene).toContain('const eaveY = walkBaseOf(topWalledFloor)');
+    expect(scene).toContain('const roofRise = Math.min(1.75');
+    expect(scene).toContain('flatRoof.userData.kind = \'roof\'');
+    expect(scene).toContain('allFloorIds().includes(props.presentation)');
+    expect(scene).toContain('const singleFloorView = allFloorIds().includes(props.presentation)');
+    expect(scene).not.toContain('const roofRidgeY = 5.95');
+    expect(scene).not.toContain('const slabY = 3.14');
+    expect(scene).not.toContain('const railingY = 3.23');
+  });
+
   it('B3 家具库：模板目录 + 放置/删除处理器 + 场景增量同步', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const scene = read('../components/design-studio/DesignStudioScene.vue');
@@ -187,6 +219,18 @@ describe('智造设计独立模式', () => {
     // 场景 refreshFurniture 支持增量：新增建组 / 删除清理
     expect(scene).toContain('已删除的家具：清理组与拾取注册');
     expect(scene).toContain('家具库放置');
+  });
+
+  it('三维视口双击对象进入检查器编辑，家具选择不被静态对象表拦截', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const scene = read('../components/design-studio/DesignStudioScene.vue');
+
+    expect(scene).toContain('function onDoubleClick');
+    expect(scene).toContain("emit('edit-request', id)");
+    expect(scene).toContain('focusObject(hit)');
+    expect(source).toContain('@edit-request="onSceneEditRequest"');
+    expect(source).toContain('const furniture = findFurnitureItem(objectId)');
+    expect(source).toContain('rightTab.value = \'inspector\'');
   });
 
   it('B5 资产化：GLTF 家具管道 + 软体细节 + 光照升级', () => {
@@ -259,19 +303,49 @@ describe('智造设计独立模式', () => {
     expect(sceneFloors).toContain('roofCapForFloor');
   });
 
-  it('机械域使用独立工程图组件，不把演示网格冒充 CAD 实体', () => {
+  it('机械设计不混入住宅智造设计工作台，右侧按任务拆分', () => {
     const source = read('./DesignStudioWorkbench.vue');
-    const drawing = read('../components/design-studio/MechanicalDrawing.vue');
 
-    expect(source).toContain('<MechanicalDrawing');
-    expect(drawing).toContain('工程图');
-    expect(drawing).toContain('演示数据');
-    expect(drawing).toContain('不得用于制造');
+    expect(source).not.toContain('机械工程图 SVG');
+    expect(source).not.toContain('机械零件 DXF');
+    expect(source).not.toContain('v-for="domain in DESIGN_DOMAINS"');
+    expect(source).toContain('rightTab === \'layout\'');
+    expect(source).toContain('rightTab === \'site\'');
+    expect(source).toContain('rightTab === \'quality\'');
+    expect(source).toContain('rightTab === \'assistant\'');
+    expect(source).toContain('selectTreeItem(item)');
   });
 
-  it('P0 表达分层：方案/表达/交付独立，旧“线稿转照片级”弹窗已退出工作台', () => {
+  it('楼层切换同步选中当前层房间，动态房间选择与 2D 使用同一 ID', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+
+    expect(source).toContain('planWalls(floor.id).length > 0 || floor.id === state.floor');
+    expect(source).toContain('function applyFloorContext');
+    expect(source).toContain('planRoomPolygons(floor)[0]');
+    expect(source).toContain('state.selectedObjectId = planRoom.roomId');
+    expect(source).toContain('name: roomDisplayName(room.roomId, room.name)');
+    expect(source).toContain('selectPlanRoom(roomId)');
+    expect(source).toContain("rightTab.value = 'inspector'");
+  });
+
+  it('布局交互：左右面板可收起恢复、窄屏抽屉锚定工作区、空选择有明确引导', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+
+    expect(source).toContain("'is-tree-collapsed': !leftOpen");
+    expect(source).toContain("'is-inspector-collapsed': !rightOpen");
+    expect(source).toContain(':aria-expanded="leftOpen"');
+    expect(source).toContain(':aria-expanded="rightOpen"');
+    expect(source).toContain('function onViewportResize');
+    expect(source).toContain('grid-template-columns: var(--ds-tree-width) minmax(0, 1fr) var(--ds-right-width)');
+    expect(source).toContain('position: relative;');
+    expect(source).toContain('ds-empty-inspector');
+    expect(source).toContain('未选择对象');
+  });
+
+  it('P0 提示词收口：表达阶段只保留提示词 JSON，不再摆放三个空壳入口', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const expression = read('../components/design-studio/DesignStudioExpressionCenter.vue');
+    const promptStudio = read('../components/design-studio/PromptJsonStudio.vue');
     const lineArt = read('../components/design-studio/designStudioLineArtExport.ts');
 
     expect(source).toContain('DesignStudioExpressionCenter');
@@ -282,10 +356,18 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('captureExpressionViewport');
     expect(source).not.toContain('AI 效果图 · 线稿转照片级');
     expect(source).not.toContain('aiRenderOpen');
-    expect(expression).toContain('工程线稿');
-    expect(expression).toContain('风格化 2D');
-    expect(expression).toContain('3D 效果图');
-    expect(expression).toContain('提示词包');
+    expect(expression).toContain('提示词 JSON');
+    expect(source).toContain('提示词 JSON');
+    expect(expression).toContain("initialKind: 'prompt-pack'");
+    expect(expression).not.toContain("label: '工程线稿'");
+    expect(expression).not.toContain("label: '风格化 2D'");
+    expect(expression).not.toContain("label: '3D 效果图'");
+    expect(expression).toContain('display: none;');
+    expect(promptStudio).toContain('class="ps-topbar"');
+    expect(promptStudio).not.toContain('class="ps-head"');
+    expect(source).not.toContain("openExpression('line-art')");
+    expect(source).not.toContain("openExpression('stylized-2d')");
+    expect(source).not.toContain("openExpression('render-3d')");
     expect(expression).toContain('buildDesignPromptPack');
     expect(expression).toContain('inferDesignPromptDraft');
     expect(expression).toContain('从需求匹配设置');

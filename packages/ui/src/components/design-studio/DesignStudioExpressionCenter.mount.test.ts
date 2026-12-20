@@ -34,43 +34,24 @@ async function mountCenter() {
   return host;
 }
 
-function clickButton(root: HTMLElement, text: string): void {
-  const button = Array.from(root.querySelectorAll('button')).find((item) => item.textContent?.includes(text));
-  expect(button, `找不到按钮：${text}`).toBeTruthy();
-  button!.click();
-}
-
 describe('DesignStudioExpressionCenter', () => {
-  it('展示四个表达出口，切换提示词包后可生成并复制', async () => {
+  it('只保留完整的提示词 JSON 工作台，不再展示三个未闭环入口', async () => {
     const root = await mountCenter();
-    expect(root.textContent).toContain('表达中心');
-    expect(root.textContent).toContain('工程线稿');
-    expect(root.textContent).toContain('风格化 2D');
-    expect(root.textContent).toContain('3D 效果图');
-    expect(root.textContent).toContain('提示词包');
-
-    clickButton(root, '提示词包');
-    await nextTick();
-    expect(root.textContent).toContain('复制给外部模型');
-    expect(root.textContent).toContain('生成并复制提示词');
-    expect(root.textContent).toContain('绑定 rev 7');
-    const promptBox = root.querySelector<HTMLTextAreaElement>('.expr-prompt-box');
-    expect(promptBox).toBeTruthy();
-    promptBox!.value = '用户手工编辑后的最终提示词';
-    promptBox!.dispatchEvent(new Event('input', { bubbles: true }));
-    await nextTick();
-    expect(root.textContent).toContain('已进入手工编辑模式');
-    expect(promptBox!.value).toBe('用户手工编辑后的最终提示词');
+    expect(root.textContent).toContain('提示词 JSON');
+    expect(root.textContent).toContain('家装设计');
+    expect(root.textContent).not.toContain('工程线稿');
+    expect(root.textContent).not.toContain('风格化 2D');
+    expect(root.textContent).not.toContain('3D 效果图');
+    expect(root.querySelector('.ps-topbar')).toBeTruthy();
+    expect(root.querySelector('.ps-reset')).toBeTruthy();
+    expect(root.querySelectorAll('.ps-preview-images img')).toHaveLength(2);
+    expect(root.querySelector('.ps-json-preview')).toBeTruthy();
+    expect(root.querySelector('.expr-svg-preview')).toBeNull();
   });
 
-  it('工程线稿模式提供确定性 SVG/PNG 与两类生图基准入口', async () => {
+  it('旧的初始类型参数不会再把用户带到已下线的入口', async () => {
     const root = await mountCenter();
-    clickButton(root, '工程线稿');
-    await nextTick();
-    expect(root.textContent).toContain('导出 SVG');
-    expect(root.textContent).toContain('导出 PNG');
-    expect(root.textContent).toContain('作为 3D 效果图基准');
-    expect(root.textContent).toContain('作为风格化 2D 基准');
-    expect(root.querySelector('.expr-svg-preview svg')).toBeTruthy();
+    expect(root.querySelector('.prompt-studio')).toBeTruthy();
+    expect(root.querySelectorAll('.expr-kinds button')).toHaveLength(1);
   });
 });
