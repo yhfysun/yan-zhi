@@ -7443,8 +7443,43 @@ function updateDownloadProgress(rec, receivedBytes, totalBytes, now = Date.now()
     rec.speedBps = 0;
     rec.etaMs = null;
   }
+  updateTaskbarProgress();
   return rec;
 }
+
+// ===TASKBAR-PROGRESS-START=== browser-taskbar-progress.test.cjs 经此哨兵抽取真实代码
+// 任务栏进度条（对标 Chrome/WorkBuddy）：下载进度画在 Windows 任务栏图标上。
+// 收口：updateDownloadProgress 是下载进度状态变更的唯一出口
+// （started/updated/done/pause/resume/cancel 全部经此），任务栏同步挂在这里即可全量生效。
+// 聚合口径：全部进行中下载按字节加权；任一总量未知 → indeterminate；全部暂停 → paused；
+// 没有进行中下载 → -1 清除。手动下载（非 Agent 活动窗口）不建记录 ⇒ 不计入（与下载记录口径一致）。
+let taskbarProgressKey = '';
+function updateTaskbarProgress() {
+  try {
+    if (!mainWindow || mainWindow.isDestroyed() || typeof mainWindow.setProgressBar !== 'function') return;
+    const active = downloadRecords.filter((r) => r.state === 'progressing');
+    let value = -1;
+    let mode = '';
+    if (active.length > 0) {
+      const known = active.filter((r) => Number(r.totalBytes) > 0);
+      if (known.length < active.length) {
+        value = 2; // Electron：值 >1 在 Windows 任务栏上显示为 indeterminate（流动条）
+        mode = 'indeterminate';
+      } else {
+        const doneBytes = known.reduce((sum, r) => sum + (Number(r.bytes) || 0), 0);
+        const totalBytes = known.reduce((sum, r) => sum + (Number(r.totalBytes) || 0), 0);
+        value = totalBytes > 0 ? Math.max(0, Math.min(1, doneBytes / totalBytes)) : 2;
+        mode = value === 2 ? 'indeterminate' : (active.every((r) => r.paused) ? 'paused' : '');
+      }
+    }
+    // 'updated' 事件高频触发：值按 1% 量化 + mode 一起去重，状态没变不重复调原生 API。
+    const key = `${mode}:${value >= 0 && value <= 1 ? Math.round(value * 100) : value}`;
+    if (key === taskbarProgressKey) return;
+    taskbarProgressKey = key;
+    mainWindow.setProgressBar(value, mode ? { mode } : undefined);
+  } catch { /* 任务栏能力不可用（无窗口/旧 Electron）时静默，不影响下载 */ }
+}
+// ===TASKBAR-PROGRESS-END===
 
 function suggestedNextCheckMs(status, rec) {
   if (status === 'no_download') return 2000;
