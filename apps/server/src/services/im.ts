@@ -1,4 +1,5 @@
 import { v4 as uuid } from 'uuid';
+import { normalizeAskOptions } from '@yan-zhi/shared';
 import { basename } from 'node:path';
 import { stat } from 'node:fs/promises';
 import { db } from '../db.js';
@@ -1153,8 +1154,9 @@ function renderApprovalPrompt(kind: ImApprovalKind, payload: Record<string, any>
     ].filter(Boolean).join('\n');
   }
   if (kind === 'ask_user') {
-    const options = (Array.isArray(payload.options) ? payload.options : [])
-      .map((option: unknown, index: number) => `${index + 1}. ${String(option)}`)
+    const opts = normalizeAskOptions(payload.options) || [];
+    const options = opts
+      .map((option, index) => `${index + 1}. ${option}`)
       .join('\n');
     return [
       '【需要你的回答】',
@@ -1184,7 +1186,10 @@ function watchImTaskInteractions(
             title: String(raw.args?.title || '用户确认'),
             state: {
               title: String(raw.args?.title || '用户确认'),
-              pages: Array.isArray(raw.args?.pages) ? raw.args.pages : [],
+              pages: (Array.isArray(raw.args?.pages) ? raw.args.pages : []).map((pg: any) => ({
+                ...pg,
+                options: normalizeAskOptions(pg?.options),
+              })),
               index: 0,
               answers: [],
             },

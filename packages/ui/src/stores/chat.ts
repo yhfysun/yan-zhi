@@ -14,7 +14,7 @@ import {
 } from '@yan-zhi/core/db/conversation-source';
 import { resolveToolPath } from '@yan-zhi/core/tool/builtin/fs-walk';
 import { computePageStateSignature } from '@yan-zhi/core/tool/builtin/browser/page-state';
-import { uid } from '@yan-zhi/shared/utils';
+import { uid, normalizeAskOptions } from '@yan-zhi/shared/utils';
 import { PAGE_AGENT_ID } from '@yan-zhi/shared/page-agent';
 import { isPhoneUseToolName } from '@yan-zhi/shared/phone-use';
 import { useMcpStore } from './mcp';
@@ -3200,9 +3200,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
           askSignal?.addEventListener('abort', onAskAbort);
           questionPending.setFor(askConvId, {
             question: q,
-            options: Array.isArray((args as Record<string, unknown>).options)
-              ? ((args as Record<string, unknown>).options as unknown[]).map(String)
-              : undefined,
+            options: normalizeAskOptions((args as Record<string, unknown>).options),
             multiSelect: !!(args as Record<string, unknown>).multiSelect,
             allowSupplement: (args as Record<string, unknown>).allowSupplement !== false,
             resolve: (answer: string, supplement?: string) => {
@@ -3226,7 +3224,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
           return {
             question,
             description: p.description != null ? String(p.description) : undefined,
-            options: Array.isArray(p.options) ? p.options.map(String) : undefined,
+            options: normalizeAskOptions(p.options),
             multiSelect: !!p.multiSelect,
             allowText: p.allowText !== false,
             allowSupplement: p.allowSupplement !== false,

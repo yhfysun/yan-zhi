@@ -208,3 +208,5 @@ export * from './couplet';
 
 // 格律评分（自拟对句/写诗绝句）—— 两端共用唯一实现，pinyin-pro 取声调/韵母。
 export * from './scansion';
+
+export { normalizeAskOptions } from './ask-options';
