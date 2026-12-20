@@ -19,7 +19,9 @@ setPlatformAdapter({
   llmProxyBase: '/api/llm',
 });
 
-const app = createApp(DesignStudioWorkbench);
+const params = new URLSearchParams(window.location.search);
+const liteAssets = params.get('assets') !== 'full';
+const app = createApp(DesignStudioWorkbench, { liteAssets });
 for (const [key, component] of Object.entries(Icons)) {
   app.component(key, component as any);
 }

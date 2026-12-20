@@ -162,11 +162,13 @@ const props = withDefaults(defineProps<{
   roomId?: string;
   quality?: 'realtime' | 'realistic' | 'photo';
   paused?: boolean;
+  liteAssets?: boolean;
 }>(), {
   selectedObjectId: 'sofa-linen',
   roomId: 'living',
   quality: 'realistic',
   paused: false,
+  liteAssets: false,
 });
 
 const emit = defineEmits<{
@@ -406,6 +408,7 @@ const gltfCache = new Map<string, THREE.Object3D | 'loading' | 'failed'>();
 const gltfWaiters = new Map<string, Array<() => void>>();
 
 function ensureGltfSource(url: string, onReady: () => void): void {
+  if (props.liteAssets) return;
   const cached = gltfCache.get(url);
   if (cached && cached !== 'loading') {
     // failed 状态没有可挂载的模型，不再回调（回调方是定点挂载，重入会无限递归）
@@ -660,6 +663,22 @@ function texture(path: string, srgb = false, repeat = 1, onError?: () => void): 
   return map;
 }
 
+function liteFallbackColor(options: { color: number; diffuse: string }): number {
+  if (options.color !== 0xffffff) return options.color;
+  const path = options.diffuse.toLowerCase();
+  if (/grass|meadow|foliage/.test(path)) return 0x7f9b63;
+  if (/clay_roof|ceramic_roof|clay/.test(path)) return 0xb8735f;
+  if (/roof|grey_tile/.test(path)) return 0x8f8178;
+  if (/wood|oak/.test(path)) return 0xb88c63;
+  if (/brick/.test(path)) return 0xb07060;
+  if (/paving|concrete|terrazzo|slab/.test(path)) return 0xcac4b6;
+  if (/soil|mud/.test(path)) return 0x8d7159;
+  if (/linen|fabric|rug/.test(path)) return 0xd5c8b6;
+  if (/metal|asphalt/.test(path)) return 0x73797b;
+  if (/wall|tile/.test(path)) return 0xe8e2d8;
+  return 0xd5d0c5;
+}
+
 function pbrMaterial(options: {
   color: number;
   diffuse: string;
@@ -671,13 +690,14 @@ function pbrMaterial(options: {
 }): THREE.MeshStandardMaterial {
   const repeat = options.repeat || 1;
   const material = new THREE.MeshStandardMaterial({
-    color: options.color,
-    map: texture(options.diffuse, true, repeat, () => {
-      material.map = null;
-      material.needsUpdate = true;
-    }),
+    color: props.liteAssets ? liteFallbackColor(options) : options.color,
     roughness: options.roughness ?? 0.72,
     metalness: options.metalness ?? 0.02,
+  });
+  if (props.liteAssets) return material;
+  material.map = texture(options.diffuse, true, repeat, () => {
+    material.map = null;
+    material.needsUpdate = true;
   });
   if (options.normal) {
     material.normalMap = texture(options.normal, false, repeat, () => {
@@ -1818,7 +1838,7 @@ function refreshFurniture(materials: SceneMaterials): void {
       // GLTF 资产管道：有映射且模型就绪 → 挂模型、隐藏参数化替身；失败保持参数化
       // 注意：就绪回调只做定点挂载，不得重入 refreshFurniture（同步递归 → 栈溢出）
       const spec = furnitureModelSpec(item);
-      if (spec) {
+      if (spec && !props.liteAssets) {
         ensureGltfSource(spec.url, () => mountModelIntoEntry(entry, item, spec));
         mountModelIntoEntry(entry, item, spec);
       } else if (entry.partsGroup) {
@@ -2132,6 +2152,7 @@ function loadSofa(
     linen: THREE.Material;
   },
 ): void {
+  if (props.liteAssets) return;
   if (activePresetName() === 'courtyard' || (props.domain !== 'interior' && props.domain !== 'architecture')) return;
   loadingMessage.value = '载入 GLTF 家具';
   const loader = new GLTFLoader(loadingManager);
@@ -2170,6 +2191,7 @@ function loadSofa(
 }
 
 function loadFurnitureModels(): void {
+  if (props.liteAssets) return;
   if (activePresetName() === 'courtyard' || (props.domain !== 'interior' && props.domain !== 'architecture')) return;
   loadingMessage.value = '载入真实家具材质';
   const loader = new GLTFLoader(loadingManager);
@@ -2240,9 +2262,10 @@ function loadFurnitureModels(): void {
 
 function buildEnvironment(): void {
   if (!scene) return;
-  const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x786b55, 0.7);
+  const lite = props.liteAssets;
+  const hemi = new THREE.HemisphereLight(0xeaf4ff, 0x786b55, lite ? 1.05 : 0.7);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffefd8, 1.7);
+  const sun = new THREE.DirectionalLight(0xffefd8, lite ? 1.9 : 1.7);
   sun.position.set(-9, 15, 8);
   sun.castShadow = true;
   sun.shadow.mapSize.set(props.quality === 'photo' ? 2048 : 1024, props.quality === 'photo' ? 2048 : 1024);
@@ -2253,7 +2276,7 @@ function buildEnvironment(): void {
   sun.shadow.camera.top = 18;
   sun.shadow.camera.bottom = -18;
   scene.add(sun);
-  const fill = new THREE.DirectionalLight(0xbcd7ff, 0.5);
+  const fill = new THREE.DirectionalLight(0xbcd7ff, lite ? 0.65 : 0.5);
   fill.position.set(8, 7, -8);
   scene.add(fill);
   const warm = new THREE.PointLight(0xffc98b, 2.4, 6.5, 2);
@@ -2590,7 +2613,7 @@ function buildScene(): void {
     renderer.shadowMap.type = props.quality === 'photo' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 
     scene = new THREE.Scene();
-    scene.background = new THREE.Color(0xdde7e6);
+    scene.background = new THREE.Color(props.liteAssets ? 0xbcd2df : 0xdde7e6);
     camera = new THREE.PerspectiveCamera(38, 1, 0.08, 180);
     buildComposer();
 
@@ -2625,31 +2648,33 @@ function buildScene(): void {
     }
     buildEnvironment();
 
-    const hdriLoader = new HDRLoader(loadingManager);
-    hdriLoader.load(
-      assetUrl(
-        props.domain === 'interior'
-          ? 'hdri/belfast_sunset_puresky_1k.hdr'
-          : props.quality === 'realtime'
-            ? 'hdri/autumn_field_puresky_1k.hdr'
-            : 'hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr',
-      ),
-      (hdr) => {
-        if (!scene || disposed) return;
-        hdr.mapping = THREE.EquirectangularReflectionMapping;
-        scene.environment = hdr;
-        // ★ 天空 HDRI 本身高亮，此前 1.2~1.45 叠加强平行光导致「过曝离谱」；降到常规建筑可视化区间。
-        scene.environmentIntensity = props.quality === 'photo' ? 0.9 : 0.75;
-        // 实拍 HDRI 天空背景：比纯色渐变真实得多；虚化避免抢房子细节
-        scene.background = hdr;
-        scene.backgroundBlurriness = 0.34;
-        scene.backgroundIntensity = props.quality === 'photo' ? 0.62 : 0.5;
-      },
-      undefined,
-      () => {
-        showAssetStatus('HDRI 环境光不可用，已切换本地灯光');
-      },
-    );
+    if (!props.liteAssets) {
+      const hdriLoader = new HDRLoader(loadingManager);
+      hdriLoader.load(
+        assetUrl(
+          props.domain === 'interior'
+            ? 'hdri/belfast_sunset_puresky_1k.hdr'
+            : props.quality === 'realtime'
+              ? 'hdri/autumn_field_puresky_1k.hdr'
+              : 'hdri/kloofendal_48d_partly_cloudy_puresky_1k.hdr',
+        ),
+        (hdr) => {
+          if (!scene || disposed) return;
+          hdr.mapping = THREE.EquirectangularReflectionMapping;
+          scene.environment = hdr;
+          // ★ 天空 HDRI 本身高亮，此前 1.2~1.45 叠加强平行光导致「过曝离谱」；降到常规建筑可视化区间。
+          scene.environmentIntensity = props.quality === 'photo' ? 0.9 : 0.75;
+          // 实拍 HDRI 天空背景：比纯色渐变真实得多；虚化避免抢房子细节
+          scene.background = hdr;
+          scene.backgroundBlurriness = 0.34;
+          scene.backgroundIntensity = props.quality === 'photo' ? 0.62 : 0.5;
+        },
+        undefined,
+        () => {
+          showAssetStatus('HDRI 环境光不可用，已切换本地灯光');
+        },
+      );
+    }
 
     setupWalkControls(canvas);
     refreshFurniture(materials);
@@ -2660,7 +2685,7 @@ function buildScene(): void {
     window.requestAnimationFrame(() => {
       if (disposed || !renderer || !scene || !camera) return;
       renderFrame();
-      markSceneReady('场景已就绪 · PBR 材质与家具后台载入');
+      markSceneReady(props.liteAssets ? '场景已就绪 · 轻量着色' : '场景已就绪 · PBR 材质与家具后台载入');
     });
   } catch (error) {
     loading.value = false;

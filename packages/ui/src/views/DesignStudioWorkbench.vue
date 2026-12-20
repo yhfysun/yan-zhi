@@ -315,6 +315,7 @@
             :presentation="state.presentation"
             :floor="state.floor"
             :quality="state.quality"
+            :lite-assets="props.liteAssets"
             :paused="stage !== 'plan'"
             :selected-object-id="state.selectedObjectId"
             :room-id="state.roomId"
@@ -819,6 +820,7 @@
             :presentation="state.presentation"
             :floor="state.floor"
             :quality="state.quality"
+            :lite-assets="props.liteAssets"
             :selected-object-id="state.selectedObjectId"
             :room-id="state.roomId"
             @select="selectObject"
@@ -863,6 +865,7 @@
         :presentation="state.presentation"
         :floor="state.floor"
         :quality="state.quality"
+        :lite-assets="props.liteAssets"
         :selected-object-id="state.selectedObjectId"
         :room-id="state.roomId"
         @select="selectObject"
@@ -1187,6 +1190,12 @@ import DesignStudioAssets from '../components/design-studio/DesignStudioAssets.v
 import DesignStudioExpressionCenter from '../components/design-studio/DesignStudioExpressionCenter.vue';
 import type { DesignFloorplanRecord } from '@yan-zhi/shared';
 import { RESOLUTION_PRESETS } from '../components/design-studio/offlineRender';
+
+const props = withDefaults(defineProps<{
+  liteAssets?: boolean;
+}>(), {
+  liteAssets: false,
+});
 
 type SceneExpose = {
   capturePng: (width?: number, height?: number) => string;
