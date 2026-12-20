@@ -1,5 +1,7 @@
 // Ollama 本地模型服务：目录 / 已装模型 / 拉取 / 删除 / 测试
 // 供 REST 路由（/api/ollama-market）与 MCP api 工具共用同一份逻辑与拉取状态。
+import { inspectMachine, recommendTier, type TierResult } from './hardware-probe.js';
+
 const OLLAMA_BASE = process.env.OLLAMA_BASE || 'http://127.0.0.1:11434';
 
 interface CatalogItem {
@@ -31,6 +33,8 @@ const MODEL_CATALOG: CatalogItem[] = [
   { key: 'llama3.1:8b', tier: 'mid', displayName: 'Llama 3.1 8B', sizeHint: '~4.9 GB', params: '8B', recommended: true, desc: 'Meta Llama 3.1 8B，综合能力强', effect: '英文/代码/推理优秀', hardware: '内存 8GB+，可选 GPU' },
   { key: 'gemma2:9b', tier: 'mid', displayName: 'Gemma 2 9B', sizeHint: '~5.5 GB', params: '9B', recommended: false, desc: 'Google Gemma 2 9B', effect: '英文综合能力强', hardware: '内存 12GB+，可选 GPU' },
   { key: 'qwen3:8b', tier: 'mid', displayName: 'Qwen3 8B', sizeHint: '~5.0 GB', params: '8B', recommended: true, desc: '通义千问 3 代 8B', effect: '中文综合能力强，支持思考模式', hardware: '内存 12GB+，可选 GPU' },
+  { key: 'qwen2.5-coder:7b', tier: 'mid', displayName: 'Qwen2.5 Coder 7B', sizeHint: '~4.7 GB', params: '7B', recommended: true, desc: '通义千问代码专精 7B，本地写代码首选', effect: '代码补全/生成/调试/重构，业务脚本开发', hardware: '内存 16GB+，8GB+ 显存更佳' },
+  { key: 'qwen2.5-coder:1.5b', tier: 'low', displayName: 'Qwen2.5 Coder 1.5B', sizeHint: '~1.0 GB', params: '1.5B', recommended: true, desc: '通义千问代码专精 1.5B，低配本地写代码', effect: '轻量代码补全/简单脚本，无显卡可跑', hardware: '内存 4GB+，任意 CPU 可跑' },
   { key: 'deepseek-r1:7b', tier: 'mid', displayName: 'DeepSeek R1 7B', sizeHint: '~4.7 GB', params: '7B', recommended: true, desc: '深度求索 R1 推理模型 7B', effect: '数学/逻辑/代码推理强', hardware: '内存 8GB+，可选 GPU' },
   { key: 'deepseek-r1:8b', tier: 'mid', displayName: 'DeepSeek R1 8B', sizeHint: '~5.0 GB', params: '8B', recommended: false, desc: '深度求索 R1 推理模型 8B', effect: '推理能力强，基于 Llama3.1', hardware: '内存 12GB+，可选 GPU' },
   { key: 'glm4:9b', tier: 'mid', displayName: 'GLM-4 9B', sizeHint: '~5.5 GB', params: '9B', recommended: true, desc: '智谱 GLM-4 9B，中文能力强', effect: '中文对话/写作/推理全面', hardware: '内存 12GB+，可选 GPU' },
@@ -63,6 +67,37 @@ const MODEL_CATALOG: CatalogItem[] = [
 
 const pullStatus = new Map<string, { state: string; progress: number; message: string }>();
 
+/**
+ * 硬件推荐（2026-12-20）：按当前机器内存/显存给每个模型打「适配 / 不适配」标记。
+ * ★ 缓存 60s：listOllamaMarket 被前端频繁轮询，不能每次都 spawn nvidia-smi。
+ */
+let hardwareRecCache: { at: number; tier: TierResult; ramGb: number; vramGb: number } | null = null;
+async function hardwareRecommendation(): Promise<{ tier: TierResult; ramGb: number; vramGb: number }> {
+  const now = Date.now();
+  if (hardwareRecCache && now - hardwareRecCache.at < 60_000) return hardwareRecCache;
+  const machine = await inspectMachine();
+  const ramGb = Math.round((machine.totalMemoryBytes / (1024 ** 3)) * 10) / 10;
+  const vramGb = machine.gpu.vramGb;
+  const tier = recommendTier(machine, 'llm-code');
+  hardwareRecCache = { at: now, tier, ramGb, vramGb };
+  return hardwareRecCache;
+}
+
+/** 单个模型按硬件是否适配（tier 枚举 → 参数量上限）。 */
+function modelFitsHardware(ramGb: number, vramGb: number, params: string): { fits: boolean; hint: string } {
+  const m = /^(\d+(?:\.\d+)?)b$/i.exec(params.trim());
+  const b = m ? Number(m[1]) : 0;
+  if (!b) return { fits: true, hint: '' };
+  // 经验口径：CPU 推理约需参数量(B) × 1.2GB 内存；有独显则显存优先
+  const needed = b * 1.3;
+  const capacity = vramGb > 0 ? Math.max(vramGb, ramGb) : ramGb;
+  if (capacity >= needed) return { fits: true, hint: '' };
+  return {
+    fits: false,
+    hint: `本机${vramGb > 0 ? `显存 ${vramGb}GB` : `内存 ${ramGb}GB`}，跑 ${params} 偏吃力，建议更小模型或增加内存`,
+  };
+}
+
 async function fetchOllamaTags(): Promise<Array<{ name: string; size?: number }> | null> {
   try {
     const resp = await fetch(`${OLLAMA_BASE}/api/tags`);
@@ -89,12 +124,26 @@ export async function listOllamaMarket() {
     existingNames.add(m.name);
     if (m.name.endsWith(':latest')) existingNames.add(m.name.slice(0, -7));
   }
-  const items = MODEL_CATALOG.map((m) => ({
-    ...m,
-    onDisk: existingNames.has(m.key),
-    download: pullStatus.get(m.key) || null,
-  }));
-  return { items, existing: tags, ollamaAvailable, ollamaBaseUrl: OLLAMA_BASE };
+  const hw = await hardwareRecommendation();
+  const items = MODEL_CATALOG.map((m) => {
+    if (m.tier === 'embedding' || m.params === 'embed') {
+      return { ...m, onDisk: existingNames.has(m.key), download: pullStatus.get(m.key) || null, hardwareFit: null as null | { fits: boolean; hint: string } };
+    }
+    const fit = modelFitsHardware(hw.ramGb, hw.vramGb, m.params);
+    return {
+      ...m,
+      onDisk: existingNames.has(m.key),
+      download: pullStatus.get(m.key) || null,
+      hardwareFit: { fits: fit.fits && hw.tier.meets, hint: fit.hint },
+    };
+  });
+  return {
+    items,
+    existing: tags,
+    ollamaAvailable,
+    ollamaBaseUrl: OLLAMA_BASE,
+    hardware: { ramGb: hw.ramGb, vramGb: hw.vramGb, tier: hw.tier.tier, hint: hw.tier.suggestions.join('；') },
+  };
 }
 
 /** 当前拉取进度（用于工具侧查询） */

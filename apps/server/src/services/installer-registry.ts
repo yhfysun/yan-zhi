@@ -42,6 +42,12 @@ import { HF_MODEL_SOURCES } from '@yan-zhi/shared';
 // Python 按需装（2026-12-14）：解释器 npmmirror + 依赖 清华/阿里，见 services/python-ondemand.ts
 import { installPythonOnDemand, isPythonInstalledOnDemand, pythonOnDemandStamp } from './python-ondemand.js';
 import { pythonRuntimeHomeBase, getBundledPythonPath } from '@yan-zhi/core';
+// ComfyUI 本地生图/生视频（2026-12-20）：便携包一键装到用户目录，不含模型、不进发布包
+import {
+  installComfyuiPortable,
+  isComfyuiInstalled,
+  comfyuiTargetDir,
+} from './comfyui-install.js';
 
 /** 进度回调：文案 + 0~100（渠道 A 用于进度条，渠道 B 用于工具返回）。 */
 export type ProgressFn = (message: string, progress?: number) => void;
@@ -312,6 +318,36 @@ const pythonInstaller: Installer = {
   }),
 };
 
+// ───────────────────────────────────────────────────────────────────
+// ComfyUI 本地生图 / 生视频（2026-12-20）
+//
+// ★ 只装便携包到用户目录，**不含模型**（视频模型由独立下载任务/用户放置），
+//   **不进发布包**。安装前 hardware-probe 体检，不达标直接拒绝。
+//   双通道自动获得：LocalModelPanel 按钮 + install_resource 工具共用 install()。
+// ───────────────────────────────────────────────────────────────────
+const COMFYUI_PORTABLE_BYTES = 1_500_000_000; // 便携包约 1.5GB（不含模型）
+const comfyuiInstaller: Installer = {
+  id: 'comfyui',
+  title: 'ComfyUI 本地生图 / 生视频',
+  purpose: '在本机离线生图与生视频（图生视频用 Wan2.1-I2V-1.3B）；按需装到用户目录，不进安装包，视频模型另行放置',
+  bytes: () => COMFYUI_PORTABLE_BYTES,
+  sources: () => cnFirst(GITHUB_RELEASE_SOURCES),
+  targetDir: () => comfyuiTargetDir(),
+  eta: () => '约 3~10 分钟（便携包 ~1.5GB；视频模型另需约 10GB，另行下载）',
+  async isInstalled() {
+    return await isComfyuiInstalled();
+  },
+  async install(_variant, onProgress) {
+    const r = await installComfyuiPortable((msg, p) => onProgress(msg, p));
+    return { ok: r.ok, error: r.error, path: r.path, notes: r.notes };
+  },
+  progress: () => null,
+  manualHint: () => ({
+    dir: comfyuiTargetDir(),
+    text: '可从 https://github.com/comfyanonymous/ComfyUI 下载 Windows 便携包，解压到该目录；视频模型（Wan2.1-I2V-1.3B 全套约 10GB）放到 ComfyUI_windows_portable/ComfyUI/models/ 下对应子目录，启动后言智自动探测 8188',
+  }),
+};
+
 /**
  * ★ 注册表。key 即工具参数 `resource`。
  */
@@ -323,6 +359,7 @@ export const INSTALLERS: Record<string, Installer> = {
   'tts-pack': ttsPackInstaller,
   acestep: acestepInstaller,
   python: pythonInstaller,
+  comfyui: comfyuiInstaller,
 };
 
 /** 列资源清单（通道 A 的清单面板 + 通道 B 的 action=list 共用）。 */

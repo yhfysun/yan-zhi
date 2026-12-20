@@ -69,10 +69,14 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
         'z-image-turbo（快速低成本，写实人像/产品图）。' +
         '工具返回 {type, url, description} —— 界面已按 url 自动渲染图片预览，' +
         '因此正文里不要贴 JSON、不要贴本机绝对路径、不要复述「本机备份」，也不要重复附图；' +
-        '确实需要图文混排说明时才用 markdown ![](url) 引用，且同一张图最多出现一次。',
+        '确实需要图文混排说明时才用 markdown ![](url) 引用，且同一张图最多出现一次。' +
+        '★ 本地生成：传 engine="comfyui" 走用户本机 ComfyUI（离线、免费、不花云端额度），' +
+        '需本机已启动 ComfyUI 且有 checkpoint；工具会先体检硬件并明确提示是否满足，' +
+        '未安装可在设置→本地模型一键安装（不进安装包）。不传 engine 默认走云端。',
       inputSchema: {
         type: 'object',
         properties: {
+          engine: { type: 'string', enum: ['cloud', 'comfyui'], description: '生图通道：cloud=云端（默认）；comfyui=本机生成（离线免费，需本机已装并启动 ComfyUI）' },
           prompt: { type: 'string', description: '画面描述，越具体越好（主体+场景+风格+构图+光线+质量词）。传 stylePreset 时此字段只写补充要求，可留空' },
           stylePreset: { type: 'string', enum: ['modern-villa', 'chinese-courtyard'], description: '可选，建筑效果图出图预设：modern-villa（现代简约）/ chinese-courtyard（中式合院）。服务端自动拼完整提示词模板，prompt 只写补充要求即可' },
           model: { type: 'string', description: '生图模型：默认 agnes-image-2.5-flash；也可传其他平台的生图模型 id 或别名（先用 list_models 按 type=image 查询）。百炼（DashScope）平台推荐 qwen-image-3.0-pro / wan2.7-image-pro / wan2.7-image / z-image-turbo' },
@@ -94,10 +98,20 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
         '可选 firstFrame/lastFrame 传入首/尾帧参考图做图生视频/关键帧动画（平台 API 当前仅开放文生视频，' +
         '传入帧会得到明确的「暂未开放」提示，平台开放后自动生效）。' +
         '工具返回 {type, url, description} —— 界面会把视频折叠成一行文件名入口，正文只需一句话说明运镜与时长，' +
-        '不要贴 JSON、不要贴本机绝对路径。',
+        '不要贴 JSON、不要贴本机绝对路径。' +
+        '★ 本地图生视频：传 engine="comfyui" 走用户本机 ComfyUI（离线免费），此时 firstFrame 必填（先生图或给已有图片路径/URL）。' +
+        '本地支持两个模型：videoModel="wan1.3b"（Wan2.1-I2V-1.3B，效果更好，需 8GB+ 显存 + CLIP Vision）、' +
+        'videoModel="ltx2b"（LTX-Video 2B，速度快一个数量级、6GB 起可跑、不需要 CLIP Vision）。' +
+        '不传 videoModel 则自动按显存与本机已装模型选（低配走 LTX、高配走 Wan）；工具会先体检显存，不满足直接建议云端。' +
+        '不传 engine 默认走云端。',
       inputSchema: {
         type: 'object',
         properties: {
+          engine: { type: 'string', enum: ['cloud', 'comfyui'], description: '生视频通道：cloud=云端（默认）；comfyui=本机图生视频（需 firstFrame）' },
+          videoModel: { type: 'string', enum: ['auto', 'wan1.3b', 'ltx2b'], description: '本地图生视频模型（engine=comfyui 时）：auto=按显存与已装模型自动选；wan1.3b=效果好需8GB+显存+CLIP Vision；ltx2b=速度快6GB起可跑。默认 auto' },
+          videoStrength: { type: 'number', description: '可选（engine=comfyui），首帧锚定强度 0-1：1=完全锁死首帧（画面稳、运动全靠 prompt）；0.8 左右稍微放开（LTX 社区起点）；更低会首帧漂移/重绘。默认 LTX 用 1.0' },
+          videoCfg: { type: 'number', description: '可选（engine=comfyui），提示词遵循度：调高（如 3.5-4.0）运动响应更明显，过高出过饱和伪影。默认 LTX 3.0 / Wan 5.0' },
+          videoSteps: { type: 'number', description: '可选（engine=comfyui），采样步数：影响细节质量，不影响运动幅度。默认 LTX 蒸馏版 8 / Wan 20' },
           prompt: { type: 'string', description: '视频内容与运镜描述' },
           model: { type: 'string', description: '视频模型：默认 agnes-video-2.5-flash；也可传其他平台的视频模型 id 或别名（先用 list_models 按 type=video 查询）' },
           platformId: { type: 'string', description: '可选，指定平台 id（配合 model 使用）；都不传默认走 agnes 平台' },
@@ -112,14 +126,31 @@ export function registerMediaTools(m: Map<ApiModuleName, ToolDefinition[]>) {
     },
     {
       name: 'api_video_status',
-      description: '查询文生视频任务的状态（api_video_generate 内部已轮询；仅用于超时后补查任务结果）',
+      description: '查询视频任务状态（api_video_generate 内部已轮询；仅用于超时后补查）。云端 taskId 走平台查询；本地 comfyui 任务的 taskId 形如 comfyui-xxx，走本机 history 查询（传 engine="comfyui" 亦可）',
       inputSchema: {
         type: 'object',
         properties: {
-          taskId: { type: 'string', description: 'api_video_generate 返回的 taskId' },
+          taskId: { type: 'string', description: 'api_video_generate 返回的 taskId（云端或 comfyui-xxx）' },
+          engine: { type: 'string', enum: ['cloud', 'comfyui'], description: '可选，任务来源；comfyui 任务也可用 comfyui- 前缀的 taskId 自动识别' },
           platformId: { type: 'string', description: '可选，提交任务时用的平台 id；不传则逐个平台试' },
         },
         required: ['taskId'],
+      },
+    },
+    {
+      name: 'comfyui_manage',
+      description:
+        '管理本机 ComfyUI 服务的启停（释放显存/内存）。' +
+        'action="status"：看运行状态（是否在跑/pid/空闲回收倒计时/是否在忙）；' +
+        'action="start"：立即启动（正常情况下生图/生视频会自动拉起，一般无需手动调）；' +
+        'action="stop"：停止并释放显存 —— 默认空闲 10 分钟也会自动回收（YZ_COMFYUI_IDLE_STOP_MIN 可调，0=禁用）；' +
+        '言智不会停用户自己手动开的 ComfyUI（只停言智拉起的，或命令行属于言智安装目录的）。',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['status', 'start', 'stop'], description: 'status=查状态；start=启动；stop=停止释放显存' },
+        },
+        required: ['action'],
       },
     },
     {

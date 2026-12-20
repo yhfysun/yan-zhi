@@ -349,6 +349,22 @@ import { getInstaller, listInstallers, INSTALLERS, type ProgressFn } from '../se
 import { humanBytes } from '@yan-zhi/shared';
 // 本地 AI 写歌（2026-10-22）：给词就唱，纯本地推理
 import { acestepStatus, singWithAcestep } from '../services/music-acestep.js';
+// 本地 ComfyUI 生图/生视频（2026-12-20）：engine='comfyui' 分支；硬件体检前置
+import { inspectMachine, recommendTier, formatHardwareHint } from '../services/hardware-probe.js';
+import {
+  ensureComfyuiRunning,
+  noteComfyuiActivity,
+  comfyuiServiceStatus,
+  stopComfyui,
+} from '../services/comfyui-process.js';
+import {
+  probeComfyui,
+  submitWorkflow,
+  pollWorkflow,
+  fetchOutput,
+  uploadFirstFrame,
+} from '../services/comfyui-client.js';
+import { buildT2IGraph, buildI2VGraph, buildI2VGraphLtx, pickModels } from '../services/comfyui-workflows.js';
 // ★ classifyToolAction：判定工具副作用的**唯一口径**（read/exec/write）。
 //   api_tool_detail 用它告诉模型「这个工具会弹确认卡」，避免模型以为卡住而重试。
 //   不复用未导出的 WRITE_TOOLS 集合 —— 那个是内部实现，classifyToolAction 才是公开语义。
@@ -673,6 +689,8 @@ export const SUPPORTED_API_TOOLS = new Set([
   'api_document_type_list',
   // AI 媒体生成（文生图/文生视频，agnes 平台）
   'api_image_generate', 'api_video_generate', 'api_video_status',
+  // 本地 ComfyUI 服务启停（2026-12-20 V3-2）：生图/生视频会自动拉起，此工具管手动启停与状态
+  'comfyui_manage',
   // ChatGPT/Codex 订阅专属通道（OAuth 账号池，与平台 API Key 媒体工具分开）
   'api_codex_web_search', 'api_codex_image_generate',
   'api_web_connector_list', 'api_web_connector_chat',
@@ -1293,11 +1311,241 @@ export function resolveImagePrompt(args: Record<string, unknown>): string {
   return presetId ? buildDesignRenderPrompt(presetId, raw) : raw;
 }
 
+// ===== 本地 ComfyUI 生图 / 生视频（2026-12-20）=====
+//
+// ★ 边界：言智只是对接层。ComfyUI 与模型不进安装包，按需装到用户目录（installer-registry）。
+//   本链路：硬件体检（不达标直接提示、不提交）→ 探测本机 ComfyUI → 构建工作流 → 提交 →
+//   轮询 → 取产物 → 走既有 finalizeImageResult / 视频落盘交付。
+//   ★ 所有 ComfyUI HTTP 调用只在 services/comfyui-client.ts，两个工具分支只做参数转发。
+
+/**
+ * 生图/生视频共用的本地前置体检。
+ * 返回 { error } = 不达标/未就绪（调用方直接返回的提示）；{ probe } = 达标（复用同一次探测，不重复打 8188）。
+ */
+async function comfyuiGuard(
+  workload: 'image-t2i' | 'image-i2v-wan13b' | 'image-i2v-ltx2b',
+): Promise<{ error: MpcToolExecutionResult; probe?: never } | { error?: never; probe: Awaited<ReturnType<typeof probeComfyui>> }> {
+  const machine = await inspectMachine();
+  const tier = recommendTier(machine, workload);
+  if (!tier.meets) return { error: fail(formatHardwareHint(tier, machine)) };
+  const probe = await probeComfyui();
+  if (probe.status !== 'ready') {
+    // ★ 自动拉起（V3-2）：便携包已装就由言智自己启动，用户无需手动跑；用完空闲自动回收。
+    const started = await ensureComfyuiRunning();
+    if (!started.ok) {
+      return { error: fail(`本机 ComfyUI 未就绪：${probe.detail}\n${started.error || probe.guidance.join('\n')}`) };
+    }
+    const reProbe = await probeComfyui();
+    if (reProbe.status !== 'ready') {
+      return { error: fail(`ComfyUI 已自动启动但仍未就绪：${reProbe.detail}。首次启动加载模型较慢，稍候重试。`) };
+    }
+    const reCheck = reProbe;
+    if (!reCheck.models?.checkpoints.length) {
+      return { error: fail('ComfyUI 已自动启动，但未发现任何 checkpoint。请先把生图/生视频模型放入 models/checkpoints/，再重试。') };
+    }
+    return { probe: reCheck };
+  }
+  if (!probe.models?.checkpoints.length) {
+    return { error: fail('本机 ComfyUI 已启动，但未发现任何 checkpoint。请先把生图/生视频模型放入 models/checkpoints/，再重试。') };
+  }
+  return { probe };
+}
+
+/** 落盘 ComfyUI 产物（图片/视频），复用既有 mediaTarget 交付通道。 */
+async function finalizeComfyuiOutput(
+  bytes: Buffer,
+  kind: 'image' | 'video',
+  prompt: string,
+  conversationId?: string,
+  promptId?: string,
+): Promise<MpcToolExecutionResult> {
+  const target = mediaTarget({ conversationId, kind: kind === 'image' ? 'images' : 'videos' });
+  await mkdir(target.dir, { recursive: true });
+  const ext = kind === 'image' ? '.png' : '.webm';
+  const file = joinAnyPath(target.dir, `comfyui-${kind}-${Date.now()}${ext}`);
+  await writeFile(file, bytes);
+  const localUrl = `${target.urlBase}/${basenameAnyPath(file)}`;
+  return ok(JSON.stringify({
+    ok: true,
+    type: kind,
+    model: 'comfyui-local',
+    url: localUrl,
+    description: prompt,
+    file,
+    ...(kind === 'video' && promptId ? { taskId: `comfyui-${promptId}` } : {}),
+  }));
+}
+
+/** 本地生图（engine='comfyui'）。 */
+async function mediaGenerateImageComfyui(
+  args: Record<string, unknown>,
+  conversationId?: string,
+): Promise<MpcToolExecutionResult> {
+  const prompt = resolveImagePrompt(args);
+  if (!prompt) return fail('prompt 为必填项');
+  const guard = await comfyuiGuard('image-t2i');
+  if (guard.error) return guard.error;
+  const probe = guard.probe;
+
+  // 空闲回收跟踪：生成期间 busy，结束（含失败）后 idle → 起 10 分钟回收倒计时
+  noteComfyuiActivity('busy');
+  try {
+    const picked = pickModels(probe.models!);
+    // 图生图：把参考图上传到 ComfyUI 作为 init image
+    const refs = Array.isArray(args.images) ? args.images.map((v) => String(v)) : [];
+    let initImage: string | undefined;
+    if (refs.length) {
+      const blob = await toImageBlob(refs[0]);
+      if (!blob) return fail('参考图解析失败（URL/base64/本机路径均不可用）');
+      const bytes = Buffer.from(await blob.blob.arrayBuffer());
+      const up = await uploadFirstFrame(bytes, blob.name);
+      initImage = up.name;
+    }
+    const size = str(args, 'size').trim();
+    const m = /^(\d{2,5})\s*[x×]\s*(\d{2,5})$/.exec(size);
+    const graph = buildT2IGraph({
+      checkpoint: picked.checkpoint!,
+      prompt,
+      ...(m ? { width: Number(m[1]), height: Number(m[2]) } : {}),
+      ...(initImage ? { initImage } : {}),
+    });
+    const { promptId } = await submitWorkflow(graph);
+    const polled = await pollWorkflow(promptId);
+    if (!polled.ok || !polled.outputs?.length) return fail(`本地生图失败：${polled.error || '无产物'}`);
+    const bytes = await fetchOutput(polled.outputs[0]);
+    return await finalizeComfyuiOutput(bytes, 'image', prompt, conversationId);
+  } catch (e) {
+    return fail(`本地生图出错：${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    noteComfyuiActivity('idle');
+  }
+}
+
+/**
+ * 本地生视频（engine='comfyui'）。支持两种图生视频模型：
+ *  - videoModel='wan1.3b'：Wan2.1-I2V-1.3B，效果更好，需 8GB+ 显存 + CLIP Vision；
+ *  - videoModel='ltx2b'：LTX-Video 2B，速度快一个数量级、6GB 起可跑（GGUF/量化）；
+ *  - 不传（auto）：按显存 + 本机已装模型自动选 —— 有 LTX 且显存 <8GB 走 LTX，否则优先 Wan。
+ */
+async function mediaGenerateVideoComfyui(
+  args: Record<string, unknown>,
+  conversationId?: string,
+): Promise<MpcToolExecutionResult> {
+  const prompt = str(args, 'prompt').trim();
+  if (!prompt) return fail('prompt 为必填项');
+
+  const firstFrame = str(args, 'firstFrame').trim();
+  if (!firstFrame) {
+    return fail('本地图生视频需要 firstFrame（首帧参考图）。请先用 api_image_generate(engine="comfyui") 生成一张图，或用已有图片路径/URL。');
+  }
+
+  // 先看本机模型清单，决定走哪条路（probe 自带探测，不需要先过硬件闸）
+  let preProbe = await probeComfyui();
+  if (preProbe.status !== 'ready') {
+    // ★ 自动拉起（V3-2）：便携包已装就由言智自己启动，用完空闲自动回收
+    const started = await ensureComfyuiRunning();
+    if (!started.ok) {
+      return fail(`本机 ComfyUI 未就绪：${preProbe.detail}\n${started.error || preProbe.guidance.join('\n')}`);
+    }
+    preProbe = await probeComfyui();
+    if (preProbe.status !== 'ready') {
+      return fail(`ComfyUI 已自动启动但仍未就绪：${preProbe.detail}。首次启动加载模型较慢，稍候重试。`);
+    }
+  }
+  const picked = pickModels(preProbe.models!);
+  const requested = str(args, 'videoModel').trim().toLowerCase();
+  const machine = await inspectMachine();
+  const vram = machine.gpu.vramGb;
+
+  let useLtx: boolean;
+  if (requested === 'ltx2b' || requested === 'ltx') useLtx = true;
+  else if (requested === 'wan1.3b' || requested === 'wan') useLtx = false;
+  else {
+    // auto：显存 <8GB 或没有 Wan 所需的 CLIP Vision → 走 LTX；否则 Wan 优先（效果更好）
+    const wanTier = recommendTier(machine, 'image-i2v-wan13b');
+    useLtx = (!picked.clipVision || !wanTier.meets) && !!picked.ltxCheckpoint;
+  }
+
+  // 按最终选择跑对应硬件门禁 + 模型完整性检查
+  const workload = useLtx ? 'image-i2v-ltx2b' : 'image-i2v-wan13b';
+  const machineTier = recommendTier(machine, workload);
+  if (!machineTier.meets) {
+    const hint = formatHardwareHint(machineTier, machine);
+    // 若 auto 选了 LTX 但也不达标，且 Wan 也不达标 → 如实告知两者都不行
+    return fail(hint + (requested ? '' : '\n（本机 LTX / Wan 均不满足，建议改用云端生视频）'));
+  }
+  if (useLtx && !picked.ltxCheckpoint) {
+    return fail('本机未发现 LTX-Video 2B checkpoint（文件名含 ltx/ltxv）。请放入 models/checkpoints/，或改用 videoModel="wan1.3b"。');
+  }
+  if (!useLtx && !picked.clipVision) {
+    return fail('本机未发现 CLIP Vision 模型（clip_vision_h.safetensors）。Wan 图生视频需要它；也可改用 videoModel="ltx2b"（不需要 CLIP Vision）。');
+  }
+
+  // 空闲回收跟踪：视频生成耗时更长，期间 busy，结束后 idle → 起回收倒计时
+  noteComfyuiActivity('busy');
+  try {
+    const blob = await toImageBlob(firstFrame);
+    if (!blob) return fail('首帧图解析失败（URL/base64/本机路径均不可用）');
+    const bytes = Buffer.from(await blob.blob.arrayBuffer());
+    const up = await uploadFirstFrame(bytes, blob.name);
+
+    const seconds = Number(str(args, 'seconds') || 5);
+    const frames = Number.isFinite(seconds) ? Math.min(Math.max(Math.round(seconds * 16), 17), 241) : 81;
+    // 运动调参（可选透传）：strength=首帧锚定强度（LTX I2V 社区起点 0.8，越低画面越自由但可能漂移）、
+    // cfg 越高运动响应越强（3.5~4.0，过高出伪影）、steps 影响细节不影响运动幅度
+    const strength = num(args, 'videoStrength', 0);
+    const cfg = num(args, 'videoCfg', 0);
+    const steps = num(args, 'videoSteps', 0);
+    const tuning = {
+      ...(strength > 0 ? { strength: Math.min(strength, 1) } : {}),
+      ...(cfg > 0 ? { cfg } : {}),
+      ...(steps > 0 ? { steps: Math.round(steps) } : {}),
+    };
+    const graph = useLtx
+      ? buildI2VGraphLtx({
+          checkpoint: picked.ltxCheckpoint!,
+          prompt,
+          firstFrame: up.name,
+          frames,
+          ...tuning,
+        })
+      : buildI2VGraph({
+          checkpoint: picked.checkpoint!,
+          clipVision: picked.clipVision!,
+          ...(picked.vae ? { vae: picked.vae } : {}),
+          prompt,
+          firstFrame: up.name,
+          frames,
+          ...(tuning.cfg ? { cfg: tuning.cfg } : {}),
+          ...(tuning.steps ? { steps: tuning.steps } : {}),
+        });
+    const { promptId } = await submitWorkflow(graph);
+    const polled = await pollWorkflow(promptId, { timeoutMs: 10 * 60 * 1000 });
+    // 超时返回 taskId，让模型可用 api_video_status 补查（不重复提交、不丢已生成的视频）
+    if (polled.status === 'timeout') {
+      return ok(JSON.stringify({ ok: false, status: 'timeout', taskId: `comfyui-${promptId}`, hint: '本地任务仍在跑，请用 api_video_status({taskId}) 补查' }));
+    }
+    if (!polled.ok || !polled.outputs?.length) return fail(`本地生视频失败：${polled.error || '无产物'}`);
+    const outBytes = await fetchOutput(polled.outputs[0]);
+    return await finalizeComfyuiOutput(outBytes, 'video', prompt, conversationId, promptId);
+  } catch (e) {
+    return fail(`本地生视频出错：${e instanceof Error ? e.message : String(e)}`);
+  } finally {
+    noteComfyuiActivity('idle');
+  }
+}
+
+/** 是否走本地 ComfyUI 分支（唯一判据，两处工具共用）。 */
+function wantsComfyui(args: Record<string, unknown>): boolean {
+  return str(args, 'engine').trim().toLowerCase() === 'comfyui';
+}
+
 async function mediaGenerateImage(
   args: Record<string, unknown>,
   userId?: string | null,
   conversationId?: string,
 ): Promise<MpcToolExecutionResult> {
+  if (wantsComfyui(args)) return await mediaGenerateImageComfyui(args, conversationId);
   const prompt = resolveImagePrompt(args);
   if (!prompt) return fail('prompt 为必填项（传 stylePreset 时可留空）');
   const explicitModel = str(args, 'model').trim();
@@ -2715,11 +2963,22 @@ export async function dramaProjectTool(
       const requested = str(args, 'engine').trim().toLowerCase();
       const engines = requested
         ? [requested]
-        : ['libtv', 'happywan'];
+        : ['libtv', 'happywan', 'comfyui'];
       const out: Record<string, unknown> = {};
       for (const engine of engines) {
+        if (engine === 'comfyui') {
+          // 本地引擎：硬件体检 + ComfyUI 连接探测（不经 media-engine-gateway 的短剧引擎白名单）
+          const machine = await inspectMachine();
+          const tier = recommendTier(machine, 'image-i2v-wan13b');
+          out[engine] = {
+            engine: 'comfyui',
+            ...(await probeComfyui()),
+            hardware: { machine, tier, hint: formatHardwareHint(tier, machine) },
+          };
+          continue;
+        }
         if (engine !== 'libtv' && engine !== 'happywan') {
-          return fail('engine_status 的 engine 必须是 libtv / happywan');
+          return fail('engine_status 的 engine 必须是 libtv / happywan / comfyui');
         }
         out[engine] = await probeMediaEngine(engine, userId);
       }
@@ -2727,8 +2986,12 @@ export async function dramaProjectTool(
     }
     if (op === 'engine_models') {
       const engine = str(args, 'engine').trim().toLowerCase();
+      if (engine === 'comfyui') {
+        const probe = await probeComfyui();
+        return ok(JSON.stringify({ ok: true, engine, models: probe.models || null, detail: probe.detail }));
+      }
       if (engine !== 'libtv' && engine !== 'happywan') {
-        return fail('engine_models 需要 engine=libtv 或 engine=happywan');
+        return fail('engine_models 需要 engine=libtv / happywan / comfyui');
       }
       const models = await discoverMediaEngineModels(engine, userId, {
         available: args.available === true,
@@ -4972,6 +5235,7 @@ async function mediaGenerateVideo(
   userId?: string | null,
   conversationId?: string,
 ): Promise<MpcToolExecutionResult> {
+  if (wantsComfyui(args)) return await mediaGenerateVideoComfyui(args, conversationId);
   const prompt = str(args, 'prompt').trim();
   if (!prompt) return fail('prompt 为必填项');
   const explicitVideoModel = str(args, 'model').trim();
@@ -5158,6 +5422,29 @@ async function mediaGenerateVideoOnce(
 async function mediaVideoStatus(args: Record<string, unknown>, userId?: string | null, conversationId?: string): Promise<MpcToolExecutionResult> {
   const taskId = str(args, 'taskId').trim();
   if (!taskId) return fail('taskId 为必填项');
+
+  // 本地 ComfyUI 任务补查：comfyui 的 prompt_id 不是云端 taskId，走本地 history 通道。
+  // 用 engine 参数或 taskId 前缀（comfyui-）识别，避免误判云端任务。
+  const isComfy = str(args, 'engine').trim().toLowerCase() === 'comfyui' || taskId.startsWith('comfyui-');
+  if (isComfy) {
+    const rawId = taskId.startsWith('comfyui-') ? taskId.slice('comfyui-'.length) : taskId;
+    try {
+      const polled = await pollWorkflow(rawId, { timeoutMs: 5000, intervalMs: 1000 });
+      if (polled.status === 'running') return ok(JSON.stringify({ ok: true, status: 'running', taskId }));
+      if (!polled.ok || !polled.outputs?.length) return fail(`本地视频任务未完成：${polled.error || '无产物'}`);
+      const bytes = await fetchOutput(polled.outputs[0]);
+      const res = await finalizeComfyuiOutput(bytes, 'video', '', conversationId);
+      // 补上 taskId 让模型知道补查的是哪条（ok() 把 JSON 放在 content[0].text）
+      try {
+        const parsed = JSON.parse(res.content?.[0]?.text || '{}');
+        parsed.taskId = taskId;
+        return ok(JSON.stringify(parsed));
+      } catch { return res; }
+    } catch (e) {
+      return fail(`本地视频任务补查失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   const ctx = resolveMediaPlatform(args, userId);
   if (!ctx.ok) return fail(ctx.error);
   const { baseUrl, keys } = ctx;
@@ -7549,6 +7836,21 @@ export async function executeApiTool(
         return await mediaGenerateVideo(args, userId, conversationId);
       case 'api_video_status':
         return await mediaVideoStatus(args, userId, conversationId);
+      case 'comfyui_manage': {
+        const action = str(args, 'action').trim().toLowerCase();
+        if (action === 'status') {
+          return ok(JSON.stringify({ ok: true, ...(await comfyuiServiceStatus()) }));
+        }
+        if (action === 'start') {
+          const r = await ensureComfyuiRunning();
+          return ok(JSON.stringify({ ok: r.ok, ...(r.error ? { error: r.error } : {}), ...(r.started ? { started: true } : {}), ...(r.waitedMs !== undefined ? { waitedMs: r.waitedMs } : {}), service: await comfyuiServiceStatus() }));
+        }
+        if (action === 'stop') {
+          const r = await stopComfyui('manual');
+          return ok(JSON.stringify({ ok: r.ok, ...(r.error ? { error: r.error } : {}), ...(r.stopped !== undefined ? { stopped: r.stopped } : {}), ...(r.reason ? { reason: r.reason } : {}), ...(r.pid ? { pid: r.pid } : {}) }));
+        }
+        return fail('action 只能是 status / start / stop');
+      }
       case 'api_tts_speak':
         return await mediaSpeak(args, userId, conversationId);
       case 'api_tts_voices':
