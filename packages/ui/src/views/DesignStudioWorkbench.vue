@@ -23,7 +23,8 @@
             :class="{ active: stage === 'plan' }"
             @click="openStage('plan')"
           >
-            <Box :size="13" />方案
+            <Map v-if="props.standalone2d" :size="13" />
+            <Box v-else :size="13" />{{ props.standalone2d ? '2D' : '方案' }}
           </button>
           <button
             type="button"
@@ -36,6 +37,7 @@
             <MessageSquareText :size="13" />提示词
           </button>
           <button
+            v-if="!props.standalone2d"
             type="button"
             role="tab"
             :aria-selected="stage === 'deliver'"
@@ -165,7 +167,7 @@
       </div>
 
       <div class="ds-viewcontrols">
-        <div class="ds-dimension-switch" role="group" aria-label="二维与三维视图">
+        <div v-if="!props.standalone2d" class="ds-dimension-switch" role="group" aria-label="二维与三维视图">
           <button
             type="button"
             title="二维平面视图"
@@ -214,7 +216,7 @@
           </button>
         </div>
         <button
-          v-if="state.viewMode === '3d' && !photoOverlay"
+          v-if="state.viewMode === '3d' && !photoOverlay && !props.standalone2d"
           type="button"
           class="ds-reset"
           title="把当前 3D 视口离线渲染成真实质感"
@@ -295,7 +297,7 @@
       <main class="ds-stage-column">
         <div class="ds-stage">
           <DesignStudioPlan
-            v-if="state.viewMode === '2d'"
+            v-if="state.viewMode === '2d' || props.standalone2d"
             ref="planRef"
             :floor="state.floor"
             :selected-room-id="state.roomId"
@@ -309,7 +311,7 @@
             @edit-request="onEditRequest"
           />
           <DesignStudioScene
-            v-else
+            v-else-if="!props.standalone2d"
             ref="sceneRef"
             :domain="state.domain"
             :presentation="state.presentation"
@@ -803,7 +805,7 @@
         </header>
         <div class="ds-ai-preview">
           <DesignStudioPlan
-            v-if="state.viewMode === '2d'"
+            v-if="state.viewMode === '2d' || props.standalone2d"
             ref="aiPlanRef"
             :floor="state.floor"
             :selected-room-id="state.roomId"
@@ -814,7 +816,7 @@
             @create-model="createModelFromPlan"
           />
           <DesignStudioScene
-            v-else
+            v-else-if="!props.standalone2d"
             ref="aiSceneRef"
             :domain="state.domain"
             :presentation="state.presentation"
@@ -845,7 +847,7 @@
         </button>
       </header>
       <DesignStudioPlan
-        v-if="state.viewMode === '2d'"
+        v-if="state.viewMode === '2d' || props.standalone2d"
         ref="expandedPlanRef"
         :floor="state.floor"
         :selected-room-id="state.roomId"
@@ -859,7 +861,7 @@
         @edit-request="onEditRequest"
       />
       <DesignStudioScene
-        v-else
+        v-else-if="!props.standalone2d"
         ref="expandedSceneRef"
         :domain="state.domain"
         :presentation="state.presentation"
@@ -1193,8 +1195,10 @@ import { RESOLUTION_PRESETS } from '../components/design-studio/offlineRender';
 
 const props = withDefaults(defineProps<{
   liteAssets?: boolean;
+  standalone2d?: boolean;
 }>(), {
   liteAssets: false,
+  standalone2d: false,
 });
 
 type SceneExpose = {
@@ -1744,8 +1748,16 @@ function loadState(): WorkspaceState {
 }
 
 const state = reactive<WorkspaceState>(loadState());
+if (props.standalone2d) state.viewMode = '2d';
 const project = reactive({ id: state.projectId, title: state.title, revision: state.revision });
 const stage = ref<'plan' | 'express' | 'deliver'>('plan');
+watch(
+  () => state.viewMode,
+  (mode) => {
+    if (props.standalone2d && mode !== '2d') state.viewMode = '2d';
+  },
+  { immediate: true },
+);
 const expressionInitialKind = ref<DesignExpressionKind>('prompt-pack');
 const expressionSourceView = computed(() => `${domainMeta.value.label} · ${state.presentation}`);
 
@@ -2066,6 +2078,7 @@ function restoreState(value: WorkspaceState): void {
     ? value.presentation
     : 'exterior';
   Object.assign(state, value, { floor, domain: 'architecture', presentation });
+  if (props.standalone2d) state.viewMode = '2d';
   if (state.selectedObjectId && objectById(state.selectedObjectId)) state.selectedObjectId = '';
   if (!state.selectedObjectId) applyFloorContext(floor, false);
   project.id = value.projectId;
@@ -2247,6 +2260,7 @@ function showNotice(message: string): void {
 }
 
 function openStage(next: 'plan' | 'express' | 'deliver'): void {
+  if (props.standalone2d && next === 'deliver') return;
   stageExpanded.value = false;
   stage.value = next;
 }
@@ -2344,6 +2358,7 @@ function openProject(id: string): void {
 }
 
 function setViewMode(viewMode: '2d' | '3d'): void {
+  if (props.standalone2d && viewMode !== '2d') return;
   if (state.viewMode === viewMode) return;
   state.viewMode = viewMode;
 
