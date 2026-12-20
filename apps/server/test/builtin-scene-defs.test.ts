@@ -42,20 +42,22 @@ const KNOWN_AGENT_IDS = new Set([
   'a_builtin_yanzhi_sales_agent',
   // 代码动画导演（2026-12-19 · huashu 融入）
   'a_builtin_motion_agent',
+  // 知识大赏策划导演（2026-12-19 · Vibe 知识大赏融入）
+  'a_builtin_knowledge_awards_agent',
 ]);
 
 /** 与前端 scenes.ts 的内置键集合一一对应（双源守门） */
 const EXPECTED_KEYS = [
   'office', 'design', 'admin', 'finance', 'operation', 'hr', 'sales', 'legal',
-  'data', 'service', 'translate', 'business', 'douyin', 'motion',
+  'data', 'service', 'translate', 'business', 'douyin', 'motion', 'knowledge',
   'shop', 'career',
   'code', 'ops', 'sec', 'wf',
 ];
 
 describe('场景配置种子 · 目录结构', () => {
-  it('共 20 条：14 办公/岗位卡 + code/ops/sec/wf/shop/career 六个模式场景', () => {
-    expect(builtinSceneDefs).toHaveLength(14); // 办公岗位卡 + motion（模式场景在插件里）
-    expect(ALL).toHaveLength(20);
+  it('共 21 条：15 办公/岗位卡 + code/ops/sec/wf/shop/career 六个模式场景', () => {
+    expect(builtinSceneDefs).toHaveLength(15); // 办公岗位卡 + motion + knowledge（模式场景在插件里）
+    expect(ALL).toHaveLength(21);
   });
 
   it('键集合与前端 scenes.ts 完全一致（双源不漂移）', () => {
@@ -107,7 +109,7 @@ describe('场景配置种子 · 每行结构完整', () => {
     // 与前端 config/sceneIcon.ts 的 SCENE_ICON_BY_NAME 键集合对应
     const KNOWN_ICONS = new Set([
       'Suitcase', 'Monitor', 'Brush', 'Coin', 'TrendCharts', 'Promotion', 'User', 'Sell',
-      'ScaleToOriginal', 'DataAnalysis', 'Service', 'Connection', 'Notebook', 'Shop', 'VideoCamera',
+      'ScaleToOriginal', 'DataAnalysis', 'Service', 'Connection', 'Notebook', 'Shop', 'VideoCamera', 'Trophy',
     ]);
     for (const s of ALL) {
       expect(KNOWN_ICONS.has(s.icon), `${s.key} icon=${s.icon}`).toBe(true);

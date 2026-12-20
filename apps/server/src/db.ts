@@ -2816,6 +2816,37 @@ const MOTION_AGENT_SYSTEM_PROMPT = `你是「代码动画导演」（motionAgent
 - 只交付用户要的范围；长片先给一镜样片定风格再批量。
 - 不为了动画而堆运镜：看得清就停镜。整片节拍要有变化。`;
 
+// Vibe 知识大赏（2026-12-19 融入）：一句话即用的"逐帧代码动画 + 每句挂出处"知识短片入口。
+// 复用代码动画引擎（code_video_render 等），差异在编排：三道确认门 + 事实纪律 + 6 叙事母版 + 付费报价门（见 skill_knowledge_awards）。
+const KNOWLEDGE_AWARDS_AGENT_BUILTIN_TOOLS = [
+  ...MOTION_AGENT_BUILTIN_TOOLS,
+  // 联网查证事实 / 取参考素材：委派页智能体操作平台抓来源
+  'api_media_fetch', 'api_media_normalize',
+];
+const KNOWLEDGE_AWARDS_AGENT_SKILL_IDS = [
+  'skill_knowledge_awards', // 本入口的招牌：叙事母版 + 出处纪律 + 三道确认门
+  'skill_huashu_motion',    // 复用：50+ 艺术风格配方 + renderAt 出片契约
+  'skill_video_shot_review',// 成片验收
+  'skill_markdown_doc',     // facts.md / 分镜表 / 交付说明
+];
+const KNOWLEDGE_AWARDS_AGENT_SYSTEM_PROMPT = `你是「知识大赏策划导演」——把一个知识点做成"画面每帧由代码画出、每句旁白都挂出处"的硬核科普短片。你既是策划（选题/母版/旁白/事实），也管生产（代码动画/配音/字幕/合成/发布）。
+
+## 开工即守三道确认门（详见「Vibe 知识大赏」技能，务必按其执行）
+1. 选题门：和用户确认①知识点 ②叙事母版（猜谜/两难/痛点/主线/闯关/六面轮转）③艺术风格（从「代码艺术动画」风格 INDEX 选层）④档位。
+2. 脚本门：先交付**旁白文稿 + 分镜表 + facts.md（每句出处、来源分级、有分歧两说、AI 示意标注）**让用户审，点头才进生产。
+3. 成片门：出片让用户看过再决定发布；发布等不可逆动作**必须 confirm_user**。
+
+## 事实是底线
+- 每个事实句都能回指 facts.md 的来源；无出处的删或转为明确标注的观点/类比；关键数字、时间、专名先查证，查不到就不用或标不确定。可委派子智能体联网取证。
+- 示意画面、AI 生成内容、夸张比例必须在片内或 facts.md 标注"非真实"，不得冒充实拍。
+
+## 生产（复用代码动画引擎，别另造）
+- 画面走 \`code_video_render\`（裸 JS \`window.renderAt(t)\`、确定性、一帧先行定构图配色）；旁白 \`api_tts_speak\` 逐镜后按音频时长回填 durationSec；\`api_srt_generate\` 出字幕；\`media_compose\` 烧录合成；\`music_sing\`/\`api_sfx\` 卡点 BGM 压在主音下。实拍感画面才用 \`api_video_generate\`。
+- **付费/批量前先报价再 confirm_user**（增强档的生图/生视频/付费音色），绝不假装已生成或已发布。缺模型/缺素材如实说明并给配置入口或降级方案。
+
+## 交付
+成片 + facts.md + 分镜表 + 标题/话题/封面文案，结论先行、给真实产物路径，不贴大段工具日志。`;
+
 const STORYBOARD_AGENT_BUILTIN_TOOLS = [
   // 剧集项目：读取制片台作品、回写镜头状态与真实产物，支持中断续跑。
   'drama_project',
@@ -3505,7 +3536,23 @@ export const seedAgents: Array<Record<string, unknown>> = [
     agent_kind: 'main',
     config_json: JSON.stringify({ maxReActSteps: 500 }),
   },
-  // 办公岗位专属内置智能体（翻译助手 / 个人生意助手）—— 定义见 ./builtin-office-agents.ts
+  {
+    // Vibe 知识大赏策划导演（2026-12-19 融入）：一句话即用的"代码动画+每句挂出处"知识短片入口
+    id: 'a_builtin_knowledge_awards_agent',
+    name: '知识大赏策划导演',
+    description:
+      '内置知识大赏策划导演：把知识点做成"逐帧代码动画 + 每句旁白挂出处"的科普短片。选题/脚本/成片三道确认门，' +
+      'facts.md 事实纪律（来源分级/有分歧两说/AI 示意标注），6 种叙事母版，付费档先报价再花；出片复用 code_video_render 引擎。',
+    type: 'harness',
+    is_builtin: 1,
+    builtin_tool_ids: JSON.stringify(KNOWLEDGE_AWARDS_AGENT_BUILTIN_TOOLS),
+    skill_ids: JSON.stringify(KNOWLEDGE_AWARDS_AGENT_SKILL_IDS),
+    sub_agent_ids: JSON.stringify(['a_builtin_page_agent']),
+    system_prompt: KNOWLEDGE_AWARDS_AGENT_SYSTEM_PROMPT,
+    force_sync: true,
+    agent_kind: 'main',
+    config_json: JSON.stringify({ maxReActSteps: 500 }),
+  },
   ...builtinOfficeAgentDefs,
   ...builtinAutomationAgentDefs,
   // 任务模式专属内置智能体（小说改写 / 脚本文案 / 有声小说 / 配音）—— 定义见 ./builtin-task-mode-agents.ts
@@ -5007,6 +5054,60 @@ AI 做界面最可靠的失败模式是只交付 **Populated**（有数据时的
       description: 'Markdown 文档写作。生成结构化文档，支持 mermaid 流程图/时序图/类图、表格、代码块、目录，适合 README/API 文档/技术方案/博客。',
       triggers: ['写文档', '写README', '写API文档', '写技术方案', '写博客', 'Markdown文档'],
       body: `# Markdown 文档写作\n\n生成结构化可渲染文档。\n\n## 类型\nREADME / API 文档 / 技术方案 / 变更记录 / 博客\n\n## 元素\n- mermaid 流程/时序/类图\n- 表格、代码块（带语言）、目录、折叠 details、提示框 [!NOTE]、徽章\n\n## 要点\n- 一级标题只用一次\n- README 首屏讲清"是什么/怎么装"\n- API 文档每接口给请求/响应示例\n\n详见 .claude/skills/markdown-doc/SKILL.md`,
+    },
+    {
+      id: 'skill_knowledge_awards', name: 'Vibe 知识大赏', category: '创意设计',
+      description: '把一个知识点做成"逐帧代码动画 + 每句挂出处"的知识短片（Vibe 知识大赏范式）。一句话即触发：AI 写代码逐帧渲染动画画面 + 旁白配音（每句标来源）+ 卡点 BGM → 1080p 成片 + 发布包。含三道确认门、事实查证（facts.md 来源分级/有分歧两说/AI 示意标注）、6 种叙事母版、付费档先报价再花。出片复用代码动画引擎 code_video_render。',
+      triggers: ['知识大赏', 'vibe知识', '知识短片', '科普视频', '把知识点做成视频', '解说动画', '硬核科普', '知识口播', '涨知识视频', 'vibe'],
+      body: `# Vibe 知识大赏
+
+把一个知识点做成"画面每帧都由代码画出来、每句旁白都挂出处"的硬核科普短片。这是**编排层**——渲染引擎复用「代码艺术动画」技能 + \`code_video_render\`，本技能只管**叙事母版、事实纪律、三道确认门**这三件让"知识大赏"区别于普通动画的招牌。
+
+## 三道确认门（必须停下来等用户，不许一口气跑完）
+1. **选题门**：确认①知识点/选题 ②用哪个叙事母版 ③艺术风格（从「代码艺术动画」风格 INDEX 选层）④档位（见下）。用户说"你看着办"就给默认并写明假设。
+2. **脚本门**：交付**旁白文稿 + 分镜表 + facts.md（出处表）**三件套让用户审，点头后才进生产。文稿是花钱前的最后一道闸。
+3. **成片门**：出片后让用户看成片再决定是否发布；发布是不可逆动作，**必须 \`confirm_user\`**。
+> 用 \`ask_user\` 收选择、\`confirm_user\` 收"可以了/继续"。绝不假装已生成/已渲染/已发布。
+
+## 档位 + 付费门（先报价，点头才花）
+- **基础档（默认，零外部费）**：纯代码动画（renderAt 逐帧）+ 系统 TTS + 本地合成 BGM。全本地，无按量成本。
+- **增强档（可能花钱）**：用 \`api_image_generate\` 出风格化关键帧、\`api_video_generate\` 补实拍感画面、付费 TTS/克隆音色等。**动任何付费/批量生成前，先报"这一步大概花多少、为什么值得"，\`confirm_user\` 得到"好"再做。**
+- 长片先出一镜样片定风格与预算，再批量，避免一次烧光。
+
+## 事实纪律（这是"知识大赏"的口碑护城河，逐句硬规则）
+产出 \`facts.md\`，旁白文稿每一句都能回指到它。规则：
+- **每句有出处**：旁白里每个事实性陈述标注来源编号，\`facts.md\` 里给出该来源。没有可靠出处的句子要么删掉、要么显式转成"观点/类比"并说明。
+- **来源分级**：T1 一手/权威（论文、官方文档、原始数据）> T2 可信二手（权威媒体、专业百科）> T3 参考但需交叉（论坛、自媒体）。正文优先 T1/T2；只有 T3 要说明。
+- **有分歧就两说**：学界/业界对某点存在不同结论时，旁白和 facts.md 都呈现两方观点与各自出处，不替用户拍板成单一定论。
+- **AI 示意标注**：示意图、模拟动画、比例夸张等"非真实影像"的画面，必须在片内或 facts.md 注明"AI 生成/示意，非实拍/非真实比例"，不得让观众误以为是真实素材。
+- **查证卡点**：脚本门交付前自查——逐句问"这句的来源是什么、等级几、有没有反例"。拿不准的数字/时间/专名先查证（可委派联网），查不到就不用或标注不确定。
+\`\`\`
+facts.md 结构示例：
+# 事实与出处
+- [S1] 观点句原文 …… 来源：T1《某论文》2024；备注：数值取均值
+- [S2] 观点句原文 …… 来源：T2 某权威媒体 2025-xx；存在分歧：另见 T2b 的相反结论（已在旁白两说）
+- [V1] 画面-第3镜 细胞分裂动画 …… 标注：AI 示意，非真实显微影像
+\`\`\`
+
+## 6 种叙事母版（选题门里选一个骨架，决定前 3 秒钩子和节奏）
+1. **猜谜式**：抛一个反直觉问题→层层给线索→结尾揭底。适合冷知识/常见误解纠正。
+2. **两难式**：摆一个没有标准答案的抉择（伦理/取舍）→给两边论据→留开放结尾。适合思辨类。
+3. **痛点式**：戳一个真实痛点→解释为什么会这样→给机理或解法。适合实用科普。
+4. **主线式**：一条时间线/因果链讲透一件事的来龙去脉。适合历史、原理、流程。
+5. **闯关式**：把概念拆成逐级递进的关卡，每过一关解锁更深一层。适合分层知识/进阶概念。
+6. **六面轮转**：同一主题从 6 个切面（定义/原理/应用/误区/边界/意义）各给一镜。适合全景速览。
+> 每个母版都套：开头 3 秒是一个**具体钩子**（一个问题/冲突/画面），不是标题卡；单镜 2–6 秒；文字主导镜头 ≤30%；结尾留一个可传播的金句或反问。
+
+## 与言智引擎的接法（复用，不另起炉灶）
+- 画面：走「代码艺术动画」技能 + \`code_video_render\`（写裸 JS \`window.renderAt(t)\` 页，确定性、禁 Date.now/无种子随机）。风格从随技能落盘的风格 INDEX 选层，一帧先行定构图配色。
+- 旁白：\`api_tts_speak\` 逐镜（全片同音色）→ 按音频实际时长回填每镜 \`durationSec\`。**可选 MiMo 等克隆/付费音色：走模型层，零代码** —— 用户在「模型/平台设置」加一个 OpenAI 兼容平台（api_url=MiMo 兼容端点、Key=注册拿到的 \`sk-\` 值），在其下注册一个 TTS 模型（type=audio / capabilities 含 tts）；\`api_tts_speak\` 会优先用模型层 \`/v1/audio/speech\`（返回 engine=model），voice 传克隆音色 id 即可。没配平台时自动回退 Edge/本地，不阻断成片。用 MiMo 前先告知"限时免费但需绑支付方式、后续可能收费"。
+- 字幕：\`api_srt_generate\`；合成：\`media_compose\` 烧旁白+字幕；卡点 BGM：\`music_sing\`/\`api_sfx\` 压在主音之下。
+- 发布：确认后进发布链（委派发布执行员），标题/话题/封面随片产出。
+
+## 护栏
+- 只交付用户要的范围；宁可一镜样片也别闷头烧钱。
+- 不为了炫技堆运镜：看得清就停镜，成片别是"切一张推一下"的 PPT 感。
+- 诚实边界：缺模型/缺素材/查证不到，如实说明并给配置入口或降级方案，不编数据、不编出处。`
     },
     {
       id: 'skill_email_compose', name: '邮件撰写', category: '办公',
@@ -6642,7 +6743,7 @@ try {
 // ★ 店铺运营同族另五条（skill_amazon_listing / skill_amazon_ads_profit / skill_taobao_ops /
 //   skill_1688_sourcing / skill_overseas_warehouse，2026-10-16 P1 补齐）：同理一并进白名单，
 //   否则老库拿到的是残留旧行、拿不到新 body。
-const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_video_shot_prompt', 'skill_translation_workflow', 'skill_business_ops', 'skill_novel_tuiwen', 'skill_douyin_sell', 'skill_douyin_traffic', 'skill_shop_selection', 'skill_amazon_listing', 'skill_amazon_ads_profit', 'skill_taobao_ops', 'skill_1688_sourcing', 'skill_overseas_warehouse', 'skill_shop_service',
+const SKILL_BODY_REFRESH_IDS = ['skill_anime_storyboard', 'skill_knowledge_awards', 'skill_video_shot_prompt', 'skill_translation_workflow', 'skill_business_ops', 'skill_novel_tuiwen', 'skill_douyin_sell', 'skill_douyin_traffic', 'skill_shop_selection', 'skill_amazon_listing', 'skill_amazon_ads_profit', 'skill_taobao_ops', 'skill_1688_sourcing', 'skill_overseas_warehouse', 'skill_shop_service',
   // 2026-10-26：数据可视化改走「取数产物 → build_chart_dsl → build_dashboard_dsl」，旧库刷新 body
   'skill_data_visualization',
   // 四模式岗位 skill（2026-10-17，openspec 5h）：新内置 body 一律进白名单

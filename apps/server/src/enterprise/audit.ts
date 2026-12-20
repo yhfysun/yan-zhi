@@ -79,12 +79,18 @@ export function listAdminAudit(opts: {
   actorUserId?: string;
   resourceType?: string;
   action?: string;
+  /** 时间范围起点（ms 时间戳） */
+  startDate?: number;
+  /** 时间范围终点（ms 时间戳） */
+  endDate?: number;
 } = {}): { items: any[]; total: number } {
   const where: string[] = [];
   const args: unknown[] = [];
   if (opts.actorUserId) { where.push('actor_user_id = ?'); args.push(opts.actorUserId); }
   if (opts.resourceType) { where.push('resource_type = ?'); args.push(opts.resourceType); }
   if (opts.action) { where.push('action = ?'); args.push(opts.action); }
+  if (opts.startDate) { where.push('created_at >= ?'); args.push(opts.startDate); }
+  if (opts.endDate) { where.push('created_at <= ?'); args.push(opts.endDate); }
   const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const limit = Math.max(1, Math.min(Number(opts.limit) || 100, 500));
   const offset = Math.max(0, Number(opts.offset) || 0);
@@ -100,6 +106,26 @@ export function listAdminAudit(opts: {
       after: r.after_json ? safeParse(r.after_json) : null,
     })),
   };
+}
+
+/** 全量导出审计日志（上限 50000 条），返回原始行用于 CSV/JSON */
+export function exportAdminAudit(opts: {
+  startDate?: number;
+  endDate?: number;
+  actorUserId?: string;
+  resourceType?: string;
+} = {}): any[] {
+  const where: string[] = [];
+  const args: unknown[] = [];
+  if (opts.actorUserId) { where.push('actor_user_id = ?'); args.push(opts.actorUserId); }
+  if (opts.resourceType) { where.push('resource_type = ?'); args.push(opts.resourceType); }
+  if (opts.startDate) { where.push('created_at >= ?'); args.push(opts.startDate); }
+  if (opts.endDate) { where.push('created_at <= ?'); args.push(opts.endDate); }
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  return db.prepare(
+    `SELECT id, actor_user_id, action, resource_type, resource_id, method, path, ip, created_at
+     FROM admin_audit ${clause} ORDER BY created_at DESC LIMIT 50000`,
+  ).all(...args) as any[];
 }
 
 function safeParse(v: string): unknown {

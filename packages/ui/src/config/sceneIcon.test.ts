@@ -10,7 +10,7 @@ import { resolveSceneIcon, isKnownSceneIcon, SCENE_FALLBACK_ICON } from './scene
 /** 后端 builtin-scene-defs.ts 的 icon 列实际用到的名字（双源守门：加场景必须同步这里） */
 const BACKEND_USED_ICONS = [
   'Suitcase', 'Monitor', 'Brush', 'Coin', 'TrendCharts', 'Promotion', 'User', 'Sell',
-  'ScaleToOriginal', 'DataAnalysis', 'Service', 'Connection', 'Notebook', 'Shop', 'VideoCamera',
+  'ScaleToOriginal', 'DataAnalysis', 'Service', 'Connection', 'Notebook', 'Shop', 'VideoCamera', 'Trophy',
 ];
 
 describe('场景图标解析', () => {

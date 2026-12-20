@@ -27,6 +27,7 @@ import {
   type ModelPools,
 } from '../services/model-pools.js';
 import { healthStateAt, listModelHealth, loadModelHealthMap, modelHealthScoreAt } from '../services/model-health.js';
+import { classifyIntent, pickModelByIntent, INTENT_LABELS } from '../services/intent-classifier.js';
 
 const router = Router();
 router.use(authMiddleware);
@@ -123,6 +124,32 @@ router.put('/agents/:aid', (req: Request, res: Response) => {
   db.prepare('UPDATE agent SET model_pools_json = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(v.pools || {}), Date.now(), aid);
   const row = db.prepare('SELECT model_pools_json FROM agent WHERE id = ?').get(aid) as any;
   res.json({ data: poolsToDto(JSON.parse(row?.model_pools_json || '{}') as ModelPools) });
+});
+
+// ── 智能模型路由建议（2026-12-19，融入 OpenHuman O5）──
+// 前端输入框可用它做「本次建议用 X 模型」的轻提示；auto_routing 开启时主循环直接采纳。
+router.get('/suggest', (req: Request, res: Response) => {
+  const uid = userId(req);
+  const text = String(req.query.text || '');
+  const hasImage = req.query.hasImage === '1';
+  const agentId = req.query.agentId ? String(req.query.agentId) : undefined;
+  const signal = classifyIntent(text, { hasImageAttachment: hasImage });
+  const pool = resolvePool(db, { userId: uid, agentId: agentId ?? null }, signal.slot);
+  const ids = pool.map((p) => p.model.id);
+  const picked = pickModelByIntent(ids, signal);
+  const pickedEntry = pool.find((p) => p.model.id === picked) || null;
+  res.json({
+    data: {
+      intent: signal.intent,
+      intentLabel: INTENT_LABELS[signal.intent],
+      slot: signal.slot,
+      confidence: signal.confidence,
+      reason: signal.reason,
+      suggestedModel: pickedEntry
+        ? { id: pickedEntry.model.id, name: pickedEntry.model.alias || pickedEntry.model.modelId, platform: pickedEntry.platformName }
+        : null,
+    },
+  });
 });
 
 export default router;

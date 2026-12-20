@@ -228,11 +228,22 @@
       "pluginId": "game-studio",
       "views": ["views/GameStudioWorkbench.vue"],
       "markers": ["GameStudioWorkbench"]
+    },
+    "video-commerce": {
+      "label": "带货视频",
+      "icon": "ShoppingCart",
+      "desc": "商品图 · 脚本闸门 · 免费快剪/AI成片 · 多平台 · 文案",
+      "packagePort": 3118,
+      "route": "/video-commerce",
+      "entry": "views/VideoCommerceWorkbench.vue",
+      "pluginId": "video-commerce-pipeline",
+      "views": ["views/VideoCommerceWorkbench.vue"],
+      "markers": ["VideoCommerceWorkbench"]
     }
   },
   "editionPresets": {
     "lite": ["office"],
     "basic": ["office", "wf", "dev", "rpa"],
-    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "cnc-studio", "electronics-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio"]
+    "pro": ["office", "live", "wf", "dev", "embedded", "rpa", "clip", "director", "design-studio", "cnc-studio", "electronics-studio", "novel", "ops", "sec", "shop", "learning", "visual-learning", "career", "game-studio", "video-commerce"]
   }
 }

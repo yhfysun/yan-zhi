@@ -41,7 +41,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const DESKTOP = path.resolve(__dirname, '..');
-const { isSafeExternalUrl, isAllowedGuestNavigation } = require(path.join(DESKTOP, 'url-guard.cjs'));
+const { isSafeExternalUrl, isSafeBambuConnectUrl, isAllowedGuestNavigation } = require(path.join(DESKTOP, 'url-guard.cjs'));
 
 describe('isSafeExternalUrl —— openExternal 白名单', () => {
   test('放行 http/https（含大小写混写与前后空白）', () => {
@@ -60,6 +60,18 @@ describe('isSafeExternalUrl —— openExternal 白名单', () => {
     assert.equal(isSafeExternalUrl('javascript:alert(1)'), false);
     assert.equal(isSafeExternalUrl('ms-windows-store://home'), false);
     assert.equal(isSafeExternalUrl('weixin://dl/chat'), false);
+  });
+
+  test('只对 Bambu Connect 官方 import-file 链接开放严格例外', () => {
+    const file = encodeURIComponent(path.resolve('tmp', 'cube.gcode.3mf'));
+    const valid = `bambu-connect://import-file?path=${file}&name=${encodeURIComponent('小盒子')}&version=1.0.0`;
+    assert.equal(isSafeBambuConnectUrl(valid), true);
+    assert.equal(isSafeExternalUrl(valid), true);
+    assert.equal(isSafeExternalUrl(`bambu-connect://import-file?path=${file}&name=Cube&version=2.0.0`), false);
+    assert.equal(isSafeExternalUrl('bambu-connect://import-file?path=relative.gcode&name=Cube&version=1.0.0'), false);
+    assert.equal(isSafeExternalUrl(`bambu-connect://import-file?path=${encodeURIComponent(path.resolve('tmp', 'evil.exe'))}&name=Cube&version=1.0.0`), false);
+    assert.equal(isSafeExternalUrl(`${valid}&extra=1`), false);
+    assert.equal(isSafeExternalUrl('bambu-connect://other?path=%2Ftmp%2Fcube.gcode&name=Cube&version=1.0.0'), false);
   });
 
   test('前导空白不能绕过（trim 后判定）', () => {

@@ -17,6 +17,8 @@ const SCRIPT_AGENT_ID = 'a_builtin_script_agent';
 const DUBBING_AGENT_ID = 'a_builtin_dubbing_agent';
 const STORYBOARD_AGENT_ID = 'a_builtin_storyboard_agent';
 const UI_DESIGNER_AGENT_ID = 'a_builtin_ui_designer';
+// Vibe 知识大赏策划导演（2026-12-19 融入）：跨入口可达，挂到多媒体制作人团队
+const KNOWLEDGE_AWARDS_AGENT_ID = 'a_builtin_knowledge_awards_agent';
 
 export const MEDIA_PRODUCER_BUILTIN_TOOLS = [
   ...COMMON_FILE_TOOLS,
@@ -71,6 +73,7 @@ export const MEDIA_PRODUCER_SYSTEM_PROMPT = `你是「多媒体制作人」—�
 - 视觉设计（${UI_DESIGNER_AGENT_ID}）：风格、海报、配图、界面与视觉一致性。
 - 配音（${DUBBING_AGENT_ID}）：配音分段、音色选择、样音与批量合成。
 - 剪辑师（${CLIP_AGENT_ID}）：时间线、字幕、声音、转场与成片渲染；精细时间线剪辑属于独立剪辑模式，不在这里重复实现。
+- 知识大赏策划导演（${KNOWLEDGE_AWARDS_AGENT_ID}）：把知识点做成"逐帧代码动画 + 每句挂出处"的科普短片，走「Vibe 知识大赏」技能（选题/脚本/成片三道确认门、facts.md 事实纪律、6 叙事母版、付费先报价）。
 - 发布执行（${PUBLISH_AGENT_ID}）：用户确认后的平台发布。
 
 ## 执行纪律
@@ -104,7 +107,7 @@ export const mediaStudioAgentDefs: Array<Record<string, unknown>> = [
     type: 'harness',
     is_builtin: 1,
     builtin_tool_ids: JSON.stringify(MEDIA_PRODUCER_BUILTIN_TOOLS),
-    skill_ids: JSON.stringify([]),
+    skill_ids: JSON.stringify(['skill_knowledge_awards']),
     sub_agent_ids: JSON.stringify([
       AI_DIRECTOR_AGENT_ID,
       STORYBOARD_AGENT_ID,
@@ -114,6 +117,7 @@ export const mediaStudioAgentDefs: Array<Record<string, unknown>> = [
       DUBBING_AGENT_ID,
       PUBLISH_AGENT_ID,
       PAGE_AGENT_ID,
+      KNOWLEDGE_AWARDS_AGENT_ID,
     ]),
     system_prompt: MEDIA_PRODUCER_SYSTEM_PROMPT,
     force_sync: true,

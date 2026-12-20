@@ -52,11 +52,11 @@
       <div class="cal-yiji">
         <div class="cal-yi">
           <span class="cal-yj-tag is-yi">宜</span>
-          <span class="cal-yj-list">{{ sel.yi.length ? sel.yi.slice(0, 6).join(' · ') : '诸事不宜（参考）' }}</span>
+          <span class="cal-yj-list" :title="sel.yi.join(' · ')">{{ sel.yi.length ? sel.yi.slice(0, 3).join(' · ') : '诸事不宜（参考）' }}</span>
         </div>
         <div class="cal-ji">
           <span class="cal-yj-tag is-ji">忌</span>
-          <span class="cal-yj-list">{{ sel.ji.length ? sel.ji.slice(0, 6).join(' · ') : '—' }}</span>
+          <span class="cal-yj-list" :title="sel.ji.join(' · ')">{{ sel.ji.length ? sel.ji.slice(0, 3).join(' · ') : '—' }}</span>
         </div>
       </div>
 
@@ -98,15 +98,18 @@
           <button type="button" class="cal-link" @click.stop="ctxCreate(previewKey)">＋ 新建</button>
           <button type="button" class="cal-link" @click.stop="goTasks">管理 ›</button>
         </div>
-        <div v-for="(p, i) in previewPlans" :key="'p' + i" class="cal-task-row">
+        <div v-for="(p, i) in visiblePreviewPlans" :key="'p' + i" class="cal-task-row">
           <span class="cal-task-dot is-plan"></span>
           <span class="cal-task-name">{{ p.name }}</span>
           <span class="cal-task-time">{{ p.timeText }}</span>
         </div>
-        <div v-for="(t, i) in previewScheduled" :key="'s' + i" class="cal-task-row">
+        <div v-for="(t, i) in visiblePreviewScheduled" :key="'s' + i" class="cal-task-row">
           <span class="cal-task-dot is-task"></span>
           <span class="cal-task-name">{{ t.name }}</span>
           <span class="cal-task-time">{{ t.timeText }}</span>
+        </div>
+        <div v-if="hiddenPreviewCount" class="cal-task-more">
+          另有 {{ hiddenPreviewCount }} 项，点「管理」查看全部
         </div>
       </div>
 
@@ -248,6 +251,12 @@ const previewKey = computed(() => hoverKey.value || selKey.value);
 const previewPlans = computed(() => plansByDay.value.get(previewKey.value) || []);
 const previewScheduled = computed(() => scheduledByDay.value.get(previewKey.value) || []);
 const previewTotal = computed(() => previewPlans.value.length + previewScheduled.value.length);
+const visiblePreviewPlans = computed(() => previewPlans.value.slice(0, 2));
+const visiblePreviewScheduled = computed(() => previewScheduled.value.slice(0, 2));
+const hiddenPreviewCount = computed(() => Math.max(
+  0,
+  previewTotal.value - visiblePreviewPlans.value.length - visiblePreviewScheduled.value.length,
+));
 const previewDateText = computed(() => {
   const [, m, d] = previewKey.value.split('-').map(Number);
   return `${m}月${d}日`;
@@ -349,63 +358,69 @@ function goWeather() {
 .st-clock { display: inline-flex; align-items: center; gap: 4px; line-height: 1; vertical-align: middle; }
 .st-clock :deep(.el-icon) { display: inline-flex; align-items: center; }
 .st-clock b { font-variant-numeric: tabular-nums; font-weight: 500; line-height: 1; }
-.cal { position: relative; font-size: 12px; color: var(--color-text, #1f2328); }
-.cal-head { padding-bottom: 8px; border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.06)); }
-.cal-date-line { display: flex; align-items: baseline; gap: 8px; }
-.cal-solar { font-size: 15px; font-weight: 600; }
-.cal-week { color: var(--color-text-secondary, #8a8f98); }
-.cal-lunar-line { display: flex; justify-content: space-between; margin-top: 2px; color: var(--color-text-secondary, #6b7280); }
-.cal-meta { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.cal-chip { padding: 1px 7px; border-radius: 999px; background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); font-size: 11px; }
+.cal { position: relative; font-size: 11.5px; color: var(--color-text, #1f2328); }
+.cal-head { padding-bottom: 5px; border-bottom: 1px solid var(--color-border, rgba(0, 0, 0, 0.06)); }
+.cal-date-line { display: flex; align-items: baseline; gap: 6px; }
+.cal-solar { font-size: 14px; font-weight: 650; line-height: 1.25; }
+.cal-week { color: var(--color-text-secondary, #8a8f98); font-size: 11px; }
+.cal-lunar-line { display: flex; justify-content: space-between; margin-top: 1px; color: var(--color-text-secondary, #6b7280); font-size: 11px; line-height: 1.35; }
+.cal-meta { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 4px; }
+.cal-chip { padding: 0 5px; border-radius: 999px; background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); font-size: 10px; line-height: 16px; }
 .cal-chip.is-jieqi { background: rgba(16, 185, 129, 0.12); color: #0f7b5f; }
 .cal-chip.is-fest { background: rgba(244, 63, 94, 0.12); color: #c02a4a; }
-.cal-yiji { display: flex; gap: 10px; padding: 8px 0; }
-.cal-yi, .cal-ji { flex: 1; display: flex; gap: 6px; min-width: 0; }
-.cal-yj-tag { flex: 0 0 auto; width: 16px; height: 16px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 11px; }
+.cal :deep(.weather-card.is-compact) { margin-bottom: 6px; border-radius: var(--radius-sm); box-shadow: none; }
+.cal :deep(.weather-card.is-compact .weather-compact-line) { min-height: 34px; padding: 0 8px; gap: 5px; }
+.cal :deep(.weather-card.is-compact .weather-compact-city) { font-size: 12px; }
+.cal :deep(.weather-card.is-compact .weather-compact-line strong) { font-size: 15px; }
+.cal :deep(.weather-card.is-compact .weather-compact-condition) { font-size: 11px; }
+.cal-yiji { display: flex; gap: 8px; padding: 5px 0; }
+.cal-yi, .cal-ji { flex: 1; display: flex; align-items: flex-start; gap: 4px; min-width: 0; }
+.cal-yj-tag { flex: 0 0 auto; width: 15px; height: 15px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: #fff; font-size: 10px; }
 .cal-yj-tag.is-yi { background: #10b981; }
 .cal-yj-tag.is-ji { background: #ef4444; }
-.cal-yj-list { line-height: 1.5; color: var(--color-text-secondary, #57606a); }
-.cal-grid-head { display: flex; align-items: center; justify-content: space-between; padding: 2px 0 6px; }
+.cal-yj-list { overflow: hidden; line-height: 1.35; color: var(--color-text-secondary, #57606a); text-overflow: ellipsis; white-space: nowrap; }
+.cal-grid-head { display: flex; align-items: center; justify-content: space-between; padding: 1px 0 3px; }
 .cal-grid-title { font-weight: 600; }
-.cal-nav { border: none; background: transparent; cursor: pointer; font-size: 16px; line-height: 1; color: var(--color-text-secondary, #8a8f98); padding: 0 8px; border-radius: 4px; }
+.cal-nav { border: none; background: transparent; cursor: pointer; font-size: 15px; line-height: 1; color: var(--color-text-secondary, #8a8f98); padding: 0 6px; border-radius: 4px; }
 .cal-nav:hover { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); color: var(--color-text, #1f2328); }
-.cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.cal-weekdays span { text-align: center; font-size: 10px; color: var(--color-text-secondary, #8a8f98); padding-bottom: 2px; }
-.cal-cell { position: relative; border: none; background: transparent; cursor: pointer; border-radius: 6px; padding: 3px 0 5px; display: flex; flex-direction: column; align-items: center; gap: 1px; color: var(--color-text, #1f2328); }
+.cal-weekdays, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px 2px; }
+.cal-weekdays span { text-align: center; font-size: 9.5px; color: var(--color-text-secondary, #8a8f98); padding-bottom: 1px; }
+.cal-cell { position: relative; height: 29px; border: none; background: transparent; cursor: pointer; border-radius: 5px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; color: var(--color-text, #1f2328); }
 .cal-cell:hover:not(:disabled) { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); }
 .cal-cell.is-out { opacity: 0.25; cursor: default; }
-.cal-cell-day { font-size: 12px; line-height: 1.2; }
-.cal-cell-top { font-size: 9px; height: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary, #a8adb5); }
+.cal-cell-day { font-size: 12px; line-height: 1.1; }
+.cal-cell-top { font-size: 8.5px; height: 8px; line-height: 1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary, #a8adb5); }
 .cal-cell-top.is-lunar { color: var(--color-text-secondary, #a8adb5); }
 .cal-cell-top.is-jieqi { color: #0f7b5f; }
 .cal-cell-top.is-fest { color: #c02a4a; font-weight: 600; }
-.cal-cell.is-today .cal-cell-day { background: var(--el-color-primary, #409eff); color: #fff; border-radius: 50%; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; }
+.cal-cell.is-today .cal-cell-day { background: var(--el-color-primary, #409eff); color: #fff; border-radius: 50%; width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; }
 .cal-cell.is-sel { box-shadow: inset 0 0 0 1.5px var(--el-color-primary, #409eff); }
 .cal-cell.is-hover { background: var(--color-fill-2, rgba(0, 0, 0, 0.05)); }
-.cal-dots { display: inline-flex; gap: 2px; height: 5px; }
-.cal-dots .dot { width: 4px; height: 4px; border-radius: 50%; }
+.cal-dots { display: inline-flex; gap: 2px; height: 4px; margin-top: 1px; }
+.cal-dots .dot { width: 3px; height: 3px; border-radius: 50%; }
 .cal-dots .dot-plan { background: var(--el-color-primary, #409eff); }
 .cal-dots .dot-task { background: #f59e0b; }
-.cal-tasks { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.08)); }
-.cal-tasks-head { display: flex; align-items: center; gap: 8px; color: var(--color-text-secondary, #8a8f98); }
+.cal-tasks { margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.08)); }
+.cal-tasks-head { display: flex; align-items: center; gap: 6px; color: var(--color-text-secondary, #8a8f98); font-size: 11px; }
 .cal-tasks-head > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-rel { color: var(--el-color-primary, #409eff); font-weight: 500; }
-.cal-link { border: none; background: transparent; cursor: pointer; color: var(--el-color-primary, #409eff); font-size: 11.5px; padding: 0; }
-.cal-task-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.cal-link { border: none; background: transparent; cursor: pointer; color: var(--el-color-primary, #409eff); font-size: 11px; padding: 0; }
+.cal-task-row { display: flex; align-items: center; gap: 6px; margin-top: 2px; font-size: 11px; }
 .cal-task-dot { width: 5px; height: 5px; border-radius: 50%; flex: 0 0 auto; }
 .cal-task-dot.is-plan { background: var(--el-color-primary, #409eff); }
 .cal-task-dot.is-task { background: #f59e0b; }
 .cal-task-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cal-task-time { color: var(--color-text-secondary, #8a8f98); font-variant-numeric: tabular-nums; }
-.cal-fortune { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.08)); }
-.cal-fortune-hint { display: block; color: var(--color-text-secondary, #8a8f98); margin-bottom: 4px; }
-.cal-birthday { width: 100%; padding: 4px 6px; border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12)); border-radius: 6px; background: var(--color-bg-1, #fff); color: inherit; font-size: 12px; }
+.cal-task-more { margin-top: 2px; color: var(--color-text-secondary, #8a8f98); font-size: 10.5px; }
+.cal-fortune { margin-top: 5px; padding-top: 5px; border-top: 1px dashed var(--color-border, rgba(0, 0, 0, 0.08)); }
+.cal-fortune-hint { display: block; color: var(--color-text-secondary, #8a8f98); margin-bottom: 3px; font-size: 10.5px; line-height: 1.35; }
+.cal-birthday { width: 100%; height: 26px; padding: 2px 6px; border: 1px solid var(--color-border, rgba(0, 0, 0, 0.12)); border-radius: 6px; background: var(--color-bg-1, #fff); color: inherit; font-size: 11px; }
 .cal-fortune-head { display: flex; align-items: center; justify-content: space-between; }
 .cal-bazi { font-weight: 600; }
-.cal-fortune-row { display: flex; justify-content: space-between; margin-top: 3px; color: var(--color-text-secondary, #57606a); }
+.cal-fortune-row { display: flex; justify-content: space-between; margin-top: 2px; color: var(--color-text-secondary, #57606a); font-size: 11px; }
 .cal-luck { color: #0f7b5f; }
-.cal-fortune-tip { margin-top: 4px; line-height: 1.5; }
-.cal-fortune-disc { margin-top: 4px; font-size: 10.5px; color: var(--color-text-secondary, #a8adb5); }
+.cal-fortune-tip { margin-top: 3px; font-size: 11px; line-height: 1.4; }
+.cal-fortune-disc { margin-top: 2px; font-size: 10px; color: var(--color-text-secondary, #a8adb5); }
 .cal-ctx { position: absolute; z-index: 10; min-width: 140px; padding: 4px; border-radius: 8px; background: var(--color-bg-1, #fff); border: 1px solid var(--color-border, rgba(0, 0, 0, 0.1)); box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16); }
 .cal-ctx-title { padding: 4px 8px 2px; font-size: 10.5px; color: var(--color-text-secondary, #8a8f98); }
 .cal-ctx-item { display: block; width: 100%; text-align: left; border: none; background: transparent; cursor: pointer; padding: 6px 8px; border-radius: 6px; font-size: 12px; color: var(--color-text, #1f2328); }
@@ -417,7 +432,7 @@ function goWeather() {
   max-height: calc(100vh - 54px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 10px 12px !important;
+  padding: 8px 10px !important;
   border-radius: 12px !important;
 }
 </style>

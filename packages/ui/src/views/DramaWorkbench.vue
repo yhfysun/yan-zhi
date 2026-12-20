@@ -367,11 +367,9 @@ function openDirectorLibrary(): void {
   <div class="dw-page" :class="`is-lead-${lead}`">
     <header v-if="lead === 'human'" class="ms-topbar">
       <div class="ms-brand">
-        <span class="ms-brand-mark"><Sparkles :size="15" /></span>
-        <div>
-          <strong>多媒体工作室</strong>
-          <span>短剧 · 口播 · 图片 · 音频 · 视频</span>
-        </div>
+        <span class="ms-brand-mark"><Sparkles :size="14" /></span>
+        <strong>多媒体工作室</strong>
+        <span class="ms-brand-sub">短剧 · 口播 · 图片 · 音频 · 视频</span>
       </div>
       <nav class="ms-types" role="tablist" aria-label="创作类型">
         <button
@@ -501,7 +499,7 @@ function openDirectorLibrary(): void {
       </section>
 
       <DirectorAssistantPanel
-        v-if="lead === 'human' && activeCreationType === 'drama'"
+        v-if="lead === 'human' && activeCreationType === 'drama' && directorContext"
         :context="directorContext"
         @handoff="handoffToDirector"
       />
@@ -516,6 +514,7 @@ function openDirectorLibrary(): void {
    实测截图里整条顶栏与侧栏全被压成一片。导演台是普通路由视图，正常流式占满内容区即可。
    颜色/字号/圆角全部引用 tokens.css，零硬编码。 */
 .dw-page {
+  --dw-chat-w: 328px;
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -556,32 +555,44 @@ function openDirectorLibrary(): void {
   flex: none;
   display: flex;
   align-items: center;
-  gap: 16px;
-  min-height: 52px;
-  padding: 8px 16px;
+  gap: 12px;
+  min-height: 46px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
 }
-.ms-brand { display: flex; align-items: center; gap: 9px; min-width: 0; flex: none; }
+.ms-brand { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 0 1 auto; }
 .ms-brand-mark {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   display: grid;
   place-items: center;
   flex: none;
-  border-radius: 8px;
+  border-radius: 7px;
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   color: var(--color-primary);
 }
-.ms-brand > div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.ms-brand strong { color: var(--color-text); font-size: var(--font-size-sm); white-space: nowrap; }
-.ms-brand span { overflow: hidden; color: var(--color-text-secondary); font-size: var(--font-size-xs); text-overflow: ellipsis; white-space: nowrap; }
+.ms-brand strong { flex: none; color: var(--color-text); font-size: var(--font-size-base); font-weight: 650; white-space: nowrap; }
+.ms-brand-sub {
+  min-width: 0;
+  padding-left: 8px;
+  overflow: hidden;
+  border-left: 1px solid var(--color-border);
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .ms-types {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
   margin-left: 8px;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -590,11 +601,11 @@ function openDirectorLibrary(): void {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  min-height: 30px;
-  padding: 4px 10px;
+  min-height: 26px;
+  padding: 0 9px;
   flex: none;
-  border: 1px solid transparent;
-  border-radius: 7px;
+  border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--color-text-secondary);
   font: inherit;
@@ -602,12 +613,12 @@ function openDirectorLibrary(): void {
   white-space: nowrap;
   cursor: pointer;
 }
-.ms-types button:hover { color: var(--color-text); background: color-mix(in srgb, var(--color-primary) 7%, transparent); }
+.ms-types button:hover { color: var(--color-text); background: var(--color-surface-hover); }
 .ms-types button.is-active {
-  border-color: color-mix(in srgb, var(--color-primary) 32%, transparent);
-  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  background: var(--color-surface);
   color: var(--color-primary);
   font-weight: 600;
+  box-shadow: var(--shadow-1);
 }
 .ms-primary {
   margin-left: auto;
@@ -615,14 +626,16 @@ function openDirectorLibrary(): void {
   align-items: center;
   gap: 5px;
   flex: none;
-  padding: 4px 9px;
+  min-height: 28px;
+  padding: 0 9px;
   border: 1px solid var(--color-border);
   border-radius: 999px;
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-xs);
+  background: var(--color-surface);
+  color: var(--color-text-tertiary);
+  font-size: 10px;
   white-space: nowrap;
 }
-.ms-primary strong { color: var(--color-text); font-weight: 600; }
+.ms-primary strong { color: var(--color-text); font-size: var(--font-size-xs); font-weight: 600; }
 .ms-kicker {
   display: block;
   color: var(--color-primary);
@@ -699,7 +712,7 @@ function openDirectorLibrary(): void {
   font-size: var(--font-size-sm);
   cursor: pointer;
 }
-.ms-primary-btn { border: 1px solid var(--color-primary); background: var(--color-primary); color: #fff; }
+.ms-primary-btn { border: 1px solid var(--color-primary); background: var(--color-primary); color: var(--viz-on-solid); }
 .ms-primary-btn:disabled { opacity: .55; cursor: default; }
 .ms-secondary-btn { border: 1px solid var(--color-border); background: var(--color-surface); color: var(--color-text); }
 .ms-secondary-btn:hover { border-color: var(--color-primary); color: var(--color-primary); }
@@ -753,13 +766,17 @@ function openDirectorLibrary(): void {
 }
 
 @media (max-width: 1100px) {
-  .dw-page { --dw-chat-w: 320px; }
+  .dw-page { --dw-chat-w: 304px; }
   .ms-topbar { flex-wrap: wrap; gap: 8px 12px; }
   .ms-primary { margin-left: 0; }
 }
 
+@media (max-width: 980px) {
+  .ms-brand-sub { display: none; }
+}
+
 @media (max-width: 760px) {
-  .ms-topbar { padding: 8px 12px; }
+  .ms-topbar { padding: 6px 12px; }
   .ms-types { order: 3; flex-basis: 100%; margin-left: 0; }
   .ms-quick { padding: 18px 14px; }
   .ms-quick-compose { padding: 12px; }

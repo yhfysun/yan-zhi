@@ -31,6 +31,7 @@ export const useMcpStore = defineStore('mcp', () => {
   const prompts = ref<Record<string, any[]>>({});
   const credentials = ref<McpCredential[]>([]);
   const accessKeys = ref<McpAccessKey[]>([]);
+  const templates = ref<any[]>([]);
   const connecting = ref('');
   const logs = ref<Record<string, Array<{ time: number; method: string; ok: boolean; msg?: string }>>>({});
   const mcpTestClient = ref<McpClient | null>(null);
@@ -511,6 +512,33 @@ export const useMcpStore = defineStore('mcp', () => {
     accessKeys.value = accessKeys.value.filter((k) => k.id !== id);
   }
 
+  // ===== 连接器市场：内置模板目录 + 个人连接器 OAuth 2.1（仅服务端模式） =====
+  async function loadTemplates(): Promise<any[]> {
+    if (!on()) return templates.value;
+    const r = await api.get<any[]>('/mcp-servers/templates');
+    if ('data' in r) templates.value = (r.data as any[]) || [];
+    return templates.value;
+  }
+
+  /** 发起 OAuth 授权，返回 authorize URL 由前端新窗口打开。 */
+  async function startOAuth(serverId: string): Promise<string> {
+    const r = await api.post<any>(`/mcp-servers/${serverId}/oauth/start`, {});
+    if ('data' in r && r.data?.authorizationUrl) return r.data.authorizationUrl;
+    throw new Error((r as any).error || '授权发起失败，请稍后重试');
+  }
+
+  async function oauthStatus(serverId: string): Promise<{ status: string; message: string }> {
+    const r = await api.get<any>(`/mcp-servers/${serverId}/oauth/status`);
+    if ('data' in r) {
+      return { status: String(r.data?.status || 'not_authorized'), message: String(r.data?.message || '') };
+    }
+    return { status: 'unknown', message: (r as any).error || '授权状态查询失败' };
+  }
+
+  async function revokeOAuth(serverId: string): Promise<void> {
+    await api.post(`/mcp-servers/${serverId}/oauth/revoke`, {});
+  }
+
   function addLog(serverId: string, method: string, ok: boolean, msg?: string) {
     if (!logs.value[serverId]) logs.value[serverId] = [];
     logs.value[serverId].unshift({ time: Date.now(), method, ok, msg });
@@ -522,11 +550,12 @@ export const useMcpStore = defineStore('mcp', () => {
   }
 
   return {
-    servers, tools, resources, prompts, connecting, credentials, accessKeys,
+    servers, tools, resources, prompts, connecting, credentials, accessKeys, templates,
     loadServers, addServer, updateServer, deleteServer,
     connect, disconnect, updateToolMeta, setToolEnabled, callTool, readResource, getPrompt,
     testServerConfig, precheckServer, cancelTest, getLogs, isDesktop, isStdioSupported,
     loadCredentials, createCredential, generateCredentialToken, revealCredential, deleteCredential,
     loadAccessKeys, createAccessKey, revokeAccessKey,
+    loadTemplates, startOAuth, oauthStatus, revokeOAuth,
   };
 });

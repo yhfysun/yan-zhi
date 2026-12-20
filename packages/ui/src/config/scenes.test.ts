@@ -34,15 +34,17 @@ const KNOWN_AGENT_IDS = new Set([
   'a_builtin_shop_agent',
   // 代码动画导演（2026-12-19 · huashu 融入）
   'a_builtin_motion_agent',
+  // 知识大赏策划导演（2026-12-19 · Vibe 知识大赏融入）
+  'a_builtin_knowledge_awards_agent',
 ]);
 
 describe('场景目录完整性', () => {
-  it('SCENES 共 20 项：14 办公/岗位卡 + code/ops/sec/wf/shop/career 六个模式场景', () => {
-    expect(SCENES).toHaveLength(20);
+  it('SCENES 共 21 项：15 办公/岗位卡 + code/ops/sec/wf/shop/career 六个模式场景', () => {
+    expect(SCENES).toHaveLength(21);
   });
 
-  it('WELCOME_SCENES 恰好 14 张，排除 code/ops/sec/wf', () => {
-    expect(WELCOME_SCENES).toHaveLength(14);
+  it('WELCOME_SCENES 恰好 15 张，排除 code/ops/sec/wf', () => {
+    expect(WELCOME_SCENES).toHaveLength(15);
     const keys = WELCOME_SCENES.map((s) => s.key);
     expect(keys).not.toContain('code');
     expect(keys).not.toContain('ops');
@@ -54,7 +56,7 @@ describe('场景目录完整性', () => {
       expect.arrayContaining([
         'office', 'design', 'admin', 'finance', 'operation',
         'hr', 'sales', 'legal', 'data', 'service',
-        'translate', 'business', 'douyin', 'motion',
+        'translate', 'business', 'douyin', 'motion', 'knowledge',
       ]),
     );
   });

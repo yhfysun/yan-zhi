@@ -6,7 +6,7 @@
 import { markRaw, type Component } from 'vue';
 import {
   Suitcase, Monitor, Brush, Coin, TrendCharts, Promotion, User, Sell,
-  ScaleToOriginal, DataAnalysis, Service, Connection, Notebook, Shop, VideoCamera,
+  ScaleToOriginal, DataAnalysis, Service, Connection, Notebook, Shop, VideoCamera, Trophy,
 } from '@element-plus/icons-vue';
 
 /** 图标名 → 组件。名字必须与 scenes.ts / builtin-scene-defs.ts 里写的字符串一致。
@@ -21,6 +21,7 @@ const SCENE_ICON_BY_NAME: Record<string, Component> = {
   TrendCharts: markRaw(TrendCharts), Promotion: markRaw(Promotion), User: markRaw(User), Sell: markRaw(Sell),
   ScaleToOriginal: markRaw(ScaleToOriginal), DataAnalysis: markRaw(DataAnalysis), Service: markRaw(Service),
   Connection: markRaw(Connection), Notebook: markRaw(Notebook), Shop: markRaw(Shop), VideoCamera: markRaw(VideoCamera),
+  Trophy: markRaw(Trophy),
 };
 
 /** 兜底图标：名字缺失或查不到时用（与 scenes.ts 的 office 卡同图标，语义中性）。 */

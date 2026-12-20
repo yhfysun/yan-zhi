@@ -18,7 +18,7 @@
 /**
  * 是否允许把这个 URL 交给系统 Shell（shell.openExternal）。
  *
- * 只放行 http/https —— 其余一律拒绝，包括但不限于：
+ * 只放行 http/https 与严格校验的 Bambu Connect 官方导入链接 —— 其余一律拒绝，包括但不限于：
  *   - `bitbrowser://`（本机有第三方推广位会发这个链接，是本次弹窗的元凶）
  *   - `tel:` / `mailto:` / `ms-*` / `file:` / `javascript:` / `vbscript:`
  *
@@ -28,10 +28,35 @@
  * @param {unknown} url 待校验地址
  * @returns {boolean} true = 可以 openExternal
  */
+const path = require('node:path');
+
+function isSafeBambuConnectUrl(url) {
+  if (!url || typeof url !== 'string') return false;
+  try {
+    const parsed = new URL(url.trim());
+    if (parsed.protocol !== 'bambu-connect:' || parsed.hostname !== 'import-file') return false;
+    if (parsed.username || parsed.password || parsed.hash || (parsed.pathname && parsed.pathname !== '/')) return false;
+    const allowed = new Set(['path', 'name', 'version']);
+    const keys = [...parsed.searchParams.keys()];
+    if (keys.length !== 3 || keys.some((key) => !allowed.has(key))) return false;
+    if ([...allowed].some((key) => parsed.searchParams.getAll(key).length !== 1)) return false;
+    if (parsed.searchParams.get('version') !== '1.0.0') return false;
+    const filePath = parsed.searchParams.get('path') || '';
+    const name = parsed.searchParams.get('name') || '';
+    if (!path.isAbsolute(filePath) || /[\u0000-\u001f\u007f]/.test(filePath)) return false;
+    if (!/\.(?:gcode|gco|g|3mf)$/i.test(filePath)) return false;
+    if (!name.trim() || name.length > 300 || /[\u0000-\u001f\u007f]/.test(name)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function isSafeExternalUrl(url) {
   if (!url || typeof url !== 'string') return false;
   // trim 后再判：`" bitbrowser://x"` 这类前导空白不应成为绕过口子
-  return /^https?:\/\//i.test(url.trim());
+  const normalized = url.trim();
+  return /^https?:\/\//i.test(normalized) || isSafeBambuConnectUrl(normalized);
 }
 
 /**
@@ -95,4 +120,4 @@ function guardNavigation(wc) {
   return true;
 }
 
-module.exports = { isSafeExternalUrl, isAllowedGuestNavigation, guardNavigation };
+module.exports = { isSafeExternalUrl, isSafeBambuConnectUrl, isAllowedGuestNavigation, guardNavigation };

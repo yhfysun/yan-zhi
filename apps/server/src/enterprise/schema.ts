@@ -297,6 +297,24 @@ export function ensureEnterpriseSchema(): void {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_runtime_artifact_task ON runtime_artifact(runtime_task_id, created_at);
+
+    -- 快捷入口卡片（2026-12-19，融入百智办公 B3）：管理员配置高频场景卡片，
+    -- 用户在输入框下方一键发起。visible_scope 控制可见范围（owner/all/org）。
+    CREATE TABLE IF NOT EXISTS quick_action (
+      id TEXT PRIMARY KEY,
+      owner_user_id TEXT,
+      label TEXT NOT NULL,
+      icon TEXT,
+      prompt TEXT NOT NULL,
+      mode TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      visible_scope TEXT NOT NULL DEFAULT 'owner',
+      target_ids TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_quick_action_scope ON quick_action(visible_scope, enabled, sort_order);
   `);
 
   try {
@@ -337,6 +355,9 @@ export function ensureEnterpriseSchema(): void {
     'ALTER TABLE runtime_task ADD COLUMN agent_job_id TEXT',
     'ALTER TABLE runtime_task ADD COLUMN agent_run_id TEXT',
     'ALTER TABLE runtime_task ADD COLUMN provider TEXT',
+    // 强制规则：生效范围（2026-12-19，融入百智办公 B1）
+    'ALTER TABLE team_rule ADD COLUMN enforce_scope TEXT NOT NULL DEFAULT \'owner\'',
+    'ALTER TABLE team_rule ADD COLUMN enforce_target_ids TEXT',
   ]) {
     try { db.exec(sql); } catch { /* 已存在 */ }
   }

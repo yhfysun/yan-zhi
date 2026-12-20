@@ -641,4 +641,119 @@ router.patch('/dream-config', (_req, res) => {
   }
 });
 
+// ── 记忆同步源管理（2026-12-19，OpenHuman O1 融入）──
+
+import {
+  listSyncSources, createSyncSource, updateSyncSource, deleteSyncSource,
+  getSyncSource, triggerSyncNow, refreshMemorySyncScheduler, ensureMemorySyncSchema,
+  type SyncSource,
+} from '../services/memory-sync-scheduler.js';
+// 同步处理器 side-effect 注册（导入即注册到 handlers）
+import '../services/memory-sync-github.js';
+import '../services/memory-sync-notion.js';
+
+router.get('/sync-sources', (req, res) => {
+  try {
+    ensureMemorySyncSchema();
+    res.json({ data: listSyncSources(req.user!.userId) });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post('/sync-sources', (req, res) => {
+  try {
+    const b = req.body || {};
+    if (!b.type || !b.label) return res.status(400).json({ error: 'type 和 label 必填' });
+    const VALID_TYPES = ['github', 'notion', 'calendar', 'gmail', 'custom'];
+    const srcType = VALID_TYPES.includes(b.type) ? b.type : 'custom';
+    const src = createSyncSource(req.user!.userId, {
+      type: srcType as SyncSource['type'],
+      label: String(b.label),
+      connectorId: b.connectorId ? String(b.connectorId) : undefined,
+      config: b.config && typeof b.config === 'object' ? b.config : {},
+      intervalMs: Number(b.intervalMs) || undefined,
+      enabled: b.enabled !== false,
+    });
+    refreshMemorySyncScheduler();
+    res.json({ data: src });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.patch('/sync-sources/:id', (req, res) => {
+  try {
+    const existing = getSyncSource(req.params.id);
+    if (!existing || existing.ownerUserId !== req.user!.userId) return res.status(404).json({ error: '不存在' });
+    const b = req.body || {};
+    const patch: Record<string, unknown> = {};
+    if (b.enabled !== undefined) patch.enabled = !!b.enabled;
+    if (b.intervalMs !== undefined) patch.intervalMs = Number(b.intervalMs);
+    if (b.connectorId !== undefined) patch.connectorId = String(b.connectorId) || undefined;
+    if (b.config !== undefined) patch.config = b.config;
+    if (b.label !== undefined) patch.label = String(b.label);
+    const updated = updateSyncSource(req.params.id, patch as any);
+    refreshMemorySyncScheduler();
+    res.json({ data: updated });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.delete('/sync-sources/:id', (req, res) => {
+  try {
+    deleteSyncSource(req.params.id, req.user!.userId);
+    refreshMemorySyncScheduler();
+    res.json({ data: { ok: true } });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+router.post('/sync-sources/:id/trigger', async (req, res) => {
+  try {
+    const existing = getSyncSource(req.params.id);
+    if (!existing || existing.ownerUserId !== req.user!.userId) return res.status(404).json({ error: '不存在' });
+    const result = await triggerSyncNow(req.params.id);
+    res.json({ data: result });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
+// ── Obsidian 兼容知识库导出（2026-12-19，OpenHuman O2）──
+import {
+  exportMemoryTreeAsObsidian, getObsidianExportConfig, setObsidianExportConfig,
+} from '../services/memory-obsidian.js';
+
+router.get('/obsidian/config', (req, res) => {
+  res.json({ data: getObsidianExportConfig(req.user!.userId) });
+});
+
+router.post('/obsidian/config', (req, res) => {
+  const b = req.body || {};
+  const cfg = setObsidianExportConfig(req.user!.userId, {
+    enabled: !!b.enabled,
+    outDir: typeof b.outDir === 'string' ? b.outDir : undefined,
+  });
+  res.json({ data: cfg });
+});
+
+router.post('/obsidian/export', async (req, res) => {
+  try {
+    const cfg = getObsidianExportConfig(req.user!.userId);
+    const outDir = String(req.body?.outDir || cfg.outDir);
+    if (!outDir) return res.status(400).json({ error: '请先设置导出目录' });
+    const result = await exportMemoryTreeAsObsidian({
+      userId: req.user!.userId,
+      outDir,
+      includeMemories: req.body?.includeMemories !== false,
+    });
+    res.json({ data: result });
+  } catch (e: unknown) {
+    res.status(500).json({ error: e instanceof Error ? e.message : String(e) });
+  }
+});
+
 export default router;

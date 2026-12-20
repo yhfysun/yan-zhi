@@ -46,6 +46,13 @@ describe('效率中心主题、布局与交互回归', () => {
     expect(weather).not.toContain('weather-open-calendar');
   });
 
+  it('底栏日历浮层使用单屏紧凑布局，600px 高窗口不撑满整列', () => {
+    expect(calendarPopover).toMatch(/\.cal-cell\s*\{[^}]*height:\s*29px/);
+    expect(calendarPopover).toContain('visiblePreviewPlans');
+    expect(calendarPopover).toContain('hiddenPreviewCount');
+    expect(calendarPopover).toMatch(/padding:\s*8px 10px !important/);
+  });
+
   it('时间页为均衡双栏布局；桌面居中弹窗、移动端底部抽屉', () => {
     expect(time).toMatch(/\.tt-grid\s*\{[\s\S]*?grid-template-rows:\s*auto minmax\(0, 1fr\);/);
     expect(time).toMatch(/\.tt-aside\s*\{[\s\S]*?"summary settings"[\s\S]*?"week week";/);

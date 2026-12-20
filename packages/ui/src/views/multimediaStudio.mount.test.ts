@@ -20,8 +20,38 @@ vi.mock('../composables/chat/useChat', () => ({ useChat: () => chatMock }));
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }));
 vi.mock('../components/drama/DramaProductionStudio.vue', () => ({
   default: {
-    template: '<div data-test="drama-studio">短剧制片台</div>',
-    methods: { startProduction() {}, focusShot() {}, backToLibrary() {} },
+    emits: ['context-change', 'start-production', 'open-production', 'close'],
+    template: '<div data-test="drama-studio">短剧制片台<button data-test="emit-context" type="button" @click="emitContext">选择镜头</button></div>',
+    methods: {
+      startProduction() {},
+      focusShot() {},
+      backToLibrary() {},
+      emitContext(this: { $emit: (event: string, payload: unknown) => void }) {
+        this.$emit('context-change', {
+          projectId: 'p1',
+          projectTitle: '雾隐镇的来客',
+          posteredAt: 1,
+          stage: 'episodes',
+          progress: 0.2,
+          episodeId: 'e1',
+          episodeTitle: '第1集 雾中的车票',
+          shotId: 's1',
+          shotTitle: '末班车驶入浓雾',
+          shotStatus: 'review',
+          shotDuration: 5,
+          characterNames: ['沈砚'],
+          characterCount: 1,
+          sceneCount: 1,
+          shotCount: 5,
+          pendingShotCount: 4,
+          previsCount: 1,
+          approvedShotCount: 1,
+          proposalLocked: true,
+          productionStatus: '',
+          shots: [],
+        });
+      },
+    },
   },
 }));
 vi.mock('../components/drama/DirectorAssistantPanel.vue', () => ({
@@ -89,6 +119,14 @@ describe('多媒体工作室挂载', () => {
       expect(el.textContent).toContain(label);
     }
     expect(el.querySelector('[data-test="drama-studio"]')).toBeTruthy();
+    // 作品库阶段没有当前镜头，不应常驻一列禁用的媒体团队面板。
+    expect(el.querySelector('[data-test="media-team"]')).toBeNull();
+  });
+
+  it('打开作品并拿到当前镜头上下文后，媒体团队面板才跟随出现', async () => {
+    const el = await mountStudio();
+    (el.querySelector('[data-test="emit-context"]') as HTMLButtonElement).click();
+    await nextTick();
     expect(el.querySelector('[data-test="media-team"]')).toBeTruthy();
   });
 

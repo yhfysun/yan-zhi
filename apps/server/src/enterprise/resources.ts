@@ -4,6 +4,7 @@ import { aclExistsSql } from '../services/resource-acl.js';
 import './schema.js';
 
 export type RuleScope = 'system' | 'expert' | 'user';
+export type EnforceScope = 'owner' | 'all' | 'org' | 'role';
 
 export interface TeamRuleInput {
   name: string;
@@ -13,6 +14,10 @@ export interface TeamRuleInput {
   priority?: number;
   required?: boolean;
   enabled?: boolean;
+  /** 强制生效范围：owner(仅自己) / all(全员) / org(指定组织) / role(指定角色) */
+  enforceScope?: EnforceScope;
+  /** 当 enforceScope 为 org/role 时，指定的目标 ID 列表（JSON 数组） */
+  enforceTargetIds?: string[];
 }
 
 function parseJson<T>(raw: unknown, fallback: T): T {
@@ -53,10 +58,14 @@ export function createTeamRule(userId: string, input: TeamRuleInput): any {
   if (!content) throw new Error('规则内容不能为空');
   const id = randomUUID();
   const now = Date.now();
+  const enforceScope = ['all', 'org', 'role'].includes(input.enforceScope || '') ? input.enforceScope : 'owner';
+  const enforceTargetIds = (enforceScope === 'org' || enforceScope === 'role')
+    ? JSON.stringify((input.enforceTargetIds || []).map(String).filter(Boolean))
+    : null;
   db.prepare(
     `INSERT INTO team_rule
-      (id, owner_user_id, name, description, content, scope, priority, required, enabled, version, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      (id, owner_user_id, name, description, content, scope, priority, required, enabled, version, created_at, updated_at, enforce_scope, enforce_target_ids)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
   ).run(
     id,
     userId,
@@ -69,6 +78,8 @@ export function createTeamRule(userId: string, input: TeamRuleInput): any {
     input.enabled === false ? 0 : 1,
     now,
     now,
+    enforceScope,
+    enforceTargetIds,
   );
   const row = db.prepare('SELECT * FROM team_rule WHERE id = ?').get(id) as any;
   snapshotResourceVersion('rule', id, rowToRule(row), userId);
@@ -89,6 +100,17 @@ export function updateTeamRule(userId: string, id: string, input: Partial<TeamRu
   if (input.priority !== undefined) put('priority', Number(input.priority) || 100);
   if (input.required !== undefined) put('required', input.required ? 1 : 0);
   if (input.enabled !== undefined) put('enabled', input.enabled ? 1 : 0);
+  if (input.enforceScope !== undefined) {
+    const es = ['all', 'org', 'role'].includes(input.enforceScope) ? input.enforceScope : 'owner';
+    put('enforce_scope', es);
+    // 同步更新 target_ids
+    const tids = (es === 'org' || es === 'role')
+      ? JSON.stringify((input.enforceTargetIds || []).map(String).filter(Boolean))
+      : null;
+    put('enforce_target_ids', tids);
+  } else if (input.enforceTargetIds !== undefined) {
+    put('enforce_target_ids', JSON.stringify((input.enforceTargetIds || []).map(String).filter(Boolean)));
+  }
   if (!sets.length) return rowToRule(row);
   put('version', Number(row.version || 1) + 1);
   put('updated_at', Date.now());
@@ -157,9 +179,40 @@ export function listRulePromptForAgent(agentId: string | null, userId: string): 
     ).get(id, userId, userId, userId, userId) as any;
     push(row);
   }
+  // 系统强制规则（原有逻辑）
   for (const row of db.prepare(
     "SELECT * FROM team_rule WHERE scope = 'system' AND required = 1 AND enabled = 1 ORDER BY priority ASC, name ASC",
   ).all() as any[]) push(row);
+
+  // ★ 强制规则融入（2026-12-19，百智办公 B1）：
+  //   required=1 且 enforce_scope 指定了生效范围的规则，按用户所属 org/role 命中注入。
+  //   enforce_scope='all' → 全员强制；'org' → 检查 user_org 绑定；'role' → 检查 user_role 绑定。
+  const userOrgIds = (db.prepare('SELECT org_id FROM user_org WHERE user_id = ?').all(userId) as any[])
+    .map((r: any) => r.org_id);
+  const userRoleIds = (db.prepare('SELECT role_id FROM user_role WHERE user_id = ?').all(userId) as any[])
+    .map((r: any) => r.role_id);
+  // 也取 org 级角色（org_role 表）
+  if (userOrgIds.length > 0) {
+    const orgMarks = userOrgIds.map(() => '?').join(',');
+    for (const r of (db.prepare(`SELECT role_id FROM org_role WHERE org_id IN (${orgMarks})`).all(...userOrgIds) as any[])) {
+      if (!userRoleIds.includes(r.role_id)) userRoleIds.push(r.role_id);
+    }
+  }
+
+  for (const row of db.prepare(
+    "SELECT * FROM team_rule WHERE required = 1 AND enabled = 1 AND enforce_scope IN ('all','org','role') ORDER BY priority ASC, name ASC",
+  ).all() as any[]) {
+    const escope = row.enforce_scope || 'owner';
+    const targets: string[] = parseJson<string[]>(row.enforce_target_ids, []);
+    if (escope === 'all') {
+      push(row);
+    } else if (escope === 'org' && targets.some((t: string) => userOrgIds.includes(t))) {
+      push(row);
+    } else if (escope === 'role' && targets.some((t: string) => userRoleIds.includes(t))) {
+      push(row);
+    }
+  }
+
   rows.sort((a, b) => (Number(b.required) - Number(a.required))
     || (Number(a.priority) - Number(b.priority))
     || String(a.name).localeCompare(String(b.name), 'zh-CN'));

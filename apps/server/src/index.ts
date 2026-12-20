@@ -205,6 +205,7 @@ import { startScheduledTaskScheduler } from './services/scheduled-tasks.js';
 import { startApprovalTimeoutScheduler, startTaskBoardAutoClaimScheduler } from './services/task-board-automation.js';
 import { reconcileAgentJobsOnStartup } from './services/agent-jobs.js';
 import { startMemoryDreamingScheduler } from './services/memory-dreaming.js';
+import { startMemorySyncScheduler } from './services/memory-sync-scheduler.js';
 import { startSentimentScheduler } from './services/sentiment-service.js';
 import { startMemoryObservabilityMaintenance } from './services/memory-observability.js';
 import { syncDingtalkStreamClients } from './services/dingtalk-stream.js';
@@ -1478,6 +1479,8 @@ startApprovalTimeoutScheduler();
 
 // 启动记忆整理（Dreaming）调度器：每日按配置时刻后台整理记忆
 startMemoryDreamingScheduler();
+// 启动记忆同步（外部数据源定时拉取→写入记忆）调度器
+startMemorySyncScheduler();
 startMemoryObservabilityMaintenance();
 // 舆情自动采集调度器：每小时拉取财经 RSS → 分类 → 关联企业 → 同步 K 线
 startSentimentScheduler();
@@ -1650,6 +1653,11 @@ try {
     await registerPkgOrSource('director-mode', async () => {
       const { directorModeManifest, directorModeModule } = await import('./plugins/director-mode.js');
       await mgr.registerBuiltin(directorModeManifest, directorModeModule);
+    });
+    // 电商带货视频流水线（2026-12-19，融入 ClipForge）：商品→脚本闸门→免费/AI成片→文案。
+    await registerPkgOrSource('video-commerce-pipeline', async () => {
+      const { videoCommerceManifest, videoCommerceModule } = await import('./plugins/video-commerce-pipeline.js');
+      await mgr.registerBuiltin(videoCommerceManifest, videoCommerceModule);
     });
     // 智造设计：空间 / 室内 / 结构 / 机械评审工作台，桌面与移动共用同一路由。
     await registerPkgOrSource('design-studio', async () => {

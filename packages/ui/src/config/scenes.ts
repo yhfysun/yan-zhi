@@ -21,7 +21,7 @@
 import { markRaw, type Component } from 'vue';
 import {
   Suitcase, Monitor, Brush, Coin, TrendCharts, Promotion, User, Sell,
-  ScaleToOriginal, DataAnalysis, Service, Connection, Notebook, Shop, VideoCamera,
+  ScaleToOriginal, DataAnalysis, Service, Connection, Notebook, Shop, VideoCamera, Trophy,
 } from '@element-plus/icons-vue';
 
 export type SceneKey =
@@ -324,6 +324,32 @@ export const SCENES: SceneDef[] = [
       '- 成片别是「切一张推一下」的 PPT 感：镜头随情绪变化，看得清就停镜，交付前抽帧对镜头表自检。',
     ].join('\n'),
     skillKeywords: ['动画', '代码动画', '艺术动画', '让画动起来', '风格', '名画', '动态排版', 'motion', 'kinetic', 'canvas', '视频'],
+  },
+  {
+    // Vibe 知识大赏（2026-12-19 融入）：一句话即用的"逐帧代码动画 + 每句挂出处"知识短片入口
+    // 与后端 builtin-scene-defs.ts 双源同步（同一份内容）
+    key: 'knowledge',
+    label: '知识大赏',
+    icon: Trophy,
+    color: '#f59e0b',
+    desc: '知识点→科普短片 · 逐帧动画 · 每句挂出处',
+    examples: [
+      '把"为什么天空是蓝的"做成一段 60 秒科普短片，每句挂出处',
+      '用"猜谜式"母版讲透一个冷知识点，配代码动画',
+      '把这个财经概念做成带字幕和卡点 BGM 的知识短片',
+      '帮我做一条硬核科普视频，先给我旁白稿和分镜',
+    ],
+    agentId: 'a_builtin_knowledge_awards_agent',
+    prompt: [
+      '## 当前场景：知识大赏',
+      '用户处于「Vibe 知识大赏」场景，你要把一个知识点做成硬核科普短片。严格按「Vibe 知识大赏」技能执行，开工先守三道确认门：',
+      '- 选题门：确认①知识点/选题 ②叙事母版（猜谜/两难/痛点/主线/闯关/六面轮转）③艺术风格（从「代码艺术动画」风格 INDEX 选层）④档位。',
+      '- 脚本门：先交「旁白文稿 + 分镜表 + facts.md（每句出处、来源分级、有分歧两说、AI 示意标注）」让用户审，点头才进生产。',
+      '- 成片门：出片让用户看过再决定发布；发布等不可逆动作必须 confirm_user。',
+      '- 出片复用代码动画引擎：画面走 code_video_render（裸 JS window.renderAt(t)、确定性），旁白 api_tts_speak 逐镜后按时长回填、字幕、合成、卡点 BGM。',
+      '- 事实是底线：每个事实句回指来源，无出处就删或标注为观点；关键数字/专名先查证，查不到不用；示意画面标注"非真实"。付费/批量前先报价再 confirm_user，绝不假装已生成或已发布。',
+    ].join('\n'),
+    skillKeywords: ['知识大赏', '科普', '知识短片', '解说动画', '硬核', '出处', '涨知识', '知识点', 'vibe', '事实'],
   },
   {
     // 店铺运营（2026-10-16，第八模式）：与 ops/sec 同口径 —— isMode=true，不进欢迎卡，

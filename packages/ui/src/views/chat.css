@@ -2335,6 +2335,13 @@
 .plus-sub-list { max-height: 264px; overflow-y: auto; display: flex; flex-direction: column; }
 .plus-sub-mobile-head { display: none; }
 .plus-menu-empty { font-size: 12px; color: var(--color-text-secondary); text-align: center; padding: 14px 0; }
+/* 连接器二级浮层：整服务挂载 + 展开到单工具 */
+.plus-conn-wrap { display: flex; flex-direction: column; }
+.plus-conn-expander { display: inline-flex; align-items: center; padding: 2px 4px; margin-left: 2px; border-radius: 6px; color: var(--color-text-secondary); cursor: pointer; flex-shrink: 0; }
+.plus-conn-expander:hover { background: var(--glass-bg-hover); color: var(--color-primary); }
+.plus-conn-tools { display: flex; flex-direction: column; margin: 0 0 2px; padding-left: 10px; border-left: 2px solid var(--glass-border); }
+.plus-conn-tool .plus-menu-label { font-size: 12px; }
+.plus-conn-tool .plus-menu-desc { font-size: 11px; }
 .plus-sub-fade-enter-active, .plus-sub-fade-leave-active { transition: opacity 0.15s ease, transform 0.15s ease; }
 .plus-sub-fade-enter-from, .plus-sub-fade-leave-to { opacity: 0; transform: translateX(-4px); }
 

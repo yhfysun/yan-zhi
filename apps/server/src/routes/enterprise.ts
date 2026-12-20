@@ -2,7 +2,7 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { authMiddleware } from '../auth.js';
 import { getAuthMode, userHasPermission } from '../rbac.js';
 import { db } from '../db.js';
-import { auditRequest, listAdminAudit } from '../enterprise/audit.js';
+import { auditRequest, listAdminAudit, exportAdminAudit } from '../enterprise/audit.js';
 import {
   createExpertManifest, createTeamRule, deleteTeamRule, enterpriseOverview,
   listExpertManifests, listResourceVersions, listTeamResourceCatalog, listTeamRules,
@@ -18,6 +18,8 @@ import {
   listMcpProviders, listMcpTools, updateMcpConnector, updateMcpProvider, updateMcpTool,
 } from '../enterprise/mcp-hub.js';
 import { WorkspacePreviewError } from '../enterprise/runtime.js';
+import { getSecuritySettings, updateSecuritySettings, canMemberDo } from '../enterprise/security-settings.js';
+import { listQuickActionsForUser, createQuickAction, updateQuickAction, deleteQuickAction, buildSlashCatalog } from '../enterprise/quick-actions.js';
 import { getEnterpriseRepository } from '../enterprise/repository.js';
 import {
   createDesignResource, deleteDesignResource, listDesignResources, updateDesignResource,
@@ -41,6 +43,19 @@ function requirePerm(permissionId: string) {
     const actor = (req as any).realUser || req.user;
     if (!actor || !userHasPermission(actor.userId, permissionId)) {
       res.status(403).json({ error: '无权限执行该操作', code: 'FORBIDDEN' });
+      return;
+    }
+    next();
+  };
+}
+
+/** 安全设置守卫（百智 B5）：按「成员能力」聚合开关拦截；管理员/guest 放行。 */
+function requireCap(cap: import('../enterprise/security-settings.js').MemberCapability) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    const actor = (req as any).realUser || req.user;
+    const check = canMemberDo(actor?.userId || '', cap);
+    if (!check.allowed) {
+      res.status(403).json({ error: check.reason || '该能力已被管理员关闭', code: 'SECURITY_SETTING_BLOCKED' });
       return;
     }
     next();
@@ -112,6 +127,31 @@ enterpriseAdminRouter.get('/resources', requirePerm('admin.enterprise.manage'), 
   try { ok(res, listTeamResourceCatalog(req.user!.userId)); } catch (e) { fail(res, e); }
 });
 
+// ── 安全设置聚合（2026-12-19，百智 B5）──
+enterpriseAdminRouter.get('/security', requirePerm('admin.enterprise.manage'), (_req, res) => {
+  ok(res, getSecuritySettings());
+});
+enterpriseAdminRouter.put('/security', requirePerm('admin.enterprise.manage'), (req, res) => {
+  try { ok(res, updateSecuritySettings(body(req) as any)); } catch (e) { fail(res, e); }
+});
+
+// ── 快捷入口卡片 + 斜杠资源目录（2026-12-19，百智 B3/B2）──
+enterpriseAdminRouter.get('/quick-actions', (req, res) => {
+  try { ok(res, listQuickActionsForUser(req.user!.userId)); } catch (e) { fail(res, e); }
+});
+enterpriseAdminRouter.post('/quick-actions', requireCap('create_skill'), (req, res) => {
+  try { ok(res, createQuickAction(req.user!.userId, body(req) as any), 201); } catch (e) { fail(res, e); }
+});
+enterpriseAdminRouter.patch('/quick-actions/:id', (req, res) => {
+  try { ok(res, updateQuickAction(req.user!.userId, req.params.id, body(req) as any)); } catch (e) { fail(res, e); }
+});
+enterpriseAdminRouter.delete('/quick-actions/:id', (req, res) => {
+  try { deleteQuickAction(req.user!.userId, req.params.id); ok(res, { ok: true }); } catch (e) { fail(res, e); }
+});
+enterpriseAdminRouter.get('/slash-catalog', (req, res) => {
+  try { ok(res, buildSlashCatalog(req.user!.userId)); } catch (e) { fail(res, e); }
+});
+
 enterpriseAdminRouter.get('/design-resources', requirePerm('admin.enterprise.manage'), (req, res) => {
   ok(res, listDesignResources({
     all: true,
@@ -131,7 +171,7 @@ enterpriseAdminRouter.delete('/design-resources/:id', requirePerm('admin.enterpr
 enterpriseAdminRouter.get('/rules', requirePerm('admin.enterprise.manage'), (req, res) => {
   ok(res, listTeamRules(req.user!.userId, { all: String(req.query.all || '') === '1' }));
 });
-enterpriseAdminRouter.post('/rules', requirePerm('admin.enterprise.manage'), (req, res) => {
+enterpriseAdminRouter.post('/rules', requirePerm('admin.enterprise.manage'), requireCap('create_rule'), (req, res) => {
   try {
     const row = createTeamRule(req.user!.userId, body(req) as any);
     ok(res, row, 201);
@@ -209,7 +249,32 @@ enterpriseAdminRouter.get('/audit', requirePerm('admin.audit.read'), (req, res) 
     actorUserId: typeof req.query.actorUserId === 'string' ? req.query.actorUserId : undefined,
     resourceType: typeof req.query.resourceType === 'string' ? req.query.resourceType : undefined,
     action: typeof req.query.action === 'string' ? req.query.action : undefined,
+    startDate: req.query.startDate ? Number(new Date(String(req.query.startDate)).getTime()) || undefined : undefined,
+    endDate: req.query.endDate ? Number(new Date(String(req.query.endDate)).getTime()) || undefined : undefined,
   }));
+});
+
+/** 审计日志 CSV 导出（上限 5 万条） */
+enterpriseAdminRouter.get('/audit/export', requirePerm('admin.audit.read'), (req, res) => {
+  const rows = exportAdminAudit({
+    actorUserId: typeof req.query.actorUserId === 'string' ? req.query.actorUserId : undefined,
+    resourceType: typeof req.query.resourceType === 'string' ? req.query.resourceType : undefined,
+    startDate: req.query.startDate ? Number(new Date(String(req.query.startDate)).getTime()) || undefined : undefined,
+    endDate: req.query.endDate ? Number(new Date(String(req.query.endDate)).getTime()) || undefined : undefined,
+  });
+  if (req.query.format === 'json') {
+    return ok(res, rows);
+  }
+  // CSV
+  const header = 'id,操作人,操作类型,资源类型,资源ID,方法,路径,IP,时间';
+  const lines = rows.map((r: any) => [
+    r.id, r.actor_user_id || '', r.action, r.resource_type || '', r.resource_id || '',
+    r.method || '', (r.path || '').replace(/,/g, '，'), r.ip || '',
+    new Date(r.created_at).toISOString(),
+  ].join(','));
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="audit-export-${new Date().toISOString().slice(0, 10)}.csv"`);
+  res.send('\uFEFF' + header + '\n' + lines.join('\n'));
 });
 
 enterpriseAdminRouter.get('/mcp/providers', requirePerm('admin.enterprise.manage'), (_req, res) => {
@@ -227,7 +292,7 @@ enterpriseAdminRouter.delete('/mcp/providers/:id', requirePerm('admin.enterprise
 enterpriseAdminRouter.get('/mcp/connectors', requirePerm('admin.enterprise.manage'), (req, res) => {
   ok(res, listMcpConnectors(req.user!.userId, { all: true }));
 });
-enterpriseAdminRouter.post('/mcp/connectors', requirePerm('admin.enterprise.manage'), (req, res) => {
+enterpriseAdminRouter.post('/mcp/connectors', requirePerm('admin.enterprise.manage'), requireCap('connect_mcp'), (req, res) => {
   try { ok(res, createMcpConnector(req.user!.userId, body(req) as any), 201); } catch (e) { fail(res, e); }
 });
 enterpriseAdminRouter.patch('/mcp/connectors/:id', requirePerm('admin.enterprise.manage'), (req, res) => {

@@ -122,6 +122,18 @@ describe('DramaProductionStudio · 两级导航', () => {
     expect(mounted.host.querySelector('.ds-crumb')).toBeNull();
   });
 
+  it('作品库待处理镜头可直接进入分集生产位置', async () => {
+    const mounted = await mountStudio();
+    const pending = mounted.host.querySelector('.ds-pending-row') as HTMLButtonElement;
+    expect(pending).toBeTruthy();
+    pending.click();
+    await nextTick();
+    await nextTick();
+    expect(mounted.host.querySelector('.ds-project')).toBeTruthy();
+    const active = mounted.host.querySelector('.ds-stages button.is-active');
+    expect(active?.textContent).toContain('分集');
+  });
+
   it('作品内层：面包屑 + 四个阶段页签，面包屑可回到作品库', async () => {
     const mounted = await mountStudio();
     (mounted.host.querySelector('.ds-work') as HTMLElement).click();

@@ -160,6 +160,22 @@
       "frontendBundle": true,
       "notes": "自研建设中（tasks/game-studio-self-developed/plan.md）：不嵌套第三方工作台应用，按 Apache-2.0 合规移植；与现有 browser scope=game 的 AI 代玩严格分离。"
     },
+    "video-commerce-pipeline": {
+      "kind": "mode",
+      "modeKey": "video-commerce",
+      "label": "带货视频",
+      "desc": "商品图 · 脚本闸门 · 免费快剪/AI成片 · 多平台 · 文案",
+      "icon": "ShoppingCart",
+      "route": "/video-commerce",
+      "backendEntry": "apps/server/src/plugins/video-commerce-pipeline.ts",
+      "manifestExport": "videoCommerceManifest",
+      "frontendViews": [
+        "views/VideoCommerceWorkbench.vue"
+      ],
+      "defaultEnabled": true,
+      "frontendBundle": true,
+      "notes": "融入 ClipForge 产品流程（AGPL-3.0，仅借鉴不复制源码）：商品→脚本闸门确认后才扣费→免费快剪(openverse真实素材+Edge TTS,0元)/AI成片→多平台比例→配套文案。渲染复用 clip_project，配音复用 edge-tts，免费素材复用 openverse，商品数据复用 shop_product。"
+    },
     "game-pilot": {
       "kind": "feature",
       "label": "Game Pilot",

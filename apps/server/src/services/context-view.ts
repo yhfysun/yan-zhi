@@ -22,7 +22,7 @@
  */
 import type { Message, Model } from '@yan-zhi/shared';
 import { effectiveContextLimit, resolveWindowBudgetFromPolicy, MAX_SESSION_MESSAGES } from '@yan-zhi/shared';
-import { ContextWindow, enforceBudget, isCoveredPrefix, isSyntheticMessageId, capStaleToolResults, type SummaryCache } from '@yan-zhi/core';
+import { ContextWindow, enforceBudget, isCoveredPrefix, isSyntheticMessageId, capStaleToolResults, juiceMessages, type SummaryCache } from '@yan-zhi/core';
 import { getLatestMessageSummary, insertMessageSummary, getRuntimeWindow } from '../db.js';
 // constants.ts 是**零依赖模块**（它自己的注释就写明"必须能被任意模块安全引入"），
 // 因此这里直接静态引用，不需要延迟注入 —— 窗口解析口径必须只有一处。
@@ -249,6 +249,12 @@ export async function buildContextView(opts: BuildContextViewOpts): Promise<Cont
   //   ★ 提升为**每步常态**：只改 content 长度、不动消息结构 ⇒ tool 配对不可能被破坏；
   //     幂等；且**只裁保留窗口之外**（最近 keepRecent 条保原文，避免"刚读到就没了"）。
   //   ★ 放在压缩判定**之前**：先温和裁剪，若已降到阈值下就**不必走整段摘要**（保住全部对话结构）。
+  // ── ②'' TokenJuice 前置压缩（2026-12-19）：对陈旧工具输出做结构化精简 ────────
+  //   灵感 OpenHuman TokenJuice：git status/diff、npm install、docker/kubectl 表格、
+  //   webfetch HTML 等在进 capStale 截断**之前**先走一道规则匹配→格式化压缩。
+  //   Juice 保留关键信息（只去噪声行/折叠重复/剥 HTML 标签），capStale 兜底截断超长。
+  //   两者叠加，比单独 capStale 在同等信息量下省 30-50% token。
+  payload = juiceMessages(payload, { keepRecent }).messages;
   payload = capStaleToolResults(payload, keepRecent);
 
   const cw = ContextWindow.forBudget(trigger, keepRecent, keepFirst);

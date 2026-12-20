@@ -568,12 +568,13 @@
                   </div>
                   <el-icon class="plus-menu-arrow"><ArrowRight /></el-icon>
                 </div>
-                <div class="plus-menu-item" @mouseenter="closeSubNow" @click="closePlus(() => { showMount = true; })">
+                <div class="plus-menu-item" :class="{ 'has-sub-open': hoverSub === 'connectors' }" @mouseenter="openSubHover('connectors', $event)" @click="openSub('connectors', $event)">
                   <span class="plus-menu-ic"><el-icon><Connection /></el-icon></span>
                   <div class="plus-menu-info">
-                    <div class="plus-menu-label">连接器 · MCP</div>
+                    <div class="plus-menu-label">连接器</div>
                     <div class="plus-menu-desc">{{ store.mountedMcpServers.length ? `已挂载 ${store.mountedMcpServers.length} 个` : '未挂载' }}</div>
                   </div>
+                  <el-icon class="plus-menu-arrow"><ArrowRight /></el-icon>
                 </div>
                 <div class="plus-menu-item" :class="{ 'has-sub-open': hoverSub === 'modes' }" @mouseenter="openSubHover('modes', $event)" @click="openSub('modes', $event)">
                   <span class="plus-menu-ic"><el-icon><Operation /></el-icon></span>
@@ -687,6 +688,48 @@
                     <div class="plus-menu-item" @click="closePlus(() => { showSkills = true; })">
                       <span class="plus-menu-ic"><el-icon><Setting /></el-icon></span>
                       <div class="plus-menu-info"><div class="plus-menu-label">管理技能</div></div>
+                    </div>
+                  </template>
+                  <template v-else-if="hoverSub === 'connectors'">
+                    <div class="plus-sub-search" @mousedown.stop>
+                      <el-input v-model="connectorSearch" placeholder="搜索..." size="small" :prefix-icon="Search" clearable />
+                    </div>
+                    <div class="plus-sub-list">
+                      <div v-for="s in filteredConnectors" :key="s.id" class="plus-conn-wrap">
+                        <div class="plus-menu-item" :class="{ 'is-active': isConnectorMounted(s.id) }">
+                          <span class="plus-menu-ic" @click="toggleConnector(s.id)"><el-icon><Connection /></el-icon></span>
+                          <div class="plus-menu-info" @click="toggleConnector(s.id)">
+                            <div class="plus-menu-label">{{ s.name }}</div>
+                            <div class="plus-menu-desc">{{ (mcpStore.tools[s.id] || []).length }} 工具{{ s.status === 'connected' ? '' : ' · 未连接' }}</div>
+                          </div>
+                          <el-icon v-if="isConnectorMounted(s.id)" class="plus-menu-check" @click="toggleConnector(s.id)"><Check /></el-icon>
+                          <span class="plus-conn-expander" title="展开到单个工具" @click.stop="toggleConnectorExpand(s.id)">
+                            <el-icon><ArrowRight v-if="!expandedConnector[s.id]" /><ArrowDown v-else /></el-icon>
+                          </span>
+                        </div>
+                        <div v-if="expandedConnector[s.id]" class="plus-conn-tools">
+                          <div
+                            v-for="t in (mcpStore.tools[s.id] || [])"
+                            :key="t.name"
+                            class="plus-menu-item plus-conn-tool"
+                            :class="{ 'is-active': isToolMounted(s.id, t.name) }"
+                            @click="toggleConnectorTool(s.id, t.name)"
+                          >
+                            <div class="plus-menu-info">
+                              <div class="plus-menu-label">{{ t.alias || t.name }}</div>
+                              <div class="plus-menu-desc">{{ t.description || '—' }}</div>
+                            </div>
+                            <el-icon v-if="isToolMounted(s.id, t.name)" class="plus-menu-check"><Check /></el-icon>
+                          </div>
+                          <div v-if="!(mcpStore.tools[s.id] || []).length" class="plus-menu-empty">该连接器暂无工具（先点名称连接/授权）</div>
+                        </div>
+                      </div>
+                      <div v-if="!filteredConnectors.length" class="plus-menu-empty">暂无可选能力</div>
+                    </div>
+                    <div class="plus-menu-divider"></div>
+                    <div class="plus-menu-item" @click="closePlus(openManageConnectors)">
+                      <span class="plus-menu-ic"><el-icon><Operation /></el-icon></span>
+                      <div class="plus-menu-info"><div class="plus-menu-label">管理连接器</div></div>
                     </div>
                   </template>
                   <template v-else-if="hoverSub === 'modes'">
@@ -1190,6 +1233,8 @@ const agentSwitchBlocked = computed(() => agentBarHidden.value);
 const {
   inputFocused, workspaceDir, hasWorkspaceDir, clearWorkspaceDir, showWorkspaceDir, showMount, store, showSkills, mountedSkillIds,
   skillStore, skillSearch, filteredSkillStore, toggleSkillMountLive,
+  mountableServers, mcpStore, isAllToolsMounted, toggleAllTools, saveMount, initMountSelection,
+  isToolMounted, toggleMountTool,
   triggerFileUpload, input, inputRef, send, sending, agentStore, onAgentSwitch, modelGroups,
   webConnectorSelection, setWebConnectorSelection,
   currentScene, clearScene,
@@ -1563,6 +1608,7 @@ const inputPlaceholder = computed(() => {
   // 用户看到灰掉的输入框时不需要猜。
   if (currentConvArchived.value) return '该会话已归档（只读）—— 取消归档后可继续对话';
   if (isMobileShell.value) return isCodeMode ? '描述代码任务，按住说话' : '输入消息，按住说话';
+  if (props.compact) return '输入消息，Enter 发送';
   return isCodeMode
     ? `描述代码任务，${sendKeyHint.value} 发送，Shift+Enter 换行；输入 / 打开命令，@ 引用文件`
     : `输入消息，${sendKeyHint.value} 发送，Shift+Enter 换行；输入 / 打开命令，@ 引用文件`;
@@ -1971,23 +2017,66 @@ const plusOpen = ref(false);
 function closePlus(fn?: () => void) { fn?.(); plusOpen.value = false; hoverSub.value = null; }
 
 // 子菜单：桌面记录触发行坐标并按 hover 定位；移动端只维护当前面板，不参与 hover 关闭。
-const hoverSub = ref<'modes' | 'skills' | 'perm' | null>(null);
+const hoverSub = ref<'modes' | 'skills' | 'perm' | 'connectors' | null>(null);
 const submenuTitle = computed(() => ({
   skills: '技能',
   modes: '模式',
   perm: '工具权限',
+  connectors: '连接器',
 })[hoverSub.value || 'skills']);
+
+// ===== 连接器二级浮层：会话级整服务挂载，复用「挂载 MCP 工具」弹窗同一真相 =====
+const connectorSearch = ref('');
+let connectorsLoaded = false;
+function ensureConnectorsLoaded() {
+  if (connectorsLoaded) return;
+  connectorsLoaded = true;
+  void mcpStore.loadServers?.().catch(() => {});
+}
+const filteredConnectors = computed(() => {
+  const q = connectorSearch.value.trim().toLowerCase();
+  const list = mountableServers.value || [];
+  return q ? list.filter((s: any) => (s.name || '').toLowerCase().includes(q)) : list;
+});
+function isConnectorMounted(sid: string): boolean {
+  return store.mountedMcpServers.includes(sid);
+}
+async function toggleConnector(sid: string) {
+  // 先按当前会话状态重建工作副本，避免 saveMount 误清其它已挂载服务
+  initMountSelection();
+  if (!isConnectorMounted(sid) && (mcpStore.tools[sid] || []).length === 0) {
+    // 已安装但未连接/未发现工具：先尝试连接拉取工具清单，否则整服务挂载无意义
+    try { await mcpStore.connect(sid); } catch { /* 连接失败仍允许挂载，待后续发现 */ }
+  }
+  toggleAllTools(sid);
+  await saveMount();
+}
+function openManageConnectors() {
+  router.push({ path: '/tools', query: { tab: 'mcp' } });
+}
+// 展开到单个工具勾选（复用挂载弹窗同一 mountToolSelection 真相）
+const expandedConnector = ref<Record<string, boolean>>({});
+function toggleConnectorExpand(sid: string) {
+  expandedConnector.value[sid] = !expandedConnector.value[sid];
+}
+async function toggleConnectorTool(sid: string, toolName: string) {
+  initMountSelection();
+  toggleMountTool(sid, toolName);
+  await saveMount();
+}
+
 const subTop = ref(0);
 const subLeft = ref(0);
 let subCloseTimer: ReturnType<typeof setTimeout> | undefined;
-function openSubHover(kind: 'modes' | 'skills' | 'perm', evt: MouseEvent) {
+function openSubHover(kind: 'modes' | 'skills' | 'perm' | 'connectors', evt: MouseEvent) {
   // 触屏会先合成 mouseenter；若在这里打开遮罩，同一次触摸的 click 会落到遮罩并立即关闭。
   if (isMobileShell.value) return;
   openSub(kind, evt);
 }
-function openSub(kind: 'modes' | 'skills' | 'perm', evt?: MouseEvent) {
+function openSub(kind: 'modes' | 'skills' | 'perm' | 'connectors', evt?: MouseEvent) {
   if (subCloseTimer) { clearTimeout(subCloseTimer); subCloseTimer = undefined; }
   if (kind === 'skills') skillSearch.value = '';
+  if (kind === 'connectors') { connectorSearch.value = ''; ensureConnectorsLoaded(); }
   hoverSub.value = kind;
   if (isMobileShell.value) return;
   const el = evt?.currentTarget as HTMLElement | undefined;

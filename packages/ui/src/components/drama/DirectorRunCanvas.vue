@@ -100,7 +100,7 @@
               </div>
             </template>
           </ChatMessageList>
-          <ChatInputArea hide-agent-bar />
+          <ChatInputArea hide-agent-bar compact />
         </div>
       </main>
 
@@ -617,6 +617,17 @@ function onShotChange(event: Event): void {
   flex-direction: column;
   overflow: hidden;
   margin-top: var(--space-2);
+}
+
+.drc-chat :deep(.messages) {
+  flex: 1 1 0;
+  min-height: 0;
+  padding: 12px 16px 8px;
+}
+
+.drc-chat :deep([data-yz-id="chat-input-area"]) {
+  flex: 0 0 auto;
+  padding: 4px 12px 8px;
 }
 
 .drc-chat-empty {

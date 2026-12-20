@@ -166,6 +166,20 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '平台工作台', requiresSuperAdmin: true },
   },
   {
+    // 安全与入口（2026-12-19，融入百智办公 B5/B3）
+    path: '/admin/security',
+    name: 'admin-security',
+    component: () => import('../views/EnterpriseSecurityPanel.vue'),
+    meta: { title: '安全与入口', requiresSuperAdmin: true },
+  },
+  {
+    // 记忆同步源管理（2026-12-19，融入 OpenHuman O1）
+    path: '/memory-sync',
+    name: 'memory-sync',
+    component: () => import('../views/MemorySyncManager.vue'),
+    meta: { title: '记忆同步' },
+  },
+  {
     // 管理后台（multi 模式 + admin 权限点）：组织 / 角色 / 用户 / 权限
     path: '/admin/users',
     name: 'admin-users',
@@ -574,6 +588,7 @@ const MODE_ROUTE_KEYS: Record<string, AppMode> = {
   '/cnc-studio': 'cnc-studio',
   '/electronics-studio': 'electronics-studio',
   '/game-studio': 'game-studio',
+  '/video-commerce': 'video-commerce',
 };
 
 /**

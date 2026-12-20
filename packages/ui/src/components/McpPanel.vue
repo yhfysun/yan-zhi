@@ -2,8 +2,78 @@
   <div class="mcp-panel">
     <el-segmented v-model="activeTab" :options="tabOptions" class="mcp-tabs" />
 
+    <!-- 连接器市场：内置官方连接器，一键安装/授权，落进同一个 MCP 服务清单与聊天「+·连接器」入口 -->
+    <template v-if="activeTab === 'market'">
+      <div class="market-intro">
+        <div class="market-intro-text">
+          <b>连接器市场</b>
+          <span>点「连接」一键接入官方 MCP 服务，授权后智能体即可在你的账号权限内读写外部系统。OAuth 类点连接直接跳登录授权、无需手填密钥；令牌类会给出「准备什么 / 去哪拿 / 怎么申请」的分步引导。</span>
+        </div>
+        <el-button :icon="RefreshIcon" text :loading="marketLoading" @click="refreshMarket">刷新状态</el-button>
+      </div>
+
+      <el-alert
+        v-if="!serverApiMode"
+        type="warning" :closable="false" show-icon
+        title="OAuth 一键授权需在登录后的服务端模式下进行"
+        description="当前为本地/离线模式，OAuth 授权与令牌保管由后端持有。请登录后再来市场连接；自定义 MCP 仍可在「MCP 服务」页手动添加。"
+      />
+
+      <div v-for="grp in marketGroups" :key="grp.category" class="market-group">
+        <div class="market-group-title">{{ grp.category }}</div>
+        <CardGrid :min-card-width="320" :gap="16">
+          <GlassCard v-for="card in grp.items" :key="card.tpl.id" :title="card.tpl.name">
+            <template #icon>
+              <div class="market-icon" :class="'logo-' + (card.tpl.logo || 'default')">
+                <el-icon :size="22"><Connection /></el-icon>
+              </div>
+            </template>
+            <div class="card-badges">
+              <el-tag size="small" effect="light">{{ card.install === 'oauth' ? 'OAuth 一键' : card.install === 'token' ? '访问令牌' : '自定义' }}</el-tag>
+              <el-tag size="small" effect="plain" type="info">{{ (card.tpl.transport || 'http').toUpperCase() }}</el-tag>
+              <span class="status-dot" :class="card.dotClass" :title="card.statusText"></span>
+              <span class="market-status-text">{{ card.statusText }}</span>
+            </div>
+            <div class="market-desc">{{ card.tpl.description }}</div>
+            <el-collapse v-if="card.tpl.dataSharingNotice || card.tpl.authGuide" class="market-more">
+              <el-collapse-item title="连接前须知 / 如何获取凭据" name="n">
+                <div v-if="card.tpl.authGuide?.oauthNote" class="market-note">{{ card.tpl.authGuide.oauthNote }}</div>
+                <template v-if="card.install === 'token' && card.tpl.authGuide">
+                  <div v-if="card.tpl.authGuide.prepare" class="market-note"><b>准备：</b>{{ card.tpl.authGuide.prepare }}</div>
+                  <ol v-if="card.tpl.authGuide.steps?.length" class="market-steps">
+                    <li v-for="(st, i) in card.tpl.authGuide.steps" :key="i">{{ st }}</li>
+                  </ol>
+                  <div v-if="card.tpl.authGuide.scopesHint" class="market-note market-note-warn">{{ card.tpl.authGuide.scopesHint }}</div>
+                  <el-button
+                    v-if="card.tpl.authGuide.whereUrl" link type="primary" size="small"
+                    @click="openExternal(card.tpl.authGuide.whereUrl)"
+                  >{{ card.tpl.authGuide.whereLabel || '去申请' }} ↗</el-button>
+                </template>
+                <div v-if="card.tpl.dataSharingNotice" class="market-note market-share">{{ card.tpl.dataSharingNotice }}</div>
+              </el-collapse-item>
+            </el-collapse>
+            <template #foot>
+              <div class="card-stats">
+                <span class="stat"><el-icon :size="14"><Switch /></el-icon>{{ card.toolCount }} 工具</span>
+              </div>
+            </template>
+            <template #actions>
+              <el-button size="small" type="primary" round :loading="card.busy" :disabled="!serverApiMode" @click="installConnector(card)">
+                {{ card.actionLabel }}
+              </el-button>
+              <el-button
+                v-if="card.matchedServerId && card.install === 'oauth' && (card.authState === 'authorized' || card.authState === 'expired' || card.authState === 'reauthorization_required' || card.authState === 'revoked')"
+                size="small" round @click="revokeConnector(card)"
+              >撤销授权</el-button>
+              <el-button v-if="card.matchedServerId" size="small" round @click="showTools(card.matchedServerId)">工具</el-button>
+            </template>
+          </GlassCard>
+        </CardGrid>
+      </div>
+    </template>
+
     <!-- 服务管理 -->
-    <template v-if="activeTab === 'servers'">
+    <template v-else-if="activeTab === 'servers'">
     <!-- 面板工具栏：搜索 + 新增（原独立页 page-top 的精简版，供 tab 内嵌使用） -->
     <SearchToolbar v-model:query="searchQuery" placeholder="搜索服务...">
       <template #actions>
@@ -265,6 +335,57 @@
       </template>
     </el-dialog>
 
+    <!-- 令牌类连接器：分步引导 + 一键跳转 + 密钥输入（红线：不能只写字段说明） -->
+    <el-dialog v-model="tokenDialog" :title="`连接 ${tokenForm.name}`" width="560px" class="el-dialog--sm" :close-on-click-modal="false">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px">
+        <template #title>{{ tokenForm.guide?.prepare || '需要自备一个访问令牌' }}</template>
+        <div v-if="tokenForm.guide?.scopesHint" class="market-note market-note-warn" style="margin-top:4px">{{ tokenForm.guide.scopesHint }}</div>
+      </el-alert>
+      <ol v-if="tokenForm.guide?.steps?.length" class="market-steps" style="margin-bottom:12px">
+        <li v-for="(st, i) in tokenForm.guide.steps" :key="i">{{ st }}</li>
+      </ol>
+      <el-button v-if="tokenForm.guide?.whereUrl" link type="primary" size="small" @click="openExternal(tokenForm.guide!.whereUrl!)">
+        {{ tokenForm.guide?.whereLabel || '去申请令牌' }} ↗
+      </el-button>
+      <el-form label-width="80px" style="margin-top:10px">
+        <el-form-item label="令牌名称">
+          <el-input v-model="tokenForm.credName" placeholder="如：GitHub PAT" />
+        </el-form-item>
+        <el-form-item label="访问令牌">
+          <el-input v-model="tokenForm.secret" type="textarea" :rows="3" placeholder="粘贴令牌（提交后加密存储，明文不回显）" />
+        </el-form-item>
+      </el-form>
+      <div v-if="tokenForm.guide?.dataSharingNotice" class="market-note market-share">{{ tokenForm.guide.dataSharingNotice }}</div>
+      <template #footer>
+        <el-button @click="tokenDialog = false">取消</el-button>
+        <el-button type="primary" :loading="tokenSaving" @click="submitTokenConnector">保存并连接</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 自定义端点引导：步骤 + 一键去生成 + 粘贴专属 URL -->
+    <el-dialog v-model="urlDialog" :title="`配置 ${urlForm.name} 端点`" width="560px" class="el-dialog--sm" :close-on-click-modal="false">
+      <el-alert type="info" :closable="false" show-icon style="margin-bottom:12px">
+        <template #title>{{ urlForm.guide?.prepare || '粘贴该连接器的专属端点地址' }}</template>
+      </el-alert>
+      <ol v-if="urlForm.guide?.steps?.length" class="market-steps" style="margin-bottom:12px">
+        <li v-for="(st, i) in urlForm.guide.steps" :key="i">{{ st }}</li>
+      </ol>
+      <el-button v-if="urlForm.guide?.whereUrl" link type="primary" size="small" @click="openExternal(urlForm.guide!.whereUrl!)">
+        {{ urlForm.guide?.whereLabel || '去生成端点' }} ↗
+      </el-button>
+      <el-form label-width="80px" style="margin-top:10px">
+        <el-form-item label="端点地址">
+          <el-input v-model="urlForm.url" placeholder="https://..." />
+          <div class="form-tip">通常是你在该平台生成的、已绑定账号授权的专属 URL。</div>
+        </el-form-item>
+      </el-form>
+      <div v-if="urlForm.guide?.dataSharingNotice" class="market-note market-share">{{ urlForm.guide.dataSharingNotice }}</div>
+      <template #footer>
+        <el-button @click="urlDialog = false">取消</el-button>
+        <el-button type="primary" :loading="urlSaving" @click="submitUrlConnector">保存并连接</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 查看明文 -->
     <el-dialog v-model="revealDialog" :title="`查看凭证明文：${revealName}`" width="520px" class="el-dialog--sm">
       <el-alert type="warning" :closable="false" show-icon title="请妥善保存" description="明文仅在本次查看时返回，关闭后不可再获取，请立即复制。" style="margin-bottom:12px" />
@@ -450,9 +571,10 @@
 
 <script setup lang="ts">
 import { ref, onMounted, computed } from 'vue';
-import { Plus, Connection, More, Link, Document, Switch, Tickets, List, Delete as DeleteIcon, Lock } from '@element-plus/icons-vue';
+import { Plus, Connection, More, Link, Document, Switch, Tickets, List, Delete as DeleteIcon, Lock, Refresh as RefreshIcon } from '@element-plus/icons-vue';
 import { ElMessage, ElMessageBox } from 'element-plus';
 import { useMcpStore } from '../stores';
+import { useAuthStore } from '../stores';
 import type { McpTransport, McpTool } from '@yan-zhi/shared';
 import SearchToolbar from './common/SearchToolbar.vue';
 import GlassCard from './common/GlassCard.vue';
@@ -467,9 +589,11 @@ const props = defineProps<{
 }>();
 
 const store = useMcpStore();
+const auth = useAuthStore();
 const isMobile = useIsMobile();
-const activeTab = ref<'servers' | 'credentials'>('servers');
+const activeTab = ref<'market' | 'servers' | 'credentials'>('market');
 const tabOptions = [
+  { label: '连接器市场', value: 'market' },
   { label: 'MCP 服务', value: 'servers' },
   { label: '凭证管理', value: 'credentials' },
   { label: '对外访问', value: 'inbound' },
@@ -745,6 +869,8 @@ onMounted(async () => {
   await store.loadServers();
   await store.loadCredentials();
   await store.loadAccessKeys();
+  await store.loadTemplates().catch(() => {});
+  await refreshAuthStates().catch(() => {});
   // 深链聚焦：原 /mcp/:id 直达，迁移后由 /tools?focus=<id> 传入
   if (props.focusServerId && store.servers.some((s) => s.id === props.focusServerId)) {
     showTools(props.focusServerId);
@@ -936,6 +1062,237 @@ async function del(id: string) {
     ElMessage.success('已删除');
   } catch {}
 }
+
+// ===== 连接器市场 =====
+const serverApiMode = computed(() => !!auth.useServerApi);
+const marketLoading = ref(false);
+// templateId → 该连接器的 OAuth 授权态（authorized/pending/expired/...），仅 oauth 卡会填充
+const marketAuth = ref<Record<string, { authState: string; message: string }>>({});
+const cardBusy = ref<Record<string, boolean>>({});
+
+function normUrl(u: string): string {
+  return String(u || '').trim().replace(/\/+$/, '').toLowerCase();
+}
+function inferInstall(tpl: any): 'oauth' | 'token' | 'manual' {
+  if (tpl.install) return tpl.install;
+  return tpl.auth?.mode === 'oauth2.1' ? 'oauth' : 'manual';
+}
+/** 按 url + 安装名匹配已建连接（GitHub 两条卡共享 url，靠 name 区分；urlEditable 类用户地址各异，按 name 匹配）。 */
+function findServer(tpl: any) {
+  if (tpl.urlEditable) return store.servers.find((s: any) => s.name === tpl.name);
+  return store.servers.find((s: any) => s.url && normUrl(s.url) === normUrl(tpl.url) && s.name === tpl.name);
+}
+
+const marketGroups = computed(() => {
+  const byCat = new Map<string, any[]>();
+  for (const tpl of store.templates as any[]) {
+    const install = inferInstall(tpl);
+    const server = findServer(tpl);
+    const authInfo = marketAuth.value[tpl.id];
+    const authState = authInfo?.authState || (install === 'oauth' ? 'not_authorized' : '');
+    const connected = !!server && server.status === 'connected';
+    let dotClass = 'disconnected';
+    let statusText = install === 'oauth' ? '待授权' : install === 'token' ? '未连接' : (tpl.urlEditable ? '未配置' : '未添加');
+    let actionLabel = install === 'oauth' ? '连接' : install === 'token' ? '使用令牌连接' : (tpl.urlEditable ? '配置端点' : '添加');
+    if (install === 'oauth') {
+      if (connected) { dotClass = 'connected'; statusText = '已连接'; actionLabel = '重新连接'; }
+      else if (authState === 'authorized') { statusText = '待连接'; actionLabel = '连接'; }
+      else if (authState === 'pending') { statusText = '授权中…'; actionLabel = '重新授权'; }
+      else if (authState === 'expired' || authState === 'revoked' || authState === 'reauthorization_required') {
+        dotClass = 'error'; statusText = '需重新授权'; actionLabel = '重新授权';
+      } else if (server) { statusText = '待授权'; actionLabel = '去授权'; }
+    } else if (install === 'token') {
+      if (connected) { dotClass = 'connected'; statusText = '已连接'; actionLabel = '重新连接'; }
+      else if (server) { statusText = '已配置'; actionLabel = '连接'; }
+    } else if (server) {
+      dotClass = connected ? 'connected' : 'disconnected';
+      statusText = connected ? '已连接' : (tpl.urlEditable ? '已配置端点' : '已添加');
+      actionLabel = '重新连接';
+    }
+    const card = {
+      tpl, install,
+      matchedServerId: server?.id || '',
+      toolCount: server ? (store.tools[server.id]?.length || 0) : 0,
+      authState, dotClass, statusText, actionLabel,
+      busy: !!cardBusy.value[tpl.id],
+    };
+    const cat = tpl.category || '其他';
+    if (!byCat.has(cat)) byCat.set(cat, []);
+    byCat.get(cat)!.push(card);
+  }
+  const order = ['开发', '文档', '监控', '协作', '设计', '部署', '数据', '业务', '创作', '其他'];
+  return [...byCat.entries()]
+    .sort((a, b) => (order.indexOf(a[0]) - order.indexOf(b[0])) || a[0].localeCompare(b[0]))
+    .map(([category, items]) => ({ category, items }));
+});
+
+function openExternal(url: string) {
+  if (url) window.open(url, '_blank', 'noopener');
+}
+
+/** 读取已安装 oauth 连接的授权态，回填市场卡。 */
+async function refreshAuthStates() {
+  const tasks: Promise<void>[] = [];
+  for (const tpl of store.templates as any[]) {
+    if (inferInstall(tpl) !== 'oauth') continue;
+    const server = findServer(tpl);
+    if (!server) { marketAuth.value[tpl.id] = { authState: 'not_authorized', message: '' }; continue; }
+    tasks.push((async () => {
+      try {
+        const st = await store.oauthStatus(server.id);
+        marketAuth.value[tpl.id] = { authState: st.status, message: st.message };
+        if (st.status === 'authorized') { await store.connect(server.id); }
+      } catch { /* 单卡失败不阻断 */ }
+    })());
+  }
+  await Promise.allSettled(tasks);
+}
+
+async function refreshMarket() {
+  marketLoading.value = true;
+  try {
+    await store.loadServers();
+    await store.loadTemplates();
+    await refreshAuthStates();
+  } finally {
+    marketLoading.value = false;
+  }
+}
+
+async function connectOauthServer(card: any) {
+  let serverId = card.matchedServerId;
+  if (!serverId) {
+    const s = await store.addServer({
+      name: card.tpl.name, transport: card.tpl.transport || 'http', url: card.tpl.url,
+      autoConnect: false, autoReconnect: true,
+    });
+    serverId = s.id;
+    await store.loadServers();
+  }
+  const url = await store.startOAuth(serverId);
+  marketAuth.value[card.tpl.id] = { authState: 'pending', message: '已打开授权窗口' };
+  window.open(url, '_blank', 'noopener');
+  ElMessage.success('已打开授权窗口，完成授权后点「刷新状态」即可回连');
+}
+
+async function installConnector(card: any) {
+  if (!serverApiMode.value) { ElMessage.warning('请在登录后的服务端模式下连接官方连接器'); return; }
+  if (card.install === 'token') {
+    tokenForm.value = {
+      templateId: card.tpl.id, name: card.tpl.name,
+      credName: `${card.tpl.name} 令牌`, secret: '',
+      scheme: card.tpl.credentialScheme || 'bearer',
+      guide: { ...(card.tpl.authGuide || {}), dataSharingNotice: card.tpl.dataSharingNotice },
+      url: card.tpl.url, transport: card.tpl.transport || 'http',
+    };
+    tokenDialog.value = true;
+    return;
+  }
+  cardBusy.value[card.tpl.id] = true;
+  try {
+    if (card.install === 'oauth') {
+      if (card.dotClass === 'connected') {
+        await connect(card.matchedServerId);
+      } else {
+        await connectOauthServer(card);
+      }
+    } else if (card.tpl.urlEditable) {
+      // 用户自备专属端点（Zapier 等）：打开引导弹窗，粘贴地址后再建连
+      urlForm.value = {
+        templateId: card.tpl.id, name: card.tpl.name,
+        url: card.tpl.url || '', transport: card.tpl.transport || 'http',
+        guide: { ...(card.tpl.authGuide || {}), dataSharingNotice: card.tpl.dataSharingNotice },
+      };
+      urlDialog.value = true;
+    } else {
+      // manual：直接建连并尝试连接
+      const s = await store.addServer({
+        name: card.tpl.name, transport: card.tpl.transport || 'http', url: card.tpl.url,
+        autoConnect: false,
+      });
+      await store.loadServers();
+      const r = await store.connect(s.id);
+      if (r.ok) ElMessage.success(r.msg); else ElMessage.warning(r.msg);
+    }
+  } catch (e: any) {
+    ElMessage.error(e?.message || '操作失败');
+  } finally {
+    cardBusy.value[card.tpl.id] = false;
+  }
+}
+
+async function revokeConnector(card: any) {
+  if (!card.matchedServerId) return;
+  try {
+    await store.revokeOAuth(card.matchedServerId);
+    marketAuth.value[card.tpl.id] = { authState: 'revoked', message: '' };
+    ElMessage.success('已撤销授权');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '撤销失败');
+  }
+}
+
+// 令牌引导弹窗
+const tokenDialog = ref(false);
+const tokenSaving = ref(false);
+const tokenForm = ref<{
+  templateId: string; name: string; credName: string; secret: string;
+  scheme: 'bearer' | 'raw'; url: string; transport: string;
+  guide: { prepare?: string; whereUrl?: string; whereLabel?: string; steps?: string[]; scopesHint?: string; dataSharingNotice?: string };
+}>({
+  templateId: '', name: '', credName: '', secret: '', scheme: 'bearer', url: '', transport: 'http', guide: {},
+});
+
+async function submitTokenConnector() {
+  if (!tokenForm.value.secret.trim()) { ElMessage.warning('请粘贴访问令牌'); return; }
+  tokenSaving.value = true;
+  try {
+    const cred = await store.createCredential({
+      name: tokenForm.value.credName.trim() || `${tokenForm.value.name} 令牌`,
+      scheme: tokenForm.value.scheme, target: 'header', secret: tokenForm.value.secret.trim(),
+    });
+    const s = await store.addServer({
+      name: tokenForm.value.name, transport: tokenForm.value.transport as any, url: tokenForm.value.url,
+      autoConnect: false, authCredentialId: cred.id,
+    });
+    tokenDialog.value = false;
+    tokenForm.value.secret = '';
+    await store.loadServers();
+    const r = await store.connect(s.id);
+    if (r.ok) ElMessage.success(`已连接，${r.msg}`); else ElMessage.warning(r.msg || '已保存，但连接失败');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '保存失败');
+  } finally {
+    tokenSaving.value = false;
+  }
+}
+
+// 自定义端点引导弹窗（Zapier 等需用户专属 URL 的连接器）
+const urlDialog = ref(false);
+const urlSaving = ref(false);
+const urlForm = ref<{
+  templateId: string; name: string; url: string; transport: string;
+  guide: { prepare?: string; whereUrl?: string; whereLabel?: string; steps?: string[]; dataSharingNotice?: string };
+}>({ templateId: '', name: '', url: '', transport: 'http', guide: {} });
+
+async function submitUrlConnector() {
+  const url = urlForm.value.url.trim();
+  if (!/^https?:\/\//i.test(url)) { ElMessage.warning('请填写 http(s):// 开头的端点地址'); return; }
+  urlSaving.value = true;
+  try {
+    const s = await store.addServer({
+      name: urlForm.value.name, transport: urlForm.value.transport as any, url, autoConnect: false,
+    });
+    urlDialog.value = false;
+    await store.loadServers();
+    const r = await store.connect(s.id);
+    if (r.ok) ElMessage.success(`已连接，${r.msg}`); else ElMessage.warning(r.msg || '已保存端点，但连接失败（确认已在 Zapier 选好动作）');
+  } catch (e: any) {
+    ElMessage.error(e?.message || '保存失败');
+  } finally {
+    urlSaving.value = false;
+  }
+}
 </script>
 
 <style scoped>
@@ -1097,4 +1454,48 @@ async function del(id: string) {
 .mcp-card-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .mcp-card-actions { display: flex; gap: 6px; }
 .mcp-card-actions .el-button { margin-left: 0; }
+</style>
+
+<style scoped>
+/* ===== 连接器市场 ===== */
+.market-intro {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+  padding: 4px 0 2px;
+}
+.market-intro-text { display: flex; flex-direction: column; gap: 4px; }
+.market-intro-text b { font-size: 15px; }
+.market-intro-text span { font-size: 12px; color: var(--color-text-secondary); line-height: 1.6; max-width: 820px; }
+.market-group { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.market-group-title { font-size: 13px; font-weight: 600; color: var(--color-text-secondary); letter-spacing: .5px; }
+.market-icon {
+  width: 44px; height: 44px; border-radius: 12px;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(59, 130, 246, 0.1); color: var(--color-primary); flex-shrink: 0;
+}
+.market-status-text { font-size: 12px; color: var(--color-text-secondary); }
+.market-desc {
+  font-size: 13px; line-height: 1.6; color: var(--color-text-secondary);
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.market-more { margin-top: 4px; }
+.market-more :deep(.el-collapse-item__header) { font-size: 12px; color: var(--color-text-secondary); height: 34px; line-height: 34px; border-bottom: none; }
+.market-more :deep(.el-collapse-item__wrap) { border-bottom: none; }
+.market-note { font-size: 12px; line-height: 1.6; color: var(--color-text-secondary); margin: 4px 0; }
+.market-note-warn { color: #f59e0b; }
+.market-share { padding-top: 4px; border-top: 1px dashed var(--glass-border, #e7e4dc); margin-top: 8px; }
+.market-steps { margin: 4px 0 4px 18px; padding: 0; }
+.market-steps li { font-size: 12px; line-height: 1.7; color: var(--color-text-secondary); }
+.logo-github { background: rgba(15, 23, 42, 0.08); }
+.logo-notion { background: rgba(30, 30, 30, 0.08); }
+.logo-sentry { background: rgba(99, 91, 255, 0.12); color: #635bff; }
+.logo-linear { background: rgba(90, 89, 255, 0.12); color: #5e6ad2; }
+.logo-figma { background: rgba(242, 78, 30, 0.12); color: #f24e1e; }
+.logo-vercel { background: rgba(0, 0, 0, 0.08); }
+.logo-cloudflare { background: rgba(243, 128, 31, 0.14); color: #f6821f; }
+.logo-supabase { background: rgba(60, 222, 124, 0.16); color: #3ecf8e; }
+.logo-stripe { background: rgba(99, 91, 255, 0.12); color: #635bff; }
+.logo-atlassian { background: rgba(0, 82, 204, 0.12); color: #0052cc; }
+:root[data-theme="dark"] .logo-github { background: rgba(255, 255, 255, 0.1); }
+:root[data-theme="dark"] .logo-notion { background: rgba(255, 255, 255, 0.1); }
+:root[data-theme="dark"] .logo-vercel { background: rgba(255, 255, 255, 0.12); }
 </style>
