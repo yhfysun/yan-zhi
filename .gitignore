@@ -389,3 +389,11 @@ build/ai-motion/smoke-data*
 
 # 本地验证实例运行时数据（SQLite/WAL/logs/lock），不入库
 .devdata-verify/
+
+# 外部拉入的第三方技能包（taste-skill 含 107.8MB 图片素材，共 3248 文件）。
+# 与上面「仓库只收源码/配置/文档」一致：本地留着可用，不入库（blob 一旦 push 就永久留在共享历史里）。
+/.claude/skills/taste-skill/
+/.claude/skills/ui-ux-pro-max/
+
+# 调研截图（同 /_shots/ 约定：截图证据不进仓库，配套 md 文档进）
+/三产品融入截图-2026-12-19/
