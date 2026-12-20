@@ -287,6 +287,7 @@ function rowToMsg(r: any): Message {
     reasoningContent: r.reasoning_content,
     systemPromptSnapshot: r.system_prompt_snapshot,
     tokens: r.tokens,
+    modelId: r.model_id,
     createdAt: r.created_at,
     parentToolCallId: r.parent_tool_call_id,
     subAgentId: r.sub_agent_id,
@@ -3687,6 +3688,7 @@ async function dispatchToolCallInner(fullName: string, args: unknown, ctx?: { pa
                 reasoningContent: msg.role === 'assistant' ? '' : undefined,
                 toolCalls: msg.role === 'assistant' ? [] : undefined,
                 systemPromptSnapshot: msg.systemPromptSnapshot,
+                modelId: msg.modelId,
 
                 subAgentId: msg.subAgentId,
                 subAgentName: msg.subAgentName,

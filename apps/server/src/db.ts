@@ -137,7 +137,7 @@ export const db: YzSqliteDb = opened.db;
  * 需要快照时走按需接口 `GET /api/messages/:mid/snapshot`（routes/messages.ts）。
  */
 export const MESSAGE_LIST_COLS =
-  'id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, created_at';
+  'id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, model_id, created_at';
 
 // ═══════════════════════════════════════════════════════════════════════════
 // 会话压缩摘要的读写（唯一出口）
@@ -1517,6 +1517,9 @@ for (const col of ['parent_tool_call_id TEXT', 'sub_agent_id TEXT', 'sub_agent_n
 for (const col of ['duration_ms INTEGER', 'prompt_tokens INTEGER', 'completion_tokens INTEGER', 'cached_tokens INTEGER']) {
   try { db.exec(`ALTER TABLE message ADD COLUMN ${col}`); } catch {}
 }
+// ★ 每条 assistant 消息记录**真实执行模型**（model 表主键 id），供消息头按消息展示模型，
+//   修复「切模型后历史消息标签跟着变/丢失」。可空，存量行 NULL → 前端回退会话模型。与 schema.ts 成对。
+try { db.exec('ALTER TABLE message ADD COLUMN model_id TEXT'); } catch {}
 
 // 迁移 skill 表（添加商城相关字段）
 for (const col of ['source', 'remote_source_id']) {

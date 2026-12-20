@@ -104,7 +104,7 @@
                 <AgentAvatar :id="agentStore.selectedAgent?.id" :name="agentStore.selectedAgent?.name" :avatar="agentStore.selectedAgent?.avatar" :icon-size="15" />
               </span>
               <span class="agent-card-name">{{ agentStore.selectedAgent?.name || '智能体' }}</span>
-              <span v-if="currentConvModel" class="agent-card-model">{{ currentConvModel }}</span>
+              <span v-if="messageModelName(vr.round.finalAssistant)" class="agent-card-model">{{ messageModelName(vr.round.finalAssistant) }}</span>
               <span v-if="vr.round.finalAssistant?.createdAt" class="agent-card-time">{{ formatTime(vr.round.finalAssistant.createdAt) }}</span>
             </div>
             <div v-show="collapsedMessages[vr.round.finalAssistant?.id || '']" class="msg-collapsed-placeholder">
@@ -1169,6 +1169,16 @@ const currentConvModel = computed(() => {
   const conv = (store.conversations as Array<{ id: string; modelId?: string }>).find((c) => c.id === store.currentConvId);
   return resolveModelDisplayName(platformStore.models, conv?.modelId);
 });
+
+/**
+ * 单条 assistant 消息卡片头应显示的模型名。
+ * ★ 修复：优先用该消息**真实执行**的模型（message.model_id），这样切换选择器/新开会话后，
+ *   历史消息仍显示当时真正用的那个；旧数据没有该字段时才回退到「会话当前模型」。
+ */
+function messageModelName(msg?: { modelId?: string }): string {
+  const perMsg = resolveModelDisplayName(platformStore.models, msg?.modelId);
+  return perMsg || currentConvModel.value;
+}
 
 function onDismissCostNotice() {
   costStore.dismissNotice(store.currentConvId);

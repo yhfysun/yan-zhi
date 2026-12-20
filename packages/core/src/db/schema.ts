@@ -1151,6 +1151,8 @@ export async function initSchema(execFn: (sql: string) => Promise<void>): Promis
     { name: 'prompt_tokens',       def: 'INTEGER' },
     { name: 'completion_tokens',   def: 'INTEGER' },
     { name: 'cached_tokens',       def: 'INTEGER' },
+    // ★ 每条 assistant 消息的真实执行模型（与 server/db.ts 成对）：消息头按消息展示模型用。
+    { name: 'model_id',            def: 'TEXT' },
   ]) {
     try { await execFn(`ALTER TABLE message ADD COLUMN ${col.name} ${col.def};`); } catch { /* 列已存在 */ }
   }

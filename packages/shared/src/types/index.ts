@@ -313,6 +313,13 @@ export interface Message {
   providerState?: Record<string, unknown>;
   systemPromptSnapshot?: string;
   tokens?: number;
+  /**
+   * 本条 assistant 消息**真实执行**的模型（model 表主键 id）。
+   * ★ 修复：此前消息头展示的是「会话当前选择的模型」，切模型后历史消息标签会跟着变/丢失。
+   *   改为按消息落库执行模型（message.model_id），历史/重载后仍显示当时真正用的那个。
+   *   旧数据 / 非模型产出（如系统提示条）为空 → 展示端回退到会话模型。
+   */
+  modelId?: string;
   createdAt: number;
   subAgentId?: string;
   subAgentName?: string;

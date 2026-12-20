@@ -1277,7 +1277,7 @@ export function insertMessage(convId: string, userId: string, role: string, cont
   const id = 'msg_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const ts = Date.now();
   db.prepare(
-    'INSERT INTO message (id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, provider_state_json, system_prompt_snapshot, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO message (id, conversation_id, user_id, role, content, tool_calls_json, tool_call_id, reasoning_content, provider_state_json, system_prompt_snapshot, tokens, parent_tool_call_id, sub_agent_id, sub_agent_name, sub_agent_depth, model_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
   ).run(
     id, convId, userId, role, content || null,
     extra?.toolCalls ? JSON.stringify(extra.toolCalls) : null,
@@ -1290,6 +1290,7 @@ export function insertMessage(convId: string, userId: string, role: string, cont
     extra?.subAgentId || null,
     extra?.subAgentName || null,
     extra?.subAgentDepth ?? null,
+    extra?.modelId || null,
     ts,
   );
   return id;
@@ -4679,8 +4680,8 @@ async function runReActLoop(task: LlmTask, params: {
     // 也避免只返回图片、没有文字时被聊天回答探测器误判超时。
     if (isWebMainTask && task.webConnector?.modelType === 'image') {
       emit(task, { type: 'step', step: 0, batch: 0 });
-      const assistantMsgId = insertMessage(convId, userId, 'assistant', '');
-      emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '' } });
+      const assistantMsgId = insertMessage(convId, userId, 'assistant', '', { modelId: task.modelId });
+      emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '', modelId: task.modelId } });
       const prompt = String(params.userContent || '').trim();
       const toolResult = await runToolCallAndPersist({
         task,
@@ -4960,7 +4961,7 @@ async function runReActLoop(task: LlmTask, params: {
         }, null, 2);
 
         // 添加助手占位消息
-        const assistantMsgId = insertMessage(convId, userId, 'assistant', '', { systemPromptSnapshot: snap });
+        const assistantMsgId = insertMessage(convId, userId, 'assistant', '', { systemPromptSnapshot: snap, modelId: model.id });
         // ★ 每会话只保留最近 N 条快照（删最旧的派生物，不删 message 行）。
         //   快照是纯调试产物（模型与业务逻辑都不读），保留策略把单会话上限从 ~175MB 收到 ~17MB。
         //   ★ 必须 try/catch：清理失败不该让整个生成失败（本项目既有约定）。
@@ -4974,7 +4975,7 @@ async function runReActLoop(task: LlmTask, params: {
         //   内存没有（历史消息必有此情况）就按需拉 GET /api/messages/:mid/snapshot。
         //   此前每个 step 都把这个大对象经 SSE 推一次，纯属为极低频操作付高频代价。
         //   ★ 注意前端 message:added 分支只取 role/id/content，不读该字段，去掉无副作用。
-        emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '' } });
+        emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '', modelId: model.id } });
 
         // 流式请求
         let fullContent = '';
@@ -9141,10 +9142,10 @@ async function runSubAgentImpl(
 
       // 助手占位消息
       const assistantMsgId = insertMessage(task.conversationId, task.userId, 'assistant', '', {
-        systemPromptSnapshot: snap, parentToolCallId, subAgentId: resolvedId, subAgentName, subAgentDepth: depth + 1,
+        systemPromptSnapshot: snap, parentToolCallId, subAgentId: resolvedId, subAgentName, subAgentDepth: depth + 1, modelId: model.id,
       });
       // SSE 不推快照（同主循环：按需拉取即可，见该处注释）
-      emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '', parentToolCallId, subAgentId: resolvedId, subAgentName, subAgentDepth: depth + 1 } });
+      emit(task, { type: 'message:added', message: { id: assistantMsgId, role: 'assistant', content: '', parentToolCallId, subAgentId: resolvedId, subAgentName, subAgentDepth: depth + 1, modelId: model.id } });
 
       // 流式请求
       let fullContent = '';
