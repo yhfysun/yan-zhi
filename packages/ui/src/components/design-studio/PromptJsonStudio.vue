@@ -450,9 +450,13 @@ function stopPanelDrag(persist = true): void {
   if (!panelDrag) return;
   panelDrag = null;
   window.removeEventListener('mousemove', onPanelDragMove);
-  window.removeEventListener('mouseup', stopPanelDrag);
+  window.removeEventListener('mouseup', onPanelMouseUp);
   document.body.classList.remove('is-ps-col-resizing');
   if (persist) persistJsonPanelWidth();
+}
+
+function onPanelMouseUp(): void {
+  stopPanelDrag(true);
 }
 
 function startPanelDrag(event: MouseEvent): void {
@@ -460,7 +464,7 @@ function startPanelDrag(event: MouseEvent): void {
   event.preventDefault();
   panelDrag = { startX: event.clientX, startWidth: jsonPanelWidth.value };
   window.addEventListener('mousemove', onPanelDragMove);
-  window.addEventListener('mouseup', stopPanelDrag);
+  window.addEventListener('mouseup', onPanelMouseUp);
   document.body.classList.add('is-ps-col-resizing');
 }
 

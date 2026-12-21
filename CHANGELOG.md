@@ -4,6 +4,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- 修正提示词分隔条 `mouseup` 监听器的类型签名，确保 Web `vue-tsc` 与生产构建通过。
+
 ## [0.1.4] - 2026-12-21
 
 ### Added
