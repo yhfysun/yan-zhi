@@ -174,15 +174,20 @@
               <g
                 class="plan-furn-item"
                 :class="{ 'is-selected': selected?.kind === 'furniture' && selected?.id === item.id }"
+                :transform="furnitureTransform(item)"
               >
                 <rect
                   v-if="item.shape === 'rect'"
-                  :class="{ 'is-invalid': item.invalid }"
+                  :class="[
+                    `is-kind-${item.kind}`,
+                    { 'is-invalid': item.invalid },
+                  ]"
                   :data-furn-id="item.id"
-                  :x="item.fp.x"
-                  :y="screenY(item.fp.y + item.fp.h)"
-                  :width="item.fp.w"
-                  :height="item.fp.h"
+                  :data-furn-kind="item.kind"
+                  :x="-item.w / 2"
+                  :y="-item.h / 2"
+                  :width="item.w"
+                  :height="item.h"
                   @pointerdown="startFurnitureDrag($event, item.id)"
                   @pointermove="moveFurnitureDrag"
                   @pointerup="endFurnitureDrag"
@@ -191,11 +196,15 @@
                 />
                 <circle
                   v-else
-                  :class="{ 'is-invalid': item.invalid }"
+                  :class="[
+                    `is-kind-${item.kind}`,
+                    { 'is-invalid': item.invalid },
+                  ]"
                   :data-furn-id="item.id"
-                  :cx="item.fp.x"
-                  :cy="screenY(item.fp.y)"
-                  :r="item.fp.w / 2"
+                  :data-furn-kind="item.kind"
+                  cx="0"
+                  cy="0"
+                  :r="item.w / 2"
                   @pointerdown="startFurnitureDrag($event, item.id)"
                   @pointermove="moveFurnitureDrag"
                   @pointerup="endFurnitureDrag"
@@ -203,40 +212,40 @@
                   @click.stop="selectFurniture(item.id)"
                 />
                 <g v-if="item.kind === 'bed' && item.shape === 'rect'" class="plan-furn-detail-group">
-                  <rect class="plan-furn-soft" :x="furnX(item, 0.12)" :y="furnY(item, 0.94)" :width="item.fp.w * 0.34" :height="item.fp.h * 0.14" rx="30" />
-                  <rect class="plan-furn-soft" :x="furnX(item, 0.54)" :y="furnY(item, 0.94)" :width="item.fp.w * 0.34" :height="item.fp.h * 0.14" rx="30" />
+                  <rect class="plan-furn-soft" :x="furnX(item, 0.12)" :y="furnY(item, 0.94)" :width="item.w * 0.34" :height="item.h * 0.14" rx="30" />
+                  <rect class="plan-furn-soft" :x="furnX(item, 0.54)" :y="furnY(item, 0.94)" :width="item.w * 0.34" :height="item.h * 0.14" rx="30" />
                   <line class="plan-furn-detail" :x1="furnX(item, 0.08)" :y1="furnY(item, 0.74)" :x2="furnX(item, 0.92)" :y2="furnY(item, 0.74)" />
                 </g>
                 <g v-else-if="item.kind === 'seating' && item.shape === 'rect'" class="plan-furn-detail-group">
-                  <rect class="plan-furn-detail" :x="furnX(item, 0.1)" :y="furnY(item, 0.78)" :width="item.fp.w * 0.8" :height="item.fp.h * 0.56" rx="24" />
+                  <rect class="plan-furn-detail" :x="furnX(item, 0.1)" :y="furnY(item, 0.78)" :width="item.w * 0.8" :height="item.h * 0.56" rx="24" />
                   <line class="plan-furn-detail" :x1="furnX(item, 0.37)" :y1="furnY(item, 0.78)" :x2="furnX(item, 0.37)" :y2="furnY(item, 0.22)" />
                   <line class="plan-furn-detail" :x1="furnX(item, 0.64)" :y1="furnY(item, 0.78)" :x2="furnX(item, 0.64)" :y2="furnY(item, 0.22)" />
                 </g>
                 <g v-else-if="item.kind === 'table' && item.shape === 'circle'" class="plan-furn-detail-group">
-                  <circle class="plan-furn-detail" :cx="item.fp.x" :cy="screenY(item.fp.y)" :r="item.fp.w * 0.34" />
-                  <line class="plan-furn-detail" :x1="item.fp.x - item.fp.w * 0.34" :y1="screenY(item.fp.y)" :x2="item.fp.x + item.fp.w * 0.34" :y2="screenY(item.fp.y)" />
-                  <line class="plan-furn-detail" :x1="item.fp.x" :y1="screenY(item.fp.y) - item.fp.w * 0.34" :x2="item.fp.x" :y2="screenY(item.fp.y) + item.fp.w * 0.34" />
+                  <circle class="plan-furn-detail" cx="0" cy="0" :r="item.w * 0.34" />
+                  <line class="plan-furn-detail" :x1="-item.w * 0.34" y1="0" :x2="item.w * 0.34" y2="0" />
+                  <line class="plan-furn-detail" x1="0" :y1="-item.w * 0.34" x2="0" :y2="item.w * 0.34" />
                 </g>
                 <g v-else-if="item.kind === 'table' && item.shape === 'rect'" class="plan-furn-detail-group">
-                  <rect class="plan-furn-detail" :x="furnX(item, 0.12)" :y="furnY(item, 0.88)" :width="item.fp.w * 0.76" :height="item.fp.h * 0.76" />
+                  <rect class="plan-furn-detail" :x="furnX(item, 0.12)" :y="furnY(item, 0.88)" :width="item.w * 0.76" :height="item.h * 0.76" />
                 </g>
                 <g v-else-if="item.kind === 'cabinet' && item.shape === 'rect'" class="plan-furn-detail-group">
                   <line class="plan-furn-detail" :x1="furnX(item, 0.18)" :y1="furnY(item, 0.82)" :x2="furnX(item, 0.82)" :y2="furnY(item, 0.18)" />
                   <line class="plan-furn-detail" :x1="furnX(item, 0.5)" :y1="furnY(item, 0.9)" :x2="furnX(item, 0.5)" :y2="furnY(item, 0.1)" />
                 </g>
                 <g v-else-if="item.kind === 'tv' && item.shape === 'rect'" class="plan-furn-detail-group">
-                  <rect class="plan-furn-soft" :x="furnX(item, 0.22)" :y="furnY(item, 0.82)" :width="item.fp.w * 0.56" :height="item.fp.h * 0.64" rx="18" />
+                  <rect class="plan-furn-soft" :x="furnX(item, 0.22)" :y="furnY(item, 0.82)" :width="item.w * 0.56" :height="item.h * 0.64" rx="18" />
                 </g>
                 <g v-else-if="item.kind === 'appliance' && item.shape === 'rect'" class="plan-furn-detail-group">
-                  <circle class="plan-furn-detail" :cx="furnX(item, 0.5)" :cy="furnY(item, 0.5)" :r="Math.min(item.fp.w, item.fp.h) * 0.24" />
+                  <circle class="plan-furn-detail" cx="0" cy="0" :r="Math.min(item.w, item.h) * 0.24" />
                 </g>
                 <g v-else-if="item.kind === 'sanitary' && item.shape === 'rect'" class="plan-furn-detail-group">
-                  <rect class="plan-furn-detail" :x="furnX(item, 0.15)" :y="furnY(item, 0.84)" :width="item.fp.w * 0.7" :height="item.fp.h * 0.68" rx="60" />
+                  <rect class="plan-furn-detail" :x="furnX(item, 0.15)" :y="furnY(item, 0.84)" :width="item.w * 0.7" :height="item.h * 0.68" rx="60" />
                 </g>
                 <text
                   class="plan-furniture-name"
-                  :x="item.fp.x + item.fp.w / 2"
-                  :y="screenY(item.fp.y + item.fp.h / 2) - 90"
+                  x="0"
+                  :y="-Math.max(item.w, item.h) / 2 - 90"
                   text-anchor="middle"
                 >
                   {{ item.name }}
@@ -957,7 +966,11 @@ const furniture = computed(() => {
     kind: item.kind,
     shape: item.shape,
     invalid: item.invalid,
-    fp: furnitureFootprint(item),
+    x: item.x,
+    y: item.y,
+    w: item.w,
+    h: item.h,
+    rotation: item.rotation ?? 0,
   }));
 });
 
@@ -975,11 +988,17 @@ function roomFill(room: PlanRoom): string {
 }
 
 function furnX(item: (typeof furniture.value)[number], ratio: number): number {
-  return item.fp.x + item.fp.w * ratio;
+  return -item.w / 2 + item.w * ratio;
 }
 
 function furnY(item: (typeof furniture.value)[number], ratio: number): number {
-  return screenY(item.fp.y + item.fp.h * ratio);
+  return (0.5 - ratio) * item.h;
+}
+
+function furnitureTransform(item: (typeof furniture.value)[number]): string {
+  const centerX = item.shape === 'circle' ? item.x : item.x + item.w / 2;
+  const centerY = item.shape === 'circle' ? item.y : item.y + item.h / 2;
+  return `translate(${centerX} ${screenY(centerY)}) rotate(${-item.rotation})`;
 }
 
 // ---------- 2D 编辑：画墙 / 点墙放门窗 ----------
@@ -2244,6 +2263,74 @@ function focusTarget(kind: 'wall' | 'opening' | 'furniture', id: string): void {
   notifySelectionChange();
 }
 
+const SVG_EXPORT_STYLE_PROPS = [
+  'fill',
+  'fill-opacity',
+  'fill-rule',
+  'stroke',
+  'stroke-width',
+  'stroke-opacity',
+  'stroke-dasharray',
+  'stroke-linecap',
+  'stroke-linejoin',
+  'opacity',
+  'color',
+  'font-family',
+  'font-size',
+  'font-weight',
+  'font-style',
+  'font-variant-numeric',
+  'letter-spacing',
+  'text-anchor',
+  'dominant-baseline',
+  'alignment-baseline',
+  'paint-order',
+  'vector-effect',
+  'visibility',
+  'display',
+  'shape-rendering',
+] as const;
+
+/**
+ * 导出当前真正渲染出来的平面线稿，而不是简化版 createPlanSvg。
+ * SVG 单独打开时拿不到 Vue scoped CSS，因此把浏览器计算后的表现属性内联到克隆节点。
+ */
+function captureSvg(): string {
+  const source = sheetRef.value;
+  if (!source) return '';
+  const clone = source.cloneNode(true) as SVGSVGElement;
+  const originals = [source, ...source.querySelectorAll('*')];
+  const copies = [clone, ...clone.querySelectorAll('*')];
+  for (let index = 0; index < originals.length; index += 1) {
+    const original = originals[index];
+    const copy = copies[index];
+    if (!(original instanceof Element) || !(copy instanceof Element)) continue;
+    const computed = getComputedStyle(original);
+    const declarations = SVG_EXPORT_STYLE_PROPS
+      .map((prop) => {
+        const value = computed.getPropertyValue(prop);
+        return value ? `${prop}:${value}` : '';
+      })
+      .filter(Boolean)
+      .join(';');
+    if (declarations) {
+      const previous = copy.getAttribute('style');
+      copy.setAttribute('style', `${previous ? `${previous};` : ''}${declarations}`);
+    }
+  }
+  clone.querySelectorAll(
+    '.plan-hits,.plan-selection,.plan-marquee,.plan-outline-handles,.plan-draw-preview,.plan-furniture-name',
+  ).forEach((node) => node.remove());
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  const viewBox = (source.getAttribute('viewBox') || '0 0 1600 1000').trim().split(/\s+/).map(Number);
+  const width = Number.isFinite(viewBox[2]) && viewBox[2] > 0 ? viewBox[2] : 1600;
+  const height = Number.isFinite(viewBox[3]) && viewBox[3] > 0 ? viewBox[3] : 1000;
+  const exportWidth = 2000;
+  clone.setAttribute('width', String(exportWidth));
+  clone.setAttribute('height', String(Math.max(1, Math.round(exportWidth * height / width))));
+  return new XMLSerializer().serializeToString(clone);
+}
+
 onBeforeUnmount(() => {
   window.removeEventListener('pointermove', onWindowOutlineResizeMove);
   window.removeEventListener('pointerup', onWindowOutlineResizeUp);
@@ -2260,7 +2347,7 @@ onBeforeUnmount(() => {
   if (suppressClickTimer != null) window.clearTimeout(suppressClickTimer);
 });
 
-defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection });
+defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection, captureSvg });
 </script>
 
 <style scoped>
@@ -2793,6 +2880,39 @@ defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection });
   fill: rgba(0, 0, 0, 0.001);
   pointer-events: all;
   cursor: move;
+}
+
+.plan-furniture [data-furn-id].is-kind-seating {
+  fill: rgba(219, 234, 254, 0.58);
+}
+
+.plan-furniture [data-furn-id].is-kind-bed {
+  fill: rgba(254, 226, 226, 0.58);
+}
+
+.plan-furniture [data-furn-id].is-kind-table {
+  fill: rgba(254, 243, 199, 0.68);
+}
+
+.plan-furniture [data-furn-id].is-kind-cabinet {
+  fill: rgba(220, 252, 231, 0.58);
+}
+
+.plan-furniture [data-furn-id].is-kind-appliance {
+  fill: rgba(224, 231, 255, 0.62);
+}
+
+.plan-furniture [data-furn-id].is-kind-sanitary {
+  fill: rgba(207, 250, 254, 0.62);
+}
+
+.plan-furniture [data-furn-id].is-kind-decor {
+  fill: rgba(220, 252, 231, 0.72);
+}
+
+.plan-furniture [data-furn-id].is-kind-tv,
+.plan-furniture [data-furn-id].is-kind-aircon {
+  fill: rgba(226, 232, 240, 0.72);
 }
 
 .plan-furn-detail-group {

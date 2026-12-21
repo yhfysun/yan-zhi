@@ -16,6 +16,7 @@ import {
 } from './web-session-config.js';
 import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
 import { currentRequestExecutionProfile } from './request-provenance.js';
+import { freshGeneratedImageSources } from './web-session-image-detect.js';
 
 interface WebSessionRuntime {
   context: BrowserContext;
@@ -438,7 +439,7 @@ async function attachReferenceImage(
   page: Page,
   config: WebSessionConfig,
   dataUrl: string,
-): Promise<void> {
+): Promise<Set<string>> {
   if (config.preset !== 'tiancai') {
     throw new Error('当前网页会话尚未验证参考图上传，请改用支持图生图的 API 模型或天材 AI');
   }
@@ -449,7 +450,7 @@ async function attachReferenceImage(
   if (!(await page.locator('input[type="file"]').count())) {
     throw new Error('天材图片上传入口不可用，页面可能已更新，请检查网页会话模板');
   }
-  const beforeUpload = new Set(await collectVisibleImageSources(page, 24));
+  const beforeUpload = new Set(await collectVisibleImageSources(page, 1));
   await uploadInput.setInputFiles({
     name: `design-reference-${Date.now()}.${image.extension}`,
     mimeType: image.mimeType,
@@ -458,10 +459,12 @@ async function attachReferenceImage(
   const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
     await page.waitForTimeout(400);
-    const current = await collectVisibleImageSources(page, 24);
-    if (current.some((src) => !beforeUpload.has(src))) {
+    const current = await collectVisibleImageSources(page, 1);
+    const added = current.filter((src) => !beforeUpload.has(src));
+    if (added.length) {
       await page.waitForTimeout(600);
-      return;
+      const settled = await collectVisibleImageSources(page, 1);
+      return new Set(settled.filter((src) => !beforeUpload.has(src)));
     }
   }
   throw new Error('天材参考图上传超时：没有检测到图片预览，请稍后重试');
@@ -670,10 +673,14 @@ export async function generateWebSessionImage(
     const { page } = runtime;
     await preparePage(page, config, credential);
     await selectTiancaiModel(page, config, modelId);
+    let referenceSources = new Set<string>();
     if (referenceImageDataUrl) {
-      await attachReferenceImage(page, config, referenceImageDataUrl);
+      referenceSources = await attachReferenceImage(page, config, referenceImageDataUrl);
     }
-    const beforeImages = new Set(await collectVisibleImageSources(page, 120));
+    const beforeImages = new Set([
+      ...await collectVisibleImageSources(page, 120),
+      ...referenceSources,
+    ]);
     await fillPrompt(page, config.selectors.input, prompt);
     await dismissConsent(page, config, 1_500);
     consumeWebSessionQuota(platformId, config);
@@ -686,7 +693,11 @@ export async function generateWebSessionImage(
     while (Date.now() < deadline) {
       await page.waitForTimeout(1_000);
       const currentImages = await collectVisibleImageSources(page, 120);
-      const fresh = currentImages.find((src) => !beforeImages.has(src));
+      const fresh = freshGeneratedImageSources({
+        before: beforeImages,
+        reference: referenceSources,
+        current: currentImages,
+      })[0];
       if (fresh) {
         const resolved = await resolvePageImageSource(page, fresh);
         if (resolved) return { url: resolved, model: modelId };

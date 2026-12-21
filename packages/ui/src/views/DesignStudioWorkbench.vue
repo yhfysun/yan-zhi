@@ -126,35 +126,14 @@
           </button>
           <template #dropdown>
             <el-dropdown-menu>
-              <el-dropdown-item command="plan">
-                <FileImage :size="14" />当前楼层平面 SVG
-              </el-dropdown-item>
-              <el-dropdown-item command="dxf-plan">
-                <FileImage :size="14" />楼层平面 DXF（CAD）
-              </el-dropdown-item>
-              <el-dropdown-item command="site-svg">
-                <FileImage :size="14" />总平面图 SVG
-              </el-dropdown-item>
-              <el-dropdown-item command="site-dxf">
-                <FileImage :size="14" />总平面 DXF（CAD）
-              </el-dropdown-item>
-              <el-dropdown-item command="drawing-package">
-                <FileText :size="14" />整套图集（打印就绪 → PDF）
-              </el-dropdown-item>
-              <el-dropdown-item command="drawing-print">
-                <FileText :size="14" />整套图集（直接打印）
-              </el-dropdown-item>
-              <el-dropdown-item command="drawing-pdf">
-                <FileText :size="14" />整套图集（服务端直出 PDF）
-              </el-dropdown-item>
               <el-dropdown-item command="png">
-                <Camera :size="14" />当前视口 4K PNG
+                <Camera :size="14" />线稿 PNG
+              </el-dropdown-item>
+              <el-dropdown-item command="jpg">
+                <Camera :size="14" />线稿 JPG
               </el-dropdown-item>
               <el-dropdown-item command="lineart">
-                <FileJson :size="14" />线稿工程文件（.yzline）
-              </el-dropdown-item>
-              <el-dropdown-item command="snapshot">
-                <FileJson :size="14" />项目快照 JSON
+                <FileJson :size="14" />工程文件（.yzline）
               </el-dropdown-item>
             </el-dropdown-menu>
           </template>
@@ -1872,6 +1851,7 @@ type PlanExpose = {
   focusTarget: (kind: 'wall' | 'opening' | 'furniture', id: string) => void;
   deleteSelection: () => void;
   nudgeSelection: (dx: number, dy: number) => boolean;
+  captureSvg: () => string;
 };
 
 type WorkspaceState = {
@@ -2998,6 +2978,14 @@ const simpleRoomInventory = computed(() => (
     })
     .filter(Boolean)
 ));
+const simpleFurnitureInventory = computed(() => (
+  furnitureItems(state.floor).map((item) => {
+    const footprint = furnitureFootprint(item);
+    const centerX = item.shape === 'circle' ? item.x : item.x + item.w / 2;
+    const centerY = item.shape === 'circle' ? item.y : item.y + item.h / 2;
+    return `${item.name}（${footprint.w}×${footprint.h}，高 ${item.height} mm，中心 ${Math.round(centerX)},${Math.round(centerY)}，平面旋转 ${item.rotation ?? 0}°）`;
+  })
+));
 // 简单模式左栏「选户型」常驻，只有用户自己点关闭才收起。
 const pickerOpen = ref<boolean>(true);
 const visiblePlanTools = computed(() => (
@@ -3135,6 +3123,13 @@ async function currentSimpleLineArtDataUrl(): Promise<string> {
   return planPngDataUrl();
 }
 
+/** 当前编辑器里真正显示出来的完整线稿 SVG（含色块、家具、标注与标题栏）。 */
+function currentRenderedPlanSvg(): string {
+  const activePlan = stageExpanded.value ? expandedPlanRef.value : planRef.value;
+  const captured = activePlan?.captureSvg?.() || '';
+  return captured || createPlanSvg(state.floor);
+}
+
 async function imageUrlToDataUrl(src: string): Promise<string> {
   const apiOrigin = API_BASE.replace(/\/api\/?$/, '');
   const requestUrl = src.startsWith('/api/') ? `${apiOrigin}${src}` : src;
@@ -3169,6 +3164,9 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
     const roomFact = simpleRoomInventory.value.length
       ? `当前平面真实空间清单（必须逐间保留，不得减少、合并或改名）：${simpleRoomInventory.value.join('、')}；共 ${simpleRoomInventory.value.length} 个空间。`
       : '';
+    const furnitureFact = simpleFurnitureInventory.value.length
+      ? `当前平面已有 ${simpleFurnitureInventory.value.length} 件家具与设备，线稿中可见的轮廓、形状、占地大小、朝向和位置必须逐件保留，不得删掉、合并或换成其他布局：${simpleFurnitureInventory.value.join('；')}。`
+      : '';
     const prompt = kind === 'render-3d'
       ? [
           '参考这张已经生成的住宅俯视平面效果图，将同一套住宅升维成整栋自建房外观效果图。',
@@ -3185,6 +3183,7 @@ async function generateSimpleLineartImage(kind: 'stylized-2d' | 'render-3d'): Pr
           '将输入的二维住宅线稿转成写实俯视室内平面效果图，作为下一步完整房屋图的唯一基准。',
           '硬约束：保持原图的房间数量、相对位置、外轮廓、隔墙、门和窗的位置与比例，禁止重新排版，禁止改变建筑边界。',
           roomFact,
+          furnitureFact,
           '镜头约束：90° 正交俯视，不出现立面、天空或透视倾斜，整层平面完整入画；家具只能放在对应房间内，不得遮住墙体和门窗。',
           '表现：现代原木与暖白材质、真实地面与软装、柔和自然光影，信息清楚，写实但不过度装饰。',
         ].join('');
@@ -3305,32 +3304,7 @@ async function copyGenImage(img: GenImage): Promise<void> {
 /** 生成完整房子图（本地高清：外观 + 室内），逐张进图库，不依赖登录/Token。 */
 /** 把当前 2D 线稿导出成 PNG dataURL（不切 3D），作为生图大模型的输入。 */
 async function planPngDataUrl(): Promise<string> {
-  const svg = createPlanSvg(state.floor);
-  const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, rejectFn) => {
-      const im = document.createElement('img');
-      im.onload = () => resolve(im);
-      im.onerror = () => rejectFn(new Error('线稿转图失败'));
-      im.src = url;
-    });
-    const scale = 2;
-    const w = Math.max(640, (img.naturalWidth || 1200) * scale);
-    const h = Math.max(480, (img.naturalHeight || 900) * scale);
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, w, h);
-      ctx.drawImage(img, 0, 0, w, h);
-    }
-    return canvas.toDataURL('image/png');
-  } finally {
-    URL.revokeObjectURL(url);
-  }
+  return rasterizeLineArtSvg(currentRenderedPlanSvg(), { longSide: 2400 });
 }
 
 /** 用线稿请求生图大模型出图（render-3d=完整房子图 / stylized-2d=平面实景），不进入 3D。 */
@@ -3340,7 +3314,11 @@ async function aiGenerateFromLineArt(kind: 'render-3d' | 'stylized-2d', label: s
     const dataUrl = await planPngDataUrl();
     const requirement = kind === 'render-3d'
       ? '生成整栋自建房的真实外观效果图：完整体块、屋顶、外立面门窗与材质、院落与周边环境，白天自然光，写实建筑摄影质感，透视准确、比例真实。'
-      : '把这张平面线稿渲染成带家具、地面与墙面材质、自然光影的写实俯视室内效果图，严格保持房间布局、隔断与门窗位置尺寸不变。';
+      : `把这张平面线稿渲染成带家具、地面与墙面材质、自然光影的写实俯视室内效果图，严格保持房间布局、隔断与门窗位置尺寸不变。${
+          simpleFurnitureInventory.value.length
+            ? `逐件保留线稿中的家具种类、形状、占地尺寸、朝向和位置：${simpleFurnitureInventory.value.join('；')}。`
+            : ''
+        }`;
     const result = await renderDesignImage({
       imageDataUrl: dataUrl,
       stylePreset: 'modern-villa',
@@ -4145,7 +4123,7 @@ function downloadPlanSvg(): void {
     return;
   }
   const floor = floorFileTag(state.floor);
-  downloadBlob(new Blob([createPlanSvg(state.floor)], { type: 'image/svg+xml;charset=utf-8' }), `云栖-${floor}平面-${fileStamp()}.svg`);
+  downloadBlob(new Blob([currentRenderedPlanSvg()], { type: 'image/svg+xml;charset=utf-8' }), `云栖-${floor}平面-${fileStamp()}.svg`);
   showNotice(`已导出 ${floor}平面 SVG`);
 }
 
@@ -4224,40 +4202,57 @@ async function exportDrawingPdf(): Promise<void> {
   showNotice(`已导出 PDF（${pkg.sheets.length} 张图纸，A3 横向）`);
 }
 
-async function downloadPng(): Promise<void> {
-  if (!proMode) {
-    try {
-      const gallery = galleryLineArt.value;
-      const dataUrl = await rasterizeLineArtSvg(gallery?.svg || createPlanSvg(state.floor), { longSide: 3000 });
-      const [meta, base64] = dataUrl.split(',');
-      const mime = meta.match(/data:([^;]+)/)?.[1] || 'image/png';
-      const binary = atob(base64);
-      const bytes = new Uint8Array(binary.length);
-      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-      downloadBlob(
-        new Blob([bytes], { type: mime }),
-        gallery ? `云栖-图库线稿-${fileStamp()}.png` : `云栖-${floorLabel(state.floor)}-平面线稿-${fileStamp()}.png`,
-      );
-      showNotice('已按当前线稿自动生成 PNG');
-    } catch (error) {
-      showNotice(error instanceof Error ? error.message : '线稿 PNG 导出失败');
-    }
-    return;
-  }
-  const scene = stageExpanded.value ? expandedSceneRef.value : sceneRef.value;
+async function downloadLineArtRaster(format: 'png' | 'jpg'): Promise<void> {
   try {
-    const dataUrl = scene?.capturePng(3840, 2160);
-    if (!dataUrl) throw new Error('三维视口尚未就绪');
+    const gallery = galleryLineArt.value;
+    const pngDataUrl = await rasterizeLineArtSvg(
+      gallery?.svg || currentRenderedPlanSvg(),
+      { longSide: 3000 },
+    );
+    let dataUrl = pngDataUrl;
+    if (format === 'jpg') {
+      dataUrl = await new Promise<string>((resolve, reject) => {
+        const image = document.createElement('img');
+        image.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = image.naturalWidth || 1600;
+          canvas.height = image.naturalHeight || 1000;
+          const context = canvas.getContext('2d');
+          if (!context) {
+            reject(new Error('浏览器无法创建 JPG 导出画布'));
+            return;
+          }
+          context.fillStyle = '#ffffff';
+          context.fillRect(0, 0, canvas.width, canvas.height);
+          context.drawImage(image, 0, 0);
+          resolve(canvas.toDataURL('image/jpeg', 0.94));
+        };
+        image.onerror = () => reject(new Error('线稿转 JPG 失败'));
+        image.src = pngDataUrl;
+      });
+    }
     const [meta, base64] = dataUrl.split(',');
-    const mime = meta.match(/data:([^;]+)/)?.[1] || 'image/png';
+    const mime = meta.match(/data:([^;]+)/)?.[1] || `image/${format}`;
     const binary = atob(base64);
     const bytes = new Uint8Array(binary.length);
     for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-    downloadBlob(new Blob([bytes], { type: mime }), `云栖-设计视口-4K-${fileStamp()}.png`);
-    showNotice('已导出当前视口 4K PNG');
+    const ext = format === 'jpg' ? 'jpg' : 'png';
+    const name = gallery
+      ? `云栖-图库线稿-${fileStamp()}.${ext}`
+      : `云栖-${floorLabel(state.floor)}-平面线稿-${fileStamp()}.${ext}`;
+    downloadBlob(new Blob([bytes], { type: mime }), name);
+    showNotice(`已按当前完整线稿自动生成 ${format.toUpperCase()}`);
   } catch (error) {
-    showNotice(error instanceof Error ? error.message : 'PNG 导出失败');
+    showNotice(error instanceof Error ? error.message : `线稿 ${format.toUpperCase()} 导出失败`);
   }
+}
+
+async function downloadPng(): Promise<void> {
+  await downloadLineArtRaster('png');
+}
+
+async function downloadJpg(): Promise<void> {
+  await downloadLineArtRaster('jpg');
 }
 
 function downloadProjectSnapshot(): void {
@@ -4354,16 +4349,9 @@ async function onLineArtImportChange(event: Event): Promise<void> {
 let pendingExport: string | null = null;
 
 function runExport(command: string): void {
-  if (command === 'plan') downloadPlanSvg();
-  else if (command === 'dxf-plan') downloadPlanDxf();
-  else if (command === 'site-svg') downloadSitePlanSvg();
-  else if (command === 'site-dxf') downloadSitePlanDxf();
-  else if (command === 'drawing-package') void downloadDrawingPackage();
-  else if (command === 'drawing-print') void printDrawingPackage();
-  else if (command === 'drawing-pdf') void exportDrawingPdf();
-  else if (command === 'png') void downloadPng();
+  if (command === 'png') void downloadPng();
+  else if (command === 'jpg') void downloadJpg();
   else if (command === 'lineart') downloadDesignLineArt();
-  else if (command === 'snapshot') downloadProjectSnapshot();
 }
 
 /** 「更多」下拉：把不常用的动作收起来，避免顶栏堆太多按钮。 */

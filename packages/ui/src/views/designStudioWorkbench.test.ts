@@ -60,15 +60,32 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('revision');
   });
 
-  it('提供真实可用的住宅图纸、PNG 与项目快照导出', () => {
+  it('提供真实可用的完整线稿 SVG / PNG 导出，下载菜单不展示未跑通格式', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const model = read('../components/design-studio/designStudioModel.ts');
+    const plan = read('../components/design-studio/DesignStudioPlan.vue');
 
     expect(source).toContain('downloadPlanSvg');
     expect(source).toContain('capturePng');
     expect(source).toContain('downloadProjectSnapshot');
     expect(model).toContain('buildProjectSnapshot');
     expect(model).toContain('createPlanSvg');
+    expect(plan).toContain('function captureSvg');
+    expect(plan).toContain('SVG_EXPORT_STYLE_PROPS');
+    expect(plan).toContain('defineExpose({ resetView, focusTarget, deleteSelection, nudgeSelection, captureSvg })');
+    expect(source).toContain('function currentRenderedPlanSvg');
+    expect(source).toContain('rasterizeLineArtSvg(currentRenderedPlanSvg()');
+    expect(source).toContain('command="png"');
+    expect(source).toContain('command="jpg"');
+    expect(source).toContain('command="lineart"');
+    expect(source).not.toContain('command="plan"');
+    expect(source).not.toContain('command="dxf-plan"');
+    expect(source).not.toContain('command="site-svg"');
+    expect(source).not.toContain('command="site-dxf"');
+    expect(source).not.toContain('command="drawing-package"');
+    expect(source).not.toContain('command="drawing-print"');
+    expect(source).not.toContain('command="drawing-pdf"');
+    expect(source).not.toContain('command="snapshot"');
   });
 
   it('二维平面可缩放查看，并能据此生成基础三维模型', () => {
@@ -174,12 +191,13 @@ describe('智造设计独立模式', () => {
     expect(zones).toContain('恢复自动');
   });
 
-  it('整套图集含目录、图框图签和直接打印入口', () => {
+  it('历史图集模块保留，但工作台下载菜单不再暴露未跑通的图集/打印入口', () => {
     const source = read('./DesignStudioWorkbench.vue');
     const pkg = read('../components/design-studio/designStudioDrawingPackage.ts');
 
-    expect(source).toContain('drawing-print');
-    expect(source).toContain('printDrawingPackage');
+    expect(source).not.toContain('command="drawing-print"');
+    expect(source).not.toContain('command="drawing-package"');
+    expect(source).not.toContain('command="drawing-pdf"');
     expect(pkg).toContain('图纸目录');
     expect(pkg).toContain('sheet-frame');
     expect(pkg).toContain('sheet-titleblock');
@@ -553,7 +571,22 @@ describe('智造设计独立模式', () => {
     expect(source).toContain('simplePlanEffect');
     expect(source).toContain('请先生成平面效果图，完整房屋图会基于它继续生成');
     expect(source).toContain('rasterizeLineArtSvg');
-    expect(source).toContain('已按当前线稿自动生成 PNG');
+    expect(source).toContain('已按当前完整线稿自动生成 ${format.toUpperCase()}');
+  });
+
+  it('图生图参考线稿保留家具轮廓、尺寸、朝向与位置，并把清单传给模型', () => {
+    const source = read('./DesignStudioWorkbench.vue');
+    const plan = read('../components/design-studio/DesignStudioPlan.vue');
+
+    expect(plan).toContain(':transform="furnitureTransform(item)"');
+    expect(plan).toContain(':data-furn-kind="item.kind"');
+    expect(plan).toContain(':width="item.w"');
+    expect(plan).toContain('.plan-furniture [data-furn-id].is-kind-seating');
+    expect(plan).toContain('return `translate(${centerX} ${screenY(centerY)}) rotate(${-item.rotation})`');
+    expect(source).toContain('const simpleFurnitureInventory = computed');
+    expect(source).toContain('当前平面已有 ${simpleFurnitureInventory.value.length} 件家具与设备');
+    expect(source).toContain('不得删掉、合并或换成其他布局');
+    expect(source).toContain('furnitureFact');
   });
 
   it('线稿工程支持自有格式导出与原样导入', () => {
