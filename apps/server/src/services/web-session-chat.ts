@@ -775,7 +775,7 @@ export async function generateWebSessionImage(
     await submitPrompt(page, config);
 
     const deadline = Date.now() + config.responseTimeoutMs;
-    const pageErrorPattern = /(登录.*(?:失效|过期)|请先登录|积分不足|额度.*(?:不足|用尽)|生成失败|无法生成|暂不支持.*(?:图片|上传|生成)|上传失败|图片.*(?:违规|格式错误))/i;
+    const pageErrorPattern = /(登录.*(?:失效|过期)|请先登录|积分不足|额度.*(?:不足|用尽)|触发.*(?:频率|使用).*限制|次数.*(?:限制|上限|用完)|限制为\s*\d+\s*次|请等待.*(?:小时|分钟).*后再试|生成失败|无法生成|暂不支持.*(?:图片|上传|生成)|上传失败|图片.*(?:违规|格式错误))/i;
     let lastAssistantText = '';
     let pageErrorSince = 0;
     const rejectedSources = new Set<string>();

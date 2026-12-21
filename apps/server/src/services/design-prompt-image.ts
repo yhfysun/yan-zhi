@@ -263,7 +263,7 @@ function friendlyGenerationError(raw: string, hasCodex: boolean): { status: numb
       error: `${text}。请在「模型平台」为生图模型填写可用 API Token${hasCodex ? '' : '，或登录 Codex 订阅账号'}。`,
     };
   }
-  if (/限频|429|额度|quota|rate/i.test(text)) {
+  if (/限频|429|额度|quota|rate|频率限制|使用频率|次数.*(?:限制|上限|用完)|请等待.*(?:小时|分钟).*后再试/i.test(text)) {
     return { status: 429, code: 'IMAGE_RATE_LIMITED', error: text };
   }
   return { status: 502, code: 'IMAGE_GENERATION_FAILED', error: text };
