@@ -16,7 +16,10 @@ import {
 } from './web-session-config.js';
 import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
 import { currentRequestExecutionProfile } from './request-provenance.js';
-import { freshGeneratedImageSources } from './web-session-image-detect.js';
+import {
+  freshGeneratedImageSources,
+  isNearDuplicateImage,
+} from './web-session-image-detect.js';
 
 interface WebSessionRuntime {
   context: BrowserContext;
@@ -394,11 +397,44 @@ async function collectVisibleImageSources(page: Page, minSide = 120): Promise<st
   }, { minimum: minSide });
 }
 
-async function resolvePageImageSource(page: Page, source: string): Promise<string> {
-  if (!source.startsWith('blob:')) return source;
-  return page.evaluate(async (blobUrl) => {
+function imageMimeType(value: string | undefined): string {
+  const normalized = String(value || '').split(';')[0].trim().toLowerCase();
+  return normalized.startsWith('image/') ? normalized : 'image/png';
+}
+
+function decodeImageDataUrl(dataUrl: string): { buffer: Buffer; mimeType: string } | null {
+  const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(dataUrl);
+  if (!match) return null;
+  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+  return buffer.length ? { buffer, mimeType: imageMimeType(match[1]) } : null;
+}
+
+/**
+ * 天材的参考图预览、生成图都可能来自 blob 或鉴权对象存储。
+ * 结果判定必须在服务端拿到真实字节做内容比较，不能只比较页面临时 URL。
+ */
+async function resolvePageImageBinary(
+  page: Page,
+  source: string,
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  if (/^data:image\//i.test(source)) return decodeImageDataUrl(source);
+  if (!/^blob:/i.test(source)) {
     try {
-      const response = await fetch(blobUrl);
+      const response = await page.context().request.get(source, { timeout: 30_000 });
+      if (response.ok()) {
+        const buffer = await response.body();
+        if (buffer.length) {
+          return { buffer, mimeType: imageMimeType(response.headers()['content-type']) };
+        }
+      }
+    } catch {
+      /* 页面内 fetch 再兜底一次 */
+    }
+  }
+  const dataUrl = await page.evaluate(async (imageSource) => {
+    try {
+      const response = await fetch(imageSource, { credentials: 'include' });
+      if (!response.ok) return '';
       const blob = await response.blob();
       return await new Promise<string>((resolve, reject) => {
         const reader = new FileReader();
@@ -410,6 +446,7 @@ async function resolvePageImageSource(page: Page, source: string): Promise<strin
       return '';
     }
   }, source).catch(() => '');
+  return dataUrl ? decodeImageDataUrl(dataUrl) : null;
 }
 
 function decodeReferenceImageDataUrl(dataUrl: string): {
@@ -674,7 +711,9 @@ export async function generateWebSessionImage(
     await preparePage(page, config, credential);
     await selectTiancaiModel(page, config, modelId);
     let referenceSources = new Set<string>();
+    let referenceBuffer: Buffer | null = null;
     if (referenceImageDataUrl) {
+      referenceBuffer = decodeReferenceImageDataUrl(referenceImageDataUrl).buffer;
       referenceSources = await attachReferenceImage(page, config, referenceImageDataUrl);
     }
     const beforeImages = new Set([
@@ -690,17 +729,27 @@ export async function generateWebSessionImage(
     const pageErrorPattern = /(登录.*(?:失效|过期)|请先登录|积分不足|额度.*(?:不足|用尽)|生成失败|无法生成|暂不支持.*(?:图片|上传|生成)|上传失败|图片.*(?:违规|格式错误))/i;
     let lastAssistantText = '';
     let pageErrorSince = 0;
+    const rejectedSources = new Set<string>();
     while (Date.now() < deadline) {
       await page.waitForTimeout(1_000);
       const currentImages = await collectVisibleImageSources(page, 120);
-      const fresh = freshGeneratedImageSources({
+      const freshSources = freshGeneratedImageSources({
         before: beforeImages,
         reference: referenceSources,
         current: currentImages,
-      })[0];
-      if (fresh) {
-        const resolved = await resolvePageImageSource(page, fresh);
-        if (resolved) return { url: resolved, model: modelId };
+      });
+      for (const fresh of freshSources) {
+        if (rejectedSources.has(fresh)) continue;
+        const resolved = await resolvePageImageBinary(page, fresh);
+        if (!resolved) continue;
+        if (referenceBuffer && await isNearDuplicateImage(referenceBuffer, resolved.buffer)) {
+          rejectedSources.add(fresh);
+          continue;
+        }
+        const png = await import('sharp')
+          .then(({ default: sharp }) => sharp(resolved.buffer, { failOn: 'none' }).rotate().png().toBuffer())
+          .catch(() => resolved.buffer);
+        return { b64_json: png.toString('base64'), model: modelId };
       }
       const assistantNow = await assistantText(page, config.selectors.assistant);
       if (assistantNow) lastAssistantText = assistantNow;
