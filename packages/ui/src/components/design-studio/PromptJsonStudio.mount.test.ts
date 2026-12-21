@@ -195,4 +195,29 @@ describe('PromptJsonStudio', () => {
     expect(generateMock).not.toHaveBeenCalled();
     alertSpy.mockRestore();
   });
+
+  it('简单模式选项单列铺满，分隔条支持拖动、键盘微调与宽度记忆', async () => {
+    const root = await mountStudio({ simple: true });
+    const grids = Array.from(root.querySelectorAll<HTMLElement>('.ps-field-grid'));
+    expect(grids.length).toBeGreaterThan(0);
+    expect(grids.every((grid) => grid.classList.contains('is-single-column'))).toBe(true);
+
+    const splitter = root.querySelector<HTMLElement>('.ps-splitter');
+    expect(splitter).toBeTruthy();
+    expect(splitter?.getAttribute('role')).toBe('separator');
+    const before = Number(splitter?.getAttribute('aria-valuenow'));
+    expect(before).toBeGreaterThanOrEqual(320);
+
+    splitter?.dispatchEvent(new MouseEvent('mousedown', { clientX: 800, bubbles: true, cancelable: true }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 720, bubbles: true }));
+    await nextTick();
+    expect(Number(splitter?.getAttribute('aria-valuenow'))).toBeGreaterThan(before);
+    window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    expect(Number(localStorage.getItem('yz.design-studio.prompt-json-width.v1'))).toBeGreaterThan(before);
+
+    const afterDrag = Number(splitter?.getAttribute('aria-valuenow'));
+    splitter?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(Number(splitter?.getAttribute('aria-valuenow'))).toBeLessThan(afterDrag);
+  });
 });

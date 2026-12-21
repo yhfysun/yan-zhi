@@ -42,7 +42,11 @@
       </button>
     </div>
 
-    <div class="ps-workspace">
+    <div
+      ref="workspaceRef"
+      class="ps-workspace"
+      :style="{ '--ps-json-width': `${jsonPanelWidth}px` }"
+    >
       <button
         v-if="mobileConfigOpen"
         type="button"
@@ -97,7 +101,7 @@
             <strong>{{ section.title }}</strong>
             <small>{{ fieldCount(section) }} 项</small>
           </header>
-          <div class="ps-field-grid">
+          <div class="ps-field-grid" :class="{ 'is-single-column': simple }">
             <article
               v-for="(field, fieldKey) in section.fields"
               :key="fieldKey"
@@ -184,6 +188,20 @@
           </div>
         </section>
       </div>
+
+      <div
+        class="ps-splitter"
+        role="separator"
+        aria-orientation="vertical"
+        :aria-valuemin="panelMinWidth"
+        :aria-valuemax="panelMaxWidth"
+        :aria-valuenow="jsonPanelWidth"
+        tabindex="0"
+        title="拖动调整 JSON 面板宽度（双击重置）"
+        @mousedown="startPanelDrag"
+        @dblclick="resetJsonPanelWidth"
+        @keydown="onPanelKeydown"
+      />
 
       <aside class="ps-json-panel" aria-label="JSON 提示词输出">
         <header>
@@ -276,7 +294,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import {
   Copy, Download, History, Loader2, RotateCcw, SlidersHorizontal, Sparkles, X,
 } from 'lucide-vue-next';
@@ -392,6 +410,86 @@ const renderRatio = ref<'1:1' | '4:3' | '3:4'>('1:1');
 const imageErrorText = ref('');
 const imageUnavailableReason = ref('');
 const generatedPromptLength = ref(0);
+const JSON_WIDTH_STORAGE_KEY = 'yz.design-studio.prompt-json-width.v1';
+const workspaceRef = ref<HTMLElement | null>(null);
+const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth);
+const panelMinWidth = computed(() => (props.simple ? 320 : 300));
+const panelMaxWidth = computed(() => {
+  const width = workspaceRef.value?.clientWidth || viewportWidth.value;
+  return Math.max(panelMinWidth.value, Math.min(620, Math.floor(width * 0.46)));
+});
+
+function clampPanelWidth(value: number): number {
+  return Math.max(panelMinWidth.value, Math.min(panelMaxWidth.value, Math.round(value)));
+}
+
+function loadJsonPanelWidth(): number {
+  const fallback = props.simple ? 390 : 350;
+  try {
+    const saved = Number(localStorage.getItem(JSON_WIDTH_STORAGE_KEY));
+    if (Number.isFinite(saved) && saved > 0) return clampPanelWidth(saved);
+  } catch { /* 回退默认宽度 */ }
+  return clampPanelWidth(fallback);
+}
+
+const jsonPanelWidth = ref(loadJsonPanelWidth());
+let panelDrag: { startX: number; startWidth: number } | null = null;
+
+function persistJsonPanelWidth(): void {
+  try {
+    localStorage.setItem(JSON_WIDTH_STORAGE_KEY, String(jsonPanelWidth.value));
+  } catch { /* 忽略写入失败 */ }
+}
+
+function onPanelDragMove(event: MouseEvent): void {
+  if (!panelDrag) return;
+  jsonPanelWidth.value = clampPanelWidth(panelDrag.startWidth - (event.clientX - panelDrag.startX));
+}
+
+function stopPanelDrag(persist = true): void {
+  if (!panelDrag) return;
+  panelDrag = null;
+  window.removeEventListener('mousemove', onPanelDragMove);
+  window.removeEventListener('mouseup', stopPanelDrag);
+  document.body.classList.remove('is-ps-col-resizing');
+  if (persist) persistJsonPanelWidth();
+}
+
+function startPanelDrag(event: MouseEvent): void {
+  if (viewportWidth.value <= 900) return;
+  event.preventDefault();
+  panelDrag = { startX: event.clientX, startWidth: jsonPanelWidth.value };
+  window.addEventListener('mousemove', onPanelDragMove);
+  window.addEventListener('mouseup', stopPanelDrag);
+  document.body.classList.add('is-ps-col-resizing');
+}
+
+function resetJsonPanelWidth(): void {
+  jsonPanelWidth.value = clampPanelWidth(props.simple ? 390 : 350);
+  persistJsonPanelWidth();
+}
+
+function onPanelKeydown(event: KeyboardEvent): void {
+  const step = event.shiftKey ? 40 : 20;
+  if (event.key === 'ArrowLeft') {
+    jsonPanelWidth.value = clampPanelWidth(jsonPanelWidth.value + step);
+  } else if (event.key === 'ArrowRight') {
+    jsonPanelWidth.value = clampPanelWidth(jsonPanelWidth.value - step);
+  } else if (event.key === 'Home') {
+    jsonPanelWidth.value = panelMinWidth.value;
+  } else if (event.key === 'End') {
+    jsonPanelWidth.value = panelMaxWidth.value;
+  } else {
+    return;
+  }
+  event.preventDefault();
+  persistJsonPanelWidth();
+}
+
+function onPromptViewportResize(): void {
+  viewportWidth.value = window.innerWidth;
+  jsonPanelWidth.value = clampPanelWidth(jsonPanelWidth.value);
+}
 
 const activeGroup = computed<PromptGroup>(() => (
   config.groups.find((group) => group.key === activeGroupKey.value) || config.groups[0]
@@ -778,7 +876,14 @@ async function generateImageOneClick(): Promise<void> {
 }
 
 onMounted(() => {
+  window.addEventListener('resize', onPromptViewportResize);
+  onPromptViewportResize();
   void refreshImageOptions();
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', onPromptViewportResize);
+  stopPanelDrag(false);
 });
 </script>
 
@@ -927,14 +1032,15 @@ onMounted(() => {
   min-height: 0;
   flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 350px;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr) 10px clamp(300px, var(--ps-json-width, 350px), 46vw);
+  gap: 0;
   padding: 10px 12px 12px;
   overflow: hidden;
 }
 
 .ps-config,
 .ps-json-panel {
+  min-width: 0;
   min-height: 0;
   overflow: auto;
   scrollbar-width: thin;
@@ -945,6 +1051,59 @@ onMounted(() => {
 
 .ps-config {
   padding: 10px;
+}
+
+.ps-splitter {
+  position: relative;
+  min-width: 10px;
+  min-height: 0;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.ps-splitter::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  bottom: 7px;
+  left: 4px;
+  width: 2px;
+  border-radius: 999px;
+  background: var(--color-border);
+  transition: background var(--motion-fast, 120ms) ease, width var(--motion-fast, 120ms) ease;
+}
+
+.ps-splitter::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 3px;
+  width: 4px;
+  height: 34px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-text-tertiary) 42%, transparent);
+  transform: translateY(-50%);
+  transition: background var(--motion-fast, 120ms) ease, height var(--motion-fast, 120ms) ease;
+}
+
+.ps-splitter:hover::after,
+.ps-splitter:focus-visible::after {
+  left: 3px;
+  width: 4px;
+  background: var(--color-primary);
+}
+
+.ps-splitter:hover::before,
+.ps-splitter:focus-visible::before {
+  height: 46px;
+  background: var(--color-primary);
+}
+
+:global(body.is-ps-col-resizing) {
+  cursor: col-resize;
+  user-select: none;
 }
 
 .ps-preview-card {
@@ -1000,8 +1159,8 @@ onMounted(() => {
 }
 
 .prompt-studio.is-simple .ps-workspace {
-  grid-template-columns: minmax(0, 1fr) minmax(330px, 390px);
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) 10px clamp(320px, var(--ps-json-width, 390px), 46vw);
+  gap: 0;
   padding: 10px;
 }
 
@@ -1010,8 +1169,12 @@ onMounted(() => {
 }
 
 .prompt-studio.is-simple .ps-field-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
+}
+
+.ps-field-grid.is-single-column {
+  grid-template-columns: minmax(0, 1fr) !important;
 }
 
 .prompt-studio.is-simple .ps-section {
@@ -1432,7 +1595,11 @@ onMounted(() => {
 
 @media (max-width: 1120px) {
   .ps-workspace {
-    grid-template-columns: minmax(0, 1fr) 300px;
+    grid-template-columns: minmax(0, 1fr) 10px clamp(300px, var(--ps-json-width, 350px), 44vw);
+  }
+
+  .prompt-studio.is-simple .ps-workspace {
+    grid-template-columns: minmax(0, 1fr) 10px clamp(320px, var(--ps-json-width, 350px), 44vw);
   }
 }
 
@@ -1479,6 +1646,10 @@ onMounted(() => {
     gap: 0;
     padding: 8px;
     overflow: hidden;
+  }
+
+  .ps-splitter {
+    display: none;
   }
 
   .ps-config-backdrop {
