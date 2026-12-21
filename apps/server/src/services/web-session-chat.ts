@@ -164,7 +164,7 @@ async function getRuntime(platformId: string): Promise<WebSessionRuntime> {
   return runtime;
 }
 
-async function acquireRuntime(platformId: string): Promise<{ runtime: WebSessionRuntime; release: () => void }> {
+async function acquireRuntime(platformId: string): Promise<{ runtime: WebSessionRuntime; release: () => Promise<void> }> {
   const hosted = isHostedNetworkProfile(currentRequestExecutionProfile() || getExecutionProfile());
   if (hosted && hostedRuntimeBusy) {
     throw new Error('网页会话正在处理上一条问题，请等待完成后再试');
@@ -186,15 +186,17 @@ async function acquireRuntime(platformId: string): Promise<{ runtime: WebSession
   let released = false;
   return {
     runtime,
-    release: () => {
+    release: async () => {
       if (released) return;
       released = true;
       runtime.lastUsedAt = Date.now();
       release();
       if (hosted) {
-        void closeRuntime(platformId).finally(() => {
+        try {
+          await closeRuntime(platformId);
+        } finally {
           hostedRuntimeBusy = false;
-        });
+        }
       }
     },
   };
@@ -741,7 +743,7 @@ export async function* streamWebSessionChat(
     }
     yield { finishReason: 'stop', terminated: true };
   } finally {
-    release();
+    await release();
   }
 }
 
@@ -815,7 +817,7 @@ export async function generateWebSessionImage(
       `网页会话等待图片生成超时${lastAssistantText ? `：${lastAssistantText.slice(-240)}` : ''}`,
     );
   } finally {
-    release();
+    await release();
   }
 }
 
@@ -839,7 +841,7 @@ export async function testWebSessionLogin(platformId: string): Promise<{ ok: boo
         msg: '登录成功，网页聊天页已就绪',
       };
     } finally {
-      release();
+      await release();
     }
   } catch (error) {
     return {
