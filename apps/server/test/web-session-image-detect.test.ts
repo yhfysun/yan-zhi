@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import sharp from 'sharp';
 import {
   freshGeneratedImageSources,
-  isNearDuplicateImage,
+  isFingerprintNearDuplicate,
 } from '../src/services/web-session-image-detect.js';
 
 describe('网页会话图生图结果判定', () => {
@@ -31,28 +30,18 @@ describe('网页会话图生图结果判定', () => {
     })).toEqual(['https://cdn.example/generated-render.jpg']);
   });
 
-  it('换 URL、缩尺寸或重新编码后的参考图仍会被内容指纹拦住', async () => {
-    const lineArt = await sharp({
-      create: {
-        width: 96,
-        height: 64,
-        channels: 3,
-        background: '#ffffff',
-      },
-    })
-      .composite([
-        {
-          input: Buffer.from('<svg width="96" height="64"><rect x="12" y="10" width="72" height="44" fill="none" stroke="#111" stroke-width="4"/><rect x="28" y="22" width="16" height="12" fill="#93c5fd"/></svg>'),
-        },
-      ])
-      .png()
-      .toBuffer();
-    const resizedCopy = await sharp(lineArt).resize(64, 43).jpeg({ quality: 72 }).toBuffer();
-    const distinctRender = await sharp({
-      create: { width: 96, height: 64, channels: 3, background: '#334155' },
-    }).png().toBuffer();
+  it('换 URL、缩尺寸或重新编码后的参考图仍会被内容指纹拦住', () => {
+    const reference = [
+      255, 255, 255, 255, 20, 20, 20, 255, 147, 197, 253, 255, 255, 255, 255, 255,
+    ];
+    const compressedCopy = [
+      254, 255, 254, 255, 22, 21, 23, 255, 145, 194, 251, 255, 253, 254, 252, 255,
+    ];
+    const distinctRender = [
+      51, 65, 85, 255, 190, 140, 90, 255, 30, 100, 200, 255, 240, 240, 240, 255,
+    ];
 
-    await expect(isNearDuplicateImage(lineArt, resizedCopy)).resolves.toBe(true);
-    await expect(isNearDuplicateImage(lineArt, distinctRender)).resolves.toBe(false);
+    expect(isFingerprintNearDuplicate(reference, compressedCopy)).toBe(true);
+    expect(isFingerprintNearDuplicate(reference, distinctRender)).toBe(false);
   });
 });

@@ -16,10 +16,7 @@ import {
 } from './web-session-config.js';
 import { getExecutionProfile, isHostedNetworkProfile } from '../execution-profile.js';
 import { currentRequestExecutionProfile } from './request-provenance.js';
-import {
-  freshGeneratedImageSources,
-  isNearDuplicateImage,
-} from './web-session-image-detect.js';
+import { freshGeneratedImageSources } from './web-session-image-detect.js';
 
 interface WebSessionRuntime {
   context: BrowserContext;
@@ -402,29 +399,20 @@ function imageMimeType(value: string | undefined): string {
   return normalized.startsWith('image/') ? normalized : 'image/png';
 }
 
-function decodeImageDataUrl(dataUrl: string): { buffer: Buffer; mimeType: string } | null {
-  const match = /^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i.exec(dataUrl);
-  if (!match) return null;
-  const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
-  return buffer.length ? { buffer, mimeType: imageMimeType(match[1]) } : null;
-}
-
 /**
  * 天材的参考图预览、生成图都可能来自 blob 或鉴权对象存储。
- * 结果判定必须在服务端拿到真实字节做内容比较，不能只比较页面临时 URL。
+ * 结果判定必须拿到真实图片内容做比较，不能只比较页面临时 URL。
  */
-async function resolvePageImageBinary(
-  page: Page,
-  source: string,
-): Promise<{ buffer: Buffer; mimeType: string } | null> {
-  if (/^data:image\//i.test(source)) return decodeImageDataUrl(source);
+async function resolvePageImageDataUrl(page: Page, source: string): Promise<string> {
+  if (/^data:image\//i.test(source)) return source;
   if (!/^blob:/i.test(source)) {
     try {
       const response = await page.context().request.get(source, { timeout: 30_000 });
       if (response.ok()) {
         const buffer = await response.body();
         if (buffer.length) {
-          return { buffer, mimeType: imageMimeType(response.headers()['content-type']) };
+          const mimeType = imageMimeType(response.headers()['content-type']);
+          return `data:${mimeType};base64,${buffer.toString('base64')}`;
         }
       }
     } catch {
@@ -446,7 +434,70 @@ async function resolvePageImageBinary(
       return '';
     }
   }, source).catch(() => '');
-  return dataUrl ? decodeImageDataUrl(dataUrl) : null;
+  return /^data:image\//i.test(dataUrl) ? dataUrl : '';
+}
+
+/**
+ * 在浏览器里把参考图和候选图缩成 32×32 RGB 指纹并比较。
+ * 这样不依赖服务端原生图像库，也能识别换 URL、缩尺寸和重新编码后的同一张参考图。
+ */
+async function inspectGeneratedCandidate(
+  page: Page,
+  referenceDataUrl: string,
+  candidateDataUrl: string,
+): Promise<{ nearDuplicate: boolean; pngBase64: string } | null> {
+  return page.evaluate(async ({ reference, candidate }) => {
+    const loadImage = (source: string) => new Promise<HTMLImageElement>((resolve, reject) => {
+      const image = document.createElement('img');
+      image.onload = () => resolve(image);
+      image.onerror = () => reject(new Error('图片解码失败'));
+      image.src = source;
+    });
+    const fingerprint = (image: HTMLImageElement): Uint8ClampedArray => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 32;
+      canvas.height = 32;
+      const context = canvas.getContext('2d', { willReadFrequently: true });
+      if (!context) throw new Error('无法创建图片指纹画布');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(image, 0, 0, canvas.width, canvas.height);
+      return context.getImageData(0, 0, canvas.width, canvas.height).data;
+    };
+    try {
+      const candidateImage = await loadImage(candidate);
+      if (reference) {
+        const referenceImage = await loadImage(reference);
+        const left = fingerprint(referenceImage);
+        const right = fingerprint(candidateImage);
+        let difference = 0;
+        let channels = 0;
+        for (let index = 0; index + 3 < left.length; index += 4) {
+          for (let channel = 0; channel < 3; channel += 1) {
+            difference += Math.abs(left[index + channel] - right[index + channel]);
+            channels += 1;
+          }
+        }
+        if (channels > 0 && difference / (channels * 255) <= 0.04) {
+          return { nearDuplicate: true, pngBase64: '' };
+        }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = candidateImage.naturalWidth || 1024;
+      canvas.height = candidateImage.naturalHeight || 1024;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('无法创建结果图导出画布');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(candidateImage, 0, 0);
+      return {
+        nearDuplicate: false,
+        pngBase64: canvas.toDataURL('image/png').split(',')[1] || '',
+      };
+    } catch {
+      return null;
+    }
+  }, { reference: referenceDataUrl, candidate: candidateDataUrl }).catch(() => null);
 }
 
 function decodeReferenceImageDataUrl(dataUrl: string): {
@@ -711,9 +762,7 @@ export async function generateWebSessionImage(
     await preparePage(page, config, credential);
     await selectTiancaiModel(page, config, modelId);
     let referenceSources = new Set<string>();
-    let referenceBuffer: Buffer | null = null;
     if (referenceImageDataUrl) {
-      referenceBuffer = decodeReferenceImageDataUrl(referenceImageDataUrl).buffer;
       referenceSources = await attachReferenceImage(page, config, referenceImageDataUrl);
     }
     const beforeImages = new Set([
@@ -740,16 +789,16 @@ export async function generateWebSessionImage(
       });
       for (const fresh of freshSources) {
         if (rejectedSources.has(fresh)) continue;
-        const resolved = await resolvePageImageBinary(page, fresh);
+        const resolved = await resolvePageImageDataUrl(page, fresh);
         if (!resolved) continue;
-        if (referenceBuffer && await isNearDuplicateImage(referenceBuffer, resolved.buffer)) {
+        const inspected = await inspectGeneratedCandidate(page, referenceImageDataUrl || '', resolved);
+        if (!inspected) continue;
+        if (referenceImageDataUrl && inspected.nearDuplicate) {
           rejectedSources.add(fresh);
           continue;
         }
-        const png = await import('sharp')
-          .then(({ default: sharp }) => sharp(resolved.buffer, { failOn: 'none' }).rotate().png().toBuffer())
-          .catch(() => resolved.buffer);
-        return { b64_json: png.toString('base64'), model: modelId };
+        if (!inspected.pngBase64) continue;
+        return { b64_json: inspected.pngBase64, model: modelId };
       }
       const assistantNow = await assistantText(page, config.selectors.assistant);
       if (assistantNow) lastAssistantText = assistantNow;
